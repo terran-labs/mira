@@ -1,180 +1,207 @@
-import { color, joint, mix, sides, smooth, type Coat } from '../../worldFauna/sculpt'
-import type { Group } from 'three/webgpu'
-import { part, sculpt, Skin, type Tier } from './parts'
+import * as T from 'three/webgpu'
+import { color, joint, mix, Sculpt, sides, smooth, type Coat } from '../../worldFauna/sculpt'
+import { fixed, restOf, strand } from '../../worldFauna/skin'
+import { Skin, type Tier } from './parts'
 import type { TumblerBuilder, TumblerPose } from './types'
 
 const { cos, sin, PI, min, max, abs } = Math
-const radius = .25, spine = .135, arc = PI / 4
-const ochre = color(0xc65d32), clay = color(0x76312a), sand = color(0xffcd85)
-const velvet = color(0x493032), cream = color(0xf8dab2), patina = color(0x43847f)
+const V = T.Vector3
+const radius = .25, arc = PI / 4, step = .1, spine = step / (2 * sin(arc / 2))
+const ochre = color(0xc76237), clay = color(0x8a4135), sand = color(0xf2ae69)
+const velvet = color(0x673839), cream = color(0xffdfb5), patina = color(0x45837a)
+const ink = color(0x271823)
+const station = (i: number) => step * (i - 3.5)
 
-// Each shield is a half hoop of the closed ball's radius, wider and taller than the animal it
-// covers, so on a standing tumbler seen from the front the shields floated off its back like a
-// hoop with a gap, and at the far level, where they have no lips, showed as loose lines beside
-// it. Standing, each shrinks about its own centre to this share of the ball's radius: the
-// belly's width under it and a little clearance, rear shield first. The two over the head stay
-// looser so they never touch the face. Rolled up they are the ball's radius again.
-const standHug = [.57, .71, .79, .83, .83, .79, .74, .68]
-/** Curl at which the face is fully drawn back under the shields: sooner than it shrinks, so the nose never pokes through a closing shield. */
-const FACE_TUCKED = .6
-
-// A saddle in the open back is a meridian of the closed ball. The
-// overlapping lips follow the same radius instead of jutting out as spikes.
-function saddle(tier: Tier, index: number) {
-  const skin = new Skin()
-  const crown = index % 2 ? ochre : color(0xb65330)
-  if (tier === 2) {
-    // Closed plates meet at exactly one eighth of a turn. A separate row of
-    // faces keeps the rim intact instead of crossing the next plate's lip.
-    const far = (u: number, v: number, band: boolean): [number, number, number, ReturnType<typeof color>] => {
-      const longitude = (u - .5) * arc, latitude = (v - .5) * 3.09
-      const dome = sin(PI * u), r = radius - .006 * (1 - dome)
-      const ring = r * cos(latitude)
-      const tint = band ? mix(sand, patina, .76 * smooth(abs(v - .5), .17, .47))
-        : mix(clay, crown, .52 + .48 * dome)
-      return [ring * sin(longitude), ring * cos(longitude) - spine, r * sin(latitude), tint]
+// Start with the exact rolling sphere. Undo the two neighbouring vertebrae's
+// blended turn at each point to find its place on the uncurled back. The
+// projecting lip and the thin edge beneath it share that turn at every pose.
+function shell(ctx: Coat, root: T.Group, back: T.Group[]) {
+  const plates = (tier: Tier) => {
+    const skin = new Skin(), slots: number[] = [], weights: number[] = []
+    const columns = tier === 2 ? 4 : tier ? 8 : ctx.mobile ? 12 : 15
+    // Station relative to this bone, outside radius, amount of honey at the lip.
+    const profile = tier === 2 ? [[-.5, .244, .7], [0, .25, 0], [.5, .244, .14]]
+      : tier ? [[-.55, .24, .48], [-.43, .25, .84], [-.12, .249, .06], [.33, .244, 0], [.54, .229, 0]]
+      : [[-.515, .236, .08], [-.563, .242, .65], [-.54, .248, 1], [-.45, .25, .65],
+        [-.29, .25, .06], [-.02, .249, 0], [.22, .247, .06], [.4, .24, 0], [.55, .228, 0]]
+    const half = arc * .5, h = sin(half), k = cos(half)
+    for (let i = 0; i < back.length; i++) {
+      skin.patch(profile.length - 1, columns, true, (_u, v, row) => {
+        const [along, r, honey] = profile[row]
+        const latitude = (v - .5) * 3.11
+        const tile = .5 + .5 * cos(6 * latitude)
+        const end = i === 0 && along < 0 || i === 7 && along > 0
+        const t = end ? .5 * along / (i === 0 ? -profile[tier ? 0 : 1][0] : profile.at(-1)![0]) : along + .039 * tile
+        const s = i + (tier === 2 ? along : t)
+        const a = max(0, min(6, Math.floor(s))), w = max(0, min(1, s - a))
+        slots.push(a, a + 1, 0, 0)
+        weights.push(1 - w, w, 0, 0)
+        const d = (s - a - .5) * arc, b = (2 * w - 1) * h
+        const size = r - .003 * (1 - tile)
+        const rho = size * cos(latitude), z = size * sin(latitude)
+        const dx = rho * sin(d) - (2 * w - 1) * (spine * h - step * .5 * k)
+        const dy = rho * cos(d) - spine * k - step * .5 * h
+        const x = station(a + .5) + (k * dx - b * dy) / (k * k + b * b)
+        const y = (b * dx + k * dy) / (k * k + b * b)
+        const crown = mix(clay, ochre, .37 + .45 * tile + .12 * sin(i * 3.7) - .43 * smooth(along, .18, .54))
+        const rim = mix(sand, patina, .87 * smooth(abs(latitude), .45, .99))
+        return [x, y, z, mix(crown, rim, honey * (.68 + .32 * tile))]
+      })
     }
-    skin.patch(1, 4, true, (u, v) => far(.15 * u, v, true))
-    skin.patch(2, 4, true, (u, v) => far(.15 + .85 * u, v, false))
-    return skin.finish()
+    const geometry = skin.finish()
+    geometry.setAttribute('skinIndex', new T.Uint16BufferAttribute(slots, 4))
+    geometry.setAttribute('skinWeight', new T.Float32BufferAttribute(weights, 4))
+    return geometry
   }
-  const rows = tier ? 4 : 8, columns = tier ? 9 : 18
-  const scallop = (v: number) => .5 + .5 * cos(v * 6 * PI)
-  const sample = (u: number, v: number, inside: number): [number, number, number, ReturnType<typeof color>] => {
-    const longitude = (u - .5) * .91 + .038 * scallop(v)
-    const latitude = (v - .5) * 3.09
-    const tile = scallop(v)
-    const dome = sin(PI * u)
-    const r = radius - .009 * (1 - dome) - .006 * (1 - tile) - inside
-    const ring = r * cos(latitude)
-    const honey = mix(clay, crown, dome * .55 + tile * .4)
-    const stripe = smooth(1 - u, .69, .95)
-    const rim = mix(sand, patina, .87 * smooth(abs(v - .5), .14, .28))
-    const tint = mix(honey, rim, stripe * (.52 + .46 * tile))
-    if (inside) tint.multiplyScalar(.44)
-    return [ring * sin(longitude), ring * cos(longitude) - spine, r * sin(latitude), tint]
-  }
-  skin.patch(rows, columns, true, (u, v) => sample(u, v, 0))
-  // Round the exposed rear lip over a darker return.
-  skin.patch(tier ? 1 : 2, columns, true, (u, v) => sample(.055 * (1 - u) ** 2, v, .017 * (1 - u)))
-  skin.patch(1, columns, true, (u, v) => sample(1 - .08 * u, v, .018 * u))
-  return skin.finish()
+  if (ctx.batch) ctx.batch.add(root, false, [plates(0), plates(1), plates(2)],
+    { root, frame: new T.Matrix4(), bones: back, rests: back.map(b => restOf(b, root)) })
+  else root.add(new T.Mesh(plates(0), ctx.palette.fur))
 }
 
-function paw(ctx: Coat, parent: Group, side: number, fore: boolean) {
-  const hip = joint(parent, fore ? 'Forepaw' : 'Hind paw', fore ? .189 : -.172, -.061, side * .121)
-  sculpt(ctx, hip, 'Soft pads', (s, tier) => {
-    const profile = [[0, .034, 0, .044], [-.018, -.025, 0, .059],
-      [-.038, -.096, 0, .037], [-.013, -.145, 0, .044],
-      [.03, -.159, 0, .04, .058], [.084, -.163, 0, .023, .043]]
-    s.loft(tier === 2 ? [profile[0], profile[2], profile[5]] : profile,
-      (_, top, _edge, t) => mix(velvet, ochre, smooth(t, .55, .95) * (.78 + .16 * top)),
-      { rings: [9, 5, 4][tier], steps: tier ? 1 : 2 })
-    if (tier) return
-    for (const toe of [-1, 0, 1]) {
-      s.oval([.078, -.164, .033 * toe], [.029, .022, .021], 0xe29c60, 0, 4)
-    }
-  })
-  return (p: TumblerPose, stand: number) => {
-    const c = p.curl
-    const phase = p.stride + (side === (fore ? 1 : -1) ? PI : 0)
-    const walk = p.trot * (1 - stand) * (1 - c)
-    hip.position.y = -.061 + .034 * max(0, sin(phase)) * walk + .05 * c
-    hip.position.x = (fore ? .189 : -.172) * (1 - c) + .064 * cos(phase) * walk
-    hip.rotation.z = .18 * cos(phase) * walk - (fore ? stand * .84 : 0)
-    hip.scale.setScalar(1 - .9 * smooth(c, 0, .64))
+function torso(ctx: Coat, root: T.Group, back: T.Group[]) {
+  const hold = strand(root, back[0], back.slice(1).map((bone, i) => ({
+    bone, at: new V(station(i + .5), 0, 0), way: new V(1, 0, 0), soft: .064,
+  })))
+  const body = new Sculpt(ctx, root, 'Tawny underside', false, hold)
+  body.loft([[-.301, .015, 0, .038, .08], [-.245, -.008, 0, .081, .165],
+    [-.17, -.009, 0, .096, .197], [-.075, -.009, 0, .104, .212], [.052, -.01, 0, .104, .212],
+    [.18, -.005, 0, .094, .193], [.254, .002, 0, .081, .162], [.308, .008, 0, .046, .085]],
+  (_, top, flank) => mix(cream, velvet, smooth(top + .06 * cos(8 * flank), -.78, -.08)),
+  { rings: 10, nearRings: 16, fixedUp: [0, 1, 0] })
+  body.finish(true)
+}
+
+function head(ctx: Coat, root: T.Group, shoulder: T.Group) {
+  const neck = joint(shoulder, 'Nape', -.026, -.027)
+  const face = joint(neck, 'Brow', .11)
+  const nose = joint(face, 'Nose', .182, -.029)
+  const gaze = joint(face, 'Gaze', .072, .012)
+  const nape = new Sculpt(ctx, neck, 'Throat', false, strand(root, shoulder, [
+    { bone: neck, at: new V(.233, 0, 0), way: new V(1, 0, 0), soft: .05 },
+    { bone: face, at: new V(.332, 0, 0), way: new V(1, 0, 0), soft: .043 },
+  ]))
+  nape.loft([[-.028, 0, 0, .079, .125], [.023, 0, 0, .083, .114], [.079, 0, 0, .074, .094],
+    [.135, .003, 0, .05, .066]], (_, top) => mix(cream, clay, smooth(top, -.63, .42)),
+  { rings: 8, nearRings: 12 })
+  nape.finish(true)
+  const skull = new Sculpt(ctx, face, 'Cheeks', false, fixed(root, face))
+  skull.loft([[-.045, 0, 0, .042, .059], [-.008, .003, 0, .078, .091],
+    [.042, .005, 0, .079, .092], [.079, 0, 0, .068, .079], [.115, -.015, 0, .048, .057],
+    [.155, -.024, 0, .035, .041], [.174, -.028, 0, .024, .031]],
+  (p, top, flank) => {
+    const mask = smooth(abs(flank), .6, .96) * (1 - smooth(p.x, .065, .133))
+    const cheek = mix(cream, velvet, mask * smooth(top, -.62, .14))
+    return mix(mix(cheek, ochre, smooth(top, .28, .8)), ink, smooth(p.x, .15, .174))
+  }, { rings: 11, nearRings: 16 })
+  const eyes = new Sculpt(ctx, gaze, 'Lidded eyes', true, fixed(root, gaze))
+  for (const side of sides) {
+    skull.oval([.003, .049, side * .074], [.024, .031, .022], 0xb95935, .42, 7, true)
+    skull.oval([.011, .056, side * .086], [.013, .017, .011], 0xffb376, .48, 5, 'only')
+    skull.loft([[.045, .015, side * .085, .003], [.068, .032, side * .081, .007],
+      [.094, .018, side * .069, .004]], clay, { rings: 6, steps: 2, near: 'only' })
+    eyes.oval([0, 0, side * .076], [.023, .022, .016], 0x231423, 0, 8, true)
+    eyes.oval([.009, .008, side * .088], [.004, .004, .004], 0xfff4d4, 0, 5, 'only')
   }
+  skull.oval([.169, -.024, 0], [.017, .019, .032], 0x34212a, -.16, 8, true)
+  skull.finish(true)
+  eyes.finish(true)
+  return { nose, neck, face, gaze }
+}
+
+function tailFan(ctx: Coat, root: T.Group, rump: T.Group) {
+  const tail = joint(rump, 'Tail brace', -.061, -.018)
+  const brush = new Sculpt(ctx, tail, 'Tail rings', false, fixed(root, tail))
+  brush.loft([[-.208, 0, 0, .012, .019], [-.173, 0, 0, .029, .035], [-.111, .008, 0, .042, .045],
+    [-.042, .007, 0, .055, .068], [.041, 0, 0, .056, .088], [.076, 0, 0, .028, .052]],
+  (_, top, _side, t) => mix(clay, sand, .17 + .32 * cos(PI * 5 * t) ** 6 + .14 * top),
+  { rings: 8, nearRings: 11 })
+  brush.finish(true)
+  return tail
+}
+
+const upper = .112, lower = .11, ankle = .031
+function limb(ctx: Coat, root: T.Group, spineBone: T.Group, sign: number, side: number) {
+  const fore = sign > 0
+  const hip = joint(spineBone, fore ? 'Shoulder' : 'Hip', .03 * sign, -.074, side * .124)
+  const knee = joint(hip, fore ? 'Elbow' : 'Knee', 0, -upper)
+  const wrist = joint(knee, fore ? 'Wrist' : 'Ankle', 0, -lower)
+  const down = new V(0, -1, 0)
+  const limb = new Sculpt(ctx, hip, 'Velvet folds', false, strand(root, spineBone, [
+    { bone: hip, at: new V(0, -.069, 0), way: down, soft: .042 },
+    { bone: knee, at: new V(0, -.074 - upper, 0), way: down, soft: .039 },
+    { bone: wrist, at: new V(0, -.074 - upper - lower, 0), way: down, soft: .026 },
+  ]))
+  limb.loft([[0, .043, 0, .047], [0, .006, 0, fore ? .054 : .063, .049],
+    [0, -.06, 0, .051, .044], [0, -upper, 0, .039], [0, -.163, 0, .036],
+    [0, -.208, 0, .029], [0, -.23, 0, .023], [.041, -.237, 0, .015, .022]],
+  (_, _top, _side, t) => mix(velvet, ochre, .17 + .45 * t), { rings: 8, nearRings: 9 })
+  limb.finish(true)
+  const foot = new Sculpt(ctx, wrist, fore ? 'Folded fingers' : 'Pads', false, fixed(root, wrist))
+  foot.loft([[-.03, -.001, 0, .014, .018], [-.012, -.003, 0, .027, .031],
+    [.025, -.008, 0, .023, .038], [.056, -.011, 0, .012, .029]],
+  (_, top, _side, t) => mix(velvet, sand, .34 + .21 * top + .21 * t),
+  { rings: 8, nearRings: 9, near: true })
+  for (const toe of [-1, 0, 1]) {
+    const z = toe * .02
+    foot.loft([[.033, -.005, z, .011], [.052, -.008, z, .012], [.063, -.017, z, .005]],
+      0xffce8d, { rings: 5, steps: 1, near: 'only' })
+  }
+  foot.finish(true)
+  return { hip, knee, wrist, sign, side }
 }
 
 export const rustTumbler: TumblerBuilder = (ctx, root) => {
-  const wheel = joint(root, 'Rust tumbler', 0, .26)
-  const body = joint(wheel, 'Breast')
-  const belly = sculpt(ctx, body, 'Velvet belly', (s, tier) => {
-    const profile = [[-.396, 0, 0, .036, .042], [-.309, -.004, 0, .111, .151],
-      [-.174, 0, 0, .158, .188], [0, .009, 0, .169, .195], [.173, .002, 0, .157, .184],
-      [.305, -.01, 0, .127, .139], [.375, -.015, 0, .064, .072]]
-    s.loft(tier === 2 ? [profile[0], profile[1], profile[3], profile[5], profile[6]] : profile,
-      (_, top, flank) => mix(cream, velvet, smooth(top + .1 * cos(13 * flank), -.75, .02)),
-      { rings: [13, 8, 4][tier], steps: tier ? 1 : 2 })
-  })
-  const bands = Array.from({ length: 8 }, (_, i) =>
-    part(ctx, body, 'Rolling shield ' + i, tier => saddle(tier, i)))
-  const face = joint(body, 'Head')
-  const nose = joint(face, 'Nose', .192, -.039)
-  sculpt(ctx, face, 'Mask and cheeks', (s, tier) => {
-    const profile = [[-.085, 0, 0, .064], [-.033, .003, 0, .109, .127],
-      [.045, .008, 0, .121, .13], [.109, -.006, 0, .098, .106],
-      [.154, -.024, 0, .058, .073], [.183, -.04, 0, .034, .047]]
-    s.loft(tier === 2 ? [profile[0], profile[2], profile[3], profile[5]] : profile,
-      (p, top, flank) => {
-        const cap = smooth(top, .22, .78)
-        const cheek = mix(cream, velvet, smooth(abs(flank), .61, .98) * (1 - smooth(p.x, .1, .157)))
-        return mix(mix(cheek, ochre, cap), velvet, smooth(p.x, .159, .184))
-      }, { rings: [14, 7, 4][tier], steps: tier ? 1 : 2 })
-    if (tier === 2) return
-    if (!tier) s.oval([.178, -.037, 0], [.014, .023, .043], 0x372028, 0, 6)
-    for (const side of sides) {
-      s.oval([.006, .074, side * .106], [.037, .046, .033], 0xbc633a, .31, tier ? 4 : 7)
-      if (!tier) s.oval([.013, .08, side * .127], [.019, .027, .014], 0xf3ac76, .33, 5)
-    }
-  })
-  const eyes = joint(face, 'Blink', .104, .027)
-  sculpt(ctx, eyes, 'Amber eyes', (s, tier) => {
-    for (const side of sides) {
-      const z = .093 * side
-      s.loft([[-.028, 0, z, .011], [.001, 0, z, .035], [.033, 0, z, .012]],
-        (_, top) => mix(color(0x170f20), color(0x995434), max(0, -top) * .65),
-        { rings: [10, 6, 3][tier], steps: tier ? 1 : 3 })
-      if (tier === 2) continue
-      s.oval([.024, .014, z + side * .015], [.008, .009, .008], 0xfffbea, 0, tier ? 4 : 6)
-      if (!tier) s.oval([.018, -.008, z + side * .024], [.004, .004, .004], 0xffb855, 0, 4)
-    }
-  }, true)
-  const tail = joint(body, 'Tail brace')
-  sculpt(ctx, tail, 'Rounded tail scales', (s, tier) => {
-    const profile = [[-.257, .004, 0, .014, .029], [-.216, .02, 0, .039, .049],
-      [-.134, .014, 0, .048, .065], [-.072, 0, 0, .065, .077], [.04, .004, 0, .082, .103]]
-    s.loft(tier === 2 ? [profile[0], profile[2], profile[4]] : profile,
-      (_, top, _side, t) => mix(clay, sand, .15 + .42 * cos(PI * 4 * t) ** 4 + .13 * top),
-      { rings: [10, 6, 4][tier], steps: tier ? 1 : 2 })
-  })
-  const paws = sides.flatMap(side => [paw(ctx, body, side, true), paw(ctx, wheel, side, false)])
+  const wheel = joint(root, 'Rolling centre', 0, radius)
+  const body = joint(wheel, 'Breast', 0, -radius)
+  const back = Array.from({ length: 8 }, (_, i) => joint(body, 'Saddle ' + i, station(i)))
+  shell(ctx, root, back)
+  torso(ctx, root, back)
+  const { nose, neck, face, gaze } = head(ctx, root, back[6])
+  const tail = tailFan(ctx, root, back[1])
+  const feet = sides.flatMap(side => [limb(ctx, root, back[2], -1, side), limb(ctx, root, back[5], 1, side)])
   return {
     radius, length: 1.08, nose,
-    pose(p) {
-      const c = p.curl, open = 1 - c, stand = p.stand * open
-      const pitch = stand * 1.04
-      const turn = .127 + (arc - .127) * c
-      const bend = spine * arc / turn
-      const rise = .1 + .035 * c
-      // The leading and trailing shields swing through the lowest point
-      // before they meet. Lift the hub just enough to clear the sand.
-      const low = rise - bend + (bend - spine) * cos(turn * 3.5) +
-        radius * min(0, cos(min(PI, turn * 3.5 + .5)))
-      wheel.position.y = max(.26 - .01 * c, -low)
-      // A completed turn must not unwind through the opening animation.
-      wheel.rotation.z = -Math.atan2(sin(p.roll), cos(p.roll)) * smooth(c, .98, 1)
-      body.rotation.z = pitch
-      body.position.set(.225 * (cos(pitch) - 1) - .071 * sin(pitch),
-        .225 * sin(pitch) + .071 * (cos(pitch) - 1), 0)
-      for (let i = 0; i < bands.length; i++) {
-        const angle = (i - 3.5) * turn
-        // The hoop's centre sits `spine` under its anchor: hold it still while the hoop shrinks.
-        const hug = 1 - stand * (1 - standHug[i])
-        bands[i].position.set(bend * sin(angle), rise + bend * (cos(angle) - 1) + spine * (hug - 1), 0)
-        bands[i].rotation.z = -angle
-        bands[i].scale.set(1, hug, hug)
+    pose(p: TumblerPose) {
+      const c = p.curl, stand = p.stand * (1 - c), tilt = 1.08 * stand
+      const turn = .164 + (arc - .164) * c
+      const bend = step / (2 * sin(turn * .5))
+      const floor = bend - (bend - spine) * cos(turn * 3.5) - radius * cos(turn * 3.5 + arc / 2)
+      const apex = max(floor, .324 + .056 * c + .025 * sin(PI * c))
+      for (let i = 0; i < back.length; i++) {
+        const a = (i - 3.5) * turn
+        back[i].position.set(bend * sin(a), apex - bend * (1 - cos(a)), 0)
+        back[i].rotation.z = -a
       }
-      belly.scale.set(1 - .48 * c, 1 + .15 * c, 1 + .095 * c)
-      const hide = smooth(c, 0, .79)
-      face.position.set(.378 * (1 - smooth(c, 0, FACE_TUCKED)), -.026 + .016 * stand, 0)
-      face.scale.setScalar(1 - .85 * hide)
-      face.rotation.set(0, -p.yaw * open, p.pitch * open - .84 * pitch, 'ZYX')
-      eyes.scale.y = 1 - .96 * p.blink
-      tail.position.set(-.302 * open, -.044, 0)
-      tail.rotation.z = .5 * open - pitch + .02 * stand
-      tail.scale.setScalar(1 - .85 * hide)
-      for (const posePaw of paws) posePaw(p, stand)
+      const pelvis = back[2]
+      const hx = pelvis.position.x - .03 * cos(1.5 * turn) + .074 * sin(1.5 * turn)
+      const hy = pelvis.position.y - .03 * sin(1.5 * turn) - .074 * cos(1.5 * turn)
+      body.rotation.z = tilt
+      body.position.set(hx * (1 - cos(tilt)) + hy * sin(tilt), hy * (1 - cos(tilt)) - hx * sin(tilt) - radius, 0)
+      const tuck = smooth(c, .04, .9)
+      neck.position.set(-.026 - .02 * tuck, -.027 + .016 * tuck, 0)
+      neck.rotation.z = -.27 + .43 * tuck + .23 * stand
+      const angle = -.2 * (1 - tuck) - 2.48 * tuck + p.pitch * (1 - tuck)
+      face.rotation.set(0, -p.yaw * (1 - tuck), angle - tilt + 2.5 * turn - neck.rotation.z, 'ZYX')
+      gaze.position.x = .072 - .019 * p.blink
+      gaze.scale.y = 1 - .98 * p.blink
+      tail.position.set(-.061 + .124 * tuck, -.018 + .041 * tuck, 0)
+      tail.rotation.z = .12 - .98 * stand + .017 * tuck
+      for (const { hip, knee, wrist, sign, side } of feet) {
+        const arm = sign > 0 ? stand : 0
+        const phase = p.stride + (side === sign ? PI : 0)
+        const swing = p.trot * (1 - stand) * (1 - c)
+        const gather = smooth(c, .02, .8)
+        const x = .047 * cos(phase) * swing
+        const drop = hy - ankle - .037 * max(0, sin(phase)) * swing
+        const reach = Math.hypot(x, drop)
+        const a = Math.atan2(x, drop) - sign * Math.acos(min(1, (reach * reach + upper * upper - lower * lower) / (2 * upper * reach)))
+        const b = a + sign * Math.acos(max(-1, min(1, (reach * reach - upper * upper - lower * lower) / (2 * upper * lower))))
+        const shoulder = a * (1 - gather) + .81 * sign * gather + .6 * arm
+        const shin = b * (1 - gather) - 1.4 * sign * gather + .82 * arm
+        hip.rotation.z = shoulder - tilt + sign * 1.5 * turn
+        knee.rotation.z = shin - shoulder
+        wrist.rotation.z = 1.65 * gather - .52 * arm - shin
+      }
     },
   }
 }
