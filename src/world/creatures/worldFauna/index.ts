@@ -34,7 +34,7 @@ import { registerWildlifeSource } from '../../wildlifeRegistry'
 import { CREATURE_SOUND_HOOVES, CREATURE_SOUND_LOON, LOON_SLOT_SECONDS, emitCreatureSound, loonCalls } from '../../creatureSounds'
 import { nearestImage, wrapDelta } from '../../../../shared/wrap'
 import { joint, materials, randomStream, scenery, type Ground } from './sculpt'
-import { FaunaBatch } from './batch'
+import { FaunaBatch, type ShieldEllipsoid } from './batch'
 import {
   faunaDetail, faunaRange, faunaShield, faunaShieldBounce, goatAhead, goatBands, goatHeed, goatLinger, goatPace, goatScurry, goatsDrawn,
 } from '../../../../shared/faunaParams'
@@ -120,6 +120,8 @@ interface Shielded {
   shieldRz: number
   shieldOffsetX: number
   shieldOffsetY: number
+  /** A goat's visible shell follows its hooves. Contact stays at the fitted body radius. */
+  shell?: ShieldEllipsoid
   /**
    * For one whose field takes shots but never moves a vehicle: the vehicles touching it now, each of
    * which lit the field once, when it arrived.
@@ -177,6 +179,28 @@ interface Deer extends Watcher, Shielded, CreatureTripState {
   /** The trip whose first steps have been heard (creatureSounds.ts). */
   stepped?: CreatureVisit
 }
+/** The static fit covers the horns and muzzle. On a slope a hind hoof can
+ * trail both below and behind it. Test the four soles in that same frame,
+ * including the tip and half width of the cloven hoof. Keep the largest
+ * reach for the rest of a flash so the glass never pumps with the stride. */
+function coverHooves(goat: Deer): void {
+  const { shell, pose, shieldRx: rx, shieldRy: ry, shieldRz: rz } = goat
+  if (!shell) return
+  const scale = goat.member.spec.scale
+  let q = goat.shieldVisual ? (shell.rx / rx) ** 2 : 1
+  for (const foot of pose.feet) {
+    const dx = foot.x - pose.x, dz = foot.z - pose.z
+    const x = Math.abs(dx * pose.hx + dz * pose.hz - shell.offsetX) + .08 * scale
+    const y = Math.abs(foot.y - pose.y - shell.offsetY) + .06 * scale
+    const z = Math.abs(dz * pose.hx - dx * pose.hz) + .05 * scale
+    q = Math.max(q, (x / rx) ** 2 + (y / ry) ** 2 + (z / rz) ** 2)
+  }
+  const k = Math.sqrt(q)
+  shell.rx = k * rx
+  shell.ry = k * ry
+  shell.rz = k * rz
+}
+
 // In family order: the doe leads, her fawn follows, the buck brings up the rear.
 const DEER = [['Mule deer doe','doe',0x5eb82], ['Spotted fawn','fawn',0x31de4], ['Mule deer buck','buck',0xd5089]] as const
 // In GOAT_MEMBERS order: how soon each makes up its mind about a vehicle. They do not all move at once.
@@ -779,7 +803,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       if (newPulse) target.lastShieldPulseSeq = target.shieldState.pulseSeq
       const visual = target.shieldVisual ??= acquireCreatureShield()
       visual.update(dt, seconds, target.shieldState, shieldActor.x + shieldOffX, shieldActor.y, shieldActor.z + shieldOffZ,
-        target.shieldRx, target.shieldRy, target.shieldRz, yaw, cheap)
+        target.shell?.rx ?? target.shieldRx, target.shell?.ry ?? target.shieldRy, target.shell?.rz ?? target.shieldRz, yaw, cheap)
       if (!visual.mesh.visible) {
         releaseCreatureShield(visual)
         target.shieldVisual = undefined
@@ -1088,6 +1112,10 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       // One in the way takes a few steps aside, or its field lifts it clear when a walk will not do.
       let dodging = false
       if (of.sidesteps) {
+        // After a clock jump the old bubble's foot offsets belong to a
+        // different place. Never integrate the whole gap as one sidestep.
+        const restartRide = dt >= .6 && faunaShield.value > 0
+        if (restartRide) deer.ride = undefined
         const ride = deer.ride ??= newBubbleRide(), { species, scale } = member.spec
         // With one parked near it knows where its own way leads, and makes room before it sets off. A few times a second will do.
         if (!rammers.some(v => Math.hypot(v.vx,v.vz) < goatHeed.value && distW(pose.x,pose.z,v.x,v.z) < FURTHEST)) deer.way = deer.looked = undefined
@@ -1101,7 +1129,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
         dodging = stepBubbleRide(ride,pose,{
           way: deer.way, now: shown,
           radius: species.radius*scale, scale, ahead: goatAhead.value*PROMPT[index], pace: goatPace.value, least: goatHeed.value, field: faunaShield.value > 0, band: companions, self: index,
-        },rammers,paused || frozen ? 0 : dt,dxW,(dx,dz) => land(pose.x+dx,pose.z+dz)-land(pose.x,pose.z))
+        },rammers,paused || frozen || restartRide ? 0 : dt,dxW,(dx,dz) => land(pose.x+dx,pose.z+dz)-land(pose.x,pose.z))
         if (dodging) applyBubbleRide(ride,member,land,pose)
       }
       const distance = dist2W(eye.x, eye.z, pose.x, pose.z) + (eye.y - pose.y) ** 2
@@ -1115,6 +1143,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
         continue
       }
       shieldOffX = of === goatHerd ? of.offsetX : tileOffsetX; shieldOffZ = of === goatHerd ? of.offsetZ : tileOffsetZ
+      if (of === goatHerd) coverHooves(deer)
       if (!paused) syncShield(deer,pose.x,pose.y,pose.z,pose.yaw,dodging && !deer.ride!.carried,dt,simTime,vehicles,mobile || distance > 55*55)
       applyCreaturePose(deer.rig,member,pose)
       root.position.x += of.offsetX; root.position.z += of.offsetZ
@@ -1537,6 +1566,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
     target.shieldRy = fitted.ry
     target.shieldRz = fitted.rz
     target.shieldRadius = fitted.radius
+    if (from === goatBatch) target.shell = fitted
     root.userData.shieldBounds = fitted
   }
   shown = 0
