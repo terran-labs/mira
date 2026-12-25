@@ -20,13 +20,16 @@ import { groundIsHeld } from '../../src/world/terrain/heldGround'
 import { SCULPT, sculptPass } from '../../src/world/terrain/sculpt'
 
 const SIZE = 1024
-/** Land to the west and a shallow sea, three metres deep, to the east. The beach climbs one in five. */
-const bed = (x: number): number => Math.max(-3, Math.min(4, (40 - wrapCoord(x, SIZE)) * 0.2 - 3))
-/** The landing is on that land and looks out to sea. The land is all road, so the arch must stand in the water. */
+/** Flat land to the west, four metres over the sea, and a sea bed three metres under it to the east. */
+const bed = (x: number): number => wrapCoord(x, SIZE) < 30 ? 4 : -3
+/**
+ * The landing is on that land and looks out to sea. There is a road everywhere but round one place 120 m
+ * offshore, so the arch can stand nowhere else: near a beach it takes the shallows, a few metres from land.
+ */
 const COAST: ArchGround = {
   size: SIZE, landing: { x: 0, z: 0, heading: -Math.PI / 2 },
   heightAt: bed, liquidAt: x => bed(x) < 0 ? 0 : -Infinity,
-  structureClearance: () => 999, buildingsAt: () => {}, roadDistance: x => bed(x) < 0 ? 999 : 0,
+  structureClearance: () => 999, buildingsAt: () => {}, roadDistance: (x, z) => Math.hypot(x - 150, z) < 10 ? 999 : 0,
 }
 const wet = archSite(COAST, 'archipelago', 1), FOOT = wet.causeway!
 const { causeway: _, ...forgotten } = wet
