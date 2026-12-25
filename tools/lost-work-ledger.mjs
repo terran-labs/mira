@@ -344,6 +344,7 @@ async function readRecord({ root, out, state, memory, start }) {
   if (rescued && places && !marked) problems.push({ source: 'the closed places', text: 'No commit on this disk was compared with GitHub: the worktrees have not been read since the list of closed places was made or changed.' })
   record.shut = places?.length || told?.places ? { places: places?.length ?? told.places, ...(marked && { commits: told.commits, files: told.files, copies: told.copies ?? 0, withCopies: told.withCopies ?? 0, fileCopies: told.fileCopies ?? 0 }) } : null
   record.scratched = told?.scratched?.length ?? 0
+  record.lost = rescue?.nexus?.trouble?.length ?? 0 // as of the last backup, which is the only one that asks
   record.compared = marked
   const uncompared = (error) => {
     record.compared = false
@@ -495,7 +496,7 @@ async function main(argv) {
   }
   const accepted = Object.fromEntries((record.accepted ?? []).map((a) => [a.branch, { sha: a.sha, seenAt: a.seenAt ?? (memory.memory?.accepted ? record.now : null) }]))
   const hidden = (record.hidden ?? []).reduce((n, h) => ({ ...n, [h.verdict]: (n[h.verdict] ?? 0) + 1 }), {})
-  const data = { version: 1, at: new Date(record.now).toISOString(), seconds: Math.round((Date.now() - started) / 1000), headline: verdict.headline, stopped: verdict.stopped, stoppers: verdict.stoppers, start: start?.at ?? null, backlog: verdict.backlog, older: verdict.older, shut: record.shut, scratched: record.scratched, counts: verdict.counts,
+  const data = { version: 1, at: new Date(record.now).toISOString(), seconds: Math.round((Date.now() - started) / 1000), headline: verdict.headline, stopped: verdict.stopped, stoppers: verdict.stoppers, start: start?.at ?? null, backlog: verdict.backlog, older: verdict.older, shut: record.shut, scratched: record.scratched, lost: record.lost, counts: verdict.counts,
     problems: record.problems, actions, beta: record.beta, treesAt: record.treesAt, oldestReadAt: record.oldestReadAt, compared: record.compared, nexusAt: record.nexusAt, hidden, meant: (record.hidden ?? []).filter((h) => h.verdict === 'meant').map((h) => ({ job: h.job, issue: h.issue, words: String(h.meantToFail).slice(0, 200) })), accounts: record.accounts, rows: verdict.rows, triage: triage(verdict.rows), asks, skipped: record.asked?.skipped, worktrees: record.worktrees,
     memory: { firstAt: record.firstAt, nudged, accepted, asks: record.asked ? { quoted: record.asked.quoted, issues: [...record.asked.issues], readAt: record.asked.readAt } : memory.memory?.asks } }
   for (const [file, text] of [[dataFile, JSON.stringify(data, null, 1)], [join(out, 'ledger.html'), page(data)]]) writeWhole(file, text)

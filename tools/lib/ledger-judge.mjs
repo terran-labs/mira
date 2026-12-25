@@ -51,6 +51,12 @@ export const firstLine = (d, now = Date.now()) => (now - (d.waiting ?? 0) < DEFA
  */
 export const scratchedText = (count) => `${count} work branch${count > 1 ? 'es hold' : ' holds'} commits on this Mac only that nobody saves, so this line is red. The local rescue names ${count > 1 ? 'them' : 'it'}. `
 
+/**
+ * Saved archives that the last backup found gone or changed on Nexus: what was in them may be on this Mac only, however safe its
+ * rows look. Only how many, as above. It stops nothing: whether work is lost is not known until somebody has looked.
+ */
+export const lostText = (count) => `${count} saved archive${count > 1 ? 's' : ''} on Nexus ${count > 1 ? 'are' : 'is'} gone or changed, so this line is red. The local rescue names ${count > 1 ? 'them' : 'it'}. `
+
 /** What was on one disk only before the rule started, and until when it does not count. */
 export const backlogText = (b) => `Not counted until ${when(b.until)}: ${rowsOf(b)} on one disk only from before the start. With commits, waiting for a push or a decision to drop them: ${b.push}. Files only, waiting for the backup: ${b.backup}.`
 
@@ -388,7 +394,7 @@ export function judge(record, overrides = {}) {
   const buts = [unseen.length && `this page has no recent reading of ${unseen.join(' or ')}`, backlog && `${rowsOf(backlog)} from before the start ${rowsOf(backlog) === '1 row' ? 'does' : 'do'} not count until ${when(backlog.until)}`].filter(Boolean)
   // Said apart, so that they cannot pile up unseen (the coordinator).
   const faults = rows.filter((r) => r.known).length, apart = faults ? `. ${faults} known fault${faults > 1 ? 's' : ''} parked` : ''
-  const headline = (record.scratched ? scratchedText(record.scratched) : '') + (stops.length ? `New work is stopped: ${stops.join(', and ')}` : `New work may start${buts.length ? `, but ${buts.join(', and ')}` : ''}`) + apart
+  const headline = (record.lost ? lostText(record.lost) : '') + (record.scratched ? scratchedText(record.scratched) : '') + (stops.length ? `New work is stopped: ${stops.join(', and ')}` : `New work may start${buts.length ? `, but ${buts.join(', and ')}` : ''}`) + apart
   return { headline, stopped: stops.length > 0, stoppers: stoppers.map((r) => r.key), backlog, older, rows, counts, attention: (issue) => attention({ issue }, null) }
 }
 

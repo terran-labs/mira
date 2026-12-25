@@ -66,7 +66,7 @@ summary{cursor:pointer;font-weight:600;padding:12px 0;font-size:1.05rem}.n{color
 #old{display:none}
 </style></head><body><main>
 <p class="problem" id="old"></p>
-<h1 class="${data.stopped || data.scratched ? 'no' : 'yes'}">${data.waiting ? `<span id="wait">${esc(waitsText(data))}</span>` : ''}${esc(data.headline)}</h1>
+<h1 class="${data.stopped || data.scratched || data.lost ? 'no' : 'yes'}">${data.waiting ? `<span id="wait">${esc(waitsText(data))}</span>` : ''}${esc(data.headline)}</h1>
 <p class="dim">Built ${esc(when(now))} Pacific in ${data.seconds} seconds.${data.beta ? ` Newest beta: ${esc(data.beta.version)}.` : ''}</p>
 ${data.backlog ? `<p class="problem" id="backlog">${esc(backlogText(data.backlog))}</p>` : ''}
 ${data.older ? `<p class="problem" id="older">${esc(olderText(data.older))}</p>` : ''}
