@@ -151,6 +151,23 @@ export const postSunGlareReach = defineParam({ id: 'post.sunGlareReach', label: 
 export const postFlare = defineParam({ id: 'post.flare', label: 'Lens streak and ghosts', group: g, scope: c, default: 0.5, min: 0, max: 2, step: 0.05, deferred: true })
 
 export const postMotionBlur = defineParam({ id: 'post.motionBlur', label: 'Motion blur (shutter)', group: g, scope: c, default: 1, min: 0, max: 1.5, step: 0.05, deferred: true })
+/**
+ * Issue 824: how long a frame may take before the picture's history (clouds, fog, anti-aliasing) is thrown away
+ * as if the camera had jumped. A long frame is not a jump: the view is checked for one on its own (40 m or
+ * about 50 degrees in a frame), and a tab that was hidden clears history when it returns. At 0.25 s, as before
+ * issue 954, every hitch in play (a shader built at a quality step, a busy phone) blinked the whole sky for a
+ * few frames; at 1 s one slow frame never does. A preview: the default stays at 0.25 s, today's rule, until
+ * the owner has seen a capture of it.
+ */
+export const postHistoryGap = defineParam({ id: 'post.historyGap', label: 'Longest frame that keeps picture history (s)', group: g, scope: c, default: 0.25, min: 0.25, max: 4, step: 0.25 })
+/**
+ * Issue 954: seconds the marched clouds and the sky dome's painted clouds take to hand over when a graphics
+ * level crosses the line where the march exists. Both are drawn for that long and their shares add to 1
+ * (cloudHandover.ts). The mist volume and the headlight beams it draws cross with it. 0 swaps them all in one
+ * frame, as before. A preview: the default stays at 0 until the owner
+ * has seen a capture of the fade; 0.6 s is the length it was built and captured at.
+ */
+export const postCloudHandover = defineParam({ id: 'post.cloudHandover', label: 'Handover of clouds, mist and headlight beams at a level change (s)', group: g, scope: c, default: 0, min: 0, max: 3, step: 0.1 })
 export const postMotionNear = defineParam({ id: 'post.motionNear', label: 'Motion blur starts past (m)', group: g, scope: c, default: 14, min: 2, max: 60, step: 1 })
 
 export const postAO = defineParam({ id: 'post.ao', label: 'Ambient occlusion', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.05, deferred: true })
@@ -171,6 +188,8 @@ export const postCloudJitterTurn = defineParam({ id: 'post.cloudJitterTurn', lab
 export const postCloudSkyHistory = defineParam({ id: 'post.cloudSkyHistory', label: 'Cloud history kept over open sky while turning', group: g, scope: c, default: 1, min: 0, max: 1, step: 1 })
 /** Issue 709: where there is no cloud history yet (sky newly in view), show the neighbourhood's balanced mean instead of the raw march and its 2x2 stipple (0 raw, as before). */
 export const postCloudFreshSmooth = defineParam({ id: 'post.cloudFreshSmooth', label: 'Smooth cloud newly in view', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.25 })
+/** Issue 824: cloud history is kept when the cloud buffer changes size: a render scale step, a level's pixel ratio, a window resize (0 clears it each time, as before: a frame of the raw mean and about ten frames of settling over the whole sky). A preview: the default stays at 0 until the owner has seen a capture of it. */
+export const postCloudHistoryAcrossResize = defineParam({ id: 'post.cloudHistoryAcrossResize', label: 'Cloud history kept across a change of size', group: g, scope: c, default: 0, min: 0, max: 1, step: 1 })
 /** Issue 709: how much of far cloud's new sample is its balanced neighbourhood mean, which cancels the march's 2x2 phase pattern (0 the raw sample as before; near cloud already takes the mean). */
 export const postCloudFarSmooth = defineParam({ id: 'post.cloudFarSmooth', label: 'Smooth the march pattern in far cloud', group: g, scope: c, default: 0, min: 0, max: 1, step: 0.05 })
 /** When Auto reduces effects, smooth the low resolution cloud pass over open sky (#709). */
@@ -328,11 +347,20 @@ export const postFroxelSlices = defineParam({ id: 'post.froxelSlices', label: 'F
 export const postFroxelLampGain = defineParam<number>({ id: 'post.froxelLampGain', label: 'Froxel volume: beam brightness in mist', group: g, scope: c, default: 48, min: 0, max: 400, step: 1 })
 /** How much brighter a beam is seen looking back along it toward the lamp than from the side or behind (0 the same). */
 export const postFroxelLampForward = defineParam({ id: 'post.froxelLampForward', label: 'Froxel volume: forward scattering', group: g, scope: c, default: 0.25, min: 0, max: 0.95, step: 0.05 })
+/**
+ * How much of its painted cone a headlight keeps, seen from the side, where the froxel volume draws the
+ * beam too (#860). Light added up along the line of sight finds little depth across a beam, so from the
+ * side the volume alone is far dimmer than the cone. The part kept falls to almost nothing head on and
+ * from behind (cones.ts keptShare), where the two already match and more would be glare (#673). 0 keeps none.
+ */
+export const postFroxelBeamKeep = defineParam<number>({ id: 'post.froxelBeamKeep', label: 'Froxel volume: beam kept from the side (0 none, preview)', group: g, scope: c, default: 0, min: 0, max: 1, step: 0.05 })
 export const postVolumetricFogScale = defineParam({ id: 'post.volumetricFogScale', label: 'Volumetric fog resolution scale', group: g, scope: c, default: 0.3, min: 0.25, max: 0.35, step: 0.05, deferred: true })
 /** The pass's own mist, on top of the scene's haze: extinction per metre at sea level. It glows where the sun is on it. */
 export const postVolumetricFogDensity = defineParam({ id: 'post.volumetricFogDensity', label: 'Volumetric fog added mist at sea level (per m)', group: g, scope: c, default: 0.00035, min: 0, max: 0.004, step: 0.00005 })
 /** Metres above the sea over which the fog thins to a third: low pools it in valleys. */
 export const postVolumetricFogHeight = defineParam({ id: 'post.volumetricFogHeight', label: 'Volumetric fog height falloff (m)', group: g, scope: c, default: 200, min: 10, max: 600, step: 5 })
+/** Who draws the added mist (#954, world/weather/mistLayer.ts). Part of the post graph's key; a player's change is prepared behind the settings veil (core/quality.ts). */
+export const postMistMatch = defineParam<number>({ id: 'post.mistMatch', label: 'Added mist: 0 upper levels only, 1 every level, 2 none (preview)', group: g, scope: c, default: 0, min: 0, max: 2, step: 1, deferred: true })
 export const postVolumetricFogDistance = defineParam({ id: 'post.volumetricFogDistance', label: 'Volumetric fog reach (m)', group: g, scope: c, default: 900, min: 100, max: 1000, step: 10 })
 /** Henyey-Greenstein g: 0 scatters evenly, toward 1 the beams gather round the sun and the rest of the sky stays clear. */
 export const postVolumetricFogAnisotropy = defineParam({ id: 'post.volumetricFogAnisotropy', label: 'Volumetric fog forward scattering (g)', group: g, scope: c, default: 0.62, min: 0, max: 0.9, step: 0.01 })

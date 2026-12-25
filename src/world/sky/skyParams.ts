@@ -58,6 +58,15 @@ export const skyAtmoRaySteps = defineParam({ id: 'sky.atmoRaySteps', label: 'Atm
 /** Pre-march smooth planetary sky scattering into a 192x108 horizon-concentrated LUT (Hillaire 2020). 0 per-pixel, 1 LUT. */
 export const skyViewLut = defineParam({ id: 'sky.viewLut', label: 'Sky-View LUT (192x108)', group: 'Graphics', scope: 'client', default: 0, min: 0, max: 1, step: 1 })
 /**
+ * The painted deck (issue 954, paintedDeck.ts): at the levels that do not march clouds, the dome paints
+ * the march's own deck from the same weather map, shape noise, wind drift and light. 0 keeps the dome's
+ * own noise clouds; 1 two taps lit flat; 2 the same with shaded bases and a silver rim; 3 three taps
+ * with depth through the slab. A look the owner has not picked yet, so 0, the same on beta and production.
+ */
+export const skyPaintedDeck = defineParam<number>({ id: 'sky.paintedDeck', label: 'Painted cloud deck: 0 dome clouds, 1 flat, 2 shaded, 3 depth (preview)', group: 'Graphics', scope: 'client', default: 0, min: 0, max: 3, step: 1, deferred: true })
+/** How soft the painted deck's cloud edges are, in the shape noise's own units: the march softens a long step the same way. */
+export const skyPaintedDeckSoftness = defineParam({ id: 'sky.paintedDeckSoftness', label: 'Painted cloud deck edge softness', group: 'Graphics', scope: 'client', default: 0.1, min: 0, max: 0.3, step: 0.01 })
+/**
  * Layers the aurora's shell is cut into (sky.ionosphereAurora, ionosphere.ts): a sky pixel
  * takes a step for each one its ray crosses, on a night with an aurora only. 0 draws the
  * dome's auroras instead. Set per quality level.

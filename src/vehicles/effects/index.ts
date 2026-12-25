@@ -3,7 +3,7 @@ import { params } from '../../../shared/params'
 import { fxLuminousEnergy, lightTwilightReadability, rigidCurve, underwaterReachScale, wingScan } from '../../../shared/previewParams'
 import {hotExposureDim} from '../skins/hotExposure'
 import {HeadlightFade,headlightScale,headlightsEnabled,headlightBrightness,headlightDrl} from './headlights'
-import {beginFroxelLamps,isFroxelVolumeEnabled} from '../../fx/post/froxelLamps'
+import {beginFroxelLamps,froxelBeamKeep,froxelBeamShare,froxelBeamsCross,isFroxelVolumeEnabled} from '../../fx/post/froxelLamps'
 import {type ConeHaze,MAX_CONES,beamFactorFor,createConeBatch,createConeHaze,hasCone,headlightCones,hideUnusedCones,setConeHandoff,writeVehicleCones,writeVehicleFroxelLamps} from './cones'
 import {MAX_SPREAD,SPOT_MATCH,groundHit,lampAxis,lampDepth,lampPoseFor,lampRangeScale,lampWetness,poseSpot,underwaterAmount,underwaterBeam,type LampPose} from './lamps'
 import {HeadlightSpot} from './headlightSpot'
@@ -294,6 +294,9 @@ class EffectWorld implements System {
       const waterSplit=mayHaveWaterSplit()
       let index=0
       const list=this.vehicleList
+      // Read here and not in update: PostChain sets a frame's share after update and before this draw, so the
+      // cones and the volume split a beam by the same number, however far one slow frame moved it (#954).
+      if(froxelBeamsCross())setConeHandoff(froxelBeamShare(),froxelBeamKeep())
       beginFroxelLamps(eye.x,eye.y,eye.z)
       for(let i=0;i<list.length;i++)index=list[i].writeCones(this.cones,index,list[i].coneLevel*gain,eye,waterSplit)
       hideUnusedCones(this.cones,index)
@@ -356,7 +359,7 @@ class EffectWorld implements System {
   private readonly coneEye=new T.Vector3()
   registerWarm(){
     // Keep sleeping ribbons registered. The covered draw exposes their live materials on both water halves.
-    this.unwarm=warmGear(this.game,[],undefined,()=>[this.marks.mesh,this.trails.mesh,this.cones,this.conesBeyond,this.pools.mesh,this.pools.beyond,...this.headlamps.meshes])
+    this.unwarm=warmGear(this.game,[],undefined,()=>[this.marks.mesh,this.trails.mesh,...this.lampMeshes()])
   }
   private hasLavaNow(): boolean {
     if (Number(params.get('terrain.dry')?.value ?? 0) > 0) return false
@@ -381,7 +384,17 @@ class EffectWorld implements System {
       yield ribbon.beyond
     }
   }
-  precompileQualityMeshes() { return this.precompileMeshes() }
+  // A climb taken outside play (a menu open) also prepares the beams, the ground light and the lamps' glass. The
+  // ground light is off up to High and on from Cinematic, and the beams are hidden from Cinematic up, where the fog
+  // volume draws them, until a shed brings them back (#860). The climb back in play to a level just left prepares nothing.
+  *precompileQualityMeshes(): Iterable<T.Mesh> {
+    yield* this.precompileMeshes()
+    yield* this.lampMeshes()
+  }
+  /** Everything that draws a vehicle's lights, both sides of the water. */
+  private lampMeshes(): T.Mesh[] {
+    return [this.cones, this.conesBeyond, this.pools.mesh, this.pools.beyond, ...this.headlamps.meshes]
+  }
   /** Replace the trail ring with one of `quads` (issue 650). The trails in flight are dropped. */
   private growTrails(quads:number){
     if(quads<=this.trails.capacity)return
@@ -543,8 +556,11 @@ class EffectWorld implements System {
       beginFroxelLamps(eye.x,eye.y,eye.z)
       for(let i=0;i<list.length;i++)if(list[i].writeFroxelLamps(list[i].coneLevel*gain))wetLamp=true
     }
-    setConeHandoff(froxelBeams)
-    const drawCones=conesOn && (!froxelBeams || wetLamp)
+    // While the volume fades the cones draw the rest of each beam, so none goes dark or doubles (#954).
+    const beamShare=froxelBeams?froxelBeamShare():0
+    setConeHandoff(beamShare,froxelBeamKeep())
+    // With post.froxelBeamKeep above 0 they also keep a part of every beam seen from the side (#860).
+    const drawCones=conesOn && (beamShare<1 || wetLamp || froxelBeamKeep()>0)
     const waterSplit=(drawCones||poolsOn)?mayHaveWaterSplit():false
     this.cones.visible=drawCones
     // The far half of the beams draws only while a beam drawn last frame reaches past the sea from

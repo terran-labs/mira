@@ -24,6 +24,10 @@ import { VEHICLE_KINDS } from '../../src/vehicles'
 import { qualityLevel } from '../../src/core/quality'
 import { params } from '../../shared/params'
 import { setFroxelVolumeEnabled } from '../../src/fx/post/froxelLamps'
+// For the fades at the end of this file (#954). Everything above them runs at the settings that ship.
+import { froxelLampDryShare } from '../../src/vehicles/effects/cones'
+import { setFroxelBeamShare } from '../../src/fx/post/froxelLamps'
+import { postCloudHandover, postFroxelBeamKeep } from '../../src/fx/post/params'
 
 const restore: (() => void)[] = []
 afterEach(() => { while (restore.length) restore.pop()!() })
@@ -118,5 +122,75 @@ describe('headlight cone colour applied once (#728)', () => {
     // The far half draws the same instances: it shares the geometry, and so the colour.
     expect(r.far.geometry).toBe(r.near.geometry)
     expect(r.near.geometry.getAttribute('coneColour')).toBeTruthy()
+  })
+})
+
+describe('headlight beams while the mist volume fades, with a handover length set (#954)', () => {
+  /**
+   * The rig above with a fade under way: the volume has `share` of each dry beam at the update and `drawn` at the
+   * draw. PostChain sets a frame's share between the two, so the batch is written again after it, for a second
+   * camera in the same place (one camera's batch is written once a frame).
+   */
+  function fading(kind: keyof typeof LAMP_POSES, lampHeight: number, opts: { froxel: boolean; night?: number; share?: number; drawn?: number }) {
+    const prev = { handover: postCloudHandover.value, keep: postFroxelBeamKeep.value }
+    restore.push(() => {
+      postCloudHandover.value = prev.handover
+      postFroxelBeamKeep.value = prev.keep
+      setFroxelBeamShare(1)
+    })
+    postCloudHandover.value = 0.6
+    // No cone kept beside the volume (#860), so what these count is the hand over alone.
+    postFroxelBeamKeep.value = 0
+    setFroxelBeamShare(opts.share ?? 1)
+    const r = rig(kind, lampHeight, { froxel: opts.froxel, night: opts.night ?? 1 })
+    setFroxelBeamShare(opts.drawn ?? opts.share ?? 1)
+    const camera = new T.PerspectiveCamera()
+    camera.position.set(-9, lampHeight + 1, 0)
+    camera.updateMatrixWorld(true)
+    r.near.onBeforeRender?.(undefined as never, undefined as never, camera, undefined as never, r.near.material as never, undefined as never)
+    return r
+  }
+
+  it.each(CONE_KINDS)('%s: a lamp 25 m down keeps its whole beam, by night and by day, whatever the volume shows', (kind) => {
+    for (const night of [1, 0]) {
+      const whole = fading(kind, -25, { froxel: false, night }).light(0)
+      expect(whole).toBeGreaterThan(0)
+      for (const share of [1, 0.3]) {
+        const r = fading(kind, -25, { froxel: true, night, share })
+        expect(r.near.visible).toBe(true)
+        expect(r.light(0)).toBeCloseTo(whole, 5)
+      }
+    }
+  })
+
+  it('leaves a dry lamp to the volume while the volume has the whole beam', () => {
+    expect(fading('buggy', 2, { froxel: true }).near.visible).toBe(false)
+  })
+
+  it('gives a dry lamp\'s cone what a fading volume does not draw, so the beam never goes dark or doubles', () => {
+    const whole = fading('buggy', 2, { froxel: false }).light(0)
+    expect(whole).toBeGreaterThan(0)
+    for (const share of [0, 0.3, 0.8]) {
+      const r = fading('buggy', 2, { froxel: true, share })
+      expect(r.near.visible).toBe(true)
+      expect(r.light(0) + whole * share).toBeCloseTo(whole, 5)
+    }
+  })
+
+  it('splits a beam by the share of the frame being drawn, not the one before', () => {
+    // A slow frame can move the share by half in one step: a cone still on the old one leaves a dim or a double beam.
+    const whole = fading('buggy', 2, { froxel: false }).light(0)
+    for (const [share, drawn] of [[0.9, 0.2], [0.2, 0.9]]) {
+      expect(fading('buggy', 2, { froxel: true, share, drawn }).light(0)).toBeCloseTo(whole * (1 - drawn), 5)
+    }
+  })
+
+  it('takes only the dry part of a lamp just under the surface from its cone as the volume fades', () => {
+    const at = (share?: number) => fading('buggy', -0.1, { froxel: share !== undefined, share }).light(0)
+    const whole = at(), dry = 1 - at(1) / whole
+    expect(dry).toBeCloseTo(froxelLampDryShare(0.1), 5)
+    expect(dry).toBeGreaterThan(0)
+    expect(dry).toBeLessThan(1)
+    expect(at(0.3)).toBeCloseTo(whole * (1 - dry * 0.3), 5)
   })
 })

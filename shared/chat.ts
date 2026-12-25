@@ -7,6 +7,7 @@
  */
 import { botCount, defineParam } from './params'
 import { MAP_HOST_ONLY_PARAM_IDS } from './mapParams'
+import { WEATHER_HOST_ONLY_PARAM_IDS } from './previewParams'
 
 /** Longest line, in characters (code points), after cleaning. */
 export const MAX_CHAT_LENGTH = 200
@@ -52,6 +53,7 @@ export const HOST_ONLY_PARAMS: ReadonlySet<string> = new Set([
   botRescueNewsRange.def.id,
   botRescue.def.id,
   ...MAP_HOST_ONLY_PARAM_IDS,
+  ...WEATHER_HOST_ONLY_PARAM_IDS,
 ])
 
 // Personal settings, never sent.

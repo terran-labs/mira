@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu'
 import { Fn, attribute, float, storage, vec4 } from 'three/tsl'
-import { cachedCavity, sampleCavity } from '../cavity'
+import { cachedShade, sampleCavity } from '../cavity'
 import type { GroundNode } from '../material'
 import type { HeightSampler } from '../sampler'
 import type { TerrainOutcropping } from '../TerrainOutcroppings'
@@ -13,7 +13,7 @@ import { CONTACT_STRIDE } from './buttress'
 export function bakeContacts(sampler: HeightSampler, sites: TerrainOutcropping[], shell: THREE.BufferGeometry,
   target: Float32Array, variantShell?: THREE.BufferGeometry): void {
   const { data } = sampler
-  const field = cachedCavity(data)
+  const field = cachedShade(data)
   const ao = { ...field, cavity: field.ao }
   const d = data.cell
   const wallPos = shell.getAttribute('position')
@@ -41,6 +41,25 @@ export function bakeContacts(sampler: HeightSampler, sites: TerrainOutcropping[]
   }
 }
 
+/**
+ * Only the baked shade of `bakeContacts`, when that alone has changed (weather/skyReach.ts): no height is worked out
+ * again. Baked to one side, a piece a step; the returned commit puts it into `target`.
+ */
+export function* bakeContactShade(sampler: HeightSampler, sites: readonly TerrainOutcropping[], shell: THREE.BufferGeometry, target: Float32Array, variantShell?: THREE.BufferGeometry): Generator<void, () => void> {
+  const { data } = sampler, field = cachedShade(data), ao = { ...field, cavity: field.ao }
+  const wallPos = shell.getAttribute('position'), knobPos = variantShell?.getAttribute('position') ?? wallPos
+  const shade = new Float32Array(sites.length * CONTACT_STRIDE)
+  for (let i = 0; i < sites.length; i++) {
+    const it = sites[i], c = Math.cos(it.yaw), s = Math.sin(it.yaw), start = i * CONTACT_STRIDE, pos = it.variant ? knobPos : wallPos
+    for (let j = 0; j < pos.count; j++) {
+      const u = pos.getX(j) * it.sx, v = pos.getZ(j) * it.sz
+      shade[start + j] = sampleCavity(ao, data.size, data.cell, it.x + c * u + s * v, it.z - s * u + c * v)
+    }
+    yield
+  }
+  return () => { for (let k = 0; k < shade.length; k++) target[k * 4 + 3] = shade[k] }
+}
+
 /** One read per vertex, independent of camera culling, tile copies and instance order. */
 export function contactTable(p: GroundNode) {
   const buffer = new THREE.StorageBufferAttribute(MAX_PIECES * CONTACT_STRIDE, 4)
@@ -57,6 +76,10 @@ export function contactTable(p: GroundNode) {
     bake(sampler: HeightSampler, sites: TerrainOutcropping[], shell: THREE.BufferGeometry, variantShell?: THREE.BufferGeometry) {
       bakeContacts(sampler, sites, shell, buffer.array as Float32Array, variantShell)
       buffer.needsUpdate = true
+    },
+    *bakeShade(sampler: HeightSampler, sites: readonly TerrainOutcropping[], shell: THREE.BufferGeometry, variantShell?: THREE.BufferGeometry): Generator<void, () => void> {
+      const put = yield* bakeContactShade(sampler, sites, shell, buffer.array as Float32Array, variantShell)
+      return () => { put(); buffer.needsUpdate = true }
     },
   }
 }

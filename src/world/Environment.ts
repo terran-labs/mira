@@ -57,7 +57,8 @@ import { ATMO_MIN_ALTITUDE, ATMO_POWER, airAt, airglowTint, atmoLive, atmoSunPat
 import { atmoShade, setAtmoShadeMaps, shaftSkyFloorAt, spaceSunCrisp, writeAtmoLut, writeAtmoSunLut } from './sky/atmoNodes'
 import { iceHaloWeight, twilightOpticsWeight } from './sky/atmoOptics'
 import { SUN_LOOK_PHYSICAL, freezingAir, sunOptics, sunOpticsLive, type SunAirInput } from './sky/sunOptics'
-import { postCloudBase, postCloudBillow, postCloudCirrus, postCloudDepth, postCloudLook, postClouds, postCloudStarlight, postCloudWeather } from '../fx/post/params'
+import { marchSetting, newStepHold, steppedCloudShadows, steppedLimbShafts } from '../fx/post/cloudHandover'
+import { postCloudBase, postCloudBillow, postCloudCirrus, postCloudDepth, postCloudHandover, postCloudLook, postClouds, postCloudStarlight, postCloudWeather } from '../fx/post/params'
 import { FLAT_CLOUD_FILL, cloudPalette, cloudStarlightFill, deckThickness, nightAmbientShare, sierraCloudSheets, strataFor, type CloudPalette, type CloudSky } from '../fx/post/cloudLook'
 import { aerialMie, aerialRayleigh, aerialScattering, skyAtmoOptics, skyLimbShafts, skyMilkyWay, skyShaftCloudShade, skyShaftSkyFloor, skyShaftSkyFloorLow, skyMilkyWayByDay, skyOrbitalStarBoost, skyOrbitalStars, skySpaceSun, skyUpperDaylight, skyUpperDaylightFrom, skyUpperDaylightStarsFrom, skyUpperDaylightStarsTo, skyUpperDaylightSunrise, skyUpperDaylightTo, weatherCloudShadows } from '../../shared/previewParams'
 import { skyMarsWispsDebug, skyMarsBlueLow, skyMarsBlueNoon, skyMarsBlueTightness, skyMarsDustSpread, skyMarsGlowClear, skyMarsSunsetDepth, skyMarsWispsDrawn, skyMarsCirrus, skyMarsCirrusScale, skyMarsCirrusStreak, skyMarsDustWarmth, skyMarsRealism, skyMarsSunSize, terrainMarsRealism } from '../../shared/previewParams'
@@ -79,7 +80,8 @@ import { curveFactor, lowestHeight, setWorldLowest } from './curve'
 import { seaLevel } from './seaLevel'
 import { advanceCloudDrift } from './weather/clouds'
 import { createWeatherMap, weatherMapTargetCells, type WeatherMap } from './weather/weatherMap'
-import { atmosphereValue, AURORA_CYCLE_SECONDS, auroraFrequency, nightClouds, rareSkyEnvelope, storminess, sunDogFrequency } from './weather/params'
+import { createWorldWeather } from './weather/worldWeather'
+import { adoptSharedWeather, atmosphereValue, AURORA_CYCLE_SECONDS, auroraFrequency, nightClouds, rareSkyEnvelope, sharedWeather, storminess, sunDogFrequency, weatherShared } from './weather/params'
 import { AURORA_MIN_LEVEL, AURORA_STYLE_STRENGTH, auroraPoleHeading, auroraSeed, auroraStyleFor, turnToward, auroraTonight, auroraWeatherFade, nightNumber, skyAuroraHeight, skyAuroraSpeed, skyAuroraStyle } from './sky/aurora'
 import { sunDogForceFloor, sunDogOccurrence } from './sky/sunDogOccurrence'
 import { sunDayEpoch } from './sky/dayParams'
@@ -548,6 +550,7 @@ export function createEnvironment(
     game.camera.far = far
     game.camera.updateProjectionMatrix()
   }
+  adoptSharedWeather() // before anything of this world is built from it
   const sky = new AlienSkyMesh()
   // Manual Settings level picks pin the governor level while leaving gfx.auto true; diagnostic
   // sweeps leave pinned=false and gfx.auto=true so Auto-drop latching still runs during sweeps (#408).
@@ -987,6 +990,8 @@ export function createEnvironment(
   /** The post chain is drawing some volumetric cloud. */
   let volumetricClouds = false
   let cloudVolumeShare = 1, fairDomeShare = 0
+  /** The cloud shadow and limb shaft strengths as last seen, for the handover across a level step (#954). */
+  const stepHold = newStepHold()
   const cloudShadowFrame: CloudShadowFrame = {
     setting: 0, lightY: 1, light: { x: 0, y: 1, z: 0 }, cover: 0, planetCover: 0, atmosphere: 0, matchesClouds: false,
     base: 300, thickness: 160, worldSize: 2048, cells: 17, driftX: 0, driftZ: 0, speed: 0, weatherAmount: 1, weatherTexture: null,
@@ -1007,6 +1012,8 @@ export function createEnvironment(
     sky: cloudSky,
     weatherMap,
   }
+  // The painted deck (sky.paintedDeck, issue 954) draws the same deck from the same sky where no level marches it.
+  sky.paintedDeck.source = { clouds, sunDirection, lightDirection, sunColor, horizonColor }
 
   // Rebind live shader texture nodes whenever weatherMap upgrades 128 -> 256 so neither
   // cloudShadow nor atmoNodes can submit a deferred-disposed DataTexture.
@@ -1024,7 +1031,10 @@ export function createEnvironment(
     const f = cloudShadowFrame, look = clouds.look ?? 2, strata = strataFor(look, clouds.atmosphere)
     // Fair Alpine keeps its 3D volumetric deck at every altitude (#800): never suppress deck shadows.
     const lowDeckShare = cloudVolumeShare
-    f.setting = weatherCloudShadows.value * lowDeckShare
+    // #954: a step below the march takes weather.cloudShadows to 0 on the step frame. While the march is
+    // still drawn (the level no longer asks for it: it is fading out), its shadow fades with it instead.
+    // Only where there is a fade: with post.cloudHandover 0 the setting is read live, as before.
+    f.setting = steppedCloudShadows(stepHold, weatherCloudShadows.value, volumetricClouds, postClouds.value > 0, postCloudHandover.value) * lowDeckShare
     if (atmoShade.strength > 0) atmoShade.cloud = Math.max(0, Math.min(1, P.cloudCoverage.value * 2.5)) * lowDeckShare
     f.lightY = lightDirection.y
     f.handover = skyStarlightNight.value > 0 && moonAmount(sunDirection.y) > 0 ? 0 : lightHandover(sunDirection.y)
@@ -1044,7 +1054,17 @@ export function createEnvironment(
     updateCloudShadow(f)
   }
 
+  // One weather for everyone (#954) is another shader wherever cloud noise turns, so a switch of it waits for the
+  // settings veil, whoever made it: for a guest it comes from the room. The veil has two gaps of its own, where the
+  // change applies at once and is built in view: a paused Ultra capture, and a viewer with no Shell over the game.
+  const switchSharedWeather = () => {
+    if (sharedWeather() === weatherShared.value > 0) return
+    const apply = () => { if (!envDisposed) adoptSharedWeather() }
+    if (game.quality) game.quality.preparePostChange('Updating the weather', apply)
+    else apply()
+  }
   const unlisten = params.onChange((id, value) => {
+    if (id === weatherShared.def.id) switchSharedWeather()
     if (id === postClouds.def.id || id === weatherCloudShadows.def.id || id === skyLimbShafts.def.id) {
       ensureWeatherResolution()
     }
@@ -1079,6 +1099,9 @@ export function createEnvironment(
   let poleSide = 0, poleHeading = Number.NaN
   let terrainLookParam = params.get('terrain.look')
   let snowLineParam = params.get('terrain.snowLine')
+  // One weather (#954): what stands over any place at any time, for whatever draws it or answers to it.
+  // Made here and not beside `clouds`: it reads clouds.look at once, which needs terrainLookParam above.
+  const weatherNow = createWorldWeather({ terrain: _terrain, clouds, weatherMap, fog: banks })
   // The live air for the physical sun, filled each frame (sunOptics.ts).
   const sunAirInput: SunAirInput = { air: 0, rayleigh: 1, turbidity: 0, mieCoefficient: 0, mieG: 0.8, blueSunset: 0, fogDensity: 0, cloudCoverage: 0, sunY: 1, ice: 0, tint: [1, 1, 1] }
   let lastShadowFloor = Number.NaN, cachedSinShadowFloor = 0
@@ -1145,6 +1168,10 @@ export function createEnvironment(
     visualClock.update(roomNow, currentHour(roomNow), dt, P.skyResumeSeconds.value)
     if (visualClock.catchingUp !== wasCatchingUp) onVisualResuming?.(visualClock.catchingUp)
     const now = visualClock.now
+    // With weather.shared cloud drifts on the room's clock, the same for every player (#954). Off, the drift above stands.
+    weatherNow.update(roomNow)
+    if (weatherNow.shared) sky.cloudOffset.value.set(weatherNow.drift.x / 1000, weatherNow.drift.z / 1000)
+    cloudShadowFrame.turn = weatherNow.shared ? weatherNow.turn : undefined
     const camera = game.camera.position
     solarCoordinates(camera.x, camera.z, _terrain.size, P.sunSpatialScale.value, P.sunTilt.value, surfaceObserver)
     hour = wrapHour(visualClock.hour + surfaceObserver.longitude * RAD_TO_HOURS)
@@ -1232,7 +1259,7 @@ export function createEnvironment(
     cloudSky.glacialSheets = 0
     fairDomeShare = 0
     sky.cloudGlacialDaylight.value = cloudSky.glacialDaylight
-    sky.cloudGlacialSheets.value = volumetricClouds
+    sky.cloudGlacialSheets.value = volumetricClouds && cloudVolumeShare >= 1
       ? 0
       : sierraCloudSheets(cloudSky.glacialDaylight, clouds.coverage, clouds.density, storminess.value)
     const worldLowest = worldData?.heights ? lowestHeight(worldData.heights) : 0
@@ -1294,7 +1321,14 @@ export function createEnvironment(
     // Orbital Sky Phase 2 (issue 387). Shafts in the planet's air: the sky's march reads the land's
     // shadow and the weather map (atmoNodes.ts). Only with the planet's air and the sun up, and
     // only where the level gives it a strength: off, nothing is swept and the march skips it.
-    const shafts = planetary && atmo.air > 0 && sun[1] > 0.004 ? Math.max(0, Math.min(1, skyLimbShafts.value)) * Math.min(1, sun[1] / 0.03) : 0
+    // #954: the level row turns sky.limbShafts on and off at the same step as the march, on the step frame.
+    // Across that step the shafts follow the march's share instead: down from the leaving level's strength
+    // between the strength the level with the march has and the strength the level without it has. On an
+    // Auto drop the sky keeps its shaft code (AlienSkyMesh latchedLimbShafts), so this is one strength and
+    // builds nothing.
+    // Only where there is a fade: with post.cloudHandover 0 the strength is the level's own on every frame.
+    const limb = steppedLimbShafts(stepHold, Math.max(0, Math.min(1, skyLimbShafts.value)), volumetricClouds, postClouds.value > 0, cloudVolumeShare, postCloudHandover.value)
+    const shafts = planetary && atmo.air > 0 && sun[1] > 0.004 ? limb * Math.min(1, sun[1] / 0.03) : 0
     atmoShade.strength = shafts
     atmoShade.skyFloor = shaftSkyFloorAt(sun[1], skyShaftSkyFloor.value, skyShaftSkyFloorLow.value)
     atmoShade.cloudMost = Math.max(0, Math.min(1, skyShaftCloudShade.value))
@@ -1411,7 +1445,7 @@ export function createEnvironment(
       const halo = iceHaloWeight(sun[1])
       const cold = lookIdx === 2 || lookIdx === 4
       const cirrus = halo > 0 && !cold && volumetricClouds && postCloudLook.value > 0 && clouds.coverage > 0 && clouds.density > 0
-        ? strataFor(lookIdx, air).cirrus * postCloudCirrus.value * Math.min(1, postClouds.value)
+        ? strataFor(lookIdx, air).cirrus * postCloudCirrus.value * Math.min(1, marchSetting(postClouds))
         : 0
       optics.set(airVis, twilightOpticsWeight(sun[1]), halo * (cold ? 1 : Math.min(1, cirrus)) * sunDogGate, nightVis)
     } else optics.set(0, 0, 0, 0)
@@ -1425,7 +1459,7 @@ export function createEnvironment(
       const cold = freezingAir(Number(snowLineParam?.value ?? 2), game.camera.position.y / summit)
       // Cirrus is ice cloud: it rings the sun on any world with air, cold or not, when a Sun Dog window is active (#671).
       const cirrusIce = air > 0 && volumetricClouds && postCloudLook.value > 0 && clouds.coverage > 0 && clouds.density > 0
-        ? Math.min(1, strataFor(lookIdx, air).cirrus * postCloudCirrus.value * Math.min(1, postClouds.value))
+        ? Math.min(1, strataFor(lookIdx, air).cirrus * postCloudCirrus.value * Math.min(1, marchSetting(postClouds)))
         : 0
       const rawIce = Math.max(cold, cirrusIce)
       const si = sunAirInput
@@ -2168,7 +2202,8 @@ export function createEnvironment(
     setVolumetricCloudsActive(active, volumeShare = Number(active)) {
       sky.cloudLayerVisible = !active
       sky.cloudDomeBlend = 1 - volumeShare
-      sky.cloudGlacialSheets.value = active
+      // #954: the dome's sheets belong to the dome's clouds, so they show whenever the dome has a share.
+      sky.cloudGlacialSheets.value = active && volumeShare >= 1
         ? 0
         : sierraCloudSheets(cloudSky.glacialDaylight ?? 0, clouds.coverage, clouds.density, storminess.value)
       const nextShare = active ? volumeShare : 1
@@ -2228,6 +2263,7 @@ export function createEnvironment(
       banks.dispose()
       terrainShade.dispose()
       skyShade.dispose()
+      weatherNow.dispose()
       weatherMap.dispose()
       reflections.dispose()
       if (groundFar !== undefined) setFar(groundFar)

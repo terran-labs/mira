@@ -7,21 +7,29 @@
  *    from a vehicle (the standing rule, KNOB_STAND, taken from the module so retuning moves it);
  *  - a knob shell that no longer matches the wall shell's layout, which the contact table, the
  *    collider and the shared material all index by;
- *  - scree that hangs in the air, or that shifts when the scree share is changed.
+ *  - scree that hangs in the air, or that shifts when the scree share is changed;
+ *  - a knob whose foot takes a wall's shade when the land light is switched in play (#954), a dark or light
+ *    ring round the rock that a rebuild would not have.
  *
  * Every Alpine world with lakes throughout gets the knobs, saved and shared ones too (#1054), so
  * there is no older seat to hold in place here.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import * as THREE from 'three/webgpu'
+import { params } from '../../shared/params'
+import { createWorld, initPhysics } from '../../src/core/physics'
 import { applyPlanet } from '../../src/world/planets'
-import { composeBands } from '../../src/world/terrain/alpineCliffs/bands'
-import { buildButtress } from '../../src/world/terrain/alpineCliffs/buttress'
+import { composeBands, MAX_PIECES } from '../../src/world/terrain/alpineCliffs/bands'
+import { buildButtress, CONTACT_STRIDE } from '../../src/world/terrain/alpineCliffs/buttress'
+import { bakeContacts, bakeContactShade } from '../../src/world/terrain/alpineCliffs/contact'
 import { buildKnob, CROWN_MAX, KNOB_LAP, KNOB_OVER, KNOB_STAND, plantKnobAprons } from '../../src/world/terrain/alpineCliffs/meadow'
+import { cachedShade } from '../../src/world/terrain/cavity'
 import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
-import { plantAlpineOutcroppings } from '../../src/world/terrain/outcropRecipes'
+import { ALPINE_OUTCROP_RECIPE, plantAlpineOutcroppings } from '../../src/world/terrain/outcropRecipes'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
-import type { TerrainOutcropping } from '../../src/world/terrain/TerrainOutcroppings'
+import { TerrainOutcroppings, type OutcropRecipe, type TerrainOutcropping } from '../../src/world/terrain/TerrainOutcroppings'
+import { lightMap, takeSkySettings } from '../../src/world/weather/skyReach'
 
 /** The owner's world of 24 December 2026. */
 const SEED = 853714
@@ -115,4 +123,43 @@ describe('Meadow outcrops (#1033)', () => {
     expect(none.every(stone => stone.solid)).toBe(true)
     expect(none).toEqual(all.filter(stone => stone.solid))
   })
+
+  it('gives a knob the shade of its own foot when the land light is switched in play (#954)', async () => {
+    await initPhysics()
+    const wall = buildButtress(0), knob = buildKnob(0), size = MAX_PIECES * CONTACT_STRIDE * 4
+    const table = new Float32Array(size), built = new Float32Array(size), asWalls = new Float32Array(size)
+    let seated: TerrainOutcropping[] = []
+    // The shipped recipe, with the table its contacts go into where this test can read it.
+    const recipe: OutcropRecipe = {
+      ...ALPINE_OUTCROP_RECIPE,
+      createMaterial: mobile => ({
+        ...ALPINE_OUTCROP_RECIPE.createMaterial(mobile),
+        bakeContacts: (land, items, shell, variant) => bakeContacts(land, seated = items, shell, table, variant),
+        bakeContactShade: (land, items, shell, variant) => bakeContactShade(land, items, shell, table, variant),
+      }),
+    }
+    const world = createWorld(9.81)
+    const rocks = new TerrainOutcroppings(new THREE.Scene(), world, sampler, new THREE.PerspectiveCamera(), [recipe], true)
+    try {
+      expect(seated.some(it => it.variant)).toBe(true)
+      params.set(lightMap.def.id, 1)
+      takeSkySettings()
+      cachedShade(data, true)
+      const job = rocks.relight()
+      let step = job.next()
+      while (!step.done) step = job.next()
+      step.value!()
+      bakeContacts(sampler, seated, wall, built, knob)
+      bakeContacts(sampler, seated, wall, asWalls)
+      const shadeOff = (other: Float32Array) => other.reduce((most, v, k) => k % 4 === 3 ? Math.max(most, Math.abs(v - built[k])) : most, 0)
+      // A wall's shell stands on other ground, so its shade would show under a knob.
+      expect(shadeOff(asWalls)).toBeGreaterThan(0.02)
+      expect(shadeOff(table)).toBe(0)
+    } finally {
+      params.set(lightMap.def.id, lightMap.def.default)
+      takeSkySettings()
+      rocks.dispose(); wall.dispose(); knob.dispose()
+      world.free()
+    }
+  }, 60_000) // builds the world's cliffs once and works its wide sky out
 })
