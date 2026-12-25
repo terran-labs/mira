@@ -10,6 +10,7 @@ import { worldLavaAltitude } from '../../shared/params'
 import { wrapCoord, wrapDelta } from '../../shared/wrap'
 import type { Game } from '../../src/core/Game'
 import { initPhysics, RAPIER } from '../../src/core/physics'
+import { Arrival } from '../../src/world/creatures/arrival'
 import { createCast } from '../../src/world/creatures/cast'
 import { homeOf } from '../../src/world/creatures/home'
 import { WAFT_HOME } from '../../src/world/creatures/waft/plant'
@@ -67,7 +68,9 @@ async function marsh(seed: number) {
     return false
   }
   const stands = (caps: readonly { x: number; z: number }[]) => caps.filter(p => grottos.footprints?.overlaps(p.x, p.z, .1)).length
-  return { size, sampler, context, shape, stands, home: () => homeOf(context(), WAFT_HOME), waft: () => cast.whereabouts('waft', 1_800_000_000) }
+  // As the cast asks: with a first view. Without one there is no bed by the start, and the answer is a wild grove they do not work in.
+  const home = () => { const now = context(); return homeOf({ ...now, arrival: new Arrival(now.data, now.sampler, now.clear) }, WAFT_HOME) }
+  return { size, sampler, context, shape, stands, home, waft: () => cast.whereabouts('waft', 1_800_000_000) }
 }
 
 const stroke = (t: number, x: number, z: number, r: number, a: number, size: number) => ({ sculpt: [{ t, x: wrapCoord(x, size), z: wrapCoord(z, size), r, a }] }) as unknown as GenerateOptions

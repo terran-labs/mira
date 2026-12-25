@@ -274,7 +274,7 @@ it('chooses the garden at the base entrance when the old pad is on the other sid
   const data = { ...flatMire(450),
     spaceBases: [{ featured: { x: 0, z: 45, heading: 0, joined: true } }] }
   const grottos = [distant, sites[0]]
-  const ctx = { data, sampler: { data, heightAt: () => .2 }, liquidHeightAt: () => -.2,
+  const ctx = { data, sampler: { data, heightAt: () => .2, note() {} }, liquidHeightAt: () => -.2,
     game: { scene: new Scene(), camera: new PerspectiveCamera(), isPaused: false, add() {}, remove() {} },
     garden: { layout: () => grottos, tend() {}, lantern() {} },
   } as unknown as WorldFaunaContext
@@ -427,7 +427,7 @@ it('keeps the live pair on the wildlife list across the seam while out of sight 
   const game = { scene: new Scene(), camera: new PerspectiveCamera(), isPaused: false, add() {}, remove() {} }
   game.camera.position.z = 400
   let layout = sites
-  const ctx = { data, game, sampler: { data, heightAt: () => .2 }, liquidHeightAt: () => -.2,
+  const ctx = { data, game, sampler: { data, heightAt: () => .2, note() {} }, liquidHeightAt: () => -.2,
     garden: { layout: () => layout, tend() {}, lantern() {} },
   } as unknown as WorldFaunaContext
   const resident = createGardener(ctx)
@@ -486,7 +486,7 @@ it('keeps both pools of light above a crease in the drawn ground', () => {
   const ridge = (x: number, z: number) => .4 - Math.abs(x + z) * .08
   const resident = createGardener({
     data, game: { scene, camera: new PerspectiveCamera(), add() {}, remove() {} },
-    sampler: { data, heightAt: () => .2 }, liquidHeightAt: () => -.2,
+    sampler: { data, heightAt: () => .2, note() {} }, liquidHeightAt: () => -.2,
     drawnGround: { heightAt: ridge, patchAt: () => true },
     garden: { layout: () => sites, tend() {}, lantern() {} },
   } as unknown as WorldFaunaContext)
@@ -512,7 +512,7 @@ it('holds the pose and light through a pause, then removes the gardener with the
   const lights = [new Vector3(), new Vector3()]
   const data = flatMire()
   const ctx = { data,
-    game, sampler: { data, heightAt: () => .2 }, liquidHeightAt: () => -.2,
+    game, sampler: { data, heightAt: () => .2, note() {} }, liquidHeightAt: () => -.2,
     garden: { layout: () => sites, tend() {}, lantern(x: number, y: number, z: number, _strength: number, index: number) { lights[index].set(x, y, z) } },
   } as unknown as WorldFaunaContext
   const resident = createGardener(ctx)
