@@ -43,6 +43,9 @@ function solid(p: ArchPrimitive): number | undefined {
     case 'oasis-pool': return p.radius
     case 'minaret':
     case 'spire': return p.baseRadius * 1.5 + Math.hypot((p as { leanX?: number }).leanX ?? 0, (p as { leanZ?: number }).leanZ ?? 0)
+    // Their feet only, as siteFootprint.ts has them: at a vehicle's height a blade has leaned about a metre.
+    case 'shard': return p.width * 0.5
+    case 'sail': return p.mastRadius * 2
     // The skirt is buried in the slope below the deck. Nothing may grow up through it.
     case 'plinth': return p.bottomRadius
     case 'room': return Math.hypot(p.length * 0.5, p.halfWidth + p.wallThickness)
