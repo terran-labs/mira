@@ -2,7 +2,7 @@ import { Group, Mesh, MeshBasicMaterial, Scene } from 'three/webgpu'
 import { afterEach, expect, it, vi } from 'vitest'
 import { Game } from '../../src/core/Game'
 import { CoveredPipelines } from '../../src/core/coveredPipelines'
-import { entryTapPipelines, lobbyVehiclePreload, lobbyWorldPreload } from '../../src/core/quality'
+import { lobbyVehiclePreload, lobbyWorldPreload } from '../../src/core/quality'
 import { defaultForChannel } from '../../shared/params'
 import { drawLobbyLook, warmVehicleLooks } from '../../src/core/lobbyWarm'
 import { curveParam, syncCurveObject } from '../../src/world/curve'
@@ -11,7 +11,6 @@ import { attachWaterHalf } from '../../src/world/water/sideOfSurface'
 afterEach(() => {
   lobbyWorldPreload.value = lobbyWorldPreload.def.default
   lobbyVehiclePreload.value = lobbyVehiclePreload.def.default
-  entryTapPipelines.value = entryTapPipelines.def.default
   vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers()
 })
 
@@ -35,7 +34,7 @@ it('keeps a cold world hidden and paced behind the planet pan, including paused 
   expect(game.coveredIdle).toBe(true)
   expect(game.coveredTickSkipped()).toBe(true)
   game.last -= 250
-  expect(game.coveredTickSkipped()).toBe(false)
+  expect(game.coveredTickSkipped()).toBe(true)
   expect(game.requestStartupPipelines(16, 0)).toBeNull()
   game.redrawPaused()
   expect(game.snapshot()).toBeNull()
@@ -48,19 +47,23 @@ it('keeps a cold world hidden and paced behind the planet pan, including paused 
   expect(game.coveredTickSkipped()).toBe(false)
 })
 
-// The bug this catches: the #904 experiment leaking into ordinary play, where a lobby tap would
-// start graphics work during the dive on every player's device before the owner has tried it.
-it('a lobby tap requests no pipelines while gfx.entryTapPipelines is off', () => {
-  entryTapPipelines.value = false
-  expect(defaultForChannel(entryTapPipelines.def, 'beta')).toBe(defaultForChannel(entryTapPipelines.def, 'production'))
-  const game = flightGame()
+// The bug this catches: the lobby's world taking its first step in the dive's first frame, a stall of
+// about a second on a phone (#904).
+it('takes no world step between the tap and the join, and steps again as soon as the player has joined', () => {
+  let joined = false
+  const step = vi.fn(), lobbyUpdate = vi.fn()
+  const game = Object.assign(flightGame(), {
+    isPreEntry: () => !joined, paused: false, step, lastLobbyTick: 0, lobbyUpdateSystems: [{ lobbyUpdate }],
+    quality: { isLoading: false },
+  })
+  game.last -= 5000
   game.holdDraws = true
-  const forRenderer = vi.spyOn(CoveredPipelines, 'forRenderer')
-  game.requestTapPipelines()
-  game.stopTapPipelines()
-  expect(forRenderer).not.toHaveBeenCalled()
-  expect(game.renderer.render).not.toHaveBeenCalled()
-  expect(game.tapPasses ?? []).toHaveLength(0)
+  for (let i = 0; i < 5; i++) game.frame()
+  expect(step).not.toHaveBeenCalled()
+  expect(lobbyUpdate).toHaveBeenCalled()
+  // Joining needs the room's own ticks, and it happens under the cover with draws still held.
+  joined = true
+  expect(game.coveredTickSkipped()).toBe(false)
 })
 
 it('a tap between startup pipeline slices discards the stale meshes even if the flight is cancelled', async () => {

@@ -22,18 +22,6 @@ import { installWebGPUWriteCoalescer } from './writeBufferCoalesce'
 import type { Vehicle } from '../vehicles/Vehicle'
 
 type SavedDrawRange = { geometry: THREE.BufferGeometry; start: number; count: number }
-/** One early discovery pass started at the lobby tap (Game.requestTapPipelines, #904). */
-interface TapPass {
-  /** Ends discovery at its next check. Pipelines already requested keep compiling. */
-  stop: AbortController
-  batch: CoveredPipelines
-  /** Settles when discovery has stopped touching the scene and the renderer. Never rejects. */
-  discovered: Promise<void>
-  /** Settles when every pipeline the pass requested has been built; false if one failed. Never rejects. */
-  ready: Promise<boolean>
-  /** The entry warm-up's progress watchdog, attached when it takes the pass over. */
-  touch?: () => void
-}
 
 /**
  * Temporarily expose a 1-triangle draw range on an empty pooled geometry during covered
@@ -81,7 +69,7 @@ import { disposeSharedRideHullFallback, renderRideHullDirectFallback, warmRideHu
 import { worldGravity, params } from '../../shared/params'
 import { Input } from './Input'
 import { FrameProfiler, Phase } from './frameProfiler'
-import { GOVERNOR, QualityController, entrySliceMs, entryTapPipelines, thermalGuard, frameCapHz, frameCapMs, loadingProgress, lobbyVehiclePreload, lobbyWorldPreload, presetFor, reportLoading, vehicleShading, type AdjacentRenderPreset, type QualityLevel, type FrameMetrics, type PostTier } from './quality'
+import { QualityController, entrySliceMs, frameCapHz, frameCapMs, loadingProgress, lobbyVehiclePreload, lobbyWorldPreload, presetFor, reportLoading, vehicleShading, type AdjacentRenderPreset, type QualityLevel, type FrameMetrics, type PostTier } from './quality'
 import { deviceClassSync } from './device'
 import { clearRetired, freeRetired, type RetireRenderer } from './retire'
 import { deferTextureDispose } from './textureLifecycle'
@@ -1164,14 +1152,23 @@ export class Game {
   }
 
   /**
+   * True while nobody has entered a world and the galaxy owns the picture: in the lobby, and on the
+   * dive from the tap until the cloud covers the view (every entry joins right after that, Shell.descent).
+   * The world does not step then. It used to on the dive, 5 times a second, so its first tick fell in the
+   * dive's first frame: on a phone about a second of planting, cave building and physics (#904), often
+   * for a world the tap was about to replace.
+   */
+  private worldAsleep(): boolean {
+    return !!this.isPreEntry?.() && (this.holdDraws || (this.view() === 'covered' && !lobbyWorldPreload.value))
+  }
+
+  /**
    * Run lightweight audio and lobby-UI ticks (~15 Hz) while pre-entry defers world physics and
    * WebGPU draws (#505), keeping the adaptive lobby score scheduled well inside its 0.35 s
    * lookahead without running Rapier or scene rendering.
    */
   private stepLobbyTick(): void {
-    if (this.paused) return
-    const deferLobby = this.view() === 'covered' && !!this.isPreEntry?.() && !lobbyWorldPreload.value
-    if (!deferLobby) return
+    if (this.paused || !this.worldAsleep()) return
     // coveredTickSkipped() bypasses step() throughout pre-entry deferLobby, so clear the startup
     // load flag and hide the unseen world canvas here just as 3a858055b intended (#745).
     if (this.quality?.isLoading) this.quality.finishLobbyLoad?.()
@@ -1197,17 +1194,15 @@ export class Game {
   isPreEntry?: () => boolean
 
   private coveredTickSkipped(rafTime?: DOMHighResTimeStamp): boolean {
+    // Nobody sees or shares this world yet: no tick at all, so neither the lobby nor the dive stalls on one.
+    if (this.worldAsleep()) return true
     // The galaxy owns the moving picture throughout a held flight, even though its
-    // descent class normally means the world is visible. Cold startup must also wait
-    // unless world shader compilation is deferred to first world entry.
-    const deferLobby = this.view() === 'covered' && !!this.isPreEntry?.() && !lobbyWorldPreload.value
-    if (!this.holdDraws && !deferLobby && (this.view() !== 'covered' || this.startupFrames < 3 || this.quality.isLoading || this.startupWarm)) return false
+    // descent class normally means the world is visible.
+    if (!this.holdDraws && (this.view() !== 'covered' || this.startupFrames < 3 || this.quality.isLoading || this.startupWarm)) return false
     const now = rafTime !== undefined && Number.isFinite(rafTime) && rafTime > 0 ? rafTime : performance.now()
     const elapsed = Math.max(0, now - this.last)
-    // Before first world entry nobody sees or shares this world: while the galaxy lobby covers
-    // the screen, skip simulation ticks completely so Rapier WASM never stalls lobby drag frames.
-    // During held flights (`holdDraws` with `view === 'lobby'`), keep 5 Hz pacing.
-    if (this.isPreEntry?.()) return deferLobby ? true : elapsed < 200
+    // The lobby with its world preloading (gfx.lobbyWorldPreload), once that has settled.
+    if (this.isPreEntry?.()) return elapsed < 200
     return !coveredTickDue(elapsed, flashSwitches.frameCap30 ? 30 : frameCapMs())
   }
 
@@ -2037,26 +2032,6 @@ export class Game {
    * own render context, and materials it built read camera uniforms that never updated.
    */
   async precompile(progress?: (label: string) => void): Promise<void> {
-    // Take over the lobby tap's early requests (#904). Its discovery must have left the scene and
-    // the fleet's warm state before this warm-up starts its own; its pipelines keep compiling and
-    // warmEntry waits for them beside its own batch.
-    const early = this.tapPasses?.splice(0) ?? []
-    let tapCut = false
-    if (early.length) {
-      for (const pass of early) pass.stop.abort()
-      // A stopped pass ends at its next check: every wait inside it (its frame yield, a vehicle
-      // body load through warm.wait, the post chain's warm) settles on the stop, so only one
-      // synchronous slice can remain. Wait for that, by the entry's own 15 s limit and not a
-      // shorter guess: starting while a system's warm is still the tap's would hand this warm-up
-      // that warm's promise (the vehicle cache keeps one in flight), and its poses would be
-      // staged into the tap pass and never confirmed here.
-      const handover = performance.now()
-      tapCut = !(await withDeadline(Promise.all(early.map(pass => pass.discovered)), 15_000)).ok
-      try { performance.measure('mira:tap pipelines handover', { start: handover, end: performance.now(), detail: { cut: tapCut } }) } catch { /* Older engines. */ }
-      // Only a slice that never returns or a system waiting on something outside the pass gets
-      // here. The entry then counts as incomplete at this level, as a timed-out warm-up does.
-      if (tapCut) recordEntryWarmIssue('Tap pipeline discovery did not stop')
-    }
     if (this.lobbyWarm?.pending) {
       this.lobbyWarm.cancel()
       await this.lobbyWarm.pending
@@ -2089,7 +2064,7 @@ export class Game {
       const work = this.warmEntry(stop.signal, () => deadline, phase, () => {
         hardDeadline = performance.now() + sceneryBudget
         phase()
-      }, undefined, early)
+      })
       let result = await withDeadline(work, limit)
       while (!result.ok && result.reason === 'timeout' && performance.now() < deadline) {
         result = await withDeadline(work, Math.max(1, deadline - performance.now()))
@@ -2099,7 +2074,7 @@ export class Game {
       } else if (!result.ok) {
         recordEntryWarmIssue(result.reason === 'timeout' || performance.now() >= deadline ? 'Entry warm-up timed out' : 'Entry warm-up failed')
         if (result.reason === 'rejected') console.warn('Covered entry warm-up failed', result.error)
-      } else if (!tapCut) this.incompleteEntryLevel = undefined
+      } else this.incompleteEntryLevel = undefined
     } finally {
       this.preparingWorld = false
       // A skin load or frame callback may settle after the overlay has gone.
@@ -2117,88 +2092,12 @@ export class Game {
     for (const system of this.systems) system.prefetchEntryFleet?.()
   }
 
-  private tapPasses: TapPass[] = []
-  /**
-   * An experiment for #904 (gfx.entryTapPipelines, off by default). Between the lobby tap and the
-   * cloud covering the view the game scene is complete, hidden and idle, and the browser's
-   * pipeline compiler has nothing to do; every request used to wait until the world was built.
-   * This asks now, in discovery only, for what does not depend on the world: the sky and
-   * reflection helpers, the post chain's graphs and the fleet's vehicle looks. Terrain, water and
-   * scenery are left to the entry warm-up, which still requests and confirms everything it did
-   * before: a pipeline asked for here is simply found already requested, and precompile waits for
-   * this batch beside its own. No world or vehicle draw is submitted (the post chain's own
-   * target clears and one-shot texture generators run as in any discovery) and the canvas stays hidden.
-   *
-   * It runs one slice per animation frame so the dive keeps drawing, stops when the hold ends,
-   * the device is lost or the cloud covers the view (stopTapPipelines), and never throws.
-   * Measures for a phone rig: `mira:tap pipelines discovery` (tap to the last request) and
-   * `mira:tap pipelines built` (tap to the batch settling), each with `detail.requested`.
-   */
-  requestTapPipelines(): void {
-    try {
-      if (!entryTapPipelines.value || !this.holdDraws || this.applyingQuality || this.climbJob || this.lobbyWarm?.pending ||
-          (this.renderer as unknown as GuardedRenderer)._isDeviceLost) return
-      // A hot device enters at a lower level (quality.prepareForEntry, run by precompile). Pipelines
-      // requested at the level held now would be built and thrown away, so leave it to the entry.
-      if (thermalGuard.value && (thermalStatus() ?? 0) >= GOVERNOR.thermalDropAt) return
-      let touch: (() => void) | undefined
-      const batch = CoveredPipelines.forRenderer(this.renderer, this.scene, () => touch?.())
-      if (!batch) return
-      const earlier = (this.tapPasses ??= []).map(pass => { pass.stop.abort(); return pass.discovered })
-      const stop = new AbortController()
-      const generation = this.drawHoldGeneration
-      const start = performance.now()
-      // warmEntry checks its deadline at every step. An ended or restarted hold reads as expired.
-      const held = () => generation === this.drawHoldGeneration && this.holdDraws
-      const measure = (name: string, detail: object) => {
-        try { performance.measure(name, { start, end: performance.now(), detail }) } catch { /* Older engines. */ }
-      }
-      const discovered = (async () => {
-        await Promise.all(earlier)
-        try {
-          await this.warmEntry(stop.signal, () => held() ? Infinity : 0, undefined, undefined, batch)
-        } catch (error) {
-          if (!stop.signal.aborted && held() && !(this.renderer as unknown as GuardedRenderer)._isDeviceLost) console.warn('Tap pipeline discovery stopped', error)
-        }
-      })()
-      const ready = discovered.then(async () => {
-        const requested = batch.pendingCount
-        measure('mira:tap pipelines discovery', { requested, complete: !stop.signal.aborted && held() })
-        const ok = await batch.ready()
-        measure('mira:tap pipelines built', { requested, ok })
-        return ok
-      }).catch(() => false)
-      const pass: TapPass = { stop, batch, discovered, ready, set touch(value: (() => void) | undefined) { touch = value } }
-      this.tapPasses.push(pass)
-      // A stopped pass whose pipelines have all settled has nothing left for an entry to wait for
-      // (a cancelled dive, or a slow world build). Drop it so passes do not pile up.
-      void ready.then(() => {
-        if (!stop.signal.aborted) return
-        const index = this.tapPasses.indexOf(pass)
-        if (index >= 0) this.tapPasses.splice(index, 1)
-      })
-    } catch (error) {
-      console.warn('Tap pipeline request failed', error)
-    }
-  }
-  /** End the tap pass's discovery (the world may now be rebuilt). What it requested keeps compiling. */
-  stopTapPipelines(): void {
-    for (const pass of this.tapPasses ?? []) pass.stop.abort()
-  }
-
-  /**
-   * `tapBatch` makes this the lobby tap's discovery-only pass (requestTapPipelines): no entry
-   * records, no world draw, no confirmation. `early` are tap passes the real warm-up waits for.
-   */
-  private async warmEntry(signal: AbortSignal, deadline: () => number, progress?: (label?: string) => void, beginScenery?: () => void,
-    tapBatch?: CoveredPipelines, early: readonly TapPass[] = []): Promise<void> {
+  private async warmEntry(signal: AbortSignal, deadline: () => number, progress?: (label?: string) => void, beginScenery?: () => void): Promise<void> {
     // Traverse the game passes with the cover opaque. The first sweep issues pipelines
     // with the live light set, geometry, material side and render target. After they
     // settle the second sweep exercises the real draws for those same configurations.
     const touchProgress = () => progress?.()
-    let batch = tapBatch ?? CoveredPipelines.forRenderer(this.renderer, this.scene, touchProgress)
-    // A pipeline the tap pass requested reports its progress to this warm-up's watchdog from here on.
-    for (const pass of early) pass.touch = touchProgress
+    let batch = CoveredPipelines.forRenderer(this.renderer, this.scene, touchProgress)
     const check = () => {
       signal.throwIfAborted()
       if ((this.renderer as unknown as GuardedRenderer)._isDeviceLost) throw new Error('GPU device lost during entry')
@@ -2213,14 +2112,7 @@ export class Game {
     const yieldFrame = async (label: string, discovery = discover) => {
       check()
       progress?.(label)
-      if (tapBatch) {
-        // The galaxy is animating on this thread. Give it a frame between every slice, and let a
-        // stop end the wait at once (a hidden tab has no animation frames).
-        await new Promise<void>(resolve => {
-          requestAnimationFrame(() => resolve())
-          signal.addEventListener('abort', () => resolve(), { once: true })
-        })
-      } else if (!batch) {
+      if (!batch) {
         await nextFrame()
       } else if (!discovery) {
         // Confirmation submits real GPU draws. Pace across animation frames, and drain the
@@ -2248,29 +2140,26 @@ export class Game {
       check()
     }
     let helpersDiscovered = false
-    // Discover off-screen helper pipelines (SkyViewLut, SkyEnvironmentMap capture + GGX filter,
-    // WaterRipples) asynchronously inside this batch once (#151).
-    const discoverHelpers = () => {
-      if (helpersDiscovered) return
-      helpersDiscovered = true
-      runGuarded(this.renderer as unknown as GuardedRenderer, () => {
-        batch!.runHelpers(() => {
-          for (const system of this.systems) system.discoverCoveredHelpers?.()
-        })
-      })
-      // Bind scene.environment onto already-attached showroom materials (including unlit
-      // MeshBasicNodeMaterial canopies) BEFORE the primary world draw so Cockpit force field
-      // compiles once with envMap instead of twice across world + fleet (#151).
-      syncShowroomEnvironment()
-    }
     const draw = (vehicleKind?: string, view: 'all' | 'entry' | 'quality' | 'settled' = 'all', vehicleRoot?: THREE.Object3D, omit?: THREE.Object3D[]) => {
       check()
       const drawStart = longFrames.start()
       longFrames.event('Covered precompile')
       if (discover && batch) {
-        // Helper pipelines first, then the remaining CPU world/covered syncs (e.g. volcanics
-        // binding scene.environment) before scene pipeline discovery (#151).
-        discoverHelpers()
+        // Discover off-screen helper pipelines (SkyViewLut, SkyEnvironmentMap capture + GGX filter,
+        // WaterRipples) asynchronously inside this batch once, then run remaining CPU world/covered
+        // syncs (e.g. volcanics binding scene.environment) before scene pipeline discovery (#151).
+        if (!helpersDiscovered) {
+          helpersDiscovered = true
+          runGuarded(this.renderer as unknown as GuardedRenderer, () => {
+            batch!.runHelpers(() => {
+              for (const system of this.systems) system.discoverCoveredHelpers?.()
+            })
+          })
+          // Bind scene.environment onto already-attached showroom materials (including unlit
+          // MeshBasicNodeMaterial canopies) BEFORE the primary world draw so Cockpit force field
+          // compiles once with envMap instead of twice across world + fleet (#151).
+          syncShowroomEnvironment()
+        }
         for (const system of this.systems) {
           if (!system.discoverCoveredHelpers) {
             system.prepareCoveredDraw?.()
@@ -2524,10 +2413,8 @@ export class Game {
       return performance.now()
     }
     let phaseAt = performance.now()
-    if (!tapBatch) {
-      recordEntryStep('precompile setup', phaseAt)
-      drawPriority()
-    }
+    recordEntryStep('precompile setup', phaseAt)
+    drawPriority()
     const fleet = this.systems.filter(system => system.warmInLobby)
     // A cold autoplay can arrive before there has been a live scene target. One
     // normal covered draw establishes the production graph. The priority draws
@@ -2537,7 +2424,7 @@ export class Game {
     // so skip the redundant settled draw before discovery.
     const establish = !drewPriority && fleet.length > 0 && !!this.postChain?.drawCoveredVehicle && !batch
     if (establish) draw(undefined, 'settled')
-    if (!tapBatch) phaseAt = markPhase('priority', phaseAt)
+    phaseAt = markPhase('priority', phaseAt)
     const wait = <T>(work: Promise<T>) => new Promise<T>((resolve, reject) => {
       check()
       const abort = () => reject(signal.reason)
@@ -2565,12 +2452,7 @@ export class Game {
           check()
           tasks.push(prepare.call(system, warm))
         }
-        if (tapBatch) {
-          // A stopped tap pass must leave no system mid-warm (the vehicle cache and the bots each
-          // keep one warm in flight), so let every one settle before reporting the stop.
-          const failed = (await Promise.allSettled(tasks)).find(result => result.status === 'rejected')
-          if (failed) throw (failed as PromiseRejectedResult).reason
-        } else await Promise.all(tasks)
+        await Promise.all(tasks)
       }, this.confirmedVehicleLooks(), sharedBatch,
       (label, discovery) => { fleetDiscovery = discovery; return yieldFrame(label, discovery) },
       wait, roots => {
@@ -2578,7 +2460,7 @@ export class Game {
         this.drawVehicleLook(16, 'fleet', undefined, roots)
         if (!fleetDiscovery) confirmationDraws++
         progress?.()
-      }, !!tapBatch)
+      })
     }
     const warmFleet = async (near: boolean) => {
       if (!fleet.length) return
@@ -2640,88 +2522,6 @@ export class Game {
         }
       }
     }
-    // Draw the post chain alone: every mesh is masked, so only its own quads reach the batch.
-    const drawPostOnly = () => {
-      check()
-      const omit: THREE.Object3D[] = []
-      const layerMasks: number[] = []
-      this.scene.traverse(object => {
-        if ((object as THREE.Mesh).material) {
-          omit.push(object)
-          layerMasks.push(object.layers.mask)
-          object.layers.disableAll()
-        }
-      })
-      try {
-        this.postChain?.setCovered?.(this.holdDraws || this.applyingQuality)
-        const submit = () => drawFrame(this.renderer, this.scene, this.camera, this.postChain, 16)
-        runGuarded(this.renderer as unknown as GuardedRenderer, () => {
-          if (batch) batch.run(discover, submit)
-          else submit()
-        })
-        progress?.()
-      } finally {
-        this.postChain?.setCovered?.(false)
-        for (let i = 0; i < omit.length; i++) omit[i].layers.mask = layerMasks[i]
-      }
-    }
-    // Pre-dispatch every distinct shed and relief PostChain graph right after drawPriority()
-    // (including lower relief levels on unpinned Auto alongside shed) using an empty-scene pass
-    // so ONLY PostChain's own resolve quads compile in parallel with worldDiscovery without
-    // compiling scene meshes (e.g. Cockpit force field) under base post (#151).
-    const preTargetPost = async () => {
-      const chain = this.postChain, governor = this.quality?.governor
-      if (!chain?.warmCovered || !governor?.auto) return
-      const entryLevel = governor.level
-      const full = this.quality.renderPreset(entryLevel, true)
-      const shed = this.quality.renderPreset(entryLevel, true, true)
-      const seen = new Set<string>()
-      const fullKey = chain.coveredVariantKey?.(full)
-      if (fullKey) seen.add(fullKey)
-      const preTargets: (typeof full)[] = []
-      const addPreTarget = (preset: typeof full) => {
-        const key = chain.coveredVariantKey?.(preset)
-        if (!key || key === 'off' || seen.has(key)) return
-        seen.add(key)
-        preTargets.push(preset)
-      }
-      addPreTarget(shed)
-      if (!governor.levelPinned && entryLevel >= 2) {
-        const mobile = deviceClassSync() !== 'desktop'
-        const severeThermal = (thermalStatus() ?? 0) >= 3
-        const lowest = entryLevel > 3 || severeThermal || mobile ? Math.max(0, entryLevel - 1) : 0
-        for (let lower = entryLevel - 1; lower >= lowest; lower--) {
-          const preset = this.quality.renderPreset(lower as QualityLevel, true)
-          addPreTarget(preset)
-          addPreTarget({ ...preset, shed: true })
-        }
-      }
-      for (const target of preTargets) {
-        check()
-        if (!this.quality) break
-        await chain.warmCovered({ yieldFrame, draw: drawPostOnly }, target)
-      }
-    }
-    if (tapBatch) {
-      // The lobby tap's pass (#904): discovery only, for what does not depend on the world.
-      discover = true
-      await yieldFrame('')
-      discoverHelpers()
-      await yieldFrame('')
-      // The fleet's looks belong to the live post graph's scene pass. On a first visit nothing has
-      // drawn yet, so build that graph with every mesh masked: only its own quads are requested.
-      // This is the live render path on purpose, the same one the entry's own first draw takes
-      // (draw(undefined, 'settled') below, through PostChain.render). A warmCovered draw would park
-      // its graph and leave drawCoveredVehicle refusing every fleet look (it needs a drawn live
-      // graph), so the fleet would request nothing. The live path tells the governor post effects
-      // are active (PostChain.reportActive, QualityController.setPostActive), as the entry's first
-      // draw would a few seconds later under the same hold: the ladder it settles is the same.
-      drawPostOnly()
-      await preTargetPost()
-      await stageFleet(true, batch)
-      await stageFleet(false, batch)
-      return
-    }
     // Longest-Job-First async discovery (WebGPU createRenderPipelineAsync + WebGL 2
     // KHR_parallel_shader_compile): dispatch relief PostChain quads and primary visible world
     // (terrain, water, sky, visible reefs, player Buggy) at t = 0, then near fleet, hidden world FX,
@@ -2731,7 +2531,68 @@ export class Game {
       this.prefetchEntryFleet()
       const worldStart = performance.now()
       recordEntryStep('fleet prefetch', worldStart)
-      await preTargetPost()
+      // Pre-dispatch every distinct shed and relief PostChain graph right after drawPriority()
+      // (including lower relief levels on unpinned Auto alongside shed) using an empty-scene pass
+      // so ONLY PostChain's own resolve quads compile in parallel with worldDiscovery without
+      // compiling scene meshes (e.g. Cockpit force field) under base post (#151).
+      const chain = this.postChain, governor = this.quality?.governor
+      if (chain?.warmCovered && governor?.auto) {
+        const entryLevel = governor.level
+        const full = this.quality.renderPreset(entryLevel, true)
+        const shed = this.quality.renderPreset(entryLevel, true, true)
+        const seen = new Set<string>()
+        const fullKey = chain.coveredVariantKey?.(full)
+        if (fullKey) seen.add(fullKey)
+        const preTargets: (typeof full)[] = []
+        const addPreTarget = (preset: typeof full) => {
+          const key = chain.coveredVariantKey?.(preset)
+          if (!key || key === 'off' || seen.has(key)) return
+          seen.add(key)
+          preTargets.push(preset)
+        }
+        addPreTarget(shed)
+        if (!governor.levelPinned && entryLevel >= 2) {
+          const mobile = deviceClassSync() !== 'desktop'
+          const severeThermal = (thermalStatus() ?? 0) >= 3
+          const lowest = entryLevel > 3 || severeThermal || mobile ? Math.max(0, entryLevel - 1) : 0
+          for (let lower = entryLevel - 1; lower >= lowest; lower--) {
+            const preset = this.quality.renderPreset(lower as QualityLevel, true)
+            addPreTarget(preset)
+            addPreTarget({ ...preset, shed: true })
+          }
+        }
+        if (preTargets.length > 0) {
+          const drawPostOnly = () => {
+            check()
+            const omit: THREE.Object3D[] = []
+            const layerMasks: number[] = []
+            this.scene.traverse(object => {
+              if ((object as THREE.Mesh).material) {
+                omit.push(object)
+                layerMasks.push(object.layers.mask)
+                object.layers.disableAll()
+              }
+            })
+            try {
+              this.postChain?.setCovered?.(this.holdDraws || this.applyingQuality)
+              const submit = () => drawFrame(this.renderer, this.scene, this.camera, this.postChain, 16)
+              runGuarded(this.renderer as unknown as GuardedRenderer, () => {
+                if (batch) batch.run(discover, submit)
+                else submit()
+              })
+              progress?.()
+            } finally {
+              this.postChain?.setCovered?.(false)
+              for (let i = 0; i < omit.length; i++) omit[i].layers.mask = layerMasks[i]
+            }
+          }
+          for (const target of preTargets) {
+            check()
+            if (!this.quality) break
+            await chain.warmCovered({ yieldFrame, draw: drawPostOnly }, target)
+          }
+        }
+      }
       // Dispatch primary visible world (terrain, water, sky, visible reefs, player Buggy) first,
       // then stageFleet(true) immediately so heavy vehicle pipelines (#85 Mid suspension, #86 glass)
       // compile in Dawn in parallel while warmCurrentWorld() exposes smaller hidden world FX (#151).
@@ -2750,12 +2611,8 @@ export class Game {
       const farStaged = await stageFleet(false, batch)
       phaseAt = markPhase('fleetFar', phaseAt)
       progress?.('Compiling graphics pipelines')
-      const earlyReady = Promise.all(early.map(pass => wait(pass.ready)))
-      const [batchOk, , earlyOk] = await Promise.all([wait(batch.ready()), runCpuWarm(true), earlyReady])
-      if (!batchOk || earlyOk.includes(false)) recordEntryWarmIssue('Pipeline compilation failed')
-      // A pipeline still pending in a tap batch was neither requested nor drawn by this batch's
-      // discovery, so this batch may not know its objects are unconfirmed.
-      if (early.some(pass => pass.batch.needsConfirmation)) batch.needsConfirmation = true
+      const [batchOk] = await Promise.all([wait(batch.ready()), runCpuWarm(true)])
+      if (!batchOk) recordEntryWarmIssue('Pipeline compilation failed')
       recordEntryStep('pipeline wait')
       check()
       const startup = this.startupWarm

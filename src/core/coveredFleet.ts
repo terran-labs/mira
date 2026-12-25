@@ -20,8 +20,6 @@ export async function stageCoveredFleet(
   prepare: (warm: CoveredWarm) => Promise<void>, confirmed: Set<string>, batch: CoveredPipelines | null,
   yieldFrame: (label: string, discover: boolean) => Promise<void>, wait: NonNullable<CoveredWarm['wait']>,
   submit: (roots: readonly Object3D[]) => void,
-  /** Yield before every pose group in discovery too. For a pass that runs beside an animation (the lobby tap). */
-  sliceDiscovery = false,
 ): Promise<StagedCoveredFleet> {
   const poses = new Map<string, Pose>()
   await prepare({
@@ -44,7 +42,7 @@ export async function stageCoveredFleet(
       if (!pending.length) continue
       // During WebGPU discovery, update the label once and submit every pose group back-to-back
       // without mid-sweep setTimeout(0) gaps so Dawn receives the heaviest tail shaders sooner (#151).
-      if (!discover || !yieldedDiscovery || sliceDiscovery) {
+      if (!discover || !yieldedDiscovery) {
         await yieldFrame('Preparing vehicles and equipment', discover)
         if (discover) yieldedDiscovery = true
       }
