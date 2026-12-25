@@ -8,11 +8,14 @@ const data = {
   settings: { look: 3 }, layout: { spawns: [{ x: 990, z: 30 }], volcano: { x: 0, z: 0 } },
 } as TerrainData
 const sea = { sea: 0, oceanDepthAt: () => 62 }
+const base = {
+  x: 0, y: 0, z: 0, yaw: 0, seed: 1089, look: 3, archetype: 'pavilion-hangar',
+  footprintRadius: 86, plinthRadius: 68,
+} as const
 
 it('starts at the landing and prefers water in front when both sides are clear', () => {
-  const featured = { x: 0, z: 0, heading: Math.PI / 2, joined: true }
-  const base = { featured, x: 0, z: 0, footprintRadius: 86, plinthRadius: 68 }
-  const home = findWhaleSite({ ...data, spaceBases: [base] } as TerrainData, sea, 28)!
+  const featured = { biome: 'archipelago', design: base.archetype, x: 0, z: 0, heading: Math.PI / 2, joined: true } as const
+  const home = findWhaleSite({ ...data, spaceBases: [{ ...base, featured }] }, sea, 28)!
   expect(home.x).toBeLessThan(0)
   expect(home.z).toBeCloseTo(0)
   const pad = data.layout.spawns[0]
@@ -26,7 +29,7 @@ it('rejects a shelf or base under a fluke even when the centre is deep', () => {
   const reef = { ...sea, oceanDepthAt: (x: number, z: number) =>
     wrapDistance(x, z, a.x + .82 * WHALE_RADIUS, a.z, data.size) < 6 ? 8 : 62 }
   expect(whaleSiteAt(data, reef, 28, a.x, a.z)).toBeNull()
-  const base = { x: a.x + WHALE_RADIUS, z: a.z, footprintRadius: 10, plinthRadius: 6 }
-  expect(whaleSiteAt({ ...data, spaceBases: [base] } as TerrainData, sea, 28, a.x, a.z)).toBeNull()
+  const edge = { ...base, x: a.x + WHALE_RADIUS, z: a.z, footprintRadius: 10, plinthRadius: 6 }
+  expect(whaleSiteAt({ ...data, spaceBases: [edge] }, sea, 28, a.x, a.z)).toBeNull()
   expect(findWhaleSite(data, { ...sea, oceanDepthAt: () => 0 }, 28)).toBeNull()
 })
