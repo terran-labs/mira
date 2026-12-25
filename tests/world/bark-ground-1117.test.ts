@@ -1,0 +1,53 @@
+import * as T from 'three/webgpu'
+import { describe, expect, it } from 'vitest'
+import { grow as growDesert } from '../../src/world/terrain/biomeFlora/desertSpecies'
+import { grow as growMire } from '../../src/world/terrain/mireFlora/flora'
+import { bloomGeometry } from '../../src/world/terrain/starBloom/bloomGeometry'
+import { createTropicLandMaterial } from '../../src/world/terrain/tropicFlora/tropicMaterial'
+import { grow as growTropic } from '../../src/world/terrain/tropicFlora/tropicSpecies'
+import { validateShaderMesh } from '../lib/shaderScope'
+
+const LEVELS = ['near', 'middle', 'far'] as const
+/** What a mesh marks as bark, for each of its vertices below `height`. */
+function footMarks(geo: T.BufferGeometry, height: number, bark: (i: number) => boolean) {
+  const at = geo.getAttribute('position')
+  let foot = 0, marked = 0
+  for (let i = 0; i < at.count; i++) if (at.getY(i) < height) { foot++; if (bark(i)) marked++ }
+  return { foot, marked }
+}
+
+describe('bark that takes the colour of its ground (#1117)', () => {
+  it('marks the whole foot of a tree as bark at every distance, so no trunk keeps its own colour in the ground', () => {
+    for (const tier of [0, 1, 2] as const) {
+      const feet: [string, T.BufferGeometry, string, (v: number[]) => boolean][] = [
+        ['Spire', growMire('spire', tier, 802), 'tissue', (v) => v[2] <= -0.5],
+        ['Crown', growMire('crown', tier, 802), 'tissue', (v) => v[2] <= -0.5],
+        ['Lantern', growMire('lantern', tier, 802), 'tissue', (v) => v[2] <= -0.5],
+        ['Star Bloom', bloomGeometry((['hero', 'mid', 'far'] as const)[tier]), 'vein', (v) => v[2] === -1],
+        ['Sunvault', growDesert('Sunvault', tier, 802), 'sap', (v) => v[3] === -1],
+        ['Sunscroll', growTropic(0, tier), 'botanics', (v) => v[0] === 0],
+        ['Cathedral Fig', growTropic(1, tier), 'botanics', (v) => v[0] === 0],
+      ]
+      for (const [name, geo, key, isBark] of feet) {
+        const a = geo.getAttribute(key)
+        const { foot, marked } = footMarks(geo, 0.25, (i) => isBark(Array.from({ length: a.itemSize }, (_, j) => a.getComponent(i, j))))
+        expect(foot, `${name} ${LEVELS[tier]}`).toBeGreaterThan(0)
+        expect(marked, `${name} ${LEVELS[tier]}`).toBe(foot)
+        geo.dispose()
+      }
+    }
+  })
+
+  it('builds a valid Tropic shader on desktop and phone', () => {
+    const texel = new T.DataTexture(new Uint8Array([0, 0, 128, 255]), 1, 1)
+    for (const phone of [false, true]) {
+      const geo = growTropic(0, 2), material = createTropicLandMaterial(texel, phone)
+      const mesh = new T.InstancedMesh(geo, material, 1)
+      mesh.setMatrixAt(0, new T.Matrix4())
+      mesh.setColorAt(0, new T.Color(1, 1, 1))
+      expect(validateShaderMesh(mesh), phone ? 'phone' : 'desktop').toEqual([])
+      material.dispose()
+      geo.dispose()
+    }
+  })
+})

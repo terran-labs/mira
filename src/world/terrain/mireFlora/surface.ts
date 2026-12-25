@@ -5,6 +5,8 @@ import {
 } from 'three/tsl'
 import { applyCurve } from '../../curve'
 import { resolvedQualityProfile } from '../../../core/quality'
+import { MIRE_LOOK } from '../../water/mireGlow'
+import { BarkMaterial } from '../barkGround'
 import { rng } from '../noise'
 
 export const atlasSize = 512
@@ -74,7 +76,7 @@ export function paintVeins(seed: number): T.Texture {
 // vessels. Keeping depth writes avoids sorting overlapping transparent instances.
 export function surface(atlas: T.Texture) {
   const seconds = uniform(0), daylight = uniform(1)
-  const material = new T.MeshStandardNodeMaterial({ side: T.DoubleSide })
+  const material = new BarkMaterial({ side: T.DoubleSide })
   material.name = 'Mire foliage'
   if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'fx'
   const N = normalViewGeometry
@@ -85,6 +87,8 @@ export function surface(atlas: T.Texture) {
   const map = texture(atlas, coord.xy)
   const grain = map.b.sub(.5)
   const leaf = coord.z.max(0), bark = coord.z.negate().max(0)
+  // The mesh gives bark its own depth of grain, from .55 up; all of it is wood.
+  material.bark(bark.mul(2).saturate(), MIRE_LOOK, daylight.oneMinus())
   const vein = map.r.mul(leaf), edge = map.g.mul(leaf)
   const shimmer = sin(facing.abs().mul(7).add(coord.y.mul(5))).mul(.5).add(.5)
   const pearl = mix(vec3(.09, .93, 1), vec3(1, .25, .64), shimmer)

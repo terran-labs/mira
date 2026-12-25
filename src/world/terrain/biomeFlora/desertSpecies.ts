@@ -11,7 +11,9 @@ const V = T.Vector3
 const C = (hex: number) => new T.Color(hex)
 const radial = (o: T.Vector3, a: number, r: number, y: number, side = 0) =>
   new V(o.x + r * cos(a) - side * sin(a), o.y + y, o.z + r * sin(a) + side * cos(a))
-type Sample = (u: number, t: number) => [T.Vector3, T.Color, T.Color]
+type Sample = (u: number, t: number) => [T.Vector3, T.Color, T.Color, number?]
+/** What a point is made of, for the shader: bark takes its ground's colour, a cactus's body keeps its own. */
+const BARK = -1, BODY = -.5
 
 /** A species is a single indexed mesh. Each tier samples the same curved growth axes. */
 export function grow(name: Species, lod: Tier, seed: number) {
@@ -22,17 +24,17 @@ export function grow(name: Species, lod: Tier, seed: number) {
   function patch(w: number, h: number, region: number, sample: Sample) {
     for (let y = 0; y <= h; y++) for (let x = 0; x <= w; x++) {
       const i = pos.length / 3, u = x / w, t = y / h
-      const [p, color, glow] = sample(u, t)
+      const [p, color, glow, part = 0] = sample(u, t)
       pos.push(p.x, p.y, p.z)
       rgb.push(color.r, color.g, color.b)
-      sap.push(glow.r, glow.g, glow.b)
+      sap.push(glow.r, glow.g, glow.b, part)
       uv.push(((region & 1) + .012 + .976 * u) / 2, ((region >> 1) + .012 + .976 * t) / 2)
       if (x && y) faces.push(i - w - 2, i - w - 1, i, i - w - 2, i, i - 1)
     }
   }
   // Parallel transport keeps rings continuous around elbows and pendant tips.
   function limb(path: (t: number) => T.Vector3, radius: (t: number) => number,
-    w: number, h: number, from: number, to: number, ribs = 0, glow = 0) {
+    w: number, h: number, from: number, to: number, ribs = 0, glow = 0, part = 0) {
     const axis = new V(1, 0, .17), side = new V(), tangent = new V()
     let center = root
     patch(w, h, tile.rind, (u, t) => {
@@ -46,7 +48,7 @@ export function grow(name: Species, lod: Tier, seed: number) {
       const r = radius(t) * (1 + flute * .127)
       const p = center.clone().addScaledVector(axis, r * cos(a)).addScaledVector(side, r * sin(a))
       return [p, C(from).lerp(C(to), t).multiplyScalar(.82 + flute * .23),
-        C(glow).multiplyScalar(.13 + .87 * Math.max(0, flute) ** 3)]
+        C(glow).multiplyScalar(.13 + .87 * Math.max(0, flute) ** 3), part]
     })
   }
   function drop(p: T.Vector3, r: number, h: number, color: number, glow: number) {
@@ -95,21 +97,21 @@ export function grow(name: Species, lod: Tier, seed: number) {
   if (name === 'Sunvault') {
     const trunk = (t: number) => radial(root, .2, .76 * sin(t * 4), 6.55 * t, .57 * t)
     limb(trunk, t => .97 - .59 * t + .51 * (1 - t) ** 6, detail(24, 12, 6), detail(14, 8, 4),
-      0x552637, 0xffb766, 8, 0x582006)
+      0x552637, 0xffb766, 8, 0x582006, BARK)
     if (lod !== 2) for (let i = 0; i < 7; i++) {
       const a = i * golden
       limb(t => radial(trunk(.47 * (1 - t)), a + .41 * t, .16 + 2.16 * t ** 2, -.11 * t),
-        t => .32 + .15 * sin(t * PI), detail(7, 4, 0), detail(7, 3, 0), 0xb25634, 0x53223a, 3)
+        t => .32 + .15 * sin(t * PI), detail(7, 4, 0), detail(7, 3, 0), 0xb25634, 0x53223a, 3, 0, BARK)
     }
     for (let i = 0; i < 6; i++) {
       const a = i * golden, length = 3.6 + random() * 1.6, branch = trunk(.54 + .077 * i)
       const bough = (t: number) => radial(branch, a + .27 * t, length * t ** 1.36,
         (7.1 - branch.y + .32 * i) * t + .42 * sin(t * tau), .47 * sin(t * PI))
-      limb(bough, t => .61 - .44 * t, detail(10, 6, 3), detail(10, 6, 3), 0x96432a, 0xffc984, 4)
+      limb(bough, t => .61 - .44 * t, detail(10, 6, 3), detail(10, 6, 3), 0x96432a, 0xffc984, 4, 0, BARK)
       for (let j = 0; j < 3; j++) {
         const b = a + .3 + (j - 1) * 1.45
         const fork = (t: number) => radial(bough(.78), b, 1.42 * t, (1.04 + .34 * cos(b)) * t ** 1.6)
-        limb(fork, t => .24 - .15 * t, detail(6, 3, 3), detail(4, 3, 1), 0xb86029, 0xf0a149)
+        limb(fork, t => .24 - .15 * t, detail(6, 3, 3), detail(4, 3, 1), 0xb86029, 0xf0a149, 0, 0, BARK)
         const head = fork(1)
         const count = detail(11, 7, 3)
         for (let k = 0; k < count; k++) {
@@ -132,7 +134,7 @@ export function grow(name: Species, lod: Tier, seed: number) {
       const spine = (t: number) => radial(root, a + .35 * t, i ? (.19 + .23 * i) * (1 - cos(PI * t)) : .13 * t,
         height * t, .21 * sin(t * tau))
       const r = (t: number) => (i ? .31 : .57) * (.66 + .53 * sin(PI * t) ** .65 + .27 * cos(3 * PI * t))
-      limb(spine, r, detail(24, 10, 4), detail(16, 9, 4), 0x123348, 0x56cfa0, 8, 0x26846a)
+      limb(spine, r, detail(24, 10, 4), detail(16, 9, 4), 0x123348, 0x56cfa0, 8, 0x26846a, BODY)
       if (lod === 0) for (let k = 1; k <= 9; k++) for (let j = 0; j < 5; j++) {
         const t = k / 11, b = tau * j / 5 + t * 1.72
         const base = radial(spine(t), b, .86 * r(t), 0)
@@ -144,7 +146,7 @@ export function grow(name: Species, lod: Tier, seed: number) {
   }
   if (name === 'Dawnwheel') {
     limb(t => new V(0, 1.39 * t - .14, 0), t => .13 + .12 * (1 - t),
-      detail(14, 8, 4), detail(6, 3, 2), 0x0a3336, 0x30877c, 5)
+      detail(14, 8, 4), detail(6, 3, 2), 0x0a3336, 0x30877c, 5, 0, BODY)
     for (let j = 0; j < 3; j++) {
       const count = detail(14, 11, 8)
       for (let i = 0; i < count; i++) {
@@ -179,7 +181,7 @@ export function grow(name: Species, lod: Tier, seed: number) {
   const geo = new T.BufferGeometry()
   geo.setIndex(faces)
   for (const [key, values] of Object.entries({ position: pos, color: rgb, sap, uv })) {
-    geo.setAttribute(key, new T.Float32BufferAttribute(values, key === 'uv' ? 2 : 3))
+    geo.setAttribute(key, new T.Float32BufferAttribute(values, key === 'uv' ? 2 : key === 'sap' ? 4 : 3))
   }
   geo.computeVertexNormals()
   geo.computeBoundingSphere()

@@ -14,6 +14,7 @@ interface Point {
   light?: T.Color
   // Delay, bow at half-open, flexibility and oscillation phase.
   motion?: number[]
+  // How strongly it shows its vessels. The neck and the roots are bark: -1.
   vein?: number
 }
 
@@ -49,7 +50,7 @@ export function bloomGeometry(level: 'hero' | 'mid' | 'far', seed = 802) {
     return {
       bud: radial(a, neck(v) * (.94 + .27 * flute), 1.99 * v - .06),
       pigment: C(0x102032).lerp(C(0x49aa87), flute * (.4 + .6 * v)),
-      light: C(0x37efdd).multiplyScalar(flute ** 6 * v ** 4 * .7),
+      light: C(0x37efdd).multiplyScalar(flute ** 6 * v ** 4 * .7), vein: -1,
     }
   })
   for (let i = 0; i < 8; i++) {
@@ -61,7 +62,7 @@ export function bloomGeometry(level: 'hero' | 'mid' | 'far', seed = 802) {
         bud: radial(a + .53 * (1 - v), .15 + reach * v ** 1.6 + .15 * crest,
           -.12 + (1 - v) ** 2 * (1.46 + .25 * crest) + .22 * sin(v * PI) * crest,
           s * (.14 + .12 * sin(v * PI))),
-        pigment: C(0x132334).lerp(C(0x48876c), crest * (1 - .5 * v)), vein: .14,
+        pigment: C(0x132334).lerp(C(0x48876c), crest * (1 - .5 * v)), vein: -1,
       }
     })
     // Recurved, keeled sepals. The beads nest on each central ridge.
