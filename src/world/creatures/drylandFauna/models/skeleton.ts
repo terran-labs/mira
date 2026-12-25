@@ -80,7 +80,8 @@ export function limbSkin(back: Hold, l: Leg, width: number) {
 }
 
 export function paw(body: Sculpt, back: Hold, l: Leg, hole: Socket, width: number,
-  reach: number, coat: T.Color | ((p: T.Vector3) => T.Color), pad: T.Color, fine = false, thickness = 1) {
+  reach: number, coat: T.Color | ((p: T.Vector3) => T.Color), pad: T.Color, fine = false, thickness = 1,
+  upper?: number[][]) {
   const { pivot, knee, foot, ankle, side } = l
   const z = foot.z, x = foot.x, y = foot.y, h = ankle*.48
   const first = pivot.clone().lerp(knee,.57)
@@ -88,10 +89,13 @@ export function paw(body: Sculpt, back: Hold, l: Leg, hole: Socket, width: numbe
   const wristRadius = h*(fine ? .72 : thickness)
   // Each foot ends in a single flattened pad. Its centre moves forwards
   // as the section broadens, leaving the heel behind the wrist.
-  body.over(limbSkin(back,l,width)).limb(hole,[
+  const shoulder = upper ?? [
     [first.x,first.y,first.z,width,width*.69],
     [knee.x,knee.y+width*.26,z,width*.81,width*.61],
     [knee.x,knee.y,z,width*.68,width*.53],
+  ]
+  body.over(limbSkin(back,l,width)).limb(hole,[
+    ...shoulder,
     [wrist.x,wrist.y,z,wristRadius*.93,wristRadius*.88],
     [x,y+ankle,z,wristRadius,wristRadius*.91],
     [x+reach*.26,y+h,z,reach*.63,h*1.31],
