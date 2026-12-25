@@ -196,7 +196,13 @@ const unit = (a: number, b: number, seed: number) => hash2(a, b, seed) / 4294967
 /** Walkable ground round a group's home. Opaque outside this file. */
 export type CreatureGrid = Grid
 interface Grid {
-  n: number; cell: number; x0: number; z0: number
+  n: number; cell: number
+  /**
+   * World x and z of its corner, in an array of its own. As two loose numbers here, the maps of two families planned one
+   * after the other were found sharing one stored number, so planning the second moved the first (#1144). Seen only in Node
+   * 24.18 with both of its optimising compilers on; not reproduced outside the game; not seen in a browser.
+   */
+  corner: Float64Array
   /** Metres to the nearest blocked cell, 0 when blocked. */
   clearance: Float32Array
   /** Metres to the nearest cell under water. */
@@ -269,13 +275,13 @@ function buildGrid(world: CreatureWorld, spec: GroupSpec): Grid {
   }
   chamfer(clearance, n, cell)
   chamfer(shore, n, cell)
-  return { n, cell, x0, z0, clearance, shore }
+  return { n, cell, corner: Float64Array.of(x0, z0), clearance, shore }
 }
 
-const cellX = (g: Grid, k: number) => g.x0 + (k % g.n + .5) * g.cell
-const cellZ = (g: Grid, k: number) => g.z0 + (Math.floor(k / g.n) + .5) * g.cell
+const cellX = (g: Grid, k: number) => g.corner[0] + (k % g.n + .5) * g.cell
+const cellZ = (g: Grid, k: number) => g.corner[1] + (Math.floor(k / g.n) + .5) * g.cell
 function cellAt(g: Grid, x: number, z: number): number {
-  const i = Math.floor((x - g.x0) / g.cell), j = Math.floor((z - g.z0) / g.cell)
+  const i = Math.floor((x - g.corner[0]) / g.cell), j = Math.floor((z - g.corner[1]) / g.cell)
   return i < 0 || j < 0 || i >= g.n || j >= g.n ? -1 : j * g.n + i
 }
 function clearanceAt(g: Grid, x: number, z: number): number {
