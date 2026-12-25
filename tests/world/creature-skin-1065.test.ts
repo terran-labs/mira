@@ -11,11 +11,12 @@ import type { CreatureMember, LegSpec, SpeciesSpec } from '../../src/world/creat
 import { newCreaturePose, type CreaturePose } from '../../src/world/creatures/pose'
 import { TREAD_LIMIT, applyCreatureLegs, applyCreaturePose, padTurn, solveLimb, standLeg, type CreatureRig, type LegJoints, type LimbSpec } from '../../src/world/creatures/rig'
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
-import { evenSky } from '../../src/world/creatures/worldFauna/coatLight'
+import { evenSky, groundLightAtNight } from '../../src/world/creatures/worldFauna/coatLight'
 import { Sculpt, joint, materials, randomStream, type Coat, type Socket } from '../../src/world/creatures/worldFauna/sculpt'
 import { fixed, skinPlacer, strand, type Link } from '../../src/world/creatures/worldFauna/skin'
 import { HeadlightSpot } from '../../src/vehicles/effects/headlightSpot'
 import { LAMP_DARK_GAIN_MAX, lampsAsPainted } from '../../src/vehicles/effects/lampDarkGround'
+import { NIGHT_SKY_DIR_Y, STARLIGHT_KEY_SHARE } from '../../src/world/sky/starlightNight'
 import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 import { sumOf } from '../lib/shaderSum'
 
@@ -259,6 +260,18 @@ describe('an animal in the light', () => {
     const same = (sky: RGB, coat: RGB, night: number, what: string) => evened(sky, coat, night).forEach((v, i) => expect(v / sky[i], `${what}, ${'rgb'[i]}`).toBeCloseTo(1, 3))
     for (const aurora of [[.3, 1, .5], [.2, 1, .7], [.35, .9, 1]] as RGB[]) same(under(aurora, WOOL), WOOL, 1, `aurora ${aurora}`)
     for (const [what, hex] of [['green feather', 0x3f8f4a], ['blue feather', 0x2f5fa8], ['teal feather', 0x3aa6a0], ['brown hair', 0x7a5636]] as const) same(under([1, 1.5, 2.1], paint(hex)), paint(hex), 0, what)
+  })
+
+  it('leaves no white animal black on pale snow at night, and none brighter than the snow by the light of the ground', () => {
+    // The night's one low light is 1. Level snow has its share of that and the dim fill; so has an animal, by the way each part of it faces.
+    const fill = NIGHT_SKY_DIR_Y * (1 - STARLIGHT_KEY_SHARE) / STARLIGHT_KEY_SHARE, snow = NIGHT_SKY_DIR_Y + fill, moon = V(Math.sqrt(1 - NIGHT_SKY_DIR_Y ** 2), NIGHT_SKY_DIR_Y)
+    const had = (n: THREE.Vector3) => Math.max(0, n.dot(moon)) + fill * (1 + n.y) / 2, given = (n: THREE.Vector3) => sumOf(groundLightAtNight(float(n.dot(moon)), float(n.y)))[0]
+    for (const [part, n] of [['flank', V(-1, 0)], ['flank tipped down', V(-.8, -.6)], ['belly', V(0, -1)], ['back turned away', V(-.6, .8)]] as const) expect((had(n) + given(n)) / snow, part).toBeGreaterThan(.6)
+    for (let up = -90; up <= 90; up += 10) for (let round = 0; round <= 180; round += 10) {
+      const [a, b] = [up, round].map(v => v * Math.PI / 180), n = V(Math.cos(a) * Math.cos(b), Math.sin(a), Math.cos(a) * Math.sin(b)), all = had(n) + given(n)
+      expect(all, `${up} up, ${round} round`).toBeLessThan(1.06 * Math.max(snow, had(n)))
+    }
+    expect(given(V(1, 0)) / had(V(1, 0)), 'the moonlit side is as it was').toBeLessThan(.01)
   })
 })
 

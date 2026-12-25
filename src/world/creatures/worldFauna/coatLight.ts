@@ -1,6 +1,8 @@
 /**
- * What the day sky does to a coat of hair (#1065).
+ * What an animal's lighting has over three's own (#1065): what the day sky does to a coat of hair, and what the lit
+ * ground gives back to every animal at night.
  *
+ * BY DAY.
  * Skylight is strongly blue. A cream coat reflects little blue and much red, and what the two have in common is
  * green, so a mountain goat stood in the snow with sage flanks and a turquoise back. Real hair scatters light on
  * from hair to hair and evens that out. So a coat takes the sky's light with no more blue than snow shows in the
@@ -9,11 +11,19 @@
  * Only the sky's light is evened out, and only by day. The sun, the moon, a lamp and a glowing plant light a coat
  * as they light anything, a brown coat stays brown, blue and green paint keep their colour, and at night a white
  * bear turns green under a green aurora.
+ *
+ * AT NIGHT. The night has one low light that casts no shadow, and a dim fill (starlightNight.ts). Level snow takes both.
+ * A flank turned from that light had only the fill, a seventh of what the snow has, so a polar bear stood nearly black
+ * on pale snow. Snow and earth throw their light back up at what stands on them, as they do for a tree's far side
+ * (#1056, #1117), so an animal takes that light too, times its own colour: most of it underneath and on the side away
+ * from the moon, next to none where the moon falls already, and no more than level ground has. A dark coat stays dark,
+ * and where there is no moonlight, as deep in a cave, there is none of this either.
  */
 import * as THREE from 'three/webgpu'
-import { diffuseColor, luminance, max, mix, renderGroup, smoothstep, uniform, vec3 } from 'three/tsl'
+import { diffuseColor, luminance, max, mix, normalView, normalWorld, renderGroup, smoothstep, uniform, vec3 } from 'three/tsl'
+import { NIGHT_SKY_DIR_Y, STARLIGHT_KEY_SHARE } from '../../sky/starlightNight'
 import type { PlainDirect } from '../../sky/terminatorNodes'
-import { skyAccessLight } from '../../terrain/caves/skyAccessNodes'
+import { keyIsSkyU, skyAccessLight } from '../../terrain/caves/skyAccessNodes'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any // TSL node
@@ -39,7 +49,34 @@ export function evenSky(sky: N, paint: N, night: N): N {
 /** 0 by day, 1 from the end of dusk to the start of dawn. */
 const nightU: N = uniform(0).setGroup(renderGroup).onRenderUpdate(() => skyAccessLight.night)
 
-class CoatLighting extends THREE.PhysicalLightingModel {
+/** All the night light level ground has, the fill included, as a share of its one low light. */
+const LEVEL = NIGHT_SKY_DIR_Y / STARLIGHT_KEY_SHARE
+/** How much of that comes back up to a surface that stands upright, and how much more to one that faces the ground. */
+const UPRIGHT = .74, BENEATH = .22
+/** How gently the light from the ground gives way to the moon's. */
+const EASE = .06
+
+/**
+ * The light an animal takes from the lit ground at night, as a share of the night's one low light. `nl` is the cosine
+ * between its surface and that light, `up` the height of its normal: 1 on its back, -1 under its belly.
+ */
+export function groundLightAtNight(nl: N, up: N): N {
+  const short: N = up.mul(-BENEATH).add(UPRIGHT).mul(LEVEL).sub(nl.max(0))
+  return short.mul(short).add(EASE ** 2).sqrt().add(short).mul(.5)
+}
+
+class AnimalLighting extends THREE.PhysicalLightingModel {
+  override direct(input: N, builder: THREE.NodeBuilder): void {
+    super.direct(input, builder)
+    // The night's own light alone: a lamp or a glowing plant does not reach round an animal.
+    if (!input.lightNode?.light?.isDirectionalLight) return
+    input.reflectedLight.directDiffuse.addAssign(
+      groundLightAtNight(normalView.dot(input.lightDirection), normalWorld.y).mul(keyIsSkyU).mul(input.lightColor).mul(diffuseColor.rgb).mul(1 / Math.PI),
+    )
+  }
+}
+
+class CoatLighting extends AnimalLighting {
   override indirect(builder: THREE.NodeBuilder): void {
     super.indirect(builder)
     // The sky's light, with the shade in the creases already in it.
@@ -48,10 +85,10 @@ class CoatLighting extends THREE.PhysicalLightingModel {
   }
 }
 
-/** Light this material as a coat of hair, for as long as it has the hair's texture: smooth skin is lit as anything else. */
-export function useCoatLight(material: THREE.MeshStandardNodeMaterial): void {
-  ;(material as PlainDirect).plainDirect = true
+/** Light this material as part of an animal, and as a coat of hair for as long as it has the hair's texture. */
+export function useAnimalLight(material: THREE.MeshStandardNodeMaterial): void {
+  ;(material as PlainDirect).plainDirect = 'by day'
   material.setupLightingModel = function (this: THREE.MeshStandardNodeMaterial) {
-    return this.map ? new CoatLighting() : new THREE.PhysicalLightingModel()
+    return this.map ? new CoatLighting() : new AnimalLighting()
   } as THREE.MeshStandardNodeMaterial['setupLightingModel']
 }
