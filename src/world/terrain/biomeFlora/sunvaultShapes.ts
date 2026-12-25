@@ -35,15 +35,33 @@ const limbs = {
 }
 // The root turns sharply just before entering the sand. The bough rises,
 // levels out and rises again. Keep the bends even in the last few triangles.
-const stations = { root: [0, .64, 1], bough: [0, .25, .8, 1], fork: [0, 1], cord: [0, 1] }
+const stations = { root: [0, .64, 1], fork: [0, 1], cord: [0, 1] }
 // A strip loses width when it turns away. The fork also tapers to a point.
-const breadth = { root: 1, bough: 1.3, fork: 2, cord: 1 }
-const slope = { root: .77, bough: .8, fork: .85, cord: .15 }
+const breadth = { root: 1, fork: 2, cord: 1 }
+const slope = { root: .77, fork: .85, cord: .15 }
 
-// Sample the same axes as the near mesh. From a distance each root and bough
-// presents a strip along its curve. The small forks taper to a single point.
+// Sample the same axes as the near mesh. Keep the roots wide at the bend
+// and taper each fork to a single point.
 export function sunvaultWood(lod: Tier, limb: Limb, ease: (parent: Path, w: number, h: number) => void,
   vertex: Vertex, faces: number[], bark: number) {
+  // Three triangles on either side of a shared ridge. Staggering the
+  // stations keeps the high shoulder and the low elbow on the same bough.
+  function bough(path: Path, radius: (t: number) => number, from: Color, to: Color | number) {
+    const axis = path(1).sub(path(0)).normalize()
+    const side = new Vector3(-axis.z, 0, axis.x).normalize()
+    const up = side.clone().cross(axis)
+    function point(t: number, s: number) {
+      const r = radius(t)
+      const p = path(t).addScaledVector(up, r * (s ? -.94 : 1)).addScaledVector(side, .88 * r * s)
+      const tone = from.clone().lerp(new Color(to), t).multiplyScalar(.82)
+      return vertex(tile.rind, .5 + .5 * s, t, [p, tone, new Color(0), bark])
+    }
+    const base = point(0, 0), crest = point(.25, 0), end = point(1, 0)
+    const left = point(.1, -1), right = point(.1, 1)
+    const a = point(.75, -1), b = point(.75, 1)
+    faces.push(base, crest, left, left, crest, a, a, crest, end,
+      base, right, crest, right, b, crest, b, end, crest)
+  }
   function strip(path: Path, radius: (t: number) => number, kind: keyof typeof stations,
     from: Color, to: Color | number, part: number) {
     const axis = path(1).sub(path(0)).normalize()
@@ -61,11 +79,8 @@ export function sunvaultWood(lod: Tier, limb: Limb, ease: (parent: Path, w: numb
         // the light edge above the shaded edge from either side of the tree.
         const height = side.y * offset
         const shade = kind === 'cord' ? .82 : 1.04 + .84 * height
-        // A strip facing away from the sun misses the light on a round
-        // bough's upper surface. Bark takes this fill only in daylight.
-        const sun = kind === 'bough' || kind === 'fork' ? 4 * Math.max(0, height) : 0
         return vertex(tile.rind, u, t, [center.clone().addScaledVector(side, r * offset),
-          tone.clone().multiplyScalar(shade), new Color(0xffd79e).multiplyScalar(sun), part])
+          tone.clone().multiplyScalar(shade), new Color(0), part])
       }
       if (rows.length === 2 && t === 1) {
         faces.push(prev, prev + 1, point(.5))
@@ -79,7 +94,10 @@ export function sunvaultWood(lod: Tier, limb: Limb, ease: (parent: Path, w: numb
   }
   function branch(parent: Path, path: Path, radius: (t: number) => number,
     from: Color, to: Color | number, kind: keyof typeof limbs) {
-    if (lod === 2) return strip(path, radius, kind, from, to, bark)
+    if (lod === 2) {
+      if (kind === 'bough') return bough(path, radius, from, to)
+      return strip(path, radius, kind, from, to, bark)
+    }
     const { near, middle, ribs } = limbs[kind]
     const [w, h] = lod === 0 ? near : middle
     limb(path, radius, w, h, from, to, ribs, 0, bark)
