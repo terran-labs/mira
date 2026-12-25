@@ -30,10 +30,10 @@ const part = (x: number, z: number) => ({ x, z, radius: 6.6, topY: 9, groundOnly
 const DUE = 40
 
 /** Two bots 10 m apart round (0, z), and the caves they may be asked to. */
-function company(z: number, parts: ReturnType<typeof part>[] = [], height: HeightFn = () => 1, caverns = [cavern]) {
+function company(z: number, parts: ReturnType<typeof part>[] = [], height: HeightFn = () => 1, caverns = [cavern], wrapSize?: number) {
   const w = testWorld(height, 400, 2)
   ;(w.game as unknown as { input: Input }).input = new Input(new EventTarget() as unknown as Window)
-  Object.assign(w.terrain, { staticObstacles: () => parts, data: { caverns } })
+  Object.assign(w.terrain, { staticObstacles: () => parts, data: { caverns }, wrapSize })
   const terrain = w.terrain as unknown as BotTerrain, navigator = createNavigator(w.terrain)
   const player = new MiraBuggy(w.game, w.terrain, new Vector3(150, 2, 150), 0)
   const all = () => bots.map(b => b.bot)
@@ -133,6 +133,16 @@ describe('a gathering in a cave', () => {
       c.think()
       expect(c.said).toEqual([])
       expect(c.told()).toEqual([FREE, FREE])
+    } finally { c.free() }
+  }, 60_000)
+
+  // The bug this catches: the world's seam is the edge of the planner's map, so a road that far passed for a road all the way.
+  it.each([['is called', 'nothing stands in the way', [], true], ['is not called', 'the cave is shut off', RING, false]] as const)('%s over the seam when %s on the far side', (_name, _why, parts, called) => {
+    const c = company(180, [...parts], undefined, undefined, 400)
+    try {
+      c.think()
+      expect(c.said.length > 0).toBe(called)
+      expect(c.told().map(t => t.trip)).toEqual([called, called])
     } finally { c.free() }
   }, 60_000)
 
