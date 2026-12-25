@@ -56,6 +56,8 @@ const bodies = {} as RAPIER.World
 /** What the Yeti camp's furniture needs to be solid: somewhere to put its pieces. */
 const shelf = { createCollider: () => ({ isValid: () => false }) } as unknown as RAPIER.World
 afterAll(() => plants?.dispose())
+/** Where a vehicle stands. */
+interface Car { x: number; y: number; z: number }
 interface Solid { x: number; z: number; wide: number; kind: string }
 
 /** Set out a planet's plants, and say where each solid one stands and how wide it is at a car's height. */
@@ -392,6 +394,76 @@ describe('a link to an animal', () => {
       }
       expect(planted.length, 'no first start stood at a plant, so this says nothing about them').toBeGreaterThan(0)
     } finally { sunTimeOfDay.value = hour; sunDayEpoch.value = epoch }
+  }, 120_000)
+
+  // Twelve who opened one link in the same second and had all heard of each other looked once more as their covers lifted, and all
+  // twelve were given one place. So were two who had heard of a third and not of each other (25 December 2026, #1274).
+  it('gives no two who open one link within a second the same place, whoever has heard of whom', () => {
+    const hour = sunTimeOfDay.value, epoch = sunDayEpoch.value, wrong: string[] = []
+    // Phones and wide screens, as they come.
+    const shapes = [1.6, 390 / 844, 1280 / 720, 1080 / 2090]
+    try {
+      for (const planet of new Set(MEET_ANIMALS.map(name => MEET[name].planet))) {
+        const { fauna, ground, size } = worldOf(planet)
+        try {
+          for (const [name, at, times] of [['yeti', 17.1, 1], ...MEET_ANIMALS.map(one => [one, 10, 6] as const)] as const) {
+            if (MEET[name].planet !== planet) continue
+            const ask = (t: number, who: string = name) => fauna!.whereabouts(who, t)
+            sunTimeOfDay.value = planetHourFor(ask(T)!.x, size, at, T); sunDayEpoch.value = T
+            for (let i = 0; i < times; i++) {
+              const now = T + i * 97, say = `${name} at ${at}, ${i}`
+              const start = (slot: number, others: Car[], mine?: Car, later = slot * .08) => {
+                const one = meetReply(name, ask, now + later, ground, shapes[(slot + i) % 4], others, slot, mine)
+                if (!one?.position) wrong.push(`${say}: nowhere for visitor ${slot}`)
+                return one?.position ? { x: one.position.x, y: one.position.y, z: one.position.z, pose: one.pose, animal: one.animal } : undefined
+              }
+              const apart = (cars: (Car | undefined)[], how: string) => cars.forEach((p, a) => {
+                if (p && !ground.clear!(p.x, p.z, 2.6)) wrong.push(`${say}, ${how}: visitor ${a} at something solid`)
+                cars.forEach((q, b) => { if (p && q && b > a && wrapDistance(p.x, p.z, q.x, q.z, size) < 6.9) wrong.push(`${say}, ${how}: visitors ${a} and ${b} are ${wrapDistance(p.x, p.z, q.x, q.z, size).toFixed(1)} m apart`) })
+              })
+              const slots = Array.from({ length: 12 }, (_, slot) => slot), cars = slots.map(slot => start(slot, []))
+              apart(cars, 'nobody heard from')
+              const there = (but: number) => cars.filter((car, other): car is NonNullable<typeof car> => !!car && other !== but)
+              // Eleven seconds on every cover lifts in one instant, with word of where everybody is.
+              const again = slots.map(slot => start(slot, there(slot), cars[slot], 11))
+              apart(again, 'all heard from, all at once')
+              const moved = again.filter((car, slot) => car && cars[slot] && wrapDistance(car.x, car.z, cars[slot]!.x, cars[slot]!.z, size) > .5).length
+              if (moved) wrong.push(`${say}: ${moved} left a place that was still clear`)
+              if (!cars[0]) continue
+              // Two who know of the first one, and not of each other.
+              for (const [a, b] of [[1, 2], [3, 7], [4, 11]]) apart([cars[0], start(a, [cars[0]]), start(b, [cars[0]])], `slots ${a} and ${b} know of the first only`)
+              // Two whose cars were set down on one spot after all: they do not choose the next one together either.
+              const spot = cars[5] ?? cars[0], met = [5, 6].map(slot => start(slot, [spot], spot, 11))
+              if (at === 10) apart(met, 'both on one spot')
+            }
+          }
+        } finally { fauna?.dispose() }
+      }
+      expect(wrong.slice(0, 30), `${wrong.length} faults`).toEqual([])
+    } finally { sunTimeOfDay.value = hour; sunDayEpoch.value = epoch }
+  }, 120_000)
+
+  // A friend's car came down before the goat of the one who was there first, and within five metres of their lens (#820, 25 December 2026).
+  it('puts nobody before the animal of somebody who opened the link first, nor at their lens', () => {
+    const wrong: string[] = []
+    for (const planet of new Set(MEET_ANIMALS.map(name => MEET[name].planet))) {
+      const { fauna, ground, size } = worldOf(planet)
+      try {
+        for (const name of MEET_ANIMALS) if (MEET[name].planet === planet) for (const later of [0, 95, 190, 285]) for (const shape of [1.6, 390 / 844]) {
+          const ask = (t: number, who: string = name) => fauna!.whereabouts(who, t), first = meetReply(name, ask, T + later, ground, shape, [], 0)
+          if (!first?.position || !first.pose) continue
+          const { pose, position, animal } = first, back = wrapDistance(pose.x, pose.z, animal.x, animal.z, size), cars: Car[] = [position]
+          for (let slot = 1; slot < 6; slot++) {
+            const car = meetReply(name, ask, T + later, ground, slot % 2 ? 1.6 : 390 / 844, cars, slot)?.position
+            if (!car) continue
+            const shows = meetThrough(pose, car.x, car.y + 1, car.z, shape, size), off = wrapDistance(pose.x, pose.z, car.x, car.z, size)
+            if (off < CROWD_LENS || shows.ahead > .1 && shows.at > 0 && shows.at < 1 && off < back) wrong.push(`${name}, ${later} s, ${shape.toFixed(1)}: visitor ${slot} is ${off.toFixed(1)} m from the first one's lens, the animal ${back.toFixed(1)}`)
+            cars.push(car)
+          }
+        }
+      } finally { fauna?.dispose() }
+    }
+    expect(wrong).toEqual([])
   }, 120_000)
 
   it('parks everybody who comes to the Yetis at their fire clear of the hearth, the sleds and the shelter', () => {
