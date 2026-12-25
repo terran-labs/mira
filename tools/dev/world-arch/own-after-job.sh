@@ -1,0 +1,78 @@
+#!/bin/sh
+# World arch (#993): the pictures and numbers the arch's follow-up still owes, on the built game in the real Workers
+# runtime. own-after.mjs says what each run is.
+#
+#   nexus-queue.py add capture <commit> 993-own-after-look --server none --limit 5400 -- 'sh tools/dev/world-arch/own-after-job.sh sky drives wet'
+#   nexus-queue.py add capture <commit> 993-own-after-cost --server none --limit 5400 -- 'sh tools/dev/world-arch/own-after-job.sh film entry'
+#
+#   sky     no planet a plain disc as a cover lifts: Medium to High in play, and first entries, desktop and phone
+#   drives  four still crossings, held and let go, with their long frames named and the planets without a map counted
+#   wet     the ring that stands in water, by day and after dark, and a drive off each end, desktop and phone
+#   film    three filmed crossings: to Fire held at desktop and phone size, and let go at desktop size
+#   entry   what the cover's last wait costs an ordinary entry: OWN_BEFORE and OWN_AFTER, two commits, by turns
+#
+# Runs from a checkout with its packages installed, in the queue's folder and port when it gives them. It builds, starts
+# the server, makes the runs one after another and stops the server it started, by its recorded process id. A run that
+# fails does not stop the others. All of it ends inside OWN_SECONDS: a run gets what is left of that at most, and one
+# with nothing left is SKIPPED and counts as failed. Last an EXITS line, and a non-zero exit if one failed.
+cd "$(dirname "$0")/../../.." || exit 2
+. tools/dev/world-arch/room-lib.sh
+out=${NEXUS_OUT:-/tmp/world-arch-own-after-$$}
+before=${OWN_BEFORE:-b976e929581fe75c0279ec0242d86cc24f2c9a1e}
+after=${OWN_AFTER:-56e609ef7a7ffc41c51b8fc6fe2fe9cbacd048b6}
+started=$(date +%s)
+# Under the queue's own 5400, with room to stop the server and save.
+total=${OWN_SECONDS:-5200}
+groups=${*:-sky drives wet film entry}
+for group in $groups; do case $group in sky | drives | wet | film | entry) ;; *) echo "no such group: $group"; exit 2 ;; esac; done
+mkdir -p "$out" || exit 2
+trap arch_stop EXIT
+trap 'exit 130' INT TERM
+status=0
+exits=""
+cores=$(sysctl -n hw.ncpu 2>/dev/null || echo 12)
+echo "== machine: $(uptime), $cores cores; groups: $groups"
+
+# run <seconds> <what own-after.mjs is to do...>
+run() {
+  seconds=$1; shift
+  name=$(echo "$*" | sed 's/[0-9a-f]\{40\} //g' | tr ' ' '-')
+  left=$((total - $(date +%s) + started))
+  if [ "$left" -lt 60 ]; then echo "SKIPPED $*: $left s left of $total"; exits="$exits $name=SKIPPED"; status=1; return; fi
+  [ "$left" -lt "$seconds" ] && seconds=$left
+  one=$(uptime | sed 's/.*load average[s]*: *//; s/[ ,].*//')
+  echo "== $*"
+  echo "LOAD before $*: ${one:-unknown}; at most $seconds s"
+  NEXUS_URL="$ARCH_URL" limit "$seconds" node tools/dev/world-arch/own-after.mjs "$out" "$@"
+  code=$?
+  [ "$code" -eq 0 ] || status=1
+  exits="$exits $name=$code"
+  if [ -n "$one" ] && [ "$(echo "$one > $cores" | bc 2>/dev/null)" = 1 ]; then echo "NOT A MEASUREMENT $*: load $one is above $cores cores"; fi
+}
+
+# The timed entries build and serve their two commits themselves; all the others share this build.
+if [ "$groups" != entry ]; then arch_serve "$out" || exit 1; fi
+
+for group in $groups; do
+  case $group in
+    sky)
+      # The desktop runs find the hour the phone's use.
+      run 600 sky alpine desktop
+      run 600 sky volcanic desktop
+      run 420 sky alpine phone
+      run 600 sky volcanic phone
+      ;;
+    drives) for to in volcanic archipelago; do for how in held on; do run 600 drive $to $how; done; done ;;
+    wet) for size in desktop phone; do run 1200 wet $size; done ;;
+    film)
+      run 600 film volcanic held desktop
+      run 600 film volcanic held phone
+      run 600 film volcanic on desktop
+      ;;
+    entry) for world in alpine volcanic; do run 2400 entry "$before" "$after" $world; done ;;
+  esac
+done
+
+echo "EXITS$exits"
+echo "== own-after job exit $status after $(($(date +%s) - started)) s, frames in $out"
+exit $status
