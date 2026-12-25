@@ -3,7 +3,7 @@
  * A capture for review, not a check.
  *
  *   node tools/ground-pack-shots.mjs <out> [--url=http://127.0.0.1:5173/] [--world=archipelago]
- *     [--seed=7] [--sizes=desktop,phone] [--shots=beach,soil,slope,rock,wide]
+ *     [--seed=7] [--sizes=desktop,phone] [--shots=beach,soil,slope,rock,wall,wide]
  *     [--modes=generated,pack] [--variants=file.json] [--set=id=value] [--soil-min=6]
  *
  * With --url it uses a running dev server, otherwise it starts one. Desktop is 1280x720 at gfx 3,
@@ -16,8 +16,9 @@
  *    down at the ground 6 m ahead. Lower it for a flat world such as the Mire.
  *  - slope: a broad hillside seen from about 40 m away, with no tree in the way.
  *  - rock: a broad face steeper than 55 degrees and more than 20 m up, seen from about 12 m.
+ *  - wall: a tall face seen along its length from about 25 m, where a repeat in the rock shows best.
  *  - wide: 70 m over the pad, facing the highest ground.
- * Soil, slope and rock stand clear of roads and pads, where the pack is off by design.
+ * Soil, slope, rock and wall stand clear of roads and pads, where the pack is off by design.
  * A pose the world has no place for is reported as missing and skipped, never faked.
  *
  * `--variants` compares tunings in one run: a JSON list of { name, look?, query? }. `look` is laid
@@ -46,7 +47,7 @@ const variants = flag('variants', null) ? JSON.parse(await readFile(flag('varian
 const modes = [...flag('modes', 'generated,pack').split(',').filter(Boolean).map(name => ({ name })), ...variants]
 const VIEW = { desktop: { width: 1280, height: 720, gfx: 3 }, phone: { width: 390, height: 844, gfx: 2 } }
 const PHONE_UA = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36'
-const HOURS = { beach: 10.5, soil: 10.5, slope: 14.5, rock: 14.5, wide: 15.5 }
+const HOURS = { beach: 10.5, soil: 10.5, slope: 14.5, rock: 14.5, wall: 14.5, wide: 15.5 }
 const PINNED_NOW = Date.UTC(2026, 11, 22, 20, 0, 0)
 setTimeout(() => { console.log('ground-pack-shots: deadline reached, giving up'); process.exit(2) }, 20 * 60 * 1000).unref()
 await mkdir(out, { recursive: true })
@@ -161,6 +162,30 @@ const helpers = soilMin => {
     },
     slope: () => face(0.35, 1.0, 4, 40) ?? face(0.35, 1.0, 4, 26),
     rock: () => face(1.43, 4, 20, 12) ?? face(1.43, 4, 8, 12),
+    wall() {
+      let best = null
+      for (let x = -half; x <= half; x += 6) for (let z = -half; z <= half; z += 6) {
+        const y = h(x, z)
+        if (y < 6 || !wild(x, z) || slopeAt(x, z, 2) < 1.2 || slopeAt(x, z, 8) < 1) continue
+        const [gx, gz] = grad(x, z, 6), l = Math.hypot(gx, gz) || 1, ux = gx / l, uz = gz / l
+        // Tall: how far the face climbs above and below here before it eases. Long: as steep a way along it.
+        let top = y, foot = y
+        for (let t = 3; t <= 30 && slopeAt(x + ux * t, z + uz * t, 2) > 0.9; t += 3) top = h(x + ux * t, z + uz * t)
+        for (let t = 3; t <= 30 && slopeAt(x - ux * t, z - uz * t, 2) > 0.9; t += 3) foot = h(x - ux * t, z - uz * t)
+        const tall = top - foot
+        if (tall < 6 || (best && tall <= best.tall)) continue
+        for (const side of [1, -1]) {
+          if (slopeAt(x + uz * side * 14, z - ux * side * 14, 3) < 0.9) continue
+          // 55 degrees off square, so the face runs away from the eye.
+          const ex = x - (ux * 0.574 + uz * side * 0.819) * 25, ez = z - (uz * 0.574 - ux * side * 0.819) * 25
+          const ground = Math.max(h(ex, ez), 0), ey = Math.max(ground + 2.2, Math.min(y, ground + 10))
+          let clear = Math.abs(ex) < half && Math.abs(ez) < half
+          for (let t = 0.1; t < 0.85 && clear; t += 0.08) clear = h(ex + (x - ex) * t, ez + (z - ez) * t) < ey + (y + 1 - ey) * t
+          if (clear && !treeBetween(ex, ez, x, z)) { best = { x, y, z, tall, eye: new V(ex, ey, ez) }; break }
+        }
+      }
+      return best && { eye: best.eye, look: new V(best.x, best.y + 1, best.z), fov: 58, at: { x: best.x, y: best.y, z: best.z, tall: best.tall } }
+    },
     wide() {
       const l = Math.hypot(summit.x - pad.x, summit.z - pad.z) || 1
       const ex = pad.x - ((summit.x - pad.x) / l) * 60, ez = pad.z - ((summit.z - pad.z) / l) * 60

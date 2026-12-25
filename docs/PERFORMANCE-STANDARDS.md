@@ -727,9 +727,10 @@ Enforced today, so a change need not re-prove it:
   rule, 8 December 2026, `#476`): enforces the limits in the table below. `LIMITS` in that file
   is the one place the numbers live, and the table is copied from it. The two totals were raised
   from 21.0 MiB raw and 8.2 MiB gzip on 20 December 2026 for the terrain texture packs and their
-  decoder (`f05390542`, #762), and since #926 they count everything except the biome ground
-  packs, which are held by a limit on each download and only reported in total (the owner, 23
-  December 2026). Welcome/About stills stay lightweight WebP files loaded only
+  decoder (`f05390542`, #762). Both count everything except the biome ground packs, whose total is
+  printed and not capped, because the owner answered on 23 December 2026 (#926) that the cap could
+  go if each world's pack loads on entry and stays lean, so each download has its own limit.
+  Welcome/About stills stay lightweight WebP files loaded only
   after deliberate entry, and external reference meshes stay outside git in `/tmp/`.
 
 <!-- generated:buildSize (from LIMITS in tools/build-size-check.mjs; do not edit, run: node tools/living-docs.mjs sync) -->
