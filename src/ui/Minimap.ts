@@ -487,17 +487,20 @@ export class Minimap {
   private readonly chime = typeof Path2D === 'undefined' ? null : new Path2D(
     'M-8 8 C0 6 -5 -2 1 -4.8 Q-4 -5 -7 -3.8 Q-8.8 -5 -7.5 -9.4 Q-3.5 -7 2.3 -7 Q5 -7 6 -4.6 ' +
     'Q12 -1.2 5.4 -2 C-.1 -3 3 11 -8 9Z M5 -4.6 A1.1 1.1 0 1 0 2.8 -4.6 A1.1 1.1 0 1 0 5 -4.6Z')
-  // The Waft's low cap with three petals drifting to one side.
+  // Waft bellflower with a ruff above the eyes and a flared hem.
   private readonly waft = typeof Path2D === 'undefined' ? null : new Path2D(
-    'M-9 -2 C-7 -9 6 -10 9 -3 Q10 0 7 .3 Q7 4.4 3.6 6.7 C2.1 7.7 .6 6.5 2.1 4.9 Q3.1 3.5 3 .4 ' +
-    'C2.5 5.6 -3.4 10.2 -5.1 8.2 C-6.4 6.4 -1.2 5.4 -.7 1 Q-2.8 5 -7 5.8 C-9 6 -9.8 4 -7.5 3 ' +
-    'Q-5 2 -4.9 0 Q-10.1 1.7 -9 -2Z')
+    'M-1.95 -6 Q-3.9 -6.9 -4.3 -9 Q-2.3 -8.2 -1.4 -8.8 Q0 -10.3 1.4 -8.8 Q2.3 -8.2 4.3 -9 Q3.9 -6.9 1.95 -6 ' +
+    'C6 -4.4 4.6 1 7.2 3.6 Q8.7 5.7 5 5 Q1.8 4.3 1 5.4 Q-.6 6.7 -2.5 5.4 Q-3.4 4.5 -5 5 Q-8.7 5.7 -7.2 3.6 ' +
+    'C-4.6 1 -6 -4.4 -1.95 -6Z M-.5 -1.7 A1.67 1.4 0 1 0 -3.84 -1.7 A1.67 1.4 0 1 0 -.5 -1.7Z ' +
+    'M1.4 -1.6 A1.43 1.3 0 1 0 4.26 -1.6 A1.43 1.3 0 1 0 1.4 -1.6Z')
   // Yeti (#1012): a tall shaggy head, a tuft on the crown and at each cheek, round a bare face.
   private readonly yetiHead = typeof Path2D === 'undefined' ? null : new Path2D(
     'M0 -8.2 Q1.2 -6.9 2.6 -6.6 Q5.6 -5.6 5.9 -2.2 Q7.6 -.4 6.2 1.6 Q6.6 4.2 4.2 5.4 Q2.4 7.4 0 7.0 ' +
     'Q-2.4 7.4 -4.2 5.4 Q-6.6 4.2 -6.2 1.6 Q-7.6 -.4 -5.9 -2.2 Q-5.6 -5.6 -2.6 -6.6 Q-1.2 -6.9 0 -8.2Z')
   private readonly yetiFace = typeof Path2D === 'undefined' ? null : new Path2D(
-    'M0 -3.4 Q3.6 -3.6 3.8 -.2 Q3.6 3.6 0 4.0 Q-3.6 3.6 -3.8 -.2 Q-3.6 -3.6 0 -3.4Z')
+    'M0 -4 Q3.6 -4 3.8 -.2 Q3.6 3.6 0 4 Q-3.6 3.6 -3.8 -.2 Q-3.6 -4 0 -4Z')
+  private readonly yetiEyes = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M-3.1 -1 A1.05 1.2 0 1 0 -1 -1 A1.05 1.2 0 1 0 -3.1 -1Z M1 -1 A1.05 1.2 0 1 0 3.1 -1 A1.05 1.2 0 1 0 1 -1Z')
   /** Which form people and you are drawn in. 'dart' ships; 'kite' is the alternative shown to the owner. */
   static markStyle: 'dart' | 'kite' = 'dart'
   readonly element = document.createElement('aside')
@@ -1441,7 +1444,7 @@ export class Minimap {
       return
     }
     if (kind === 'yeti') {
-      if (this.yetiHead && this.yetiFace) {
+      if (this.yetiHead && this.yetiFace && this.yetiEyes) {
         const scale = .95 * m
         ctx.scale(scale, scale)
         // Pale fur with a dark outline that holds against snow, and the bare slate face inside it.
@@ -1452,6 +1455,8 @@ export class Minimap {
         ctx.fill(this.yetiHead)
         ctx.fillStyle = '#56657a'
         ctx.fill(this.yetiFace)
+        ctx.fillStyle = '#141c28'
+        ctx.fill(this.yetiEyes)
       }
       ctx.restore()
       return
@@ -1463,7 +1468,7 @@ export class Minimap {
         ctx.strokeStyle = 'rgba(20, 28, 40, .9)'
         ctx.lineWidth = 2.4
         ctx.stroke(icon)
-        ctx.fillStyle = kind === 'chime' ? '#ffce68' : '#ffb6d1'
+        ctx.fillStyle = kind === 'chime' ? '#ffce68' : '#dff0c0'
         ctx.fill(icon)
       }
       ctx.restore()
