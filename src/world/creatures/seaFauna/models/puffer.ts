@@ -98,6 +98,8 @@ export function pufferSkin(ctx: Coat, j: PufferJoints) {
     { bone: j.tail, at: j.rear.position.clone().add(j.tail.position), way: new V(-1,0,0), soft: .022 },
   ])
   const body = new Sculpt(ctx, j.body, 'White spotted puffer', false, hold)
+  // The short tail and lips already have closely spaced sections.
+  // Use their intermediate rings around the belly and along the fins.
   body.loft([
     [-.151,.007,0,.007,.001],[-.143,.007,0,.027,.003],
     [-.119,.007,0,.025,.004],[-.098,.007,0,.014,.006],[-.085,.007,0,.014,.01],
@@ -106,12 +108,12 @@ export function pufferSkin(ctx: Coat, j: PufferJoints) {
     [.056,.001,0,.055,.051],[.071,.002,0,.04,.039],[.082,.003,0,.024,.028],
     [.090,.005,0,.013,.018],[.095,.005,0,.006,.012],
     [.0974,.005,0,.003,.0105],[.098,.005,0,.0009,.009],
-  ], spots, { rings: 26, nearRings: 23, steps: 2, fixedUp: [0,1,0] })
+  ], spots, { rings: 26, nearRings: ctx.mobile ? 24 : 34, steps: 1, fixedUp: [0,1,0] })
   const ridges = new Sculpt(ctx, j.body, 'Dorsal and anal fins', false, hold)
   for (const s of sides) {
     ridges.loft([[-.056,.007+s*.025,0,.01,.004],[-.059,.007+s*.04,0,.009,.003],
       [-.071,.007+s*.052,0,.008,.002],[-.081,.007+s*.053,0,.001]],
-    fan, { rings: 8, steps: 1, near: true })
+    fan, { rings: 8, nearRings: ctx.mobile ? 7 : 8, steps: 1, near: true })
   }
   ridges.finish()
   ctx.batch.add(j.body, false, [undefined,undefined,ctx.batch.worn ? undefined : distantFins(hold)], {
@@ -129,19 +131,18 @@ export function pufferSkin(ctx: Coat, j: PufferJoints) {
     const fin = new Sculpt(ctx, base, 'Golden pectoral', false, blade)
     fin.loft([[0,0,-s*.006,.005,.003],[0,0,s*.006,.009,.004],[-.006,0,s*.021,.017,.003],
       [-.016,0,s*.032,.015,.002],[-.026,0,s*.035,.004,.001]],
-    fan, { axis: [-s,0,0], rings: 10, steps: 1 })
+    fan, { axis: [-s,0,0], rings: 10, nearRings: ctx.mobile ? 7 : 10, steps: 3 })
     return fin.finish()
   }
   function eye(pivot: THREE.Group, s: number) {
     const eye = new Sculpt(ctx, pivot, 'Puffer eyes', true)
-    // Tilt the lid up to follow the cheek. At a distance the iris on
-    // the skin takes over, freeing the eye triangles for the belly.
+    // The painted iris and its catchlight take over at middle distance.
     eye.loft([
       [0,0,0,.018],[.0055,.0025,s*.008,.017],
       [.0077,.0035,s*.0112,.014],[.009,.0041,s*.013,.0115],
       [.0101,.0046,s*.0147,.009],[.011,.005,s*.016,.002],
     ], (_p,top,_side,t) => [umber,lid,mix(gold,lid,smooth(top,.3,1)),gold,pupil,pupil][Math.round(t*5)].clone(),
-    { axis: [-s,0,.69], rings: 10, nearRings: 17, steps: 1, near: true })
+    { axis: [-s,0,.69], rings: 10, nearRings: ctx.mobile ? 13 : 17, steps: 1, near: 'only' })
     eye.oval([.013,.009,s*.012],[.0024,.0022,.0021],0xfcffff,0,5,'only')
     return eye.finish()
   }
