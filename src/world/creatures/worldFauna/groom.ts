@@ -14,6 +14,8 @@ export interface GuardHair {
   lift: number
   root: number
   tip: number
+  /** Face the shorter point of a standing lock the other way. */
+  reverseFork: boolean
 }
 
 export interface Groom {
@@ -89,7 +91,7 @@ export function groom(ctx: Coat, style: Groom) {
     const triangles = new Index(index.count + count * 3)
     triangles.set(index.array)
     const along = new THREE.Vector3(), width = new THREE.Vector3()
-    const hair: GuardHair = { level, shade, spread: 1, flare: 0, lift: 1, root: style.root, tip: style.tip }
+    const hair: GuardHair = { level, shade, spread: 1, flare: 0, lift: 1, root: style.root, tip: style.tip, reverseFork: false }
     // Three numbers to a corner. The order of the sums is part of the result: every lock depends on it to the last digit.
     const blend = (dest: THREE.Vector3, from: ArrayLike<number>, ia: number, ib: number, ic: number, r: number, s: number) => {
       const i = ia * 3, j = ib * 3, k = ic * 3, q = 1 - r, t = r - s
@@ -119,8 +121,9 @@ export function groom(ctx: Coat, style: Groom) {
       hair.spread = 1
       hair.flare = 0
       hair.lift = 1
+      hair.reverseFork = false
       hair.root = style.root
-      hair.tip = style.tip
+      hair.tip = middle ? 1.12 : style.tip
       const drawn = style.lie(p, n, random, along, hair)
       const len = typeof drawn === 'number' ? drawn : style.length
       const spread = len * (.032 + .052 * random()) * (phone ? 1.74 : level ? 1.27 : 1) * hair.spread
@@ -142,7 +145,7 @@ export function groom(ctx: Coat, style: Groom) {
       if (middle) shade.lerp(under, .84)
       const u = random(), v = random()
       for (let k = 0; k < 3; k++) {
-        const gain = k === 2 ? middle ? 1.12 : hair.tip : hair.root
+        const gain = k === 2 ? hair.tip : hair.root
         const tone = middle && k < 2 ? under : shade
         if (k === 2) n.addScaledVector(along, .18).normalize()
         const c = to + k * 3
@@ -161,7 +164,7 @@ export function groom(ctx: Coat, style: Groom) {
           attr.array.copyWithin(other * d, start * d, (start + 3) * d)
         }
         for (let k = 0; k < 3; k++) {
-          triangles[index.count + (i + roots) * 3 + k] = other + k
+          triangles[index.count + (i + roots) * 3 + k] = other + (hair.reverseFork && k < 2 ? 1 - k : k)
           const w = width.getComponent(k), j = other * 3 + k
           at[to + k + 3] -= .64 * w
           at[j] += .64 * w
