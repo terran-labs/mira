@@ -271,7 +271,7 @@ function showsHull(pose: MeetPose, at: Place, aspect: number, size?: number): bo
  * behind it, 0 neither. By the angle its disc covers, since it is asked of every lens that is tried. `by` is how far the lens has gone
  * with an animal that walks: there it keeps out of the vehicle, and what else it passes on the way counts as 1.
  */
-function bars(pose: MeetPose, car: { x: number; z: number }, aspect: number, back: number, size?: number, by?: { x: number; z: number }): 0 | 1 | 2 {
+function bars(pose: { x: number; z: number; yaw: number }, car: { x: number; z: number }, aspect: number, back: number, size?: number, by?: { x: number; z: number }): 0 | 1 | 2 {
   let dx = car.x - pose.x - (by?.x ?? 0), dz = car.z - pose.z - (by?.z ?? 0)
   if (size) { dx = wrapCoord(dx, size); dz = wrapCoord(dz, size) }
   const off = Math.hypot(dx, dz)
@@ -441,7 +441,7 @@ function watch(ground: MeetGround, spot: Place & { look: number }, animal: Where
         const ox = Math.sin(way) * back, oz = Math.cos(way) * back, x = near(animal.x + ox), z = near(animal.z + oz)
         let price = 0
         if (crowd) {
-          const flat = { x, y: 0, z, yaw: way - turned, pitch: 0 }
+          const flat = { x, z, yaw: way - turned }
           let worst = Math.hypot(ox - cx, oz - cz) < CROWD_LENS ? OWN_NEAR / IN_MINE : 0
           for (const car of crowd.cars) for (const by of worst < 2 ? passes : []) worst = Math.max(worst, bars(flat, car, aspect, back, size, by))
           price = worst > 1 ? Infinity : worst * IN_MINE
@@ -517,8 +517,9 @@ export function meetFind(animal: Whereabouts, ground: MeetGround, aspect: number
     for (const distance of distances) for (let k = 0; k < AROUND; k++) {
       // Round the animal from straight before its face, a step to one side, a step to the other.
       const turn = (k + 1 >> 1) * (k & 1 ? 1 : -1) * Math.PI * 2 / AROUND, way = facing + turn, sx = Math.sin(way), sz = Math.cos(way)
-      // With a lens of its own it is the lens that sees the animal, and that stands no further round it than its widest swing.
-      const lit = sun ? (1 - (sx * sun.x + sz * sun.z)) / 2 * SHADE : 0, seenFrom = lens ? faceCost(way, at, Math.max(...SWINGS)) : Math.abs(turn) * FACE + lit
+      // With a lens of its own it is the lens that sees the animal, and that stands no further round it than its widest swing,
+      // or 60 degrees where the animal names the angles it likes (`aside`).
+      const lit = sun ? (1 - (sx * sun.x + sz * sun.z)) / 2 * SHADE : 0, seenFrom = lens ? faceCost(way, at, at.aside?.length ? Math.PI / 3 : Math.max(...SWINGS)) : Math.abs(turn) * FACE + lit
       const base = seenFrom + (distance - distances[0]) * .15
       if (base >= cost) continue
       const x = near(at.x + sx * distance), z = near(at.z + sz * distance), y = footing(ground, x, z, bench, 4)
