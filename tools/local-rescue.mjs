@@ -847,7 +847,8 @@ async function saveCommits({ rows, origin }, main, index, save, archives, told) 
       ? await run('ssh', [...SSH, `umask 077 && tar -xzkf ${tar}.part -C mira-rescue && (cd mira-rescue && shasum -a 256 -c -) && rm ${tar}.part`], { input: made.map((m) => `${m.sha256}  ${m.file}\n`).join('') })
       : { code: 1, err: sent.why || 'the copy on Nexus differs from what was sent' }
     if (saved.code) return told.problems.push(`${made.length} bundles were not saved: ${saved.err.split('\n')[0]}`)
-    for (const { head, file } of made) {
+    for (const { head, file, sha256 } of made) {
+      index.archives[file] = sha256
       index.bundles[head] = { to: `mira-rescue/${file}`, at: now.toISOString(), base: due.get(head)[0].base }
       for (const r of due.get(head)) Object.assign(r, { bundledTo: index.bundles[head].to, bundledAt: index.bundles[head].at })
     }
@@ -927,8 +928,9 @@ async function saveFiles({ rows, lasting, lastingWhole, closed: places, closedFi
         const manifest = { worktree: row.path, branch: row.branch, head: row.head, at: when.toISOString(), archive: take.length ? archive : null, sha256: sent.here ?? null, files: holds, notYetCopied: left, deleted, skipped }, base = `mira-rescue/${archive}`
         // `mv -n` says nothing when the name is taken, so what is left behind tells.
         const written = await run('ssh', [...SSH, `umask 077 && mkdir -p ${dirname(base)} && cat > ${base}.json.part ${take.length ? `&& mv -n ${base}.part ${base} ` : ''}&& mv -n ${base}.json.part ${base}.json && [ ! -e ${base}.part ] && [ ! -e ${base}.json.part ]`], { input: JSON.stringify(manifest, null, 1) + '\n' })
-        if (written.code) { told.problems.push(`${row.path} was sent but not named on Nexus: ${written.err.split('\n')[0]}`); continue }
+        if (written.code) { told.problems.push(`${row.path} was sent but not named on Nexus: ${written.err.split('\n')[0] || 'the name is taken there already'}`); continue }
         console.log(`copied  ${row.path}  ${take.length} files${left ? `, ${left} left for the next run` : ''}`)
+        if (take.length) index.archives[archive] = sent.here
         index.copies[row.path] = { to: `mira-rescue/${name}`, at: left ? null : when.toISOString(), files: holds, deleted }
         save()
       }
@@ -963,11 +965,26 @@ function claim(row, copy, out = {}) {
   Object.assign(row, { stillToCopy: still, copiedTo: copy?.to ?? null, copiedAt: still || row.closed ? null : copy?.at ?? null })
 }
 
+/** The names this tool gives. */
+const OURS = /\/(\d{6}(-\d{3})?\.tgz|\d{6}-[0-9a-f]{9}\.bundle)$/
+
 async function backup(found, main, index, save, told) {
-  const there = await run('ssh', [...SSH, 'umask 077 && mkdir -p mira-rescue && chmod 700 mira-rescue && ls -ld mira-rescue && find mira-rescue -name "*.tgz" -o -name "*.bundle"'])
+  const there = await run('ssh', [...SSH, 'umask 077 && mkdir -p mira-rescue && chmod 700 mira-rescue && ls -ld mira-rescue && find mira-rescue -type f \\( -name "*.tgz" -o -name "*.bundle" \\) -exec shasum -a 256 {} +'])
   if (there.code) return told.problems.push(`Nexus could not be reached, so nothing was copied: ${there.err.split('\n').at(-1)}`)
-  const [folder, ...paths] = there.out.split('\n').filter(Boolean), archives = new Set(paths.map((l) => l.replace(/^mira-rescue\//, '')))
+  const [folder, ...lines] = there.out.split('\n').filter(Boolean), sums = new Map(lines.map((l) => [l.slice(66).replace(/^mira-rescue\//, ''), l.slice(0, 64)]))
   if (!/^drwx------[ @.]/.test(folder)) return told.problems.push(`nothing was copied, because others could read the folder on Nexus: ${folder}`) // a plus sign there is one more rule about who may
+  // Each archive has to be what it was when it was sent or first seen. Some were put there by hand and are the only copy of
+  // deleted branches, so nothing else would ever miss them: those are told of at every run, until they are back.
+  for (const [path, sha] of Object.entries(index.archives)) {
+    if (sums.get(path) === sha) continue
+    if (sums.has(path)) told.problems.push(`${path} on Nexus is not what it was. It has changed since it was sent or first seen`)
+    else if (OURS.test(path)) delete index.archives[path] // what was in it is named below
+    else told.problems.push(`${path} is gone from Nexus. It was put there by hand and may have been the only copy`)
+    sums.delete(path) // what has changed holds nothing
+  }
+  for (const [path, sha] of sums) index.archives[path] = sha
+  const archives = new Set(sums.keys()), byHand = [...archives].filter((p) => !OURS.test(p))
+  console.log(`on Nexus: ${archives.size} archives, each as it was when sent or first seen${byHand.length ? `, ${byHand.length} of them put there by hand: ${byHand.join(', ')}` : ''}`)
   // First of all, so that nothing which fails after this can leave the old word standing.
   // They are named, because this is the last that anyone hears of them if the worktree or branch has gone from this Mac too.
   tellGone(told, forgetGone(index, (f) => f.blob || archives.has(f.in)))
@@ -990,7 +1007,7 @@ async function main() {
   const flag = (f) => process.argv.includes(f), main = await mainCheckout(), folder = ledgerFolder(main), only = option('--only')
   const file = option('--out') ?? join(folder, 'local-rescue.json'), previous = readRecord(file), at = new Date().toISOString()
   // What this tool remembers between runs: when it read each worktree, which held something, and what Nexus has.
-  const indexFile = file.replace(/(\.json)?$/, '-index.json'), index = { readAt: {}, held: [], copies: {}, bundles: {}, leftOut: {}, resting: {}, ...readRecord(indexFile) }
+  const indexFile = file.replace(/(\.json)?$/, '-index.json'), index = { readAt: {}, held: [], copies: {}, bundles: {}, leftOut: {}, resting: {}, archives: {}, ...readRecord(indexFile) }
   const save = () => writeWhole(indexFile, index), busy = busyWith(`${indexFile}.lock`)
   if (busy) { console.error(`another run, process ${busy}, is at work on this record, so this one did nothing`); process.exitCode = 75; return }
   if (flag('--commits') && flag('--files')) { console.error('--commits and --files each leave the other out: give one, or neither for both'); process.exitCode = 2; return }
