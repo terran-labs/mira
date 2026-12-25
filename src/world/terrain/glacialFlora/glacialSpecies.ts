@@ -18,6 +18,17 @@ export const CORE_BASE = 0.25
 export const CORE_SPAN = 0.5
 
 /**
+ * Needle clusters that may carry a light: four to an arm, those that stand in the same place and on
+ * the same side of it in all three meshes, to within half a metre. A cluster's number is its needles'
+ * `core`, and how near a needle is to the cluster's heart is its `thread`, below 0. Which of them
+ * are lit is each plant's own (glacialMaterial.ts).
+ */
+export const CLUSTERS = 13 * 4
+const CLUSTER_OF: Record<Tier, number[]> = { 0: [0, 1, -1, -1, 2, -1, 3], 1: [0, 1, 2, -1, 3], 2: [0, 1, 2, 3] }
+/** From a cluster's heart to where its light is spent, in metres. */
+const CLUSTER_REACH = 1.2
+
+/**
  * The small lights of a part (#1056), each 0 to 1 and all off unless given. They are the same
  * places at every level of detail, so a plant keeps its lights as it hands over.
  */
@@ -334,22 +345,30 @@ function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
         if (tier !== 2) limb(twig, 0.067, pick(4, 3, 3), pick(3, 2, 1), false, litTwig ? () => ({ thread: 0.5 }) : undefined)
         // Radial sprays of folded blades, darker at the shaded foot.
         const n = pick(17, 12, 3)
+        // A cluster whose needles carry veins has its light already.
+        const slot = litTwig ? -1 : CLUSTER_OF[tier][j],
+          heart = twig(0.55)
         for (let l = 0; l < n; l++) {
           const angle = l * 2.4,
             origin = twig(0.25 + (0.72 * l) / n)
           const reach = size * (0.52 + 0.58 * random())
           const lift = size * (0.24 + (0.6 * l) / n + 0.23 * random())
-          blade(tier !== 2, (u, v) => ({
-            p: polar(
+          blade(tier !== 2, (u, v) => {
+            const p = polar(
               angle,
               reach * v,
               lift * v + 0.14 * (1 - abs(2 * u - 1)) * (1 - v),
               (u - 0.5) * pick(0.41, 0.41, 1.2) * (1 - v) * size,
-            ).add(origin),
-            tint: color(l % 3 ? 0x064366 : 0x34799a).lerp(color(0xe7ffff), v),
-            vein: 0.5,
-            thread: litTwig ? 0.2 + 0.5 * (1 - v) : 0,
-          }))
+            ).add(origin)
+            return {
+              p,
+              tint: color(l % 3 ? 0x064366 : 0x34799a).lerp(color(0xe7ffff), v),
+              vein: 0.5,
+              // A foot counts from its middle: the far mesh's needles are as wide as a cluster, so there one of them carries the light.
+              thread: litTwig ? 0.2 + 0.5 * (1 - v) : slot < 0 || (tier === 2 && l !== 1) ? 0 : -Math.max(0, 1 - (v ? p : origin).distanceTo(heart) / CLUSTER_REACH),
+              core: slot < 0 ? 0 : (4 * i + slot + 1) / CLUSTERS,
+            }
+          })
         }
         if (tier === 0)
           for (let l = 0; l < 3; l++) {

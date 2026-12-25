@@ -22,7 +22,7 @@ import {
 import { createGlacialFloraAtlas } from '../../src/world/terrain/glacialFlora/glacialAtlas'
 import { GlacialFlora, glacialFloraViewFor, glacialViewTiers } from '../../src/world/terrain/glacialFlora/GlacialFlora'
 import { createGlacialFloraMaterial } from '../../src/world/terrain/glacialFlora/glacialMaterial'
-import { buildGlacialVariants, CORE_BASE, CORE_SPAN, species } from '../../src/world/terrain/glacialFlora/glacialSpecies'
+import { buildGlacialVariants, CLUSTERS, CORE_BASE, CORE_SPAN, species } from '../../src/world/terrain/glacialFlora/glacialSpecies'
 import { GroveSpacing, grovePoints, groundHabitat, groveQuotas, planGroves, planLoners } from '../../src/world/terrain/groves'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { distanceToPolylineCapped } from '../../src/world/terrain/raster'
@@ -253,9 +253,11 @@ describe('Groves: plants gather with open ground between (#1056)', () => {
           expect(Math.floor(packed), label).toBe(species.indexOf(v.kind))
           expect(packed - Math.floor(packed), label).toBeGreaterThanOrEqual(CORE_BASE - 1e-6)
           expect(packed - Math.floor(packed), label).toBeLessThanOrEqual(CORE_BASE + CORE_SPAN + 1e-6)
-          expect(tissue.getW(i), label).toBeGreaterThanOrEqual(0)
+          // Below 0 is how near a needle is to its cluster's heart, and only a Bristlecone has needles.
+          const needle = v.kind === 'bristlecone' && tissue.getZ(i) > 0
+          expect(tissue.getW(i), label).toBeGreaterThanOrEqual(needle ? -1 : 0)
           expect(tissue.getW(i), label).toBeLessThanOrEqual(1)
-          if (packed - Math.floor(packed) > CORE_BASE + CORE_SPAN * 0.5) hearts++
+          if (!needle && packed - Math.floor(packed) > CORE_BASE + CORE_SPAN * 0.5) hearts++
           if (tissue.getW(i) > 0.5) veins++
         }
         // A far plant keeps both lights, and neither covers the plant. A vein's mask says only
@@ -266,6 +268,40 @@ describe('Groves: plants gather with open ground between (#1056)', () => {
         }
         geo.dispose()
       }
+  })
+
+  it('lights the same needle clusters of a tree near and far, each in one small place', () => {
+    const [tree] = buildGlacialVariants()
+    const seen = [tree.hero, tree.mid, tree.far].map((geo) => {
+      const [position, pigment, tissue] = ['position', 'pigment', 'tissue'].map((name) => geo.getAttribute(name))
+      const index = geo.index!
+      const hearts = new Map<number, { near: number; feet: T.Vector3[] }>()
+      for (let i = 0; i < position.count; i++) {
+        const near = -tissue.getW(i)
+        if (near <= 0) continue
+        const cluster = ((pigment.getW(i) - CORE_BASE) / CORE_SPAN) * CLUSTERS
+        expect(cluster).toBeCloseTo(Math.round(cluster), 3)
+        const best = hearts.get(Math.round(cluster))
+        const at = new T.Vector3().fromBufferAttribute(position, i)
+        // A needle's foot has two or three corners, all as near as its middle.
+        if (!best || near > best.near + 1e-5) hearts.set(Math.round(cluster), { near, feet: [at] })
+        else if (near > best.near - 1e-5) best.feet.push(at)
+      }
+      // A number holds over a whole needle: the shader reads it between the corners.
+      for (let i = 0; i < index.count; i += 3) {
+        const corners = [0, 1, 2].map((k) => index.getX(i + k))
+        if (corners.some((k) => tissue.getW(k) < 0)) expect(new Set(corners.map((k) => pigment.getW(k))).size).toBe(1)
+      }
+      geo.dispose()
+      return new Map([...hearts].map(([cluster, { feet }]) => [cluster, feet.reduce((sum, p) => sum.add(p), new T.Vector3()).divideScalar(feet.length)]))
+    })
+    const [hero, ...rest] = seen
+    expect(hero.size).toBeGreaterThan(20)
+    for (const far of rest) {
+      expect([...far.keys()].sort((a, b) => a - b)).toEqual([...hero.keys()].sort((a, b) => a - b))
+      // A light may not jump along its branch when the tree changes shape.
+      for (const [cluster, at] of far) expect(at.distanceTo(hero.get(cluster)!), `cluster ${cluster}`).toBeLessThan(1)
+    }
   })
 
   it('closes every trunk and branch without a line down its bark where the skin meets itself', () => {

@@ -21,7 +21,7 @@ import {
 } from 'three/tsl'
 import { defineParam } from '../../../../shared/params'
 import { NightBarkLighting, barkGroundShare } from '../barkGround'
-import { CORE_BASE, CORE_SPAN } from './glacialSpecies'
+import { CLUSTERS, CORE_BASE, CORE_SPAN } from './glacialSpecies'
 
 /*
  * A Glacial plant's light (#1056). The owner, 24 December 2026, over the glacier at night: "There
@@ -48,6 +48,15 @@ export const glacialGroundBlend = defineParam<number>({
   id: 'flora.glacialGroundBlend', label: 'Glacial bark takes the colour of its ground', group: 'Graphics', scope: 'client',
   default: 0.85, min: 0, max: 1, step: 0.05,
 })
+/**
+ * How far needles, icicles and petals come up to what their ground shows at night. The bark does all
+ * the way (barkGround.ts, `fillBarkToGround`); without it a crown is a black shape on the night sky.
+ * Nothing is added by day, or where a needle shows as much already.
+ */
+export const glacialNeedleFill = defineParam<number>({
+  id: 'flora.glacialNeedleFill', label: "Glacial needles come up to their ground's light at night", group: 'Graphics', scope: 'client',
+  default: 1, min: 0, max: 2, step: 0.05,
+})
 /** How far the body's colour is drawn to the ice's own pale frost at night. */
 export const glacialBodyTone = defineParam<number>({
   id: 'flora.glacialBodyTone', label: 'Glacial plant body drawn to the ice tone at night', group: 'Graphics', scope: 'client',
@@ -62,6 +71,9 @@ const REST = 0.3
 /** The hearts' and the veins' brightness beside each other, as the owner judged them. */
 const HEART_GAIN = 2.8
 const VEIN_GAIN = 0.9
+/** The soft point in a needle cluster's heart, beside a bud's, and the share that carry one of the clusters all three meshes have. */
+const CROWN_GAIN = 0.6
+const CROWN_SHARE = 0.25
 /** Fine lines soften and go between these distances; what a far plant keeps is a few points. */
 const LINE_NEAR = 40
 const LINE_FAR = 120
@@ -105,7 +117,9 @@ function surface(atlas: T.Texture) {
   const shade = pigment4.xyz.mul(grain.mul(bark.mul(clear).mul(1.25).add(0.15)).add(1))
   // Light through a thin margin: wrapped round the rim and through from behind.
   const scatter = pearl.mul(rim.mul(0.31).add(back.mul(0.11)).mul(leaf))
-  return { normal, facing, coord, map, grain, leaf, bark, clear, packed: pigment4.w, shade, scatter }
+  // A Bristlecone's needles and icicles.
+  const needle = step(pigment4.w, 1).mul(bark.oneMinus())
+  return { normal, facing, coord, map, grain, leaf, bark, clear, needle, packed: pigment4.w, shade, scatter }
 }
 type Surface = ReturnType<typeof surface>
 
@@ -209,17 +223,22 @@ function cracks(s: Surface, far: N, own: N): N {
 }
 
 /**
- * Hearts: seen into. Through a bud's wall where it faces the eye, dark toward its outline, and
- * through the cracks in a trunk's bark.
+ * Hearts: seen into. Through a bud's wall where it faces the eye, dark toward its outline, through
+ * the cracks in a trunk's bark, and where the needles of some clusters meet: a soft point that is
+ * brightest at the cluster's heart and spent a hand's breadth out along its needles. By day it is off.
  */
-const hearts = (s: Surface, far: N, own: N): N =>
-  s.packed
-    .fract()
-    .sub(CORE_BASE)
-    .mul(1 / CORE_SPAN)
-    .saturate()
-    .mul(s.facing.mul(s.facing))
-    .mul(mix(float(1), cracks(s, far, own).mul(0.4), s.bark))
+function hearts(s: Surface, far: N, own: N, dusk: N): N {
+  const core = s.packed.fract().sub(CORE_BASE).mul(1 / CORE_SPAN).saturate()
+  // Each step of the golden ratio lands far from the last, so a tree's lit clusters stand apart from
+  // each other, and `own` moves the whole set from one tree to the next.
+  const lit = step(fract(core.mul(CLUSTERS * 0.618034).add(own.mul(17.3))), CROWN_SHARE)
+  // Along the middle of a needle, spent before its edges.
+  const across = s.coord.x.mul(2).sub(1),
+    ridge = across.mul(across).mul(-2).add(1).max(0)
+  // From far a light is a pixel or two, so it is brighter for what its mesh has lost.
+  const crown = s.coord.w.negate().max(0).pow(9).mul(ridge).mul(lit).mul(dusk).mul(far.add(1).mul(CROWN_GAIN))
+  return mix(core.mul(s.facing.mul(s.facing)), crown, s.needle).mul(mix(float(1), cracks(s, far, own).mul(0.4), s.bark))
+}
 
 /**
  * Veins: on bark the broken lines; on a Sunrose's sepal its drawn midrib and side veins, a glow at
@@ -229,13 +248,13 @@ const hearts = (s: Surface, far: N, own: N): N =>
  */
 function veins(s: Surface, far: N, own: N, seconds: N): N {
   const leaf = mix(s.map.r.mul(s.map.r).mul(2.8), mix(sepalVeins(s), float(0.1), far).mul(1.1), step(0.9, s.leaf))
-  return s.coord.w.mul(mix(leaf, veinLines(s, far, own, seconds), s.bark))
+  return s.coord.w.max(0).mul(mix(leaf, veinLines(s, far, own, seconds), s.bark))
 }
 
 /**
  * The plant's own colour and its light: a body lit only by the scene, and the two small lights.
  * `tune` is x the lights' brightness, y how far the body is drawn to the ice's tone at night, z
- * how far it takes its ground's colour.
+ * how far it takes its ground's colour, w how far its needles come up to their ground's light.
  */
 function plantLook(s: Surface, far: N, own: N, seconds: N, dusk: N, tune: N) {
   // By day the body is its pigment, as it shipped. That pigment is close to black, because the
@@ -278,7 +297,7 @@ function plantLook(s: Surface, far: N, own: N, seconds: N, dusk: N, tune: N) {
     .add(sin(clock.mul(b.mul(0.04).add(0.04)).add(b.mul(69))).mul(0.4))
   const swell = (x: N): N => smoothstep(0.2, 0.92, x)
   const held = (x: N): N => swell(x).mul(1 - REST).add(REST)
-  const light = hearts(s, far, own)
+  const light = hearts(s, far, own, dusk)
     .mul(held(tide).mul(HEART_GAIN))
     .add(veins(s, far, own, seconds).mul(held(tide.negate()).mul(VEIN_GAIN)))
   const emissive = mix(hue, vec3(1, 0.96, 0.9), swell(tide).mul(0.12))
@@ -295,8 +314,8 @@ function plantLook(s: Surface, far: N, own: N, seconds: N, dusk: N, tune: N) {
 export function createGlacialFloraMaterial(atlas: T.Texture) {
   const seconds = uniform(0),
     dusk = uniform(0)
-  /** x: the small lights' brightness. y: how far the body is drawn to the ice's tone at night. z: how far it takes its ground's colour. */
-  const tune = uniform(new T.Vector3(1, 1, 0.85))
+  /** x: the small lights' brightness. y: how far the body is drawn to the ice's tone at night. z: how far it takes its ground's colour. w: how far its needles come up to their ground's light. */
+  const tune = uniform(new T.Vector4(1, 1, 0.85, 1))
   const material = new T.MeshStandardNodeMaterial({ side: T.DoubleSide })
   material.userData.foliage = true
   const s = surface(atlas)
@@ -305,7 +324,8 @@ export function createGlacialFloraMaterial(atlas: T.Texture) {
   const close = smoothstep(BARK_SHADE_NEAR, BARK_SHADE_FAR, positionView.z.negate()).oneMinus()
   // The standard material applies instanceColor once to the diffuse channel.
   material.roughnessNode = float(0.31)
-    .add(mix(step(s.packed, 1).mul(dusk).mul(NEEDLE_NIGHT), float(0.26), s.bark))
+    .add(s.needle.mul(dusk).mul(NEEDLE_NIGHT))
+    .add(s.bark.mul(0.26))
     .add(s.grain.mul(0.17))
     .sub(s.map.r.mul(s.leaf).mul(0.13))
 
@@ -315,11 +335,11 @@ export function createGlacialFloraMaterial(atlas: T.Texture) {
   const look = plantLook(s, far, own, seconds, dusk, tune)
   material.colorNode = look.color
   material.emissiveNode = look.emissive
-  material.setupLightingModel = () => new NightBarkLighting(s.bark.mul(dusk).mul(close), s.bark, look.ribs)
+  material.setupLightingModel = () => new NightBarkLighting(s.bark.mul(dusk).mul(close), mix(tune.w, float(1), s.bark), look.ribs)
   return { material, seconds, dusk, tune }
 }
 
 /** Set the material's light uniforms from the registry. Cheap enough to call every frame. */
 export function applyGlacialLight(skin: Pick<ReturnType<typeof createGlacialFloraMaterial>, 'tune'>): void {
-  skin.tune.value.set(glacialLightGain.value, glacialBodyTone.value, glacialGroundBlend.value)
+  skin.tune.value.set(glacialLightGain.value, glacialBodyTone.value, glacialGroundBlend.value, glacialNeedleFill.value)
 }
