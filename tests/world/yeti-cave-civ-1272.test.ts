@@ -86,6 +86,19 @@ describe('Glacial cave-dwelling Yeti civilization (#1272)', () => {
       expect(sampler.heightAt(x, z)).toBeGreaterThan(sanctuary.chimneyRimY)
       expect(surfaceField(data, yc!, x, z, -1)).toBeGreaterThan(0)
     }
+    // Check the arrival face too. An old side vent exposed lit stone
+    // here on seed 25 despite the main chimney having a complete rim.
+    const p = { x: 0, z: 0 }
+    for (let d = yc!.portal + 6; d < sanctuary.hallS; d += 2) {
+      for (let t = -30; t <= 30; t += 2) {
+        if (Math.hypot(d - sanctuary.hearthS, t - sanctuary.hearthT) < chimney!.radius + 7) continue
+        toWorld(yc!, d, t, p)
+        const cover = sampler.heightAt(p.x, p.z) - floorAt(yc!, d)
+        if (cover > sanctuary.hallHeight + 4) {
+          expect(surfaceField(data, yc!, p.x, p.z, -1), `exposed at ${d}, ${t}`).toBeGreaterThan(0)
+        }
+      }
+    }
     const sample = { value: 0, skin: 0 }
     for (let y = sanctuary.hearthY + 2; y <= sanctuary.chimneyRimY - 1; y += 3) {
       expect(rockField(yc!, sanctuary.hearthS, sanctuary.hearthT, y, sanctuary.chimneyRimY, sample).value,
@@ -129,6 +142,29 @@ describe('Glacial cave-dwelling Yeti civilization (#1272)', () => {
     for (let i = 0; i < vol.rock.glow.length; i++) if (vol.rock.glow[i] > maxGlow) maxGlow = vol.rock.glow[i]
     expect(maxGlow).toBeGreaterThan(0.1)
     expect(maxGlow).toBeLessThanOrEqual(0.5)
+
+    // A snow-coloured bevel still needs triangles. Losing them opens
+    // a gap between the terrain cut and the shaft, visible from the ridge.
+    const ray = new THREE.Ray(new THREE.Vector3(), new THREE.Vector3(0, -1, 0))
+    const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), hit = new THREE.Vector3()
+    function bankBelow(mesh: typeof vol.rock | typeof vol.ground) {
+      const { positions, indices } = mesh
+      for (let i = 0; i < indices.length; i += 3) {
+        a.fromArray(positions, 3 * indices[i])
+        b.fromArray(positions, 3 * indices[i + 1])
+        c.fromArray(positions, 3 * indices[i + 2])
+        if (ray.intersectTriangle(a, b, c, false, hit) && hit.y > s.chimneyRimY - 2) return true
+      }
+      return false
+    }
+    for (let i = 0; i < 24; i++) {
+      const angle = i * Math.PI / 12
+      for (const r of [s.chimneyRadius + 3.5, s.chimneyRadius + 5]) {
+        ray.origin.set(s.hearthX - yc.centreX + r * Math.cos(angle), s.chimneyRimY + 10,
+          s.hearthZ - yc.centreZ + r * Math.sin(angle))
+        expect(bankBelow(vol.ground) || bankBelow(vol.rock), `open rim at angle ${angle}, radius ${r}`).toBe(true)
+      }
+    }
 
     // No collider triangle blocks the driving clearance envelope along the hall's main centreline.
     const V = vol.collider.vertices

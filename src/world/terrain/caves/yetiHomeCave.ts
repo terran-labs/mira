@@ -456,9 +456,10 @@ export function upgradeGlacialYetiHomeCave(
       floorY: bestHall.hearthY,
       rimY: Math.ceil(bestHall.chimneyRimY + 6),
     }
-    // Keep any existing non-overlapping distant skylights, putting the hearth chimney first.
-    const others = (c.skylights ?? []).filter(
-      sk => Math.hypot(sk.s - chimney.s, sk.t - chimney.t) > 22,
+    // Retain vents behind the new hall. A side gallery's old skylight
+    // can otherwise leave a second glowing hole on the arrival face.
+    const others = (c.skylights ?? []).filter(sk =>
+      sk.s - sk.radius > bestHall.hallS + bestHall.hallLong,
     )
     c.skylights = [chimney, ...others]
 
