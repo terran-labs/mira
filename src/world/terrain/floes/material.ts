@@ -5,7 +5,7 @@ import { applyCurve } from '../../curve'
 import { SHORE_ROUGHNESS, SHORE_SNOW } from '../iceShore'
 import { SEA_ICE } from '../palettes'
 import { ICE_SHARE, SNOW_TINT, useSubsurfaceLighting } from '../surfaceLook'
-import { FLOE_FREEBOARD } from './plan'
+import { FLOE_FREEBOARD, FLOE_THICKNESS } from './plan'
 
 /** One opaque surface. The ice and all its marks move with the original, untransformed slab. */
 export function floeMaterial(): THREE.MeshStandardNodeMaterial {
@@ -67,13 +67,16 @@ export function floeMaterial(): THREE.MeshStandardNodeMaterial {
   const cap = smoothstep(0.01, 0.15, depth).oneMinus()
   const shelf = smoothstep(0.01, 0.12, bed.sub(FLOE_FREEBOARD).abs()).oneMinus()
   const layer = smoothstep(0.79, 1, bed.mul(24).sin())
-  const face = mix(snow, vec3(0.055, 0.27, 0.48), smoothstep(0.14, 0.5, bed))
+  // From the waterline down the ice deepens to its foot and its beds fade out.
+  const foot = smoothstep(FLOE_FREEBOARD, FLOE_THICKNESS, bed)
+  const face = mix(mix(snow, vec3(0.055, 0.27, 0.48), smoothstep(0.14, 0.5, bed)), vec3(0.02, 0.11, 0.23), foot.mul(0.8))
   // Only ice cut back under the snow sits in shade. Where the lip has
   // broken away the face reaches the outline and the shadow disappears.
-  const undercut = smoothstep(0.003, 0.024, rim.oneMinus())
-  const shade = smoothstep(0.02, 0.115, bed.sub(0.27).abs()).oneMinus().mul(undercut)
-  const flank = mix(face, snow, layer.mul(0.2)).mul(grain.mul(0.28).add(drift.mul(0.12))
-    .sub(shelf.mul(0.22)).sub(shade.mul(0.32)).add(1.03))
+  // It comes and goes over the whole height of the undercut, so no line marks its edge.
+  const undercut = smoothstep(0, 0.03, rim.oneMinus())
+  const shade = smoothstep(0, 0.24, bed.sub(0.3).abs()).oneMinus().mul(undercut)
+  const flank = mix(face, snow, layer.mul(foot.oneMinus()).mul(0.2)).mul(grain.mul(0.28).add(drift.mul(0.12))
+    .sub(shelf.mul(0.22)).sub(shade.mul(0.26)).add(1.03))
   mat.colorNode = mix(flank, top, cap)
   // A few exposed crystals catch glancing sunlight. All light comes from the scene.
   const frost = smoothstep(0.62, 0.74, grain)
