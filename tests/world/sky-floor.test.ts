@@ -1,5 +1,5 @@
 /**
- * The whales' sky floor (issue #1089). Three invariants.
+ * The whales' sky floor (issue #1089). Its invariants, each with the bug it catches.
  *
  * The bug it catches: a floor that is mirrored, turned or scaled against the sky. Such a floor
  * looks finished by itself and is wrong the moment a diver looks up, which is the one thing the
@@ -7,8 +7,16 @@
  * compass direction, at its angle from straight up laid along the floor's radius.
  */
 import { expect, it } from 'vitest'
+import * as THREE from 'three/webgpu'
 import { isMergedWorld } from '../../shared/recipes'
-import { skyFloorRadius } from '../../shared/skyFloorParams'
+import { params } from '../../shared/params'
+import { skyFloorDrawn, skyFloorRadius } from '../../shared/skyFloorParams'
+import type { Game } from '../../src/core/Game'
+import { placeFinds, searchFinds, type FindTerrain } from '../../src/world/guide/worldIndex'
+import { LIGHTS_END } from '../../src/world/seabed/skyFloor/lights'
+import { mountSkyFloor } from '../../src/world/seabed/skyFloor/mount'
+import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
+import { WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
 import { surfaceSky } from '../../src/world/sky/ephemeris'
 import type { Vec3 } from '../../src/world/sky/skyMath'
 import { clearOfHome, floorObserver, stonesAt, type Stone } from '../../src/world/seabed/skyFloor/stones'
@@ -18,6 +26,7 @@ import { SkyFloor } from '../../src/world/seabed/skyFloor/SkyFloor'
 import { applyPlanet } from '../../src/world/planets'
 import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
 import { seaFrozen } from '../../src/world/terrain/seaIce'
+import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings, worldSeaKind } from '../../src/world/terrain/settings'
 import { whaleSharkWorldOf } from '../../src/world/water/whaleSharks/world'
 import { sharedTerrain } from './sharedTerrain'
@@ -109,4 +118,62 @@ it('the dark at a stone\'s foot is never cut by the ground under it', () => {
     }
   }
   expect(deepest).toBeLessThanOrEqual(0)
+})
+
+/**
+ * The bugs it catches: the map's mark or Search sending a player to bare sand, and lights nobody can
+ * see from a boat. All three lead to one stone; the stone is there at the lightest graphics level;
+ * the lights are drawn after the water, which would hide them by the depth of the bed; and a world
+ * whose sea stops being water keeps none of it on the map.
+ */
+it.each([3, 7, 17])('Tropic seed %i: the lights, the map and Search lead to the centre stone', seed => {
+  const drawn = skyFloorDrawn.value, kind = worldSeaKind.value
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
+  let floor: ReturnType<typeof mountSkyFloor> | null = null
+  try {
+    applyPlanet('archipelago', seed)
+    snapSeaLevel()
+    const data = sharedTerrain(seed, currentTerrainSettings()), sampler = new HeightSampler(data)
+    const none = { sites: () => [], grottoSites: () => [] }
+    // The real terrain's own list of landmarks, without building everything it draws.
+    const terrain = Object.assign(Object.create(ProceduralTerrain.prototype) as ProceduralTerrain, { data: { ...data, spaceBases: [], monument: null, arches: [], caverns: [], caves: [], architectures: [] }, sunken: none, grottos: none, skyFloorMark: null })
+    const marks = () => terrain.landmarks().filter(l => l.kind === 'skyfloor')
+    const search = (words: string) => searchFinds(placeFinds({ size: data.size, heightAt: (x, z) => sampler.heightAt(x, z), landmarks: () => terrain.landmarks() } as FindTerrain), words, { x: 0, z: 0 }, data.size)
+    floor = mountSkyFloor({ scene, camera } as unknown as Game, { data: () => data, placed: site => terrain.setSkyFloor(site) })
+    skyFloorDrawn.value = 0 // The lightest levels.
+    floor.renderUpdate!(0, 0)
+    const site = floor.site()!
+    expect(marks()).toMatchObject([{ x: site.x, z: site.z }])
+    for (const words of ['sky floor', 'star map', 'whales', 'seabed', 'constellation']) expect(search(words)[0], words).toMatchObject({ name: 'Sky floor', x: site.x, z: site.z })
+
+    // A diver at the stone.
+    camera.position.set(site.x + 6, site.y + 3, site.z)
+    floor.renderUpdate!(0, 0)
+    const { group, stones, lights, placed } = floor.floor!
+    expect(group.visible).toBe(true)
+    expect(stones.reduce((sum, batch) => sum + batch.count, 0)).toBe(1)
+    expect(placed[0]).toMatchObject({ kind: 'home', x: 0, z: 0 })
+    expect([group.position.x, group.position.z]).toEqual([site.x, site.z])
+
+    // A boat over it, on the next copy of the tile.
+    camera.position.set(site.x + data.size + 20, seaLevel() + 4, site.z)
+    floor.renderUpdate!(0, 0)
+    expect(lights.mesh.visible).toBe(true)
+    expect(lights.mesh.renderOrder).toBeGreaterThan(WATER_RENDER_ORDER)
+    expect(lights.foot.value.x).toBeCloseTo(site.x + data.size, 3)
+    expect(lights.foot.value.z).toBeCloseTo(site.z, 3)
+    expect(lights.foot.value.y + lights.run.value.x).toBeCloseTo(seaLevel() - LIGHTS_END, 3)
+
+    params.set(worldSeaKind.def.id, 0)
+    floor.renderUpdate!(0, 0)
+    expect(marks()).toEqual([])
+    expect(search('sky floor')).toEqual([])
+    expect(lights.mesh.visible).toBe(false)
+  } finally {
+    floor?.dispose!()
+    skyFloorDrawn.value = drawn
+    params.set(worldSeaKind.def.id, kind)
+    applyPlanet('volcanic', 1)
+    snapSeaLevel()
+  }
 })

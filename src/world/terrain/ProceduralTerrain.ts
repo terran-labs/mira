@@ -442,6 +442,7 @@ export class ProceduralTerrain implements Terrain {
   private landmarksArchs = false
   private landmarksGrottosRef: readonly unknown[] | null = null
   private landmarksSunkenRef: readonly unknown[] | null = null
+  private landmarksSkyFloorRef: TerrainLandmark | null = null
 
   constructor(private readonly game: Game, private seed: number) {
     // Single player: waves follow simulated time. Networking may swap in the server clock.
@@ -2208,6 +2209,17 @@ export class ProceduralTerrain implements Terrain {
     return this.geographyCache
   }
 
+  /**
+   * The sky floor's centre stone among the landmarks (#1089). seabed/skyFloor/mount.ts finds the site and says so
+   * here, so the stone, the map's mark and Search are one place. A new object only when it moves.
+   */
+  private skyFloorMark: TerrainLandmark | null = null
+  setSkyFloor(at: { x: number; z: number } | null): void {
+    const mark = this.skyFloorMark
+    if (at ? mark?.x === at.x && mark.z === at.z : !mark) return
+    this.skyFloorMark = at && { x: at.x, z: at.z, kind: 'skyfloor', color: LANDMARK_DEFAULT_COLORS.skyfloor }
+  }
+
   landmarks(): readonly TerrainLandmark[] {
     const archesOn = Boolean(worldArches.value)
     const cavesOn = Boolean(worldSpringCaves.value)
@@ -2221,6 +2233,7 @@ export class ProceduralTerrain implements Terrain {
       && archsOn === this.landmarksArchs
       && sunkenSites === this.landmarksSunkenRef
       && grottoSites === this.landmarksGrottosRef
+      && this.skyFloorMark === this.landmarksSkyFloorRef
     ) return this.landmarksCache
     const out: TerrainLandmark[] = []
     // Tier 1: Major Space Bases and Arabian Nights Desert Sanctuaries.
@@ -2238,6 +2251,7 @@ export class ProceduralTerrain implements Terrain {
       for (const a of this.data.arches) out.push({ x: a.x, z: a.z, kind: 'monument', feature: 'arch', color: '#f0c96e' })
     }
     for (const s of sunkenSites) out.push(s)
+    if (this.skyFloorMark) out.push(this.skyFloorMark)
     for (const g of grottoSites) {
       out.push({ x: g.x, z: g.z, kind: 'grove', color: LANDMARK_DEFAULT_COLORS.grove })
     }
@@ -2280,6 +2294,7 @@ export class ProceduralTerrain implements Terrain {
     this.landmarksArchs = archsOn
     this.landmarksSunkenRef = sunkenSites
     this.landmarksGrottosRef = grottoSites
+    this.landmarksSkyFloorRef = this.skyFloorMark
     return out
   }
 

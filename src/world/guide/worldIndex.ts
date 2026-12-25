@@ -133,6 +133,8 @@ const LANDMARKS: Record<Exclude<NonNullable<TerrainLandmark['kind']>, 'cavern'>,
   base: ['Space base', 'base', 'spacebase station outpost colony spire dome city building pad launchpad', 45],
   sanctuary: ['Desert sanctuary', 'base', 'base temple oasis palace dome minaret spire', 45],
   shipwreck: ['Sunken wreck', 'landmark', 'shipwreck ship boat starship spaceship wreckage ruin crash underwater', 25],
+  // The Tropic whales' chart of the sky (#1089). It answers to "whales", but no word a player reads may say they are there.
+  skyfloor: ['Sky floor', 'landmark', 'star map chart whales seabed constellation stones underwater', 14],
   monument: ['Monument', 'landmark', 'monolith spire obelisk tower ruin statue landmark', 25],
   grove: ['Elder grove', 'landmark', 'mushroom forest trees woods', 25],
   spring: ['Hot spring', 'water', 'water pool geothermal bath', 18],

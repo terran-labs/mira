@@ -61,6 +61,8 @@ export class WorldGuide {
     this.places = null; this.surveyed = false
   }
   private stale = false
+  /** The landmarks `places` was made from: another list when any of them has moved. */
+  private marks: ReturnType<NonNullable<Terrain['landmarks']>> | undefined
 
   pick(find: WorldFind): void {
     this.actions.picked(this.waypoint.toggle(find, this.size))
@@ -82,6 +84,9 @@ export class WorldGuide {
   update(dt: number, self: Place | undefined, heading: number, playing: boolean, quiet: boolean, open: boolean): void {
     this.here = playing && !!self && Number.isFinite(self.x + self.z) && !!this.terrain
     this.heading = heading
+    // The sea level moves wrecks and the sky floor without the world being made again.
+    const marks = this.terrain?.landmarks?.()
+    if (marks !== this.marks) { this.marks = marks; this.places = null; this.stale = true }
     if (this.stale) { this.stale = false; this.keepIfStillThere(); this.finder.refresh() }
     if (this.here) {
       this.at.x = self!.x; this.at.y = self!.y ?? 0; this.at.z = self!.z

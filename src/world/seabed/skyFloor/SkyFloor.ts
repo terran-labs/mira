@@ -1,7 +1,9 @@
 /**
  * The whales' sky floor (issue #1089): what is drawn.
  *
- * Five draws at a time, four of them instanced. The marker stones (one draw to each of their three
+ * Five draws at a time, four of them instanced, and the thread of lights over the centre stone
+ * (lights.ts), which is drawn from the air as well. At the lightest graphics levels the centre stone
+ * and its lights are all there is, so what leads here never leads to bare sand. The marker stones (one draw to each of their three
  * outlines, one material) are placed every frame from the ephemeris while the camera is near, each
  * with a dark contact laid along the sand under it (one draw for them all). The fixed coral chart
  * is placed once per world, in a near shape and a far one, switched by distance (discrete levels of
@@ -27,13 +29,15 @@ import { fastNoise3 } from '../../../core/shaderF16'
 import { applyCurve, markStaticCurveTree } from '../../curve'
 import { freezeMatrix } from '../../staticMatrix'
 import { createOpaqueStoneMaterial, stoneLook } from '../../terrain/BenthicReef'
+import { dayNow } from '../../sky/dayCycle'
 import { nightBloomNode, nightVisNode } from '../../terrain/bioGlow'
 import { useAdaptiveRoughEnvironment } from '../../terrain/vegBlend'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import { BELOW_HORIZON_SHELF, chartKnobs, mulberry } from './layout'
+import { SkyLights } from './lights'
 import { CONTACT_CORNERS, CORAL_RADIUS, STONE_OUTLINES, contactGeometry, coralGeometry, drapeContact, stoneGeometry } from './shape'
 import type { SkyFloorSite } from './site'
-import { CROWN_FROM, MAX_STONES, stonesAt, type Stone } from './stones'
+import { CROWN_FROM, MAX_STONES, STONE_RADIUS, stonesAt, type Stone } from './stones'
 
 type N = any // TSL node
 
@@ -82,6 +86,7 @@ export class SkyFloor {
   readonly contact: THREE.Mesh
   readonly near: THREE.InstancedMesh
   readonly far: THREE.InstancedMesh
+  readonly lights: SkyLights
   /** The stones as last placed, for anything that wants to stand at one (a carrier, a lesson). */
   readonly placed: Stone[] = []
   private readonly stoneMaterial = this.buildStoneMaterial()
@@ -140,6 +145,7 @@ export class SkyFloor {
     this.group.visible = false
     freezeMatrix(this.group)
     parent.add(this.group)
+    this.lights = new SkyLights(parent)
     markStaticCurveTree(this.group)
   }
 
@@ -234,7 +240,7 @@ export class SkyFloor {
     }
     const contact = this.contact.geometry
     if (contact.drawRange.count === 0) contact.setDrawRange(0, CONTACT_CORNERS)
-    return [...all, this.contact]
+    return [...all, this.contact, this.lights.warmMesh()]
   }
 
   /** Lay the floor at a site of a world, or take it up with null. */
@@ -248,7 +254,7 @@ export class SkyFloor {
     this.near.count = 0
     this.far.count = 0
     this.placed.length = 0
-    if (!site || !world) { this.group.visible = false; return }
+    if (!site || !world) { this.group.visible = false; this.lights.hide(); return }
     this.group.position.set(site.x, 0, site.z)
     this.group.updateMatrix()
     this.group.updateMatrixWorld(true)
@@ -279,17 +285,21 @@ export class SkyFloor {
     this.detail = detail
   }
 
-  /** Once a frame. Places the stones for the room clock while the camera is near enough to see them. */
-  update(camera: THREE.Vector3): void {
+  /**
+   * Once a frame. Places the stones for the room clock while the camera is near enough to see them.
+   * `sea` is the sea's level now, which glides to the settled one.
+   */
+  update(camera: THREE.Vector3, sea: number): void {
     const site = this.site, world = this.world
-    const on = site !== null && world !== null && skyFloorDrawn.value > 0
+    const on = site !== null && world !== null, whole = skyFloorDrawn.value > 0
     // The world tile wraps: draw the copy of the floor nearest the camera.
     const dx = on ? wrapCoord(site.x - camera.x, world.size) : 0, dz = on ? wrapCoord(site.z - camera.z, world.size) : 0
     const distance = on ? Math.hypot(dx, dz, camera.y - site.y) : Infinity
+    const gx = camera.x + dx, gz = camera.z + dz
+    if (on) this.lights.update(gx, world.heightAt(site.x, site.z) + STONE_RADIUS.home * 0.5 * skyFloorStoneScale.value, gz, sea, world.seed, Math.hypot(dx, dz), dayNow())
     const visible = on && camera.y <= world.sea && distance < FLOOR_FAR
     if (this.group.visible !== visible) this.group.visible = visible
     if (!visible) return
-    const gx = camera.x + dx, gz = camera.z + dz
     if (this.group.position.x !== gx || this.group.position.z !== gz) {
       this.group.position.set(gx, 0, gz)
       this.group.updateMatrix()
@@ -298,11 +308,11 @@ export class SkyFloor {
     const detail = skyFloorDetail.value >= 1 ? 1 : 0
     if (detail !== this.detail) this.layChart(detail)
     const near = distance < CHART_NEAR
-    this.near.visible = near
-    this.far.visible = !near
+    this.near.visible = whole && near
+    this.far.visible = whole && !near
     const stones = stonesAt(world.recipe, { x: site.x, z: site.z, size: world.size }, this.radius, this.placed)
     const scale = skyFloorStoneScale.value
-    const n = Math.min(stones.length, MAX_STONES)
+    const n = whole ? Math.min(stones.length, MAX_STONES) : 1 // The centre stone is the first.
     for (const batch of this.stones) batch.count = 0
     const contactAt = this.contactAt, bedAt = (x: number, z: number): number => world.heightAt(site.x + x, site.z + z)
     for (let i = 0; i < n; i++) {
@@ -342,6 +352,7 @@ export class SkyFloor {
   dispose(): void {
     this.group.parent?.remove(this.group)
     unregisterAcrossWater(this.contact)
+    this.lights.dispose()
     for (const batch of [...this.stones, this.near, this.far]) { batch.geometry.dispose(); batch.dispose() }
     this.contact.geometry.dispose()
     this.stoneMaterial.dispose(); this.contactMaterial.dispose(); this.coralMaterial.dispose()

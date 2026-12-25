@@ -5,6 +5,12 @@ import { setLiveText } from '../liveText'
 import { distanceText } from '../units'
 import { GUIDE_DART, dartTurn } from './WorldFinder'
 
+/** The compass point, or "below" and "above" for a place more down or up than along: a boat over a dive (#1089). */
+function whereTo({ target, offset }: Waypoint): string {
+  const rise = Math.abs(offset.y)
+  return !target!.over && rise > 8 && rise > 1.5 * Math.hypot(offset.x, offset.z) ? (offset.y < 0 ? 'below' : 'above') : compassPoint(offset.x, offset.z)
+}
+
 export class GuideChip {
   readonly element = document.createElement('div')
   private readonly name: HTMLElement
@@ -32,7 +38,7 @@ export class GuideChip {
     if (!on) return
     this.element.classList.toggle('is-there', waypoint.arrived)
     setLiveText(this.name, waypoint.arrived ? `Reached ${target!.name}` : target!.name)
-    setLiveText(this.where, waypoint.arrived ? '' : `${distanceText(waypoint.distance)} ${compassPoint(waypoint.offset.x, waypoint.offset.z)}`)
+    setLiveText(this.where, waypoint.arrived ? '' : `${distanceText(waypoint.distance)} ${whereTo(waypoint)}`)
     const turn = dartTurn(waypoint.offset.x, waypoint.offset.z, heading)
     if (turn !== this.turn) { this.turn = turn; this.dart.style.rotate = `${turn}deg` }
     // Whole for most of the fade, so the word "Reached" can be read.

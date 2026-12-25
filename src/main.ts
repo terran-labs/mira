@@ -1040,7 +1040,10 @@ async function main(): Promise<void> {
   })
   game.add(whaleSharks, 'Whale sharks')
   // The whales' sky floor on the Tropic's deep bed (issue 1089): one stone for each world, under its light.
-  const skyFloor = mountSkyFloor(game, { data: () => (terrain as unknown as { data?: TerrainData }).data ?? null })
+  const skyFloor = mountSkyFloor(game, {
+    data: () => (terrain as unknown as { data?: TerrainData }).data ?? null,
+    placed: site => terrain.setSkyFloor?.(site),
+  })
   game.add(skyFloor, 'Sky floor')
   // The people in the room, for anything on land that must treat every player alike (#762).
   const landPeople: WorldPerson[] = []

@@ -1216,7 +1216,7 @@ export class Minimap {
   /**
    * 3-tier procedural landmark icons inside the minimap (#557), strictly zero allocations:
    *   Tier 1 (`base`, `sanctuary`): ~1.35x architectural 8-point citadel / girih star beacon.
-   *   Tier 2 (`shipwreck`, `monument`, `grove`): medium subtype-specific exploration glyphs.
+   *   Tier 2 (`shipwreck`, `skyfloor`, `monument`, `grove`): medium subtype-specific exploration glyphs.
    *   Tier 3 (`spring`, `ramp`, `minor`): ~0.7x compact local pips (ripple ring, directional chevron, diamond).
    */
   private drawLandmarkIcon(ctx: CanvasRenderingContext2D, s: Slot, x: number, y: number, alpha: number, m: number): void {
@@ -1290,6 +1290,19 @@ export class Minimap {
       ctx.beginPath(); ctx.arc(x, y + 1.8 * m, 3.2 * m, Math.PI * .18, Math.PI * .82); ctx.stroke()
       ctx.fillStyle = '#ffffff'
       ctx.beginPath(); ctx.arc(x, y - 3.0 * m, 1.1 * m, 0, Math.PI * 2); ctx.fill()
+      ctx.globalAlpha = 1
+      return
+    }
+    if (kind === 'skyfloor') {
+      // Tier 2: the whales' sky floor (#1089), as it lies: the horizon ring round the centre stone.
+      ctx.globalAlpha = alpha * .42; ctx.drawImage(this.glow(color), x - 10 * m, y - 10 * m, 20 * m, 20 * m)
+      ctx.globalAlpha = alpha * .85; ctx.strokeStyle = HAIRLINE; ctx.lineWidth = 3.6 * this.px
+      ctx.beginPath(); ctx.arc(x, y, 6.2 * m, 0, Math.PI * 2); ctx.stroke()
+      ctx.globalAlpha = alpha; ctx.strokeStyle = color; ctx.lineWidth = 1.9 * this.px
+      ctx.beginPath(); ctx.arc(x, y, 6.2 * m, 0, Math.PI * 2); ctx.stroke()
+      ctx.fillStyle = color
+      ctx.beginPath(); ctx.arc(x, y, 2.5 * m, 0, Math.PI * 2); ctx.fill()
+      ctx.globalAlpha = alpha * .85; ctx.strokeStyle = HAIRLINE; ctx.lineWidth = 1.05 * this.px; ctx.stroke()
       ctx.globalAlpha = 1
       return
     }

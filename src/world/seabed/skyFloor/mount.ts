@@ -15,6 +15,7 @@ import { worldLavaAltitude } from '../../../../shared/params'
 import { skyFloorRadius } from '../../../../shared/skyFloorParams'
 import type { Game, System } from '../../../core/Game'
 import { currentPlanet } from '../../planets'
+import { seaLevel } from '../../seaLevel'
 import { sunSpatialScale } from '../../sky/skyParams'
 import type { TerrainData } from '../../terrain/generate'
 import { HeightSampler } from '../../terrain/sampler'
@@ -27,6 +28,8 @@ import { SkyFloor } from './SkyFloor'
 export interface SkyFloorGameHooks {
   /** The generated world in play, or null before one exists. */
   data(): TerrainData | null
+  /** Told where the centre stone lies, or null for none, whenever that may have changed: the map's mark and Search read it from there. */
+  placed?(site: { x: number; z: number } | null): void
 }
 
 /**
@@ -73,6 +76,7 @@ export function mountSkyFloor(game: Game, hooks: SkyFloorGameHooks): System & { 
         searchMs = performance.now() - start
       }
     }
+    hooks.placed?.(site)
     lastData = data
     lastMade = made
     key = k
@@ -100,8 +104,8 @@ export function mountSkyFloor(game: Game, hooks: SkyFloorGameHooks): System & { 
     },
     renderUpdate: () => {
       settle()
-      floor?.update(game.camera.position)
+      floor?.update(game.camera.position, seaLevel())
     },
-    dispose: () => floor?.dispose(),
+    dispose: () => { hooks.placed?.(null); floor?.dispose() },
   }
 }

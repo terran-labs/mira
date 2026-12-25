@@ -123,6 +123,7 @@ const ALL_KINDS: readonly LandmarkKind[] = [
   'base',
   'sanctuary',
   'shipwreck',
+  'skyfloor',
   'monument',
   'grove',
   'cavern',
@@ -136,6 +137,7 @@ describe('minimap landmark classification and rim visibility (#557)', () => {
     expect(landmarkTier('base')).toBe(1)
     expect(landmarkTier('sanctuary')).toBe(1)
     expect(landmarkTier('shipwreck')).toBe(2)
+    expect(landmarkTier('skyfloor')).toBe(2)
     expect(landmarkTier('monument')).toBe(2)
     expect(landmarkTier('grove')).toBe(2)
     expect(landmarkTier('cavern')).toBe(2)
