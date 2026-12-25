@@ -99,7 +99,9 @@ export class ReyRig extends ReySkeleton {
   private show(index: number, visible: boolean): void {
     const { sculpt, drape } = this.views[index]
     sculpt.setVisible(visible)
-    if (drape) drape.object.visible = visible
+    // In the middle driver view the folded cape and tail are below the
+    // cockpit lip. The packed head and suit then share a single draw.
+    if (drape) drape.object.visible = visible && !(index === 1 && this.object.userData.rideDriver)
   }
 
   /** Warm all layouts under the loading cover, including otherwise hidden remote levels. */

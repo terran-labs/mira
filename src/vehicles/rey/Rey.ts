@@ -1131,7 +1131,7 @@ export class Rey extends Vehicle {
     const renderedBank = -Math.asin(Math.max(-1, Math.min(1, this.tmpRight.set(1, 0, 0).applyQuaternion(this.object.quaternion).y)))
     this.hoverboard.update(dt, showBoard, horizSpd, Math.max(-1, Math.min(1, this.input.x + this.input.w * 0.45)), this.maglevFlare)
     this.shieldVisual.update(dt, this.shieldReachVisual)
-    // The Omega transfer advances this same skeleton through its exit steps.
+    // A cabin transfer advances this same skeleton through its exit steps.
     // Feeding it the stationary physics pose as well would restart each stride.
     if (this.rig.object.parent !== this.object) {
       this.resetMotion = true

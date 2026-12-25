@@ -23,6 +23,8 @@ import { MiraBuggy } from './MiraBuggy'
 import { Cyber, cyberBuildFor } from './cyber/Cyber'
 import { Omega } from './omega/Omega'
 import { Rey } from './rey/Rey'
+import { planBoarding } from './rey/buggyBoarding'
+import { BuggyDriver } from './rey/buggyDriver'
 import { canTransfer, OmegaTransfer } from './rey/omegaTransfer'
 import { seabedFloor, type MaterializeOptions } from './effects/Materialize'
 import { unseenBodiesPending, unseenBodiesSettled } from './unseenBody'
@@ -190,7 +192,11 @@ export function createVehicleSwapper(
   let detach = attachEffects(slot.current)
   let disposed = false
   let transfer: { look: OmegaTransfer; presentation: SwapPresentation } | null = null
+  let parked: MiraBuggy | undefined
+  let driver: BuggyDriver | undefined
   const cancelTransfer = () => {
+    driver?.detach()
+    driver = undefined
     transfer?.look.cancel()
     transfer = null
   }
@@ -307,6 +313,9 @@ export function createVehicleSwapper(
   const swapper: VehicleSwapper = {
     cached: (kind, config = 0) => cache.get(cacheKey(kind, config)),
     arrivalOptions(next, pose) {
+      // Both bodies are already here. Even a silent resting arrival would
+      // pin the car above the ground and swallow the first driving input.
+      if (driver && next === slot.current) return { hold: false, visuals: false, silent: true, holdSeconds: 0 }
       // On entry the truck still needs to appear and land before Rey climbs aboard.
       const dismount = transfer?.look.active === next && !transfer.look.entering
       return { swap: pose.atRest ? 'resting' : 'moving', visuals: !dismount }
@@ -346,13 +355,27 @@ export function createVehicleSwapper(
         const rotation = new THREE.Quaternion(finite(x), finite(y), finite(z), Number.isFinite(w) ? w : 1).normalize()
         const next = cache.get(key) ?? createVehicle(game, terrain, kind, position, place.heading, cfg)
         cache.set(key, next)
-        next.teleport(position, place.heading)
+        const boarding = presentation?.permitted() && previous.kind === 'buggy' && previous instanceof MiraBuggy && next instanceof Rey
+          ? planBoarding(previous, next, false, terrain, pose, presentation.wasHeld)
+          : previous instanceof Rey && next === parked && presentation?.permitted()
+            ? planBoarding(parked, previous, true, terrain, pose, presentation.wasHeld)
+            : undefined
+        parked?.object.removeFromParent()
+        parked = undefined
+        if (boarding && !boarding.entering) {
+          position.copy(boarding.outlet)
+          place.heading = boarding.heading
+          rotation.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, place.heading)
+        }
+        if (!boarding?.entering) next.teleport(position, place.heading)
         next.setParked(false)
         // Teleport resets the cached controller. Seed the exact pose and interpolation before
         // handing the new rig to effects, camera and room listeners.
-        next.snapPose(position, rotation)
-        next.object.position.copy(position)
-        next.object.quaternion.copy(rotation)
+        if (!boarding?.entering) {
+          next.snapPose(position, rotation)
+          next.object.position.copy(position)
+          next.object.quaternion.copy(rotation)
+        }
         next.isLocal = previous.isLocal
         next.id = previous.id
         next.name = previous.name
@@ -373,8 +396,10 @@ export function createVehicleSwapper(
           next.input[axis] = game.input.state[axis]
         }
         const linear = pose.linvel, angular = pose.angvel
-        next.body.setLinvel({ x: finite(linear.x), y: finite(linear.y), z: finite(linear.z) }, true)
-        next.body.setAngvel({ x: finite(angular.x), y: finite(angular.y), z: finite(angular.z) }, true)
+        if (!boarding?.entering) {
+          next.body.setLinvel({ x: finite(linear.x), y: finite(linear.y), z: finite(linear.z) }, true)
+          next.body.setAngvel({ x: finite(angular.x), y: finite(angular.y), z: finite(angular.z) }, true)
+        }
         // The old vehicle's zorb ball goes with it; the zorb toggle is the player's and carries in
         // the input, so the new vehicle grows its own ball if the mode is still on.
         previous.zorb.remove()
@@ -385,14 +410,20 @@ export function createVehicleSwapper(
         detach = attachEffects(next)
         oldDetach()
         try {
-          game.input.cancelThrottle?.()
+          if (!boarding) game.input.cancelThrottle?.()
           slot.set(next)
         } finally {
           // Even if a follower fails, the old controller and collider must stop.
           game.remove(previous, false)
           previous.setParked(true)
         }
-        if (animateTransfer && presentation) {
+        if (boarding && presentation) {
+          if (!boarding.entering) {
+            parked = boarding.car
+            game.scene.add(parked.object)
+          }
+          driver = new BuggyDriver(boarding.rey.rig, boarding.car, terrain, presentation, boarding.entering, boarding)
+        } else if (animateTransfer && presentation) {
           const look = previous instanceof Rey && next instanceof Omega && !previous.isHoverboarding && !previous.isGliding
             ? OmegaTransfer.start(game.scene, previous, next, true, terrain)
             : previous instanceof Omega && next instanceof Rey
@@ -409,6 +440,8 @@ export function createVehicleSwapper(
       if (disposed) return
       disposed = true
       cancelTransfer()
+      parked?.object.removeFromParent()
+      parked = undefined
       delete game.scene.userData.playerVehicleCache
       detach()
       for (const vehicle of cache.values()) if (vehicle !== slot.current) vehicle.dispose()
@@ -424,6 +457,7 @@ export function createVehicleSwapper(
   game.add({
     warmInLobby: true,
     update(dt) {
+      if (driver && !game.isPaused) driver.update(dt)
       if (!transfer) return
       const { look, presentation } = transfer
       if (!presentation.permitted()) cancelTransfer()

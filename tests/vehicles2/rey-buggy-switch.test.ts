@@ -1,0 +1,161 @@
+import { beforeAll, expect, it, onTestFinished } from 'vitest'
+import * as T from 'three/webgpu'
+import type { System } from '../../src/core/Game'
+import { initPhysics } from '../../src/core/physics'
+import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
+import { MiraBuggySkin } from '../../src/vehicles/skins/MiraBuggySkin'
+import { PlayerSlot } from '../../src/vehicles/PlayerSlot'
+import type { Rey } from '../../src/vehicles/rey/Rey'
+import { REY_REST_HEIGHT } from '../../src/vehicles/rey/params'
+import { BUGGY_EXIT_SECONDS } from '../../src/vehicles/rey/buggyExit'
+import { BUGGY_ENTRY_SECONDS } from '../../src/vehicles/rey/buggyClimb'
+import { capturePlayerSwap, createVehicleSwapper } from '../../src/vehicles/swap'
+import { harness } from './harness'
+
+beforeAll(initPhysics)
+
+async function park() {
+  const { game, world, terrain } = harness()
+  const systems = new Set<System>()
+  Object.assign(game, {
+    add(system: System) { systems.add(system); return system },
+    remove(system: System) { systems.delete(system) },
+  })
+  const car = new MiraBuggy(game, terrain, new T.Vector3(11, .69, 5), .8, 'buggy', () => new MiraBuggySkin())
+  car.isLocal = true
+  const slot = new PlayerSlot(car)
+  const swapper = createVehicleSwapper(game, terrain, slot, () => () => {})
+  onTestFinished(() => { swapper.dispose(); slot.current.dispose(); world.free() })
+  expect(await car.waitForCoveredBody()).toBe(true)
+  car.wheelsGrounded = 4
+  const presentation = { wasHeld: false, isHeld: () => false, permitted: () => true }
+  const frame = (dt = 1 / 60) => {
+    for (const system of systems) if (system !== slot.current) system.update?.(dt, 1)
+  }
+  const swap = () => {
+    const pose = capturePlayerSwap(slot.current, world)
+    const next = swapper.swap(slot.current === car ? 'rey' : 'buggy', 0, pose, presentation)
+    return swapper.arrivalOptions(next, pose)
+  }
+  return { game, car, terrain, slot, presentation, frame, swap }
+}
+
+it('leaves the same Buggy parked, pauses without advancing the rig and boards it again', async () => {
+  const { game, car, slot, swap, frame } = await park()
+  const wheels = car.body.translation()
+  expect(swap()).toMatchObject({ hold: false, visuals: false })
+  const rey = slot.current as Rey
+  expect(rey.rig.object.parent).toBe(car.object)
+  expect(car.body.isEnabled()).toBe(false)
+  const placed = car.object.worldToLocal(rey.object.position.clone())
+  expect(placed.x).toBeLessThan(-1)
+  expect(rey.body.translation().y).toBeCloseTo(REY_REST_HEIGHT)
+  const landings = rey.footfalls
+  frame(.4)
+  const body = () => rey.rig.skeleton.bones.map(bone => bone.getWorldPosition(new T.Vector3()).toArray())
+  const paused = body()
+  Object.assign(game, { isPaused: true })
+  frame(1)
+  expect(body()).toEqual(paused)
+  Object.assign(game, { isPaused: false })
+  for (let i = 0; i < 160; i++) frame()
+  expect(rey.footfalls - landings).toBe(2)
+  expect(rey.rig.object.parent).toBe(rey.object)
+  expect(car.object.parent).toBe(game.scene)
+  rey.wheelsGrounded = 2
+  expect(swap()).toMatchObject({ hold: false, visuals: false })
+  expect(car.body.isEnabled()).toBe(true)
+  expect(car.body.translation()).toEqual(wheels)
+  for (let i = 0; i < 180; i++) frame()
+  expect(rey.rig.object.parent).toBe(car.object)
+  expect(rey.rig.object.position.distanceTo(car.getEntryPoints()!.seat.position)).toBeLessThan(.001)
+})
+
+it.each(['rolling', 'airborne', 'tilted', 'wet', 'ledge', 'reduced motion', 'out of reach', 'cache only'])(
+  'keeps the ordinary swap when %s', async mode => {
+    const { car, terrain, slot, presentation, swap, frame } = await park()
+    if (mode === 'rolling') car.body.setLinvel({ x: .1, y: 0, z: 0 }, true)
+    if (mode === 'airborne') car.wheelsGrounded = 0
+    if (mode === 'wet') terrain.liquidHeightAt = () => .04
+    if (mode === 'ledge') terrain.heightAt = (x, z) => Math.hypot(x - 11, z - 5) > 1 ? -3 : 0
+    if (mode === 'tilted') car.body.setRotation(new T.Quaternion().setFromEuler(new T.Euler(.9, 0, 0)), true)
+    if (mode === 'reduced motion' || mode === 'cache only') presentation.permitted = () => false
+    if (mode === 'out of reach' || mode === 'cache only') {
+      swap()
+      frame(BUGGY_EXIT_SECONDS + .4)
+      const rey = slot.current
+      rey.teleport(new T.Vector3(mode === 'cache only' ? 10 : 4, REY_REST_HEIGHT, 5))
+      rey.wheelsGrounded = 2
+      presentation.permitted = () => true
+    }
+    expect(swap().visuals).toBe(true)
+  })
+
+function snapshot(car: MiraBuggy) {
+  const body = car.body
+  const { x, y, z } = body.translation(), q = body.rotation(), v = body.linvel(), w = body.angvel()
+  return new Uint8Array(new Float64Array([x, y, z, q.x, q.y, q.z, q.w, v.x, v.y, v.z, w.x, w.y, w.z]).buffer)
+}
+
+it('interrupts both directions at forty points without losing a press or moving the parked car', async () => {
+  const { car, slot, swap, frame } = await park()
+  const rest = snapshot(car)
+  for (let i = 0; i < 40; i++) {
+    const fraction = i / 40
+    const control = (['x', 'y', 'z', 'w'] as const)[i % 4]
+    car.wheelsGrounded = 4
+    expect(swap().hold).toBe(false)
+    const rey = slot.current as Rey
+    frame(fraction * BUGGY_EXIT_SECONDS)
+    expect(rey.rig.object.parent).toBe(car.object)
+    rey.input[control] = 1
+    frame()
+    expect(rey.input[control]).toBe(1)
+    expect(rey.rig.object.parent).toBe(rey.object)
+    expect(snapshot(car)).toEqual(rest)
+    rey.input[control] = 0
+    rey.wheelsGrounded = 2
+    expect(swap().hold).toBe(false)
+    const approach = .36
+    const t = fraction * (approach + BUGGY_ENTRY_SECONDS)
+    frame(Math.min(t, approach))
+    if (t > approach) frame(t - approach)
+    const seat = car.getEntryPoints()!.seat.position
+    car.input[control] = -1
+    frame()
+    expect(car.input[control]).toBe(-1)
+    expect(rey.rig.object.parent).toBe(car.object)
+    expect(rey.rig.object.position.distanceTo(seat)).toBeLessThan(.001)
+    expect(snapshot(car)).toEqual(rest)
+    car.input[control] = 0
+  }
+})
+
+it('starts with an empty cabin, hides the driver in Ride and draws him once at distance', async () => {
+  const { game, car, slot, swap, frame } = await park()
+  expect(car.object.getObjectByName('rey-rig')).toBeUndefined()
+  swap()
+  const rey = slot.current as Rey
+  frame(BUGGY_EXIT_SECONDS + .4)
+  rey.wheelsGrounded = 2
+  swap()
+  car.input.y = 1
+  frame()
+  expect(rey.rig.object.userData.rideDriver).toBe(true)
+  const camera = new T.PerspectiveCamera()
+  Object.assign(game, { camera })
+  camera.position.copy(car.object.position).x += 18
+  car.update(1 / 60, 1)
+  expect(rey.rig.detail).toBe(1)
+  let draws = 0
+  rey.rig.object.traverseVisible(node => {
+    if (node instanceof T.Mesh && node.geometry.drawRange.count) {
+      draws += Array.isArray(node.material) ? node.geometry.groups.length : 1
+    }
+  })
+  expect(draws).toBe(1)
+  camera.position.copy(car.object.position)
+  car.update(1 / 60, 1)
+  expect(rey.rig.detail).toBe(0)
+  expect(rey.rig.object.position.distanceTo(car.getEntryPoints()!.seat.position)).toBeLessThan(.001)
+})
