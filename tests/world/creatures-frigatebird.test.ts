@@ -47,6 +47,13 @@ it.each([false, true])('keeps the frigatebird’s long wings and open fork acros
         expect(glide.some(v => v.x < -.62 && side * v.z > .15)).toBe(true)
       }
       expect(glide.some(v => v.x < -.48 && Math.abs(v.z) < .06)).toBe(false)
+      // Compare the two birds at the same moment. Only the male shows red
+      // below his neck, and a change in detail must not take it away.
+      const display = at(13, level)
+      const paint = meshes.find(m => m.visible)!.geometry.attributes.color
+      const visibleRed = (points: Vector3[]) => points.some((v, i) =>
+        v.y < -.06 && paint.getX(i) > 2 * paint.getY(i))
+      expect(display.map(visibleRed)).toEqual([true, false])
       const high = at(clock + .37, level), low = at(clock + 1.02, level)
       const height = (v: Vector3[]) => Math.max(...v.map(p => p.y))
       expect(height(high[0])).toBeGreaterThan(height(high[1]) + .4)

@@ -82,7 +82,8 @@ export function frigatebird(ctx: Coat, root: Group, bird: number) {
     [.101,-.022,0,.004,.005],[.114,-.033,0,.023,.031],[.139,-.042,0,.039,.048],
     [.166,-.044,0,.042,.05],[.19,-.038,0,.037,.043],[.209,-.023,0,.025,.031],[.222,-.012,0,.004,.008],
   ], (_, top, flank, t) => mix(wine, red, .43 - .38 * top + .31 * t - .14 * Math.abs(flank)),
-  { fixedUp: [0,1,0], rings: 10, nearRings: 14, farRings: 3, steps: 2 })
+  // Keep two spans between throat sections even after phone thinning.
+  { fixedUp: [0,1,0], rings: 10, nearRings: ctx.mobile ? 26 : 16, farRings: 3, steps: ctx.mobile ? 3 : 2 })
 
   // Both tail streamers share a short base, leaving daylight between the tips.
   s.over(fixed(root, fan))
