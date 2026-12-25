@@ -10,6 +10,7 @@
  */
 import { DataUtils } from 'three/webgpu'
 import { emptyFarAir, type FarAirTable, type FarDay } from './farAir'
+import { farHill } from './farShade'
 import { FAR_SKY_AZ, FAR_SKY_EL } from './farWorld'
 
 /** Seconds the light takes to slide from one day to the next, and land that has just been painted to clear out of the haze. */
@@ -20,7 +21,7 @@ export const FAR_QUIET_SECONDS = 2
 /** What one day sets besides its tables, and how many numbers each takes. Those in `UNIT` are directions. */
 const PARTS = {
   sun: 3, key: 3, bearing: 3, keyLight: 3, sunUp: 1, up: 1, sea: 1, least: 4, toward: 3, away: 3, side: 3, fillSky: 3, fillGround: 3, round: 27, below: 3,
-  exposure: 1, clouds: 1, cloudLight: 3, cloudSky: 3, stars: 4, starLook: 3, lamps: 1,
+  exposure: 1, clouds: 1, cloudLight: 3, cloudSky: 3, stars: 4, starLook: 3, lamps: 1, hill: 4,
 } as const
 const UNIT: readonly FarHourPart[] = ['sun', 'key', 'bearing']
 export type FarHourPart = keyof typeof PARTS
@@ -50,6 +51,7 @@ export function readFarHour(day: FarDay, into: FarHour): void {
     stars: [stars.gain, stars.radius, stars.twinkle, stars.clarity], starLook: [stars.size, stars.milkyWay, stars.boost],
     // The game's own lamps (SpaceBaseSystem.ts `setDaylight`, meshBuilder.ts' glow): full daylight from a sun a fifth up.
     lamps: [1.05 * (1.45 - 0.83 * Math.min(1, Math.max(0, sun[1] * 5)))],
+    hill: farHill(light.key, light.sunUp),
   }
   into.at = at
   for (let i = 0; i < FAR_SKY_AZ * FAR_SKY_EL; i++) {

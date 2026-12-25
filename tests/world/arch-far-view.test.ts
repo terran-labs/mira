@@ -5,9 +5,9 @@
  * destination's own ground, and a phone never gets a tier that redraws every frame.
  */
 import { describe, expect, it, vi } from 'vitest'
-import { GLSLNodeBuilder, PerspectiveCamera, Scene, Vector3, WGSLNodeBuilder, WebGPUCoordinateSystem, type Material, type Mesh, type RenderTarget, type WebGPURenderer } from 'three/webgpu'
+import { DataUtils, GLSLNodeBuilder, PerspectiveCamera, Scene, Vector3, Vector4, WGSLNodeBuilder, WebGPUCoordinateSystem, type Material, type Mesh, type RenderTarget, type WebGPURenderer } from 'three/webgpu'
 import { generateTerrain } from '../../src/world/terrain/generate'
-import { curveOffsetAt } from '../../src/world/curve'
+import { curveOffsetAt, updateCurve } from '../../src/world/curve'
 import { params, worldLavaAltitude } from '../../shared/params'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import '../../shared/previewParams'
@@ -24,6 +24,8 @@ import { FarView } from '../../src/world/arch/FarView'
 import { FAR_GRADE_SIDE, gradeCube, graded, packFar, toneMapped, unpackFar, worldGrade } from '../../src/world/arch/farGrade'
 import { WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
 import { trackedAcrossWater, unsortedTransparent } from '../../src/world/water/acrossSurface'
+import { shaftLook } from '../../src/world/weather/shaftLooks'
+import { createTerrainShade, landEdgeSpan, landShadow, landShadowAmount, landShadowSoftHeight, landShadowSoftness, landShadowStrength, landSunlightAt, sampleShadeGround } from '../../src/world/weather/terrainShade'
 import { FAR_MESH_SIDE, FAR_OPENING_MARGIN, buildFarDeck, buildFarFineMesh, buildFarMesh, buildFarOpening, farDeckStone, farGroundRings, farRingIndices } from '../../src/world/arch/farMesh'
 import { FAR_DAY_SHARE, emptyFarDay, farDaySteps } from '../../src/world/arch/farAir'
 import { FAR_LAYERS, FAR_PAINT_PIECES, farWorldRows } from '../../src/world/arch/farLayers'
@@ -545,6 +547,61 @@ describe('world arch far ground', () => {
       view.dispose()
     }
   })
+
+  it('lies in a hill\'s shade where that world\'s own ground does, and in none where the player has it off', () => {
+    // On Fire a driver came out on ground half as bright as the picture of it, for the hill beside the arch.
+    const dest = { recipe: 'volcanic', seed: canonicalSeed('volcanic') }, previous = params.snapshot('world'), on = landShadow.value
+    const camera = new PerspectiveCamera(60, 1.6, 0.1, 5000), pose: PortalPose = { p: [0, 6.5, 0], n: [0, 0, 1], up: [0, 1, 0] }
+    camera.position.set(0, 3, 9); camera.updateMatrixWorld()
+    const view = new FarView({ renderer: stubRenderer(), tier: () => FAR_VIEW_LIVE, worker: false })
+    const drawn = view as unknown as { shade: { tex: { image: { data: Uint16Array } }; work: { sweeps: number } }; uHill: { value: Vector4 } }
+    /** Frames until the picture rests under a sun so many degrees up. */
+    const under = (degrees: number): [number, number, number] => {
+      const up = degrees * Math.PI / 180, sun: [number, number, number] = [Math.cos(up) * 0.8, Math.sin(up), Math.cos(up) * 0.6]
+      view.setSun(sun)
+      for (let i = 0; i < 20_000 && !view.settled; i++) view.update(camera, pose, 0.016)
+      expect(view.settled).toBe(true)
+      return sun
+    }
+    try {
+      view.setDestination(dest)
+      under(40)
+      // The world itself, made and lit the game's own way.
+      applyPlanet(dest.recipe, dest.seed, { source: 'preset', fresh: true })
+      params.set('world.spaceBases', 2, 'preset')
+      snapSeaLevel()
+      const real = asPlayed(generateTerrain(dest.seed, currentTerrainSettings())), land = { size: real.size, heightAt: (x: number, z: number) => farHeightAt(real, x, z), onRegenerate: () => () => {} }
+      updateCurve(new Vector3(), real.size)
+      const own = createTerrainShade(land), ground = sampleShadeGround(land)
+      for (const degrees of [22, 8]) {
+        const [x, y, z] = under(degrees), { x: taken, z: soft, w: span } = drawn.uHill.value
+        own.cast({ x, y, z }, 1, true)
+        /** The share of the sun on the ground of a cell, from the newest sweep in a texture. */
+        const sunOn = (data: Uint16Array, i: number, amount: number, high: number, wide: number): number =>
+          landSunlightAt(DataUtils.fromHalfFloat(data[i * 4 + 3]), DataUtils.fromHalfFloat(data[i * 4 + 2]) - ground[i], ground[i], ground[i], high, amount, wide)
+        const amount = landShadowAmount(landShadow.value, landShadowStrength.value, y, shaftLook().land), high = landShadowSoftHeight(landShadowSoftness.value, y), wide = landEdgeSpan(landShadowSoftness.value, y)
+        let worst = 0, dark = 0, bright = 0
+        for (let i = 0; i < ground.length; i++) {
+          const world = sunOn(own.state.data, i, amount, high, wide)
+          worst = Math.max(worst, Math.abs(sunOn(drawn.shade.tex.image.data, i, taken, soft, span) - world))
+          if (world < 0.5) dark++
+          if (world === 1) bright++
+        }
+        expect(worst, `sun ${degrees} degrees up`).toBeLessThan(0.01)
+        expect(Math.min(dark, bright), `sun ${degrees} degrees up`).toBeGreaterThan(0)
+      }
+      own.dispose()
+      const swept = drawn.shade.work.sweeps
+      landShadow.value = 0
+      under(30)
+      expect(drawn.uHill.value.x).toBe(0)
+      expect(drawn.shade.work.sweeps).toBe(swept)
+    } finally {
+      landShadow.value = on
+      params.applySnapshot(previous, 'preset'); snapSeaLevel(); updateCurve(new Vector3(), 0)
+      view.dispose()
+    }
+  })
 })
 
 describe('world arch opening and tiers', () => {
@@ -669,12 +726,16 @@ describe('world arch surface', () => {
     expect(pool.beat).toEqual(beat)
   })
 
-  it('gives the opening a shader both backends take', () => {
+  it('gives the opening and the far land shaders both backends take', () => {
     for (const tier of [FAR_VIEW_PAINTED, FAR_VIEW_LIVE] as const) {
       const view = new FarView({ renderer: stubRenderer(), tier: () => tier, worker: false, holdGround: true, curve: false })
       const wgsl = buildStages(view.apertureMesh, WGSLNodeBuilder), glsl = buildStages(view.apertureMesh, GLSLNodeBuilder)
       expect([...shaderScopeErrors(wgsl.vertex, wgsl.fragment, 'wgsl'), ...wgslReservedKeywordErrors(wgsl.fragment)]).toEqual([])
       expect(shaderScopeErrors(glsl.vertex, glsl.fragment, 'glsl')).toEqual([])
+      if (tier === FAR_VIEW_LIVE) for (const [name, mesh] of Object.entries(view as unknown as Record<string, Mesh>)) if (['ground', 'fine', 'sheet', 'deck', 'standing'].includes(name)) {
+        const land = buildStages(mesh, WGSLNodeBuilder), other = buildStages(mesh, GLSLNodeBuilder)
+        expect([...shaderScopeErrors(land.vertex, land.fragment, 'wgsl'), ...wgslReservedKeywordErrors(land.fragment), ...shaderScopeErrors(other.vertex, other.fragment, 'glsl')], name).toEqual([])
+      }
       view.dispose()
     }
   })
