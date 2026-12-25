@@ -52,6 +52,7 @@ import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { defineParam } from '../../../shared/params'
 import type { Terrain } from '../Terrain'
 import { curveFactor } from '../curve'
+import { dimAmount } from '../sky/dimLight'
 import { shaftLook } from './shaftLooks'
 
 type N = any // TSL node
@@ -80,6 +81,11 @@ export const landShadowStrength = defineParam({ ...light, id: 'light.landShadowS
 export const landShadowSoftness = defineParam({ ...light, id: 'light.landShadowSoftness', label: 'Land shadow edge softness (m)', default: 36, min: 4, max: 80, step: 1 })
 /** Share of the sky's light a full land shadow takes: the mountain hides the bright sky round a low sun too. */
 export const landShadowSky = defineParam({ ...light, id: 'light.landShadowSky', label: 'Land shadow: share of sky light taken', default: 0.48, min: 0, max: 0.85, step: 0.01 })
+/**
+ * How far that share lets go as the sun sinks (#1151). At sunset nearly all the ground's light is the sky's, so a shaded
+ * meadow fell under its own night level and grew lighter again once the sun was down. 0 leaves the share as it is at every hour.
+ */
+export const landShadowSkyEase = defineParam({ ...light, id: 'light.landShadowSkyEase', label: 'Land shadow: give the sky light back toward sunset', default: 0, min: 0, max: 1, step: 0.05 })
 /** The sea in a land shadow keeps this share of its body colour: its sunlit scattering is gone, the sky's reflection is not. */
 export const LAND_SHADE_SEA = 0.5
 /** The least height a shadow's top fades over, metres: under it the cells show as steps along an edge. */
@@ -97,6 +103,17 @@ export function landShadowAmount(on: number, strength: number, lightY: number, l
   const up = Math.min(1, lightY / 0.03)
   const amount = strength * lookScale * up * up * (3 - 2 * up)
   return Number.isFinite(amount) ? Math.min(LAND_SHADOW_MOST, Math.max(0, amount)) : 0
+}
+
+/**
+ * How much of the sky's light a land shadow takes, from `amount`, what it takes of the sun. It goes as the shadow does and is
+ * never more than it. `ease` lets go of it on the dim light rule's own band (dimLight.ts): nothing while the light stands above
+ * a sine of 0.2, so noon and a hill's dark side by day stay as they are, and all of it at sunset.
+ */
+export function landShadowSkyShare(amount: number, sky: number, strength: number, lightY: number, ease = 0): number {
+  const share = amount * Math.min(1, Math.max(0, sky) / Math.max(0.05, strength))
+  const eased = ease > 0 ? share * (1 - Math.min(1, ease) * dimAmount(lightY)) : share
+  return Number.isFinite(eased) ? Math.max(0, eased) : 0
 }
 
 /** The height over which a shadow's top fades, for an edge `metres` wide along the ground under a light at `lightY`. */
@@ -826,8 +843,7 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
       // `handover` (skyMath.lightHandover) is 0 as the moon takes over the light, when its height jumps from under
       // the horizon to high in the sky: the shade, and the sky light it takes, start from nothing (#415).
       published.amount = terrain.size > 0 ? landShadowAmount(landShadow.value, landShadowStrength.value, y, shaftLook().land) * Math.min(1, Math.max(0, handover)) : 0
-      // The sky's share follows the sun's: it goes as the shadow does, and is never more than it.
-      published.sky = published.amount * Math.min(1, Math.max(0, landShadowSky.value) / Math.max(0.05, landShadowStrength.value))
+      published.sky = landShadowSkyShare(published.amount, landShadowSky.value, landShadowStrength.value, y, landShadowSkyEase.value)
       if (!(published.amount > 0)) return
       published.soft = landShadowSoftHeight(landShadowSoftness.value, y)
       published.span = landEdgeSpan(landShadowSoftness.value, y)

@@ -15,9 +15,10 @@ import {
   FOG_ALTITUDE_FLOOR, FOG_BEAM_KNEE, FOG_CASCADE_SLOTS, FOG_PHASE_CAP, FOG_SHADE_MOST, beamShare, fogDensityAt, henyeyGreenstein, marchShare, usableCascades,
   fogSunShaftShare, volumetricFogAmount, volumetricFogSpec,
 } from '../../src/fx/post/volumetricFog'
+import { DIM_FROM } from '../../src/world/sky/dimLight'
 import { SHAFT_LOOKS, shaftLook } from '../../src/world/weather/shaftLooks'
 import {
-  LAND_EDGE_REACH, LAND_SHADOW_MOST, blurShade, landEdgeSpan, createTerrainShade, landShadow, landShadowAmount, landShadowSoftHeight, landShadowSoftness, landShadowStrength,
+  LAND_EDGE_REACH, LAND_SHADOW_MOST, blurShade, landEdgeSpan, createTerrainShade, landShadow, landShadowAmount, landShadowSky, landShadowSkyShare, landShadowSoftHeight, landShadowSoftness, landShadowStrength,
   landSunlightAt, sampleShadeGround, sweepTerrainShade,
 } from '../../src/world/weather/terrainShade'
 
@@ -283,6 +284,21 @@ describe('land shadow on surfaces', () => {
       expect(row()).toEqual([0, 0, 1, 1, 1, 1])
     } finally {
       applyChannelDefaults('production')
+    }
+  })
+  // Without this a hill's dark side at noon would brighten, or a shaded meadow go blacker, with the easing on (#1151).
+  it('gives the sky light back only toward sunset, and never takes more for it', () => {
+    const sky = Number(landShadowSky.def.default), share = (y: number, ease: number) => landShadowSkyShare(landShadowAmount(1, strength, y), sky, strength, y, ease)
+    for (const ease of [0.5, 1, 7]) {
+      for (const y of [DIM_FROM, 0.5, 1]) expect(share(y, ease)).toBe(share(y, 0))
+      for (let y = 0; y <= DIM_FROM; y += 0.01) {
+        expect(share(y, ease)).toBeGreaterThanOrEqual(0)
+        expect(share(y, ease)).toBeLessThanOrEqual(share(y, 0))
+      }
+    }
+    for (const bad of [Number.NaN, Infinity, -Infinity]) for (const got of [share(bad, 1), share(0.1, bad), landShadowSkyShare(bad, sky, strength, 0.1, 1), landShadowSkyShare(0.5, bad, strength, 0.1, 1)]) {
+      expect(Number.isFinite(got)).toBe(true)
+      expect(got).toBeGreaterThanOrEqual(0)
     }
   })
   it('takes none of the sun while off, at night or from a broken input, and never all of it', () => {
