@@ -23,7 +23,7 @@
  */
 import * as THREE from 'three/webgpu'
 import { params } from '../../../shared/params'
-import type { RecipeId } from '../../../shared/recipes'
+import { RECIPE_IDS, type RecipeId } from '../../../shared/recipes'
 import { shaderWorkCount } from '../../core/diagnosticShaders'
 import type { Game, System } from '../../core/Game'
 import { RAPIER } from '../../core/physics'
@@ -49,6 +49,7 @@ import { type BuiltArch, buildArch } from './archMesh'
 import { seatOnStone } from './archStanding'
 import { CarShadow } from './carShadow'
 import { ARCH_OPENING_HEIGHT, ARCH_RING_OUTER_RADIUS, type ArchDestination, archExitPose, archFacePose, type ArchLook, type ArchSite, type ArchStepPlate, type PortalPose } from './contract'
+import { StoneTurn, turnOn, turnShown } from './crossingTurn'
 import { DrawnOver } from './drawnOver'
 import { HeldScene } from './heldScene'
 import { type HoldBackend, HoldPipelines } from './holdPipelines'
@@ -156,6 +157,9 @@ export class WorldArch implements System {
   private over: DrawnOver | null = null
   /** The ring's stone for over the far view, seen from a crossing to the end of its dissolve. */
   private ring: RingOver | null = null
+  /** The stone's look on its way to the far world's, and how far it has come: from a crossing until it is there. */
+  private turn: StoneTurn | null = null
+  private turned = 0
   /** The shade under the vehicle over the far view, for as long, and how much of it is left as that dissolves. */
   private shadow: CarShadow | null = null
   private shade = 0
@@ -266,6 +270,7 @@ export class WorldArch implements System {
       this.following = false
       if (this.letDriveOn) (this.terrain.unseen ??= new UnseenSolids(this.game.world)).hiding = true
       this.awaitingGround = true
+      this.turnStone(destination)
       // By now the crossing has already named the far world as current: use what was built.
       this.cameFrom = this.here
       const pose = this.face
@@ -289,6 +294,8 @@ export class WorldArch implements System {
     this.late = LATE_SECONDS
     this.stage = null
     this.filling = false
+    // No far ground came: the arch that stands is still this world's.
+    if (this.awaitingGround) this.turnBack()
     this.awaitingGround = false
     if (this.terrain.unseen) this.terrain.unseen.hiding = false
     this.emerging = this.site && !atOnce ? archExitPose(this.site.pose, front) : null
@@ -301,6 +308,19 @@ export class WorldArch implements System {
       this.view.release(RELEASE_SECONDS)
       this.handingBack = true
     } else this.settleOrder()
+  }
+
+  /** The ring in sight over the picture begins to take on the far world's look. Recipes stand in the order of their looks. */
+  private turnStone(destination?: ArchDestination): void {
+    const look = (RECIPE_IDS as readonly string[]).indexOf(destination?.recipe ?? '')
+    if (!this.letDriveOn || !this.arch || !this.material || look < 0) return
+    this.turn = new StoneTurn(this.material, look)
+    this.turned = 0
+  }
+
+  private turnBack(): void {
+    this.turn?.show(0)
+    this.turn = null
   }
 
   /** The far view is off the vehicle: its parts are drawn in their own order again. */
@@ -408,6 +428,12 @@ export class WorldArch implements System {
     if (!this.filling && this.hold && (this.late -= step) <= 0) {
       this.hold.stop()
       this.hold = null
+    }
+    if (this.turn) {
+      this.turned = turnOn(this.turned, step)
+      this.turn.show(turnShown(this.turned))
+      // Kept until the far arch stands, for if that never comes the stone goes back.
+      if (this.turned >= 1 && !this.awaitingGround) this.turn = null
     }
     const camera = this.game.camera
     const arch = this.arch
@@ -709,6 +735,7 @@ export class WorldArch implements System {
       wet: site.wet,
       ground: (right, n) => this.terrain.heightAt(p[0] + frame.right[0] * right + frame.n[0] * n, p[2] + frame.right[2] * right + frame.n[2] * n) - sill,
     }, this.material)
+    this.turn?.aim()
     const yaw = Math.atan2(frame.n[0], frame.n[2])
     arch.seat(p[0], p[1], p[2], yaw)
     arch.setDestinationIndex(this.shown, 1)
@@ -786,6 +813,7 @@ export class WorldArch implements System {
     this.shadow = null
     this.material?.material.dispose()
     this.material = null
+    this.turn = null
     this.destinations = []
   }
 }
