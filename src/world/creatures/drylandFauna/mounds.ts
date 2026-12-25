@@ -57,7 +57,8 @@ function heightOf(r: number): number {
 
 /**
  * The ground with the banks on it, for the shade under the animals that stand there. It has no mouth: the lookout
- * stands at the edge of it, and its shade would tip into the hole and sink into the ledge on the other side.
+ * stands at the edge of it, and its shade would tip into the hole and sink into the ledge on the other side. For the
+ * same reason it falls off gently past the brow, as far as a shade reaches: the collar's own flank would tip it outward.
  */
 export function moundGround(site: DrylandPlan, ground: Ground): Ground {
   const p = { x: 0, z: 0 }
@@ -69,7 +70,8 @@ export function moundGround(site: DrylandPlan, ground: Ground): Ground {
       const dx = x-at.x, dz = z-at.z
       if (dx*dx+dz*dz > (1.5*RIM)**2) continue
       const r = ringThrough(at.u,at.v,dx*site.dz-dz*site.dx,dx*site.dx+dz*site.dz)
-      top = Math.max(top,at.floor+heightOf(Math.max(r,LEDGE))+follows(r)*(bare-at.floor))
+      const gentle = r <= .5 ? MOUND_HEIGHT-.3*Math.max(0,r-BROW) : -Infinity
+      top = Math.max(top,at.floor+Math.max(heightOf(Math.max(r,LEDGE)),gentle)+follows(r)*(bare-at.floor))
     }
     return top
   }

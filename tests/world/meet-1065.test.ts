@@ -215,6 +215,7 @@ describe('on Glacial', () => {
 
   it('finds a Yeti on its morning walk and a polar bear, with a start off their way', () => {
     for (const at of worlds) for (const animal of MEET_ANIMALS) for (const aspect of [DESKTOP, PHONE]) {
+      if (MEET[animal].planet !== 'ice') continue
       if (animal === 'polar-bear' && !at.family.residents.bears.length) continue
       const start = visit(at, animal, aspect, 10)
       expect(start, `no start beside the ${animal} of ${at.seed}`).toBeDefined()

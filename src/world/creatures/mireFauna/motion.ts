@@ -2,11 +2,12 @@ import { Euler, Group, Matrix4, Quaternion, Vector3 } from 'three/webgpu'
 import { defineParam } from '../../../../shared/params'
 import { wrapDelta } from '../../../../shared/wrap'
 import type { WorldPerson } from '../../people'
+import type { Site } from '../../terrain/mireFlora/grove'
 import { currentDeclination } from '../../sky/dayCycle'
 import { hourWhere } from '../../sky/hourWhere'
 import { sunDirection } from '../../sky/skyMath'
 import { sunTilt } from '../../sky/skyParams'
-import { bankPoint, CALF_ASIDE, CALF_BEHIND, edge, lane, LAWN_WALK, lawnPoint, type Bank, type FrogPlant, type Lawn, type MirePlan, type Site } from './bank'
+import { bankPoint, CALF_ASIDE, CALF_BEHIND, edge, lane, LAWN_WALK, lawnPoint, type Bank, type FrogPlant, type Lawn, type MirePlan } from './bank'
 import {
   buildCapybara, buildTreeFrog, greatBlueHeron,
   type CapybaraPose, type HeronPose, type TreeFrogPose,
