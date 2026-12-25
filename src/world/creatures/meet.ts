@@ -1159,11 +1159,13 @@ export function meetReply(animal: string, ask: (t: number, name?: string) => Whe
       return seat ? reply(aim, seat.spot, `where it is seen best from${seat.how}`, undefined, about, seat.beside) : reply(aim, best, 'where it is seen best from')
     }
   }
+  /** The lens somebody parked there has on one of them. */
+  const lensBy = (car: Place, seen: Whereabouts, shape: number) => {
+    const dx = near(car.x - seen.x), dz = near(car.z - seen.z)
+    return meetWatch(ground, { ...car, look: Math.atan2(dx, dz) - asideAt(Math.hypot(dx, dz), shape) }, seen, shape)
+  }
   const find = (name: string, met: Whereabouts, its: MeetAbout | undefined) => {
-    const seen: Whereabouts = { ...met, looks: LOOKS.map(later => ask(now + later, name) ?? met) }, crowd = crowdAt(met, (car, shape) => {
-      const dx = near(car.x - met.x), dz = near(car.z - met.z)
-      return meetWatch(ground, { ...car, look: Math.atan2(dx, dz) - asideAt(Math.hypot(dx, dz), shape) }, seen, shape)
-    })
+    const seen: Whereabouts = { ...met, looks: LOOKS.map(later => ask(now + later, name) ?? met) }, crowd = crowdAt(met, (car, shape) => lensBy(car, seen, shape))
     const apart = crowd && meetFind(seen, ground, aspect, its, crowd)
     let spot = apart ?? meetFind(seen, ground, aspect, its), row: { x: number; z: number }[] | undefined
     const pose = spot?.pose
@@ -1252,6 +1254,11 @@ export function meetReply(animal: string, ask: (t: number, name?: string) => Whe
         const seen = opens(one.names, screen), at = seen && (ask(now + MEET_LATER, seen.name) ?? first)
         return seen?.spot.pose && at ? [{ pose: seen.spot.pose, aspect: screen, back: off(seen.spot.pose, at) }] : []
       })) : []
+      // And whoever stands by one looks at any of its grown ones, from their own side.
+      for (const one of bands) if (off(one.at, met) < CROWD_REACH) for (const car of others) if (off(car, one.at) < SEAT_REACH) for (const name of one.names) {
+        const at = name === which.name ? undefined : name === animal ? first : ask(now + MEET_LATER, name), seen = at && { ...at, looks: LOOKS.map(later => ask(now + later, name) ?? at) }
+        if (seen) for (const screen of [MEET_ASPECT, MEET_PHONE]) { const pose = lensBy(car, seen, screen); if (pose) elsewhere.push({ pose, aspect: screen, back: off(pose, seen) }) }
+      }
       const seat = ownSeat({ slot, mine: turn ? undefined : mine, spot, met: { ...met, looks }, away: here.keep ?? MEET_BIG, its, cars: others, crowd: which.crowd, aspect: shape, ground, elsewhere, queue, gone,
         spare: !!band && !opened.includes(bands.indexOf(band)), first: screen => band ? opens(band.names, screen)?.spot : meetFind({ ...met, looks }, ground, screen, its) })
       const said = (one: Seated) => reply(met, one.spot, `${one.spot.distance.toFixed(0)} m from it${one.spot.pose ? '' : ', from behind the vehicle'}${which.name === animal ? '' : first.instead ? ', met in its place' : ', met in place of its neighbour'}${one.how}`, which.name, its, one.beside)
