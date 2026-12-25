@@ -51,14 +51,19 @@ function skull(ctx: Coat, { head, root, crest, f }: ChimeBones) {
     new V(-.41 + (f.bellX+.885)*.49,f.arch,0), new V(f.bellX,f.bellY,0))
   const lip = f.rim
   const pearl = mix(color(0xbf99b9), color(0xffe2c7), .81*f.silver)
-  const rows = sweep.getPoints(22).map((p,i) => {
-    const t = i/22
-    const r = .047 + .049*smooth(t,0,.24) - .032*smooth(t,.26,.66) + (lip-.064)*smooth(t,.83,1)
+  // Save two of the shaft rings for the outward roll. The far loft
+  // keeps the even stations, including the widest part and the return.
+  const rows = sweep.getPoints(20).map((p,i) => {
+    const t = i/20
+    const r = .047 + .049*smooth(t,0,.24) - .032*smooth(t,.26,.66)
+      + (lip-.064)*smooth(t,.71,1) + .022*smooth(t,.88,1)**2
     return [p.x,p.y,p.z,r]
   })
   const end = new V().fromArray(rows.at(-1)!)
   const axis = end.clone().sub(new V().fromArray(rows.at(-2)!)).normalize()
-  for (const [d, r] of [[.006,lip+.001],[.011,lip-.009],[.052,lip-.017],[.131,lip-.025]]) {
+  const rim = .04
+  for (const [d, r] of [[.012,lip+.032],[.025,lip+.033],[.036,lip+.025],
+    [rim,lip+.012],[.058,lip-.009],[.13,lip-.026]]) {
     const p = end.clone().addScaledVector(axis, d)
     rows.push([p.x,p.y,p.z,r])
   }
@@ -70,7 +75,7 @@ function skull(ctx: Coat, { head, root, crest, f }: ChimeBones) {
     const p = new V()
     for (let i = position.count - count * (level === 2 ? 1 : 2); i < position.count; i++) {
       const d = p.fromBufferAttribute(position, i).sub(end).dot(axis)
-      p.add(end).addScaledVector(axis, -2 * (d - .011))
+      p.add(end).addScaledVector(axis, -2 * (d - rim))
       position.setXYZ(i, p.x, p.y, p.z)
     }
     g.computeVertexNormals()
@@ -112,7 +117,9 @@ function ashCloth(h: number, w: number, start: number) {
   const sections = 19
   const rows = Array.from({ length: sections }, (_, i) => {
     const t = i / (sections - 1)
-    const span = .087 + w * (.9*smooth(t,0,.39) - .39*smooth(t,.64,1))
+    // Narrow with the actual tail instead of carrying the full width
+    // of the hips out over empty air.
+    const span = .087 + .9*w*smooth(t,0,.39) - (.9*w+.042)*smooth(t,.53,1)
     // Sample the hollow behind the neck before the cloth rises over the back.
     const along = t * (.62 + .38*t)
     return [start - (start + .52)*along, 0, 0, .003, span]
@@ -145,16 +152,19 @@ function ashCloth(h: number, w: number, start: number) {
     })
     mantle.loft(rows, (p, top, side, t) => {
       const i = Math.round(t*(sections-1))
-      const d = p.x, pleat = Math.cos(11*side + .53*Math.sin(5*t))
-      const hem = smooth(t,.924,1)
+      const hem = smooth(t,.78,1)
+      const d = p.x + .024*hem*side*side
+      const pleat = Math.cos(11*side + .53*Math.sin(5*t)) * (1-hem) * (1-smooth(Math.abs(side),.68,1))
       const thickness = .004 * (1-hem) * smooth(t,0,.06)
-      // Seat the first fold on the nape. The pleats gain depth as they hang free.
-      const free = smooth(t,0,.18)
-      const height = lift[i] + .001 + free*(profile[i]-lift[i] + .038 + .01*pleat) - bend(p.z) - thickness*top
+      // The cloth shares the tail's skin weights. Let the hem settle
+      // just into the tail so it cannot lift away on the return swing.
+      const free = smooth(t,0,.18) * (1-hem)
+      const height = lift[i] + .001 + free*(profile[i]-lift[i] + .038 + .01*pleat)
+        - bend(p.z) - thickness*top - hem*(.009 + .024*side*side)
       p.set((d-height)*.5, h+(d+height)*.5, p.z)
       const shade = mix(basalt, ash, .74 + .1*pleat - .055*top)
       return mix(shade, dust, .46*hem + .16*smooth(-pleat,.47,1))
-    }, { rings:30, steps:1 })
+    }, { rings:28, steps:1 })
     mantle.finish(true, (g, level) => {
       // Both faces meet at the hem. A fan across the folded edge would
       // fill the pleats. Keep just the strips between consecutive rows.
@@ -266,19 +276,19 @@ export function chimeBody(ctx: Coat, b: ChimeBones) {
     // cuts keep the outer point short while taking in both inner ridges.
     const elbow = u-a
     body.over(strand(root, ribs, [
-      link(upper,u+.04,.078),
-      { bone:fold, at:new V(x,elbow+.103,z), way:new V(1.24,-1,0), soft:.073 },
-      { bone:lower, at:new V(x,elbow-.103,z), way:new V(-1.24,-1,0), soft:.073 },
+      link(upper,u-.018,.113),
+      { bone:fold, at:new V(x,elbow+.101,z), way:new V(.96,-1,0), soft:.084 },
+      { bone:lower, at:new V(x,elbow-.101,z), way:new V(-.96,-1,0), soft:.084 },
       link(foot,wrist,.066),
     ]))
     // A bowed outer ridge carries the weight of the gather. It tapers
-    // into a narrow, flexible wrist above the broad thumb pad. The point
-    // of the elbow is an even ring so the coarsest profile retains it.
-    body.limb(shoulders[i], [[x,u-.029,z,.081,.071],
-      [x-.023,u-.125,z,.073,.064],[x-.036,u-.29,z,.061,.053],
+    // into a narrow, flexible wrist above the broad thumb pad.
+    body.limb(shoulders[i], [[x-.009,u+.01,s*(span-.016),.064,.045],
+      [x-.003,u-.038,s*(span-.003),.08,.068],[x-.009,u-.078,z,.081,.073],
+      [x-.023,u-.139,z,.074,.066],[x-.036,u-.29,z,.061,.053],
       [x-.012,elbow+.207,z,.055,.046],[x-.004,elbow+.114,z,.053,.047],
-      [x,elbow+.058,z,.056,.051],[x,elbow,z,.063,.055],
-      [x,elbow-.058,z,.058,.051],[x+.002,elbow-.114,z,.061,.05],
+      [x,elbow+.058,z,.06,.055],[x,elbow,z,.062,.058],
+      [x,elbow-.058,z,.061,.055],[x+.002,elbow-.114,z,.061,.05],
       [x+.003,elbow-.226,z,.064,.047],[x+.004,wrist+.133,z,.033,.029],
       [x,wrist,z,.039,.033],[x,wrist-.054,z,.056,.031]],
       (_, top, _side, t) => mix(basalt, plum, .4 + .38*top + .19*Math.sin(t*12)), {rings:10})

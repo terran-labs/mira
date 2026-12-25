@@ -70,12 +70,17 @@ function atlas() {
         opacity -= .27 * lip * (1 - inside)
         value = .86 + .13 * Math.sin(turn * tau * 5 + 2*u)
       } else if (v < .875) {
-        // Small rounded, overlapping scales in offset rows.
-        const row = v * 184 + .17 * Math.sin(5 * tau * u)
-        const arc = Math.sin(Math.PI * (u * (v < .5 ? 89 : 32) + .5 * Math.floor(row)))
+        // Curve the rows around the keel. Vary their pitch as well as
+        // the width of each scale and lose the relief at the flanks.
+        const trunk = v < .5
+        const row = trunk ? 149*v + .53*Math.sin(48*u + 29*v) + .24*Math.sin(173*v - 14*u)
+          : v * 184 + .17 * Math.sin(5 * tau * u)
+        const col = trunk ? 73*u + .54*Math.sin(36*u - 54*v) + .23*Math.sin(101*u + 37*v) : u*32
+        const arc = Math.sin(Math.PI * (col + .5 * Math.floor(row)))
         const d = row - Math.floor(row) + .27 * arc * arc
         value = .84 + .095 * Math.cos(tau*d) - .08 * arc * arc
         if (v < .5) {
+          value = .8 + (value - .8) * (.13 + .53*(1-smooth(side,.025,.235)))
           const body = u*1.21
           const edge = .243 + .057*Math.sin(6*body) + .009*Math.cos(12*body)
           const fade = smooth(body,.12,.38) * (1 - smooth(body,.955,1.05))
@@ -122,7 +127,13 @@ export function chimeSurface(mobile: boolean) {
   const response = uniform(new THREE.Vector3())
   const body = mix(response.x, response.y, smoothstep(.34,.53,uv().x))
   const power = mix(body, response.z, smoothstep(.492,.51,uv().y))
-  const emission = skipInNormalsPrePass(sample(glow).rgb.mul(power), vec3(0))
+  // At road distance the two narrow channels average into the dark
+  // glass. Carry their peak over the existing lip, on the same breath.
+  const far = uniform(0)
+  const lip = smoothstep(.56,.79,uv().x).mul(smoothstep(.496,.51,uv().y))
+    .mul(smoothstep(.74,.759,uv().y).oneMinus()).mul(far)
+  const trace = sample(glow).rgb.max(vec3(1,.08,.38).mul(lip))
+  const emission = skipInNormalsPrePass(trace.mul(power), vec3(0))
   const base = { vertexColors: true, map, emissiveMap: glow }
   const fur = scenery(new THREE.MeshStandardNodeMaterial({
     ...base, name: 'Ash and scales', roughness: .61, bumpMap: mobile ? null : map, bumpScale: .00043,
@@ -137,7 +148,8 @@ export function chimeSurface(mobile: boolean) {
   return {
     palette,
     response: response.value,
-    breath(breast: number, throat: number, bell: number) {
+    breath(breast: number, throat: number, bell: number, level: number) {
+      far.value = level === 2 ? 1 : 0
       response.value.set(.92*breast, 1.12*throat, 1.48*bell)
     },
     dispose() {

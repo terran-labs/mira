@@ -205,8 +205,9 @@ function moveChime(b: ChimeBones, pose: ChimePose, seconds: number, ground: Grou
   hip.rotation.x = -.036*swing - .048*weight
   let miss = plant(b, cycle, ground, motion?.sideways, pose === 'walk' ? 0 : .02)
 
-  tail.rotation.set(0, .13*swing + .04*(1-pace) - .37*attend(.32), blow ? -.09-.245*dip : .04-.087*weight)
-  tailTip.rotation.set(0, .12*pace*Math.sin(turn-.83) - .34*attend(.75), .11*(weight-attend(.84)))
+  const trail = pace*Math.sin(turn-.74)
+  tail.rotation.set(0, .19*trail + .04*(1-pace) - .37*attend(.32), blow ? -.09-.245*dip : .04-.087*weight + .046*trail)
+  tailTip.rotation.set(0, .14*pace*Math.sin(turn-1.37) - .34*attend(.75), .11*(weight-attend(.84)) + .057*trail)
   ribs.rotation.set(.097*weight, .068*swing - .101*weight,
     blow ? -.07-.54*dip : .095*fill + .034*voice + .013*breath*(1-held)*(1-singing)*(1-pace) - .078*weight)
   b.breast.position.x = .31 + .018*breath*(1-held) + .042*held + .052*fill + .032*blowing
@@ -233,6 +234,16 @@ function moveChime(b: ChimeBones, pose: ChimePose, seconds: number, ground: Grou
     seat.sub(hip.position).applyQuaternion(rotation.copy(hip.quaternion).invert()).sub(ribs.position)
     seat.applyQuaternion(rotation.copy(ribs.quaternion).invert())
     neck.position.lerp(seat, .91*pace)
+    // Flex the two curves against each other. Return the nape by the
+    // small displacement of the skull so the eyes keep the same line.
+    const flex = .076*pace*Math.sin(2*turn-.63)
+    const skull = (v: THREE.Vector3) => v.copy(head.position).applyQuaternion(nape.quaternion)
+      .add(nape.position).applyQuaternion(bend.quaternion).add(bend.position).applyQuaternion(neck.quaternion)
+    skull(seat)
+    neck.rotateZ(flex)
+    bend.rotateZ(-1.9*flex)
+    nape.rotateZ(.9*flex)
+    neck.position.add(seat.sub(skull(aim)))
   }
   b.jaw.rotation.z = blow ? -.063 : 0
   b.crest.rotation.z = .018*(attend(.78) - tilt) + .013*pulse - .033*bell - .026*voice
@@ -256,9 +267,11 @@ function moveChime(b: ChimeBones, pose: ChimePose, seconds: number, ground: Grou
         wrist.slerp(rotation.setFromEuler(angles.set(-s*.54,s*.39,2.32)), singing)
       }
       if (pace) {
-        at.lerp(aim.set(f.chest + .62 - .024*bob, hip.position.y + f.ribs - .347 + .029*bob + s*.022,
+        const counter = -s*Math.cos(turn-.32)
+        at.lerp(aim.set(f.chest + .62 + .095*counter - .024*bob,
+          hip.position.y + f.ribs - .347 + .029*bob + s*.022 + .051*counter,
           s*.144 + hip.position.z*.74), pace)
-        wrist.slerp(rotation.setFromEuler(angles.set(s*.17,s*.25,1.59+.057*bob)), pace)
+        wrist.slerp(rotation.setFromEuler(angles.set(s*.17,s*.25,1.59+.057*bob+.11*counter)), pace)
       }
     }
     arm.fingers.rotation.x = s * (blow ? 1.08 : (-.095 + .115*tilt + .335*singing)*(1-pace) + .07*pace)
@@ -274,10 +287,10 @@ function moveChime(b: ChimeBones, pose: ChimePose, seconds: number, ground: Grou
     // The inside skin gathers in the crook. Widen its central ring
     // towards the wrist, keeping the point of the elbow in place.
     const curl = smooth(Math.abs(fold.quaternion.z),.2,.505)
-    const pleat = .066*curl
+    const pleat = .048*curl
     fold.position.set(pleat,0,0).applyQuaternion(fold.quaternion)
     fold.position.y -= f.arm
-    fold.scale.set(1 + pleat/.063, 1 - .68*curl, 1)
+    fold.scale.set(1 + pleat/.062, 1 - .48*curl, 1)
   }
   return miss
 }
@@ -295,7 +308,7 @@ export function createChime(mobile = false, age: ChimeAge = 'adult') {
     root.userData.level = level
     const miss = moveChime(bones, name, seconds, ground, motion)
     glass.inflate(bones.work.bubble, name === 'blow' ? smooth(seconds,3.85,7.2) : 0)
-    surface.breath(bones.air.x, bones.air.y, bones.air.z)
+    surface.breath(bones.air.x, bones.air.y, bones.air.z, level)
     object.updateMatrixWorld(true)
     batch.sync()
     return miss

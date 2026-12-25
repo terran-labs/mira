@@ -1,7 +1,7 @@
 /** One singer beside the last plate of one word (#1095). The writing
  * module owns the sites. The cast passes its chimeSites function here. */
 import { faunaDetail, faunaRange } from '../../../../shared/faunaParams'
-import { nearestImage, wrapDelta } from '../../../../shared/wrap'
+import { nearestImage, wrapDelta, wrapDistance } from '../../../../shared/wrap'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { markStaticCurveTree } from '../../curve'
 import { worldPeople, worldVehicles } from '../../people'
@@ -10,6 +10,7 @@ import type { TerrainData } from '../../terrain/generate'
 import { lavaSurfaceAt } from '../../terrain/lava'
 import { kalraithObsidianZone } from '../../terrain/regionalGeology'
 import { structuralOccupancy } from '../../terrain/sceneryOccupancy'
+import { materializationPointOf } from '../../terrain/spawn'
 import { classifySurface, sampleGrid } from '../../terrain/surface'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
@@ -40,8 +41,11 @@ export function singerPlace({data, sampler, clear}: PlaceContext, sites: readonl
     return classifySurface({ look: 0, slope: 1-normal.y, height, sea: 0, lavaSea: true, snowHeight: 1e6,
       volcanic: sampleGrid(data,data.volcanic,x,z), roadDist, madeRoad: false, obsidianZone }) === 'glass'
   }
-  // Keep the camera out of the choice. The first suitable word has a
-  // clear lane both along the row and across it, including the toes.
+  // Each word offers its first clear stance, with room to step in both
+  // directions. Keep its original index for the notes and the ash.
+  const arrival = materializationPointOf(sampler)
+  let nearest = Infinity
+  let place: { x: number; y: number; z: number; yaw: number; site: number } | undefined
   for (const [site, { yaw, plates }] of sites.entries()) {
     const end = plates.at(-1)
     if (!end) continue
@@ -57,9 +61,16 @@ export function singerPlace({data, sampler, clear}: PlaceContext, sites: readonl
           break
         }
       }
-      if (safe) return { x,y,z,yaw,site }
+      if (!safe) continue
+      const d = wrapDistance(arrival.x,arrival.z,x,z,data.size)
+      if (d < nearest) {
+        nearest = d
+        place = { x,y,z,yaw,site }
+      }
+      break
     }
   }
+  return place
 }
 
 /** Cue times are absolute seconds on the same clock as the writing.
@@ -109,7 +120,7 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
   const unregister = registerWildlifeSource(visit => {
     if (faunaRange.value > 0) visit(liveX,floor+1.5,liveZ,1.15,5.4,'fire-chime','Chime',true)
   })
-  let last = NaN, room = NaN, disposed = false
+  let last = NaN, room = NaN, disposed = false, audible = false
   function update(seconds: number) {
     if (disposed || !Number.isFinite(seconds)) return
     if (!Number.isFinite(last) || (!game.isPaused && seconds !== last)) {
@@ -134,18 +145,20 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
     floor = travel ? sampler.heightAt(liveX,liveZ) : y
     const distance = wrapDelta(liveX,eye.x,size)**2 + wrapDelta(liveZ,eye.z,size)**2 + (floor-eye.y)**2
     const range = faunaRange.value
-    const wasVisible = object.visible
-    object.visible = range > 0 && distance < ((mobile ? 70 : 120)*range)**2
-    if (!object.visible) {
-      if (wasVisible) hooks.voice?.(site,undefined)
-      return
+    // Carry the cue beyond even the longest visual range, without
+    // solving bones for a singer that only the listener can hear.
+    if (hooks.voice) {
+      const inEarshot = range > 0 && distance < 240**2
+      if (inEarshot || audible) hooks.voice(site,inEarshot ? motion.cue : undefined)
+      audible = inEarshot
     }
+    // Keep the lit crest past 60 m even at the smallest phone preset.
+    object.visible = range > 0 && distance < Math.max(70,(mobile ? 70 : 120)*range)**2
+    if (!object.visible) return
     const level = distance < ((mobile ? 4 : 6)*range)**2 ? 0
       : faunaDetail.value >= 1 && distance < ((mobile ? 12 : 20)*range)**2 ? 1 : 2
     bones.root.visible = true
     singer.pose('listen',level,room,ground,motion)
-    if (bones.root.visible) hooks.voice?.(site,motion.cue)
-    else if (wasVisible) hooks.voice?.(site,undefined)
   }
   function dispose() {
     if (disposed) return

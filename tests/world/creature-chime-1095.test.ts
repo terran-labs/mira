@@ -1,5 +1,7 @@
 import { Matrix4, PerspectiveCamera, Quaternion, Scene, SkinnedMesh, Vector3 } from 'three/webgpu'
 import { describe, expect, it } from 'vitest'
+import { faunaRange } from '../../shared/faunaParams'
+import { params } from '../../shared/params'
 import { CREATURE_PLANS, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
 import { resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
 import { chimeEncounter, type ChimeVisitor } from '../../src/world/creatures/obsidianFauna/chimeEncounter'
@@ -272,6 +274,36 @@ describe('Chime visitor', () => {
       expect(c.bones.root.position.distanceTo(home)).toBeLessThan(.001)
     } finally { c.dispose() }
   })
+})
+
+it('keeps the singer visible at 60 m and carries its cue beyond sight until animals are switched off', () => {
+  const scene = new Scene(), camera = new PerspectiveCamera()
+  const game = { scene, camera, add() {}, remove() {} } as unknown as Game
+  const before = faunaRange.value
+  let voice = 0, word = -1
+  const actor = mountChime(game, {heightAt: () => 0}, 2048, {x:0,y:0,z:0,yaw:0,site:2}, {
+    voice(site,cue) { word = site; voice = cue?.gain ?? 0 },
+  })
+  try {
+    params.set(faunaRange.def.id,.35)
+    camera.position.set(60,1.6,0)
+    actor.update(.65)
+    expect(actor.singer.object.visible).toBe(true)
+    expect(actor.singer.response.z).toBeGreaterThan(0)
+    camera.position.set(100,1.6,0)
+    actor.update(.75)
+    expect(actor.singer.object.visible).toBe(false)
+    expect(word).toBe(2)
+    expect(voice).toBeGreaterThan(0)
+    params.set(faunaRange.def.id,0)
+    camera.position.set(1,1.6,0)
+    actor.update(.85)
+    expect(actor.singer.object.visible).toBe(false)
+    expect(voice).toBe(0)
+  } finally {
+    actor.dispose()
+    params.set(faunaRange.def.id,before)
+  }
 })
 
 it('keeps the singer on the wildlife list as it steps aside and removes it on leaving Fire', () => {
