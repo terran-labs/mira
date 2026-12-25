@@ -83,7 +83,7 @@ export function wing(ctx: Coat, body: Group, side: number, plum: Plumage) {
           // Without the overlapping flight feathers at this distance the
           // trailing edges pull apart as the elbow bends. Carry each under
           // the next sheet, leaving the leading edge on its original line.
-          p.z += (segment ? -side : side) * .26 * (leading - plum.outline[1][1]) * chord
+          p.z += (segment ? -side : side) * .21 * (leading - plum.outline[1][1]) * chord
         }
         p.y += .014 * Math.sin(Math.PI * chord) * (1 - along * .55)
         if (farHand && along === 1) {
@@ -239,7 +239,7 @@ export function tail(ctx: Coat, body: Group, plum: Plumage) {
       [edge, .005, 0, .009, width],
       [edge * .84, .006, 0, .014, width * .94],
       [edge * .43, .006, 0, .021, width * .68],
-      [0, .005, 0, .037, .07],
+      [0, .008, 0, .031, .07],
       [.051, .009, 0, .015, .034],
     ]
     s.loft(tier === 2 ? [profile[0], profile[2], profile[4], profile[5]] : profile,

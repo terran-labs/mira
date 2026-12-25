@@ -71,7 +71,7 @@ export function bird(plum: AlpinePlumage): BirdBuilder {
     const neck = joint(body, 'Neck', .135, .017)
     const head = joint(neck, 'Head', .107 + plum.neck, .026)
     part(ctx, neck, 'Nape and throat', (s, tier) => {
-      const profile = [[-.01, 0, 0, .076, .069], [.047, .016, 0, .074, .062], [.113 + plum.neck, .031, 0, .061, .055]]
+      const profile = [[-.01, 0, 0, .076, .069], [.047, .016, 0, .076, .062], [.113 + plum.neck, .033, 0, .066, .055]]
       s.loft(tier === 2 ? [profile[0], profile[2]] : profile, plum.nape,
         { rings: [10, 6, 4][tier], steps: tier ? 1 : 3 })
       if (!tier) for (let i = -2; i <= 2; i++) {
@@ -87,7 +87,7 @@ export function bird(plum: AlpinePlumage): BirdBuilder {
     const jaw = joint(head, 'Mandible', base, -.014)
     const beakTip = joint(head, 'Bill tip', bill, -.012 - plum.hook)
     part(ctx, head, 'Crown and cheeks', (s, tier) => {
-      const profile = [[-.076, -.032, 0, .012], [-.063, -.012, 0, .045, .046], [-.044, .003, 0, .061, .057],
+      const profile = [[-.056, -.039, 0, .01], [-.045, -.012, 0, .036, .046], [-.027, .005, 0, .051, .057],
         [-.012, .01, 0, .07, .065], [.025, .008, 0, .066, .059],
         [base + .014, 0, 0, .048, .041], [base + .03, -.007, 0, .026, .018]]
       s.loft(tier === 2 ? [profile[1], profile[3], profile[6]] : profile,
