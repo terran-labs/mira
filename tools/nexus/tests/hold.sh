@@ -3,7 +3,7 @@
 # is our own: for so long, once an hour, and never against the release operator. And a release cuts off what runs alone. In a
 # throwaway home folder with stand-in scripts; the load is what the file `load` says, 9999 or 5.
 NEW="$1"; H="$(mktemp -d)"; REAL_HOME="$HOME"
-export NEXUS_FAST_SLOTS=0 NEXUS_BUSY_LIMIT=1000 NEXUS_NIGHT=0-24 HOME="$H" PATH="$H/bin:$PATH"
+export NEXUS_FAST_SLOTS=0 NEXUS_BUSY_LIMIT=1000 NEXUS_NIGHT=0-30 HOME="$H" PATH="$H/bin:$PATH"
 mkdir -p "$H/bin" "$H/mira-runner" "$H/mira-queue/waiting"
 # Every job is of branch b, whose tip is the second of two commits.
 G() { git -C "$H/mira" -c user.name=t -c user.email=t@t "$@"; }
