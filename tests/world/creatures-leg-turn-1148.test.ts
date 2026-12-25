@@ -8,7 +8,13 @@
 import { afterAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import type { Game } from '../../src/core/Game'
+import { bearLegs, bearScale, blackBear } from '../../src/world/creatures/alpineBig/models'
 import { CAST, createCast } from '../../src/world/creatures/cast'
+import type { CreatureMember } from '../../src/world/creatures/plan'
+import { newCreaturePose, settlePose, standPose } from '../../src/world/creatures/pose'
+import { applyCreaturePose } from '../../src/world/creatures/rig'
+import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
+import { materials, randomStream } from '../../src/world/creatures/worldFauna/sculpt'
 import { setWorldPeople, setWorldVehicles } from '../../src/world/people'
 import { applyPlanet } from '../../src/world/planets'
 import { setDayClock } from '../../src/world/sky/dayCycle'
@@ -72,5 +78,39 @@ describe('the legs of a walking animal', () => {
     }
     expect(wrong).toEqual([])
     expect([...watched].sort()).toEqual(ONCE[world].map(([name]) => name).sort())
+  })
+  // The bug: the legs a cub rolls over fold up beside its hips, and there an elbow and a knee turned right round in one frame,
+  // and lay in the ground on the way.
+  it('never spin round, or sink into the ground, as a black bear cub rolls onto its back', () => {
+    const batch = new FaunaBatch(), palette = materials(false), root = new THREE.Group()
+    const model = blackBear({ batch, palette, mobile: false, random: randomStream(373048) }, root, 'cub')
+    const member = { spec: { species: { legs: bearLegs }, scale: bearScale.cub }, legs: [], x: 0, z: 0, hx: 1, hz: 0, seed: 1 } as unknown as CreatureMember
+    const legs: THREE.Object3D[] = [], body = newCreaturePose(4), at = new THREE.Vector3(), wrong: string[] = []
+    root.traverse(node => { if (/^(Upper arm|Forearm|Wrist|Thigh|Shin|Hock)$/.test(node.name) && node.parent !== root) legs.push(node) })
+    expect(legs).toHaveLength(12)
+    try {
+      for (const [ahead, across] of [[0, 0], [.2, 0], [-.2, 0], [0, .2], [0, -.2]]) {
+        const ground = (x: number, z: number) => ahead * x + across * z
+        let last: THREE.Quaternion[] | undefined
+        // Over in 1.7 seconds and back again.
+        for (let i = 0; i <= 3.4 * FPS; i++) {
+          const f = 1 - Math.abs(i / (1.7 * FPS) - 1)
+          standPose(member, member, ground, body); settlePose(member, ground, body)
+          applyCreaturePose(model.rig, member, body)
+          model.pose({ stand: 0, sit: 0, roll: f * f * (3 - 2 * f), scratch: 0, sniff: 0, blink: 0, yaw: 0, time: i / FPS })
+          root.updateMatrixWorld(true)
+          const now = legs.map(leg => leg.getWorldQuaternion(new THREE.Quaternion())), where = `on ${ahead}, ${across} at frame ${i}`
+          legs.forEach((leg, k) => {
+            const by = last ? THREE.MathUtils.radToDeg(now[k].angleTo(last[k])) : 0
+            if (!(by < MOST)) wrong.push(`${leg.name} turned ${by.toFixed(0)} degrees ${where}`)
+            leg.getWorldPosition(at)
+            const deep = ground(at.x, at.z) - at.y
+            if (!(deep < .01)) wrong.push(`${leg.name} is ${(1000 * deep).toFixed(0)} mm in the ground ${where}`)
+          })
+          last = now
+        }
+      }
+    } finally { batch.dispose(); palette.dispose() }
+    expect(wrong).toEqual([])
   })
 })

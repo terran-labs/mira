@@ -46,7 +46,7 @@ export function valleySkeleton(root: THREE.Group, specs: readonly LegSpec[], bea
     const leg = { upper: joint(root, spec.fore ? 'Upper arm' : 'Thigh', spec.hipX, high, spec.hipZ),
       lower: joint(root, spec.fore ? 'Forearm' : 'Shin'), cannon: joint(root, spec.fore ? 'Wrist' : 'Hock'),
       foot: joint(root, 'Foot') }
-    const goal = { at: contacts[i].foot.position.clone(), turn: new THREE.Quaternion(), pole: V(spec.fore ? -1 : 1), walk: 0 }
+    const goal = { at: contacts[i].foot.position.clone(), turn: new THREE.Quaternion(), pole: V(spec.fore ? -1 : 1), walk: 0, roll: 0 }
     solveLimb(leg, root, spec, goal)
     const parent = blade ?? pelvis
     parent.attach(leg.upper)
@@ -72,7 +72,11 @@ export function valleySkeleton(root: THREE.Group, specs: readonly LegSpec[], bea
       turn.slerp(wanted.setFromEuler(angle), weight)
       bend.lerp(pole, weight)
     }
-    limb.goal.walk = 1 - weight
+    // On the way onto its back the legs fold and pass its hips. They keep to the body's own plane there: elbows and knees that
+    // are told where to point in the frame of the ground turn right round as it rolls. A back rubbed on a tree is no roll.
+    const roll = pelvis.rotation.x, over = THREE.MathUtils.smoothstep(Math.abs(roll), .1, .4)
+    limb.goal.roll = roll * over
+    limb.goal.walk = 1 - weight * (1 - over)
     solveLimb(limb, root, spec, limb.goal)
   }
   const hip = V(), ankle = V(), correction = V(), inverse = new THREE.Quaternion()
