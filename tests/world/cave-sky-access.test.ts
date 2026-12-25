@@ -32,7 +32,7 @@ import { buildCavernVolume, cavernRoofAt } from '../../src/world/terrain/caves/c
 import { buildAccessGrid, buildAccessGrids, skyAccess, skyAccessAt } from '../../src/world/terrain/caves/skyAccess'
 import { setSkyAccessGrids, skyAccessHere } from '../../src/world/terrain/caves/skyAccessNodes'
 import { postToneMap } from '../../src/fx/post/params'
-import { ROOF_SKIN, caveFalloff, caveFloor, caveMinimum, caveMinimumShown, exposedForShown, gridDistanceAt, shownFor, type AccessGrid } from '../../src/world/terrain/caves/skyAccessParams'
+import { ROOF_SKIN, caveFalloff, caveFloor, caveMinimum, caveMinimumShown, exposedForShown, gridDistanceAt, ownRockLeastShare, shownFor, type AccessGrid } from '../../src/world/terrain/caves/skyAccessParams'
 import { BIOME_LOOKS, LOOKS, gradeFor, type Look } from '../../src/fx/post/looks'
 import { caveToHeadlights } from '../../src/world/headlightDaylight'
 
@@ -282,6 +282,15 @@ describe('cave walls never go fully black (#715, the owner 15 December 2026)', (
       // Within half an 8-bit step of the setting, or above it where a grade's own lift already is.
       expect(shown, `${name} grade`).toBeGreaterThanOrEqual(target - 0.5 / 255)
       expect(shown, `${name} grade`).toBeLessThanOrEqual(Math.max(target + 0.5 / 255, shownFor(0, g, tone)))
+    }
+  })
+  it('never lets dark stone, or a spring cave seen from afar, go black under any world\'s grade (#819)', () => {
+    const target = caveMinimum.def.default
+    for (const [name, g] of grades()) {
+      const share = ownRockLeastShare(target, g, tone)
+      expect(shownFor(exposedForShown(target, g, tone) * share, g, tone), `${name} grade`).toBeGreaterThanOrEqual(2 / 255)
+      // It holds the dark up and never lights a cave past its setting.
+      expect(share, `${name} grade`).toBeLessThanOrEqual(1)
     }
   })
   it('is held whatever the exposure, at the deepest point of every enclosed space, at the darkest night level', () => {

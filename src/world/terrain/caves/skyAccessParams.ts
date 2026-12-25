@@ -238,6 +238,19 @@ export function caveMinimumShown(minimum: number, g: { gain: number; lift: numbe
   return shownFor(exposedForShown(minimum, g, toneMap), g, toneMap)
 }
 
+/**
+ * What a cave cut from its hill's own rock (#819) shows at the very least, 0 to 1 on screen: about 2.5 of 255. Its
+ * dark stone, and all of it seen from afar, wear less than light.caveMinimum (skyAccessNodes.ts ownRockGlow), and
+ * unfloored that was 0.2 to 1 of 255 on Fire, Alpine, Desert and Obsidian: black, which the owner ruled out (#715).
+ * Half of one 255th over the 2 it must keep, for what a stone's own hue takes off.
+ */
+export const OWN_ROCK_LEAST = 2.5 / 255
+/** That least as a share of the radiance light.caveMinimum takes, under the grade and tone curve on screen. */
+export function ownRockLeastShare(minimum: number, g: { gain: number; lift: number; contrast: number }, toneMap: number): number {
+  const full = exposedForShown(minimum, g, toneMap)
+  return full > 0 ? Math.min(1, exposedForShown(OWN_ROCK_LEAST, g, toneMap) / full) : 0
+}
+
 /** Sky access at passage distance `d`: exactly 1 at or outside an opening, never rising with `d`. */
 export function skyAccess(d: number, falloff: number, floor: number): number {
   const f = !Number.isFinite(floor) || floor < 0 ? 0 : floor > 1 ? 1 : floor

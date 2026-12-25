@@ -20,7 +20,7 @@ import { Fn, If, abs, bool, cameraPosition, dot, exp, float, max, min, mix, rend
 import { useShaderF16 } from '../../../core/shaderF16'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { wrapDelta } from '../../../../shared/wrap'
-import { ACCESS_CELL, CAVE_MIN_EDGE, CAVE_MIN_TINT, FLOOR_COVER, FLOOR_COVER_SEEN, NIGHT_RELIEF_FACE_MAX, NIGHT_RELIEF_FROM, NIGHT_RELIEF_LEAST, NIGHT_RELIEF_TO, NIGHT_RELIEF_UP_FROM, NIGHT_RELIEF_UP_TO, ROOF_SKIN, THRESHOLD_EDGE, THRESHOLD_OUTSIDE, caveFalloff, caveFloor, caveMinimum, doorstepFar, doorstepNear, doorstepSky, exposedForShown, liveGrade, liveTone, nightGroundMinimum, nightGroundOwnColour, nightGroundRelief, openGroundTarget, type AccessGrid } from './skyAccessParams'
+import { ACCESS_CELL, CAVE_MIN_EDGE, CAVE_MIN_TINT, FLOOR_COVER, FLOOR_COVER_SEEN, NIGHT_RELIEF_FACE_MAX, NIGHT_RELIEF_FROM, NIGHT_RELIEF_LEAST, NIGHT_RELIEF_TO, NIGHT_RELIEF_UP_FROM, NIGHT_RELIEF_UP_TO, ROOF_SKIN, THRESHOLD_EDGE, THRESHOLD_OUTSIDE, caveFalloff, caveFloor, caveMinimum, doorstepFar, doorstepNear, doorstepSky, exposedForShown, liveGrade, liveTone, nightGroundMinimum, nightGroundOwnColour, nightGroundRelief, openGroundTarget, ownRockLeastShare, type AccessGrid } from './skyAccessParams'
 import type { GridFrame } from './skyAccess'
 import { gridDistanceAt, skyAccess } from './skyAccessParams'
 
@@ -445,18 +445,20 @@ export const doorwayInside = (access: N, threshold: N, own: N): N => caveInside(
 
 /** The share of the least light a cave keeps when looked into from the open, 34 m off and more. */
 const GLOW_FROM_AFAR = 0.35
+/** The share it never goes under, whatever the stone and the distance (OWN_ROCK_LEAST), worked out for each world's grade. */
+const ownRockLeastU: N = uniform(0).setGroup(renderGroup).onRenderUpdate(() => ownRockLeastShare(caveMinimum.value, liveGrade, liveTone.map))
 /**
  * How a cave cut from its hill's `own` rock (#819) wears its least light (light.caveMinimum): 1 elsewhere.
  * Laid on evenly it was a flat violet wash over the deepest rock, paler than the wall below it, so the back
  * of a cave read as mist. Here it follows the stone's own colour and marks, and eases off when seen from the
- * open, whose light the eye is used to. It never reaches nothing: the owner asked that no wall go fully black.
+ * open, whose light the eye is used to. It stops at `ownRockLeastU`: the owner asked that no wall go fully black.
  * Nor does it pass the least light itself, so that at night pale rock within is not lighter than its own brow.
  */
 export const ownRockGlow = (stone: N, own: N, world: N): N => {
   const lum = stone.dot(vec3(0.2126, 0.7152, 0.0722)).max(0.001).toVar()
   const eye = cameraPosition.sub(world).toVar()
   const seen = mix(float(1), float(GLOW_FROM_AFAR), smoothstep(12 * 12, 34 * 34, eye.dot(eye)))
-  return mix(vec3(1), mix(vec3(1), stone.div(lum), 0.7).mul(lum.mul(2.6).clamp(0.5, 1)).mul(seen), own)
+  return mix(vec3(1), mix(vec3(1), stone.div(lum), 0.7).mul(lum.mul(2.6).clamp(0.5, 1).mul(seen).max(ownRockLeastU)), own)
 }
 
 const doorstep = new Vector3()
