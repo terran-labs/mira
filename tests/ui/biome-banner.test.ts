@@ -3,7 +3,7 @@ import { BANNER_RETIRE_MS, BANNER_REVEAL_MS, hologramMaskPosition } from '../../
 import { atmosphereTint, BiomeBanner } from '../../src/ui/galaxy/BiomeBanner'
 import {
   applyPublicRoomAvailability, fetchPublicRoomAvailability, fetchRecommendedPublicRooms, mergeRankedPublicRooms,
-  linkedPublicRoom, PublicDirectoryCursorExpired, publicRoomRefreshTargets, rankedRoomJoinable, type RankedPublicRoom,
+  linkedPublicSlot, PublicDirectoryCursorExpired, publicRoomRefreshTargets, rankedRoomJoinable, type RankedPublicRoom,
 } from '../../src/ui/galaxy/publicDirectory'
 
 function row(slot: number, patch: Partial<RankedPublicRoom> = {}): RankedPublicRoom {
@@ -50,15 +50,13 @@ describe('biome banner atmosphere tint', () => {
 
 // Bug it catches: the button of a visitor's link (?meet=) that promises an animal and leads to a land without it.
 describe("the button to a visitor's animals", () => {
-  it("leads to the planet's own public world, whoever is there, and never to one a player made", () => {
-    const own = { room: 'public-alpine', recipeId: 'alpine', slot: 1, joinable: true }
+  it("names the first room of the planet's own public world that is not full, and never one a player made", () => {
     const made = row(1025, { room: 'public-alpine#1025~d3a7594c-474f-42ef-a68a-136e4c73317d', name: 'Somebody\u2019s' })
     const full = row(1, { availableSeats: 0, joinable: false }), second = row(2)
-    expect(linkedPublicRoom('alpine', 'public-alpine', [])).toEqual(own)
-    expect(linkedPublicRoom('alpine', 'public-alpine', [made])).toEqual(own)
-    expect(linkedPublicRoom('alpine', 'public-alpine', [made, full, second])).toBe(second)
-    // Full, and no other: the way in says so.
-    expect(linkedPublicRoom('alpine', 'public-alpine', [full, made])).toEqual(own)
+    const slot = (...rows: RankedPublicRoom[]) => linkedPublicSlot('public-alpine', rows)
+    expect([slot(), slot(made), slot(second)]).toEqual([1, 1, 1])
+    // A full room passes its visitors to the next, listed or not (server/registry.ts PublicSeats).
+    expect([slot(made, full, second), slot(full, made)]).toEqual([2, 2])
   })
 
   it('stands on the card with its line, first, and on no other card', () => {
@@ -92,7 +90,7 @@ describe('biome banner directory', () => {
       const emptyHint = { hidden: true }
       const scroller = { scrollTop: 0, getBoundingClientRect: () => ({ top: 0 }) }
       const banner: BiomeBanner = Object.assign(Object.create(BiomeBanner.prototype), {
-        element: { hidden: false }, recipe: 'alpine', rows: [], emptyUntil: 0, emptyHint, scroller,
+        element: { hidden: false }, recipe: 'alpine', rows: [], emptyUntil: 0, emptyHint, scroller, meet: { hidden: true },
         options: { name: (room: RankedPublicRoom) => room.room },
         landscapeRail: { matches: false }, availableUntil: new Map(), controls: new Map(),
         visibleRooms: new Set(),

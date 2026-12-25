@@ -24,10 +24,10 @@ export interface BiomeBannerOptions {
   close(): void
   /** One line about who is there, under the name: the visitor's link asked for them (`?meet=`, world/linkStart.ts). */
   guest?(recipe: RecipeId): string | undefined
-  /** The button to them, shown with that line: into the planet's own public world. `rows` are the worlds the card knows of. */
-  meet?(recipe: RecipeId, rows: readonly RankedPublicRoom[]): void
-  /** The name of that world. */
-  meetName?(recipe: RecipeId): string
+  /** The button to them, shown with that line: into the planet's own public world, whichever of its rooms has a seat. */
+  meet?(recipe: RecipeId): void
+  /** The name of that world, by the rooms the card knows to be full. */
+  meetName?(recipe: RecipeId, rows: readonly RankedPublicRoom[]): string
   /** The lobby logo's height on screen in CSS px, so the card's hologram grain matches it (#747). */
   markHeight?(): number | undefined
 }
@@ -213,7 +213,7 @@ export class BiomeBanner {
       // Opening with Enter can focus the first action while that same key is still held.
       if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault()
     }, listeners)
-    this.meet.addEventListener('click', () => { if (this.recipe) options.meet?.(this.recipe, this.rows) }, listeners)
+    this.meet.addEventListener('click', () => { if (this.recipe) options.meet?.(this.recipe) }, listeners)
     this.newWorld.addEventListener('click', () => { if (this.recipe) options.newWorld(this.recipe) }, listeners)
     this.more.addEventListener('click', () => {
       if (this.request) return
@@ -293,7 +293,7 @@ export class BiomeBanner {
     const guest = this.options.guest?.(recipe)
     this.guest.textContent = guest ?? ''
     this.guest.hidden = this.meet.hidden = !guest
-    if (guest) this.meet.querySelector('small')!.textContent = this.options.meetName?.(recipe) ?? ''
+    this.nameMeet()
     if (card) {
       const [land, sea] = card.swatch
       this.element.style.setProperty('--pc-land', `#${land.toString(16).padStart(6, '0')}`)
@@ -665,7 +665,12 @@ export class BiomeBanner {
     return { item, button, name: button.querySelector('strong')!, occupancy: button.querySelector('small')!, seats: button.querySelector('.biome-banner-seats')! }
   }
 
+  private nameMeet(): void {
+    if (this.recipe && !this.meet.hidden) this.meet.querySelector('small')!.textContent = this.options.meetName?.(this.recipe, this.rows) ?? ''
+  }
+
   private render(): void {
+    this.nameMeet()
     const active = document.activeElement
     const focused = active instanceof HTMLButtonElement && this.list.contains(active) ? active : undefined
     const focusedRoom = focused?.dataset.room

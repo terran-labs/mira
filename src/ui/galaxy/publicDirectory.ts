@@ -17,12 +17,15 @@ export function rankedRoomJoinable(room: RankedPublicRoom): boolean {
 }
 
 /**
- * The world a visitor's link leads to (`?meet=`, #1065): the planet's own public one, whose land everybody knows, also while nobody
- * is in it. Never one a player made, whose land has a seed of its own. The first of its rooms with a seat, else its first room.
+ * The room of the planet's own public world a visitor's link leads to (`?meet=`, #1065), as far as the list knows: the first that is
+ * not full, the order the server fills them in (server/registry.ts PublicSeats). Never one a player made, whose land has a seed of its
+ * own. It names the world on the button; the server gives the seat.
  */
-export function linkedPublicRoom(recipeId: RecipeId, base: string, rows: readonly RankedPublicRoom[]): Pick<PublicRoomRow, 'room' | 'recipeId' | 'slot' | 'joinable'> {
-  return rows.find(row => row.room === publicRoomId(base, row.slot) && rankedRoomJoinable(row))
-    ?? { room: publicRoomId(base, 1), recipeId, slot: 1, joinable: true }
+export function linkedPublicSlot(base: string, rows: readonly RankedPublicRoom[]): number {
+  const full = new Set(rows.filter(row => !rankedRoomJoinable(row)).map(row => row.room))
+  let slot = 1
+  while (full.has(publicRoomId(base, slot))) slot++
+  return slot
 }
 
 /** Follow the server order within each group. Occupancy can change while paging. */
