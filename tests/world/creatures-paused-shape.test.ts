@@ -41,9 +41,13 @@ describe('a paused game', () => {
       if (!cast) continue
       try {
         const names = new Set((scene.getObjectsByProperty('isSkinnedMesh', true) as THREE.SkinnedMesh[]).filter(mesh => mesh.name.includes(', near')).map(mesh => mesh.name.split(',')[0]))
-        // Whoever draws its own shapes and not through the shared batch is known by the level it keeps.
-        if (!names.size) scene.traverse(node => { if (node.userData.level !== undefined) names.add(node.name) })
-        // A camp fire is nobody.
+        // Whoever draws its own shapes and not through the shared batch is known by the skin on its bones.
+        if (!names.size) for (const mesh of scene.getObjectsByProperty('isSkinnedMesh', true)) {
+          let root = mesh
+          while (root.parent && root.parent !== scene) root = root.parent
+          names.add(root.name)
+        }
+        // A family with bones to show is always looked at. The Yetis' camp fire has none.
         if (!names.size) continue
         const at = new THREE.Vector3()
         const wrong: string[] = []
@@ -94,9 +98,11 @@ describe('a paused game', () => {
           // Play goes on for a thousandth of a second, and another. A wing or an eyelid turns a degree in each of them,
           // but whatever was shown in the wrong place gets there in the first.
           const first = joints(), jump = furthest(found, first)
-          frame(.001)
-          const pace = furthest(first, joints())
-          if (pace.by > .1) wrong.push(`${name} flickers: in a thousandth of a second ${say(pace)}`)
+          let last = first
+          const paces = [0, 1, 2].map(() => { frame(.001); const now = joints(), went = furthest(last, now); last = now; return went }), pace = paces[0]
+          // What flickers does so in every frame. A leg at full stretch locks its knee within one of them, and once.
+          const often = [...paces].sort((a, b) => a.by - b.by)[1]
+          if (often.by > .1) wrong.push(`${name} flickers: in a thousandth of a second ${say(often)}`)
           else if (jump.by > .01 + 2 * pace.by) wrong.push(`${name} jumped when play went on: ${say(jump)}, then ${say(pace)}`)
         }
         expect(wrong).toEqual([])
