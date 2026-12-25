@@ -291,8 +291,14 @@ describe('Glacial residents (#1012)', () => {
         }
       }
       const seated = () => family.yeti.every(({ pose: p, index }) => p.rest === 1 && apart(p.x, p.z, seats[index].x, seats[index].z) < .01)
-      advance(2)
-      expect(seated()).toBe(true)
+      // The chassis already takes up the two seats by the mouth. The rear
+      // neighbours sit farther round while the driver is parked.
+      advance(13)
+      expect(family.yeti.every(({ pose }) => pose.rest > .99 && !pose.moving)).toBe(true)
+      for (const { pose } of family.yeti) {
+        const x = pose.x - h.x, z = pose.z - h.z
+        if (x * a.x + z * a.z < 0) expect(Math.abs(x * a.z - z * a.x)).toBeGreaterThan(3.4)
+      }
       if (driving) car.driving = true
       else { car.vx = .31*a.x; car.vz = .31*a.z }
       advance(1)

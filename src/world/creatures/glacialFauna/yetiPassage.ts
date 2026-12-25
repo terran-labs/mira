@@ -1,5 +1,6 @@
 import { wrapDelta } from '../../../../shared/wrap'
 import type { WorldPerson } from '../../people'
+import { chassisGap } from '../../terrain/sceneryContact'
 import { legOn, type CreatureMember, type CreaturePath } from '../plan'
 import { settlePose, walkPose } from '../pose'
 import type { Resident } from './residents'
@@ -26,7 +27,24 @@ function step(site: YetiGathering, member: CreatureMember, index: number) {
   }
   const { species, scale } = member.spec
   const leg = legOn(path, species.walk, scale, species.walk.speed * scale, 0)
-  return { leg, seat, time: 0, duration: leg.pre + leg.move + leg.post }
+  return { leg, seat, rear: along < 0, time: 0, duration: leg.pre + leg.move + leg.post }
+}
+
+// The vehicle circle reaches sideways as far as the bumper reaches forwards.
+// In the aisle that makes both rows bounce a car with open ground on either side.
+// Probe the hull in the vehicle's tile at the height where it meets the walker.
+const probe = { x: 0, y: 0, z: 0 }
+export function campContact(car: WorldPerson, pose: { x: number; y: number; z: number }, radius: number, size: number) {
+  if (!car.chassis) return true
+  const dx = size > 0 ? wrapDelta(car.x, pose.x, size) : pose.x - car.x
+  const dz = size > 0 ? wrapDelta(car.z, pose.z, size) : pose.z - car.z
+  if (dx * dx + dz * dz > (radius + 8) ** 2) return false
+  // A family arriving around a parked car must make room, not kick it into the wall.
+  if ((car.vx ?? 0) ** 2 + (car.vz ?? 0) ** 2 < .01) return false
+  probe.x = car.x + dx
+  probe.z = car.z + dz
+  probe.y = Math.max(pose.y, Math.min(pose.y + radius, car.y))
+  return chassisGap(car.chassis, probe) < radius + .16
 }
 
 const RISE = 1.6
@@ -35,30 +53,38 @@ export function campPassage(site: YetiGathering, family: readonly Resident[], si
   const paths = family.map(one => step(site, one.member, one.index))
   const { approach: a, hearth: h } = site
   const delta = (from: number, to: number) => size > 0 ? wrapDelta(from, to, size) : to - from
-  let open = false, dt = 0
+  let open = false, occupied = false, atCamp = false, dt = 0
   return {
     watch(vehicles: readonly WorldPerson[], elapsed: number) {
       dt = Math.min(.1, Math.max(0, elapsed))
       // Once asked, stay clear even if the driver stops midway. A second
       // car still waiting inside must be able to follow the first.
-      open = vehicles.some(car => {
+      const held = open && atCamp
+      open = occupied = false
+      if (!atCamp) for (const p of paths) if (p) p.time = 0
+      atCamp = false
+      for (const car of vehicles) {
         const x = delta(h.x, car.x), z = delta(h.z, car.z)
         const u = x * a.z - z * a.x, v = x * a.x + z * a.z
-        if (Math.abs(car.y - h.y) > 4 || v < -8.6 || u < -6.6 || u > 4) return false
-        if (open) return v < 7
-        if (v > -2) return false
-        return car.driving || (car.vx ?? 0) * a.x + (car.vz ?? 0) * a.z >= .3
-      })
+        if (Math.abs(car.y - h.y) > 4 || v < -8.6 || u < -6.6 || u > 4) continue
+        // A long chassis parked nose in already occupies the rear seats.
+        // Settle beside it until the driver asks for the rest of the aisle.
+        if (Math.abs(u) < 2.5 && v <= -4) occupied = true
+        const pullingOut = car.driving || (car.vx ?? 0) * a.x + (car.vz ?? 0) * a.z >= .3
+        if ((held && v < 7) || (v <= -2 && pullingOut)) open = true
+      }
     },
     yieldSeat(one: Resident, frozen: boolean) {
       const p = paths[one.index]
       if (!p) return false
+      atCamp = true
       const { pose, member, ground } = one
       const total = RISE + p.duration
+      const target = open ? total : occupied && p.rear ? total + RISE : 0
       if (!frozen) {
         // Leave enough time to get back before the scheduled walk at dawn.
         const room = pose.until - .2
-        p.time = Math.max(0, Math.min(total, room, p.time + (open && room > p.time ? dt : -dt)))
+        p.time = Math.max(0, Math.min(room, p.time + Math.max(-dt, Math.min(dt, target - p.time))))
       }
       if (!p.time) return open
       if (p.time < RISE) {
@@ -66,9 +92,10 @@ export function campPassage(site: YetiGathering, family: readonly Resident[], si
         pose.until = Math.min(pose.until, RISE - p.time)
       } else {
         pose.look = pose.graze = pose.drink = pose.rest = 0
-        walkPose(member, p.leg, p.time - RISE, p.seat, ground, pose)
+        walkPose(member, p.leg, Math.min(p.time, total) - RISE, p.seat, ground, pose)
         settlePose(member, ground, pose)
         pose.moving = p.time < total
+        if (p.time > total) pose.rest = Math.min(1, (p.time - total) / RISE)
       }
       return true
     },

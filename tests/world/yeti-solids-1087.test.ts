@@ -6,6 +6,7 @@ import { createVehicle } from '../../src/vehicles'
 import { LEVIATHAN_ENVELOPE } from '../../src/world/architecture/grammar'
 import type { YetiGathering } from '../../src/world/creatures/glacialFauna/yetiLife'
 import { campSolids } from '../../src/world/yetiCamp/solids'
+import { campContact } from '../../src/world/creatures/glacialFauna/yetiPassage'
 import { harness } from '../vehicles2/harness'
 
 beforeAll(initPhysics)
@@ -17,6 +18,23 @@ const site: YetiGathering = {
 const upright = { x: 0, y: 0, z: 0, w: 1 }
 
 describe('A solid Yeti camp', () => {
+  it('leaves an aisle beside a long chassis but still protects a Yeti in its path across the seam', () => {
+    const { world } = harness(0, false)
+    try {
+      const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(0, 1, 499))
+      world.createCollider(RAPIER.ColliderDesc.cuboid(1.4, .9, 3.2), body)
+      world.step()
+      const car = { id: 1, ...body.translation(), chassis: body, radius: 2.8, vz: .4 }
+      const beside = { x: 3.48, y: 1, z: 499 }
+      const ahead = { x: .98, y: 1, z: -498 }
+      expect(campContact(car, beside, .6, 1000)).toBe(false)
+      expect(campContact(car, ahead, .6, 1000)).toBe(true)
+      car.vz = 0
+      expect(campContact(car, ahead, .6, 1000)).toBe(false)
+      expect(campContact({ ...car, chassis: undefined }, ahead, .6, 1000)).toBe(true)
+    } finally { world.free() }
+  })
+
   it('lets the buggy cross the hearth and enter the arch, but stops it at the back', () => {
     const h = harness()
     const input = new Input(new EventTarget() as unknown as Window)
