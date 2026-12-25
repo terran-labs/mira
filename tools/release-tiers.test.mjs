@@ -934,6 +934,29 @@ test('release.sh wires beta tier before Freeze, beta live summary before BETA OK
   }
 })
 
+test('release.sh refuses a promotion that asks for a dry run', () => {
+  // The fault (#1103): MIRA_SHIP_DRY=1 was ignored on --promote, so a rehearsal would have shipped to
+  // production. Only the part of release.sh that reads its arguments runs here.
+  const release = readFileSync(new URL('./release.sh', import.meta.url), 'utf8')
+  const start = release.indexOf('N="${1:-}"\n')
+  const end = release.indexOf('\nSTUB="${MIRA_RELEASE_STUB:-}"', start)
+  assert.ok(start > 0 && end > start)
+  const { MIRA_SHIP_DRY: _dry, MIRA_SKIP_TIER: _skip, ...clean } = process.env
+  const args = (mode, dry) => spawnSync('/bin/sh', ['-eu', '-c', `${release.slice(start, end)}\necho "GOES ON promote=$PROMOTE beta=$BETA"`, 'release.sh', '7', 'a note', ...mode],
+    { encoding: 'utf8', env: { ...clean, ...(dry === undefined ? {} : { MIRA_SHIP_DRY: dry }) } })
+  const promote = ['--promote', 'frozen-a', '--approved', 'v1', '--approval', 'ship it']
+  for (const dry of ['1', 'yes']) {
+    const refused = args(promote, dry)
+    assert.equal(refused.status, 2, refused.stdout)
+    assert.match(refused.stderr, /there is no dry promotion, and this would ship to production/)
+    assert.match(refused.stderr, /release-tiers\.mjs production .*--require-receipt/, 'it names the read-only check')
+    assert.doesNotMatch(refused.stdout, /GOES ON/)
+  }
+  // Unset is a promotion as always, and 0 is what ship.sh hands down. A beta may still ask for one.
+  for (const dry of [undefined, '', '0']) assert.match(args(promote, dry).stdout, /GOES ON promote=1/)
+  assert.match(args(['--beta'], '1').stdout, /GOES ON promote= beta=1/)
+})
+
 test('a promotion that is refused moves nothing, and MIRA_SKIP_TIER cannot skip its receipt', () => {
   // The faults (#1103): MIRA_SKIP_TIER=1 let a promotion through with no receipt, and a promotion
   // stopped for a missing receipt left ../Syn3h-stable/current on a build production does not serve.
