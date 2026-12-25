@@ -203,7 +203,8 @@ export function whiteTern(ctx: Coat, root: Group): BirdModel & { pose(p: TernPos
   ])
   const wings = mantle(ctx,body,spine,plum,{
     extraReach: 1, rootWeight: .8, foldedShoulder: [-.015,0,.014],
-    breast(s,tier,sockets) {
+    breast(s,level,sockets) {
+      const tier = ctx.mobile && !level ? 1 : level
       s.loft(sections(tier,[
         [-.292,.017,0,.009,.017],[-.244,.014,0,.035,.042],[-.206,.013,0,.048,.056],
         [-.164,.011,0,.06,.068],[-.123,.008,0,.071,.075],
@@ -212,7 +213,7 @@ export function whiteTern(ctx: Coat, root: Group): BirdModel & { pose(p: TernPos
         [.143,.008,0,.084,.081],[.159,.014,0,.079,.075],
         [.182,.022,0,.074,.071],[.204,.03,0,.073,.071],
         [.221,.035,0,.075,.072],[.236,.039,0,.074,.071],[.252,.04,0,.049,.045],
-      ],[4,6,7,8,10,13,15],[4,7,8,13]),plum.breast,
+      ],[4,6,7,8,10,13,15],[4,7,9,13]),plum.breast,
       { rings: [22,8,6][tier], steps: 1, fixedUp: [0,1,0], sockets })
     },
     feather: (h,row,t) => mix(pearl,white,.47+.36*h+.1*row).multiplyScalar(.96+.04*t-.093*h*h),

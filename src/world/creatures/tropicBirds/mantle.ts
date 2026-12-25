@@ -34,9 +34,8 @@ export function mantle(ctx: Coat, body: Group, spine: Hold, plum: Plumage, cover
     },
   }
   part(ctx,body,'Breast and wings',skin,(s,tier) => {
-    // Keep the whole shoulder at one resolution, including its socket.
+    cover.breast(s,tier,wings.map(w => w.socket))
     const detail = ctx.mobile && !tier ? 1 : tier
-    cover.breast(s,detail,wings.map(w => w.socket))
     for (const w of wings) w.draw(s,detail,tier === 2)
   })
 
@@ -67,8 +66,7 @@ export function mantle(ctx: Coat, body: Group, spine: Hold, plum: Plumage, cover
       // One feather bed carries the tern's crossed tips. Keep two arched
       // beds on the booby to cover the pale underside of the folded arm.
       if (bib) for (const side of sides) {
-        s.loft([[-.652,.018,side*.021,.002,.002],[-.24,.008,side*.1,.056,.03],
-          [-.086,.014,side*.124,.052,.027],[-.005,.031,side*.077,.011,.008]],
+        s.loft([[-.652,.018,side*.021,.002,.002],[-.105,.013,side*.124,.058,.03],[-.005,.031,side*.077,.011,.008]],
         (_,h,f,t) => cover.feather(h,0,t),{ rings: 3, steps: 1, fixedUp: [0,1,0] })
       } else {
         s.loft([[-.652,.018,0,.004,.024],[-.005,.031,0,.045,.105]],

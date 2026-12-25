@@ -151,9 +151,12 @@ export function blueFootedBooby(ctx: Coat, root: Group, sex: Sex = 'male') {
   const { neck, head, jaw, lids, beakTip, coat } = neckAndFace(ctx,body,sex)
   const wings = mantle(ctx,body,coat,plum,{
     extraReach: 0, brownShoulder: true, rootWeight: .52, foldedShoulder: [.01,-.012,.006],
-    breast(s,tier,sockets) {
+    breast(s,level,sockets) {
       // Each ring runs from back to belly, then nape to throat. Its two
       // ends follow different curves as the breast rolls up into the neck.
+      // Eight sides keep a ring above the socket as well as below it.
+      const tier = ctx.mobile && !level ? 1 : level
+      const medium = ctx.mobile && level === 1
       const rings = sections(tier,[
         [-.292,.026,-.292,.008,.017],[-.244,.049,-.244,-.021,.042],
         [-.206,.061,-.206,-.037,.056],[-.164,.071,-.164,-.062,.068],
@@ -167,7 +170,7 @@ export function blueFootedBooby(ctx: Coat, root: Group, sex: Sex = 'male') {
         [.042,.251,.186,.146,.059],[.038,.27,.168,.19,.057],
         [.039,.288,.159,.23,.056],[.051,.304,.158,.271,.052],
         [.081,.315,.145,.307,.038],
-      ],ctx.mobile ? [4,6,7,9,12,15,17,19,21] : [2,4,5,6,7,8,10,12,14,16,18,19,20,21],[4,7,9,13,17,20])
+      ],medium ? [4,6,7,9,12,15,17,19,21] : [2,4,5,6,7,8,10,12,14,16,18,19,20,21],[4,7,9,14,18])
       const profile = rings.map((r,i) => [i*.74/(rings.length-1),0,0,.01,r[4]])
       s.loft(profile,(p,h,f,t) => {
         const [u,v,x,y] = rings[Math.round(t*(rings.length-1))]
@@ -177,7 +180,7 @@ export function blueFootedBooby(ctx: Coat, root: Group, sex: Sex = 'male') {
         const bib = plum.breast(p,h,f,t)
         const neck = smooth(p.y,.087,.257)
         return mix(bib,streaks(p,h,f,neck),neck*smooth(h,-.73,.55))
-      },{ rings: [44,ctx.mobile ? 8 : 12,6][tier], steps: 1, fixedUp: [0,1,0], sockets })
+      },{ rings: [44,medium ? 8 : 12,8][tier], steps: 1, fixedUp: [0,1,0], sockets })
     },
     feather: (h,row,t) => mix(mix(umber,cocoa,.25+.69*t),biscuit,
       smooth(t,.55,.94)*(.16+.14*h+.07*row)).multiplyScalar(1-.28*h*h),
