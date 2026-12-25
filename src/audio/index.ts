@@ -161,6 +161,8 @@ const SPEECH_GAIN_TIME = 0.025
 // steps back and returns is on the registry (audio.voiceDuckAttack, audio.voiceDuckRelease): a
 // quick attack keeps the first word clear; the slow release stops the mix pumping between sentences.
 const DUCK_MAX_DB = 12
+/** How slowly the score moves between its lobby and its world level, as a setTargetAtTime constant in seconds. */
+const MUSIC_ENTRY_TIME = 0.8
 /** A registry time in milliseconds as a setTargetAtTime constant in seconds, never zero or non-finite. */
 const duckSeconds = (ms: number, fallback: number) => Math.max(0.005, (Number.isFinite(ms) ? ms : fallback) / 1000)
 /** Below this applied gain a voice counts as unheard for who-is-talking marks (about 36 dB under full). */
@@ -989,7 +991,8 @@ export class GameAudio implements System {
     if (!context || this.disposed) return
     const now = context.currentTime, time = rising ? duckSeconds(voiceDuckAttack.value, voiceDuckAttack.def.default) : duckSeconds(voiceDuckRelease.value, voiceDuckRelease.def.default), duck = this.duck()
     // No holdGain here: where it has to read gain.value it can jump to a stale level, at every phrase.
-    this.music!.gain.setTargetAtTime(this.musicLevel(), now, time)
+    // Entering a world while a friend talks: the louder lobby score still fades out as slowly as in syncMusicLevel.
+    this.music!.gain.setTargetAtTime(this.musicLevel(), now, now < this.entryFadeUntil ? Math.max(time, MUSIC_ENTRY_TIME) : time)
     this.effects!.gain.setTargetAtTime(effectsVolume.value * duck, now, time)
     this.engineBus?.gain.setTargetAtTime(duck, now, time)
     // Gameplay cues dip; interface cues have their own bus and stay at full level.
@@ -1025,7 +1028,7 @@ export class GameAudio implements System {
     // The link can start beside a singer. Let the louder lobby score settle first.
     if (this.enabled && !this.mixedFor) this.entryFadeUntil = now + 3
     holdGain(this.music!.gain, now)
-    this.music!.gain.setTargetAtTime(this.musicLevel(), now, this.mixedFor === this.enabled ? 0.03 : 0.8)
+    this.music!.gain.setTargetAtTime(this.musicLevel(), now, this.mixedFor === this.enabled ? 0.03 : MUSIC_ENTRY_TIME)
     this.mixedFor = this.enabled
   }
 
