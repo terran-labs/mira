@@ -168,9 +168,16 @@ export function riverOtter(ctx: Coat, root: THREE.Group, scale = 1): (t: number,
   wet.oval([snout - .009, .05, 0], [.015, .0105, .024], otterNose, -.18, 14)
   // The toes fan out on tilted rings. Round the bottom of each pad into the
   // same support plane as the belly, once in the bind pose at every level.
-  fur.finish(false, geometry => {
-    const p = geometry.attributes.position
+  fur.finish(false, (geometry, level) => {
+    const { position: p, normal, color } = geometry.attributes
     for (let i = 0; i < p.count; i++) {
+      if (level) {
+        // Losing the guard hairs darkens the back. The last broad rings
+        // also spread the pale bib farther around the flanks.
+        const back = smooth(normal.getY(i), .45, .61)
+        const gain = level === 1 ? 1 + .085 * back : 1 - .085 * (1 - back)
+        color.setXYZ(i, color.getX(i) * gain, color.getY(i) * gain, color.getZ(i) * gain)
+      }
       const y = p.getY(i)
       if (y >= -.084) continue
       const u = Math.min(1, (-y - .084) / .012)
@@ -350,9 +357,13 @@ export function pondTurtle(ctx: Coat, root: THREE.Group, scale = 1): (t: number,
     // The coarser levels use the mean dome green and one row of red, with
     // three pale breaks in the middle shape. The tail gives the coat gain.
     const { position, color } = geometry.attributes
-    const dome = mix(olive, turtleScute, .84)
-    const band = mix(red, turtleShell, level === 1 ? .42 : .57)
-    const pale = mix(rim, olive, .52)
+    // On the phone the close rings cover less seam and more red. Match
+    // that footprint in both projections, keeping the seeded olive tint.
+    const middle = level === 1
+    const green = ctx.mobile ? (middle ? 0x3d4a33 : 0x365333) : (middle ? 0x4e5439 : 0x595c38)
+    const dome = mix(olive, new THREE.Color(green), .84)
+    const band = new THREE.Color(ctx.mobile ? (middle ? 0xd24e36 : 0xb35c41) : (middle ? 0xa45b40 : 0x956247))
+    const pale = new THREE.Color(0xe0d29e)
     const gain = color.getX(0) / turtleSkin.r
     const sections = new Map(profile.map(([x], i) => [Math.fround(x), i]))
     for (let i = 0; i < position.count; i++) {
@@ -361,8 +372,8 @@ export function pondTurtle(ctx: Coat, root: THREE.Group, scale = 1): (t: number,
       if (k === undefined || k < 4 || k > 18) continue
       const top = (position.getY(i) - profile[k][1]) / profile[k][3]
       if (top < -.53) continue
-      const edge = level === 1 ? top < 0 : top < .1
-      const tint = !edge ? dome : level === 1 && k % 5 === 1 ? pale : band
+      const edge = middle ? top < 0 : top < .1
+      const tint = !edge ? dome : middle && k % 5 === 1 ? pale : band
       color.setXYZ(i, tint.r * gain, tint.g * gain, tint.b * gain)
     }
   })
@@ -435,8 +446,7 @@ export function divingLoon(ctx: Coat, root: THREE.Group): (t: number, look: Fres
   const sheen = mix(loonBlack, loonGreen, .48 + .35 * ctx.random())
   const mantle = mix(loonBlack, sheen, .22)
   const spot = (x: number, row: number) => {
-    // An odd number of half-stations per check keeps the far mesh from
-    // sampling only the white centres or only the spaces between them.
+    // Offset adjacent feather rows by half a check.
     const u = (x + .25) / .0775 + .5 * row
     return 1 - smooth(Math.abs(u - Math.round(u)), .15, .31)
   }
@@ -528,8 +538,11 @@ export function divingLoon(ctx: Coat, root: THREE.Group): (t: number, look: Fres
     // Once a check fits between adjacent samples it aliases into a stripe.
     // Carry the value of the whole mantle instead, and one pale collar.
     const { position, color } = geometry.attributes
-    const grey = mix(mantle, loonWhite, .21)
+    const grey = mix(mantle, loonWhite, ctx.mobile ? .258 : .282)
     const band = mix(sheen, loonWhite, .63)
+    // A broad white belly triangle includes the shadow under the wing.
+    // Keep its share separate from the grey measured over the back.
+    const underside = level === 1 ? .85 : .93
     const gain = color.getX(0) / mantle.r
     for (let i = 0; i < position.count; i++) {
       const x = position.getX(i), y = position.getY(i)
@@ -538,6 +551,8 @@ export function divingLoon(ctx: Coat, root: THREE.Group): (t: number, look: Fres
       } else if (x > .17 && y > .178 && y < .263) {
         const dye = y > .195 && y < .239 ? band : sheen
         color.setXYZ(i, dye.r * gain, dye.g * gain, dye.b * gain)
+      } else if (y < .17) {
+        color.setXYZ(i, color.getX(i) * underside, color.getY(i) * underside, color.getZ(i) * underside)
       }
     }
   })
