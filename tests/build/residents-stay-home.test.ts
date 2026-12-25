@@ -75,7 +75,7 @@ it('walks the Yeti family round a pond poured on their path', () => {
   }
 }, 60_000)
 
-it.each([3, 5])('walks the Yeti family round a river drawn across their path, on world %i', seed => {
+it.each([5, 9])('walks the Yeti family round a river drawn across their path, on world %i', seed => {
   const { plain, yeti, round, roundOn } = family(seed), { size } = plain
   let crossed = 0
   // Springs all round the camp. Each finds its own way down, and those that cross the family's round count.
