@@ -37,7 +37,7 @@ it('gives a late, slow client the same finite frame as one there from the start'
     if (i % 3 !== 0 || clock < 107) continue
     murmurFrame(home, clock, room(clock).reverse(), options, late)
     expect(late).toEqual(early)
-    const numbers = [late.turn, late.u, late.come, late.near, late.arrow, ...late.centre, ...late.anchor,
+    const numbers = [late.turn, late.u, late.come, late.near, late.right, late.arrow, ...late.centre, ...late.anchor,
       ...late.velocity, ...late.attitude, ...late.arrowAttitude, ...late.slow, ...late.flap]
     expect(numbers.every(Number.isFinite)).toBe(true)
     compared++

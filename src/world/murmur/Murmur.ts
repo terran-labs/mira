@@ -90,6 +90,7 @@ export class Murmur {
   private readonly near = uniform(0)
   private readonly come = uniform(0)
   private readonly arrow = uniform(0)
+  private readonly mirror = uniform(new THREE.Vector3(1, 1, 1))
   private readonly centre = uniform(new THREE.Vector3())
   private readonly anchor = uniform(new THREE.Vector3())
   private readonly velocity = uniform(new THREE.Vector3())
@@ -156,7 +157,7 @@ export class Murmur {
     // leaves whatever has the sky's depth alone.
     const mat = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide, transparent: true, depthWrite: false, forceSinglePass: true })
     const a: N = attribute('murmurA', 'vec4'), b: N = attribute('murmurB', 'vec4')
-    const onVehicle: N = attribute('murmurVehicle', 'vec3'), onArrow: N = attribute('murmurArrow', 'vec3')
+    const onVehicle: N = attribute('murmurVehicle', 'vec3').mul(this.mirror), onArrow: N = attribute('murmurArrow', 'vec3')
     const lag: N = a.x, ride: N = a.yzw
     const wave = (phase: N): N => sin(phase.mul(TAU))
     const slowA: N = this.slowA, slowB: N = this.slowB
@@ -269,6 +270,9 @@ export class Murmur {
     this.near.value = ready ? f.near : 0
     this.come.value = f.come
     this.arrow.value = f.arrow
+    // The stations are chosen for a drawing on the right of the path; on the left it is mirrored.
+    // Sides change only at the start of a turn, when every bird is loose.
+    this.mirror.value.x = f.right
     this.moved.x = this.moved.z = 0
     this.hooks.shift?.(f, this.moved)
     this.centre.value.set(f.centre[0] + this.moved.x, f.centre[1], f.centre[2] + this.moved.z)

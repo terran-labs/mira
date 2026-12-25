@@ -9,15 +9,14 @@
  */
 import * as THREE from 'three/webgpu'
 import { rng } from '../terrain/noise'
+import { SIGHT } from './score'
 
 /** Points in one shape. Birds beyond this share stations with a small offset of their own. */
 export const SHAPE_POINTS = 4096
 
 export interface MurmurShape {
-  /** `SHAPE_POINTS` positions (x, y, z) in the vehicle's own frame, centred, in units of `half`. */
+  /** `SHAPE_POINTS` positions (x, y, z) in the vehicle's own frame, centred, in units of half its longest side. */
   points: Float32Array
-  /** Half of the vehicle's longest side, metres: the drawing's size follows it. */
-  half: number
 }
 
 interface Part {
@@ -37,11 +36,22 @@ function shown(o: THREE.Object3D, root: THREE.Object3D): boolean {
   return true
 }
 
+/** Surface points weighed for one drawing. */
+const CANDIDATES = 60000
+/** Cells across the driver's picture, and half its width in units of `half`. */
+const GRID = 112, PICTURE = 1.4
+/** Points this much behind the nearest one in their cell are hidden, in units of `half`. */
+const SKIN = 0.05
+/** A drop this deep between neighbouring cells is an edge worth drawing. */
+const STEP_BACK = 0.12
+/** Share of the birds on the outline and edges. The rest fill the faces. */
+const EDGE_SHARE = 0.65
+
 /** Budget of triangles weighed per slice before `pause` is awaited. */
 const SLICE = 40000
 
 /**
- * Take `SHAPE_POINTS` points from the visible meshes under `root`, weighted by area, in
+ * Take `SHAPE_POINTS` points from the visible meshes under `root`, as its driver would draw it, in
  * `root`'s frame. With `pause` the work yields between slices, so a vehicle swapped in during
  * play is sampled across frames instead of in one. Returns null for a root with no triangles.
  */
@@ -117,9 +127,10 @@ export async function sampleVehicleShape(
   let run = 0
   for (const p of parts) { starts.push(run); run += p.to - p.from }
 
+  // Far more points than birds, spread by area over every mesh, inside and out.
   const random = rng(seed ^ 0x4d75726d)
-  const points = new Float32Array(SHAPE_POINTS * 3)
-  for (let n = 0; n < SHAPE_POINTS; n++) {
+  const many = new Float32Array(CANDIDATES * 3)
+  for (let n = 0; n < CANDIDATES; n++) {
     const want = random() * total
     let lo = 0, hi = triangles - 1
     while (lo < hi) { const mid = (lo + hi) >> 1; if (area[mid] < want) lo = mid + 1; else hi = mid }
@@ -128,11 +139,61 @@ export async function sampleVehicleShape(
     corner(parts[part], parts[part].from + lo - starts[part])
     let s = random(), t = random()
     if (s + t > 1) { s = 1 - s; t = 1 - t }
-    points[n * 3] = (a.x + (b.x - a.x) * s + (c.x - a.x) * t - centre.x) / half
-    points[n * 3 + 1] = (a.y + (b.y - a.y) * s + (c.y - a.y) * t - centre.y) / half
-    points[n * 3 + 2] = (a.z + (b.z - a.z) * s + (c.z - a.z) * t - centre.z) / half
+    many[n * 3] = (a.x + (b.x - a.x) * s + (c.x - a.x) * t - centre.x) / half
+    many[n * 3 + 1] = (a.y + (b.y - a.y) * s + (c.y - a.y) * t - centre.y) / half
+    many[n * 3 + 2] = (a.z + (b.z - a.z) * s + (c.z - a.z) * t - centre.z) / half
+    if (pause && ++sinceYield >= SLICE / 4) { sinceYield = 0; await pause() }
   }
-  return { points, half }
+  return { points: drawn(many, random) }
+}
+
+/**
+ * Choose the birds' stations from `many` surface points as a pencil would: only what the driver
+ * can see of the vehicle, most of it on the outline and on edges where one part stands in front
+ * of another, such as a wheel before the body. Spread evenly by area the birds would crowd on
+ * hidden parts inside, and the vehicle would read as a cloud.
+ */
+function drawn(many: Float32Array, random: () => number): Float32Array {
+  const sight = new THREE.Vector3(...SIGHT).normalize()
+  const right = new THREE.Vector3().crossVectors(sight, new THREE.Vector3(0, 1, 0)).normalize()
+  const up = new THREE.Vector3().crossVectors(right, sight)
+  const count = many.length / 3, cells = GRID * GRID
+  // How near the nearest surface is in each cell of the driver's picture.
+  const nearest = new Float32Array(cells).fill(Infinity)
+  const cell = new Int32Array(count), depth = new Float32Array(count)
+  const p = new THREE.Vector3()
+  const across = (v: number): number => Math.min(GRID - 2, Math.max(1, Math.floor((v / PICTURE + 1) * 0.5 * GRID)))
+  for (let n = 0; n < count; n++) {
+    p.fromArray(many, n * 3)
+    cell[n] = across(p.dot(up)) * GRID + across(p.dot(right))
+    depth[n] = p.dot(sight)
+    nearest[cell[n]] = Math.min(nearest[cell[n]], depth[n])
+  }
+  // A cell is on an edge when a neighbour shows open sky or something well behind it.
+  const seen = new Uint16Array(cells), edge = new Uint8Array(cells)
+  for (let n = 0; n < count; n++) if (depth[n] <= nearest[cell[n]] + SKIN) seen[cell[n]]++
+  let edges = 0, faces = 0
+  for (let k = GRID + 1; k < cells - GRID - 1; k++) {
+    if (seen[k] === 0) continue
+    for (const by of [-1, 1, -GRID, GRID]) if (nearest[k + by] > nearest[k] + STEP_BACK) edge[k] = 1
+    if (edge[k]) edges++; else faces++
+  }
+  // Every cell of one sort is equally likely, however many points the mesh gave it.
+  const sum = new Float64Array(count)
+  let total = 0
+  for (let n = 0; n < count; n++) {
+    const k = cell[n]
+    if (depth[n] <= nearest[k] + SKIN) total += (edge[k] ? EDGE_SHARE / edges : (1 - EDGE_SHARE) / Math.max(1, faces)) / seen[k]
+    sum[n] = total
+  }
+  const points = new Float32Array(SHAPE_POINTS * 3)
+  for (let n = 0; n < SHAPE_POINTS; n++) {
+    const want = random() * total
+    let lo = 0, hi = count - 1
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (sum[mid] < want) lo = mid + 1; else hi = mid }
+    points.set(many.subarray(lo * 3, lo * 3 + 3), n * 3)
+  }
+  return points
 }
 
 /**

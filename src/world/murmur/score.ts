@@ -32,6 +32,12 @@ export const REACH = 600
 const AHEAD = 80, ABOVE = 24, SIDE = 5
 /** The drawn vehicle is turned this far toward its subject's path, so the driver sees its flank. */
 const TURNED = Math.PI / 4
+/**
+ * The way a driver looks at their drawing, in the drawn vehicle's own frame (nose toward -Z), from
+ * a chase camera a little behind and above. For the turns that keep to the right of the path; the
+ * other side is its mirror image.
+ */
+export const SIGHT: readonly [number, number, number] = [Math.sin(TURNED), (ABOVE - 3) / (AHEAD + 8), -Math.cos(TURNED)]
 /** Rise of an arrow that points dead ahead of its subject, metres for each metre along. */
 const TIPPED = 1.2
 /** Least height of the drawing's centre above the ground round it, metres. */
@@ -79,6 +85,8 @@ export interface MurmurFrame {
   come: number
   /** 0 the subject is at the edge of reach and the flock stays loose, 1 it draws. */
   near: number
+  /** 1 when the drawing keeps to the right of the subject's path this turn, -1 to the left. */
+  right: number
   /** 1 when an arrow follows the vehicle this turn. */
   arrow: number
   /** Centre of loose flight. */
@@ -99,7 +107,7 @@ export interface MurmurFrame {
 
 export function newMurmurFrame(): MurmurFrame {
   return {
-    turn: 0, u: 0, subject: -1, come: 0, near: 0, arrow: 0,
+    turn: 0, u: 0, subject: -1, come: 0, near: 0, right: 1, arrow: 0,
     centre: [0, 0, 0], anchor: [0, 0, 0], velocity: [0, 0, 0],
     attitude: [1, 0, 0, 0, 1, 0, 0, 0, 1], arrowAttitude: [1, 0, 0, 0, 1, 0, 0, 0, 1],
     slow: SLOW_HZ.map(() => 0), flap: FLAP_HZ.map(() => 0),
@@ -171,6 +179,7 @@ export function murmurFrame(
   const u = t - turn * TURN
   out.turn = turn
   out.u = u
+  out.right = -sideOf(home, turn)
   for (let i = 0; i < SLOW_HZ.length; i++) out.slow[i] = fract(t * SLOW_HZ[i] + hash01(home.seed, 100 + i))
   for (let i = 0; i < FLAP_HZ.length; i++) out.flap[i] = fract(t * FLAP_HZ[i])
 
