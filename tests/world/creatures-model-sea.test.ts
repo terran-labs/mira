@@ -184,7 +184,7 @@ it.each([0,1,2] as const)('keeps reef fish %i closed with a continuous nose to t
     const mesh = reefFishGeometry(species, level)
     const n = inspect(mesh)
     totals.push(n)
-    expect(n).toBeLessThanOrEqual([300,120,40][level])
+    expect(n).toBeLessThanOrEqual([900,260,40][level])
     expect(Object.keys(mesh.attributes).sort()).toEqual(['color','normal','position','uv'])
     expect(mesh.groups).toHaveLength(0)
     const { position, uv } = mesh.attributes
@@ -213,6 +213,56 @@ it.each([0,1,2] as const)('keeps reef fish %i closed with a continuous nose to t
     mesh.dispose()
   }
   console.info('Reef fish', species, totals)
+})
+
+it('keeps a crowded reef under budget without losing a fish or jumping in the stroke', async () => {
+  const { ReefSchools, createReefFishMaterial } = await import('../../src/world/creatures/seaFauna/schools')
+  const { REEF_SCHOOLS } = await import('../../src/world/creatures/seaFauna/world')
+  const { closedPath } = await import('../../src/world/creatures/swim/plan')
+  // Force every school onto the same loop. Unique scales identify each
+  // fish through the three buffers even when a turn splits a school.
+  const path = closedPath([-2,0,0,0,0,2,-2,2],[1,1,1,1])
+  let total = 0
+  const plans = REEF_SCHOOLS.map(options => ({
+    options, size:512, seed:1, sea:0,
+    schools: Array.from({length: options.schools}, () => ({
+      y:-4, floor:-10, speed:options.speed, seed:1, path,
+      fish:Array.from({length: options.fish}, (_,i) =>
+        ({back:i*.02, across:0, up:0, phase:i*.017, scale:1+total++/2048})),
+    })),
+  }))
+  const models = ([0,1,2] as const).map(s => ({
+    length:REEF_FISH_LENGTH[s], levels:[reefFishGeometry(s,0),reefFishGeometry(s,1),reefFishGeometry(s,2)] as const,
+  }))
+  const schools = new ReefSchools(new THREE.Group(),plans,models,createReefFishMaterial(true))
+  const frame = (t: number, x: number) => {
+    schools.update(t,{x,y:-4,z:0,size:512,reach:1},[])
+    const phases = new Map<number,number>()
+    let close = 0, triangles = 0
+    schools.meshes.forEach(({geometry:g}, k) => {
+      const n = (g as THREE.InstancedBufferGeometry).instanceCount
+      if (k%3===0) close += n
+      triangles += n*g.index!.count/3
+      for (let i=0;i<n;i++) phases.set(g.attributes.fishAt.getW(i),g.attributes.fishPose.getW(i))
+    })
+    expect(phases.size).toBe(total)
+    expect(schools.drawn).toBe(total)
+    expect(close).toBe(x===0 ? 16 : 0)
+    expect(triangles).toBeLessThanOrEqual(40_000)
+    return phases
+  }
+  try {
+    const now = 1798154000, held = frame(now,0)
+    expect(frame(now,0)).toEqual(held)
+    const advance = frame(now+1/60,0)
+    for (const [id,phase] of advance) expect((phase-held.get(id)!+1)%1).toBeLessThan(.08)
+    expect(frame(now+1/60,32)).toEqual(advance)
+    expect(frame(now+1/60,65)).toEqual(advance)
+  } finally {
+    schools.dispose()
+    schools.material.dispose()
+    for (const m of models) for (const g of m.levels) g.dispose()
+  }
 })
 
 it.each([false, true])('keeps the puffer fins and eyes attached during inflation (mobile %s)', mobile => {

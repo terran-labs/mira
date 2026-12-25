@@ -44,6 +44,12 @@ export function shellDrifterSkin(ctx: Coat, j: ShellDrifterJoints) {
     return mix(wine,nacre,(.62+.38*smooth(t,0,.3))*(1-.29*smooth(h,.64,1)) + .05*Math.abs(side))
   },{rings:14,nearRings:18,steps:2,grain:.08})
 
+  // The first chamber sits inside the first turn. It spans both cheeks
+  // and tucks under the whorl, so even an oblique view ends on nacre.
+  coat.loft([[-.021,.011,0,.001,.001],[-.017,.011,0,.009,.005],
+    [-.009,.011,0,.012,.006],[0,.011,0,.009,.005],[.003,.011,0,.001,.001]],
+  (_p,_h,side) => mix(copper,ivory,.16+.54*side*side),{rings:6,steps:1})
+
   const cut = (bone: Group, x: number, soft: number) =>
     ({ bone, at:new Vector3(x,0,0), way:new Vector3(1,0,0), soft })
   coat.over(strand(shell,shell,[cut(hood,-.001,.016)]))

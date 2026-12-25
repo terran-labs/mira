@@ -124,7 +124,7 @@ export function createSandRays(stage: SeaStage, count: number): SeaTroupe<Dwelle
     root.visible = false
     stage.group.add(root)
     const joints = sandRayJoints(root, 1)
-    sandRaySkin(stage.coat, joints)
+    sandRaySkin(stage.coat, joints, stage.data.settings.look)
     rays.push({ root, joints, pose: newSwimPose(), up: 0, x: 0, z: 0 })
   }
   return {

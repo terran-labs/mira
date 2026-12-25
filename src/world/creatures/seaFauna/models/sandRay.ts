@@ -1,4 +1,5 @@
 import { Euler, Vector3, type Group } from 'three/webgpu'
+import { paletteFor } from '../../../terrain/palettes'
 import { Sculpt, color, joint, mix, sides, smooth, type Coat } from '../../worldFauna/sculpt'
 import { fixed, strand } from '../../worldFauna/skin'
 
@@ -21,12 +22,21 @@ export function sandRayJoints(root: Group, scale = 1) {
 export type SandRayJoints = ReturnType<typeof sandRayJoints>
 export type SandRaySkin = ReturnType<typeof sandRaySkin>
 
-const pearl = color(0xf6e6cc), loam = color(0x895539), dune = color(0xdcb47b)
+const pearl = color(0xf6e6cc), loam = color(0x895539)
 const amber = color(0xd5ab57), pupil = color(0x18202a)
 const tau = 2 * Math.PI
 const toBed = new Euler()
 
-export function sandRaySkin(ctx: Coat, j: SandRayJoints) {
+/** The submerged strand in groundBedColour, averaging the two soils.
+ * The bed keeps its fine noise and the ray has its own brown spots. */
+export function raySand(look: number) {
+  const p = paletteFor(Math.round(look))
+  return color(p.groundDark).lerp(color(p.groundLight), .5).lerp(color(p.shore), .9)
+}
+
+export function sandRaySkin(ctx: Coat, j: SandRayJoints, look = 1) {
+  // Cancel Sculpt's coat gain so a buried lid matches the sand beside it.
+  const dune = raySand(look).multiplyScalar(1 / 1.34)
   const { body } = j
   // The disc, both wings and the tail are successive sections of one surface.
   // Oblique cuts carry the leading edge a little ahead of the trailing edge.
@@ -63,7 +73,7 @@ export function sandRaySkin(ctx: Coat, j: SandRayJoints) {
     const mottle = Math.sin(57*p.x + 3*Math.cos(34*d))*Math.sin(71*d + 1.8*Math.cos(27*p.x))
     const rays = .055*Math.cos(89*Math.atan2(d,p.x+.25)) * thin
     const spots = smooth(mottle,.48,.94)
-    const back = mix(dune,loam,.29 + .13*Math.cos(20*d-7*p.x) + .48*spots + rays)
+    const back = mix(dune,loam,.07 + .07*Math.cos(20*d-7*p.x) + .68*spots + rays)
     const ventral = smooth(top,-.29,.14)
     return mix(pearl,back,ventral*(1-.73*smooth(d,.407,.45)))
   },{rings:36,nearRings:46,steps:2,grain:.08,fixedUp:[0,1,0]})
