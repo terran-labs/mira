@@ -247,7 +247,8 @@ describe('a cave at full detail from the terrain worker', () => {
   it('is built on the page when the worker dies on the way, and at once for a vehicle already inside', async () => {
     const mute = new Listeners(), t = await near(mute)
     try {
-      t.at(270); t.at(270)
+      // The coarse surface may have the first turns (#1130).
+      for (let i = 0; i < 500 && !t.inside.pendingBuild; i++) t.at(270)
       expect(t.inside.pendingBuild).not.toBeNull()
       expect(t.inside.pendingBuild!.stepper).toBeNull()
       mute.emit('error', new Event('error'))
