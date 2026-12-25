@@ -110,13 +110,17 @@ function poseStudy(b: ChimeBones, pose: ChimePose, seconds: number) {
     if (blow) {
       at.set(s < 0 ? .16 : .385, 0, 0).applyMatrix4(stem)
       wrist.setFromRotationMatrix(stem).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(-s * .92, 0, Math.PI)))
+    } else if (pose === 'listen') {
+      // Rest the palms facing each other, the pads together below the throat.
+      at.set(f.chest + .36 + .48 * f.span, f.hip + f.ribs - .181 + s*.015, s*.087)
+      wrist.setFromEuler(new THREE.Euler(s*.25, s*.235, 2.07))
     } else {
       const swing = walk ? -s * .33 * Math.cos(turn) : -.145 * s
       at.set(f.chest + (sing ? .715 : .45) + swing, f.hip + f.ribs - (sing ? .14 : .59) + s * .095,
         s * (f.span + (sing ? .36 : .18)))
       wrist.setFromEuler(new THREE.Euler(-s * .54, s * .39, sing ? 2.32 : .84))
     }
-    arm.fingers.rotation.x = s * (blow ? 1.08 : .24)
+    arm.fingers.rotation.x = s * (blow ? 1.08 : pose === 'listen' ? -.095 : .24)
     miss = Math.max(miss, solveLimb(arm, root, { fore: true, upper: f.arm, lower: f.arm },
       { at, turn: wrist, pad: new V(0, -.117, blow ? -s * .062 : 0), pole: new V(-.43, -1, s * .38) }))
   }

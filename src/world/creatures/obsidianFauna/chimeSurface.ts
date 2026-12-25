@@ -26,7 +26,7 @@ function band(low: number, span: number, wrap = false) {
 export const throat = band(.008, .484)
 export const instrument = band(.51, .23)
 export const scales = band(.763, .1, true)
-export const weave = band(.886, .062, true)
+export const weave = band(.886, .062)
 export const plain = band(.975, 0)
 
 function atlas() {
@@ -55,19 +55,21 @@ function atlas() {
         const d = row - Math.floor(row) + .27 * arc * arc
         value = .84 + .095 * Math.cos(tau*d) - .08 * arc * arc
         if (v < .5) {
-          const edge = .243 + .065*Math.sin(6*u) + .014*Math.cos(21*u)
-          const fade = smooth(u,.12,.38) * (1 - smooth(u,.92,.995))
+          const body = u*1.21
+          const edge = .243 + .065*Math.sin(6*body) + .014*Math.cos(21*body)
+          const fade = smooth(body,.12,.38) * (1 - smooth(body,.955,1.05))
           const split = .04 + .017 * Math.sin(13*u)
           const width = .008 + .012*smooth(u,.5,.72)
           plum = fade * (1 - smooth(Math.abs(side - edge), .002, width))
           gold = .78 * fade * (1 - smooth(Math.abs(side - edge + split), .001, .72*width))
           // Three shorter branches follow the arch of the ribs.
-          const rib = u - .31 * (side - edge) + 1.35 * (side - edge)**2
+          const rib = body - .31 * (side - edge) + 1.35 * (side - edge)**2
           const dist = Math.abs((rib - .32)*26 - Math.round((rib - .32)*26))
           plum += .72 * (1 - smooth(dist,.01,.106)) * smooth(rib,.26,.29) * (1 - smooth(rib,.36,.39))
             * smooth(side,edge-.15,edge-.05) * (1 - smooth(side,edge,edge+.01))
         }
       } else if (v < .96) {
+        opacity = .93 - .16 * smooth(u, .45, .98)
         value = .86 + .08 * Math.sin(tau*84*u) * Math.cos(tau*180*v) + .06 * Math.cos(tau*70*v)
       }
       skin[i] = skin[i+1] = skin[i+2] = Math.round(255 * value)
