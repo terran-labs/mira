@@ -1,12 +1,13 @@
-import { Group, Vector3, type Mesh } from 'three/webgpu'
+import { Frustum, Group, Matrix4, Sphere, Vector3, type Mesh } from 'three/webgpu'
 import { faunaRange } from '../../../../shared/faunaParams'
 import { worldLavaAltitude } from '../../../../shared/params'
 import { nearestImage } from '../../../../shared/wrap'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
+import { runSliced } from '../../../core/sliced'
 import { markStaticCurveTree } from '../../curve'
 import { worldPeople, worldVehicles } from '../../people'
-import { seaLevel } from '../../seaLevel'
+import { onSeaSettled, seaLevel } from '../../seaLevel'
 import { dayNow } from '../../sky/dayCycle'
 import { seaFrozen } from '../../terrain/seaIce'
 import { worldSeaKind } from '../../terrain/settings'
@@ -24,19 +25,41 @@ function create(ctx: WorldFaunaContext) {
   const { scene, camera } = game, { size } = data
   const mobile = resolvedQualityProfile() === 'mobile'
   let disposed = false
-  // Build the first plant map and beach under the loading cover. Keep them
-  // through a glide, but never show a bird on a beach still under water.
-  let sea = worldLavaAltitude.value
-  let shore = findShore(ctx, sea)
+  let sea = NaN, shore: Shore | undefined, introduced = false
+  let pending: Promise<void> | undefined
+  let settled = worldLavaAltitude.value, revision = 0
+  const stop = onSeaSettled(() => { settled = worldLavaAltitude.value })
+  function current(level: number) {
+    return !disposed && sampler.data === data && worldSeaKind.value === 1 && !seaFrozen()
+      && level === settled && level === worldLavaAltitude.value && level === seaLevel()
+  }
   function plan() {
-    if (disposed || worldSeaKind.value !== 1 || seaFrozen()) return
-    const target = worldLavaAltitude.value
-    if (seaLevel() !== target) return
-    if (sea !== target) {
-      sea = target
-      shore = findShore(ctx, sea)
+    return current(sea) ? shore : undefined
+  }
+
+  // Flora warms first under the cover. In play its settle listener replaces
+  // the layout before our next frame. A world without plants needs no map.
+  function prepare() {
+    const target = settled
+    if (!current(target) || sea === target) return pending
+    const job = ++revision
+    sea = target
+    shore = undefined
+    function* search() {
+      const steps = findShore(ctx, target)
+      while (job === revision) {
+        if (!current(target)) { sea = NaN; return }
+        const step = steps.next()
+        if (step.done) {
+          shore = step.value
+          introduced = !game.worldInView
+          return
+        }
+        yield
+      }
     }
-    return shore
+    pending = runSliced(search(), 2).catch(error => { console.warn('Shore bird search failed', error) })
+    return pending
   }
 
   const group = new Group(), batch = new FaunaBatch(), palette = materials(mobile, true)
@@ -60,7 +83,11 @@ function create(ctx: WorldFaunaContext) {
     yield* batch.warmMeshes(camera)
     yield* fields.warm(camera)
   }
-  const warmUp = { precompileMeshes: warm, precompileQualityMeshes: warm, dispose() {} }
+  const warmUp = {
+    precompileMeshes: warm, precompileQualityMeshes: warm,
+    async warmCpuDuringBatch() { await prepare() },
+    dispose() {},
+  }
   const registered = typeof game.add === 'function'
   if (registered) game.add(warmUp, 'Tropic shore birds warm-up')
 
@@ -76,10 +103,9 @@ function create(ctx: WorldFaunaContext) {
       b.centre.set(offsetX, offsetY, 0).applyQuaternion(b.root.quaternion).add(b.root.position)
     }
   }
-  // A search can arrive before the first frame, or while the coast is out of view.
-  move(plan())
+  // A visitor can ask before the first draw, or from across the world.
   const unregister = registerWildlifeSource(visit => {
-    if (!(faunaRange.value > 0)) return
+    if (!introduced || !(faunaRange.value > 0)) return
     const p = plan()
     if (p !== placed) move(p)
     if (!p) return
@@ -88,10 +114,23 @@ function create(ctx: WorldFaunaContext) {
     }
   })
 
-  const eye = new Vector3()
+  const eye = new Vector3(), clip = new Matrix4(), frustum = new Frustum(), body = new Sphere()
+  const reach = mobile ? 80 : 120
+  // On a new waterline, wait until the whole family can enter unseen.
+  function inPicture() {
+    clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+    frustum.setFromProjectionMatrix(clip, camera.coordinateSystem)
+    for (const { centre, bounds } of residents) {
+      body.center.set(nearestImage(centre.x, eye.x, size), centre.y, nearestImage(centre.z, eye.z, size))
+      body.radius = bounds.radius + 1
+      if (body.center.distanceTo(eye) < reach * view.reach + body.radius && frustum.intersectsSphere(body)) return true
+    }
+    return false
+  }
   function update(seconds: number) {
     if (disposed || !Number.isFinite(seconds)) return
     fields.settle()
+    if (game.worldInView && sea !== settled) prepare()
     const p = plan()
     const first = !Number.isFinite(frame.now)
     frame.dt = !first && !game.isPaused && seconds > frame.now ? seconds - frame.now : 0
@@ -103,7 +142,10 @@ function create(ctx: WorldFaunaContext) {
       move(p)
     } else if (p !== placed) move(p)
     view.reach = faunaRange.value
-    group.visible = !!p && view.reach > 0
+    camera.getWorldPosition(eye)
+    if (!p) introduced = false
+    else if (!introduced && (!game.worldInView || !inPicture())) introduced = true
+    group.visible = !!p && introduced && view.reach > 0
     if (!group.visible) {
       // A shield hangs in the scene, outside the hidden group.
       for (const b of residents) {
@@ -113,7 +155,6 @@ function create(ctx: WorldFaunaContext) {
       batch.sync()
       return
     }
-    camera.getWorldPosition(eye)
     view.x = eye.x
     view.y = eye.y
     view.z = eye.z
@@ -128,7 +169,7 @@ function create(ctx: WorldFaunaContext) {
       at.x = nearestImage(at.x, eye.x, size)
       at.z = nearestImage(at.z, eye.z, size)
       const d = at.distanceTo(eye)
-      root.visible = d < (mobile ? 80 : 120) * view.reach
+      root.visible = d < reach * view.reach
       root.userData.level = d < model.near * scale ? 0 : d < model.mid * scale ? 1 : 2
       fields.sync(b.field, b.bounds, nearestImage(centre.x, eye.x, size), centre.y,
         nearestImage(centre.z, eye.z, size), root.rotation.y, frame, !root.visible)
@@ -139,6 +180,7 @@ function create(ctx: WorldFaunaContext) {
   function dispose() {
     if (disposed) return
     disposed = true
+    stop()
     unregister()
     if (registered) game.remove(warmUp)
     for (const b of residents) fields.release(b.field)
@@ -152,9 +194,9 @@ function create(ctx: WorldFaunaContext) {
   // pulling a waiting visitor's camera away from the beach.
   function whereabouts(animal: string, _t: number) {
     const p = plan()
-    return p && beside(p, animal)
+    return introduced && p ? beside(p, animal) : undefined
   }
-  return { roots, triangles: batch.triangles, plan, update, dispose, whereabouts }
+  return { roots, triangles: batch.triangles, plan, prepare, update, dispose, whereabouts }
 }
 
 export const TROPIC_SHORE_BIRDS = { id: 'tropic-shore-birds', matches: isTropicSea, create } as const

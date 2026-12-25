@@ -21,7 +21,7 @@ import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { structuralOccupancy } from '../../src/world/terrain/sceneryOccupancy'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
-import { tropicFloraAt } from '../../src/world/terrain/tropicFlora/tropicLayout'
+import { plantedTropicFlora, tropicFloraAt } from '../../src/world/terrain/tropicFlora/tropicLayout'
 import { forEachWildlife, wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
 import { sharedTerrain } from './sharedTerrain'
 
@@ -46,9 +46,17 @@ function world(seed: number) {
 
 it.each([publicSeed, 373048, 4242])('keeps the blue feet dry and in sight of a parked car on Tropic %i', seed => {
   const ctx = world(seed), { data, ground, structures } = ctx
-  const p = findShore(ctx, seaLevel())!
+  const { canopy } = tropicFloraAt(data, seaLevel())
+  function survey() {
+    const search = findShore(ctx, seaLevel())
+    for (;;) {
+      const step = search.next()
+      if (step.done) return step.value
+    }
+  }
+  const p = survey()!
   expect(p).toBeDefined()
-  expect(findShore(ctx, seaLevel())).toEqual(p)
+  expect(survey()).toEqual(p)
   for (const s of [...p.pair, p.perch]) {
     expect(s.y).toBeCloseTo(ground.heightAt(s.x, s.z))
     expect(s.y).toBeGreaterThan(p.sea + WAVE_MAX_AMPLITUDE)
@@ -56,7 +64,6 @@ it.each([publicSeed, 373048, 4242])('keeps the blue feet dry and in sight of a p
     expect(structures.overlaps(s.x, s.z, 1)).toBe(false)
     expect(ctx.clear(s.x, s.z, 1)).toBe(true)
   }
-  const { canopy } = tropicFloraAt(data, p.sea)
   const ferns = fernSites(ctx.sampler).flat()
   for (const point of [...p.pair, p.perch, p.park]) {
     const room = point === p.park ? 4 : 1
@@ -85,11 +92,11 @@ it.each([publicSeed, 373048, 4242])('keeps the blue feet dry and in sight of a p
   }
 }, 30_000)
 
-it('finds each bird before drawing, even across the seam, and holds the flying bird when paused', () => {
+it('finds each bird before drawing, even across the seam, and holds the flying bird when paused', async () => {
   let now = day
   setDayClock(() => now)
   const ctx = world(publicSeed), size = ctx.data.size
-  const game = { camera: new PerspectiveCamera(70, 1), scene: new Scene(), isPaused: false }
+  const game = { camera: new PerspectiveCamera(70, 1), scene: new Scene(), isPaused: false, worldInView: false }
   const sources = wildlifeSourceCount(), startSea = worldLavaAltitude.value
   // Simulate an island whose only clearing is at the original waterline.
   let probes = 0
@@ -106,7 +113,12 @@ it('finds each bird before drawing, even across the seam, and holds the flying b
     return entries
   }
   try {
+    expect(list()).toEqual([])
+    expect(probes).toBe(0)
+    tropicFloraAt(ctx.data, startSea)
+    await birds.prepare()
     const before = list(), { camera } = game
+    game.worldInView = true
     for (const name of ['booby', 'lagoon-tern']) {
       const at = birds.whereabouts(name, now)!
       expect(at).toBeDefined()
@@ -152,7 +164,20 @@ it('finds each bird before drawing, even across the seam, and holds the flying b
       expect(probes).toBe(original)
     }
     snapSeaLevel()
+    // A second drag before the next animation frame cancels this search.
+    birds.update(4.45)
+    const stale = birds.prepare()
+    params.set(worldLavaAltitude.def.id, startSea + 3)
+    await stale
+    expect(probes).toBe(original)
+    expect(list()).toEqual([])
+    params.set(worldLavaAltitude.def.id, startSea + 5)
+    snapSeaLevel()
     birds.update(4.5)
+    expect(probes).toBe(original)
+    expect(list()).toEqual([])
+    await birds.prepare()
+    expect(plantedTropicFlora(ctx.data, startSea + 5)).toBeUndefined()
     expect(probes).toBeGreaterThan(original)
     const flooded = probes
     expect(list()).toEqual([])
@@ -161,7 +186,18 @@ it('finds each bird before drawing, even across the seam, and holds the flying b
     expect(probes).toBe(flooded)
     params.set(worldLavaAltitude.def.id, startSea)
     snapSeaLevel()
+    // The beach is in view when the search finishes. Let the driver turn
+    // away before introducing the family, even if asked by the registry.
+    camera.lookAt(drawn[0])
+    camera.updateMatrixWorld(true)
     birds.update(5)
+    await birds.prepare()
+    birds.update(6)
+    expect(first.visible).toBe(false)
+    expect(list()).toEqual([])
+    camera.lookAt(camera.position.clone().add(new Vector3(.1, 1, 0)))
+    camera.updateMatrixWorld(true)
+    birds.update(7)
     expect(list()).toEqual(live)
     expect(first.visible).toBe(true)
   } finally {
