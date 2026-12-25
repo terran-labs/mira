@@ -22,7 +22,7 @@ type N = any // TSL node
 /** Half the plate's width in metres. */
 export const PLATE_HALF = 1.2
 /** Height of the ball joint the plate leans on, above the ground. */
-export const PIVOT_HEIGHT = 0.45
+export const PIVOT_HEIGHT = 0.7
 /** Height of the plate's top face above the joint, along the plate's own up. */
 export const PLATE_RISE = 0.22
 /** Thickness of the glass at the plate's middle, for its collider. */
@@ -37,7 +37,7 @@ const LOOSE_COVER = 0.3
 const CLOCK_WRAP = 4096
 const TURN = (Math.PI * 2) / CLOCK_WRAP
 /** How narrowly the plate's own ash keeps to the still lines. */
-const LINE_SHARPNESS = 60
+const LINE_SHARPNESS = 110
 
 export type PlateDetail = 'near' | 'far'
 
@@ -70,7 +70,7 @@ function outline(theta: number): number {
 /** The slab's section from its middle out over the rim and back underneath: share of the outline, metres below the top face. */
 const SLAB_NEAR: readonly (readonly [number, number])[] = [
   [0.25, 0], [0.5, 0], [0.75, 0], [0.93, 0],
-  [0.955, 0.012], [0.985, 0.014], [1, -0.004], [0.99, -0.03], [0.95, -0.046],
+  [0.95, 0.014], [0.975, 0.024], [1, 0.004], [0.992, -0.028], [0.95, -0.046],
   [0.8, -0.072], [0.5, -0.1], [0.2, -0.114],
 ]
 const SLAB_FAR: readonly (readonly [number, number])[] = [[0.93, 0], [1, 0.006], [0.95, -0.046], [0.5, -0.1]]
@@ -209,7 +209,7 @@ export const GLASS_LOOKS: readonly GlassLook[] = [
   // 1 Black obsidian over ember light.
   { glass: [0.012, 0.012, 0.018], rough: 0.07, glow: [1, 0.3, 0.05], ash: [0.46, 0.45, 0.43], clear: false },
   // 2 Smoked see-through glass with magenta veins.
-  { glass: [0.035, 0.02, 0.045], rough: 0.05, glow: [1, 0.1, 0.5], ash: [0.46, 0.45, 0.43], clear: true },
+  { glass: [0.02, 0.012, 0.028], rough: 0.05, glow: [1, 0.1, 0.5], ash: [0.46, 0.45, 0.43], clear: true },
   // 3 Milky opal: pale glass, so its ash is dark.
   { glass: [0.62, 0.6, 0.56], rough: 0.3, glow: [0.6, 0.3, 0.15], ash: [0.07, 0.065, 0.06], clear: false },
 ]
@@ -268,25 +268,28 @@ export function createChimeLook(look: number, curved: boolean): ChimeLook {
       const speck = fastNoise3(vec3(p.x.mul(150), p.y.mul(150), 3.7)).mul(0.5).add(0.5)
       const drift = fastNoise3(vec3(p.x.mul(31), p.y.mul(31), 9.1)).mul(0.5).add(0.5)
       const inside = float(1).sub(smoothstep(ASH_REACH - 0.04, ASH_REACH + 0.05, r))
-      amount.assign(clamp(lines.mul(speck.mul(0.5).add(drift.mul(0.3)).add(0.35)).mul(inside), 0, 1))
+      amount.assign(clamp(lines.mul(speck.mul(speck).mul(1.1).add(drift.mul(0.25)).add(0.2)).mul(inside), 0, 1))
     })
     return amount
   })().toVar()
-  // The light inside the glass: winding veins over a low even glow, hidden where ash lies.
+  // The light inside the glass. Under the ash face it is one low even glow, so nothing but the
+  // ash draws a line there; fine veins wind through the rim, the underside and the stand.
+  const faceRadius = pow(pow(abs(p.x), PLATE_ROUNDING).add(pow(abs(p.y), PLATE_ROUNDING)), 1 / PLATE_ROUNDING)
+  const offFace = smoothstep(0.88, 0.97, faceRadius)
   const g = positionGeometry as N
   const veinNoise = fastNoise3(vec3(g.x.mul(1.7), g.y.mul(1.7).add(5.3), g.z.mul(1.7)))
-  const vein = float(1).sub(smoothstep(0, 0.14, abs(veinNoise)))
+  const vein = float(1).sub(smoothstep(0, 0.07, abs(veinNoise))).mul(offFace)
   const facing = clamp((normalView as N).dot(positionViewDirection), 0, 1)
   const rim = pow(float(1).sub(facing), 3)
   const glassColour = vec3(...spec.glass), ashColour = vec3(...spec.ash), glowColour = vec3(...spec.glow)
   plate.colorNode = mix(glassColour, ashColour, ash)
   plate.roughnessNode = mix(float(spec.rough), float(0.95), ash)
-  plate.emissiveNode = glowColour.mul(glow).mul(vein.mul(0.9).add(0.22).add(rim.mul(0.3))).mul(float(1).sub(ash.mul(0.94))).mul(1.4)
+  plate.emissiveNode = glowColour.mul(glow).mul(vein.mul(0.9).add(mix(float(0.11), float(0.04), offFace)).add(rim.mul(0.25))).mul(float(1).sub(ash.mul(0.94)))
   if (spec.clear) {
     plate.transparent = true
     plate.depthWrite = false
     // Clear face on, darker toward its edges as real glass is; ash is never see-through.
-    plate.opacityNode = max(ash, mix(float(0.3), float(0.92), rim))
+    plate.opacityNode = max(ash, mix(float(0.5), float(0.94), rim))
   }
   if (curved) applyCurve(plate)
 
@@ -312,7 +315,7 @@ export function createChimeLook(look: number, curved: boolean): ChimeLook {
   // A soft round fleck that is gone before its quad's edge: no hard edge, no cut-out.
   const c = (uv() as N).sub(0.5).mul(2)
   const soft = clamp(float(1).sub(c.dot(c)), 0, 1)
-  grains.colorNode = ashColour.mul(seed.w.mul(0.35).add(0.8))
+  grains.colorNode = ashColour.mul(seed.w.mul(0.35).add(0.95))
   grains.opacityNode = soft.mul(soft).mul(0.9).mul(meta.w)
   if (curved) applyCurve(grains)
 

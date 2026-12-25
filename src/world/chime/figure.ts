@@ -38,7 +38,7 @@ export interface PlateTuning { seed: number; modes: readonly PlateMode[]; lo: nu
 /**
  * What the ash does for a set of notes. `data` holds, for each of `count` notes, the two
  * resonances that answer it most strongly and their weights (NOTE_STRIDE numbers a note), with
- * gains folded in so the energy is 0..1. `count` 0 is a silent plate: the ash lies loose.
+ * gains folded in so one note's energy is 0..1 (a chord's, up to its count of notes). `count` 0 is a silent plate: the ash lies loose.
  */
 export interface Figure { key: string; count: number; data: Float64Array }
 
@@ -104,9 +104,10 @@ export function figureFor(tuning: PlateTuning, notes: readonly PlateNote[] | nul
   if (kept.length > MAX_NOTES) kept.length = MAX_NOTES
   kept.sort((a, b) => a.hz - b.hz || a.gain - b.gain)
 
-  let power = 0
-  for (const k of kept) power += k.gain * k.gain
-  const level = 1 / Math.sqrt(power)
+  // The loudest note moves the glass fully. Notes add: a chord leaves less glass still than any of its notes.
+  let loudest = 0
+  for (const k of kept) loudest = Math.max(loudest, k.gain)
+  const level = 1 / loudest
   const data = new Float64Array(MAX_NOTES * NOTE_STRIDE)
   const modes = tuning.modes
   let key = `${tuning.seed}`
@@ -142,8 +143,8 @@ export function figureFor(tuning: PlateTuning, notes: readonly PlateNote[] | nul
 }
 
 /**
- * How hard the glass moves at (x, y) on the plate's unit square, 0 still to 1, averaged over
- * time. The shaders compute the same sum from the same numbers.
+ * How hard the glass moves at (x, y) on the plate's unit square, averaged over time: 0 still,
+ * up to 1 for each note sounding. The shaders compute the same sum from the same numbers.
  */
 export function energyAt(figure: Figure, x: number, y: number): number {
   const d = figure.data, px = Math.PI * x, py = Math.PI * y
@@ -257,7 +258,8 @@ export function settleGrains(figure: Figure, homes: Float32Array, out?: Float32A
       const gx = (sampleGrid(x + h, y) - sampleGrid(x - h, y)) / (2 * h)
       const gy = (sampleGrid(x, y + h) - sampleGrid(x, y - h)) / (2 * h)
       // A Newton step toward the still line, held short so a grain creeps and never leaps a line.
-      const scale = e / (gx * gx + gy * gy + 1e-3)
+      // The floor under the slope stops a grain in a chord's shallow hollows, where no glass is quite still.
+      const scale = e / (gx * gx + gy * gy + 0.05)
       let dx = -gx * scale, dy = -gy * scale
       const len = Math.sqrt(dx * dx + dy * dy)
       if (len > 0.03) { dx *= 0.03 / len; dy *= 0.03 / len }
@@ -265,7 +267,7 @@ export function settleGrains(figure: Figure, homes: Float32Array, out?: Float32A
       y = Math.min(0.995, Math.max(0.005, y + dy))
     }
     // A little of its own scatter, so a line of ash has a soft width and is not a wire.
-    let u = x * 2 - 1 + (homes[ho + 2] - 0.5) * 0.018, v = y * 2 - 1 + (homes[ho + 3] - 0.5) * 0.018
+    let u = x * 2 - 1 + (homes[ho + 2] - 0.5) * 0.034, v = y * 2 - 1 + (homes[ho + 3] - 0.5) * 0.034
     const r = plateRadius(u, v)
     if (r > ASH_REACH) { u *= ASH_REACH / r; v *= ASH_REACH / r }
     const ro = i * REST_STRIDE

@@ -6,7 +6,7 @@
  * silent, absurd, or dead on one of the plate's resonances.
  */
 import { describe, expect, it } from 'vitest'
-import { HOME_STRIDE, REST_STRIDE, energyAt, figureFor, grainHomes, pitchOf, plateTuning, settleGrains, type PlateNote } from '../../src/world/chime/figure'
+import { HOME_STRIDE, MAX_NOTES, REST_STRIDE, energyAt, figureFor, grainHomes, pitchOf, plateTuning, settleGrains, type PlateNote } from '../../src/world/chime/figure'
 
 describe('Chime ash figure', () => {
   it('writes the same sign for the same note, and nothing non-finite for any note', () => {
@@ -34,7 +34,7 @@ describe('Chime ash figure', () => {
         expect(Math.abs(restA[i * REST_STRIDE + 1])).toBeLessThanOrEqual(1)
         const e = energyAt(a, homes[i * HOME_STRIDE] * 0.5 + 0.5, homes[i * HOME_STRIDE + 1] * 0.5 + 0.5)
         expect(e).toBeGreaterThanOrEqual(0)
-        expect(e).toBeLessThanOrEqual(1.000001)
+        expect(e).toBeLessThanOrEqual(MAX_NOTES + 0.000001)
       }
     }
     // A different note is a different sign, and a silent plate has none.
