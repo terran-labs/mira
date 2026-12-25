@@ -3,6 +3,7 @@ import { rng } from '../noise'
 import { tile } from './biomeFloraAtlas'
 import { sunvaultFan, sunvaultWood } from './sunvaultShapes'
 import { dawnBlade, dawnStamen } from './dawnwheelShapes'
+import { harpPetal, harpPollen } from './emberHarpShapes'
 
 export const species = ['Sunvault', 'Ember Harp', 'Dawnwheel', 'Windbells'] as const
 export type Species = typeof species[number]
@@ -48,6 +49,9 @@ export function grow(name: Species, lod: Tier, seed: number) {
   function limb(path: (t: number) => T.Vector3, radius: (t: number) => number,
     w: number, h: number, from: T.ColorRepresentation, to: T.ColorRepresentation, ribs = 0, glow = 0, part: number | ((u: number, t: number) => number) = 0) {
     const axis = new V(1, 0, .17), side = new V(), tangent = new V()
+    // Eight flutes sampled on four sides all crest at once. Soften
+    // their relief in the middle and use the round envelope at range.
+    const relief = name === 'Ember Harp' ? detail(1, .45, 0) : 1
     let center = root
     patch(w, h, tile.rind, (u, t) => {
       if (u === 0) {
@@ -56,7 +60,8 @@ export function grow(name: Species, lod: Tier, seed: number) {
         side.crossVectors(tangent, axis).normalize()
         axis.crossVectors(side, tangent).normalize()
       }
-      const a = tau * u, flute = ribs ? cos(ribs * a + t * 2.3) : 0
+      const a = tau * u
+      const flute = ribs ? relief * cos(ribs * a + t * 2.3) : 0
       const r = radius(t) * (1 + flute * .127)
       const p = center.clone().addScaledVector(axis, r * cos(a)).addScaledVector(side, r * sin(a))
       return [p, C(from).lerp(C(to), t).multiplyScalar(.82 + flute * .23),
@@ -77,18 +82,21 @@ export function grow(name: Species, lod: Tier, seed: number) {
       joints.push([n, p.sub(near).normalize(), share])
     }
   }
-  function blade(w: number, h: number, region: number, sample: Sample) {
+  function blade(w: number, h: number, region: number, sample: Sample, inner: boolean) {
     if (name === 'Dawnwheel' && lod !== 0) return dawnBlade(lod, region, sample, vertex, faces)
+    if (name === 'Ember Harp' && lod !== 0) return harpPetal(lod, inner, sample, vertex, faces)
     patch(w, h, region, sample)
   }
   function drop(p: T.Vector3, r: number, h: number, color: number, glow: number) {
-    patch(detail(7, 4, 3), detail(5, 3, 2), tile.silk, (u, t) => [
+    const sample: Sample = (u, t) => [
       radial(p, tau * u, r * sin(PI * t) ** .72, h * (t - .5)),
       C(0x872337).lerp(C(color), t), C(glow).multiplyScalar(.67 + .75 * t), 1,
-    ])
+    ]
+    if (name === 'Ember Harp' && lod !== 0) return harpPollen(lod, sample, vertex, faces)
+    patch(detail(7, 4, 3), detail(5, 3, 2), tile.silk, sample)
   }
   function leaf(p: T.Vector3, a: number, reach: number, width: number, lift: number,
-    arch: number, twist: number, from: number, to: number, glow: number, region: number, w: number, h: number, heart = 0) {
+    arch: number, twist: number, from: number, to: number, glow: number, region: number, w: number, h: number, heart = 0, inner = false) {
     blade(w, h, region, (u, t) => {
       const s = 2 * u - 1, fan = region === tile.fan
       const bell = sin(PI * t)
@@ -100,19 +108,19 @@ export function grow(name: Species, lod: Tier, seed: number) {
       const color = C(from).lerp(C(to), t ** 1.35).multiplyScalar(.41 + .59 * Math.min(1, t * 2.6))
       if (!fan) color.lerp(C(region === tile.silk ? 0xffcb5c : 0xff9850), edge * .89)
       return [v, color, C(glow).multiplyScalar(.25 + .47 * t + .36 * edge), heart * (1 - t) ** 2]
-    })
+    }, inner)
   }
   function flower(center: T.Vector3, scale: number, big: boolean) {
-    const layers = big ? 3 : detail(2, 1, 1)
+    const layers = big ? 3 : 2
     for (let j = 0; j < layers; j++) {
-      const count = big ? 13 : detail(8, 6, 4)
+      const count = big ? 13 : 8
       for (let i = 0; i < count; i++) {
         const a = tau * i / count + j * golden
         const r = scale * (1 - .25 * j)
         leaf(center, a, r, r * (big ? .31 : .49), scale * (.29 + .29 * j + .074 * sin(a * 3)),
           scale * (.092 - .068 * j), .23 + .096 * j, 0x830843, [0xff2451, 0xff5828, 0xffc53e][j],
           [0xff1a20, 0xff5009, 0xff9921][j], tile.silk,
-          big ? detail(6, 4, 2) : detail(4, 2, 1), big ? detail(9, 5, 3) : detail(5, 3, 2), .5)
+          big ? 6 : 4, big ? 9 : 5, .5, j > 0)
       }
     }
     drop(center.clone().add(new V(0, .47 * scale, 0)), scale * .27, scale * 1.14, 0xffe873, 0xff970e)
@@ -181,12 +189,18 @@ export function grow(name: Species, lod: Tier, seed: number) {
       const spine = (t: number) => radial(root, a + .35 * t, i ? (.19 + .23 * i) * (1 - cos(PI * t)) : .13 * t,
         height * t, .21 * sin(t * tau))
       const r = (t: number) => (i ? .31 : .57) * (.66 + .53 * sin(PI * t) ** .65 + .27 * cos(3 * PI * t))
-      limb(spine, r, detail(24, 10, 4), detail(16, 9, 4), 0x123348, 0x56cfa0, 8, 0x26846a, (_, t) => BODY - .5 * foot(height * t))
-      if (lod === 0) for (let k = 1; k <= 9; k++) for (let j = 0; j < 5; j++) {
+      // Keep the fluted silhouette when straight chords span several ribs.
+      const envelope = detail(1, 1.055, 1.18)
+      limb(spine, t => r(t) * envelope, detail(24, 10, 4), detail(16, 8, 4),
+        0x123348, 0x56cfa0, 8, 0x26846a, (_, t) => BODY - .5 * foot(height * t))
+      if (lod !== 2) for (let k = 1; k <= 9; k++) for (let j = 0; j < 5; j++) {
         const t = k / 11, b = tau * j / 5 + t * 1.72
         const base = radial(spine(t), b, .86 * r(t), 0)
-        patch(2, 1, tile.sword, (u, v) => [radial(base, b, .18 * v, .265 * v,
-          (u - .5) * .105 * (1 - v)), C(0xffc361), C(0xb44309)])
+        const thorn: Sample = (u, v) => [radial(base, b, .18 * v, .265 * v,
+          (u - .5) * .105 * (1 - v)), C(0xffc361), C(0xb44309)]
+        if (lod === 0) patch(2, 1, tile.sword, thorn)
+        else faces.push(vertex(tile.sword, 0, 0, thorn(0, 0)), vertex(tile.sword, 1, 0, thorn(1, 0)),
+          vertex(tile.sword, .5, 1, thorn(.5, 1)))
       }
       flower(spine(1), i ? .64 : .92, false)
     }
