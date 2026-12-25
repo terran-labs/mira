@@ -124,7 +124,8 @@ describe.each([['desert', SEED], ['desert', 100028], ['badlands', SEED], ['swamp
 })
 
 // On v26.12.2504 a phone at Medium drew nobody on arrival in three of these worlds: the family stood past its draw distance (25 December 2026).
-describe.each([['volcanic', 107947, /^Basalt tortoise \d$/], ['volcanic', SEED, /^Basalt tortoise \d$/], ['desert', SEED, /^(Fennec fox|Jerboa)$/],
+// Volcanic 107947 was one of them. It has another start since #1009, with nobody ahead: Volcanic 12 has its family furthest out, at 72 m.
+describe.each([['volcanic', 12, /^Basalt tortoise \d$/], ['volcanic', SEED, /^Basalt tortoise \d$/], ['desert', SEED, /^(Fennec fox|Jerboa)$/],
   ['badlands', SEED, /^(Prairie dog (sentinel|west|east)|Burrowing owl)$/], ['swamp', SEED, /^Capybara( calf| with a passenger)?$/]] as const)('the family ahead on %s, seed %i, on a phone', (id, seed, kin) => {
   it('is drawn from the chase camera on arrival at every graphics level that draws animals, and not when animals are off', () => {
     params.set(qualityProfile.def.id, 1)

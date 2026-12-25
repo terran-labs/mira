@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { Vector3 } from 'three/webgpu'
 import { aerialMie, aerialRayleigh, aerialScattering } from '../../shared/previewParams'
 import { params } from '../../shared/params'
+import { wrapDelta } from '../../shared/wrap'
 import { PLANETS, applyPlanet } from '../../src/world/planets'
 import { aerialColumnMarched, aerialLive, aerialPerspective, createAerialResult, updateAerialLive, type AerialAir } from '../../src/world/sky/aerialPerspective'
 import { createAtmoState, updateAtmoState } from '../../src/world/sky/planetaryAtmo'
@@ -154,8 +155,9 @@ describe('aerial perspective', () => {
         const atmo = updateAtmoState(createAtmoState(), p, RADIUS, skyAtmoHeight.value, skyAtmoDensity.value, 8)
         for (let i = 0; i < 4; i++) {
           const s = spawnPointAt(sampler, i)
-          const eye = new Vector3(s.x, s.y + 3, s.z)
-          const dx = s.x - v.x, dz = s.z - v.z, d = Math.hypot(dx, dz) || 1
+          // The near way round the planet: straight across the map, Badlands 1's pads read 1361 m for 1180 (#1009).
+          const dx = wrapDelta(v.x, s.x, data.size), dz = wrapDelta(v.z, s.z, data.size), d = Math.hypot(dx, dz) || 1
+          const eye = new Vector3(v.x + dx, s.y + 3, v.z + dz)
           let rimH = 0, rimR = 0
           for (let r = 20; r < 400; r += 5) { const y = sampler.heightAt(v.x + dx / d * r, v.z + dz / d * r); if (y > rimH) { rimH = y; rimR = r } }
           const rim = new Vector3(v.x + dx / d * rimR, rimH, v.z + dz / d * rimR)
