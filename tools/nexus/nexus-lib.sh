@@ -26,7 +26,8 @@ killtree() { local c; for c in $(pgrep -P "$1" 2>/dev/null); do killtree "$c"; d
 # deadline <seconds>: tells what starts from here on when it will be stopped, in epoch seconds, as MIRA_HEAVY_DEADLINE. Whatever
 # can stop a job lowers it and nothing raises it, so a production tier sees the limit that will really meet it (#1103).
 deadline() { local at=$(($(date +%s) + ${1%.*})) had="${MIRA_HEAVY_DEADLINE:-}"; had="${had%.*}"; [ -n "$had" ] && [ "$had" -lt "$at" ] || export MIRA_HEAVY_DEADLINE="$at"; }
-# limit <seconds> <command...>: 124 if it had to be stopped.
+# limit <seconds> <command...>: 124 if it had to be stopped. The & starts the one program beside this clock. nexus-queue.py does
+# not read this file when it looks for runs that start several, so nothing else in here may run programs side by side.
 limit() {
   local max="$1" pid end; shift
   "$@" & pid=$!; end=$((SECONDS + max))

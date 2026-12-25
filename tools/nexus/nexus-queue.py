@@ -20,7 +20,7 @@
         so without being told, and `add` says it: a cost run, a film that asks for more than 20 minutes, and a capture
         or a run that asks for more and is a sweep or measures cost. A release operator's job never waits so.
         `add --alone ...` is for a capture or a run that measures frame cost in a scene of its own: like a cost run it
-        waits for the night, for its turn and for a load within the cores, and nothing of ours runs beside it
+        waits for the night, for its turn and for a load within the cores, and nothing of ours runs beside it. One a night
         `add --replaces <id> --by <thread id> ...` withdraws a waiting job of the same thread, issue and kind and takes
         over the time it has waited, for a new tip under another name. What that job had itself taken over it cannot
         pass on, and a mark does not go along. Under the same name on the same branch none of this is needed: `add`
@@ -54,8 +54,8 @@
   work [--hours H] [--memory GiB]   run jobs for H hours (default 10), then finish what is running
   drain                 the worker starts nothing more and ends with its last job. A new one may start at once
 
-Order: a release's suite and checks, then jobs marked next, and at night the long measurements that waited for it,
-then the rest, oldest first. A job for an issue named
+Order: a release's suite and checks, then at night the long measurements that waited for it, those that run alone
+first, then jobs marked next, then the rest, oldest first. A job for an issue named
 with accept counts as 30 minutes older than it is, so it goes ahead without ever holding an older job back for
 longer than that. Any job that has waited 90 minutes counts as one of those, and after three hours as marked next. A job's issue is the number in its name, or in its branch. A cost run keeps its place in
 that order like any other job. When its turn comes the worker starts nothing else, lets what is running finish,
@@ -146,6 +146,13 @@ RUNS_PAST_HELD = 2  # so many at once may pass a bigger job that waits for room,
 KEEP_FREE_RUN = 1  # beside a `run`: typechecks and named tests are small and somebody waits for each
 ASIDE_RETRY_S = float(os.environ.get('NEXUS_ASIDE_RETRY_S', 60))  # a cost run that stood aside is tried again this often, as well as whenever a job ends
 ASIDE_LIMIT_S = float(os.environ.get('NEXUS_ASIDE_LIMIT_S', 3600))  # after standing aside this long it ends as UNMEASURED, so its owner is woken. One held for the night has until the night ends
+# At night a cost run whose turn has come holds the line although the load is above the cores. Much of that load is our own,
+# and standing aside for it lets the next of our jobs start and make it again (the reviewer, 24 December 2026). Nothing else
+# starts then for HOLD_S at most, or until HOLD_EMPTY_S after our last job ended: a load that is still above the cores by
+# then belongs to other people, and the run stands aside. Once in HOLD_EVERY_S. On that day, 3,029 jobs, what ran at a
+# random moment had ended within 15 minutes nine times in ten, and after 5 in the middle.
+HOLD_S, HOLD_EMPTY_S, HOLD_EVERY_S = (float(os.environ.get(f'NEXUS_{name}_S') or s) for name, s in (('HOLD', 900), ('HOLD_EMPTY', 180), ('HOLD_EVERY', 3600)))
+ALONE_MOST = int(os.environ.get('NEXUS_ALONE_MOST') or 1)  # captures and runs a night with --alone (the coordinator, 24 December 2026)
 HEAD_START_S = 1800  # how much later than another job an accepted one may come and still go first
 # A job that has waited so long counts as accepted, and then as marked `next`, whoever sent it: on 24 December 2026 the
 # jobs of five issues that nobody had listed fell back all morning, until their builders asked by hand (#1066).
@@ -162,6 +169,8 @@ LOAD_LIMIT = float(os.environ.get('NEXUS_LOAD_LIMIT') or 2 * os.cpu_count())
 # that was not named, `wait` ends then with the reason, so that somebody decides.
 RELEASE_WAITS_S = float(os.environ.get('NEXUS_RELEASE_WAITS_S') or 900)
 GATE = ROOT / 'gate'  # what holds the line now and since when, written by the worker for `list`
+EMPTIES = ROOT / 'empties'  # the same for a job that is to run alone and waits for the others to end
+HELD = ROOT / 'held'  # written when a night cost run begins to hold the line, so that a new worker keeps to HOLD_EVERY_S too
 # Longer than the scripts' own limits, which stop the work itself; this one also covers a wait for a slot.
 LIMIT_S = {'suite': 2 * 3600, 'capture': 2 * 3600, 'film': 3 * 3600, 'cost': 3 * 3600, 'rest': 2 * 3600, 'run': 2 * 3600}
 
@@ -230,15 +239,19 @@ def describe(job):
 
 
 def rank(job, accept):
-    """Where a job stands: (class, time), smallest first, and the word for it. An accepted issue is a head start
+    """Where a job stands: (class, ..., time), smallest first, and the word for it. An accepted issue is a head start
     of HEAD_START_S and not a class of its own, so a job is never overtaken by one that came later than that."""
     if job.get('first') or job.get('branch') in listed('urgent') or (job['type'] in ('suite', 'rest') and re.match(r'release/', job.get('branch') or '')):
         return (0, job['added']), 'release'
     if waits_for_night(job):
+        if night_left() and job.get('aside_since', 0) >= night_hours()[0]:
+            return (3, job['added']), 'stood aside tonight and would not end in time any more: it ends UNMEASURED with the night'
         return (3, job['added']), 'waits for midnight' if not night_left() else 'waits for the next midnight, its limit would pass the end of this night'
+    if for_night(job):  # the night is theirs: before what is marked `next` or has waited long, and first those that need the box empty
+        return (1, 0 if alone(job) else 1, job['added']), 'next, at night'
     waited = time.time() - job['added']
-    if job.get('next') or waited > AGED_NEXT_S or for_night(job):
-        return (1, job['added']), 'next' if job.get('next') else 'next by age' if waited > AGED_NEXT_S else 'next, at night'
+    if job.get('next') or waited > AGED_NEXT_S:
+        return (1, job['added']), 'next' if job.get('next') else 'next by age'
     is_listed = {job['id'], *job.get('issues', ())} & accept
     if is_listed or waited > AGED_ACCEPT_S:
         return (2, job['added']), 'to accept' if is_listed else 'to accept by age'
@@ -252,10 +265,15 @@ def alone(job):
     return job['type'] == 'cost' or bool(job.get('alone'))
 
 
+def operators(job):
+    """Whether it is one of the release operator's, which no rule about the night holds."""
+    return bool(job.get('first') or job.get('by') and job['by'] in listed('operator'))
+
+
 def for_night(job):
     """Whether this is a long measurement: added with --night, or one by its kind, its limit and what it says of itself.
     The release operator's jobs are not held, whatever they are."""
-    if NIGHT == 'off' or job['type'] in ('suite', 'rest') or job.get('first') or job.get('by') and job['by'] in listed('operator'):
+    if NIGHT == 'off' or job['type'] in ('suite', 'rest') or operators(job):
         return False
     return bool(job.get('night') or alone(job) or asks(job) > LONG_S and (job['type'] == 'film' or MEASURES.search(f"{job.get('name', '')} {job['args'][-1]}")))
 
@@ -310,15 +328,15 @@ def change(jid, without=(), **more):
 def taken(job, on='here'):
     """Take a waiting job out of the line to start it, here or `away`. Its record is read again: somebody may have changed
     it since the worker read the line, and the older one must not be written over that. False when it is gone, or when it
-    says by now that it must not start in this place or at this hour. Then it stands in the line as before."""
+    says by now that it must not start in this place, at this hour or beside another. Then it stands in the line as before."""
     try:
         os.rename(WAITING / f"{job['id']}.json", RUNNING / f"{job['id']}.json")
     except FileNotFoundError:
         return False
-    now = json.loads((RUNNING / f"{job['id']}.json").read_text())
+    now, was = json.loads((RUNNING / f"{job['id']}.json").read_text()), alone(job)
     job.clear()
     job.update(now)
-    if job.get('away' if on == 'here' else 'here') or waits_for_night(job):
+    if job.get('away' if on == 'here' else 'here') or waits_for_night(job) or alone(job) and not was:
         wait_again(job)
         return False
     return True
@@ -454,6 +472,12 @@ def add(kind, args, by=None, base=False, here=False, away=False, night=False, lo
         if not by or old.get('by') != by or old['type'] != kind or lane(old) != lane(job):
             sys.exit(f"{replaces} is a {old['type']} of {lane(old)}, added {'by ' + old['by'] if old.get('by') else 'without --by'}. A job replaces only one of its own thread, issue and kind, so nothing was added")
         take_place(job, old)
+    if lone and kind != 'cost' and not operators(job):
+        tonight = night_hours()[0] if night_left() else time.time()
+        others = [j for d in (WAITING, RUNNING) for j in jobs(d) if not (j['id'] == replaces or d == WAITING and (j.get('type'), j.get('name')) == (kind, job['name']) and (j['args'] == args or job['branch'] and j.get('branch') == job['branch']))]
+        others = [j for j in others + [j for j in ended(DAY_S / 2) if j.get('started', 0) >= tonight] if j.get('alone') and j['type'] != 'cost' and not operators(j)]
+        if len(others) >= ALONE_MOST:
+            sys.exit(f"{others[0]['id']} has the place of this night, and there is one job a night with --alone, so nothing was added. It can go in with --night, beside other jobs, or the coordinator allows one more: then add it with NEXUS_ALONE_MOST={len(others) + 1} in front")
     older = []  # withdrawn below, as the one it `replaces`: once nothing can refuse the new job any more
     for old in jobs(WAITING):
         if old['id'] == replaces and old['args'] != args:
@@ -556,6 +580,12 @@ def show():
         gate = json.loads(GATE.read_text())
         if time.time() - gate['seen'] < 60:  # an older one was left by a worker that is gone
             print(f"held since {time.strftime('%H:%M', time.localtime(gate['since']))}: {gate['why']}. No new job starts until that clears, except in the fast lane; what is running finishes")
+    except (OSError, ValueError, KeyError):
+        pass
+    try:
+        empties = json.loads(EMPTIES.read_text())
+        if time.time() - empties['seen'] < 10:
+            print(f"held since {time.strftime('%H:%M', time.localtime(empties['since']))} for {empties['id']}, which runs alone: nothing else starts, and {empties['running']} running finish")
     except (OSError, ValueError, KeyError):
         pass
 
@@ -853,19 +883,27 @@ def outside():
     return found
 
 
+def load_word(job):
+    return 'NEXUS COST LOAD' if job['type'] == 'cost' else 'NEXUS ALONE LOAD'
+
+
+def gave_way(job):
+    return f" cut={job['cut']}" if job.get('cut') else ''  # so many times a release cut it off, and it began again
+
+
 def load_note(job, text):
-    """The last line of a cost run's result: the one-minute load when it got the box to itself (nexus-alone.py
-    says it) and when it ended (the worker reads it). A frame cost taken while either was above the number of
+    """The last line of a cost run's result: the one-minute load when it got the box to itself (nexus-alone.py says it, or
+    the worker for one added with --alone) and when it ended (the worker reads it). A frame cost taken while either was above the number of
     cores is not a measurement, and neither is one that never got the box."""
-    began = re.findall(r'nothing else of ours is running, load ([\d.]+)', text)
+    began = re.findall(r'nothing else of ours is running, load ([\d.]+)', text) if job['type'] == 'cost' else [job['load_start']] if 'load_start' in job else []
     after, cores = job.get('load_after'), os.cpu_count()
     if not began or after is None:
         job['unmeasured'] = True
-        return 'NEXUS COST LOAD not recorded, it did not run to its end alone: UNMEASURED'
+        return f'{load_word(job)} not recorded, it did not run to its end alone: UNMEASURED'
     before = float(began[-1])
     job.update(load_before=before, unmeasured=max(before, after) > cores)
     verdict = f'UNMEASURED, the load was above the {cores} cores' if job['unmeasured'] else 'measured'
-    return f"NEXUS COST LOAD before={before:.1f} after={after:.1f} cores={cores} aside={job.get('aside_s', 0) / 60:.0f}min: {verdict}"
+    return f"{load_word(job)} before={before:.1f} after={after:.1f} cores={cores} aside={job.get('aside_s', 0) / 60:.0f}min{gave_way(job)}: {verdict}"
 
 
 def never_calm(job):
@@ -875,7 +913,7 @@ def never_calm(job):
     except FileNotFoundError:
         return  # dropped a moment ago
     job['unmeasured'] = True
-    finish(job, None, 'unmeasured', f"NEXUS COST LOAD it stood aside for {(time.time() - job['aside_since']) / 60:.0f} minutes{', until the night ended,' if for_night(job) else ''} and the load stayed above the {os.cpu_count()} cores (now {load_now():.0f}): UNMEASURED")
+    finish(job, None, 'unmeasured', f"{load_word(job)} it stood aside for {(job.get('aside_s', 0) + time.time() - job['aside_since']) / 60:.0f} minutes{', until the night ended,' if for_night(job) else ''} and the load stayed above the {os.cpu_count()} cores (now {load_now():.0f}){gave_way(job)}: UNMEASURED")
 
 
 ANSI = re.compile(r'\x1b\[[0-9;]*[A-Za-z]')
@@ -944,7 +982,7 @@ def tell_ended(since=None, most_lines=200):
 def finish(job, log, rc, note='', ended_by=None):
     job.update(rc=rc, finished=time.time())
     text = Path(log).read_text(errors='replace') if log and Path(log).exists() else note
-    if job.get('type') == 'cost' and log:
+    if 'type' in job and alone(job) and log:
         text = text.rstrip('\n') + '\n' + load_note(job, text) + '\n'
     # What to send home: the log, and the folder the capture or cost run says it wrote.
     kept = re.findall(r'^NEXUS (?:CAPTURE|COST) .*out=(\S+)$', text, re.M)
@@ -1180,7 +1218,9 @@ def work(hours, memory):
     lock.flush()
     drain = ROOT / f'drain-{os.getpid()}'
     stopping, lost, looked = [], {}, 0
-    aside, ended = {}, 0  # cost runs that stood aside, and how many of our jobs have ended
+    aside, over = {}, 0  # cost runs that stood aside, and how many of our jobs have ended
+    hold, held_at = None, HELD.stat().st_mtime if HELD.exists() else 0  # the cost run that holds the line now, and when one last began to
+    emptying = None  # since when the box is emptied for a job that is to run alone
     gate = None  # since when nothing starts because of the load
     for s in (signal.SIGTERM, signal.SIGINT):
         signal.signal(s, lambda sig, _f: stopping.append(sig))
@@ -1198,7 +1238,7 @@ def work(hours, memory):
             return False
         if job.get('aside_since'):
             job['aside_s'] = job.get('aside_s', 0) + round(time.time() - job.pop('aside_since'))
-        job.update(started=time.time(), worker=os.getpid(), **({'fast': True} if fast else {}))
+        job.update(started=time.time(), worker=os.getpid(), **({'fast': True} if fast else {}), **({'load_start': load_now()} if alone(job) else {}))
         put(RUNNING / f'{jid}.json', job)
         log = RESULTS / f'{jid}.log'
         env = {**os.environ, 'NEXUS_QUEUE_JOB': jid, 'MIRA_HEAVY_PRIORITY': '1' if rank(job, accept)[0][0] == 0 else '0'}  # first in line for a slot too
@@ -1241,11 +1281,11 @@ def work(hours, memory):
                 print(f"[queue {time.strftime('%H:%M:%S')}] {jid} was still going after {FAST_LIMIT_S:.0f} s in the fast lane and waits again in the ordinary line", flush=True)
                 continue
             if child.poll() is not None:
-                if job['type'] == 'cost' and not late and not stopping:
+                if alone(job) and not late and not stopping:
                     job['load_after'] = load_now()  # within two seconds of its end
                 finish(job, log, 'time limit' if late else child.returncode)
                 del live[jid]
-                ended += 1
+                over += 1
         ending = time.time() > until or drain.exists()
         if ending and lock:
             lock.close()  # the next worker may start while this one finishes its jobs
@@ -1282,10 +1322,18 @@ def work(hours, memory):
                         os.killpg(child.pid, signal.SIGKILL)
                         child.wait()
                     del live[jid]
-                    wait_again({k: v for k, v in job.items() if k not in ('worker', 'pid', 'started')})
+                    wait_again({**{k: v for k, v in job.items() if k not in ('worker', 'pid', 'started')}, 'cut': job.get('cut', 0) + 1})
                     kinds.remove('cost')
                     print(f"[queue {time.strftime('%H:%M:%S')}] {jid} was cut off for {release[0]['id']} and waits again", flush=True)
-            line, cost_next = order, False
+            line, cost_next = order, None  # the job that the box is emptied for
+            if hold:
+                hold['empty'] = None if kinds else hold['empty'] or time.time()
+                cost_next = next((j for j in order if j['id'] == hold['id']), None)
+                if not cost_next:  # it has started, or was dropped
+                    hold = None
+                elif time.time() - held_at > HOLD_S or hold['empty'] and time.time() - hold['empty'] > HOLD_EMPTY_S:
+                    print(f"[queue {time.strftime('%H:%M:%S')}] {hold['id']} held the line for {(time.time() - held_at) / 60:.0f} minutes: load {load_now():.0f}, {len(kinds)} of ours still running", flush=True)
+                    hold = cost_next = None
             if why:
                 if not gate or gate['by'] != by:  # once for each hold, and again when what holds it changes
                     print(f"[queue {time.strftime('%H:%M:%S')}] held: {why}, so no new job starts; {len(kinds)} running finish, {len(order)} wait", flush=True)
@@ -1299,6 +1347,8 @@ def work(hours, memory):
             ahead = False  # does a job that goes before this one still wait?
             for job in order:
                 kind = job['type']
+                if cost_next and job['id'] != cost_next['id'] and not (for_night(cost_next) and (operators(job) or rank(job, accept)[0][0] == 0)):
+                    continue  # what goes before it has had its turn above, and at night the release operator's jobs go on
                 if held and (kind != 'run' or kinds.count('run') >= RUNS_PAST_HELD):
                     ahead = True
                     continue
@@ -1313,7 +1363,7 @@ def work(hours, memory):
                     # the lanes, and a suite that had started but not yet taken its slot would be shut out until the
                     # measurement ends, which is why nothing of ours may be running when it starts.
                     jid = job['id']
-                    if isinstance(aside.get(jid), tuple) and aside[jid][0] == ended and time.time() < aside[jid][1]:
+                    if isinstance(aside.get(jid), tuple) and aside[jid][0] == over and time.time() < aside[jid][1]:
                         continue  # it stood aside, and no job of ours has ended since
                     if ahead:
                         continue
@@ -1330,6 +1380,14 @@ def work(hours, memory):
                     # its turn, before the queue is held for it, and again at the moment it would start.
                     load = load_now()
                     if load > os.cpu_count():
+                        if not hold and for_night(job) and time.time() - held_at > HOLD_EVERY_S:
+                            hold, held_at = {'id': jid, 'empty': None}, time.time()
+                            HELD.touch()
+                            aside.pop(jid, None)
+                            print(f"[queue {time.strftime('%H:%M:%S')}] {jid} holds the line for {HOLD_S / 60:.0f} minutes at most: load {load:.0f} on {os.cpu_count()} cores, {len(kinds)} of ours running", flush=True)
+                        if hold and hold['id'] == jid:
+                            cost_next = job
+                            continue
                         since = job.setdefault('aside_since', time.time())
                         if time.time() - since > ASIDE_LIMIT_S and not for_night(job):  # at night it has until the night ends
                             never_calm(job)
@@ -1340,11 +1398,11 @@ def work(hours, memory):
                             print(f"[queue {time.strftime('%H:%M:%S')}] {jid} stands aside: load {load:.0f} on {os.cpu_count()} cores, so it would not be a measurement", flush=True)
                         # Tried again when a job this worker started ends, and every ASIDE_RETRY_S besides, which covers
                         # an empty line and jobs that another worker is finishing.
-                        aside[jid] = (ended, time.time() + ASIDE_RETRY_S)
+                        aside[jid] = (over, time.time() + ASIDE_RETRY_S)
                         continue
                     if kinds:
-                        cost_next = True
-                        break
+                        cost_next = job
+                        continue
                     aside.pop(jid, None)
                 else:
                     fits = room(kind, kinds, fresh, box, memory)
@@ -1370,6 +1428,11 @@ def work(hours, memory):
                         break
                     if may_be_fast(job):
                         start(job, accept, kinds, fresh, fast=True)
+            if cost_next:
+                emptying = emptying or time.time()
+                put(EMPTIES, {'since': emptying, 'id': cost_next['id'], 'running': len(kinds), 'seen': time.time()})
+            else:
+                emptying = None
         time.sleep(2)
     drain.unlink(missing_ok=True)
     if gate:
