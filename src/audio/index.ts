@@ -24,8 +24,6 @@ import { CUE_NEAR, HORN_HZ, HORN_MAJOR, HORN_MINOR, synthCue, type Cue, type Cue
 import { HORN_LONGEST, HornVoice } from './HornVoice'
 import { HORN_HOLD_MS, HORN_HZ_MAX, HORN_HZ_MIN } from '../../shared/protocol'
 import { hornLevel } from './params'
-/** The local player's place among the horns sounding. Players in a room are numbered from 1. */
-const OWN_HORN = 0
 /** The most horns held at once that are worth hearing: a crowd leaning on them must leave room for everything else. */
 const HORNS_AT_ONCE = 6
 interface HeldHorn {
@@ -37,6 +35,8 @@ interface HeldHorn {
   minor: boolean
   /** Which part of the chord it takes (`convoyHorn`). */
   part: number
+  /** The note of the bots' tune it has filled in, as a scale degree: then it keeps to that and no chord. */
+  degree?: number
   /** Where it is, for another player's. */
   at?: () => Position | undefined
   node: AudioNode
@@ -62,6 +62,8 @@ const TUNE_LEVEL = .8
 const TUNE_SOLO_LEVEL = 1.13
 /** Metres past which a bot tune's horn is too faint to be worth making. */
 const TUNE_REACH = 250
+/** Metres from the first bot within which a honk can fill the gap it left in a tune: as near as they play to anybody. */
+const TUNE_JOIN = 80
 /** Metres above the surface at which a vehicle's bottom counts as going in (issue 498). */
 const ENTRY_BAND=.3
 /**
@@ -126,7 +128,7 @@ import { synthYetiVoice } from './YetiVoice'
 import { landmarkResonance } from '../world/terrain/landmarkResonance'
 import { senseConvoy, senseRelief, type ConvoyVoice } from './scoreSenses'
 import { botTunes, hornConvoy } from './params'
-import { HornBandPlayer, hornTune, replyLift, type HornPlayer, type HornSound } from './hornTunes'
+import { HornBandPlayer, hornTune, OWN_HORN, replyLift, type HornPlayer, type HornSound } from './hornTunes'
 import { MODES } from './score/Composer'
 import { worldThemeFor } from './score/WorldThemes'
 import { audioContext, declareAudioSession, hadGesture, markSoundStarted, onGesture } from './unlock'
@@ -341,7 +343,7 @@ export class GameAudio implements System {
   }
   private readonly idle: number
   private readonly onGesture = () => {
-    if (this.disposed || this.paused || (this.context && this.silenced)) return
+    if (this.disposed || (this.paused && !this.speechHoldsClock) || (this.context && this.silenced)) return
     const context = this.context ?? this.pending ?? audioContext()
     if (context && context.state !== 'running') void context.resume().catch(() => {})
     if (!this.context) void this.unlock().catch(error => this.errors.push(String(error)))
@@ -361,8 +363,11 @@ export class GameAudio implements System {
     this.rollingSample = undefined
     this.stopRoomArrival?.()
     this.score?.synth.setLevel(0, AUDIO_BG_FADE_OUT)
+    this.levelSpeech(AUDIO_BG_FADE_OUT / AUDIO_FADE_TAU_DIVISOR)
     clearTimeout(this.bgTimer)
     const context = this.context
+    // Hidden during a pause that kept the clock for speech: stop it once speech has faded.
+    if (this.paused) this.bgTimer = setTimeout(() => this.syncPausedClock(), AUDIO_BG_FADE_OUT * 1000 + 80)
     if (!context || !this.master || this.paused || this.silenced) return
     const now = context.currentTime
     scheduleMasterFadeOut(this.master.gain, now, AUDIO_BG_FADE_OUT)
@@ -380,6 +385,9 @@ export class GameAudio implements System {
     this.backgrounded = false
     clearTimeout(this.bgTimer)
     this.score?.synth.setLevel(1, AUDIO_BG_FADE_IN)
+    this.levelSpeech(AUDIO_BG_FADE_IN / 4)
+    // Back on a page the player had paused: speech needs its clock again.
+    this.syncPausedClock()
     const context = this.context
     if (!context || !this.master || this.paused || this.silenced) return
     const rise = () => {
@@ -568,6 +576,11 @@ export class GameAudio implements System {
     // already running (a key or tap during loading), and nothing may sound at full level meanwhile.
     this.master = context.createGain(); this.master.gain.value = 0
     this.master.connect(limiter).connect(ceiling)
+    // Room voice joins at the limiter, beside master and not through it (#966): master's gain is
+    // the arrival, pause and background fade, and a paused player still hears the room. Speech
+    // keeps the limiter, the ceiling, the meter and the loading hold.
+    this.speechBus = context.createGain(); this.speechBus.gain.value = this.silenced || this.backgrounded ? 0 : masterVolume.value
+    this.speechBus.connect(limiter)
     this.connectLoadingOutput(context, ceiling, this.meter)
     this.worldOut = context.createGain(); this.worldOut.connect(this.submerge).connect(this.master)
     this.music = context.createGain(); this.music.gain.value = musicMuted.value ? 0 : musicVolume.value * (this.enabled ? 1 : LOBBY_LIFT)
@@ -621,6 +634,7 @@ export class GameAudio implements System {
     this.engine?.dispose(true); this.engine=undefined; this.world=undefined
     this.cavernAcoustics?.dispose(); this.cavernAcoustics=undefined
     this.vehicleImpactCeiling?.dispose(); this.vehicleImpactCeiling=undefined
+    this.speechBus?.disconnect(); this.speechBus = undefined; this.speechCount = 0
     for(const bus of [this.master,this.worldOut,this.music,this.labMusic,this.effects,this.engineBus,this.cueBus,this.uiCueBus,this.worldBus,this.remoteBus])bus?.disconnect()
     this.master=this.worldOut=this.music=this.labMusic=this.effects=this.engineBus=this.cueBus=this.uiCueBus=this.worldBus=this.remoteBus=undefined
     if (this.acoustics) {
@@ -794,6 +808,33 @@ export class GameAudio implements System {
   private hushTimer?: ReturnType<typeof setTimeout>
   private scoreTimer?: ReturnType<typeof setTimeout>
   get isPaused(): boolean { return this.paused }
+  /** Where received speech plays: beside master, so the pause fade does not silence it (#966). */
+  private speechBus?: GainNode
+  /** Speech streams attached now (attachSpeech). */
+  private speechCount = 0
+  /**
+   * The player's own pause keeps voice (#966). Speech plays on the audio clock, so while the page
+   * is visible and someone's speech is attached, a pause fades the game to silence but leaves the
+   * clock running. With nobody attached the clock stops, as it always did. A hidden page stops it
+   * whoever is attached (the microphone stops then too), and so does the game's own mute.
+   */
+  private get speechHoldsClock(): boolean { return this.speechCount > 0 && !this.backgrounded && !this.silenced }
+  /** Paused, and something the clock rule reads has changed: start or stop the clock to match. */
+  private syncPausedClock(): void {
+    const context = this.context
+    if (!context || !this.paused || this.disposed) return
+    if (this.speechHoldsClock) { if (context.state !== 'running') void context.resume().catch(() => {}) }
+    // A pause still fading stops the clock itself when its fade is done.
+    else if (context.state === 'running' && this.pauseTimer === undefined) void context.suspend().catch(() => {})
+  }
+  /** Speech follows the master volume and the game mute, paused or not, and fades out with a hidden page. */
+  private levelSpeech(tau: number): void {
+    const bus = this.speechBus
+    if (!bus) return
+    const now = bus.context.currentTime
+    holdGain(bus.gain, now)
+    bus.gain.setTargetAtTime(this.silenced || this.backgrounded ? 0 : masterVolume.value, now, tau)
+  }
   /**
    * The game is paused (a second Escape, or the tab went to the background): smoothly fade the
    * whole mix to silence with a logarithmic curve, then stop the audio clock so worklets use
@@ -817,28 +858,33 @@ export class GameAudio implements System {
     const now = context.currentTime
     scheduleMasterFadeOut(this.master.gain, now, seconds)
     if (seconds <= 0) {
+      this.pauseTimer = undefined
       this.crashes.reset(); this.sweepScrapes(true, true)
-      void context.suspend().catch(() => {})
+      this.syncPausedClock()
       return
     }
     this.pauseTimer = setTimeout(() => {
+      this.pauseTimer = undefined
       if (!this.paused || this.disposed) return
       this.crashes.reset(); this.sweepScrapes(true, false)
-      void context.suspend().catch(() => {})
+      this.syncPausedClock()
     }, seconds * 1000 + 80)
   }
   /** Back from a pause: start the clock, then smoothly bring the mix up from silence (#543). */
   resume(seconds = AUDIO_BG_FADE_IN): void {
     if (!this.paused || this.disposed) return
-    this.paused = false; clearTimeout(this.pauseTimer)
+    this.paused = false; clearTimeout(this.pauseTimer); this.pauseTimer = undefined
     const context = this.context
     if (!context || !this.master) return
-    if (this.silenced) { this.hushed = true; return }
+    // Muted in the last moment of a pause that kept the clock for speech: the clock stops here.
+    if (this.silenced) { this.hushed = true; void context.suspend()?.catch(() => {}); return }
     // Unmuting while paused leaves `hushed` from before the pause; clear it now so update() runs.
     this.hushed = false
     clearTimeout(this.hushTimer)
     const rise = () => {
       if (this.paused || this.backgrounded || this.disposed || !this.master) return
+      // The clock may have run on through the pause for speech (#966).
+      this.score?.pickUp?.()
       const now = context.currentTime
       this.master.gain.cancelScheduledValues(now); this.master.gain.setValueAtTime(0, now)
       scheduleMasterFadeIn(this.master.gain, now, muted.value ? 0 : masterVolume.value, seconds)
@@ -857,6 +903,9 @@ export class GameAudio implements System {
     clearTimeout(this.hushTimer)
     if (this.paused) {
       if (!this.silenced) this.hushed = false
+      // Muting lets speech reach silence first; unmuting starts the clock at once.
+      if (this.silenced) this.hushTimer = setTimeout(() => this.syncPausedClock(), 200)
+      else this.syncPausedClock()
       return
     }
     if (this.silenced) {
@@ -908,6 +957,7 @@ export class GameAudio implements System {
       holdGain(this.master!.gain, now)
       this.master!.gain.setTargetAtTime(muted.value ? 0 : masterVolume.value, now, 0.03)
     }
+    this.levelSpeech(0.03)
     holdGain(this.music!.gain, now)
     this.music!.gain.setTargetAtTime(musicMuted.value ? 0 : musicVolume.value * (this.enabled ? 1 : LOBBY_LIFT), now, this.mixedFor === this.enabled ? 0.03 : 0.8)
     this.mixedFor = this.enabled
@@ -923,13 +973,17 @@ export class GameAudio implements System {
   get cueOutput(): GainNode | undefined { return this.uiCueBus }
 
   /**
-   * Spatial speech uses the game listener. Global speech goes straight to the master.
+   * Spatial speech uses the game listener. Global speech goes straight to the speech bus. Both
+   * keep playing through the player's own pause (speechHoldsClock).
    * Pass muted=true to silence either channel. A missing position also silences spatial speech.
    */
   attachSpeech(stream: MediaStream) {
     const context = this.context
-    const master = this.master
-    if (!context || !master) return
+    const bus = this.speechBus
+    if (!context || !bus) return
+    this.speechCount++
+    this.syncPausedClock()
+    let attached = true
     const listenerPosition = this.position
     const getWorldSize = () => this.worldSize()
     const source = context.createMediaStreamSource(stream)
@@ -945,7 +999,7 @@ export class GameAudio implements System {
     panner.panningModel = panningModel()
     // Speech uses its own rolloff curve. The panner supplies direction only.
     panner.rolloffFactor = 0
-    panner.connect(master)
+    panner.connect(bus)
     source.connect(gain)
     let routedChannel: VoiceChannel = 'spatial'
     let targetGain: number | undefined
@@ -986,7 +1040,7 @@ export class GameAudio implements System {
 
         if (channel !== routedChannel) {
           gain.disconnect()
-          gain.connect(channel === 'global' ? master : panner)
+          gain.connect(channel === 'global' ? bus : panner)
           routedChannel = channel
         }
 
@@ -1010,13 +1064,18 @@ export class GameAudio implements System {
           targetGain = level
         }
       },
-      dispose() {
+      dispose: () => {
         playback.pause()
         playback.srcObject = null
         source.disconnect()
         analyser.disconnect()
         gain.disconnect()
         panner.disconnect()
+        // Once per speaker, and never against a graph built after this one was dropped.
+        if (!attached || this.speechBus !== bus) return
+        attached = false
+        this.speechCount--
+        this.syncPausedClock()
       },
     }
   }
@@ -1051,7 +1110,8 @@ export class GameAudio implements System {
    * `options.seconds` stretches the building swoosh to the length of the spawn hold.
    */
   play(sound: Sound, position?: Position, options?: CueOptions): void {
-    if (this.loadingHolds > 0 || this.context?.state !== 'running' || this.cueStops.size >= ACTION_TRANSIENT_LIMIT) return
+    // Paused too: the clock can run through a pause for voice (speechHoldsClock), and the mix is silent.
+    if (this.paused || this.loadingHolds > 0 || this.context?.state !== 'running' || this.cueStops.size >= ACTION_TRANSIENT_LIMIT) return
     // A tag beam near the listener is what the score hears as a chase. A tag counts for more.
     if (this.enabled && sound !== 'materialize') {
       let near = 1
@@ -1168,6 +1228,7 @@ export class GameAudio implements System {
     const gain = this.contacts.admit(other ?? 'relayed', strength, now)
     if (!gain) return
     this.crashes.suppress()
+    hapticPulse(landingFeel(closing))
     const impactCeiling = this.vehicleImpactCeiling
     const ceilingBus = impactCeiling?.input
     impactCeiling?.retain()
@@ -1401,9 +1462,14 @@ export class GameAudio implements System {
     o.delay = time - this.context!.currentTime; o.seconds = seconds; o.level = hornLevel.value * (alone ? TUNE_SOLO_LEVEL : TUNE_LEVEL) * (first && finitePos(first) ? replyLift(this.distanceTo(first), away) : 1)
     this.cue('horn', at, o, true)
   }
-  /** Metres from the listener to the nearest image of `at`. */
-  private distanceTo(at: Position): number {
-    const size = this.worldSize(), here = this.position
+  /** Horn `from` sounds at `at`: the note of the bots' tune it fills in, if they are close by and have left it one. */
+  private tuneHonk(from: number, at: Position): number | undefined {
+    const first = this.tunes?.first?.()
+    return first && finitePos(first) && this.distanceTo(first, at) < TUNE_JOIN ? this.tunes.honk(from, this.context!.currentTime) : undefined
+  }
+  /** Metres from the listener, or from `here`, to the nearest image of `at`. */
+  private distanceTo(at: Position, here: Position = this.position): number {
+    const size = this.worldSize()
     return Math.hypot((size > 0 ? nearestImage(at.x, here.x, size) : at.x) - here.x, at.y - here.y, (size > 0 ? nearestImage(at.z, here.z, size) : at.z) - here.z)
   }
   /** With no music, G major: the pitch the plain horn has then. */
@@ -1411,7 +1477,7 @@ export class GameAudio implements System {
     return this.score?.degreeHz(degree) ??
       HORN_HZ * 2 ** ((MODES.major[((degree % 7) + 7) % 7] + 12 * Math.floor(degree / 7)) / 12)
   }
-  private readonly tuneStep = (time: number, seconds: number, position: number): void => this.tunes.step(time, seconds, position, this.tuneSound)
+  private readonly tuneStep = (time: number, seconds: number, position: number): void => this.tunes.step(time, seconds, position, this.tuneSound, this.context!.currentTime)
   /** Each frame, before the music schedules its next sixteenths. */
   private updateTunes(now: number): void {
     const score = this.score, playing = this.tunes?.playing === true
@@ -1449,7 +1515,9 @@ export class GameAudio implements System {
     const route = this.cueRoute('horn', position, at !== undefined)
     if (!route) return
     const horn: HeldHorn = { voice: undefined!, sent: hz, root: this.score?.hornHz ?? hz, minor: this.score?.hornMinor === true, part: hornConvoy.value ? part : 0, at, node: route.node }
+    horn.degree = this.tuneHonk(from, position ?? this.position)
     const note: CueOptions = convoyHorn(horn.part, horn.root, horn.minor, {})
+    if (horn.degree !== undefined) { note.hz = this.tuneHz(horn.degree); note.ratio = this.tuneHz(horn.degree + 2) / note.hz }
     note.level = hornLevel.value
     const stop = () => horn.voice.stop()
     horn.voice = new HornVoice(this.context!, route.node, note, longest, () => {
@@ -1466,6 +1534,11 @@ export class GameAudio implements System {
         const at = this.enabled ? horn.at() : undefined
         if (!at) { horn.voice.release(); continue }
         this.placePanner(horn.node, at)
+      }
+      if (horn.degree !== undefined) {
+        if (this.tunes?.playing) continue
+        // The tune is over: back to the chord.
+        horn.degree = undefined; horn.root = NaN
       }
       const root = this.score?.hornHz ?? horn.sent, minor = this.score?.hornMinor === true
       if (root === horn.root && minor === horn.minor) continue
@@ -1817,7 +1890,9 @@ export class GameAudio implements System {
         if (v.landedThisStep) this.crashes.suppress()
         localVel = v.body.linvel()
         const lost = this.crashes.step(v.body.translation(), localVel, dt)
-        if (lost && v.wheelsGrounded > 0) { this.impact(lost, v.object.position, this.groundImpact(v.object.position), v.kind); hapticPulse(landingFeel(lost)) }
+        // Afloat, in the air or on its roof, a sudden change of speed may be a tow or a thruster: it was a
+        // crash if the hull is against something.
+        if (lost && (v.wheelsGrounded > 0 || (this.crashes.slowed && v.touchingSolid()))) { this.impact(lost, v.object.position, this.groundImpact(v.object.position), v.kind); hapticPulse(landingFeel(lost)) }
       } else this.crashes.reset()
       if (localOk) this.vehicleEvents(v, true, now, localVel)
     }

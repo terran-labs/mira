@@ -8,7 +8,6 @@ import { afterEach, describe, expect, it } from 'vitest'
 import type { CoveredWarm, Game } from '../../src/core/Game'
 import { shaderF16Enabled } from '../../src/core/shaderF16'
 import { ZorbShield, warmZorbShields } from '../../src/vehicles/zorb'
-import { glowsFadedWithWater } from '../../src/world/water/glowSight'
 import { shaderScopeErrors, validateShaderMesh } from '../lib/shaderScope'
 
 type Built = {

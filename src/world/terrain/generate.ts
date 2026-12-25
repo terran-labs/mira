@@ -22,6 +22,7 @@
  * Rapier or the DOM, so it runs in tests, a worker or a server unchanged. See noise.ts for
  * the determinism rules this file must follow.
  */
+import { sealSeam } from './sampler'
 import { hasPonds, pondPass, sculptPass, type SculptStamp } from './sculpt'
 import { keepOffPass, scatterPass, type KeepOut, type ScatterStamp } from './scatter'
 import { playerRiversPass, playerRoadsPass, type PathTuning, type PlayerPaths } from './playerPaths'
@@ -340,6 +341,13 @@ export interface TerrainData {
   lava: LavaFeatures
   /** Fire, ember and smoke emitter positions, filled by the vents pass. See lava.ts. */
   vents: Vent[]
+  /** The player's own work is on this world: ground, roads, water, plants or pieces (#542). */
+  shaped?: true
+  /**
+   * The same world with none of that on it. What a shaped world's scenery is laid on, so a stroke
+   * moves only what it touches (madeGround.ts). Absent on a world nobody has shaped, which is its own.
+   */
+  made?: TerrainData
   /** Trees, five numbers each: x, y, z, scale, species. Filled by the forest pass. */
   trees: Float32Array
   /** Each retained tree's accepted slot before grove compaction. Absent when slots are unchanged. */
@@ -414,6 +422,8 @@ export interface GenerateOptions {
   /** Roads and rivers the player laid (playerPaths.ts), with the tuning they are laid by. */
   paths?: PlayerPaths
   pathTuning?: PathTuning
+  /** On a shaped world, make the unshaped one too (TerrainData.made): for whoever does not already hold it. */
+  made?: boolean
   /** Called as each pass finishes, with its name: the terrain worker reports it is still at work (#840). */
   onPass?: (name: string) => void
 }
@@ -1600,7 +1610,8 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
   let t = now()
   const terrainSettings = { ...terrainGenerationSettings(settings) }
   // Composed from core world traits (rev 0 & rev 1 identical), then the player's own passes.
-  const { planet, after } = options.passes ? { planet: options.passes, after: [] } : splitPasses(passesForWorld({ settings: terrainSettings }), options)
+  const base = options.passes ?? passesForWorld({ settings: terrainSettings })
+  const { planet, after } = options.passes ? { planet: base, after: [] } : splitPasses(base, options)
   const run = (data: TerrainData, passes: readonly TerrainPass[]): void => {
     for (const pass of passes) {
       t = now()
@@ -1609,12 +1620,22 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
       options.onPass?.(pass.name)
     }
   }
-  const finish = (data: TerrainData): TerrainData => {
-    run(data, after)
+  const complete = (data: TerrainData, passes: readonly TerrainPass[]): TerrainData => {
+    run(data, passes)
     // The sea renderer, maps and vehicle effects use the world's actual dry setting.
     data.settings.dry = settings.dry
     // Water lookups wrap across the tile's edge (lava.ts lavaSurfaceAt).
     data.lava.size = data.size
+    return data
+  }
+  const finish = (data: TerrainData): TerrainData => {
+    if (!after.length) return complete(data, after)
+    const made = options.made ? complete(structuredClone(data), base.slice(planet.length)) : undefined
+    // Closed at the edge the way the finished world is, before a brush copies one side onto the other:
+    // or one stroke anywhere shifts the ground all along the edge.
+    sealSeam(data)
+    complete(data, after).shaped = true
+    if (made) data.made = made
     return data
   }
   const key = after.length ? JSON.stringify([seed | 0, size, resolution, terrainSettings]) : ''

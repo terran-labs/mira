@@ -157,6 +157,9 @@ const usesButtresses = (recipe: OutcropRecipe) => recipe.id === 'alpine-granite'
 
 /** Which rock this is, from one layout of a world to the next. */
 const at = (it: { x: number; z: number }) => it.x + ',' + it.z
+/** All a rock's body is made from besides where it stands: ground that moved under a cliff which did not leaves the same body. */
+const bodyOf = (it: TerrainOutcropping | GraniteInstance) =>
+  [it.y, it.sx, it.sy, it.sz, it.yaw, it.pitch, it.roll, 'form' in it ? it.form : it.archetype, 'dipCorrection' in it ? it.dipCorrection : 0]
 /** Whether changed ground may lie under a cliff, or beside it where its foot is shaded. */
 const touched = (it: TerrainOutcropping, changed: GroundTiles) => changed.touches(it.x, it.z, Math.max(it.radius, it.sx, it.sz) * 1.5 + 8)
 
@@ -428,7 +431,7 @@ export class TerrainOutcroppings implements System {
     this.solidObstaclesList = []
     const stand = (it: TerrainOutcropping | GraniteInstance, geometry: THREE.BufferGeometry) => {
       const old = stood.get(at(it))
-      if (!old || !sameValue(old.item, it, true)) { this.addSolidCollider(it, geometry); return }
+      if (!old || !sameValue(bodyOf(old.item), bodyOf(it))) { this.addSolidCollider(it, geometry); return }
       stood.delete(at(it))
       old.item = it
       this.solidSpecs.push(old)

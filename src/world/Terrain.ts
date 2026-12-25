@@ -24,6 +24,7 @@ import type { FloeView } from './terrain/floes/Floes'
 import type { LandmarkKind, LandmarkTier } from '../../shared/mapParams'
 import type { LiquidBody } from './water/liquidWaves'
 import type { LeadPlan } from './terrain/seaLeads'
+import type { GeographyPlace } from './guide/geography'
 
 export type { LandmarkKind, LandmarkTier, LiquidBody }
 
@@ -181,6 +182,8 @@ export interface Terrain {
   hasLava?(): boolean
   /** The planet's single designated entry/materialization point (Pad 0). */
   materializationPoint?(): SpawnPoint
+  /** The clear places round that point, nearest first, where a base stands beside it. */
+  arrivalPlaces?(): readonly { readonly x: number; readonly z: number }[] | undefined
   /** Brightest active arrival on the deck, zero when the deck is idle. */
   setPadArrivalGlow?(strength: number): void
   /** A safe place to spawn player `index`. Deterministic for a given seed. */
@@ -346,6 +349,8 @@ export interface Terrain {
    * Each entry carries an optional subtype (`kind`) and `#rrggbb` tint for 3-tier minimap rendering.
    */
   landmarks?(): readonly TerrainLandmark[]
+  /** Named mountains, lakes, islands and falls (#1155), the same on every client. Cached until regeneration. */
+  geography?(): readonly GeographyPlace[]
   /** Exact chamber landmark, queried only for a room-confirmed creator. */
   mapSanctum?(cave: CavernPlacement): { x: number; z: number } | null
   /** Static obstacle cylinders (monuments, caves, arch piers/crowns) for bot pathing. */

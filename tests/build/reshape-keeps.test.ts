@@ -17,13 +17,14 @@ import { PLANETS, applyPlanet } from '../../src/world/planets'
 import { LakeFloorScenery } from '../../src/world/terrain/LakeFloorScenery'
 import { MarsRocks } from '../../src/world/terrain/MarsRocks'
 import { DEFAULT_OUTCROP_RECIPES } from '../../src/world/terrain/outcropRecipes'
-import { TerrainOutcroppings } from '../../src/world/terrain/TerrainOutcroppings'
+import { TerrainOutcroppings, type TerrainOutcropping } from '../../src/world/terrain/TerrainOutcroppings'
 import { Caverns } from '../../src/world/terrain/caves/Caverns'
 import { createCaveRock } from '../../src/world/terrain/caves/rockMaterial'
 import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
 import { createTerrainColliders, reshapeTerrainColliders } from '../../src/world/terrain/collider'
 import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
 import { GroundTiles, changedGround, movedThings, sameValue } from '../../src/world/terrain/groundTiles'
+import type { PlayerPaths } from '../../src/world/terrain/playerPaths'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { SCULPT, type SculptStamp } from '../../src/world/terrain/sculpt'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
@@ -33,10 +34,14 @@ import { Trees } from '../../src/world/terrain/trees'
 import { Volcanics } from '../../src/world/terrain/volcanics'
 
 const SEED = 373048
-const world = (sculpt: readonly SculptStamp[] = []): TerrainData => {
-  const data = generateTerrain(SEED, currentTerrainSettings(), sculpt.length ? { sculpt } : undefined)
-  sealSeam(data)
-  applyRealHoleOpenings(data)
+/** The planet with nothing shaped on it, held for as long as somebody plays there (ProceduralTerrain.keepMade). */
+let made: TerrainData
+/** The world after some strokes. `alone`: as somebody joining makes it, with an unshaped world of their own. */
+const world = (sculpt: readonly SculptStamp[] = [], alone = false, paths?: PlayerPaths): TerrainData => {
+  const shaped = sculpt.length > 0 || !!paths
+  const data = generateTerrain(SEED, currentTerrainSettings(), shaped ? { sculpt, ...(paths ? { paths } : {}), made: alone } : undefined)
+  for (const d of data.made ? [data, data.made] : [data]) { sealSeam(d); applyRealHoleOpenings(d) }
+  if (shaped && !alone) data.made = made
   return data
 }
 
@@ -56,6 +61,12 @@ function standing(scene: THREE.Scene, physics: RAPIER.World): string[] {
     out.push(`mesh ${m.name} ${digest(m.geometry.getAttribute('position').array)} ${digest(m.matrixWorld.elements)} ${count} ${count > 0 ? digest(m.instanceMatrix.array.subarray(0, count * 16)) : ''}`)
   })
   return [...out, ...bodies(physics).keys()].sort()
+}
+/** The ground each cliff is shaded by, as text; a place in the table two of them share is no cliff's. */
+function shaded(cliffs: TerrainOutcroppings): string[] {
+  const items = (cliffs as unknown as { items: TerrainOutcropping[] }).items
+  expect(new Set(items.map(it => it.ground!.x)).size, 'a place in the table each').toBe(items.length)
+  return items.map(({ x, z, ground: g }) => [x, z, g!.y, g!.z, g!.w].map(v => v.toFixed(3)).join()).sort()
 }
 /** Every solid thing as text, with its handle. */
 function bodies(physics: RAPIER.World): Map<string, number> {
@@ -104,7 +115,7 @@ describe.each(['alpine', 'ares', 'volcanic'])('a stroke on %s', planet => {
     params.set(worldSpaceBases.def.id, 2, 'preset')
     // At rest: a sea still gliding to the new world's level is higher in whichever world is looked at last.
     snapSeaLevel()
-    old = world()
+    old = made = world()
     const ground = new HeightSampler(old), cliffs = new TerrainOutcroppings(new THREE.Scene(), new RAPIER.World({ x: 0, y: -9.81, z: 0 }), ground, camera, DEFAULT_OUTCROP_RECIPES)
     cliffs.rebuild()
     const at = (p: { x: number; z: number }, a: number): SculptStamp => ({ t: a > 0 ? SCULPT.raise : SCULPT.carve, x: p.x, z: p.z, r: 18, a: Math.abs(a) })
@@ -123,7 +134,7 @@ describe.each(['alpine', 'ares', 'volcanic'])('a stroke on %s', planet => {
 
   it.each([0, 1])('leaves the world a newcomer would find (stroke %i)', which => {
     if (!strokes[which]) return
-    const next = world(strokes[which][1]), changed = changedGround(old, next)
+    const next = world(strokes[which][1]), theirs = world(strokes[which][1], true), changed = changedGround(old, next)
     expect(changed, 'the same world').not.toBeNull()
     expect(changed!.empty, 'the stroke moved ground').toBe(false)
     for (const [name, make] of Object.entries(SYSTEMS)) {
@@ -133,7 +144,7 @@ describe.each(['alpine', 'ares', 'volcanic'])('a stroke on %s', planet => {
         system.rebuild()
         return { scene, physics, ground, system, done: () => { system.dispose(); physics.free() } }
       }
-      const shaped = build(old), fresh = build(next)
+      const shaped = build(old), fresh = build(theirs)
       const stood = bodies(shaped.physics)
       // What a stroke throws away waits to be freed until its replacement has drawn (core/retire.ts): freed
       // at once, the program it shares goes too, and the renderer builds it again while somebody is playing.
@@ -162,6 +173,35 @@ describe.each(['alpine', 'ares', 'volcanic'])('a stroke on %s', planet => {
       shaped.done(); fresh.done()
     }
   })
+
+  it.runIf(planet === 'alpine')('shades every cliff by the ground it now stands on, in a world opened already shaped', () => {
+    const ground = new HeightSampler(old), scene = () => new THREE.Scene(), solid = () => new RAPIER.World({ x: 0, y: -9.81, z: 0 })
+    const cliffsOf = (sampler: HeightSampler) => { const c = new TerrainOutcroppings(scene(), solid(), sampler, camera, DEFAULT_OUTCROP_RECIPES); c.rebuild(); return c }
+    const sites = (cliffsOf(ground) as unknown as { items: TerrainOutcropping[] }).items
+    // The cliffs with the most sky round them: no base or cave holds the ground there.
+    const spawn = old.layout.spawns[0], [near, other] = [...sites].filter(it => Math.hypot(it.x - spawn.x, it.z - spawn.z) > 250).sort((a, b) => a.radius - b.radius)
+    const lift = (it: TerrainOutcropping, a: number): SculptStamp => ({ t: SCULPT.raise, x: it.x, z: it.z, r: 30, a })
+    // Opened shaped, stroked at a cliff, a cliff taken by a road, then both undone, one at a time.
+    const road: PlayerPaths = { v: 1, r: [[other.x - 60, other.z, other.x, other.z, other.x + 60, other.z]], s: [] }
+    const first = [lift(sites[0], 3)], steps: [string, SculptStamp[], PlayerPaths?][] = [
+      ['a stroke at a cliff', [...first, lift(near, 6)]], ['a road through a cliff', [...first, lift(near, 6)], road],
+      ['the road taken back', [...first, lift(near, 6)]], ['the stroke taken back', first],
+    ]
+    let now = world(first)
+    ground.data = now
+    const mine = cliffsOf(ground), count: number[] = []
+    for (const [what, sculpt, paths] of steps) {
+      const next = world(sculpt, false, paths), changed = changedGround(now, next)
+      expect(changed!.empty, what).toBe(false)
+      ground.data = now = next
+      mine.rebuild(changed)
+      const has = shaded(mine)
+      count.push(has.length)
+      expect(has, what).toEqual(shaded(cliffsOf(new HeightSampler(world(sculpt, true, paths)))))
+    }
+    expect(count[1], 'the road took a cliff').toBeLessThan(count[0])
+    expect(count[2]).toBe(count[0])
+  }, 60_000)
 
   it('leaves solid ground everywhere, and the untouched ground its own bodies', () => {
     const next = world(strokes[0][1])

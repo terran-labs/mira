@@ -257,7 +257,7 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'sky.viewLut': [0, 0, 0, 0, 0, 0],
   // Layers the aurora's shell is cut into (src/world/sky/ionosphere.ts): a sky pixel takes a step
   // for each one its ray crosses. Read only with sky.ionosphereAurora on and only on a night with
-  // an aurora. Minimal and Low keep the dome's auroras.
+  // an aurora. Minimal and Low draw no aurora at all (AURORA_MIN_LEVEL, src/world/sky/aurora.ts).
   'sky.ionoLayers': [0, 0, 4, 6, 8, 8],
   // Shafts in the planet's air (src/world/sky/atmoNodes.ts, issue 387): each step of a sky ray
   // reads the land's shadow and the weather map, two more reads a step on every sky pixel. None
@@ -405,6 +405,9 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'water.floeMid': [100, 120, 160, 240, 400, 600],
   'water.whaleSharkFar': [220, 220, 220, 260, 320, 320],
   'water.whaleSharkBubbles': [0, 0, 0, 0.34, 1, 1],
+  // Phone Cinematic takes phone High's grid spacing (#1047, owner 24 December 2026): the finer grid cost
+  // a Pixel 11 Pro about 3.2 ms a frame, and a drive on High's terrain values showed no pop.
+  'terrain.clipmapSpacing': [4, 4, 2, 2, 2, 0.5],
   'terrain.lodRadius': [32, 32, 32, 32, 48, 80],
   'terrain.lodMaxStep': [0, 0, 64, 64, 32, 16],
   // Phones keep 1 m finest far terrain from Medium upward so mountains never pop at the 120 m
@@ -1270,7 +1273,7 @@ export class QualityGovernor {
     const timing = RUNG_TIMING[kind === 'base' ? 'resolution' : kind]
     return this.mobile && (kind === 'base' || kind === 'resolution') ? { shedMs: timing.shedMs, climbMs: MOBILE_RECOVERY.climbMs } : timing
   }
-  /** The phone and tablet profile, whose recovery rules differ (MOBILE_RECOVERY). */
+  /** The phone and tablet profile, whose recovery rules differ (MOBILE_RECOVERY). tools/gl-error-probe.mjs, a release gate, reads it by this name. */
   private get mobile() { return resolvedQualityProfile() === 'mobile' }
   private ladderFor(level: QualityLevel) { return buildLadder(level, this.devicePixelRatio, this.postActive, this.resolution, this.ratioCap(level), this.terrainAuto, resolvedQualityProfile(), this.taauAuto) }
   /** The viewport's area in CSS pixels (#810). */

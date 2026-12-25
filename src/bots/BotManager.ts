@@ -844,6 +844,7 @@ export class BotManager implements System {
         vehicleClearRadius: floats ? 9.5 : 8.5,
         wrapSize: wrap,
         slot: index,
+        places: this.terrain.arrivalPlaces?.(),
       })
       if (resolved) {
         return {

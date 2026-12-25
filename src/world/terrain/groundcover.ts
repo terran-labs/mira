@@ -3006,6 +3006,8 @@ export class GroundCover implements System {
   })()
   private plantedMushrooms?: SceneryOccupancy
   private plantedTrails?: TrailMap
+  /** True while a rebuild of the ground is under way that ends by replanting this cover itself. */
+  replantComing?: () => boolean
   private readonly coverTex = new THREE.DataTexture(this.cover, SHADE_N, SHADE_N, THREE.RedFormat, THREE.UnsignedByteType)
   private readonly coverDirtyTiles = new Uint8Array(COVER_TILES * COVER_TILES)
   private readonly coverGpuDirtyTiles = new Uint8Array(COVER_TILES * COVER_TILES)
@@ -4214,7 +4216,10 @@ export class GroundCover implements System {
     const blended = syncVegBlend()
     if (!(this.budget.density > 0)) { this.hidePuddles(); return }
     // These are looks only, so the terrain does not regenerate: replant here.
-    if (this.slidersChanged() || this.plantedMushrooms !== this.mushroomFootprints?.() || this.plantedTrails !== this.trailMap?.()) this.rebuild()
+    if (this.slidersChanged()) this.rebuild()
+    // The grottos were laid out afresh. In a rebuild of the ground they come before the cover, which is replanted
+    // last: answering here as well planted it twice a brush stroke, the first time with a program of its own (#542).
+    else if (!this.replantComing?.() && (this.plantedMushrooms !== this.mushroomFootprints?.() || this.plantedTrails !== this.trailMap?.())) this.rebuild(true)
     // At zero nothing is drawn at all.
     this.group.visible = this.amount > 0
     shadeStrength.value = this.amount > 0 ? groundCoverShade.value : 0

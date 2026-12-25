@@ -39,7 +39,7 @@ function checkFooting(plan: ResolvedFreshwaterHabitat, land: Ground, seed: numbe
     try {
       const p = new THREE.Vector3()
       for (const clock of [64, 66.5, 69]) {
-        const pose = evaluateRiverOtterPose(home, plan.sunkenLogs[0], land, water,
+        const pose = evaluateRiverOtterPose(home, plan.otterLog, land, water,
           clock - phase, phase, scale, undefined, newAquaticPose())
         actor.position.set(pose.x, pose.y, pose.z)
         actor.rotation.y = pose.yaw
@@ -82,13 +82,13 @@ function checkFooting(plan: ResolvedFreshwaterHabitat, land: Ground, seed: numbe
 
 it('supports the belly and each paw without burying any of the skin at every planned rest', () => {
   // Include one known gentle incline so a change to Alpine shores cannot make the test vacuous.
-  const plan = resolveFreshwaterHabitat(slope, frame, undefined, logs, shore(4242))
+  const plan = resolveFreshwaterHabitat(slope, frame, undefined, logs, 0, shore(4242))
   expect(plan.otterHome?.bank?.y).toBeGreaterThan(0)
   checkFooting(plan, slope, 4242)
   // Revised Alpine can carry turf to the water. The shallow alternative
   // still rests on the bed. Leave only an oblique route from the log so
   // checking across that route would mistake uphill grass for an obstacle.
-  const shelf = resolveFreshwaterHabitat(slope, frame, undefined, logs, {
+  const shelf = resolveFreshwaterHabitat(slope, frame, undefined, logs, 0, {
     ...shore(4242), bare: x => x > 3, grassy: (x, z) => slope(x, z) >= -.05,
   })
   const home = shelf.otterHome!
@@ -109,7 +109,7 @@ it('supports the belly and each paw without burying any of the skin at every pla
     const { habitat } = buildLakeFloorLayout(terrain, sampler)
     const lane = swimHome(ground, frame)
     const survey = { seed, clear: world.clear!, bare: world.clear!, grassy: (x: number, z: number) => ground(x, z) >= -.05 }
-    const lake = resolveFreshwaterHabitat(ground, frame, lane, habitat, survey)
+    const lake = resolveFreshwaterHabitat(ground, frame, lane, habitat, 0, survey)
     const original = resolveFreshwaterHabitat(ground, frame, lane, habitat)
     expect({ ...lake, otterHome: original.otterHome }).toEqual(original)
     expect(lake.otterHome).toMatchObject(original.otterHome!)
@@ -121,7 +121,7 @@ it('supports the belly and each paw without burying any of the skin at every pla
         const pose = newAquaticPose()
         let previous = 0, turn = 0
         for (let step = 0; step <= 44 * 60; ++step) {
-          evaluateRiverOtterPose(lake.otterHome, lake.sunkenLogs[0], ground, water,
+          evaluateRiverOtterPose(lake.otterHome, lake.otterLog, ground, water,
             44 + step / 60 - phase, phase, scale, undefined, pose)
           const change = pose.yaw - previous
           if (step) turn = Math.max(turn, Math.abs(Math.atan2(Math.sin(change), Math.cos(change))))
@@ -134,7 +134,7 @@ it('supports the belly and each paw without burying any of the skin at every pla
 })
 
 it('chooses the same bank and pose from the same world and room clock, even after a pause', () => {
-  const read = () => resolveFreshwaterHabitat(slope, frame, undefined, logs, shore(4242)).otterHome!
+  const read = () => resolveFreshwaterHabitat(slope, frame, undefined, logs, 0, shore(4242)).otterHome!
   const a = read(), b = read()
   expect(a).toEqual(b)
   for (const [scale, phase] of pair) {
@@ -212,7 +212,7 @@ it('keeps the water routine when the bank is obstructed, grassy, absent or unsur
   for (const [ground, rules] of [[slope, undefined], [slope, { ...shore(1), clear: blocked }],
     [slope, { ...shore(1), bare: blocked }], [slope, { ...shore(1), grassy: () => true }],
     [() => -3, shore(1)]] as const) {
-    const plan = resolveFreshwaterHabitat(ground, frame, undefined, logs, rules)
+    const plan = resolveFreshwaterHabitat(ground, frame, undefined, logs, 0, rules)
     expect(plan.otterHome?.bank).toBeUndefined()
     const pose = evaluateRiverOtterPose(plan.otterHome!, log, ground, water, 74, 0, 1, undefined, newAquaticPose())
     expect(pose.rest).toBeGreaterThan(0)

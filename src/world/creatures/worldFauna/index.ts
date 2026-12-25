@@ -28,6 +28,7 @@ import type { TerrainData } from '../../terrain/generate'
 import type { Grottos } from '../../terrain/Grottos'
 import type { HeightSampler } from '../../terrain/sampler'
 import { sierraBasinFrame } from '../../terrain/glacialBasinFrame'
+import { madeGround } from '../../terrain/madeGround'
 import { alpineRevision } from '../../terrain/settings'
 import { hasAlpineFaunaHabitat, hasGlacialBasin, usesGlacialBasinPasses } from '../../terrain/worldTraits'
 import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
@@ -481,7 +482,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   let loonSlot = Number.NaN
   const lane = swimHome(land, frame, lakeWaterY)
   const ripples: THREE.Mesh[] = []
-  const freshwater = resolveFreshwaterHabitat(land, frame, lane, lakeHabitat, bare && grassy ? {
+  const freshwater = resolveFreshwaterHabitat(land, frame, lane, lakeHabitat, wrapSize, bare && grassy ? {
     seed, bare, grassy,
     clear: (x,z,r) => distW(x,z,pad.x,pad.z) > pad.radius+r && (clear?.(x,z,r) ?? true),
   } : undefined)
@@ -547,7 +548,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   // belly-up back-floating on the surface, and curious underwater curves past diving vehicles.
   if (freshwater.otterHome) {
     const otterHome = freshwater.otterHome
-    const otterLog = freshwater.sunkenLogs[0]
+    const otterLog = freshwater.otterLog
     const otterSpecs = [
       ['River otter', 1.0, 0, 0x710a3],
       ['Young river otter', 0.84, 15.5, 0x710b9],
@@ -1675,7 +1676,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
     // The lake's own, each from the function that draws it, at the asked time and with nobody near:
     // the grown otter, the painted turtle and the loon, met from the water beside them.
     const lake = newAquaticPose()
-    if (animal === 'otter' && freshwater.otterHome) evaluateRiverOtterPose(freshwater.otterHome, freshwater.sunkenLogs[0], land, surface, t, 0, 1, undefined, lake)
+    if (animal === 'otter' && freshwater.otterHome) evaluateRiverOtterPose(freshwater.otterHome, freshwater.otterLog, land, surface, t, 0, 1, undefined, lake)
     else if (animal === 'pond-turtle' && freshwater.turtleGlide) evaluatePondTurtlePose(freshwater.turtleBask, freshwater.turtleGlide, land, surface, t, 4, 0, lake)
     else if (animal === 'loon' && freshwater.loonHome) evaluateDivingLoonPose(freshwater.loonHome, land, surface, t, 7.5, 0, lake)
     else return undefined
@@ -1683,6 +1684,14 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
     return swimWhereabouts({ x: lake.x, y: lake.y, z: lake.z, hx: Math.cos(lake.yaw), hz: -Math.sin(lake.yaw) }, MEET_SMALL)
   }
   return { update, dispose, creatures: plan, smallCreatures: smallPlan, goats: () => bands, whereabouts, freshwater }
+}
+
+/**
+ * Where a world's herds and small residents are at home. On the world as it was made (#542): the shore is
+ * found by walking the ground, and a hollow dug on the way moved every one of them.
+ */
+export function faunaFrameOf(data: TerrainData, sampler: HeightSampler): FaunaFrame {
+  return usesGlacialBasinPasses(data) ? sierraBasinFrame(data) : multiLakeFaunaFrame(data.made ?? data, madeGround(sampler))
 }
 
 /** Alpine valley deer herd & lakeside residents recipe for `createWorldFauna`. */
@@ -1697,7 +1706,7 @@ export const ALPINE_FAUNA_RECIPE: WorldFaunaRecipe = {
       ctx.liquidHeightAt,
       hasGlacialBasin(ctx.data),
       ctx.clear,
-      basin ? sierraBasinFrame(ctx.data) : multiLakeFaunaFrame(ctx.data, ctx.sampler),
+      faunaFrameOf(ctx.data, ctx.sampler),
       basin ? worldFaunaCover(ctx.sampler) : undefined,
       ctx.lakeHabitat,
       ctx.data.size,

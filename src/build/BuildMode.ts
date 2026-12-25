@@ -53,7 +53,7 @@ import { copyCurveState } from '../world/curve'
 import { createSwitch, type Switch } from '../ui/inspector/switch'
 import { blockedByVehicle, clearArrival, movedFrom, piecesToHold } from './vehicleGuard'
 import { MADE_WITH_NOTHING, reshapeAsk, type MadeWith } from './reshapeAsk'
-import { bedHeight, brushwork, keepSeats, readSeats, reseated, reseatedToo, seatHeight, takeSeats, type Seats } from './seating'
+import { bedHeight, brushwork, carriedBy, keepSeats, readSeats, reseated, reseatedToo, seatHeight, takeSeats, type Seats } from './seating'
 import './build-mode.css'
 import { setDryPockets } from '../world/water/dryPocket'
 import { waterWaveHeight } from '../world/water/params'
@@ -132,6 +132,8 @@ export interface BuildHost {
   arriving?(): boolean
   /** Put the player's vehicle at rest on the floor at (x, y, z): only for arriving in a room (arriveClear). */
   arriveAt?(x: number, y: number, z: number): void
+  /** Lift or lower the player's vehicle to this height, otherwise just as it is: only for coming back to a base that has moved (arriveClear). */
+  carryTo?(y: number): void
   /**
    * Whether one of the world's trees stands in this ground (a piece's footprint) or within the
    * margin trees keep from a piece (scatter.ts treeInsideKeepOut): true means a regeneration
@@ -629,6 +631,7 @@ export class BuildMode {
     if (!force && stamp() === this.settled) return
     const switched = key !== this.key || live !== this.live
     const wasShown = this.shown
+    if (key !== this.key) { this.lifted = new Map(); this.cameBackTo = null }
     if (switched) {
       // What friends built in the world being left, before its lists are gone.
       this.keepTheirs()
@@ -714,6 +717,7 @@ export class BuildMode {
     const moved = ground && seats?.ground === brushwork(this.now.s, this.now.r) ? reseated(this.now.p, seats, this.underneath) : null
     if (moved) this.liftSteps(new Map([...moved, ...reseatedToo(this.taken(), this.now.p, moved, seats, this.underneath)]))
     if (moved?.size) {
+      this.lifted = moved
       if (this.live) this.host.room!.lift(this.key, moved)
       this.now = { ...this.now, p: this.live ? this.inRoom('p') : this.now.p.map(p => moved.get(p) ?? p) }
       this.reseatedCount = moved.size
@@ -1090,23 +1094,45 @@ export class BuildMode {
   private get brushWidth(): number { return Math.min(this.brushRadius, this.widest) }
   private get widest(): number { return this.guest ? Math.max(MIN_BRUSH, buildGuestBrush.value) : MAX_BRUSH }
 
+  /** The pieces the ground had moved when this world was opened, each as it was with what it is now, and where a reload has just set the player's vehicle down. */
+  private lifted: ReadonlyMap<BuildPiece, BuildPiece> = new Map()
+  private cameBackTo: { x: number; y: number; z: number } | null = null
+
+  /** A reload has put the player's vehicle back where it was saved, or on the ground that has risen over that spot (core/resume.ts). */
+  cameBack(saved: { x: number; y: number; z: number }): void {
+    this.cameBackTo = saved
+    if (this.lifted.size) this.arriveClear()
+  }
+
   /**
-   * Arriving in a room where somebody has built where this player's saved pose is. The world they
-   * come into is not the one they left: a wall may stand where they parked. That is an arrival
-   * into a different world, as entering another planet is, and not the game moving a player for
-   * where they drove (AGENTS.md, "nothing but physics moves a player for where they drove": "Only
-   * entering a different world starts at a spawn pad"). So at the moment of joining, and only
-   * then, a vehicle found in the solid parts of what is built arrives on the deck above it or on
-   * the nearest clear ground. A vehicle inside a hangar or a dome, under a terrace or on a deck is
-   * somewhere a vehicle can be, and stays. Never on a reconnect, and never for anything built
-   * after they arrived: that waits for them to be clear of it (apply).
+   * Arriving in a room where somebody has built where this player's saved pose is, or coming back to
+   * a base that has gone up or down with its ground (followGround). The world they come into is not
+   * the one they left: a wall may stand where they parked. That is an arrival into a different world,
+   * as entering another planet is, and not the game moving a player for where they drove (AGENTS.md,
+   * "nothing but physics moves a player for where they drove": "Only entering a different world
+   * starts at a spawn pad"). So at the moment of arriving, and only then:
+   *  - whoever parked on or in a piece the ground has moved goes up or down with it, whichever
+   *    of the two is put back first;
+   *  - a vehicle found in the solid parts of what is built arrives on the deck above it or on the
+   *    nearest clear ground. One inside a hangar or a dome, under a terrace or on a deck is somewhere
+   *    a vehicle can be, and stays.
+   * Never on a reconnect, and never for anything built after they arrived: that waits for them to be
+   * clear of it (apply).
    */
   private arriveClear(): void {
-    const v = this.host.vehicle?.()
-    const solidAt = this.host.solidAt
-    if (!v || !solidAt || !this.host.arriveAt) return
-    const to = clearArrival(v, this.host.vehicleRest?.() ?? 0, this.now.p, this.size,
-      (x, z) => this.host.heightAt(x, z), (x, y, z) => solidAt(x, y, z))
+    const at = this.host.vehicle?.(), solidAt = this.host.solidAt, rest = this.host.vehicleRest?.() ?? 0, saved = this.cameBackTo
+    if (!this.shown || !at || !solidAt || !this.host.arriveAt) return
+    // Once: this is the arrival the reload was, and any later one finds them where they have driven since.
+    this.cameBackTo = null
+    let y = at.y
+    // Only while they are still where the reload set them down.
+    const by = saved && Math.hypot(wrapDelta(saved.x, at.x, this.size), wrapDelta(saved.z, at.z, this.size)) < 1 ? carriedBy(saved, this.lifted, this.now.p, this.size) : 0
+    if (saved && by) {
+      y = Math.max(saved.y + by, this.host.heightAt(at.x, at.z) + rest)
+      this.host.carryTo?.(y)
+    }
+    const to = clearArrival({ x: at.x, y, z: at.z }, rest, this.now.p, this.size,
+      (x, z) => this.host.heightAt(x, z), (x, h, z) => solidAt(x, h, z))
     if (to) this.host.arriveAt(to.x, to.y, to.z)
   }
 
@@ -1849,7 +1875,8 @@ export class BuildMode {
     this.renderClearing()
     // A guest's count is their own: how much of the world is still theirs to fill.
     const { used, most } = this.guest && this.canEdit ? this.host.room!.allowance('piece') : { used: piecesCount(this.now.p), most: MAX_PIECES }
-    this.summary = `${used} of ${most}`
+    // The closed row is how a player finds build mode (there is no key for it), so an empty one says what it is for.
+    this.summary = used || !this.canEdit ? `${used} of ${most}` : this.now.p.length ? 'Add to the base' : 'Start a base'
   }
 
   private lastHint = ''

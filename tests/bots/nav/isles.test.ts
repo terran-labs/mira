@@ -4,6 +4,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { createNavigator } from '../../../src/bots/nav/grid'
+import { isRoadFord } from '../../../src/bots/nav/fords'
 import { AIR, GROUND, HOVER, island } from './fixtures'
 
 describe('isles', () => {
@@ -16,8 +17,8 @@ describe('isles', () => {
     const nav = createNavigator(t)
     const ground = nav.route(start, goal, GROUND)!
     expect(ground.reached).toBe(false)
-    // Where it gives up is dry land on the home island, short of the channel.
-    for (const p of ground.points) expect(t.heightAt(p.x, p.z), `${p.x} ${p.z}`).toBeGreaterThan(t.liquidHeightAt!(p.x, p.z))
+    // It stays on the home island, short of the channel: on dry land, or on a road where it fords shallow water.
+    for (const p of ground.points) expect(isRoadFord(t, p.x, p.z) || t.heightAt(p.x, p.z) > t.liquidHeightAt!(p.x, p.z), `${p.x} ${p.z}`).toBe(true)
     // A hovercraft crosses the channel to the isle's near shore; a jet flies to its middle.
     const len = Math.hypot(goal.x - start.x, goal.z - start.z)
     const shore = { x: goal.x - (goal.x - start.x) / len * isles[0].radius * 0.75, z: goal.z - (goal.z - start.z) / len * isles[0].radius * 0.75 }

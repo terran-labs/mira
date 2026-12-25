@@ -3,11 +3,14 @@ import { wrapDelta } from '../../../../shared/wrap'
 import { nearCavern } from '../caves/cavernLayout'
 import { nearEnclosurePlan } from '../caves/enclosurePlan'
 import { SPAWN_BLEND_RADIUS, type TerrainData } from '../generate'
+import { lavaSurfaceAt } from '../lava'
+import { laidOnce, standing, type WaterIn } from '../madeGround'
 import { fbm, hash2, rng, subSeed } from '../noise'
 import { distanceToPolyline } from '../raster'
 import { ROAD_FLAT_HALF } from '../roadConstants'
 import { HeightSampler } from '../sampler'
 import { SceneryOccupancy, structuralOccupancy } from '../sceneryOccupancy'
+import { arrivalGroundOf } from '../spawn'
 import { buildSpaceCrabColonies } from '../SpaceCrabs'
 import { sampleGrid } from '../surface'
 import { spaceBaseDiscs } from '../../architecture/baseFootprint'
@@ -58,15 +61,28 @@ export const MAX_TROPIC_CANOPY = 1100
 export const MAX_TROPIC_COVES = 44
 export const MAX_TROPIC_LAGOON = 420
 
+/** A Tropic world's groves and lagoon gardens, on its ground as it now is (madeGround.ts). */
+export function buildTropicFloraLayout(data: TerrainData, sea = 0, seaKind = 1, seaFrozen = false): TropicFloraLayout {
+  const now = new HeightSampler(data), made = data.made ?? data
+  const laid = laidOnce(now, `tropic ${sea} ${seaKind} ${seaFrozen}`, () => layTropicFlora(made, sea, seaKind, seaFrozen))
+  if (made === data) return laid
+  const water: WaterIn = (x, z, world) => lavaSurfaceAt(world.lava, x, z, sea)
+  return {
+    ...laid,
+    canopy: standing(now, water, laid.canopy, () => ({ radius: 2.4, up: 0.8, dry: 0.95, road: TROPIC_ROAD_CLEAR })),
+    lagoon: laid.lagoon.filter(p => hasLagoonDepth(now, sea, p.x, p.z, p.radius) && !(water(p.x, p.z, data) > sea) && sampleGrid(data, data.roadDist, p.x, p.z) >= TROPIC_ROAD_CLEAR + p.radius),
+  }
+}
+
 /**
  * Compute deterministic Tropic land groves and sheltered lagoon lotus/lily pad gardens.
  * Returns empty immediately on non-Tropic or dry worlds.
  */
-export function buildTropicFloraLayout(
+function layTropicFlora(
   data: TerrainData,
-  sea = 0,
-  seaKind = 1,
-  seaFrozen = false,
+  sea: number,
+  seaKind: number,
+  seaFrozen: boolean,
 ): TropicFloraLayout {
   const empty: TropicFloraLayout = { canopy: [], lagoon: [], coveCount: 0, openCorridorShare: 1 }
   if (
@@ -152,7 +168,7 @@ export function buildTropicFloraLayout(
   let plantedLandCells = 0
 
   // Prioritize home island first so the player's arrival vista always gets rich groves, then outer isles
-  const home = spawns[0] ?? { x: 0, z: 0 }
+  const home = arrivalGroundOf(sampler)
   const candidates: { cx: number; cz: number; d2: number; h: number }[] = []
 
   for (let cz = 0; cz < cells; cz++) {

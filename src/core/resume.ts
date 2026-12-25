@@ -147,6 +147,8 @@ interface ResumeOptions {
   /** Original play entry query, retained even while the lobby hides the address. */
   entrySearch?: string
   toast?: (message: string) => void
+  /** The vehicle is back, at its saved spot (`at`) or on the ground that has risen over it. What the player built there may have moved too (BuildMode.cameBack). */
+  onRestored?: (at: { x: number; y: number; z: number }) => void
 }
 
 /** Install after startNetworking in the Play callback, not while sitting in the lobby. */
@@ -208,6 +210,7 @@ export class ResumeSession implements System {
       }
       // Reset both interpolation endpoints to the restored pose.
       o.player.postPhysics(0); o.player.postPhysics(0)
+      o.onRestored?.({ x: s.p[0], y: s.p[1], z: s.p[2] })
       o.game.input.state.special = s.special
       o.player.input.special = s.special
       o.player.wingsOpen = s.wingsOpen

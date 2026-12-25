@@ -213,3 +213,22 @@ it('warms both manta levels and the jellies once and frees every resource once',
     params.set('water.abyssalFauna', waterAbyssalFauna.def.default)
   }
 })
+
+it('surveys the whole world for Search without changing what is drawn, and forgets it with the world', () => {
+  const field = new AbyssalField(deep, SIZE), eye = { x: 0, y: -12, z: 0 }
+  field.step(0.016, eye, [], 1)
+  const drawn = [field.jellyCount, field.mantaCount]
+  let steps = 0
+  while (!field.survey(7)) if (++steps > 10_000) throw new Error('the survey never ends')
+  expect([field.jellyCount, field.mantaCount]).toEqual(drawn)
+  const count = (share: number) => { const n = { manta: 0, jelly: 0 }; field.visitHomes(share, (kind, x, y, z) => { expect(Number.isFinite(x + y + z)).toBe(true); n[kind]++ }); return n }
+  // One jellyfish stands for its swarm, so there are at most as many finds as animals.
+  let mantas = 0, jellies = 0
+  for (let j = 0; j < SIZE / CELL; j++) for (let i = 0; i < SIZE / CELL; i++) { const c = field.cellAt(i, j); mantas += c.mantas.length; jellies += c.jellies.length }
+  expect(mantas).toBeGreaterThan(0)
+  expect(count(2).manta, 'found where they are drawn').toBe(mantas)
+  expect(count(2).jelly).toBeGreaterThan(0); expect(count(2).jelly).toBeLessThanOrEqual(jellies)
+  expect(count(0)).toEqual({ manta: 0, jelly: 0 })
+  field.clear()
+  expect(count(2)).toEqual({ manta: 0, jelly: 0 })
+})
