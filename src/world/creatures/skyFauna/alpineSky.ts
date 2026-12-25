@@ -175,14 +175,34 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   const frame = usesGlacialBasinPasses(ctx.data) ? sierraBasinFrame(ctx.data) : multiLakeFaunaFrame(ctx.data, ctx.sampler)
   const home = frame.lake.centre
   const survey = ctx.stillWater && ctx.grassy ? ctx : faunaGround(ctx.sampler, worldLavaAltitude.value)
-  const plan = yield* planAlpineSkySteps({
+  const world: FlightWorld = {
     seed, canopy: ALPINE_CANOPY,
     ground: (x, z) => ctx.sampler.heightAt(x, z),
     water: survey.stillWater,
     clear: ctx.clear,
     bare: ctx.bare,
     grassy: survey.grassy,
-  }, home, ctx.data)
+  }
+  // Pixel study only. Keep the lobby's time between steps out of the measurement.
+  function* measure() {
+    const planner = planAlpineSkySteps(world, home, ctx.data)
+    const steps: number[] = []
+    for (;;) {
+      const before = performance.now()
+      const part = planner.next()
+      steps.push(performance.now() - before)
+      if (part.done) {
+        const plan = part.value
+        return { plan, timing: { seed, steps, perches: plan.perches.length, birds: plan.paths.length } }
+      }
+      yield part.value
+    }
+  }
+  const { plan, timing } = yield* measure()
+  if (typeof window !== 'undefined') Object.assign(window, {
+    __alpineSkyPlan: timing,
+    __alpineSkyPlanAgain: () => drain(measure()).timing,
+  })
   yield
 
   const group = joint(scene, 'Alpine sky')
