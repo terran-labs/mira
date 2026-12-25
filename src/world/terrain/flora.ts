@@ -208,6 +208,58 @@ export class Builder {
 }
 
 const C = (hex: number) => new THREE.Color(hex)
+
+/** Area times how much of its own colour a shape shows (aShape.w), and that colour's mean. */
+export function shapeMass(g: THREE.BufferGeometry): { mass: number; r: number; g: number; b: number } {
+  const pos = g.getAttribute('position'), col = g.getAttribute('color'), shape = g.getAttribute('aShape')
+  let mass = 0, r = 0, gr = 0, b = 0
+  for (let i = 0; i + 2 < pos.count; i += 3) {
+    const ux = pos.getX(i + 1) - pos.getX(i), uy = pos.getY(i + 1) - pos.getY(i), uz = pos.getZ(i + 1) - pos.getZ(i)
+    const vx = pos.getX(i + 2) - pos.getX(i), vy = pos.getY(i + 2) - pos.getY(i), vz = pos.getZ(i + 2) - pos.getZ(i)
+    const area = 0.5 * Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx)
+    for (let k = 0; k < 3; k++) {
+      const w = area * shape.getW(i + k) * (1 / 3)
+      mass += w; r += w * col.getX(i + k); gr += w * col.getY(i + k); b += w * col.getZ(i + k)
+    }
+  }
+  const inv = mass > 0 ? 1 / mass : 0
+  return { mass, r: r * inv, g: gr * inv, b: b * inv }
+}
+
+const matchedFar = new WeakSet<THREE.BufferGeometry>()
+/**
+ * Make a far shape read as its full shape does from a distance (#1035). A far frond is one solid
+ * leaf where the full one is many leaflets with ground showing between them, so unmatched it covers
+ * more ground with a darker colour, and a plant darkens and gains mass at the distance it changes
+ * shape: the owner's "darker grass popping in and out" (24 December 2026). The far shape is given
+ * the full shape's mean colour, and where it covers more it lets that much more ground colour through.
+ *
+ * Shapes whose far form is the first blades of the full one are left alone: their extra blades
+ * shrink away before the change, so the two are already the same picture there.
+ */
+export function matchFarShape(near: THREE.BufferGeometry, far: THREE.BufferGeometry): void {
+  if (far === near || matchedFar.has(far)) return
+  matchedFar.add(far)
+  const np = near.getAttribute('position'), fp = far.getAttribute('position')
+  if (fp.count <= np.count) {
+    let prefix = true
+    for (let i = 0; i < fp.count && prefix; i++) {
+      prefix = Math.abs(fp.getX(i) - np.getX(i)) + Math.abs(fp.getY(i) - np.getY(i)) + Math.abs(fp.getZ(i) - np.getZ(i)) < 1e-6
+    }
+    if (prefix) return
+  }
+  const a = shapeMass(near), b = shapeMass(far)
+  if (!(a.mass > 0) || !(b.mass > 0)) return
+  const cover = Math.min(1, a.mass / b.mass)
+  const gain = (to: number, from: number) => (from > 1e-4 ? Math.min(3, Math.max(1 / 3, to / from)) : 1)
+  const gr = gain(a.r, b.r), gg = gain(a.g, b.g), gb = gain(a.b, b.b)
+  const col = far.getAttribute('color') as THREE.BufferAttribute, shape = far.getAttribute('aShape') as THREE.BufferAttribute
+  for (let i = 0; i < col.count; i++) {
+    col.setXYZ(i, col.getX(i) * gr, col.getY(i) * gg, col.getZ(i) * gb)
+    shape.setW(i, shape.getW(i) * cover)
+  }
+  col.needsUpdate = true; shape.needsUpdate = true
+}
 /** A repeatable 0..1 sequence for shaping, so geometry is the same on every client. */
 const r01 = (i: number, k: number) => (((i * k) % 97) / 97)
 

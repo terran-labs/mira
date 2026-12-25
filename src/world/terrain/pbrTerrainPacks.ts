@@ -2,7 +2,7 @@ import * as THREE from 'three/webgpu'
 import { GRUS, HIGH_ROCK, PBR_ROCK, TALUS } from './rockCover'
 import { deferTextureDispose, stampSwappableTexture } from '../../core/textureLifecycle'
 import {
-  Fn, If, cameraPosition, color, dot, float, int, max, mix, pow, select, smoothstep, texture, uniform, vec2, vec3, vec4,
+  Fn, If, cameraPosition, color, dot, float, int, max, mix, pow, renderGroup, select, smoothstep, texture, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { defineParam, params } from '../../../shared/params'
 import { onFieldSwitches } from '../../core/fieldSwitches'
@@ -28,6 +28,34 @@ export const terrainPbrRocks = defineParam({
   min: 0,
   max: 1,
   step: 1,
+})
+
+/**
+ * Where the turf's photographed grain gives way to the meadow's own broad colour (#1035).
+ * The owner, 24 December 2026: "This texture also has obvious repeating patterns visible from a
+ * distance." The turf picture repeats every 7 m and its light and dark is stretched about four
+ * times to colour the meadow, so a far slope showed a grid of pale and dark squares. From this
+ * distance the picture is read more and more blurred (wider sampling gradients, so a smaller mip
+ * and no extra read) until, by `terrain.turfGrainFar`, every pixel takes the picture's mean and
+ * the slope is coloured by the world-space fields alone (sun, hollows, broad and mid patches),
+ * which do not repeat. 0 for the far distance turns it off.
+ */
+export const terrainTurfGrainNear = defineParam({
+  group: 'Terrain', scope: 'client', id: 'terrain.turfGrainNear',
+  label: 'Meadow ground: metres to where the turf grain starts to blur', default: 30, min: 0, max: 400, step: 5,
+})
+export const terrainTurfGrainFar = defineParam({
+  group: 'Terrain', scope: 'client', id: 'terrain.turfGrainFar',
+  label: 'Meadow ground: metres to where no turf grain is left (0 keeps it at any distance)', default: 200, min: 0, max: 1200, step: 10,
+})
+/** Sampling gradients are widened by up to this at the far distance: about seven mip levels, past one whole tile a pixel. */
+const TURF_FAR_SPREAD = 128
+const turfGrain = new THREE.Vector2()
+const turfGrainU: GroundNode = uniform(turfGrain).setGroup(renderGroup).onRenderUpdate(() => {
+  const far = terrainTurfGrainFar.value
+  // (near, 1 / span); a zero span leaves the blur at 0 everywhere.
+  const near = Math.max(0, Math.min(terrainTurfGrainNear.value, far - 1))
+  return turfGrain.set(near, far > 0 ? 1 / Math.max(1, far - near) : 0)
 })
 
 /**
@@ -464,8 +492,11 @@ export function pbrAlpineSurface(
     // 1. Layer 3 (+ close Layer 2 pebble grit on rich tiers): rich woodland moss, dark chocolate
     // humus, warm needle duff, and scattered soil pebbles across valleys, hillsides, and banks.
     const turfUvA = xz.mul(0.14).add(warp2.mul(0.42)).toVar()
-    const turfA = sampleAlbedoGrad(packNode, turfUvA, dxzX.mul(0.14), dxzY.mul(0.14), int(LAYER_TURF_ALBEDO)).toVar()
-    const turfB = sampleAlbedoGrad(packNode, turfUvB, turfDxB, turfDyB, int(LAYER_TURF_ALBEDO)).toVar()
+    // #1035: with distance the two repeating reads blur toward the picture's mean, so no tile grid shows on a far slope.
+    const grainGone = camD.sub(turfGrainU.x).mul(turfGrainU.y).clamp(0, 1).toVar()
+    const grainSpread = grainGone.mul(grainGone).mul(TURF_FAR_SPREAD).add(1).toVar()
+    const turfA = sampleAlbedoGrad(packNode, turfUvA, dxzX.mul(grainSpread.mul(0.14)), dxzY.mul(grainSpread.mul(0.14)), int(LAYER_TURF_ALBEDO)).toVar()
+    const turfB = sampleAlbedoGrad(packNode, turfUvB, turfDxB.mul(grainSpread), turfDyB.mul(grainSpread), int(LAYER_TURF_ALBEDO)).toVar()
     const turfRaw = mix(turfA, turfB, smoothstep(-0.35, 0.45, float(mid)).mul(0.42).add(0.32)).toVar()
 
     if (rich) {
