@@ -13,10 +13,14 @@
  *
  * Every input is the generated world and its settled sea, so every client finds the same place.
  */
+import { wrapDelta } from '../../../../shared/wrap'
 import { sunSpatialScale } from '../../sky/skyParams'
+import { BENTHIC_STRIDE, worldReefLayout } from '../../terrain/benthic'
 import type { TerrainData } from '../../terrain/generate'
 import { HeightSampler } from '../../terrain/sampler'
+import { reefCatalog } from '../../terrain/sceneryCatalog'
 import { hasMarsOceans } from '../../terrain/settings'
+import { buildSunkenLayout } from '../../terrain/sunkenStructures'
 import { hasMarineEcosystem } from '../../terrain/worldTraits'
 import type { WhaleSharkWorld } from '../../water/whaleSharks/plan'
 
@@ -29,7 +33,7 @@ export interface SkyFloorSite {
   depth: number
   /** Highest less lowest bed across the floor, metres. */
   relief: number
-  /** How many of the places sampled across the floor have something standing on the bed (a reef head, a vent, a wreck). 0 is a bare floor. */
+  /** How many formations (reef heads, arches, boulders, vents, wrecks) reach onto the floor. 0 is a bare floor. */
   crowded: number
 }
 
@@ -46,16 +50,17 @@ const STEP = 24
 /** A metre of relief costs as much as this many metres of distance from the home island. */
 const RELIEF_WEIGHT = 120
 /**
- * A sampled place with something standing on it costs as much as this many metres of distance.
- * A cost, not a bar: on archipelago seed 3 no disc of the plain this wide is wholly bare
- * (measured 24 December 2026), and a floor with a reef head at its edge is still a floor. A cave
- * bore or inland water under any part of it is a bar.
- * Measured on seeds 1 to 42 against each formation's own footprint (25 December 2026): at 400 the
- * moving stones of two floors passed through a boulder cluster and a rock spire, one of them for
- * six minutes of the day. At 500 none did. At 600 and over, floors gave up latitude for bare
- * ground, and one had a stone at 4.5 m/s.
+ * A formation reaching onto the floor costs as much as this many metres of distance. A cost, not a
+ * bar: a floor with a reef head at its edge is still a floor. A cave bore or inland water under any
+ * part of it is a bar.
+ * Counted from each formation's own footprint, because the stones move and would pass through it.
+ * Places sampled on the whale shark planner's 16 m map were tried first: on seeds 43 to 126
+ * (25 December 2026) moving stones still passed through a coral arch or a boulder cluster on 9
+ * floors of 84. Counted this way, every floor of seeds 1 to 126 was bare.
  */
-const CROWD_WEIGHT = 500
+const CROWD_WEIGHT = 1200
+/** Round a vent's chimney, metres. */
+const VENT_RADIUS = 2
 
 const RING_POINTS = 12
 /**
@@ -68,8 +73,7 @@ const RING_POINTS = 12
  * at 27 and 1.7 at 30, and in the north 3.8 at 25, 2.9 at 27 and 2.1 at 30. Latitude is not all of
  * it: the whole sky turns faster while it is night at x = 0 (sun.nightShare), so how fast a stone
  * swings past also depends on the floor's x.
- * The weight is the least of those tried that kept every floor of seeds 1 to 42 under 2.5 m/s. Half
- * of it left one at 4.5, and twice it was no slower. A cost, not a bar.
+ * At this weight the fastest stone on any floor of seeds 1 to 126 ran at 2.3 m/s. A cost, not a bar.
  */
 const LATITUDE_WEIGHT = 8000
 /** 0 at the highest latitude, 1 on the solar equator. */
@@ -82,23 +86,34 @@ export function hasSkyFloor(data: TerrainData, sea: number, seaKind: number, fro
     && !hasMarsOceans(data.settings) && seaKind === 1 && !frozen && Number.isFinite(sea)
 }
 
+/** Everything standing on the bed, as x, z and footprint radius, one after another: the layouts it is drawn from. */
+function formations(data: TerrainData, sea: number, open: Pick<WhaleSharkWorld, 'sites'>): number[] {
+  const out: number[] = [], reef = worldReefLayout(data, sea).instances
+  for (let i = 0; i < reef.length; i += BENTHIC_STRIDE) out.push(reef[i], reef[i + 2], reefCatalog[reef[i + 5]].radius * reef[i + 6])
+  for (const w of buildSunkenLayout(data, sea)) out.push(w.x, w.z, w.radius)
+  // From the planner's list: laying the vents out again would walk the whole world a second time.
+  for (const v of open.sites) if (v.kind === 'vent') out.push(v.x, v.z, VENT_RADIUS)
+  return out
+}
+
 /**
  * The floor's site, or null when the sea holds no such ground. `reach` is the floor's whole
- * footprint (its horizon ring and the shelf outside it). `open`, when given, is the whale shark
- * planner's view of the same sea (whaleSharks/world.ts): its depth counts reefs, wrecks, vents
- * and cave bores as bed and inland water as none, so a floor is never laid through one.
+ * footprint (its horizon ring and the shelf outside it). `open` is the whale shark planner's view
+ * of the same sea (whaleSharks/world.ts): its depth is none in a cave bore or inland water, so a
+ * floor is never laid through one.
  */
-export function findSkyFloorSite(data: TerrainData, sea: number, reach: number, open?: Pick<WhaleSharkWorld, 'oceanDepthAt'>): SkyFloorSite | null {
+export function findSkyFloorSite(data: TerrainData, sea: number, reach: number, open: Pick<WhaleSharkWorld, 'oceanDepthAt' | 'sites'>): SkyFloorSite | null {
   const sampler = new HeightSampler(data)
   const half = data.size / 2
   const edge = reach + 24 // Keep the whole floor on one copy of the tile.
+  const things = formations(data, sea, open)
   let best: SkyFloorSite | null = null, bestScore = Infinity
   for (let z = -half + edge; z <= half - edge; z += STEP) {
     for (let x = -half + edge; x <= half - edge; x += STEP) {
       const y = sampler.heightAt(x, z)
       const depth = sea - y
       if (!(depth >= DEPTH_LEAST)) continue
-      let low = y, high = y, clear = true, crowded = 0
+      let low = y, high = y, clear = true
       for (let ring = 1; ring <= 3 && clear; ring++) {
         const r = reach * ring / 3
         for (let k = 0; k < RING_POINTS; k++) {
@@ -108,20 +123,22 @@ export function findSkyFloorSite(data: TerrainData, sea: number, reach: number, 
           if (h < low) low = h
           if (h > high) high = h
           if (sea - h < DEPTH_LEAST || high - low > RELIEF_MOST) { clear = false; break }
-          if (open) {
-            const water = open.oceanDepthAt(px, pz)
-            // Not the open sea at all (a cave's bore, inland water): no floor here.
-            if (!(water > 0)) { clear = false; break }
-            // Something stands on the bed here.
-            if (water < sea - h - 0.75) crowded++
-          }
+          // Not the open sea at all (a cave's bore, inland water): no floor here.
+          if (!(open.oceanDepthAt(px, pz) > 0)) { clear = false; break }
         }
       }
       if (!clear) continue
       // The centre stone's own place is bare.
-      if (open && open.oceanDepthAt(x, z) < depth - 0.75) continue
+      if (open.oceanDepthAt(x, z) < depth - 0.75) continue
       const relief = high - low
-      const score = relief * RELIEF_WEIGHT + crowded * CROWD_WEIGHT + (depth - DEPTH_LEAST) * DEPTH_WEIGHT + equatorial(z, data.size) * LATITUDE_WEIGHT + Math.hypot(x, z)
+      let score = relief * RELIEF_WEIGHT + (depth - DEPTH_LEAST) * DEPTH_WEIGHT + equatorial(z, data.size) * LATITUDE_WEIGHT + Math.hypot(x, z)
+      if (score >= bestScore) continue // Formations only add to it.
+      let crowded = 0
+      for (let i = 0; i < things.length; i += 3) {
+        const dx = wrapDelta(x, things[i], data.size), dz = wrapDelta(z, things[i + 1], data.size), near = reach + things[i + 2]
+        if (dx * dx + dz * dz < near * near) crowded++
+      }
+      score += crowded * CROWD_WEIGHT
       if (score < bestScore) { bestScore = score; best = { x, z, y, depth, relief, crowded } }
     }
   }
