@@ -196,10 +196,31 @@ function shellTop(): number {
 }
 
 const RING = 16
-/** The most rock a knob shows on its downhill side, in metres. More than this is a wall's work. */
-const MAX_SHOWN = 11
-/** A knob's crown over the ground at its middle, in metres: the least, the most its size asks for, and the most the standing rule may raise it to. */
-const CROWN_MIN = 3.2, CROWN_SIZED = 5.5, CROWN_MAX = 6.5
+/**
+ * The most rock a knob shows on its downhill side, in metres. More than this is a wall's work. It was
+ * 11 until a knob had to stand over the slope behind it (KNOB_OVER): on ground as steep as 0.5 that
+ * needs up to 14.
+ */
+const MAX_SHOWN = 14
+/** A knob's crown over the ground at its middle, in metres: the least, and the most its size alone asks for. */
+const CROWN_MIN = 3.2, CROWN_SIZED = 5.5
+/**
+ * The most the two standing rules may raise a crown to, in metres. A wide site on gentle ground is
+ * narrowed to three times this, so it is also what such a knob may keep of its width: at 8.5 the
+ * gentlest framed site of seed 853714 showed 31 percent of the old lump's area from its capture
+ * pose, at 9.5 it shows 40 (24 December 2026).
+ */
+export const CROWN_MAX = 9.5
+/**
+ * The least a knob's top stands over the highest ground round its footprint, in metres. KNOB_STAND
+ * measures from the lowest ground, so on a steep site the hill's own fall met it, the knob got the
+ * least crown and its top lay level with the slope behind it or below: a notch with a face, not a
+ * rock. Seen from the capture poses of 24 December 2026 the owner's knob (seed 853714, slope 0.43,
+ * top 0.7 m over the ground behind) showed 35 percent of the area the old lump had, and one on seed
+ * 349433 (slope 0.52, top 0.8 m below it) 27 percent. The knob the review accepted as the look, on
+ * a slope of 0.31, stands 3.6 m over the ground behind it, and this asks the same of every knob.
+ */
+export const KNOB_OVER = 3.5
 /**
  * The least a knob stands, as a share of its width: the rock showing on its downhill side over its
  * widest span. Below about a third a knob on gentle ground reads as a paving slab from a vehicle
@@ -209,8 +230,9 @@ export const KNOB_STAND = 1 / 3
 
 /**
  * Seat a knob on its site: the plucked face turned downhill, give or take its own turn, the seat ring just under the lowest
- * ground round the footprint, and a crown 3.2 to 6.5 m over the ground at its middle. The uphill
- * side of the back therefore runs into the slope. A footprint whose downhill fall would show more
+ * ground round the footprint, and a crown 3.2 to 9.5 m over the ground at its middle, high enough
+ * that the top stands KNOB_OVER over the highest ground round the footprint. The uphill side of the
+ * back still runs into the slope. A footprint whose downhill fall would show more
  * than a knob's worth of rock is drawn smaller round the same centre. One that would stand lower
  * than KNOB_STAND of its width, as on gentle ground, has its crown raised and is then drawn
  * narrower until it does.
@@ -226,7 +248,7 @@ export function seatKnob(sampler: HeightSampler, it: TerrainOutcropping): Terrai
   const yaw = (Math.hypot(gx, gz) > 0.03 ? Math.atan2(-gx, -gz) : it.yaw) + turn
   const c = Math.cos(yaw), s = Math.sin(yaw)
   const centre = h(it.x, it.z)
-  let crown = Math.max(CROWN_MIN, Math.min(CROWN_SIZED, reach * 0.34))
+  const sized = Math.max(CROWN_MIN, Math.min(CROWN_SIZED, reach * 0.34))
   const survey = (scale: number) => {
     let low = centre, high = centre
     for (let k = 0; k < RING; k++) {
@@ -237,10 +259,16 @@ export function seatKnob(sampler: HeightSampler, it: TerrainOutcropping): Terrai
     }
     return { low, high }
   }
-  let scale = 1, foot = survey(scale)
-  if (centre + crown - foot.low > MAX_SHOWN) {
-    scale = Math.max(0.45, Math.min(1, (MAX_SHOWN - crown) / Math.max(1e-3, centre - foot.low)))
+  // The crown its size asks for, and no less than stands KNOB_OVER over the highest ground round it.
+  const crownOn = (ground: { high: number }) => Math.min(CROWN_MAX, Math.max(sized, ground.high - centre + KNOB_OVER))
+  let scale = 1, foot = survey(scale), crown = crownOn(foot)
+  // Too much rock on the downhill side: draw it smaller. The fall and the rise behind both shrink
+  // with it and the stand above the slope does not, so go round until it fits (three rounds left the
+  // steepest site a metre over).
+  for (let pass = 0; pass < 8 && centre + crown - foot.low > MAX_SHOWN + 0.05; pass++) {
+    scale = Math.max(0.45, scale * MAX_SHOWN / (centre + crown - foot.low))
     foot = survey(scale)
+    crown = crownOn(foot)
   }
   // The standing rule. Narrowing lifts the lowest ground of the footprint a little, so go round twice.
   const span = 2 * Math.max(it.sx, it.sz)
