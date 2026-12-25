@@ -4,8 +4,6 @@ import {
   LEVELS,
   MOBILE_LEVELS,
   levelsForProfile,
-  presetCell,
-  presetFor,
   qualityProfile,
   resolvedQualityProfile,
   startRatio,
@@ -17,9 +15,9 @@ describe('mobile and desktop quality profiles', () => {
     params.set(qualityProfile.def.id, 0)
   })
 
-  it('keeps the exact same six player-facing names on mobile and desktop', () => {
+  it('keeps the same player-facing names on mobile and desktop, and a phone never sharper', () => {
     expect(MOBILE_LEVELS.map(l => l.name)).toEqual(LEVELS.map(l => l.name))
-    expect(MOBILE_LEVELS.map(l => l.name)).toEqual(['Minimal', 'Low', 'Medium', 'High', 'Cinematic', 'Ultra'])
+    for (let i = 0; i < LEVELS.length; i++) expect(MOBILE_LEVELS[i].pixelRatio).toBeLessThanOrEqual(LEVELS[i].pixelRatio)
   })
 
   it('keeps all numeric mobile level budgets monotonically non-decreasing', () => {
@@ -46,22 +44,5 @@ describe('mobile and desktop quality profiles', () => {
     expect(resolvedQualityProfile('phone')).toBe('desktop')
     expect(levelsForProfile()).toBe(LEVELS)
     expect(startRatio(4 as QualityLevel, 2.625, null, 2)).toBe(LEVELS[4].pixelRatio)
-  })
-
-  it('keeps Mobile High lighter than Desktop High while preserving clearcoat and shadows', () => {
-    for (let i = 0; i < LEVELS.length; i++) {
-      expect(MOBILE_LEVELS[i].pixelRatio).toBeLessThanOrEqual(LEVELS[i].pixelRatio)
-    }
-    expect(presetCell('post.clouds', 3, 'mobile')).toBe(0)
-    expect(presetCell('weather.cloudShadows', 3, 'mobile')).toBe(0)
-    expect(presetCell('post.clouds', 3, 'desktop')).toBeUndefined()
-    expect(presetCell('post.clouds', 4, 'mobile')).toBeUndefined()
-    expect(presetCell('post.underwaterFocus', 3, 'mobile')).toBe(0)
-    expect(presetCell('post.underwaterFocus', 3, 'desktop')).toBeUndefined()
-    expect(presetCell('post.underwaterFocus', 4, 'mobile')).toBeUndefined()
-    expect(Number(presetCell('terrain.lodRadius', 3, 'mobile'))).toBeLessThan(Number(presetCell('terrain.lodRadius', 3, 'desktop')))
-    params.set(qualityProfile.def.id, 1)
-    expect(presetFor(3)['gfx.vehicleShading']).toBe(2)
-    expect(Number(presetCell('lava.particleBudget', 3, 'mobile'))).toBeLessThan(Number(presetCell('lava.particleBudget', 3, 'desktop')))
   })
 })

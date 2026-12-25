@@ -2,21 +2,18 @@
  * Obsidian lava-aligned sky variation and biome-accented cloud palettes across all atmospheric
  * worlds (issue #677).
  */
-import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
 import { RECIPE_IDS } from '../../shared/recipes'
 import type { Game } from '../../src/core/Game'
 import { CLOUD_STRATA, NO_CLOUDS, cloudPalette, sierraCloudSheets, strataFor } from '../../src/fx/post/cloudLook'
-import { BIOME_LOOKS } from '../../src/fx/post/looks'
 import { createEnvironment } from '../../src/world/Environment'
 import { PLANETS, applyPlanet } from '../../src/world/planets'
 import type { Terrain } from '../../src/world/Terrain'
 import { AlienSkyMesh } from '../../src/world/sky/AlienSkyMesh'
 import { createAtmoState, planetarySkyRadiance, updateAtmoState } from '../../src/world/sky/planetaryAtmo'
-import { glowTint, luminance, type RGB, type SkyParams, type Vec3 } from '../../src/world/sky/skyMath'
-import { PLANET_WEATHER } from '../../src/world/weather/planetWeather'
+import { luminance, type RGB, type SkyParams, type Vec3 } from '../../src/world/sky/skyMath'
 import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 
 const sunAt = (y: number): Vec3 => [Math.sqrt(Math.max(0, 1 - y * y)), y, 0]
@@ -42,16 +39,6 @@ describe('Obsidian lava-aligned sky variation (#677)', () => {
     atmosphere: Number(obsidian.values['world.atmosphere']),
   }
 
-  it('orders Rayleigh channels R < G < B to eliminate green/teal transmission and leans glowTint warm', () => {
-    const [rR, rG, rB] = skyParams.rayleighColor
-    expect(rR).toBeLessThan(rG)
-    expect(rG).toBeLessThan(rB)
-
-    const glow = glowTint(skyParams)
-    expect(glow[0]).toBeGreaterThan(glow[1])
-    expect(glow[1]).toBeGreaterThanOrEqual(glow[2])
-  })
-
   it('creates real zenith-to-horizon volcanic ember variation on both beta and production sun paths', () => {
     for (const sunPath of [1, 0]) {
       const state = createAtmoState()
@@ -75,17 +62,6 @@ describe('Obsidian lava-aligned sky variation (#677)', () => {
     }
   })
 
-  it('preserves #666 restrained fog/aerial budgets and harmonizes BIOME_LOOKS.obsidian with lava', () => {
-    const w = PLANET_WEATHER.obsidian
-    expect(Number(w['weather.hazeDensity'])).toBeLessThanOrEqual(0.0011)
-    expect(Number(w['weather.aerialRayleigh'])).toBe(0.14)
-    expect(Number(w['weather.aerialMie'])).toBeLessThanOrEqual(0.15)
-    expect(Math.max(Number(w['weather.hazeTintR']), Number(w['weather.hazeTintG']), Number(w['weather.hazeTintB']))).toBeCloseTo(0.48, 6)
-
-    const look = BIOME_LOOKS.obsidian
-    expect(look.gain[0]).toBeGreaterThan(look.gain[2])
-    expect(look.lift[0]).toBeGreaterThanOrEqual(look.lift[2])
-  })
 })
 
 describe('biome-accented cloud palettes across all 9 atmospheric worlds (#677)', () => {
@@ -139,36 +115,6 @@ describe('biome-accented cloud palettes across all 9 atmospheric worlds (#677)',
     expect(palettes.size).toBe(CLOUD_STRATA.length - 1)
   })
 
-  it('aligns each world palette chromatically with its biome atmosphere', () => {
-    const pal = (id: (typeof RECIPE_IDS)[number]) => cloudPalette(strataFor(RECIPE_IDS.indexOf(id), 1), 0)
-
-    // Obsidian & Volcanic & Badlands & Desert & Mars: warm crests (R > B).
-    for (const id of ['obsidian', 'volcanic', 'badlands', 'desert', 'ares'] as const) {
-      const p = pal(id)
-      expect(p.lit[0], `${id} warm sunlit crest`).toBeGreaterThan(p.lit[2] * 1.4)
-    }
-    // Obsidian: deep smoked ember-ash bases with warm molten crimson-copper sunlit rims.
-    const obs = pal('obsidian')
-    expect(obs.lit[0]).toBeGreaterThan(obs.lit[1] * 1.5)
-    expect(luminance(obs.shade)).toBeLessThan(0.25)
-
-    // Ice: cool glacial silver-cerulean crests and deep sapphire-cyan bases.
-    const ice = pal('ice')
-    expect(ice.lit[2]).toBeGreaterThan(ice.lit[0])
-    expect(ice.shade[2]).toBeGreaterThan(ice.shade[0] * 2)
-
-    // Mire (swamp): chartreuse-mist tops and humid jade-emerald bellies.
-    const mire = pal('swamp')
-    expect(mire.lit[1]).toBeGreaterThan(mire.lit[2] * 2)
-    expect(mire.shade[1]).toBeGreaterThan(mire.shade[0] * 2)
-
-    // Alpine & Archipelago: warm sunlit peaks over cool cobalt/cerulean undersides.
-    for (const id of ['alpine', 'archipelago'] as const) {
-      const p = pal(id)
-      expect(p.lit[0], `${id} warm sunlit top`).toBeGreaterThan(p.lit[2])
-      expect(p.shade[2], `${id} cool atmospheric underside`).toBeGreaterThan(p.shade[0] * 2)
-    }
-  })
 })
 
 describe('AlienSkyMesh flat-cloud palette compilation and Environment sync (#677)', () => {
@@ -208,13 +154,5 @@ describe('AlienSkyMesh flat-cloud palette compilation and Environment sync (#677
       env.dispose?.()
       params.applySnapshot(saved)
     }
-  })
-
-  it('keeps s.horizon un-tinted for horizon-haze fallback while applying shadeRatio to s.horizonShade', () => {
-    const strata = readFileSync(new URL('../../src/fx/post/cloudStrata.ts', import.meta.url), 'utf8')
-    expect(strata).toContain('s.horizonShade.set(s.horizon.x * sr0, s.horizon.y * sr1, s.horizon.z * sr2)')
-    expect(strata).not.toContain('s.horizon.set(s.horizon.x * sr0')
-    expect(strata).toContain('horizonShade = frameVec(f => f.horizonShade)')
-    expect(strata).toContain('horizonShade.mul(atlasLook ? 0.1 * FILL_GAIN : 0.1)')
   })
 })

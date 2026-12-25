@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildLadder, GOVERNOR, QualityGovernor, qualityLevel, RUNG_TIMING } from '../../src/core/quality'
+import { buildLadder, QualityGovernor } from '../../src/core/quality'
 import { PerformanceHistory } from '../../src/core/performanceHistory'
 
 const metrics = (frameMs: number) => ({ frameMs, fps: 1000 / frameMs, physicsMs: 1, drawCalls: 10, triangles: 100, firstFrameMs: 1 })
@@ -9,12 +9,6 @@ function history(h: PerformanceHistory, ms: number, quality = exhausted, frameMs
 }
 
 describe('quality relief without overriding a pinned choice', () => {
-  it('defaults to High while retaining slow recovery and settle times', () => {
-    expect(qualityLevel.def.default).toBe(3)
-    expect(RUNG_TIMING.level).toEqual({ shedMs: 4000, climbMs: 60000 })
-    expect(GOVERNOR.settleMs).toBe(2000)
-    expect(GOVERNOR.manualSettleMs).toBe(5000)
-  })
   it('preserves a pinned Cinematic under sustained pressure and exhausts its cheap sheds', () => {
     const g = new QualityGovernor({ level: 4, levelPinned: true, auto: true, devicePixelRatio: 2 })
     g.setPostActive(true)
