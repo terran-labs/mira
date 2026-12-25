@@ -63,7 +63,7 @@
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { accessSync, constants, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
-import { getPriority, loadavg, setPriority, tmpdir } from 'node:os'
+import { getPriority, loadavg, setPriority, tmpdir, homedir } from 'node:os'
 import { dirname, extname, join, relative } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { ledgerFolder, mainCheckout, option, placeOf, placesToSkip, readRecord, run, SSH, writeWhole } from './lib/lost-work.mjs'
@@ -804,6 +804,9 @@ async function mustStop() {
   return load > limit ? `the load of this Mac is ${load.toFixed(1)}, above ${limit}` : null
 }
 
+/** The time in a name on Nexus, to the millisecond: nothing is ever replaced there, so of two with the same name the second never arrives. */
+const clock = (d) => `${d.toLocaleTimeString('sv').replaceAll(':', '')}-${`${d.getMilliseconds()}`.padStart(3, '0')}`
+
 /**
  * Saves the commits that origin lacks: one bundle for each commit that a branch, worktree or other ref
  * stands at. They are made here one after the other and sent together, because a connection takes longer
@@ -818,7 +821,7 @@ async function saveCommits({ rows, origin }, main, index, save, archives, told) 
     if (!r.bundledAt) due.set(r.head, [...(due.get(r.head) ?? []), r])
   }
   if (!due.size) return
-  const now = new Date(), day = now.toLocaleDateString('sv'), time = now.toLocaleTimeString('sv').replaceAll(':', ''), scratch = mkdtempSync(join(tmpdir(), 'mira-bundles-'))
+  const now = new Date(), day = now.toLocaleDateString('sv'), time = clock(now), scratch = mkdtempSync(join(tmpdir(), 'mira-bundles-'))
   try {
     // A bundle can only name a ref. This empty repository reads the same objects, so none of ours is touched,
     // and the bundle holds the commit that was looked at, whatever its branch holds by now.
@@ -847,7 +850,8 @@ async function saveCommits({ rows, origin }, main, index, save, archives, told) 
       ? await run('ssh', [...SSH, `umask 077 && tar -xzkf ${tar}.part -C mira-rescue && (cd mira-rescue && shasum -a 256 -c -) && rm ${tar}.part`], { input: made.map((m) => `${m.sha256}  ${m.file}\n`).join('') })
       : { code: 1, err: sent.why || 'the copy on Nexus differs from what was sent' }
     if (saved.code) return told.problems.push(`${made.length} bundles were not saved: ${saved.err.split('\n')[0]}`)
-    for (const { head, file } of made) {
+    for (const { head, file, sha256 } of made) {
+      index.archives[file] = sha256
       index.bundles[head] = { to: `mira-rescue/${file}`, at: now.toISOString(), base: due.get(head)[0].base }
       for (const r of due.get(head)) Object.assign(r, { bundledTo: index.bundles[head].to, bundledAt: index.bundles[head].at })
     }
@@ -880,8 +884,7 @@ async function saveFiles({ rows, lasting, lastingWhole, closed: places, closedFi
     const stop = await mustStop()
     if (stop) { told.leftOut.push(`the files of ${todo.length - i} of ${todo.length} worktrees left to do. The backup stopped, because ${stop}`); break }
     const { deleted, skipped, startedAt } = row.own, known = index.copies[row.path]?.files ?? {}, name = folderFor(row.path, main), when = new Date(startedAt)
-    // To the millisecond: nothing is ever replaced on Nexus, so a second tar of the same name would not be there, and its files would count as saved.
-    const archive = `${when.toLocaleDateString('sv')}/${name}/${when.toLocaleTimeString('sv').replaceAll(':', '')}-${`${when.getMilliseconds()}`.padStart(3, '0')}.tgz`, scratch = mkdtempSync(join(tmpdir(), 'mira-files-'))
+    const archive = `${when.toLocaleDateString('sv')}/${name}/${clock(when)}.tgz`, scratch = mkdtempSync(join(tmpdir(), 'mira-files-'))
     // An older copy stays in the manifest until a newer one is held.
     const due = dueFiles(row.own.files, known, there), take = [], out = {}, holds = Object.fromEntries(row.own.files.filter(({ path }) => known[path] && there.has(known[path].blob ?? known[path].in)).map(({ path }) => [path, known[path]]))
     let bytes = 0, left = 0, news = String(deleted) !== String(index.copies[row.path]?.deleted ?? '') || index.copies[row.path]?.at === null
@@ -927,8 +930,9 @@ async function saveFiles({ rows, lasting, lastingWhole, closed: places, closedFi
         const manifest = { worktree: row.path, branch: row.branch, head: row.head, at: when.toISOString(), archive: take.length ? archive : null, sha256: sent.here ?? null, files: holds, notYetCopied: left, deleted, skipped }, base = `mira-rescue/${archive}`
         // `mv -n` says nothing when the name is taken, so what is left behind tells.
         const written = await run('ssh', [...SSH, `umask 077 && mkdir -p ${dirname(base)} && cat > ${base}.json.part ${take.length ? `&& mv -n ${base}.part ${base} ` : ''}&& mv -n ${base}.json.part ${base}.json && [ ! -e ${base}.part ] && [ ! -e ${base}.json.part ]`], { input: JSON.stringify(manifest, null, 1) + '\n' })
-        if (written.code) { told.problems.push(`${row.path} was sent but not named on Nexus: ${written.err.split('\n')[0]}`); continue }
+        if (written.code) { told.problems.push(`${row.path} was sent but not named on Nexus: ${written.err.split('\n')[0] || 'the name is taken there already'}`); continue }
         console.log(`copied  ${row.path}  ${take.length} files${left ? `, ${left} left for the next run` : ''}`)
+        if (take.length) index.archives[archive] = sent.here
         index.copies[row.path] = { to: `mira-rescue/${name}`, at: left ? null : when.toISOString(), files: holds, deleted }
         save()
       }
@@ -953,7 +957,7 @@ function forgetGone(index, there) {
 
 /** Says it before the index is saved: a backup that is killed later would leave nobody who knows. */
 function tellGone(told, gone) {
-  for (const g of gone) console.error(`GONE  ${g}, is not there any more. It is sent again only if this Mac still has it`)
+  for (const g of gone) console.error(`GONE  ${g}, is not there any more. What it held is sent again only if this Mac still has it`)
   told.gone += gone.length
 }
 
@@ -963,11 +967,51 @@ function claim(row, copy, out = {}) {
   Object.assign(row, { stillToCopy: still, copiedTo: copy?.to ?? null, copiedAt: still || row.closed ? null : copy?.at ?? null })
 }
 
+/** What --forget leaves in the index: that archive is not looked at any more, and holds nothing. */
+const FORGOTTEN = 'forgotten'
+
+/** The names this tool gives, and those from before they had milliseconds. */
+const OURS = /\/\d{6}(-\d{3})?(\.tgz|-[0-9a-f]{9}\.bundle)$/
+
 async function backup(found, main, index, save, told) {
-  const there = await run('ssh', [...SSH, 'umask 077 && mkdir -p mira-rescue && chmod 700 mira-rescue && ls -ld mira-rescue && find mira-rescue -name "*.tgz" -o -name "*.bundle"'])
-  if (there.code) return told.problems.push(`Nexus could not be reached, so nothing was copied: ${there.err.split('\n').at(-1)}`)
-  const [folder, ...paths] = there.out.split('\n').filter(Boolean), archives = new Set(paths.map((l) => l.replace(/^mira-rescue\//, '')))
+  const there = await run('ssh', [...SSH, 'umask 077 && mkdir -p mira-rescue && chmod 700 mira-rescue && ls -ld mira-rescue && cd mira-rescue && find . -type f \\( -name "*.tgz" -o -name "*.bundle" \\) && echo SUMS && { find . -type f \\( -name "*.tgz" -o -name "*.bundle" \\) -exec shasum -a 256 {} + ; find . -type f -name "*.json" -exec grep -HEo "\\"sha256\\": ?\\"[0-9a-f]{64}\\"" {} + ; echo END; }'])
+  const [folder = '', ...lines] = there.out.split('\n').filter(Boolean), sums = new Map(), beside = new Map()
+  if (there.code || lines.at(-1) !== 'END') return told.problems.push(`Nexus could not be reached, so nothing was copied: ${there.err.split('\n').at(-1)}`)
   if (!/^drwx------[ @.]/.test(folder)) return told.problems.push(`nothing was copied, because others could read the folder on Nexus: ${folder}`) // a plus sign there is one more rule about who may
+  for (const l of lines) {
+    const sum = /^(\w{64}) [ *]\.\/(.+)$/.exec(l), written = /^\.\/(.+)\.json:"sha256": ?"(\w{64})"$/.exec(l)
+    if (sum) sums.set(sum[2], sum[1])
+    if (written) beside.set(written[1], written[2])
+  }
+  const unread = lines.slice(0, lines.indexOf('SUMS')).find((l) => !sums.has(l.slice(2)))
+  if (unread) return told.problems.push(`nothing was copied, because ${unread.slice(2)} on Nexus could not be read`)
+  // Each archive has to be what it was when it was sent, or first seen beside its own checksum. An older one may be the
+  // only copy of a file that is gone from this Mac, and one put there by hand of a deleted branch, and no row would miss either.
+  const pointed = new Set([...Object.values(index.copies).flatMap((c) => Object.values(c.files).map((f) => f.in)), ...Object.values(index.bundles).map((b) => b.to.replace('mira-rescue/', ''))].filter(Boolean)), trouble = [], gone = []
+  for (const path of new Set([...Object.keys(index.archives), ...pointed, ...sums.keys()])) {
+    const was = index.archives[path], now = sums.get(path)
+    if (now && now === (was ?? beside.get(path))) { index.archives[path] = now; continue }
+    sums.delete(path) // what is not whole holds nothing
+    if (was === FORGOTTEN) continue
+    trouble.push(path)
+    if (!now && OURS.test(path)) {
+      delete index.archives[path]
+      if (!path.endsWith('.bundle') || !pointed.has(path)) gone.push(`the archive ${path}`) // the commits of any other bundle are named below
+    } else told.problems.push(`${path} on Nexus ${!now ? 'is gone. It was put there by hand and may have been the only copy' : was ? 'has changed since it was saved' : 'does not match the checksum beside it, or has none'}. If that is meant: --forget ${path}`)
+  }
+  // One put there by hand has a second copy on this Mac, under the same name. Either side may go bad.
+  for (const [path, sha] of Object.entries(index.archives)) {
+    if (OURS.test(path) || sha === FORGOTTEN) continue
+    let here = null
+    try { here = createHash('sha256').update(readFileSync(join(homedir(), 'mira-rescue', path))).digest('hex') } catch { /* gone, or never copied */ }
+    if (here === sha) continue
+    if (!trouble.includes(path)) trouble.push(path)
+    told.problems.push(`the copy of ${path} in ~/mira-rescue on this Mac ${here ? 'is not the same as when it was saved' : 'is not there'}. If that is meant: --forget ${path}`)
+  }
+  const archives = new Set(sums.keys()), byHand = [...archives].filter((p) => !OURS.test(p))
+  index.nexus = { at: new Date().toISOString(), archives: archives.size, byHand: byHand.length, trouble }
+  console.log(`on Nexus: ${archives.size} archives, each as it was when saved${byHand.length ? `, ${byHand.length} of them put there by hand: ${byHand.join(', ')}` : ''}`)
+  tellGone(told, gone)
   // First of all, so that nothing which fails after this can leave the old word standing.
   // They are named, because this is the last that anyone hears of them if the worktree or branch has gone from this Mac too.
   tellGone(told, forgetGone(index, (f) => f.blob || archives.has(f.in)))
@@ -990,10 +1034,19 @@ async function main() {
   const flag = (f) => process.argv.includes(f), main = await mainCheckout(), folder = ledgerFolder(main), only = option('--only')
   const file = option('--out') ?? join(folder, 'local-rescue.json'), previous = readRecord(file), at = new Date().toISOString()
   // What this tool remembers between runs: when it read each worktree, which held something, and what Nexus has.
-  const indexFile = file.replace(/(\.json)?$/, '-index.json'), index = { readAt: {}, held: [], copies: {}, bundles: {}, leftOut: {}, resting: {}, ...readRecord(indexFile) }
+  const indexFile = file.replace(/(\.json)?$/, '-index.json'), index = { readAt: {}, held: [], copies: {}, bundles: {}, leftOut: {}, resting: {}, archives: {}, ...readRecord(indexFile) }
   const save = () => writeWhole(indexFile, index), busy = busyWith(`${indexFile}.lock`)
   if (busy) { console.error(`another run, process ${busy}, is at work on this record, so this one did nothing`); process.exitCode = 75; return }
   if (flag('--commits') && flag('--files')) { console.error('--commits and --files each leave the other out: give one, or neither for both'); process.exitCode = 2; return }
+  const forget = option('--forget')
+  if (forget) {
+    if (!(forget in index.archives) && !index.nexus?.trouble.includes(forget)) { console.error(`${forget} is no archive that this tool knows`); process.exitCode = 2; return }
+    index.archives[forget] = FORGOTTEN
+    if (index.nexus) index.nexus.trouble = index.nexus.trouble.filter((p) => p !== forget)
+    save()
+    console.log(`${forget} is not looked at any more, and nothing counts as saved in it`)
+    return
+  }
   // Nothing is above what is not a number, so such a limit would never stop it.
   if (Number.isNaN(Number(option('--load', BUSY)))) { console.error(`--load takes a number, not ${option('--load')}`); process.exitCode = 2; return }
   // Before it reads anything: the look itself is work for this Mac too.
@@ -1013,6 +1066,8 @@ async function main() {
   const { rows, byRule, problems, allowed, notWorktrees, unreadable, total, read, rested, unseen } = found, told = { problems, leftOut: [], gone: 0 }
   if (flag('--push') && found.origin) try { problems.push(...await push(rows, main, found)) } catch (e) { problems.push(`pushing stopped: ${e.message}`) }
   if (BACKUP) await backup(found, main, index, save, told)
+  // A listing never asks Nexus. It repeats what the last backup found, or a loss would be forgotten within the hour.
+  else if (index.nexus?.trouble.length) console.error(`KNOWN  the backup of ${index.nexus.at} found ${index.nexus.trouble.length} archives gone or changed: ${index.nexus.trouble.join(', ')}`)
   save()
 
   const sum = (f) => rows.reduce((n, r) => n + f(r), 0)
@@ -1064,7 +1119,7 @@ async function main() {
   }
   const ok = !problems.length
   // A look at one worktree must not replace the record of all of them.
-  if ((!only || option('--out')) && !flag('--commits')) writeWhole(file, { version: 1, source: 'local-rescue', at, goodAt: ok ? at : previous?.goodAt ?? null, ok, problem: ok ? null : `${problems.length} problems, the first: ${problems[0]}`, worktrees: total, read, oldestReadAt, notWorktrees, unreadable, closed: byRule, allowed, rows })
+  if ((!only || option('--out')) && !flag('--commits')) writeWhole(file, { version: 1, source: 'local-rescue', at, goodAt: ok ? at : previous?.goodAt ?? null, ok, problem: ok ? null : `${problems.length} problems, the first: ${problems[0]}`, worktrees: total, read, oldestReadAt, notWorktrees, unreadable, closed: byRule, allowed, nexus: index.nexus ?? null, rows })
   if (!ok || told.leftOut.length || told.gone) process.exitCode = 1
 }
 
