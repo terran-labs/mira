@@ -5,7 +5,7 @@ import { applyCurve } from '../curve'
 type MantaMesh = T.Mesh<T.InstancedBufferGeometry, T.MeshBasicNodeMaterial>
 interface FocusScene {
   scene: T.Scene
-  source?: MantaMesh
+  sources: Map<MantaMesh, MantaMesh>
 }
 
 const scenes = new WeakMap<T.Scene, FocusScene>()
@@ -14,14 +14,14 @@ function focusScene(world: T.Scene): FocusScene {
   if (!entry) {
     const scene = new T.Scene()
     scene.background = new T.Color(0)
-    entry = { scene }
+    entry = { scene, sources: new Map() }
     scenes.set(world, entry)
   }
   return entry
 }
 
 /** Rasterize the same moving wings and opacity into a separate focus buffer. */
-export function registerMantaFocusDepth(world: T.Scene, source: MantaMesh): () => void {
+export function registerMantaFocusDepth(world: T.Scene, source: MantaMesh, ...levels: MantaMesh[]): () => void {
   const entry = focusScene(world)
   const material = new T.MeshBasicNodeMaterial({
     side: T.DoubleSide, forceSinglePass: true, depthWrite: true, toneMapped: false,
@@ -35,15 +35,20 @@ export function registerMantaFocusDepth(world: T.Scene, source: MantaMesh): () =
     return vec4(positionView.length().mul(coverage), coverage, 0, 1)
   })()
   applyCurve(material)
-  const proxy = new T.Mesh(source.geometry, material)
-  proxy.name = 'Manta focus depth'
-  proxy.frustumCulled = false
-  proxy.matrixAutoUpdate = false
-  entry.scene.add(proxy)
-  entry.source = source
+  const batches = [source, ...levels]
+  for (const mesh of batches) {
+    const proxy = new T.Mesh(mesh.geometry, material)
+    proxy.name = 'Manta focus depth'
+    proxy.frustumCulled = false
+    proxy.matrixAutoUpdate = false
+    entry.scene.add(proxy)
+    entry.sources.set(mesh, proxy)
+  }
   return () => {
-    if (entry.source === source) entry.source = undefined
-    proxy.removeFromParent()
+    for (const mesh of batches) {
+      entry.sources.get(mesh)?.removeFromParent()
+      entry.sources.delete(mesh)
+    }
     material.dispose()
   }
 }
@@ -58,11 +63,16 @@ export function mantaFocusPass(world: T.Scene, camera: T.Camera) {
   depthPass.renderTarget.texture.name = 'Manta focus distance and coverage'
   depthPass.updateBefore = frame => {
     if (!warm && enabled.value === 0) return undefined
-    const geometry = entry.source?.geometry
-    const count = geometry?.instanceCount ?? 0
-    if (warm && geometry && count === 0) geometry.instanceCount = 1
+    if (!warm) return draw(frame)
+    const empty: T.InstancedBufferGeometry[] = []
+    for (const mesh of entry.sources.keys()) {
+      if (mesh.geometry.instanceCount === 0) {
+        empty.push(mesh.geometry)
+        mesh.geometry.instanceCount = 1
+      }
+    }
     try { return draw(frame) }
-    finally { if (geometry) geometry.instanceCount = count }
+    finally { for (const geometry of empty) geometry.instanceCount = 0 }
   }
   return {
     pass: depthPass,
@@ -70,8 +80,12 @@ export function mantaFocusPass(world: T.Scene, camera: T.Camera) {
     enabled,
     setActive(active: boolean, warming = false): void {
       warm = warming
-      const source = entry.source
-      enabled.value = active && source?.visible && source.geometry.instanceCount > 0 ? 1 : 0
+      enabled.value = 0
+      for (const [mesh, proxy] of entry.sources) {
+        const live = mesh.visible && mesh.geometry.instanceCount > 0
+        proxy.visible = warming || live
+        if (active && live) enabled.value = 1
+      }
     },
   }
 }

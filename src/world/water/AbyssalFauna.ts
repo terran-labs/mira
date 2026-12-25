@@ -22,12 +22,14 @@
  * and cells are laid out only when the camera comes near. So the population repeats seamlessly
  * across the world's seam and is the same on every visit.
  *
- * Cost: two instanced draws, allocated once and kept in the scene with no live instances, so
- * their pipelines compile with everything else at load. Per frame the CPU moves only the few
- * dozen creatures within sight of the camera and uploads three small instance buffers per family.
+ * The jelly draw and both manta draws share the covered entry warmup. Up to three
+ * nearby mantas get the fine skin. The others keep one low resolution batch.
  */
 import { registerAcrossWater, unregisterAcrossWater } from './acrossSurface'
 import { registerMantaFocusDepth } from './mantaFocusDepth'
+import { mantaShape, MantaRig, NEAR_MANTAS } from './manta'
+import { waterTime } from './seaWaves'
+export { mantaShape } from './manta'
 import * as T from 'three/webgpu'
 import { Fn, If, attribute, cameraPosition, cos, float, inverseSqrt, positionLocal, positionWorld, renderGroup, sin, smoothstep, time, uniform, vec2, vec3, vec4, wgslFn } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
@@ -338,6 +340,7 @@ export interface Manta extends Reactive {
   a: number; b: number; turn: number; ct: number; st: number; rate: number
   /** How far it rises and falls along the circuit, metres. */
   heave: number
+  canRoll: boolean
   scale: number; phase: number; rank: number; hue: number
 }
 export interface FaunaCell { jellies: Jelly[]; mantas: Manta[] }
@@ -444,7 +447,9 @@ export function layoutCell(water: FaunaWater, x0: number, z0: number, cell: numb
       const heave = Math.min(1.5, (top - floor) * 0.4)
       const mantaY = floor + heave + (top - floor - 2 * heave) * u
       if (!water.isInsideCavernAt?.(cx, mantaY, cz)) {
-        mantas.push({ ...rest, cx, cz, y: mantaY, a, b, turn, ct, st, rate: sign * speed / ((a + b) / 2), heave, scale, phase, rank, hue: own })
+        // The lowest pass must leave a full half span over the bed when vertical.
+        const canRoll = mantaY - heave - bed > scale * 1.05
+        mantas.push({ ...rest, cx, cz, y: mantaY, a, b, turn, ct, st, rate: sign * speed / ((a + b) / 2), heave, scale, phase, rank, hue: own, canRoll })
       }
     }
   }
@@ -527,6 +532,7 @@ export class AbyssalField {
   readonly jellyAt = new Float32Array(JELLY_CAPACITY * 4)
   readonly jellyPose = new Float32Array(JELLY_CAPACITY * 4)
   readonly jellyTint = new Float32Array(JELLY_CAPACITY * 4)
+  readonly mantaCanRoll = new Uint8Array(MANTA_CAPACITY)
   readonly mantaAt = new Float32Array(MANTA_CAPACITY * 4)
   readonly mantaPose = new Float32Array(MANTA_CAPACITY * 4)
   readonly mantaTint = new Float32Array(MANTA_CAPACITY * 4)
@@ -793,6 +799,7 @@ export class AbyssalField {
             const inward = -rxLocal * rx - rzLocal * rz, aside = it.ox * rx + it.oz * rz
             bank = -Math.sign(inward) * 0.2 - Math.max(-0.6, Math.min(0.6, aside * 0.14))
           }
+          this.mantaCanRoll[this.mantaCount] = +it.canRoll
           const o = this.mantaCount++ * 4, h = HUES[it.hue]
           this.mantaAt[o] = ax; this.mantaAt[o + 1] = ay; this.mantaAt[o + 2] = az; this.mantaAt[o + 3] = it.scale
           this.mantaPose[o] = heading; this.mantaPose[o + 1] = bank; this.mantaPose[o + 2] = it.phase; this.mantaPose[o + 3] = it.flare
@@ -957,46 +964,25 @@ export function jellyShape(): Shape {
   return s
 }
 
-/** Where a manta's wing meets the water ahead of and behind it, at `a` of the way out to the tip. */
-const leading = (a: number) => -0.6 + 0.75 * a ** 1.5 - 0.11 * Math.exp(-(((a - 0.14) / 0.05) ** 2))
-const trailing = (a: number) => 0.5 - 0.3 * a - 0.05 * Math.sin(a * Math.PI)
-
-/**
- * One manta of half span 1, nose toward -z: a single sheet with a low hump along the spine,
- * two small lobes ahead of the mouth and a whip of a tail. Part: (0 spine to 1 wingtip, 0
- * leading to 1 trailing edge or tail root to tip, 0 wing or 1 tail, 0 at the outline to 1
- * well inside it).
- */
-export function mantaShape(): Shape {
-  const s = newShape(), SPANS = [0, 0.08, 0.14, 0.2, 0.35, 0.5, 0.65, 0.8, 0.92, 1], ROWS = 5
-  const columns = [...SPANS.slice(1).reverse().map(a => -a), ...SPANS]
-  const invRows = 1 / ROWS
-  for (let ci = 0; ci < columns.length; ci++) {
-    const xn = columns[ci], a = Math.abs(xn)
-    const lead = leading(a), spanZ = trailing(a) - lead
-    const hBase = 0.13 * (1 - a) ** 1.5, edgeA = (1 - a) * 3
-    for (let r = 0; r <= ROWS; r++) {
-      const c = r * invRows, z = lead + spanZ * c
-      s.position.push(xn, hBase * Math.sin(Math.PI * c) ** 0.8, z)
-      s.normal.push(0, 1, 0)
-      s.part.push(a, c, 0, Math.min(1, Math.min(c, 1 - c) * 2, edgeA))
+/** Nearest three within 25 m. Ties retain the field's stable cell order. */
+function selectNear(field: AbyssalField, eye: T.Vector3, indices: Int32Array, distances: Float32Array): void {
+  indices.fill(-1)
+  distances.fill(25 * 25)
+  const at = field.mantaAt
+  for (let i = 0; i < field.mantaCount; i++) {
+    const k = i * 4
+    const d = (at[k] - eye.x) ** 2 + (at[k + 1] - eye.y) ** 2 + (at[k + 2] - eye.z) ** 2
+    if (d >= distances[NEAR_MANTAS - 1]) continue
+    let slot = NEAR_MANTAS - 1
+    while (slot > 0 && d < distances[slot - 1]) {
+      distances[slot] = distances[slot - 1]
+      indices[slot] = indices[slot - 1]
+      slot--
     }
+    indices[slot] = i
+    distances[slot] = d
   }
-  for (let i = 0; i < columns.length - 1; i++) for (let r = 0; r < ROWS; r++) {
-    const a = i * (ROWS + 1) + r, b = a + ROWS + 1
-    s.index.push(a, a + 1, b, b, a + 1, b + 1)
-  }
-  const base = s.position.length / 3, STEPS = 6
-  for (let i = 0; i <= STEPS; i++) for (const side of [-1, 1]) {
-    const t = i / STEPS
-    s.position.push(side * (0.02 * (1 - t) + 0.003), 0.02 * (1 - t), 0.48 + t * 1.05)
-    s.normal.push(0, 1, 0)
-    s.part.push(0, t, 1, 0)
-  }
-  for (let i = 0; i < STEPS; i++) { const a = base + i * 2; s.index.push(a, a + 1, a + 2, a + 2, a + 1, a + 3) }
-  return s
 }
-
 type Batch = T.Mesh<T.InstancedBufferGeometry, T.MeshBasicNodeMaterial>
 
 function batch(
@@ -1007,8 +993,10 @@ function batch(
 ): Batch {
   const g = new T.InstancedBufferGeometry()
   g.setAttribute('position', new T.Float32BufferAttribute(shape.position, 3))
-  g.setAttribute('normal', new T.Float32BufferAttribute(shape.normal, 3))
-  g.setAttribute('faunaPart', new T.Float32BufferAttribute(shape.part, 4))
+  if (!('paint' in shape)) {
+    g.setAttribute('normal', new T.Float32BufferAttribute(shape.normal, 3))
+    g.setAttribute('faunaPart', new T.Float32BufferAttribute(shape.part, 4))
+  }
   g.setIndex(shape.index)
   g.setAttribute('faunaAt', new T.InstancedBufferAttribute(buffers[0], 4).setUsage(T.StreamDrawUsage))
   g.setAttribute('faunaPose', new T.InstancedBufferAttribute(buffers[1], 4).setUsage(T.StreamDrawUsage))
@@ -1024,11 +1012,57 @@ function batch(
   return mesh
 }
 
-/** The two batches and their looks, fed each frame from an AbyssalField. */
+function mantaBatch(near: boolean, material: T.MeshBasicNodeMaterial, rig: MantaRig) {
+  const shape = mantaShape(near)
+  const capacity = near ? NEAR_MANTAS : MANTA_CAPACITY
+  const buffer = () => new Float32Array(capacity * 4)
+  const mesh = batch(shape, [buffer(), buffer(), buffer()], material, 'abyssal-mantas')
+  const g = mesh.geometry
+  // One static buffer for the normal, fin coordinates and two sides' markings.
+  // Together with position, two skin attributes and four streams that makes
+  // eight buffers on WebGPU. Leave faunaAt contiguous for the camera tools.
+  const count = shape.position.length / 3
+  const data = new Float32Array(count * 9)
+  for (let i = 0; i < count; i++) {
+    for (let j = 0; j < 3; j++) data[i * 9 + j] = shape.normal[3 * i + j]
+    for (let j = 0; j < 4; j++) data[i * 9 + 3 + j] = shape.part[4 * i + j]
+    for (let j = 0; j < 2; j++) data[i * 9 + 7 + j] = shape.paint[2 * i + j]
+  }
+  const fixed = new T.InterleavedBuffer(data, 9)
+  g.setAttribute('normal', new T.InterleavedBufferAttribute(fixed, 3, 0))
+  g.setAttribute('faunaPart', new T.InterleavedBufferAttribute(fixed, 4, 3))
+  g.setAttribute('mantaPaint', new T.InterleavedBufferAttribute(fixed, 2, 7))
+  g.setAttribute('skinIndex', new T.Uint16BufferAttribute(shape.skinIndex, 4))
+  g.setAttribute('skinWeight', new T.Float32BufferAttribute(shape.skinWeight, 4))
+  const stroke = new T.InstancedBufferAttribute(buffer(), 4).setUsage(T.StreamDrawUsage)
+  g.setAttribute('mantaStroke', stroke)
+  const attrs = [
+    g.getAttribute('faunaAt') as T.InstancedBufferAttribute,
+    g.getAttribute('faunaPose') as T.InstancedBufferAttribute,
+    g.getAttribute('faunaTint') as T.InstancedBufferAttribute,
+    stroke,
+  ] as const
+  const group = { mesh, attrs, warmed: false }
+  mesh.onBeforeRender = () => { group.warmed = true }
+  mesh.renderOrder = 2
+  rig.skin.attach(mesh)
+  return group
+}
+
+/** The batches and their looks, fed each frame from an AbyssalField. */
 export class AbyssalFauna {
   readonly field: AbyssalField
   readonly jellies: Batch
   readonly mantas: Batch
+  readonly distantMantas: Batch
+  private readonly rig = new MantaRig(MANTA_CAPACITY)
+  private readonly near: ReturnType<typeof mantaBatch>
+  private readonly distant: ReturnType<typeof mantaBatch>
+  private readonly closest = new Int32Array(NEAR_MANTAS)
+  private readonly distances = new Float32Array(NEAR_MANTAS)
+  private readonly placement = new T.Matrix4()
+  private readonly rotation = new T.Euler()
+  private readonly size = new T.Vector3()
   private readonly unsubscribe: (() => void) | undefined
   private readonly unregisterFocusDepth: () => void
   /** The still water's height near the camera, kept from the last place it stood over water. */
@@ -1250,36 +1284,22 @@ export class AbyssalFauna {
     // Mantas. A wave runs out each wing from the spine, later and larger toward the tip, each
     // manta at its own tempo.
     {
-      const m = material(), span = part.x, chord = part.y, isTail = part.z, inside = part.w, beat = time.mul(own1.mul(0.5).add(1.45)).add(phase).toVar()
-      // Branch wing vs tail vertex deformation so wing vertices (~90%) skip tail whip sin()
-      // and tail vertices skip wing flap sin().
-      const mantaLocal = Fn(() => {
-        const lx = positionLocal.x.toVar()
-        const ly = positionLocal.y.add(sin(beat.add(1.2)).mul(0.04)).toVar()
-        If(isTail.lessThan(0.5), () => {
-          const flap = sin(beat.sub(span.mul(1.9)).add(chord.mul(0.6))).mul(span.mul(span)).mul(0.42).add(span.mul(0.05))
-          ly.addAssign(flap)
-        }).Else(() => {
-          const whip = sin(beat.mul(0.6).sub(chord.mul(2.5))).mul(chord).mul(0.12)
-          lx.addAssign(whip)
-        })
-        return vec3(lx.mul(at.w), ly.mul(at.w), positionLocal.z.mul(at.w))
-      })().toVar()
+      const m = material(), span = part.x, chord = part.y, isTail = part.z, inside = part.w
+      const stroke = attribute('mantaStroke', 'vec4'), paint = attribute('mantaPaint', 'vec2')
+      const posed = this.rig.skin.nodes(stroke.x)
+      const mantaLocal = posed.position.mul(at.w).toVar()
       const lx = mantaLocal.x, ly = mantaLocal.y, lz = mantaLocal.z
       // Bank about the spine, then turn to the heading.
       const cb = cos(pose.y).toVar(), sb = sin(pose.y).toVar(), ch = cos(pose.x).toVar(), sh = sin(pose.x).toVar()
       const bx = lx.mul(cb).sub(ly.mul(sb)).toVar(), by = lx.mul(sb).add(ly.mul(cb))
       m.positionNode = vec3(at.x.add(bx.mul(ch)).add(lz.mul(sh)), at.y.add(by), at.z.sub(bx.mul(sh)).add(lz.mul(ch)))
-      // Seen from below it shows its pale belly, from above its dark back; hoist smooth vertex skin + close.
-      const belly = Fn(() => {
-        const dy = positionWorld.y.sub(cameraPosition.y).toVar()
-        const b = float(0).toVar()
-        If(dy.greaterThan(-0.3), () => {
-          If(dy.lessThan(0.3), () => { b.assign(hermite(dy, -0.3, 1 / 0.6)) }).Else(() => { b.assign(1) })
-        })
-        return b
-      })().toVar()
-      const skin = vec3(0.03, 0.055, 0.1).mul(float(1).sub(belly)).add(vec3(0.12, 0.17, 0.2).mul(belly)).mul(float(1).sub(span.mul(0.35))).mul(lit)
+      // The pale underside must turn with the swimmer through a feeding roll.
+      const n = posed.normal.toVar()
+      const nx = n.x.mul(cb).sub(n.y.mul(sb)).toVar()
+      const up = vec3(nx.mul(ch).add(n.z.mul(sh)), n.x.mul(sb).add(n.y.mul(cb)), n.z.mul(ch).sub(nx.mul(sh)))
+      const belly = smoothstep(-0.3, 0.3, positionWorld.sub(cameraPosition).dot(up))
+      const skin = vec3(0.03, 0.055, 0.1).mul(float(1).sub(belly).mul(paint.x))
+        .add(vec3(0.12, 0.17, 0.2).mul(belly.mul(paint.y))).mul(float(1).sub(span.mul(0.35))).mul(lit)
       const vMantaSkinClose = vec4(skin.mul(wet), close).toVarying('vMantaSkinClose')
       // Light along the outline and down five fin rays, pulsing from the spine to the tips.
       const edge = Fn(() => {
@@ -1287,18 +1307,8 @@ export class AbyssalFauna {
         If(inside.lessThan(0.16), () => { e.assign(invHermite(inside, 0, 1 / 0.16).mul(float(1).sub(isTail.mul(0.65)))) })
         return e
       })()
-      // The pulses keep the manta's own tempo, and swell on two staggered slow periods of its
-      // own (30 to 50 s and 65 to 125 s): calm 0.3 resting baseline between swells, full at peak or woken (#188).
-      const tide1 = sin(time.mul(own2.mul(0.08).add(0.13)).add(pose.z.mul(19))).mul(0.5).add(0.5)
-      const tide2 = sin(time.mul(own1.mul(0.045).add(0.05)).add(pose.z.mul(31))).mul(0.5).add(0.5)
-      const tide = tide1.mul(0.6).add(tide2.mul(0.4)).toVar()
-      const swell = tide.mul(tide).max(flare).mul(1 - MANTA_REST_FLOOR).add(MANTA_REST_FLOOR)
       const vMantaHueSeen = vec4(hue2, seen.mul(tint.w)).toVarying('vMantaHueSeen')
-      const vMantaWave = vec3(
-        emission,
-        swell,
-        phase.sub(time.mul(own1.mul(0.9).add(1.7))),
-      ).toVarying('vMantaWave')
+      const vMantaWave = vec3(emission, stroke.y, stroke.z).toVarying('vMantaWave')
       // Guard manta pulse sin(), edge Hermite, wing fin-ray fract/Hermite, and wash behind visible fade > 0.001.
       const shine = Fn((_: unknown[], builder: Node) => {
         const out = vec3(0, 0, 0).toVar()
@@ -1339,33 +1349,32 @@ export class AbyssalFauna {
       m.colorNode = vMantaSkinClose.xyz.add(shine.min(1.1)).mul(vMantaSkinClose.w)
       m.opacityNode = float(0.78).mul(wet).add(shine.dot(vec3(0.3, 0.45, 0.25))).clamp(0, 1).mul(vMantaHueSeen.w)
       applyCurve(m)
-      this.mantas = batch(mantaShape(), [this.field.mantaAt, this.field.mantaPose, this.field.mantaTint], m, 'abyssal-mantas')
+      this.near = mantaBatch(true, m, this.rig)
+      this.distant = mantaBatch(false, m, this.rig)
+      this.mantas = this.near.mesh
+      this.distantMantas = this.distant.mesh
     }
-    // Preserve the relative order of the two submerged batches on either side of the lens.
-    this.mantas.renderOrder = 2
     this.jellies.renderOrder = 3
-    this.meshList = [this.mantas, this.jellies]
+    this.meshList = [this.distantMantas, this.mantas, this.jellies]
     this.jellyAttrs = [
       this.jellies.geometry.getAttribute('faunaAt') as T.InstancedBufferAttribute,
       this.jellies.geometry.getAttribute('faunaPose') as T.InstancedBufferAttribute,
       this.jellies.geometry.getAttribute('faunaTint') as T.InstancedBufferAttribute,
     ]
-    this.mantaAttrs = [
-      this.mantas.geometry.getAttribute('faunaAt') as T.InstancedBufferAttribute,
-      this.mantas.geometry.getAttribute('faunaPose') as T.InstancedBufferAttribute,
-      this.mantas.geometry.getAttribute('faunaTint') as T.InstancedBufferAttribute,
-    ]
-    this.mantas.onBeforeRender = () => { this.mantasWarmed = true }
+
     this.jellies.onBeforeRender = () => { this.jelliesWarmed = true }
     for (const mesh of this.meshList) registerAcrossWater(mesh, 'below')
-    scene.add(this.mantas, this.jellies)
-    this.unregisterFocusDepth = registerMantaFocusDepth(scene, this.mantas)
+    scene.add(...this.meshList)
+    this.unregisterFocusDepth = registerMantaFocusDepth(scene, this.mantas, this.distantMantas)
   }
 
   private readonly meshList: readonly Batch[]
   private readonly jellyAttrs: readonly [T.InstancedBufferAttribute, T.InstancedBufferAttribute, T.InstancedBufferAttribute]
-  private readonly mantaAttrs: readonly [T.InstancedBufferAttribute, T.InstancedBufferAttribute, T.InstancedBufferAttribute]
-  private mantasWarmed = false
+  private hideMantas(): void {
+    this.mantas.geometry.instanceCount = this.distantMantas.geometry.instanceCount = 0
+    if (this.near.warmed) this.mantas.visible = false
+    if (this.distant.warmed) this.distantMantas.visible = false
+  }
   private jelliesWarmed = false
   private lastMapKey = ''
   private lastLookIdx = -1
@@ -1406,8 +1415,9 @@ export class AbyssalFauna {
     const barrenSea = hasMarsOceans({ look: lookIdx, marsOceans: terrainMarsOceans.value })
     const share = this.sinceKey > 0 || barrenSea ? 0 : Math.max(0, Math.min(2, waterAbyssalFauna.value)) * 0.6 * quality
     if (share <= 0 && this.field.jellyCount === 0 && this.field.mantaCount === 0) {
+      this.jellies.geometry.instanceCount = 0
       if (this.jelliesWarmed) this.jellies.visible = false
-      if (this.mantasWarmed) this.mantas.visible = false
+      this.hideMantas()
       return
     }
     const eye = this.camera.position
@@ -1418,11 +1428,12 @@ export class AbyssalFauna {
       this.field.mantaCount === 0 &&
       this.jellies.geometry.instanceCount === 0 &&
       this.mantas.geometry.instanceCount === 0 &&
+      this.distantMantas.geometry.instanceCount === 0 &&
       this.field.isWindowKnownEmpty(eye, tileSize)
     ) {
       this.field.advanceEmpty(dt)
       if (this.jelliesWarmed) this.jellies.visible = false
-      if (this.mantasWarmed) this.mantas.visible = false
+      this.hideMantas()
       return
     }
     const eyeInOcean = isOceanWaterAt(this.terrain, eye.x, eye.z)
@@ -1440,12 +1451,47 @@ export class AbyssalFauna {
     all.push(lens)
     this.field.step(dt, eye, all, Math.min(1, share), tileSize)
     this.upload(this.jellies, this.jellyAttrs, this.field.jellyCount, this.jelliesWarmed)
-    this.upload(this.mantas, this.mantaAttrs, this.field.mantaCount, this.mantasWarmed)
+    this.poseMantas(waterTime())
   }
 
+  /** Stage the laboratory specimen without advancing the world's routes. */
+  stageManta(t: number, hue: readonly number[], x = 0, y = 0, z = 0, scale = 3, heading = 0): void {
+    const f = this.field
+    f.mantaCount = 1
+    f.mantaAt.set([x, y, z, scale])
+    f.mantaPose.set([heading, 0, .64, 0])
+    f.mantaTint.set([hue[0], hue[1], hue[2], 1])
+    this.distantMantas.visible = false
+    this.poseMantas(t, true)
+  }
+
+  private poseMantas(t: number, stage = false): void {
+    const f = this.field, at = f.mantaAt, pose = f.mantaPose, tint = f.mantaTint
+    if (stage) this.closest[0] = 0
+    else selectNear(f, this.camera.position, this.closest, this.distances)
+    let near = 0, far = 0
+    for (let i = 0; i < f.mantaCount; i++) {
+      const o = i * 4, close = this.closest.includes(i)
+      const slot = close ? near++ : far++
+      const attrs = close ? this.near.attrs : this.distant.attrs
+      attrs[0].setXYZW(slot, at[o], at[o + 1], at[o + 2], at[o + 3])
+      attrs[1].setXYZW(slot, pose[o], pose[o + 1], pose[o + 2], pose[o + 3])
+      attrs[2].setXYZW(slot, tint[o], tint[o + 1], tint[o + 2], tint[o + 3])
+      const seed = pose[o + 2], own1 = (seed * 7.13 + .17) % 1, own2 = (seed * 13.7 + .61) % 1
+      const pulse = seed * 2 * Math.PI - t * (own1 * .9 + 1.7)
+      attrs[3].setXYZW(slot, i, mantaSwellAt(t, own1, own2, seed, pose[o + 3]), pulse % (2 * Math.PI), 0)
+      this.placement.makeRotationFromEuler(this.rotation.set(0, pose[o], pose[o + 1], 'YXZ'))
+        .scale(this.size.setScalar(at[o + 3])).setPosition(at[o], at[o + 1], at[o + 2])
+      this.rig.pose(t, seed, stage || !!f.mantaCanRoll[i])
+      this.rig.skin.write(i, seed, this.placement)
+    }
+    this.rig.skin.upload()
+    this.upload(this.mantas, this.near.attrs, near, this.near.warmed)
+    this.upload(this.distantMantas, this.distant.attrs, far, this.distant.warmed)
+  }
   private upload(
     mesh: Batch,
-    attrs: readonly [T.InstancedBufferAttribute, T.InstancedBufferAttribute, T.InstancedBufferAttribute],
+    attrs: readonly T.InstancedBufferAttribute[],
     count: number, warmed: boolean,
   ): void {
     const g = mesh.geometry
@@ -1460,11 +1506,8 @@ export class AbyssalFauna {
     }
     mesh.visible = true
     const n = count * 4
-    this.uploadAttr(attrs[0], n)
-    this.uploadAttr(attrs[1], n)
-    this.uploadAttr(attrs[2], n)
+    for (const attr of attrs) this.uploadAttr(attr, n)
   }
-
   private uploadAttr(a: T.InstancedBufferAttribute, n: number): void {
     a.clearUpdateRanges(); a.addUpdateRange(0, n); a.needsUpdate = true
   }
@@ -1473,6 +1516,9 @@ export class AbyssalFauna {
     this.unsubscribe?.()
     this.unregisterFocusDepth()
     this.field.clear()
-    for (const mesh of this.meshes) { unregisterAcrossWater(mesh); this.scene.remove(mesh); mesh.geometry.dispose(); mesh.material.dispose() }
+    for (const mesh of this.meshes) { unregisterAcrossWater(mesh); this.scene.remove(mesh); mesh.geometry.dispose() }
+    this.mantas.material.dispose()
+    this.jellies.material.dispose()
+    this.rig.skin.dispose()
   }
 }
