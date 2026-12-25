@@ -956,6 +956,7 @@ export class PostChain {
     const shaftShare = effects && P.postShafts.value > 0 ? fade * this.screenFade * smooth01(0.001, 0.05, sunVis) : 0
     this.updateBurst(camera, P.postShafts.value * (1 - shaftShare) * dry)
     if (tier === 'off') {
+      this.plainLook()
       this.glass?.release(level === 0 ? 'Minimal quality' : !P.postOn.value ? 'post effects off' : 'post budget shed')
       this.glassActive = false
       this.glassReleasedReason = null
@@ -1087,7 +1088,8 @@ export class PostChain {
       liveGrade.lift = 0.2126 * g.lift[0] + 0.7152 * g.lift[1] + 0.0722 * g.lift[2]
       liveGrade.contrast = g.contrast
     }
-    liveTone.map = Math.max(0, TONE_MAPS.indexOf(spec.toneMap))
+    if (spec.glassOnly) this.plainLook()
+    else liveTone.map = Math.max(0, TONE_MAPS.indexOf(spec.toneMap))
     u.vignette.value = P.postVignette.value
     u.grain.value = P.postGrain.value
     u.seed.value = (u.seed.value + 61.7) % 4096
@@ -1946,6 +1948,19 @@ export class PostChain {
     this.hasPrev = true
   }
 
+
+  /**
+   * No chain grades this frame: the renderer's own ACES curve is on screen. The night and cave minimums are
+   * sized for what is on screen (#1156), so a drop to Minimal must not leave them on the chain's darker curve.
+   */
+  private plainLook(): void {
+    liveTone.map = 0
+    liveGrade.gain = 1
+    liveGrade.lift = 0
+    liveGrade.contrast = 0
+    // The next graded frame writes its own grade again.
+    this.lastGradeLook = NaN
+  }
 
   /**
    * The burst's frame in the world: two axes square to the sun, so the streaks stay put as the

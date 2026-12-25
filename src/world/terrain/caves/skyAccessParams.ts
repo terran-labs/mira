@@ -41,7 +41,8 @@ export const caveFillFollowsAccess = defineParam({
 export const caveMinimum = defineParam({
   id: 'light.caveMinimum', label: 'Cave walls never go black: least brightness on screen', group: 'Light', scope: 'client',
   // #748 raises #715's 0.015 floor slightly to 0.020 so deep turns and forks read cleanly while
-  // staying strictly below openGroundTarget (0.030 = 1.5 * 0.020).
+  // staying strictly below openGroundTarget (0.030 = 1.5 * 0.020). The owner, 24 December 2026 (#1156): both
+  // minimums show at their settings, after an AgX screen had shown them at over twice that since 9 December.
   default: 0.020, min: 0, max: 0.2, step: 0.005,
 })
 /**
@@ -108,7 +109,7 @@ export function gradeDisplay(v: number, g: { gain: number; lift: number; contras
 }
 
 /** What the screen shows for a grey radiance already times the exposure, after tone map and grade. */
-export function shownFor(exposed: number, g: { gain: number; lift: number; contrast: number }, toneMap = 0): number {
+export function shownFor(exposed: number, g: { gain: number; lift: number; contrast: number }, toneMap: number): number {
   return gradeDisplay(toneMap === 1 ? agxDisplay(exposed) : acesDisplay(exposed), g)
 }
 
@@ -119,7 +120,7 @@ export function shownFor(exposed: number, g: { gain: number; lift: number; contr
  * showed at over twice their settings (#1156). 0 when the grade's own lift already shows
  * the target, or the target is 0.
  */
-export function exposedForShown(target: number, g: { gain: number; lift: number; contrast: number }, toneMap = 0): number {
+export function exposedForShown(target: number, g: { gain: number; lift: number; contrast: number }, toneMap: number): number {
   if (!(target > 0) || shownFor(0, g, toneMap) >= target) return 0
   let lo = 0, hi = 4
   for (let i = 0; i < 40; i++) {
