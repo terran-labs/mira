@@ -22,7 +22,7 @@ echo '{"id": "3", "args": ["abc", "pair", "--", "ls ~/mira-out/shots-*"]}' > "$Q
 echo 'cp $HOME/mira-out/listed/shots/a.png .' > "$H/pair.sh"; echo '{"id": "4", "args": ["abc", "p", "--", "bash ~/pair.sh"]}' > "$Q/waiting/4.json"
 mkdir "$H/lists"; echo '{"before": "in-json"}' > "$H/lists/pairs.json"; echo '{"id": "5", "args": ["abc", "p5", "--", "cd ~/lists && node $T/pair.mjs pairs.json"]}' > "$Q/waiting/5.json"
 echo '["by-var"]' > "$H/lists/var-1.json"; echo '["by-trim"]' > "$H/lists/trim-1.json"; echo by-star > "$H/lists/star-1.txt"; echo '["by-path"]' > "$H/lists/path.json"; echo by-pick > "$H/lists/pick-b.txt"; mkdir "$H/many"; for n in $(seq 201); do echo "$n" > "$H/many/$n.txt"; done
-echo '{"id": "7", "args": ["abc", "p7", "--", "for n in 1 2; do node pair.mjs ~/lists/var-$n.json ~/lists/trim-$(basename $(dirname $n)).json; done; cat ~/lists/st*.txt ~/lists/$n.csv; D=~/lists; E=$D/; cat ${E}path.json ~/lists/pick-{a,b}.txt"]}' > "$Q/waiting/7.json"
+echo '{"id": "7", "args": ["abc", "p7", "--", "for n in 1 2; do node pair.mjs ~/lists/var-$n.json ~/lists/trim-$(basename $(dirname $n)).json; done; cat ~/lists/st*.txt ~/lists/$n.csv; C=~/many; C=~/lists; D=~/lists; D=~/many; E=$D/; cat ${E}path.json $C/pick-{a,b}.txt"]}' > "$Q/waiting/7.json"
 printf '%s' '{"id": "6", "args": ["abc", "p6", "--", "ls ~/mira-out/\"quot\"*/a.png; ls \"$NEXUS_OUT\"/../'"'bes'"'*"]}' > "$Q/waiting/6.json"
 head -c 40000 "$R/cut.tgz" > "$H/half"; mv "$H/half" "$R/cut.tgz"                            # an archive that is half written
 printf '\0\0\0\0' | dd of="$R/broken.tgz" bs=1 seek=$(($(stat -f %z "$R/broken.tgz") - 8)) conv=notrunc 2>/dev/null  # whole, but its checksum is wrong
@@ -50,6 +50,11 @@ all() { made any; python3 -I -c 'import json, sys; print(json.dumps({"id": "9", 
   ok "one job keeps all of them: $1" '[ -e "$O/any" ] && grep -q "^removed 0 folders" "$H/any.txt" && grep -q "^9-any may read any folder" "$H/any.txt"'; rm "$Q/waiting/9-any.json"; }
 all 'for n in a b; do ls ~/mira-out/"$n"/a.png; done'; all 'cd ~/mira-out && cat an*/capture.log'; all 'D=$HOME/mira-out; cat $D/any/x'; all 'ls "$(dirname "$NEXUS_OUT")"'; all "node -e 'path.join(home, \"mira-out\", n)'"; all 'cat ~/many/*.txt'; all 'cat "${NEXUS_OUT%/*}"/any/a.png'
 echo '{"id": "9"' > "$Q/waiting/9-half.json"; tidy > "$H/any.txt"; ok 'and one whose record cannot be read' '[ -e "$O/any" ] && grep -q "^9-half may read any" "$H/any.txt"'; rm "$Q/waiting/9-half.json"
+for c in '"[" + ",".join(str(n * 7919 % 100003) for n in range(700000)) + "]"' '"a7" * 2000000'; do
+  python3 -I -c "print('one line:' + $c)" 2>/dev/null | grep '^one line' > "$H/lists/long.txt"
+  made any; echo '{"id": "9", "args": ["abc", "p9", "--", "node a.mjs ~/lists/long.txt"]}' > "$Q/waiting/9-any.json"; AT=$(date +%s); tidy > "$H/slow.txt"
+  ok "one line of $(($(stat -f %z "$H/lists/long.txt") / 1000000)) MB does not hold it up" '[ $(($(date +%s) - AT)) -lt 20 ] && [ "$(stat -f %z "$H/lists/long.txt")" -gt 3900000 ] && [ ! -e "$O/any" ]'; rm "$Q/waiting/9-any.json"
+done; made any
 # A folder that gives an error ends itself and not the run. The first is met before `any`, and so is the second.
 made a-shut; chmod 000 "$O/a-shut/shots"; made a-stuck; chmod 500 "$O/a-stuck/shots"; old a-stuck; tidy > "$H/errors.txt"; chmod 700 "$O/a-shut/shots" "$O"/.tidied/a-stuck.*/shots
 ok 'a folder that cannot be listed stays, and is no reason to stop' '[ -e "$O/a-shut/shots/a.png" ] && grep -q "^a-shut: .*Permission denied" "$H/errors.txt" && [ ! -e "$O/any" ]'
@@ -60,20 +65,24 @@ git init -q "$M"; commit() { git -C "$M" commit -q --allow-empty -m "$1" && git 
 built() { D="$B/${1:0:9}"; mkdir -p "$D/dist" "$D/node_modules"; echo "$1" > "$D/dist/build.json"; touch -t "$(date -v-"${2:-13}"H +%Y%m%d%H%M)" "$D/dist/build.json" "$D"; }
 IN_LEDGER=$(commit ledger); git -C "$M" checkout -q -b release/beta-1; mkdir "$M/release-notes"; { echo "1 $IN_LEDGER"; for n in $(seq 30); do echo "$n" | shasum | cut -c1-40; done; } > "$M/release-notes/betas.tsv"
 echo > "$M/release-notes/history.tsv"; git -C "$M" add -A; ON_BRANCH=$(commit released); LATER=$(commit record); git -C "$M" checkout -q -b work
-PLAIN=$(commit plain); YOUNG=$(commit young); WHOLE=$(commit whole); SHORT=$(commit short); OPENED=$(commit opened); LINKED=$(commit linked)
-for c in "$IN_LEDGER" "$ON_BRANCH" "$PLAIN" "$WHOLE" "$SHORT" "$OPENED" "$LINKED" 0123456789abcdef; do built "$c"; done; built "$YOUNG" 11; echo packed > "$B/pixel-${PLAIN:0:9}-dist.tgz"; touch -t 202612010000 "$B"/*.tgz
+PLAIN=$(commit plain); YOUNG=$(commit young); WHOLE=$(commit whole); SHORT=$(commit short); OPENED=$(commit opened); LINKED=$(commit linked); TRIED=$(commit tried)
+LOOSE=$(git -C "$M" commit-tree -m loose "HEAD^{tree}"); for c in "$IN_LEDGER" "$ON_BRANCH" "$PLAIN" "$WHOLE" "$SHORT" "$OPENED" "$LINKED" "$LOOSE" 0123456789abcdef; do built "$c"; done
+mkdir -p "$B/${TRIED:0:9}/src/world/deep"; echo mine > "$B/${TRIED:0:9}/src/world/deep/try.ts"; built "$TRIED"; touch -t "$(date -v-13H +%Y%m%d%H%M)" "$B/${TRIED:0:9}/src/world/deep" "$B/${TRIED:0:9}/src/world" "$B/${TRIED:0:9}/src"; built "$YOUNG" 11; echo packed > "$B/pixel-${PLAIN:0:9}-dist.tgz"; touch -t 202612010000 "$B"/*.tgz
 echo "{\"id\": \"1\", \"args\": [\"$WHOLE\", \"x\", \"--\", \"node a.mjs ${SHORT:0:7}\"]}" > "$Q/waiting/1.json"; ln -s "$B/${LINKED:0:9}/node_modules" "$H/elsewhere/borrowed"
 (cd "$B/${OPENED:0:9}/dist" && exec sleep 60) & USER_PID=$!
 there() { [ -e "$B/${1:0:9}/dist/build.json" ]; }
 tidy --look > "$H/b-look.txt"; ok '--look names the build that would go' 'grep -q "^would remove 1 builds" "$H/b-look.txt" && there "$PLAIN"'
 echo '{"id": "2", "args": ["abc", "y", "--", "ls ~/mira-builds | head -3"]}' > "$Q/waiting/2.json"; tidy > "$H/b-all.txt"; ok 'a job that looks at all of them keeps all of them' 'grep -q "^removed 0 builds" "$H/b-all.txt" && there "$PLAIN"'
 echo '{"id": "2", "args": ["abc", "y", "--", "cat ~/many/*.txt"]}' > "$Q/waiting/2.json"; tidy > "$H/b-all.txt"; ok 'and so does one that may say any name' 'grep -q "^removed 0 builds" "$H/b-all.txt" && there "$PLAIN"'; rm "$Q/waiting/2.json"
-git -C "$M" branch -q -m release/beta-1 other; tidy > "$H/b-none.txt"; ok 'none goes while the released ones cannot be told' 'grep -q "cannot be told.: 8" "$H/b-none.txt" && there "$PLAIN"'; git -C "$M" branch -q -m other release/beta-1
+git -C "$M" branch -q -m release/beta-1 other; tidy > "$H/b-none.txt"; ok 'none goes while the released ones cannot be told' 'grep -q "cannot be told.: 10" "$H/b-none.txt" && there "$PLAIN"'; git -C "$M" branch -q -m other release/beta-1
+git -C "$M" checkout -q release/beta-1; git -C "$M" rm -q release-notes/betas.tsv; for n in $(seq 30); do commit "$n"; done > /dev/null; git -C "$M" branch -q short; tidy > "$H/b-none.txt"
+ok 'nor while the ledger cannot be read, however many commits a release branch has' 'grep -q "cannot be told.: 10" "$H/b-none.txt" && there "$PLAIN"'; git -C "$M" reset -q --hard "$LATER"; git -C "$M" checkout -q work
 tidy > "$H/b.txt"; ok 'an old build goes, and the log says how it is made again' '[ ! -e "$B/${PLAIN:0:9}" ] && grep -q "nexus-build.sh ${PLAIN:0:9}$" "$Q/tidied.tsv" && grep -q "^removed 1 builds" "$H/b.txt"'
 ok 'released ones stay, from the ledger and from the branch' 'there "$IN_LEDGER" && there "$ON_BRANCH" && grep -q "released.: 2[,}]" "$H/b.txt"'
 ok 'named ones stay, by the whole commit and by seven letters' 'there "$WHOLE" && there "$SHORT" && grep -q "named by a job.: 2[,}]" "$H/b.txt"'
 ok 'one in use stays, and one that a link borrows from' 'there "$OPENED" && there "$LINKED" && grep -q "in use.: 2[,}]" "$H/b.txt"'
-ok 'and a young one, one without its commit, and what was packed by hand' 'there "$YOUNG" && there 0123456789abcdef && grep -q "not here.: 1[,}]" "$H/b.txt" && [ -e "$B/pixel-${PLAIN:0:9}-dist.tgz" ]'
+ok 'one that somebody tried something in stays, and the line names the file' 'there "$TRIED" && grep -q "^${TRIED:0:9} stays: src/world/deep/try.ts is newer" "$H/b.txt"'
+ok 'and a young one, two that no branch holds, and what was packed by hand' 'there "$YOUNG" && there 0123456789abcdef && there "$LOOSE" && grep -q "on no branch here.: 2[,}]" "$H/b.txt" && [ -e "$B/pixel-${PLAIN:0:9}-dist.tgz" ]'
 kill "$OPEN" "$USER_PID"; wait "$OPEN" "$USER_PID" 2>/dev/null; made late
 # The worker does it by itself.
 rm -f "$Q"/waiting/*.json "$Q"/running/*.json; cp "$HERE"/*.py "$H/mira-runner/"; printf '#!/bin/bash\nprintf "a\\nb\\n6 3 92 1 1 1\\n10 5 85 1 1 1\\n"\n' > "$H/bin/iostat"; chmod +x "$H/bin/iostat"

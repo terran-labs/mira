@@ -18,8 +18,9 @@ has a removed folder is written in ~/mira-queue/tidied.tsv. To get one back:
     mkdir -p ~/mira-out/<name> && tar -xzf ~/mira-queue/results/<id>.tgz -C ~/mira-out/<name> --strip-components 1 out
 
 A build in ~/mira-builds goes too, twelve hours old, because nexus-build.sh makes it again from its commit. It stays when its commit was
-released or cannot be found here, when a waiting or running job names it, and when something of ours uses it or links to it. What was
-packed there by hand stays.
+released or is on no branch here, when a file in it is newer than the build, when a waiting or running job names it, and when something of
+ours uses it or links to it. What was packed there by hand stays. A job that puts the folder together from a variable, as in
+`~/mira-builds/$1` or join(home, 'mira-builds', sha), keeps only the builds whose commit stands somewhere in what it says.
 
 --look says what would go and removes nothing."""
 import fcntl
@@ -45,8 +46,10 @@ BUILD_OLD_S = float(os.environ.get('NEXUS_TIDY_BUILD_S') or 12 * 3600)
 RUNNER, REPO = HOME / 'mira-runner', HOME / 'mira'  # their scripts write a job's own folder only
 AT_HOME = r'(?:~|\$HOME|\$\{HOME\}|' + re.escape(str(HOME)) + ')'
 ENDS = r'\.(?:sh|mjs|cjs|js|json|mts|ts|py|txt|tsv|csv|list)(?!\w)'
-WIDE = r'[\w./~${}*?,\[\]-]*'
-FILES = [re.compile(p + ENDS) for p in (r'[\w./~${}-]+', WIDE, AT_HOME + '/' + WIDE)]  # each finds names that the others draw together
+NAME, WIDE = r'[\w./~${}-]', r'[\w./~${}*?,\[\]-]'
+# Each finds names that the others draw together. The first two begin only where a run of their letters begins: a list of numbers without
+# spaces or a picture in base64 is one run, and a search from every letter of it would take hours for a file of 4 MB.
+FILES = [re.compile(p + ENDS) for p in (f'(?<!{NAME}){NAME}+', f'(?<!{WIDE}){WIDE}*', f'{AT_HOME}/{WIDE}*')]
 OWN = r'(?:NEXUS_OUT|MIRA_CHECK_OUT)'  # a job's own folder, and so the way to those beside it
 read = {}
 
@@ -60,8 +63,8 @@ def filled(text):
             known = {}
             for name, path in re.findall(r'\b(\w+)=(' + AT_HOME + r'[\w./~-]*)', t):
                 known.setdefault(name, []).append(path)
-            for i in range(max(map(len, known.values()), default=0)):
-                put = {name: paths[min(i, len(paths) - 1)] for name, paths in known.items()}
+            for paths in itertools.islice(itertools.product(*known.values()), 50) if known else []:
+                put = dict(zip(known, paths))
                 more.append(re.sub(r'\$(?:(\w+)|\{(\w+)\})', lambda m: put.get(m[1] or m[2], m[0]), t))
         if not more or more == texts:
             break
@@ -260,11 +263,11 @@ def released():
     """How the names begin of the commits that were released: what the ledgers of the last release branches say, and what lies directly on
     any release branch, because the ledger learns of a release only with the next one."""
     refs = [f'--glob=refs/{r}' for r in ('heads/release/*', 'remotes/*/release/*', 'tags/release-*')]
-    commits = set(git('rev-list', '--first-parent', '--since=30.days', *refs).split())
-    for tip in git('rev-list', '--no-walk=sorted', '--max-count=3', *refs).split():
-        for ledger in ('betas', 'history'):
-            commits.update(re.findall(r'\b[0-9a-f]{9,40}\b', git('show', f'{tip}:release-notes/{ledger}.tsv')))
-    return {c[:9] for c in commits}
+    tips = git('rev-list', '--no-walk=sorted', '--max-count=3', *refs).split()
+    said = {ledger: set(re.findall(r'\b[0-9a-f]{9,40}\b', ''.join(git('show', f'{tip}:release-notes/{ledger}.tsv') for tip in tips))) for ledger in ('betas', 'history')}
+    if len(said['betas']) < 20:
+        return set()  # without the ledger nothing says which older ones were released
+    return {c[:9] for c in said['betas'] | said['history'] | set(git('rev-list', '--first-parent', '--since=30.days', *refs).split())}
 
 
 def links():
@@ -276,7 +279,7 @@ def links():
 
 def tidy_builds(going, look):
     old = [p for p in sorted(BUILDS.iterdir()) if re.fullmatch('[0-9a-f]{9}', p.name) and p.is_dir() and not p.is_symlink()
-           and time.time() - max(f.lstat().st_mtime for f in (p, p / 'dist/build.json') if f.exists()) > BUILD_OLD_S] if BUILDS.is_dir() else []
+           and time.time() - max((f.lstat().st_mtime for f in (p, p / 'dist/build.json') if f.exists()), default=time.time()) > BUILD_OLD_S] if BUILDS.is_dir() else []
     if not old:
         return print('no build is old enough')
     gone, freed, kept, out, linked = 0, 0, {}, released(), links()
@@ -285,17 +288,24 @@ def tidy_builds(going, look):
         # A job says the whole commit, its first nine letters or fewer, or all of the folder. An unreadable one may say any.
         named = any(unsure or p.name in text or re.search(r'mira-builds(?:/*[*;&|\s)]|/*$)', text)
                     or any(p.name.startswith(c) for c in re.findall(r'\b[0-9a-f]{7,8}\b', text)) for _, _, _, text, unsure in jobs())
-        why = ('released' if p.name in out else 'which ones were released cannot be told' if len(out) < 20 else 'named by a job' if named
+        why = ('released' if p.name in out else 'which ones were released cannot be told' if not out else 'named by a job' if named
                else 'lsof did not answer' if busy is None else 'in use' if p.name in busy or p.name in linked
-               else 'its commit is not here' if git('cat-file', '-t', p.name).strip() != 'commit' else '')
+               else 'its commit is on no branch here' if not git('for-each-ref', '--count=1', '--contains', p.name).strip() else '')
         if why:
             kept[why] = kept.get(why, 0) + 1
             continue
-        size = files = 0
+        # What nexus-build.sh put there it can put there again, and build.json was its last file. Anything newer is somebody's own.
+        size, files, made, own = 0, 0, (p / 'dist/build.json').lstat().st_mtime if (p / 'dist/build.json').exists() else 0, ''
         for d, folders, names in os.walk(p):
             if d == str(p) and 'node_modules' in folders:
                 folders.remove('node_modules')  # a clone of the store, which holds next to nothing of its own
-            files, size = files + len(names), size + sum(os.lstat(os.path.join(d, n)).st_size for n in names)
+            for f in [os.path.join(d, n) for n in names + [x for x in folders if os.path.islink(os.path.join(d, x))]]:
+                files, size = files + 1, size + os.lstat(f).st_size
+                own = own or (os.path.relpath(f, p) if os.lstat(f).st_mtime > made + 60 else '')
+        if own:
+            print(f'{p.name} stays: {own} is newer than the build')
+            kept['something of its own in it'] = kept.get('something of its own in it', 0) + 1
+            continue
         if not look:
             try:
                 with open(ROOT / 'tidied.tsv', 'a') as log:
