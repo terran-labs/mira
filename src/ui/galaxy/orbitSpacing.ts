@@ -40,7 +40,7 @@ export const orbitLineOpacity = defineParam({
 /** How far from the Sun the innermost world's nearest point is. */
 export const ringInnerRadius = defineParam({
   ...P, id: 'lobby.ringInnerRadius', label: 'Lobby rings: innermost ring radius',
-  default: 2.4, min: 1.5, max: 3, step: 0.01,
+  default: 2.7, min: 1.5, max: 3, step: 0.01,
 })
 
 /**
@@ -51,7 +51,13 @@ export const ringInnerRadius = defineParam({
 export const ROOM_ORBIT_PHASES = [72, -72] as const
 export const ROOM_GLOBE_SHARE = 0.72
 
-/** Space between the two innermost rings. The rings farther out close up by lobby.ringTaper. */
+/** Space between the innermost ring and the next: with lobby.ringInnerRadius, it moves one world and no other. */
+export const ringInnerGap = defineParam({
+  ...P, id: 'lobby.ringInnerGap', label: 'Lobby rings: space outside the innermost ring',
+  default: 0.68, min: 0.6, max: 1.6, step: 0.01,
+})
+
+/** Space between the rings farther out, before they close up by lobby.ringTaper. */
 export const ringGap = defineParam({
   ...P, id: 'lobby.ringGap', label: 'Lobby rings: space between rings',
   default: 1, min: 0.6, max: 1.6, step: 0.01,

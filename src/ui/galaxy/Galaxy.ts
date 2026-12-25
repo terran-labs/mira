@@ -41,7 +41,7 @@ import { insideDisc, type LabelPlace, type ScreenBox, type ScreenDisc } from './
 import { IdlePulse, idleAfter, idlePeak } from './idlePulse'
 import { cameraEaseTime, lobbyDetailsPan, lobbyDetailsWordmarkY, lobbyZoom, lobbyZoomPortrait, nightSide, portraitSqueeze, selectFraming, selectPitch, selectYawMax, selectZoom, returnDelay, returnOmega, returnTime, pitchReturn } from './cameraRest'
 import { c2Omega, c2Redirect, c2Rest, c2Settled, c2SpringStep, type C2State } from './cameraEase'
-import { orbitGapTaper, orbitInnerRadius, orbitLineOpacity, orbitMinGap, orbitOuterTightness, ringGap, ringInnerRadius, ringMoonRoom, ringTaper, ringTilt, ROOM_GLOBE_SHARE, ROOM_ORBIT_PHASES } from './orbitSpacing'
+import { orbitGapTaper, orbitInnerRadius, orbitLineOpacity, orbitMinGap, orbitOuterTightness, ringGap, ringInnerGap, ringInnerRadius, ringMoonRoom, ringTaper, ringTilt, ROOM_GLOBE_SHARE, ROOM_ORBIT_PHASES } from './orbitSpacing'
 import { PresentClock } from './presentClock'
 import { getMotionStudy, hasMotionStudy, lobbySpinSetting, lobbyWhimsySpinPeriod, LOBBY_MOON_PERIOD, LOBBY_ORBIT_PERIOD, MotionStudyAngles, subscribeMotionStudy } from './motionStudy'
 import { canWarm, flushWarmed, hasParallelCompile, linkProgram, programsReady, warmPrograms } from './programWarm'
@@ -614,7 +614,7 @@ function lobbyRingOrbits(lanes: readonly OrbitLane[], eccentricities: readonly n
         const room = 1.02 * ((a ? ROOM_GLOBE_SHARE * globe : inner.span) + (b ? ROOM_GLOBE_SHARE * globe : lane.span) + clear)
         apart = Math.max(apart, Math.sqrt(Math.max(0, 4 * r * r * q * (q - 1) + room * room)) - 2 * r * q)
       }
-      least = far[i - 1] + Math.max(ringGap.value * weight, moonRoom, apart)
+      least = far[i - 1] + Math.max(i === 1 ? ringInnerGap.value : ringGap.value * weight, moonRoom, apart)
       if (i > 1) least = Math.max(least, far[i - 2] + lanes[i - 2].span + lane.span + clear)
     }
     orbits[i] = least / (1 - e)
@@ -1444,21 +1444,24 @@ const LAP_YAWS = 16
  * choice are apart on screen. Wider gaps are reported against 8 px (2 px in short landscape).
  */
 export const LOBBY_PAIR_MIN_GAP = 2
+/** The same between a globe and the Sun's own disc (#1073): room for what falls between the samples. */
+export const LOBBY_SUN_MIN_GAP = 2
 
 /**
- * The smallest gap, px, between the drawn silhouettes of two globes that are not a moon and its
- * own planet, over a sampled lap (`cycle`) and every heading the drift reaches, for one tilt and
- * distance (#747). Silhouettes are the solid globe's limb (overviewProjection, no atmosphere
- * shell), as drawn: the short landscape view and a portrait screen's width squeeze. A moon may
- * still pass in front of or behind its own planet.
+ * Over a sampled lap (`cycle`) and every heading the drift reaches, for one tilt and distance:
+ * `pair`, the smallest gap, px, between the drawn silhouettes of two globes that are not a moon
+ * and its own planet (#747), and `sun`, the smallest between any globe and the Sun's disc, in
+ * front of it or behind (#1073). Silhouettes are the solid globe's limb (overviewProjection, no
+ * atmosphere shell), as drawn: the short landscape view and a portrait screen's width squeeze. A
+ * moon may still pass in front of or behind its own planet.
  */
-export function lobbyLapPairGap(cycle: readonly (readonly OrbitPlace[])[], pitch: number, distance: number, yaw0: number,
-  viewport: Pick<OverviewViewport, 'width' | 'height' | 'frame' | 'landscape' | 'squeeze'>, yaws = LAP_YAWS): number {
-  let worst = Infinity
+export function lobbyLapGaps(cycle: readonly (readonly OrbitPlace[])[], pitch: number, distance: number, yaw0: number,
+  viewport: Pick<OverviewViewport, 'width' | 'height' | 'frame' | 'landscape' | 'squeeze'>, yaws = LAP_YAWS): { pair: number; sun: number } {
+  let pair = Infinity, least = Infinity
   for (let i = 0; i < yaws; i++) {
     const pose = { yaw: yaw0 + i * 2 * Math.PI / yaws, pitch, reach: distance, target: [0, 0, 0] as Vec }
     const view = viewport.landscape ? shortLandscapeOrbitView(pose) : poseView(pose, VIEW_TAN)
-    const { project } = overviewProjection(view, viewport)
+    const { project, sun } = overviewProjection(view, viewport)
     for (const frame of cycle) {
       const centres = viewport.squeeze
         ? squeezeLobbyPlaces(frame, view, lobbyWidthSqueeze(frame, view, viewport.width, viewport.height, viewport.frame))
@@ -1466,14 +1469,15 @@ export function lobbyLapPairGap(cycle: readonly (readonly OrbitPlace[])[], pitch
       const discs = frame.map((place, k) => project(centres[k], place.radius))
       for (let a = 0; a < discs.length; a++) {
         if (!discs[a].visible) continue
+        least = Math.min(least, Math.hypot(discs[a].x - sun.x, discs[a].y - sun.y) - discs[a].limb - sun.radius)
         for (let b = 0; b < a; b++) {
           if (!discs[b].visible || frame[a].parent === b || frame[b].parent === a) continue
-          worst = Math.min(worst, Math.hypot(discs[a].x - discs[b].x, discs[a].y - discs[b].y) - discs[a].limb - discs[b].limb)
+          pair = Math.min(pair, Math.hypot(discs[a].x - discs[b].x, discs[a].y - discs[b].y) - discs[a].limb - discs[b].limb)
         }
       }
     }
   }
-  return worst
+  return { pair, sun: least }
 }
 
 /** Choose a single arrival camera using the actual phase. No clock jump or per-frame reframing. */
@@ -1481,16 +1485,18 @@ export function lobbyLapPairGap(cycle: readonly (readonly OrbitPlace[])[], pitch
  * `cycle`, when given, is the display formation sampled over one full period. Nothing moves a
  * planet per frame (#747), so the chosen pose must keep every planet inside the screen for the
  * whole cycle, not only at arrival. Unrelated globes must also stay apart over the cycle at every
- * heading the drift reaches (lobbyLapPairGap). The usual choice is checked first and kept when it
- * does: a view already clear over the lap keeps its composition and costs one more lap check. Only
- * when it crowds are the other candidates judged by the same rule, a crowded one scored by its
- * shortfall. When none can keep the pairs apart, the usual choice stands (honest occlusion).
+ * heading the drift reaches, and every globe clear of the Sun's disc (lobbyLapGaps, #1073: seen
+ * from the usual low tilt the inner worlds passed across it). The usual choice is checked first and
+ * kept when it does: a view already clear over the lap keeps its composition and costs one more lap
+ * check. Only when it crowds are the other candidates judged by the same rule, and the best of those
+ * that hold it is taken; where none also fits the screen, a crowded one is scored by its shortfall.
+ * When none can keep them all clear, the usual choice stands (honest occlusion).
  */
 export function chooseLobbyOverviewPose(places: readonly OrbitPlace[], home: OverviewPose, viewport: OverviewViewport,
   cycle: readonly (readonly OrbitPlace[])[] = []): OverviewPose {
   const { bounds, blockers } = viewport
   if (!places.length) return home
-  const zooms = [1, 1.15, 1.32, 1.5, 1.7], pitches = [home.pitch, 0.48, 0.62]
+  const zooms = [1, 1.15, 1.32, 1.5, 1.7], pitches = [home.pitch, 0.44, 0.48, 0.62]
   // Left alone the view drifts round in yaw (swing), so the whole lap must stay inside the
   // screen at every yaw the drift reaches, for a given zoom and tilt.
   const axisX = viewport.width * viewport.frame[0], axisY = viewport.height * (1 - viewport.frame[1])
@@ -1559,12 +1565,20 @@ export function chooseLobbyOverviewPose(places: readonly OrbitPlace[], home: Ove
   }
   const usual = choose(() => Infinity)
   if (!cycle.length) return usual
-  const margin = LOBBY_PAIR_MIN_GAP
-  if (lobbyLapPairGap(cycle, usual.pitch, usual.distance, home.yaw, viewport) >= margin) return usual
-  const pairGaps = new Map<string, number>()
-  for (const zoom of zooms) for (const pitch of pitches) pairGaps.set(`${zoom},${pitch}`, lobbyLapPairGap(cycle, pitch, home.distance * zoom, home.yaw, viewport))
-  if (![...pairGaps.values()].some(gap => gap >= margin)) return usual
-  return choose((zoom, pitch) => { const gap = pairGaps.get(`${zoom},${pitch}`)!; return gap < margin ? gap - margin : Infinity })
+  // How far, px, a tilt and distance is from keeping the whole lap clear; zero or more is clear.
+  const spare = (pitch: number, distance: number) => {
+    const gaps = lobbyLapGaps(cycle, pitch, distance, home.yaw, viewport)
+    return Math.min(gaps.pair - LOBBY_PAIR_MIN_GAP, gaps.sun - LOBBY_SUN_MIN_GAP)
+  }
+  if (spare(usual.pitch, usual.distance) >= 0) return usual
+  // A view that is clear and holds the whole lap on screen exists on nearly every screen: then only
+  // such views compete (a crowded one must not win on balance), and no other needs measuring.
+  const fits = zooms.flatMap(zoom => pitches.map(pitch => ({ zoom, pitch, key: `${zoom},${pitch}` })))
+  const clear = new Set(fits.filter(({ zoom, pitch, key }) => edges.get(key)! >= 0 && spare(pitch, home.distance * zoom) >= 0).map(view => view.key))
+  if (clear.size) return choose((zoom, pitch) => clear.has(`${zoom},${pitch}`) ? Infinity : -Infinity)
+  const spares = new Map(fits.map(({ zoom, pitch, key }) => [key, spare(pitch, home.distance * zoom)]))
+  if (![...spares.values()].some(room => room >= 0)) return usual
+  return choose((zoom, pitch) => { const room = spares.get(`${zoom},${pitch}`)!; return room < 0 ? room : Infinity })
 }
 
 /**
