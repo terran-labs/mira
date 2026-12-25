@@ -10,6 +10,8 @@ export interface MothPose {
   breath?: number
   pitch?: number
   feelers: number
+  /** The same sweep a little earlier, sampled from the family clock. */
+  feelerTips?: number
   glow: number
 }
 
@@ -184,8 +186,17 @@ export function cinderMoth(ctx: Coat, root: T.Group, variant = 0) {
   mm.scale.setScalar(.001)
   const feelers = sides.map(side => {
     const base = joint(head,'Feeler',.004,.009,side*.006)
-    const feather = new Sculpt(coat,mm,'Feather comb',false,fixed(root,base))
     const shaft = (t: number) => [28+34*t,12+34*t-21*t*t,side*(6+15*t+16*t*t)]
+    // Sculpt works in millimetres here. The skin cuts and pivots are in metres.
+    const start = new V().fromArray(shaft(0)).multiplyScalar(.001)
+    const bend = new V().fromArray(shaft(.5)).multiplyScalar(.001)
+    const tip = joint(base,'Feeler tip')
+    tip.position.subVectors(bend,start)
+    const way = new V(1,.25,side)
+    const feather = new Sculpt(coat,mm,'Feather comb',false,strand(root,down,[
+      { bone:base, at:start.clone().lerp(bend,.29), way, soft:.009 },
+      { bone:tip, at:bend, way, soft:.018 },
+    ]))
     feather.loft([[...shaft(0),1.4],[...shaft(.36),1.25,3.2],
       [...shaft(.73),1,2.8],[...shaft(1),.43]],(_,__,___,u) => mix(soot,fawn,u),
     { rings:6,steps:1,fixedUp:[0,1,0] })
@@ -196,7 +207,7 @@ export function cinderMoth(ctx: Coat, root: T.Group, variant = 0) {
         mix(fawn,silk,.37*t),{ rings:4,steps:1,near:'only' })
     }
     feather.finish()
-    return base
+    return { base, tip, side }
   })
 
   const fans = [true,false].flatMap(fore => sides.map(side => {
@@ -238,9 +249,13 @@ export function cinderMoth(ctx: Coat, root: T.Group, variant = 0) {
       // The front pair reach forward. Folding them back through the
       // contact plane would put the toes inside the shell on departure.
       for (let i=0;i<feet.length;i++) feet[i].rotation.z = (i===2 ? .71 : -.92)*carry
-      for (let i=0;i<feelers.length;i++) {
-        const twitch = p.feelers+.14*sides[i]*breath-.1*sweep
-        feelers[i].rotation.set(0,sides[i]*.24*twitch,.28*twitch)
+      for (const { base, tip, side } of feelers) {
+        const twitch = p.feelers+.14*side*breath-.1*sweep
+        // The tip inherits the base turn. Add only the difference to the
+        // trailing angle, including the small flick on each wing reversal.
+        const lag = (p.feelerTips ?? p.feelers)-p.feelers+.012*sweep-.048*beat
+        base.rotation.set(0,side*.24*twitch,.28*twitch)
+        tip.rotation.set(0,side*.24*lag,.28*lag)
       }
     },
   }

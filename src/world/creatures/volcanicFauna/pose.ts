@@ -105,6 +105,7 @@ export function volcanicPose(plan: CreaturePlan, index: number, t: number, hour:
     wings.sweep = Math.cos(stroke) * strength
     wings.breath = (.5 + .5 * Math.sin(1.14 * t + phase + j * 2)) * (1 - wings.spread)
     wings.feelers = .62 * Math.sin(2 * angle)
+    wings.feelerTips = .62 * Math.sin(2 * angle - .34)
     wings.glow = Math.min(1, glow * (.38 + .31 * rise + .26 * Math.sin(angle)))
   }
 }

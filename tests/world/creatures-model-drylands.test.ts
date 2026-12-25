@@ -181,6 +181,14 @@ it('keeps the owl planted through a bob and head turn and opens each wing indepe
 it('extends the prairie dog nose to greet, stands, and lifts its forepaws in the jump', () => {
   examine('Prairie dog', 19, prairieDog, (model, bounds, root) => {
     const rest: PrairieDogPose = { ...gaze, stride: 0, walk: 0, stand: 0, yip: 0, greet: 0 }
+    for (const slopeX of [-.18,.18]) {
+      const slopeZ = .075
+      model.pose({ ...rest, slopeX, slopeZ })
+      for (const side of ['left','right']) {
+        const sole = point(root.getObjectByName(side+' fore paw')!)
+        expect(sole.y).toBeCloseTo(sole.x*slopeX+sole.z*slopeZ, 4)
+      }
+    }
     for (const tier of [0,1,2]) {
       model.pose(rest)
       const initial = bounds(tier)
