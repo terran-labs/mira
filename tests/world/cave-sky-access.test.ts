@@ -191,7 +191,8 @@ describe('emissive output keeps its light', () => {
     walk(root)
     // Adding a reader means checking it multiplies sky light only, never an emissive or a headlight.
     // Water's glint and crest light, spray, mist and smoke/dust are reflected or scattered sky and sun
-    // light drawn by hand; each multiplies only those light terms.
+    // light drawn by hand; each multiplies only those light terms. Under water it scales only the caustic
+    // network, which is sunlight focused by the waves: none of it reaches the back of a cave (#1085).
     expect(users.sort()).toEqual([
       'fx/softDepth.ts',
       'world/sky/terminatorNodes.ts',
@@ -201,6 +202,7 @@ describe('emissive output keeps its light', () => {
       'world/water/mobileSea.ts',
       'world/water/spray.ts',
       'world/water/surface.ts',
+      'world/water/underwater.ts',
     ])
     // In the rock material it scales only the sunlight bounced in through the mouth, never the magma glow.
     const rock = readFileSync(join(root, 'world/terrain/caves/rockMaterial.ts'), 'utf8')

@@ -18,7 +18,7 @@ import { sunWhere } from '../sky/sunWhere'
 import { captureFarObjects, effectiveFarObjectCap } from '../../core/captureLimits'
 import { longFrames } from '../../core/longFrames'
 import { buildWaterLevelMapSteps, clearWaterLevelMap, type InlandBounds } from '../weather/waterLevelMap'
-import { recordInitialTerrainGeneration } from '../../core/diagnostics'
+import { recordInitialTerrainGeneration, recordStartupPhase } from '../../core/diagnostics'
 import type { Game, System } from '../../core/Game'
 import type { RAPIER } from '../../core/physics'
 import { scenerySpringPhysics, terrainClipmap } from '../../../shared/previewParams'
@@ -299,6 +299,7 @@ export class ProceduralTerrain implements Terrain {
       this.fauna = undefined
       return
     }
+    const started = performance.now()
     const forest = forestOccupancy(this.data)
     const rocks = new SceneryOccupancy(this.data.size)
     for (const o of this.marsRocks.obstacles()) {
@@ -323,6 +324,8 @@ export class ProceduralTerrain implements Terrain {
         patchAt: (x, z, radius, out) => updateGroundPatch(this.clip?.field, this.data.cell, x, z, radius, out),
       },
     })
+    // The animals' own share of opening a world (#1113), in `miraStartup.phases` and as `mira:world animals`.
+    recordStartupPhase('world animals', started, `look ${Math.round(this.data.settings.look)}`)
   }
   /** The sea, lava lake, rivers and vents drawn from the generated data. */
   private readonly volcanics: Volcanics

@@ -10,8 +10,10 @@
 // MIRA_PROBE_GFX=5 names the graphics level, MIRA_PROBE_BACKENDS=webgpu the backends, and
 // MIRA_PROBE_DROP=1 also drops the post effects and brings them back, as automatic quality does on
 // a slow machine: a quiet one never would, and that is when Ultra rebuilt the scenery (#882, #915).
-// MIRA_PROBE_SECOND=archipelago ends with a second world: back to the lobby, down into that planet
-// without a reload, and a drive there. What one world prepared is not always there for the next (#1090).
+// MIRA_PROBE_SECOND=archipelago is a run of its own: a hovercraft in Glacial, back to the lobby, down into that
+// planet without a reload, and a drive there. What one world prepared is not always there for the next (#1090).
+// It leaves out every other step above, and MIRA_PROBE_DROP: at the end of the long run, which starts in Alpine and has
+// shown the hovercraft before, the trip found nothing on v26.12.2405, where this one finds 12 to 15 builds.
 import { chromium } from 'playwright-core'
 import { serveStable } from './serve-stable.mjs'
 const dir = process.argv[2] ?? '.'
@@ -27,7 +29,9 @@ const backends = (process.env.MIRA_PROBE_BACKENDS || 'webgl,webgpu').split(',').
 const fromLobby = process.argv[5] === 'from-lobby'
 // The world(s) probed: Alpine unless MIRA_PROBE_PLANET names one or a comma-separated list
 // (e.g. archipelago,volcanic shares one serveStable + Chromium launch, #706).
-const planets = (process.env.MIRA_PROBE_PLANET || 'alpine').split(',').map((s) => s.trim()).filter(Boolean)
+const second = process.env.MIRA_PROBE_SECOND
+const planets = (process.env.MIRA_PROBE_PLANET || (second ? 'ice' : 'alpine')).split(',').map((s) => s.trim()).filter(Boolean)
+const seed = second ? 406384 : 4, vehicle = second ? 'hovercraft' : 'buggy'
 let failed = false
 const app = await serveStable({ dir, port: 0 })
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
@@ -74,7 +78,7 @@ await page.addInitScript(() => {
 const errors = []
 page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
 page.on('pageerror', (e) => errors.push(e.message))
-await page.goto(`http://${host}:${app.server.address().port}/?planet=${planet}&seed=4${fromLobby ? '' : '&autoplay=1'}&vehicle=buggy&daydream=0${graphics}&room=glp2-${planet}-${backend}-${Date.now().toString(36)}${backend === 'webgl' ? '&webgl=1' : ''}`)
+await page.goto(`http://${host}:${app.server.address().port}/?planet=${planet}&seed=${seed}${fromLobby ? '' : '&autoplay=1'}&vehicle=${vehicle}&daydream=0${graphics}&room=glp2-${planet}-${backend}-${Date.now().toString(36)}${backend === 'webgl' ? '&webgl=1' : ''}`)
 // window.mira exists before game.renderer does: without the `?.` this wait threw in its first second about
 // two runs in three ("Cannot read properties of undefined (reading 'backend')"), on a probe that gates production.
 await page.waitForFunction(() => window.mira?.game?.renderer?.backend, null, { timeout: 90000 })
@@ -125,7 +129,7 @@ await page.waitForTimeout(26000)
 const dwellBuilds = await page.evaluate(() => window.__dwellBuilds)
 console.log(`${label}: 26 s dwell, ${dwellBuilds.length} native builds ${JSON.stringify(dwellBuilds)}`)
 if (dwellBuilds.length) failed = true
-await page.evaluate(() => { window.__phase = 'play'; const { params, game } = window.mira; game.quality.setAuto(false); params.set('sun.timeOfDay', 23); params.set('bots.count', 0); params.set('daydream.seconds', 0) })
+await page.evaluate((asPlayed) => { window.__phase = 'play'; const { params, game } = window.mira; game.quality.setAuto(false); params.set('daydream.seconds', 0); if (!asPlayed) { params.set('sun.timeOfDay', 23); params.set('bots.count', 0) } }, !!second)
 await page.waitForTimeout(5000)
 // Settled: which named materials draw, and with a linked program, over 30 frames.
 const NAMES = ['paint showroom 1', 'Smooth tyres and chrome rings showroom 1', 'Stators showroom 1', 'Shocks showroom 1', 'Suspension arms showroom 1']
@@ -157,7 +161,7 @@ const qualityPhase = async (name, run) => {
   await waitForQuality()
   await page.waitForTimeout(2500)
 }
-if (process.env.MIRA_PROBE_DROP) {
+if (process.env.MIRA_PROBE_DROP && !second) {
   const setPost = (rung) => { window.mira.game.quality.governor.rung = rung }
   for (const [name, rung, tier] of [['effects dropped', 1, 'base'], ['effects back', 0, 'full']]) {
     await page.evaluate((n) => { window.__phase = n }, name)
@@ -168,25 +172,29 @@ if (process.env.MIRA_PROBE_DROP) {
     if (drawnTier !== tier) { failed = true; console.log(`${label}: ${name} did not happen (post effects are ${drawnTier}, expected ${tier})`) }
   }
 }
+if (!second) {
 await qualityPhase('quality change', () => window.mira.game.quality.setLevel(Math.max(0, window.mira.game.quality.governor.level - 1)))
 await qualityPhase('quality back', () => window.mira.game.quality.setLevel(window.mira.game.quality.governor.level + 1))
 await phase('bots arrive', () => { window.mira.params.set('bots.fleet', 1); window.mira.params.set('bots.count', 4) })
 await phase('switch to hovercraft', () => window.mira.swapVehicle('hovercraft'))
 await phase('switch back to buggy', () => window.mira.swapVehicle('buggy'))
-const second = process.env.MIRA_PROBE_SECOND
-if (second) {
+} else {
   // As a player does it: the lobby, a tap on the planet, the flight down, then driving. In the hovercraft, whose glass
   // the live beta built in the second world (24 December 2026).
-  await phase('hovercraft again', () => window.mira.swapVehicle('hovercraft'))
   const look = await page.evaluate(() => { window.__phase = 'second world'; window.mira.shell.openMenu(); return window.mira.params.get('terrain.look').value })
   await page.waitForTimeout(3000)
   await page.evaluate((id) => window.mira.shell.tapWorld(id), second)
   const arrived = await page.waitForFunction((was) => window.mira.params.get('terrain.look').value !== was && window.mira.shell.playing && !window.mira.shell.transitioning, look, { timeout: 120000 }).then(() => true, () => false)
   // A world that was never entered proves nothing, so it fails instead of passing quietly.
   if (!arrived) { failed = true; console.log(`${label}: second world did not happen (${second} was not entered in 120 s)`) }
+  const place = () => page.evaluate(() => { const { x, y, z } = window.mira.player.body.translation(); return { x, y, z, look: window.mira.params.get('terrain.look').value, seed: window.mira.params.get('world.seed')?.value } })
+  const from = await place()
   await page.keyboard.down('KeyW')
   await page.waitForTimeout(30000)
   await page.keyboard.up('KeyW')
+  const to = await place()
+  // Said out loud, so a release reads that it happened and not only that nobody complained.
+  if (arrived) console.log(`${label}: second world entered: ${second} (look ${to.look}, seed ${to.seed}), ${await page.evaluate(() => window.mira.player.kind)}, throttle held 30 s, ended ${Math.round(Math.hypot(to.x - from.x, to.z - from.z))} m from the start`)
 }
 const log = await page.evaluate(() => window.__glErrors)
 const byPhase = {}

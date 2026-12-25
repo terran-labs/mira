@@ -880,6 +880,7 @@ async function main(): Promise<void> {
     // Who is in the room as names are shown: the Players & session rows, the match board and
     // toasts mark each bot with the bot icon in its colour (src/ui/playerMarks.ts).
     // The Players card also shows each vehicle, device and place, and the room's mute.
+    shell.guide.bots = visit => connection.eachBot(visit)
     shell.setPlayerRoster(() => [...connection.players.values()].map((p) => ({
       id: p.id, name: connection.displayName(p.id), bot: Boolean(p.bot),
       color: p.bot ? botColors(p.id - BOT_ID_BASE)[0] : p.colors[0],
