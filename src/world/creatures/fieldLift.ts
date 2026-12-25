@@ -84,13 +84,14 @@ export const hangs = (lift: number) => ease((lift - .04) / .7)
 
 /**
  * When a vehicle will be where the goat is, seconds from now, and how high over the ground there its roof will then be. Nothing if it goes by,
- * and nothing if it goes by below, along the foot of the goat's ledge, or above.
+ * and nothing if it goes by below, along the foot of the goat's ledge, or above: how high each of them is says only whether they can meet
+ * anywhere on its way, never when the goat is to be up.
  */
 function comes(v: Comer, at: CreaturePose, scale: number, ahead: number, mine: boolean, delta: (from: number, to: number) => number, land: CreatureGround): { soon: number; roof: number } | undefined {
   const x = delta(v.x, at.x), z = delta(v.z, at.z), speed = Math.hypot(v.vx, v.vz), both = speed + at.speed
   if (Math.hypot(x, z) > both * ahead + v.long + v.beam + 2 * scale) return
   const low = v.y - v.under, gap = low - land(v.x, v.z), flies = gap > FLIES, ground = land(at.x, at.z), step = Math.min(GLANCE, v.long / Math.max(1, both))
-  let soon = Infinity, roof = 0, last = land(v.x, v.z)
+  let soon = Infinity, roof = 0, last = land(v.x, v.z), meets = false
   for (let t = 0; t <= ahead; t += step) {
     // In the air it goes on as it does, falling if it is: one that hovers stays up there.
     let foot = flies ? Math.max(0, low + v.vy * t + v.falls * t * t / 2 - ground) : Math.max(0, gap)
@@ -102,21 +103,23 @@ function comes(v: Comer, at: CreaturePose, scale: number, ahead: number, mine: b
     const there = land(v.x + cx, v.z + cz), falls = flies ? low + v.vy * t + v.falls * t * t / 2 : -Infinity
     if (there - last > STEP + STEEP * speed * step && falls < there) break
     last = there
-    // How high it stands beside her, over her own ground: it leans as the land does that it has under it on the far side.
-    const off = Math.hypot(gx, gz), lean = flies ? 0 : Math.max(-off, Math.min(off, there - land(v.x + cx - gx, v.z + cz - gz)))
+    // How high it stands beside her, over her own ground: it leans as the land under it does, on the side away from her.
+    const off = Math.hypot(gx, gz), part = Math.min(1, 1 / Math.max(1e-6, Math.abs(gx * hx + gz * hz) / v.long, Math.abs(gz * hx - gx * hz) / v.beam))
+    const lean = flies ? 0 : Math.max(-off, Math.min(off, (there - land(v.x + cx - gx * part, v.z + cz - gz * part)) / part))
     const beside = Math.max(there + (flies ? 0 : gap), falls) + lean - ground
-    if (beside + v.under + v.top + ROOM < 0 || beside > BODY.high * scale + ROOM) continue
+    // Out of its reach only if it is so level as well as leaning: on the lip of a slope it is on its way from one to the other.
+    const reaches = beside - Math.min(0, lean) + v.under + v.top + ROOM >= 0 && beside - Math.max(0, lean) <= BODY.high * scale + ROOM
     const room = BODY.side * scale + ROOM + (mine ? ROOM : 0) + Math.min(DOUBTS, DOUBT * speed * t), wide = v.beam + room, long = v.long + room
     for (const end of [BODY.ahead * scale, 0, -BODY.behind * scale]) {
       const ex = gx + at.hx * end, ez = gz + at.hz * end
       if (Math.abs(ex * hx + ez * hz) > long || Math.abs(ez * hx - ex * hz) > wide) continue
       // On the ground it follows that, and as its middle goes over the goat it may stand higher there than the goat does, in a dip.
       if (!flies && off < Math.max(.4 * v.long, both * step / 2)) foot += Math.max(0, there - ground)
-      soon = Math.min(soon, t); roof = Math.max(roof, foot + v.under + v.top)
+      soon = Math.min(soon, t); roof = Math.max(roof, foot + v.under + v.top); meets ||= reaches
       break
     }
   }
-  return soon < Infinity ? { soon, roof } : undefined
+  return meets ? { soon, roof } : undefined
 }
 
 /**
