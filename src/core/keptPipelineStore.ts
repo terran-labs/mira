@@ -16,6 +16,7 @@
  *  - A text is stored under the hash of its content and handed out only if it still has that hash.
  *  - Every key starts with the build and the graphics device, and only this build's own are read.
  *  - Once this build has saved a set, every other build's records are deleted.
+ *    A player who goes back and forth between two versions starts over each time; no version waits for it.
  *  - The whole store stays under KEPT_CAP_BYTES; the sets entered longest ago go first.
  */
 import { canonicalizeWgsl } from './shaderModuleCache'
@@ -229,7 +230,7 @@ export function serveKept(connect: () => Promise<KeptBackend>, post: (reply: Kep
     }
     credit.set(id, credit.get(id)! - 1)
   }
-  const answer = async (q: KeptRequest): Promise<void> => {
+  const answer = async (q: Exclude<KeptRequest, { type: 'more' }>): Promise<void> => {
     if (q.type === 'open') {
       store = connect().then(db => KeptStore.open(db, q.build, q.device)).catch(() => null)
     } else if (q.type === 'grounds') {
@@ -259,7 +260,10 @@ export function serveKept(connect: () => Promise<KeptBackend>, post: (reply: Kep
   }
   return request => {
     if (request.type === 'load') credit.set(request.id, 0)
-    if (request.type !== 'more') return turn = turn.then(() => answer(request)).catch(() => {})
+    if (request.type !== 'more') {
+      const q = request
+      return turn = turn.then(() => answer(q)).catch(() => {})
+    }
     const { id, rows } = request
     if (!rows) credit.delete(id)
     else if (credit.has(id)) credit.set(id, credit.get(id)! + rows)

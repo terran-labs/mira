@@ -238,7 +238,7 @@ describe('the store', () => {
     for (const [name, code] of Object.entries(texts)) { const sum = await store.hash(code); codes.set(sum, code); rows.push({ ...row(name, sum), vs }) }
     return store.save(level, planet, '7', false, rows, codes, cap)
   }
-  const names = async (store: KeptStore, level: string, planet: string) => { const out: string[] = []; const { from } = await store.load(level, planet, '7', true, (r: KeptRow, _: KeptText[]) => out.push(r.label.split('_')[1])); return { from, out: out.sort() } }
+  const names = async (store: KeptStore, level: string, planet: string) => { const out: string[] = []; const { from } = await store.load(level, planet, '7', true, (r: KeptRow, _: KeptText[]) => { out.push(r.label.split('_')[1]) }); return { from, out: out.sort() } }
 
   it('gives a planet or a level not entered yet nothing', async () => {
     const store = await KeptStore.open(backend(new Map()), 'b', 'd')
