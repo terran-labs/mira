@@ -115,15 +115,16 @@ async function main(): Promise<void> {
   // room's clock is known. Its picture is held until the player takes the controls (core/linkCamera.ts).
   const linkStart = readLinkStart(query, undefined, reloaded)
   let linkHold: LinkCameraHold | undefined, linkFollows: string | undefined
-  const arrivalStart = () => {
+  const arrivalStart = (others: readonly { x: number; y: number; z: number }[], again = false) => {
     const room = hostControls()
-    const start = linkStart.take({
+    const start = linkStart[again ? 'again' : 'take']({
       terrain,
       // The visitor who opens the room, or plays alone, sets its hour, as the sky card's slider would.
       opens: (!room || room.connected === false || room.isHost) && canEditWorld(),
       setHour: hour => params.set('sun.timeOfDay', hour),
       aspect: game.camera.aspect,
       planet: currentPlanet().id,
+      others,
     })
     if (!start) return undefined
     linkHold = linkCameraHold(camera, () => terrain.wrapSize ?? 0, {
