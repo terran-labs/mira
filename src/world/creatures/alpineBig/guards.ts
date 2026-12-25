@@ -15,7 +15,8 @@ export interface Resident {
   bounds: ShieldEllipsoid
   bear: boolean
   species?: { id: string; label: string; height: number; radius: number; buffer: number }
-  frame: { body: CreaturePose }
+  // A resident still finding a trail has no position for bots to avoid.
+  frame: { body?: CreaturePose }
 }
 
 export function guardResidents(game: Game, residents: Resident[], size: number, mobile: boolean) {
@@ -34,6 +35,7 @@ export function guardResidents(game: Game, residents: Resident[], size: number, 
     // Bot avoidance uses the shared pose even beyond the camera's draw range.
     for (const { frame, root, bear, species } of residents) {
       const p = frame.body, s = root.scale.x
+      if (!p) continue
       if (species) {
         visit(p.x, p.y + s * species.height, p.z, s * species.radius, species.buffer, species.id, species.label, true)
         continue

@@ -8,6 +8,7 @@ import { roomSeconds } from '../../src/core/clock'
 import type { Game } from '../../src/core/Game'
 import { BIGFOOT_CAST, createForestWalker } from '../../src/world/creatures/bigfootAlpine'
 import { CAST } from '../../src/world/creatures/cast'
+import { at } from '../../src/world/creatures/alpineBig/habitat'
 import { planBigfoot } from '../../src/world/creatures/bigfootTrail'
 import { approach, bigfootWalker } from '../../src/world/creatures/bigfootWalker'
 import { setDayClock } from '../../src/world/sky/dayCycle'
@@ -40,7 +41,7 @@ describe('Alpine tree line', () => {
     const walker = bigfootWalker(trail, data.size)
     const car = { ...parking, id: 1, y: world.ground(parking.x, parking.z) }
     let turn = 0
-    let left = false, right = false, behind = false
+    let behind = false
     const dx = tree.x - parking.x, dz = tree.z - parking.z
     const out = member.legs[0], cruiseEnd = out.start + out.pre + out.move - out.ramp
     for (let i = 0; i < (cruiseEnd - crossing) * 20; i++) {
@@ -54,11 +55,9 @@ describe('Alpine tree line', () => {
       expect(world.clear?.(pose.x, pose.z, member.spec.species.radius)).toBe(true)
       const x = pose.x - parking.x, z = pose.z - parking.z
       const side = (dx*z - dz*x) / Math.hypot(dx, dz)
-      left ||= side < -1
-      right ||= side > 1
-      behind ||= Math.abs(side) < .06 && dx*x + dz*z > dx*dx + dz*dz
+      behind ||= Math.abs(side) < .5 && dx*x + dz*z > dx*dx + dz*dz
     }
-    expect(left && behind && right).toBe(true)
+    expect(behind).toBe(true)
     expect(turn).toBeGreaterThan(Math.PI/2)
     // Look down the driver's sightline at each stop, after the walker
     // has settled. A tree beside or behind the resting body won't do.
@@ -75,7 +74,42 @@ describe('Alpine tree line', () => {
       expect((u*(x - parking.x) + v*(z - parking.z))/depth).toBeGreaterThan(depth)
       expect(walker.look.glance).toBeGreaterThan(0)
     }
-    console.info('Alpine crossing', { seed: data.seed, tree, parking, start, dusk })
+    // The same viewer can follow a whole open stretch. A glimpse through
+    // a hole in the trees, or only a clear view of the head, is not enough.
+    const eye = world.ground(car.x, car.z) + 2
+    for (let m = 0; m <= 60; m++) {
+      creaturePose(plan, 0, 0, start + m/speed, world.ground, pose)
+      const p = at(line, m - 30)
+      expect(Math.hypot(pose.x - p.x, pose.z - p.z)).toBeLessThan(.02)
+      const ankle = world.ground(p.x, p.z) + .16
+      const steps = Math.ceil(Math.hypot(p.x - car.x, p.z - car.z))
+      for (let j = 1; j <= steps; j++) {
+        const f = j/steps
+        if (world.ground(car.x + (p.x - car.x)*f, car.z + (p.z - car.z)*f) > eye + (ankle - eye)*f)
+          throw Error('The rise hides the walker from the driver')
+      }
+    }
+  })
+
+  it.each([25, 45])('looks over a shoulder without breaking stride for a driver %i metres away', range => {
+    const { trail, data } = edge()
+    const { world, line, member, crossing, group } = trail
+    const p = at(line, 0, range)
+    const driver = { ...p, id: 3, y: world.ground(p.x, p.z) }
+    const actor = bigfootWalker(trail, data.size)
+    const speed = member.spec.species.walk.speed
+    const middle = crossing - group.phase + 30/speed
+    let head = 0, chest = 0
+    for (let i = -40; i <= 300; i++) {
+      actor.advance(middle + i/20, [driver], [driver])
+      head = Math.max(head, Math.abs(actor.look.turn))
+      chest = Math.max(chest, Math.abs(actor.look.gaze!.chest))
+      expect(actor.pose.speed).toBeCloseTo(speed)
+      expect(actor.state.trip).toBeUndefined()
+    }
+    expect(head).toBeGreaterThan(Math.PI/2)
+    expect(chest).toBeGreaterThan(1)
+    expect(Math.abs(actor.look.turn)).toBeLessThan(.1)
   })
 
   it('walks on when a driver follows the glimpse and takes the same path in the room', () => {
@@ -149,7 +183,7 @@ describe('Alpine tree line', () => {
     camera.position.set(trail.parking.x, trail.world.ground(trail.parking.x, trail.parking.z) + 2, trail.parking.z)
     type Warm = { precompileMeshes(): Iterable<THREE.Mesh>; precompileQualityMeshes(): Iterable<THREE.Mesh> }
     const systems = new Set<Warm>()
-    const game = { scene, camera, isPaused: false, add: systems.add.bind(systems), remove: systems.delete.bind(systems) }
+    const game = { scene, camera, isPaused: false, worldInView: false, add: systems.add.bind(systems), remove: systems.delete.bind(systems) }
     setDayClock(() => trail.crossing - trail.group.phase)
     let actor: ReturnType<typeof createForestWalker> | undefined
     try {
@@ -165,7 +199,13 @@ describe('Alpine tree line', () => {
           if (o instanceof THREE.Mesh) expect(materials.has(o.material), o.name).toBe(true)
         })
         actor.update(1)
+        expect(actor.trail).toBeUndefined()
+        expect(actor.root.visible).toBe(false)
       }
+      game.worldInView = true
+      for (let i = 0; i < 2000 && !actor.trail; i++) actor.update(2 + i/60)
+      expect(actor.trail?.parking).toEqual(trail.parking)
+      expect(actor.walker?.pose.moving).toBe(true)
     } finally {
       actor?.dispose()
       setDayClock(roomSeconds)

@@ -6,143 +6,236 @@ import { cyclePhaseFromSolarHour, effectiveDayLength } from '../sky/dayCycle'
 import { hourWhere } from '../sky/hourWhere'
 import { sunDayEpoch, sunTimeOfDay } from '../sky/skyParams'
 import { forestOccupancy, SPECIES, TREE_STRIDE } from '../terrain/forest'
-import { freshwaterLakesOf } from '../terrain/forestLayout'
+import { ALPINE_CROWN_RADIUS } from '../terrain/alpineCanopy'
+import { freshwaterLakesOf, SIERRA_WILLOW_RADIUS } from '../terrain/forestLayout'
 import { lavaSurfaceAt } from '../terrain/lava'
 import { hash2 } from '../terrain/noise'
 import { ROAD_FLAT_HALF } from '../terrain/roadConstants'
 import { SceneryOccupancy, type Footprint } from '../terrain/sceneryOccupancy'
 import { at, type Habitat, type Point, type Site } from './alpineBig/habitat'
-import { bigfootSpecies, bigfootWalk } from './bigfoot'
+import { bigfootSpecies } from './bigfoot'
 import { creatureOrigin, planAside } from './makeWay'
-import { buildGrid, turnOnSpot, type CreatureGroup, type CreatureWorld } from './plan'
+import { buildGrid, legOn, turnOnSpot, type CreatureGroup, type CreatureWorld } from './plan'
 
 const slope = .29
 
-function groundAt({ data, sampler, clear }: Habitat): CreatureWorld {
+function groundAt({ data, sampler, clear }: Habitat) {
   const { seed, size, cell, resolution, layout } = data
   const lakes = freshwaterLakesOf(data)
   const trees = forestOccupancy(data)
   const ground = (x: number, z: number) => sampler.heightAt(x, z)
   const index = (v: number) => Math.round((v + size * .5) / cell)
-  return {
+  const world: CreatureWorld = {
     seed, ground, water: -Infinity,
     clear(x, z, r) {
       x = wrapCoord(x, size)
       z = wrapCoord(z, size)
       if (clear ? !clear(x, z, r) : trees.overlaps(x, z, r)) return false
       if (!(data.roadDist[index(z)*resolution + index(x)] > ROAD_FLAT_HALF + cell*.71 + r)) return false
-      const height = ground(x, z)
-      if (!(height > lavaSurfaceAt(data.lava, x, z, -Infinity))) return false
-      const near = (p: Point, radius: number) =>
-        wrapDelta(x, p.x, size)**2 + wrapDelta(z, p.z, size)**2 < (radius + r)**2
-      for (const lake of lakes) if (height < lake.elevation + .15 && near(lake, lake.radius)) return false
-      for (const pad of layout.spawns) if (near(pad, 26)) return false
-      for (const base of data.spaceBases ?? [])
-        if (near(base, Math.max(base.footprintRadius, base.plinthRadius, base.gradeRadius ?? 0))) return false
-      return true
+      return onLand(x, z, r)
     },
   }
+  function onLand(x: number, z: number, r: number) {
+    const height = ground(x, z)
+    if (!(height > Math.max(0, lavaSurfaceAt(data.lava, x, z, -Infinity)))) return false
+    const near = (p: Point, radius: number) =>
+      wrapDelta(x, p.x, size)**2 + wrapDelta(z, p.z, size)**2 < (radius + r)**2
+    for (const lake of lakes) if (height < lake.elevation + .15 && near(lake, lake.radius)) return false
+    for (const pad of layout.spawns) if (near(pad, 26)) return false
+    for (const base of data.spaceBases ?? [])
+      if (near(base, Math.max(base.footprintRadius, base.plinthRadius, base.gradeRadius ?? 0))) return false
+    return true
+  }
+  return { world, onLand }
 }
 
-function clearing(world: CreatureWorld, line: Site, length: number, parking: Point) {
-  const { ground, clear } = world
-  if (!clear?.(parking.x, parking.z, 4)) return false
-  const eye = ground(parking.x, parking.z) + 2
+// The middle sixty metres run across the meadow. Ease back under the boughs
+// at each end, then continue behind the trunk on the driver's sightline.
+const behind = 4
+const distance = (a: Point, b: Point) => Math.hypot(b.x - a.x, b.z - a.z)
+
+function crossingPoint(line: Site, reach: number, depth: number, half: number, along: number) {
+  const t = Math.max(0, Math.min(1, (Math.abs(along) - half) / (reach - half)))
+  return at(line, along, -(depth + behind) * t*t*(3 - 2*t))
+}
+
+/** Try the first stands near the arrival, with a road beside the viewer if
+ * possible. The forest index contains standing crowns, not just solid trunks. */
+interface Meadow {
+  half: number; tree: Footprint; line: Site; parking: Point; world: CreatureWorld
+  from: Point; to: Point; slope: number; depth: number; reach: number; extent: number
+  views: number[]; score: number; cover: Footprint[]; grove: Footprint[]
+}
+
+function* forestEdge(ctx: Habitat): Generator<void, Meadow | undefined> {
+  let half: number
+  const { trees, size, layout, cell, resolution, roadDist } = ctx.data
+  const pad = layout.spawns[0] ?? { x: 0, z: 0 }
+  const { world, onLand } = groundAt(ctx), { ground } = world
+  const open = ctx.clear ?? ((x, z, r) => !forestOccupancy(ctx.data).overlaps(x, z, r))
+  const index = (x: number) => Math.round((wrapCoord(x, size) + size * .5) / cell)
+  const road = (p: Point) => roadDist[index(p.z)*resolution + index(p.x)]
+  const canopy = new SceneryOccupancy(size)
+  const forest = new SceneryOccupancy(size)
+  const pairs = new SceneryOccupancy(size)
+  const firs: Footprint[] = []
   const width = bigfootSpecies().radius
-  // Check both feet along the whole crossing, including the two planted turns.
-  for (let step = 0; step <= Math.ceil(length * 2); step++) {
-    const d = Math.min(length, step * .5)
-    const { x, z } = at(line, d)
-    if (!clear(x, z, width + .26)) return false
+  for (let i = 0; i < trees.length; i += TREE_STRIDE) {
+    if (i % (TREE_STRIDE*128) === 0) yield
+    const kind = trees[i + 4], scale = trees[i + 3]
+    const x = pad.x + wrapDelta(pad.x, trees[i], size), z = pad.z + wrapDelta(pad.z, trees[i + 2], size)
+    const radius = scale * (kind === SPECIES.bush ? SIERRA_WILLOW_RADIUS : kind >= SPECIES.alpineFir ? ALPINE_CROWN_RADIUS : 3.3)
+    canopy.register({ x, z, radius, clearance: 0, category: 'crown' })
+    if (kind !== SPECIES.alpineFir && kind !== SPECIES.alpineHemlock && kind !== SPECIES.conifer) continue
+    const fir = { x, z, radius: scale, clearance: 32, category: 'tree' }
+    forest.register(fir)
+    if (scale >= .65) firs.push(fir)
+  }
+  firs.sort((a, b) => distance(a, pad) - distance(b, pad))
+
+  for (let i = 0; i < firs.length; i++) {
+    if (i % 128 === 0) yield
+    pairs.register({ ...firs[i], clearance: 108 })
+  }
+
+  function footing({ x, z }: Point) {
+    if (!world.clear!(x, z, width + .26)) return false
     const gx = ground(x + .5, z) - ground(x - .5, z)
     const gz = ground(x, z + .5) - ground(x, z - .5)
-    if (!(gx*gx + gz*gz < slope*slope)) return false
-    if (d === 3.5 || d === 6 || d === 9) {
-      // Look from the parked vehicle at the chest before the tree cuts
-      // across the view. A low ridge can hide the walker as well as a fir.
-      const chest = ground(x, z) + 1.45
-      for (let j = 0; j < 16; j++) {
-        const t = j/16, u = x + (parking.x - x)*t, v = z + (parking.z - z)*t
-        if (!clear(u, v, 1.35) || ground(u, v) > chest + (eye - chest)*t - .55) return false
+    return gx*gx + gz*gz < slope*slope
+  }
+  function park({ x, z }: Point) {
+    if (!open(x, z, 4) || canopy.overlaps(x, z, 4)) return false
+    const y = ground(x, z)
+    if (!onLand(x, z, 4)) return false
+    for (const d of [-3, 3]) {
+      if (Math.abs(ground(x + d, z) - y) > .88 || Math.abs(ground(x, z + d) - y) > .88) return false
+    }
+    return true
+  }
+  // A whole shoulder must clear the nearest bough. Check down to the
+  // ankles, including any convex rise between the vehicle and the walker.
+  function visible(eye: Point, p: Point) {
+    const y = ground(eye.x, eye.z) + 2, ankle = ground(p.x, p.z) + .16
+    const n = Math.ceil(distance(eye, p))
+    for (let j = 1; j <= n; j++) {
+      const f = j/n, x = eye.x + f*(p.x - eye.x), z = eye.z + f*(p.z - eye.z)
+      const r = width*f + .55
+      if (canopy.overlaps(x, z, r) || !open(x, z, r) || ground(x, z) > y + f*(ankle - y)) return false
+    }
+    return true
+  }
+  function* view(line: Site, d: number) {
+    const eye = at(line, 0, d)
+    if (!park(eye)) return false
+    for (const u of [0, -half, half, -half/2, half/2]) if (!visible(eye, at(line, u))) return false
+    for (let u = -half; u <= half; u += .5) {
+      if (u % 4 === 0) yield
+      if (u % (half/2) && !visible(eye, at(line, u))) return false
+    }
+    return true
+  }
+  function* candidate(a: Footprint, b: Footprint, reach: number, depth: number) {
+    const dx = (b.x - a.x)/(2*reach), dz = (b.z - a.z)/(2*reach)
+    const line = { ...at({ ...a, dx, dz }, reach, depth), dx, dz }
+    for (const u of [0, -half, half, -half/2, half/2]) {
+      const p = at(line, u)
+      if (canopy.overlaps(p.x, p.z, width + .55) || !footing(p)) return
+    }
+    // A tree behind each third of the walk, rather than a pair of
+    // isolated trees at opposite ends of a field.
+    for (const u of [-half*2/3, 0, half*2/3]) {
+      const p = at(line, u, -12)
+      if (!forest.candidates(p.x, p.z).some(f => {
+        const x = f.x - p.x, z = f.z - p.z
+        return Math.abs(dx*x + dz*z) <= 10 && Math.abs(dx*z - dz*x) < 10
+      })) return
+    }
+    const point = (u: number) => crossingPoint(line, reach, depth, half, u)
+    for (let i = 0; i <= Math.ceil(reach * 4); i++) {
+      const u = Math.min(reach, i/4)
+      if (!footing(point(u)) || !footing(point(-u))) return
+    }
+    const views: number[] = []
+    for (const d of [25, 45, 35]) if (yield* view(line, d)) views.push(d)
+    views.sort((a, b) => road(at(line, 0, a)) - road(at(line, 0, b)))
+    for (const d of views) {
+      const extent = reach * (1 + behind/(d + depth))
+      let clear = true
+      for (let u = reach; u < extent + .5; u += .5) {
+        const s = Math.min(u, extent)
+        if (!footing(point(s)) || !footing(point(-s))) { clear = false; break }
+      }
+      if (!clear) continue
+      const from = point(-extent), to = point(extent), parking = at(line, 0, d)
+      const grove = forest.candidates(to.x, to.z).filter(t => (t.x !== b.x || t.z !== b.z) && distance(t, to) < GOAT_ASIDE_WALK)
+      const score = distance(parking, pad) + Math.min(road(parking), 100) * 3
+        - (views.includes(25) && views.includes(45) ? 200 : 0)
+      return { half, tree: b, line, parking, world, from, to, slope, depth, reach, extent, views, score, cover: [a, b], grove }
+    }
+  }
+  // A thinner stand can still shelter a shorter walk. Exhaust the longer
+  // openings first so a road nearby never wins by halving the glimpse.
+  for (half of [30, 15]) {
+    let best: Meadow | undefined
+    let tried = 0
+    for (const a of firs) {
+      // The driver is within 82 m of the first tree. Even with the 200 m
+      // preference for two views, a more distant pair cannot improve this.
+      if (best && distance(a, pad) > best.score + 282) break
+      for (const b of pairs.candidates(a.x, a.z)) {
+        if ((tried++ & 63) === 0) yield
+        const dx = a.x - b.x, dz = a.z - b.z
+        const d2 = dx*dx + dz*dz
+        if (d2 < 4*(half + 13)**2 || d2 > 4*(half + 24)**2) continue
+        const reach = Math.sqrt(d2)/2
+        for (const depth of half === 30 ? [8, 12, 16] : [6, 8, 10]) {
+          // Bound peak curvature of the cubic by the walking turn radius.
+          if ((depth + behind)*6*bigfootSpecies().turnRadius > (reach - half)**2) continue
+          const result = yield* candidate(a, b, reach, depth)
+          if (result && (!best || result.score < best.score)) best = result
+        }
       }
     }
+    if (best) return best
   }
-  return true
 }
 
-// The first and last trees hide the walker at rest. A third tree crosses
-// the driver's sightline while the walker is still in full stride.
-const span = 22
-const setback = 9, depth = 3.6, along = 4
-const projection = (setback + depth) / setback
-const maxTrees = 384
-
-/** Number of candidate trunks examined, for the Alpine placement report. */
-export function forestEdge(ctx: Habitat, report?: { tried: number }) {
-  const { trees, seed, size } = ctx.data
-  if (report) report.tried = 0
-  // Only standing trunks can screen the walker. The ordinary ground check
-  // below still avoids every planned tree, even one culled by a cliff.
-  const forest = new SceneryOccupancy(size)
-  const trunks: Footprint[] = []
-  for (let i = 0; i < trees.length; i += TREE_STRIDE) {
-    const kind = trees[i + 4], radius = trees[i + 3]
-    if (kind !== SPECIES.alpineFir && kind !== SPECIES.alpineHemlock && kind !== SPECIES.conifer) continue
-    if (radius < .72) continue
-    const trunk = { x: trees[i], z: trees[i + 2], radius, clearance: span, category: 'tree' }
-    forest.register(trunk)
-    trunks.push(trunk)
+// Sample the bends by distance travelled. Equal increments along the
+// meadow axis would accelerate the walker just as the trees close in.
+function meadowWalk(edge: Meadow, reverse: boolean) {
+  const { line, reach, depth, extent, half } = edge
+  const steps = Math.ceil(extent / .04)
+  const points: Point[] = [], arc = new Float64Array(steps + 1)
+  for (let i = 0; i <= steps; i++) {
+    const u = (2*i/steps - 1) * extent
+    points.push(crossingPoint(line, reach, depth, half, reverse ? -u : u))
+    if (i) arc[i] = arc[i - 1] + distance(points[i - 1], points[i])
   }
-  if (!trunks.length) return
-  const world = groundAt(ctx)
-  const first = hash2(1099, 0, seed) % trunks.length
-  const count = Math.min(maxTrees, trunks.length)
-  // Spread the budget over the whole forest, even if the first grove is steep.
-  for (let n = 0; n < count; n++) {
-    if (report) report.tried++
-    const a = trunks[(first + Math.floor(n * trunks.length / count)) % trunks.length]
-    const nearby = forest.candidates(a.x, a.z)
-    for (const b of nearby) {
-      const x = b.x - a.x, z = b.z - a.z, d2 = x*x + z*z
-      if (d2 < 14*14 || d2 > span*span) continue
-      const d = Math.sqrt(d2), dx = x / d, dz = z / d
-      // Project both trunks from the driver's eye onto a parallel path
-      // behind them. This keeps each body centred on its cover at noon.
-      const length = d * projection
-      const tree = nearby.find(c => {
-        const u = c.x - a.x, v = c.z - a.z
-        const side = v*dx - u*dz
-        if (side < c.radius + 1 - depth || side > setback - 4) return false
-        const crossing = along*projection + (u*dx + v*dz - along)*(setback + depth)/(setback - side)
-        return crossing >= 13 && crossing <= length - 4
-      })
-      if (!tree) continue
-      const axis = { x: a.x, z: a.z, dx, dz }
-      const parking = at(axis, along, setback)
-      const from = at(axis, along * (1 - projection), -depth)
-      const line = { ...from, dx, dz }
-      if (!clearing(world, line, length, parking)) continue
-      // Where the slope allows, take one more step into the wood. Keep
-      // the same two sightlines while bringing the next tree within reach
-      // of a single ordinary trip. Recheck every footfall on the new line.
-      const end = at(line, length)
-      const ray = Math.hypot(end.x-parking.x, end.z-parking.z)
-      const stride = bigfootSpecies().walk.stride
-      const x1 = end.x + stride*(end.x-parking.x)/ray, z1 = end.z + stride*(end.z-parking.z)/ray
-      const farther = Math.hypot(x1-from.x,z1-from.z)
-      const path = { ...from, dx: (x1-from.x)/farther, dz: (z1-from.z)/farther }
-      const extra = clearing(world, path, farther, parking)
-      const to = extra ? { x: x1, z: z1 } : end
-      const grove = forest.candidates(to.x, to.z).filter(t => t !== b && Math.hypot(t.x-to.x, t.z-to.z) < GOAT_ASIDE_WALK)
-      return { tree, line: extra ? path : line, parking, world, from, to, slope,
-        length: extra ? farther : length, cover: [a, b], grove }
-    }
+  const length = arc[steps], n = Math.ceil(length / .08) + 1, ds = length / (n - 1)
+  const x = new Float64Array(n), z = new Float64Array(n)
+  const hx = new Float64Array(n), hz = new Float64Array(n)
+  for (let i = 0, j = 1; i < n; i++) {
+    const s = i*ds
+    while (j < steps && arc[j] < s) j++
+    const f = (s - arc[j - 1]) / (arc[j] - arc[j - 1])
+    const p = points[j - 1], q = points[j]
+    x[i] = p.x + f*(q.x - p.x)
+    z[i] = p.z + f*(q.z - p.z)
   }
+  for (let i = 0; i < n; i++) {
+    const a = Math.max(0, i - 1), b = Math.min(n - 1, i + 1)
+    const dx = x[b] - x[a], dz = z[b] - z[a], d = Math.hypot(dx, dz)
+    hx[i] = dx/d
+    hz[i] = dz/d
+  }
+  const gait = bigfootSpecies().walk
+  return legOn({ length, n, ds, x, z, hx, hz, u: new Float64Array(n) }, gait, 1, gait.speed, reverse ? 0 : 1)
 }
 
 // Find the next trunk from the driver's new viewpoint. Test the way there
 // and back on the same grid and quarter metres the room will use.
-function continuation(group: CreatureGroup, edge: NonNullable<ReturnType<typeof forestEdge>>) {
+function continuation(group: CreatureGroup, edge: Meadow) {
   const { parking, to, cover, grove } = edge
   const last = cover[1], d = Math.hypot(last.x-parking.x, last.z-parking.z)
   const f = (last.radius + 2) / d
@@ -160,39 +253,50 @@ function continuation(group: CreatureGroup, edge: NonNullable<ReturnType<typeof 
     const trip = planAside(group, 0, origin, start, x/4, z/4, { until: start + 24 })
     if (trip) return { x: x/4, z: z/4, trunk }
   }
+  // A stand may end here. Keep walking into cover even if there is no
+  // second trunk within one short trip of the first.
+  for (const step of [5, 3]) {
+    const x = toQuarters(to.x + step*(last.x - parking.x)/d) / 4
+    const z = toQuarters(to.z + step*(last.z - parking.z)/d) / 4
+    if (planAside(group, 0, origin, start, x, z, { until: start + 24 })) return { x, z, trunk: last }
+  }
 }
+
+export const bigfootSeed = (seed: number) => hash2(1099, 1, seed)
 
 /** The walker crosses into the trees at local dusk. Even a stopped sun
  * leaves the clock running, so a fixed evening can keep the same walk. */
-export function planBigfoot(ctx: Habitat) {
-  const edge = forestEdge(ctx)
+export function* bigfootPlacement(ctx: Habitat) {
+  const edge = yield* forestEdge(ctx)
   if (!edge) return
-  const { from, to, line, world, length } = edge
+  const { from, to, line, world, half } = edge
   const species = bigfootSpecies()
   const spec = { species, scale: 1, lag: 0, side: 0 }
-  const out = bigfootWalk(species, from, to, 1), back = bigfootWalk(species, to, from, 0)
+  const out = meadowWalk(edge, false), back = meadowWalk(edge, true)
+  const { length } = out.path
   const { dx: hx, dz: hz } = line
   for (const leg of [out, back]) {
     const p = leg.path
     leg.turn = turnOnSpot(spec, p.x[0], p.z[0], -p.hx[0], -p.hz[0], p.hx[0], p.hz[0], 1-leg.to)
   }
-  const seed = hash2(1099, 1, world.seed)
+  const seed = bigfootSeed(world.seed)
   const member = { ...from, hx, hz, spec, seed, legs: [out, back] }
   const group: CreatureGroup = {
     id: 1099, stops: [{ ...from, activity: 'look' }, { ...to, activity: 'rest' }],
     members: [member], cycle: 0, phase: 0, aside: { pace: species.walk.speed / 1.5 },
   }
-  // The crossing is a measured straight line. A visit or a detour still
+  // The crossing follows the meadow edge. A visit or a detour still
   // has to find a way round every trunk using the herd planner.
+  yield
   group.grid = buildGrid(world, {
-    id: group.id, home: { ...at(line, length/2), radius: length/2 + GOAT_ASIDE_WALK + 2 }, members: [spec],
-    drinks: false, stops: 1, cell: .625, maxSlope: slope, reach: length, linger: [30, 60],
+    id: group.id, home: { x: line.x, z: line.z, radius: length/2 + GOAT_ASIDE_WALK + 2 }, members: [spec],
+    drinks: false, stops: 1, cell: 1, maxSlope: slope, reach: length, linger: [30, 60],
   })
+  yield
   const plan = { groups: [group] }
   const dusk = 17.65 + .8 * seed / 4294967296
-  // Begin the study two full strides in so neither a loading screen nor a
-  // timeline seek ever shows the walker accelerating from a standstill.
-  const crossing = 6 + out.pre + out.ramp/2 + 2*species.walk.stride/out.speed
+  // At local dusk the walker enters the meadow at full pace.
+  const crossing = 6 + out.pre + out.ramp/2 + (length/2 - half)/out.speed
   function sync() {
     const day = effectiveDayLength()
     const epoch = sunDayEpoch.value, anchor = sunTimeOfDay.value
@@ -212,7 +316,24 @@ export function planBigfoot(ctx: Habitat) {
     group.phase = crossing - epoch % cycle - when
   }
   sync()
-  return { ...edge, plan, member, group, sync, crossing, dusk, beyond: continuation(group, edge) }
+  return { ...edge, length, plan, member, group, sync, crossing, dusk, beyond: continuation(group, edge) }
+}
+
+/** The clock sets the amount of work this frame, never the chosen site. */
+export function advancePlacement(search: ReturnType<typeof bigfootPlacement>) {
+  const end = performance.now() + 1
+  let step = search.next()
+  while (!step.done && performance.now() < end) step = search.next()
+  return step
+}
+
+/** Tests and offline studies can consume the same deterministic search in one pass. */
+export function planBigfoot(ctx: Habitat) {
+  const search = bigfootPlacement(ctx)
+  for (;;) {
+    const step = search.next()
+    if (step.done) return step.value
+  }
 }
 
 export type BigfootTrail = NonNullable<ReturnType<typeof planBigfoot>>

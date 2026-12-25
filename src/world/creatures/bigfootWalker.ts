@@ -15,6 +15,8 @@ import { planVisit, visitPose } from './visit'
 import { smooth } from './worldFauna/sculpt'
 
 const key = CREATURE_PLANS.alpineBigfoot
+// A driver 45 m back is a little farther away once the walker has passed.
+const gazeFull = 48, gazeEnd = 55
 
 /** One introduction per quiet stop. The first time he comes only a couple
  * of metres closer. Later visits still leave room for the vehicle. */
@@ -153,16 +155,19 @@ export function bigfootWalker(trail: BigfootTrail, size: number) {
       if (!state.pending && !(state.trip && t < state.trip.start)) makeRoom(t, vehicles)
       for (const [id, g] of guests) if (t - g.last > 600) guests.delete(id)
     }
-    let angle = 0, best = 28
+    let angle = 0, best = gazeEnd, passed = 0
     for (const v of people) {
       const dx = wrapDelta(pose.x, v.x, size), dz = wrapDelta(pose.z, v.z, size)
       const distance = Math.hypot(dx, dz)
-      if (!(distance < 28 && Math.abs(v.y - pose.y) < 5)) continue
+      const rise = Math.abs(v.y - pose.y)
+      if (!(distance < gazeEnd && rise < 5 + distance*.25)) continue
       if (distance < best) {
         best = distance
-        angle = Math.atan2(pose.hz*dx - pose.hx*dz, pose.hx*dx + pose.hz*dz)
+        passed = -(pose.hx*dx + pose.hz*dz)
+        angle = Math.atan2(pose.hz*dx - pose.hx*dz, -passed)
       }
-      if (!check) continue
+      // Seeing a parked car across the meadow does not start a visit.
+      if (!check || distance >= 28 || rise >= 5) continue
       let guest = guests.get(v.id)
       if (!guest) {
         guest = { x: v.x, z: v.z, since: t, last: t, visits: 0, met: false }
@@ -180,9 +185,9 @@ export function bigfootWalker(trail: BigfootTrail, size: number) {
     }
     // At first the walker looks along the edge. Let the vehicle fall
     // behind before the eyes lead the head and shoulders round.
-    const past = smooth(Math.abs(angle), 1.43, 1.83)
+    const past = smooth(passed, -1, 4) * (1 - smooth(passed, 7, 12))
     const glance = pose.moving ? past * (1 - smooth(Math.abs(angle), 2.2, 2.68)) : .72
-    const watch = Math.max(visiting, glance) * (1 - smooth(best, 19, 28))
+    const watch = Math.max(visiting, glance) * (1 - smooth(best, gazeFull, gazeEnd))
     look.gaze = followGaze(look.gaze, angle*watch, 1.85, dt > 0 ? dt : Infinity)
     // Watch the upper branches between crossings. The planted turn and
     // any visit take precedence over the idle glance.

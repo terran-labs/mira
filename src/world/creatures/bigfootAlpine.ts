@@ -10,32 +10,36 @@ import { dayNow } from '../sky/dayCycle'
 import { freezeMatrix } from '../staticMatrix'
 import { hasAlpineFaunaHabitat } from '../terrain/worldTraits'
 import { guardResidents, movingShield } from './alpineBig/guards'
-import { bigfoot } from './bigfoot'
-import { planBigfoot } from './bigfootTrail'
+import { bigfoot, bigfootSpecies } from './bigfoot'
+import { advancePlacement, bigfootPlacement, bigfootSeed, type BigfootTrail } from './bigfootTrail'
 import { bigfootWalker } from './bigfootWalker'
+import type { CreaturePose } from './pose'
 import { applyCreatureLegs, applyCreaturePose } from './rig'
 import type { WorldFaunaContext } from './worldFauna'
 import { FaunaBatch } from './worldFauna/batch'
 import { joint, materials, randomStream } from './worldFauna/sculpt'
 
 export function createForestWalker(ctx: WorldFaunaContext) {
-  const trail = planBigfoot(ctx)
-  if (!trail) return { update() {}, dispose() {} }
-
+  // Prepare the meshes under cover. Search only after the world opens,
+  // and join the room clock wherever the walk has reached by then.
+  let search: ReturnType<typeof bigfootPlacement> | undefined = bigfootPlacement(ctx)
+  let trail: BigfootTrail | undefined, walker: ReturnType<typeof bigfootWalker> | undefined
   const { game, data } = ctx, { scene, camera } = game
-  const { world, member } = trail, { size } = data
+  const { size } = data
   const mobile = resolvedQualityProfile() === 'mobile'
   const top = joint(scene, 'Alpine tree line')
   freezeMatrix(top)
   const root = joint(top, 'Bigfoot')
   const batch = new FaunaBatch(), palette = materials(mobile)
-  const adult = bigfoot({ batch, palette, mobile, detail: 1, random: randomStream(member.seed) }, root)
-  const walker = bigfootWalker(trail, size), { pose, look } = walker
-  batch.build(top, palette.fur, palette.polished, !mobile, world.ground)
+  const adult = bigfoot({ batch, palette, mobile, detail: 1, random: randomStream(bigfootSeed(data.seed)) }, root)
+  const frame: { body?: CreaturePose } = {}
+  batch.build(top, palette.fur, palette.polished, !mobile, (x, z) => ctx.sampler.heightAt(x, z))
+  root.visible = false
+  batch.sync()
   const field = movingShield(top, root)
   const guards = guardResidents(game, [{
-    ...field, root, bear: false, frame: { body: pose },
-    species: { id: 'bigfoot', label: 'Bigfoot', height: 1.32, radius: member.spec.species.radius, buffer: 5.4 },
+    ...field, root, bear: false, frame,
+    species: { id: 'bigfoot', label: 'Bigfoot', height: 1.32, radius: bigfootSpecies().radius, buffer: 5.4 },
   }], size, mobile)
   markStaticCurveTree(top)
   let disposed = false, last = NaN, shown = NaN
@@ -50,6 +54,19 @@ export function createForestWalker(ctx: WorldFaunaContext) {
   function update(seconds: number) {
     if (disposed || !Number.isFinite(seconds)) return
     guards.finishWarm()
+    if (search) {
+      if (!game.worldInView || game.isPaused) return
+      const step = advancePlacement(search)
+      if (!step.done) return
+      search = undefined
+      trail = step.value
+      if (trail) {
+        walker = bigfootWalker(trail, size)
+        frame.body = walker.pose
+      }
+    }
+    if (!trail || !walker) return
+    const { world, member } = trail, { pose, look } = walker
     const eye = camera.position
     if (!Number.isFinite(eye.x + eye.y + eye.z)) return
     const first = !Number.isFinite(last)
@@ -81,6 +98,7 @@ export function createForestWalker(ctx: WorldFaunaContext) {
   function dispose() {
     if (disposed) return
     disposed = true
+    search = undefined
     guards.dispose()
     game.remove(warmUp)
     top.removeFromParent()
@@ -90,8 +108,11 @@ export function createForestWalker(ctx: WorldFaunaContext) {
     retire(top)
     top.clear()
   }
-  update(0)
-  const handle = { trail, walker, root, update, dispose, triangles: batch.triangles }
+  const handle = {
+    get trail() { return trail },
+    get walker() { return walker },
+    root, update, dispose, triangles: batch.triangles,
+  }
   top.userData.fauna = handle
   return handle
 }
