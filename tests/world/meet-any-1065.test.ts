@@ -25,6 +25,7 @@ import { chimeObstacles } from '../../src/world/chime/sites'
 import { AstraFloraPhysics, cachedAstraChainShape, type SolidTrunkSite, type SpringPlantSite } from '../../src/world/terrain/astraFloraPhysics'
 import { buildFireFloraPhysics } from '../../src/world/terrain/fireFlora/FireFlora'
 import { FIRE_BANK_MARGIN, fireSites } from '../../src/world/terrain/fireFlora/layout'
+import { fireFootprint } from '../../src/world/terrain/fireFlora/plantFootprints'
 import { grow as growFire } from '../../src/world/terrain/fireFlora/plants'
 import { planGlacialFlora } from '../../src/world/terrain/glacialFlora/glacialPlacement'
 import { glacialFootprint } from '../../src/world/terrain/glacialFlora/plantFootprints'
@@ -55,16 +56,18 @@ const shelf = { createCollider: () => ({ isValid: () => false }) } as unknown as
 afterAll(() => plants?.dispose())
 interface Solid { x: number; z: number; wide: number; kind: string }
 
+/** The lava Fire's plants keep off, as the game has it (Volcanics). */
+const fireBanks = ({ size, lava }: HeightSampler['data']) => ({ worldSize: size, strips: lava.rivers.map(r => ({ points: r.points, half: r.width * .5 })), discs: [...lava.pools, ...(lava.lake ? [lava.lake] : [])] })
+
 /** Set out a planet's plants, and say where each solid one stands and how wide it is at a car's height. */
 function plantOut(planet: RecipeId, sampler: HeightSampler, liquidHeightAt: (x: number, z: number) => number, grottos: ReturnType<typeof buildGrottoLayout> | undefined): Solid[] {
   plants?.dispose(); plants = undefined
-  const { data } = sampler, { lava } = data, springs: SpringPlantSite[] = [], trunks: SolidTrunkSite[] = [], solids: Solid[] = []
+  const { data } = sampler, springs: SpringPlantSite[] = [], trunks: SolidTrunkSite[] = [], solids: Solid[] = []
   const post = (x: number, z: number, wide: number, kind: string) => { solids.push({ x, z, wide, kind }) }
   const sprung = (p: SpringPlantSite, kind: string) => { const chain = plantChain(p.shape, p.girth, p.scale, p.yaw); if (!p.soft && !chain.soft) post(p.x, p.z, plantChainReach(chain, 2.2), kind) }
   if (planet === 'volcanic') {
-    const banks = { worldSize: data.size, strips: lava.rivers.map(r => ({ points: r.points, half: r.width * .5 })), discs: [...lava.pools, ...(lava.lake ? [lava.lake] : [])] }
     const shape = (kind: 'araucaria' | 'fern' | 'cycad' | 'rosette') => growFire(kind, 1, 802)
-    const sites = fireSites(sampler, liquidHeightAt, banks, FIRE_BANK_MARGIN)
+    const sites = fireSites(sampler, liquidHeightAt, fireBanks(data), FIRE_BANK_MARGIN)
     plants = buildFireFloraPhysics(sites.map((p, index) => ({ p, index, variant: 0, x: p.x, z: p.z, d: 0, tilt: new THREE.Quaternion(), wasTilted: false })), [shape('araucaria'), shape('fern'), shape('cycad'), shape('rosette')], bodies, data.size)
     for (const p of sites) {
       if (p.kind === 'araucaria') post(p.x, p.z, .44 * p.scale, p.kind)
@@ -108,7 +111,9 @@ function worldOf(planet: RecipeId) {
     liquidHeightAt, (x, z) => height(x, z) <= liquidHeightAt(x, z), worldGrottos.value, worldGrottoSeed.value, worldGrottoDensity.value) : undefined
   const garden = grottos && { grove: { waterAt: liquidHeightAt, grottos }, garden: { layout: () => grottos, tend() {}, lantern() {}, plantGarden: () => true } }
   const solids = plantOut(planet, sampler, liquidHeightAt, grottos)
-  const fauna = createCast({ game, data, sampler, liquidHeightAt, clear, ...garden } as unknown as WorldFaunaContext)
+  // The animals of Fire and Glacial plan their homes clear of these, as the game tells them to (ProceduralTerrain refreshFauna).
+  const footprints = planet === 'volcanic' ? fireSites(sampler, liquidHeightAt, fireBanks(data), FIRE_BANK_MARGIN).map(fireFootprint) : planet === 'ice' ? planGlacialFlora(sampler).map(glacialFootprint) : []
+  const fauna = createCast({ game, data, sampler, liquidHeightAt, clear, plants: footprints, ...garden } as unknown as WorldFaunaContext)
   // The Yeti camp's hearth, sleds, racks and shelter.
   const camp = fauna?.glacial?.campObstacles?.() ?? [], open = (x: number, z: number, r: number) => clear(x, z, r) && camp.every(o => wrapDistance(x, z, o.x, o.z, data.size) >= r + o.radius)
   const ground: MeetGround = {
@@ -353,10 +358,11 @@ describe('a link to an animal', () => {
       for (const aspect of [1.6, 390 / 844]) {
         const others: { x: number; y: number; z: number }[] = []
         for (let friend = 0; friend < 4; friend++) {
-          const start = meetReply('yeti', ask, T, ground, aspect, others), say = `${aspect.toFixed(1)}, visitor ${friend + 1}`, { position: car, pose } = start!
+          const start = meetReply('yeti', ask, T, ground, aspect, others), say = `${aspect.toFixed(1)}, visitor ${friend + 1}`
+          const car = start?.position, pose = start?.position && start.pose, beside = !friend && start?.position ? start.beside ?? [] : []
           expect(car && pose, `${say}: no picture of the fire`).toBeDefined()
           if (!friend) expect(wrapDistance(car!.x, car!.z, parking.x, parking.z, size), `${say}: not at the camp's parking place`).toBeLessThan(.01)
-          for (const at of [car!, ...friend ? [] : start!.beside ?? []]) expect(open(at.x, at.z, MEET_BERTH), `${say}: in the camp's furniture`).toBe(true)
+          for (const at of [car!, ...beside]) expect(open(at.x, at.z, MEET_BERTH), `${say}: in the camp's furniture`).toBe(true)
           expect(open(pose!.x, pose!.z, .3), `${say}: the lens is in the camp's furniture`).toBe(true)
           others.push(car!)
         }
