@@ -17,6 +17,7 @@ import { seaLeadRevision } from '../seaIce'
 import { LEAD_KIND, leadEdgeAt, leadOpenAt, type LeadPlan } from '../seaLeads'
 import { HeightSampler } from '../sampler'
 import type { TerrainData } from '../generate'
+import { penguinsCross } from '../../creatures/iceFauna/leadPenguins'
 import { planNarwhals } from '../../creatures/iceFauna/narwhals'
 import type { IceWorld } from '../../creatures/iceFauna/plan'
 import { Floes, type FloeRider, type FloeView } from './Floes'
@@ -46,26 +47,32 @@ export function activeFloeView(): FloeView | null { return active && active.coun
 /**
  * The stretches of open water that take floes, from the lead plan. A basin takes a spread of
  * sizes, a great lead a few calved slabs, a pool one small floe where one fits, an ordinary lead
- * none (it is too narrow to float one clear of its shelf).
+ * none (it is too narrow to float one clear of its shelf). Nor does a pool that penguins may swim
+ * across, wherever they do: which pools they cross depends on what stands beside them.
  */
 export function floeSites(leads: LeadPlan, perBasin: number, perLead: number): FloeSite[] {
   const sites: FloeSite[] = []
   for (let s = 0; s + 1 < leads.shapes.length; s++) {
     const a = leads.shapes[s], b = leads.shapes[s + 1], kind = leads.kinds[s]
-    const count = kind === LEAD_KIND.basin ? perBasin : kind === LEAD_KIND.great ? perLead : kind === LEAD_KIND.pool ? Math.min(1, perBasin) : 0
+    const birds = penguinsCross(kind, leads.caps[a * 5 + 4] - leads.shelf)
+    const count = kind === LEAD_KIND.basin ? perBasin : kind === LEAD_KIND.great ? perLead : kind === LEAD_KIND.pool && !birds ? Math.min(1, perBasin) : 0
     if (count > 0) sites.push({ caps: leads.caps.subarray(a * 5, b * 5), kind: kind === LEAD_KIND.great ? 'lead' : 'basin', count })
   }
   return sites
 }
 
-/** Metres a floe's rim stays from the narwhal pod's line, on top of the planner's own FLOE_CLEAR: its lanes, a body and a tusk. */
+/** Metres a floe's rim stays from where the narwhal pod swims, on top of the planner's own FLOE_CLEAR: its lanes, a body and a tusk. */
 export const FLOE_POD_CLEAR = 6
 
+/** One in so many points of the pod's lines is taken, 2 m apart as they are: near enough beside the 14 m kept from them. */
+const POD_STEP = 4
+
 /**
- * The centre line of the narwhal pod's water (x, z pairs), or null with no pod. The pod's home is a
- * pure function of the lead plan, the seed and the bed (creatures/iceFauna/narwhals.ts), so it is
- * worked out here again, not read from the animals: a client that draws no animals still plans the
- * same floes as one that does.
+ * Where the narwhal pod swims, as line segments (x, z, x, z runs), or null with no pod: its middle
+ * line, each shore it could come to for its breaths, and the way over from the one to the other,
+ * so no slab floats between them. The pod's home is a pure function of the lead plan, the seed and
+ * the bed (creatures/iceFauna/narwhals.ts), so it is worked out here again, not read from the
+ * animals: a client that draws no animals still plans the same floes as one that does.
  */
 export function narwhalWater(data: TerrainData, leads: LeadPlan): Float64Array | null {
   if (!leads.count) return null
@@ -73,14 +80,23 @@ export function narwhalWater(data: TerrainData, leads: LeadPlan): Float64Array |
   // The same ground the animals plan on (iceFauna/index.ts iceWorldOf): the bed under open water, else ice or land.
   const ground = (x: number, z: number): number => leadEdgeAt(leads, x, z) < 0 ? sampler.heightAt(x, z) : Math.max(sampler.heightAt(x, z), leads.sea)
   const world: IceWorld = { seed: data.seed, size: data.size, ice: leads.sea, clear: undefined, ground, leads, cell: data.cell }
-  return planNarwhals(world, leads, data.cell)?.line ?? null
+  const pod = planNarwhals(world, leads, data.cell)
+  if (!pod) return null
+  const runs: number[] = [], { line, shores } = pod, last = line.length / 2 - 1
+  const points: number[] = []
+  for (let i = 0; i < last; i += POD_STEP) points.push(i)
+  points.push(last)
+  const join = (from: Float64Array, i: number, to: Float64Array, j: number): void => { runs.push(from[i * 2], from[i * 2 + 1], to[j * 2], to[j * 2 + 1]) }
+  for (const along of [line, ...shores]) for (let k = 1; k < points.length; k++) join(along, points[k - 1], along, points[k])
+  for (const shore of shores) for (const i of points) join(line, i, shore, i)
+  return Float64Array.from(runs)
 }
 
-/** Metres from (x, z) to the nearest point of a line of x, z pairs on a wrapping tile. */
+/** Metres from (x, z) to the nearest of a run of line segments (narwhalWater) on a wrapping tile. */
 function lineDistance(line: Float64Array, x: number, z: number, size: number): number {
   const wrap = (d: number): number => d - size * Math.round(d / size)
   let best = Infinity
-  for (let i = 0; i + 3 < line.length; i += 2) {
+  for (let i = 0; i + 3 < line.length; i += 4) {
     const ax = wrap(line[i] - x), az = wrap(line[i + 1] - z), bx = ax + wrap(line[i + 2] - line[i]), bz = az + wrap(line[i + 3] - line[i + 1])
     const dx = bx - ax, dz = bz - az, len2 = dx * dx + dz * dz
     const t = len2 > 0 ? Math.min(1, Math.max(0, -(ax * dx + az * dz) / len2)) : 0
@@ -92,7 +108,7 @@ function lineDistance(line: Float64Array, x: number, z: number, size: number): n
 
 /**
  * Plan the floes of the world in play. Deep water is the lead planner's own answer (`leadOpenAt`);
- * `avoid` is a line no slab may drift over (the narwhals' water), counted as a shore.
+ * `avoid` is where no slab may drift (narwhalWater), counted as a shore.
  */
 export function planWorldFloes(leads: LeadPlan, seed: number, avoid: Float64Array | null = null): FloePlan {
   if (leads.count === 0) return emptyFloePlan(leads.size, leads.sea)

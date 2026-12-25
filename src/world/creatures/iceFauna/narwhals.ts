@@ -92,6 +92,11 @@ export interface NarwhalPod {
   /** Where it gathers to rest and greet, and the way the greeting pair lies. */
   gather: { x: number; z: number; hx: number; hz: number }
   edge: NarwhalEdge | null
+  /**
+   * The line along each shore it could keep to, x,z pairs, one for each point of its own line. Which of them it does keep to
+   * depends on what lives and grows beside it, which not every asker knows: the ice slabs stay clear of both (terrain/floes/mount.ts).
+   */
+  shores: Float64Array[]
   /** The run's centre line, x,z pairs, from one end to the other. */
   line: Float64Array
   /** Cumulative length at each point, metres. */
@@ -120,13 +125,7 @@ export function leadDepthAt(plan: LeadPlan, world: IceWorld, x: number, z: numbe
   return Math.min(plan.sea - world.ground(x, z), shelf)
 }
 
-/**
- * A moving obstacle in the water a narwhal must keep clear of (a floating floe, #1019): none today.
- * The floes' builder answers it later; the pod already asks.
- */
-export function narwhalObstacleAt(_x: number, _z: number): boolean { return false }
-
-/** Where the pod surfaces to rest: its far end. A query, so floes can later move it. */
+/** Where the pod surfaces to rest: its far end. The ice slabs keep clear of the pod, not the pod of them (terrain/floes/mount.ts). */
 export function narwhalBreathingSpots(pod: NarwhalPod): [number, number][] {
   return [[pod.gather.x, pod.gather.z]]
 }
@@ -206,7 +205,7 @@ export function planNarwhals(world: IceWorld, leads: LeadPlan | null, cell: numb
   const pod: NarwhalPod = {
     line: Float64Array.from(pts), at: Float64Array.from(at), length, members,
     out, rest: REST, period, offset: period * unit(hash2(9, 9, seed)), sea: leads.sea,
-    hand: 1, gather: { x: 0, z: 0, hx: 1, hz: 0 }, edge: null,
+    hand: 1, gather: { x: 0, z: 0, hx: 1, hz: 0 }, edge: null, shores: [],
   }
   lineAt(pod, length, pod.gather)
   comeToShore(pod, world, leads, cell)
@@ -233,6 +232,7 @@ function comeToShore(pod: NarwhalPod, world: IceWorld, leads: LeadPlan, cell: nu
     along.push({ s: Math.max(0, Math.min(pod.length, d < pod.length ? d : 2 * pod.length + turn - d)), lean: d < pod.length + turn ? 1 : -1 })
   }
   const right = shoreOn(pod, 1, along, world, leads, cell), left = shoreOn(pod, -1, along, world, leads, cell)
+  for (const one of [right, left]) if (one?.stand) pod.shores.push(one.line)
   const shore = left && (!right || left.stand > right.stand) ? left : right
   if (!shore || !shore.stand) return
   pod.hand = shore.side

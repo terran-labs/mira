@@ -12,13 +12,16 @@ import { applyPlanet } from '../../src/world/planets'
 import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { HeightSampler } from '../../src/world/terrain/sampler'
-import { planLeads } from '../../src/world/terrain/seaLeads'
+import { LEAD_KIND, emptyLeadPlan, planLeads, type LeadPlan } from '../../src/world/terrain/seaLeads'
 import { seaFloeBasinSize, seaFloeBasins, seaLeadCount, seaLeadGreatCount, seaLeadGreatLength, seaLeadGreatWidth, seaLeadLength, seaLeadPools, seaLeadRagged, seaLeadShelf, seaLeadWidth } from '../../shared/seaLeadParams'
+import { seaFloesPerLead } from '../../shared/seaFloeParams'
 import { iceWorldOf } from '../../src/world/creatures/iceFauna'
-import { planNarwhals } from '../../src/world/creatures/iceFauna/narwhals'
-import { planLeadCrossings } from '../../src/world/creatures/iceFauna/leadPenguins'
-import { FLOE_POD_CLEAR, narwhalWater, planWorldFloes } from '../../src/world/terrain/floes/mount'
-import { FLOE_CLEAR } from '../../src/world/terrain/floes/plan'
+import { narwhalAt, planNarwhals, type NarwhalPod } from '../../src/world/creatures/iceFauna/narwhals'
+import { CROSS_MAX_OPEN, planLeadCrossings } from '../../src/world/creatures/iceFauna/leadPenguins'
+import type { IceWorld } from '../../src/world/creatures/iceFauna/plan'
+import { newBody, newWhalePose } from '../../src/world/creatures/iceFauna/pose'
+import { floeSites, narwhalWater, planWorldFloes } from '../../src/world/terrain/floes/mount'
+import type { FloePlan } from '../../src/world/terrain/floes/plan'
 import { sharedTerrain } from './sharedTerrain'
 
 const SEEDS = [373048, 1, 4242, 90210]
@@ -33,8 +36,9 @@ const toCrossing = (cr: { mx: number; mz: number; nx: number; nz: number; r: num
 
 afterEach(() => { applyPlanet('volcanic', 1); snapSeaLevel() })
 
-function glacial(seed: number) {
+function glacial(seed: number, tune?: () => void) {
   applyPlanet('ice', seed)
+  tune?.()
   snapSeaLevel()
   const data = sharedTerrain(seed, currentTerrainSettings())
   const sea = seaLevel()
@@ -43,29 +47,61 @@ function glacial(seed: number) {
   return { data, sea, leads }
 }
 
+/** Metres from the nearest slab's rim, at the far end of its wander, to (x, z); negative under the ice. */
+const toSlab = (plan: FloePlan, x: number, z: number): number => {
+  const wrap = (d: number): number => d - plan.size * Math.round(d / plan.size)
+  let best = Infinity
+  for (let i = 0; i < plan.count; i++) best = Math.min(best, Math.hypot(wrap(x - plan.homeX[i]), wrap(z - plan.homeZ[i])) - plan.radius[i] - plan.amp[i])
+  return best
+}
+
+/** The nearest any narwhal's body or tusk comes to a slab in one whole round of the pod, metres. */
+function nearestNarwhal(pod: NarwhalPod, leads: LeadPlan, world: IceWorld, cell: number, plan: FloePlan): number {
+  const body = newBody(), pose = newWhalePose()
+  let best = Infinity
+  for (let m = 0; m < pod.members.length; m++) for (let t = 0; t < pod.period; t += 1) {
+    narwhalAt(pod, m, leads, world, cell, t, body, pose)
+    const tusk = 3.8 * pod.members[m].scale
+    best = Math.min(best, toSlab(plan, body.x, body.z), toSlab(plan, body.x + Math.cos(body.yaw) * tusk, body.z - Math.sin(body.yaw) * tusk))
+  }
+  return best
+}
+
 describe('floes on the Glacial worlds', () => {
-  for (const seed of SEEDS) it(`seed ${seed}: has floes, and none drifts over the narwhals' water`, () => {
+  for (const seed of SEEDS) it(`seed ${seed}: has floes, and none drifts over the water the penguins and narwhals swim in`, () => {
     const { data, sea, leads } = glacial(seed)
-    const water = narwhalWater(data, leads)
-    // The same home the animals swim in.
     const world = iceWorldOf(data, new HeightSampler(data), sea, undefined, leads)
-    const pod = planNarwhals(world, leads, data.cell)
-    expect(water ? Array.from(water) : null).toEqual(pod ? Array.from(pod.line) : null)
-    const plan = planWorldFloes(leads, seed, water)
+    const plan = planWorldFloes(leads, seed, narwhalWater(data, leads))
     expect(plan.count).toBeGreaterThan(0)
-    // Penguins swim across pools and narrow leads, spread 2.5 m either side of their line. A pool wide
-    // enough to float a slab is wider than any they cross, so no slab should come near one.
+    // Penguins swim across pools and narrow leads, spread 2.5 m either side of their line.
     for (const cr of planLeadCrossings(world, leads)) for (let i = 0; i < plan.count; i++) {
       expect(toCrossing(cr, plan.homeX[i], plan.homeZ[i], data.size) - plan.radius[i] - plan.amp[i], `floe ${i} and a penguin crossing`).toBeGreaterThanOrEqual(5)
     }
-    if (!pod) return
-    const wrap = (d: number): number => d - data.size * Math.round(d / data.size)
-    for (let i = 0; i < plan.count; i++) {
-      let best = Infinity
-      // The line is resampled every 2 m, so its points are within a metre of anywhere on it.
-      for (let p = 0; p < pod.line.length; p += 2) best = Math.min(best, Math.hypot(wrap(pod.line[p] - plan.homeX[i]), wrap(pod.line[p + 1] - plan.homeZ[i])))
-      // Rim, at the far end of its wander, to the pod's line.
-      expect(best - plan.radius[i] - plan.amp[i], `floe ${i}`).toBeGreaterThanOrEqual(FLOE_CLEAR + FLOE_POD_CLEAR - 1.5)
-    }
+    const pod = planNarwhals(world, leads, data.cell)
+    if (pod) expect(nearestNarwhal(pod, leads, world, data.cell, plan)).toBeGreaterThan(2)
+  })
+
+  // Wide enough for the pod and slabs in one crack. The bug: slabs kept off the pod's middle line only, and it swims to a shore to breathe.
+  it('keeps slabs off the narwhals\' way to either shore of a crack as wide as the settings allow', () => {
+    const wide: [{ value: number }, number][] = [[seaLeadGreatWidth, 120], [seaLeadRagged, 0], [seaLeadShelf, 6], [seaFloesPerLead, 8]]
+    const was = wide.map(([p]) => p.value)
+    try {
+      const { data, sea, leads } = glacial(14, () => { for (const [p, v] of wide) p.value = v })
+      const world = iceWorldOf(data, new HeightSampler(data), sea, undefined, leads)
+      const plan = planWorldFloes(leads, 14, narwhalWater(data, leads)), pod = planNarwhals(world, leads, data.cell)!
+      expect(pod.edge, 'this pod comes to a shore').not.toBeNull()
+      // Something built or grown all along that shore, which the slabs' planner cannot see, sends the pod to the other one.
+      const near = pod.edge!.line, wrap = (d: number): number => d - data.size * Math.round(d / data.size)
+      const taken: IceWorld = { ...world, clear: (x, z) => { for (let i = 0; i < near.length; i += 2) if (Math.hypot(wrap(x - near[i]), wrap(z - near[i + 1])) < 45) return false; return true } }
+      const other = planNarwhals(taken, leads, data.cell)!
+      expect(other.edge && other.hand, 'and so does the other').toBe(-pod.hand)
+      for (const one of [pod, other]) expect(nearestNarwhal(one, leads, world, data.cell, plan), `shore ${one.hand}`).toBeGreaterThan(2)
+    } finally { wide.forEach(([p], i) => { p.value = was[i] }) }
+  })
+
+  it('floats no slab in a pool that penguins may swim across, whatever the shape of its edge', () => {
+    const pool = (open: number): LeadPlan => ({ ...emptyLeadPlan(2048, 0, 6), shelf: 6, count: 1, caps: Float64Array.of(0, 0, 0, 0, open + 6), shapes: Int32Array.of(0, 1), kinds: Uint8Array.of(LEAD_KIND.pool) })
+    expect(floeSites(pool(CROSS_MAX_OPEN / 2), 14, 3)).toEqual([])
+    expect(floeSites(pool(CROSS_MAX_OPEN / 2 + 1), 14, 3)).toHaveLength(1)
   })
 })
