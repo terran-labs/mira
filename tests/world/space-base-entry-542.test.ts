@@ -219,3 +219,22 @@ it.each(lobbyOrbitPlanets())('sets a full room down together, on level clear gro
     })
   } finally { bases.dispose(); world.free() }
 }, 15000)
+
+// The level ground of a landing set lower than its ramp took the ground from under the ramp's foot (#1119). In this
+// Mire it left a ledge of half a metre between the arrival and the base.
+it('keeps the ground up to the foot of the ramp a landing faces', () => {
+  const data = generateTerrain(1, settingsForRecipe(lobbyOrbitPlanets().find(r => cleanRecipeId(r.id) === 'swamp')!))
+  const sampler = new HeightSampler(data), site = data.spaceBases![0], pad = site.featured!
+  const c = Math.cos(site.yaw), s = Math.sin(site.yaw), dx = -Math.sin(pad.heading), dz = -Math.cos(pad.heading)
+  const foot = groundFeatures(site.plan!).ramps
+    .map(({ toe: [u, v], halfWidth, pts }) => ({ x: site.x + u * c + v * s, z: site.z - u * s + v * c, y: site.y + pts[0][1], halfWidth }))
+    .find(({ x, z }) => {
+      const ahead = (x - pad.x) * dx + (z - pad.z) * dz
+      return ahead > 0 && ahead < 45 && Math.abs((x - pad.x) * dz - (z - pad.z) * dx) < 1
+    })
+  if (!foot) throw Error('Arrival does not face a ramp')
+  for (const side of [-1, 0, 1]) {
+    const edge = side * foot.halfWidth
+    expect(foot.y - sampler.heightAt(foot.x + edge * dz, foot.z - edge * dx), 'ledge at the foot of the ramp').toBeLessThan(0.3)
+  }
+}, 15000)
