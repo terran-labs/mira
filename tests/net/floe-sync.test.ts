@@ -173,7 +173,7 @@ describe('the clients', () => {
   function client(name: string, relayed = true) {
     const { peer, id } = join(name)
     const state = new Float64Array(FLOE_STATE), load = newFloeLoad()
-    const sync = new FloeSync({ now: () => clock / 1000, me: () => id, relayed: () => relayed && live, send: bytes => { if (live) room.receive(peer, bytes.slice()) }, delayOf: () => 0.1 })
+    const sync = new FloeSync({ now: () => clock / 1000, me: () => id, relayed: () => relayed && live, send: bytes => { if (live) room.receive(peer, bytes.slice()) }, delayOf: () => 0.1, ageOf: () => 0 })
     peer.onFloe = bytes => sync.receive(bytes)
     let live = true, moving = false
     const me = {

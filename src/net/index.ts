@@ -409,6 +409,7 @@ export class NetClient implements System {
     // A copy: the record's buffer is reused for the next floe.
     send: bytes => this.conn.send(bytes.slice() as Uint8Array<ArrayBuffer>),
     delayOf: id => this.remotes.get(id)?.delay ?? 0.1,
+    ageOf: id => this.remotes.get(id)?.buffer.ping || 0.05,
   })
   /** The room relays horns (#847). An older room would log ours as a malformed message. */
   private roomHorn = false
@@ -1448,6 +1449,8 @@ export class NetClient implements System {
         r.wrapSize = this.wrapSize
         r.groundAt = this.groundAt
         r.iceSince = this.iceSince
+        r.iceSeat = this.iceSeat
+        r.iceShown = this.iceShown
         r.steer(now - r.delay, maxEx, lp, radius, blend)
       }
     }
@@ -2528,6 +2531,9 @@ export class NetClient implements System {
 
   /** Where the ice has a paused player since we last heard (#1019, RemotePlayer.iceSince). */
   private readonly iceSince: NonNullable<RemotePlayer['iceSince']> = (p, q, t) => this.ctx.terrain.iceSince?.(p, q, t) ?? null
+  /** Where on the ice a player driving on it was, and where that is now: we show them late (RemotePlayer.iceSeat). A bot is its host's. */
+  private readonly iceSeat: NonNullable<RemotePlayer['iceSeat']> = (id, pose, rest, t, last) => this.ctx.terrain.iceSeat?.(isBotId(id) ? this.hostId : id, pose, rest, t, last) ?? null
+  private readonly iceShown: NonNullable<RemotePlayer['iceShown']> = (seat, pose, carried) => this.ctx.terrain.iceShown?.(seat, pose, carried) ?? null
   /** The terrain's support height below a remote vehicle, honouring #705 real-cut cavern floors. */
   private readonly groundAt = (x: number, z: number, y?: number): number => {
     const t = this.ctx.terrain

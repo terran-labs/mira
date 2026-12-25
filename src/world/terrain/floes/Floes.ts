@@ -43,7 +43,7 @@ import { curveFactor, overHorizon } from '../../curve'
 import { SEA_ICE_FRICTION } from '../seaIce'
 import { CAP_RADII, FLOE_LODS, buildFloeGeometry, floeSolid, type FloeMeshData } from './geometry'
 import { floeMaterial } from './material'
-import { fromIce, iceMotion, newIceFrame, toIce, type IceFrame, type IcePlace, type IcePose, type Quat, type Vec3 } from './place'
+import { fromIce, iceMotion, newIceFrame, toIce, type IceFrame, type IcePlace, type IcePose, type IceSeat, type IceSeen, type Quat, type Vec3 } from './place'
 import { MAX_FLOES, emptyFloePlan, floePoseAt, floeSwellAt, type FloePlan, type FloePose } from './plan'
 import { FLOE_SHAPES } from './shape'
 import {
@@ -86,9 +86,14 @@ export interface FloeAuthority {
   follow?(i: number, state: Float64Array, at: number, outright?: boolean): boolean
   /**
    * Floe `i` was integrated here this step. `own`: a vehicle this client simulates stands on it.
-   * `rest`: it has just come level and still (said once).
+   * `rest`: it has just come level and still (said once). `others`: how many vehicles other clients simulate press on it.
    */
-  stepped?(i: number, own: boolean, rest: boolean, state: Float64Array, at: number): void
+  stepped?(i: number, own: boolean, rest: boolean, state: Float64Array, at: number, others?: number): void
+  /**
+   * One step at room time `t` of floe `i`'s six numbers as player `who`'s own screen had them, from how they were
+   * there a step before (`outright`: not known). `theirs`: they sent the records. `none`: as they are here.
+   */
+  followedBy?(i: number, who: number, t: number, state: Float64Array, at: number, outright: boolean): 'theirs' | 'followed' | 'none'
 }
 const ALL_MINE: FloeAuthority = { mine: () => true }
 
@@ -135,6 +140,12 @@ const _m = new THREE.Matrix4(), _p = new THREE.Vector3(), _s = new THREE.Vector3
 /** Where one vehicle presses, world x, y, z in a row (findFeet), and a load nobody reads. */
 const _feet: number[] = [], _noLoad = newFloeLoad()
 const _frame = newIceFrame()
+/** Metres off the ice up to which another player's vehicle goes wholly with the slab, and over which it is let go: a jump is its own. */
+const COMPANY_NEAR = 0.5, COMPANY_FADE = 1.5
+const smooth = (u: number): number => { const v = Math.min(1, Math.max(0, u)); return v * v * (3 - 2 * v) }
+/** Steps back from which another player's screen is followed when it has not been (asSeenBy): the longest a slab is behind after a blow. */
+const SEEN_OVER = 40
+const _qOwn = new THREE.Quaternion(), _qIce = new THREE.Quaternion()
 
 export class Floes {
   readonly meshes: THREE.InstancedMesh[] = []
@@ -147,6 +158,10 @@ export class Floes {
   /** Two more of the same layout a ride can be made from: no lean at all, and the lean a step from now (frameAt). */
   private level = new Float64Array(0)
   private ahead = new Float64Array(0)
+  /** The same layout once more: a lean another player's vehicle rides, as they saw it (seatOf) or as it is here (poseShown). */
+  private asSeen = new Float64Array(0)
+  /** Three numbers a floe: how fast its heave and slopes changed in the last step, whoever works it out. */
+  private going = new Float64Array(0)
   /** The floes' own clock, seconds: the room time their bodies stand at. NaN before the first step. */
   private clock = Number.NaN
   /** The room's clock when the last step ran, and that step's length: what a frame between steps is drawn from. */
@@ -165,6 +180,8 @@ export class Floes {
   private loads: FloeLoad[] = []
   /** Per floe: a vehicle this client simulates stands on it this step; and it was moving last step. */
   private own = new Uint8Array(0)
+  /** How many vehicles that others simulate press on each, in the step under way. */
+  private others = new Uint8Array(0)
   private moving = new Uint8Array(0)
   /** Vehicle and floe pairs in contact last step, so a landing is counted once. */
   private touching = new Set<number>()
@@ -217,10 +234,13 @@ export class Floes {
     this.ride = new Float64Array(this.plan.count * FLOE_STATE)
     this.level = new Float64Array(this.plan.count * FLOE_STATE)
     this.ahead = new Float64Array(this.plan.count * FLOE_STATE)
+    this.asSeen = new Float64Array(this.plan.count * FLOE_STATE)
+    this.going = new Float64Array(this.plan.count * 3)
     this.glide = new Float64Array(this.plan.count * GLIDE)
     this.closing = new Float64Array(this.plan.count)
     this.loads = Array.from({ length: this.plan.count }, newFloeLoad)
     this.own = new Uint8Array(this.plan.count)
+    this.others = new Uint8Array(this.plan.count)
     this.moving = new Uint8Array(this.plan.count)
     this.touching.clear()
     for (const s of this.slots) this.release(s)
@@ -322,8 +342,8 @@ export class Floes {
    * Floe `i` at time `t`, and a step later. `bare`: by the clock and the swell alone, with no load on
    * it and no glide, the one way it lies that every client works out alike. The returned frame is reused.
    */
-  private frameAt(i: number, t: number, bare = false): IceFrame {
-    const k = i * FLOE_STATE, now = bare ? this.level : this.state
+  private frameAt(i: number, t: number, bare = false, now = bare ? this.level : this.state): IceFrame {
+    const k = i * FLOE_STATE
     for (let n = 0; n < 3; n++) { this.ahead[k + n] = now[k + n] + now[k + 3 + n] * _frame.h; this.ahead[k + 3 + n] = now[k + 3 + n] }
     this.poseOf(i, t, _frame.p, _frame.q, !bare, now)
     this.poseOf(i, t + _frame.h, _frame.pNext, _frame.qNext, !bare, this.ahead)
@@ -380,6 +400,78 @@ export class Floes {
   }
 
   /**
+   * Where on the ice player `who`'s vehicle was in the pose they gave for room time `t`, `rest` high when it
+   * stands: on the slab as their own screen had it then. They saw it late, unless they were working it
+   * out, so neither how it lies here nor how it lay here will do. Null for one on no slab. `last`: their seat
+   * before this one, to go on from.
+   */
+  seatOf(who: number, pose: IcePose, rest: number, t: number, last?: IceSeat | null): IceSeat | null {
+    this.sync()
+    const plan = this.plan, [x, y, z] = pose.p
+    let floe = -1, inside = -RIM_SLACK
+    for (let i = 0; i < plan.count; i++) {
+      if (!this.inReach(i, x, z)) continue
+      const d = insideFloe(plan, i, this.poseAt(i, t, _pose), x, z)
+      if (d > inside) { inside = d; floe = i }
+    }
+    if (floe < 0) return null
+    const seen = last?.floe === floe ? last.seen : { t: Number.NaN, how: 'none' as const, closing: 0, s: new Float64Array(FLOE_STATE), was: new Float64Array(FLOE_STATE) }
+    const lean = this.asSeenBy(floe, who, t, seen)
+    const off = y - floeTopAt(plan, this.rideAt(floe, t, true, lean), floe, this.poseAt(floe, t, _pose), x, z) - rest
+    return { floe, off, inside, seen, place: toIce(this.frameAt(floe, t, false, lean), plan.size, [plan.homeX[floe], plan.homeZ[floe]], pose) }
+  }
+
+  /**
+   * The lean floe `i` had on player `who`'s own screen at room time `t`: `seen` is taken on to then step for
+   * step as their game went, from the same records and by the same rules as ours (`follow`). A slab that is
+   * struck is a while behind there, and no fixed delay says by how much. While it catches up it moves at another
+   * rate than the one it is told of; the rates given are how it moved, which is what their vehicle rode.
+   */
+  private asSeenBy(i: number, who: number, t: number, seen: IceSeen) {
+    const { s, was } = seen, dt = this.stride, out = this.asSeen, k = i * FLOE_STATE
+    if (!(t > seen.t - dt && t < seen.t + SEEN_OVER * dt)) { seen.t = t - SEEN_OVER * dt; seen.how = 'none' }
+    while (seen.t < t) {
+      const had = seen.how !== 'none'
+      was.set(s); seen.t += dt
+      seen.how = this.authority.followedBy?.(i, who, seen.t, s, 0, !had) ?? 'none'
+      seen.closing = seen.how === 'followed' && had ? this.caughtUp(i, s, 0, was[0], was[1], was[2], seen.closing, dt) : 0
+      if (!had) was.set(s)
+    }
+    if (seen.how === 'none') return this.state
+    const back = (seen.t - t) / dt
+    for (let n = 0; n < FLOE_STATE; n++) out[k + n] = s[n] + (was[n] - s[n]) * back
+    if (seen.how === 'followed') for (let n = 0; n < 3; n++) out[k + 3 + n] = (s[n] - was[n]) / dt
+    return out
+  }
+
+  /**
+   * Another player's vehicle as it is shown now: in its seat on the slab as it lies here now. We show others
+   * a little late and the ice not, so on a tipping slab a vehicle shown at `pose`, where it was, would
+   * sink into the ice or hang over it. `carried`: seconds since the last word of it, over which it goes
+   * on across the ice as fast as it went. One in the air, or over the rim, is let go bit by bit; null
+   * when it is quite off, or the slab is no longer there.
+   */
+  poseShown(seat: IceSeat, pose: IcePose, carried: number): IcePose | null {
+    this.sync()
+    const plan = this.plan, { floe, place } = seat
+    if (plan.homeX[floe] !== place.home[0] || plan.homeZ[floe] !== place.home[1]) return null
+    // As it lies, and as it moves: one that is followed goes at another rate than its simulator's while it catches up.
+    const lean = this.asSeen, k = floe * FLOE_STATE
+    for (let n = 0; n < 3; n++) { lean[k + n] = this.state[k + n]; lean[k + 3 + n] = this.going[floe * 3 + n] }
+    const now = fromIce(this.frameAt(floe, this.now(), false, lean), { ...place, p: place.p.map((p, k) => p + place.v[k] * carried) as Vec3 })
+    const inside = Math.min(seat.inside, insideFloe(plan, floe, this.poseAt(floe, this.now(), _pose), now.p[0], now.p[2]))
+    const share = smooth((inside + RIM_SLACK) / (2 * RIM_SLACK)) * (1 - smooth((Math.abs(seat.off) - COMPANY_NEAR) / COMPANY_FADE))
+    if (!(share > 0)) return null
+    for (let k = 0; k < 3; k++) {
+      now.p[k] = pose.p[k] + (k === 1 ? now.p[k] - pose.p[k] : wrapDelta(now.p[k] - pose.p[k], plan.size)) * share
+      now.v[k] = pose.v[k] + (now.v[k] - pose.v[k]) * share
+      now.w[k] = pose.w[k] + (now.w[k] - pose.w[k]) * share
+    }
+    now.q = _qOwn.fromArray(pose.q).slerp(_qIce.fromArray(now.q), share).toArray() as Quat
+    return now
+  }
+
+  /**
    * Take floe `i` toward where its simulator has it. The two are a hair apart as a rule. After a
    * gap, a stall or a join they can be metres apart at the rim, and closing that in a few steps
    * would throw whoever stands there: where a vehicle of ours may be on it, whatever there is to make
@@ -387,15 +479,23 @@ export class Floes {
    */
   private follow(i: number, dt: number): void {
     const s = this.state, k = i * FLOE_STATE, heave = s[k], x = s[k + 1], z = s[k + 2]
-    if (!this.authority.follow?.(i, s, k) || !this.slotOf(i)) { this.closing[i] = 0; return }
+    const told = this.authority.follow?.(i, s, k)
+    this.closing[i] = told && this.slotOf(i) ? this.caughtUp(i, s, k, heave, x, z, this.closing[i], dt) : 0
+    const g = i * 3
+    this.going[g] = (s[k] - heave) / dt; this.going[g + 1] = (s[k + 1] - x) / dt; this.going[g + 2] = (s[k + 2] - z) / dt
+  }
+
+  /** Hold floe `i`'s step from `heave`, `x` and `z` to what `s` has from `k` on to that; `closing` is how fast it was catching up, m/s, and the answer how fast it is. */
+  private caughtUp(i: number, s: Float64Array, k: number, heave: number, x: number, z: number, closing: number, dt: number): number {
     const dh = s[k] - heave - s[k + 3] * dt, dx = s[k + 1] - x - s[k + 4] * dt, dz = s[k + 2] - z - s[k + 5] * dt
     // The high rim rises by the slope and by the lift of the middle together (tilt.ts floeLift).
     const far = Math.abs(dh) + Math.hypot(dx, dz) * this.plan.radius[i] * (1 + FLOE_RIM)
-    const most = Math.min(CATCH_UP, this.closing[i] + CATCH_ACCEL * dt, Math.sqrt(2 * CATCH_ACCEL * far)) * dt
-    this.closing[i] = Math.min(far, most) / dt
-    if (!(far > most)) return
-    const back = 1 - most / far
-    s[k] -= dh * back; s[k + 1] -= dx * back; s[k + 2] -= dz * back
+    const most = Math.min(CATCH_UP, closing + CATCH_ACCEL * dt, Math.sqrt(2 * CATCH_ACCEL * far)) * dt
+    if (far > most) {
+      const back = 1 - most / far
+      s[k] -= dh * back; s[k + 1] -= dx * back; s[k + 2] -= dz * back
+    }
+    return Math.min(far, most) / dt
   }
 
   /** The minimap's view: positions and headings as this client shows them now. The same object every call. */
@@ -440,7 +540,7 @@ export class Floes {
     this.clock = t + dt; this.heard = room; this.stride = dt
     if (n === 0) return
     for (let i = 0; i < n; i++) clearFloeLoad(this.loads[i])
-    this.own.fill(0)
+    this.own.fill(0); this.others.fill(0)
     this.touchingNow.clear()
     let riderIndex = 0
     for (const rider of this.hooks.riders()) this.gather(rider.vehicle, rider.simulated, riderIndex++, t)
@@ -451,12 +551,13 @@ export class Floes {
       if (!this.authority.mine(i)) { this.follow(i, dt); this.moving[i] = 1; continue }
       const loaded = this.loads[i].force > 0
       if (!loaded && floeAtRest(this.state, i)) {
-        if (this.moving[i]) { this.moving[i] = 0; levelFloe(this.state, i); this.authority.stepped?.(i, false, true, this.state, at) }
+        if (this.moving[i]) { this.moving[i] = 0; levelFloe(this.state, i); this.going.fill(0, i * 3, i * 3 + 3); this.authority.stepped?.(i, false, true, this.state, at) }
         continue
       }
       stepFloe(this.state, this.springs, i, dt, loaded ? this.loads[i] : null)
+      for (let n = 0; n < 3; n++) this.going[i * 3 + n] = this.state[at + 3 + n]
       this.moving[i] = 1
-      this.authority.stepped?.(i, this.own[i] === 1, false, this.state, at)
+      this.authority.stepped?.(i, this.own[i] === 1, false, this.state, at, this.others[i])
     }
     if (this.world) this.moveBodies(this.clock, dt)
     this.tellStanding()
@@ -497,7 +598,7 @@ export class Floes {
         }
       }
       if (stands && simulated && this.standing[this.standing.length - 1] !== vehicle) { this.standing.push(vehicle); this.standingOn.push(i) }
-      if (on) { this.touchingNow.add(key); if (simulated) this.own[i] = 1 }
+      if (on) { this.touchingNow.add(key); if (simulated) this.own[i] = 1; else this.others[i]++ }
     }
   }
 

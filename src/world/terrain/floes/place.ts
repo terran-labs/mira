@@ -20,6 +20,10 @@ export type Quat = [number, number, number, number]
 export interface IcePose { p: Vec3; q: Quat; v: Vec3; w: Vec3 }
 /** The same four in a slab's frame, the speed over the ice, and the slab's home. */
 export interface IcePlace extends IcePose { home: [number, number] }
+/** Where another player's vehicle was on slab `floe` by the last word of it, as their screen had the slab: metres off its ice and inside its outline too. */
+export interface IceSeat { floe: number; place: IcePlace; off: number; inside: number; seen: IceSeen }
+/** A slab as another player's game has it: its six numbers at room time `t` and a step before, how they had them there, and how fast it was catching up. */
+export interface IceSeen { t: number; how: 'theirs' | 'followed' | 'none'; closing: number; s: Float64Array; was: Float64Array }
 
 /** Where a slab lies at one moment, and a step of `h` seconds later. */
 export interface IceFrame { p: THREE.Vector3; q: THREE.Quaternion; pNext: THREE.Vector3; qNext: THREE.Quaternion; h: number }

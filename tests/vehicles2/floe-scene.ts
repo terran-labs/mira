@@ -94,7 +94,7 @@ export function scene(kind: VehicleKind, at: THREE.Vector3, radius = RADIUS, pla
 export function tie(leader: ReturnType<typeof scene>, other: ReturnType<typeof scene>): { open: boolean } {
   const link = { open: true }
   const end = (s: ReturnType<typeof scene>, id: number, send: (bytes: Uint8Array) => void): FloeSync => {
-    const sync = new FloeSync({ now: s.time, me: () => id, relayed: () => true, send, delayOf: () => 0.1 })
+    const sync = new FloeSync({ now: s.time, me: () => id, relayed: () => true, send, delayOf: () => 0.1, ageOf: () => 0 })
     s.floes.authority = sync
     return sync
   }

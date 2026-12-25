@@ -16,7 +16,7 @@ import type { MapSurface } from './terrain/mapColours'
 import type { SurfaceKind } from './terrain/surface'
 import type { SurfBreak } from '../../shared/water/surfBreaks'
 import type { FloeView } from './terrain/floes/Floes'
-import type { IcePlace, IcePose, Quat, Vec3 } from './terrain/floes/place'
+import type { IcePlace, IcePose, IceSeat, Quat, Vec3 } from './terrain/floes/place'
 import type { Vehicle } from '../vehicles/Vehicle'
 import type { LandmarkKind, LandmarkTier } from '../../shared/mapParams'
 import type { LiquidBody } from './water/liquidWaves'
@@ -188,6 +188,10 @@ export interface Terrain {
   icePose?(place: IcePlace, room?: boolean): IcePose | null
   /** Where the ice has a vehicle now whose paused game gave this pose on it at room time `t` (WireState.onIce), or null when its slab is not in this world. */
   iceSince?(p: Vec3, q: Quat, t: number): IcePose | null
+  /** The seat on the ice of a vehicle that player `who` had in this pose at room time `t`, standing `rest` high, or null when it was on none (Floes.seatOf). */
+  iceSeat?(who: number, pose: IcePose, rest: number, t: number, last?: IceSeat | null): IceSeat | null
+  /** A vehicle in that seat as the ice lies now, `carried` seconds after the last word of it; `pose` is where it would be shown off the ice. Null: there. */
+  iceShown?(seat: IceSeat, pose: IcePose, carried: number): IcePose | null
   /**
    * What mapColourAt's picture depends on, as a string: it changes exactly when that picture
    * would (a new world or seed, the sea level, the sea's kind, a freeze). Cheap, never bakes.

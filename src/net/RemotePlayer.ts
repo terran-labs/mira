@@ -9,6 +9,7 @@ import * as THREE from 'three/webgpu'
 import { isBotId, type PlayerInfo, type WireState } from '../../shared/protocol'
 import { RAPIER } from '../core/physics'
 import type { Vehicle, VehicleObjectEvents } from '../vehicles/Vehicle'
+import type { IcePose, IceSeat } from '../world/terrain/floes/place'
 import { emptySample, type Sample, SnapshotBuffer } from './SnapshotBuffer'
 
 /** Bounds on the learned ride height, metres; see RemotePlayer.clearance. */
@@ -61,6 +62,14 @@ export class RemotePlayer {
    * player speaks once a second and the slab under them drifts, and tips under others, every step.
    */
   iceSince: ((p: [number, number, number], q: [number, number, number, number], t: number) => { p: [number, number, number]; q: [number, number, number, number] } | null) | null = null
+  /**
+   * The seat on a floating slab of a vehicle in the pose it had at room time `t`, given how high it stands, and
+   * where that seat is as the slab lies now (Terrain.iceSeat, iceShown): we show others late, and the ice not.
+   */
+  iceSeat: ((id: number, pose: IcePose, rest: number, t: number, last: IceSeat | null) => IceSeat | null) | null = null
+  iceShown: ((seat: IceSeat, pose: IcePose, carried: number) => IcePose | null) | null = null
+  private seat: IceSeat | null = null
+  private seatAt = Number.NaN
   /**
    * The least height above the ground this vehicle's own snapshots have shown, metres: its
    * ride height at its most compressed, learned from the sender, which is never underground.
@@ -141,12 +150,23 @@ export class RemotePlayer {
 
     const body = this.vehicle.body
     const at = body.translation()
-    let px = s.p[0], py = s.p[1], pz = s.p[2], q = s.q
+    let px = s.p[0], py = s.p[1], pz = s.p[2], q = s.q, v = s.v, w = s.w
     // Parked on the ice from the moment they stopped until the moment they went on, and not from the
     // moment we heard of either: we show everyone a little late.
     const held = this.iceSince ? this.buffer.at(renderTime) : undefined
     const ride = held?.said ? this.iceSince!(held.said.p, held.said.q, held.t) : null
     if (ride) { [px, py, pz] = ride.p; q = ride.q; this.paused = true }
+    else if (this.iceSeat && !s.paused) {
+      // Its seat is worked out from the last word of it, once, and kept: somebody whose connection drops
+      // stays where they were on a slab that goes on moving, for as long as the room holds their place.
+      const past = s.overrun > 0, t = past ? this.buffer.newest!.t : renderTime, carried = Math.min(s.overrun, maxExtrapolate)
+      if (t !== this.seatAt) {
+        this.seatAt = t
+        this.seat = this.iceSeat(this.info.id, past ? this.buffer.newest! : s, this.vehicle.restHeight(), t, this.seat)
+      }
+      const on = this.seat && this.iceShown?.(this.seat, s, carried)
+      if (on) { [px, py, pz] = on.p; q = on.q; v = on.v; w = on.w }
+    }
     let cx = at.x, cy = at.y, cz = at.z
     this.jumped = false
     if (this.wrapSize > 0) {
@@ -188,9 +208,9 @@ export class RemotePlayer {
         body.setNextKinematicTranslation(scratchPos)
         body.setNextKinematicRotation(scratchRot)
       } else {
-        scratchVec.x = s.v[0]; scratchVec.y = s.v[1]; scratchVec.z = s.v[2]
+        scratchVec.x = v[0]; scratchVec.y = v[1]; scratchVec.z = v[2]
         body.setLinvel(scratchVec, true)
-        scratchVec.x = s.w[0]; scratchVec.y = s.w[1]; scratchVec.z = s.w[2]
+        scratchVec.x = w[0]; scratchVec.y = w[1]; scratchVec.z = w[2]
         body.setAngvel(scratchVec, true)
       }
       return
@@ -208,9 +228,9 @@ export class RemotePlayer {
     const r = body.rotation()
     this.q.set(r.x, r.y, r.z, r.w).slerp(this.qt.set(q[0], q[1], q[2], q[3]), blend)
     body.setRotation(this.q, true)
-    scratchVec.x = s.v[0]; scratchVec.y = s.v[1]; scratchVec.z = s.v[2]
+    scratchVec.x = v[0]; scratchVec.y = v[1]; scratchVec.z = v[2]
     body.setLinvel(scratchVec, true)
-    scratchVec.x = s.w[0]; scratchVec.y = s.w[1]; scratchVec.z = s.w[2]
+    scratchVec.x = w[0]; scratchVec.y = w[1]; scratchVec.z = w[2]
     body.setAngvel(scratchVec, true)
   }
 
