@@ -184,7 +184,7 @@ if (second) {
   await page.keyboard.up('KeyW')
   const to = await place()
   // Said out loud, so a release reads that it happened and not only that nobody complained.
-  if (arrived) console.log(`${label}: second world entered: ${to.look} ${to.seed ?? ''}, ${await page.evaluate(() => window.mira.player.kind)}, throttle held 30 s, ended ${Math.round(Math.hypot(to.x - from.x, to.z - from.z))} m from the start`)
+  if (arrived) console.log(`${label}: second world entered: ${second} (look ${to.look}, seed ${to.seed}), ${await page.evaluate(() => window.mira.player.kind)}, throttle held 30 s, ended ${Math.round(Math.hypot(to.x - from.x, to.z - from.z))} m from the start`)
 }
 const log = await page.evaluate(() => window.__glErrors)
 const byPhase = {}
