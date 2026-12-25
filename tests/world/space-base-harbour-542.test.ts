@@ -4,6 +4,11 @@
  * a lane; a sail hung low enough to hit; and a sail that reads as flat facets.
  */
 import { beforeAll, describe, expect, it } from 'vitest'
+import { Scene } from 'three/webgpu'
+import { worldLavaAltitude } from '../../shared/params'
+import { SpaceBaseSystem } from '../../src/world/architecture/SpaceBaseSystem'
+import { seaSettled, setSeaClock, snapSeaLevel } from '../../src/world/seaLevel'
+import { sunCoverAt, syncSunCover } from '../../src/world/water/sunCover'
 import { initPhysics, RAPIER } from '../../src/core/physics'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { generateWorldSpaceBase } from '../../src/world/architecture/archetypes'
@@ -108,6 +113,39 @@ describe('Trade Wind Harbour', () => {
       expect(harbourReachesCourt(plan, ground, SEA, blocked)).toBe(true)
     } finally {
       world.free()
+    }
+    // The bed in the shade of its roads takes no caustics (#1085), on the side the base is turned to; ground
+    // the sea floods in play joins it; and a world without the base keeps none of its shade.
+    const shadeWorld = new RAPIER.World({ x: 0, y: 0, z: 0 }), bases = new SpaceBaseSystem(new Scene(), shadeWorld, s)
+    const shade = (x: number, z: number, sea = SEA) => {
+      const wx = site!.x + x * c + z * sn, wz = site!.z - x * sn + z * c
+      syncSunCover(undefined, 0, wx, wz, sea, { x: 0, y: 1, z: 0 }, data.size)
+      return sunCoverAt(wx, ground(x, z), wz)
+    }
+    const road = plan.primitives.flatMap(p => p.kind === 'ramp' ? p.points.map(q => ({ x: q[0], z: q[2], clear: site!.y + q[1] - p.thickness - ground(q[0], q[2]) })) : [])
+    const wet = road.filter(q => q.clear > 2 && ground(q.x, q.z) < SEA - 1), dry = road.filter(q => q.clear > 2 && ground(q.x, q.z) > SEA + 0.3 && ground(q.x, q.z) < SEA + 2)
+    const lagoon = Math.max(...plan.primitives.flatMap(p => p.kind === 'deck' ? [p.x] : [])) / 2
+    const altitude = worldLavaAltitude.value
+    let clock = 0
+    try {
+      expect(wet.length).toBeGreaterThan(3)
+      for (const q of wet) expect(shade(q.x, q.z)).toBeGreaterThan(0.9)
+      expect(shade(lagoon, 0)).toBe(0)
+      expect(dry.length).toBeGreaterThan(0)
+      setSeaClock(() => clock)
+      worldLavaAltitude.value = altitude + 4
+      clock = 1000
+      expect(seaSettled()).toBe(true)
+      for (const q of dry) expect(shade(q.x, q.z, SEA + 4)).toBeGreaterThan(0.9)
+      data.spaceBases = []
+      bases.rebuild()
+      for (const q of wet) expect(shade(q.x, q.z)).toBe(0)
+    } finally {
+      worldLavaAltitude.value = altitude
+      setSeaClock()
+      snapSeaLevel()
+      bases.dispose()
+      shadeWorld.free()
     }
   }, 60_000)
 
