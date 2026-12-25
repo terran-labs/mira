@@ -396,18 +396,20 @@ export const zorbMaglevBank = defineParam({
 
 /**
  * Real-time directional L2 spherical harmonics atmospheric GI & bent-normal sky lookup.
- * 0 restores the vertical two-colour hemisphere light exactly; 1 is the calibrated default.
+ * 0 (default) emits today's exact shipped shaders with zero overhead; 1 enables full L2 SH GI,
+ * 8-direction heightfield horizon sky visibility, and bent-normal valley lookup.
  * Identical on beta and production (#680).
  */
 export const lightAtmosphericGI = defineParam({
   id: 'light.atmosphericGI', label: 'Directional atmospheric GI', group: 'Light', scope: 'client',
-  default: 1, min: 0, max: 2, step: 0.05,
+  default: 0, min: 0, max: 2, step: 0.05,
 })
 /**
  * Analytical sunlit opposite-wall bounce in shadowed mountain valleys and canyons.
- * 0 turns valley wall bounce off; 1 is the calibrated default. Identical on beta and production (#680).
+ * 0 (default) turns valley wall bounce off; 1 enables opposite-wall sunlit bounce when
+ * directional atmospheric GI is active. Identical on beta and production (#680).
  */
 export const lightValleyBounce = defineParam({
   id: 'light.valleyBounce', label: 'Valley wall bounce light', group: 'Light', scope: 'client',
-  default: 1, min: 0, max: 2, step: 0.05,
+  default: 0, min: 0, max: 2, step: 0.05,
 })

@@ -7,7 +7,8 @@ import type { TerrainData } from './generate'
 import type { GroundNode } from './material'
 import { MORPH_START, MORPH_END } from './clipmapGrid'
 import { curveInverseRadius, limbEaseUniform } from '../curve'
-import { AO_LEAST, CAVITY_UNPACK, type CavityField, cachedCavity, cachedShade, packCavity, packHorizonRgba } from './cavity'
+import { AO_LEAST, CAVITY_UNPACK, type CavityField, cachedHorizon, cachedShade, packCavity, packHorizonRgba } from './cavity'
+import { lightAtmosphericGI, params } from '../../../shared/params'
 import { wideSkyOn } from '../weather/skyReach'
 import { CANOPY_SCALE, ROAD_STEPS, bakeCanopyCover, packRoadCanopy } from './canopyCover'
 import { MICRO_FLAG, MICRO_HEIGHT, MICRO_FADE_START, reliefExclusions, reliefProfile, reliefHarmonics } from './clipmapMicro'
@@ -325,12 +326,18 @@ export class ClipmapField {
   private shade: CavityField | null = null
   private revision = 0
   private disposed = false
+  private readonly stopGiListener: () => void
   constructor() {
     this.atlas.wrapS = this.atlas.wrapT = T.RepeatWrapping
     this.atlas.minFilter = this.atlas.magFilter = T.NearestFilter
     this.horizonAtlas.wrapS = this.horizonAtlas.wrapT = T.RepeatWrapping
     this.horizonAtlas.minFilter = this.horizonAtlas.magFilter = T.LinearFilter
     this.horizonAtlas.generateMipmaps = false
+    this.stopGiListener = params.onChange((id) => {
+      if (id !== lightAtmosphericGI.def.id || this.disposed || !this.data) return
+      if (lightAtmosphericGI.value > 0 && this.cavity.value > 0.5) this.uploadHorizonFrom(this.data)
+      else if (lightAtmosphericGI.value <= 0) this.setNeutralHorizon()
+    })
   }
 
   private setNeutralHorizon(): void {
@@ -340,7 +347,11 @@ export class ClipmapField {
   }
 
   private uploadHorizonFrom(data: TerrainData): void {
-    const baked = cachedCavity(data)
+    if (lightAtmosphericGI.value <= 0) {
+      this.setNeutralHorizon()
+      return
+    }
+    const baked = cachedHorizon(data)
     const n = baked.n
     if (this.horizonAtlas.image.width !== n) this.horizonAtlas.dispose()
     // Never double-darken with weather.lightMap (#954 skyReach.ts): when wideSkyOn() is active,
@@ -482,6 +493,7 @@ export class ClipmapField {
     this._cavityPending = false
     this.revision++
     this.data = null
+    this.stopGiListener()
     this.microListeners.clear()
     deferTextureDispose(this.atlas)
     deferTextureDispose(this.horizonAtlas)
