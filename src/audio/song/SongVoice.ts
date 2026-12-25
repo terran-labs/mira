@@ -34,7 +34,7 @@ import { IdlePlug } from '../Engine'
 import { kRate } from '../kRate'
 import { clampAudioHz } from '../nyquist'
 import { panningModel } from '../params'
-import { PART_CALL, PART_PULSE, callerOf, degreeHz, sings, songNotes, sungNote, tribeOf, type SongNote, type SungNote, type Tribe } from './compose'
+import { PART_CALL, PART_PULSE, callerOf, degreeHz, hashU, sings, songNotes, sungNote, tribeOf, type SongNote, type SungNote, type Tribe } from './compose'
 import { songCircle, songDrone, songMaxVoices, songPulse, songRange, songVolume } from './params'
 import { YETI } from './people'
 import type { SongCircle } from './stage'
@@ -92,6 +92,31 @@ export function songCutoff(open: number): number {
 export function nearGain(d: number, inside: number): number {
   const near = Math.min(2.5, Math.max(0.4, 8 / Math.max(2, fin(d, 8))))
   return 1 + unit(fin(inside, 0)) * (near - 1)
+}
+
+export interface StrikeShape {
+  /** Loudness against the pattern's own accent, 0.7 to 1.12. */
+  level: number
+  /** Ring length against the instrument's, 0.75 to 1.3. */
+  ring: number
+  /** Cents off the stroke's pitch, within 18 either way: where on the ice the blow landed. */
+  cents: number
+  /** How much of the blow itself is heard, 0.45 to 1.1. */
+  click: number
+}
+
+/**
+ * No hand strikes twice alike. Each stroke's own loudness, ring, pitch and blow come from the
+ * tribe's seed and the stroke's time in the song, so they differ from one stroke to the next and
+ * are the same on every client. Pure and always finite.
+ */
+export function strikeShape(seed: number, time: number, out: StrikeShape): StrikeShape {
+  const k = Number.isFinite(time) ? Math.round(time * 16) : 0
+  out.level = 0.7 + 0.42 * hashU(seed, 8100, k)
+  out.ring = 0.75 + 0.55 * hashU(seed, 8101, k)
+  out.cents = (hashU(seed, 8102, k) - 0.5) * 36
+  out.click = 0.45 + 0.65 * hashU(seed, 8103, k)
+  return out
 }
 
 interface Slot {
@@ -341,7 +366,7 @@ export class SongVoice {
       const n = songNotes(tribe, from, to, this.notes)
       for (let i = 0; i < n; i++) {
         const note = this.notes[i], at = now + (note.time - song)
-        if (note.part === PART_PULSE) { if (pulseLevel > 0) this.stroke(tribe, at, note.degree, pulseLevel, now); continue }
+        if (note.part === PART_PULSE) { if (pulseLevel > 0) this.stroke(tribe, at, note.degree, pulseLevel, now, note.time); continue }
         for (let k = 0; k < this.slots.length; k++) {
           const slot = this.slots[k]
           if (slot.owner < 0 || !sings(note.part, slot.owner === caller, seated)) continue
@@ -422,16 +447,17 @@ export class SongVoice {
 
     const syllable = tribe.syllables[note.syl] ?? tribe.syllables[0]
     const vowel = tongue.vowels[alone ? tongue.hum : syllable[1]] ?? tongue.vowels[0]
-    const kind = alone ? 'nasal' : tongue.onsets[syllable[0]]?.kind ?? 'none'
+    const onset = alone ? undefined : tongue.onsets[syllable[0]], kind = alone ? 'nasal' : onset?.kind ?? 'none'
+    const from = onset?.f ?? (kind === 'nasal' && !alone ? (tongue.vowels[tongue.hum] ?? vowel).f : undefined)
     const tract = people.tract[0] + (people.tract[1] - people.tract[0]) * slot.size
     const top = ctx.sampleRate * 0.45
     for (let k = 0; k < 3; k++) {
       const target = Math.min(top, Math.max(60, fin(vowel.f[k] * tract, 500)))
       const f = slot.formants[k].frequency
-      if (kind === 'nasal' && !alone) {
-        const hum = tongue.vowels[tongue.hum] ?? vowel
-        f.setTargetAtTime(Math.min(top, Math.max(60, fin(hum.f[k] * tract, 300))), Math.max(now, t - 0.02), 0.01)
-        f.setTargetAtTime(target, t + 0.07, 0.03)
+      if (from) {
+        // A hum through the nose is held, a tongue or lip opening is slower, a k lets go at once.
+        f.setTargetAtTime(Math.min(top, Math.max(60, fin(from[k] * tract, 300))), Math.max(now, t - 0.02), 0.01)
+        f.setTargetAtTime(target, t + (kind === 'nasal' ? 0.07 : kind === 'stop' ? 0.01 : 0.04), kind === 'stop' ? 0.018 : 0.035)
       } else if (k === 1 && (kind === 'glide-low' || kind === 'glide-high')) {
         f.setTargetAtTime(Math.min(top, Math.max(60, target * (kind === 'glide-low' ? 0.55 : 1.5))), Math.max(now, t - 0.02), 0.01)
         f.setTargetAtTime(target, t + 0.03, 0.04)
@@ -440,8 +466,10 @@ export class SongVoice {
     }
     const child = slot.size < people.childBelow
     const peak = VOICE * slot.near * (isCaller && note.part === PART_CALL ? 1.25 : 1) * (alone ? 0.55 : 1) * (child ? 0.8 : 1)
-    const attack = kind === 'none' ? 0.02 : kind === 'breath' ? 0.04 : 0.045
+    const attack = kind === 'stop' ? 0.008 : kind === 'none' ? 0.02 : kind === 'breath' ? 0.04 : 0.045
     const env = slot.env.gain
+    // The throat closes before a k, and nearly closes before a breath.
+    if (kind === 'stop' || kind === 'breath') env.setTargetAtTime(kind === 'stop' ? 0 : peak * 0.12, Math.max(now, t - 0.06), 0.015)
     env.setTargetAtTime(peak, t, attack)
     // Inside a phrase the voice only dips between notes; the breath comes after the last.
     if (note.last) env.setTargetAtTime(0, t + Math.max(attack * 2, note.dur - 0.25), 0.11)
@@ -453,19 +481,21 @@ export class SongVoice {
     this.written++
   }
 
-  /** One stroke: the partials jump to its pitch and ring down; the click is the blow. */
-  private stroke(tribe: Tribe, at: number, which: number, level: number, now: number): void {
+  /** One stroke: the partials jump to its pitch and ring down; the click is the blow. No two alike. */
+  private readonly strikeScratch: StrikeShape = { level: 1, ring: 1, cents: 0, click: 1 }
+  private stroke(tribe: Tribe, at: number, which: number, level: number, now: number, songTime: number): void {
     const pulse = tribe.people.pulse
     if (!pulse || !(at >= now + 0.005)) return
-    const ctx = this.context, base = which === 1 ? this.strikeLow : this.strikeHigh
+    const shape = strikeShape(tribe.seed, songTime, this.strikeScratch)
+    const ctx = this.context, base = (which === 1 ? this.strikeLow : this.strikeHigh) * 2 ** (shape.cents / 1200)
     for (let i = 0; i < this.strike.length; i++) {
       this.strike[i].frequency.setValueAtTime(clampAudioHz(ctx, fin(base * (pulse.instrument.ratios[i] ?? i + 1), 400), 20), at)
     }
-    const peak = level * (which === 1 ? 1 : 0.7)
+    const peak = level * (which === 1 ? 1 : 0.7) * shape.level
     this.strikeEnv.gain.setTargetAtTime(peak, at, 0.0015)
-    this.strikeEnv.gain.setTargetAtTime(0, at + 0.008, Math.max(0.02, fin(pulse.instrument.ring, 0.9) / 6.9))
+    this.strikeEnv.gain.setTargetAtTime(0, at + 0.008, Math.max(0.02, fin(pulse.instrument.ring, 0.9) * shape.ring / 6.9))
     if (this.clickEnv) {
-      this.clickEnv.gain.setTargetAtTime(peak * 0.6, at, 0.001)
+      this.clickEnv.gain.setTargetAtTime(peak * 0.6 * shape.click, at, 0.001)
       this.clickEnv.gain.setTargetAtTime(0, at + 0.004, 0.012)
     }
     this.written++

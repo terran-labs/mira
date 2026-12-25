@@ -7,9 +7,10 @@ import { params } from '../../shared/params'
 import { PART_ANSWER, PART_CALL, PART_PULSE, PART_REFRAIN, callerOf, degreeHz, hashU, singerPose, sings, songNotes, sungNote, tribeOf, type SongNote } from '../../src/audio/song/compose'
 import { songMaxVoices, songRange, songVolume } from '../../src/audio/song/params'
 import { YETI, type SongPeople } from '../../src/audio/song/people'
-import { POOL, SongVoice, nearGain, nearTrim, songCutoff, songLevel } from '../../src/audio/song/SongVoice'
+import { POOL, SongVoice, nearGain, nearTrim, songCutoff, songLevel, strikeShape } from '../../src/audio/song/SongVoice'
 import { songStage, type SongCircle } from '../../src/audio/song/stage'
-import { yetiSongCircle } from '../../src/audio/song/yetiCircle'
+import { createYetiSongFeed, yetiSongCircle } from '../../src/audio/song/yetiCircle'
+import { yetiWord } from '../../src/world/yetiCamp/language/words'
 
 const SEEDS = [0, 1, 7, 42, 1087, 123456, -99, 2 ** 31, 2 ** 40 + 3]
 const copy = (notes: SongNote[], n: number) => notes.slice(0, n).map(x => ({ ...x }))
@@ -179,13 +180,45 @@ describe('songs by rule: what is sung', () => {
     expect(Object.values(singerPose(tribeOf(YETI, 1), Infinity, true, 3, pose)).every(Number.isFinite)).toBe(true)
   })
 
+  it('sings the refrain in whole words of the tribe\'s own language, the One first', () => {
+    const accents = new Set<string>()
+    for (let seed = 0; seed < 200; seed++) {
+      const tribe = tribeOf(YETI, seed), { onsets, vowels } = YETI.tongue
+      const sung = Array.from(tribe.refrain.syl, s => onsets[tribe.syllables[s][0]].name + vowels[tribe.syllables[s][1]].name)
+      const words = [yetiWord('one', seed), yetiWord('fire', seed), yetiWord('sky', seed)]
+      // Notes left over hold the last syllable, so drop its repeats before reading the words.
+      while (sung.length > 2 && sung[sung.length - 1] === sung[sung.length - 2]) sung.pop()
+      const text = sung.join('')
+      expect(text.length % 4, `seed ${seed}: ${text}`).toBe(0)
+      for (let i = 0; i < text.length; i += 4) expect(text.slice(i, i + 4)).toBe(words[(i / 4) % 3])
+      accents.add(words[0])
+    }
+    expect(accents.size).toBeGreaterThan(1)
+  })
+
   it('maps a Yeti gathering to a circle, seating only those at their own seat', () => {
+    const at = (x: number, z: number, moving = false) => ({ pose: { x, z, moving } })
     const gathering = { seed: 77, phase: 12.5, stop: 0, hearth: { x: 10, y: 3, z: -4 }, approach: { x: 0, z: 1 }, parking: { x: 10, z: 8 }, seats: [{ x: 12, y: 3, z: -4, hx: -1, hz: 0, size: 1 }, { x: 8, y: 3, z: -4, hx: 1, hz: 0, size: 0.9 }, { x: 10, y: 3, z: -2, hx: 0, hz: -1, size: 0.1 }] }
-    const circle = yetiSongCircle(gathering, 4, true, [{ x: 12, z: -4, size: 1 }, { x: 30, z: 30, size: 0.9 }, { x: 10.1, z: -2.1, size: 0.1 }])
+    const circle = yetiSongCircle(gathering, 4, true, [at(12, -4), at(30, 30), at(10.1, -2.1)])
     expect(circle).toMatchObject({ id: 4, tribeSeed: 77, phase: 12.5, burning: true, fire: { x: 10, y: 3, z: -4 } })
     expect(circle.singers.map(s => s.seated)).toEqual([true, false, true])
     expect(yetiSongCircle(gathering, 4, false, [], circle)).toBe(circle)
     expect(circle.singers.every(s => s.seated)).toBe(true)
+    expect(circle.singers.map(s => s.size)).toEqual([1, 0.9, 0.1])
+    // The camp's feed: a walker passing its seat or away on a trip is not singing, day is quiet,
+    // and leaving the world takes the circle off the stage without touching another camp's.
+    const feed = createYetiSongFeed(gathering)
+    feed.update(true, [at(12, -4), at(8, -4, true), { ...at(10, -2), trip: {} }])
+    expect(songStage.circles).toHaveLength(1)
+    expect(songStage.circles[0].singers.map(s => s.seated)).toEqual([true, false, false])
+    feed.update(false, [])
+    expect(songStage.circles[0].burning).toBe(false)
+    feed.clear()
+    expect(songStage.circles).toHaveLength(0)
+    const other = [circle]
+    songStage.setCircles(other)
+    feed.clear()
+    expect(songStage.circles).toBe(other)
   })
 })
 
@@ -308,6 +341,28 @@ describe('songs by rule: the live voice', () => {
     voice.dispose()
     expect(voice.nodeCount).toBe(0)
     expect(voice.update([circle], near, true, 99, 99)).toBe(0)
+  })
+
+  // Bugs caught: two players hearing different knocks; every knock identical (a listener, 24 December
+  // 2026, found the identical knocks the first thing to tire); a knock thrown out of range.
+  it('strikes no two strokes alike, the same on every client, within bounds', () => {
+    const a = { level: 0, ring: 0, cents: 0, click: 0 }, b = { level: 0, ring: 0, cents: 0, click: 0 }
+    for (const seed of SEEDS) {
+      const tribe = tribeOf(YETI, seed), out: SongNote[] = [], seen = new Set<string>()
+      const n = songNotes(tribe, 4000, 4000 + 2 * tribe.verse, out)
+      let strokes = 0
+      for (let i = 0; i < n; i++) {
+        if (out[i].part !== PART_PULSE) continue
+        strokes++
+        strikeShape(tribe.seed, out[i].time, a); strikeShape(tribe.seed, out[i].time, b)
+        expect(a).toEqual(b)
+        expect(a.level >= 0.7 && a.level <= 1.12 && a.ring >= 0.75 && a.ring <= 1.3 && Math.abs(a.cents) <= 18 && a.click >= 0.45 && a.click <= 1.1).toBe(true)
+        seen.add(`${a.level.toFixed(3)}:${a.ring.toFixed(3)}:${a.cents.toFixed(1)}`)
+      }
+      expect(strokes).toBeGreaterThan(10)
+      expect(seen.size).toBeGreaterThan(strokes * 0.9)
+    }
+    for (const v of [NaN, Infinity, -Infinity, 1e12]) expect(Object.values(strikeShape(v, v, a)).every(Number.isFinite)).toBe(true)
   })
 
   it('writes each note once, a second or so ahead, and starts over cleanly when the room clock jumps', () => {

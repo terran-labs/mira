@@ -57,6 +57,17 @@ function welcome(hand: YetiHandGoal, amount: number): void {
   hand.weight = mix(hand.weight, 1, amount)
 }
 
+/** Lift the open palms from the warmth, turning them skyward as they rise. */
+function liftPalm(hand: YetiHandGoal, side: number, amount: number): void {
+  hand.x = mix(hand.x, .48, amount)
+  hand.y = mix(hand.y, .96, amount)
+  hand.z = mix(hand.z, side * .91, amount)
+  hand.palm.x = mix(hand.palm.x, .68, amount)
+  hand.palm.y = mix(hand.palm.y, .72, amount)
+  hand.palm.z = mix(hand.palm.z, -side * .14, amount)
+  hand.weight = mix(hand.weight, 1, amount)
+}
+
 function finish(hand: YetiHandGoal, weight: number): void {
   const p = hand.palm, length = Math.sqrt(p.x * p.x + p.y * p.y + p.z * p.z)
   p.x /= length
@@ -74,6 +85,22 @@ export function gestures(index: number, seconds: number, out: YetiCue, context: 
   const reach = .5 + .5 * sin(.62 * local + .64 * sin(.21 * local))
   warm(out.left, -1, local, reach)
   warm(out.right, 1, local - .67, .5 + .5 * sin(.53 * local))
+
+  // Keep the quiet interval distinct from the silent fallback lesson below.
+  if (context.sunset) {
+    const { alignment, weight: light } = context.sunset
+    const lift = index === 0 ? light * alignment : 0
+    if (lift > 0) {
+      liftPalm(out.left, -1, lift)
+      liftPalm(out.right, 1, lift)
+    }
+    out.nod = weight * (.08 * reach * (1 - light) - .12 * lift)
+    out.lean = weight * .12 * reach * (1 - light)
+    out.sit = weight
+    finish(out.left, weight)
+    finish(out.right, weight)
+    return
+  }
 
   // With speech present the entire family follows that exchange, including its rests.
   // Silent gatherings use the same clock with a different pause before each lesson.

@@ -17,6 +17,7 @@ import { createCampFire } from './fire'
 import { createYetiSpeechCue, createYetiSpeechEmitter, yetiGlyph } from './language'
 import { createCampObjects } from './objects'
 import { glacialDeclinationAt } from './sky'
+import { sunsetInCamp } from './sky/sunset'
 
 const fireLook = defineParam({
   id: 'fauna.yetiFireLook', label: 'Hearth (1 coals, 2 gold, 3 spiral)', group: 'World: Animals',
@@ -45,7 +46,7 @@ export const YETI_CAMP_FAMILY: CastFamily = {
     const camp = new THREE.Group()
     camp.name = 'Yeti camp'
     camp.rotation.y = Math.atan2(approach.x, approach.z)
-    const objects = createCampObjects({ seed, mobile, ground, glyph: yetiGlyph })
+    const objects = createCampObjects({ seed, mobile, ground, glyph: yetiGlyph, sunset: sunsetInCamp(approach) })
     const fire = createCampFire({ seed, mobile, ground, worldSize: size })
     camp.add(objects.root, fire.root)
     fire.warm(objects.root)

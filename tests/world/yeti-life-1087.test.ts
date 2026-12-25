@@ -195,12 +195,30 @@ describe('Signs at the fire', () => {
     }
   })
 
+  it('lets only the seated elder lift both open hands and releases them to make room', () => {
+    const sunset = { x: -1, z: 0, weight: 1, alignment: 1 }
+    const watching = { ...exchange(.6), hour: 17.9, sunset }
+    const elder = cueFor(0, 1, newYetiCue(), watching)
+    const ordinary = cueFor(0, 1, newYetiCue(), { ...watching, sunset: { ...sunset, alignment: 0 } })
+    const child = cueFor(3, 1, newYetiCue(), watching)
+    expect(elder.voiceOpen).toBe(0)
+    for (const side of ['left', 'right'] as const) {
+      expect(elder[side].y).toBeGreaterThan(Math.max(ordinary[side].y, child[side].y))
+      expect(elder[side].palm.y).toBeGreaterThan(0)
+    }
+    for (const override of [{ carrying: true }, { steppingAside: true }, { visiting: true }, { settled: 0 }]) {
+      expect(cueFor(0, 1, newYetiCue(), { ...watching, ...override })).toEqual(newYetiCue())
+    }
+  })
+
   it('keeps active goals inside the arm reach, with unit palm normals and different habits', () => {
     const out = newYetiCue()
     expect(cueFor(1, 27, newYetiCue(), context)).not.toEqual(cueFor(2, 27, newYetiCue(), context))
     for (let tick = 0; tick < 120; tick++) for (const member of [0, 3]) {
       const t = tick / 20
-      cueFor(member, t, out, tick < 90 ? exchange(t) : context)
+      cueFor(member, t, out, tick < 90 ? exchange(t) : {
+        ...context, sunset: { x: -1, z: 0, weight: 1, alignment: (tick - 90) / 29 },
+      })
       for (const [side, hand] of [[-1, out.left], [1, out.right]] as const) {
         expect(hand.weight).toBeGreaterThan(0)
         expect(hand.weight).toBeLessThanOrEqual(1)
