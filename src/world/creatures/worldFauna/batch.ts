@@ -344,14 +344,17 @@ export class FaunaBatch {
 
   /**
    * Compute a tight, full-enclosure protective ellipsoid in `root`'s heading frame (+X forward,
-   * +Y up, +Z right, in world metres) across all posed near-detail vertices (including raised
+   * +Y up, +Z right, in world metres) across all posed vertices (including raised
    * heads, antlers, ears, tails, fins, and hooves) plus a comfortable visible margin (#797).
+   * It is fitted to the middle version, whose coat has the eyes and nose in it: a fraction of the points, and
+   * the margin holds what the near version has over it (every family measured, 24 December 2026, #1113).
    */
   fitEllipsoid(root: THREE.Object3D, poses?: readonly (() => void)[], margin?: number): ShieldEllipsoid | undefined {
     const animal = this.animals.find(a => a.root === root)
     if (!animal) return undefined
-    const nearMeshes = [animal.meshes[0], animal.meshes[1]].filter((m): m is THREE.SkinnedMesh => Boolean(m))
-    if (!nearMeshes.length) return undefined
+    const middle = animal.meshes[2]
+    const shape = (middle ? [middle] : [animal.meshes[0], animal.meshes[1]]).filter((m): m is THREE.SkinnedMesh => Boolean(m))
+    if (!shape.length) return undefined
 
     const invRoot = new THREE.Matrix4()
     const pt = new THREE.Vector3()
@@ -368,7 +371,7 @@ export class FaunaBatch {
       const sx = Math.abs(root.scale.x) || 1
       const sy = Math.abs(root.scale.y) || 1
       const sz = Math.abs(root.scale.z) || 1
-      for (const mesh of nearMeshes) {
+      for (const mesh of shape) {
         const placed = skinPlacer(mesh, invRoot), count = mesh.geometry.attributes.position.count
         for (let i = 0; i < count; i++) {
           placed(i, pt)
