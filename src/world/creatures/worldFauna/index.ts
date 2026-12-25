@@ -262,6 +262,9 @@ const calmly = (was: number | undefined, to: number, most: number) => was === un
 
 /** How long an otter takes to join a diver, or to go back to its own round, seconds. */
 const ALONG = 4
+/** How fast it swims (m/s) and turns (radians a second) for a diver at most: about what its own round takes. */
+const SWIM = 1.7, VEER = 1.4
+const angle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
 
 /** Out of sight it forgets who was near, and has no way to go back to its plan when it is next seen. */
 function unwatch(animal: Watcher): void { animal.quietSince = animal.heed = animal.meal = animal.ease = undefined }
@@ -556,6 +559,9 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       const aPose = newAquaticPose()
       const look: FreshwaterLook = { pace: 0.7, submerged: 1, rest: 0, play: 0, curiosity: 0, turn: 0 }
       const guest = { x: 0, y: 0, z: 0, share: 0 }
+      // Where it is shown, where its own round had it, and whether it is off that round.
+      const round = newAquaticPose(), at = { x: 0, y: 0, z: 0, yaw: 0 }, was = { x: 0, y: 0, z: 0, yaw: 0 }
+      let away = false
       // Whom it goes along with, how far it has got with that, and when it was last asked.
       let friend: number | undefined, along = 0, asked = NaN
       const animate: Pose = (_t, curiosity, turn, seconds, _depth, curPeople) => {
@@ -564,17 +570,32 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
           const dx = dxW(otterHome.x, p.x), dz = dxW(otterHome.z, p.z), far = Math.hypot(dx, dz)
           if (!(far < 14) || !Number.isFinite(p.y)) continue
           const diver = p.y <= lakeWaterY - 0.35 && (calm.get(p.id)?.speed ?? 0) <= 3.8
-          // It stays with the one it has until it has parted from them, also while they drive off.
-          if (p.id !== friend) { if (!diver || along || far >= best) continue; best = far; friend = p.id }
-          if (diver) met = true
+          // One at a time: whoever else is near waits until it has parted from the one it has. One who drives off is let go.
+          if (!diver || p.id !== friend && (along || far >= best)) continue
+          best = far; friend = p.id; met = true
           guest.x = otterHome.x + dx; guest.y = p.y; guest.z = otterHome.z + dz
         }
         // A diver may slow down in one frame. The otter swims over to them, and back to its round, in a few seconds.
-        along = Math.max(0, Math.min(1, along + (met ? 1 : -1) * (seconds > asked ? seconds - asked : 0) / ALONG))
+        const dt = seconds > asked ? seconds - asked : 0
+        along = Math.max(0, Math.min(1, along + (met ? 1 : -1) * dt / ALONG))
         asked = seconds
         if (!met && !along) friend = undefined
         guest.share = along * along * (3 - 2 * along)
         evaluateRiverOtterPose(otterHome, otterLog, land, surface, shown, phaseOffset, scale, along ? guest : undefined, aPose)
+        const own = along ? evaluateRiverOtterPose(otterHome, otterLog, land, surface, shown, phaseOffset, scale, undefined, round) : aPose
+        const { x, y, z, yaw } = own
+        if (along || away) {
+          // Where a diver draws it hangs on how far off they are, and they drive off faster than any otter. So it swims
+          // there itself, no further in a frame than its own round takes it or SWIM does, and faces the way it goes.
+          const most = Math.max(SWIM * dt, Math.hypot(x - was.x, y - was.y, z - was.z)), turns = Math.max(VEER * dt, Math.abs(angle(yaw - was.yaw)))
+          const dx = aPose.x - at.x, dy = aPose.y - at.y, dz = aPose.z - at.z, far = Math.hypot(dx, dy, dz), late = far > most
+          const veer = angle((late ? Math.atan2(-dz, dx) : aPose.yaw) - at.yaw)
+          away = late || Math.abs(veer) > turns
+          if (late) { aPose.x = at.x + dx * most / far; aPose.y = at.y + dy * most / far; aPose.z = at.z + dz * most / far }
+          aPose.yaw = at.yaw + Math.max(-turns, Math.min(turns, veer))
+        }
+        was.x = x; was.y = y; was.z = z; was.yaw = yaw
+        at.x = aPose.x; at.y = aPose.y; at.z = aPose.z; at.yaw = aPose.yaw
         root.position.set(aPose.x, aPose.y, aPose.z)
         root.rotation.y = aPose.yaw
         body.rotation.z = aPose.pitch
