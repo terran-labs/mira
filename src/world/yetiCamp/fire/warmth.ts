@@ -47,7 +47,7 @@ export function fireLight(root: THREE.Group, worldSize: number) {
   const d2 = toLight.dot(toLight)
   const facing = normalWorld.dot(toLight).div(d2.max(.01).sqrt()).mul(.8).add(.2).clamp()
   const amount = float(1).sub(d2.div(reach * reach)).clamp().mul(facing).div(d2.add(.9))
-  const warmth = diffuseColor.rgb.mul(tint).mul(amount)
+  const warmth: THREE.Node<'vec3'> = diffuseColor.rgb.mul(tint).mul(amount)
 
   // One private copy per material, including the copies on the off-screen warm-up meshes.
   // Keep the original outside this group untouched, even if another family borrows it.

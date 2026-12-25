@@ -1,8 +1,8 @@
-import { lobbyResonantOrbits } from '../../../../shared/previewParams'
+import { lobbyCelestial, lobbyResonantOrbits, skyNeighbourWorlds } from '../../../../shared/previewParams'
 import { orbitalPaths, planetSolarHour, solarDeclination } from '../../../ui/galaxy/Galaxy'
 import { curveParam, curveRadius } from '../../curve'
-import { ORDINARY_BODY, PLANETS } from '../../planetRecipes'
-import { effectiveDayLength, hourAt, seasonOrbitTime, seasonsOn } from '../../sky/dayCycle'
+import { lobbyOrbitPlanets, ORDINARY_BODY, planetById } from '../../planetRecipes'
+import { currentDeclination, effectiveDayLength, hourAt, seasonOrbitTime, seasonsOn } from '../../sky/dayCycle'
 import { NEIGHBOUR_WORLDS_MOST, spinForSolarHour } from '../../sky/ephemeris'
 import { solarCoordinates, sunDirection, wrapHour, type Vec3 } from '../../sky/skyMath'
 import { sunAzimuth, sunDayEpoch, sunDayLength, sunSpatialScale, sunTilt, sunTimeOfDay } from '../../sky/skyParams'
@@ -13,14 +13,17 @@ import { bendPoint, horizonAngle } from '../../ufo/motion/planet'
 type Eye = { x: number; y: number; z: number }
 type Ground = Pick<Terrain, 'size' | 'heightAt'>
 const degrees = 180 / Math.PI
-const catalog = PLANETS.map(p => ({ ...(p.body ?? ORDINARY_BODY), id: p.id }))
-const home = catalog.findIndex(p => p.id === 'ice')
 
 // As in ephemeris.celestialSystem, only primary planets on the nearest lanes.
 // Use the canonical layout to keep client orbit spacing out of shared behaviour.
 function layout() {
+  // Galaxy.surfaceBodies restores Mars after the selectable worlds. For a recipe
+  // without a room phase or a rehearsal suffix this is bodyOf's ordinary case.
+  const catalog = lobbyOrbitPlanets().map(p => ({ ...(p.body ?? ORDINARY_BODY), id: p.id }))
+  const mars = planetById('ares')
+  if (mars?.body && !catalog.some(p => p.id === mars.id)) catalog.push({ ...mars.body, id: mars.id })
   const paths = orbitalPaths(catalog, true)
-  const ice = paths[home]
+  const ice = paths[catalog.findIndex(p => p.id === 'ice')]
   const neighbours = paths.map((path, i) => ({ path, id: catalog[i].id, gap: Math.abs(path.orbit - ice.orbit) }))
     .filter(p => p.path !== ice && p.path.parent === undefined)
     .sort((a, b) => a.gap - b.gap).slice(0, NEIGHBOUR_WORLDS_MOST)
@@ -28,19 +31,34 @@ function layout() {
 }
 let system: ReturnType<typeof layout> | undefined
 
+function surfaceSystem() {
+  if (!system || system.resonance !== lobbyResonantOrbits.value) system = layout()
+  return system
+}
+
+/** Solar declination in radians for camp lighting. The usual equinox needs no orbit lookup. */
+export function glacialDeclinationAt(roomSeconds: number): number {
+  if (!seasonsOn()) return 0
+  if (lobbyCelestial.value <= 0) return currentDeclination(roomSeconds)
+  const { ice } = surfaceSystem()
+  return solarDeclination(ice.positionAt(seasonOrbitTime(roomSeconds, ice, 'ice')))
+}
+
 /** Snapshot the shared room settings at a specified time, independent of the camera and visual catch-up. */
 export function glacialSkyAt(roomSeconds: number) {
-  if (!system || system.resonance !== lobbyResonantOrbits.value) system = layout()
-  const { ice, neighbours } = system
+  const { ice, neighbours } = surfaceSystem()
   const orbitTime = seasonOrbitTime(roomSeconds, ice, 'ice')
   const position = ice.positionAt(roomSeconds, orbitTime)
   const day = effectiveDayLength(sunDayLength.value, 'ice')
+  const showNeighbours = lobbyCelestial.value > 0 && skyNeighbourWorlds.value > 0
   return {
     roomSeconds, hour: hourAt(sunTimeOfDay.value, sunDayEpoch.value, day, roomSeconds),
     tilt: sunTilt.value, azimuth: sunAzimuth.value, scale: sunSpatialScale.value, curve: curveParam.value,
-    declination: seasonsOn() ? solarDeclination(position) : 0,
+    declination: glacialDeclinationAt(roomSeconds),
     position, radius: ice.radius,
-    neighbours: neighbours.map(({ id, path }) => ({ id, position: path.positionAt(roomSeconds, orbitTime) })),
+    neighbours: showNeighbours
+      ? neighbours.map(({ id, path }) => ({ id, position: path.positionAt(roomSeconds, orbitTime) }))
+      : [],
   }
 }
 

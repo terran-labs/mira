@@ -21,7 +21,7 @@ export function yetiSkeleton(root: THREE.Group, legs: readonly LegSpec[], hip: n
   const jaw = joint(skull, 'Jaw', .15, -.07)
   const lids = joint(skull, 'Upper lids', .25, -.028)
   const gaze = joint(skull, 'Gaze', .25, -.028)
-  const seat = joint(chest, 'Shoulder seat', .255, .412 * tall)
+  const seat = joint(chest, 'Pack seat')
   const spine = new Chain([lumbar, ribs, chest], neck, [.38, .41, .41], [.35, .4, .25])
   const cervical = new Chain([neck, nape], skull, [.47, .55], [.4, .6])
   const limbs = legs.map(spec => {

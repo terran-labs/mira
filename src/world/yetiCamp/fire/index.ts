@@ -42,7 +42,8 @@ export function createCampFire({ seed, mobile, ground, worldSize = 0 }: CampFire
   // Grain stays fixed in hearth space when the world wraps. Char breaks into
   // islands, with incandescent seams just beneath the flakes of ash.
   const uv = vec2(positionLocal.x.add(positionLocal.y.mul(.53)), positionLocal.z.sub(positionLocal.y.mul(.79)))
-  const grain = fireNoise(uv.mul(34))
+  // fireNoise returns one value. Leaving it untyped selects TSL's colour multiply.
+  const grain: THREE.Node<'float'> = fireNoise(uv.mul(34))
   const fissure = grain.sub(.46).abs().mul(7).clamp()
   fuel.colorNode = vec3(grain.mul(.42).add(.79))
   const breath = sin(gas.clock.mul(3.9).add(coal.y)).mul(.22).add(.84)

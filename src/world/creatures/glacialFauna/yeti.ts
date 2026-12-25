@@ -12,6 +12,7 @@ import { makePack, type YetiPack } from './yetiPack'
 import { combYeti } from './yetiFur'
 import { yetiMotion } from './yetiPose'
 import type { YetiAge } from './yetiSpecies'
+import type { YetiCue } from './yetiLife'
 
 export const YETI_LOOK_COUNT = 3
 
@@ -82,14 +83,22 @@ export interface YetiLook {
   tilt: number
   /** Drawn in against the weather: head down, arms folded across the chest, 0 to 1. */
   huddle: number
-  /** Hands on the shins of the child riding on its shoulders, 0 to 1. */
+  /** How firmly the right hand is holding a child during the lift. */
   carry: number
+  /** Progress from the seat to the snow. */
+  down?: number
   /** Lean over the supporting arm during the transfer. */
   lower?: number
   /** Meet the other’s eyes during pickup. Positive is up towards the rider. */
   glance?: number
+  /** Keep the child's eyes open and down while finding a footing. */
+  watchSnow?: number
+  /** On the snow the parent looks down to the right, the baby up to the left. */
+  meet?: number
   /** A seated child exploring the snow. */
   pat?: boolean
+  /** Already eased by time seated at the fire. Absent away from camp. */
+  cue?: YetiCue
 }
 
 export const yetiLookAtRest = (): YetiLook => ({ alert: 0, turn: 0, pace: 0, stride: 0, sit: 0, play: 0, wave: 0, tilt: 0, huddle: 0, carry: 0 })
@@ -101,7 +110,7 @@ export interface Yeti {
   animate(t: number, look: YetiLook): void
   /** Lowers the hips and brings the feet forward for a sit. Run it on a pose before the rig is applied. */
   posture(pose: CreaturePose, member: CreatureMember, look: YetiLook, ground?: (x: number, z: number) => number): void
-  /** On its shoulders, where a carried child sits. */
+  /** The point inside the loaded sling that supports the child’s hips. */
   seat: THREE.Object3D
 }
 
@@ -207,7 +216,7 @@ function sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: Palette, build: Build,
       [.221, .065, sole.z, .064, .154], [.267, .047, sole.z, .046, .139], [.301, .035, sole.z, .028, .112],
     ], p => {
       const hide = mix(look.skin, look.skinLight, .48 * smooth(p.y, 0, .09))
-      const boot = mix(look.under, look.fur, .46 + .25 * smooth(p.y, .14, .84))
+      const boot = mix(look.under, look.fur, .56 + .21 * smooth(p.y, .14, .84))
       return mix(hide, boot, smooth(p.y - .28 * p.x, .058, .15))
     }, { ...outline(15, 18), direction: 1 })
     // Wider big toe on the inside. All five roll off the forefoot together.
@@ -256,7 +265,7 @@ function sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: Palette, build: Build,
     skin.loft([palm(.02, -.063, -.09, .041), palm(.065, -.13, -.143, .042),
       palm(.116, -.196, -.138, .03), palm(.119, -.211, -.13, .016)], look.skinLight, { ...outline(6, 10), near: true })
   }
-  const pack = ctx.carries ? makePack(b, flank, g, ctx.mobile, detail) : undefined
+  const pack = ctx.carries ? makePack(b, g, ctx.mobile, detail) : undefined
   const fit = {
     pack, detail, chest: flank.bones.indexOf(b.chest), width: ctx.lockWidth ?? 1, length: build.shag * 1.94, shoulder: y(2.08),
     wrist: origin(b.arms[0].foot).y, head: origin(b.skull), size, girth: g,
@@ -296,7 +305,18 @@ function face(ctx: Coat, b: YetiSkeleton, back: Hold, look: Palette, build: Buil
     [.183, -.192, 0, .128, .253], [.178, -.223, 0, .104, .19], [.17, -.229, 0, .083, .149], [.154, -.233, 0, .065, .08]],
   (p, h, f) => mix(look.face, look.faceLight, smooth(h, -.08, .87)*(.42+.5*(1-smooth(p.y, -.18, .03))+.12*Math.abs(f))),
   { rings: 16, nearRings: ctx.mobile ? 26 : 32, steps: 2 })
-  skin.tube([[.297, -.126, -.135, .003], [.31, -.149, -.096, .008], [.317, -.163, -.05, .009],
+  // Give the dark smile a fixed upper edge and let the lower edge travel
+  // with the jaw. Keep both corners together as the mouth opens.
+  skin.over({
+    ...jawSkin,
+    weigh(p, amount, shares) {
+      const across = Math.abs(p.z) / (.135 * build.head)
+      const depth = -.097 + .041 * across * across - (p.y - atJaw.y) / build.head
+      const lower = smooth(depth, -.006, .006) * (1 - smooth(across, .56, 1))
+      shares.set(skull, amount * (1 - lower))
+      shares.set(jaw, amount * lower)
+    },
+  }).tube([[.297, -.126, -.135, .003], [.31, -.149, -.096, .008], [.317, -.163, -.05, .009],
     [.319, -.167, 0, .009], [.317, -.163, .05, .009], [.31, -.149, .096, .008], [.297, -.126, .135, .003]], 0x341e1c, 8, 2)
   wet.oval([.313, -.093, 0], [.029, .028, .058], 0x322322, 0, 10)
   const ruff = new Sculpt(ctx, skull, 'Hood', false, back)
@@ -318,9 +338,12 @@ function face(ctx: Coat, b: YetiSkeleton, back: Hold, look: Palette, build: Buil
       return mix(shade, sky, smooth(t, .78, .91) * (1 - smooth(light, .035, .18)))
     },
     { rings: 17, nearRings: 22, steps: 2 })
-    // The lid rolls down over the eye. Its dark leading edge draws the blink.
-    lid.loft([[-.012, .28*e, z-1.15*e, .018, .012], [-.012, .69*e, z-.79*e, .88*e, .021],
-      [-.012, 1.045*e, z, 1.29*e, .026], [-.012, .69*e, z+.79*e, .88*e, .021], [-.012, .28*e, z+1.15*e, .018, .012]],
+    // Ease up the inner corners of the baby's lids. Even in a blink the
+    // edges nearest the bridge should sit higher than the outer ones.
+    const inner = build === BUILDS.baby ? .24*e : 0
+    const left = s > 0 ? inner : 0, right = s < 0 ? inner : 0
+    lid.loft([[-.012, .28*e+left, z-1.15*e, .018, .012], [-.012, .69*e+left, z-.79*e, .88*e, .021],
+      [-.012, 1.045*e, z, 1.29*e, .026], [-.012, .69*e+right, z+.79*e, .88*e, .021], [-.012, .28*e+right, z+1.15*e, .018, .012]],
       p => mix(look.face, look.faceLight, .32 + .58 * smooth(p.y, .035, .078)), { rings: 7, nearRings: 12, steps: 2, fixedUp:[1, 0, 0], near:'only' })
     wet.oval([.337, -.101, s*.027], [.006, .008, .011], 0x100d0d, 0, 6, true)
   }
@@ -328,7 +351,17 @@ function face(ctx: Coat, b: YetiSkeleton, back: Hold, look: Palette, build: Buil
   lid.finish(true)
   skin.finish(true)
   wet.finish(true)
-  glass.finish(true)
+  glass.finish(true, (surface, level) => {
+    if (level !== 1) return
+    // The middle loft skips the ring through the near glint. Carry it on
+    // the nearest upper iris vertex in each eye, clear of the pupil.
+    const { position, color } = surface.attributes
+    for (let i = 0; i < position.count; i++) {
+      const z = position.getZ(i)
+      if (position.getX(i) > .038 && Math.hypot(position.getY(i) / e - .52,
+        (z - Math.sign(z) * .143) / e - .38) < .13) color.setXYZ(i, sky.r, sky.g, sky.b)
+    }
+  })
 }
 
 /** No world required. Use a batch to share one skeleton between the three skins. */
@@ -342,6 +375,6 @@ export function yeti(ctx: YetiCoat, root: THREE.Group, age: YetiAge | 'baby', va
   const motion = yetiMotion(rig, bones, build)
   return { rig, bones, pack, seat: bones.seat, posture: motion.posture, animate(t, v) {
     motion.animate(t, v)
-    pack?.show(root.userData.level ?? 0)
+    pack?.pose(root.userData.level ?? 0, v.stride, v.pace, v.down ?? 0)
   } }
 }

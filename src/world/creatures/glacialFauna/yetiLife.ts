@@ -3,7 +3,11 @@ import { gestures } from '../../yetiCamp/life/gestures'
 export { gatheringAt } from '../../yetiCamp/life/site'
 
 export interface YetiPoint { x: number; y: number; z: number }
-export interface YetiSeat extends YetiPoint { hx: number; hz: number }
+export interface YetiSeat extends YetiPoint {
+  hx: number; hz: number
+  /** From the smallest walking child (0) to the largest adult (1). */
+  size: number
+}
 export interface YetiGathering {
   seed: number
   /** Add to room seconds once to get the family's shared gesture time. */
@@ -13,6 +17,7 @@ export interface YetiGathering {
   hearth: YetiPoint
   /** Local +Z from fire to visitor. Local +X is (z, -x). */
   approach: { x: number; z: number }
+  parking: { x: number; z: number }
   /** One world position and inward unit heading per walker, in group order. */
   seats: YetiSeat[]
 }
