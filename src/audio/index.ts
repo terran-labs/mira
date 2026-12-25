@@ -1076,6 +1076,15 @@ export class GameAudio implements System {
     return Number.isFinite(size) && size > 0 ? size : 0
   }
 
+  /** Metres between the listener, which is the camera, and the player's own vehicle, the short way round the world: 0 with no vehicle. */
+  get listenerReach(): number {
+    const own = this.local?.object.position, here = this.position
+    if (!own || !finitePos(own) || !finitePos(here)) return 0
+    const size = this.worldSize()
+    const x = size > 0 ? nearestImage(own.x, here.x, size) : own.x, z = size > 0 ? nearestImage(own.z, here.z, size) : own.z
+    return Math.hypot(x - here.x, own.y - here.y, z - here.z)
+  }
+
   private output(position?: Position, bus: AudioNode = this.effects!): { node: AudioNode; dispose: () => void } {
     if (!position || !finitePos(position)) return { node: bus, dispose() {} }
     const size = this.worldSize()

@@ -17,7 +17,7 @@
  * sent; A comes back and delivery resumes. This places a
  * vehicle, so it is a by-hand check on a private room, never part of a release gate.
  * With --relay both pages use ?voicerelay=1 and the selected ICE pair must be a TURN relay.
- * Gives up after four minutes, so a page that stops answering cannot hold up a release.
+ * Gives up after four minutes, six with --apart, so a page that stops answering cannot hold up a release.
  * Prints byte counts per direction; no SDP, address or credential is printed.
  */
 import './lib/legacy-env.mjs'
@@ -35,10 +35,10 @@ const check = (ok, line) => { console.log(`VOICE ${ok ? 'PASS' : 'FAIL'} ${line}
 const browsers = []
 const consoleLines = []
 setTimeout(async () => {
-  console.log('VOICE FAIL no result within four minutes')
+  console.log('VOICE FAIL no result in time')
   await Promise.race([Promise.allSettled(browsers.map((b) => b.close())), wait(10000)])
   process.exit(1)
-}, 240000).unref()
+}, apart ? 360000 : 240000).unref()
 
 async function open(name) {
   const browser = await chromium.launch({
@@ -60,7 +60,7 @@ async function open(name) {
   const page = await ctx.newPage()
   page.on('pageerror', (e) => failures.push(`${name} pageerror: ${e.message}`))
   page.on('console', (m) => { const t = m.text(); if (/voice|Voice|microphone|AudioContext/.test(t)) consoleLines.push(`${name} ${m.type()}: ${t.slice(0, 200)}`) })
-  await page.goto(`${base}?room=${room}&name=${name}&autoplay=1${relay ? '&voicerelay=1' : ''}`, { waitUntil: 'load' })
+  await page.goto(`${base}?room=${room}&name=${name}&autoplay=1${relay ? '&voicerelay=1' : ''}${apart ? '&voicedtx=0' : ''}`, { waitUntil: 'load' })
   await page.waitForFunction(() => window.mira?.shell, null, { timeout: 30000 })
   await page.evaluate(() => { window.mira.shell.play(); document.activeElement?.blur?.() })
   await page.waitForFunction(() => window.miraNet?.connected && window.miraNet.welcomed, null, { timeout: 30000 })
@@ -160,7 +160,8 @@ try {
     }, { metres, bPos: await b.evaluate(() => { const t = window.mira.player.body.translation(); return [t.x, t.y, t.z] }) })
     const far = range + 340
     await place(far)
-    const gone = await until(async () => await rate(b, 'bytesReceived') < 200, 5)
+    // The room keeps relaying for VOICE_EARSHOT_LINGER_MS (20 s) after a speaker drives off.
+    const gone = await until(async () => await rate(b, 'bytesReceived') < 200, 12)
     const aSends = await rate(a, 'bytesSent')
     const subs = await b.evaluate(() => window.miraNet.voice.session?.mids?.size ?? -1)
     check(gone && aSends > 1000, `A ${far} m away with B's range at ${range} m: the room stops sending A to B (B subscriptions ${subs}) while A still sends ${aSends.toFixed(0)} B/s`)
@@ -173,7 +174,7 @@ try {
     const rejoined = await b.waitForFunction(() => { const s = window.miraNet.voice.session; return !!s && s !== window.__oldVoice && s.state.status === 'live' }, null, { timeout: 40000 }).then(() => true, () => false)
     check(rejoined, 'B dropped its socket and voice came back on a new session with nobody tapping')
     await wait(4000)
-    const stillGone = rejoined && await until(async () => await rate(b, 'bytesReceived') < 200, 5)
+    const stillGone = rejoined && await until(async () => await rate(b, 'bytesReceived') < 200, 12)
     check(stillGone, `after B's return the far speaker is still not delivered: B's range reached the room again`)
     await place(20)
     check(await until(async () => await rate(b, 'bytesReceived') > 1000, 6), 'A back beside B: delivery resumes')

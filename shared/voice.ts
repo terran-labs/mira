@@ -22,33 +22,42 @@ export type VoiceChannel = 'spatial' | 'global'
 /**
  * Earshot (#856). The room forwards a Nearby speaker to a listener only inside that listener's
  * voice range plus a margin; beyond it the listener would play them at zero. A subscription
- * starts inside range + VOICE_EARSHOT_ADD_M and ends beyond range + VOICE_EARSHOT_DROP_M, so a
- * player driving along the edge does not flap. A speaker on Everyone always reaches everyone,
- * and a position the room does not know counts as in earshot.
+ * starts inside range + VOICE_EARSHOT_ADD_M, far enough out that two fast vehicles closing on
+ * each other are connected before either is audible, and ends only after the speaker has been
+ * beyond range + VOICE_EARSHOT_DROP_M for VOICE_EARSHOT_LINGER_MS without a break. A speaker on
+ * Everyone always reaches everyone, and a position the room does not know counts as in earshot.
  */
-export const VOICE_EARSHOT_ADD_M = 60
+export const VOICE_EARSHOT_ADD_M = 150
 export const VOICE_EARSHOT_DROP_M = 260
 /**
- * The room changes its mind about a pair for distance at most once in this long, in either
- * direction: a speaker dropped from a listener is not added again within it, and one just added
- * is not dropped within it. A drop and an add are each a relay call and a renegotiation on the
- * listener's browser, so a client that reports positions or ranges either side of the edge on
- * alternate sweeps, or flips between Nearby and Everyone while far away, would otherwise cost
- * every listener one of each per second. The cost to honest players is a fast jet that leaves a
- * listener's earshot and turns straight back: it can pass silent for up to this long, which is
- * why the dwell is short. A ground vehicle cannot cross the band between the two thresholds and
- * back this fast. A speaker on Everyone is still added at once.
+ * How long a speaker stays relayed after leaving earshot. The wait is on the way out only: a
+ * player who takes a portal and comes straight back never stopped being relayed, and one who
+ * returns later is added at once. It is also what limits a client that reports positions or
+ * ranges either side of the edge: each drop needs this long out of range without a break, so a
+ * pair costs the room at most one drop and one return in that time. Every return makes the
+ * listener's connection a little larger (#937), so the wait is long.
  */
-export const VOICE_EARSHOT_DWELL_MS = 4_000
+export const VOICE_EARSHOT_LINGER_MS = 20_000
 /** The room looks again at who is in earshot at most this often, as players move. */
 export const VOICE_EARSHOT_SWEEP_MS = 1_000
-/** The widest range a listener may ask for: the top of the client's own slider. Used until the listener says otherwise. */
-export const VOICE_RANGE_MAX_M = voiceRange.def.max ?? 1600
+/**
+ * The room measures from the listener's vehicle, but the listener hears from the camera, which
+ * can be left far behind (the Stationary camera, the photo camera). The browser adds that
+ * distance to the range it sends, in steps of this size. Below one step it adds nothing:
+ * VOICE_EARSHOT_ADD_M is wider than a step, and covers it.
+ */
+export const VOICE_RANGE_STEP_M = 100
+/** The browser repeats its range and its mutes this often, so one the room had to drop is made good. */
+export const VOICE_REPEAT_MS = 10_000
 
-/** A listener's voice range in metres as the room accepts it: finite, clamped to the slider's bounds. */
+/** The range a listener tells the room: how far it hears, and how far the camera is from its own vehicle. */
+export function voiceReach(range: number, cameraAway: number): number {
+  return range + (cameraAway >= VOICE_RANGE_STEP_M ? Math.ceil(cameraAway / VOICE_RANGE_STEP_M) * VOICE_RANGE_STEP_M : 0)
+}
+
+/** A listener's reach in metres as the room accepts it: finite, and no less than the slider's shortest range. */
 export function cleanVoiceRange(value: unknown): number | null {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return null
-  return Math.min(VOICE_RANGE_MAX_M, Math.max(voiceRange.def.min ?? 0, value))
+  return typeof value === 'number' && Number.isFinite(value) ? Math.max(voiceRange.def.min ?? 0, value) : null
 }
 
 export const DEFAULT_VOICE_CHANNEL: VoiceChannel = 'spatial'

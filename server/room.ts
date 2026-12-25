@@ -774,6 +774,16 @@ export class Room {
       this.voice.setMic(player, msg.open)
       return
     }
+    // Nor whom this player wants to hear: a lost unmute or a lost wider range would keep someone
+    // silent. Voice has its own limit on changes, and a repeat changes nothing.
+    if (msg.type === 'voice-mutes') {
+      this.voice.setMutes(player, msg.ids)
+      return
+    }
+    if (msg.type === 'voice-range') {
+      this.voice.setRange(player, msg.m)
+      return
+    }
     if (!this.budget(player, 'json')) return
     switch (msg.type) {
       case 'ping':
@@ -906,14 +916,8 @@ export class Room {
       case 'voice-ice':
         this.voice.refreshIce(player, msg.gen)
         break
-      case 'voice-mutes':
-        this.voice.setMutes(player, msg.ids)
-        break
       case 'voice-channel':
         this.voice.setChannel(peer, player, msg.channel)
-        break
-      case 'voice-range':
-        this.voice.setRange(player, msg.m)
         break
       case 'chat':
         this.onChat(peer, player, msg.text, msg.bot)

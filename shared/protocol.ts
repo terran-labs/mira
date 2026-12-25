@@ -572,7 +572,7 @@ export type ClientMessage =
   | { type: 'voice-channel'; channel: VoiceChannel }
   /** Players this listener has muted: the room stops sending their speech. */
   | { type: 'voice-mutes'; ids: number[] }
-  /** This listener's voice range in metres, so the room can stop sending Nearby speakers beyond it (#856). Sent only to a room whose voice-session carried `earshot`. */
+  /** How far from their own vehicle this listener can hear, in metres (voiceReach), so the room can stop sending Nearby speakers beyond it (#856). Sent only to a room whose voice-session carried `earshot`. */
   | { type: 'voice-range'; m: number }
   /** Whether this player's own microphone is open: sent on joining voice and on every change (#966). */
   | { type: 'voice-mic'; open: boolean }

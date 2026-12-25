@@ -150,6 +150,8 @@ export interface NetAudio {
   unlock?: GameAudio['unlock']
   attachSpeech?: GameAudio['attachSpeech']
   onLoadingAudioChange?: GameAudio['onLoadingAudioChange']
+  /** Metres from the camera, where the player listens, to their own vehicle (voice earshot, #856). */
+  readonly listenerReach?: number
   play(sound: 'laserShot' | 'laserHit' | 'materialize', position?: { x: number; y: number; z: number }, options?: { level?: number }): void
   impact(strength: number, position?: { x: number; y: number; z: number }): void
   /**
@@ -458,6 +460,7 @@ export class NetClient implements System {
           get voiceContext() { return audio.voiceContext },
           unlock: audio.unlock.bind(audio), attachSpeech: audio.attachSpeech.bind(audio),
           onLoadingAudioChange: audio.onLoadingAudioChange?.bind(audio),
+          get listenerReach() { return audio.listenerReach },
         },
         send: msg => this.send(msg), isHost: () => this.isHost,
         muted: peer => this.chat.muted.has(peer),

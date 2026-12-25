@@ -13,7 +13,7 @@
 import './voice.css'
 import type { ClientMessage, ServerMessage } from '../../shared/protocol'
 import { params } from '../../shared/params'
-import { DEFAULT_VOICE_CHANNEL, voiceOn, type VoiceChannel, type VoiceEndReason, VOICE_RENEW_COVER_MS, VOICE_RENEW_HARD_BYTES, VOICE_RENEW_MIN_AGE_MS, VOICE_RENEW_SOFT_BYTES, VOICE_ROSTER_GRACE_MS } from '../../shared/voice'
+import { DEFAULT_VOICE_CHANNEL, voiceOn, type VoiceChannel, type VoiceEndReason, VOICE_RENEW_COVER_MS, VOICE_RENEW_HARD_BYTES, VOICE_RENEW_MIN_AGE_MS, VOICE_RENEW_SOFT_BYTES, VOICE_REPEAT_MS, VOICE_ROSTER_GRACE_MS, voiceReach } from '../../shared/voice'
 import { voiceRange } from '../../shared/params'
 import type { GameAudio, Position } from '../audio'
 import { VoiceSession, type VoiceServerMessage } from './VoiceSession'
@@ -34,7 +34,7 @@ export interface VoiceHost {
   switches: VoiceSwitches
   name(id: number): string
   otherHumans(): number
-  audio: Pick<GameAudio, 'attachSpeech' | 'voiceContext' | 'unlock'> & Partial<Pick<GameAudio, 'onLoadingAudioChange'>>
+  audio: Pick<GameAudio, 'attachSpeech' | 'voiceContext' | 'unlock'> & Partial<Pick<GameAudio, 'onLoadingAudioChange' | 'listenerReach'>>
   send(message: ClientMessage): void
   position(id: number): Position | undefined
   /** The shared per-player mute (chat's, src/net/chat.ts). */
@@ -168,7 +168,12 @@ export class VoiceControl {
   private message = ''
   private lastKey = -1
   private lastRosterKey: string | null = null
-  private sentMutes = ''
+  /** The mutes the room last heard on this session, null to say them again whatever they are. */
+  private sentMutes: string | null = ''
+  /** This session has told the room of a mute: until then there is none to lift. */
+  private toldMutes = false
+  /** When to repeat the range and the mutes (VOICE_REPEAT_MS). */
+  private repeatAt = 0
   /** The voice range the room last heard from this listener, and when it may hear the next (#856). */
   private sentRange = NaN
   private rangeAt = 0
@@ -369,6 +374,8 @@ export class VoiceControl {
       this.applyMute()
       this.tellMic()
       this.sentMutes = ''
+      this.toldMutes = false
+      this.repeatAt = performance.now() + VOICE_REPEAT_MS
       this.sendMutes()
       // The room starts everyone on the default channel: ask for the one the player had.
       if (returning && this.keptChannel !== DEFAULT_VOICE_CHANNEL && !this.host.switches.listenOnly) this.host.send({ type: 'voice-channel', channel: this.keptChannel })
@@ -466,24 +473,31 @@ export class VoiceControl {
     this.positionSpeakers()
     this.readLevels(performance.now())
     if (this.lookKey !== this.lastKey) this.render()
-    this.sendRange()
+    this.repeat(performance.now())
+    this.sendRange(performance.now())
   }
 
   /**
-   * Tell the room how far this listener hears Nearby speakers, so it stops sending the ones
-   * beyond (#856). Only to a room that said it takes the message, on a change, at most once a
-   * second while the slider moves.
+   * Tell the room how far from their own vehicle this listener hears Nearby speakers, so it stops
+   * sending the ones beyond (#856). Only to a room that said it takes the message, on a change,
+   * at most once a second while the slider or the camera moves.
    */
-  private sendRange(): void {
+  private sendRange(now: number): void {
     const session = this.session
     if (!session || session.state.status !== 'live' || !session.earshot) { this.sentRange = NaN; return }
-    const metres = voiceRange.value
-    if (metres === this.sentRange || !Number.isFinite(metres)) return
-    const now = performance.now()
-    if (now < this.rangeAt) return
+    const metres = voiceReach(voiceRange.value, this.host.audio.listenerReach ?? 0)
+    if (metres === this.sentRange || !Number.isFinite(metres) || now < this.rangeAt) return
     this.sentRange = metres
     this.rangeAt = now + 1_000
     this.host.send({ type: 'voice-range', m: metres })
+  }
+
+  /** The room drops what comes too fast. Say the range and the mutes again now and then: a repeat costs it nothing. */
+  private repeat(now: number): void {
+    if (now < this.repeatAt || !this.live) return
+    this.repeatAt = now + VOICE_REPEAT_MS
+    this.sentRange = NaN
+    if (this.toldMutes) { this.sentMutes = null; this.sendMutes() }
   }
 
   /**
@@ -693,6 +707,7 @@ export class VoiceControl {
     const key = ids.join(',')
     if (key === this.sentMutes) return
     this.sentMutes = key
+    this.toldMutes = true
     this.host.send({ type: 'voice-mutes', ids })
   }
 
