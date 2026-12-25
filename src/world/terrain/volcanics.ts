@@ -1128,6 +1128,7 @@ export class Volcanics implements System {
         } else {
           queueStill(p.x, p.surface, p.z, p.radius, true, false)
         }
+        yield
       }
       const caves = data.caves ?? []
       for (const c of caves) {
@@ -1138,6 +1139,7 @@ export class Volcanics implements System {
           // and mark `calm = true` so sheltered cave pools stay glassy calm.
           const discR = v2 ? c.poolRadius + 0.85 : c.poolRadius
           queueStill(c.poolX, c.surfaceY, c.poolZ, discR, false, v2)
+          yield
         }
       }
       for (const { source: p } of lava.rivers) {
@@ -1146,10 +1148,10 @@ export class Volcanics implements System {
         if (calmLakes) {
           add(buildStillSurface(ground, p.x, p.surface, p.z, p.radius, stillSpacing, lip, false, seaLevel), calmLake(), true)
           this.hasStillMesh = true
-          yield
         } else {
           queueStill(p.x, p.surface, p.z, p.radius, true, false)
         }
+        yield
       }
       // On landlocked mountain-lake worlds (#212, #762), rivers feed calm-lake pools and must share
       // their material so settled confluence ribbons match pixel-for-pixel under WebGPU refraction.
@@ -1198,11 +1200,13 @@ export class Volcanics implements System {
           pendingRivers.push(item)
         } else {
           const ribbon = waterRibbon(ground, data.cell, seaLevel, seated, v2, item)
+          yield
           // Seated, a river is drawn after the still water it runs onto, every frame from every
           // side (they were sorted by distance, and whichever came second covered the other where
           // the water composites what is behind it). Still below everything drawn over the water.
           add(ribbon, riverMaterial, false, spacing, seated ? RIVER_OVER_STILL : 0)
           this.hasRiverMesh = true
+          yield
         }
         for (const sheet of pieces.sheets) {
           const liquidSheet = liquidFallSheetAtIceLine(sheet, iceLine)

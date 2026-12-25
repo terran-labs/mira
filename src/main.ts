@@ -73,6 +73,7 @@ import { botIdentity, generateName } from './ui/data/names'
 import { attachGameShell, createLobby } from './ui/Shell'
 import { readVehicleChoice, tintFor } from './ui/VehicleChoice'
 import { type VehicleKind, createVehicle } from './vehicles'
+import { buggyTemplateSteps } from './vehicles/skins/MiraBuggySkin'
 import { PlayerSlot } from './vehicles/PlayerSlot'
 import { capturePlayerSwap, createVehicleSwapper } from './vehicles/swap'
 import { Materialize, worldEntryMaterializeOptions } from './vehicles/effects/Materialize'
@@ -413,6 +414,7 @@ async function main(): Promise<void> {
     const choice = readVehicleChoice()
     const kind = resolveInitialVehicleKind(query.get('vehicle'), saved?.kind ?? choice.vehicleKind)
     const initialConfig = resolveVehicleConfig(kind, choice.vehicleConfigs?.[kind] ?? 0)
+    if (kind === 'buggy' || kind === 'buggy-syn3h') await firstWorld.pieces(buggyTemplateSteps())
     player = createVehicle(game, terrain, kind, spawn.position, spawn.heading, initialConfig)
     player.isLocal = true
     const tint = tintFor(choice, player.kind)
@@ -541,6 +543,7 @@ async function main(): Promise<void> {
     }
     out.push(entry)
   }
+  await firstWorld.gap()
   game.add(new SpaceCrabs(game, terrain, {
     fillVehicles: (out) => {
       pushCrabVehicle(out, slot.current)

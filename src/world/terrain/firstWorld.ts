@@ -78,6 +78,11 @@ export class FirstWorld {
     if (!this.waiting) await afterFrame()
   }
 
+  /** Other work of the start, in pieces like the world's. */
+  async pieces(job: Generator<SliceStep, unknown>): Promise<void> {
+    await this.inPieces(job, this.turn)
+  }
+
   async build<T>(game: Game, steps: WorldSteps<T>): Promise<T> {
     const start = performance.now()
     let dropped = 0
