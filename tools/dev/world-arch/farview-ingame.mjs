@@ -253,7 +253,7 @@ async function enter(ctx, planet, row, worldSeed, bases) {
     console.log(`PHONE ${planet}: quality profile ${profile}`)
   }
   await sleep(300)
-  await page.waitForFunction(() => window.mira.terrain.ready !== false && !!window.mira.terrain.worldArchSite?.(), null, { timeout: SITE_LIMIT_MS })
+  await page.waitForFunction(() => window.mira.terrain.ready !== false && !!window.mira.terrain.worldArchSite?.() && !!window.mira.worldArch.view, null, { timeout: SITE_LIMIT_MS })
   // Turning the arch and the bases on builds the ground again, more than once, and each time puts the car
   // back where it was (as landing-view.mjs found). Wait for the last of it: the same ground for three seconds.
   await page.waitForFunction(() => {
