@@ -182,8 +182,10 @@ export function buildSculpt(joints: ReySkeleton, level: SculptLevel): ReySculpt 
   const material = mergedMaterial(bodySlots.map(([, source]) => source))
   const headMaterial = attachedHead ? mergedMaterial(faceSlots.map(([, source]) => source)) : undefined
   // Mark the authored materials so the opt-in follows the source through showroom pooling.
-  if (headMaterial) headMaterial.userData.interpolatePackedColor = true
-  if (level === 1) material.userData.interpolatePackedColor = true
+  // Rey's face is lit as it is painted in the headlights, where the ground's lift turned the eyes grey (#1065). The
+  // body near by and Rey far off share their shader with the vehicles and keep it.
+  const face = headMaterial ?? (level === 1 ? material : undefined)
+  if (face) face.userData.interpolatePackedColor = face.userData.lampsAsPainted = true
   const bakedBoard = level === 2 && boardAnchor
   const { skeleton } = joints
   const { bones } = skeleton

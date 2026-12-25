@@ -13,6 +13,7 @@
  *
  * Plain numbers and the registry only, so both share one definition and the tests read it.
  */
+import type { Material } from 'three/webgpu'
 import { defineParam } from '../../../shared/params'
 
 /** The least reflectance the headlights see on any surface, as luminance (0 turns the lift off). */
@@ -22,6 +23,19 @@ export const headlightDarkGround = defineParam({
 })
 /** The most the lamps' light is raised on the darkest surface, so a black decal does not glow. */
 export const LAMP_DARK_GAIN_MAX = 8
+
+/**
+ * Headlights light this material as dark as it is painted, because it is no ground (#1065): the lift turned an animal's
+ * pupils, nose and mouth as grey as a road. Mark it before its first draw; the shader is built without the lift. The
+ * mark is part of the program's key, which does not read `userData`, so a road that is otherwise the same can never be
+ * handed the animal's shader, nor the animal the road's.
+ */
+export function lampsAsPainted<M extends Material>(material: M): M {
+  material.userData.lampsAsPainted = true
+  const key = material.customProgramCacheKey
+  material.customProgramCacheKey = function (this: Material) { return `${key.call(this)}:as painted` }
+  return material
+}
 
 /** How much the lamps' light is raised on a surface of reflectance luminance `albedo`: 1 on ordinary ground. */
 export function lampGroundGain(albedo: number, least: number): number {
