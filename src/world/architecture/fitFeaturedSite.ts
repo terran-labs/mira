@@ -113,6 +113,12 @@ function groundFromPad(data: TerrainData, sea: number) {
   return (x: number, z: number) => met[node(x, z)] === 1
 }
 
+/**
+ * A score to the millimetre. Browsers may differ in the last digit of a cosine, and two places that tie must
+ * sort alike for everybody in a room, or they would see its base in different places.
+ */
+const toMillimetre = (score: number) => Math.round(score * 1000) / 1000
+
 // Roads converge at the original pad. Search between them, preferring broad
 // shelves where the core needs little earthwork and the district has room.
 function worldShelves(sampler: HeightSampler, clear: (x: number, z: number) => boolean, line = false) {
@@ -132,7 +138,7 @@ function worldShelves(sampler: HeightSampler, clear: (x: number, z: number) => b
         if (!clear(u, v)) score += 16
         score += Math.min(15, Math.abs(sampler.heightAt(u, v) - y))
       }
-      sites.push({ x, z, score })
+      sites.push({ x, z, score: toMillimetre(score) })
     }
   }
   sites.sort((a, b) => a.score - b.score)
@@ -142,8 +148,11 @@ function worldShelves(sampler: HeightSampler, clear: (x: number, z: number) => b
   return [...level.sort((a, b) => a.score - b.score), ...sites.slice(SIGHT_SHELVES)]
 }
 
-/** How many of the best poses for a whole district are then tried in full. */
-const BROAD_POSES = 400
+/**
+ * How many of the best poses for a whole district are then tried in full. Of 420 worlds, 126 find one with an open landing when
+ * 2,500 are tried and 121 when 250 are, the last at the 206th (25 December 2026).
+ */
+const BROAD_POSES = 250
 /** A district reaches some 300 m one way, so where it points matters more than for the base alone. */
 const BROAD_YAWS = Array.from({ length: 24 }, (_, i) => i * Math.PI / 12)
 /** How far (m) the ground may rise or fall along a lane off one of the base's ramps. */
@@ -157,14 +166,15 @@ const ROAD_RISE = 20
  */
 function broadPoses(
   sampler: HeightSampler, core: SpaceBasePlan, design: FeaturedDesign, shelves: readonly { x: number; z: number }[],
-  clear: (x: number, z: number) => boolean, reach: (x: number, z: number) => boolean,
+  clear: (x: number, z: number) => boolean, reach: (x: number, z: number) => boolean, working?: () => void,
 ) {
   const lanes = groundFeatures(core).ramps.flatMap(({ toe, dir }) => [4, 14, 24].map(d => [toe[0] + dir[0] * d, toe[1] + dir[1] * d]))
   const roads = layDistrict(core, design).district.flatMap(p =>
     p.kind === 'overpass' ? p.points.filter((_, i) => i % 6 === 0).map(q => [q[0], q[2]])
       : p.kind === 'ramp' ? [[p.points[0][0], p.points[0][2]]] : p.kind === 'deck' ? [[p.x, p.z]] : [])
   const poses: { x: number; z: number; yaw: number; score: number }[] = []
-  for (const { x, z } of shelves) {
+  for (const [i, { x, z }] of shelves.entries()) {
+    if (i % 64 === 0) working?.()
     if (!reach(x, z)) continue
     const y = sampler.heightAt(x, z), here: typeof poses = []
     for (const yaw of BROAD_YAWS) {
@@ -179,7 +189,7 @@ function broadPoses(
       }
       // Heights first: asking about roads and liquids costs far more.
       if (!lanes.every(p => level(p, LANE_RISE, -LANE_RISE)) || !roads.every(p => level(p, ROAD_RISE, -Infinity))) continue
-      if (lanes.every(p => clear(...at(p))) && roads.every(p => clear(...at(p)))) here.push({ x, z, yaw, score: over + under * 0.5 })
+      if (lanes.every(p => clear(...at(p))) && roads.every(p => clear(...at(p)))) here.push({ x, z, yaw, score: toMillimetre(over + under * 0.5) })
     }
     // A few from each place, or a hundred turns of one good shelf would crowd out the next.
     poses.push(...here.sort((a, b) => a.score - b.score).slice(0, 4))
@@ -316,14 +326,13 @@ export function fitFeaturedSite(
       }
     }
   }
-  if (!best) return null
   // The shelves above are level under the base and say nothing of the ground its roads would cross. Before settling for
-  // the base alone (#542), take the poses with the gentlest ground under the whole district.
-  if (best.rank < 2 && !line) {
+  // the base alone, or for none (#542), take the poses with the gentlest ground under the whole district. A line design
+  // seeks a long view, not level ground.
+  if ((!best || best.rank < 2) && !line) {
     const reach = reachHere(), flat = regularCore ?? buildArrivalCourtPlan(look, seed, () => 0)
     let past = -1
-    working?.()
-    for (const { x, z, yaw } of broadPoses(sampler, flat, design, shelvesHere(), clear, reach)) {
+    for (const { x, z, yaw } of broadPoses(sampler, flat, design, shelvesHere(), clear, reach, working)) {
       if (past >= 0 && ++past > OPEN_SHELVES) break
       working?.()
       const y = sampler.heightAt(x, z), { core, plinth } = coreAt(x, z, y, yaw, arrival)
@@ -333,8 +342,8 @@ export function fitFeaturedSite(
       if (placed.open) return seat(core, placed, yaw, true)
       past = Math.max(past, 0)
       // A district is not worth an open landing the base alone already has.
-      if (!best.rank) offer(false, true, core, placed, yaw, true)
+      if (!best?.rank) offer(false, true, core, placed, yaw, true)
     }
   }
-  return seat(...best.args)
+  return best ? seat(...best.args) : null
 }
