@@ -111,7 +111,7 @@ import { coniferDeepCrowns } from './conifers/coniferForest'
 /** How long a rebuild waits for the tree prep worker before planting without it. */
 const CONIFER_PREP_WAIT_MS = 2500
 import { createCast, hasCast, type CastHandle } from '../creatures/cast'
-import { MEET_CAMERA_BACK, MEET_LATER, MEET_STAY, meetAtVent, meetBand, meetFind, meetFramed, meetRank, meetRefused, meetSmall, startNear, type MeetFound, type MeetGround } from '../creatures/meet'
+import { MEET_CAMERA_BACK, MEET_LATER, MEET_STAY, meetTall, meetAtVent, meetBand, meetFind, meetFramed, meetRank, meetRefused, meetSmall, startNear, type MeetFound, type MeetGround } from '../creatures/meet'
 import type { MeetRefusal, MeetStart, StartPlace } from '../Terrain'
 import { dayNow } from '../sky/dayCycle'
 import { sunWhere } from '../sky/sunWhere'
@@ -2088,12 +2088,15 @@ export class ProceduralTerrain implements Terrain {
     const now = dayNow(), ground = this.meetGround()
     // The first of its kind, and where its first picture would lack something (a bank or a trunk
     // before it, no bench beside it), the next: up to six, and the best of them.
-    let found: MeetFound | undefined, rank = Infinity, first: { x: number; z: number } | undefined
+    let found: MeetFound | undefined, rank = Infinity, first: { x: number; z: number } | undefined, which = 0
     for (let nth = 0; nth < 6 && rank > 0; nth++) {
       let asked = this.fauna?.whereabouts(animal, now, nth)
       // A family with one to offer answers the same for every `nth`.
       if (!asked || (first && asked.x === first.x && asked.z === first.z)) break
       first ??= { x: asked.x, z: asked.z }
+      // Its height from the table, where its family gave none.
+      const tall = asked.tall === undefined ? meetTall(animal) : undefined
+      if (tall !== undefined) asked = { ...asked, tall }
       // The same question for the moment the arrival's cover lifts: an animal on its round has walked on by then.
       const next = asked.later ? undefined : this.fauna?.whereabouts(animal, now + MEET_LATER, nth)
       if (next) asked = { ...asked, later: { x: next.x, y: next.y, z: next.z } }
@@ -2102,7 +2105,7 @@ export class ProceduralTerrain implements Terrain {
       if (then && Number.isFinite(then.x + then.y + then.z)) asked = { ...asked, after: { x: then.x, y: then.y, z: then.z } }
       const one = meetFind(asked, ground, floats, aspect)
       const score = meetRank(one?.spot)
-      if (one && (!found || score < rank)) { found = one; rank = score }
+      if (one && (!found || score < rank)) { found = one; rank = score; which = nth }
     }
     if (!found) return undefined
     const { spot, animal: at } = found
@@ -2124,10 +2127,21 @@ export class ProceduralTerrain implements Terrain {
     // What the first picture should show, for whoever judges it: how far across, and how tall.
     const picture = meetFramed(at) && spot.seen && spot.share !== undefined
       ? `in the picture ${Math.round(spot.at * 100)}% across from the left and ${Math.round(spot.share * 100)}% of its height${
-        spot.arm > MEET_CAMERA_BACK + .01 ? `, the camera ${spot.arm.toFixed(0)} m behind the vehicle until it is driven` : ''}` : undefined
+        spot.pose ? ', from a lens that stands beside it until the controls are touched'
+          : spot.arm > MEET_CAMERA_BACK + .01 ? `, the camera ${spot.arm.toFixed(0)} m behind the vehicle until it is driven` : ''}` : undefined
     const note = said && picture ? `${picture}; ${said}` : picture ?? said
-    return { position: new THREE.Vector3(spot.x, spot.y, spot.z), heading: spot.heading, look: spot.look, arm: spot.arm, tip: spot.tip, animal: at, note }
+    return { position: new THREE.Vector3(spot.x, spot.y, spot.z), heading: spot.heading, look: spot.look, arm: spot.arm, tip: spot.tip, animal: at, note,
+      ...(spot.pose ? { pose: spot.pose, subject: { name: animal, nth: which } } : {}) }
   }
+
+  /** Where the `nth` of a kind is now, by the plan that draws it: for a link's lens that stands beside it. Nothing is moved. */
+  meetWhere(animal: string, nth = 0): { x: number; y: number; z: number } | undefined {
+    const at = this.fauna?.whereabouts(animal, dayNow(), nth)
+    return at && Number.isFinite(at.x + at.y + at.z) ? at : undefined
+  }
+
+  /** False where a trunk, a rock or a pier stands within `r` of the place: for the same lens. */
+  meetClear(x: number, z: number, r: number): boolean { return this.startClear(x, z, r) }
 
   /**
    * False where anything solid this terrain keeps a list of stands within `r` of the place: what

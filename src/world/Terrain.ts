@@ -44,6 +44,13 @@ export interface SpawnPoint {
 }
 
 /** A start beside an animal, and where that animal was when it was chosen. */
+/**
+ * A lens of its own for a link's first picture (`?meet=` of a small animal; creatures/meet.ts `meetPortrait`): where it
+ * stands, the heading it looks along, how far that line is tipped (radians, up positive) and its near plane, metres.
+ * Only such a link makes one. Ordinary play never meets this pose.
+ */
+export interface MeetPose { x: number; y: number; z: number; yaw: number; pitch: number; near: number }
+
 export interface MeetStart extends SpawnPoint {
   animal: { x: number; y: number; z: number }
   /** The line the chase camera is given at this start, a heading: the nose is turned off it toward the animal (creatures/meet.ts). */
@@ -57,6 +64,13 @@ export interface MeetStart extends SpawnPoint {
   arm?: number
   /** Why the start is not as near as wanted on level ground, when it is not: for the console line. */
   note?: string
+  /**
+   * A lens that stands beside the animal for the first picture, the vehicle behind it: for one too small to show from behind
+   * the vehicle. Held until the controls are touched, and then the view eases back to the vehicle's own camera.
+   */
+  pose?: MeetPose
+  /** Which of its kind this is: for asking where it is now while that lens stands by it (`Terrain.meetWhere`). */
+  subject?: { name: string; nth: number }
 }
 
 /** A start at or beside a place a link asked for (`?start=`): how far it was moved, and why. */
@@ -184,6 +198,10 @@ export interface Terrain {
    * `aspect` is the screen's width over its height, for where the animal shows in the first picture.
    */
   meetStart?(animal: string, floats?: boolean, aspect?: number): MeetStart | MeetRefusal | undefined
+  /** Where the `nth` of an animal's kind is now, by the plan that draws it: for a link's lens that stands beside it. Moves nothing. */
+  meetWhere?(animal: string, nth?: number): { x: number; y: number; z: number } | undefined
+  /** False where a trunk, a rock or a pier stands within `r` metres of the place: for the same lens. */
+  meetClear?(x: number, z: number, r: number): boolean
   /**
    * A start at a place a link asks for (`?start=X,Z,HEADING`, creatures/meet.ts): that place if a
    * vehicle can be seated there, else the nearest that will do. `degrees` is by the compass.

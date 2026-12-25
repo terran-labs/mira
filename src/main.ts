@@ -121,6 +121,8 @@ async function main(): Promise<void> {
   // camera from the placement until the player looks, zooms or drives off (core/linkCamera.ts).
   // Made at the first link start: the camera is made further down, after the vehicle it follows.
   let linkHold: LinkCameraHold | undefined
+  // A small animal's portrait: which of its kind the lens stands beside, asked of the terrain each frame the lens is held.
+  let linkSubject: { name: string; nth: number } | undefined
   const arrivalStart = () => {
     const net = hostControls()
     const start = linkStart.take({
@@ -131,13 +133,24 @@ async function main(): Promise<void> {
       // The shape of this screen: the animal is put where it shows left of the vehicle on it.
       aspect: game.camera.aspect,
     })
-    if (start) (linkHold ??= linkCameraHold(camera, () => terrain.wrapSize ?? 0)).take(start, slot.current.teleportSeq)
+    if (start) {
+      linkHold ??= linkCameraHold(camera, () => terrain.wrapSize ?? 0, {
+        ground: (x, z) => Math.max(terrain.heightAt(x, z), terrain.liquidHeightAt?.(x, z) ?? -Infinity),
+        clear: (x, z, r) => terrain.meetClear?.(x, z, r) ?? true,
+        still: () => matchMedia('(prefers-reduced-motion: reduce)').matches,
+      })
+      linkHold.take(start, slot.current.teleportSeq)
+      linkSubject = start.subject
+    }
     return start
   }
   const turnLinkCamera = (dt: number) => {
     if (!linkHold?.held) return
-    const p = slot.current.body.translation()
-    linkHold.step(dt, slot.current.teleportSeq, p.x, p.z)
+    const p = slot.current.body.translation(), pad = game.input.state
+    // The first touch of the controls lets a portrait go: steering, throttle, pitch or yaw. Looking and zooming the camera does itself.
+    const touched = pad.x !== 0 || pad.y !== 0 || pad.z !== 0 || pad.w !== 0
+    const subject = linkHold.posed && linkSubject ? terrain.meetWhere?.(linkSubject.name, linkSubject.nth) : undefined
+    linkHold.step(dt, slot.current.teleportSeq, p.x, p.z, touched, subject)
   }
   // UFO Studies' "See on a world" (#630): a one-shot ?ufo= switch, taken out of this query and the
   // address now, before anything captures the URL, so no reload, saved session or shared link

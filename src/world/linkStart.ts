@@ -22,7 +22,7 @@ import { MEET_ANIMALS, MEET_PLACES, meetAfloat, meetAnimal, startAsked, type Sta
 import { currentHour, dayNow } from './sky/dayCycle'
 import { hourWhere } from './sky/hourWhere'
 import { wrapHour } from './sky/skyMath'
-import type { SpawnPoint, Terrain } from './Terrain'
+import type { MeetPose, SpawnPoint, Terrain } from './Terrain'
 
 /** The hour by the sun, at the place, that a link's visit opens at when it names none. */
 export const LINK_HOUR = 10
@@ -62,7 +62,11 @@ export interface LinkWorld {
 }
 
 /** A start a link names, and the line the chase camera is given there when that is not the vehicle's heading. */
-export type LinkPoint = SpawnPoint & { look?: number; tip?: number; arm?: number }
+export type LinkPoint = SpawnPoint & {
+  look?: number; tip?: number; arm?: number
+  /** A small animal's portrait: the lens that stands beside it, where the animal was planned to be, and which of its kind it is. */
+  pose?: MeetPose; animal?: { x: number; y: number; z: number }; subject?: { name: string; nth: number }
+}
 
 export interface LinkStart {
   /** The link names a start of its own. */

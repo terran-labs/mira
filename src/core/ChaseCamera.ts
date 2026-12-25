@@ -1,7 +1,7 @@
 /** Mira CoreCamera port. Source and deliberate extensions are documented in tests/core/camera.md. */
 import * as THREE from 'three/webgpu'
 import { defineParam, params } from '../../shared/params'
-import type { Terrain } from '../world/Terrain'
+import type { MeetPose, Terrain } from '../world/Terrain'
 import { VehicleHidden, type Vehicle } from '../vehicles/Vehicle'
 import { RideVehicleLook, RideVisibilityPreference, rideVehicleVisibility } from '../vehicles/effects/rideVisibility'
 import type { Game, System } from './Game'
@@ -617,6 +617,8 @@ const DISTANCE_KEY = 'mira.cameraDistance'
 const ease = (dt: number, rate: number) => 1 - Math.exp(-Math.max(0, dt) * rate)
 /** How fast the camera comes back from a link's arm to the player's own distance, per second: about two seconds, so nothing on screen jumps (#1065). */
 const LINK_ARM_EASE = 1.5
+/** How long the view takes to ease back from a link's lens of its own to the chase camera, seconds; and the nearest that lens's near plane comes, metres. */
+const LINK_POSE_EASE = 1.1, LINK_POSE_NEAR = 0.1
 const clamp = THREE.MathUtils.clamp
 
 type CameraTerrain = Pick<Terrain, 'heightAt' | 'liquidHeightAt'> & Partial<Pick<Terrain, 'liquidKindAt' | 'viewHeightAt' | 'supportBelow' | 'hasLava' | 'isInsideCavernAt'>>
@@ -962,6 +964,13 @@ export class ChaseCamera implements System {
    * every frame until the player looks or zooms or the link lets go (`holdLine`).
    */
   private linkLine: { yaw: number; pitch: number } | null = null
+  /**
+   * A lens of its own for a link's first picture (`holdPose`). Only a link with `?meet=` of a small animal sets it
+   * (creatures/meet.ts `meetPortrait`, held by core/linkCamera.ts): ordinary play never meets this pose. `own` is the chase
+   * camera's own last pose, kept apart so that its smoothing runs on its own values while the lens stands elsewhere.
+   */
+  private linkPose: { x: number; y: number; z: number; yaw: number; pitch: number; near: number; own: { position: THREE.Vector3; turn: THREE.Quaternion; fov: number } | null } | null = null
+  private readonly linkPoseTurn = new THREE.Euler(0, 0, 0, 'YXZ')
   private speed = 0
   private elapsed = 0
   private lastManual = -Infinity
@@ -1172,8 +1181,40 @@ export class ChaseCamera implements System {
     this.yawRate = 0; this.pitchRate = 0
   }
 
+  /**
+   * Stand the lens at a pose of its own, apart from the vehicle, each frame until it is let go: for a link's first picture of an
+   * animal too small to show from behind the vehicle (#1065). The chase camera goes on underneath with its held line and arm, and
+   * the view eases back to it when the pose is let go: by `releaseArm`, the pointer and the wheel. Under reduced motion it cuts.
+   * Called again, it moves the lens (it goes with an animal that walks). Only `?meet=` asks for this; nothing is saved.
+   */
+  holdPose(pose: MeetPose | undefined): void {
+    if (!pose || !Number.isFinite(pose.x + pose.y + pose.z + pose.yaw + pose.pitch)) { this.dropPose(false); return }
+    const near = Number.isFinite(pose.near) ? clamp(pose.near, 0.05, 0.5) : LINK_POSE_NEAR
+    const held = this.linkPose
+    if (held) { held.x = pose.x; held.y = pose.y; held.z = pose.z; held.yaw = pose.yaw; held.pitch = pose.pitch; held.near = near }
+    else this.linkPose = { x: pose.x, y: pose.y, z: pose.z, yaw: pose.yaw, pitch: pose.pitch, near, own: null }
+  }
+
+  /** Let the lens's own pose go: eased back to the chase camera from where it stands, or cut where motion is reduced or it was never shown. */
+  private dropPose(eased: boolean): void {
+    const pose = this.linkPose
+    if (!pose) return
+    this.linkPose = null
+    const own = pose.own, camera = this.game.camera
+    if (!own) return
+    const calm = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
+    if (eased && !calm && !this.cinematic) {
+      // From where the lens stands, as low as it stands: the floor of the ease rises with it (`update`).
+      const low = Math.max(0, camera.position.y - surfaceHeight(this.terrain, camera.position.x, camera.position.z))
+      this.blend = { from: camera.position.clone(), turn: camera.quaternion.clone(), fov: camera.fov, time: 0, length: LINK_POSE_EASE, own, low }
+    } else {
+      camera.position.copy(own.position); camera.quaternion.copy(own.turn); camera.fov = own.fov
+    }
+  }
+
   /** Let a link's picture go: the view follows the vehicle again, and the camera eases back to the player's distance. */
   releaseArm(): void {
+    this.dropPose(true)
     this.linkLine = null
     if (this.linkArm === null) return
     this.linkArm = null
@@ -1181,7 +1222,7 @@ export class ChaseCamera implements System {
   }
 
   /** True while a link's picture is held: its arm or its line. */
-  get armHeld(): boolean { return this.linkArm !== null || this.linkLine !== null }
+  get armHeld(): boolean { return this.linkArm !== null || this.linkLine !== null || this.linkPose !== null }
 
   /** Turn the view by pointer travel in CSS px, at the mouse sensitivity; auto-follow resumes after camera.autoDelay. */
   look(dx: number, dy: number): void {
@@ -1640,7 +1681,11 @@ export class ChaseCamera implements System {
    * pose (kept apart from the blended one shown, so the chase camera's smoothing runs on its
    * own values and the blend never feeds back into it).
    */
-  private blend: { from: THREE.Vector3; turn: THREE.Quaternion; fov: number; time: number; length: number; own: { position: THREE.Vector3; turn: THREE.Quaternion; fov: number } | null } | null = null
+  private blend: {
+    from: THREE.Vector3; turn: THREE.Quaternion; fov: number; time: number; length: number; own: { position: THREE.Vector3; turn: THREE.Quaternion; fov: number } | null
+    /** How far over the ground the blend starts, metres, when that is lower than the camera's own clearance: out of a link's lens beside a small animal. */
+    low?: number
+  } | null = null
 
   /**
    * A scripted camera path for a filmed shot (src/core/CameraPath.ts, issue 535 / 619).
@@ -1716,6 +1761,10 @@ export class ChaseCamera implements System {
       this.blend.from.x += dx; this.blend.from.z += dz
       if (this.blend.own) { this.blend.own.position.x += dx; this.blend.own.position.z += dz }
     }
+    if (this.linkPose) {
+      this.linkPose.x += dx; this.linkPose.z += dz
+      if (this.linkPose.own) { this.linkPose.own.position.x += dx; this.linkPose.own.position.z += dz }
+    }
     this.director.shift(dx, dz)
     this.livePhoto.shift(dx, dz)
   }
@@ -1734,7 +1783,9 @@ export class ChaseCamera implements System {
       return
     }
     // Give the chase camera back its own last pose before it updates.
+    const stood = this.linkPose?.own
     if (before?.own) { camera.position.copy(before.own.position); camera.quaternion.copy(before.own.turn); camera.fov = before.own.fov }
+    else if (stood) { camera.position.copy(stood.position); camera.quaternion.copy(stood.turn); camera.fov = stood.fov }
     this.follow(safeDt)
     const input = this.game?.input
     const drivingView = this.target != null && this.target === this.vehicle?.object && !this.cinematic && !this.blend &&
@@ -1749,6 +1800,22 @@ export class ChaseCamera implements System {
     // Read the blend again: following can end one (a new shot) or begin one (the director
     // handing back), and a blend begun this frame must shape this frame too, or the view
     // would show the bare chase pose for one frame before easing toward it.
+    // A link's lens of its own (`holdPose`) stands where it was put, over whatever the chase camera made of the frame. A shot,
+    // a blend out of one, or a seat inside the vehicle takes the camera from it for good.
+    const pose = this.linkPose
+    if (pose) {
+      if (this.cinematic || this.blend || normalizeCameraMode(camMode.value) !== CAMERA_MODE.orbit) this.linkPose = null
+      else {
+        if (pose.own) { pose.own.position.copy(camera.position); pose.own.turn.copy(camera.quaternion); pose.own.fov = camera.fov }
+        else pose.own = { position: camera.position.clone(), turn: camera.quaternion.clone(), fov: camera.fov }
+        camera.position.set(pose.x, pose.y, pose.z)
+        camera.quaternion.setFromEuler(this.linkPoseTurn.set(pose.pitch, pose.yaw, 0, 'YXZ'))
+        // As near as the first person's: the lens stands a hand over the ground. The chase camera sets its own again when it follows.
+        camera.near = pose.near; this.lastProjNear = Number.NaN
+        camera.updateProjectionMatrix()
+        return
+      }
+    }
     const blend = this.blend
     if (!blend) return
     if (this.cinematic) { this.blend = null; return }
@@ -1763,8 +1830,12 @@ export class ChaseCamera implements System {
     const t = clamp(blend.time / blend.length, 0, 1), w = t * t * (3 - 2 * t)
     camera.position.lerpVectors(blend.from, blend.own.position, w)
     // A straight line between two clear points can still cut a hill: keep the floor.
-    camera.position.y = Math.max(camera.position.y, surfaceHeight(this.terrain, camera.position.x, camera.position.z) + camClearance.value)
+    // Out of a link's low lens the floor rises with the ease, so the first frame of it is where the lens stood and nothing jumps.
+    const floor = blend.low === undefined ? camClearance.value : THREE.MathUtils.lerp(Math.min(blend.low, camClearance.value), camClearance.value, w)
+    camera.position.y = Math.max(camera.position.y, surfaceHeight(this.terrain, camera.position.x, camera.position.z) + floor)
     camera.quaternion.slerpQuaternions(blend.turn, blend.own.turn, w)
+    // And the near plane stays as near as the lens had it until the ease is done, or it would cut the ground beside the animal.
+    if (blend.low !== undefined) { camera.near = Math.min(camera.near, LINK_POSE_NEAR); this.lastProjNear = Number.NaN }
     camera.fov = THREE.MathUtils.lerp(blend.fov, blend.own.fov, w); camera.updateProjectionMatrix()
     if (t >= 1) this.blend = null
   }

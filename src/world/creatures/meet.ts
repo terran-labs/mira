@@ -15,6 +15,7 @@
  */
 import { canonicalSeed } from '../../../shared/publicWorldIdentity'
 import { wrapCoord } from '../../../shared/wrap'
+import type { MeetPose } from '../Terrain'
 import type { CreaturePlan } from './plan'
 import { creaturePose, newCreaturePose, type CreatureGround } from './pose'
 
@@ -92,7 +93,8 @@ export const MEET = {
   glasswing: { family: 'obsidian-cast', planet: 'obsidian', seed: canonicalSeed('obsidian') },
   // The burrow town is dug on the Badlands only (drylandFauna/plan.ts); the desert has the fox and the jerboa.
   'prairie-dog': { family: 'drylands-cast', planet: 'badlands', seed: canonicalSeed('badlands') },
-  'burrowing-owl': { family: 'drylands-cast', planet: 'badlands', seed: canonicalSeed('badlands') },
+  // 0.246 m from its feet to the top of its head, measured on the drawn owl (the lane lead, 24 December 2026).
+  'burrowing-owl': { family: 'drylands-cast', planet: 'badlands', seed: canonicalSeed('badlands'), tall: .246 },
   'fennec-fox': { family: 'drylands-cast', planet: 'desert', seed: canonicalSeed('desert') },
   jerboa: { family: 'drylands-cast', planet: 'desert', seed: canonicalSeed('desert') },
   capybara: { family: 'mire-cast', planet: 'swamp', seed: canonicalSeed('swamp') },
@@ -109,8 +111,15 @@ export const MEET = {
   'vent-shrimp': { at: 'vent', planet: 'archipelago', seed: 8526, afloat: true },
   'tube-worm': { at: 'vent', planet: 'archipelago', seed: 8526, afloat: true },
   'lantern-minnow': { at: 'vent', planet: 'archipelago', seed: 8526, afloat: true },
-} as const satisfies Record<string, { family?: string; at?: 'vent'; planet: string; seed: number; afloat?: boolean }>
+} as const satisfies Record<string, { family?: string; at?: 'vent'; planet: string; seed: number; afloat?: boolean; tall?: number }>
 export type MeetAnimal = keyof typeof MEET
+
+/**
+ * How tall an animal of the table stands, metres, where the table says: for a family that places its animals without a
+ * skeleton to read the height from (`planWhereabouts` reads it from one). Without a height an animal is met at the general
+ * distance, and a small one is a dot: the Badlands owl of preview round 21, 0.246 m tall, on the right-hand mound.
+ */
+export const meetTall = (animal: string): number | undefined => (MEET as Record<string, { tall?: number }>)[animal]?.tall
 export const MEET_ANIMALS = Object.keys(MEET) as MeetAnimal[]
 /** The vehicle a link is given when it names an animal of the water and no vehicle of its own. */
 export const MEET_BOAT = 'hovercraft'
@@ -213,6 +222,8 @@ export interface MeetSpot {
   shaded?: boolean
   /** True when it is walking and no place of the search kept it in the picture for the visit's first seconds (`Whereabouts.after`). */
   leaves?: boolean
+  /** A lens of its own beside the animal, for one too small to show from behind the vehicle (`meetPortrait`). */
+  pose?: MeetPose
   /**
    * On a screen held upright, for an animal that says how tall it is and is in view: true when its feet show under the top of
    * the drag ring however the line is tipped (`meetFloor`), false when they stand over it. Left out on a screen wider than tall.
@@ -588,6 +599,80 @@ export function meetOpen(ground: MeetGround, x: number, y: number, z: number, he
 export const MEET_CROWN = 3.5
 const CROWN_AHEAD = 7, CROWN_BESIDE = 2
 
+/**
+ * The portrait (the lane lead, 24 December 2026, on the frames of preview round 20, where a jerboa and a prairie dog were
+ * specks): an animal that would stand under about 8% of the picture's height from behind the vehicle is met by a lens that
+ * leaves the vehicle and stands beside it, near enough that it is `MEET_PORTRAIT_SHARE` of the height, with the vehicle whole
+ * behind it. The nearest any animal is put to the chase camera is 4.5 m, and from there one under `MEET_PORTRAIT_UNDER`
+ * metres tall is under 8%.
+ *
+ * Only a link with `?meet=` makes this pose. Ordinary play never meets it. The lens is held by core/linkCamera.ts until the
+ * controls are touched, and the view then eases back to the vehicle's own camera (ChaseCamera `holdPose`).
+ */
+export const MEET_PORTRAIT_UNDER = .6, MEET_PORTRAIT_SHARE = .15, MEET_PORTRAIT_NEAR = .1
+/** No nearer the animal than this, metres; the lens so many times its height over its feet, and no lower than this over the ground. */
+const PORTRAIT_LEAST = .5, PORTRAIT_UP = 1.5, PORTRAIT_UP_LEAST = .22
+/** Its feet this far over what covers the foot of the picture; the room the lens keeps from a trunk or a rock, metres. */
+const PORTRAIT_FOOT = .05
+export const MEET_PORTRAIT_GIRTH = .45
+/** On a desktop the lens is swung this far round the animal, so the animal shows left of the middle and the vehicle right of it. */
+const PORTRAIT_SWING = 30 * Math.PI / 180
+/** On a phone held upright the vehicle stands this far from the lens or further, so that so narrow a picture holds the whole of it. */
+const PORTRAIT_TALL_OFF = 6.5
+
+/** How far the portrait's lens stands from an animal so tall, metres. */
+export const meetPortraitBack = (tall: number): number => Math.max(PORTRAIT_LEAST, tall / (2 * MEET_LENS * MEET_PORTRAIT_SHARE))
+
+/**
+ * The lens of a portrait, for a vehicle started at `spot` on the line `spot.look` with the animal between: `meetPortraitBack`
+ * before the animal on that line, or swung `swing` radians round the animal from it, one and a half times the animal's height
+ * over its feet, looking between the animal and the vehicle with the animal's feet clear of the foot of the picture.
+ *
+ * Undefined where the lens may not stand: in water or lava, within `MEET_PORTRAIT_GIRTH` of a trunk or a rock or with one on
+ * its way to the animal, where the ground between rises toward the lens (the near plane would cut it, or it would hide the
+ * animal's feet), or where the ground or a trunk hides the vehicle.
+ */
+export function meetPortrait(ground: MeetGround, spot: { x: number; y: number; z: number; look: number },
+  animal: { x: number; y: number; z: number; tall?: number }, aspect: number = MEET_ASPECT, swing = 0): MeetPose | undefined {
+  const tall = animal.tall
+  if (tall === undefined || !(tall > 0)) return undefined
+  const size = ground.size, back = meetPortraitBack(tall), toward = spot.look + swing
+  const fx = -Math.sin(toward), fz = -Math.cos(toward)
+  const x = size ? wrapCoord(animal.x - fx * back, size) : animal.x - fx * back, z = size ? wrapCoord(animal.z - fz * back, size) : animal.z - fz * back
+  const under = ground.heightAt(x, z)
+  if (!Number.isFinite(under)) return undefined
+  const up = Math.max(PORTRAIT_UP_LEAST, tall * PORTRAIT_UP), y = Math.max(animal.y, under) + up
+  if (ground.liquidHeightAt(x, z) > under || ground.lavaAt(x, z) || ground.clear?.(x, z, MEET_PORTRAIT_GIRTH) === false) return undefined
+  for (const k of [.25, .5, .75]) {
+    const px = x + fx * back * k, pz = z + fz * back * k
+    // The ground between stays under the line to its feet by most of the lens's own height there.
+    if (ground.heightAt(px, pz) > y + (animal.y - y) * k - up * (1 - k) * .4) return undefined
+    if (k < .7 && ground.clear?.(px, pz, MEET_PORTRAIT_GIRTH / 2) === false) return undefined
+  }
+  // The vehicle behind it, over the ground and past the trunks.
+  const eye = { x, y, z }, hull = spot.y + MEET_RIDE + .6
+  if (!sight(ground, eye, spot.x, hull, spot.z) || !sight(ground, eye, spot.x, hull, spot.z, true)) return undefined
+  // The line: half way between the animal and the vehicle, which is the animal's own line where the lens was not swung.
+  const vx = size ? wrapCoord(spot.x - x, size) : spot.x - x, vz = size ? wrapCoord(spot.z - z, size) : spot.z - z
+  let between = Math.atan2(-vx, -vz) - toward
+  between -= Math.round(between / (Math.PI * 2)) * Math.PI * 2
+  const yaw = toward + between / 2, depth = back * Math.cos(between / 2)
+  // Tipped so its feet stand that share of the height up the picture.
+  const pitch = Math.atan2(animal.y - y, depth) - Math.atan((meetFloor(aspect) + PORTRAIT_FOOT - .5) * 2 * MEET_LENS)
+  return { x, y, z, yaw, pitch, near: MEET_PORTRAIT_NEAR }
+}
+
+/**
+ * Where a point shows through a portrait's lens: its share of the width from the left and of the height from the bottom, and
+ * how far before the lens it is, metres. For a screen `aspect` wide for its height.
+ */
+export function meetThrough(pose: MeetPose, x: number, y: number, z: number, aspect: number = MEET_ASPECT, size?: number): { at: number; up: number; ahead: number } {
+  const dx = size ? wrapCoord(x - pose.x, size) : x - pose.x, dz = size ? wrapCoord(z - pose.z, size) : z - pose.z, dy = y - pose.y
+  const along = -Math.sin(pose.yaw) * dx - Math.cos(pose.yaw) * dz, across = Math.cos(pose.yaw) * dx - Math.sin(pose.yaw) * dz
+  const c = Math.cos(pose.pitch), s = Math.sin(pose.pitch), ahead = along * c + dy * s
+  return { at: .5 + across / (2 * ahead * MEET_LENS * aspect), up: .5 + (dy * c - along * s) / (2 * ahead * MEET_LENS), ahead }
+}
+
 /** Whether the lens of that camera stands under a tree's boughs, or looks through one within a few metres on its way to the animal. */
 export function meetCrowned(ground: MeetGround, x: number, y: number, z: number, heading: number, animal: { x: number; z: number },
   arm: number = MEET_CAMERA_BACK): boolean {
@@ -938,8 +1023,29 @@ export function meetFind(animal: Whereabouts, ground: MeetGround, floats = false
   near = clear(near)
   const wide = clear(WIDE.filter(radius => radius > to).flatMap(radius => ringsAt(radius, side))), far = clear(FAR.flatMap(radius => ringsAt(radius, side)))
   const all = [...framed, ...near, ...wide, ...far]
-  const look = (rings: readonly Ring[], by: MeetSearch, afloat: boolean, tally: MeetTally | undefined, inView = true, whole = false) =>
-    rings.length ? search(at, from0, nearest, ground, rings, by, afloat, tally, side, aspect, by === 'near' || by === 'easy' ? want : undefined, inView, whole) : undefined
+  const look = (rings: readonly Ring[], by: MeetSearch, afloat: boolean, tally: MeetTally | undefined, inView = true, whole = false, lens?: Lens) =>
+    rings.length ? search(at, from0, nearest, ground, rings, by, afloat, tally, side, aspect, by === 'near' || by === 'easy' ? want : undefined, inView, whole, lens) : undefined
+  // One too small to show from behind the vehicle: a lens of its own beside it, the vehicle behind it on the same line (`meetPortrait`).
+  const portrait = (): MeetSpot | undefined => {
+    if (want === undefined || onWater || !(at.tall! < MEET_PORTRAIT_UNDER)) return undefined
+    const back = meetPortraitBack(at.tall!), swings = aspect < 1 ? [0] : [PORTRAIT_SWING, -PORTRAIT_SWING, 0]
+    // Beside the animal on one side, and where a trunk or a bank is in the way there, on the other.
+    const lens: Lens = (x, y, z, line) => {
+      for (const swing of swings) {
+        const pose = meetPortrait(ground, { x, y, z, look: line }, at, aspect, swing)
+        if (pose) return pose
+      }
+      return undefined
+    }
+    // The vehicle as near as its family lets one come, and three metres of room to find a place in; the chase camera's own
+    // place, which the view eases back to, is behind the lens on the same line.
+    const least = aspect < 1 ? Math.max(from, PORTRAIT_TALL_OFF - back) : from, rings: Ring[] = []
+    for (let more = 0; more <= 3; more++) {
+      const apart = least + more, ahead = Math.max(back + 1, MEET_CAMERA_BACK - apart)
+      rings.push({ ahead, apart, arm: ahead + apart, side: 0 })
+    }
+    return look(rings, 'near', false, wanted, false, false, lens) ?? look(rings, 'easy', false, wanted, false, false, lens)
+  }
   // A phone held upright: the largest picture that has its feet over the drag ring, on a bench and then on a bank (`WHOLE`).
   const upright = (): MeetSpot | undefined => {
     if (want === undefined || !(aspect < 1) || onWater) return undefined
@@ -953,6 +1059,7 @@ export function meetFind(animal: Whereabouts, ground: MeetGround, floats = false
     return undefined
   }
   const spot = (onWater ? look(near, 'near', true, wanted) ?? look(wide, 'wide', true, wanted) : undefined)
+    ?? portrait()
     ?? upright()
     // A tenth of the height first, on a bench and then on a bank a vehicle holds on, before any smaller picture.
     ?? look(framed, 'near', false, onWater ? undefined : wanted)
@@ -967,8 +1074,8 @@ export function meetFind(animal: Whereabouts, ground: MeetGround, floats = false
     ?? look(all, 'steepest', false, last)
     ?? look(all, 'steepest', false, undefined, false)
   // The line is tipped last, for the place that was chosen: it moves nothing but the lens on its arm.
-  if (spot) spot.tip = meetTip(ground, spot, at, aspect)
-  if (spot && aspect < 1 && meetFramed(at) && spot.seen) spot.low = meetLow(ground, spot, at, aspect, spot.tip)
+  if (spot && !spot.pose) spot.tip = meetTip(ground, spot, at, aspect)
+  if (spot && !spot.pose && aspect < 1 && meetFramed(at) && spot.seen) spot.low = meetLow(ground, spot, at, aspect, spot.tip)
   // Where it stands is its own affair: a start only says whether that is in the sun, for choosing between two of its kind.
   const sun = spot && !at.afloat ? ground.sunAt?.(at.x, at.z) : undefined
   if (spot && sun) spot.shaded = meetShaded(ground, at, sun)
@@ -1010,9 +1117,12 @@ export function meetRefused(refused: MeetTally): string {
   return top ? `refused most for ${top}, ${most} of ${all} places` : ''
 }
 
+/** Where a lens of its own would stand for a vehicle started there on that line, or undefined where it may not (`meetPortrait`). */
+type Lens = (x: number, y: number, z: number, look: number) => MeetPose | undefined
+
 function search(animal: Whereabouts, was: { x: number; y: number; z: number } | undefined, keep: number, ground: MeetGround, rings: readonly Ring[],
   by: MeetSearch, onWater: boolean, tally: MeetTally | undefined, side: number, aspect: number, want: number | undefined, inView = true,
-  whole = false): MeetSpot | undefined {
+  whole = false, lens?: Lens): MeetSpot | undefined {
   const facing = Math.atan2(animal.hz, animal.hx), size = ground.size
   const footing = by === 'flattest' ? MEET_LEVEL : by === 'steepest' ? MEET_STAND : undefined, anyFooting = footing !== undefined
   const herd = animal.herd ?? [], first = rings[0], bench = by === 'near' ? MEET_BENCH : MEET_EASY
@@ -1069,6 +1179,9 @@ function search(animal: Whereabouts, was: { x: number; y: number; z: number } | 
         const k = Math.min(1, Math.max(0, (ox * tx + oz * tz) / going))
         if (Math.hypot(ox - tx * k, oz - tz * k) < Math.min(MEET_PASS, keep, radius * flat) - .01) { refuse(tally, 'in its way'); continue }
       }
+      // Met by a lens of its own: no place for the lens, no start here.
+      const pose = lens?.(x, y, z, look)
+      if (lens && !pose) { refuse(tally, 'no room for the camera'); continue }
       let alone = 0, hidden = 0, gone = 0
       if (inView) {
         // Room behind for the chase camera, or the animal is out of the picture however well the place sees it.
@@ -1117,8 +1230,9 @@ function search(animal: Whereabouts, was: { x: number; y: number; z: number } | 
       if (cost >= least) continue
       least = cost
       // Both headings are taken from the way out, which holds across the world's seam too.
-      best = { x, y, z, heading: look + nose, look, arm, tip: 0, at: across, distance: radius * flat, by, seen: inView, open: hidden === 0,
-        ...(animal.tall ? { share: animal.tall / (2 * ahead * MEET_LENS) } : {}), ...(gone ? { leaves: true } : {}) }
+      best = { x, y, z, heading: look + nose, look, arm, tip: 0, at: across, distance: radius * flat, by, seen: inView || pose !== undefined, open: hidden === 0,
+        ...(animal.tall ? { share: animal.tall / (2 * (pose ? meetPortraitBack(animal.tall) : ahead) * MEET_LENS) } : {}), ...(gone ? { leaves: true } : {}),
+        ...(pose ? { pose } : {}) }
     }
   }
   return best

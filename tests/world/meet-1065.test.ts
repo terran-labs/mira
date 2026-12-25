@@ -17,7 +17,7 @@ import { CAST } from '../../src/world/creatures/cast'
 import { planResidents, Residents } from '../../src/world/creatures/glacialFauna/residents'
 import {
   MEET, MEET_ANIMALS, MEET_ARM_MOST, MEET_ASPECT, MEET_AT, MEET_FOOT_TALL, MEET_FOOT_WIDE, MEET_LOOK_UP, MEET_RIDE, MEET_ARM_CLEAR, meetArmClear, meetCameraUp, meetFlat, meetFloor, MEET_BIG, MEET_CAMERA_BACK, MEET_CAMERA_RISE, MEET_CLOSEST, MEET_LENS, MEET_SHARE, MEET_DRAUGHT, MEET_EASY, MEET_FURTHEST, MEET_HERD, MEET_LEVEL, MEET_NEAREST, MEET_SHOW, MEET_SHOW_BY, MEET_SHOW_FROM, MEET_SHOW_REACH, MEET_SMALL, MEET_STAND, MEET_STAY, MEET_PASS, MEET_SWIMMER, meetAfloat, meetAnimal, meetAtVent, meetBand,
-  meetCameraRoom, meetCrowned, MEET_CROWN, meetFind, meetLow, meetOpen, meetPicture, meetRank, meetShaded, meetSide, meetSmall, headingOf, meetLink, meetRefused, meetSees, meetSeesHerd, meetStartAt, meetSurface, meetWithin, planWhereabouts, startAsked, startLink, startNear, swimWhereabouts,
+  meetCameraRoom, meetCrowned, MEET_CROWN, MEET_PORTRAIT_GIRTH, meetThrough, meetTall, meetFind, meetLow, meetOpen, meetPicture, meetRank, meetShaded, meetSide, meetSmall, headingOf, meetLink, meetRefused, meetSees, meetSeesHerd, meetStartAt, meetSurface, meetWithin, planWhereabouts, startAsked, startLink, startNear, swimWhereabouts,
   type MeetAnimal, type MeetGround, type MeetSpot, type Whereabouts,
 } from '../../src/world/creatures/meet'
 import { planTropicSea } from '../../src/world/creatures/seaFauna/world'
@@ -35,7 +35,7 @@ import { sharedTerrain } from './sharedTerrain'
 import { params } from '../../shared/params'
 import { namesItsOwnWorld } from '../../src/core/publicWorlds'
 import { LINK_HOUR, clockOf, linkHour, planetHourFor, readLinkStart, type LinkWorld } from '../../src/world/linkStart'
-import type { MeetStart } from '../../src/world/Terrain'
+import type { MeetPose, MeetStart } from '../../src/world/Terrain'
 import { hourWhere } from '../../src/world/sky/hourWhere'
 import { sunWhere } from '../../src/world/sky/sunWhere'
 import { sunDayEpoch, sunTimeOfDay } from '../../src/world/sky/skyParams'
@@ -47,7 +47,7 @@ import { freshwaterLakesOf } from '../../src/world/terrain/forestLayout'
 import { usesGlacialBasinPasses } from '../../src/world/terrain/worldTraits'
 import { ChaseCamera, camClearance, camDistance, camFov, camHeight, camOffset, camZoomFar, type CameraVehicle } from '../../src/core/ChaseCamera'
 import type { Game } from '../../src/core/Game'
-import { LINK_HOLD_MOVE, LINK_HOLD_PLACED, linkCameraHold } from '../../src/core/linkCamera'
+import { LINK_HOLD_MOVE, LINK_HOLD_PLACED, LINK_POSE_CLEAR, LINK_POSE_STILL, linkCameraHold } from '../../src/core/linkCamera'
 import { RAPIER, initPhysics } from '../../src/core/physics'
 import type { Terrain } from '../../src/world/Terrain'
 import { planetById } from '../../src/world/planetRecipes'
@@ -305,6 +305,48 @@ describe('the room an animal is given', () => {
     const plain = meetFind({ ...still, after: undefined }, open)!.spot!, same = meetFind(still, open)!.spot!
     expect(same.look).toBe(plain.look)
     expect(same.x).toBe(plain.x)
+  })
+
+  // The bug it catches: the specks of preview rounds 20 and 21. A jerboa, a prairie dog and the Badlands owl, met from behind
+  // the vehicle like a deer, stood under 3% of the picture's height. And the lead's limits on the cure: the lens in no trunk
+  // or rock, the other side of the animal before today's picture, and today's picture where neither will do.
+  it('meets an animal under 0.6 m tall with a lens that stands beside it, the vehicle whole behind it', () => {
+    const owl = { x: 0, y: 0, z: 0, hx: 1, hz: 0, tall: meetTall('burrowing-owl')! }
+    expect(owl.tall).toBeLessThan(.6)
+    for (const aspect of [MEET_ASPECT, .46]) {
+      const spot = meetFind(owl, open, false, aspect)!.spot!, pose = spot.pose!
+      expect(spot.by).toBe('near')
+      expect(pose, 'a lens of its own').toBeDefined()
+      expect(spot.seen).toBe(true)
+      // The animal: 12 to 20% of the height, its feet over what covers the foot of the picture, well inside its width.
+      const foot = meetThrough(pose, 0, 0, 0, aspect), head = meetThrough(pose, 0, owl.tall, 0, aspect)
+      expect(foot.ahead).toBeGreaterThan(.4)
+      expect(head.up - foot.up).toBeGreaterThan(.12)
+      expect(head.up - foot.up).toBeLessThan(.2)
+      expect(foot.up).toBeGreaterThan(meetFloor(aspect))
+      expect(Math.abs(foot.at - .5)).toBeLessThan(.3)
+      // The vehicle: beyond it, as far from it as any animal keeps one, over its feet in the picture and its roof under the top.
+      expect(Math.hypot(spot.x, spot.z)).toBeGreaterThanOrEqual(MEET_CLOSEST - .01)
+      const wheels = meetThrough(pose, spot.x, spot.y, spot.z, aspect), roof = meetThrough(pose, spot.x, spot.y + 2, spot.z, aspect)
+      expect(wheels.ahead).toBeGreaterThan(foot.ahead + 3)
+      expect(wheels.up).toBeGreaterThan(foot.up)
+      expect(roof.up).toBeLessThan(.95)
+      expect(Math.abs(wheels.at - .5)).toBeLessThan(.3)
+      // The lens: over the ground by more than its near plane reaches.
+      expect(pose.y).toBeGreaterThan(pose.near * 2)
+    }
+    // A rock where that lens stands: it stands elsewhere, and in no rock.
+    const first = meetFind(owl, open)!.spot!.pose!
+    const rock: MeetGround = { ...open, clear: (x, z, r) => Math.hypot(x - first.x, z - first.z) >= r + .2 }
+    const other = meetFind(owl, rock)!.spot!.pose!
+    expect(other, 'a lens on the other side').toBeDefined()
+    expect(Math.hypot(other.x - first.x, other.z - first.z)).toBeGreaterThanOrEqual(MEET_PORTRAIT_GIRTH + .2 - .01)
+    // Rocks all round it for two metres: today's picture from behind the vehicle, and no lens of its own.
+    const walled = meetFind(owl, { ...open, clear: (x, z, r) => r > 1 || Math.hypot(x, z) > 2 + r })!.spot!
+    expect(walled.pose).toBeUndefined()
+    expect(walled.seen).toBe(true)
+    // A deer is met as it was.
+    expect(meetFind({ ...owl, tall: 1.07 }, open)!.spot!.pose).toBeUndefined()
   })
 
   // The bug it catches: preview round 21's black bear. The lens of a 16 m arm stood in a fir, and the fir's needles were
@@ -595,6 +637,59 @@ describe('the hold on a link\'s picture', () => {
     expect(camera.calls.filter(call => call === 'let go')).toEqual(['let go'])
     hold.step(.02, 8, 50, 50)
     expect(camera.calls.filter(call => call === 'let go').length).toBe(1)
+  })
+
+  // The bug it catches: a lens that stayed where it was planned while its jerboa hopped out of the picture; a view that did not
+  // come back to the vehicle when the player drove; a lens under the ground; and motion where the player asked for less.
+  it('moves a lens of its own with its animal, lets it go at the first touch, and stands still where motion is reduced', () => {
+    const made = (world: Parameters<typeof linkCameraHold>[2]) => {
+      const poses: MeetPose[] = []
+      let held = false, freed = 0
+      const camera = {
+        holdArm: () => { held = true }, holdLine: () => { held = true }, releaseArm: () => { held = false; freed++ },
+        get armHeld() { return held }, holdPose: (pose: MeetPose | undefined) => { if (pose) poses.push({ ...pose }) },
+      }
+      return { poses, hold: linkCameraHold(camera, () => 0, world), freed: () => freed }
+    }
+    const pose = { x: 1, y: .1, z: 0, yaw: 0, pitch: 0, near: .1 }, animal = { x: 0, y: 0, z: 0 }
+    const a = made({ ground: () => 0 })
+    a.hold.take({ heading: 0, pose, animal }, 0)
+    expect(a.hold.posed).toBe(true)
+    // Touched during the arrival, before the vehicle is put at the start: held.
+    a.hold.step(.02, 0, 300, 0, true, animal)
+    expect(a.hold.held).toBe(true)
+    a.hold.step(.02, 1, 6, 0, false, animal)
+    // The animal goes two metres east in two seconds: the lens goes with it, eased, never under the ground, and no frame jumps.
+    const before = a.poses.length
+    for (let i = 1; i <= 100; i++) a.hold.step(.02, 1, 6, 0, false, { x: .02 * i, y: 0, z: 0 })
+    const last = a.poses[a.poses.length - 1]
+    expect(last.x).toBeGreaterThan(2.8)
+    expect(last.x).toBeLessThan(3.01)
+    for (let i = before; i < a.poses.length; i++) {
+      expect(a.poses[i].y).toBeGreaterThanOrEqual(LINK_POSE_CLEAR - 1e-9)
+      expect(Math.abs(a.poses[i].x - a.poses[i - 1].x)).toBeLessThan(.05)
+    }
+    expect(a.freed()).toBe(0)
+    // The first touch of the controls: let go, once.
+    a.hold.step(.02, 1, 6, 0, true, { x: 2, y: 0, z: 0 })
+    expect(a.hold.held).toBe(false)
+    expect(a.freed()).toBe(1)
+    // Reduced motion: further off on the same line from the animal's feet, and it stays there whatever the animal does.
+    const s = made({ ground: () => 0, still: () => true })
+    s.hold.take({ heading: 0, pose: { ...pose, y: .4 }, animal }, 0)
+    s.hold.step(.02, 1, 6, 0, false, animal)
+    for (let i = 1; i <= 50; i++) s.hold.step(.02, 1, 6, 0, false, { x: .02 * i, y: 0, z: 0 })
+    for (const stood of s.poses) {
+      expect(stood.x).toBeCloseTo(LINK_POSE_STILL, 9)
+      expect(stood.y).toBeCloseTo(.4 * LINK_POSE_STILL, 9)
+    }
+    // A rock where it has to follow: it lets go and never stands in it.
+    const r = made({ ground: () => 0, clear: x => x < 2 })
+    r.hold.take({ heading: 0, pose, animal }, 0)
+    r.hold.step(.02, 1, 6, 0, false, animal)
+    for (let i = 1; i <= 100; i++) r.hold.step(.02, 1, 6, 0, false, { x: .02 * i, y: 0, z: 0 })
+    expect(r.freed()).toBe(1)
+    for (const stood of r.poses) expect(stood.x).toBeLessThan(2)
   })
 
   it('ends when the player looks, measures across a world\'s seam, and does not wait for ever to be put at the start', () => {
@@ -1318,5 +1413,57 @@ describe('in the worlds the table names', () => {
       // A dolphin is in open water, so a vehicle that floats starts on it.
       expect(home.ground.liquidHeightAt(got.spot!.x, got.spot!.z)).toBeGreaterThan(home.ground.heightAt(got.spot!.x, got.spot!.z) + MEET_DRAUGHT)
     }
+  })
+})
+
+describe('a lens of its own on the real camera', () => {
+  beforeAll(initPhysics)
+
+  // The bug it catches: a view that jumps when a link's portrait is let go, a camera left standing beside the animal after the
+  // player has taken the controls, or a near plane left a hand's width from the lens for the rest of the visit.
+  it('stands where it is put, and eases back to the vehicle\'s own camera with no jump when it is let go', () => {
+    const dt = 1 / 50
+    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
+    const lens = new THREE.PerspectiveCamera(camFov.def.default, MEET_ASPECT, .5, 2000)
+    const game = { camera: lens, world, input: { suspended: false } } as unknown as Game
+    const terrain = { heightAt: () => 0, liquidHeightAt: () => -Infinity, size: 2048 } as unknown as Terrain
+    const chase = new ChaseCamera(game, terrain)
+    const velocity = { x: 0, y: 0, z: 0 }, object = new THREE.Object3D()
+    const vehicle = {
+      kind: 'buggy', camOffset: camOffset.def.default, object, zorb: { active: false, radius: 0 }, teleportSeq: 0,
+      body: { isValid: () => true, linvel: () => velocity },
+    } as unknown as CameraVehicle
+    object.position.set(0, MEET_RIDE, 0)
+    object.updateMatrixWorld(true)
+    chase.setVehicle(vehicle)
+    chase.update(dt)
+    // The vehicle faces -Z and its camera is behind it toward +Z. The lens stands low between them, looking the same way.
+    chase.holdArm(MEET_CAMERA_BACK)
+    chase.holdLine(0)
+    chase.holdPose({ x: .4, y: .35, z: 6, yaw: 0, pitch: -.1, near: .1 })
+    for (let i = 0; i < 25; i++) chase.update(dt)
+    lens.updateMatrixWorld(true)
+    expect(lens.position.distanceTo(new THREE.Vector3(.4, .35, 6))).toBeLessThan(1e-6)
+    const line = lens.getWorldDirection(new THREE.Vector3())
+    expect(line.z).toBeCloseTo(-Math.cos(.1), 5)
+    expect(line.y).toBeCloseTo(-Math.sin(.1), 5)
+    expect(lens.near).toBeCloseTo(.1, 6)
+    expect(chase.armHeld).toBe(true)
+    // Let go: no frame moves the lens far, and it ends behind the vehicle at the camera's own height and near plane.
+    chase.releaseArm()
+    const was = lens.position.clone()
+    let most = 0
+    for (let i = 0; i < 150; i++) {
+      chase.update(dt)
+      most = Math.max(most, lens.position.distanceTo(was))
+      was.copy(lens.position)
+    }
+    expect(most).toBeLessThan(.3)
+    expect(chase.armHeld).toBe(false)
+    expect(lens.position.z).toBeGreaterThan(7)
+    expect(lens.position.y).toBeGreaterThanOrEqual(camClearance.def.default - 1e-6)
+    expect(lens.near).toBeGreaterThan(.3)
+    chase.dispose()
+    world.free()
   })
 })
