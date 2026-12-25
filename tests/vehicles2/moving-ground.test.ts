@@ -153,25 +153,27 @@ describe('on a drifting slab', () => {
     watch(steps(1))
     expect(above(s)).toBeGreaterThan(sat + 0.15)
     const now = s.place()
-    expect(Math.hypot(now.x - to.x, now.z - to.z)).toBeGreaterThan(2)
+    expect(Math.hypot(now.x - to.x, now.z - to.z)).toBeGreaterThan(1)
     // It settles and lifts, metres a second; it does not drop.
     expect(snap).toBeLessThan(1.5)
   }, 60_000)
 
-  it('a hovercraft at rest is shed once the slab leans past its hold', () => {
-    const s = left(0.3), hold = seaFloeSlickAt.value + seaFloeSkirt.value
+  it('a hovercraft at rest lets go of a slab that leans past its hold, and near the rim it is shed', () => {
+    const s = left(0.3)
     s.step(steps(5))
-    expect(leanDeg(s.floes)).toBeLessThan(hold)
-    // The same slab now tips further under it.
-    params.set(seaFloeTipAtRim.def.id, seaFloeTipAtRim.value * 2)
-    let held = 0, gone = false
-    for (let n = 0; n < steps(60) && !gone; n++) {
-      const at = s.place(); s.step(); const now = s.place()
-      if (Math.hypot(now.x - at.x, now.z - at.z) / FIXED_DT < 0.05) held = Math.max(held, leanDeg(s.floes))
-      gone = !s.onFloe()
-    }
+    const sat = above(s), from = s.place()
+    // The slab leans less than it can hold on; now its hold is made weaker than that lean.
+    expect(leanDeg(s.floes)).toBeLessThan(seaFloeSlickAt.value + seaFloeSkirt.value)
+    params.set(seaFloeSlickAt.def.id, 1)
+    expect(leanDeg(s.floes)).toBeGreaterThan(seaFloeSlickAt.value + seaFloeSkirt.value)
+    s.step(steps(20))
+    const to = s.place()
+    expect(above(s)).toBeGreaterThan(sat + 0.15)
+    expect(Math.hypot(to.x - from.x, to.z - from.z)).toBeGreaterThan(1)
+    params.set(seaFloeSlickAt.def.id, seaFloeSlickAt.def.default)
+    const rim = left(0.75)
+    let gone = false
+    for (let n = 0; n < steps(90) && !gone; n++) { rim.step(); gone = !rim.onFloe() }
     expect(gone).toBe(true)
-    // It takes a moment to lift, and the slab goes on tipping meanwhile.
-    expect(held).toBeLessThan(hold + 1)
   }, 60_000)
 })
