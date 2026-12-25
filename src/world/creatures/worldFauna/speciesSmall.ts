@@ -41,6 +41,9 @@ export const COTTONTAIL: SpeciesSpec = {
 // A kit has a shorter barrel and stands lower even after allowing for size.
 const KIT: SpeciesSpec = {
   ...COTTONTAIL,
+  // Shorter hops let the kit keep pace without overextending its forelegs.
+  walk: { ...COTTONTAIL.walk, stride: .31 },
+  fast: { ...COTTONTAIL.fast, stride: .44 },
   legs: pair(
     { hipX: .067, hipY: .102, upper: .058, lower: .059, cannon: .023, ankle: .008, footX: .032, fore: true },
     { hipX: -.075, hipY: .088, upper: .064, lower: .073, cannon: .029, ankle: .011, footX: -.09, fore: false },
