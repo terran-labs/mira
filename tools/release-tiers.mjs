@@ -138,7 +138,7 @@ export function nexusCaveReportPath(commit, repoDir = REPO_ROOT) {
 /** The commands that produce the cave driving report, for the lines a promotion prints when it has none. */
 export function nexusCaveHowTo(commit, path) {
   return [
-    `  on Nexus:   python3 ~/mira-runner/nexus-queue.py add run ${commit} cave-drive-report --limit 1200 -- 'bash "$HOME/mira-runner/nexus-cave.sh"'`,
+    `  on Nexus:   python3 ~/mira-runner/nexus-queue.py add --base --by <your thread id> run ${commit} cave-drive-report --limit 1200 -- 'bash "$HOME/mira-runner/nexus-cave.sh"'`,
     '              python3 ~/mira-runner/nexus-queue.py wait <the id it prints>',
     `  then pull:  ~/mira-queue/suites/cave-drive-report-${commit}.json from Nexus (node_transfer) to`,
     `              ${path}`,
@@ -731,14 +731,20 @@ export function hasSweepsScript(packageJsonText) {
  * The long sweeps (`npm run test:sweeps`, the cases held behind MIRA_LONG_SWEEPS=1) as one report
  * line for a promotion, read from the result saved for the commit. Always a report: NOTE when they
  * passed, LOOK when they failed, were never run, or the result is for another commit. A commit
- * from before the script existed has nothing to run, and says so.
+ * from before the script existed has nothing to run, and says so. `present` is true, false, or
+ * null when git on this machine cannot read the commit: that is not "no script", so without a
+ * saved pass it reads as not passed.
  */
 export function readSweepsResult(result, { commit, present = true, path = '<file>' }) {
   const name = 'long-sweeps'
-  if (!present) return { name, ok: true, counted: 'not present at this commit (no npm run test:sweeps)' }
+  if (present === false) return { name, ok: true, counted: 'not present at this commit (no npm run test:sweeps)' }
   const look = (counted, reason) => ({ name, ok: false, counted, reason })
   const how = `node tools/release-tiers.mjs sweeps --commit ${commit || '<commit>'} --result ${path}`
-  if (!result || typeof result !== 'object') return look('no saved result', `never run for this commit; to run them: ${how}`)
+  if (!result || typeof result !== 'object') {
+    return look('no saved result', present === null
+      ? `git on this machine cannot read ${commit || 'the commit'}, so nothing here says whether it has sweeps; to run them: ${how}`
+      : `never run for this commit; to run them: ${how}`)
+  }
   if (result.tier !== 'sweeps' || result.format !== RECEIPT_FORMAT) return look('unreadable result', 'the file is not a sweeps result')
   if (!commit || result.commit !== commit) return look('another commit', `saved for ${result.commit}, not ${commit || 'this build'}`)
   const c = result.check
@@ -752,12 +758,30 @@ export function readSweepsResult(result, { commit, present = true, path = '<file
  * approver cannot miss (the coordinator, 24 December 2026). It shows and does not refuse, unless
  * MIRA_SWEEPS_REQUIRED=1 says a promotion needs their pass.
  */
-export function sweepsVerdict(entry, { required = false } = {}) {
-  const none = /^not present at this commit/.test(entry?.counted ?? '')
-  if (entry?.ok) return { ok: true, refuse: false, line: none ? 'LONG SWEEPS: none at this commit, nothing to run.' : `LONG SWEEPS: passed on this build (${entry.counted}).` }
+export function sweepsVerdict(entry, { required = false, promoting = true } = {}) {
+  if (entry?.ok) return { ok: true, refuse: false, line: sweepsAbsent(entry) ? 'LONG SWEEPS: none at this commit, nothing to run.' : `LONG SWEEPS: passed on this build (${entry.counted}).` }
   const what = entry ? `${entry.counted}${entry.reason ? `; ${entry.reason}` : ''}` : 'the receipt says nothing about them'
-  const rule = required ? 'This promotion is refused (MIRA_SWEEPS_REQUIRED=1).' : 'Shown, not refused: MIRA_SWEEPS_REQUIRED=1 makes this a refusal.'
-  return { ok: false, refuse: required, line: `LONG SWEEPS: NOT PASSED ON THIS BUILD (${what}). ${rule}` }
+  // The setting refuses a promotion. A run of the tier that promotes nothing (the M5's) only says so.
+  const rule = !required ? 'Shown, not refused: MIRA_SWEEPS_REQUIRED=1 makes this a refusal.'
+    : promoting ? 'This promotion is refused (MIRA_SWEEPS_REQUIRED=1).'
+      : 'A promotion of this build will be refused (MIRA_SWEEPS_REQUIRED=1).'
+  return { ok: false, refuse: required && promoting, line: `LONG SWEEPS: NOT PASSED ON THIS BUILD (${what}). ${rule}` }
+}
+
+const sweepsAbsent = (entry) => /^not present at this commit/.test(entry?.counted ?? '')
+
+/**
+ * The long sweeps of a build as they stand on this machine now. The fault this closes (#1103,
+ * review): the machine that made the receipt wrote "not present at this commit" whenever its git
+ * could not read the commit, and the promotion repeated that as "nothing to run" for a build
+ * whose sweeps exist and never ran. So: the saved result file when there is one; else the
+ * receipt's entry only when it is a real pass; else the question is asked again here.
+ * `fileResult` is the parsed file, or null when there is no file.
+ */
+export function currentSweeps({ receiptEntry, fileResult, commit, present, path = '<file>' }) {
+  if (fileResult) return readSweepsResult(fileResult, { commit, present, path })
+  if (receiptEntry?.ok && !sweepsAbsent(receiptEntry)) return receiptEntry
+  return readSweepsResult(null, { commit, present, path })
 }
 
 /** Where the core browser checks' result for a commit is kept: beside the tier receipts. */
@@ -1472,6 +1496,17 @@ async function runProductionTier(opts) {
   const full = !opts.only.length
   // What this run tests, read from the copy itself before the first check.
   const content = hashFrozenCopy(frozenDir)
+  // The long sweeps of this exact build, as they stand now, in the one line a promotion prints.
+  // Asked the same way whether the tier reads a receipt or runs the checks (#1103, review).
+  const promoting = Boolean(opts.requireReceipt) || process.env.MIRA_TIER_PROMOTING === '1'
+  const sweepsRequired = process.env.MIRA_SWEEPS_REQUIRED === '1'
+  const sweepsFile = opts.sweepsResult ? resolve(opts.sweepsResult) : receiptPath ? sweepsResultPath(dirname(receiptPath), commit) : ''
+  const sweepsNow = (receiptEntry) => sweepsVerdict(currentSweeps({
+    receiptEntry,
+    // A file that is there and cannot be read is an unreadable result, not a missing one.
+    fileResult: sweepsFile && existsSync(sweepsFile) ? (readJson(sweepsFile) ?? {}) : null,
+    commit, present: sweepsPresentAt(commit), path: sweepsFile || '<file>',
+  }), { required: sweepsRequired, promoting })
 
   if (receiptPath && !opts.force && full && existsSync(receiptPath)) {
     const saved = readJson(receiptPath)
@@ -1481,13 +1516,9 @@ async function runProductionTier(opts) {
     if (check.valid) {
       console.log(formatSummary({ ...saved, fromReceipt: true, promoting: opts.requireReceipt }))
       if (madeBy.look) console.log(`${madeBy.look}\n${opts.requireReceipt ? 'READ THIS' : 'READ BEFORE PROMOTING'}: the line above.`)
-      // The long sweeps of this exact build, as they stand now: the result beside the receipt
-      // when there is one (they may have finished after the receipt was made), else the receipt's.
-      const sweepsFile = opts.sweepsResult ? resolve(opts.sweepsResult) : sweepsResultPath(dirname(receiptPath), commit)
-      const sweeps = existsSync(sweepsFile)
-        ? readSweepsResult(readJson(sweepsFile), { commit, present: sweepsPresentAt(commit), path: sweepsFile })
-        : (saved.reports ?? []).find((r) => r.name === 'long-sweeps')
-      const verdict = sweepsVerdict(sweeps, { required: process.env.MIRA_SWEEPS_REQUIRED === '1' })
+      // The result beside the receipt when there is one (the sweeps may have finished after the
+      // receipt was made), else the receipt's own entry when that is a real pass.
+      const verdict = sweepsNow((saved.reports ?? []).find((r) => r.name === 'long-sweeps'))
       console.log(verdict.line)
       return verdict.refuse ? 1 : 0
     }
@@ -1503,6 +1534,13 @@ async function runProductionTier(opts) {
       `Read every LOOK line it prints, then carry ${id || '<id>'}.json (and ${id || '<id>'}.json.frame-cost.md) to ${receiptPath ? dirname(receiptPath) : 'the tiers folder'} here.\n` +
       'MIRA_PRODUCTION_TIER_ON_MAC=<reason> runs them on this machine instead.')
     return 1
+  }
+
+  // A promotion that needs the sweeps' pass is refused here, before the first check, not after
+  // forty minutes of them.
+  if (full && promoting && sweepsRequired) {
+    const verdict = sweepsNow()
+    if (verdict.refuse) { console.log(`${verdict.line}\nNo check was started.`); return 1 }
   }
 
   const selected = full ? [...REQUIRED_PRODUCTION_CHECKS] : opts.only
@@ -1695,8 +1733,7 @@ async function runProductionTier(opts) {
     if (withReports) { savedReports.push({ ...timings, ...(kept ? { kept } : {}) }); frameCostTable = markdown && kept ? markdown + keptLine : markdown }
   }
   // The long sweeps ran, or did not, when the beta was cut. Their state is one report line here.
-  const sweepsPath = opts.sweepsResult ? resolve(opts.sweepsResult) : receiptPath ? sweepsResultPath(dirname(receiptPath), commit) : ''
-  if (withReports) savedReports.push(readSweepsResult(sweepsPath ? readJson(sweepsPath) : null, { commit, present: sweepsPresentAt(commit), path: sweepsPath || '<file>' }))
+  if (withReports) savedReports.push(readSweepsResult(sweepsFile ? readJson(sweepsFile) : null, { commit, present: sweepsPresentAt(commit), path: sweepsFile || '<file>' }))
   const code = await finishProductionTier({
     report,
     receiptPath: writeTo,
@@ -1706,7 +1743,11 @@ async function runProductionTier(opts) {
     runReport: withReports ? (timeoutMs) => caveDriveReportFor(commit, id || 'frozen', timeoutMs, opts.nexusCave) : null,
     reportTimeoutS: envSeconds('MIRA_CAVE_REPORT_TIMEOUT_S', CAVE_REPORT_TIMEOUT_S),
   })
-  return refused ? 1 : code
+  if (!full) return code
+  // The same line a promotion from a receipt prints, on the path that ran the checks.
+  const verdict = sweepsNow()
+  console.log(verdict.line)
+  return refused || verdict.refuse ? 1 : code
 }
 
 /**
@@ -1771,8 +1812,15 @@ async function runBrowserCoreCommand(opts) {
   return check.ok ? 0 : 1
 }
 
-/** Whether `npm run test:sweeps` exists at a commit. A commit git cannot read has none. */
+/**
+ * Whether `npm run test:sweeps` exists at a commit: true, false, or null when git here cannot
+ * read the commit. "Cannot read" is not "no": a machine that never fetched the commit must not
+ * report that there was nothing to run.
+ */
 function sweepsPresentAt(commit) {
+  if (!commit) return null
+  const found = spawnSync('git', ['-C', REPO_ROOT, 'cat-file', '-e', `${commit}^{commit}`], { encoding: 'utf8', timeout: GIT_STEP_TIMEOUT_MS })
+  if (found.status !== 0) return null
   const shown = spawnSync('git', ['-C', REPO_ROOT, 'show', `${commit}:package.json`], { encoding: 'utf8', timeout: GIT_STEP_TIMEOUT_MS })
   return shown.status === 0 && hasSweepsScript(shown.stdout)
 }
@@ -1788,7 +1836,7 @@ async function runSweepsCommand(opts) {
   if (found.status !== 0) { console.error(`${opts.commit} is not a commit in this repository`); return 2 }
   const commit = found.stdout.trim()
   const resultPath = resolve(opts.result)
-  if (!sweepsPresentAt(commit)) {
+  if (sweepsPresentAt(commit) === false) {
     console.log(`The long sweeps (npm run test:sweeps) are not present at ${commit}: nothing to run.`)
     return 0
   }

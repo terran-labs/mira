@@ -647,7 +647,7 @@ else
     # one line whether they passed on this build.
     if git show "$COMMIT_FULL:package.json" 2>/dev/null | grep -q '"test:sweeps"'; then
       echo "YOUR STEP NOW: queue the long sweeps for this commit on Nexus, in turn (never 'first', never on this Mac), under your own thread id:"
-      echo "  python3 ~/mira-runner/nexus-queue.py add --by <your thread id> run $COMMIT_FULL long-sweeps --limit 2000 -- 'node tools/release-tiers.mjs sweeps --commit $COMMIT_FULL --result \"\$HOME/mira-queue/suites/sweeps-$COMMIT_FULL.json\"'"
+      echo "  python3 ~/mira-runner/nexus-queue.py add --base --by <your thread id> run $COMMIT_FULL long-sweeps --limit 2000 -- 'node tools/release-tiers.mjs sweeps --commit $COMMIT_FULL --result \"\$HOME/mira-queue/suites/sweeps-$COMMIT_FULL.json\"'"
       echo "Send the result line to the coordinator, and put the result file here as ../Syn3h-stable/tiers/sweeps-$COMMIT_FULL.json: the promotion states whether they passed on this build."
     else
       echo "The long sweeps (npm run test:sweeps) are not present at $COMMIT: nothing to queue."

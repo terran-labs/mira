@@ -38,27 +38,35 @@ shared heavy slots, not the unit suite, were what made releases slow.
   queuing them is a step, not a suggestion (the coordinator, 24 December 2026). After `BETA OK`
   the release operator queues them on Nexus for the beta's commit, in turn (never `first`, never
   on the Mac), under the operator's own thread id, with the line `release.sh --beta` prints:
-  `python3 ~/mira-runner/nexus-queue.py add --by <thread id> run <commit> long-sweeps --limit 2000
+  `python3 ~/mira-runner/nexus-queue.py add --base --by <thread id> run <commit> long-sweeps --limit 2000
   -- 'node tools/release-tiers.mjs sweeps --commit <commit> --result
   "$HOME/mira-queue/suites/sweeps-<commit>.json"'`. The operator sends the result line to the
   coordinator and puts the result file at `../Syn3h-stable/tiers/sweeps-<commit>.json` on the
   release machine (and beside the receipt on the M5 when the tier runs after them). It never
-  blocks the beta. At a promotion the tier states whether the sweeps ran and passed on that exact
+  blocks the beta. `--base` keeps the job from being skipped as stale: the release's record
+  commit moves the branch a minute after the beta, and a later beta's sweeps would otherwise
+  replace it. At a promotion the tier states whether the sweeps ran and passed on that exact
   build, in one line that begins `LONG SWEEPS:`; not run or failed reads `NOT PASSED ON THIS
-  BUILD`. That line shows and does not refuse. `MIRA_SWEEPS_REQUIRED=1` makes it a refusal; the
-  setting is off until the coordinator turns it on. The tier's own report line reads `NOTE` when
+  BUILD`. It prints that line whether it reads the M5's receipt or runs the checks itself, from
+  the result file beside the receipt, else from a real pass in the receipt. A receipt that says
+  there were none is asked again on the release machine, and a commit git cannot read counts as
+  not passed. That line shows and does not refuse. `MIRA_SWEEPS_REQUIRED=1` makes it a refusal
+  of a promotion, before any check starts; a run that promotes nothing only says a promotion
+  will be refused. The setting is off until the coordinator turns it on. The tier's own report line reads `NOTE` when
   they passed and `LOOK` when they failed or were never run. A commit from before the script
   existed says the sweeps are not present.
-  Queued sweeps wait for the night unless an operator adds them sooner (the owner's night rule),
-  so a promotion on the day of its beta shows `LOOK` for them; that is the rule working, not a
-  fault.
+  The thread id must stand on the queue's `operator` list. The queue holds a long measurement
+  until midnight (the owner's night rule) and does not hold an operator's job; this one asks for
+  2,000 s, so under any other id it waits for the night and a promotion on the day of its beta
+  shows `NOT PASSED ON THIS BUILD`.
 - **Production:** seven checks, once, on the exact beta build: the saved core browser result for
   the build's commit, the nothing-built-in-play probe with the GL error probe on WebGL 2 (and a
   report of the same probe at Ultra with a second world, about three minutes), the frame cost tool's error verdict,
   the vehicle switch cost, the latency smoke, the runtime assets check and the reconnect check.
   The tier reads the core browser result and refuses when it is missing, failed or for another
   commit, printing the command that produces it.
-- **Frame cost: errors block, timings report** (the owner's ruling, 24 December 2026, #1103).
+- **Frame cost: errors block, timings report** (the owner took the timings out of the verdict;
+  the coordinator ruled that errors keep blocking; both 24 December 2026, #1103).
   `tools/quality-frame-cost.mjs` fails on an uncaught page error or a WebGL error at any of the
   six levels, on WebGPU and WebGL 2, and nothing else in the tier draws Low or Ultra. So the
   tool's error verdict stays a required check before the receipt: it passes when the tool ends
@@ -75,7 +83,7 @@ shared heavy slots, not the unit suite, were what made releases slow.
   cave drive sweep's (`tools/cave-drive-report.ts`: every wheeled vehicle into every cave mouth
   on 14 worlds, #720, from the frozen release's commit), which is read as well. That sweep is
   minutes of physics and runs on Nexus, never on the machine that runs the tier (the M5) and
-  never on the release Mac (#1050): queue it before the promotion with `python3 ~/mira-runner/nexus-queue.py add run <commit> cave-drive-report
+  never on the release Mac (#1050): queue it before the promotion with `python3 ~/mira-runner/nexus-queue.py add --base --by <thread id> run <commit> cave-drive-report
   --limit 1200 -- 'bash "$HOME/mira-runner/nexus-cave.sh"'`, then pull
   `~/mira-queue/suites/cave-drive-report-<commit>.json` to `../Syn3h-stable/nexus-suites/`
   beside the checkout that runs the tier, which is on the M5 (or name the file with
