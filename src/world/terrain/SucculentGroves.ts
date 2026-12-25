@@ -306,7 +306,7 @@ class GeoAcc {
     maxWidth: number,
     thickness: number,
     droop: number,
-    segs: number,
+    near: boolean,
     baseCol: [number, number, number],
     midCol: [number, number, number],
     tipCol: [number, number, number],
@@ -344,24 +344,21 @@ class GeoAcc {
         col,
       }
     }
-    if (segs === 2) {
-      // Keep the arch and both faces. Each side needs just two shoulders
-      // between the base and the pointed tip, joined across the midrib.
-      const root = slice(0), lower = slice(0.3), mid = slice(0.5), upper = slice(0.72), tip = slice(1)
-      for (const [side, a, b] of [['left', mid.top, mid.bot], ['right', mid.bot, mid.top]] as const) {
-        this.tri(root[side], a, lower[side], root.col, mid.col, lower.col)
-        this.tri(lower[side], a, upper[side], lower.col, mid.col, upper.col)
-        this.tri(upper[side], a, tip[side], upper.col, mid.col, tip.col)
-        this.tri(root[side], lower[side], b, root.col, lower.col, mid.col)
-        this.tri(lower[side], upper[side], b, lower.col, upper.col, mid.col)
-        this.tri(upper[side], tip[side], b, upper.col, tip.col, mid.col)
-      }
-      return
-    }
+    const segs = 4
     const rings = []
     for (let i = 0; i <= segs; i++) rings.push(slice(i / segs))
     for (let i = 0; i < segs; i++) {
       const r0 = rings[i], r1 = rings[i + 1]
+      if (!near) {
+        // The two diagonals of the diamond carry the arch and the spread.
+        // Only the low outer blades show the rib where it meets the trunk.
+        if (i > 0 || pitch < 0.45)
+          this.quad(r0.bot, r0.top, r1.top, r1.bot, r0.col, r0.col, r1.col, r1.col)
+        if (i === 0) this.tri(r0.left, r1.right, r1.left, r0.col, r1.col, r1.col)
+        else if (i === segs - 1) this.tri(r0.left, r0.right, r1.left, r0.col, r0.col, r1.col)
+        else this.quad(r0.left, r0.right, r1.right, r1.left, r0.col, r0.col, r1.col, r1.col)
+        continue
+      }
       this.quad(r0.left, r0.top, r1.top, r1.left, r0.col, r0.col, r1.col, r1.col)
       this.quad(r0.top, r0.right, r1.right, r1.top, r0.col, r0.col, r1.col, r1.col)
       this.quad(r0.right, r0.bot, r1.bot, r1.right, r0.col, r0.col, r1.col, r1.col)
@@ -406,7 +403,7 @@ export function buildSucculentGeometries(kind: SucculentKind): {
         const pitch = 0.24 + f * 0.92
         const len = (1.05 - 0.48 * f) * 3.6
         const wid = (0.95 - 0.35 * f) * 1.15
-        acc.blade([0, 0.9 + f * 0.7, 0], yaw, pitch, len, hi ? wid : wid * 1.12, 0.34, 0.16, hi ? 4 : 2, jadeBase, jadeMid, roseTip)
+        acc.blade([0, 0.9 + f * 0.7, 0], yaw, pitch, len, wid, 0.34, 0.16, hi, jadeBase, jadeMid, roseTip)
       }
     } else {
       // Sculpted giant jade-paddle canopy: swollen bottle-caudex trunk up to 3.8 m, smooth arms,
