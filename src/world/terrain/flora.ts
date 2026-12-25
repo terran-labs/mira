@@ -176,12 +176,13 @@ export class Builder {
   private foot = 0
   private readonly invRoot: number
   /**
-   * `root` is the height in metres over which a plant fades in from the ground's colour.
+   * `root` is the height in metres over which a plant fades in from the ground's colour. 0: it never
+   * does, however deep its foot is buried, but for what `earth` gives back.
    * `earth` on a vertex keeps that much of the ground's colour above the root too, for
    * stalks that should look like they are made of the soil.
    */
   constructor(private readonly root = 0.18) {
-    this.invRoot = 1 / root
+    this.invRoot = root > 0 ? 1 / root : 0
   }
   /**
    * What follows is one blade or frond of a plant wider than a cell of the track map (swish.ts): it
@@ -193,7 +194,7 @@ export class Builder {
   v(x: number, y: number, z: number, c: THREE.Color, sway: number, tint = 0, glow = 0, earth = 0): void {
     this.pos.push(x, y, z)
     this.col.push(c.r, c.g, c.b)
-    const tRaw = y * this.invRoot
+    const tRaw = this.invRoot > 0 ? y * this.invRoot : 1
     const t = tRaw <= 0 ? 0 : tRaw >= 1 ? 1 : tRaw
     this.shape.push(sway, tint, glow, t * t * (3 - 2 * t) * (1 - earth))
     this.feet.push(this.foot)
@@ -1214,13 +1215,17 @@ const TUSSOCK_TOP = 0.46
  * about one in six is dead, straw its whole length.
  *
  * Every leaf keeps its own colour to its foot (see `reedBed`), and the mound's rim is under the
- * ground, so nothing stands on air: the leaves end in the mound and the mound in the mud. The mound
+ * ground, so nothing stands on air: the leaves end in the mound and the mound in the mud. A leaf starts
+ * at a point, and a point is less than a pixel wide on a phone a few metres off, where whole tufts
+ * hung over their mounds: so the point is buried, and a leaf leaves the mound half as wide as it gets. The mound
  * is the ground's own colour at its rim and darkens softly to its crown under the leaves: dark all
  * over, it read as a hole in the crust. The far shape keeps the mound, the height and the spread in
  * a tenth of the triangles.
  */
 export function mireTussock(far = false): THREE.BufferGeometry {
-  const b = new Builder(REED_FOOT)
+  const b = new Builder(0)
+  /** The buried point of a leaf that leaves the mound `out` from its middle at height `y` and bends first at `to`. */
+  const buried = (ox: number, oz: number, out: number, y: number, to: number[]) => along(ox, oz, out * 2 - to[0], Math.min(0.03, y * 2 - to[1]))
   const thatch = C(0x3a2f1e), crown = C(0x262410)
   const olive = C(0x47501f), sage = C(0x66662f), straw = C(0x8c8050)
   const dead = C(0x77684a), deadTip = C(0xa3936a), lain = C(0x554a33), lainTip = C(0x857755)
@@ -1254,7 +1259,8 @@ export function mireTussock(far = false): THREE.BufferGeometry {
     const a = i / TUSSOCK.skirt * Math.PI * 2 + 0.9 + 0.5 * r01(i + 1, 47), ox = Math.cos(a), oz = Math.sin(a)
     const reach = 0.2 + 0.13 * r01(i + 2, 31), w = 0.011 + 0.005 * r01(i + 3, 59)
     b.blade(ox * reach * 0.6, oz * reach * 0.6)
-    archedLeaf(b, ox, oz, along(ox, oz, 0.04, 0.074), [[reach * 0.5, 0.07 + 0.03 * r01(i + 4, 71), w]], along(ox, oz, reach, 0.004),
+    const over = [reach * 0.5, 0.07 + 0.03 * r01(i + 4, 71), w]
+    archedLeaf(b, ox, oz, buried(ox, oz, 0.04, 0.074, over), [over], along(ox, oz, reach, 0.004),
       [thatch, lain, lainTip], [0, 0.1, 0.12], 0, i % 2 ? CLOSE_LEAF : ZERO_GLOW)
   }
   // This year's: a spiral, so no two leave the crown the same way.
@@ -1268,14 +1274,15 @@ export function mireTussock(far = false): THREE.BufferGeometry {
     const w = 0.0118 + 0.0045 * r01(i + 6, 61)
     const old = i % 6 === 5
     const body = old ? dead : olive, end = old ? deadTip : i % 3 === 1 ? straw : sage, low = old ? thatch : crown
-    const foot = along(ox, oz, 0.025 + 0.03 * (1 - inner), 0.07)
+    const rise = i < TUSSOCK.long ? [reach * 0.24, 0.07 + (h - 0.07) * 0.66, w] : [reach * 0.45, h, w]
+    const foot = buried(ox, oz, 0.025 + 0.03 * (1 - inner), 0.07, rise)
     b.blade(ox * reach * 0.5, oz * reach * 0.5)
     if (i < TUSSOCK.long) {
       // Up, over the top of its arch, and down.
-      archedLeaf(b, ox, oz, foot, [[reach * 0.24, 0.07 + (h - 0.07) * 0.66, w], [reach * 0.6, h, w * 0.8]], along(ox, oz, reach, droop),
+      archedLeaf(b, ox, oz, foot, [rise, [reach * 0.6, h, w * 0.8]], along(ox, oz, reach, droop),
         [low, body, body.clone().lerp(end, 0.45), end], [0, 0.35, 0.75, 1], old ? 0 : 1)
     } else {
-      archedLeaf(b, ox, oz, foot, [[reach * 0.45, h, w]], along(ox, oz, reach, droop),
+      archedLeaf(b, ox, oz, foot, [rise], along(ox, oz, reach, droop),
         [low, body, end], [0, 0.55, 1], old ? 0 : 1, CLOSE_LEAF)
     }
   }

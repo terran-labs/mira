@@ -19,7 +19,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { params, worldLavaAltitude } from '../../shared/params'
 import { mireReedHeight, mireWetland } from '../../shared/previewParams'
 import { applyPlanet } from '../../src/world/planets'
-import { FLORA, MIRE_REED_BAND, MIRE_REED_SLOTS, MIRE_TUSSOCK_BAND, MIRE_TUSSOCK_SLOTS, type Ground, type Plant } from '../../src/world/terrain/flora'
+import { FLORA, MIRE_REED_BAND, MIRE_REED_SLOTS, MIRE_TUSSOCK_BAND, MIRE_TUSSOCK_SLOTS, TUSSOCK, mireTussock, type Ground, type Plant } from '../../src/world/terrain/flora'
 import { GroundCover, layerShapes } from '../../src/world/terrain/groundcover'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -117,6 +117,23 @@ describe('the Mire wetland look (#919)', () => {
     // Inside a stand some cells hold a tussock and some are bare mud.
     expect(grown).toBeGreaterThan(400)
     expect(grown).toBeLessThan(3600)
+  })
+
+  it('roots every leaf of a tussock in its mound at a width a phone can draw', () => {
+    // The leaves began as points on the mound, thinner than a phone's pixel, and whole tufts hung in the air.
+    const g = mireTussock(), at = g.getAttribute('position'), own = g.getAttribute('aShape'), CROWN = 0.08
+    let leaves = 0, narrowest = Infinity
+    for (let i = 0; i < at.count; i += 3) {
+      const t = [0, 1, 2].map((k) => new THREE.Vector3().fromBufferAttribute(at, i + k)).sort((a, b) => a.y - b.y)
+      if (t[0].y > 0 || t[2].y < 0.15) continue
+      const [p, q] = [1, 2].map((k) => t[0].clone().lerp(t[k], (CROWN - t[0].y) / (t[k].y - t[0].y)))
+      narrowest = Math.min(narrowest, p.distanceTo(q))
+      leaves++
+      // The buried end keeps the leaf's own colour, or its foot would be the pale mud's.
+      for (let k = 0; k < 3; k++) expect(own.getW(i + k)).toBe(1)
+    }
+    expect(leaves).toBe(TUSSOCK.leaves)
+    expect(narrowest).toBeGreaterThan(0.008)
   })
 
   it('plants the reeds again along the new shore when the sea moves', () => {
