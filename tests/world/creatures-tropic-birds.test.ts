@@ -10,7 +10,7 @@ import { updateCurve } from '../../src/world/curve'
 import { meetReply, type MeetGround } from '../../src/world/creatures/meet'
 import { TROPIC_SHORE_BIRDS } from '../../src/world/creatures/tropicBirds'
 import { receiveCreatureEvent, resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
-import { flight, flockHeights, flockSize, flockSweep, lingers, weave, type Look } from '../../src/world/creatures/tropicBirds/flight'
+import { flight, skyHeights, skySweep, lingers, weave, type Look } from '../../src/world/creatures/tropicBirds/flight'
 import { createLooks, rests, steep } from '../../src/world/creatures/tropicBirds/look'
 import { beside, notices } from '../../src/world/creatures/tropicBirds/motion'
 import { circuit, couples, crownTop, findShore } from '../../src/world/creatures/tropicBirds/shore'
@@ -34,7 +34,7 @@ import { sharedTerrain } from './sharedTerrain'
 const publicSeed = canonicalSeed('archipelago')
 const day = 1_800_000_000
 afterEach(() => { setDayClock(roomSeconds); setCreatureRoom(undefined); resetCreatureEvents() })
-/** The first bird of the flock, after the pairs of boobies and the tern on its lookout. */
+/** The tern on the wing, after the pairs of boobies and the tern on its lookout. */
 const flier = 2 * couples + 1
 
 function world(seed: number) {
@@ -94,10 +94,10 @@ it.each([publicSeed, 373048, 4242])('keeps the blue feet dry and in sight of a p
     for (const [b] of p.pairs.slice(0, i)) expect(wrapDistance(a.x, a.z, b.x, b.z, data.size)).toBeGreaterThan(1.9)
   })
   expect(structures.overlaps(p.lagoon.x, p.lagoon.z, circuit)).toBe(false)
-  // No tree and no hill where the flock weaves, or it flies over their tops.
-  expect(canopy.every(s => wrapDistance(s.x, s.z, p.sky.x, p.sky.z, data.size) >= flockSweep + s.scale * 7.7
-    || s.y + s.scale * crownTop[s.kind] < p.sky.y + flockHeights[0] - 1)).toBe(true)
-  for (let i = 0; i < 64; i++) for (const r of [4, 8, flockSweep]) {
+  // No tree and no hill where the tern weaves, or it flies over their tops.
+  expect(canopy.every(s => wrapDistance(s.x, s.z, p.sky.x, p.sky.z, data.size) >= skySweep + s.scale * 7.7
+    || s.y + s.scale * crownTop[s.kind] < p.sky.y + skyHeights[0] - 1)).toBe(true)
+  for (let i = 0; i < 64; i++) for (const r of [4, 8, skySweep]) {
     const a = i * Math.PI / 32
     expect(ground.heightAt(p.sky.x + r * Math.cos(a), p.sky.z + r * Math.sin(a))).toBeLessThan(p.sky.y + 5)
   }
@@ -216,7 +216,7 @@ it('finds each bird before drawing, even across the seam, and holds the flying b
       expect(at).toBeDefined()
       expect(birds.whereabouts(name, now + 17)).toEqual(at)
       const family = before.filter(e => e.id === name)
-      expect(family).toHaveLength(name === 'booby' ? 2 * birds.plan()!.pairs.length : 1 + flockSize)
+      expect(family).toHaveLength(name === 'booby' ? 2 * birds.plan()!.pairs.length : 2)
       expect(family.every(e => e.range === notices)).toBe(true)
       expect(family.some(e => wrapDistance(e.x, e.z, at.x, at.z, size) < .5)).toBe(true)
     }
@@ -306,7 +306,7 @@ it('finds each bird before drawing, even across the seam, and holds the flying b
     birds.update(6)
     expect(first.visible).toBe(false)
     expect(list()).toEqual([])
-    // Down, for eight of them weave overhead.
+    // Down, for one of them weaves overhead.
     camera.lookAt(camera.position.clone().add(new Vector3(.1, -1, 0)))
     camera.updateMatrixWorld(true)
     birds.update(7)
@@ -333,23 +333,16 @@ it('knows how high the trees are that the terns fly over', () => {
   }
 })
 
-it('weaves eight terns over the beach without a jump and without two of them meeting', () => {
-  const now = Array.from({ length: flockSize }, flight), before = Array.from({ length: flockSize }, flight)
-  let nearest = Infinity
-  for (let k = 0; k <= 4000; k++) {
-    now.forEach((f, i) => weave(i, day + k / 30, f))
-    now.forEach((f, i) => {
-      expect(Math.hypot(f.x, f.z)).toBeLessThanOrEqual(flockSweep + 1e-6)
-      expect(f.y).toBeGreaterThanOrEqual(flockHeights[0] - 1e-6)
-      expect(f.y).toBeLessThanOrEqual(flockHeights[1] + 1e-6)
-      expect(f.y).toBeGreaterThan(6)
-      expect(f.y).toBeLessThan(15)
-      for (const g of now.slice(0, i)) nearest = Math.min(nearest, Math.hypot(f.x - g.x, f.y - g.y, f.z - g.z))
-      if (k) expect(Math.hypot(f.x - before[i].x, f.y - before[i].y, f.z - before[i].z)).toBeLessThan(.4)
-      Object.assign(before[i], f)
-    })
+it('keeps the tern on the wing in its own air, without a jump', () => {
+  const f = flight(), last = weave(day, flight())
+  for (let k = 1; k < 1800; k++) {
+    weave(day + k / 30, f)
+    expect(Math.hypot(f.x, f.z)).toBeLessThanOrEqual(skySweep)
+    expect(f.y).toBeGreaterThanOrEqual(skyHeights[0] - 1e-6)
+    expect(f.y).toBeLessThanOrEqual(skyHeights[1] + 1e-6)
+    expect(Math.hypot(f.x - last.x, f.y - last.y, f.z - last.z)).toBeLessThan(.4)
+    Object.assign(last, f)
   }
-  expect(nearest).toBeGreaterThan(.55)
 })
 
 it('sends a tern to look at a parked driver, the same bird for everybody, and home again', () => {
@@ -385,14 +378,13 @@ it('sends a tern to look at a parked driver, the same bird for everybody, and ho
   t = e.start - .2
   resetCreatureEvents([e])
   const other = play(bob, e.end)!
-  expect(other.birds).toEqual(look.birds)
   const f = flight(), g = flight(), last = flight(), hx = -Math.sin(guest.heading), hz = -Math.cos(guest.heading)
-  for (const bird of look.birds) {
-    weave(bird, look.start, last)
+  {
+    weave(look.start, last)
     let hovered = 0
     for (let s = look.start; s < look.end; s += 1 / 60) {
-      look.at(bird, s, f)
-      expect(other.at(bird, s, g)).toEqual(f)
+      look.at(s, f)
+      expect(other.at(s, g)).toEqual(f)
       expect(Object.values(f).every(Number.isFinite)).toBe(true)
       expect(Math.hypot(f.x - last.x, f.y - last.y, f.z - last.z)).toBeLessThan(.3)
       expect(Math.cos(f.heading - last.heading)).toBeGreaterThan(Math.cos(.12))
@@ -407,11 +399,12 @@ it('sends a tern to look at a parked driver, the same bird for everybody, and ho
       const off = Math.hypot(dx, shore.sky.y + f.y - guest.y, dz)
       expect(off).toBeGreaterThan(2.8)
       expect(off).toBeLessThan(7)
-      // Beside the way ahead, not in it.
-      expect(Math.abs(dx * hz - dz * hx)).toBeGreaterThan(2)
+      // Left of the way ahead, not in it, and with its wings open to the driver behind.
+      expect(dx * hz - dz * hx).toBeGreaterThan(2)
+      expect(Math.cos(f.heading) * hx + Math.sin(f.heading) * hz).toBeLessThan(-.8)
     }
     expect(hovered).toBeCloseTo(lingers, 0)
-    weave(bird, look.end, g)
+    weave(look.end, g)
     expect(Math.hypot(f.x - g.x, f.y - g.y, f.z - g.z)).toBeLessThan(.3)
     expect(Math.cos(f.heading - g.heading)).toBeGreaterThan(Math.cos(.12))
   }
@@ -424,5 +417,5 @@ it('sends a tern to look at a parked driver, the same bird for everybody, and ho
   resetCreatureEvents([e])
   expect(createLooks(size, heightAt)(t, shore, [guest], true, false)).toBeUndefined()
   resetCreatureEvents([e])
-  expect(createLooks(size, heightAt)(t, shore, [guest], true, true)?.birds).toEqual(look.birds)
+  expect(createLooks(size, heightAt)(t, shore, [guest], true, true)?.start).toBe(look.start)
 }, 30_000)

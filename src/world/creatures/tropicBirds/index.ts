@@ -19,7 +19,7 @@ import { isTropicSea } from '../seaFauna/world'
 import type { WorldFaunaContext } from '../worldFauna'
 import { FaunaBatch, type ShieldEllipsoid } from '../worldFauna/batch'
 import { materials, randomStream } from '../worldFauna/sculpt'
-import { flockSize, type Look } from './flight'
+import type { Look } from './flight'
 import { createLooks } from './look'
 import { beside, dancer, night, notices, tern, type Resident } from './motion'
 import { couples, findShore, type Shore } from './shore'
@@ -95,7 +95,7 @@ function create(ctx: WorldFaunaContext) {
       batch.alike(male, () => dancer(coat, false, i)), batch.alike(female, () => dancer(coat, true, i)),
     ]).flat(),
     batch.alike(whiteTern, () => tern(coat)),
-    ...Array.from({ length: flockSize }, (_, i) => batch.alike(whiteTern, () => tern(coat, i))),
+    batch.alike(whiteTern, () => tern(coat, true)),
   ]
   const roots = birds.map(b => b.root)
   group.add(...roots)
@@ -117,8 +117,8 @@ function create(ctx: WorldFaunaContext) {
       here: false,
       /** The room time its joints are at. */
       posed: NaN,
-      /** Its number in the flock. */
-      wing: i - 2 * couples - 1,
+      /** The one on the wing. */
+      visitor: i === 2 * couples + 1,
     }
   })
   function* warm(): Iterable<Mesh> {
@@ -239,7 +239,7 @@ function create(ctx: WorldFaunaContext) {
       at.y = b.standingY + sand
       root.userData.level = d < model.near * scale ? 0 : d < model.mid * scale ? 1 : 2
       // A tern that comes to a car of its own accord must not push it away.
-      if (look?.birds.includes(b.wing)) fields.release(b.field)
+      if (look && b.visitor) fields.release(b.field)
       else fields.sync(b.field, b.bounds, nearestImage(centre.x, eye.x, size), centre.y + sand,
         nearestImage(centre.z, eye.z, size), root.rotation.y, frame, !root.visible)
     }

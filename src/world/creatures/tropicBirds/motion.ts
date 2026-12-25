@@ -99,9 +99,9 @@ export function dancer(coat: Coat, answer: boolean, pair = 0) {
   }
 }
 
-/** The tern on its lookout by the water, or with `bird` that one of the flock. */
-export function tern(coat: Coat, bird?: number) {
-  const root = new Group(), flying = bird !== undefined
+/** The tern on its lookout by the water, or the one on the wing, which comes to look at visitors. */
+export function tern(coat: Coat, flying = false) {
+  const root = new Group()
   root.name = 'White tern'
   root.userData.onLegs = !flying
   const model = whiteTern(coat, root), f = flight()
@@ -116,10 +116,10 @@ export function tern(coat: Coat, bird?: number) {
     p.headPitch = .04 + .06 * Math.sin(2.2 * t)
     p.headYaw = .24 * Math.sin(1.2 * t) + glance(root, shore.perch.heading, people, size)
   }
-  function winging(i: number, t: number, size: number, people: readonly WorldPerson[], look?: Look) {
+  function winging(t: number, size: number, people: readonly WorldPerson[], look?: Look) {
     const speed = Math.hypot(f.vx, f.vz), slow = 1 - smooth(speed, 1.5, 4.5)
     // The wingbeats ease out as the bird gives up height. Hanging in one place takes all of them.
-    const beat = turn * (mod(t, 1) * 5 + i * .37)
+    const beat = turn * mod(t, 1) * 5
     const effort = 1 - (1 - smooth(f.vy, -.95, .8)) * (1 - slow)
     p.flap = .88 * effort * Math.sin(beat)
     p.strokeSpeed = effort * Math.cos(beat)
@@ -128,7 +128,7 @@ export function tern(coat: Coat, bird?: number) {
     p.tail = .8 + .2 * slow
     p.tailTwist = -.35 * root.rotation.x
     p.headYaw = .15 * (1 - f.attention) + glance(root, f.heading, people, size) * (1 - f.attention)
-    p.headPitch = .2 + .1 * Math.sin(1.1 * t + i)
+    p.headPitch = .2 + .1 * Math.sin(1.1 * t)
     const guest = f.attention > 0 ? people.find(o => o.id === look?.who) : undefined
     if (!guest) return
     // Eye to eye with the visitor, wherever the car goes meanwhile.
@@ -141,12 +141,12 @@ export function tern(coat: Coat, bird?: number) {
     root, model, kind: 'lagoon-tern', label: root.name,
     fit: [-.88, 0, .88].map(flap => () => model.pose({ ...p, flap: flying ? flap : 0 }, 0)),
     place(shore: Shore, t: number, size: number, look?: Look) {
-      if (bird === undefined) {
+      if (!flying) {
         stand(root, shore.perch, -model.perch.y)
         return true
       }
-      if (look?.birds.includes(bird)) look.at(bird, t, f)
-      else weave(bird, t, f)
+      if (look) look.at(t, f)
+      else weave(t, f)
       const { sky } = shore, speed = Math.hypot(f.vx, f.vz)
       root.position.set(wrapCoord(sky.x + f.x, size), sky.y + f.y, wrapCoord(sky.z + f.z, size))
       // It rolls into its turns by what they pull.
@@ -155,8 +155,8 @@ export function tern(coat: Coat, bird?: number) {
       return true
     },
     pose(shore: Shore, t: number, size: number, people: readonly WorldPerson[], look?: Look) {
-      if (bird === undefined) perched(shore, t, size, people)
-      else winging(bird, t, size, people, look)
+      if (!flying) perched(shore, t, size, people)
+      else winging(t, size, people, look)
       model.pose(p, t)
     },
   }

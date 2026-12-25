@@ -8,7 +8,7 @@ import { designedArrival, materializationPointOf } from '../../terrain/spawn'
 import { plantedTropicFlora } from '../../terrain/tropicFlora/tropicLayout'
 import { plantClearance } from '../plantClearance'
 import type { WorldFaunaContext } from '../worldFauna'
-import { flockHeights, flockSweep } from './flight'
+import { skyHeights, skySweep } from './flight'
 
 export interface SandSeat {
   x: number
@@ -26,7 +26,7 @@ export interface Shore {
   park: { x: number; z: number }
   perch: SandSeat
   lagoon: { x: number; z: number }
-  /** The middle of the flock over the beach. `y` is the ground or the water it flies over, or higher where trees stand. */
+  /** The middle of the air the birds on the wing keep to. `y` is the ground or the water it flies over, or higher where trees stand. */
   sky: { x: number; y: number; z: number }
   sea: number
 }
@@ -182,7 +182,7 @@ export function* findShore(
     return pairs
   }
 
-  /** Where the flock weaves: in the first view from the arrival, clear of all that stands up. Over a yard, a pad or a
+  /** Where they fly: in the first view from the arrival, clear of all that stands up. Over a yard, a pad or a
    * road it may, and over trees, as high as they ask. */
   function* airspace(lagoon: Shore['lagoon']) {
     const view = materializationPointOf(sampler).heading, from = height(start.x, start.z)
@@ -199,11 +199,11 @@ export function* findShore(
       }
       // Straight ahead before aside, and sea before sand.
       let cost = Math.abs(off) + Math.abs(d - 36) / 9 + 2 * land / 9
-      if (cost >= least || tall.overlaps(x, z, flockSweep + 1) || !clear(x, z, flockSweep + 1)) continue
+      if (cost >= least || tall.overlaps(x, z, skySweep + 1) || !clear(x, z, skySweep + 1)) continue
       // The lowest of them passes a metre and a half over the leaves. Not so high that a phone held upright loses
       // the highest over its upper edge: about 31 degrees up from a camera 9 m behind the car.
-      const y = Math.max(top, from - 3, crown(x, z, flockSweep + 1) + 1.5 - flockHeights[0])
-      cost += Math.max(0, y - top) / 9 + Math.max(0, y + flockHeights[1] - from - .6 * (d + 9))
+      const y = Math.max(top, from - 3, crown(x, z, skySweep + 1) + 1.5 - skyHeights[0])
+      cost += Math.max(0, y - top) / 9 + Math.max(0, y + skyHeights[1] - from - .6 * (d + 9))
       if (cost >= least) continue
       least = cost
       best = { x: wrapCoord(x, size), y, z: wrapCoord(z, size) }
