@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Scene, Vector3, type WebGPURenderer } from 'three/webgpu'
+import { params } from '../../shared/params'
+import { lavaBankMargin, lavaBankStyle } from '../../shared/previewParams'
 import { wrapDelta, wrapDistance } from '../../shared/wrap'
 import { PLANETS } from '../../src/world/planets'
 import { settingsForRecipe } from '../../src/world/planetMap'
@@ -8,9 +10,9 @@ import { HeightSampler } from '../../src/world/terrain/sampler'
 import { materializationPointOf } from '../../src/world/terrain/spawn'
 import { structuralOccupancy } from '../../src/world/terrain/sceneryOccupancy'
 import { nearCavern } from '../../src/world/terrain/caves/cavernLayout'
-import { bankAt, type BankSources } from '../../src/world/terrain/lavaBanks'
+import { bankAt, bankMarginNow, type BankSources } from '../../src/world/terrain/lavaBanks'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
-import { fireSites } from '../../src/world/terrain/fireFlora/layout'
+import { fireRadius, fireSites } from '../../src/world/terrain/fireFlora/layout'
 import { createFireFlora } from '../../src/world/terrain/fireFlora/FireFlora'
 import { grow, species } from '../../src/world/terrain/fireFlora/plants'
 import { fireFootprint } from '../../src/world/terrain/fireFlora/plantFootprints'
@@ -68,6 +70,33 @@ describe('Fire vegetation (#802)', () => {
       }),
     ).toBeUndefined()
     expect(sites.some((p) => bankAt(banks, p.x, p.z, 35, hit))).toBe(true)
+  })
+  // Bug: a player's own setting planned the forest, so two friends in one room had different trees to run into (#1093).
+  it('gives two friends the same trees in the same places when one keeps wider lava banks bare: some are hidden, none is moved', () => {
+    const data = generateTerrain(1, settingsForRecipe(PLANETS.find((p) => p.id === 'volcanic')!))
+    const sampler = new HeightSampler(data), { lava, size } = data
+    const banks: BankSources = {
+      worldSize: size,
+      strips: lava.rivers.map((r) => ({ points: r.points, half: r.width * 0.5 })),
+      discs: [...lava.pools, ...(lava.lake ? [lava.lake] : [])],
+    }
+    const plan = () => fireSites(sampler, (x, z) => lavaSurfaceAt(lava, x, z, 0), banks)
+    const own = [lavaBankStyle, lavaBankMargin]
+    const usual = plan(), key = (p: object) => JSON.stringify(p), hit = { distance: 0, dirX: 0, dirZ: 0, surface: 0 }
+    try {
+      for (const [style, margin] of [[0, 1], [2, 0], [3, 2]]) {
+        params.set(lavaBankStyle.def.id, style)
+        params.set(lavaBankMargin.def.id, margin)
+        const mine = plan(), here = new Set(mine.map(key)), all = new Set(usual.map(key)), bare = bankMarginNow()
+        expect(mine.filter((p) => !all.has(key(p))), `moved at ${bare} m`).toEqual([])
+        const gone = usual.filter((p) => !here.has(key(p)))
+        expect(gone.filter((p) => !bankAt(banks, p.x, p.z, bare + fireRadius(p.kind, p.scale), hit)), `hidden away from the lava at ${bare} m`).toEqual([])
+        // The widest anyone can ask for does hide some.
+        if (margin === 2) expect(gone.length).toBeGreaterThan(0)
+      }
+    } finally {
+      for (const p of own) params.set(p.def.id, p.def.default)
+    }
   })
   // The animals keep their homes off this much ground. A plant that grew wider would stand in one.
   it('keeps every near plant inside the footprint its neighbours are told of', () => {
