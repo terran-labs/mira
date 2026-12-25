@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import type { Game } from '../../src/core/Game'
 import { applyPlanet } from '../../src/world/planets'
@@ -53,7 +53,12 @@ describe('the reef animals', () => {
       cast.built()
       const shade = group.getObjectByName('Octopus shade') as THREE.InstancedMesh
       expect(validateShaderMesh(shade)).toEqual([])
-      expect(validateShaderMesh(group.getObjectByName('Day octopus 0, near coat') as THREE.Mesh)).toEqual([])
+      // The offline builder has no device to ask how many bones fit in a uniform buffer.
+      const builder = THREE.NodeBuilder.prototype as THREE.NodeBuilder & { getUniformBufferLimit(): number }
+      const limit = vi.spyOn(builder, 'getUniformBufferLimit').mockReturnValue(65536)
+      try {
+        expect(validateShaderMesh(group.getObjectByName('Day octopus 0, near coat') as THREE.Mesh)).toEqual([])
+      } finally { limit.mockRestore() }
       const plan = lagoon(373048), d = plan.octopuses.dwellers[0]
       const view = { x: d.x, y: d.y + 2, z: d.z, size: plan.bed.size, reach: 1 }
       const ground = (x: number, z: number) => d.y + .35*(x-d.x) - .27*(z-d.z)

@@ -232,7 +232,8 @@ export class ReefDwellers {
     const shade = this.shade.mesh
     shade.name = 'Octopus shade'
     const material = shade.material as THREE.MeshBasicNodeMaterial
-    material.opacityNode = material.opacityNode!.mul(nightVisNode.oneMinus())
+    const opacity = material.opacityNode as THREE.Node<'float'>
+    material.opacityNode = float(opacity).mul(nightVisNode.oneMinus())
     registerAcrossWater(shade, 'below')
     group.add(shade)
     this.meshes.push(shade)

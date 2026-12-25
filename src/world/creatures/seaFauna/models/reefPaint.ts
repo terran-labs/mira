@@ -38,9 +38,10 @@ export function reefPaint(material: THREE.MeshStandardNodeMaterial) {
     const light = vec3(0).toVar()
     If(nightVisNode.greaterThan(0).and(cup.greaterThan(.5)).and(cup.lessThan(5)), () => {
       const along = fract(cup.add(.5)).sub(.5).mul(.065)
-      const radius = length(vec2(along, p.y))
-      const dot = float(1).sub(smoothstep(.004, .016, radius))
       const strength = float(1).sub(smoothstep(1, 4.6, cup))
+      // The outer cups are smaller. Fade from the centre with no flat core.
+      const radius = strength.mul(.007).add(.006)
+      const dot = float(1).sub(smoothstep(0, radius, length(vec2(along, p.y))))
       const breath = bioSwell(float(.43), cup.mul(.15)).mul(.14).add(.18)
       light.assign(hue.mul(dot).mul(strength).mul(breath).mul(glow).mul(nightVisNode).mul(nightBloomNode))
     })
