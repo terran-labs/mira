@@ -2,8 +2,8 @@
  * The conifer foliage and bark atlas, drawn needle by needle at load (issue 762).
  * Pure computation with no three.js, so a worker can paint it (coniferAtlasWorker.ts).
  *
- * Layout, 1024 x 1024 (the lower half holds the bank shrubs' leaves and alder bark), every tile a power of two and aligned so a plain 2x2 box
- * filter never mixes two tiles in any mip:
+ * Layout, 1024 x 1024. The aligned tiles stay separate through the
+ * 4 x 4 mip. Below that even a single texel mixes different trees.
  *
  *   [ fir spray   512x256 ][ redwood spray + bark ]
  *   [ fir bark 256][pine bark 256][ young 256][Sierra 256 ]

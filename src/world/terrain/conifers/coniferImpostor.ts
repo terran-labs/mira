@@ -91,7 +91,7 @@ const SPREAD_RING = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1]
  * and its own normal: the clear colour is a green that fringes red bark, and the clear normal decodes
  * to straight up, which lit every outline as if it faced the sky. Coverage is left as baked.
  */
-function spreadEdges(renderer: THREE.WebGPURenderer, target: THREE.RenderTarget, srgb: boolean): void {
+function spreadEdges(renderer: THREE.WebGPURenderer, target: THREE.RenderTarget, srgb: boolean, frame: number): void {
   const { width, height } = target
   const scratch = new THREE.RenderTarget(width, height, { depthBuffer: false, generateMipmaps: false })
   scratch.texture.minFilter = THREE.NearestFilter
@@ -114,9 +114,12 @@ function spreadEdges(renderer: THREE.WebGPURenderer, target: THREE.RenderTarget,
       const out = here.toVar()
       If(here.a.lessThan(SPREAD_MARK * 0.5), () => {
         const sum = vec4(0, 0, 0, 0).toVar()
+        // Two passes can reach four texels past a tip, beyond the frame's gutter.
+        const first = ivec2(floor(screenCoordinate.xy.div(frame)).mul(frame))
+        const lastPixel = first.add(ivec2(frame - 1, frame - 1))
         for (const reach of SPREAD_REACH) for (const [dx, dy] of SPREAD_RING) {
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          const tap: any = textureLoad(from, (clamp as any)(at.add(ivec2(dx * reach, dy * reach)), ivec2(0, 0), ivec2(width - 1, height - 1)))
+          const tap: any = textureLoad(from, (clamp as any)(at.add(ivec2(dx * reach, dy * reach)), first, lastPixel))
           // The nearer ring counts four times the farther.
           sum.addAssign(vec4(tap.rgb, 1).mul(tap.a.greaterThan(SPREAD_MARK * 0.5).select(float(reach === 1 ? 4 : 1), float(0))))
         }
@@ -135,6 +138,27 @@ function spreadEdges(renderer: THREE.WebGPURenderer, target: THREE.RenderTarget,
   // Rendering into the target again makes its mips, now from the spread values.
   pass(scratch.texture, target, true)
   deferTextureDispose(scratch)
+}
+
+// Edge-on cards can request even the 1 x 1 mip, where painting one pine
+// changes every tree. Stop at the last separate mip and inset by half a
+// texel of the coarser of the two levels in the trilinear read. Only the
+// loading screen bake needs this, not the live mesh material.
+function bakeSample(map: THREE.Texture) {
+  const st = uv()
+  if (!map.userData.coniferAtlas) return texture(map, st)
+  const side = (map.image as { width: number }).width
+  const footprint = max(length(st.dFdx()), length(st.dFdy())).mul(side)
+  const level = log2(footprint.max(1)).min(Math.log2(side / 4))
+  const inset = level.ceil().exp2().mul(0.5 / side)
+  // The fir, willow, alder and aspen sprays span two columns. Keep the
+  // inside of each continuous across the centre of its card.
+  const cell = floor(st.mul(4))
+  const wide = cell.y.equal(0).and(cell.x.lessThan(2)).or(cell.y.equal(2))
+    .or(cell.y.equal(3).and(cell.x.greaterThanEqual(2)))
+  const span = vec2(wide.select(float(0.5), float(0.25)), 0.25)
+  const origin = floor(st.div(span)).mul(span)
+  return texture(map, clamp(st, origin.add(inset), origin.add(span).sub(inset))).level(level)
 }
 
 /**
@@ -174,7 +198,7 @@ export function bakeImpostors(renderer: THREE.WebGPURenderer, geometries: THREE.
   normalTarget.texture.name = 'Conifer impostor normal'
 
   const colour = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide })
-  const tex = texture(sprays, uv())
+  const tex = bakeSample(sprays)
   let albedo = tex.rgb
   if (upright?.some(Boolean)) {
     // At a metre per texel the coarsest spray mips pull cinnamon from
@@ -194,7 +218,7 @@ export function bakeImpostors(renderer: THREE.WebGPURenderer, geometries: THREE.
   // their bark and sprays as the meshes do.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   normals.colorNode = vec3(octEncode(attribute('normal', 'vec3')).mul(0.5).add(0.5) as any, attribute('leaf', 'float'))
-  normals.opacityNode = texture(sprays, uv()).a
+  normals.opacityNode = tex.a
   normals.alphaTest = CONIFER_ALPHA_CUTOFF
   if (lights) normals.outputNode = vec4(output.rgb, lights)
 
@@ -263,8 +287,8 @@ export function bakeImpostors(renderer: THREE.WebGPURenderer, geometries: THREE.
   // Only for an atlas that holds an upright tree, the same switch as the anisotropy above: every
   // other atlas (the firs before redwoods, fire flora) keeps the texels it has always had.
   if (upright?.some(Boolean)) {
-    spreadEdges(renderer, colorTarget, true)
-    spreadEdges(renderer, normalTarget, false)
+    spreadEdges(renderer, colorTarget, true, frame)
+    spreadEdges(renderer, normalTarget, false, frame)
   }
   renderer.setRenderTarget(previous)
   renderer.setClearColor(clear, clearAlpha)
