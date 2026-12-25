@@ -16,6 +16,7 @@ import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 
 const data = {
   seed: 1089, cell: 4, size: 2048, resolution: 513, heights: new Float32Array(513 * 513),
+  roads: [], lava: { lake: null, pools: [], rivers: [] },
   settings: { look: 3 }, layout: { spawns: [{ x: 990, z: 30 }], volcano: { x: 0, z: 0 } },
 } as TerrainData
 const sea = { seed: data.seed, size: data.size, sea: 0, sites: [], oceanDepthAt: () => 62 }
