@@ -257,10 +257,10 @@ export class CloudShadowMap {
           const placeXZ = baseXZ.add(uReach.mul(thickness.mul(h))).toVar()
           const weatherUv = placeXZ.mul(invWorld).add(0.5)
           const weather = weatherTex.sample(weatherUv).level(float(0)).toVar()
-          const uvNoise = placeXZ.mul(tileScale).add(uDrift)
+          const uvNoise: N = placeXZ.mul(tileScale).add(uDrift)
           const shape = shapeTex.sample(vec3(
             uvNoise.x,
-            h.mul(thickness).mul(tileScale).add(turnOffset),
+            (h.mul(thickness).mul(tileScale).add(turnOffset)) as N,
             uvNoise.y,
           )).level(float(0)).toVar()
 

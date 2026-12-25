@@ -325,10 +325,13 @@ describe('Track B shader compilation, hard OFF-path identity, and missing-histor
       light: () => null, shadowsEnabled: () => false, reversedDepth: false, amount: float(1),
       cloudVisibility: cloudShade, shafts360: true,
     }, { steps: 12, scale: 0.35 })
-    const fogOffWgsl = buildMaterialShader(T.WGSLNodeBuilder, (fogOff as unknown as { material: T.NodeMaterial }).material, true)
-    const fogOnWgsl = buildMaterialShader(T.WGSLNodeBuilder, (fogOn as unknown as { material: T.NodeMaterial }).material, true)
+    const fogOffMat = new T.NodeMaterial(); fogOffMat.fragmentNode = (fogOff as unknown as { node: T.Node }).node
+    const fogOnMat = new T.NodeMaterial(); fogOnMat.fragmentNode = (fogOn as unknown as { node: T.Node }).node
+    const fogOffWgsl = buildMaterialShader(T.WGSLNodeBuilder, fogOffMat, true)
+    const fogOnWgsl = buildMaterialShader(T.WGSLNodeBuilder, fogOnMat, true)
     const countTex2d = (s: string) => (s.match(/:\s*texture_2d</g) ?? []).length
     expect(countTex2d(fogOnWgsl)).toBe(countTex2d(fogOffWgsl) + 1)
+    fogOffMat.dispose(); fogOnMat.dispose()
     fogOff.dispose()
     fogOn.dispose()
 

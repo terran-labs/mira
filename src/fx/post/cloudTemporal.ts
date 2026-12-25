@@ -636,8 +636,8 @@ export class CloudTemporal extends Node {
             )
             const mxy: N = (clamp(vec2(mx0.add(dx), my0.add(dy)), vec2(0), maxMarch) as N).toVar()
             const mUv = mxy.add(0.5).mul(invMarch).toVar()
-            const tapFullPx = select(isFullFrame, mxy, mxy.mul(2).add(bayerOff))
-            const tapScreenUv: N = (clamp(tapFullPx.add(0.5).mul(invFull), halfFull, maxFullUv) as N).toVar()
+            const tapFullPx: N = select(isFullFrame, mxy, mxy.mul(2).add(bayerOff))
+            const tapScreenUv: N = (clamp(tapFullPx.add(0.5).mul(invFull) as N, halfFull, maxFullUv) as N).toVar()
 
             const isCenterFresh = isFresh.and(i.equal(0))
             const accept = float(0).toVar()

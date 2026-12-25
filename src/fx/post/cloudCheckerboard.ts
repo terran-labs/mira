@@ -115,11 +115,11 @@ export function cloudMarchSampleCoords(cb: CloudMarchPassContext, r2TurnU: N): {
 } {
   const marchPx = floor(screenCoordinate.xy).toVar()
   const isFull = cb.fullFrameU.greaterThan(0.5)
-  const fullPixel = (cb.checkerboard
+  const fullPixel: N = (cb.checkerboard
     ? select(isFull, marchPx, marchPx.mul(2).add(cb.bayerOffset))
     : marchPx).toVar()
-  const halfPx = cb.invFullSize.mul(0.5)
-  const sampleUv = clamp(fullPixel.add(0.5).mul(cb.invFullSize), halfPx, vec2(1).sub(halfPx)).toVar()
+  const halfPx: N = cb.invFullSize.mul(0.5)
+  const sampleUv: N = (clamp(fullPixel.add(0.5).mul(cb.invFullSize) as N, halfPx, vec2(1).sub(halfPx)) as N).toVar()
   const bayerPhase = cb.checkerboard
     ? select(isFull, float(0), cb.bayerOffset.x.mul(0.25).add(cb.bayerOffset.y.mul(0.5)))
     : float(0)

@@ -79,11 +79,12 @@ export function cloudShadowStrength(s: CloudShadowState): number {
   return CLOUD_SHADOW_DARKEST * setting * atmo * handover * cloudShadowFade(s.lightY)
 }
 
-/** Sunlight factor (1 open, 1 - strength under thick cloud) for a shape noise value against `need`. */
-export function cloudShadowFactor(noise: number, need: number, strength: number): number {
-  if (!Number.isFinite(noise) || !Number.isFinite(need) || !Number.isFinite(strength) || strength <= 0) return 1
+/** Share of direct sunlight left where the shape noise reads `noise` (0 to 1) and the place needs `need`. */
+export function cloudShadowLight(noise: number, need: number, strength: number): number {
+  if (!Number.isFinite(noise) || !Number.isFinite(need) || !Number.isFinite(strength)) return 1
   return 1 - smooth(need - SHADOW_SOFT, need + SHADOW_SOFT, noise) * Math.max(0, Math.min(CLOUD_SHADOW_DARKEST, strength))
 }
+export const cloudShadowFactor = cloudShadowLight
 
 const _weather: WeatherSample = { coverage: 0, kind: 0, moisture: 0, lift: 0 }
 const _reach = { x: 0, z: 0 }
