@@ -9,7 +9,7 @@ import { legDistance, legOn, type CreatureGroup, type GaitSpec } from '../plan'
 import { seatOnPath } from '../pose'
 import { asideTarget } from '../visit'
 import { domeHeight, workingCap } from './cap'
-import { chooseGarden, type Clear } from './site'
+import { chooseGarden, type Approach, type Clear } from './site'
 import { breathRate, gardenerPhase, HEM_RADIUS, RELEASE, REST_HEIGHT, STROKE_RATE, WORK_HEIGHT } from './rig'
 
 const { sin, cos, hypot, atan2 } = Math
@@ -31,8 +31,9 @@ function capAt(seed: number, look: number, site: GrottoSite, p: GrottoPlant) {
   return cap
 }
 
-export function planGarden(seed: number, look: number, sites: readonly GrottoSite[], ground: Height, water: Height, clear?: Clear) {
-  const pair = chooseGarden(seed, look, sites, ground, water, clear)
+export function planGarden(seed: number, look: number, sites: readonly GrottoSite[], ground: Height, water: Height,
+  clear?: Clear, world?: Approach) {
+  const pair = chooseGarden(seed, look, sites, ground, water, clear, world)
   if (!pair) return
   const { site, plants, eye, entry, neighbours } = pair
   const domes = plants.map(p => capAt(seed, look, site, p))

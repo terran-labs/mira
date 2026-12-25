@@ -1,4 +1,5 @@
 import { MathUtils, Vector3 } from 'three/webgpu'
+import { wrapDistance } from '../../../../shared/wrap'
 import type { GrottoSite } from '../../terrain/Grottos'
 import { GROTTO_BUILD, GROTTO_HEIGHT } from '../../terrain/grottoShapes'
 import { grottoSpeciesFor } from '../../terrain/grottoSpecies'
@@ -7,7 +8,25 @@ import { hash2 } from '../../terrain/noise'
 type Height = (x: number, z: number) => number
 export type Clear = (x: number, z: number, radius: number) => boolean
 type Point = { x: number; z: number }
+export interface Approach {
+  size: number
+  layout: { spawns: readonly Point[] }
+  roads: readonly { points: readonly Point[] }[]
+}
 const { hypot, abs } = Math
+
+// A driver can cover more ground on a road than between trunks. Count
+// the last stretch across the marsh at full distance and the drive from
+// the pad at a fifth. A nearby grove can also be reached directly.
+function driveCost(site: Point, world?: Approach) {
+  const pad = world?.layout?.spawns[0]
+  if (!world || !pad) return 0
+  const distanceTo = (p: Point) => wrapDistance(site.x, site.z, p.x, p.z, world.size)
+  const direct = distanceTo(pad)
+  let offRoad = direct
+  for (const road of world.roads) for (const p of road.points) offRoad = Math.min(offRoad, distanceTo(p))
+  return Math.min(direct, offRoad + direct * .2)
+}
 
 function distance(p: Point, a: Point, b: Point) {
   const dx = b.x - a.x, dz = b.z - a.z
@@ -21,7 +40,7 @@ function distance(p: Point, a: Point, b: Point) {
 const halfBeam = 1.6, halfLength = 2.35
 
 export function chooseGarden(seed: number, look: number, sites: readonly GrottoSite[],
-  ground: Height, water: Height, clear: Clear = () => true) {
+  ground: Height, water: Height, clear: Clear = () => true, world?: Approach) {
   const dry = (x: number, z: number) => {
     const h = ground(x, z), wet = water(x, z)
     return Number.isFinite(wet) && h <= wet ? NaN : h
@@ -48,14 +67,14 @@ export function chooseGarden(seed: number, look: number, sites: readonly GrottoS
     }
     return true
   }
-  // Draw the order of the grottos once. A rejected site cannot change
-  // another one's plants, species or order of preference.
-  const order = sites.map(site => ({ site, rank: hash2(Math.round(site.x), Math.round(site.z), seed) }))
-  order.sort((a, b) => a.rank - b.rank)
+  // Every visitor starts from the same pad, regardless of their camera
+  // or quality setting. Keep the seed as the tie breaker.
+  const order = sites.map(site => ({ site, cost: driveCost(site, world), rank: hash2(Math.round(site.x), Math.round(site.z), seed) }))
+  order.sort((a, b) => a.cost - b.cost || a.rank - b.rank)
   // Prefer the broad clearings. In a dense ring look for a glade
   // immediately behind two neighbours instead. The driver needs the
   // same room in both cases. No mushroom moves or changes species.
-  for (const glade of [false, true]) for (const { site } of order) {
+  for (const { site } of order) for (const glade of [false, true]) {
     const kind = grottoSpeciesFor(site.species, look)
     const stems = site.plants.map(p => ({
       p, top: p.y + GROTTO_HEIGHT * p.scale * kind.tall,

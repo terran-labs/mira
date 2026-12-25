@@ -27,7 +27,7 @@ export function createGardener(ctx: WorldFaunaContext) {
   const ground = (x: number, z: number) => sampler.heightAt(x, z)
   const water = ctx.grove?.waterAt ?? ctx.liquidHeightAt
   let sites = garden.layout()
-  const plan = () => planGarden(data.seed, data.settings.look, sites, ground, water, ctx.bare ?? ctx.clear)
+  const plan = () => planGarden(data.seed, data.settings.look, sites, ground, water, ctx.bare ?? ctx.clear, data)
   let route = plan()
   garden.tend(route?.plants ?? [])
 

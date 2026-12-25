@@ -32,6 +32,17 @@ it('leaves an inaccessible grotto empty and admits a Buggy from the open side', 
   }
 })
 
+it('finds the nearer garden across the world seam and skips it if the way in is blocked', () => {
+  const world = { size: 1024, layout: { spawns: [{ x: 490, z: 0 }] }, roads: [] }
+  const next = { ...sites[0], x: -470, plants: sites[0].plants.map(p => ({ ...p, x: p.x - 470 })) }
+  for (const candidates of [[sites[0], next], [next, sites[0]]]) {
+    const find = (clear = (_x: number) => true) =>
+      planGarden(42, LOOK_MIRE, candidates, () => .2, () => -.2, clear, world)?.site
+    expect(find()).toBe(next)
+    expect(find(x => x > -400)).toBe(sites[0])
+  }
+})
+
 it('admits a Buggy between trees when neither straight approach is open', () => {
   const clear = (x: number, z: number, radius: number) => Math.hypot(x, Math.abs(z) - 12) > 1 + radius
   const plan = planGarden(42, LOOK_MIRE, sites, () => .2, () => -.2, clear)!
