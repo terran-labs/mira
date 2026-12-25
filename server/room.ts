@@ -1524,6 +1524,8 @@ export class Room {
       player.automated = (msg as { auto?: unknown }).auto === 1
       this.pending.delete(peer)
       this.voice.leave(player)
+      // A new page load numbers its shots from 1 again; the same page's reconnect counts on.
+      if (!page || player.page !== page) this.forgetShots(player)
       this.rekey(key, peer, player)
       // The replaced connection, if it was still open, is closed. Its close arrives with a
       // peer that no longer has a place, so it does nothing: no hold, no leave, no new host.
@@ -2235,6 +2237,20 @@ export class Room {
     player.shots.set(shot.id, now)
     if (player.shots.size > 64) player.shots.delete(player.shots.keys().next().value as number)
     this.broadcast({ type: 'fire', from: player.info.id, shot: { id: shot.id, o: [shot.o[0], shot.o[1], shot.o[2]], d: shot.d, boost: 0, t: shot.t, k: 'pester', to: target.info.id } }, peer)
+  }
+
+  /**
+   * A reloaded page is the same player with a new shot counter (src/gear/Lasers.ts). Ids kept
+   * from the page before would have its first shots refused as repeats, unseen by anyone else
+   * (#983). The bots a host simulates draw from the same counter, so theirs go too.
+   */
+  private forgetShots(player: Player): void {
+    for (const p of player.info.id === this.host ? [player, ...this.bots.values()] : [player]) {
+      p.shots.clear()
+      p.reds.clear()
+      p.pesters.clear()
+      p.pesterTargets.clear()
+    }
   }
 
   /**
