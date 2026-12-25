@@ -489,10 +489,12 @@ def add(kind, args, by=None, base=False, here=False, away=False, night=False, lo
         if old['args'] == args:
             more = {word: True for word, on in (('here', here), ('away', away), ('night', night), ('alone', lone)) if on and not old.get(word)}
             said = f", from now on with --{next(iter(more))}" if more else ''
-            if by in listed('operator') and not old.get('fresh'):
+            if by in listed('operator') and old.get('by') not in listed('operator') and not old.get('fresh'):
                 more['fresh'] = True  # the release will read this one, whoever added it: no kept checkout
             # Where it may be made is news about the same job, unless it starts at this very moment.
             waits = not more or change(old['id'], without=('here', 'away') if here or away else (), **more)
+            if more.get('fresh') and not waits:
+                continue  # it started just now, in whatever checkout it got: the release gets one of its own
             print(f"the same job {'is waiting' if waits else 'has started'} already: {old['id']}{said if waits else ''}", file=sys.stderr)
             return print(old['id'])
         if kind in ('capture', 'film', 'run', 'suite') and job['branch'] and old.get('branch') == job['branch']:
