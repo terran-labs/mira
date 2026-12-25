@@ -15,6 +15,7 @@ import {
   type SolidTrunkSite,
   type SpringPlantSite,
 } from '../astraFloraPhysics'
+import { holdPlantAtNight } from '../barkGround'
 import { stationaryHistory } from '../chainSlots'
 import { bakeImpostors, impostorGeometry, impostorMaterial } from '../conifers/coniferImpostor'
 import type { BankSources } from '../lavaBanks'
@@ -142,6 +143,8 @@ export function createFireFlora(
   }
   rootInGround(surface.material, { layers: { fire: true }, wood: attribute('leaf', 'float').oneMinus() })
   prepare(surface.material, 'instance')
+  // The share the pixels have already: sent a second time it takes the last input a browser allows (#1067).
+  holdPlantAtNight(surface.material, surface.leaf)
   const tiers = species.map((kind) => {
     const meshed: Level[] = kind === 'rosette' ? [0, 1, 2] : [0, 1]
     const count = Math.max(1, sites.filter((p) => p.kind === kind).length)

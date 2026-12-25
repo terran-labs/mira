@@ -37,7 +37,7 @@ Keep one root `AGENTS.md` (no `CLAUDE.md` or `GEMINI.md` shims).
 - **Default to procedural generation, and test each new entity type.** The modeler may compare a mesh we prepared and recommend either; the owner approves each loaded type by name (`#1065`, `mira-art-style`).
 - **Parameterise and measure.** Expose controls in `shared/params.ts` or seeded options; measure quality, bytes, TTFF, and frame cost before claiming a win.
 - **Zero binary asset loads, with two exceptions.** All else stays procedural (`tests/ops/no-bitmaps.test.ts`, `tools/check-shipped-assets.mjs`). Retained originals never authorise runtime fetches; Welcome WebP stills load only on About entry. **Model files (`#1025`, `src/vehicles/AGENTS.md`):** only types the owner approves by name (today Omega), at most 250 KiB a file and 1.2 MiB together, mounted under cover, never at first load or in the lobby. **Biome KTX2 terrain packs (`src/world/AGENTS.md`):** biomes may lazy-load one 8-layer KTX2 array (`<= 600 KiB` mobile / `<= 1.5 MiB` desktop, `<= 2.5 MiB` total) plus the Basis transcoder, with zero lobby/other-biome requests and `?pbrRocks=0` fallback.
-- **Build size and zero media (`tools/build-size-check.mjs`).** Never ship videos, GIFs, stray/textured GLBs, stray KTX2, or dead images in `dist/`. Limits: `<= 23.5 MiB` raw / `<= 10 MiB` gzip (excl. `.map`, `v/`), `<= 250 KiB`/image.
+- **Build size and zero media (`tools/build-size-check.mjs`).** Never ship videos, GIFs, stray/textured GLBs, stray KTX2, or dead images in `dist/`. Limits: `<= 23.5 MiB` raw / `<= 10 MiB` gzip (excl. `.map`, `v/`), `0` videos, `<= 250 KiB`/image.
 - **No third-party reference meshes in git.** Keep them in `/tmp/`; never commit or cite them.
 - **Vehicle contracts (`src/vehicles/AGENTS.md`, `src/vehicles/PATTERN.md`):** sync all anchors on geometry/cabin changes (Rule 9), derive liquid FX generically from `Vehicle.getWaterWheels` and collider/mass bounds (`tests/water/vehicle-water-fx.test.ts`), and follow Option A Hybrid tires (Rule 10, `tests/vehicles2/fleet-tire-standard.test.ts`).
 
@@ -55,7 +55,7 @@ Non-violent exploration game: never move, reset, or respawn a player's vehicle b
 
 - Lava and water act by physics only; every vehicle can leave a pool under its own power. King of the Hill counts lava as off-hill without teleporting.
 - `Vehicle.uprightRescue` never fires in or over liquid. Only explicit controls (Flip `U` / touch `FLIP`, Zorb) and in-fiction physics help (grapple, bot tow cords, any portal gun) may move a player; bot hops never apply to human-driven vehicles.
-- Reload resumes saved pose (including in liquid); rebuilding the same world reseats at ground or liquid surface (whichever is higher); only changing worlds spawns at a pad.
+- Reloads resume the saved pose, in liquid or on ice (`src/world/AGENTS.md`); same-world rebuilds seat at the higher of ground and liquid; only new worlds use a pad.
 - **Better terrain reaches every world**, saves and old links too: no setting, link row or upkeep for old ground (`shared/worldLinkVersion.ts`).
 - Broken-state nets (below world, non-finite, underground tunnel) are bugs when triggered and log via `src/core/rescueLog.ts` (`tests/vehicles2/no-reset.test.ts`).
 

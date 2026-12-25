@@ -260,5 +260,5 @@ export function fireSurface(map: T.Texture, mobile: boolean, sun: T.Vector3) {
   const flatEmbers = (lights: T.Node<'float'>) => FIRE_LIGHT.mul(lights.mul(dusk).mul(mobile ? 0.5 : 0.32))
   /** The flat picture's own light: its embers, and daylight coming through its leaves as through the shapes'. */
   const flatLight = (lights: T.Node<'float'>, colour: T.Node<'vec3'>, leafy: T.Node<'float'>) => scatter(colour, leafy).add(flatEmbers(lights))
-  return { material, clock, dusk, flatLight }
+  return { material, clock, dusk, leaf, flatLight }
 }

@@ -35,6 +35,12 @@ export const barkGroundBlend = defineParam<number>({
   default: 0.85, min: 0, max: 1, step: 0.05,
 })
 
+/** How far a plant's leaves come up to what its ground shows at night (`holdPlantAtNight`). Its wood comes up all the way. */
+export const leafNightFill = defineParam<number>({
+  id: 'flora.leafNightFill', label: "Leaves come up to their ground's light at night", group: 'Graphics', scope: 'client',
+  default: 0.6, min: 0, max: 1, step: 0.05,
+})
+
 /** Bark keeps this share of its ground's colour at the top, and all of it at the foot; the fade takes this many metres. */
 export const BARK_TOP = 0.45
 export const BARK_FADE = 4
@@ -94,6 +100,30 @@ export function fillBarkToGround(builder: T.NodeBuilder, wood: N, form: N): void
     const shown = directDiffuse.add(indirectDiffuse).dot(vec3(0.2126, 0.7152, 0.0722))
     indirectDiffuse.addAssign(outdoorMinimum(normalView, diffuseColor.rgb, shown.div(form)).floor.mul(form).mul(bark))
   })
+}
+
+/** A surface's own light and dark places as a number round 1, from the paint it has: bark's ribs, a leaf's veins. */
+const paintForm = (): N => diffuseColor.g.sqrt().mul(1.3).add(0.5)
+
+const leafFillU = uniform(leafNightFill.value).setGroup(renderGroup).onRenderUpdate(() => leafNightFill.value)
+
+/**
+ * The same for a whole plant that is not a `BarkMaterial`: on a ground that never goes black at night, none of it does.
+ * Wood comes up to what bare ground of its colour would show, and a leaf `flora.leafNightFill` of the way, so a crown
+ * keeps its shade. It adds nothing by day, and nothing where the plant shows as much already: this is no glow. `leaf` is
+ * 1 on leaves and 0 on wood. `form` is its light and dark places round 1; give 1 for a low plant painted in its ground's
+ * colours, which is then held exactly as the ground is. Call it once the material has its lighting.
+ */
+export function holdPlantAtNight(material: T.MeshStandardNodeMaterial, leaf: N, form?: N): void {
+  const make = material.setupLightingModel
+  material.setupLightingModel = function (this: T.MeshStandardNodeMaterial, ...args) {
+    const model = make.apply(this, args), indirect = model.indirect
+    model.indirect = function (this: T.PhysicalLightingModel, builder: T.NodeBuilder) {
+      indirect.call(this, builder)
+      fillBarkToGround(builder, mix(float(1), leafFillU, float(leaf).clamp(0, 1)), form ?? paintForm())
+    }
+    return model
+  }
 }
 
 /**
@@ -237,7 +267,7 @@ export class BarkMaterial extends T.MeshStandardNodeMaterial {
     super.setupDiffuseColor(builder)
     if (!this.barkGround) return
     // Its own light and dark places, drawn in the ground's colour.
-    const form = diffuseColor.g.sqrt().mul(1.3).add(0.5)
+    const form = paintForm()
     barkForm.assign(this.barkRoot ? mix(form, 1, this.barkRoot) : form)
     ;(diffuseColor as N).rgb.assign(mix(diffuseColor.rgb, this.barkGround.rgb.mul(barkForm), this.barkGround.a))
   }
