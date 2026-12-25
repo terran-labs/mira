@@ -1668,6 +1668,7 @@ export class Room {
       const def = registry.get(id)?.def
       return !def || defaultForChannel(def, this.worldChannel) !== value
     }) : this.values
+    const held = [...this.players.values()].filter(p => p !== player && p.heldUntil).map(p => p.info.id)
     const welcome: Extract<ServerMessage, { type: 'welcome' }> = {
       type: 'welcome',
       v: PROTOCOL_VERSION,
@@ -1676,6 +1677,7 @@ export class Room {
       slot: player.info.slot,
       room: this.name,
       players: this.playerList(),
+      ...(held.length ? { held } : {}),
       params: Object.fromEntries(entries),
       game: this.gameState(),
       serverTime: this.now() / 1000,

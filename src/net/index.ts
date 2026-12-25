@@ -109,8 +109,8 @@ import { Connection, closePreconnectedSocket, preconnectRoomSocket, serverUrl } 
 import { VehicleNameplates as NameTags, type NameplateInfo as TagInfo } from '../ui/nameplates/VehicleNameplates'
 import { terrainOcclusion } from '../ui/nameplates/terrain'
 import { currentHour, planetDayLength } from '../world/sky/dayCycle'
-import { isDaylight, localHourAt, setArrivalClock } from '../world/sky/arrival'
-import { daySideSeat } from '../world/terrain/daySeat'
+import { isDaylight, localHourAt, setArrivalClock, sunToward } from '../world/sky/arrival'
+import { daySideSeat, sunReaches } from '../world/terrain/daySeat'
 import { currentPlanet } from '../world/planets'
 import { applyRoomWorld, netExtrapolate, netInterpDelay, netMaxDelay, netProxyBlend, netProxyRadius, netSendRate } from './params'
 import { createWorldEntry, reseatPosition, seatAfterRebuild } from '../core/worldEntry'
@@ -511,6 +511,8 @@ export class NetClient implements System {
   private sessionRejoins = 0
   private everWelcomed = false
   private arrivalSpawnNeeded = true
+  /** Players whose connection was down when the room welcomed us, their places kept a while (welcome `held`). */
+  private dropped: ReadonlySet<number> | undefined
   private readonly spotNormal = new THREE.Vector3()
   private pendingPadStack: {
     pad: THREE.Vector3
@@ -1055,6 +1057,12 @@ export class NetClient implements System {
     let others = 0
     if (this.connected) for (const p of this.players.values()) if (p.id !== this.id && !isBotId(p.id)) others++
     return others
+  }
+
+  /** True with someone to start beside: another person whose connection was not down when we were welcomed. */
+  private hasCompany(): boolean {
+    if (this.connected) for (const p of this.players.values()) if (p.id !== this.id && !isBotId(p.id) && !this.dropped?.has(p.id)) return true
+    return false
   }
 
   /**
@@ -2932,12 +2940,14 @@ export class NetClient implements System {
   /**
    * Where a player joining other people in a public world starts while its pad is in night: a
    * road on the day side, or level ground there (#1004, terrain/daySeat.ts). Null, meaning the pad, by day, for an
-   * invited player, in any room that is not public, and where no dry ground is in daylight. Someone
-   * alone at night chose the hour (keepsArrivalHour), so they start at the pad too.
+   * invited player, in any room that is not public, and where no dry ground is in daylight. Those
+   * two start at the pad to be with someone, so not when everyone there has dropped and only their
+   * places are kept. Someone alone at night chose the hour (keepsArrivalHour), so they start at the pad too.
    */
   private daylightSeat(pad: { position: THREE.Vector3 }, invited: boolean): { position: THREE.Vector3; heading: number } | null {
     const terrain = this.ctx.terrain
-    if (this.roomKind !== 'public' || invited || this.otherPeople() === 0 || !terrain.roadPaths) return null
+    if (this.otherPeople() === 0 || !terrain.roadPaths) return null
+    if ((this.roomKind !== 'public' || invited) && this.hasCompany()) return null
     const planetHour = currentHour()
     if (isDaylight(localHourAt(planetHour, pad.position.x, terrain.size))) return null
     const obstacles = (terrain.staticObstacles?.() ?? []).filter(o => !o.airOnly), wrap = terrain.wrapSize ?? 0
@@ -2961,6 +2971,7 @@ export class NetClient implements System {
     }
     const seat = daySideSeat({
       roads: terrain.roadPaths(), pad: pad.position, planetHour, size: terrain.size, wrap, clear, open,
+      sunny: (x, z) => sunReaches((x, z) => terrain.heightAt(x, z), x, z, sunToward(planetHour, x, z, terrain.size), terrain.size),
     })
     return seat && { position: new THREE.Vector3(seat.x, terrain.heightAt(seat.x, seat.z), seat.z), heading: seat.heading }
   }
@@ -3102,6 +3113,7 @@ export class NetClient implements System {
         this.clock.seed(msg.serverTime)
         this.players.clear()
         for (const p of msg.players) this.players.set(p.id, p)
+        this.dropped = new Set(msg.held ?? [])
         setCreatorSession(this.players.get(this.id)?.role === 'creator')
         this.game = normalizeGame(msg.game)
         this.roomKind = msg.roomKind ?? null

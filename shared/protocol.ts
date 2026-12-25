@@ -756,6 +756,8 @@ export type ServerMessage =
       /** Bots' vehicle overrides set in this room, by bot id. */
       botKinds?: Record<number, BotVehicleKind>
       players: PlayerInfo[]
+      /** Ids in `players` whose connection is down, their places kept for a rejoin (#1004). Absent when none, and from older rooms. */
+      held?: number[]
       params: Record<string, ParamWireValue>
       game: GameState
       serverTime: number
