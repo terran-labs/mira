@@ -24,8 +24,6 @@ const RUN_OUT = 26
 const PAD_YARD = 4
 /** Ground round each other arrival place that stays open to bots, m. Nothing stands nearer: siteFootprint.ts keeps 5.5. */
 const SPOT_YARD = 5
-/** A road lower than this over its base's own ground closes the ground under it by itself, columns and all, m. */
-const HIGH_ROAD = 4
 /** How far past an unfitted base's footprint bots keep, m. */
 const STATION_CLEAR = 6
 
@@ -198,10 +196,8 @@ export function spaceBaseDiscs(base: SpaceBasePlacement): readonly BaseDisc[] {
     if (points.length < 2) continue
     const closed = p.kind === 'overpass' && !!p.closed
     ribbon(points, p.halfWidth, closed, p.kind === 'avenue')
-    // The columns under a road held high, where meshBuilder.ts first tries to stand them.
-    if (p.kind !== 'avenue') for (let every = columnEvery(p, points.length), i = every; every > 0 && i < points.length - (closed ? 0 : 1); i += every) {
-      if (points[i][1] > HIGH_ROAD) stands(points[i][0], points[i][2], FOOT, points[i][1])
-    }
+    // Its columns, where meshBuilder.ts first tries to stand them, for whoever finds the road high enough to drive under.
+    if (p.kind !== 'avenue') for (let every = columnEvery(p, points.length), i = every; every > 0 && i < points.length - (closed ? 0 : 1); i += every) stands(points[i][0], points[i][2], FOOT, points[i][1])
     if (p.kind !== 'ramp' || p.openTip) continue
     const [toe, uphill] = p.points
     if (!p.groundEntry && !p.terrainSeated && toe[1] > 1.5) continue

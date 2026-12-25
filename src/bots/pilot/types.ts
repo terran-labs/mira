@@ -56,7 +56,7 @@ export interface Navigator {
   route(from: NavPoint, to: NavPoint, profile: NavProfile): Route | null
   /**
    * True when this profile may stand at (x, z): inside the world, dry enough, not a cliff, clear of what is
-   * built. `from`: where the asker is. What it stands on or in itself does not count, or it could never leave.
+   * built. `from`: where the asker is. One that stands on a deck itself may go wherever it gets no deeper in, or it could never leave.
    */
   passable(x: number, z: number, profile: NavProfile, from?: { x: number; z: number }): boolean
   /** Forget everything cached. Call after the terrain regenerates. */

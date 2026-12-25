@@ -45,24 +45,24 @@ function plain() {
 
 /**
  * A bot's buggy sent from 70 m on one side to 70 m on the other. `what` goes up in the middle when it has `left` metres to go.
- * With `parked` it stands on `what` from the start, and only has to get to the other side.
+ * With `parked` it stands on `what` from the start, so many metres short of its middle, and only has to get to the other side.
  */
-function drive(left: number, what: readonly BuildPiece[], parked = false) {
+function drive(left: number, what: readonly BuildPiece[], parked?: number) {
   const { w, build, solid } = plain()
   const terrain = w.terrain as unknown as BotTerrain, navigator = createNavigator(w.terrain)
-  if (parked) build(...what)
-  const bot = new MiraBuggy(w.game, w.terrain, parked ? new Vector3(0, 4, 0) : new Vector3(0, 1, 70), 0)
+  if (parked !== undefined) build(...what)
+  const bot = new MiraBuggy(w.game, w.terrain, parked === undefined ? new Vector3(0, 1, 70) : new Vector3(0, 4, parked), 0)
   bot.isLocal = false; bot.botDriven = true
   const mind = new Mind(bot, terrain, createPilot(bot, terrain)!, { seed: 'round', navigator, others: () => [bot] })
   mind.hold({ x: 0, y: 0, z: -70 }, 6, 90)
-  let built = parked, hit = '', arrived = -1, across = Infinity
+  let built = parked !== undefined, hit = '', arrived = -1, across = Infinity
   try {
     for (let i = 0; i < 60 / FIXED_DT && arrived < 0; i++) {
       mind.step(FIXED_DT, bot.input); bot.fixedUpdate(FIXED_DT); w.world.step(); bot.postPhysics(FIXED_DT)
       const p = bot.body.translation(), v = bot.body.linvel(), t = i * FIXED_DT
       if (Math.abs(p.z) < 1) across = Math.min(across, Math.abs(p.x))
       if (!built && p.z < left) { build(...what); built = true }
-      if (!parked) for (let k = 0; k < bot.body.numColliders() && !hit; k++) w.world.contactPairsWith(bot.body.collider(k), other => {
+      if (parked === undefined) for (let k = 0; k < bot.body.numColliders() && !hit; k++) w.world.contactPairsWith(bot.body.collider(k), other => {
         if (!solid.has(other.handle)) return
         w.world.contactPair(bot.body.collider(k), other, m => {
           if (m.numContacts() && !hit) hit = `into it at (${p.x.toFixed(0)}, ${p.z.toFixed(0)}), ${Math.hypot(v.x, v.z).toFixed(1)} m/s, ${t.toFixed(0)} s in`
@@ -93,8 +93,8 @@ describe('a bot and what somebody builds in its way', () => {
   }, 30_000)
 
   // The bug this catches: a deck is a solid circle to wheels, so whoever stood on one found no way open and turned on the spot.
-  it.each([['landing pad', 'pad'], ['grand plaza', 'plaza']])('drives off a %s it is parked on', (_name, k) => {
-    expect(drive(0, [piece(k, 0, 0)], true).arrived).toBe(true)
+  it.each([['landing pad', 'pad', 0], ['grand plaza', 'plaza', 0], ['grand plaza', 'plaza', 15]])('drives off a %s (%s) it is parked on, %i m short of its middle', (_name, k, at) => {
+    expect(drive(0, [piece(k, 0, 0)], at).arrived).toBe(true)
   }, 30_000)
 
   it('goes under a high bridge, and not through a low one or through a hangar that is gone', () => {

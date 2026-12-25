@@ -56,7 +56,8 @@ it.each(PLANETS)('there is a way between the arrival pad of $label and open grou
   }
   // Still solid: the decks and ramps themselves. Scenery keeps clear of more than bots do.
   expect(obstacles.length).toBeGreaterThan(0)
-  expect(spaceBaseDiscs(base).length).toBeGreaterThan(obstacles.length)
+  const ground = (discs: readonly { r: number }[]) => discs.reduce((sum, d) => sum + d.r ** 2, 0)
+  expect(ground(spaceBaseDiscs(base))).toBeGreaterThan(ground(spaceBaseSolids(base)))
 }, 30000)
 
 it('keeps the graded ground round an older station open', () => {

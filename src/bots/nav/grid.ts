@@ -403,13 +403,27 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
     }
   }
 
-  const holds = (o: { x: number; z: number; r2: number }, x: number, z: number): boolean => {
-    const dx = wrapDelta(x, o.x, terrain.size), dz = wrapDelta(z, o.z, terrain.size)
-    return dx * dx + dz * dz < o.r2
+  /** How far inside what is solid (x, z) lies, m, or 0 on open ground. */
+  function depthAt(x: number, z: number): number {
+    if (groundObs === null) ensureObstacles()
+    let deep = 0
+    for (const o of groundObs!) {
+      const dx = wrapDelta(x, o.x, terrain.size), dz = wrapDelta(z, o.z, terrain.size), d2 = dx * dx + dz * dz
+      if (d2 < o.r2) deep = Math.max(deep, o.r - Math.sqrt(d2))
+    }
+    return deep
   }
 
-  /** Whether something solid stands at (x, z), but for what `from` is itself on or in. */
-  function blockedByObstacle(x: number, z: number, from?: { x: number; z: number }): boolean {
+  /**
+   * Whether `from` stands on or in something solid itself, a deck or a plaza, and (x, z) is no deeper in. Without this
+   * it had nowhere to go. Straight on is still closed: a wall may stand there.
+   */
+  function onTheWayOut(from: { x: number; z: number }, x: number, z: number): boolean {
+    const here = depthAt(from.x, from.z)
+    return here > 0 && depthAt(x, z) <= here
+  }
+
+  function blockedByObstacle(x: number, z: number): boolean {
     if (groundObs === null) ensureObstacles()
     const hash = groundHash
     if (hash === null) return false
@@ -432,7 +446,7 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
       if (dz > halfSize) { dz -= size; if (dz > halfSize) dz = wrapDelta(z, o.z, size) }
       else if (dz < -halfSize) { dz += size; if (dz < -halfSize) dz = wrapDelta(z, o.z, size) }
       if (dz >= o.r || dz <= -o.r) continue
-      if (dx * dx + dz * dz < o.r2 && !(from && holds(o, from.x, from.z))) return true
+      if (dx * dx + dz * dz < o.r2) return true
     }
     return false
   }
@@ -639,20 +653,24 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
   }
 
   /**
-   * The open cell to leave by, for a start on a deck or among walls: the one that makes the whole way shortest.
-   * The nearest open cell can lie on the side away from the goal, and the way then led all round the deck.
+   * The open cell to leave by, for a start on a deck or among walls: the one that makes the whole way shortest, among
+   * those it can get to without going deeper in. The nearest open cell can lie on the side away from the goal, and the
+   * way then led all round the deck.
    */
   function wayOff(from: NavPoint, to: NavPoint, L: Limits): number {
     const ci = cellOf(from.x), cj = cellOf(from.z)
-    let best = -1, least = Infinity
+    const outward = (x: number, z: number) => [0.25, 0.5, 0.75].every(t => onTheWayOut(from, from.x + (x - from.x) * t, from.z + (z - from.z) * t))
+    let best = -1, least = Infinity, any = -1, leastAny = Infinity
     for (let j = Math.max(0, cj - GOAL_SNAP_CELLS); j <= Math.min(nc - 1, cj + GOAL_SNAP_CELLS); j++) {
       for (let i = Math.max(0, ci - GOAL_SNAP_CELLS); i <= Math.min(nc - 1, ci + GOAL_SNAP_CELLS); i++) {
         const x = -half + (i + 0.5) * CELL, z = -half + (j + 0.5) * CELL
         const way = Math.hypot(x - from.x, z - from.z) + Math.hypot(x - to.x, z - to.z)
-        if (way < least && stand(2 * i + 1, 2 * j + 1, L)) { least = way; best = j * nc + i }
+        if ((way >= least && way >= leastAny) || !stand(2 * i + 1, 2 * j + 1, L)) continue
+        if (way < leastAny) { leastAny = way; any = j * nc + i }
+        if (way < least && outward(x, z)) { least = way; best = j * nc + i }
       }
     }
-    return best
+    return best < 0 ? any : best
   }
 
   function edgesFor(profile: NavProfile): Float32Array {
@@ -908,7 +926,7 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
   function passable(x: number, z: number, profile: NavProfile, from?: { x: number; z: number }): boolean {
     if (!inside(x, z)) return false
     if (profile.flies) return true
-    if (blockedByObstacle(x, z, from)) return false
+    if (blockedByObstacle(x, z) && !(from && onTheWayOut(from, x, z))) return false
     const L = limitsFor(profile)
     if (L.mode === LIQUID_BLOCKED && terrain.heightAt(x, z) < liquidAt(x, z) + WET_CLEARANCE && !isRoadFord(terrain, x, z)) return false
     const e = FINE
