@@ -93,6 +93,7 @@ export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: 
   const floor = (site.skirtBottomY - site.y) / site.sy
   let wallEnd = 0
   const rimVertices: number[] = []
+  const stoneFeet: number[] = []
   if (yardang) {
     const n = [32, 28, 16, 12][lod]
     const sides = Array.from({ length: n }, (_, i) => {
@@ -438,7 +439,7 @@ export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: 
       // either end of the fracture let a layer end halfway across the top.
       const q = rand(57) * 0.48 - 0.28, r = rand(58) * 0.44 - 0.25
       const gap = 0.035 + 0.045 * rand(59)
-      const outline = broken ? [
+      const outline = slab ? [
         [-0.95, -0.86], [q, -0.86], [q + gap, -0.86], [0.74 + 0.18 * rand(60), -0.86],
         ...(rank < 2 ? [[0.98, -0.35 - 0.18 * rand(61)]] : []),
         [0.48 + 0.2 * rand(62), -0.12 + 0.23 * rand(63)], [0.89, 0.43 + 0.35 * rand(64)],
@@ -446,27 +447,34 @@ export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: 
         [r + gap, 0.8], [r, 0.84], ...(rank < 3 ? [[-0.52, 0.95]] : []),
         [-0.92, 0.15 + 0.45 * rand(65)],
       ] : []
-      const corners = broken ? outline.length : lod === 2 || chip ? 4 : slab ? 6 : 5
-      const right = corners - (rank < 3 ? 4 : 3)
+      // Keep the same joint and broken end when the small faces drop
+      // out. A fresh radial polygon here made whole corners jump.
+      const right = outline.length - (rank < 3 ? 4 : 3)
+      const bite = rank < 2 ? 5 : 4
+      const keep = !slab || broken ? null : lod === 1
+        ? [0, 3, bite, bite + 1, right + 1, outline.length - 1]
+        : [0, 3, bite + 1, outline.length - 1]
+      const corners = keep?.length ?? (broken ? outline.length : chip ? 4 : 5)
       const drop = 0.09 + rand(66) * 0.12
       const lost = rand(67) < 0.5
-      const rim = Array.from({ length: corners }, (_, k) => {
+      const rim = Array.from({ length: corners }, (_, j) => {
+        const k = keep ? keep[j] : j
         const angle = start + (k + 0.22 * (rand(12 + k) - 0.5)) * tau / corners
-        const a = broken ? outline[k][0] : worn(Math.cos(angle)) * (0.83 + 0.16 * rand(20 + k))
-        const b = broken ? outline[k][1] * depth : worn(Math.sin(angle)) * depth * (0.86 + 0.13 * rand(30 + k))
-        const split = broken && (k >= 2 && k <= right) === lost
+        const a = slab ? outline[k][0] : worn(Math.cos(angle)) * (0.83 + 0.16 * rand(20 + k))
+        const b = slab ? outline[k][1] * depth : worn(Math.sin(angle)) * depth * (0.86 + 0.13 * rand(30 + k))
+        const split = slab && (k >= 2 && k <= right) === lost
         const crack = split && (k === 1 || k === 2 || k === right || k === right + 1)
         return { a, b, split, crack, nick: rand(40 + k) - 0.5 }
       })
-      // Sample a different section of the parent's strata on each
-      // fragment. The offset cancels the tilt in world Y so the courses
-      // turn with the fallen stone. The apron byte is unused on rock.
+      // Carry the bed plane through the buried edge. Resetting it to
+      // world Y there squeezed several metres of relief into the foot.
       const phase = 2 + rand(68) * 3.8
-      const bedShift = (h: number, y: number) => THREE.MathUtils.clamp((phase + h * 3.7 - (y - base) * site.sy) / 10, 0, 1)
-      const levels = lod || chip ? [0, 0.91] : !slab ? [0, 0.69, 0.96] :
+      const bedShift = (tilt: number) => THREE.MathUtils.clamp((phase - tilt * site.sy) / 10, 0, 1)
+      const levels = lod ? [0, 1] : chip ? [0, 0.91] : !slab ? [0, 0.69, 0.96] :
         rank < 2 ? [0, seam, 0.88, 1] : [0, 0.88, 1]
+      stoneFeet.push(first, corners)
       for (const h of levels) for (const { a, b, split, crack, nick } of rim) {
-        const setback = h > 0.9 ? (broken ? 0.067 + nick * 0.07 : 0.16 + nick * 0.14) :
+        const setback = h > 0.9 ? (slab ? 0.067 + nick * 0.07 : 0.16 + nick * 0.14) :
           h === 0 ? -0.09 : h === seam ? 0.055 : 0
         const scale = radius * (1 - setback)
         const dx = (c * a - s * b) * scale, dz = (s * a + c * b) * scale
@@ -480,8 +488,7 @@ export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: 
         // hollow. Leave enough stone in the mix to suppress ripples.
         const dusty = h === seam && dz * direction < -radius * 0.3
         const shade = dusty ? 0.89 : h === 1 && crack ? 0.29 : h === seam ? 0.37 : h === 0.88 || h === 0.69 ? 0.63 : 0.97
-        if (!h) rimVertices.push(vertices.length / 3)
-        point(bx, by, bz, shade, h ? 1 : 0.18, slab && h ? bedShift(level, by) : 0, dusty ? 0.5 : h ? 1 : 0)
+        point(bx, by, bz, shade, h ? 1 : 0.18, slab ? bedShift(tilt) : 0, dusty ? 0.5 : 1)
       }
       if (broken) {
         const top = vertices.length / 3 - corners
@@ -494,8 +501,9 @@ export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: 
         for (const k of [1, 2]) {
           const a = ((q + r) * 0.5 + bend + (k - 1) * gap) * radius
           const h = rim[k].split ? 1 - drop : 1
-          const y = base + thickness * h + (lean - s * drag) * a * summit
-          point(px + c * a * height / site.sx, y, pz + localZ(s * a), rim[k].split ? 0.22 : 0.86, 1, bedShift(h, y), 1)
+          const tilt = (lean - s * drag) * a * summit
+          const y = base + thickness * h + tilt
+          point(px + c * a * height / site.sx, y, pz + localZ(s * a), rim[k].split ? 0.22 : 0.86, 1, bedShift(tilt), 1)
         }
         for (let k = 0; k < corners; k++) {
           if (k === 1 || k === right) continue
@@ -510,7 +518,8 @@ export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: 
           const pit = vertices.length / 3
           const mid = (j: number) => (vertices[3 * hub + j] + vertices[3 * a + j] + vertices[3 * b + j]) / 3
           const y = mid(1) - thickness * (0.025 + 0.04 * rand(70 + k))
-          point(mid(0), y, mid(2), rim[k].split ? 0.85 : 0.37, 1, bedShift(1, y), rim[k].split ? 0.5 : 1)
+          const offset = (surface[4 * hub + 2] + surface[4 * a + 2] + surface[4 * b + 2]) / (3 * 255)
+          point(mid(0), y, mid(2), rim[k].split ? 0.85 : 0.37, 1, offset, rim[k].split ? 0.5 : 1)
           indices.push(hub, b, pit, b, a, pit, a, hub, pit)
         }
         indices.push(top + 1, leftEdge, top + 2, top + 2, leftEdge, rightEdge,
@@ -530,7 +539,9 @@ export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: 
         continue
       }
       point(px, base - thickness * 0.45, pz, 0.76, 1)
-      point(px, base + thickness * 1.025, pz, 1, 1, 0, 1)
+      const crown = slab ? 1 - drop / 2 : 1.025
+      const y = base + thickness * crown
+      point(px, y, pz, 1, 1, slab ? bedShift(0) : 0, 1)
       close(first, corners)
     }
   }
@@ -541,6 +552,24 @@ export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: 
   g.computeVertexNormals()
   if (wallEnd) shadeOverhangs(g, site, wallEnd)
   if (rimVertices.length) matchMarsRimNormals(g, rimVertices, site, sampler)
+  // Only the sand fan meets the ground tangentially. On a steep stone,
+  // an upward rim normal makes the relief gradient singular and reflects
+  // a band of sky. Bisect the two side faces without the buried cap.
+  const normal = g.getAttribute('normal')
+  const edge = new THREE.Vector3(), previous = new THREE.Vector3()
+  const scale = new THREE.Vector3(site.sx, site.sy, site.sz)
+  for (let i = 0; i < stoneFeet.length; i += 2) {
+    const first = stoneFeet[i], count = stoneFeet[i + 1]
+    for (let k = -1; k < count; k++) {
+      const a = 3 * (first + (k + count) % count), b = 3 * (first + (k + 1) % count)
+      edge.set((vertices[b + 2] - vertices[a + 2]) * site.sz, 0, (vertices[a] - vertices[b]) * site.sx).normalize()
+      if (k >= 0) {
+        previous.add(edge).multiply(scale).normalize()
+        normal.setXYZ(first + k, previous.x, 0, previous.z)
+      }
+      previous.copy(edge)
+    }
+  }
   return g
 }
 
