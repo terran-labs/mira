@@ -221,7 +221,7 @@ const forks: Fork[] = [
   { x: 1.67, y: 6.52, z: 4.44, yaw: -.37, size: .84, pitch: .59 },
   { x: -.85, y: 7.06, z: -4.88, yaw: .84, size: .91, pitch: -.55 },
 ]
-function treeLeaves(forks: Fork[]) {
+function treeLeaves(forks: Fork[]): Fork[] {
   return forks.flatMap(f => [0, 1].map(i => {
     const yaw = f.yaw + i * Math.PI
     return { x: f.x + .035 * cos(yaw), y: f.y - .12 * f.size, z: f.z - .035 * sin(yaw),
@@ -247,7 +247,10 @@ function limb(g: Shell, tier: Tier, f: Fork, trunk: boolean, socket?: Socket) {
     const along = T.MathUtils.clamp((u * (rings + 1) - 1) / (rings - 1), 0, 1)
     const blend = [3, 1, 0][tier]
     const row = along * (rings - 1)
-    const t = trunk ? along ** 1.32 : .35 + .65 * Math.max(0, row - blend) / (rings - 1 - blend)
+    // At distance the four forks share a row. Centre that row at the
+    // height where they leave the trunk, clear of its narrow waist.
+    const stem = tier === 2 ? [0, .078, .22, .39, .537, .65, .82, 1][Math.round(row)] : along ** 1.32
+    const t = trunk ? stem : .35 + .65 * Math.max(0, row - blend) / (rings - 1 - blend)
     if (a === 0) {
       path.getPoint(t, centre)
       path.getTangent(t, axis)
@@ -260,7 +263,7 @@ function limb(g: Shell, tier: Tier, f: Fork, trunk: boolean, socket?: Socket) {
     const foot = trunk ? (1 - t) ** 8 : 0
     const radius = trunk ? 1.23 - .99 * t + 1.9 * foot : .72 - .53 * t
     const relief = tier < 2 ? .13 + .16 * foot : trunk ? .29 * foot : 0
-    const breadth = tier < 2 ? 1 : trunk ? 1.08 : 1.24
+    const breadth = tier < 2 ? 1 : trunk ? 1.02 + .06 * T.MathUtils.smoothstep(t, 0, .3) : 1.24
     const r = (u === 0 || u === 1) ? 0 : radius * breadth * (1 + flute * relief + .28 * t ** 9)
     offset.set(r * cos(a), 0, r * sin(a)).applyQuaternion(tilt).add(centre)
     if (u === 1) offset.y += .13
