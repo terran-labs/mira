@@ -46,7 +46,7 @@ export function valleySkeleton(root: THREE.Group, specs: readonly LegSpec[], bea
     const leg = { upper: joint(root, spec.fore ? 'Upper arm' : 'Thigh', spec.hipX, high, spec.hipZ),
       lower: joint(root, spec.fore ? 'Forearm' : 'Shin'), cannon: joint(root, spec.fore ? 'Wrist' : 'Hock'),
       foot: joint(root, 'Foot') }
-    const goal = { at: contacts[i].foot.position.clone(), turn: new THREE.Quaternion(), pole: V(spec.fore ? -1 : 1), walk: 0, roll: 0 }
+    const goal = { at: contacts[i].foot.position.clone(), turn: new THREE.Quaternion(), pole: V(spec.fore ? -1 : 1), walk: 0, roll: 0, slack: .1 }
     solveLimb(leg, root, spec, goal)
     const parent = blade ?? pelvis
     parent.attach(leg.upper)

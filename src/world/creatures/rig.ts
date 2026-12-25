@@ -208,6 +208,11 @@ export interface LimbGoal {
   walk?: number
   /** How far the body has rolled over, radians about its length: the plane its legs swing in as they walk rolls with it. */
   roll?: number
+  /**
+   * The share of its two long bones' reach that it keeps back as its pad tips past anything a foot can stand on, none when
+   * left out. There the third bone swings with the pad: a knee that is nearly straight snaps on the last few degrees.
+   */
+  slack?: number
   /** How far the last bone may turn from the one above it, radians. */
   limit?: number
 }
@@ -250,7 +255,7 @@ export function solveLimb(limb: Omit<LegJoints, 'cannon'> & { cannon?: THREE.Obj
       // It stands as it does in a stride for as long as the pad lies on something a foot can stand on, so a leg
       // goes from walking to this without a jump. On anything steeper, a wall or a flank, it stands off the pad.
       const over = THREE.MathUtils.smoothstep(Math.acos(Math.min(1, Math.max(-1, heel.y))), TREAD_LIMIT, 2.2 * TREAD_LIMIT)
-      raise(long, shy(spec), shin.copy(UP).lerp(heel, over).normalize(), 0)
+      raise(long, shy(spec) * (1 - (goal.slack ?? 0) * over), shin.copy(UP).lerp(heel, over).normalize(), 0)
     }
     pole.copy(goal.pole)
     if (goal.walk) follow(pole, goal.walk, goal.roll)

@@ -9,6 +9,7 @@ import { afterAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import type { Game } from '../../src/core/Game'
 import { bearLegs, bearScale, blackBear } from '../../src/world/creatures/alpineBig/models'
+import { rideMother, RIDE } from '../../src/world/creatures/alpineBig/ride'
 import { CAST, createCast } from '../../src/world/creatures/cast'
 import type { CreatureMember } from '../../src/world/creatures/plan'
 import { newCreaturePose, settlePose, standPose } from '../../src/world/creatures/pose'
@@ -106,6 +107,42 @@ describe('the legs of a walking animal', () => {
             leg.getWorldPosition(at)
             const deep = ground(at.x, at.z) - at.y
             if (!(deep < .01)) wrong.push(`${leg.name} is ${(1000 * deep).toFixed(0)} mm in the ground ${where}`)
+          })
+          last = now
+        }
+      }
+    } finally { batch.dispose(); palette.dispose() }
+    expect(wrong).toEqual([])
+  })
+  // The bug: as a paw of the cub settled on its mother's side, its knee ran out of reach and snapped straight, 33 degrees in one
+  // frame. The same joints turn by up to 20 there now. The hop up and the slide down are quicker, and are not held to this.
+  it('never snap straight as a black bear cub settles on its mother', () => {
+    const batch = new FaunaBatch(), palette = materials(false), root = new THREE.Group()
+    const model = blackBear({ batch, palette, mobile: false, random: randomStream(373048) }, root, 'cub')
+    const spec = { species: { legs: bearLegs }, dx: 0, dz: 0 }, still = { legs: [], z: 0, hx: 1, hz: 0, seed: 137 }
+    const cub = { ...still, spec: { ...spec, scale: bearScale.cub }, x: -RIDE.from } as unknown as CreatureMember
+    const group = { id: 0, stops: [{ x: 0, z: 0, activity: 'graze' }], members: [{ ...still, spec: { ...spec, scale: 1 }, x: 0 }, cub], cycle: 100, phase: 0 }
+    const plan = { bears: 0, plan: { groups: [group] } } as unknown as Parameters<typeof rideMother>[0]
+    const frame = { body: newCreaturePose(4), faces: Array.from({ length: 4 }, () => ({ x: 0, y: 1, z: 0 })) }
+    const joints: THREE.Object3D[] = [], wrong: string[] = []
+    root.traverse(node => { if (/^(Upper arm|Forearm|Thigh|Shin)$/.test(node.name) && node.parent !== root) joints.push(node) })
+    expect(joints).toHaveLength(8)
+    try {
+      for (const [ahead, across] of [[0, 0], [.15, 0], [-.15, 0], [0, .15], [0, -.15]]) {
+        const ground = (x: number, z: number) => ahead * x + across * z
+        let last: THREE.Quaternion[] | undefined
+        for (let i = 1.5 * FPS; i <= RIDE.slides * FPS; i++) {
+          const time = i / FPS
+          standPose(cub, cub, ground, frame.body); settlePose(cub, ground, frame.body)
+          for (const foot of frame.body.feet) foot.face = undefined
+          rideMother(plan, 0, time, ground, bearScale.cub, frame)
+          applyCreaturePose(model.rig, cub, frame.body)
+          model.pose({ stand: 0, sit: 0, roll: 0, scratch: 0, sniff: .12, blink: 0, yaw: 0, time, brace: 0 })
+          root.updateMatrixWorld(true)
+          const now = joints.map(joint => joint.getWorldQuaternion(new THREE.Quaternion()))
+          if (last) now.forEach((q, k) => {
+            const by = THREE.MathUtils.radToDeg(q.angleTo(last![k]))
+            if (!(by < 25)) wrong.push(`${joints[k].name} turned ${by.toFixed(0)} degrees ${time.toFixed(2)} s into the ride on ${ahead}, ${across}`)
           })
           last = now
         }
