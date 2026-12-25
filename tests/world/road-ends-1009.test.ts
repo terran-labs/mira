@@ -35,7 +35,7 @@
 import { describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
 import { applyPlanet, PLANETS } from '../../src/world/planets'
-import { generateTerrain } from '../../src/world/terrain/generate'
+import { generateTerrain, shapeHeight } from '../../src/world/terrain/generate'
 import { BENCH_FACE, BENCH_FILL, crossedTurnout, readDisc, SUMMIT_RADIUS_LEAST, SUMMIT_VIEW, summitHeld } from '../../src/world/terrain/roadArrivals'
 import { ROAD_FLAT_HALF, ROAD_WIDTH } from '../../src/world/terrain/roadConstants'
 import { roadEnds } from '../../src/world/terrain/roadEnds'
@@ -100,6 +100,24 @@ describe('road ends (#1009)', () => {
       }
     })
   }
+
+  it('the washes for the outer roads leave no wall where a world wraps', () => {
+    // A wash was cut on one side of the line where the world wraps and not on the other, a cliff of
+    // up to 328 m. The shape measures z from the volcano, so on that axis the line it can break at
+    // lies inside the world, where a reading of the tile's edges does not look.
+    for (const planet of PLANETS) for (const seed of [1, 7, 417]) {
+      applyPlanet(planet.id, seed, { nameSeed: 0, fresh: true })
+      const s = currentTerrainSettings(), { layout } = generateTerrain(seed, s, { passes: [] })
+      const half = layout.half, line = layout.volcano.z + half
+      let edge = 0, inside = 0
+      for (let t = -half; t <= half; t += 8) {
+        edge = Math.max(edge, Math.abs(shapeHeight(layout, s, -half, t) - shapeHeight(layout, s, half, t)))
+        inside = Math.max(inside, Math.abs(shapeHeight(layout, s, t, line - 0.001) - shapeHeight(layout, s, t, line + 0.001)))
+      }
+      expect(edge, `${planet.id} seed ${seed}: step between the east and west edges`).toBeLessThan(0.5)
+      expect(inside, `${planet.id} seed ${seed}: step along z ${Math.round(line)}`).toBeLessThan(0.5)
+    }
+  })
 
   it('archipelago: the summit turnaround is level once the crater lake is banked', () => {
     // Where the lake's bank was raised against the disc and tilted its outer cells (seed 17).

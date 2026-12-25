@@ -1186,6 +1186,44 @@ export function shapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: 
   return evalShapeHeight(L, terrainGenerationSettings(s), x, z, null, 0)
 }
 
+/** How far an outer road's wash runs on past the line where the world wraps, closing as it goes. */
+const WASH_PAST_WRAP = 120
+
+/**
+ * What outer road i's wash leaves of the cliffs at a point: 0 on its floor, 1 clear of it. The wash
+ * runs from the foot ring through the band to the coast, so it never ends as a notch closed by cliff.
+ * On a world whose land reaches the line where it wraps, the wash crosses that line and closes over the
+ * next WASH_PAST_WRAP metres. The point is therefore read where it stands and, near the line, as the
+ * same point seen from the other side; both sides then get the same ground (#1009).
+ * z is measured from the volcano, so on that axis the line lies inside the tile and not at its edge.
+ */
+function washClear(L: TerrainLayout, i: number, x: number, localZ: number): number {
+  const p = L.routeAnchors[i], pr = L.spawnRadius, half = L.half, seed = L.seeds.approach + 31 * i
+  const nx = half - (x < 0 ? -x : x) < WASH_PAST_WRAP ? 2 : 1
+  const nz = half - (localZ < 0 ? -localZ : localZ) < WASH_PAST_WRAP ? 2 : 1
+  let clear = 1
+  for (let ix = 0; ix < nx; ix++) {
+    const px = ix === 0 ? x : x < 0 ? x + 2 * half : x - 2 * half
+    for (let iz = 0; iz < nz; iz++) {
+      const pz = iz === 0 ? localZ : localZ < 0 ? localZ + 2 * half : localZ - 2 * half
+      const ap = px * p.dirX + pz * p.dirZ
+      if (ap <= 0) continue
+      const crossP = -px * p.dirZ + pz * p.dirX
+      // A wash swings up to 127 m and fades out by 119 m.
+      if (crossP <= -250 || crossP >= 250) continue
+      // Beyond the pad ring the wash wanders on its own seed, 1.8 times as far; both are zero at the ring.
+      const lp = crossP - (ap <= pr ? approachMeander(pr - ap, seed) : 1.8 * approachMeander(ap - pr, seed + 17))
+      // 90 m clear on average, 52 to 128 m along its length.
+      const wide = 1 + 0.6 * perlin(ap * 0.006, 3.5, seed + 5)
+      const past = Math.max(px < 0 ? -px : px, pz < 0 ? -pz : pz) - half
+      const open = past > 0 ? smoothstep(WASH_PAST_WRAP, 0, past) : 1
+      clear *= 1 - open * smoothstep(84 * wide, 45 * wide, lp < 0 ? -lp : lp)
+      if (clear <= 0) return 0
+    }
+  }
+  return clear
+}
+
 function evalShapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: number, ctx: ShapeRowCtx | null, ix: number): number {
   if (!ctx && cachedTile !== TILE) syncTileCache()
   const S = L.seeds
@@ -1293,25 +1331,23 @@ function evalShapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: num
     const shut = 1 + (Math.floor(Math.abs(S.approach)) % 7)
     for (let i = 0; i < lanes.length; i++) {
       const p = lanes[i]
+      if (i > 0) {
+        if (i === shut || i === L.surveyAnchor) continue
+        clear *= washClear(L, i, x, localZ)
+        if (clear <= 0) break
+        continue
+      }
       const ap = x * p.dirX + localZ * p.dirZ
       if (ap <= 0) continue
-      if (i > 0 && (i === shut || i === L.surveyAnchor)) continue
       const pr = L.spawnRadius
-      // The pad's corridor stops just past the pad. An outer road's runs on through the band to
-      // the coast, a wash through the mesas, so it never ends as a notch closed by cliff.
-      const inward = i === 0 ? smoothstep(pr + 70, pr + 20, ap) : 1
+      // The pad's corridor stops just past the pad.
+      const inward = smoothstep(pr + 70, pr + 20, ap)
       if (inward > 0) {
         const crossP = -x * p.dirZ + localZ * p.dirX
         // |approachMeander| <= 50 * sqrt(2) < 71, so |crossP| >= 230 always yields |lp| > 150 (smoothstep === 0).
-        // A wash swings up to 127 m and fades out by 119 m, so its span is wider than the pad's.
-        const span = i === 0 ? 230 : 250
-        if (crossP > -span && crossP < span) {
-          // Beyond the pad ring the wash wanders on its own seed, 1.8 times as far; both are zero at the ring.
-          const lp = crossP - (ap <= pr || i === 0 ? approachMeander(pr - ap, S.approach + 31 * i) : 1.8 * approachMeander(ap - pr, S.approach + 31 * i + 17))
-          const a = lp < 0 ? -lp : lp
-          // 90 m clear on average, 52 to 128 m along its length.
-          const wide = i === 0 ? 1 : 1 + 0.6 * perlin(ap * 0.006, 3.5, S.approach + 31 * i + 5)
-          clear *= 1 - inward * (i === 0 ? smoothstep(150, 80, a) : smoothstep(84 * wide, 45 * wide, a))
+        if (crossP > -230 && crossP < 230) {
+          const lp = crossP - approachMeander(pr - ap, S.approach)
+          clear *= 1 - inward * smoothstep(150, 80, lp < 0 ? -lp : lp)
           if (clear <= 0) break
         }
       }
