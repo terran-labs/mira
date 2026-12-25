@@ -8,6 +8,7 @@
  * the same moment, and are hidden, warmed and put away together.
  *
  * To add animals: a file of their own beside this one, and one entry in `TROPIC_SEA`.
+ * A part must do with fewer homes than it was sculpted for, or none (`SeaCast.update`).
  */
 import type { TerrainData } from '../../terrain/generate'
 import { mountSeaFamily, type SeaCast, type SeaFamilyContext, type SeaFamilyHandle, type SeaStage } from './family'
@@ -38,8 +39,26 @@ function together(parts: readonly SeaCast<TropicSeaPlan>[]): SeaCast<TropicSeaPl
   }
 }
 
+/** A part that cannot be built must not cost the sea its other animals: it is said in the console, and the sea is mounted anew without it. */
 export function createTropicSea(ctx: SeaFamilyContext, parts: readonly TropicSeaPart[] = TROPIC_SEA): SeaFamilyHandle<TropicSeaPlan> {
-  return mountSeaFamily(ctx, 'Tropic sea fauna', planTropicSea, (stage, plan) => together(parts.map(part => part(stage, plan))))
+  let failed: TropicSeaPart | undefined
+  try {
+    return mountSeaFamily(ctx, 'Tropic sea fauna', planTropicSea, (stage, plan) => {
+      const built: SeaCast<TropicSeaPlan>[] = []
+      for (const part of parts) {
+        try { built.push(part(stage, plan)) } catch (error) {
+          failed = part
+          for (const other of built) other.dispose()
+          throw error
+        }
+      }
+      return together(built)
+    })
+  } catch (error) {
+    if (!failed || parts.length < 2) throw error
+    console.error(`[cast] tropic-sea: ${failed.name || 'one part'} failed to mount`, error)
+    return createTropicSea(ctx, parts.filter(part => part !== failed))
+  }
 }
 
 /** For the cast list (`creatures/cast.ts`). A sea nobody lives in yet mounts nothing and costs nothing. */

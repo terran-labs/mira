@@ -55,6 +55,8 @@ export class SeaFields {
   private readonly actor: ShieldActor = { x: 0, y: 0, z: 0, radius: 1, naturalEscape: false }
   private readonly bounce = createShieldBounce()
   private readonly cooldowns = new Map<number, number>()
+  /** Every animal that has a field now, and when it was last stepped. A lent field hangs in the scene, not in the family's group. */
+  private readonly lent = new Map<Shielded, number>()
   private warming = false
 
   constructor(private readonly scene: THREE.Scene, private readonly size: number, private readonly mobile: boolean) {
@@ -63,6 +65,7 @@ export class SeaFields {
   }
 
   release(s: Shielded): void {
+    this.lent.delete(s)
     if (!s.field) return
     if (this.pool.length < 2) { s.field.resetForPool(); this.pool.push(s.field) }
     else s.field.dispose()
@@ -87,8 +90,14 @@ export class SeaFields {
       if (pooled) pooled.activateFromPool()
       s.field = pooled ?? new CreatureShieldVisual(this.scene)
     }
+    this.lent.set(s, frame.now)
     s.field.update(frame.dt, frame.now, s.shield, x, y, z, fit.rx, fit.ry, fit.rz, yaw, this.mobile || far)
     if (!s.field.mesh.visible) this.release(s)
+  }
+
+  /** Put away the field of every animal its part has not stepped at `now`: one that is hidden, or whose home is gone. All of them without a time. */
+  gather(now?: number): void {
+    for (const [s, at] of this.lent) if (at !== now) this.release(s)
   }
 
   /** The one field staged in front of the camera for the covered build. */
@@ -105,6 +114,7 @@ export class SeaFields {
   }
 
   dispose(): void {
+    this.gather()
     for (const field of this.pool) field.dispose()
     this.pool.length = 0
   }
@@ -140,15 +150,23 @@ export interface SeaFrame {
 export interface SeaCast<P> {
   /** Called once the batch is built. */
   built?(): void
+  /**
+   * The plan can change in play: a host who moves the sea level gets a new one, with fewer homes or none. An animal
+   * without a home is not drawn and not reported.
+   */
   update(frame: SeaFrame, plan: P): void
-  /** Nothing is drawn (fauna.range is 0). */
+  /** Nothing is drawn (fauna.range is 0). The force fields are put away for it. */
   hide(): void
   /**
    * Each animal where it is now, in sight or not: Search finds them by this, and bots and gear keep clear of them.
+   * It asks before the first frame too, and after any change of the plan.
    * The last argument is how near its own code notices a visitor from, 0 for one that notices nobody (#1194).
    */
   visit?(visit: WildlifeVisitor): void
-  /** Where one of its animals is at room time `t`, whether or not anybody is near it (meet.ts). */
+  /**
+   * Where one of its animals is at room time `t`, whether or not anybody is near it (meet.ts). `t` may be hours from now,
+   * so it must leave the pose alone that is drawn and reported.
+   */
   whereabouts?(animal: string, t: number, plan: P): Whereabouts | undefined
   /** Instanced meshes of its own, for the covered warm-up draw. */
   meshes?(): Iterable<THREE.Mesh>
@@ -187,9 +205,6 @@ export function mountSeaFamily<P>(
   const { game, data } = ctx
   const { scene, camera } = game
   const mobile = resolvedQualityProfile() === 'mobile'
-  const group = new THREE.Group()
-  group.name = name
-  scene.add(group)
 
   // The plan follows the settled sea: a rising sea replans once, not every frame.
   let plan!: P
@@ -202,11 +217,27 @@ export function mountSeaFamily<P>(
   }
   current()
 
+  const group = new THREE.Group()
+  group.name = name
+  scene.add(group)
   const palette = seaSkin(mobile)
   const batch = new FaunaBatch()
   const coat: Coat = { mobile, batch, palette, random: randomStream(data.seed ^ 0x863) }
   const fields = new SeaFields(scene, data.size, mobile)
-  const cast = build({ game, group, coat, mobile, data, fields }, plan)
+  const putAway = (): void => {
+    fields.dispose()
+    batch.dispose()
+    scene.remove(group)
+    retire(group)
+    palette.dispose()
+  }
+  let cast: SeaCast<P>
+  try {
+    cast = build({ game, group, coat, mobile, data, fields }, plan)
+  } catch (error) {
+    putAway()
+    throw error
+  }
   batch.build(group, palette.fur, palette.polished, !mobile)
   // Only a near coat casts a shadow: nothing here is culled by the view, so every mesh that
   // casts is drawn again in each shadow cascade (a close pod came to 45 draws, two thirds of
@@ -254,7 +285,7 @@ export function mountSeaFamily<P>(
     const reach = faunaRange.value
     frame.t = shown; frame.dt = dt; frame.now = last
     frame.view.x = eye.x; frame.view.y = eye.y; frame.view.z = eye.z; frame.view.reach = reach
-    if (!(reach > 0)) { cast.hide(); batch.sync(); return }
+    if (!(reach > 0)) { cast.hide(); fields.gather(); batch.sync(); return }
     frame.vehicles = worldVehicles(); frame.people = worldPeople()
     bodies.length = 0
     for (const v of frame.vehicles) {
@@ -263,6 +294,7 @@ export function mountSeaFamily<P>(
       bodies.push(b)
     }
     cast.update(frame, p)
+    if (dt > 0) fields.gather(frame.now)
     batch.sync()
   }
 
@@ -283,11 +315,7 @@ export function mountSeaFamily<P>(
       unregister()
       if (registered) game.remove(warmUp)
       cast.dispose()
-      fields.dispose()
-      batch.dispose()
-      scene.remove(group)
-      retire(group)
-      palette.dispose()
+      putAway()
     },
   }
   const entry = { name, plan: current, triangles: handle.triangles }
