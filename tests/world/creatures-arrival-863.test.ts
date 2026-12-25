@@ -7,19 +7,29 @@ import { faunaRange } from '../../shared/faunaParams'
 import { presetCell, qualityProfile } from '../../src/core/quality'
 import { spaceBaseSolids } from '../../src/world/architecture/baseFootprint'
 import { Arrival, SHORT_DRIVE, type ArrivalAsk } from '../../src/world/creatures/arrival'
-import { createCast, type CastFamily } from '../../src/world/creatures/cast'
+import { besideResidents, createCast, type CastFamily } from '../../src/world/creatures/cast'
 import { planDrylands } from '../../src/world/creatures/drylandFauna/plan'
+import type { GlacialResidentsHandle } from '../../src/world/creatures/glacialFauna'
+import { planResidents } from '../../src/world/creatures/glacialFauna/residents'
+import { iceWorldOf } from '../../src/world/creatures/iceFauna'
+import { planLeadCrossings } from '../../src/world/creatures/iceFauna/leadPenguins'
+import { planIce } from '../../src/world/creatures/iceFauna/plan'
+import { newBody, newPenguinPose, penguinAt } from '../../src/world/creatures/iceFauna/pose'
 import { planVolcanic } from '../../src/world/creatures/volcanicFauna/plan'
+import { newFamilyPose, volcanicPose } from '../../src/world/creatures/volcanicFauna/pose'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { applyPlanet } from '../../src/world/planets'
-import { snapSeaLevel } from '../../src/world/seaLevel'
+import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { forestOccupancy } from '../../src/world/terrain/forest'
-import { FIRE_BANK_MARGIN, fireSites } from '../../src/world/terrain/fireFlora/layout'
-import { fireFootprint } from '../../src/world/terrain/fireFlora/plantFootprints'
+import { planGlacialFlora } from '../../src/world/terrain/glacialFlora/glacialPlacement'
+import { glacialFootprint } from '../../src/world/terrain/glacialFlora/plantFootprints'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
+import { LeadKeeper } from '../../src/world/terrain/leadKeeper'
+import { leadEdgeAt } from '../../src/world/terrain/seaLeads'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { firePlants } from './firePlants'
 import { sharedTerrain } from './sharedTerrain'
 
 // What a player would see as a bug: nobody in sight where the world has somebody to show, an animal standing on the pad, on a
@@ -75,9 +85,8 @@ describe.each([['volcanic', 41], ['volcanic', 7], ['volcanic', 1009], ['desert',
 // Seeds 2 and 3 had a trunk, a cycad and rosettes in the bank the herd walked (25 December 2026).
 describe.each([2, 3, 373048])('the herd on Fire, seed %i', seed => {
   it('lives on a bank where no plant grows', () => {
-    const { data, sampler, clear } = world('volcanic', seed), arrival = new Arrival(data, sampler, clear!), sea = worldLavaAltitude.value, { lava, size } = data
-    const banks = { worldSize: size, strips: lava.rivers.map(r => ({ points: r.points, half: r.width * .5 })), discs: [...lava.pools, ...(lava.lake ? [lava.lake] : [])] }
-    const plants = fireSites(sampler, (x, z) => lavaSurfaceAt(lava, x, z, sea), banks, FIRE_BANK_MARGIN).map(fireFootprint)
+    const { data, sampler, clear } = world('volcanic', seed), arrival = new Arrival(data, sampler, clear!), sea = worldLavaAltitude.value, { size } = data
+    const plants = firePlants(sampler, sea)
     expect(plants.length).toBeGreaterThan(100)
     const [a, b] = planVolcanic(data, (x, z) => sampler.heightAt(x, z), sea, clear, arrival, plants)!.groups[0].stops
     for (let t = 0; t <= 1; t += .1) for (const p of plants) {
@@ -85,6 +94,90 @@ describe.each([2, 3, 373048])('the herd on Fire, seed %i', seed => {
     }
   }, 60_000)
 })
+
+// Nobody saw the herd from the start on 41 worlds of 41 (25 December 2026): it stood behind the vehicle or a ridge. 982014 is the public Fire.
+it('Fire keeps its herd beside the vehicle in the first picture, off every plant, the lava and the way the vehicle drives off', () => {
+  const shown: number[] = []
+  for (const seed of [982014, 1, 2, 3, 41, 4242, 90210]) {
+    const { data, sampler, clear } = world('volcanic', seed), arrival = new Arrival(data, sampler, clear!), sea = worldLavaAltitude.value, { lava, size } = data
+    const land = (x: number, z: number) => sampler.heightAt(x, z)
+    const plants = firePlants(sampler, sea)
+    const plan = planVolcanic(data, land, sea, clear, arrival, plants)!, { members, cycle } = plan.groups[0], frame = newFamilyPose()
+    if (!arrival.taken || arrival.taken.away > 38) continue
+    let seen = 0, moments = 0
+    const last = members.map(() => [NaN, NaN])
+    for (let t = 0; t < cycle; t += .5) {
+      let best = 0
+      for (let i = 0; i < members.length; i++) {
+        volcanicPose(plan, i, t, 12, land, frame)
+        const { x, z } = frame.body, { scale } = members[i].spec, where = `seed ${seed}, tortoise ${i} at ${t} s`
+        expect(arrival.open(x, z, 1.25), `${where} stands on the pad, a road, a building or the way ahead`).toBe(true)
+        expect(land(x, z), `${where} is in the lava`).toBeGreaterThan(lavaSurfaceAt(lava, x, z, sea))
+        for (const p of plants) if (Math.hypot(wrapDelta(p.x, x, size), wrapDelta(p.z, z, size)) < p.reach + 1.25) expect.fail(`${where} walks through a plant`)
+        if (t) expect(Math.hypot(x - last[i][0], z - last[i][1]), `${where} jumped`).toBeLessThan(1)
+        last[i] = [x, z]
+        best = Math.max(best, arrival.points(x, z, 1.7 * scale, .6 * scale))
+      }
+      moments++
+      if (best >= 20) seen++
+    }
+    expect(seen / moments, `seed ${seed}: the share of the round in which one of them is made out`).toBeGreaterThan(.6)
+    shown.push(seed)
+  }
+  expect(shown).toContain(982014)
+  expect(shown.length).toBeGreaterThan(2)
+}, 120_000)
+
+// The nearest file lived 380 to 1100 m from the start of the public Glacial, 526290 (25 December 2026).
+it('Glacial brings its last file of penguins beside the vehicle, and moves nobody else', () => {
+  const shown: number[] = []
+  for (const seed of [526290, SEED, 1, 4242, 90210]) {
+    applyPlanet('ice', seed)
+    snapSeaLevel()
+    const data = sharedTerrain(seed, currentTerrainSettings()), sampler = new HeightSampler(data), keeper = new LeadKeeper(), { size } = data
+    keeper.sync(data, 1, true)
+    const leads = keeper.plan, forest = forestOccupancy(data), plants = planGlacialFlora(sampler).map(glacialFootprint)
+    const plans = planResidents(data, sampler, 1, undefined, undefined, plants, leads), homes = [plans.yeti, ...plans.bears]
+    const { clear } = besideResidents({ data, clear: (x, z, r) => !forest.overlaps(x, z, r) } as WorldFaunaContext, { plans } as GlacialResidentsHandle)
+    const ice = iceWorldOf(data, sampler, seaLevel(), clear, leads), crossings = planLeadCrossings(ice, leads)
+    const meet = () => { const arrival = new Arrival(data, sampler, (x, z, r) => !forest.overlaps(x, z, r)); return { arrival, plan: planIce(ice, crossings, arrival, plants) } }
+    const before = planIce(ice, crossings), { arrival, plan } = meet()
+    expect(meet().plan, 'the same for everybody').toEqual(plan)
+    // Again on the same arrival, as when a lead opens.
+    expect(planIce(ice, crossings, arrival, plants)).toEqual(plan)
+    expect(plan.files.slice(0, -1)).toEqual(before.files.slice(0, -1))
+    expect([plan.seals, plan.foxes, plan.files.length]).toEqual([before.seals, before.foxes, before.files.length])
+    const file = plan.files[plan.files.length - 1]
+    if (!file.near) { expect(file).toEqual(before.files[before.files.length - 1]); continue }
+    shown.push(seed)
+    expect(file.members).toEqual(before.files[before.files.length - 1].members)
+    expect(arrival.taken!.away).toBeLessThanOrEqual(90)
+    const body = newBody(), pose = newPenguinPose(), { x: mx, z: mz } = arrival.taken!, [dx, dz] = file.down
+    let seen = 0, moments = 0
+    const last = file.members.map(() => [NaN, NaN])
+    for (let t = 0; t < file.period; t += .1) {
+      let some = false
+      for (let m = 0; m < file.members.length; m++) {
+        penguinAt(file, m, ice, t, body, pose)
+        const { x, z } = body, where = `seed ${seed}, penguin ${m} at ${t.toFixed(1)} s (${body.act})`, px = wrapDelta(mx, x, size), pz = wrapDelta(mz, z, size)
+        if (Math.abs(px * dx + pz * dz) > 9.2 || Math.abs(pz * dx - px * dz) > 4.5) expect.fail(`${where} left its ground`)
+        if (!arrival.open(x, z, .3)) expect.fail(`${where} stands on the pad, a road, a building or the way ahead`)
+        if (leadEdgeAt(leads, x, z) < 0) expect.fail(`${where} is over open water`)
+        if (!clear!(x, z, .2)) expect.fail(`${where} is in something solid or on the residents' ground`)
+        for (const p of plants) if (Math.hypot(wrapDelta(p.x, x, size), wrapDelta(p.z, z, size)) < p.reach) expect.fail(`${where} is in a plant`)
+        for (const home of homes) if (home && Math.hypot(wrapDelta(x, home.x, size), wrapDelta(z, home.z, size)) < home.spec.home.radius) expect.fail(`${where} is at the Yeti's or the bears'`)
+        if (t && Math.hypot(x - last[m][0], z - last[m][1]) > 1) expect.fail(`${where} jumped`)
+        last[m] = [x, z]
+        if (!some && arrival.points(x, z, .7, .5) > 0) some = true
+      }
+      moments++
+      if (some) seen++
+    }
+    expect(seen / moments, `seed ${seed}: the share of the round in which one of them is in the picture`).toBeGreaterThan(.8)
+  }
+  expect(shown).toContain(526290)
+  expect(shown.length).toBeGreaterThan(2)
+}, 240_000)
 
 // The last Desert has room only past the first dunes, 48 m along the view.
 describe.each([['desert', SEED], ['desert', 100028], ['badlands', SEED], ['swamp', SEED]] as const)('the first animal on %s, seed %i', (id, seed) => {

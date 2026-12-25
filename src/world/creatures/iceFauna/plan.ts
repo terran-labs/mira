@@ -27,6 +27,8 @@
  * beside the water when a stretch of the bank is clear of the crossing files and resident homes.
  */
 import { wrapDelta } from '../../../../shared/wrap'
+import type { Arrival } from '../arrival'
+import { plantClearance, type WorldPlant } from '../plantClearance'
 import type { LeadCrossing } from './leadPenguins'
 import { hash2, subSeed } from '../../terrain/noise'
 import { leadEdgeAt, nearestLead, RAGGED_AMP, type LeadPlan } from '../../terrain/seaLeads'
@@ -94,6 +96,8 @@ export interface PenguinFile {
   offset: number
   /** True when the slide is down a real slope (otherwise a flat-ice push-along). */
   slope: boolean
+  /** It lives beside the vehicle in the first picture of the world (`nearFile`). */
+  near?: boolean
 }
 
 export interface SealMember {
@@ -478,8 +482,75 @@ function byBreathingHole(world: IceWorld, files: PenguinFile[], crossings: reado
   }
 }
 
-/** Everything on the ice, planned. Lists are empty where the world offers no place for them. */
-export function planIce(world: IceWorld, crossings: readonly LeadCrossing[] = []): IcePlan {
+/** Who `Arrival` keeps the place for. */
+export const NEAR_PENGUINS = 'penguins'
+/** The furthest from the start they may live, metres: under ten seconds' drive. How tall one stands, metres. */
+const NEAR_FAR = 90, BIRD = .7
+/** Their ground from its middle, metres: half its length and half its width. Nobody leaves it, and the line behind home fits in. */
+const NEAR_LONG = 9, NEAR_WIDE = 4
+/** The steepest step from one metre to the next that they waddle over. */
+const NEAR_STEP = .35
+
+/**
+ * The last file moves to where a visitor can see it (#863): the same birds on a short round beside the vehicle in the first picture. They
+ * climb the way the ground rises, slide back down beside it and file round home. Land or ice will do; the others' ground, the leads and the
+ * way the vehicle drives off along will not.
+ */
+function nearFile(world: IceWorld, arrival: Arrival, plants: readonly WorldPlant[], old: PenguinFile, plan: IcePlan, crossings: readonly LeadCrossing[]): PenguinFile | undefined {
+  const { leads, size } = world, point = { x: 0, z: 0, hx: 0, hz: 0, edge: 0, open: 0 }
+  const others = plan.files.filter(f => f !== old), growing = plantClearance(size, plants, 'reach'), d = Math.sqrt(.5)
+  const ways = [[1, 0], [d, d], [0, 1], [-d, d], [-1, 0], [-d, -d], [0, -1], [d, -d]]
+  const apart = (x: number, z: number, u: number, v: number, gap: number) => wrapDelta(x, u, size) ** 2 + wrapDelta(z, v, size) ** 2 > gap * gap
+  const free = (x: number, z: number) => {
+    for (const { a, b } of plan.seals) if (!apart(x, z, ...a, 16) || !apart(x, z, ...b, 16)) return false
+    for (const c of crossings) if (!apart(x, z, c.mx, c.mz, c.r + 40)) return false
+    for (const { pts } of [...others.flatMap(f => [f.up, f.slide, f.back]), ...plan.foxes.map(f => f.route)]) {
+      for (let i = 0; i < pts.length; i += 3) if (!apart(x, z, pts[i], pts[i + 2], 14)) return false
+    }
+    return !leads?.count || !nearestLead(leads, x, z, NEAR_LONG + 4 + RAGGED_AMP * leads.ragged, point)
+  }
+  const level = (x: number, z: number, wx: number, wz: number) => {
+    const before = new Float64Array(2 * NEAR_WIDE + 1)
+    for (let i = -NEAR_LONG; i <= NEAR_LONG; i++) for (let j = -NEAR_WIDE, last = 0; j <= NEAR_WIDE; j++) {
+      const px = x + wx * i - wz * j, pz = z + wz * i + wx * j, y = world.ground(px, pz)
+      if (y < world.ice - .05 || (j > -NEAR_WIDE && Math.abs(last - y) > NEAR_STEP) || (i > -NEAR_LONG && Math.abs(before[j + NEAR_WIDE] - y) > NEAR_STEP)) return false
+      before[j + NEAR_WIDE] = last = y
+      if (!arrival.open(px, pz, .5) || world.clear?.(px, pz, .9) === false || !growing.circle(px, pz, .9)) return false
+    }
+    return true
+  }
+  const round = arrival.beside(NEAR_PENGUINS, { far: NEAR_FAR, room: NEAR_LONG, pace: 3 }, (x, z) => {
+    if (!free(x, z)) return
+    // The way that climbs most comes first, so that the slide goes down.
+    const climbs = ways.map(([wx, wz], i) => ({ wx, wz, i, up: world.ground(x + 7 * wx, z + 7 * wz) - world.ground(x - 3 * wx, z - 3 * wz) }))
+    for (const { wx, wz, up } of climbs.sort((a, b) => b.up - a.up || a.i - b.i)) {
+      if (!level(x, z, wx, wz)) continue
+      let seen = 0
+      for (let k = -2; k <= 2; k++) if (arrival.points(x + 3 * k * wx, z + 3 * k * wz, BIRD, .5) > 0) seen++
+      if (seen >= 3) return { x, z, wx, wz, up }
+    }
+  })
+  if (!round) return
+  const { x, z, wx, wz, up: rise } = round, { members } = old, lastGap = members[members.length - 1].gap
+  // They potter to the +z side of home (`millSpot`), so home lies on the other side of the ground.
+  const turn = wx < 0 ? -1 : 1
+  /** So far along the ground and so far to the side they potter on. */
+  const at = (along: number, side: number): [number, number] => [x + wx * along - wz * side * turn, z + wz * along + wx * side * turn]
+  const home = at(-.5, -1), foot = at(5, -1), brow = at(7, 1.5), runout = at(-3, 1.5)
+  const up = straightRoute(world, [home, foot, at(7, -1)])
+  const slide = straightRoute(world, [brow, at(5, 1.5), runout])
+  const back = straightRoute(world, [runout, at(-7, .6), at(-7, -.6), home])
+  const cascade = members[members.length - 1].follow + slide.length / (PENGUIN_SLIDE * 0.75) + 1.5
+  const walkUp = (up.length + lastGap) / PENGUIN_WALK, walkBack = (back.length + lastGap) / PENGUIN_WALK
+  const { dither, mill } = old, period = walkUp + dither + cascade + walkBack + mill
+  return {
+    members, home, foot, brow, runout, down: [-wx, -wz], up, slide, back, walkUp, dither, cascade, walkBack, mill, period,
+    offset: period * unit(hash2(0, 14, subSeed(world.seed, 0x1ce0))), slope: rise >= 1, near: true,
+  }
+}
+
+/** Everything on the ice, planned. Lists are empty where the world offers no place for them. With an `arrival` the last file lives near it. */
+export function planIce(world: IceWorld, crossings: readonly LeadCrossing[] = [], arrival?: Arrival, plants: readonly WorldPlant[] = []): IcePlan {
   const files: PenguinFile[] = []
   const taken: [number, number][] = []
   for (let i = 0; i < PENGUIN_FILES; i++) {
@@ -499,5 +570,9 @@ export function planIce(world: IceWorld, crossings: readonly LeadCrossing[] = []
     if (seals.length) Object.assign(seals[seals.length - 1], shore)
     else seals.push({ ...shore, period: 100, scale: 1, offset: 0 })
   }
-  return { files, seals, foxes }
+  const plan: IcePlan = { files, seals, foxes }
+  // Last of all, so that nobody else's home moves. The seals and the foxes live by the first file, which stays.
+  const near = arrival && files.length > 1 ? nearFile(world, arrival, plants, files[files.length - 1], plan, crossings) : undefined
+  if (near) files[files.length - 1] = near
+  return plan
 }

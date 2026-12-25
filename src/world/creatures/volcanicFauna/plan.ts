@@ -27,6 +27,15 @@ const HALF_BANK = 6.5
 const YARD_ROOM = 20
 /** The furthest the side of a shell gets from the line of the bank, at any moment of the round, metres: the two that walk abreast, turning on the spot. */
 const ABREAST = 3.55
+/**
+ * Beside the vehicle in the first picture (#863), half the way from one end of a bank to the other, the longest first, and what is kept
+ * free round it: their shells at the widest of the round. Their moths fly over whatever is near.
+ */
+const NEAR_BANKS = [HALF_BANK, 4, 2.5], NEAR_ROOM = 3.6
+/** The furthest from the start such a bank may be, metres, and how long one of them has to look in that picture, points. */
+const NEAR_FAR = 38, NEAR_POINTS = 20
+/** Where the three of them walk, from the middle of the herd: ahead, to the side, and how large each is. */
+const HERD = [[1.95, 0, 1], [-1.1, -2.16, .91], [-.86, 2.22, .83]] as const
 
 // Two ends of a warm bank. Leave room for the ring, fully stretched necks, and
 // the whole flight envelope, including the turn at each end of the walk.
@@ -35,31 +44,32 @@ function warmBank(data: TerrainData, land: CreatureGround, sea: number,
   const { resolution, cell, seed, size, vents } = data
   const half = size * .5, margin = 5, growing = plantClearance(size, plants, 'reach')
   /** `inView` is for a home in a base's own yard. Anywhere, `Arrival` keeps it off all that is built and the way a vehicle first drives. */
-  const allowed = (p: Point, offRoad = 12 + margin, inView = false) => {
-    if (Math.max(Math.abs(p.x), Math.abs(p.z)) > half - margin - cell) return false
+  const allowed = (p: Point, offRoad = 12 + margin, inView = false, room = margin) => {
+    if (Math.max(Math.abs(p.x), Math.abs(p.z)) > half - room - cell) return false
     const road = data.roadDist[Math.round((p.z + half) / cell) * resolution + Math.round((p.x + half) / cell)]
     if (road < offRoad + cell * diagonal) return false
-    for (const pad of data.layout.spawns) if (distance2(p, pad) < square(26 + margin)) return false
-    if (arrival && !arrival.open(p.x, p.z, margin)) return false
+    for (const pad of data.layout.spawns) if (distance2(p, pad) < square(26 + room)) return false
+    if (arrival && !arrival.open(p.x, p.z, room)) return false
     if (!inView) for (const base of data.spaceBases ?? []) {
       if (distance2(p, base) < square(margin + Math.max(base.footprintRadius, base.plinthRadius, base.gradeRadius ?? 0))) return false
     }
-    return !clear || clear(p.x, p.z, margin)
+    return !clear || clear(p.x, p.z, room)
   }
   const dry = (x: number, z: number, y: number) => y > lavaSurfaceAt(data.lava, x, z, sea) + .75
-  const safe = (a: Point, b: Point, offRoad?: number, inView = false) => {
+  const safe = (a: Point, b: Point, offRoad?: number, inView = false, room = margin) => {
     const length = Math.sqrt(distance2(a, b)), hx = (b.x - a.x) / length, hz = (b.z - a.z) / length
-    if (!growing.leg(a.x, a.z, b.x, b.z, margin)) return false
-    const previous = new Float64Array(11)
-    for (let i = -margin; i <= length + margin; i++) {
+    if (!growing.leg(a.x, a.z, b.x, b.z, room)) return false
+    // Every metre along the bank, and as near as makes no difference across it.
+    const rows = Math.ceil(2 * room), apart = 2 * room / rows, previous = new Float64Array(rows + 1)
+    for (let i = -room; i <= length + room; i++) {
       const x = a.x + hx * i, z = a.z + hz * i
-      if (!allowed({ x, z }, offRoad, inView)) return false
+      if (!allowed({ x, z }, offRoad, inView, room)) return false
       let last = 0
-      for (let j = -margin; j <= margin; j++) {
-        const px = x - hz * j, pz = z + hx * j, y = land(px, pz)
-        if ((j > -margin && Math.abs(last - y) > .31) ||
-            (i > -margin && Math.abs(previous[j + margin] - y) > .31) || !dry(px, pz, y)) return false
-        previous[j + margin] = last = y
+      for (let row = 0; row <= rows; row++) {
+        const j = row * apart - room, px = x - hz * j, pz = z + hx * j, y = land(px, pz)
+        if ((row && Math.abs(last - y) > .31 * apart) ||
+            (i > -room && Math.abs(previous[row] - y) > .31) || !dry(px, pz, y)) return false
+        previous[row] = last = y
       }
     }
     return true
@@ -72,6 +82,22 @@ function warmBank(data: TerrainData, land: CreatureGround, sea: number,
       const a = { x: place.x - dx * HALF_BANK, z: place.z - dz * HALF_BANK }, b = { x: place.x + dx * HALF_BANK, z: place.z + dz * HALF_BANK }
       if (safe(a, b, offRoad, inView)) return [a, b]
     }
+  }
+  // One of them at least is seen from the start at both ends of the walk, where they rest longest, and somewhere between.
+  const watched = (a: Point, b: Point) => {
+    const long = Math.sqrt(distance2(a, b)), hx = (b.x - a.x) / long, hz = (b.z - a.z) / long
+    const seen = (k: number) => HERD.some(([along, side, scale]) => arrival!.points(
+      a.x + hx * (long * k / 4 + along) - hz * side, a.z + hz * (long * k / 4 + along) + hx * side, TORTOISE_SIZE * scale, .6 * scale) >= NEAR_POINTS)
+    return seen(0) && seen(4) && (seen(2) || seen(1) || seen(3))
+  }
+  for (const half of NEAR_BANKS) {
+    const near = arrival?.beside('basalt tortoises', { far: NEAR_FAR, room: half + 3, pace: 1.5 }, (x, z) => {
+      for (const [dx, dz] of compass.slice(0, 4)) {
+        const a = { x: x - dx * half, z: z - dz * half }, b = { x: x + dx * half, z: z + dz * half }
+        if (safe(a, b, offRoad, true, NEAR_ROOM) && watched(a, b)) return [a, b] as [Point, Point]
+      }
+    })
+    if (near) return near
   }
   const first = arrival?.settle('basalt tortoises', { size: TORTOISE_SIZE, room: HALF_BANK + 3, drawn: 85, onward: 75, tries: 400 },
     place => bankAt(place, hash2(1, 4, seed), true))
@@ -128,7 +154,7 @@ export function planVolcanic(data: TerrainData, land: CreatureGround, sea: numbe
   if (!bank) return
   const [a, b] = bank, length = Math.sqrt(distance2(a, b))
   const hx = (b.x - a.x) / length, hz = (b.z - a.z) / length
-  const members = [[1.95, 0, 1], [-1.1, -2.16, .91], [-.86, 2.22, .83]].map(([along, side, scale], i) => {
+  const members = HERD.map(([along, side, scale], i) => {
     const spec = { species, scale, side, lag: i * .76 }
     const offset = (p: Point) => ({ x: p.x + hx * along - hz * side, z: p.z + hz * along + hx * side })
     const start = offset(a), end = offset(b)
