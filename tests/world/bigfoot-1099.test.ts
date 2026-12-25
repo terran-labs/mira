@@ -77,9 +77,10 @@ describe('Alpine tree line', () => {
     // The same viewer can follow a whole open stretch. A glimpse through
     // a hole in the trees, or only a clear view of the head, is not enough.
     const eye = world.ground(car.x, car.z) + 1.63
-    for (let m = 0; m <= 60; m++) {
+    expect(2 * trail.half).toBeGreaterThanOrEqual(60)
+    for (let m = 0; m <= 2 * trail.half; m++) {
       creaturePose(plan, 0, 0, start + m/speed, world.ground, pose)
-      const p = at(line, m - 30)
+      const p = at(line, m - trail.half)
       expect(Math.hypot(pose.x - p.x, pose.z - p.z)).toBeLessThan(.02)
       const ankle = world.ground(p.x, p.z) + .16
       const steps = Math.ceil(Math.hypot(p.x - car.x, p.z - car.z))

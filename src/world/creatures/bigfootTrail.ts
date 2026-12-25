@@ -95,7 +95,7 @@ function* forestEdge(ctx: Habitat, water: number): Generator<void, Meadow | unde
   const canopy = new SceneryOccupancy(size)
   const forest = new SceneryOccupancy(size)
   const pairs = new SceneryOccupancy(size)
-  const firs: Footprint[] = []
+  const conifers: (Footprint & { distance: number })[] = []
   const width = bigfootSpecies().radius
   for (let i = 0; i < trees.length; i += TREE_STRIDE) {
     if (i % (TREE_STRIDE*32) === 0) yield
@@ -103,16 +103,18 @@ function* forestEdge(ctx: Habitat, water: number): Generator<void, Meadow | unde
     const x = pad.x + wrapDelta(pad.x, trees[i], size), z = pad.z + wrapDelta(pad.z, trees[i + 2], size)
     const radius = scale * (kind === SPECIES.bush ? SIERRA_WILLOW_RADIUS : kind >= SPECIES.alpineFir ? ALPINE_CROWN_RADIUS : 3.3)
     canopy.register({ x, z, radius, clearance: 0, category: 'crown' })
-    if (kind !== SPECIES.alpineFir && kind !== SPECIES.alpineHemlock && kind !== SPECIES.conifer) continue
+    if (kind !== SPECIES.alpineFir && kind !== SPECIES.alpineHemlock && kind !== SPECIES.conifer &&
+        kind !== SPECIES.alpinePine && kind !== SPECIES.alpineKrum) continue
     const fir = { x, z, radius: scale, clearance: 32, category: 'tree' }
     forest.register(fir)
-    if (scale >= .65) firs.push(fir)
+    if (scale >= .6) conifers.push({ ...fir, distance: distance(fir, pad) })
   }
-  firs.sort((a, b) => distance(a, pad) - distance(b, pad))
+  yield
+  conifers.sort((a, b) => a.distance - b.distance)
 
-  for (let i = 0; i < firs.length; i++) {
+  for (let i = 0; i < conifers.length; i++) {
     if (i % 32 === 0) yield
-    pairs.register({ ...firs[i], clearance: 108 })
+    pairs.register({ ...conifers[i], clearance: 128 })
   }
 
   function footing({ x, z }: Point) {
@@ -143,40 +145,57 @@ function* forestEdge(ctx: Habitat, water: number): Generator<void, Meadow | unde
     }
     return true
   }
-  function* view(line: Site, d: number) {
-    const eye = at(line, 0, d)
-    if (!park(eye)) return false
-    for (const u of [0, -half, half, -half/2, half/2]) if (!visible(eye, at(line, u))) return false
+  function* view(line: Site, eye: Point) {
+    for (const u of [0, -half, half, -half/2, half/2]) {
+      yield
+      if (!visible(eye, at(line, u))) return false
+    }
     for (let u = -half; u <= half; u += .5) {
-      if (u % 2 === 0) yield
+      if (Number.isInteger(u)) yield
       if (u % (half/2) && !visible(eye, at(line, u))) return false
     }
     return true
   }
-  function* candidate(a: Footprint, b: Footprint, reach: number, depth: number) {
-    const dx = (b.x - a.x)/(2*reach), dz = (b.z - a.z)/(2*reach)
-    const line = { ...at({ ...a, dx, dz }, reach, depth), dx, dz }
-    for (const u of [0, -half, half, -half/2, half/2]) {
-      const p = at(line, u)
-      if (canopy.overlaps(p.x, p.z, width + .55) || !footing(p)) return
+  // Most pairs put the walker under a crown. Check these five points
+  // before allocating a path or testing hundreds of footholds.
+  function opening(line: Site) {
+    const { x, z, dx, dz } = line
+    for (let i = -2; i <= 2; i++) {
+      const u = i * half / 2
+      if (canopy.overlaps(x + dx*u, z + dz*u, width + .55)) return false
     }
-    // A tree behind each third of the walk, rather than a pair of
-    // isolated trees at opposite ends of a field.
-    for (const u of [-half*2/3, 0, half*2/3]) {
-      const p = at(line, u, -12)
+    // A conifer behind each third of the walk, 2 to 30 m back.
+    for (let i = -1; i <= 1; i++) {
+      const p = at(line, i*half*2/3, -16)
       if (!forest.candidates(p.x, p.z).some(f => {
-        const x = f.x - p.x, z = f.z - p.z
-        return Math.abs(dx*x + dz*z) <= 10 && Math.abs(dx*z - dz*x) < 10
-      })) return
+        const sx = f.x - p.x, sz = f.z - p.z
+        return Math.abs(dx*sx + dz*sz) <= 14 && Math.abs(dx*sz - dz*sx) < 14
+      })) return false
     }
+    return true
+  }
+  function* candidate(a: Footprint, b: Footprint, line: Site, reach: number, depth: number) {
     const point = (u: number) => crossingPoint(line, reach, depth, half, u)
-    for (let i = 0; i <= Math.ceil(reach * 4); i++) {
+    // Check the bends and the whole meadow at four metre intervals
+    // first. A rock at either end can rule out an otherwise clear walk.
+    const steps = Math.ceil(reach * 4)
+    for (let i = 0; i <= steps; i += 16) {
+      const u = Math.min(reach, i/4)
+      if (!footing(point(u)) || !footing(point(-u))) return
+    }
+    yield
+    const eyes = [25, 30, 35, 40, 45].filter(d => park(at(line, 0, d)))
+    if (!eyes.length) return
+    for (let i = 1; i <= steps; i++) {
+      if ((i & 31) === 0) yield
+      if ((i & 15) === 0) continue
       const u = Math.min(reach, i/4)
       if (!footing(point(u)) || !footing(point(-u))) return
     }
     const views: number[] = []
-    for (const d of [25, 45, 35]) if (yield* view(line, d)) views.push(d)
-    views.sort((a, b) => road(at(line, 0, a)) - road(at(line, 0, b)))
+    for (const d of eyes) if (yield* view(line, at(line, 0, d))) views.push(d)
+    // The closer eye needs the longest walk behind the trunk. If the
+    // extension is blocked, only the more distant views remain possible.
     for (const d of views) {
       const extent = reach * (1 + behind/(d + depth))
       let clear = true
@@ -187,30 +206,39 @@ function* forestEdge(ctx: Habitat, water: number): Generator<void, Meadow | unde
       if (!clear) continue
       const from = point(-extent), to = point(extent), parking = at(line, 0, d)
       const grove = forest.candidates(to.x, to.z).filter(t => (t.x !== b.x || t.z !== b.z) && distance(t, to) < GOAT_ASIDE_WALK)
+      const valid = views.filter(v => v >= d)
       const score = distance(parking, pad) + Math.min(road(parking), 100) * 3
-        - (views.includes(25) && views.includes(45) ? 200 : 0)
-      return { half, tree: b, line, parking, world, from, to, slope, depth, reach, extent, views, score, cover: [a, b], grove }
+        - (valid.includes(25) && valid.includes(45) ? 200 : 0)
+      return { half, tree: b, line, parking, world, from, to, slope, depth, reach, extent, views: valid, score, cover: [a, b], grove }
     }
   }
   // A thinner stand can still shelter a shorter walk. Exhaust the longer
   // openings first so a road nearby never wins by halving the glimpse.
   for (half of [30, 15]) {
     let best: Meadow | undefined
+    const depths = half === 30 ? [8, 12, 16, 6, 10, 14, 18, 20] : [6, 8, 10, 12, 14]
+    const line = { x: 0, z: 0, dx: 0, dz: 0 }
     let tried = 0
-    for (const a of firs) {
-      // The driver is within 82 m of the first tree. Even with the 200 m
+    for (const a of conifers) {
+      // The driver is within 92 m of the first tree. Even with the 200 m
       // preference for two views, a more distant pair cannot improve this.
-      if (best && distance(a, pad) > best.score + 282) break
+      if (best && a.distance > best.score + 292) break
       for (const b of pairs.candidates(a.x, a.z)) {
-        if ((tried++ & 15) === 0) yield
+        if ((tried++ & 7) === 0) yield
         const dx = a.x - b.x, dz = a.z - b.z
         const d2 = dx*dx + dz*dz
-        if (d2 < 4*(half + 13)**2 || d2 > 4*(half + 24)**2) continue
+        if (d2 < 4*(half + 10)**2 || d2 > 4*(half + 34)**2) continue
         const reach = Math.sqrt(d2)/2
-        for (const depth of half === 30 ? [8, 12, 16] : [6, 8, 10]) {
+        line.dx = -dx/(2*reach)
+        line.dz = -dz/(2*reach)
+        for (const depth of depths) {
           // Bound peak curvature of the cubic by the walking turn radius.
           if ((depth + behind)*6*bigfootSpecies().turnRadius > (reach - half)**2) continue
-          const result = yield* candidate(a, b, reach, depth)
+          line.x = a.x + line.dx * reach - line.dz * depth
+          line.z = a.z + line.dz * reach + line.dx * depth
+          if (!opening(line)) continue
+          yield
+          const result = yield* candidate(a, b, { ...line }, reach, depth)
           if (result && (!best || result.score < best.score)) best = result
         }
       }
@@ -221,11 +249,12 @@ function* forestEdge(ctx: Habitat, water: number): Generator<void, Meadow | unde
 
 // Sample the bends by distance travelled. Equal increments along the
 // meadow axis would accelerate the walker just as the trees close in.
-function meadowWalk(edge: Meadow, reverse: boolean) {
+function* meadowWalk(edge: Meadow, reverse: boolean) {
   const { line, reach, depth, extent, half } = edge
   const steps = Math.ceil(extent / .04)
   const points: Point[] = [], arc = new Float64Array(steps + 1)
   for (let i = 0; i <= steps; i++) {
+    if ((i & 255) === 0) yield
     const u = (2*i/steps - 1) * extent
     points.push(crossingPoint(line, reach, depth, half, reverse ? -u : u))
     if (i) arc[i] = arc[i - 1] + distance(points[i - 1], points[i])
@@ -234,6 +263,7 @@ function meadowWalk(edge: Meadow, reverse: boolean) {
   const x = new Float64Array(n), z = new Float64Array(n)
   const hx = new Float64Array(n), hz = new Float64Array(n)
   for (let i = 0, j = 1; i < n; i++) {
+    if ((i & 255) === 0) yield
     const s = i*ds
     while (j < steps && arc[j] < s) j++
     const f = (s - arc[j - 1]) / (arc[j] - arc[j - 1])
@@ -242,6 +272,7 @@ function meadowWalk(edge: Meadow, reverse: boolean) {
     z[i] = p.z + f*(q.z - p.z)
   }
   for (let i = 0; i < n; i++) {
+    if ((i & 255) === 0) yield
     const a = Math.max(0, i - 1), b = Math.min(n - 1, i + 1)
     const dx = x[b] - x[a], dz = z[b] - z[a], d = Math.hypot(dx, dz)
     hx[i] = dx/d
@@ -253,7 +284,7 @@ function meadowWalk(edge: Meadow, reverse: boolean) {
 
 // Find the next trunk from the driver's new viewpoint. Test the way there
 // and back on the same grid and quarter metres the room will use.
-function continuation(group: CreatureGroup, edge: Meadow) {
+function* continuation(group: CreatureGroup, edge: Meadow) {
   const { parking, to, cover, grove } = edge
   const last = cover[1], d = Math.hypot(last.x-parking.x, last.z-parking.z)
   const f = (last.radius + 2) / d
@@ -268,6 +299,7 @@ function continuation(group: CreatureGroup, edge: Meadow) {
     const x = toQuarters(trunk.x + offset*dx), z = toQuarters(trunk.z + offset*dz)
     const distance = Math.hypot(x-toQuarters(to.x), z-toQuarters(to.z)) / 4
     if (distance < 3 || distance > GOAT_ASIDE_WALK) continue
+    yield
     const trip = planAside(group, 0, origin, start, x/4, z/4, { until: start + 24 })
     if (trip) return { x: x/4, z: z/4, trunk }
   }
@@ -276,6 +308,7 @@ function continuation(group: CreatureGroup, edge: Meadow) {
   for (const step of [5, 3]) {
     const x = toQuarters(to.x + step*(last.x - parking.x)/d) / 4
     const z = toQuarters(to.z + step*(last.z - parking.z)/d) / 4
+    yield
     if (planAside(group, 0, origin, start, x, z, { until: start + 24 })) return { x, z, trunk: last }
   }
 }
@@ -290,10 +323,8 @@ function* chooseWalk(ctx: Habitat, water: number) {
   const { from, to, line, world, half } = edge
   const species = bigfootSpecies()
   const spec = { species, scale: 1, lag: 0, side: 0 }
-  yield
-  const out = meadowWalk(edge, false)
-  yield
-  const back = meadowWalk(edge, true)
+  const out = yield* meadowWalk(edge, false)
+  const back = yield* meadowWalk(edge, true)
   const { length } = out.path
   const { dx: hx, dz: hz } = line
   for (const leg of [out, back]) {
@@ -337,7 +368,7 @@ function* chooseWalk(ctx: Habitat, water: number) {
     group.phase = crossing - epoch % cycle - when
   }
   sync()
-  return { ...edge, length, plan, member, group, sync, crossing, dusk, beyond: continuation(group, edge) }
+  return { ...edge, length, plan, member, group, sync, crossing, dusk, beyond: yield* continuation(group, edge) }
 }
 
 /** The sampler changes worlds before the old cast is disposed. Leave the

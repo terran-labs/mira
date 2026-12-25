@@ -65,7 +65,7 @@ export function createForestWalker(ctx: WorldFaunaContext) {
     guards.finishWarm()
     if (!started && game.worldInView && !game.isPaused) {
       started = true
-      void runSliced(search(), 1.25).catch(error => console.warn('Bigfoot trail search failed', error))
+      void runSliced(search(), 1).catch(error => console.warn('Bigfoot trail search failed', error))
     }
     if (!trail || !walker) return
     const { world, member } = trail, { pose, look } = walker
