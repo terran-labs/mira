@@ -616,8 +616,8 @@ const asideAt = (distance: number, aspect: number): number => {
 }
 /** The distances a start is looked for at past the nearest, metres, and the places round the animal at each. */
 const PAST = [0, 1, 2, 3, 5] as const, WIDE = [16, 19, 22, 26, 30, 36, 44, 52, 60, 75, 90, 110, 130] as const, AROUND = 24
-/** What a place costs with something before the animal, and with water under a wheel: dry ground goes first, and the ice at the edge of open water slopes away under it. */
-const HIDDEN = 6, WET = 4
+/** What a place costs with something before the animal. */
+const HIDDEN = 6
 
 /**
  * A place to start a visit beside the animal. Beside it on a bench with a lens on the vehicle's side of it (`meetWatch`), then on
@@ -635,6 +635,9 @@ export function meetFind(animal: Whereabouts, ground: MeetGround, aspect: number
   const backs = animal.tall ? lensBacks(animal, aspect) : [0], first = animal.within === undefined ? backs[0] : Math.min(...backs)
   const least = Math.max(animal.keep ?? MEET_BIG, animal.tall ? first * Math.cos(SWINGS[0]) + HULL_ROOM + .01 : 0)
   const facing = Math.atan2(at.hx, at.hz), sun = ground.sunAt?.(at.x, at.z), family = animal.herd ?? []
+  // Dry ground first, from every distance, and a film of water only where nothing else gives a picture as good: the ice at the edge
+  // of open water slopes away just under it, and that is the ground nearest to whoever lives there.
+  let wet = false
   const look = (distances: readonly number[], bench: number, lens: boolean, seen = true): MeetSpot | undefined => {
     let best: MeetSpot | undefined, cost = Infinity
     for (const distance of distances) for (let k = 0; k < AROUND; k++) {
@@ -643,11 +646,10 @@ export function meetFind(animal: Whereabouts, ground: MeetGround, aspect: number
       // With a lens of its own it is the lens that sees the animal, and that stands no further round it than its widest swing,
       // or 60 degrees where the animal names the angles it likes (`aside`).
       const lit = sun ? (1 - (sx * sun.x + sz * sun.z)) / 2 * SHADE : 0, seenFrom = lens ? faceCost(way, at, at.aside?.length ? Math.PI / 3 : Math.max(...SWINGS)) : Math.abs(turn) * FACE + lit
-      let base = seenFrom + (distance - distances[0]) * .15
+      const base = seenFrom + (distance - distances[0]) * .15
       if (base >= cost) continue
       const x = near(at.x + sx * distance), z = near(at.z + sz * distance), y = footing(ground, x, z, bench, 4)
-      if (!Number.isFinite(y)) continue
-      if (film(ground, x, z) > .02 && (base += WET) >= cost) continue
+      if (!Number.isFinite(y) || !wet && film(ground, x, z) > .02) continue
       const within = (p: { x: number; z: number }, r: number) => Math.hypot(near(p.x - x), near(p.z - z)) < r
       const joins = crowd ? crowdCost(crowd, { x, y, z }, at, size) : 0
       if (base + joins >= cost) continue
@@ -681,8 +683,14 @@ export function meetFind(animal: Whereabouts, ground: MeetGround, aspect: number
   // So is that of one that comes up in the water, whose shore may be that far off.
   const heard = animal.within === undefined ? [] : beside.filter(distance => distance <= animal.within!)
   // One more visitor's vehicle may stand further off, since the lens does not go with it.
-  if (crowd) return look(heard, EASY, true) ?? look(beside, BENCH, true) ?? look(wide.filter(d => d <= CROWD_FAR), EASY, true) ?? look(wide, EASY, false)
-  return look(heard, BENCH, true) ?? look(heard, EASY, true) ?? look(beside, BENCH, true) ?? look(beside, EASY, true) ?? (animal.shows !== undefined || animal.tall !== undefined && animal.tall < MEET_SMALL ? look(wide.filter(d => d < LINK_POSE_FAR), EASY, true) : undefined) ?? look(wide, EASY, false) ?? look(wide, EASY, false, false)
+  const lensed = crowd ? () => look(heard, EASY, true) ?? look(beside, BENCH, true) ?? look(wide.filter(d => d <= CROWD_FAR), EASY, true)
+    : () => look(heard, BENCH, true) ?? look(heard, EASY, true) ?? look(beside, BENCH, true) ?? look(beside, EASY, true) ?? (animal.shows !== undefined || animal.tall !== undefined && animal.tall < MEET_SMALL ? look(wide.filter(d => d < LINK_POSE_FAR), EASY, true) : undefined)
+  const plain = () => look(wide, EASY, false) ?? (crowd ? undefined : look(wide, EASY, false, false))
+  for (const any of [lensed, plain]) for (wet of [false, true]) {
+    const spot = any()
+    if (spot) return spot
+  }
+  return undefined
 }
 
 /**

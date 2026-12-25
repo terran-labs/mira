@@ -465,6 +465,19 @@ describe('a link to an animal', () => {
     expect(dry?.position && dry.pose).toBeUndefined()
   })
 
+  // Two in ten starts beside the seals and the narwhals stood with a wheel over ice that lies a few centimetres under the water.
+  it('parks on dry ground where there is any with a picture, and in a film of water only where there is none', () => {
+    // A film of water all round, from 6 m off the animal out to `to`.
+    const wet = (x: number, z: number, to: number) => Math.hypot(x, z) > 6 && Math.hypot(x, z) < to
+    const ground = (to: number): MeetGround => ({ ...FLAT, heightAt: (x, z) => wet(x, z, to) ? -.05 : .1, liquidHeightAt: (x, z) => wet(x, z, to) ? 0 : -Infinity })
+    const ask = () => ({ ...hare, tall: 1.2, long: 2, keep: 7 })
+    for (const aspect of [1.6, 390 / 844]) {
+      const off = (to: number) => { const start = meetReply('hare', ask, T, ground(to), aspect); expect(start?.position && start.pose, `${aspect}, water out to ${to} m: no lens`).toBeDefined(); return Math.hypot(start!.position!.x, start!.position!.z) }
+      expect(off(Infinity), `${aspect}: wet all over`).toBeLessThan(10)
+      expect(off(10), `${aspect}: a wheel in the water`).toBeGreaterThan(11)
+    }
+  })
+
   it('gives no lens to a start so far off that the hold would let it go at once', () => {
     // Too steep to park on all round the animal, out to past where the hold keeps a lens.
     const start = meetFind(hare, { ...FLAT, upAt: (x, z) => Math.hypot(x, z) < LINK_POSE_FAR + 4 ? .5 : 1 })
