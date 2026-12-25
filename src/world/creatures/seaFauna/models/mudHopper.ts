@@ -52,6 +52,35 @@ function paddle(j: MudHopperJoints, i: number): Fin {
   }
 }
 
+// Run the rings of the sphere around the line of sight. A pair of close
+// rings keeps the edge of the dark pupil sharp even at middle distance.
+function hopperEye(side: number, around: number, middle: boolean) {
+  const highlight = .30
+  const angles = middle
+    ? [0,highlight,.57,.69,.91,1.40,1.96,2.54,Math.PI]
+    : [0,.18,highlight,.43,.58,.67,.81,1.06,1.37,1.72,2.08,2.44,2.8,Math.PI]
+  const eye = new THREE.SphereGeometry(1,around,angles.length-1)
+  const { position,normal } = eye.attributes
+  const paint = new THREE.Float32BufferAttribute(new Float32Array(position.count*3),3)
+  const pupil = color(0x101d24), amber = color(0xf2b560), rim = color(0x73503a)
+  const glint = color(0xe6f6ed)
+  for (let j=0; j<angles.length; j++) {
+    const a = angles[j], r = Math.sin(a), y = Math.cos(a)
+    const shade = a < .6 ? pupil : mix(amber,rim,smooth(a,.69,1.26))
+    for (let i=0; i<=around; i++) {
+      const k = j*(around+1)+i, b = 2*Math.PI*i/around
+      const x = -r*Math.cos(b), z = r*Math.sin(b)
+      position.setXYZ(k,x,y,z)
+      normal.setXYZ(k,x,y,z)
+      const tint = a === highlight && (i === 0 || i === around) ? glint : shade
+      paint.setXYZ(k,tint.r,tint.g,tint.b)
+    }
+  }
+  eye.setAttribute('color',paint)
+  eye.rotateZ(-Math.PI/2+.12).rotateY(-side*.68)
+  return eye.scale(.0065,.0065,.0065)
+}
+
 export function mudHopperSkin(ctx: Coat,j: MudHopperJoints,fins: MireFins) {
   const {root,head,body,eyes,rays} = j
   swimBody(ctx,j,[
@@ -70,7 +99,7 @@ export function mudHopperSkin(ctx: Coat,j: MudHopperJoints,fins: MireFins) {
   })
 
   const hood = new Sculpt(ctx,root,'Hopper brow and mouth',false,fixed(root,head))
-  const glass = new Sculpt(ctx,root,'Hopper eyes',true,fixed(root,head))
+  const batch = ctx.batch!
   for (let i=0;i<2;i++) {
     const s = sides[i], z = s*.008
     hood.tube([[.037,-.001,s*.019,.00046],[.046,-.004,s*.015,.0007],
@@ -79,12 +108,11 @@ export function mudHopperSkin(ctx: Coat,j: MudHopperJoints,fins: MireFins) {
     hood.loft([[.023,.011,z,.002],[.029,.012,z,.0065,.007],
       [.035,.012,z,.0075,.0074],[.04,.011,z,.006,.006],[.043,.01,z,.002]],
     (_,top) => mix(bronze,peat,smooth(top,.25,.85)),{rings:9,steps:2})
-    glass.over(fixed(root,eyes[i]))
-    glass.oval([.034,.02,z],[.0063,.0066,.0061],0xd8a152,0,9)
-    glass.oval([.0385,.0207,z+s*.0031],[.0035,.0046,.0039],0x14232a,0,7)
+    batch.add(eyes[i],true,batch.worn ? [] : [
+      hopperEye(s,ctx.mobile ? 14 : 18,false), hopperEye(s,12,true), undefined,
+    ])
   }
   hood.finish()
-  glass.finish()
 
   // Each ray pivots at its own foot. Share the membrane between the two
   // nearest rays and leave the submerged seam on the animal's back.

@@ -22,7 +22,11 @@ export type MireWalkerSkin = ReturnType<typeof mireWalkerSkin>
 
 const shell = color(0xf9dec8), jade = color(0x74a699), iris = color(0xac94ac)
 const coral = color(0xc34b67), peach = color(0xf99b82)
+const lip = color(0x834456)
+const mouthY = (x: number) => -.0015-.0055*smooth(x,.075,.103)
 const blush: Paint = (p,top,side) => {
+  // The middle cheek has a row exactly on the smile, bounded by plain skin.
+  if (p.x > .075 && Math.abs(p.y-mouthY(p.x)) < 1e-7) return lip
   const ripple = Math.sin(108*p.x+2*side)*Math.cos(143*p.z-2*top)
   const mantle = mix(iris,jade,.59+.28*ripple)
   const mask = smooth(top,-.53,.94) * (1-.66*smooth(p.x,.054,.105))
@@ -93,9 +97,21 @@ export function mireWalkerSkin(ctx: Coat,j: MireWalkerJoints, fins: MireFins) {
     [.101,-.002,.013,.03],[.108,-.004,.006,.017],
   ],blush,j.legs.map(limb),{
     detail: [ctx.mobile ? [16,2,8] : [22,2,10],[12,1,6],[7,1,1]],
-    contour(p,top) {
+    contour(p,top,side,level) {
       // A broad, blunt snout with a shallow lip shelf.
       p.x += .002*smooth(p.x,.094,.108)*(1-top*top)
+      // The close mouth is a fine tube. At middle distance use the fourth
+      // point around each cheek and carry it across the end of the snout.
+      if (level === 1 && p.x >= .075) {
+        const row = Math.round(Math.acos(top)*6/Math.PI)
+        const lipY = mouthY(p.x)
+        if (p.x > .107 && row >= 4) {
+          p.y = lipY
+          p.x += .002*(1-Math.abs(side))
+        } else if (row >= 3 && row <= 5) {
+          p.y = lipY + (4-row)*.0024
+        }
+      }
     },
   })
   const web = strand(root,body,spine.slice(3).map((bone,k) => ({
@@ -108,7 +124,7 @@ export function mireWalkerSkin(ctx: Coat,j: MireWalkerJoints, fins: MireFins) {
     eyes.oval([.089,.009,s*.032],[.0057,.0059,.0051],0x251c30,0,9)
     detail.oval([.1,.005,s*.017],[.0013,.0007,.0011],0x775363,0,5)
     detail.tube([[.081,-.002,s*.038,.00045],[.092,-.005,s*.034,.00082],
-      [.102,-.007,s*.027,.0009],[.109,-.007,s*.016,.00083],[.11,-.007,0,.00073]],0x834456,5,2)
+      [.102,-.007,s*.027,.0009],[.109,-.007,s*.016,.00083],[.11,-.007,0,.00073]],lip,5,2)
   }
   for (let i=0;i<j.gills.length;i++) plume(detail,j,i)
   for (const {fore,side:s,x,tip} of j.legs) {
