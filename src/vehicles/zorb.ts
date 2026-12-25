@@ -698,8 +698,8 @@ export class ZorbBall {
     const centre = this.centre(this.guardTo)
     if (!this.isClear(centre, this.radius)) {
       this.clearFor = 0
-      this.wedgedFor += dt
       if (this.eased || (this.wedgedFor >= FIT_WAIT && this.gapAcross(centre) < 2 * this.target)) this.ease(centre, dt)
+      this.wedgedFor += dt
       return
     }
     this.wedgedFor = 0
