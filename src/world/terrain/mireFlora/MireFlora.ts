@@ -2,6 +2,8 @@ import type { Camera, Mesh, Scene } from 'three/webgpu'
 import type { System } from '../../../core/Game'
 import type { RAPIER } from '../../../core/physics'
 import type { HeightSampler } from '../sampler'
+import type { TerrainMaterial } from '../material'
+import type { FloraWheels } from '../springFlora'
 import { LOOK_MIRE } from '../SucculentGroves'
 import type { createGrove, Site, Water } from './grove'
 
@@ -19,6 +21,7 @@ export class MireFlora implements System {
     private entered: () => boolean, private grottos: () => readonly Site[],
     private level: Water, private waves: Water, private sun: () => number,
     private world?: RAPIER.World,
+    private ground?: TerrainMaterial,
   ) {}
 
   get floraSprings() {
@@ -37,8 +40,8 @@ export class MireFlora implements System {
     this.grove?.syncColliders(px, pz)
   }
 
-  stepSprings(body: RAPIER.RigidBody, dt: number, extraBodies?: readonly RAPIER.RigidBody[]) {
-    this.grove?.stepSprings(body, dt, extraBodies)
+  stepSprings(body: RAPIER.RigidBody, dt: number, extraBodies?: readonly RAPIER.RigidBody[], wheels?: FloraWheels) {
+    this.grove?.stepSprings(body, dt, extraBodies, wheels)
   }
 
   clear() {
@@ -65,7 +68,7 @@ export class MireFlora implements System {
       if (revision !== this.revision) return
       if (!this.entered()) { this.ready = true; return }
       this.retryAt = 0
-      this.grove = createGrove(this.scene, this.sampler, this.level, this.grottos(), this.waves, this.world)
+      this.grove = createGrove(this.scene, this.sampler, this.level, this.grottos(), this.waves, this.world, this.ground)
     }).catch(err => {
       if (revision === this.revision) {
         this.ready = true

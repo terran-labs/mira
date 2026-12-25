@@ -12,6 +12,8 @@ export interface MushroomContact {
    * rosette gives less (#568): its full young-plant pop at speed tipped a truck over before it landed.
    */
   pop?: number
+  /** Maximum swing of a short fork before the rim would strike the soil. */
+  bend?: number
 }
 
 const YOUNG_SCALE = .9, MATURE_SCALE = 1.2
