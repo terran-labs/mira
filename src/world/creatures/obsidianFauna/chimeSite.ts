@@ -129,7 +129,7 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
     const level = distance < ((mobile ? 4 : 6)*range)**2 ? 0
       : faunaDetail.value >= 1 && distance < ((mobile ? 12 : 20)*range)**2 ? 1 : 2
     bones.root.visible = true
-    singer.pose('listen',level,room,ground,motion)
+    singer.pose('listen',level,room,ground,motion,distance)
   }
   function dispose() {
     if (disposed) return

@@ -25,6 +25,7 @@
  */
 import { mkdir, writeFile } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
+import { checkProfile, PHONE } from './lib/phone-page.mjs'
 
 const [out = '/tmp/mira327-frames', list = 'all', ...flags] = process.argv.slice(2)
 const flag = (name) => flags.find(f => f.startsWith(`--${name}=`))?.slice(name.length + 3)
@@ -35,7 +36,7 @@ const level = Number(flag('level') ?? 3)
 const tag = flag('tag') ?? ''
 const extraParams = JSON.parse(flag('params') ?? '{}')
 const toggle = JSON.parse(flag('toggle') ?? 'null')
-const VIEW = { desktop: { width: 1440, height: 900 }, phone: { width: 390, height: 844 } }
+const VIEW = { desktop: { viewport: { width: 1440, height: 900 } }, phone: PHONE }
 // The whole job is bounded: a hung page must not hold a heavy slot.
 setTimeout(() => { console.log('cloud-shots: deadline reached, giving up'); process.exit(2) }, 40 * 60 * 1000).unref()
 
@@ -139,17 +140,12 @@ const helpers = () => {
 }
 
 const report = []
-// A small viewport is not a phone page: src/core/device.ts calls a page a phone by its user agent, so
-// isMobile and hasTouch alone still run the desktop profile, and the frame is the desktop game in a
-// narrow window (#1032). A phone take sends a phone's user agent and proves the profile it ran. Only the
-// Android and Mobile words are read, so the Chrome version need not match the installed one.
-const PHONE_AGENT = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36'
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
 try {
   for (const backend of backends) for (const size of sizes) {
     const byPlanet = Map.groupBy(names, n => SHOTS[n].planet)
     for (const [planet, shots] of byPlanet) {
-      const page = await browser.newPage({ viewport: VIEW[size], deviceScaleFactor: size === 'phone' ? 2 : 1, ...(size === 'phone' ? { isMobile: true, hasTouch: true, userAgent: PHONE_AGENT } : {}) })
+      const page = await browser.newPage(VIEW[size])
       const errors = []
       page.on('pageerror', e => errors.push(e.message))
       // The dev room server accepts localhost origins only, so this page plays alone and its
@@ -159,13 +155,7 @@ try {
       await page.goto(`${base}?planet=${planet}&seed=4&autoplay=1&vehicle=jet&daydream=0&room=cloud-${backend}-${size}-${planet}-${Date.now().toString(36)}${backend === 'webgl' ? '&webgl=1' : ''}`)
       await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning, null, { timeout: 180000 })
       const actual = await page.evaluate(() => window.mira.game.backend)
-      // Before any setting is applied: the profile the page chose by itself. A wrong one fails the take in
-      // either direction, since a desktop take on the phone profile is as mislabelled as the reverse.
-      const profile = await page.evaluate(() => { const { mobile } = window.mira.game.quality.governor; return mobile === undefined ? 'unknown' : mobile ? 'mobile' : 'desktop' })
-      const wanted = size === 'phone' ? 'mobile' : 'desktop'
-      console.log(`cloud-shots profile ${profile} on a ${size} page`)
-      if (profile === 'unknown') throw new Error('cannot read the profile: governor.mobile is gone (src/core/quality.ts)')
-      if (profile !== wanted) throw new Error(`the game runs its ${profile} profile on a ${size} page: this take would be mislabelled`)
+      await checkProfile(page, size === 'phone', 'cloud-shots')
       await page.evaluate(helpers)
       await page.evaluate(level => {
         const { game } = window.mira

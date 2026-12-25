@@ -292,6 +292,8 @@ describe('a link to an animal', () => {
         expect(away, `${say}: out of its hearing`).toBeLessThan(VISIT_FAR)
         const pose = start?.position && start.pose, dx = wrapDelta(at.x, pose!.x, size), dz = wrapDelta(at.z, pose!.z, size)
         expect((dx * at.hx + dz * at.hz) / Math.hypot(dx, dz), `${say}: its back is to the lens`).toBeGreaterThan(Math.cos(100 * Math.PI / 180))
+        const angle = Math.atan2(at.hx * dz - at.hz * dx, at.hx * dx + at.hz * dz)
+        expect(at.aside?.some(a => Math.abs(a - angle) < 1e-6), `${say}: lost the written side`).toBe(true)
         const car = start!.position!
         expect(wrapDistance(car.x, car.z, pose!.x, pose!.z, size), `${say}: arrival beam at the lens`).toBeGreaterThanOrEqual(5)
         // In a head-on view the whole row lay behind the singer.

@@ -52,7 +52,7 @@ function skeleton(root: THREE.Group, age: ChimeAge) {
   const heel = f.hip * .355
   const thigh = (f.hip - heel) * .57, shin = (f.hip - heel) * .595
   const sole = f.hip - thigh - shin - heel
-  const air = new V()
+  const air = new THREE.Vector4()
   const work = {
     bubble: 0, seat: new V(), undo: new THREE.Quaternion(), rotation: new THREE.Quaternion(),
     at: new V(), aim: new V(), wrist: new THREE.Quaternion(), turn: new THREE.Euler(),
@@ -194,7 +194,7 @@ function moveChime(b: ChimeBones, pose: ChimePose, seconds: number, ground: Grou
   const reach = attend(0), weight = attend(.31), tilt = attend(.62)
   const breath = .5 + .5*Math.sin(seconds*1.73)
   const held = motion ? reach : listen ? smooth(seconds,.12,1.24)*(1-smooth(seconds,2.96,4.18)) : 0
-  b.air.set(fill, voice, bell)
+  b.air.set(fill, voice, bell, breath)
   const dip = blow ? 1 - smooth(seconds,.46,2.54) : 0
   const blowing = blow ? swell(2.18,2.71,3.03,4.08) : 0
   b.work.bubble = blow ? smooth(seconds,2.63,4.23) : 0
@@ -305,11 +305,11 @@ export function createChime(mobile = false, age: ChimeAge = 'adult') {
   const glass = gather(bones.mouth)
   batch.build(object, palette.fur, palette.polished, !mobile)
   root.scale.setScalar(bones.f.scale)
-  function pose(name: ChimePose, level = 0, seconds = 0, ground: Ground = levelGlass, motion?: ChimeMotion) {
+  function pose(name: ChimePose, level = 0, seconds = 0, ground: Ground = levelGlass, motion?: ChimeMotion, distanceSq = 0) {
     root.userData.level = level
     const miss = moveChime(bones, name, seconds, ground, motion)
     glass.inflate(bones.work.bubble, name === 'blow' ? smooth(seconds,3.85,7.2) : 0)
-    surface.breath(bones.air.x, bones.air.y, bones.air.z, level)
+    surface.breath(bones.air, distanceSq)
     object.updateMatrixWorld(true)
     batch.sync()
     return miss

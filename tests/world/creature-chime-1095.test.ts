@@ -8,6 +8,7 @@ import { CHIME_NOTICE, chimeEncounter, type ChimeVisitor } from '../../src/world
 import type { Game } from '../../src/core/Game'
 import { mountChime } from '../../src/world/creatures/obsidianFauna/chimeSite'
 import { chimePlates } from '../../src/world/chime/params'
+import { skyAccessLight } from '../../src/world/terrain/caves/skyAccessNodes'
 import { setVehicleDeflector, setWorldVehicles } from '../../src/world/people'
 import { creatureFinds } from '../../src/world/guide/worldIndex'
 import { forEachWildlife, wildlifeCompanyAt, wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
@@ -49,6 +50,38 @@ function checkElbow(mesh: SkinnedMesh, arm: ChimeBones['hands'][number], pose: s
   return true
 }
 
+it.each([false,true])('keeps the resting singer visible between notes at every distance (mobile %s)', mobile => {
+  const c = createChime(mobile)
+  const saved = skyAccessLight.night
+  try {
+    skyAccessLight.night = 0
+    c.pose('listen')
+    expect(c.response.length()).toBe(0)
+    c.pose('sing',0,2)
+    const peak = c.response.z
+    skyAccessLight.night = 1
+    c.pose('listen')
+    const rest = c.response.clone()
+    expect(rest.x).toBeGreaterThan(0)
+    expect(rest.y).toBeGreaterThan(rest.x)
+    expect(rest.z).toBeGreaterThan(rest.y)
+    for (const level of [0,1,2]) {
+      c.pose('listen',level,0)
+      expect(c.response).toEqual(rest)
+      const keel = c.bones.breast.position.x
+      c.pose('listen',level,.9)
+      expect(c.bones.breast.position.x).toBeGreaterThan(keel)
+      expect(c.response.z).toBeGreaterThan(rest.z)
+      expect(c.response.z).toBeLessThan(peak)
+      c.pose('sing',level,2)
+      expect(c.response.z).toBeCloseTo(peak)
+    }
+  } finally {
+    skyAccessLight.night = saved
+    c.dispose()
+  }
+})
+
 describe.each(['adult','child','elder'] as const)('Chime %s', age => {
   it('shows no holes through either elbow as the forearms fold', () => {
     const c = createChime(false,age)
@@ -88,18 +121,22 @@ describe.each(['adult','child','elder'] as const)('Chime %s', age => {
       for (const level of [0,1,2]) {
         c.pose('listen',level)
         const active = new Set(), gap = tips.map(() => Infinity)
+        const litEyes = new Set<number>()
         c.object.traverseVisible(node => {
           if (!(node instanceof SkinnedMesh)) return
           const at = skinPlacer(node, new Matrix4())
-          const { skinWeight, skinIndex } = node.geometry.attributes
+          const { skinWeight, skinIndex, uv } = node.geometry.attributes
           for (let i = 0; i < skinWeight.count; i++) {
             for (let k = 0; k < 4; k++) {
               if (skinWeight.getComponent(i,k) > 0) active.add(node.skeleton.bones[skinIndex.getComponent(i,k)])
             }
             at(i,p)
             tips.forEach((tip,j) => { gap[j] = Math.min(gap[j], p.distanceTo(tip)) })
+            // At road distance the iris must carry the glint without the small white oval.
+            if (uv.getY(i) > .981) litEyes.add(Math.sign(head.worldToLocal(p).z))
           }
         })
+        expect(litEyes, `eye glints at level ${level}`).toEqual(new Set([-1,1]))
         expect(active.size).toBe(c.boneCount)
         // The bell has a hollow bore. Its wall sits further from the axis.
         expect(gap[1]).toBeLessThan((f.rim + .005)*f.scale)

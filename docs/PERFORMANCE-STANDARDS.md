@@ -243,7 +243,17 @@ The Chime's ash plates (issue #1095, 24 December 2026; `src/world/chime/`) stand
 - Where each grain rests is computed on the main thread once when a note changes, from a 97 by 97 grid, and kept for the few figures a word uses; two 128 KB instance buffers a plate are written then, and nothing is written between notes. Every plate holds its buffers at every level, about 3 MB for 12.
 - Two fixed colliders a plate, a box and a cylinder.
 
-Triangle counts are from the generator's segment counts. The rows are a starting guess: frame cost, and the settling's cost on a phone, have not been measured on any device.
+Triangle counts are from the generator's segment counts. On 25 December 2026 we measured the plates alone at `94786fa11` on Fire seed 4 at 13:00. Headless Chrome 159 ran WebGPU at 1280 by 720 on an Apple M3 Ultra with machine load between 1.4 and 2.8. Each value is the median GPU frame time with the plates visible minus the median with them hidden, over 120 frames per setting.
+
+| Quality | Driver's view (ms) | Close up (ms) |
+| --- | ---: | ---: |
+| Low | 0.13 | 0.22 |
+| Medium | 0.20 | 0.34 |
+| High | 0.09 | -0.45 |
+| Cinematic | 0.12 | 0.08 |
+| Ultra | 0.21 | 0.62 |
+
+The negative reading at High shows why differences around half a millisecond are hard to distinguish from noise in this run. The measurement excludes the singer. Minimal and all phone settings remain unmeasured, including the cost of settling ash on a phone.
 
 Alpine lake ground cover (#762, 19 December 2026; `src/world/terrain/groundcover.ts`, `src/world/terrain/elevationUndergrowth.ts`). On the glacial Alpine lake world only, the cover adds a short sward near the camera, bank sward, waterline fern and sedge drifts, ferns, shrubs and cushions, litter, and above the meadow heath and sedge turf, cushions, dwarf willow and stones by height zone. It adds no texture and no pass. All of it is instanced in the existing cover draws, and every world's cover fits one merged draw (`MAX_COVER_ROWS`, held by `tests/world/sierra-undergrowth.test.ts`; the lake world uses all 32 shapes). Three rows of the preset table place it by level: `cover.undergrowth` (none at Minimal and Low; phone Medium 0.42), `cover.tundra` (the high turf, cushions and willow; phone Medium 0.4) and `cover.lakeThin` (where cover starts to thin with distance; 0.5 of reach elsewhere). Drawn cover instances on seed 373048 at phone Medium (`gfx=2`, 19 December 2026, headless Chrome on the Apple M2 Max, `cover.stats()`): 1,087 at the launch pad, 667 at a bank pose and 1,337 at a tree-limit pose with `cover.tundra` at 0.6, and 982 there at 0.4 (after the integration merge, `eaf8e9469`). With phone Medium's undergrowth at 0.42 and its waterline drifts kept to the first 1.3 m above the water (19 December 2026, settled): 1,076 at the launch pad, 657 at the bank pose and 883 at the tree-limit pose. On a Pixel 11 Pro at phone Medium, turning all ground cover off (`cover.density` 0) saved 1.90 ms a frame (14.22 to 12.32 ms, the Alpine lead, 19 December 2026). The cost of this cover alone has not been measured on the reference phone. Those counts are unreliable, too high as well as too low: two layers shared one fern shape and one count, so the bank's ferns were often missing and were read with the waterline's number (#1007, fixed 24 December 2026). Counted again on that day at phone Medium (`webgl=1`, a phone page in headless Chrome on the Apple M2 Max, settled): 1,644 at the launch pad of seed 373048, 132 of them the bank's ferns and shrubs, and 1,108 at a lakeside view of seed 894493 (eye -181, 25.5, -730). The bank and tree-limit poses above were not recorded, so they were not counted again. The 1,644 cannot be compared with the 1,076: the count itself changed on 19 December (`183acca82`, taken from where the camera is), and the Alpine land and its undergrowth were reshaped after it. At High, that lakeside view on a phone page draws 268 undergrowth plants where it drew 128; on the WebGL 2 path, which never drew the bank's ferns, a view into the wood on the same seed draws 466 where it drew 215. A 200 frame desktop drive over the meadow at High (seed 349433) averaged 1,230,618 triangles a frame against 1,229,007 on v26.12.2313. No frame time was measured for it.
 
@@ -578,9 +588,19 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   The game checks the deadline when the driver returns. WebGL finishes the RTT, TAAU
   resolve, GTAO, SSS and SSGI links before a target change can delete their programs
   (`src/core/Game.ts`, `src/core/coveredPipelines.ts`).
+- **Auto raises the graphics level only behind an entry into another world (the coordinator, 25 December
+  2026, `#932`; `Game.takeEntryClimb`).** A level needs the whole world prepared, which that entry does
+  already. It still costs the player about 5 s more from Medium to High (14.6 s against 9.2 s) and 4 s more
+  from High to Cinematic (14.5 s against 10.7 s), once for each level: Nexus, headless Chrome, WebGPU,
+  shaders new to the machine, two runs each at load 31 to 43 on 32 cores, 25 December 2026. Nothing climbs
+  in the lobby, on a flight or on a return to the world just left, which is given back at the level it was
+  left at. WebGL 2 does not climb there: Low to Medium took 35.3 and 36.4 s against 27.4 s (same machine and
+  day, load 28 to 36). Phones and tablets do not until one has been measured. In
+  play Auto only goes back up to a level it has just dropped from (`canClimbVisible`). Held by
+  `tests/core/galaxy-draw-hold.test.ts`.
 - **An entry in the dark prepares shadows too (24 December 2026, `#1046`).** The game draws no sun
   shadow maps while the sun is down (`#808`). Every draw made only to prepare shaders (the covered
-  entry, a quality change behind its veil, a climb) draws them anyway at zero strength, so no
+  entry, a quality change behind its veil) draws them anyway at zero strength, so no
   caster's shadow shader is left to build in play when the light returns (`Game.preparingDraws`,
   `src/world/Environment.ts`, held by `tests/sky/night-lighting-pacing-808.test.ts`).
 - **Planet selection (owner, 6 December 2026, issue #406).** The galaxy camera has the
