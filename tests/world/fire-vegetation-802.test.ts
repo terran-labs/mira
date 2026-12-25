@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { attribute } from 'three/tsl'
+import { attribute, normalViewGeometry } from 'three/tsl'
 import { DataTexture, Mesh, Scene, Vector3, type WebGPURenderer } from 'three/webgpu'
 import { wrapDelta, wrapDistance } from '../../shared/wrap'
 import { PLANETS } from '../../src/world/planets'
@@ -108,6 +108,11 @@ describe('Fire vegetation (#802)', () => {
       for (const a of Object.values(g.attributes)) expect(a.array.every(Number.isFinite)).toBe(true)
       g.dispose()
     }
+  })
+  // Without a normal of its own the back of a leaf is lit from the lava below, and the tree is brown on phones.
+  it('lights both sides of a leaf from the same side on a phone', () => {
+    const { material } = fireSurface(new DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1), true, new Vector3(0, 1, 0))
+    expect(material.normalNode).toBe(normalViewGeometry)
   })
   // A plant that binds a ninth vertex buffer, or whose shader does not build, is not drawn at all.
   it.each([false, true])('draws a plant and its impostor part way through a hand-over, phone %s', (phone) => {
