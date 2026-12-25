@@ -58,11 +58,12 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
   const top = joint(scene, 'Alpine bears and elk')
   freezeMatrix(top)
   const palette = materials(mobile), batch = new FaunaBatch()
-  const coat = { mobile, palette, batch, random: randomStream(data.seed ^ 0x863a) }
   const actors = plan.groups.flatMap((group, g) => group.members.map((member, i) => {
     const bear = g === valley.bears
     const name = bear ? 'Black bear ' + bearKinds[i] : 'Elk ' + elkKinds[i]
     const root = joint(top, name + ' ' + (i + 1))
+    // A shorter phone coat must not change the next calf’s markings.
+    const coat = { mobile, palette, batch, random: randomStream(member.seed ^ 0x863a) }
     const model = bear ? blackBear(coat, root, bearKinds[i]) : elk(coat, root, elkKinds[i])
     const frame = frames[g][i], gaze = { side: 0, weight: 0 }
     root.userData.stance = frame.body
@@ -86,18 +87,38 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
   const warming = typeof game.add === 'function'
   if (warming) game.add(warmUp, 'Alpine wildlife warm-up')
 
+  function chooseDetail(range: number) {
+    residents.sort((a, b) => a.distance - b.distance)
+    const near = (mobile ? 6 : 9) * detail.value * range, middle = near * (faunaDetail.value ? 3.4 : 2)
+    for (let i = 0; i < residents.length; i++) {
+      const { root, distance } = residents[i]
+      root.userData.level = distance < near * near && (!mobile || i < 5) ? 0 : distance < middle * middle ? 1 : 2
+    }
+  }
+
   function update(seconds: number) {
     if (disposed || !Number.isFinite(seconds)) return
     guards.finishWarm()
     const first = !Number.isFinite(last)
-    if (!first && (game.isPaused || seconds <= last)) return
     const eye = camera.position
     if (!Number.isFinite(eye.x + eye.y + eye.z)) return
+    const range = faunaRange.value
+    top.visible = range > 0
+    // A paused camera can still fly up to a resting animal. Only draw
+    // distance changes here. Keep every joint and the last footprint.
+    if (!first && (game.isPaused || seconds <= last)) {
+      for (const a of residents) {
+        a.distance = eye.distanceToSquared(a.root.position)
+        a.root.visible = a.distance < ((mobile ? 84 : 148) * range) ** 2
+      }
+      chooseDetail(range)
+      batch.sync()
+      return
+    }
     const dt = first ? 0 : seconds - last
     last = seconds
     const t = dayNow(), clock = herdClock(t, hourWhere(valley.sites.elk?.x ?? 0, data.size, t), effectiveDayLength())
-    const range = faunaRange.value, vehicles = worldVehicles()
-    top.visible = range > 0
+    const vehicles = worldVehicles()
     for (const a of residents) {
       const { root, member, frame, gaze, i, mark } = a
       const p = frame.body
@@ -111,6 +132,7 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
       a.distance = (eye.x - x) ** 2 + (eye.y - p.y) ** 2 + (eye.z - z) ** 2
       root.visible = a.distance < ((mobile ? 84 : 148) * range) ** 2
       if (root.visible || first) {
+        a.model.rig.tread = a.bear && i ? climb : ground
         applyCreaturePose(a.model.rig, member, p)
         if ('jaw' in a.model) a.model.pose(frame.elk)
         else a.model.pose(frame.bear)
@@ -118,12 +140,7 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
       root.position.set(x, p.y, z)
       if (root.visible || first) a.fit()
     }
-    residents.sort((a, b) => a.distance - b.distance)
-    const near = (mobile ? 6 : 9) * detail.value * range, middle = near * (faunaDetail.value ? 3.4 : 2)
-    for (let i = 0; i < residents.length; i++) {
-      const { root, distance } = residents[i]
-      root.userData.level = distance < near * near && (!mobile || i < 5) ? 0 : distance < middle * middle ? 1 : 2
-    }
+    chooseDetail(range)
     guards.update(dt, seconds, vehicles, top.position)
     batch.sync()
   }

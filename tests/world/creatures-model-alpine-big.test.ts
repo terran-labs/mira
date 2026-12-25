@@ -22,6 +22,7 @@ function fixture<T>(name: string, seed: number, build: (ctx: Coat, root: THREE.G
   const budgets = [9000,2400,500]
   const bones = meshes[0].skeleton.bones
   const bound = new Set<number>()
+  const bent = new Set<number>()
   const draws: number[] = [], vertices: number[] = []
   for (let level = 0; level < 3; level++) {
     root.userData.level = level
@@ -33,7 +34,9 @@ function fixture<T>(name: string, seed: number, build: (ctx: Coat, root: THREE.G
       expect(mesh.geometry.index!.count).toBeGreaterThan(position.count)
       const n = new THREE.Vector3()
       for (let i = 0; i < position.count; i++) {
-        for (const k of slotsOf(mesh, i)) if (!level) bound.add(k)
+        const slots = slotsOf(mesh, i, true)
+        if (slots.length > 1) bent.add(level)
+        if (!level) for (const k of slots) bound.add(k)
         if (!(Math.abs(n.fromBufferAttribute(normal,i).length()-1) < .001)) throw Error('Invalid normal')
         const r = color.getX(i), g = color.getY(i), b = color.getZ(i)
         if (!Number.isFinite(r+g+b)) throw Error('Invalid colour')
@@ -45,6 +48,7 @@ function fixture<T>(name: string, seed: number, build: (ctx: Coat, root: THREE.G
   }
   if (seed === seeds[0]) console.info(name, { bones:bones.length, triangles:batch.triangles, vertices, draws })
   expect(bound.size).toBe(bones.length)
+  expect(bent.size).toBe(budgets.length)
   batch.triangles.forEach((n,i) => {
     expect(n).toBeGreaterThan(0)
     expect(n).toBeLessThanOrEqual(budgets[i])
@@ -117,11 +121,18 @@ for (const kind of ['adult','cub'] as const) {
     stride(model.rig,bearLegs,seed,soles,carry)
     const snapshot = matrices(), point = new THREE.Vector3()
     const usual = model.nose.getWorldPosition(point).y
+    const support = soles[1].getWorldPosition(new THREE.Vector3())
     for (const side of [-1,1]) {
       model.pose({ ...rest, stand:1,sniff:1,yaw:side*.85,scratch:side })
       bounds()
       expect(model.nose.getWorldPosition(point).y).toBeGreaterThan(usual+scale*.6)
       for (const hind of soles.slice(2)) expect(Math.abs(hind.getWorldPosition(point).y)).toBeLessThan(1e-6)
+    }
+    // She draws one forepaw to her mouth. Sliding the loaded paw
+    // forward to meet a seated body would drag it across the ground.
+    for (const progress of [0,.25,.5,.75,1,.5,0]) {
+      model.pose({ ...rest, sit:1, gather:progress, chew:progress })
+      expect(soles[1].getWorldPosition(point).distanceTo(support)).toBeLessThan(1e-6)
     }
     for (const progress of [.25,.5,.75,1]) {
       model.pose({ ...rest,sit:progress,blink:progress })
