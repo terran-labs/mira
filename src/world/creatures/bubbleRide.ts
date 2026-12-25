@@ -770,7 +770,9 @@ function walkHooves(ride: BubbleRide, at: CreaturePose, goat: Rider, dt: number,
     } else if (hoof.step < 1) {
       const swing = foot.stance ? 1 : foot.swing, k = ease(onward(swing, hoof.late)), [x, z] = steady(wanted(i, until(swing)), hoof, hoof.toX, hoof.toZ)
       hoof.step = foot.stance ? 1 : Math.min(.999, swing)
-      hoof.x = foot.stance ? x : hoof.fromX + (x - hoof.fromX) * k; hoof.z = foot.stance ? z : hoof.fromZ + (z - hoof.fromZ) * k
+      // Set down with next to nothing left of its step it comes down where it has got to, no further on than one in a hurry goes.
+      const toX = foot.stance ? x : hoof.fromX + (x - hoof.fromX) * k, toZ = foot.stance ? z : hoof.fromZ + (z - hoof.fromZ) * k, part = Math.min(1, OUT * dt / Math.max(1e-9, Math.hypot(toX - hoof.x, toZ - hoof.z)))
+      hoof.x += (toX - hoof.x) * part; hoof.z += (toZ - hoof.z) * part
       hoof.toX = x; hoof.toZ = z
       if (foot.stance) hoof.since = 0
     }
