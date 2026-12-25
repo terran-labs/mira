@@ -301,6 +301,14 @@ describe('a link to an animal', () => {
           const plate = meetThrough(pose!, p.x, at.y + 1, p.z, aspect, size)
           return plate.ahead > 0 && plate.at > 0 && plate.at < singer.at - .5 / (2 * singer.ahead * MEET_LENS * aspect)
         }), `${say}: the nearest sign is hidden`).toBe(true)
+        // A friend who opens the same link was let park where it does not answer them.
+        for (const shape of [1.6, 390 / 844]) {
+          const friend = meetReply('chime', ask, now + 60, ground, shape, [car]), who = `${say}, a friend at ${shape.toFixed(1)}`, by = ask(now + 60)!
+          expect(friend?.position && friend.pose, `${who}: no picture of it`).toBeDefined()
+          const { x, z } = friend!.position!
+          expect(wrapDistance(x, z, by.x, by.z, size), `${who}: out of its hearing`).toBeLessThan(VISIT_FAR)
+          expect(wrapDistance(x, z, car.x, car.z, size), `${who}: on the first one's place`).toBeGreaterThan(6.5)
+        }
       }
     } finally { fauna?.dispose() }
   }, 60_000)

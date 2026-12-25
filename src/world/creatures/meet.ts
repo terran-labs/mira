@@ -535,7 +535,8 @@ const HIDDEN = 6
  * easier ground, then further off with the chase camera's own picture, and last where the ground may hide it. An animal that
  * walks is met at the place given, where a slow visitor first sees it, and the picture is to hold wherever it stands in `looks`.
  * Lava, water, a trunk or a rock, the family, its camp and the way it walks are refused by all of them. Undefined when nothing
- * within 130 m will do. With `crowd` it is for one more visitor, and undefined when nowhere is clear of the others.
+ * within 130 m will do. With `crowd` it is for one more visitor, and undefined when nowhere
+ * is clear of the others. Where no lens fits, only the places are asked, not whether a vehicle shows from behind this one.
  */
 export function meetFind(animal: Whereabouts, ground: MeetGround, aspect: number = MEET_ASPECT, about?: MeetAbout, crowd?: MeetCrowd): MeetSpot | undefined {
   if (!Number.isFinite(animal.x + animal.y + animal.z)) return undefined
@@ -576,7 +577,7 @@ export function meetFind(animal: Whereabouts, ground: MeetGround, aspect: number
       } else if (seen) {
         const eye = { x: x + Math.sin(line) * MEET_CAMERA_BACK, y: y + MEET_CAMERA_UP, z: z + Math.cos(line) * MEET_CAMERA_BACK }
         if (!sight(ground, eye, at, MEET_BACK)) continue
-        if (!sight(ground, eye, at, MEET_BACK, .3)) more = HIDDEN
+        if (!sight(ground, eye, at, MEET_BACK, .3)) more += HIDDEN
       }
       // Level with it or a little over it is best; up at it from below is worst.
       const rise = y - at.y, all = base + more + (rise < 0 ? -rise * 1.5 : Math.max(0, rise - 3))
@@ -662,8 +663,8 @@ export function meetReply(animal: string, ask: (t: number, name?: string) => Whe
       const dx = near(car.x - met.x), dz = near(car.z - met.z)
       return meetWatch(ground, { ...car, look: Math.atan2(dx, dz) - asideAt(Math.hypot(dx, dz), shape) }, at, shape)
     })
-    const spot = (crowd && meetFind(at, ground, aspect, about, crowd)) ?? meetFind(at, ground, aspect, about)
-    return { name, met, spot, off: spot?.pose ? worstOff(Math.atan2(near(spot.pose.x - near(at.x)), near(spot.pose.z - near(at.z))), at) : Infinity }
+    const clear = crowd && meetFind(at, ground, aspect, about, crowd), spot = clear ?? meetFind(at, ground, aspect, about)
+    return { name, met, spot, clear: !crowd || !!clear, off: spot?.pose ? worstOff(Math.atan2(near(spot.pose.x - near(at.x)), near(spot.pose.z - near(at.z))), at) : Infinity }
   }
   let best = find(animal, first)
   if (best.spot?.pose && best.off > BACK) for (const [i, one] of (first.herd ?? []).entries()) {
@@ -671,7 +672,8 @@ export function meetReply(animal: string, ask: (t: number, name?: string) => Whe
     const name = neighbourName(animal, i + 1), met = ask(now + MEET_LATER, name)
     // A calf beside a grown one is met by the grown one's lens, not by the one close to the ground.
     const tried = met && find(name, first.tall && first.tall >= MEET_SMALL ? { ...met, tall: Math.max(MEET_SMALL, met.tall ?? 0) } : met)
-    if (tried?.spot && tried.off <= BACK && tried.off < best.off) best = tried
+    // Nor is a neighbour met at somebody's vehicle when the one asked for has a place clear of them.
+    if (tried?.spot && (tried.clear || !best.clear) && tried.off <= BACK && tried.off < best.off) best = tried
   }
   const { met, spot } = best
   if (!spot) return { animal: { x: here.x, y: here.y, z: here.z }, home, hour }
