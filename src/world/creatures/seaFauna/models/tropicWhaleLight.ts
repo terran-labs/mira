@@ -3,7 +3,7 @@
  * uses distance out from the spine instead of height up the flank. */
 import * as THREE from 'three/webgpu'
 import {
-  atan, cos as cosine, diffuseColor, float, materialColor, mix, normalView, normalWorld, positionGeometry, positionView, positionViewDirection, positionWorld,
+  atan, cameraPosition, cos as cosine, diffuseColor, float, materialColor, mix, normalView, normalWorld, positionGeometry, positionView, positionViewDirection, positionWorld,
   select, sin, smoothstep, texture, uniform, uv, vec2, vec3,
 } from 'three/tsl'
 import { tropicWhaleGlow, tropicWhaleGlowBreath } from '../../../../../shared/faunaParams'
@@ -88,6 +88,7 @@ export function whaleIntensity(seconds: number, daylight: number, offset: number
 export interface WhaleWater {
   height: THREE.Node<'float'>
   runoff: THREE.Node<'float'>
+  sun: THREE.Node<'vec3'>
 }
 
 /** Attach once to the whale's own coat, before building its batch. */
@@ -187,15 +188,46 @@ export function whaleLight(coat: THREE.MeshStandardNodeMaterial, gloss: THREE.Me
     const filmEdge = smoothstep(0, 1, air.sub(width.mul(.72)).abs().div(width)).oneMinus()
     const edgeLight = smoothstep(-.29, .84, wash).mul(.66).add(.09)
     const reflection = vec3(.012, .022, .029).mul(filmEdge).mul(edgeLight).mul(close)
-    // A raised back shows a pale shoulder stripe in the daylight.
+    // Shore foam measures depth to the bed. Here the swell meets the
+    // hide in deep water. Keep the film at least a pixel wide on a phone.
+    const day = smoothstep(-.02, .1, water.sun.y)
+    const spread = air.fwidth().min(.12).add(width.mul(1.6))
+    const lip = smoothstep(0, 1, air.sub(width.mul(.45)).abs().div(spread)).oneMinus()
+    const froth = vec3(.29, .38, .43).mul(lip).mul(edgeLight.add(.19)).mul(day)
+
+    // Let the broad sky reflection fall away at sunrise. The two light
+    // tracks near the vents then disappear into patches of darker slate.
     const sunlit = night.oneMinus().mul(smoothstep(0, .12, air)).mul(smoothstep(.9, 1.6, p.y))
     const crest = smoothstep(0, 1.5, runVent.abs()).oneMinus()
     const stripe = z.sub(1.02).add(p.x.mul(.041)).add(warp.mul(.075)).add(crest.mul(.23))
     const silver = smoothstep(.045, .25, stripe.abs()).oneMinus()
     const glint = smoothstep(.28, .97, normalView.y.add(warp.mul(.016))).mul(.81)
-    const back = vec3(.115, .185, .222).mul(silver.mul(.56).add(glint).add(rim.mul(.31))).mul(sunlit)
+    const twilight = vec3(.115, .185, .222).mul(silver.mul(.56).add(glint).add(rim.mul(.31)))
+    const drift = sin(p.x.mul(.83).add(z.mul(2.6)).add(warp))
+    const cloud = sin(p.x.mul(2.7).sub(p.y.mul(5)).add(z.mul(5.4)).add(drift.mul(2.1)))
+    const patch = grain.mul(.44).add(drift.mul(.33)).add(cloud.mul(.23))
+    const marking = smoothstep(.01, .34, stripe.add(drift.mul(.11)).abs()).oneMinus()
+      .mul(smoothstep(-.52, .65, patch))
+
+    // Long folds interrupt a narrow reflection on the wet curve. The
+    // texture stays on the skin as the moving swell carries the light.
+    const line = z.mul(34).add(warp.mul(1.8)).add(sin(z.mul(12).add(p.x.mul(.67))).mul(2.3))
+    const cut = smoothstep(.52, .98, cosine(line)).mul(smoothstep(1, Math.PI, line.fwidth()).oneMinus())
+      .mul(smoothstep(-.8, .47, cloud.add(grain)))
+    const view = cameraPosition.sub(positionWorld).normalize()
+    const sky = view.add(water.sun).add(vec3(0, water.sun.y.min(0).negate().add(1.6), 0)).normalize()
+    const bright = normalWorld.dot(water.sun).clamp()
+    const track = normalWorld.y.sub(sky.y).add(patch.mul(.022)).add(cut.mul(.024))
+      .add(sin(air.mul(3.5).add(warp)).mul(.018))
+    // The scratch mask already uses derivatives. Filter the highlight
+    // from the unmodified normal to avoid nested derivatives.
+    const gleam = smoothstep(.003, normalWorld.y.fwidth().min(.06).add(.037), track.abs()).oneMinus()
+      .mul(bright).mul(smoothstep(.05, .6, normalWorld.dot(view))).mul(cut.mul(.84).oneMinus())
+    const slate = vec3(.008, .017, .036).mul(patch.mul(.53).add(1))
+      .add(vec3(.042, .061, .071).mul(marking)).add(vec3(.56, .63, .67).mul(gleam))
+    const back = mix(twilight, slate, day).mul(sunlit)
     const pale = scar.mul(close).mul(night.oneMinus()).mul(smoothstep(0, .13, air))
-    fill = fill.add(reflection).add(back).add(vec3(.028, .032, .033).mul(pale))
+    fill = fill.add(reflection).add(froth).add(back).add(vec3(.028, .032, .033).mul(pale))
     const tracks = sin(p.y.mul(36).add(sin(p.y.mul(9).add(p.x.mul(1.6)))).add(p.z.mul(7)))
     const front = water.runoff.mul(1.5).sub(p.x.sub(8).mul(.085)).add(tracks.mul(.12))
     const sheet = smoothstep(.04, .92, front).mul(water.runoff)
@@ -207,6 +239,8 @@ export function whaleLight(coat: THREE.MeshStandardNodeMaterial, gloss: THREE.Me
     const shade = film.mul(throat.mul(.66).oneMinus()).mul(detail)
       .mul(mix(float(.35), float(1), night))
     albedo = materialColor.rgb.mul(mix(float(1), float(.72), damp)).mul(mix(float(1), shade, above.sqrt()))
+    const wetSlate = vec3(.58, .60, .81).mul(patch.mul(.27).add(1).sub(cut.mul(.22)))
+    albedo = albedo.mul(mix(vec3(1), wetSlate, day.mul(sunlit)))
     // Only the film in air reflects a distinct sun. Underwater the
     // flippers and crown take the broad sky light across their surface.
     const wetRoughness = mix(float(SEA_SKIN_ROUGHNESS), float(.29), damp)
