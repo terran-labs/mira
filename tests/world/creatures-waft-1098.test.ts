@@ -2,16 +2,21 @@ import { describe, expect, it, vi } from 'vitest'
 import { BOT_ID_BASE } from '../../shared/protocol'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { faunaRange } from '../../shared/faunaParams'
-import { params } from '../../shared/params'
+import { params, worldLavaAltitude } from '../../shared/params'
+import { initPhysics, RAPIER } from '../../src/core/physics'
 import { decodeCreatureEvent, encodeCreatureEvent, VISIT_FAR, type CreatureEvent } from '../../shared/creatureEvents'
 import { resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
-import { GLSLNodeBuilder, NodeBuilder, PerspectiveCamera, Raycaster, Scene, SkinnedMesh, Vector3, WGSLNodeBuilder } from 'three/webgpu'
+import { AdditiveBlending, GLSLNodeBuilder, Mesh, NodeBuilder, PerspectiveCamera, Raycaster, Scene, SkinnedMesh, Vector3, WGSLNodeBuilder } from 'three/webgpu'
 import { HeadlightSpot } from '../../src/vehicles/effects/headlightSpot'
 import { LAMP_DARK_GAIN_MAX } from '../../src/vehicles/effects/lampDarkGround'
 import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 import { trackedAcrossWater } from '../../src/world/water/acrossSurface'
 import { forEachWildlife, forEachWildlifeNear, wildlifeCompanyAt, wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
 import { createCast } from '../../src/world/creatures/cast'
+import { Arrival } from '../../src/world/creatures/arrival'
+import { mireHome, planMire } from '../../src/world/creatures/mireFauna/bank'
+import { mireSites } from '../../src/world/terrain/mireFlora/grove'
+import { bloomSites } from '../../src/world/terrain/starBloom/StarBlooms'
 import { createWaftStudy } from '../../src/world/creatures/waft'
 import { createBody } from '../../src/world/creatures/waft/body'
 import { domeHeight } from '../../src/world/creatures/waft/cap'
@@ -19,12 +24,13 @@ import { planGarden } from '../../src/world/creatures/waft/route'
 import { HEM_RADIUS } from '../../src/world/creatures/waft/rig'
 import { createGardener } from '../../src/world/creatures/waft/garden'
 import * as sky from '../../src/world/sky/dayCycle'
+import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { LOOK_MIRE } from '../../src/world/terrain/SucculentGroves'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS } from '../../src/world/planetRecipes'
 import { forestOccupancy } from '../../src/world/terrain/forest'
-import { buildGrottoLayout, worldGrottoDensity, worldGrottoSeed, worldGrottos } from '../../src/world/terrain/Grottos'
+import { buildGrottoLayout, Grottos, worldGrottoDensity, worldGrottoSeed, worldGrottos } from '../../src/world/terrain/Grottos'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { sharedTerrain } from './sharedTerrain'
@@ -256,10 +262,16 @@ it('keeps daylight between the hems while exchanging caps', () => {
   }
 })
 
+// The arrival bearing looks for the volcano and water even on this flat test ground.
+function flatMire(padX = 0) {
+  return { seed: 42, size: 1024, settings: { look: LOOK_MIRE }, roads: [],
+    layout: { spawns: [{ x: padX, z: 0 }], volcano: { x: 0, z: 400 } },
+    lava: { lake: null, pools: [], rivers: [] } }
+}
+
 it('chooses the garden at the base entrance when the old pad is on the other side of the world', () => {
   const distant = { ...sites[0], x: 450, plants: sites[0].plants.map(p => ({ ...p, x: p.x + 450 })) }
-  const data = { seed: 42, size: 1024, settings: { look: LOOK_MIRE }, roads: [],
-    layout: { spawns: [{ x: 450, z: 0 }] },
+  const data = { ...flatMire(450),
     spaceBases: [{ featured: { x: 0, z: 45, heading: 0, joined: true } }] }
   const grottos = [distant, sites[0]]
   const ctx = { data, sampler: { data, heightAt: () => .2 }, liquidHeightAt: () => -.2,
@@ -270,7 +282,7 @@ it('chooses the garden at the base entrance when the old pad is on the other sid
   try { expect('route' in resident && resident.route?.site).toBe(sites[0]) } finally { resident.dispose() }
 })
 
-it.each([canonicalSeed('swamp'), 90210, 4242])('locates both gardeners at the requested time before drawing seed %i', seed => {
+function mireWorld(seed: number) {
   const settings = settingsForRecipe(PLANETS.find(p => p.id === 'swamp')!)
   const data = sharedTerrain(seed, { ...settings, spaceBases: 2 })
   const sampler = new HeightSampler(data), normal = new Vector3(), trees = forestOccupancy(data)
@@ -280,9 +292,115 @@ it.each([canonicalSeed('swamp'), 90210, 4242])('locates both gardeners at the re
   let layout = buildGrottoLayout(data, height, (x, z) => 1 - sampler.normalAt(x, z, normal).y,
     water, (x, z) => height(x, z) <= water(x, z), worldGrottos.value, worldGrottoSeed.value, worldGrottoDensity.value)
   const game = { scene: new Scene(), camera: new PerspectiveCamera(), isPaused: false, add() {}, remove() {} }
-  const cast = createCast({ data, game, sampler, clear, liquidHeightAt: water,
+  const ctx = { data, game, sampler, clear, liquidHeightAt: water, arrival: new Arrival(data, sampler, clear),
     grove: { waterAt: water, grottos: layout }, garden: { layout: () => layout, tend() {}, lantern() {} },
-  } as unknown as WorldFaunaContext)!
+  } as unknown as WorldFaunaContext
+  return { ctx, height, water, clearLayout() { layout = [] } }
+}
+
+it.each([canonicalSeed('swamp'), 90210, 4242, 373048, 1, 7, 17, 31])('keeps every bank plant and capybara route when planting seed %i', async seed => {
+  await initPhysics()
+  const { ctx, water, height } = mireWorld(seed)
+  const { data, sampler, clear, game } = ctx
+  const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
+  const garden = new Grottos(game.scene, world, sampler, game.camera, water, (x, z) => height(x, z) <= water(x, z), true)
+  ctx.garden = garden
+  ctx.grove = { waterAt: water, grottos: garden.layout() }
+  const wild = () => ({
+    mushrooms: garden.layout(),
+    plants: mireSites(sampler, water, garden.layout()),
+    blooms: bloomSites(sampler, water, garden.layout()),
+  })
+  const before = structuredClone(wild())
+  const alone = planMire({ ...ctx, garden: undefined, arrival: new Arrival(data, sampler, clear) })
+  const resident = createGardener(ctx)
+  try {
+    const home = mireHome(ctx)
+    expect(planMire(ctx)).toBe(home.plan)
+    expect(home.plan).toEqual(alone)
+    for (const p of [...before.plants, alone?.bank, alone?.lawn, alone?.rise]) {
+      if (p) expect(home.free(p.x, p.z, 0)).toBe(false)
+    }
+    expect(wild()).toEqual(before)
+    const site = resident.route?.site
+    if (seed === canonicalSeed('swamp')) expect(site && !garden.layout().includes(site)).toBe(true)
+    if (!site || garden.layout().includes(site)) return
+    expect(site.plants).toHaveLength(7)
+    expect(garden.grottoSites()).not.toContain(site)
+    for (const p of site.plants) {
+      expect(p.y).toBeGreaterThan(water(p.x, p.z))
+      expect(home.free(p.x, p.z, 1)).toBe(true)
+      expect(garden.footprints?.overlaps(p.x, p.z, .1)).toBe(true)
+      expect(ctx.arrival!.sees(p.x, p.z, 6)).toBe(false)
+    }
+    const view = resident.whereabouts?.('waft', 42)?.about?.().view
+    expect(view?.entry).toEqual(resident.route?.entry)
+    expect(view?.eye.y).toBeCloseTo(height(view!.eye.x, view!.eye.z) + 1.63)
+  } finally {
+    resident.dispose()
+    garden.dispose()
+    world.free()
+  }
+})
+
+it('plants the same seven caps after a slider settles as for a player joining then', () => {
+  const seed = canonicalSeed('swamp'), level = worldLavaAltitude.value
+  const { ctx } = mireWorld(seed)
+  const wild = ctx.garden!.layout()
+  const water = (x: number, z: number) => lavaSurfaceAt(ctx.data.lava, x, z, seaLevel())
+  const mount = (initial: typeof wild) => {
+    let layout = initial
+    const placed = vi.fn(() => true)
+    const here = { ...ctx, arrival: new Arrival(ctx.data, ctx.sampler, ctx.clear),
+      grove: { waterAt: water, grottos: initial }, liquidHeightAt: water,
+      garden: { ...ctx.garden!, layout: () => layout, plantGarden: placed } }
+    const bank = planMire(here)
+    const resident = createGardener(here)
+    return { resident, here, bank, placed, replace(next: typeof wild) { layout = next } }
+  }
+  let now = 0
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+  let host: ReturnType<typeof mount> | undefined, guest: ReturnType<typeof mount> | undefined
+  try {
+    snapSeaLevel()
+    guest = mount(wild)
+    const bed = guest.resident.route!.site
+    expect(guest.placed).toHaveBeenCalledOnce()
+    // A wild stand occupied this clearing in the old layout. Its old
+    // reservation would send the host to a different place.
+    params.set(worldLavaAltitude.def.id, level + 1)
+    snapSeaLevel()
+    host = mount([...wild, bed])
+    host.placed.mockClear()
+    params.set(worldLavaAltitude.def.id, level)
+    host.replace(wild.slice())
+    expect(host.resident.whereabouts?.('waft', 42)).toBeUndefined()
+    now += 500
+    expect(host.resident.route).toBeUndefined()
+    snapSeaLevel()
+    host.replace(wild)
+    expect(host.resident.route).toBeUndefined()
+    expect(host.placed).not.toHaveBeenCalled()
+    now += 500
+    const joined = guest.resident.whereabouts?.('waft', 42)!
+    const here = host.resident.whereabouts?.('waft', 42)!
+    expect(host.placed).toHaveBeenCalledOnce()
+    expect(host.resident.route!.site).toEqual(bed)
+    expect(here.about!()).toEqual(joined.about!())
+    expect(here).toMatchObject({ x: joined.x, y: joined.y, z: joined.z, herd: joined.herd })
+    expect(planMire(host.here)).toBe(host.bank)
+  } finally {
+    host?.resident.dispose()
+    guest?.resident.dispose()
+    params.set(worldLavaAltitude.def.id, level)
+    snapSeaLevel()
+    clock.mockRestore()
+  }
+})
+
+it.each([canonicalSeed('swamp'), 90210, 4242])('locates both gardeners at the requested time before drawing seed %i', seed => {
+  const { ctx, height, clearLayout } = mireWorld(seed)
+  const cast = createCast(ctx)!
   try {
     const t = 1_800_000_000, first = cast.whereabouts('waft', t)!
     const { x, y, z, hx, hz, tall, herd } = first
@@ -298,15 +416,14 @@ it.each([canonicalSeed('swamp'), 90210, 4242])('locates both gardeners at the re
     expect([later.x, later.z]).not.toEqual([x, z])
     expect({ x: first.x, z: first.z, companion: first.herd![0] }).toEqual(saved)
     expect(cast.whereabouts('waft', t)).toMatchObject({ x, y, z, hx, hz, tall, herd })
-    layout = []
+    clearLayout()
     expect(cast.whereabouts('waft', t)).toBeUndefined()
   } finally { cast.dispose() }
 })
 
 it('keeps the live pair on the wildlife list across the seam while out of sight and removes both on disposal', () => {
   const before = wildlifeSourceCount()
-  const data = { seed: 42, size: 1024, settings: { look: LOOK_MIRE }, roads: [],
-    layout: { spawns: [{ x: 0, z: 0 }], volcano: { x: 0, z: 400 } } }
+  const data = flatMire()
   const game = { scene: new Scene(), camera: new PerspectiveCamera(), isPaused: false, add() {}, remove() {} }
   game.camera.position.z = 400
   let layout = sites
@@ -364,11 +481,36 @@ it('keeps the live pair on the wildlife list across the seam while out of sight 
   expect(resident.whereabouts?.('waft', 4)).toBeUndefined()
 })
 
+it('keeps both pools of light above a crease in the drawn ground', () => {
+  const data = flatMire(), scene = new Scene()
+  const ridge = (x: number, z: number) => .4 - Math.abs(x + z) * .08
+  const resident = createGardener({
+    data, game: { scene, camera: new PerspectiveCamera(), add() {}, remove() {} },
+    sampler: { data, heightAt: () => .2 }, liquidHeightAt: () => -.2,
+    drawnGround: { heightAt: ridge, patchAt: () => true },
+    garden: { layout: () => sites, tend() {}, lantern() {} },
+  } as unknown as WorldFaunaContext)
+  try {
+    resident.update(0)
+    const pools = scene.children.filter(o => o.name === 'Waft ground light') as Mesh[]
+    expect(pools).toHaveLength(2)
+    for (const pool of pools) {
+      expect(pool.material).toMatchObject({ blending: AdditiveBlending, depthWrite: false })
+      const p = pool.geometry.getAttribute('position')
+      pool.updateMatrixWorld()
+      const point = new Vector3()
+      for (let i = 0; i < p.count; i++) {
+        point.fromBufferAttribute(p, i).applyMatrix4(pool.matrixWorld)
+        expect(point.y).toBeGreaterThan(ridge(point.x, point.z))
+      }
+    }
+  } finally { resident.dispose() }
+})
+
 it('holds the pose and light through a pause, then removes the gardener with the world', () => {
   const scene = new Scene(), game = { scene, camera: new PerspectiveCamera(), isPaused: false, add() {}, remove() {} }
   const lights = [new Vector3(), new Vector3()]
-  const data = { seed: 42, size: 1024, settings: { look: LOOK_MIRE }, roads: [],
-    layout: { spawns: [{ x: 0, z: 0 }], volcano: { x: 0, z: 400 } } }
+  const data = flatMire()
   const ctx = { data,
     game, sampler: { data, heightAt: () => .2 }, liquidHeightAt: () => -.2,
     garden: { layout: () => sites, tend() {}, lantern(x: number, y: number, z: number, _strength: number, index: number) { lights[index].set(x, y, z) } },

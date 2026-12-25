@@ -137,7 +137,20 @@ function vegetation({data, sampler, grove}: WorldFaunaContext, water: number) {
   return { grottos, plants: mireSites(sampler, level, grottos) }
 }
 
+// Share the original bank and wild plant reservations for the lifetime of this cast.
+const homes = new WeakMap<WorldFaunaContext, ReturnType<typeof surveyMire>>()
+export function mireHome(ctx: WorldFaunaContext) {
+  const known = homes.get(ctx)
+  if (known) return known
+  const home = surveyMire(ctx)
+  if (ctx.arrival && ctx.garden) homes.set(ctx, home)
+  return home
+}
 export function planMire(ctx: WorldFaunaContext): MirePlan | undefined {
+  return mireHome(ctx).plan
+}
+
+function surveyMire(ctx: WorldFaunaContext) {
   const { data, sampler, clear } = ctx
   const { seed, size } = data
   const water = worldLavaAltitude.value
@@ -229,7 +242,7 @@ export function planMire(ctx: WorldFaunaContext): MirePlan | undefined {
       if (fits(bank)) { best=bank; score=distance }
     }
   }
-  if (!best) return
+  if (!best) return { free, plan: undefined }
   const bank = best
   const distance = (p: Site) => wrapDelta(bank.x,p.x,size)**2 + wrapDelta(bank.z,p.z,size)**2
   // The lowest leaf a frog hops to is a little over a plant's own scale up, and no more than 2.5 of it out from the stem (motion.ts).
@@ -254,5 +267,9 @@ export function planMire(ctx: WorldFaunaContext): MirePlan | undefined {
   const rise = lawn ? undefined : firstRise(ctx,water)
   // On the bank's side of the seam, like the frogs.
   for (const p of [lawn,rise]) if (p) { p.x = bank.x+wrapDelta(bank.x,p.x,size); p.z = bank.z+wrapDelta(bank.z,p.z,size) }
-  return { bank, ...(lawn ? { lawn } : {}), ...(rise ? { rise } : {}), water, frogs, offset: hash2(863,8,seed) % 120 }
+  if (ctx.garden) for (const p of [bank,lawn,rise]) {
+    if (p) reserved.register({ x:p.x, z:p.z, category:'wildlife', radius:9, clearance:0 })
+  }
+  const plan = { bank, ...(lawn ? { lawn } : {}), ...(rise ? { rise } : {}), water, frogs, offset: hash2(863,8,seed) % 120 }
+  return { free, plan }
 }
