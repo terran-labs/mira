@@ -11,17 +11,14 @@
  * had less than 17 m of relief, so the floor lies on the deep plain. Daylight still reaches it
  * there (captured the same day); after dark it is read by its own soft light (SkyFloor.ts).
  *
- * Every input is the room's: the generated world, its settled sea, its sun's tilt and the planets'
- * canonical orbits. Every client finds the same place, and it does not move with the clock.
+ * Every input is the generated world and its settled sea, so every client finds the same place.
  */
-import { solarCoordinates } from '../../sky/skyMath'
-import { sunSpatialScale, sunTilt } from '../../sky/skyParams'
+import { sunSpatialScale } from '../../sky/skyParams'
 import type { TerrainData } from '../../terrain/generate'
 import { HeightSampler } from '../../terrain/sampler'
 import { hasMarsOceans } from '../../terrain/settings'
 import { hasMarineEcosystem } from '../../terrain/worldTraits'
 import type { WhaleSharkWorld } from '../../water/whaleSharks/plan'
-import { planetDeclinations } from './declinations'
 
 export interface SkyFloorSite {
   x: number
@@ -73,23 +70,6 @@ const LATITUDE_SHARE = 0.95, LATITUDE_WEIGHT = 4000
 const equatorial = (z: number, size: number): number =>
   Math.max(0, 1 - Math.abs(Math.sin(2 * Math.PI * Math.round(sunSpatialScale.value) * z / size)) / LATITUDE_SHARE)
 
-/**
- * A planet that stands D degrees north of the equator passes straight underfoot at latitude -D, and
- * its stone then races round the shelf, the longest way there is. A cost of this many metres for
- * lying right there, falling to none this many degrees away. Most planets stand south of the
- * Tropic's equator, so without it the floors that fell in the north had the quickest stones.
- */
-const UNDERFOOT_WEIGHT = 2000, UNDERFOOT_DEGREES = 10
-const spot = { longitude: 0, latitude: 0 }
-/** 1 where a planet passes straight underfoot, 0 well clear of every such latitude. */
-function underfoot(z: number, size: number, declinations: readonly number[]): number {
-  solarCoordinates(0, z, size, sunSpatialScale.value, sunTilt.value, spot)
-  const latitude = spot.latitude * 180 / Math.PI
-  let nearest = Infinity
-  for (const d of declinations) nearest = Math.min(nearest, Math.abs(latitude + d))
-  return Math.max(0, 1 - nearest / UNDERFOOT_DEGREES)
-}
-
 /** True where the whales live: the Tropic's liquid water sea. */
 export function hasSkyFloor(data: TerrainData, sea: number, seaKind: number, frozen: boolean): boolean {
   return Math.round(data.settings.look) === TROPIC_LOOK && data.settings.dry <= 0 && hasMarineEcosystem(data)
@@ -98,19 +78,16 @@ export function hasSkyFloor(data: TerrainData, sea: number, seaKind: number, fro
 
 /**
  * The floor's site, or null when the sea holds no such ground. `reach` is the floor's whole
- * footprint (its horizon ring and the shelf outside it). `recipe` is the world in play. `open`,
- * when given, is the whale shark planner's view of the same sea (whaleSharks/world.ts): its depth
- * counts reefs, wrecks, vents and cave bores as bed and inland water as none, so a floor is never
- * laid through one.
+ * footprint (its horizon ring and the shelf outside it). `open`, when given, is the whale shark
+ * planner's view of the same sea (whaleSharks/world.ts): its depth counts reefs, wrecks, vents
+ * and cave bores as bed and inland water as none, so a floor is never laid through one.
  */
-export function findSkyFloorSite(data: TerrainData, sea: number, reach: number, recipe: string, open?: Pick<WhaleSharkWorld, 'oceanDepthAt'>): SkyFloorSite | null {
+export function findSkyFloorSite(data: TerrainData, sea: number, reach: number, open?: Pick<WhaleSharkWorld, 'oceanDepthAt'>): SkyFloorSite | null {
   const sampler = new HeightSampler(data)
   const half = data.size / 2
   const edge = reach + 24 // Keep the whole floor on one copy of the tile.
   let best: SkyFloorSite | null = null, bestScore = Infinity
-  const declinations = planetDeclinations(recipe)
   for (let z = -half + edge; z <= half - edge; z += STEP) {
-    const sky = equatorial(z, data.size) * LATITUDE_WEIGHT + underfoot(z, data.size, declinations) * UNDERFOOT_WEIGHT
     for (let x = -half + edge; x <= half - edge; x += STEP) {
       const y = sampler.heightAt(x, z)
       const depth = sea - y
@@ -138,7 +115,7 @@ export function findSkyFloorSite(data: TerrainData, sea: number, reach: number, 
       // The centre stone's own place is bare.
       if (open && open.oceanDepthAt(x, z) < depth - 0.75) continue
       const relief = high - low
-      const score = relief * RELIEF_WEIGHT + crowded * CROWD_WEIGHT + (depth - DEPTH_LEAST) * DEPTH_WEIGHT + sky + Math.hypot(x, z)
+      const score = relief * RELIEF_WEIGHT + crowded * CROWD_WEIGHT + (depth - DEPTH_LEAST) * DEPTH_WEIGHT + equatorial(z, data.size) * LATITUDE_WEIGHT + Math.hypot(x, z)
       if (score < bestScore) { bestScore = score; best = { x, z, y, depth, relief, crowded } }
     }
   }

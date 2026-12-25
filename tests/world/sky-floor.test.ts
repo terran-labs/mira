@@ -1,5 +1,5 @@
 /**
- * The whales' sky floor (issue #1089). Three invariants.
+ * The whales' sky floor (issue #1089). Two invariants.
  *
  * The bug it catches: a floor that is mirrored, turned or scaled against the sky. Such a floor
  * looks finished by itself and is wrong the moment a diver looks up, which is the one thing the
@@ -9,14 +9,12 @@
 import { expect, it } from 'vitest'
 import { isMergedWorld } from '../../shared/recipes'
 import { skyFloorRadius } from '../../shared/skyFloorParams'
-import { enterCelestialSystem, surfaceSky, surfaceWorlds } from '../../src/world/sky/ephemeris'
+import { surfaceSky } from '../../src/world/sky/ephemeris'
 import type { Vec3 } from '../../src/world/sky/skyMath'
 import { clearOfHome, floorObserver, stonesAt, type Stone } from '../../src/world/seabed/skyFloor/stones'
 import { findSkyFloorSite, hasSkyFloor } from '../../src/world/seabed/skyFloor/site'
 import { SkyFloor } from '../../src/world/seabed/skyFloor/SkyFloor'
 import { applyPlanet } from '../../src/world/planets'
-import { lobbyOrbitPlanets, ORDINARY_BODY, planetById } from '../../src/world/planetRecipes'
-import { planetDeclinations } from '../../src/world/seabed/skyFloor/declinations'
 import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
 import { seaFrozen } from '../../src/world/terrain/seaIce'
 import { currentTerrainSettings, worldSeaKind } from '../../src/world/terrain/settings'
@@ -76,7 +74,7 @@ it.each([3, 7, 17])('Tropic seed %i lays a sky floor on open sea bed', seed => {
     const sea = { sea: seaLevel(), seaKind: worldSeaKind.value, frozen: seaFrozen() }
     expect(hasSkyFloor(data, sea.sea, sea.seaKind, sea.frozen)).toBe(true)
     const open = whaleSharkWorldOf(data, sea)
-    const site = findSkyFloorSite(data, sea.sea, SkyFloor.reach(skyFloorRadius.value), 'archipelago', open)
+    const site = findSkyFloorSite(data, sea.sea, SkyFloor.reach(skyFloorRadius.value), open)
     expect(site, 'a site').not.toBeNull()
     // In the sea, and not through a reef, a wreck, a vent or a cave.
     expect(open.oceanDepthAt(site!.x, site!.z)).toBeGreaterThan(0)
@@ -84,22 +82,4 @@ it.each([3, 7, 17])('Tropic seed %i lays a sky floor on open sea bed', seed => {
     applyPlanet('volcanic', 1)
     snapSeaLevel()
   }
-})
-
-/**
- * The bug it catches: the site search steering by planets that do not hang over this world, or by
- * the right ones seen from the wrong side. The floor would then lie where its stones race. From the
- * pole a planet's height is its declination, so the sky in play must show what the search was told.
- */
-it('the site search reads the planets that stand over the Tropic', () => {
-  const worlds = [...lobbyOrbitPlanets(), planetById('ares')!]
-  enterCelestialSystem(worlds.map(p => ({ ...(p.body ?? ORDINARY_BODY), id: p.id, color: 0 })), 'archipelago')
-  const told = [...planetDeclinations('archipelago')].sort((a, b) => a - b)
-  const seen = surfaceWorlds('archipelago', 640, 12, 90, 0, [0, 1, 0])
-    .filter(b => worlds.some(p => p.id === b.id && p.body?.parent === undefined))
-    .map(b => Math.asin(b.direction[1]) * 180 / Math.PI).sort((a, b) => a - b)
-  expect(told.length).toBeGreaterThan(3)
-  expect(told).toHaveLength(seen.length)
-  // Within the shift of standing on the surface and not at the planet's centre.
-  told.forEach((degrees, i) => expect(Math.abs(degrees - seen[i])).toBeLessThan(2))
 })
