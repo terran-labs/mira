@@ -248,6 +248,36 @@ describe('Groves: plants gather with open ground between (#1056)', () => {
     }
   })
 
+  // Bug: trees on a cliff's lip or a steep slope stood on roots that hung in the air and showed their cut ends.
+  it('stands no ice tree on a lip or on ground of 35 degrees, and every root ends in the ground', () => {
+    const root = buildGlacialVariants().find((v) => v.kind === 'bristlecone')!.hero.getAttribute('position')
+    // The trunk's 61 rings of 36 points come first, its end the lowest. Seven side roots follow, 7 rings of 8, the tip last.
+    const ends = Array.from({ length: 36 }, (_, i) => i)
+    for (let side = 1; side <= 7; side++) for (let i = 1; i <= 8; i++) ends.push(36 * 61 + side * 56 - i)
+    for (const seed of [canonicalSeed('ice'), OWNER_SEED, 4]) {
+      const { sampler } = glacialWorld(seed)
+      const trees = plan(sampler, true).placed.filter((p) => p.kind === 'bristlecone')
+      expect(trees.length).toBeGreaterThan(100)
+      for (const p of trees) {
+        const label = `seed ${seed} (${p.x.toFixed(1)}, ${p.z.toFixed(1)})`
+        const ground = sampler.heightAt(p.x, p.z), reach = 1.7 * p.girth
+        let fall = 0
+        for (let i = 0; i < 72; i++) {
+          const way = (i / 36) * Math.PI
+          fall = Math.max(fall, ground - sampler.heightAt(p.x + reach * Math.cos(way), p.z + reach * Math.sin(way)))
+        }
+        // A degree over the limit: the planner looks sixteen ways, this looks seventy-two.
+        expect((Math.atan(fall / reach) * 180) / Math.PI, label).toBeLessThan(36)
+        const c = Math.cos(p.yaw), s = Math.sin(p.yaw)
+        const highest = Math.max(...ends.map((k) => {
+          const x = root.getX(k) * p.girth, z = root.getZ(k) * p.girth
+          return p.y + root.getY(k) * p.height - sampler.heightAt(p.x + x * c + z * s, p.z - x * s + z * c)
+        }))
+        expect(highest, label).toBeLessThan(0)
+      }
+    }
+  })
+
   it('gives every plant small lights at every level of detail and never lights one all over', () => {
     for (const v of buildGlacialVariants())
       for (const [tier, geo] of [v.hero, v.mid, v.far].entries()) {
