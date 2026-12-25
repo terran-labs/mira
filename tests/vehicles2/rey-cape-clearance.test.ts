@@ -30,11 +30,11 @@ function surface(mesh: T.Mesh, include: (i: number) => boolean) {
     if (!points.has(i)) points.set(i, new T.Vector3())
     return points.get(i)!
   }
-  const faces: { tri: T.Triangle; box: T.Box3 }[] = []
+  const faces: { tri: T.Triangle; box: T.Box3; index: number }[] = []
   for (let i = 0; i < indices.count; i += 3) {
     const a = indices.getX(i), b = indices.getX(i + 1), c = indices.getX(i + 2)
     if (include(a) || include(b) || include(c)) {
-      faces.push({ tri: new T.Triangle(point(a), point(b), point(c)), box: new T.Box3() })
+      faces.push({ tri: new T.Triangle(point(a), point(b), point(c)), box: new T.Box3(), index: i / 3 })
     }
   }
   expect(faces.length).toBeGreaterThan(0)
@@ -73,6 +73,7 @@ it.each([0, 1] as const)('keeps the cape clear of both upper arms through walkin
   try {
     for (const action of ['walk', 'glance', 'reach']) {
       let minimum = Infinity
+      let pairs = 0, contact = ''
       for (let i = 0; i < 90; i++, frame++) {
         rig.object.position.set(0, REY_REST_HEIGHT, -speed * frame * dt)
         const passing = action === 'glance' ? { direction: direction.set(2.6, .74, .76), age: i * dt } : undefined
@@ -84,7 +85,7 @@ it.each([0, 1] as const)('keeps the cape clear of both upper arms through walkin
         })
         rig.object.updateMatrixWorld(true)
         const panels = cloth()
-        for (const arm of arms) {
+        for (const [side, arm] of arms.entries()) {
           const sleeves = arm()
           region.makeEmpty()
           for (const face of sleeves) region.union(face.box)
@@ -94,18 +95,23 @@ it.each([0, 1] as const)('keeps the cape clear of both upper arms through walkin
             near.copy(sleeve.box).expandByScalar(Math.sqrt(minimum))
             for (const panel of nearby) {
               if (!near.intersectsBox(panel.box)) continue
+              pairs++
               const gap = Math.min(faceGap(sleeve.tri, panel.tri), faceGap(panel.tri, sleeve.tri))
               if (gap < minimum) {
                 minimum = gap
+                if (gap === 0) {
+                  contact = `frame ${i}, ${side ? 'right' : 'left'} sleeve face ${sleeve.index}, cape face ${panel.index}`
+                }
                 near.copy(sleeve.box).expandByScalar(Math.sqrt(minimum))
               }
             }
           }
         }
       }
-      console.info('Cape clearance', level, action, (1000 * Math.sqrt(minimum)).toFixed(2), 'mm')
+      console.info('Cape clearance', level, action, (1000 * Math.sqrt(minimum)).toFixed(2), 'mm', pairs, 'triangle pairs')
+      expect(pairs, action).toBeGreaterThan(0)
       expect(Number.isFinite(minimum)).toBe(true)
-      expect(minimum, action).toBeGreaterThan(0)
+      expect(minimum, `${action} ${contact}`).toBeGreaterThan(0)
     }
   } finally {
     rig.dispose()

@@ -15,9 +15,11 @@ export function capeColor(body: string): T.Color {
 }
 // Tuck the open ends inside the ceramic neck ring, above the moving socket.
 const COLLAR = { y: .465, z: .005, radiusX: .106, radiusZ: .102, halfArc: 2.13 }
+// Spend the rows on the turn over the arm. A long triangle across that
+// curve can slice through the sleeve even when each corner is clear.
 const DETAIL = [
-  { width: 26, shoulder: 6, drop: 11, rings: 11, sides: 10, sleeveRadius: .102, frontZ: -.080 },
-  { width: 12, shoulder: 3, drop: 6, rings: 6, sides: 6, sleeveRadius: .116, frontZ: -.145 },
+  { width: 26, shoulder: 8, drop: 9, rings: 11, sides: 10, sleeveRadius: .098 },
+  { width: 12, shoulder: 6, drop: 3, rings: 6, sides: 6, sleeveRadius: .106 },
 ] as const
 
 // Only the broad upper half of the sleeve can lift the yoke. Work in the
@@ -238,7 +240,7 @@ export class ReyDrape {
   }
 
   private writeCape(speed: number, gather: number, follow?: ReyStopMotion): void {
-    const { width, shoulder, drop, sleeveRadius, frontZ } = this.detail
+    const { width, shoulder, drop, sleeveRadius } = this.detail
     upperSleeve(this.leftSleeve, this.rig.leftArm)
     upperSleeve(this.rightSleeve, this.rig.rightArm)
     const columns = width + 1
@@ -272,16 +274,14 @@ export class ReyDrape {
       const shoulderX = 0.30 * u
       const shoulderY = 0.37 - 0.026 * edge - .026 * fallOverArm
       const shoulderZ = 0.245 - 0.034 * edge + 0.05 * this.tow - .048 * fallOverArm
-      // With only three strips the straight edge cuts across the curve.
-      // Carry that edge farther forward while keeping the clasp tucked in.
-      const turnZ = lerp(shoulderZ - .055, frontZ, wrap)
+      const turnZ = lerp(shoulderZ - .055, -.080, wrap)
       for (let row = 0; row <= shoulder; row++) {
         const index = row * columns + col
         const t = row / shoulder
         const roll = 4 * t * (1 - t)
         // Fold the free edge down over the deltoid. The crest sits one strip
         // inboard so the cloth rounds off before it falls behind the arm.
-        const crest = .057 * wrap * roll * roll * smoothstep(t, .22, .64)
+        const crest = .040 * wrap * roll * roll * smoothstep(t, .22, .64)
         const lip = smoothstep(Math.abs(u), .81, 1) * roll * roll
         const ridge = wrap * (1 - smoothstep(Math.abs(u), .79, .97)) * roll
         // Roll over the outer sleeve before returning to the hanging panel.
@@ -291,9 +291,9 @@ export class ReyDrape {
         // The open edges turn forward onto the yoke, over the shoulder and then rearward.
         // The back of the collar hangs rearward from its first row.
         const p = this.point.set(
-          cubic(rootX, rootX + .066 * u, shoulderX + .012 * u, shoulderX, t) + .019 * u * lip + .016 * u * over,
+          cubic(rootX, rootX + .066 * u, shoulderX + .012 * u, shoulderX, t) + .019 * u * lip + .010 * u * over,
           cubic(COLLAR.y, .481 - .026 * wrap, shoulderY + .117, shoulderY, t) + crest + .55 * pleat
-            + (.022 - .012 * amount) * ridge - .014 * lip - .047 * over,
+            + (.022 - .012 * amount) * ridge - .011 * lip - .029 * over,
           cubic(rootZ, lerp(rootZ + .045, -.112, wrap), turnZ, shoulderZ, t)
             + pleat * (1 - 1.45 * wrap * roll))
         // Protect the whole shoulder panel. The wider triangles at middle
