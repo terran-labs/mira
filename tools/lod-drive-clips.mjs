@@ -6,7 +6,7 @@
  * every run. Needs `npx vite build` in that checkout first.
  *
  *   node tools/lod-drive-clips.mjs --dir <built checkout> --out <folder> --tag before
- *     [--shots grove,palm] [--world tropic|desert|fire|mire] [--sizes desktop,phone] [--palm-sizes palm,phone] [--levels 3] [--stills] [--line <file>]
+ *     [--shots grove,palm] [--world tropic|desert|fire|mire|bloom] [--sizes desktop,phone] [--palm-sizes palm,phone] [--levels 3] [--stills] [--line <file>]
  *     [--speed 9] [--seconds 12] [--query webgl=1] [--params '{"lod.fadeSeconds":0}'] [--port 5915] [--minutes 40]
  *
  * Arriquis Tropic, seed 751482, from the owner's report of 24 December 2026.
@@ -51,6 +51,7 @@ const WORLDS = {
   desert: { planet: 'desert', seed: '8021', kind: 'Sunvault', from: 150, to: 20, look: 5, room: 0 },
   fire: { planet: 'volcanic', seed: '1', kind: 'araucaria', from: 115, to: 22, look: 6, room: 0 },
   mire: { planet: 'swamp', seed: '1', kind: 'spire', from: 165, to: 30, look: 5.5, room: 0 },
+  bloom: { planet: 'swamp', seed: '1', kind: 'bloom', from: 110, to: 14, look: 2, room: -3 },
 }
 const WORLD = opt('world', 'tropic'), PLACE = WORLDS[WORLD]
 if (!PLACE) throw new Error(`--world is one of ${Object.keys(WORLDS).join(', ')}`)
@@ -158,16 +159,18 @@ function plantsOf(world) {
   }
   if (world === 'fire') return { sites: t.fireFlora.sites, field: t.fireFlora.field, stats: t.fireFlora.stats, mobile: lean(t.fireFlora.surface.material) }
   if (world === 'mire') { const { sites, field, skin } = t.mireFlora.grove; return { sites, field, stats: {}, mobile: lean(skin.material) } }
+  // A star-bloom stands about four metres tall, so the tall plants of the Mire can hide it.
+  if (world === 'bloom') return { sites: (t.starBlooms?.sites ?? []).map((p) => ({ x: p.x, y: p.y, z: p.z, kind: 'bloom', scale: p.scale })), blocks: (t.mireFlora.grove?.sites ?? []).filter((p) => ['spire', 'crown', 'lantern'].includes(p.kind)), stats: {}, mobile: t.tropicFlora.mobile === true }
   return { sites: t.tropicFlora.getLayout().canopy, field: t.tropicFlora.fields?.[0], stats: t.tropicFlora.getStats(), mobile: t.tropicFlora.mobile === true }
 }
 
 /** In the page: the plant of its kind that stands most alone, seen from the side with the clearest view of it. */
 function lonePalm({ near, from, kind, roomNeeded, world }) {
-  const s = window.mira, t = s.terrain, canopy = window.__plantsOf(world).sites, H = (x, z) => t.heightAt(x, z)
+  const s = window.mira, t = s.terrain, { sites: canopy, blocks = [] } = window.__plantsOf(world), H = (x, z) => t.heightAt(x, z)
   let best = null
   canopy.forEach((site, index) => {
     if (site.kind !== kind || site.scale < 0.9 || (near && Math.hypot(site.x - near.x, site.z - near.z) > 700)) return
-    const others = canopy.filter((o) => o !== site && Math.hypot(o.x - site.x, o.z - site.z) < from * site.scale + 40)
+    const others = [...canopy, ...blocks].filter((o) => o !== site && Math.hypot(o.x - site.x, o.z - site.z) < from * site.scale + 40)
     for (let k = 0; k < 24; k++) {
       const a = k * Math.PI / 12, fx = Math.sin(a), fz = Math.cos(a), far = from * site.scale + 30
       // Room beside the line of sight, wider at the plant, and no ground in the way or water under the camera.
@@ -196,7 +199,9 @@ async function film({ scene, start, fps, seconds, epoch, hour, sink, still, palm
   await s.capture.begin({ epochMs: epoch, seed: 'mira-1015' })
   s.params.set('sun.timeOfDay', hour)
   window.__placeAtStart(s, start)
-  if (!palm) s.camera.snapBehind()
+  // Behind the body as just placed: the drawn car still has its old pose here, and a camera that starts
+  // in front stays there, taking the drive for reversing (the drives of 24 December, 3:10 PM).
+  if (!palm) s.camera.snapBehind(s.player.body.rotation())
   const ext = g.input.external, dt = 1000 / fps, trace = []
   // Hold the scene's speed with the throttle, and the line with the wheel, as a driver would:
   // left alone the Buggy drifts metres off a 60 m run-up on a cross slope, and into a trunk
@@ -256,6 +261,11 @@ async function film({ scene, start, fps, seconds, epoch, hour, sink, still, palm
       built += g.performance.pipelinesFresh ?? 0
       const v = s.player.body.linvel(), row = { i, speed: +Math.hypot(v.x, v.y, v.z).toFixed(3), vy: +v.y.toFixed(3), throttle: +(ext.z ?? 0).toFixed(3),
         grounded: s.player.wheelsGrounded, wheels: s.player.getWaterWheels().map((w) => +w.y.toFixed(4)) }
+      if (!palm) {
+        // How squarely the camera looks along the line: 1 is straight ahead, below 0 is backward.
+        const e = g.camera.matrixWorld.elements
+        row.ahead = +((-e[8] * fx - e[10] * fz) / Math.hypot(e[8], e[10])).toFixed(3)
+      }
       if (palm) {
         const c = g.camera.position, { field } = window.__plantsOf(world)
         row.distance = +Math.hypot(c.x - palm.x, c.y - palm.y, c.z - palm.z).toFixed(2)
@@ -366,6 +376,8 @@ try {
           // The filming rule: already under way on frame 0, at the scene's speed, and not slowing.
           const slowest = Math.min(...r.trace.map((x) => x.speed))
           if (!palm && slowest < SCENE.speed * 0.8) { failed++; console.log(`${clip} REFUSED: ${slowest} m/s at its slowest, the scene asks for ${SCENE.speed}`) }
+          const ahead = Math.min(...r.trace.map((x) => x.ahead ?? 1))
+          if (ahead < 0.8) { failed++; console.log(`${clip} REFUSED: the camera looks away from the drive (${ahead})`) }
           await writeFile(join(out, `${clip}.json`), JSON.stringify({ ...report, line, trace: r.trace }))
         } finally { ff.stdin.end(); wss.close() }
       } catch (e) { failed++; console.log(`${clip} FAILED ${e.message} ${errors.splice(0).join(' | ')}`) }

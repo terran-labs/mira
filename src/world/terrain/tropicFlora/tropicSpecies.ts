@@ -21,17 +21,28 @@ class Surface {
   faces: number[] = []
   /** Tubes fit their rings to the whole radius profile instead of point-sampling it. See tube(). */
   fit = false
+  private vertex(tile: number, point: Point, u: number, v: number) {
+    const [p, c, l = 0] = point(u, v)
+    this.pos.push(...p.toArray())
+    this.rgb.push(...c.toArray())
+    this.uv.push(((tile % 2) + 0.006 + 0.988 * u) / 2, ((tile >> 1) + 0.006 + 0.988 * v) / 2)
+    this.botanics.push(tile === 2 ? 0 : 1, l)
+  }
+  // A broad blade with a ridge at its tip needs only two corners at the base.
+  ribbedTip(tile: number, point: Point) {
+    const a = this.pos.length / 3
+    this.vertex(tile, point, 0, 0)
+    this.vertex(tile, point, 1, 0)
+    this.vertex(tile, point, 0, 1)
+    this.vertex(tile, point, 0.5, 1)
+    this.vertex(tile, point, 1, 1)
+    this.faces.push(a, a + 2, a + 3, a, a + 3, a + 1, a + 1, a + 3, a + 4)
+  }
   patch(n: number, m: number, tile: number, point: Point) {
     const start = this.pos.length / 3
     for (let j = 0; j <= m; j++)
       for (let i = 0; i <= n; i++) {
-        const u = i / n,
-          v = j / m
-        const [p, c, l = 0] = point(u, v)
-        this.pos.push(...p.toArray())
-        this.rgb.push(...c.toArray())
-        this.uv.push(((tile % 2) + 0.006 + 0.988 * u) / 2, ((tile >> 1) + 0.006 + 0.988 * v) / 2)
-        this.botanics.push(tile === 2 ? 0 : 1, l)
+        this.vertex(tile, point, i / n, j / m)
         if (i < n && j < m) {
           const a = start + j * (n + 1) + i,
             b = a + n + 1
@@ -39,7 +50,10 @@ class Surface {
         }
       }
   }
-  tube(n: number, m: number, path: Path, radius: (t: number) => number, color: number, light = 0, tile = 2) {
+  tube(
+    n: number, m: number, path: Path, radius: (t: number) => number,
+    color: number, light = 0, tile = 2, profile?: T.Vector3,
+  ) {
     let axis = new V(0.77, 0.2, 0.6).normalize()
     // A level with few rings must not point-sample a curved radius: a prop root is thick at
     // both ends and thin between, and three samples drew the far root half again too thick
@@ -78,12 +92,15 @@ class Surface {
       const d = path(Math.min(1, t + 0.001))
         .sub(path(Math.max(0, t - 0.001)))
         .normalize()
+      // A distant fig root or limb uses a single diameter through each ring.
+      // Follow the plane of the bend so the strip carries its full side profile.
+      if (profile) axis.copy(profile)
       axis.addScaledVector(d, -axis.dot(d)).normalize()
       // Wound against the path, so patch()'s triangles face out of the stem and the computed
       // normals point out of it. Wound the other way every stem was inside out: bark was lit from
       // its far side, and a trunk with its back to a low sun counted as facing it and took the
       // bright sun-ward haze, pale grey at a distance (#1013).
-      const p = path(t).addScaledVector(axis.clone().applyAxisAngle(d, -u * tau), ring(t))
+      const p = path(t).addScaledVector(axis.clone().applyAxisAngle(d, -u * (profile ? PI : tau)), ring(t))
       return [p, new C(color).multiplyScalar(0.55 + 0.45 * t), light]
     })
   }
@@ -116,27 +133,59 @@ export function grow(kind: number, lod: number, seed = 802 + kind) {
     width: number,
     color: number,
     tile: number,
+    tier = 0,
   ) {
-    s.patch(q(6, 4, 2), tile ? q(4, 2, 1) : q(13, 7, 4), tile, (u, t) => {
+    // Keep the fern's midrib and the fig's full arch through the first switch.
+    const across = tile ? q(6, 2, 1) : q(6, 4, 2)
+    const along = tile ? q(4, 3, 1) : q(13, 7, 3)
+    const farFig = lod === 2 && tile === 1
+    const ridge = farFig && (tier === 0 || tier === 3 || tier >= 12)
+    const upper = farFig && tier >= 12
+    const blade: Point = (u, t) => {
       const x = u * 2 - 1
+      // Spread each fig spray at the base where it takes the place of its neighbours.
+      // The coarser lower fern fronds fill more of their cards. Taper them to the same tips.
+      let span = x * width
+      if (farFig && t === 0) span *= 1.35
+      if (lod === 2 && !tile && tier < 12 && t < 1) span *= 0.94
       const p = o
         .clone()
         .add(radial(a, t * len, t * rise - t * t * fall - width * x * x * (0.15 + 0.25 * t)))
-        .add(radial(a + PI / 2, x * width, 0.14 * x * sin(t * 5)))
-      return [p, new C(color).multiplyScalar(0.38 + t * 0.85)]
-    })
+        .add(radial(a + PI / 2, span, 0.14 * x * sin(t * 5)))
+      // Three straight sections would drop the fern's crest between samples.
+      if (lod === 2 && !tile && t > 0 && t < 1) p.y += 0.12
+      if (farFig) {
+        // Keep the lowest spray anchored to the bough. The bright fans arch up
+        // from a lower base than the inner sprays, leaving valleys between clumps.
+        if (t === 0) p.y += tier === 0 ? width * 0.15 : tier < 4 ? 0.55 : upper ? 0.75 : 1.4
+        else if (upper && x === 0) p.add(radial(a, -0.18 * len, 0.28))
+        else if (!ridge && x < 0) p.y += fall / 4
+      }
+      // The broad upper fans include more of the sunlit part of the leaf.
+      const shade = upper && t === 0 ? 0.53 : 0.38 + t * 0.85
+      return [p, new C(color).multiplyScalar(shade)]
+    }
+    if (ridge) s.ribbedTip(tile, blade)
+    else s.patch(across, along, tile, blade)
   }
   if (kind === 0) {
     s.fit = true
     const stem = (t: number) => new V(1.8 * t * t, 10 * t - 0.3, sin(t * 4) * 0.56)
-    s.tube(q(16, 9, 5), q(24, 12, 5), stem, (t) => 0.33 + 0.43 * (1 - t) ** 6 + 0.19 * t ** 9, 0xc58852)
+    // From a distance the rings of old leaf scars read as part of the trunk.
+    const girth = lod === 2 ? 0.37 : 0.33
+    s.tube(
+      q(16, 9, 6), q(24, 12, 8), stem,
+      (t) => girth + 0.43 * (1 - t) ** 6 + 0.19 * t ** 9,
+      lod === 2 ? 0xc3804c : 0xc58852,
+    )
     // The bark bands and croziers below are sculpted ring by ring: leave them as sampled.
     s.fit = false
+    // The whole stack of scars stays in register up to the crown (#1015).
     if (lod < 2)
-      for (let j = 0; j < q(38, 14, 0); j++) {
+      for (let j = 0; j < 38; j++) {
         const t = 0.05 + j * 0.024
         s.tube(
-          q(9, 6, 0),
+          9,
           2,
           (u) => stem(t + u * 0.008),
           (u) => 0.35 + 0.43 * (1 - t) ** 6 + 0.19 * t ** 9 + 0.05 * sin(u * PI),
@@ -144,15 +193,11 @@ export function grow(kind: number, lod: number, seed = 802 + kind) {
         )
       }
     const head = stem(1)
-    // The mid and far crowns are the hero's own fronds with some left out, never a second
-    // arrangement: every level draws the random stream as the hero does, mid keeps three
-    // fronds in four and far every other one, and far's are among mid's. A tree changing
-    // level then loses or gains fronds where it stands; it does not become another tree (#1015).
+    // All 24 fronds keep their own reach and direction through both switches.
     for (let i = 0; i < 24; i++) {
       const t = i / 24,
         a = i * 2.4,
         l = 5.4 + rng() * 1.5 - 3.4 * t ** 3
-      if (lod === 1 ? i % 4 === 3 : lod === 2 && i % 2 === 1) continue
       spray(
         head,
         a,
@@ -162,10 +207,11 @@ export function grow(kind: number, lod: number, seed = 802 + kind) {
         1.02 - 0.36 * t,
         [0x21855b, 0x41aa51, 0x8cce38, 0xc9df3a][Math.floor(4 * t)],
         0,
+        i,
       )
     }
     // A young frond starts as a tightly wound crozier.
-    for (let j = 0; j < q(3, 3, 1); j++) {
+    for (let j = 0; j < 3; j++) {
       const a = (j * tau) / 3
       const path = (t: number) => {
         const b = Math.max(0, t - 0.48) * tau * 3.2,
@@ -176,36 +222,41 @@ export function grow(kind: number, lod: number, seed = 802 + kind) {
             radial(a, Math.min(t, 0.48) * 3 + 0.76 - r * cos(b), Math.min(t, 0.48) * (10 - j * 1.6) + r * sin(b)),
           )
       }
-      s.tube(q(8, 5, 3), q(46, 21, 11), path, (t) => 0.115 - 0.07 * t, 0xffb228, 0.22, 3)
+      // The bottom 48 percent is straight. Spend one segment there and eight on the curl.
+      const at = (t: number) => lod === 2 ? Math.min(t * 9 * 0.48, 1 - (1 - t) * 9 * 0.52 / 8) : t
+      s.tube(q(8, 5, 3), q(46, 19, 9), (t) => path(at(t)), (t) => 0.115 - 0.07 * at(t), 0xffb228, 0.22, 3)
     }
   }
   if (kind === 1) {
     s.fit = true
     const bark = 0xb58058
     s.tube(
-      q(15, 8, 5),
-      q(12, 6, 3),
+      q(15, 8, 6),
+      q(12, 6, 4),
       (t) => new V(0.5 * sin(4 * t), t * 7, 0),
       (t) => 0.64 + 1.2 * (1 - t) ** 4,
       bark,
     )
-    for (let i = 0; i < q(10, 8, 5); i++) {
+    for (let i = 0; i < 10; i++) {
       const a = i * 2.4,
         r = 4 + rng() * 1.7,
         h = 5.4 + rng() * 1.6
       const branch = (t: number) => radial(a, t * r, 3.1 + (h - 3.1) * t + sin(t * PI) * 0.67)
-      s.tube(q(8, 5, 3), q(7, 4, 2), branch, (t) => 0.58 - 0.48 * t, bark)
+      s.tube(
+        q(8, 5, 1), q(7, 4, 2), branch, (t) => 0.58 - 0.48 * t,
+        bark, 0, 2, lod === 2 ? new V(0, 1, 0) : undefined,
+      )
       // Every level spends the random stream exactly as the hero does and only skips the
       // parts it leaves out, so one tree's boughs and roots stand in the same place at
       // every distance (#1013). Keep each draw outside the patch callbacks.
       for (let j = 0; j < 3; j++) {
         const o = branch(0.9 - 0.22 * j)
         const lean = 0.35 + rng() * 1.8
-        if (j >= q(3, 2, 1)) continue
+        if (j >= q(3, 2, 2)) continue
         s.tube(
-          q(6, 4, 3),
-          // Four rings is the fewest that hold a root's two flares and its thin shaft (#1013).
-          q(9, 5, 3),
+          q(6, 4, 1),
+          // Keep both flares and the thin shaft of each of the middle tree's roots.
+          q(9, 5, 5),
           (t) =>
             o
               .clone()
@@ -215,6 +266,9 @@ export function grow(kind: number, lod: number, seed = 802 + kind) {
               .add(radial(a + 0.5 * sin(t * 6 + j), lean * t, -(o.y + 0.6) * t)),
           (t) => 0.1 + 0.21 * t ** 6 + 0.19 * (1 - t) ** 7,
           bark,
+          0,
+          2,
+          lod === 2 ? radial(a, 1, 0) : undefined,
         )
       }
       for (let k = 0; k < 4; k++) {
@@ -223,7 +277,7 @@ export function grow(kind: number, lod: number, seed = 802 + kind) {
         if (k >= q(4, 2, 0)) continue
         s.tube(
           3,
-          4,
+          q(4, 2, 0),
           (t) => p.clone().add(radial(a + 0.8, 0.26 * sin(5 * t), -l * t)),
           (t) => 0.04 - 0.036 * t,
           0x91804b,
@@ -231,9 +285,11 @@ export function grow(kind: number, lod: number, seed = 802 + kind) {
       }
       for (let k = 0; k < 16; k++) {
         const reach = 2.6 + rng() * 1.55
-        if (k >= q(16, 12, 7)) continue
+        // Keep the top fan and the outward sprays below it. The ones pointing
+        // back into the crown are covered by the neighbouring boughs.
+        if (lod === 2 && k < 12 && cos(k * 2.4) < (k < 4 ? 0 : 0.4)) continue
         const p = branch(1),
-          t = k / q(16, 12, 7)
+          t = k / 16
         p.y += t * 1.6
         spray(
           p,
@@ -244,6 +300,7 @@ export function grow(kind: number, lod: number, seed = 802 + kind) {
           1.24,
           [0x157554, 0x30954e, 0x6eb637, 0xaecb36][Math.floor(t * 4)],
           1,
+          k,
         )
       }
     }

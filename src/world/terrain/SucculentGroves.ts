@@ -23,14 +23,11 @@ import { effectiveSubsystemCeiling } from '../../core/captureLimits'
 import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
-import { qualityBudget, resolvedQualityProfile } from '../../core/quality'
+import { resolvedQualityProfile } from '../../core/quality'
 import { applyCurve, markStaticCurveTree } from '../curve'
-import { lodDitherKeep } from '../lod/lodFadeNode'
-import { LodSlots, lodWholeShape } from '../lod/lodInstances'
-import { lodEdge, LodField, lodViewFactor, registerLodKind, solidMask } from '../lod/lodTransitions'
 import { freezeMatrix } from '../staticMatrix'
 import { stationaryHistory } from './chainSlots'
-import { addPartingPlants, landPartingPosition, partInMeshes, refreshPartingKeys, type PartingPlant } from './landParting'
+import { addPartingPlants, landPartKey, landPartPatch, landPartingPosition, type PartingPlant } from './landParting'
 import type { TerrainData } from './generate'
 import { buildGrottoLayout } from './Grottos'
 import { GROTTO_HEIGHT } from './grottoShapes'
@@ -90,17 +87,8 @@ const NOMINAL_MUSHROOMS = 62
 const PADDLE_SHARE = 0.55
 /** Groves a world: fewer than its mushroom stands (seven on a default Mire), so a driver meets them a little less often. */
 const GROVE_COUNT = 6
-/**
- * The succulents' two levels (issue 1015): each plant's own distance for its own scale. Before, a
- * whole grove swapped in one frame.
- */
-export const SUCCULENT_LOD = registerLodKind({
-  id: 'mire.succulent', levels: ['near', 'far'], transition: 'dither', shadow: 'none',
-  reaches: () => {
-    const profile = resolvedQualityProfile()
-    return [(profile === 'mobile' ? 135 : 200) * qualityBudget(profile).detail]
-  },
-})
+const LOD_SPLIT_DESKTOP = 185
+const LOD_SPLIT_MOBILE = 110
 const DEFAULT_DRAW_DIST = 620
 const COLLIDER_ACTIVATE_DIST = 130
 const COLLIDER_PRUNE_DIST = 165
@@ -617,13 +605,13 @@ interface GroveRenderGroup {
   cx: number
   cz: number
   root: THREE.Group
-  /** Its paddles and its rosettes, each with the place of its first plant in the field. */
-  kinds: { plants: readonly SucculentInstance[]; slots: LodSlots; first: number }[]
+  lod0: THREE.InstancedMesh[]
+  lod1: THREE.InstancedMesh[]
 }
 
-/** Which succulent it is in its grove's two level-of-detail meshes. */
+/** Where one succulent is drawn: its slot in its grove's two level-of-detail meshes. */
 interface SucculentSlot {
-  slots: LodSlots
+  meshes: THREE.InstancedMesh[]
   index: number
   gx: number
   gz: number
@@ -647,13 +635,6 @@ export class SucculentGroves implements System {
   private readonly paddleGeos: { lod0: THREE.BufferGeometry; lod1: THREE.BufferGeometry; metrics: SucculentGeometryMetrics }
   private readonly rosetteGeos: { lod0: THREE.BufferGeometry; lod1: THREE.BufferGeometry; metrics: SucculentGeometryMetrics }
   private groves: GroveRenderGroup[] = []
-  private field = new LodField(SUCCULENT_LOD, 0)
-  /** Whether plants hand over through a screen mask; the material is built once, so this is settled with it. */
-  private readonly masked = solidMask(resolvedQualityProfile() === 'mobile')
-  /** Shapes that carry one mesh's own hand-overs. */
-  private readonly shapes: THREE.BufferGeometry[] = []
-  /** Seconds since the plants last chose their levels. */
-  private elapsed = 0
   private items: SucculentInstance[] = []
   private groveCenters: { x: number; z: number }[] = []
   private colliderSpecs: TrunkColliderSpec[] = []
@@ -706,10 +687,6 @@ export class SucculentGroves implements System {
     // canopy it drives beneath (#568).
     this.material.positionNode = landPartingPosition()
     Object.assign(this.material, { stationaryPositionHistory: stationaryHistory() })
-    if (this.masked) {
-      this.material.opacityNode = lodDitherKeep(attribute<'float'>('lodFade', 'float'))
-      this.material.alphaTest = 0.5
-    }
     applyCurve(this.material)
 
     this.paddleGeos = buildSucculentGeometries('paddles')
@@ -796,9 +773,7 @@ export class SucculentGroves implements System {
       name: string,
       lod: 0 | 1,
     ): THREE.InstancedMesh => {
-      const shape = this.masked ? lodWholeShape(geo, list.length) : geo
-      if (this.masked) this.shapes.push(shape)
-      const mesh = new THREE.InstancedMesh(shape, this.material, list.length)
+      const mesh = new THREE.InstancedMesh(geo, this.material, list.length)
       mesh.name = name
       mesh.userData.lod = lod
       mesh.frustumCulled = false
@@ -817,8 +792,6 @@ export class SucculentGroves implements System {
       return mesh
     }
 
-    this.field = new LodField(SUCCULENT_LOD, all.length)
-    let first = 0
     for (const [gi, bucket] of byGrove) {
       const center = mixed.groveCenters[gi] ?? { x: (bucket.paddles[0] ?? bucket.rosettes[0]).x, z: (bucket.paddles[0] ?? bucket.rosettes[0]).z }
       const root = new THREE.Group()
@@ -827,29 +800,34 @@ export class SucculentGroves implements System {
       root.position.set(center.x, 0, center.z)
       root.updateMatrix()
 
-      const kinds: GroveRenderGroup['kinds'] = []
-      const add = (plants: SucculentInstance[], meshes: THREE.InstancedMesh[], parting?: PartingPlant[]): void => {
-        const levels = new LodSlots(meshes, this.field, first, parting && partInMeshes(meshes, parting))
-        plants.forEach((p, index) => slots.set(p, { slots: levels, index, gx: center.x, gz: center.z }))
-        kinds.push({ plants, slots: levels, first })
-        first += plants.length
-        root.add(...meshes)
-      }
+      const lod0: THREE.InstancedMesh[] = []
+      const lod1: THREE.InstancedMesh[] = []
       if (bucket.paddles.length) {
         const m0 = buildInstanced(this.paddleGeos.lod0, bucket.paddles, center.x, center.z, 'mire-succulent-paddles', 0)
         const m1 = buildInstanced(this.paddleGeos.lod1, bucket.paddles, center.x, center.z, 'mire-succulent-paddles', 1)
-        add(bucket.paddles, [m0, m1])
+        bucket.paddles.forEach((p, i) => slots.set(p, { meshes: [m0, m1], index: i, gx: center.x, gz: center.z }))
+        m1.visible = false
+        root.add(m0, m1)
+        lod0.push(m0)
+        lod1.push(m1)
       }
       if (bucket.rosettes.length) {
         const m0 = buildInstanced(this.rosetteGeos.lod0, bucket.rosettes, center.x, center.z, 'mire-succulent-rosettes', 0)
         const m1 = buildInstanced(this.rosetteGeos.lod1, bucket.rosettes, center.x, center.z, 'mire-succulent-rosettes', 1)
-        const parting = bucket.rosettes.map((r): PartingPlant => ({ x: r.x, y: r.y, z: r.z, reach: r.canopyRadius, keys: [] }))
-        this.partList.push(...parting)
-        add(bucket.rosettes, [m0, m1], parting)
+        bucket.rosettes.forEach((r, i) => slots.set(r, { meshes: [m0, m1], index: i, gx: center.x, gz: center.z }))
+        for (const mesh of [m0, m1]) {
+          const patch = landPartPatch()
+          mesh.userData.partPatch = patch
+          bucket.rosettes.forEach((r, i) => this.partList.push({ x: r.x, y: r.y, z: r.z, keys: [landPartKey(patch, i)], reach: r.canopyRadius }))
+        }
+        m1.visible = false
+        root.add(m0, m1)
+        lod0.push(m0)
+        lod1.push(m1)
       }
       root.updateMatrixWorld(true)
       this.group.add(root)
-      this.groves.push({ cx: center.x, cz: center.z, root, kinds })
+      this.groves.push({ cx: center.x, cz: center.z, root, lod0, lod1 })
     }
 
     markStaticCurveTree(this.group)
@@ -909,7 +887,10 @@ export class SucculentGroves implements System {
     this.tiltQ.copy(tilt).multiply(this.yawQ)
     this.tiltP.set(wrap(it.x - slot.gx), it.y, wrap(it.z - slot.gz))
     this.tiltM.compose(this.tiltP, this.tiltQ, this.tiltS.setScalar(it.scale))
-    slot.slots.pose(slot.index, this.tiltM)
+    for (let k = 0; k < slot.meshes.length; k++) {
+      slot.meshes[k].setMatrixAt(slot.index, this.tiltM)
+      slot.meshes[k].instanceMatrix.needsUpdate = true
+    }
   }
 
   /** Every vehicle near the succulents meets their springs (#568, issue 710), as the mushrooms' do. */
@@ -1017,34 +998,29 @@ export class SucculentGroves implements System {
   *precompileMeshes(): Iterable<THREE.Mesh> {
     const first = this.groves[0]
     if (!first) return
-    if (first.kinds[0]) yield first.kinds[0].slots.meshes[0]
+    if (first.lod0[0]) yield first.lod0[0]
   }
 
   precompileQualityMeshes(): Iterable<THREE.Mesh> {
     return this.precompileMeshes()
   }
 
-  update(dt = 0): void {
+  update(): void {
     // The spring switch changed: plant springs or static trunks to match (as trees.ts does).
     if (this.activeFlag && !!this.springs !== this.springsWanted()) this.rebuild()
     if (!this.groves.length) return
     const camX = this.camera.position.x
     const camZ = this.camera.position.z
-    this.elapsed += Math.max(0, Math.min(0.1, dt))
-    // A change of level runs on the clock, so it is drawn to its end with a still camera too.
-    if (camX === this.lastCamX && camZ === this.lastCamZ && !this.field.fading) {
-      this.elapsed = 0
-      return
-    }
+    if (camX === this.lastCamX && camZ === this.lastCamZ) return
     this.lastCamX = camX
     this.lastCamZ = camZ
 
     const size = this.size
     const half = size * 0.5
     const invSize = size > 0 ? 1 / size : 0
-    const far = Math.sqrt(this.drawDistSq), { field } = this
-    const zoom = lodViewFactor((this.camera as THREE.PerspectiveCamera).fov), reaches = SUCCULENT_LOD.reaches()
-    field.begin()
+    const split = resolvedQualityProfile() === 'mobile' ? LOD_SPLIT_MOBILE : LOD_SPLIT_DESKTOP
+    const splitSq = split * split
+    const farSq = this.drawDistSq
 
     for (let i = 0; i < this.groves.length; i++) {
       const g = this.groves[i]
@@ -1060,29 +1036,17 @@ export class SucculentGroves implements System {
         dz -= Math.round(dz * invSize) * size
         wz = camZ + dz
       }
-      let shown = false
-      for (const { plants, slots, first } of g.kinds) {
-        for (let slot = 0; slot < plants.length; slot++) {
-          const p = plants[slot], gx = p.x - g.cx, gz = p.z - g.cz
-          const distance = Math.hypot(dx + gx - Math.round(gx * invSize) * size, dz + gz - Math.round(gz * invSize) * size)
-          // The last stretch before the end of the reach shrinks a plant into the ground.
-          const left = lodEdge(distance, far)
-          if (left > 0) {
-            field.step(first + slot, distance * zoom / p.scale, this.elapsed, reaches)
-            shown = true
-          }
-          slots.draw(slot, left)
-        }
-        slots.finish()
-      }
-      if (shown && (g.root.position.x !== wx || g.root.position.z !== wz)) {
+      const d2 = dx * dx + dz * dz
+      const show0 = d2 <= splitSq
+      const show1 = !show0 && d2 <= farSq
+      for (let k = 0; k < g.lod0.length; k++) if (g.lod0[k].visible !== show0) g.lod0[k].visible = show0
+      for (let k = 0; k < g.lod1.length; k++) if (g.lod1[k].visible !== show1) g.lod1[k].visible = show1
+      if ((show0 || show1) && (g.root.position.x !== wx || g.root.position.z !== wz)) {
         g.root.position.set(wx, 0, wz)
         g.root.updateMatrix()
         g.root.updateMatrixWorld(true)
       }
     }
-    this.elapsed = 0
-    refreshPartingKeys()
   }
 
   private clear(): void {
@@ -1101,11 +1065,10 @@ export class SucculentGroves implements System {
     for (let i = 0; i < this.groves.length; i++) {
       const g = this.groves[i]
       this.group.remove(g.root)
-      for (const { slots } of g.kinds) for (const m of slots.meshes) m.dispose()
+      for (const m of g.lod0) m.dispose()
+      for (const m of g.lod1) m.dispose()
     }
     this.groves = []
-    for (const shape of this.shapes) shape.dispose()
-    this.shapes.length = 0
     this.items = []
     this.groveCenters = []
     this.activeFlag = false
