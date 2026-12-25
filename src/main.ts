@@ -38,8 +38,8 @@ import { params, worldNameSeed, worldSeed } from '../shared/params'
 import { buildModeEnabled } from '../shared/previewParams'
 import { BuildMode } from './build/BuildMode'
 import { STAND, WAY_CELL, WAY_REACH, WayOut, climbOf } from './build/wayOut'
-import { landInPlay } from './build/landStore'
-import { pathsInPlay } from './build/pathStore'
+import { landFor, landInPlay } from './build/landStore'
+import { pathsFor, pathsInPlay } from './build/pathStore'
 import { groundIsHeld } from './world/terrain/heldGround'
 import { pondRefusal, setSculptSource } from './world/terrain/sculpt'
 import { roomBuild } from './build/roomBuild'
@@ -47,7 +47,7 @@ import { Quaternion, Vector3 } from 'three/webgpu'
 import { scatterKindsFor, setScatterKeepOutSource, setScatterSource, treeInsideKeepOut } from './world/terrain/scatter'
 import { hasGroundFlora } from './world/terrain/flora'
 import { currentTerrainSettings } from './world/terrain/settings'
-import { keepOutFor, scatterInPlay } from './build/scatterStore'
+import { keepOutFor, scatterFor, scatterInPlay } from './build/scatterStore'
 import { setPathsSource } from './world/terrain/playerPaths'
 import { shareLocation } from './ui/players/shareLocation'
 import { pwaInstall } from './ui/pwa/install'
@@ -353,6 +353,10 @@ async function main(): Promise<void> {
     setPathsSource(() => pathsInPlay(buildKey(), roomHumans(), roomBuild))
     setScatterSource(() => scatterInPlay(buildKey(), roomHumans(), roomBuild))
     setScatterKeepOutSource(() => keepOutFor(buildKey(), roomHumans(), roomBuild))
+    shell.handWorkOf = (planet, seed, name) => {
+      const key = `${planet}:${seed}:${name}`
+      return { sculpt: landFor(key), paths: pathsFor(key), scatter: scatterFor(key), keepOut: keepOutFor(key) }
+    }
     terrain = createTerrain(game, worldSeed.value)
     // Graphics levels thin out distant terrain on weaker devices.
     game.quality.attachTerrain(terrain)
