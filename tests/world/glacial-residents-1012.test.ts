@@ -160,7 +160,9 @@ describe('Glacial residents (#1012)', () => {
     const { parking } = gathering, size = data.size, night = yeti.group.cycle + (rest.arrive + rest.leave) / 2 - yeti.group.phase
     let clock = night
     setDayClock(() => clock)
-    const game = { camera: new THREE.PerspectiveCamera(), scene: new THREE.Scene(), isPaused: false, add() {}, remove() {} }
+    const camera = new THREE.PerspectiveCamera()
+    camera.position.set(parking.x, gathering.hearth.y + 2, parking.z)
+    const game = { camera, scene: new THREE.Scene(), isPaused: false, add() {}, remove() {} }
     const family = createGlacialResidents({ game: game as unknown as Parameters<typeof createGlacialResidents>[0]['game'], data, sampler, liquidHeightAt: () => 0 })
     try {
       expect(wildlifeCompanyAt(parking.x, parking.z, size)).toBe(true)
@@ -173,6 +175,7 @@ describe('Glacial residents (#1012)', () => {
       let empty = 0, furthest = 0
       for (let i = 1; i < 48; i++) {
         clock = night + yeti.group.cycle * i / 48
+        family.update(i)
         let nearest = Infinity
         forEachWildlife((x, _y, z) => { nearest = Math.min(nearest, apart(x, z, parking.x, parking.z)) })
         furthest = Math.max(furthest, nearest)
