@@ -2391,7 +2391,7 @@ function cutLowerGullies(grid: GeomorphGrid, channels: Uint8Array, relief: Float
   const sites: { x: number; z: number; ax: number; az: number; crossing: number }[] = []
   const candidates: number[] = []
   for (let k = 0; k < channels.length; k++) {
-    if (channels[k] < 80) continue
+    if (channels[k] < 100) continue
     const rise = relief[2 * (k % n) + 2 * m * Math.floor(k / n)]
     if (rise >= 26 && rise <= 0.36 * T.summit) candidates.push(k)
   }
@@ -2405,7 +2405,7 @@ function cutLowerGullies(grid: GeomorphGrid, channels: Uint8Array, relief: Float
     if (Math.max(Math.abs(l + r - 2 * y), Math.abs(a + b - 2 * y)) > 6) continue
     const length = Math.sqrt((r - l) ** 2 + (b - a) ** 2)
     const grade = length / (2 * cell * reach)
-    if (grade < 0.8 || grade > 1.8) continue
+    if (grade < 1 || grade > 1.8) continue
     const ax = (r - l) / length, az = (b - a) / length
     const x = i * cell - size / 2, z = j * cell - size / 2
     const halfWidth = 8 + 6 * hash01(ci, cj, options.seed)
@@ -2415,9 +2415,6 @@ function cutLowerGullies(grid: GeomorphGrid, channels: Uint8Array, relief: Float
     const radius = Math.sqrt(Math.max(up, down) ** 2 + 14 ** 2)
     for (const pad of options.pads) if (delta(x - pad.x) ** 2 + delta(z - pad.z) ** 2 < (90 + radius) ** 2) continue stations
     for (const o of options.keep ?? []) if (delta(x - o.x) ** 2 + delta(z - o.z) ** 2 < (o.radius + radius) ** 2) continue stations
-    for (const c of cirques) {
-      if (delta((i - 2 * c.i) * cell) ** 2 + delta((j - 2 * c.j) * cell) ** 2 < (c.radius + radius) ** 2) continue stations
-    }
     for (const v of valleys) {
       const dx = delta(x - v.x), dz = delta(z - v.z)
       const t = clamp(dx * v.ux + dz * v.uz, 0, v.length)
@@ -2426,7 +2423,7 @@ function cutLowerGullies(grid: GeomorphGrid, channels: Uint8Array, relief: Float
     // Keep a shallow 24 m crossing. Follow the nearest crossing on this
     // face at one in seven along the strike. Leave the turn intact if
     // that traverse would have to leave the available length of rock.
-    let crossing = y - rise + 32, nearest = 128 ** 2
+    let crossing = y - rise + 0.4 * T.summit, nearest = 128 ** 2
     for (const s of sites) {
       const dx = delta(x - s.x), dz = delta(z - s.z), d2 = dx * dx + dz * dz
       if (d2 < 40 ** 2) continue stations
@@ -2438,6 +2435,14 @@ function cutLowerGullies(grid: GeomorphGrid, channels: Uint8Array, relief: Float
     }
     const pass = (crossing - y) / grade
     if (pass < 12 - down || pass > up - 12) continue
+    // The cirque cut has full weight to half its radius. Leave another
+    // cell clear for the floor's slope stencil, then fade up the sidewall.
+    const floors = []
+    for (const c of cirques) {
+      const dx = delta((i - 2 * c.i) * cell), dz = delta((j - 2 * c.j) * cell)
+      const clearance = c.radius * 0.5 + cell
+      if (dx * dx + dz * dz < (clearance + radius + 12) ** 2) floors.push({ dx, dz, clearance })
+    }
     const depth = Math.min(8, T.lowerGully) * (0.7 + 0.3 * smoothstep(80, 155, strength))
     const cells = Math.ceil(radius / cell), start = cuts.length
     let deepest = 0
@@ -2453,10 +2458,16 @@ function cutLowerGullies(grid: GeomorphGrid, channels: Uint8Array, relief: Float
       const here = relief[q * m + p]
       if (here > 0.56 * T.summit || here < 10) continue
       const ground = h(p, q)
-      if (Math.abs(h(p - reach, q) + h(p + reach, q) - 2 * ground) > 6 ||
-        Math.abs(h(p, q - reach) + h(p, q + reach) - 2 * ground) > 6) continue
+      const bend = Math.max(Math.abs(h(p - reach, q) + h(p + reach, q) - 2 * ground),
+        Math.abs(h(p, q - reach) + h(p, q + reach) - 2 * ground))
+      if (bend >= 6) continue
+      let room = Math.min(down + s, up - s, here - 16, T.summit * 0.56 - here)
+      for (const floor of floors) {
+        const d = Math.sqrt((floor.dx + di * cell) ** 2 + (floor.dz + dj * cell) ** 2)
+        room = Math.min(room, d - floor.clearance)
+      }
       const across = 1 - smoothstep(0, width, Math.abs(t))
-      const ends = smoothstep(0, 12, Math.min(down + s, up - s, here - 10, T.summit * 0.56 - here))
+      const ends = smoothstep(0, 12, room) * (1 - smoothstep(3, 6, bend))
       const bridge = smoothstep(12, 24, Math.abs(s - pass - t / (7 * grade)))
       const cut = across * ends * (Math.min(1, depth) + Math.max(0, depth - 1) * bridge) * smoothstep(face, 2 * face, g)
       if (cut <= 0) continue
