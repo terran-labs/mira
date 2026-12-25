@@ -173,9 +173,9 @@ describe('safeStorage, creatorKey, ResumeSession, and SavedWorldStore resilience
       expect(safeResumePosition(snap, { size: 2048, heightAt: () => 2 })).toBe(true)
       // Inside a cavern whose mountain roof is at y=80, cavern floor at y=5
       expect(safeResumePosition(snap, { size: 2048, heightAt: () => 80, supportBelow: () => 5 })).toBe(true)
-      // Non-finite or buried poses are rejected
+      // A non-finite pose is rejected; one the ground has risen over is kept, and lifted on restore.
       expect(safeResumePosition({ ...snap, p: [20, Number.NaN, -15] }, { size: 2048, heightAt: () => 2 })).toBe(false)
-      expect(safeResumePosition({ ...snap, p: [20, 1.5, -15] }, { size: 2048, heightAt: () => 2 })).toBe(false)
+      expect(safeResumePosition({ ...snap, p: [20, 1.5, -15] }, { size: 2048, heightAt: () => 2 })).toBe(true)
     }
   })
 

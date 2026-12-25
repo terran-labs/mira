@@ -92,15 +92,24 @@ describe('Astra biome flora colliders and jointed springs (#710, #802)', () => {
 
       // 2. Sunscroll Tree Fern wakes on SpringFlora, bends under vehicle contact, and updates instance matrices.
       const fernBody = makeDynamicVehicle(world, fern!.x - 3.5, fern!.y + 1.4, fern!.z, 10, 0)
-      const beforeBodies = world.bodies.len()
+      // Counted at the fern: plants still awake around the fig go to sleep meanwhile.
+      const rooted = () => {
+        let n = 0
+        world.bodies.forEach(b => {
+          const p = b.translation()
+          if (b.handle !== fernBody.handle && Math.hypot(p.x - fern!.x, p.z - fern!.z) < 0.5) n++
+        })
+        return n
+      }
       let bent = false
       for (let i = 0; i < 50; i++) {
         flora.stepSprings(fernBody, 1 / 60)
         world.step()
-        const blasted = flora.floraSprings?.blast({ x: fern!.x, y: fern!.y + 1, z: fern!.z }, 6, 4) ?? 0
+        // Around the middle of a tall fern. The reach is measured to there, not to its foot.
+        const blasted = flora.floraSprings?.blast({ x: fern!.x, y: fern!.y + 5, z: fern!.z }, 6, 4) ?? 0
         if (blasted > 0) bent = true
       }
-      expect(world.bodies.len(), 'nearby SpringFlora bodies wake on approach').toBeGreaterThan(beforeBodies)
+      expect(rooted(), 'the fern wakes on approach').toBeGreaterThan(0)
       expect(bent, 'Sunscroll Fern responds to flora spring impulses').toBe(true)
       world.removeRigidBody(fernBody)
     } finally {

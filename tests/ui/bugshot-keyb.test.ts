@@ -45,8 +45,8 @@ describe('#490 KeyB instant Bugshot to clipboard', () => {
       itemsWritten.push(...items)
       const first = items[0] as FakeClipboardItem
       const resolved = await first.data['image/png']
-      expect(resolved).toBeInstanceOf(Blob)
-      expect(resolved.type).toBe('image/png')
+      expect.soft(resolved).toBeInstanceOf(Blob)
+      expect.soft(resolved.type).toBe('image/png')
     })
     vi.stubGlobal('ClipboardItem', FakeClipboardItem)
     vi.stubGlobal('navigator', { clipboard: { write } })

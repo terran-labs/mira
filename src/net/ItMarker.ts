@@ -19,7 +19,7 @@ import { retire } from '../core/retire'
 import type { Vehicle } from '../vehicles/Vehicle'
 import { registerAcrossWater, unregisterAcrossWater } from '../world/water/acrossSurface'
 import { hotExposureDim } from '../vehicles/skins/hotExposure'
-import { type OwnMarker, stepOwnMarker, itMarkerVisible, localMarkerLift, ownMarkerClear, REMOTE_LIFT } from './itMarkerRules'
+import { type OwnMarker, ownGem, stepOwnMarker, itMarkerVisible, localMarkerLift, ownMarkerClear, REMOTE_LIFT } from './itMarkerRules'
 
 /** Gem: sides round the waist, waist radius, crown and pavilion heights (a long point down). */
 const GEM_SIDES = 6
@@ -215,7 +215,7 @@ export class ItMarker implements System {
     const v = this.target
     if (!v) {
       if (this.mesh.visible) this.mesh.visible = false
-      this.own = null
+      this.own = null; ownGem.lift = NaN
       return
     }
     const camera = this.game.camera
@@ -226,7 +226,7 @@ export class ItMarker implements System {
     const rise = this.cam.y - p.y
     const distance = Math.sqrt(horizSq + rise * rise)
     this.mesh.visible = itMarkerVisible(v, this.local, distance)
-    if (!this.mesh.visible) { this.own = null; return }
+    if (!this.mesh.visible) { this.own = null; ownGem.lift = NaN; return }
     const bob = Math.sin(this.t * 2.2) * 0.18
     let lift = REMOTE_LIFT + bob, opacity = 1, beam = 1
     if (v === this.local) {
@@ -241,6 +241,7 @@ export class ItMarker implements System {
       const clear = this.own = stepOwnMarker(this.own, localMarkerLift(horizontal, rise, camera.fov) + bob, ownMarkerClear.value, this.ownProbe, safeDt)
       lift = clear.lift; opacity = clear.opacity; beam = clear.beam
     } else this.own = null
+    ownGem.lift = v === this.local ? lift : NaN
     this.fade.value = opacity; this.beam.value = beam
     this.mesh.visible = opacity > 0.01
     this.mesh.position.copy(v.object.position)
@@ -262,6 +263,7 @@ export class ItMarker implements System {
   /** Unregisters from Game.hideInCapture, called in dispose. */
   private readonly unhide: (() => void)[] = []
   dispose(): void {
+    ownGem.lift = NaN
     for (const off of this.unhide.splice(0)) off()
     unregisterAcrossWater(this.mesh)
     this.game.scene.remove(this.mesh)

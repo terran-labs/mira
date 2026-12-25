@@ -745,6 +745,7 @@ export abstract class Vehicle implements System {
     if (!Number.isFinite(t.x + t.y + t.z)) {
       const s = this.terrain.spawnPoint(this.spawnSlot)
       this.teleport(s.position, s.heading)
+      this.teleportSeq++
       reportRescue('nonfinite')
       return null
     }
@@ -757,6 +758,7 @@ export abstract class Vehicle implements System {
       const len = Number.isFinite(lenSq) && lenSq > 1e-12 ? Math.sqrt(lenSq) : 1
       const s = this.terrain.spawnPoint(this.spawnSlot)
       this.teleport(s.position, s.heading)
+      this.teleportSeq++
       const fv = this.forceScratch
       fv.x = vx / len; fv.y = vy / len; fv.z = vz / len
       b.setLinvel(fv, true)
@@ -1156,6 +1158,24 @@ export abstract class Vehicle implements System {
     return this.swapStillSteps >= 8 && this.wheelsGrounded > 0 && this.nearSwapRestPose(position, rotation)
   }
 
+  /**
+   * Whether any part of it was against something solid in the last physics step: the ground, a wall,
+   * another hull. Rapier lists contacts from 2 cm off, and still lists the one a hull has just
+   * bounced from. It walks every contact, so ask when something has happened, not on every step.
+   */
+  touchingSolid(): boolean {
+    const world = this.game.world, body = this.body
+    let touching = false
+    for (let i = 0; i < body.numColliders() && !touching; i++) {
+      const collider = body.collider(i)
+      world.contactPairsWith(collider, other => {
+        if (touching || other.parent()?.handle === body.handle) return
+        world.contactPair(collider, other, manifold => { if (manifold.numContacts() > 0) touching = true })
+      })
+    }
+    return touching
+  }
+
   private readonly zorbVelocity = new THREE.Vector3()
   private readonly zorbCentre = new THREE.Vector3()
 
@@ -1452,7 +1472,12 @@ export abstract class Vehicle implements System {
     this.prevQuat.copy(rotation)
   }
 
-  /** Monotonic count incremented on each portal transit (`teleportPose`), used by Bungee to snap tethers cleanly. */
+  /**
+   * Counts the jumps every screen must show as one: each portal transit (`teleportPose`), and each time a safety net
+   * puts a car back at its pad or a stuck bot hops to one (#1201). The network marks the next state with it; otherwise the car would slide there
+   * on other screens, through whoever stands between. Cords, tows, tracks and the camera let go on it too. Not raised
+   * by `teleport` itself, which also reseats a car where it stands.
+   */
   teleportSeq = 0
 
   /**

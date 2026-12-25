@@ -19,7 +19,7 @@ import { mkdirSync } from 'node:fs'
 import { settledLobby, waitForState } from './stateWait.mjs'
 
 const base = process.env.MIRA_URL ?? 'http://127.0.0.1:5187/'
-const shots = process.env.MIRA_16_SHOTS ?? '/tmp/mira-16'
+const shots = process.env.MIRA_16_SHOTS ?? (process.env.MIRA_CHECK_OUT ? `${process.env.MIRA_CHECK_OUT}/mira-16` : '/tmp/mira-16')
 mkdirSync(shots, { recursive: true })
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-angle=metal', '--ignore-gpu-blocklist'] })
 const tapPlanet = async page => {

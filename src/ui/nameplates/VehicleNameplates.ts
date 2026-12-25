@@ -3,7 +3,7 @@ import { badgedName } from '../playerMarks'
 import * as THREE from 'three/webgpu'
 import { params } from '../../../shared/params'
 import type { Vehicle } from '../../vehicles/Vehicle'
-import { compactAt, distanceOpacity, DISTANCE, easeOpacity, GAP, hold, HOLD_MS, namePx, NUDGE, overlaps, placeLabels, plateLeft, plateRect, snapPx, spring, type Candidate, type Hold, type Placement, type Rect, type Spring } from './layout'
+import { compactAt, distanceOpacity, DISTANCE, easeOpacity, GAP, hold, HOLD_MS, namePx, NUDGE, overlaps, placeLabels, plateLeft, plateWidth, plateRect, snapPx, spring, type Candidate, type Hold, type Placement, type Rect, type Spring } from './layout'
 import type { Point } from './occlusion'
 import { copyCurveState, overHorizon } from '../../world/curve'
 import { viewportSize } from '../viewportSize'
@@ -24,8 +24,6 @@ const ALLOCATE_MS = 100
 const BOT_MIN_PIXELS = 3
 /** A person whose vehicle is behind terrain keeps a dimmed label. */
 const BEHIND_OPACITY = .5
-/** Plate size limits in pixels at full size. Past the widest, the name is cut with an ellipsis. */
-const PLATE_MIN = 56, PLATE_MAX = 220
 /** Plate heights at full size, two lines and one, for a person and a bot (padding, lines and
  *  border in label-plate.css). The element itself is sized by its content, so it can ease. */
 const HEIGHT = { person: [42, 29], bot: [37, 25] } as const
@@ -338,8 +336,10 @@ export class VehicleNameplates {
         // Room on the name line for the stacked count, if any: the plate grows by it.
         const moreWidth = p.moreCount ? Math.ceil(textWidth(`+${p.moreCount}`, MORE_FONT, NAME_SPACING, 10)) + MORE_GAP : 0
         // An even width, so centring by -50% lands on whole pixels and the text stays sharp.
-        width = 2 * Math.round(Math.min(PLATE_MAX, Math.max(PLATE_MIN, PLATE_INSET + moreWidth + Math.max(
-          textWidth(name, t.bot ? BOT_NAME : PERSON_NAME, NAME_SPACING, base) + (t.bot ? BOT_MARK_WIDTH : t.role === 'creator' ? CREATOR_MARK_WIDTH : PERSON_MARK_WIDTH), compact ? 0 : textWidth(tag, t.bot ? BOT_TAG : PERSON_TAG, TAG_SPACING, t.bot ? 9 : 10)))) / 2)
+        const inset = PLATE_INSET + moreWidth
+        width = 2 * Math.round(plateWidth(
+          inset + textWidth(name, t.bot ? BOT_NAME : PERSON_NAME, NAME_SPACING, base) + (t.bot ? BOT_MARK_WIDTH : t.role === 'creator' ? CREATOR_MARK_WIDTH : PERSON_MARK_WIDTH),
+          compact ? 0 : inset + textWidth(tag, t.bot ? BOT_TAG : PERSON_TAG, TAG_SPACING, t.bot ? 9 : 10)) / 2)
         const padding = moreWidth ? `${(t.bot ? 9 : 10) + moreWidth}px` : ''
         if (p.paddingRight !== padding) { p.paddingRight = padding; p.el.style.paddingRight = padding }
         p.widthCached = true

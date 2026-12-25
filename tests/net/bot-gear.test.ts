@@ -21,10 +21,10 @@ let clock: number
 const bot = BOT_ID_BASE
 const world = { 'bigRed.allowed': true, 'pester.allowed': true, 'bungee.allowed': true, 'bungee.vehicles': true, 'yoink.allowed': true }
 function send(peer: Peer, msg: object) { room.receive(peer, JSON.stringify(msg)) }
-function join(name: string, params: Record<string, number | boolean> = {}, resume?: string) {
+function join(name: string, params: Record<string, number | boolean> = {}, resume?: string, page?: string) {
   const peer = new FakePeer()
   room.connect(peer)
-  send(peer, { type: 'hello', v: PROTOCOL_VERSION, name, params, resume })
+  send(peer, { type: 'hello', v: PROTOCOL_VERSION, name, params, resume, page })
   return { peer, id: peer.all('welcome')[0]!.id }
 }
 function place(peer: Peer, x: number, extra: Partial<WireState> = {}) {
@@ -45,6 +45,22 @@ function setup(params: Record<string, number | boolean> = {}, resume?: string) {
 beforeEach(() => { clock = 100_000; room = new Room('bot-gear', { now: () => clock }) })
 
 describe('Host-authorized bot gear', () => {
+  // The bots draw their shot ids from the host page's own counter, which a reload starts at 1.
+  it('relays a bot\'s shots after its host reloads before the old connection is seen to close', () => {
+    const secret = 'h'.repeat(32)
+    const { host, guest } = setup({}, secret)
+    send(host.peer, fire(1))
+    expect(guest.peer.all('fire')).toHaveLength(1)
+    clock += 3000
+    place(guest.peer, 20)
+    const back = join('Host', {}, secret, '2'.repeat(32))
+    expect(back.id).toBe(host.id)
+    place(back.peer, 0)
+    place(back.peer, 0, { bot: true, id: bot })
+    send(back.peer, fire(1))
+    expect(guest.peer.all('fire').map((m) => m.from)).toEqual([bot, bot])
+  })
+
   it('delivers every bot up to the world cap at thirty Hz without starving human states, and supports high-cap test rooms up to MAX_BOTS', () => {
     const { host, guest } = setup()
     clock += 1000

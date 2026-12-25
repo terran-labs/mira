@@ -7,7 +7,8 @@
  * lane at the toe, 22 by more than 2 m, and some approach slopes reached 65 degrees, while every
  * route was clean on the flat test ground. Each vehicle starts on the graded approach 22 m beyond a
  * ramp's toe, drives in along the approach lane and up the ramp to its top, on the world's real terrain
- * collider and the base's real collider as the game seats it.
+ * collider and the base's real collider as the game seats it. The lightest and the longest vehicle also
+ * start at rest at the top and drive off again. The bases are the ones a default world gives a player.
  *
  * One world per planet (seed 1, or the first seed of 1 to 3 that places a base); BASE_WORLD_SEEDS
  * widens the sweep.
@@ -16,7 +17,6 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { initPhysics } from '../../src/core/physics'
 import { params } from '../../shared/params'
-import { worldSpaceBases } from '../../shared/previewParams'
 import { RECIPE_IDS } from '../../shared/recipes'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
@@ -45,7 +45,6 @@ interface World { planet: string; seed: number; data: TerrainData; ground: Heigh
 function world(planet: string, seed: number): World {
   applyPlanet(planet, seed, { nameSeed: 1 })
   snapSeaLevel()
-  params.set(worldSpaceBases.def.id, 1)
   const data = generateTerrain(seed, currentTerrainSettings())
   sealSeam(data)
   const gravity = Number(params.get('world.gravity')?.value ?? 9.81)
@@ -59,7 +58,8 @@ function worlds(): World[] {
     if (seeds) { for (const seed of seeds) out.push(world(planet, seed)); continue }
     for (const seed of [1, 2, 3]) {
       const w = world(planet, seed)
-      if ((w.data.spaceBases ?? []).length) { out.push(w); break }
+      // A planet with no base on any of the three still goes in, so its test can say so.
+      if ((w.data.spaceBases ?? []).length || seed === 3) { out.push(w); break }
     }
   }
   return out
@@ -94,15 +94,20 @@ function entries(w: World, b: SpaceBasePlacement): Entry[] {
 
 describe('every vehicle reaches every space base entry from open ground on real worlds (#542)', () => {
   for (const w of worlds()) {
-    const bases = (w.data.spaceBases ?? []).filter(b => b.archetype as string !== 'arrival-court')
+    const bases = w.data.spaceBases ?? []
     it(`${w.planet} ${w.seed}: ${bases.length} base(s) at ${w.gravity} m/s²`, () => {
       const faults: string[] = []
+      expect(bases.length, 'a default world without a base').toBeGreaterThan(0)
       for (const b of bases) {
         const c = Math.cos(b.yaw), s = Math.sin(b.yaw)
         const localGroundY = (lx: number, lz: number) => w.ground.heightAt(b.x + lx * c + lz * s, b.z - lx * s + lz * c) - b.y
         const built = buildSpaceBaseGeometry(b.plan ?? generateWorldSpaceBase(b.archetype, b.look, b.seed), 1, true, localGroundY)
         for (const e of entries(w, b)) {
-          for (const [kind, config, name] of VEHICLES) {
+          const back = { label: `${e.label} (back)`, points: [...e.points].reverse() }
+          for (const [kind, config, name, route] of [
+            ...VEHICLES.map(v => [...v, e] as const),
+            ...VEHICLES.filter(v => v[2] === 'Buggy' || v[2] === 'Leviathan').map(v => [...v, back] as const),
+          ]) {
             const h = harness(w.gravity, false)
             createTerrainCollider(h.world, w.data, b.x, b.z)
             attachSpaceBaseCollider(h.world, built, { x: b.x, y: b.y, z: b.z }, b.yaw)
@@ -112,9 +117,9 @@ describe('every vehicle reaches every space base entry from open ground on real 
             terrain.normalAt = (x: number, z: number, o: THREE.Vector3) => w.ground.normalAt(x, z, o)
             terrain.liquidHeightAt = () => -Infinity
             terrain.liquidKindAt = () => null
-            const res = followRoute(h, e.points, e.label, kind, config, w.gravity)
+            const res = followRoute(h, route.points, route.label, kind, config, w.gravity)
             h.world.free()
-            if (res) faults.push(`${name} on ${e.label}: ${res}`)
+            if (res) faults.push(`${name} on ${route.label}: ${res}`)
           }
         }
       }

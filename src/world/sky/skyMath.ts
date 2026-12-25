@@ -139,6 +139,29 @@ export function sunE(sunY: number): number {
 const SUN_E_NOON = sunE(1)
 const INV_SUN_E_NOON = 1 / SUN_E_NOON
 
+/**
+ * How much of a shooting star a time slot gets, from its random `roll` in 0..1: most slots get none.
+ * `rate` widens the share that do (a meteor shower, #808); 1 is an ordinary night.
+ */
+export function meteorSlotChance(roll: number, rate = 1): number {
+  const r = Number.isFinite(rate) ? clamp(rate, 1, 5) : 1
+  return smoothstep(1 - 0.19 * r, 1 - 0.09 * r, roll)
+}
+
+/**
+ * Seconds in a slot of each shooting-star lane. A lane shows at most one at a time. The first
+ * METEOR_NIGHT_LANES run every night; the rest only during a meteor shower (#808).
+ */
+export const METEOR_LANE_PERIODS = [7.2, 10.3, 7.9, 8.6, 9.4, 7.5, 9.9, 8.2] as const
+export const METEOR_NIGHT_LANES = 2
+
+/** meteorSlotChance for one lane: a shower's own lanes open from nothing as `rate` rises above 1. */
+export function meteorLaneChance(lane: number, roll: number, rate = 1): number {
+  if (lane < METEOR_NIGHT_LANES) return meteorSlotChance(roll, rate)
+  const e = Number.isFinite(rate) ? clamp(rate, 1, 5) - 1 : 0
+  return e > 0 ? smoothstep(1 - 0.19 * e, 1 - 0.09 * e, roll) : 0
+}
+
 /** 0 by day, 1 in full night. Twilight runs from the horizon to about 11 degrees below. */
 export function nightAmount(sunY: number): number {
   return 1 - smoothstep(-0.2, 0.0, sunY)

@@ -12,8 +12,10 @@ import type { TerrainData } from '../terrain/generate'
 import { ALPINE_VALLEY_START, alpineAscentActive } from '../terrain/alpineValley'
 import { seaLevel } from '../seaLevel'
 import type { FogBanksInput } from './fog'
-import { FOG_BANK_DENSITY, FOG_BANK_GLOW, FOG_MAP_CELLS, type FogMap, buildFogMap, createFogMapTexture, fogAllDay, fogBankDetail, fogBankHeight, fogBanks, fogCoast, fogHourWeights, fogValley, sampleFogMap, writeFogMap } from './fogMap'
-import { atmosphereValue } from './params'
+import { FOG_BANK_DENSITY, FOG_BANK_GLOW, FOG_MAP_CELLS, type FogMap, createFogMapTexture, fogAllDay, fogBankDetail, fogBankHeight, fogBanks, fogCoast, fogHourWeights, fogMapSteps, fogValley, sampleFogMap, writeFogMap } from './fogMap'
+import { atmosphereValue, weatherWindTerrain } from './params'
+import { runSteps, workFor } from './steps'
+import { WIND_PARAM_IDS } from './wind'
 import { postCloudFogBridge } from '../../fx/post/params'
 import { BRIDGE_DENSITY, bridgeHourShare, bridgeReach } from './fogBridge'
 
@@ -39,6 +41,11 @@ export interface FogBanks {
    * its elevation) and the cloud deck's base in metres over the sea (for the mist that rises toward it).
    */
   update(hour: number, camera: THREE.Vector3, sunY?: number, cloudBase?: number): void
+  /**
+   * Work for about `budgetMs` at a map the wind asked for in play (#954), which replaces the one in use when
+   * it is whole. False, at no cost, with none waiting.
+   */
+  step(budgetMs: number): boolean
   /** Upload the map again after its rising mist channel was written (fogBridge.ts). */
   refreshMap(): void
   dispose(): void
@@ -93,17 +100,17 @@ export function createFogBanks(terrain: Terrain, options?: FogBanksOptions): Fog
   const sample = { coast: 0, valley: 0, top: 0, bridge: 0 }
   const hourWeights = { coast: 0, valley: 0 }
 
-  const build = () => {
-    pending = false
-    revision++
-    lastCamX = NaN; lastCamZ = NaN; lastHadSample = false; lastHour = NaN
+  /** A map asked for in play: worked at by step(), read by nobody until it is whole. */
+  let job: Generator<void, FogMap> | null = null
+  /** The map of the land as it stands, in slices. Null on a terrain with no size yet. */
+  const begin = () => {
     const ground = {
       size: terrain.size,
       freshwaterBasin: terrain.isFreshwaterSea?.() ?? false,
       heightAt: (x: number, z: number) => terrain.heightAt(x, z),
       liquidAt: (x: number, z: number) => terrain.liquidKindAt?.(x, z) ?? null,
     }
-    if (!(ground.size > 0)) return
+    if (!(ground.size > 0)) return null
     // The spawn pads: the first eight players each get their own (terrain/spawn.ts).
     const pads: { x: number; z: number }[] = []
     for (let i = 0; i < 8; i++) { const p = terrain.spawnPoint?.(i)?.position; if (p) pads.push({ x: p.x, z: p.z }) }
@@ -114,20 +121,52 @@ export function createFogBanks(terrain: Terrain, options?: FogBanksOptions): Fog
     const mistLake = lake && lake.surface > sea + 0.02 ? lake : undefined
     const arrival = mistLake ? terrain.materializationPoint?.().position ?? ALPINE_VALLEY_START : undefined
     const ascent = mistLake && arrival ? { lake: mistLake, arrivals: [arrival, ALPINE_VALLEY_START] } : undefined
-    map = buildFogMap(ground, sea, Number(params.get('world.seed')?.value ?? 0), FOG_MAP_CELLS, pads, ascent)
+    return fogMapSteps(ground, sea, Number(params.get('world.seed')?.value ?? 0), FOG_MAP_CELLS, pads, ascent)
+  }
+  const place = (next: FogMap) => {
+    lastCamX = NaN; lastCamZ = NaN; lastHadSample = false; lastHour = NaN
+    map = next
     writeFogMap(tex, map)
     invSize.value = 1 / map.size
+  }
+  const build = () => {
+    pending = false
+    revision++
+    job = null
+    const steps = begin()
+    if (steps) place(runSteps(steps))
+  }
+  /** The same land's fog under another wind, a slice a frame. */
+  const change = () => {
+    if (pending || disposed) return
+    const steps = begin()
+    job = steps && carryMist(steps)
+  }
+  /** The mist over the old map stays until the weather map being built beside this one brings its own (fogBridge.ts). */
+  function* carryMist(steps: Generator<void, FogMap>): Generator<void, FogMap> {
+    const next = yield* steps
+    if (map?.cells === next.cells) for (let i = 3; i < next.data.length; i += 4) next.data[i] = map.data[i]
+    return next
   }
   const ensureBuilt = () => {
     if (!pending || disposed) return
     build()
   }
   if (!pending) build()
-  const stopCoastChange = params.onChange(id => { if (id === 'weather.fogLavaCoast') build() })
+  const stopCoastChange = params.onChange(id => {
+    if (id === 'weather.fogLavaCoast') build()
+    else if (id === weatherWindTerrain.def.id || id === WIND_PARAM_IDS.direction && weatherWindTerrain.value > 0) change()
+  })
   const unsubscribe = terrain.onRegenerate?.(build) ?? (() => {})
 
   const banks: FogBanks = {
     input: { map: mapNode, weights, invSize, height, invHeight, detail, atCamera, glow, bridge, invBridgeReach, bridgeAtCamera },
+    step(budgetMs) {
+      if (!job || disposed) return false
+      const done = workFor(job, budgetMs)
+      if (done) { job = null; place(done.value) }
+      return true
+    },
     refreshMap() { if (map && !disposed) { writeFogMap(tex, map); lastHadSample = false } },
     get map() { return map },
     get pending() { return pending },
@@ -210,7 +249,7 @@ export function createFogBanks(terrain: Terrain, options?: FogBanksOptions): Fog
         bridgeAtCamera.value = 0
       }
     },
-    dispose() { disposed = true; pending = false; revision++; stopCoastChange(); unsubscribe(); deferTextureDispose(tex); if (active === banks) active = null },
+    dispose() { disposed = true; pending = false; job = null; revision++; stopCoastChange(); unsubscribe(); deferTextureDispose(tex); if (active === banks) active = null },
   }
   active = banks
   return banks

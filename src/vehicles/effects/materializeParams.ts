@@ -161,6 +161,76 @@ export function arrivalLeadDue(t:number,lengthMs:number,leadSeconds:number):numb
   return lead>0&&left<=lead?left:-1
 }
 
+/**
+ * How much of the full arrival a quality level draws (#1029): 0 a coarse cloud with one layer of
+ * noise, 1 the standard cloud, 2 the full cloud with a second layer and its churn. A row of the
+ * preset table for each profile (src/core/quality.ts) sets it, so no device is asked what it is.
+ */
+export const materializeDetail=defineParam({
+  id:'materialize.detail',label:'Arrival cloud detail: 0 light, 1 standard, 2 full',group:'Graphics',scope:'client',
+  default:2,min:0,max:2,step:1,
+})
+
+/**
+ * The arrival's light thrown on the ground round it: an added glow that follows the terrain and
+ * flares on release. It was part of detail 2 alone, which no phone reached, so a phone's arrival
+ * stood in an unlit patch (#1029). Its own row in the preset table now.
+ */
+export const materializeGroundFlash=defineParam({
+  id:'materialize.groundFlash',label:'Arrival: light thrown on the ground',group:'Graphics',scope:'client',
+  default:1,min:0,max:1,step:1,
+})
+
+/**
+ * How far the light column narrows on a screen taller than COLUMN_REFERENCE_ASPECT (#1029). The
+ * column is sized in metres and the camera's field of view is vertical, so a phone held upright
+ * shows the same column across over three times the share of its width. 1 holds the share a
+ * landscape screen shows; 0 is the column as shipped, the same metres at every shape.
+ */
+export const materializeColumnAspect=defineParam({
+  id:'materialize.columnAspect',label:'Arrival light column: keep it slender on tall screens',group:'Vehicle looks',scope:'client',
+  default:1,min:0,max:1,step:.05,
+})
+
+/**
+ * The light column's lift by day (#1029). Its colours were set against a night sky. By day the
+ * picture is exposed for the sun, about a quarter of the value, so the same colours came out darker
+ * than the sky behind them: a dull band from near and a black pillar from far. At 1 the column is
+ * raised in daylight until it shows at COLUMN_DAY_LEVEL whatever the exposure, and whitened a
+ * little. 0 is the column as shipped. Night is untouched at any value.
+ */
+export const materializeColumnDay=defineParam({
+  id:'materialize.columnDay',label:'Arrival light column: brightness by day',group:'Vehicle looks',scope:'client',
+  default:1,min:0,max:2,step:.05,
+})
+/** How bright the column's own colour shows on screen by day, at `materialize.columnDay` 1. */
+export const COLUMN_DAY_LEVEL=.75
+/**
+ * What the column's colour is multiplied by in full daylight at exposure `exposure`: never under 1,
+ * so the lift only ever brightens.
+ */
+export function columnDayGain(exposure:number,amount:number=Number(materializeColumnDay.value)):number {
+  const k=Math.max(0,Number.isFinite(amount)?amount:0)
+  const e=Number.isFinite(exposure)&&exposure>.05?exposure:.05
+  return 1+k*Math.max(0,COLUMN_DAY_LEVEL/e-1)
+}
+
+/** At this width over height and wider, the light column is drawn at its full width. */
+export const COLUMN_REFERENCE_ASPECT=4/3
+/** The narrowest the column goes, as a share of its full width, however tall the screen. */
+export const COLUMN_MIN_SHARE=.3
+
+/**
+ * The light column's width as a share of its full width, for a view `aspect` wide over high.
+ * 1 at COLUMN_REFERENCE_ASPECT and wider, so every landscape view keeps the column it had.
+ */
+export function columnAspectScale(aspect:number,amount:number=Number(materializeColumnAspect.value)):number {
+  const a=Number.isFinite(aspect)&&aspect>0?aspect:COLUMN_REFERENCE_ASPECT
+  const k=Math.min(1,Math.max(0,Number.isFinite(amount)?amount:0))
+  const held=Math.min(1,Math.max(COLUMN_MIN_SHARE,a/COLUMN_REFERENCE_ASPECT))
+  return 1-k*(1-held)
+}
+
 /** The pad motes share the arrival's hold duration. These tune only their path. */
 export const padMoteRadius = defineParam({
   id: 'materialize.padMoteRadius', label: 'Pad mote radius (m)', group: 'Vehicle looks', scope: 'world',

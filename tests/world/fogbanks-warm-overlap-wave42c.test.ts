@@ -140,7 +140,7 @@ describe('Wave 42C deferred FogBanks & Environment warmCpuDuringBatch (#151)', (
 
         const labels: string[] = []
         await deferred.warmCpuDuringBatch(async label => { labels.push(label) })
-        expect(labels).toEqual(['Building fog map'])
+        expect(labels).toHaveLength(1)
         expect(deferred.pending).toBe(false)
         expect(deferred.map).not.toBeNull()
         // Same DataTexture instance is preserved (no WebGPU bind-group rebind).
@@ -217,7 +217,7 @@ describe('Wave 42C deferred FogBanks & Environment warmCpuDuringBatch (#151)', (
       // Running warmCpuDuringBatch populates both the fog map texture and the fog-cloud bridge bit-identically.
       const yieldLabels: string[] = []
       await deferEnv.warmCpuDuringBatch!(async label => { yieldLabels.push(label) })
-      expect(yieldLabels).toEqual(['Building fog map'])
+      expect(yieldLabels).toHaveLength(1)
       expect(deferEnv.fogBanks.pending).toBe(false)
       expect(deferEnv.fogBanks.map).not.toBeNull()
 

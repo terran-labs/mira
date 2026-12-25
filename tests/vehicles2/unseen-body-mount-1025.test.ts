@@ -110,17 +110,21 @@ describe('a reveal waits for a body that is still on its way', () => {
     expect(parked).toEqual([true, false])
   })
 
-  it('a shown player who changes to such a truck waits the same way; a ready one does not', async () => {
+  it('a person who changes truck while waiting is shown once the new body is ready, not the old one', async () => {
     const shown: ParkableVehicle[] = []
     const arrivals = new RemoteArrivals(v => { shown.push(v) })
-    const { vehicle, arrive } = newcomer()
-    expect(arrivals.admitForBody(7, vehicle, true)).toBe(true)
-    expect(arrivals.isWaiting(7)).toBe(true)
-    arrive(true)
+    const first = newcomer()
+    const second = newcomer()
+    arrivals.admit(7, first.vehicle, true)
+    expect(arrivals.replace(7, second.vehicle)).toBe(true)
+    first.arrive(true)
     await tick()
     arrivals.update(1)
-    expect(shown).toEqual([vehicle])
-    expect(arrivals.admitForBody(7, vehicle, true), 'a mounted body waits for nothing').toBe(false)
+    expect(shown, 'shown on the word of the body it no longer has').toHaveLength(0)
+    second.arrive(true)
+    await tick()
+    arrivals.update(2)
+    expect(shown).toEqual([second.vehicle])
   })
 
   it('the wait is bounded, so a request that never answers cannot hold a player out for ever', async () => {

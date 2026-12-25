@@ -2,7 +2,7 @@
 # closes them all. nexus-queue.py stays inside these and starts fewer when other people are busy.
 SUITE_SLOTS=3
 BROWSER_SLOTS=5
-RUN_SLOTS=4
+RUN_SLOTS=6 # four in the ordinary line and up to two in the fast lane (nexus-queue.py)
 
 # queue_only <add arguments...>: stop a script that was called by hand instead of by the queue, and print the
 # line to use. A job started beside the queue takes a lane slot the queue did not count: on 24 December 2026

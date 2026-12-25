@@ -176,9 +176,10 @@ html[data-cutout-side="right"] { --safe-left: 0px; }
    (below). */
 .mira-shell.exploration-ui.is-focus .focus-hud { opacity: 1; }
 /* :where keeps this rule's weight what it was, so the phone media rule below still dims it. */
-.mira-shell.exploration-ui.is-playing:where(.has-touch) .focus-hud { opacity: 1; }
+/* A finger driving on a laptop's desktop layout (data-touch-in-use, TouchControls.ts) has no capture either. */
+.mira-shell.exploration-ui.is-playing:where(.has-touch, [data-touch-in-use] :not(.has-inspector)) .focus-hud { opacity: 1; }
 /* Touch draws the reticle only while TAG is held: see touch-stick.css. */
-.mira-shell.exploration-ui:not(.is-focus, .has-touch) .focus-hud [data-reticle] { display: none; }
+.mira-shell.exploration-ui:not(.is-focus, .has-touch, [data-touch-aim="on"] *) .focus-hud [data-reticle] { display: none; }
 .mira-shell.exploration-ui.is-focus .shell-minimap { opacity: .92; }
 .mira-shell.exploration-ui .spawn-help { left: 240px; bottom: 20px; background: none; border: 0; font-size: 12px; text-shadow: var(--float-under); }
 .mira-shell.exploration-ui :is(.shell-toast, .match-hud, .race-hud, .join-card) { border-radius: 3px; background: rgb(17 17 17 / .8); border: 1px solid var(--s3-line); box-shadow: 0 0 18px rgb(176 176 176 / .05); font-weight: 400; }

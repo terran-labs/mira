@@ -20,6 +20,8 @@
 import { CARD_CLOSE } from '../cardClose'
 import { planetCardById, type PlanetCard, type PlanetFactKey } from '../../world/planetFacts'
 import './planet-tooltip.css'
+import { biomeGlyph } from './biomeGlyphs'
+import type { RecipeId } from '../../../shared/recipes'
 
 /** Clear space between the planet's disc and the card, and between the card and the view's edge, px. */
 export const CARD_GAP = 18, CARD_MARGIN = 12
@@ -65,7 +67,7 @@ export function planetCardTail(place: { x: number; y: number }, at: { x: number;
  * in premultiplied sRGB so the 1 px tail stroke matches the card rim seamlessly on every planet
  * and every edge.
  */
-export function tailBorderColor(edge: TailEdge, offset: number, box: { width: number; height: number }, land: number, sea: number): string {
+export function tailBorderColor(edge: TailEdge, offset: number, box: { width: number; height: number }, land: number, accent: number): string {
   const w = Math.max(1, Number.isFinite(box.width) ? box.width : 1)
   const h = Math.max(1, Number.isFinite(box.height) ? box.height : 1)
   const pos = Number.isFinite(offset) ? offset : (edge === 'left' || edge === 'right' ? h : w) / 2
@@ -73,7 +75,7 @@ export function tailBorderColor(edge: TailEdge, offset: number, box: { width: nu
   const y = edge === 'top' ? 0 : edge === 'bottom' ? h : Math.min(h, Math.max(0, pos))
   const t = Math.min(1, Math.max(0, (x + y) / (w + h)))
   const lr = (land >> 16) & 255, lg = (land >> 8) & 255, lb = land & 255
-  const sr = (sea >> 16) & 255, sg = (sea >> 8) & 255, sb = sea & 255
+  const sr = (accent >> 16) & 255, sg = (accent >> 8) & 255, sb = accent & 255
   const stops: readonly [number, number, number, number, number][] = [
     [0.00, lr * 0.78 + 255 * 0.22, lg * 0.78 + 255 * 0.22, lb * 0.78 + 255 * 0.22, 1],
     [0.26, 255, 255, 255, 0.26],
@@ -247,8 +249,12 @@ export interface PlanetTooltipOptions {
   enabled(): boolean
   /** The recipe a lobby world is made from, or undefined for one with no card (a world still forming). */
   recipeOf(worldId: string): string | undefined
-  /** Proper display name for a lobby world (e.g. "Moririon Prime"), shown above its biome type (issue #469). */
-  nameOf?(worldId: string): string | undefined
+  /**
+   * The name of the one world a pinned card was opened for (from its row, with Enter World on it):
+   * the small line under the biome heading. Undefined for a plain hover over a planet, which shows
+   * the biome and its icon only (the owner, 24 December 2026, #1031).
+   */
+  pinnedNameOf?(worldId: string): string | undefined
   /** Called when the world whose card is currently shown changes, or undefined when no card is shown. */
   onShown?(worldId: string | undefined): void
   /** A descent has begun. */
@@ -278,7 +284,10 @@ export interface PlanetTooltipOptions {
 interface CardSlot {
   readonly el: HTMLElement
   readonly header: HTMLElement
+  /** The biome's icon and its name: the card's heading (#1031). */
+  readonly glyph: HTMLElement
   readonly name: HTMLElement
+  /** The small line under the heading: a named world's own name, on its pinned card only. */
   readonly type: HTMLElement
   readonly history: HTMLElement
   readonly facts: HTMLElement
@@ -289,7 +298,7 @@ interface CardSlot {
   readonly close: HTMLButtonElement
 }
 
-const CARD_MARKUP = `<span class="pc-tail" aria-hidden="true"><span class="pc-tail-fill"></span><svg class="pc-tail-rim" viewBox="0 0 10 18" aria-hidden="true"><path d="M9.5 1 1.5 9 9.5 17"/></svg></span><span class="pc-sheen" aria-hidden="true"></span><header class="pc-head"><strong class="pc-name"></strong><span class="pc-type"></span></header><button class="card-close" type="button" aria-label="Close planet details" hidden>${CARD_CLOSE}</button><div class="pc-body"><p class="pc-history"></p><dl class="pc-facts"></dl></div><button class="pc-enter" type="button" tabindex="-1">Enter World</button><button class="panel-action pc-new-world" type="button" style="width:100%;margin-top:8px" hidden>New World for Me</button>`
+const CARD_MARKUP = `<span class="pc-tail" aria-hidden="true"><span class="pc-tail-fill"></span><svg class="pc-tail-rim" viewBox="0 0 10 18" aria-hidden="true"><path d="M9.5 1 1.5 9 9.5 17"/></svg></span><span class="pc-sheen" aria-hidden="true"></span><header class="pc-head"><span class="biome-heading"><span class="biome-heading-glyph" aria-hidden="true"></span><strong class="pc-name"></strong></span><span class="pc-type"></span></header><button class="card-close" type="button" aria-label="Close planet details" hidden>${CARD_CLOSE}</button><div class="pc-body"><p class="pc-history"></p><dl class="pc-facts"></dl></div><button class="pc-enter" type="button" tabindex="-1">Enter World</button><button class="panel-action pc-new-world" type="button" style="width:100%;margin-top:8px" hidden>New World for Me</button>`
 
 export class PlanetTooltip {
   readonly element: HTMLElement
@@ -358,6 +367,7 @@ export class PlanetTooltip {
     return {
       el,
       header: el.querySelector('.pc-head')!,
+      glyph: el.querySelector('.biome-heading-glyph')!,
       name: el.querySelector('.pc-name')!,
       type: el.querySelector('.pc-type')!,
       history: el.querySelector('.pc-history')!,
@@ -388,9 +398,8 @@ export class PlanetTooltip {
     if (worldId === this.pointed) return
     this.pointed = worldId
     const card = worldId === undefined ? undefined : planetCardById(this.options.recipeOf(worldId))
-    const title = card && worldId !== undefined ? this.options.nameOf?.(worldId)?.trim() || undefined : undefined
     this.pendingCard = card
-    this.pendingTitle = title
+    this.pendingTitle = card && worldId !== undefined ? this.options.pinnedNameOf?.(worldId)?.trim() || undefined : undefined
     if (!card) this.show(false, false)
     this.caption = card && worldId !== undefined ? this.options.captionHalf?.(worldId) ?? 0 : 0
     this.live = !!card
@@ -559,7 +568,7 @@ export class PlanetTooltip {
     const tailEdge: TailEdge | 'none' = coarse || !anchored ? 'none' : tail.edge
     this.element.dataset.tail = tailEdge
     this.element.style.setProperty('--pc-tail', `${Math.round(tail.offset)}px`)
-    const tailBorder = tailEdge === 'none' ? '' : tailBorderColor(tail.edge, tail.offset, box, this.pendingCard.swatch[0], this.pendingCard.swatch[1])
+    const tailBorder = tailEdge === 'none' ? '' : tailBorderColor(tail.edge, tail.offset, box, this.pendingCard.swatch[0], this.pendingCard.accent)
     if (tailBorder) this.element.style.setProperty('--pc-tail-border', tailBorder)
 
     this.renderedWorld = this.pointed
@@ -578,10 +587,16 @@ export class PlanetTooltip {
     }
   }
 
-  private writeSlot(slot: CardSlot, card: PlanetCard, title: string | undefined): void {
-    const hasProper = !!title && title.toLowerCase() !== card.name.toLowerCase()
-    slot.name.textContent = hasProper ? title : card.name
-    slot.type.textContent = hasProper ? card.name : ''
+  /**
+   * The heading is the biome's type with its icon, as on the larger card (the owner, 24 December
+   * 2026, #1031: "It's wrong that you're showing the planet names here. You should instead show the
+   * biome type with the custom icon for it."). `pinnedName` is the one named world a pinned card was
+   * opened for: his decision the same day, "Small name on the pinned card only".
+   */
+  private writeSlot(slot: CardSlot, card: PlanetCard, pinnedName: string | undefined): void {
+    slot.glyph.innerHTML = biomeGlyph(card.id as RecipeId)
+    slot.name.textContent = card.name
+    slot.type.textContent = pinnedName && pinnedName.toLowerCase() !== card.name.toLowerCase() ? pinnedName : ''
     slot.history.textContent = card.history
     slot.facts.replaceChildren(...card.facts.map(fact => {
       const row = document.createElement('div')
@@ -595,6 +610,7 @@ export class PlanetTooltip {
     }))
     slot.el.style.setProperty('--pc-land', hex(card.swatch[0]))
     slot.el.style.setProperty('--pc-sea', hex(card.swatch[1]))
+    slot.el.style.setProperty('--pc-hue', hex(card.accent))
     slot.el.dataset.planet = card.id
   }
 

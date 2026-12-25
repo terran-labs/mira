@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { parseResume, safeResumePosition, prepareResume, resumesHere, ResumeSession, RESUME_MAX_AGE, type ResumeSnapshot } from '../../src/core/resume'
+import { groundRoseOver, parseResume, safeResumePosition, prepareResume, resumesHere, ResumeSession, RESUME_MAX_AGE, type ResumeSnapshot } from '../../src/core/resume'
 import { LobbyAddress } from '../../src/ui/LobbyAddress'
 import { defineParam, params, worldSeed } from '../../shared/params'
 const saved = (): ResumeSnapshot => ({ version: 1, savedAt: Date.now(), room: 'lobby', seed: 1, wasHost: true, world: {}, kind: 'buggy', colors: {body:'#123456',accent:'#abcdef'}, p:[10,12,20], q:[0,0,0,1], v:[1,2,3], w:[0,0,0], wingsOpen:true,special:true,cameraMode:2,timeOfDay:10 })
@@ -23,13 +23,17 @@ describe('resume validation', () => {
     for (const change of [{q:[0,0,0,0]}, {v:[999,0,0]}, {colors:{}}, {world:{x:'oops'}}, {p:[null,0,0]}]) expect(parseResume(JSON.stringify({...s,...change}))).toBeNull()
   })
   // Bugs caught: a player who quit in lava or deep water is moved on resume (the owner's
-  // rule, AGENTS.md); a buried or broken pose is restored.
+  // rule, AGENTS.md); a broken pose is restored; a spot the ground has risen over is given up
+  // for a spawn pad (no-reset.test.ts holds where the vehicle then stands).
   it('restores a pose in liquid, and refuses only a broken one', () => {
     const s = saved(), terrain = {size:100,heightAt:()=>10}
     expect(safeResumePosition(s,terrain)).toBe(true)
     expect(safeResumePosition(s,{...terrain,liquidHeightAt:()=>40} as typeof terrain)).toBe(true)
     expect(safeResumePosition({...s,p:[50,12,20]},terrain)).toBe(true)
-    expect(safeResumePosition({...s,p:[10,10,20]},terrain)).toBe(false)
+    expect(safeResumePosition({...s,p:[10,10,20]},terrain)).toBe(true)
+    expect(groundRoseOver({...s,p:[10,10,20]},terrain)).toBe(true)
+    expect(groundRoseOver(s,terrain)).toBe(false)
+    expect(safeResumePosition({...s,p:[10,90000,20]},terrain)).toBe(false)
     expect(safeResumePosition({...s,p:[90,12,20]},terrain)).toBe(false)
     expect(safeResumePosition({...s,p:[10,NaN,20]},terrain)).toBe(false)
     expect(safeResumePosition(s,{...terrain,heightAt:()=>NaN})).toBe(false)
@@ -90,6 +94,39 @@ describe('resume validation', () => {
         expect(prepareResume(new URLSearchParams('room=lobby&seed=1'), { getItem: () => raw })?.seed).toBe(42)
       }
       expect(location.href).toBe('https://mira.cc/')
+    } finally { session.dispose() }
+  })
+
+  // Bug caught: open a link that names a vehicle, change to another, drive off and reload, and the place is lost (#1181).
+  it('resumes in the vehicle the player changed to, on a link that names another', () => {
+    vi.stubGlobal('window', new EventTarget()); vi.stubGlobal('document', new EventTarget())
+    const link = 'https://mira.cc/?room=party&seed=1&vehicle=hovercraft', location = { href: link }, disk = new Map<string, string>()
+    const address = new LobbyAddress(location, { state: null, replaceState(_state, _title, url) { location.href = String(url) } })
+    const reload = () => prepareResume(new URL(location.href).searchParams, { getItem: key => disk.get(key) ?? null })
+    const s = { ...saved(), room: 'party', kind: 'hovercraft' as string }
+    const session = new ResumeSession({
+      game: { input: { state: { special: false } } }, player: { get kind() { return s.kind }, colors: s.colors, wingsOpen: false, getState: () => s },
+      terrain: {}, room: 'party', saved: null, entrySearch: address.playURL().search, storage: { setItem: (key: string, value: string) => { disk.set(key, value) } },
+    } as any)
+    try {
+      address.showPlay('party')
+      session.restoreOnEntry(true)
+      session.save()
+      // Still in the vehicle the link names: its name stays, and the place is resumed.
+      expect(reload()?.kind).toBe('hovercraft')
+      expect(new URL(location.href).searchParams.get('vehicle')).toBe('hovercraft')
+      s.kind = 'buggy'; s.p = [210, 12, 20]
+      address.dropVehicle()
+      session.save()
+      const back = reload()
+      expect([back?.kind, back?.p, back?.room, back?.seed]).toEqual(['buggy', [210, 12, 20], 'party', 1])
+      // Nothing else of the link goes with it.
+      expect(location.href).toBe('https://mira.cc/?room=party&seed=1')
+      // In the lobby the bar stays bare, and the name does not come back with the next world.
+      address.showLobby(); address.dropVehicle()
+      expect(location.href).toBe('https://mira.cc/')
+      address.showPlay('party')
+      expect(location.href).toBe('https://mira.cc/?room=party&seed=1')
     } finally { session.dispose() }
   })
 

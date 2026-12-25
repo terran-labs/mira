@@ -93,6 +93,38 @@ test('live beta resolution picks the newest origin/release/beta-* ledger over st
   })
 })
 
+// Bug (#953): ten branches kept on purpose after #884 and #802 closed were counted as lost at every sweep.
+test('a Parked line on a closed issue takes that branch at that tip out of the count, for 14 days', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'mira-unshipped-'))
+  try {
+    const bin = join(dir, 'bin'), repo = join(dir, 'repo'), day = (n) => new Date(Date.now() - n * 86_400_000).toISOString()
+    mkdirSync(bin); mkdirSync(repo)
+    const env = { ...process.env, PATH: bin + delimiter + process.env.PATH, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1',
+      GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.test', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.test' }
+    const git = (...args) => execFileSync('git', args, { cwd: repo, env, encoding: 'utf8' }).trim()
+    const push = (branch) => { git('commit', '-q', '--allow-empty', '-m', branch); const sha = git('rev-parse', 'HEAD'); git('update-ref', `refs/remotes/origin/${branch}`, sha); return sha }
+    git('init', '-q'); push('main')
+    const kept = push('feat/21-kept'), before = push('feat/21-moved'), old = push('feat/22-old'), outside = push('feat/22-outside'), open = push('feat/23-open')
+    push('feat/21-moved')
+    const comment = (at, authorAssociation, ...lines) => ({ body: ['Kept for later.', '', ...lines].join('\n'), createdAt: at, authorAssociation, author: { login: 't' } })
+    const line = (sha, branch) => `Parked: \`${sha.slice(0, 9)}\` on \`${branch}\` (kept for a second attempt)`
+    const on = (...nodes) => ({ comments: { nodes } })
+    writeFileSync(join(dir, 'issues'), JSON.stringify([[21, 'CLOSED'], [22, 'CLOSED'], [23, 'OPEN']].map(([number, state]) => ({ number, state, title: '', labels: [] }))))
+    writeFileSync(join(dir, 'comments'), JSON.stringify({ data: { repository: {
+      i21: on(comment(day(1), 'MEMBER', line(kept, 'feat/21-kept'), line(before, 'feat/21-moved'), line(open, 'feat/23-open'))),
+      i22: on(comment(day(15), 'MEMBER', line(old, 'feat/22-old')), comment(day(1), 'NONE', line(outside, 'feat/22-outside'))),
+    } } }))
+    writeFileSync(join(bin, 'gh'), `#!/bin/sh\nif [ "$1" = api ]; then cat '${join(dir, 'comments')}'; else cat '${join(dir, 'issues')}'; fi\n`, { mode: 0o755 })
+    const report = (...args) => execFileSync(process.execPath, [fileURLToPath(new URL('./unshipped-report.mjs', import.meta.url)), ...args], { cwd: repo, env, encoding: 'utf8' })
+    // Only the line that names the branch's own tip, by somebody of the repository, less than 14 days ago.
+    assert.deepEqual(JSON.parse(report('--untracked', '--json')).map((r) => r.branch).sort(), ['origin/feat/21-moved', 'origin/feat/22-old', 'origin/feat/22-outside', 'origin/feat/23-open'])
+    const [counted, group] = report().split('1 parked by a line on a closed issue, not counted below.')
+    assert.doesNotMatch(counted, /feat\/21-kept/)
+    assert.match(group, new RegExp(`ISSUE CLOSED, PARKED ${new Date(day(1)).toLocaleDateString('sv-SE')} +feat/21-kept\n`))
+    assert.match(group, /; 4 not accounted for/)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
 // Bug: a new release branch still carries the last beta's record, so work merged to it for the next
 // beta was reported as already live (release/beta-3527, #832).
 test('work merged for the next beta is accounted for but not called live', () => {
@@ -101,25 +133,46 @@ test('work merged for the next beta is accounted for but not called live', () =>
     const bin = join(dir, 'bin'), repo = join(dir, 'repo')
     mkdirSync(bin); mkdirSync(join(repo, 'release-notes'), { recursive: true })
     const issue = (number) => ({ number, state: 'OPEN', title: '', labels: [{ name: 'graphics' }] })
-    writeFileSync(join(bin, 'gh'), `#!/bin/sh\necho '${JSON.stringify([11, 12, 13, 14].map(issue))}'\n`, { mode: 0o755 })
+    writeFileSync(join(bin, 'gh'), `#!/bin/sh\necho '${JSON.stringify([11, 12, 13, 14, 15, 16, 17, 18, 19].map(issue))}'\n`, { mode: 0o755 })
     const env = { ...process.env, PATH: bin + delimiter + process.env.PATH, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1',
       GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.test', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.test' }
     const git = (...args) => execFileSync('git', args, { cwd: repo, env, encoding: 'utf8' }).trim()
     const commit = (file, text) => { writeFileSync(join(repo, file), text); git('add', '-A'); git('commit', '-qm', file); return git('rev-parse', 'HEAD') }
     const remote = (branch, at) => git('update-ref', `refs/remotes/origin/${branch}`, at)
     git('init', '-q')
-    remote('main', commit('game', 'base'))
+    const base = commit('game', 'base'); remote('main', base)
+    const picked = commit('picked', 'first piece'); remote('fix/15-picked', picked)
+    remote('fix/17-half', commit('half', 'second piece, never taken'))
+    git('checkout', '-q', '--detach', picked); git('commit', '-q', '--allow-empty', '-m', 'changes nothing'); remote('fix/18-empty', git('rev-parse', 'HEAD'))
+    git('checkout', '-q', '--detach', base); remote('fix/19-picture', commit('picture', Buffer.from([0, 1, 2])))
+    git('checkout', '-q', '--detach', base); commit('picture', Buffer.from([0, 1, 3]))
+    const undone = commit('undone', 'taken out again'); git('revert', '--no-edit', undone)
+    git('cherry-pick', picked)
     const shipped = commit('live', 'in the beta'); remote('fix/11-live', shipped)
     const recorded = commit('release-notes/betas.tsv', `v26.12.2308\ttag\t${shipped}\t2026-12-23 14:07 PST\n`)
     remote('release/beta-3526', recorded); remote('feat/12-just-cut', recorded)
     const next = commit('next', 'merged for the next beta'); remote('fix/13-next', next); remote('release/beta-3527', next)
     remote('fix/14-unmerged', commit('later', 'on no release branch'))
+    git('checkout', '-q', '--detach', next); git('cherry-pick', undone); remote('fix/16-put-back', git('rev-parse', 'HEAD'))
+    // Somebody fetches a new tip of the release branch while the report reads.
+    const real = execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()
+    git('checkout', '-q', '--detach', next)
+    const fetched = commit('fetched', 'while the report was reading')
+    writeFileSync(join(bin, 'git'), `#!/bin/sh\n[ "$1" = patch-id ] && '${real}' update-ref refs/remotes/origin/release/beta-3527 ${fetched}\nexec '${real}' "$@"\n`, { mode: 0o755 })
     const rows = JSON.parse(execFileSync(process.execPath, [fileURLToPath(new URL('./unshipped-report.mjs', import.meta.url)), '--all', '--json'], { cwd: repo, env, encoding: 'utf8' }))
     const state = (branch) => { const { state, tracked } = rows.find((r) => r.branch === `origin/${branch}`); return { state, tracked } }
     assert.deepEqual(state('fix/11-live'), { state: 'ON BETA v26.12.2308', tracked: true })
     assert.deepEqual(state('feat/12-just-cut'), { state: 'ON BETA v26.12.2308', tracked: true })
     assert.deepEqual(state('fix/13-next'), { state: 'ON release/beta-3527, NOT LIVE YET', tracked: true })
     assert.deepEqual(state('fix/14-unmerged'), { state: 'OPEN, NO STATE LABEL', tracked: false })
+    // Work counts as taken by its patch, under any id, but only when all of it was, and not when it was
+    // taken out again before the branch put it back.
+    assert.deepEqual(state('fix/15-picked'), { state: 'ON BETA v26.12.2308', tracked: true })
+    assert.equal(git('rev-parse', 'refs/remotes/origin/release/beta-3527'), fetched)
+    for (const [branch, ahead] of [['fix/14-unmerged', 1], ['fix/16-put-back', 1], ['fix/17-half', 2], ['fix/18-empty', 2], ['fix/19-picture', 1]]) {
+      assert.deepEqual(state(branch), { state: 'OPEN, NO STATE LABEL', tracked: false })
+      assert.equal(rows.find((r) => r.branch === `origin/${branch}`).ahead, ahead, branch)
+    }
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 

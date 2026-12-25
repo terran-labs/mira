@@ -1235,6 +1235,55 @@ export const weatherSynoptic = defineParam<number>({
 })
 
 /**
+ * One weather for every player and every graphics level (#954, src/world/weather/weatherState.ts): the weather map is one
+ * size whatever the level draws, a change in play is built a slice a frame, and cloud drifts on the
+ * room's clock. 0 is the weather as it was.
+ *
+ * Hidden until it is finished: cloud shadows leave their clouds and the dome's clouds jump now and then. A world
+ * link still sets it (?world=alpine.7~weather.shared=1), and so does params.set, so it can be worked on and filmed.
+ */
+export const weatherShared = defineParam<number>({
+  id: 'weather.shared', label: 'Clouds drift on the room\'s clock (host only, preview)', group: 'Weather', scope: 'world',
+  default: 0, min: 0, max: 1, step: 1, hidden: true,
+})
+
+/**
+ * The land's weather follows this world's own wind (#954): cloud builds on the slopes that face it, the
+ * lee dries, streets and a volcano's plume run down it, and a hollow open to it holds less fog. 0 keeps
+ * the old set, always toward +x.
+ */
+export const weatherWindTerrain = defineParam<number>({
+  id: 'weather.windTerrain', label: 'Mountain cloud and valley fog follow the wind (host only, preview)', group: 'Weather', scope: 'world',
+  default: 0, min: 0, max: 1, step: 1,
+})
+
+/**
+ * Weather systems travel (#954, src/world/weather/movingWeather.ts): lows, fronts and storm cells go downwind at this many
+ * metres a second on the room's clock, over mountains that keep their own cloud. 0 they stand still, as they did.
+ * Hidden with weather.shared, and for as long.
+ */
+export const weatherSystemSpeed = defineParam<number>({
+  id: 'weather.systemSpeed', label: 'Weather systems travel (m/s, host only, preview)', group: 'Weather', scope: 'world',
+  default: 0, min: 0, max: 8, step: 0.25, hidden: true,
+})
+/**
+ * While systems travel: seconds for the ground to take up most of the rain that falls on it, and to dry of it.
+ * Hidden until wet ground is something a player can see.
+ */
+export const weatherWetting = defineParam<number>({
+  id: 'weather.wetting', label: 'Ground wets in (s, host only, preview)', group: 'Weather', scope: 'world',
+  default: 45, min: 5, max: 600, step: 5, hidden: true,
+})
+export const weatherDrying = defineParam<number>({
+  id: 'weather.drying', label: 'Ground dries in (s, host only, preview)', group: 'Weather', scope: 'world',
+  default: 240, min: 10, max: 1200, step: 10, hidden: true,
+})
+/** The host's alone (shared/chat.ts): changing one lays the weather out again for everyone in the room. */
+export const WEATHER_HOST_ONLY_PARAM_IDS: readonly string[] = [
+  weatherShared.def.id, weatherWindTerrain.def.id, weatherSystemSpeed.def.id, weatherWetting.def.id, weatherDrying.def.id,
+]
+
+/**
  * Wet shores (issue 429, src/world/terrain/surfaceLook.ts). 1 darkens and glosses the sand and
  * rock just above a water sea's edge, in a ragged band under a metre high. 0 is the shipped
  * dry beach, exactly. Each player's own: it changes only the picture.
@@ -1442,7 +1491,9 @@ export const skyMarsCirrusScale = defineParam<number>({
 })
 
 /**
- * Issue 542 (Phase 2), paused in active worlds by #665 (owner previewable and drivable in Solar Lab).
+ * Issue 542. On in every new world since the owner's direction of 24 December 2026 ("Please turn
+ * them back on and continue improving them"); #665 had paused them. A saved world keeps the value it
+ * stored, and a link that does not name one opens with the default.
  * Seed-driven procedural sci-fi space bases with connected multi-structure elevated decks, guard
  * railings, Buckminster Fuller geodesic domes, and living biosphere greenhouse domes (ferns,
  * succulents, swirling interior mist, fluttering butterflies).
@@ -1450,7 +1501,7 @@ export const skyMarsCirrusScale = defineParam<number>({
  */
 export const worldSpaceBases = defineParam<number>({
   id: 'world.spaceBases', label: 'Space bases (0 off, 1 overlooks, 2 planet arrival)',
-  group: 'World', scope: 'world', deferred: true, default: 0, min: 0, max: 2, step: 1,
+  group: 'World', scope: 'world', deferred: true, default: 2, min: 0, max: 2, step: 1,
 })
 
 /**
@@ -1466,7 +1517,10 @@ export const weatherHorizonBlend = defineParam<number>({
   group: 'Weather', scope: 'client', default: 1, min: 0, max: 1, step: 1,
 })
 
-/** Build the connected court around the primary arrival pad without moving the pad (paused in active worlds by #665). */
+/**
+ * Build the connected court around the primary arrival pad without moving the pad. Off: planet
+ * arrival (`world.spaceBases` 2) lands beside its own base, and a world that has one builds no court.
+ */
 export const worldArrivalCourt = defineParam<number>({
   id: 'world.arrivalCourt', label: 'Connected arrival base (preview)',
   group: 'World', scope: 'world', deferred: true, default: 0, min: 0, max: 1, step: 1,

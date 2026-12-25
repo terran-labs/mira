@@ -1,6 +1,6 @@
 /** Renderer-independent planet presets shared by the room and the lobby. */
 import { worldGravity, type ParamValue } from '../../shared/params'
-import { BIOME_NAMES } from '../../shared/recipes'
+import { BIOME_NAMES, MERGED_WORLDS } from '../../shared/recipes'
 import { SKY_PRESETS } from './sky/presets'
 import { planetWeather } from './weather/planetWeather'
 
@@ -23,7 +23,7 @@ export interface PlanetBody {
 export const ORDINARY_BODY: PlanetBody = { size: 1, heat: 0.5 }
 export interface PlanetRecipe {
   id: string
-  /** The biome's name, shown to players: on a world's label under its own name, in lower case. */
+  /** The world's name, shown to players: on a world's label under its own name, in lower case. A merged recipe carries the name of the world it joined. */
   label: string
   /** One line for the lobby card. */
   blurb: string
@@ -31,6 +31,12 @@ export interface PlanetRecipe {
   centre: string
   /** Two colours for a lobby sphere before the real map is painted: land, sea. */
   swatch: [number, number]
+  /**
+   * The biome's accent on its cards, 0xRRGGBB: the heading, the row icons and the border read it
+   * (#1031). Always a real hue, so a heading in it reads as coloured. Left out, it is the sea colour;
+   * a biome whose sea is grey or says the wrong thing about it names its own.
+   */
+  accent?: number
   /** The body as the lobby's solar system shows it. Left out, it is an ordinary temperate planet. */
   body?: PlanetBody
   /** Parameter values by id. Anything not listed keeps its default. */
@@ -41,7 +47,9 @@ export interface PlanetRecipe {
 export const ISLAND_SIZES = { small: 520, medium: 680, large: 824 } as const
 export type IslandSize = keyof typeof ISLAND_SIZES
 
-// Biome names players see come from one list, BIOME_NAMES in shared/recipes.ts, by look. The
+// World names players see come from one list, BIOME_NAMES in shared/recipes.ts, by look. The
+// recipes of merged worlds ('obsidian', 'badlands') stay here so old saves and links open their
+// ground; their label is the world they joined (shared/recipes.ts MERGED_WORLDS, #1093). The
 // warm wetland (recipe id 'swamp', look 8) is the Mire, the owner's name of 16 November 2026;
 // it was "Methane swamp". Ids and stored values never change with a name.
 
@@ -66,7 +74,7 @@ export const PLANETS: readonly PlanetRecipe[] = [
   {
     id: 'desert', label: BIOME_NAMES[1], centre: 'A great mesa with an oasis on top',
     blurb: 'Gold dunes and sandstone buttes round a towering mesa, with one last warm, shallow sea.',
-    swatch: [0xe6b866, 0x2fb7b0], body: { size: 1.0, heat: 0.75, density: 2.6 },
+    swatch: [0xe6b866, 0x2fb7b0], accent: 0xe6b866, body: { size: 1.0, heat: 0.75, density: 2.6 },
     values: {
       ...planetWeather('desert'),
       ...SKY_PRESETS['Earthlike'], 'sky.turbidity': 5, 'sky.aurora': 0.35, 'sky.meteors': 1.35, 'weather.cloudCoverage': 0.12, 'weather.fogDensity': 0.00022,
@@ -114,7 +122,7 @@ export const PLANETS: readonly PlanetRecipe[] = [
   {
     id: 'ice', label: BIOME_NAMES[4], centre: 'A frozen horn with a tarn at its summit',
     blurb: 'Opaline glaciers flow between gray, cratered highlands. Below the frozen summit, a hard sea of ice stretches beneath a low winter sun.',
-    swatch: [0xb8d3d7, 0x6a6a6e], body: { size: 0.5, heat: 0.05, density: 1.2 },
+    swatch: [0xb8d3d7, 0x6a6a6e], accent: 0x7cc4f0, body: { size: 0.5, heat: 0.05, density: 1.2 },
     values: {
       ...planetWeather('ice'),
       ...SKY_PRESETS['Glacial haze'], 'sky.aurora': 1.45, 'sky.meteors': 1.1, 'weather.cloudCoverage': 0.2, 'sun.timeOfDay': 16.0,
@@ -169,7 +177,7 @@ export const PLANETS: readonly PlanetRecipe[] = [
   {
     id: 'moon', label: BIOME_NAMES[7], centre: 'A giant impact crater with a central peak',
     blurb: 'Grey dust and craters under a black sky, in one sixth of the gravity. Jump.',
-    swatch: [0xa6a6a8, 0x3a3a3e], body: { size: 0.42, heat: 0.32, density: 3.3, parent: 'alpine' },
+    swatch: [0xa6a6a8, 0x3a3a3e], accent: 0xaab4c8, body: { size: 0.42, heat: 0.32, density: 3.3, parent: 'alpine' },
     values: {
       ...planetWeather('moon'),
       'sky.rayleighR': 5.8, 'sky.rayleighG': 13.5, 'sky.rayleighB': 30, 'sky.rayleigh': 0,
@@ -250,11 +258,13 @@ export function planetById(id: string | null | undefined): PlanetRecipe | undefi
 }
 
 /**
- * Retired lobby destinations. Their recipes still resolve for saves, links and rooms.
- * Karaith merged into Kalraith (#690), and Badlands into Mars (#746). The private
- * playtest omits Mars from selection while the Desert prototype is in progress.
+ * Recipes the lobby does not offer. Their recipes still resolve for saves, links and rooms.
+ * The merged worlds come from the one merge map (shared/recipes.ts MERGED_WORLDS): Obsidian is
+ * the obsidian country of the Fire world (#690) and the Badlands are a region of Mars (#746).
+ * Mars itself is a world; the private playtest omits it from selection while the Desert
+ * prototype is in progress.
  */
-export const LOBBY_ORBIT_HIDDEN: ReadonlySet<string> = new Set(['obsidian', 'badlands', 'ares'])
+export const LOBBY_ORBIT_HIDDEN: ReadonlySet<string> = new Set([...Object.keys(MERGED_WORLDS), 'ares'])
 
 /** The destinations offered in the lobby galaxy and flat selector. */
 export function lobbyOrbitPlanets(): readonly PlanetRecipe[] {
