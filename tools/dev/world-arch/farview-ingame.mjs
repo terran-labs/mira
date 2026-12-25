@@ -280,14 +280,14 @@ const measure = page => page.evaluate(height => {
     lines, rows: lines ? { nearSill: row(lines.nearSill), farSill: row(lines.sill), farDeckEdge: row(lines.deck), farHorizon: row(lines.horizon), level: row(0) } : null,
     sun: window.__miraTerminator?.sun ? [...window.__miraTerminator.sun] : null, farSun: view?.uSun?.value?.toArray?.() ?? null,
     farEye: view?.farEye?.toArray?.() ?? null, farLook: view?.farLook?.toArray?.() ?? null, pictureSite: s.worldArch.pictureSite?.() ?? null,
-    shown: view?.apertureMesh?.visible ?? null, farView: s.params.get('arch.farView')?.value ?? null, stats: view?.stats ? { ...view.stats } : null,
+    shown: view?.apertureMesh?.visible ?? null, farView: s.params.get('arch.farView')?.value ?? null, stats: view?.stats ? { ...view.stats, shade: { ...view.shade?.work, sun: view.uHill?.value.x } } : null,
   }
 }, openingHeight)
 const say = (name, m) => {
   const r = m.rows
   console.log(`FRAME ${name}: eye ${m.eyeOverSill.toFixed(2)} m over the sill, ${Math.abs(m.eyeBack).toFixed(1)} m back, exposure ${Number(m.exposure).toFixed(3)} (${clock()})`)
   if (r) console.log(`SILL ${name}: this world's sill row ${r.nearSill.toFixed(1)}, far sill row ${r.farSill.toFixed(1)}, far deck ends ${r.farDeckEdge.toFixed(1)}, level far ground ends ${r.farHorizon.toFixed(1)}: ${(r.farSill - r.farDeckEdge).toFixed(1)} rows of deck, ${Math.max(0, r.farDeckEdge - r.farHorizon).toFixed(1)} of level ground beyond it`)
-  if (m.stats) console.log(`STANDING ${name}: ${m.stats.standingTriangles} triangles stand on the far world in one draw, ${m.stats.baseTriangles} of them bases; its ground is ${m.stats.groundTriangles}`)
+  if (m.stats) console.log(`STANDING ${name}: ${m.stats.standingTriangles} triangles stand on the far world in one draw, ${m.stats.baseTriangles} of them bases; its ground is ${m.stats.groundTriangles}. Its hills take ${m.stats.shade.sun?.toFixed(2)} of the sun in their shade: ${m.stats.shade.sweeps} sweeps so far, the longest stage ${m.stats.shade.longest?.toFixed(1)} ms`)
 }
 
 /** Seat the buggy at rest `distance` m off the opening, facing it (`face` 1 before the front, -1 behind), and wait until it is still. */

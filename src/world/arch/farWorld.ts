@@ -42,6 +42,8 @@ import type { ArchDestination, ArchSite } from './contract'
 export const FAR_WORLD_CELLS = 129
 /** Depth of sea, metres, that the depth map's byte range covers. */
 export const FAR_DEPTH_SPAN = 48
+/** Cells a side of the ground the hills' shade is swept over (farShade.ts): as many as the game's own (`weather/terrainShade.ts` SHADE_CELLS, which brings the renderer with it). */
+export const FAR_SHADE_CELLS = 256
 /** Sky table: azimuth steps round the horizon (the first is toward +x) and elevation rows. */
 export const FAR_SKY_AZ = 48
 export const FAR_SKY_EL = 14
@@ -109,6 +111,8 @@ export interface FarWorld {
    * is covered, by snow, a road, a shore or trees. The fourth is spare.
    */
   rocks: Uint8Array
+  /** The world's own ground at the middle of each of FAR_SHADE_CELLS cells a side, as `sampleShadeGround` takes it: what its hills' shade is swept over. */
+  shade: Float32Array
   /** Depth of the sea over each sample, 0 at or above the shore to 255 at FAR_DEPTH_SPAN metres. */
   depth: Uint8Array
   lowest: number
@@ -477,6 +481,8 @@ export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution 
     const low = farHeightAt(data, x, z)
     fine.heights[iz * FAR_FINE_SIDE + ix] = low + (farHeightAt(ground, x, z) - low) * own(ix, iz)
   }
+  const shade = new Float32Array(FAR_SHADE_CELLS * FAR_SHADE_CELLS), stride = full.size / FAR_SHADE_CELLS, first = (stride - full.size) / 2
+  for (let j = 0; j < FAR_SHADE_CELLS; j++) for (let i = 0; i < FAR_SHADE_CELLS; i++) shade[j * FAR_SHADE_CELLS + i] = farHeightAt(ground, first + i * stride, first + j * stride)
   timings.copy = now() - t
   yield 'copy'
 
@@ -622,7 +628,7 @@ export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution 
   timings.sky = now() - t
   const kind: FarLiquidKind = dry ? 'none' : lavaSea ? 'lava' : frozen ? 'ice' : 'water'
   return {
-    recipe: recipe.id, seed: dest.seed | 0, look, size, resolution: n, cell, heights: H, colors, rocks, depth,
+    recipe: recipe.id, seed: dest.seed | 0, look, size, resolution: n, cell, heights: H, colors, rocks, shade, depth,
     lowest: Number.isFinite(lowest) ? lowest : 0, highest: Number.isFinite(highest) ? highest : 0,
     liquid: {
       kind, level: seaLevel,
@@ -645,7 +651,7 @@ export function buildFarWorld(dest: ArchDestination, hour?: number, resolution =
 /** The buffers to hand over with a far world posted from a worker. */
 export function farWorldTransfers(w: FarWorld): ArrayBuffer[] {
   const { positions, normals, colors, indices } = w.standing
-  return [w.heights, w.colors, w.rocks, w.depth, w.plants, w.sky.dome, w.fine.heights, w.fine.colors, w.fine.rocks, positions, normals, colors, indices].map(a => a.buffer as ArrayBuffer)
+  return [w.heights, w.colors, w.rocks, w.shade, w.depth, w.plants, w.sky.dome, w.fine.heights, w.fine.colors, w.fine.rocks, positions, normals, colors, indices].map(a => a.buffer as ArrayBuffer)
 }
 
 const wrapTo = (i: number, side: number): number => ((i % side) + side) % side
