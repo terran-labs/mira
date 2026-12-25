@@ -44,7 +44,7 @@ cp "$Q/keep.jsonl" "$H/list"; for how in 'printf "{\"file\": \"b" >> "$Q/keep.js
   ok "nothing goes while it is not whole, and nobody begins a new one: $how" '[ -d "$O/whole" ] && grep -q "^nothing is removed, because the list" "$H/k-torn.txt" && grep -q "Nothing was changed" "$H/k-new.txt"'; cp "$H/list" "$Q/keep.jsonl"; done
 keep --by thread-two --release bundles/x-dist.tgz -- done > "$H/k-other.txt"; ok 'nobody releases what another thread keeps' 'grep -q "is not kept by thread-two, but by thread-one" "$H/k-other.txt"'
 keep --by thread-one --release bundles/x-dist.tgz -- done > "$H/k-free.txt"; ok 'and the thread that keeps it does' 'grep -q "^1 released by thread-one" "$H/k-free.txt" && keep | grep -q "^1 files are kept"'
-rm "$H/elsewhere"; mv "$H/mira-builds/not-ours" "$H/elsewhere"; rm -r "$H/mira-builds"
+chflags -R nouchg "$H"; rm "$H/elsewhere"; mv "$H/mira-builds/not-ours" "$H/elsewhere"; rm -r "$H/mira-builds"  # what is still kept is locked
 tidy --look > "$H/look.txt"; ok '--look names what would go and removes nothing' 'grep -q "^would remove 2 folders" "$H/look.txt" && [ -d "$O/whole" ] && [ ! -e "$Q/tidied.tsv" ]'
 printf '#!/bin/bash\nexit 1\n' > "$H/bin/lsof"; chmod +x "$H/bin/lsof"; tidy > "$H/deaf.txt"; rm "$H/bin/lsof"
 ok 'nothing goes when lsof does not answer' 'grep -q "^removed 0 folders" "$H/deaf.txt" && grep -q "lsof did not answer.: 3" "$H/deaf.txt" && [ -d "$O/whole" ]'
@@ -110,7 +110,13 @@ touch -t "$(date -v-20M +%Y%m%d%H%M)" "$B/${YOUNG:0:9}/dist/build.json" "$B/${YO
 ok 'of thirteen young ones that nobody names the three oldest go, and an old one' '! there "${M_N[1]}" && ! there "${M_N[2]}" && ! there "${M_N[3]}" && there "${M_N[4]}" && there "$YOUNG" && grep -q "^removed 4 builds.*within the limits.: 10" "$H/b-ten.txt" && [ ! -e "$B/${SHUT:0:9}" ]'
 echo '{"at": 1, "home": 9, "kinds": {"mira-builds": 9}}' > "$Q/space.json"; touch "$B/${M_N[12]:0:9}/dist/build.json"; tidy > "$H/b-full.txt"
 ok 'while all of them take too much all go that may, but none of the last ten minutes' '! there "${M_N[4]}" && ! there "$YOUNG" && there "${M_N[12]}" && grep -q "^removed 9 builds" "$H/b-full.txt"'
-ok 'and those with a reason to stay do, whatever the limit says' 'there "$IN_LEDGER" && there "$ON_BRANCH" && there "$WHOLE" && there "$OPENED" && there "$LINKED" && there "$TRIED" && there "$LOOSE"'; rm "$Q/space.json"
+ok 'and those with a reason to stay do, whatever the limit says' 'there "$IN_LEDGER" && there "$ON_BRANCH" && there "$WHOLE" && there "$OPENED" && there "$LINKED" && there "$TRIED" && there "$LOOSE"'
+# Two of three go for the limit of 3 MB. The next run does not remove as much again for the same old measurement.
+for n in 1 2 3; do M_N[$n]=$(commit "big $n"); built "${M_N[$n]}" 1; head -c 2097152 /dev/zero > "$B/${M_N[$n]:0:9}/dist/a.js"; touch -t "$(date -v-"$((60 - n))"M +%Y%m%d%H%M)" "$B/${M_N[$n]:0:9}/dist/build.json" "$B/${M_N[$n]:0:9}"; done
+echo '{"at": 1, "home": 0.00586, "kinds": {"mira-builds": 0.00586}}' > "$Q/space.json"; echo '{"builds_gib": 0.003}' > "$H/mira-runner/limits.json"; tidy > /dev/null; tidy > "$H/b-again.txt"
+ok 'and no more than the limit asks for, also before our home folder is measured again' '! there "${M_N[1]}" && ! there "${M_N[2]}" && there "${M_N[3]}" && grep -q "^removed 0 builds" "$H/b-again.txt"'
+bash "$HERE/nexus-build.sh" "${M_N[3]}" > "$H/b-wanted.txt" 2>&1; ok 'one that is asked for again is a new one from then on' '[ "$(tail -1 "$H/b-wanted.txt")" = "$B/${M_N[3]:0:9}" ] && [ $(($(date +%s) - $(stat -f %m "$B/${M_N[3]:0:9}"))) -lt 60 ]'
+rm "$Q/space.json" "$H/mira-runner/limits.json"
 # A folder whose job has just ended stays, however old its files are.
 made ended-now; touch "$R/ended-now.tgz"; tidy > "$H/ended.txt"; ok 'the folder of a job that has just ended stays, however old its files are' '[ -e "$O/ended-now" ]'; old ended-now; tidy > /dev/null; ok 'and goes ten minutes later' '[ ! -e "$O/ended-now" ]'
 # Two caches of ours, and what our home folder holds. The packages of a build are clones: `du` would count them each time.
@@ -133,4 +139,4 @@ rm -f "$Q"/waiting/*.json "$Q"/running/*.json; cp "$HERE"/*.py "$H/mira-runner/"
 python3 -I "$H/mira-runner/nexus-queue.py" work --hours 0.02 --memory 40 > "$H/work.log" 2>&1; wait
 ok 'the worker starts it' '[ ! -e "$O/late" ] && [ ! -e "$O/open" ] && grep -q "^removed" "$H/work.log"'
 export HOME="$REAL_HOME"
-if [ "$F" = 0 ]; then rm -rf "$H"; echo "TIDY TEST PASS $T/$T"; else echo "scratch $H"; echo "TIDY TEST FAIL $((T - F))/$T"; exit 1; fi
+chflags -R nouchg "$H"; if [ "$F" = 0 ]; then rm -rf "$H"; echo "TIDY TEST PASS $T/$T"; else echo "scratch $H"; echo "TIDY TEST FAIL $((T - F))/$T"; exit 1; fi

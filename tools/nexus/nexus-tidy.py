@@ -25,7 +25,7 @@ it, and when something of ours uses it or links to it. What was packed there by 
 node_modules is not noticed, and goes with it. A job that puts the folder together from a variable, as in
 `~/mira-builds/$1` or join(home, 'mira-builds', sha), keeps only the builds whose commit stands somewhere in what it says.
 
-An archive over 10 MB loses its pictures and clips 48 hours after its job ended (`pictures_hours`; the owner, 24 December 2026), and nothing else:
+An archive over 10 MB loses its pictures and clips 12 hours after its job ended (`pictures_hours`; the owner, 24 December 2026), and nothing else:
 PICTURES below are the endings that go. Hours in which no worker ran do not count. The rest is then <id>.no-pictures.tar.gz, and <id>.tgz is gone,
 so a job that did not say what it needs stops with "no such file" and does not compare nothing with nothing. PICTURES-REMOVED.txt, the first file in
 it, lists what went and how the job was asked for, and ~/mira-queue/pictures-removed.tsv has the old sha256. One stays whole when a thread keeps it,
@@ -383,6 +383,8 @@ def tidy_builds(going, look):
                 continue
             time.sleep(float(os.environ.get('NEXUS_TIDY_REST_S') or 3))  # some 8,000 files each, and macOS reports every one
         gone, freed = gone + 1, freed + size
+    if not look:
+        nexus_space.freed(BUILDS.name, freed / 2**30)
     print(f"{'would remove' if look else 'removed'} {gone} builds, {freed / 2**30:.2f} GiB, of {len(made)}, and stay: {kept or 'none'}")
 
 
@@ -398,10 +400,21 @@ def records():
                 yield f.stem, None
 
 
-def who_unpacks(jid):
-    """The job that needs this result, or None. One that was added before the queue asked for the needs is read for the id."""
-    older = {name: text for name, _, _, text, _ in jobs()}
-    return next((name for name, job in records() if job is None or jid in (job['needs'] if 'needs' in job else older.get(name, jid))), None)
+def needed():
+    """The results that waiting and running jobs need, and a job that may need any of them, or None. One that was added before the queue asked for
+    the needs is read for them: when it speaks of the queue's folder and names no result, it may need any."""
+    older = {name: (text, unsure) for name, _, _, text, unsure in jobs()}
+    ids, any_of_them = set(), None
+    for name, job in records():
+        if job and 'needs' in job:
+            ids |= set(job['needs'])
+            continue
+        text, unsure = older.get(name, ('', True))
+        named = set(re.findall(nexus_keep.RESULT, text))
+        ids |= named
+        if unsure or not named and re.search(r'mira-queue|nexus-(?:queue|result)\.py', text):
+            any_of_them = name
+    return ids, any_of_them
 
 
 def pictures_in(archive):
@@ -461,13 +474,13 @@ def tidy_archives(look):
         s = os.lstat(f)
         return s.st_size > BIG and not f.is_symlink() and re.fullmatch(nexus_keep.RESULT, f.stem) and nexus_space.open_since(max(s.st_mtime, s.st_ctime)) > THIN_S
     old = [f for f in sorted(RESULTS.glob('*.tgz'), key=lambda f: f.lstat().st_mtime) if is_old(f)]
-    held, count, freed, stay, ready = nexus_keep.kept(), 0, 0, {}, []
+    held, need, count, freed, stay, ready = nexus_keep.kept(), needed(), 0, 0, {}, []
 
     def stays_whole(why):
         stay[why] = stay.get(why, 0) + 1
 
-    def in_need(f, held):
-        return 'kept by a thread' if f.name in held else 'needed by a job' if who_unpacks(f.stem) else ''
+    def in_need(f):
+        return 'kept by a thread' if f.name in held else 'needed by a job' if f.stem in need[0] else f'{need[1]} may need any' if need[1] else ''
 
     def asked_for(f):
         """What its job was asked for, or None when it can not be made again."""
@@ -483,7 +496,7 @@ def tidy_archives(look):
             break
         new = RESULTS / f'.{f.name}.thin'  # a dot first: no `*.tgz` finds it
         try:
-            was, why = as_it_is(f), in_need(f, held)
+            was, why = as_it_is(f), in_need(f)
             asked = None if why else asked_for(f)
             if not why and asked is None:
                 why = 'its commit is no longer here'
@@ -506,12 +519,12 @@ def tidy_archives(look):
     with nexus_keep.locked():
         read.clear()
         try:
-            held = nexus_keep.kept()
+            held, need = nexus_keep.kept(), needed()
         except (OSError, ValueError, KeyError):
             held = {f.name for f, *_ in ready}
         for f, new, was, pictures, sha in ready:
             try:
-                why = in_need(f, held) or ('changed meanwhile' if as_it_is(f) != was else '')
+                why = in_need(f) or ('changed meanwhile' if as_it_is(f) != was else '')
                 if why:
                     stays_whole(why)
                     continue
@@ -582,7 +595,10 @@ def main():
     packed = archives() if old else {}
     for p in old:
         try:
+            known = len(now)
             why, size = tidy(p, packed.get(p.name), going, stays, now, look)
+            if len(now) > known and now[p.name] != stays.get(p.name) and not look:  # it took reading a whole archive, and a run may be cut off
+                note.write_text(json.dumps({**stays, **now}))
         except OSError as e:  # a file that went away meanwhile, a delete that is refused: this one, and not the others after it
             print(f'{p.name}: {e}')
             why = 'an error'
@@ -599,6 +615,8 @@ def main():
             step()
         except (OSError, subprocess.SubprocessError, ValueError) as e:
             print(f'{name}: {e}')
+    if not look:
+        nexus_space.freed(OUT.name, freed / 2**30)
     print(f"{'would remove' if look else 'removed'} {gone} folders, {freed / 2**30:.2f} GiB; {len(old)} were old enough, and stay: {kept or 'none'}")
     measured(whole)
 

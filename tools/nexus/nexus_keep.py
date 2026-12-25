@@ -9,13 +9,19 @@ waiting job needs (`add --needs`), loses nothing. One that has lost them is call
 
 A file is a result, `<job id>.tgz` or `<job id>.txt`, where a job id alone is its archive, or a file that lies right in one of FOLDERS, such as
 `bundles/x-dist.tgz`. All of them are taken or none: when one is missing, is another one or is reached through a link, that is said, nothing is
-written, and the command ends 1. Take ended 0 as the promise, not the text. ~/mira-queue/keep.jsonl is only ever added to, so a new version of
+written, and the command ends 1. Take ended 0 as the promise, not the text.
+
+A kept file is locked (`chflags uchg`) until the last thread has released it, so an upload under its name, `mv` and `rm` end with "Operation not
+permitted". It can be read and unpacked as before. `cp -p` takes the lock along to the copy, and `chflags nouchg <copy>` takes it off there.
+
+~/mira-queue/keep.jsonl is only ever added to, so a new version of
 the queue finds what the old one was told. nexus-tidy.py removes nothing at all while there is no such list or it is not whole."""
 import fcntl
 import hashlib
 import json
 import os
 import re
+import stat
 import sys
 import time
 from contextlib import contextmanager
@@ -64,6 +70,15 @@ def place(name):
     return HOME / name if '/' in name else RESULTS / name
 
 
+def is_locked(path):
+    return bool(os.lstat(path).st_flags & stat.UF_IMMUTABLE)
+
+
+def lock(path, on=True):
+    flags = os.lstat(path).st_flags
+    os.chflags(path, flags | stat.UF_IMMUTABLE if on else flags & ~stat.UF_IMMUTABLE)
+
+
 def sha256(path):
     with open(path, 'rb') as f:
         return hashlib.file_digest(f, 'sha256').hexdigest() if hasattr(hashlib, 'file_digest') else hashlib.sha256(f.read()).hexdigest()
@@ -73,7 +88,7 @@ def show(held):
     for name in sorted(held):
         for by, said in held[name].items():
             here = place(name)
-            wrong = '' if here.is_file() and here.stat().st_size == said['size'] else '  NOT AS IT WAS'
+            wrong = '  NOT AS IT WAS' if not here.is_file() or here.stat().st_size != said['size'] else '' if is_locked(here) else '  not locked: keep it once more'
             print(f"{name}  {said['sha256']}  {said['size']}  by {by}  {time.strftime('%Y-%m-%d %H:%M', time.localtime(said['at']))}  {said['why']}{wrong}")
     print(f"{len(held)} files are kept, {sum(max(s['size'] for s in who.values()) for who in held.values()) / 2**30:.2f} GiB")
 
@@ -94,7 +109,7 @@ def main(args):
         sys.exit(__doc__)
     with locked():
         try:
-            held, wrong, new = kept() if LIST.exists() or written() else {}, [], []
+            held, wrong, new, fresh = kept() if LIST.exists() or written() else {}, [], [], []
         except (OSError, ValueError, KeyError) as e:  # a new list would forget what others keep
             sys.exit(f'{LIST} is gone or not whole ({e}). Nothing was changed, and nothing is removed while it is so. Tell the queue lead')
         for said in names:
@@ -115,11 +130,20 @@ def main(args):
             if os.path.realpath(path) != os.path.join(os.path.realpath(HOME), path.relative_to(HOME)):
                 wrong.append(f'{name} is reached through a link')
                 continue
+            try:
+                if not is_locked(path):  # before it is read, so that what is promised is what nobody can change any more
+                    lock(path)
+                    fresh.append(path)
+            except OSError as e:
+                wrong.append(f'{name} cannot be locked: {e}')
+                continue
             is_now = sha256(path)
             if sha and sha != is_now:
                 wrong.append(f'{name} is another file: {is_now}')
             new.append({'file': name, 'sha256': is_now, 'size': path.stat().st_size, 'by': by, 'at': time.time(), 'why': why})
         if wrong:
+            for path in fresh:
+                lock(path, False)
             sys.exit('\n'.join([*wrong, f'nothing was changed, for none of the {len(names)}']))
         with open(LIST, 'a') as f:
             f.write(''.join(json.dumps(n) + '\n' for n in new))
@@ -127,6 +151,9 @@ def main(args):
             os.fsync(f.fileno())
         LOCK.write_text(str(len(LIST.read_text().splitlines())))  # after the list: a number that is too small does no harm
         held = kept()
+        for path in {place(n['file']) for n in new if release and n['file'] not in held}:
+            if path.is_file():
+                lock(path, False)
     if release:
         print(f"{len(new)} released by {by}; still kept by others: {' '.join(n['file'] for n in new if n['file'] in held) or 'none'}")
     else:

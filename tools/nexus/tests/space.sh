@@ -31,8 +31,12 @@ ok('a film may write more than a run', 'the 1 that run may still write 4' in s.s
 free(31); ok('once stopped it has to be better than the limit', s.stops() == '' and 'and 32 have to be' in s.stops(stopped=True))
 free(200); home(141); ok('nothing starts while our home folder holds more than its limit', s.stops() == 'our home folder holds 141 GiB, and 140 is the most')
 home(139); ok('and not again before it is well under it', s.stops() == '' and '138 is the most' in s.stops(stopped=True))
-home(100, ago=5 * 3600); ok('a measurement of five hours ago counts as none, after the worker had ten minutes for a new one', s.stops(up=60) == '' and 'nobody has measured' in s.stops(up=601))
-s.SIZES.write_text('{"at": '); ok('and so does half of one', 'nobody has measured' in s.stops(up=601)); home(100)
+home(100, ago=5 * 3600); ok('a measurement of five hours ago counts as none, after the worker had ten minutes for a new one', s.stops(up=60) == '' and 'was last measured at' in s.stops(up=601))
+s.SIZES.write_text('{"at": '); ok('and so does half of one', 'has never been measured' in s.stops(up=601))
+(h / 'shut').mkdir(mode=0); (h / 'big').write_bytes(bytes(5 << 20)); known = s.measure()
+ok('a folder that nobody may open is named and counts as nothing, and the rest is measured', known['shut'] == ['shut'] and 0.004 < known['home'] < 0.02 and 'nobody may open it: shut' in s.by_size() and s.stops(up=601) == '')
+(h / 'shut').rmdir(); s.freed('big', 0.004); ok('what the cleaning removed is taken off until the next measurement', abs(known['home'] - 0.004 - s.sizes()['home']) < 1e-6 and s.sizes()['kinds']['big'] < 0.002)
+(h / 'big').unlink(); home(100)
 s.SETTINGS.write_text('{"free_gib": 40}'); free(35); ok('each machine has limits of its own', '40 have to be' in s.stops())
 for text in ('{"free_gib": ', '[]', '{"free_gib": "many"}'):
     s.SETTINGS.write_text(text); ok(f'nothing starts while they cannot be read: {text}', 'cannot be read' in s.stops())
@@ -83,4 +87,4 @@ ok 'a cleaning that hangs is ended, and the job beside it is not touched' '[ "$(
 echo 'raise SystemExit("no")' > "$H/mira-runner/nexus-tidy.py"; J after 1; ( seen '[ -e "$Q/done/after.json" ]'; queue drain ) & queue work --hours 0.01 --memory 40 > "$H/fails.log"; wait
 ok 'nor by one that fails' '[ "$(rc after)" = 0 ]'
 export HOME="$REAL_HOME"
-if [ "$F" = 0 ]; then rm -rf "$H"; echo "SPACE TEST PASS $T/$T"; else echo "scratch $H"; echo "SPACE TEST FAIL $((T - F))/$T"; exit 1; fi
+chflags -R nouchg "$H"; if [ "$F" = 0 ]; then rm -rf "$H"; echo "SPACE TEST PASS $T/$T"; else echo "scratch $H"; echo "SPACE TEST FAIL $((T - F))/$T"; exit 1; fi

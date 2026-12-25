@@ -27,7 +27,7 @@
         pass on, and a mark does not go along. Under the same name on the same branch none of this is needed: `add`
         alone replaces the older one. Do not `drop` it first, or its place is gone
         `add --needs <id>[,<id>...] ...` names the older results that the job unpacks, or `none`. They stay whole until it has ended; every
-        other one over 10 MB loses its pictures after two days and is then called <id>.no-pictures.tar.gz. An id that stands in the command
+        other one over 10 MB loses its pictures after twelve hours and is then called <id>.no-pictures.tar.gz. An id that stands in the command
         or in a script it names counts by itself. Without either, a job that speaks of ~/mira-queue is refused, because it may need any
   list                  every job in the order it will start, its state and its last line
   stale [tips file]     waiting jobs that probably need not run: on a commit that is no longer a branch's tip,
@@ -668,6 +668,10 @@ def show():
     disk = nexus_space.stops([slot_kind(j) for j in jobs(RUNNING) if 'type' in j])
     if disk:
         print(f'no job starts in any lane, because the disk is short: {disk}. Say `space` for more')
+    try:
+        nexus_keep.kept()
+    except (OSError, ValueError, KeyError) as e:
+        print(f'nothing is cleaned, because the list of what threads keep is missing or not whole: {type(e).__name__} {e}')
     try:
         empties = json.loads(EMPTIES.read_text())
         if time.time() - empties['seen'] < 10:

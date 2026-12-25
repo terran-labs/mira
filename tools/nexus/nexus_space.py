@@ -25,7 +25,7 @@ SETTINGS = HOME / 'mira-runner/limits.json'  # each machine its own; install-run
 SIZES = ROOT / 'space.json'  # what our home folder held when nexus-tidy.py last measured it
 TOLD = ROOT / 'space-told'  # what `news` said last
 OPEN = ROOT / 'open.json'  # when a worker ran: [[from, to], ...]
-LIMITS = {'free_gib': 30, 'free_percent': 15, 'home_gib': 140, 'builds_gib': 8, 'builds_most': 10, 'builds_hours': 2, 'folder_minutes': 10, 'pictures_hours': 48}
+LIMITS = {'free_gib': 30, 'free_percent': 15, 'home_gib': 140, 'builds_gib': 8, 'builds_most': 10, 'builds_hours': 2, 'folder_minutes': 10, 'pictures_hours': 12}
 # GiB that a job may write before it ends: its checkout, its folder, the archive of that, a browser's own files. Set high and not measured.
 WRITES = {'suite': 1, 'capture': 1, 'film': 4, 'run': 1, 'fast': 1, 'rest': 1, 'cost': 1}
 AGAIN_GIB = 2  # so much better than the limit it has to be before jobs start again, or they would stop and start by turns
@@ -83,7 +83,7 @@ def stops(running=(), stopped=False, up=0):
                 if known['home'] > most - better:
                     return f"our home folder holds {known['home']:.0f} GiB, and {most - better:.0f} is the most"
             elif up > MEASURE_S:
-                return f'nobody has measured our home folder for {KNOWN_S / 3600:.0f} hours'
+                return 'our home folder ' + (f"was last measured at {time.strftime('%H:%M on %d %B', time.localtime(known['at']))}, and that is too long ago" if known else 'has never been measured')
         writes = sum(WRITES[k] for k in running)
         if running and free - writes < floor:
             return f'{free:.1f} of {total:.0f} GiB are free, the {len(running)} that run may still write {writes}, and {floor:.0f} have to stay free'
@@ -143,26 +143,41 @@ def measure():
     """What each thing in our home folder takes, in GiB. The packages of a build and of a checkout are clones of those in mira-nm and take no
     room of their own, but `du` counts them each time: on 24 December 2026 it saw 157 GiB of builds where there were 20."""
     cloned = [p for p in (HOME / 'mira-builds', HOME / 'mira-wt.noindex') if p.is_dir()]
-    found = {}
+    found, shut = {}, []  # one that nobody may open counts as nothing and is named: it must not stop every job of everybody
     for some, options in (([p for p in HOME.iterdir() if p not in cloned], []), (cloned, ['-I', 'node_modules'])):
         said = subprocess.run(['du', '-skx', *options, '--', *map(str, some)], capture_output=True, text=True, errors='replace', timeout=900).stdout if some else ''
         for line in said.splitlines():
             size, _, path = line.partition('\t')
             found[path] = int(size) / 2**20
-        lost = [p for p in some if str(p) not in found and os.path.lexists(p)]
-        if lost:
-            raise OSError(f'du says nothing of {lost[0]}')
-    known = {'at': time.time(), 'home': sum(found.values()), 'kinds': {os.path.basename(p): round(s, 2) for p, s in sorted(found.items(), key=lambda x: -x[1])}}
+        shut += [p.name for p in some if str(p) not in found and os.path.lexists(p)]
+    if not found:
+        raise OSError('du says nothing of our home folder')
+    known = {'at': time.time(), 'home': sum(found.values()), 'shut': sorted(shut), 'kinds': {os.path.basename(p): round(s, 5) for p, s in sorted(found.items(), key=lambda x: -x[1])}}
+    remember(known)
+    return known
+
+
+def remember(known):
     draft = SIZES.with_name(f'.space.json.{os.getpid()}')
     draft.write_text(json.dumps(known))
     os.replace(draft, SIZES)
-    return known
+
+
+def freed(name, gib):
+    """nexus-tidy.py removed so much of this folder. Until the next measurement the old numbers would have it remove as much again."""
+    known = sizes()
+    if gib and name in known.get('kinds', {}):
+        gib = min(gib, known['kinds'][name])
+        known['kinds'][name] -= gib
+        known['home'] -= gib
+        remember(known)
 
 
 def by_size(most=12):
     """The largest things in our home folder, for whoever has to decide what goes."""
-    kinds = sizes().get('kinds', {})
-    return ', '.join(f'{name} {size:.1f}' for name, size in list(kinds.items())[:most]) or 'not measured'
+    known = sizes()
+    shut = f"; not counted, because nobody may open it: {' '.join(known['shut'][:3])}" if known.get('shut') else ''
+    return (', '.join(f'{name} {size:.1f}' for name, size in list(known.get('kinds', {}).items())[:most]) or 'not measured') + shut
 
 
 def change(more):
