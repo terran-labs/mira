@@ -8,6 +8,7 @@ import {
   BANK_FAR_REACH, BANK_LOOKS, BANK_NEAR_CELL, BANK_NEAR_REACH, type BankHit, type BankSources, LavaBankField,
   bankAllowsPlant, bankAt, bankLookNow, bankMarginNow, bankSample, bankStyleNow,
 } from '../../src/world/terrain/lavaBanks'
+import { landMap } from '../../src/world/weather/terrainShade'
 import { type BankGround, LavaBankRocks, bankContact, plantBankStones, rockShareNow } from '../../src/world/terrain/LavaBankRocks'
 import { KEPT_SWEEP_FRAMES, RETIRE_FRAMES, type RetireRenderer, clearRetired, freeRetired } from '../../src/core/retire'
 import { EMBER_MAX, LavaBankEmbers, emberAt, emberShareNow, emberSites } from '../../src/world/terrain/LavaBankEmbers'
@@ -81,7 +82,8 @@ describe('the rolling field', () => {
         builder.setShaderStage('fragment')
         builder.flowStagesNode(bankSample(vec2(0, 0), float(47)), 'vec4')
         const textures = builder.uniforms.fragment.filter(u => u.type === 'texture').map(u => u.node.value)
-        expect(textures).toEqual([field.texture])
+        // WebGPU reads the field through the hill shade's sampler, which the lit ground binds anyway (core/sharedSampler.ts).
+        expect(textures.filter(t => t !== landMap.value)).toEqual([field.texture])
       }
     } finally {
       field.dispose()

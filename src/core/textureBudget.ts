@@ -15,6 +15,9 @@
  *    fit beside the ground's other textures (world/Environment.ts). A device granted 16 draws
  *    Ultra with three cascades, as Cinematic does, and the ground keeps every texture of its own.
  *
+ * Samplers, which say how a texture is read, are a limit of their own, and that one stays at 16: every filtered texture
+ * brings one unless it reads through another's (core/sharedSampler.ts). At 17 the ground is not drawn either (#926).
+ *
  * The counts are held by tests/core/texture-budget-772.test.ts, which builds every ground variant
  * in the real lit scene and fails when the ground needs more than these numbers allow.
  */
@@ -39,6 +42,12 @@ export const GROUND_TEXTURES_BESIDE_CASCADES = 13
  * the live bind group layout 13; 13 - 9 = 4. The phone variant agrees: 9 offline, 13 live, beside 2.
  */
 export const LIVE_ONLY_TEXTURES = 4
+
+/** Samplers a fragment shader may bind (maxSamplersPerShaderStage). Every device grants this many, and we ask for no more. */
+export const SAMPLERS_PER_SHADER = 16
+
+/** Every texture only a live renderer binds is a filtered one, with a sampler of its own. */
+export const LIVE_ONLY_SAMPLERS = LIVE_ONLY_TEXTURES
 
 /** The most sun shadow cascades any level compiles (world/Environment.ts QUALITY, desktop Ultra). */
 export const MAX_SUN_CASCADES = 4
