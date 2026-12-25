@@ -9,7 +9,8 @@ import type { Whereabouts } from '../meet'
 import { smooth, type Coat } from '../worldFauna/sculpt'
 import { blueFootedBooby } from './blueFootedBooby'
 import { answerDelay, displayLength } from './boobyFeet'
-import { circuit, type SandSeat, type Shore } from './shore'
+import { flight, weave, type Look } from './flight'
+import type { SandSeat, Shore } from './shore'
 import { whiteTern, type TernPose } from './whiteTern'
 
 export const notices = 16
@@ -28,7 +29,7 @@ export function beside(shore: Shore, animal: string, size: number): (Whereabouts
     const heading = (a.heading + b.heading) / 2
     return {
       x: middle(a.x, b.x), y: (a.y + b.y) / 2, z: middle(a.z, b.z),
-      hx: Math.cos(heading), hz: Math.sin(heading), tall: .56, keep: 5, long: 1.9, herd: [shore.perch],
+      hx: Math.cos(heading), hz: Math.sin(heading), tall: .56, keep: 5, long: 1.9, herd: [shore.perch, ...shore.pairs.slice(1).flat()],
     }
   }
   if (animal !== 'lagoon-tern') return
@@ -60,7 +61,23 @@ function glance(root: Group, a: number, people: readonly WorldPerson[], size: nu
   return .83 * sum / Math.max(1, weight)
 }
 
-export function dancer(coat: Coat, answer: boolean) {
+/** One bird of the beach. `place` puts it where it is at room time `t` and says whether this shore has it at all.
+ * `pose` moves its joints, and is asked only for a bird that is drawn. */
+export interface Resident {
+  place(shore: Shore, t: number, size: number, look?: Look): boolean
+  pose(shore: Shore, t: number, size: number, people: readonly WorldPerson[], look?: Look): void
+}
+
+/** One pair dances at a time, the next begins when it has finished. */
+const slot = displayLength + answerDelay + 1
+
+/** 0 by day, 1 in the dark. */
+export function night(x: number, t: number, size: number) {
+  sunDirection(hourWhere(x, size, t), sunTilt.value, 0, sun, currentDeclination(t))
+  return 1 - smooth(sun[1], -.12, .1)
+}
+
+export function dancer(coat: Coat, answer: boolean, pair = 0) {
   const root = new Group()
   root.name = 'Blue-footed booby'
   root.userData.onLegs = true
@@ -68,58 +85,78 @@ export function dancer(coat: Coat, answer: boolean) {
   return {
     root, model, kind: 'booby', label: root.name,
     fit: [0, 1.5, 7].map(display => () => model.pose({ display }, display)),
-    move(shore: Shore, t: number, size: number, people: readonly WorldPerson[]) {
-      const seat = shore.pair[answer ? 1 : 0]
-      stand(root, seat)
-      sunDirection(hourWhere(shore.pair[0].x, size, t), sunTilt.value, 0, sun, currentDeclination(t))
-      const sleep = 1 - smooth(sun[1], -.12, .1)
-      const display = mod(t, displayLength + answerDelay + 11)
-      const look = glance(root, seat.heading, people, size) + (answer ? -.25 : .25) + .1 * Math.sin(1.7 * t)
-      model.pose({ display, answer, sleep, look }, t)
+    place(shore: Shore) {
+      const seats = shore.pairs[pair]
+      if (seats) stand(root, seats[answer ? 1 : 0])
+      return !!seats
+    },
+    pose(shore: Shore, t: number, size: number, people: readonly WorldPerson[]) {
+      const { heading } = shore.pairs[pair][answer ? 1 : 0], round = shore.pairs.length * slot
+      const display = mod(t - pair * slot, Math.max(round, slot + 10))
+      const look = glance(root, heading, people, size) + (answer ? -.25 : .25) + .1 * Math.sin(1.7 * t + pair)
+      model.pose({ display, answer, sleep: night(shore.pair[0].x, t, size), look }, t)
     },
   }
 }
 
-export function tern(coat: Coat, flying: boolean) {
-  const root = new Group()
+/** The tern on its lookout by the water, or with `bird` that one of the flock. */
+export function tern(coat: Coat, bird?: number) {
+  const root = new Group(), flying = bird !== undefined
   root.name = 'White tern'
   root.userData.onLegs = !flying
-  const model = whiteTern(coat, root)
+  const model = whiteTern(coat, root), f = flight()
   const p: TernPose = {
     onSand: !flying, spread: +flying, level: +flying, legs: +!flying, grip: +!flying, tail: flying ? .8 : 0,
     flex: 0, tuck: 0, flap: 0, dihedral: .1, tailTwist: 0, tailPitch: 0,
     headYaw: 0, headPitch: 0, stride: 0, beak: 0,
   }
+  function perched(shore: Shore, t: number, size: number, people: readonly WorldPerson[]) {
+    const s = mod(t, 17)
+    p.preen = smooth(s, 5, 6.4) * (1 - smooth(s, 8, 9.4))
+    p.headPitch = .04 + .06 * Math.sin(2.2 * t)
+    p.headYaw = .24 * Math.sin(1.2 * t) + glance(root, shore.perch.heading, people, size)
+  }
+  function winging(i: number, t: number, size: number, people: readonly WorldPerson[], look?: Look) {
+    const speed = Math.hypot(f.vx, f.vz), slow = 1 - smooth(speed, 1.5, 4.5)
+    // The wingbeats ease out as the bird gives up height. Hanging in one place takes all of them.
+    const beat = turn * (mod(t, 1) * 5 + i * .37)
+    const effort = 1 - (1 - smooth(f.vy, -.95, .8)) * (1 - slow)
+    p.flap = .88 * effort * Math.sin(beat)
+    p.strokeSpeed = effort * Math.cos(beat)
+    p.flex = .25 * effort * (1 - Math.cos(beat))
+    p.legs = .3 * slow
+    p.tail = .8 + .2 * slow
+    p.tailTwist = -.35 * root.rotation.x
+    p.headYaw = .15 * (1 - f.attention) + glance(root, f.heading, people, size) * (1 - f.attention)
+    p.headPitch = .2 + .1 * Math.sin(1.1 * t + i)
+    const guest = f.attention > 0 ? people.find(o => o.id === look?.who) : undefined
+    if (!guest) return
+    // Eye to eye with the visitor, wherever the car goes meanwhile.
+    const dx = wrapDelta(root.position.x, guest.x, size), dz = wrapDelta(root.position.z, guest.z, size)
+    const far = Math.max(1, Math.hypot(dx, dz)), down = Math.atan2(Math.max(0, root.position.y - guest.y - .6), far)
+    p.headYaw += f.attention * .9 * (dz * Math.cos(f.heading) - dx * Math.sin(f.heading)) / far
+    p.headPitch += f.attention * (Math.min(.75, down) - p.headPitch)
+  }
   return {
     root, model, kind: 'lagoon-tern', label: root.name,
     fit: [-.88, 0, .88].map(flap => () => model.pose({ ...p, flap: flying ? flap : 0 }, 0)),
-    move(shore: Shore, t: number, size: number, people: readonly WorldPerson[]) {
-      let heading = shore.perch.heading
-      if (!flying) {
+    place(shore: Shore, t: number, size: number, look?: Look) {
+      if (bird === undefined) {
         stand(root, shore.perch, -model.perch.y)
-        const s = mod(t, 17)
-        p.preen = smooth(s, 5, 6.4) * (1 - smooth(s, 8, 9.4))
-        p.headPitch = .04 + .06 * Math.sin(2.2 * t)
-      } else {
-        // Roll into the circle. Two low passes and two climbs per lap,
-        // with the wingbeats easing out as the bird gives up height.
-        const omega = turn / 11
-        const a = mod(t, 11) * omega
-        heading = a + Math.PI / 2
-        const lift = Math.sin(2 * a), climb = Math.cos(2 * a)
-        const x = shore.lagoon.x + circuit * Math.cos(a), z = shore.lagoon.z + circuit * Math.sin(a)
-        root.position.set(wrapCoord(x, size), shore.sea + 4.5 + 1.25 * lift, wrapCoord(z, size))
-        const bank = Math.atan(circuit * omega * omega / 9.81)
-        root.rotation.set(bank, -heading, Math.atan(2.5 * climb / circuit), 'YZX')
-        const beat = turn * mod(t, 1) * 5
-        const effort = smooth(climb, -.75, .65)
-        p.flap = .88 * effort * Math.sin(beat)
-        p.strokeSpeed = effort * Math.cos(beat)
-        p.flex = .25 * effort * (1 - Math.cos(beat))
-        p.tailTwist = -.35 * bank
-        p.headPitch = .2 + .12 * lift
+        return true
       }
-      p.headYaw = (flying ? .15 : .24 * Math.sin(1.2 * t)) + glance(root, heading, people, size)
+      if (look?.birds.includes(bird)) look.at(bird, t, f)
+      else weave(bird, t, f)
+      const { sky } = shore, speed = Math.hypot(f.vx, f.vz)
+      root.position.set(wrapCoord(sky.x + f.x, size), sky.y + f.y, wrapCoord(sky.z + f.z, size))
+      // It rolls into its turns by what they pull.
+      const pull = f.az * Math.cos(f.heading) - f.ax * Math.sin(f.heading)
+      root.rotation.set(Math.atan(pull / 9.81), -f.heading, Math.atan(f.vy / Math.hypot(speed, 3)), 'YZX')
+      return true
+    },
+    pose(shore: Shore, t: number, size: number, people: readonly WorldPerson[], look?: Look) {
+      if (bird === undefined) perched(shore, t, size, people)
+      else winging(bird, t, size, people, look)
       model.pose(p, t)
     },
   }

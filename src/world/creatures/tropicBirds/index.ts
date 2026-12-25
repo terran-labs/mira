@@ -17,10 +17,12 @@ import { registerWildlifeSource } from '../../wildlifeRegistry'
 import { newShielded, SeaFields, type SeaFrame } from '../seaFauna/family'
 import { isTropicSea } from '../seaFauna/world'
 import type { WorldFaunaContext } from '../worldFauna'
-import { FaunaBatch } from '../worldFauna/batch'
+import { FaunaBatch, type ShieldEllipsoid } from '../worldFauna/batch'
 import { materials, randomStream } from '../worldFauna/sculpt'
-import { beside, dancer, notices, tern } from './motion'
-import { findShore, type Shore } from './shore'
+import { flockSize, type Look } from './flight'
+import { createLooks } from './look'
+import { beside, dancer, night, notices, tern, type Resident } from './motion'
+import { couples, findShore, type Shore } from './shore'
 
 function create(ctx: WorldFaunaContext) {
   const { data, game, sampler } = ctx
@@ -86,7 +88,15 @@ function create(ctx: WorldFaunaContext) {
   if (palette.fur.bumpMap) palette.fur.normalNode = mix(materialNormal, normalViewGeometry, white).normalize()
   group.name = 'Tropic shore birds'
   const coat = { mobile, batch, palette, random: randomStream(data.seed ^ 1171) }
-  const birds = [dancer(coat, false), dancer(coat, true), tern(coat, false), tern(coat, true)]
+  // One of each shape is sculpted. The others have joints of their own and wear its feathers.
+  const male = {}, female = {}, white = {}
+  const birds = [
+    ...Array.from({ length: couples }, (_, i) => [
+      batch.alike(male, () => dancer(coat, false, i)), batch.alike(female, () => dancer(coat, true, i)),
+    ]).flat(),
+    batch.alike(white, () => tern(coat)),
+    ...Array.from({ length: flockSize }, (_, i) => batch.alike(white, () => tern(coat, i))),
+  ]
   const roots = birds.map(b => b.root)
   group.add(...roots)
   batch.build(group, palette.fur, palette.polished, !mobile, (x, z) => sampler.heightAt(x, z))
@@ -94,10 +104,22 @@ function create(ctx: WorldFaunaContext) {
   scene.add(group)
   markStaticCurveTree(group)
   const fields = new SeaFields(scene, size, mobile)
-  const residents = birds.map(b => {
-    const bounds = batch.fitEllipsoid(b.root, b.fit, .025)!
+  const fits = new Map<string, ShieldEllipsoid>()
+  const residents = birds.map((b, i) => {
+    const shape = i < 2 * couples ? `booby ${i % 2}` : `tern ${i === 2 * couples}`
+    const bounds = fits.get(shape) ?? batch.fitEllipsoid(b.root, b.fit, .025)!
+    fits.set(shape, bounds)
     b.root.userData.shieldBounds = bounds
-    return { ...b, bounds, centre: new Vector3(), field: newShielded(), standingY: 0 }
+    const { place, pose }: Resident = b
+    return {
+      ...b, place, pose, bounds, centre: new Vector3(), field: newShielded(), standingY: 0,
+      /** This beach has room for it. */
+      here: false,
+      /** The room time its joints are at. */
+      posed: NaN,
+      /** Its number in the flock. */
+      wing: i - 2 * couples - 1,
+    }
   })
   function* warm(): Iterable<Mesh> {
     if (disposed) return
@@ -114,12 +136,15 @@ function create(ctx: WorldFaunaContext) {
 
   const view = { x: 0, y: 0, z: 0, size, reach: 1 }
   const frame: SeaFrame = { t: dayNow(), dt: 0, now: NaN, view, people: [], vehicles: [], bodies: [] }
-  let placed: Shore | undefined
+  let placed: Shore | undefined, look: Look | undefined
+  const looks = createLooks(size, (x, z) => sampler.heightAt(x, z))
   function move(p: Shore | undefined) {
     placed = p
     if (!p) return
     for (const b of residents) {
-      b.move(p, frame.t, size, frame.people)
+      b.here = b.place(p, frame.t, size, look)
+      b.posed = NaN
+      if (!b.here) continue
       b.standingY = b.root.position.y
       const { offsetX, offsetY } = b.bounds
       b.centre.set(offsetX, offsetY, 0).applyQuaternion(b.root.quaternion).add(b.root.position)
@@ -131,8 +156,8 @@ function create(ctx: WorldFaunaContext) {
     const p = plan()
     if (p !== placed) move(p)
     if (!p) return
-    for (const { centre, bounds, kind, label } of residents) {
-      visit(centre.x, centre.y, centre.z, bounds.radius, 3.4, kind, label, true, notices)
+    for (const { centre, bounds, kind, label, here } of residents) {
+      if (here) visit(centre.x, centre.y, centre.z, bounds.radius, 3.4, kind, label, true, notices)
     }
   })
 
@@ -142,7 +167,8 @@ function create(ctx: WorldFaunaContext) {
   function inPicture() {
     clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
     frustum.setFromProjectionMatrix(clip, camera.coordinateSystem)
-    for (const { centre, bounds } of residents) {
+    for (const { centre, bounds, here } of residents) {
+      if (!here) continue
       body.center.set(nearestImage(centre.x, eye.x, size), centre.y, nearestImage(centre.z, eye.z, size))
       body.radius = bounds.radius + 1
       if (body.center.distanceTo(eye) < reach * view.reach + body.radius && frustum.intersectsSphere(body)) return true
@@ -161,8 +187,13 @@ function create(ctx: WorldFaunaContext) {
       frame.t = dayNow()
       frame.people = worldPeople()
       frame.vehicles = worldVehicles()
+      const watched = !!game.worldInView && introduced && faunaRange.value > 0
+      look = p && looks(frame.t, p, frame.people, watched && night(p.sky.x, frame.t, size) < .3, !watched)
       move(p)
-    } else if (p !== placed) move(p)
+    } else if (p !== placed) {
+      look = undefined
+      move(p)
+    }
     view.reach = faunaRange.value
     camera.getWorldPosition(eye)
     if (!p) introduced = false
@@ -187,18 +218,29 @@ function create(ctx: WorldFaunaContext) {
     const scale = pixels / height * camera.projectionMatrix.elements[5] * Math.tan(35 * Math.PI / 180)
     for (const b of residents) {
       const { root, model, centre } = b
+      if (!b.here) {
+        root.visible = false
+        fields.release(b.field)
+        continue
+      }
       const at = root.position
       at.x = nearestImage(at.x, eye.x, size)
       at.z = nearestImage(at.z, eye.z, size)
       const d = at.distanceTo(eye)
       root.visible = d < reach * view.reach
+      if (root.visible && b.posed !== frame.t) {
+        b.pose(p!, frame.t, size, frame.people, look)
+        b.posed = frame.t
+      }
       // Keep the shared seats on the collider. Only the picture follows
       // the finer sand triangles, always from the pose even while paused.
       const sand = root.visible && root.userData.onLegs && ctx.drawnGround
         ? ctx.drawnGround.heightAt(at.x, at.z) - sampler.heightAt(at.x, at.z) : 0
       at.y = b.standingY + sand
       root.userData.level = d < model.near * scale ? 0 : d < model.mid * scale ? 1 : 2
-      fields.sync(b.field, b.bounds, nearestImage(centre.x, eye.x, size), centre.y + sand,
+      // A tern that comes to a car of its own accord must not push it away.
+      if (look?.birds.includes(b.wing)) fields.release(b.field)
+      else fields.sync(b.field, b.bounds, nearestImage(centre.x, eye.x, size), centre.y + sand,
         nearestImage(centre.z, eye.z, size), root.rotation.y, frame, !root.visible)
     }
     batch.sync()
@@ -232,7 +274,7 @@ function create(ctx: WorldFaunaContext) {
     const p = plan()
     return introduced && p ? beside(p, animal, size) : undefined
   }
-  return { roots, triangles: batch.triangles, plan, prepare, update, dispose, whereabouts }
+  return { roots, triangles: batch.triangles, looking: () => look, plan, prepare, update, dispose, whereabouts }
 }
 
 export const TROPIC_SHORE_BIRDS = { id: 'tropic-shore-birds', matches: isTropicSea, create } as const

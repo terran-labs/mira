@@ -1,5 +1,6 @@
 import { afterEach, expect, it } from 'vitest'
 import { PerspectiveCamera, Scene, Vector3 } from 'three/webgpu'
+import { creatureTripFits, decodeCreatureEvent, encodeCreatureEvent, VISIT_FAR, type CreatureEvent } from '../../shared/creatureEvents'
 import { params, worldLavaAltitude } from '../../shared/params'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { WAVE_MAX_AMPLITUDE } from '../../shared/water/waves'
@@ -8,8 +9,11 @@ import { roomSeconds } from '../../src/core/clock'
 import { updateCurve } from '../../src/world/curve'
 import { meetReply, type MeetGround } from '../../src/world/creatures/meet'
 import { TROPIC_SHORE_BIRDS } from '../../src/world/creatures/tropicBirds'
+import { receiveCreatureEvent, resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
+import { flight, flockSize, flockSweep, lingers, weave, type Look } from '../../src/world/creatures/tropicBirds/flight'
+import { createLooks, rests } from '../../src/world/creatures/tropicBirds/look'
 import { beside, notices } from '../../src/world/creatures/tropicBirds/motion'
-import { circuit, findShore } from '../../src/world/creatures/tropicBirds/shore'
+import { circuit, couples, findShore } from '../../src/world/creatures/tropicBirds/shore'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { applyPlanet } from '../../src/world/planets'
 import { seaLevel, setSeaClock, snapSeaLevel } from '../../src/world/seaLevel'
@@ -19,6 +23,7 @@ import { fernSites } from '../../src/world/terrain/ArchipelagoFerns'
 import { forestOccupancy } from '../../src/world/terrain/forest'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { HeightSampler } from '../../src/world/terrain/sampler'
+import { materializationPointOf } from '../../src/world/terrain/spawn'
 import { structuralOccupancy } from '../../src/world/terrain/sceneryOccupancy'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { plantedTropicFlora, tropicFloraAt } from '../../src/world/terrain/tropicFlora/tropicLayout'
@@ -27,7 +32,9 @@ import { sharedTerrain } from './sharedTerrain'
 
 const publicSeed = canonicalSeed('archipelago')
 const day = 1_800_000_000
-afterEach(() => setDayClock(roomSeconds))
+afterEach(() => { setDayClock(roomSeconds); setCreatureRoom(undefined); resetCreatureEvents() })
+/** The first bird of the flock, after the pairs of boobies and the tern on its lookout. */
+const flier = 2 * couples + 1
 
 function world(seed: number) {
   applyPlanet('archipelago', seed, { nameSeed: 1, fresh: true })
@@ -57,7 +64,8 @@ it.each([publicSeed, 373048, 4242])('keeps the blue feet dry and in sight of a p
   const p = survey()!
   expect(p).toBeDefined()
   expect(survey()).toEqual(p)
-  for (const s of [...p.pair, p.perch]) {
+  expect(p.pairs[0]).toBe(p.pair)
+  for (const s of [...p.pairs.flat(), p.perch]) {
     expect(s.y).toBeCloseTo(ground.heightAt(s.x, s.z))
     expect(s.y).toBeGreaterThan(p.sea + WAVE_MAX_AMPLITUDE)
     expect(ground.upAt(s.x, s.z)).toBeGreaterThanOrEqual(Math.cos(Math.PI / 30))
@@ -65,7 +73,7 @@ it.each([publicSeed, 373048, 4242])('keeps the blue feet dry and in sight of a p
     expect(ctx.clear(s.x, s.z, 1)).toBe(true)
   }
   const ferns = fernSites(ctx.sampler).flat()
-  for (const point of [...p.pair, p.perch, p.park]) {
+  for (const point of [...p.pairs.flat(), p.perch, p.park]) {
     const room = point === p.park ? 4 : 1
     const gap = (s: { x: number; z: number }) => wrapDistance(s.x, s.z, point.x, point.z, data.size) - room
     expect(canopy.every(s => gap(s) >= s.scale * (s.kind === 'sunscroll' ? 4.6 : .85))).toBe(true)
@@ -79,7 +87,18 @@ it.each([publicSeed, 373048, 4242])('keeps the blue feet dry and in sight of a p
     const dx = wrapDelta(s.x, mate.x, data.size), dz = wrapDelta(s.z, mate.z, data.size)
     expect(dx * Math.cos(s.heading) + dz * Math.sin(s.heading)).toBeGreaterThan(0)
   }
+  // The pairs stand apart, and none where the car comes to park.
+  p.pairs.forEach(([a], i) => {
+    if (i) expect(wrapDistance(a.x, a.z, p.park.x, p.park.z, data.size)).toBeGreaterThan(5)
+    for (const [b] of p.pairs.slice(0, i)) expect(wrapDistance(a.x, a.z, b.x, b.z, data.size)).toBeGreaterThan(1.9)
+  })
   expect(structures.overlaps(p.lagoon.x, p.lagoon.z, circuit)).toBe(false)
+  // No tree and no hill where the flock weaves.
+  expect(canopy.every(s => wrapDistance(s.x, s.z, p.sky.x, p.sky.z, data.size) >= flockSweep + s.scale * 4.6)).toBe(true)
+  for (let i = 0; i < 64; i++) for (const r of [4, 8, flockSweep]) {
+    const a = i * Math.PI / 32
+    expect(ground.heightAt(p.sky.x + r * Math.cos(a), p.sky.z + r * Math.sin(a))).toBeLessThan(p.sky.y + 5)
+  }
   for (let i = 0; i < 64; i++) {
     const a = i * Math.PI / 32
     expect(ground.heightAt(p.lagoon.x + circuit * Math.cos(a), p.lagoon.z + circuit * Math.sin(a))).toBeLessThan(p.sea)
@@ -122,7 +141,7 @@ it('prepares the same beach for a covered visit and an ordinary arrival, even du
     await arrival.prepare()
     const shore = arrival.plan()!
     expect(visit.plan()).toEqual(shore)
-    expect(at.herd).toEqual([shore.perch])
+    expect(at.herd).toEqual([shore.perch, ...shore.pairs.slice(1).flat()])
     expect(Math.hypot(at.hx, at.hz)).toBeCloseTo(1)
     expect(at.hx * wrapDelta(at.x, shore.park.x, data.size) +
       at.hz * wrapDelta(at.z, shore.park.z, data.size)).toBeGreaterThan(0)
@@ -195,7 +214,7 @@ it('finds each bird before drawing, even across the seam, and holds the flying b
       expect(at).toBeDefined()
       expect(birds.whereabouts(name, now + 17)).toEqual(at)
       const family = before.filter(e => e.id === name)
-      expect(family).toHaveLength(2)
+      expect(family).toHaveLength(name === 'booby' ? 2 * birds.plan()!.pairs.length : 1 + flockSize)
       expect(family.every(e => e.range === notices)).toBe(true)
       expect(family.some(e => wrapDistance(e.x, e.z, at.x, at.z, size) < .5)).toBe(true)
     }
@@ -207,16 +226,16 @@ it('finds each bird before drawing, even across the seam, and holds the flying b
     expect(first.visible).toBe(true)
     expect(first.position.y).toBeCloseTo(drawnGround.heightAt(first.position.x, first.position.z), 5)
     expect(first.position.distanceTo(camera.position)).toBeLessThan(25)
-    const fly = birds.roots[3].position.clone()
+    const fly = birds.roots[flier].position.clone()
     game.isPaused = true
     now += .5
     birds.update(2)
     expect(first.position.y).toBeCloseTo(drawnGround.heightAt(first.position.x, first.position.z), 5)
-    expect(birds.roots[3].position).toEqual(fly)
+    expect(birds.roots[flier].position).toEqual(fly)
     expect(list()).toEqual(before)
     game.isPaused = false
     birds.update(3)
-    expect(birds.roots[3].position.distanceTo(fly)).toBeGreaterThan(0)
+    expect(birds.roots[flier].position.distanceTo(fly)).toBeGreaterThan(0)
     expect(list()).not.toEqual(before)
     const live = list(), drawn = birds.roots.map(r => r.position.clone())
     birds.whereabouts('lagoon-tern', now + 7200)
@@ -300,4 +319,91 @@ it('finds each bird before drawing, even across the seam, and holds the flying b
   expect(wildlifeSourceCount()).toBe(sources)
   expect(birds.whereabouts('booby', now)).toBeUndefined()
   expect(game.scene.children).toHaveLength(0)
+}, 30_000)
+
+it('weaves eight terns over the beach without a jump and without two of them meeting', () => {
+  const now = Array.from({ length: flockSize }, flight), before = Array.from({ length: flockSize }, flight)
+  let nearest = Infinity
+  for (let k = 0; k <= 4000; k++) {
+    now.forEach((f, i) => weave(i, day + k / 30, f))
+    now.forEach((f, i) => {
+      expect(Math.hypot(f.x, f.z)).toBeLessThanOrEqual(flockSweep + 1e-6)
+      expect(f.y).toBeGreaterThan(6)
+      expect(f.y).toBeLessThan(15)
+      for (const g of now.slice(0, i)) nearest = Math.min(nearest, Math.hypot(f.x - g.x, f.y - g.y, f.z - g.z))
+      if (k) expect(Math.hypot(f.x - before[i].x, f.y - before[i].y, f.z - before[i].z)).toBeLessThan(.4)
+      Object.assign(before[i], f)
+    })
+  }
+  expect(nearest).toBeGreaterThan(.55)
+})
+
+it('sends a tern to look at a parked driver, the same bird for everybody, and home again', () => {
+  const ctx = world(publicSeed), size = ctx.data.size
+  const search = findShore(ctx, seaLevel())
+  let step = search.next()
+  while (!step.done) step = search.next()
+  const shore = step.value!, start = materializationPointOf(ctx.sampler)
+  const heightAt = (x: number, z: number) => ctx.sampler.heightAt(x, z)
+  const guest = { id: 7, x: start.x, y: heightAt(start.x, start.z) + .7, z: start.z, heading: start.heading, hull: 2.1 }
+  const sent: CreatureEvent[] = []
+  setCreatureRoom({ active: () => true, speaksFor: id => id === 7, send: e => { sent.push(e) } })
+  const alice = createLooks(size, heightAt), bob = createLooks(size, heightAt)
+  let t = day
+  const play = (looks: typeof alice, until: number) => {
+    let seen: Look | undefined
+    for (; t < until && !seen; t += 1 / 30) seen = looks(t, shore, [guest], true, false)
+    return seen
+  }
+  // Nobody is asked for before the car has stood a while, and nothing is played before the room answers.
+  expect(play(alice, day + 2.8)).toBeUndefined()
+  expect(sent).toHaveLength(0)
+  expect(play(alice, day + 8)).toBeUndefined()
+  expect(sent).toHaveLength(1)
+  const e = decodeCreatureEvent(encodeCreatureEvent(sent[0]))!
+  expect(e).toEqual(sent[0])
+  expect(creatureTripFits(e)).toBe(true)
+  expect(wrapDistance(e.x / 4, e.z / 4, guest.x, guest.z, size)).toBeLessThan(VISIT_FAR)
+  t = e.start - .2
+  receiveCreatureEvent(e)
+  const look = play(alice, e.end)!
+  t = e.start - .2
+  resetCreatureEvents([e])
+  const other = play(bob, e.end)!
+  expect(other.birds).toEqual(look.birds)
+  const f = flight(), g = flight(), last = flight(), hx = -Math.sin(guest.heading), hz = -Math.cos(guest.heading)
+  for (const bird of look.birds) {
+    weave(bird, look.start, last)
+    let hovered = 0
+    for (let s = look.start; s < look.end; s += 1 / 60) {
+      look.at(bird, s, f)
+      expect(other.at(bird, s, g)).toEqual(f)
+      expect(Object.values(f).every(Number.isFinite)).toBe(true)
+      expect(Math.hypot(f.x - last.x, f.y - last.y, f.z - last.z)).toBeLessThan(.3)
+      expect(Math.cos(f.heading - last.heading)).toBeGreaterThan(Math.cos(.12))
+      expect(Math.abs(f.attention - last.attention)).toBeLessThan(.02)
+      Object.assign(last, f)
+      if (f.attention < 1) continue
+      hovered += 1 / 60
+      const dx = wrapDelta(guest.x, shore.sky.x + f.x, size), dz = wrapDelta(guest.z, shore.sky.z + f.z, size)
+      const off = Math.hypot(dx, shore.sky.y + f.y - guest.y, dz)
+      expect(off).toBeGreaterThan(3.9)
+      expect(off).toBeLessThan(7)
+      // Beside the way ahead, not in it.
+      expect(Math.abs(dx * hz - dz * hx)).toBeGreaterThan(2)
+    }
+    expect(hovered).toBeCloseTo(lingers, 0)
+    weave(bird, look.end, g)
+    expect(Math.hypot(f.x - g.x, f.y - g.y, f.z - g.z)).toBeLessThan(.3)
+    expect(Math.cos(f.heading - g.heading)).toBeGreaterThan(Math.cos(.12))
+  }
+  // Not again for some minutes, whoever they looked at.
+  expect(play(bob, e.start + rests - 1)).toBeUndefined()
+  expect(sent).toHaveLength(1)
+  // A client that hears of it late does not start it halfway in the picture. Behind the cover it may.
+  t = e.start + 5
+  resetCreatureEvents([e])
+  expect(createLooks(size, heightAt)(t, shore, [guest], true, false)).toBeUndefined()
+  resetCreatureEvents([e])
+  expect(createLooks(size, heightAt)(t, shore, [guest], true, true)?.birds).toEqual(look.birds)
 }, 30_000)

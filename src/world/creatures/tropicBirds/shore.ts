@@ -3,10 +3,11 @@ import { wrapCoord, wrapDelta, wrapDistance } from '../../../../shared/wrap'
 import { fernSites } from '../../terrain/ArchipelagoFerns'
 import { lavaSurfaceAt } from '../../terrain/lava'
 import { structuralOccupancy } from '../../terrain/sceneryOccupancy'
-import { designedArrival } from '../../terrain/spawn'
+import { designedArrival, materializationPointOf } from '../../terrain/spawn'
 import { plantedTropicFlora } from '../../terrain/tropicFlora/tropicLayout'
 import { plantClearance } from '../plantClearance'
 import type { WorldFaunaContext } from '../worldFauna'
+import { flockSweep } from './flight'
 
 export interface SandSeat {
   x: number
@@ -17,10 +18,15 @@ export interface SandSeat {
 }
 
 export interface Shore {
+  /** The two dancers a visitor parks before. */
   pair: [SandSeat, SandSeat]
+  /** Every pair on the beach, that one first. */
+  pairs: [SandSeat, SandSeat][]
   park: { x: number; z: number }
   perch: SandSeat
   lagoon: { x: number; z: number }
+  /** The middle of the flock over the beach. `y` is the ground or the water it flies over. */
+  sky: { x: number; y: number; z: number }
   sea: number
 }
 
@@ -28,6 +34,16 @@ const turn = Math.PI * 2
 const flat = Math.cos(6 * Math.PI / 180)
 const easy = Math.cos(12 * Math.PI / 180)
 export const circuit = 12
+/** The most pairs of boobies on one beach. */
+export const couples = 4
+/** Up to here over the sea the sand is bare. Grass begins above it (SHORE_MARGIN, terrain/groundcover.ts). */
+const bare = 1.8
+/** How far from the arrival bare sand is looked for before any dry, level ground will do, metres. */
+const strand = 140
+
+const around = new WeakMap<Shore, (x: number, z: number, r: number) => boolean>()
+/** Whether a circle is free of trees, plants and buildings, as the search for this shore saw them. */
+export const openAround = (shore: Shore) => around.get(shore)
 
 /** Search outwards from the landing area. All players use the settled sea and
  * the collider triangles, independent of the waves, the clock and draw quality. */
@@ -57,9 +73,9 @@ export function* findShore(
   const dry = (x: number, z: number) => height(x, z) > lavaSurfaceAt(data.lava, x, z, high)
   const normal = { x: 0, y: 1, z: 0 }
 
-  function seat(x: number, z: number, heading: number, room: number): SandSeat | undefined {
+  function seat(x: number, z: number, heading: number, room: number, top = 5): SandSeat | undefined {
     const y = height(x, z)
-    if (y < high + room || y >= sea + 5 || !dry(x, z) || !open(x, z, 1)) return
+    if (y < high + room || y >= sea + top || !dry(x, z) || !open(x, z, 1)) return
     const up = sampler.normalAt(x, z, { ...normal })
     if (up.y < flat) return
     // Reject a crease between the toes. Each bird stands in its own plane.
@@ -88,20 +104,67 @@ export function* findShore(
     return { x: wrapCoord(px, size), z: wrapCoord(pz, size) }
   }
 
-  function beach(x: number, z: number) {
+  /** Two birds side by side. Each faces halfway between the other and the open sand. */
+  function couple(x: number, z: number, a: number, room: number, top: number): [SandSeat, SandSeat] | undefined {
+    const dx = -.4 * Math.sin(a), dz = .4 * Math.cos(a)
+    const first = seat(x - dx, z - dz, a + Math.PI / 4, room, top)
+    const second = first && seat(x + dx, z + dz, a - Math.PI / 4, room, top)
+    return second && [first, second]
+  }
+
+  function beach(x: number, z: number, room: number, top: number) {
     const home = Math.atan2(wrapDelta(z, start.z, size), wrapDelta(x, start.x, size))
     const directions: (Shore['park'] | false | undefined)[] = []
     const parkingAt = (i: number) => directions[i] ??= approach(x, z, home + i * turn / 8) ?? false
     for (const i of [0, 1, 7, 2, 6, 3, 5, 4]) {
       const park = parkingAt(i)
       if (!park || !parkingAt((i + 7) % 8) || !parkingAt((i + 1) % 8)) continue
-      const a = home + i * turn / 8
-      const dx = -.4 * Math.sin(a), dz = .4 * Math.cos(a)
-      // Each dancer faces halfway between the other bird and the open sand.
-      const first = seat(x - dx, z - dz, a + Math.PI / 4, 2)
-      const second = seat(x + dx, z + dz, a - Math.PI / 4, 2)
-      if (first && second) return { pair: [first, second] as [SandSeat, SandSeat], park }
+      const a = home + i * turn / 8, pair = couple(x, z, a, room, top)
+      if (pair) return { pair, park, a }
     }
+  }
+
+  /** The other pairs, each standing apart, out of the way of a car that comes to see the first. */
+  function* company(x: number, z: number, a: number, pair: Shore['pair'], park: Shore['park'], perch: SandSeat) {
+    const pairs = [pair], places = [{ x, z }]
+    const gap = (p: { x: number; z: number }, u: number, v: number) => wrapDistance(p.x, p.z, u, v, size)
+    for (const top of [bare, 5]) for (const d of [3, 4.2, 5.6, 7.2, 9, 11, 13.5, 16, 19]) {
+      yield
+      for (let i = 0; i < 16 && pairs.length < couples; i++) {
+        // To either side along the water first.
+        const b = a + Math.PI / 2 + (i % 2 ? Math.PI : 0) + ((i >> 1) + 1 >> 1) * ((i >> 1) % 2 ? 1 : -1) * turn / 16
+        const u = x + d * Math.cos(b), v = z + d * Math.sin(b)
+        if (gap(park, u, v) < 6 || gap(perch, u, v) < 2 || places.some(p => gap(p, u, v) < 2.8)) continue
+        const k = Math.min(8, Math.max(0, d * Math.cos(b - a)))
+        if (gap({ x: x + k * Math.cos(a), z: z + k * Math.sin(a) }, u, v) < 2.4) continue
+        const next = couple(u, v, a + (pairs.length % 2 ? .5 : -.4), .05, top)
+        if (next) { pairs.push(next); places.push({ x: u, z: v }) }
+      }
+    }
+    return pairs
+  }
+
+  /** Where the flock weaves: low ground or water in the first view from the arrival, free of trees. */
+  function* airspace(lagoon: Shore['lagoon']) {
+    const view = materializationPointOf(sampler).heading, from = height(start.x, start.z)
+    let best: Shore['sky'] | undefined, least = Infinity
+    for (const d of [36, 44, 30, 54, 66]) for (let i = 0; i < 36; i++) {
+      if (i % 12 === 0) yield
+      const off = (i + 1 >> 1) * (i % 2 ? 1 : -1), h = view + off * Math.PI / 18
+      const x = start.x - d * Math.sin(h), z = start.z - d * Math.cos(h)
+      let top = Math.max(sea, height(x, z)), land = +(height(x, z) >= sea)
+      for (let k = 0; k < 8; k++) {
+        const y = height(x + 9 * Math.cos(k * turn / 8), z + 9 * Math.sin(k * turn / 8))
+        top = Math.max(top, y)
+        land += +(y >= sea)
+      }
+      // Sea before sand, and never over a hill that would carry them out of sight.
+      const cost = Math.abs(off) + Math.abs(d - 36) / 9 + 2 * land / 9 + Math.max(0, top - from - 3)
+      if (cost >= least || !open(x, z, flockSweep + 1)) continue
+      least = cost
+      best = { x: wrapCoord(x, size), y: Math.max(top, from - 3), z: wrapCoord(z, size) }
+    }
+    return best ?? { ...lagoon, y: sea }
   }
 
   function water(x: number, z: number) {
@@ -139,28 +202,37 @@ export function* findShore(
   // steep or submerged triangles before asking about vegetation or parking.
   const { heights, resolution } = data, n = resolution - 1
   const ix = Math.floor((start.x + size / 2) / cell), iz = Math.floor((start.z + size / 2) / cell)
-  const limit = Math.round(n / 2), rise2 = (cell * Math.tan(Math.PI / 30)) ** 2
-  let tried = 0, scanned = 0
-  for (let radius = 0; radius <= limit; radius++) {
-    for (let dz = -radius; dz <= radius; dz++) {
-      const row = (iz + dz + n) % n
-      const stride = Math.abs(dz) === radius ? 1 : 2 * radius
-      for (let dx = -radius; dx <= radius; dx += stride) {
-        if (++scanned % 2048 === 0) yield
-        const col = (ix + dx + n) % n, k = row * resolution + col
-        const h = heights[k], u = heights[k + 1], v = heights[k + resolution]
-        const y = (h + u + v) / 3
-        if (y < high + 2 || y >= sea + 5 || (u - h) ** 2 + (v - h) ** 2 > rise2) continue
-        const x = (col + 1 / 3) * cell - size / 2, z = (row + 1 / 3) * cell - size / 2
-        if (!open(x, z, 2)) continue
-        // An inland plateau can have thousands of level spots but no lagoon.
-        if (++tried > 96) return
-        yield
-        const dancers = beach(x, z)
-        if (!dancers) continue
-        const nest = terns(x, z, dancers.park)
-        if (nest) return { ...dancers, ...nest, sea }
+  const rise2 = (cell * Math.tan(Math.PI / 30)) ** 2
+  function* scan(room: number, top: number, limit: number): Generator<void, Shore | undefined> {
+    let tried = 0, scanned = 0
+    for (let radius = 0; radius <= limit; radius++) {
+      for (let dz = -radius; dz <= radius; dz++) {
+        const row = (iz + dz + n) % n
+        const stride = Math.abs(dz) === radius ? 1 : 2 * radius
+        for (let dx = -radius; dx <= radius; dx += stride) {
+          if (++scanned % 2048 === 0) yield
+          const col = (ix + dx + n) % n, k = row * resolution + col
+          const h = heights[k], u = heights[k + 1], v = heights[k + resolution]
+          const y = (h + u + v) / 3
+          if (y < high + room || y >= sea + top || (u - h) ** 2 + (v - h) ** 2 > rise2) continue
+          const x = (col + 1 / 3) * cell - size / 2, z = (row + 1 / 3) * cell - size / 2
+          if (!open(x, z, 2)) continue
+          // An inland plateau can have thousands of level spots but no lagoon.
+          if (++tried > 96) return
+          yield
+          const dancers = beach(x, z, room, top)
+          if (!dancers) continue
+          const { pair, park, a } = dancers, nest = terns(x, z, park)
+          if (!nest) continue
+          const pairs = yield* company(x, z, a, pair, park, nest.perch)
+          return { pair, pairs, park, ...nest, sky: yield* airspace(nest.lagoon), sea }
+        }
       }
     }
   }
+  // Bare sand near the arrival, just over the highest wave. Failing that any level ground over the beach.
+  const half = Math.round(n / 2)
+  const shore = (yield* scan(.05, bare, Math.min(half, Math.round(strand / cell)))) ?? (yield* scan(2, 5, half))
+  if (shore) around.set(shore, open)
+  return shore
 }
