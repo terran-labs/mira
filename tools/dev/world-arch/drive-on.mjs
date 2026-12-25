@@ -476,6 +476,23 @@ function lightLines(r) {
   ]
 }
 
+/**
+ * The road a vehicle covered in a stretch of samples, beside what its own speed makes of the same time. Physics gives at most
+ * 100 ms of road a frame, so behind longer frames a vehicle crawls while its speed reads the same: neither number says it alone.
+ * With `frames` every sample is a frame, and the part up to the last one over 50 ms is told as well.
+ */
+export function roadLine(list, when, { frames = false } = {}) {
+  const seen = list.filter(s => typeof s.front === 'number' && typeof s.side === 'number')
+  if (seen.length < 2) return `ROAD ${when}: the vehicle was not seen`
+  const over = to => seen.slice(1, to + 1).reduce((sum, s, i) => ({
+    road: sum.road + Math.hypot(s.front - seen[i].front, s.side - seen[i].side, s.y - seen[i].y),
+    own: sum.own + (s.speed + seen[i].speed) / 2 * (s.at - seen[i].at) / 1000, took: s.at - seen[0].at,
+  }), { road: 0, own: 0, took: 0 })
+  const told = ({ road, own, took }) => `${metres(road)} in ${ms(took)}, where its own speed makes ${metres(own)}: ${Math.round(road / own * 100)}%, ${speed(road / took * 1000)} on the screen`
+  const last = frames ? seen.reduce((at, s, i) => (i > 0 && s.at - seen[i - 1].at > 50 ? i : at), 0) : 0
+  return `ROAD ${when}: ${told(over(seen.length - 1))}${last ? `; of it to the end of the last frame over 50 ms ${told(over(last))}` : ''}`
+}
+
 /** What the drive came to: the lines to print, and what makes it a failure. `during` and `after` are frame lengths, null in a film. */
 export function driveOnVerdict({ record: r, hold, during, after }) {
   const lines = [], failures = [], since = at => ms(at - hold.startedAt)

@@ -74,8 +74,9 @@ export function watchHeights() {
  * Runs in the page: time the room switch, every setting it changes and every draw. A setting's
  * time includes all that listens to it, and any setting set from there. Each draw also notes how
  * much of the world was switched on as it began, whether the driver's ground was still to come, and
- * how many draw calls it made: that is how a hold that hides nothing would be noticed. Returns what
- * it could reach.
+ * how many draw calls it made: that is how a hold that hides nothing would be noticed. Every shader
+ * graph made in the page is noted by its material, for one of them cannot be cut in pieces. Returns
+ * what it could reach.
  */
 export function watchWork() {
   const probe = window.__archProbe, net = window.miraNet ?? window.miraChat?.net, reached = []
@@ -102,6 +103,20 @@ export function watchWork() {
   wrap(net, 'switchRoom', 'switch')
   wrap(window.mira.params, 'set', 'setting', args => String(args[0]))
   wrap(window.mira.game, 'drawPresentedWorld', 'draw')
+  const backend = window.mira.game.renderer?.backend, make = backend?.createNodeBuilder
+  if (typeof make === 'function') {
+    reached.push('createNodeBuilder')
+    backend.createNodeBuilder = function (...args) {
+      const builder = make.apply(this, args), build = builder?.build
+      if (typeof build === 'function') {
+        builder.build = function (...rest) {
+          const at = probe.now()
+          try { return build.apply(this, rest) } finally { probe.work.push({ kind: 'graph', label: this.material?.name || this.material?.type || 'compute', at, ms: probe.now() - at }) }
+        }
+      }
+      return builder
+    }
+  }
   return reached
 }
 
@@ -181,6 +196,8 @@ export function describeParts(name, parts, length) {
   const switched = slowest('switch', 1)[0], settings = slowest('setting', 8), draws = slowest('draw', 4)
   if (switched) lines.push(`${name} room switch: ${ms(switched.ms)} in the page${settings.length ? `; slowest settings: ${settings.map(w => `${w.label} ${ms(w.ms)}`).join(', ')}` : ''}`)
   if (draws.length) lines.push(`${name} draws, in the page: ${draws.map(w => `${ms(w.ms)} at ${ms(w.at)}`).join(', ')}`)
+  const graphs = slowest('graph', Infinity)
+  if (graphs.length) lines.push(`${name} shader graphs made in the page: ${graphs.length}, ${ms(sum(graphs.map(w => w.ms)))} in all: ${graphs.slice(0, 8).map(w => `${w.label} ${ms(w.ms)} at ${ms(w.at)}`).join(', ')}`)
   const seen = (parts.work ?? []).filter(w => w.kind === 'draw' && w.of > 0), before = seen.filter(w => w.waiting), after = seen.filter(w => !w.waiting)
   const said = list => `${list.length} draws with ${Math.min(...list.map(w => w.on))} to ${Math.max(...list.map(w => w.on))} of ${Math.max(...list.map(w => w.of))} things in the scene on, at most ${Math.max(...list.map(w => w.calls))} draw calls`
   if (before.length) {
@@ -198,7 +215,7 @@ export function describeParts(name, parts, length) {
     const long = parts.terrain.filter(t => t.ms >= 2), short = parts.terrain.filter(t => t.ms < 2)
     lines.push(`${name} ground (${parts.terrain.filter(t => t.name === 'collider').length} rebuilt): ${long.map(t => `${t.name} ${ms(t.ms)} at ${ms(Math.max(0, t.at))}`).join(', ')}${short.length ? `; ${short.length} more under 2 ms each, ${ms(sum(short.map(t => t.ms)))} in all` : ''}`)
   }
-  for (const f of (parts.traced ?? []).filter(f => f.ms >= 100).slice(0, 8)) {
+  for (const f of (parts.traced ?? []).filter(f => f.ms > 50).slice(0, 12)) {
     // Spans lie inside one another: all updates and the systems in them, a draw and what was made in it.
     const spans = [...f.spans].sort((a, b) => b.ms - a.ms).slice(0, 12).filter(s => s.ms >= 4)
     // What the browser itself saw run in it, for what lies outside the loop.

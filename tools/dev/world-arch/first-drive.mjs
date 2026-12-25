@@ -24,7 +24,9 @@
  *
  * It prints where the hold went, one HOLD-PART line for each: the page's own work, the frames, the
  * pipelines and shaders (with their names, and when the last of them were asked for), the room switch
- * with its slowest settings, the longest draws, each stage of the ground's rebuild, and the room. The
+ * with its slowest settings, the longest draws, each shader graph the page made, each stage of the
+ * ground's rebuild, and the room. The SPEED line is the vehicle's own speed on either side; the ROAD line
+ * under it is what a driver sees: the road it covered in the time, beside what that speed makes of it. The
  * KEY line gives a hash of the settings the heights were paid for with and of those the rebuild was
  * built from, and names every setting that differs: they were used only if the two are one.
  * The driver's page runs with the game's own trace of its long frames (?hitchTrace=1), which costs it a little:
@@ -95,7 +97,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { copyFile, mkdir, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { approachFrames, describeApproach, describeArrival, describeFrame, describeLeave, driveOffAgain, driveOnVerdict, frameLengths, inTheWay, installShots, readPicture, recordCrossing, standSun, watchArrive, watchLeave } from './drive-on.mjs'
+import { approachFrames, describeApproach, describeArrival, describeFrame, describeLeave, driveOffAgain, driveOnVerdict, frameLengths, inTheWay, installShots, readPicture, recordCrossing, roadLine, standSun, watchArrive, watchLeave } from './drive-on.mjs'
 import { between, describeParts, heightsVerdict, installProbe, watchHeights, watchWork } from './probe.mjs'
 
 const nexusUrl = process.env.NEXUS_URL
@@ -633,7 +635,7 @@ try {
     // How it comes down off the far deck, before a screenshot stops anything.
     result.after = []
     const until = Date.now() + 2500
-    while (Date.now() < until) { const at = await page.evaluate(tick, 'look'); result.after.push({ t: Date.now(), pos: at.pos, vy: at.vy, speed: at.speed, front: at.front }); await sleep(40) }
+    while (Date.now() < until) { const at = await page.evaluate(tick, 'look'); result.after.push({ t: Date.now(), pos: at.pos, vy: at.vy, speed: at.speed, front: at.front, side: at.side }); await sleep(40) }
     await frame('far-2s')
     const parts = await page.evaluate(between, { from: last.lastHold.startedAt, to: last.lastHold.startedAt + last.lastHold.released })
     result.holdParts = { ...parts, pipelines: parts.pipelines.slice(0, 600), modules: parts.modules.length }
@@ -800,6 +802,10 @@ try {
   for (const line of result.partLines ?? []) console.log(line)
   for (const [name, took] of result.profile ?? []) console.log(`PROFILE ${took.toFixed(0)} ms ${name}`)
   console.log(`SPEED in ${speedIn === null ? 'unknown' : speedIn.toFixed(1)} m/s, out ${typeof result.speedOut === 'number' ? result.speedOut.toFixed(1) : 'unknown'} m/s`)
+  // Never the one without the other: behind long frames a vehicle keeps its speed and covers less road.
+  const free = result.onward?.samples?.filter(s => s.phase === 'on' || s.at === result.onward.shownAt)
+  if (free?.length) console.log(roadLine(free, 'from when it was let go to the world on show', { frames: true }))
+  else if (result.after?.length) console.log(roadLine(result.after.map(a => ({ ...a, at: a.t, y: a.pos[1] })), 'after it was let go'))
   if (result.after?.length) console.log(`LANDING deepest fall ${Math.min(...result.after.map(a => a.vy)).toFixed(1)} m/s, speed 2.5 s after ${result.after.at(-1).speed.toFixed(1)} m/s, ${Math.abs(result.after.at(-1).front ?? 0).toFixed(0)} m past the far arch`)
   const h = result.heights
   console.log(h ? `KEY paid for on the approach ${h.paid ?? 'none seen'}, rebuilt from ${h.built ?? 'none seen'}: prepared heights ${h.used === null ? 'UNKNOWN' : h.used ? `USED (stored ${(h.storedBefore / 1000).toFixed(1)} s before the crossing)` : 'NOT USED'}${h.differ.length ? `; settings that differ: ${h.differ.slice(0, 20).join(', ')}` : ''}` : 'KEY unknown: nothing to watch')
