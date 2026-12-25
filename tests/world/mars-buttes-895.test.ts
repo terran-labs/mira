@@ -91,20 +91,24 @@ it('keeps each rock closed, grounded and inside the avoidance footprint at all f
         }
         // An embedded stone can be above the original heightfield. An
         // odd number of exits puts a vertex inside a grounded shell.
+        // Track parity per shell. A chip sunk into both a fan and a
+        // slab has one exit from each, which would cancel if summed.
         const ray = new THREE.Ray(new THREE.Vector3(), new THREE.Vector3(0, 1, 0))
         const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), hit = new THREE.Vector3()
+        const inside = new Set<number>()
         for (let i = 0; i < p.count && airborne.size; i++) {
           if (!airborne.has(root(i))) continue
           ray.origin.fromBufferAttribute(p, i)
-          let crossings = 0
+          inside.clear()
           for (let j = 0; j < idx.length; j += 3) {
-            if (airborne.has(root(idx[j]))) continue
+            const shell = root(idx[j])
+            if (airborne.has(shell)) continue
             a.fromBufferAttribute(p, idx[j])
             b.fromBufferAttribute(p, idx[j + 1])
             c.fromBufferAttribute(p, idx[j + 2])
-            if (ray.intersectTriangle(a, b, c, false, hit)) crossings++
+            if (ray.intersectTriangle(a, b, c, false, hit) && !inside.delete(shell)) inside.add(shell)
           }
-          if (crossings % 2) airborne.delete(root(i))
+          if (inside.size) airborne.delete(root(i))
         }
         expect(airborne.size).toBe(0)
         if (lod === 0) {
