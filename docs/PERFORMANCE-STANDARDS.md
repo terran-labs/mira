@@ -719,6 +719,8 @@ bundle and a bitmap is a separate request and megabytes on a phone. What the bui
   saved session names asks for both at the start, at low priority. Once the world is built and the
   room has answered, the cover waits at most 1 s more for it (`ENTRY_WAIT_MS`, `pbrTerrainPacks.ts`),
   and a later one is left out of the visit, so the ground's shader is never built again in view.
+  That is settled before the ground's shader is asked for, so a late entry builds one shader too:
+  Alpine, which has nothing under its photographs, is then built as its generated ground.
   A lava world's ground with its pack needs 18 textures in one shader on a computer and 16 on a
   phone or tablet, whose levels compile two sun cascades (`lavaPackTextures`,
   `src/core/textureBudget.ts`): a device that grants fewer keeps the generated ground there and

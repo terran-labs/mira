@@ -67,7 +67,7 @@ import { terrainSnowHeight } from './alpineIce'
 import { outdoorMinimum } from './alpineCliffs/surface'
 import { cachedCavity, sampleCavity } from './cavity'
 import { alpineRevision } from './settings'
-import { ALPINE_VALLEY_START, alpineAscentActive, alpineValleyActive, alpineValleyCover } from './alpineValley'
+import { ALPINE_VALLEY_START, alpineAscentActive, alpineLandscapeEnabled, alpineValleyActive, alpineValleyCover } from './alpineValley'
 import { alpineCanopyLine } from './alpineCanopy'
 import { SIERRA_PLANT_HEIGHT, SIERRA_TREE_LINE, freshwaterLakesOf, isMultiLakeWorld, nearestFreshwaterLake, sierraBankCover, sierraForestActive, sierraPad, sierraZoneSite, type SierraZoneSite } from './forestLayout'
 import { sierraBasinFrame, type SierraBasinFrame } from './glacialBasinFrame'
@@ -3593,7 +3593,7 @@ export class GroundCover implements System {
     this.plantedRockBand = coverRockBand.value
     this.plantedTalus = zoneTalusAmount.value * (0.5 + 0.5 * zoneTint.value)
     this.plantedBlend = terrainBlendWidth.value
-    this.plantedPbr = pbrRocksActive()
+    this.plantedPbr = this.photographedRock()
     this.plantedCavity = terrainCavityAO.value > 0.5
     this.plantedF16 = this.snowF16()
     const rockOptions = {
@@ -4158,13 +4158,24 @@ export class GroundCover implements System {
   private plantedMeadowGrass = 1
   private plantedSierraUnder = 1
 
+  /** Whether this world's rock is drawn from the Alpine photographs: the one ground whose plants ask (rockCover.ts). */
+  private photographedRock(): boolean {
+    const { data } = this.sampler
+    return alpineLandscapeEnabled(data) && data.settings.alpineRelief === 4 && pbrRocksActive('alpine')
+  }
+
+  /** Plant again if the entry has just changed which rock the ground draws. */
+  matchGround(): void {
+    if (!this.disposed && this.photographedRock() !== this.plantedPbr) this.rebuild()
+  }
+
   private slidersChanged(): boolean {
     return groundCover.value !== this.plantedCover
       || coverRockThreshold.value !== this.plantedRockThreshold
       || coverRockBand.value !== this.plantedRockBand
       || zoneTalusAmount.value * (0.5 + 0.5 * zoneTint.value) !== this.plantedTalus
       || terrainBlendWidth.value !== this.plantedBlend
-      || pbrRocksActive() !== this.plantedPbr
+      || this.photographedRock() !== this.plantedPbr
       || (terrainCavityAO.value > 0.5) !== this.plantedCavity
       || this.snowF16() !== this.plantedF16
       || terrainRoadStyle.value !== this.plantedRoad

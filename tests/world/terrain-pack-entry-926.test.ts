@@ -2,8 +2,9 @@
  * The ground pack of the world a player has just chosen (#926).
  *
  * The bugs this catches: the entry waits for a whole download because it started only after the
- * ground was built; a player on a slow line pays for two worlds' files; or a file that comes late
- * changes the ground, and builds its shader again, while they are driving.
+ * ground was built; a player on a slow line pays for two worlds' files; a file that comes late
+ * changes the ground, and builds its shader again, while they are driving; or Alpine, which has no
+ * ground under its photographs, is driven in flat stand-in colours for a whole visit.
  */
 import * as THREE from 'three/webgpu'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -122,4 +123,48 @@ it('lets the player in without a file that comes a second and a half after every
   asked[1].arrive()
   await packs.terrainPbrPackForEntry()
   expect(packs.terrainPbrStats('volcanic')?.ready).toBe(true)
+})
+
+it('drives Alpine on its generated ground when its file is late, and with its photographs at the next entry', async () => {
+  const { groundReportLine } = await import('../../src/core/groundReport')
+  packs.fetchTerrainPbrPackAhead('alpine')
+  packs.setResidentTerrainPbrPack('alpine')
+  await settled()
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const told: boolean[] = []
+  packs.onTerrainPbrStateChange(() => { told.push(packs.pbrRocksActive('alpine')) })
+  expect(packs.pbrRocksActive('alpine')).toBe(true)
+  let entered = false
+  void packs.terrainPbrPackForEntry().then(() => { entered = true })
+  await vi.advanceTimersByTimeAsync(1100)
+  // The ground is told before the entry goes on to ask for its shader.
+  expect({ entered, told }).toEqual({ entered: true, told: [false] })
+  expect(groundReportLine()).toContain('generated for this visit; the alpine photographs came too late')
+  // The file landing in play changes nothing.
+  asked[0].arrive()
+  await vi.advanceTimersByTimeAsync(100)
+  expect(packs.pbrRocksActive('alpine')).toBe(false)
+  vi.useRealTimers()
+
+  packs.fetchTerrainPbrPackAhead('alpine')
+  await vi.waitFor(() => { expect(asked).toHaveLength(2) })
+  asked[1].arrive()
+  await packs.terrainPbrPackForEntry()
+  expect(told).toEqual([false, true])
+  expect(packs.terrainPbrStats('alpine')?.ready).toBe(true)
+  expect(groundReportLine()).toContain('alpine photographs')
+})
+
+it('gives Alpine its photographs again after a late visit and another world between', async () => {
+  packs.fetchTerrainPbrPackAhead('alpine')
+  packs.setResidentTerrainPbrPack('alpine')
+  await settled()
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  void packs.terrainPbrPackForEntry()
+  await vi.advanceTimersByTimeAsync(1100)
+  vi.useRealTimers()
+  packs.fetchTerrainPbrPackAhead(null)
+  packs.setResidentTerrainPbrPack(null)
+  await packs.terrainPbrPackForEntry()
+  expect(packs.pbrRocksActive('alpine')).toBe(true)
 })

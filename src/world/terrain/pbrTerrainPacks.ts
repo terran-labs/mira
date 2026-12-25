@@ -236,11 +236,28 @@ function refilterPacks(): void {
   }
 }
 
-/** True when KTX2 PBR terrain packs are enabled for `packId` and have not fallen back on load failure. */
+/** Whether `packId` may be fetched: the packs are switched on and this one has not failed to load. */
+function packWanted(packId: TerrainPbrPackId): boolean {
+  return !flashSwitches.pbrRocks0 && terrainPbrRocks.value > 0.5 && !runtimeFor(packId).failed
+}
+
+/** The pack left out of this visit because its file came too late for the entry. */
+let lateFor: TerrainPbrPackId | null = null
+
+/**
+ * True when the ground is built to wear `packId`: it may be fetched, and it is not left out of this visit. A layered
+ * pack lies over a generated ground, which shows alone while the file is missing, so being late changes nothing in how
+ * it is built. The granite ground has nothing under its photographs but flat stand-in colours: late, it is built as the
+ * generated ground.
+ */
 export function pbrRocksActive(packId: TerrainPbrPackId = 'alpine'): boolean {
-  if (flashSwitches.pbrRocks0) return false
-  if (terrainPbrRocks.value <= 0.5) return false
-  return !runtimeFor(packId).failed
+  return packWanted(packId) && !(lateFor === packId && TERRAIN_PBR_PACKS[packId].ground.kind === 'granite')
+}
+
+function setLate(packId: TerrainPbrPackId | null): void {
+  if (packId === lateFor) return
+  lateFor = packId
+  notifyStateChange()
 }
 
 /** Monotonic version bumped whenever `packId` finishes transcoding, for material cache keys. */
@@ -275,7 +292,7 @@ export function setResidentTerrainPbrPack(packId: TerrainPbrPackId | null, withh
   entered = { packId, withheld }
   residency.enter(packId)
   for (const queued of [...pendingPackIds]) if (queued !== packId) pendingPackIds.delete(queued)
-  if (packId && pbrRocksActive(packId)) void ensureTerrainPbrPackLoaded(packId)
+  if (packId && packWanted(packId)) void ensureTerrainPbrPackLoaded(packId)
 }
 
 /**
@@ -327,7 +344,7 @@ function packFile(packId: TerrainPbrPackId, tier: 'mobile' | 'desktop', priority
  */
 export function fetchTerrainPbrPackAhead(packId: TerrainPbrPackId | null, priority: RequestPriority = 'auto'): void {
   if (coming && coming.packId !== packId) dropPackFile()
-  if (!packId || !pbrRocksActive(packId)) return
+  if (!packId || !packWanted(packId)) return
   if (packId === residency.resident()) void openTerrainPbrPacks()
   else if (typeof window !== 'undefined') packFile(packId, packTier(), priority)
 }
@@ -335,8 +352,7 @@ export function fetchTerrainPbrPackAhead(packId: TerrainPbrPackId | null, priori
 /** A player is entering the world as it is now built: fetch its pack, if it is not here already. */
 function openTerrainPbrPacks(): Promise<void> {
   const packId = residency.open()
-  lateFor = null
-  return packId && pbrRocksActive(packId) ? ensureTerrainPbrPackLoaded(packId) : Promise.resolve()
+  return packId && packWanted(packId) ? ensureTerrainPbrPackLoaded(packId) : Promise.resolve()
 }
 
 /**
@@ -346,13 +362,13 @@ function openTerrainPbrPacks(): Promise<void> {
  * look at a cover for seconds more: the photographs are there at the next entry.
  */
 const ENTRY_WAIT_MS = 1000
-let lateFor: TerrainPbrPackId | null = null
 
 /**
  * Resolves when the entered world's ground is the one the player will see. The cover waits for it: a
  * pack that lands in play changes the ground in one step and builds the ground's shader again in view.
  * One that is later than the limit is left out of this visit, and the next entry asks for it again.
- * Call it when nothing else is left to wait for: the limit runs from here.
+ * Call it when nothing else is left to wait for, and before the ground's shader is asked for: the limit
+ * runs from here, and the outcome decides which shader that is, so only one is ever built.
  */
 export async function terrainPbrPackForEntry(): Promise<void> {
   const loading = openTerrainPbrPacks()
@@ -364,13 +380,13 @@ export async function terrainPbrPackForEntry(): Promise<void> {
   clearTimeout(timer)
   const packId = residency.resident()
   if (coming && coming.packId !== packId) dropPackFile()
-  if (!late || !packId) return
+  if (!late || !packId) { setLate(null); return }
   residency.hold()
   if (coming) coming.late = true
   const rt = runtimeFor(packId)
   rt.activeLoad = null
   rt.activeTier = null
-  lateFor = packId
+  setLate(packId)
 }
 
 let entered: { packId: TerrainPbrPackId | null; withheld: TerrainPbrPackId | null } | null = null
@@ -385,8 +401,8 @@ setGroundReport(() => {
   const { stats } = runtimeFor(packId)
   if (flashSwitches.pbrRocks0 || terrainPbrRocks.value <= 0.5) return `generated; the ${packId} photographs are switched off; ${granted}`
   if (runtimeFor(packId).failed) return `generated; the ${packId} photographs failed to load (${stats?.error ?? 'no reason given'}); ${granted}`
-  if (lateFor === packId) return `generated for this visit; the ${packId} photographs had not arrived ${ENTRY_WAIT_MS / 1000} s after the rest of the world; ${granted}`
-  if (!stats?.ready) return `generated until the ${packId} photographs arrive; ${granted}`
+  if (lateFor === packId) return `generated for this visit; the ${packId} photographs came too late: not here ${ENTRY_WAIT_MS / 1000} s after the rest of the world; ${granted}`
+  if (!stats?.ready) return `${TERRAIN_PBR_PACKS[packId].ground.kind === 'granite' ? 'flat stand-in colours' : 'generated'} until the ${packId} photographs arrive; ${granted}`
   return `${packId} photographs, ${stats.tier} file, ${(stats.wireBytes / 1024).toFixed(0)} KiB; ${granted}`
 })
 
@@ -417,7 +433,7 @@ export function attachTerrainPbrRenderer(renderer: THREE.WebGPURenderer | null |
   const queued = [...pendingPackIds]
   pendingPackIds.clear()
   for (const packId of queued) {
-    if (pbrRocksActive(packId)) void ensureTerrainPbrPackLoaded(packId)
+    if (packWanted(packId)) void ensureTerrainPbrPackLoaded(packId)
   }
 }
 
@@ -427,7 +443,7 @@ export function attachTerrainPbrRenderer(renderer: THREE.WebGPURenderer | null |
  * Falls back cleanly to procedural shading if the network fetch or Basis transcode fails.
  */
 export function ensureTerrainPbrPackLoaded(packId: TerrainPbrPackId = 'alpine'): Promise<void> {
-  if (typeof window === 'undefined' || !pbrRocksActive(packId)) return Promise.resolve()
+  if (typeof window === 'undefined' || !packWanted(packId)) return Promise.resolve()
   // A pack that is not the entered world's never loads, and none does in the lobby (#926).
   if (!residency.admits(packId)) return Promise.resolve()
   if (!activeRenderer) {
