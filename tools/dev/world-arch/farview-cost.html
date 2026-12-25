@@ -4,10 +4,11 @@ World arch (#993): what the far view costs in the real game, on whatever device 
 
 Served by the dev server at /tools/dev/world-arch/farview-cost.html. It runs the game inside itself, enters
 a world in a room of its own, turns the arch on, and measures the frame with the ring in view at 60, 25 and
-8 m: far view off, painted, low rate, low rate with twice the pixels each way (512 across), live, and live with
-its ground in one flat colour, each twice, in that order and back, so a device that slows down as it warms weighs
+8 m: far view off, painted, low rate, low rate with twice the pixels each way (512 across), live, live without the
+shade its hills cast, and live with its ground in one flat colour, each twice, in that order and back, so a device that slows down as it warms weighs
 on all alike. A GROUND line gives what the ground's own shader takes of a redraw: the live picture's time less the
-flat one's, with the same shapes drawn. Then it hands the painted picture a sun two degrees on, ten times over: a
+flat one's, with the same shapes drawn, and how much of that is the hills' shade: its read is left out of the
+picture alone, for `light.landShadow` would change the world round the ring too. Then it hands the painted picture a sun two degrees on, ten times over: a
 SPREAD line for each says how long its pieces took and when the new light was all there, a PIECES line what each
 piece takes of the GPU, a FADE line what a frame costs while two lights are faded, and a PAINT line what all the
 pieces would take in one frame.
@@ -47,7 +48,7 @@ const report = window.farCost = { done: false, failed: null, lines: [], cases: [
 const say = line => { report.lines.push(line); console.log(line) }
 const CASES = [
   { name: 'off', tier: -1 }, { name: 'painted', tier: 0 }, { name: 'low rate', tier: 1 }, { name: 'low rate at 512', tier: 1, wide: 512 },
-  { name: 'live', tier: 2 }, { name: 'live, its ground in one flat colour', tier: 2, flat: true },
+  { name: 'live', tier: 2 }, { name: 'live, without the shade of its hills', tier: 2, open: true }, { name: 'live, its ground in one flat colour', tier: 2, flat: true },
 ], EVERY = 5, EYE_OVER_SILL = 2, PAINTS = 4, SPREADS = 10
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 const middle = (list, share = 0.5) => { const s = [...list].sort((a, b) => a - b); return s.length ? s[Math.min(s.length - 1, Math.floor(s.length * share))] : NaN }
@@ -220,8 +221,10 @@ async function run() {
     plane.setSize(want, want === w ? h : Math.round(want * h / w))
     return false
   }
+  // Whether this level gives the picture its hills' shade at all: else the case without it is the plain one again.
+  const hills = view.uHill.value.x > 0 && view.shade.uAt.value.y > 0
   const block = one => time(
-    () => { off(one.tier < 0); flatten(one.flat === true); if (one.tier >= 0) params.set('arch.farView', one.tier) },
+    () => { off(one.tier < 0); flatten(one.flat === true); if (hills) view.shade.uAt.value.y = one.open ? 0 : 1; if (one.tier >= 0) params.set('arch.farView', one.tier) },
     () => one.tier < 0 || (view.tier === one.tier && view.phase === 'idle' && view.apertureMesh.visible && fits(one.wide)),
     one.tier < 0 ? 'the far view to go' : `the ${one.name} picture`,
   )
@@ -245,13 +248,14 @@ async function run() {
     const base = cost(blocks.get(CASES[0])), bare = blocks.get(CASES[0])[0], redraw = {}
     for (const one of CASES) {
       const { name, tier } = one, list = blocks.get(one), c = cost(list), b = list.at(-1)
-      if (tier === 2) redraw[one.flat ? 'flat' : 'whole'] = c.far
+      if (tier === 2) redraw[one.flat ? 'flat' : one.open ? 'open' : 'whole'] = c.far
       const row = { distance, name, ...c, more: c.gpu - base.gpu, draws: b.draws, triangles: b.triangles, own: b.own, picture: tier < 0 ? null : b.picture, fps: fpsOf(list), paints: list.reduce((n, x) => n + x.paints, 0) }
       report.cases.push(row)
       say(`COST ${distance} m, ${name}: GPU ${ms(c.gpu)} ms a frame${tier < 0 ? '' : ` (${row.more >= 0 ? '+' : ''}${ms(row.more)} on off)`}, script ${ms(c.cpu)} ms, ${tier > 0 ? `picture ${b.picture.size} at ${ms(c.far)} ms a redraw, ${c.share.toFixed(2)} redraws a frame, ` : tier === 0 ? `picture ${b.picture.size}, ` : ''}${b.draws} draws${tier < 0 ? '' : ` (${b.draws - bare.draws >= 0 ? '+' : ''}${b.draws - bare.draws}, ${b.own.draws} of them the far scene's)`}, ${b.triangles} triangles${tier < 0 ? '' : ` (${b.own.triangles} in the far scene)`}${tier < 0 ? '' : `, ${mb(b.picture.bytes)} of picture`}; ${tail(c, list)}${row.paints ? `; ${row.paints} REPAINTS fell in it` : ''}`)
     }
+    if (hills) view.shade.uAt.value.y = 1
     report.ground.push({ distance, ...redraw })
-    say(`GROUND ${distance} m: its shader takes ${ms(redraw.whole - redraw.flat)} of the ${ms(redraw.whole)} ms a redraw of the live picture takes`)
+    say(`GROUND ${distance} m: its shader takes ${ms(redraw.whole - redraw.flat)} of the ${ms(redraw.whole)} ms a redraw of the live picture takes; ${hills ? `the shade of its hills is ${ms(redraw.whole - redraw.open)} of the redraw` : 'its hills cast no shade at this level'}`)
   }
 
   if (opt.part !== 'ring') {
@@ -410,7 +414,9 @@ async function run() {
   let vertices = 0
   for (const mesh of [view.ground, view.fine, view.deck, view.standing, view.sheet]) { const geo = mesh.geometry; for (const a of [geo.index, ...Object.values(geo.attributes)]) vertices += a?.array?.byteLength ?? 0 }
   let tables = view.puffs.width * view.puffs.height
-  for (const t of [view.skyTex, view.openSky, view.depthTex, view.gradeTex]) tables += t.image?.data?.byteLength ?? 0
+  for (const t of [view.skyTex, view.openSky, view.depthTex, view.gradeTex, view.shade.tex]) tables += t.image?.data?.byteLength ?? 0
+  // Ten new suns by now, a sweep of the hills' shade for each: script on the page's own thread, a stage a frame.
+  say(`SWEEPS of its hills' shade: ${view.shade.work.sweeps}, the longest stage ${ms(view.shade.work.longest)} ms of script`)
   report.shared = { vertices, tables, generationMs: view.stats.generationMs, sliced: view.stats.sliced }
   say(`SHARED by all three: ${mb(vertices)} of ground and shapes, ${mb(tables)} of tables; the far world took ${view.stats.generationMs.toFixed(0)} ms to make ${view.stats.sliced ? 'in slices on the main thread' : 'in its worker'}`)
 }
