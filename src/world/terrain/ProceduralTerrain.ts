@@ -104,6 +104,7 @@ const LANDLOCKED_SEA = -10_000
 import { paletteFor } from './palettes'
 import { bakeMapColours, MAP_GRID, type MapSurface } from './mapColours'
 import { type SurfaceInput, type SurfaceKind, classifySurface } from './surface'
+import { faunaGround } from './faunaGround'
 import { LOOK_KALRAITH, kalraithObsidianZone } from './regionalGeology'
 import { arrivalPlacesOf, materializationPointOf, spawnPointAt } from './spawn'
 import { GroundCover, coverMergeSupported } from './groundcover'
@@ -427,6 +428,8 @@ export class ProceduralTerrain implements Terrain {
       sampler: this.sampler,
       liquidHeightAt: (x, z) => this.liquidHeightAt(x, z),
       clear: this.faunaGround,
+      bare: (x, z, r) => clear(x, z, r) && !this.outcroppings?.drawnOver(x, z, r),
+      ...faunaGround(this.sampler, worldLavaAltitude.value),
       lakeHabitat: this.lakeFloor?.habitat(),
       grove: { waterAt: this.plantWaterAt, grottos: this.grottos.layout() },
       garden: this.grottos,

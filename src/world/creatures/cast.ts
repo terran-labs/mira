@@ -21,6 +21,7 @@ import type { Whereabouts } from './meet'
 import { MIRE_CAST } from './mireFauna'
 import { CHIME_CAST } from './obsidianFauna/chimeSite'
 import { TROPIC_SEA_FAMILY } from './seaFauna'
+import { ALPINE_SKY_FAMILY } from './skyFauna/alpineSky'
 import { VOLCANIC_CAST } from './volcanicFauna'
 import { gardenerSteps } from './waft/garden'
 import { ALPINE_FAUNA_RECIPE, type WorldFaunaContext, type WorldFaunaHandle } from './worldFauna'
@@ -48,6 +49,7 @@ export const CAST: readonly CastFamily[] = [
   CHIME_CAST,
   { id: 'waft', matches: MIRE_CAST.matches, create: gardenerSteps },
   TROPIC_SEA_FAMILY,
+  ALPINE_SKY_FAMILY,
 ]
 
 export interface CastHandle extends CastMember {
