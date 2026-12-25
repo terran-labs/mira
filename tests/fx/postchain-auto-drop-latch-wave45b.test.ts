@@ -106,6 +106,9 @@ function makeRenderer(width = 1280, height = 720): THREE.WebGPURenderer {
   return renderer
 }
 
+/** The length of the fade as it ships, from the registry (#824). */
+const FADE = Number(params.get('post.cloudHandover')!.def.default)
+
 describe('Wave 45B: PostChain downward Auto-drop latch (#408)', () => {
   const savedParams = new Map<string, ParamValue>()
   const setParam = (id: string, value: ParamValue) => {
@@ -163,6 +166,7 @@ describe('Wave 45B: PostChain downward Auto-drop latch (#408)', () => {
   })
 
   it('produces 0 graphKey changes and 0 rebuilds on Desktop 4 -> 3 -> 2 -> 1 while sleeping every disabled RTT pass', () => {
+    setParam('post.cloudHandover', 0) // A step lands whole on its own frame.
     const renderer = makeRenderer(1280, 720)
     const scene = new THREE.Scene()
     const camera = new THREE.PerspectiveCamera(60, 1280 / 720, 0.1, 2000)
@@ -295,6 +299,7 @@ describe('Wave 45B: PostChain downward Auto-drop latch (#408)', () => {
   })
 
   it('produces 0 graphKey changes and 0 rebuilds on Mobile 4 -> 3 -> 2 -> 1 and Mobile 3 -> 2 -> 1 with live TAAU scaling and full RTT sleep', () => {
+    setParam('post.cloudHandover', 0) // A step lands whole on its own frame.
     const renderer = makeRenderer(551, 1144)
     const scene = new THREE.Scene()
     const camera = new THREE.PerspectiveCamera(60, 551 / 1144, 0.1, 2000)
@@ -428,11 +433,11 @@ describe('Wave 45B: PostChain downward Auto-drop latch (#408)', () => {
     }
   })
 
-  // The two sweeps above run at the setting that ships, where a step swaps in one frame. This is the same way
-  // down with a fade set. Bugs this catches: the clouds or the mist cut on the step frame though a fade was
-  // asked for, their passes left drawing (and costing) once it is over, and a fade that rebuilds the graph.
+  // The two sweeps above set the handover length to 0, where a step swaps in one frame. This is the same way
+  // down at the length that ships. Bugs this catches: the clouds or the mist cut on the step frame though a fade
+  // was asked for, their passes left drawing (and costing) once it is over, and a fade that rebuilds the graph.
   it.each(['desktop', 'mobile'] as const)('keeps the clouds and the mist drawn through each step down with a handover length set, then lets them sleep, on one graph (%s, #954)', (profile) => {
-    setParam('post.cloudHandover', 0.6)
+    setParam('post.cloudHandover', FADE)
     const [width, height] = profile === 'mobile' ? [551, 1144] : [1280, 720]
     const renderer = makeRenderer(width, height)
     const scene = new THREE.Scene()
@@ -529,7 +534,7 @@ describe('Wave 45B: PostChain downward Auto-drop latch (#408)', () => {
     vi.spyOn(performance, 'now').mockImplementation(() => now)
     const frame = () => { now += 1000 / 60; chain.render(renderer, scene, camera); return priv.u.fog.value }
     try {
-      setParam('post.cloudHandover', 0.6)
+      setParam('post.cloudHandover', FADE)
       applyPreset(4, 'desktop')
       const whole = frame()
       const built = priv.built!
@@ -566,6 +571,73 @@ describe('Wave 45B: PostChain downward Auto-drop latch (#408)', () => {
       expect(last).toBe(whole)
       expect(chain.builds).toBe(1)
       expect(priv.built).toBe(built)
+    } finally {
+      chain.dispose()
+    }
+  })
+
+  // Bugs this catches: clouds or mist that jump when the level moves again before the last fade is over, and a
+  // fade left to play out in view after a level chosen by hand, which changes behind the settings veil.
+  it.each(['desktop', 'mobile'] as const)('never jumps when a second step lands mid fade, and lands whole behind the veil (%s, #824)', (profile) => {
+    const renderer = makeRenderer(1280, 720)
+    const scene = new THREE.Scene()
+    const camera = new THREE.PerspectiveCamera(60, 1280 / 720, 0.1, 2000)
+    camera.position.set(0, 50, 0)
+    camera.updateMatrixWorld()
+    let level: QualityLevel = 4
+    const chain = new PostChain(
+      {
+        quality: {
+          get postTier() { return levelsForProfile(profile)[level].postTier },
+          postBudget: 1,
+          getQualityState: () => ({ level }),
+        },
+      },
+      { sunDirection: new THREE.Vector3(0, 0.35, -0.93).normalize(), clouds: makeStubClouds() },
+    )
+    vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
+    const priv = chain as unknown as ChainPriv
+    let now = 1000
+    vi.spyOn(performance, 'now').mockImplementation(() => now)
+    const dt = 1 / 60
+    const frame = () => {
+      now += dt * 1000
+      chain.render(renderer, scene, camera)
+      return { clouds: Number(priv.u.cloudActive.value), mist: Number(priv.u.fog.value) }
+    }
+    const step = (next: QualityLevel) => { level = next; applyPreset(next, profile) }
+    // An eased fade moves at most half as fast again as a straight one.
+    const most = 1.5 * dt / FADE + 1e-6
+    const third = Math.round(FADE / 3 / dt)
+    try {
+      setParam('post.cloudHandover', FADE)
+      step(4)
+      let last = frame(), midFade = 0
+      expect(last).toEqual({ clouds: 1, mist: 1 })
+      for (const next of [3, 2, 3, 4, 3, 2, 1] as const) {
+        if (chain.cloudHandover.fading || chain.mistHandover.fading) midFade++
+        step(next)
+        for (let i = 0; i < third; i++) {
+          const drawn = frame()
+          expect(Math.abs(drawn.clouds - last.clouds), `clouds, level ${next}, frame ${i}`).toBeLessThanOrEqual(most)
+          // Low draws no post effects: a volume still fading when it arrives there stops with them.
+          if (next > 1) expect(Math.abs(drawn.mist - last.mist), `mist, level ${next}, frame ${i}`).toBeLessThanOrEqual(most)
+          last = drawn
+        }
+      }
+      expect(midFade).toBeGreaterThan(2)
+      expect(chain.cloudHandoverCuts).toBe(0)
+      expect(chain.builds).toBe(1)
+
+      for (const next of [4, 2, 4] as const) {
+        step(next)
+        chain.setCovered(true)
+        frame()
+        chain.setCovered(false)
+        const whole = next === 4 ? 1 : 0
+        for (let i = 0; i < 3; i++) expect(frame()).toEqual({ clouds: whole, mist: whole })
+        expect(chain.cloudHandover.fading || chain.mistHandover.fading).toBe(false)
+      }
     } finally {
       chain.dispose()
     }
@@ -615,7 +687,7 @@ describe('Wave 45B: PostChain downward Auto-drop latch (#408)', () => {
 
   // Bugs this catches: mist that stays away for most of a second after every shed, and a headlight beam that
   // crosses to the cones as the budget falls with no handover length set, where it is to swap as before.
-  it.each([0, 0.6])('brings the mist volume back with the budget after a shed, handover %s s (#954)', (seconds) => {
+  it.each([0, FADE])('brings the mist volume back with the budget after a shed, handover %s s (#954)', (seconds) => {
     const renderer = makeRenderer(1280, 720)
     const scene = new THREE.Scene()
     const camera = new THREE.PerspectiveCamera(60, 1280 / 720, 0.1, 2000)

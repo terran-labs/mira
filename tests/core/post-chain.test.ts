@@ -576,7 +576,7 @@ describe('covered post graphs', () => {
     const settings: [Param<ParamValue>, ParamValue][] = [
       [P.postOn, true], [P.postDebug, 0], [P.postAAMode, 0], [P.postTemporal, true], [P.postContact, 1],
       [P.postClouds, 1], [P.postCloudLook, 1], [P.postCloudTemporal, temporal],
-      [P.postFroxelFog, 1], [P.postFroxelSlices, 48],
+      [P.postFroxelFog, 1], [P.postFroxelSlices, 48], [P.postCloudHandover, 0],
     ]
     const saved = settings.map(([p]) => p.value)
     const seed = params.get('world.seed')!.value
@@ -660,8 +660,8 @@ describe('covered post graphs', () => {
     }
   })
 
-  // The case above runs at the setting that ships, where cloud that returns clears every history. With a handover
-  // length set it is drawn unseen first and fades in over the dome's. Bugs this catches: a picture that blinks when
+  // The case above sets the handover length to 0, where cloud that returns clears every history. At the length
+  // that ships it is drawn unseen first and fades in over the dome's. Bugs this catches: a picture that blinks when
   // cloud comes back, and cloud passes left drawing once a fade out is over.
   it.each([false, true])('brings cloud back without clearing the picture with a handover length set, and lets its passes sleep once a fade ends (cloud history: %s, #954)', (temporal) => {
     const renderer = {
@@ -677,7 +677,7 @@ describe('covered post graphs', () => {
     const settings: [Param<ParamValue>, ParamValue][] = [
       [P.postOn, true], [P.postDebug, 0], [P.postAAMode, 0], [P.postTemporal, true], [P.postContact, 1],
       [P.postClouds, 1], [P.postCloudLook, 1], [P.postCloudTemporal, temporal],
-      [P.postFroxelFog, 1], [P.postFroxelSlices, 48], [P.postCloudHandover, 0.6],
+      [P.postFroxelFog, 1], [P.postFroxelSlices, 48], [P.postCloudHandover, P.postCloudHandover.def.default],
     ]
     const saved = settings.map(([p]) => p.value)
     const seed = params.get('world.seed')!.value
