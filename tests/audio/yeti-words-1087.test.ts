@@ -3,6 +3,7 @@ import { synthYetiVoice } from '../../src/audio/YetiVoice'
 import { onYetiPhrase, type YetiPhrase } from '../../src/world/yetiSpeech'
 import {
   createYetiSpeechCue, createYetiSpeechEmitter, YETI_MEANINGS, yetiGlyph, yetiSpeechAt, yetiWord,
+  YETI_TRACT, YETI_VOWELS,
 } from '../../src/world/yetiCamp/language'
 
 const seed = 526290
@@ -10,6 +11,28 @@ const at = (seconds: number) => yetiSpeechAt(seed, seconds, createYetiSpeechCue(
 const mouth = { x: 2, y: 3, z: 4 }
 
 describe('speech by the hearth', () => {
+  it('has an audible tract shape for both onset and vowel pairs in every accent', () => {
+    const vowels = new Set<string>(YETI_VOWELS)
+    for (const meaning of [...YETI_MEANINGS, 'one'] as const) {
+      const word = yetiWord(meaning, seed)
+      expect(word).toHaveLength(4)
+      expect(vowels.has(word[3])).toBe(true)
+      for (const ending of vowels) {
+        const variant = word.slice(0, 3) + ending
+        for (const offset of [0, 2]) {
+          expect(vowels.has(variant[offset])).toBe(false)
+          expect(vowels.has(variant[offset + 1])).toBe(true)
+          for (const letter of [variant[offset], variant[offset + 1]]) {
+            const shape = YETI_TRACT[letter]
+            expect(shape, variant).toBeDefined()
+            expect(shape.every(Number.isFinite)).toBe(true)
+            expect(shape[3] + shape[4]).toBeGreaterThan(0)
+          }
+        }
+      }
+    }
+  })
+
   it('keeps the visitor sign readable across accents and the words distinct', () => {
     const accents = new Map<string, string>()
     for (let tribe = seed; tribe < seed + 40; tribe++) {

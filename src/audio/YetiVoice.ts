@@ -1,26 +1,11 @@
 import type { YetiPhrase } from '../world/yetiSpeech'
 import { hash2 } from '../world/terrain/noise'
 import { FIRST_END, SECOND_ONSET, VOWEL_PEAK } from '../world/yetiCamp/language/timing'
-import { YETI_MEANINGS, yetiWord } from '../world/yetiCamp/language/words'
+import {
+  YETI_MEANINGS, YETI_MURMUR, YETI_SPEECH as speech, YETI_TRACT as tract, yetiWord, type YetiShape,
+} from '../world/yetiCamp/language/words'
 import { holdGain } from './holdGain'
 import { clampAudioHz } from './nyquist'
-
-// Three vocal tract resonances, then excitation from the throat and from air.
-// Lips stay together for m. A tongue closure, a glide and a burst of air need
-// quite different approaches to the same open vowel.
-type Shape = readonly [number, number, number, number, number]
-const tract: Record<string, Shape> = {
-  m: [245, 960, 2110, .28, .004],
-  n: [300, 1650, 2510, .37, .007],
-  w: [260, 610, 2040, .48, .009],
-  l: [380, 1240, 2640, .54, .012],
-  k: [530, 1950, 2400, 0, .32],
-  s: [2200, 3910, 5300, 0, .15],
-  h: [680, 1320, 2470, 0, .20],
-  a: [760, 1240, 2510, 1, .025],
-  i: [310, 2260, 3020, .62, .016],
-  u: [350, 820, 2180, .62, .019],
-}
 
 /** One short utterance on the mixer's positioned output. All times on the audio clock. */
 export function synthYetiVoice(
@@ -35,31 +20,32 @@ export function synthYetiVoice(
   air.loop = true
   throat.connect(voiced)
   air.connect(breath)
-  const bands = [4, 7, 9].map((q, i) => {
+  const bands = speech.bands.map(({ q, gain }) => {
     const filter = context.createBiquadFilter(), trim = context.createGain()
     filter.type = 'bandpass'
     filter.Q.value = q
-    trim.gain.value = [1, .82, .46][i]
+    trim.gain.value = gain
     voiced.connect(filter)
     breath.connect(filter)
     filter.connect(trim).connect(out)
     nodes.push(filter, trim)
     return filter.frequency
   })
-  out.gain.value = .45 * phrase.level
+  out.gain.value = speech.level * phrase.level
   out.connect(output)
 
   const { seed, slot, speaker, duration, kind, meaning } = phrase
   const end = startAt + duration
-  const small = 1 - Math.max(.3, Math.min(1.2, phrase.size))
-  const lengthScale = .86 + .62 * small
-  const pitch = (83 + 158 * small) * (.95 + .1 * hash2(speaker, 1, seed) / 4294967296)
+  const { speaker: body, first, second, onset: attackShape, vowel: release } = speech
+  const small = 1 - Math.max(body.minSize, Math.min(body.maxSize, phrase.size))
+  const lengthScale = body.tractScale + body.tractShift * small
+  const pitch = (body.baseHz + body.sizeHz * small) * (body.pitchFloor + body.pitchRange * hash2(speaker, 1, seed) / 4294967296)
   const emphasis = hash2(slot, speaker, seed) / 4294967296
   const set = (param: AudioParam, value: number, time: number) => {
     if (time === startAt) param.setValueAtTime(value, time)
     else param.linearRampToValueAtTime(value, time)
   }
-  function shape(time: number, target: Shape, force: number, inflection: number) {
+  function shape(time: number, target: YetiShape, force: number, inflection: number) {
     for (let i = 0; i < bands.length; i++) {
       set(bands[i], clampAudioHz(context, target[i] * lengthScale, 1), time)
     }
@@ -69,11 +55,9 @@ export function synthYetiVoice(
   }
 
   if (kind === 'murmur') {
-    shape(startAt, tract.m, 0, .94)
-    shape(startAt + duration * .23, tract.m, .88, 1.07)
-    shape(startAt + duration * .57, tract.m, .63, .91)
-    shape(startAt + duration * .76, tract.m, .75, .96 + .12 * emphasis)
-    shape(end, tract.m, 0, .81)
+    for (const [at, force, ratio, range] of YETI_MURMUR) {
+      shape(startAt + duration * at, tract.m, force, ratio + range * emphasis)
+    }
   } else {
     const word = yetiWord(meaning === 'one' ? meaning : YETI_MEANINGS.find(m => m === meaning) ?? 'welcome', seed)
     // Carry the root into the child's reply. The elder lifts the last vowel
@@ -81,24 +65,26 @@ export function synthYetiVoice(
     function syllable(offset: number, from: number, to: number, stress: number, finish: number) {
       const onset = tract[word[offset]], vowel = tract[word[offset + 1]]
       const span = to - from
-      const attack = Math.min(span * .18, word[offset] === 'k' ? .016 : .05)
-      const lift = offset === 0 ? 1.09 + .16 * emphasis : .98 + .13 * (1 - emphasis)
-      shape(from, onset, 0, .92)
-      shape(from + attack * .45, onset, stress, .98)
+      const attack = Math.min(span * attackShape.attack, word[offset] === 'k' ? attackShape.kSeconds : attackShape.maxSeconds)
+      const lift = offset === 0 ? first.lift + first.liftRange * emphasis : second.lift + second.liftRange * (1 - emphasis)
+      shape(from, onset, 0, attackShape.startPitch)
+      shape(from + attack * attackShape.peak, onset, stress, attackShape.peakPitch)
       // Close the air after a burst before moving the resonances into
       // the vowel. Otherwise a hiss sweeps through the whole voice.
       if (onset[3] === 0) {
-        shape(from + attack, onset, 0, 1.03)
-        shape(from + attack + Math.min(.012, .04 * span), vowel, 0, 1.03)
-      } else shape(from + attack, onset, stress * .8, 1.03)
-      shape(from + attack + Math.min(.033, .15 * span), vowel, .67 * stress, 1.04)
+        shape(from + attack, onset, 0, attackShape.endPitch)
+        shape(from + attack + Math.min(attackShape.closureSeconds, attackShape.closure * span), vowel, 0, attackShape.endPitch)
+      } else shape(from + attack, onset, stress * attackShape.endForce, attackShape.endPitch)
+      shape(from + attack + Math.min(release.transitionSeconds, release.transition * span),
+        vowel, release.force * stress, release.pitch)
       shape(from + span * VOWEL_PEAK, vowel, stress, lift)
-      shape(from + span * .63, vowel, .85 * stress, (lift + finish) * .48)
-      shape(from + span * .84, vowel, .54 * stress, finish)
-      shape(to, vowel, 0, finish * .94)
+      shape(from + span * release.shoulder, vowel, release.shoulderForce * stress, (lift + finish) * release.shoulderPitchWeight)
+      shape(from + span * release.tail, vowel, release.tailForce * stress, finish)
+      shape(to, vowel, 0, finish * release.releasePitch)
     }
-    syllable(0, startAt, startAt + duration * FIRST_END, 1, .88 + .09 * emphasis)
-    syllable(2, startAt + duration * SECOND_ONSET, end, .71 + .16 * emphasis, kind === 'reply' ? .83 : 1.09)
+    syllable(0, startAt, startAt + duration * FIRST_END, first.stress, first.finish + first.finishRange * emphasis)
+    syllable(2, startAt + duration * SECOND_ONSET, end, second.stress + second.stressRange * emphasis,
+      kind === 'reply' ? second.replyFinish : second.callFinish)
   }
 
   let ended = false, stopping = false

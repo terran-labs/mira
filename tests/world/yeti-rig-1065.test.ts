@@ -19,11 +19,11 @@ function model(mobile = false, detail = 1, index = 1, variant = 0) {
   const member = { spec: info.spec, legs: [], x: 0, z: 0, hx: 1, hz: 0, seed: info.salt }
   root.scale.setScalar(member.spec.scale)
   const palette = materials(mobile), batch = new FaunaBatch()
-  const y = yeti({ batch, palette, mobile, detail, random: randomStream(info.salt) }, root, info.age, variant,
+  const y = yeti({ batch, palette, mobile, detail, carries: 'carries' in info && info.carries, random: randomStream(info.salt) }, root, info.age, variant,
     member.spec.species.legs, trunkHeight(member))
   batch.build(top, palette.fur, palette.polished, false)
   const meshes = top.children.filter((m): m is THREE.SkinnedMesh => m instanceof THREE.SkinnedMesh && m.skeleton.bones.some(bone => bone.uuid === y.bones.pelvis.uuid))
-  return { y, member, batch, meshes, top, dispose() { batch.dispose(); palette.dispose() } }
+  return { y, member, batch, meshes, top, dispose() { y.pack?.dispose(); batch.dispose(); palette.dispose() } }
 }
 
 describe('Yeti skin', () => {
@@ -32,11 +32,13 @@ describe('Yeti skin', () => {
       const { meshes, y, batch, dispose } = model(i % 2 === 0, i % 3, i, i % 3)
       expect(batch.bones).toBeLessThanOrEqual(32)
       const nearLimit = (i % 2 === 0 ? [5000, 9000, 12500] : [12000, 24000, 35000])[i % 3]
-      expect(batch.triangles[0]).toBeLessThanOrEqual(nearLimit)
-      expect(batch.triangles[1]).toBeLessThanOrEqual(3000)
-      expect(batch.triangles[2]).toBeLessThanOrEqual(1300)
+      const totals = batch.triangles.map((n, l) => n + (y.pack?.triangles[l] ?? 0))
+      expect(totals[0]).toBeLessThanOrEqual(nearLimit)
+      expect(totals[1]).toBeLessThanOrEqual(3000)
+      expect(totals[2]).toBeLessThanOrEqual(1300)
+      expect(Boolean(y.pack)).toBe(Boolean(YETI_FAMILY[i]?.carries))
       let attached = 0
-      for (const { geometry, skeleton } of meshes) {
+      for (const { geometry, skeleton } of [...meshes, ...y.pack?.meshes ?? []]) {
         const { skinIndex, skinWeight, position, color, uv, normal } = geometry.attributes
         const shared = new Set<THREE.Object3D>()
         const index = geometry.index!
@@ -57,7 +59,7 @@ describe('Yeti skin', () => {
           }
           if (Math.abs(sum-1) > 1e-5) throw Error('Unbound skin')
         }
-        if (shared.has(y.bones.pelvis)) {
+        if (shared.has(y.bones.pelvis) && !y.pack?.meshes.some(m => m.geometry === geometry)) {
           attached++
           const { neck, nape, ribs, arms, limbs } = y.bones
           for (const bone of [neck, nape, ribs, ...arms.map(a => a.upper), ...limbs.map(l => l.upper)]) {
