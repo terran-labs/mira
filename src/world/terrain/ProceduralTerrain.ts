@@ -343,8 +343,8 @@ export class ProceduralTerrain implements Terrain {
       return { ...here, asMade: this.data.made ? marsh(mireLaid(now, this.openWaterIn, grottos)) : here }
     }
     if (look !== 0) return { plants: this.glacialFlora.plan.map(glacialFootprint) }
-    const banks = this.volcanics.banks.current, plants = fireSites(now, this.waterIn, banks, FIRE_BANK_MARGIN).map(fireFootprint)
-    return { plants, asMade: { plants: this.data.made ? fireLaid(now, this.waterIn, banks, FIRE_BANK_MARGIN).map(fireFootprint) : plants } }
+    const asMade = { plants: fireLaid(now, this.waterIn, FIRE_BANK_MARGIN).map(fireFootprint) }
+    return this.data.made ? { plants: fireSites(now, this.waterIn, this.volcanics.banks.current, FIRE_BANK_MARGIN).map(fireFootprint), asMade } : { ...asMade, asMade }
   }
 
   /** `changed`: where a reshape moved the ground (null: another world). Animals whose own country is as they planned it live on (#542). */

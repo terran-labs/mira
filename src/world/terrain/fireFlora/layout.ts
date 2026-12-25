@@ -32,15 +32,18 @@ export const FIRE_BANK_MARGIN = 4
 const hit = { distance: 0, dirX: 0, dirZ: 0, surface: 0 }
 const offBank = (banks: BankSources, margin: number) => (p: FireSite) => !bankAt(banks, p.x, p.z, margin + rootRadius(p.kind, p.scale), hit)
 
-/** The plants a Fire world was made with. The lava as drawn (`banks`) takes what stands in its way. */
-export function fireLaid(now: HeightSampler, water: WaterIn, banks: BankSources, margin: number): FireSite[] {
+const laidIn = (now: HeightSampler, water: WaterIn, margin: number) => {
   const made = madeGround(now)
-  return laidOnce(now, `fire ${margin}`, () => layFire(made, (x, z) => water(x, z, made.data), margin)).filter(offBank(banks, margin))
+  return laidOnce(now, `fire ${margin}`, () => layFire(made, (x, z) => water(x, z, made.data), margin))
 }
 
-/** The plants of a Fire world, on its ground as it now is (madeGround.ts). */
+/** The plants a Fire world was made with, off its own rivers of lava: nothing a player pours or digs takes one from this list. */
+export const fireLaid = (now: HeightSampler, water: WaterIn, margin: number): FireSite[] =>
+  laidOnce(now, `fire off the lava ${margin}`, () => laidIn(now, water, margin).filter(offBank(channels(madeGround(now).data), margin)))
+
+/** The plants of a Fire world, on its ground as it now is (madeGround.ts). The lava as drawn (`banks`) takes what stands in its way. */
 export function fireSites(now: HeightSampler, water: WaterIn, banks: BankSources, margin = Math.max(FIRE_BANK_MARGIN, bankMarginNow())): FireSite[] {
-  const laid = fireLaid(now, water, banks, margin), clear = now.data.made ? laid.filter(offBank(channels(now.data), margin)) : laid
+  const laid = laidIn(now, water, margin).filter(offBank(banks, margin)), clear = now.data.made ? laid.filter(offBank(channels(now.data), margin)) : laid
   return standing(now, water, clear, (p) => {
     const radius = rootRadius(p.kind, p.scale)
     return { radius: margin + radius, up: isTall(p.kind) ? 0.85 : 0.93, dry: 1.3, road: ROAD_FLAT_HALF + radius + Math.max(3, now.data.cell * 0.75) }

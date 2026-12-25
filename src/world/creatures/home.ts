@@ -71,6 +71,10 @@ export function staysHome<T>(ctx: WorldFaunaContext, recipe: HomeRecipe<T>, livi
   return (now && sameValue(living.plan, now.plan)) || undefined
 }
 
+/**
+ * No tree of the made world on a disc. Rocks and logs are not asked about: Alpine and the basalt worlds have them, and no family
+ * with a recipe here lives there. One that does needs the made world's own list of them, or two players could see two homes.
+ */
 const madeClear = (made: TerrainData) => {
   const forest = forestOccupancy(made)
   return (x: number, z: number, radius: number): boolean => !forest.overlaps(x, z, radius)
