@@ -164,7 +164,7 @@ function ashCloth(h: number, w: number, start: number) {
       p.set((d-height)*.5, h+(d+height)*.5, p.z)
       const shade = mix(basalt, ash, .74 + .1*pleat - .055*top)
       return mix(shade, dust, .46*hem + .16*smooth(-pleat,.47,1))
-    }, { rings:28, steps:1 })
+    }, { rings:24, steps:1 })
     mantle.finish(true, (g, level) => {
       // Both faces meet at the hem. A fan across the folded edge would
       // fill the pleats. Keep just the strips between consecutive rows.
