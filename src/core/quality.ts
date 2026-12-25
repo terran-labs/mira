@@ -2272,6 +2272,13 @@ export class QualityController implements QualitySource {
       else if (source === 'local' && id === 'post.mistMatch') {
         if (this.needsPostWarm()) this.preparePostChange('Updating post effects', () => {})
       }
+      // Track C: toggling post.temporalGI re-applies the level's temporal GI/AO preset and warms
+      // the new single-pass graph when needed; untouched when post.temporalGI stays off (default).
+      else if (source === 'local' && id === 'post.temporalGI') {
+        this.reapply = true
+        this.apply('player')
+        if (this.needsPostWarm()) this.preparePostChange('Updating post effects', () => {})
+      }
       else if (source === 'local' && PRESET_TABLE[id]) {
         this.transient = false; this.overrides[id] = value
         if (id === terrainLodRadius.def.id || id === autoTerrainDetail.def.id) {

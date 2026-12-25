@@ -512,7 +512,7 @@ export class TemporalSSGINode extends Node {
             const cosHorizon = clamp(dot(viewDir, tangentToNormal), float(-1), float(1)).toVar()
             const cosHorizons = vec2(cosHorizon, cosHorizon.negate()).toVar()
 
-            Loop({ start: int(0), end: int(steps), type: 'int', name: 'j', condition: '<' }, ({ j }) => {
+            Loop({ start: int(0), end: int(steps), type: 'int', name: 'j', condition: '<' } as never, ({ j }: { j: N }) => {
               // Quadratic near-field step spacing concentrates taps under wheels, overhangs & flora.
               const t = float(j).add(0.3).add(stepJitter.mul(0.7)).mul(invSteps).toVar()
               const clipOffset = clipDirRadius.mul(t.mul(t)).toVar()
@@ -606,7 +606,7 @@ export class TemporalSSGINode extends Node {
           ).toVar()
           const blendedBent = mix(viewNormal, bentDir, float(0.75)).toVar()
           const bentNorm = blendedBent.mul(inverseSqrt(max(dot(blendedBent, blendedBent), float(1e-6)))).toVar()
-          const skyMod = bentNormalSkyFactor(bentNorm, viewNormal, this._viewUp, linearZ)
+          const skyMod = float(bentNormalSkyFactor(bentNorm, viewNormal, this._viewUp, linearZ))
           const bentAo = clamp(rawAo.mul(skyMod), float(0), float(1)).toVar()
           const finalAo = mix(
             float(1),
@@ -740,7 +740,7 @@ export class TemporalSSGINode extends Node {
                   const hi = min(stats.mean.add(sigma.mul(gamma)), stats.nbMax).toVar()
                   const clampedHist = clamp(hist, lo, hi).toVar()
                   const histWeight = mix(float(0.88), float(0.42), motion).mul(depthOk)
-                  const blended = mix(stats.spatial, clampedHist, histWeight).toVar()
+                  const blended = vec4(mix(vec4(stats.spatial), clampedHist, histWeight)).toVar()
                   out.assign(vec4(max(blended.rgb, vec3(0)), clamp(blended.a, float(0), float(1))))
                 })
               })
