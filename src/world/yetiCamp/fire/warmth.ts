@@ -3,31 +3,62 @@ import { attribute, diffuseColor, float, materialEmissive, normalWorld, position
 import { lampsAsPainted } from '../../../vehicles/effects/lampDarkGround'
 import { applyFireBlend } from '../../../vehicles/effects/sprites'
 import { applyCurve } from '../../curve'
+import type { WorldFaunaContext } from '../../creatures/worldFauna'
 import { perlin, smoothstep } from '../../terrain/noise'
 import type { Ground } from './hearth'
 
 const reach = 6
 
+export type SnowSurface = NonNullable<WorldFaunaContext['drawnGround']> & {
+  hearth: { x: number; y: number; z: number }
+  approach: { x: number; z: number }
+  cell: number
+}
+
 /** The pool follows the sampled slope. Broken lobes of light escape between the stones.
  * Store the contact shade separately from the light so it survives the noon sun. */
-export function snowPool(ground: Ground, seed: number, light: THREE.Node<'vec3'>) {
-  // Start beneath the opaque coal bed. Avoid shading its centre or querying
-  // the ground beyond the lit radius, even in the corners of the footprint.
-  const g = new THREE.RingGeometry(.4, reach, 36, 10)
+export function snowPool(ground: Ground, seed: number, light: THREE.Node<'vec3'>, surface?: SnowSurface) {
+  // Subdivide the finest clipmap cells on their own diagonal. A radial mesh
+  // bridges crests even when every vertex lies exactly on the snow.
+  const cell = surface?.cell ?? .5
+  const pitch = cell / 2 ** Math.max(0, Math.round(Math.log2(cell / .5)))
+  const count = 2 * (Math.ceil(reach / pitch) + 1)
+  const g = new THREE.PlaneGeometry(count * pitch, count * pitch, count, count)
   g.rotateX(-Math.PI / 2)
   const p = g.getAttribute('position'), spill = []
+  const a = surface?.approach ?? { x: 0, z: 1 }
+  const offset = (v: number) => (Math.round(v / pitch) - count / 2) * pitch - v
+  const ox = offset(surface?.hearth.x ?? 0), oz = offset(surface?.hearth.z ?? 0)
+  const dx = (i: number) => ox + (i % (count + 1)) * pitch
+  const dz = (i: number) => oz + Math.floor(i / (count + 1)) * pitch
   for (let i = 0; i < p.count; i++) {
-    const x = p.getX(i), z = p.getZ(i), r = Math.hypot(x, z)
-    const a = Math.atan2(z, x), gap = Math.sin(12 * a + Math.sin(3 * a) + seed % 9)
+    // Rotate the world grid back into the camp's local coordinates.
+    const x = dx(i) * a.z - dz(i) * a.x, z = dx(i) * a.x + dz(i) * a.z
+    const r = Math.hypot(x, z), angle = Math.atan2(z, x)
+    const gap = Math.sin(12 * angle + Math.sin(3 * angle) + seed % 9)
     const edge = 1 - smoothstep(2, reach, r)
     const scatter = .8 + .12 * gap + .18 * perlin(x, z, seed)
     const shade = (1 - smoothstep(.78, 1.57, r)) * .71
-    // Keep the light below the toes of the smallest seated child.
-    p.setY(i, ground(x, z) + .003)
+    p.setXYZ(i, x, surface ? 0 : ground(x, z) + .003, z)
     spill.push(.36 * edge * scatter / (.84 + r * r), shade)
   }
   g.setAttribute('spill', new THREE.Float32BufferAttribute(spill, 2))
   g.computeBoundingSphere()
+  const patch = { spacing: 0, relief: 0, morph: 0 }
+  function followSnow(x: number, z: number) {
+    if (!surface) return
+    const { spacing, relief } = patch
+    surface.patchAt(x, z, count * pitch / 2 + pitch, patch)
+    if (spacing > 0 && spacing === patch.spacing && relief === patch.relief) return
+    // Keep the light below toes up close. Only the moving strip needs
+    // extra clearance because its diagonals slide off the fixed lattice.
+    const lift = .003 + .033 * patch.morph
+    for (let i = 0; i < p.count; i++) {
+      p.setY(i, surface.heightAt(x + dx(i), z + dz(i)) - surface.hearth.y + lift)
+    }
+    p.needsUpdate = true
+    g.computeBoundingSphere()
+  }
   const m = new THREE.MeshBasicNodeMaterial({ name: 'Hearth reflected in snow', polygonOffset: true, polygonOffsetFactor: -1 })
   applyFireBlend(m)
   applyCurve(m)
@@ -37,7 +68,7 @@ export function snowPool(ground: Ground, seed: number, light: THREE.Node<'vec3'>
   const mesh = new THREE.Mesh(g, m)
   // Light the snow before blending the residents' soft contact shadows.
   mesh.renderOrder = -1
-  return mesh
+  return { mesh, followSnow }
 }
 
 /** Illuminate only the hearth and its chosen neighbours. No scene lights or shadow passes.
