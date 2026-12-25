@@ -20,7 +20,7 @@ export const FAR_QUIET_SECONDS = 2
 
 /** What one day sets besides its tables, and how many numbers each takes. Those in `UNIT` are directions. */
 const PARTS = {
-  sun: 3, key: 3, bearing: 3, keyLight: 3, sunUp: 1, up: 1, sea: 1, least: 4, toward: 3, away: 3, side: 3, fillSky: 3, fillGround: 3, round: 27, below: 3,
+  sun: 3, key: 3, bearing: 3, keyLight: 3, sunUp: 1, up: 1, sea: 1, dim: 2, least: 3, night: 3, toward: 3, away: 3, side: 3, fillSky: 3, fillGround: 3, round: 27, below: 3,
   exposure: 1, clouds: 1, cloudLight: 3, cloudSky: 3, stars: 4, starLook: 3, lamps: 1, hill: 4,
 } as const
 const UNIT: readonly FarHourPart[] = ['sun', 'key', 'bearing']
@@ -44,7 +44,7 @@ export function readFarHour(day: FarDay, into: FarHour): void {
     // A sun straight overhead has no bearing of its own: any will do.
     bearing: flat > 1e-5 ? [sun[0] / flat, 0, sun[2] / flat] : was[0] || was[2] ? was : [1, 0, 0],
     // How far the sun is up, as the haze's glow counts it.
-    up: [smooth(-0.05, 0.02, sun[1])], sea: [sea], least: [...light.least, light.given],
+    up: [smooth(-0.05, 0.02, sun[1])], sea: [sea], dim: [...light.dim], least: [...light.least], night: [...light.night],
     toward: [...fog.toward], away: [...fog.away], side: [...fog.side], fillSky: [...light.fillSky], fillGround: [...light.fillGround],
     round: Array.from(round.at), below: [...round.below], exposure: [sky.exposure],
     clouds: [sky.clouds], cloudLight: [...light.cloud.light], cloudSky: [...light.cloud.sky],

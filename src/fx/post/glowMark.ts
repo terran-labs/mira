@@ -10,6 +10,12 @@
  * blending the usual way can only raise it. The glow reads it on the frames an opening says it is
  * shown, and on every other frame is exactly what it is without all this.
  *
+ * Reading it is a second read of the frame at each of the glow's taps, and a player with no opening in
+ * their world pays for none of it: the read is in the glow's shader only once an opening stands there
+ * (`opens`, `marksWanted`). The chain is then built anew, in the covered preparation the opening's own
+ * materials wait for: say it when the opening is made, before that. Once in, the read stays for the
+ * session, behind one test of a number, so that taking the opening away builds nothing in play.
+ *
  * `glowMarked` is 0 wherever no glow is drawn to read the marks. The opening then leaves 1 like
  * everything else: with no post chain that alpha is the canvas's own.
  *
@@ -28,9 +34,18 @@ type N = any
 /** 1 while this frame's glow reads the marks. Set by the post chain alone, before the scene is drawn. */
 export const glowMarked: N = uniform(0)
 
-const shown = new Set<object>()
+const standing = new Set<object>(), shown = new Set<object>()
 
-/** Say whether an opening that writes marks is shown this frame. Before the frame is drawn; false when it is disposed. */
+/** Say that an opening that writes marks is made, or is gone. */
+export function opens(opening: object, now: boolean): void {
+  if (now) standing.add(opening)
+  else { standing.delete(opening); shown.delete(opening) }
+}
+
+/** For the post chain: whether an opening stands anywhere, so that the glow's shader has to read the marks. */
+export const marksWanted = (): boolean => standing.size > 0
+
+/** Say whether an opening that writes marks is shown this frame. Before the frame is drawn. */
 export function showsSky(opening: object, now: boolean): void {
   if (now) shown.add(opening)
   else shown.delete(opening)

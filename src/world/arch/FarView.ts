@@ -59,12 +59,11 @@ import {
 import { registerPrePassSkip } from '../../core/prePassSkip'
 import { qualityBudget, qualityLevel, qualityProfile, resolvedQualityProfile } from '../../core/quality'
 import { fastFractalNoise3, fastNoise3 } from '../../core/shaderF16'
-import { glowShare, showsSky } from '../../fx/post/glowMark'
+import { glowShare, opens, showsSky } from '../../fx/post/glowMark'
 import type { Grade } from '../../fx/post/looks'
 import { rigidCurve } from '../../../shared/previewParams'
 import { orthonormalPortalFrame } from '../../gear/portal/portalMath'
 import { applyCurve, copyCurveState, curveOffsetAt, rigidCurveMatrix } from '../curve'
-import { CAVE_MIN_EDGE } from '../terrain/caves/skyAccessParams'
 import { BED_CAST, BED_HARD, BED_UNEVEN, BED_WAVE, GEOLOGY_FADE, GEOLOGY_REACH, NOSE_HEIGHT, geologyStyle, geologyTier } from '../terrain/cliffGeology'
 import {
   BUTTRESS_HEIGHT, CRAG_FREQUENCY, CRAG_HEIGHT, MACRO_FADE, MACRO_FROM, MACRO_FULL, MACRO_GAIN, MACRO_TO, SPECULAR_AA_CAP, SPECULAR_AA_GAIN,
@@ -84,9 +83,10 @@ import {
   type ArchDestination, type ArchSite, type FarViewTier, type PortalPose,
 } from './contract'
 import { FAR_AIR_DIST, FAR_AIR_HEIGHT, FAR_AIR_REACH, FAR_AIR_TOP, FAR_AIR_TURN, emptyFarAir, emptyFarDay, farDaySteps, type FarDay } from './farAir'
+import { FarDim } from './farDim'
 import { FAR_FADE_SECONDS, FAR_LAND_SECONDS, FAR_QUIET_SECONDS, copyFarHour, emptyFarHour, emptyFarNumbers, readFarHour, slideAir, slideNumbers, slideSky } from './farHour'
 import { FarPool, POOL_OVER_DARK, POOL_STEEPEST, poolSurface, throughPool } from './farPool'
-import { FAR_GRADE_SIDE, copyGrade, frameGrade, frameTone, gradeCube, noGrade, sameGrade, worldGrade } from './farGrade'
+import { FAR_GRADE_SIDE, copyGrade, frameGrade, frameTone, gradeCube, noGrade, sameGrade, shownTone, unposted, worldGrade } from './farGrade'
 import { FAR_FINE_CUT, FAR_FINE_REACH, FAR_MESH_SIDE, FAR_OPENING_MARGIN, buildFarDeck, buildFarFineMesh, buildFarMesh, buildFarOpening, emptyFarMesh, farDeckStone, farGroundRings, farMeshIndices, farRingIndices, type FarDeck, type FarMesh } from './farMesh'
 import {
   FAR_LAYERS, FAR_LAYERS_ARC, FAR_LAYERS_HEIGHT, FAR_LAYERS_SLICES, FAR_LAYERS_WIDTH, FAR_PAINT_PIECES, FAR_PICTURE_BACK, FAR_PICTURE_EYE, FAR_ROWS_LEVEL, farWorldRows, type FarLayer, type FarRows,
@@ -260,7 +260,7 @@ export interface FarViewOptions {
 
 type Phase = 'idle' | 'swap' | 'wait' | 'dip' | 'show'
 /** All that a far world's sky, light and haze follow from. */
-interface DayFor { dest: ArchDestination; site: ArchSite; sun: [number, number, number] | null; hour: number | undefined; plain: boolean; strength: number; /** When it was asked for, by the page's clock. */ asked: number }
+interface DayFor { dest: ArchDestination; site: ArchSite; sun: [number, number, number] | null; hour: number | undefined; /** The frame has no colour grade; its tone map (farGrade.ts `unposted`, `shownTone`). */ plain: boolean; tone: number; strength: number; /** When it was asked for, by the page's clock. */ asked: number }
 /** A picture being painted, a piece a frame: into the spare light, out of sight, or in place while no land shows; the side it looks out of; what it is painted through; the next piece, and the time they have taken. */
 interface Painting { hidden: boolean; front: boolean; through: THREE.RenderTarget; width: number; height: number; grow: number; next: number; longest: number; whole: number }
 /** How the last light painted a piece a frame came in: milliseconds of script in its longest piece and in all of them, and the seconds from the sun's move, or a setting's, to the end of the fade. */
@@ -466,8 +466,8 @@ export class FarView {
   private readonly uKey: N = uniform(new THREE.Vector3(0.3, 0.6, 0.2))
   private readonly uSunlight: N = uniform(new THREE.Vector3(1, 1, 1))
   private readonly uSunUp: N = uniform(1)
-  /** The least open ground shows after dark, and the light a white one has already (x, y, z; w). */
-  private readonly uLeast: N = uniform(new THREE.Vector4(0, 0, 0, 0))
+  /** How that land shows dim light: its paint evened out as the light goes, and the least it shows at night. */
+  private readonly dusk = new FarDim(this.uKey)
   /** The far planet's radius and 1 / radius (0: flat). */
   private readonly uRadius: N = uniform(1e9)
   private readonly uInvR: N = uniform(0)
@@ -629,6 +629,7 @@ export class FarView {
     this.graded = options.graded !== false
     this.useWorker = options.worker !== false && typeof Worker !== 'undefined'
     this.holdGround = options.holdGround === true
+    opens(this, true)
     if (options.glow !== undefined) this.glow.set(options.glow)
     this.tier = this.tierOf()
 
@@ -1304,7 +1305,7 @@ export class FarView {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
-    showsSky(this, false)
+    opens(this, false)
     this.apertureMesh.removeFromParent()
     this.worker?.terminate()
     this.worker = null
@@ -1451,15 +1452,15 @@ export class FarView {
    * begun again at each new sun none would ever be whole. Such a day waits until a crossing is over.
    */
   private stepDay(): void {
-    const dest = this.dest!, site = this.nextSite(), { sun, hour } = this, plain = this.plain(), strength = archFarAir.value, was = this.dayFor
+    const dest = this.dest!, site = this.nextSite(), { sun, hour } = this, plain = unposted(this.plain()), tone = shownTone(plain), strength = archFarAir.value, was = this.dayFor
     const here = this.dayShown?.dest === dest && this.dayShown.site === site, busy = this.daySteps !== null || this.day !== null
     if (here && this.still) {
       // Land still on its way comes in all the same, and not without its shade.
       if (this.pendingWorld && !this.daySteps) this.stepShade()
       return
     }
-    if (!was || was.dest !== dest || was.site !== site || was.hour !== hour || was.plain !== plain || was.strength !== strength || (was.sun !== sun && !(here && busy))) {
-      this.dayFor = { dest, site, sun, hour, plain, strength, asked: was && was.sun !== sun ? this.sunAsked : performance.now() }
+    if (!was || was.dest !== dest || was.site !== site || was.hour !== hour || was.plain !== plain || was.tone !== tone || was.strength !== strength || (was.sun !== sun && !(here && busy))) {
+      this.dayFor = { dest, site, sun, hour, plain, tone, strength, asked: was && was.sun !== sun ? this.sunAsked : performance.now() }
       this.day = null
       const [x, y, z] = site.pose.p
       this.daySteps = farDaySteps(farRecipe(dest), {
@@ -1600,7 +1601,7 @@ export class FarView {
     this.uAirAt.value.set(at.sea[0], at.up[0])
     this.uSun.value.fromArray(at.sun); this.uKey.value.fromArray(at.key); this.uSunFlat.value.fromArray(at.bearing)
     this.uSunlight.value.fromArray(at.keyLight); this.uSunUp.value = at.sunUp[0]
-    this.uLeast.value.fromArray(at.least)
+    this.dusk.show(at)
     this.uFogToward.value.fromArray(at.toward); this.uFogAway.value.fromArray(at.away); this.uFogSide.value.fromArray(at.side)
     this.uFillSky.value.fromArray(at.fillSky); this.uFillGround.value.fromArray(at.fillGround)
     this.uRound.forEach((wave, i) => { wave.value.fromArray(at.round, i * 3) })
@@ -2050,6 +2051,7 @@ export class FarView {
       // A little of the stone is metal (`metalnessNode`), which has no colour of its own but in its reflection.
       const lit: N = albedo.mul(0.87).mul(this.uSunlight.mul(max(dot(n, this.uKey), 0)).mul(shade).add(fill)).div(Math.PI).toVar()
       lit.addAssign(this.polish(n, normalize(world.sub(cameraPosition)), rough, shade))
+      lit.assign(this.dusk.standing(lit, albedo, n, hill.y, null, null, 0.87))
       lit.addAssign(this.uAccent.mul(inlay.mul(0.5)))
       return this.stored(this.aired(lit, world, float(0), n))
     })()
@@ -2082,7 +2084,8 @@ export class FarView {
       // A dome's glass (`biosphereFx.ts`): clear face on, so half of what lies behind it is taken for
       // light, and closer to a pane of its own colour and sky the more it is seen edge on. A pool is fuller.
       const pane: N = pow(float(1).sub(clamp(dot(sight.negate(), n), 0, 1)), 2.4).mul(0.46).add(0.14).add(smoothstep(0.82, 0.96, abs(n.y)).mul(0.32)).toVar()
-      lit.assign(mix(lit, lit.mul(mix(float(0.5), float(1), pane)).add(this.polish(n, sight, float(0.2), hill.x).mul(pane)), glass))
+      const behind = lit.mul(mix(float(0.5), float(1), pane)).add(this.polish(n, sight, float(0.2), hill.x).mul(pane)).toVar()
+      lit.assign(mix(this.dusk.standing(lit, albedo, n, hill.y, leaf, float(1).sub(glass)), behind, glass))
       lit.addAssign(albedo.mul(glow).mul(this.uLamps))
       return this.stored(this.aired(lit, world, float(0), n))
     })()
@@ -2157,9 +2160,7 @@ export class FarView {
       const polished: N = max(mix(float(0.87), float(0.72), shown).sub(rocks.g.mul(float(1).sub(rocks.b)).mul(cliff.mul(0.52).add(0.78)).mul(KALRAITH_OBSIDIAN_GLOSS)), 0.11)
       const bentX: N = dFdx(n).toVar(), bentY: N = dFdy(n).toVar(), bends: N = min(dot(bentX, bentX).add(dot(bentY, bentY)).mul(SPECULAR_AA_GAIN), SPECULAR_AA_CAP)
       lit.addAssign(this.polish(n, sight, sqrt(sqrt(pow(polished, 4).add(bends))).toVar(), open))
-      // The least open ground shows at night, less what its light already gives it (alpineCliffs/surface.ts `outdoorMinimum`).
-      const weights = vec3(0.2126, 0.7152, 0.0722), least = this.uLeast.xyz.mul(clamp(dot(n, sight.negate()), 0, 1).mul(1 - CAVE_MIN_EDGE).add(CAVE_MIN_EDGE))
-      lit.addAssign(least.mul(clamp(float(1).sub(dot(albedo, weights).mul(this.uLeast.w).div(max(dot(least, weights), 1e-6))), 0, 1)))
+      lit.assign(this.dusk.ground(lit, albedo, n, sight, hill.y))
       // A lake, river or pool: molten where the world's inland liquid is, else a mirror of its sky.
       const mirror = this.skyAt(reflect(sight, vec3(0, 1, 0))).mul(0.55).add(albedo.mul(this.uFillSky).mul(0.25 / Math.PI).mul(this.waterShade(hill.x)))
       // Molten rock makes its own light, whatever the hour: bright enough to hold at a day exposure.
@@ -2271,11 +2272,12 @@ export class FarView {
       // Lava: dark crust, bright cracks, and a glow where it meets the shore.
       const crack = smoothstep(0.09, 0.0, abs(g2)).add(smoothstep(0.05, 0.0, abs(g1)).mul(0.5))
       const lava = this.uDeep.mul(0.35).mul(light).add(this.uShallow.mul(crack.mul(10).add(pow(float(1).sub(deepness), 6).mul(11))))
-      // Ice: floes in two whites with blue cracks, matt.
-      const ice = mix(this.uDeep, this.uShallow, smoothstep(-0.2, 0.25, g2)).mul(float(1).sub(smoothstep(0.035, 0.0, abs(g1)).mul(0.5))).mul(matt)
+      // Ice: floes in two whites with blue cracks, matt. To the game it is a thing that lies there, and not water.
+      const k = this.uKind, level = vec3(0, 1, 0)
+      const floe: N = mix(this.uDeep, this.uShallow, smoothstep(-0.2, 0.25, g2)).mul(float(1).sub(smoothstep(0.035, 0.0, abs(g1)).mul(0.5))).toVar()
+      const ice = this.dusk.standing(floe.mul(matt), floe, level, hill.y, null, k.z)
       // No sea: the plain beyond the far ground's edge.
-      const plain = this.uFloor.mul(matt)
-      const k = this.uKind
+      const plain = this.dusk.ground(this.uFloor.mul(matt), this.uFloor, level, sight, hill.y, k.w)
       const rgb = water.mul(k.x).add(lava.mul(k.y)).add(ice.mul(k.z)).add(plain.mul(k.w))
       return this.stored(this.aired(rgb, world, float(0), vec3(0, 1, 0)))
     })()

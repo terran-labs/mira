@@ -5,8 +5,8 @@
  * destination's own ground, and a phone never gets a tier that redraws every frame.
  */
 import { describe, expect, it, vi } from 'vitest'
-import { DataUtils, GLSLNodeBuilder, HalfFloatType, Matrix4, Mesh, MeshBasicMaterial, PerspectiveCamera, PlaneGeometry, RenderTarget, Scene, Vector3, Vector4, WGSLNodeBuilder, WebGPUCoordinateSystem, WebGPURenderer, type Material } from 'three/webgpu'
-import { mrt, output, velocity } from 'three/tsl'
+import { DataUtils, DirectionalLight, GLSLNodeBuilder, HalfFloatType, Matrix4, Mesh, MeshBasicMaterial, NodeFrame, PerspectiveCamera, PlaneGeometry, RenderPipeline, RenderTarget, Scene, Vector3, Vector4, WGSLNodeBuilder, WebGPUCoordinateSystem, WebGPURenderer, type Material } from 'three/webgpu'
+import { mrt, output, uniform, velocity } from 'three/tsl'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { curveOffsetAt, updateCurve } from '../../src/world/curve'
 import { params, worldLavaAltitude } from '../../shared/params'
@@ -20,11 +20,13 @@ import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import '../../src/world/water/params'
 import { presetCell } from '../../src/core/quality'
 import { glowMarked, markGlow } from '../../src/fx/post/glowMark'
+import { PostChain } from '../../src/fx/post/PostChain'
 import { archWorldSettings, asPlayed } from '../../src/world/arch/archGround'
 import { ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH, ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, ARCH_RING_CENTRE_Y, ARCH_RING_RADIUS, FAR_VIEW_LIVE, FAR_VIEW_PAINTED, archOpeningOutlineBottom, archOpeningOutlineTop, type PortalPose } from '../../src/world/arch/contract'
 import { MARK_STONE, buildArchShape } from '../../src/world/arch/archShapes'
 import { FarView } from '../../src/world/arch/FarView'
-import { FAR_GRADE_SIDE, gradeCube, graded, packFar, toneMapped, unpackFar, worldGrade } from '../../src/world/arch/farGrade'
+import { FarDim } from '../../src/world/arch/farDim'
+import { FAR_GRADE_SIDE, gradeCube, graded, greyGrade, packFar, shownTone, toneMapped, unpackFar, worldGrade } from '../../src/world/arch/farGrade'
 import { WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
 import { unsortedTransparent } from '../../src/world/water/acrossSurface'
 import { shaftLook } from '../../src/world/weather/shaftLooks'
@@ -35,8 +37,12 @@ import { FAR_LAYERS, FAR_PAINT_PIECES, farWorldRows } from '../../src/world/arch
 import { copyFarHour, emptyFarHour, readFarHour, slideAir, slideNumbers, slideSky } from '../../src/world/arch/farHour'
 import { FarPool } from '../../src/world/arch/farPool'
 import { farEyeOverSill } from '../../src/world/arch/farSight'
-import { luminance } from '../../src/world/sky/skyMath'
-import { STARLIGHT_EXPOSED_TARGET } from '../../src/world/sky/starlightNight'
+import { groundReference } from '../../src/world/lightRig'
+import { DIM_FROM, DIM_GROUND_PART, dimAmount, dimGain, dimShown, lightDimContrast } from '../../src/world/sky/dimLight'
+import { luminance, type RGB, type Vec3 } from '../../src/world/sky/skyMath'
+import { NIGHT_SKY_DIR_Y, STARLIGHT_EXPOSED_TARGET } from '../../src/world/sky/starlightNight'
+import { openGroundMinimumShape } from '../../src/world/terrain/caves/skyAccessNodes'
+import { CAVE_MIN_TINT, caveMinimum, exposedForShown, nightGroundMinimum, nightGroundOwnColour, nightGroundRelief, nightGroundShown, nightLightOnFace, nightReliefOnFace, openGroundTarget } from '../../src/world/terrain/caves/skyAccessParams'
 import { FAR_FINE_CELL, FAR_FINE_SIDE, FAR_SKY_AZ, FAR_SKY_EL, FAR_WORLD_CELLS, buildFarWorld, farHeightAt, farPlanetRadius, farRecipe, farSky, farStarFrame, farWorldSteps, inOneGo } from '../../src/world/arch/farWorld'
 import { archFarView, archShimmer, farViewTier } from '../../src/world/arch/farViewParams'
 import { archGroundOf, archSite } from '../../src/world/arch/archLayout'
@@ -47,6 +53,7 @@ import { buildSpaceBaseGeometry } from '../../src/world/architecture/meshBuilder
 import { gardenDesign } from '../../src/world/architecture/spaceBaseGardens'
 import { wrapCoord } from '../../shared/wrap'
 import { buildStages, shaderScopeErrors, wgslReservedKeywordErrors } from '../lib/shaderScope'
+import { sumOf } from '../lib/shaderSum'
 
 // Each far world also generates the destination's full ground to find its arch site: seconds, not milliseconds, on a busy machine.
 vi.setConfig({ testTimeout: 180_000 })
@@ -108,7 +115,7 @@ describe('world arch far world', () => {
       expect(w.colors.length).toBe(w.resolution * w.resolution * 4)
       expect(w.sky.dome.length).toBe(FAR_SKY_AZ * FAR_SKY_EL * 3)
       expect(allFinite(w.sky.dome)).toBe(true)
-      expect(allFinite([...w.sky.sun, ...w.sky.light.key, ...w.sky.light.keyLight, ...w.sky.light.least, w.sky.light.given, ...w.sky.zenith, ...w.sky.toward, ...w.sky.away, ...w.sky.light.fillSky, ...w.sky.light.fillGround, w.sky.exposure, ...w.sky.fog.mid, w.liquid.level, w.lowest, w.highest])).toBe(true)
+      expect(allFinite([...w.sky.sun, ...w.sky.light.key, ...w.sky.light.keyLight, ...w.sky.light.least, ...w.sky.light.dim, ...w.sky.light.night, ...w.sky.zenith, ...w.sky.toward, ...w.sky.away, ...w.sky.light.fillSky, ...w.sky.light.fillGround, w.sky.exposure, ...w.sky.fog.mid, w.liquid.level, w.lowest, w.highest])).toBe(true)
       expect(Math.hypot(...w.sky.sun)).toBeCloseTo(1, 3)
       // The ground is not one flat colour: a world drawn as a grey slab is not a place.
       const seen = new Set<number>()
@@ -200,6 +207,40 @@ describe('world arch far world', () => {
       const { light, exposure } = farSky(farRecipe({ recipe, seed: 7 }), { hour }).sky
       const level = exposure * (luminance(light.keyLight) * Math.max(0, light.key[1]) + luminance(light.fillSky))
       expect(level, `${recipe} at ${hour} h`).toBeGreaterThan(night * 0.9)
+    }
+  })
+
+  it('shows ground and trees at dusk and at night as the game shows its own, and by day leaves them alone: else woods and cliffs change as the driver comes out among them', () => {
+    // The far land's own shader sums, worked out from their nodes, against the game's plain functions.
+    const paint = uniform(new Vector3()), lit = uniform(new Vector3()), n = uniform(new Vector3()), key = uniform(new Vector3()), sight = uniform(new Vector3()), sky = uniform(1)
+    const dusk = new FarDim(key), ground = dusk.groundSum(lit, paint, n, sight, sky), solid = dusk.standingSum(lit, paint, n, sky), crown = dusk.standingSum(lit, paint, n, sky, uniform(1))
+    const relief = Number(nightGroundRelief.value)
+    openGroundMinimumShape.value.set(Number(nightGroundOwnColour.value), relief)
+    const PAINTS: Record<string, RGB> = { needles: [0.012, 0.03, 0.014], turf: [0.06, 0.1, 0.03], leaves: [0.42, 0.58, 0.1], rock: [0.3, 0.3, 0.3] }
+    for (const recipe of DESTINATIONS) for (const height of [0.3, DIM_FROM, 0.1, 0.02, -0.03, -0.1, -0.5]) {
+      const far = farRecipe({ recipe, seed: 7 }), look = Number(far.values['terrain.look'] ?? 0), kind = Number(far.values['terrain.kind'] ?? 0)
+      const { light, exposure } = farSky(far, { sun: [Math.sqrt(1 - height * height), height, 0] }).sky, amount = dimAmount(height)
+      dusk.show(light); key.value.fromArray(light.key)
+      // What the game sets for that world and that hour (Environment.ts, skyAccessNodes.ts).
+      const strength = amount * Number(lightDimContrast.value), reference = groundReference(look), target = openGroundTarget(Number(nightGroundMinimum.value), Number(caveMinimum.value))
+      const least = Math.max(amount * exposedForShown(target, greyGrade(worldGrade(kind, look)), shownTone()) / exposure, 1e-9), floor = least * luminance(CAVE_MIN_TINT as RGB)
+      const above = luminance(light.fillSky) / Math.PI, below = luminance(light.fillGround) / Math.PI, star = light.sunUp ? 0 : luminance(light.keyLight) / Math.PI, level = above + star * NIGHT_SKY_DIR_Y
+      // Starlight casts no hill shadow; a low sun does.
+      const share = light.sunUp ? 0.4 : 1
+      sky.value = share
+      const flat = Math.hypot(light.key[0], light.key[2]) || 1, toward: Vec3 = [light.key[0] / flat, 0, light.key[2] / flat]
+      for (const face of [[0, 1, 0], toward, [-toward[0], 0, -toward[2]], [-0.6 * toward[0], 0.8, -0.6 * toward[2]]] as Vec3[]) for (const [name, colour] of Object.entries(PAINTS)) {
+        const toKey = face[0] * light.key[0] + face[1] * light.key[1] + face[2] * light.key[2], pale = luminance(colour), at = `${name} on ${recipe}, sun ${height}, face ${face.map(v => v.toFixed(2)).join()}`
+        const open = nightLightOnFace(face[1], toKey, above, below, star), there = nightLightOnFace(face[1], toKey, above * share, below * share, star)
+        paint.value.fromArray(colour); lit.value.fromArray(colour).multiplyScalar(there); n.value.fromArray(face); sight.value.set(-toward[2], 0, toward[0])
+        const near = (got: number, want: number, what: string) => expect(Math.abs(got / want - 1), `${what}, ${at}: ${got} for ${want}`).toBeLessThan(1e-6)
+        if (amount === 0) { for (const sum of [ground, solid, crown]) sumOf(sum).forEach((v, c) => near(v, colour[c] * there, 'by day')); continue }
+        const shown = pale * dimGain(pale, reference, strength * DIM_GROUND_PART)
+        near(luminance(sumOf(ground) as RGB), floor * nightGroundShown(pale, shown * open / floor, share, relief, nightReliefOnFace(face[1], open, level)), 'ground')
+        const own = pale * dimGain(pale, reference, strength)
+        sumOf(solid).forEach((v, c) => near(v, colour[c] / pale * dimShown(pale, there, CAVE_MIN_TINT[c] * least, reference, strength), 'standing'))
+        sumOf(crown).forEach((v, c) => near(v, colour[c] / pale * (dimShown(pale, level * share, CAVE_MIN_TINT[c] * least, reference, strength) + own * (there - level * share)), 'a crown'))
+      }
     }
   })
 
@@ -695,6 +736,30 @@ describe('world arch opening and tiers', () => {
     expect(marked(true)).toBe(1)
     view.dispose()
     expect(marked(true)).toBe(0)
+  })
+
+  it('puts its read in the glow\'s shader as it is made and leaves it there when it goes: else every player pays for an arch they do not have, or taking one away stops the drive for a build', () => {
+    const renderer = new WebGPURenderer({ canvas: { width: 640, height: 360 } as HTMLCanvasElement })
+    Object.assign(renderer, { _nodes: { nodeFrame: new NodeFrame() }, getContext: () => null })
+    const draw = vi.spyOn(RenderPipeline.prototype, 'render').mockImplementation(() => {}), scene = new Scene(), camera = new PerspectiveCamera(), was = params.get('post.bloom')!.value
+    params.set('post.bloom', 0.2)
+    const chain = new PostChain({ quality: { postTier: 'lite', getQualityState: () => ({ level: 3 }) } }, { sunDirection: new DirectionalLight().position })
+    const reads = (): boolean => { chain.render(renderer, scene, camera); return chain['liveSpec'].glowMarks }
+    try {
+      expect(reads()).toBe(false)
+      const view = new FarView({ renderer: stubRenderer(), tier: () => FAR_VIEW_LIVE, worker: false, holdGround: true })
+      // The cover its own materials wait for finds the new glow to build as well.
+      expect(chain.needsLiveBuild()).toBe(true)
+      expect(reads()).toBe(true)
+      const { builds } = chain
+      view.dispose()
+      expect(reads()).toBe(true)
+      expect(chain.builds).toBe(builds)
+    } finally {
+      chain.dispose()
+      draw.mockRestore()
+      params.set('post.bloom', was)
+    }
   })
 
   it('paints once on every phone level: a phone never redraws another world each frame', () => {

@@ -14,6 +14,7 @@
 import { params } from '../../../shared/params'
 import { FLAT_CLOUD_FILL, cloudPalette, cloudStarlightFill, nightAmbientShare, strataFor } from '../../fx/post/cloudLook'
 import { airlessFloor } from '../sky/airlessLighting'
+import { dimAmount, dimReference, lightDimContrast } from '../sky/dimLight'
 import { lowSunGrade, luminance, moonAmount, nightAmount, smoothstep, sunE, sunlightColor, wrapHour, type RGB, type SkyParams, type Vec3 } from '../sky/skyMath'
 import { NIGHT_SKY_DIR_Y, STARLIGHT_GROUND_SHARE, starlightAmbientFill, starlightGroundTint, starlightKeyColor, starlightKeyDirection } from '../sky/starlightNight'
 import { CAVE_MIN_EDGE, CAVE_MIN_TINT, caveMinimum, exposedForShown, nightGroundMinimum, openGroundTarget } from '../terrain/caves/skyAccessParams'
@@ -38,9 +39,11 @@ export interface FarLight {
   /** The hemisphere light on ground that faces up, and on ground that faces down. */
   fillSky: RGB
   fillGround: RGB
-  /** What open ground shows after dark whatever its colour, as radiance, and how much of it the light above already gives a white one. */
+  /** How far paint is evened out as the light goes (`sky/dimLight.ts`): the rule's strength, 0 by day, and the reflectance it holds still, the ground's. */
+  dim: [number, number]
+  /** What open ground shows after dark whatever its colour, as radiance seen face on; and the light it is measured from, luminances over pi: the night's from above, from below, and the starlight key's. */
   least: RGB
-  given: number
+  night: [number, number, number]
   /** High cloud: its own light, and the share of the sky behind it that it adds. */
   cloud: { light: RGB; sky: RGB }
 }
@@ -116,8 +119,10 @@ export function farLight(sun: Vec3, p: SkyParams, sky: FarLightSky, world: FarLi
   const bounce = Math.max(0, own('light.bounce', 1)), up = Math.min(1, Math.max(0, moon > 0 ? key[1] * STARLIGHT_GROUND_SHARE : sun[1])) * bounce
   for (let i = 0; i < 3; i++) under[i] = under[i] * (1 - 0.5 * Math.min(1, bounce)) + albedo[i] * keyLight[i] * up
   // The least open ground shows after dark (`skyAccessNodes.ts` `openGroundMinimumRadiance`), through that
-  // world's own grade: the picture is bent to show it (`farGrade.ts`).
-  const least = night * exposedForShown(openGroundTarget(Number(nightGroundMinimum.value), Number(caveMinimum.value)), greyGrade(worldGrade(world.kind, world.look, world.plain)), shownTone(world.plain)) / (CAVE_MIN_EDGE * Math.max(exposure, 0.02))
+  // world's own grade: the picture is bent to show it (`farGrade.ts`). It comes in with the rule for dim
+  // light, before the sun is down (`Environment.ts`).
+  const dusk = dimAmount(sun[1]), pal = paletteFor(world.look)
+  const least = dusk * exposedForShown(openGroundTarget(Number(nightGroundMinimum.value), Number(caveMinimum.value)), greyGrade(worldGrade(world.kind, world.look, world.plain)), shownTone(world.plain)) / (CAVE_MIN_EDGE * Math.max(exposure, 0.02))
   // Cloud, as the game lights its flat clouds (`AlienSkyMesh.ts` `flatCloudShadeF16`): by day the sky behind
   // them and the sun on top, or a white cloud is a grey patch on a bright horizon; after dark the sky
   // behind them, the land's own fill and a little starlight; each in that world's cloud colours. The
@@ -134,6 +139,7 @@ export function farLight(sun: Vec3, p: SkyParams, sky: FarLightSky, world: FarLi
   return {
     cloud, key, keyLight, sunUp: moon > 0 ? 0 : 1, fillSky: fill, fillGround: under,
     least: [CAVE_MIN_TINT[0] * least, CAVE_MIN_TINT[1] * least, CAVE_MIN_TINT[2] * least],
-    given: (luminance(fill) + (moon > 0 ? NIGHT_SKY_DIR_Y * luminance(keyLight) : 0)) / Math.PI,
+    dim: [dusk * Math.max(0, Number(lightDimContrast.value)), dimReference(linear(pal.groundLight), linear(pal.groundDark))],
+    night: [luminance(fill) / Math.PI, luminance(under) / Math.PI, moon > 0 ? luminance(keyLight) / Math.PI : 0],
   }
 }
