@@ -1,32 +1,22 @@
 /** One adult by the nearest safe word. Find its ground before drawing
  * any plants so every client leaves the same two walking paths clear. */
-import { wrapDistance } from '../../../shared/wrap'
 import type { TerrainData } from '../terrain/generate'
 import { lavaSurfaceAt } from '../terrain/lava'
 import { kalraithObsidianZone } from '../terrain/regionalGeology'
 import { ROAD_WIDTH } from '../terrain/roadConstants'
-import { HeightSampler } from '../terrain/sampler'
+import type { HeightSampler } from '../terrain/sampler'
 import { structuralOccupancy } from '../terrain/sceneryOccupancy'
-import { materializationPointOf } from '../terrain/spawn'
 import { classifySurface, sampleGrid } from '../terrain/surface'
-import { chimeSites } from './sites'
+import type { ChimeSite } from './sites'
 
 export const CHIME_STEP = .55
 export const CHIME_STRIDES = 3
 export const CHIME_RADIUS = 1.15
 export interface SingerPlace { x: number; y: number; z: number; yaw: number; site: number }
-const homes = new WeakMap<TerrainData, SingerPlace | undefined>()
 
-export function singerPlace(data: TerrainData): SingerPlace | undefined {
-  if (data.settings.look !== 0) return
-  if (!homes.has(data)) homes.set(data, findPlace(data))
-  return homes.get(data)
-}
-
-function findPlace(data: TerrainData) {
-  const sites = chimeSites(data)
-  if (!sites.length) return
-  const sampler = new HeightSampler(data)
+/** Test whole walking lanes once per candidate word, on the generated
+ * ground. Plants will leave these paths clear after the choice. */
+export function singerSearch(data: TerrainData, sampler: HeightSampler) {
   const occupied = structuralOccupancy(data)
   const normal = { x: 0, y: 1, z: 0 }
   function dry(x: number, z: number, floor: number) {
@@ -39,14 +29,10 @@ function findPlace(data: TerrainData) {
     return classifySurface({ look: 0, slope: 1-normal.y, height, sea: 0, lavaSea: true, snowHeight: 1e6,
       volcanic: sampleGrid(data,data.volcanic,x,z), roadDist, madeRoad: false, obsidianZone }) === 'glass'
   }
-  // Each word offers its first clear stance, with room to step in both
-  // directions. Keep its original index for the notes and the ash.
-  const arrival = materializationPointOf(sampler)
-  let nearest = Infinity
-  let place: SingerPlace | undefined
-  for (const [site, { yaw, plates }] of sites.entries()) {
+
+  return ({ yaw, plates }: ChimeSite, site: number): SingerPlace | undefined => {
     const end = plates.at(-1)
-    if (!end) continue
+    if (!end) return
     const c = Math.cos(yaw), s = Math.sin(yaw)
     for (const front of [0, 1.5, -1.5]) {
       const x = end.x + 2.65*c + front*s, z = end.z - 2.65*s + front*c
@@ -59,25 +45,7 @@ function findPlace(data: TerrainData) {
           break
         }
       }
-      if (!safe) continue
-      const d = wrapDistance(arrival.x,arrival.z,x,z,data.size)
-      if (d < nearest) {
-        nearest = d
-        place = { x,y,z,yaw,site }
-      }
-      break
+      if (safe) return { x,y,z,yaw,site }
     }
   }
-  return place
-}
-
-/** One disc encloses each path, from home to the last planted foot. */
-export function singerClearings(data: TerrainData) {
-  const place = singerPlace(data)
-  if (!place) return []
-  const { x, z, yaw } = place
-  const half = CHIME_STEP * CHIME_STRIDES
-  const dx = half * Math.cos(yaw), dz = half * Math.sin(yaw)
-  const radius = half + CHIME_RADIUS
-  return [{ x: x+dx, z: z-dz, radius }, { x: x+dz, z: z+dx, radius }]
 }

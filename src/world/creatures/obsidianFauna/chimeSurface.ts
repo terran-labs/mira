@@ -1,9 +1,11 @@
 /** One procedurally woven and scaled skin. The only light beneath it follows
  * the paired channels from the ribs to the hollow of the sounding crest. */
 import * as THREE from 'three/webgpu'
-import { mix, smoothstep, texture as sample, uniform, uv, vec3 } from 'three/tsl'
+import { luminance, materialColor, mix, renderGroup, smoothstep, texture as sample, uniform, uv, vec3, vertexColor } from 'three/tsl'
 import { skipInNormalsPrePass } from '../../../core/prePassSkip'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
+import { dimLight } from '../../sky/dimLight'
+import { skyAccessLight } from '../../terrain/caves/skyAccessNodes'
 import { scenery, smooth } from '../worldFauna/sculpt'
 import { useAnimalLight } from '../worldFauna/coatLight'
 
@@ -141,6 +143,15 @@ export function chimeSurface(mobile: boolean) {
   const polished = scenery(new THREE.MeshStandardNodeMaterial({
     ...base, name: 'Blown glass and crest', roughness: .23, transparent: true,
   }), mobile)
+  // The dark limb scales reflect about .022 against Fire's ground
+  // reference of .085. Bring them close in starlight. The world still
+  // shades the skin and supplies its only night minimum.
+  const light = new THREE.Vector2()
+  const night = uniform(light).setGroup(renderGroup).onRenderUpdate(() => light.set(skyAccessLight.night, dimLight.reference))
+  const limbs = smoothstep(.75, .763, uv().y).mul(smoothstep(.863, .875, uv().y).oneMinus())
+  const paint = luminance(materialColor.rgb.mul(vertexColor().rgb))
+  const gain = night.y.div(paint.max(.01)).max(1)
+  fur.colorNode = materialColor.rgb.mul(mix(1, gain, night.x.mul(limbs).mul(.8)))
   fur.emissiveNode = polished.emissiveNode = emission
   useAnimalLight(fur)
   useAnimalLight(polished)
