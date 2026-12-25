@@ -19,7 +19,7 @@ import { postCloudBase, postCloudBillow, postCloudClamp, postCloudDepth, postClo
 
 type N = any
 type CameraNodes = { projInv: N; prevClipFromView: N; camPos: N; camWorld: N }
-type HistoryOptions = { chromaClamp?: boolean }
+type HistoryOptions = { chromaClamp?: boolean; hitReproject?: boolean }
 
 /** The march's sub-step phase for pixel (x, y) on frame 0: a 2x2 Bayer cell, {0, 0.25, 0.5, 0.75} (cloudMarchJitter's CPU twin). */
 export function cloudJitterPhase(x: number, y: number): number {
@@ -63,6 +63,38 @@ export const CLOUD_NEAR_KEEP = 0.7, CLOUD_NEAR_SMOOTH = 0.75
 export const CLOUD_NO_HIT = 10000
 /** The reach of a sight line that starts inside the deck: about as far as cloud lets the eye see. */
 export const CLOUD_INSIDE_REACH = 40
+/** Maximum single-frame wind advection displacement (m); larger jumps are treated as teleports/resets. */
+const MAX_WIND_STEP_METERS = 60
+
+/**
+ * Signed horizontal world displacement (metres) from a cloud feature's current position to where
+ * that exact feature stood on the previous frame (for wind-advected motion vectors).
+ *
+ * In cloudStrata.ts: placeXZ = horizontal * (tiles / worldSize) + (offset * 1000) * (tiles / cells).
+ * Increasing offset by +delta shifts visible cloud features by -delta * 1000 * (worldSize / cells),
+ * so previous-frame world position = current + delta * 1000 * (worldSize / cells).
+ */
+export function cloudWindDeltaMeters(
+  prevOffX: number, prevOffY: number, curOffX: number, curOffY: number,
+  cells: number, worldSize: number, out: [number, number] = [0, 0],
+): [number, number] {
+  if (!Number.isFinite(prevOffX) || !Number.isFinite(prevOffY) || !Number.isFinite(curOffX) || !Number.isFinite(curOffY)) {
+    out[0] = 0; out[1] = 0
+    return out
+  }
+  const safeCells = Math.max(1, Number.isFinite(cells) ? cells : 1)
+  const safeWorld = Math.max(1, Number.isFinite(worldSize) ? worldSize : 2048)
+  const scale = 1000 * (safeWorld / safeCells)
+  const dx = (curOffX - prevOffX) * scale
+  const dz = (curOffY - prevOffY) * scale
+  if (!Number.isFinite(dx) || !Number.isFinite(dz) || Math.hypot(dx, dz) > MAX_WIND_STEP_METERS) {
+    out[0] = 0; out[1] = 0
+    return out
+  }
+  out[0] = dx
+  out[1] = dz
+  return out
+}
 
 /**
  * Metres along a sight line from a camera at height `camY` to the cloud it shows, for a deck
@@ -173,8 +205,14 @@ export class CloudTemporal extends Node {
   private readonly invSize = uniform(new Vector2(1, 1))
   /** Columns 2 and 3 (z, w rows) of projInv for fast 2-FMA linear depth without mat4 * vec4. */
   private readonly depthProj = uniform(new Vector4(0, 0, -1, 1))
+  /** Per-frame wind advection vector in current camera view space (metres, used only when hitReproject is on). */
+  private readonly windShiftView = uniform(new Vector3(0, 0, 0))
   private readonly history: N
   private readonly historyDepth: N
+  private readonly hasHitReproject: boolean
+  private prevOffX = Number.NaN
+  private prevOffY = Number.NaN
+  private readonly windScratch: [number, number] = [0, 0]
   private state = {}
   enabled = true
   private read = 0
@@ -189,6 +227,7 @@ export class CloudTemporal extends Node {
     private readonly options: HistoryOptions = {},
   ) {
     super('vec4')
+    this.hasHitReproject = Boolean(options.hitReproject && current?.hitTexture)
     for (const rt of this.targets) {
       rt.texture.type = HalfFloatType
       rt.texture.generateMipmaps = false
@@ -201,7 +240,11 @@ export class CloudTemporal extends Node {
     this.material.depthFunc = AlwaysDepth
   }
 
-  resetHistory(): void { this.initialized = false }
+  resetHistory(): void {
+    this.initialized = false
+    this.prevOffX = Number.NaN
+    this.prevOffY = Number.NaN
+  }
 
   updateBefore(frame: N): undefined {
     if (!this.enabled) return
@@ -235,6 +278,26 @@ export class CloudTemporal extends Node {
     this.farSmooth.value = marchSetting(postCloudFarSmooth)
     const pe = (this.camera.projInv.value as { elements: ArrayLike<number> }).elements
     ;(this.depthProj.value as Vector4).set(pe[10], pe[11], pe[14], pe[15])
+    if (this.hasHitReproject) {
+      const curOffX = this.clouds.offset?.x ?? 0
+      const curOffY = this.clouds.offset?.y ?? 0
+      const cells = Math.max(1, Math.round(this.clouds.worldSize * this.clouds.scale * (1 / 0.024)))
+      if (this.initialized) {
+        cloudWindDeltaMeters(this.prevOffX, this.prevOffY, curOffX, curOffY, cells, this.clouds.worldSize, this.windScratch)
+        const [wx, wz] = this.windScratch
+        const cw = (this.camera.camWorld.value as { elements: ArrayLike<number> }).elements
+        // Rotate world horizontal wind delta (wx, 0, wz) into current camera view space via camWorld^T.
+        ;(this.windShiftView.value as Vector3).set(
+          cw[0] * wx + cw[2] * wz,
+          cw[4] * wx + cw[6] * wz,
+          cw[8] * wx + cw[10] * wz,
+        )
+      } else {
+        ;(this.windShiftView.value as Vector3).set(0, 0, 0)
+      }
+      this.prevOffX = curOffX
+      this.prevOffY = curOffY
+    }
     this.history.value = previous.texture
     this.historyDepth.value = previous.depthTexture
     this.state = RendererUtils.resetRendererState(renderer, this.state as never)
@@ -257,6 +320,9 @@ export class CloudTemporal extends Node {
       return clamp(dp.x.mul(cz).add(dp.z).negate().div(dp.y.mul(cz).add(dp.w)), 0, depthRange)
     }
     const { chromaClamp } = this.options
+    const useHitReproject = this.hasHitReproject
+    const currentColor = useHitReproject ? (this.current.colorTexture ?? this.current.outputTexture) : this.current
+    const currentHit = useHitReproject ? this.current.hitTexture : null
     // The transform is linear. Convert the sum once, but each tap before
     // squaring. Alpha retains its own mean and variance in either space.
     const channels = (c: N): N => chromaClamp ? vec4(rgbToYCoCg(c.rgb), c.a).toVar() : c
@@ -273,7 +339,7 @@ export class CloudTemporal extends Node {
       const useF16 = useShaderF16(fragBuilder)
       if (useF16) enableF16(fragBuilder)
       const p = uv().toVar()
-      const now = this.current.sample(p).level(0).toVar()
+      const now = currentColor.sample(p).level(0).toVar()
       const result = now.toVar()
       // 4 half-texel bilinear taps cover all 9 texels of the 3x3 neighborhood with weight >= 0.25 each.
       // Because premultiplied cloud RGBA is strictly non-negative, a zero peak guarantees all 9 texels
@@ -281,10 +347,10 @@ export class CloudTemporal extends Node {
       // getViewPosition, cloudReprojectDistance, prevClipFromView, historyDepth, and all 3x3 taps.
       const step = this.invSize.toVar()
       const half = step.mul(0.5).toVar()
-      const q00 = this.current.sample(p.add(vec2(half.x.negate(), half.y.negate()))).level(0)
-      const q10 = this.current.sample(p.add(vec2(half.x, half.y.negate()))).level(0)
-      const q01 = this.current.sample(p.add(vec2(half.x.negate(), half.y))).level(0)
-      const q11 = this.current.sample(p.add(vec2(half.x, half.y))).level(0)
+      const q00 = currentColor.sample(p.add(vec2(half.x.negate(), half.y.negate()))).level(0)
+      const q10 = currentColor.sample(p.add(vec2(half.x, half.y.negate()))).level(0)
+      const q01 = currentColor.sample(p.add(vec2(half.x.negate(), half.y))).level(0)
+      const q11 = currentColor.sample(p.add(vec2(half.x, half.y))).level(0)
       const qPeak: N = max(max(q00, q10), max(q01, q11)).toVar()
       If(max(qPeak.a, max(qPeak.r, max(qPeak.g, qPeak.b))).greaterThan(0.00001), () => {
         const centerRawD = sampleDepthFn(p).toVar()
@@ -314,7 +380,7 @@ export class CloudTemporal extends Node {
             accept.assign(abs(tapLin.sub(centerLin)).lessThan(slopeTol))
           })
           If(accept, () => {
-            const tap = this.current.sample(tapUv).level(0).toVar()
+            const tap = currentColor.sample(tapUv).level(0).toVar()
             sum.addAssign(tap.mul(w))
             squares.addAssign(squared(tap).mul(w))
             count.addAssign(w)
@@ -335,7 +401,13 @@ export class CloudTemporal extends Node {
           // plane at the deck's middle height: within a few metres of that height the plane stood a metre in
           // front of the lens, and crossing it the distance jumped from a metre to ten kilometres, so the
           // history, nine parts in ten of the picture, was dragged across the view like a sheet. Issue 433.)
-          const cloudDistance = cloudReprojectDistance(this.camera.camPos.y, worldY, this.slab.x, this.slab.y, this.slab.z).toVar()
+          const fallbackDist = cloudReprojectDistance(this.camera.camPos.y, worldY, this.slab.x, this.slab.y, this.slab.z).toVar()
+          const cloudDistance = useHitReproject
+            ? (() => {
+                const hitSample = currentHit.sample(p).level(0).toVar()
+                return select(hitSample.y.greaterThan(0.5), hitSample.x.mul(depthRange), fallbackDist).toVar()
+              })()
+            : fallbackDist
           const distance = min(rayLimit, cloudDistance).toVar()
           const reusedScenePos = sceneDistance.lessThanEqual(distance).select(float(1), float(0)).toVar()
           // Close cloud is kept less from the last frame and smoothed over its neighbours instead. Far
@@ -352,7 +424,10 @@ export class CloudTemporal extends Node {
           // behind something that moved, shows the mean instead (issue 709).
           result.assign(mix(spatial, mean, this.freshSmooth))
           If(this.valid.greaterThan(0).and(this.weight.greaterThan(0)), () => {
-          const clip = this.camera.prevClipFromView.mul(vec4(viewRay.mul(distance), 1)).toVar()
+          const reprojectedView = useHitReproject
+            ? viewRay.mul(distance).add(this.windShiftView.mul(float(1).sub(reusedScenePos))).toVar()
+            : viewRay.mul(distance)
+          const clip = this.camera.prevClipFromView.mul(vec4(reprojectedView, 1)).toVar()
           const prevUv = getScreenPositionFromClip(clip).toVar()
           const validUv = prevUv.x.greaterThanEqual(0).and(prevUv.y.greaterThanEqual(0))
             .and(prevUv.x.lessThanEqual(1)).and(prevUv.y.lessThanEqual(1))

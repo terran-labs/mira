@@ -34,6 +34,7 @@ import {
   screenCoordinate, screenSize, select, sin, smoothstep, sqrt, texture, texture3D, time, uniform, uv, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
 import { cloudMarchJitter } from './cloudTemporal'
+import { CloudHitDepthMarch, CloudMarchOut, packCloudHitInfo } from './cloudHitDepth'
 import { cloudDeckRayLimit, cloudLimbVisibility, cloudOrbitBlend, cloudVisibilityNode } from './cloudOrbit'
 import { marchSetting } from './cloudHandover'
 import { curveFactor } from '../../world/curve'
@@ -381,7 +382,7 @@ export function cloudVolumeStrata(
   depth: N,
   camera: { projInv: N; camWorld: N; camPos: N },
   source: SunSource & { clouds: CloudInputs },
-  options: { scale: number; steps: number; lightTaps: number; look?: number; skipHighLayers?: boolean; temporalJitter?: boolean; reduced?: boolean; adaptive?: boolean },
+  options: { scale: number; steps: number; lightTaps: number; look?: number; skipHighLayers?: boolean; temporalJitter?: boolean; reduced?: boolean; adaptive?: boolean; hitDepth?: boolean },
   inlineDeck?: N,
   _sharedView?: CloudSharedView,
   surfaceView?: N,
@@ -983,8 +984,10 @@ export function cloudVolumeStrata(
   // behind it. Each stands for the stretch up to half way to its neighbours (issue 433).
   const taps: readonly (readonly [number, number])[] = options.lightTaps >= 3 ? [[0.25, 0.575], [0.9, 0.975], [2.2, 1.45]] : [[0.6, 1.2], [2.1, 1.8]]
 
-  const buildVolume = () => {
+  const buildVolume = (emitHitDepth = false) => {
     const out = vec4(0, 0, 0, 0).toVar()
+    const hitDistSum: N = emitHitDepth ? float(0).toVar() : null
+    const hitWeightSum: N = emitHitDepth ? float(0).toVar() : null
     If(planetCover.greaterThan(0.001).and(density.greaterThan(0.001)), () => {
       const view = surfaceView ?? getViewPosition(uv(),
         depth.sample(cloudDepthUV(uv(), screenSize, depth, smoothing)).level(float(0)).r, camera.projInv).toVar()
@@ -1257,7 +1260,14 @@ export function cloudVolumeStrata(
                   shaded.assign(mix(illumination, hazeColour, haze))
                 })
               }
-              radiance.addAssign(shaded.mul(alpha).mul(transmission))
+              if (emitHitDepth) {
+                const stepWeight = alpha.mul(transmission).toVar()
+                hitDistSum.addAssign(distance.mul(stepWeight))
+                hitWeightSum.addAssign(stepWeight)
+                radiance.addAssign(shaded.mul(stepWeight))
+              } else {
+                radiance.addAssign(shaded.mul(alpha).mul(transmission))
+              }
               transmission.mulAssign(float(1).sub(alpha))
             })
           })
@@ -1296,10 +1306,13 @@ export function cloudVolumeStrata(
         out.assign(vec4(radiance, float(1).sub(transmission)))
       })
     })
-    return out
+    return emitHitDepth ? CloudMarchOut(out, packCloudHitInfo(hitDistSum, hitWeightSum)) : out
   }
-  if (surfaceView) return Fn(buildVolume)()
-  const target = rtt(Fn(buildVolume)(), null, null, { depthBuffer: false }).setResolutionScale(options.scale)
+  if (surfaceView) return Fn(() => buildVolume(false))()
+  if (options.hitDepth && !options.reduced) {
+    return new CloudHitDepthMarch(options.scale, () => Fn(() => buildVolume(true))(), [depth])
+  }
+  const target = rtt(Fn(() => buildVolume(false))(), null, null, { depthBuffer: false }).setResolutionScale(options.scale)
   target.renderTarget!.texture.name = 'Cloud radiance and opacity'
   return target
 }
