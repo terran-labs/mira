@@ -155,7 +155,8 @@ export function riverOtter(ctx: Coat, root: THREE.Group, scale = 1): (t: number,
 
   return (t, look) => {
     const swim = 1 - look.rest
-    const freq = 3.2 + 1.8 * look.pace
+    // One steady beat: times a clock that counts from 1970, a rate that follows the pace is somewhere else in every frame.
+    const freq = 4.1
     const wave = Math.sin(t * freq) * swim
     const wave2 = Math.sin(t * freq - 1.15) * swim
 
@@ -265,7 +266,7 @@ export function pondTurtle(ctx: Coat, root: THREE.Group, scale = 1): (t: number,
     headPivot.rotation.y = look.turn * 0.55 + 0.12 * Math.sin(t * 0.55) * look.rest
 
     const swim = 1 - look.rest
-    const stroke = t * (2.6 + 1.4 * look.pace)
+    const stroke = t * 3.4
     for (const { p, fore, s } of flippers) {
       const phaseOffset = fore ? (s > 0 ? 0 : Math.PI) : (s > 0 ? Math.PI * 0.85 : -Math.PI * 0.15)
       const sweep = Math.sin(stroke + phaseOffset) * swim
@@ -382,9 +383,8 @@ export function divingLoon(ctx: Coat, root: THREE.Group): (t: number, look: Fres
       w.rotation.x = s * (0.08 * (1 - torpedo) - 0.10 * torpedo)
       w.rotation.z = -0.06 * torpedo
     }
-    const kickFreq = 2.4 + 4.2 * torpedo
     for (const { f, s } of feet) {
-      const stroke = Math.sin(t * kickFreq + (s > 0 ? 0 : Math.PI))
+      const side = s > 0 ? 0 : Math.PI, stroke = (1 - torpedo) * Math.sin(t * 2.4 + side) + torpedo * Math.sin(t * 6.6 + side)
       f.rotation.z = -0.25 - 0.35 * torpedo + stroke * (0.28 + 0.45 * torpedo)
       f.rotation.y = s * (0.15 + 0.20 * stroke * torpedo)
     }

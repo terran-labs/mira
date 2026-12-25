@@ -39,6 +39,24 @@ let cachedAlbedoR = 0
 let cachedAlbedoG = 0
 let cachedAlbedoB = 0
 
+/** The mean colour of a world's ground, linear: halfway between its light and dark tones. */
+export function groundAlbedo(look: number, out: THREE.Color): THREE.Color {
+  const pal = paletteFor(look)
+  out.setHex(pal.groundLight, THREE.SRGBColorSpace)
+  dark.setHex(pal.groundDark, THREE.SRGBColorSpace)
+  out.lerp(dark, 0.5)
+  if (look === LOOK_ALPINE_BOUNCE) {
+    // #807: on Alpine what lies under a shaded wall is granite, scree and snow as much as meadow;
+    // the meadow mean alone filled every shaded cliff and snow-line face with green. Blend in the
+    // rock mean and take half the saturation out, so shade reads cool and grey, lit by the sky.
+    rock.setHex(pal.rockLight, THREE.SRGBColorSpace).lerp(dark.setHex(pal.rockDark, THREE.SRGBColorSpace), 0.5)
+    out.lerp(rock, 0.55)
+    const l = 0.2126 * out.r + 0.7152 * out.g + 0.0722 * out.b
+    out.setRGB(out.r + (l - out.r) * 0.5, out.g + (l - out.g) * 0.5, out.b + (l - out.b) * 0.5)
+  }
+  return out
+}
+
 /**
  * Sets `ground` (the hemisphere light's ground colour) from the old value `skyGround` and the
  * bounce off the terrain. `sunColor` is the direct light's linear colour times intensity and
@@ -54,20 +72,7 @@ export function applyBounce(ground: THREE.Color, skyGround: THREE.Color, sunColo
   const look = Number(terrainLookParam?.value ?? 0)
   if (look !== cachedLook) {
     cachedLook = look
-    const pal = paletteFor(look)
-    // The ground's mean albedo: halfway between its light and dark tones, in linear colour.
-    albedo.setHex(pal.groundLight, THREE.SRGBColorSpace)
-    dark.setHex(pal.groundDark, THREE.SRGBColorSpace)
-    albedo.lerp(dark, 0.5)
-    if (look === LOOK_ALPINE_BOUNCE) {
-      // #807: on Alpine what lies under a shaded wall is granite, scree and snow as much as meadow;
-      // the meadow mean alone filled every shaded cliff and snow-line face with green. Blend in the
-      // rock mean and take half the saturation out, so shade reads cool and grey, lit by the sky.
-      rock.setHex(pal.rockLight, THREE.SRGBColorSpace).lerp(dark.setHex(pal.rockDark, THREE.SRGBColorSpace), 0.5)
-      albedo.lerp(rock, 0.55)
-      const l = 0.2126 * albedo.r + 0.7152 * albedo.g + 0.0722 * albedo.b
-      albedo.setRGB(albedo.r + (l - albedo.r) * 0.5, albedo.g + (l - albedo.g) * 0.5, albedo.b + (l - albedo.b) * 0.5)
-    }
+    groundAlbedo(look, albedo)
     cachedAlbedoR = albedo.r
     cachedAlbedoG = albedo.g
     cachedAlbedoB = albedo.b
