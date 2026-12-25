@@ -33,6 +33,8 @@ import { wrapCoord } from '../../../shared/wrap'
 import type { TerrainData, TerrainPass } from './generate'
 import { SPAWN_BLEND_RADIUS } from './generate'
 import { MAX_BRUSH, MIN_BRUSH } from './sculpt'
+import { REDWOOD_TRUNK_GAP } from './forestKinds'
+import { treeFoot, treeStands } from './standingForest'
 import { MAX_TREES, MIN_PLANT_HEIGHT, ROAD_CLEARANCE, SPECIES, TREE_STRIDE, nearSea, onCliffFace, plannedTrees, riverEdgeDistance } from './forest'
 import { structuralOccupancy } from './sceneryOccupancy'
 import { SceneryCatalog } from './sceneryCatalog'
@@ -107,7 +109,7 @@ export function keepOutKey(keepOut: readonly KeepOut[]): string {
 /**
  * The world's own trees keep off the pieces the player built (#542): no generated trunk stands on a
  * deck, a plaza, a ramp or in a gate, on the first generation or after any reshape. Runs straight
- * after the forest. Painted trees keep off them in applyScatter.
+ * after the player's ground work. Painted trees keep off them in applyScatter.
  * Removing trees never reorders the rest: each keeps its own slot and so its look.
  */
 export function keepOffPieces(data: TerrainData, keepOut: readonly KeepOut[]): void {
@@ -115,10 +117,7 @@ export function keepOffPieces(data: TerrainData, keepOut: readonly KeepOut[]): v
   const { size } = data, t = data.trees, slots = data.treeOriginalSlots
   const keep: number[] = []
   for (let i = 0, j = 0; i < t.length; i += TREE_STRIDE, j++) {
-    const trunk = t[i + 3] * SceneryCatalog.tree.radius
-    let clear = true
-    for (const k of keepOut) if (pieceGap(k, t[i], t[i + 2], size) < k.r + trunk + KEEP_OUT_CLEAR) { clear = false; break }
-    if (clear) keep.push(j)
+    if (!treeStands(t, i, data.seed, (x, z, foot) => keepOut.some(k => pieceGap(k, x, z, size) < k.r + foot + KEEP_OUT_CLEAR))) keep.push(j)
   }
   if (keep.length === t.length / TREE_STRIDE) return
   const trees = new Float32Array(keep.length * TREE_STRIDE)
@@ -133,13 +132,12 @@ export function keepOffPieces(data: TerrainData, keepOut: readonly KeepOut[]): v
 /**
  * True when any tree now standing would be taken away by keeping off `k` (the same clearance as
  * keepOffPieces): build mode regenerates after a piece is placed only then. One pass over the tree
- * list, about 14,000 entries at most; no allocation.
+ * list, about 14,000 entries at most.
  */
-export function treeInsideKeepOut(data: Pick<TerrainData, 'trees' | 'size'>, k: KeepOut): boolean {
-  const t = data.trees, size = data.size
-  for (let i = 0; i < t.length; i += TREE_STRIDE) {
-    if (pieceGap(k, t[i], t[i + 2], size) < k.r + t[i + 3] * SceneryCatalog.tree.radius + KEEP_OUT_CLEAR) return true
-  }
+export function treeInsideKeepOut(data: Pick<TerrainData, 'trees' | 'size' | 'seed'>, k: KeepOut): boolean {
+  const { trees, size, seed } = data
+  const inside = (x: number, z: number, foot: number) => pieceGap(k, x, z, size) < k.r + foot + KEEP_OUT_CLEAR
+  for (let i = 0; i < trees.length; i += TREE_STRIDE) if (treeStands(trees, i, seed, inside)) return true
   return false
 }
 
@@ -209,8 +207,12 @@ function parked(v: unknown): { v?: readonly number[] } {
 const NO_PARKED: readonly number[] = []
 const unit = (bits: number) => (bits & 1023) / 1023
 
-/** The tree species a world grows that a brush may plant: never lava crystals, which need a lava river. */
-function paintable(species: number): boolean { return species !== SPECIES.crystal }
+/** The tree species a world grows that a brush may plant: never lava crystals, which need a lava river, nor what a grove has lost. */
+function paintable(species: number): boolean { return species !== SPECIES.crystal && species !== SPECIES.redwoodLog && species !== SPECIES.redwoodStump }
+/** Metres kept clear beside a painted trunk: a vehicle drives between any two redwoods, painted or not. */
+function gapBeside(species: number): number {
+  return species === SPECIES.redwood || species === SPECIES.redwoodYoung ? REDWOOD_TRUNK_GAP : SceneryCatalog.tree.clearance
+}
 
 /** Species and typical size the world grows near (x, z), weighted by how common each is there. Plants are [x, y, z, scale, species, slot]. */
 function speciesNear(plants: readonly number[][], x: number, z: number, size: number, reach: number): { species: number; scale: number; weight: number }[] {
@@ -297,7 +299,7 @@ export function applyScatter(data: TerrainData, stamps: readonly ScatterStamp[],
     // Existing trunks, so a painted tree never stands in another.
     const trunks = new SceneryOccupancy(size)
     for (const p of plants) if (Math.hypot(wrapCoord(p[0] - stamp.x, size), wrapCoord(p[2] - stamp.z, size)) < stamp.r + PAINT_SPACING * 2) {
-      trunks.register({ x: p[0], z: p[2], radius: p[3] * SceneryCatalog.tree.radius, clearance: 0, category: 'tree' })
+      trunks.register({ x: p[0], z: p[2], radius: treeFoot(p[4], p[3]), clearance: 0, category: 'tree' })
     }
     const g0x = Math.floor((stamp.x - stamp.r + half) / PAINT_SPACING), g1x = Math.ceil((stamp.x + stamp.r + half) / PAINT_SPACING)
     const g0z = Math.floor((stamp.z - stamp.r + half) / PAINT_SPACING), g1z = Math.ceil((stamp.z + stamp.r + half) / PAINT_SPACING)
@@ -316,10 +318,10 @@ export function applyScatter(data: TerrainData, stamps: readonly ScatterStamp[],
       let pick = unit(hash2(gx, gz, stamp.s + 2)) * total, kind = kinds[0]
       for (const k of kinds) { pick -= k.weight; if (pick <= 0) { kind = k; break } }
       const scale = Math.max(0.45, kind.scale * (0.8 + 0.4 * unit(hash2(gx, gz, stamp.s + 3))))
-      const trunk = scale * SceneryCatalog.tree.radius
+      const trunk = treeFoot(kind.species, scale)
       const y = sampler.heightAt(x, z)
       if (!clearAt(x, z, y, trunk, stamp.v ?? NO_PARKED)) continue
-      if (trunks.overlaps(x, z, trunk, SceneryCatalog.tree.clearance)) continue
+      if (trunks.overlaps(x, z, trunk, gapBeside(kind.species))) continue
       trunks.register({ x, z, radius: trunk, clearance: 0, category: 'tree' })
       plants.push([x, y, z, scale, kind.species, PAINTED_SLOT + ((hash2(gx, gz, stamp.s + 4) >>> 0) % 40000)])
       changed = true
@@ -341,7 +343,7 @@ export function applyScatter(data: TerrainData, stamps: readonly ScatterStamp[],
 
 export function hasScatter(stamps: readonly ScatterStamp[] | undefined): boolean { return !!stamps?.length }
 
-/** The pass: runs straight after the forest, once every generated plant is placed. */
+/** The pass: runs last, once every generated tree stands. */
 export function scatterPass(stamps: readonly ScatterStamp[], keepOut: readonly KeepOut[] = []): TerrainPass {
   return { name: 'scatter', run: data => applyScatter(data, stamps, keepOut) }
 }

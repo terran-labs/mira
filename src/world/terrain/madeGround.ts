@@ -94,7 +94,7 @@ export interface Footing {
   dry: number
   /** Metres it keeps from the middle of a road. */
   road: number
-  /** Metres it keeps from a tree, for a planting that keeps off trees: they may be painted, or come up on new ground. */
+  /** Metres it keeps from a tree, for a planting that keeps off trees: more may be painted. */
   trees?: number
 }
 

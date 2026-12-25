@@ -337,6 +337,13 @@ export function zoneCoverField(data: TerrainData, heightAt: (x: number, z: numbe
   return (x, z) => { field(x, z, out); return out.share }
 }
 
+/**
+ * Share of the meadow's plants that a redwood grove leaves out, times the grove's shade (forest.ts,
+ * groveShade, the floor's `grove`). Over 1, so the interior holds no meadow grass at all and the
+ * grass comes back across the same edge the ferns and the litter thin over.
+ */
+const GROVE_FLOOR_BARE = 1.15
+
 /** Plants count as near a river, pool or shore within this many metres of its edge. */
 const FLOW_REACH = 35
 const INV_FLOW_REACH = 1 / FLOW_REACH
@@ -3540,7 +3547,7 @@ export class GroundCover implements System {
     const seed = data.seed * 31 + 77 + Math.round(terrainFloraSeed.value) * 7919
     const valley = !sierra && (ascent || alpineValleyActive(data))
     const forestFloor = this.budget.density > 0 ? alpineForestFloorSampler(this.sampler) : undefined
-    const floor = { shelter: 0, root: 0, meadow: 0, soil: 0, dry: 0 }
+    const floor = { shelter: 0, root: 0, meadow: 0, soil: 0, dry: 0, grove: 0 }
     const multiLake = glacial && !usesGlacialBasinPasses(data) && isMultiLakeWorld(data)
     // One basin frame per rebuild (#762): the lake, islets and pad move and turn by seed on rev 0-1 worlds.
     const frame = sierra && !multiLake ? sierraBasinFrame({ seed: data.seed, settings: data.settings, size: data.size }) : undefined
@@ -3690,6 +3697,9 @@ export class GroundCover implements System {
             const dryFoot = (fx: number, fz: number, r: number, minH: number): boolean =>
               multiLakeShoreAt ? multiLakeDryFootprint(fx, fz, r, minH) : sierraDryFootprint(this.heightAtBound, fx, fz, r, minH, frame)
             forestFloor?.(x, z, floor)
+            // A redwood grove's floor (#1044) is needle litter with ferns in it: the meadow's grass, sward
+            // and flowers thin out under its crowns and ease back in at its edge.
+            if (floor.grove > 0.02 && !spec.motes && spec.forestFloor !== 'litter' && spec.forestFloor !== 'under' && unit(hash, 15) < GROVE_FLOOR_BARE * floor.grove) return 0
             if (boulderProx) boulderProx(x, z, boulderHit)
             else { boulderHit.inside = false; boulderHit.rim = 0 }
             // Keep plants from sprouting through the solid core of a shoreline boulder.
@@ -3851,6 +3861,11 @@ export class GroundCover implements System {
               if (shore.gravel > (revisedAlpine ? 0.74 : 0.35)) return 0
               // Steep bank faces (normals 0.48 to 0.6) carry ferns only.
               if (UP.y < 0.6 && (bank < 0.25 || shape === 1)) return 0
+              // No small fern inside a redwood grove (#1044, the Alpine lead, 24 December 2026): the
+              // sword ferns are the ferns there, and beside them this one reads as a dark V standing on
+              // its point. It thins out across the grove's edge by the grove's shade, as the meadow's
+              // plants do, so there is no line where it stops. Under fir and pine it stays.
+              if (shape === 0 && floor.grove > 0.02 && unit(hash, 15) < GROVE_FLOOR_BARE * floor.grove) return 0
               plant.shape = shape
               const r = unit(hash, 2)
               const scale = shape === 1
@@ -3960,6 +3975,7 @@ export class GroundCover implements System {
         : forestFloor && !spec.motes
         ? (ground: Ground, hash: number, plant: Plant): number => {
             forestFloor(ground.x, ground.z, floor)
+            if (floor.grove > 0.02 && unit(hash, 15) < GROVE_FLOOR_BARE * floor.grove) return 0
             const rootShade = shading ? 144 * floor.root * floor.soil * (1 - ground.flow) : 0
             const low = spec.forestFloor === 'low'
             const stone = spec.forestFloor === 'stone'
