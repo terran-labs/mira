@@ -11,6 +11,8 @@ export const PERCH = 2.55
 export const MOUND_HEIGHT = .16
 // All four paths, including the tips of wings and tails, stay inside this disc.
 const CLEARING = 4.5
+/** The steepest ground a site may have: rise over run. */
+const GENTLE = .12
 /** A fennec from its nose to the end of its brush, metres: the longest of them. */
 export const DRYLAND_SIZE = .9
 
@@ -62,8 +64,8 @@ export function planDrylands(ctx: Pick<WorldFaunaContext, 'data' | 'sampler' | '
     return data.roadDist[iz*resolution+ix] > ROAD_FLAT_HALF+CLEARING+cell
   }
 
-  /** How uneven a site is, or nothing where the four could not live. */
-  function lie(x: number, z: number): { grade: number; floor: number } | undefined {
+  /** How uneven a site is, or nothing where the four could not live or it rises more than `steep`. */
+  function lie(x: number, z: number, steep = GENTLE): { grade: number; floor: number } | undefined {
     if (!safe(x,z)) return
     const y = sampler.heightAt(x,z)
     if (!Number.isFinite(y) || y <= sea+2) return
@@ -76,14 +78,17 @@ export function planDrylands(ctx: Pick<WorldFaunaContext, 'data' | 'sampler' | '
       if (h < floor) floor = h
       const rise = (h-y)*(h-y)/(1+j*j+k*k)
       if (rise > grade) grade = rise
-      if (grade > .0144) return
+      if (grade > steep*steep) return
     }
     return { grade, floor }
   }
 
   // In the first view when it can be (#863): they are small, so as near as the pad's own ground allows.
+  // The Desert's fox and jerboa set every paw on a slope of 17 in 100 within a millimetre or two of where it stands on the flat,
+  // so they may live on one there. A town of mounds keeps to gentle ground.
+  const steep = town ? GENTLE : .17
   const first = ctx.arrival?.settle('drylands', { size: DRYLAND_SIZE, room: CLEARING, drawn: 60, tries: 60 }, ({ x, z, dx, dz }) => {
-    const ground = lie(x,z)
+    const ground = lie(x,z,steep)
     if (!ground || (ctx.clear && !ctx.clear(x,z,CLEARING))) return
     return { seed, town, x, z, dx, dz, floor: ground.floor, phase: hash2(863,24,seed)/4294967296 }
   })
