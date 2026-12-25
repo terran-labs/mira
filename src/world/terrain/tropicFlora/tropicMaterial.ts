@@ -140,6 +140,7 @@ export function createTropicLandMaterial(atlas: THREE.Texture, mobile: boolean):
     alphaTest: TROPIC_ALPHA_CUTOFF,
   })
   material.name = 'Tropic canopy flora'
+  material.userData.foliage = true
   material.alphaToCoverage = true
   if (mobile) material.userData.leanFog = 'fx'
 
@@ -216,6 +217,7 @@ export function createTropicLagoonMaterial(atlas: THREE.Texture, mobile: boolean
     alphaTest: TROPIC_ALPHA_CUTOFF,
   })
   material.name = 'Tropic lagoon flora'
+  material.userData.foliage = true
   material.alphaToCoverage = true
   if (mobile) material.userData.leanFog = 'fx'
 

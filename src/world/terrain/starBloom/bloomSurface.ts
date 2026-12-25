@@ -82,6 +82,7 @@ export function bloomSurface(atlas: T.Texture) {
   const offset = vec3(sin(wave), cos(wave.mul(.73)).mul(.46), cos(wave.mul(1.21))).mul(flex)
   const material = new T.MeshStandardNodeMaterial({ side: T.DoubleSide })
   material.name = 'Mire star-bloom'
+  material.userData.foliage = true
   // Opaque petals take the scene's materialAir fog exactly once, before water.
   if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'fx'
   const local = mix(positionGeometry, attribute('openPosition', 'vec3'), f)
