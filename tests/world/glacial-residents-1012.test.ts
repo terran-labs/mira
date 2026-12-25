@@ -195,6 +195,7 @@ describe('Glacial residents (#1012)', () => {
         data, sampler, liquidHeightAt: () => 0 })
       const mouth = new THREE.Vector3()
       const speaker = family.speech
+      expect(family.gatheringState).toBe('present')
       expect(speaker).toEqual(yetiSpeechAt(seed, clock + phase, turn))
       expect(speaker!.voiceOpen).toBeGreaterThan(0)
       expect(family.mouth(speaker!.speaker, mouth)).toBe(true)
@@ -233,6 +234,7 @@ describe('Glacial residents (#1012)', () => {
         const family = createGlacialResidents({ game: game as unknown as Parameters<typeof createGlacialResidents>[0]['game'],
           data, sampler, liquidHeightAt: () => 0 })
         try {
+          expect(family.gatheringState).toBe('sunset')
           expect(family.speech).toBeUndefined()
           const elder = game.scene.getObjectByName('Yeti elder')!
           elder.updateWorldMatrix(true, true)

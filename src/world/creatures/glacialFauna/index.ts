@@ -89,6 +89,8 @@ export interface GlacialResidentsHandle extends WorldFaunaHandle {
   plans: ResidentPlans
   readonly group: THREE.Group
   readonly shownSeconds: number
+  /** The fire can still be in range after the walkers stop updating. */
+  readonly gatheringState: 'hidden' | 'sunset' | 'present'
   /** The same turn and vowel that the visible family is acting out. */
   readonly speech?: Readonly<YetiSpeechCue>
   /** Write the visible mouth in the same world image as the resident. */
@@ -645,6 +647,10 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
   return {
     update, dispose, residents, plans, group,
     get shownSeconds() { return shown },
+    get gatheringState(): GlacialResidentsHandle['gatheringState'] {
+      if (disposed || !gathering || !offset[0].near) return 'hidden'
+      return context.sunset ? 'sunset' : 'present'
+    },
     get speech() {
       if (disposed || !context.speech || !exchange) return
       if (exchange.speaker < 0) return exchange
