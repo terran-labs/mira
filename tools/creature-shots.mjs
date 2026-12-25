@@ -424,7 +424,7 @@ async function filmRound(name, browser, base, folder, size, tag) {
     // The bears keep one round and the elk another. The elk's is set by the hour unless the sun stands still, as here.
     const own = round.bears || round.elk ? (subject.startsWith('Elk') ? round.elk : round.bears) : null
     if (own) clock = Math.ceil(259200 / own.cycle) * own.cycle - own.phase + moment
-    const near = name === 'desert' ? .03 : undefined
+    const near = name === 'desert' || name === 'badlands' ? .03 : undefined
     return { file: `${file}.jpg`, need: clock === null ? null : { subject, clock }, hour, offset, aim, shows, near, fov: phone ? fov * 1.3 : fov, also: phone ? also.slice(0, 1) : also, ...more, ...(phone && more.minPixels ? { minPixels: more.minPixels * .5 } : {}) }
   }))
   return film
