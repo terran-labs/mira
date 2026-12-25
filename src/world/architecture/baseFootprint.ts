@@ -61,6 +61,32 @@ function solid(p: ArchPrimitive): number | undefined {
   }
 }
 
+/**
+ * What a part holds out over ground it does not stand on, in slices by height: [x, z, r, how high the slice ends].
+ * Wheels pass under it, and a jet does not (#1208): the tip of a tall blade is 16 m from its foot.
+ */
+function overhang(p: ArchPrimitive): readonly (readonly [number, number, number, number])[] {
+  if (p.kind === 'shard') {
+    const lean = Math.hypot(p.leanX, p.leanZ), n = Math.ceil(lean / 6)
+    return Array.from({ length: n }, (_, i) => {
+      const middle = (i + 0.5) / n
+      return [p.x + p.leanX * middle, p.z + p.leanZ * middle, (p.width + lean / n) * 0.5, p.y + p.height * (i + 1) / n]
+    })
+  }
+  if (p.kind === 'sail') {
+    // The cloth, as sail.ts hangs it: widest at its foot, on a mast that rakes the same way.
+    const n = 4, dx = Math.cos(p.heading), dz = Math.sin(p.heading), high = (t: number) => p.foot + (p.height - p.foot) * t
+    const rake = (t: number) => p.rake * (high(t) / p.height) ** 2
+    return Array.from({ length: n }, (_, i) => {
+      const from = rake(i / n), to = rake((i + 1) / n) + p.reach * (0.05 + 0.95 * (1 - i / n) ** 0.72), middle = (from + to) * 0.5
+      return [p.x + dx * middle, p.z + dz * middle, Math.hypot((to - from) * 0.5, p.belly), p.y + high((i + 1) / n) + (i ? 0 : p.reach * 0.14)]
+    })
+  }
+  // An onion dome swells past its drum, ribs and all, and is back inside it by half its height (meshBuilder.ts).
+  if (p.kind === 'onion-dome') return [[p.x, p.z, p.radius * ((p.swell ?? 1.18) + 0.05), p.y + p.drumHeight + p.domeHeight * 0.5]]
+  return []
+}
+
 /** How high a part reaches above its base's own ground (m), with whatever its planet grows on a garden dome. */
 function top(p: ArchPrimitive): number {
   switch (p.kind) {
@@ -168,6 +194,20 @@ export function spaceBaseDiscs(base: SpaceBasePlacement): readonly BaseDisc[] {
     return r > 1 ? [{ x: d.x, z: d.z, r, top: d.top }] : []
   }))
   return discs
+}
+
+const overhead = new WeakMap<SpaceBasePlacement, readonly BaseDisc[]>()
+
+/** What a base holds out over open ground, for aircraft to clear along with `spaceBaseSolids`. */
+export function spaceBaseOverhangs(base: SpaceBasePlacement): readonly BaseDisc[] {
+  let known = overhead.get(base)
+  if (!known) {
+    const c = Math.cos(base.yaw), s = Math.sin(base.yaw)
+    known = (base.plan?.primitives ?? []).flatMap(p => overhang(p).map(([lx, lz, r, high]) =>
+      ({ x: base.x + lx * c + lz * s, z: base.z - lx * s + lz * c, r, top: base.y + high })))
+    overhead.set(base, known)
+  }
+  return known
 }
 
 /**

@@ -50,7 +50,7 @@ import { chimeObstacles, chimeSearchSteps, singerClearings } from '../chime/site
 import { monumentForceAt } from './monumentLayout'
 import { Monument } from './MonumentSystem'
 import { SpaceBaseSystem } from '../architecture/SpaceBaseSystem'
-import { spaceBaseSolids, spaceBaseTop } from '../architecture/baseFootprint'
+import { spaceBaseOverhangs, spaceBaseSolids, spaceBaseTop } from '../architecture/baseFootprint'
 import { worldArchitecture } from './architectureLayout'
 import { archDraftIntensityAt, archPierPositions, archSlipstreamForceAt, worldArches } from './archLayout'
 import { NaturalArches } from './NaturalArches'
@@ -2833,6 +2833,7 @@ export class ProceduralTerrain implements Terrain {
         obs.push({ x: sb.x, z: sb.z, radius: sb.footprintRadius + 6, topY, airOnly: true })
         // Its parts, each at its own height, follow the whole: a flying bot that goes in among them reads these instead.
         for (const d of spaceBaseSolids(sb)) obs.push({ x: d.x, z: d.z, radius: d.r, topY: d.top, groundOnly: true })
+        for (const d of spaceBaseOverhangs(sb)) obs.push({ x: d.x, z: d.z, radius: d.r, topY: d.top, airOnly: true, groundOnly: true })
       }
     }
     if (marsRocksOn) {
