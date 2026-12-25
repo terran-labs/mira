@@ -237,19 +237,19 @@ describe('trunks rooted in the ground (#1067)', () => {
     })
     const painted = vi.spyOn(base, 'setupDiffuseColor').mockImplementation(() => { diffuseColor.assign(vec4(bark, bark, bark, 1)) })
     try {
-      const pixel = (): Known => new Map<unknown, number[]>([['DiffuseColor', [...soil.toArray(), 1]], ['vFootGround', [...soil.toArray(), 1]], ['vFootUp', [0]], ['vBarkPlace', [0, 1, 0]],
+      const pixel = (height = 0): Known => new Map<unknown, number[]>([['DiffuseColor', [...soil.toArray(), 1]], ['vFootGround', [...soil.toArray(), 1]], ['vFootUp', [height]], ['vBarkPlace', [0, 1, height]],
         [normalView, [0, 1, 0]], [positionViewDirection, [0, 0.25, Math.sqrt(1 - 0.25 ** 2)]]])
       const bright = (rgb: number[]) => 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
       const ground = bright(runShader(() => outdoorMinimum(normalView).floor.add(
         vec3(diffuseColor.rgb).mul(dimReflectance(diffuseColor.rgb).div(diffuseColor.rgb.dot(weights))).mul(nightFaceLight(up).add(reflection))), pixel()))
       for (bark of [0.01, 0.4]) {
-        const foot = bright(runShader(() => {
-          m.setupDiffuseColor(N)
-          return m.setupLighting(N)
-        }, pixel()))
+        const at = (height: number) => bright(runShader(() => { m.setupDiffuseColor(N); return m.setupLighting(N) }, pixel(height)))
+        const foot = at(0)
         console.info(`night, ${name}, bark ${bark}: foot is ${(foot / ground).toFixed(3)} of its ground`)
         expect(foot / ground, `bark ${bark}`).toBeGreaterThan(0.85)
         expect(foot / ground, `bark ${bark}`).toBeLessThan(1.15)
+        // A dark ring half way up, where the foot's light hands over to the bark's.
+        expect(at(0.6), `bark ${bark}, half way`).toBeGreaterThan(0.85 * Math.min(foot, at(1)))
       }
     } finally {
       lit.mockRestore(); painted.mockRestore(); material.dispose()
