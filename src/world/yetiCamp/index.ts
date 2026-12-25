@@ -65,6 +65,16 @@ export function createYetiCamp({ data, sampler, game, drawnGround }: WorldFaunaC
   const sun: Vec3 = [0, 0, 0]
   const place = { longitude: 0, latitude: 0 }
   let previous = -Infinity, room = NaN, placed = false, disposed = false
+  let stage: Window['miraStage']
+  if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('stage') === '1') {
+    void import('../../christmasStage').then(({ christmasStage }) => {
+      if (disposed) return
+      stage = window.miraStage = christmasStage({
+        scene: game.scene, live: family.group, camp: { origin: hearth, approach }, fire, seed: data.seed,
+        ground: (x,z) => drawnGround?.heightAt(x,z) ?? sampler.heightAt(x,z),
+      })
+    })
+  }
 
   const update = (seconds: number) => {
     if (disposed || !Number.isFinite(seconds)) return
@@ -82,6 +92,7 @@ export function createYetiCamp({ data, sampler, game, drawnGround }: WorldFaunaC
     const reach = faunaRange.value
     const visible = residentsOn.value > 0 && reach > 0 && distance < (mobile ? 450 : 800) * reach
     if (!visible) {
+      stage?.update(0)
       if (camp.visible) {
         camp.visible = false
         fire.update(0, 0, 0, 1) // Also extinguish spill on materials outside this subtree.
@@ -106,6 +117,7 @@ export function createYetiCamp({ data, sampler, game, drawnGround }: WorldFaunaC
     const look = fireLook.value === 3 ? 3 : fireLook.value === 2 ? 2 : 1
     objects.update(room, night, detail, look)
     fire.update(room, night, detail, look)
+    stage?.update(night)
 
     const shown = family.shownSeconds
     // The rig has already sampled this exchange for the hands and jaw.
@@ -128,6 +140,8 @@ export function createYetiCamp({ data, sampler, game, drawnGround }: WorldFaunaC
     dispose() {
       if (disposed) return
       disposed = true
+      if (stage && window.miraStage === stage) delete window.miraStage
+      stage?.dispose()
       emit(quiet, null, 0)
       game.remove?.(warm, false)
       camp.removeFromParent()
