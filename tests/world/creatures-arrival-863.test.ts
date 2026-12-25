@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { params, worldLavaAltitude } from '../../shared/params'
 import { wrapDelta } from '../../shared/wrap'
 import type { Game } from '../../src/core/Game'
-import { qualityProfile } from '../../src/core/quality'
+import { faunaRange } from '../../shared/faunaParams'
+import { presetCell, qualityProfile } from '../../src/core/quality'
 import { spaceBaseSolids } from '../../src/world/architecture/baseFootprint'
 import { Arrival, SHORT_DRIVE, type ArrivalAsk } from '../../src/world/creatures/arrival'
 import { createCast, type CastFamily } from '../../src/world/creatures/cast'
@@ -24,9 +25,10 @@ import { sharedTerrain } from './sharedTerrain'
 // What a player would see as a bug: nobody in sight where the world has somebody to show, an animal standing on the pad, on a
 // road or right where the vehicle drives off, or two players who arrive together and meet the animals in different places.
 const SEED = 373048, MOMENTS = 12
-const originalProfile = qualityProfile.value
+const originalProfile = qualityProfile.value, originalRange = faunaRange.value
 afterEach(() => {
   params.set(qualityProfile.def.id, originalProfile)
+  params.set(faunaRange.def.id, originalRange)
   setDayClock(() => Date.now() / 1000)
 })
 
@@ -117,6 +119,37 @@ describe.each([['desert', SEED], ['desert', 100028], ['badlands', SEED], ['swamp
       }
       expect(seen, `animals in sight at moment ${k}, of ${[...here.keys()].join(', ') || 'nobody'}`).toBeGreaterThan(0)
     }
+    cast.dispose()
+  }, 60_000)
+})
+
+// On v26.12.2504 a phone at Medium drew nobody on arrival in three of these worlds: the family stood past its draw distance (25 December 2026).
+describe.each([['volcanic', 107947, /^Basalt tortoise/], ['volcanic', SEED, /^Basalt tortoise/], ['desert', SEED, /^(Fennec|Jerboa)/],
+  ['badlands', SEED, /^(Prairie dog|Burrowing owl)/], ['swamp', SEED, /^Capybara/]] as const)('the family ahead on %s, seed %i, on a phone', (id, seed, kin) => {
+  it('is drawn from the chase camera on arrival at every graphics level that draws animals, and not when animals are off', () => {
+    params.set(qualityProfile.def.id, 1)
+    const ctx = world(id, seed), cast = createCast(ctx)!, { arrival } = cast, { camera, scene } = ctx.game, { taken } = arrival
+    expect(taken, 'somebody lives in the first view').toBeDefined()
+    // Where the camera of a parked buggy stands.
+    const x = arrival.x - 9.25 * arrival.hx, z = arrival.z - 9.25 * arrival.hz
+    camera.position.set(x, ctx.sampler.heightAt(arrival.x, arrival.z) + 2.54, z)
+    camera.updateMatrixWorld()
+    const at = new THREE.Vector3(), family: THREE.Object3D[] = []
+    scene.traverse(o => {
+      if ((o as THREE.Mesh).isMesh || !o.userData.shieldBounds || !kin.test(o.name)) return
+      o.getWorldPosition(at)
+      if (Math.hypot(wrapDelta(taken!.x, at.x, ctx.data.size), wrapDelta(taken!.z, at.z, ctx.data.size)) <= taken!.room + 1) family.push(o)
+    })
+    expect(family.length).toBeGreaterThan(0)
+    let clock = 1
+    for (const level of [0, 1, 2, 3, 4, 5] as const) {
+      params.set(faunaRange.def.id, Number(presetCell('fauna.range', level, 'mobile') ?? faunaRange.def.default))
+      cast.update(clock += 1 / 60)
+      expect(family.filter(o => !o.visible).map(o => o.name), `not drawn at level ${level}`).toEqual([])
+    }
+    params.set(faunaRange.def.id, 0)
+    cast.update(clock += 1 / 60)
+    for (const o of family) expect(o.visible && o.parent!.visible, `${o.name} with animals off`).toBe(false)
     cast.dispose()
   }, 60_000)
 })
