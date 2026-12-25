@@ -16,8 +16,8 @@ export const buildFox: IceBuilder<FoxPose> = (ctx, scale = 1) => {
   const body = joint(root,'body'), haunch = joint(body,'haunch',-.078)
   const shoulders = joint(body,'shoulders',.055,.002)
   const neck = joint(shoulders,'neck',.06,.022), head = joint(neck,'head',.054,.035)
-  const eyes = joint(head,'eyes',.075,.037), nose = joint(head,'nose',.161,.008)
-  const powder = joint(head,'snow',.151,.018)
+  const eyes = joint(head,'eyes',.085,.036), nose = joint(head,'nose',.155,.007)
+  const powder = joint(head,'snow',.145,.018)
   const glance = new Chain([shoulders,neck,head],nose,[.65,1.08,1.4],[.205,.334,.461])
   const dock = joint(haunch,'tail1',-.103,.014), brush = joint(dock,'tail2',-.1)
   const curl = joint(brush,'tail3',-.096), end = joint(curl,'tail4',-.083)
@@ -27,12 +27,12 @@ export const buildFox: IceBuilder<FoxPose> = (ctx, scale = 1) => {
   const fur = strand(root,end,[
     {bone:curl,at:new V(-.46),way,soft:.053},{bone:brush,at:new V(-.377),way,soft:.057},
     {bone:dock,at:new V(-.281),way,soft:.063},{bone:haunch,at:new V(-.206),way,soft:.049},
-    {bone:body,at:new V(-.078),way,soft:.082},{bone:shoulders,at:new V(.055),way,soft:.078},
+    {bone:shoulders,at:new V(-.015),way,soft:.093},
     {bone:neck,at:new V(.115),way,soft:.046},{bone:head,at:new V(.167),way,soft:.042},
   ])
   const ears = sides.map(s => ({
-    s, ear:joint(head,s < 0 ? 'earL' : 'earR',.024,.087,s*.064),
-    socket:{at:new V(.19,.149,s*.065),way:new V(0,1,.47*s),along:.029,across:.026},
+    s, ear:joint(head,s < 0 ? 'earL' : 'earR',.03,.097,s*.048),
+    socket:{at:new V(.199,.156,s*.048),way:new V(0,1,.22*s),along:.023,across:.035},
   }))
   const legs = [true,false].flatMap(fore => sides.map(s=>{
     const x = fore ? .12 : -.131, z = s*.066, base = fore ? shoulders : haunch
@@ -42,61 +42,69 @@ export const buildFox: IceBuilder<FoxPose> = (ctx, scale = 1) => {
     const foot = joint(lower,id+'Paw',0,-.133)
     const spec = {fore,upper:.11,lower:.111,ankle:.022}
     const goal = { at:new V(), turn:new Quaternion(), pole:new V(fore ? -1 : 1,0,0) }
-    const socket = {at:new V(x,-.091,z),way:new V(0,-1,.42*s),along:fore ? .049 : .058,across:.041}
+    const socket = {at:new V(x,-.1,z),way:new V(0,-1,.39*s),along:fore ? .059 : .066,across:.046}
     return { fore,s,x,z,upper,lower,foot,spec,goal,socket }
   }))
   // One winter coat, from the blue shade beneath the brush to the short fur between the eyes.
   const suit = new Sculpt(ctx,body,'Winter ruff',false,fur)
   suit.loft([
-    [-.545,.014,0,.009],[-.519,.014,0,.046],[-.465,.013,0,.072,.069],
-    [-.396,.011,0,.086,.079],[-.323,.014,0,.086,.078],[-.263,.014,0,.067],
-    [-.225,.014,0,.055],[-.194,.003,0,.099,.094],[-.138,-.003,0,.128,.116],
-    [-.054,-.009,0,.124,.108],[.022,-.008,0,.122,.105],[.094,.003,0,.142,.125],
-    [.132,.02,0,.14,.128],[.165,.043,0,.118,.116],[.19,.065,0,.107,.112],
-    [.224,.076,0,.096,.105],[.249,.076,0,.079,.086],[.271,.071,0,.054,.064],
-    [.297,.054,0,.035,.043],[.32,.058,0,.02,.025],
+    [-.545,.014,0,.009],[-.523,.014,0,.044],[-.469,.013,0,.083,.077],
+    [-.424,.01,0,.093,.087],[-.348,.012,0,.086,.079],[-.274,.015,0,.079,.072],
+    [-.217,.008,0,.084,.078],[-.173,0,0,.116,.106],[-.131,-.003,0,.131,.113],
+    [-.046,.015,0,.095,.083],[.012,.005,0,.111,.099],[.074,-.003,0,.142,.118],
+    [.111,.006,0,.154,.13],[.148,.025,0,.137,.125],[.174,.045,0,.111,.111],
+    [.202,.068,0,.106,.116],[.225,.075,0,.097,.105],[.245,.075,0,.081,.085],
+    [.259,.066,0,.052,.053],[.271,.055,0,.033,.038],[.292,.054,0,.028,.031],
+    [.315,.057,0,.016,.018],
   ],(p,top,side)=>{
-    const bib = smooth(p.x,.04,.14)*(1-smooth(p.x,.14,.21))
-    const cheek = smooth(p.x,.18,.24)*smooth(Math.abs(side),.25,.92)
+    // The cheek fans out above the chin. The throat hangs in a point between the forelegs.
+    const bib = smooth(p.x,.036,.11)*(1-smooth(p.x,.13,.2))
+    const ruff = smooth(p.x,.17,.2)*(1-smooth(p.x,.22,.26))
+    p.z *= 1+.38*ruff*Math.min(0,top)
+    p.y -= .021*bib*smooth(-top,.58,1)
+    const cheek = ruff*smooth(Math.abs(side),.25,.92)
     const under = smooth(-top,.04,.94)
     const brush = 1-smooth(p.x,-.32,-.2)
     const rootShade = smooth(p.x,-.53,-.34)*brush
-    const back = mix(shade,snow,.66+.3*top+.14*bib-.19*cheek-.27*rootShade)
-    return mix(back,deep,.36*under+.27*rootShade*under)
-  },{fixedUp:[0,1,0],rings:13,nearRings:14,steps:2,grain:3,coat:.013,
+    const back = mix(shade,snow,.66+.3*top+.23*bib-.12*cheek-.27*rootShade)
+    return mix(back,deep,.36*under+.27*rootShade*under-.15*bib*under)
+  },{fixedUp:[0,1,0],rings:13,steps:2,grain:3,coat:.013,
     sockets:[...ears.map(e=>e.socket),...legs.map(l=>l.socket)]})
   for (const {s,ear,socket} of ears) {
     suit.over(strand(root,fur,[{bone:ear,at:socket.at,way:socket.way,soft:.015}])).limb(socket,[
-      [.191,.16,s*.069,.028,.029],[.195,.179,s*.075,.025,.027],
-      [.197,.198,s*.079,.014,.018],[.198,.204,s*.08,.004,.006],
-    ],(_,top,side,t)=>mix(snow,deep,smooth(-top,.08,.88)*(1-smooth(t,.58,.87))*(1-.2*Math.abs(side))),
-    {rings:9,steps:2,grain:3,coat:.004})
+      [.2,.17,s*.048,.02,.036],[.202,.19,s*.049,.017,.028],
+      [.201,.216,s*.052,.01,.014],[.199,.235,s*.054,.003,.0035],
+    ],(p,top,side,t)=>{
+      const hollow = smooth(-top,.02,.82)*(1-smooth(t,.55,.91))
+      p.x -= .014*hollow
+      return mix(snow,deep,hollow*(1-.25*Math.abs(side)))
+    },{fixedUp:[-1,0,0],rings:9,steps:2,grain:3,coat:.004})
   }
   for (const {x,z,s,upper,lower,foot,socket,fore} of legs) {
     const leg = strand(root,fur,[
-      {bone:upper,at:socket.at,way:down,soft:.035},
+      {bone:upper,at:socket.at,way:down,soft:.052},
       {bone:lower,at:new V(x,-.138,z),way:down,soft:.034},
       {bone:foot,at:new V(x,-.249,z),way:down,soft:.018},
     ])
     suit.over(leg).limb(socket,[
-      [x,-.109,z,fore ? .042 : .049,.038],[x,-.139,z,.034,.033],
-      [x,-.169,z,.026,.025],[x,-.211,z,.019,.019],[x,-.239,z,.02,.021],
+      [x,-.107,z,fore ? .056 : .062,.045],[x,-.144,z,fore ? .038 : .042,.035],
+      [x,-.177,z,.029,.026],[x,-.211,z,.021,.02],[x,-.239,z,.02,.021],
       [x+.012,-.249,z,.033,.026],[x+.018,-.262,z,.038,.028],[x+.016,-.271,z,.034,.026],
-    ],(_,top,side,t)=>mix(shade,snow,.47+.29*side*s+.16*top-.17*smooth(t,.69,1)),
+    ],(_,top,side,t)=>mix(shade,snow,.43+.28*side*s+.1*top-.16*smooth(t,.69,1)),
     {fixedUp:[1,0,0],rings:8,steps:2,grain:3,coat:.005})
   }
-  suit.over(fixed(root,head)).loft([[.302,.065,0,.012,.018],[.319,.069,0,.016,.023],
-    [.33,.065,0,.007,.013]],soot,{rings:8})
+  suit.over(fixed(root,head)).loft([[.304,.064,0,.011,.014],[.315,.067,0,.013,.017],
+    [.324,.065,0,.006,.011]],soot,{rings:8})
   const glass = new Sculpt(ctx,eyes,'Fox eyes',true)
   for (const s of sides) {
-    glass.oval([.001,0,s*.083],[.017,.014,.012],0x0b101a,.19,9,true)
-    glass.oval([.006,.005,s*.093],[.0034,.0033,.002],0xe6f5ff,0,5)
-    suit.loft([[.269,.051,s*.058,.001],[.283,.043,s*.051,.0023],
-      [.303,.043,s*.034,.002],[.32,.049,s*.019,.001]],soot,{rings:5,near:'only'})
+    glass.oval([.001,0,s*.065],[.014,.011,.011],0x0b101a,.19,9,true)
+    glass.oval([.008,.004,s*.073],[.0028,.0027,.002],0xe6f5ff,0,5)
+    suit.loft([[.285,.05,s*.034,.0008],[.291,.044,s*.03,.0015],
+      [.311,.045,s*.02,.0008]],soot,{rings:5,near:'only'})
   }
   glass.finish()
-  suit.over(fixed(root,powder)).oval([.319,.081,0],[.017,.009,.018],0xffffff,0,7,true)
-  suit.oval([.328,.075,.01],[.009,.007,.009],0xe3f4ff,0,6,true)
+  suit.over(fixed(root,powder)).oval([.314,.079,0],[.014,.008,.015],0xffffff,0,7,true)
+  suit.oval([.322,.073,.008],[.009,.007,.009],0xe3f4ff,0,6,true)
   suit.finish()
   const target = new V(), pad = new V(), inverse = new Quaternion()
   return {root,model:{
@@ -115,7 +123,7 @@ export const buildFox: IceBuilder<FoxPose> = (ctx, scale = 1) => {
       eyes.scale.y = 1-.965*Math.max(sleep,unit(p.blink))
       powder.scale.setScalar(Math.max(.001,unit(p.snow ?? 0)))
       for (const {s,ear} of ears) {
-        ear.rotation.set(s*(.17+.29*sleep),s*.19*listen,.21-.45*unit(p.ears)+.54*sleep+.075*Math.sin(4*t+s))
+        ear.rotation.set(s*(.035+.425*sleep),s*.19*listen,.21-.45*unit(p.ears)+.54*sleep+.075*Math.sin(4*t+s))
       }
       // The last part of the brush follows the base. In sleep its tip comes round over the nose.
       tail.trail(t,.066,(at,a)=>{
