@@ -106,7 +106,7 @@ function create(ctx: WorldFaunaContext): DrylandsHandle {
     const fit = (looks: Partial<Look>[]) => batch.fitEllipsoid(root,looks.map(look => () => model.pose({ ...frame.look, ...look })),.025)!
     const folded = fit([{}, ...extended]), bounds = { ...folded }
     // A perched owl keeps a narrow shield. It widens as the wings open, and not before.
-    const spread = role === 'owl' ? fit([-1, 0, 1].map(flap => ({ flight: 1, flap }))) : undefined
+    const spread = role === 'owl' ? fit([{ open: 1 }, ...[-1, 0, 1].map(flap => ({ flight: 1, flap }))]) : undefined
     root.userData.shieldBounds = bounds
     const actor = { x: 0, y: 0, z: 0, radius: bounds.radius, naturalEscape: false }
     const open = spread && (() => { shieldBetween(folded,spread,frame.look.open,bounds); actor.radius = bounds.radius })
