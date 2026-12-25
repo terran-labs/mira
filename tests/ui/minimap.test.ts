@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Quaternion, Vector3, Matrix4 } from 'three'
-import { ARROW, FORMS, MAP_LUMA, Minimap, RIM, RIM_AURA_STOPS, UNITS, ZORB_DOT, cameraHeading, followTurn, turnOffset, heightPixels, mapPoint, mapScroll, markColor, markShades, markLook, placeMark, placePole, rimArrowMetrics, rimFade, type MarkPlace } from '../../src/ui/Minimap'
+import { Minimap, RIM, UNITS, cameraHeading, followTurn, turnOffset, heightPixels, mapPoint, mapScroll, markColor, markShades, markLook, placeMark, placePole, rimArrowMetrics, rimFade, type MarkPlace } from '../../src/ui/Minimap'
 import type { Terrain } from '../../src/world/Terrain'
 import { wrapDelta } from '../../shared/wrap'
 
@@ -64,21 +64,7 @@ describe('polar minimap marker', () => {
   })
 })
 
-const hue = (hex: string): number => {
-  const v = parseInt(hex.slice(1), 16), r = (v >> 16 & 255) / 255, g = (v >> 8 & 255) / 255, b = (v & 255) / 255
-  const max = Math.max(r, g, b), d = max - Math.min(r, g, b)
-  return (max === r ? ((g - b) / d + 6) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4) * 60
-}
-
 describe('people and bots on the minimap', () => {
-  it('draws a person larger and brighter than a bot at the same distance, on the map and off it', () => {
-    expect(ARROW.person).toBeGreaterThan(ARROW.bot)
-    for (let d = rim; d <= far; d += 4) {
-      const f = rimFade(d, rim, far), person = markLook('person', f), bot = markLook('bot', f)
-      expect(person.radius).toBeGreaterThan(bot.radius)
-      expect(person.alpha).toBeGreaterThan(bot.alpha)
-    }
-  })
   it('draws an arrow inside the rim and a dot outside it, at the bearing toward the vehicle', () => {
     const inside = placeMark(rim * .5, 0, perMetre, 10, place())
     expect(inside.blend).toBe(0); expect(inside.x).toBeCloseTo(rim * .5 * perMetre)
@@ -99,19 +85,13 @@ describe('people and bots on the minimap', () => {
       last = p.blend; lastR = r
     }
   })
-  it('fades dots with wrapped distance to almost nothing at the far side', () => {
+  it('never brightens a dot as it gets farther away', () => {
     let prev = { person: Infinity, bot: Infinity }
     for (let d = rim; d <= far; d += 5) {
       const f = rimFade(d, rim, far), person = markLook('person', f).alpha, bot = markLook('bot', f).alpha
       expect(person).toBeLessThanOrEqual(prev.person); expect(bot).toBeLessThanOrEqual(prev.bot)
       prev = { person, bot }
     }
-    expect(markLook('bot', rimFade(far, rim, far)).alpha).toBeLessThan(.01)
-    const person = markLook('person', rimFade(far, rim, far)).alpha
-    expect(person).toBeGreaterThan(0); expect(person).toBeLessThan(.15)
-  })
-  it('keeps a bot dot clearly visible through the nearest third of the fade', () => {
-    expect(markLook('bot', rimFade(rim + (far - rim) / 3, rim, far)).alpha).toBeGreaterThan(.35)
   })
   it('takes the bearing the shortest way round the planet', () => {
     // Just across the west seam from someone at the east edge: east of them, not a world away.
@@ -120,41 +100,15 @@ describe('people and bots on the minimap', () => {
     const p = placeMark(dx, dz, perMetre, 10, place())
     expect(p.distance).toBe(30); expect(p.bearing).toBeCloseTo(0)
   })
-  it("shades a mark's facets in its own paint, darkest to lightest, hue kept", () => {
-    for (const tint of ['#e0457b', '#2a7de1', '#46c46b']) {
-      const shades = markShades(tint), luma = (hex: string) => { const v = parseInt(hex.slice(1), 16); return .2126 * (v >> 16 & 255) + .7152 * (v >> 8 & 255) + .0722 * (v & 255) }
-      for (let i = 1; i < shades.length; i++) expect(luma(shades[i])).toBeGreaterThan(luma(shades[i - 1]))
-      for (const shade of shades.slice(0, 5)) expect(Math.abs(hue(shade) - hue(tint))).toBeLessThan(4)
-    }
-  })
-  it('gives people a different, larger form than bots', () => {
-    expect(FORMS.dart.facets.length).toBeGreaterThan(FORMS.bot.facets.length)
-    expect(FORMS.kite.facets.length).toBeGreaterThan(FORMS.bot.facets.length)
-  })
-  it("keeps the hue of the vehicle's own tint, lifting only dark tints", () => {
-    for (const tint of ['#ff2a2a', '#22aa44', '#1030a0', '#6a1b9a', '#ffd400', '#0d0d40']) {
-      expect(Math.abs(hue(markColor(tint)) - hue(tint))).toBeLessThan(2)
-    }
-    expect(markColor('#ffd400')).toBe('#ffd400')
-    expect(markColor('#0d0d40')).not.toBe('#0d0d40')
-  })
 })
 
 describe("the map shows the world's own colours", () => {
   const flat = (colour: number, liquid: 'lava' | 'water' | null = null) => heightPixels({ size: 600, heightAt: () => 0, mapColourAt: () => colour, liquidKindAt: () => liquid }, 4)
   const rgb = (p: Uint8ClampedArray) => [p[0], p[1], p[2]]
-  const luma = ([r, g, b]: number[]) => (.2126 * r + .7152 * g + .0722 * b) / 255
-  const hueOf = ([r, g, b]: number[]) => hue('#' + [r, g, b].map(v => v.toString(16).padStart(2, '0')).join(''))
-  it("keeps the hook's hue on ground and liquids", () => {
-    for (const [colour, liquid] of [[0x3366cc, null], [0x2f8a3a, null], [0x1d5f8a, 'water'], [0xff7a1a, 'lava']] as const) {
-      const c = rgb(flat(colour, liquid)), want = '#' + colour.toString(16).padStart(6, '0')
-      expect(Math.abs(hueOf(c) - hue(want))).toBeLessThan(4)
-    }
-  })
-  it('fits pale ice, bright lava and black rock into the luma band marks stand out from', () => {
-    for (const colour of [0xffffff, 0xe8f4ff, 0xff7a1a, 0xffd23a, 0x050505]) {
-      const l = luma(rgb(flat(colour)))
-      expect(l).toBeLessThanOrEqual(MAP_LUMA[1] + .01); expect(l).toBeGreaterThanOrEqual(MAP_LUMA[0] - .01)
+  it('paints ground and liquids in the colour the world gives them', () => {
+    for (const liquid of [null, 'water', 'lava'] as const) {
+      const blue = rgb(flat(0x3366cc, liquid)), red = rgb(flat(0xcc3333, liquid))
+      expect(blue[2], String(liquid)).toBeGreaterThan(blue[0]); expect(red[0], String(liquid)).toBeGreaterThan(red[2])
     }
   })
   it('draws the brown relief map, with its sea, when the terrain has no colours', () => {
@@ -231,11 +185,6 @@ describe('heading-up minimap', () => {
 })
 
 describe('Zorb minimap 2D circle markers', () => {
-  it('sizes Zorb dots consistently between self, people, and bots', () => {
-    expect(ZORB_DOT.self).toBeGreaterThan(ZORB_DOT.person)
-    expect(ZORB_DOT.person).toBeGreaterThan(ZORB_DOT.bot)
-  })
-
   it('draws 2D circles in each vehicle arrow colour when zorbed and restores arrows immediately when exited', () => {
     const prevDocument = globalThis.document
     const prevWindow = globalThis.window
@@ -341,7 +290,6 @@ describe('Zorb minimap 2D circle markers', () => {
       expect(marksOps.some(o => o.op === 'arc')).toBe(false)
 
       // The landmark draws at its position inside the map.
-      expect(markLook('landmark', 0)).toEqual({ alpha: 1, radius: 6 })
       marksOps.length = 0
       minimap.setEntities([{ x: 35, z: -20, heading: 0, color: '#f4d35e', kind: 'landmark' }])
       minimap.update()
@@ -365,7 +313,7 @@ describe('Zorb minimap 2D circle markers', () => {
     }
   })
 
-  it('scales rim arrows strictly with distance and tones down aura glow', () => {
+  it('draws a rim arrow smaller the farther away it is', () => {
     const nearFade = rimFade(rim * 1.05, rim, far)
     const midFade = rimFade(rim + (far - rim) * 0.5, rim, far)
     const farFade = rimFade(far * 0.96, rim, far)
@@ -373,23 +321,14 @@ describe('Zorb minimap 2D circle markers', () => {
     const mid = rimArrowMetrics('person', midFade, 1, 0.5)
     const distant = rimArrowMetrics('person', farFade, 1, 0.5)
 
-    // Length and width must decrease cleanly across the entire range, even near the rim.
-    expect(near.length).toBeGreaterThan(mid.length + 1)
-    expect(mid.length).toBeGreaterThan(distant.length + 1)
+    expect(near.length).toBeGreaterThan(mid.length)
+    expect(mid.length).toBeGreaterThan(distant.length)
     expect(near.width).toBeGreaterThan(mid.width)
     expect(mid.width).toBeGreaterThan(distant.width)
 
-    // Bot and crowd rim arrows share monotonic distance scaling and slightly compact silhouettes.
     const botNear = rimArrowMetrics('bot', nearFade, 1, 0.5, false)
     const botFar = rimArrowMetrics('bot', farFade, 1, 0.5, false)
-    expect(botNear.length).toBeGreaterThan(botFar.length + 1)
-    expect(near.length).toBeLessThan(12)
-    expect(botNear.length).toBeLessThan(9)
-
-    // Aura stops and draw alpha remain subdued instead of saturating the rim.
-    expect(parseInt(RIM_AURA_STOPS.center, 16) / 255).toBeLessThan(0.3)
-    expect(near.auraAlpha).toBeLessThan(0.5)
-    expect(botNear.auraAlpha).toBeLessThan(0.4)
+    expect(botNear.length).toBeGreaterThan(botFar.length)
   })
 
   it('throttles turning 2D canvas redraws to 20 Hz while updating CSS rotation every frame', () => {

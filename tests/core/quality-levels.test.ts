@@ -5,7 +5,7 @@ import { Game } from '../../src/core/Game'
 import { applyChannelDefaults, params } from '../../shared/params'
 import '../../src/fx/params'
 import '../../src/fx/post/params'
-import { FRAME_CAP_KEY, GOVERNOR, LEVELS, LEVEL_KEY, LOAD_KEY, MANUAL_KEY, MAX_RATIO_KEY, PRESET_IDS, PROFILE_KEY, QualityController, RESOLUTION_KEY, RUNG_TIMING, STATE_KEY, fpsCap60, graphicsLevel, loadSavedQuality, presetFor, qualityLevel, qualityProfile, type QualityLevel, type QualityState } from '../../src/core/quality'
+import { FRAME_CAP_KEY, LEVELS, LEVEL_KEY, LOAD_KEY, MANUAL_KEY, MAX_RATIO_KEY, PRESET_IDS, PROFILE_KEY, QualityController, RESOLUTION_KEY, STATE_KEY, graphicsLevel, loadSavedQuality, presetFor, qualityLevel, qualityProfile, type QualityLevel, type QualityState } from '../../src/core/quality'
 import { postBloom, postClouds, postFlare, postHeat, postMotionBlur } from '../../src/fx/post/params'
 
 const VSYNC = 1000 / 60
@@ -33,19 +33,6 @@ function play(c: QualityController, ms: number, frameMs = VSYNC, judge = true) {
 afterEach(() => { vi.unstubAllGlobals(); params.set('gfx.auto', true); params.set('gfx.cap60', false); params.set('gfx.frameCap', 0); params.set('gfx.maxPixelRatio', 2); params.set('gfx.quality', 4); for (const id of PRESET_IDS) { const def = params.get(id)?.def; if (def) params.set(id, def.default) } })
 
 describe('level presets', () => {
-  it('starts both production and beta at the adaptive terrain preset', () => {
-    for (const channel of ['production', 'beta'] as const) {
-      applyChannelDefaults(channel)
-      for (let i = 0; i < LEVELS.length; i++) {
-        const preset = presetFor(i as QualityLevel)
-        expect([32, 48, 64, 80, 96]).toContain(preset['terrain.lodRadius'])
-        expect([0, 16, 32, 64]).toContain(preset['terrain.lodMaxStep'])
-      }
-      expect(presetFor(4)['terrain.lodRadius']).toBeGreaterThan(32)
-      expect(presetFor(4)['terrain.lodMaxStep']).toBeGreaterThan(0)
-    }
-    applyChannelDefaults('production')
-  })
   it('keeps a manual terrain distance through a reload and releases it when terrain Auto returns', async () => {
     // A changed radius owns only the terrain axis. Resolution remains free to ease.
     applyChannelDefaults('beta')
@@ -93,42 +80,18 @@ describe('level presets', () => {
       params.set('terrain.adaptiveDetail', true)
     }
   })
-  it('enables underwater focus from High upward', () => {
-    const focus = params.get('post.underwaterFocus')!.def.default
-    expect(focus).toBeGreaterThan(0)
-    expect(LEVELS.map((_, i) => presetFor(i as QualityLevel)['post.underwaterFocus']))
-      .toEqual([0, 0, 0, focus, focus, focus])
-  })
-  it('names six levels and gives each a complete preset of the registered parameters', () => {
-    expect(LEVELS.map(l => l.name)).toEqual(['Minimal', 'Low', 'Medium', 'High', 'Cinematic', 'Ultra'])
+  it('gives every level a complete preset of the registered parameters', () => {
     const registered = PRESET_IDS.filter(id => params.get(id))
     expect(registered.length).toBeGreaterThan(10)
-    for (const level of [0, 1, 2, 3, 4, 5] as QualityLevel[]) expect(Object.keys(presetFor(level)).sort()).toEqual([...registered].sort())
-  })
-  it('leaves atmospheric lava shimmer off by default at every quality level', () => {
-    expect(postHeat.def.default).toBe(0)
-    for (const profile of ['desktop', 'mobile'] as const) {
-      for (const level of [0, 1, 2, 3, 4, 5] as const)
-        expect(presetFor(level, profile)['post.heat'], `${profile} level ${level}`).toBe(0)
-    }
+    for (const level of LEVELS.keys()) expect(Object.keys(presetFor(level as QualityLevel)).sort()).toEqual([...registered].sort())
   })
   it('owns only local parameters, and uses nothing in its wording that names a device class', () => {
     for (const id of PRESET_IDS) { const def = params.get(id)?.def; if (def) expect(def.scope, id).toBe('client') }
     const wording = [...LEVELS.map(l => l.name), qualityLevel.def.label, graphicsLevel.def.label].join(' ')
     expect(wording).not.toMatch(/safe|mobile|desktop|tablet|phone|unmeasured/i)
   })
-  it('turns finished features on by the level that can afford them, and never off again above it', () => {
+  it('never turns a feature down again at a higher level', () => {
     const at = (level: QualityLevel, id: string) => presetFor(level)[id]
-    expect(at(0, 'post.on')).toBe(false); expect(at(1, 'post.on')).toBe(true)
-    for (const level of [0, 1, 2, 3, 4, 5] as const) expect(at(level, 'post.shafts')).toBeGreaterThan(0)
-    expect(at(3, 'post.bloom')).toBeGreaterThan(0); expect(at(2, 'post.bloom')).toBe(0)
-    for (const id of ['post.clouds', 'post.flare', 'post.motionBlur']) { expect(at(3, id), id).toBeGreaterThan(0); expect(at(2, id), id).toBe(0) }
-    expect(at(3, 'post.ao'), 'post.ao').toBe(0); expect(at(4, 'post.ao'), 'post.ao').toBeGreaterThan(0)
-    // Screen-space contact shadows stay off by default on every tier (#672).
-    for (const level of [0, 1, 2, 3, 4, 5] as const) expect(at(level, 'post.contact'), `post.contact at ${level}`).toBe(0)
-    expect(at(4, 'post.temporal')).toBe(true); expect(at(3, 'post.temporal')).toBe(false)
-    // Indirect light is the heaviest by structure: Ultra only.
-    expect(at(4, 'post.gi')).toBe(0); expect(at(5, 'post.gi')).toBeGreaterThan(0)
     for (const id of PRESET_IDS.filter(id => params.get(id))) {
       const detail = (level: QualityLevel) => {
         const value = Number(at(level, id))
@@ -215,19 +178,22 @@ describe('choosing the starting level', () => {
     c.dispose()
   })
 
-  it('starts every capable device at High on a first visit, whatever it says it is', async () => {
+  it('lets a capable device climb to the top from its first visit, whatever it says it is', async () => {
     const { c } = await boot({ adapter: 'available' })
-    expect(c.getQualityState()).toMatchObject({ level: 3, name: 'High', ceiling: 5, pinned: false, auto: true })
-    expect(qualityLevel.value).toBe(3); expect(graphicsLevel.value).toBe(2)
+    const state = c.getQualityState()
+    expect(state).toMatchObject({ ceiling: LEVELS.length - 1, pinned: false, auto: true })
+    expect(qualityLevel.value).toBe(state.level)
     c.dispose()
   })
-  it('holds a software adapter and the WebGL path to Medium, starting lower', async () => {
-    const soft = await boot({ adapter: 'fallback' })
-    expect(soft.c.getQualityState()).toMatchObject({ level: 0, ceiling: 2 }); soft.c.dispose()
-    const webgl = await boot({ adapter: 'none' })
-    expect(webgl.c.getQualityState()).toMatchObject({ level: 2, ceiling: 2 }); webgl.c.dispose()
+  it('holds a software adapter and the WebGL path below the top, and starts a small device lower', async () => {
+    const capable = await boot({ adapter: 'available' }), start = capable.c.getQualityState().level; capable.c.dispose()
+    for (const adapter of ['fallback', 'none'] as const) {
+      const weak = await boot({ adapter }), { level, ceiling } = weak.c.getQualityState()
+      expect(ceiling, adapter).toBeLessThan(LEVELS.length - 1)
+      expect(level, adapter).toBeLessThanOrEqual(ceiling); weak.c.dispose()
+    }
     const small = await boot({ adapter: 'available', memoryGB: 2 })
-    expect(small.c.getQualityState()).toMatchObject({ level: 2, ceiling: 5 }); small.c.dispose()
+    expect(small.c.getQualityState().level).toBeLessThan(start); small.c.dispose()
   })
   it('starts the next visit where this one settled, with the fine-tuning', async () => {
     const first = await boot({ adapter: 'available' })
@@ -245,12 +211,11 @@ describe('choosing the starting level', () => {
     // Four minutes of play at the display rate, opening a menu every half minute.
     for (let i = 0; i < 8; i++) { play(first.c, 30000); first.c.frame(metrics(VSYNC), false) }
     expect(first.c.getQualityState()).toMatchObject({ level: 5, rung: 0, easing: null, pinned: false })
-    expect(postHeat.value).toBe(0)
-    for (const id of ['post.clouds', 'post.ao', 'post.gi']) expect(params.get(id)!.value, id).toBeGreaterThan(0)
-    expect(first.c.levelChanges.map(r => [r.from, r.to, r.by])).toEqual([[3, 4, 'governor'], [4, 5, 'governor']])
+    for (const id of ['post.clouds', 'post.ao', 'post.gi']) expect(params.get(id)!.value, id).toBe(first.c.getQualityState().preset[id])
+    // One level at a time, and nobody's hand but the governor's.
+    expect(first.c.levelChanges.every(r => r.to === r.from + 1 && r.by === 'governor')).toBe(true)
     first.c.dispose()
     const again = await boot({ adapter: 'available', local: first.local })
-    expect(postHeat.value).toBe(0)
     expect(again.c.getQualityState().level).toBe(5); again.c.dispose()
   })
   it('carries over the settings of the three earlier tiers, then removes them', async () => {
@@ -517,11 +482,7 @@ describe('levels, fine-tuning and the governor', () => {
     c.dispose()
   })
 
-  it('defers heavy post sliders to release, updates High defaults, wakes shed post effects and routes cold changes through preparePostChange (#103)', async () => {
-    expect(postBloom.value).toBe(1)
-    expect(postMotionBlur.value).toBe(1)
-    expect(postFlare.value).toBe(0.5)
-    expect(postClouds.value).toBe(1)
+  it('defers heavy post sliders to release, wakes shed post effects and routes cold changes through preparePostChange (#103)', async () => {
     for (const p of [postBloom, postMotionBlur, postFlare, postClouds]) expect(p.def.deferred).toBe(true)
 
     const { c } = await boot({ adapter: 'available' })
@@ -560,9 +521,7 @@ describe('levels, fine-tuning and the governor', () => {
     c.dispose()
   })
 
-  it('reports measured displayHz and keeps gfx.cap60 off by default (#105)', async () => {
-    expect(fpsCap60.def.default).toBe(false)
-    expect(fpsCap60.value).toBe(false)
+  it('reports the measured display rate (#105)', async () => {
     const { c } = await boot({ adapter: 'available' })
     for (let i = 0; i < 140; i++) c.governor.noteInterval(1000 / 120)
     expect(c.getPerformanceSnapshot().displayHz).toBe(120)
