@@ -190,6 +190,19 @@ const WW = W + FAR_OPENING_MARGIN * 2, HH = H + FAR_OPENING_MARGIN * 2
 const encodeFar = (c: N): N => sqrt(c.div(c.add(1)))
 const decodeFar = (s: N): N => { const q = s.mul(s); return q.div(max(float(1).sub(q), 1 / 64)) }
 
+/**
+ * Where the painter of the layers sees the point `s` metres along a sight line: which way round, and at what
+ * rise. `eye`: the driver's, on the ground from the painter's; `way`: the line's, across and out; `line`: its rise
+ * for a metre along, how far over the painter it begins, and one over the planet's radius (`FarView.landAt`).
+ * One function in the shader: the search asks for it fifteen times, and a phone pays for every line of text at its first entry.
+ */
+const painterSees: N = (Fn as N)(([s, eye, way, line]: [N, N, N, N]) => {
+  const at: N = eye.add(way.mul(s)).toVar(), d: N = max(length(at), 0.5), t: N = s.mul(line.z).toVar(), p: N = d.mul(line.z)
+  const angle: N = vec4(t, p, t.add(p).mul(0.5), t.sub(p).mul(0.5)).toVar(), square: N = angle.mul(angle)
+  const sines: N = angle.mul(float(1).sub(square.div(6).mul(float(1).sub(square.div(20))))).toVar(), climb: N = line.x.mul(sines.x)
+  return vec2(atan(at.x, at.y), sines.z.mul(sines.w).mul(2).add(climb).add(line.y.mul(float(1).sub(t.mul(t).mul(0.5)).sub(climb))).div(sines.y))
+}).setLayout({ name: 'farPainterSees', type: 'vec2', inputs: [{ name: 'pAlong', type: 'float' }, { name: 'pEye', type: 'vec2' }, { name: 'pWay', type: 'vec2' }, { name: 'pLine', type: 'vec3' }] })
+
 /** Two pictures drawn as one: packed light with coverage in alpha, and one over the distance. */
 function layered(width: number, height: number, samples: number, depth: boolean): THREE.RenderTarget {
   const t = new THREE.RenderTarget(width, height, { count: 2, type: THREE.UnsignedByteType, format: THREE.RGBAFormat, generateMipmaps: false, depthBuffer: depth, samples })
@@ -559,7 +572,7 @@ export class FarView {
   /** For the layers: the driver's eye across, over the far sill (in the planet's own measure) and back from it, and how steeply down its level horizon lies; the painter's height in that measure; and each layer's rows. */
   private readonly uView: N = uniform(new THREE.Vector4(0, 2, 10, 0))
   private readonly uPainter: N = uniform(FAR_PICTURE_EYE)
-  private readonly uRows: readonly N[] = FAR_ROWS_LEVEL.map(([low, high]) => uniform(new THREE.Vector2(low, high)))
+  private readonly uRows: readonly N[] = FAR_ROWS_LEVEL.map(rows => uniform(new THREE.Vector3(...rows)))
   /** The slice being laid in: its middle as a share of the picture's width, its first row, its rows, and its half width as a tangent; its rows' span and that of the picture it comes from; and how much of that picture's height it took. */
   private readonly uCopy: N = uniform(new THREE.Vector4(0.5, 0, 1, 1))
   private readonly uCopyRows: N = uniform(new THREE.Vector4(0, 1, 0, 1))
@@ -1702,7 +1715,7 @@ export class FarView {
     this.stopPaint()
     if (!this.layers) return
     this.pictureEye.copy(this.farP).addScaledVector(this.farU, FAR_PICTURE_EYE - H / 2).addScaledVector(this.farN, -FAR_PICTURE_BACK)
-    this.rows[this.front ? 0 : 1].forEach(([low, high], k) => { this.uRows[k].value.set(low, high) })
+    this.rows[this.front ? 0 : 1].forEach((rows, k) => { this.uRows[k].value.set(...rows) })
     // Four samples a pixel where the level affords the memory. Else one sample in a picture 1.4 times the
     // size each way, which the copy smooths down: WebGPU has no two-sample picture, only one or four.
     const fine = archFarPaint.value >= 0.5, grow = fine ? 1 : FAR_PAINT_GROW
@@ -1727,7 +1740,7 @@ export class FarView {
     const from = performance.now(), slice = Math.floor(job.next / FAR_LAYERS.length), k = job.next % FAR_LAYERS.length, layer = FAR_LAYERS[k]
     const across = FAR_LAYERS_WIDTH / FAR_LAYERS_SLICES, half = FAR_LAYERS_ARC / FAR_LAYERS_SLICES / 2, side = Math.tan(half), spread = 1 / Math.cos(half)
     // A slice is flat, so at its sides the same rise lies farther from its middle row.
-    const { x: low, y: high } = this.uRows[k].value as THREE.Vector2, under = Math.min(low, low * spread), over = Math.max(high, high * spread), near = layer.from
+    const { x: low, y: high } = this.uRows[k].value as THREE.Vector3, under = Math.min(low, low * spread), over = Math.max(high, high * spread), near = layer.from
     const middle = (slice + 0.5) / FAR_LAYERS_SLICES, used = Math.round(layer.rows * job.grow), light = job.hidden && !this.spareOn ? this.spare : null
     try {
       this.draw(each => {
@@ -2222,6 +2235,7 @@ export class FarView {
    * painted distance in that place, twice over, and the place the two steps are making for. Heights,
    * bearings and rises are as the planet's curve draws them round each eye. Its light is read from
    * `spare` where that is the one on show, and from both only while one fades over to the other.
+   * A line that passes over all of a layer's land is not looked up in it: most of an open sky.
    * Call inside an `Fn`.
    */
   private landAt(layers: THREE.RenderTarget, spare: THREE.Texture, across: N, up: N, out: N): N {
@@ -2233,13 +2247,7 @@ export class FarView {
     const back: N = dot(eye, way).toVar(), aside: N = back.mul(back).sub(dot(eye, eye)).toVar()
     /** How far along the line it is `d` metres from the painter. */
     const along = (d: N): N => max(sqrt(max(aside.add(d.mul(d)), 0)).sub(back), 0.5)
-    /** Where the painter sees the line's point `s` metres along: which way round, and at what rise. */
-    const seen = (s: N): N => {
-      const at: N = eye.add(way.mul(s)).toVar(), d: N = max(length(at), 0.5), t: N = s.mul(inv).toVar(), p: N = d.mul(inv)
-      const angle: N = vec4(t, p, t.add(p).mul(0.5), t.sub(p).mul(0.5)).toVar(), square: N = angle.mul(angle)
-      const sines: N = angle.mul(float(1).sub(square.div(6).mul(float(1).sub(square.div(20))))).toVar(), climb: N = rise.mul(sines.x)
-      return vec2(atan(at.x, at.y), sines.z.mul(sines.w).mul(2).add(climb).add(over.mul(float(1).sub(t.mul(t).mul(0.5)).sub(climb))).div(sines.y))
-    }
+    const seen = (s: N): N => painterSees(s, eye, way, vec3(rise, over, inv)).toVar()
     const uvOf = (at: N, layer: FarLayer, rows: N): N => vec2(
       clamp(at.x.div(FAR_LAYERS_ARC).add(0.5), 0.5 / FAR_LAYERS_WIDTH, 1 - 0.5 / FAR_LAYERS_WIDTH),
       clamp(rows.y.sub(at.y).div(rows.y.sub(rows.x)).mul(layer.rows), 0.5, layer.rows - 0.5).add(layer.top).div(FAR_LAYERS_HEIGHT),
@@ -2251,23 +2259,28 @@ export class FarView {
     FAR_LAYERS.forEach((layer, k) => {
       If(got.a.lessThan(0.996), () => {
         const rows = this.uRows[k], near: N = along(float(layer.from)).toVar(), far: N = along(float(layer.to)).toVar()
-        const held = (s: N): N => clamp(s, near.mul(0.98), far.mul(1.02))
-        // The land painted there, how much of the pixel it is and how far along the line it stands. Both
-        // pictures fade to nothing over a ridge by the same shares, so one over the other is the ridge's
-        // own distance right up to its last pixel. The faded number alone is a place where there is nothing.
-        const look = (s: N): N => { const uv: N = uvOf(seen(s), layer, rows).toVar(); return vec2(texture(light, uv, float(0)).a, texture(places, uv, float(0)).r).toVar() }
-        const stands = (at: N, s: N): N => select(at.x.greaterThan(0.02), held(along(at.x.div(max(at.y, 1e-6)))), s)
-        const first: N = select(fall.greaterThan(horizon), clamp(level, near, far), select(eye.y.lessThan(0), far, near)).toVar()
-        // Sky where the first guess looks is no proof that the line meets none of this layer: look again from its other end.
-        const there: N = look(first), met = there.x.greaterThan(0.02)
-        const second: N = select(met, stands(there, first), select(first.lessThan(far), far, near)).toVar(), third: N = stands(look(second), second).toVar()
-        const was: N = second.sub(first).toVar(), now: N = third.sub(second).toVar()
-        const still = abs(was).lessThan(1e-3), ratio = clamp(now.div(select(still, float(1), was)), -3, 0.85)
-        const place = held(select(met.and(still.not()), second.add(now.div(float(1).sub(ratio))), third))
-        const uv: N = uvOf(seen(place), layer, rows).toVar(), shown: N = vec4(0, 0, 0, 0).toVar(), other = this.uSpare
-        If(other.lessThan(1), () => { shown.addAssign(texture(light, uv, float(0)).mul(float(1).sub(other))) })
-        If(other.greaterThan(0), () => { shown.addAssign(texture(spare, uv, float(0)).mul(other)) })
-        got.addAssign(shown.mul(float(1).sub(got.a)))
+        // At the horizon or over it only the layer's two ends are tried, below. Where the line passes over all its land at both, they would find nothing.
+        const search: N = float(1).toVar()
+        If(fall.lessThanEqual(horizon), () => { search.assign(step(min(seen(near).y, seen(far).y), rows.z)) })
+        If(search.greaterThan(0), () => {
+          const held = (s: N): N => clamp(s, near.mul(0.98), far.mul(1.02))
+          // The land painted there, how much of the pixel it is and how far along the line it stands. Both
+          // pictures fade to nothing over a ridge by the same shares, so one over the other is the ridge's
+          // own distance right up to its last pixel. The faded number alone is a place where there is nothing.
+          const look = (s: N): N => { const uv: N = uvOf(seen(s), layer, rows).toVar(); return vec2(texture(light, uv, float(0)).a, texture(places, uv, float(0)).r).toVar() }
+          const stands = (at: N, s: N): N => select(at.x.greaterThan(0.02), held(along(at.x.div(max(at.y, 1e-6)))), s)
+          const first: N = select(fall.greaterThan(horizon), clamp(level, near, far), select(eye.y.lessThan(0), far, near)).toVar()
+          // Sky where the first guess looks is no proof that the line meets none of this layer: look again from its other end.
+          const there: N = look(first), met = there.x.greaterThan(0.02)
+          const second: N = select(met, stands(there, first), select(first.lessThan(far), far, near)).toVar(), third: N = stands(look(second), second).toVar()
+          const was: N = second.sub(first).toVar(), now: N = third.sub(second).toVar()
+          const still = abs(was).lessThan(1e-3), ratio = clamp(now.div(select(still, float(1), was)), -3, 0.85)
+          const place = held(select(met.and(still.not()), second.add(now.div(float(1).sub(ratio))), third))
+          const uv: N = uvOf(seen(place), layer, rows).toVar(), shown: N = vec4(0, 0, 0, 0).toVar(), other = this.uSpare
+          If(other.lessThan(1), () => { shown.addAssign(texture(light, uv, float(0)).mul(float(1).sub(other))) })
+          If(other.greaterThan(0), () => { shown.addAssign(texture(spare, uv, float(0)).mul(other)) })
+          got.addAssign(shown.mul(float(1).sub(got.a)))
+        })
       })
     })
     return got
