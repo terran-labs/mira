@@ -1818,7 +1818,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     )
     const near: GroundNode = f1.sqrt().toVar()
     return vec3(near.mul(size) as GroundNode, f2.sqrt().sub(near).mul(size) as GroundNode, id)
-  }, { at: 'vec2', size: 'float', return: 'vec3' })
+  // A name of its own: an unnamed function is numbered in the order shaders happen to be built, so two builds of one ground differed in text.
+  }).setLayout({ name: 'patternCells', type: 'vec3', inputs: [{ name: 'at', type: 'vec2' }, { name: 'size', type: 'float' }] })
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const cells = (at: any, size: number) => cellsFn(at, float(size))
 
