@@ -409,23 +409,23 @@ describe('VoiceSession through the SFU', () => {
       const { voice } = setup()
       await voice.enable()
       await voice.receive(session(1))
-      const second = new Track(), handing = deferred<void>()
+      const second = new Track()
       getUserMedia.mockResolvedValueOnce(new Stream([second]))
-      Peer.instances[0].sender.replaceTrack.mockImplementationOnce(() => handing.promise)
+      Peer.instances[0].sender.replaceTrack.mockImplementationOnce(() => new Promise<void>(() => {}))
       const switching = voice.setInput('headset')
       for (let i = 0; i < 10; i++) await Promise.resolve() // let the switch reach the handover
-      if (gone === 'voice off') {
-        voice.disable()
-        expect(second.stop).toHaveBeenCalled()
-        expect(track.stop).toHaveBeenCalled()
-        continue
-      }
-      await voice.receive(session(2))
-      handing.resolve()
+      if (gone === 'voice off') voice.disable()
+      else await voice.receive(session(2))
+      // The browser never settles the handover of a closed connection: the switch ends all the same.
       expect(await switching).toBe(false)
       expect(second.stop).toHaveBeenCalled()
+      if (gone === 'voice off') { expect(track.stop).toHaveBeenCalled(); continue }
       expect(track.stop).not.toHaveBeenCalled()
       expect(Peer.instances.at(-1)!.addTransceiver).toHaveBeenCalledWith(track, expect.anything())
+      // Nor does it stay blind to the microphone in use: unplugged later, voice says so.
+      track.readyState = 'ended'
+      track.dispatchEvent(new Event('ended'))
+      expect(voice.state.status).toBe('error')
     }
   })
 

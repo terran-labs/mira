@@ -3766,8 +3766,10 @@ export class Galaxy {
     this.clearTwinLayout()
     this.markStart = null; this.markRig.pose = null; this.leaving = null
     clearTimeout(this.chromeTimer); this.chromeTimer = undefined
-    // An opening cut short here must not leave the lobby's controls held back.
-    if (this.opening) { clearOpeningCue(); this.opening = null; this.chrome(null) }
+    // Nothing here may leave the lobby's controls held back: not an opening cut short, nor one that
+    // has just ended, whose clearing (chromeTimer) was dropped above (#1205).
+    if (this.opening) { clearOpeningCue(); this.opening = null }
+    this.chrome(null)
     // A finished or abandoned drop does not outlive the context: the next showing starts clean.
     this.home(); this.diveNightNow = 0
     this.logo?.dispose(); this.logo = null; this.options.onLogo?.(false)
