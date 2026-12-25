@@ -56,6 +56,10 @@ const BUBBLES_PER_RING = 18
 const RING_CAPACITY = 6
 /** Bodies are placed for sharks within this many metres of this player. */
 const BODY_REACH = 120
+/** Metres the sea in view may stand under the plan's before sharks near the surface are left out: `dry`. */
+const SEA_LAG = 0.5
+/** From a shark's middle to its back, as a share of its length: what pose.ts keeps a metre under water. */
+const BACK = 0.12
 /** A player within this many metres of a shark draws its gaze. */
 const GAZE_REACH = 40
 /** A curious visit seeks its chosen player only within this many metres of the family. */
@@ -95,6 +99,8 @@ export interface WhaleSharkHooks {
   towed(): boolean
   /** The game, for splashes. */
   game: object
+  /** The sea level in view now, while it glides or is dragged. Absent: always the plan's. */
+  sea?(): number
   /** The planet's look (`terrain.look`), for the sea-tinted glow. */
   look?(): number
 }
@@ -261,7 +267,18 @@ export class WhaleSharks {
     return { key: sharkKey(ref.family, ref.member), local: [b.along, b.side, b.up] }
   }
 
-  /** Where a hook point on shark `key` is now, and its velocity: the far end of a cord tied to it. */
+  /**
+   * Whether this shark would hang out of the water because the plan stands at a higher sea than the
+   * one in view: the slider is being dragged down, or a raised sea is still rising to a new plan.
+   * It is then not drawn, has no body and holds no cord. With the sea at the plan's level nothing
+   * is ever dry, a breaching shark neither.
+   */
+  private dry(plan: WhaleSharkPlan, p: WhaleSharkPose, length: number): boolean {
+    const sea = this.hooks.sea?.() ?? plan.sea
+    return sea < plan.sea - SEA_LAG && p.y + BACK * length > sea
+  }
+
+  /** Where a hook point on shark `key` is now, and its velocity: the far end of a cord tied to it. False, and the cord lets go, when it is gone. */
   anchorAt(key: number, local: readonly [number, number, number], pos: THREE.Vector3, vel: THREE.Vector3): boolean {
     const plan = this.lastPlan
     const fi = Math.floor(key / 64), mi = key % 64
@@ -269,6 +286,7 @@ export class WhaleSharks {
     const t = this.physicsTime()
     if (!Number.isFinite(t)) return false
     const p = whaleSharkPose(plan, fi, mi, t, this.anchorPose, this.curiousAt.get(fi) ?? null)
+    if (this.dry(plan, p, plan.families[fi].members[mi].length)) return false
     anchorOf(p, local[0], local[1], local[2], this.clock.rate, this.anchorOut)
     pos.set(this.anchorOut.x, this.anchorOut.y, this.anchorOut.z)
     vel.set(this.anchorOut.vx, this.anchorOut.vy, this.anchorOut.vz)
@@ -302,10 +320,12 @@ export class WhaleSharks {
   mapPositions(fi: number) {
     return familyPositions(this.lastPlan, fi, this.clock.t, this.curiousAt.get(fi) ?? null)
   }
-  /** Live physics pose, including the room's curious visit target. */
+  /** Live physics pose, including the room's curious visit target. Null for a shark that is not there. */
   encounterPose(fi: number, mi: number, out: WhaleSharkPose): WhaleSharkPose | null {
-    if (!this.lastPlan.families[fi]?.members[mi]) return null
-    return whaleSharkPose(this.lastPlan, fi, mi, this.physicsTime(), out, this.curiousAt.get(fi) ?? null)
+    const m = this.lastPlan.families[fi]?.members[mi]
+    if (!m) return null
+    const p = whaleSharkPose(this.lastPlan, fi, mi, this.physicsTime(), out, this.curiousAt.get(fi) ?? null)
+    return this.dry(this.lastPlan, p, m.length) ? null : p
   }
 
   /** One extra collider interest for the host's active creature encounter. */
@@ -382,6 +402,7 @@ export class WhaleSharks {
       for (let mi = 0; mi < fam.members.length; mi++) {
         const m = fam.members[mi]
         const p = whaleSharkPose(plan, fi, mi, t, this.pose, interest)
+        if (this.dry(plan, p, m.length)) continue
         const dx = wrapDelta(eye.x, p.x, plan.size), dy = p.y - eye.y, dz = wrapDelta(eye.z, p.z, plan.size)
         const dist = Math.hypot(dx, dy, dz)
         if (dist > far) continue
@@ -445,6 +466,7 @@ export class WhaleSharks {
         const fam = plan.families[fi]
         for (let mi = 0; mi < fam.members.length; mi++) {
           const p = whaleSharkPose(plan, fi, mi, t, this.pose, this.curiousAt.get(fi) ?? null)
+          if (this.dry(plan, p, fam.members[mi].length)) continue
           const d = Math.hypot(wrapDelta(eye.x, p.x, plan.size), p.y - eye.y, wrapDelta(eye.z, p.z, plan.size))
           const interest = this.encounterInterest
           const forBot = interest?.key === sharkKey(fi, mi) && Math.hypot(
@@ -551,7 +573,7 @@ export class WhaleSharks {
   private bubbleRings(plan: WhaleSharkPlan, fi: number, t: number, eye: THREE.Vector3): void {
     const share = whaleSharkBubbles.value
     if (share <= 0) return
-    const fam = plan.families[fi]
+    const fam = plan.families[fi], surface = Math.min(plan.sea, this.hooks.sea?.() ?? plan.sea)
     const PERIOD = 24, LIFE = 9
     const g = this.bubbles.geometry
     let n = g.instanceCount
@@ -567,10 +589,10 @@ export class WhaleSharks {
       // Thin rings: at a share below 1 only some adults blow.
       if (unit01(m.glowSeed ^ k) > share) continue
       whaleSharkPose(plan, fi, mi, blown, pose, null)
-      if (pose.mood !== 'pod') continue
+      if (pose.mood !== 'pod' || pose.y > surface) continue
       if (n + BUBBLES_PER_RING > RING_CAPACITY * BUBBLES_PER_RING) break
       const r = 0.6 + 0.4 * age
-      const rise = Math.min(plan.sea - 0.3, pose.y + 0.9 * age)
+      const rise = Math.min(surface - 0.3, pose.y + 0.9 * age)
       const dx = wrapDelta(eye.x, pose.x, plan.size), dz = wrapDelta(eye.z, pose.z, plan.size)
       for (let b = 0; b < BUBBLES_PER_RING; b++) {
         const a = (b / BUBBLES_PER_RING) * Math.PI * 2

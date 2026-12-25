@@ -4,6 +4,7 @@
  *
  * The plan is rebuilt when the world or its settled sea changes, or a world-scoped shark
  * setting does: once after a drag of a slider, and at once for a new world or another kind of sea.
+ * Until then a shark the falling sea has left dry is not there (`WhaleSharks.dry`).
  * Every input to it is the room's (seed, terrain, settings), so every client
  * plans the same families.
  */
@@ -13,6 +14,7 @@ import { isBotId } from '../../../../shared/protocol'
 import { DragWait } from '../../../core/dragWait'
 import type { Game, System } from '../../../core/Game'
 import type { TerrainData } from '../../terrain/generate'
+import { seaLevel } from '../../seaLevel'
 import { seaFrozen } from '../../terrain/seaIce'
 import { worldSeaKind } from '../../terrain/settings'
 import { waterTime } from '../seaWaves'
@@ -69,6 +71,7 @@ export function mountWhaleSharks(game: Game, hooks: WhaleSharkGameHooks): System
       return people
     },
     towed: () => hooks.towed(),
+    sea: seaLevel,
     look: () => Math.round(hooks.data()?.settings.look ?? 3),
     game,
   }, game.world)
