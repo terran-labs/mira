@@ -538,12 +538,45 @@ export function meetTip(ground: MeetGround, spot: { x: number; y: number; z: num
     if (t < 0) {
       const eye = meetEye(ground, spot.x, spot.y, spot.z, spot.look, spot.arm, t)
       const under = Math.max(ground.heightAt(eye.x, eye.z), ground.liquidHeightAt(eye.x, eye.z))
-      if (!(eye.y >= under + MEET_EYE_LEAST) || picture.head > PICTURE_HEAD || !meetSees(ground, spot.x, spot.y, spot.z, spot.look, animal, false, spot.arm, t)) break
+      if (!(eye.y >= under + MEET_EYE_LEAST) || !meetArmClear(ground, spot.x, spot.y, spot.z, spot.look, spot.arm, t) || picture.head > PICTURE_HEAD || !meetSees(ground, spot.x, spot.y, spot.z, spot.look, animal, false, spot.arm, t)) break
     }
     tip = t
     if (picture.foot >= floor) break
   }
   return tip
+}
+
+/**
+ * What the chase camera asks of the ground under an arm that is tipped (core/ChaseCamera.ts, `armLift`, `constrainCamera` and
+ * the ring round its lens): `MEET_ARM_CLEAR` metres of air under every point of the line from the point it turns about to the
+ * lens, past the first `MEET_ARM_FROM` of it, and under the lens and `MEET_LENS_RING` metres round it. A line tipped up from
+ * lower brings the whole arm down toward the ground, not only its lens: a goat's line tipped 11 degrees on a 15 m arm passed
+ * the test at the lens, and the camera lifted itself 1.25 m and came in 3 m in the first frame (the film of the camera, 24
+ * December 2026). The camera's own clearance is 1.2 m; a tenth more here, so the line is never tipped to its edge.
+ */
+export const MEET_ARM_CLEAR = 1.3, MEET_ARM_FROM = .2, MEET_LENS_RING = 1.2
+
+/**
+ * Whether the ground and the water leave the chase camera's arm that room, for a vehicle started at (x, y, z) whose camera
+ * looks along `heading` on an arm that long, tipped by `tip`: so it neither lifts nor draws in by itself.
+ */
+export function meetArmClear(ground: MeetGround, x: number, y: number, z: number, heading: number, arm: number = MEET_CAMERA_BACK, tip = 0): boolean {
+  const lift = meetCameraUp(arm) - MEET_RIDE, bx = Math.sin(heading), bz = Math.cos(heading), size = ground.size
+  // The point the camera turns about, over the vehicle, and the lens at the end of its arm: as `meetEye` has them.
+  const py = y + MEET_RIDE + lift * Math.cos(tip), ly = py + arm * Math.sin(tip), flat = meetFlat(ground, ly)
+  const pb = -lift * Math.sin(tip) * flat, lb = pb + arm * Math.cos(tip) * flat
+  const over = (px: number, pz: number) => {
+    const wx = size ? wrapCoord(px, size) : px, wz = size ? wrapCoord(pz, size) : pz
+    return Math.max(ground.heightAt(wx, wz), ground.liquidHeightAt(wx, wz))
+  }
+  const steps = Math.max(4, Math.ceil(arm * 2))
+  for (let i = Math.floor(steps * MEET_ARM_FROM); i <= steps; i++) {
+    const k = i / steps, back = pb + (lb - pb) * k
+    if (!(over(x + bx * back, z + bz * back) <= py + (ly - py) * k - MEET_ARM_CLEAR)) return false
+  }
+  const cx = x + bx * lb, cz = z + bz * lb
+  for (let a = 0; a < 6; a++) if (!(over(cx + Math.cos(a * Math.PI / 3) * MEET_LENS_RING, cz + Math.sin(a * Math.PI / 3) * MEET_LENS_RING) <= ly - MEET_ARM_CLEAR)) return false
+  return true
 }
 
 /**
@@ -688,6 +721,10 @@ export interface MeetFound {
 
 /**
  * A place to start a visit beside the animal, with the animal plain in the first picture.
+ *
+ * In which metres each number lives: the picture's (how far `ahead` of the lens, the arm, a ring's `apart`, a share of the
+ * height) are metres as the round planet draws them; the ground's (x, z, a family's `keep`, a herd's spacing, `MeetSpot.distance`)
+ * are the world's own. `meetFlat` turns one into the other, and at the sea they are the same.
  *
  * The picture comes first (`MEET_AT`). Every place tried is a camera, a vehicle 9.25 m ahead of it
  * in the middle of the picture and the animal `MEET_AT` of the way across from the left. An animal
