@@ -17,7 +17,7 @@ type Sample = (u: number, t: number) => [T.Vector3, T.Color, T.Color, number?]
  * The fourth number of a point: what it is made of, or how much of its light it keeps at night (#1117).
  * Bark takes its ground's colour; a cactus's body keeps its own above its foot. Everything else is 0, dark but for
  * the sky's light on it, up to 1 in a fruit or the heart of a flower. From 2 up it is a leaf whose veins are lit
- * by what is above 2, and which is dark between them. Bark below -1 is where a trunk's seam is open.
+ * by what is above 2, and which is dark between them.
  */
 const BARK = -1, BODY = -.5
 
@@ -127,17 +127,12 @@ export function grow(name: Species, lod: Tier, seed: number) {
     const wood = sunvaultWood(lod, limb, ease, vertex, faces, BARK)
     // The foot dives, and the roots with it: on a slope their ends stay under the sand downhill.
     const trunk = (t: number) => radial(root, .2, .76 * sin(t * 4), 6.55 * t - 1.3 * (1 - t) ** 14, .57 * t)
-    // Three broken lengths of a seam, clear of the roots and the boughs. Each is one line of the mesh,
-    // whole in its middle and nothing at its ends. Only some trees show them. The lines of a smaller
-    // mesh are further apart and its seams wider, so they are dimmer: the light is the same.
-    const seam = (u: number, t: number) => detail(1, .76, .42) * Math.max(0, ...[[2, .47], [6, .43], [10, .45]].map(
-      ([line, at]) => Math.abs(u * 12 - line) < .01 ? 1 - ((t - detail(at, at, 1 / 3)) / .13) ** 2 : 0))
     const girth = (t: number) => .97 - .59 * t + .51 * (1 - t) ** 6
     // What grows out of a limb starts inside it, in its colour there. As thick as the limb and darker, the
     // open end of a bough showed round the trunk as a sawtooth line.
     const bark = (t: number) => C(0x552637).lerp(C(0xffb766), t)
     limb(trunk, t => girth(t) * detail(1, 1, 1.12), detail(24, 12, 6), detail(14, 9, 3),
-      bark(0), bark(1), 8, 0x582006, (u, t) => BARK - seam(u, t))
+      bark(0), bark(1), 8, 0x582006, BARK)
     for (let i = 0; i < 7; i++) {
       const a = i * golden
       wood.branch(trunk, t => radial(trunk(.47 * (1 - t)), a + .41 * t, .16 + 2.16 * t ** 2, -.11 * t),
