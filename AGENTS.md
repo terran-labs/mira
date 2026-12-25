@@ -50,7 +50,7 @@ A test earns its place only if its failure means a player hits a bug.
 Non-violent exploration game: never move, reset, or respawn a player's vehicle because of where they drove (lava, deep water, falls, stuck, upside down).
 
 - Lava and water act by physics only; every vehicle can leave a pool under its own power. King of the Hill counts lava as off-hill without teleporting.
-- `Vehicle.uprightRescue` never fires in or over liquid. Only explicit controls (Flip `U` / touch `FLIP`, Zorb) and in-fiction physics help (grapple, bot tow cords) may move a player; bot hops never apply to human-driven vehicles.
+- `Vehicle.uprightRescue` never fires in or over liquid. Only explicit controls (Flip `U` / touch `FLIP`, Zorb) and in-fiction help (grapple, tow cords, any gateway) may move a player; bot hops never move human-driven vehicles.
 - Reload resumes saved pose (including in liquid); rebuilding the same world reseats at ground or liquid surface (whichever is higher); only changing worlds spawns at a pad.
 - Broken-state nets (below world, non-finite, underground tunnel) are bugs when triggered and log via `src/core/rescueLog.ts` (`tests/vehicles2/no-reset.test.ts`).
 
