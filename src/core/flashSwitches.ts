@@ -93,6 +93,8 @@ export interface FlashSwitches {
   airVolume0: boolean
   /** Procedural terrain and boulder rock shaders instead of KTX2 PBR packs (#762). */
   pbrRocks0: boolean
+  /** The ground's shader with fewer places sharing one number (#819, ownNumbers.ts). */
+  ownNumbers: boolean
   /** ?capture=1: filming (tools/cinema.mjs). Hides every element but the canvas; read once at start. */
   capture: boolean
   /** Not flash switches, but named in the same report line so every switch that is on is named. */
@@ -151,6 +153,7 @@ export function readFlashSwitches(search: string): FlashSwitches {
     shadowEvery2: on(q, 'shadowUpdate', '2'),
     airVolume0: on(q, 'airVolume', '0'),
     pbrRocks0: on(q, 'pbrRocks', '0'),
+    ownNumbers: on(q, 'ownNumbers'),
     capture: on(q, 'capture'),
     gfx: graphicsOverride(search),
     diag: on(q, 'diag'),
@@ -199,6 +202,7 @@ export function flashSwitchNames(s: FlashSwitches): string[] {
   if (s.shadowEvery2) out.push('shadowUpdate=2')
   if (s.airVolume0) out.push('airVolume=0')
   if (s.pbrRocks0) out.push('pbrRocks=0')
+  if (s.ownNumbers) out.push('ownNumbers=1')
   if (s.capture) out.push('capture=1')
   if (s.gfx !== undefined) out.push('gfx=' + s.gfx)
   if (s.diag) out.push('diag=1')

@@ -651,6 +651,15 @@ export const lobbyVehiclePreload = defineParam<boolean>({
   id: 'gfx.lobbyVehiclePreload', label: 'Prepare vehicles in the galaxy lobby', group: 'Graphics',
   scope: 'client', default: false,
 })
+/**
+ * #819. Move numbers that many places of the ground's shader share to neighbouring ones, by a few parts in a million, so a
+ * phone builds that shader sooner (ownNumbers.ts). Read once at start; ?ownNumbers=1 turns it on for a visit. Off on both
+ * channels while it is measured.
+ */
+export const groundOwnNumbersOn = defineParam<boolean>({
+  id: 'gfx.ownNumbers', label: 'Ground shader with a number of its own in each place (after a reload)', group: 'Graphics',
+  scope: 'client', default: false,
+})
 const MANUAL_POST_IDS = ['post.bloom', 'post.shafts', 'post.flare', 'post.ao', 'post.contact', 'post.clouds', 'post.motionBlur', 'post.gi', 'post.heat', 'post.temporal'] as const
 
 export type RungKind = 'post' | 'resolution' | 'terrain'
