@@ -1,5 +1,5 @@
-import { Group, Vector3 as V } from 'three/webgpu'
-import { Chain } from '../../chain'
+import { Euler, Group, Quaternion, Vector3 as V } from 'three/webgpu'
+import { Chain, limitTurn, placeOf } from '../../chain'
 import { fixed, strand } from '../../worldFauna/skin'
 import { Sculpt, joint, sides, color, mix, smooth } from '../../worldFauna/sculpt'
 import { signed, unit } from './face'
@@ -8,6 +8,7 @@ import type { IceBuilder, PenguinPose } from './types'
 const black = 0x132132, white = 0xfffaed
 const snow = color(white), night = color(black), horn = color(0xc8875c)
 const STAND = .32
+const HEAD_LIMIT = 1.1
 export const buildPenguin: IceBuilder<PenguinPose> = (ctx, scale = 1) => {
   const root = new Group()
   root.name = 'Adélie'
@@ -20,7 +21,8 @@ export const buildPenguin: IceBuilder<PenguinPose> = (ctx, scale = 1) => {
   const eyes = joint(head,'eyes',.044,.065)
   const jaw = joint(head,'jaw',.077,.043)
   const nose = joint(head,'nose',.17,.057)
-  const neck = new Chain([chest,throat,head],nose,[.32,.71,1.1],[.12,.32,.56])
+  const neck = new Chain([chest,throat,head],nose,[.32,.71,HEAD_LIMIT],[.12,.32,.56])
+  const bank = new Quaternion(), parent = new Quaternion(), angles = new Euler(), point = new V()
   const way = new V(0,1,0)
   const coat = strand(root,tail,[
     {bone:body,at:new V(-.092,-.237),way:new V(1,.62,0),soft:.058},
@@ -121,6 +123,18 @@ export const buildPenguin: IceBuilder<PenguinPose> = (ctx, scale = 1) => {
         tip.rotation.set(s*.14*spread,s*.15*stroke,-.08*call)
       }
       if (prone && !gait) body.position.y = depth-STAND
+      if (p.bankPitch || p.bankRoll) {
+        const pitch = p.bankPitch ?? 0, roll = p.bankRoll ?? 0
+        // The holder lifts us vertically. Restore that distance along
+        // the bank normal so neither foot sinks when the bank tilts.
+        body.position.y += STAND * (1 - Math.cos(pitch) * Math.cos(roll))
+        // Remove only the bank in the throat's frame. The head keeps
+        // its deliberate peer, bow and counterturn against the waddle.
+        bank.setFromEuler(angles.set(roll,0,pitch,'YZX')).invert()
+        placeOf(throat,root,point,parent)
+        bank.multiply(parent).premultiply(parent.invert())
+        limitTurn(head.quaternion.premultiply(bank),HEAD_LIMIT)
+      }
     },
   } }
 }

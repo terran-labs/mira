@@ -12,6 +12,9 @@ export interface IceHeadPose {
 }
 
 export interface PenguinPose extends IceHeadPose {
+  /** Only the part of the root rotation due to the ice underfoot. */
+  bankPitch?: number
+  bankRoll?: number
   /** 0 upright standing/waddling .. 1 body horizontal (tobogganing on the belly, or swimming). */
   prone: number
   /** Walk phase radians; the body rocks side to side with it (the waddle). Ignored above prone 0.5. */

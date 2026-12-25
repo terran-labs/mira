@@ -88,12 +88,37 @@ function millSpot(file: PenguinFile, m: number, t: number, out: { x: number; z: 
 }
 const turnTo = (a: number, b: number, k: number): number => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * k
 
+/** Fit the soles or bib to the bank in the bird's final heading. A sample
+ * over open water must not tip the bird towards the bed of the lead. */
+export function penguinBank(world: IceWorld, body: IceBody, pose: PenguinPose, weight = 1) {
+  const { x, z, yaw } = body
+  const floor = world.leads ? world.ice : -Infinity
+  // Keep the four samples fixed as the bird turns on the spot.
+  const dx = Math.max(floor, world.ground(x + .4, z)) - Math.max(floor, world.ground(x - .4, z))
+  const dz = Math.max(floor, world.ground(x, z + .4)) - Math.max(floor, world.ground(x, z - .4))
+  if (!dx && !dz) {
+    pose.bankPitch = body.pitch = 0
+    pose.bankRoll = body.roll = 0
+    return
+  }
+  const c = Math.cos(yaw), s = Math.sin(yaw)
+  const along = c * dx - s * dz, across = s * dx + c * dz
+  // The holder turns about Y, Z, X in that order.
+  pose.bankPitch = body.pitch = weight * Math.atan2(along, .8)
+  pose.bankRoll = body.roll = weight * Math.atan2(-across, Math.hypot(.8, along))
+}
+
 /**
  * One penguin of a file at time t.
  * The cycle: waddle up in file, huddle and dither at the brow, slide down in a cascade, waddle home,
  * mill about at home. Every change of phase starts where the last one left the bird.
  */
 export function penguinAt(file: PenguinFile, m: number, world: IceWorld, t: number, body: IceBody, pose: PenguinPose): void {
+  filePose(file, m, world, t, body, pose)
+  penguinBank(world, body, pose)
+}
+
+function filePose(file: PenguinFile, m: number, world: IceWorld, t: number, body: IceBody, pose: PenguinPose): void {
   const member = file.members[m]
   const s = member.scale
   const u = wrap(t + file.offset, file.period)
@@ -102,27 +127,30 @@ export function penguinAt(file: PenguinFile, m: number, world: IceWorld, t: numb
   pose.prone = 0; pose.gait = 0; pose.stride = 0; pose.flap = 0; pose.kick = 0; pose.kickPhase = 0
   pose.flipperSpread = 0.15; pose.display = 0; pose.bill = 0
   pose.headYaw = 0; pose.headPitch = 0; pose.headRoll = 0
-  body.roll = 0; body.pitch = 0
   const ground = (): void => { body.y = world.ground(body.x, body.z) }
   const waddle = (route: typeof file.up, dist: number, act: string): void => {
     routeAt(route, dist, at)
     body.x = at.x; body.z = at.z; ground(); body.yaw = yawOf(at.hx, at.hz)
-    body.pitch = 0.4 * slopePitch(world, at.x, at.z, at.hx, at.hz)
     pose.gait = 1
     pose.stride = dist / (0.16 * s) // about one short step every 16 cm
     pose.flipperSpread = 0.35 + 0.1 * Math.sin(pose.stride * 0.5)
     body.act = act
   }
-  const dithering = (): void => {
+  const go = u - walkUp - dither - member.follow
+  const peer = (amount: number) => {
+    // Bring first one eye, then the other, over the edge. Keep this
+    // look until the bird itself tips, even if its neighbour has gone.
+    const side = Math.sin(t * 1.17 + member.phase * 1.7) * amount
+    pose.headYaw = .58 * side
+    pose.headRoll = .47 * side
+    pose.headPitch = (.35 + .15 * Math.sin(t * .6 + member.phase)) * amount
+  }
+  const dithering = (amount = 1): void => {
     body.yaw = huddleSpot(file, m, t, spotA) + 0.35 * Math.sin(t * 0.37 + member.phase)
     body.x = spotA.x; body.z = spotA.z; ground()
-    pose.headPitch = 0.35 + 0.15 * Math.sin(t * 0.6 + member.phase) // peering down the slope
-    // Tip the bill down and bring first one eye, then the other, over the edge.
-    const peer = Math.sin(t * 1.17 + member.phase * 1.7)
-    pose.headYaw = .58 * peer
-    pose.headRoll = .47 * peer
+    peer(amount)
     pose.flipperSpread = 0.4 + 0.25 * Math.max(0, Math.sin(t * 1.3 + member.phase))
-    pose.gait = 0.25 * Math.max(0, Math.sin(t * 0.8 + member.phase))
+    pose.gait = .25 * Math.max(0, Math.sin(t * .8 + member.phase)) * ease(-go / .45)
     pose.stride = t * 3
     body.act = 'dither'
   }
@@ -144,7 +172,7 @@ export function penguinAt(file: PenguinFile, m: number, world: IceWorld, t: numb
     const k = ease((lead - huddleAt) / 1.2)
     routeAt(file.up, huddleAt, at)
     const ax = at.x, az = at.z, ay = yawOf(at.hx, at.hz)
-    dithering()
+    dithering(k)
     if (k < 1) {
       body.x = ax + (body.x - ax) * k; body.z = az + (body.z - az) * k; ground()
       body.yaw = turnTo(ay, body.yaw, k)
@@ -155,11 +183,9 @@ export function penguinAt(file: PenguinFile, m: number, world: IceWorld, t: numb
   }
   const v = u - walkUp - dither
   if (v < cascade) {
-    const go = v - member.follow
     if (go < 0) {
       // Still at the top, peering after the ones already sliding; soon it leans, tips and goes.
       dithering()
-      pose.headPitch = 0.45
       return
     }
     // Belly down, flippers and feet pushing at first, then a glide that slows on the flat.
@@ -173,11 +199,11 @@ export function penguinAt(file: PenguinFile, m: number, world: IceWorld, t: numb
     const sx = at.x - at.hz * lane, sz = at.z + at.hx * lane, sy = yawOf(at.hx, at.hz)
     // Over the first second it moves from its huddle spot into its lane.
     const into = ease(go / 1.0)
+    // Choose the side of the turn once. Near a half turn a moving
+    // starting heading could otherwise reverse it in a single frame.
     const hy = huddleSpot(file, m, t, spotA)
     body.x = spotA.x + (sx - spotA.x) * into; body.z = spotA.z + (sz - spotA.z) * into; ground()
-    body.yaw = turnTo(hy + 0.35 * Math.sin(t * 0.37 + member.phase) * (1 - into), sy, into)
-    // huddleSpot has reused at for the uphill path. Follow the bird through the turn onto the slide.
-    body.pitch = slopePitch(world, body.x, body.z, Math.cos(body.yaw), -Math.sin(body.yaw)) * tip * (1 - pop)
+    body.yaw = turnTo(hy + .35 * Math.sin((t - go) * .37 + member.phase), sy, into)
     pose.prone = tip * (1 - pop)
     const pushing = 1 - Math.min(1, dist / Math.max(1, stopAt))
     pose.kick = (file.slope ? 0.4 : 1) * pose.prone * pushing
@@ -185,7 +211,8 @@ export function penguinAt(file: PenguinFile, m: number, world: IceWorld, t: numb
     pose.flap = pose.prone * 0.6 * pushing * Math.sin(t * 5 + member.phase)
     // Flippers held low along the flanks while sliding, out just enough to push.
     pose.flipperSpread = 0.3 + 0.15 * pose.prone
-    pose.headPitch = -0.35 * pose.prone // head up while sliding
+    peer(1 - tip)
+    pose.headPitch -= .35 * pose.prone // head up while sliding
     body.act = pose.prone > 0.5 ? 'slide' : pop > 0.5 ? 'wait' : 'dither'
     return
   }
