@@ -338,7 +338,8 @@ A cost run takes its turn only while the one-minute load is at or below the numb
 Above it, the run stands aside and the line moves on; `list` shows `aside since HH:MM`. It is
 tried again each time a later job ends and once a minute, all night if it must: only at 7:00 AM does it end with the
 UNMEASURED line and `rc=unmeasured`, so whoever waits for it is woken and can decide (the coordinator, 24 December 2026).
-The release operator's cost runs are not held for the night and stand aside for an hour at most. The result line of one
+The release operator's cost runs are not held for the night and stand aside for an hour at most. They wait for the box to
+empty without a limit, so one that comes while a long sweep runs keeps the line shut until that sweep ends. The result line of one
 that ran says how long it stood aside and the load at its start and end: `before=12.0 after=14.1 cores=32 aside=47min`, and
 `cut=1` when a release cut it off once and it began again. The
 reason: on 24 December 2026 a cost run held 29 waiting jobs for twelve minutes at a load of 59

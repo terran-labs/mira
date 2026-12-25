@@ -7,7 +7,7 @@ export NEXUS_FAST_SLOTS=0 NEXUS_BUSY_LIMIT=1000 NEXUS_NIGHT=0-24 HOME="$H" PATH=
 mkdir -p "$H/bin" "$H/mira-runner" "$H/mira-queue/waiting"
 # Every job is of branch b, whose tip is the second of two commits.
 G() { git -C "$H/mira" -c user.name=t -c user.email=t@t "$@"; }
-git init -q "$H/mira"; G commit -q --allow-empty -m a; OLD=$(G rev-parse HEAD); G commit -q --allow-empty -m b; G update-ref refs/remotes/b HEAD
+git init -q "$H/mira"; G commit -q --allow-empty -m a; OLD=$(G rev-parse HEAD); G commit -q --allow-empty -m b; G update-ref refs/remotes/origin/b HEAD
 printf '#!/bin/bash\nprintf "a\\nb\\n6 3 92 1 1 1\\n10 5 85 1 1 1\\n"\n' > "$H/bin/iostat"; chmod +x "$H/bin/iostat"
 # How long a stand-in takes, its name says: h-long 14 seconds, any other h- 5, the rest 1.
 for s in suite capture run; do printf '#!/bin/bash\ncase "$2" in h-long) sleep 14;; h-*) sleep 5;; *) sleep 1;; esac; echo "NEXUS CAPTURE DONE x rc=0 wall=1s"\n' > "$H/mira-runner/nexus-$s.sh"; done
@@ -53,7 +53,7 @@ done
 echo 9999 > "$H/load"
 rm -f "$H/mira-queue/held"; J u-cost cost 8 900 x; J u-line capture 7 600 'node c.mjs'; ( sleep 3; ls "$W" > "$H/u-held.txt"; Q drop u-cost; gone u-line; Q drain ) > /dev/null 2>&1 &
 Q work --hours 0.03 --memory 40 > "$H/dropped.log"; wait; rm -f "$D"/u-*.json
-J y-stale capture 9 600 'node a.mjs' "\"alone\":true,\"args\":[\"$OLD\",\"y-stale\",\"--limit\",\"600\",\"--\",\"node a.mjs\"]"; J y-line capture 7 600 'node c.mjs'; ( gone y-line; Q drain ) > /dev/null 2>&1 &
+rm -f "$H/mira-queue/held"; J y-stale capture 9 600 'node a.mjs' "\"alone\":true,\"args\":[\"$OLD\",\"y-stale\",\"--limit\",\"600\",\"--\",\"node a.mjs\"]"; J y-line capture 7 600 'node c.mjs'; ( gone y-line; Q drain ) > /dev/null 2>&1 &
 Q work --hours 0.03 --memory 40 > "$H/stale.log"; wait; cp "$D/y-stale.json" "$H/y-stale.txt"; rm -f "$D"/y-*.json
 # A release cuts one off that was added with --alone, and its line says so. One that gets --alone while it is being started
 # beside another waits for the box.

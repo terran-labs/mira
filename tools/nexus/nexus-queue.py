@@ -1361,8 +1361,8 @@ def work(hours, memory):
                     continue  # its pictures are being made on the other Mac
                 if alone(job):
                     # Its turn has come when nothing that goes before it still waits. From then on nothing else starts:
-                    # what is running finishes, the cost run goes alone, and the queue goes on when it ends. No clock is
-                    # involved, so it holds other work back for its own length and no longer. nexus-alone.py then closes
+                    # what is running finishes, the cost run goes alone, and the queue goes on when it ends. At night that
+                    # wait has a limit (HOLD_S); by day only the release operator has cost runs. nexus-alone.py then closes
                     # the lanes, and a suite that had started but not yet taken its slot would be shut out until the
                     # measurement ends, which is why nothing of ours may be running when it starts.
                     jid = job['id']
@@ -1408,7 +1408,7 @@ def work(hours, memory):
                         # an empty line and jobs that another worker is finishing.
                         aside[jid] = (over, time.time() + ASIDE_RETRY_S)
                         continue
-                    if kinds:  # by day, so one of the release operator's
+                    if kinds:  # one of the release operator's, which no hold limits
                         cost_next = job
                         continue
                     aside.pop(jid, None)
