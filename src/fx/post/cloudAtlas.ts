@@ -925,7 +925,11 @@ function tryBakeLook3WebGpu(target: CloudAtlasLook3, renderer: RendererLike): bo
   target.bakeMs = performance.now() - from
   target.bytes = (SHAPE_SIZE_GPU ** 3 + DETAIL_SIZE ** 3 + CURL_SIZE ** 3 + SDF_SIZE ** 3) * 4
   atlas3Pending = false
-  try { performance.measure('cloud-atlas-gpu-submit', { start: from, duration: target.bakeMs }) } catch { /* ignore */ }
+  try {
+    performance.measure('cloud-atlas-gpu-submit', {
+      start: from, duration: target.bakeMs, detail: { tier: target.tier, shapeSize: target.shapeSize, bytes: target.bytes },
+    })
+  } catch { /* ignore */ }
 
   const cleanup = () => {
     shapeRawBuf.destroy(); rawBinsBuf.destroy(); histBuf.destroy()
@@ -934,7 +938,11 @@ function tryBakeLook3WebGpu(target: CloudAtlasLook3, renderer: RendererLike): bo
   if (typeof device.queue.onSubmittedWorkDone === 'function') {
     device.queue.onSubmittedWorkDone().then(() => {
       target.gpuComputeMs = performance.now() - from
-      try { performance.measure('cloud-atlas-gpu-compute', { start: from, duration: target.gpuComputeMs }) } catch { /* ignore */ }
+      try {
+        performance.measure('cloud-atlas-gpu-compute', {
+          start: from, duration: target.gpuComputeMs, detail: { tier: target.tier, shapeSize: target.shapeSize, bytes: target.bytes },
+        })
+      } catch { /* ignore */ }
       cleanup()
     }, cleanup)
   } else {

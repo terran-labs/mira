@@ -75,6 +75,7 @@ import { CloudBackdrop } from './CloudBackdrop'
 import { CurvedVelocity } from './CurvedVelocity'
 import { getNormalsOnlyPrePassSkip, getPrePassSkip } from '../../core/prePassSkip'
 import { cloudVolume, sampleCompositeCloud } from './clouds'
+import { ensureCloudAtlasLook3ForRenderer } from './cloudAtlas'
 import { CloudTemporal } from './cloudTemporal'
 import { CloudHandover } from './cloudHandover'
 import { filterCloudVolume } from './cloudStrata'
@@ -1590,7 +1591,7 @@ export class PostChain {
     // A drop that parks every atmospheric effect can reuse either order.
     if ((raw.cloudsOn || raw.fogSteps > 0 || raw.froxelSlices > 0) && raw.cloudBeforeTaau !== latched.cloudBeforeTaau) return false
     if (raw.cloudsOn) {
-      if (!latched.cloudsOn || raw.cloudLook !== latched.cloudLook) return false
+      if (!latched.cloudsOn || raw.cloudLook !== latched.cloudLook || raw.cloudSdfSkip !== latched.cloudSdfSkip) return false
       if (raw.cloudScale > latched.cloudScale + 1e-4 || raw.cloudSteps > latched.cloudSteps || raw.cloudLightTaps > latched.cloudLightTaps) return false
       if ((raw.cloudHighRes && !latched.cloudHighRes) || (raw.cloudTemporal && !latched.cloudTemporal)) return false
       if (raw.cloudChromaClamp !== latched.cloudChromaClamp || raw.cloudAdaptive !== latched.cloudAdaptive) return false
@@ -2407,6 +2408,7 @@ export class PostChain {
     let atmosphereAtSurface: ((at: N, view: N) => N) | undefined
     let mistAtSurface: ((at: N, view: N) => N) | undefined
     if (cloudsOn) {
+      if (cloudLook >= 3) ensureCloudAtlasLook3ForRenderer(renderer)
       const source = this.sun as SunSource & { clouds: CloudInputs }
       const march = { scale: cloudScale, steps: cloudSteps, look: cloudLook, sdfSkip: cloudSdfSkip, lightTaps: cloudLightTaps, skipHighLayers: cloudHighRes, temporalJitter: cloudTemporal, reduced: tier === 'base', adaptive: cloudAdaptive }
       const marched: N = cloudVolume(depth, u, source, march)
