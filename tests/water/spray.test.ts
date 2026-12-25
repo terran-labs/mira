@@ -24,6 +24,22 @@ const strips = (f: ReturnType<typeof foam>, kind: number) => {
 }
 
 describe('spray simulation', () => {
+  it('lets floating foam follow the swell and fade without displacing an entry ring', () => {
+    let height = 2
+    const sim = new SpraySim(cap, { liquidHeightAt: () => height })
+    sim.bodyEntry(0, 2, 0, 0, -3, 0, 1, 1, 1000)
+    const rings = sim.ringCount
+    for (let i = 0; i < cap.ripplets * 2; i++) sim.bodyFoam(5, 2, 0, .9)
+    expect(sim.ringCount).toBe(rings)
+    height = 2.2
+    sim.step(.05)
+    const f = foam(sim)
+    expect(f.m).toBeGreaterThan(rings)
+    expect(f.A[4 * rings + 1]).toBeCloseTo(height + WAKE_LIFT)
+    for (let i = 0; i < 100; i++) sim.step(.1)
+    expect(foam(sim).m).toBe(0)
+  })
+
   it('emits nothing while dry', () => {
     const sim = new SpraySim(cap, sea)
     drive(sim, 300, 20, 0)

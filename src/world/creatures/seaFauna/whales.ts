@@ -1,8 +1,7 @@
 import * as THREE from 'three/webgpu'
-import { float, materialColor, mix, positionGeometry, positionWorld, sin, smoothstep, uniform } from 'three/tsl'
+import { positionWorld, uniform } from 'three/tsl'
 import { tropicWhaleLength } from '../../../../shared/faunaParams'
 import { nearestImage, wrapDistance } from '../../../../shared/wrap'
-import { skipInNormalsPrePass } from '../../../core/prePassSkip'
 import type { WorldPerson } from '../../people'
 import { seaSettled } from '../../seaLevel'
 import type { TerrainData } from '../../terrain/generate'
@@ -10,13 +9,13 @@ import { subSeed } from '../../terrain/noise'
 import { liquidWaveOffset } from '../../water/liquidWaves'
 import { SEA_BODY } from '../../water/localSurface'
 import { surfaceOffsetNode } from '../../water/sideOfSurface'
-import { bodySplash } from '../../water/splash'
+import { bodyFoam, bodySplash } from '../../water/splash'
 import type { WildlifeVisitor } from '../../wildlifeRegistry'
 import type { SwimSea } from '../swim/plan'
 import { FaunaBatch, HORIZON_ROOM } from '../worldFauna/batch'
 import { randomStream, smooth } from '../worldFauna/sculpt'
 import { buildTropicWhale } from './models/tropicWhale'
-import { seaSkin, SEA_SKIN_ROUGHNESS } from './skin'
+import { seaSkin } from './skin'
 import { findWhaleSite, WHALE_REACH, type WhaleSite } from './whaleSite'
 import { WhaleSky, WhaleWatch } from './whaleWatch'
 
@@ -32,8 +31,8 @@ export interface WhaleVoice {
 
 function animal(top: THREE.Group, mobile: boolean, seed: number, index: number) {
   const batch = new FaunaBatch(), palette = seaSkin(mobile)
-  const height = surfaceOffsetNode(positionWorld).y
-  const model = buildTropicWhale({ mobile, batch, palette, random: randomStream(seed) }, seed, index === 2 ? 'calf' : 'adult', height)
+  const height = surfaceOffsetNode(positionWorld).y, runoff = uniform(0)
+  const model = buildTropicWhale({ mobile, batch, palette, random: randomStream(seed) }, seed, index === 2 ? 'calf' : 'adult', { height, runoff })
   // The batch tests the horizon six metres above the root. Put its
   // anchor high enough that a submerged chest cannot hide a raised head.
   const root = new THREE.Group()
@@ -43,17 +42,6 @@ function animal(top: THREE.Group, mobile: boolean, seed: number, index: number) 
 
   // Opaque skin writes depth before the water on either side. Only
   // reflectance changes at the moving seam. No transparent second skin.
-  // The rest frame's X axis is nearly vertical during the watch. Water
-  // drains towards the chest, staying in uneven tracks across the cheek.
-  const runoff = uniform(0)
-  const p = positionGeometry
-  const tracks = sin(p.y.mul(36).add(sin(p.y.mul(9).add(p.x.mul(1.6)))).add(p.z.mul(7)))
-  const front = runoff.mul(1.5).sub(p.x.sub(8).mul(.085)).add(tracks.mul(.12))
-  const sheet = smoothstep(.04, .92, front).mul(runoff)
-  const film = sheet.mul(.42).add(.48)
-  const wet = mix(float(1), film, smoothstep(.025, .22, height))
-  palette.fur.roughnessNode = skipInNormalsPrePass(mix(float(SEA_SKIN_ROUGHNESS), float(.17), wet), float(1))
-  palette.fur.colorNode = skipInNormalsPrePass(materialColor.rgb.mul(mix(float(1), float(.72), wet)), materialColor.rgb)
   batch.build(top, palette.fur, palette.polished, false)
   root.visible = false
   const voice: WhaleVoice = { ...model.landmarks(), seconds: 0, seed }
@@ -145,6 +133,21 @@ export class GreatWhales {
           a.lastWash = t
         }
         a.previousHeight = above
+        // The entry rings have already dispersed by the long hold. Let
+        // the moving water leave small separate patches around the neck.
+        // Distribute them in time, skipping missed beats after a cut.
+        if (this.game && dt > 0 && elapsed > 0 && elapsed < .5 && detail < 18 && watch.lift > .84) {
+          const now = Math.floor(t * 32)
+          const from = Math.max(now - 3, Math.floor(voice.seconds * 32))
+          for (let i = from + 1; i <= now; i++) {
+            const angle = (i % 233) * (89 * 2 * Math.PI / 233)
+            if (!model.waterline(this.at, angle, sea)) continue
+            const wave = sea + liquidWaveOffset(SEA_BODY, this.at.x, this.at.z, site.depth)
+            if (!model.waterline(this.at, angle, wave)) continue
+            this.at.y = wave
+            bodyFoam(this.game, this.at, scale * (.93 + .21 * Math.cos(7 * angle)))
+          }
+        }
         const breath = watch.breath * smooth(vent.y - surface, 0, .22)
         if (breath > 0) model.pose(t, aim, bend, 1 - sky.dark, breath, sky.target)
         Object.assign(voice, model.landmarks())

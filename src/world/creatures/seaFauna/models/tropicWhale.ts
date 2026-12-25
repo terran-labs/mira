@@ -9,7 +9,7 @@ import { color, joint, mix, randomStream, smooth, type Coat, type Paint } from '
 import { strokePhase, swimArm, swimBody, swimSpine, swimWave, type Fin } from '../swimBody'
 import { blinkWeight, contour, eye, latitude, skin } from './tropicWhaleSkin'
 import { whaleFace } from './tropicWhaleFace'
-import { whaleLight, type WhaleAge } from './tropicWhaleLight'
+import { whaleLight, type WhaleAge, type WhaleWater } from './tropicWhaleLight'
 import { liquidDaylight } from '../../../water/daylight'
 
 const ADULT = 28, CROWN = 9.83
@@ -98,7 +98,7 @@ function headSurface(profile: Parameters<typeof swimBody>[2]) {
   }
 }
 
-export function buildTropicWhale(ctx: Coat, seed = 1089, age: WhaleAge = 'adult', height?: THREE.Node<'float'>) {
+export function buildTropicWhale(ctx: Coat, seed = 1089, age: WhaleAge = 'adult', water?: WhaleWater) {
   const root = new THREE.Group()
   root.name = 'Tropic whale'
   const length = tropicWhaleLength.value * (age === 'calf' ? .25 : 1)
@@ -151,14 +151,28 @@ export function buildTropicWhale(ctx: Coat, seed = 1089, age: WhaleAge = 'adult'
 
   const forehead = profile.find(row => row[0] === CROWN)!
   const look = whaleFace(ctx, root, body.spine[0], body.stations[0], forehead, offset, blink)
-  const light = whaleLight(ctx.palette.fur, ctx.palette.polished, seed, age, height)
+  const light = whaleLight(ctx.palette.fur, ctx.palette.polished, seed, age, water)
 
   // Both landmarks follow the skull, including its independent turn and lift.
   const skull = body.spine[0]
+  const neck = body.spine[1], section = profile.find(row => row[0] === 8.12)!
   const mouth = new THREE.Vector3(), vent = new THREE.Vector3()
   const cue = { mouth, vent, breath: 0 }
   return {
     root, length,
+    // Project the nape ellipse along the bent spine to the water. The
+    // neck tapers by about 23 cm per metre towards the skull.
+    waterline(out: THREE.Vector3, angle: number, sea: number) {
+      neck.updateWorldMatrix(true, false)
+      const m = neck.matrixWorld, up = m.elements[1]
+      const y = section[1] + (section[2] + .07) * Math.cos(angle), side = Math.sin(angle)
+      out.set(0, y, side * section[3]).applyMatrix4(m)
+      if (up < .45) return false
+      const x = (sea - out.y) / up
+      if (Math.abs(x) > 1.8) return false
+      out.set(x, y, side * (section[3] + .06 - .23 * x)).applyMatrix4(m)
+      return true
+    },
     landmarks() {
       skull.updateWorldMatrix(true, false)
       mouth.set(13.8 - body.stations[0], -.76, 0).applyMatrix4(skull.matrixWorld)

@@ -10,6 +10,8 @@ import { setVehicleDeflector } from '../../src/world/people'
 import { liquidWaveOffset } from '../../src/world/water/liquidWaves'
 import { SEA_BODY } from '../../src/world/water/localSurface'
 import { setBodySplash } from '../../src/world/water/splash'
+import { hourWhere } from '../../src/world/sky/hourWhere'
+import { sunDayLength, sunTimeOfDay } from '../../src/world/sky/skyParams'
 import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 
 const data = {
@@ -78,22 +80,35 @@ it('travels with a slow parallel boat without ducking the eye below the water', 
   expect(cheek.y).toBeGreaterThan(boat.y)
 })
 
-it('uses the game water at a crossing without replaying foam on a paused frame', () => {
-  const game = {}, splash = vi.fn()
-  const family = new GreatWhales(data, new THREE.Group(), true, sea, game)
+it('keeps foam during a hold without replaying an entry or frothing on pause', () => {
+  const game = {}, splash = vi.fn(), foam = vi.fn(), top = new THREE.Group()
+  const family = new GreatWhales(data, top, true, sea, game)
   const site = family.site!, camera = new THREE.Vector3(site.x, 1, site.z)
-  setBodySplash(game, splash)
+  const hour = sunTimeOfDay.value, length = sunDayLength.value
+  const adult = top.getObjectByName('Tropic whale 0')!
+  setBodySplash(game, splash, foam)
   try {
-    for (let i = 0; i < 480; i++) {
-      const t = i / 4
-      family.update(sea, t, .25, camera, 1, [])
-      const count = splash.mock.calls.length
-      if (i === 0) expect(count).toBe(0)
-      family.update(sea, t, 0, camera, 1, [])
-      expect(splash).toHaveBeenCalledTimes(count)
+    sunDayLength.value = 0
+    sunTimeOfDay.value = (24 + hour - hourWhere(site.x, data.size, 0)) % 24
+    const start = 1080 - site.bearing * 13
+    family.update(sea, start, 0, camera, 1, [])
+    expect(splash).not.toHaveBeenCalled()
+    for (let i = 1; i <= 160; i++) {
+      camera.copy(adult.position).setY(1)
+      family.update(sea, start + i * .25, .25, camera, 1, [])
     }
     expect(splash).toHaveBeenCalled()
+    splash.mockClear()
+    foam.mockClear()
+    family.update(sea, start + 40.1, .1, camera, 1, [])
+    expect(foam).toHaveBeenCalled()
+    foam.mockClear()
+    family.update(sea, start + 40.1, 0, camera, 1, [])
+    expect(splash).not.toHaveBeenCalled()
+    expect(foam).not.toHaveBeenCalled()
   } finally {
+    sunDayLength.value = length
+    sunTimeOfDay.value = hour
     setBodySplash(game, null)
     family.dispose()
   }
