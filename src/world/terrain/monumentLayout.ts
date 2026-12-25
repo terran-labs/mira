@@ -13,6 +13,7 @@ import { monumentRoadPlanner, type MonumentRoadNote, type MonumentRoadPlanner } 
 import type { Road } from './roads'
 import { PLANET_ROAD_SURFACES } from './routeSurface'
 import { nearKeptGround, onKeptGround } from './keptGround'
+import { keepBasePlaceOffRivers } from '../architecture/spaceBaseLayout'
 import { HeightSampler } from './sampler'
 
 export const worldMonumentEffect = defineParam({
@@ -214,7 +215,8 @@ function macroRelief(s: HeightSampler, x: number, z: number, y: number): number 
 
 export const monumentPass: TerrainPass = {
   name: 'monument',
-  run(data) {
+  run(data, working) {
+    keepBasePlaceOffRivers(data, working)
     const s = new HeightSampler(data)
     const L = data.layout
     const mSeed = subSeed(data.seed, 80)

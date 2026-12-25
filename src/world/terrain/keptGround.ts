@@ -2,10 +2,10 @@
  * Ground kept free for the planet's base (#1009). The base is planned after the roads, the rivers, the monument and the
  * ramps, and on a mountain world the places it can stand are few: with every road going somewhere, one new Alpine world
  * in five had none left that a player could drive away from. So its place is chosen once the trunk roads are laid
- * (spaceBaseLayout.ts, keepBaseSite), and what is laid after them goes round it: the outer roads, hill roads, ramps,
- * hot springs, inland lakes, the monument and its road. The rivers do not. Before the springs, lakes and the
- * monument's road did, they took the place in more than a quarter of new Alpine worlds, and
- * the base was searched for a second time.
+ * (spaceBaseLayout.ts, keepBasePlace), and what is laid after them goes round it: the outer roads, hill roads, ramps,
+ * hot springs, inland lakes, the monument and its road. Before those did, they took the place in more than a quarter of
+ * new Alpine worlds, and the base was searched for a second time. The rivers do not go round it: where one crosses it
+ * the place is chosen again (keepBasePlaceOffRivers).
  */
 import { ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
 import type { TerrainData } from './generate'

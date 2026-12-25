@@ -17,6 +17,7 @@ import { SPAWN_BLEND_RADIUS, type TerrainData, type TerrainPass } from '../terra
 import { hash2, rng, smoothstep, subSeed } from '../terrain/noise'
 import { normalize2, withinPolyline } from '../terrain/raster'
 import { HeightSampler } from '../terrain/sampler'
+import { keepGround, onKeptGround } from '../terrain/keptGround'
 import { PAD_DECK_RADIUS } from '../terrain/roadConstants'
 import { generateWorldSpaceBase, selectSpaceBaseArchetype } from './archetypes'
 import type { SpaceBaseArchetypeId, SpaceBasePlan } from './grammar'
@@ -238,14 +239,14 @@ function fitPlanetBase(data: TerrainData, options: Parameters<typeof fitFeatured
 /**
  * Find the planet's base a place before the outer roads are laid, so that they go round it (#1009): on Alpine they took
  * the last place a base could stand in one new world in five. `trial` is a copy of the world with only its trunk roads
- * laid, which this grades. Returns the place and every point of ground the base needs, or null where the world has no
- * planet base or no place for one that wheels can leave. The base pass then asks for this same place first
- * (fitPlanetBase), so a world is searched once.
+ * laid, which this grades. Keeps the place and every point of ground the base needs, and says whether it did: not where
+ * the world has no planet base or no place for one that wheels can leave. The base pass then asks for this same place
+ * first (fitPlanetBase), so a world is searched once.
  */
-export function keepBaseSite(trial: TerrainData, working?: () => void): { x: number; z: number; yaw: number; ground: { x: number; z: number }[] } | null {
-  if (trial.settings.spaceBases !== 2) return null
+export function keepBasePlace(data: TerrainData, trial: TerrainData, working?: () => void): boolean {
+  if (trial.settings.spaceBases !== 2) return false
   const before = trial.heights.slice(), fitted = fitPlanetBase(trial, { joinedOnly: true }, working)
-  if (!fitted) return null
+  if (!fitted) return false
   const { x, z, yaw, plan, grade, spots } = fitted.site
   const c = Math.cos(yaw), s = Math.sin(yaw), n = trial.resolution, half = trial.size / 2
   const ground: { x: number; z: number }[] = [...(spots ?? [])]
@@ -256,7 +257,19 @@ export function keepBaseSite(trial: TerrainData, working?: () => void): { x: num
   for (let i = 0; i < before.length; i++) {
     if (Math.abs(trial.heights[i] - before[i]) > 0.05) need((i % n) * trial.cell - half, Math.floor(i / n) * trial.cell - half)
   }
-  return { x, z, yaw, ground }
+  data.keptBase = { x, z, yaw }
+  keepGround(data, ground)
+  return true
+}
+
+/**
+ * A river goes where the mountain sends it, and in half of plain Alpine links it ran through the kept place. The base
+ * then had the monument and the ramps to fit between, and 13 of those 48 worlds had no base a player could drive away
+ * from. So where that happens the place is chosen once more, with the rivers there, before the monument picks its own.
+ */
+export function keepBasePlaceOffRivers(data: TerrainData, working?: () => void): void {
+  if (!data.keptGround || !data.lava.rivers.some(river => river.points.some(p => onKeptGround(data, p.x, p.z)))) return
+  keepBasePlace(data, { ...data, heights: data.heights.slice(), roadDist: data.roadDist.slice(), roads: [...data.roads] }, working)
 }
 
 export const spaceBasesPass = createSpaceBasesPass()

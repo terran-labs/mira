@@ -33,8 +33,8 @@ import { HeightSampler } from './sampler'
 import { ALPINE_VALLEY_START } from './alpineValley'
 import { ROAD_WIDTH, ROAD_FLAT_HALF, ROAD_SHOULDER, MAX_GRADE } from './roadConstants'
 import { LOOK_ALPINE } from './settings'
-import { keepBaseSite } from '../architecture/spaceBaseLayout'
-import { keepGround, onKeptGround } from './keptGround'
+import { keepBasePlace } from '../architecture/spaceBaseLayout'
+import { onKeptGround } from './keptGround'
 import { TURNOUT_RADIUS, arrivingApproaches, gradeTurnouts, levelRoadEndsInTurnouts, levelThroughDisc, planLap, readDisc, summitTurnout } from './roadArrivals'
 // Preserve existing callers while keeping eager dimension reads outside the pass cycle.
 export { FORD_DEPTH, ROAD_WIDTH, ROAD_FLAT_HALF, ROAD_SHOULDER, MAX_GRADE } from './roadConstants'
@@ -500,11 +500,9 @@ function keptForBase(
     roadTurnouts: [...(data.roadTurnouts ?? []), ...ends.map(p => ({ x: p.x, y: p.y, z: p.z, radius: TURNOUT_RADIUS }))] }
   flattenRoads(trial, trial.roads)
   gradeTurnouts(trial)
-  const site = keepBaseSite(trial, working)
+  const found = keepBasePlace(data, trial, working)
   planLap(data, 'base site')
-  if (!site) return () => false
-  data.keptBase = { x: site.x, z: site.z, yaw: site.yaw }
-  keepGround(data, site.ground)
+  if (!found) return () => false
   return (x, z) => onKeptGround(data, x, z)
 }
 
