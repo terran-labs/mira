@@ -938,7 +938,8 @@ export interface FootOptions {
    * colour gives way to the bark's, 1 or less for the usual one. Green down to a hand's breadth over brown soil showed
    * a line all along the foot (the Mire's Rain Catcher, #568). Only the colour climbs: the light turns into the trunk's
    * own round as low as on any other, or the trunk is lit flat. Every vertex of one plant has the same number, and
-   * pixels read it too, so give one the material has an input for already. Up to about 8.
+   * pixels read it too, so give one the material has an input for already. Up to
+   * about 8 at the setting's 0.25 m: a higher climb ends above where the vertices ask for the ground.
    */
   climbs?: N
   /** For plants of several kinds in one material: true at a vertex whose kind takes its foot from the ground. The others keep their own colour and light down to the root. */
