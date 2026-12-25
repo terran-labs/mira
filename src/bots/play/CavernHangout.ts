@@ -93,7 +93,6 @@ const APPROACH_TIMEOUT_S = 150
 const EXIT_TIMEOUT_S = 45
 const CIRCLE_SPEED = 7.5
 const TUNNEL_SPEED = 9.5
-const APPROACH_SPEED = 14
 const PAUSE_CYCLE_S = 34
 const PAUSE_HOLD_S = 9
 const HUMAN_CLEARANCE = 11
@@ -280,13 +279,18 @@ export class CavernHangout {
 
   clear(): void {
     if (this.session) {
-      for (const m of this.session.members) {
-        if (m.brain.directive === m.control) m.brain.directive = null
-      }
+      for (const m of this.session.members) this.letGo(m)
       this.session = null
     }
     this.people = []
     this.nextAt = INITIAL_DELAY_S
+  }
+
+  /** Give a bot back to its own mind, with nothing left of the trip there. */
+  private letGo(m: Member): void {
+    if (m.brain.directive !== m.control) return
+    m.brain.directive = null
+    m.brain.mind?.reset()
   }
 
   update(
@@ -405,7 +409,9 @@ export class CavernHangout {
         if (s.hangoutStartedAt >= 0) say(speaker.brain, this.pick(CAVERN_EXIT_LINES))
       }
       for (const m of s.members) {
-        if (m.phase !== 'exit') m.phase = 'exit'
+        // One still on its way has no cave to leave: steered to the mouth from there, it would drive into whatever stands between.
+        if (m.phase === 'approach') this.letGo(m)
+        else m.phase = 'exit'
       }
     }
   }
@@ -472,7 +478,7 @@ export class CavernHangout {
       const pilot = createGroundPilot(vehicle)
       let elapsed = 0
       let exitElapsed = 0
-      let sent = false
+      let goal: { x: number; y: number; z: number } | null = null
       const branchCount = cavern.branches?.length ?? 0
       const member: Member = {
         brain,
@@ -500,20 +506,23 @@ export class CavernHangout {
 
           let targetX = mouth.x
           let targetZ = mouth.z
-          let speed = APPROACH_SPEED
+          let speed = TUNNEL_SPEED
           let holdBrake = false
 
           if (member.phase === 'approach') {
             if (elapsed > APPROACH_TIMEOUT_S) return false
-            const wp = cavernTunnelWaypoint(cavern, wx, wz, true, this.scratchA)
-            targetX = wp.x; targetZ = wp.z
-            const dx = wx - targetX, dz = wz - targetZ
-            if ((loc.s >= -cavern.apron - 6 && Math.abs(loc.t) <= cavern.tunnelHalf + 4) || dx * dx + dz * dz < 14 * 14) {
+            const dx = wx - front.x, dz = wz - front.z
+            // At the mouth, or in the cave already; not on the hill above it or behind.
+            const atMouth = dx * dx + dz * dz < 14 * 14 || (loc.s >= -cavern.apron - 6 && loc.s <= 2 && Math.abs(loc.t) <= cavern.tunnelHalf + 4)
+            if (atMouth || (loc.s > 0 && planDistance(cavern, loc.s, loc.t) < 4 && pos.y < terrain.heightAt(pos.x, pos.z) - 4)) {
               member.phase = 'enter'
-            } else if (brain.mind) {
+            } else {
               // The way there is an ordinary drive. Steered straight at the mouth, a bot ran into whatever stood between: a base, trees, a lake.
-              brain.driveTo(safeDt, input, { x: near(front.x, pos.x), y: cavern.y, z: near(front.z, pos.z) }, 8, APPROACH_TIMEOUT_S, !sent)
-              sent = true
+              // When its own mind gives the trip up, finding no way or stuck on something, so does the bot.
+              const fresh = goal === null
+              if (!fresh && brain.mind!.activity.kind !== 'hold') return false
+              goal ??= { x: near(front.x, pos.x), y: cavern.y, z: near(front.z, pos.z) }
+              brain.driveTo(safeDt, input, goal, 8, APPROACH_TIMEOUT_S, fresh)
               return true
             }
           }
