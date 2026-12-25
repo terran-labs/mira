@@ -74,6 +74,7 @@ export function plate(outline: readonly [number, number][], surface: (x: number,
   // Keep the return last so plateDepth always finds the visible face first.
   if (closed) for (let i = 0; i < count; i++) indices.push((i + 1) % count, i, center + 1)
   const g = new T.BufferGeometry()
+  g.userData.reyPlate = { count, rings: rings.length }
   g.setAttribute('position', new T.Float32BufferAttribute(positions, 3))
   g.setAttribute('uv', new T.Float32BufferAttribute(new Float32Array(positions.length / 3 * 2), 2))
   g.setIndex(indices)

@@ -92,6 +92,7 @@ export class ReyMotion {
   private chestYaw = 0
   private effort = 0
   private breath = 0
+  get inhalation(): number { return Math.sin(this.breath) }
 
   private look(p: ReyMotionInput, steer: number, dt: number, looking: boolean): void {
     const name = p.riderName ?? ''
@@ -261,7 +262,7 @@ export class ReyMotion {
     // ribs, independent of the load carried by each planted boot.
     this.effort = mix(this.effort, activity, 1 - Math.exp(-(activity > this.effort ? 1.8 : .46) * dt))
     this.breath = (this.breath + dt * (1.85 + this.effort * 2.4)) % (2 * Math.PI)
-    const inhale = Math.sin(this.breath) * (.009 + this.effort * .014)
+    const inhale = this.inhalation * (.009 + this.effort * .014)
     const turn = this.chestYaw * .24 + swing * .19 - stanceYaw * (p.towed ? 1 : .31)
       - follow.side * carry * follow.forward * .20
     const bow = -crouch * .115 - run * this.strideWeight * .075 - braking * .10 - carry * follow.forward * .31

@@ -255,14 +255,18 @@ export class ReyDrape {
         const index = row * columns + col
         const t = row / shoulder
         const roll = 4 * t * (1 - t)
-        const crest = .063 * wrap * roll * roll * smoothstep(t, .32, .66)
+        // Fold the free edge down over the deltoid. The crest sits one strip
+        // inboard so the cloth rounds off before it falls behind the arm.
+        const crest = .057 * wrap * roll * roll * smoothstep(t, .22, .64)
+        const lip = smoothstep(Math.abs(u), .81, 1) * roll * roll
+        const ridge = wrap * (1 - smoothstep(Math.abs(u), .79, .97)) * roll
         const pleat = foldDepth[index] * t * t
         // The open edges turn forward onto the yoke, over the shoulder and then rearward.
         // The back of the collar hangs rearward from its first row.
         this.write(index, this.torsoMatrix,
-          cubic(rootX, rootX + .066 * u, shoulderX + .012 * u, shoulderX, t),
-          cubic(COLLAR.y, .451 - .026 * wrap, shoulderY + .117, shoulderY, t) + crest + .55 * pleat,
-          cubic(rootZ, lerp(rootZ + .045, -.182, wrap), lerp(shoulderZ - .055, -.062, wrap), shoulderZ, t)
+          cubic(rootX, rootX + .066 * u, shoulderX + .012 * u, shoulderX, t) + .019 * u * lip,
+          cubic(COLLAR.y, .451 - .026 * wrap, shoulderY + .117, shoulderY, t) + crest + .55 * pleat + .022 * ridge - .014 * lip,
+          cubic(rootZ, lerp(rootZ + .045, -.159, wrap), lerp(shoulderZ - .055, -.080, wrap), shoulderZ, t)
             + pleat * (1 - 1.45 * wrap * roll))
       }
       for (let row = 1; row <= drop; row++) {

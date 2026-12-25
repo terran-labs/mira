@@ -15,10 +15,13 @@ export function suit(r: ReySkeleton, level: SculptLevel, chest: readonly Section
   const limb = n / 2
   const positions: number[] = [], indices: number[] = [], surfaces: Surface[] = []
   const weights: Weights[] = []
+  const cuts: number[] = []
+  let panel = 0
   const fingers: { offset: number; count: number; frame: T.Matrix4 }[] = []
   const vertex = (x: number, y: number, z: number, w: Weights, s: Surface) => {
     positions.push(x, y, z)
     surfaces.push(s)
+    if (near) cuts.push(panel)
     weights.push(w)
     return weights.length - 1
   }
@@ -112,6 +115,7 @@ export function suit(r: ReySkeleton, level: SculptLevel, chest: readonly Section
     hipLoop.push(seam)
     // Start at the outer thigh, as on each ring of the leg.
     hipLoop.push(...hipLoop.splice(0, Math.floor(n / 4)))
+    panel = 2
     const legRows: Section[] = [[-.601, .051, .051, .010], [-.555, .056, .058, .012],
       [-.461, .061, .062, .003], [-.414, .057, .058, -.003], [-.38, .057, .059, -.006],
       [-.35, .057, .058, -.007], [-.325, .057, .058, -.008], [-.215, .072, .071, -.011],
@@ -135,6 +139,7 @@ export function suit(r: ReySkeleton, level: SculptLevel, chest: readonly Section
     for (let j = 1 - hole; j < 0; j++) socket.push(at(top, j))
     // Retain the reach and curled silhouette of the pads when the digits merge.
     const palm: Section = near ? [-.558, .042, .017, -.005] : [-.613, .033, .013, -.034]
+    panel = 1
     const sleeve: Section[] = [palm, [-.54, .041, .024, -.003],
       [-.52, .044, .026, -.003], [-.496, .033, .027], [-.48, .034, .031], [-.413, .039, .04],
       [-.339, .046, .045, -.004], [-.297, .044, .044], [-.277, .043, .043], [-.26, .042, .043],
@@ -181,7 +186,7 @@ export function suit(r: ReySkeleton, level: SculptLevel, chest: readonly Section
   g.setIndex(indices)
   g.computeVertexNormals()
   g.userData.reySuit = true
-  return { g, weights, surfaces, fingers }
+  return { g, weights, surfaces, fingers, cuts }
 }
 
 function pair(a: T.Bone, b: T.Bone, t: number): Weights {

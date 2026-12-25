@@ -155,6 +155,8 @@ export const DESCRIPTIONS: Record<string, string> = {
   'hover.maglevFeel': 'How expressively the hovercraft pitches and rolls under throttle, braking, steering and Q/E side thrust as its repulsor pads and thrusters pull the hull around. 0 restores the flatter turn-lean feel.',
   'rey.eyeMotion': 'Rey blinks and glances toward turns and nearby riders. Turn this off to keep his eyes still.',
   'rey.clothValue': 'Lighten or darken the soft suit and cape together. The hard plates keep their color.',
+  'rey.tailoring': 'Set the relief of the woven cloth, seams, creases and worn edges on the nearest model.',
+  'rey.amberGlow': 'Set the light inside the amber as Rey breathes after dusk. Daylight keeps the stone unlit.',
   'rey.fingerCurl': 'How far Rey curls his fingers when his hands are free. His grip and wave stay the same.',
   'rey.turnLead': 'How far Rey looks into a turn before his shoulders follow.',
   'rey.weightShift': 'How far his hips shift over the boot carrying his weight.',

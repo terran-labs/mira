@@ -137,7 +137,7 @@ export class ReyRig extends ReySkeleton {
     this.motion.update(p, this)
     const { sculpt, drape } = this.views[this.level]
     const boardBlend = Number.isFinite(p.boardBlend) ? p.boardBlend : 0
-    sculpt.update(boardBlend, this.level === 0 && reyEyeMotion.value ? this.motion.eyes : undefined)
+    sculpt.update(boardBlend, this.level === 0 && reyEyeMotion.value ? this.motion.eyes : undefined, this.motion.inhalation)
     if (this.transferGather > 0 || this.transferTail !== 0) {
       // Ease the cloth and tail back to their live shapes after an interrupted exit.
       const dt = Number.isFinite(p.dt) && p.dt > 0 ? p.dt : 0
@@ -157,7 +157,7 @@ export class ReyRig extends ReySkeleton {
     const safeGather = Number.isFinite(gather) ? Math.max(0, Math.min(1, gather)) : 0
     const safeTail = Number.isFinite(tailDeflection) ? Math.max(-1.5, Math.min(1.5, tailDeflection)) : 0
     const { sculpt, drape } = this.views[this.level]
-    sculpt.update(0)
+    sculpt.update(0, undefined, this.motion.inhalation)
     this.transferGather = safeGather
     this.transferTail = safeTail
     this.transferPose.dt = safeDt

@@ -94,13 +94,18 @@ describe('Rey sculpt', () => {
       const [near, middle, far] = fixtures
       const head = near.head!
       expect(head.material).toBe(middle.body.material)
-      expect(near.body.material).toBe(far.body.material)
+      // Distant and ordinary vehicle meshes have no bind pattern to feed the suit shader.
+      expect(near.body.material).not.toBe(far.body.material)
       expect(head.material).not.toBe(near.body.material)
       for (const [language, Builder] of [['wgsl', T.WGSLNodeBuilder], ['glsl', T.GLSLNodeBuilder]] as const) {
         const { vertex, fragment } = buildStages(head, Builder)
         expect(vertex).toMatch(/vShowPackedBaseColor\s*=/)
         expect(fragment).toContain('vShowPackedBaseColor')
         expect(shaderScopeErrors(vertex, fragment, language)).toEqual([])
+        const suit = buildStages(near.body, Builder)
+        expect(shaderScopeErrors(suit.vertex, suit.fragment, language)).toEqual([])
+        expect(suit.vertex).toContain('reyPattern')
+        expect(far.body.geometry.hasAttribute('reyPattern')).toBe(false)
       }
     } finally {
       limit.mockRestore()

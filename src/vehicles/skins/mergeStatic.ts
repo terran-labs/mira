@@ -6,6 +6,12 @@ import {defineParam} from '../../../shared/params'
 
 /** Source materials packed into one merged draw, in `surfaceId` order. Read by the showroom shading. */
 export const mergedSurfaces=new WeakMap<T.Material,T.MeshStandardMaterial[]>()
+/** An authored finish follows its palette into the showroom. Its key separates
+ * programs, while every instance of that finish still shares one material. */
+export const packedFinishes=new WeakMap<readonly T.MeshStandardMaterial[],{
+  key:string
+  apply:(material:T.MeshStandardNodeMaterial)=>void
+}>()
 /** Module-cached geometries that outlive individual vehicles and must not be disposed by mergeStatic. */
 const sharedGeometries=new WeakSet<T.BufferGeometry>()
 export function markSharedGeometry<G extends T.BufferGeometry>(geometry:G):G { sharedGeometries.add(geometry); return geometry }

@@ -36,7 +36,7 @@ import { lightTwilightReadability } from '../../../shared/previewParams'
 import { effectiveQuality, graphicsLevel, vehicleShading } from '../../core/quality'
 import { hotExposureNode } from './hotExposure'
 import { luminousEnergyNode } from '../effects/energyTint'
-import { mergedSurfaces, paintFar, registerVehicleDetail, standardEmission } from './mergeStatic'
+import { mergedSurfaces, packedFinishes, paintFar, registerVehicleDetail, standardEmission } from './mergeStatic'
 import { forgetShowroomDraws, hasShowroomDraw, recordShowroomDraw } from './showroomCoverage'
 import { heatOwner } from './lavaGlow'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
@@ -1137,7 +1137,7 @@ const bumpNormalStepFn = Fn(([dhx, dhy, sx, sy, base, faceDir]: [N, N, N, N, N, 
  * three's BumpMapNode, but with true screen derivatives of a procedural height so the relief
  * keeps its physical depth at any zoom.
  */
-const bumpNormal = Fn(([height, base]: [N, N]) => {
+export const bumpNormal = Fn(([height, base]: [N, N]) => {
   // Derivatives stay in uniform control flow; skip Mikkelsen cross/dot/normalize on flat/distant pixels.
   const dhx = dFdx(height), dhy = dFdy(height)
   const sx = dFdx(positionView), sy = dFdy(positionView)
@@ -1816,6 +1816,7 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
       })(baseNormal, bumped, coat, paintControls().coatTexture)
     }
   }
+  if (useMergedPalette) packedFinishes.get(sources)?.apply(material)
   // A see-through double-sided tier (a cabin's glass) builds one shader for both of its passes,
   // and an opaque one the same shader as a front-sided part with the same look (bothSides.ts).
   oneProgramBothSides(material)
@@ -2221,7 +2222,7 @@ function signature(sources: readonly Standard[], merged: boolean, tier: number, 
       instanced ? 'instanced' : '', paintCanopy.value ? 'field' : 'glass', heated ? 'heat' : '',
       decorationIdOf(decorate), stator ? `stator:${stator.tip}` : '',
       m?.side ?? 0, m?.transparent ? 't' : '', m?.opacity ?? 1, m?.flatShading ? 'flat' : '',
-    ].join('|') + (interpolatePackedColor ? '|interpolatedBase' : '')
+    ].join('|') + (interpolatePackedColor ? '|interpolatedBase' : '') + (packedFinishes.get(sources)?.key ?? '')
   }
   if (merged && tier > 0 && canUseTyrePalette(sources, roles, accent)) {
     for (let i = 0; i < sources.length; i++) { void sources[i].roughness; void sources[i].metalness }
