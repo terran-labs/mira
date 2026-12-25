@@ -192,8 +192,9 @@ export function followCreatureTrip(plan: CreaturePlan, planKey: number, group: n
   if (!Number.isFinite(now)) return
   for (let entry = nextCreatureEvent(planKey, group, member, now); entry; entry = nextCreatureEvent(planKey, group, member, now)) {
     const agreed = entry.e, { trip } = state
-    // One this client has begun on its own already, before the room answered.
-    if (trip && agreed.from && trip.start === agreed.start) { entry.taken = true; continue }
+    // One it is on or past already: begun here before the room answered, or told again to somebody who has just
+    // reconnected. Left standing it would hold up those that follow it.
+    if (trip && agreed.start <= trip.start) { entry.taken = true; continue }
     if (agreed.after) {
       entry.taken = true
       const next = trip?.start === agreed.after ? creatureTrip(plan, agreed, trip) : undefined
