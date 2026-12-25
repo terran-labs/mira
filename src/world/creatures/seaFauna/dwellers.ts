@@ -14,11 +14,14 @@
  *
  * The octopus and its den are sculpted in the family's one
  * batch. The eels are one instanced draw per detail level, in the manner of the reef schools.
- * Everything here is opaque: it writes depth and needs no place in the water's draw order.
+ * The only transparent draw is the soft shade on the sand, below the water surface.
  */
 import * as THREE from 'three/webgpu'
 import { Fn, attribute, cameraViewMatrix, cos, float, normalize, sin, vec3, vec4 } from 'three/tsl'
 import { perlin } from '../../terrain/noise'
+import { nightVisNode } from '../../terrain/bioGlow'
+import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
+import { GroundShade } from '../groundShade'
 import { wrapCoord } from '../../../../shared/wrap'
 import type { TropicSeaPlan } from './world'
 import type { WorldPerson } from '../../people'
@@ -181,7 +184,7 @@ export type DwellerPlans = Pick<TropicSeaPlan, 'bed' | 'octopuses' | 'corals' | 
 
 /** Octopuses and eel colonies are sculpted before the batch is built, posed each frame. */
 export class ReefDwellers {
-  /** The eels' meshes, for the covered warm-up draw. */
+  /** The eels and the shade on the bed, for the covered warm-up draw. */
   readonly meshes: THREE.Mesh[] = []
   readonly eelGeometries: THREE.BufferGeometry[]
   /** Eels drawn in the last update, for the record. */
@@ -195,6 +198,9 @@ export class ReefDwellers {
   /** The sand coat's colours for each of an octopus's three levels. */
   private sand: Float32Array[] = []
   private readonly markings: THREE.DataTexture
+  private readonly shade: GroundShade
+  private bedX = 0
+  private bedZ = 0
 
   constructor(private readonly group: THREE.Group, private readonly coat: Coat, mobile: boolean) {
     this.markings = reefPaint(coat.palette.fur)
@@ -217,6 +223,19 @@ export class ReefDwellers {
     this.eelGeometries = ([0, 1, 2] as const).map(level => gardenEelGeometry(level))
     this.eelLevels = this.eelGeometries.map((g, l) => eelLevel(g, EEL_COLONIES * EELS_IN_COLONY, this.eelMaterial, `Garden eels level ${l}`))
     for (const level of this.eelLevels) { group.add(level.mesh); this.meshes.push(level.mesh) }
+    // The mantle and the web each obscure part of the sky. Lay both
+    // ellipses on the same plane as the arms, without resampling the bed.
+    this.shade = new GroundShade(this.octopuses.flatMap(() => [
+      { x: -.105, z: 0, long: .218, wide: .167, low: -.064, close: 1 },
+      { x: .025, z: 0, long: .32, wide: .294, low: -.055, close: .82 },
+    ]), (x,z) => bed.y + (x-this.bedX)*bed.sx + (z-this.bedZ)*bed.sz, mobile)
+    const shade = this.shade.mesh
+    shade.name = 'Octopus shade'
+    const material = shade.material as THREE.MeshBasicNodeMaterial
+    material.opacityNode = material.opacityNode!.mul(nightVisNode.oneMinus())
+    registerAcrossWater(shade, 'below')
+    group.add(shade)
+    this.meshes.push(shade)
   }
 
   /**
@@ -290,14 +309,19 @@ export class ReefDwellers {
     const wrapZ = (z: number): number => z + Math.round((view.z - z) / size) * size
     const far2 = (x: number, y: number, z: number): number => (x - view.x) ** 2 + (y - view.y) ** 2 + (z - view.z) ** 2
 
+    this.shade.begin()
     for (let i = 0; i < this.octopuses.length; i++) {
       const o = this.octopuses[i], d = plans.octopuses.dwellers[i]
-      if (!d || !(reach > 0)) { o.root.visible = o.den.visible = false; continue }
+      if (!d || !(reach > 0)) {
+        o.root.visible = o.den.visible = false
+        this.layShade(i, o)
+        continue
+      }
       const denX = wrapX(d.x), denZ = wrapZ(d.z)
       const d2 = far2(denX, d.y, denZ)
       if (!(d2 < (OCTOPUS_FAR * reach) ** 2)) o.root.position.set(denX, d.y, denZ)
       o.root.visible = o.den.visible = d2 < (OCTOPUS_FAR * reach) ** 2
-      if (!o.root.visible) { o.shy = 0; o.slot = -1; continue }
+      if (!o.root.visible) { o.shy = 0; o.slot = -1; this.layShade(i, o); continue }
       const level = d2 > (OCTOPUS_MID * reach) ** 2 ? 2 : d2 > (OCTOPUS_NEAR * reach) ** 2 ? 1 : 0
       o.root.userData.level = o.den.userData.level = level
       o.den.position.set(denX, d.y, denZ)
@@ -334,6 +358,7 @@ export class ReefDwellers {
         }
       }
       poseOctopus(o.root, o.joints, pose, d, t, o.x, o.z, 1 - away, bed, o.visitor)
+      this.layShade(i, o)
       // Dens and routes are on clear sand. A nearby shelf and exposed rock
       // darken the dapples slowly, even if the nearest coral suddenly changes.
       let stain = .47*smooth(Math.hypot(bed.sx,bed.sz)/.62)
@@ -344,6 +369,7 @@ export class ReefDwellers {
       if (dt > 0) o.rust += (stain - o.rust) * (1 - Math.exp(-Math.min(dt,.25)/3))
       this.tint(o, level, o.rust)
     }
+    this.shade.end()
 
     this.drawn = 0
     for (const level of this.eelLevels) level.count = 0
@@ -411,13 +437,22 @@ export class ReefDwellers {
     return this.eelGeometries.map(g => (g.getIndex()?.count ?? 0) / 3)
   }
 
+  private layShade(i: number, o: Octopus): void {
+    this.bedX = o.x; this.bedZ = o.z
+    this.shade.lay(i*2, o.root, 0, 0)
+    this.shade.lay(i*2+1, o.root, 0, 0)
+  }
+
   hide(): void {
+    this.shade.mesh.visible = false
     for (const o of this.octopuses) o.root.visible = o.den.visible = false
     for (const level of this.eelLevels) level.mesh.geometry.instanceCount = 0
     this.drawn = 0
   }
 
   dispose(): void {
+    unregisterAcrossWater(this.shade.mesh)
+    this.shade.dispose()
     for (const level of this.eelLevels) { this.group.remove(level.mesh); level.mesh.geometry.dispose() }
     for (const g of this.eelGeometries) g.dispose()
     this.eelMaterial.map?.dispose()

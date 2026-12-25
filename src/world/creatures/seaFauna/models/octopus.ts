@@ -78,10 +78,12 @@ function crown(j: OctopusJoints, coat: number, level: number, mobile: boolean) {
   const bones = Object.values(j)
   const count = [mobile ? 8 : 12, 8, 4][level], half = count / 2
   const positions: number[] = [], colors: number[] = [], slots: number[] = [], weights: number[] = [], indices: number[] = []
+  const uv: number[] = []
   const shares: Shares = new Map()
   function vertex(p: THREE.Vector3, tint: THREE.Color) {
     const n = positions.length / 3
     p.toArray(positions, positions.length)
+    uv.push(0, 0)
     tint.multiplyScalar(1.34).toArray(colors, colors.length)
     grip(shares, bones, slots, weights)
     shares.clear()
@@ -151,13 +153,23 @@ function crown(j: OctopusJoints, coat: number, level: number, mobile: boolean) {
       }
       return mean.multiplyScalar(1/sum)
     }
+    // The two rows follow the outer rims of the suckers. Use the same
+    // resting coordinates even where the small cups lose their geometry.
+    function rimAt(index: number, d: number, side: number, across: number) {
+      // Invert the distribution of the five cups below, staggered on one side.
+      const f = (1.4 - Math.sqrt(1.96 - 1.6*(d-.092)/.26)) / .8
+      uv[2*index] = -(1 + 5*f - .43*Math.max(0, side)) / 10
+      uv[2*index+1] = across
+      return index
+    }
     const ring = (d: number, row: number) => Array.from({length:count}, (_, i) => {
       const base = row === 0
-      if (base && (i === 0 || i === half)) return web[(k + (i === half ? 1 : 0)) % 8]
+      if (base && (i === 0 || i === half)) return rimAt(web[(k + (i === half ? 1 : 0)) % 8], d, 0, 0)
       const a = Math.PI * (i/half - .5), top = Math.cos(a), side = Math.sin(a)
       const r = radius(d)
       const p = point(d, r*top*(top < 0 ? .87 : 1), r*side*(base ? 1.12 : 1))
-      return onArm(p, level === 2 ? patch(row,a) : pigment(d,p,top,side))
+      const index = onArm(p, level === 2 ? patch(row,a) : pigment(d,p,top,side))
+      return rimAt(index, d, side, (top-.12)*r)
     })
     let prev = ring(.055,0)
     above.push(...prev.slice(0, half))
@@ -174,7 +186,7 @@ function crown(j: OctopusJoints, coat: number, level: number, mobile: boolean) {
       }
     }
     const end = point(.4,0,0)
-    cap(prev, onArm(end, dapple(end,coat)))
+    cap(prev, rimAt(onArm(end, dapple(end,coat)), .4, 0, 0))
 
     // Trade every other small sucker for a round rim. Seat the lip just
     // above the underside, following its curve across the width of the cup.
@@ -190,14 +202,15 @@ function crown(j: OctopusJoints, coat: number, level: number, mobile: boolean) {
           const u = width*size*Math.sin(a), v = width*size*Math.cos(a)
           const w = side*.43*r + u*.9, local = radius(d+v)
           const skin = .87 * Math.sqrt(Math.max(0, local*local - w*w))
-          row.push(onArm(point(d+v, -skin-rise*r, w), shade.clone()))
+          const index = onArm(point(d+v, -skin-rise*r, w), shade.clone())
+          row.push(rimAt(index, d+v, side, .76*r - side*w))
         }
         return row
       }
       const foot = disk(-.13, 1.04, rim)
       const lip = disk(.13, .95, pearl)
       bridge(foot, lip)
-      cap(lip, onArm(point(d, -.825*r, side*.43*r), rim.clone()))
+      cap(lip, rimAt(onArm(point(d, -.825*r, side*.43*r), rim.clone()), d, side, .33*r))
     }
   }
 
@@ -243,7 +256,7 @@ function crown(j: OctopusJoints, coat: number, level: number, mobile: boolean) {
   const g = new THREE.BufferGeometry()
   g.setAttribute('position', new THREE.Float32BufferAttribute(positions,3))
   g.setAttribute('color', new THREE.Float32BufferAttribute(colors,3))
-  g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(positions.length/3*2),2))
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv,2))
   g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(slots,4))
   g.setAttribute('skinWeight', new THREE.Float32BufferAttribute(weights,4))
   g.setIndex(indices)

@@ -1,9 +1,12 @@
 import * as THREE from 'three/webgpu'
-import { Fn, If, texture, uv, vec2, vec3 } from 'three/tsl'
+import { Fn, If, float, fract, length, smoothstep, texture, uniform, uv, vec2, vec3 } from 'three/tsl'
+import { whaleSharkGlow } from '../../../../../shared/whaleSharkParams'
+import { bioSwell, nightBloomNode, nightVisNode } from '../../../terrain/bioGlow'
+import { LOOK_NAMES } from '../../../terrain/palettes'
+import { seaTint } from '../../../water/whaleSharks/WhaleSharks'
 import { smooth } from '../../worldFauna/sculpt'
 
-// Negative U below -1 marks the distant eye. Every other part of the
-// shared batch keeps its vertex colours.
+// Below -1 is the distant eye. The interval (-1, 0) belongs to the arms.
 const size = 80
 
 export function reefPaint(material: THREE.MeshStandardNodeMaterial) {
@@ -25,6 +28,23 @@ export function reefPaint(material: THREE.MeshStandardNodeMaterial) {
     const tint = vec3(1).toVar()
     If(p.x.lessThan(-1), () => { tint.assign(texture(map,at).grad(dx,dy).rgb) })
     return tint
+  })()
+  // Only the rims carry light. Their coordinates are bound to the skin,
+  // so a curl, a colour change and a different mesh all keep the same row.
+  const glow = uniform(whaleSharkGlow.value).onFrameUpdate(() => whaleSharkGlow.value)
+  const hue = vec3(...seaTint(LOOK_NAMES.indexOf('archipelago')))
+  material.emissiveNode = Fn(() => {
+    const p = uv(), cup = p.x.mul(-10).toVar()
+    const light = vec3(0).toVar()
+    If(nightVisNode.greaterThan(0).and(cup.greaterThan(.5)).and(cup.lessThan(5)), () => {
+      const along = fract(cup.add(.5)).sub(.5).mul(.065)
+      const radius = length(vec2(along, p.y))
+      const dot = float(1).sub(smoothstep(.004, .016, radius))
+      const strength = float(1).sub(smoothstep(1, 4.6, cup))
+      const breath = bioSwell(float(.43), cup.mul(.15)).mul(.14).add(.18)
+      light.assign(hue.mul(dot).mul(strength).mul(breath).mul(glow).mul(nightVisNode).mul(nightBloomNode))
+    })
+    return light
   })()
   return map
 }
