@@ -81,6 +81,13 @@ try {
             ...(mark && mark.width > 0 && mark.height > 0 ? [{ left: mark.x, top: mark.y, right: mark.x + mark.width, bottom: mark.y + mark.height }] : []),
           ]
           for (const chip of shown) {
+            // A name leaving its place fades out where it stands and is never cut, even when a
+            // planet comes over it (Shell.ts oldSafe, 22 December 2026, for the owner's "I hate how
+            // they flash in and out"). Setting the clock here throws every planet to a new place
+            // in one frame, so such a name can lie over one until its fade ends. That is not a
+            // name shown over a planet: as in `measure` above, shown means half opacity or more,
+            // and a name the shell has marked as leaving is not shown at any opacity (#1129).
+            if (chip.classList.contains('is-reflowing') || Number(getComputedStyle(chip).opacity) < 0.5) continue
             const place = visible.find(p => p.id === chip.dataset.world)
             const rect = chip.querySelector('.galaxy-caption-text').getBoundingClientRect()
             if (captionClearance(rect, place, visible, galaxy.sunScreen) < 0) throw Error(`Foreground crosses ${place.id} at ${t}s`)
