@@ -4,12 +4,14 @@
  *
  * The bugs this catches: a wall in the opening of a public room shuts the door for everybody; a piece
  * left out for the arch is still drawn, so a driver goes through a wall they can see, or still solid,
- * so they hit one they cannot; a piece is taken out of somebody's build for good; and one that comes
- * back when the arch goes lands on a car parked in the way.
+ * so they hit one they cannot; a piece is taken out of somebody's build for good; its builder finds a
+ * wall gone and nothing says why, or cannot be rid of it; one that comes back when the arch goes lands
+ * on a car parked in the way; and a piece set on one the ground has moved is left floating over it.
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { Room } from '../../server/room'
+import { buildEveryone } from '../../shared/buildState'
 import { params } from '../../shared/params'
 import { BuildMode, type BuildHost } from '../../src/build/BuildMode'
 import { PIECE_KINDS, PlacementCache, pieceRadius, seabedDome, serializeSave, type BuildPiece } from '../../src/build/playerBase'
@@ -54,7 +56,10 @@ class El {
   setAttribute() {} addEventListener() {} contains() { return false } blur() {} remove() {}
   getBoundingClientRect() { return { left: 0, top: 0, width: 1, height: 1 } }
 }
-interface Inside { hint: El; tool: string; choose(kind: unknown): void; pick: () => unknown; standing(): readonly BuildPiece[] }
+interface Inside {
+  hint: El; primary: El; tool: string; choose(kind: unknown): void; pickUp(tool: string): void
+  pick: () => unknown; pointer: { x: number; y: number }; standing(): readonly BuildPiece[]
+}
 
 /** Whose page is running: their storage and their frames. */
 let page: { store: Map<string, string>; frames: (() => void)[] }
@@ -67,12 +72,12 @@ function player(mine: Stands, saved: readonly BuildPiece[] = [], arch: () => Arc
   const own = { store: new Map<string, string>(), frames: [] as (() => void)[] }
   if (saved.length) own.store.set(`mira.build.v1:${KEY}`, serializeSave({ v: 1, n: 90, pieces: saved }))
   const on = <T>(run: () => T): T => { const was = page; page = own; try { return run() } finally { page = was } }
-  const now = { arch, open: false, vehicle: { x: 900, y: GROUND + 1, z: 900 }, placements: [] as readonly SpaceBasePlacement[] }
+  const now = { arch, open: false, ground: GROUND, vehicle: { x: 900, y: GROUND + 1, z: 900 }, placements: [] as readonly SpaceBasePlacement[] }
   const rebuilt: (() => void)[] = [], copy = new RoomBuild()
   let net: ReturnType<typeof joinRoom> | null = null
   const host: BuildHost = {
     canvas: new El() as never, camera: new THREE.PerspectiveCamera(), room: copy,
-    heightAt: () => GROUND, liquidHeightAt: () => -Infinity, look: () => 0, worldKey: () => KEY, playing: () => true, touch: () => false,
+    heightAt: () => now.ground, liquidHeightAt: () => -Infinity, look: () => 0, worldKey: () => KEY, playing: () => true, touch: () => false,
     setPlayerBases: placements => { now.placements = placements; mine.system.setPlayerBases(placements) }, setPreview: () => {}, movePreview: () => {},
     onWorldRebuilt: run => { rebuilt.push(run); return () => {} }, card: () => {}, cardOpen: () => now.open,
     buildCamera: () => {}, buildCameraHolds: () => true, moveCamera: () => {}, aimCamera: () => {},
@@ -90,14 +95,23 @@ function player(mine: Stands, saved: readonly BuildPiece[] = [], arch: () => Arc
     wait: (ms: number) => { for (let t = 0; t < ms; t += 50) { vi.advanceTimersByTime(50); frame() } },
     /** The arch turned on or off, which makes the ground again. */
     turn: (to: ArchSite | null) => { now.arch = () => to; on(() => { for (const run of rebuilt) run() }) },
-    /** The card open with a landing pad in hand, the cursor on the ground at a place. */
-    aim: (x: number, z: number) => {
+    /** The card open with a landing pad or another tool in hand, the cursor on the ground at a place. */
+    aim: (x: number, z: number, tool = 'place') => {
       now.open = true; frame()
-      if (inside.tool !== 'place') on(() => inside.choose(PIECE_KINDS.find(k => k.id === 'pad')))
+      if (inside.tool !== tool) on(() => tool === 'place' ? inside.choose(PIECE_KINDS.find(k => k.id === 'pad')) : inside.pickUp(tool))
       inside.pick = () => ({ x, y: GROUND, z })
       frame()
     },
     act: () => on(() => mode.act()),
+    undo: () => on(() => mode.undo()),
+    /** The card open with a kind of piece in hand, the camera and the cursor really on a place in the world. */
+    look: (kind: string, x: number, y: number, z: number) => {
+      host.camera.position.set(x, y + 60, z + 40); host.camera.lookAt(x, y, z)
+      inside.pointer = { x: 0.5, y: 0.5 }
+      now.open = true; frame()
+      on(() => inside.choose(PIECE_KINDS.find(k => k.id === kind)))
+      frame()
+    },
     join: (room: Room, name: string) => { on(() => { net = joinRoom(room, name, true, `${name}-token-0123456789abcdef`, copy, name.slice(0, 1).repeat(32)) }) },
     drawn: () => {
       group.updateMatrixWorld(true)
@@ -131,7 +145,7 @@ afterEach(() => {
   for (const mode of modes.splice(0)) mode.dispose()
   for (const w of worlds) w.system.dispose()
   vi.useRealTimers(); vi.unstubAllGlobals()
-  params.set(seabedDome.def.id, seabedDome.def.default)
+  for (const p of [seabedDome, buildEveryone]) params.set(p.def.id, p.def.default)
 })
 
 describe('what a player built where the way through the arch is', () => {
@@ -169,14 +183,55 @@ describe('what a player built where the way through the arch is', () => {
     expect(me.solid()).toEqual(ALL)
   })
 
-  it('is told to them once, in a card they have open', () => {
-    const me = player(worlds[0], PIECES, () => ARCH)
+  it('is told to them every time they open the card, and hides no other line', () => {
+    const me = player(worlds[0], PIECES)
+    // The hills rose under the build as well, and the card has that to say too.
+    me.now.ground = GROUND + 2
+    me.turn(ARCH)
     const reads = () => { me.now.open = true; me.frame(); return me.inside.hint.textContent }
-    expect(reads()).toBe(ARCH_WAY_OPEN)
+    expect(reads()).toContain('The ground here has changed')
+    me.wait(5000)
+    expect(me.inside.hint.textContent).toBe(ARCH_WAY_OPEN)
     me.wait(6000)
-    expect(me.inside.hint.textContent).not.toBe(ARCH_WAY_OPEN)
-    me.now.open = false; me.frame()
-    expect(reads()).not.toBe(ARCH_WAY_OPEN)
+    expect(me.inside.hint.textContent, 'later on').not.toBe(ARCH_WAY_OPEN)
+    for (const time of ['a second time', 'a third time']) {
+      me.now.open = false; me.frame()
+      expect(reads(), time).toBe(ARCH_WAY_OPEN)
+      me.wait(6000)
+    }
+  })
+
+  it('is told to them on its place whatever is in hand, and can be taken away there', () => {
+    const me = player(worlds[0], PIECES, () => ARCH)
+    for (const tool of ['place', 'land', 'erase']) {
+      me.aim(AX, AZ, tool)
+      me.wait(6000)
+      expect(me.inside.hint.textContent, tool).toBe(ARCH_WAY_OPEN)
+    }
+    me.aim(BESIDE, AZ, 'erase')
+    expect(me.inside.hint.textContent, 'on one that stands').not.toBe(ARCH_WAY_OPEN)
+    me.aim(AX, AZ, 'erase')
+    expect(me.inside.primary.disabled).toBe(false)
+    me.act()
+    expect(ids(me.mode.pieces)).toEqual([2, 3, 4])
+    me.frame()
+    expect(me.inside.hint.textContent, 'once it is gone').not.toBe(ARCH_WAY_OPEN)
+    // Undo gives it back to the build. It still does not stand.
+    me.undo()
+    expect(ids(me.mode.pieces)).toEqual(ALL)
+    expect(me.drawn()).toEqual(CLEAR)
+    expect(me.solid()).toEqual(CLEAR)
+  })
+
+  it('lends its height to no piece set down beside it', () => {
+    const stands = (saved: BuildPiece[]) => {
+      const me = player(worlds[0], saved, () => ARCH)
+      me.aim(BESIDE, AZ); me.act()
+      return me.mode.pieces.at(-1)!.y
+    }
+    const inWay: BuildPiece = { ...pad(1, BESIDE - 20, AZ, GROUND + 2), g: 1 }
+    expect(pieceInArchWay(ARCH, inWay, WORLD, SIZE)).toBe(true)
+    expect(stands([inWay])).toBe(stands([]))
   })
 
   it('cannot be set down there, and can be just beside it', () => {
@@ -204,6 +259,30 @@ describe('what a player built where the way through the arch is', () => {
     expect(new Set(guest.mode.pieces.map(p => p.x)), 'the room has both').toEqual(new Set([AX, BESIDE]))
     expect(guest.drawn()).toEqual(CLEAR)
     expect(guest.solid()).toEqual(CLEAR)
+    // It is the other player's, so it is not this one's to take away, though everybody may build here.
+    params.set(buildEveryone.def.id, true)
+    guest.aim(AX, AZ, 'erase')
+    expect(guest.inside.hint.textContent).toMatch(/built this\. Only they/)
+    guest.act()
+    guest.wait(300); old.wait(300)
+    expect(guest.mode.pieces).toHaveLength(2)
+    expect(old.mode.pieces).toHaveLength(2)
+  })
+})
+
+describe('a piece the ground has moved, with a car parked on it', () => {
+  it('is built on at the height it will have, and both meet once the car has gone', () => {
+    const me = player(worlds[0], [PIECES[3]]), heights = () => me.inside.standing().map(p => p.y)
+    me.now.vehicle = { x: BESIDE - 9, y: GROUND + 1, z: AZ }
+    me.now.ground = GROUND - 2
+    me.turn(null)
+    expect(heights(), 'still under the car').toEqual([GROUND])
+    const floor = GROUND - 2 + PIECE_KINDS.find(k => k.id === 'pad')!.tops![0].y
+    me.look('spire', BESIDE + 8, floor, AZ)
+    me.act()
+    me.now.vehicle = { x: 900, y: GROUND + 1, z: 900 }
+    me.wait(500)
+    expect(heights()).toEqual([GROUND - 2, floor])
   })
 })
 

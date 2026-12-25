@@ -320,7 +320,13 @@ export class BuildMode {
   private seats: Seats | null = null
   /** Pieces the ground has moved since the card last said so. */
   private reseatedCount = 0
-  /** Something this player built is left out for the arch, and the world they were last told so in. Only for the telling (clearOfArch). */
+  /**
+   * The build without what is left out for the arch (clearOfArch), each piece where it is to stand once
+   * nobody is parked on it. A piece in hand goes onto and beside these. Set by apply, and the pieces
+   * themselves when nothing is left out.
+   */
+  private mayStand: readonly BuildPiece[] = []
+  /** Something this player built is left out for it, and the world they have been told so in since they opened the card. */
   private outForArch = false
   private toldOfArch = ''
   /** What others in the room have changed since `takeUp` last ran. */
@@ -755,9 +761,10 @@ export class BuildMode {
   /** Set the pieces in hand in the world. */
   private apply(arrive?: BaseArrivalCue): void {
     this.changes++
+    this.mayStand = this.clearOfArch(this.now.p)
     this.held = this.waiting()
-    const standing = this.standing(), clear = new Set(this.clearOfArch(this.now.p))
-    this.outForArch = this.now.p.some(p => !clear.has(p) && !this.makers.has(p))
+    const standing = this.standing(), may = new Set(this.mayStand)
+    this.outForArch = this.now.p.some(p => !may.has(p) && !this.makers.has(p))
     this.host.setPlayerBases(this.shown ? this.cache.placements({ v: 1, n: 0, pieces: standing }, this.world()) : [], arrive)
     // Air in every seabed dome that is drawn, in the same step as its glass (dryPocket.ts).
     setDryPockets(this.shown && seabedDome.value ? seabedPockets(standing) : [], this.size)
@@ -812,17 +819,16 @@ export class BuildMode {
    * with one the ground has moved still where it was, under whoever is on it.
    */
   private standing(): readonly BuildPiece[] {
-    const all = this.clearOfArch(this.now.p)
-    if (!this.held.size) return all
+    if (!this.held.size) return this.mayStand
     const from = movedFrom(this.placed ?? [], this.now.p)
-    return all.flatMap(p => this.held.has(p.id) ? from.get(p) ?? [] : p)
+    return this.mayStand.flatMap(p => this.held.has(p.id) ? from.get(p) ?? [] : p)
   }
 
   /**
    * These pieces without any that would stand in the way through the arch: the same list where there is
    * none. propose refuses the spot, so this is for a piece from before the arch was turned on or from
-   * an altered client. Asked afresh each time: when the arch goes such a piece is new to the world,
-   * and waits like any other for a vehicle where it goes (waiting).
+   * an altered client. Asked afresh by every apply: when the arch goes such a piece is new to the
+   * world, and waits like any other for a vehicle where it goes (waiting).
    */
   private clearOfArch(pieces: readonly BuildPiece[]): readonly BuildPiece[] {
     const arch = this.host.arch?.()
@@ -998,11 +1004,12 @@ export class BuildMode {
     // where the ground, the water and the course clock all look for it.
     const gx = wrapCoord(spot.x, size), gz = wrapCoord(spot.z, size)
 
-    // The level tops of what is already built.
+    // The level tops of what is already built, at the heights they are to have: one the ground has moved
+    // is still drawn where it was while somebody is parked on it.
     let best: Hit | null = null
     let bestT = ground
     if (!groundOnly) {
-      for (const piece of this.placed ?? this.now.p) {
+      for (const piece of this.mayStand) {
         for (const top of pieceTops(piece)) {
           const t = levelUnder(ray, bend, top.y, spot)
           if (t >= bestT) continue
@@ -1154,7 +1161,7 @@ export class BuildMode {
   private waiting(bots = this.host.bots?.() ?? []): ReadonlySet<number> {
     if (!this.shown || !this.placed) return new Set()
     const own = this.host.vehicle?.()
-    return piecesToHold(this.placed, this.clearOfArch(this.now.p), [...(own ? [own] : []), ...bots], this.size, (x, z) => this.host.heightAt(x, z))
+    return piecesToHold(this.placed, this.mayStand, [...(own ? [own] : []), ...bots], this.size, (x, z) => this.host.heightAt(x, z))
   }
 
   /** Lets waiting pieces in as their ground clears, and says in the card what they wait for. */
@@ -1208,7 +1215,7 @@ export class BuildMode {
     // to it, or the hill would come up through this one. A height the player chose gives way by less than a step.
     const near = this.lift ? 0.6 : JOIN
     let y = set
-    for (const other of this.now.p) {
+    for (const other of this.mayStand) {
       if (!other.g || pieceKind(other.k)?.form || Math.abs(other.y - set) >= JOIN) continue
       if (Math.hypot(wrapDelta(x, other.x, this.size), wrapDelta(z, other.z, this.size)) >= pieceRadius(other) + radius + 1) continue
       if (other.y < set - SUNK) { if (!this.lift) this.above = this.host.liquidKindAt?.(x, z) ? 'waves' : 'ground'; continue }
@@ -1256,9 +1263,12 @@ export class BuildMode {
       this.renderPlants()
       if (this.reseatedCount) this.refuse(`The ground here has changed since you built. ${this.reseatedCount === 1 ? 'One piece' : `${this.reseatedCount} pieces`} moved up or down to stand on it.`)
       this.reseatedCount = 0
+      this.toldOfArch = ''
       this.renderState()
     }
-    if (this.opened && this.outForArch && this.toldOfArch !== this.key) { this.toldOfArch = this.key; this.refuse(ARCH_WAY_OPEN) }
+    if (this.notice && performance.now() >= this.notice.until) this.notice = null
+    // Every time the card is opened, once any other line has had its time: neither is lost.
+    if (this.opened && this.outForArch && this.toldOfArch !== this.key && !this.notice) { this.toldOfArch = this.key; this.refuse(ARCH_WAY_OPEN) }
     // The player went to another camera by its own key: that is the build camera off.
     if (this.flying && !this.host.buildCameraHolds()) this.fly(false)
     this.runCourse(playing)
@@ -1928,11 +1938,12 @@ export class BuildMode {
           : this.kind.seabed ? `${touch ? 'Tap' : 'Point at'} open sea at least ${Math.ceil(seabedDepthNeeded(waterWaveHeight.value))} m deep.`
           : touch ? 'Tap the ground, a deck or a roof.' : 'Point at the ground, a deck or a roof.'
     }
+    // Nothing is drawn where a piece is left out for the arch, so this says why, whatever is in hand. The
+    // remove tool still takes it away, and says whose it is when it is not this player's.
+    const under = this.mayStand.length < this.now.p.length ? this.pieceUnder(hit) : null
+    if (under && !this.mayStand.includes(under) && !(this.tool === 'erase' && this.rule)) text = ARCH_WAY_OPEN
     if (this.canEdit && this.described) { name = this.described.name; text = this.described.blurb }
-    if (this.notice) {
-      if (performance.now() < this.notice.until) text = this.notice.text
-      else this.notice = null
-    }
+    if (this.notice) text = this.notice.text
     const state = `${name}|${text}|${action}|${can}`
     if (state === this.lastHint) return
     this.lastHint = state
