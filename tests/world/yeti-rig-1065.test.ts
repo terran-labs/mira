@@ -5,7 +5,8 @@ import { YETI_FAMILY, YETI_RIDER } from '../../src/world/creatures/glacialFauna/
 import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
 import { joint, materials, randomStream } from '../../src/world/creatures/worldFauna/sculpt'
-import { newCreaturePose, settlePose, standPose } from '../../src/world/creatures/pose'
+import { turnOnSpot } from '../../src/world/creatures/plan'
+import { newCreaturePose, settlePose, standPose, walkPose } from '../../src/world/creatures/pose'
 import { applyCreaturePose, applyCreatureLegs, trunkHeight } from '../../src/world/creatures/rig'
 import { carryPose, ride } from '../../src/world/creatures/glacialFauna/yetiCarry'
 import { campHands, foldKnees, palmPad, restHands } from '../../src/world/creatures/glacialFauna/yetiHands'
@@ -508,6 +509,48 @@ describe('Yeti skin', () => {
     expect(Math.abs(a.y - ground(a.x, a.z))).toBeLessThan(.002)
     expect(a.distanceTo(b)).toBeLessThan(.002)
     dispose()
+  })
+
+  it('keeps the heel and toes continuous when a turn interrupts sitting down', () => {
+    const { y, member, dispose } = model()
+    const pose = newCreaturePose(2), look = yetiLookAtRest()
+    const ground = (x: number, z: number) => .12 * x - .08 * z
+    const turn = turnOnSpot(member.spec, 0, 0, 1, 0, 0, 1, 0)!
+    try {
+      for (const [side, leg] of y.bones.limbs.entries()) {
+        // Hold a real walking step in mid air. A second vehicle can ask for
+        // a turn at any point while the walker settles back into its seat.
+        let into = 0
+        for (; into < turn.move; into += .01) {
+          walkPose(member, turn, into, member, ground, pose)
+          if (pose.feet[side].swing >= .5) break
+        }
+        expect(pose.feet[side].lift).toBeGreaterThan(0)
+        const last = new THREE.Vector3(), p = new THREE.Vector3()
+        const previous = new THREE.Quaternion(), q = new THREE.Quaternion()
+        let distance = 0, angle = 0
+        for (let i = 0; i <= 1024; i++) {
+          walkPose(member, turn, into, member, ground, pose)
+          settlePose(member, ground, pose)
+          look.sit = 1 - Math.abs(i / 512 - 1)
+          y.posture(pose, member, look, ground)
+          applyCreaturePose(y.rig, member, pose)
+          y.animate(0, look)
+          applyCreatureLegs(y.rig, member, pose)
+          foldKnees(y.bones, member.spec.species.legs, look.sit)
+          leg.cannon.getWorldPosition(p)
+          leg.toes.getWorldQuaternion(q)
+          if (i) {
+            distance = Math.max(distance, last.distanceTo(p))
+            angle = Math.max(angle, previous.angleTo(q))
+          }
+          last.copy(p)
+          previous.copy(q)
+        }
+        expect(distance).toBeLessThan(.02)
+        expect(angle).toBeLessThan(.05)
+      }
+    } finally { dispose() }
   })
 
   it.each([0, .13, -.2])('keeps each planted foot still through a sit on gradient %s', slope => {

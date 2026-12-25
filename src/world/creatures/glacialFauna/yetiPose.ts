@@ -19,13 +19,18 @@ function sitDown(pose: CreaturePose, scale: number, tall: number, sit: number, g
   for (const [i, foot] of pose.feet.entries()) {
     const progress = smooth(sit, .18 + .36*i, .54 + .36*i)
     if (!progress) continue
+    // A detour can start while this foot is still stepping into its seat.
+    // Lift and toe pitch follow the same arc on either side of mid swing.
+    // Blend that arc so the walking phase wrapping from 1 to 0 is harmless.
+    const arc = Math.min(foot.swing, 1 - foot.swing)
+    const clearance = ground && !foot.stance ? foot.y - ground(foot.x, foot.z) : foot.lift
     const step = .67 * scale * progress
     foot.x += pose.hx * step
     foot.z += pose.hz * step
-    foot.swing = progress === 1 ? 0 : progress
+    foot.swing = progress === 1 ? 0 : progress + arc * Math.max(0, 1 - 2 * progress)
     foot.stance = progress === 1 ? 1 : 0
-    foot.lift = 0
-    if (ground) foot.y = ground(foot.x, foot.z)
+    foot.y = ground ? ground(foot.x, foot.z) + clearance * (1 - progress) : foot.y - progress * foot.lift
+    foot.lift *= 1 - progress
   }
 }
 
