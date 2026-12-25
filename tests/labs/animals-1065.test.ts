@@ -18,6 +18,9 @@ it('has an entry for every family the game can mount', () => {
 
 const seen = (node: THREE.Object3D) => { for (let up: THREE.Object3D | null = node; up; up = up.parent) if (!up.visible) return false; return true }
 
+/** Those that stand on the ground and also fly or swim. */
+const STANDS_AND_NOT = ['burrowing-owl', 'golden-eagle', 'penguin-swimming', 'painted-turtle', 'mire-walker'].map(id => ANIMALS.find(animal => animal.id === id)!)
+
 describe('on the stand', () => {
   const stood: Model[] = []
   afterAll(() => { for (const model of stood) model.dispose?.() })
@@ -47,6 +50,27 @@ describe('on the stand', () => {
         for (const name of own) expect(name).toMatch(new RegExp(`, ${value} `))
         for (const name of coats()) expect([animal.body, ...animal.beside ?? []]).toContain(name.split(', ')[0])
       }
+    }
+  })
+
+  // The picture is framed once, on the first thing it does. The burrowing owl's was its flight, and on its mound it then
+  // stood just below the picture: the page showed the mounds and nobody on them.
+  it.each(STANDS_AND_NOT)('$name stays in the picture, on its feet and off them', animal => {
+    const model = standAnimal(animal), at = new THREE.Vector3(), box = new THREE.Box3()
+    stood.push(model)
+    const [pose] = model.choices!()
+    for (const { value } of pose.options) {
+      pose.set(value)
+      model.update!(1 / 60)
+      model.object.updateMatrixWorld(true)
+      box.makeEmpty()
+      model.object.traverse(node => {
+        const mesh = node as THREE.SkinnedMesh
+        if (!mesh.isSkinnedMesh || !seen(mesh) || !mesh.name.startsWith(`${animal.body}, `)) return
+        const placed = skinPlacer(mesh, new THREE.Matrix4())
+        for (let i = 0; i < mesh.geometry.attributes.position.count; i += 3) box.expandByPoint(placed(i, at))
+      })
+      expect(box.getCenter(at).length(), value || 'each in turn').toBeLessThan(model.radius!)
     }
   })
 

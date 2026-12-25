@@ -204,7 +204,7 @@ const dry = (id: string, name: string, world: string, body: string, role: Role, 
   id, name, world, family: 'drylands-cast', body, lives: 'land', beside: world === 'badlands' && role !== 'west' ? ['Burrow town'] : [], ...more,
   life(family) {
     const { frame } = (family.cast as DrylandsHandle).animals.find(each => each.role === role)!
-    return seen(family, day(), () => settled(frame.look, names, otherwise), more.together ? undefined : 32)
+    return seen(family, day(), () => { const does = settled(frame.look, names, otherwise); return does && does === names.flight ? { does, afoot: false } : does }, more.together ? undefined : 32)
   },
 })
 const mire = (id: string, name: string, body: string, still: string, beside: string[] = []): Animal => ({

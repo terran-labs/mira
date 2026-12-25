@@ -139,7 +139,8 @@ export function momentsOf(life: Life): Moment[] {
   close(life.cycle)
   const first = [...found.values()].sort((a, b) => rank(a.name) - rank(b.name) || a.at - b.at)
   const shown = first.map(each => ({ ...each, lasts: Math.min(SHOWN, each.lasts) }))
-  return life.whole ? [...shown, { name: 'Its whole round', at: 0, lasts: life.whole }] : shown
+  // A round that is partly on the wing is watched as a flight is: the picture goes up with the animal.
+  return life.whole ? [...shown, { name: 'Its whole round', at: 0, lasts: life.whole, afoot: shown.some(each => each.afoot === false) ? false : undefined }] : shown
 }
 const ORDER = ['Flying', 'Swimming', 'Looking about', 'Keeping watch', 'Sitting', 'Resting', 'Walking']
 /** A thing it does, as an address spells it. */
@@ -260,6 +261,12 @@ export function standAnimal(animal: Animal): Model {
   const { apart = 0 } = animal, heights = apart ? [apart, ...HEIGHTS.filter(each => each > apart)] : HEIGHTS
   let live: Live, now = 0, left = 0, height = heights[0], bob = 0
   let level = 0, phone = false, night = false, chosen = '', showing = 0
+  /**
+   * What the picture was framed on: on its feet or not, and how high its body then was over what the stand keeps to,
+   * metres. `lift` is what a pose on another footing adds, so that the body stays where the picture is. An owl framed on
+   * the wing once sat on its mound just below the picture, and the stand looked empty.
+   */
+  let framed: { afoot: boolean; over: number } | undefined, lift = 0
   const land = animal.lives === 'land'
   let patch: Patch | undefined
 
@@ -305,18 +312,26 @@ export function standAnimal(animal: Animal): Model {
     live.camera.updateMatrixWorld()
     play(0); play(1); watch(.05)
     while (now < moment.at) { step(.05); watch(.05) }
+    placeOf(live.root, live.scene, place)
+    const { afoot, over } = footing(moment)
+    lift = framed && framed.afoot !== afoot ? over - framed.over : 0
     settleLevel()
+  }
+  /** Whether it is on its feet, the height the stand keeps to, and how far over that its body is: for the animal at `place`. */
+  function footing(moment: Moment) {
+    const afoot = moment.afoot ?? land
+    const y = afoot ? Math.max(live.sampler.heightAt(place.x, place.z), floor(animal)) : moment.level ?? place.y
+    return { afoot, y, over: place.y - y }
   }
   /** Nobody else on the stand, and the stand under the animal. */
   function pose() {
     for (const { node, ours } of live.drawn) if (!ours) node.visible = false
     placeOf(live.root, live.scene, place, turn)
     facing.set(1, 0, 0).applyQuaternion(turn)
-    const moment = live.moments[showing], afoot = moment.afoot ?? land
-    const y = afoot ? Math.max(live.sampler.heightAt(place.x, place.z), floor(animal)) : moment.level ?? place.y
+    const { afoot, y } = footing(live.moments[showing])
     // Facing whoever opens the page, a little to one side.
     spin.rotation.y = Math.PI * (animal.side ? .5 : 1) + Math.atan2(facing.z, facing.x)
-    shift.position.set(-place.x, -y, -place.z)
+    shift.position.set(-place.x, -y - lift, -place.z)
     if (patch) patch.mesh.visible = afoot
     if (afoot) patch?.lay(place.x, y, place.z)
   }
@@ -339,6 +354,7 @@ export function standAnimal(animal: Animal): Model {
     const at = skinPlacer(mesh, new THREE.Matrix4())
     for (let i = 0; i < mesh.geometry.attributes.position.count; i += 3) box.expandByPoint(at(i, corner))
   }
+  framed = footing(live!.moments[showing])
   if (box.isEmpty()) box.setFromCenterAndSize(new THREE.Vector3().setFromMatrixPosition(into), new THREE.Vector3(1, 1, 1))
   const radius = box.getSize(corner).length() * .5
   object.position.copy(box.getCenter(corner)).negate()
