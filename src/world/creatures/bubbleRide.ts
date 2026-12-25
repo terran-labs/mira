@@ -434,7 +434,8 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
     const want = Math.min(speed, brakes(gap, GETS, dt), Math.max(EDGES * Math.sqrt(goat.scale), ride.holds - at.speed)) / Math.max(1e-9, gap), dx = gx * want - ride.vx, dz = gz * want - ride.vz, was = Math.hypot(ride.vx, ride.vz), part = Math.min(1, GETS * dt / Math.max(1e-9, Math.hypot(dx, dz)))
     ride.vx += dx * part; ride.vz += dz * part
     const fast = Math.hypot(ride.vx, ride.vz)
-    if (gap <= fast * dt && was <= 1.5 * GETS * dt) { ride.x += gx; ride.z += gz; ride.vx = ride.vz = 0 } else { ride.x += ride.vx * dt; ride.z += ride.vz * dt }
+    // It stops there when that is no more than a frame's braking, or an eighth over: its next would take it past.
+    if (gap <= fast * dt && gap <= 1.01 * GETS * dt * dt && was <= gap / dt + 1.13 * GETS * dt) { ride.x += gx; ride.z += gz; ride.vx = ride.vz = 0 } else { ride.x += ride.vx * dt; ride.z += ride.vz * dt }
   }
   const setX = ride.x, setZ = ride.z
   // With its place taken there is nowhere to get to: it goes as far as there is ground, and stands there.
