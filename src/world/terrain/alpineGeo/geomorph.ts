@@ -332,15 +332,18 @@ export const GLACIATED = {
   // further round toward the meadow, as far as the meadow lets a whole mountain stand (at most
   // homeBack). Two alone filled two compass quarters. All four are horns (hornCurve): drawn as
   // massifs they were walls 100 m from the pad whose lip hid everything above it.
-  // Census at alpineSummit 200, alpineRock 0.5 on the 12 seeds, measured over the round planet:
-  // rock over the trees in three of four directions from the pad on 5 of 12 (today's ground: 6 of
-  // 12), the owner's seed 349433 among them (north 5, east 2, south 8, west 5 of 18 bearings each);
-  // ground over 15 m above the pad reached without a road 16.6 to 26.0 percent on all 12; and with
-  // #1104's rule every arrival faces a run of open bearings 105 degrees wide or more, no ground 12
-  // degrees over the eye line within 600 m along it or along the way out.
+  // Census at alpineSummit 200, alpineRock 0.5 on the 12 seeds, measured over the round planet,
+  // with beds, ribs and couloirs on the horn faces (hornBeds 1, hornRibs 1) and hornCurve 1.05:
+  // rock over the trees in three of four directions from the pad on 7 of 12 (today's ground: 6
+  // of 12), the owner's seed 349433 among them (north 5, east 2, south 7, west 5 of 18 bearings each); bearings with rock,
+  // median 23.5 of 72 (today's ground: about 26); ground over 15 m above the pad reached without
+  // a road 16.6 to 25.9 percent on all 12. hornCurve 1.1 gave 5 of 12 before the beds and 1.0
+  // lost the owner's north. With #1104's rule every arrival faces a run of open bearings 90
+  // degrees wide or more, no ground 12 degrees over the eye line within 600 m along it or along
+  // the way out.
   homeSpread: 1.0,
   homeBack: 2.1,
-  hornCurve: 1.1,
+  hornCurve: 1.05,
   hornBeds: 1,
   hornRibs: 1,
   homeWall: 360,
