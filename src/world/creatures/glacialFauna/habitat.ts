@@ -19,6 +19,7 @@
  * generated ground. Nothing a player's graphics settings change is read.
  */
 import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
+import type { Arrival } from '../arrival'
 import { planCreatures, type CreatureGroup, type CreatureWorld, type GroupSpec } from '../plan'
 import { nearOneCavern } from '../../terrain/caves/cavernLayout'
 import { SEA_LEVEL, type TerrainData } from '../../terrain/generate'
@@ -35,6 +36,10 @@ const DRIVE_SLOPE = .5
 export const RESIDENT_PAD_CLEAR = 150
 /** The bears keep this far from the Yeti, and from each other, metres. */
 export const BEAR_FROM_YETI = 250, BEAR_APART = 300
+/** A polar bear from its nose to its tail, metres. */
+export const POLAR_BEAR_SIZE = 2.3
+/** How far a mother with cubs strays from the middle of a home in sight of the start, metres. */
+const BEAR_NEAR_HOME = 14
 /** How many homes are tried, best first, before a group goes without. Each try is one planning. */
 const TRIES = 5
 
@@ -224,9 +229,12 @@ export function yetiHome(data: TerrainData, sampler: HeightSampler, survey: Resi
 /**
  * The bears' ranges, in the order of `specs`: gentle shore where the land meets the sea ice, away
  * from the Yeti and from one another. A world with no such shore has no bears.
+ *
+ * The first group, a mother with her cubs, lives in the first view when the ground there suits her (`arrival`, #863), shore or
+ * no shore. The Yeti do not: ten of them need a range four times as wide, and they are for finding.
  */
 export function bearHomes(data: TerrainData, sampler: HeightSampler, survey: ResidentSurvey, yeti: { x: number; z: number } | undefined,
-  specs: readonly ((x: number, z: number) => GroupSpec)[]): (ResidentHome | undefined)[] {
+  specs: readonly ((x: number, z: number) => GroupSpec)[], arrival?: Arrival): (ResidentHome | undefined)[] {
   const { size } = data, half = size / 2, seed = subSeed(data.seed, 0x1013)
   const land = (x: number, z: number) => sampler.heightAt(x, z)
   const pad = data.layout.spawns[0] ?? { x: 0, z: 0 }
@@ -250,7 +258,16 @@ export function bearHomes(data: TerrainData, sampler: HeightSampler, survey: Res
     sites.push({ x, z, kind: 'shore', order: sites.length, score: Math.min(ice, beach) / 8 + .6 * seen + .4 * luck(j * cells + i, 4) })
   }
   const homes: (ResidentHome | undefined)[] = []
-  for (const specAt of specs) {
+  const first = arrival?.settle('polar bears', { size: POLAR_BEAR_SIZE, room: BEAR_NEAR_HOME, drawn: 150, clear: 40, tries: 6 }, ({ x, z }): ResidentHome | undefined => {
+    if (!reachable(survey.reach, size, x, z) || (yeti && survey.apart(x, z, yeti.x, yeti.z) < RESIDENT_PAD_CLEAR * .6)) return
+    const wide = specs[0](x, z), spec = { ...wide, home: { ...wide.home, radius: BEAR_NEAR_HOME } }
+    const world = survey.worldAt(true, spec.home), clear = world.clear!
+    const [group] = planCreatures({ ...world, clear: (px, pz, r) => arrival.open(px, pz, r) && clear(px, pz, r) }, [spec]).groups
+    if (group.stops.length < 3 || group.members.some(member => !member.legs.length) || !arrival.watches(group, 1)) return
+    return { x, z, kind: 'open', group, spec }
+  })
+  if (first) homes.push(first)
+  for (const specAt of first ? specs.slice(1) : specs) {
     homes.push(settle(survey, sites.slice(), true, specAt, site =>
       reachable(survey.reach, size, site.x, site.z)
       && survey.apart(site.x, site.z, pad.x, pad.z) > RESIDENT_PAD_CLEAR

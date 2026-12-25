@@ -55,7 +55,7 @@ const D = .7071067811865476
 // Where each follower lies round the leader, in the leader's frame (forward, right).
 const PILE = [[0, 0], [D, D], [D, -D], [-D, D], [-D, -D]]
 
-export function planEmberlings(world: CreatureWorld, home: { x: number; z: number }): EmberlingPackPlan {
+export function planEmberlings(world: CreatureWorld, home: { x: number; z: number; radius?: number }): EmberlingPackPlan {
   const plan = planCreatures(world, [emberlingPack(home)])
   const group = plan.groups[0], seed = subSeed(world.seed, 0xe3be)
   const naps: EmberlingNap[][] = group.members.map(() => [])

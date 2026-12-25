@@ -24,7 +24,7 @@ import { jerboa } from './models/jerboa'
 import { prairieDog } from './models/prairieDog'
 import type { DrylandModel } from './models/types'
 import { buildMounds, moundGround } from './mounds'
-import { matchesDrylands, planDrylands, type DrylandPlan } from './plan'
+import { DRYLAND_SIZE, matchesDrylands, planDrylands, type DrylandPlan } from './plan'
 import { drylandPose, newFrame, SAND, TOWN, type Frame, type Moment, type Role } from './pose'
 
 const watch = defineParam({
@@ -215,4 +215,4 @@ function create(ctx: WorldFaunaContext): DrylandsHandle {
   return handle
 }
 
-export const DRYLANDS_CAST = { id: 'drylands-cast', matches: matchesDrylands, create } as const
+export const DRYLANDS_CAST = { id: 'drylands-cast', matches: matchesDrylands, create, arrival: DRYLAND_SIZE } as const

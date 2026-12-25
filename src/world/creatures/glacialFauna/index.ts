@@ -42,7 +42,7 @@ import { FaunaBatch } from '../worldFauna/batch'
 import { joint, materials, randomStream, scenery } from '../worldFauna/sculpt'
 import type { WorldFaunaContext, WorldFaunaHandle, WorldFaunaRecipe } from '../worldFauna'
 import { BEAR_FAMILIES } from './bearFamily'
-import { iceOrLand } from './habitat'
+import { iceOrLand, POLAR_BEAR_SIZE } from './habitat'
 import { polarBear, type BearLook } from './polarBear'
 import { planResidents, Residents, type Resident, type ResidentPlans } from './residents'
 import { yeti, yetiLookAtRest, type Yeti, type YetiLook } from './yeti'
@@ -127,7 +127,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
   const mobile = resolvedQualityProfile() === 'mobile'
   const seed = worldSeed.value
   const land = (x: number, z: number) => sampler.heightAt(x, z)
-  const plans = planResidents(data, sampler, residentLinger.value, ctx.clear)
+  const plans = planResidents(data, sampler, residentLinger.value, ctx.clear, ctx.arrival)
   const residents = new Residents(plans, sampler, wrapSize)
   const group = joint(scene, 'Glacial residents')
   freezeMatrix(group)
@@ -594,4 +594,5 @@ export const GLACIAL_RESIDENTS_RECIPE: WorldFaunaRecipe = {
   id: 'glacial-residents',
   matches: data => isGlacialWorld(data),
   create: ctx => createGlacialResidents(ctx),
+  arrival: POLAR_BEAR_SIZE,
 }

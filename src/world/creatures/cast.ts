@@ -11,6 +11,7 @@
  * clock inside the family, the same for every player.
  */
 import type { TerrainData } from '../terrain/generate'
+import { Arrival } from './arrival'
 import { ALPINE_FAUNA_RECIPE, type WorldFaunaContext, type WorldFaunaHandle } from './worldFauna'
 import type { GoatBands } from './worldFauna/goatHabitat'
 import { GLACIAL_RESIDENTS_RECIPE, type GlacialResidentsHandle } from './glacialFauna'
@@ -36,6 +37,8 @@ export interface CastFamily {
   readonly id: string
   matches(data: Pick<TerrainData, 'settings'>): boolean
   create(ctx: WorldFaunaContext): CastMember
+  /** For a family that can live in sight of the start (arrival.ts): the length or height of its largest animal, metres. */
+  readonly arrival?: number
 }
 
 /** Every family, in mount order. A new family adds its import above and one entry here. */
@@ -51,6 +54,8 @@ export interface CastHandle extends CastMember {
   readonly alpine?: WorldFaunaHandle
   /** Glacial's Yeti family and polar bears when they are mounted (#1012), for tools. */
   readonly glacial?: GlacialResidentsHandle
+  /** The first view, and which family lives in it (#863), for tools and tests. */
+  readonly arrival: Arrival
   /** The mountain goats' bands (#820), where a world has them. */
   goats(): GoatBands | undefined
 }
@@ -64,27 +69,30 @@ export function hasCast(data: Pick<TerrainData, 'settings'>, cast: readonly Cast
 /**
  * Mount every family that suits the world. One family failing to build must not cost the world
  * its other animals, so a throw is logged and that family is skipped.
+ *
+ * One of them lives in sight of the start (arrival.ts). Those that could are built first, the largest
+ * animal leading, since it is the one seen best from there. The rest follow in mount order.
  */
 export function createCast(ctx: WorldFaunaContext, cast: readonly CastFamily[] = CAST): CastHandle | undefined {
-  const members: CastMember[] = []
-  const ids: string[] = []
+  const suited = cast.filter(family => family.matches(ctx.data))
+  if (!suited.length) return undefined
+  const arrival = ctx.arrival ?? new Arrival(ctx.data, ctx.sampler, ctx.clear), here = { ...ctx, arrival }
+  const mounted = new Map<CastFamily, CastMember>()
   let alpine: WorldFaunaHandle | undefined, glacial: GlacialResidentsHandle | undefined
-  for (let i = 0; i < cast.length; i++) {
-    const family = cast[i]
-    if (!family.matches(ctx.data)) continue
+  for (const family of suited.slice().sort((a, b) => (b.arrival ?? 0) - (a.arrival ?? 0))) {
     try {
-      const member = family.create(ctx)
-      members.push(member)
-      ids.push(family.id)
+      const member = family.create(here)
+      mounted.set(family, member)
       if (family === ALPINE_FAUNA_RECIPE) alpine = member as WorldFaunaHandle
       if (family === GLACIAL_RESIDENTS_RECIPE) glacial = member as GlacialResidentsHandle
     } catch (error) {
       console.error(`[cast] ${family.id} failed to mount`, error)
     }
   }
+  const living = suited.filter(family => mounted.has(family)), ids = living.map(family => family.id), members = living.map(family => mounted.get(family)!)
   if (!members.length) return undefined
   return {
-    ids, alpine, glacial,
+    ids, alpine, glacial, arrival,
     goats: () => alpine?.goats(),
     update(seconds) { for (let i = 0; i < members.length; i++) members[i].update(seconds) },
     dispose() { for (let i = 0; i < members.length; i++) members[i].dispose() },

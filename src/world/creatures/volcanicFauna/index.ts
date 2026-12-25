@@ -18,7 +18,7 @@ import { FaunaBatch } from '../worldFauna/batch'
 import { joint, randomStream } from '../worldFauna/sculpt'
 import { guardResidents, type Resident } from './guards'
 import { basaltTortoise, cinderMoth, volcanicMaterials } from './models'
-import { planVolcanic } from './plan'
+import { planVolcanic, TORTOISE_SIZE } from './plan'
 import { newFamilyPose, volcanicPose, type FamilyPose, type Visitor } from './pose'
 
 const cosmetic = { scope: 'client' as const, group: 'World: Animals', default: 1, step: .05 }
@@ -60,7 +60,7 @@ export function createVolcanicFauna(ctx: WorldFaunaContext): FamilyHandle {
   const { game, sampler, data } = ctx
   const { scene, camera } = game
   const land = (x: number, z: number) => sampler.heightAt(x, z)
-  const plan = planVolcanic(data, land, worldLavaAltitude.value, ctx.clear)
+  const plan = planVolcanic(data, land, worldLavaAltitude.value, ctx.clear, ctx.arrival)
   if (!plan) return { update() {}, dispose() {} }
   const group = plan.groups[0], home = group.stops[0]
   const mobile = resolvedQualityProfile() === 'mobile'
@@ -186,4 +186,5 @@ export const VOLCANIC_CAST = {
   id: 'volcanic-cast',
   matches: ({ settings }: Pick<TerrainData, 'settings'>) => settings.look === 0 && settings.kind === 0 && !settings.dry,
   create: createVolcanicFauna,
+  arrival: TORTOISE_SIZE,
 } as const

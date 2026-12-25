@@ -1,0 +1,115 @@
+import * as THREE from 'three/webgpu'
+import { afterEach, describe, expect, it } from 'vitest'
+import { params, worldLavaAltitude } from '../../shared/params'
+import { wrapDelta } from '../../shared/wrap'
+import type { Game } from '../../src/core/Game'
+import { qualityProfile } from '../../src/core/quality'
+import { Arrival, type ArrivalAsk } from '../../src/world/creatures/arrival'
+import { createCast, type CastFamily } from '../../src/world/creatures/cast'
+import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
+import { applyPlanet } from '../../src/world/planets'
+import { snapSeaLevel } from '../../src/world/seaLevel'
+import { setDayClock } from '../../src/world/sky/dayCycle'
+import { lavaSurfaceAt } from '../../src/world/terrain/lava'
+import { openGround } from '../../src/world/terrain/openGround'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { sharedTerrain } from './sharedTerrain'
+
+// What a player would see as a bug: nobody in sight where the world has somebody to show, an animal standing on the pad, on a
+// road or right where the vehicle drives off, or two players who arrive together and meet the animals in different places.
+const SEED = 373048, MOMENTS = 12
+const originalProfile = qualityProfile.value
+afterEach(() => {
+  params.set(qualityProfile.def.id, originalProfile)
+  setDayClock(() => Date.now() / 1000)
+})
+
+function world(id: string): WorldFaunaContext {
+  applyPlanet(id, SEED, { nameSeed: 1, fresh: true })
+  snapSeaLevel()
+  const data = sharedTerrain(SEED, currentTerrainSettings()), sampler = new HeightSampler(data), sea = worldLavaAltitude.value
+  const home = (v: number) => wrapDelta(0, v, data.size)
+  const rest = (x: number, z: number) => lavaSurfaceAt(data.lava, home(x), home(z), sea)
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(80, 16 / 9), clear = openGround(data, [])
+  const start = new Arrival(data, sampler, clear)
+  camera.position.set(start.x, sampler.heightAt(start.x, start.z) + 2, start.z)
+  camera.updateMatrixWorld()
+  const game = { scene, camera, isPaused: false, add() {}, remove() {} } as unknown as Game
+  return { data, sampler, game, clear, bare: clear, liquidHeightAt: rest, grove: { waterAt: rest, grottos: [] } }
+}
+
+/** The animals drawn within `reach` metres of a point. */
+function near(ctx: WorldFaunaContext, x: number, z: number, reach: number): Map<string, { x: number; z: number; top: number }> {
+  const found = new Map<string, { x: number; z: number; top: number }>(), at = new THREE.Vector3()
+  ctx.game.scene.traverse(node => {
+    const mesh = node as THREE.SkinnedMesh
+    if (!mesh.isSkinnedMesh || !mesh.visible || mesh.name.endsWith('warm-up')) return
+    let root: THREE.Object3D = mesh.skeleton.bones[0], shown = true
+    while (root.parent && root.parent !== mesh.parent) root = root.parent
+    for (let n: THREE.Object3D | null = root; n; n = n.parent) shown &&= n.visible
+    root.getWorldPosition(at)
+    if (shown && Math.hypot(wrapDelta(x, at.x, ctx.data.size), wrapDelta(z, at.z, ctx.data.size)) < reach) found.set(root.name, { x: at.x, z: at.z, top: at.y })
+  })
+  return found
+}
+
+describe.each(['alpine', 'ice', 'volcanic', 'ares', 'desert', 'badlands', 'obsidian'])('the first animal on %s', id => {
+  it('is in sight at every moment, off the pad, the roads and the way ahead, and in one place for a desktop and a phone', () => {
+    let clock = 1_800_000_000
+    setDayClock(() => clock)
+    params.set(qualityProfile.def.id, 1)
+    const phone = createCast(world(id))!, there = phone.arrival.taken
+    phone.dispose()
+    params.set(qualityProfile.def.id, 2)
+    const ctx = world(id), cast = createCast(ctx)!, { arrival } = cast
+    expect(arrival.taken, 'somebody lives in the first view').toBeDefined()
+    expect(there).toEqual(arrival.taken)
+    const { x, z, away, dx, dz } = arrival.taken!
+    expect(away).toBeGreaterThan(26)
+    expect(away).toBeLessThanOrEqual(80)
+    expect(dx * arrival.hx + dz * arrival.hz, 'ahead, well inside the picture').toBeGreaterThan(.7)
+    for (let k = 0; k < MOMENTS; k++) {
+      clock += 97
+      for (let i = 1; i <= 2; i++) { clock += 1 / 60; cast.update(1 + k * 97 + i / 60) }
+      const here = near(ctx, x, z, 20)
+      let seen = 0
+      for (const [name, animal] of here) {
+        // Moths and birds may cross the way ahead. Nobody on foot may stand in it.
+        if (animal.top < ctx.sampler.heightAt(animal.x, animal.z) + .3 && !arrival.open(animal.x, animal.z, 0)) throw Error(`${name} stands in the way at moment ${k}`)
+        if (arrival.sees(animal.x, animal.z, .5)) seen++
+      }
+      expect(seen, `animals in sight at moment ${k}, of ${[...here.keys()].join(', ') || 'nobody'}`).toBeGreaterThan(0)
+    }
+    cast.dispose()
+  }, 60_000)
+})
+
+describe('choosing who lives in the first view', () => {
+  const ask: ArrivalAsk = { size: 2, room: 6, drawn: 100, tries: 3 }
+  const family = (id: string, arrival: number | undefined, suits: boolean, asked: string[]): CastFamily => ({
+    id, arrival, matches: () => true,
+    create(ctx) {
+      asked.push(id)
+      if (arrival) ctx.arrival!.settle(id, ask, place => suits ? place : undefined)
+      return { update() {}, dispose() {} }
+    },
+  })
+
+  it('asks the largest animal first, passes to the next when the ground does not suit it, and gives the place once', () => {
+    const asked: string[] = [], ctx = world('desert')
+    const cast = createCast(ctx, [family('birds', undefined, true, asked), family('small', .5, true, asked), family('middling', 1, true, asked), family('large', 3, false, asked)])!
+    expect(asked).toEqual(['large', 'middling', 'small', 'birds'])
+    expect(cast.arrival.taken?.family).toBe('middling')
+    // Tools and tests read the families in the order they are listed.
+    expect(cast.ids).toEqual(['birds', 'small', 'middling', 'large'])
+  })
+
+  it('leaves a start alone where no home can be seen, and the world keeps its animals', () => {
+    const ctx = world('desert')
+    const cast = createCast({ ...ctx, arrival: new Arrival(ctx.data, ctx.sampler, () => false) })!
+    expect(cast.arrival.taken).toBeUndefined()
+    expect(cast.ids).toContain('drylands-cast')
+    cast.dispose()
+  })
+})

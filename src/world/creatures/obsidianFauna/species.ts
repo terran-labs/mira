@@ -42,10 +42,13 @@ export const EMBERLING_LATE = EMBERLING_PACK.length - 1
 
 export const EMBERLING_GROUP_ID = 61
 
-export function emberlingPack(home: { x: number; z: number }): GroupSpec {
+/** The leader from its beak to the end of its tail, metres. */
+export const EMBERLING_SIZE = 1.1
+
+export function emberlingPack(home: { x: number; z: number; radius?: number }): GroupSpec {
   return {
     id: EMBERLING_GROUP_ID,
-    home: { x: home.x, z: home.z, radius: 38 },
+    home: { x: home.x, z: home.z, radius: home.radius ?? 38 },
     members: EMBERLING_PACK.map(member => ({ species: EMBERLING, ...member })),
     stops: 5,
     drinks: false,
@@ -104,6 +107,18 @@ export function emberWorld(seed: number, ground: Level, liquid: Level, sea: numb
 const D = .7071067811865476
 const RING = [1, 0, D, D, 0, 1, -D, D, -1, 0, -D, -D, 0, -1, D, -D]
 
+/** Whether a pack could live round a point: level, dry glass, and most of the ground out to `reach` solid and not a cliff. */
+export function emberlingRoom(x: number, z: number, world: CreatureWorld, reach = 16): boolean {
+  const h = world.ground(x, z)
+  if (!Number.isFinite(h) || !(world.clear?.(x, z, 3) ?? true)) return false
+  let open = 0
+  for (const r of [reach * .5, reach]) for (let j = 0; j < 16; j += 2) {
+    const px = x + RING[j] * r, pz = z + RING[j + 1] * r, ph = world.ground(px, pz)
+    if (Number.isFinite(ph) && (ph - h) * (ph - h) < 36 && (world.clear?.(px, pz, 1) ?? true)) open++
+  }
+  return open >= 11
+}
+
 /**
  * Where the pack lives: the nearest stretch of level, dry glass to the first arrival pad that is
  * outside the pad's own ground, tried ring by ring on seeded bearings. Undefined when the world
@@ -115,15 +130,7 @@ export function emberlingHome(seed: number, pad: { x: number; z: number }, world
     for (let step = 0; step < 8; step++) {
       const k = 2 * ((step * 3 + turn) % 8)
       const x = pad.x + RING[k] * ring, z = pad.z + RING[k + 1] * ring
-      const h = world.ground(x, z)
-      if (!Number.isFinite(h) || !(world.clear?.(x, z, 3) ?? true)) continue
-      // Room for a round: most of a 16 m disc is solid and not a cliff.
-      let open = 0
-      for (const reach of [8, 16]) for (let j = 0; j < 16; j += 2) {
-        const px = x + RING[j] * reach, pz = z + RING[j + 1] * reach, ph = world.ground(px, pz)
-        if (Number.isFinite(ph) && (ph - h) * (ph - h) < 36 && (world.clear?.(px, pz, 1) ?? true)) open++
-      }
-      if (open >= 11) return { x, z }
+      if (emberlingRoom(x, z, world)) return { x, z }
     }
   }
 }

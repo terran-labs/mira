@@ -176,13 +176,13 @@ export class SceneryOccupancy<T extends Footprint = Footprint> {
   }
 }
 
-/** Permanent structures reserve first, independently of visual system rebuild order. */
-export function structuralOccupancy(data: TerrainData, wrecks: readonly { x: number; z: number; radius: number }[] = []): SceneryOccupancy {
+/** Permanent structures reserve first, independently of visual system rebuild order. `pad` is how much ground round each arrival pad they take. */
+export function structuralOccupancy(data: TerrainData, wrecks: readonly { x: number; z: number; radius: number }[] = [], pad: number = SPAWN_BLEND_RADIUS): SceneryOccupancy {
   const occupancy = new SceneryOccupancy(data.size, data)
   const reserve = (site: { x: number; z: number }, radius: number, category: string, clearance = 0) =>
     occupancy.register({ x: site.x, z: site.z, radius, category, clearance })
   if (data.monument) reserve(data.monument, data.monument.radius, 'monument', 4)
-  for (const pad of data.layout.spawns) reserve(pad, SPAWN_BLEND_RADIUS, 'pad')
+  for (const spawn of data.layout.spawns) reserve(spawn, pad, 'pad')
   for (const arch of data.arches ?? []) reserve(arch, arch.halfSpan + 2 * arch.pierRadius, 'arch')
   for (const structure of data.architectures ?? []) reserve(structure, structure.radius * structure.scale, 'architecture')
   for (const base of data.spaceBases ?? []) {

@@ -40,9 +40,11 @@ import { joint, materials, randomStream } from '../worldFauna/sculpt'
 import { dustSkimmer } from './models/dustSkimmer'
 import { rustTumbler } from './models/rustTumbler'
 import type { SkimmerModel, SkimmerPose, TumblerModel, TumblerPose } from './models/types'
-import { planAres, SKIMMERS, TUMBLERS, type AresPlan, type AresWorld } from './plan'
+import { ARES_SMALL, planAres, SKIMMERS, smallSite, TUMBLERS, type AresPlan, type AresWorld } from './plan'
 import { newSkimmerState, newTumblerState, nightShare, skimmerPose, tumblerPose, type SkimmerState, type TumblerState } from './pose'
 
+/** A dust skimmer from wing tip to wing tip, metres. */
+const SKIMMER_SIZE = 2
 /** How far from a pad, a road's edge, a base and a monolith the animals' ground must lie, metres. */
 export const ARES_KEEP = { pad: 34, road: 9, base: 8, monolith: 6 } as const
 const TUMBLER_NAMES = ['Rust tumbler leader', 'Rust tumbler second', 'Rust tumbler third', 'Rust tumbler fourth', 'Rust tumbler last'] as const
@@ -123,8 +125,12 @@ export function createAresFauna(ctx: WorldFaunaContext): AresFaunaHandle {
     clear: aresKeepOut(data, ctx.clear),
     windX: data.layout.windX, windZ: data.layout.windZ,
   }
-  const pad = data.layout.spawns[0]
-  const plan = pad ? planAres(world, pad) : undefined
+  const pad = data.layout.spawns[0], firstClear = ctx.clear ?? (() => true)
+  // A small playground in the first view when the desert is open there (#863), else a wide one further out.
+  const { arrival } = ctx
+  const first = arrival?.settle('tumblers and skimmers', { size: SKIMMER_SIZE, room: ARES_SMALL, drawn: 90, clear: 42, tries: 60 }, ({ x, z }) =>
+    smallSite({ ...world, clear: (px, pz, r) => arrival.open(px, pz, r) && firstClear(px, pz, r) }, x, z))
+  const plan = pad ? planAres(world, pad, first) : undefined
   if (!plan) return { update() {}, dispose() {}, triangles: { tumbler: [0, 0, 0], skimmer: [0, 0, 0] } }
   const site = plan.site
 
@@ -509,4 +515,5 @@ export const ARES_CAST = {
   id: 'ares-cast',
   matches: isAresWorld,
   create: createAresFauna,
+  arrival: SKIMMER_SIZE,
 } as const

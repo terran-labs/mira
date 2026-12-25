@@ -11,7 +11,9 @@ import type { WorldFaunaContext } from '../worldFauna'
 
 export interface Point { x: number; z: number }
 export interface Site extends Point { dx: number; dz: number }
-export type Habitat = Pick<WorldFaunaContext, 'data' | 'sampler' | 'clear'>
+export type Habitat = Pick<WorldFaunaContext, 'data' | 'sampler' | 'clear' | 'arrival'>
+/** A black bear from its nose to its tail, metres: as tall again on its hind legs. */
+export const BLACK_BEAR_SIZE = 1.9
 
 export function at(site: Site, along: number, side = 0): Point {
   return { x: site.x + site.dx * along - site.dz * side, z: site.z + site.dz * along + site.dx * side }
@@ -131,18 +133,37 @@ export function valley(ctx: Habitat) {
       return true
     }
     const water = basin ? .25 : -Infinity
+    /** The bears' strip at trunk `i`, tried on every side of it: from the tree they rub to the far end of their walk. */
+    function* strips(i: number, slope: number, clearing: boolean) {
+      const tree = trunk(i)
+      for (let j = 0; j < 12; j++) {
+        const dir = circle(((hash2(i, 7, seed) % 12) + j) / 12)
+        const s = { ...at({ ...tree, dx: dir.x, dz: dir.z }, .71 + trees[i + 3] * .44), dx: dir.x, dz: dir.z }
+        if (bank && dist2(at(s, 10), home) < 15 * 15) continue
+        if (walkable(s, 0, 12, 2, water, slope, true) && (!clearing || open(s, i))) yield { ...s, tree }
+      }
+    }
+    // At a tree in the first view, when one stands there with room beside it (#863).
+    const { arrival } = ctx
+    if (arrival) {
+      const close = trunks.filter(i => trees[i + 3] >= 1.1 && dist2(trunk(i), arrival) < 80 * 80)
+        .sort((a, b) => dist2(trunk(a), arrival) - dist2(trunk(b), arrival))
+      const spots = close.map(i => ({ ...trunk(i), i }))
+      const first = arrival.settle('black bears', { size: BLACK_BEAR_SIZE, room: 3, drawn: 84, tries: 40 }, place => {
+        const spot = spots.find(s => s.x === place.x && s.z === place.z)!
+        if (!safe(spot, 3, water)) return
+        for (const s of strips(spot.i, .29, true)) {
+          if ([0, 4, 8, 12].every(d => { const p = at(s, d); return arrival.open(p.x, p.z, 2) && arrival.sees(p.x, p.z, .8) })) return s
+        }
+      }, spots)
+      if (first) return first
+    }
     // A tall tree also lifts its lowest boughs clear of a bear on her hind legs.
     for (const clearing of [true, false]) for (const slope of [.16, .29]) for (const i of trunks) {
       const tree = trunk(i)
       if (clearing && trees[i + 3] < 1.1) continue
       if (!safe(tree, 3, water) || (bank && dist2(tree, home) < 18 * 18)) continue
-      for (let j = 0; j < 12; j++) {
-        const dir = circle(((hash2(i, 7, seed) % 12) + j) / 12)
-        const axis = { ...tree, dx: dir.x, dz: dir.z }
-        const s = { ...axis, ...at(axis, .71 + trees[i + 3] * .44) }
-        if (bank && dist2(at(s, 10), home) < 15 * 15) continue
-        if (walkable(s, 0, 12, 2, water, slope, true) && (!clearing || open(s, i))) return { ...s, tree }
-      }
+      for (const s of strips(i, slope, clearing)) return s
     }
   }
   const elk = meadow()

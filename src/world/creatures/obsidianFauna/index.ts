@@ -50,7 +50,7 @@ import { emberling } from './models/emberling'
 import { buildGlasswings, flyerAmong, newGlasswingPose, GLASSWING_CLEARANCE, type Flyer, type GlasswingFlock } from './glasswings'
 import type { EmberlingLook, EmberlingModel } from './models/types'
 import { emberlingPose, newEmberlingFrame, planEmberlings, type EmberlingFrame, type EmberlingPackPlan } from './pack'
-import { EMBERLING_LATE, emberWorld, emberlingHome, emberlingPack } from './species'
+import { EMBERLING_LATE, EMBERLING_SIZE, emberWorld, emberlingHome, emberlingPack, emberlingRoom } from './species'
 
 /** The lava sea's resting level on an Obsidian world (planetRecipes.ts). */
 const SEA = 0
@@ -150,11 +150,20 @@ export function createObsidianFauna(ctx: WorldFaunaContext): ObsidianFaunaHandle
   const keepOut = (x: number, z: number, r: number) =>
     (!pad || dist2W(x, z, pad.x, pad.z) > (PAD_KEEP_OUT + r) ** 2) && (ctx.clear?.(x, z, r) ?? true)
   const world = emberWorld(seed, land, liquid, SEA, keepOut)
-  const home = pad ? emberlingHome(seed, pad, world) : undefined
+  // The pack plays in the first view when there is glass for it there (#863); the gliders keep the air they had.
+  const { arrival } = ctx, playground = 13
+  const first = arrival?.settle('emberlings', { size: EMBERLING_SIZE, room: playground, drawn: 70, tries: 12 }, ({ x, z }) => {
+    const here = emberWorld(seed, land, liquid, SEA, (px, pz, r) => arrival.open(px, pz, r) && keepOut(px, pz, r)), home = { x, z, radius: playground }
+    if (!emberlingRoom(x, z, here, playground - 2)) return
+    const pack = planEmberlings(here, home), group = pack.plan.groups[0]
+    return group.stops.length >= 3 && group.members.every(member => member.legs.length) && arrival.watches(group, .5) ? { home, pack } : undefined
+  })
+  const own = pad ? emberlingHome(seed, pad, world) : undefined
+  const home: { x: number; z: number; radius?: number } | undefined = first?.home ?? own
   if (!home) return { update() {}, dispose() {}, triangles: { emberling: [0, 0, 0], glasswing: [0, 0, 0] } }
 
   const mobile = resolvedQualityProfile() === 'mobile'
-  const pack = planEmberlings(world, home)
+  const pack = first?.pack ?? planEmberlings(world, home)
   const group = pack.plan.groups[0]
   const top = joint(scene, 'Obsidian wildlife')
   freezeMatrix(top)
@@ -176,7 +185,7 @@ export function createObsidianFauna(ctx: WorldFaunaContext): ObsidianFaunaHandle
     }
   })
   const flock = buildGlasswings({ mobile, palette, batch, random: randomStream(seed ^ 0x61a55) }, top,
-    { seed, ground: land, water: liquid, clear: ctx.clear, canopy: GLASSWING_CLEARANCE }, home, seed)
+    { seed, ground: land, water: liquid, clear: ctx.clear, canopy: GLASSWING_CLEARANCE }, own ?? home, seed)
   const wingShields: Shielded[] = flock.wings.map(() => ({
     shieldState: createCreatureShieldState(), shieldRadius: 1.6, shieldRx: 1.2, shieldRy: .7, shieldRz: 2.2, shieldOffsetX: 0, shieldOffsetY: 0,
   }))
@@ -552,4 +561,5 @@ export const OBSIDIAN_CAST = {
   id: 'obsidian-cast',
   matches: isObsidianWorld,
   create: createObsidianFauna,
+  arrival: EMBERLING_SIZE,
 } as const

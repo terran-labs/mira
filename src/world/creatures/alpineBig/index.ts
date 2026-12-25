@@ -15,6 +15,7 @@ import { ALPINE_FAUNA_RECIPE, type WorldFaunaContext } from '../worldFauna'
 import { FaunaBatch } from '../worldFauna/batch'
 import { joint, materials, randomStream } from '../worldFauna/sculpt'
 import { guardResidents, movingShield } from './guards'
+import { BLACK_BEAR_SIZE } from './habitat'
 import { blackBear, elk } from './models'
 import { bearKinds, elkKinds, planValley } from './plan'
 import { bearPose, cubGround, elkPose, herdClock, newFrame, type Frame, type Gaze } from './pose'
@@ -150,4 +151,5 @@ export const ALPINE_BIG_CAST = {
   id: 'alpine-big',
   matches: ALPINE_FAUNA_RECIPE.matches,
   create: createAlpineBig,
+  arrival: BLACK_BEAR_SIZE,
 } as const

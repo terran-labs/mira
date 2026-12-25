@@ -3,6 +3,7 @@ import { lavaSurfaceAt } from '../../terrain/lava'
 import { hash2 } from '../../terrain/noise'
 import { legOn, turnOnSpot, type CreaturePlan, type GaitSpec, type MemberSpec } from '../plan'
 import type { CreatureGround } from '../pose'
+import type { Arrival } from '../arrival'
 import { tortoiseLegs } from './models/basaltTortoise'
 
 interface Point { x: number; z: number }
@@ -16,10 +17,15 @@ const walk: GaitSpec = {
 }
 const species = { legs: tortoiseLegs, radius: 1.47, walk, fast: walk, turnRadius: 1, hurryOver: Infinity }
 
+/** The largest of them from its beak to its tail, metres. */
+export const TORTOISE_SIZE = 1.7
+/** Half the way from one end of a bank to the other, when it is not a vent that sets it. */
+const HALF_BANK = 6.5
+
 // Two ends of a warm bank. Leave room for the ring, fully stretched necks, and
 // the whole flight envelope, including the turn at each end of the walk.
 function warmBank(data: TerrainData, land: CreatureGround, sea: number,
-  clear?: (x: number, z: number, radius: number) => boolean): [Point, Point] | undefined {
+  clear?: (x: number, z: number, radius: number) => boolean, arrival?: Arrival): [Point, Point] | undefined {
   const { resolution, cell, seed, size, vents } = data
   const half = size * .5, margin = 5
   const allowed = (p: Point) => {
@@ -49,6 +55,16 @@ function warmBank(data: TerrainData, land: CreatureGround, sea: number,
     }
     return true
   }
+  // In the first view when level ground lies there (#863), by a vent or not.
+  const first = arrival?.settle('basalt tortoises', { size: TORTOISE_SIZE, room: HALF_BANK + 3, drawn: 85, tries: 40 }, place => {
+    const turn = hash2(1, 4, seed)
+    for (let j = 0; j < 4; j++) {
+      const [dx, dz] = compass[(turn + j) & 7]
+      const a = { x: place.x - dx * HALF_BANK, z: place.z - dz * HALF_BANK }, b = { x: place.x + dx * HALF_BANK, z: place.z + dz * HALF_BANK }
+      if (allowed(a) && allowed(b) && safe(a, b)) return [a, b] as [Point, Point]
+    }
+  })
+  if (first) return first
   const pad = data.layout.spawns[0]
   const sources = vents.slice()
   if (pad) sources.sort((a, b) => distance2(a, pad) - distance2(b, pad))
@@ -86,8 +102,8 @@ function traverse(spec: MemberSpec, a: Point, b: Point, to: number) {
 }
 
 export function planVolcanic(data: TerrainData, land: CreatureGround, sea: number,
-  clear?: (x: number, z: number, radius: number) => boolean): CreaturePlan | undefined {
-  const bank = warmBank(data, land, sea, clear)
+  clear?: (x: number, z: number, radius: number) => boolean, arrival?: Arrival): CreaturePlan | undefined {
+  const bank = warmBank(data, land, sea, clear, arrival)
   if (!bank) return
   const [a, b] = bank, length = Math.sqrt(distance2(a, b))
   const hx = (b.x - a.x) / length, hz = (b.z - a.z) / length

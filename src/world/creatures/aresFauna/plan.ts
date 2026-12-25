@@ -124,17 +124,17 @@ export function hash(a: number, b: number): number {
 const unit = (a: number, b: number) => hash(a, b) / 4294967296
 
 /**
- * A disc is a site when every point of an 8 m grid in it is clear, dry and not a cliff. The
+ * A disc is a site when every point of an 8 m grid in it (`step`) is clear, dry and not a cliff. The
  * clearance asked at each point is wider than the grid, so nothing between two points is
  * nearer a road, a pad or a base than the animals may go.
  */
-function siteOk(world: AresWorld, x: number, z: number, radius: number): boolean {
-  const n = Math.ceil(radius / 8) + 1
+function siteOk(world: AresWorld, x: number, z: number, radius: number, step = 8): boolean {
+  const n = Math.ceil(radius / step) + 1, edge = radius + step * .75
   for (let i = -n; i <= n; i++) for (let j = -n; j <= n; j++) {
-    const dx = i * 8, dz = j * 8
-    if (dx * dx + dz * dz > (radius + 6) * (radius + 6)) continue
+    const dx = i * step, dz = j * step
+    if (dx * dx + dz * dz > edge * edge) continue
     const px = x + dx, pz = z + dz
-    if (!world.clear(px, pz, 14)) return false
+    if (!world.clear(px, pz, step * 1.75)) return false
     const g = world.ground(px, pz)
     if (!(g > world.liquid(px, pz) + 1.2)) return false
     // Nothing here rolls up or skims over a wall.
@@ -144,8 +144,21 @@ function siteOk(world: AresWorld, x: number, z: number, radius: number): boolean
   return true
 }
 
+/** Where they play: a disc of open desert, and its size against the full one. */
+export interface AresSite { x: number; z: number; radius: number; scale: number }
+
+/** How far the round of a small playground in sight of the start goes from its middle, metres (#863). The skimmers turn a little inside it. */
+export const ARES_SMALL = 17
+/** The same as a share of the full playground. */
+const SMALL_SCALE = .28
+
+/** A small playground at a point, where the ground allows one: the same animals, shorter rolls. */
+export function smallSite(world: AresWorld, x: number, z: number): AresSite | undefined {
+  return siteOk(world, x, z, ARES_SMALL, 3) ? { x, z, radius: ARES_SMALL, scale: SMALL_SCALE } : undefined
+}
+
 /** The nearest free disc to the pad, largest scale first. */
-export function findSite(world: AresWorld, pad: { x: number; z: number }): { x: number; z: number; radius: number; scale: number } | undefined {
+export function findSite(world: AresWorld, pad: { x: number; z: number }): AresSite | undefined {
   const turn = hash(world.seed, 0xa7e5) % 16
   for (const scale of [1, .8, .62]) {
     const radius = ARES.site * scale
@@ -200,8 +213,7 @@ const PILE_MID = -.11
 /**
  * The plan for one world, or nothing where no open desert lies in reach of the pad.
  */
-export function planAres(world: AresWorld, pad: { x: number; z: number }): AresPlan | undefined {
-  const site = findSite(world, pad)
+export function planAres(world: AresWorld, pad: { x: number; z: number }, site = findSite(world, pad)): AresPlan | undefined {
   if (!site) return undefined
   const { scale } = site
   const seed = world.seed
@@ -326,10 +338,12 @@ export function planAres(world: AresWorld, pad: { x: number; z: number }): AresP
   // The skimmers: three arcs of different sizes and beats, and a ring at the middle for the night.
   const RING3: readonly (readonly [number, number])[] = [[1, 0], [-.5, .8660254037844386], [-.5, -.8660254037844386]]
   const skimmers: SkimmerPlan[] = []
+  // Over a small playground they still need room to bank.
+  const wide = Math.max(scale, .5)
   for (let j = 0; j < SKIMMERS; j++) {
     skimmers.push({
-      radius: (13 + 4 * j + 3 * unit(seed, 60 + j)) * scale,
-      swell: (4 + 2 * unit(seed, 70 + j)) * scale,
+      radius: (13 + 4 * j + 3 * unit(seed, 60 + j)) * wide,
+      swell: (4 + 2 * unit(seed, 70 + j)) * wide,
       rate: .27 - .035 * j,
       phase: j * 2.0943951023931953 + unit(seed, 80 + j),
       beat: 5.2 + .7 * unit(seed, 90 + j),

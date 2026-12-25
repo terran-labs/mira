@@ -7,7 +7,7 @@ import { markStaticCurveTree } from '../../curve'
 import { freezeMatrix } from '../../staticMatrix'
 import { dayNow } from '../../sky/dayCycle'
 import { hourWhere } from '../../sky/hourWhere'
-import { planCreatures, type CreatureMember, type CreaturePlan } from '../plan'
+import { planCreatures, type CreatureMember, type CreaturePlan, type CreatureWorld } from '../plan'
 import { creaturePose, creatureStanding, newCreaturePose, type CreatureGround, type CreaturePose } from '../pose'
 import { VISIT_FAR, VISIT_NEAR, planStepAside, planVisit, visitPlay, visitPose, type CreatureVisit } from '../visit'
 import { heedVehicle } from '../makeWay'
@@ -42,6 +42,7 @@ import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../../distu
 import { muleDeer, type DeerLook } from './deer'
 import { mountainGoat } from './mountainGoat'
 import { GOAT_MEMBERS, planGoats, type GoatBands, type GoatTuning } from './goatHabitat'
+import type { Arrival } from '../arrival'
 import { SIERRA_DEER_FAMILY, homeIn, identityFaunaFrame, multiLakeFaunaFrame, padKeepOut, type FaunaFrame } from './species'
 import { worldFaunaCover } from './cover'
 export { worldFaunaCover } from './cover'
@@ -177,6 +178,8 @@ interface Deer extends Watcher, Shielded, CreatureTripState {
   /** The trip whose first steps have been heard (creatureSounds.ts). */
   stepped?: CreatureVisit
 }
+/** The buck from his nose to his tail, metres, and how far the family strays from the middle of a meadow in sight of the start. */
+const DEER_SIZE = 1.8, DEER_MEADOW = 13
 // In family order: the doe leads, her fawn follows, the buck brings up the rear.
 const DEER = [['Mule deer doe','doe',0x5eb82], ['Spotted fawn','fawn',0x31de4], ['Mule deer buck','buck',0xd5089]] as const
 // In GOAT_MEMBERS order: how soon each makes up its mind about a vehicle. They do not all move at once.
@@ -290,6 +293,8 @@ export interface WorldFaunaContext {
   grassy?: (x: number, z: number) => boolean
   /** Optional beaver lodge, dam, and sunken-log anchors placed by lake-floor scenery. */
   lakeHabitat?: FreshwaterHabitatAnchors
+  /** The first view of the world, for a family that could live in it (#863). `createCast` sets it. */
+  arrival?: Arrival
   /** What the marsh grove is planted by, for animals that live on its plants (mireFauna). */
   grove?: { waterAt: Ground; grottos: readonly { x: number; z: number }[] }
 }
@@ -298,6 +303,8 @@ export interface WorldFaunaRecipe {
   readonly id: string
   matches(data: Pick<TerrainData, 'settings'>): boolean
   create(ctx: WorldFaunaContext): WorldFaunaHandle
+  /** The length or height of its largest animal, metres, when it can live in sight of the start (cast.ts). */
+  readonly arrival?: number
 }
 
 /**
@@ -310,11 +317,12 @@ export interface WorldFaunaRecipe {
  * stops in short grass when it is given. Both are asked only while planning.
  * `goatCountry` plans the mountain goats' bands over the whole world (goatHabitat.ts); without it
  * there are none.
+ * `arrival` is the first view of the world (arrival.ts), where the deer live if nobody larger does.
  */
 export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, glacialContacts = false,
   clear?: (x: number, z: number, radius: number) => boolean, frame: FaunaFrame = identityFaunaFrame(),
   cover?: (x: number, z: number) => number, lakeHabitat?: FreshwaterHabitatAnchors, wrapSize = 0,
-  goatCountry?: (tuning: GoatTuning) => GoatBands): WorldFaunaHandle {
+  goatCountry?: (tuning: GoatTuning) => GoatBands, arrival?: Arrival): WorldFaunaHandle {
   const { scene, camera } = game
   const land = ground
   /** The ground as a mouth finds it. While a shield is being fitted that is level, wherever in the world the body is. */
@@ -345,10 +353,19 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
     : (frameWaterY !== undefined && Number.isFinite(frameWaterY) ? frameWaterY : 0)
   // The deer family: one plan for the world, the same in every client, sampled on the room clock.
   const pad = padKeepOut(frame)
-  const plan = planCreatures({
+  const valley: CreatureWorld = {
     seed, ground: land, water: lakeWaterY,
     clear: (x,z,r) => distW(x,z,pad.x,pad.z) > pad.radius+r && (clear?.(x,z,r) ?? true),
-  }, [homeIn(frame,SIERRA_DEER_FAMILY)])
+  }
+  // Where no larger animal lives in the first view (#863), the family grazes a smaller meadow there. The valley is hidden and
+  // shifted as one with its lake, so the meadow may not be far from it.
+  const meadow = arrival?.settle('mule deer', { size: DEER_SIZE, room: DEER_MEADOW, drawn: 60, tries: 5 }, ({ x, z }) => {
+    if (distW(x,z,frame.origin.x,frame.origin.z) > 90) return
+    const [family] = planCreatures({ ...valley, clear: (px,pz,r) => arrival.open(px,pz,r) && valley.clear!(px,pz,r) },
+      [{ ...SIERRA_DEER_FAMILY, home: { x, z, radius: DEER_MEADOW } }]).groups
+    return family.stops.length >= 3 && family.members.every(member => member.legs.length) && arrival.watches(family,1) ? family : undefined
+  })
+  const plan = meadow ? { groups: [meadow] } : planCreatures(valley, [homeIn(frame,SIERRA_DEER_FAMILY)])
   const shade = shadeGeometry()
   const shadeMaterial = scenery(new THREE.MeshBasicNodeMaterial({
     vertexColors:true, transparent:true, depthWrite:false, polygonOffset:true, polygonOffsetFactor:-2,
@@ -1613,8 +1630,10 @@ export const ALPINE_FAUNA_RECIPE: WorldFaunaRecipe = {
       ctx.lakeHabitat,
       ctx.data.size,
       tuning => planGoats(ctx.data, ctx.sampler, tuning, ctx.clear),
+      ctx.arrival,
     )
   },
+  arrival: DEER_SIZE,
 }
 
 /** Registered biome fauna recipes; future planets register their own species sets here. */

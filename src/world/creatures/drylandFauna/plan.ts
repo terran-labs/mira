@@ -11,6 +11,8 @@ export const PERCH = 2.55
 export const MOUND_HEIGHT = .16
 // All four paths, including the tips of wings and tails, stay inside this disc.
 const CLEARING = 4.5
+/** A fennec from its nose to the end of its brush, metres: the longest of them. */
+export const DRYLAND_SIZE = .9
 
 export interface Point { x: number; z: number }
 export interface DrylandPlan extends Point {
@@ -35,7 +37,7 @@ export function locate(site: DrylandPlan, u: number, v: number, out: Point) {
 export const mounds = [[-PERCH, 1.25], [PERCH, 1.25], [0, -1.1]] as const
 
 /** Use generated ground and still water. A passing wave must never choose the town. */
-export function planDrylands(ctx: Pick<WorldFaunaContext, 'data' | 'sampler' | 'clear'>, sea: number) {
+export function planDrylands(ctx: Pick<WorldFaunaContext, 'data' | 'sampler' | 'clear' | 'arrival'>, sea: number): DrylandPlan | undefined {
   const { data, sampler } = ctx
   const { seed, size, cell, resolution, layout } = data
   const pad = layout.spawns[0]
@@ -60,6 +62,33 @@ export function planDrylands(ctx: Pick<WorldFaunaContext, 'data' | 'sampler' | '
     return data.roadDist[iz*resolution+ix] > ROAD_FLAT_HALF+CLEARING+cell
   }
 
+  /** How uneven a site is, or nothing where the four could not live. */
+  function lie(x: number, z: number): { grade: number; floor: number } | undefined {
+    if (!safe(x,z)) return
+    const y = sampler.heightAt(x,z)
+    if (!Number.isFinite(y) || y <= sea+2) return
+    let grade = 0, floor = y
+    // Check the whole footprint, including the sand between landings.
+    for (let j=-4; j<=4; j++) for (let k=-4; k<=4; k++) {
+      const px = x+j, pz = z+k
+      const h = sampler.heightAt(px,pz)
+      if (!(h > lavaSurfaceAt(data.lava,px,pz,sea)+1)) return
+      if (h < floor) floor = h
+      const rise = (h-y)*(h-y)/(1+j*j+k*k)
+      if (rise > grade) grade = rise
+      if (grade > .0144) return
+    }
+    return { grade, floor }
+  }
+
+  // In the first view when it can be (#863): they are small, so as near as the pad's own ground allows.
+  const first = ctx.arrival?.settle('drylands', { size: DRYLAND_SIZE, room: CLEARING, drawn: 60, tries: 60 }, ({ x, z, dx, dz }) => {
+    const ground = lie(x,z)
+    if (!ground || (ctx.clear && !ctx.clear(x,z,CLEARING))) return
+    return { seed, town, x, z, dx, dz, floor: ground.floor, phase: hash2(863,24,seed)/4294967296 }
+  })
+  if (first) return first
+
   // Search concentric rings in a seed-specific order. Prefer level ground near the
   // arrival road so small animals can be found on foot or from a slow vehicle.
   let best: DrylandPlan | undefined
@@ -71,23 +100,11 @@ export function planDrylands(ctx: Pick<WorldFaunaContext, 'data' | 'sampler' | '
       if (norm < .1) continue
       const dx = a/norm, dz = b/norm
       const x = pad.x+radius*dx, z = pad.z+radius*dz
-      if (!safe(x,z)) continue
-      const y = sampler.heightAt(x,z)
-      if (!Number.isFinite(y) || y <= sea+2) continue
-      let grade = 0, floor = y
-      // Check the whole footprint, including the sand between landings.
-      scan: for (let j=-4; j<=4; j++) for (let k=-4; k<=4; k++) {
-        const px = x+j, pz = z+k
-        const h = sampler.heightAt(px,pz)
-        if (!(h > lavaSurfaceAt(data.lava,px,pz,sea)+1)) { grade = Infinity; break scan }
-        if (h < floor) floor = h
-        const rise = (h-y)*(h-y)/(1+j*j+k*k)
-        if (rise > grade) grade = rise
-        if (grade > .0144) break scan
-      }
-      const cost = grade + radius*.000008
-      if (grade > .0144 || cost >= score || (ctx.clear && !ctx.clear(x,z,CLEARING))) continue
-      best = { seed, town, x, z, dx, dz, floor, phase: hash2(863,i,seed)/4294967296 }
+      const ground = lie(x,z)
+      if (!ground) continue
+      const cost = ground.grade + radius*.000008
+      if (cost >= score || (ctx.clear && !ctx.clear(x,z,CLEARING))) continue
+      best = { seed, town, x, z, dx, dz, floor: ground.floor, phase: hash2(863,i,seed)/4294967296 }
       score = cost
     }
     if (best && score < .002) break
