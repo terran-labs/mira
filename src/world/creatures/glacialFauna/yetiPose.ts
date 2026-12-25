@@ -4,7 +4,7 @@ import type { CreatureMember } from '../plan'
 import type { CreaturePose, CreatureGround } from '../pose'
 import type { CreatureRig } from '../rig'
 import { smooth } from '../worldFauna/sculpt'
-import type { YetiLook } from './yeti'
+import type { BipedBuild, YetiLook } from './yeti'
 import { pressSnow } from './yetiHands'
 import type { YetiSkeleton } from './yetiSkeleton'
 
@@ -29,7 +29,8 @@ function sitDown(pose: CreaturePose, scale: number, tall: number, sit: number, g
   }
 }
 
-export function yetiMotion(rig: CreatureRig, b: YetiSkeleton, build: { stoop: number; tall: number; arm: number }) {
+export function yetiMotion(rig: CreatureRig, b: YetiSkeleton, build: BipedBuild) {
+  const forest = build.forest
   const angles = new THREE.Euler(), wanted = new THREE.Quaternion(), frame = new THREE.Quaternion()
   const mouth = new THREE.Vector3(.332, -.143, 0), at = new THREE.Vector3()
   function posture(pose: CreaturePose, member: CreatureMember, v: YetiLook, ground?: CreatureGround) {
@@ -70,18 +71,19 @@ export function yetiMotion(rig: CreatureRig, b: YetiSkeleton, build: { stoop: nu
     const cue = v.cue
     const idle = (1-v.alert)*(1-pace)*(1-huddle)*(1-press)
     const scan = (lag: number) => .39*Math.tanh(2.2*sin((t-lag)*.31+.49*sin(.43*(t-lag))))*idle
+    const limit = forest ? 1.85 : .82
     const meet = v.meet ?? 0
     const look = (part: 'head' | 'chest' | 'neck' | 'eyes', lag: number) => {
-      const free = clamp(v.gaze?.[part] ?? v.turn, -.82, .82) * v.alert + scan(lag)
+      const free = clamp(v.gaze?.[part] ?? v.turn, -limit, limit) * v.alert + scan(lag)
       // The child's feet still face forward. Turn the shoulders under the
       // neck and let the pupils finish the last part of the turn.
       if (!meet) return free
       const face = meet < 0 ? 1.58 : -1.29
       return lerp(free, part === 'neck' ? .8*face : part === 'eyes' ? 1.1*face : face, Math.abs(meet))
     }
-    b.pelvis.position.set(0, -.125*bounce-.012*pace, .038*sway)
+    b.pelvis.position.set(0, -.125*bounce-(forest ? .045 : .012)*pace, (forest ? .059 : .038)*sway)
     b.pelvis.rotation.set(.036*sway, .062*twist, 0)
-    b.spine.spread(-.28*lowerChild-.14*twist+.17*look('chest', .33)+.48*play*sin(t*1.25),
+    b.spine.spread(-.28*lowerChild-.14*twist+(forest ? .39 : .17)*look('chest', .33)+.48*play*sin(t*1.25),
       -.069*pace-.37*fold-.105*sit-.24*huddle-.08*build.stoop+.019*breath-.09*bounce-.19*press-.34*lowerChild - (cue?.lean ?? 0),
       .052*sway+.27*press+.25*lowerChild + (cue?.sway ?? 0))
     b.chest.position.y = (.34 + .011 * breath) * build.tall
@@ -105,14 +107,14 @@ export function yetiMotion(rig: CreatureRig, b: YetiSkeleton, build: { stoop: nu
       const { s, clavicle, upper, lower, foot, thumb, fingers } = limb
       const hello = s > 0 ? wave : 0
       const fling = play*(.5+.5*sin(t*3.3+i*PI))
-      const swing = .36*pace*sin(step-1.95)*s
+      const swing = (forest ? .46 : .36)*pace*sin(step-1.95)*s
       const lifting = s > 0 ? carry : 0
       clavicle.rotation.set(-s*(.68*hello+.22*fling), s*.09*pace*sin(step), .075*lifting)
       let fwd = lerp(-.09+swing, .62, sit)
       fwd = lerp(fwd, .73, huddle)
-      const out = lerp(.19+.11*pace, 1.35, hello)+1.6*fling*(1-hello)
+      const out = lerp(forest ? .13+.028*pace : .19+.11*pace, 1.35, hello)+1.6*fling*(1-hello)
       upper.rotation.set(-s*out, 0, fwd)
-      const bend = lerp(lerp(.35+.16*pace, .94, sit), 1.64, huddle)
+      const bend = lerp(lerp(forest ? .28+.11*pace : .35+.16*pace, .94, sit), 1.64, huddle)
       lower.rotation.set(-s*hello*(.48+.19*sin(t*2.6)), s*(.58*sit+1.04*huddle), lerp(bend, .67, hello))
       foot.rotation.set(0, s*(.46*(1-hello)-.61*hello), .13-.84*sit+.24*hello*sin(2.6*t-.52))
       fingers.rotation.z = .28+.49*lifting-.22*hello+.07*sin(t*1.38)
