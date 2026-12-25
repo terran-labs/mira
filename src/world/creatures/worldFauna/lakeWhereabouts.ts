@@ -3,8 +3,11 @@ import type { Whereabouts } from '../meet'
 import { evaluateDivingLoonPose, evaluateRiverOtterPose, newAquaticPose, type AquaticPose, type ResolvedFreshwaterHabitat } from './lakeHabitat'
 import type { Ground } from './sculpt'
 
-/** The clock each runs on, seconds past the room's, and the size of each otter. `index.ts` draws them by these. */
-export const LOON_PHASE = 7.5, OTTERS = [{ phase: 0, scale: 1 }, { phase: 15.5, scale: .84 }] as const
+/**
+ * The clock each runs on, seconds past the room's, and the size of each otter. `index.ts` draws them by these. The young otter is half
+ * a round behind the grown one, so that one or the other floats on its back about every 22 seconds.
+ */
+export const LOON_PHASE = 7.5, OTTERS = [{ phase: 0, scale: 1 }, { phase: 22, scale: .84 }] as const
 /** How tall each shows over the water and how long it is, metres, by the drawn models: the loon with its head up, the otter on its back. */
 const LOON_TALL = .31, LOON_LONG = .87, OTTER_TALL = .1, OTTER_LONG = 1.28
 /** One is up while its middle is less than this under the water, metres, for `STAYS` seconds at the least. Both rounds are shorter than `ROUND`. */

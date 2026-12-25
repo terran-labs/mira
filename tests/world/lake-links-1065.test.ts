@@ -37,7 +37,7 @@ it.each(['loon', 'otter'])('shows its visitor the %s within one dive, with a len
       const shown = meetThrough(lens, now3.x, now3.y + .15, now3.z, aspect)
       expect(shown.ahead > 3 && shown.ahead < 8 && shown.at > .2 && shown.at < .8 && shown.up > .335 && shown.up < .72, `${say}, ${s} s: out of the picture ${JSON.stringify(shown)}`).toBe(true)
     }
-    expect(first - MEET_LATER, `${say}: a long wait at an empty lake`).toBeLessThan(24)
+    expect(first - MEET_LATER, `${say}: a long wait at an empty lake`).toBeLessThan(18)
   }
 })
 
