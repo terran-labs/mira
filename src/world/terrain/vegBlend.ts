@@ -28,7 +28,7 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, cameraWorldMatrix, diffuseColor, float, isolate, materialEnvIntensity, mix, modelWorldMatrix, normalView, normalWorld, pmremTexture, positionGeometry, positionLocal, positionViewDirection, property, renderGroup, roughness, smoothstep, texture, uniform, varyingProperty, vec2, vec3, vec4, wgslFn,
+  Fn, If, cameraViewMatrix, cameraWorldMatrix, diffuseColor, float, isolate, materialEnvIntensity, materialRoughness, mix, modelWorldMatrix, normalView, normalWorld, pmremTexture, positionGeometry, positionLocal, positionViewDirection, property, renderGroup, roughness, smoothstep, texture, uniform, varyingProperty, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { deferTextureDispose } from '../../core/textureLifecycle'
@@ -886,9 +886,11 @@ const footU = uniform(footState).setGroup(renderGroup).onRenderUpdate(() =>
 /** The share of the climb that is all ground: some 5 cm on a trunk half a metre thick. */
 const FOOT_FULL = 0.2
 /** How far a groove or a rib of the bark moves the climb, as a share of it: soil lies in the grooves and wears off the ribs. */
-const FOOT_RIBS = 0.2
+const FOOT_RIBS = 0.1
 /** How much darker the ground's colour is right at the join, at `terrain.vegContactShade` 1. */
 const FOOT_SHADE = 0.25
+/** As matt as open ground is (material.ts, footGround's soil): a foot that faces up would catch the low sun on glossy bark. */
+const FOOT_ROUGH = 0.9
 /** What a leaf that touches the ground takes of a trunk's climb: about 3 cm. */
 const FOOT_LEAF = 0.12
 /** How fast a bough gets its bark back past `FootOptions.trunk`: this many metres of height for each metre out. */
@@ -914,16 +916,17 @@ export interface FootOptions {
  */
 export function footShare(up: number, ribs = 0): number { return ease(FOOT_FULL, 1, up + ribs * FOOT_RIBS) }
 
-/** A pixel's share of its own colour at the foot. Set with its colour, and read by its light. */
-const footOwn: N = property('float', 'FootOwn')
+/** A pixel's share of the plant's own light: none anywhere on the foot. Set with its colour, and read by its light. */
+const footGlow: N = property('float', 'FootGlow')
 
 /**
  * Root a plant's bark in the ground it stands in. Call last, once the material's nodes are set.
  *
- * Only the colour changes, and only low down: the owner asked for bark that matches its ground (#1067), and a
- * climb of a metre in the ground's colour, roughness and facing read as fog round the trunk on a phone. So the
- * plant keeps its own form, ribs and gloss to the ground, soil lies higher in the grooves than on the ribs, and
- * the ground's colour is darker right at the join, as where any two things touch. That says where the plant ends.
+ * Only low down: the owner asked for bark that matches its ground (#1067), and a climb of a metre read as fog
+ * round the trunk on a phone. The foot takes the ground's colour, and turns to face up by the same climb. A
+ * standing face takes none of the light the ground lying under it does: with the colour alone a foot on Glacial's
+ * ice was beige by day beside blue shade, and black at night. Soil lies a little higher in the grooves than on the
+ * ribs, and the ground's colour is darker right at the join, as where any two things touch.
  *
  * The ground is worked out per vertex and only for vertices at the foot; a pixel pays one mix. A vertex
  * higher up has no ground to give, so what the foot's vertices found is carried weighted by whether they
@@ -932,7 +935,7 @@ const footOwn: N = property('float', 'FootOwn')
  *
  * The mix goes into `diffuseColor` after three has applied the atlas, the vertex colours and the
  * instance's: a ground colour put into `colorNode` would be multiplied by the plant's tint again (#728).
- * The plant's own light fades out by the same curve, so nothing glows where it meets the ground. The night's
+ * The plant's own light is gone over the whole foot and whole again at twice its height. The night's
  * least light is not added here: the sky's light gives it to all that stands on the ground (dimLightNodes.ts).
  */
 export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: FootOptions): void {
@@ -971,17 +974,37 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
     return local
   }
 
+  // The light's share: from the climb alone, as three may ask for the normal before the bark's colour is there to read.
+  // A new node each time: three works a shared one out once, inside the first branch that asks.
+  const turned = (): N => smoothstep(FOOT_FULL, 1, up)
+  m.setupNormal = function rootedNormal(this: N, builder: unknown) {
+    const bark = vec3(Object.getPrototypeOf(this).setupNormal.call(this, builder))
+    return Fn(() => {
+      const out = bark.toVar()
+      If(seen.w.greaterThan(1e-4).and(up.lessThan(1)), () => {
+        const above = cameraViewMatrix.mul(vec4(0, 1, 0, 0)).xyz
+        // The sliver keeps bark that faces straight down from cancelling it half way.
+        out.assign(mix(above, out, turned()).add(vec3(0, 0, 1e-5)).normalize())
+      })
+      return out
+    })()
+  }
+
   m.setupDiffuseColor = function rootedDiffuse(this: N, builder: unknown) {
     Object.getPrototypeOf(this).setupDiffuseColor.call(this, builder)
-    footOwn.assign(1)
+    footGlow.assign(smoothstep(1, 2, up))
     If(seen.w.greaterThan(1e-4), () => {
       // The bark's own tone says where it is a groove and where a rib. A mean bark is about 0.35 on this scale.
       const ribs = diffuseColor.rgb.dot(vec3(0.2126, 0.7152, 0.0722)).sqrt().sub(0.35).mul(5).clamp(-1, 1)
-      footOwn.assign(smoothstep(FOOT_FULL, 1, up.add(ribs.mul(FOOT_RIBS))))
+      const own = smoothstep(FOOT_FULL, 1, up.add(ribs.mul(FOOT_RIBS)))
       const shade = smoothstep(0, 1, up).oneMinus().mul(footU.z).oneMinus()
-      diffuseColor.assign(vec4(mix(seen.xyz.div(seen.w).mul(shade), diffuseColor.rgb, footOwn), diffuseColor.a))
+      // Mixed as the eye sees brightness, near enough. Mixed as light, pale ground on dark bark stays pale to the
+      // top of the climb and stops there: a sock.
+      const blend = mix(seen.xyz.div(seen.w).mul(shade).sqrt(), diffuseColor.rgb.max(0).sqrt(), own).toVar('footBlend')
+      diffuseColor.assign(vec4(blend.mul(blend), diffuseColor.a))
     })
   }
-  if (m.emissiveNode) m.emissiveNode = vec3(m.emissiveNode).mul(footOwn)
+  m.roughnessNode = mix(FOOT_ROUGH, float(m.roughnessNode ?? materialRoughness), turned())
+  if (m.emissiveNode) m.emissiveNode = vec3(m.emissiveNode).mul(footGlow)
   m.needsUpdate = true
 }

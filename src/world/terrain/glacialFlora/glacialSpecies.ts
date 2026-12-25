@@ -74,8 +74,12 @@ function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
         radius * (0.92 + 0.22 * rib) * (0.12 + 0.88 * (1 - t) ** 0.72 + (upright ? 0.84 : 0.2) * (1 - t) ** 9)
       const angle = u * tau + 3 * t
       const offset = a.multiplyScalar(cos(angle)).addScaledVector(b, sin(angle))
+      const p = path(t).addScaledVector(offset, r)
+      // An upright limb leans where it starts, so its open end stood half a metre up on one side: the root flare
+      // hung over the ground and showed its cut end (#1067). The end goes straight down into the ground instead.
+      if (upright && t === 0) p.y = Math.min(p.y, -radius)
       return {
-        p: path(t).addScaledVector(offset, r),
+        p,
         tint: color(0x14112c)
           .lerp(color(0x6e6380), rib ** 3)
           .lerp(color(0xd4fcff), Math.max(0, offset.y) ** 4),

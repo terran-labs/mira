@@ -13,6 +13,7 @@ import { coniferMaterial } from '../../src/world/terrain/conifers/coniferMateria
 import { SPECIES } from '../../src/world/terrain/forest'
 import { createTerrainMaterial, type FootLayers, type TerrainMaterial } from '../../src/world/terrain/material'
 import { createGlacialFloraMaterial } from '../../src/world/terrain/glacialFlora/glacialMaterial'
+import { buildGlacialVariants } from '../../src/world/terrain/glacialFlora/glacialSpecies'
 import { surface as mireSurface } from '../../src/world/terrain/mireFlora/surface'
 import { bloomSurface } from '../../src/world/terrain/starBloom/bloomSurface'
 import { treeShape } from '../../src/world/terrain/trees'
@@ -81,6 +82,16 @@ describe('trunks rooted in the ground (#1067)', () => {
     }
   })
 
+  // Bug: the ice tree's trunk leans where it starts, so one side of its open end hung in the air and showed the cut.
+  it('leaves no cut end of an ice tree above the ground', () => {
+    const tree = buildGlacialVariants().find((v) => v.kind === 'bristlecone')!
+    // Each level's trunk comes first, its lowest ring first of all. A tree is planted 0.35 of its height deep.
+    for (const [geometry, ring] of [[tree.hero, 29], [tree.mid, 15], [tree.far, 7]] as const) {
+      const at = geometry.getAttribute('position')
+      for (let i = 0; i < ring; i++) expect(at.getY(i)).toBeLessThan(0)
+    }
+  })
+
   const layerSets: Record<string, FootLayers> = {
     trees: { alpine: true, badlands: true, shore: true }, glacial: { glacial: true }, fire: { fire: true }, shore: { shore: true },
   }
@@ -121,12 +132,12 @@ describe('trunks rooted in the ground (#1067)', () => {
         expect(vertex).toMatch(/vFootGround\s*=/)
         // Bug: the ground at the foot is multiplied by the plant's own tint, and reads as ground squared (#728).
         const writes = [...fragment.matchAll(/\bDiffuseColor\s*=\s*[^;]+;/g)].map((m) => m[0])
-        const tinted = writes.findIndex((w) => /vInstanceColor/.test(w)), rooted = writes.findIndex((w) => /FootOwn/.test(w))
+        const tinted = writes.findIndex((w) => /vInstanceColor/.test(w)), rooted = writes.findIndex((w) => /footBlend/.test(w))
         expect(tinted).toBeGreaterThanOrEqual(0)
         expect(rooted).toBeGreaterThan(tinted)
         expect(writes[rooted]).not.toMatch(/vInstanceColor/)
         // Bug: a trunk that glows where it meets dark ground.
-        if (plant.glows) expect(fragment).toMatch(/EmissiveColor\s*=\s*[^;]*FootOwn/)
+        if (plant.glows) expect(fragment).toMatch(/EmissiveColor\s*=\s*[^;]*FootGlow/)
       } finally {
         said.mockRestore()
         mesh.geometry.dispose()
