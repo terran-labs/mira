@@ -205,7 +205,7 @@ describe('the world built in pieces', () => {
     return { drawn, solid, systems: systems.map(s => s.constructor.name) }
   }
 
-  for (const id of ['alpine', 'archipelago']) {
+  for (const id of ['alpine', 'archipelago', 'ice']) {
     it(`${id}: is the world built at once, and leaves nothing when it is dropped`, () => {
       // Animals stand where the room clock puts them.
       vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 11, 24, 20))
@@ -228,18 +228,19 @@ describe('the world built in pieces', () => {
       expect(got.drawn).toEqual(expected.drawn)
 
       // A tap can take the world down at any piece: early and late, and halfway through a system that
-      // is not yet the game's, with some of its meshes and colliders made (the caverns, then the outcroppings).
+      // is not yet the game's, with some of its meshes and colliders made (the caverns, the outcroppings, an ice world's Yetis and bears).
       const halfway = (previous: string) => {
         const first = after.indexOf(previous), last = after.lastIndexOf(previous)
         expect(last - first, `steps after ${previous}`).toBeGreaterThan(1)
         return Math.ceil((first + last) / 2) + 1
       }
-      const drops = { early: Math.ceil(count * 0.15), caverns: halfway('NaturalArches'), ...(id === 'alpine' ? { outcroppings: halfway('MoonMarker') } : {}), late: Math.ceil(count * 0.9) }
+      const drops = { early: Math.ceil(count * 0.15), caverns: halfway('NaturalArches'), ...(id === 'alpine' ? { outcroppings: halfway('MoonMarker') } : {}), ...(id === 'ice' ? { residents: halfway('GlacialFlora') } : {}), late: Math.ceil(count * 0.9) }
       for (const [at, steps] of Object.entries(drops)) {
         const partial = stage()
         const dropped = terrainSteps(partial.game, worldSeed.value)
         for (let i = 0; i < steps; i++) dropped.next()
         if (at === 'caverns') expect(partial.systems[partial.systems.length - 1].constructor.name).toBe('NaturalArches')
+        if (at === 'residents') expect(partial.systems[partial.systems.length - 1].constructor.name).toBe('GlacialFlora')
         if (at === 'outcroppings') expect(partial.systems[partial.systems.length - 1].constructor.name).toBe('MoonMarker')
         dropped.return(undefined as never)
         const left = contents(partial)

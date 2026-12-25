@@ -715,8 +715,10 @@ export class ProceduralTerrain implements Terrain {
     if (this.needsWaterLevelMap()) this.ensureWaterLevelMap()
     else clearWaterLevelMap()
     yield
-    this.trees = game.add(new Trees(game.scene, this.sampler, game.camera, game.world), 'Trees')
+    this.trees = new Trees(game.scene, this.sampler, game.camera, game.world, true)
     this.trees.setRenderer(() => game.renderer)
+    yield* this.trees.rebuildSteps()
+    game.add(this.trees, 'Trees')
     yield
     this.monument = game.add(new Monument(game.scene, game.world, this.sampler, game.camera, true, true), 'Landmark')
     yield
@@ -798,6 +800,8 @@ export class ProceduralTerrain implements Terrain {
     const scene = game.scene
     const coverVehicles: THREE.Object3D[] = []
     this.cover.setVehicles(() => collectGroundCoverVehicles(scene, coverVehicles))
+    // The Alpine forest, if its worker has answered by now: planted here it is not part of the entry.
+    yield* this.trees.plantReadySteps()
 
     const follow = (id: string) => {
       // Only the terrain that owns the history follows the slider: a terrain being replaced never reloads its old world (#685).

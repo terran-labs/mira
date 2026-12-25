@@ -14,6 +14,7 @@
  */
 import { ASIDE_NEAR, ASIDE_SPEED, BEAR_GROUPS, CREATURE_ASIDE, CREATURE_PLANS, CREATURE_VISIT, VISIT_FAR, VISIT_NEAR, YETI_WALKERS } from '../../../../shared/creatureEvents'
 import { wrapDelta } from '../../../../shared/wrap'
+import { drain, type SliceStep } from '../../../core/sliced'
 import { creatureRoom, followCreatureTrip, proposeCreatureTrip, type CreatureTripState } from '../events'
 import type { CreatureActivity, CreatureGroup, CreatureMember, CreaturePlan, GroupSpec } from '../plan'
 import { creaturePose, creatureStanding, newCreaturePose, type CreatureGround, type CreaturePose } from '../pose'
@@ -48,9 +49,18 @@ const nobody = (spec: GroupSpec): CreatureGroup => ({ id: spec.id, stops: [], me
 /** Plan everyone. Pure: the same world and settings give the same residents on every client. */
 export function planResidents(data: TerrainData, sampler: HeightSampler, linger = 1,
   clear?: (x: number, z: number, radius: number) => boolean, bare?: typeof clear): ResidentPlans {
+  return drain(residentPlanSteps(data, sampler, linger, clear, bare))
+}
+
+/** `planResidents`, a piece at a time (#866). */
+export function* residentPlanSteps(data: TerrainData, sampler: HeightSampler, linger = 1,
+  clear?: (x: number, z: number, radius: number) => boolean, bare?: typeof clear): Generator<SliceStep, ResidentPlans> {
   const survey = surveyResidents(data, sampler, clear)
+  yield
   const yeti = yetiHome(data, sampler, survey, (x, z) => yetiGroup({ x, z }, linger))
+  yield
   const bears = bearHomes(data, sampler, survey, yeti, BEAR_FAMILIES.map((_, g) => (x: number, z: number) => bearGroup(g, { x, z }, linger)))
+  yield
   const world = survey.worldAt(false)
   if (bare) world.clear = (x, z, r) => survey.free(x, z, r) && bare(x, z, r)
   const gathering = gatheringAt(data.seed, yeti, world, data)
