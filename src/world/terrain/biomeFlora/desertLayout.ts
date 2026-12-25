@@ -9,7 +9,7 @@ import { distanceToPolylineCapped } from '../raster'
 import { PAD_VEGETATION_CLEAR, ROAD_FLAT_HALF } from '../roadConstants'
 import type { HeightSampler } from '../sampler'
 import { structuralOccupancy } from '../sceneryOccupancy'
-import { materializationPointOf } from '../spawn'
+import { designedArrival } from '../spawn'
 import type { Species } from './desertSpecies'
 import { spaceBaseDiscs } from '../../architecture/baseFootprint'
 
@@ -101,7 +101,8 @@ function layDesertFlora(
   const islandReachSq = islandReach * islandReach
 
   const spawns: { x: number; z: number }[] = [...data.layout.spawns]
-  const arrival = materializationPointOf(sampler)
+  // The world's own bearing, not the way this player faces: that follows live settings, and every player's grove has the same solid trunks.
+  const arrival = designedArrival(sampler)
   spawns.push({ x: arrival.x, z: arrival.z })
 
   const exclusions: { x: number; z: number; r2: number }[] = []
