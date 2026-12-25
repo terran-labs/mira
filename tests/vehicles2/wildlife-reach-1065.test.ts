@@ -27,7 +27,7 @@ it('preserves Buggy contact in every direction and catches the extra length of a
       expect(hits(buggy, i * Math.PI / 8, old + .01)).toBe(false)
       expect(hits(buggy, i * Math.PI / 8, old - .01)).toBe(true)
     }
-    const extra = truck.standingPlan().long - buggy.standingPlan().long
+    const extra = truck.standingPlan().nose - buggy.standingPlan().nose
     expect(hits(truck, 0, old + extra / 2)).toBe(true)
     expect(hits(truck, Math.PI / 2, old + extra / 2)).toBe(false)
 

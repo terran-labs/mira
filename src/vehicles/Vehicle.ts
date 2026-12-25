@@ -219,7 +219,7 @@ export abstract class Vehicle implements System {
   liquidTransitionFx(_out: LiquidTransitionFx): boolean { return false }
   private planRadius = 0
   /** How far its solid hull reaches to the side, fore or aft, and over its middle, metres, measured with that. */
-  private readonly planReach = { beam: 0, long: 0, top: 0 }
+  private readonly planReach = { beam: 0, nose: 0, tail: 0, top: 0 }
   private planColliders = -1
   /**
    * The radius of a circle as big as the hull seen from above, metres: from the extents of its
@@ -244,13 +244,16 @@ export abstract class Vehicle implements System {
       top = Math.max(top, t.y + box.c.y + box.h.y)
     }
     const halfBeam = (x1 - x0) / 2, halfLength = (z1 - z0) / 2
-    this.planReach.beam = halfBeam > 0 ? Math.max(-x0, x1) : 0; this.planReach.long = halfLength > 0 ? Math.max(-z0, z1) : 0; this.planReach.top = top
+    this.planReach.beam = halfBeam > 0 ? Math.max(-x0, x1) : 0
+    this.planReach.nose = Math.max(0, -z0)
+    this.planReach.tail = Math.max(0, z1)
+    this.planReach.top = top
     this.planRadius = halfBeam > 0 && halfLength > 0 ? Math.sqrt(4 * halfBeam * halfLength / Math.PI) : 0
     this.planColliders = n
     this.standKey = NaN
     return this.planRadius
   }
-  private readonly stand = { beam: 0, long: 0, top: 0, radius: 0 }
+  private readonly stand = { beam: 0, nose: 0, tail: 0, long: 0, top: 0, radius: 0 }
   private standKey = NaN
   /** Only a change to the wheel footprint invalidates the plan. Suspension travel leaves it alone. */
   protected get wheelPlanKey(): number { return 0 }
@@ -263,12 +266,18 @@ export abstract class Vehicle implements System {
     const { stand, wheelPlanKey } = this
     if (this.standKey === wheelPlanKey) return stand
     this.standKey = wheelPlanKey
-    stand.beam = this.planReach.beam; stand.long = this.planReach.long; stand.top = this.planReach.top
+    stand.beam = this.planReach.beam
+    stand.nose = this.planReach.nose
+    stand.tail = this.planReach.tail
+    stand.top = this.planReach.top
     for (const wheel of this.getWaterWheels()) {
+      const end = wheel.length ? wheel.length / 2 : wheel.radius
       stand.beam = Math.max(stand.beam, Math.abs(wheel.x) + wheel.width / 2)
-      stand.long = Math.max(stand.long, Math.abs(wheel.z) + (wheel.length ? wheel.length / 2 : wheel.radius))
+      stand.nose = Math.max(stand.nose, end - wheel.z)
+      stand.tail = Math.max(stand.tail, end + wheel.z)
     }
-    stand.radius = vehicleReach(stand.beam, stand.long)
+    stand.long = Math.max(stand.nose, stand.tail)
+    stand.radius = vehicleReach(stand.beam, stand.nose, stand.tail)
     return stand
   }
   /** The drawn vehicle. Water sorts its transparent parts each frame (WaterEffects, acrossSurface.ts), so it is marked as sorted (#736). */

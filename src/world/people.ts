@@ -23,6 +23,9 @@ export interface WorldPerson {
   hull?: number
   /** Half its width over the hull, wheels and track pods (m). Zero in a Zorb, where only the ball counts. */
   beam?: number
+  /** Front and rear extents from the body centre in metres. */
+  nose?: number
+  tail?: number
   /** And half its length (m), by whichever end is further from its middle, of its wheels or its hull. 0 for one in an open Zorb. */
   long?: number
   /** How far under `y` it stands (`Vehicle.restHeight`), and how far over that its roof is, or the top of an open Zorb round it (m). */

@@ -73,6 +73,10 @@ it('catches a long nose before it enters the animal and lets a clear flank pass'
   expect(hit({ ...truck, z: 4.1 }, .02)).toBe(true)
   expect(hit({ ...truck, z: 4.1, vz: 15 }, .02)).toBe(false)
   expect(hit({ ...truck, x: 2.7, z: 4.1 }, .1)).toBe(false)
+  // Turning a vehicle with a short nose and a long tail must swap which end touches.
+  const offset = { ...truck, nose: 2, tail: 4 }
+  expect(hit(offset)).toBe(false)
+  expect(hit({ ...offset, heading: Math.PI })).toBe(true)
   // An open Zorb is round, even when there is a truck inside.
   expect(hit({ ...truck, beam: 0, long: 0, radius: 2 })).toBe(false)
   expect(hit({ ...truck, beam: 0, long: 0, radius: 4 })).toBe(true)
