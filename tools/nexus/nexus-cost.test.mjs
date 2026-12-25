@@ -329,6 +329,17 @@ test('the load check and the withheld numbers hold with the new options too', ()
   assert.equal(drift.summary['2.gpu'].change, null)
 })
 
+// Bug: the run said to run it again, and above that a pass still read "B COSTS MORE" with a figure to quote.
+test('a level refused for its control gives no comparison of its passes either', () => {
+  const drift = cost('drift', 'drift', ['--rounds', '5', '--levels', '2', '--passes']), pass = drift.summary['2.pass.scene']
+  assert.equal(drift.status, 3, drift.stderr)
+  assert.match(drift.stdout, /^\| scene \| [\d.]+ \| [\d.]+% \| withheld \| REFUSED: the GPU time of this level was refused \|$/m)
+  assert.equal(pass.verdict, 'REFUSED: the GPU time of this level was refused')
+  assert.equal(pass.change, null)
+  assert.equal(pass.control.length, 5)
+  assert.equal(typeof drift.saved.runs[0].levels[2].passes.scene, 'number', 'the raw figures stay in cost.json')
+})
+
 // Bug: a second run under the same name that never reached a result left the first one's figures to be read as its own.
 test('a run that gives no result leaves no earlier result in its folder', () => {
   const small = ['--rounds', '5', '--levels', '2']
