@@ -202,6 +202,15 @@ const MORPH_MIN_SHARE = 0.3
 const CARRY_REST = 0.3
 /** Steepest support (its normal's vertical part) the fast morph's carry divides by. */
 const CARRY_MIN_UP = 0.5
+/** Overlap an opening ball may be left with and still count as clear, metres: the solver's ordinary contact give. */
+const PINCH_GIVE = 0.02
+/** The way clear may be this many times the step's growth, and this much longer, metres: a steep notch asks for three. */
+const PINCH_REACH = 4
+const PINCH_SLACK = 0.1
+/** Rounds of correction toward a clear place: two faces of a steep notch take turns, each undoing part of the other's. */
+const PINCH_ROUNDS = 12
+/** A held ball asks for this much more room, metres, before it grows again. */
+const PINCH_STEP = 0.01
 /** How far the shield swells at the peak of a hop's pulse, as a fraction of the radius. */
 const PULSE_SWELL = 0.12
 /** Rate per second the swell eases back. */
@@ -435,6 +444,9 @@ export class ZorbBall {
   /** Velocity lent for just one growing step. Keep the vehicle's own motion when returning it. */
   private readonly openingPush = new THREE.Vector3()
   private openingBaseSpeed = 0
+  private readonly openingShift = new THREE.Vector3()
+  /** The opening ball has nowhere to go at a larger size, and waits at this one (see `unpinched`). */
+  pinched = false
   /**
    * The springy Zorb (`zorb.lively`) holds for the morph in hand, latched when it begins so a
    * live settings change never reshapes a ball part way: opening on `openEase` with this power,
@@ -506,6 +518,7 @@ export class ZorbBall {
     const resizing = dir === 1 && this.radius > 0 && this.morphS === 1 && this.on
     this.morphDir = dir
     this.morphS = 0
+    this.pinched = false
     this.morphFrom = this.radius
     this.morphGoal = goal
     const full = Math.max(1e-3, this.target - (dir < 0 ? ZORB_RELEASE_RADIUS : 0))
@@ -548,6 +561,58 @@ export class ZorbBall {
     if (!support || support.gap > next + CARRY_REST || this.body.isKinematic()) return vy
     const want = Math.min(next - support.gap, next - this.radius) / support.up / dt
     return want > vy ? want : this.carried ? Math.max(want, Math.min(vy, this.carryFloor(this.morphGoal - next))) : vy
+  }
+
+  /**
+   * The size a steady opening may take this step: `wanted`, unless the ball would have nowhere to go (#1176).
+   * It opens at its own rate and pushes the vehicle aside (the owner, 8 December 2026, #425), so one
+   * wall, a slope or a notch open to the sky never holds it. Between faces that leave no way clear it
+   * used to reach full size anyway, and the solver then squeezed it out through the rock. There it
+   * keeps the largest size that fits, asks again every step, and grows on once it has rolled into room.
+   */
+  private unpinched(wanted: number): number {
+    const from = this.radius
+    if (this.pinched && !this.hasRoom(Math.min(wanted, from + PINCH_STEP), from)) return from
+    this.pinched = false
+    if (this.hasRoom(wanted, from)) return wanted
+    this.pinched = true
+    let low = from, high = wanted
+    for (let i = 0; i < 6; i++) {
+      const mid = (low + high) * 0.5
+      if (this.hasRoom(mid, from)) low = mid
+      else high = mid
+    }
+    return low
+  }
+
+  /**
+   * Whether a ball of radius `r` has a clear place within reach of where it is. By shape alone, from its present
+   * centre: its speed only lengthens the reach, so rolling or falling at a wall is not read as a pinch.
+   */
+  private hasRoom(r: number, from: number): boolean {
+    const centre = this.centre(this.openingCentre), shift = this.openingShift.set(0, 0, 0), v = this.body.linvel()
+    const reach = PINCH_REACH * (r - from) + PINCH_SLACK + Math.hypot(v.x, v.y, v.z) * FIXED_DT
+    const x = centre.x, y = centre.y, z = centre.z
+    this.openingProbe.radius = Math.max(MIN_RADIUS, r)
+    for (let round = 0; round < PINCH_ROUNDS; round++) {
+      centre.set(x + shift.x, y + shift.y, z + shift.z)
+      const bx = shift.x, by = shift.y, bz = shift.z
+      let deepest = 0
+      // One contact comes back for each collider, its deepest, so the other face of the same rock shows in a later round.
+      this.world.intersectionsWithShape(centre, ZERO_ROTATION, this.openingProbe, collider => {
+        const contact = collider.contactShape(this.openingProbe, centre, ZERO_ROTATION, 0)
+        if (contact) {
+          const n = contact.normal1, depth = -contact.distance
+          deepest = Math.max(deepest, depth)
+          const needed = depth - ((shift.x - bx) * n.x + (shift.y - by) * n.y + (shift.z - bz) * n.z)
+          if (needed > 0) shift.addScaledVector(n, needed)
+        }
+        return true
+      }, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, CARRY_GROUPS, undefined, this.body)
+      if (deepest <= PINCH_GIVE) return true
+      if (shift.lengthSq() > reach * reach) return false
+    }
+    return false
   }
 
   /** Rapier sees a resized ball as penetration, not as a moving surface. Advance the
@@ -826,14 +891,14 @@ export class ZorbBall {
         if (support) this.supportLiquid = support.liquid
         const growing = this.morphGoal > this.morphFrom
         if (growing) this.releaseDescent()
-        const next = growing && !this.linearOpening ? this.openingRoom(wanted, dt, support) : wanted
+        const next = !growing ? wanted : this.linearOpening ? this.unpinched(wanted) : this.openingRoom(wanted, dt, support)
         if (next !== this.radius) this.carry(next, dt, support)
         else if (this.carried) { this.settling = 1; this.settle(); this.carried = false }
         if (growing && this.linearOpening) this.separateOpening(next, dt)
         this.radius = next
-        // Only the original clearance-limited morph maps its remaining radius back to time.
+        // An opening held back maps the radius it has back to time, so it grows on from there.
         this.morphS = next === wanted ? progress
-          : openEaseInverse((next - this.morphFrom) / (this.target - this.morphFrom), this.lively ? this.easePower : 2)
+          : openEaseInverse((next - this.morphFrom) / (this.target - this.morphFrom), this.lively ? this.easePower : this.linearOpening ? 1 : 2)
         if (this.morphS >= 1) {
           this.morphDir = 0
           if (this.carried) this.settling = growing ? 1 : -1

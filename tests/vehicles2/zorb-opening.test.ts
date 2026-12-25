@@ -177,6 +177,35 @@ for (const lively of [false, true]) describe(`constant Zorb opening${lively ? ',
         }
       }
       expect(2 * v.zorb.target).toBeGreaterThan(roof)
+      // No bigger than the room, so the solver has nothing to push out through a face (#1176).
+      expect(v.zorb.radius).toBeLessThan(roof / 2 + .05); expect(v.zorb.radius).toBeGreaterThan(roof / 2 - .5)
+    } finally { v.dispose(); h.world.free() }
+  })
+  it('waits at the size of a gap between two walls, and grows on by itself once it is out (#1176)', () => {
+    params.set('zorb.morph', 1)
+    const h = harness(), long = 10, room = 4, v = createVehicle(h.game, h.terrain, 'buggy', new Vector3(0, 2, 0))
+    const walls = [-room - .5, room + .5].map(x => h.world.createCollider(
+      RAPIER.ColliderDesc.cuboid(.5, 30, long).setTranslation(x, 0, 0).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))))
+    try {
+      v.isLocal = false; h.step(v, 100); v.input.zorb = true; h.step(v, 100)
+      expect(room, 'the full ball does not fit').toBeLessThan(v.zorb.target)
+      expect(v.zorb.radius).toBeLessThan(room + .05); expect(v.zorb.radius).toBeGreaterThan(room - .5)
+      for (const wall of walls) expect(wall.contactCollider(v.zorb.collider!, 0)?.distance ?? 0).toBeGreaterThan(-.05)
+      for (let i = 0; i < 400 && v.body.translation().z < long + 2 * v.zorb.target; i++) { v.body.setLinvel({ x: 0, y: v.body.linvel().y, z: 8 }, true); h.step(v) }
+      expect(Math.abs(v.body.translation().x), 'it left by the end, not through a wall').toBeLessThan(room)
+      expect(v.zorb.radius).toBeCloseTo(v.zorb.target, 4)
+    } finally { v.dispose(); h.world.free() }
+  })
+  it('opens on time in a notch 60 degrees steep that is open to the sky (#1176)', () => {
+    params.set('zorb.morph', 1)
+    const h = harness(9.81, false), a = Math.PI / 3, v = createVehicle(h.game, h.terrain, 'buggy', new Vector3(0, 6, 0))
+    h.terrain.heightAt = () => -100
+    for (const side of [-1, 1]) h.world.createCollider(RAPIER.ColliderDesc.cuboid(70, .5, 70).setTranslation(side * .5 * Math.sin(a), -.5 * Math.cos(a), 0)
+      .setRotation(new Quaternion().setFromAxisAngle(zAxis, side * a)).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)))
+    try {
+      v.isLocal = false; h.step(v, 150); v.input.zorb = true
+      h.step(v, Math.ceil(Number(params.get('zorb.morphTime')!.value) / FIXED_DT) + 5)
+      expect(v.zorb.radius).toBeCloseTo(v.zorb.target, 4)
     } finally { v.dispose(); h.world.free() }
   })
 })
