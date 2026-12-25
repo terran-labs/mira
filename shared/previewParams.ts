@@ -1238,10 +1238,13 @@ export const weatherSynoptic = defineParam<number>({
  * One weather for every player and every graphics level (#954, src/world/weather/weatherState.ts): the weather map is one
  * size whatever the level draws, a change in play is built a slice a frame, and cloud drifts on the
  * room's clock. 0 is the weather as it was.
+ *
+ * Hidden until it is finished: cloud shadows leave their clouds and the dome's clouds jump now and then. A world
+ * link still sets it (?world=alpine.7~weather.shared=1), and so does params.set, so it can be worked on and filmed.
  */
 export const weatherShared = defineParam<number>({
-  id: 'weather.shared', label: 'One weather for every player and level (preview)', group: 'Weather', scope: 'world',
-  default: 0, min: 0, max: 1, step: 1,
+  id: 'weather.shared', label: 'Clouds drift on the room\'s clock (host only, preview)', group: 'Weather', scope: 'world',
+  default: 0, min: 0, max: 1, step: 1, hidden: true,
 })
 
 /**
@@ -1250,27 +1253,35 @@ export const weatherShared = defineParam<number>({
  * the old set, always toward +x.
  */
 export const weatherWindTerrain = defineParam<number>({
-  id: 'weather.windTerrain', label: 'Mountain weather follows the wind (preview)', group: 'Weather', scope: 'world',
+  id: 'weather.windTerrain', label: 'Mountain cloud and valley fog follow the wind (host only, preview)', group: 'Weather', scope: 'world',
   default: 0, min: 0, max: 1, step: 1,
 })
 
 /**
  * Weather systems travel (#954, src/world/weather/movingWeather.ts): lows, fronts and storm cells go downwind at this many
  * metres a second on the room's clock, over mountains that keep their own cloud. 0 they stand still, as they did.
+ * Hidden with weather.shared, and for as long.
  */
 export const weatherSystemSpeed = defineParam<number>({
-  id: 'weather.systemSpeed', label: 'Weather systems travel (m/s, preview)', group: 'Weather', scope: 'world',
-  default: 0, min: 0, max: 8, step: 0.25,
+  id: 'weather.systemSpeed', label: 'Weather systems travel (m/s, host only, preview)', group: 'Weather', scope: 'world',
+  default: 0, min: 0, max: 8, step: 0.25, hidden: true,
 })
-/** While systems travel: seconds for the ground to take up most of the rain that falls on it, and to dry of it. */
+/**
+ * While systems travel: seconds for the ground to take up most of the rain that falls on it, and to dry of it.
+ * Hidden until wet ground is something a player can see.
+ */
 export const weatherWetting = defineParam<number>({
-  id: 'weather.wetting', label: 'Ground wets in (s, preview)', group: 'Weather', scope: 'world',
-  default: 45, min: 5, max: 600, step: 5,
+  id: 'weather.wetting', label: 'Ground wets in (s, host only, preview)', group: 'Weather', scope: 'world',
+  default: 45, min: 5, max: 600, step: 5, hidden: true,
 })
 export const weatherDrying = defineParam<number>({
-  id: 'weather.drying', label: 'Ground dries in (s, preview)', group: 'Weather', scope: 'world',
-  default: 240, min: 10, max: 1200, step: 10,
+  id: 'weather.drying', label: 'Ground dries in (s, host only, preview)', group: 'Weather', scope: 'world',
+  default: 240, min: 10, max: 1200, step: 10, hidden: true,
 })
+/** The host's alone (shared/chat.ts): changing one lays the weather out again for everyone in the room. */
+export const WEATHER_HOST_ONLY_PARAM_IDS: readonly string[] = [
+  weatherShared.def.id, weatherWindTerrain.def.id, weatherSystemSpeed.def.id, weatherWetting.def.id, weatherDrying.def.id,
+]
 
 /**
  * Wet shores (issue 429, src/world/terrain/surfaceLook.ts). 1 darkens and glosses the sand and
