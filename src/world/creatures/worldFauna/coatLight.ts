@@ -43,7 +43,9 @@ const green = (c: N): N => c.g.div(c.r.max(c.b).max(1e-6))
  * The sky's light on a coat of this paint, evened out as above. `mostBlue` is the most blue it may have here, as a share
  * of its red. `asItIs` is 1 at night and under water, where the light stays what it is.
  */
-export function evenSky(sky: N, paint: N, mostBlue: N, asItIs: N): N {
+export function evenSky(skyIn: N, paintIn: N, mostBlue: N, asItIs: N): N {
+  // At an outline both are read a little outside the triangle and can fall just under zero, where the last ratio would make one white pixel.
+  const sky: N = skyIn.max(0), paint: N = paintIn.max(0)
   const blue: N = sky.b.min(sky.r.mul(mostBlue))
   const most: N = max(JUST_UNDER, green(paint), green(sky.div(paint.max(1e-3)))).mul(sky.r.mul(sky.r.max(blue)).sqrt())
   const kept: N = vec3(sky.r, sky.g.min(most), blue).toVar()
