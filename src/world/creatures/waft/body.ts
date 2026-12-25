@@ -34,6 +34,9 @@ export function createBody(seed: number, levels: readonly Detail[], stand = fals
   flesh.roughnessNode = uv().y
   // The lamp washes the pale lid and the pads tending the cap. Let
   // their own pigment take that light so the pupil stays dark.
+  // This bounce already fills the shadows. Keep the world's night
+  // minimum off these two parts, as it is off the translucent petals.
+  flesh.userData.ownNightLook = true
   const bounce = new IrradianceNode(vec3(1, .76, .44).mul(pulse).mul(night).mul(1.45))
   flesh.setupLightMap = () => bounce
   const rim = float(1).sub(dot(normalView, positionViewDirection).abs()).pow(2)
