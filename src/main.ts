@@ -1109,7 +1109,7 @@ async function main(): Promise<void> {
   // Under a held crossing the picture stands still and the time is the driver's.
   archTransit = new ArchTransit({
     now: () => performance.now(),
-    vehicle: () => (shell.playing && !shell.transitioning ? slot.current : undefined),
+    vehicle: () => (shell.playing && !shell.transitioning && !shell.veiled ? slot.current : undefined),
     nearArch: () => archNear(slot.current.body.translation()),
     destination: () => archSlot.arch?.destination() ?? null,
     plates: () => archSlot.arch?.plates() ?? [],

@@ -312,7 +312,7 @@ describe('the sequence', () => {
       type: DYNAMIC, now: 0, teleports: 0, begun: 0, swapped: false, groundReady: false, roomReady: false, shut: [] as string[], padSeats: 0, carried: 0,
       // A camera ten metres behind the vehicle and three over it, and whether it stands with it.
       camera: new THREE.Matrix4().makeTranslation(start.pos[0], start.pos[1] + 3, start.pos[2] + 10), cameraHeld: false, exit: null as PortalPose | null,
-      farArch: FAR as PortalPose | null,
+      farArch: FAR as PortalPose | null, veiled: false,
     }
     const vehicle: TransitVehicle = {
       body: {
@@ -328,7 +328,7 @@ describe('the sequence', () => {
     }
     const transit = new ArchTransit({
       now: () => state.now,
-      vehicle: () => vehicle,
+      vehicle: () => (state.veiled ? undefined : vehicle),
       nearArch: () => (state.swapped ? null : NEAR),
       destination: () => DEST,
       open: () => true,
@@ -535,6 +535,20 @@ describe('the sequence', () => {
     expect(() => quality.preparePostChange('the far room\'s', () => { throw new Error('half made') })).not.toThrow()
     expect([again, warn.mock.calls.length]).toEqual([1, 1])
     warn.mockRestore()
+  })
+
+  it('takes nobody who rolls through under a settings veil, nor late as it lifts, and takes the next drive', () => {
+    const { state, transit, step } = rig()
+    state.veiled = true
+    for (let i = 0; i < 4; i++) step()
+    expect(state.pos.z).toBeLessThan(-1)
+    state.veiled = false
+    for (let i = 0; i < 4; i++) step()
+    expect([state.begun, transit.changingWorlds, state.type, state.lin.z]).toEqual([0, false, DYNAMIC, -24])
+    // Back the way it came.
+    state.lin.z = 24
+    for (let i = 0; i < 12 && !state.begun; i++) step()
+    expect([state.begun, transit.arriving]).toEqual([1, true])
   })
 
   it('seats at the pad, released, when the far world has no arch', () => {

@@ -89,7 +89,10 @@ export interface ArchArrivalSite {
 
 export interface ArchTransitHooks {
   now(): number
-  /** The player's own vehicle. Never a bot's or a remote player's. */
+  /**
+   * The player's own vehicle. Never a bot's or a remote player's. Undefined while its driver cannot see where it goes:
+   * in the lobby, and under a settings veil, where it still rolls. The hold waits for a world that is not drawn there.
+   */
   vehicle(): TransitVehicle | undefined
   /** This world's arch, its own pose (its front), in the wrap image nearest the vehicle, or null when there is none built. */
   nearArch(): PortalPose | null
