@@ -16,6 +16,7 @@ import { DRYLANDS_CAST } from './drylandFauna'
 import { GLACIAL_RESIDENTS_RECIPE, type GlacialResidentsHandle } from './glacialFauna'
 import type { Whereabouts } from './meet'
 import { MIRE_CAST } from './mireFauna'
+import { CHIME_CAST } from './obsidianFauna/chimeSite'
 import { TROPIC_SEA_FAMILY } from './seaFauna'
 import { TROPIC_SHORE_BIRDS } from './tropicBirds'
 import { VOLCANIC_CAST } from './volcanicFauna'
@@ -40,6 +41,7 @@ export interface CastFamily {
 /** Every family, in mount order. A new family adds its import above and one entry here. */
 export const CAST: readonly CastFamily[] = [
   ALPINE_FAUNA_RECIPE, GLACIAL_RESIDENTS_RECIPE, VOLCANIC_CAST, DRYLANDS_CAST, MIRE_CAST,
+  CHIME_CAST,
   { id: 'waft', matches: MIRE_CAST.matches, create: createGardener },
   TROPIC_SEA_FAMILY, TROPIC_SHORE_BIRDS,
 ]

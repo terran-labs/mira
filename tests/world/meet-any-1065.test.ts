@@ -8,20 +8,24 @@ import * as THREE from 'three/webgpu'
 import type { System } from '../../src/core/Game'
 import { roomSeconds } from '../../src/core/clock'
 import { LINK_POSE_CLEAR, LINK_POSE_FAR, LINK_POSE_HULL } from '../../src/core/linkCamera'
-import { MEET, MEET_ANIMALS, MEET_LATER, MEET_LENS, MEET_SMALL, MEET_STAY, meetFind, memberOf, meetReply, meetThrough, planWhereabouts, type MeetGround } from '../../src/world/creatures/meet'
+import { CROWD_LENS, MEET, MEET_ANIMALS, MEET_LATER, MEET_LEAST, MEET_LENS, MEET_NEAREST, MEET_SMALL, MEET_STAY, meetFind, memberOf, meetReply, meetThrough, planWhereabouts, type MeetGround } from '../../src/world/creatures/meet'
 import { createCast } from '../../src/world/creatures/cast'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { lobbyOrbitPlanets } from '../../src/world/planetRecipes'
 import { applyPlanet } from '../../src/world/planets'
+import type { MeetPose } from '../../src/world/Terrain'
 import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { sunWhere } from '../../src/world/sky/sunWhere'
+import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
 import { forestOccupancy } from '../../src/world/terrain/forest'
+import { chimeObstacles } from '../../src/world/chime/sites'
 import { buildGrottoLayout, worldGrottoDensity, worldGrottoSeed, worldGrottos } from '../../src/world/terrain/Grottos'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { tropicFloraAt } from '../../src/world/terrain/tropicFlora/tropicLayout'
+import { VISIT_FAR, VISIT_NEAR } from '../../shared/creatureEvents'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { params, worldLavaAltitude } from '../../shared/params'
 import { cleanRecipeId, type RecipeId } from '../../shared/recipes'
@@ -38,10 +42,17 @@ function worldOf(planet: RecipeId) {
   setDayClock(() => T)
   applyPlanet(planet, seed, { nameSeed: 1, fresh: true })
   snapSeaLevel()
-  const data = sharedTerrain(seed, currentTerrainSettings()), sampler = new HeightSampler(data), trees = forestOccupancy(data), up = { x: 0, y: 1, z: 0 }
+  // The seam sealed, the caves open and Fire without the trees its plants replaced, as the game makes them ready.
+  // This writes to the shared world, which is safe here: the copy on disk is saved before, the one in memory is this file's alone,
+  // and each step does its work once.
+  const data = sharedTerrain(seed, currentTerrainSettings(), { sealed: true })
+  if (data.settings.look === 0) { data.trees = new Float32Array(0); delete data.treePlan }
+  applyRealHoleOpenings(data)
+  const sampler = new HeightSampler(data), trees = forestOccupancy(data), up = { x: 0, y: 1, z: 0 }
   // As the game has it (ProceduralTerrain heightAt, liquidHeightAt): the ice of a frozen sea is ground, and no liquid.
   const sea = worldLavaAltitude.value, ice = params.get('world.seaFrozen')?.value === true ? sea : -Infinity
-  const clear = (x: number, z: number, r: number) => !trees.overlaps(x, z, r), liquidHeightAt = (x: number, z: number) => lavaSurfaceAt(data.lava, x, z, ice === sea ? -Infinity : sea)
+  // The Chime's glass plates are solid too, as the game's start has them (ProceduralTerrain meetClear).
+  const plates = chimeObstacles(data, 'steer'), clear = (x: number, z: number, r: number) => !trees.overlaps(x, z, r) && plates.every(p => wrapDistance(x, z, p.x, p.z, data.size) >= r + p.radius), liquidHeightAt = (x: number, z: number) => lavaSurfaceAt(data.lava, x, z, ice === sea ? -Infinity : sea)
   const systems: System[] = []
   const game = {
     camera: new THREE.PerspectiveCamera(), scene: new THREE.Scene(), isPaused: false,
@@ -60,7 +71,7 @@ function worldOf(planet: RecipeId) {
     if (planet === 'archipelago') tropicFloraAt(data, seaLevel())
     for (const system of systems) await system.warmCpuDuringBatch?.(async () => {})
   }
-  return { fauna, ground, size: data.size, warm }
+  return { fauna, ground, size: data.size, plates, warm }
 }
 
 // #1194: whoever stops beside an animal that notices them is left parked there, and Daydream does not drive them off.
@@ -126,6 +137,7 @@ describe('a link to an animal', () => {
           const feet = meetThrough(start.pose, at.x, at.y, at.z, aspect, size), head = meetThrough(start.pose, at.x, at.y + (at.tall ?? 0), at.z, aspect, size)
           expect(feet.up, `${say}: its feet are behind the buttons`).toBeGreaterThan(.335)
           expect(head.up, `${say}: its head is behind the speed line`).toBeLessThan(.68)
+          if (start.follow) expect(head.up - feet.up, `${say}: a speck`).toBeGreaterThan(MEET_LEAST * .9)
           expect(feet.at, `${say}: over at the left edge`).toBeGreaterThan(.2)
           expect(feet.at, `${say}: over the buttons' side`).toBeLessThan(.6)
           shown[name] = (shown[name] ?? 0) + 1
@@ -136,12 +148,12 @@ describe('a link to an animal', () => {
     console.info('[meet any] phone', shown)
   }, 120_000)
 
-  it('shows a small animal large and in the open, with the vehicle out of the picture', () => {
+  it('shows a small animal in the open and no speck, from no nearer than it is at ease with, with the vehicle out of the picture', () => {
     const { fauna, ground, size } = worldOf('alpine'), plan = fauna!.alpine!.smallCreatures
     let starts = 0, lenses = 0
     try {
-      // The cottontails and the chipmunk, as they are any few minutes of their day.
-      for (const [group, tall] of [[0, .268], [1, .117]]) for (let i = 0; i < 8; i++) for (const aspect of [1.6, 390 / 844]) {
+      // Where the cottontails and the chipmunk are any few minutes of their day: one as tall as a booby, and one just tall enough for a link.
+      for (const [group, tall] of [[0, .56], [1, .33]]) for (let i = 0; i < 8; i++) for (const aspect of [1.6, 390 / 844]) {
         const now = T + i * 97, ask = (t: number) => { const at = planWhereabouts(plan, group, 0, t, ground.heightAt); return at && { ...at, tall, keep: 5 } }
         const start = meetReply('small', ask, now, ground, aspect), say = `group ${group}, ${i}, ${aspect < 1 ? 'phone' : 'desktop'}`
         expect(tall).toBeLessThan(MEET_SMALL)
@@ -152,7 +164,8 @@ describe('a link to an animal', () => {
         if (!pose) continue
         lenses++
         const at = ask(now + MEET_LATER)!, feet = meetThrough(pose, at.x, at.y, at.z, aspect, size)
-        expect(tall / (2 * MEET_LENS * feet.ahead), `${say}: a speck`).toBeGreaterThan(.1)
+        expect(tall / (2 * MEET_LENS * feet.ahead), `${say}: a speck`).toBeGreaterThan(MEET_LEAST * .9)
+        expect(Math.hypot(wrapDelta(at.x, pose.x, size), wrapDelta(at.z, pose.z, size)), `${say}: the lens is on top of it`).toBeGreaterThan(MEET_NEAREST - .01)
         expect(feet.up, `${say}: under the map or the drag ring`).toBeGreaterThan(aspect < 1 ? .335 : .2)
         expect(feet.up, say).toBeLessThan(.6)
         expect(feet.at, say).toBeGreaterThan(.2)
@@ -217,6 +230,17 @@ describe('a link to an animal', () => {
     }
   })
 
+  it('has the whole of a long animal in the picture, on a phone as well', () => {
+    // A seal on the ice: lower than a bear, and three times as long as it is high.
+    for (const aspect of [1.6, 390 / 844]) for (let k = 0; k < 24; k++) {
+      const round = k * Math.PI / 12, seal = { ...hare, tall: .8, long: 2.7 }, pose = meetFind(seal, { ...FLAT, sunAt: () => ({ x: Math.sin(round), z: Math.cos(round) }) }, aspect)!.pose!
+      for (const end of [-1, 1]) {
+        const { at } = meetThrough(pose, seal.hx * end * seal.long / 2, .3, seal.hz * end * seal.long / 2, aspect)
+        expect(at, `${aspect.toFixed(1)}, sun at ${k * 15}: an end of it is cut off`).toBeGreaterThan(.01)
+        expect(at, `${aspect.toFixed(1)}, sun at ${k * 15}: an end of it is cut off`).toBeLessThan(.99)
+      }
+    }
+  })
   it('shows both gardeners of the Waft from the way in to their garden, with the vehicle behind the lens', () => {
     const { fauna, ground, size } = worldOf('swamp')
     try {
@@ -262,11 +286,59 @@ describe('a link to an animal', () => {
         const first = fauna!.whereabouts(name, T)!
         for (const [i, place] of (first.herd ?? []).entries()) {
           const at = fauna!.whereabouts(`${name}:${i + 1}`, T)
+          // The one beside the dancing boobies is a tern: nobody who asked for a booby is shown it instead.
+          if (name === 'booby') { expect(at, `${name}, neighbour ${i + 1}`).toBeUndefined(); continue }
           expect(at && Math.hypot(at.x - place.x, at.z - place.z), `${name}, neighbour ${i + 1}`).toBeLessThan(.01)
         }
       } finally { fauna?.dispose() }
     }
   }, 120_000)
+
+  it('parks a visitor near enough for the Chime to answer, and pictures it singing', () => {
+    const { fauna, ground, size, plates } = worldOf('volcanic')
+    try {
+      for (const aspect of [1.6, 390 / 844]) for (let i = 0; i < 6; i++) {
+        const now = T + i * 5, ask = (t: number) => fauna!.whereabouts('chime', t), at = ask(now)!, start = meetReply('chime', ask, now, ground, aspect), say = `${aspect.toFixed(1)}, ${i}`
+        expect(start?.position && start.pose, `${say}: no picture of it`).toBeDefined()
+        const away = wrapDistance(start!.position!.x, start!.position!.z, at.x, at.z, size)
+        expect(away, `${say}: too near for it to sing`).toBeGreaterThan(VISIT_NEAR)
+        expect(away, `${say}: out of its hearing`).toBeLessThan(VISIT_FAR)
+        const pose = start?.position && start.pose, dx = wrapDelta(at.x, pose!.x, size), dz = wrapDelta(at.z, pose!.z, size)
+        expect((dx * at.hx + dz * at.hz) / Math.hypot(dx, dz), `${say}: its back is to the lens`).toBeGreaterThan(Math.cos(100 * Math.PI / 180))
+        const car = start!.position!
+        expect(wrapDistance(car.x, car.z, pose!.x, pose!.z, size), `${say}: arrival beam at the lens`).toBeGreaterThanOrEqual(5)
+        // In a head-on view the whole row lay behind the singer.
+        const singer = meetThrough(pose!, at.x, at.y + 1, at.z, aspect, size)
+        const word = plates.filter(p => wrapDistance(p.x, p.z, at.x, at.z, size) < 4)
+        expect(word.some(p => {
+          const plate = meetThrough(pose!, p.x, at.y + 1, p.z, aspect, size)
+          return plate.ahead > 0 && plate.at > 0 && plate.at < singer.at - .5 / (2 * singer.ahead * MEET_LENS * aspect)
+        }), `${say}: the nearest sign is hidden`).toBe(true)
+      }
+    } finally { fauna?.dispose() }
+  }, 60_000)
+
+  // A link is shared. The second to open it had the first one's vehicle, and the beam it arrives in, before the lens (25 December 2026).
+  it('gives the second and the third to open a link a place and a picture clear of the others, on phones and desktops', () => {
+    for (const walks of [false, true]) for (const [first, second, third] of [[1.6, 390 / 844, 1.6], [390 / 844, 1.6, 390 / 844], [1.6, 1.6, 1.6], [390 / 844, 390 / 844, 390 / 844]]) {
+      const ask = (t: number) => ({ ...hare, tall: 1.8, keep: 8, x: walks ? .95 * (t - T) : 0 }), cars: { x: number; y: number; z: number }[] = [], theirs: { pose: MeetPose; aspect: number }[] = []
+      for (const [i, aspect] of [first, second, third].entries()) {
+        const start = meetReply('yeti', ask, T, FLAT, aspect, cars), pose = start?.position && start.pose, say = `${walks ? 'walking' : 'standing'}, ${[first, second, third].map(a => a.toFixed(1)).join(' ')}, visitor ${i + 1}`
+        expect(pose, `${say}: no lens`).toBeDefined()
+        const { x, y, z } = start!.position!, shows = (lens: MeetPose, at: { x: number; y: number; z: number }, shape: number) => { const s = meetThrough(lens, at.x, at.y + 1, at.z, shape); return s.ahead > .1 && s.at > 0 && s.at < 1 }
+        for (const car of cars) {
+          expect(Math.hypot(car.x - x, car.z - z), `${say}: put at another's vehicle`).toBeGreaterThanOrEqual(7)
+          expect(Math.hypot(car.x - pose!.x, car.z - pose!.z), `${say}: the lens is at another's vehicle`).toBeGreaterThanOrEqual(CROWD_LENS)
+          // For the second one it is nowhere in the picture of an animal that stands. A third may see one behind the animal, never before it.
+          const nearer = Math.hypot(car.x - pose!.x, car.z - pose!.z) < Math.hypot(start!.animal.x - pose!.x, start!.animal.z - pose!.z)
+          expect(shows(pose!, car, aspect) && (nearer || i === 1 && !walks), `${say}: another's vehicle is in the picture`).toBe(false)
+        }
+        // Nor does it come down in the picture of somebody who is looking already.
+        for (const one of theirs) expect(shows(one.pose, { x, y, z }, one.aspect) && Math.hypot(one.pose.x - x, one.pose.z - z) < Math.hypot(one.pose.x - start!.animal.x, one.pose.z - start!.animal.z), `${say}: put before another's animal`).toBe(false)
+        cars.push({ x, y, z }); theirs.push({ pose: pose!, aspect })
+      }
+    }
+  })
 
   it('gives no lens to a start so far off that the hold would let it go at once', () => {
     // Too steep to park on all round the animal, out to past where the hold keeps a lens.
