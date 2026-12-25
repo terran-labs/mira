@@ -12,6 +12,11 @@ import { rainCatcher, ripplePad, type Fork, type LobeKind } from './lobes'
 const TIERS = [0, 1, 2] as const
 /** How far a cup may swing out of the plant's resting outline, as a share of its size. */
 const SWING = 1.15
+/**
+ * How high the ground's colour climbs a Rain Catcher, in climbs of the shared foot (0.25 m each): 1.25 m, about
+ * the lowest third of the trunk below its boughs. A Ripple Pad is squat and near its ground in colour, and takes the usual one.
+ */
+const CATCHER_CLIMBS = 5
 
 /** Everything the plant covers at rest, wood and cups together. */
 function outline(trunk: T.BufferGeometry, blade: T.BufferGeometry, forks: readonly Fork[]) {
@@ -78,8 +83,10 @@ export function lobeGrove(scene: T.Scene, sites: LobeSite[], size: number, mater
           blade.setAttribute('veinCentre', new T.InstancedBufferAttribute(lamp, 1))
           cups[level] = batch(name + ' lobes', blade, n)
         } else blade.dispose()
-        // Wood carries no vein, but one material asks both meshes for the number.
-        trunk.setAttribute('veinCentre', new T.InstancedBufferAttribute(new Float32Array(plants.length), 1))
+        // Wood carries no vein, but one material asks both meshes for the number. A trunk's says over how many
+        // climbs its foot gives the ground's colour way: the same on all, for a slot holds a different plant from frame to frame.
+        const climbs = new Float32Array(plants.length).fill(kind === 'catcher' ? CATCHER_CLIMBS : 0)
+        trunk.setAttribute('veinCentre', new T.InstancedBufferAttribute(climbs, 1))
         return batch(name + ' base', trunk, plants.length)
       })
       return plants.map(p => ({

@@ -44,8 +44,9 @@ export function lobeSurface(atlas: T.Texture, { daylight }: ReturnType<typeof su
     .add(pigment.mul(threads).mul(1.95)).mul(daylight.oneMinus())
   // Beside the foot's share of the sky, in one input, as in `surface`.
   if (masked) material.maskNode = lodDitherKeep(material.sharedInput(vec3(attribute<'float'>('lodFade', 'float'), 0, 0)).x)
+  // On wood `segment` is no vein but how high the ground's colour climbs (lobeGrove.ts).
   // The root spreads out flat over the soil. A cup is a mesh of its own that starts at height 0 too, and never takes the ground.
-  rootInGround(material, { layers: { shore: true }, wood, takes: skin.z.lessThan(.5), skirt: true })
+  rootInGround(material, { layers: { shore: true }, wood, takes: skin.z.lessThan(.5), skirt: true, climbs: segment })
   applyCurve(material, 'instance')
   return material
 }

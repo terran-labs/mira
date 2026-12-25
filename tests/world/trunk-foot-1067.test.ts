@@ -131,6 +131,12 @@ describe('trunks rooted in the ground (#1067)', () => {
   }
   // Every kind that changes shape by a fade carries it, as in the game: without it these would count an input too few.
   const lodFade = 1
+  const tallFoot = (climbs: number) => {
+    const m = new BarkMaterial({ vertexColors: true })
+    m.bark(float(1), MIRE_LOOK, float(0))
+    rootInGround(m, { layers: { shore: true }, skirt: true, climbs: float(climbs) })
+    return m
+  }
   const plants: Record<string, { make: () => THREE.MeshStandardNodeMaterial; instanced?: Record<string, number>; glows?: boolean }> = {
     ...Object.fromEntries(Object.entries(layerSets).map(([name, layers]) => [`plain bark on ${name}`, {
       make: () => { const m = new THREE.MeshStandardNodeMaterial({ vertexColors: true }); rootInGround(m, { layers }); return m },
@@ -164,6 +170,7 @@ describe('trunks rooted in the ground (#1067)', () => {
       rootInGround(m, { layers: { shore: true }, skirt: true })
       return m
     } },
+    'tall foot': { make: () => tallFoot(5) },
     'star bloom': { make: () => bloomSurface(atlas(), true).material, instanced: { bloomPose: 4, lodFade }, glows: true },
   }
   for (const [name, plant] of Object.entries(plants)) for (const target of TARGETS) {
@@ -202,7 +209,7 @@ describe('trunks rooted in the ground (#1067)', () => {
   // Bug: at night a redwood stood on a black hem. The ground never goes black, and the foot, painted and turned like
   // the ground, did. Worked out from the shaders' own nodes, for a foot right at the soil under starlight alone.
   // The ground looks of palettes.ts.
-  const LOOKS: Record<string, number> = { conifer: 2, desert: 1, tropic: 3, fire: 0, mire: 8, glacial: 4, 'broad foot': 8, 'rain cup': 8, glass: 0, badlands: 6, 'star bloom': 8, 'plain bark on trees': 2, 'plain bark on glacial': 4, 'plain bark on fire': 0, 'plain bark on shore': 3 }
+  const LOOKS: Record<string, number> = { conifer: 2, desert: 1, tropic: 3, fire: 0, mire: 8, glacial: 4, 'broad foot': 8, 'tall foot': 8, 'rain cup': 8, glass: 0, badlands: 6, 'star bloom': 8, 'plain bark on trees': 2, 'plain bark on glacial': 4, 'plain bark on fire': 0, 'plain bark on shore': 3 }
   // The night's light on each world as the game had it on screen (25 December 2026): sky, bounce and key, over pi. The old Badlands (6) were not measured: the Desert's stands in.
   const NIGHTS: Record<number, [number, number, number]> = { 0: [0.00416, 0.00101, 0.0419], 1: [0.0038, 0.00148, 0.0388], 2: [0.00555, 0.00119, 0.0582], 3: [0.0038, 0.00131, 0.0389], 4: [0.00422, 0.00241, 0.0424], 6: [0.0038, 0.00148, 0.0388], 8: [0.0052, 0.00142, 0.0491] }
   // Bug: that light stands low, so a slope towards it is lit far more, and a foot lit as level ground was a dark ring on the Desert's sand.
@@ -267,6 +274,39 @@ describe('trunks rooted in the ground (#1067)', () => {
       lit.mockRestore(); painted.mockRestore(); faced.mockRestore(); material.dispose()
       Object.assign(skyAccessLight, kept); Object.assign(dimLight, dim)
     }
+  })
+
+  // Bug: the Mire's Rain Catcher was green down to a hand's breadth over brown soil, and a line ran all along its foot.
+  // And the other way: a light that climbs as high as the colour leaves the lowest third of the trunk flat.
+  it('a tall foot gives its colour way slowly, over its own climbs, and has its own round as low as any other', () => {
+    const soil = [0.2, 0.1, 0.05, 1], green = vec4(0.05, 0.3, 0.05, 1), side = [0, 0, 1]
+    const base = THREE.NodeMaterial.prototype as unknown as { setupDiffuseColor: () => void; setupNormal: () => unknown }
+    const painted = vi.spyOn(base, 'setupDiffuseColor').mockImplementation(() => { diffuseColor.assign(green) })
+    const faced = vi.spyOn(base, 'setupNormal').mockImplementation(() => vec3(0, 0, 1))
+    const foot = (climbs: number) => {
+      const material = tallFoot(climbs)
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const m = material as any, N = { material, context: {} }
+      // No mean soil in its bark here, so that all there is of brown is the foot's.
+      m.barkGround = null
+      const pixel = (up: number): Known => new Map<unknown, number[]>([['vFootGround', soil], ['vBarkPlace', [0, 0, up, 0]], [m.footSky, [1]], [cameraViewMatrix, new THREE.Matrix4().toArray()]])
+      return {
+        // Of red to green, 2 in the soil and a sixth in the bark: the shade in the crease darkens both alike.
+        brown: (up: number) => { const [r, g] = runShader(() => { m.setupDiffuseColor(N); return vec3(diffuseColor.rgb) }, pixel(up)); return r / g },
+        normal: (up: number) => runShader(() => m.setupNormal(N), pixel(up)),
+      }
+    }
+    try {
+      const usual = foot(0), tall = foot(5)
+      for (const f of [usual, tall]) for (const up of [-0.3, 0, 0.16]) expect(f.brown(up)).toBeCloseTo(2, 3)
+      expect(usual.brown(1)).toBeCloseTo(1 / 6, 3)
+      expect(tall.brown(1)).toBeGreaterThan(1.5)
+      expect(tall.brown(5)).toBeCloseTo(1 / 6, 3)
+      let last = Infinity
+      for (let up = 0; up <= 5; up += 0.25) { const now = tall.brown(up); expect(now).toBeLessThanOrEqual(last + 1e-6); last = now }
+      for (const up of [0, 0.5, 1, 1.5]) tall.normal(up).forEach((n, i) => expect(n).toBeCloseTo(usual.normal(up)[i], 6))
+      tall.normal(2.2).forEach((n, i) => expect(n).toBeCloseTo(side[i], 3))
+    } finally { painted.mockRestore(); faced.mockRestore() }
   })
 
   // Bug: a browser refuses a pixel shader with one input too many and never draws the plant. Desktop Alpine lost every
