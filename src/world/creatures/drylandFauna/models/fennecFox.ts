@@ -61,12 +61,19 @@ export const fennecFox: DrylandBuilder<FennecPose> = (ctx,root) => {
       [19.69,21.24,s*2.29,.08]],milk,{ rings:6, steps:2, near:'only', grain })
   }
   whiskers(fur,21.4,17.43,2,4.9)
+  const restDrop = 7.32
   fur.finish(false,coatDetail(ctx,950,p => {
     if (p.x < -38) return 2.8
     if (p.x < -14) return 1.87
     if (p.y<4 || p.x>17.98 || p.y>20.2) return 0
     if (p.x>11 && Math.abs(p.z)>3.3) return 2.31
     return p.y<7 ? .58 : p.y<16 ? 1.67 : .7
+  },(p,d) => {
+    // Lay the brisket hairs back along the sand where the chest rests.
+    // Keep the long fringe at either side and the same roots for every pose.
+    if (p.x>2 && p.x<11 && p.y>restDrop && Math.abs(p.z)<2.8) {
+      d.y = Math.max(d.y,restDrop-p.y)
+    }
   }))
   const muzzle = new Sculpt(ctx,head,'nose leather',true,fixed(frame,head))
   muzzle.loft([[8.1,-1.36,0,.53,.8],[8.9,-1.21,0,.92,1.37],[9.65,-1.28,0,.61,1.02],
@@ -106,7 +113,7 @@ export const fennecFox: DrylandBuilder<FennecPose> = (ctx,root) => {
       const gather = p.gather ?? 0, push = p.push ?? 0, land = p.land ?? 0
       const tuck = jump*(1-push)*(1-land)
       const lift = .48*pace*beat*beat - 4.04*gather - 1.16*land
-      pelvis.position.set(-9.5-rest+2.1*gather,14.4+lift-5.65*sit-7.32*rest+.54*dig,0)
+      pelvis.position.set(-9.5-rest+2.1*gather,14.4+lift-5.65*sit-restDrop*rest+.54*dig,0)
       pelvis.rotation.set(.025*pace*beat,0,.31*sit-.11*dig+.2*gather+.24*push-.21*land+.12*tuck)
       chest.rotation.set(0,-.11*p.yaw*up-.13*c,.08*sit-.21*dig+.026*pace*beat-.36*tuck-.21*gather+.14*land)
       look(-p.yaw*up-2.86*c,p.pitch*up-.57*dig+.07*c,-.45*p.yaw*up-1.44*c,
@@ -132,7 +139,7 @@ export const fennecFox: DrylandBuilder<FennecPose> = (ctx,root) => {
       // settling the shoulders cannot leave daylight under the chin.
       tail.trail(p.stride,.63,(t,a) => {
         a.y = .24+.29*pace*Math.sin(t)
-        a.z = .46-.37*jump-.085*rest+.062*pace*Math.cos(t)
+        a.z = .46-.37*jump-.11*rest+.062*pace*Math.cos(t)
       })
       rootBrush.rotation.z -= pelvis.rotation.z
       if (sit || c) {

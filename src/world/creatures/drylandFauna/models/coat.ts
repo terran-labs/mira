@@ -6,7 +6,8 @@ import { trimSockets, V } from './skeleton'
 /** Sample the finished skin by area, like the mule deer. The length of
  * hair also determines the density of the fringe. Set it to zero around
  * the soles, eyes and muzzle. Each hair inherits its root's skinning. */
-export function coatDetail(ctx: Coat, count: number, length: (p: T.Vector3) => number) {
+export function coatDetail(ctx: Coat, count: number, length: (p: T.Vector3) => number,
+  comb?: (root: T.Vector3, direction: T.Vector3) => void) {
   const seed = Math.floor(ctx.random()*0x100000000)
   return (surface: T.BufferGeometry, level: number) => {
     trimSockets(surface)
@@ -55,6 +56,7 @@ export function coatDetail(ctx: Coat, count: number, length: (p: T.Vector3) => n
       side.crossVectors(n,c).normalize().multiplyScalar(reach*(.066+.059*random()))
       c.addScaledVector(n,.48-c.dot(n)).multiplyScalar(reach)
       a.addScaledVector(n,-.056*reach)
+      comb?.(a,c)
       for (let i=0;i<3;i++) {
         const at = start+i, d = i===2 ? c : side, sign = i ? 1 : -1
         position.setXYZ(at,a.x+sign*d.x,a.y+sign*d.y,a.z+sign*d.z)
