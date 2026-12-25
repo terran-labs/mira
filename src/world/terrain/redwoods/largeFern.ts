@@ -1,5 +1,5 @@
 import { BufferGeometry, Color, Float32BufferAttribute, Vector3, type Node } from 'three/webgpu'
-import { float, fwidth, mix, smoothstep, uv, vec3 } from 'three/tsl'
+import { float, fwidth, mix, positionView, smoothstep, uv, vec3 } from 'three/tsl'
 import { rng } from '../noise'
 import { DEFAULT_REDWOOD_LOOK, REDWOOD_LOOKS, type RedwoodLook } from './redwoodLook'
 
@@ -10,6 +10,10 @@ export type FernLevel = 'near' | 'mid' | 'far'
  * the leaflets sweep forward, then narrow and round off at the edge.
  * Take the derivative before wrapping. Foreshortening alone must never
  * fill the gaps close to the camera, even on a low resolution phone.
+ *
+ * Thirty one leaflets a side read well from a car length, but a frond at the lens looked cut from
+ * green paper. Within three metres of the eye each one parts into three narrow leaflets with a
+ * toothed edge and a fold along the middle. It costs no triangles, and beyond that nothing changes.
  */
 export function fernSurface(distance: Node<'float'>) {
   const t = uv().x, side = uv().y, s = side.abs()
@@ -18,15 +22,22 @@ export function fernSurface(distance: Node<'float'>) {
   const gap = phase.fract().sub(0.5).abs()
   const s2 = s.mul(s)
   const halfWidth = float(0.29).sub(s2.mul(0.055)).sub(s2.mul(s2).mul(s2).mul(0.265))
-  const leaflet = halfWidth.sub(gap).min(t.sub(0.1).mul(12))
-  const separate = leaflet.max(float(0.045).sub(s).mul(3)).div(pixel.clamp(0.002, 0.23)).add(0.5).clamp()
-  const blade = float(0.48).sub(s).div(fwidth(side).clamp(0.02, 0.5)).add(0.5).clamp()
+  // How far the leaflets have parted: by this pixel's own distance, and only where three fit its size.
+  const parted = float(1).sub(smoothstep(1.4, 3, positionView.length())).mul(float(1).sub(smoothstep(0.06, 0.16, pixel))).mul(smoothstep(0, 0.1, t))
+  const across = phase.mul(3).fract().sub(0.5)
+  const teeth = s.mul(11).fract().sub(0.5).abs().mul(0.1)
+  const narrow = halfWidth.mul(1.16).sub(across.abs()).sub(teeth).div(3)
+  const leaflet = mix(halfWidth.sub(gap), narrow, parted).min(t.sub(0.1).mul(12))
+  const separate = leaflet.max(float(0.045).sub(s).mul(float(3).sub(parted.mul(1.6)))).div(pixel.clamp(0.002, 0.23)).add(0.5).clamp()
+  const blade = float(0.48).sub(s).div(fwidth(side).toVar().clamp(0.02, 0.5)).add(0.5).clamp()
   const distant = smoothstep(5, 13, distance)
   const close = distant.mul(smoothstep(0.12, 0.45, pixel))
   // The filled blade includes the shade between leaflets. Keep its
   // base darkest and carry the same value through both mesh changes.
   const shade = mix(float(1), t.mul(0.43).add(0.43), distant)
-  return { coverage: mix(separate, blade, close), color: vec3(shade) }
+  // One half of each narrow leaflet catches more light than the other, and its foot sits in shade.
+  const fold = smoothstep(-0.1, 0.1, across.mul(side.sign())).mul(0.34).add(0.8).mul(mix(0.8, 1.06, smoothstep(0.02, 0.5, s)))
+  return { coverage: mix(separate, blade, close), color: vec3(shade.mul(mix(1, fold, parted))) }
 }
 
 /** Steps along the common frond curve. */
