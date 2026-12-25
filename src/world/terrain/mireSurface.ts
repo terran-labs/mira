@@ -380,9 +380,10 @@ export function mireSurfaceNode(o: MireSurfaceInputs): GroundNode {
         })
 
         const lying = float(1).sub(film)
+        // Under a film the surface is the water's: level with the pool's edge.
+        const raised: GroundNode = height.mul(lying).mul(bare).add(film.mul(level).mul(S.lie).mul(pools))
         out.assign(vec4(
-          // Under a film the surface is the water's: level with the pool's edge.
-          height.mul(lying).mul(bare).add(film.mul(level).mul(S.lie).mul(pools)),
+          raised,
           tone.add(marks.mul(lying)).mul(bare),
           film,
           litter.mul(lying).mul(float(1).sub(scum)).sub(scum).mul(bare),
