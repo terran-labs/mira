@@ -313,15 +313,17 @@ export function fitFeaturedSite(
   // the base alone (#542), take the poses with the gentlest ground under the whole district.
   if (best.rank < 2 && !line) {
     const reach = groundFromPad(data, sea)
-    let past = 0
+    let past = -1
     for (const { x, z, yaw } of broadPoses(sampler, regularCore ?? buildArrivalCourtPlan(look, seed, () => 0), design, clear, reach)) {
-      if (best.rank > 1 && ++past > OPEN_SHELVES) break
+      if (past >= 0 && ++past > OPEN_SHELVES) break
       const y = sampler.heightAt(x, z), { core, plinth } = coreAt(x, z, y, yaw, arrival)
       if (!planSiteGrade(sampler, core, x, z, y, yaw, plinth, clear)) continue
       const placed = planDistrictSite(sampler, core, expand, x, z, y, yaw, plinth, clear, reach, opens)
       if (!placed?.grade.lanes.length || !clearOf(core, x, z, yaw) || !joins(placed)) continue
       if (placed.open) return seat(core, placed, yaw, true)
-      offer(false, true, core, placed, yaw, true)
+      past = Math.max(past, 0)
+      // A district is not worth an open landing the base alone already has.
+      if (!best.rank) offer(false, true, core, placed, yaw, true)
     }
   }
   return seat(...best.args)
