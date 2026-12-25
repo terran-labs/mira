@@ -22,6 +22,25 @@ describe('lobby address presentation', () => {
     b.address.showPlay('party')
     expect(b.location.href).toBe('https://mira.cc/game/?room=party&world=alpine.15&v=26.11.1519&debug=yes#hello')
   })
+  // #984: the bar went bare while an invited player was still in the lobby, so a reload lost the invite.
+  it('keeps an unused invite in the bar on arrival, and clears it once the player has entered and left', () => {
+    for (const invite of ['https://mira.cc/?room=party&world=alpine.15', 'https://mira.cc/?planet=desert']) {
+      const b = browser(invite)
+      b.address.arriveInLobby()
+      expect(b.location.href).toBe(invite)
+      const reloaded = browser(b.location.href)
+      reloaded.address.arriveInLobby()
+      expect(reloaded.address.playURL().href).toBe(invite)
+      reloaded.address.showPlay(new URL(invite).searchParams.get('room') ?? 'lobby')
+      reloaded.address.showLobby()
+      expect(reloaded.location.href).toBe('https://mira.cc/')
+    }
+  })
+  it('still opens a visit with no invite on a clean lobby address', () => {
+    const b = browser('https://mira.cc/?wordmark=3&v=26.11.1605')
+    b.address.arriveInLobby()
+    expect(b.location.href).toBe('https://mira.cc/')
+  })
   it('keeps nothing in the lobby address, the developer overrides included', () => {
     const b = browser('https://mira.cc/?room=party&wordmark=3&intro=1#x')
     b.address.showLobby()

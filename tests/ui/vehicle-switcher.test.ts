@@ -6,25 +6,6 @@ import { TintTransition } from '../../src/vehicles/tints'
 
 const source = (path: string) => readFileSync(new URL('../../src/ui/' + path, import.meta.url), 'utf8')
 
-it('uses the shared card, close glyph and vehicle choices in the switcher', () => {
-  const dialog = source('Shell.ts').split('private openVehicleSwitcher(): void {')[1].split('private helpAction')[0]
-  expect(dialog).toContain('modal-card wi-glass')
-  expect(dialog).toContain('class="card-close" aria-label="Close">${CARD_CLOSE}')
-  expect(dialog).toContain('class="wi-vehicle-picker"')
-  expect(dialog).toContain('for (const vehicle of playVehicles())')
-  expect(dialog).toContain('vehicleOption(vehicle, vehicle.id === current)')
-  expect(dialog).toContain('wi-config-picker')
-  expect(dialog).toContain('createTintControls(')
-  const option = source('VehicleChoice.ts')
-  expect(option).toContain('viewBox="0 0 24 14"')
-  expect(option).toContain('d="${option.glyph}"')
-  expect(option).toContain("button.setAttribute('aria-checked', String(selected))")
-})
-
-it('withdraws the inspector behind native dialogs and the exit confirmation', () => {
-  expect(source('inspector/inspector.css')).toMatch(/:has\(dialog\[open\], \.exit-confirm:not\(\[hidden\]\)[^{]+\.world-inspector[^{]+\{\s*opacity: 0; translate: 24px 0; pointer-events: none;/)
-})
-
 class KeyTarget {
   constructor(readonly tagName = 'CANVAS') {}
   closest() { return null }
@@ -39,7 +20,7 @@ function awayFromPad() {
   vi.stubGlobal('document', document)
   const net = { gear: { current: 'bungee' }, bungee: { attached: false } }
   const shell = Object.assign(Object.create(Shell.prototype), {
-    started: true, element: document, inspector: { open: false }, touch: { available: true },
+    started: true, element: document, inspector: { open: false }, touch: { available: true, inUse: true },
     sessionNet: () => net, nearVehiclePad: () => false, openVehicleSwitcher: vi.fn(),
   })
   const event = { code: 'KeyV', target: new KeyTarget(), preventDefault: vi.fn(), stopImmediatePropagation: vi.fn() }

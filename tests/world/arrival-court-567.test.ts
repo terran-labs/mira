@@ -17,7 +17,19 @@ import { materializationPointOf, resolveMaterializationSpot, spawnPointAt } from
 beforeAll(() => RAPIER.init())
 
 describe('connected arrival court', () => {
-  it('defaults off in active worlds (#665), preserves the pad and secondary stations when opted in, and can rebuild off', () => {
+  it('stands aside where planet arrival already put a base at the pad, as an old link can ask for both', () => {
+    const recipe = PLANETS.find(p => p.id === 'volcanic')!
+    const data = generateTerrain(42, { ...settingsForRecipe(recipe), spaceBases: 2, arrivalCourt: 1 })
+    expect(data.spaceBases?.[0]?.featured).toBeDefined()
+    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 }), scene = new Scene()
+    const bases = new SpaceBaseSystem(scene, world, new HeightSampler(data))
+    try {
+      expect(scene.getObjectByName('arrival-court')).toBeUndefined()
+      expect(bases.drawCallCount()).toBeGreaterThan(0)
+    } finally { bases.dispose(); world.free() }
+  })
+
+  it('is off by default, preserves the pad and secondary stations when opted in, and can rebuild off', () => {
     expect(worldArrivalCourt.def).toMatchObject({ scope: 'world', default: 0 })
     const recipe = PLANETS.find(p => p.id === 'alpine')!
     const settings = { ...settingsForRecipe(recipe), spaceBases: 1 }

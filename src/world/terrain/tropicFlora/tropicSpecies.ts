@@ -19,6 +19,12 @@ class Surface {
   uv: number[] = []
   botanics: number[] = []
   faces: number[] = []
+  /** Where a limb leaves its trunk: a point, the way the trunk faces there, and how much of that the limb takes. */
+  joints: [number, T.Vector3, number][] = []
+  /** What wood has in the leaf's place: 0, or below 0 by how many metres sooner its moss ends (tropicMaterial.ts). */
+  wood = 0
+  /** Tubes fit their rings to the whole radius profile instead of point-sampling it. See tube(). */
+  fit = false
   patch(n: number, m: number, tile: number, point: Point) {
     const start = this.pos.length / 3
     for (let j = 0; j <= m; j++)
@@ -29,7 +35,7 @@ class Surface {
         this.pos.push(...p.toArray())
         this.rgb.push(...c.toArray())
         this.uv.push(((tile % 2) + 0.006 + 0.988 * u) / 2, ((tile >> 1) + 0.006 + 0.988 * v) / 2)
-        this.botanics.push(tile === 2 ? 0 : 1, l)
+        this.botanics.push(tile === 2 ? this.wood : 1, l)
         if (i < n && j < m) {
           const a = start + j * (n + 1) + i,
             b = a + n + 1
@@ -37,16 +43,55 @@ class Surface {
         }
       }
   }
-  tube(n: number, m: number, path: Path, radius: (t: number) => number, color: number, light = 0, tile = 2) {
+  /** `shade` is how much of its colour a tube has where it starts. It has all of it at its end. Returns the radius it drew at each ring. */
+  tube(n: number, m: number, path: Path, radius: (t: number) => number, color: number, light = 0, tile = 2, shade = 0.55) {
     let axis = new V(0.77, 0.2, 0.6).normalize()
+    // A level with few rings must not point-sample a curved radius: a prop root is thick at
+    // both ends and thin between, and three samples drew the far root half again too thick
+    // (#1013). With `fit` on, the rings are the least-squares fit of straight segments to the
+    // whole radius profile: every level encloses the same girth as the full curve, and a
+    // straight taper (a bough) comes out exactly as sampled.
+    let ring = radius
+    if (this.fit) {
+      const STEPS = 8
+      const load = new Array<number>(m + 1).fill(0)
+      // A fit can dip under a profile with a sharp flare: never draw thinner than its thinnest.
+      let least = Infinity
+      for (let e = 0; e < m; e++)
+        for (let k = 0; k < STEPS; k++) {
+          const w = (k + 0.5) / STEPS
+          const full = radius((e + w) / m)
+          least = Math.min(least, full)
+          const r = full / (STEPS * m)
+          load[e] += r * (1 - w)
+          load[e + 1] += r * w
+        }
+      // Tent functions one ring wide: mass h/3 at each end ring, 2h/3 between, h/6 to a neighbour.
+      const h = 1 / m,
+        side = h / 6
+      const diag = load.map((_, i) => (i === 0 || i === m ? h / 3 : (2 * h) / 3))
+      for (let i = 1; i <= m; i++) {
+        const f = side / diag[i - 1]
+        diag[i] -= f * side
+        load[i] -= f * load[i - 1]
+      }
+      load[m] /= diag[m]
+      for (let i = m - 1; i >= 0; i--) load[i] = (load[i] - side * load[i + 1]) / diag[i]
+      ring = (t) => Math.max(least, load[Math.round(t * m)])
+    }
     this.patch(n, m, tile, (u, t) => {
       const d = path(Math.min(1, t + 0.001))
         .sub(path(Math.max(0, t - 0.001)))
         .normalize()
       axis.addScaledVector(d, -axis.dot(d)).normalize()
-      const p = path(t).addScaledVector(axis.clone().applyAxisAngle(d, u * tau), radius(t))
-      return [p, new C(color).multiplyScalar(0.55 + 0.45 * t), light]
+      // Wound against the path, so patch()'s triangles face out of the stem and the computed
+      // normals point out of it. Wound the other way every stem was inside out: bark was lit from
+      // its far side, and a trunk with its back to a low sun counted as facing it and took the
+      // bright sun-ward haze, pale grey at a distance (#1013).
+      const p = path(t).addScaledVector(axis.clone().applyAxisAngle(d, -u * tau), ring(t))
+      return [p, new C(color).multiplyScalar(shade + (1 - shade) * t), light]
     })
+    return ring
   }
   geometry() {
     const g = new T.BufferGeometry()
@@ -59,6 +104,14 @@ class Surface {
       g.setAttribute(key, new T.Float32BufferAttribute(array, size))
     g.setIndex(this.faces)
     g.computeVertexNormals()
+    const normal = g.getAttribute('normal')
+    for (const [i, facing, share] of this.joints) {
+      const own = new V().fromBufferAttribute(normal, i)
+      const n = own.clone().lerp(facing, share)
+      // Never past its own side: a point over the trunk's middle would face into its limb (#1013).
+      n.addScaledVector(own, Math.max(0, 0.1 - n.dot(own))).normalize()
+      normal.setXYZ(i, n.x, n.y, n.z)
+    }
     return g
   }
 }
@@ -88,8 +141,11 @@ export function grow(kind: number, lod: number, seed = 802 + kind) {
     })
   }
   if (kind === 0) {
+    s.fit = true
     const stem = (t: number) => new V(1.8 * t * t, 10 * t - 0.3, sin(t * 4) * 0.56)
     s.tube(q(16, 9, 5), q(24, 12, 5), stem, (t) => 0.33 + 0.43 * (1 - t) ** 6 + 0.19 * t ** 9, 0xc58852)
+    // The bark bands and croziers below are sculpted ring by ring: leave them as sampled.
+    s.fit = false
     if (lod < 2)
       for (let j = 0; j < q(38, 14, 0); j++) {
         const t = 0.05 + j * 0.024
@@ -133,40 +189,78 @@ export function grow(kind: number, lod: number, seed = 802 + kind) {
     }
   }
   if (kind === 1) {
+    s.fit = true
+    // Half gone a metre up and plain bark by three. A palm's four metres is all the trunk a fig has.
+    s.wood = -1.8
     const bark = 0xb58058
+    // Its foot dives, so that no open end shows on the downhill side of a slope.
+    const core = (t: number) => new V(0.5 * sin(4 * t), t * 7 - 1.2 * (1 - t) ** 14, 0)
     s.tube(
       q(15, 8, 5),
       q(12, 6, 3),
-      (t) => new V(0.5 * sin(4 * t), t * 7, 0),
-      (t) => 0.64 + 1.2 * (1 - t) ** 4,
+      core,
+      // And its top comes to a point under the crown.
+      (t) => 0.64 + 1.2 * (1 - t) ** 4 - 0.6 * t ** 5,
       bark,
     )
     for (let i = 0; i < q(10, 8, 5); i++) {
       const a = i * 2.4,
         r = 4 + rng() * 1.7,
         h = 5.4 + rng() * 1.6
-      const branch = (t: number) => radial(a, t * r, 3.1 + (h - 3.1) * t + sin(t * PI) * 0.67)
-      s.tube(q(8, 5, 3), q(7, 4, 2), branch, (t) => 0.58 - 0.48 * t, bark)
-      for (let j = 0; j < q(3, 2, 1); j++) {
-        const o = branch(0.9 - 0.22 * j)
-        const lean = 0.35 + rng() * 1.8
+      // A limb leaves the core from the core's middle, in its colour, facing as it does, and at a height
+      // of its own. All at one height, from the plant's own axis, their undersides met it in a flat dark
+      // line, with open ends showing where the core leans half a metre aside.
+      const joint = 0.33 + 0.26 * ((i * 0.618) % 1)
+      const lean = core(joint).sub(new V(0, 3.1, 0))
+      // Its last part turns up through its leaves and comes to a point among them.
+      const rise = 1.3
+      const branch = (t: number) =>
+        radial(a, t * r, 3.1 + (h - 3.1) * t + sin(t * PI) * 0.67 + rise * Math.max(0, (t - 0.6) / 0.4) ** 2)
+          .addScaledVector(lean, Math.max(0, 1 - 2.2 * t) ** 2)
+      const girth = (t: number) => 0.58 - 0.48 * t - 0.08 * t ** 8
+      const first = s.pos.length / 3,
+        around = q(8, 5, 3),
+        along = q(7, 4, 2)
+      const drawn = s.tube(around, along, branch, girth, bark, 0, 2, 0.55 + 0.45 * joint)
+      // The middle of the limb as its few rings draw it, and how thick a thing can be there and stay inside it.
+      const inside = (t: number): [T.Vector3, number] => {
+        const k = Math.min(along - 1, Math.floor(t * along)), f = t * along - k
+        const [low, high] = [k / along, (k + 1) / along]
+        return [branch(low).lerp(branch(high), f), 0.85 * cos(PI / around) * (drawn(low) * (1 - f) + drawn(high) * f)]
+      }
+      for (let n = first; n < s.pos.length / 3; n++) {
+        // Out of the core's middle, as the core's own normals point (#1013).
+        const share = 1 - Math.floor((n - first) / (around + 1)) / along / 0.45
+        const [x, y, z] = s.pos.slice(3 * n, 3 * n + 3)
+        if (share > 0) s.joints.push([n, new V(x, 0, z).sub(core(y / 7).setY(0)).normalize(), share])
+      }
+      // Every level spends the random stream exactly as the hero does and only skips the
+      // parts it leaves out, so one tree's boughs and roots stand in the same place at
+      // every distance (#1013). Keep each draw outside the patch callbacks.
+      for (let j = 0; j < 3; j++) {
+        // It starts inside its limb: thicker than the limb, its open end was a sawn-off pole over the leaves.
+        const [o, neck] = inside(0.9 - 0.22 * j)
+        const reach = 0.35 + rng() * 1.8
+        if (j >= q(3, 2, 1)) continue
         s.tube(
           q(6, 4, 3),
-          q(9, 5, 2),
+          // Four rings is the fewest that hold a root's two flares and its thin shaft (#1013).
+          q(9, 5, 3),
           (t) =>
             o
               .clone()
               .multiplyScalar(1 - 0.56 * sin(t * PI))
               // Bend inward only in plan so the root never resurfaces through the sand.
               .setY(o.y)
-              .add(radial(a + 0.5 * sin(t * 6 + j), lean * t, -(o.y + 0.6) * t)),
-          (t) => 0.1 + 0.21 * t ** 6 + 0.19 * (1 - t) ** 7,
+              .add(radial(a + 0.5 * sin(t * 6 + j), reach * t, -(o.y + 0.6) * t)),
+          (t) => 0.1 + 0.21 * t ** 6 + (neck - 0.1) * (1 - t) ** 7,
           bark,
         )
       }
-      for (let k = 0; k < q(4, 2, 0); k++) {
-        const p = branch(0.66 + rng() * 0.32),
+      for (let k = 0; k < 4; k++) {
+        const [p] = inside(0.66 + rng() * 0.32),
           l = 1.3 + rng() * 3
+        if (k >= q(4, 2, 0)) continue
         s.tube(
           3,
           4,
@@ -175,14 +269,16 @@ export function grow(kind: number, lod: number, seed = 802 + kind) {
           0x91804b,
         )
       }
-      for (let k = 0; k < q(16, 12, 7); k++) {
+      for (let k = 0; k < 16; k++) {
+        const reach = 2.6 + rng() * 1.55
+        if (k >= q(16, 12, 7)) continue
         const p = branch(1),
           t = k / q(16, 12, 7)
-        p.y += t * 1.6
+        p.y += t * 1.6 - rise
         spray(
           p,
           k * 2.4 + a,
-          2.6 + rng() * 1.55,
+          reach,
           1 + t * 3,
           2.6,
           1.24,

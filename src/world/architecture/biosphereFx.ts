@@ -40,6 +40,7 @@ import { resolvedQualityProfile } from '../../core/quality'
 import { useAdaptiveRoughEnvironment } from '../terrain/vegBlend'
 import { SPACE_BASE_FINISH } from './meshBuilder'
 import { spaceBaseFinish } from './spaceBaseFinish'
+import { WINDOW_WARMTH, nightGlassWarmth, nightSolidGlow } from './baseNight'
 
 const _sampleFloatUniform = () => uniform(0)
 const _sampleColorUniform = () => uniform(new THREE.Color())
@@ -55,6 +56,7 @@ export type UniformColor = ReturnType<typeof _sampleColorUniform>
 export function createSpaceBaseSolidMaterial(
   clock: UniformFloat,
   emissiveScale?: UniformFloat,
+  night?: UniformFloat,
 ): THREE.MeshStandardNodeMaterial {
   const mat = new THREE.MeshStandardNodeMaterial({
     side: THREE.DoubleSide,
@@ -81,7 +83,9 @@ export function createSpaceBaseSolidMaterial(
   const roughness = surfAttr.x.sub(concrete.select(0.07, 0.0)).add(finish.y)
   mat.roughnessNode = skipInNormalsPrePass(clamp(roughness, 0.24, 0.96), float(0.5))
   mat.metalnessNode = skipInNormalsPrePass(clamp(surfAttr.y, 0.0, 0.92), float(0.0))
-  mat.emissiveNode = skipInNormalsPrePass(baseCol.mul(surfAttr.z).mul(pulse).mul(gain), vec3(0.0))
+  const own = baseCol.mul(surfAttr.z).mul(pulse).mul(gain)
+  // After dusk: landing lights along the glow inlays and the beacon (baseNight.ts). Nothing by day.
+  mat.emissiveNode = skipInNormalsPrePass(night ? own.add(nightSolidGlow(clock, night, baseCol, surfAttr.z)) : own, vec3(0.0))
   return mat
 }
 
@@ -94,6 +98,7 @@ export function createSpaceBaseSolidMaterial(
 export function createGeodesicGlassMaterial(
   glassTint: UniformColor,
   clock?: UniformFloat,
+  night?: UniformFloat,
 ): THREE.MeshStandardNodeMaterial {
   const mat = new THREE.MeshStandardNodeMaterial({
     transparent: true,
@@ -111,15 +116,20 @@ export function createGeodesicGlassMaterial(
   const waveB = cos(positionLocal.x.mul(0.85).sub(positionLocal.z.mul(1.45)).sub(tNow.mul(1.25)))
   const poolShimmer = waveA.mul(waveB).mul(0.5).add(0.5).mul(poolMask)
 
-  mat.colorNode = mix(
+  // Glass lit from inside after dusk: 0 by day, so the day look is untouched.
+  const warmth = night ? nightGlassWarmth(night, poolMask) : null
+  const cool = mix(
     glassTint.mul(0.85),
     vec3(0.95, 0.99, 1.0),
     clamp(fresnel.mul(0.35).add(poolShimmer.mul(0.25)), 0.0, 1.0),
   )
+  mat.colorNode = warmth ? mix(cool, WINDOW_WARMTH, warmth.mul(0.5)) : cool
   mat.roughnessNode = mix(float(0.20), float(0.12), poolMask)
   mat.metalnessNode = float(0.0)
-  mat.emissiveNode = glassTint.mul(fresnel.mul(0.16).add(0.035).add(poolShimmer.mul(0.16)))
-  mat.opacityNode = clamp(fresnel.mul(0.46).add(0.14).add(poolMask.mul(0.32)), 0.12, 0.78)
+  const coolGlow = glassTint.mul(fresnel.mul(0.16).add(0.035).add(poolShimmer.mul(0.16)))
+  mat.emissiveNode = warmth ? coolGlow.add(WINDOW_WARMTH.mul(warmth.mul(0.55))) : coolGlow
+  const dayOpacity = clamp(fresnel.mul(0.46).add(0.14).add(poolMask.mul(0.32)), 0.12, 0.78)
+  mat.opacityNode = warmth ? dayOpacity.add(warmth.mul(0.12)) : dayOpacity
   return mat
 }
 

@@ -4,7 +4,7 @@ import { foldPublicSearch, PUBLIC_SEARCH_QUERY_MAX, publicPlayerQuery } from '..
 import './lobby-spotlight.css'
 
 export interface SpotlightResult {
-  kind: 'setting' | 'saved' | 'world' | 'player'
+  kind: 'place' | 'setting' | 'saved' | 'world' | 'player'
   id: string
   label: string
   detail: string
@@ -20,11 +20,16 @@ interface SpotlightOptions {
   /** What the field invites a search for (the lobby searches worlds and players too; a world, settings only). */
   placeholder?(): string
   savedWorlds(): readonly SpotlightResult[]
+  /** In a world: its animals and places that answer to the query, already in order (#1155). */
+  places?(query: string): readonly SpotlightResult[]
   publicResults(query: string, signal: AbortSignal): Promise<readonly SpotlightResult[]>
   closed?(): void
 }
 
-const GROUPS = { setting: 'Settings', saved: 'Saved worlds', world: 'Worlds', player: 'Players' } as const
+const GROUPS = { place: 'In this world', setting: 'Settings', saved: 'Saved worlds', world: 'Worlds', player: 'Players' } as const
+
+/** Found on this device, so a public search's answer never redraws them. */
+const local = (kind: SpotlightResult['kind']) => kind === 'place' || kind === 'setting'
 
 export function rankSpotlightResults<T extends Pick<SpotlightResult, 'label' | 'detail' | 'keywords'>>(
   items: readonly T[], query: string,
@@ -173,7 +178,7 @@ export class LobbySpotlight {
       this.render(quick, '')
       return
     }
-    const matches = [...rankSpotlightResults(settings, query), ...rankSpotlightResults(this.savedWorlds, query)]
+    const matches = [...(this.options.places?.(query) ?? []), ...rankSpotlightResults(settings, query), ...rankSpotlightResults(this.savedWorlds, query)]
     const request = this.request = new AbortController()
     this.render(matches, 'Searching public worlds…')
     this.delay = setTimeout(async () => {
@@ -199,7 +204,7 @@ export class LobbySpotlight {
     // A directory response can arrive mid-drag. Never detach a live editor, move its
     // pointer target or change its focus while updating the sections below it.
     if (keepSettings) {
-      const count = this.results.filter(item => item.kind === 'setting').length
+      const count = this.results.filter(item => local(item.kind)).length
       this.results = this.results.slice(0, count)
       this.rows.length = count
       for (const group of this.list.querySelectorAll('[data-directory]')) group.remove()
@@ -209,14 +214,14 @@ export class LobbySpotlight {
       this.list.replaceChildren()
     }
     for (const [kind, title] of Object.entries(GROUPS)) {
-      if (keepSettings && kind === 'setting') continue
+      if (keepSettings && local(kind as SpotlightResult['kind'])) continue
       const matches = items.filter(item => item.kind === kind)
       if (!matches.length) continue
       const group = document.createElement('div')
       group.className = 'lobby-spotlight-group'
       group.setAttribute('role', 'rowgroup')
       group.setAttribute('aria-label', title)
-      if (kind !== 'setting') group.dataset.directory = ''
+      if (!local(kind as SpotlightResult['kind'])) group.dataset.directory = ''
       const heading = document.createElement('h3')
       heading.textContent = kind === 'setting' && !this.input.value.trim() ? 'Quick settings' : title
       heading.setAttribute('aria-hidden', 'true')

@@ -28,6 +28,7 @@ import '../../src/world/terrain/caves/caveBounce'
 import '../../src/world/terrain/BenthicReef'
 import '../../src/world/terrain/material'
 import '../../src/gear/bungee/params'
+import '../../src/gear/portal/params'
 import '../../src/audio/score/Score'
 import '../../src/vehicles/cyber/solarTonneau'
 import '../../src/vehicles/cyber/params'
@@ -61,9 +62,10 @@ describe('beta and production channel default parity (#680)', () => {
     }
   })
 
-  // The owner paused these two. Turning either on by accident is a bug, on beta and production alike.
-  it('keeps the paused space bases and arrival court off by default', () => {
-    expect(params.get('world.spaceBases')?.def.default).toBe(0)
+  // The owner, 24 December 2026: "Are space bases turned off right now? If so, this is wrong."
+  // Every new world lands beside its own base, on beta and production alike. The older court stays off.
+  it('opens every new world with its arrival base', () => {
+    expect(params.get('world.spaceBases')?.def.default).toBe(2)
     expect(params.get('world.arrivalCourt')?.def.default).toBe(0)
   })
 

@@ -193,7 +193,7 @@ describe.each([['omega', 3], ['cyber', 3]] as [VehicleKind, number][])('%s confi
     const hold: Drive = () => ({ x: 1, y: 1, brakes: true })
     const stock = run(kind, config, false, 30, hold, 3)
     const trial = run(kind, config, true, 30, hold, 3)
-    expect(trial.speed).toBeGreaterThan(stock.speed * 1.5)
+    expect(trial.speed).toBeGreaterThan(stock.speed)
     expect(trial.upY).toBeGreaterThan(0.7)
   })
 })

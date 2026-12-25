@@ -22,11 +22,11 @@ function fixture() {
     getActiveCubeFace: () => state.face,
     setRenderTarget(target: THREE.CubeRenderTarget, face: number, mip: number) { Object.assign(state, { target, face, mip }) },
     render: vi.fn((object: THREE.Object3D) => {
-      expect(mrt).toBeNull()
+      expect.soft(mrt).toBeNull()
       if (object instanceof THREE.Scene) {
-        expect(sky.cloudLayerVisible).toBe(true)
-        expect(sky.showSunDisc.value).toBe(0)
-        expect((object.children[0] as THREE.Mesh).material).toBe(sky.material)
+        expect.soft(sky.cloudLayerVisible).toBe(true)
+        expect.soft(sky.showSunDisc.value).toBe(0)
+        expect.soft((object.children[0] as THREE.Mesh).material).toBe(sky.material)
       }
       draws.push({ ...state, object })
     }),

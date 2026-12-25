@@ -20,31 +20,3 @@ describe('Scoreboard event toast filtering', () => {
     expect(isToastEventLine('Sliders unlocked')).toBe(true)
   })
 })
-
-describe('mobile match HUD and toast placement rules (#714)', () => {
-  const root = resolve(import.meta.dirname, '..', '..')
-  const matchCss = readFileSync(resolve(root, 'src/ui/match-hud.css'), 'utf8')
-  const toastCss = readFileSync(resolve(root, 'src/ui/toast.css'), 'utf8')
-  const matchHudTs = readFileSync(resolve(root, 'src/ui/MatchHud.ts'), 'utf8')
-
-  it('imports dedicated match-hud.css and anchors portrait match HUD below --gear-bottom', () => {
-    expect(matchHudTs).toContain("import './match-hud.css'")
-    expect(matchCss).toContain('top: calc(var(--gear-bottom, 84px) + 10px);')
-    expect(matchCss).toContain('max-height: calc(var(--readouts-top, 227px) - var(--gear-bottom, 84px) - 18px);')
-  })
-
-  it('keeps landscape match HUD below .fh-top and inside the middle-third readout corridor', () => {
-    expect(matchCss).toContain('top: 52px;')
-    expect(matchCss).toContain('width: min(260px, calc(100vw / 3 - 18px));')
-  })
-
-  it('gives mobile portrait and landscape toast rules higher specificity than base desktop toast placement', () => {
-    expect(toastCss).toContain('html .mira-shell.exploration-ui.has-touch > .shell-toast.toast-stack')
-    expect(toastCss).toContain('html .mira-shell.exploration-ui.has-touch.has-match > .shell-toast.toast-stack')
-  })
-
-  it('keeps desktop in-play toasts below the centred .fh-top heading line', () => {
-    expect(toastCss).toContain('.mira-shell.exploration-ui.is-playing:not(.has-touch, .has-match, .has-landmark-race) > .shell-toast.toast-stack')
-    expect(toastCss).toContain('top: max(72px, env(safe-area-inset-top));')
-  })
-})

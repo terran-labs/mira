@@ -210,6 +210,47 @@ describe('Lobby HillMarker hiding and in-SPA room-switch mode reset', () => {
     }
   })
 
+  // Each room numbers its players from 1. Bug caught: a stranger silenced from the first second
+  // in the next world, under a log that still showed the last one's conversation (#985).
+  it('leaves personal mutes and the chat log behind in the last room, and keeps both on a reconnect', () => {
+    const { net, sockets } = makeNetHarness('public-alpine')
+    const deliver = (msg: object) => sockets.at(-1)!.onmessage?.({ data: JSON.stringify(msg) })
+    const welcome = (room: string, other: string) => {
+      sockets.at(-1)!.onopen?.()
+      deliver({
+        type: 'welcome', v: PROTOCOL_VERSION, id: 1, slot: 0, room,
+        players: ['Me', other].map((name, i) => ({ id: i + 1, name, slot: i, score: 0, kind: 'buggy', colors: ['#112233', '#ffffff'] })),
+        params: {}, game: { it: 0, scores: {}, host: 1, locked: false, mode: MODE_EXPLORE, koth: {} }, serverTime: 100,
+      })
+    }
+    const said = () => net.chat.visible().map((l) => `${l.name}: ${l.text}`)
+    try {
+      net.conn.open()
+      welcome('public-alpine', 'Bob')
+      deliver({ type: 'chat', from: 1, text: 'hello', t: 0 })
+      net.chat.mute(2)
+      deliver({ type: 'chat', from: 2, text: 'noise', t: 0 })
+      expect(said()).toEqual(['Me: hello'])
+
+      // The same room again after a dropout: still muted, and the log still there.
+      welcome('public-alpine', 'Bob')
+      expect(net.chat.muted.has(2)).toBe(true)
+      expect(said()).toEqual(['Me: hello'])
+
+      // Another world, and then the overflow copy of it that a full room passes us on to.
+      net.switchRoom('public-volcanic')
+      welcome('public-volcanic', 'Carol')
+      deliver({ type: 'chat', from: 2, text: 'hi there', t: 0 })
+      expect(said()).toEqual(['Carol: hi there'])
+      net.chat.mute(2)
+      welcome('public-volcanic#2', 'Dave')
+      deliver({ type: 'chat', from: 2, text: 'welcome', t: 0 })
+      expect(said()).toEqual(['Dave: welcome'])
+    } finally {
+      net.dispose()
+    }
+  })
+
   it('preserves offline solo KotH mode and HillMarker when still inside the world', () => {
     const { net } = makeNetHarness('solo-offline')
     const hill = (net as unknown as { hill: { visible: boolean } }).hill

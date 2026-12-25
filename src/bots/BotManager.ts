@@ -299,7 +299,6 @@ export class BotManager implements System {
     return { reason: 'quality', limit: wanted }
   }
   drawReliefFleet(allLooks: boolean, draw: (roots: readonly Object3D[]) => void): void { this.covered.drawReliefFleet(allLooks, draw) }
-  drawClimbFleet(draw: () => void): void { this.covered.drawClimbFleet(draw) }
 
   warmCovered(warm: CoveredWarm): Promise<void> { return this.covered.warm(warm) }
   warmEntryFleet(warm: CoveredWarm): Promise<void> { return this.covered.warmEntryFleet(warm) }
@@ -836,6 +835,7 @@ export class BotManager implements System {
         vehicleClearRadius: floats ? 9.5 : 8.5,
         wrapSize: wrap,
         slot: index,
+        places: this.terrain.arrivalPlaces?.(),
       })
       if (resolved) {
         return {
@@ -951,7 +951,8 @@ export class BotManager implements System {
         const spawn = this.terrain.spawnPoint(index + attempt + 1)
         if (!isSafeGround(this.terrain, spawn.position.x, spawn.position.z)) continue
         if (!clear(spawn.position.x, spawn.position.z)) continue
-        bot.teleport(spawn.position, spawn.heading); return true
+        // A jump, on every screen (#1201): not a slide to the pad, through whoever stands between.
+        bot.teleport(spawn.position, spawn.heading); bot.teleportSeq++; return true
       }
       for (let attempt = 0; attempt < 16; attempt++) {
         const spawn = this.terrain.spawnPoint(index + attempt + 1)
@@ -960,7 +961,7 @@ export class BotManager implements System {
           const x = spawn.position.x + Math.sin(a) * 10, z = spawn.position.z + Math.cos(a) * 10
           if (!isSafeGround(this.terrain, x, z)) continue
           if (!clear(x, z)) continue
-          bot.teleport(new Vector3(x, this.terrain.heightAt(x, z) + SPAWN_CLEARANCE, z), spawn.heading); return true
+          bot.teleport(new Vector3(x, this.terrain.heightAt(x, z) + SPAWN_CLEARANCE, z), spawn.heading); bot.teleportSeq++; return true
         }
       }
       return false

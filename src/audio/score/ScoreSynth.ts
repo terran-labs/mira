@@ -1160,5 +1160,9 @@ export class ScoreSynth {
     for (const stop of [...this.activeGlass]) stop()
     for (let i = 0; i < this.sources.length; i++) { try { this.sources[i].stop() } catch { /* never started in a closed context */ } }
     for (let i = 0; i < this.nodes.length; i++) this.nodes[i].disconnect()
+    // A worklet that answers "keep me" goes on running with nothing connected to it, so each has
+    // to be told. Without this, stepping down to the lighter score left the full one's choir and
+    // strings at work, unheard, on a machine that was already struggling (issue 838).
+    for (const worklet of [this.pluck, this.choir, this.hall, this.shimmer]) worklet?.port.postMessage('end')
   }
 }

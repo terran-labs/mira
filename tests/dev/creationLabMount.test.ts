@@ -32,7 +32,7 @@ it('removes the isolated document and detaches its messages when the portal clos
   expect(frame.remove).not.toHaveBeenCalled()
   message({ type: 'mira-lab-ready' })
   expect(callbacks.onReady).toHaveBeenCalledOnce()
-  const release = vi.fn(() => expect(frame.remove).not.toHaveBeenCalled())
+  const release = vi.fn(() => expect.soft(frame.remove).not.toHaveBeenCalled())
   frame.contentDocument.addEventListener('mira-lab-dispose', release)
   signal.abort()
   expect(release).toHaveBeenCalledOnce()
@@ -61,7 +61,7 @@ it('keeps the document attached until asynchronous GPU disposal completes', asyn
 
 it('tears down the workbench before the one allowed playtest navigation', () => {
   const { frame, callbacks, message, origin } = open()
-  callbacks.onPlaytest.mockImplementation(() => expect(frame.remove).toHaveBeenCalledOnce())
+  callbacks.onPlaytest.mockImplementation(() => expect.soft(frame.remove).toHaveBeenCalledOnce())
   for (const href of ['invalid', 'https://example.org/', origin + '/other']) {
     message({ type: 'mira-lab-playtest', href })
   }

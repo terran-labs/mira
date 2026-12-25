@@ -35,6 +35,7 @@ import { syncWaterHalves } from './sideOfSurface'
 import { submergedThrusters } from '../../vehicles/thrusterOutlets'
 import { lensCoverNow } from './drawnSurface'
 import { AbyssalFauna, type FaunaStimulus, collectFaunaFlashes, decayFaunaFlashes, emitFaunaFlash } from './AbyssalFauna'
+import { activeAbyssalFauna, setActiveAbyssalFauna } from './activeAbyssalFauna'
 import { forEachActiveShot, onDisturbance } from '../disturbance'
 import { exciteBioGlow } from '../terrain/bioGlow'
 import { liquidDaylight } from './daylight'
@@ -101,6 +102,7 @@ export class WaterEffects implements System {
     this.underwater=new Underwater(game,terrain);this.bubbles=new UnderwaterBubbles(game.scene,terrain,game.camera)
     this.motes=new Motes(game.scene);this.waterline=new Waterline(game.scene)
     this.fauna=new AbyssalFauna(game.scene,terrain,game.camera)
+    setActiveAbyssalFauna(this.fauna)
     this.unregen=terrain.onRegenerate?.(()=>this.resetForWorld())
     this.hideUnusedLiquidMeshes()
     // A world seam moves the player a whole tile and the world is redrawn round it: spray left
@@ -855,5 +857,5 @@ export class WaterEffects implements System {
     this.surfMistAccum=0
     this.hideUnusedLiquidMeshes()
   }
-  dispose(){this.unregen?.();this.unwatchDisturbance();shoalTraffic.vehicles=EMPTY_STIMULI;setSplash(this.game,null);setBodySplash(this.game,null);this.unfollow();this.listen(this.player,false);this.motes.dispose();this.fauna.dispose();this.waterline.dispose();this.underwater.dispose();this.bubbles.dispose();this.unwarmSpray();this.spray.dispose();this.lavaSpray.dispose();setLavaContacts(EMPTY_LAVA_CONTACTS);this.ripples.dispose()}
+  dispose(){this.unregen?.();this.unwatchDisturbance();shoalTraffic.vehicles=EMPTY_STIMULI;setSplash(this.game,null);setBodySplash(this.game,null);this.unfollow();this.listen(this.player,false);this.motes.dispose();if(activeAbyssalFauna===this.fauna)setActiveAbyssalFauna(null);this.fauna.dispose();this.waterline.dispose();this.underwater.dispose();this.bubbles.dispose();this.unwarmSpray();this.spray.dispose();this.lavaSpray.dispose();setLavaContacts(EMPTY_LAVA_CONTACTS);this.ripples.dispose()}
 }

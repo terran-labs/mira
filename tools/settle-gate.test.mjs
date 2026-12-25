@@ -163,6 +163,7 @@ function stagingGateScript() {
     release.slice(from, to) + 'tail -2 "$LOG-staging-frozen.log"',
     'STAGING_DEPLOYED=""',
     'echo "STAGING GATE PASSED"',
+    'FINISHED=1', // the exit handler fails a script that stops without saying it finished
   ].join('\n')
 }
 

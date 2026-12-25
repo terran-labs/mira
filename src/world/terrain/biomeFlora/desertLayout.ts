@@ -8,8 +8,9 @@ import { distanceToPolylineCapped } from '../raster'
 import { PAD_VEGETATION_CLEAR, ROAD_FLAT_HALF } from '../roadConstants'
 import type { HeightSampler } from '../sampler'
 import { structuralOccupancy } from '../sceneryOccupancy'
-import { materializationPointOf } from '../spawn'
+import { designedArrival } from '../spawn'
 import type { Species } from './desertSpecies'
+import { spaceBaseDiscs } from '../../architecture/baseFootprint'
 
 /** Desert biome look index (`terrain.look === 1`, `palettes.ts`). */
 export const LOOK_DESERT = 1
@@ -86,14 +87,14 @@ export function buildDesertFloraLayout(
   const islandReachSq = islandReach * islandReach
 
   const spawns: { x: number; z: number }[] = [...data.layout.spawns]
-  const arrival = materializationPointOf(sampler)
+  // The world's own bearing, not the way this player faces: that follows live settings, and every player's grove has the same solid trunks.
+  const arrival = designedArrival(sampler)
   spawns.push({ x: arrival.x, z: arrival.z })
 
   const exclusions: { x: number; z: number; r2: number }[] = []
   for (const sb of data.spaceBases ?? []) {
-    const r = Math.max(sb.footprintRadius, sb.gradeRadius ?? 0) + 10
     if (sb.featured) exclusions.push({ x: sb.featured.x, z: sb.featured.z, r2: 38 ** 2 })
-    exclusions.push({ x: sb.x, z: sb.z, r2: r * r })
+    for (const d of spaceBaseDiscs(sb)) exclusions.push({ x: d.x, z: d.z, r2: (d.r + 10) ** 2 })
   }
   for (const c of data.caves ?? []) {
     const r = c.clearRadius + 6

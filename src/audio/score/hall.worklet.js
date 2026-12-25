@@ -65,8 +65,11 @@ class Hall extends AudioWorkletProcessor {
     this.sleepAfter = Math.ceil(SLEEP_SECONDS * sampleRate)
     this.quietFrames = 0
     this.asleep = false
+    this.over = false // Told to end by ScoreSynth.dispose: the next block is the last.
+    this.port.onmessage = event => { if (event.data === 'end') this.over = true }
   }
   process(inputs, outputs, parameters) {
+    if (this.over) return false
     const inL = inputs[0]?.[0], inR = inputs[0]?.[1] ?? inL, outL = outputs[0][0], outR = outputs[0][1] ?? outL
     const frames = outL.length
     if (this.asleep) {

@@ -1,0 +1,503 @@
+/**
+ * Glacial cast (issue #863): where the ice animals live and what they do, planned once per world.
+ *
+ * Like the Alpine animals (`creatures/plan.ts`) a plan is a pure function of the world: its seed and
+ * its terrain. Every client builds the same plan and `pose.ts` turns it and the room clock into each
+ * animal, so every player and every late joiner sees the same penguin on the same step with nothing
+ * sent over the network. Nothing a player does is an input to a plan.
+ *
+ * Planning uses integer hashing and + - * / sqrt only, so the same world gives a bit-identical plan
+ * in every engine. Trigonometry is kept to `pose.ts`.
+ *
+ * Who lives here (real behaviour each is drawn from, issue #863):
+ * - Penguin files. Adelie penguins walk in single file over the ice and slide on their bellies
+ *   ("tobogganing") pushed by flippers and feet. They mass at an edge, each reluctant to go first,
+ *   until one leans too far and the rest follow. Here the edge is the brow of the slope they climb:
+ *   they dither at the top, the first tips over and the file toboggans down after it, then waddles
+ *   home round a loop and does it again.
+ * - Weddell seals hauled out on the ice, lounging: they lie, roll onto their backs, scratch with a
+ *   fore flipper, arch into a banana and yawn, and now and then hitch a few metres to a new spot.
+ * - A pair of arctic foxes on a round near the shore. They trot, freeze and tilt their heads at a
+ *   sound under the snow, and leap nose first into it for the fun of it; nothing is ever there. They
+ *   play-bow to each other and chase in loops.
+ *
+ * There is no fear state anywhere in this file because none exists.
+ *
+ * Open leads split the frozen sea. The slope files keep clear of them. One seal can haul out
+ * beside the water when a stretch of the bank is clear of the crossing files and resident homes.
+ */
+import { wrapDelta } from '../../../../shared/wrap'
+import type { LeadCrossing } from './leadPenguins'
+import { hash2, subSeed } from '../../terrain/noise'
+import { leadEdgeAt, nearestLead, RAGGED_AMP, type LeadPlan } from '../../terrain/seaLeads'
+
+/** What the plan reads from the world. Every function is a pure function of the generated world. */
+export interface IceWorld {
+  seed: number
+  /** Side length of the wrapping world, metres. */
+  size: number
+  /** Ground height to walk on: the land, or the top of the frozen sea, whichever is higher. */
+  ground(x: number, z: number): number
+  /** Top of the sea ice. Ground at this height is the flat frozen sea. */
+  ice: number
+  /** False where a rock or built thing fills the disc. Asked only while planning. */
+  clear?(x: number, z: number, radius: number): boolean
+  /** The open leads in the frozen sea (#892), when there are any. */
+  leads?: LeadPlan | null
+  /** The terrain grid's cell, metres (the leads' shelf starts a cell inside the edge). */
+  cell?: number
+}
+
+/** A path sampled every `RouteStep` metres: x, y, z per sample. */
+export interface IceRoute {
+  pts: Float64Array
+  length: number
+}
+
+/** Metres between route samples. */
+export const ROUTE_STEP = 1
+
+export interface PenguinMember {
+  scale: number
+  /** Metres behind the leader in the file. */
+  gap: number
+  /** Where it stands in the huddle at the brow, metres: back from the brow line and across it. */
+  back: number
+  across: number
+  /** Seconds after the first tips over that this one follows. */
+  follow: number
+  /** A per-penguin phase for small life (preening, shuffles). */
+  phase: number
+}
+
+export interface PenguinFile {
+  members: PenguinMember[]
+  /** Home on the flat ice, the foot of the slope, the brow and the end of the slide. */
+  home: [number, number]
+  foot: [number, number]
+  brow: [number, number]
+  runout: [number, number]
+  /** Unit direction from the brow down the slide. */
+  down: [number, number]
+  /** Waddle from home up to the brow, the belly slide down, and the waddle home round a loop. */
+  up: IceRoute
+  slide: IceRoute
+  back: IceRoute
+  /** Seconds: waddle up, dither at the brow, the cascade, waddle back, mill at home; and the whole cycle. */
+  walkUp: number
+  dither: number
+  cascade: number
+  walkBack: number
+  mill: number
+  period: number
+  /** Clock offset so files are not in step. */
+  offset: number
+  /** True when the slide is down a real slope (otherwise a flat-ice push-along). */
+  slope: boolean
+}
+
+export interface SealMember {
+  scale: number
+  /** Both resting spots face the same clear strip down to an open lead. */
+  haulOut?: boolean
+  /** Its two lounging spots, metres apart, and the heading it lies at in each (unit vectors). */
+  a: [number, number]
+  b: [number, number]
+  ha: [number, number]
+  hb: [number, number]
+  /** Seconds in one lounging round and its clock offset. */
+  period: number
+  offset: number
+}
+
+export interface FoxRound {
+  /** The penguin file the pair follows home at a polite distance, by index into `files`. */
+  file: number
+  /**
+   * The round off the file's back route: from where the trail ends near the penguins' home, round a
+   * ring of stops, to the end of the slide, where the next trail starts. Not closed: the trail is
+   * the rest of the loop.
+   */
+  route: IceRoute
+  /** Where each stop falls along the route, metres (the first is the start). */
+  stops: number[]
+  scales: [number, number]
+  /** The round's cycle is the file's: seconds for the ring part, and for each trot leg and stay. */
+  ring: number
+  trot: number
+  stay: number
+  /** Metres the pair keeps behind the last penguin while trailing. */
+  keep: number
+  /** Metres the second fox runs behind the first. */
+  lag: number
+}
+
+export interface IcePlan {
+  files: PenguinFile[]
+  seals: SealMember[]
+  foxes: FoxRound[]
+}
+
+/** Penguins waddle about 0.6 m/s (an Adelie walks 2 to 2.5 km/h); a belly slide runs at about 2 m/s. */
+export const PENGUIN_WALK = 0.6
+export const PENGUIN_SLIDE = 2.1
+/** Metres between penguins in file. */
+export const PENGUIN_GAP = 0.95
+/** A fox's trot, m/s. */
+export const FOX_TROT = 1.5
+
+export const PENGUIN_FILES = 3
+/** The most birds a slope file holds: six, and up to three more by hash. */
+export const PENGUIN_FILE_MOST = 9
+export const SEALS = 4
+export const FOXES = 1
+
+const unit = (h: number): number => (h >>> 8) / 16777216
+
+/** Seeded unit direction without trigonometry: a hashed point in the square, kept if inside the disc. */
+function direction(seed: number, stream: number, out: [number, number]): [number, number] {
+  for (let i = 0; i < 16; i++) {
+    const x = unit(hash2(stream, i, seed)) * 2 - 1
+    const z = unit(hash2(stream, i, seed ^ 0x51ed)) * 2 - 1
+    const d = x * x + z * z
+    if (d > 0.04 && d <= 1) { const l = Math.sqrt(d); out[0] = x / l; out[1] = z / l; return out }
+  }
+  out[0] = 1; out[1] = 0
+  return out
+}
+
+/** A straight route between points, every ROUTE_STEP metres, on the ground. */
+export function straightRoute(world: IceWorld, points: readonly (readonly [number, number])[]): IceRoute {
+  const xs: number[] = []
+  let length = 0
+  for (let i = 0; i < points.length - 1; i++) {
+    const [ax, az] = points[i], [bx, bz] = points[i + 1]
+    const dx = bx - ax, dz = bz - az
+    const d = Math.sqrt(dx * dx + dz * dz)
+    const n = Math.max(1, Math.ceil(d / ROUTE_STEP))
+    for (let k = i === 0 ? 0 : 1; k <= n; k++) {
+      const u = k / n, x = ax + dx * u, z = az + dz * u
+      xs.push(x, world.ground(x, z), z)
+    }
+    length += d
+  }
+  return { pts: Float64Array.from(xs), length }
+}
+
+/** The point `s` metres along a route, interpolated; heading (unit) into hx, hz. */
+export function routeAt(route: IceRoute, s: number, out: { x: number; y: number; z: number; hx: number; hz: number }): void {
+  const p = route.pts, n = p.length / 3
+  if (n < 2) { out.x = p[0] ?? 0; out.y = p[1] ?? 0; out.z = p[2] ?? 0; out.hx = 1; out.hz = 0; return }
+  // Samples are evenly spaced along each straight piece; map s by the route's own spacing.
+  const step = route.length / (n - 1)
+  const f = Math.max(0, Math.min(n - 1.000001, s / (step > 0 ? step : 1)))
+  const i = Math.floor(f), u = f - i
+  const a = i * 3, b = a + 3
+  out.x = p[a] + (p[b] - p[a]) * u
+  out.y = p[a + 1] + (p[b + 1] - p[a + 1]) * u
+  out.z = p[a + 2] + (p[b + 2] - p[a + 2]) * u
+  const dx = p[b] - p[a], dz = p[b + 2] - p[a + 2], l = Math.sqrt(dx * dx + dz * dz)
+  if (l > 1e-6) { out.hx = dx / l; out.hz = dz / l } else { out.hx = 1; out.hz = 0 }
+}
+
+/** True when a route stays out of the water: every sample on the ice or the land, none in a lead. */
+function dryRoute(world: IceWorld, route: IceRoute): boolean {
+  for (let i = 1; i < route.pts.length; i += 3) if (route.pts[i] < world.ice - 0.05) return false
+  return true
+}
+
+/** True when a route keeps `room` metres from everything built, grown or lived on, half a sample either way included. */
+function routeClear({ clear }: IceWorld, { pts }: IceRoute, room: number): boolean {
+  if (clear) for (let i = 0; i < pts.length; i += 3) if (!clear(pts[i], pts[i + 2], room + ROUTE_STEP / 2)) return false
+  return true
+}
+
+/** Check between the stops too. The birds fan out at the brow, keep
+ * separate slide lanes and file back in over the first four metres. */
+function fileClear(world: IceWorld, up: IceRoute, slide: IceRoute, back: IceRoute, members: PenguinMember[]): boolean {
+  const { leads } = world
+  if (!world.clear && !leads?.count) return true
+  // The edge lookup at a single point can miss a lead in the next
+  // bucket. Ask for the whole disc, including the furthest ice scallop.
+  const near = { x: 0, z: 0, hx: 0, hz: 0, edge: 0, open: 0 }
+  const clear = (x: number, z: number, r: number) =>
+    (!leads?.count || !nearestLead(leads, x, z, r + RAGGED_AMP * leads.ragged, near))
+    && world.clear?.(x, z, r) !== false
+  const gap = members[members.length - 1].gap
+  const spread = Math.max(...members.map(m => Math.abs(m.across)))
+  // Half a sample on each side closes the gaps between successive checks.
+  const room = .3 + ROUTE_STEP / 2
+  const lane = .6 * spread, stop = Math.hypot(.6 * gap, lane)
+  if (!clear(up.pts[0], up.pts[2], gap + room)) return false
+  for (const route of [up, slide, back]) {
+    const pts = route.pts
+    for (let i = 0; i < pts.length; i += 3) {
+      const along = i * route.length / (pts.length - 3)
+      let width = route === slide ? lane : 0
+      // The slide starts three metres to the side. Cover the turn from
+      // the last huddle spot until every bird has reached its own lane.
+      if (route === up && route.length - along <= 3) width = spread + .12
+      if (route === slide && along <= PENGUIN_SLIDE + ROUTE_STEP) width = Math.max(lane, 1.5)
+      if (route === back && along <= 4 + ROUTE_STEP) width = stop
+      if (!clear(pts[i], pts[i + 2], width + room)) return false
+    }
+  }
+  return true
+}
+
+/** On the flat frozen sea: not land above it, and not an open lead below it (#892). */
+export const flatIce = (world: IceWorld, x: number, z: number): boolean => {
+  const g = world.ground(x, z)
+  return g <= world.ice + 0.05 && g >= world.ice - 0.05 && (!world.clear || world.clear(x, z, 1.5))
+}
+
+/**
+ * A penguin file's ground: a slope rising off the frozen sea, found by walking in from out on the
+ * ice toward the island along a seeded bearing. The brow is where the climb stops being a gentle
+ * slope; the slide runs back down the same bearing and out onto the ice.
+ */
+function planFile(world: IceWorld, index: number, taken: [number, number][]): PenguinFile | undefined {
+  const seed = subSeed(world.seed, 0x1ce0 + index)
+  const dir: [number, number] = [0, 0]
+  const half = world.size / 2
+  for (let attempt = 0; attempt < 32; attempt++) {
+    direction(seed, attempt, dir)
+    const ix = -dir[0], iz = -dir[1]
+    // Start well out on the ice and walk in toward the island centre.
+    let x = dir[0] * half * 0.95, z = dir[1] * half * 0.95
+    let foot: [number, number] | undefined
+    for (let s = 0; s < half * 0.95; s += 4, x += ix * 4, z += iz * 4) {
+      if (world.ground(x, z) > world.ice + 0.3) { foot = [x - ix * 4, z - iz * 4]; break }
+    }
+    if (!foot || world.clear?.(foot[0], foot[1], 1.2) === false) continue
+    if (taken.some(([tx, tz]) => (tx - foot![0]) ** 2 + (tz - foot![1]) ** 2 < 120 * 120)) continue
+    // Climb while the slope stays gentle enough to waddle up and steep enough to slide down.
+    let bx = foot[0], bz = foot[1], by = world.ground(bx, bz), run = 0
+    for (let s = 2; s <= 48; s += 2) {
+      const nx = foot[0] + ix * s, nz = foot[1] + iz * s, ny = world.ground(nx, nz)
+      const grade = (ny - by) / 2
+      if (grade < 0.06 || grade > 0.55) break
+      if (world.clear && !world.clear(nx, nz, 1.2)) break
+      bx = nx; bz = nz; by = ny; run = s
+    }
+    const rise = by - world.ground(foot[0], foot[1])
+    const slope = run >= 8 && rise >= 2.5 && rise / run >= 0.12
+    if (!slope) { bx = foot[0] + ix * 2; bz = foot[1] + iz * 2 }
+    // Home on the flat ice out from the foot, the slide's end, and the loop back offset to one side.
+    const homeOut = 34 + 22 * unit(hash2(attempt, 1, seed))
+    const side = unit(hash2(attempt, 2, seed)) < 0.5 ? -1 : 1
+    const sx = -dir[1] * side, sz = dir[0] * side
+    const home: [number, number] = [foot[0] + dir[0] * homeOut + sx * 6, foot[1] + dir[1] * homeOut + sz * 6]
+    const glide = 10 + 10 * unit(hash2(attempt, 3, seed))
+    // The slide lane sits 3 m to the side of the waddling lane, so files do not meet.
+    const brow: [number, number] = [bx + sx * 3, bz + sz * 3]
+    const runout: [number, number] = [foot[0] + sx * 3 + dir[0] * glide, foot[1] + sz * 3 + dir[1] * glide]
+    if (!flatIce(world, home[0], home[1]) || !flatIce(world, runout[0], runout[1])) continue
+    const bend: [number, number] = [(runout[0] + home[0]) / 2 + sx * 9, (runout[1] + home[1]) / 2 + sz * 9]
+    if (!flatIce(world, bend[0], bend[1])) continue
+    const up = straightRoute(world, [home, [foot[0], foot[1]], [bx, bz]])
+    const slide = straightRoute(world, [brow, [foot[0] + sx * 3, foot[1] + sz * 3], runout])
+    const back = straightRoute(world, [runout, bend, home])
+    // Never across an open lead (#892): every sample on the ice or the land.
+    if (![up, slide, back].every(r => dryRoute(world, r))) continue
+    const count = PENGUIN_FILE_MOST - 3 + (hash2(attempt, 4, seed) % 4)
+    const members: PenguinMember[] = []
+    let follow = 0
+    for (let m = 0; m < count; m++) {
+      const h = hash2(m, 5, seed)
+      // The huddle at the brow: a loose crescent a step or two back from the edge.
+      const across = (m - (count - 1) / 2) * 0.55 + (unit(h) - 0.5) * 0.3
+      const back = 0.6 + 1.4 * unit(hash2(m, 6, seed))
+      if (m > 0) follow += 0.7 + 2.2 * unit(hash2(m, 7, seed))
+      members.push({
+        scale: 0.93 + 0.14 * unit(hash2(m, 8, seed)), gap: m * PENGUIN_GAP + 0.25 * unit(hash2(m, 9, seed)),
+        back, across, follow, phase: 100 * unit(hash2(m, 10, seed)),
+      })
+    }
+    if (!fileClear(world, up, slide, back, members)) continue
+    const lastGap = members[count - 1].gap
+    const walkUp = (up.length + lastGap) / PENGUIN_WALK
+    const dither = 9 + 14 * unit(hash2(attempt, 11, seed))
+    const cascade = follow + slide.length / (PENGUIN_SLIDE * 0.75) + 1.5
+    const walkBack = (back.length + lastGap) / PENGUIN_WALK
+    const mill = 18 + 20 * unit(hash2(attempt, 12, seed))
+    const period = walkUp + dither + cascade + walkBack + mill
+    taken.push(foot)
+    return {
+      members, home, foot, brow, runout, down: [dir[0], dir[1]], up, slide, back,
+      walkUp, dither, cascade, walkBack, mill, period, offset: period * unit(hash2(attempt, 13, seed)), slope,
+    }
+  }
+  return undefined
+}
+
+/** The usual resting places on flat ice near the first file's home. */
+function planSeals(world: IceWorld, near: [number, number] | undefined): SealMember[] {
+  const seed = subSeed(world.seed, 0x5ea1)
+  const seals: SealMember[] = []
+  if (!near) return seals
+  const spots: [number, number][] = []
+  const dir: [number, number] = [0, 0]
+  for (let i = 0; i < 64 && seals.length < SEALS; i++) {
+    direction(seed, i, dir)
+    const r = 14 + 20 * unit(hash2(i, 1, seed))
+    const a: [number, number] = [near[0] + dir[0] * r, near[1] + dir[1] * r]
+    if (!flatIce(world, a[0], a[1]) || spots.some(([x, z]) => (x - a[0]) ** 2 + (z - a[1]) ** 2 < 36)) continue
+    const turn: [number, number] = [0, 0]
+    direction(seed ^ 0x77, i, turn)
+    const b: [number, number] = [a[0] + turn[0] * 5, a[1] + turn[1] * 5]
+    if (!flatIce(world, b[0], b[1])) continue
+    const ha: [number, number] = [0, 0], hb: [number, number] = [0, 0]
+    direction(seed ^ 0x91, i, ha)
+    direction(seed ^ 0x93, i, hb)
+    spots.push(a, b)
+    const period = 80 + 50 * unit(hash2(i, 2, seed))
+    seals.push({ scale: 0.92 + 0.16 * unit(hash2(i, 3, seed)), a, b, ha, hb, period, offset: period * unit(hash2(i, 4, seed)) })
+  }
+  return seals
+}
+
+/**
+ * A fox pair's round, in step with a penguin file: while the file waddles home from its slide the
+ * two trail it at a polite distance, curious; the rest of the file's cycle they spend on a ring of
+ * stops near the penguins' home, listening, diving into the snow and playing.
+ */
+function planFoxes(world: IceWorld, files: readonly PenguinFile[], index: number): FoxRound | undefined {
+  const seed = subSeed(world.seed, 0xf0c5 + index)
+  const f = index % Math.max(1, files.length)
+  const file = files[f]
+  if (!file) return undefined
+  const keep = 9
+  const lastGap = file.members[file.members.length - 1].gap
+  // Where trailing starts (behind the file at the runout) and ends (short of home).
+  const start: [number, number] = [file.back.pts[0], file.back.pts[2]]
+  const endAt = { x: 0, y: 0, z: 0, hx: 1, hz: 0 }
+  routeAt(file.back, Math.max(0, file.back.length - keep), endAt)
+  const end: [number, number] = [endAt.x, endAt.z]
+  const dir: [number, number] = [0, 0]
+  for (let attempt = 0; attempt < 24; attempt++) {
+    direction(seed, attempt, dir)
+    const cx = file.home[0] + dir[0] * 30, cz = file.home[1] + dir[1] * 30
+    const r = 12 + 10 * unit(hash2(attempt, 1, seed))
+    // A ring without trigonometry: corners of a hexagon from fixed ratios, a little wobbled.
+    const k = 0.866
+    const corners: [number, number][] = [[1, 0], [0.5, k], [-0.5, k], [-1, 0], [-0.5, -k]]
+    const stops: [number, number][] = [end]
+    let ok = true
+    for (let i = 0; i < corners.length && ok; i++) {
+      const wob = 0.8 + 0.4 * unit(hash2(attempt, 10 + i, seed))
+      const x = cx + corners[i][0] * r * wob, z = cz + corners[i][1] * r * wob
+      if (world.clear && !world.clear(x, z, 1)) ok = false
+      stops.push([x, z])
+    }
+    if (!ok) continue
+    stops.push(start)
+    for (let i = 0; i < stops.length - 1 && ok; i++) {
+      const [ax, az] = stops[i], [bx, bz] = stops[i + 1]
+      const d = Math.sqrt((bx - ax) ** 2 + (bz - az) ** 2)
+      if (d > 0 && Math.abs(world.ground(bx, bz) - world.ground(ax, az)) / d > 0.5) ok = false
+    }
+    if (!ok) continue
+    const route = straightRoute(world, stops)
+    // Nor over anybody else's ground on the way from one stop to the next.
+    if (!dryRoute(world, route) || !routeClear(world, route, .6)) continue
+    const at: number[] = []
+    let s = 0
+    for (let i = 0; i < stops.length - 1; i++) {
+      at.push(s)
+      const [ax, az] = stops[i], [bx, bz] = stops[i + 1]
+      s += Math.sqrt((bx - ax) ** 2 + (bz - az) ** 2)
+    }
+    const trail = file.walkBack
+    const ring = file.period - trail
+    const legs = stops.length - 1
+    const trot = route.length / legs / FOX_TROT
+    const stay = (ring - legs * trot) / legs
+    // Long enough for a listen, a leap and the walk back to its spot, or a game.
+    if (!(stay >= 9)) continue
+    return {
+      file: f, route, stops: at, scales: [0.95 + 0.1 * unit(hash2(attempt, 2, seed)), 0.9 + 0.1 * unit(hash2(attempt, 3, seed))],
+      ring, trot, stay, keep, lag: 3.5,
+    }
+  }
+  return undefined
+}
+
+/** A clear strip from the lip to both resting places. The lead planner already
+ * keeps the shore well away from roads, route anchors, pads and bases. */
+function byBreathingHole(world: IceWorld, files: PenguinFile[], crossings: readonly LeadCrossing[], seals: SealMember[]) {
+  const { leads, size } = world
+  if (!leads?.count) return
+  const { caps } = leads
+  const point = { x: 0, z: 0, hx: 0, hz: 0, edge: 0, open: 0 }
+  const first = hash2(0, 0, world.seed) % leads.count
+  for (let i = 0; i < leads.count; i++) {
+    const k = (first + i) % leads.count * 5, r = caps[k + 4]
+    if (r <= leads.shelf) continue
+    const dx = caps[k+2] - caps[k], dz = caps[k+3] - caps[k+1], length = Math.sqrt(dx*dx + dz*dz)
+    for (const f of length ? [.5, .25, .75] : [.5, 0]) for (const sign of [-1, 1]) {
+      const mx = caps[k] + f*dx, mz = caps[k+1] + f*dz
+      if (world.ground(mx, mz) >= world.ice || leadEdgeAt(leads, mx, mz) >= -(world.cell ?? 0)) continue
+      // On a pool also try the two sides away from a crossing's axis.
+      const nx = length ? -sign*dz/length : f === .5 ? 0 : sign
+      const nz = length ? sign*dx/length : f === .5 ? sign : 0
+      const x = mx + nx*r, z = mz + nz*r
+      const edge = (d: number) => leadEdgeAt(leads, x + nx*d, z + nz*d)
+      // Keep both stops four to ten metres back even at a scalloped lip.
+      if (edge(-.5) >= 0 || edge(.5) <= 0) continue
+      const a: [number, number] = [x + nx*4.5, z + nz*4.5]
+      const b: [number, number] = [x + nx*9.5, z + nz*9.5]
+      const free = (px: number, pz: number, gap: number) => {
+        const u = wrapDelta(a[0], px, size), v = wrapDelta(a[1], pz, size)
+        return u*u + v*v > gap*gap
+      }
+      // Reserve both the queue and the walk to either bank, and the
+      // gathering places and wide turns of the files on land.
+      if (crossings.some(c => !free(c.mx, c.mz, c.r + 34))) continue
+      if (files.some(file => [file.up, file.slide, file.back].some(({ pts }) => {
+        for (let j = 0; j < pts.length; j += 3) if (!free(pts[j], pts[j+2], 16)) return true
+        return false
+      }))) continue
+      if (seals.some(s => !free(...s.a, 13) || !free(...s.b, 13))) continue
+      let ok = true
+      for (let d = .5; d <= 9.5 && ok; d += .5) {
+        const px = x + nx*d, pz = z + nz*d
+        ok = flatIce(world, px, pz) && edge(d) > 0
+        if (d >= 4.5) {
+          const near = nearestLead(leads, px, pz, 10, point)
+          if (!near || near.edge < 4) ok = false
+          // A seal turns round on the spot. Check the whole width of
+          // that turn against the actual ice, including a jagged rim.
+          for (const u of [-1.5, 0, 1.5]) for (const v of [-1.5, 0, 1.5]) {
+            if (leadEdgeAt(leads, px+u, pz+v) <= 0) ok = false
+          }
+        }
+      }
+      if (ok) return { a, b, ha: [-nx, -nz] as [number, number], hb: [-nx, -nz] as [number, number], haulOut: true }
+    }
+  }
+}
+
+/** Everything on the ice, planned. Lists are empty where the world offers no place for them. */
+export function planIce(world: IceWorld, crossings: readonly LeadCrossing[] = []): IcePlan {
+  const files: PenguinFile[] = []
+  const taken: [number, number][] = []
+  for (let i = 0; i < PENGUIN_FILES; i++) {
+    const f = planFile(world, i, taken)
+    if (f) files.push(f)
+  }
+  const near = files[0]?.home
+  const foxes: FoxRound[] = []
+  for (let i = 0; i < FOXES; i++) {
+    const r = planFoxes(world, files, i)
+    if (r) foxes.push(r)
+  }
+  const seals = planSeals(world, near)
+  const shore = byBreathingHole(world, files, crossings, seals)
+  if (shore) {
+    // Keep the other animals, their sizes and their clocks where they were.
+    if (seals.length) Object.assign(seals[seals.length - 1], shore)
+    else seals.push({ ...shore, period: 100, scale: 1, offset: 0 })
+  }
+  return { files, seals, foxes }
+}

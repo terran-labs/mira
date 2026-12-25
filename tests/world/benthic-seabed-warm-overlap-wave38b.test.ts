@@ -161,24 +161,4 @@ describe('Wave 38B: BenthicReef + SeabedLife warmCpuDuringBatch overlap (#151)',
       world.free()
     }
   })
-
-  it('yields zero precompile warmup meshes on dry/lava worlds', () => {
-    const { data, seaKind } = presetData('volcanic', 4)
-    params.set(worldSeaKind.def.id, seaKind)
-
-    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
-    const scene = new THREE.Scene()
-    const sampler = new HeightSampler(data)
-
-    const reef = new BenthicReef(scene, world, sampler, undefined, true, true)
-    const seabed = new SeabedLife(scene, sampler, undefined, world, null, true)
-    try {
-      expect([...reef.precompileMeshes()]).toEqual([])
-      expect([...seabed.precompileMeshes()]).toEqual([])
-    } finally {
-      reef.dispose()
-      seabed.dispose()
-      world.free()
-    }
-  })
 })

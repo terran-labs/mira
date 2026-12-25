@@ -190,7 +190,7 @@ export function displayVehicles(report: string, names: Readonly<Record<string, s
   }).join('\n')
 }
 
-/** "Mira v26.11.2405 (beta) · Zansaeth (Badlands) · Buggy · Chrome 142 on macOS". */
+/** "Mira v26.11.2405 (beta) · Zansaeth (Mars) · Buggy · Chrome 142 on macOS". */
 function contextLine(report: string, host = ''): string {
   const world = reportField(report, 'World').replace(/, biome /, ' (').replace(/^(.*\(.*)$/, '$1)')
   const vehicle = reportField(report, 'Play').split(',')[0]

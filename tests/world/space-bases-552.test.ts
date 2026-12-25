@@ -26,6 +26,7 @@ import { Input } from '../../src/core/Input'
 import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
 import { Omega } from '../../src/vehicles/omega/Omega'
 import {
+  ARES_BASE_IDS,
   BASE_ARCHETYPE_IDS,
   DESERT_SANCTUARY_IDS,
   SpaceBaseSystem,
@@ -47,6 +48,7 @@ import {
 } from '../../src/world/architecture'
 import { applyPlanet } from '../../src/world/planets'
 import { generateTerrain } from '../../src/world/terrain/generate'
+import { buildTropicHarbour } from '../../src/world/architecture/tropicHarbour'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
@@ -58,6 +60,8 @@ beforeAll(initPhysics)
 const ALL_PLANS: Array<readonly [string, SpaceBasePlan]> = [
   ...BASE_ARCHETYPE_IDS.map(id => [id, generateBaseArchetype(id, 42)] as const),
   ...DESERT_SANCTUARY_IDS.map(id => [id, generateDesertSanctuary(id, 101)] as const),
+  ...ARES_BASE_IDS.map(id => [id, generateWorldSpaceBase(id, 9, 42)] as const),
+  ['tropic-harbour', buildTropicHarbour(42)],
 ]
 
 function spawnOmegaOnBase(

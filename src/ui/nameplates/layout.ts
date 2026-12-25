@@ -81,6 +81,16 @@ export function compactAt(distance: number, bot: boolean, wasCompact: boolean): 
   const d = bot ? DISTANCE.bot : DISTANCE.person
   return wasCompact ? distance > d.fullAt : distance > d.compactAt
 }
+/** Plate width limits in pixels at full size. */
+const PLATE_MIN = 56, PLATE_MAX = 220
+/**
+ * A plate's width from what each of its lines needs. A long name stops at PLATE_MAX and is cut
+ * with an ellipsis. The second line is never cut: its words are the game's own and few, and the
+ * last of them can be whether a paused player's microphone is open (#966).
+ */
+export function plateWidth(nameLine: number, tagLine: number): number {
+  return Math.max(PLATE_MIN, Math.min(PLATE_MAX, nameLine), tagLine)
+}
 /** Opacity from distance alone: 1 to fadeAt, 0 at range. */
 export function distanceOpacity(distance: number, bot: boolean): number {
   const d = bot ? DISTANCE.bot : DISTANCE.person

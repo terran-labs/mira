@@ -50,6 +50,18 @@ describe('breaking free of a cord on you', () => {
       expect(s.asked).toEqual([1000])
     } finally { s.close() }
   })
+  // An owner resends an attached cord every two seconds. Bug caught: the room's 'off' never
+  // comes (it slept, or a resend crossed it) and we stay tied to a vehicle nobody is driving (#986).
+  it('is over on its own once its owner has stopped refreshing it, and not while they refresh it', () => {
+    params.set('bungee.allowed', true)
+    const s = setup()
+    try {
+      for (let i = 0; i < 8; i++) { s.step(100); s.bungee.applyRemote(1000, { s: 'on', to: 1, r: 12 }) }
+      expect(s.bungee.hookedBy()).toEqual([1000])
+      s.step(500)
+      expect(s.bungee.hookedBy()).toEqual([])
+    } finally { s.close() }
+  })
   it('offers nothing where breaking free is not offered (the games)', () => {
     params.set('bungee.allowed', true)
     const s = setup(false, false)

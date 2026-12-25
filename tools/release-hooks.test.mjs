@@ -128,10 +128,13 @@ for (const mode of ['beta', 'staging']) {
           env: { PATH: process.env.PATH, MIRA_RELEASE_SLOT: '1', MIRA_RELEASE_STUB: '1', MIRA_RELEASE_FORCE_FAIL: failure,
             BETA: mode === 'beta' ? '1' : '', STAGE_ONLY: mode === 'staging' ? '1' : '',
             PROMOTE: '', RESUME: '', DEST: dest, ID: 'candidate', PREV_CURRENT: 'previous',
-            MILESTONE: 'test', COMMIT: 'test', CALVER: 'test', NOTE: 'test' },
+            MILESTONE: 'test', COMMIT: 'test', COMMIT_FULL: 'test', CALVER: 'test', NOTE: 'test' },
         })
         const output = result.stdout + result.stderr
         assert.equal(result.status, failure ? 1 : 0, output)
+        // The status alone hid a script that stopped halfway: on an unset variable the shell on macOS
+        // ends 0 through the exit trap, and the one on Linux ends 2.
+        if (!failure) assert.match(result.stdout, mode === 'beta' ? /^Promote only on the owner's approval/m : /^STAGING OK/m, output)
         // Quiet before the deploy: a builder's capture once shared the machine with the smoke (#832).
         assert.match(result.stdout, /HOLD phase quiet[\s\S]*STUB: .*wrangler deploy --config wrangler.staging.toml/)
         if (failure) assert.match(output, /STUB: rollback staging syn3h-staging to stub-staging-version/)
@@ -142,6 +145,27 @@ for (const mode of ['beta', 'staging']) {
     })
   }
 }
+
+test('a release that stops halfway never ends 0, and one that reaches its end does', () => {
+  // The fault (#1103): the shell on macOS ends 0 through an exit trap when a variable is unset, so
+  // ship.sh reported rc=0 for a release that had died. Runs release.sh's own exit handler and ends.
+  const handler = section(release, 'DEPLOYED=""\nSTAGING_DEPLOYED=', '# Wait for an HTTP server')
+  const run = end => spawnSync('/bin/sh', ['-eu', '-c', `cleanup() { :; }\n${handler}\n${end}`], {
+    encoding: 'utf8', timeout, env: { PATH: process.env.PATH, MILESTONE: 'm', COMMIT: 'c', ID: 'i', N: '7', CALVER: 'v1' },
+  })
+  const died = run('echo "$NEVER_SET"\necho WENT ON')
+  assert.notEqual(died.status, 0, 'an unset variable')
+  assert.match(died.stderr, /NEVER_SET/)
+  assert.doesNotMatch(died.stdout, /WENT ON/)
+  const early = run('exit 0')
+  assert.equal(early.status, 1, 'an exit that is not one of its ends')
+  assert.match(early.stderr, /RELEASE DID NOT FINISH/)
+  // The beta and staging ends run in the cases above; these are the other two.
+  const dry = run('if :; then\n' + section(release, '  echo "DRY RUN OK: ', '# --- Primary public acceptance'))
+  assert.equal(dry.status, 0, dry.stderr)
+  const last = run(section(release, '# Last, so every other step has run'))
+  assert.equal(last.status, 0, last.stderr)
+})
 
 test('staging rollback targets the saved Worker version and verifies the public build', () => {
   const script = [

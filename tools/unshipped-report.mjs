@@ -15,6 +15,9 @@
 // Work merged to a release branch whose beta has not shipped is accounted for too, but shown as
 // ON release/beta-N, NOT LIVE YET: that branch carries the previous beta's record until it ships.
 // Branches whose issue is closed, missing, or unlabelled are the ones a coordinator must resolve.
+// Work kept on purpose after its issue closed is said so by a line of its own in a comment there:
+//   Parked: `<tip>` on `<branch>` (why it is kept)
+// It is listed in a group of its own and not counted, until the branch moves or the line is 14 days old.
 import { execFileSync } from 'node:child_process'
 import { realpathSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
@@ -26,6 +29,7 @@ const TRACKED_LABELS = ['ready-to-merge', 'built-unshipped', 'needs-owner', 'lat
 // deleted.
 const NOT_FOR_MAIN = /^origin\/(?:(?:cinema|film|release|study|exp|probe)\/|issue-media$)/
 const BETA_LEDGER_REF = /^(?:origin\/)?release\/beta-(\d+)(?:-ledger)?$/
+const PARKED_DAYS = 14 // then a Parked line has to be written again in a new comment, as on the lost-work page (#1063)
 const BETA_VERSION_RE = /^v(\d+)\.(\d+)\.(\d+)$/
 
 /** Compare Mira calendar beta versions (`v26.12.2000` > `v26.12.1800`). */
@@ -186,6 +190,15 @@ export function stateOf(number, issue, beta, issuesKnown = true, next = null) {
 }
 
 /**
+ * The Parked lines in issue comments, { body, association, by, at }, by somebody of this repository. The line stands alone.
+ * The same rule as the lost-work page's (#1063), kept in this file because the report is also run as a single copy.
+ */
+export function parkedLines(comments) {
+  return comments.filter((c) => ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(c.association)).flatMap((c) =>
+    [...c.body.matchAll(/^\s*(?:[-*]\s+)?Parked:\s*`?([0-9a-f]{7,40})`?\s+on\s+`?([^\s`]+)`?\s+\((.+)\)\.?\s*$/gm)].map((m) => ({ tip: m[1], branch: m[2], why: m[3], by: c.by, at: c.at })))
+}
+
+/**
  * The issue a branch names: NAME_ISSUES, else a leading 1-to-4-digit issue number directly after
  * the lane prefix (e.g. `fix/4-buggy-real-ground-stability`), else the first standalone 2-to-4-digit
  * run in its path (so trailing part numbers like `fix/foo-part-2` do not false-match `#2`).
@@ -280,6 +293,31 @@ const rows = refs.map((r) => {
   return { ...r, ahead, issue: number, title: issue?.title ?? '', labels, beta, next, state, tracked }
 }).sort((a, b) => Number(a.tracked) - Number(b.tracked) || b.date.localeCompare(a.date))
 
+// A closed issue accounts for nothing by itself, but a Parked line on it does, for this branch at this tip.
+const shut = rows.filter((r) => r.state === 'ISSUE CLOSED, BRANCH UNMERGED')
+const lines = parkedLines(commentsOn([...new Set(shut.map((r) => r.issue))])).filter((l) => Date.now() - l.at <= PARKED_DAYS * 86_400_000).sort((x, y) => y.at - x.at)
+for (const r of shut) {
+  const here = lines.filter((l) => `origin/${l.branch}` === r.branch), sha = here.length ? run('git', ['rev-parse', r.branch]).trim() : ''
+  const line = here.find((l) => sha.startsWith(l.tip))
+  if (line) Object.assign(r, { state: `ISSUE CLOSED, PARKED ${new Date(line.at).toLocaleDateString('sv-SE')}`, tracked: true, parkedAt: new Date(line.at).toISOString() })
+}
+
+/** The last 100 comments on each of these issues. When GitHub does not answer there are none, and nothing is excused. */
+function commentsOn(numbers) {
+  const found = []
+  try {
+    for (let i = 0; i < numbers.length; i += 40) {
+      const query = `query($owner:String!,$name:String!){repository(owner:$owner,name:$name){${numbers.slice(i, i + 40).map((n) => `i${n}:issue(number:${n}){comments(last:100){nodes{body createdAt authorAssociation author{login}}}}`).join(' ')}}}`
+      const { data } = JSON.parse(run('gh', ['api', 'graphql', '-F', 'owner={owner}', '-F', 'name={repo}', '-f', `query=${query}`]))
+      for (const issue of Object.values(data.repository)) found.push(...issue.comments.nodes.map((c) => ({ body: c.body, association: c.authorAssociation, by: c.author?.login ?? null, at: Date.parse(c.createdAt) })))
+    }
+    return found
+  } catch (error) {
+    console.error(`unshipped-report: could not read the comments on closed issues (${error.message.split('\n')[0]}); parked work on them is counted`)
+    return []
+  }
+}
+
 // Default view omits branches already cleanly in the live beta (still surfacing stale
 // `ISSUE SAYS BUILT-UNSHIPPED` flags) so genuinely unshipped work is immediately visible.
 const isCleanOnBeta = (r) => Boolean(r.beta) && r.state === `ON BETA ${r.beta}`
@@ -291,9 +329,15 @@ const shown = args.has('--untracked')
 if (args.has('--json')) {
   console.log(JSON.stringify(shown, null, 2))
 } else {
-  for (const r of shown) {
+  const print = (r) => {
     const issue = r.issue === null ? '-' : `#${r.issue}`
     console.log(`${r.date}  ${r.tip}  +${String(r.ahead).padEnd(3)} ${issue.padEnd(5)} ${r.state.padEnd(46)} ${r.branch.replace(/^origin\//, '')}`)
+  }
+  shown.filter((r) => !r.parkedAt).forEach(print)
+  const parked = rows.filter((r) => r.parkedAt)
+  if (parked.length) {
+    console.log(`\n${parked.length} parked by a line on a closed issue, not counted below. The line holds until the branch moves, ${PARKED_DAYS} days at most.`)
+    if (!args.has('--untracked')) parked.forEach(print)
   }
   const untracked = rows.filter((r) => !r.tracked).length
   const onBeta = rows.filter((r) => r.beta).length

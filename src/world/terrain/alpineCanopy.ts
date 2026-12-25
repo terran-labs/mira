@@ -83,6 +83,8 @@ export interface AlpineForestFloor {
   meadow: number
   soil: number
   dry: number
+  /** 0..1 under the crowns of a redwood grove (#1044), whose floor is needle litter and ferns. Absent: 0. */
+  grove?: number
 }
 
 /** Terrain context at a coarse cover sample. Seeded patches break up slope and elevation bands. */

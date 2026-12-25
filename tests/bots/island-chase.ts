@@ -16,8 +16,9 @@ import { island } from './island'
 
 const DT = 0.02
 
+/** No bases, so the bots start at the pad at the road's foot: the road is the subject, not the drive to it. */
 export function chase(seed: number, bots: number, seconds: number, speed = 11, kind = 0, log?: (line: string) => void, wrap = false, peerContacts = true) {
-  const world = createWorld(9.81), terrain = island(world, seed, { kind }, 0, wrap)
+  const world = createWorld(9.81), terrain = island(world, seed, { kind, spaceBases: 0 }, 0, wrap)
   const systems: System[] = []
   const game = {
     world, scene: new Scene(), camera: new PerspectiveCamera(), tick: 0, input: { state: emptyInput(), external: {}, suspended: false },

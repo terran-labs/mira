@@ -20,6 +20,7 @@ export const mapRing = layer(nav, 'Ring', 'Compass ring and ticks')
 export const mapNorth = layer(nav, 'North', 'North label')
 export const mapPole = layer(nav, 'Pole', 'North Pole')
 export const mapRim = layer(nav, 'Rim', 'Off-map players and bots')
+export const mapGuide = layer(nav, 'Guide', 'Guide marker')
 
 export const mapSelf = layer(vehicles, 'Self', 'My vehicle')
 export const mapPlayers = layer(vehicles, 'Players', 'Other players')
@@ -32,6 +33,11 @@ export const mapFlares = layer(vehicles, 'Flares', 'Plasma Thunder flares')
 export const mapWhaleSharks = layer(places, 'WhaleSharks', 'Whale sharks')
 export const mapWildlife = layer(places, 'Wildlife', 'Wildlife')
 export const mapSurfBreaks = layer(places, 'SurfBreaks', 'Surf breaks', false)
+/** Open leads and pools in a frozen sea, drawn as shapes over the ground picture (#1019, mapOpenWater.ts). */
+export const mapOpenWater = layer(places, 'OpenWater', 'Open water in the ice')
+/** The least width a lead is drawn at, CSS pixels: an 18 m lead is under a pixel on a phone's map. */
+export const mapOpenWaterWidth = defineParam<number>({ id: 'hud.mapOpenWaterWidth', label: 'Open water least width (px)', group: places, scope: 'client', default: 2.5, min: 1, max: 6, step: .25 })
+export const mapOpenWaterEdge = defineParam<number>({ id: 'hud.mapOpenWaterEdge', label: 'Open water edge brightness', group: places, scope: 'client', default: .9, min: 0, max: 1, step: .05 })
 
 /** Only the current room's own roster can grant access. A local key or saved switch cannot. */
 export function confirmedMapAdmin(): boolean {
@@ -104,9 +110,9 @@ type LayerStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 
 // Exclude admin-only hud.mapSanctums so a saved local switch can never carry creator access.
 const PERSISTED_MAP_LAYERS: readonly Param<boolean>[] = [
-  mapVisible, mapNorthUp, mapRing, mapNorth, mapPole, mapRim,
+  mapVisible, mapNorthUp, mapRing, mapNorth, mapPole, mapRim, mapGuide,
   mapSelf, mapPlayers, mapBots, mapZorb, mapTag, mapHill, mapFlares,
-  mapWhaleSharks, mapWildlife, mapSurfBreaks,
+  mapWhaleSharks, mapWildlife, mapSurfBreaks, mapOpenWater,
   mapCutaway, mapUnderground,
   ...Object.values(mapLandmarks),
   ...Object.values(mapSurface),

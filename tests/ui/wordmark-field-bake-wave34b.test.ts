@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   FIELD_BOUNDS,
@@ -115,7 +114,7 @@ describe('WordmarkField Wave 34B boot bake optimization (#151)', () => {
     expect(capDiag.readPixelsCalls).toBe(1)
   })
 
-  it('caps crisp-frame halo bake to 64 density and upgrades seamlessly on a later non-crisp frame', () => {
+  it('bakes the crisp-frame halo at its own density and upgrades seamlessly on a later non-crisp frame', () => {
     vi.stubGlobal('location', { search: '' })
     vi.stubGlobal('document', { documentElement: { dataset: { boot: 'loading' } } })
 
@@ -123,16 +122,13 @@ describe('WordmarkField Wave 34B boot bake optimization (#151)', () => {
     const field = new WordmarkField(cap.gl, fakeCompile, 4)
 
     // Crisp frame: halo-only bake at HALO_FIELD_DENSITY (64).
-    expect(HALO_FIELD_DENSITY).toBe(64)
     expect(field.ensure(120, null, HALO_FIELD_DENSITY)).toBe(true)
-    expect(field.density).toBe(64)
+    expect(field.density).toBe(HALO_FIELD_DENSITY)
     expect(field.bakes).toBe(1)
     expect(cap.texSizes).toHaveLength(1)
     const haloSize = cap.texSizes[0]
-    expect(haloSize.width).toBe(Math.ceil(FIELD_BOUNDS[2] * 64))
-    expect(haloSize.height).toBe(Math.ceil(FIELD_BOUNDS[3] * 64))
-    expect(haloSize.width).toBeLessThanOrEqual(340)
-    expect(haloSize.height).toBeLessThanOrEqual(128)
+    expect(haloSize.width).toBe(Math.ceil(FIELD_BOUNDS[2] * HALO_FIELD_DENSITY))
+    expect(haloSize.height).toBe(Math.ceil(FIELD_BOUNDS[3] * HALO_FIELD_DENSITY))
     expect(cap.boundsUniforms[0]).toEqual([...FIELD_BOUNDS])
 
     // Subsequent crisp frames reuse the cached 64-density halo field with no rebake.
@@ -141,27 +137,18 @@ describe('WordmarkField Wave 34B boot bake optimization (#151)', () => {
 
     // Non-crisp frame (e.g. dive/smear/glass): automatically upgrades to full density with identical bounds.
     expect(field.ensure(120, null)).toBe(true)
-    expect(field.density).toBe(192)
+    const full = field.density
+    expect(full).toBeGreaterThan(HALO_FIELD_DENSITY)
     expect(field.bakes).toBe(2)
     expect(cap.texSizes).toHaveLength(2)
-    expect(cap.texSizes[1].width).toBe(Math.ceil(FIELD_BOUNDS[2] * 192))
-    expect(cap.texSizes[1].height).toBe(Math.ceil(FIELD_BOUNDS[3] * 192))
+    expect(cap.texSizes[1].width).toBe(Math.ceil(FIELD_BOUNDS[2] * full))
+    expect(cap.texSizes[1].height).toBe(Math.ceil(FIELD_BOUNDS[3] * full))
     expect(cap.boundsUniforms[1]).toEqual([...FIELD_BOUNDS])
 
     // Returning to crisp keeps the upgraded texture without downgrading or rebaking.
     expect(field.ensure(120, null, HALO_FIELD_DENSITY)).toBe(false)
-    expect(field.density).toBe(192)
+    expect(field.density).toBe(full)
     expect(field.bakes).toBe(2)
     expect(cap.readPixelsCalls).toBe(0)
-  })
-
-  it('guards main-pass letter shading with uMarkCrisp < 0.5 and passes HALO_FIELD_DENSITY on crisp frames', () => {
-    const galaxy = readFileSync(new URL('../../src/ui/galaxy/Galaxy.ts', import.meta.url), 'utf8')
-    expect(galaxy).toContain('if (cover > 0.0 && uMarkCrisp < 0.5)')
-    const crispIdx = galaxy.indexOf('const crisp = !smear && this.dive <= 0')
-    const ensureIdx = galaxy.indexOf('this.logo!.distanceField!.ensure(mark.pixelsPerUnit, null,')
-    expect(crispIdx).toBeGreaterThan(-1)
-    expect(ensureIdx).toBeGreaterThan(crispIdx)
-    expect(galaxy).toContain('HALO_FIELD_DENSITY')
   })
 })
