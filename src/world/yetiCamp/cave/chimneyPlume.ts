@@ -1,13 +1,4 @@
-/**
- * Natural rock convection chimney updraft smoke & rising embers (#1272).
- *
- * One lightweight procedural draw call (zero textures, zero extra fragment samplers, zero lights):
- *  - Inside the cavern: warm golden embers & soft smoke wisps spiral naturally up the convective
- *    draft straight through the jagged rock ceiling shaft toward the sky and aurora.
- *  - Outside on the snowy Glacial ridge above the cave: a cozy warm amber glow veil hovers inside
- *    the rocky vent throat while curling hearth smoke rises +14..28 m into the cold Glacial sky,
- *    serving as a natural living landmark visible from afar and from `?planet=ice&meet=yeti`.
- */
+/** The draft carries smoke and embers from the hearth through the natural vent in one draw. */
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, attribute, cameraWorldMatrix, cos, float, mix, modelWorldMatrixInverse,
@@ -22,7 +13,7 @@ import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSu
 const KIND_SHAFT_SMOKE = 0
 const KIND_RIDGE_PLUME = 1
 const KIND_EMBER = 2
-const KIND_THROAT_GLOW = 3
+const KIND_DAYLIGHT = 3
 
 export interface ChimneyPlumeHandle {
   mesh: THREE.Mesh
@@ -82,17 +73,10 @@ export function createChimneyPlume(
     addQuad(Math.cos(a) * r, 1.2, Math.sin(a) * r, KIND_EMBER, rand(), 0.7 + rand() * 0.7, 0.16 + rand() * 0.09)
   }
 
-  // 4. Reflected warmth gathers low inside the vent, keeping the sky unobstructed.
-  const glowCount = mobile ? 3 : 5
-  for (let i = 0; i < glowCount; i++) {
-    const a = (i * Math.PI * 2) / glowCount
-    addQuad(Math.cos(a) * chimneyRadius * .92, Math.min(shaftHeight * .43, 15) + i * .45, Math.sin(a) * chimneyRadius * .92, KIND_THROAT_GLOW, i / glowCount, 0.9 + rand() * 0.25, 0.65 + rand() * 0.2)
-  }
-
   // Layer soft discs in the same batch to catch pale daylight between wisps.
   for (let i = 0; i < 12; i++) {
     const f = (i + .5) / 12
-    addQuad(0, 2 + f * (shaftHeight - 3), 0, 4, f, chimneyRadius * (1.4 - f * .55), 0)
+    addQuad(0, 2 + f * (shaftHeight - 3), 0, KIND_DAYLIGHT, f, chimneyRadius * (1.4 - f * .55), 0)
   }
   const geo = new THREE.BufferGeometry()
   geo.name = 'Yeti chimney convection plume'
@@ -115,7 +99,6 @@ export function createChimneyPlume(
   const clock = uniform(0)
   const nightU = uniform(0)
   const shaftH = uniform(Math.max(10, shaftHeight))
-  const ventR = uniform(Math.max(2.0, chimneyRadius))
   const data = attribute('plume', 'vec4')
   const kind = data.x, phase = data.y, size = data.z, speed = data.w
   const age = clock.mul(speed).add(phase).fract().toVarying()
@@ -146,10 +129,7 @@ export function createChimneyPlume(
       at.addAssign(vec3(sin(swirl.mul(2.1)).mul(spiralR), lift, cos(swirl.mul(1.9)).mul(spiralR)))
       radius.assign(size.mul(0.055).add(0.032))
     }).Else(() => {
-      // Soft convective firelight mist inside the rocky exterior chimney mouth.
-      const bob = sin(swirl).mul(0.35)
-      at.addAssign(vec3(0, bob, 0))
-      radius.assign(kind.greaterThan(3.5).select(size, ventR.mul(size).mul(.48)))
+      radius.assign(size)
     })
     const bill = view.mul(vec4(u, v.mul(2).sub(1), 0, 0)).xyz.mul(radius)
     at.addAssign(bill)
@@ -162,15 +142,9 @@ export function createChimneyPlume(
     const r2 = q.dot(q)
     const radialLin = float(1).sub(smoothstep(0.0, 0.94, r2))
     const radial = radialLin.mul(radialLin)
-    If(kind.greaterThan(3.5), () => {
+    If(kind.greaterThan(2.5), () => {
       const beam = radial.mul(float(1).sub(nightU)).mul(.042)
       rgba.assign(vec4(vec3(.64, .85, 1).mul(beam), beam.mul(.15)))
-    }).ElseIf(kind.greaterThan(2.5), () => {
-      // Warm amber glow breathing gently out of the rocky chimney mouth (stronger at dusk/night).
-      const pulse = sin(swirl.mul(1.7)).mul(0.14).add(0.86)
-      const boost = mix(float(.05), float(.12), nightU)
-      const glow = radial.mul(pulse).mul(boost)
-      rgba.assign(vec4(vec3(1.55, 0.62, 0.14).mul(glow), glow.mul(0.18)))
     }).ElseIf(kind.greaterThan(1.5), () => {
       // Bright glowing drifting ember flecks rising up the chimney draft.
       const fleck = float(1).sub(r2).clamp()
@@ -187,9 +161,9 @@ export function createChimneyPlume(
       const life = smoothstep(0.0, 0.16, age).mul(float(1).sub(smoothstep(0.54, 1.0, age)))
       const density = isRidge.select(mix(float(.35), float(.19), nightU), float(.085))
       const alpha = radial.mul(wisp.mul(.72).add(.28)).mul(life).mul(density)
-      const daySmoke = vec3(.3, .34, .38)
+      const daySmoke = vec3(.79, .82, .86)
       const nightSmoke = vec3(0.24, 0.22, 0.28)
-      const warmUnder = vec3(0.95, 0.48, 0.18).mul(float(1).sub(smoothstep(0.0, 0.48, age))).mul(isRidge.select(float(0.36), float(0.65)))
+      const warmUnder = vec3(0.95, 0.48, 0.18).mul(float(1).sub(smoothstep(0.0, 0.48, age))).mul(isRidge.select(float(.47), float(.65)))
       const col = mix(daySmoke, nightSmoke, nightU).add(warmUnder)
       rgba.assign(vec4(col.mul(alpha), alpha))
     })

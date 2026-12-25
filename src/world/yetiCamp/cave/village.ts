@@ -1,7 +1,7 @@
 /** Three meshes per detail level. Each household shares the same materials
  * and adds no lights or texture samplers. */
 import * as THREE from 'three/webgpu'
-import { attribute, float, normalGeometry, positionGeometry, sin, uniform, vec3 } from 'three/tsl'
+import { attribute, diffuseColor, float, normalGeometry, positionGeometry, sin, uniform, vec3 } from 'three/tsl'
 import { applyCurve } from '../../curve'
 import { wovenWool } from '../../creatures/glacialFauna/yetiWool'
 import { randomStream, scenery, type Ground } from '../../creatures/worldFauna/sculpt'
@@ -788,10 +788,8 @@ export interface ApproachRampPlan {
 }
 
 /**
- * Plan a handcrafted Yeti lashed-timber & snow-packed entry causeway ramp when the cave mouth
- * sits on a snowy mountainside more than 2.5 m above the valley floor outside. Anchored on the
- * open flank opposite the outdoor welcome terrace so any vehicle glides smoothly (~18 deg) right
- * up into the grand cavern hall without altering the terrain heightfield or outdoor Yeti camp.
+ * Fit a packed snow path from the open flank to the cave floor. Keep
+ * the walking route to the outdoor fire on the other side.
  */
 export function planApproachRamp(
   cavern: CavernPlacement,
@@ -937,10 +935,10 @@ export function createInteriorVillageObjects(
   // The shared fire lights the close work. Add diffuse reflected warmth
   // on distant walls facing the fire, using the hearth's local coordinates.
   const towardFire = vec3(0, 1.4, 0).sub(positionGeometry)
-  const bounce = normalGeometry.dot(towardFire.normalize()).mul(.62).add(.38).clamp()
+  const bounce = normalGeometry.dot(towardFire.normalize()).abs().mul(.78).add(.22).clamp()
     .div(towardFire.dot(towardFire).mul(.005).add(1))
   for (const material of [timber, wool]) {
-    material.emissiveNode = vec3(.38, .155, .05).mul(bounce).mul(attribute('color', 'vec3'))
+    material.emissiveNode = vec3(.63, .29, .115).mul(bounce).mul(diffuseColor.rgb)
   }
 
   // Material 3: Warm flickering carved-ice lantern cores & cozy glowing hut window alcoves (0 extra lights/samplers!).

@@ -705,8 +705,8 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
             const grain = noise3(s * .43, y * .55, t * .43, c.seed + 1272)
             const shaft = smoothstep(yeti.hearthY + 8, yeti.hearthY + 19, y) *
               (1 - smoothstep(yeti.chimneyRadius, yeti.chimneyRadius + 8, Math.hypot(dsH, dtH)))
-            const hallGlow = (.34 + .035 * grain) * facingHearth / (1 + .025 * distH * distH)
-            let ice = .016 + wall * (.01 + .012 * grain) + .018 * shaft
+            const hallGlow = (.195 + .02 * grain) * facingHearth / (1 + .06 * distH * distH)
+            let ice = .037 + wall * (.013 + .012 * grain) + .018 * shaft
             for (const b of c.branches ?? []) {
               const step = b.length * .64
               const r = Math.hypot(s - b.startS - step * b.dirS, t - b.startT - step * b.dirT, y - floorY - 2)
@@ -715,9 +715,10 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
             // Lanterns at the jambs, with a broad pool extending down the ramp.
             const throat = Math.abs(t - centreline(c, Math.max(0, s)))
             const jamb = Math.hypot(s - c.portal, throat - c.tunnelHalf * .76, y - c.y - 3)
-            const lamp = .36 / (1 + .034 * jamb * jamb) * (1 - smoothstep(10, 28, jamb))
+            const lamp = .29 / (1 + .08 * jamb * jamb) * (1 - smoothstep(5, 14, jamb))
+            const recess = smoothstep(-.6, 2.2, distIn) * smoothstep(1, 5, original - y)
             const heat = hallGlow * (1 - shaft) + lamp
-            vGlow[v] = (heat - ice * smoothstep(0, 13, distIn)) * rockMask
+            vGlow[v] = (heat - ice * smoothstep(1, 9, distIn)) * rockMask * recess
             const hallOccLift = 0.24 * (1 - smoothstep(14, 48, distH)) * rockMask
             if (hallOccLift > 0) vOcc[v] = Math.min(1, vOcc[v] + (1 - vOcc[v]) * hallOccLift)
           }
