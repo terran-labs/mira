@@ -129,7 +129,8 @@ export function buildTropicHarbour(seed: number, scale = 1): SpaceBasePlan {
     title: 'Trade Wind Harbour',
     subtitle: 'Three sails over a lagoon, a beach court and a crescent causeway',
     seed, palette, primitives,
-    footprintRadius: Math.ceil(headX + headR + 4),
+    // The small dome's deck reaches farther from the court than the head of the crescent does.
+    footprintRadius: Math.ceil(Math.max(headX + headR + 4, Math.hypot(pod[0], pod[2]) + podR)),
     scaleVehiclePose: { x: -HARBOUR_COURT_RADIUS - 10, y: 0, z: 0, yaw: Math.PI / 2 },
   }
 }
