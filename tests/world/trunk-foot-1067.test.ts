@@ -12,11 +12,13 @@ import { ClipmapField, GroundReader } from '../../src/world/terrain/clipmapField
 import { coniferMaterial } from '../../src/world/terrain/conifers/coniferMaterial'
 import { SPECIES } from '../../src/world/terrain/forest'
 import { createTerrainMaterial, type FootLayers, type TerrainMaterial } from '../../src/world/terrain/material'
+import { createGlacialFloraMaterial } from '../../src/world/terrain/glacialFlora/glacialMaterial'
 import { surface as mireSurface } from '../../src/world/terrain/mireFlora/surface'
 import { bloomSurface } from '../../src/world/terrain/starBloom/bloomSurface'
 import { treeShape } from '../../src/world/terrain/trees'
 import { createTropicLandMaterial } from '../../src/world/terrain/tropicFlora/tropicMaterial'
 import { footShare, rootInGround, setFootGround } from '../../src/world/terrain/vegBlend'
+import { pixelInputs } from '../lib/pixelInputs'
 import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 
 const atlas = () => new THREE.DataTexture(new Uint8Array([90, 80, 128, 255]), 1, 1)
@@ -97,6 +99,11 @@ describe('trunks rooted in the ground (#1067)', () => {
       return material
     }, glows: true },
     mire: { make: () => mireSurface(atlas()).material, glows: true },
+    glacial: { make: () => {
+      const { material } = createGlacialFloraMaterial(atlas())
+      rootInGround(material, { layers: layerSets.glacial, wood: float(1).sub(attribute('tissue', 'vec4').z.max(0)) })
+      return material
+    }, glows: true },
     'star bloom': { make: () => bloomSurface(atlas()).material, instanced: { bloomPose: 4 }, glows: true },
   }
   for (const [name, plant] of Object.entries(plants)) for (const target of TARGETS) {
@@ -128,21 +135,21 @@ describe('trunks rooted in the ground (#1067)', () => {
     })
   }
 
-  // Bug: on desktop Alpine the browser refused the conifers' branches, "17 inputs exceeds the maximum (16)", and drew bare poles.
-  it('carries the foot in two of the sixteen inputs a pixel shader may have', () => {
-    const inputs = (rooted: boolean) => {
-      if (!rooted) setFootGround(null)
-      const material = coniferMaterial(atlas(), { fade: true })
-      rootInGround(material, { layers: layerSets.trees, wood: float(1).sub(attribute('leaf', 'float')) })
-      setFootGround({ reader, look })
-      const mesh = planted(material), { fragment } = buildStages(mesh, THREE.WGSLNodeBuilder)
-      mesh.geometry.dispose(); material.dispose()
-      return (fragment.slice(fragment.indexOf('@fragment')).split('->')[0].match(/@location/g) ?? []).length
-    }
-    const bare = inputs(false)
-    expect(bare).toBeGreaterThan(0)
-    expect(inputs(true) - bare).toBeLessThanOrEqual(2)
-  })
+  // Bug: a browser refuses a pixel shader with one input too many and never draws the plant. Desktop Alpine lost every
+  // conifer branch ("17 inputs exceeds the maximum (16)"), and several of these plants have none to spare.
+  const counts: string[] = []
+  afterAll(() => console.info(`pixel inputs, foot and all: ${counts.join(', ')}`))
+  for (const [name, plant] of Object.entries(plants)) for (const backend of ['webgpu', 'webgl2'] as const) {
+    it(`${name}: takes no more pixel inputs than ${backend} allows, under the game's own shadows, fog and motion`, () => {
+      const mesh = planted(plant.make(), plant.instanced)
+      try {
+        const { used, limit, names } = pixelInputs(mesh, backend)
+        counts.push(`${name} ${backend} ${used} of ${limit}`)
+        expect(names.some((n) => /vFootGround/.test(n))).toBe(true)
+        expect(used, names.join(' ')).toBeLessThanOrEqual(limit)
+      } finally { mesh.geometry.dispose(); (mesh.material as THREE.Material).dispose() }
+    })
+  }
 
   // Bug: a fir's foot stood bright meadow green on the dark needle litter under its own crown.
   it('asks how much crown stands over the ground, so a foot in a wood is as dark as the forest floor', () => {
