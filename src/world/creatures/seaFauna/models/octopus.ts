@@ -4,6 +4,7 @@ import { LOOK_NAMES, paletteFor } from '../../../terrain/palettes'
 import { reefPaletteFor } from '../../../terrain/reefShapes'
 import { Sculpt, color, joint, mix, sides, smooth, type Coat, type Paint } from '../../worldFauna/sculpt'
 import { fixed, grip, restOf, strand, type Shares } from '../../worldFauna/skin'
+import { octopusPupil } from './reefPaint'
 
 const V = THREE.Vector3
 const links = ['a','b','c','d','e'] as const
@@ -13,18 +14,23 @@ const sector = Math.PI / 4
 type Link = typeof links[number]
 type Arm = `arm${0|1|2|3|4|5|6|7}${Link}`
 const arm = (k: number, part: Link) => `arm${k}${part}` as Arm
+const bends = [
+  { at: 3, span: .031, name: (k: number) => `curl${k}` as const },
+  { at: 4, span: .026, name: (k: number) => `tip${k}` as const },
+]
 export const OCTOPUS_ARM = {
   drop: .03,
   length: stations.slice(1).map((s, i) => s - stations[i]),
   radius: radii.slice(1),
   joints: Array.from({ length: 8 }, (_, k) => links.map(link => arm(k,link))),
+  bends,
 } as const
 
 export function octopusJoints(root: THREE.Group, scale = 1) {
   root.scale.setScalar(scale)
   const head = joint(root, 'head')
   const mantle = joint(head, 'mantle', -.03, .03)
-  const arms = {} as Record<Arm, THREE.Group>
+  const arms = {} as Record<Arm | ReturnType<typeof bends[number]['name']>, THREE.Group>
   // Bind straight. Each cut across the skin is then perpendicular to its arm.
   for (let k = 0; k < 8; k++) {
     const theta = (k + .5) * sector
@@ -34,6 +40,9 @@ export function octopusJoints(root: THREE.Group, scale = 1) {
     for (const [i,link] of links.slice(1).entries()) {
       part = joint(part, arm(k,link), OCTOPUS_ARM.length[i])
       arms[arm(k,link)] = part
+    }
+    for (const { at, name } of bends) {
+      arms[name(k)] = joint(arms[arm(k,links[at-1])], name(k), OCTOPUS_ARM.length[at-1])
     }
   }
   const gaze = joint(head, 'gaze', .009, .054)
@@ -109,27 +118,56 @@ function crown(j: OctopusJoints, coat: number, level: number, mobile: boolean) {
     const point = (d: number, h: number, w: number) => new V((d+.05)*c - w*s, h-.03, (d+.05)*s + w*c)
     const limb = strand(root, j.head, links.map((link, i) => ({
       bone: j[arm(k,link)], at: point(stations[i],0,0), way: new V(c,0,s),
-      soft: [.062,.064,.052,.041,.035][i],
+      soft: [.062,.064,.043,.031,.026][i],
     })))
     function onArm(p: THREE.Vector3, shade: THREE.Color) {
-      limb.weigh(p, 1, shares)
+      // Two bones pivoting at a common point always make a corner there.
+      // A third follows the chord of the bend. Quadratic weights round the
+      // centre line while leaving both ends and the web on their own bones.
+      const d = p.x*c + p.z*s - .05
+      const bend = bends.find(b => Math.abs(d-stations[b.at]) < b.span)
+      if (bend) {
+        const t = .5 + .5*(d-stations[bend.at])/bend.span
+        shares.set(j[arm(k,links[bend.at-1])], (1-t)**2)
+        shares.set(j[bend.name(k)], 2*t*(1-t))
+        shares.set(j[arm(k,links[bend.at])], t*t)
+      } else limb.weigh(p, 1, shares)
       return vertex(p, shade)
     }
-    const ring = (d: number) => Array.from({length:count}, (_, i) => {
-      const base = d === .055
-      if (base && (i === 0 || i === half)) return web[(k + (i === half ? 1 : 0)) % 8]
-      const a = Math.PI * (i/half - .5), top = Math.cos(a), side = Math.sin(a)
-      const r = radius(d)
-      const p = point(d, r*top*(top < 0 ? .87 : 1), r*side*(base ? 1.12 : 1))
-      // Centre each saddle on a joint sampled at every detail level.
+    function pigment(d: number, p: THREE.Vector3, top: number, side: number) {
       const offset = .006*Math.sin(3*k + 17*d + side)
       const gap = Math.min(Math.abs(d - stations[1]), Math.abs(d - stations[2]),
         Math.abs(d - stations[3]), Math.abs(d - stations[4]))
       const band = (1 - smooth(gap, .003, .026 + offset)) * (.54 + .15*Math.sin(9*k + 61*d + side))
-      const shade = dapple(p, coat).lerp(pale, band).lerp(pearl, .86*smooth(-top,.06,.83))
-      return onArm(p, shade)
+      return dapple(p, coat).lerp(pale, band).lerp(pearl, .86*smooth(-top,.06,.83))
+    }
+    // Far cuts fall on the palest part of every band. Integrate the same
+    // paint over the half intervals on either side, weighted by girth.
+    function patch(row: number, angle: number) {
+      const from = row ? (stations[row] + (row === 1 ? .055 : stations[row-1]))/2 : .055
+      const to = row === links.length ? .4 : ((row ? stations[row] : .055) + stations[row+1])/2
+      const mean = new THREE.Color(0,0,0)
+      let sum = 0
+      for (let m = 0; m < 6; m++) {
+        const d = THREE.MathUtils.lerp(from,to,(m+.5)/6), r = radius(d)
+        for (let q = -1; q <= 1; q++) {
+          const a = angle + q*Math.PI/6, top = Math.cos(a), side = Math.sin(a)
+          const p = point(d,r*top*(top < 0 ? .87 : 1),r*side)
+          mean.add(pigment(d,p,top,side).multiplyScalar(r))
+          sum += r
+        }
+      }
+      return mean.multiplyScalar(1/sum)
+    }
+    const ring = (d: number, row: number) => Array.from({length:count}, (_, i) => {
+      const base = row === 0
+      if (base && (i === 0 || i === half)) return web[(k + (i === half ? 1 : 0)) % 8]
+      const a = Math.PI * (i/half - .5), top = Math.cos(a), side = Math.sin(a)
+      const r = radius(d)
+      const p = point(d, r*top*(top < 0 ? .87 : 1), r*side*(base ? 1.12 : 1))
+      return onArm(p, level === 2 ? patch(row,a) : pigment(d,p,top,side))
     })
-    let prev = ring(.055)
+    let prev = ring(.055,0)
     above.push(...prev.slice(0, half))
     below.push(prev[0], ...prev.slice(half+1).reverse())
     // Retain the cuts as well as the lengths at all three distances.
@@ -138,7 +176,7 @@ function crown(j: OctopusJoints, coat: number, level: number, mobile: boolean) {
       const start = i ? stations[i] : .055
       const end = i === links.length-1 ? .397 : stations[i+1]
       for (let n = 1; n <= steps; n++) {
-        const next = ring(THREE.MathUtils.lerp(start, end, n/steps))
+        const next = ring(THREE.MathUtils.lerp(start, end, n/steps),i+1)
         bridge(prev, next)
         prev = next
       }
@@ -149,7 +187,7 @@ function crown(j: OctopusJoints, coat: number, level: number, mobile: boolean) {
     // Two staggered rows follow the same cuts as the pale underside.
     // At middle distance a single raised lip stands in for each hollow cup.
     if (level === 2) continue
-    const cups = level ? 4 : mobile ? 8 : 9, facets = level ? 4 : mobile ? 5 : 6
+    const cups = level ? 4 : mobile ? 6 : 8, facets = level ? 4 : 5
     for (const side of sides) for (let i = 0; i < cups; i++) {
       const f = (i + (side > 0 ? .43 : 0))/cups
       const d = .092 + .26*f*(1.4-.4*f), r = radius(d), size = .33*r
@@ -198,7 +236,15 @@ function crown(j: OctopusJoints, coat: number, level: number, mobile: boolean) {
     shares.set(under ? j.head : j.mantle, 1)
     cap(under ? outer : outer.reverse(), vertex(end, under ? pearl.clone() : dapple(end,coat)))
   }
-  close(above, hood, new V(-.22,.15,0), false)
+  // Spend the small suckers' triangles on the outline across the top.
+  const bulb = level === 2 ? hood : hood.flatMap((row, i) => {
+    if (i < (level === 1 ? 7 : 4) || i === hood.length-1) return [row]
+    const next = hood[i+1]
+    const half = row.map((v,k) => (9*(v+next[k])-hood[i-1][k]-(hood[i+2] ?? next)[k])/16)
+    half[5] = .5*(row[5]+next[5])
+    return [row,half]
+  })
+  close(above, bulb, new V(-.22,.15,0), false)
   close(below, [[0,-.062,.084,.084,0,0],[0,-.066,.047,.047,0,0]], new V(0,-.064,0), true)
   const g = new THREE.BufferGeometry()
   g.setAttribute('position', new THREE.Float32BufferAttribute(positions,3))
@@ -248,5 +294,5 @@ export function octopusSkin(ctx: Coat, j: OctopusJoints, coat: 0 | 1) {
       [.002,0,s*.106,.005,.006],[.015,0,s*.101,.004,.005],[.021,0,s*.096,.001]],
     ink, { rings: 8, steps: 1, near: true })
   }
-  return { body, brow: brow.finish(), ...(eyes && { eyes: eyes.finish() }) }
+  return { body, brow: brow.finish(), ...(eyes && { eyes: eyes.finish(false,octopusPupil) }) }
 }

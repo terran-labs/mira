@@ -24,6 +24,7 @@ import { Fn, attribute, cameraViewMatrix, cos, float, normalize, sin, vec3, vec4
 import { wrapCoord } from '../../../../shared/wrap'
 import type { TropicSeaPlan } from './world'
 import type { WorldPerson } from '../../people'
+import { reefPaint } from './models/reefPaint'
 import { crowding } from '../swim/behave'
 import { draw, type Dweller } from '../swim/plan'
 import { dwellerPose, newSwimPose, type SwimBody, type SwimPose } from '../swim/pose'
@@ -285,8 +286,10 @@ export class ReefDwellers {
   private readonly colonies = new Map<number, Eel[]>()
   /** The sand coat's colours for each of an octopus's three levels. */
   private sand: Float32Array[] = []
+  private readonly markings: THREE.DataTexture
 
   constructor(private readonly group: THREE.Group, private readonly coat: Coat, mobile: boolean) {
+    this.markings = reefPaint(coat.palette.fur)
     for (let i = 0; i < OCTOPUSES; i++) {
       const den = new THREE.Group()
       den.name = `Octopus den ${i}`
@@ -562,6 +565,7 @@ export class ReefDwellers {
     for (const g of this.eelGeometries) g.dispose()
     this.eelMaterial.map?.dispose()
     this.eelMaterial.dispose()
+    this.markings.dispose()
     this.meshes.length = 0
     this.colonies.clear()
   }
@@ -646,6 +650,15 @@ export function poseOctopus(root: THREE.Object3D, joints: OctopusJoints, pose: S
       }
       segment.setFromEuler(turn.set(roll,-yaw,pitch,'YZX'))
       part.quaternion.copy(previous).invert().multiply(segment)
+      if (i >= 3) {
+        // A short chord cuts across the inside of each tight curl. Its
+        // midpoint follows both segments without moving the planted tip.
+        const bend = OCTOPUS_ARM.bends[i-3]
+        const guide = joints[bend.name(k)], half = .5*bend.span
+        guide.position.set(half,0,0).applyQuaternion(part.quaternion)
+        guide.position.x += OCTOPUS_ARM.length[i-1] - half
+        guide.quaternion.identity().slerp(part.quaternion,.5)
+      }
       previous.copy(segment)
       y += length*Math.sin(pitch)
     }
