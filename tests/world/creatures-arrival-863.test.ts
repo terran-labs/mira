@@ -4,6 +4,7 @@ import { params, worldLavaAltitude } from '../../shared/params'
 import { wrapDelta } from '../../shared/wrap'
 import type { Game } from '../../src/core/Game'
 import { qualityProfile } from '../../src/core/quality'
+import { spaceBaseSolids } from '../../src/world/architecture/baseFootprint'
 import { Arrival, SHORT_DRIVE, type ArrivalAsk } from '../../src/world/creatures/arrival'
 import { createCast, type CastFamily } from '../../src/world/creatures/cast'
 import { planDrylands } from '../../src/world/creatures/drylandFauna/plan'
@@ -84,7 +85,12 @@ describe.each(['desert', 'badlands', 'swamp'])('the first animal on %s', id => {
     const { x, z, away, dx, dz } = arrival.taken!
     expect(away).toBeGreaterThan(26)
     expect(away).toBeLessThanOrEqual(80)
-    expect(dx * arrival.hx + dz * arrival.hz, 'ahead, well inside the picture').toBeGreaterThan(.7)
+    const ahead = away * (dx * arrival.hx + dz * arrival.hz), side = Math.abs(away * (dz * arrival.hx - dx * arrival.hz))
+    expect(side / (ahead + 10), 'inside the picture of a phone held upright, from the chase camera').toBeLessThan(Math.tan(40 * Math.PI / 180) * 390 / 844)
+    for (const base of ctx.data.spaceBases ?? []) for (const { x: bx, z: bz, r } of spaceBaseSolids(base)) for (let s = 0; s < 1; s += .02) {
+      const px = arrival.x - arrival.hx * 10 * (1 - s) + away * dx * s, pz = arrival.z - arrival.hz * 10 * (1 - s) + away * dz * s
+      expect(Math.hypot(wrapDelta(bx, px, ctx.data.size), wrapDelta(bz, pz, ctx.data.size)), 'nothing built in front of them').toBeGreaterThan(r)
+    }
     for (let k = 0; k < MOMENTS; k++) {
       clock += 97
       for (let i = 1; i <= 2; i++) { clock += 1 / 60; cast.update(1 + k * 97 + i / 60) }

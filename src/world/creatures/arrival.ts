@@ -1,11 +1,12 @@
 /**
- * One gentle animal in sight of every start (#863).
+ * One gentle animal just ahead of a start (#863).
  *
  * On 78 of 84 starts a player's first look at a world held no animal one could make out (24 December 2026): they lived
  * behind the vehicle, over the edge of the pad's level ground, or half the world away. So a world gives one of its
- * families a home the first view takes in. No animal is added. A family that lives here anyway is put where it can be
- * seen, on ground it can really use, and goes on with its own life there. It is there before the cover lifts, for every
- * player and every late joiner alike.
+ * families a home ahead of the vehicle, with nothing built in front of it and inside the picture even of a phone held
+ * upright. Past the pad's own ground a small animal is still only a few pixels tall: it is met by driving on, not at
+ * first glance. No animal is added. A family that lives here anyway is put on ground it can really use, and goes on
+ * with its own life there. It is there before the cover lifts, for every player and every late joiner alike.
  *
  * `Arrival` knows the first view and nothing about animals: where the eye is, what it can see over the ground, and what
  * must stay free (the pad, roads, anything built, and the strip a vehicle drives off along). Each family knows its own
@@ -52,6 +53,11 @@ export interface ArrivalPlace {
 const EYE = 1.6
 /** The chase camera stands this far behind it, metres. */
 const BEHIND = 10
+/**
+ * Half the width of the picture on a phone held upright, against the distance ahead of the camera: 390 by 844 points at the
+ * chase camera's 80 degrees. A desktop shows the same strip between its tool list and its panel.
+ */
+const UPRIGHT = .387
 /** An animal a metre large at a metre is this many times the 25 lines, of 1080, under which it is only a speck. */
 const MADE_OUT = 30
 /** The furthest a home is ever put, and how much further than its nearest a small animal's may be, metres. */
@@ -62,8 +68,8 @@ export const SHORT_DRIVE = 300
 const PATH = 4, PATH_LONG = 110
 /** Metres between two looks at the ground along a line of sight. */
 const LOOK = 2
-/** The bearings tried, as the tangent of half the angle off straight ahead: up to 44 degrees to either side. */
-const BEARINGS = 10, BEARING_STEP = .04
+/** The bearings tried, as the tangent of half the angle off straight ahead: up to 27 degrees to either side. */
+const BEARINGS = 12, BEARING_STEP = .02
 
 type Clear = (x: number, z: number, radius: number) => boolean
 
@@ -78,7 +84,7 @@ export class Arrival {
   private readonly eye: number
   private readonly fall: number
   private readonly built: SceneryOccupancy
-  /** The decks, domes and ramps that stand in a line of sight. */
+  /** Everything built that stands in a line of sight. */
   private readonly walls: SceneryOccupancy
 
   constructor(private readonly data: TerrainData, private readonly sampler: HeightSampler, private readonly clear: Clear = () => true) {
@@ -102,6 +108,8 @@ export class Arrival {
       for (const { x, z, r } of spaceBaseSolids(base)) this.walls.register({ x, z, radius: r, clearance: 0, category: 'spaceBase' })
       for (const { x, z } of base.featured?.spots ?? []) this.built.register({ x, z, radius: 5, clearance: 0, category: 'pad' })
     }
+    if (data.monument) this.walls.register({ x: data.monument.x, z: data.monument.z, radius: data.monument.radius, clearance: 0, category: 'monument' })
+    for (const { x, z, radius, scale } of data.architectures ?? []) this.walls.register({ x, z, radius: radius * scale, clearance: 0, category: 'architecture' })
     for (const cave of data.caves ?? []) this.built.register({ x: cave.x, z: cave.z, radius: cave.clearRadius, clearance: 4, category: 'cave' })
   }
 
@@ -132,15 +140,23 @@ export class Arrival {
     return true
   }
 
-  /** How many metres of trunks, rocks, cliffs and buildings stand in the line from the start to a point. */
+  /** How many metres of trunks and rocks stand in the line from the start to a point. */
   private hidden(x: number, z: number, room: number): number {
     const dx = wrapDelta(this.x, x, this.data.size), dz = wrapDelta(this.z, z, this.data.size), far = Math.sqrt(dx * dx + dz * dz)
     let solid = 0
     for (let s = PATH; s < far - room; s += LOOK) {
       const px = this.x + dx * s / far, pz = this.z + dz * s / far
-      if (!this.clear(px, pz, .6) || this.walls.overlaps(px, pz, .6)) solid += LOOK
+      if (!this.clear(px, pz, .6)) solid += LOOK
     }
     return solid
+  }
+
+  /** Whether anything built stands between the chase camera and a home, over the home's whole width. */
+  private walled(x: number, z: number, room: number): boolean {
+    const ex = this.x - this.hx * BEHIND, ez = this.z - this.hz * BEHIND
+    const dx = wrapDelta(ex, x, this.data.size), dz = wrapDelta(ez, z, this.data.size), far = Math.sqrt(dx * dx + dz * dz)
+    for (let s = BEHIND; s < far; s += LOOK) if (this.walls.overlaps(ex + dx * s / far, ez + dz * s / far, room * s / far)) return true
+    return false
   }
 
   /** The place at a point, when a home there would be in the first view and out of the way; `strict` wants nothing at all in front. */
@@ -148,8 +164,9 @@ export class Arrival {
     const { ahead, side } = this.from(x, z), away = Math.sqrt(ahead * ahead + side * side)
     const { near, far } = this.span(ask)
     if (away < near || away > far || !(ahead > 0)) return
-    // In front of the vehicle, and no nearer its first path than the home is wide.
-    if ((side < 0 ? -side : side) < PATH + ask.room || !this.open(x, z, 1)) return
+    // In front of the vehicle, no nearer its first path than the home is wide, and all of it inside an upright phone's picture.
+    const off = side < 0 ? -side : side
+    if (off < PATH + ask.room || off + ask.room > UPRIGHT * (ahead + BEHIND) || !this.open(x, z, 1) || this.walled(x, z, ask.room)) return
     const up = ask.size * .5
     if (!this.sees(x, z, up)) return
     let shown = 0
@@ -169,7 +186,8 @@ export class Arrival {
     const { near, far } = this.span(ask), seed = subSeed(this.data.seed, 0x0863), out: { x: number; z: number; cost: number }[] = []
     for (let i = 0, away = near; away <= far; away = near + 3 * ++i) for (let k = -BEARINGS; k <= BEARINGS; k++) {
       const t = k * BEARING_STEP, c = (1 - t * t) / (1 + t * t), s = 2 * t / (1 + t * t)
-      if (away * (s < 0 ? -s : s) < PATH + ask.room) continue
+      const off = away * (s < 0 ? -s : s)
+      if (off < PATH + ask.room || off + ask.room > UPRIGHT * (away * c + BEHIND)) continue
       // Which side is the seed's to say: a few metres' worth of luck, the same for everybody.
       out.push({
         x: this.x + away * (c * this.hx - s * this.hz), z: this.z + away * (c * this.hz + s * this.hx),

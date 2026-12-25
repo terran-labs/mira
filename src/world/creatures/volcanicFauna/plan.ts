@@ -33,13 +33,13 @@ function warmBank(data: TerrainData, land: CreatureGround, sea: number,
   clear?: (x: number, z: number, radius: number) => boolean, arrival?: Arrival): [Point, Point] | undefined {
   const { resolution, cell, seed, size, vents } = data
   const half = size * .5, margin = 5
-  /** `inView` is for a home in the first view: in a base's yard, off all that stands in it, where `Arrival` has the last word. */
+  /** `inView` is for a home in a base's own yard. Anywhere, `Arrival` keeps it off all that is built and the way a vehicle first drives. */
   const allowed = (p: Point, offRoad = 12 + margin, inView = false) => {
     if (Math.max(Math.abs(p.x), Math.abs(p.z)) > half - margin - cell) return false
     const road = data.roadDist[Math.round((p.z + half) / cell) * resolution + Math.round((p.x + half) / cell)]
     if (road < offRoad + cell * diagonal) return false
     for (const pad of data.layout.spawns) if (distance2(p, pad) < square(26 + margin)) return false
-    if (inView && !arrival!.open(p.x, p.z, margin)) return false
+    if (arrival && !arrival.open(p.x, p.z, margin)) return false
     if (!inView) for (const base of data.spaceBases ?? []) {
       if (distance2(p, base) < square(margin + Math.max(base.footprintRadius, base.plinthRadius, base.gradeRadius ?? 0))) return false
     }

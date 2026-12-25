@@ -51,11 +51,11 @@ export function planDrylands(ctx: Pick<WorldFaunaContext, 'data' | 'sampler' | '
     return dx*dx + dz*dz < gap*gap
   }
 
-  /** `inView` is for a home in the first view: in a base's yard, off all that stands in it, where `Arrival` has the last word. */
+  /** `inView` is for a home in a base's own yard. Anywhere, `Arrival` keeps it off all that is built and the way a vehicle first drives. */
   function safe(x: number, z: number, inView: boolean) {
     if (x < -half+CLEARING || z < -half+CLEARING || x > half-CLEARING || z > half-CLEARING) return false
     for (const spawn of layout.spawns) if (overlaps(x,z,spawn,SPAWN_FLAT_RADIUS+CLEARING)) return false
-    if (inView && !ctx.arrival!.open(x, z, CLEARING)) return false
+    if (ctx.arrival && !ctx.arrival.open(x, z, CLEARING)) return false
     if (!inView) for (const base of data.spaceBases ?? []) {
       const grade = Math.max(base.gradeRadius ?? 0, base.footprintRadius, base.plinthRadius)
       if (overlaps(x,z,base,grade+CLEARING) || (base.featured && overlaps(x,z,base.featured,38+CLEARING))) return false

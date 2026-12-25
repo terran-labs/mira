@@ -89,7 +89,7 @@ export function basaltTortoise(ctx: Coat, root: THREE.Group, variant = 0) {
     const light = .42+.15*folds+.18*h+.075*Math.cos(28*f+19*p.y)
     const tint = mix(mix(umber,clay,light),sand,head*(.25+.45*chin)+.11*(1+folds))
     return mix(tint,umber,.37*smooth(p.x,1.106,1.179)*(1-chin))
-  },{rings:13,nearRings:14,steps:2,grain:1.4,fixedUp:[0,1,0],sockets:legs.map(l=>l.socket)})
+  },{rings:13,nearRings:14,farRings:6,steps:2,grain:1.4,fixedUp:[0,1,0],sockets:legs.map(l=>l.socket)})
 
   const down = point(0,-1)
   for (const {upper,lower,cannon,foot,spec,socket} of legs) {

@@ -158,7 +158,8 @@ export function createVolcanicFauna(ctx: WorldFaunaContext): FamilyHandle {
       const d = root.userData.distance
       root.visible = d < ((mobile ? 85 : 145) * range * (moth ? .36 : 1)) ** 2
       const near = (mobile ? 4 : 6) * range * (moth ? .5 : 1)
-      const middle = near * (faunaDetail.value ? 4 : 2)
+      // Down to about 60 pixels tall on a phone held upright, at every level: the far shape is for less than that.
+      const middle = near * (faunaDetail.value ? 4 : mobile ? 3 : 2)
       if (d < near * near && extra > 0) {
         root.userData.level = 0
         extra--
