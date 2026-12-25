@@ -55,7 +55,7 @@ export const MIRE_SURFACE = {
   /** Ripples to the metre on wet mud. */
   ripple: 9,
   /** Relief, in the ground's height units (material.ts multiplies by terrain.relief). */
-  crackDepth: 0.085, curl: 0.034, pitDepth: 0.035, rippleHeight: 0.008, stemHeight: 0.02,
+  crackDepth: 0.085, curl: 0.034, pitDepth: 0.035, rippleHeight: 0.008,
   /** How much relief the mud's own lie has: the ground's 0.7 a metre noise carries a tenth of its value as height, and the lie half its value, so a fifth. A film of water lies at the same level. */
   lie: 0.2,
   /** How much of the lie comes from the ground's close relief: its true share. More gives a pool so many bays that a shore of them reads as a map. */
@@ -173,7 +173,9 @@ const STEM_WAYS = [[0.914, 0.407, 3.7, 11.3], [-0.292, 0.956, 47.1, 5.9], [0.616
 
 /**
  * vec3(laid, round, kind): how much of a dead stem or leaf lies on this point, 0 to 1; its rounded
- * back, 0 at its edges to 1 along its middle; and its own number, 0 to 1. Each cell of three grids
+ * back, 0 at its edges to 1 along its middle; and its own number, 0 to 1. A stem is told by its colour
+ * and has no relief: it is a pixel or two wide, and the slope of so narrow a thing, taken over blocks
+ * of two pixels, came out as beads of black and white along it in a headlight. Each cell of three grids
  * holds at most one, lying its own way, bent, pointed at both ends; one in four is a broad leaf.
  * `share` of the cells are filled and `foot` is a pixel's footprint in metres. One loop of three
  * turns and one hash a turn; call it once, inside a shader function.
@@ -241,7 +243,18 @@ export type MireSurfaceInputs = {
   close: GroundNode
   /** 1 while the sun is up, 0 once it has set. */
   day: GroundNode
+  /** mireRelief at this pixel: how much of its small relief the mud has. */
+  relief: GroundNode
 }
+
+/**
+ * How much of the ground's small relief (its 0.7 a metre noise and its close grain) mud keeps: all of it
+ * by day, `terrain.mireNightRelief` of it after dark. A headlight meets the ground at a few degrees, so
+ * lumps a few millimetres high threw black shadows and the mud looked like crumpled cloth round smooth
+ * pools. The same slant drew the rounding of a position 500 m from the world's middle, a thirtieth of a
+ * millimetre, as a one pixel weave over every plate. The broad lumps of the land stay.
+ */
+export const mireRelief = (day: GroundNode, night: GroundNode): GroundNode => mix(night, float(1), day)
 
 /**
  * vec4(height, tone, film, litter): relief to add to the ground's height before its normal is
@@ -382,13 +395,13 @@ export function mireSurfaceNode(o: MireSurfaceInputs): GroundNode {
         If(stems.greaterThan(0.002).and(strewn.greaterThan(0.004)), () => {
           const read: GroundNode = stemsLaid(q.add(vec2(fine, mid).mul(0.05)), mix(0.1, 0.95, strewn), foot).toVar()
           // Some are bleached and some are rotting; the chaff between them is thinner than it looked from far off.
-          litter.assign(mix(litter, max(read.x.mul(read.z.mul(0.45).add(0.55)), litter.mul(0.6)), stems))
-          height.addAssign(read.y.mul(S.stemHeight).mul(stems))
+          // A stem is a little darker toward its edges, which rounds it.
+          litter.assign(mix(litter, max(read.x.mul(read.z.mul(0.45).add(0.55)).mul(read.y.mul(0.2).add(0.8)), litter.mul(0.6)), stems))
         })
 
         const lying = float(1).sub(film)
-        // Under a film the surface is the water's: level with the pool's edge.
-        const raised: GroundNode = height.mul(lying).mul(bare).add(film.mul(level).mul(S.lie).mul(pools))
+        // Under a film the surface is the water's: level with the pool's edge, whose lie flattens with the mud's.
+        const raised: GroundNode = height.mul(lying).mul(bare).add(film.mul(level).mul(S.lie).mul(pools).mul(o.relief))
         out.assign(vec4(
           raised,
           tone.add(marks.mul(lying)).mul(bare),
