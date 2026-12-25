@@ -44,7 +44,7 @@ function worldOf(planet: RecipeId) {
   // The Waft tend the tall mushrooms, so theirs is the one family that asks for them.
   const height = (x: number, z: number) => sampler.heightAt(x, z), grottos = planet === 'swamp' ? buildGrottoLayout(data, height, (x, z) => 1 - sampler.normalAt(x, z, up).y,
     liquidHeightAt, (x, z) => height(x, z) <= liquidHeightAt(x, z), worldGrottos.value, worldGrottoSeed.value, worldGrottoDensity.value) : undefined
-  const garden = grottos && { grove: { waterAt: liquidHeightAt, grottos }, garden: { layout: () => grottos, tend() {}, lantern() {} } }
+  const garden = grottos && { grove: { waterAt: liquidHeightAt, grottos }, garden: { layout: () => grottos, tend() {}, lantern() {}, plantGarden: () => true } }
   const fauna = createCast({ game, data, sampler, liquidHeightAt, clear, ...garden } as unknown as WorldFaunaContext)
   const ground: MeetGround = {
     heightAt: (x, z) => Math.max(sampler.heightAt(x, z), ice), liquidHeightAt, lavaAt: () => false,
