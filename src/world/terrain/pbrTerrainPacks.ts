@@ -535,10 +535,14 @@ export function pbrAlpineSurface(
       const dapple = smoothstep(0.04, 0.56, float(fine).mul(0.62).add(float(mid).mul(0.38)))
         .mul(float(1).sub(smoothstep(0.65, 0.94, can))).toVar()
       const needleMat = smoothstep(0.30, 0.84, can.add(float(fine).mul(0.18)))
-      const coolMossShade = outCol.mul(vec3(0.38, 0.48, 0.40))
+      // The paint tints the floor; the trees' own shadow darkens it. With the moss at 0.38 to 0.48 of the
+      // turf and the duff following the turf's darkest swings, the paint alone stood at about 0.3 of the
+      // lit floor's before any shadow fell, and a shaded floor drew near black (#1044, paint-only frames
+      // of Alpine 349433, 24 December 2026).
+      const coolMossShade = outCol.mul(vec3(0.58, 0.66, 0.56))
       // Dry red-brown needle duff, about a tenth of the light on it (the Alpine lead, 24 December 2026):
       // 0x3d2c1e, and 0x604630 warmed toward the needles' 0x7d4c2e, in linear light.
-      const pineDuff = mix(vec3(0.047, 0.025, 0.013), vec3(0.150, 0.066, 0.029), smoothstep(-0.3, 0.5, float(fine))).mul(turfVal)
+      const pineDuff = mix(vec3(0.047, 0.025, 0.013), vec3(0.150, 0.066, 0.029), smoothstep(-0.3, 0.5, float(fine))).mul(turfVal.clamp(0.7, 1.35))
       const floorBase = mix(coolMossShade, pineDuff, needleMat.mul(0.66))
       const shadedFloor = mix(floorBase, outCol.mul(vec3(1.04, 1.08, 0.94)), dapple.mul(0.72))
       outCol.assign(mix(outCol, shadedFloor, shade.mul(0.86)))
