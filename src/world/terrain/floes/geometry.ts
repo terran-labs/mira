@@ -18,6 +18,9 @@ const PROFILES = [
   { stride: 4, rings: [0, 4, 8] },
 ] as const
 
+/** The farthest any block of the wall stands back from the outline, as a share of the radius. */
+const WALL_BACK = 0.028
+
 export interface FloeMeshData {
   positions: Float32Array
   normals: Float32Array
@@ -106,21 +109,24 @@ export function buildFloeGeometry(shape: number, lod: number, radius: number | r
   const pos = Array<number>(count * 3).fill(0), band = Array<number>(count * 2).fill(0)
   band[0] = shape
 
-  // A broken face holds its thickness for a stretch, then shears off abruptly. Two bites
-  // through the lower layer expose hollows under the lip. Draw the whole sequence before
-  // selecting samples so a nearer view never rolls a new set of breaks.
+  // A broken face holds its thickness for a stretch, then shears off abruptly; two bites are
+  // thinner than the rest. Draw the whole sequence before selecting samples so a nearer view
+  // never rolls a new set of breaks.
+  // How far the wall stands back under the snow is a share of the radius, so it grows with the
+  // slab: 1% is 10 cm on a small one and 40 cm on a giant. Keep every setback within WALL_BACK,
+  // or a giant shows open water right up to its snow where its wall should be.
   const random = rng(0x1019ce + shape)
   const bite = Math.floor(random() * corners)
   const blocks = Array.from({ length: corners }, (_, i) => {
     const hollow = i === bite || i === (bite + Math.floor(corners / 2)) % corners
     return {
-      foot: hollow ? 0.81 : 0.9 + random() * 0.078,
-      depth: hollow ? 1.46 : T - random() * 0.48,
+      foot: hollow ? 1 - WALL_BACK : 0.984 - random() * 0.012,
+      depth: hollow ? T - 0.42 : T - random() * 0.3,
       split: 0.23 + random() * 0.54,
     }
   })
-  // Keep the raised corner inside the outline even at the widest foot (0.978).
-  const rake = blocks.map(() => random() * 0.04 - 0.02)
+  // Keep the raised corner inside the outline even at the widest foot (0.984).
+  const rake = blocks.map(() => random() * 0.012 - 0.006)
   for (let k = 0; k < corners; k++) {
     const next = (k + 1) % corners
     const a = blocks[k]
@@ -145,13 +151,13 @@ export function buildFloeGeometry(shape: number, lod: number, radius: number | r
         [1 - 0.0003 * (1 + chip), 0],
         [1 - 0.033 * chip, 0.065 + 0.19 * lip],
         [0.997 - 0.039 * chip, 0.26 + 0.065 * ledge],
-        [0.99 - 0.029 * cut, W - 0.17 + 0.07 * lip],
+        [0.99 - 0.012 * cut, W - 0.17 + 0.07 * lip],
         [shelf, W - 0.065 + 0.1 * ledge],
         [shelf - 0.003, W + 0.1 + 0.08 * cut],
-        [0.97 - 0.042 * cut, W + 0.21 + 0.07 * chip],
+        [0.98 - 0.008 * cut, W + 0.21 + 0.07 * chip],
         [foot + rake[block], 0.84],
         [foot + rake[block] * bevel / (depth - 0.84), base],
-        [foot - 0.012 - 0.026 * cut, depth - 0.6 * bevel],
+        [foot - 0.004 - 0.01 * cut, depth - 0.6 * bevel],
       ]
       for (let r = 0; r < m; r++) {
         const [s, down] = section[rings[r]]

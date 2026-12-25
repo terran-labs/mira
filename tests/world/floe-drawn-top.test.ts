@@ -1,11 +1,14 @@
 /**
- * The top of an ice slab as it is drawn, against the solid top vehicles stand on (issue #1019).
+ * An ice slab as it is drawn: its top against the solid top vehicles stand on, and its wall (issue #1019).
  *
  * The bug this catches: every vehicle on a giant slab hovered, by up to 25 cm halfway out. The world's
  * curve bends only a mesh's corners, and the slab's flat top had none between its middle and its rim, so
  * the ice was drawn as a straight cut under a tyre drawn at its true, bent place.
  *
- * It looks at what the game draws: the build, the size and the triangles Floes picked for that camera.
+ * And the bug its wall had: chips are cut as a share of the radius, so on a giant they were metres deep
+ * and the sea showed right up to the snow where the wall should be.
+ *
+ * The first looks at what the game draws: the build, the size and the triangles Floes picked for that camera.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
@@ -13,9 +16,9 @@ import { params } from '../../shared/params'
 import { seaFloeDamping, seaFloeGiant, seaFloeMassShare, seaFloeMid, seaFloeNear, seaFloePeriod, seaFloeRefMass, seaFloeTipAtRim, seaFloeTipSmall } from '../../shared/seaFloeParams'
 import { curveOffset, updateCurve } from '../../src/world/curve'
 import { Floes } from '../../src/world/terrain/floes/Floes'
-import { floeSolid } from '../../src/world/terrain/floes/geometry'
-import type { FloePlan } from '../../src/world/terrain/floes/plan'
-import { FLOE_SHAPES } from '../../src/world/terrain/floes/shape'
+import { buildFloeGeometry, CAP_RADII, FLOE_LODS, floeSolid } from '../../src/world/terrain/floes/geometry'
+import { FLOE_FREEBOARD, type FloePlan } from '../../src/world/terrain/floes/plan'
+import { FLOE_SHAPES, floeOutline } from '../../src/world/terrain/floes/shape'
 
 /** The side of the world, metres. */
 const WORLD = 2048
@@ -90,5 +93,27 @@ describe('the drawn top of an ice slab', () => {
     }
     expect(looked).toBeGreaterThan(0)
     expect(Math.abs(worst.off), `${(worst.off * 100).toFixed(1)} cm of air under the tyre (negative: sunk in) at ${worst.at}`).toBeLessThan(LIMIT)
+  })
+})
+
+describe('the drawn wall of an ice slab', () => {
+  it.each([SMALLEST, seaFloeGiant.def.default / 2])('%s m in radius: from beside it, ice shows under the snow all the way round, just below the waterline', radius => {
+    // An eye 30 degrees above the slab's own plane, as from a chase camera while the near rim is up.
+    const down = Math.PI / 6, missing: string[] = [], hit = new THREE.Vector3(), ray = new THREE.Ray(), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3()
+    for (let shape = 0; shape < FLOE_SHAPES; shape++) for (let build = 0; build < FLOE_LODS; build++) {
+      const { positions, indices, ranges } = buildFloeGeometry(shape, build, CAP_RADII), { start, count } = ranges[0]
+      const corner = (out: THREE.Vector3, v: number) => out.set(positions[v * 3] * radius, positions[v * 3 + 1], positions[v * 3 + 2] * radius)
+      const o = floeOutline(shape), n = o.length / 2
+      for (let side = 0; side < n; side++) for (const along of [0.1, 0.3, 0.5, 0.7, 0.9]) {
+        const j = (side + 1) % n, ex = o[j * 2] - o[side * 2], ez = o[j * 2 + 1] - o[side * 2 + 1], length = Math.hypot(ex, ez)
+        // The outline runs counter-clockwise, so inward is to the left of a side. The sight line passes 20 cm under the waterline at the rim.
+        ray.direction.set(-ez / length * Math.cos(down), -Math.sin(down), ex / length * Math.cos(down))
+        ray.origin.set((o[side * 2] + ex * along) * radius, -FLOE_FREEBOARD - 0.2, (o[side * 2 + 1] + ez * along) * radius).addScaledVector(ray.direction, -1)
+        let seen = false
+        for (let t = start; t < start + count && !seen; t += 3) seen = ray.intersectTriangle(corner(a, indices[t]), corner(b, indices[t + 1]), corner(c, indices[t + 2]), false, hit) !== null
+        if (!seen) missing.push(`shape ${shape}, build ${build}, side ${side} at ${along}`)
+      }
+    }
+    expect(missing).toEqual([])
   })
 })
