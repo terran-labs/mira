@@ -1190,7 +1190,7 @@ class Layer {
   private hasNearCavern = false
   private readonly forestOcc: SceneryOccupancy
   /** Shelf and ledge ground (#820), when the world has benches and terrain.benchGround paints them. */
-  private readonly bench: BenchGround | null
+  private bench: BenchGround | null = null
   private readonly cells: number
   private readonly pc: number
   private readonly rc: number
@@ -1494,6 +1494,12 @@ class Layer {
     this.fullLeft = this.cellX.length
     this.qHead = this.qTail = this.qCount = 0
     this.queued.fill(0)
+  }
+
+  /** Take up terrain.benchGround going on or off: plant again on the new rule, with the meshes and material there are. */
+  followBench(): void {
+    this.bench = terrainBenchGround.value > 0 ? bakeBenchGround(this.sampler.data) : null
+    this.replant()
   }
 
   /** Plant whatever is still due at the next update, however long that takes, as a new layer does. */
@@ -2895,7 +2901,7 @@ export class GroundCover implements System {
   private plantedRoad = Number.NaN
   private plantedFlowers = Number.NaN
   private plantedNight = Number.NaN
-  private plantedBench = Number.NaN
+  private plantedBench = false
   private plantedSeed = Number.NaN
   private plantedGlades = Number.NaN
   private plantedWildflowers = Number.NaN
@@ -4051,7 +4057,7 @@ export class GroundCover implements System {
     this.plantedRoad = terrainRoadStyle.value
     this.plantedFlowers = terrainFlowers.value
     this.plantedNight = terrainNightLife.value
-    this.plantedBench = terrainBenchGround.value
+    this.plantedBench = terrainBenchGround.value > 0
     this.plantedSeed = terrainFloraSeed.value
     this.plantedGlades = fireflyGlades.value
     this.plantedWildflowers = wildflowers.value
@@ -4133,7 +4139,6 @@ export class GroundCover implements System {
       || terrainRoadStyle.value !== this.plantedRoad
       || terrainFlowers.value !== this.plantedFlowers
       || terrainNightLife.value !== this.plantedNight
-      || terrainBenchGround.value !== this.plantedBench
       || terrainFloraSeed.value !== this.plantedSeed
       || fireflyGlades.value !== this.plantedGlades
       || wildflowers.value !== this.plantedWildflowers
@@ -4169,6 +4174,12 @@ export class GroundCover implements System {
     if (!(this.budget.density > 0)) { this.hidePuddles(); return }
     // These are looks only, so the terrain does not regenerate: replant here.
     if (this.slidersChanged() || this.plantedMushrooms !== this.mushroomFootprints?.()) this.rebuild()
+    // Shelf ground on or off moves plants but needs no new mesh or material, so nothing is built in view (#943).
+    if (terrainBenchGround.value > 0 !== this.plantedBench) {
+      this.plantedBench = !this.plantedBench
+      for (const l of this.layers) l.followBench()
+      this.puddlesStale = true
+    }
     // At zero nothing is drawn at all.
     this.group.visible = this.amount > 0
     shadeStrength.value = this.amount > 0 ? groundCoverShade.value : 0

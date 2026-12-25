@@ -151,14 +151,14 @@ export function findBenchPatches(grid: ShelfGrid, options: BenchPatchOptions, tu
       let a = 0, b = 0
       label[s] = id; q[b++] = s
       while (a < b) {
-        const k = q[a++], i = k % m, j = (k - i) / m, y = at(i, j)
+        const k = q[a++], i = k % m, j = (k - i) / m
         list.push(k)
         for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
           if (!di && !dj) continue
           const ii = wrap(i + di), jj = wrap(j + dj), r = jj * m + ii
           if (label[r] >= 0 || slope[r] > T.tread || !open(r)) continue
           const yr = at(ii, jj)
-          if (yr <= meadow || Math.abs(yr - y) / (c * Math.hypot(di, dj)) > T.tread) continue
+          if (yr <= meadow || stepGrade(at, i, j, di, dj, c) > T.tread) continue
           label[r] = id; q[b++] = r
         }
       }

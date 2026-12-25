@@ -112,6 +112,20 @@ describe('bench patches (#820)', () => {
     expect(stepGrade(other, 1, 0, -1, 1, 4)).toBe(0)
   })
 
+  it('does not join two treads over the ridge between a cell\'s two triangles', () => {
+    // Two treads of 11 vertices a side at 24 m, corner to corner across a line of level vertices whose
+    // neighbours either side rise to 1.6 m above it: every diagonal step ends level, over a ridge.
+    const heights = new Float32Array(RES * RES), put = (i: number, j: number, y: number) => { heights[j * RES + i] = y }
+    for (const from of [20, 36]) for (let j = 0; j < 11; j++) for (let i = 0; i < 11; i++) put(from + i, from + j, 24)
+    for (const [q, b] of [0.3, 1, 1.6, 1.6, 1, 0.3].entries()) {
+      const k = 30 + q
+      put(k, k, 24); put(k + 1, k, 24 + b); put(k, k + 1, 24 + b)
+    }
+    const { patches } = findBenchPatches({ resolution: RES, cell: CELL, size: SIZE, heights }, { pad })
+    expect(patches.length).toBeGreaterThanOrEqual(2)
+    for (const p of patches) expect(p.area).toBeLessThanOrEqual(11 * 11 * CELL * CELL)
+  })
+
   it('finds the same standing spots when a tread lies across the world\'s edge', () => {
     // The staircase turned round the world so its upper tread straddles the seam.
     const grid = staircase(0.2), m = RES - 1, shift = m - 110

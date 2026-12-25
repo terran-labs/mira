@@ -27,7 +27,7 @@ import { plantAlpineOutcroppings } from '../../src/world/terrain/outcropRecipes'
 import { composeBands } from '../../src/world/terrain/alpineCliffs/bands'
 import { plantTalus } from '../../src/world/terrain/graniteBoulders/talus'
 import { alpineRoadClearance } from '../../src/world/terrain/alpineLandform'
-import { ROAD_ENVELOPE, SHELVES } from '../../src/world/terrain/alpineGeo/shelves'
+import { carveGraniteShelves, GOAT_LEDGES, ROAD_ENVELOPE, SHELVES, type GraniteShelf } from '../../src/world/terrain/alpineGeo/shelves'
 
 afterAll(() => applyPlanet('volcanic', 1, { nameSeed: 0 }))
 
@@ -35,8 +35,9 @@ afterAll(() => applyPlanet('volcanic', 1, { nameSeed: 0 }))
 const TESTED_CLIMB = Math.tan(14 * Math.PI / 180)
 /** The owner's world in #820, and two more. */
 /** The owner's world in #820, two more, and the review's repro worlds (42: a later approach cut an
- * earlier shelf by 2.2 m and the pass lowered ground beside a road; 4242: talus on a shelf). */
-const SEEDS = [894493, 4, 7, 42, 4242]
+ * earlier shelf by 2.2 m and the pass lowered ground beside a road; 4242: talus on a shelf; 2024: a
+ * finished shelf is cut off and given up, so the rest are carved again). */
+const SEEDS = [894493, 4, 7, 42, 4242, 2024]
 
 /** Shelves, then goat ledges (prototype): the same shape and the same rules. */
 const benches = (d: TerrainData) => [...(d.graniteShelves ?? []), ...(d.goatLedges ?? [])]
@@ -141,6 +142,25 @@ describe('granite shelves (#820)', () => {
     }
   })
 
+  // Bug caught: ledges taken back out of the ground left scars, walls across a neighbour, or floors nothing
+  // could use again. A shelf that no ground can join makes every ledge give way, so nothing may be left.
+  it('leaves the hill as it was when every ledge has to go', () => {
+    const d = generateTerrain(4, alpine(4, 0))
+    const carve = (keepJoined: GraniteShelf[]) => {
+      const heights = d.heights.slice(), claimed = new Float32Array(heights.length).fill(NaN)
+      claimed[5] = 12
+      const out = carveGraniteShelves({ ...d, heights }, { seed: 4, keep: [], pads: d.layout.spawns, claimed, keepJoined, approach: false }, GOAT_LEDGES)
+      return { heights, claimed, out }
+    }
+    expect(carve([]).out.shelves.length).toBeGreaterThan(1)
+    const never: GraniteShelf = { x: 0, z: 0, y: 0, length: 0, width: 0, approachWidth: 0, path: new Float32Array(0), approachStart: 0 }
+    const { heights, claimed, out } = carve([never])
+    expect(out.shelves).toHaveLength(0)
+    expect(heights.findIndex((h, k) => h !== d.heights[k])).toBe(-1)
+    expect(out.clear.includes(1)).toBe(false)
+    expect(claimed.findIndex((c, k) => k === 5 ? c !== 12 : c === c)).toBe(-1)
+  }, 120_000)
+
   it('is finite, seamless and repeatable', () => {
     const on = alpine(4, 1)
     const a = generateTerrain(4, on, { passes: [shapePass, alpineGeomorphPass, graniteShelvesPass] })
@@ -235,7 +255,10 @@ describe('granite shelves (#820)', () => {
           if (roadClear[c] < ROAD_ENVELOPE) continue
           // A shelf's floor is level; an approach is a ramp, which may tilt across a bend as far as a
           // vehicle can hold (the tested climb over the offset) and differs along it by its grade.
-          const e = Math.abs(d.heights[c] - s.path[4 * k + 2]) - (k >= s.approachStart ? TESTED_CLIMB * off : 0)
+          // The floor's last metres already lie beside the top of that ramp, so there it may fall away, never rise.
+          const rise = d.heights[c] - s.path[4 * k + 2], join = s.approachStart * 4
+          const byRamp = k < s.approachStart && s.approachWidth > 0 && rise < 0 && Math.hypot(px - s.path[join], pz - s.path[join + 1]) <= r
+          const e = Math.abs(rise) - (k >= s.approachStart || byRamp ? TESTED_CLIMB * off : 0)
           if (e > worst) { worst = e; where = `path ${k}/${count}` }
         }
       }

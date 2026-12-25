@@ -358,6 +358,8 @@ export function carveGraniteShelves(grid: ShelfGrid, options: ShelfOptions, tuni
   }
   lap('prepare')
 
+  // The ground and claims this run found, to carve again from if a bench has to go.
+  const hill = { heights: heights.slice(), claimed: claimed.slice() }
   // Carved centrelines so far, for spacing: x, z, half width.
   const taken: number[] = []
   const nearTaken = (x: number, z: number, margin: number) => {
@@ -463,7 +465,7 @@ export function carveGraniteShelves(grid: ShelfGrid, options: ShelfOptions, tuni
   /** Carve one line; returns what it changed, to undo it if the shelf turns out unreachable. */
   const carvePath = (path: Float32Array, floorEnd = path.length / 4) => {
     const count = path.length / 4
-    const newlyClear: number[] = [], nearCells: number[] = []
+    const newlyClear: number[] = []
     const best = new Map<number, { d: number; target: number; floorBand: boolean; floor: number; halfW: number; level: boolean; along: number }>()
     // Distance along the line at each point, for the rim's runs and gaps.
     const alongAt = new Float32Array(count)
@@ -489,11 +491,11 @@ export function carveGraniteShelves(grid: ShelfGrid, options: ShelfOptions, tuni
           const halfW = ah + (bh - ah) * t, floor = af + (bf - af) * t
           best.set(k, { d, target: d <= halfW ? floor : floor + (d - halfW) * T.wall, floorBand: d <= halfW, floor, halfW,
             level: p < floorEnd, along: alongAt[p - 1] + (alongAt[p] - alongAt[p - 1]) * t })
-          if (d <= halfW + 3) { nearCells.push(k); if (!clear[k]) { clear[k] = 1; newlyClear.push(k) } }
+          if (d <= halfW + 3 && !clear[k]) { clear[k] = 1; newlyClear.push(k) }
         }
       }
     }
-    const cells: number[] = [], before: number[] = [], after: number[] = [], floorCells: number[] = [], claimedNow: number[] = []
+    const cells: number[] = [], before: number[] = [], floorCells: number[] = [], claimedNow: number[] = []
     // Every cell of the floor band and its level, skipped or not, so fullFloor can hold all of it.
     const band: number[] = [], bandLevel: number[] = []
     for (const [k, b] of best) {
@@ -506,7 +508,6 @@ export function carveGraniteShelves(grid: ShelfGrid, options: ShelfOptions, tuni
       if (b.target < heights[k] || (b.floorBand && b.target - heights[k] <= T.maxFill)) {
         cells.push(k); before.push(heights[k])
         heights[k] = Math.fround(b.target)
-        after.push(heights[k])
       } else if (T.rimHeight > 0 && b.level && !b.floorBand && b.d <= b.halfW + T.rimReach && heights[k] < b.floor - 0.3) {
         // The broken rim: on the open (downhill) side of a level floor, a lip of rock up to rimHeight
         // above the floor, in runs of 6 to 12 m with gaps between, so the edge and its drop read.
@@ -520,7 +521,6 @@ export function carveGraniteShelves(grid: ShelfGrid, options: ShelfOptions, tuni
           if (lip > heights[k]) {
             cells.push(k); before.push(heights[k])
             heights[k] = Math.fround(lip)
-            after.push(heights[k])
           }
         }
       }
@@ -530,7 +530,7 @@ export function carveGraniteShelves(grid: ShelfGrid, options: ShelfOptions, tuni
         if (Math.abs(heights[k] - b.target) < 0.5) floorCells.push(k)
       }
     }
-    return { cells: Int32Array.from(cells), before: Float32Array.from(before), after: Float32Array.from(after), cleared: Int32Array.from(newlyClear), nearCells: Int32Array.from(nearCells), floor: Int32Array.from(floorCells), claimedNow: Int32Array.from(claimedNow), band: Int32Array.from(band), bandLevel: Float32Array.from(bandLevel) }
+    return { cells: Int32Array.from(cells), before: Float32Array.from(before), cleared: Int32Array.from(newlyClear), floor: Int32Array.from(floorCells), claimedNow: Int32Array.from(claimedNow), band: Int32Array.from(band), bandLevel: Float32Array.from(bandLevel) }
   }
 
   // Cells any kept carve changed, so a later carve's outline is judged against untouched ground only.
@@ -572,8 +572,40 @@ export function carveGraniteShelves(grid: ShelfGrid, options: ShelfOptions, tuni
     return false
   }
 
+  type Carve = ReturnType<typeof carvePath>
+  /** Undo the carve just made: nothing may have been carved since. */
+  const takeBack = (done: Carve) => {
+    for (let q = done.cells.length - 1; q >= 0; q--) heights[done.cells[q]] = done.before[q]
+    for (const k of done.claimedNow) claimed[k] = NaN
+    for (const k of done.cleared) clear[k] = 0
+  }
+  /** What is wrong with the carve just made, if anything. */
+  const faultOf = (done: Carve, path: Float32Array, approachStart: number): 'cliff' | 'holed' | null => {
+    // Where the carve meets ground no shelf has touched, it may not leave a step above T.maxStep that
+    // is higher than the hill already had there (review N1: a cut wall ending in mid air). The
+    // trace checks uphill as it goes; this holds the whole outline, ends and bends included.
+    if (leavesCliff(done)) return 'cliff'
+    if (!T.fullFloor) return null
+    // The whole floor band within half a metre of its level, including cells the carve had to leave
+    // (a road's envelope, another bench's floor): a wide goat ledge would otherwise keep a step in it.
+    for (let q = 0; q < done.band.length; q++) if (Math.abs(heights[done.band[q]] - done.bandLevel[q]) > 0.5) return 'holed'
+    // And level as a wheel meets it: the ground between cells blends in the rock beyond a wide ledge's
+    // edge, metres lower on steep rock. Inside the floor (2 m in from its edges and ends), no step of
+    // one cell may rise more than half the tested climb.
+    const margin = Math.ceil(path[3] / 2) + 1
+    for (let k = margin; k < approachStart - margin; k++) {
+      const x = path[4 * k], z = path[4 * k + 1], r = path[4 * k + 3] - 2
+      for (let ox = -r; ox <= r; ox += cell) for (let oz = -r; oz <= r; oz += cell) {
+        if (Math.hypot(ox, oz) > r) continue
+        const y = height(x + ox, z + oz)
+        if ((Math.hypot(ox + cell, oz) <= r && Math.abs(height(x + ox + cell, z + oz) - y) > T.climb * 0.5 * cell)
+          || (Math.hypot(ox, oz + cell) <= r && Math.abs(height(x + ox, z + oz + cell) - y) > T.climb * 0.5 * cell)) return 'holed'
+      }
+    }
+    return null
+  }
+
   // 2. Trace and carve each seed in turn, best first, on the ground the earlier ones left.
-  const carved: ReturnType<typeof carvePath>[] = []
   // Two rounds: a seed whose approach found no reachable ground may reach a shelf carved after it.
   const tried = new Uint8Array(seeds.length)
   for (let round = 0; round < 2; round++) for (let si = 0; si < seeds.length; si++) {
@@ -644,77 +676,31 @@ export function carveGraniteShelves(grid: ShelfGrid, options: ShelfOptions, tuni
     for (let k = 0; k < count && !clash; k++) clash = clashes(path[4 * k], path[4 * k + 1], path[4 * k + 3], path[4 * k + 2])
     if (clash) { tally('drop.claimed'); continue }
     const done = carvePath(path, approachStart)
-    // Where the carve meets ground no shelf has touched, it may not leave a step above T.maxStep that
-    // is higher than the hill already had there (review N1: a cut wall ending in mid air). The
-    // trace checks uphill as it goes; this holds the whole outline, ends and bends included.
-    if (leavesCliff(done)) {
-      for (let q = done.cells.length - 1; q >= 0; q--) heights[done.cells[q]] = done.before[q]
-      for (const k of done.claimedNow) claimed[k] = NaN
-      for (const k of done.cleared) clear[k] = 0
-      tally('drop.cliff'); continue
-    }
-    if (T.fullFloor) {
-      // The whole floor band within half a metre of its level, including cells the carve had to leave
-      // (a road's envelope, another bench's floor): a wide goat ledge would otherwise keep a step in it.
-      let holed = false
-      for (let q = 0; q < done.band.length; q++) if (Math.abs(heights[done.band[q]] - done.bandLevel[q]) > 0.5) { holed = true; break }
-      // And level as a wheel meets it: the ground between cells blends in the rock beyond a wide ledge's
-      // edge, metres lower on steep rock. Inside the floor (2 m in from its edges and ends), no step of
-      // one cell may rise more than half the tested climb.
-      const margin = Math.ceil(path[3] / 2) + 1
-      for (let k = margin; k < approachStart - margin && !holed; k++) {
-        const x = path[4 * k], z = path[4 * k + 1], r = path[4 * k + 3] - 2
-        for (let ox = -r; ox <= r && !holed; ox += cell) for (let oz = -r; oz <= r; oz += cell) {
-          if (Math.hypot(ox, oz) > r) continue
-          const y = height(x + ox, z + oz)
-          if ((Math.hypot(ox + cell, oz) <= r && Math.abs(height(x + ox + cell, z + oz) - y) > T.climb * 0.5 * cell)
-            || (Math.hypot(ox, oz + cell) <= r && Math.abs(height(x + ox, z + oz + cell) - y) > T.climb * 0.5 * cell)) { holed = true; break }
-        }
-      }
-      if (holed) {
-        for (let q = done.cells.length - 1; q >= 0; q--) heights[done.cells[q]] = done.before[q]
-        for (const k of done.claimedNow) claimed[k] = NaN
-        for (const k of done.cleared) clear[k] = 0
-        tally('drop.holed'); continue
-      }
-    }
+    const fault = faultOf(done, path, approachStart)
+    if (fault) { takeBack(done); tally(`drop.${fault}`); continue }
     for (const k of done.cells) touched[k] = 1
     tried[si] = 2
-    carved.push(done)
     // Its floor and approach are now ground a vehicle reaches: a later shelf's approach may end on it,
     // so shelves climb the hill one above another instead of all sitting within one climb of the valley.
     for (const k of done.floor) reach[k] = 1
     for (let k = 0; k < count; k++) taken.push(path[4 * k], path[4 * k + 1], path[4 * k + 3])
     shelves.push({ x: cx / approachStart, z: cz / approachStart, y: floor, length, width, approachWidth: approach ? T.approachWidth : 0, path, approachStart })
   }
-  /** Undo a kept carve: its ground back as it was, and its floor free for a later bench. */
-  const undo = (si: number) => {
-    const c = carved[si], was = new Map<number, number>()
-    for (let q = 0; q < c.cells.length; q++) {
-      const k = c.cells[q]
-      if (heights[k] === c.after[q]) heights[k] = c.before[q]
-      was.set(k, q)
-    }
-    // A later carve that cut the same cell goes back to the hill too, should it be undone in its turn.
-    for (let sj = si + 1; sj < carved.length; sj++) {
-      const o = carved[sj]
-      for (let q = 0; q < o.cells.length; q++) {
-        const own = was.get(o.cells[q])
-        if (own !== undefined && o.before[q] === c.after[own]) o.before[q] = c.before[own]
-      }
-    }
-    for (const k of c.claimedNow) claimed[k] = NaN
-    shelves.splice(si, 1); carved.splice(si, 1)
-  }
-  /** After an undo: the keep-out and the claims again from what is left. Benches share cells where an approach meets a floor. */
-  const settle = () => {
-    clear.fill(0)
-    for (const c of carved) {
-      for (const k of c.nearCells) clear[k] = 1
-      for (let q = 0; q < c.band.length; q++) {
-        const k = c.band[q]
-        if (claimed[k] !== claimed[k] && Math.abs(heights[k] - c.bandLevel[q]) <= 0.5) claimed[k] = c.bandLevel[q]
-      }
+  /**
+   * After benches are dropped: the hill as it was, and every bench that stays carved again in order. Benches
+   * share cells where an approach meets a floor, and a later one leaves a claimed cell uncarved, so taking one
+   * out of the finished ground could leave its neighbour with a wall across it. One that no longer fits is
+   * dropped too.
+   */
+  const carveAgain = () => {
+    heights.set(hill.heights); claimed.set(hill.claimed); clear.fill(0); touched.fill(0)
+    for (let si = 0; si < shelves.length;) {
+      const { path, approachStart } = shelves[si]
+      const done = carvePath(path, approachStart)
+      const fault = faultOf(done, path, approachStart)
+      if (fault) { takeBack(done); shelves.splice(si, 1); tally('drop.leaning'); continue }
+      for (const k of done.cells) touched[k] = 1
+      si++
     }
   }
   const isJoined = (sh: GraniteShelf, joined: Uint8Array) => {
@@ -723,21 +709,22 @@ export function carveGraniteShelves(grid: ShelfGrid, options: ShelfOptions, tuni
     }
     return false
   }
-  // 3. After all carving, every shelf must still be joined to a pad: flood again and undo any that
-  // is not, until none is cut off. Each round removes at least one, so it ends.
-  for (let undone = withApproach ? 1 : 0; undone;) {
+  // 3. After all carving, every shelf must still be joined to a pad: flood again and drop any that
+  // is not, until none is cut off. Each round drops at least one, so it ends.
+  while (withApproach && shelves.length) {
     const joined = flood()
-    undone = 0
+    let dropped = 0
     for (let si = shelves.length - 1; si >= 0; si--) {
       if (isJoined(shelves[si], joined)) continue
-      undo(si); tally('drop.cutOff'); undone++
+      shelves.splice(si, 1); tally('drop.cutOff'); dropped++
     }
-    if (undone) settle()
+    if (!dropped) break
+    carveAgain()
   }
-  // Ledges carved after the shelves may not cut the way to one: undo the ledge nearest to it until it is joined.
-  for (let cut = false; options.keepJoined?.length && shelves.length;) {
+  // Ledges carved after the shelves may not cut the way to one: drop the ledge nearest to it until it is joined.
+  while (options.keepJoined?.length && shelves.length) {
     const joined = flood(), lost = options.keepJoined.find(sh => !isJoined(sh, joined))
-    if (!lost) { if (cut) settle(); break }
+    if (!lost) break
     let near = 0, best = Infinity
     for (let si = 0; si < shelves.length; si++) {
       const p = shelves[si].path
@@ -746,8 +733,8 @@ export function carveGraniteShelves(grid: ShelfGrid, options: ShelfOptions, tuni
         if (d < best) { best = d; near = si }
       }
     }
-    undo(near); tally('drop.cutsWay'); cut = true
-    if (!shelves.length) settle()
+    shelves.splice(near, 1); tally('drop.cutsWay')
+    carveAgain()
   }
   for (let j = 0; j < n; j++) { heights[j * n + span] = heights[j * n]; clear[j * n + span] = clear[j * n] }
   for (let i = 0; i < n; i++) { heights[span * n + i] = heights[i]; clear[span * n + i] = clear[i] }
