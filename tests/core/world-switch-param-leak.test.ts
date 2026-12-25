@@ -16,7 +16,7 @@ import {
   worldNameSeed,
   worldSeed,
 } from '../../shared/params'
-import { applyPlanet, planetById } from '../../src/world/planets'
+import { applyPlanet, decodeWorld, planetById } from '../../src/world/planets'
 import { parseResume, ResumeSession } from '../../src/core/resume'
 import { SavedWorldStore, savedWorldPlan } from '../../src/ui/galaxy/savedWorlds'
 import { createWorldEntry, freshVehicle, seatAfterRebuild } from '../../src/core/worldEntry'
@@ -113,6 +113,33 @@ describe('in-SPA world switch parameter isolation (resetWorld: true)', () => {
     expect(botCount.value).toBe(2)
     expect(thermalClimb.value).toBe(7.5)
     expect(params.get('world.curve')?.value).toBe(0.3)
+  })
+
+  // Every world saved while bases were paused stored them off (#542).
+  it('keeps space bases off in a world saved without them, and gives the next world its base', () => {
+    const bases = params.get('world.spaceBases')!
+    const kept = new Map<string, string>()
+    const store = new SavedWorldStore(
+      () => params.all().map(p => p.def),
+      () => ({ getItem: k => kept.get(k) ?? null, setItem: (k, v) => { kept.set(k, v) } }),
+    )
+    applyPlanet('desert', 4242, { source: 'preset' })
+    params.set(bases.def.id, 0, 'local')
+    const { entry } = store.save(params.snapshot('world'))
+
+    applyPlanet('volcanic', 77, { source: 'preset' })
+    expect(bases.value).toBe(bases.def.default)
+    params.applySnapshot(savedWorldPlan(entry, params.all().map(p => p.def)), 'local')
+    expect(bases.value).toBe(0)
+    // The next world picked in the galaxy in the same visit.
+    applyPlanet('moon', 78)
+    expect(bases.value).toBe(bases.def.default)
+
+    // An old link that names nothing opens with a base; one that turned them off keeps them off.
+    expect(decodeWorld('desert.77~world.spaceBases=0')).toBe(true)
+    expect(bases.value).toBe(0)
+    expect(decodeWorld('desert.77')).toBe(true)
+    expect(bases.value).toBe(bases.def.default)
   })
 })
 

@@ -16,6 +16,18 @@ export function rankedRoomJoinable(room: RankedPublicRoom): boolean {
   return room.joinable && room.availableSeats > 0 && room.players + room.held < room.capacity
 }
 
+/**
+ * The room of the planet's own public world a visitor's link leads to (`?meet=`, #1065), as far as the list knows: the first that is
+ * not full, the order the server fills them in (server/registry.ts PublicSeats). Never one a player made, whose land has a seed of its
+ * own. It names the world on the button; the server gives the seat.
+ */
+export function linkedPublicSlot(base: string, rows: readonly RankedPublicRoom[]): number {
+  const full = new Set(rows.filter(row => !rankedRoomJoinable(row)).map(row => row.room))
+  let slot = 1
+  while (full.has(publicRoomId(base, slot))) slot++
+  return slot
+}
+
 /** Follow the server order within each group. Occupancy can change while paging. */
 export function mergeRankedPublicRooms(previous: readonly RankedPublicRoom[], incoming: readonly RankedPublicRoom[]): RankedPublicRoom[] {
   const rooms = new Map(previous.map(room => [room.room, room]))

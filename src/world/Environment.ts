@@ -14,7 +14,7 @@ import { lightTwilightReadability, skyFillSaturation } from '../../shared/previe
 import { horizonSky } from './sky/horizonSky'
 import { localSolarHour } from './sky/localHour'
 import * as THREE from 'three/webgpu'
-import { Fn, If, Loop, array, clamp, floor, ivec2, step, textureLoad, vec4, cameraPosition, context, cos, dot, float, interleavedGradientNoise, max, min, mix, normalWorld, normalize, positionWorld, pow, reference, renderGroup, screenCoordinate, sin, smoothstep as smoothstepNode, texture, uniform, vec2, vec3, wgslFn } from 'three/tsl'
+import { Fn, If, Loop, array, clamp, floor, ivec2, step, textureLoad, vec4, cameraPosition, context, cos, dot, float, getCurrentStack, interleavedGradientNoise, max, min, mix, normalWorld, normalize, positionWorld, pow, reference, renderGroup, screenCoordinate, setCurrentStack, sin, smoothstep as smoothstepNode, texture, uniform, vec2, vec3, wgslFn } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../core/shaderF16'
 import { AMBIENT_HEIGHTS, LIGHT_KEYS, brightestSunHeight, keyHeight, limbClearance, skyGradeHeight, starFrame, terminatorLive, terminatorSpread, duskLiftAtSun } from './sky/terminator'
 import { TerminatorSkyLight, TerminatorSunLight, caveFogFloorAt, fogScaleAt, shadowTrust } from './sky/terminatorNodes'
@@ -46,6 +46,7 @@ import { auroraConfluence, spaceWeather } from './sky/auroraConfluence'
 import { createNocturnalEffects, createNocturnalStage, evaluateNocturnalStage, followNocturnalStage, nocturnalNightIndex, type NocturnalStage } from './sky/nocturnalEvents'
 import { skyAtmoSunPath, skyAuroraActivity, skyAuroraConfluence, lobbyCelestial, skyIonosphereAurora, skyIonosphereBase, skyIonosphereTop, skyOrbitalTerminator, skyPlanetaryAtmo, skyStarlightBrightness, skyStarlightNight, skySunAureole, skySunGlow, skySunHalo, skySunLook, skySunRays, skySunSize, skyDuskSkyLift, skyTerminatorNight, skyTerminatorScale, skyTerminatorScaleFrom, skyTerminatorSoftness, skyTerminatorWarmth } from '../../shared/previewParams'
 import { skyAccessHere, skyAccessLight } from './terrain/caves/skyAccessNodes'
+import { dimAmount, dimLight, lightDimContrast } from './sky/dimLight'
 import { NIGHT_SKY_DIR_X, NIGHT_SKY_DIR_Y, NIGHT_SKY_DIR_Z, STARLIGHT_GROUND_SHARE, starlightAmbientFill, starlightGroundTint, starlightKeyColor, starlightKeyDirection } from './sky/starlightNight'
 // The owner's glow settings (#607), on their own line so the sky lane's import above stays its own.
 import { skyNightGlow, skyNightGlowHue, skyNightGlowPlanetshine, skyOrbitGlow } from '../../shared/previewParams'
@@ -69,7 +70,7 @@ import { type FogBanks, createFogBanks } from './weather/fogBanks'
 import { createFogCloudBridge } from './weather/fogBridge'
 import { type SkyShade, createSkyShade } from './weather/skyShade'
 import { type TerrainShade, createTerrainShade, landShadow, landSkylightHere, landSunlightHere } from './weather/terrainShade'
-import { applyBounce, lightSkyReflection, shadowSoftness, shadowStrength } from './lightRig'
+import { applyBounce, groundReference, lightSkyReflection, shadowSoftness, shadowStrength } from './lightRig'
 import { cascadeFar, cascadeNormalBias, casterHeight, lowSunShadow, shadowFloor, sunShadowFade } from './lowSunShadow'
 import { aerialDensityNow, aerialHeightNow, fogDir, fogLength, fogLighting, updateFogLighting, hazeNow, hazeTintAmount, hazeTintB, hazeTintG, hazeTintR, heightFog, weatherFog, type FogLayers } from './weather/fog'
 import { horizonHaze } from './weather/haze'
@@ -328,6 +329,9 @@ class QualitySunShadow extends CSMShadowNode {
   activeCascades = 0
   /** The land's own shadow joins the cascades' (weather/terrainShade.ts landSunlight, issue 357). Part of the graph. */
   land = false
+  /** The cascades' own graph, and whether it fades between them (setup). */
+  private sampled?: N
+  private sampledFade = false
   /** Cloud shadows join the cascades' only once weather.cloudShadows is enabled (omits 2D weather + 3D atlas bindings on Mobile Minimal..High). */
   clouds = false
 
@@ -358,7 +362,18 @@ class QualitySunShadow extends CSMShadowNode {
 
   override setup(builder: THREE.NodeBuilder) {
     const initializing = this.camera === null
-    const sampled = super.setup(builder) as N
+    // One graph for every lit material. Three makes the shadow range's uniforms anew for each, and a shader lists
+    // its uniforms by age: in the first material drawn they were older than the cascades' own, in every later one
+    // younger, so the first never shared a shader with its twin. On a frozen sea that was the ice, compiled twice
+    // over (#1019). Made outside the shader being written, which would otherwise get one of its lines twice.
+    if (initializing || !this.sampled || this.sampledFade !== this.fade) {
+      const open = getCurrentStack()
+      setCurrentStack(null)
+      try { this.sampled = super.setup(builder) as N }
+      finally { setCurrentStack(open) }
+      this.sampledFade = this.fade
+    }
+    const sampled = this.sampled
     if (initializing) {
       const depthContext = context({})
       type Cascade = { renderShadow(frame: { renderer: THREE.WebGPURenderer; scene: THREE.Scene }): void }
@@ -641,7 +656,8 @@ export function createEnvironment(
   const makeHemi = () => {
     const made = new TerminatorSkyLight(0xffffff, 0xffffff, 1)
     made.layers.enable(RIDE_HULL_LAYER)
-    if (landInGraph()) (made as unknown as { colorNode: unknown }).colorNode = (hemiSky as N).mul(landSkylightHere)
+    made.land = landInGraph()
+    if (made.land) (made as unknown as { colorNode: unknown }).colorNode = (hemiSky as N).mul(landSkylightHere)
     return made
   }
   let hemi = makeHemi()
@@ -765,6 +781,7 @@ export function createEnvironment(
   const fogPlaceScale = fogScaleAt(positionWorld).toVar()
   /** Night level now (#715): 1 by day, sky.starlightBrightness at full night. */
   let nightLevelNow = 1
+  let dimLook = NaN
   const bankNightSide = new THREE.Vector3()
   const haze = heightFog(
     fogBaseCol.mul(fogPlaceScale),
@@ -1095,7 +1112,7 @@ export function createEnvironment(
     // The brightest neighbour for the night-side glow's planetshine (#607): its weight, colour and direction.
     let shineWeight = 0
     if (celestial) {
-      const bodies = surfaceSky(currentPlanet().id, now, hour, surfaceObserver.latitude * RAD_TO_DEG, P.sunAzimuth.value, sun)
+      const bodies = surfaceSky(currentPlanet().id, now, hour, surfaceObserver.latitude * RAD_TO_DEG, P.sunAzimuth.value, sun, surfaceObserver.longitude)
       celestialBodies.length = bodies.length
       const atlasBudget = { remaining: 1 }
       for (let i = 0; i < sky.bodies.length; i++) {
@@ -1482,8 +1499,14 @@ export function createEnvironment(
     lightDirection.copy(sunDirection).multiplyScalar(moon > 0 ? -1 : 1)
     // The starlight key is sky light, darkened inside caves by their sky access; the sun is not (#715).
     skyAccessLight.keyIsSky = starlightOn && moon > 0 ? 1 : 0
-    // How much of the night is in: the open ground's night minimum fades in with it (#715).
-    skyAccessLight.night = night
+    // How far the light has gone: the open ground's night minimum (#715) and the dim-light rule (#1156)
+    // come in with it, before sunset. Tied to the night they came after it, and dusk was the darkest hour.
+    skyAccessLight.night = dimAmount(sun[1])
+    dimLight.exponent = skyAccessLight.night * Math.max(0, lightDimContrast.value)
+    if (lookIdx !== dimLook) {
+      dimLook = lookIdx
+      dimLight.reference = groundReference(lookIdx)
+    }
     if (moon <= 0) {
       if (!sunlightValid) {
         sanitizeRGB(sunlightColor(sun, sp, cachedSunlight), 1)
@@ -1835,8 +1858,11 @@ export function createEnvironment(
     }
     // What the night sky already shows open level ground, per unit albedo (#715): the open ground's night
     // minimum fills only the shortfall from this, so ground the night already lights is left as it is.
-    skyAccessLight.groundLight = (0.2126 * hemi.color.r + 0.7152 * hemi.color.g + 0.0722 * hemi.color.b
-      + skyAccessLight.keyIsSky * NIGHT_SKY_DIR_Y * (0.2126 * sunColor.r + 0.7152 * sunColor.g + 0.0722 * sunColor.b)) / Math.PI
+    skyAccessLight.sky = (0.2126 * hemi.color.r + 0.7152 * hemi.color.g + 0.0722 * hemi.color.b) / Math.PI
+    skyAccessLight.bounce = (0.2126 * hemi.groundColor.r + 0.7152 * hemi.groundColor.g + 0.0722 * hemi.groundColor.b) / Math.PI
+    skyAccessLight.key = skyAccessLight.keyIsSky * (0.2126 * sunColor.r + 0.7152 * sunColor.g + 0.0722 * sunColor.b) / Math.PI
+    skyAccessLight.keyDir.copy(lightDirection)
+    skyAccessLight.groundLight = skyAccessLight.sky + skyAccessLight.key * NIGHT_SKY_DIR_Y
     // Deep in a cave the lamps come on whatever the hour (#715): the sky access where the camera is.
     const camPos = game.camera.position
     scene.userData.headlightLevel = Math.max(

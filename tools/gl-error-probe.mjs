@@ -10,33 +10,42 @@
 // MIRA_PROBE_GFX=5 names the graphics level, MIRA_PROBE_BACKENDS=webgpu the backends, and
 // MIRA_PROBE_DROP=1 also drops the post effects and brings them back, as automatic quality does on
 // a slow machine: a quiet one never would, and that is when Ultra rebuilt the scenery (#882, #915).
-// MIRA_PROBE_SECOND=archipelago ends with a second world: back to the lobby, down into that planet
-// without a reload, and a drive there. What one world prepared is not always there for the next (#1090).
+// MIRA_PROBE_SECOND=archipelago is a run of its own: a hovercraft in Glacial, back to the lobby, down into that
+// planet without a reload, and a drive there. What one world prepared is not always there for the next (#1090).
+// It leaves out every other step above, and MIRA_PROBE_DROP: at the end of the long run, which starts in Alpine and has
+// shown the hovercraft before, the trip found nothing on v26.12.2405, where this one finds 12 to 15 builds.
+//
+// MIRA_PROBE_AUTO=1 runs the Auto pass alone instead: a phone enters at Cinematic with Auto on, and
+// each step automatic quality can take is forced once, over one level edge and back, then two heat
+// steps (#961). It prints what each step built in view, and only reports. Every other pass names a
+// level, which stops Auto, so none could see the grass and mist rebuild at a level change (#943).
 import { chromium } from 'playwright-core'
 import { serveStable } from './serve-stable.mjs'
+import { checkProfile, PHONE } from './lib/phone-page.mjs'
 const dir = process.argv[2] ?? '.'
 const host = process.argv[3] === "beta" ? "beta.localhost" : "127.0.0.1"
 if (process.argv[4] && !['desktop', 'phone'].includes(process.argv[4])) throw new Error(`the page is desktop or phone, not ${process.argv[4]}`)
 const phone = process.argv[4] === 'phone'
-// A small window is not a phone page: src/core/device.ts goes by the user agent (#1032). It reads the
-// Android and Mobile words only, so the Chrome version below need not match the installed one.
-const PHONE_AGENT = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36'
 const level = process.env.MIRA_PROBE_GFX || (process.argv[4] ? (phone ? 2 : 4) : '')
 const graphics = level === '' ? '' : `&gfx=${level}`
 const backends = (process.env.MIRA_PROBE_BACKENDS || 'webgl,webgpu').split(',').map((s) => s.trim()).filter(Boolean)
 const fromLobby = process.argv[5] === 'from-lobby'
 // The world(s) probed: Alpine unless MIRA_PROBE_PLANET names one or a comma-separated list
 // (e.g. archipelago,volcanic shares one serveStable + Chromium launch, #706).
-const planets = (process.env.MIRA_PROBE_PLANET || 'alpine').split(',').map((s) => s.trim()).filter(Boolean)
+const second = process.env.MIRA_PROBE_SECOND
+const planets = (process.env.MIRA_PROBE_PLANET || (second ? 'ice' : 'alpine')).split(',').map((s) => s.trim()).filter(Boolean)
+const seed = second ? 406384 : 4, vehicle = second ? 'hovercraft' : 'buggy'
+// The whole run is bounded: a page that stops answering must not hold a release or a heavy slot.
+const LIMIT_MIN = process.env.MIRA_PROBE_AUTO ? 4 : 40
+setTimeout(() => { console.log(`GL ERROR PROBE: gave up after ${LIMIT_MIN} minutes`); process.exit(2) }, LIMIT_MIN * 60 * 1000).unref()
 let failed = false
 const app = await serveStable({ dir, port: 0 })
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
-for (const planet of planets) {
+if (process.env.MIRA_PROBE_AUTO) await autoPass()
+else for (const planet of planets) {
 for (const backend of backends) {
 const label = planets.length > 1 ? `${planet}/${backend}` : backend
-const page = await browser.newPage(phone
-  ? { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, userAgent: PHONE_AGENT }
-  : { viewport: { width: 1440, height: 900 } })
+const page = await browser.newPage(phone ? PHONE : { viewport: { width: 1440, height: 900 } })
 await page.addInitScript(() => {
   const log = window.__glErrors = []
   window.__phase = 'loading'
@@ -74,8 +83,10 @@ await page.addInitScript(() => {
 const errors = []
 page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
 page.on('pageerror', (e) => errors.push(e.message))
-await page.goto(`http://${host}:${app.server.address().port}/?planet=${planet}&seed=4${fromLobby ? '' : '&autoplay=1'}&vehicle=buggy&daydream=0${graphics}&room=glp2-${planet}-${backend}-${Date.now().toString(36)}${backend === 'webgl' ? '&webgl=1' : ''}`)
-await page.waitForFunction(() => window.mira?.game.renderer.backend, null, { timeout: 90000 })
+await page.goto(`http://${host}:${app.server.address().port}/?planet=${planet}&seed=${seed}${fromLobby ? '' : '&autoplay=1'}&vehicle=${vehicle}&daydream=0${graphics}&room=glp2-${planet}-${backend}-${Date.now().toString(36)}${backend === 'webgl' ? '&webgl=1' : ''}`)
+// window.mira exists before game.renderer does: without the `?.` this wait threw in its first second about
+// two runs in three ("Cannot read properties of undefined (reading 'backend')"), on a probe that gates production.
+await page.waitForFunction(() => window.mira?.game?.renderer?.backend, null, { timeout: 90000 })
 await page.evaluate(() => {
   const b = window.mira.game.renderer.backend, builder = b.createNodeBuilder, pipeline = b.createRenderPipeline
   const id = (o, m) => `${o?.name || o?.type}/${m?.name || m?.type}`
@@ -113,17 +124,28 @@ const preparation = await page.evaluate(() => {
 console.log(`${label}: covered entry ${JSON.stringify({ route: fromLobby ? 'lobby' : 'autoplay', ...preparation })}`)
 const actualBackend = await page.evaluate(() => window.mira.game.renderer.backend.device ? 'webgpu' : 'webgl')
 if (actualBackend !== backend) throw new Error(`Expected ${backend}, got ${actualBackend}`)
-// A built page has no module to ask, so read the profile the quality governor runs.
-const mobile = await page.evaluate(() => window.mira.game.quality.governor.mobile)
-console.log(`${label}: profile ${mobile === undefined ? 'unknown' : mobile ? 'mobile' : 'desktop'}`)
-if (mobile === undefined) throw new Error('the probe cannot read the profile: governor.mobile is gone (src/core/quality.ts)')
-if (mobile !== phone) throw new Error(`the game does not run its ${phone ? 'mobile' : 'desktop'} profile on a ${phone ? 'phone' : 'desktop'} page`)
+await checkProfile(page, phone, label)
 await page.evaluate(() => { window.__phase = 'entry dwell' })
 await page.waitForTimeout(26000)
 const dwellBuilds = await page.evaluate(() => window.__dwellBuilds)
 console.log(`${label}: 26 s dwell, ${dwellBuilds.length} native builds ${JSON.stringify(dwellBuilds)}`)
 if (dwellBuilds.length) failed = true
-await page.evaluate(() => { window.__phase = 'play'; const { params, game } = window.mira; game.quality.setAuto(false); params.set('sun.timeOfDay', 23); params.set('bots.count', 0); params.set('daydream.seconds', 0) })
+// Before night falls and the bots leave: with those two done first the cockpit glass rebuild (#911)
+// never showed, and a longer dwell did not help. Auto is off, or it moves the rung back itself.
+if (process.env.MIRA_PROBE_DROP && !second) {
+  await page.evaluate(() => { window.__phase = 'play'; window.mira.game.quality.setAuto(false) })
+  await page.waitForTimeout(2000)
+  const setPost = (rung) => { window.mira.game.quality.governor.rung = rung }
+  for (const [name, rung, tier] of [['effects dropped', 1, 'base'], ['effects back', 0, 'full']]) {
+    await page.evaluate((n) => { window.__phase = n }, name)
+    await page.evaluate(setPost, rung)
+    await page.waitForTimeout(3000)
+    const drawnTier = await page.evaluate(() => window.mira.game.postChain?.built?.tier)
+    // A drop that never happened proves nothing, so it fails instead of passing quietly.
+    if (drawnTier !== tier) { failed = true; console.log(`${label}: ${name} did not happen (post effects are ${drawnTier}, expected ${tier})`) }
+  }
+}
+await page.evaluate((asPlayed) => { window.__phase = 'play'; const { params, game } = window.mira; game.quality.setAuto(false); params.set('daydream.seconds', 0); if (!asPlayed) { params.set('sun.timeOfDay', 23); params.set('bots.count', 0) } }, !!second)
 await page.waitForTimeout(5000)
 // Settled: which named materials draw, and with a linked program, over 30 frames.
 const NAMES = ['paint showroom 1', 'Smooth tyres and chrome rings showroom 1', 'Stators showroom 1', 'Shocks showroom 1', 'Suspension arms showroom 1']
@@ -155,36 +177,29 @@ const qualityPhase = async (name, run) => {
   await waitForQuality()
   await page.waitForTimeout(2500)
 }
-if (process.env.MIRA_PROBE_DROP) {
-  const setPost = (rung) => { window.mira.game.quality.governor.rung = rung }
-  for (const [name, rung, tier] of [['effects dropped', 1, 'base'], ['effects back', 0, 'full']]) {
-    await page.evaluate((n) => { window.__phase = n }, name)
-    await page.evaluate(setPost, rung)
-    await page.waitForTimeout(3000)
-    const drawnTier = await page.evaluate(() => window.mira.game.postChain?.built?.tier)
-    // A drop that never happened proves nothing, so it fails instead of passing quietly.
-    if (drawnTier !== tier) { failed = true; console.log(`${label}: ${name} did not happen (post effects are ${drawnTier}, expected ${tier})`) }
-  }
-}
+if (!second) {
 await qualityPhase('quality change', () => window.mira.game.quality.setLevel(Math.max(0, window.mira.game.quality.governor.level - 1)))
 await qualityPhase('quality back', () => window.mira.game.quality.setLevel(window.mira.game.quality.governor.level + 1))
 await phase('bots arrive', () => { window.mira.params.set('bots.fleet', 1); window.mira.params.set('bots.count', 4) })
 await phase('switch to hovercraft', () => window.mira.swapVehicle('hovercraft'))
 await phase('switch back to buggy', () => window.mira.swapVehicle('buggy'))
-const second = process.env.MIRA_PROBE_SECOND
-if (second) {
+} else {
   // As a player does it: the lobby, a tap on the planet, the flight down, then driving. In the hovercraft, whose glass
   // the live beta built in the second world (24 December 2026).
-  await phase('hovercraft again', () => window.mira.swapVehicle('hovercraft'))
   const look = await page.evaluate(() => { window.__phase = 'second world'; window.mira.shell.openMenu(); return window.mira.params.get('terrain.look').value })
   await page.waitForTimeout(3000)
   await page.evaluate((id) => window.mira.shell.tapWorld(id), second)
   const arrived = await page.waitForFunction((was) => window.mira.params.get('terrain.look').value !== was && window.mira.shell.playing && !window.mira.shell.transitioning, look, { timeout: 120000 }).then(() => true, () => false)
   // A world that was never entered proves nothing, so it fails instead of passing quietly.
   if (!arrived) { failed = true; console.log(`${label}: second world did not happen (${second} was not entered in 120 s)`) }
+  const place = () => page.evaluate(() => { const { x, y, z } = window.mira.player.body.translation(); return { x, y, z, look: window.mira.params.get('terrain.look').value, seed: window.mira.params.get('world.seed')?.value } })
+  const from = await place()
   await page.keyboard.down('KeyW')
   await page.waitForTimeout(30000)
   await page.keyboard.up('KeyW')
+  const to = await place()
+  // Said out loud, so a release reads that it happened and not only that nobody complained.
+  if (arrived) console.log(`${label}: second world entered: ${second} (look ${to.look}, seed ${to.seed}), ${await page.evaluate(() => window.mira.player.kind)}, throttle held 30 s, ended ${Math.round(Math.hypot(to.x - from.x, to.z - from.z))} m from the start`)
 }
 const log = await page.evaluate(() => window.__glErrors)
 const byPhase = {}
@@ -209,5 +224,82 @@ await page.close()
 }
 await browser.close()
 await app.close?.()
+if (process.env.MIRA_PROBE_AUTO) { console.log('AUTO PASS: finished'); process.exit(0) }
 console.log(failed ? 'GL ERROR PROBE: FAILED' : 'GL ERROR PROBE: clean')
 process.exit(failed ? 1 : 0)
+
+/** Every step Auto can take in play from Cinematic on a phone, each forced once (#961). Prints one line of JSON. */
+async function autoPass() {
+  const page = await browser.newPage({
+    viewport: { width: 412, height: 915 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true,
+    userAgent: 'Mozilla/5.0 (Linux; Android 16; Pixel 11 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36',
+  })
+  const errors = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()) })
+  // Saved settings, not ?gfx=: a level in the address is pinned, and Auto then never crosses a level.
+  await page.addInitScript(() => {
+    localStorage.setItem('mira.quality.v2', JSON.stringify({ level: 4, auto: true, pinned: false, overrides: {} }))
+    window.__gap = 0
+    let last = performance.now()
+    const tick = () => { const now = performance.now(); window.__gap = Math.max(window.__gap, Math.round(now - last)); last = now; requestAnimationFrame(tick) }
+    requestAnimationFrame(tick)
+  })
+  await page.goto(`http://${host}:${app.server.address().port}/?planet=archipelago&seed=4&autoplay=1&vehicle=buggy&daydream=0&room=auto-${Date.now().toString(36)}`)
+  await page.waitForFunction(() => window.mira?.shell?.playing && !window.mira.shell.transitioning && window.mira.game.renderer.backend, null, { timeout: 90000 })
+  await page.evaluate(() => {
+    const { game } = window.mira, b = game.renderer.backend, builder = b.createNodeBuilder, veil = () => !!document.querySelector('.quality-change-veil')
+    window.__step = { built: [], cover: false }
+    b.createNodeBuilder = function (...args) {
+      const node = builder.apply(this, args), build = node.build
+      node.build = function (...a) { if (!veil()) window.__step.built.push(this.object?.name || this.material?.name || this.object?.type); return build.apply(this, a) }
+      return node
+    }
+    setInterval(() => { if (veil()) window.__step.cover = true }, 16)
+    // Its own judgement is held still, so a busy machine cannot add steps between these.
+    game.quality.governor.sample = () => null
+  })
+  await page.waitForTimeout(3000)
+  const start = await page.evaluate(() => { const g = window.mira.game.quality.governor; return { level: g.level, auto: g.auto, pinned: g.levelPinned, mobile: g.mobile, webgpu: !!window.mira.game.renderer.backend.device } })
+  const steps = []
+  /** The levels a climb was asked for and the game would not take in play. */
+  const refused = []
+  const step = async (act, settleMs) => {
+    const took = await page.evaluate(async (act) => {
+      const { game } = window.mira, q = game.quality, g = q.governor, from = g.level, frames = game.performance.draws
+      window.__gap = 0
+      if (act === 'hot' || act === 'very hot') window.dispatchEvent(new CustomEvent('mira:thermal', { detail: { status: act === 'hot' ? 3 : 4 } }))
+      else {
+        const up = act === 'up' ? g.climbTarget() : null
+        // Auto climbs a level in play only when that level is prepared; it is not asked to here either.
+        if (act === 'up' && !up) return null
+        if (up && up.level !== from && !(g.canClimbVisible?.(up.level) ?? true)) return { refused: up.level }
+        if (act === 'down' && from === 0 && !g.nextShedStep()) return null
+        const change = act === 'down' ? g.shed() : g.climb()
+        if (!change) return null
+        q.lastReason = change.reason; q.apply('governor')
+      }
+      return { from, frames, kind: act.includes('hot') ? act : g.settings.kind }
+    }, act)
+    if (!took) return false
+    if (took.refused !== undefined) { refused.push(took.refused); return false }
+    await page.waitForTimeout(settleMs)
+    // Read and cleared in one call, so a build that comes late is counted with the next step and never lost.
+    const saw = await page.evaluate(() => {
+      const { game } = window.mira, { built, cover } = window.__step
+      window.__step = { built: [], cover: false }
+      // Draws, not turns of the loop: after a lost device the loop goes on and draws nothing.
+      return { to: game.quality.governor.level, frames: game.performance.draws, built: [...new Set(built)], cover, gapMs: window.__gap }
+    })
+    steps.push({ act, ...took, ...saw, frames: saw.frames - took.frames })
+    return true
+  }
+  for (let i = 0; i < 20 && steps.every((s) => s.to === start.level); i++) if (!await step('down', 1100)) break
+  for (let i = 0; i < 2; i++) await step('down', 1100)
+  for (let i = 0; i < 20; i++) if (!await step('up', 1100)) break
+  await step('hot', 2000)
+  await step('very hot', 2000)
+  const webgpuAtEnd = await page.evaluate(() => !!window.mira.game.renderer.backend.device)
+  console.log(`auto steps ${JSON.stringify({ start, steps, refused, errors: errors.slice(0, 5), webgpuAtEnd })}`)
+  await page.close()
+}

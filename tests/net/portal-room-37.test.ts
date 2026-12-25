@@ -8,7 +8,8 @@
  */
 import { beforeEach, describe, expect, it } from 'vitest'
 import { type Peer, Room } from '../../server/room'
-import { PROTOCOL_VERSION, type ServerMessage } from '../../shared/protocol'
+import { PROTOCOL_VERSION, type ServerMessage, encodeState } from '../../shared/protocol'
+import { emptyInputLike } from './helpers'
 
 class FakePeer implements Peer {
   json: ServerMessage[] = []
@@ -27,10 +28,12 @@ class FakePeer implements Peer {
 let clock = 0
 let room: Room
 
+/** Join, and be somewhere: a portal is taken only within its owner's reach (portal-reach-1038.test.ts). */
 function join(name: string): { peer: FakePeer; id: number } {
   const peer = new FakePeer()
   room.connect(peer)
   room.receive(peer, JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, modes: 2, largeWelcome: true, name, params: {} }))
+  room.receive(peer, encodeState({ id: 0, t: clock / 1000, p: [0, 5, 0], q: [0, 0, 0, 1], v: [0, 0, 0], w: [0, 0, 0], input: emptyInputLike() }))
   return { peer, id: peer.last('welcome')!.id }
 }
 

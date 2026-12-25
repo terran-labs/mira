@@ -35,7 +35,7 @@ import type { ParamValue } from '../../shared/params'
 
 export type SwitchKey = 'blank' | 'shadows0' | 'shadows1' | 'shading0' | 'postBase' | 'postOff' | 'samples1' | 'samples4' | 'lowRest' | 'freeze' | 'uiFlat' | 'webgl' | 'gpuTrace' | 'gfx' | 'diag'
   | 'hitchTrace' | 'frameCanary' | 'frameProbe' | 'canvasOpaque' | 'presentHold' | 'canvasBackdrop' | 'shadowCascades' | 'shadowMap512' | 'shadowMap1024' | 'shadowMap2048' | 'shadowColor0' | 'shadowHard' | 'shadowFade0'
-  | 'presentLate' | 'frameCap30' | 'shadowOnce' | 'shadowEvery2' | 'textures16' | 'airVolume0' | 'pbrRocks0' | 'capture'
+  | 'presentLate' | 'frameCap30' | 'shadowOnce' | 'shadowEvery2' | 'textures16' | 'airVolume0' | 'pbrRocks0' | 'capture' | 'meet'
 
 /** How the rows group the switches; a group is a sub-heading. */
 export type SwitchGroup = 'Graphics' | 'Sun shadows' | 'Renderer' | 'Interface' | 'Governor' | 'Recorder'
@@ -72,6 +72,8 @@ export const FIELD_SWITCHES: readonly FieldSwitch[] = [
   { key: 'postOff', name: 'post', value: 'off', values: '`off`', label: 'No post effects at all', note: 'No post chain: the scene is drawn straight to the canvas, with Flat interface glass.', live: true, group: 'Graphics', row: true },
   { key: 'lowRest', name: 'lowrest', value: '1', values: '`1`', label: 'Other Medium settings at Low', note: 'Hold the remaining Medium differences at their Low values: water ripple size, fog bank samples, ground cover and tyre mark life.', live: true, group: 'Graphics', row: true },
   { key: 'gfx', name: 'gfx', value: 'N', values: '`0` to `5`', label: 'Quality level for this visit', note: 'Pin the quality level for this visit, as choosing it by hand does: 0 Minimal, 1 Low, 2 Medium, 3 High, 4 Cinematic, 5 Ultra. Nothing is saved unless you change a setting. In play the card\'s level picker does the same.', live: false, group: 'Graphics', row: false },
+  // A switch of the visit: read once at start, nothing when absent, kept in a copied link and named in the report.
+  { key: 'meet', name: 'meet', value: 'ANIMAL', values: '`yeti`, `polar-bear`, `tortoise`, `capybara` or `waft`', label: 'Start beside an animal', note: 'Start this visit beside that animal on its own world, in place of the pad: Yetis and polar bears on Glacial, tortoises on Fire, capybaras and the Waft garden on Mire. The Yeti family is met together at its fire where it sits at one, and the garden from the start of the way in to it. The first picture is theirs, and the view goes back to the vehicle at the first touch of the controls. It chooses the start and does nothing after it: a reload resumes where you drove to. Whoever opens the room has the hour set to daylight where they live; `&time=HH` asks for another hour there. Where none lives, the visit starts at the pad and the console says so.', live: false, group: 'Interface', row: false },
   // How sun shadows are drawn, not whether: with shadows off they change nothing, so their rows show
   // only while shadows are on. Build choices of the shadow node (world/Environment.ts, Game.ts),
   // read once at start: all after a reload.
@@ -112,7 +114,7 @@ export const FIELD_SWITCHES: readonly FieldSwitch[] = [
 
 /** ?name=value for a switch, with the visit's own value for one that takes a number (gfx). */
 export const linkOf = (f: Pick<FieldSwitch, 'key' | 'name' | 'value'>, s: FlashSwitches = flashSwitches) =>
-  f.key === 'gfx' ? `gfx=${s.gfx ?? 'N'}` : `${f.name}=${f.value}`
+  f.key === 'gfx' ? `gfx=${s.gfx ?? 'N'}` : f.key === 'meet' ? `meet=${s.meet ?? 'ANIMAL'}` : `${f.name}=${f.value}`
 
 /** Every address name a switch uses, once each. */
 export const SWITCH_NAMES: readonly string[] = [...new Set(FIELD_SWITCHES.map(f => f.name))]
@@ -149,6 +151,7 @@ export function isOn(key: SwitchKey, s: FlashSwitches = flashSwitches): boolean 
     case 'postBase': return s.post === 'base'
     case 'postOff': return s.post === 'off'
     case 'gfx': return s.gfx !== undefined
+    case 'meet': return s.meet !== undefined
     case 'gpuTrace': return gpuTrace
     case 'shadowCascades': return s.shadowCascades !== null
     case 'shadowMap512': return s.shadowMap === 512
@@ -175,7 +178,7 @@ const heldValues = () => Object.fromEntries(Object.entries(pins()).map(([id, pin
 
 /** Turn one switch on or off for this visit, live where it can be, and write it into the address. */
 export function setFieldSwitch(key: SwitchKey, on: boolean): void {
-  if (isOn(key) === on || key === 'gfx') return
+  if (isOn(key) === on || key === 'gfx' || key === 'meet') return
   const before = heldValues()
   const s = flashSwitches
   switch (key) {
@@ -245,7 +248,7 @@ export function linkWithSwitches(href: string = location.href): string {
     const owners = SWITCH_OWNERS_BY_NAME.get(name)!
     for (let j = 0; j < owners.length; j++) {
       const f = owners[j]
-      if (f.value === value || f.values === 'present, any value' || f.key === 'gfx') { q.delete(name); break }
+      if (f.value === value || f.values === 'present, any value' || f.key === 'gfx' || f.key === 'meet') { q.delete(name); break }
     }
   }
   for (let i = 0; i < FIELD_SWITCHES.length; i++) {
@@ -253,7 +256,7 @@ export function linkWithSwitches(href: string = location.href): string {
     if (!isOn(f.key)) continue
     // ?post=off already means flat glass (flashSwitches.ts); ui=flat beside it would only repeat it.
     if (f.key === 'uiFlat' && flashSwitches.post === 'off') continue
-    q.set(f.name, f.key === 'gfx' ? String(flashSwitches.gfx ?? 'N') : f.value)
+    q.set(f.name, f.key === 'gfx' ? String(flashSwitches.gfx ?? 'N') : f.key === 'meet' ? String(flashSwitches.meet) : f.value)
   }
   return url.toString()
 }
@@ -285,6 +288,6 @@ export function fieldSwitchLine(s: FlashSwitches = flashSwitches): string {
 
 /** The documentation table (README, between its field-switches markers), from the list. */
 export function fieldSwitchTable(): string {
-  const rows = FIELD_SWITCHES.map(f => `| \`?${f.key === 'gfx' ? 'gfx=N' : linkOf(f)}\` | ${f.values} | ${f.choice ? `${f.choice}: ` : ''}${f.note} | ${f.live ? 'at once' : 'after a reload'} |`)
+  const rows = FIELD_SWITCHES.map(f => `| \`?${f.key === 'gfx' ? 'gfx=N' : f.key === 'meet' ? 'meet=ANIMAL' : linkOf(f)}\` | ${f.values} | ${f.choice ? `${f.choice}: ` : ''}${f.note} | ${f.live ? 'at once' : 'after a reload'} |`)
   return ['| Switch | Values | What it does | In play |', '| --- | --- | --- | --- |', ...rows].join('\n')
 }
