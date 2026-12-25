@@ -659,10 +659,10 @@ export function drawnSeaHeight(xz: N): N {
  * Which three patch vertices enclose world `xz`, and how much each counts: the columns are their
  * slots in the packed patch, their lanes in those slots, and their weights. A typed function of
  * its arguments alone (#1106): its 19 intermediate values are local to it, where written into a
- * material's main body they were 19 more module variables in every shader of a world with water.
- * The lookup was half of what such a world added to a lit shader (4,100 of 8,200 characters,
- * built in node on 24 December 2026). A typed function is built once and shared by every shader,
- * so this one must read nothing but its arguments: the patch itself is read by the caller.
+ * material's main body they were 19 more module variables in every shader of a world with a sea,
+ * and 4,100 characters of each (built in node on 24 December 2026). A typed function is built
+ * once and shared by every shader, so this one must read nothing but its arguments: the patch
+ * itself is read by the caller.
  */
 const drawnSeaCorners = Fn(([xz, invCell, origin]: [N, N, N]) => {
   const g = xz.mul(invCell).toVar()
