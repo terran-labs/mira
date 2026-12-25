@@ -53,6 +53,8 @@ function world(seed: number) {
   return { data, sampler, ground: (x: number, z: number) => sampler.heightAt(x, z), clear: (x: number, z: number, r: number) => !trees.overlaps(x, z, r) }
 }
 
+/** A brush, metres, for every test here: her outline is a box round coat and horns, and this far into it a wheel touches loose hair at most. */
+const BRUSH = .1
 interface Box { x: number; z: number; hx: number; hz: number }
 /** How far a goat of some scale is inside a vehicle's wheels, a buggy's unless given, both seen from above, metres; less than nothing when it is clear of them. */
 function inside(goat: Box, scale: number, car: Box, wheels: readonly [long: number, beam: number] = [1.82, 1.345]): number {
@@ -295,7 +297,7 @@ describe.each(SEEDS)('mountain goats on Alpine seed %i', seed => {
         }
         const pose = newCreaturePose(4), step = drive()
         for (let k = 0; k < 45 / FRAME; k++) step(began + k * FRAME, pose)
-        expect.soft(deepest, `${label}, metres inside its wheels`).toBeLessThan(.1)
+        expect.soft(deepest, `${label}, metres inside its wheels`).toBeLessThan(BRUSH)
         expect.soft(low, `${label}, belly off the rock, ${held.toFixed(3)} m up in its bubble`).toBeGreaterThan(-SUNK)
         expect.soft(home, `${label}, metres from its place and up in the air when that has long gone`).toBeLessThan(.02)
         if (lifted) continue
@@ -541,7 +543,7 @@ it('keep to the side they chose on broken ground, with a driver steering after t
       const { hx: ox, hz: oz } = pose, ct = Math.cos(ride.turn), st = Math.sin(ride.turn)
       deepest = Math.max(deepest, inside({ x: ride.x, z: ride.z, hx: ox * ct - oz * st, hz: ox * st + oz * ct }, scale, { x, z, hx, hz }))
     }
-    expect.soft(deepest, `metres inside its wheels, a goat of ${scale} from ${start}, bumps ${rough} m high and ${wave} m long on a tilt of ${tilt}`).toBeLessThan(.1)
+    expect.soft(deepest, `metres inside its wheels, a goat of ${scale} from ${start}, bumps ${rough} m high and ${wave} m long on a tilt of ${tilt}`).toBeLessThan(BRUSH)
   }
 })
 
@@ -573,7 +575,7 @@ it('step clear of the wheels of every vehicle there is, at walking pace and at t
         const cos = Math.cos(ride.turn), sin = Math.sin(ride.turn)
         deepest = Math.max(deepest, inside({ x: ride.x, z: place + ride.z, hx: pose.hx * cos - pose.hz * sin, hz: pose.hx * sin + pose.hz * cos }, scale, { x, z, hx, hz }, [long, beam]))
       }
-      expect.soft(deepest, `metres inside, ${name}, ${beam.toFixed(2)} m to a side and ${long.toFixed(2)} fore and aft, at ${speed} m/s, ${steered ? 'steered after' : 'past'} a goat of ${scale} ${place} m off its line`).toBeLessThan(.1)
+      expect.soft(deepest, `metres inside, ${name}, ${beam.toFixed(2)} m to a side and ${long.toFixed(2)} fore and aft, at ${speed} m/s, ${steered ? 'steered after' : 'past'} a goat of ${scale} ${place} m off its line`).toBeLessThan(BRUSH)
     }
   }
 }, 60_000)
@@ -666,8 +668,8 @@ it('are not pushed off a five metre ledge by the widest vehicles there are, park
     expect(held, `metres inside the brink in its bubble, ${label}`).toBeGreaterThan(speed ? -.3 : .2)
     // Out there it may come down to where a hoof on the slope of the brink would be, and no lower.
     expect(lowest, `metres below its ledge, ${label}`).toBeGreaterThan(speed ? -.4 : -.05)
-    // Its middle is outside the wheels (hullOver), but for a brush. With no room on the ledge for both it takes that, sooner than go over the edge.
-    expect(through, `metres off its line, ${label}`).toBeGreaterThan(.75 * hull - .15 - .1)
+    // Its middle is outside the wheels (hullOver), but for a brush, no more than anywhere else. With no room on the ledge for both it takes that, sooner than go over the edge.
+    expect(through, `metres off its line, ${label}`).toBeGreaterThan(.75 * hull - .15 - BRUSH)
     expect(Math.hypot(ride.x, ride.z) + ride.lift, `back in its place, ${label}`).toBeLessThan(.02)
   }
 })

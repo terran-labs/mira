@@ -118,11 +118,12 @@ it('stand in the same places for the driver who creeps among them and for the fr
 
 it('step to the same side of a car that is steered straight at them, for the driver and for the friend', () => {
   // After one goat and then the next, slowly and faster, wherever on the driver's screen it has got to; past it, and round again.
-  let target = 0, on = 0, heading = 0
+  let target = 0, on = 0, after = 0, heading = 0
   const { apart } = together(150, car => {
     const speed = [1.6, 3, 6][target % 3], goat = ann.goats[target % 4], ahead = Math.atan2(goat.z - car.z, goat.x - car.x), off = Math.atan2(Math.sin(ahead - heading), Math.cos(ahead - heading))
-    // It steps out of the way, so she is past it as soon as it is beside her.
-    if (on > 0) { if ((on -= speed * FRAME) <= 0) target++ } else if (Math.hypot(goat.x - car.x, goat.z - car.z) < 4 && Math.abs(off) > 1) on = 14
+    // It steps out of the way, so she is past it as soon as it is beside her. It never lets her catch it: after ten seconds she gives up, and goes on to the next.
+    after = on > 0 ? 0 : after + FRAME
+    if (on > 0) { if ((on -= speed * FRAME) <= 0) target++ } else if (after > 10 || (Math.hypot(goat.x - car.x, goat.z - car.z) < 4 && Math.abs(off) > 1)) on = 14
     else heading += Math.max(-1.1 * FRAME, Math.min(1.1 * FRAME, off))
     return [speed * Math.cos(heading), speed * Math.sin(heading)]
   })
