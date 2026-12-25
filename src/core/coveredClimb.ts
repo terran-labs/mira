@@ -27,6 +27,13 @@ export type ClimbOutcome = 'done' | 'veil' | 'aborted' | 'failed'
 export const SLICED_CLIMB_TOP = 3
 /** Whether a covered climb to `level` runs as the sliced job (Game.takeCoveredClimb). */
 export function slicedClimbTo(level: number | null): boolean { return level !== null && level <= SLICED_CLIMB_TOP }
+/**
+ * Whether a covered frame leaves a pending climb pending: Game takes the sliced ones itself, and
+ * the single draw for Cinematic or Ultra does not run once the player has left the world. It held
+ * the flight out to the lobby for many seconds, and would hold the lobby the same way (#1217). The
+ * climb stays due and is taken at the next covered moment of a world the player is in.
+ */
+export function holdsPendingClimb(level: number | null, leftWorld: boolean): boolean { return slicedClimbTo(level) || (level !== null && leftWorld) }
 
 export class CoveredClimbRun {
   private readonly stop = new AbortController()

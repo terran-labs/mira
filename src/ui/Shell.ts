@@ -1652,6 +1652,8 @@ export class Shell implements System {
   get playing(): boolean { return this.started && !this.menuVisible }
   /** True once the player has entered a world at least once this session (remains true while returning to menus). */
   get hasEnteredWorld(): boolean { return this.started }
+  /** True from the moment the player leaves a world until one is entered again: the flight out and the lobby after it. */
+  get hasLeftWorld(): boolean { return this.leftWorld }
   /** Keep world labels beside the inspector, but never over a modal or paused game. */
   get vehicleLabelsVisible(): boolean { return this.playing && !this.userPaused && !this.inviteOpen && !this.exitAsking }
   get menuOpen(): boolean { return this.menuVisible }
