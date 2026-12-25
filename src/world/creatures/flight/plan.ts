@@ -19,6 +19,7 @@
  * Planning uses integer hashing and + - * / sqrt only, so the same world gives a bit-identical
  * plan in every engine. Trigonometry is kept to `pose.ts`, which only draws.
  */
+import { drain } from '../../../core/sliced'
 
 export const MODE_PERCH = 0, MODE_FLAP = 1, MODE_SOAR = 2, MODE_GLIDE = 3, MODE_KITE = 4, MODE_STOOP = 5, MODE_ROLL = 6
 export type FlightMode = 0 | 1 | 2 | 3 | 4 | 5 | 6
@@ -210,9 +211,12 @@ function climb(world: FlightWorld, x: number, z: number, y: number, stride: numb
  * The survey's points are walked up too. On a valley of long ridges few points of the fine grid stand above all eight
  * neighbours, and with the crags ruled out there were none left: the birds went back to the survey's points (#863).
  */
-function tops(world: FlightWorld, home: FlightHome, step: number): Top[] {
+function* tops(world: FlightWorld, home: FlightHome, step: number): Generator<void, Top[]> {
   const n = Math.floor(home.range / TOPS), w = n * 2 + 1, high = new Float64Array(w * w), out: Top[] = []
-  for (let i = 0; i < w; i++) for (let j = 0; j < w; j++) high[i * w + j] = world.ground(home.x + (i - n) * TOPS, home.z + (j - n) * TOPS)
+  for (let i = 0; i < w; i++) {
+    if (i % 8 === 0) yield
+    for (let j = 0; j < w; j++) high[i * w + j] = world.ground(home.x + (i - n) * TOPS, home.z + (j - n) * TOPS)
+  }
   const add = (x: number, z: number, y: number, key: number, stride: number): void => {
     ;[x, z, y] = climb(world, x, z, y, stride)
     let round = 0
@@ -228,12 +232,14 @@ function tops(world: FlightWorld, home: FlightHome, step: number): Top[] {
     if ((i - n) ** 2 + (j - n) ** 2 > n * n) continue
     if (high[(i - 1) * w + j] > g || high[(i + 1) * w + j] > g || high[i * w + j - 1] > g || high[i * w + j + 1] > g) continue
     if (high[(i - 1) * w + j - 1] > g || high[(i + 1) * w + j - 1] > g || high[(i - 1) * w + j + 1] > g || high[(i + 1) * w + j + 1] > g) continue
+    if (out.length % 8 === 0) yield
     add(home.x + (i - n) * TOPS, home.z + (j - n) * TOPS, g, (i + 512) * 1024 + j + 512, TOPS / 2)
   }
   const m = Math.floor(home.range / step)
   for (let i = -m; i <= m; i++) for (let j = -m; j <= m; j++) {
     if (i * i + j * j > m * m) continue
     const x = home.x + i * step, z = home.z + j * step
+    if (out.length % 8 === 0) yield
     add(x, z, world.ground(x, z), 0x100000 + (i + 512) * 1024 + j + 512, step / 2)
   }
   return out
@@ -243,14 +249,15 @@ function tops(world: FlightWorld, home: FlightHome, step: number): Top[] {
  * Thermals stand over the boldest relief (cliffs and sun-warmed slopes throw the strongest lift);
  * perches are tops that stand clear of what is round them.
  */
-export function surveyAir(world: FlightWorld, home: FlightHome,
-  lookouts?: (candidates: readonly Top[], directions: typeof RING, spacing: number) => Top[],
-): { thermals: Thermal[]; perches: Perch[] } {
+export function* surveyAirSteps(world: FlightWorld, home: FlightHome,
+  lookouts?: (candidates: readonly Top[], directions: typeof RING, spacing: number) => Generator<void, Top[]>,
+): Generator<void, { thermals: Thermal[]; perches: Perch[] }> {
   const step = Math.max(24, home.range / 9)
   const lift: Scored[] = [], seats: Scored[] = []
   const n = Math.floor(home.range / step)
   for (let i = -n; i <= n; i++) for (let j = -n; j <= n; j++) {
     if (i * i + j * j > n * n) continue
+    if (lift.length % 16 === 0) yield
     const x = home.x + i * step, z = home.z + j * step
     const g = world.ground(x, z)
     let lo = g, hi = g, sum = 0
@@ -271,20 +278,31 @@ export function surveyAir(world: FlightWorld, home: FlightHome,
     return { x: c.x, z: c.z, radius: 1, floor, ceiling: floor + 110 + (hash(world.seed ^ 0x7e41, i) % 90) }
   })
   const apart = Math.max(60, home.range * .22)
-  const surveyed = tops(world, home, step)
-  const all = surveyed.filter(c => c.over >= .8 && sittable(world, c))
+  const surveyed = yield* tops(world, home, step)
+  const all: Top[] = [], low: Top[] = []
+  for (const [i, c] of surveyed.entries()) {
+    if (i % 8 === 0) yield
+    if (sittable(world, c)) (c.over >= .8 ? all : low).push(c)
+  }
+  yield
   // A swell in a meadow is a poor lookout, so tops that stand clear come first.
   const bold = all.filter(c => c.over >= 3), open = world.grassy ? bold.filter(c => !world.grassy!(c.x, c.z)) : bold
   // Bare rock and snow first, spread over the valley, then closer together, then the rest.
   // Several walks can reach the same summit. Check its sightline only once.
-  const low = lookouts ? surveyed.filter(c => c.over < .8 && sittable(world, c)) : undefined
-  let found: Scored[] = lookouts ? lookouts(pick([...all, ...low!], surveyed.length, 2), RING, apart * .25) : []
-  for (const [list, near] of [[open, 1], [open, .5], [bold, 1], [bold, .5], [all, .5], [all, .25]] as const) found = pick([...list], 8, apart * near, found)
+  const found: Scored[] = lookouts ? yield* lookouts(pick([...all, ...low], surveyed.length, 2), RING, apart * .25) : []
+  for (const [list, near] of [[open, 1], [open, .5], [bold, 1], [bold, .5], [all, .5], [all, .25]] as const) pick([...list], 8, apart * near, found)
   // Scarce summits need lower lookouts. Keep every good seat and check
   // the slope, overhang and landing spiral of each substitute too.
   if (found.length < 8) {
-    pick(low ?? surveyed.filter(c => c.over < .8 && sittable(world, c)), 8, apart * .25, found)
-    if (found.length < 8) pick(seats.filter(c => sittable(world, c)), 8, apart * .25, found)
+    pick(low, 8, apart * .25, found)
+    if (found.length < 8) {
+      const spare: Scored[] = []
+      for (const [i, c] of seats.entries()) {
+        if (i % 8 === 0) yield
+        if (sittable(world, c)) spare.push(c)
+      }
+      pick(spare, 8, apart * .25, found)
+    }
   }
   const perches = found.map(({ x, y, z, watch }) => watch ? { x, y, z, watch } : { x, y, z })
   return { thermals, perches }
@@ -678,12 +696,15 @@ export function requiredClearance(canopy: number, perches: readonly Perch[], x: 
  * could be if it changed no faster than it does at the looks either side: on an even slope that
  * costs nothing, beside a spike or a cliff edge it asks for a few metres more.
  */
-function clearGround(world: FlightWorld, c: Circuit, passes: number, spacing = 0): void {
+function* clearGround(world: FlightWorld, c: Circuit, passes: number, spacing = 0): Generator<void> {
   const scratch = {} as FlightSample
   const fixed = (k: Knot) => k.mode === MODE_PERCH
   // Per look: clear air over what is needed (negative when short), NaN at a bird on its perch; and what was needed.
   const air = new Float64Array(MAX_LOOKS + 1), room = new Float64Array(MAX_LOOKS + 1)
   const previous = new Float64Array(c.knots.length)
+  // Count samples, not seconds. A long dive can need sixteen times as many
+  // as a short hop. Keep the order of the raises identical on every device.
+  let samples = 0
   for (let pass = 0; pass < passes; pass++) {
     let moved = false
     const raise = new Float64Array(c.knots.length)
@@ -706,6 +727,8 @@ function clearGround(world: FlightWorld, c: Circuit, passes: number, spacing = 0
         }
         n = Math.max(16, Math.min(MAX_LOOKS, Math.ceil(len / spacing)))
       }
+      if (samples + n + 1 > 256) { yield; samples = 0 }
+      samples += n + 1
       for (let j = 0; j <= n; j++) {
         // A bird on its perch is where it should be: no raise of its neighbour can clear that sample.
         if ((j === 0 && fixed(a)) || (j === n && fixed(b))) { air[j] = NaN; continue }
@@ -781,10 +804,11 @@ function easeSlopes(c: Circuit): void {
  * fell between its points. It keeps going until nothing moves, up to 24 passes: it finds more to
  * raise than the coarse look left, and each knot it raises reshapes its neighbours' curves.
  */
-function lift(world: FlightWorld, c: Circuit): void {
-  clearGround(world, c, 24)
+function* lift(world: FlightWorld, c: Circuit): Generator<void> {
+  yield* clearGround(world, c, 24)
+  yield
   easeSlopes(c)
-  clearGround(world, c, 24, CHECK_SPACING)
+  yield* clearGround(world, c, 24, CHECK_SPACING)
   if (!c.used.length) {
     // Both ends of the airborne loop pass through the same point.
     const height = Math.max(...c.knots.map(k => k.y))
@@ -823,16 +847,23 @@ function beside(world: FlightWorld, lead: Circuit, follows: NonNullable<FlightSp
   return c
 }
 
+/** A world that knows its own lift or roosts names them here. */
+interface Air {
+  thermals?: readonly Thermal[]
+  perches?: readonly Perch[]
+  /** A species with an empty reservation stays aloft. */
+  reserved?: Partial<Record<FlightStyle, Perch[]>>
+}
+
+export function planFlight(world: FlightWorld, home: FlightHome, specs: readonly FlightSpec[], air: Air = {}): FlightPlan {
+  return drain(planFlightSteps(world, home, specs, air))
+}
+
 /** Plan the air and every bird's circuit for one home range. */
-export function planFlight(
-  world: FlightWorld, home: FlightHome, specs: readonly FlightSpec[],
-  /** A world that knows where its own lift and roosts are (lava, cliffs) names them here; either list left out is surveyed. */
-  air: { thermals?: readonly Thermal[]; perches?: readonly Perch[]
-    /** A species with an empty reservation stays aloft. */
-    reserved?: Partial<Record<FlightStyle, Perch[]>>
-  } = {},
-): FlightPlan {
-  const surveyed = air.thermals?.length && (air.perches?.length || air.reserved) ? undefined : surveyAir(world, home)
+export function* planFlightSteps(
+  world: FlightWorld, home: FlightHome, specs: readonly FlightSpec[], air: Air = {},
+): Generator<void, FlightPlan> {
+  const surveyed = air.thermals?.length && (air.perches?.length || air.reserved) ? undefined : yield* surveyAirSteps(world, home)
   const thermals = air.thermals?.length ? [...air.thermals] : surveyed!.thermals
   const perches = air.perches && (air.perches.length || air.reserved) ? [...air.perches] : surveyed!.perches
   const paths: FlightPath[] = []
@@ -842,7 +873,8 @@ export function planFlight(
   let leads = specs.filter((spec, i) => (!i || !spec.follows) && !air.reserved?.[spec.style]).length
   const reserved = new Set(Object.values(air.reserved ?? {}).flat())
   let free = perches.filter(p => !reserved.has(p))
-  specs.forEach((spec, i) => {
+  for (const [i, spec] of specs.entries()) {
+    yield
     let c: Circuit, phase: number
     // A companion flies its lead's lifted curve and keeps its own clear air on it (pose.ts companionAt). Its own
     // knots give only its seats, its timing and its wings, and lifting never moves a seat, so they are not lifted:
@@ -866,13 +898,16 @@ export function planFlight(
       lead = c
       leadPhase = phase
     }
-    if (!companion) lift(world, c)
+    if (!companion) {
+      yield
+      yield* lift(world, c)
+    }
     const path: FlightPath = { knots: c.knots, period: c.knots[c.knots.length - 1].t, perches: c.used, phase }
     if (spec.follows && leadPath) {
       path.follow = { lead: leadPath, side: spec.follows.side, below: spec.follows.below, canopy: world.canopy, surface: (x, z) => surface(world, x, z) }
       if (spec.follows.seat && leadPath.perches.some(p => p.watch)) path.follow.seatYaw = spec.follows.seat.yaw
     } else leadPath = path
     paths.push(path)
-  })
+  }
   return { thermals, perches, paths, canopy: world.canopy }
 }

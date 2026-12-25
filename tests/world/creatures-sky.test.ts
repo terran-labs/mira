@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'vitest'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { params } from '../../shared/params'
+import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { qualityProfile } from '../../src/core/quality'
 import { shaderF16Enabled } from '../../src/core/shaderF16'
 import { settingsForRecipe } from '../../src/world/planetMap'
@@ -31,6 +32,18 @@ function skyWorld(seed: number, revision: number) {
   const { grassy, stillWater } = faunaGround(w.sampler, WATER)
   const world: FlightWorld = { seed, canopy: ALPINE_CANOPY, ground: w.ground, water: stillWater, grassy, clear: w.world.clear }
   return { ...w, flight: world, home: w.frame.lake.centre }
+}
+
+function currentSierra(seed: number) {
+  const alpine = planetById('alpine')!
+  const terrain = sharedTerrain(seed, settingsForRecipe({
+    ...alpine, values: { ...alpine.values, ...ALPINE_SIERRA_SETTINGS },
+  }), { sealed: true })
+  const sampler = new HeightSampler(terrain), trees = forestOccupancy(terrain)
+  const ground = (x: number, z: number) => sampler.heightAt(x, z)
+  const clear = (x: number, z: number, r: number) => !trees.overlaps(x, z, r)
+  const home = multiLakeFaunaFrame(terrain, sampler).lake.centre
+  return { terrain, sampler, ground, clear, home }
 }
 
 /**
@@ -220,13 +233,22 @@ describe('creatures-sky', () => {
     })
   })
 
+  it('gives both eagles and all three ravens a place to rest on public Alpine', () => {
+    const seed = canonicalSeed('alpine')
+    const { terrain, sampler, ground, clear, home } = currentSierra(seed)
+    const { grassy, stillWater } = faunaGround(sampler, WATER)
+    const plan = planAlpineSky({ seed, canopy: ALPINE_CANOPY, ground, water: stillWater, grassy, clear }, home, terrain)
+    for (const [i, kind] of ALPINE_SKY_CAST.entries()) {
+      if (kind.spec.style !== 'eagle' && kind.spec.style !== 'raven') continue
+      const path = plan.paths[i]
+      expect(path.perches.length, kind.name).toBeGreaterThan(0)
+      expect(path.knots.some((k, j) => k.mode === MODE_PERCH && path.knots[j + 1]?.mode === MODE_PERCH), kind.name).toBe(true)
+    }
+  })
+
   it('keeps every seat and flight knot when one visitor sees snow on the other’s meadow', () => {
-    const seed = 90210, alpine = planetById('alpine')!
-    const terrain = sharedTerrain(seed, settingsForRecipe({
-      ...alpine, values: { ...alpine.values, ...ALPINE_SIERRA_SETTINGS },
-    }), { sealed: true })
-    const sampler = new HeightSampler(terrain), trees = forestOccupancy(terrain)
-    const home = multiLakeFaunaFrame(terrain, sampler).lake.centre
+    const seed = 90210
+    const { terrain, sampler, ground, clear, home } = currentSierra(seed)
     const top = zoneTop(terrain), normal = { x: 0, y: 1, z: 0 }
     function snowy(x: number, z: number) {
       const y = sampler.heightAndNormalAt(x, z, normal)
@@ -242,8 +264,6 @@ describe('creatures-sky', () => {
 
     const saved = [qualityProfile, shaderF16Enabled, zoneSnowLine].map(p => [p.def.id, p.value] as const)
     try {
-      const ground = (x: number, z: number) => sampler.heightAt(x, z)
-      const clear = (x: number, z: number, r: number) => !trees.overlaps(x, z, r)
       let patch: { x: number; z: number } | undefined
       let reference: ReturnType<typeof planAlpineSky> | undefined
       for (const profile of [2, 1]) for (const line of [.2, 1]) {

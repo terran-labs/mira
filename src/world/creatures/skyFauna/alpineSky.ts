@@ -18,6 +18,7 @@
 import * as THREE from 'three/webgpu'
 import type { Game } from '../../../core/Game'
 import { resolvedQualityProfile } from '../../../core/quality'
+import { drain, orTakenBack, type SliceStep } from '../../../core/sliced'
 import { faunaRange } from '../../../../shared/faunaParams'
 import { worldLavaAltitude, worldSeed } from '../../../../shared/params'
 import { nearestImage } from '../../../../shared/wrap'
@@ -31,13 +32,13 @@ import { alpineRevision } from '../../terrain/settings'
 import { hasAlpineFaunaHabitat, hasGlacialBasin, usesGlacialBasinPasses } from '../../terrain/worldTraits'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
 import type { CastFamily, CastMember } from '../cast'
-import { planFlight, type FlightPlan, type FlightSpec, type FlightWorld } from '../flight/plan'
+import { planFlightSteps, type FlightPlan, type FlightSpec, type FlightWorld } from '../flight/plan'
 import { flightPose, newFlightPose, type FlightPose } from '../flight/pose'
 import { FaunaBatch } from '../worldFauna/batch'
 import { joint, materials, randomStream } from '../worldFauna/sculpt'
 import { multiLakeFaunaFrame } from '../worldFauna/species'
 import type { WorldFaunaContext } from '../worldFauna'
-import { alpineAir } from './ridge'
+import { alpineAirSteps } from './ridge'
 import { goldenEagle } from './birds/goldenEagle'
 import { peregrine } from './birds/peregrine'
 import { raven } from './birds/raven'
@@ -78,10 +79,14 @@ export const ALPINE_SKY_CAST: readonly Kind[] = [
 
 /** The plan for a world, for the family, tools and tests alike. */
 export function planAlpineSky(world: FlightWorld, home: { x: number; z: number }, terrain: TerrainData): FlightPlan {
+  return drain(planAlpineSkySteps(world, home, terrain))
+}
+
+export function* planAlpineSkySteps(world: FlightWorld, home: { x: number; z: number }, terrain: TerrainData): Generator<void, FlightPlan> {
   const area = { x: home.x, z: home.z, range: ALPINE_SKY_RANGE }
   const specs = ALPINE_SKY_CAST.map(kind => kind.spec)
-  const air = alpineAir(world, area, terrain, specs)
-  return planFlight(world, area, specs, air)
+  const air = yield* alpineAirSteps(world, area, terrain, specs)
+  return yield* planFlightSteps(world, area, specs, air)
 }
 
 /** Turn where a bird is in its circuit into how its model holds itself. */
@@ -151,7 +156,17 @@ interface Bird {
   seed: number
 }
 
-export function createAlpineSky(ctx: WorldFaunaContext): CastMember & { plan: FlightPlan; birds: readonly Bird[] } {
+type Sky = CastMember & { plan: FlightPlan; birds: readonly Bird[] }
+
+export function createAlpineSky(ctx: WorldFaunaContext): Sky {
+  return drain(skySteps(ctx))
+}
+
+function skySteps(ctx: WorldFaunaContext) {
+  return orTakenBack(made => build(made, ctx))
+}
+
+function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<SliceStep, Sky> {
   const game: Game = ctx.game
   const { scene, camera } = game
   const mobile = resolvedQualityProfile() === 'mobile'
@@ -160,7 +175,7 @@ export function createAlpineSky(ctx: WorldFaunaContext): CastMember & { plan: Fl
   const frame = usesGlacialBasinPasses(ctx.data) ? sierraBasinFrame(ctx.data) : multiLakeFaunaFrame(ctx.data, ctx.sampler)
   const home = frame.lake.centre
   const survey = ctx.stillWater && ctx.grassy ? ctx : faunaGround(ctx.sampler, worldLavaAltitude.value)
-  const plan = planAlpineSky({
+  const plan = yield* planAlpineSkySteps({
     seed, canopy: ALPINE_CANOPY,
     ground: (x, z) => ctx.sampler.heightAt(x, z),
     water: survey.stillWater,
@@ -168,21 +183,31 @@ export function createAlpineSky(ctx: WorldFaunaContext): CastMember & { plan: Fl
     bare: ctx.bare,
     grassy: survey.grassy,
   }, home, ctx.data)
+  yield
 
   const group = joint(scene, 'Alpine sky')
+  group.visible = false
   freezeMatrix(group)
   const palette = materials(mobile)
   const batch = new FaunaBatch()
-  const birds: Bird[] = ALPINE_SKY_CAST.map((kind, i) => {
+  const birds: Bird[] = []
+  made.drop = () => {
+    batch.dispose()
+    palette.dispose()
+    group.removeFromParent()
+  }
+  for (const [i, kind] of ALPINE_SKY_CAST.entries()) {
+    yield
     const root = joint(group, kind.name)
     root.rotation.order = 'YZX'
     root.scale.setScalar(kind.scale)
     const model = kind.build({ mobile, palette, batch, random: randomStream(seed ^ (0x5c1 + i * 977)) }, root)
     model.pose(newBirdPose(), 0) // sitting: the shade under it is cut to this shape
-    return { root, model, kind, glance: perchedGlance(kind, i), flight: newFlightPose(), seed: ((seed ^ (i * 2654435761)) >>> 0) % 997 / 997 }
-  })
+    birds.push({ root, model, kind, glance: perchedGlance(kind, i), flight: newFlightPose(), seed: ((seed ^ (i * 2654435761)) >>> 0) % 997 / 997 })
+  }
+  yield
   // Birds are in the open sky: no shadow pass for them on any profile. One that sits has its shade on the rock.
-  batch.build(group, palette.fur, palette.polished, false, (x, z) => ctx.sampler.heightAt(x, z))
+  yield* batch.buildSteps(group, palette.fur, palette.polished, false, (x, z) => ctx.sampler.heightAt(x, z))
   markStaticCurveTree(group)
 
   const warmMeshes = function* (): Iterable<THREE.Mesh> { yield* batch.warmMeshes(camera) }
@@ -264,6 +289,7 @@ export function createAlpineSky(ctx: WorldFaunaContext): CastMember & { plan: Fl
     group.removeFromParent()
   }
 
+  made.drop = dispose
   update(0)
   return { update, dispose, plan, birds }
 }
@@ -272,5 +298,5 @@ export function createAlpineSky(ctx: WorldFaunaContext): CastMember & { plan: Fl
 export const ALPINE_SKY_FAMILY: CastFamily = {
   id: 'alpine-sky',
   matches: data => hasAlpineFaunaHabitat(data) || (hasGlacialBasin(data) && alpineRevision(data.settings) >= 2),
-  create: createAlpineSky,
+  create: skySteps,
 }
