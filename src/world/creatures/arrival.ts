@@ -61,6 +61,8 @@ export interface ArrivalPlace {
 const EYE = 1.6
 /** The chase camera stands this far behind it, metres. */
 const BEHIND = 10
+/** How much further than it stands on arrival a first animal is still drawn, metres: a turn on the pad, or a larger vehicle's camera. */
+const FIRST_SIGHT_MARGIN = 5
 /**
  * Half the width of the picture on a phone held upright, against the distance ahead of the camera: 390 by 844 points at the
  * chase camera's 80 degrees. A desktop shows the same strip between its tool list and its panel.
@@ -85,7 +87,7 @@ type Clear = (x: number, z: number, radius: number) => boolean
 
 export class Arrival {
   /** Who took it and where, once somebody has. */
-  taken?: ArrivalPlace & { family: string }
+  taken?: ArrivalPlace & { family: string; room: number }
   readonly x: number
   readonly z: number
   /** Unit vector the vehicle faces along. */
@@ -121,6 +123,15 @@ export class Arrival {
     if (data.monument) this.walls.register({ x: data.monument.x, z: data.monument.z, radius: data.monument.radius, clearance: 0, category: 'monument' })
     for (const { x, z, radius, scale } of data.architectures ?? []) this.walls.register({ x, z, radius: radius * scale, clearance: 0, category: 'architecture' })
     for (const cave of data.caves ?? []) this.built.register({ x: cave.x, z: cave.z, radius: cave.clearRadius, clearance: 4, category: 'cave' })
+  }
+
+  /**
+   * How far from the camera `family` must be drawn, metres, so that the first view shows it at every graphics level: 0 for a
+   * family that does not live there. A phone's draw distance at Medium is 36 to 51 m, and such a home lies up to 80 m off.
+   */
+  firstSight(family: string): number {
+    const { taken } = this
+    return taken?.family === family ? BEHIND + taken.away + taken.room + FIRST_SIGHT_MARGIN : 0
   }
 
   /** How far ahead of the start a point lies, and how far to its right. */
@@ -231,7 +242,7 @@ export class Arrival {
         if (!place) continue
         if (tries-- <= 0) return
         const made = plan(place)
-        if (made !== undefined) { this.taken = { ...place, family }; return made }
+        if (made !== undefined) { this.taken = { ...place, family, room: ask.room }; return made }
         failed.push(spot)
       }
     }

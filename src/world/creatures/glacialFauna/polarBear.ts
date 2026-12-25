@@ -196,7 +196,16 @@ function growLeg(body: Sculpt, root: THREE.Group, b: Build, limb: ReturnType<typ
   const row = (offset: number, y: number, a: number, w: number, outside = 1) =>
     [x + dx * offset, y - (b.cub ? .066 * smooth(y, wrist.y, elbow.y) : 0), z * outside, a * thick, w * thick]
   const pad = (y: number, heel: number, front: number, width: number) =>
-    [x + .5 * (front - heel), y, z, .5 * (front + heel), wide * width]
+    [x + .5 * (front - heel), y, z, .5 * (front + heel), width]
+  // Grow the heel and both sides from the wrist. A sudden widening at the
+  // ankle turned the fur upwards in a bright band, especially on the cubs.
+  const instep = (y: number) => {
+    const spread = 1 - smooth(y, .082, wrist.y)
+    const heel = THREE.MathUtils.lerp(.11 * thick, rear * 1.04 * paw, spread)
+    const width = THREE.MathUtils.lerp(.112 * thick, .146 * wide, 1 - smooth(y, .065, wrist.y))
+    const front = THREE.MathUtils.lerp(.11 * thick, toe, (1 - smooth(y, .049, wrist.y)) ** 1.5)
+    return pad(y, heel, front, width)
+  }
   // Start just below the rim. A ring buried in the shoulder turns inward
   // when the elbow travels back, leaving a pleat under the moving blade.
   body.over(limb.skin).limb(socket, [
@@ -208,11 +217,10 @@ function growLeg(body: Sculpt, root: THREE.Group, b: Build, limb: ReturnType<typ
     row(.55, elbow.y - .3 * low, .137, .117), row(.41, elbow.y - .46 * low, .124, .111),
     row(.27, elbow.y - .65 * low, .12, .113), row(.13, elbow.y - .82 * low, .115, .112),
     row(.05, wrist.y + .031, .112, .111), row(.01, wrist.y, .11, .112),
-    row(.015, wrist.y - .038, .111, .116), row(.02, ankle + .064, .114, .12),
-    pad(ankle + .03, .111 * paw, .164 * paw, .133), pad(ankle + .012, rear * 1.045 * paw, toe * .835, .14),
-    pad(.082, rear * 1.04 * paw, toe * .933, .144), pad(.065, rear * 1.027 * paw, toe * .978, .146),
-    pad(.049, rear * 1.01 * paw, toe, .146), pad(.033, rear * .96 * paw, toe, .144),
-    pad(.015, rear * .83 * paw, toe * .96, .133), pad(.004, rear * .61 * paw, toe * .83, .108),
+    instep(wrist.y - .038), instep(ankle + .064), instep(ankle + .03), instep(ankle + .012),
+    pad(.082, rear * 1.04 * paw, toe * .933, .144 * wide), pad(.065, rear * 1.027 * paw, toe * .978, .146 * wide),
+    pad(.049, rear * 1.01 * paw, toe, .146 * wide), pad(.033, rear * .96 * paw, toe, .144 * wide),
+    pad(.015, rear * .83 * paw, toe * .96, .133 * wide), pad(.004, rear * .61 * paw, toe * .83, .108 * wide),
   ], (p, h, f, t) => {
     // Four shallow valleys across a continuous pad. Five crowns on the
     // front arc share their normals and hair all the way to the sole.

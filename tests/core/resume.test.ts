@@ -97,6 +97,39 @@ describe('resume validation', () => {
     } finally { session.dispose() }
   })
 
+  // Bug caught: open a link that names a vehicle, change to another, drive off and reload, and the place is lost (#1181).
+  it('resumes in the vehicle the player changed to, on a link that names another', () => {
+    vi.stubGlobal('window', new EventTarget()); vi.stubGlobal('document', new EventTarget())
+    const link = 'https://mira.cc/?room=party&seed=1&vehicle=hovercraft', location = { href: link }, disk = new Map<string, string>()
+    const address = new LobbyAddress(location, { state: null, replaceState(_state, _title, url) { location.href = String(url) } })
+    const reload = () => prepareResume(new URL(location.href).searchParams, { getItem: key => disk.get(key) ?? null })
+    const s = { ...saved(), room: 'party', kind: 'hovercraft' as string }
+    const session = new ResumeSession({
+      game: { input: { state: { special: false } } }, player: { get kind() { return s.kind }, colors: s.colors, wingsOpen: false, getState: () => s },
+      terrain: {}, room: 'party', saved: null, entrySearch: address.playURL().search, storage: { setItem: (key: string, value: string) => { disk.set(key, value) } },
+    } as any)
+    try {
+      address.showPlay('party')
+      session.restoreOnEntry(true)
+      session.save()
+      // Still in the vehicle the link names: its name stays, and the place is resumed.
+      expect(reload()?.kind).toBe('hovercraft')
+      expect(new URL(location.href).searchParams.get('vehicle')).toBe('hovercraft')
+      s.kind = 'buggy'; s.p = [210, 12, 20]
+      address.dropVehicle()
+      session.save()
+      const back = reload()
+      expect([back?.kind, back?.p, back?.room, back?.seed]).toEqual(['buggy', [210, 12, 20], 'party', 1])
+      // Nothing else of the link goes with it.
+      expect(location.href).toBe('https://mira.cc/?room=party&seed=1')
+      // In the lobby the bar stays bare, and the name does not come back with the next world.
+      address.showLobby(); address.dropVehicle()
+      expect(location.href).toBe('https://mira.cc/')
+      address.showPlay('party')
+      expect(location.href).toBe('https://mira.cc/?room=party&seed=1')
+    } finally { session.dispose() }
+  })
+
   it('leaves a retired lobby snapshot alone and saves the new room once play resumes', () => {
     vi.stubGlobal('window', new EventTarget()); vi.stubGlobal('document', new EventTarget())
     const s = saved(), writes: string[] = []

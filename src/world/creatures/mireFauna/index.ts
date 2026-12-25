@@ -89,6 +89,7 @@ function create(ctx: WorldFaunaContext): MireFamily {
     const actor = { x:0,y:0,z:0,radius:bounds.radius,naturalEscape:false }
     return {
       root, small, bounds, actor, field:createCreatureShieldState(),
+      firstSight:small ? 0 : ctx.arrival?.firstSight(i<family.length ? 'capybaras' : 'great blue heron') ?? 0,
       open:wings && spread && (() => { shieldBetween(folded,spread,wings.open(),bounds); actor.radius = bounds.radius }),
       label:small ? 'Tree frogs' : i<family.length ? 'Capybaras' : 'Great blue herons',
       kind:small ? 'mire-frog' : i<family.length ? 'mire-capybara' : 'mire-heron',
@@ -180,7 +181,7 @@ function create(ctx: WorldFaunaContext): MireFamily {
         actor.z = root.position.z - bounds.offsetX*Math.sin(root.rotation.y)
       }
     }
-    const reach = faunaRange.value
+    const reach = faunaRange.value, far = (mobile ? 75 : 120)*reach
     top.visible = reach>0 && worldSeaKind.value===1
     const by = first && off(first,eye) < off(bank,eye) ? first : bank
     top.position.set(nearestImage(by.x,eye.x,data.size)-by.x,0,nearestImage(by.z,eye.z,data.size)-by.z)
@@ -189,7 +190,7 @@ function create(ctx: WorldFaunaContext): MireFamily {
       const p = a.root.position
       a.distance = ((p.x+top.position.x-eye.x)**2+(p.y-eye.y)**2+(p.z+top.position.z-eye.z)**2) /
         (a.small ? .035 : 1)
-      a.root.visible = top.visible && a.distance < ((mobile ? 75 : 120)*reach)**2
+      a.root.visible = top.visible && a.distance < Math.max(far,a.firstSight)**2
       if (a.root.visible) visible++
     }
     // Each close coat adds one glossy draw. Give that draw to the closest

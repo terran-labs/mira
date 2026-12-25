@@ -4,6 +4,8 @@ import { GameAudio, YETIS_AT_ONCE, YETI_REACH } from '../../src/audio'
 import { YetiTalkers } from '../../src/audio/YetiTalkers'
 import { yetiVolume } from '../../src/audio/params'
 import { params } from '../../shared/params'
+import { songStage } from '../../src/audio/song/stage'
+import { hideGathering, showGathering, type LiveYetiGathering } from '../../src/world/yetiCamp/gathering'
 import { YETI_EARLY, YETI_LATE, YETI_PHRASE_MAX, cancelYetiPhrase, emitYetiPhrase, onYetiPhrase, type YetiPhrase } from '../../src/world/yetiSpeech'
 
 const phrase = (over: Partial<YetiPhrase> = {}): YetiPhrase => ({
@@ -22,6 +24,16 @@ function fixture() {
   }) as any
   return { audio, said, disposed, say: (over?: Partial<YetiPhrase>) => audio.yetiPhrase(phrase(over)) }
 }
+
+// Bug caught: the import that joins the camp to its song names nothing, so a tidy-up drops it and no family ever sings.
+it('seats a gathered family round its song just by loading the game\'s sound', () => {
+  const seat = { x: 4, y: 0, z: 0, hx: -1, hz: 0, size: 1 }, hearth = { x: 0, y: 0, z: 0 }
+  const plan = { seed: 7, phase: 0, stop: 0, hearth, approach: { x: 0, z: 1 }, parking: { x: 0, z: 9 }, seats: [seat] }
+  const family: LiveYetiGathering = { plan, active: true, walkers: [{ pose: { x: 4, y: 0, z: 0, moving: false } }] as unknown as LiveYetiGathering['walkers'] }
+  showGathering(family)
+  try { expect(songStage.circles.map(c => [c.burning, c.singers[0].seated])).toEqual([[true, true]]) } finally { hideGathering(family) }
+  expect(songStage.circles).toHaveLength(0)
+})
 
 describe('Yeti speech', () => {
   afterEach(() => { params.set(yetiVolume.def.id, yetiVolume.def.default) })
