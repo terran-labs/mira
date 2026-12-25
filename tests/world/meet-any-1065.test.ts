@@ -260,14 +260,26 @@ describe('a link to an animal', () => {
   // On a narrow ledge three in ten friends with one link were sent to another family, up to a mountain away (#820).
   it('parks a friend in a row with the first where no other place has a view, and sends them elsewhere only where no car fits', () => {
     const x = [0, 400], tall = 1.1
-    // A shelf before the animals just wide enough for the first car and one more behind it; the ground falls away beside it.
-    for (const [deep, follow, home] of [[15.5, 'goat', 0], [11, 'goat:4', 400]] as const) for (const aspect of [1.6, 390 / 844]) {
-      const ground: MeetGround = { ...FLAT, upAt: (at, z) => Math.hypot(at, z) > 100 || Math.abs(at) < 2 && z > -6 && z < deep ? 1 : .5 }
-      const ask = (_t: number, name = 'goat') => { const i = ['goat', 'goat:4'].indexOf(name); return i < 0 ? undefined : { ...hare, keep: 8, tall, x: x[i], instead: ['goat:4'], about: () => ({ home: x[i], way: [] }) } }
-      const first = meetReply('goat', ask, T, ground, aspect), at = first?.position, say = `${deep} m deep, ${aspect.toFixed(1)}`
-      expect(first?.position && first.follow, `${say}: the first`).toBe('goat')
-      const second = meetReply('goat', ask, T, ground, aspect, [{ x: at!.x, y: at!.y, z: at!.z }])
-      expect(second?.position && { follow: second.follow, home: second.home }, say).toEqual({ follow, home })
+    for (const aspect of [1.6, 390 / 844]) for (const off of [0, 3.7, 11.3]) {
+      const fits = new Set<boolean>()
+      // A shelf before the animals, wide enough for one car and cut off behind the first; the ground falls away beside it.
+      for (const deep of [11, 14, 17, 20, 23]) {
+        const ground: MeetGround = { ...FLAT, upAt: (at, z) => Math.hypot(at, z - off) > 100 || Math.abs(at) < 2 && z - off > -6 && z - off < deep ? 1 : .5 }
+        const ask = (_t: number, name = 'goat') => { const i = ['goat', 'goat:4'].indexOf(name); return i < 0 ? undefined : { ...hare, z: off, keep: 8, tall, x: x[i], instead: ['goat:4'], about: () => ({ home: x[i], way: [] }) } }
+        const first = meetReply('goat', ask, T, ground, aspect), say = `${deep} m deep at ${off}, ${aspect.toFixed(1)}`
+        if (!first?.position || first.follow !== 'goat') continue
+        const { x: ax, y, z: az } = first.position, room = first.beside.length > 0
+        const second = meetReply('goat', ask, T, ground, aspect, [{ x: ax, y, z: az }])
+        fits.add(room)
+        expect(second?.position && { follow: second.follow, home: second.home }, say).toEqual(room ? { follow: 'goat', home: 0 } : { follow: 'goat:4', home: 400 })
+        if (!room || !second?.position) continue
+        expect(Math.hypot(second.position.x - ax, second.position.z - az), `${say}: parked on the first`).toBeGreaterThan(6.5)
+        for (const [car, whose] of [[first.position, 'the first car'], [second.position, 'their own car']] as const) {
+          const shows = meetThrough(second.pose!, car.x, car.y + 1, car.z, aspect)
+          expect(shows.ahead > 0 && shows.at > 0 && shows.at < 1, `${say}: ${whose} in the shared picture`).toBe(false)
+        }
+      }
+      expect(fits, 'both a shelf with room for two and one without').toEqual(new Set([true, false]))
     }
   })
 
