@@ -6,6 +6,7 @@ import { RAPIER } from '../../core/physics'
 import type { Materialize } from '../effects/Materialize'
 import type { Terrain } from '../../world/Terrain'
 import type { Omega } from '../omega/Omega'
+import { ReyDriver } from '../drivers/ReyDriver'
 import { OMEGA_SEAT } from '../omega/omegaBody'
 import type { PlayerSwapPose } from '../swap'
 import type { Vehicle } from '../Vehicle'
@@ -196,10 +197,15 @@ export class OmegaTransfer {
     } else if (effect) omega.boarding = true
     // The independent arrival cloud stays on the active slot. Keep the actual
     // climber out of its scan so a second rider never appears beside the truck.
-    scene.add(rey.rig.object)
+    if (entering && effect) scene.attach(rey.rig.object)
+    else scene.add(rey.rig.object)
     rey.rig.boardAnchor.visible = false
     omega.craft.setTransferDriverHidden(true)
-    transfer.draw(0, 0)
+    if (!entering && omega.craft.driver instanceof ReyDriver) {
+      rey.rig.copyExpression(omega.craft.driver.rig)
+    }
+    // Keep Rey in the last playable pose throughout the arriving scan.
+    if (!entering || !effect) transfer.draw(0, 0)
     return transfer
   }
 
@@ -219,6 +225,10 @@ export class OmegaTransfer {
     this.rootRotation = this.rig.object.quaternion.clone()
     this.boardVisible = this.rig.boardAnchor.visible
     this.launchPosition = new T.Vector3().copy(this.active.body.translation())
+    if (entering && effect) {
+      this.rig.object.getWorldPosition(this.livePosition)
+      this.rig.object.getWorldQuaternion(this.liveFacing)
+    }
   }
 
   private get rig(): Rey['rig'] { return this.rey.rig }
@@ -278,6 +288,9 @@ export class OmegaTransfer {
       return false
     }
     if (this.entering) {
+      if (this.omega.craft.driver instanceof ReyDriver) {
+        this.omega.craft.driver.rig.copyExpression(this.rig)
+      }
       this.cancel()
       return true
     }
@@ -415,7 +428,8 @@ export class OmegaTransfer {
     const duck = T.MathUtils.lerp(from.duck, to.duck, t)
     rig.torso.rotation.set(-duck, 0, 0)
     rig.head.rotation.set(.18 * duck, 0, 0)
-    this.omega.craft.setRoofOpen(Math.max(this.omega.roofOpen, T.MathUtils.smoothstep(time, 0, .3)))
+    const open = T.MathUtils.smoothstep(time, 0, .3) * (1 - T.MathUtils.smoothstep(time, 1.47, DURATION))
+    this.omega.craft.setRoofOpen(Math.max(this.omega.roofOpen, open))
 
     if (!this.sillFoot(rig.leftLeg, LEFT_SILL, time)) this.foot(rig.leftLeg, from.leftBoot, to.leftBoot, t)
     if (!this.sillFoot(rig.rightLeg, RIGHT_SILL, time)) this.foot(rig.rightLeg, from.rightBoot, to.rightBoot, t)
@@ -436,6 +450,14 @@ export class OmegaTransfer {
     const seated = T.MathUtils.smoothstep(time, 1.5, DURATION)
     this.capeGather = Math.max(this.capeGather, seated)
     this.tailDeflection = T.MathUtils.lerp(this.tailDeflection, 1.32, seated)
+    if (this.entering && this.effect && time < .25) {
+      // Turn toward the step while reaching for the ledge. At first contact
+      // the IK pose owns both hands and the planted foot completely.
+      const rest = 1 - T.MathUtils.smoothstep(time, 0, .25)
+      rig.object.position.lerp(this.livePosition, rest)
+      rig.object.quaternion.slerp(this.liveFacing, rest)
+      for (const { joint, rotation } of this.joints) joint.quaternion.slerp(rotation, rest)
+    }
     rig.syncPose(dt, this.capeGather, this.tailDeflection)
   }
 

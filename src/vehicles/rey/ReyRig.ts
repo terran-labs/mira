@@ -156,6 +156,16 @@ export class ReyRig {
     return pickReyEnergyHex(accent, trim === undefined ? [body] : [body, trim])
   }
 
+  /** A switch can happen halfway through a blink. Carry the clock and
+   * actual eye pose across the cache boundary at the seat. */
+  copyExpression(source: ReyRig): void {
+    this.blinkTime = source.blinkTime
+    this.lookTime = source.lookTime
+    this.gaze = source.gaze
+    this.blink = source.blink
+    this.views[this.level].sculpt.update(0, this.blink, this.gaze)
+  }
+
   private expression(dt: number, steer: number): void {
     const step = Number.isFinite(dt) ? T.MathUtils.clamp(dt, 0, .1) : 0
     this.lookTime += step
