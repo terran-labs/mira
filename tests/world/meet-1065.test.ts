@@ -41,7 +41,7 @@ import { multiLakeFaunaFrame, planDeerFamily, type FaunaFrame } from '../../src/
 import { sierraBasinFrame } from '../../src/world/terrain/glacialBasinFrame'
 import { freshwaterLakesOf } from '../../src/world/terrain/forestLayout'
 import { usesGlacialBasinPasses } from '../../src/world/terrain/worldTraits'
-import { ChaseCamera, camClearance, camDistance, camFov, camHeight, camOffset, camZoomFar, type CameraVehicle } from '../../src/core/ChaseCamera'
+import { ChaseCamera, armLift, constrainCamera, camClearance, camUnifiedOrbit, camDistance, camFov, camHeight, camOffset, camZoomFar, type CameraVehicle } from '../../src/core/ChaseCamera'
 import type { Game } from '../../src/core/Game'
 import { LINK_HOLD_MOVE, LINK_HOLD_PLACED, linkCameraHold } from '../../src/core/linkCamera'
 import { RAPIER, initPhysics } from '../../src/core/physics'
@@ -896,7 +896,7 @@ describe('in the worlds the table names', () => {
     const SLIDE = .5, SLIDE_SPEED = 1.6
     /** What one frame shows: the animal in the picture, the line the lens looks along, and how far the lens is from the vehicle. */
     type Shown = { at: number; foot: number; head: number; ahead: boolean; line: THREE.Vector3; back: number; high: number }
-    const film = (ground: MeetGround, spot: MeetSpot, at: Whereabouts, aspect: number, how: 'held' | 'round 19') => {
+    const film = (ground: MeetGround, spot: MeetSpot, at: Whereabouts, aspect: number, how: 'held' | 'round 19', probe?: string) => {
       const size = ground.size!, ax = spot.x + wrapDelta(spot.x, at.x, size), az = spot.z + wrapDelta(spot.z, at.z, size)
       const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
       const lens = new THREE.PerspectiveCamera(camFov.def.default, aspect, .5, 2000)
@@ -931,6 +931,25 @@ describe('in the worlds the table names', () => {
         lens.aspect = aspect
         lens.updateProjectionMatrix()
         lens.updateMatrixWorld(true)
+        if (probe && i === 0) {
+          // What the camera did with its arm in the first frame, from its own state: asked while the goat's arm comes in two metres with no lift.
+          const c = chase as unknown as { distance: number; offset: number; arm: number; lift: number; aimClear: number; speed: number; pivot: THREE.Vector3; desired: THREE.Vector3; rockTrace: number[] }
+          const n = (v: number) => Number.isFinite(v) ? v.toFixed(2) : String(v), p = (v: THREE.Vector3) => `${n(v.x)}, ${n(v.y)}, ${n(v.z)}`
+          const clearance = camClearance.value, full = c.pivot.distanceTo(c.desired)
+          const cut = constrainCamera(terrain, c.pivot, c.desired, clearance, .2, new THREE.Vector3())
+          // The first quarter metre of the arm, past its first fifth, with less than the clearance under it.
+          let hit = 'none'
+          const steps = Math.max(1, Math.ceil(full * 4))
+          for (let s = Math.ceil(steps * .2); s <= steps && hit === 'none'; s++) {
+            const q = new THREE.Vector3().lerpVectors(c.pivot, c.desired, s / steps), under = terrain.heightAt(q.x, q.z)
+            if (under > q.y - clearance) hit = `${n(s / steps * 100)}% along, at ${p(q)}, ground ${n(under)}`
+          }
+          const here = lens.getWorldPosition(new THREE.Vector3())
+          console.info(`[meet test] probe ${probe}: world ${size} m; vehicle ${p(object.position)}, ground under it ${n(terrain.heightAt(object.position.x, object.position.z))}, up ${n(ground.upAt(spot.x, spot.z))}`
+            + `; unified ${camUnifiedOrbit.value}, distance ${n(c.distance)} + offset ${n(c.offset)}, speed ${n(c.speed)}, arm share ${n(c.arm)}, lift ${n(c.lift)}, aim clearance ${n(c.aimClear)}, trace ${c.rockTrace.map(n).join(' ')}`
+            + `; pivot ${p(c.pivot)}; desired ${p(c.desired)}, ${n(full)} m from the pivot, ground under it ${n(terrain.heightAt(c.desired.x, c.desired.z))}; lens ${p(here)}, ${n(here.distanceTo(c.pivot))} m from the pivot`
+            + `; armLift ${n(armLift(terrain, c.pivot, c.desired, clearance))}; constrainCamera leaves ${n(cut.distanceTo(c.pivot))} m; first ground in the arm: ${hit}`)
+        }
         const foot = new THREE.Vector3(ax, at.y, az).project(lens), head = new THREE.Vector3(ax, at.y + (at.tall ?? 1), az).project(lens)
         shown.push({
           at: (foot.x + 1) / 2, foot: (foot.y + 1) / 2, head: (head.y + 1) / 2, ahead: foot.z < 1,
@@ -970,7 +989,7 @@ describe('in the worlds the table names', () => {
       // behind, so a slide moves the picture by the slide and no more.
       const rx = Math.cos(spot.heading), rz = -Math.sin(spot.heading)
       const plan = meetPicture(ground, spot, here, aspect), landed = meetPicture(ground, { ...spot, x: spot.x + rx * SLIDE, z: spot.z + rz * SLIDE }, here, aspect)
-      const shown = film(ground, spot, at, aspect, 'held'), first = shown[0], last = shown[FRAMES - 1]
+      const shown = film(ground, spot, at, aspect, 'held', name === 'goat' || (name === 'deer' && aspect > 1) ? `${name} at ${t} on a screen ${aspect.toFixed(2)} wide, arm ${spot.arm.toFixed(1)} m, by ${spot.by}` : undefined), first = shown[0], last = shown[FRAMES - 1]
       const turned = first.line.angleTo(last.line) * 180 / Math.PI, came = last.back - first.back
       // Where the plan has the lens from the vehicle: over it by the camera's lift and behind it by the arm, tipped as the line is.
       const lift = meetCameraUp(spot.arm) - MEET_RIDE, lifted = first.high - (lift * Math.cos(spot.tip) + spot.arm * Math.sin(spot.tip)), drawn = Math.hypot(spot.arm, lift) - first.back
