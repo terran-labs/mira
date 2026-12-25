@@ -283,7 +283,7 @@ function face(ctx: Coat, b: YetiSkeleton, back: Hold, look: Palette, build: Buil
   const skin = new Sculpt(ctx, skull, 'Face', false, jawSkin)
   const wet = new Sculpt(ctx, skull, 'Nose', true, jawSkin)
   const glass = new Sculpt(ctx, gaze, 'Eyes', true, fixed(root, gaze))
-  const e = .079 * Math.sqrt(build.eye)
+  const e = b.eye
   const iris = color(look === LOOKS[1] ? 0x50869d : 0x995528), pupil = color(0x120f15), sky = color(0xe2f3ff)
   // Flat bridge, broad cheeks. Jaw shares rise towards the outer cheek, so the
   // mouth corners and the flesh under the eyes lift together when a visitor stops.
@@ -307,7 +307,8 @@ function face(ctx: Coat, b: YetiSkeleton, back: Hold, look: Palette, build: Buil
   wet.oval([.313, -.093, 0], [.029, .028, .058], 0x322322, 0, 10)
   const ruff = new Sculpt(ctx, skull, 'Hood', false, back)
   const hood = mix(frost, look.fur, .22)
-  const lid = new Sculpt(ctx, lids,'Eyelids', false, strand(root, skull, [link(lids, at(lids, root).add(new V(-.155*build.head, 0, 0)), ahead, .06*build.head)]))
+  const lid = new Sculpt(ctx, lids, 'Eyelids', false, fixed(root, lids))
+  const lidSkin = mix(look.face, look.faceLight, .55)
   for (const s of sides) {
     const z = s*.143, lift = e-.079
     ruff.loft([[.222, .112+lift, 0, .075, .045], [.24, .13+lift, s*.093, .083, .053],
@@ -324,13 +325,17 @@ function face(ctx: Coat, b: YetiSkeleton, back: Hold, look: Palette, build: Buil
       return mix(shade, sky, smooth(t, .78, .91) * (1 - smooth(light, .035, .18)))
     },
     { rings: 17, nearRings: 22, steps: 2 })
-    // Ease up the inner corners of the baby's lids. Even in a blink the
-    // edges nearest the bridge should sit higher than the outer ones.
-    const inner = build === BUILDS.baby ? .24*e : 0
-    const left = s > 0 ? inner : 0, right = s < 0 ? inner : 0
-    lid.loft([[-.012, .28*e+left, z-1.15*e, .018, .012], [-.012, .69*e+left, z-.79*e, .88*e, .021],
-      [-.012, 1.045*e, z, 1.29*e, .026], [-.012, .69*e+right, z+.79*e, .88*e, .021], [-.012, .28*e+right, z+1.15*e, .018, .012]],
-      p => mix(look.face, look.faceLight, .32 + .58 * smooth(p.y, .035, .078)), { rings: 7, nearRings: 12, steps: 2, fixedUp:[1, 0, 0], near:'only' })
+    // A thin shell with a dipped seam. Its closed centre clears the wet eye
+    // by 3 mm. The return folds under the skin at the edge of the socket.
+    const rows = [-1.07, -.79, -.37, -.235, -.164, -.09, .25, .74, 1.08]
+    lid.loft(rows.map(k => [0, k*e, z, .002, e*Math.sqrt(1.19 - k*k)]), (p, h, _, t) => {
+      const side = (p.z - z) / e
+      p.y += e * .34 * side * side * (1 - smooth(Math.abs(p.y) / e, .24, .89))
+      const rr = p.y*p.y + (p.z-z)**2
+      p.x = Math.sqrt(Math.max(0, b.radius*b.radius - rr)) - .002 * (1 - h)
+        - .025 * smooth(rr / (e*e), .84, 1.13)
+      return t === .5 ? mix(lidSkin, pupil, .89) : lidSkin
+    }, { rings: 10, nearRings: 12, steps: 1, fixedUp:[1, 0, 0], near:'only' })
     wet.oval([.337, -.101, s*.027], [.006, .008, .011], 0x100d0d, 0, 6, true)
   }
   ruff.finish(true, fringe)

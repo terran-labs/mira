@@ -6,7 +6,7 @@ import { standLeg } from '../rig'
 import { joint, sides } from '../worldFauna/sculpt'
 
 export function yetiSkeleton(root: THREE.Group, legs: readonly LegSpec[], hip: number,
-  build: { tall: number; head: number; arm: number; stoop: number }, width: number) {
+  build: { tall: number; head: number; eye: number; arm: number; stoop: number }, width: number) {
   const { tall, head: size, arm, stoop } = build
   const height = (y: number) => hip + (y - 1.05) * tall
   const trunk = joint(root, 'Yeti stance', 0, hip)
@@ -19,7 +19,11 @@ export function yetiSkeleton(root: THREE.Group, legs: readonly LegSpec[], hip: n
   const skull = joint(nape, 'Skull', .11 + .07 * stoop, .13 * tall - .04 * stoop + .20 * (size - 1))
   skull.scale.setScalar(size)
   const jaw = joint(skull, 'Jaw', .15, -.07)
-  const lids = joint(skull, 'Upper lids', .25, -.028)
+  // The eye grows wider in the young but its forward projection is the same.
+  // Turn the lid about the centre of the corneal arc so it sweeps the surface.
+  const eye = .079 * Math.sqrt(build.eye), radius = eye * eye / .043
+  const lidArc = 2 * Math.asin(eye / radius)
+  const lids = joint(skull, 'Upper lids', .302 - radius, -.028)
   const gaze = joint(skull, 'Gaze', .25, -.028)
   const seat = joint(chest, 'Pack seat')
   const spine = new Chain([lumbar, ribs, chest], neck, [.38, .41, .41], [.35, .4, .25])
@@ -48,7 +52,7 @@ export function yetiSkeleton(root: THREE.Group, legs: readonly LegSpec[], hip: n
     const fingers = joint(foot, side + 'fingers', .02 * arm, -.18 * arm)
     return { s, clavicle, upper, lower, foot, thumb, fingers }
   })
-  return { root, trunk, pelvis, lumbar, ribs, chest, neck, nape, skull, jaw, lids, gaze, seat, spine, cervical,
+  return { root, trunk, pelvis, lumbar, ribs, chest, neck, nape, skull, jaw, lids, gaze, eye, radius, lidArc, seat, spine, cervical,
     limbs, arms, spec, height }
 }
 export type YetiSkeleton = ReturnType<typeof yetiSkeleton>
