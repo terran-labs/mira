@@ -637,11 +637,16 @@ describe('world arch far sun, stars and planets', () => {
           view.update(camera, pose, 1 / 60)
           expect(off(skyClock.hour), `${recipe} at ${part} of its day, held for ${frame} frames`).toBeLessThan(pixel / 2)
         }
-        // A room somebody is in answers with an hour of its own. The held picture does not cut to it.
+        // A room somebody is in answers with an hour of its own, and another with a world of its own. The held picture cuts to neither, and does not start again from the plane.
         const sun = uOpenSun.value.clone()
-        skyClock.hour = wrapHour(skyClock.hour + 5)
-        view.update(camera, pose, 1 / 60)
-        expect(uOpenSun.value.angleTo(sun)).toBeLessThan(pixel)
+        for (let frame = 0; frame < 60; frame++) {
+          clock += 1 / 60
+          skyClock.now = clock; skyClock.hour = wrapHour(hourAt(hour, since, day, clock) + 5)
+          if (frame === 30) applyPlanet('desert', 7, { source: 'preset', fresh: true })
+          view.update(camera, pose, 1 / 60)
+          expect(uOpenSun.value.angleTo(sun), `${recipe}, ${frame} frames after its room answered`).toBeLessThan(pixel)
+          sun.copy(uOpenSun.value)
+        }
         view.dispose()
       }
     } finally { skyClock.now = skyClock.hour = NaN }
