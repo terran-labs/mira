@@ -1,6 +1,8 @@
 // Issue #972. Bug caught: a laptop with a touchscreen got the phone's thumb buttons, and no cursor capture,
 // while it was being played with a mouse and keyboard. The browser half is tests/ui/touch-laptop.mjs.
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { MODE_EXPLORE } from '../../shared/protocol'
+import { NetClient } from '../../src/net'
 import { Shell } from '../../src/ui/Shell'
 import { thumbLayout, watchTouchInUse, type TouchDevice } from '../../src/ui/touchInUse'
 
@@ -209,5 +211,21 @@ describe('a place picked in the search (#972)', () => {
     expect(closes({ layout: false, inUse: false })).toBe(false)
     expect(closes({ layout: false, inUse: true })).toBe(true)
     expect(closes({ layout: true, inUse: true })).toBe(true)
+  })
+})
+
+// Bug caught: a laptop with a touchscreen told a player on its keys to press BRAKE, a thumb button that is not on screen.
+describe('how to break free of a cord (#972)', () => {
+  afterEach(() => vi.unstubAllGlobals())
+  const told = (inUse: boolean) => {
+    vi.stubGlobal('document', { documentElement: { hasAttribute: (name: string) => name === 'data-touch-in-use' && inUse } })
+    const event = vi.fn(), net = { bungee: { hookedBy: () => [2] }, cordOnUs: false, cordHints: 0, mode: MODE_EXPLORE, event }
+    ;(NetClient.prototype as unknown as { cordHint(this: unknown): void }).cordHint.call(net)
+    return event.mock.calls[0][0] as string
+  }
+
+  it('names the control under the player\'s hand', () => {
+    expect(told(true)).toContain('BRAKE')
+    expect(told(false)).toContain('Shift')
   })
 })

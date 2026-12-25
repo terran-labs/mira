@@ -1890,7 +1890,8 @@ export class NetClient implements System {
     const on = this.bungee.hookedBy().length > 0
     if (on && !this.cordOnUs && this.cordHints < 2 && this.mode === MODE_EXPLORE) {
       this.cordHints++
-      const touch = typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0
+      // What the player's hands are on now: a laptop with a touchscreen has no BRAKE button under its keys (#972, ui/TouchControls.ts).
+      const touch = typeof document !== 'undefined' && document.documentElement.hasAttribute('data-touch-in-use')
       this.event(touch ? 'A cord is on you: double tap BRAKE to break free' : 'A cord is on you: double tap Shift (brake) to break free')
     }
     this.cordOnUs = on
