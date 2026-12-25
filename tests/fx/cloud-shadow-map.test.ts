@@ -19,7 +19,9 @@ import { afterAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { texture, vec4 } from 'three/tsl'
 import { params } from '../../shared/params'
+import '../../src/world/terrain/settings'
 import { presetFor, qualityLevel, qualityProfile, type QualityLevel } from '../../src/core/quality'
+import { LIVE_ONLY_TEXTURES } from '../../src/core/textureBudget'
 import { weatherCloudShadowMap } from '../../src/world/weather/params'
 import { CLOUD_SHADOW_DARKEST, resetCloudShadow } from '../../src/world/weather/cloudShadow'
 import {
@@ -102,7 +104,10 @@ function wgslStageBudgets(code: string) {
     has3d: textures.some(t => t.startsWith('texture_3d')),
     samplers: samplers.length,
     nonCmpSamplers: samplers.filter(s => s === 'sampler').length,
+    cmpSamplers: samplers.filter(s => s === 'sampler_comparison').length,
     uniformBuffers,
+    liveBesideTextures: textures.filter(t => !t.startsWith('texture_depth')).length + LIVE_ONLY_TEXTURES,
+    liveTotalTextures: textures.length + LIVE_ONLY_TEXTURES,
   }
 }
 
