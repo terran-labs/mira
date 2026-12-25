@@ -87,6 +87,9 @@ export class KeptStore {
     return new KeptStore(db, `${b}/`, `${b}/${(await hash(device)).slice(0, 12)}/`)
   }
 
+  /** Texts whose record failed its check in this visit: the next save writes them again. */
+  private readonly damaged = new Set<string>()
+
   private setKey(level: string, planet: string): string { return `${this.scope}set/${level}/${planet}` }
   private textKey(sum: string): string { return `${this.scope}text/${sum}` }
 
@@ -113,6 +116,7 @@ export class KeptStore {
         if (done.has(sum)) continue
         const code = await intact(records.get(sum)?.data, sum)
         done.set(sum, code !== null)
+        if (code === null) this.damaged.add(sum)
         if (code !== null) texts.push({ hash: sum, code, canon: canonicalizeWgsl(code) })
       }
       if (!done.get(row.vs) || (row.fs && !done.get(row.fs))) continue
@@ -131,7 +135,7 @@ export class KeptStore {
     const setKeys = keys.filter(k => k.startsWith(setsAt))
     for (const [i, r] of (await this.db.get(setKeys)).entries()) if (Array.isArray((r as SetRecord | undefined)?.refs)) stored.set(setKeys[i], r as SetRecord)
     const known = new Map<string, number>()
-    for (const r of stored.values()) for (const [sum, bytes] of r.refs) if (there.has(this.textKey(sum))) known.set(sum, bytes)
+    for (const r of stored.values()) for (const [sum, bytes] of r.refs) if (there.has(this.textKey(sum)) && !this.damaged.has(sum)) known.set(sum, bytes)
     // The first time is the honest one: later the browser has its own copy and answers at once.
     const before = new Map((await this.rows(stored.get(own))).map(r => [sameRequest(r), r.ms]))
     const put: [string, unknown][] = []
@@ -171,6 +175,7 @@ export class KeptStore {
     for (const k of keys) if (k.startsWith(this.build) && !k.startsWith(this.scope)) drop.push(k)
     put.push([own, record])
     await this.db.change(put, drop)
+    for (const [sum] of refs) this.damaged.delete(sum)
     return { bytes, sets, texts: live.size }
   }
 
