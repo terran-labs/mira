@@ -681,6 +681,40 @@ describe('Wave 45B: PostChain downward Auto-drop latch (#408)', () => {
       expect(await game.ultrashot()).toEqual({ clouds: 1, mist: 1 })
       expect(after).toEqual({ clouds: 0, mist: 0 })
       expect(fading()).toBe(false)
+      // Both changes were asked for whole, so neither is a cut the fade failed to cover.
+      expect(chain.cloudHandoverCuts).toBe(0)
+    } finally {
+      vi.unstubAllGlobals()
+      chain.dispose()
+    }
+  })
+
+  // Bug this catches: the clouds or the mist turned off (or on) while paused, and the old sky still there until
+  // a dozen more things have redrawn the view.
+  it.each(['desktop', 'mobile'] as const)('shows clouds and mist turned off or on while paused on the next redraw (%s, #824)', (profile) => {
+    const { chain, step, frame, fading } = fadeRig(profile)
+    vi.stubGlobal('document', { hidden: false })
+    let shown: ReturnType<typeof frame> | undefined
+    const game = Object.assign(Object.create(Game.prototype), {
+      paused: true, started: true, postChain: chain, drawWorldCapture: () => { shown = frame() },
+    }) as Game
+    const redraw = () => { game.redrawPaused(); return shown }
+    try {
+      step(4)
+      expect(frame()).toEqual({ clouds: 1, mist: 1 })
+      const clouds = Number(params.get('post.clouds')!.value), mist = Number(params.get('post.froxelFog')!.value)
+      setParam('post.clouds', 0)
+      setParam('post.froxelFog', 0)
+      expect(redraw()).toEqual({ clouds: 0, mist: 0 })
+      setParam('post.clouds', clouds)
+      setParam('post.froxelFog', mist)
+      expect(redraw()).toEqual({ clouds: 1, mist: 1 })
+      expect(fading()).toBe(false)
+      expect(chain.cloudHandoverCuts).toBe(0)
+      // Back in play a step fades again.
+      step(3)
+      frame()
+      expect(fading()).toBe(true)
     } finally {
       vi.unstubAllGlobals()
       chain.dispose()

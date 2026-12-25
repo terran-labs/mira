@@ -769,9 +769,10 @@ export class Game {
         return this.copyFrame(2, true)
       }, targetRatio)
     } finally {
+      // First, so a throw below cannot leave a fade back from Ultra to play out in view (#824).
+      this.postChain?.skipHandovers?.()
       this.renderer.setPixelRatio(ratio)
       for (const system of this.systems) system.prepareClimb?.()
-      this.postChain?.skipHandovers?.()
       this.redrawPaused()
     }
   }
@@ -834,6 +835,8 @@ export class Game {
   redrawPaused(): void {
     if (this.holdDraws || !this.started || !this.paused || document.hidden) return
     this.viewFit?.fit()
+    // Frames come only when something changes, so a fade would stop part way: a paused view shows its end (#824).
+    this.postChain?.skipHandovers?.()
     this.drawWorldCapture(1)
   }
 

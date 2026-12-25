@@ -650,8 +650,13 @@ export class PostChain {
   readonly cloudHandover = new CloudHandover()
   /** The same fade for the mist volume, stepped in the same frame, so cloud and mist cross a level together. */
   readonly mistHandover = new CloudHandover(false)
-  /** Times the march had to leave the picture in one frame while it still showed: a cut the fade could not cover. */
+  /**
+   * Times the march had to leave the picture in one frame while it still showed: a cut the fade could not cover.
+   * One asked for is not counted: behind the settings veil, in a new world, or through skipHandovers.
+   */
   cloudHandoverCuts = 0
+  /** skipHandovers was called since the last frame drawn. */
+  private handoversSkipped = false
   /** The tier the last frame used, for checks and the lab. */
   tier: PostTier = 'off'
 
@@ -1136,7 +1141,8 @@ export class PostChain {
     // update(now, true) so no build work lands inside a fade.
     const newWorld = b.worldRevision !== this.worldRevision
     // Not on a cleared picture history alone: a swap to another graph clears it and the fade must carry on.
-    const snap = this.covered || newWorld
+    const snap = this.covered || newWorld || this.handoversSkipped
+    this.handoversSkipped = false
     const handoverDt = (performance.now() - this.lastAt) / 1000
     const handover = this.cloudHandover.step({
       wanted: cloudsWanted, able: this.cloudsDrawable(b), dt: handoverDt,
@@ -1879,12 +1885,10 @@ export class PostChain {
 
   /**
    * The next frame shows the level's own clouds, mist and headlight beams whole, with no fade from what was
-   * drawn before it (#824). For a picture copied a few frames after the level changed (Game.ultrashot).
+   * drawn before it (#824). For a picture copied a few frames after the level changed (Game.ultrashot) and for
+   * a paused view (Game.redrawPaused). What was drawn is remembered, so passes that stay on keep their history.
    */
-  skipHandovers(): void {
-    this.cloudHandover.reset()
-    this.mistHandover.reset()
-  }
+  skipHandovers(): void { this.handoversSkipped = true }
 
   private resetHistory(graph: Built): void {
     graph.froxelFog?.resetHistory()
