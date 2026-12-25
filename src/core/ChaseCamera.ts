@@ -1784,6 +1784,14 @@ export class ChaseCamera implements System {
     }
     // Give the chase camera back its own last pose before it updates.
     const stood = this.linkPose?.own
+    // Another view was asked for: a link's picture is let go whole, its line with its lens. Kept, the line turned the driver's
+    // eyes off to the side of what the vehicle faces, and at a standstill nothing turns them back.
+    const view = normalizeCameraMode(camMode.value)
+    if (this.armHeld && view !== CAMERA_MODE.orbit) {
+      this.linkPose = null
+      this.releaseArm()
+      if (view === CAMERA_MODE.ride) this.snapBehind()
+    }
     if (before?.own) { camera.position.copy(before.own.position); camera.quaternion.copy(before.own.turn); camera.fov = before.own.fov }
     else if (stood) { camera.position.copy(stood.position); camera.quaternion.copy(stood.turn); camera.fov = stood.fov }
     this.follow(safeDt)

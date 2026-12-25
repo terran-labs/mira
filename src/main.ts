@@ -16,7 +16,7 @@ import { physicsLoadEvents, setPhysicsRetryNotice } from './core/physicsWasm'
 import { PhysicsGate } from './core/physicsGate'
 import { initPhysics } from './core/physics'
 import { initializeFrozenResources } from './core/frozenResources'
-import { ResumeSession, RESUME_KEY } from './core/resume'
+import { ResumeSession, RESUME_KEY, parseResume } from './core/resume'
 import { applyStartWorld, type PublicWorldPreset } from './core/startWorld'
 import { createWorldEntry, freshVehicle, seatAfterRebuild } from './core/worldEntry'
 import { applyPlanet, currentPlanet, currentWorldName, encodeWorld, freshAlpineWorldCode, randomSeed } from './world/planets'
@@ -110,13 +110,16 @@ async function main(): Promise<void> {
   const canvas = document.getElementById('game') as HTMLCanvasElement
   const hud = document.getElementById('hud') as HTMLDivElement
   const query = new URLSearchParams(location.search)
-  // ?meet=<animal> and ?start=X,Z,HEADING (world/linkStart.ts): the first start of this visit is
-  // beside that animal or at that place and not on the pad, and a pose saved by an earlier visit
-  // is not restored over it. Read once here; the start is asked for once, at the first arrival,
-  // when the room's clock is known.
-  const linkStart = readLinkStart(query)
-  // An animal of the water is met from a vehicle that floats, unless the link names its own.
-  if (linkStart.afloat && !query.has('vehicle')) query.set('vehicle', MEET_BOAT)
+  const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
+  const reloaded = navigation?.type === 'reload'
+  // ?meet=<animal> and ?start=X,Z,HEADING (world/linkStart.ts): a visit that opens the link starts
+  // beside that animal or at that place and not on the pad. A reload resumes where the player drove
+  // to. Read once here; the start is asked for once, at the first arrival, when the room's clock is known.
+  const linkStart = readLinkStart(query, undefined, reloaded)
+  // An animal of the water is met from a vehicle that floats, unless the link names its own. A reload with a place to resume
+  // keeps the vehicle the player drove there in.
+  const resumes = () => reloaded && parseResume(sessionStore()?.getItem(RESUME_KEY) ?? null, roomFromQuery(query)) !== null
+  if (linkStart.afloat && !query.has('vehicle') && !resumes()) query.set('vehicle', MEET_BOAT)
   // A link's start was chosen for what the chase camera shows: its line, tip and arm are held by the
   // camera from the placement until the player looks, zooms or drives off (core/linkCamera.ts).
   // Made at the first link start: the camera is made further down, after the vehicle it follows.
@@ -180,8 +183,6 @@ async function main(): Promise<void> {
   // A link's world, else this tab's resumed session, else a fresh random planet. Automated
   // browsers (navigator.webdriver: the smoke tests, frame profiles and shot tools) keep the
   // old fixed seed 1, so their measurements compare from run to run.
-  const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
-  const reloaded = navigation?.type === 'reload'
   const showUpdates = consumeUpdateReload()
   const localView = !showUpdates && import.meta.env.DEV ? consumeLocalReloadView(location.href, reloaded) : undefined
   const room = exactPublicRoom(roomFromQuery(query)) ?? ''

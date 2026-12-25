@@ -32,8 +32,10 @@ import { seaFrozen } from '../../src/world/terrain/seaIce'
 import { currentTerrainSettings, worldSeaKind } from '../../src/world/terrain/settings'
 import { wrapDelta, wrapDistance } from '../../shared/wrap'
 import { sharedTerrain } from './sharedTerrain'
-import { params } from '../../shared/params'
-import { namesItsOwnWorld } from '../../src/core/publicWorlds'
+import { params, worldSeed } from '../../shared/params'
+import { canonicalSeed, joinRoom, namesItsOwnWorld } from '../../src/core/publicWorlds'
+import { RESUME_KEY, ResumeSession } from '../../src/core/resume'
+import { applyStartWorld } from '../../src/core/startWorld'
 import { LINK_HOUR, clockOf, linkHour, planetHourFor, readLinkStart, type LinkWorld } from '../../src/world/linkStart'
 import type { MeetPose, MeetStart } from '../../src/world/Terrain'
 import { hourWhere } from '../../src/world/sky/hourWhere'
@@ -51,7 +53,7 @@ import { multiLakeFaunaFrame, planDeerFamily, type FaunaFrame } from '../../src/
 import { sierraBasinFrame } from '../../src/world/terrain/glacialBasinFrame'
 import { freshwaterLakesOf } from '../../src/world/terrain/forestLayout'
 import { usesGlacialBasinPasses } from '../../src/world/terrain/worldTraits'
-import { ChaseCamera, camClearance, camDistance, camFov, camHeight, camOffset, camZoomFar, type CameraVehicle } from '../../src/core/ChaseCamera'
+import { CAMERA_MODE, ChaseCamera, camMode, camClearance, camDistance, camFov, camHeight, camOffset, camZoomFar, type CameraVehicle } from '../../src/core/ChaseCamera'
 import type { Game } from '../../src/core/Game'
 import { LINK_HOLD_MOVE, LINK_HOLD_PLACED, LINK_POSE_CLEAR, LINK_POSE_HULL, LINK_POSE_STILL, linkCameraHold } from '../../src/core/linkCamera'
 import { RAPIER, initPhysics } from '../../src/core/physics'
@@ -1035,6 +1037,53 @@ describe('the link', () => {
     expect(hours).toEqual([])
   })
 
+  it('opens beside the animal on a first visit, and a reload stands where the player drove to with the ordinary camera', () => {
+    const start: MeetStart = { position: new THREE.Vector3(10, 0, 0), heading: 1, animal: { x: 0, y: 0, z: 0 } }
+    vi.stubGlobal('window', new EventTarget()); vi.stubGlobal('document', new EventTarget())
+    const address = new URLSearchParams('planet=ice&meet=yeti'), room = joinRoom('lobby', 'ice').room, disk = new Map<string, string>()
+    const storage = { getItem: (key: string) => disk.get(key) ?? null, setItem: (key: string, value: string) => { disk.set(key, value) } }
+    const terrain = { size: 2048, wrapSize: 2048, heightAt: () => 0, meetStart: () => start }
+    /** One load of the page, by the calls main.ts makes: the world, the network's arrival, then the lobby's. */
+    const load = (reloaded: boolean) => {
+      const { saved } = applyStartWorld(address, reloaded ? storage : null, () => reloaded ? 9 : 7), link = readLinkStart(address, () => {}, reloaded), at = { x: 0, y: 0, z: 0 }
+      // Joining the planet's own room gives it its own world, whatever the page drew.
+      applyPlanet('ice', canonicalSeed('ice'), { fresh: true })
+      const put = (p: { x: number; y: number; z: number }) => { at.x = p.x; at.y = p.y; at.z = p.z }
+      const player = {
+        kind: 'buggy', colors: { body: '#123456', accent: '#abcdef' }, wingsOpen: false, input: {}, teleport: put, postPhysics() {}, setColors() {}, restHeight: () => 0,
+        body: { setRotation() {}, setLinvel() {}, setAngvel() {} }, getState: () => ({ p: [at.x, at.y, at.z], q: [0, 0, 0, 1], v: [0, 0, 0], w: [0, 0, 0] }),
+      }
+      const session = new ResumeSession({ game: { input: { state: { special: false } } }, player, terrain, room, saved, storage, entrySearch: `?${address}`, toast() {} } as unknown as ConstructorParameters<typeof ResumeSession>[0])
+      const hours: number[] = [], arrive = (first: boolean) => link.orSaved(() => first && session.restoreOnEntry(true)) ? undefined : link.take(world(terrain, hours))
+      const begun = arrive(true)
+      if (begun) put(begun.position)
+      const resumed = link.orSaved(() => session.restoreOnEntry(true))
+      if (!resumed) session.retire()
+      return { at, put, session, begun, resumed, hours, again: () => arrive(false), seed: worldSeed.value }
+    }
+    try {
+      const opened = load(false)
+      expect([opened.begun, opened.resumed]).toEqual([start, false])
+      opened.put({ x: opened.at.x + 200, y: 1, z: 30 })
+      opened.session.save()
+      const back = load(true)
+      // Where it was driven to, in the same world, and nobody holds the camera or moves the sun.
+      expect(back.at).toEqual({ x: 210, y: 1, z: 30 })
+      expect([back.begun, back.resumed, back.hours, back.seed]).toEqual([undefined, true, [], opened.seed])
+      // Nor does a later arrival of that visit go to the Yetis.
+      expect(back.again()).toBeUndefined()
+      // The link opened again is a new visit, whatever this tab holds.
+      expect(load(false).begun).toBe(start)
+      // Reloaded with only another world's save, or with none: the link's own start.
+      disk.set(RESUME_KEY, JSON.stringify({ ...JSON.parse(disk.get(RESUME_KEY)!), room: joinRoom('lobby', 'mars').room }))
+      const other = load(true)
+      expect([other.begun, other.resumed, other.at.x]).toEqual([start, false, start.position.x])
+      disk.clear()
+      expect(load(true).begun).toBe(start)
+      for (const one of [opened, back, other]) one.session.dispose()
+    } finally { vi.unstubAllGlobals() }
+  })
+
   it('beats a saved position, is taken once, and sets the hour only for the visitor who opens the room', () => {
     for (const asked of ['start=40,50,270', 'meet=goat']) {
       const lines: string[] = [], hours: number[] = [], saved = vi.fn(() => true)
@@ -1680,5 +1729,37 @@ describe('the heights', () => {
     // The seven the lead named are all under the height that is met by a lens beside the animal.
     for (const name of ['prairie-dog', 'burrowing-owl', 'fennec-fox', 'jerboa', 'cottontail', 'chipmunk', 'tree-frog']) expect(meetTall(name), name).toBeLessThan(.6)
     expect(meetTall('deer')).toBeUndefined()
+  })
+})
+
+describe('another view at a link\'s first picture', () => {
+  beforeAll(initPhysics)
+
+  /** The game's camera on a vehicle at rest that faces -Z, on open ground. */
+  const parked = () => {
+    const dt = 1 / 50, world = new RAPIER.World({ x: 0, y: -9.81, z: 0 }), lens = new THREE.PerspectiveCamera(80, 1.6, .5, 2000)
+    const terrain = { heightAt: () => 0, liquidHeightAt: () => -Infinity, size: 2048 } as unknown as Terrain
+    const chase = new ChaseCamera({ camera: lens, world, input: { suspended: false } } as unknown as Game, terrain), object = new THREE.Object3D()
+    object.position.set(0, .6, 0)
+    object.updateMatrixWorld(true)
+    chase.setVehicle({ kind: 'buggy', camOffset: camOffset.def.default, object, zorb: { active: false, radius: 0 }, teleportSeq: 0, body: { isValid: () => true, linvel: () => ({ x: 0, y: 0, z: 0 }) } } as unknown as CameraVehicle)
+    chase.update(dt)
+    return { chase, lens, object, dt, end: () => { chase.dispose(); world.free() } }
+  }
+
+  it('looks out over the nose at the animal when the view key is pressed at the first picture', () => {
+    const { chase, lens, object, dt, end } = parked(), was = camMode.value, out = new THREE.Vector3()
+    try {
+      // As beside a bear: the line is off to the right of it, so that it shows left of the hull.
+      chase.holdLine(-.6)
+      chase.holdPose({ x: 1.8, y: 1.1, z: -4.6, yaw: .24, pitch: -.1, near: .1 })
+      for (let i = 0; i < 25; i++) chase.update(dt)
+      params.set(camMode.def.id, CAMERA_MODE.ride)
+      for (let i = 0; i < 3; i++) chase.update(dt)
+      lens.getWorldDirection(out)
+      expect(Math.abs(Math.atan2(out.x, -out.z))).toBeLessThan(.02)
+      expect(lens.position.distanceTo(object.position)).toBeLessThan(3)
+      expect(chase.armHeld).toBe(false)
+    } finally { params.set(camMode.def.id, was); end() }
   })
 })
