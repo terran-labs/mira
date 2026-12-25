@@ -1,5 +1,5 @@
 import { caveToHeadlights, daylightToHeadlights } from './headlightDaylight'
-import { updateShowroomLightUniforms } from '../vehicles/skins/showroomLights'
+import { showroomLights, updateShowroomLightUniforms } from '../vehicles/skins/showroomLights'
 import { RIDE_HULL_LAYER } from '../vehicles/effects/rideOverlayState'
 import { lightTwilightReadability, skyFillSaturation } from '../../shared/previewParams'
 /**
@@ -69,6 +69,7 @@ import { createFogCloudBridge } from './weather/fogBridge'
 import { type SkyShade, createSkyShade } from './weather/skyShade'
 import { type TerrainShade, createTerrainShade, landShadow, landSkylightHere, landSunlightHere } from './weather/terrainShade'
 import { applyBounce, lightSkyReflection, shadowSoftness, shadowStrength } from './lightRig'
+import { LightTurn, type Numbers } from './arch/crossingTurn'
 import { cascadeFar, cascadeNormalBias, casterHeight, lowSunShadow, shadowFloor, sunShadowFade } from './lowSunShadow'
 import { aerialDensityNow, aerialHeightNow, fogDir, fogLength, fogLighting, updateFogLighting, hazeNow, hazeTintAmount, hazeTintB, hazeTintG, hazeTintR, heightFog, weatherFog, type FogLayers } from './weather/fog'
 import { horizonHaze } from './weather/haze'
@@ -157,6 +158,12 @@ export interface Environment extends System {
   /** The hour on screen, 0 to 24: the room clock's hour (dayCycle.ts), eased across steps. */
   readonly hour: number
   resumeVisualClock(catchUp: boolean): void
+  /**
+   * World arch (#993), at a crossing. `true`: what lights the vehicle stays as it was last drawn, whatever the
+   * settings now say. `false`: the vehicle has been moved by `turn`, or will not be, and the light goes over to
+   * this world's own in half a second. It does nothing with no hold before it.
+   */
+  holdLight(on: boolean, turn?: THREE.Matrix4): void
   /** The world's fog banks (src/world/weather/fogBanks.ts), for tools and for local haze. */
   readonly fogBanks: FogBanks
   /** The scene fog's layers (weather/fog.ts), for the pass that gives the sky the same banks (weather/unifiedFog.ts). */
@@ -909,8 +916,29 @@ export function createEnvironment(
     castForPreparation()
     prepareReflections()
   }
+  // World arch (#993): the light of a crossing under way, from `holdLight` until it is this world's own.
+  let crossing: LightTurn | null = null
+  const toLight = new THREE.Vector3()
+  const litBy = (): Numbers[] => [light.color, hemi.color, hemi.groundColor, showroomLights.skyRimColor.value as THREE.Vector3]
+  const aimLight = (direction: THREE.Vector3) => {
+    light.position.copy(direction).multiplyScalar(500)
+    ;(showroomLights.sunDir.value as THREE.Vector3).copy(direction)
+  }
+  /** Over the game's own light, when all else in the frame has read that: the clouds, the fog and the land's shade follow the true sun. */
+  const showCrossing = (turn: LightTurn) => {
+    if (turn.held) game.renderer.toneMappingExposure = turn.exposure
+    const exposure = game.renderer.toneMappingExposure
+    litBy().forEach((colour, i) => { colour.fromArray(turn.colour(i, colour.toArray(), exposure)) })
+    ;(showroomLights.sunColor.value as THREE.Vector3).setFromColor(light.color)
+    // Round the camera the sun's colour is this one, not the light's own (terminatorNodes.ts).
+    light.color.toArray(terminatorLive.camLight)
+    aimLight(turn.toward(lightDirection, toLight))
+    scene.userData.headlightLevel = turn.lampsOn(scene.userData.headlightLevel ?? 0)
+  }
   const prepareReflections = () => {
     sky.updateViewLut(game.renderer)
+    // A light that is held keeps its reflections: the sky now is the one over the wrong place.
+    if (crossing?.held) return
     const elapsed = reflectionElapsed
     reflectionElapsed = 0
     reflections.update(elapsed, P.shadowQuality.value, snapReflections)
@@ -1084,6 +1112,13 @@ export function createEnvironment(
   const update = (rawDt: number) => {
     if (envDisposed) return
     const dt = Number.isFinite(rawDt) && rawDt > 0 ? rawDt : 0
+    // Where a crossing's hold ends, this world is exposed as eyes used to it would have it, and is in the reflections, at once:
+    // each on its own would pass through a glare. What lights the vehicle allows for the one, and goes over from what it was.
+    if (crossing?.next(dt)) {
+      adapted = Number.NaN
+      snapReflections = true
+    }
+    if (crossing && crossing.shown >= 1) crossing = null
     // Clouds drift downwind (src/world/weather/clouds.ts).
     advanceCloudDrift(sky.cloudOffset.value, P.cloudSpeed.value, dt, _terrain)
     const roomNow = dayNow()
@@ -2023,7 +2058,9 @@ export function createEnvironment(
       }
     }
     // The land's shadow on surfaces follows the light that casts it; nothing is swept while it is off.
-    terrainShade.cast(lightDirection, starlightOn && moon > 0 ? 0 : lightHandover(sun[1]), snapLandShadow)
+    // It comes in with the light of a crossing, and never from quite nothing: the far ground is swept in the long frame its hold ends in, not in the driver's first.
+    const shaded = crossing ? Math.max(crossing.shown, 1e-6) : 1
+    if (!crossing?.held) terrainShade.cast(lightDirection, starlightOn && moon > 0 ? 0 : lightHandover(sun[1]) * shaded, snapLandShadow)
     snapLandShadow = false
     const stabilize = lowSunShadow.value && moon <= 0
     const restoreBias = csm?.stabilizeSun && !stabilize
@@ -2073,6 +2110,7 @@ export function createEnvironment(
         sh.intensity = shadowInt
       }
     }
+    if (crossing) showCrossing(crossing)
   }
 
   let envDisposed = false
@@ -2109,6 +2147,16 @@ export function createEnvironment(
       snapReflections = true
       snapLandShadow = true
       csm?.resetCadence()
+    },
+    holdLight(on, turn) {
+      if (on) {
+        const colours = litBy().map(colour => colour.toArray())
+        crossing = new LightTurn(game.renderer.toneMappingExposure, colours, scene.userData.headlightLevel ?? 0, light.position.clone().normalize())
+        return
+      }
+      crossing?.land(turn)
+      // The vehicle may be drawn where it stands now before the next update.
+      if (crossing?.held) aimLight(crossing.toLight)
     },
     update,
     async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>): Promise<void> {

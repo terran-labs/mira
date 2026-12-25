@@ -314,7 +314,7 @@ export class WorldArch implements System {
   private turnStone(destination?: ArchDestination): void {
     const look = (RECIPE_IDS as readonly string[]).indexOf(destination?.recipe ?? '')
     if (!this.letDriveOn || !this.arch || !this.material || look < 0) return
-    this.turn = new StoneTurn(this.material, look)
+    this.turn = new StoneTurn(this.material, look, this.game.renderer.toneMappingExposure)
     this.turned = 0
   }
 
@@ -431,7 +431,7 @@ export class WorldArch implements System {
     }
     if (this.turn) {
       this.turned = turnOn(this.turned, step)
-      this.turn.show(turnShown(this.turned))
+      this.turn.show(turnShown(this.turned), this.game.renderer.toneMappingExposure)
       // Kept until the far arch stands, for if that never comes the stone goes back.
       if (this.turned >= 1 && !this.awaitingGround) this.turn = null
     }
