@@ -40,6 +40,8 @@ export interface FreshwaterLook {
   rest: number
   /** 0..1 corkscrew, back float, basking stretch or underwater peering. */
   play: number
+  /** Seconds since the otter pushed off the bank. */
+  slideTime?: number
   /** 0..1 quiet visitor curiosity. */
   curiosity: number
   /** Head turn angle toward visitor (radians). */
@@ -187,47 +189,68 @@ export function riverOtter(ctx: Coat, root: THREE.Group, scale = 1): (t: number,
   wet.finish()
 
   return (t, look) => {
-    const { rest, pace, curiosity } = look
+    const { rest, pace, curiosity, slideTime = 0 } = look
     const swim = look.submerged
     const bank = Math.max(0, 1 - swim - rest)
+    // Load the hocks, fold the forepaws backwards, then let the hind legs
+    // trail. The paws stay folded as the water takes the animal's weight.
+    const push = smooth(slideTime, 0, .43) * (1 - smooth(slideTime, .43, 1.12))
+    const launch = smooth(slideTime, .18, 1.13)
+    const slide = launch * (1 - smooth(slideTime, 7, 10))
+    const trail = smooth(slideTime, .48, 1.35) * (1 - smooth(slideTime, 6, 9))
+    const fold = swim + slide * bank
+    // The bed falls away at different rates on each lake. Let the nose go
+    // down first and roll the bend back as the chest and hips come free.
+    const dive = slide * swim
+    const chestDip = slide * smooth(swim, .07, .64)
+    const hipDip = slide * smooth(swim, .45, 1)
     // Change the amplitude with speed. Multiplying absolute time by speed would jump between strokes.
     const phase = t * (young ? 4.66 : 4.12)
-    const wave = (.36 + .64 * pace) * swim
-    const arch = bank * look.play * (.045 + .04 * Math.sin(phase))
-    hips.rotation.z = -.105 * Math.sin(phase - .8) * wave + arch
-    lumbar.rotation.z = .117 * Math.sin(phase - .22) * wave - 1.8 * arch
-    chest.rotation.z = .084 * Math.sin(phase + .9) * wave + .8 * arch
+    const stroke = swim * (1 - trail)
+    const wave = (.36 + .64 * pace) * stroke
+    const arch = bank * look.play * (.045 + .04 * Math.sin(phase)) + .073 * push
+    // Settle into the clearance used by the walking stroke. The track
+    // itself, including the height of the supporting plane, stays fixed.
+    hips.position.y = -.015 * pace / .65 * bank * slide / scale
+    hips.rotation.z = -.105 * Math.sin(phase - .8) * wave + arch - .15 * hipDip
+    lumbar.rotation.z = .117 * Math.sin(phase - .22) * wave - 1.8 * arch - .09 * chestDip
+    chest.rotation.z = .084 * Math.sin(phase + .9) * wave + .8 * arch - .14 * (chestDip - hipDip)
     for (let i = 0; i < tail.length; ++i) {
       const lag = phase - 1.35 - i * .54
-      tail[i].rotation.z = -.13 * Math.sin(lag) * wave + .037 * rest * Math.sin(lag * .48) - (i ? 0 : arch)
-      tail[i].rotation.y = (.057 + .018 * i) * Math.sin(lag * .68) * (swim + rest * .56)
+      const follow = slide * smooth(slideTime, 5 + .3 * i, 6.5 + .3 * i) * swim
+      tail[i].rotation.z = -.13 * Math.sin(lag) * wave + .037 * rest * Math.sin(lag * .48)
+        - (i ? 0 : arch) - .044 * follow
+      tail[i].rotation.y = (.057 + .018 * i) * Math.sin(lag * .68) * (stroke + rest * .56)
     }
-    const glance = look.turn * (.59 + .41 * curiosity) * (1 - 2 * rest)
-    const lift = .58 * bank - .39 * rest + .1 * curiosity + .027 * Math.sin(t * 2)
-    throat.rotation.z = .53 * lift - .048 * wave * Math.sin(phase)
-    nape.rotation.z = .39 * lift
-    skull.rotation.z = -.38 * lift + .054 * Math.sin(t * 1.67) * (rest + curiosity)
+    const glance = look.turn * (.59 + .41 * curiosity) * (1 - 2 * rest) * (1 - slide)
+    const lift = (.58 * bank - .39 * rest + .1 * curiosity + .027 * Math.sin(t * 2)) * (1 - slide)
+    const low = slide * bank
+    throat.rotation.z = .53 * lift - .048 * wave * Math.sin(phase) - .385 * low - .21 * dive
+    nape.rotation.z = .39 * lift - .13 * low - .12 * dive
+    skull.rotation.z = -.38 * lift + .31 * low + .07 * dive
+      + .054 * Math.sin(t * 1.67) * (rest + curiosity) * (1 - slide)
     throat.rotation.y = .24 * glance
     nape.rotation.y = .33 * glance
     skull.rotation.y = .43 * glance + .093 * Math.sin(t * 1.48) * rest
-    skull.rotation.x = .13 * Math.sin(t * 1.91) * (rest + curiosity)
+    skull.rotation.x = .13 * Math.sin(t * 1.91) * (rest + curiosity) * (1 - slide)
     for (const { s, front, shoulder, elbow, wrist } of legs) {
       const kick = Math.sin(phase + s * 1.17)
-      shoulder.rotation.z = front ? -1.04 * swim + .12 * rest : -.32 * swim + .14 * kick * wave
-      shoulder.rotation.x = s * (front ? .68 * rest - .28 * swim : -.09 * swim)
-      elbow.rotation.z = front ? -.77 * swim - (.34 + s * .075) * rest : .15 * swim + .22 * kick * wave
-      elbow.rotation.x = s * (front ? .25 * rest : -.22 * swim)
-      wrist.rotation.z = front ? -.49 * swim - (.45 + .09 * kick) * rest : -.16 * kick * swim
-      wrist.rotation.x = front ? 0 : s * .31 * Math.cos(phase + s) * swim
-      wrist.rotation.y = front ? s * .98 * rest : 0
-      // The lower paw comes across the sternum first, the other rests over it.
-      if (front) wrist.position.z = s * (.009 - (.016 + .005 * s) * rest)
-      // Reach just before settling. Once braced, the paws stay on the bank
-      // while the throat rises independently in front of the shoulders.
-      if (front && s > 0) {
-        const reach = bank * look.play
-        elbow.rotation.z += .45 * reach
-        wrist.rotation.z += .22 * reach
+      if (front) {
+        // Sweep around the ribs instead of through the bed. In open water
+        // the wrists turn in under the chest. On the back they cross over it.
+        const sweep = 4 * launch * (1 - launch)
+        const reach = s > 0 ? bank * look.play : 0
+        shoulder.position.y = -.028 + .019 * sweep
+        shoulder.rotation.set(s * (.68 * rest - 1.12 * sweep), -s * (.34 * stroke + .04 * trail),
+          -1.12 * fold + .12 * rest)
+        elbow.rotation.set(s * .25 * rest, 0, -.88 * fold - (.34 + s * .075) * rest + .45 * reach)
+        wrist.rotation.set(0, s * .98 * rest, -.71 * fold - (.45 + .09 * kick) * rest + .22 * reach)
+        wrist.position.z = s * (.009 - (.016 + .005 * s) * rest)
+      } else {
+        shoulder.rotation.set(-s * .09 * stroke, -s * (.12 * trail + .19 * stroke),
+          .47 * push - 1.48 * trail - .59 * stroke + .14 * kick * wave)
+        elbow.rotation.set(-s * .22 * stroke, 0, -.4 * push + 1.18 * trail + .29 * stroke + .22 * kick * wave)
+        wrist.rotation.set(s * .31 * Math.cos(phase + s) * stroke, 0, -.07 * push + .33 * trail - .16 * kick * stroke)
       }
     }
   }

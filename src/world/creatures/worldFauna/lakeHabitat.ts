@@ -93,8 +93,11 @@ function findOtterBank(home: Vec2XZ, water: number, land: Ground, survey: ShoreS
   lodges: readonly BeaverLodgeAnchor[], perch?: Vec2XZ): OtterBank | undefined {
   const start = (survey.seed * .61803398875 % 1) * TAU
   let shelf: OtterBank | undefined
-  for (let ray = 0; ray < 48; ray++) {
-    const angle = start + ray * TAU / 48
+  // Keep the original dry-shore search first. If nothing fits, a second
+  // pass between rays can find a narrow shelf on the next terrain face.
+  for (let ray = 0; ray < 96; ray++) {
+    if (ray >= 48 && shelf) break
+    const angle = start + (ray % 48 + (ray >= 48 ? .5 : 0)) * TAU / 48
     const dx = Math.cos(angle), dz = Math.sin(angle)
     for (let d = 3; d <= 18;) {
       const x = home.x + dx * d, z = home.z + dz * d
@@ -108,16 +111,18 @@ function findOtterBank(home: Vec2XZ, water: number, land: Ground, survey: ShoreS
         // Revised Alpine turf can run to the very edge. A shallow ledge
         // with dry land immediately behind it lets the pair brace there.
         if (shelf || y < water - .1 || y > water - .06) continue
-        if (!(land(x + dx * .7, z + dz * .7) > water)) continue
       } else if (y < water + .065) continue
       const gx = (land(x + .25, z) - land(x - .25, z)) * 2
       const gz = (land(x, z + .25) - land(x, z - .25)) * 2
       const grade = Math.hypot(gx, gz)
       if (!(grade <= .3 && dx * gx + dz * gz > .045)) continue
+      const ux = gz / grade, uz = -gx / grade
+      if (wet && !(land(x - uz * .7, z + ux * .7) > water)) continue
       if (perch && Math.hypot(x - perch.x, z - perch.z) < 2) continue
       if (lodges.some(l => Math.hypot(x - l.lodgeCenter.x, z - l.lodgeCenter.z) < l.lodgeRadius + 3)) continue
       if (!survey.clear(x, z, 1.1) || !survey.bare(x, z, 1.1)) continue
-      // Check both shoulders of the slide as well as the resting place.
+      // The arc offsets the animal along the contour. Measuring across the
+      // line to the log instead can look uphill into grass it never reaches.
       let usable = true
       for (let k = 0; k <= 6 && usable; ++k) {
         const u = x - dx * k * .5, v = z - dz * k * .5
@@ -125,13 +130,12 @@ function findOtterBank(home: Vec2XZ, water: number, land: Ground, survey: ShoreS
         if (!(h <= y + .03 && h >= y - .23 * k) || (k === 6 && h > water - .2)
           || !survey.bare(u, v, 1.35) || !survey.clear(u, v, 1.35)) usable = false
         for (let j = -2; j <= 2 && usable; ++j) {
-          if (survey.grassy(u + dz * j * .5, v - dx * j * .5)) usable = false
+          if (survey.grassy(u + ux * j * .5, v + uz * j * .5)) usable = false
         }
       }
       if (!usable) continue
       // Local X points along the shore, local Z uphill. Reject ridges and
       // hollows under the paws rather than balancing on one foot.
-      const ux = gz / grade, uz = -gx / grade
       for (let i = -8; i <= 5 && usable; i++) {
         for (let j = -2; j <= 2; j++) {
           const a = i * .1, b = j * .09
@@ -475,6 +479,8 @@ export interface AquaticPose {
   rest: number
   /** 0..1 barrel roll, back float, basking stretch or peering. */
   play: number
+  /** Otter only. Seconds from the push off the bank, zero on ordinary circuits. */
+  slideTime?: number
   /** False when calmly tucked out of sight inside the beaver lodge tunnel. */
   visible: boolean
 }
@@ -583,30 +589,40 @@ export interface CuriousUnderwaterGuest {
   readonly z: number
 }
 
+const angleNear = (axis: number, yaw: number) => yaw + TAU * Math.round((axis - yaw) / TAU)
+
 /** On every third circuit, follow a single curved track out of the lake,
  * stop across the slope, then follow its tangent down into the water again.
  * Only the room clock drives this. A visitor can turn the head, never start a slide. */
-function visitBank(bank: OtterBank, home: Vec2XZ, land: Ground, local: number, scale: number, pose: AquaticPose) {
+function visitBank(bank: OtterBank, home: Vec2XZ, land: Ground, local: number, scale: number,
+  swimAxis: number, pose: AquaticPose) {
   const approach = local < 20
-  const distance = approach ? (20 - local) / 19 : (local - 25) / 18
+  const sincePush = local - 25
+  const distance = approach ? (20 - local) / 19 : sincePush / 18
   const u = clamp(distance, 0, 1)
   const p = (approach ? -1 : 1) * u * smooth01(u * 9)
   const across = Math.cos(bank.yaw), along = -Math.sin(bank.yaw)
   const dx = home.x - bank.x, dz = home.z - bank.z
   // The sideways stroke carries the animal through the turn. It brakes on
   // its forepaws before the pause, and comes down the other side head first.
-  const arc = 4.5 * p * (1 - p * p)
+  // The peak offset of this cubic is 96 cm, inside the surveyed metre.
+  const arc = 2.5 * p * (1 - p * p)
+  const tangent = 2.5 * (1 - 3 * p * p)
   const x = bank.x + p * p * dx + arc * across
   const z = bank.z + p * p * dz + arc * along
-  const vx = 2 * p * dx + 4.5 * (1 - 3 * p * p) * across
-  const vz = 2 * p * dz + 4.5 * (1 - 3 * p * p) * along
+  const vx = 2 * p * dx + tangent * across
+  const vz = 2 * p * dz + tangent * along
   const yaw = Math.atan2(-vz, vx)
   const blend = 1 - smooth01((u - .72) / .28)
   if (!blend) return
   pose.x = lerp(pose.x, x, blend)
   pose.z = lerp(pose.z, z, blend)
-  const turn = yaw - pose.yaw
-  pose.yaw += Math.atan2(Math.sin(turn), Math.cos(turn)) * blend
+  // A shortest turn chosen afresh each frame reverses when the two paths
+  // point opposite ways. Unwrap each tangent about its own fixed axis.
+  // The figure eight never heads directly away from its cross-log axis,
+  // and each half of the bank arc stays on one side of the contour.
+  const shoreAxis = angleNear(swimAxis, bank.yaw + (approach ? -.5 : .5) * Math.PI)
+  pose.yaw = lerp(angleNear(swimAxis, pose.yaw), angleNear(shoreAxis, yaw), blend)
 
   const bed = land(pose.x, pose.z)
   const lift = (.096 * scale + .002) / Math.cos(bank.roll)
@@ -633,6 +649,7 @@ function visitBank(bank: OtterBank, home: Vec2XZ, land: Ground, local: number, s
   pose.roll = lerp(pose.roll, roll, brace)
   pose.pace = lerp(pose.pace, .65 * running, blend)
   pose.play = lerp(pose.play, approach ? running : 0, blend)
+  pose.slideTime = Math.max(0, sincePush)
   pose.submerged = 1 - brace
 }
 
@@ -746,8 +763,9 @@ export function evaluateRiverOtterPose(
   out.pace = clamp(aSpeed / 0.24 * (0.75 + 0.25 * (1 - backFloat)), 0.12, 1)
   out.rest = backFloat
   out.play = Math.max(corkscrew, backFloat * 0.85, curiousBlend)
+  out.slideTime = 0
   out.visible = true
-  if (bank) visitBank(bank, home, land, localT, safeScale, out)
+  if (bank) visitBank(bank, home, land, localT, safeScale, Math.atan2(ax, az), out)
   return out
 }
 
