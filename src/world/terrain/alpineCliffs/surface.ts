@@ -1,8 +1,8 @@
 import { Fn, If, color, diffuseColor, dot, float, mix, positionView, positionViewDirection, smoothstep, vec3, vec4 } from 'three/tsl'
 import { fastFractalNoise3, fastNoise3 } from '../../../core/shaderF16'
-import { nightFaceLevel, nightFaceLight, nightLightCounted, openGroundMinimumRadiance, openGroundMinimumRise, openGroundMinimumShape } from '../caves/skyAccessNodes'
+import { nightFaceLevel, nightFaceLight, openGroundMinimumRadiance, openGroundMinimumRise, openGroundMinimumShape } from '../caves/skyAccessNodes'
 import { CAVE_MIN_EDGE } from '../caves/skyAccessParams'
-import { dimReflectance } from '../../sky/dimLightNodes'
+import { dimReflectance, nightFaceForm } from '../../sky/dimLightNodes'
 import type { GroundNode } from '../material'
 
 /**
@@ -14,8 +14,8 @@ import type { GroundNode } from '../material'
  * (light.nightGroundRelief), so ground the night leaves black keeps its colour and
  * its light and dark instead of becoming one flat sheet. Paler ground never comes out
  * darker than darker ground on the same slope, and the extra falls as starlight does, so
- * hills and rock keep their shape. A cliff takes none of that extra and keeps part of its own light above
- * the minimum instead (light.nightFaceShape, #1156). The same arithmetic as nightMinimumShare (skyAccessParams.ts).
+ * hills and rock keep their shape. On a cliff the minimum follows the night's light and the rock's paint in place
+ * of the eye's angle (nightFaceForm, #1156), so strata show and it never flattens into a cut-out. The same arithmetic as nightMinimumShare (skyAccessParams.ts).
  * Plants call this too, so a blade takes the minimum of the ground it stands on. Nothing
  * runs by day: the radiance is 0.
  * A material that adds this itself sets `userData.ownNightMinimum`, or the sky light
@@ -31,14 +31,15 @@ export function outdoorMinimum(viewNormal: GroundNode) {
       const own = vec3(diffuseColor.rgb).toVar()
       const reflectance = dot(own, weights).toVar()
       const light = nightFaceLight(viewNormal).toVar()
-      const lit = dimReflectance(own).mul(light).div(minLum.mul(form))
-      const level = nightFaceLevel(viewNormal).toVar()
-      const share = openGroundMinimumRise(reflectance, level, light).sub(lit.mul(nightLightCounted(level))).max(0)
+      const paint = dimReflectance(own).toVar()
+      const face = mix(form, nightFaceForm(paint, light), openGroundMinimumShape.z.mul(float(1).sub(nightFaceLevel(viewNormal)))).toVar()
+      const lit = paint.mul(light).div(minLum.mul(face))
+      const share = openGroundMinimumRise(reflectance, viewNormal, light).sub(lit).max(0)
       // Both hues at unit luminance, so the mix changes colour and not brightness. A near-black
       // surface has no hue worth scaling up: it keeps the cool tint.
       const cool = openGroundMinimumRadiance.div(minLum)
       const hue = mix(cool, own.div(reflectance.max(1e-4)).min(vec3(3)), openGroundMinimumShape.x.mul(smoothstep(0.002, 0.012, reflectance)))
-      out.assign(hue.mul(minLum).mul(form).mul(share))
+      out.assign(hue.mul(minLum).mul(face).mul(share))
     })
     return out
   })()

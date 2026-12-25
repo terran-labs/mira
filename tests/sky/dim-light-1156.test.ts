@@ -9,7 +9,7 @@
 import { describe, expect, it } from 'vitest'
 import { DIM_FROM, dimAlbedo, dimAmount, dimGain, dimShown, lightDimContrast } from '../../src/world/sky/dimLight'
 import { groundReference } from '../../src/world/lightRig'
-import { caveMinimum, exposedForShown, nightGroundMinimum, nightLightOnFace, openGroundTarget, shownFor } from '../../src/world/terrain/caves/skyAccessParams'
+import { CAVE_MIN_EDGE, caveMinimum, exposedForShown, nightFormOnFace, nightGroundMinimum, nightLightOnFace, openGroundTarget, shownFor } from '../../src/world/terrain/caves/skyAccessParams'
 import { BIOME_LOOKS, gradeFor } from '../../src/fx/post/looks'
 import { postToneMap } from '../../src/fx/post/params'
 import { luminance } from '../../src/world/sky/skyMath'
@@ -85,8 +85,12 @@ describe('dim light keeps every kind of surface in the same scene', () => {
         // A boulder or a base takes the minimum as light on its paint: paint paler than the ground shows it whole.
         const ref = groundReference(Object.keys(BIOME_LOOKS).indexOf(name))
         if (paint * dimGain(paint, ref, setting) < ref) continue
-        const standing = dimShown(paint, nightLightOnFace(up, toKey, sky, bounce, key), need, ref, setting)
+        const here = nightLightOnFace(up, toKey, sky, bounce, key), level = nightLightOnFace(1, lowKey, sky, bounce, key)
+        const stands = (light: number) => dimShown(paint, light, need, ref, setting, nightFormOnFace(paint * dimGain(paint, ref, setting) / ref * light / level) / CAVE_MIN_EDGE)
+        const standing = stands(here)
         expect(shownFor(standing, g, tone), `${name}, standing, paint ${paint}, face ${up} ${toKey}`).toBeGreaterThanOrEqual(target - 0.5 / 255)
+        // The bug this catches: a boulder's or a wall's whole dark side brought up to one flat tone.
+        if (up <= 0 && toKey < 0) expect(standing, `${name}, more light shows, paint ${paint}, face ${up} ${toKey}`).toBeGreaterThan(stands(here * 0.7))
       }
     }
   })

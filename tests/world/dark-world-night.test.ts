@@ -9,7 +9,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { LAMP_DARK_GAIN_MAX, headlightDarkGround, lampGroundGain } from '../../src/vehicles/effects/lampDarkGround'
-import { NIGHT_RELIEF_FACE_MAX, caveMinimum, caveMinimumShown, nightFaceShape, nightGroundMinimum, nightGroundRelief, nightKeptOnFace, nightGroundShown, nightLightOnFace, nightMinimumShare, nightReliefOnFace, openGroundTarget } from '../../src/world/terrain/caves/skyAccessParams'
+import { CAVE_MIN_EDGE, NIGHT_RELIEF_FACE_MAX, caveMinimum, caveMinimumShown, nightFormOnFace, nightGroundMinimum, nightGroundRelief, nightGroundShown, nightLightOnFace, nightMinimumShare, nightReliefOnFace, openGroundTarget } from '../../src/world/terrain/caves/skyAccessParams'
 import { BIOME_LOOKS, LOOKS, gradeFor, type Look } from '../../src/fx/post/looks'
 import { DIM_GROUND_PART, dimGain, lightDimContrast } from '../../src/world/sky/dimLight'
 
@@ -86,12 +86,12 @@ describe('open ground at night never goes black, and stays above the caves', () 
   it('keeps that order under the dusk rule and in the shadow of a hill', () => {
     const part = Number(lightDimContrast.def.default) * DIM_GROUND_PART
     for (const relief of [0, nightGroundRelief.def.default, nightGroundRelief.def.max as number]) {
-      for (const starlight of [0, 2.3, 6, 20, 60]) for (const skyShare of [0, 0.3, 0.7, 1]) for (const face of [0, 0.4, 1, NIGHT_RELIEF_FACE_MAX]) for (const kept of [0, nightFaceShape.def.default, 1]) {
+      for (const starlight of [0, 2.3, 6, 20, 60]) for (const skyShare of [0, 0.3, 0.7, 1]) for (const face of [0, 0.4, 1, NIGHT_RELIEF_FACE_MAX]) {
         let last = 0
         for (let reflectance = 0; reflectance <= 0.9; reflectance += 0.01) {
           const lit = reflectance * dimGain(reflectance, 0.1, part) * starlight
-          const shown = nightGroundShown(reflectance, lit, skyShare, relief, face, kept)
-          expect(shown, `relief ${relief}, starlight ${starlight}, sky ${skyShare}, face ${face}, kept ${kept}, reflectance ${reflectance.toFixed(2)}`).toBeGreaterThanOrEqual(last - 1e-9)
+          const shown = nightGroundShown(reflectance, lit, skyShare, relief, face)
+          expect(shown, `relief ${relief}, starlight ${starlight}, sky ${skyShare}, face ${face}, reflectance ${reflectance.toFixed(2)}`).toBeGreaterThanOrEqual(last - 1e-9)
           last = shown
         }
       }
@@ -112,16 +112,16 @@ describe('open ground at night never goes black, and stays above the caves', () 
     expect(nightMinimumShare(0.4, 0, nightGroundRelief.def.default, 0)).toBe(1)
   })
 
-  // The bug this catches (#1156): the minimum filling every steep face short of it to the same tone. A cliff beside
-  // the arrival base lost its strata at midnight and stood as a flat cut-out.
-  it('keeps light and shade on a cliff the night lights less than the minimum, and leaves level ground alone', () => {
-    const relief = nightGroundRelief.def.default, shape = nightFaceShape.def.default
-    const shown = (up: number, lit: number) => nightGroundShown(0.2, lit, 1, relief, nightReliefOnFace(up, lit, 1), nightKeptOnFace(up, shape))
-    expect(shown(0, 0), 'a face with no light keeps the minimum').toBe(1)
-    let last = shown(0, 0)
-    for (let lit = 0.1; lit <= 3; lit += 0.1) { const now = shown(0, lit); expect(now, `cliff, light ${lit.toFixed(1)}`).toBeGreaterThan(last); last = now }
-    expect(nightKeptOnFace(1, shape)).toBe(0)
-    // From cliff to level the same light never falls under the minimum, so the handover shows no dark band.
-    for (const lit of [0, 0.3, 0.8, 1]) for (let up = 0; up <= 1; up += 0.02) expect(shown(up, lit)).toBeGreaterThanOrEqual(1)
+  // The bug this catches (#1156): the minimum bringing every steep face to the same tone. A cliff beside the arrival
+  // base lost its strata at midnight and stood as a flat cut-out, though ledges caught more starlight than the rest.
+  it('keeps ledges and pale strata lighter on a cliff the night lights less than the minimum, never under it', () => {
+    // Radiance of the facing-on minimum 1, so its edge-on share is what shows as the setting.
+    const shown = (paint: number, light: number) => Math.max(paint * light, nightFormOnFace(paint * light / 0.1))
+    expect(shown(0, 0)).toBe(CAVE_MIN_EDGE)
+    // Alpine's night, as a multiple of level ground's: a wall turned away, a ledge on it, a wall the key grazes.
+    for (const paint of [0.05, 0.1, 0.2]) expect(shown(paint, 0.34)).toBeGreaterThan(shown(paint, 0.27))
+    for (const light of [0.27, 0.6]) expect(shown(0.2, light)).toBeGreaterThan(shown(0.1, light) * 1.1)
+    let last = 0
+    for (let light = 0; light < 30; light += 0.05) { const now = shown(0.2, light); expect(now).toBeGreaterThanOrEqual(last); expect(now).toBeGreaterThanOrEqual(CAVE_MIN_EDGE); last = now }
   })
 })

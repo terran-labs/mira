@@ -79,15 +79,17 @@ export const nightGroundRelief = defineParam({
   default: 0.55, min: 0, max: 2, step: 0.05,
 })
 /**
- * How much of the night's own light a steep face keeps on top of the minimum (#1156). The minimum used to fill
- * every face short of it to the same tone, so a cliff turned from the starlight lost its strata and stood as a flat
- * cut-out. Only faces too steep for the relief take it, so level ground stays at the night the owner chose. 0 is
- * the plain minimum. A face with no light on it still shows the minimum, never less.
+ * How much the night minimum follows the light and the paint on a steep face (#1156). By the eye's angle alone every
+ * wall turned to the player came up to one even tone: a cliff beside the arrival base lost its strata at midnight and
+ * stood as a flat cut-out. 1 shapes the minimum fully (nightFormOnFace), 0 leaves it to the eye's angle. Level ground
+ * does not take it, and no face shows less than light.nightGroundMinimum.
  */
 export const nightFaceShape = defineParam({
-  id: 'light.nightFaceShape', label: 'Cliffs at night: how much of their own light and shade they keep above the minimum', group: 'Light', scope: 'client',
-  default: 0.5, min: 0, max: 1, step: 0.05,
+  id: 'light.nightFaceShape', label: 'Cliffs and boulders at night: how much of their light and shade the minimum keeps', group: 'Light', scope: 'client',
+  default: 1, min: 0, max: 1, step: 0.05,
 })
+/** The most a steep face counts as lit, as a multiple of the world's ground lying level under the same night. */
+export const NIGHT_FORM_MAX = 1.5
 /**
  * The reflectance (luminance) over which the relief rises from none to all of it: dark humus to pale turf.
  * Measured on the owner's Alpine meadow, turf and blades lie between 0.034 and 0.104 and its rock above 0.17.
@@ -119,27 +121,17 @@ export function nightReliefOnFace(up: number, light: number, level: number): num
 }
 
 /**
- * The share of its own light a face keeps above the minimum (#1156): `shape` on a cliff, none on level ground, and
- * the change between them exactly where the relief above gives out, so a slope has no band where the two meet.
- */
-export function nightKeptOnFace(up: number, shape: number): number {
-  const t = Math.min(1, Math.max(0, (up - NIGHT_RELIEF_UP_FROM) / (NIGHT_RELIEF_UP_TO - NIGHT_RELIEF_UP_FROM)))
-  return Math.min(1, Math.max(0, shape)) * (1 - t * t * (3 - 2 * t))
-}
-
-/**
  * The open ground's night minimum for a surface, as a multiple of the minimum's own luminance: what the
  * shader adds (alpineCliffs/surface.ts outdoorMinimum), and the tests read.
  * `reflectance` is the surface's luminance, `lit` what the night's own light already shows of it as a
  * share of the minimum. Never under `1 - lit` for any surface: the darkest ground keeps the full minimum.
  * What shows, `lit` and this together, never falls as the ground gets paler. A share that faded with `lit`
  * did: a pale streak came out darker than the turf round it, inside a bright rim.
- * `face` is the share of the relief this face takes (nightReliefOnFace), 1 on level ground. `kept` is the share of
- * its own light it keeps on top (nightKeptOnFace), 0 on level ground.
+ * `face` is the share of the relief this face takes (nightReliefOnFace), 1 on level ground.
  */
-export function nightMinimumShare(reflectance: number, lit: number, relief: number, face = 1, kept = 0): number {
+export function nightMinimumShare(reflectance: number, lit: number, relief: number, face = 1): number {
   const t = Math.min(1, Math.max(0, (reflectance - NIGHT_RELIEF_FROM) / (NIGHT_RELIEF_TO - NIGHT_RELIEF_FROM)))
-  return Math.max(0, 1 + Math.max(0, relief) * Math.max(0, face) * t * t * (3 - 2 * t) - (1 - kept) * Math.max(0, lit))
+  return Math.max(0, 1 + Math.max(0, relief) * Math.max(0, face) * t * t * (3 - 2 * t) - Math.max(0, lit))
 }
 
 /**
@@ -148,10 +140,9 @@ export function nightMinimumShare(reflectance: number, lit: number, relief: numb
  * given back (sky/dimLightNodes.ts dimMinimumLight). What is given back must rise with the ground's paleness as
  * the minimum does, or a pale streak in shade comes out darker than the turf beside it (#1035).
  */
-export function nightGroundShown(reflectance: number, lit: number, skyShare: number, relief: number, face = 1, kept = 0): number {
+export function nightGroundShown(reflectance: number, lit: number, skyShare: number, relief: number, face = 1): number {
   const here = lit * skyShare, need = nightMinimumShare(reflectance, 0, relief, face)
-  const filled = (light: number) => Math.min((1 - kept) * light, need)
-  return here + nightMinimumShare(reflectance, lit, relief, face, kept) + filled(lit) - filled(here)
+  return here + nightMinimumShare(reflectance, lit, relief, face) + Math.min(lit, need) - Math.min(here, need)
 }
 
 /** The open-ground minimum is held at least this many times the cave minimum, so caves stay darker. */
@@ -169,6 +160,16 @@ export function openGroundTarget(open: number, cave: number): number {
  */
 export function nightLightOnFace(up: number, toKey: number, sky: number, bounce: number, key: number): number {
   return Math.max(0, (sky + bounce) / 2 + up * (sky - bounce) / 2) + key * Math.max(0, toKey)
+}
+
+/**
+ * The minimum on a steep face as a share of the facing-on minimum (#1156), in place of the eye's angle: CAVE_MIN_EDGE,
+ * which shows as the setting, where neither light nor paint reaches, and more the more the night shows of the face.
+ * `shown` is what the night's own light shows of it, as a multiple of the world's ground lying level. It rises with
+ * the light and with paler paint alike, so ledges and strata keep their order.
+ */
+export function nightFormOnFace(shown: number): number {
+  return CAVE_MIN_EDGE + (1 - CAVE_MIN_EDGE) * Math.min(NIGHT_FORM_MAX, Math.max(0, shown))
 }
 
 /** Cool tint of the minimum (about unit luminance): moonlit rather than warm, so it never reads as a lamp. */

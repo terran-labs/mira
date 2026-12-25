@@ -430,17 +430,15 @@ const nightUpU: N = uniform(nightUpValue).setGroup(renderGroup).onRenderUpdate((
 })
 /** How level a face is, 0 on a cliff and 1 from the angle where ground takes the whole relief. */
 export const nightFaceLevel = (n: N): N => smoothstep(NIGHT_RELIEF_UP_FROM, NIGHT_RELIEF_UP_TO, dot(n, nightUpU))
-/** What is left to count of a face's own light when the minimum is filled up: nightKeptOnFace, as 1 less it. */
-export const nightLightCounted = (level: N): N => float(1).sub(openGroundMinimumShape.z.mul(float(1).sub(level)))
 /**
  * How many times the ground's night minimum a surface takes: 1 on the darkest, more on paler ground (#1035), and
  * the more only as the night's light falls on the face (`light`, its nightFaceLight), so cliffs and the far sides of
  * boulders and dunes keep their shade. The same arithmetic as nightReliefOnFace and nightMinimumShare
  * (skyAccessParams.ts). The minimum the ground emits and the part a hill's shadow gives back (sky/dimLightNodes.ts)
- * must both use this, or pale ground in shade comes out darker than turf. `level` is the face's nightFaceLevel.
+ * must both use this, or pale ground in shade comes out darker than turf.
  */
-export const openGroundMinimumRise = (reflectance: N, level: N, light: N): N => {
-  const face = light.add(NIGHT_RELIEF_LEAST).div(nightGroundLightU.add(NIGHT_RELIEF_LEAST)).min(NIGHT_RELIEF_FACE_MAX).mul(level)
+export const openGroundMinimumRise = (reflectance: N, n: N, light: N): N => {
+  const face = light.add(NIGHT_RELIEF_LEAST).div(nightGroundLightU.add(NIGHT_RELIEF_LEAST)).min(NIGHT_RELIEF_FACE_MAX).mul(nightFaceLevel(n))
   return openGroundMinimumShape.y.mul(smoothstep(NIGHT_RELIEF_FROM, NIGHT_RELIEF_TO, reflectance)).mul(face).add(1)
 }
 /** 1 while the directional light is the starlight key, 0 while it is the sun. */
