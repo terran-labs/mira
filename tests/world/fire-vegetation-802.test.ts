@@ -47,7 +47,14 @@ describe('Fire vegetation (#802)', () => {
     const liquid = (x: number, z: number) => lavaSurfaceAt(lava, x, z, 0)
     const sites = fireSites(sampler, liquid, banks)
     expect(new Set(sites.map((s) => s.kind))).toEqual(new Set(species))
-    expect(sites).toEqual(fireSites(sampler, liquid, banks))
+    // Asked with banks of its own each time: a list already worked out for the same lava is only handed over.
+    const afresh = (margin?: number) => fireSites(sampler, liquid, { ...banks }, margin)
+    expect(sites).toEqual(afresh())
+    // Plants somebody keeps farther from the lava are not the ones the animals plan by.
+    const wider = fireSites(sampler, liquid, banks, 9)
+    expect(wider).toEqual(afresh(9))
+    expect(wider).not.toEqual(sites)
+    expect(fireSites(sampler, liquid, banks)).toEqual(sites)
     const occupied = structuralOccupancy(data)
     const pads = [...data.layout.spawns, materializationPointOf(sampler)]
     const hit = { distance: 0, dirX: 0, dirZ: 0, surface: 0 }
