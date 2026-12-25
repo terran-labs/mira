@@ -101,8 +101,8 @@ describe('the shade table in the sky\'s shader', () => {
 /** A renderer that draws nothing: every method it is asked for answers null, but those given it. */
 const renderer = (given: Record<string, unknown> = {}) => new Proxy({ autoClear: true, ...given } as Record<string | symbol, unknown>, { get: (own, name) => name in own ? own[name] : () => null }) as unknown as THREE.WebGPURenderer
 /** The kinds of value the sky itself hands over (AlienSkyMesh). A tint is a vector: a colour has no x, y or z, and a table is not drawn from what is not a number. */
-const table = (kind: SkyTableKind) => new SkyViewLut({
-  sunDirection: { value: new THREE.Vector3(0.5, 0.5, 0.7).normalize() },
+const table = (kind: SkyTableKind, sun = new THREE.Vector3(0.5, 0.5, 0.7).normalize()) => new SkyViewLut({
+  sunDirection: { value: sun },
   mieDirectionalG: { value: 0.76 },
   mieParams: { value: new THREE.Vector4(1, 1, 1, 1) },
   glowTint: { value: new THREE.Vector3(1, 1, 1) },
@@ -174,7 +174,9 @@ describe('the shade table on a drive', () => {
     atmoLive.on = 1
     Object.assign(atmoShade, { table: 1, blend: 1, camX: 0, camZ: 0 })
     setAtmoShadeMaps(map, cover)
-    const t = table('shade')
+    // Driving east or west turns the sun, a whole turn to a tile (sun.spatialScale), and with it all that is worked out from it.
+    const high = new THREE.Vector3(0.3, 0.8, 0.5).normalize(), sun = high.clone(), axis = new THREE.Vector3(0, 0, 1), floor = atmoShade.skyFloor
+    const t = table('shadedSky', sun)
     /** Where the camera stood when each row was last drawn. */
     const drawnAt = new Array<number>(SKY_VIEW_LUT_HEIGHT).fill(NaN)
     const update = () => {
@@ -192,6 +194,8 @@ describe('the shade table on a drive', () => {
       for (const pace of [0.05, 0.5, 2]) {
         for (let frame = 0; frame < 50; frame++) {
           atmoShade.camX += pace
+          sun.copy(high).applyAxisAngle(axis, atmoShade.camX * 2 * Math.PI / 2048)
+          atmoShade.skyFloor = floor + 0.3 * sun.y
           expect(update(), `${pace} m a frame`).toBeLessThanOrEqual(SKY_VIEW_LUT_HEIGHT / SHADE_TABLE_BANDS)
         }
         for (let frame = 0; frame < 2 * SHADE_TABLE_BANDS; frame++) update()

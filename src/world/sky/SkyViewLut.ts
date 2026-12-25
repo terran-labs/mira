@@ -99,11 +99,20 @@ export const SHADE_TABLE_MOVE = 0.5
 export const SHADE_TABLE_BANDS = 4
 /** A camera this far, metres, from where the bands began has cut, not driven: a whole soft edge. The table is drawn whole. */
 export const SHADE_TABLE_CUT = 36
-/** The sky's own state may drift this many times its tolerance inside one round of bands: 2 m of height, half a degree of sun. */
-const SKY_DRIFT = 4
-const SHADE_STATE_FLOATS = 17, SHADE_CAM_X = 2, SHADE_CAM_Z = 3, SHADE_BLEND = 11
+/**
+ * What the sky's own state may change by inside one round of bands and still be a drive: metres of height (or 2% of it), which moves
+ * the horizon the rows are laid out from, and the turn of the sun or a neighbouring world, as a length. Driving east or west turns the
+ * sun 0.003 a metre on a 2 km world, so this is 10 m of it. The shade's own sweeps are up to 16 m or a third of a degree behind anyway.
+ */
+const SKY_CLIMB = 2, SKY_TURN = 0.032
+const SKY_HEIGHTS = [2, 6], SKY_TURNS = [14, 15, 16, 40, 41, 42]
+/** Those that follow from the height and the sun, so are held by the limits on those two: brightness, tints, grading, dust, the sun's path and the glow at night. */
+const SKY_FOLLOWS = [4, 18, 19, 20, 21, 22, 23, 24, 27, 28, 29, 33, 34, 35, 36, 37, 38, 39]
+const SHADE_STATE_FLOATS = 17, SHADE_CAM_X = 2, SHADE_CAM_Z = 3
+/** The glide between two sweeps, the sky's floor (it follows the sun) and the spread of day and night (it follows the height): a drift however far they go. */
+const SHADE_BLEND = 11, SHADE_FLOOR = 9, SHADE_FOLLOWS = [SHADE_BLEND, SHADE_FLOOR, 16]
 /** Those that glide with the sun or the weather, the change in them that is worth a redraw (under half a grey level), and the most that is still a glide. */
-const SHADE_GLIDES = [0, 6, 9, 10], SHADE_GLIDE_LEAST = 0.002, SHADE_GLIDE_MOST = 0.02
+const SHADE_GLIDES = [0, 6, SHADE_FLOOR, 10], SHADE_GLIDE_LEAST = 0.002, SHADE_GLIDE_MOST = 0.02
 /** Those that change with a sweep: its ceilings and the map's version. It is shown at the start of a glide, so the shade itself does not jump. */
 const SHADE_SWEPT = [4, 5, 13]
 
@@ -143,8 +152,8 @@ function shadeChange(s: Float64Array, prev: Float64Array): 'none' | 'drift' | 'j
       if (!(diff < SHADE_TABLE_CUT)) return 'jump'
     } else if (SHADE_GLIDES.includes(i)) {
       if (diff <= SHADE_GLIDE_LEAST) continue
-      if (!(diff <= SHADE_GLIDE_MOST)) return 'jump'
-    } else if (i !== SHADE_BLEND && !(SHADE_SWEPT.includes(i) && s[SHADE_BLEND] < 1)) return 'jump'
+      if (!(diff <= SHADE_GLIDE_MOST || SHADE_FOLLOWS.includes(i))) return 'jump'
+    } else if (!SHADE_FOLLOWS.includes(i) && !(SHADE_SWEPT.includes(i) && s[SHADE_BLEND] < 1)) return 'jump'
     change = 'drift'
   }
   return change
@@ -206,19 +215,29 @@ export function captureSkyViewState(
   out[42] = psOn ? atmoLive.planetshineDir[2] : 0
 }
 
-/** True when `s` is within sub-texel tolerance of `prev`, or `slack` times it, so the cached Sky-View LUT can be reused. */
-export function skyViewStateMatches(s: Float64Array, prev: Float64Array, slack = 1): boolean {
+/** True when `s` is within sub-texel tolerance of `prev` so the cached Sky-View LUT can be reused. */
+export function skyViewStateMatches(s: Float64Array, prev: Float64Array): boolean {
   for (let i = 0; i < SKY_VIEW_STATE_FLOATS; i++) {
     if (s[i] === prev[i]) continue
     const diff = Math.abs(s[i] - prev[i])
     // Sub-texel continuous driving drift: 0.5 m (or 0.5%) altitude change is <0.07% of atmosphere height,
     // 0.002 sun/planetshine-dir change is ~0.11 deg (1/16th of a 192-wide azimuth texel), and 0.15% scale/tint
     // delta is below display perception. Immediate re-render still fires on slider drags, time jumps, or climbs.
-    if ((i === 2 || i === 6) && diff <= slack * Math.max(0.5, Math.abs(prev[i]) * 0.005)) continue
-    if (i === 4 && diff <= slack * Math.max(1e-4, Math.abs(prev[4]) * 0.0015)) continue
-    if ((i === 14 || i === 15 || i === 16 || i === 24 || (i >= 40 && i <= 42)) && diff <= slack * 0.002) continue
-    if (i >= 18 && i <= 23 && diff <= slack * 0.0015) continue
+    if ((i === 2 || i === 6) && diff <= Math.max(0.5, Math.abs(prev[i]) * 0.005)) continue
+    if (i === 4 && diff <= Math.max(1e-4, Math.abs(prev[4]) * 0.0015)) continue
+    if ((i === 14 || i === 15 || i === 16 || i === 24 || (i >= 40 && i <= 42)) && diff <= 0.002) continue
+    if (i >= 18 && i <= 23 && diff <= 0.0015) continue
     return false
+  }
+  return true
+}
+
+/** Whether the sky has changed since `prev` only as a drive changes it, so a shaded table may follow it in bands. */
+function skyDrifted(s: Float64Array, prev: Float64Array): boolean {
+  for (let i = 0; i < SKY_VIEW_STATE_FLOATS; i++) {
+    if (s[i] === prev[i] || SKY_FOLLOWS.includes(i)) continue
+    const most = SKY_HEIGHTS.includes(i) ? Math.max(SKY_CLIMB, Math.abs(prev[i]) * 0.02) : SKY_TURNS.includes(i) ? SKY_TURN : 0
+    if (!(Math.abs(s[i] - prev[i]) <= most)) return false
   }
   return true
 }
@@ -421,7 +440,7 @@ export class SkyViewLut {
         this.stats.skips++
         return
       }
-      whole = !shaded || change === 'jump' || !skyViewStateMatches(s, this.lastState, SKY_DRIFT)
+      whole = !shaded || change === 'jump' || !skyDrifted(s, this.lastState)
     }
     const band = whole ? 0 : this.band, rows = whole ? SKY_VIEW_LUT_HEIGHT : SKY_VIEW_LUT_HEIGHT / SHADE_TABLE_BANDS
 
