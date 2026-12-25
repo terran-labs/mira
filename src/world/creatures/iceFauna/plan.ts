@@ -425,9 +425,13 @@ function planFoxes(world: IceWorld, files: readonly PenguinFile[], index: number
 
 /** A clear strip from the lip to both resting places. The lead planner already
  * keeps the shore well away from roads, route anchors, pads and bases. */
-function byBreathingHole(world: IceWorld, files: PenguinFile[], crossings: readonly LeadCrossing[], seals: SealMember[]) {
+function byBreathingHole(world: IceWorld, files: PenguinFile[], foxes: FoxRound[], crossings: readonly LeadCrossing[], seals: SealMember[]) {
   const { leads, size } = world
   if (!leads?.count) return
+  // Foxes follow the file home, then leave it for a circuit of their
+  // own. Keep the seal clear of the whole circuit, including the pounces.
+  const routes = files.flatMap(file => [file.up, file.slide, file.back])
+  for (const fox of foxes) routes.push(fox.route)
   const { caps } = leads
   const point = { x: 0, z: 0, hx: 0, hz: 0, edge: 0, open: 0 }
   const first = hash2(0, 0, world.seed) % leads.count
@@ -454,10 +458,10 @@ function byBreathingHole(world: IceWorld, files: PenguinFile[], crossings: reado
       // Reserve both the queue and the walk to either bank, and the
       // gathering places and wide turns of the files on land.
       if (crossings.some(c => !free(c.mx, c.mz, c.r + 34))) continue
-      if (files.some(file => [file.up, file.slide, file.back].some(({ pts }) => {
+      if (routes.some(({ pts }) => {
         for (let j = 0; j < pts.length; j += 3) if (!free(pts[j], pts[j+2], 16)) return true
         return false
-      }))) continue
+      })) continue
       if (seals.some(s => !free(...s.a, 13) || !free(...s.b, 13))) continue
       let ok = true
       for (let d = .5; d <= 9.5 && ok; d += .5) {
@@ -493,7 +497,7 @@ export function planIce(world: IceWorld, crossings: readonly LeadCrossing[] = []
     if (r) foxes.push(r)
   }
   const seals = planSeals(world, near)
-  const shore = byBreathingHole(world, files, crossings, seals)
+  const shore = byBreathingHole(world, files, foxes, crossings, seals)
   if (shore) {
     // Keep the other animals, their sizes and their clocks where they were.
     if (seals.length) Object.assign(seals[seals.length - 1], shore)
