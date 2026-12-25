@@ -727,7 +727,7 @@ async function main(): Promise<void> {
   /** Where the location switch's changes go: the room joined now (set in join). */
   let shareTo: ((on: boolean) => void) | null = null
   let sessionResume: ResumeSession | undefined
-  /** The page's first fresh arrival has been placed: its link's hour no longer applies (#1004). */
+  /** The page's first arrival has been placed, or its saved place restored: its link's hour no longer applies (#1004). */
   let linkHourSpent = false
   const linkKeepsHour = () => !linkHourSpent && (query.has('world') || query.has('time') || query.has('autoplay'))
   /** What the page's link invited the player to, until their first arrival (#1004). */
@@ -981,6 +981,8 @@ async function main(): Promise<void> {
     if (first && linkHold) sessionNetwork?.placeAsCoverLifts()
     preparedArrival = true
     if (first && linkStart.orSaved(() => sessionResume?.restoreOnEntry(true) === true)) {
+      // The restored place keeps its own hour: the link's no longer applies to a planet picked later (#1004).
+      linkHourSpent = true
       shell.entryTint(saved?.colors)
       return
     }

@@ -543,6 +543,9 @@ export class NetClient implements System {
     expected: Set<number>
     seen: Set<number>
     occupants: MaterializationOccupant[]
+    /** This arrival followed an invite, and was given a seat on the day side (daylightSeat). */
+    invited: boolean
+    seated: boolean
     /** Milliseconds waited so far, and when that was last counted (padWaitOver). */
     waited: number
     counted: number
@@ -3051,7 +3054,7 @@ export class NetClient implements System {
     // A link to an animal starts beside it, and has set its own hour there (world/linkStart.ts).
     const start = this.askedStart(occupants), landing = start ?? this.landingPad()
     this.arriveByDaylight(landing.position.x, { ownHour: start !== undefined })
-    const pad = start ?? this.daylightSeat(landing, invited) ?? landing
+    const seat = start ? null : this.daylightSeat(landing, invited, occupants), pad = seat ?? landing
     const expected = new Set<number>()
     for (const p of this.players.values()) {
       if (p.id !== this.id && !this.remotes.has(p.id) && !(this.isHost && isBotId(p.id))) expected.add(p.id)
@@ -3064,6 +3067,8 @@ export class NetClient implements System {
         expected,
         seen: new Set(),
         occupants,
+        invited,
+        seated: seat !== null,
         waited: 0,
         counted: performance.now(),
       }
@@ -3076,8 +3081,9 @@ export class NetClient implements System {
    * invited player, in any room that is not public, and where no dry ground is in daylight. Those
    * two start at the pad to be with someone, so not when everyone there has dropped and only their
    * places are kept. Someone alone at night chose the hour (keepsArrivalHour), so they start at the pad too.
+   * A seat somebody stands on is taken: the next one is as good, and the places round the pad are in the dark.
    */
-  private daylightSeat(pad: { position: THREE.Vector3 }, invited: boolean): { position: THREE.Vector3; heading: number } | null {
+  private daylightSeat(pad: { position: THREE.Vector3 }, invited: boolean, occupants: readonly MaterializationOccupant[]): { position: THREE.Vector3; heading: number } | null {
     const terrain = this.ctx.terrain
     if (this.otherPeople() === 0 || !terrain.roadPaths) return null
     if ((this.roomKind !== 'public' || invited) && this.hasCompany()) return null
@@ -3085,6 +3091,7 @@ export class NetClient implements System {
     if (isDaylight(localHourAt(planetHour, pad.position.x, terrain.size))) return null
     const obstacles = (terrain.staticObstacles?.() ?? []).filter(o => !o.airOnly), wrap = terrain.wrapSize ?? 0
     const clear = (x: number, y: number, z: number) => {
+      if (occupants.some(o => flatDistXZ(x, z, o.x, o.z, wrap) < HUMAN_CLEAR_RADIUS + 1)) return false
       const at = this.probePlayerMaterialization(x, z)
       // A road well off its ground is a bridge or a tunnel; in water even a hovercraft is off the road.
       return at !== null && Math.abs(y - at.surfaceY) < 1.5 && terrain.liquidKindAt?.(x, z) == null
@@ -3127,7 +3134,9 @@ export class NetClient implements System {
     this.pendingPadStack = null
     // Whoever opened the same link before is mostly heard from only now, and a link's start keeps clear of them, its lens too.
     const again = this.besideStart && pending.occupants.some(o => o.human) ? this.askedStart(pending.occupants, true) : undefined
-    const placed = this.placePlayerAtMaterialization(again ?? { position: pending.pad, heading: pending.heading }, pending.occupants)
+    // So does a day seat. And a link whose animal has no room for one more starts as any newcomer does.
+    const seat = pending.seated || (again && !this.besideStart) ? this.daylightSeat(again ?? this.landingPad(), pending.invited, pending.occupants) : null
+    const placed = this.placePlayerAtMaterialization(seat ?? again ?? { position: pending.pad, heading: pending.heading }, pending.occupants)
     this.ctx.audio?.play('materialize', placed)
     if (!this.connected) return
     if (this.heartbeat.paused || this.pauseReason !== null || (typeof document !== 'undefined' && document.hidden)) {
