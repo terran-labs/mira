@@ -9,7 +9,7 @@ import { leadsMoveBears } from '../../src/world/creatures/glacialFauna/habitat'
 import type { GlacialResidentsHandle } from '../../src/world/creatures/glacialFauna'
 import { iceWorldOf } from '../../src/world/creatures/iceFauna'
 import { crossingPenguinAt, planLeadCrossings } from '../../src/world/creatures/iceFauna/leadPenguins'
-import { narwhalAt, planNarwhals } from '../../src/world/creatures/iceFauna/narwhals'
+import { leadDepthAt, narwhalAt, narwhalShoreward, nextNarwhalMeeting, planNarwhals } from '../../src/world/creatures/iceFauna/narwhals'
 import { planIce } from '../../src/world/creatures/iceFauna/plan'
 import { foxAt, newBody, newFoxPose, newPenguinPose, newSealPose, newWhalePose, penguinAt, sealAt } from '../../src/world/creatures/iceFauna/pose'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
@@ -133,6 +133,81 @@ it('keeps the penguins, seals and foxes on solid ice and off the bears\' and the
   console.info('ice animals on forty seas', JSON.stringify(lives))
   expect(wrong).toEqual([])
   expect(Math.min(...Object.values(lives)), 'every kind lives somewhere to be checked').toBeGreaterThan(5)
+}, 240_000)
+
+/**
+ * The bug this catches (#1019): a narwhal pod that breathes in the middle of a great lead is a speck to a driver on the ice, or
+ * one brought to the edge lies on the ice slope, slides sideways or races there, or its link puts the visitor in line with it.
+ */
+it('brings the narwhals to the ice edge to breathe and to greet, wherever the lead allows it', () => {
+  const edge: number[] = [], middle: number[] = [], none: number[] = [], wrong: string[] = [], far = { near: Infinity, far: 0 }, most = { speed: 0, turn: 0 }
+  let shown = 0, across = 0, starts = 0
+  const planning: number[] = []
+  for (const seed of [...Array.from({ length: 40 }, (_, i) => i + 1), 526290]) {
+    const { data, sampler, leads, ground, plants } = world(seed), sea = seaLevel()
+    const plans = planResidents(data, sampler, 1, undefined, undefined, plants, leads)
+    const { clear } = besideResidents({ data } as WorldFaunaContext, { plans } as GlacialResidentsHandle)
+    const ice = iceWorldOf(data, sampler, sea, clear, leads), before = performance.now(), pod = planNarwhals(ice, leads, data.cell)
+    planning.push(Math.round(performance.now() - before))
+    if (!pod?.edge) { (pod ? middle : none).push(seed); continue }
+    edge.push(seed)
+    const body = newBody(), pose = newWhalePose(), said = new Set<string>()
+    const say = (what: string, how: string) => { if (!said.has(what)) { said.add(what); wrong.push(`seed ${seed}: ${what}, ${how}`) } }
+    const off = (x: number, z: number, what: string) => {
+      const d = -leadEdgeAt(leads, x, z)
+      far.near = Math.min(far.near, d); far.far = Math.max(far.far, d)
+      // Someone standing at the edge can plainly see a breath or a crossing this far off (decided by the lane lead). Nearer than 11 m there is ice under the belly.
+      if (!(d > 11 && d < 18)) say(what, `${d.toFixed(1)} m from the edge`)
+    }
+    const visit = (x: number, z: number, t: number, turn: { hx: number; hz: number }, what: string) => {
+      const spot = meetFind({ x, y: sea - .5, z, hx: turn.hx, hz: turn.hz }, ground, 1.6)
+      if (!spot) return say(what, 'has no start on the ice')
+      starts++
+      const dx = wrapDelta(spot.x, x, data.size), dz = wrapDelta(spot.z, z, data.size), l = Math.hypot(dx, dz)
+      // Across the way the pod lies or swims, within 45 degrees.
+      if (Math.abs(dx * -turn.hz + dz * turn.hx) / l < .71) across++
+    }
+    // Every breath out of the rest, by the one who leads.
+    const lead = pod.members[0]
+    for (let k = 0; k * lead.breathEvery < pod.period - 1; k++) {
+      const t = 3.5 - lead.breathPhase + k * lead.breathEvery
+      narwhalAt(pod, 0, leads, ice, data.cell, t, body, pose)
+      if (body.act !== 'breathe') continue
+      if (pose.blowhole > .5 && body.y > sea - .6) shown++; else say('a breath', `at ${body.y.toFixed(2)} over a sea at ${sea.toFixed(2)}`)
+      off(body.x, body.z, 'a breath')
+      visit(body.x, body.z, t, narwhalShoreward(pod, t), 'a breath')
+    }
+    const meet = nextNarwhalMeeting(pod, data.size, 0)!
+    off(meet.x, meet.z, 'the greeting')
+    visit(meet.x, meet.z, meet.t, narwhalShoreward(pod, meet.t), 'the greeting')
+    // The whole round: water under the body, nothing in the ice, no faster and no quicker round than an animal swims.
+    for (let m = 0; m < pod.members.length; m++) {
+      const { scale } = pod.members[m], step = .1
+      let px = NaN, pz = NaN, pyaw = NaN
+      for (let t = 0; t < pod.period; t += step) {
+        narwhalAt(pod, m, leads, ice, data.cell, t, body, pose)
+        const hx = Math.cos(body.yaw), hz = -Math.sin(body.yaw), when = `narwhal ${m} at ${t.toFixed(1)} s of ${pod.period.toFixed(0)}, ${body.act}, ${(((t + pod.offset) % pod.period) - pod.out).toFixed(1)} s from the rest`
+        for (const reach of [3.8, -2.1]) if (leadEdgeAt(leads, body.x + hx * reach * scale, body.z + hz * reach * scale) > -1) say(`the ends of ${m}`, when)
+        if (body.y - (sea - leadDepthAt(leads, ice, body.x, body.z, data.cell)) < 1.5 - 1e-6) say(`the depth under ${m}`, when)
+        if (!(body.y < sea)) say(`the height of ${m}`, when)
+        if (Number.isFinite(px)) {
+          const dx = body.x - px, dz = body.z - pz, speed = Math.hypot(dx, dz) / step, turn = Math.abs(Math.atan2(Math.sin(body.yaw - pyaw), Math.cos(body.yaw - pyaw))) / step
+          most.speed = Math.max(most.speed, speed); most.turn = Math.max(most.turn, turn)
+          // The pod is planned at 1.5 m/s and 1.4 sideways. The one that swims wide in a turn covers nearly twice the ground, so up to
+          // 3 m/s comes of the plan itself. A tenth over that nobody sees; past it a calf looks towed.
+          if (speed > 3.1) say(`the speed of ${m}`, `${speed.toFixed(2)} m/s, ${when}`)
+          if (turn > 1.2) say(`the turning of ${m}`, `${turn.toFixed(2)} a second, ${when}`)
+          // Swimming, the nose leads: never more than 20 degrees off the way it goes.
+          if (body.act === 'travel' && speed > .5 && (dx * hx + dz * hz) / step / speed < .94) say(`the way ${m} faces`, `${(Math.acos((dx * hx + dz * hz) / step / speed) * 57.3).toFixed(0)} degrees off its path, ${when}`)
+        }
+        px = body.x; pz = body.z; pyaw = body.yaw
+      }
+    }
+  }
+  console.info('narwhals at the ice edge', JSON.stringify({ worlds: edge.length, keepTheMiddle: middle, noPod: none, shown, starts, across, metresOff: far, most, planningMs: planning.sort((a, b) => a - b).filter((_, i, all) => i === all.length >> 1 || i > all.length - 4) }))
+  expect(wrong).toEqual([])
+  expect(edge).toEqual(expect.arrayContaining([14, 526290]))
+  expect(across, 'a visitor looks across the pod').toBe(starts)
 }, 240_000)
 
 it('walks the bears round a crack that opens on their way, the same for whoever comes later', () => {

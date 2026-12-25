@@ -40,7 +40,7 @@ import { materials, randomStream, type Coat } from '../worldFauna/sculpt'
 import { approach, forget, glance, newAttention, type Attention } from './attention'
 import { iceSkin } from './skin'
 import { LEAD_FILES, crossingPenguinAt, planLeadCrossings, type LeadCrossing } from './leadPenguins'
-import { leadDepthAt, narwhalAt, nextNarwhalMeeting, planNarwhals, type NarwhalPod } from './narwhals'
+import { leadDepthAt, narwhalAt, narwhalShoreward, nextNarwhalMeeting, planNarwhals, type NarwhalPod } from './narwhals'
 import { currentSeaLeads, seaLeadRevision } from '../../terrain/seaIce'
 import { leadEdgeAt, nearestLead, type LeadPlan } from '../../terrain/seaLeads'
 import { seaLevel } from '../../seaLevel'
@@ -505,10 +505,12 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
         // far end of their loop, and when one comes up to breathe. So they are met at the crossing when that is on or near in
         // time, and at the lead's next breath when it is not. Nothing is moved: these are the plan's own places.
         const meeting = nextNarwhalMeeting(pod, data.size, t), wait = meeting ? meeting.t - t : Infinity
-        // Side on to the pair: a start is looked for first along the way an animal faces.
-        if (meeting && (wait <= NARWHAL_SOON || pod.period - wait < NARWHAL_CROSSING / 2)) return { x: meeting.x, y: meeting.y, z: meeting.z, hx: -meeting.hz, hz: meeting.hx }
+        // From the ice across the pod, never along it: a start is looked for first on the side these point to, the pod's own shore.
+        if (meeting && (wait <= NARWHAL_SOON || pod.period - wait < NARWHAL_CROSSING / 2)) return { x: meeting.x, y: meeting.y, z: meeting.z, hx: -meeting.hz * pod.hand, hz: meeting.hx * pod.hand }
         const lead = pod.members[0], rise = NARWHAL_BLOW - (t + lead.breathPhase)
-        narwhalAt(pod, 0, leadsNow, world, data.cell, t + ((rise % lead.breathEvery) + lead.breathEvery) % lead.breathEvery, body, newWhalePose())
+        const blow = t + ((rise % lead.breathEvery) + lead.breathEvery) % lead.breathEvery
+        narwhalAt(pod, 0, leadsNow, world, data.cell, blow, body, newWhalePose())
+        if (Number.isFinite(body.x + body.y + body.z)) return { x: body.x, y: body.y, z: body.z, ...narwhalShoreward(pod, blow) }
       } else return undefined
       if (!Number.isFinite(body.x + body.y + body.z)) return undefined
       // rotation.y turns local +X onto the heading, as for every animal here.

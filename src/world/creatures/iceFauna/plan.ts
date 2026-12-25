@@ -241,7 +241,7 @@ function fileClear(world: IceWorld, up: IceRoute, slide: IceRoute, back: IceRout
 }
 
 /** On the flat frozen sea: not land above it, and not an open lead below it (#892). */
-const flatIce = (world: IceWorld, x: number, z: number): boolean => {
+export const flatIce = (world: IceWorld, x: number, z: number): boolean => {
   const g = world.ground(x, z)
   return g <= world.ice + 0.05 && g >= world.ice - 0.05 && (!world.clear || world.clear(x, z, 1.5))
 }
