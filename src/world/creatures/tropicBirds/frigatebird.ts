@@ -11,9 +11,10 @@ const cycle = (t: number, seconds: number) => ((t % seconds) + seconds) % second
 // Distance from the keel, half chord, thickness above the chord. The even
 // rows carry both bends and the very tip when the far loft drops alternate rows.
 const wing = [
-  [.022,.112,.032], [.08,.131,.041], [.20,.137,.038], [.285,.133,.031],
-  [.38,.121,.026], [.475,.117,.022], [.555,.112,.019], [.63,.108,.017],
-  [.745,.099,.015], [.85,.081,.012], [.96,.062,.009], [1.072,.035,.005], [1.15,.001,.0007],
+  [.022,.112,.032], [.08,.131,.041], [.174,.137,.039], [.224,.135,.037],
+  [.28,.131,.032], [.38,.121,.026], [.489,.116,.022], [.55,.112,.019],
+  [.596,.11,.018], [.69,.104,.016], [.792,.092,.014], [.87,.081,.012],
+  [.966,.061,.009], [1.072,.035,.005], [1.15,.001,.0007],
 ]
 
 function sail(root: Group, breast: Group, s: Sculpt, side: number) {
@@ -38,7 +39,7 @@ function sail(root: Group, breast: Group, s: Sculpt, side: number) {
     const mantle = smooth(top, -.2, .9) * (1 - smooth(chord, .25, .83))
     const tint = mix(ink, slate, .18 + .56 * (1 - chord) + .22 * top)
     return mix(tint, green, .42 * mantle).multiplyScalar(1 - .22 * hand)
-  }, { fixedUp: [0,1,0], nearRings: 16, rings: 12, steps: 3 })
+  }, { fixedUp: [0,1,0], nearRings: 14, rings: 12, steps: 3 })
 
   return (stroke: number, lag: number, lift: number) => {
     arm.rotation.x = -side * (lift + .68 * stroke)
@@ -65,13 +66,13 @@ export function frigatebird(ctx: Coat, root: Group, bird: number) {
     [.244,.03,0,.041,.04],[.265,.026,0,.03,.031],[.28,.023,0,.012,.018],
   ], (p, top) => mix(mix(ink, slate, .38 + .32 * top), green,
     .58 * smooth(top, .05, 1) * (1 - smooth(p.x, .067, .2))),
-  { fixedUp: [0,1,0], rings: 14, nearRings: 20, steps: 3 })
+  { fixedUp: [0,1,0], rings: 12, nearRings: 18, steps: 3 })
 
   // The bill is fine almost to its tip, where it hooks down.
   s.over(fixed(root, head)).loft([
     [.252,.021,0,.014,.021],[.277,.019,0,.015,.018],[.32,.018,0,.011,.013],
     [.368,.017,0,.009,.01],[.398,.013,0,.01,.008],[.405,.005,0,.006,.005],[.401,-.006,0,.0007,.001],
-  ], (_, h, _edge, t) => mix(slate, horn, .57 + .26 * h + .13 * t), { rings: 9, nearRings: 12, steps: 2 })
+  ], (_, h, _edge, t) => mix(slate, horn, .57 + .26 * h + .13 * t), { rings: 9, nearRings: 12, farRings: 3, steps: 2 })
   for (const side of sides) {
     s.oval([.241,.037,side*.037],[.009,.009,.005],0x705442,0,10,true)
     s.oval([.242,.037,side*.039],[.0075,.0075,.005],black,0,9,true)
@@ -81,7 +82,7 @@ export function frigatebird(ctx: Coat, root: Group, bird: number) {
     [.101,-.022,0,.004,.005],[.114,-.033,0,.023,.031],[.139,-.042,0,.039,.048],
     [.166,-.044,0,.042,.05],[.19,-.038,0,.037,.043],[.209,-.023,0,.025,.031],[.222,-.012,0,.004,.008],
   ], (_, top, flank, t) => mix(wine, red, .43 - .38 * top + .31 * t - .14 * Math.abs(flank)),
-  { fixedUp: [0,1,0], rings: 10, nearRings: 14, steps: 2 })
+  { fixedUp: [0,1,0], rings: 10, nearRings: 14, farRings: 3, steps: 2 })
 
   // Both tail streamers share a short base, leaving daylight between the tips.
   s.over(fixed(root, fan))
@@ -93,7 +94,7 @@ export function frigatebird(ctx: Coat, root: Group, bird: number) {
       const u = Math.max(0, (-p.x - .14) / .51)
       p.z += side * (.012 + .234 * u ** 1.42)
       return mix(ink, slate, .49 + .24 * h - .31 * u - .15 * Math.abs(edge))
-    }, { rings: 9, nearRings: 12, steps: 2 })
+    }, { rings: 9, nearRings: 12, farRings: 3, steps: 2 })
   }
   const wings = sides.map(side => sail(root, breast, s, side))
   s.finish(true)
@@ -113,6 +114,7 @@ export function frigatebird(ctx: Coat, root: Group, bird: number) {
     fan.scale.z = .9 + .09 * Math.sin(drift) + .07 * stroke
     const show = cycle(t, 47)
     const breath = bird === 0 ? smooth(show, 9, 12) * (1 - smooth(show, 14, 18)) : 0
+    pouch.position.y = -.003 - .016 * breath
     pouch.scale.set(.51 + .49 * breath, .15 + .85 * breath, .45 + .55 * breath)
   }
   return {
