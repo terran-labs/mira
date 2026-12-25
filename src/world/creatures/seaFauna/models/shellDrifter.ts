@@ -82,7 +82,22 @@ export function shellDrifterSkin(ctx: Coat, j: ShellDrifterJoints) {
       {rings:6,steps:2,grain:.09,near:k<0 ? 'only' : true})
     }
   }
-  return { shell:coat.finish(), eyes:eyes.finish() }
+  const body = coat.finish(false, geometry => {
+    // The first loft is the spiral. Its bands mirror across z = 0, so
+    // the diagonals between successive rings must mirror there too.
+    // Keep the smooth loft normals and stop at the first end cap.
+    const index = geometry.index!.array, p = geometry.attributes.position
+    for (let i = 0; i + 5 < index.length; i += 6) {
+      const a = index[i], b = index[i+1], c = index[i+2], d = index[i+5]
+      if (b !== a+1 || c !== d+1 || index[i+3] !== a || index[i+4] !== c) break
+      if (p.getZ(a) + p.getZ(b) < 0) {
+        // ABC, ACD become ABD, BCD with the same outward winding.
+        index[i+2] = d
+        index[i+3] = b
+      }
+    }
+  })
+  return { shell:body, eyes:eyes.finish() }
 }
 
 /** Several breaths to look out from the lip, then a long, easy return. */
