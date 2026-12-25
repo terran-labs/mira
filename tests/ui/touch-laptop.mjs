@@ -91,5 +91,15 @@ try {
   await readout(phone, true, 'phone')
   await picture(phone, 'phone')
   has(await read(phone), { touchLayout: true, panels: false, thumbs: true, controls: true, tools: false, chat: false, map: true, speed: true }, 'phone')
-  console.log('phone: the touch layout, with its thumb buttons and Controls.')
+  // A keyboard beside it. This browser refuses to capture the cursor, as phones may, and the panels must stay out of the way.
+  const hands = thumbs => waitForState(phone, `phone: the thumb buttons to ${thumbs ? 'come back' : 'step aside'}`, thumbs =>
+    document.querySelector('.touch-actions [data-action=fire]').checkVisibility({ opacityProperty: true, visibilityProperty: true }) === thumbs, thumbs, 30)
+  await phone.keyboard.press('KeyW')
+  await hands(false); await phone.waitForTimeout(1000)
+  await picture(phone, 'phone-keys')
+  has(await read(phone), { touchLayout: true, panels: false, thumbs: false, controls: true }, 'phone driven by keys')
+  await phone.touchscreen.tap(200, 300)
+  await hands(true)
+  has(await read(phone), { touchLayout: true, panels: false, thumbs: true, controls: true }, 'phone back under a finger')
+  console.log('phone: the touch layout, with its thumb buttons and Controls, and no panels over the game when a key drives.')
 } finally { await browser.close() }

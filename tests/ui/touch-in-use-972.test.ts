@@ -26,7 +26,7 @@ describe('controls follow what the player is using (#972)', () => {
 
   // Bug caught: with W held, every repeat of the key cancelled the look or the stick of the finger beside it.
   it('a finger on the screen keeps it, whatever is pressed beside it', () => {
-    const { state, send, key } = player(LAPTOP)
+    const { state, send, press, key } = player(LAPTOP)
     send('pointerdown', 'touch')
     const beside = () => { key('KeyW'); key('KeyW', true); send('pointermove', 'mouse', { movementX: 4 }) }
     beside(); expect(state.inUse).toBe(true)
@@ -37,6 +37,8 @@ describe('controls follow what the player is using (#972)', () => {
     key('KeyW', true); send('pointermove', 'mouse', { movementX: 0, movementY: 0 })
     expect(state.inUse).toBe(true)
     key('KeyA'); expect(state.inUse).toBe(false)
+    // Not every browser says how far a mouse moved.
+    press('touch'); send('pointermove', 'mouse'); expect(state.inUse).toBe(false)
   })
 
   it('a phone keeps its thumb buttons, whatever else it reports', () => {
@@ -129,6 +131,15 @@ describe('the panels when the player changes hands (#972)', () => {
     expect(open()).toBe(false)
     await grant()
     expect(open()).toBe(false)
+  })
+
+  it('asking for them wins over a cursor that is still being asked for', async () => {
+    const { shell, open, touch, grant, captured } = laptop()
+    touch.inUse = true; shell.drive(); touch.inUse = false; void shell.captureCursor()
+    shell.showPanels()
+    expect(open()).toBe(true)
+    await grant()
+    expect(captured()).toBe(false); expect(open()).toBe(true)
   })
 
   // Bug caught: on a tablet with a keyboard or mouse, W or a nudge opened the panels over the game, and Close could not close them.

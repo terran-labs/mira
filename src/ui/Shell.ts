@@ -1184,9 +1184,10 @@ export class Shell implements System {
     this.focusHud = new FocusHud(this.element)
     this.raceHud = new RaceHud(this.element, { leave: () => this.onRaceLeave?.(), cancel: () => this.onRaceCancel?.() })
     noticeStack.prepend(this.raceHud.element)
-    // Touch has no cursor to capture, so one control switches between driving and the panels.
+    // Touch has no cursor to capture, so one control switches between driving and the panels. A mouse
+    // may have left one captured; showing the panels lets it go.
     const toggle = this.element.querySelector<HTMLButtonElement>('.inspector-toggle')!
-    toggle.addEventListener('click', () => { this.touchPanels = !this.touchPanels; this.syncPanels() }, { signal })
+    toggle.addEventListener('click', () => { if (this.inspector.open) { this.touchPanels = false; this.syncPanels() } else this.showPanels() }, { signal })
     command.querySelector('.rail-pause')!.addEventListener('click', () => { if (this.userPaused) this.requestResume(); else this.requestPause() }, { signal })
     const pauseVeil = this.element.querySelector<HTMLElement>('.pause-veil')!
     this.pauseOrbit = new PauseOrbitController({
@@ -2864,23 +2865,30 @@ export class Shell implements System {
   /**
    * The driving view: the cursor is captured, or a desktop player chose the Driving or Hidden
    * interface (hud.mode). The one decision behind the panels and the focus display, so the
-   * chosen view is exactly the captured one.
+   * chosen view is exactly the captured one. Never under a finger, even if a mouse left the
+   * cursor captured: this view hides the Controls button and the tools (#972).
    */
   private get drivingView(): boolean {
-    return document.pointerLockElement === this.game.canvas
-      || (this.capturesCursor && (interfaceMode.value >= 1 || this.daydreamScenicUnlocked || performance.now() < this.daydreamLockGraceUntil))
+    return this.capturesCursor
+      && (document.pointerLockElement === this.game.canvas || interfaceMode.value >= 1 || this.daydreamScenicUnlocked || performance.now() < this.daydreamLockGraceUntil)
   }
   private readonly interfaceVeil = new InterfaceVeil()
-  /** Panels are wanted exactly when not in the driving view (or, on touch, when the menu state is on). */
+  /**
+   * Panels are wanted exactly when not in the driving view (or, on touch, when the menu state is on).
+   * The touch layout keeps to its menu state under keys and a mouse too: its browser may refuse the
+   * cursor, and the panels would then stand over the game for good (#972).
+   */
   private get panelsWanted(): boolean {
     if (!this.started || this.menuVisible || this._livePhotoOpen) return false
-    return this.capturesCursor ? !this.drivingView : this.touchPanels
+    if (!this.capturesCursor || this.touch.layout) return this.touchPanels && !this.drivingView
+    // While the cursor is being asked for, closed panels wait for the answer instead of flashing open.
+    return !this.drivingView && (this.inspector.open || this.touchPanels || !this.cursorPending)
   }
   private lastFocusLocked = false
   private syncPanels(): boolean {
     const wanted = this.panelsWanted
     // A finger that takes over from the mouse finds the panels as the mouse left them (#972).
-    if (this.capturesCursor) this.touchPanels = wanted
+    if (this.capturesCursor && !this.touch.layout) this.touchPanels = wanted
     if (this.inspector.open !== wanted) {
       this.inspector.hideTooltip(); this.inspector.open = wanted
       if (!wanted) this.playerPanel?.close(false)
@@ -2934,9 +2942,9 @@ export class Shell implements System {
     if (this.modeBeforeCard !== null) { setInterfaceMode(this.modeBeforeCard); this.modeBeforeCard = null }
   }
   /** Show the panels: on a desktop that is letting the cursor go. */
-  private showPanels(): void { this.daydreamScenicUnlocked = false; this.daydreamLockGraceUntil = 0; if (this.capturesCursor) this.releaseCursor(); else this.touchPanels = true; this.syncPanels() }
+  private showPanels(): void { this.daydreamScenicUnlocked = false; this.daydreamLockGraceUntil = 0; this.touchPanels = true; this.releaseCursor(); this.syncPanels() }
   /** Return to driving: on a desktop that is capturing the cursor, which needs a gesture. */
-  private drive(): void { if (this.capturesCursor) void this.captureCursor(); else this.touchPanels = false; this.syncPanels() }
+  private drive(): void { this.touchPanels = false; if (this.capturesCursor) void this.captureCursor(); this.syncPanels() }
 
   // Pause. One state shared with the page lifecycle (src/core/pause.ts, the integrator's):
   // 'user' is a second Escape or the Pause button, 'hidden' is a background tab. Audio fades
@@ -2987,7 +2995,7 @@ export class Shell implements System {
     if (!this.userPaused || this.shooting || this.aboutOpen || this.reportSheet?.isOpen) return
     if (this.pauseControl) this.pauseControl.resume('user'); else this.applyPause(false, null)
     // The click, tap or key that resumes is a gesture: go straight back to driving.
-    if (this.capturesCursor) void this.captureCursor(); else { this.touchPanels = false; this.syncPanels() }
+    this.drive()
   }
   /** Dismiss Pause and drop straight into scenic Daydream (works even when idle Daydream is off). */
   startDaydreamFromPause(): void {
@@ -5712,7 +5720,7 @@ export class Shell implements System {
   private hoverSubMode: 'dive' | 'sub' | null = null
   private updateContextHelp(dt: number, knownNow?: number): void {
     const now = knownNow ?? performance.now(), touch = this.touch.inUse, vehicle = this.drivenVehicle
-    const locked = document.pointerLockElement === this.game.canvas
+    const locked = !touch && document.pointerLockElement === this.game.canvas
     if (this.liftOffUntil && (now >= this.liftOffUntil || !vehicle || vehicle.kind !== 'jet' || vehicle.zorbed || this.game.input.state.special || this.telemetry.altitude >= 2.5)) {
       this.liftOffUntil = 0; this.touch.highlight(null)
     }

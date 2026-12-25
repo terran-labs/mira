@@ -4,8 +4,8 @@
  * no cursor capture, under a mouse and keyboard.
  *
  * It starts from the device's main pointer. A touch turns it on; a mouse, on a device that has one, or a
- * driving key turns it off. It listens in the capture phase, so whatever handles the same press already
- * sees the new answer.
+ * driving key turns it off, but never while a finger is down: that would end the finger's look or stick.
+ * It listens in the capture phase, so whatever handles the same press already sees the new answer.
  */
 import { HELD_DRIVE_KEYS } from '../core/Input'
 
@@ -32,15 +32,25 @@ export function watchTouchInUse(target: EventTarget, device: TouchDevice, typing
   const start = inUse
   if (!device.available) return start
   const set = (next: boolean) => { if (next !== inUse) { inUse = next; change(next) } }
+  const fingers = new Set<number>()
   const pointer = (event: Event) => {
-    const type = (event as PointerEvent).pointerType
-    if (type === 'touch') set(true)
-    else if (type === 'mouse' && device.fine) set(false)
+    const { type, pointerType, pointerId, isPrimary, movementX, movementY } = event as PointerEvent
+    if (pointerType === 'touch') {
+      // The first finger down is the only one, whatever became of the ones before it.
+      if (type === 'pointerdown') { if (isPrimary) fingers.clear(); fingers.add(pointerId) }
+      set(true)
+    } else if (pointerType === 'mouse' && device.fine && !fingers.size) {
+      // A move that goes nowhere is the browser saying where the cursor stands, not a hand on the mouse.
+      if (type === 'pointerdown' || movementX !== 0 || movementY !== 0) set(false)
+    }
   }
   for (const type of ['pointerdown', 'pointermove']) target.addEventListener(type, pointer, { capture: true, passive: true, signal })
+  for (const type of ['pointerup', 'pointercancel']) target.addEventListener(type, event => { fingers.delete((event as PointerEvent).pointerId) }, { capture: true, passive: true, signal })
+  target.addEventListener('blur', () => fingers.clear(), { signal })
   target.addEventListener('keydown', event => {
     // The thumb buttons press keys of their own (LET OUT is V); none of those is a driving key.
-    if (!typing() && HELD_DRIVE_KEYS.has((event as KeyboardEvent).code)) set(false)
+    const { code, repeat } = event as KeyboardEvent
+    if (!repeat && !fingers.size && !typing() && HELD_DRIVE_KEYS.has(code)) set(false)
   }, { capture: true, signal })
   return start
 }
