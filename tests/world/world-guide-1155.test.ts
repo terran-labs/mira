@@ -7,7 +7,7 @@ import { wrapDistance } from '../../shared/wrap'
 import { geographyOf, type GeographyPlace } from '../../src/world/guide/geography'
 import { LOST_AFTER, Waypoint, type CreatureTracker } from '../../src/world/guide/waypoint'
 import {
-  HERDS_EACH, compassPoint, creatureFinds, findRank, nearestFirst, nearestSea, placeFinds, searchFinds, wayOut,
+  HERDS_EACH, asksWayOut, compassPoint, creatureFinds, findRank, nearestFirst, nearestSea, placeFinds, searchFinds, wayOut,
   type FindTerrain, type WorldFind,
 } from '../../src/world/guide/worldIndex'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -69,6 +69,7 @@ describe('what Search finds', () => {
   it('offers a way out only where there is something to get out of', () => {
     const mouth = find({ id: 'mouth', x: 1000, z: 0, y: 12 })
     expect(wayOut(flat(), [mouth], { x: 0, y: 5, z: 0 })).toBeNull()
+    expect(['surface', 'way out', 'exit'].map(asksWayOut)).toEqual([true, true, true]); expect(['whale', 'cave', 'w'].map(asksWayOut)).toEqual([false, false, false])
     expect(wayOut(flat({ isInsideEnclosureAt: () => true }), [mouth], { x: -1000, y: 0, z: 0 })).toMatchObject({ x: 1000, y: 12, group: 'exit' })
     // At sea against the seam: the nearest shore is on the other side of it.
     const sea = flat({ heightAt: x => x < -960 && x > -1024 ? 8 : -20, liquidLevelAt: () => 0 })

@@ -3,7 +3,7 @@
  * the field and the settings it filters. With the field empty and focused it offers categories,
  * laid over the cards so nothing under it moves. Picking a row guides the player there.
  */
-import { FIND_CHIPS, compassPoint, offsetTo, toGo, type FindGroup, type WorldFind } from '../../world/guide/worldIndex'
+import { FIND_CHIPS, asksWayOut, compassPoint, offsetTo, toGo, type FindGroup, type WorldFind } from '../../world/guide/worldIndex'
 import { setLiveText } from '../liveText'
 import { distanceText } from '../units'
 import './world-finder.css'
@@ -134,15 +134,16 @@ export class WorldFinder {
       const pinned = this.source.pinned()
       finds = this.query ? this.source.find(this.query) : chip ? this.source.find('', chip.groups) : pinned ? [pinned] : []
     }
-    // Nothing here by that name: the settings below may still answer, so the card steps aside.
-    this.show(open && (!this.query || finds.length > 0))
     this.element.classList.toggle('is-over', !this.query)
     this.chips.hidden = this.query !== ''
     for (const button of this.chips.children as HTMLCollectionOf<HTMLButtonElement>) {
       button.setAttribute('aria-pressed', String(button.dataset.chip === this.chip))
       if (button.dataset.chip === 'exit') button.hidden = !this.wayOutShown
     }
-    const note = chip && !finds.length ? `No ${chip.label.toLowerCase()} here right now.` : ''
+    const note = chip && !finds.length ? `No ${chip.label.toLowerCase()} here right now.`
+      : this.query && !this.wayOutShown && asksWayOut(this.query) ? 'You are out in the open already.' : ''
+    // Nothing here by that name: the settings below may still answer, so the card steps aside.
+    this.show(open && (!this.query || finds.length > 0 || note !== ''))
     this.note.hidden = !note; setLiveText(this.note, note)
     this.build(finds)
   }

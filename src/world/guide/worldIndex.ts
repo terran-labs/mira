@@ -147,23 +147,28 @@ export function placeFinds(terrain: FindTerrain): WorldFind[] {
 /** Directions and steps tried when feeling for the nearest shore or open water. */
 const SPOKES = 24, STRIDE = 12, STRIDES = 60
 
+const OPEN_GROUND = { kind: 'Open ground', group: 'exit' as const, words: 'surface exit out outside open ground land shore escape' }
+/** Is the player asking for the way out by typing? Answered in words when there is nothing to get out of. */
+export function asksWayOut(query: string): boolean {
+  return query.trim().length > 3 && findRank({ name: 'Way out', kind: OPEN_GROUND.kind, words: OPEN_GROUND.words }, query) >= 0
+}
+
 /**
  * The way back to open ground: a cave's nearest mouth when underground, the nearest shore when
  * in or on deep water. Nothing on dry open ground, where there is nothing to get out of.
  */
 export function wayOut(terrain: FindTerrain, places: readonly WorldFind[], from: { x: number; y: number; z: number }): WorldFind | null {
   const size = terrain.wrapSize ?? terrain.size
-  const base = { kind: 'Open ground', group: 'exit' as const, words: 'surface exit out outside open ground land shore escape' }
   if (terrain.isInsideEnclosureAt?.(from.x, from.y, from.z)) {
     const mouth = nearestFirst(places.filter(p => p.group === 'cave'), from, size)[0]
-    return mouth ? { ...base, id: 'exit', name: 'Way out to the surface', x: mouth.x, y: mouth.y, z: mouth.z, radius: 10 } : null
+    return mouth ? { ...OPEN_GROUND, id: 'exit', name: 'Way out to the surface', x: mouth.x, y: mouth.y, z: mouth.z, radius: 10 } : null
   }
   const level = (x: number, z: number) => terrain.liquidLevelAt?.(x, z) ?? -Infinity
   if (!(level(from.x, from.z) - terrain.heightAt(from.x, from.z) > 1.5)) return null
   for (let s = 1; s <= STRIDES; s++) for (let a = 0; a < SPOKES; a++) {
     const t = (a / SPOKES) * Math.PI * 2, x = from.x + Math.cos(t) * s * STRIDE, z = from.z + Math.sin(t) * s * STRIDE
     const ground = terrain.heightAt(x, z)
-    if (ground > level(x, z) + 0.5) return { ...base, id: 'exit', name: 'Nearest shore', x: wrapCoord(x, size), y: ground, z: wrapCoord(z, size), radius: 10 }
+    if (ground > level(x, z) + 0.5) return { ...OPEN_GROUND, id: 'exit', name: 'Nearest shore', x: wrapCoord(x, size), y: ground, z: wrapCoord(z, size), radius: 10 }
   }
   return null
 }
