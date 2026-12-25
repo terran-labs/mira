@@ -211,34 +211,37 @@ it.each([false, true])('keeps the puffer fins and eyes attached during inflation
   const palette = materials(mobile), batch = new FaunaBatch()
   group.add(root)
   const joints = pufferJoints(root)
-  const skin = pufferSkin({ mobile, palette, random: randomStream(1), batch }, joints)
+  pufferSkin({ mobile, palette, random: randomStream(1), batch }, joints)
   batch.build(group, palette.fur, palette.polished, false)
-  // Inflating the belly must leave the eyes round and the four pivots inside the fish.
-  posePuffer(joints, 9, 1, { x: 0, y: .425, z: 0, working: 0 }, 1)
-  group.updateMatrixWorld(true)
-  const pivots = [skin.finL, skin.finR, skin.eyeL, skin.eyeR]
+  // A turn or a puff must never pull an eye or fin away from the body.
+  const pivots = [joints.finL.base, joints.finR.base, joints.eyeL, joints.eyeR]
   const coats = group.children.filter(c => c.name.endsWith(' coat')) as THREE.SkinnedMesh[]
   expect(coats).toHaveLength(3)
-  coats.forEach((mesh, level) => {
-    const at = skinPlacer(mesh, new THREE.Matrix4()), index = mesh.geometry.index!.array
-    const { bones } = mesh.skeleton, { skinIndex } = mesh.geometry.attributes
-    const points = Array.from({length:skinIndex.count}, (_, i) => at(i, new THREE.Vector3()))
-    for (const part of pivots) {
-      const pivot = part.parent!
-      expect(pivot.parent).toBe(joints.body)
-      const ray = new THREE.Ray(pivot.getWorldPosition(new THREE.Vector3()), new THREE.Vector3(0,0,Math.sign(pivot.position.z)))
-      const hit = new THREE.Vector3()
-      let inside = false
-      for (let i = 0; i < index.length; i += 3) {
-        const bone: THREE.Object3D = bones[skinIndex.getX(index[i])]
-        if (bone !== joints.body && bone !== joints.belly) continue
-        if (ray.intersectTriangle(points[index[i]],points[index[i+1]],points[index[i+2]],false,hit)) {
-          inside = true
-          break
+  for (const turn of [0, -1, .45]) {
+    posePuffer(joints, 9, 1, { x: 0, y: turn ? .125 : .425, z: 0, working: 0, turn }, 1)
+    group.updateMatrixWorld(true)
+    for (const mesh of coats) {
+      const at = skinPlacer(mesh, new THREE.Matrix4()), index = mesh.geometry.index!.array
+      const { bones } = mesh.skeleton, { skinIndex } = mesh.geometry.attributes
+      const points = Array.from({length:skinIndex.count}, (_, i) => at(i, new THREE.Vector3()))
+      for (const pivot of pivots) {
+        const out = new THREE.Vector3(0,0,Math.sign(pivot.position.z)).transformDirection(pivot.parent!.matrixWorld)
+        const ray = new THREE.Ray(pivot.getWorldPosition(new THREE.Vector3()), out)
+        const hit = new THREE.Vector3()
+        let inside = false
+        for (let i = 0; i < index.length; i += 3) {
+          const bone: THREE.Object3D = bones[skinIndex.getX(index[i])]
+          if (bone !== joints.body && bone !== joints.belly && bone !== joints.head) continue
+          if (ray.intersectTriangle(points[index[i]],points[index[i+1]],points[index[i+2]],false,hit)) {
+            inside = true
+            break
+          }
         }
+        expect(inside).toBe(true)
       }
-      expect(inside).toBe(true)
     }
+  }
+  coats.forEach((mesh, level) => {
     inspect(mesh.geometry)
     expect(batch.triangles[level]).toBeLessThanOrEqual([3000,1200,300][level])
   })

@@ -165,7 +165,7 @@ export function eelExposure(x: number, y: number, z: number, bodies: readonly Sw
 // ---------------------------------------------------------------------------------------
 // Pufferfish
 
-export interface PufferSpot { x: number; y: number; z: number; working: number }
+export interface PufferSpot { x: number; y: number; z: number; working: number; turn?: number }
 
 /** Unit vector of spoke `k` of a nest, by its seed. Pose code: trigonometry is allowed here. */
 function spoke(seed: number, k: number, out: { x: number; z: number }): void {
@@ -187,6 +187,9 @@ export function pufferSpot(seed: number, t: number, out: PufferSpot): PufferSpot
   const k = Math.floor((t + lag) / SPOKE_SECONDS)
   const u = (t + lag) / SPOKE_SECONDS - k
   spoke(seed, k, sp0)
+  // The next spoke takes a small left at the hub and an almost complete
+  // right turn at the rim. Start bending before each change of heading.
+  out.turn = .45 * (1 - smooth(Math.abs(u - .7) / .065)) - (1 - smooth(Math.min(u, 1 - u) / .08))
   if (u < 0.7) {
     const w = u / 0.7
     const r = NEST_RIM + (NEST_HUB - NEST_RIM) * w
@@ -205,16 +208,27 @@ export function pufferSpot(seed: number, t: number, out: PufferSpot): PufferSpot
   return out
 }
 
+// Each stroke starts at the shoulder. The upper ray leads the lower
+// through the water, with a wider sweep outside the turn.
+function stroke(fin: PufferJoints['finL'], side: number, phase: number, work: number, turn: number) {
+  const sweep = (.35 + .4*work) * (1 + .22*side*turn)
+  fin.base.rotation.set(side*sweep*Math.sin(phase), -side*(.3 + .19*Math.cos(phase)), 0)
+  fin.upper.rotation.set(side*.58*sweep*Math.sin(phase-.8), side*.28*Math.cos(phase-.8), 0)
+  fin.lower.rotation.set(side*.58*sweep*Math.sin(phase-2), side*.28*Math.cos(phase-2), 0)
+}
+
 /** The glide gives the belly room to expand and settle before the next spoke. */
 export function posePuffer(j: PufferJoints, seed: number, t: number, spot: PufferSpot, company: number) {
   const puff = company * smooth((spot.y - .125)/.27)
   const beat = t*19 + seed, work = spot.working
   j.body.scale.setScalar(1 + .018*Math.sin(t*1.9 + seed))
   j.belly.scale.set(1 + .08*puff, 1 + .3*puff, 1 + .22*puff)
-  j.tail.rotation.y = .35*Math.sin(t*7 + seed) + .3*work*Math.sin(t*13 + seed)
-  const flutter = .35 + .45*work
-  j.finL.rotation.set(-flutter*Math.sin(beat), .3 + .19*Math.cos(beat), 0)
-  j.finR.rotation.set(flutter*Math.sin(beat+.55), -.3 - .19*Math.cos(beat+.55), 0)
+  const turn = spot.turn ?? 0
+  j.head.rotation.y = .31*turn + .045*work*Math.sin(t*11 + seed)
+  j.rear.rotation.y = -.34*turn + .09*Math.sin(t*7 + seed + .8)
+  j.tail.rotation.y = -.19*turn + .35*Math.sin(t*7 + seed) + .3*work*Math.sin(t*13 + seed)
+  stroke(j.finL, -1, beat, work, turn)
+  stroke(j.finR, 1, beat+.55, work, turn)
 
   // Each eye searches on its own beat. Both turn forward for the greeting.
   const left = 1.34*t + seed, right = 1.07*t + .71*seed
