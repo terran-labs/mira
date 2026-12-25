@@ -346,7 +346,7 @@ export const caveMinimumRadiance: N = uniform(minRadianceValue).setGroup(renderG
   // The radiance that shows as light.caveMinimum on screen for rock seen edge-on, through the tone map and
   // this world's grade (Volcanic's strong S curve keeps a fifth of a dark value), and through the
   // edge-on share of the facing term the shaders apply.
-  const k = exposedForShown(minVal, liveGrade) / (CAVE_MIN_EDGE * exposure)
+  const k = exposedForShown(minVal, liveGrade, liveTone.map) / (CAVE_MIN_EDGE * exposure)
   return minRadianceValue.set(CAVE_MIN_TINT[0] * k, CAVE_MIN_TINT[1] * k, CAVE_MIN_TINT[2] * k)
 })
 /**
@@ -359,7 +359,7 @@ export const openGroundMinimumRadiance: N = uniform(openMinValue).setGroup(rende
   const exposure = Number.isFinite(rawExp) && rawExp! > 0.02 ? rawExp! : 0.02
   const target = openGroundTarget(nightGroundMinimum.value, caveMinimum.value)
   const night = Number.isFinite(skyAccessLight.night) ? Math.max(0, Math.min(1, skyAccessLight.night)) : 0
-  const k = night * exposedForShown(target, liveGrade) / (CAVE_MIN_EDGE * exposure)
+  const k = night * exposedForShown(target, liveGrade, liveTone.map) / (CAVE_MIN_EDGE * exposure)
   return openMinValue.set(CAVE_MIN_TINT[0] * k, CAVE_MIN_TINT[1] * k, CAVE_MIN_TINT[2] * k)
 })
 

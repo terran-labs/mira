@@ -114,9 +114,9 @@ export function shownFor(exposed: number, g: { gain: number; lift: number; contr
 
 /**
  * The exposed grey radiance the screen shows as `target` under grade `g`: the inverse of `shownFor`,
- * by bisection (the curves rise monotonically from black). The caves' and the open ground's minimums still
- * ask for ACES (`toneMap` 0) though the game draws with AgX, so they show brighter than their settings: the
- * owner chose the night by its look, so that level is theirs to change (#1156). 0 when the grade's own lift already shows
+ * by bisection (the curves rise monotonically from black). `toneMap` is the curve really on screen
+ * (`liveTone.map`): sized for ACES while the game draws with AgX, the caves' and the open ground's minimums
+ * showed at over twice their settings (#1156). 0 when the grade's own lift already shows
  * the target, or the target is 0.
  */
 export function exposedForShown(target: number, g: { gain: number; lift: number; contrast: number }, toneMap = 0): number {
@@ -130,8 +130,8 @@ export function exposedForShown(target: number, g: { gain: number; lift: number;
 }
 
 /** What edge-on cave rock shows with nothing but the minimum lighting it, for the invariant test. */
-export function caveMinimumShown(minimum: number, g: { gain: number; lift: number; contrast: number } = liveGrade): number {
-  return shownFor(exposedForShown(minimum, g), g)
+export function caveMinimumShown(minimum: number, g: { gain: number; lift: number; contrast: number } = liveGrade, toneMap = liveTone.map): number {
+  return shownFor(exposedForShown(minimum, g, toneMap), g, toneMap)
 }
 
 /** Sky access at passage distance `d`: exactly 1 at or outside an opening, never rising with `d`. */
