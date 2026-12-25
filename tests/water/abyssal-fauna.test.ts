@@ -154,7 +154,7 @@ it('lights up as a beam sweeps over, fades after, and never sits inside a hull',
   expect(Math.hypot(field.jellyAt[0] - calm.jellyAt[0], field.jellyAt[1] - calm.jellyAt[1], field.jellyAt[2] - calm.jellyAt[2])).toBeLessThan(0.1)
 })
 
-it('builds two batches once, kept in the scene, and frees them on disposal', async () => {
+it('warms both manta levels and the jellies once and frees every resource once', async () => {
   const T = await import('three/webgpu')
   const { AbyssalFauna, waterAbyssalFauna } = await import('../../src/world/water/AbyssalFauna')
   const { params } = await import('../../shared/params')
@@ -165,7 +165,8 @@ it('builds two batches once, kept in the scene, and frees them on disposal', asy
   const level = qualityLevel.value
   try {
     // Present with nothing to draw before any dive, so their pipelines compile at load.
-    expect(fauna.meshes).toHaveLength(2)
+    expect(fauna.meshes).toHaveLength(3)
+    expect(fauna.mantas.material).toBe(fauna.distantMantas.material)
     for (const mesh of fauna.meshes) {
       expect(scene.children).toContain(mesh)
       expect(mesh.visible).toBe(true)
@@ -194,15 +195,17 @@ it('builds two batches once, kept in the scene, and frees them on disposal', asy
     // Turned off by the player, and at the Minimal level.
     params.set('water.abyssalFauna', 0)
     fauna.update(0.016, [])
-    expect(fauna.jellies.geometry.instanceCount + fauna.mantas.geometry.instanceCount).toBe(0)
+    expect(fauna.meshes.every(m => m.geometry.instanceCount === 0)).toBe(true)
     params.set('water.abyssalFauna', waterAbyssalFauna.def.default)
     params.set('gfx.quality', 0)
     fauna.update(0.016, [])
-    expect(fauna.jellies.geometry.instanceCount + fauna.mantas.geometry.instanceCount).toBe(0)
+    expect(fauna.meshes.every(m => m.geometry.instanceCount === 0)).toBe(true)
     let freed = 0
-    for (const mesh of fauna.meshes) { mesh.geometry.addEventListener('dispose', () => freed++); mesh.material.addEventListener('dispose', () => freed++) }
+    const materials = new Set(fauna.meshes.map(m => m.material))
+    for (const m of fauna.meshes) m.geometry.addEventListener('dispose', () => freed++)
+    for (const m of materials) m.addEventListener('dispose', () => freed++)
     fauna.dispose()
-    expect(freed).toBe(4)
+    expect(freed).toBe(fauna.meshes.length + materials.size)
     expect(unsubscribed).toBe(true)
     for (const mesh of fauna.meshes) expect(scene.children).not.toContain(mesh)
   } finally {
