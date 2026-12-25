@@ -144,15 +144,17 @@ describe('Glacial camp (#1087)', () => {
     }
   })
 
-  it('prefers a snowy circle and parking, keeping a safe alternative for a blocked walk or bare home', () => {
+  it('keeps the original clearing first and offers a snowy alternative for a blocked walk', () => {
     // At the origin of field 1 the first safe apron crosses a tongue of rock.
     const phases = glacialFieldPhases(1)
     const cover = (p: {x: number; z: number}) => sampleGlacialField(p.x, p.z, dry.size, phases)
-    const [snow, backup] = gatheringSites(1, home, flat, dry)
-    expect(cover(backup.hearth)).toBeLessThan(.9)
+    const [original, snow] = gatheringSites(1, home, flat, dry)
+    expect(cover(original.hearth)).toBeLessThan(.9)
+    expect(gatheringAt(1, home, flat, dry)).toEqual(original)
     for (const p of [snow.hearth, ...snow.seats, snow.parking]) expect(cover(p)).toBeGreaterThanOrEqual(.9)
     // The same ground just over the waterline has its ice masked off.
-    expect(gatheringAt(1, home, { ...flat, ground: () => .5 }, dry)?.parking).toEqual(backup.parking)
+    const low = [...gatheringSites(1, home, { ...flat, ground: () => .5 }, dry)]
+    expect(low.map(site => site.parking)).toEqual([original.parking])
     expect(gatheringAt(3, home, flat, dry)).toBeDefined()
   })
 

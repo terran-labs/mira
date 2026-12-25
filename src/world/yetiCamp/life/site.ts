@@ -140,18 +140,18 @@ function snowSurvey(seed: number, size: number, world: CreatureWorld) {
   return { snowy, covered }
 }
 
-/** Keep the first safe site in the original order as a fallback. Once it
- * exists, reject bare ground before doing another slope and route survey. */
-export function gatheringSites(seed: number, home: ResidentHome | undefined, survey: CreatureWorld, data: Waters): YetiGathering[] {
+/** Give the original site first refusal so returning drivers keep their camp.
+ * Only search for a snowy alternative if the walk to that site failed. */
+export function* gatheringSites(seed: number, home: ResidentHome | undefined, survey: CreatureWorld, data: Waters): Generator<YetiGathering, undefined> {
   const clear = survey.clear
-  if (!home || !clear || !home.group.members.length || home.group.members.length > PLACES.length) return []
+  if (!home || !clear || !home.group.members.length || home.group.members.length > PLACES.length) return
   const world: CreatureWorld = { ...survey, clear: (x, z, r) => clear(x, z, r) && dry(data, x, z, r) }
   const { stops } = home.group
   const limit = Math.min(YETI_HOME_RADIUS, home.spec.home.radius) - FOOTPRINT
-  if (limit <= 0) return []
+  if (limit <= 0) return
   const phase = 60 * hash2(1087, 1, seed) / 4294967296
   const { snowy, covered } = snowSurvey(seed, data.size, world)
-  let fallback: YetiGathering | undefined
+  let original: YetiGathering | undefined
   // A square perimeter gives 32 different bearings with identical results on all clients.
   const first = hash2(1087, 2, seed) % 32
   for (let d = 16; d <= 48; d += 2) for (let stop = 0; stop < stops.length; stop++) {
@@ -163,7 +163,7 @@ export function gatheringSites(seed: number, home: ResidentHome | undefined, sur
       const x = stops[stop].x - d * ax, z = stops[stop].z - d * az
       if ((x - home.x) ** 2 + (z - home.z) ** 2 > limit * limit) continue
       if (stops.some(s => (s.x - x) ** 2 + (s.z - z) ** 2 < d * d - .001)) continue
-      if (fallback && !snowy(x, z)) continue
+      if (original && !snowy(x, z)) continue
       if (!apron(world, x, z)) continue
       // Try facing the stop first, then turn the opening to either side of the file.
       for (const side of [0, .6, -.6]) {
@@ -174,19 +174,22 @@ export function gatheringSites(seed: number, home: ResidentHome | undefined, sur
         if (!seats) continue
         const parking = { x: x + PARK * fx, z: z + PARK * fz }
         const site = { seed, phase, stop, hearth: { x, y: world.ground(x, z), z }, approach: { x: fx, z: fz }, parking, seats }
-        fallback ??= site
+        if (!original) {
+          original = site
+          yield site
+        }
         if (!snowy(x, z) || !covered(x, z, FOOTPRINT)) break
         if (seats.every(s => snowy(s.x, s.z)) && covered(parking.x, parking.z, BUGGY)) {
-          return site === fallback ? [site] : [site, fallback]
+          if (site !== original) yield site
+          return
         }
       }
     }
   }
-  return fallback ? [fallback] : []
 }
 
 export function gatheringAt(seed: number, home: ResidentHome | undefined, survey: CreatureWorld, data: Waters): YetiGathering | undefined {
-  return gatheringSites(seed, home, survey, data)[0]
+  return gatheringSites(seed, home, survey, data).next().value
 }
 
 /** Only after the old search and both walks fail. The nearest stop need

@@ -54,17 +54,19 @@ export function planResidents(data: TerrainData, sampler: HeightSampler, linger 
   const world = survey.worldAt(false)
   if (bare) world.clear = (x, z, r) => survey.free(x, z, r) && bare(x, z, r)
   let gathering: YetiGathering | undefined, round: ReturnType<typeof campRound>
-  // Failed walks leave the original round intact. Keep the old camp if
-  // even one member cannot reach the snowy site.
   if (yeti) {
-    const sites = gatheringSites(data.seed, yeti, world, data)
-    for (const site of sites) {
-      round = campRound(yeti, site, data.size)
+    const accessible = (s: YetiGathering) => reachable(survey.reach, data.size, s.parking.x, s.parking.z)
+    let local: YetiGathering | undefined, original = true
+    for (const site of gatheringSites(data.seed, yeti, world, data)) {
+      const reachableByCar = accessible(site)
+      if (!original && !reachableByCar) continue
+      round = campRound(yeti, site, data.size, undefined, original ? undefined : world.ground)
       if (round) { gathering = site; break }
+      if (reachableByCar) local = site
+      original = false
     }
     if (!round) {
-      const accessible = (s: YetiGathering) => reachable(survey.reach, data.size, s.parking.x, s.parking.z)
-      let local = sites.find(accessible), attempts = 0
+      let attempts = 0
       // A route search plans ten walkers. Bound the extra work at entry.
       for (const { site, clearRound } of nearbySites(data.seed, yeti, world, data)) {
         if (!accessible(site)) continue
