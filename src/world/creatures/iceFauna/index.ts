@@ -106,11 +106,10 @@ const SMALL_KEEP = 5
 const PENGUIN_TALL = .7, SEAL_TALL = .76, SEAL_LONG = 2.85
 /** How long a parked visitor is kept off the way the penguins walk, seconds, and how often that way is asked. */
 const FILE_WAY = 60, FILE_WAY_STEP = 2
-/**
- * For `whereabouts`: a tusk crossing this near in time, seconds, is where the narwhals are met; how
- * long the tusks stay crossed; and how far into a breath the blowhole opens (`narwhalAt`, narwhals.ts).
- */
-const NARWHAL_SOON = 60, NARWHAL_CROSSING = 18, NARWHAL_OPEN = 2.78
+/** From a narwhal's tail to its brow, and across two with their tusks crossed, metres at size 1; and how near them a vehicle stops. */
+const NARWHAL_LONG = 4.2, NARWHAL_PAIR = 7, NARWHAL_KEEP = 10
+/** For `whereabouts`: the seconds the pod lies with its heads out of the water round a tusk crossing; and how far into a breath the blowhole opens (`narwhalAt`, narwhals.ts). */
+const NARWHAL_GATHER = 34, NARWHAL_OPEN = 2.78
 /**
  * A narwhal's breath, metres high at scale 1: the great whales' cloud (`WhaleBreath`) at a narwhal's size. And where its
  * one blowhole is on the body, metres at scale 1.
@@ -599,15 +598,18 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
       }
       if (animal === 'arctic-fox' && p.foxes[0] && p.files[p.foxes[0].file]) foxAt(p.foxes[0], p.files[p.foxes[0].file], 0, world, t, body, newFoxPose())
       else if (animal === 'narwhal' && pod?.members[0] && leadsNow) {
-        // A pod shows itself when its two adults cross tusks at the far end of their loop, and when one comes up to breathe. So they
-        // are met at the crossing when that is on or near in time, and at the next breath of any of the adults when it is not.
-        // Nothing is moved: these are the plan's own places.
-        const meeting = nextNarwhalMeeting(pod, data.size, t), wait = meeting ? meeting.t - t : Infinity
+        // A pod shows itself while it lies with its heads out and two of them cross tusks, and when one of its adults comes up to
+        // breathe. They are met where they next show, whichever is sooner. Nothing is moved: these are the plan's own places.
+        const { m, t: blow } = nextNarwhalBlow(pod, t), big = pod.members[0].scale
+        const meeting = nextNarwhalMeeting(pod, data.size, t)!, out = meeting.t - NARWHAL_GATHER / 2, still = meeting.t - pod.period + NARWHAL_GATHER / 2 > t
+        const shown = { y: pod.sea, keep: NARWHAL_KEEP, tall: PUFF_HEIGHT * big }
         // From the ice across the pod, never along it: a start is looked for first on the side these point to, the pod's own shore.
-        if (meeting && (wait <= NARWHAL_SOON || pod.period - wait < NARWHAL_CROSSING / 2)) return { x: meeting.x, y: meeting.y, z: meeting.z, hx: -meeting.hz * pod.hand, hz: meeting.hx * pod.hand }
-        const { m, t: blow } = nextNarwhalBlow(pod, t)
-        narwhalAt(pod, m, leadsNow, world, data.cell, blow, body, newWhalePose())
-        if (Number.isFinite(body.x + body.y + body.z)) return { x: body.x, y: body.y, z: body.z, ...narwhalShoreward(pod, blow) }
+        if (still || out <= blow) return { x: meeting.x, z: meeting.z, hx: -meeting.hz * pod.hand, hz: meeting.hx * pod.hand, ...shown, long: NARWHAL_PAIR * big, shows: still ? t : Math.max(t, out) }
+        // At its shore the pod comes up in turns: the middle of the three, so that whoever is next is in the picture too.
+        const who = pod.edge ? [0, 1, 2] : [m], pose = newWhalePose()
+        let x = 0, z = 0
+        for (const one of who) { narwhalAt(pod, one, leadsNow, world, data.cell, blow, body, pose); x += body.x / who.length; z += body.z / who.length }
+        if (Number.isFinite(x + z)) return { x, z, ...narwhalShoreward(pod, blow), ...shown, long: NARWHAL_LONG * big, shows: blow }
       } else return undefined
       if (!Number.isFinite(body.x + body.y + body.z)) return undefined
       // rotation.y turns local +X onto the heading, as for every animal here.

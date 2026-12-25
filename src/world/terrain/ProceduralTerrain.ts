@@ -39,10 +39,12 @@ import { LEAD_WATER_EPS, NO_SEA_LEVEL, leadEdgeAt, leadWallTiles, shelfGeometry,
 import { alpineIceLine, alpineIceWaveScale, terrainSnowHeight } from './alpineIce'
 import { lavaSurfaceAt, liquidFlowAt } from './lava'
 import { magmaGeyserForce } from './geysers'
+import { chimePlates } from '../chime/params'
+import { chimeObstacles, singerClearings } from '../chime/sites'
 import { monumentForceAt } from './monumentLayout'
 import { Monument } from './MonumentSystem'
 import { SpaceBaseSystem } from '../architecture/SpaceBaseSystem'
-import { spaceBaseSolids } from '../architecture/baseFootprint'
+import { spaceBaseSolids, spaceBaseTop } from '../architecture/baseFootprint'
 import { worldArchitecture } from './architectureLayout'
 import { archDraftIntensityAt, archPierPositions, archSlipstreamForceAt, worldArches } from './archLayout'
 import { NaturalArches } from './NaturalArches'
@@ -299,7 +301,11 @@ export class ProceduralTerrain implements Terrain {
     this.fauna?.update(this.game.time)
   }
   private fauna?: CastHandle
-  /** False where a trunk or a rock fills the disc: what the animals plan round, kept for a visit that starts beside one. */
+  /**
+   * False where a trunk or a rock fills the disc: what the animals plan round, kept for a visit that starts beside one.
+   * Bodies and nests belong in it. Ground kept free for an animal's own walk does not: a link's lens may stand over a path,
+   * and a start keeps off the way through `MeetAbout.way`. A path in here closed every place beside the Chime (#1095).
+   */
   private faunaClear?: (x: number, z: number, radius: number) => boolean
 
   /** The world the animals were planned in, and the open leads they were planned round. */
@@ -356,15 +362,22 @@ export class ProceduralTerrain implements Terrain {
     for (const o of this.lakeFloor?.obstacles() ?? []) {
       rocks.register({ x: o.x, z: o.z, radius: o.radius, clearance: 0, category: 'rock' })
     }
-    this.faunaClear = (x, z, r) => !forest.overlaps(x, z, r) && !rocks.overlaps(x, z, r)
+    const clear = (x: number, z: number, r: number) => !forest.overlaps(x, z, r) && !rocks.overlaps(x, z, r)
+    this.faunaClear = clear
+    // Reserve both paths and the glass for herd planning even if the
+    // host hides the plates. The visitor camera sees through empty paths
+    // and checks the actual plates through the solid obstacle list.
+    const reserved = [...chimeObstacles(this.data, 'steer'), ...singerClearings(this.data)]
     this.fauna = createCast({
       data: this.data,
       game: this.game,
       sampler: this.sampler,
       liquidHeightAt: (x, z) => this.liquidHeightAt(x, z),
-      clear: this.faunaClear,
+      clear: !reserved.length ? clear : (x, z, r) => clear(x, z, r) &&
+        reserved.every(p => (x-p.x)**2 + (z-p.z)**2 >= (r+p.radius)**2),
       lakeHabitat: this.lakeFloor?.habitat(),
       grove: { waterAt: this.plantWaterAt, grottos: this.grottos.layout() },
+      garden: this.grottos,
       plants: this.data.settings.look === 0 ? this.firePlants() : this.glacialFlora.plan.map(glacialFootprint),
       leads: this.leads.plan,
       look: this.look,
@@ -428,12 +441,14 @@ export class ProceduralTerrain implements Terrain {
   private staticObstacleMarsRocks = false
   private staticObstacleMarker?: readonly TerrainStaticObstacle[]
   private staticObstacleOutcroppings = false
+  private staticObstacleChime = false
   private solidObstacleGrid: SolidObstacleGrid | null = null
   private solidObstacleGridVer = -1
   private solidObstacleGridSprings = false
   private solidObstacleGridRocks = false
   private solidObstacleGridMarker?: readonly TerrainStaticObstacle[]
   private solidObstacleGridOutcroppings = false
+  private solidObstacleGridChime = false
   private landmarksCache: TerrainLandmark[] = []
   private landmarksVer = -1
   private landmarksArches = false
@@ -2116,8 +2131,8 @@ export class ProceduralTerrain implements Terrain {
   }
 
   /** A start beside a Yeti or a polar bear, for `?meet=` (creatures/meet.ts). They are met where they are; nothing is moved. */
-  meetStart(animal: string, aspect?: number): MeetReply | undefined {
-    return meetReply(animal, t => this.fauna?.whereabouts?.(animal, t), dayNow(), this.meetGround(), aspect)
+  meetStart(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[]): MeetReply | undefined {
+    return meetReply(animal, (t, name = animal) => this.fauna?.whereabouts?.(name, t), dayNow(), this.meetGround(), aspect, others)
   }
 
   /** Where one of them is now, by the plan that draws it: for a link's lens that goes with it. */
@@ -2289,8 +2304,10 @@ export class ProceduralTerrain implements Terrain {
     const marsRocksOn = this.marsRocks.active
     const marker = this.moonMarker.obstacles()
     const outcroppingsOn = this.outcroppings.active
+    const chimeOn = Boolean(chimePlates.value)
     if (
       this.version === this.staticObstacleVer
+      && chimeOn === this.staticObstacleChime
       && archesOn === this.staticObstacleArches
       && cavesOn === this.staticObstacleCaves
       && archsOn === this.staticObstacleArchs
@@ -2345,7 +2362,7 @@ export class ProceduralTerrain implements Terrain {
     }
     if (this.data.spaceBases && this.data.spaceBases.length) {
       for (const sb of this.data.spaceBases) {
-        const topY = sb.y + 42
+        const topY = spaceBaseTop(sb)
         obs.push({ x: sb.x, z: sb.z, radius: sb.footprintRadius + 6, topY, airOnly: true })
         for (const d of spaceBaseSolids(sb)) obs.push({ x: d.x, z: d.z, radius: d.r, topY, groundOnly: true })
       }
@@ -2362,8 +2379,11 @@ export class ProceduralTerrain implements Terrain {
       const lakeObs = this.lakeFloor.obstacles()
       for (let i = 0; i < lakeObs.length; i++) obs.push(lakeObs[i])
     }
+    // The Chime's ash plates (issue 1095), so bots plan a route round the glass.
+    if (chimeOn) obs.push(...chimeObstacles(this.data, 'route'))
     this.staticObstacleCache = obs
     this.staticObstacleVer = this.version
+    this.staticObstacleChime = chimeOn
     this.staticObstacleArches = archesOn
     this.staticObstacleCaves = cavesOn
     this.staticObstacleArchs = archsOn
@@ -2387,8 +2407,10 @@ export class ProceduralTerrain implements Terrain {
     const rocksOn = this.marsRocks.active
     const marker = this.moonMarker.obstacles()
     const outcroppingsOn = this.outcroppings.active
+    const chimeOn = Boolean(chimePlates.value)
     if (
       !this.solidObstacleGrid
+      || this.solidObstacleGridChime !== chimeOn
       || this.solidObstacleGridVer !== this.version
       || this.solidObstacleGridSprings !== springs
       || this.solidObstacleGridRocks !== rocksOn
@@ -2401,7 +2423,9 @@ export class ProceduralTerrain implements Terrain {
         rocksOn ? this.marsRocks.obstacles() : undefined,
         marker,
         outcroppingsOn ? this.outcroppings.obstacles() : undefined,
+        chimeOn ? chimeObstacles(this.data, 'steer') : undefined,
       )
+      this.solidObstacleGridChime = chimeOn
       this.solidObstacleGridVer = this.version
       this.solidObstacleGridSprings = springs
       this.solidObstacleGridRocks = rocksOn

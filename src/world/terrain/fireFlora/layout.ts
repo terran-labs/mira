@@ -1,11 +1,14 @@
 import { wrapCoord } from '../../../../shared/wrap'
+import { clearOfPlates, singerClearings } from '../../chime/sites'
 import { nearCavern } from '../caves/cavernLayout'
 import { bankAt, bankMarginNow, type BankSources } from '../lavaBanks'
 import { rng, subSeed } from '../noise'
 import { SceneryOccupancy, structuralOccupancy } from '../sceneryOccupancy'
 import type { HeightSampler } from '../sampler'
 import { materializationPointOf } from '../spawn'
+import { fireFootprint } from './plantFootprints'
 import type { Species } from './plants'
+import { spaceBaseDiscs } from '../../architecture/baseFootprint'
 
 export interface FireSite {
   x: number
@@ -37,7 +40,7 @@ export function fireSites(sampler: HeightSampler, liquid: (x: number, z: number)
   const arrival = materializationPointOf(sampler)
   reserve(arrival, 38)
   for (const base of data.spaceBases ?? []) {
-    reserve(base, Math.max(base.footprintRadius, base.gradeRadius ?? 0, base.plinthRadius) + 8)
+    for (const d of spaceBaseDiscs(base)) reserve(d, d.r + 8)
     if (base.featured) reserve(base.featured, 38)
   }
   for (const cave of data.caves ?? []) reserve(cave, cave.clearRadius + 4)
@@ -126,5 +129,13 @@ export function fireSites(sampler: HeightSampler, liquid: (x: number, z: number)
       plant(p.x + r * Math.cos(angle), p.z + r * Math.sin(angle), kind)
     }
   }
-  return sites
+  // Last, and never inside plant(): a plant refused there would move every one after it (#1095).
+  const clear = clearOfPlates(data, sites, p => fireFootprint(p).reach)
+  const paths = singerClearings(data)
+  if (!paths.length) return clear
+  // The plates and both walking paths are well inside the world seam.
+  return clear.filter(p => {
+    const { reach } = fireFootprint(p)
+    return paths.every(c => (p.x-c.x)**2 + (p.z-c.z)**2 >= (c.radius+reach)**2)
+  })
 }

@@ -24,6 +24,14 @@ One entry per owner decision: date, what was decided, why, and what it changes.
 
 **What it changes.** The landing stays before a ramp, but the view chooser of `#1104` now picks the way you face there too, and closes every bearing with a part of the base on it. Where a landing has the base on one side and cliffs on the rest, the site search takes a landing nearby with an open side, but never at the price of the base's outer district. That moves the ground in about one world in ten: 9 of the 88 worlds the base studies use, and 18 of 175 fresh ones. None of them loses its outer district. A landing closed all round still faces the ramp; none of the 88 is.
 
+## Thursday 24 December (about 2:45 PM PST): space bases stay on in every world (`#542`)
+
+**Decided** by the owner: "Are space bases turned off right now? If so, this is wrong. Please turn them back on and continue improving them."
+
+**Why.** `#665` had paused them in active worlds while they were reworked, so a world a player made, or a private one, opened without a base.
+
+**What it changes.** `world.spaceBases` defaults to 2: every new world opens at its planet's base, on beta and production alike (`#680`). The bases improve in place, with no setting that keeps an older one. A saved world that stored "no bases" keeps that choice.
+
 ## Thursday 24 December: the production receipt says what ran the checks, and those checks run on the M5 (`#1103`)
 
 **Decided** by the owner on the test audit of `#1103`, in four approved changes to the production release checks: a stopped promotion resumes from the check it stopped in; the frame cost timings leave the verdict; the ten core browser checks run when the beta is cut and the promotion reads their result; and the receipt says what ran the checks and is refused from a checkout with changed tracked files. The same day, on where they run: "Production checks always run on your M5."

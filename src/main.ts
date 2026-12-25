@@ -89,8 +89,9 @@ import { ThermalPlumes } from './world/weather/ThermalPlumes'
 import { WeatherSystem, applyWeatherQuery, setWeatherClock } from './world/weather'
 import { DustDevils } from './world/weather/dustDevils'
 import { SpaceCrabs, type CrabVehicleThreat } from './world/terrain/SpaceCrabs'
+import { ChimePlates } from './world/chime/ChimePlates'
 import { applyWordmarkQuery } from './ui/brand/wordmarkFlags'
-import { setDayClock } from './world/sky/dayCycle'
+import { dayNow, setDayClock } from './world/sky/dayCycle'
 import { wrapHour } from './world/sky/skyMath'
 import { screenEdgesLine } from './ui/screenEdges'
 import { restoreHeadlightPreferences } from './vehicles/effects/headlights'
@@ -115,16 +116,21 @@ async function main(): Promise<void> {
   // room's clock is known. Its picture is held until the player takes the controls (core/linkCamera.ts).
   const linkStart = readLinkStart(query, undefined, reloaded)
   let linkHold: LinkCameraHold | undefined, linkFollows: string | undefined
-  const arrivalStart = () => {
+  const arrivalStart = (others: readonly { x: number; y: number; z: number }[], again = false) => {
+    // Nobody is moved once they can see the world.
+    if (again && game.worldInView) return undefined
     const room = hostControls()
-    const start = linkStart.take({
+    const start = linkStart[again ? 'again' : 'take']({
       terrain,
       // The visitor who opens the room, or plays alone, sets its hour, as the sky card's slider would.
       opens: (!room || room.connected === false || room.isHost) && canEditWorld(),
       setHour: hour => params.set('sun.timeOfDay', hour),
       aspect: game.camera.aspect,
       planet: currentPlanet().id,
+      others,
     })
+    // No room for one more beside it: the first answer's picture goes, and the visit begins as any other does.
+    if (start === null) { camera.releaseArm(); linkHold = linkFollows = undefined; bots.daydream.waitsForDriver = false; return null }
     if (!start) return undefined
     linkHold = linkCameraHold(camera, () => terrain.wrapSize ?? 0, {
       ground: (x, z) => Math.max(terrain.heightAt(x, z), terrain.liquidHeightAt?.(x, z) ?? -Infinity),
@@ -132,6 +138,7 @@ async function main(): Promise<void> {
       still: () => matchMedia('(prefers-reduced-motion: reduce)').matches,
     })
     linkHold.take(start, slot.current.teleportSeq)
+    bots.daydream.waitsForDriver = true
     linkFollows = start.follow
     return start
   }
@@ -530,6 +537,9 @@ async function main(): Promise<void> {
     lasers: () => sessionNetwork?.lasers,
     roomTime: () => crabRoomClock?.(),
   }), 'Beach space crabs')
+  // The Chime's ash plates in the Fire world's glass country (issue 1095), on the same room clock.
+  // Keep the ash and the singer together even before a room clock arrives.
+  game.add(new ChimePlates(game, terrain, { roomTime: dayNow }), 'Chime ash plates')
   const glassDiagnostics = () => {
     if (glassStyle.value === 0 && !liquidEligible()) return 'Glass: ' + liquidQualityHint
     // Flat is drawn by the shader in play on Android WebGPU (glassMaterial.ts), by CSS everywhere else.
