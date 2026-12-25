@@ -848,7 +848,12 @@ export const vegRootBlend = defineParam<number>({
   id: 'terrain.vegRootBlend', label: 'Plant roots: soil colour reach', group: 'Terrain', scope: 'world',
   default: 1, min: 0.1, max: 3, step: 0.05,
 })
-/** The shade just above the root in dense growth, and the soft shade on the ground under a lone plant. */
+/** How high the ground's colour reaches up a trunk half a metre thick (#1067). A stem takes less, a root flare more. */
+export const vegFootHeight = defineParam<number>({
+  id: 'terrain.vegFootHeight', label: 'Tree feet: ground colour reach (m)', group: 'Terrain', scope: 'world',
+  default: 0.25, min: 0.05, max: 1.5, step: 0.05,
+})
+/** The shade just above the root in dense growth, where a trunk meets the ground, and the soft shade on the ground under a lone plant. */
 export const vegContactShade = defineParam<number>({
   id: 'terrain.vegContactShade', label: 'Plant roots: contact shade', group: 'Terrain', scope: 'world',
   default: 1, min: 0, max: 2, step: 0.05,

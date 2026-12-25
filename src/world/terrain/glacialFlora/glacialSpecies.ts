@@ -156,6 +156,9 @@ function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
         t = grown?.t ?? v,
         other = grown?.of
       const { p, out } = skin(u, t)
+      // An upright limb leans where it starts, so its open end stood half a metre up on one side and showed its
+      // cut end (#1067). The end goes straight down into the ground instead.
+      if (upright && t === 0) p.y = Math.min(p.y, -radius)
       const tint = barkTint(ribAt(u), out.y)
       if (other) tint.lerp(other.tint, other.share)
       return {

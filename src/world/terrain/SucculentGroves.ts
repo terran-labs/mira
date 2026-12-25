@@ -38,7 +38,7 @@ import { hash2 } from './noise'
 import type { HeightSampler } from './sampler'
 import { structuralOccupancy } from './sceneryOccupancy'
 import { materializationPointOf } from './spawn'
-import { useAdaptiveRoughEnvironment } from './vegBlend'
+import { rootInGround, useAdaptiveRoughEnvironment } from './vegBlend'
 
 /** Mire / swamp biome look index (`terrain.look === 8`). */
 export const LOOK_MIRE = 8
@@ -687,6 +687,7 @@ export class SucculentGroves implements System {
     // meshes carry no patch and are placed exactly as before: their trunks stop a hull under a
     // canopy it drives beneath (#568).
     this.material.positionNode = landPartingPosition()
+    rootInGround(this.material, { layers: { shore: true }, reach: 0.3 })
     Object.assign(this.material, { stationaryPositionHistory: stationaryHistory() })
     applyCurve(this.material)
 

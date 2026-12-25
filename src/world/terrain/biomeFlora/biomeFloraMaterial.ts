@@ -6,7 +6,7 @@ import { applyCurve } from '../../curve'
 import { LOOK_DESERT } from './desertLayout'
 import { BarkMaterial } from '../barkGround'
 import { stationaryHistory } from '../chainSlots'
-import { usePlantIrradiance } from '../vegBlend'
+import { rootInGround, usePlantIrradiance } from '../vegBlend'
 
 export function desertSurface(atlas: T.Texture, mobile: boolean) {
   const daylight = uniform(1)
@@ -35,6 +35,7 @@ export function desertSurface(atlas: T.Texture, mobile: boolean) {
   mat.name = 'Desert flora'
   if (mobile) mat.userData.leanFog = 'fx'
   usePlantIrradiance(mat)
+  rootInGround(mat, { layers: { shore: true }, wood: sap.w.mul(-2).clamp(0, 1) })
   Object.assign(mat, { stationaryPositionHistory: stationaryHistory() })
   applyCurve(mat, 'instance')
   return { mat, daylight }

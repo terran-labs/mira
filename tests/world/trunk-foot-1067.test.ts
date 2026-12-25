@@ -1,0 +1,239 @@
+/**
+ * Trunks and plant bases rooted in the ground (#1067, `terrain.vegFootHeight`). The owner, 24 December
+ * 2026: "I don't love it when the bark of glowing trees fails to match the terrain they are planted in."
+ * Each test names the fault a player would see if it failed. None pins a tuned number.
+ */
+import * as THREE from 'three/webgpu'
+import { attribute, float } from 'three/tsl'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { fireSurface } from '../../src/world/terrain/fireFlora/surface'
+import { desertSurface } from '../../src/world/terrain/biomeFlora/biomeFloraMaterial'
+import { ClipmapField, GroundReader } from '../../src/world/terrain/clipmapField'
+import { coniferMaterial, trunkFoot } from '../../src/world/terrain/conifers/coniferMaterial'
+import { SPECIES } from '../../src/world/terrain/forest'
+import { ConiferForest, CONIFER_VARIANTS } from '../../src/world/terrain/conifers/coniferForest'
+import { createTerrainMaterial, type FootLayers, type TerrainMaterial } from '../../src/world/terrain/material'
+import { createGlacialFloraMaterial } from '../../src/world/terrain/glacialFlora/glacialMaterial'
+import { glacialAtlasLevels } from '../../src/world/terrain/glacialFlora/glacialAtlasPaint'
+import { buildGlacialVariants } from '../../src/world/terrain/glacialFlora/glacialSpecies'
+import { surface as mireSurface } from '../../src/world/terrain/mireFlora/surface'
+import { bloomSurface } from '../../src/world/terrain/starBloom/bloomSurface'
+import { treeShape } from '../../src/world/terrain/trees'
+import { createTropicLandMaterial } from '../../src/world/terrain/tropicFlora/tropicMaterial'
+import { footShare, rootInGround, setFootGround } from '../../src/world/terrain/vegBlend'
+import { pixelInputs } from '../lib/pixelInputs'
+import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
+
+const atlas = () => new THREE.DataTexture(new Uint8Array([90, 80, 128, 255]), 1, 1)
+
+/** One plant drawn as every plant is: an instanced mesh with a tint of its own. */
+function planted(material: THREE.MeshStandardNodeMaterial, instanced: Record<string, number> = {}): THREE.InstancedMesh {
+  const geometry = new THREE.CylinderGeometry(0.4, 0.5, 6, 6, 2).translate(0, 3, 0)
+  const n = geometry.getAttribute('position').count
+  const add = (name: string, size: number) => geometry.setAttribute(name, new THREE.BufferAttribute(new Float32Array(n * size).fill(0.4), size))
+  add('color', 3); add('leaf', 1); add('sap', 4); add('botanics', 2); add('warmth', 1); add('tissue', 4); add('pigment', 4); add('glow', 4); add('night', 2)
+  add('openPosition', 3); add('openNormal', 3); add('motion', 4); add('vein', 3); add('bloomLight', 3)
+  for (const [name, size] of Object.entries(instanced)) geometry.setAttribute(name, new THREE.InstancedBufferAttribute(new Float32Array(size), size))
+  const mesh = new THREE.InstancedMesh(geometry, material, 1)
+  mesh.setMatrixAt(0, new THREE.Matrix4())
+  mesh.setColorAt(0, new THREE.Color(0.7, 0.8, 0.9))
+  return mesh
+}
+
+const TARGETS = [
+  { name: 'WGSL', lang: 'wgsl', Builder: THREE.WGSLNodeBuilder, features: [] },
+  { name: 'WGSL f16', lang: 'wgsl', Builder: THREE.WGSLNodeBuilder, features: ['shader-f16'] },
+  { name: 'GLSL', lang: 'glsl', Builder: THREE.GLSLNodeBuilder, features: [] },
+] as const
+
+describe('trunks rooted in the ground (#1067)', () => {
+  let look: TerrainMaterial
+  const reader = new GroundReader(), field = new ClipmapField()
+  beforeAll(() => {
+    look = createTerrainMaterial()
+    reader.follow(field)
+    setFootGround({ reader, look })
+  })
+  afterAll(() => { setFootGround(null); reader.dispose(); look.dispose() })
+
+  // Bug: a hard cut where a trunk stands on its ground, or a trunk that never gets its bark back.
+  it('is all ground where it meets the ground, all bark at the top of the climb, and never turns back between', () => {
+    for (const ribs of [-1, 0, 1]) {
+      expect(footShare(0, ribs)).toBe(0)
+      expect(footShare(-0.3, ribs)).toBe(0)
+      expect(footShare(1.2, ribs)).toBe(1)
+      let last = 0
+      for (let up = 0; up <= 1.2; up += 0.05) { const own = footShare(up, ribs); expect(own).toBeGreaterThanOrEqual(last); last = own }
+    }
+  })
+
+  // Bug: one flat line round a trunk, as if it had been dipped in paint.
+  it('climbs higher in the grooves of the bark than on its ribs', () => {
+    expect(footShare(0.6, -1)).toBeLessThan(footShare(0.6))
+    expect(footShare(0.6, 1)).toBeGreaterThan(footShare(0.6))
+  })
+
+  // Bug: a brown sock on every tree, on ice, red sand and glass alike.
+  it('paints no soil of its own on a trunk', () => {
+    const geometry = treeShape(SPECIES.conifer)
+    const colour = geometry.getAttribute('color'), position = geometry.getAttribute('position')
+    // The trunk's rings come first, twelve points each, from under the ground upward.
+    for (let i = 0; i < 12; i++) {
+      expect(position.getY(i)).toBeLessThan(position.getY(i + 48))
+      for (let c = 0; c < 3; c++) expect(colour.getComponent(i, c)).toBeCloseTo(colour.getComponent(i + 48, c), 5)
+    }
+  })
+
+  // Bug: the ice tree's trunk leans where it starts, so one side of its open end hung in the air and showed the cut.
+  it('leaves no cut end of an ice tree above the ground', () => {
+    const tree = buildGlacialVariants().find((v) => v.kind === 'bristlecone')!
+    // Each level's trunk comes first, its lowest ring first of all. A tree is planted 0.35 of its height deep.
+    for (const [geometry, ring] of [[tree.hero, 36], [tree.mid, 16], [tree.far, 7]] as const) {
+      const at = geometry.getAttribute('position')
+      for (let i = 0; i < ring; i++) expect(at.getY(i)).toBeLessThan(0)
+    }
+  })
+
+  // Bug: one width for every tree, a fir's, took the giant redwoods, the stump and the fallen logs for boughs, and
+  // the widest trunks in the game kept a hard line at the ground.
+  it('roots every Alpine trunk by its own width, and spares low boughs', () => {
+    const atWidth = (g: THREE.BufferGeometry) => {
+      const at = g.getAttribute('position'), leaf = g.getAttribute('leaf')
+      let widest = 0
+      for (let i = 0; i < at.count; i++) if (at.getY(i) < 0.4 && leaf.getX(i) < 0.5) widest = Math.max(widest, Math.hypot(at.getX(i), at.getZ(i)))
+      return widest
+    }
+    const planted = CONIFER_VARIANTS.map((_, variant) => ({ x: variant * 40, y: 0, z: 0, yaw: 0, girth: 1, height: 1, tint: 1, variant }))
+    const forest = new ConiferForest(planted, 4096, new THREE.MeshStandardNodeMaterial())
+    const seen = new Set<number>()
+    for (const mesh of forest.group.children as THREE.InstancedMesh[]) {
+      const [, i, level] = /^Conifer (\d+) (.+)$/.exec(mesh.name)!, { form } = CONIFER_VARIANTS[Number(i)]
+      if (level !== 'detail') expect(atWidth(mesh.geometry), `${form} ${level}`).toBeLessThanOrEqual(mesh.userData.coniferTrunk)
+      // A fir's or a hemlock's boughs reach nearly four metres out at this height.
+      if (/^(fir|old|young|hemlock)$/.test(form)) expect(mesh.userData.coniferTrunk).toBeLessThan(1.5)
+      seen.add(Number(i))
+    }
+    expect(seen.size).toBe(CONIFER_VARIANTS.length)
+  })
+
+  // Bug: the light broke where an ice trunk's bark closes on itself, a hard line up the foot at night.
+  it('lights an ice trunk without a line where its bark closes', () => {
+    const tree = buildGlacialVariants().find((v) => v.kind === 'bristlecone')!
+    for (const [geometry, ring, rows] of [[tree.hero, 36, 61], [tree.mid, 16, 16], [tree.far, 7, 7]] as const) {
+      const at = geometry.getAttribute('position'), normal = geometry.getAttribute('normal')
+      const [a, b] = [new THREE.Vector3(), new THREE.Vector3()]
+      for (let j = 0; j < rows; j++) {
+        const [first, last] = [j * ring, j * ring + ring - 1]
+        expect(a.fromBufferAttribute(at, first).distanceTo(b.fromBufferAttribute(at, last))).toBeLessThan(1e-4)
+        expect(a.fromBufferAttribute(normal, first).angleTo(b.fromBufferAttribute(normal, last))).toBeLessThan(1e-3)
+        expect(a.length()).toBeCloseTo(1, 3)
+      }
+    }
+  })
+
+  // Bug: by day the bark's painted grain stepped at the same line, by a quarter of its brightness.
+  it('paints ice bark whose grain meets where it closes', () => {
+    // The step at the seam is no larger than between any two neighbours. It was twice that.
+    const { data, width, height } = glacialAtlasLevels()[1]
+    const step = (a: number, b: number) => {
+      let sum = 0
+      for (let y = 0; y < height; y++) sum += Math.abs(data[(y * width + a) * 4 + 2] - data[(y * width + b) * 4 + 2])
+      return sum / height
+    }
+    let inside = 0
+    for (let x = 1; x < width; x++) inside += step(x - 1, x) / (width - 1)
+    expect(step(width - 1, 0)).toBeLessThan(inside * 1.3)
+  })
+
+  const layerSets: Record<string, FootLayers> = {
+    trees: { alpine: true, badlands: true, shore: true }, glacial: { glacial: true }, fire: { fire: true }, shore: { shore: true },
+  }
+  const plants: Record<string, { make: () => THREE.MeshStandardNodeMaterial; instanced?: Record<string, number>; glows?: boolean }> = {
+    ...Object.fromEntries(Object.entries(layerSets).map(([name, layers]) => [`plain bark on ${name}`, {
+      make: () => { const m = new THREE.MeshStandardNodeMaterial({ vertexColors: true }); rootInGround(m, { layers }); return m },
+    }])),
+    conifer: { make: () => {
+      const m = coniferMaterial(atlas(), { fade: true })
+      rootInGround(m, { layers: layerSets.trees, wood: attribute('leaf', 'float').oneMinus(), trunk: trunkFoot })
+      return m
+    } },
+    desert: { make: () => desertSurface(atlas(), false).mat, glows: true },
+    tropic: { make: () => createTropicLandMaterial(atlas(), false), glows: true },
+    fire: { make: () => {
+      const { material } = fireSurface(atlas(), false, new THREE.Vector3(0, 1, 0))
+      rootInGround(material, { layers: layerSets.fire, wood: attribute('leaf', 'float').oneMinus() })
+      return material
+    }, glows: true },
+    mire: { make: () => mireSurface(atlas()).material, glows: true },
+    glacial: { make: () => {
+      const { material } = createGlacialFloraMaterial(atlas())
+      rootInGround(material, { layers: layerSets.glacial, wood: float(1).sub(attribute('tissue', 'vec4').z.max(0)) })
+      return material
+    }, glows: true },
+    'star bloom': { make: () => bloomSurface(atlas()).material, instanced: { bloomPose: 4 }, glows: true },
+  }
+  for (const [name, plant] of Object.entries(plants)) for (const target of TARGETS) {
+    it(`${name}: builds for ${target.name}, reads the ground in the vertex stage and tints it by nothing`, () => {
+      const said = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const mesh = planted(plant.make(), plant.instanced)
+      try {
+        const { vertex, fragment } = buildStages(mesh, target.Builder as typeof THREE.WGSLNodeBuilder, [], target.features)
+        expect(said.mock.calls.map((c) => String(c[0])).filter((m) => /TSL|THREE|Renderer/.test(m))).toEqual([])
+        expect(shaderScopeErrors(vertex, fragment, target.lang)).toEqual([])
+        // Bug: the plant does not draw at all. These calls are not allowed in a vertex shader.
+        expect(vertex).not.toMatch(/\b(?:dpdx|dpdy|fwidth|dFdx|dFdy|textureSample|textureSampleBias|textureSampleGrad|textureGrad)\s*\(/)
+        expect(vertex).toMatch(/vFootGround\s*=/)
+        // Bug: the ground at the foot is multiplied by the plant's own tint, and reads as ground squared (#728).
+        const writes = [...fragment.matchAll(/\bDiffuseColor\s*=\s*[^;]+;/g)].map((m) => m[0])
+        const tinted = writes.findIndex((w) => /vInstanceColor/.test(w)), rooted = writes.findIndex((w) => /footBlend/.test(w))
+        expect(tinted).toBeGreaterThanOrEqual(0)
+        expect(rooted).toBeGreaterThan(tinted)
+        expect(writes[rooted]).not.toMatch(/vInstanceColor/)
+        // Bug: a trunk that glows where it meets dark ground.
+        if (plant.glows) expect(fragment).toMatch(/EmissiveColor\s*=\s*[^;]*FootGlow/)
+      } finally {
+        said.mockRestore()
+        mesh.geometry.dispose()
+        ;(mesh.material as THREE.Material).dispose()
+      }
+    })
+  }
+
+  // Bug: a browser refuses a pixel shader with one input too many and never draws the plant. Desktop Alpine lost every
+  // conifer branch ("17 inputs exceeds the maximum (16)"), and the Desert's and the Archipelago's plants once had none to spare.
+  const counts: string[] = []
+  afterAll(() => console.info(`pixel inputs, foot and all: ${counts.join(', ')}`))
+  for (const [name, plant] of Object.entries(plants)) for (const backend of ['webgpu', 'webgl2'] as const) {
+    it(`${name}: takes no more pixel inputs than ${backend} allows, under the game's own shadows, fog and motion`, () => {
+      const mesh = planted(plant.make(), plant.instanced)
+      try {
+        const { used, limit, names } = pixelInputs(mesh, backend)
+        counts.push(`${name} ${backend} ${used} of ${limit}`)
+        expect(names.some((n) => /vFootGround/.test(n))).toBe(true)
+        expect(used, names.join(' ')).toBeLessThanOrEqual(limit)
+      } finally { mesh.geometry.dispose(); (mesh.material as THREE.Material).dispose() }
+    })
+  }
+
+  // Bug: a fir's foot stood bright meadow green on the dark needle litter under its own crown.
+  it('asks how much crown stands over the ground, so a foot in a wood is as dark as the forest floor', () => {
+    const asked = new Set<PropertyKey>()
+    const watched = { on: reader.on, read: (xz: unknown) => new Proxy(reader.read(xz), { get: (r, k) => { asked.add(k); return Reflect.get(r, k) } }) }
+    setFootGround({ reader: watched as unknown as GroundReader, look })
+    const material = coniferMaterial(atlas(), { fade: true })
+    rootInGround(material, { layers: layerSets.trees })
+    const mesh = planted(material)
+    try { buildStages(mesh, THREE.WGSLNodeBuilder); expect([...asked]).toContain('canopy') }
+    finally { setFootGround({ reader, look }); mesh.geometry.dispose(); material.dispose() }
+  })
+
+  // Bug: a lab or a preview with no terrain draws plants black, or not at all.
+  it('leaves a plant alone where there is no terrain to stand in', () => {
+    setFootGround(null)
+    const material = new THREE.MeshStandardNodeMaterial({ vertexColors: true })
+    rootInGround(material, { layers: {} })
+    const mesh = planted(material)
+    try { expect(buildStages(mesh, THREE.WGSLNodeBuilder).vertex).not.toMatch(/vFootGround/) }
+    finally { setFootGround({ reader, look }); mesh.geometry.dispose(); material.dispose() }
+  })
+})
