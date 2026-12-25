@@ -2632,7 +2632,7 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
   }
   const applyCoverGraph = () => {
     const blendOn = Boolean(vegBlend.value)
-    const biomeOpts = look?.activeGroundBiomes ?? { alpine: true, snow: true, lava: true }
+    const biomeOpts = look?.activeGroundBiomes ?? { alpine: true, snow: true, lava: true, mire: false }
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     material.positionNode = buildWorldPos(blendOn) as any
     if (blendOn) {
@@ -2753,12 +2753,14 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
     }
   }
   let currentBlendOn = Boolean(vegBlend.value)
-  let currentBiomeKey = look?.groundBiomeKey ?? ''
+  // The Mire's wetland shore (#919) is in the cover's shader only where the ground has it.
+  const biomeKey = () => `${look?.groundBiomeKey ?? ''}${look?.mireShore ? '-mire' : ''}`
+  let currentBiomeKey = biomeKey()
   applyCoverGraph()
-  material.customProgramCacheKey = () => `groundcover:${vegBlend.value ? 'blend' : 'plain'}${look?.groundBiomeKey ?? ''}`
+  material.customProgramCacheKey = () => `groundcover:${vegBlend.value ? 'blend' : 'plain'}${biomeKey()}`
   const rebuildCoverGraph = () => {
     const nextBlendOn = Boolean(vegBlend.value)
-    const nextBiomeKey = look?.groundBiomeKey ?? ''
+    const nextBiomeKey = biomeKey()
     if (nextBlendOn === currentBlendOn && nextBiomeKey === currentBiomeKey) return
     currentBlendOn = nextBlendOn
     currentBiomeKey = nextBiomeKey
@@ -2769,9 +2771,11 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
     if (id === vegBlend.def.id) rebuildCoverGraph()
   })
   const stopBiome = look?.onGroundBiomeChange?.(rebuildCoverGraph)
+  const stopMireShore = look?.onMireShore?.(rebuildCoverGraph)
   material.addEventListener('dispose', () => {
     stopVegParam()
     stopBiome?.()
+    stopMireShore?.()
   })
   // Glow only where the geometry asks for it (hearts and tips), in the plant's own colour.
   // Pulses in slow waves that travel across the ground, so a grove breathes together.
