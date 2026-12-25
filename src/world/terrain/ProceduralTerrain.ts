@@ -24,8 +24,7 @@ import type { RAPIER } from '../../core/physics'
 import { scenerySpringPhysics, terrainClipmap } from '../../../shared/previewParams'
 import { createClipmap } from './clipmap'
 import { ClipmapField } from './clipmapField'
-import { MORPH_START } from './clipmapGrid'
-import { MICRO_FADE_START } from './clipmapMicro'
+import { updateGroundPatch } from './groundPatch'
 import { curveParam, syncCurveObject, updateCurve } from '../curve'
 import { AlienSkyMesh } from '../sky/AlienSkyMesh'
 import { geographyOf, type GeographyPlace } from '../guide/geography'
@@ -321,31 +320,7 @@ export class ProceduralTerrain implements Terrain {
       lakeHabitat: this.lakeFloor?.habitat(),
       drawnGround: {
         heightAt: (x, z) => this.renderHeightAt(x, z),
-        patchAt: (x, z, radius, out) => {
-          const field = this.clip?.field
-          out.morph = 0
-          out.relief = field?.microGain.value ?? 0
-          out.spacing = this.data.cell
-          if (!field) return
-          const eye = field.eye.value
-          const d = Math.max(Math.abs(x - eye.x), Math.abs(z - eye.y))
-          let step = field.finest.value
-          // The relief fades before vertices start moving. A zero spacing
-          // means the patch straddles that transition and must track the eye.
-          const band = field.morphBand.value
-          while (step > 0 && step <= field.maxMorphStep.value) {
-            const fade = step === field.finest.value && field.microGain.value > 0 ? MORPH_START - MICRO_FADE_START : 0
-            const near = (d - radius) / step, far = (d + radius) / step
-            if (far < band.x - fade - 2) break
-            if (near <= band.y + 3) {
-              out.spacing = 0
-              out.morph = smoothstep(band.x - 2, band.x - 1, far) * smoothstep(band.y + 3, band.y + 2, near)
-              return
-            }
-            step *= 2
-          }
-          out.spacing = step
-        },
+        patchAt: (x, z, radius, out) => updateGroundPatch(this.clip?.field, this.data.cell, x, z, radius, out),
       },
     })
   }

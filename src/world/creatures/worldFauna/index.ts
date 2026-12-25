@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu'
 import type { Game } from '../../../core/Game'
+import type { GroundPatch } from '../../terrain/groundPatch'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
 import { worldSeed } from '../../../../shared/params'
@@ -240,7 +241,7 @@ export interface WorldFaunaContext {
   /** Small ground effects can follow the visible triangles instead of the collider. */
   drawnGround?: {
     heightAt: Ground
-    patchAt(x: number, z: number, radius: number, out: { spacing: number; relief: number; morph: number }): void
+    patchAt(x: number, z: number, radius: number, out: GroundPatch): boolean
   }
 }
 
