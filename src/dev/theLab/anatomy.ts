@@ -12,6 +12,8 @@ import type { Model } from './types'
 const ALONE = .995, PULLS = .005
 /** How far something turns or shifts against what it hangs from before it is a joint, radians and metres. */
 const TURNS = 2 * Math.PI / 180, SHIFTS = .002
+/** One hard part begins where another ends if it is no further off than this share of the other's length. */
+const MEETS = .35
 
 /** A point that goes with a bone, where it is in that bone's own frame. */
 interface Held { bone: THREE.Object3D; at: THREE.Vector3 }
@@ -112,23 +114,35 @@ export class Anatomy {
     for (const piece of pieces.values()) for (let node = piece.node.parent; node && !piece.up; node = node.parent) piece.up = pieces.get(node)
     const points = (piece: Piece) => parts.get(piece.node)!.reduce((sum, { load }) => sum + load.points, 0)
     const loose = [...pieces.values()].filter(piece => !piece.up).sort((a, b) => points(b) - points(a)), [trunk] = loose
-    for (const piece of loose) {
-      // A leg that hangs from no bone of the back is joined to the one it shares its skin with, or else to the trunk.
-      const [nearest] = [...shared.get(piece.node) ?? []].map(([bone, points]) => ({ to: pieces.get(bone), points }))
-        .filter(({ to }) => to && !over(piece, to)).sort((a, b) => b.points - a.points)
-      piece.up = nearest?.to ?? (over(piece, trunk) ? undefined : trunk)
-    }
     // A hard trunk sits where the trunk is. Its joint is at the animal's feet.
     if (trunk && !shared.has(trunk.node)) trunk.seat = middle(parts.get(trunk.node)!)
-    const hung = new Set([...pieces.values()].map(piece => piece.up))
-    for (const piece of pieces.values()) if (!hung.has(piece)) {
-      let far = 0
+    /** The far end of a piece, and how long that makes it. */
+    const end = (piece: Piece) => {
+      let long = 0, tip: Held | undefined
       seat(piece, from)
       for (const { of, load } of parts.get(piece.node)!) {
-        const reach = to.copy(load.tip).applyMatrix4(of.matrixWorld).distanceTo(from)
-        if (reach > far) { far = reach; piece.tip = { bone: of, at: load.tip } }
+        const reach = place({ bone: of, at: load.tip }, to).distanceTo(from)
+        if (reach > long) { long = reach; tip = { bone: of, at: load.tip } }
       }
+      return { long, tip }
     }
+    const ends = loose.filter(piece => piece !== trunk && !shared.has(piece.node)).map(piece => ({ piece, ...end(piece) }))
+    for (const piece of loose) {
+      // A leg that hangs from no bone of the back is joined to the bone it shares its skin with. A shin that hangs beside
+      // its thigh, and not from it, is joined to the hard part that ends where it begins. All else is joined to the trunk.
+      let near = Infinity
+      seat(piece, from)
+      if (shared.has(piece.node)) for (const [bone, points] of shared.get(piece.node)!) {
+        const above = pieces.get(bone)!
+        if (-points < near && !over(piece, above)) { near = -points; piece.up = above }
+      } else if (piece !== trunk) for (const { piece: above, long, tip } of ends) {
+        const gap = tip ? place(tip, to).distanceTo(from) : Infinity
+        if (gap < Math.min(near, MEETS * long) && !over(piece, above)) { near = gap; piece.up = above }
+      }
+      if (!piece.up && !over(piece, trunk)) piece.up = trunk
+    }
+    const hung = new Set([...pieces.values()].map(piece => piece.up))
+    for (const piece of pieces.values()) if (!hung.has(piece)) piece.tip = end(piece).tip
     this.pieces = [...pieces.values()]
   }
 }
