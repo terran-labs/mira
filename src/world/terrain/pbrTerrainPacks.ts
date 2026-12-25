@@ -362,13 +362,6 @@ const triNormalRoughFn = (packNode: GroundNode, pos: GroundNode, n: GroundNode, 
 
 const luma = (c: GroundNode) => dot(vec3(c), vec3(0.27, 0.54, 0.19))
 
-/**
- * The least brightness of the forest floor's paint under a crown, as the share of light it returns.
- * 0.045 sits between the two needle duff colours and draws at about 27 of 255 in a tree's shadow on
- * desktop Alpine, against 72 for the same floor in a sun fleck (#1044).
- */
-export const FOREST_FLOOR_LEAST = 0.045
-
 /** Calibrate rock texture into cool weathered high-Alpine granite. */
 // #807: Sierra and San Juan granite is a pale warm grey (feldspar cream, quartz, flecks of
 // biotite), not blue-grey. The cast keeps the old luma (0.80) and moves its hue toward warm
@@ -542,22 +535,17 @@ export function pbrAlpineSurface(
       const dapple = smoothstep(0.04, 0.56, float(fine).mul(0.62).add(float(mid).mul(0.38)))
         .mul(float(1).sub(smoothstep(0.65, 0.94, can))).toVar()
       const needleMat = smoothstep(0.30, 0.84, can.add(float(fine).mul(0.18)))
-      // The paint tints the floor; the trees' own shadow darkens it. With the moss at 0.38 to 0.48 of the
-      // turf and the duff following the turf's darkest swings, the paint alone stood at about 0.3 of the
-      // lit floor's before any shadow fell, and a shaded floor drew near black (#1044, paint-only frames
-      // of Alpine 349433, 24 December 2026).
-      const coolMossShade = outCol.mul(vec3(0.58, 0.66, 0.56))
-      // Dry red-brown needle duff, about a tenth of the light on it (the Alpine lead, 24 December 2026):
-      // 0x3d2c1e, and 0x604630 warmed toward the needles' 0x7d4c2e, in linear light.
-      const pineDuff = mix(vec3(0.047, 0.025, 0.013), vec3(0.150, 0.066, 0.029), smoothstep(-0.3, 0.5, float(fine))).mul(turfVal.clamp(0.7, 1.35))
-      const floorMix = mix(coolMossShade, pineDuff, needleMat.mul(0.66)).toVar()
-      // Never black (the owner, of another dark place). The turf's humus pockets fall to a hundredth
-      // of the light on them at its darkest swings, and under a crown the trees' shadow leaves about
-      // 0.28 of the light, so those pockets drew at 15 of 255 after the first lift. The floor's paint is
-      // held above FOREST_FLOOR_LEAST by scaling a darker texel up, which keeps its colour and flattens
-      // only the pockets. Measured on Alpine 349433 at hour 10.5, exposure 0.196, 24 December 2026.
-      const floorBase = floorMix.mul(max(float(1), float(FOREST_FLOOR_LEAST).div(luma(floorMix).max(0.004))))
-      const shadedFloor = mix(floorBase, outCol.mul(vec3(1.04, 1.08, 0.94)), dapple.mul(0.72))
+      // The paint tints the floor; the trees' own shadow darkens it. Real needle duff is a pale, dry
+      // brown, and with the moss at 0.38 to 0.48 of the turf a shaded floor drew near black. The four
+      // tints below are the look the Alpine lead picked from frames of the running page on 24 December
+      // 2026 (#1044): the moss barely darker than the turf, the duff and the sun fleck half again as
+      // bright as before. It is all in the constants, so the shader does no more work than it did.
+      const coolMossShade = outCol.mul(vec3(0.87, 0.99, 0.84))
+      // Dry red-brown needle duff: 0x3d2c1e, and 0x604630 warmed toward the needles' 0x7d4c2e, in
+      // linear light, each half again as bright.
+      const pineDuff = mix(vec3(0.0705, 0.0375, 0.0195), vec3(0.225, 0.099, 0.0435), smoothstep(-0.3, 0.5, float(fine))).mul(turfVal)
+      const floorBase = mix(coolMossShade, pineDuff, needleMat.mul(0.66))
+      const shadedFloor = mix(floorBase, outCol.mul(vec3(1.56, 1.62, 1.41)), dapple.mul(0.72))
       outCol.assign(mix(outCol, shadedFloor, shade.mul(0.86)))
     }
 
