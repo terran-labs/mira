@@ -21,11 +21,11 @@ const profile = [
 
 const hideColour: Paint = p => {
   const {x,y,z} = p
-  // A wide, nearly level belly pressed out at the sides under its own weight.
+  // A broad contact patch that still curves across the ribs when she rolls over.
   const weight = smooth(x,-1,-.54)*(1-smooth(x,.36,.69))*smooth(-y,.06,.27)
   p.z *= 1 + .12*weight
-  const depth = -y + .031*weight - STAND + .028*z*z
-  p.y += weight*(.5*(depth + Math.sqrt(depth*depth + .000064)) - .031)
+  const depth = -y + .031*weight - STAND + .42*z*z + .12*x*x
+  p.y += weight*(.5*(depth + Math.sqrt(depth*depth + .0016)) - .031)
   const chin = smooth(-y,0,.12)
   const fold = chin*Math.exp(-(((x-.806-.42*y)/.038)**2))
   const brow = smooth(y,.01,.19)*Math.exp(-(((x-.805)/.078)**2))
