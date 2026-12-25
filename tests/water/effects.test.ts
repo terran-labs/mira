@@ -113,3 +113,71 @@ describe('underwater look arrives with the lens',()=>{
    effect.dispose();expect(sky.underwaterAmount).toBe(0);expect(sky.underwaterCamera).toBe(null)}finally{effect.dispose();waterUnderwater.value=false}
  })
 })
+
+import { afterEach } from 'vitest'
+import { registerSunCover, sunCoverAt, syncSunCover, waterCausticCover } from '../../src/world/water/sunCover'
+import { COVER_BLOCK, beginSkyAccess, fillSkyAccess, setSkyAccessGrids, skyAccessTextureState } from '../../src/world/terrain/caves/skyAccessNodes'
+import type { AccessGrid } from '../../src/world/terrain/caves/skyAccessParams'
+// The owner saw the bright network on beds no sun could reach (#1085): what lies in the shade of a
+// floe or a deck must take none, and the open bed beside it must keep all of its own.
+describe('the shade of what floats and stands over water, in the caustics',()=>{
+ const NOON={x:0,y:1,z:0},SEA=0,WORLD=2048
+ const square=[-1,-1,1,-1,1,1,-1,1]
+ const releases:(()=>void)[]=[]
+ const cover=(x:number,z:number,half:number,underside:number,moves=false)=>{
+  const at={x,z};releases.push(registerSunCover({moves,pieces:add=>add(square,0,underside,at.x,at.z,0,half)}));return at
+ }
+ const look=(x=0,z=0,sun=NOON,dt=0,level=SEA)=>syncSunCover(undefined,dt,x,z,level,sun,WORLD)
+ afterEach(()=>{for(const release of releases.splice(0))release();waterCausticCover.value=waterCausticCover.def.default;setSkyAccessGrids([],0)})
+
+ it('takes the network off the bed under a floe and leaves the bed beside it and the floe itself alone',()=>{
+  look();expect(sunCoverAt(0,-10,0)).toBe(0)
+  cover(0,0,12,-2);look()
+  expect(sunCoverAt(0,-10,0)).toBeCloseTo(1,3)
+  expect(sunCoverAt(24,-10,0)).toBe(0)
+  expect(sunCoverAt(0,-1,0)).toBe(0)
+  releases.pop()!();look();expect(sunCoverAt(0,-10,0)).toBe(0)
+ })
+ it('has no hard line, and a softer edge the deeper the bed',()=>{
+  cover(0,0,20,-2);look()
+  const width=(y:number)=>{
+   let from=NaN,to=NaN,previous=1
+   for(let x=0;x<=36;x+=.1){const shade=sunCoverAt(x,y,0);expect(previous-shade).toBeLessThan(.2);previous=shade;if(shade<.95&&Number.isNaN(from))from=x;if(shade<.05&&Number.isNaN(to))to=x}
+   return to-from
+  }
+  expect(width(-20)).toBeGreaterThan(width(-4)*1.5)
+ })
+ it('falls on the side away from the sun, for a floe in the water and a deck above it',()=>{
+  const low={x:.8,y:.6,z:0}
+  cover(0,0,8,-1);look(0,0,low)
+  expect(sunCoverAt(-10,-15,0)).toBeGreaterThan(.9);expect(sunCoverAt(10,-15,0)).toBe(0)
+  releases.pop()!();cover(0,0,8,9);look(0,0,low)
+  expect(sunCoverAt(-14,-2,0)).toBeGreaterThan(.9);expect(sunCoverAt(4,-2,0)).toBe(0)
+ })
+ it('follows a drifting floe, and a floe across the seam of the world',()=>{
+  const floe=cover(0,0,8,-1,true);look();floe.x=30
+  look(0,0,NOON,1);expect(sunCoverAt(30,-8,0)).toBeGreaterThan(.9);expect(sunCoverAt(0,-8,0)).toBe(0)
+  floe.x=-WORLD/2+10;look(WORLD/2-10,0,NOON,1);expect(sunCoverAt(WORLD/2+10,-8,0)).toBeGreaterThan(.9)
+ })
+ it('is off with its setting and where no water carries caustics',()=>{
+  cover(0,0,12,-2)
+  waterCausticCover.value=0;look();expect(sunCoverAt(0,-10,0)).toBe(0)
+  waterCausticCover.value=1;look(0,0,NOON,0,-1e9);expect(sunCoverAt(0,-10,0)).toBe(0)
+ })
+ // The map shares the caves' texture: a cave whose grid lands in play uploads all of it, and a shade
+ // that was only on the GPU would vanish or turn into a cave's darkness.
+ it('survives a cave landing in the same texture, and a world laid out again over it',()=>{
+  const ns=80,nt=70,grid={x:0,z:0,dirX:1,dirZ:0,s0:0,t0:0,ns,nt,baseY:0,centreX:0,centreZ:0,radius:60,
+   d:new Float32Array(ns*nt).fill(9),roof:new Float32Array(ns*nt).fill(9)} as unknown as AccessGrid
+  const block=()=>{
+   const {texture,width}=skyAccessTextureState(),data=texture.image.data as unknown as Uint16Array,rows:number[]=[]
+   for(let j=0;j<COVER_BLOCK;j++)rows.push(...data.subarray(j*width*4,(j*width+COVER_BLOCK)*4))
+   return rows
+  }
+  beginSkyAccess([grid],WORLD);cover(0,0,12,-2);look()
+  const before=block();expect(before.some(v=>v!==0)).toBe(true)
+  fillSkyAccess(0,grid);expect(block()).toEqual(before)
+  beginSkyAccess([grid,grid],WORLD);expect(block().every(v=>v===0)).toBe(true)
+  look();expect(block()).toEqual(before)
+ })
+})

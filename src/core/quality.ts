@@ -179,6 +179,9 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // High read one drawn texture of all three instead.
   'water.riverStones': [1, 2, D, D, D, D],
   'water.caustics': [0, D, D, D, D, D],
+  // The shade under decks and ice in the caustics (#1085, water/sunCover.ts): one filtered read per
+  // wet pixel with caustics on it, and only near something registered as cover.
+  'water.causticCover': [0, 0, D, D, D, D],
   'water.sunPath': [0, 0.35, 0.75, D, D, D],
   'water.seabedLife': [0, 0, 0.45, 0.75, D, D],
   // Whale shark families (issue 717, src/world/water/whaleSharks/): none at Minimal; the near

@@ -22,6 +22,9 @@ import { freezeMatrix } from '../staticMatrix'
 import type { HeightSampler } from '../terrain/sampler'
 import { materializationPointOf, SPAWN_CLEARANCE } from '../terrain/spawn'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
+import { registerSunCover } from '../water/sunCover'
+import { seaLevel } from '../seaLevel'
+import { planCover, type CoverPiece } from './planCover'
 import { generateWorldSpaceBase } from './archetypes'
 import { gardenDesign } from './spaceBaseGardens'
 import { BEACON_KEY, BEACON_MIN_HEIGHT, basesNightLights, nightLevel } from './baseNight'
@@ -137,6 +140,8 @@ export class SpaceBaseSystem implements System {
   private readonly entries: BaseEntry[] = []
   /** Where the bases hum, for the audio (baseHum.ts): rebuilt with the bases. */
   private humSites: BaseHumSite[] = []
+  /** Takes back the shade the decks over water cast in the caustics (water/sunCover.ts). */
+  private releaseCover: (() => void) | null = null
   private readonly colPos = { x: 0, y: 0, z: 0 }
   private drawDistance = 1800
   private minLod: SpaceBaseLod = 0
@@ -249,6 +254,8 @@ export class SpaceBaseSystem implements System {
 
   private clear(): void {
     this.humSites = []
+    this.releaseCover?.()
+    this.releaseCover = null
     for (const entry of this.entries) {
       entry.buildCtx = null
       entry.colliderData = null
@@ -383,6 +390,8 @@ export class SpaceBaseSystem implements System {
     const look = this.sampler.data.settings.look
     this.glassTint.value.set(paletteForLook(look).glass)
 
+    const cover: CoverPiece[] = [], sea = seaLevel()
+    const wet = (x: number, z: number): boolean => this.sampler.heightAt(x, z) < sea
     for (let i = 0; i < placements.length; i++) {
       const p = placements[i]
       const isArrival = p === arrival
@@ -392,6 +401,7 @@ export class SpaceBaseSystem implements System {
       if (i === 0) this.glassTint.value.set(plan.palette.glass)
       const hum = baseHumSite(p, plan)
       if (hum) this.humSites.push(hum)
+      cover.push(...planCover(p, plan, wet))
       // Anchor every ground-entry ramp toe smoothly to actual world terrain height (#552).
       // Arrival Court (#567) already computes its own wheel-track aprons inside arrivalPlan().
       const cosY = Math.cos(p.yaw), sinY = Math.sin(p.yaw)
@@ -569,6 +579,7 @@ export class SpaceBaseSystem implements System {
       })
     }
 
+    if (cover.length > 0) this.releaseCover = registerSunCover({ pieces: add => { for (const p of cover) add(p.outline, p.grow, p.underside) } })
     markStaticCurveTree(this.group)
     // What `place` is about to ask for, in pieces.
     for (const entry of [...this.entries]) {
