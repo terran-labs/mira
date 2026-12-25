@@ -350,13 +350,15 @@ function solveLegs(rig: CreatureRig, member: CreatureMember, pose: CreaturePose,
     // a foreleg tucks its hoof back under the knee, a hind leg lets the hock trail.
     const lifted = Math.sin(Math.PI * foot.swing)
     // A planted foot lies on its slope. It leaves it as it lifts and turns to the next one before it lands.
-    const lies = tread ? 1 - THREE.MathUtils.smoothstep(foot.swing, 0, .3) + THREE.MathUtils.smoothstep(foot.swing, .7, 1) : 0
+    const lies = tread || foot.face ? 1 - THREE.MathUtils.smoothstep(foot.swing, 0, .3) + THREE.MathUtils.smoothstep(foot.swing, .7, 1) : 0
     heel.copy(UP)
-    if (tread && lies > 0) {
-      const { up: face, lift } = underfoot(leg, tread, foot.x, foot.z, TREAD * scale)
-      sole.y += lift * inv * lies
+    if (lies > 0) {
+      const ground = foot.face ? undefined : underfoot(leg, tread!, foot.x, foot.z, TREAD * scale), face = foot.face ?? ground!.up
+      if (ground) sole.y += ground.lift * inv * lies
       heel.set(face.x * pose.hx + face.z * pose.hz, face.y, face.z * pose.hx - face.x * pose.hz)
-      limitTurn(tilt.setFromUnitVectors(UP, heel), TREAD_LIMIT)
+      tilt.setFromUnitVectors(UP, heel)
+      // What it is told to lie on it lies on. The ground's own steps and stones it feels only so far.
+      if (ground) limitTurn(tilt, TREAD_LIMIT)
       if (lies < 1) tilt.slerp(IDENTITY, 1 - lies)
       heel.copy(UP).applyQuaternion(tilt)
     }
@@ -364,7 +366,7 @@ function solveLegs(rig: CreatureRig, member: CreatureMember, pose: CreaturePose,
     const fx = foot.hx * pose.hx + foot.hz * pose.hz, fz = foot.hz * pose.hx - foot.hx * pose.hz
     // Toe down while the foot is carried, level as it lands.
     leg.foot.rotation.set(0, Math.atan2(-fz, fx), -(spec.fore ? .9 : .55) * lifted, 'YZX')
-    if (tread && lies > 0) leg.foot.quaternion.premultiply(tilt)
+    if (lies > 0) leg.foot.quaternion.premultiply(tilt)
     if (chain) {
       hang(leg.upper, rig.root); hang(leg.lower, rig.root); hang(leg.cannon, rig.root); hang(leg.foot, rig.root)
       leg.upper.position.copy(seat) // where it hangs is the body's to say, to the last bit

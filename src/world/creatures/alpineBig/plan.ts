@@ -4,6 +4,7 @@ import { legOn, turnOnSpot, type CreatureLeg, type CreatureMember, type Creature
 import { MULE_DEER } from '../worldFauna/species'
 import { bearLegs, bearScale, elkLegs, elkScale } from './models'
 import { at, circle, valley, type Point, type Site, type Habitat } from './habitat'
+import { RIDE } from './ride'
 
 const bear: SpeciesSpec = {
   ...MULE_DEER, legs: bearLegs, radius: 1.24, shore: undefined,
@@ -52,6 +53,7 @@ function itinerary(seed: number, species: SpeciesSpec, scale: number, start: Poi
     const leg = legOn(path, gait, scale, speed, to)
     leg.start = time
     legs.push(leg)
+    return time + leg.pre + leg.move + leg.post
   }
   function finish(repeatLap = false): CreatureMember {
     // The meadow clock can replay the first leg without a trip to the lake.
@@ -85,17 +87,17 @@ function family(site: Site, seed: number) {
   const members = bearKinds.map((kind, i) => {
     const side = i === 1 ? -1 : 1
     const home = i ? at(site, 2.35, side * .49) : at(site, 0)
-    const end = i ? at(site, 8.5, side * 1.22) : at(site, 10)
+    const end = i ? at(site, 8, side * 1.22) : at(site, 10)
     const route = itinerary(hash2(i, 31, seed), bear, bearScale[kind], home)
     if (i) {
       // The cubs meet nose to nose, then step back before the family moves on.
       const play = at(site, 2.35, side * 1.52)
       route.travel([home, play], 28, .52, 0)
       route.travel([play, end], 34 + i, .67, 1)
-      const perch = at(site, 10, .03 * side)
-      const up = 54 + (i - 1) * 23
-      route.travel([end, perch], up, .46, 2)
-      route.travel([perch, end], up + 12, .46, 1)
+      // Round behind her, to where he hops up from. He comes down in the same prints (ride.ts), turns and goes back.
+      const round = [end, ...Array.from({ length: 9 }, (_, k) => { const p = circle(k / 32); return at(site, 8.6 - .6 * p.x, side * .6 * (1 - p.z)) }), at(site, 10 - RIDE.from)]
+      const there = route.travel(round, 54 + (i - 1) * 23, .5, 2)
+      route.travel(round.reverse(), there + RIDE.waits + RIDE.takes + 4, .55, 1)
       route.travel([end, play], 105 + i, .64, 0)
       route.travel([play, home], 123, .5, 0)
     } else {

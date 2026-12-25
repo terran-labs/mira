@@ -1,8 +1,8 @@
 import { cyclePhaseFromSolarHour } from '../../sky/dayCycle'
 import { creaturePose, newCreaturePose, type CreatureGround, type CreaturePose } from '../pose'
-import { at } from './habitat'
 import type { BearLook, ElkLook } from './models'
 import type { ValleyPlan } from './plan'
+import { RIDE, rideMother } from './ride'
 
 // Names only, for the wildlife sound lane (#849).
 export const ALPINE_BIG_SOUNDS = ['bear.sniff', 'bear.dig', 'bear.rub', 'bear.sit', 'cub.play',
@@ -32,21 +32,16 @@ export function herdClock(t: number, hour: number, dayLength: number) {
 export function newFrame() {
   const bear: BearLook = { stand: 0, sit: 0, roll: 0, scratch: 0, sniff: 0, blink: 0, yaw: 0 }
   const elk: ElkLook = { graze: 0, listen: 0, bugle: 0, lie: 0, chew: 0, blink: 0, yaw: 0 }
-  return { body: newCreaturePose(4), bear, elk, dig: 0, play: 0, climb: 0 }
+  const faces = [0, 1, 2, 3].map(() => ({ x: 0, y: 1, z: 0 }))
+  return { body: newCreaturePose(4), bear, elk, dig: 0, play: 0, climb: 0, faces }
 }
 export type Frame = ReturnType<typeof newFrame>
 export interface Gaze { side: number; weight: number }
 
-// When a cub scrambles up, its planted paws have a second surface. Follow
-// the mother's rump up to her back and use the same foot solver throughout.
-export function cubGround(plan: ValleyPlan, land: CreatureGround): CreatureGround {
-  if (!plan.sites.bears) return land
-  const mother = at(plan.sites.bears, 10)
-  return (x, z) => {
-    const dx = x - mother.x, dz = z - mother.z
-    // Her body tilts with the slope she stands on, and so does the back under their paws.
-    return land(x, z) + .95 * smooth((1.48 - Math.sqrt(dx * dx + dz * dz)) / 1.09)
-  }
+/** When a cub's ride begins, on its round's clock: a moment after he has walked up behind her. */
+function rideAt(plan: ValleyPlan, i: number): number {
+  const { start, pre, move, post } = plan.plan.groups[plan.bears].members[i].legs[2]
+  return start + pre + move + post + RIDE.waits
 }
 
 function paw(body: CreaturePose, i: number, forward: number, up: number) {
@@ -65,13 +60,20 @@ export function bearPose(plan: ValleyPlan, i: number, t: number, ground: Creatur
   const { body, bear } = out
   creaturePose(plan.plan, plan.bears, i, t, ground, body)
   const phase = group.members[i].seed % 500 / 100, interest = gaze?.weight ?? 0
+  const ride = i ? time - rideAt(plan, i) : -1
+  if (i) {
+    for (const foot of body.feet) foot.face = undefined
+    rideMother(plan, t, ride, ground, group.members[i].spec.scale, out)
+  }
   const rub = i ? 0 : during(time, 7, 19, 1.65)
   const sniff = i ? 0 : during(time, 20, 30, 1.6)
-  const visitor = interest * Math.max(during(time, 20, 30, 2), during(time, 48, 53), during(time, 74, 79))
+  // Up on the hind legs for somebody, while standing about. The cubs have walks and a ride where she has none.
+  const [first, later] = [[48, 74], [45.5, 79.5], [48, 66]][i]
+  const visitor = interest * Math.max(during(time, 20, 30, 2), during(time, first, first + 5), during(time, later, later + 5))
   const side = i === 1 ? -1 : 1
   const play = i ? during(time, 6, 23, 2) : 0
   out.play = play
-  out.climb = i ? during(time, 54 + 23 * (i - 1), 73 + 23 * (i - 1)) : 0
+  out.climb = i ? during(ride, -.5, RIDE.takes + .5, .5) : 0
   out.dig = i ? 0 : during(time, 49, 64, 2) * (1 - interest)
   const scrape = t * 5.4 + phase
   const lean = play * (.5 + .5 * Math.sin(2.3 * t + side))
@@ -83,11 +85,12 @@ export function bearPose(plan: ValleyPlan, i: number, t: number, ground: Creatur
   bear.roll = i ? during(time, i === 1 ? 18 : 8, i === 1 ? 23 : 13, 1.7) : 0
   bear.scratch = rub * Math.sin(4.38 * t) * (.75 + .25 * Math.sin(1.7 * t))
   bear.sniff = Math.max(interest, sniff, rub, lean, .12 + .12 * Math.sin(2.75 * t + phase))
-  bear.blink = Math.max(smooth((Math.cos(1.2 * t + phase) - .972) / .028), rub * (.72 + .27 * Math.sin(2.2 * t)))
+  bear.blink = Math.max(smooth((Math.cos(1.2 * t + phase) - .972) / .028), rub * (.72 + .27 * Math.sin(2.2 * t)),
+    .7 * during(ride, RIDE.lies, RIDE.slides - .4))
   bear.yaw = .79 * (gaze?.side ?? 0) * interest +
     (1 - interest) * (.31 * Math.sin(.72 * t + phase) + .22 * bear.scratch + .24 * lean * side)
-  // She levels her back before the first cub is on it and keeps scraping. Its paws are planted
-  // on a level back (cubGround), so any lean would leave them in the air.
+  // She levels her back before the first cub is on it and keeps scraping: his paws are planted on
+  // the coat of a mother who stands (ride.ts), so any lean would leave them in the air.
   body.pitch -= .31 * out.dig * (1 - smooth((time - 52) / 2))
   body.roll += .13 * lean * side
   if (out.dig) {

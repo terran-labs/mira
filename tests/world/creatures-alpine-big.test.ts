@@ -6,7 +6,7 @@ import type { Game } from '../../src/core/Game'
 import * as quality from '../../src/core/quality'
 import { ALPINE_BIG_CAST } from '../../src/world/creatures/alpineBig'
 import { planValley } from '../../src/world/creatures/alpineBig/plan'
-import { bearPose, cubGround, elkPose, herdClock, newFrame } from '../../src/world/creatures/alpineBig/pose'
+import { bearPose, elkPose, herdClock, newFrame } from '../../src/world/creatures/alpineBig/pose'
 import * as people from '../../src/world/people'
 import { PLANETS } from '../../src/world/planetRecipes'
 import { settingsForRecipe } from '../../src/world/planetMap'
@@ -45,7 +45,7 @@ for (const seed of [373048, 1, 4242, 90210]) {
     expect(v.sites.elk, 'meadow beside drinking water').toBeDefined()
     expect(planValley(ctx)).toEqual(v)
     const land = (x: number, z: number) => sampler.heightAt(x, z)
-    const climb = cubGround(v, land), lakes = freshwaterLakesOf(data)
+    const lakes = freshwaterLakesOf(data)
     const coord = (n: number) => Math.round((wrapCoord(n, data.size) + data.size * .5) / data.cell)
     function check(x: number, z: number) {
       const distance = (p: { x: number; z: number }) =>
@@ -62,7 +62,7 @@ for (const seed of [373048, 1, 4242, 90210]) {
       const bear = g === v.bears
       for (let k = 0; k <= group.cycle * 20; k++) {
         const f = frames[k % 2], t = k / 20
-        if (bear) bearPose(v, i, t, i ? climb : land, f)
+        if (bear) bearPose(v, i, t, land, f)
         else elkPose(v, i, t, herdClock(t, 12, 0), land, f)
         finite(f)
         const p = f.body, prev = frames[1 - k % 2].body
@@ -92,18 +92,20 @@ for (const seed of [373048, 1, 4242, 90210]) {
       const d = Math.hypot(wrapDelta(den.x, data.trees[i], data.size), wrapDelta(den.z, data.trees[i + 2], data.size))
       if (d < data.trees[i + 3] * ALPINE_CROWN_RADIUS && v.sites.bears!.tree.x !== data.trees[i]) throw Error('Tree over the bears')
     }
-    const land = (x: number, z: number) => ctx.sampler.heightAt(x, z), climb = cubGround(v, land)
+    const land = (x: number, z: number) => ctx.sampler.heightAt(x, z)
     const mother = newFrame(), cub = newFrame()
     let stood = 0
     for (const i of [1, 2]) for (let k = 0; k < 139 * 10; k++) {
       const t = k / 10
-      bearPose(v, i, t, climb, cub)
+      bearPose(v, i, t, land, cub)
       if (cub.climb < 1 || cub.body.moving) continue
       bearPose(v, 0, t, land, mother)
       const m = mother.body
       for (const foot of cub.body.feet) {
         const ahead = (foot.x - m.x) * m.hx + (foot.z - m.z) * m.hz
-        if (!foot.stance || Math.abs(ahead) > .4) continue
+        // The two on top of her. The ones he lays on her flanks as he lies down are lower.
+        const aside = (foot.z - m.z) * m.hx - (foot.x - m.x) * m.hz
+        if (!foot.stance || !foot.face || Math.abs(ahead) > .4 || Math.abs(aside) > .12) continue
         // The hips' height, the trunk's tilt and the depth of her back above them.
         const back = m.y + .67 + ahead * Math.tan(m.pitch) + .28
         if (Math.abs(foot.y - back) > .06) throw Error('Paw off her back by ' + (foot.y - back).toFixed(3) + ' at ' + t)

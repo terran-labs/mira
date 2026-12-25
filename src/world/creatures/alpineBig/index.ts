@@ -17,7 +17,7 @@ import { joint, materials, randomStream } from '../worldFauna/sculpt'
 import { guardResidents, movingShield } from './guards'
 import { blackBear, elk } from './models'
 import { bearKinds, elkKinds, planValley } from './plan'
-import { bearPose, cubGround, elkPose, herdClock, newFrame, type Frame, type Gaze } from './pose'
+import { bearPose, elkPose, herdClock, newFrame, type Frame, type Gaze } from './pose'
 import { MEET_BIG, planWhereabouts } from '../meet'
 
 export { ALPINE_BIG_SOUNDS } from './pose'
@@ -50,7 +50,6 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
   const valley = planValley(ctx)
   const { plan } = valley
   const ground = (x: number, z: number) => sampler.heightAt(x, z)
-  const climb = cubGround(valley, ground)
   const frames = plan.groups.map(group => group.members.map(() => newFrame()))
   if (!plan.groups.length) return { valley, frames, update() {}, dispose() {} }
 
@@ -98,8 +97,6 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
 
   /** Its joints as its frame has them. */
   function stand(a: typeof residents[number]) {
-    // A cub climbs on its mother, and its feet are on her back.
-    a.model.rig.tread = a.bear && a.i ? climb : ground
     applyCreaturePose(a.model.rig, a.member, a.frame.body)
     if ('jaw' in a.model) a.model.pose(a.frame.elk)
     else a.model.pose(a.frame.bear)
@@ -140,7 +137,7 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
       const { root, frame, gaze, i, mark } = a
       const p = frame.body
       watch(p, gaze, vehicles, data.size, dt)
-      if (a.bear) bearPose(valley, i, t, i ? climb : ground, frame, gaze)
+      if (a.bear) bearPose(valley, i, t, ground, frame, gaze)
       else elkPose(valley, i, t, clock, ground, frame, gaze)
       mark.x = p.x
       mark.z = p.z

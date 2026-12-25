@@ -27,6 +27,8 @@ export interface CreatureFoot {
   swing: number
   /** Height above the line between its two footfalls, 0 when planted. */
   lift: number
+  /** The way out of what the sole lies on, a unit vector of the world, for a paw on something that is not the ground: another's coat. */
+  face?: { x: number; y: number; z: number }
 }
 
 export interface CreaturePose {
