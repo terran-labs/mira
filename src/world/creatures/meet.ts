@@ -113,6 +113,11 @@ export interface Whereabouts extends Place {
    * another of its family, or another family of its kind. Each answers `whereabouts` by that name.
    */
   instead?: readonly string[]
+  /**
+   * For one that swims below and comes up: the room time at which it next shows, here. This is then where it comes up and not where
+   * it is, and `y` is the water there. Nobody asks where it goes next, so the lens waits for it here, and may stand over the water.
+   */
+  shows?: number
   /** Its family's own ground, worked out only when a start is looked for. */
   about?(): MeetAbout
 }
@@ -264,6 +269,13 @@ function footing(ground: MeetGround, x: number, z: number, least: number, room: 
     if (!(Math.abs(h - y) < step) || ground.liquidHeightAt(x + dx, z + dz) > h + .15) return NaN
   }
   return y
+}
+
+/** How deep a vehicle would stand in a film of water there, metres, by its middle and both ends (`footing` allows 15 cm, or the Mire would have no start). */
+function film(ground: MeetGround, x: number, z: number): number {
+  let deep = 0
+  for (const [dx, dz] of [[0, 0], [3, 0], [-3, 0], [0, 3], [0, -3]]) deep = Math.max(deep, ground.liquidHeightAt(x + dx, z + dz) - ground.heightAt(x + dx, z + dz))
+  return deep
 }
 
 /** Whether the ground leaves the line from a lens to a point open, and with `girth` whether every trunk and rock does. */
@@ -557,8 +569,8 @@ function watch(ground: MeetGround, spot: Place & { look: number }, animal: Where
           price = worst > 1 ? Infinity : worst * IN_MINE
           if (price >= (least?.price ?? limit)) continue
         }
-        const under = ground.heightAt(x, z)
-        if (!Number.isFinite(under) || ground.liquidHeightAt(x, z) > under || ground.lavaAt(x, z) || ground.clear?.(x, z, small ? SMALL_CLEAR : LENS_CLEAR) === false) continue
+        const floor = ground.heightAt(x, z), wet = ground.liquidHeightAt(x, z), under = wet > floor ? wet : floor
+        if (!Number.isFinite(floor) || wet > floor && animal.shows === undefined || ground.lavaAt(x, z) || ground.clear?.(x, z, small ? SMALL_CLEAR : LENS_CLEAR) === false) continue
         const up = small ? Math.max(tall * SMALL_UP, SMALL_LOW) : Math.max(1.1, tall * .85), eye = { x, y: Math.max(animal.y, under) + up, z }
         if (!(small ? lowSight(ground, eye, animal, up, tall) : sight(ground, eye, animal, .25, .45))) continue
         // Nor another of its family at the lens or before it, nor the vehicle, wherever the lens goes with the animal.
@@ -629,6 +641,9 @@ export function meetFind(animal: Whereabouts, ground: MeetGround, aspect: number
   const backs = animal.tall ? lensBacks(animal, aspect) : [0], first = animal.within === undefined ? backs[0] : Math.min(...backs)
   const least = Math.max(animal.keep ?? MEET_BIG, animal.tall ? first * Math.cos(SWINGS[0]) + HULL_ROOM + .01 : 0)
   const facing = Math.atan2(at.hx, at.hz), sun = ground.sunAt?.(at.x, at.z), family = animal.herd ?? []
+  // Dry ground first, from every distance, and a film of water only where nothing else gives a picture as good: the ice at the edge
+  // of open water slopes away just under it, and that is the ground nearest to whoever lives there.
+  let wet = false
   const look = (distances: readonly number[], bench: number, lens: boolean, seen = true): MeetSpot | undefined => {
     let best: MeetSpot | undefined, cost = Infinity
     for (const distance of distances) for (let k = 0; k < AROUND; k++) {
@@ -640,7 +655,7 @@ export function meetFind(animal: Whereabouts, ground: MeetGround, aspect: number
       const base = seenFrom + (distance - distances[0]) * .15
       if (base >= cost) continue
       const x = near(at.x + sx * distance), z = near(at.z + sz * distance), y = footing(ground, x, z, bench, 4)
-      if (!Number.isFinite(y)) continue
+      if (!Number.isFinite(y) || !wet && film(ground, x, z) > .02) continue
       const within = (p: { x: number; z: number }, r: number) => Math.hypot(near(p.x - x), near(p.z - z)) < r
       const joins = crowd ? crowdCost(crowd, { x, y, z }, at, size) : 0
       if (base + joins >= cost) continue
@@ -671,10 +686,17 @@ export function meetFind(animal: Whereabouts, ground: MeetGround, aspect: number
   const beside = PAST.map(more => least + more), wide = [...beside, ...WIDE.filter(d => d > least + 5)]
   // From behind the vehicle a small one is a speck, so its own lens is tried first from every distance the
   // hold keeps a lens at (`LINK_POSE_FAR`): the vehicle is not in that picture.
+  // So is that of one that comes up in the water, whose shore may be that far off.
   const heard = animal.within === undefined ? [] : beside.filter(distance => distance <= animal.within!)
   // One more visitor's vehicle may stand further off, since the lens does not go with it.
-  if (crowd) return look(heard, EASY, true) ?? look(beside, BENCH, true) ?? look(wide.filter(d => d <= CROWD_FAR), EASY, true) ?? look(wide, EASY, false)
-  return look(heard, BENCH, true) ?? look(heard, EASY, true) ?? look(beside, BENCH, true) ?? look(beside, EASY, true) ?? (animal.tall !== undefined && animal.tall < MEET_SMALL ? look(wide.filter(d => d < LINK_POSE_FAR), EASY, true) : undefined) ?? look(wide, EASY, false) ?? look(wide, EASY, false, false)
+  const lensed = crowd ? () => look(heard, EASY, true) ?? look(beside, BENCH, true) ?? look(wide.filter(d => d <= CROWD_FAR), EASY, true)
+    : () => look(heard, BENCH, true) ?? look(heard, EASY, true) ?? look(beside, BENCH, true) ?? look(beside, EASY, true) ?? (animal.shows !== undefined || animal.tall !== undefined && animal.tall < MEET_SMALL ? look(wide.filter(d => d < LINK_POSE_FAR), EASY, true) : undefined)
+  const plain = () => look(wide, EASY, false) ?? (crowd ? undefined : look(wide, EASY, false, false))
+  for (const any of [lensed, plain]) for (wet of [false, true]) {
+    const spot = any()
+    if (spot) return spot
+  }
+  return undefined
 }
 
 /**
@@ -750,7 +772,7 @@ export function meetReply(animal: string, ask: (t: number, name?: string) => Whe
     if (best) return reply(about.view.aim, best, 'where it is seen best from')
   }
   const find = (name: string, met: Whereabouts, its: MeetAbout | undefined) => {
-    const seen: Whereabouts = { ...met, looks: LOOKS.map(later => ask(now + later, name) ?? met) }, crowd = crowdAt(met, (car, shape) => {
+    const seen: Whereabouts = met.shows === undefined ? { ...met, looks: LOOKS.map(later => ask(now + later, name) ?? met) } : met, crowd = crowdAt(met, (car, shape) => {
       const dx = near(car.x - met.x), dz = near(car.z - met.z)
       return meetWatch(ground, { ...car, look: Math.atan2(dx, dz) - asideAt(Math.hypot(dx, dz), shape) }, seen, shape)
     })
@@ -761,7 +783,7 @@ export function meetReply(animal: string, ask: (t: number, name?: string) => Whe
     // room calls a place free (terrain/spawn.ts), and only a picture that shows no vehicle, theirs or their own, while the lens goes
     // with the animal too. Nor is the newcomer parked in the picture of somebody there, whose screen may be the wider one.
     if (spot && pose && crowd && !apart && names.length > 1) {
-      const eyes = seen.looks!.filter((_, i) => i % JUDGED === 0).map(at => ({ ...pose, x: pose.x + near(at.x - met.x), z: pose.z + near(at.z - met.z) }))
+      const eyes = (seen.looks ?? [met]).filter((_, i) => i % JUDGED === 0).map(at => ({ ...pose, x: pose.x + near(at.x - met.x), z: pose.z + near(at.z - met.z) }))
       const hidden = (car: Place) => eyes.every(eye => off(car, eye) > HULL + HULL_ROOM / 2 && !showsHull(eye, car, aspect ?? MEET_ASPECT, ground.size))
       const free = (car: Place) => crowd.cars.every(one => off(one, car) >= APART - .5) && hidden(car) && !crowd.lenses.some(one => showsHull(one.pose, car, one.aspect, ground.size))
       row = crowd.cars.every(hidden) ? besideStart(spot, met, here.keep ?? MEET_BIG, ground, its).filter(p => free({ ...p, y: ground.heightAt(p.x, p.z) })) : []
@@ -807,6 +829,6 @@ export function meetReply(animal: string, ask: (t: number, name?: string) => Whe
   // One that answers only a near visitor would keep silent for a friend sent further off: they get the start everybody has.
   const silent = crowd && met.within !== undefined && (!clear || !!spot && spot.distance > met.within)
   if (!spot || silent) return { animal: { x: here.x, y: here.y, z: here.z }, home, hour }
-  const how = `${spot.pose ? '' : spot.seen ? ', from behind the vehicle' : ', where the ground may hide it'}${best.name === animal ? '' : first.instead ? ', met in its place' : ', met in place of its neighbour'}${row ? ', in a row with those there' : ''}`
-  return reply(met, spot, `${spot.distance.toFixed(0)} m from it${how}`, best.name, its, row)
+  const how = `${spot.pose ? '' : spot.seen ? ', from behind the vehicle' : ', where the ground may hide it'}${best.name === animal ? '' : first.instead ? ', met in its place' : ', met in place of its neighbour'}${row ? ', in a row with those there' : ''}${met.shows === undefined ? '' : `, up in ${Math.max(0, met.shows - now).toFixed(0)} s`}`
+  return reply(met, spot, `${spot.distance.toFixed(0)} m from it${how}`, met.shows === undefined ? best.name : undefined, its, row)
 }
