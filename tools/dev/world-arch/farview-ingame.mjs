@@ -1,7 +1,7 @@
 /**
  * World arch (#993): the far view in the game's own arch, in the game's own frame.
  *
- *   node tools/dev/world-arch/farview-ingame.mjs <out-dir> [--only alpine-into-desert,alpine-into-desert-night] [--tiers] [--eye] [--no-game] [--phone] [--shimmer] [--round] [--surface]
+ *   node tools/dev/world-arch/farview-ingame.mjs <out-dir> [--only alpine-into-desert,alpine-into-desert-night] [--tiers] [--eye] [--no-game] [--phone] [--shimmer] [--round] [--surface] [--clip] [--strengths 0,0.5,1,2]
  *
  * With $NEXUS_URL set it uses that server and starts none; with $NEXUS_OUT set it writes there.
  * Otherwise it starts the dev server, records its process id and stops that process at the end.
@@ -40,11 +40,21 @@
  *    there, how much of the land is in the picture (`land`), and what the picture is at (`phase`). The
  *    last line for each way gives the same over every frame drawn, not only those saved.
  *
- *  - with --surface, in place of every other take: the opening's own surface, without it and with it, from
- *    the same place in the same light. surface-<near>-into-<far>-<tier>-<place>-off has `arch.shimmer` at 0,
- *    -on has it at its default, and -on-later is 2.5 s after that, for how it moves. The places: the driver's
- *    own view with the car 25 m and 8 m off, and an eye 25 m off and 65 degrees aside, where a pool mirrors
- *    most. Live, or painted with --phone. A SURFACE line for each says what the surface is at.
+ *  - with --surface, in place of every other take: the opening's own surface at each of --strengths, the
+ *    values of `arch.shimmer`, 0 being none. surface-<near>-into-<far>-<tier>-<place>-x<strength>, all from the
+ *    same place in the same light, with the waves held at one point of their beat, so that nothing of the
+ *    surface but its strength is different. The places: the driver's own view with the car 25 m and 8 m off,
+ *    and an eye 25 m off and 65 degrees aside, where a pool mirrors most. Live, or painted with --phone. A
+ *    SURFACE line for each says what the surface is at.
+ *  - with --clip, in place of every other take or with --surface: the same strengths moving, for a still
+ *    cannot show a sway. Frames 1/30 s apart by the game's own film capture, which draws without the
+ *    interface and keeps the game's time, however long a frame takes. clip-<near>-into-<far>-<tier>-parked-x<strength>
+ *    is 8 s from 25 m, square on to the middle of the opening; -drift- comes level from 40 m to 9 m in 8 s and on to 2.2 m, by
+ *    when the surface lies still. Every clip begins at the same point of the waves and of the game's clock,
+ *    under way for a second and a half before its first frame. The car stands behind the eye. An .mp4 each
+ *    where there is an ffmpeg ($FFMPEG, or the usual places), else the frames in a folder and the command that
+ *    makes one of them. A CLIP line says what the surface did, how many frames a second were taken and how
+ *    long the rest will be.
  *
  * For each take it prints where this world draws its sill, and where the picture puts the far sill,
  * the far deck's far edge and level far ground's horizon, as rows of the frame down its middle. The
@@ -56,8 +66,8 @@
  * takes in a row that fail for the same reason end the run.
  */
 import { chromium } from 'playwright-core'
-import { spawn } from 'node:child_process'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { spawn, spawnSync } from 'node:child_process'
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
 const nexusUrl = process.env.NEXUS_URL
@@ -83,10 +93,24 @@ const EYE = has('--eye') ? TIERS.flatMap(t => [60, 25, 8].map(d => [d, t])) : []
 const EYE_ABOVE_SILL = 1.6
 /** The way past the ring: how far off, how high over the ground, metres, and how fast there and back, metres a second. */
 const ROUND = has('--round') ? { radius: 25, up: 2.5, ways: [['slow', 5, [0, 180]], ['fast', 20, [180, 0]]], tiers: PHONE ? [TIERS[0]] : [TIERS[0], LIVE] } : null
-/** Where the opening's surface is shown from: the car's distance, or the eye's and how far aside it stands, metres and degrees. And how long after the first the later frame is, ms. */
-const SURFACE = has('--surface') ? { places: [['25m', 25, 0], ['8m', 8, 0], ['25m-aside', 25, 65]], later: 2500 } : null
+/** Where the opening's surface is shown from: the car's distance, or the eye's and how far aside it stands, metres and degrees. */
+const SURFACE = has('--surface') ? { places: [['25m', 25, 0], ['8m', 8, 0], ['25m-aside', 25, 65]] } : null
+/**
+ * The clips: frames a second; seconds under way before the first; how high the eye is, metres over the road; the way
+ * of each take, from how far to how far off and how fast, metres and metres a second; and how far up it looks, degrees,
+ * null for the middle of the opening. The capture's clock starts at `epoch` each time, and the far sea's at `sea`.
+ */
+const CLIP = has('--clip') ? {
+  fps: 30, lead: 1.5, up: 2.5, epoch: Date.UTC(2026, 11, 24, 20), sea: 100,
+  takes: [{ take: 'parked', from: 25, to: 25, speed: 0, seconds: 8, pitch: null }, { take: 'drift', from: 40, to: 2.2, speed: 31 / 8, seconds: (40 - 2.2) / (31 / 8), pitch: 10 }],
+} : null
+const strengthsAt = process.argv.indexOf('--strengths')
+const STRENGTHS = (strengthsAt > 0 ? process.argv[strengthsAt + 1] : '0,0.5,1,2').split(',').map(Number)
+if (!STRENGTHS.every(x => x >= 0 && x <= 2)) throw new Error(`--strengths takes numbers from 0 to 2, not ${process.argv[strengthsAt + 1]}`)
+/** Where the waves are when a surface is shown, radians: the same for every strength. */
+const BEAT = [0, 2.1, 4.4]
 /** A run of one kind of take alone. */
-const ALONE = ROUND !== null || SURFACE !== null
+const ALONE = ROUND !== null || SURFACE !== null || CLIP !== null
 if (ALONE) { DRIVE.length = 0; EYE.length = 0 }
 /** How far the buggy may roll from where it was put before a take is of the wrong place, metres. */
 const SEAT_STRAY_M = 10
@@ -97,7 +121,7 @@ let openingHeight = 0
 const ENTER_LIMIT_MS = 240000, SITE_LIMIT_MS = 60000, PICTURE_LIMIT_MS = 40000, SETTLE_LIMIT_MS = 10000, FAR_SUN_LIMIT_MS = 30000
 // A phone frame is a phone page: src/core/device.ts tells a phone by its user agent, not its size.
 const PHONE_AGENT = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36'
-const PAGE = PHONE ? { viewport: { width: 412, height: 915 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, userAgent: PHONE_AGENT } : { viewport: { width: 1280, height: 800 } }
+const PAGE = PHONE ? { viewport: { width: 412, height: 915 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, userAgent: PHONE_AGENT } : { viewport: SURFACE || CLIP ? { width: 1440, height: 900 } : { width: 1280, height: 800 } }
 /** The takes the game's own frame of the far world is laid beside: which form, from how far. */
 const BESIDE = PHONE ? { label: 'painted', at: [60, 25] } : { label: 'live', at: [25] }
 const seed = process.env.ARCH_SEED ?? '1'
@@ -151,7 +175,7 @@ async function enter(ctx, planet, row, worldSeed, bases) {
   const page = await ctx.newPage()
   page.on('pageerror', e => row.errors.push(`pageerror: ${e.message}`))
   page.on('console', m => { if (m.type() === 'error') row.errors.push(`console: ${m.text()}`) })
-  await page.goto(`${base}/?planet=${planet}&seed=${worldSeed}&room=archview${planet}${Date.now().toString(36)}&vehicle=buggy&autoplay=1&daydream=0`, { timeout: 60000 })
+  await page.goto(`${base}/?planet=${planet}&seed=${worldSeed}&room=archview${planet}${Date.now().toString(36)}&vehicle=buggy&autoplay=1&daydream=0${CLIP ? '&capture=1' : ''}`, { timeout: 60000 })
   await page.waitForFunction(() => window.mira?.shell?.playing === true && !window.mira.shell.transitioning && !!window.mira.worldArch && !!window.mira.player, null, { timeout: ENTER_LIMIT_MS })
   const resolved = await page.evaluate(({ bases }) => {
     const mira = window.mira, net = window.miraChat?.net
@@ -381,6 +405,100 @@ const roundPicture = async (page, index) => Buffer.from(await page.evaluate(asyn
   return btoa(text)
 }, index), 'base64')
 
+/**
+ * What makes the opening's frames differ by its strength alone, put in the page: the level the page chose for
+ * itself is kept and no longer eased (a film's frames would read as slow ones and cost it its sharpness).
+ */
+const holdQuality = async page => {
+  const level = await page.evaluate(() => { window.mira.params.set('gfx.auto', false); return window.mira.game.quality.governor.level })
+  await sleep(500)
+  await page.waitForFunction(() => !window.mira.game.quality.isLoading, null, { timeout: PICTURE_LIMIT_MS, polling: 250 })
+  const now = await page.evaluate(() => { const g = window.mira.game; return { auto: window.mira.params.get('gfx.auto').value, level: g.quality.governor.level, rung: g.quality.governor.rung, ratio: g.renderer.getPixelRatio(), canvas: [g.canvas.width, g.canvas.height] } })
+  if (now.auto || now.level !== level) throw new Error(`the quality level would not be held: ${JSON.stringify(now)}`)
+  return now
+}
+/** Set how strong the opening's surface is, and say what the page took. */
+const setStrength = async (page, strength) => {
+  const took = await page.evaluate(strength => {
+    const { params, worldArch } = window.mira
+    if (!worldArch.view?.pool) throw new Error('this build has no surface in the opening')
+    params.set('arch.shimmer', strength)
+    return params.get('arch.shimmer').value
+  }, strength)
+  if (Math.abs(took - strength) > 1e-6) throw new Error(`arch.shimmer did not take ${strength}: it reads ${took}`)
+}
+
+/**
+ * The film's eye and its frames, put in the page. The eye goes along the middle of the approach, over a road
+ * evened out so it does not jolt. `begin` hands the game's loop to its film capture and puts the eye, the waves and
+ * the far sea where every clip starts; `frame` steps the game once and returns what the opening was at, with the
+ * picture as a JPEG if it is to be kept.
+ */
+const installFilm = (page, settings) => page.evaluate(({ height, fps, up, epoch, sea, beat }) => {
+  const s = window.mira, { game, terrain: t, camera, capture } = s, V = game.camera.position.constructor, { p, n } = t.worldArchSite().pose, sill = p[1] - height / 2
+  const STEP = 0.25, REACH = 60, count = REACH / STEP, clampAt = i => Math.min(count, Math.max(0, i))
+  // The deck and the ramp off it, or the ground where that is higher; its highest within 2 m, then the mean of that over 6 m either way.
+  const road = Array.from({ length: count + 1 }, (_, i) => { const d = i * STEP; return Math.max(t.heightAt(p[0] + n[0] * d, p[2] + n[2] * d), sill - Math.max(0, d - 15) * 0.2) })
+  const over = (list, metres, how) => list.map((_, i) => { const span = []; for (let k = -metres / STEP; k <= metres / STEP; k++) span.push(list[clampAt(i + k)]); return how(span) })
+  const even = over(over(road, 2, a => Math.max(...a)), 6, a => a.reduce((x, y) => x + y, 0) / a.length)
+  const eyeAt = d => { const at = Math.min(count - 1e-6, Math.max(0, d / STEP)), i = Math.floor(at); return new V(p[0] + n[0] * d, even[i] + (even[i + 1] - even[i]) * (at - i) + up, p[2] + n[2] * d) }
+  const lookFrom = (eye, pitch) => {
+    if (pitch === null) return new V(...p).sub(eye).normalize().multiplyScalar(2).add(eye)
+    const a = pitch * Math.PI / 180
+    return new V(eye.x - n[0] * 2 * Math.cos(a), eye.y + 2 * Math.sin(a), eye.z - n[2] * 2 * Math.cos(a))
+  }
+  // The film camera follows its pose at two a second (ChaseCamera): a pose this many seconds ahead has the eye where it is wanted.
+  const keep = Math.exp(-2 / fps), ahead = keep / (1 - keep) / fps
+  const pose = (way, seconds) => { const eye = eyeAt(way.from - way.speed * (seconds + ahead)); camera.setCinematicPose(eye, lookFrom(eye, way.pitch), 62); return eye }
+  let last = null
+  window.archFilm = {
+    stand(way, seconds) {
+      camera.clearCinematicPose()
+      const asked = pose(way, seconds), eye = eyeAt(way.from - way.speed * seconds), c = camera.cinematic, copy = c.position.clone().sub(asked).setY(0)
+      c.look.copy(lookFrom(eye, way.pitch)).add(copy)
+      game.camera.position.copy(eye).add(copy); game.camera.fov = 62
+      last = null
+    },
+    async begin(way, seconds) {
+      await capture.begin({ epochMs: epoch, seed: 'world arch' })
+      this.stand(way, seconds)
+      const { view } = s.worldArch, { pool } = view
+      pool.beat = [...beat]; pool.level = 1; pool.wake = 0
+      view.lastEye.x = NaN; view.uTime.value = sea
+    },
+    async frame(way, seconds, grab) {
+      pose(way, seconds)
+      const drawn = capture.step(1000 / fps, { grab }), { view } = s.worldArch, { pool } = view, eye = game.camera.position
+      const off = (eye.x - p[0]) * n[0] + (eye.z - p[2]) * n[2], body = s.player.body.linvel()
+      const row = {
+        drawn, off, speed: last ? Math.hypot(eye.x - last.x, eye.z - last.z) * fps : null, rise: last ? (eye.y - last.y) * fps : null, whole: view.settled, shown: view.apertureMesh.visible,
+        strength: s.params.get('arch.shimmer').value, mirror: pool.mirror, lean: pool.lean * 180 / Math.PI, beat: [...pool.beat], coming: view.crossingIn, car: Math.hypot(body.x, body.y, body.z), jpg: null,
+      }
+      last = eye.clone()
+      if (grab && drawn) {
+        const picture = await capture.frame('rgba'), sheet = new OffscreenCanvas(picture.width, picture.height)
+        sheet.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(picture.pixels), picture.width, picture.height), 0, 0)
+        const bytes = new Uint8Array(await (await sheet.convertToBlob({ type: 'image/jpeg', quality: 0.95 })).arrayBuffer())
+        let text = ''
+        for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+        row.jpg = btoa(text)
+        row.size = [picture.width, picture.height]
+      }
+      // The room's messages, the workers and the browser's own frame get their turn.
+      await new Promise(resolve => { const timer = setTimeout(resolve, 60); requestAnimationFrame(() => { clearTimeout(timer); resolve() }) })
+      return row
+    },
+  }
+  return { steepest: Math.max(...even.slice(1).map((y, i) => Math.abs(y - even[i]) / STEP)) }
+}, { height: openingHeight, beat: BEAT, ...settings })
+
+const FFMPEG = CLIP ? [process.env.FFMPEG, '/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg', 'ffmpeg'].find(f => f && spawnSync(f, ['-version'], { timeout: 10000 }).status === 0) : null
+/** What turns a folder of frames into a clip: the picture's colours said outright, or a player guesses them from its size. */
+const encodeWith = (frames, film) => ['-y', '-loglevel', 'error', '-framerate', String(CLIP.fps), '-i', path.join(frames, '%05d.jpg'), '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2:out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709', '-c:v', 'libx264', '-crf', '17', '-movflags', '+faststart', film]
+/** Frames stepped by the film so far and the seconds they took, and how many the whole run has. */
+const pace = { frames: 0, seconds: 0, all: 0 }
+if (CLIP) pace.all = PAIRS.length * STRENGTHS.length * CLIP.takes.reduce((sum, { seconds }) => sum + Math.round((seconds + CLIP.lead) * CLIP.fps), 0)
+
 let base = '', browser
 try {
   base = nexusUrl ? nexusUrl.replace(/\/$/, '') : `http://127.0.0.1:${port}`
@@ -404,7 +522,7 @@ try {
       row.takes.push(entry)
       const file = path.join(out, `${label}.png`)
       try {
-        Object.assign(entry, await body(), { file, ok: true })
+        Object.assign(entry, { file }, await body(), { ok: true })
         passed()
       } catch (e) {
         entry.error = String(e)
@@ -508,13 +626,17 @@ try {
         return { files, trace }
       })
 
+      if (SURFACE || CLIP) {
+        const q = row.quality = await holdQuality(page)
+        console.log(`QUALITY ${name}: held at level ${q.level}, rung ${q.rung}, scale ${q.ratio.toFixed(2)}, canvas ${q.canvas.join(' x ')}`)
+      }
       for (const [place, distance, aside] of SURFACE?.places ?? []) {
         const [tier, label] = PHONE ? TIERS[0] : LIVE, stem = `surface-${name}-${label}-${place}`
         let stood = null
-        for (const [state, strength, wait] of [['off', 0, 0], ['on', null, 0], ['on-later', null, SURFACE.later]]) await take(`${stem}-${state}`, async () => {
+        for (const strength of STRENGTHS) await take(`${stem}-x${strength}`, async () => {
           if (!stood) {
             await setTier(page, tier)
-            stood = await seat(page, aside ? 60 : distance, 1)
+            const placed = await seat(page, aside ? 60 : distance, 1)
             if (aside) await page.evaluate(({ distance, aside, height }) => {
               const s = window.mira, t = s.terrain, V = s.game.camera.position.constructor, { p, n } = t.worldArchSite().pose, c = Math.cos(aside * Math.PI / 180), k = Math.sin(aside * Math.PI / 180)
               const x = p[0] + (n[0] * c + n[2] * k) * distance, z = p[2] + (n[2] * c - n[0] * k) * distance, y = Math.max(p[1] - height / 2, t.heightAt(x, z)) + 2.5, long = Math.hypot(p[0] - x, p[1] - y, p[2] - z) / 2
@@ -522,22 +644,68 @@ try {
             }, { distance, aside, height: openingHeight })
             await page.waitForFunction(() => window.mira.worldArch.view.settled, null, { timeout: PICTURE_LIMIT_MS, polling: 250 })
             await sleep(3500)
+            stood = placed
           }
-          const at = await page.evaluate(async ({ strength, wait }) => {
-            const { params, worldArch } = window.mira, shimmer = params.get('arch.shimmer')
-            if (!worldArch.view.pool) throw new Error('this build has no surface in the opening')
-            params.set('arch.shimmer', strength ?? shimmer.def.default)
-            // The surface comes back a little at a time, by the frames drawn.
-            for (let i = 0, by = performance.now() + wait; i < 4 || performance.now() < by; i++) await new Promise(r => requestAnimationFrame(r))
-            const { pool, uPoolSky } = worldArch.view
-            return { strength: shimmer.value, lean: pool.lean * 180 / Math.PI, mirror: pool.mirror, beat: [...pool.beat], sky: uPoolSky.value.toArray(), coming: worldArch.view.crossingIn, calm: worldArch.view.lessMotion?.matches ?? null }
-          }, { strength, wait })
-          if ((at.mirror > 0) !== (at.strength > 0)) throw new Error(`strength ${at.strength}, and the surface is at ${at.mirror}`)
+          await setStrength(page, strength)
+          const at = await page.evaluate(async beat => {
+            const { pool } = window.mira.worldArch.view
+            // The waves stand at one point of their beat: what the view counts on is not taken.
+            pool.beat = new Proxy([...beat], { set: () => true })
+            pool.level = 1; pool.wake = 0
+            for (let i = 0; i < 4; i++) await new Promise(r => requestAnimationFrame(r))
+            const { uPoolSky, lessMotion, crossingIn } = window.mira.worldArch.view
+            return { lean: pool.lean * 180 / Math.PI, mirror: pool.mirror, beat: [...pool.beat], sky: uPoolSky.value.toArray(), coming: crossingIn, calm: lessMotion?.matches ?? null }
+          }, BEAT)
+          if (Math.abs(at.mirror - strength) > 0.02 * strength) throw new Error(`the surface is not at rest at strength ${strength}: it mirrors at ${at.mirror}`)
           const seen = await measure(page)
-          await page.screenshot({ path: path.join(out, `${stem}-${state}.png`) })
-          say(`${stem}-${state}`, seen)
-          console.log(`SURFACE ${stem}-${state}: strength ${at.strength}, leans a sight line ${at.lean.toFixed(2)} deg at most, mirrors at ${at.mirror.toFixed(2)} a sky of ${at.sky.map(v => v.toFixed(3)).join(' ')}, waves at ${at.beat.map(v => v.toFixed(1)).join(' ')}${at.calm ? ', less motion asked for' : ''}`)
-          return { ...at, ...seen }
+          await page.screenshot({ path: path.join(out, `${stem}-x${strength}.png`) })
+          say(`${stem}-x${strength}`, seen)
+          console.log(`SURFACE ${stem}-x${strength}: leans a sight line ${at.lean.toFixed(2)} deg at most, mirrors at ${at.mirror.toFixed(2)} a sky of ${at.sky.map(v => v.toFixed(3)).join(' ')}, waves at ${at.beat.map(v => v.toFixed(1)).join(' ')}${at.calm ? ', less motion asked for' : ''}`)
+          return { strength, placed: stood, ...at, ...seen }
+        })
+        await page.evaluate(beat => { window.mira.camera.clearCinematicPose?.(); window.mira.worldArch.view.pool.beat = [...beat] }, BEAT)
+      }
+
+      if (CLIP) {
+        const [tier, label] = PHONE ? TIERS[0] : LIVE
+        await setTier(page, tier)
+        // The car stands behind the eye all the way, at rest.
+        await seat(page, 100, 1)
+        const { steepest } = await installFilm(page, { fps: CLIP.fps, up: CLIP.up, epoch: CLIP.epoch, sea: CLIP.sea })
+        console.log(`ROAD ${name}: the eye's way rises or falls at most ${(steepest * 100).toFixed(0)} in 100`)
+        for (const way of CLIP.takes) for (const strength of STRENGTHS) await take(`clip-${name}-${label}-${way.take}-x${strength}`, async () => {
+          const stem = `clip-${name}-${label}-${way.take}-x${strength}`, frames = path.join(out, stem), film = path.join(out, `${stem}.mp4`)
+          await rm(frames, { recursive: true, force: true })
+          await mkdir(frames, { recursive: true })
+          await setStrength(page, strength)
+          // The ground round the eye's first place, the picture and the eye's adaptation, while the game still runs by itself.
+          await page.evaluate(({ way, lead }) => window.archFilm.stand(way, -lead), { way, lead: CLIP.lead })
+          await sleep(3000)
+          await page.waitForFunction(() => window.mira.worldArch.view.settled && window.mira.terrain.ready !== false && !window.mira.game.quality.isLoading, null, { timeout: PICTURE_LIMIT_MS, polling: 250 })
+          const before = Math.round(CLIP.lead * CLIP.fps), count = Math.round(way.seconds * CLIP.fps), trace = [], from = Date.now()
+          try {
+            await page.evaluate(({ way, at }) => window.archFilm.begin(way, at), { way, at: -(before + 1) / CLIP.fps })
+            for (let i = -before; i < count; i++) {
+              const at = await page.evaluate(({ way, seconds, grab }) => window.archFilm.frame(way, seconds, grab), { way, seconds: i / CLIP.fps, grab: i >= 0 })
+              if (i < 0) continue
+              if (!at.jpg) throw new Error(`frame ${i} was not drawn`)
+              await writeFile(path.join(frames, `${String(i).padStart(5, '0')}.jpg`), Buffer.from(at.jpg, 'base64'))
+              delete at.jpg
+              trace.push(at)
+            }
+          } finally { await page.evaluate(() => window.mira.capture.end()).catch(() => {}) }
+          const took = (Date.now() - from) / 1000, [first, end] = [trace[0], trace.at(-1)], second = trace.slice(0, CLIP.fps), range = (key, digits) => `${Math.min(...second.map(r => r[key])).toFixed(digits)} to ${Math.max(...second.map(r => r[key])).toFixed(digits)}`
+          pace.frames += before + count; pace.seconds += took
+          const made = FFMPEG ? spawnSync(FFMPEG, encodeWith(frames, film), { timeout: 300000 }) : null, encoded = made?.status === 0
+          // One still to look at first, whatever became of the clip.
+          if (encoded) { await rename(path.join(frames, '00000.jpg'), path.join(out, `${stem}-first.jpg`)); await rm(frames, { recursive: true }) }
+          const calmed = trace.findIndex(r => strength > 0 && r.mirror < 0.99 * strength), gone = trace.findIndex(r => strength > 0 && r.mirror === 0), unfinished = trace.filter(r => !r.whole).length, hidden = trace.filter(r => !r.shown).length
+          console.log(`CLIP ${encoded ? film : frames}: ${(count / CLIP.fps).toFixed(1)} s, ${count} frames of ${first.size.join(' x ')}, the eye from ${first.off.toFixed(1)} to ${end.off.toFixed(1)} m off; the surface leans ${first.lean.toFixed(2)} deg and mirrors at ${first.mirror.toFixed(2)}${calmed < 0 ? ' throughout' : `, calms from ${trace[calmed].off.toFixed(1)} m${gone < 0 ? ' and is not gone at the end' : `, gone at ${trace[gone].off.toFixed(1)} m`}`}`)
+          console.log(`CLIP ${stem} first second: the eye at ${range('speed', 2)} m/s, up and down ${range('rise', 2)} m/s, the car at ${range('car', 2)} m/s, waves begin at ${first.beat.map(v => v.toFixed(2)).join(' ')}; the far world not whole in ${unfinished} frames, the opening not drawn in ${hidden}`)
+          console.log(`PACE ${(pace.frames / pace.seconds).toFixed(1)} frames a second; ${pace.all - pace.frames} left, ${((pace.all - pace.frames) / pace.frames * pace.seconds / 60).toFixed(1)} min of them (${clock()})`)
+          if (!encoded) console.log(`NOT ENCODED (${FFMPEG ? `ffmpeg failed: ${String(made?.stderr || made?.error).slice(0, 200)}` : 'no ffmpeg here'}), the frames are kept. To encode: ffmpeg ${encodeWith(stem, `${stem}.mp4`).join(' ')}`)
+          if (!first.whole || hidden) throw new Error(`the far world was ${first.whole ? '' : 'not '}whole on the first frame, and the opening not drawn in ${hidden} frames`)
+          return { file: encoded ? film : frames, strength, trace }
         })
         await page.evaluate(() => { window.mira.camera.clearCinematicPose?.() })
       }
