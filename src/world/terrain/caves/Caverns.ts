@@ -983,12 +983,31 @@ export class Caverns implements System {
     return entry
   }
 
+  /** Build every far volume still deferred, now. For the terrain, as an entry's cover is about to lift (#904). */
+  flushDeferredFar(): void {
+    this.flushPendingFar()
+  }
+
   private flushPendingFar(): void {
     if (!this.pendingFar.length) return
     while (this.pendingFar.length > 0) {
       const next = this.pendingFar.shift()
       if (next) this.buildFarEntry(next)
     }
+    this.settlePendingFar()
+  }
+
+  /**
+   * While this returns true, update() leaves the deferred far volumes for warmCpuDuringBatch(),
+   * which builds them one a turn while the entry's pipelines compile (#904). The terrain sets it
+   * for the time the world is under an entry's cover. Once it is false update() builds whatever is
+   * left, so a warm-up that was skipped or gave up costs a long frame and never a missing cavern.
+   * A cavern a vehicle is near never waits: syncColliders() builds it before the physics step.
+   */
+  holdFarFlush: (() => boolean) | null = null
+
+  /** After deferred far volumes were built: seat them and take up the colliders where they were. */
+  private settlePendingFar(): void {
     markStaticCurveTree(this.group)
     this.placedInvR = NaN
     this.place()
@@ -998,6 +1017,43 @@ export class Caverns implements System {
       this.lastSyncZ = NaN
       this.syncColliders(px, pz)
     }
+  }
+
+  /**
+   * Build, now, any deferred cavern within reach of the player or another vehicle, so its collider
+   * can be attached before the step that needs it. The reach is the widest at which syncColliders()
+   * does anything for a cavern; beyond it a built cavern and a deferred one collide the same (not at all).
+   */
+  private buildPendingFarNear(px: number, pz: number, movers?: readonly RAPIER.RigidBody[]): void {
+    const size = this.sampler.data.size
+    let built = false
+    for (let i = this.pendingFar.length - 1; i >= 0; i--) {
+      const c = this.pendingFar[i]
+      const reach = c.clearRadius + LOD_DISTANCE + 40
+      const reachSq = reach * reach
+      let dx = wrapDelta(px, c.centreX, size), dz = wrapDelta(pz, c.centreZ, size)
+      let near = dx * dx + dz * dz <= reachSq
+      for (let j = 0; !near && movers && j < movers.length; j++) {
+        const body = movers[j]
+        if (!body.isValid()) continue
+        const t = body.translation()
+        if (!Number.isFinite(t.x + t.z)) continue
+        dx = wrapDelta(t.x, c.centreX, size)
+        dz = wrapDelta(t.z, c.centreZ, size)
+        near = dx * dx + dz * dz <= reachSq
+      }
+      if (!near) continue
+      this.pendingFar.splice(i, 1)
+      this.buildFarEntry(c)
+      built = true
+    }
+    if (!built) return
+    markStaticCurveTree(this.group)
+    this.placedInvR = NaN
+    // No place() here: this runs inside a fixed step, and update() places every frame before the
+    // draw; the reset above makes its next call seat the new meshes.
+    // Make this call walk the entries even if the player has not moved since the last one.
+    this.hasDeferredNear = true
   }
 
   /** Build deferred distant cavern far volumes while entry shaders compile (#151). */
@@ -1012,15 +1068,7 @@ export class Caverns implements System {
       this.buildFarEntry(next)
     }
     if (rev !== this.warmRevision) return
-    markStaticCurveTree(this.group)
-    this.placedInvR = NaN
-    this.place()
-    if (Number.isFinite(this.lastSyncX) && Number.isFinite(this.lastSyncZ)) {
-      const px = this.lastSyncX, pz = this.lastSyncZ
-      this.lastSyncX = NaN
-      this.lastSyncZ = NaN
-      this.syncColliders(px, pz)
-    }
+    this.settlePendingFar()
   }
 
   rebuild(): void {
@@ -1094,6 +1142,7 @@ export class Caverns implements System {
   /** Shift each collider to the tile image nearest the player (`keepSeam()`), materializing lazy caverns for approaching players or movers. */
   syncColliders(px: number, pz: number, movers?: readonly RAPIER.RigidBody[]): void {
     if (!this.entries.length || !Number.isFinite(px + pz)) return
+    if (this.pendingFar.length > 0) this.buildPendingFarNear(px, pz, movers)
     const sdx = px - this.lastSyncX, sdz = pz - this.lastSyncZ
     const moved = !(sdx * sdx + sdz * sdz < 36)
     const moverCount = movers?.length ?? 0
@@ -1462,7 +1511,7 @@ export class Caverns implements System {
   update(dt = 0): void {
     this.sawUpdate = true
     this.nonUrgentRanThisFrame = false
-    if (this.pendingFar.length > 0) this.flushPendingFar()
+    if (this.pendingFar.length > 0 && !this.holdFarFlush?.()) this.flushPendingFar()
     if (this.hasVolcanoChamber) {
       if (Number.isFinite(dt) && dt > 0) this.caveRock.clock.value += dt
       this.caveRock.lavaGlow.value = Math.max(0, Math.min(2, worldSpringCaveGlow.value))
