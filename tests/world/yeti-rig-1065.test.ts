@@ -73,6 +73,46 @@ describe('Yeti skin', () => {
     }
   })
 
+  it('covers both eyes at the bottom of a blink, even with a bowed head', () => {
+    const ray = new THREE.Ray(), hit = new THREE.Vector3()
+    for (const mobile of [false, true]) for (const index of [1, family.length - 1]) {
+      const { y, top, meshes, dispose } = model(mobile, 1, index, 0, true)
+      try {
+        const coat = meshes.find(m => m.name.endsWith('near coat'))!
+        const glass = meshes.find(m => m.name.endsWith('near eyes and nose'))!
+        const eye = glass.skeleton.bones.indexOf(y.bones.gaze)
+        const { skinIndex } = glass.geometry.attributes
+        const faces = coat.geometry.index!.array
+        y.rig.root.userData.level = 0
+        y.animate(0, { ...yetiLookAtRest(), huddle: 1, tilt: .7, turn: .65, alert: 1 })
+        for (const closed of [false, true]) {
+          // Sweep the same lid in the posed skull, independent of when this member blinks.
+          y.bones.lids.rotation.z = closed ? 0 : y.bones.lidArc
+          top.updateMatrixWorld(true)
+          const local = y.bones.skull.matrixWorld.clone().invert()
+          const iris = skinPlacer(glass, local), skin = skinPlacer(coat, local)
+          const points = Array.from({ length: coat.geometry.attributes.position.count }, (_, i) => skin(i, new THREE.Vector3()))
+          const visible = new Set<number>()
+          for (let i = 0; i < skinIndex.count; i++) {
+            if (skinIndex.getX(i) !== eye) continue
+            iris(i, ray.origin)
+            const side = Math.sign(ray.origin.z)
+            if (visible.has(side)) continue
+            ray.direction.set(1, .18, .31 * side).normalize()
+            let hidden = false
+            for (let j = 0; j < faces.length; j += 3) {
+              const a = points[faces[j]], b = points[faces[j+1]], c = points[faces[j+2]]
+              if (a.x < ray.origin.x && b.x < ray.origin.x && c.x < ray.origin.x) continue
+              if (ray.intersectTriangle(c, b, a, true, hit)) { hidden = true; break }
+            }
+            if (!hidden) visible.add(side)
+          }
+          expect(visible.size, family[index].age).toBe(closed ? 0 : 2)
+        }
+      } finally { dispose() }
+    }
+  })
+
   it('keeps a dark pupil and a catchlight in both eyes when the coat takes over', () => {
     const { y, meshes, dispose } = model()
     const { skeleton, geometry } = meshes.find(m => m.name.endsWith('middle coat'))!

@@ -325,20 +325,25 @@ function face(ctx: Coat, b: YetiSkeleton, back: Hold, look: Palette, build: Buil
       return mix(shade, sky, smooth(t, .78, .91) * (1 - smooth(light, .035, .18)))
     },
     { rings: 17, nearRings: 22, steps: 2 })
-    // A thin shell with a dipped seam. Its closed centre clears the wet eye
-    // by 4 mm. The return folds under the skin at the edge of the socket.
-    const rows = [-1.07, -.79, -.37, -.235, -.164, -.09, .25, .74, 1.08]
-    lid.loft(rows.map(k => [0, k*e, z, .002, e*Math.sqrt(1.19 - k*k)]), (p, h, flank, t) => {
-      // Space columns evenly over the iris. The standard elliptical section
-      // leaves a wide chord through the middle, cutting through the pupil.
-      const side = -Math.asin(flank) * (2/Math.PI) * Math.sqrt(1.19-(p.y/e)**2)
-      p.z = z + side*e
-      p.y += e * .34 * side * side * (1 - smooth(Math.abs(p.y) / e, .24, .89))
-      const rr = p.y*p.y + (p.z-z)**2
-      p.x = Math.sqrt(b.radius*b.radius - rr) - .001 * (1 - h)
-        - .026 * smooth(rr / (e*e), .97, 1.19)
-      return t === .5 ? mix(lidSkin, pupil, .89) : lidSkin
-    }, { rings: 10, nearRings: 12, steps: 1, fixedUp:[1, 0, 0], near:'only' })
+    // Loft across the eye. One continuous row now forms the leading edge,
+    // so the iris never cuts a ragged outline through a closing lid. The
+    // other rows sweep concentric arcs around the cornea and tuck back
+    // into the socket beyond the corners.
+    const columns = ctx.mobile ? 8 : 10
+    const cuts = Array.from({ length: columns + 1 }, (_, i) => (2*i/columns - 1) * 1.28)
+    lid.loft(cuts.map(f => [0, 0, z + e*f, .002, e]), (p, h, flank) => {
+      const f = (p.z-z)/e
+      const row = Math.round(Math.atan2(flank, h) * columns / (2*Math.PI))
+      const edge = columns/2 - 2
+      const arc = Math.max(-1, Math.min(1, row / edge))
+      const angle = b.lidArc * .5 * arc * (1.15 - .32*f*f)
+      const inset = Math.max(0, Math.abs(row) - edge)
+      const radius = Math.sqrt(b.radius*b.radius - (p.z-z)**2)
+        - .055*smooth(Math.abs(f), .99, 1.28) - inset*.021
+      p.x = radius * Math.cos(angle)
+      p.y = radius * Math.sin(angle)
+      return row === -edge ? mix(lidSkin, look.face, .58) : lidSkin
+    }, { nearRings: ctx.mobile ? 11 : 10, steps: 1, fixedUp:[1, 0, 0], near:'only' })
     wet.oval([.337, -.101, s*.027], [.006, .008, .011], 0x100d0d, 0, 6, true)
   }
   ruff.finish(true, fringe)

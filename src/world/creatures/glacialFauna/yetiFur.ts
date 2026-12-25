@@ -40,8 +40,8 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
   // The brow is in skull space. The rest of the skin is in the root's frame.
   const coat = (x: number, y: number, z: number) => {
     if (brow) {
-      const hairline = .11 + .018 * Math.sin(39*z + 9*x) + .012 * Math.sin(71*z)
-      return (.16 + .59 * smooth(Math.abs(z), .145, .31)) * smooth(y, hairline - .033, hairline + .084)
+      const hairline = .062 + .011 * Math.sin(39*z + 9*x) + .008 * Math.sin(71*z)
+      return (.32 + .43 * smooth(Math.abs(z), .145, .31)) * smooth(y, hairline - .025, hairline + .046)
     }
     const sleeve = smooth(Math.abs(z) / girth, .435, .53)
     // Each edge recedes at a different height around the limb. Thin the
@@ -77,6 +77,8 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
     length, root: 1, tip: 1.31,
     thick(p) {
       const density = coat(p.x, p.y, p.z)
+      // Short locks on the lower rim soften the brow without hanging over the eye.
+      if (brow) return density * (.28 + 2.8 * smooth(p.x, .17, .29))
       return density > .08 ? density * (1 + .86 * leg(p) + 1.18 * arm(p)) : 0
     },
     under(p, uv, n, shade, level) {
