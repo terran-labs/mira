@@ -5,10 +5,14 @@
 //
 //   (a dev server of this worktree)  node tests/audio/song-render.mjs http://127.0.0.1:<port>/ <out dir> [seed ...]
 //
-// Thirty seconds per seed: 11 s driving in from 300 m to 9 m of the fire, 11 s once round a full
-// circle of six (four grown, two young) at 9 m, then 8 s parked with all but one risen, so one
-// voice hums alone. Through World ambience (0.45) and the master (0.8) at their defaults; the
-// game's limiter and its other voices are not in it.
+// Two files per seed, a circle of six (four grown, two young) seated 4.5 m from the fire:
+//  - approach, 30 s: 8 s driving in from 220 m to 9 m while the group answers; once round the
+//    fire at 9 m for two bars (the caller's second line, then the group's answer); then parked
+//    with all but one risen, so one voice hums the refrain alone.
+//  - verse: one whole verse heard parked 7 m from the fire, facing it (call, answer, call,
+//    answer, refrain, rest), and three seconds of the next.
+// Through World ambience (0.45) and the master (0.8) at their defaults; the game's limiter and
+// its other voices are not in it.
 import { chromium } from 'playwright-core'
 import { mkdir, writeFile } from 'node:fs/promises'
 
@@ -37,13 +41,17 @@ try {
   page.on('pageerror', e => errors.push(String(e)))
   await page.route('**/song-render-page', route => route.fulfill({ contentType: 'text/html', body: '<html><body>Song render</body></html>' }))
   await page.goto(`${origin}/song-render-page`)
-  for (const seed of seeds) {
-    const r = await page.evaluate(async seed => {
+  for (const seed of seeds) for (const mode of ['approach', 'verse']) {
+    const r = await page.evaluate(async ({ seed, mode }) => {
       const { SongVoice } = await import('/src/audio/song/SongVoice.ts')
       const { tribeOf, callerOf } = await import('/src/audio/song/compose.ts')
       const { YETI } = await import('/src/audio/song/people.ts')
       const { noiseBuffer } = await import('/src/audio/Engine.ts')
-      const RATE = 44100, BLOCK = 1024, SECONDS = 30, IN = 11, ROUND = 11, R = 9
+      const RATE = 44100, BLOCK = 1024, R = 9
+      const shape = tribeOf(YETI, seed)
+      const approach = mode === 'approach'
+      const IN = approach ? 8 : 0, ROUND = 2 * shape.bar
+      const SECONDS = approach ? 30 : shape.verse + 3
       const frames = Math.ceil(SECONDS * RATE / BLOCK) * BLOCK
       const context = new OfflineAudioContext(2, frames, RATE)
       const master = context.createGain(); master.gain.value = 0.8; master.connect(context.destination)
@@ -53,18 +61,19 @@ try {
       const singers = sizes.map((size, i) => { const a = i / sizes.length * Math.PI * 2; return { x: Math.cos(a) * 4.5, y: 0, z: Math.sin(a) * 4.5, size, seated: true } })
       const circle = { id: 1, tribeSeed: seed, phase: 0, fire: { x: 0, y: 0, z: 0 }, burning: true, singers }
       const caller = callerOf(tribe, singers)
-      // The room clock is set so a verse begins as the listener arrives: the approach hears the
-      // end of the verse before (refrain, then drone and pulse alone).
-      const room0 = 1000 * tribe.verse - IN
+      // The room clock is set so the caller's second line begins as the listener arrives (the
+      // third bar of a verse), or for the whole verse, at its first bar.
+      const room0 = 1000 * tribe.verse + (approach ? 2 * tribe.bar - IN : 0)
       const l = context.listener
       const pose = t => {
-        if (t < IN) { const z = -300 + (300 - R) * (t / IN); return { x: 0, z, fx: 0, fz: 1 } }
+        if (!approach) return { x: 0, z: -7, fx: 0, fz: 1 }
+        if (t < IN) { const z = -220 + (220 - R) * (t / IN); return { x: 0, z, fx: 0, fz: 1 } }
         const a = -Math.PI / 2 + Math.min(1, (t - IN) / ROUND) * Math.PI * 2
         return { x: Math.cos(a) * R, z: Math.sin(a) * R, fx: -Math.sin(a), fz: Math.cos(a) }
       }
       const trace = []
       const tick = t => {
-        if (t >= IN + ROUND) for (let i = 0; i < singers.length; i++) singers[i].seated = i === caller
+        if (approach && t >= IN + ROUND) for (let i = 0; i < singers.length; i++) singers[i].seated = i === caller
         const p = pose(t)
         l.positionX.value = p.x; l.positionY.value = 1.6; l.positionZ.value = p.z
         l.forwardX.value = p.fx; l.forwardY.value = 0; l.forwardZ.value = p.fz
@@ -100,13 +109,13 @@ try {
       const cents = tribe.cents.map(c => Math.round(c))
       return { peakDb: +(20 * Math.log10(peak + 1e-20)).toFixed(1), invalid, rows, nodes, written: voice.written, pcm: btoa(bin),
         tribe: { cents, octave: Math.round(tribe.octave), rootHz: +tribe.rootHz.toFixed(1), stepSeconds: +tribe.step.toFixed(2), stepsPerBar: tribe.steps, barSeconds: +tribe.bar.toFixed(1), verseSeconds: +tribe.verse.toFixed(1), pulse: Array.from(tribe.pulse).join('') } }
-    }, seed)
-    const path = `${out}/yeti-song-seed-${seed}.wav`
+    }, { seed, mode })
+    const path = `${out}/yeti-${mode}-seed-${seed}.wav`
     await writeFile(path, wav(r.pcm, 2, 44100))
     delete r.pcm
-    summary[seed] = { wav: path, ...r }
+    summary[`${mode}-${seed}`] = { wav: path, ...r }
     if (r.invalid || !(r.peakDb > -60) || r.peakDb > -0.1) failed = true
-    console.log(`\nseed ${seed}: ${path}  peak ${r.peakDb} dBFS  invalid samples ${r.invalid}  nodes ${r.nodes}  notes written ${r.written}`)
+    console.log(`\n${mode}, seed ${seed}: ${path}  peak ${r.peakDb} dBFS  invalid samples ${r.invalid}  nodes ${r.nodes}  notes written ${r.written}`)
     console.log('  tribe', JSON.stringify(r.tribe))
     console.log('   t s   dist m   left dBFS  right dBFS  voices')
     for (const row of r.rows) console.log(`${String(row.t).padStart(6)} ${String(row.distance).padStart(8)} ${String(row.leftDb).padStart(11)} ${String(row.rightDb).padStart(11)} ${String(row.voices).padStart(7)}`)
