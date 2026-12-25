@@ -22,9 +22,9 @@ const trees: readonly (readonly [ConiferForm | 'aspen', number, number, number, 
 
 export default {
   planet: 'alpine',
-  sun: { bearing: 24, height: 2.6 },
+  sun: { bearing: 312, height: 4.5 },
   eye: [-4.9, 1.75, 9.6], look: [.5, 2.75, -4], fov: 46,
-  ground, fine: 24, shadow: 30, at: .1,
+  ground, fine: 24, exposure: 1.35, shadow: 30, at: .1,
   async furnish(stage) {
     const atlas = coniferAtlas(), needles = coniferMaterial(atlas)
     for (const [form, seed, x, z, size] of trees) {

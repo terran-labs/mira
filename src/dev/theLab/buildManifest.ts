@@ -101,6 +101,30 @@ export const buildManifest: readonly BuildFeature[] = [
     actions: [scene('sky-floor'), world('archipelago', 1089, 'hovercraft', DAY, 'Playtest')],
   },
   {
+    id: 'capybaras', title: 'Capybaras and their heron', issues: [863, 1065], status: 'Needs Sign-Off', category: 'Creatures', print: 'manta', vignette: 'capybaras',
+    working: 'A capybara family grazes, naps on the bank and swims in the Mire. A great blue heron rides along on one of them, and holds out its wings to keep its balance.',
+    lookFor: ['Stay for two minutes to see the whole round, from grass to nap to swim.', 'Watch the heron land and shift its feet as its ride wades in.'],
+    actions: [scene('capybaras'), world('swamp', 863, 'buggy', DAY, 'Playtest', { meet: 'capybara' })],
+  },
+  {
+    id: 'polar-bears', title: 'Polar bears on Glacial', issues: [1012], status: 'Needs Sign-Off', category: 'Creatures', print: 'volcano', vignette: 'polar-bears',
+    working: 'A mother leads two cubs along the frozen shore, and a third bear keeps to itself further on. They walk, fish, roll in the snow and slide where the ice lets them.',
+    lookFor: ['Park close by and see the mother look from the straggler to you.', 'Follow them out onto the ice and wait for the slide.'],
+    actions: [scene('polar-bears'), world('ice', 1012, 'buggy', DAY, 'Playtest', { meet: 'polar-bear' })],
+  },
+  {
+    id: 'basalt-tortoises', title: 'Basalt tortoises and cinder moths', issues: [863, 1117], status: 'Needs Sign-Off', category: 'Creatures', print: 'volcano', vignette: 'basalt-tortoises',
+    working: 'Three tortoises with shells of cooled lava walk a warm bank on the Fire world. Glowing moths ride on their backs by day and circle over the bank at night.',
+    lookFor: ['Let one stretch its neck to look at you as you pass.', 'Come back at dusk, when the moths lift off before the tortoises settle.'],
+    actions: [scene('basalt-tortoises'), world('volcanic', 863, 'buggy', DAY, 'Playtest', { meet: 'tortoise' })],
+  },
+  {
+    id: 'desert-fox', title: 'Fennec fox and jerboa', issues: [863], status: 'Needs Sign-Off', category: 'Creatures', print: 'grove', vignette: 'desert-fox',
+    working: 'After dark a fennec fox trots, digs and listens on the Desert’s open sand, while a jerboa bounds back and forth nearby. By day the fox sleeps in a curl.',
+    lookFor: ['Stop the engine nearby and watch each ear turn on its own.', 'Come by day and see whether a quiet visitor wakes it for a stretch.'],
+    actions: [scene('desert-fox'), world('desert', 863, 'buggy', NIGHT, 'Playtest')],
+  },
+  {
     id: 'redwoods', title: 'Alpine redwoods and weathered granite', issues: [1044, 1033], status: 'Needs Sign-Off', category: 'Vegetation', print: 'grove', vignette: 'redwoods',
     working: 'Alpine has redwood groves with trunks wider than your buggy, fallen giants and ferns to the knee. The rock around them has weathered from cut gems into granite.',
     lookFor: ['Stop at the foot of a giant and look up.', 'Check that outcrops read as rock with a clear foot where they meet the grass.'],

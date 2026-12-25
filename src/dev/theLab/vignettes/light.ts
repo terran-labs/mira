@@ -7,10 +7,10 @@
  */
 import * as THREE from 'three/webgpu'
 import { sunNightSkyFill } from '../../../../shared/params'
-import { lightTwilightReadability, skyFillSaturation, skyStarlightBrightness } from '../../../../shared/previewParams'
+import { lightTwilightReadability, skyFillSaturation, skyIonosphereAurora, skyStarlightBrightness } from '../../../../shared/previewParams'
 import { cloudPalette, strataFor } from '../../../fx/post/cloudLook'
 import { applyBounce, groundReference, lightSkyReflection } from '../../../world/lightRig'
-import type { AlienSkyMesh } from '../../../world/sky/AlienSkyMesh'
+import { AlienSkyMesh } from '../../../world/sky/AlienSkyMesh'
 import { addAirlessFloor } from '../../../world/sky/airlessFloorParams'
 import { starRadiance } from '../../../world/sky/airlessLighting'
 import { dimAmount, dimLight, lightDimContrast } from '../../../world/sky/dimLight'
@@ -29,14 +29,24 @@ import { skyAccessLight } from '../../../world/terrain/caves/skyAccessNodes'
 const LOW_SUN_FILL = .45, SUNWARD_ADAPT = .1
 const { clamp, smoothstep } = THREE.MathUtils
 
-export function lightSet(scene: THREE.Scene, renderer: THREE.WebGPURenderer, sky: AlienSkyMesh, sun: Vec3, look: number) {
-  const params = currentSkyParams(), air = clamp(params.atmosphere, 0, 1)
+/** Light one scene. `reflections` keeps its map on `held`, and every scene in turn borrows it. */
+function lightSet(sky: AlienSkyMesh, reflections: SkyEnvironmentMap, held: THREE.Scene, scene: THREE.Scene, sun: Vec3, look: number) {
+  const params = currentSkyParams(), air = clamp(params.atmosphere ?? 1, 0, 1)
   const night = nightAmount(sun[1]), moon = moonAmount(sun[1]), low = lowSunGrade(sun[1])
   const { zenith, mean, side, toward } = horizonColors(sun, params)
   for (const colour of [zenith, mean, side, toward]) sanitizeRGB(colour, 50)
   const glow = low * SUNWARD_ADAPT
   const seen = zenith.map((c, i) => (1 - glow) * .5 * (c + side[i]) + glow * toward[i]) as Vec3
   const exposure = skyExposure.value * autoExposure(luminance(seen), skyAutoExposure.value) * (1 + 5 * moon * (1 - air) * sunStarlight.value)
+
+  // What the last set hung in the sky.
+  sky.celestialEnabled.value = 0
+  sky.aurora.gate.value = 0
+  // The ionosphere's aurora is flown through, and needs the whole planet's air. A picture from the ground has the dome's.
+  const shell = skyIonosphereAurora.value
+  skyIonosphereAurora.value = 0
+  sky.syncShaderFeatures()
+  skyIonosphereAurora.value = shell
 
   sky.sunDirection.value.set(...sun)
   sky.sunE.value = sunE(sun[1])
@@ -88,18 +98,30 @@ export function lightSet(scene: THREE.Scene, renderer: THREE.WebGPURenderer, sky
   dimLight.exponent = skyAccessLight.night * Math.max(0, lightDimContrast.value)
   dimLight.reference = groundReference(look)
 
-  const reflections = new SkyEnvironmentMap(scene, renderer, sky)
   reflections.setGroundBounce(fill.groundColor, IBL_GROUND_BOUNCE_GAIN * lightTwilightReadability.value)
-  scene.environmentIntensity = lightSkyReflection.value
   reflections.update(0, 2, true)
+  scene.environment = held.environment
+  scene.environmentIntensity = lightSkyReflection.value
 
   return {
     key, fill, from, exposure, night, mean, air,
     /** 1 in full daylight, 0 once the sun is down. */
     day: smoothstep(sun[1], -.12, .45),
+  }
+}
+
+/** The sky and its reflections, built once and shared by every set a studio draws. */
+export function createLight(renderer: THREE.WebGPURenderer) {
+  const sky = new AlienSkyMesh(), held = new THREE.Scene()
+  sky.scale.setScalar(19000)
+  const reflections = new SkyEnvironmentMap(held, renderer, sky)
+  return {
+    sky,
+    light: (scene: THREE.Scene, sun: Vec3, look: number) => lightSet(sky, reflections, held, scene, sun, look),
     dispose() {
       reflections.dispose()
-      key.dispose()
+      sky.geometry.dispose()
+      ;(sky.material as THREE.Material).dispose()
       Object.assign(skyAccessLight, { keyIsSky: 0, night: 0, groundLight: 0, sky: 0, bounce: 0, key: 0 })
       dimLight.exponent = 0
     },

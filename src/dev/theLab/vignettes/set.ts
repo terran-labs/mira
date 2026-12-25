@@ -11,13 +11,14 @@ import { applyPlanet } from '../../../world/planets'
 import { currentTerrainSettings } from '../../../world/terrain/settings'
 import { createTerrainMaterial } from '../../../world/terrain/material'
 import { paletteFor } from '../../../world/terrain/palettes'
-import { AlienSkyMesh } from '../../../world/sky/AlienSkyMesh'
+import type { AlienSkyMesh } from '../../../world/sky/AlienSkyMesh'
 import type { Vec3 } from '../../../world/sky/skyMath'
 import { cameraInWater, liquidDaylight } from '../../../world/water/daylight'
+import { waterSsr } from '../../../world/water/ssr'
 import { createWaterSurface } from '../../../world/water/surface'
 import { WATER_RENDER_ORDER } from '../../../world/terrain/volcanics'
 import { syncShowroomEnvironment } from '../../../vehicles/skins/showroom'
-import { lightSet } from './light'
+import { createLight } from './light'
 
 type Point = readonly [number, number, number]
 
@@ -114,8 +115,28 @@ function waterBackdrop(tint: number, deep: number) {
   }))
 }
 
-/** Build a set. Draw it as often as it needs, then call `dispose`. */
-export async function buildSet(set: VignetteSet, renderer: THREE.WebGPURenderer, mobile: boolean) {
+/**
+ * Everything the sets share. The sky's, the ground's and the water's shaders are the largest in a
+ * picture, so a studio builds each once and hands it from set to set.
+ */
+export function createStudio(renderer: THREE.WebGPURenderer, mobile: boolean) {
+  const lights = createLight(renderer)
+  let earth: ReturnType<typeof createTerrainMaterial> | undefined
+  let water: ReturnType<typeof createWaterSurface> | undefined
+  return {
+    /** Build a set. Draw it as often as it needs, then call its `dispose` before the next. */
+    build: (set: VignetteSet) => buildSet(set, renderer, mobile, lights, () => earth ??= createTerrainMaterial(), () => water ??= createWaterSurface('still')),
+    dispose() {
+      lights.dispose()
+      earth?.dispose()
+      water?.material.dispose()
+    },
+  }
+}
+export type BuiltSet = Awaited<ReturnType<ReturnType<typeof createStudio>['build']>>
+
+async function buildSet(set: VignetteSet, renderer: THREE.WebGPURenderer, mobile: boolean, lights: ReturnType<typeof createLight>,
+  earth: () => ReturnType<typeof createTerrainMaterial>, still: () => ReturnType<typeof createWaterSurface>) {
   applyPlanet(set.planet, 7, { source: 'preset', fresh: true, nameSeed: 1, resetWorld: true })
   const scene = new THREE.Scene()
   const camera = new THREE.PerspectiveCamera(set.fov ?? 34, 16 / 9, .2, 22000)
@@ -131,13 +152,10 @@ export async function buildSet(set: VignetteSet, renderer: THREE.WebGPURenderer,
   const bearing = THREE.MathUtils.degToRad(set.sun.bearing), height = THREE.MathUtils.degToRad(set.sun.height)
   const sun: Vec3 = [Math.sin(bearing) * Math.cos(height), Math.sin(height), -Math.cos(bearing) * Math.cos(height)]
   const settings = currentTerrainSettings()
-  const sky = new AlienSkyMesh()
-  const light = lightSet(scene, renderer, sky, sun, settings.look)
-  free(() => { light.dispose(); sky.geometry.dispose(); (sky.material as THREE.Material).dispose() })
+  const { sky } = lights, light = lights.light(scene, sun, settings.look)
   const { key, fill, from, day, night } = light
-  renderer.toneMappingExposure = (set.exposure ?? 1) * (set.underwater ? .8 : light.exposure)
+  renderer.toneMappingExposure = (set.exposure ?? 1) * (set.underwater ? .5 : light.exposure)
   let backdrop: THREE.Object3D = sky
-  sky.scale.setScalar(19000)
   if (!set.underwater) add(sky)
 
   const reach = set.shadow ?? 14
@@ -147,8 +165,9 @@ export async function buildSet(set: VignetteSet, renderer: THREE.WebGPURenderer,
   key.shadow.mapSize.setScalar(mobile ? 1024 : 2048)
   Object.assign(key.shadow.camera, { left: -reach, right: reach, top: reach, bottom: -reach, near: reach * .5, far: reach * 14 })
   key.shadow.normalBias = reach * .0016
+  key.shadow.bias = -.0004
   key.shadow.radius = 2.4
-  add(key)
+  add(key, () => key.dispose())
   add(key.target)
   add(fill)
 
@@ -160,17 +179,17 @@ export async function buildSet(set: VignetteSet, renderer: THREE.WebGPURenderer,
     scene.fog = new THREE.FogExp2(new THREE.Color(deep).lerp(new THREE.Color(tint), HAZE), haze)
     // What is left of the daylight down here has the water's own colour.
     key.color.set(tint).lerp(new THREE.Color(0xffffff), .6)
-    key.intensity = 3.4
+    key.intensity = 3
     fill.color.set(tint).lerp(new THREE.Color(0xffffff), .2)
     fill.groundColor.set(deep).lerp(new THREE.Color(tint), .3)
-    fill.intensity = 2.2
+    fill.intensity = 1.7
   } else if (light.air > 0) {
     scene.fog = new THREE.FogExp2(new THREE.Color(...light.mean), .00028)
   }
 
   const palette = paletteFor(settings.look)
   if (set.ground) {
-    const material = createTerrainMaterial()
+    const material = earth()
     const geometry = groundGeometry(set.ground, set.look, set.fine ?? 14, mobile)
     material.setDetail(.6)
     material.setSea(set.sea ?? -400)
@@ -182,10 +201,10 @@ export async function buildSet(set: VignetteSet, renderer: THREE.WebGPURenderer,
     const ground = new THREE.Mesh(geometry, material.material as THREE.Material)
     ground.receiveShadow = true
     ground.frustumCulled = false
-    add(ground, () => { geometry.dispose(); material.dispose() })
+    add(ground, () => geometry.dispose())
   }
   if (set.sea !== undefined && !set.underwater) {
-    const water = createWaterSurface('still')
+    const water = still()
     water.setColours(palette.seaShallow, palette.seaDeep)
     water.setEnvironment(scene.environment)
     water.setSun(from, key.color)
@@ -194,7 +213,7 @@ export async function buildSet(set: VignetteSet, renderer: THREE.WebGPURenderer,
     const sea = new THREE.Mesh(geometry, water.material as THREE.Material)
     sea.renderOrder = WATER_RENDER_ORDER
     sea.frustumCulled = false
-    add(sea, () => { geometry.dispose(); water.material.dispose() })
+    add(sea, () => geometry.dispose())
   }
 
   const ground = set.ground ?? (() => 0)
@@ -208,7 +227,11 @@ export async function buildSet(set: VignetteSet, renderer: THREE.WebGPURenderer,
       backdrop.position.copy(camera.position)
       cameraInWater.value = set.underwater ? 1 : 0
       liquidDaylight.value = set.underwater ? set.underwater.daylight : Math.min(1, day)
+      // The game settles its mirrored shores over several frames. A single one would only show their grain.
+      const mirrors = waterSsr.value
+      waterSsr.value = 0
       renderer.render(scene, camera)
+      waterSsr.value = mirrors
     },
     dispose() {
       for (const dispose of spent.reverse()) dispose()

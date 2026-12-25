@@ -17,15 +17,15 @@ const shore = (x: number, z: number) => {
 const ground = (x: number, z: number) => {
   const d = shore(x, z)
   const ice = .34 + .05 * Math.sin(x * .7) * Math.sin(z * .9 + 1) + .1 * THREE.MathUtils.smoothstep(d, .2, 3)
-  const ridge = THREE.MathUtils.smoothstep(-z, 60, 520) * (62 + 30 * Math.sin(x * .011 + .6) + 15 * Math.sin(x * .037 + z * .02))
+  const ridge = THREE.MathUtils.smoothstep(-z, 60, 520) * (46 + 24 * Math.sin(x * .011 + .6) + 15 * Math.sin(x * .037 + z * .02))
   return THREE.MathUtils.lerp(-6, ice, THREE.MathUtils.smoothstep(d, -.1, .14)) + ridge
 }
 
 export default {
   planet: 'ice',
   sun: { bearing: 62, height: 19 },
-  eye: [-.5, 1.75, 6.6], look: [.15, .5, -1], fov: 36,
-  ground, fine: 9, sea: 0, shadow: 11, at: 1.3,
+  eye: [-.5, 1.75, 6.6], look: [.2, .72, -1], fov: 37,
+  ground, exposure: .88, fine: 9, sea: 0, shadow: 11, at: 1.3,
   furnish({ mobile, add }) {
     const skin = iceSkin(mobile), coat = materials(mobile, true)
     const swimmers = new THREE.Group(), walkers = new THREE.Group()
@@ -46,7 +46,7 @@ export default {
     // Up through the lead with its tusk to the sky, as a narwhal rests between breaths.
     poses.push(place(buildNarwhal(smooth, 1), swimmers, { ...newWhalePose(), arch: .35, flipperL: .4, flipperR: .3, headPitch: -.1 }, -.55, 1.15, .62, -.42, .5))
     const file: readonly (readonly [number, number, number, number, number])[] = [
-      [1.75, -2.75, 3.9, 0, .1], [2.55, -3.25, 3.7, .4, -.2], [3.3, -3.9, 3.5, .15, .3], [2.05, -4.2, 4.3, .7, 0], [3.9, -4.9, 3.6, 0, -.35],
+      [2.35, -3, 3.9, 0, .1], [3.05, -3.4, 3.7, .4, -.2], [3.75, -4.05, 3.5, .15, .3], [2.7, -4.4, 4.3, .7, 0], [4.35, -5.1, 3.6, 0, -.35],
     ]
     for (const [i, [x, z, yaw, flap, headYaw]] of file.entries()) {
       poses.push(place(buildPenguin(smooth, 1 + .05 * (i % 3)), swimmers, { ...newPenguinPose(), flap, flipperSpread: .2 + flap, headYaw, headPitch: i === 0 ? .25 : -.05 }, x, z, yaw))

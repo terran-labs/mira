@@ -21,7 +21,7 @@ export default {
   planet: 'moon',
   sun: { bearing: 236, height: 17 },
   eye: [-7.6, 1.8, 15.2], look: [1.5, 4.9, 0], fov: 42,
-  ground, fine: 16, shadow: 16,
+  ground, fine: 16, exposure: 1.45, shadow: 16,
   furnish({ scene, sky, add }) {
     const shape = buildMoonMarkerShape(7), geometry = new THREE.BufferGeometry()
     for (const name of ['position', 'normal', 'color', 'surf'] as const) geometry.setAttribute(name, new THREE.BufferAttribute(shape[name], 3))

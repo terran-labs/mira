@@ -14,7 +14,7 @@ export default {
   sun: { bearing: 20, height: 62 },
   eye: [5, 11.5, 33], look: [-.5, 1.2, -1], fov: 44,
   ground, fine: 34, sea: SEA, shadow: 40, at: 2,
-  underwater: { daylight: .3, haze: .013, tint: 0x2c86a4, deep: 0x062d49 },
+  underwater: { daylight: .3, haze: .013, tint: 0x2a8fb4, deep: 0x05304f },
   furnish({ scene, camera, free }) {
     const floor = new SkyFloor(scene)
     free(() => floor.dispose())

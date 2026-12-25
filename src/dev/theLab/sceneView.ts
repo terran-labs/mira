@@ -6,7 +6,7 @@ import { buildManifest } from './buildManifest'
 import { waitForLabRelease } from './lifetime'
 import { manifestSpecimen } from './manifestation'
 import { loadVignette, vignetteIds } from './vignettes'
-import { buildSet } from './vignettes/set'
+import { createStudio, type BuiltSet } from './vignettes/set'
 
 export async function mountScene(panel: HTMLElement, query: URLSearchParams, signal: AbortSignal) {
   const id = vignetteIds.find(name => name === query.get('item')) ?? vignetteIds[0]
@@ -35,10 +35,11 @@ export async function mountScene(panel: HTMLElement, query: URLSearchParams, sig
   const canvas = renderer.domElement
   canvas.tabIndex = 0
   canvas.setAttribute('aria-label', `${card?.title ?? id}. Drag to look round, scroll or pinch to come closer.`)
-  let set: Awaited<ReturnType<typeof buildSet>> | undefined
+  let studio: ReturnType<typeof createStudio> | undefined, set: BuiltSet | undefined
   signal.addEventListener('abort', () => {
     void renderer.setAnimationLoop(null)
     set?.dispose()
+    studio?.dispose()
     waitForLabRelease(signal, renderer.dispose())
   }, { once: true })
   try {
@@ -47,7 +48,9 @@ export async function mountScene(panel: HTMLElement, query: URLSearchParams, sig
     renderer.toneMapping = THREE.ACESFilmicToneMapping
     renderer.shadowMap.enabled = true
     const source = await loadVignette(id)
-    const built = await buildSet(source, renderer, resolvedQualityProfile() === 'mobile')
+    if (signal.aborted) return
+    studio = createStudio(renderer, resolvedQualityProfile() === 'mobile')
+    const built = await studio.build(source)
     if (signal.aborted) { built.dispose(); return }
     set = built
     const { camera, scene, animate } = built

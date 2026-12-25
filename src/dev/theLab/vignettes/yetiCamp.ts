@@ -3,8 +3,6 @@ import * as THREE from 'three/webgpu'
 import { createCampFire } from '../../../world/yetiCamp/fire'
 import { createCampObjects } from '../../../world/yetiCamp/objects'
 import { yetiGlyph } from '../../../world/yetiCamp/language'
-import { newCreaturePose, settlePose, standPose } from '../../../world/creatures/pose'
-import type { CreatureMember } from '../../../world/creatures/plan'
 import { applyCreatureLegs, applyCreaturePose, trunkHeight } from '../../../world/creatures/rig'
 import { yeti, yetiLookAtRest, type YetiLook } from '../../../world/creatures/glacialFauna/yeti'
 import { foldKnees, restHands } from '../../../world/creatures/glacialFauna/yetiHands'
@@ -13,6 +11,7 @@ import { auroraStyleFor, skyAuroraHeight } from '../../../world/sky/aurora'
 import { FaunaBatch } from '../../../world/creatures/worldFauna/batch'
 import { materials, randomStream } from '../../../world/creatures/worldFauna/sculpt'
 import type { VignetteSet } from './set'
+import { standing } from './standing'
 
 /** Who sits where: metres from the fire, degrees round it from the far side, and what they are at. */
 const seats: readonly { who: number; round: number; out: number; look: Partial<YetiLook> }[] = [
@@ -49,14 +48,14 @@ export default {
     const palette = materials(mobile, true), batch = new FaunaBatch(), group = new THREE.Group()
     const family = seats.map(seat => {
       const { age, salt, spec } = YETI_FAMILY[seat.who], a = THREE.MathUtils.degToRad(seat.round)
-      const x = seat.out * Math.sin(a), z = -seat.out * Math.cos(a), l = Math.hypot(x, z)
-      const member: CreatureMember = { spec: { ...spec, lag: 0, side: 0 }, legs: [], x, z, hx: -x / l, hz: -z / l, seed: salt }
+      const x = seat.out * Math.sin(a), z = -seat.out * Math.cos(a)
+      const { member, pose, settle } = standing(spec, x, z, -x, -z, salt)
       const root = new THREE.Group()
       root.name = `${YETI_FAMILY[seat.who].name} ${seat.who}`
       root.scale.setScalar(spec.scale)
       group.add(root)
       const built = yeti({ mobile, batch, palette, random: randomStream(seed ^ salt) }, root, age, seat.who % 3, spec.species.legs, trunkHeight(member))
-      return { member, built, look: { ...yetiLookAtRest(), ...seat.look }, pose: newCreaturePose(spec.species.legs.length) }
+      return { member, pose, settle, built, look: { ...yetiLookAtRest(), ...seat.look } }
     })
     batch.build(group, palette.fur, palette.polished, !mobile)
     fire.warm(objects.root, 13)
@@ -65,9 +64,8 @@ export default {
     add(fire.root, fire.dispose)
     add(group, () => { batch.dispose(); palette.dispose() })
     return seconds => {
-      for (const { member, built, look, pose } of family) {
-        standPose(member, member, ground, pose)
-        settlePose(member, ground, pose)
+      for (const { member, pose, settle, built, look } of family) {
+        settle(ground)
         built.rig.root.userData.level = 0
         built.posture(pose, member, look, ground)
         applyCreaturePose(built.rig, member, pose)

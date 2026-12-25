@@ -10,7 +10,7 @@ import * as THREE from 'three/webgpu'
 import { resolvedQualityProfile } from '../../core/quality'
 import { waitForLabRelease } from './lifetime'
 import { loadVignette, type VignetteId } from './vignettes'
-import { buildSet } from './vignettes/set'
+import { createStudio, type BuiltSet } from './vignettes/set'
 
 export interface VignetteFrame {
   id: VignetteId
@@ -25,10 +25,11 @@ export async function drawVignettes(frames: readonly VignetteFrame[], signal: Ab
   const mobile = resolvedQualityProfile() === 'mobile'
   const [width, height] = mobile ? [800, 450] : [1120, 630]
   const renderer = new THREE.WebGPURenderer({ antialias: true, forceWebGL: new URLSearchParams(location.search).has('webgl') })
-  let released = false
+  let studio: ReturnType<typeof createStudio> | undefined, released = false
   const release = () => {
     if (released) return
     released = true
+    studio?.dispose()
     return renderer.dispose()
   }
   const abandon = () => waitForLabRelease(signal, release())
@@ -43,6 +44,8 @@ export async function drawVignettes(frames: readonly VignetteFrame[], signal: Ab
     renderer.toneMapping = THREE.ACESFilmicToneMapping
     renderer.shadowMap.enabled = true
     renderer.shadowMap.type = THREE.PCFShadowMap
+    if (signal.aborted) return
+    studio = createStudio(renderer, mobile)
     const print = document.createElement('canvas')
     print.width = width
     print.height = height
@@ -51,9 +54,10 @@ export async function drawVignettes(frames: readonly VignetteFrame[], signal: Ab
     for (const { id, host } of frames) {
       if (signal.aborted) return
       const started = performance.now()
-      let set: Awaited<ReturnType<typeof buildSet>> | undefined
+      let set: BuiltSet | undefined
       try {
-        set = await buildSet(await loadVignette(id), renderer, mobile)
+        set = await studio.build(await loadVignette(id))
+        if (signal.aborted) return
         await renderer.compileAsync(set.scene, set.camera)
         if (signal.aborted) return
         // The first frame uploads the textures and shadows that the second one reads.

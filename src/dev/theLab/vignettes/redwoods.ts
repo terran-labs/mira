@@ -25,7 +25,7 @@ export default {
   planet: 'alpine',
   sun: { bearing: 118, height: 38 },
   eye: [1.9, 1.95, 13.5], look: [-.2, 6.6, -14], fov: 56,
-  ground, fine: 26, shadow: 44,
+  ground, fine: 26, exposure: 1.2, shadow: 44,
   furnish({ mobile, add, free }) {
     const atlas = coniferAtlas(), bark = coniferMaterial(atlas)
     const place = (geometry: THREE.BufferGeometry, material: THREE.Material, x: number, z: number, yaw: number, size = 1, sink = .1) => {
