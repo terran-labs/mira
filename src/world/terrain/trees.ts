@@ -1089,6 +1089,10 @@ export class Trees implements System {
    * The 1024 atlas now, on this thread (about 0.2 s), and where the level asks for it the
    * 2048 atlas in a worker (about a second), adopted at the next covered draw. If it is not
    * ready before play, the session keeps 1024: nothing is uploaded in view.
+   *
+   * The 0.2 s is paid here only when the tree prep worker failed, passed its deadline or could not
+   * start. The lobby then has one long step while the first world is built, and nothing worse: the
+   * levels painted here are the ones the worker would have sent (#866).
    */
   private paintConiferAtlas(): THREE.DataTexture {
     // Painted in the tree prep worker while the terrain generated, when it got there (coniferPrep.ts).
