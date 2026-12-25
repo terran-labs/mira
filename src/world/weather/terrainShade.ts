@@ -144,8 +144,7 @@ blank.generateMipmaps = false
 blank.needsUpdate = true
 const published = { amount: 0, sky: 0, soft: 4, span: 1, invSize: 1 / 2048, blend: 1 }
 let activeUpload: ((renderer: unknown) => boolean) | null = null
-/** Also lends its sampler to the ground's other fields that repeat and filter alike (core/sharedSampler.ts). */
-export const landMap = texture(blank) as N
+const landMap = texture(blank) as N
 
 /** Current published terrain shade texture (or its 1x1 stand-in before the first world publishes). */
 export function getLandShadowMap(): THREE.Texture {

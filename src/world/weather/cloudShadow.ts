@@ -27,10 +27,8 @@
 import { Vector2, Vector3 } from 'three/webgpu'
 import { Fn, If, clamp, float, positionWorld, renderGroup, smoothstep, texture, texture3D, time, uniform, vec3, wgslFn } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
-import { sampleThrough } from '../../core/sharedSampler'
 import { COVER_FILL, COVER_MOST, LIFT_COVER, atlasTiles, coverNeed, localCover } from '../../fx/post/cloudLook'
 import { bakedCloudAtlas, blankCloudVolume } from '../../fx/post/cloudAtlas'
-import { landMap } from './terrainShade'
 import { neutralWeatherTexture, sampleWeatherMap, type WeatherMapData, type WeatherSample } from './weatherMap'
 import type { DataTexture } from 'three/webgpu'
 
@@ -190,7 +188,7 @@ export function cloudShade(world: N = positionWorld): N {
       const rise: N = u.deckHeight.sub(placeInWorld.y).toVar()
       If(rise.greaterThan(0), () => {
         const place: N = placeInWorld.xz.add(u.reach.mul(rise)).toVar()
-        const weather: N = sampleThrough(weatherNode, landMap, place.mul(u.invSize).add(0.5)).toVar()
+        const weather: N = weatherNode.sample(place.mul(u.invSize).add(0.5)).level(float(0)).toVar()
         const uvNoise = place.mul(u.tileScale).add(u.drift)
         const noise = shapeNode.sample(vec3(
           uvNoise.x,

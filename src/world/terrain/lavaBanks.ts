@@ -22,8 +22,6 @@ import * as THREE from 'three/webgpu'
 import { deferTextureDispose, stampSwappableTexture } from '../../core/textureLifecycle'
 import { Fn, If, Loop, float, floor, fract, max, min, mix, renderGroup, sin, texture, uniform, vec2, vec3, vec4, wgslFn } from 'three/tsl'
 import { enableF16, fastNoise3 as mx_noise_float, useShaderF16 } from '../../core/shaderF16'
-import { sampleThrough } from '../../core/sharedSampler'
-import { landMap } from '../weather/terrainShade'
 import { shadeAt } from './seamShift'
 import { glowIntensity } from '../../fx/params'
 import { lavaBankBounce, lavaBankCrust, lavaBankMargin, lavaBankScorch, lavaBankStyle } from '../../../shared/previewParams'
@@ -596,8 +594,6 @@ blank.image.data!.set([half(BANK_NEAR_REACH), 0, 0, 0, half(BANK_FAR_REACH), 0, 
 blank.name = 'Lava bank stand-in'
 blank.needsUpdate = true
 const bankMap = texture(blank) as N
-/** The only way a shader reads the fields: they bind no sampler, so a read of another kind would not be smooth. */
-const bankRead = (at: N, layer: number): N => sampleThrough(bankMap, landMap, at, layer)
 let historySource: { texels: Uint8Array; n: number } | null = null
 let historyVersion = 0
 let standaloneHistoryTex: THREE.DataArrayTexture | null = null
@@ -625,7 +621,7 @@ export function setBankHistoryData(texels: Uint8Array | null, n: number): void {
 
 /** Sample Fire's eruption history from layer 2 of `bankMap` without adding a fragment texture binding (#685, #772). */
 export function bankHistorySample(uv: N): N {
-  return bankRead(uv, HISTORY_LAYER)
+  return bankMap.sample(uv).depth(HISTORY_LAYER).level(float(0))
 }
 
 /** The currently bound bank/history array texture (for tests and diagnostics). */
@@ -739,13 +735,13 @@ export function bankSample(worldXZ: N, cameraDistance: N): N {
   return Fn(() => {
     const out = vec4(BANK_FAR_REACH, 0, 0, 0).toVar()
     If(cameraDistance.lessThan(BANK_NEAR_RANGE), () => {
-      out.assign(bankRead(worldXZ.mul(INV_NEAR_SPAN), NEAR_LAYER))
+      out.assign(bankMap.sample(worldXZ.mul(INV_NEAR_SPAN)).depth(NEAR_LAYER).level(float(0)))
       // The near window ends in a square; hand over to the far one before its edge.
       If(cameraDistance.greaterThan(BANK_NEAR_RANGE - 10), () => {
-        out.assign(mix(out, bankRead(worldXZ.mul(INV_FAR_SPAN), FAR_LAYER), hermite(cameraDistance, BANK_NEAR_RANGE - 10, 0.1)))
+        out.assign(mix(out, bankMap.sample(worldXZ.mul(INV_FAR_SPAN)).depth(FAR_LAYER).level(float(0)), hermite(cameraDistance, BANK_NEAR_RANGE - 10, 0.1)))
       })
     }).Else(() => {
-      out.assign(bankRead(worldXZ.mul(INV_FAR_SPAN), FAR_LAYER))
+      out.assign(bankMap.sample(worldXZ.mul(INV_FAR_SPAN)).depth(FAR_LAYER).level(float(0)))
     })
     return out
   })()
