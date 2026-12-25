@@ -7,6 +7,7 @@ import { Fn, If, diffuseColor, dot, float, max, min, normalView, pow, renderGrou
 import { nightFaceLight, nightGroundLightU, openGroundMinimumRadiance, openGroundMinimumRise, standingMinimumRadiance } from '../terrain/caves/skyAccessNodes'
 import { CAVE_MIN_EDGE } from '../terrain/caves/skyAccessParams'
 import { DIM_GAIN_MAX, DIM_GAIN_MIN, DIM_GROUND_PART, DIM_LEAST, dimLight } from './dimLight'
+import { isSelfLit } from './selfLit'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any // TSL node
@@ -17,13 +18,14 @@ const dimU: N = (uniform(value) as N).setGroup(renderGroup).onRenderUpdate(() =>
 
 /**
  * Whether a material takes the rule. Vehicles keep their showroom paint and their own night fill; see-through
- * surfaces are water, glass and effects. A vehicle's material says so with any of three marks: `ownNightLook`
+ * surfaces are water, glass and effects. Lava and anything else that makes its own light has no paint to even
+ * out: the rule halved lava's glow from sunset to dawn (#1138). A vehicle's material says so with any of three marks: `ownNightLook`
  * (nightReadability.ts), `nightReadable` (a copy handed a graph that already has the fill, sharedPlain.ts) or
  * `sharedShowroom` (pooled paint). three leaves userData out of its shader key, so a copy without the mark would
  * share one shader with the original, and whichever was built first would decide for both.
  */
 export function followsDimLight(material: Material | null | undefined): boolean {
-  if (!material || material.transparent) return false
+  if (!material || material.transparent || isSelfLit(material)) return false
   const marks = material.userData
   return !(marks?.ownNightLook || marks?.nightReadable || marks?.sharedShowroom)
 }
