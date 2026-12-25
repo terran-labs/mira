@@ -38,6 +38,7 @@ export const MEET = {
   yeti: { planet: 'ice', lives: 'A Yeti family lives' },
   'polar-bear': { planet: 'ice', lives: 'Polar bears live' },
   tortoise: { planet: 'volcanic', lives: 'Tortoises live' },
+  chime: { planet: 'volcanic', lives: 'A Chime sings' },
   capybara: { planet: 'swamp', lives: 'Capybaras live' },
 } as const satisfies Record<string, MeetEntry>
 export type MeetAnimal = keyof typeof MEET
@@ -75,6 +76,8 @@ export interface Whereabouts extends Place {
   hx: number; hz: number
   /** The nearest a start may be, metres. */
   keep?: number
+  /** The furthest a visitor may park for it to answer them, metres: a start within that goes before any other. */
+  within?: number
   /** How tall it stands, metres. */
   tall?: number
   /** Where the others of its family are, in the order they answer in (`memberOf`): no start is put within `MEET_HERD` of one. */
@@ -405,7 +408,9 @@ export function meetFind(animal: Whereabouts, ground: MeetGround, aspect: number
   if (!Number.isFinite(animal.x + animal.y + animal.z)) return undefined
   const size = ground.size, near = (d: number) => size ? wrapCoord(d, size) : d
   const at: Whereabouts = { ...animal, x: near(animal.x), z: near(animal.z) }, { way: walked = [], camp } = about ?? {}
-  const least = Math.max(animal.keep ?? MEET_BIG, animal.tall ? lensBack(animal.tall, sharesOf(animal.tall)[0]) * Math.cos(SWINGS[0]) + HULL_ROOM + .01 : 0)
+  // One that answers only a near visitor is met by the nearer lens, so that the vehicle behind that lens is near enough.
+  const share = animal.tall ? sharesOf(animal.tall) : [], first = animal.within === undefined ? share[0] : Math.max(...share)
+  const least = Math.max(animal.keep ?? MEET_BIG, animal.tall ? lensBack(animal.tall, first) * Math.cos(SWINGS[0]) + HULL_ROOM + .01 : 0)
   const facing = Math.atan2(at.hx, at.hz), sun = ground.sunAt?.(at.x, at.z), family = animal.herd ?? []
   const look = (distances: readonly number[], bench: number, lens: boolean, seen = true): MeetSpot | undefined => {
     let best: MeetSpot | undefined, cost = Infinity
@@ -445,7 +450,8 @@ export function meetFind(animal: Whereabouts, ground: MeetGround, aspect: number
   const beside = PAST.map(more => least + more), wide = [...beside, ...WIDE.filter(d => d > least + 5)]
   // From behind the vehicle a small one is a speck, so its own lens is tried first from every distance the
   // hold keeps a lens at (`LINK_POSE_FAR`): the vehicle is not in that picture.
-  return look(beside, BENCH, true) ?? look(beside, EASY, true) ?? (animal.tall !== undefined && animal.tall < MEET_SMALL ? look(wide.filter(d => d < LINK_POSE_FAR), EASY, true) : undefined) ?? look(wide, EASY, false) ?? look(wide, EASY, false, false)
+  const heard = animal.within === undefined ? [] : beside.filter(distance => distance <= animal.within!)
+  return look(heard, BENCH, true) ?? look(heard, EASY, true) ?? look(beside, BENCH, true) ?? look(beside, EASY, true) ?? (animal.tall !== undefined && animal.tall < MEET_SMALL ? look(wide.filter(d => d < LINK_POSE_FAR), EASY, true) : undefined) ?? look(wide, EASY, false) ?? look(wide, EASY, false, false)
 }
 
 /** Vehicles that arrive together stand this far apart, metres (terrain/spawn.ts). */
