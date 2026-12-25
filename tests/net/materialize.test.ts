@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { BOT_ID_BASE } from '../../shared/protocol'
+import { BOT_ID_BASE, encodeState } from '../../shared/protocol'
 import { NetClient } from '../../src/net'
 
 // Exercise the real network entry points without constructing a renderer or opening sockets.
@@ -79,6 +79,44 @@ describe('materialize hold in networking', () => {
       { x: 100, y: 2, z: 100, human: true },
       { x: 107, y: 2, z: 100, human: false },
     ])
+  })
+
+  it('still hears where the others stand when making the world blocked the page past the whole wait (#1197)', () => {
+    const { net } = fixture()
+    const place = vi.fn((_pad: unknown, _occupants: unknown[]) => ({ x: 1, y: 2, z: 3 }))
+    let clock = 1000
+    const now = vi.spyOn(performance, 'now').mockImplementation(() => clock)
+    try {
+      Object.assign(net, {
+        arrivalSpawnNeeded: true, pendingPadStack: null, players: new Map([1, 2, 3].map(id => [id, { id }])),
+        ctx: {
+          ...net.ctx, terrain: { materializationPoint: () => ({ position: { x: 1, y: 2, z: 3, clone: () => ({ x: 1, y: 2, z: 3 }) }, heading: 0 }) },
+          restoreArrivalPose: () => false, onFreshArrival: () => {},
+        },
+        placePlayerAtMaterialization: place, spawnRemote: () => ({ push: () => {} }),
+      })
+      net.placeArrivalAfterWelcome()
+      expect(place).toHaveBeenCalledTimes(1)
+      clock += 3000 // The first frame of the world, with both their positions waiting behind it.
+      const input = { x: 0, y: 0, z: 0, w: 0, brakes: false, special: false, fire: false }
+      for (const [id, x] of [[3, 107], [2, 100]]) {
+        net.onState(encodeState({ id, t: 1, p: [x, 2, 100], q: [0, 0, 0, 1], v: [0, 0, 0], w: [0, 0, 0], input }).buffer)
+      }
+      expect(place).toHaveBeenCalledTimes(2)
+      expect(place.mock.calls[1][1]).toEqual([{ x: 107, y: 2, z: 100, human: true }, { x: 100, y: 2, z: 100, human: true }])
+      expect(net.arrivalPlacementPending).toBe(false)
+    } finally { now.mockRestore() }
+  })
+
+  it('stops waiting for someone who never says where they are', () => {
+    const { net } = fixture()
+    let clock = 1000
+    const now = vi.spyOn(performance, 'now').mockImplementation(() => clock)
+    try {
+      net.pendingPadStack = { waited: 0, counted: clock }
+      const over = Array.from({ length: 20 }, () => { clock += 17; return net.padWaitOver() })
+      expect(over.indexOf(true)).toBe(14) // 15 frames of 17 ms: a quarter of a second.
+    } finally { now.mockRestore() }
   })
 
   it('honors offline reload pose in finishArrivalPlacement and falls back to fresh spawn otherwise', () => {
