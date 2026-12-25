@@ -10,22 +10,24 @@
  * map (calmOptics.ts), which remain the fallback wherever the march finds nothing.
  *
  * No extra render pass: it only reads the copies refraction already makes, on WebGPU at Medium
- * and above (refraction.ts). Twelve steps growing from 1.5 m to 600 m with a per-pixel jitter
- * so the steps never read as bands. A hit counts only if the scene point lies just in front of the
- * ray (within a thickness that grows with distance), above the water's own height, and no nearer
- * the camera than this pixel of water (a hull or the near bank must not smear across the
- * reflection). Its weight fades at the screen's edges, where the ray turns back toward the camera,
- * and toward the end of the march.
+ * and above (refraction.ts). Twelve steps growing from 1.5 m to 600 m. A hit counts only if the
+ * scene point lies just in front of the ray (within a thickness that grows with distance), above the
+ * water's own height, and no nearer the camera than this pixel of water (a hull or the near bank
+ * must not smear across the reflection). Its weight fades at the screen's edges, where the ray turns
+ * back toward the camera, and toward the end of the march.
  *
  * A step is several metres long where a low bank stands, and a rising ray could pass over the bank
- * between two of them: with the jitter, one pixel found the bank and its neighbour the snow on top
- * or the sky, strings of white dots beside low ice (#1235). So a step first looks where the ray
- * comes to the depth of the thing it saw from the step before. That is the hit itself on a wall or a
- * steep bank. Only what is found by a step's own length is closed in on by four halvings.
+ * between two of them. So a step first looks where the ray comes to the depth of the thing it saw
+ * from the step before, which is the hit itself on a wall or a steep bank. Only what is found by a
+ * step's own length is closed in on by four halvings.
+ *
+ * Every pixel takes the same steps. They once began at a phase of their own in each pixel, to hide
+ * bands where rays passed over the bank; that broke the edge of every reflection into single pixels,
+ * strings of white dots beside low ice, and the sharpening drew a ring round each (#1235).
  */
 import {
-  Break, If, Loop, cameraProjectionMatrix, cameraProjectionMatrixInverse, cameraWorldMatrix, float, fract, getScreenPosition,
-  getViewPosition, min, pow, screenCoordinate, smoothstep, vec2, vec4, dot,
+  Break, If, Loop, cameraProjectionMatrix, cameraProjectionMatrixInverse, cameraWorldMatrix, float, getScreenPosition,
+  getViewPosition, min, pow, smoothstep, vec4,
 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 
@@ -66,9 +68,6 @@ const FADE_HEIGHT: [number, number] = [450, 700]
  */
 export function traceReflection(origin: N, dir: N, surfaceY: N, colour: N, depth: N): N {
   const out = vec4(0).toVar()
-  // Interleaved gradient noise on the pixel grid: each pixel starts its march at its own phase.
-  const ign = fract(float(52.9829189).mul(fract(dot(screenCoordinate.xy, vec2(0.06711056, 0.00583715)))))
-  const jitter = ign.mul(0.3).add(0.85).toVar()
   const found = float(0).toVar()
   const near = float(0).toVar()
   const far = float(0).toVar()
@@ -104,7 +103,7 @@ export function traceReflection(origin: N, dir: N, surfaceY: N, colour: N, depth
   const last = vec4(-1, 0, -1, 0).toVar()
   const hit = vec4(0).toVar()
   Loop(SSR_STEPS, ({ i }: { i: N }) => {
-    const t = float(SSR_START).mul(pow(float(SSR_GROWTH), float(i))).mul(jitter).toVar()
+    const t = float(SSR_START).mul(pow(float(SSR_GROWTH), float(i))).toVar()
     // The thing seen from the step before, above the water and still ahead of the ray: does the ray come to it on this step?
     If(last.x.lessThan(0).and(last.z.greaterThan(0)), () => {
       const level = last.y.sub(origin.z).div(dir.z.min(-1e-4)).toVar()
