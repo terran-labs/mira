@@ -25,7 +25,7 @@ import { callCelestialBodyDisc, celestialAtlasUvFn } from '../sky/AlienSkyMesh'
 import { lunarAureoleNode } from '../sky/atmoOptics'
 import { setBodyDisc, type SkyBody } from '../sky/bodyDisc'
 import { currentPlanet } from '../planets'
-import { dayNow } from '../sky/dayCycle'
+import { dayNow, effectiveDayLength, hourAt } from '../sky/dayCycle'
 import { MAX_CELESTIAL_BODIES, surfaceSky } from '../sky/ephemeris'
 import { skyClock } from '../sky/localHour'
 import { ATMO_EYE_HEIGHT, ATMO_MIN_ALTITUDE, FLAT_WORLD_RADIUS, atmoMarch, createAtmoRay, limbSine } from '../sky/planetaryAtmo'
@@ -51,7 +51,7 @@ const SIGHT_SLACK = 0.03
 const LOWEST = Math.sin(0.02)
 /** Two looks at that world's sun further apart than this say nothing of how fast its day goes, seconds. */
 const LOOKS_APART = 1
-/** An entered world's hour further than this from the one in the picture is not that hour gone on, but another room's, hours. */
+/** An entered world's hour further than this from where the hour at the plane has come to since is not that hour gone on, but another room's, hours. */
 const CLOCK_APART = 0.25
 const HOURS = 12 / Math.PI, DEGREES = 180 / Math.PI
 
@@ -82,8 +82,11 @@ export class FarPlanets {
   private place: Place | null = null
   /** The hour at the arch as it was last told, when that was, and how fast it had come from the one before: hours, seconds, hours a second. */
   private readonly told = { hour: NaN, at: 0, pace: 0 }
-  /** The hour at the arch that is on show. */
-  private hour = NaN
+  /**
+   * While a driver is held: that planet's hour as the hold began, the time then and the length of its day, seconds; how far the clock of the world
+   * entered is from that hour gone on; and whether it has gone another way since.
+   */
+  private held: { hour: number; at: number; day: number; off: number; apart: boolean } | null = null
   private readonly here = { longitude: 0, latitude: 0 }
   private readonly there = { longitude: 0, latitude: 0 }
   private readonly toward: Vec3 = [0, 0, 0]
@@ -114,14 +117,14 @@ export class FarPlanets {
    * `held`: a crossing has the picture over the screen, and that world is entered behind it.
    */
   set(dest: ArchDestination, sun: ArrayLike<number>, site: readonly [number, number], eye: THREE.Vector3, radius: number, sights: readonly FarSight[], held = false, now = dayNow()): void {
-    if (this.place?.dest !== dest) { this.place = placeOf(dest); this.told.hour = this.hour = NaN }
+    if (this.place?.dest !== dest) { this.place = placeOf(dest); this.told.hour = NaN; this.held = null }
     const { recipe, size, scale, tilt, azimuth, on, neighbours } = this.place, { here, there, toward, ray, shown } = this
     solarCoordinates(site[0], site[1], size, scale, tilt, here)
     solarCoordinates(eye.x, eye.z, size, scale, tilt, there)
     toward[0] = sun[0]; toward[1] = sun[1]; toward[2] = sun[2]
     const told = this.hourNow(farHourOf(toward, azimuth), now)
-    this.hour = held && Number.isFinite(this.hour) ? this.hourEntered(told, recipe.id, here.longitude * HOURS) : told
-    const hour = wrapHour(this.hour + (there.longitude - here.longitude) * HOURS)
+    if (!held) this.held = null
+    const hour = wrapHour((held ? this.hourHeld(told, recipe.id, here.longitude * HOURS, now) : told) + (there.longitude - here.longitude) * HOURS)
     const latitude = there.latitude * DEGREES
     starFrame((h, declination, out) => sunDirection(h, latitude, azimuth, out, declination), hour, this.stars)
     if (!on) { sunDirection(hour, latitude, azimuth, this.sun); this.none(); return }
@@ -168,14 +171,22 @@ export class FarPlanets {
   }
 
   /**
-   * The same while a driver is held. Nobody looks at the arch's hour then, and the world behind the picture has a clock of its own, which began
-   * with that hour and runs more than twice as fast by night. This sky goes with it, or everything in it would stand degrees off as the
-   * picture gives way. A room somebody is in may have quite another hour: that comes with the change, land and light and all.
+   * The same while a driver is held, when nobody looks at the arch's hour. It goes on from the hour at the plane as that world's days go, more than
+   * twice as fast by night, for that world is entered behind the picture and its clock began with the same hour: with this sky left behind, everything
+   * in it would stand degrees off as the picture gives way. What little that clock is off is gone along with. A room somebody is in may have quite
+   * another hour, or another world: that comes with the change, land and light and all, and until then this sky goes on as if nobody had answered.
    */
-  private hourEntered(told: number, recipe: string, longitude: number): number {
-    if (currentPlanet().id !== recipe || !Number.isFinite(skyClock.hour)) return told
-    const own = wrapHour(skyClock.hour + longitude)
-    return Math.abs(wrapHour(own - this.hour + 12) - 12) < CLOCK_APART ? own : this.hour
+  private hourHeld(told: number, recipe: string, longitude: number, now: number): number {
+    // The time the sky over the player is drawn for, which after a pause glides as its hour does.
+    const time = Number.isFinite(skyClock.now) ? skyClock.now : now
+    const held = this.held ??= { hour: wrapHour(told - longitude), at: time, day: effectiveDayLength(), off: 0, apart: false }
+    const gone = hourAt(held.hour, held.at, held.day, time)
+    if (!held.apart && Number.isFinite(skyClock.hour)) {
+      const off = wrapHour(skyClock.hour - gone + 12) - 12
+      if (currentPlanet().id === recipe && Math.abs(off) < CLOCK_APART) held.off = off
+      else held.apart = true
+    }
+    return wrapHour(gone + held.off + longitude)
   }
 
   /**
