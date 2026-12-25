@@ -142,6 +142,8 @@ export const waterSceneCopy = uniform(0).setGroup(renderGroup).onRenderUpdate(fr
  */
 export const WATER_MARK = -256
 const MARK_WHOLE = -224
+/** Water this opaque skips the light from behind it. */
+const OPAQUE = 0.998
 
 interface SurfaceOptics {
   opacity: (distance: N, marked?: N) => N
@@ -294,8 +296,11 @@ export function refractThrough(
                 const copied = optics.marked ? colour.sample(sampleUv).level(float(0)).toVar() : undefined
                 const marked = copied ? copied.a.div(MARK_WHOLE).clamp(0, 1).toVar() : undefined
                 if (optics.coverageAt) cover.assign(optics.coverageAt(distance, marked))
-                const opacity = optics.opacity(distance, marked).toVar()
-                If(opacity.lessThan(0.998), () => {
+                // Over a marked receiver the skip has to be reached, not jumped to: the last 0.2% of white ice drew a line
+                // across a crack's near black water.
+                const through = optics.opacity(distance, marked)
+                const opacity = (copied ? through.div(OPAQUE).min(1) : through).toVar()
+                If(opacity.lessThan(copied ? 1 : OPAQUE), () => {
                   const seen = copied ? copied.rgb : colour.sample(sampleUv).level(float(0)).rgb
                   const sampleDist = sampleView.length().toVar()
                   const point = cameraWorldMatrix.mul(vec4(sampleView, 1)).xyz
