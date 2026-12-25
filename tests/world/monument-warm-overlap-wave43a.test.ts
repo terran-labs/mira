@@ -18,12 +18,15 @@ import * as THREE from 'three/webgpu'
 import { createWorld, initPhysics } from '../../src/core/physics'
 import { applyPlanet } from '../../src/world/planets'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
-import { generateTerrain } from '../../src/world/terrain/generate'
+import { generateTerrain, shapePass } from '../../src/world/terrain/generate'
+import { lavaPass } from '../../src/world/terrain/lava'
+import { roadsPass } from '../../src/world/terrain/roads'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { Monument } from '../../src/world/terrain/MonumentSystem'
 import { landmarkResonance } from '../../src/world/terrain/landmarkResonance'
 import { worldArchitecture } from '../../src/world/terrain/architectureLayout'
-import { worldMonumentVariant } from '../../src/world/terrain/monumentLayout'
+import { monumentPass, worldMonumentVariant } from '../../src/world/terrain/monumentLayout'
+import { worldArch } from '../../src/world/arch/params'
 import { shaderScopeErrors } from '../lib/shaderScope'
 
 beforeAll(initPhysics)
@@ -32,6 +35,7 @@ afterEach(() => {
   applyPlanet('volcanic', 1, { nameSeed: 0 })
   worldArchitecture.value = worldArchitecture.def.default
   worldMonumentVariant.value = worldMonumentVariant.def.default
+  worldArch.value = worldArch.def.default
 })
 
 type Built = {
@@ -268,6 +272,46 @@ describe('Wave 43A: Monument main geometry warmCpuDuringBatch deferral (#151)', 
       } finally {
         world.free()
       }
+    }
+  })
+
+  it('changes Alpine\'s ring for the Keystone Span while the arch stands, what is drawn and what is solid alike (#993)', () => {
+    // Bugs this catches: a room that switches the arch on keeping the old ring's colliders under the
+    // new stone, the landmark moving, and a world without a landmark rebuilding itself every frame.
+    applyPlanet('alpine', 1, { nameSeed: 0 })
+    const data = generateTerrain(1, currentTerrainSettings(), { passes: [shapePass, roadsPass, lavaPass, monumentPass] })
+    sealSeam(data)
+    const site = data.monument!
+    const scene = new THREE.Scene(), world = createWorld(9.81), cam = new THREE.PerspectiveCamera()
+    const mon = new Monument(scene, world, new HeightSampler(data), cam, true)
+    const stands = () => {
+      mon.update(1 / 60)
+      mon.syncColliders(site.x, site.z)
+      const mesh = scene.getObjectByName('monument-structure') as THREE.Mesh
+      const solid: number[] = []
+      world.colliders.forEach(c => { const p = c.translation(); solid.push(p.x, p.y, p.z) })
+      return { mesh, drawn: mesh.geometry.attributes.position.array, solid }
+    }
+    try {
+      const ring = stands()
+      worldArch.value = true
+      const beside = stands()
+      expect(beside.mesh).not.toBe(ring.mesh)
+      expect(beside.solid).not.toEqual(ring.solid)
+      expect(stands().mesh, 'stands still once it has changed').toBe(beside.mesh)
+      worldArch.value = false
+      worldMonumentVariant.value = 6
+      const asked = stands()
+      expect(beside.drawn).toEqual(asked.drawn)
+      expect(beside.solid).toEqual(asked.solid)
+      worldMonumentVariant.value = -1
+      const again = stands()
+      expect(again.drawn).toEqual(ring.drawn)
+      expect(again.solid).toEqual(ring.solid)
+      expect(landmarkResonance.kind).toBe(2)
+    } finally {
+      mon.dispose()
+      world.free()
     }
   })
 })

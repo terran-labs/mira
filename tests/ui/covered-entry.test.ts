@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { Group, Mesh, MeshBasicMaterial, PerspectiveCamera, Scene, error as rendererError } from 'three/webgpu'
+import { BoxGeometry, Group, Mesh, MeshBasicMaterial, type Object3D, PerspectiveCamera, Scene, error as rendererError } from 'three/webgpu'
 import { coverPose } from '../../src/core/coveredFleet'
 import { guardDevice } from '../../src/core/deviceLoss'
 import { params } from '../../shared/params'
@@ -9,6 +9,9 @@ import { canonicalNameSeed, canonicalSeed } from '../../shared/publicWorldIdenti
 import { QualityController, vehicleShading } from '../../src/core/quality'
 import { Game, MANUAL_PREPARE_HARD_MS, MANUAL_PREPARE_SOFT_MS, type CoveredWarm, type System } from '../../src/core/Game'
 import { startupReportLines } from '../../src/core/diagnostics'
+import { ARCH_HOLD_SLICE_MS } from '../../src/world/arch/archTransit'
+import { HoldPipelines } from '../../src/world/arch/holdPipelines'
+import { WorldArch } from '../../src/world/arch/WorldArch'
 import { WaterfallMist } from '../../src/world/water/mist'
 import { worldName } from '../../src/world/worldName'
 import { Shell } from '../../src/ui/Shell'
@@ -1377,3 +1380,122 @@ it('routes WebGL 2 KHR_parallel_shader_compile through the single-batch LJF path
   expect(idxFar).toBeGreaterThan(idxNear)
   expect(idxCpu).toBeGreaterThan(idxFar)
 })
+
+it('prepares what a system names for an entry while a crossing is held too, without showing it or waiting for its shader', async () => {
+  // Left out, a lead behind the next ridge stops the driver's frame when it first comes into sight (#993).
+  const scene = new Scene(), solid = () => new Mesh(new BoxGeometry(), new MeshBasicMaterial())
+  const ground = solid(), lead = solid(), beyond = new Group().add(lead)
+  beyond.visible = false
+  scene.add(ground, beyond)
+  const asked = new Set<object>(), drawn = new Set<object>()
+  const backend = {
+    device: {},
+    createRenderPipeline({ object }: { object: object }, promises: Promise<unknown>[] | null) {
+      asked.add(object)
+      promises?.push(object === lead ? new Promise(() => {}) : Promise.resolve())
+    },
+    draw({ object }: { object: object }) { drawn.add(object) },
+  }
+  const renderer = asRenderer(scene, backend, object => { if (!asked.has(object)) backend.createRenderPipeline({ object, scene } as { object: object }, null) })
+  const warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const systems: System[] = [{ prepareCoveredDraw() { throw new Error('one that fails holds up nobody') } }, { precompileMeshes: () => [lead] }]
+  const terrain = { ready: false }
+  const { arch, frame: next } = heldCrossing({ scene, backend, renderer, terrain, systems })
+  // Added after the arch, as the water's effects are. It hides what is idle just before every draw.
+  systems.push({ prepareWorldDraw() { beyond.visible = false } })
+  const frame = async () => {
+    await next()
+    expect(beyond.visible).toBe(false)
+  }
+  for (let i = 0; i < 5; i++) await frame()
+  expect(arch.farDrawn).toBe(false)
+  terrain.ready = true
+  for (let i = 0; i < 20 && !arch.farDrawn; i++) await frame()
+  expect(arch.farDrawn).toBe(true)
+  expect(asked).toEqual(new Set([ground, lead]))
+  expect(drawn).toEqual(new Set([ground]))
+  expect(warned).toHaveBeenCalledOnce()
+  // In sight at last, it is drawn like anything else.
+  beyond.visible = true
+  scene.traverseVisible(object => backend.draw({ object }))
+  expect(drawn).toContain(lead)
+})
+
+it('asks for what nobody sees yet a little in each draw of a held crossing, and lets nobody go before all of it', async () => {
+  // Asked for in one draw, all that a world keeps hidden was one still picture in the ring for as long as it took (#993).
+  const scene = new Scene(), solid = () => new Mesh(new BoxGeometry(), new MeshBasicMaterial())
+  const hidden = Array.from({ length: 9 }, solid)
+  for (const mesh of hidden) mesh.visible = false
+  scene.add(solid(), ...hidden)
+  let time = 1000
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => time), asked: number[] = []
+  try {
+    const backend = { device: {}, createRenderPipeline() {}, draw({ object }: { object: object }) { expect(hidden).not.toContain(object) } }
+    let took = 0
+    // An object costs a quarter of what a draw may take. One, the fifth, costs three draws by itself.
+    const renderer = asRenderer(scene, backend, object => {
+      const at = hidden.indexOf(object as typeof hidden[number])
+      if (at >= 0) { asked.push(at); took += at === 4 ? 3 * ARCH_HOLD_SLICE_MS : ARCH_HOLD_SLICE_MS / 4; time = 1000 + took }
+    })
+    // Its own preparation takes a whole draw's time, so nothing is asked for in that draw.
+    const dear: System = { prepareCoveredDraw() { took += 2 * ARCH_HOLD_SLICE_MS; time = 1000 + took }, precompileMeshes: () => hidden.slice(6) }
+    const { arch, frame } = heldCrossing({ scene, backend, renderer, terrain: { ready: true }, systems: [{ precompileMeshes: () => hidden.slice(0, 6) }, dear] })
+    const draws: number[][] = []
+    for (let i = 0; i < 30 && !arch.farDrawn; i++) {
+      const before = took
+      await frame()
+      draws.push(asked.splice(0))
+      // Past its time by one object at the most, and what cannot be divided has the draw to itself.
+      const dearest = draws.at(-1)!.includes(4) ? 3 : took - before === 2 * ARCH_HOLD_SLICE_MS && !draws.at(-1)!.length ? 2 : 1
+      expect(took - before).toBeLessThan((dearest + 1) * ARCH_HOLD_SLICE_MS)
+    }
+    expect(arch.farDrawn).toBe(true)
+    // Each once and all of them, over more draws than one.
+    expect(draws.flat().sort()).toEqual(hidden.map((_, i) => i))
+    expect(draws.filter(list => list.length > 0).length).toBeGreaterThan(2)
+  } finally { clock.mockRestore() }
+})
+
+it('asks first for what takes longest to build, whoever names it and wherever the camera looks', async () => {
+  // The open leads' water is the largest shader on Ice, and out of sight at most arrivals (#1019). Asked for after
+  // the rest of the world it is ready after the rest, and a driver who has reached a lead by then sees it come in late.
+  const scene = new Scene(), [near, water, far] = Array.from({ length: 3 }, () => new Mesh(new BoxGeometry(), new MeshBasicMaterial()))
+  for (const mesh of [near, water, far]) mesh.visible = false
+  scene.add(near, water, far)
+  const asked: object[] = []
+  const backend = { device: {}, createRenderPipeline() {}, draw({ object }: { object: object }) { expect([near, water, far]).not.toContain(object) } }
+  const renderer = asRenderer(scene, backend, object => { asked.push(object) })
+  const systems: System[] = [{ precompileMeshes: () => [near] }, { precompileLongestMeshes: () => [water], precompileMeshes: () => [far] }]
+  const { arch, frame } = heldCrossing({ scene, backend, renderer, terrain: { ready: true }, systems })
+  for (let i = 0; i < 20 && !asked.length; i++) await frame()
+  expect(asked).toEqual([water])
+  for (let i = 0; i < 20 && !arch.farDrawn; i++) await frame()
+  expect(arch.farDrawn).toBe(true)
+  expect(asked).toEqual([water, near, far])
+})
+
+/** Three's own path for an object: made ready, then drawn. Whatever replaces `renderObject` for a draw is met by every object. */
+function asRenderer(scene: Scene, backend: { draw(drawn: { object: object }): void }, makeReady: (object: object) => void) {
+  return {
+    backend, _currentRenderContext: { id: 1 },
+    renderObject(object: Object3D, ..._rest: unknown[]) { makeReady(object); backend.draw({ object }) },
+    draw() { scene.traverseVisible((object: Object3D) => { if (object instanceof Mesh) this.renderObject(object, scene, null, object.geometry, object.material, null, null, null, null) }) },
+  }
+}
+
+/** A crossing held behind its picture, and the game's own way from its systems' last word to the draw. */
+function heldCrossing({ scene, backend, renderer, terrain, systems }: {
+  scene: Scene; backend: ConstructorParameters<typeof HoldPipelines>[0]; renderer: { draw(): void }; terrain: { ready: boolean }; systems: System[]
+}) {
+  const game = Object.assign(Object.create(Game.prototype), { systems, scene, renderer, beforeNextDraw: null })
+  const arch = Object.assign(Object.create(WorldArch.prototype), {
+    game, terrain, hold: new HoldPipelines(backend, scene, () => false), view: { apertureMesh: { visible: true } }, filling: true,
+  })
+  Object.defineProperty(game, 'prepareWorldDrawSystems', { get: () => [arch, ...systems.filter(system => system.prepareWorldDraw)] })
+  const frame = async () => {
+    game.prepareWorldDraws()
+    renderer.draw()
+    await new Promise(resolve => setTimeout(resolve))
+  }
+  return { arch, frame }
+}

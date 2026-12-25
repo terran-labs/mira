@@ -90,7 +90,7 @@ import { createTerrain } from './world'
 import { archDestinationRoom, archHomeWorld, inArchDoorway } from './world/arch/archCrossing'
 import { archHour } from './world/arch/archClock'
 import { archWorldSea, archWorldSettings } from './world/arch/archGround'
-import { ARCH_DRIVE_SLICE_MS, ARCH_HOLD_SLICE_MS, ArchTransit } from './world/arch/archTransit'
+import { ARCH_DRIVE_SLICE_MS, ARCH_HOLD_SLICE_MS, ArchTransit, withoutVeil } from './world/arch/archTransit'
 import type { ArchDestination, ArchSite, PortalPose } from './world/arch/contract'
 import { ArchLink } from './world/arch/archLink'
 import { ArchSlot } from './world/arch/archSlot'
@@ -1109,7 +1109,7 @@ async function main(): Promise<void> {
   // Under a held crossing the picture stands still and the time is the driver's.
   archTransit = new ArchTransit({
     now: () => performance.now(),
-    vehicle: () => (shell.playing && !shell.transitioning ? slot.current : undefined),
+    vehicle: () => (shell.playing && !shell.transitioning && !shell.veiled ? slot.current : undefined),
     nearArch: () => archNear(slot.current.body.translation()),
     destination: () => archSlot.arch?.destination() ?? null,
     plates: () => archSlot.arch?.plates() ?? [],
@@ -1144,6 +1144,7 @@ async function main(): Promise<void> {
       archStagedBefore = terrain.staged === true
       terrain.staged = true
       ;(terrain as { stagedAtOnce?: boolean }).stagedAtOnce = true
+      ;(terrain as { spreadSlowWork?: (on: boolean) => void }).spreadSlowWork?.(true)
       // Behind a held picture the time is the rebuild's, and once the driver is let go it is the driver's.
       terrain.stagedBudgetMs = () => (archTransit?.arriving ? ARCH_HOLD_SLICE_MS : ARCH_DRIVE_SLICE_MS)
       sessionNetwork.switchRoom(room, () => {
@@ -1176,6 +1177,7 @@ async function main(): Promise<void> {
       archUnstage()
       terrain.stagedBudgetMs = undefined
       ;(terrain as { stagedAtOnce?: boolean }).stagedAtOnce = false
+      ;(terrain as { spreadSlowWork?: (on: boolean) => void }).spreadSlowWork?.(false)
     },
     // Let go before the far world is drawn, where the picture can follow and shows the very ground
     // that stands. A private room is asked first: its friends may have changed that world.
@@ -1195,6 +1197,8 @@ async function main(): Promise<void> {
     },
     heldBodyType: RAPIER.RigidBodyType.KinematicPositionBased,
   })
+  // No settings veil over a crossing: what the far room's settings need is built behind the picture, and waited for.
+  withoutVeil(game.quality, () => archTransit?.changingWorlds === true, () => archSlot.arch?.drawAgain())
   game.add(unseenCars, 'World arch unseen players')
   game.add(archTransit, 'World arch crossing')
   game.add(archSlot, 'World arch')
@@ -1228,8 +1232,10 @@ async function main(): Promise<void> {
   // Water effects follow their normal-entry defaults and explicit player controls.
   game.add(new WaterEffects(game, terrain, slot, bots), 'Water effects')
   // Whale shark families in liquid water oceans (issue 717): the same for every player in a room.
+  const awaitsGround = () => (terrain as { awaitsGround?: boolean }).awaitsGround === true
   const whaleSharks = mountWhaleSharks(game, {
     data: () => (terrain as unknown as { data?: TerrainData }).data ?? null,
+    awaitsGround,
     vehicle: out => { const p = slot.current.body.translation(); return out.set(p.x, p.y, p.z) },
     selfId: () => net?.id ?? 0,
     *others() {
@@ -1240,7 +1246,7 @@ async function main(): Promise<void> {
   })
   game.add(whaleSharks, 'Whale sharks')
   // The whales' sky floor on the Tropic's deep bed (issue 1089): one stone for each world, under its light.
-  const skyFloor = mountSkyFloor(game, { data: () => (terrain as unknown as { data?: TerrainData }).data ?? null })
+  const skyFloor = mountSkyFloor(game, { data: () => (terrain as unknown as { data?: TerrainData }).data ?? null, awaitsGround })
   game.add(skyFloor, 'Sky floor')
   // The people in the room, for anything on land that must treat every player alike (#762).
   const landPeople: WorldPerson[] = []
@@ -1302,6 +1308,8 @@ async function main(): Promise<void> {
   const bounceSpin = { x: 0, y: 0, z: 0 }
   setVehicleDeflector((id, vx, vy, vz, wx, wy, wz) => {
     if (!Number.isFinite(vx + vy + vz + wx + wy + wz)) return false
+    // Behind the picture over a world arch crossing (#993) nobody sees the animal: a driver let go there would be thrown by nothing.
+    if ((terrain as ProceduralTerrain).unseen?.hiding) return false
     const v = id === (net?.id ?? 0) ? slot.current : isBotId(id) ? bots.vehicles[id - BOT_ID_BASE] : undefined
     if (!v || v.body.isKinematic()) return false
     const clampLin = (c: number) => Math.max(-32, Math.min(32, c))

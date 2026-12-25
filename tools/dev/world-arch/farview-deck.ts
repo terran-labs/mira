@@ -5,7 +5,7 @@
  *
  * `+20` raises that world's sea by 20 m before its arch is placed, as a room can; `:0` leaves out the space bases,
  * as a world somebody makes has none. With no arguments: the seven destinations and one more Fire at their own seas,
- * then the first world found whose arch stands wet with a shore in reach of its causeway. At their own seas none has
+ * then the first world found whose arch stands wet with a shore in reach of both its causeways. At their own seas none has
  * been found wet. A WET line names that world, so it can be asked for again without the search.
  *
  * Both are walked by the same functions (contract.ts `archShore`, `archRampRun`): the stone over the world's own
@@ -54,7 +54,7 @@ function measure(text: string, dest: ArchDestination, raised: number): void {
   const deck = buildFarDeck(far, site), fine = buildFarFineMesh(far, p[0], p[2], site), wet = site.wet ? 'wet' : 'dry'
   const own = over(site, (x, z) => farHeightAt(real, x, z)), drawn = over(site, (x, z) => drawnHeight(fine, x - p[0], z - p[2]))
   for (const dir of [1, -1] as const) {
-    const causeway = site.wet && dir > 0, shore = causeway ? archShore(out => own(0, out)) : dir > 0 ? ARCH_DECK_FRONT : ARCH_DECK_BACK
+    const deckEnd = dir > 0 ? ARCH_DECK_FRONT : ARCH_DECK_BACK, causeway = site.wet, shore = causeway ? archShore(deckEnd, out => own(0, dir * out)) : deckEnd
     const { length, end } = archRampRun(out => own(0, dir * (shore + out))), stone = [shore + length, end]
     // The farthest row on top of the picture's own way, and half its width.
     let foot = [0, 0], half = 0
@@ -62,7 +62,7 @@ function measure(text: string, dest: ArchDestination, raised: number): void {
     for (let i = 0; i < deck.local.length; i += 3) if (deck.normals[i + 1] > 0.6 && Math.abs(deck.local[i + 2] * dir - foot[0]) < 1e-3) half = Math.max(half, Math.abs(deck.local[i]))
     const gap = ([out, up]: number[], ground: (right: number, out: number) => number): string => Math.max(...[-4, -3, -2, -1, 0, 1, 2, 3, 4].map(k => up - ground((half * k) / 4, dir * out))).toFixed(2)
     const say = ([out, up]: number[]): string => `${out.toFixed(2)} m out at ${up.toFixed(2)}`
-    const ashore = causeway ? `, a causeway ${own(0, shore) > -1 ? `ashore ${shore} m out` : 'with no shore in reach'}` : ''
+    const ashore = causeway ? `, a causeway ${own(0, dir * shore) > -1 ? `ashore ${shore} m out` : 'with no shore in reach'}` : ''
     console.log(`WAY ${text}, ${wet}, ${dir > 0 ? 'front' : 'back'}${ashore}: the picture's ends ${say(foot)}, the stone's ${say(stone)}: ${(foot[0] - stone[0]).toFixed(2)} m and ${(foot[1] - stone[1]).toFixed(2)} m apart; gap under the foot ${gap(foot, drawn)} in the picture, ${gap(stone, own)} at the stone`)
   }
   let top = -Infinity
@@ -70,7 +70,7 @@ function measure(text: string, dest: ArchDestination, raised: number): void {
   console.log(`DECK ${text}, ${wet}: the picture's ground under the deck comes to ${top.toFixed(2)} m from the sill${top > 0 ? ', THROUGH IT' : ''}`)
 }
 
-/** The first world whose arch stands wet with a shore in reach, its sea raised 20 m or 40: made without bases, seed by seed. */
+/** The first world whose arch stands wet with a shore in reach at both ends, its sea raised 20 m or 40: made without bases, seed by seed. */
 function firstWet(seconds: number): string | null {
   const until = performance.now() + seconds * 1000
   let worlds = 0
@@ -83,7 +83,7 @@ function firstWet(seconds: number): string | null {
     worlds++
     for (const raised of [20, 40]) {
       const site = siteOn(real, dest, raised), own = over(site, (x, z) => farHeightAt(real, x, z))
-      if (site.wet && own(0, archShore(out => own(0, out))) > -1) { const text = `${id}:${dest.seed}+${raised}:0`; console.log(`WET ${text} is the first with a shore in reach, ${worlds} worlds looked at`); return text }
+      if (site.wet && own(0, archShore(ARCH_DECK_FRONT, out => own(0, out))) > -1 && own(0, -archShore(ARCH_DECK_BACK, out => own(0, -out))) > -1) { const text = `${id}:${dest.seed}+${raised}:0`; console.log(`WET ${text} is the first with a shore in reach, ${worlds} worlds looked at`); return text }
     }
   }
   console.log(`WET none found, ${worlds} worlds looked at`)

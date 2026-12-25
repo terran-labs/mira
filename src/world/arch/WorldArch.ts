@@ -27,6 +27,7 @@ import { params } from '../../../shared/params'
 import { RECIPE_IDS, type RecipeId } from '../../../shared/recipes'
 import { shaderWorkCount } from '../../core/diagnosticShaders'
 import type { Game, System } from '../../core/Game'
+import type { HiddenAsk } from '../../core/hiddenAsk'
 import { RAPIER } from '../../core/physics'
 import { headingOf } from '../../core/worldEntry'
 import { showsSky } from '../../fx/post/glowMark'
@@ -45,6 +46,7 @@ import { FAR_PAINT_PIECES } from './farLayers'
 import { archFarRange } from './farViewParams'
 import { archSun } from './archClock'
 import { secondsToArch, seenThroughArch } from './archCrossing'
+import { ARCH_DRIVE_SLICE_MS, ARCH_HOLD_SLICE_MS } from './archTransit'
 import { archDesignation } from './archGlyphs'
 import { type ArchMaterial, createArchMaterial } from './archMaterial'
 import { type BuiltArch, buildArch } from './archMesh'
@@ -63,7 +65,7 @@ import { UnseenSolids } from './unseenSolids'
 const GLYPH_BLEND_SECONDS = 0.35
 /** Seconds the full-screen far view takes to dissolve into the real far world after a crossing. */
 const RELEASE_SECONDS = 0.6
-/** Seconds after a crossing in which what is drawn for the first time may come in a little late instead of stopping the picture. */
+/** Seconds after a crossing, and after the last of its world is built, in which what is drawn for the first time may come in a little late instead of stopping the picture. */
 const LATE_SECONDS = 3
 /** Seconds between looks at the far world's clock while its opening is on screen. */
 const SUN_LOOK_SECONDS = 0.25
@@ -147,6 +149,10 @@ export class WorldArch implements System {
   private hold: HoldPipelines | null = null
   /** Seconds left of that little. */
   private late = 0
+  /** What the systems keep hidden, asked for over this crossing's draws; whether that is all of it; and whether the finished world was drawn before. */
+  private ask: HiddenAsk | null = null
+  private askedAll = false
+  private drewWhole = false
   /** What is drawn of the world behind the far view, while the vehicle is held. */
   private stage: HeldScene | null = null
   /** The vehicle's draw order, from a crossing to the end of its dissolve. */
@@ -170,6 +176,8 @@ export class WorldArch implements System {
   /** What there was to draw with when a player first had control beside an arch (`sayEntry`). Read by the tools too. */
   entryBuilt: { pipelines: number; fragmentShaders: number; characters: number; builds: number } | null = null
   private entered = false
+  /** What the last crossing asked for before anybody sees it, and how far its shaders are. For the tools. */
+  aheadOfSight: { readonly ask: HiddenAsk; readonly shaders: HoldPipelines['ahead'] } | null = null
 
   private readonly m4 = new THREE.Matrix4()
   private readonly v = new THREE.Vector3()
@@ -266,6 +274,7 @@ export class WorldArch implements System {
       this.following = false
       if (this.letDriveOn) (this.terrain.unseen ??= new UnseenSolids(this.game.world)).hiding = true
       this.awaitingGround = true
+      this.askAhead(false)
       this.turnStone(destination)
       // By now the crossing has already named the far world as current: use what was built.
       this.cameFrom = this.here
@@ -355,14 +364,42 @@ export class WorldArch implements System {
   /** The vehicle has been let go behind the far view: from here the picture is what the camera sees of that world, wherever it goes. */
   driveOn(): void { this.following = this.filling }
 
-  /** False while the held vehicle's new world still has graphics pipelines to build. */
-  get farDrawn(): boolean { return this.hold?.built ?? true }
+  /** False while the held vehicle's new world still has graphics pipelines to build, or some of it has not been asked for. */
+  get farDrawn(): boolean { return (this.hold?.built ?? true) && (this.askedAll || !this.covers) }
+
+  /**
+   * What an entry prepares and the hold's own draws do not show: a lead behind the next ridge, the plates on a far
+   * plain. Built when first seen, each would stop the driver's frame. So a crossing asks for the same list as an entry,
+   * from the second draw of the finished world on: what is in sight has gone first. A little in each draw, for the
+   * picture in the ring moves on meanwhile: as long as a slice of the ground's rebuild may take.
+   */
+  private askAhead(finished: boolean): void {
+    if (!finished) { this.ask = null; this.askedAll = this.drewWhole = false; return }
+    const again = this.drewWhole
+    this.drewWhole = true
+    if (!again || this.askedAll) return
+    // The systems added after this one have still to prepare for this draw, and some hide what is idle.
+    this.game.beforeNextDraw = () => {
+      if (!this.covers) return
+      const ask = this.ask ??= this.game.askHidden()
+      const shown = ask.beforeDraw(this.following ? ARCH_DRIVE_SLICE_MS : ARCH_HOLD_SLICE_MS)
+      if (!shown) this.askedAll = true
+      else if (this.hold) {
+        this.hold.aside = object => shown.has(object)
+        this.aheadOfSight = { ask, shaders: this.hold.ahead }
+      }
+    }
+  }
+
+  /** A setting was changed behind the picture. The world is drawn only once what that needs is built too. */
+  drawAgain(): void { this.hold?.again() }
 
   prepareWorldDraw(): void {
     // The rebuild starts after the crossing's own frame, whose draw is the dearest. The terrain is not ready
     // from the moment it is asked for one, but only `awaitingGround` says that the ground is still the near world's.
     const finished = !this.awaitingGround && this.terrain.ready !== false
     this.hold?.beforeDraw(finished)
+    if (this.filling) this.askAhead(finished)
     // Only behind a far view that is truly on screen: without one the world must be seen.
     const stage = this.view?.apertureMesh.visible ? this.stage : null
     if (stage && !finished) {
@@ -423,7 +460,8 @@ export class WorldArch implements System {
       if (this.arch) this.sayEntry()
     }
     const step = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.25) : 0
-    if (!this.filling && this.hold && (this.late -= step) <= 0) {
+    // What a world shown at the limit still has to build is first drawn after its arrival too.
+    if (!this.filling && this.hold && this.terrain.ready !== false && (this.late -= step) <= 0) {
       this.hold.stop()
       this.hold = null
     }
@@ -573,7 +611,8 @@ export class WorldArch implements System {
   /** For the game's covered precompile: the stone at each detail level, the opening and the held view's two passes. */
   *precompileMeshes(): Iterable<THREE.Mesh> {
     if (this.arch) yield* this.arch.lods
-    if (this.view) {
+    // A crossing asks too (`askAhead`). Its picture is on the screen, and warming the view would paint it anew.
+    if (this.view && !this.filling) {
       // The far scene's own pipelines, drawn once into its picture while the world is covered.
       try { this.view.warm() } catch (error) { console.warn('World arch: far view warm failed', error) }
       yield* this.view.precompileMeshes()

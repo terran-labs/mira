@@ -10,7 +10,7 @@
  */
 export type SliceStep = void | undefined | PromiseLike<unknown>
 
-const nextFrame = (): Promise<void> => new Promise(resolve => {
+export const nextFrame = (): Promise<void> => new Promise(resolve => {
   // A hidden page gets no animation frames; carry on with timers there, including when the
   // tab becomes hidden while a frame callback is already queued.
   if (typeof requestAnimationFrame === 'undefined' || (typeof document !== 'undefined' && document.hidden)) {

@@ -230,6 +230,8 @@ export interface Terrain {
    * would (a new world or seed, the sea level, the sea's kind, a freeze). Cheap, never bakes.
    */
   mapColourKey?(): string
+  /** The worker that generates grounds and paints planet maps; null where none can run. */
+  terrainWorker?(): Worker | null
   /** Horizontal water velocity in metres per second; writes into out. */
   liquidFlowAt?(x: number, z: number, out: { x: number; z: number }): { x: number; z: number }
   /**
@@ -274,6 +276,12 @@ export interface Terrain {
    * During a staged rebuild the drawn meshes, sea and plants follow over the next frames.
    */
   onRegenerate?(listener: () => void): () => void
+  /**
+   * For whoever stands something on the ground: `steps` is made and run in every rebuild once the scenery is in, a
+   * piece a frame while the rebuild is staged. An `onRegenerate` listener does its work in the one step that brings
+   * the ground, where the longest frame of a change of world already is. Returns unsubscribe.
+   */
+  buildsWithGround?(name: string, steps: () => Iterator<unknown>): () => void
   /**
    * While true, a change of world rebuilds in slices across frames (heights from a worker)
    * instead of in one frame. Only for while the world is covered; see `whenReady`.

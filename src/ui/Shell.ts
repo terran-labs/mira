@@ -2552,6 +2552,8 @@ export class Shell implements System {
   }
 
   private qualityVeil: HTMLDivElement | null = null
+  /** True while a change of graphics is made behind its veil: the world is not drawn, though it goes on. */
+  get veiled(): boolean { return this.qualityVeil !== null }
   private vehicleSwitcher: HTMLDialogElement | null = null
   private colorPalette: ColorPaletteModal | null = null
   private colorPaletteWasLocked = false

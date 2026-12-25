@@ -2,7 +2,7 @@
  * World arch (#993): the ground the arch keeps clear of trees, rocks and plants.
  *
  * The plinth's footprint, and the corridor a vehicle drives through it: the approach in front
- * and the run-out behind. Where the arch stands in water the approach is its whole causeway. One
+ * and the run-out behind. Where the arch stands in water each is its whole causeway. One
  * shape, used three ways: the scenery systems reserve it (terrain/sceneryOccupancy.ts), the
  * forest's plants inside it are left out at planting (ProceduralTerrain), and the test checks
  * nothing stands in it.
@@ -42,6 +42,9 @@ export const ARCH_APPROACH_FLARE = 0.25
 /** Half the width kept clear at `along` metres from the opening, on either side of it. */
 const corridorHalfWidthAt = (along: number): number => ARCH_CORRIDOR_HALF_WIDTH + ARCH_APPROACH_FLARE * Math.min(ARCH_APPROACH, Math.abs(along))
 
+/** How far out a site's causeway has its foot on one side of the opening, metres; nought where it has none. */
+const causewayFoot = (site: ArchSite, front: boolean): number => (front ? site.causeways?.front : site.causeways?.back) ?? 0
+
 const DISC_STEP = 8
 const DISC_RADIUS = 9
 
@@ -52,9 +55,10 @@ export function inArchClearing(site: ArchSite, dx: number, dz: number, margin = 
   const nx = site.pose.n[0], nz = site.pose.n[2]
   const along = dx * nx + dz * nz
   const across = dz * nx - dx * nz
-  // Past the approach, a wet site's causeway to its foot, and as far round that as the discs below reach.
-  if (site.causeway !== undefined && along > ARCH_APPROACH) {
-    return Math.hypot(Math.max(0, along - site.causeway), across) < corridorHalfWidthAt(ARCH_APPROACH) + margin
+  // Past the approach or the run-out, a wet site's causeway to its foot, and as far round that as the discs below reach.
+  const out = Math.abs(along), foot = causewayFoot(site, along > 0)
+  if (foot > ARCH_APPROACH && out > ARCH_APPROACH) {
+    return Math.hypot(Math.max(0, out - foot), across) < corridorHalfWidthAt(ARCH_APPROACH) + margin
   }
   if (along < -ARCH_RUNOUT - margin || along > ARCH_APPROACH + margin) return false
   const half = corridorHalfWidthAt(along) + margin
@@ -72,9 +76,11 @@ export function archClearingDiscs(site: ArchSite): { x: number; z: number; radiu
     if (d > -footprint + DISC_RADIUS && d < footprint - DISC_RADIUS) continue
     keep(d)
   }
-  // On along a wet site's causeway. The last stands on its foot, so as much is kept past that as past a dry site's approach.
-  const foot = site.causeway ?? 0
-  for (let d = ARCH_APPROACH + DISC_STEP; d < foot + DISC_STEP; d += DISC_STEP) keep(Math.min(d, foot))
+  // On along a wet site's causeways. The last stands on the foot, so as much is kept past that as past a dry site's approach.
+  for (const side of [1, -1]) {
+    const foot = causewayFoot(site, side > 0)
+    for (let d = ARCH_APPROACH + DISC_STEP; d < foot + DISC_STEP; d += DISC_STEP) keep(side * Math.min(d, foot))
+  }
   return out
 }
 

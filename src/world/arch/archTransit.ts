@@ -89,7 +89,10 @@ export interface ArchArrivalSite {
 
 export interface ArchTransitHooks {
   now(): number
-  /** The player's own vehicle. Never a bot's or a remote player's. */
+  /**
+   * The player's own vehicle. Never a bot's or a remote player's. Undefined while its driver cannot see where it goes:
+   * in the lobby, and under a settings veil, where it still rolls. The hold waits for a world that is not drawn there.
+   */
   vehicle(): TransitVehicle | undefined
   /** This world's arch, its own pose (its front), in the wrap image nearest the vehicle, or null when there is none built. */
   nearArch(): PortalPose | null
@@ -219,8 +222,27 @@ const _turn = new THREE.Matrix4()
 const alive = (v: TransitVehicle | undefined): v is TransitVehicle =>
   !!v && (typeof v.body.isValid !== 'function' || v.body.isValid())
 
+/**
+ * A room can have a setting that needs other shaders (`weather.shared`), and in play such a change is made behind
+ * the settings veil. Not in a crossing. The veil would stand over the picture, nothing of the world is drawn under it,
+ * and a hold that runs out would let the vehicle go where its driver cannot see. So from the switch until the far world
+ * is shown such a change is made at once, as the shell makes it on the way down from the lobby, and its shaders are
+ * built with the rest of that world's: `made` is called after each. One that fails half way ends there, as it would
+ * under the veil: the room's message that brought it goes on, and what was made of it is built and waited for.
+ */
+export function withoutVeil(quality: { preparePostChange: (label: string, apply: () => void, rollback?: () => void) => void }, crossing: () => boolean, made: () => void): void {
+  const veil = quality.preparePostChange
+  quality.preparePostChange = (label, apply, rollback) => {
+    if (!crossing()) { veil.call(quality, label, apply, rollback); return }
+    try { apply() } catch (error) { console.warn(`World arch: '${label}' failed inside a crossing`, error) }
+    made()
+  }
+}
+
 export class ArchTransit {
   private crossing: Crossing | null = null
+  /** True while `begin` changes the room and the world: the near room's own settings go back to rest in it. */
+  private beginning = false
   /** The crossing whose vehicle has been let go and drives on behind the picture. Never both this and `crossing`. */
   private onward: Crossing | null = null
   private readonly prev = { x: 0, y: 0, z: 0 }
@@ -240,6 +262,9 @@ export class ArchTransit {
 
   /** True while a vehicle is held between worlds. */
   get arriving(): boolean { return this.crossing !== null }
+
+  /** True from the switch of room and world until the far world is shown. */
+  get changingWorlds(): boolean { return this.beginning || this.crossing !== null || this.onward !== null }
 
   /** True while a vehicle let go drives on behind the picture. The far arch takes nobody until its own world is shown. */
   get drivingOn(): boolean { return this.onward !== null }
@@ -370,7 +395,9 @@ export class ArchTransit {
     if (!carry) return
     const prepared = this.preparedFor !== null && this.preparedFor.recipe === destination.recipe && this.preparedFor.seed === destination.seed
     let begun = false
+    this.beginning = true
     try { begun = this.hooks.begin(destination) } catch (error) { console.warn('World arch: the switch failed to start', error) }
+    this.beginning = false
     // Refused: nothing has been touched, so the vehicle simply drives on where it is.
     if (!begun) { this.shut(destination, 'refused'); return }
     const bodyType = body.bodyType()

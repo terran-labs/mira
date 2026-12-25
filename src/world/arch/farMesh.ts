@@ -158,7 +158,6 @@ interface FarWay {
   from: number; start: number
   /** The ramp's run, and its foot's height over the sill. */
   length: number; end: number
-  half: number
 }
 
 /** Height over the sill of this copy's own ground, nothing held down, at metres right and out in the arch's frame. */
@@ -171,8 +170,8 @@ function groundOver(w: FarWorld | null, site: ArchSite): (right: number, along: 
 function farWays(w: FarWorld | null, site: ArchSite): [FarWay, FarWay] {
   const over = groundOver(w, site)
   const way = (dir: 1 | -1): FarWay => {
-    const from = dir > 0 ? ARCH_DECK_FRONT : ARCH_DECK_BACK, causeway = site.wet && dir > 0, start = causeway ? archShore(out => over(0, out)) : from
-    return { dir, from, start, ...archRampRun(out => over(0, dir * (start + out))), half: causeway ? CAUSEWAY_HALF : WAY_HALF }
+    const from = dir > 0 ? ARCH_DECK_FRONT : ARCH_DECK_BACK, start = site.wet ? archShore(from, out => over(0, dir * out)) : from
+    return { dir, from, start, ...archRampRun(out => over(0, dir * (start + out))) }
   }
   return [way(1), way(-1)]
 }
@@ -231,8 +230,8 @@ export interface FarDeck {
   indices: Uint16Array
 }
 
-/** Half the width of a ramp, and of a wet site's causeway, metres (archShapes.ts `footing`). */
-const WAY_HALF = 7, CAUSEWAY_HALF = 4.5
+/** Half the width of a ramp and of a wet site's causeways, metres (archShapes.ts `footing`). */
+const WAY_HALF = 7
 const LEVEL_ROWS = 6, RAMP_ROWS = 6
 
 /** The colour of the arch's stone on a world, linear, before its weather: archShapes.ts' `body` (`buildArchShape`), which paves the deck too. */
@@ -246,9 +245,9 @@ export function farDeckStone(look: number): RGB {
 /**
  * The footing as the stone builds it (archShapes.ts `footing`), without the monolith on it: the
  * level deck at the sill, a ramp off each end laid at the same slope down to this copy's own
- * ground, and on a wet site the causeway to the shore. So the near sill runs on into the far
+ * ground, and on a wet site a causeway to the shore before each. So the near sill runs on into the far
  * world's own threshold and off it onto its ground. Left out: the terraces under a tall deck
- * (one wall instead), the causeway's piers, and the floor plates' relief (they are drawn, flat).
+ * (one wall instead), the causeways' piers, and the floor plates' relief (they are drawn, flat).
  */
 export function buildFarDeck(w: FarWorld | null, site: ArchSite): FarDeck {
   const { rx, rz, nx, nz } = groundAxes(site), sill = site.pose.p[1] - ARCH_OPENING_HEIGHT / 2
@@ -284,7 +283,8 @@ export function buildFarDeck(w: FarWorld | null, site: ArchSite): FarDeck {
   wall(6, k => [hw, -back + long * k], [1, 0])
   wall(6, k => [-hw, -back + long * k], [-1, 0])
   // The way off each end: level to the shore where there is a causeway, then the ramp to the ground.
-  for (const { dir, from, start: shore, length, end, half } of ways) {
+  const half = WAY_HALF
+  for (const { dir, from, start: shore, length, end } of ways) {
     const rows = LEVEL_ROWS + RAMP_ROWS
     const line = (j: number): [number, number] => (j <= LEVEL_ROWS ? [from + ((shore - from) * j) / LEVEL_ROWS, 0] : [shore + (length * (j - LEVEL_ROWS)) / RAMP_ROWS, (end * (j - LEVEL_ROWS)) / RAMP_ROWS])
     grid(4, rows, (i, j) => { const [z, y] = line(j); return [-half + (half * i) / 2, y, dir * z] }, (_, j) => (j < LEVEL_ROWS ? [0, 1, 0] : [0, length, -end * dir]))

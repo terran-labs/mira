@@ -11,6 +11,7 @@ import * as THREE from 'three/webgpu'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { params, worldLavaAltitude } from '../../shared/params'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
+import { seaFloeBasins, seaLeadCount, seaLeadGreatCount, seaLeadPools } from '../../shared/seaLeadParams'
 import { createWorld, initPhysics, RAPIER } from '../../src/core/physics'
 import { archWorldSea, archWorldSettings, asPlayed } from '../../src/world/arch/archGround'
 import { archGroundOf, archSite } from '../../src/world/arch/archLayout'
@@ -32,7 +33,8 @@ import { sharedTerrain } from './sharedTerrain'
 type Ground = Pick<ProceduralTerrain, 'worldArchSite'> & {
   data: TerrainData; prepared: Map<string, unknown>; seed: number; sampler: HeightSampler; trees: Pick<Trees, 'rebuildSteps' | 'syncColliders'>; game: { world: RAPIER.World }
   settleGround(): void; rebuildSteps(token: number): Generator<unknown>
-  reseatWorldArch(): void; regenerate(): void; offerWorldArch: ProceduralTerrain['offerWorldArch']; readonly worldArchAsOffered: boolean
+  leads: LeadKeeper; pending: boolean; building: number; spreadsSlowWork: boolean; syncIce(): void
+  reseatWorldArch(): Promise<void>; regenerate(): void; offerWorldArch: ProceduralTerrain['offerWorldArch']; readonly worldArchAsOffered: boolean
 }
 
 const previous = params.snapshot('world')
@@ -47,7 +49,7 @@ function ground(seed: number, fresh: () => TerrainData): Ground {
   const data = fresh()
   return Object.assign(Object.create(ProceduralTerrain.prototype), {
     seed, data, generate: fresh, lastGenerateMs: 0, sampler: new HeightSampler(data), look: quiet, game: { world: createWorld(9.81) },
-    listeners: new Set(), prepared: new Map(), preparing: new Map(), building: 0, serial: 0, version: 0, leads: new LeadKeeper(),
+    listeners: new Set(), prepared: new Map(), preparing: new Map(), building: 0, serial: 0, version: 0, worldArchSearch: 0, leads: new LeadKeeper(),
     trees: { *rebuildSteps() {} }, spaceBases: { rebuild() {} }, colliderX: 0, colliderZ: 0, ice: null, iceKey: '', iceTop: -Infinity, restSurface: 0, restGround: 0,
     bodies: { sea: { kind: 'sea', liquid: 'water', frozen: false }, inland: { kind: 'inland', liquid: 'water', frozen: false } },
   }) as Ground
@@ -95,7 +97,8 @@ describe('world arch ground (#993)', () => {
    * The place found for a world as its recipe has it is not the place in a room whose host has moved
    * the sea or the ground. Taken there, two players in one room would drive at two arches. Nor is that
    * room's ground the one in the picture: a driver let go on it would drive over what they do not see,
-   * and one let go before it is built would have the ground change under them.
+   * and one let go before it is built would have the ground change under them. Nor is a frozen sea with open
+   * water in it, which the picture shows whole: they would drive in. So this room's sea has none.
    */
   it('ice: a place found for the recipe is not taken in a room with another sea or another ground', () => {
     const seed = canonicalSeed('ice'), there = { recipe: 'ice', seed }
@@ -105,6 +108,8 @@ describe('world arch ground (#993)', () => {
     snapSeaLevel()
     let made = seed
     const fresh = () => structuredClone(sharedTerrain(made, currentTerrainSettings(), { sealed: true }))
+    const water = [seaLeadCount, seaLeadPools, seaLeadGreatCount, seaFloeBasins].map(({ def: { id }, value }) => ({ id, value }))
+    for (const { id } of water) params.set(id, 0, 'preset')
     const page = ground(seed, fresh), wrong = { pose: { p: [1, 2, 3], n: [0, 0, 1], up: [0, 1, 0] }, groundY: 0, wet: false } as ArchSite
     const taken = () => {
       const steps = page.rebuildSteps(0)
@@ -130,10 +135,48 @@ describe('world arch ground (#993)', () => {
       expect(taken(), id).toBe(true)
       expect(page.worldArchAsOffered, id).toBe(true)
     }
+    for (const { id, value } of water) params.set(id, value, 'preset')
+    page.syncIce()
+    expect(page.worldArchAsOffered, 'open water').toBe(false)
     made = page.seed = seed + 1
     expect(page.worldArchAsOffered, 'another seed').toBe(false)
     expect(taken(), 'another seed').toBe(false)
     expect(page.worldArchAsOffered, 'another seed').toBe(false)
+  }, 60_000)
+
+  /**
+   * The settings of the world ahead are in force a moment before its ground (#993), and planning the open water in its ice
+   * takes tens of milliseconds. It was planned for the ground being left, for the new one, and in the next step for the new
+   * one again: three stops in the picture of a crossing to Ice where there need be one.
+   */
+  it('ice: a crossing plans its open water once, for the ground it comes to', () => {
+    const seed = canonicalSeed('ice')
+    applyPlanet('ice', seed, { source: 'preset', fresh: true })
+    params.set('world.seaFrozen', false, 'preset')
+    snapSeaLevel()
+    const page = ground(seed + 1, () => structuredClone(sharedTerrain(seed + 1, currentTerrainSettings(), { sealed: true })))
+    page.syncIce()
+    expect(page.leads.plan.count).toBe(0)
+    const plans: number[] = [], { sync } = page.leads
+    page.leads.sync = function (this: LeadKeeper, ...args) { const anew = sync.apply(this, args); if (anew) plans.push(args[0].seed); return anew }
+
+    page.spreadsSlowWork = true
+    page.pending = true
+    params.set('world.seaFrozen', true, 'preset')
+    snapSeaLevel()
+    page.syncIce()
+    page.pending = false
+    page.building = 1
+    page.syncIce()
+    expect(plans).toEqual([])
+
+    const settings = currentTerrainSettings(), { key } = ProceduralTerrain as unknown as { key(seed: number, s: typeof settings): string }
+    page.seed = seed
+    page.prepared.set(key(seed, settings), { data: structuredClone(sharedTerrain(seed, settings, { sealed: true })), seam: 0, ms: 1 })
+    page.rebuildSteps(1).next()
+    page.syncIce()
+    expect(plans).toEqual([page.data.seed])
+    expect(page.leads.plan.count).toBeGreaterThan(0)
   }, 60_000)
 
   /**
@@ -193,10 +236,14 @@ describe('world arch ground (#993)', () => {
     let rebuilds = 0
     page.regenerate = () => { rebuilds++; page.rebuildSteps(0).next() }
 
-    params.set(worldLavaAltitude.def.id, level, 'preset')
-    params.set('world.seaFrozen', frozen, 'preset')
-    snapSeaLevel()
-    page.reseatWorldArch()
+    // The host's hand passes over another level on the way: the search that began there must not have the last word.
+    const looks = [level + 3, level].map(at => {
+      params.set(worldLavaAltitude.def.id, at, 'preset')
+      params.set('world.seaFrozen', frozen, 'preset')
+      snapSeaLevel()
+      return page.reseatWorldArch()
+    })
+    await Promise.all(looks)
     await Promise.resolve()
 
     const later = ground(seed, fresh)

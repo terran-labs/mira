@@ -1,12 +1,19 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import * as THREE from 'three/webgpu'
 import { createWorld, initPhysics, RAPIER } from '../../src/core/physics'
+import { runSliced, type SliceStep } from '../../src/core/sliced'
 import { UnseenSolids } from '../../src/world/arch/unseenSolids'
 import type { TerrainStaticObstacle } from '../../src/world/Terrain'
 import { ResumeSession, type ResumeSnapshot } from '../../src/core/resume'
+import { settingsForRecipe } from '../../src/world/planetMap'
+import { PLANETS } from '../../src/world/planets'
+import { createCaveRock } from '../../src/world/terrain/caves/rockMaterial'
+import { createTerrainMaterial } from '../../src/world/terrain/material'
 import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
 import { LeadKeeper } from '../../src/world/terrain/leadKeeper'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { emptyLeadPlan, leadPlanOf } from '../../src/world/terrain/seaLeads'
+import { SpringCaves } from '../../src/world/terrain/SpringCaves'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import '../../src/world/water/params'
 import { sharedTerrain } from './sharedTerrain'
@@ -62,20 +69,20 @@ describe('a staged terrain rebuild', () => {
   /** A ProceduralTerrain that rebuilds its ground and nothing else, but for what `over` gives it. */
   function page(over: object) {
     const settings = currentTerrainSettings(), fresh = () => structuredClone(sharedTerrain(7, settings, { sealed: true }))
-    const quiet = new Proxy({}, { get: () => () => {} }), data = fresh(), noStone: TerrainStaticObstacle[] = []
+    const quiet = new Proxy({}, { get: (_, name) => name === 'slowSteps' ? function* () {} : () => {} }), data = fresh(), noStone: TerrainStaticObstacle[] = []
     const names = ['look', 'volcanics', 'monument', 'spaceBases', 'spawnPad', 'benthic', 'seabed', 'sunken', 'caves', 'arches', 'caverns', 'rtin',
       'cascadeFerns', 'tropicFlora', 'grottos', 'mireFlora', 'biomeFlora', 'marsRocks', 'outcroppings', 'lakeFloor', 'glacialFlora', 'marsPebbles', 'cover']
     return Object.assign(Object.create(ProceduralTerrain.prototype), {
       ...Object.fromEntries(names.map(name => [name, quiet])),
       seed: 7, data, generate: fresh, lastGenerateMs: 0, sampler: new HeightSampler(data), game: { world: createWorld(9.81) },
-      listeners: new Set(), prepared: new Map(), preparing: new Map(), building: 0, serial: 0, version: 0, leads: new LeadKeeper(),
+      listeners: new Set(), builders: new Map(), prepared: new Map(), preparing: new Map(), building: 0, serial: 0, version: 0, leads: new LeadKeeper(),
       colliderX: 0, colliderZ: 0, ice: null, iceKey: '', iceTop: -Infinity, restSurface: 0, restGround: 0,
       bodies: { sea: { kind: 'sea', liquid: 'water', frozen: false }, inland: { kind: 'inland', liquid: 'water', frozen: false } },
-      meshes: { updateSteps: () => [] }, trees: { *rebuildSteps() {} },
+      meshes: { updateSteps: () => [] }, trees: { *rebuildSteps() {}, *slowSteps() {} },
       moonMarker: { rebuild() {}, syncColliders() {}, obstacles: () => noStone },
       needsWaterLevelMap: () => false, buildSkyAccess() {}, refreshFauna() {},
       ...over,
-    }) as Pick<ProceduralTerrain, 'forEachSolidObstacleNear' | 'staticObstacles' | 'unseen'> & { rebuildSteps(token: number): Generator<unknown> }
+    }) as Pick<ProceduralTerrain, 'forEachSolidObstacleNear' | 'staticObstacles' | 'unseen' | 'spreadSlowWork' | 'buildsWithGround'> & { rebuildSteps(token: number): Generator<unknown> }
   }
 
   /**
@@ -156,6 +163,110 @@ describe('a staged terrain rebuild', () => {
     unseen.hiding = false
     expect(unseen.wake(null, 0)).toBe(true)
     expect(solid()).toEqual([10, 20, 30, 40])
+  }, 60_000)
+
+  /**
+   * Behind a crossing's picture the caves are made a piece a frame. If the picture has to go halfway, the rest
+   * made in one go would freeze the world in the driver's view. Nor may they meet any of it before it is shown.
+   */
+  it('goes on with a cave a piece at a time when its cover goes early, solid only once it is shown', async () => {
+    await initPhysics()
+    const HIGH = 5000, world = createWorld(9.81)
+    let made = 0
+    const make = () => { world.createCollider(RAPIER.ColliderDesc.cuboid(1, 1, 1).setTranslation(60 + made++, HIGH, 0)) }
+    const caves = { rebuild() {}, syncColliders() {}, *slowSteps() { while (made < 5) { yield; make() } } }
+    const t = page({ game: { world }, caves, building: 1, spreadsSlowWork: true })
+    const solid = () => {
+      let n = 0
+      world.forEachCollider(c => { if (c.isEnabled() && c.translation().y === HIGH) n++ })
+      return n
+    }
+    const unseen = t.unseen = new UnseenSolids(world), steps = t.rebuildSteps(0)
+    for (let i = 0; i < 100 && made === 0; i++) steps.next()
+    expect([made, solid()]).toEqual([1, 0])
+    unseen.hiding = false
+    t.spreadSlowWork(false)
+    expect([made, solid()]).toEqual([1, 0])
+    for (let before = made; !steps.next().done; before = made) {
+      expect(made - before).toBeLessThanOrEqual(1)
+      expect(solid()).toBe(0)
+    }
+    expect(unseen.wake(null, 0)).toBe(true)
+    expect([made, solid()]).toEqual([5, 5])
+  }, 60_000)
+
+  /**
+   * A rebuild leaves the cave nearest the pad for the caves' own update, in a frame after it. The picture over a
+   * crossing does not have that cave: a driver let go would drive into rock nobody can see.
+   */
+  it('has a cave made in the next update asleep too, until it is shown', async () => {
+    await initPhysics()
+    const settings = settingsForRecipe(PLANETS.find(p => p.id === 'archipelago')!), sampler = new HeightSampler(sharedTerrain(4, settings, { sealed: true }))
+    const world = createWorld(9.81), look = createTerrainMaterial(), rock = createCaveRock(look)
+    const caves = new SpringCaves(new THREE.Scene(), world, sampler, undefined, look, rock, true, true)
+    const count = () => {
+      let there = 0, solid = 0
+      world.forEachCollider(c => { there++; if (c.isEnabled()) solid++ })
+      return { there, solid }
+    }
+    try {
+      const t = page({ game: { world }, caves }), unseen = t.unseen = new UnseenSolids(world)
+      expect(count().there).toBe(0)
+      caves.update(0.02)
+      const { there, solid } = count()
+      expect(there).toBeGreaterThan(0)
+      expect(solid).toBe(0)
+      unseen.hiding = false
+      expect(unseen.wake(null, 0)).toBe(true)
+      expect(count()).toEqual({ there, solid: there })
+      // With no crossing a cave is solid as it is made.
+      t.unseen = null
+      caves.rebuild()
+      caves.update(0.02)
+      expect(count()).toEqual({ there, solid: there })
+    } finally {
+      caves.dispose()
+      rock.dispose()
+      look.dispose()
+    }
+  }, 60_000)
+
+  /**
+   * The ash plates of a Fire world stand on its ground and are not the terrain's own. Made in the frame that brings
+   * the ground they are its longest freeze, and made apart from the rebuild a driver let go would hit glass unseen.
+   */
+  it('makes what others stand on the ground a piece at a time, solid only once it is shown', async () => {
+    await initPhysics()
+    const HIGH = 5000, world = createWorld(9.81)
+    let made = 0
+    const t = page({ game: { world } })
+    t.buildsWithGround('glass', function* () {
+      while (made < 3) { yield; world.createCollider(RAPIER.ColliderDesc.cuboid(1, 1, 1).setTranslation(made++, HIGH, 0)) }
+    })
+    const solid = () => {
+      let n = 0
+      world.forEachCollider(c => { if (c.isEnabled() && c.translation().y === HIGH) n++ })
+      return n
+    }
+    const unseen = t.unseen = new UnseenSolids(world), steps = t.rebuildSteps(0)
+    steps.next()
+    expect(made).toBe(0)
+    for (let before = made; !steps.next().done; before = made) {
+      expect(made - before).toBeLessThanOrEqual(1)
+      expect(solid()).toBe(0)
+    }
+    unseen.hiding = false
+    expect(unseen.wake(null, 0)).toBe(true)
+    expect([made, solid()]).toEqual([3, 3])
+  }, 60_000)
+
+  // The far trees wait for their shaders. Not waited for, they were given up, and every tree stayed a full mesh out to the farthest.
+  it('waits for what a system waits for, when it does that system\'s slow work', async () => {
+    await initPhysics()
+    let there = false, found = false
+    const trees = { *rebuildSteps() {}, *slowSteps() { yield new Promise<void>(resolve => setTimeout(() => { there = true; resolve() }, 20)); found = there } }
+    await runSliced(page({ trees, building: 1, spreadsSlowWork: true }).rebuildSteps(0) as Generator<SliceStep>, 1000)
+    expect(found).toBe(true)
   }, 60_000)
 })
 

@@ -12,7 +12,7 @@ import { lightTwilightReadability, skyFillSaturation } from '../../shared/previe
  * one never replaces a scene light. Higher cascade counts require a different shadow graph.
  */
 import { horizonSky } from './sky/horizonSky'
-import { localSolarHour } from './sky/localHour'
+import { localSolarHour, skyClock } from './sky/localHour'
 import * as THREE from 'three/webgpu'
 import { Fn, If, Loop, array, clamp, floor, ivec2, step, textureLoad, vec4, cameraPosition, context, cos, dot, float, getCurrentStack, interleavedGradientNoise, max, min, mix, normalWorld, normalize, positionWorld, pow, reference, renderGroup, screenCoordinate, setCurrentStack, sin, smoothstep as smoothstepNode, texture, uniform, vec2, vec3, wgslFn } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../core/shaderF16'
@@ -29,6 +29,7 @@ import type { TerrainData } from './terrain/generate'
 import { usesGlacialDaylight } from './terrain/worldTraits'
 import { IBL_GROUND_BOUNCE_GAIN, SkyEnvironmentMap } from './sky/SkyEnvironmentMap'
 import { AlienSkyMesh } from './sky/AlienSkyMesh'
+import { lendPlanetMaps } from './sky/skyPlanetAtlas'
 import { registerNormalsOnlyPrePassSkip } from '../core/prePassSkip'
 import { SKY_PRESET_NAMES, applySkyPreset } from './sky/presets'
 import {
@@ -40,6 +41,7 @@ import { nightAmbient, starRadiance } from './sky/airlessLighting'
 import { addAirlessFloor, airlessFloorChanged, airlessFloorKey } from './sky/airlessFloorParams'
 import { VisualDayClock } from './sky/visualDayClock'
 import { bindDayClock, currentDeclination, currentHour, dayNow, planetDayLength, surfaceObserver } from './sky/dayCycle'
+import { setBodyDisc } from './sky/bodyDisc'
 import { MAX_CELESTIAL_BODIES, surfaceSky, type CelestialKind } from './sky/ephemeris'
 import { currentPlanet } from './planets'
 import { auroraConfluence, spaceWeather } from './sky/auroraConfluence'
@@ -511,7 +513,6 @@ const RAD_TO_HOURS = 12 / Math.PI
 const RAD_TO_DEG = 180 / Math.PI
 const EIGHT_INV_PI = 8 / Math.PI
 const INV_24 = 1 / 24
-const INV_255 = 1 / 255
 
 function capRGB(c: RGB, max: number): RGB {
   const m = Math.max(c[0], c[1], c[2])
@@ -552,6 +553,8 @@ export function createEnvironment(
   }
   adoptSharedWeather() // before anything of this world is built from it
   const sky = new AlienSkyMesh()
+  sky.skyPlanetAtlas.worker = () => _terrain.terrainWorker?.() ?? null
+  lendPlanetMaps(sky.skyPlanetAtlas)
   // Manual Settings level picks pin the governor level while leaving gfx.auto true; diagnostic
   // sweeps leave pinned=false and gfx.auto=true so Auto-drop latching still runs during sweeps (#408).
   const qInit = game.quality?.getQualityState?.()
@@ -1167,7 +1170,8 @@ export function createEnvironment(
     const wasCatchingUp = visualClock.catchingUp
     visualClock.update(roomNow, currentHour(roomNow), dt, P.skyResumeSeconds.value)
     if (visualClock.catchingUp !== wasCatchingUp) onVisualResuming?.(visualClock.catchingUp)
-    const now = visualClock.now
+    const now = skyClock.now = visualClock.now
+    skyClock.hour = visualClock.hour
     // With weather.shared cloud drifts on the room's clock, the same for every player (#954). Off, the drift above stands.
     weatherNow.update(roomNow)
     if (weatherNow.shared) sky.cloudOffset.value.set(weatherNow.drift.x / 1000, weatherNow.drift.z / 1000)
@@ -1192,17 +1196,14 @@ export function createEnvironment(
         const slot = sky.bodies[i]
         const body = bodies[i]
         if (!body) { slot.disk.value.w = 0; slot.color.value.setScalar(0); slot.meta.value.set(0, -1, 0, 0); continue }
-        const bd = body.direction, bl = body.light
+        const bd = body.direction
         const disc = discPool[i]
         disc.id = body.id
         disc.kind = body.kind
         disc.radius = body.radius
         disc.direction[0] = bd[0]; disc.direction[1] = bd[1]; disc.direction[2] = bd[2]
         celestialBodies[i] = disc
-        slot.disk.value.set(bd[0], bd[1], bd[2], Math.sin(body.radius))
-        slot.light.value.set(bl[0], bl[1], bl[2])
-        slot.phase.value = body.phase
-        slot.color.value.set((body.color >> 16 & 255) * INV_255, (body.color >> 8 & 255) * INV_255, (body.color & 255) * INV_255, body.kind === 'neighbour' ? 2 : Number(body.parent))
+        setBodyDisc(slot, body)
         sky.syncCelestialMeta(i, body.id, body.spin ?? 0, atlasBudget)
         const strength = Math.min(1, body.orbitalRadius * body.orbitalRadius * 25) * body.phase * smoothstep(0, 0.18, bd[1])
         if (strength > brightest) { brightest = strength; moonDirection = bd }
@@ -1217,6 +1218,8 @@ export function createEnvironment(
       celestialBodies.length = 0
       sunDirectionAt(hour, surfaceObserver.latitude * RAD_TO_DEG, P.sunAzimuth.value, sun, currentDeclination(now))
     }
+    // With no planets here too: the maps lent to the arch's picture grow old by it.
+    sky.skyPlanetAtlas.paintAhead()
     sunDirection.set(sun[0], sun[1], sun[2])
     if (moonDirection) sky.moonDirection.value.set(moonDirection[0], moonDirection[1], moonDirection[2])
     else sky.moonDirection.value.set(0, 1, 0)
@@ -2243,6 +2246,7 @@ export function createEnvironment(
         banks.update(hour, game.camera.position, sun[1], cloudShadowFrame.base)
       }
     },
+    finishCovered: (turn: () => Promise<void>) => sky.skyPlanetAtlas.whole(turn),
     prepareClimb: () => { reflections.invalidate() },
     discoverCoveredHelpers: discoverReflections,
     prepareWorldDraw,

@@ -14,7 +14,7 @@
  * vehicle; this is the test doing it, and drive.json says so under `seated`.)
  *
  * Saves, eye behind the buggy: approach-60.png, approach-25.png and approach-08.png (metres in
- * front of the opening), far-2s.png (2.5 s after control returned), and drive.json with
+ * front of the opening), far-10s.png (10 s after control returned), and drive.json with
  * `window.mira.archTransit.lastHold`, the drive's trace, everything measured in the hold and every
  * console error. A screenshot stops the page while it is taken, so none is taken inside the hold
  * unless $ARCH_HOLD_FRAMES=1 asks for them (hold-begin.png, hold-NN.png): then the hold's time is
@@ -22,7 +22,8 @@
  * stops moving under throttle ends the run in five seconds with a STUCK line; if the vehicle never
  * crosses it saves what it has and exits non-zero.
  *
- * It prints where the hold went, one HOLD-PART line for each: the page's own work, the frames, the
+ * It prints how long the vehicle was held, the longest frame in that time and in the ten seconds after it, and when
+ * the last shader that nobody waited for was there. Then where the hold went, one HOLD-PART line for each: the page's own work, the frames, the
  * pipelines and shaders (with their names, and when the last of them were asked for), the room switch
  * with its slowest settings, the longest draws, each shader graph the page made, each stage of the
  * ground's rebuild, and the room. The SPEED line is the vehicle's own speed on either side; the ROAD line
@@ -58,11 +59,14 @@
  * it drove behind the picture, the longest frames and its height over what it stood on; FRAME lines the
  * same for each picture, with how light it is (darkest/mean/lightest, 0 to 255). The ON light lines say what lights the
  * car as it comes to the screen, and from where on the car, and the most either changed between two draws. It is a failure, with a
- * FAIL line and a non-zero exit, when the vehicle is never let go, falls, loses its speed at the plane, stops dead
- * against nothing, touches anything solid the picture does not show, or is put somewhere, held again or
+ * FAIL line and a non-zero exit, when the vehicle is never let go (Ice is apart, see below), falls, loses its speed at the
+ * plane, stops dead against nothing, touches anything solid the picture does not show, or is put somewhere, held again or
  * moved by anything but physics (drive-on.mjs). Lava and water that slow it or hold it are named and are no
  * failure: in-lava.png or in-water.png shows whether the picture has them. A clip shows how it looks and not how smooth it is: under
  * the film's clock the rest of the world is built between two of its frames.
+ *
+ * Into a frozen sea with open water nobody is let go early: the picture shows that ice whole. An ON line says so, and the
+ * held crossing is judged instead, by its time, the speed, the camera and whether anything but physics moved the vehicle.
  *
  * It is a failure too when the camera does not stand on the car as it did at the plane once the driver is let go; the
  * ON camera lines give both, and the length of its arm on either side. With --look the driver turns the view 50 degrees
@@ -98,7 +102,7 @@ import { copyFile, mkdir, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { approachFrames, describeApproach, describeArrival, describeFrame, describeLeave, driveOffAgain, driveOnVerdict, frameLengths, inTheWay, installShots, readPicture, recordCrossing, roadLine, standSun, watchArrive, watchLeave } from './drive-on.mjs'
-import { between, describeParts, heightsVerdict, installProbe, watchHeights, watchWork } from './probe.mjs'
+import { askedAhead, between, describeHold, describeParts, heightsVerdict, installProbe, longestFrame, watchHeights, watchWork } from './probe.mjs'
 
 const nexusUrl = process.env.NEXUS_URL
 const out = path.resolve(process.argv.slice(2).find(a => !a.startsWith('--')) ?? process.env.NEXUS_OUT ?? 'first-drive')
@@ -114,6 +118,8 @@ const DAY = { up: [20, 62], hours: [15, 9.5, 14, 10.5, 12, 16, 8, 17, 7, 18, 6, 
 const NIGHT = { ...DAY, up: [-62, -20], hours: [0, 22, 2, 20, 4, 18, 6, 16, 8, 14, 10, 12] }
 const DRIVE_LIMIT_MS = 180000
 const HOLD_LIMIT_MS = 30000
+/** How long after the world is on show its frames are still judged: what nobody waited for comes in here. */
+const AFTER_MS = 10000
 // The hold's own limit, the dissolve and what is watched after it, with room for a slow machine.
 const DRIVE_ON_LIMIT_MS = 40000
 const PICTURE_WAIT_MS = 25000
@@ -575,6 +581,14 @@ try {
   result.sunAfter = await sunUp()
   result.end = await page.evaluate(tick, 'release')
 
+  /** Whether the picture moved all through the hold, and for ten seconds after the world came on show, or as many of them as have passed. */
+  async function moved({ startedAt, released, drove }) {
+    const shown = startedAt + (drove?.shown ?? released), now = await page.evaluate(() => window.__archProbe.now()), afterMs = Math.min(AFTER_MS, now - shown)
+    const longest = (from, to) => page.evaluate(longestFrame, { from, to })
+    result.moved = { hold: { startedAt, released }, held: await longest(startedAt, startedAt + released), after: await longest(shown, shown + afterMs), afterMs, ahead: await page.evaluate(askedAhead) }
+    return describeHold(result.moved)
+  }
+
   /** The last five seconds of the way in, up to the plane. */
   async function approached(startedAt) {
     const length = 5000
@@ -615,7 +629,7 @@ try {
       if (cdp) await saveProfile(cdp)
       const { startedAt, released, drove } = last.lastHold
       const stretch = async (name, from, to) => describeParts(name, await page.evaluate(between, { from: startedAt + from, to: startedAt + to }), to - from)
-      result.partLines = [await approached(startedAt), ...await stretch('HOLD-PART', 0, released)]
+      result.partLines = [await approached(startedAt), ...await moved(last.lastHold), ...await stretch('HOLD-PART', 0, released)]
       if (drove) result.partLines.push(...await stretch('ON-PART', released, drove.shown), ...(await stretch('AFTER-PART', drove.shown, drove.shown + 2500)).filter(line => line.includes(' pipelines') || line.includes(' frames')))
       return
     }
@@ -637,10 +651,13 @@ try {
     result.after = []
     const until = Date.now() + 2500
     while (Date.now() < until) { const at = await page.evaluate(tick, 'look'); result.after.push({ t: Date.now(), pos: at.pos, vy: at.vy, speed: at.speed, front: at.front, side: at.side }); await sleep(40) }
-    await frame('far-2s')
+    // The shaders nobody waited for come in here. A screenshot stops the page, so it is taken after.
+    await sleep(AFTER_MS - 2500)
+    const movedLines = await moved(last.lastHold)
+    await frame('far-10s')
     const parts = await page.evaluate(between, { from: last.lastHold.startedAt, to: last.lastHold.startedAt + last.lastHold.released })
     result.holdParts = { ...parts, pipelines: parts.pipelines.slice(0, 600), modules: parts.modules.length }
-    result.partLines = [await approached(last.lastHold.startedAt), ...describeParts('HOLD-PART', parts, last.lastHold.released)]
+    result.partLines = [await approached(last.lastHold.startedAt), ...movedLines, ...describeParts('HOLD-PART', parts, last.lastHold.released)]
     // Pipelines the game still builds once the driver has control again are built in view.
     const later = await page.evaluate(between, { from: last.lastHold.startedAt + last.lastHold.released, to: last.lastHold.startedAt + last.lastHold.released + 2500 })
     result.partLines.push(...describeParts('AFTER-PART', later, 2500).filter(line => line.includes(' pipelines') || line.includes(' frames')))
@@ -666,7 +683,7 @@ try {
       console.log(wrong ? `ON real deck: NO STILL, ${wrong}` : 'ON real deck: put back by the test where it was let go, and driven off it again for deck-0.6s')
     }
     await savePictures(page, record.leftAt)
-    if (!failures.length) console.log('PASS the vehicle was let go behind the picture, and nothing but physics moved it until the world was on show')
+    if (!failures.length) console.log(record.leftAt === null ? 'PASS nobody is let go early into this world: the vehicle was held until it was on show, came out as it went in, and nothing but physics moved it for 2.5 s after' : 'PASS the vehicle was let go behind the picture, and nothing but physics moved it until the world was on show')
   }
 
   /** The page's own work, and the functions that took most of it. */

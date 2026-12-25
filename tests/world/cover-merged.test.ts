@@ -100,6 +100,32 @@ describe('merged ground cover draw', () => {
     } finally { cover.dispose() }
   })
 
+  // A crossing takes up the next world's settings before its ground is there. The cover was then planted whole in the
+  // driver's own frame, on the ground that was going, and once more in one frame when the new ground was in (#993).
+  it('leaves a world that is being rebuilt alone, and is then planted a piece at a time to the same plants', () => {
+    const once = coverAt(true)
+    let rebuilding = true
+    const cover = new GroundCover(new THREE.Scene(), sampler, once.camera, () => 1, null, undefined, true, () => rebuilding)
+    try {
+      const batches = () => (cover as unknown as { layers: LayerView[] }).layers.filter((l) => l.kind !== 'motes').flatMap((l) => l.allBatches)
+      const group = cover.mergedDraw!.mesh.parent!
+      cover.update()
+      expect(plantsOf(batches())).toEqual([])
+      expect(group.visible).toBe(false)
+      cover.rebuild()
+      cover.sliceMs = 0
+      let pieces = 0
+      for (const _ of cover.slowSteps()) pieces++
+      expect(pieces).toBeGreaterThan(1)
+      expect(cover.stats().settled).toBe(true)
+      rebuilding = false
+      cover.sliceMs = Infinity
+      cover.update()
+      expect(group.visible).toBe(true)
+      expect(plantsOf(batches())).toEqual(plantsOf(once.batches))
+    } finally { cover.dispose(); once.cover.dispose() }
+  }, 30_000)
+
   // The camera jumps to the spawn pad behind the entry cover. Layers still empty at the covered draw
   // grew in during play, and the first to need a shader had it built in view (#1045).
   it('draws every plant in a covered draw after the camera has jumped', () => {

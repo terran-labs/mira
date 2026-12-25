@@ -107,12 +107,13 @@ function projectAt(
   longitude?: number,
   /** Every other planet and moon, drawn by the sky or not (surfaceWorlds). */
   everyWorld = false,
+  /** Whether that world's sky has its neighbour planets: this world's own setting, or another's for a view of it from here (the arch). */
+  wide = skyNeighbourWorlds.value > 0,
 ) {
   const observer = model.paths[index]
   const spin = spinForSolarHour(position, hour)
   const scale = celestialScale.value
   const out: { id: string | undefined; direction: Vec3; radius: number; orbitalRadius: number; parent: boolean; kind?: CelestialKind; light: Vec3; phase: number; color: number; spin?: number }[] = []
-  const wide = skyNeighbourWorlds.value > 0
   const related = everyWorld ? undefined : (wide ? model.proximate : undefined)?.[index] ?? model.neighbors?.[index]
   const count = related ? related.length : model.paths.length
   // The sky draws at most MAX_CELESTIAL_BODIES; a chart of every world (surfaceWorlds) is not capped.
@@ -205,8 +206,8 @@ export function spinForSolarHour(position: readonly [number, number, number], ho
   return (planetSolarHour(position, 0) - hour) * Math.PI / 12
 }
 /** The sky over one spot: `hour` is its local solar hour, `longitude` (radians) where it is on the world. */
-export function surfaceSky(recipe: string, time: number, hour: number, latitude: number, azimuth: number, sun: Vec3, longitude = 0) {
-  return surfaceBodies(recipe, time, hour, latitude, azimuth, sun, longitude, false)
+export function surfaceSky(recipe: string, time: number, hour: number, latitude: number, azimuth: number, sun: Vec3, longitude = 0, neighbours = skyNeighbourWorlds.value > 0) {
+  return surfaceBodies(recipe, time, hour, latitude, azimuth, sun, longitude, false, neighbours)
 }
 /**
  * Every other planet and moon of the system as it stands over a world's surface, whether the sky
@@ -217,7 +218,7 @@ export function surfaceSky(recipe: string, time: number, hour: number, latitude:
 export function surfaceWorlds(recipe: string, time: number, hour: number, latitude: number, azimuth: number, sun: Vec3, longitude = 0) {
   return surfaceBodies(recipe, time, hour, latitude, azimuth, sun, longitude, true)
 }
-function surfaceBodies(recipe: string, time: number, hour: number, latitude: number, azimuth: number, sun: Vec3, longitude: number, everyWorld: boolean) {
+function surfaceBodies(recipe: string, time: number, hour: number, latitude: number, azimuth: number, sun: Vec3, longitude: number, everyWorld: boolean, neighbours = skyNeighbourWorlds.value > 0) {
   // The chain moves the planets: a system made under the other setting is made again.
   if (system && system.resonant !== lobbyResonantOrbits.value) system = celestialSystem(systemBodies ?? system.bodies)
   system ??= celestialSystem(PLANETS.map(p => ({ ...(p.body ?? ORDINARY_BODY), id: p.id, color: p.swatch[0] })))
@@ -235,5 +236,5 @@ function surfaceBodies(recipe: string, time: number, hour: number, latitude: num
   const orbitTime = seasonOrbitTime(time, seasonal, recipe)
   const position = path.positionAt(time, orbitTime)
   sunDirection(hour, latitude, azimuth, sun, seasonsOn() ? solarDeclination(seasonal.positionAt(orbitTime)) : 0)
-  return projectAt(system, index, position, time, hour, latitude, azimuth, orbitTime, longitude, everyWorld)
+  return projectAt(system, index, position, time, hour, latitude, azimuth, orbitTime, longitude, everyWorld, neighbours)
 }

@@ -32,7 +32,7 @@ import type { FloraPick, SpawnPoint, Terrain, TerrainLandmark, TerrainRenderQual
 import { LANDMARK_DEFAULT_COLORS } from '../../../shared/mapParams'
 import { recipeIdForLook } from '../../../shared/recipes'
 import { archClearingDiscs, withoutArchPlants } from '../arch/archClearing'
-import { type ArchSea, archGroundOf, archHeading, archSite } from '../arch/archLayout'
+import { type ArchGround, type ArchSea, archGroundOf, archHeading, archSite, archSiteSteps } from '../arch/archLayout'
 import type { ArchSite } from '../arch/contract'
 import { worldArch } from '../arch/params'
 import type { UnseenSolids } from '../arch/unseenSolids'
@@ -129,6 +129,8 @@ import { coniferDeepCrowns } from './conifers/coniferForest'
 
 /** How long a rebuild waits for the tree prep worker before planting without it. */
 const CONIFER_PREP_WAIT_MS = 2500
+/** A system that defers what is too slow for one frame, and can do it in steps (`ProceduralTerrain.spreadsSlowWork`). */
+interface SlowSystem { slowSteps(): Iterator<unknown> }
 import { createCast, hasCast, type CastHandle } from '../creatures/cast'
 import { leadsMoveBears } from '../creatures/glacialFauna/habitat'
 import type { WorldPlant } from '../creatures/plantClearance'
@@ -286,6 +288,8 @@ export class ProceduralTerrain implements Terrain {
   /** The terrain's colliders: one heightfield, or chunks with the real-hole trial (caves/realHoles.ts). */
   private colliders: RAPIER.Collider[] = []
   private readonly listeners = new Set<() => void>()
+  /** Steps of the rebuild that belong to others (`buildsWithGround`), by name. */
+  private readonly builders = new Map<string, () => Iterator<unknown>>()
   private readonly unsubscribe: () => void
   private pending = false
   /** A change of weather.lightMap or its dials on its way to the land (weather/skyReach.ts), or null. */
@@ -722,6 +726,7 @@ export class ProceduralTerrain implements Terrain {
       () => (game as { coveredIdle?: boolean }).coveredIdle === true,
       game.world,
       true,
+      this.leavesSlowWork,
     ), 'Lava and sea')
     if (this.volcanics.banksWanted) { this.look.setLavaBanks(); this.clip?.look.setLavaBanks() }
     // Slice the field build across the boot world's first frames.
@@ -736,9 +741,9 @@ export class ProceduralTerrain implements Terrain {
     this.seabed = game.add(new SeabedLife(game.scene, this.sampler, game.camera, game.world, this.look, true), 'Seabed life')
     this.sunken = game.add(new SunkenStructures(game.scene, game.world, this.sampler, game.camera, true), 'Sunken structures')
     this.caveRock = createCaveRock(this.look)
-    this.caves = game.add(new SpringCaves(game.scene, game.world, this.sampler, game.camera, this.look, this.caveRock, true, true), 'Spring caves')
+    this.caves = game.add(new SpringCaves(game.scene, game.world, this.sampler, game.camera, this.look, this.caveRock, true, true, this.leavesSlowWork), 'Spring caves')
     this.arches = game.add(new NaturalArches(game.scene, game.world, this.sampler, game.camera, this.look), 'Natural arches')
-    this.caverns = game.add(new Caverns(game.scene, game.world, this.sampler, game.camera, this.look, this.caveRock, Boolean(game.camera), true, () => this.clip?.look.material ?? null), 'Caverns')
+    this.caverns = game.add(new Caverns(game.scene, game.world, this.sampler, game.camera, this.look, this.caveRock, Boolean(game.camera), true, () => this.clip?.look.material ?? null, this.leavesSlowWork), 'Caverns')
     this.rtin = game.add(new RtinTerrain(game.scene, this.sampler, game.camera as THREE.PerspectiveCamera | undefined,
       () => this.clip?.look.material ?? null, () => this.clip?.field.farReach.value ?? 0,
       () => game.renderer?.domElement?.height ?? 900, () => this.terrainWorker()), 'Far terrain')
@@ -750,7 +755,7 @@ export class ProceduralTerrain implements Terrain {
     this.mireFlora = game.add(new MireFlora(game.scene, this.sampler, game.camera,
       isFloraActive, () => this.grottos.layout(),
       this.plantWaterAt, (x, z) => this.liquidHeightAt(x, z), () => this.sunDirScratch.y, game.world), 'Mire flora')
-    this.biomeFlora = game.add(new BiomeFloraSystem(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null), 'Biome flora')
+    this.biomeFlora = game.add(new BiomeFloraSystem(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null, this.leavesSlowWork), 'Biome flora')
     this.biomeFlora.setRenderer(() => game.renderer)
     this.marsRocks = game.add(new MarsRocks(game.scene, game.world, this.sampler, game.camera, true), 'Mars basalt rocks')
     this.moonMarker = game.add(new MoonMarker(game.scene, game.world, this.sampler, game.camera), 'Moon stone')
@@ -767,6 +772,7 @@ export class ProceduralTerrain implements Terrain {
       this.look,
       () => this.grottos.footprints,
       coverMergeSupported(game.renderer),
+      this.leavesSlowWork,
     ), 'Ground cover')
     // The cover thins under drawn snow (#807), read with the noise backend surfaceAt uses.
     this.cover.snowF16 = () => {
@@ -808,7 +814,7 @@ export class ProceduralTerrain implements Terrain {
         this.ensureWaterLevelMap()
         this.tropicFlora.rebuild()
         // After the rest of a preset or a room's settings, which arrive in the same step.
-        queueMicrotask(() => this.reseatWorldArch())
+        queueMicrotask(() => { void this.reseatWorldArch() })
       }
       // The world arch (#993) reserves ground: trees, rocks and ground cover keep off its plinth and
       // the corridor through it, and that is decided when the world is planted. So turning it on or
@@ -822,7 +828,7 @@ export class ProceduralTerrain implements Terrain {
       this.waterLevelMapVersion = -1
       this.ensureWaterLevelMap()
       this.tropicFlora.syncSeaLevel()
-      this.reseatWorldArch()
+      void this.reseatWorldArch()
     })
   }
 
@@ -1012,7 +1018,21 @@ export class ProceduralTerrain implements Terrain {
   }
 
   /** From a crossing until its world is shown (#993): what its picture does not show is not solid. Null at any other time. */
-  unseen: UnseenSolids | null = null
+  get unseen(): UnseenSolids | null { return this.hides }
+  set unseen(unseen: UnseenSolids | null) {
+    this.hides = unseen
+    if (!unseen || this.hidesUpdates) return
+    this.hidesUpdates = true
+    // These make some of their solids in an update of their own: what a rebuild left for later, or what a sea that moved
+    // calls for. Theirs is wrapped at the first such crossing, so a game without one runs as it always has.
+    const makers: System[] = [this.volcanics, this.monument, this.benthic, this.seabed, this.sunken, this.caves, this.caverns, this.grottos]
+    for (const system of makers) {
+      const update = system.update
+      if (update) system.update = (dt, alpha) => this.unpictured(() => update.call(system, dt, alpha))
+    }
+  }
+  private hides: UnseenSolids | null = null
+  private hidesUpdates = false
   private unpictured(make: () => void): void {
     if (this.unseen) this.unseen.during(make)
     else make()
@@ -1047,6 +1067,8 @@ export class ProceduralTerrain implements Terrain {
   }
   /** Keep the ice with the heightfield's window and the sea level, or remove it. */
   private syncIce(): void {
+    // The next world's sea on this one's ground (#993): leads for a world that never exists, planned in the crossing's own frame.
+    if (this.awaitsGround) return
     const frozen = seaFrozen() && this.data.settings.dry <= 0 && (worldSeaKind.value as number) === 1
     this.syncLeads(frozen)
     const sea = frozen ? seaLevel() : NaN
@@ -1272,6 +1294,56 @@ export class ProceduralTerrain implements Terrain {
    * draw of the frame that asked for it, and the bases the vehicle must meet come down in the same piece.
    */
   stagedAtOnce = false
+  /**
+   * What is too slow for one frame, four systems leave for a covered entry (`System.warmCpuDuringBatch`): the
+   * caverns' far rock, a spring cave, the inland water and lava, the Desert's plants. In a world that changes
+   * without one, each does all of its own in its next frame. While this is true a staged rebuild does it
+   * instead, a piece at a time behind that system's step: for a change behind a cover that is no entry.
+   * The ground cover does as they do, and plants nothing before its new ground is there. The far conifers' pictures
+   * are baked by an entry's covered draws, and here between the frames.
+   */
+  spreadsSlowWork = false
+  /** That cover has gone, and the rebuild under way is the last that spreads its slow work. */
+  private spreadsLast = false
+  /** Asked by those systems. Once the rebuild has ended, what comes up is theirs again. */
+  private readonly leavesSlowWork = (): boolean => this.spreadsSlowWork && !this.ready
+  /**
+   * True from such a change of the settings until its ground is in: they are the next world's already, and
+   * whatever is worked out from both together would be of a world that never exists.
+   */
+  get awaitsGround(): boolean { return this.spreadsSlowWork && (this.pending || (this.building !== 0 && this.groundOf !== this.building)) }
+  /** The staged rebuild whose ground is in. */
+  private groundOf = 0
+  /**
+   * On with such a cover, off as it goes. A rebuild that is not done by then goes on in view as it began, a
+   * piece at a time: finished in one go it would stop the picture for as long as all that is left takes.
+   */
+  spreadSlowWork(on: boolean): void {
+    this.spreadsLast = !on && !this.ready
+    this.spreadsSlowWork = on || this.spreadsLast
+  }
+  private rebuildEnded(): void {
+    if (this.spreadsLast) this.spreadsLast = this.spreadsSlowWork = false
+  }
+  private *slowSteps(name: string, system: SlowSystem): Generator<SliceStep> {
+    if (this.spreadsSlowWork) yield* this.pieces(name, system.slowSteps())
+  }
+  /** What a system waits for it yields, and that is waited for here too. */
+  private *pieces(name: string, steps: Iterator<unknown>): Generator<SliceStep> {
+    try {
+      for (let more = true; more;) {
+        const start = longFrames.start()
+        let wait: unknown
+        // Whoever meets it before it is seen meets nothing: solid and drawn go together here too.
+        try { this.unpictured(() => { const step = steps.next(); more = step.done !== true; wait = step.value }) } catch (error) {
+          // The rest of the world is still to come. What is left of this is the system's own again.
+          console.warn(`Terrain rebuild: ${name} failed`, error)
+          more = false
+        } finally { longFrames.end(`terrain.slow.${name}`, start) }
+        yield wait as SliceStep
+      }
+    } finally { steps.return?.() }
+  }
   /** The rebuild in progress, if any. A newer one supersedes it. */
   private building = 0
   private built: Promise<void> = Promise.resolve()
@@ -1407,6 +1479,7 @@ export class ProceduralTerrain implements Terrain {
       drain(this.rebuildSteps(0))
       this.built = Promise.resolve()
     } finally {
+      this.rebuildEnded()
       longFrames.end('terrain.rebuild', spanStart)
     }
   }
@@ -1429,6 +1502,7 @@ export class ProceduralTerrain implements Terrain {
       .finally(() => {
         if (this.building !== token) return
         this.building = 0
+        this.rebuildEnded()
         // The sea may have moved while the ground was on its way, and the leads with it.
         this.reseatWorldArch()
         this.replanBears()
@@ -1451,6 +1525,7 @@ export class ProceduralTerrain implements Terrain {
     // New ground under the sea: no glide across it, the sea simply stands at the setting.
     this.replacing = true
     try { snapSeaLevel() } finally { this.replacing = false }
+    this.groundOf = token
     const old = this.data
     const ready = this.prepared.get(key)
     if (ready) {
@@ -1498,13 +1573,17 @@ export class ProceduralTerrain implements Terrain {
     }
     stage(ready ? 'adopt worker heights' : 'generate')
     const forest = this.trees.rebuildSteps()
+    // Before the ice, whose leads are planned for one version of the ground: after it they were all planned again in the next step.
+    this.version++
     const colliderStart = longFrames.start()
     try {
       this.unseen?.sleepAll()
       if (this.colliders) for (const c of this.colliders) this.game.world.removeCollider(c, true)
-      this.colliderX = 0
-      this.colliderZ = 0
-      this.colliders = createTerrainColliders(this.game.world, this.data)
+      // A vehicle held for this ground comes out at its ring (#993): made round the world's middle, the ground would be made again round the vehicle in the next step.
+      const [x, , z] = (atOnce && this.worldArchSite()?.pose.p) || [0, 0, 0], { cell } = this.data
+      this.colliderX = Math.round(x / cell) * cell
+      this.colliderZ = Math.round(z / cell) * cell
+      this.colliders = createTerrainColliders(this.game.world, this.data, this.colliderX, this.colliderZ)
       this.unseen?.stopMouths(this.data)
       this.iceDirty = true; this.syncIce()
       // The trunks change with the ground they stand on; the forest is planted further down.
@@ -1513,7 +1592,6 @@ export class ProceduralTerrain implements Terrain {
       longFrames.end('terrain.collider.replace', colliderStart)
     }
     stage('collider')
-    this.version++
     console.info(`terrain regenerated: seed ${this.seed}, ${this.lastGenerateMs.toFixed(0)} ms${ready ? ' off the main thread' : ''}`)
     const listenersStart = longFrames.start()
     try {
@@ -1564,6 +1642,7 @@ export class ProceduralTerrain implements Terrain {
     stage('volcanics')
     yield
     if (superseded()) return
+    for (const step of this.slowSteps('volcanics', this.volcanics)) { yield step; if (superseded()) return }
     mark = performance.now()
     // Build the local water field from the bodies just built, inside the covered rebuild.
     this.waterLevelMapVersion = -1
@@ -1599,23 +1678,23 @@ export class ProceduralTerrain implements Terrain {
     }
     // A system a step, in an order that matters: some read what those before them built. In one piece
     // they held the page for 105 ms on a fast desktop (#993).
-    const scenery: [name: string, build: () => void][] = [
+    const scenery: [name: string, build: () => void, slow?: SlowSystem][] = [
       ['trees', () => { forest.next() }],
       ['monument', () => this.monument.rebuild()],
       ['spawnPad', () => this.spawnPad.rebuild()],
       ['benthic', () => this.benthic.rebuild()],
       ['seabed', () => this.seabed.rebuild()],
       ['sunken', () => this.sunken.rebuild()],
-      ['caves', () => this.caves.rebuild()],
+      ['caves', () => this.caves.rebuild(), this.caves],
       ['arches', () => this.arches.rebuild()],
-      ['caverns', () => this.caverns.rebuild()],
+      ['caverns', () => this.caverns.rebuild(), this.caverns],
       ['rtin', () => this.rtin.rebuild()],
       ['skyAccess', () => this.buildSkyAccess()],
       ['cascadeFerns', () => this.cascadeFerns.rebuild()],
       ['tropicFlora', () => this.tropicFlora.rebuild()],
       ['grottos', () => this.grottos.rebuild()],
       ['mireFlora', () => { this.mireFlora.rebuild(); this.starBlooms = undefined }],
-      ['biomeFlora', () => this.biomeFlora.rebuild()],
+      ['biomeFlora', () => this.biomeFlora.rebuild(), this.biomeFlora],
       ['marsRocks', () => this.marsRocks.rebuild()],
       ['moonMarker', () => this.moonMarker.rebuild()],
       // What bots steer round, if they asked since the ground changed, was kept with the old rocks in it.
@@ -1625,13 +1704,18 @@ export class ProceduralTerrain implements Terrain {
       ['fauna', () => this.refreshFauna()],
       ['marsPebbles', () => this.marsPebbles.rebuild()],
     ]
-    for (const [name, build] of scenery) {
+    for (const [name, build, slow] of scenery) {
       const start = longFrames.start()
       try { this.unpictured(build) } finally { longFrames.end(`terrain.rebuild.${name}`, start) }
       stage(name)
       yield
       if (superseded()) return
+      if (slow) for (const step of this.slowSteps(name, slow)) { yield step; if (superseded()) return }
       mark = performance.now()
+    }
+    for (const [name, steps] of this.builders) {
+      for (const step of this.pieces(name, steps())) { yield step; if (superseded()) return }
+      stage(name)
     }
     const coverStart = longFrames.start()
     try {
@@ -1640,6 +1724,8 @@ export class ProceduralTerrain implements Terrain {
       longFrames.end('terrain.rebuild.cover', coverStart)
     }
     stage('cover')
+    for (const step of this.slowSteps('cover', this.cover)) { yield step; if (superseded()) return }
+    for (const step of this.slowSteps('trees', this.trees)) { yield step; if (superseded()) return }
   }
 
   wrapPosition(p: { x: number; z: number }): boolean {
@@ -2158,10 +2244,12 @@ export class ProceduralTerrain implements Terrain {
   /** See Terrain.mapColourKey: the inputs of mapColourAt's bake, read without baking. */
   mapColourKey(): string {
     const sea = seaLevel(), kind = worldSeaKind.value as number, ice = this.iceTop
-    if (
+    // Another ground is on its way (#993): the map of this one stands until it comes, rather than be baked again with the next world's sea.
+    const awaited = !this.ready && this.version === this.mapColourKeyVer
+    if (!awaited && (
       this.version !== this.mapColourKeyVer || sea !== this.mapColourKeySea
       || kind !== this.mapColourKeyKind || ice !== this.mapColourKeyIce || this.leads.key !== this.mapColourKeyLeads
-    ) {
+    )) {
       this.mapColourKeyVer = this.version; this.mapColourKeySea = sea
       this.mapColourKeyKind = kind; this.mapColourKeyIce = ice; this.mapColourKeyLeads = this.leads.key
       this.mapColourKeyStr = `${this.version}:${sea}:${kind}:${ice}:${this.leads.key}`
@@ -2361,6 +2449,9 @@ export class ProceduralTerrain implements Terrain {
 
   /** The place an arch was found on a world ahead of its rebuild, under everything the search reads. */
   private worldArchFound?: { key: string; site: ArchSite }
+  /** The same, found in play for a sea that has moved. `worldArchSearch` counts those searches: a newer one ends the older. */
+  private worldArchMoved?: { key: string; site: ArchSite }
+  private worldArchSearch = 0
   private static worldArchKey(recipe: string, seed: number, settings: TerrainSettings, sea: ArchSea): string {
     return `${recipe}:${sea.level}:${sea.frozen}:${ProceduralTerrain.key(seed, settings)}`
   }
@@ -2376,13 +2467,14 @@ export class ProceduralTerrain implements Terrain {
   private basesVersion = -1
   /**
    * True while the ground that stands, with its bases, and all that has been set since it was made, is the
-   * world last offered: the one in the far view.
+   * world last offered: the one in the far view. Never on a frozen sea with open leads. The view has that ice
+   * whole, and a driver let go behind it would drive into water they cannot see.
    */
   get worldArchAsOffered(): boolean {
     const found = this.worldArchFound, sea = this.worldArchSeaNow()
     const is = (seed: number, settings: TerrainSettings): boolean =>
       found?.key === ProceduralTerrain.worldArchKey(recipeIdForLook(Math.round(settings.look)) ?? 'volcanic', seed, settings, sea)
-    return !this.pending && this.basesVersion === this.version && !realHoleTrial() && is(this.data.seed, this.data.settings) && is(this.seed, currentTerrainSettings())
+    return !this.pending && this.basesVersion === this.version && !this.leads.tops && !realHoleTrial() && is(this.data.seed, this.data.settings) && is(this.seed, currentTerrainSettings())
   }
 
   /**
@@ -2390,29 +2482,60 @@ export class ProceduralTerrain implements Terrain {
    * seed and the room's sea setting, so every client finds the same site.
    */
   private findWorldArch(sea: ArchSea): ArchSite {
-    const recipe = recipeIdForLook(Math.round(this.data.settings.look)) ?? 'volcanic'
-    const found = this.worldArchFound
+    return this.worldArchKnown(sea) ?? archSite(this.worldArchGround(sea), this.worldArchRecipe(), this.data.seed)
+  }
+  private worldArchRecipe(): string { return recipeIdForLook(Math.round(this.data.settings.look)) ?? 'volcanic' }
+  /** The place already found under everything the search reads: by the far view's worker, or while the sea moved in play. */
+  private worldArchKnown(sea: ArchSea): ArchSite | undefined {
     // A trial of other cave openings changes the ground under the same settings.
-    if (found && !realHoleTrial() && found.key === ProceduralTerrain.worldArchKey(recipe, this.data.seed, this.data.settings, sea)) return found.site
+    if (realHoleTrial()) return undefined
+    const key = ProceduralTerrain.worldArchKey(this.worldArchRecipe(), this.data.seed, this.data.settings, sea)
+    return [this.worldArchFound, this.worldArchMoved].find(found => found?.key === key)?.site
+  }
+  private worldArchGround(sea: ArchSea): ArchGround {
     // Always from the forest as generated: a client that cleared its trees for the arch and one
     // that has not must score the same ground, or they could disagree after the sea moves.
-    const data = this.worldArchTrees && this.worldArchTrees !== this.data.trees ? { ...this.data, trees: this.worldArchTrees } : this.data
-    return archSite(archGroundOf(data, sea), recipe, this.data.seed)
+    return archGroundOf(this.worldArchTrees && this.worldArchTrees !== this.data.trees ? { ...this.data, trees: this.worldArchTrees } : this.data, sea)
   }
 
   /**
    * The sea has come to rest at another level, frozen or thawed. Where the arch would now stand
    * somewhere else, rebuild the world with it there: a player who joins later finds it there, and
-   * two players in one world must drive at one arch.
+   * two players in one world must drive at one arch. The place is looked for a little a frame: whoever is
+   * driving meanwhile must not feel a host's hand on the sea.
    */
-  private reseatWorldArch(): void {
-    const stands = this.worldArchSite()
+  private async reseatWorldArch(): Promise<void> {
     // A rebuild on its way seats the arch by the sea it finds.
-    if (!stands || this.disposed || this.pending || this.replacing || this.building !== 0) return
+    const settled = (): boolean => this.worldArchSite() !== null && !this.disposed && !this.pending && !this.replacing && this.building === 0
+    if (!settled()) return
     const sea = this.worldArchSeaNow(), was = this.worldArchSea
     if (was && was.level === sea.level && was.frozen === sea.frozen) return
     this.worldArchSea = sea
-    const site = this.findWorldArch(sea)
+    const { data } = this, search = ++this.worldArchSearch, over = (): boolean => search !== this.worldArchSearch || data !== this.data || !settled()
+    let site = this.worldArchKnown(sea)
+    if (!site) {
+      try {
+        const steps = archSiteSteps(this.worldArchGround(sea), this.worldArchRecipe(), data.seed)
+        const job = function* (): Generator<void> {
+          for (;;) {
+            // The sea has moved again, or this ground is on its way out.
+            if (over()) return
+            const step = steps.next()
+            if (step.done) { site = step.value.site; return }
+            yield
+          }
+        }
+        await runSliced(job(), 3)
+      } catch (error) {
+        console.warn('World arch: the look for its place in this sea failed', error)
+        // The next time the sea comes to rest it is looked for again.
+        if (search === this.worldArchSearch) this.worldArchSea = was
+      }
+      if (over() || !site) return
+      // For the rebuild, which would look for it again in one piece.
+      if (!realHoleTrial()) this.worldArchMoved = { key: ProceduralTerrain.worldArchKey(this.worldArchRecipe(), data.seed, data.settings, sea), site }
+    }
+    const stands = this.worldArchSite()!
     if (site.wet !== stands.wet || site.pose.p.some((v, i) => v !== stands.pose.p[i]) || site.pose.n.some((v, i) => v !== stands.pose.n[i])) this.queueRebuild()
   }
 
@@ -2910,6 +3033,11 @@ export class ProceduralTerrain implements Terrain {
     return () => this.listeners.delete(listener)
   }
 
+  buildsWithGround(name: string, steps: () => Iterator<unknown>): () => void {
+    this.builders.set(name, steps)
+    return () => { if (this.builders.get(name) === steps) this.builders.delete(name) }
+  }
+
   dispose(): void {
     this.disposed = true
     this.starBlooms?.dispose()
@@ -2948,6 +3076,7 @@ export class ProceduralTerrain implements Terrain {
     this.game.remove(this.marsPebbles)
     this.game.remove(this.cover)
     this.listeners.clear()
+    this.builders.clear()
     this.game.scene.remove(this.meshes.group)
     this.meshes.dispose()
     this.clip?.look.dispose()
