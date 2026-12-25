@@ -109,6 +109,9 @@ fi
 # to production, so it needs an explicit reason (a recorded exception from the Foreman).
 if [ -z "$MODE" ] || [ "$MODE" = "--immediate" ]; then
   [ -n "${MIRA_DIRECT_RELEASE:-}" ] || { echo "release.sh: production releases go through --beta, then --promote with the owner's approval (ops/RELEASE.md). Set MIRA_DIRECT_RELEASE=<reason> only on the Foreman's explicit word." >&2; exit 2; }
+  # A direct release freezes a new build in this run, so no receipt from the M5 can exist for it.
+  # The owner's rule holds here too: the checks run on this machine only for a named reason.
+  [ -n "${MIRA_PRODUCTION_TIER_ON_MAC:-}" ] || { echo "release.sh: a direct release would run the production checks on this machine, and they always run on the M5 (ops/RELEASE.md). Ship a beta and promote it, or name MIRA_PRODUCTION_TIER_ON_MAC=<reason> on the coordinator's word." >&2; exit 2; }
 fi
 STUB="${MIRA_RELEASE_STUB:-}"; [ -z "$DRY" ] || STUB=""
 # Served locally (a dry run or a stub) there is no R2, so the frozen checks look at this release alone.
@@ -299,6 +302,7 @@ fi
 # unit suite, smoke tests and public checks, and first waits (at most ten minutes, before the deploy, never
 # after it) for one already running; typechecks and named unit tests go on. Never fails a release.
 machine() { [ -z "${MIRA_RELEASE_SLOT:-}" ] || python3 tools/heavy.py phase "$1" || true; }
+_tier_m5=""
 
 if [ -n "$BETA" ] && [ -z "$RESUME" ]; then
   # On 24 December 2026 a test that needs 5 s ran past its 60 s limit beside other jobs, load 72.
@@ -319,6 +323,24 @@ if [ -n "$RESUME" ]; then
 elif [ -n "$PROMOTE" ]; then
   # No build: the beta's frozen copy, its versions list and its .assetsignore as they were shipped.
   ID="$PROMOTE_ID"
+  # Everything that can refuse this promotion is asked first, so a refusal leaves nothing changed
+  # (#1103): ../Syn3h-stable/current still names what production serves.
+  FINGERPRINT="$(node tools/frozen-fingerprint.mjs hash "$DEST")" || fail "could not fingerprint $DEST"
+  echo "Fingerprint: $FINGERPRINT"
+  _tested="$(awk -F '\t' -v id="$PROMOTE_ID" '$5 == id { f = $6 } END { print f }' release-notes/betas.tsv)"
+  [ -n "$_tested" ] || fail "release-notes/betas.tsv has no fingerprint for $PROMOTE_ID: it cannot be shown to be what the owner tested"
+  [ "$_tested" = "$FINGERPRINT" ] || fail "$PROMOTE_ID changed since it shipped as a beta (fingerprint $_tested then, $FINGERPRINT now): nothing promoted. Ship a new beta."
+  echo "Fingerprint matches the beta the owner tested."
+  # The owner, 24 December 2026: "Production checks always run on your M5." A promotion reads the
+  # receipt carried from there, which names the bytes of the copy it was made on, and runs none of
+  # the checks on this machine unless MIRA_PRODUCTION_TIER_ON_MAC names a reason.
+  if [ -z "${MIRA_PRODUCTION_TIER_ON_MAC:-}" ]; then
+    _tier_m5=1
+    [ -z "${MIRA_TIER_FORCE:-}" ] || fail "MIRA_TIER_FORCE=1 discards a receipt, and a promotion only reads the one made on the M5: make a new receipt there, or name MIRA_PRODUCTION_TIER_ON_MAC=<reason> to run the checks here"
+    run_tier production --frozen "$DEST" --fingerprint "$FINGERPRINT" --receipt "../Syn3h-stable/tiers/$ID.json" --require-receipt
+  else
+    echo "The production checks will run on this machine (MIRA_PRODUCTION_TIER_ON_MAC=$MIRA_PRODUCTION_TIER_ON_MAC)."
+  fi
   ln -sfn "$ID" ../Syn3h-stable/current
   echo "Promoting the frozen copy $ID ($CALVER, $MILESTONE $COMMIT) unchanged; approved as \"$APPROVAL\""
 else
@@ -338,19 +360,13 @@ printf '*.map\n' > "$DEST/dist/.assetsignore"
 node tools/frozen-versions.mjs prepare "$DEST" "$CALVER" || fail "could not prepare the frozen versions list"
 fi
 echo "Frozen copy: $DEST"
-if [ -n "$BETA" ] || [ -n "$PROMOTE" ] || [ -n "${MIRA_DIRECT_RELEASE:-}" ]; then
+if [ -z "$PROMOTE" ] && { [ -n "$BETA" ] || [ -n "${MIRA_DIRECT_RELEASE:-}" ]; }; then
   FINGERPRINT="$(node tools/frozen-fingerprint.mjs hash "$DEST")" || fail "could not fingerprint $DEST"
   echo "Fingerprint: $FINGERPRINT"
 fi
 if [ -n "$RESUME" ]; then
   [ "$RESUME_FP" = "$FINGERPRINT" ] || fail "$RESUME_ID fingerprints as $FINGERPRINT, not the $RESUME_FP it was deployed with: nothing resumed"
   echo "Fingerprint matches the copy deployed to staging."
-fi
-if [ -n "$PROMOTE" ]; then
-  _tested="$(awk -F '\t' -v id="$PROMOTE_ID" '$5 == id { f = $6 } END { print f }' release-notes/betas.tsv)"
-  [ -n "$_tested" ] || fail "release-notes/betas.tsv has no fingerprint for $PROMOTE_ID: it cannot be shown to be what the owner tested"
-  [ "$_tested" = "$FINGERPRINT" ] || fail "$PROMOTE_ID changed since it shipped as a beta (fingerprint $_tested then, $FINGERPRINT now): nothing promoted. Ship a new beta."
-  echo "Fingerprint matches the beta the owner tested."
 fi
 # Secrets, before any deploy. A beta needs them on staging (it deploys there) and only warns about
 # production, which gets a new secret in the same minute as the promote (setting one redeploys the
@@ -641,15 +657,14 @@ else
       node tools/release-tiers.mjs browser-core --commit "$COMMIT_FULL" --result "../Syn3h-stable/tiers/browser-core-$COMMIT_FULL.json" \
         || fail "the core browser checks failed (production untouched)"
     fi
-    # The owner, 24 December 2026: "Production checks always run on your M5." A promotion reads the
-    # receipt carried from there and runs none of them on this machine, unless
-    # MIRA_PRODUCTION_TIER_ON_MAC names a reason.
-    _tier_m5=""
-    [ -n "$PROMOTE" ] && [ -z "${MIRA_PRODUCTION_TIER_ON_MAC:-}" ] && _tier_m5="--require-receipt"
-    if [ -n "${MIRA_TIER_FORCE:-}" ] && [ -z "$_tier_m5" ]; then
+    # A promotion without MIRA_PRODUCTION_TIER_ON_MAC has read the M5's receipt already, before
+    # anything was changed (the Freeze step above).
+    if [ -n "$_tier_m5" ]; then
+      :
+    elif [ -n "${MIRA_TIER_FORCE:-}" ]; then
       run_tier production --frozen "$DEST" --fingerprint "${FINGERPRINT:-}" --receipt "$_tier_receipt" --force
     else
-      run_tier production --frozen "$DEST" --fingerprint "${FINGERPRINT:-}" --receipt "$_tier_receipt" $_tier_m5
+      run_tier production --frozen "$DEST" --fingerprint "${FINGERPRINT:-}" --receipt "$_tier_receipt"
     fi
   fi
   # --- Deploy ---------------------------------------------------------------------------------

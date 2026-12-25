@@ -50,8 +50,12 @@ shared heavy slots, not the unit suite, were what made releases slow.
   `tools/quality-frame-cost.mjs` fails on an uncaught page error or a WebGL error at any of the
   six levels, on WebGPU and WebGL 2, and nothing else in the tier draws Low or Ultra. So the
   tool's error verdict stays a required check before the receipt: it passes when the tool ends
-  well having drawn all six levels on both backends. The timings from the same run are saved and
-  reported and never fail anything. A run taken while the one-minute load was above the
+  well having drawn all six levels on both backends. A WebGL error left by the change to a
+  level, where that level's materials are built, fails it too (the coordinator, 24 December
+  2026): the tool prints it and still ends well, so the tier reads the line. The timings from
+  the same run are saved and reported and never fail anything. Timings kept from a stopped run
+  say so, with that run's time and machine, in the report line and under the table for the
+  release notes. A run taken while the one-minute load was above the
   machine's core count still reads unmeasured for the timings, while its error verdict stands.
 - **Reports after a passing production tier.** After the receipt is written, and never part of
   the verdict: the frame cost timings (`frame-cost-timings`, from the check's own run;
@@ -82,9 +86,28 @@ and carried to the release machine:
 3. Carry `<id>.json`, and `<id>.json.frame-cost.md` when there is one, to
    `../Syn3h-stable/tiers/` on the release machine.
 
-`tools/release.sh --promote` reads that receipt and runs none of the checks itself: without a
-receipt that matches the frozen id and fingerprint it stops before the deploy and prints these
-lines. `MIRA_PRODUCTION_TIER_ON_MAC=<reason>` runs the tier on the release machine instead.
+`tools/release.sh --promote` reads that receipt and runs none of the checks itself. It reads it
+first, straight after the fingerprint is compared with the beta's and before
+`../Syn3h-stable/current` is moved, so a promotion that stops for a missing receipt leaves
+nothing changed, and prints these lines. `MIRA_PRODUCTION_TIER_ON_MAC=<reason>` runs the tier on
+the release machine instead, prints the reason, and needs the coordinator's word each time. A
+direct release (`MIRA_DIRECT_RELEASE`) freezes a new build in the same run, so no receipt from
+the M5 can exist for it: it is refused at the start without the same named reason.
+`MIRA_TIER_FORCE=1` on a promotion that reads a receipt is refused in words: a new receipt is
+made on the M5.
+
+**A receipt describes bytes, not a claim.** The fingerprint is given to the tier on the command
+line, and it cannot be recomputed on the M5: it bundles the Worker with the release checkout's
+`node_modules`. So the tier hashes what it tests, one sha256 over every file of the frozen copy
+outside `node_modules` and dot folders, before the first check and again before the receipt,
+and writes it into the receipt and the progress file. The promotion hashes the copy it is about
+to ship the same way and refuses a receipt made on other bytes, saying which top-level part
+differs or is missing. A copy with one changed byte gets no promotion.
+
+**The tools that made a receipt.** A receipt made by tools at a commit the release checkout does
+not have is refused. When files that make the checks (`tools/`, `tests/ui`,
+`ops/browser-core.json`) differ between that commit and the release checkout, the promotion
+prints a `LOOK` line naming the commit and the files; it does not refuse.
 
 `tools/release-tiers.mjs` runs these tiers directly and fails on any short result-line count.
 `tools/release.sh --beta` runs the beta tier before freezing and summarizes live staging/beta
@@ -99,14 +122,15 @@ check the browser and its build as the browser reports itself. The tier refuses 
 receipt run from a checkout with changed tracked files, and writes no receipt if the checkout
 changed while the checks ran. It also refuses a receipt run whose settings change what the
 checks do (`--switch-levels`, `MIRA_PROBE_GFX`, `MIRA_PROBE_PLANET`, `MIRA_PROBE_BACKENDS`,
-`MIRA_PROBE_DROP`). A browser that is a headless shell, or anything other than
+`MIRA_PROBE_DROP`, `MIRA_FRAME_COST_PARAMS`, `MIRA_FRAME_COST_SKY`). A browser that is a headless shell, or anything other than
 installed Chrome where a check asked for channel `chrome`, is recorded and printed as
 `SUBSTITUTED BROWSER`; it is never refused on its name. A receipt written before 24 December
 2026 does not say what ran it and is not reused: the tier says so and runs the checks again.
 
 **A stopped promotion resumes.** Each check's pass is saved as it happens in
 `../Syn3h-stable/tiers/<id>.json.progress`. A rerun keeps a saved pass only for the same frozen
-id and fingerprint, the same commit of an unmodified checkout and the same browser builds, and
+id and fingerprint, the same bytes of the copy, the same machine, the same commit of an
+unmodified checkout and the same browser builds, and
 runs the rest; anything else runs again. The checkout is looked at again before every save, and
 nothing more is saved once a tracked file has changed or the commit has moved. A pass made with
 one of the settings above is never saved. `--only <check>` runs that check again whatever was

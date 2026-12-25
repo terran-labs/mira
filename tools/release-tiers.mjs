@@ -23,11 +23,11 @@
  */
 import './lib/legacy-env.mjs'
 import { spawn, spawnSync } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { createHash, randomBytes } from 'node:crypto'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { availableParallelism, hostname, loadavg } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { serveStable } from './serve-stable.mjs'
 import { substitutedBrowserNote } from './lib/browser-build.mjs'
@@ -417,7 +417,7 @@ export function parsePublicCheck(output, exitCode = 0, { minChecks = 7 } = {}) {
  * browser-core count. A receipt written before RECEIPT_FORMAT 2 is refused in plain words: it
  * cannot say which browser or which checkout produced it, so its checks run again.
  */
-export function validateProductionReceipt(receipt, { id, fingerprint = '', expectedBrowserChecks }) {
+export function validateProductionReceipt(receipt, { id, fingerprint = '', expectedBrowserChecks, content }) {
   if (!receipt || typeof receipt !== 'object') return { valid: false, reason: 'missing or malformed receipt' }
   if (receipt.tier !== 'production' || receipt.passed !== true) return { valid: false, reason: 'receipt is not a passing production run' }
   if (receipt.format !== RECEIPT_FORMAT) {
@@ -426,6 +426,12 @@ export function validateProductionReceipt(receipt, { id, fingerprint = '', expec
   if (id && receipt.id !== id) return { valid: false, reason: `receipt id ${receipt.id} != ${id}` }
   if (fingerprint && receipt.fingerprint !== fingerprint) {
     return { valid: false, reason: `fingerprint changed (${receipt.fingerprint} != ${fingerprint})` }
+  }
+  // The fingerprint above is only what the run was told. This is what it read: the hash of the
+  // copy the checks ran on, which must be the hash of the copy being promoted.
+  if (!receipt.content?.hash) return { valid: false, reason: 'receipt does not record the bytes the checks ran on' }
+  if (content && receipt.content.hash !== content.hash) {
+    return { valid: false, reason: `the frozen copy here is not the copy the checks ran on (${describeContentDifference(receipt.content, content)})` }
   }
   if (!receipt.ranBy?.toolsCommit || receipt.ranBy.unmodified !== true) {
     return { valid: false, reason: 'receipt does not record an unmodified checkout' }
@@ -466,9 +472,67 @@ export function browsersOfScript(source) {
   return [...names].sort()
 }
 
-/** Whether a saved check was run by what would run it now: same commit of the tools, unmodified, same browser builds. */
+/**
+ * One sha256 over every file of a frozen copy that the checks read: everything outside
+ * node_modules (a link to another checkout) and outside dot folders (.wrangler is written by the
+ * checks themselves). `parts` holds one hash per top-level name, so a difference can say where.
+ * This, not the fingerprint on the command line, ties a receipt to bytes (#1103, review): the
+ * fingerprint needs wrangler and the release checkout's node_modules, so a copy on another
+ * machine cannot recompute it, and without this a cut short or edited copy got a valid receipt.
+ */
+export function hashFrozenCopy(dir) {
+  const all = createHash('sha256')
+  const parts = {}
+  let files = 0
+  const walk = (folder, part) => {
+    for (const entry of readdirSync(folder, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+      if (entry.name.startsWith('.') && folder === dir) continue
+      if (entry.name === 'node_modules' || entry.isSymbolicLink()) continue
+      const path = join(folder, entry.name)
+      const top = part ?? entry.name
+      if (entry.isDirectory()) { walk(path, top); continue }
+      if (!entry.isFile()) continue
+      const line = `${relative(dir, path)}\0${createHash('sha256').update(readFileSync(path)).digest('hex')}\n`
+      all.update(line)
+      parts[top] = (parts[top] ?? createHash('sha256')).update(line)
+      files += 1
+    }
+  }
+  walk(dir, null)
+  return { hash: all.digest('hex'), files, parts: Object.fromEntries(Object.entries(parts).map(([name, h]) => [name, h.digest('hex').slice(0, 16)])) }
+}
+
+/** Where two hashes of a frozen copy part ways, by top-level name. */
+export function describeContentDifference(was, now) {
+  const names = [...new Set([...Object.keys(was?.parts ?? {}), ...Object.keys(now?.parts ?? {})])].sort()
+  const differing = names.filter((name) => was?.parts?.[name] !== now?.parts?.[name])
+  const where = differing.map((name) => (now?.parts?.[name] === undefined ? `${name} is missing here` : was?.parts?.[name] === undefined ? `${name} is only here` : `${name} differs`))
+  return `${where.join(', ') || 'the hashes differ'}; ${was?.files ?? '?'} files then, ${now?.files ?? '?'} here`
+}
+
+/**
+ * What to say about the tools that made a receipt, read in the checkout that is about to trust it
+ * (#1103, review): a receipt from a checkout this repository has never seen is refused, and one
+ * whose check-making files (tools/, tests/ui, ops/browser-core.json) differ from this checkout's
+ * gets a LOOK line that names the commit and the files.
+ */
+export function receiptTools(receipt, dir = REPO_ROOT) {
+  const commit = String(receipt?.ranBy?.toolsCommit ?? '')
+  const git = (...args) => spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8' })
+  if (!/^[0-9a-f]{7,40}$/.test(commit) || git('cat-file', '-e', `${commit}^{commit}`).status !== 0) {
+    return { ok: false, reason: `the tools that made it are at ${commit.slice(0, 9) || 'an unrecorded commit'}, which this repository does not have` }
+  }
+  const diff = git('diff', '--name-only', commit, 'HEAD', '--', 'tools', 'tests/ui', 'ops/browser-core.json')
+  const changed = diff.status === 0 ? diff.stdout.split('\n').filter(Boolean) : ['(could not be compared)']
+  if (!changed.length) return { ok: true, look: '' }
+  return { ok: true, look: `  LOOK  receipt tools          made by the tools at ${commit.slice(0, 9)}; ${changed.length} file${changed.length > 1 ? 's' : ''} that make the checks differ from this checkout: ${changed.slice(0, 5).join(', ')}${changed.length > 5 ? ', ...' : ''}` }
+}
+
+/** Whether a saved check was run by what would run it now: same machine, same commit of the tools, unmodified, same browser builds. */
 function sameRunner(was, now) {
   if (!was || was.unmodified !== true || now?.unmodified !== true) return false
+  // A progress file carried to another machine must not end in a receipt that names that machine.
+  if (!was.host || was.host !== now.host) return false
   if (!was.toolsCommit || was.toolsCommit !== now.toolsCommit) return false
   const used = Object.entries(was.browsers ?? {})
   return used.length > 0 && used.every(([name, build]) => Boolean(build) && now.browsers?.[name] === build)
@@ -477,13 +541,15 @@ function sameRunner(was, now) {
 /**
  * The checks a rerun may take from a stopped run's progress file instead of running them again.
  * A saved pass counts only for the same frozen id and the same fingerprint (never an empty one),
- * run from the same commit of an unmodified checkout, by the same browser builds. Anything else
+ * on the same bytes of the copy (hashFrozenCopy), on the same machine, run from the same commit
+ * of an unmodified checkout, by the same browser builds. Anything else
  * runs again: a pass kept across fingerprints would promote bytes nobody checked.
  * The core browser checks are never kept here; they are read from their own saved result each time.
  */
-export function reusableChecks(progress, { id, fingerprint, ranBy }) {
+export function reusableChecks(progress, { id, fingerprint, ranBy, content }) {
   const kept = new Map()
   if (!progress || progress.tier !== 'production' || progress.format !== RECEIPT_FORMAT) return kept
+  if (!content?.hash || progress.content?.hash !== content.hash) return kept
   if (!fingerprint || progress.fingerprint !== fingerprint || !id || progress.id !== id) return kept
   for (const c of Array.isArray(progress.checks) ? progress.checks : []) {
     if (!c || c.ok !== true || !c.counted || c.name === 'browser-core') continue
@@ -598,13 +664,14 @@ export function withinDeadline(timeoutS, env = process.env, nowS = Date.now() / 
 
 /**
  * The settings that make a run something other than the tier as written: fewer switch levels, or
- * a probe pointed at one level, backend or planet. A pass made that way is never saved and never
+ * a probe pointed at one level, backend or planet, or a frame cost run with other parameters or
+ * another camera. A pass made that way is never saved and never
  * becomes a receipt: it would stand for checks that did not run.
  */
 export function nonDefaultSettings(opts, env = process.env) {
   return [
     ...(String(opts.switchLevels || '3') !== '3' ? ['--switch-levels'] : []),
-    ...['MIRA_PROBE_GFX', 'MIRA_PROBE_PLANET', 'MIRA_PROBE_BACKENDS', 'MIRA_PROBE_DROP'].filter((name) => String(env[name] ?? '') !== ''),
+    ...['MIRA_PROBE_GFX', 'MIRA_PROBE_PLANET', 'MIRA_PROBE_BACKENDS', 'MIRA_PROBE_DROP', 'MIRA_FRAME_COST_PARAMS', 'MIRA_FRAME_COST_SKY'].filter((name) => String(env[name] ?? '') !== ''),
   ]
 }
 
@@ -694,7 +761,8 @@ export function browserNotes(checks) {
 /** One report's line under a tier summary: NOTE when it is clean, LOOK when somebody should read it. */
 export function formatReportRow(r) {
   const dur = r.durationS !== undefined ? ` (${r.durationS.toFixed(1)} s)` : ''
-  return `  ${(r.ok ? 'NOTE' : 'LOOK').padEnd(5)} ${r.name.padEnd(22)} ${r.counted}${dur}${r.reason ? `  [${r.reason}]` : ''}  (report only)`
+  const kept = r.kept ? `  [measured ${r.measuredAt ?? 'at an unrecorded time'} on ${r.host ?? 'an unrecorded machine'}, in an earlier run that was stopped]` : ''
+  return `  ${(r.ok ? 'NOTE' : 'LOOK').padEnd(5)} ${r.name.padEnd(22)} ${r.counted}${dur}${r.reason ? `  [${r.reason}]` : ''}${kept}  (report only)`
 }
 
 // --- Process execution & frozen-copy helpers ------------------------------------------------
@@ -971,24 +1039,31 @@ export async function runCaveDriveReport(run, timeoutS = CAVE_REPORT_TIMEOUT_S, 
  * One run of tools/quality-frame-cost.mjs, split into its two halves (#1103).
  *
  *   check    The error verdict, a required check. The tool exits non-zero on an uncaught page
- *            error or a WebGL error at any level, so it passed when the tool ended well and drew
- *            all six levels on both backends. Nothing else in the tier covers Low or Ultra.
+ *            error or a WebGL error at any level, so it passed when the tool ended well, drew
+ *            all six levels on both backends and reported no GL error on the change to one. Nothing else in the tier covers Low or Ultra.
  *   timings  The table, a report that never fails anything. A table with a metric that is not a
  *            number, or taken while the one-minute load was above the machine's core count, is
  *            not a measurement (AGENTS.md, Size the work to the machine): it reads LOOK and
  *            carries no table, while the error verdict of the same run stands.
  *   markdown The table for the release notes, when it is a measurement.
  */
-export function splitFrameCost(stdout, exitCode, { loadBefore, loadAfter, cores }) {
+export function splitFrameCost(stdout, exitCode, { loadBefore, loadAfter, cores, output = '', measuredAt = new Date().toISOString(), host = hostname() }) {
   const p = parseQualityFrameCost(stdout, exitCode)
   const drawn = p.totalRows === 12 && p.webgpuRows === 6 && p.webglRows === 6
-  const clean = exitCode === 0 && drawn
+  // The tool reads a WebGL error left by the change to a level, prints this line and still ends
+  // with 0. That change is where a level's materials are built, so the line fails the check.
+  const onChange = String(output).split('\n').filter((line) => /GL error present before sampling/.test(line))
+  const clean = exitCode === 0 && drawn && !onChange.length
   const check = {
     ok: clean,
     counted: `${p.totalRows}/12 levels drawn, ${clean ? 'no' : 'with a'} page or GL error${clean ? '' : ' or an unfinished run'}`,
-    ...(clean ? {} : { reason: [exitCode !== 0 ? `exit ${exitCode}` : '', drawn ? '' : `expected 6 WebGPU and 6 WebGL 2 rows, saw ${p.webgpuRows} and ${p.webglRows}`].filter(Boolean).join('; ') }),
+    ...(clean ? {} : { reason: [
+      exitCode !== 0 ? `exit ${exitCode}` : '',
+      drawn ? '' : `expected 6 WebGPU and 6 WebGL 2 rows, saw ${p.webgpuRows} and ${p.webglRows}`,
+      onChange.length ? `${onChange.length} GL error${onChange.length > 1 ? 's' : ''} on the change to a level (${onChange[0].trim()})` : '',
+    ].filter(Boolean).join('; ') }),
   }
-  const timings = { name: 'frame-cost-timings', ok: false, counted: p.counted, load: { before: Number(loadBefore.toFixed(1)), after: Number(loadAfter.toFixed(1)), cores } }
+  const timings = { name: 'frame-cost-timings', ok: false, counted: p.counted, measuredAt, host, load: { before: Number(loadBefore.toFixed(1)), after: Number(loadAfter.toFixed(1)), cores } }
   if (!clean) return { check, timings: { ...timings, counted: 'no table', reason: 'the tool did not finish cleanly' }, markdown: '' }
   if (!p.ok) return { check, timings: { ...timings, reason: p.reason }, markdown: '' }
   if (Math.max(loadBefore, loadAfter) > cores) {
@@ -1164,11 +1239,13 @@ async function runBetaTier(opts) {
 }
 
 async function runProductionTier(opts) {
-  const timeout = resolveTierTimeout('production', process.env, { allowShortTimeout: opts.allowShortTimeout })
+  // Reading a receipt takes seconds, so the 5,400 s minimum is for a run of the checks only.
+  const timeout = resolveTierTimeout('production', process.env, { allowShortTimeout: opts.allowShortTimeout || opts.requireReceipt })
   if (!timeout.ok) { console.error(timeout.reason); return 2 }
   process.env.MIRA_HEAVY_TIMEOUT_S = String(timeout.timeoutS)
 
   if (!opts.frozen) { console.error('production tier requires --frozen <dir>'); return 2 }
+  if (opts.requireReceipt && opts.force) { console.error('--force discards the receipt and --require-receipt only reads it: nothing to do. Make a new receipt on the M5 (ops/RELEASE.md).'); return 2 }
   const frozenDir = resolve(opts.frozen)
   const buildJsonPath = join(frozenDir, 'dist/build.json')
   if (!existsSync(buildJsonPath)) { console.error(`missing ${buildJsonPath}`); return 2 }
@@ -1181,12 +1258,17 @@ async function runProductionTier(opts) {
   const receiptPath = opts.receipt ? resolve(opts.receipt) : ''
   const progressPath = receiptPath ? `${receiptPath}.progress` : ''
   const full = !opts.only.length
+  // What this run tests, read from the copy itself before the first check.
+  const content = hashFrozenCopy(frozenDir)
 
   if (receiptPath && !opts.force && full && existsSync(receiptPath)) {
     const saved = readJson(receiptPath)
-    const check = validateProductionReceipt(saved, { id, fingerprint, expectedBrowserChecks })
+    let check = validateProductionReceipt(saved, { id, fingerprint, expectedBrowserChecks, content })
+    const madeBy = check.valid ? receiptTools(saved) : null
+    if (madeBy && !madeBy.ok) check = { valid: false, reason: madeBy.reason }
     if (check.valid) {
       console.log(formatSummary({ ...saved, fromReceipt: true }))
+      if (madeBy.look) console.log(`${madeBy.look}\nREAD BEFORE PROMOTING: the line above.`)
       return 0
     }
     console.log(`Receipt ${receiptPath} is not reused: ${saved ? check.reason : 'it cannot be read'}.${opts.requireReceipt ? '' : ' Running the production tier...'}`)
@@ -1229,7 +1311,7 @@ async function runProductionTier(opts) {
   if (selected.some((name) => CHECK_BROWSERS[name])) {
     try { builds = probeBrowsers(['chrome']) } catch (error) { console.error(error.message); return 2 }
   }
-  const runner = { toolsCommit: tools.commit, unmodified: tools.unmodified }
+  const runner = { toolsCommit: tools.commit, unmodified: tools.unmodified, host: hostname() }
   const ranBy = (name) => ({ ...runner, browsers: Object.fromEntries(CHECK_BROWSERS[name].map((b) => [b, builds[b] ?? ''])) })
 
   // A stopped run goes on where it stopped: each pass is saved as it happens, and kept by a later
@@ -1239,9 +1321,9 @@ async function runProductionTier(opts) {
     console.log(`Passed checks are not saved for a later run: ${!fingerprint ? 'no --fingerprint was given' : overrides.length ? `${overrides.join(', ')} changes what the checks do` : 'this checkout has changed tracked files'}.`)
   }
   if (opts.force && progressPath) rmSync(progressPath, { force: true })
-  const earlier = canSave ? reusableChecks(readJson(progressPath), { id, fingerprint, ranBy: { ...runner, browsers: builds } }) : new Map()
+  const earlier = canSave ? reusableChecks(readJson(progressPath), { id, fingerprint, content, ranBy: { ...runner, browsers: builds } }) : new Map()
   const save = canSave
-    ? progressSaver({ path: progressPath, head: { tier: 'production', format: RECEIPT_FORMAT, partial: true, id, fingerprint, commit }, tools })
+    ? progressSaver({ path: progressPath, head: { tier: 'production', format: RECEIPT_FORMAT, partial: true, id, fingerprint, commit, content }, tools })
     : () => {}
 
   const switchLevels = (opts.switchLevels || '3').split(',').map((s) => s.trim()).filter(Boolean)
@@ -1282,7 +1364,7 @@ async function runProductionTier(opts) {
       // One run, two halves: the error verdict is the check, the timings ride along as a report.
       const loadBefore = loadavg()[0]
       const res = await runCommand(process.execPath, ['tools/quality-frame-cost.mjs', frozenDir])
-      const split = splitFrameCost(res.stdout, res.exitCode, { loadBefore, loadAfter: loadavg()[0], cores: availableParallelism() })
+      const split = splitFrameCost(res.stdout, res.exitCode, { loadBefore, loadAfter: loadavg()[0], cores: availableParallelism(), output: res.output })
       const entry = record(name, split.check, res.durationS, res.output)
       entry.timings = { ...split.timings, ...(split.markdown ? { markdown: split.markdown } : {}) }
       if (!full) console.log(formatReportRow(split.timings))
@@ -1348,6 +1430,7 @@ async function runProductionTier(opts) {
     version,
     commit,
     fingerprint,
+    content,
     timeoutS: timeout.timeoutS,
     passed,
     passedAt: new Date().toISOString(),
@@ -1360,6 +1443,11 @@ async function runProductionTier(opts) {
   // still what it was when the checks began.
   let writeTo = full && passed && receiptPath ? receiptPath : null
   let refused = false
+  if (writeTo && hashFrozenCopy(frozenDir).hash !== content.hash) {
+    refused = true
+    writeTo = null
+    console.error(`The frozen copy changed while the checks ran (${describeContentDifference(content, hashFrozenCopy(frozenDir))}): no receipt is written, and the tier does not pass.`)
+  }
   if (writeTo) {
     const now = checkoutState(REPO_ROOT)
     if (!now.unmodified || now.commit !== tools.commit) {
@@ -1381,7 +1469,10 @@ async function runProductionTier(opts) {
     // The table goes beside the receipt and the verdict on it into the reports; the check keeps neither.
     const { markdown = '', ...timings } = frameCost.timings
     checks[checks.indexOf(frameCost)] = (({ timings: _timings, ...rest }) => rest)(frameCost)
-    if (withReports) { savedReports.push(timings); frameCostTable = markdown }
+    // Timings kept from a stopped run say so, in the report line and under the table for the notes.
+    const kept = Boolean(frameCost.resumed)
+    const keptLine = `\n\nMeasured ${timings.measuredAt} on ${timings.host}, in an earlier run of these checks that was stopped.`
+    if (withReports) { savedReports.push({ ...timings, ...(kept ? { kept } : {}) }); frameCostTable = markdown && kept ? markdown + keptLine : markdown }
   }
   // The long sweeps ran, or did not, when the beta was cut. Their state is one report line here.
   const sweepsPath = opts.sweepsResult ? resolve(opts.sweepsResult) : receiptPath ? sweepsResultPath(dirname(receiptPath), commit) : ''
