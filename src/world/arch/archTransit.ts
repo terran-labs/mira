@@ -329,8 +329,13 @@ export class ArchTransit {
     return true
   }
 
-  /** The world is being left another way (the lobby, a reload): let go without placing anything. */
+  /**
+   * The world is being left another way (the lobby, another room): let go without placing anything.
+   * The visit the arch began is over with it, so the next arrival is placed like any other, also
+   * when the far room never answered and so nobody asked about this one.
+   */
   cancel(): void {
+    this.unclaimedArrival = false
     const c = this.crossing ?? this.onward
     if (!c) return
     if (this.crossing) this.unhold(c)

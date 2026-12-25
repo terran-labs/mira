@@ -660,6 +660,25 @@ describe('the sequence', () => {
     })
   })
 
+  it('is over once its driver leaves, so the next world places them like any arrival, though the far room never answered', () => {
+    for (const leaves of ['while it is held', 'long after']) {
+      const { state, transit, step } = rig()
+      step(); step()
+      expect(transit.arriving).toBe(true)
+      if (leaves === 'long after') {
+        state.swapped = true
+        transit.onGround()
+        state.groundReady = true
+        for (let t = 0; t < ARCH_ROOM_WAIT_MS + 100; t += 1000 / 60) step()
+        expect(transit.arriving).toBe(false)
+      }
+      transit.cancel()
+      expect(transit.arriving || state.cameraHeld).toBe(false)
+      expect(state.type).toBe(DYNAMIC)
+      expect(transit.claimArrival()).toBe(false)
+    }
+  })
+
   it('gives the camera and the view back when the held vehicle is swapped for another', () => {
     const { state, transit, step } = rig()
     let valid = true, filled = false

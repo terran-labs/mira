@@ -988,6 +988,7 @@ async function main(): Promise<void> {
   shell.onLeaveWorld = () => {
     try { sessionStorage.removeItem(RESUME_KEY) } catch {}
     ufoSession?.cancel()
+    archTransit?.cancel()
   }
   shell.onPrepareWorldArrival = () => {
     const first = !preparedArrival
@@ -1027,6 +1028,7 @@ async function main(): Promise<void> {
     const seed = preset?.seed ?? canonicalSeed(recipe)
     const nameSeed = preset?.nameSeed ?? canonicalNameSeed(recipe)
     ufoSession?.cancel()
+    archTransit?.cancel()
     joinedRoom = next.room
     const claiming = Boolean(created && publicWorldClaim(next.room))
     const createdCode = created ? twinWorldCode(created.recipeId, seed, nameSeed) : undefined
