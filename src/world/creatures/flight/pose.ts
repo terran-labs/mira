@@ -9,7 +9,7 @@
  */
 import {
   MODE_FLAP, MODE_GLIDE, MODE_KITE, MODE_PERCH, MODE_ROLL, MODE_SOAR, MODE_STOOP,
-  sampleSegment, type FlightPath, type FlightSample, type Knot,
+  requiredClearance, sampleSegment, type FlightPath, type FlightSample, type Knot,
 } from './plan'
 
 export interface FlightPose {
@@ -80,17 +80,122 @@ function segmentAt(knots: readonly Knot[], t: number): number {
   return lo
 }
 
+/** Time `t` brought within one circuit. */
+function within(path: FlightPath, t: number): number {
+  t %= path.period
+  return t < 0 ? t + path.period : t
+}
+
+/** The eased fraction of segment `i` at circuit time `t`. */
+function eased(knots: readonly Knot[], i: number, t: number): number {
+  const a = knots[i], b = knots[i + 1], h = b.t - a.t
+  const s = h > 0 ? Math.min(1, Math.max(0, (t - a.t) / h)) : 0
+  return s * s * (3 - 2 * s)
+}
+
+// ------------------------------------------------------------------------------------------
+// A companion: the lead's finished curve, to one side (#863)
+// ------------------------------------------------------------------------------------------
+
+/** Seconds of the lead's curve each way the companion takes its sideways direction from. */
+const CHORD = 2
+/** A turn of the lead's within this many seconds keeps the companion in close, fading out over as many again. */
+const NEAR = 3, FADE = 3
+const leadSample = {} as FlightSample, leadNow = {} as FlightSample
+const at = { x: 0, y: 0, z: 0 }
+
+/** The radius of the lead's turn at knot `k`, from the chords in and out of it (wrapping at the loop's join). */
+function turnAt(knots: readonly Knot[], k: number): number {
+  const n = knots.length - 1, i = k === 0 || k === n ? 0 : k
+  const a = knots[i === 0 ? n - 1 : i - 1], m = knots[i], b = knots[i + 1]
+  const ax = m.x - a.x, az = m.z - a.z, bx = b.x - m.x, bz = b.z - m.z
+  const la = Math.sqrt(ax * ax + az * az), lb = Math.sqrt(bx * bx + bz * bz)
+  if (la < .5 || lb < .5) return Infinity
+  const cx = ax + bx, cz = az + bz, cl = Math.sqrt(cx * cx + cz * cz), cross = Math.abs(ax * bz - az * bx)
+  // Past a right angle a doubling back is the tightest turn there is: half the chord across, nothing as it reverses.
+  if (ax * bx + az * bz <= 0) return cl / 2
+  return cross < 1e-9 ? Infinity : la * lb * cl / (2 * cross)
+}
+
+/**
+ * Where a companion is at circuit time `t`. Its sideways offset is taken square to the lead's line over four seconds,
+ * not to one instant, and falls to nothing before any turn the lead makes tighter than twice the offset: there it
+ * flies the lead's own line, a moment later, so its turn is never sharper than the lead's. On a seat it sits on its
+ * own, beside the lead's.
+ *
+ * How tight the lead turns is read at the lead's own knots, each faded in and out by time. Read from points of the
+ * curve a second apart, the radius changed as the points slid past the knots, and the companion weaved once a second
+ * on a straight glide (#863).
+ */
+function companionAt(path: FlightPath, t: number): typeof at {
+  const f = path.follow!, lead = f.lead, knots = lead.knots, period = lead.period
+  t = within(lead, t)
+  const i = segmentAt(knots, t)
+  const p = sampleSegment(knots, i, t, leadNow)
+  const back = within(lead, t - CHORD), on = within(lead, t + CHORD)
+  const q = sampleSegment(knots, segmentAt(knots, back), back, leadSample), bx0 = q.x, bz0 = q.z
+  const r = sampleSegment(knots, segmentAt(knots, on), on, leadSample)
+  // Square to the line from two seconds back to two on. Sitting still there is no line: the heading the plan gives.
+  const a = knots[i], b = knots[i + 1], e = eased(knots, i, t)
+  const ya = Math.atan2(-a.fz, a.fx), planned = ya + shortest(Math.atan2(-b.fz, b.fx) - ya) * e
+  let ux = r.x - bx0 + Math.cos(planned), uz = r.z - bz0 - Math.sin(planned)
+  const ul = Math.sqrt(ux * ux + uz * uz) || 1
+  ux /= ul; uz /= ul
+  // Closer in near a seat, as the plan sets the companion's knots.
+  let near = Infinity
+  for (const s of path.perches) { const d = (s.x - p.x) ** 2 + (s.z - p.z) ** 2; if (d < near) near = d }
+  const o = Math.min(1, Math.sqrt(near) / 120), open = o * o * (3 - 2 * o)
+  const close = Math.min(1.1, Math.abs(f.side))
+  let side = close + (Math.abs(f.side) - close) * open
+  // Out to one side only where no knot of the lead's within reach turns tighter than twice the offset.
+  const full = Math.abs(f.side)
+  let gate = 1
+  for (let k = 0; k < knots.length - 1; k++) {
+    let d = Math.abs(knots[k].t - t)
+    if (d > period / 2) d = period - d
+    if (d >= NEAR + FADE) continue
+    const g0 = Math.min(1, Math.max(0, (turnAt(knots, k) - 2 * full) / (4 * full))), g = g0 * g0 * (3 - 2 * g0)
+    const wd = Math.min(1, Math.max(0, (NEAR + FADE - d) / FADE)), w = wd * wd * (3 - 2 * wd)
+    const kept = 1 - w * (1 - g)
+    if (kept < gate) gate = kept
+  }
+  side *= gate * (f.side < 0 ? -1 : 1)
+  let x = p.x - uz * side, z = p.z + ux * side
+  let y = p.y - f.below * open
+  // On and over a seat, its own seat beside the lead's: the companion's knot there.
+  const perched = (a.mode === MODE_PERCH ? 1 - e : 0) + (b.mode === MODE_PERCH ? e : 0)
+  if (perched > 0) {
+    const j = a.mode === MODE_PERCH ? i : i + 1, own = path.knots[j], theirs = knots[j]
+    x += (p.x + own.x - theirs.x - x) * perched
+    z += (p.z + own.z - theirs.z - z) * perched
+    y += (p.y + own.y - theirs.y - y) * perched
+  }
+  // Never into the clear air the ground under the companion itself asks for.
+  y = Math.max(y, f.surface(x, z) + requiredClearance(f.canopy, path.perches, x, z))
+  at.x = x; at.y = y; at.z = z
+  return at
+}
+
+const STEP = .05
+/** A companion's place, velocity and acceleration at circuit time `t`, by differences over a twentieth of a second. */
+function companionSample(path: FlightPath, t: number, out: FlightSample): FlightSample {
+  const b = companionAt(path, t - STEP), bx = b.x, by = b.y, bz = b.z
+  const n = companionAt(path, t + STEP), nx = n.x, ny = n.y, nz = n.z
+  const c = companionAt(path, t)
+  out.x = c.x; out.y = c.y; out.z = c.z
+  out.vx = (nx - bx) / (2 * STEP); out.vy = (ny - by) / (2 * STEP); out.vz = (nz - bz) / (2 * STEP)
+  out.ax = (nx - 2 * c.x + bx) / (STEP * STEP); out.ay = (ny - 2 * c.y + by) / (STEP * STEP); out.az = (nz - 2 * c.z + bz) / (STEP * STEP)
+  return out
+}
+
 /** Where a bird is and how it holds itself at room time `seconds`. */
 export function flightPose(path: FlightPath, seconds: number, out: FlightPose): FlightPose {
   const knots = path.knots
-  let t = (seconds + path.phase) % path.period
-  if (t < 0) t += path.period
+  const t = within(path, seconds + path.phase)
   const i = segmentAt(knots, t)
   const a = knots[i], b = knots[i + 1]
-  const p = sampleSegment(knots, i, t, scratch)
-  const h = b.t - a.t
-  const s = h > 0 ? (t - a.t) / h : 0
-  const e = s * s * (3 - 2 * s)
+  const p = path.follow ? companionSample(path, t, scratch) : sampleSegment(knots, i, t, scratch)
+  const e = eased(knots, i, t)
   out.x = p.x; out.y = p.y; out.z = p.z
   out.knot = i
   const hv = Math.hypot(p.vx, p.vz)
