@@ -76,9 +76,12 @@ const world = (planet: RecipeId, seed: number, vehicle: VehicleKind, settings: R
 const study = (section: InspectAction['section'], query: Record<string, string>, label?: string): InspectAction => ({ kind: 'inspect', section, query, label })
 
 const scene = (item: VignetteId): InspectAction => study('Scenes', { item }, 'Inspect')
-/** What has just landed is met on the planet's own public world, where every visitor meets it, in a room apart. */
-const visit = (planet: RecipeId, vehicle: VehicleKind, settings: Record<string, ParamValue>, switches?: Record<string, string>): PlaytestAction =>
-  ({ ...world(planet, canonicalSeed(planet), vehicle, { 'world.nameSeed': canonicalNameSeed(planet), ...settings }, 'Playtest', switches), today: true })
+/** A world as a new visitor gets it today, in a room apart. Name a seed when the public world is without what the card shows. */
+const fresh = (planet: RecipeId, seed: number, vehicle: VehicleKind, settings: Record<string, ParamValue>, switches?: Record<string, string>): PlaytestAction =>
+  ({ ...world(planet, seed, vehicle, settings, 'Playtest', switches), today: true })
+/** What has just landed is met on the planet's own public world, where every visitor meets it. */
+const visit = (planet: RecipeId, vehicle: VehicleKind, settings: Record<string, ParamValue>, switches?: Record<string, string>) =>
+  fresh(planet, canonicalSeed(planet), vehicle, { 'world.nameSeed': canonicalNameSeed(planet), ...settings }, switches)
 
 export const buildManifest: readonly BuildFeature[] = [
   // Just landed, each with a picture of itself. Move a card below, or drop it, once it is signed off.
@@ -104,7 +107,8 @@ export const buildManifest: readonly BuildFeature[] = [
     id: 'tropic-reef', title: 'Tropic reef neighbours', issues: [1065, 863], status: 'Needs Sign-Off', category: 'Creatures', print: 'manta', vignette: 'tropic-reef',
     working: 'An octopus keeps house among the corals, garden eels stand in the current, and a white-spotted pufferfish draws its circle in the sand.',
     lookFor: ['Glide over the eels and watch the dip follow you across the colony.', 'Crowd the octopus and it walks home, without hurrying.'],
-    actions: [scene('tropic-reef'), visit('archipelago', 'hovercraft', DAY)],
+    // The public Tropic has no pufferfish. On this seed all three live within 160 m of the pad.
+    actions: [scene('tropic-reef'), fresh('archipelago', 4, 'hovercraft', DAY)],
   },
   {
     id: 'sky-floor', title: 'The whales’ sky floor', issues: [1089], status: 'Needs Sign-Off', category: 'Water', print: 'orb', vignette: 'sky-floor',
