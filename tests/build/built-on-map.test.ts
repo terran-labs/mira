@@ -24,7 +24,7 @@ const wayUp = piece(2, 'span', 50, 100, { x2: 87.5, y2: STOREY, z2: 100, g2: 0 }
 
 describe('a base a player built, on the map', () => {
   it('is one mark for each place, which stays put while the place grows', () => {
-    const grown = places(terrace, wayUp, piece(3, 'dome', 160, 100), piece(4, 'base-overpass', 100, 280), piece(5, 'spire', -700, -700))
+    const grown = places(terrace, wayUp, piece(3, 'dome', 160, 100), piece(4, 'base-overpass', 100, 210), piece(5, 'spire', -700, -700))
     expect(grown.map(p => [p.x, p.z])).toEqual([[100, 100], [-700, -700]])
     expect(places(terrace).map(p => [p.x, p.z])).toEqual([[100, 100]])
   })
