@@ -65,7 +65,8 @@ export function synthYetiVoice(
     function syllable(offset: number, from: number, to: number, stress: number, finish: number) {
       const onset = tract[word[offset]], vowel = tract[word[offset + 1]]
       const span = to - from
-      const attack = Math.min(span * attackShape.attack, word[offset] === 'k' ? attackShape.kSeconds : attackShape.maxSeconds)
+      const attack = word[offset] === 'w' ? Math.min(span * attackShape.wAttack, attackShape.wSeconds)
+        : Math.min(span * attackShape.attack, word[offset] === 'k' ? attackShape.kSeconds : attackShape.maxSeconds)
       const lift = offset === 0 ? first.lift + first.liftRange * emphasis : second.lift + second.liftRange * (1 - emphasis)
       shape(from, onset, 0, attackShape.startPitch)
       shape(from + attack * attackShape.peak, onset, stress, attackShape.peakPitch)

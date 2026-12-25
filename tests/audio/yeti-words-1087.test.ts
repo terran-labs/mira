@@ -138,6 +138,15 @@ it('articulates distinct words even at identical timing and pitch, with a separa
   expect(schedules.size).toBe(YETI_MEANINGS.length + 1)
 })
 
+it('never steps back in time inside a word, however short, so no sound jumps', () => {
+  for (const meaning of [...YETI_MEANINGS, 'one']) for (const kind of ['call', 'reply'] as const) for (const duration of [.5, .67, .86]) {
+    const voice = graph({ meaning, kind, duration })
+    const times = voice.schedule.filter((_, i) => i % 2 === 1)
+    expect(times.every((time, i) => i === 0 || time >= times[i - 1]), `${meaning} ${kind} ${duration}`).toBe(true)
+    voice.stop()
+  }
+})
+
 it.each(['end', 'fade', 'before start', 'suspend'])('releases the whole voice once on %s', reason => {
   const { context, done, stop, throat, air } = graph()
   const ended = throat.onended!
