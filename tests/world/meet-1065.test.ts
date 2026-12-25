@@ -118,6 +118,12 @@ describe('the link', () => {
     expect(readLinkStart(new URLSearchParams('meet=yeti'), () => {}).again(world(() => start))).toBeUndefined()
     // No room for one more beside it: the start everybody has, and not the first one's place.
     expect(link.again(world(() => ({ animal: start.animal, home: start.home }) as typeof start, hours))).toBeNull()
+    // As the cover lifts the plants stand that were not there before. With nowhere clear beside it they keep the start they have, and are told.
+    const said: string[] = [], late = readLinkStart(new URLSearchParams('meet=yeti'), line => { said.push(line) }), blocked = () => ({ animal: start.animal, home: start.home }) as typeof start
+    late.take(world(() => start, hours))
+    expect(late.again({ ...world(() => start, hours), lifting: true })).toBe(start)
+    expect(late.again({ ...world(blocked, hours), lifting: true })).toBeUndefined()
+    expect(said.at(-1)).toContain('staying at the start chosen before')
     const guest: number[] = []
     expect(readLinkStart(new URLSearchParams('meet=yeti'), () => {}).take(world(() => start, guest, false))).toBe(start)
     expect(guest).toEqual([])
