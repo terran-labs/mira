@@ -227,7 +227,7 @@ export function* planGlowWormSteps(
         if (ny > -0.25) continue
         const r1 = hash(i * 8 + k, j * 8 + 3, seed + 31), r2 = hash(i * 8 + 5, j * 8 + k, seed + 32)
         // Most are faint and a few are brilliant, as stars are (a hungry larva burns brighter).
-        const bright = 0.16 + 0.84 * r1 ** 4
+        const bright = 0.06 + 0.94 * r1 ** 4
         const still = shelter * (wet ? 1 : 0.6)
         const thread = look.thread * (0.25 + 0.75 * r2) * (0.35 + 0.65 * still)
         // Out along the normal: the drawn rock is a metre grid's reading of this field, so it
@@ -273,9 +273,9 @@ export function* planGlowWormSteps(
   }
   const washes: number[] = []
   for (const a of cells.values()) {
-    if (a[6] < 0.3) continue
+    if (a[6] < 0.23) continue
     const nl = Math.hypot(a[3], a[4], a[5]) || 1
-    washes.push(a[0] / a[6], a[1] / a[6], a[2] / a[6], a[3] / nl, a[4] / nl, a[5] / nl, WASH_CELL * 1.9, Math.min(1.2, a[6] / 2.2))
+    washes.push(a[0] / a[6], a[1] / a[6], a[2] / a[6], a[3] / nl, a[4] / nl, a[5] / nl, WASH_CELL * 1.9, Math.min(1.2, a[6] / 1.66))
   }
 
   const wetOnes: number[] = []

@@ -52,7 +52,10 @@ export interface GlowWormLook extends GlowWormPlanLook {
   name: string
   /** The one light colour of the animal, linear RGB. */
   color: [number, number, number]
-  /** Brightness of the brightest light's core close by, as the screen shows it (1 is about white). */
+  /**
+   * Brightness of the brightest light's core close by, after exposure and before the tone map. The
+   * game's is AgX (post.toneMap): 0.2 shows as a mid grey, 1 as four fifths of white, 5 as nearly white.
+   */
   gain: number
   /** Glare: how many cores wide the brightest light's quad is, and how strong the glare is beside the core. */
   haloSize: number
@@ -77,20 +80,20 @@ export const GLOW_WORM_LOOKS: Readonly<Record<1 | 2 | 3, GlowWormLook>> = {
   // What the dark-adapted eye sees standing in the cave: a great many tight blue-green points, most
   // of them faint and a few brilliant, in drifts, the rock barely touched.
   1: {
-    name: 'Night Sky', color: [0.07, 0.84, 0.8], gain: 7, haloSize: 7, halo: 0.06, wash: 1.3,
-    silk: 1, silkFar: 5.5, silkShare: 0.5, silkFall: 90, mirror: 0.5, density: 9, drift: 7, cover: 0.55, thread: 0.24,
+    name: 'Night Sky', color: [0.07, 0.84, 0.8], gain: 9, haloSize: 9, halo: 0.08, wash: 0.25,
+    silk: 0.15, silkFar: 5.5, silkShare: 0.5, silkFall: 90, mirror: 0.7, density: 9, drift: 7, cover: 0.55, thread: 0.24,
   },
   // What a long exposure photograph shows: bluer and brighter, more of them, each with its glare,
   // the rock's relief lit by them and a second sky in the water.
   2: {
-    name: 'Long Exposure', color: [0.03, 0.55, 1.0], gain: 11, haloSize: 11, halo: 0.12, wash: 2.3,
-    silk: 1, silkFar: 7, silkShare: 0.5, silkFall: 60, mirror: 0.55, density: 9, drift: 9, cover: 0.62, thread: 0.32,
+    name: 'Long Exposure', color: [0.03, 0.55, 1.0], gain: 16, haloSize: 12, halo: 0.12, wash: 0.8,
+    silk: 0.12, silkFar: 7, silkShare: 0.5, silkFall: 60, mirror: 0.7, density: 9, drift: 9, cover: 0.62, thread: 0.32,
   },
   // The colony as curtains: tighter gatherings under long beaded silk, lit most of its length,
   // that still shows from across a chamber as a fine string of light under each larva.
   3: {
-    name: 'Silk Curtains', color: [0.06, 0.92, 0.64], gain: 7, haloSize: 8, halo: 0.07, wash: 1.6,
-    silk: 1.6, silkFar: 26, silkShare: 0.85, silkFall: 9, mirror: 0.5, density: 10, drift: 5, cover: 0.46, thread: 0.8,
+    name: 'Silk Curtains', color: [0.06, 0.92, 0.64], gain: 10, haloSize: 9, halo: 0.09, wash: 0.6,
+    silk: 0.3, silkFar: 26, silkShare: 0.85, silkFall: 9, mirror: 0.7, density: 10, drift: 5, cover: 0.46, thread: 0.8,
   },
 }
 
@@ -121,6 +124,16 @@ export function applyGlowWormLook(look: GlowWormLook, brightness: number): void 
   u.extra.value.z = look.mirror
   const wash = look.wash * Math.min(1.5, brightness) / Math.max(r, g, b)
   u.wash.value.set(r * wash, g * wash, b * wash)
+}
+
+/**
+ * A glow worm is a light, so nothing may light it. Three runs even a basic material through the scene's
+ * lights and multiplies it by their occlusion, and in a cave that holds the share of the sky's light
+ * that gets that far in (terminatorNodes.ts, #715): left on, a colony 30 m in shows a tenth of its
+ * light, and the light it throws on its rock with it.
+ */
+function lightItself(material: THREE.MeshBasicNodeMaterial): void {
+  material.lights = false
 }
 
 /** Radius of a light's core in metres: the lit tail of a larva. */
@@ -253,6 +266,7 @@ export function createGlowWormMaterial(): THREE.MeshBasicNodeMaterial {
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false,
   })
   material.name = 'cave-glow-worms'
+  lightItself(material)
   material.positionNode = placed.xyz
 
   // kind, brightness, seed, and the length of a silk card in metres.
@@ -379,6 +393,7 @@ export function createGlowWormWashMaterial(): THREE.MeshBasicNodeMaterial {
     blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
   })
   material.name = 'cave-glow-worm-wash'
+  lightItself(material)
   material.positionNode = placed.xyz
   const vWash: N = varying(placed.w, 'vGlowWormWash')
   material.colorNode = Fn(() => {

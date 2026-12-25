@@ -12,7 +12,7 @@ import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { type RockSample, floorAt, rockField, toLocal, tunnelEndS } from '../../src/world/terrain/caves/cavernShape'
 import { cavernRoofAt } from '../../src/world/terrain/caves/cavernVolume'
 import { caveGlowWorms, glowWormShare } from '../../src/world/terrain/caves/glowWorms/CaveGlowWorms'
-import { DISTURB_FLOOR, GLOW_WORM_LOOKS, glowWormCalm } from '../../src/world/terrain/caves/glowWorms/material'
+import { DISTURB_FLOOR, GLOW_WORM_LOOKS, createGlowWormMaterial, createGlowWormWashMaterial, glowWormCalm } from '../../src/world/terrain/caves/glowWorms/material'
 import { GLOW_WORM_MAX, cavernHostsGlowWorms, planGlowWorms } from '../../src/world/terrain/caves/glowWorms/plan'
 
 afterEach(() => { params.set(terrainCaves.def.id, terrainCaves.def.default) })
@@ -65,6 +65,14 @@ describe('cave glow worms (#1003)', () => {
     }
     expect(lights, 'the world has glow worms').toBeGreaterThan(200)
   }, 120000)
+
+  it('shine as brightly deep in a cave as near its mouth', () => {
+    // A lit material is multiplied by the share of the sky's light that reaches it, about a tenth 30 m in.
+    for (const material of [createGlowWormMaterial(), createGlowWormWashMaterial()]) {
+      expect(material.lights, `${material.name} is darkened by the cave it lights`).toBe(false)
+      material.dispose()
+    }
+  })
 
   it('is the same sky for every player', () => {
     const data = world('alpine', 4)
