@@ -5,7 +5,7 @@ import { params } from '../../shared/params'
 import { PostChain } from '../../src/fx/post/PostChain'
 import { BEAM_DENSITY_SCALE, BEAM_DUST, BEAM_GAIN, BeamSum, beamAlong, type BeamLamp } from '../../src/fx/post/beamSum'
 import { froxelLampEyeFade, type FroxelLamp } from '../../src/fx/post/froxelGrid'
-import { addFroxelLamp, beginFroxelLamps } from '../../src/fx/post/froxelLamps'
+import { addFroxelLamp, beginFroxelLamps, froxelBeamKeep } from '../../src/fx/post/froxelLamps'
 import * as P from '../../src/fx/post/params'
 import { CLEAR_AIR_CONE_DUST, CONE_DENSITY_SCALE, CONE_GAIN } from '../../src/vehicles/effects/cones'
 import { curveOffset, updateCurve } from '../../src/world/curve'
@@ -51,7 +51,7 @@ const SIDE: V = [2.5, 1.5, 20], ONCOMING: V = [25, 1.6, 0]
 const off = (degrees: number): V => { const a = degrees * Math.PI / 180; return [25 - 25 * Math.cos(a), 1.1, 25 * Math.sin(a)] }
 const peak = Math.max(...[0.5, 1, 1.5, 2].map(x => seen(SIDE, [x, 0.8, 0])))
 
-const saved = [P.postBeamSum, P.postFroxelFog, P.postFroxelSun, P.postFroxelSlices, P.postFroxelLampGain].map(p => [p.def.id, p.value] as const)
+const saved = [P.postBeamSum, P.postFroxelFog, P.postFroxelSun, P.postFroxelSlices, P.postFroxelLampGain, P.postFroxelBeamKeep].map(p => [p.def.id, p.value] as const)
 afterEach(() => { for (const [id, value] of saved) params.set(id, value); updateCurve(new THREE.Vector3(), 0); vi.restoreAllMocks() })
 
 describe('the sum of one beam (#860)', () => {
@@ -156,6 +156,14 @@ describe('the beams in the picture (#860)', () => {
     expect(on.key).not.toBe(off.key)
     // The strength is live: moving it builds nothing.
     expect(drawn(1).key).toBe(on.key)
+  })
+
+  it('leaves no part of a painted cone on top of a summed beam', () => {
+    params.set('post.froxelBeamKeep', 0.5)
+    params.set('post.beamSum', 0)
+    expect(froxelBeamKeep()).toBe(0.5)
+    params.set('post.beamSum', 0.33)
+    expect(froxelBeamKeep()).toBe(0)
   })
 
   it('changes nothing at a level without the volume, whose painted cones stay', () => {
