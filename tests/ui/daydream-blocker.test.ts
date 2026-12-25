@@ -13,7 +13,7 @@ function setup(touch = true) {
   vi.stubGlobal('document', document)
   const shell: any = Object.assign(Object.create(Shell.prototype), {
     started: true, menuVisible: false, userPaused: false, inviteOpen: false, exitAsking: false,
-    touchPanels: false, touch: { available: touch, inUse: touch }, game: { canvas },
+    touchPanels: false, touch: { available: touch, inUse: touch }, inspector: { open: false }, game: { canvas },
   })
   return { shell: shell as Shell, state: shell, document, canvas }
 }
