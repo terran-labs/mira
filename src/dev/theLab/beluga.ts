@@ -83,6 +83,13 @@ export function standBeluga(): Model {
       { id: 'light', label: 'Light', value: night ? 'night' : 'day', options: [{ value: 'day', label: 'Day' }, { value: 'night', label: 'Night' }],
         set(value) { night = value === 'night' } },
     ],
+    through(look) {
+      const was = { chosen, t }
+      chosen = ''
+      for (let n = 0; n < LOOKS * MOMENTS.length; n++) { t = n * LONG / LOOKS; show(); look() }
+      ;({ chosen, t } = was)
+      show()
+    },
     update(dt) { t += dt; show() },
     dispose: drop,
   }

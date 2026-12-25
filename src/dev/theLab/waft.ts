@@ -106,6 +106,14 @@ export function standWaft(camera: THREE.Object3D): Model {
       { id: 'light', label: 'Light', value: light, options: [{ value: 'day', label: 'Day' }, { value: 'night', label: 'Night' }, { value: 'own', label: 'Only its own' }],
         set(value) { light = value } },
     ],
+    own(node) { while (node.parent && node.name !== 'Waft') node = node.parent; return node.name === 'Waft' },
+    through(look) {
+      const was = { chosen, t }
+      chosen = ''
+      for (let n = 0; n < LOOKS; n++) { t = n * WATCHED / LOOKS; pose(); look() }
+      ;({ chosen, t } = was)
+      pose()
+    },
     update(dt) { t += dt; pose() },
     dispose() { study.dispose(); rey.dispose(); patch.dispose() },
   }

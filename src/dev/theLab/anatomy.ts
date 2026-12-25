@@ -1,0 +1,182 @@
+/**
+ * How an animal is moved, read from what is drawn of it (#1065): a skin over bones, hard parts on joints, a shader that
+ * bends it, or nothing at all. The sentence under its picture and the bones over its half clear body both come from here.
+ * Nobody types what an animal is made of, so the page cannot say what is not so.
+ *
+ * The numbers follow what is on the stand: another level of detail, or the shapes a phone draws, may have fewer bones.
+ */
+import * as THREE from 'three/webgpu'
+import type { Model } from './types'
+
+/** A point goes with one bone alone from this share up, and no share under the second pulls it. */
+const ALONE = .995, PULLS = .005
+/** How far something turns or shifts against what it hangs from before it is a joint, radians and metres. */
+const TURNS = 2 * Math.PI / 180, SHIFTS = .002
+
+/** A point that goes with a bone, where it is in that bone's own frame. */
+interface Held { bone: THREE.Object3D; at: THREE.Vector3 }
+/** What one bone carries: how many points go with it more than with any other, and their middle and the farthest of them. */
+interface Load { points: number; middle: THREE.Vector3; tip: THREE.Vector3 }
+/** One bone or joint as it is drawn: where it sits, what it hangs from, and its far end if nothing hangs from it. */
+interface Piece { node: THREE.Object3D; seat?: Held; up?: Piece; tip?: Held }
+
+const point = new THREE.Vector3(), from = new THREE.Vector3(), to = new THREE.Vector3()
+const shown = (node: THREE.Object3D) => { for (let up: THREE.Object3D | null = node; up; up = up.parent) if (!up.visible) return false; return true }
+/** Cloth: its points are written afresh as it moves, so it hangs from no bone and is no hard part. Rey's cape. */
+const laidAnew = (mesh: THREE.Mesh) => (mesh.geometry.attributes.position as THREE.BufferAttribute).version > 1
+const bent = (mesh: THREE.Mesh) => [mesh.material].flat().some(material => (material as THREE.NodeMaterial).positionNode)
+
+export class Anatomy {
+  private readonly joints = new Set<THREE.Object3D>()
+  private readonly known = new WeakSet<THREE.Object3D>()
+  private shapes = ''
+  private pieces: Piece[] = []
+  private sentence = ''
+
+  constructor(private readonly model: Model) {}
+
+  /** The meshes of the animal itself that are drawn now. The ground and whoever stands with it are not among them. */
+  drawn(): THREE.Mesh[] {
+    return this.meshes().filter(shown)
+  }
+
+  /** How it moves, in a sentence. */
+  get says(): string { this.read(); return this.sentence }
+
+  /** Every bone as it lies now, from joint to joint, in the world. */
+  bones(line: (from: THREE.Vector3, to: THREE.Vector3) => void): void {
+    this.read()
+    for (const piece of this.pieces) {
+      seat(piece, from)
+      if (piece.up) line(seat(piece.up, to), from)
+      if (piece.tip) line(from, place(piece.tip, to))
+    }
+  }
+
+  private meshes(): THREE.Mesh[] {
+    const { model } = this, found: THREE.Mesh[] = []
+    model.object.traverse(node => {
+      if ((node as THREE.Mesh).isMesh && node.name !== 'Stand' && (model.own?.(node) ?? true)) found.push(node as THREE.Mesh)
+    })
+    return found
+  }
+
+  private read(): void {
+    const drawn = this.drawn(), shapes = drawn.map(mesh => mesh.uuid + mesh.geometry.uuid).join()
+    if (shapes === this.shapes) return
+    if (carriers(drawn).some(node => !this.known.has(node))) this.watch()
+    this.shapes = shapes
+    this.model.object.updateMatrixWorld(true)
+    this.assemble(drawn)
+  }
+
+  /** See which of all its nodes ever turn or shift, over everything it does. */
+  private watch(): void {
+    const first = new Map<THREE.Object3D, { turn: THREE.Quaternion; at: THREE.Vector3 }>()
+    const look = () => {
+      for (const carrier of carriers(this.meshes())) for (let node: THREE.Object3D | null = carrier; node && node !== this.model.object; node = node.parent) {
+        const was = first.get(node)
+        if (!was) { first.set(node, { turn: node.quaternion.clone(), at: node.position.clone() }); this.known.add(node) }
+        else if (was.turn.angleTo(node.quaternion) > TURNS || was.at.distanceTo(node.position) > SHIFTS) this.joints.add(node)
+      }
+    }
+    look()
+    this.model.through?.(look)
+  }
+
+  /** The joint a hard part turns with: the nearest above it, itself included. */
+  private jointOf(node: THREE.Object3D): THREE.Object3D {
+    let up = node
+    while (up !== this.model.object && !this.joints.has(up) && up.parent) up = up.parent
+    return up
+  }
+
+  private assemble(drawn: THREE.Mesh[]): void {
+    const loads = new Map<THREE.Object3D, Load>(), shared = new Map<THREE.Object3D, Map<THREE.Object3D, number>>()
+    for (const mesh of drawn) if ((mesh as THREE.SkinnedMesh).isSkinnedMesh || !bent(mesh) && !laidAnew(mesh)) weigh(mesh, loads, shared)
+    // A hard part that never moves against a bone of the skin belongs to that bone.
+    const stiff = new Map([...shared.keys()].map(bone => [this.jointOf(bone), bone]))
+    const parts = new Map<THREE.Object3D, { of: THREE.Object3D; load: Load }[]>([...shared.keys()].map(bone => [bone, []]))
+    for (const [of, load] of loads) {
+      const joint = this.jointOf(of), node = shared.has(of) ? of : stiff.get(joint) ?? joint
+      parts.set(node, [...parts.get(node) ?? [], { of, load }])
+    }
+    const skin = shared.size, hard = parts.size - skin
+    this.sentence = skin ? `How it moves: skin over ${count(skin, 'bone')}${hard ? `, and hard parts on ${count(hard, 'more joint')}` : ''}.`
+      : drawn.some(bent) ? 'How it moves: the shader bends it, with no bones.'
+        : hard > 1 ? `How it moves: hard parts on ${count(hard, 'joint')}.`
+          : drawn.length ? 'How it moves: it does not. It is one hard part.' : ''
+
+    const pieces = new Map<THREE.Object3D, Piece>([...parts.keys()].map(node => [node, { node }]))
+    const over = (piece: Piece, above: Piece | undefined) => { while (above && above !== piece) above = above.up; return above === piece }
+    for (const piece of pieces.values()) for (let node = piece.node.parent; node && !piece.up; node = node.parent) piece.up = pieces.get(node)
+    for (const piece of pieces.values()) if (!piece.up) {
+      // A leg that hangs from no bone of the back is joined to the one it shares its skin with.
+      const [nearest] = [...shared.get(piece.node) ?? []].map(([bone, points]) => ({ to: pieces.get(bone), points }))
+        .filter(({ to }) => to && !over(piece, to)).sort((a, b) => b.points - a.points)
+      piece.up = nearest?.to
+      const carried = parts.get(piece.node)!
+      // The trunk of an animal of hard parts sits where the trunk is. Its joint is at its feet.
+      if (!shared.has(piece.node) && carried.length) piece.seat = middle(carried)
+    }
+    const hung = new Set([...pieces.values()].map(piece => piece.up))
+    for (const piece of pieces.values()) if (!hung.has(piece)) {
+      let far = 0
+      seat(piece, from)
+      for (const { of, load } of parts.get(piece.node)!) {
+        const reach = to.copy(load.tip).applyMatrix4(of.matrixWorld).distanceTo(from)
+        if (reach > far) { far = reach; piece.tip = { bone: of, at: load.tip } }
+      }
+    }
+    this.pieces = [...pieces.values()]
+  }
+}
+
+const count = (n: number, what: string) => `${n} ${what}${n === 1 ? '' : 's'}`
+const place = ({ bone, at }: Held, out: THREE.Vector3) => out.copy(at).applyMatrix4(bone.matrixWorld)
+const seat = (piece: Piece, out: THREE.Vector3) => piece.seat ? place(piece.seat, out) : out.setFromMatrixPosition(piece.node.matrixWorld)
+
+/** What each of these meshes hangs from: its bones, or itself. */
+function carriers(meshes: readonly THREE.Mesh[]): THREE.Object3D[] {
+  return [...new Set(meshes.flatMap(mesh => (mesh as THREE.SkinnedMesh).isSkinnedMesh ? (mesh as THREE.SkinnedMesh).skeleton.bones as THREE.Object3D[] : [mesh]))]
+}
+
+/** The middle of what several parts of one joint carry, held by the first of them. */
+function middle(carried: readonly { of: THREE.Object3D; load: Load }[]): Held {
+  // One hidden by shrinking it to nothing is nowhere, and cannot hold it.
+  const there = carried.filter(({ of }) => of.matrixWorld.determinant()), at = new THREE.Vector3()
+  if (!there.length) return { bone: carried[0].of, at }
+  const bone = there[0].of
+  let points = 0
+  for (const { of, load } of there) { at.addScaledVector(point.copy(load.middle).applyMatrix4(of.matrixWorld), load.points); points += load.points }
+  return { bone, at: bone.worldToLocal(at.divideScalar(points)) }
+}
+
+/** Add what a mesh's points hang from: `loads` by the bone each goes with most, `shared` for every two bones that pull one point. */
+function weigh(mesh: THREE.Mesh, loads: Map<THREE.Object3D, Load>, shared: Map<THREE.Object3D, Map<THREE.Object3D, number>>): void {
+  const { position, skinIndex, skinWeight } = mesh.geometry.attributes as Record<string, THREE.BufferAttribute>
+  const skinned = (mesh as THREE.SkinnedMesh).isSkinnedMesh ? mesh as THREE.SkinnedMesh : undefined
+  const rests = skinned?.skeleton.boneInverses.map(inverse => new THREE.Matrix4().multiplyMatrices(inverse, skinned.bindMatrix))
+  for (let i = 0; i < position.count; i++) {
+    let bone: THREE.Object3D = mesh, slot = 0
+    point.fromBufferAttribute(position, i)
+    if (skinned) {
+      let most = -1
+      for (let k = 0; k < 4; k++) if (skinWeight.getComponent(i, k) > most) { most = skinWeight.getComponent(i, k); slot = skinIndex.getComponent(i, k) }
+      bone = skinned.skeleton.bones[slot]
+      if (most < ALONE) {
+        const pull = [0, 1, 2, 3].filter(k => skinWeight.getComponent(i, k) > PULLS).map(k => skinned.skeleton.bones[skinIndex.getComponent(i, k)] as THREE.Object3D)
+        for (const one of pull) {
+          let others = shared.get(one)
+          if (!others) shared.set(one, others = new Map())
+          for (const other of pull) if (other !== one) others.set(other, (others.get(other) ?? 0) + 1)
+        }
+      }
+      point.applyMatrix4(rests![slot])
+    }
+    let load = loads.get(bone)
+    if (!load) loads.set(bone, load = { points: 0, middle: new THREE.Vector3(), tip: new THREE.Vector3() })
+    load.middle.multiplyScalar(load.points).add(point).divideScalar(++load.points)
+    if (point.lengthSq() > load.tip.lengthSq()) load.tip.copy(point)
+  }
+}

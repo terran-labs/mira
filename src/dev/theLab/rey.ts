@@ -27,6 +27,8 @@ export const POSES: readonly Pose[] = [
 const LEVELS = ['near', 'middle', 'far'] as const
 /** Time to settle into a pose before it is shown, and how long one chosen pose runs before it starts over, seconds. */
 const LEAD = 2, KEPT = 120
+/** How often each pose is looked at, a tenth of a second apart, to see what of Rey moves. */
+const LOOKS = 10
 /** What the room's clock says when Rey steps on the stand, seconds. */
 const NOON = 1_800_000_000
 /** The colours a new player has. */
@@ -118,6 +120,12 @@ export function standRey(camera: THREE.Object3D): Model {
       { id: 'light', label: 'Light', value: night ? 'night' : 'day', options: [{ value: 'day', label: 'Day' }, { value: 'night', label: 'Night' }],
         set(value) { night = value === 'night' } },
     ],
+    through(look) {
+      const was = showing
+      for (let n = 0; n < POSES.length; n++) { go(n); for (let k = 0; k < LOOKS; k++) { step(.1); look() } }
+      go(was)
+      lay()
+    },
     update(dt) {
       step(dt)
       if ((left -= dt) <= 0) go(chosen ? showing : (showing + 1) % POSES.length)

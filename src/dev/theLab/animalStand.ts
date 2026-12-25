@@ -390,6 +390,11 @@ export function standAnimal(animal: Animal): Model {
   ]
   return {
     object, dry: animal.lives !== 'water', choices,
+    own: node => node.name.startsWith(animal.body + ','),
+    through(look) {
+      for (const { at, lasts } of live.moments) for (let k = 0; k <= 2 * LOOKS; k++) { arrive(at + lasts * k / (2 * LOOKS), 0); look() }
+      go(showing)
+    },
     get frame() { return pictures[showing].frame },
     get daylight() { return night ? 0 : .9 },
     update(dt) {

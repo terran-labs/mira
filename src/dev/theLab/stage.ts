@@ -5,10 +5,16 @@ import { freeRetired, retire, type RetireRenderer } from '../../core/retire'
 import { cameraInWater, liquidDaylight } from '../../world/water/daylight'
 import { visibleBounds } from '../vehicleLab/logic'
 import { LAMPS, backdrop, behind, haze, studioFloor, studioNight, studioUnlit } from './studio'
+import { Anatomy } from './anatomy'
 import type { Exhibit, Model, View } from './types'
+
+/** How much of its body is left to see over its bones, and how wide they are drawn, the light line and the dark one round it, in pixels of the page. */
+const CLEAR = .42, LINE = 2.4, ROUND = 5, JOINT = 3.4
 
 interface Tile {
   model: Model
+  /** What an NPC is made of. */
+  anatomy?: Anatomy
   scene: THREE.Scene
   camera: THREE.PerspectiveCamera
   canvas: HTMLCanvasElement
@@ -38,6 +44,8 @@ export class Stage {
   /** The box a model asked to be held in the picture. */
   private framed: THREE.Box3 | undefined
   private readonly direction = new THREE.Vector3()
+  /** Show the bones, over a half clear body. */
+  skeleton = false
   private readonly ready: Promise<unknown>
 
   private disposed = false
@@ -181,7 +189,7 @@ export class Stage {
       figure.append(canvas, caption)
       this.grid.append(figure)
       const surface = canvas.getContext('2d', { alpha: false })!
-      const tile: Tile = { model, scene, camera, canvas, surface, centre, radius, underwater, light, shade, last: 0 }
+      const tile: Tile = { model, anatomy: exhibit.category === 'NPCs' ? new Anatomy(model) : undefined, scene, camera, canvas, surface, centre, radius, underwater, light, shade, last: 0 }
       if (exhibit.category === 'Structures' || exhibit.category === 'Vehicles') {
         const floor = new THREE.Mesh(new THREE.CircleGeometry(radius * 3.4, 96).rotateX(-Math.PI / 2), studioFloor(radius * 3.4))
         floor.receiveShadow = true
@@ -223,13 +231,59 @@ export class Stage {
     tile.light(this.yaw)
     cameraInWater.value = Number(tile.underwater())
     liquidDaylight.value = tile.underwater() ? (tile.model.daylight ?? .15) : 1
-    this.renderer.render(tile.scene, camera)
-    tile.surface.drawImage(backing, 0, 0)
+    if (this.skeleton && tile.anatomy) this.bare(tile, tile.anatomy, scale)
+    else {
+      this.renderer.render(tile.scene, camera)
+      tile.surface.drawImage(backing, 0, 0)
+    }
     if (!canvas.dataset.drawn) {
       canvas.dataset.drawn = 'true'
       if (this.tiles.length === 1) manifestSpecimen(canvas.parentElement!)
     }
     freeRetired(this.renderer as unknown as RetireRenderer)
+  }
+
+  /** How the animal on the stand moves, in a sentence. */
+  get says(): string { return this.tiles[0]?.anatomy?.says ?? '' }
+
+  /**
+   * An animal half clear with its bones over it. It is drawn twice, without the animal and then with it, and the second
+   * picture is laid half clear over the first: so nothing about any coat has to know of this, and none looks wrong.
+   */
+  private bare({ scene, camera, surface }: Tile, anatomy: Anatomy, scale: number): void {
+    const backing = this.renderer.domElement, { width, height } = backing, drawn = anatomy.drawn()
+    for (const mesh of drawn) mesh.visible = false
+    this.renderer.render(scene, camera)
+    surface.drawImage(backing, 0, 0)
+    for (const mesh of drawn) mesh.visible = true
+    this.renderer.render(scene, camera)
+    surface.globalAlpha = CLEAR
+    surface.drawImage(backing, 0, 0)
+    surface.globalAlpha = 1
+
+    const lines = new Path2D(), joints = new Path2D(), at = this.direction
+    const onto = (path: Path2D, start: boolean) => {
+      const x = (at.x + 1) * width / 2, y = (1 - at.y) * height / 2
+      if (start) path.moveTo(x, y); else path.lineTo(x, y)
+      joints.moveTo(x + JOINT * scale, y)
+      joints.arc(x, y, JOINT * scale, 0, 2 * Math.PI)
+    }
+    anatomy.bones((from, to) => {
+      if (at.copy(from).project(camera).z > 1) return
+      onto(lines, true)
+      at.copy(to).project(camera)
+      onto(lines, false)
+    })
+    surface.lineCap = surface.lineJoin = 'round'
+    surface.strokeStyle = '#1d1b18'
+    surface.lineWidth = ROUND * scale
+    surface.stroke(lines)
+    surface.lineWidth = (ROUND - LINE) * scale
+    surface.stroke(joints)
+    surface.strokeStyle = surface.fillStyle = '#ffd98a'
+    surface.lineWidth = LINE * scale
+    surface.stroke(lines)
+    surface.fill(joints)
   }
 
   /** Put the camera where what the model asks for is in its picture. */

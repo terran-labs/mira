@@ -27,6 +27,10 @@ export interface Model {
   readonly dry?: boolean
   /** Every lamp is out, and it is seen by the light it gives itself. */
   readonly unlit?: boolean
+  /** Whether this is a part of the animal itself, where somebody else stands with it. Unset, all of it is but the ground. */
+  own?(node: THREE.Object3D): boolean
+  /** Take the animal through everything it does, stopping for a look every so often, and leave it as it was. */
+  through?(look: () => void): void
   /** What a visitor may choose about it, as it stands now. */
   choices?(): Choice[]
 }

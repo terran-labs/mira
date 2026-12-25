@@ -4,7 +4,7 @@ import { exhibits } from './catalog'
 import { FORMER_ITEMS } from './routes'
 import { Stage } from './stage'
 import { waitForLabRelease } from './lifetime'
-import type { Category, Model } from './types'
+import type { Category, Choice, Model } from './types'
 import { lookOn, looksOn } from './worlds'
 
 export function mountCollection(category: Category, signal: AbortSignal) {
@@ -16,6 +16,7 @@ export function mountCollection(category: Category, signal: AbortSignal) {
   const controls = document.querySelector<HTMLElement>('#parameters')!
 
   const choices = document.querySelector<HTMLElement>('#choices')!
+  const moves = document.querySelector<HTMLElement>('#moves')!
 
   const query = new URLSearchParams(location.search)
   const stage = new Stage(document.querySelector('#grid')!, signal)
@@ -74,18 +75,29 @@ export function mountCollection(category: Category, signal: AbortSignal) {
     controls.closest('details')!.hidden = !controls.childElementCount
   }
 
+  /** Everybody on the NPCs page can be seen by their bones. */
+  const bones: Choice = {
+    id: 'show', label: 'Show', options: [{ value: 'coat', label: 'Coat' }, { value: 'skeleton', label: 'Skeleton' }],
+    get value() { return stage.skeleton ? 'skeleton' : 'coat' },
+    set(value) { stage.skeleton = value === 'skeleton' },
+  }
+
   /** The lists a model offers, each kept in the address under its own id and carried to the next animal. */
   function showChoices(model: Model | undefined) {
     choices.replaceChildren()
-    const now = (id: string) => model?.choices?.().find(choice => choice.id === id)
-    for (const { id } of model?.choices?.() ?? []) {
+    const all = () => [...model?.choices?.() ?? [], ...model && category === 'NPCs' ? [bones] : []]
+    const now = (id: string) => all().find(choice => choice.id === id)
+    for (const { id } of all()) {
       const asked = new URLSearchParams(location.search).get(id), choice = now(id)!
       if (asked !== null && asked !== choice.value && choice.options.some(option => option.value === asked)) choice.set(asked)
     }
     const lists = new Map<string, HTMLSelectElement>()
     /** One choice may bring another with it, so every list says how things stand. */
-    const read = () => { for (const [id, list] of lists) list.value = now(id)!.value }
-    for (const { id, label: name, options } of model?.choices?.() ?? []) {
+    const read = () => {
+      for (const [id, list] of lists) list.value = now(id)!.value
+      moves.textContent = model ? stage.says : ''
+    }
+    for (const { id, label: name, options } of all()) {
       const label = document.createElement('label'), select = document.createElement('select')
       for (const { value, label } of options) select.add(new Option(label, value))
       lists.set(id, select)
@@ -136,7 +148,7 @@ export function mountCollection(category: Category, signal: AbortSignal) {
     try {
       const models = await stage.show(exhibit, looks.filter(({ look }) => offered.includes(look)))
       if (version !== request) return
-      if (exhibit.single) showChoices(models?.[0])
+      showChoices(models?.[0])
       state.textContent = ''
     } catch (error) {
       if (version === request) state.textContent = 'Could not open ' + exhibit.label + '. ' + String(error)

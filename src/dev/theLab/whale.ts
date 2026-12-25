@@ -201,6 +201,13 @@ export function standWhale(build: (ctx: Coat) => Swimmer, camera: THREE.Object3D
       { id: 'light', label: 'Light', value: night ? 'night' : 'day', options: [{ value: 'day', label: 'Day' }, { value: 'night', label: 'Night' }],
         set(value) { night = value === 'night' } },
     ],
+    own(node) { let up: THREE.Object3D | null = node; while (up && up !== pod) up = up.parent; return Boolean(up) },
+    through(look) {
+      const was = t
+      for (let n = 0; n < LOOKS; n++) { t = n * WATCHED / LOOKS; pose(); look() }
+      t = was
+      pose()
+    },
     update(dt) {
       t += dt
       if (does === 'night-rise') rise = Math.min(1, rise + dt / RISING)
