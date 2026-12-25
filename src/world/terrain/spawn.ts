@@ -280,6 +280,10 @@ const baseApproach = ({ data }: HeightSampler) => {
   return approach?.joined ? approach : undefined
 }
 
+/** The ground a player first sees round them: the base's landing where they arrive there, else the old pad. */
+export const arrivalGroundOf = (sampler: HeightSampler): { readonly x: number; readonly z: number } =>
+  baseApproach(sampler) ?? sampler.data.layout.spawns[0] ?? { x: 0, z: 0 }
+
 /** The clear places round the arrival, nearest first, in a world entered at its base. A pad has open ground all round. */
 export const arrivalPlacesOf = (sampler: HeightSampler) => baseApproach(sampler)?.spots
 

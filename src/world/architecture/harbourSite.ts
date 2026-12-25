@@ -117,6 +117,7 @@ export const harbourAudit: { current: HarbourAudit | null } = { current: null }
 
 /** Best-scored poses checked in full at each size. */
 const FULL_CHECKS = 240
+const STRIDE = 61
 
 /**
  * Find a beach: dry sand for the court, both ramp toes and their lanes, with shallow water under
@@ -151,6 +152,10 @@ export function fitHarbourSite(
     // Domes stand inside their decks, and the court is held dry below.
     const over: SpaceBasePlan = { ...core, primitives: core.primitives.filter(p =>
       p.kind !== 'dome' && p.kind !== 'plinth') }
+    // What the crescent stands over is the same at every pose. Asked a stride apart, a bad pose fails in a few points.
+    const footprint: [number, number, number][] = []
+    districtFootprintClear(over, 0, (u, v, deckY = 0) => { footprint.push([u, v, deckY]); return true })
+    const asked = Array.from({ length: STRIDE }, (_, i) => footprint.filter((_, j) => j % STRIDE === i)).flat()
     const sites: { x: number; z: number; yaw: number; score: number }[] = []
     for (let x = -limit; x <= limit; x += 16) {
       for (let z = -limit; z <= limit; z += 16) {
@@ -187,11 +192,11 @@ export function fitHarbourSite(
       const world = (u: number, v: number): [number, number] => [x + u * c + v * s, z - u * s + v * c]
       // Level the court just proud of the beach, whatever small dune the sample stood on.
       const y = Math.max(sea + 2.2, Math.min(minWet ? sea + 6 : Infinity, sampler.heightAt(x, z)))
-      const standing = districtFootprintClear(over, 0, (u, v, deckY = 0) => {
+      const standing = asked.every(([u, v, deckY]) => {
         const [px, pz] = world(u, v)
-        if (!free(px, pz)) return false
+        // The bed first: what has claimed the ground costs far more to ask.
         const bed = sampler.heightAt(px, pz) - sea
-        return bed > 1 || deckY > OVER_WATER_Y && bed > -HARBOUR_MAX_DEPTH
+        return (bed > 1 || deckY > OVER_WATER_Y && bed > -HARBOUR_MAX_DEPTH) && free(px, pz)
       })
       if (!standing) { refuse('a deck, bridge or lane over deep, low or claimed ground'); continue }
       const before = audit && { ...gradeRefusals }

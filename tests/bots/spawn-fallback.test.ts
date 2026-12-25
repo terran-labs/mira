@@ -13,8 +13,11 @@ import { createWorld, initPhysics, RAPIER } from '../../src/core/physics'
 import { PlaceholderVehicle } from '../../src/vehicles/Vehicle'
 import { BotManager } from '../../src/bots/BotManager'
 import { isSafeGround } from '../../src/bots/BotBrain'
+import { roadCornerSpeed } from '../../src/bots/params'
+import { createNavigator } from '../../src/bots/nav/grid'
 import { params } from '../../shared/params'
 import { island } from './island'
+import { GROUND } from './nav/fixtures'
 
 const DT = 0.02
 beforeAll(initPhysics)
@@ -47,17 +50,23 @@ describe('bots for a host with no safe ground nearby', () => {
         expect(terrain.liquidKindAt?.(p.x, p.z) === 'lava' && terrain.heightAt(p.x, p.z) < (terrain.liquidHeightAt?.(p.x, p.z) ?? -Infinity), `${bot.id} not in lava`).toBe(false)
         expect(terrain.normalAt(p.x, p.z, new Vector3()).y, `${bot.id} on a slope it can hold`).toBeGreaterThanOrEqual(0.65)
       }
-      // Like any far bot, they drive over: each is clearly closer within two and a half minutes. The only way up
-      // may lead away from the host first, as it does from the base here. How soon is driving speed, which is not pinned.
+      // Like any far bot, they drive over: each is clearly closer by the time its whole way up would take at the slowest
+      // pace a bot plans on a road. The only way up may lead away from the host first, as it does from the base here.
+      // A bot that is stuck where it arrived, or that drives anywhere else, never gets closer and runs out of time.
+      const nav = createNavigator(terrain)
+      const limit = Math.max(...manager.vehicles.map(v => {
+        const { points } = nav.route(v.body.translation(), at, GROUND)!
+        return points.reduce((sum, p, i) => i ? sum + Math.hypot(p.x - points[i - 1].x, p.z - points[i - 1].z) : 0, 0)
+      })) / roadCornerSpeed.value
       const nearer = new Set<number>()
       let seconds = 0
-      for (; seconds < 150 && nearer.size < 3; seconds += DT) {
+      for (; seconds < limit && nearer.size < 3; seconds += DT) {
         player.body.setNextKinematicTranslation(at)
         for (const s of systems) s.fixedUpdate?.(DT); world.step(); for (const s of systems) s.postPhysics?.(DT); game.tick++
         manager.vehicles.forEach((v, i) => { if (distance(v) < start[i] - 20) nearer.add(i) })
       }
       const end = manager.vehicles.map(distance)
-      process.stdout.write(`spawn fallback: bots ${start.map((d) => d.toFixed(0)).join(', ')} m from the host at arrival, ${end.map((d) => d.toFixed(0)).join(', ')} m after ${seconds.toFixed(0)} s\n`)
+      process.stdout.write(`spawn fallback: bots ${start.map((d) => d.toFixed(0)).join(', ')} m from the host at arrival, ${end.map((d) => d.toFixed(0)).join(', ')} m after ${seconds.toFixed(0)} s of ${limit.toFixed(0)}\n`)
       expect([...nearer].sort(), 'every bot drives toward the host').toEqual([0, 1, 2])
     } finally { game.remove(manager) }
   }, 60_000)
