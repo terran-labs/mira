@@ -440,7 +440,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
     const shoalHere = shoalNode(depth).toConst()
     const grazingHere = bentGrazing(p, cameraPosition).toConst()
     // What the water hides or shows is judged by the ice in it, where there is any. Its waves keep to the bed.
-    const seenDepth = sunk ? sunk(viewDir, grazingHere, depth).toConst() : depth
+    const seenDepth = sunk && !(typeof localStorage !== 'undefined' && localStorage.getItem('m1019water') === 'old') ? sunk(viewDir, grazingHere, depth).toConst() : depth
 
     const sx = float(0).toVar()
     const sz = float(0).toVar()
