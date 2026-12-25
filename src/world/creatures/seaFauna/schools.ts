@@ -49,6 +49,8 @@ export function createReefFishMaterial(mobile: boolean, name?: string): THREE.Me
   const local = attribute('position', 'vec3')
   const bend = attribute('fishBend', 'float') // metres of swing at this vertex, 0 at the nose
   const u = attribute('uv', 'vec2').x
+  const turn = attribute('fishTurn', 'float')
+  const along = float(.5).sub(u)
 
   // The fish's own frame: forward along its track, right level, up square to both.
   const forward = normalize(vec3(pose.x, pose.z, pose.y))
@@ -57,13 +59,20 @@ export function createReefFishMaterial(mobile: boolean, name?: string): THREE.Me
   mat.positionNode = Fn(() => {
     // A wave runs from the shoulders to the tail: each point swings a little after the one ahead.
     const swing = sin(pose.w.mul(TAU).sub(u.mul(4.2))).mul(bend)
-    const lz = local.z.add(swing)
+    // The centre stays on its track. The nose and tail bend into the
+    // same arc, with the tail beat carried on top of that bend.
+    const wave = local.z.add(swing)
+    const lz = mat.userData.reefTurn ? wave.add(turn.mul(local.x).mul(along)) : wave
     const p = forward.mul(local.x).add(up.mul(local.y)).add(right.mul(lz))
     return at.xyz.add(p.mul(at.w))
   })()
   // The normal turned into the same frame, handed to the lighting in view space.
   const n = attribute('normal', 'vec3')
-  const worldNormal = forward.mul(n.x).add(up.mul(n.y)).add(right.mul(n.z)).toVarying('vReefFishNormal')
+  const worldNormal = Fn(() => {
+    // The slope of the arc is twice the signed distance along the fish.
+    const nx = mat.userData.reefTurn ? n.x.sub(turn.mul(2).mul(along).mul(n.z)) : n.x
+    return forward.mul(nx).add(up.mul(n.y)).add(right.mul(n.z))
+  })().toVarying('vReefFishNormal')
   mat.normalNode = normalize(cameraViewMatrix.mul(vec4(worldNormal, float(0))).xyz)
   if (name) {
     const glow = uniform(0)
@@ -78,6 +87,7 @@ interface Level {
   mesh: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.MeshStandardNodeMaterial>
   at: THREE.InstancedBufferAttribute
   pose: THREE.InstancedBufferAttribute
+  turn?: THREE.InstancedBufferAttribute
   count: number
 }
 
@@ -94,6 +104,15 @@ function levelMesh(source: THREE.BufferGeometry, length: number, capacity: numbe
   const pose = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 4), 4).setUsage(THREE.StreamDrawUsage)
   g.setAttribute('fishAt', at)
   g.setAttribute('fishPose', pose)
+  // Set before the shared material is compiled under cover. The silver
+  // schools and fry keep their original instance buffers and shader.
+  const turn = source.userData.reefTurn
+    ? new THREE.InstancedBufferAttribute(new Float32Array(capacity), 1).setUsage(THREE.StreamDrawUsage)
+    : undefined
+  if (turn) {
+    material.userData.reefTurn = true
+    g.setAttribute('fishTurn', turn)
+  }
   g.instanceCount = 0
   const mesh = new THREE.Mesh(g, material)
   mesh.name = name
@@ -102,7 +121,7 @@ function levelMesh(source: THREE.BufferGeometry, length: number, capacity: numbe
   mesh.matrixAutoUpdate = false
   mesh.castShadow = false
   mesh.receiveShadow = false
-  return { mesh, at, pose, count: 0 }
+  return { mesh, at, pose, turn, count: 0 }
 }
 
 export interface ReefSchoolView {
@@ -187,6 +206,7 @@ export class ReefSchools {
             else if (this.spot.y < floor) this.spot.y = floor
           }
           const k = level.count++ * 4
+          if (level.turn) level.turn.setX(k / 4, Math.max(-.52, Math.min(.52, 5 * pose.roll)))
           const at = level.at.array as Float32Array, ps = level.pose.array as Float32Array
           at[k] = this.spot.x; at[k + 1] = this.spot.y; at[k + 2] = this.spot.z; at[k + 3] = fish.scale
           ps[k] = pose.hx; ps[k + 1] = pose.hz; ps[k + 2] = Math.tan(pose.pitch)
@@ -202,6 +222,11 @@ export class ReefSchools {
         this.drawn += level.count
         if (!level.count) continue
         for (const a of [level.at, level.pose]) { a.clearUpdateRanges(); a.addUpdateRange(0, level.count * 4); a.needsUpdate = true }
+        if (level.turn) {
+          level.turn.clearUpdateRanges()
+          level.turn.addUpdateRange(0, level.count)
+          level.turn.needsUpdate = true
+        }
       }
     }
   }
