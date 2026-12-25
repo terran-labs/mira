@@ -82,13 +82,18 @@ export const buildPenguin: IceBuilder<PenguinPose> = (ctx, scale = 1) => {
   }
   glass.finish()
   suit.finish(false,({attributes:{position,uv}}) => {
-    // U is distance along a loft and starts again at the bill. Only
-    // the first loft wears the bib. The flippers keep their dark roots.
-    let along = 0
+    // U starts over at the bill. Negative U marks a limb's copy of
+    // the socket rim, which needs the very same bib as the trunk.
+    let along = 0, trunk = true
     for (let i=0;i<uv.count;i++) {
-      if (uv.getX(i) < along) break
+      if (uv.getX(i) < along) trunk = false
       along = uv.getX(i)
-      uv.setXY(i,position.getX(i),position.getY(i)-4)
+      const y = position.getY(i)
+      if (!trunk && y > .2) continue // bill
+      // The blade itself keeps its own colours. Its join starts
+      // inside the round shoulder and runs out to the feather edge.
+      if (!trunk && along >= 0 && y > -.16) uv.setXY(i,0,.13-4)
+      else uv.setXY(i,position.getX(i),y-4)
     }
   })
   return { root, model: {

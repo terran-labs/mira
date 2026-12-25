@@ -442,12 +442,14 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
   }
 
   // Bots and gear keep clear of each animal where it was last drawn.
-  const unregisterWildlife = registerWildlifeSource(visit => {
+  type IceVisitor = (x: number, y: number, z: number, radius: number, buffer: number,
+    id: string, label: string, admirable: boolean, notices: number) => void
+  const unregisterWildlife = registerWildlifeSource((visit: IceVisitor) => {
     if (!(faunaRange.value > 0)) return
-    for (const file of [...penguins, ...crossers]) for (const a of file) if (a.root.visible) visit(a.x, a.body.y, a.z, 0.3, 2.5, 'penguins', 'penguins', true)
-    for (const a of seals) if (a.root.visible) visit(a.x, a.body.y, a.z, 1.4, 4, 'weddell-seals', 'a Weddell seal', true)
-    for (const a of foxes) if (a.root.visible) visit(a.x, a.body.y, a.z, 0.45, 3, 'arctic-foxes', 'an arctic fox', true)
-    for (const a of narwhals) if (a.root.visible) visit(a.x, a.body.y, a.z, 2.1, 5, 'narwhals', 'a narwhal', true)
+    for (const file of [...penguins, ...crossers]) for (const a of file) if (a.root.visible) visit(a.x, a.body.y, a.z, 0.3, 2.5, 'penguins', 'penguins', true, CURIOUS_RANGE)
+    for (const a of seals) if (a.root.visible) visit(a.x, a.body.y, a.z, 1.4, 4, 'weddell-seals', 'a Weddell seal', true, CURIOUS_RANGE)
+    for (const a of foxes) if (a.root.visible) visit(a.x, a.body.y, a.z, 0.45, 3, 'arctic-foxes', 'an arctic fox', true, CURIOUS_RANGE)
+    for (const a of narwhals) if (a.root.visible) visit(a.x, a.body.y, a.z, 2.1, 5, 'narwhals', 'a narwhal', true, CURIOUS_RANGE)
   })
   // The seals on the minimap, where they were last drawn or, out of range, where the plan has them.
   const mark: WildlifeMark = { x: 0, z: 0, heading: 0, kind: 'seal', groupId: 0x1ce }
