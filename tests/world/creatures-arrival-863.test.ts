@@ -2,6 +2,8 @@ import * as THREE from 'three/webgpu'
 import { afterEach, describe, expect, it } from 'vitest'
 import { params, worldLavaAltitude } from '../../shared/params'
 import { wrapDelta } from '../../shared/wrap'
+import { ChaseCamera, type CameraVehicle } from '../../src/core/ChaseCamera'
+import { BUGGY_EYE, BUGGY_REST, CHASE_STAND } from '../../src/core/chaseStand'
 import type { Game } from '../../src/core/Game'
 import { faunaRange } from '../../shared/faunaParams'
 import { presetCell, qualityProfile } from '../../src/core/quality'
@@ -20,6 +22,7 @@ import { planVolcanic } from '../../src/world/creatures/volcanicFauna/plan'
 import { newFamilyPose, volcanicPose } from '../../src/world/creatures/volcanicFauna/pose'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { applyPlanet } from '../../src/world/planets'
+import type { Terrain } from '../../src/world/Terrain'
 import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { forestOccupancy } from '../../src/world/terrain/forest'
@@ -71,6 +74,21 @@ function near(ctx: WorldFaunaContext, x: number, z: number, reach: number): Map<
   })
   return found
 }
+
+// Penguins that the rule called seen stood behind a rise in the game: it had the camera 16 cm too high (25 December 2026).
+it('looks from where the chase camera rests behind a parked buggy', () => {
+  const camera = new THREE.PerspectiveCamera(80, 16 / 9, .1, 1000), object = new THREE.Object3D(), ridePosition = new THREE.Object3D()
+  object.position.y = BUGGY_REST
+  ridePosition.position.y = BUGGY_EYE
+  object.add(ridePosition)
+  object.updateMatrixWorld(true)
+  const chase = new ChaseCamera({ camera, input: { suspended: false } } as unknown as Game, { heightAt: () => 0 } as unknown as Terrain)
+  chase.setVehicle({ kind: 'buggy', object, ridePosition, body: { isValid: () => true, linvel: () => ({ x: 0, y: 0, z: 0 }), translation: () => object.position } } as unknown as CameraVehicle)
+  for (let i = 0; i < 120; i++) chase.update(1 / 60)
+  chase.dispose()
+  expect(camera.position.y).toBeCloseTo(CHASE_STAND.up, 2)
+  expect(Math.hypot(camera.position.x, camera.position.z)).toBeCloseTo(CHASE_STAND.behind, 2)
+})
 
 // Nobody finds room ahead of these starts. In the Desert it is all sand of 28 to 67 in 100. There somebody lives a short drive away.
 describe.each([['volcanic', 41], ['volcanic', 7], ['volcanic', 1009], ['desert', 90210], ['desert', 13], ['desert', 1009]] as const)('a start on %s, seed %i', (id, seed) => {
@@ -190,12 +208,12 @@ it('Glacial brings its last file of penguins beside the vehicle, and moves nobod
         for (const home of homes) if (home && Math.hypot(wrapDelta(x, home.x, size), wrapDelta(z, home.z, size)) < home.spec.home.radius) expect.fail(`${where} is at the Yeti's or the bears'`)
         if (t && Math.hypot(x - last[m][0], z - last[m][1]) > 1) expect.fail(`${where} jumped`)
         last[m] = [x, z]
-        if (!some && arrival.points(x, z, .7, .5) > 0) some = true
+        if (!some && arrival.points(x, z, .7, .35) > 0) some = true
       }
       moments++
       if (some) seen++
     }
-    expect(seen / moments, `seed ${seed}: the share of the round in which one of them is in the picture`).toBeGreaterThan(.8)
+    expect(seen / moments, `seed ${seed}: the share of the round in which half of one of them at least is in the picture`).toBeGreaterThan(.8)
   }
   // How many other starts have one is reported, not held: tools/near-homes-report.ts.
   expect(shown).toContain(526290)
@@ -246,8 +264,8 @@ describe.each([['volcanic', 107947, /^Basalt tortoise \d$/], ['volcanic', SEED, 
     const ctx = world(id, seed), cast = createCast(ctx)!, { arrival } = cast, { camera, scene } = ctx.game, { taken } = arrival
     expect(taken, 'somebody lives in the first view').toBeDefined()
     // Where the camera of a parked buggy stands.
-    const x = arrival.x - 9.25 * arrival.hx, z = arrival.z - 9.25 * arrival.hz
-    camera.position.set(x, ctx.sampler.heightAt(arrival.x, arrival.z) + 2.54, z)
+    const x = arrival.x - CHASE_STAND.behind * arrival.hx, z = arrival.z - CHASE_STAND.behind * arrival.hz
+    camera.position.set(x, ctx.sampler.heightAt(arrival.x, arrival.z) + CHASE_STAND.up, z)
     camera.updateMatrixWorld()
     const at = new THREE.Vector3(), family: THREE.Object3D[] = []
     scene.traverse(o => {

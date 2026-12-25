@@ -486,7 +486,7 @@ function byBreathingHole(world: IceWorld, files: PenguinFile[], crossings: reado
 /** Who `Arrival` keeps the place for. */
 export const NEAR_PENGUINS = 'penguins'
 /** The furthest from the start they may live, metres: under ten seconds' drive. How tall one stands, metres. */
-const NEAR_FAR = 90, BIRD = .7
+const NEAR_FAR = 90, BIRD = .7, HALF = BIRD / 2
 /** Their ground from its middle, metres: half its length and half its width. Nobody leaves it, and the line behind home fits in. */
 const NEAR_LONG = 9, NEAR_WIDE = 4
 /** The steepest step from one metre to the next that they waddle over. */
@@ -533,18 +533,18 @@ function* nearFile(world: IceWorld, arrival: Arrival, plants: readonly WorldPlan
     const turn = wx < 0 ? -1 : 1
     return [x + wx * along - wz * side * turn, z + wz * along + wx * side * turn]
   }
-  // Every part of the round is in the picture, or all but one where no place shows them all: whenever a visitor comes, somebody is there.
+  // The upper half of a bird shows, not only its head. Every part of the round is in the picture, or all but one where no place shows them all: whenever a visitor comes, somebody is there.
   const second: { place?: Round } = {}, ask = { far: NEAR_FAR, room: NEAR_LONG, pace: 3 }
   const round = (yield* arrival.besideSteps(NEAR_PENGUINS, ask, (x, z) => {
     // First what is quickly known of a place, whichever way they would go there.
-    if (!arrival.open(x, z, NEAR_WIDE) || !growing.circle(x, z, NEAR_WIDE) || !free(x, z) || arrival.points(x, z, BIRD, .5) === 0) return
+    if (!arrival.open(x, z, NEAR_WIDE) || !growing.circle(x, z, NEAR_WIDE) || !free(x, z) || arrival.points(x, z, BIRD, HALF) === 0) return
     // The way that climbs most comes first, so that the slide goes down.
     const climbs = ways.map(([wx, wz], i) => ({ x, z, wx, wz, i, up: world.ground(x + 7 * wx, z + 7 * wz) - world.ground(x - 3 * wx, z - 3 * wz) }))
     for (const place of climbs.sort((a, b) => b.up - a.up || a.i - b.i)) {
       if (!level(x, z, place.wx, place.wz)) continue
       const most = second.place ? 0 : 1
       let hidden = 0
-      for (const [along, side] of NEAR_STAGES) if (arrival.points(...spot(place, along, side), BIRD, .5) === 0 && ++hidden > most) break
+      for (const [along, side] of NEAR_STAGES) if (arrival.points(...spot(place, along, side), BIRD, HALF) === 0 && ++hidden > most) break
       if (!hidden) return place
       if (hidden <= most) second.place = place
     }

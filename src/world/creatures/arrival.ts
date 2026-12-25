@@ -21,6 +21,7 @@
  * animals where the first of them did.
  */
 import { wrapDelta } from '../../../shared/wrap'
+import { CHASE_STAND } from '../../core/chaseStand'
 import { drain, type SliceStep } from '../../core/sliced'
 import { spaceBaseDiscs, spaceBaseSolids } from '../architecture/baseFootprint'
 import { curveParam, planetRadius } from '../curve'
@@ -65,7 +66,7 @@ export interface ArrivalPlace {
 
 /** The driver's eye over the ground, metres: a buggy at rest (MiraBuggy's ride height and seat). */
 const EYE = 1.6
-/** The chase camera stands this far behind it, metres. */
+/** About how far behind it the chase camera stands, metres, for the homes chosen by the driver's eye. `points` asks the camera itself (`CHASE_STAND`). */
 const BEHIND = 10
 /** How much further than it stands on arrival a first animal is still drawn, metres: a turn on the pad, or a larger vehicle's camera. */
 const FIRST_SIGHT_MARGIN = 5
@@ -89,8 +90,8 @@ const LOOK = 2
 /** The bearings tried, as the tangent of half the angle off straight ahead: up to 27 degrees to either side. */
 const BEARINGS = 12, BEARING_STEP = .02
 
-/** The chase camera over the start's ground, metres, and how many points long a metre is at a metre on a phone 844 points high. */
-const LENS = 2.5, POINTS = 503
+/** How many points long a metre is at a metre from the camera on a phone 844 points high. */
+const POINTS = 503
 /**
  * What the vehicle itself covers of that picture, read off a phone's own on 25 December 2026: within so far of the middle nothing
  * is seen that lies so far under the camera's level, both against the distance ahead. The canopy, the body, the wheels.
@@ -119,6 +120,8 @@ export class Arrival {
   readonly hz: number
   private readonly eye: number
   private readonly fall: number
+  /** The chase camera at rest behind the vehicle: where, and how high in the world. */
+  private readonly lens: { x: number; z: number; y: number }
   private readonly built: SceneryOccupancy
   /** Everything built that stands in a line of sight. */
   private readonly walls: SceneryOccupancy
@@ -138,6 +141,9 @@ export class Arrival {
     this.eye = sampler.heightAt(start.x, start.z) + EYE
     // The planet is drawn round (curve.ts), so ground 50 m off lies about 1.6 m lower to the eye.
     this.fall = curveParam.def.default / (2 * planetRadius(data.size))
+    // It stands a little higher for standing further round the planet. Measured in the game on 25 December 2026: 2.34 m over the ground.
+    const { behind, up } = CHASE_STAND
+    this.lens = { x: this.x - this.hx * behind, z: this.z - this.hz * behind, y: this.eye - EYE + up + behind * behind * this.fall }
     // A visit starts in front of the world's base (#1119), so its yard is the first view. Plants keep off all the ground
     // that was graded for a base. An animal keeps off what stands on it, its roads, and the places where others arrive.
     this.built = structuralOccupancy({ ...data, spaceBases: [] }, [], SPAWN_FLAT_RADIUS)
@@ -234,9 +240,9 @@ export class Arrival {
 
   /** How many points long something of `long` metres would be there in the first picture if nothing hid it, or 0 outside the picture. Costs next to nothing: ask it before `points`. */
   framed(x: number, z: number, long: number): number {
-    const { data, hx, hz } = this
-    const dx = wrapDelta(this.x - hx * BEHIND, x, data.size), dz = wrapDelta(this.z - hz * BEHIND, z, data.size), ahead = dx * hx + dz * hz, side = dz * hx - dx * hz
-    return ahead < BEHIND || (side < 0 ? -side : side) > UPRIGHT * ahead ? 0 : POINTS * long / ahead
+    const { data, lens, hx, hz } = this
+    const dx = wrapDelta(lens.x, x, data.size), dz = wrapDelta(lens.z, z, data.size), ahead = dx * hx + dz * hz, side = dz * hx - dx * hz
+    return ahead < CHASE_STAND.behind || (side < 0 ? -side : side) > UPRIGHT * ahead ? 0 : POINTS * long / ahead
   }
 
   /**
@@ -244,14 +250,13 @@ export class Arrival {
    * point, or 0 where the edge of the picture, the vehicle, anything built or grown, or the ground hides it.
    */
   points(x: number, z: number, long: number, up: number): number {
-    const { data, sampler, fall, hx, hz } = this
-    const ex = this.x - hx * BEHIND, ez = this.z - hz * BEHIND, eye = this.eye - EYE + LENS
+    const { data, sampler, fall, hx, hz } = this, { x: ex, z: ez, y: eye } = this.lens, { behind } = CHASE_STAND
     const dx = wrapDelta(ex, x, data.size), dz = wrapDelta(ez, z, data.size), ahead = dx * hx + dz * hz, side = dz * hx - dx * hz
     const off = side < 0 ? -side : side
-    if (ahead < BEHIND || off > UPRIGHT * ahead) return 0
+    if (ahead < behind || off > UPRIGHT * ahead) return 0
     const far2 = dx * dx + dz * dz, far = Math.sqrt(far2), top = sampler.heightAt(x, z) + up - far2 * fall - eye
     for (const [wide, under] of COVERED) if (off < wide * ahead && top < -under * ahead) return 0
-    for (let s = BEHIND; s < far - 1; s++) {
+    for (let s = behind; s < far - 1; s++) {
       const px = ex + dx * s / far, pz = ez + dz * s / far
       if (sampler.heightAt(px, pz) - s * s * fall - eye > top * s / far) return 0
       if (this.walls.overlaps(px, pz, .2) || this.screens.overlaps(px, pz, .2) || !this.clear(px, pz, .2)) return 0
@@ -264,8 +269,7 @@ export class Arrival {
    * is, and how many metres over the ground there the line runs. It goes under the ground where the ground hides it.
    */
   sightline(x: number, z: number, up: number, pace: number, each: (x: number, z: number, over: number) => void): void {
-    const { data, sampler, fall, hx, hz } = this
-    const ex = this.x - hx * BEHIND, ez = this.z - hz * BEHIND, eye = this.eye - EYE + LENS
+    const { data, sampler, fall } = this, { x: ex, z: ez, y: eye } = this.lens
     const dx = wrapDelta(ex, x, data.size), dz = wrapDelta(ez, z, data.size), far2 = dx * dx + dz * dz, n = Math.ceil(Math.sqrt(far2) / pace)
     const top = sampler.heightAt(x, z) + up - far2 * fall - eye
     for (let i = 0; i <= n; i++) {
