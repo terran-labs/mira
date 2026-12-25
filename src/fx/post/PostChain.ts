@@ -1874,6 +1874,15 @@ export class PostChain {
    */
   restartHistory(): void { this.hasPrev = false }
 
+  /**
+   * The next frame shows the level's own clouds, mist and headlight beams whole, with no fade from what was
+   * drawn before it (#824). For a picture copied a few frames after the level changed (Game.ultrashot).
+   */
+  skipHandovers(): void {
+    this.cloudHandover.reset()
+    this.mistHandover.reset()
+  }
+
   private resetHistory(graph: Built): void {
     graph.froxelFog?.resetHistory()
     graph.cloudHistory?.resetHistory()
