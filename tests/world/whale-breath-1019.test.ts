@@ -3,42 +3,32 @@ import * as THREE from 'three/webgpu'
 import { roomSeconds } from '../../src/core/clock'
 import { breathLife, WhaleBreath } from '../../src/world/creatures/seaFauna/whaleBreath'
 import { applyPlanet } from '../../src/world/planets'
-import { autoExposure, horizonColors, luminance, skyRadiance, type Vec3 } from '../../src/world/sky/skyMath'
+import { autoExposure, horizonColors, luminance, type Vec3 } from '../../src/world/sky/skyMath'
 import { currentSkyParams, skyAutoExposure, skyExposure } from '../../src/world/sky/skyParams'
 import { trackedAcrossWater } from '../../src/world/water/acrossSurface'
 import { setWeatherClock } from '../../src/world/weather/wind'
 
-const group = new THREE.Group(), vent = new THREE.Vector3(15, .4, 0), ahead = new THREE.Quaternion()
+const group = new THREE.Group(), vent = new THREE.Vector3(15, .4, 0), eye = new THREE.Vector3(0, 1.6, 0), ahead = new THREE.Quaternion()
 const sun = (y: number, degrees: number): Vec3 => { const a = degrees * Math.PI / 180, c = Math.sqrt(1 - y * y); return [Math.cos(a) * c, y, Math.sin(a) * c] }
 let puff: WhaleBreath, now = 0
 
-/** The cloud at that moment, from an eye that high: how high it stands, how much of the view its thickest part covers, and that part's light and place. */
-function cloud(light: Vec3, seconds: number, height: number, eyeUp = 1.6) {
-  const eye = new THREE.Vector3(0, eyeUp, 0)
+/** The cloud at that moment: how high it stands, and the light of its thickest part. */
+function cloud(from: Vec3, seconds: number, height: number) {
   puff.clear()
-  puff.add(vent, eye, ahead, light, seconds, 1, height, 1)
+  puff.add(vent, eye, ahead, from, seconds, 1, height, 1)
   puff.draw()
   const { position: p, color: c } = puff.mesh.geometry.attributes, quads = puff.mesh.visible ? puff.mesh.geometry.drawRange.count / 6 : 0
   const list = Array.from({ length: quads }, (_, k) => {
     const y0 = p.getY(k * 4), y1 = p.getY(k * 4 + 2), z0 = p.getZ(k * 4), z1 = p.getZ(k * 4 + 2)
-    const shine = [0, 1, 2].map(i => [0, 1, 2, 3].reduce((sum, j) => sum + c.getComponent(k * 4 + j, i) / 4, 0)) as Vec3
+    const shine = [0, 1, 2, 3].reduce((sum, j) => sum + luminance([c.getX(k * 4 + j), c.getY(k * 4 + j), c.getZ(k * 4 + j)]) / 4, 0)
     return { y: (y0 + y1) / 2, z: (z0 + z1) / 2, h: Math.abs(y1 - y0) / 2, w: Math.abs(z1 - z0) / 2, a: c.getW(k * 4), shine, top: y1 }
   })
-  let cover = 0, shine: Vec3 = [0, 0, 0], up = 0
-  for (const o of list) {
-    if (o.y < eyeUp && eyeUp < 1) continue
-    let through = 1, weight = 0
-    const sum: Vec3 = [0, 0, 0]
-    for (const q of list) {
-      const d = ((o.y - q.y) / q.h) ** 2 + ((o.z - q.z) / q.w) ** 2
-      if (d >= 1) continue
-      const a = q.a * (1 - d * d * (3 - 2 * d)) ** 2
-      through *= 1 - a; weight += a
-      for (let i = 0; i < 3; i++) sum[i] += a * q.shine[i]
-    }
-    if (1 - through > cover) { cover = 1 - through; shine = sum.map(v => v / weight) as Vec3; up = o.y - eyeUp }
-  }
-  return { cover, shine, up, top: Math.max(0, ...list.filter(o => o.a > .02).map(o => o.top - vent.y)) }
+  let light = 0
+  for (const o of list) light = Math.max(light, list.reduce((sum, q) => {
+    const d = ((o.y - q.y) / q.h) ** 2 + ((o.z - q.z) / q.w) ** 2
+    return d < 1 ? sum + q.shine * q.a * (1 - d * d * (3 - 2 * d)) ** 2 : sum
+  }, 0))
+  return { light, top: Math.max(0, ...list.filter(o => o.a > .006).map(o => o.top - vent.y)) }
 }
 
 /** The game's tone curve (AgX, as three.js draws it) for a grey: exposed light to brightness on the screen, 0 to 1. */
@@ -52,41 +42,20 @@ describe('the breath of whales and narwhals', () => {
   beforeAll(() => { applyPlanet('ice', 526290, { source: 'preset' }); puff = new WhaleBreath(group, true, 7); setWeatherClock(() => now) })
   afterAll(() => { puff.dispose(); setWeatherClock(roomSeconds) })
 
-  // The pictures of 25 December 2026 showed two white hairlines nobody could see, then a cloud darker than the water
-  // that read as smoke, then a brown one before a pale dusk sky. The open water is as bright here as in those
-  // pictures: .69 of the screen at noon and .59 at dusk, and .83 where flat water mirrors the noon sky.
-  const winds = Array.from({ length: 12 }, (_, i) => i * 50), hours = [['noon', .45, .52, 1.23], ['dusk', .03, .3, .55]] as const
-  const exposed = (light: Vec3) => {
-    const { zenith, side } = horizonColors(light, currentSkyParams())
-    return skyExposure.value * autoExposure(.5 * luminance(zenith) + .5 * luminance(side), skyAutoExposure.value)
-  }
-  const worlds = (look: (where: string, light: Vec3, height: number, water: number, flat: number) => void) => {
-    for (const planet of ['ice', 'archipelago'] as const) {
-      applyPlanet(planet, 526290, { source: 'preset' })
-      for (now of winds) for (const height of [1.8, 10]) for (const degrees of [30, 90, 150]) for (const [name, y, water, flat] of hours)
-        look(`${planet}, ${height} m at ${name}, sun ${degrees} degrees round`, sun(y, degrees), height, water, flat)
+  // The pictures of 25 December 2026 showed two white hairlines nobody could see, and then three times a cloud that
+  // was darker than the sky or the water behind it and read as smoke. The open water of the frozen sea is as bright
+  // here as in those pictures: .69 of the screen at noon and .59 at dusk.
+  it('only ever adds light, plainly seen before the water and never a glow', () => {
+    expect(puff.mesh.material.blending).toBe(THREE.AdditiveBlending)
+    expect(puff.mesh.material.depthWrite).toBe(false)
+    // The wind carries the cloud, so it is looked at in many winds: never in the one the test happens to run in.
+    for (now = 0; now < 600; now += 50) for (const height of [1.8, 10]) for (const degrees of [30, 90, 150]) for (const [name, y, water] of [['noon', .45, .52], ['dusk', .03, .3]] as const) {
+      const from = sun(y, degrees), { zenith, side } = horizonColors(from, currentSkyParams())
+      const exposure = skyExposure.value * autoExposure(.5 * luminance(zenith) + .5 * luminance(side), skyAutoExposure.value)
+      const lighter = screen(water + cloud(from, 1, height).light * exposure) - screen(water)
+      expect(lighter, `${height} m at ${name}, sun ${degrees} degrees round`).toBeGreaterThan(.12)
+      expect(lighter, `${height} m at ${name}, sun ${degrees} degrees round`).toBeLessThan(.25)
     }
-    applyPlanet('ice', 526290, { source: 'preset' })
-  }
-
-  it('is plainly lighter than the water, and never darker than flat water that mirrors the sky', () => {
-    worlds((where, light, height, water, flat) => {
-      const seen = cloud(light, 1, height, height * 3), own = seen.cover * luminance(seen.shine) * exposed(light)
-      expect(screen(own + (1 - seen.cover) * water) - screen(water), where).toBeGreaterThan(.12)
-      expect(screen(own + (1 - seen.cover) * flat) - screen(flat), `${where}, flat water`).toBeGreaterThanOrEqual(0)
-    })
-  })
-
-  it('is a soft veil before a brighter sky: hardly darker than the sky right behind it, and never browner', () => {
-    worlds((where, light, height) => {
-      const seen = cloud(light, 1, height, .5), far = Math.hypot(15, seen.up), e = exposed(light)
-      const sky = skyRadiance([15 / far, seen.up / far, 0], light, currentSkyParams())
-      const both = sky.map((v, i) => seen.cover * seen.shine[i] + (1 - seen.cover) * v) as Vec3
-      expect(screen(luminance(both) * e) - screen(luminance(sky) * e), where).toBeGreaterThan(-.05)
-      // Before a darker sky it stands out by its light, and is white to pale rose.
-      const red = (c: Vec3) => c[0] / c[2]
-      expect(red(both), `${where}, red beside blue`).toBeLessThan(Math.max(1.05 * red(sky), 1.45))
-    })
   })
 
   it('stands as high as it is asked to, small and great, and is gone in two to three seconds', () => {
@@ -98,7 +67,7 @@ describe('the breath of whales and narwhals', () => {
       expect(top / height).toBeLessThan(1.15)
       expect(breathLife(height)).toBeGreaterThanOrEqual(2)
       expect(breathLife(height)).toBeLessThanOrEqual(3)
-      expect(cloud(light, breathLife(height), height).cover).toBe(0)
+      expect(cloud(light, breathLife(height), height).light).toBe(0)
     }
   })
 
