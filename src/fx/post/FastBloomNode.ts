@@ -251,39 +251,6 @@ export function evalKaris13Tap(
   return [sr * inv, sg * inv, sb * inv]
 }
 
-/**
- * Pure CPU reference for the lean 5-tap Karis prefilter `[g, d, e, i, j]`
- * (center weight 0.5 + four inner diagonals 0.125 each), verifying firefly suppression
- * and uniform-field energy preservation.
- */
-export function evalKaris5Tap(
-  taps: readonly (readonly [number, number, number])[],
-  threshold: number,
-  knee: number,
-  chromaWeight: number,
-): [number, number, number] {
-  const [g, d, e, i, j] = taps
-  const groups: readonly [readonly [number, number, number], number][] = [
-    [g, 0.5],
-    [d, 0.125],
-    [e, 0.125],
-    [i, 0.125],
-    [j, 0.125],
-  ]
-  let sr = 0, sg = 0, sb = 0, wSum = 0
-  for (const [grp, weight] of groups) {
-    const t = evalBloomSoftKnee(grp[0], grp[1], grp[2], threshold, knee, chromaWeight)
-    const peak = bloomChromaMetric(t[0], t[1], t[2], chromaWeight)
-    const kw = weight / (1 + peak)
-    sr += t[0] * kw
-    sg += t[1] * kw
-    sb += t[2] * kw
-    wSum += kw
-  }
-  const inv = 1 / Math.max(wSum, 1e-5)
-  return [sr * inv, sg * inv, sb * inv]
-}
-
 export class FastBloomNode extends Node {
   static get type(): string { return 'FastBloomNode' }
 

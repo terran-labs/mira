@@ -23,11 +23,13 @@
  *
  * There is no fear state anywhere in this file because none exists.
  *
- * Open water: on Glacial the sea is one solid frozen body. The only liquid that may exist is the
- * summit tarn, and swimmers (whales.ts) plan over whatever liquid body they are handed.
+ * Open leads split the frozen sea. The slope files keep clear of them. One seal can haul out
+ * beside the water when a stretch of the bank is clear of the crossing files and resident homes.
  */
+import { wrapDelta } from '../../../../shared/wrap'
+import type { LeadCrossing } from './leadPenguins'
 import { hash2, subSeed } from '../../terrain/noise'
-import type { LeadPlan } from '../../terrain/seaLeads'
+import { leadEdgeAt, nearestLead, RAGGED_AMP, type LeadPlan } from '../../terrain/seaLeads'
 
 /** What the plan reads from the world. Every function is a pure function of the generated world. */
 export interface IceWorld {
@@ -39,7 +41,8 @@ export interface IceWorld {
   /** Top of the sea ice. Ground at this height is the flat frozen sea. */
   ice: number
   /** False where a rock or built thing fills the disc. Asked only while planning. */
-  clear?(x: number, z: number, radius: number): boolean  /** The open leads in the frozen sea (#892), when there are any. */
+  clear?(x: number, z: number, radius: number): boolean
+  /** The open leads in the frozen sea (#892), when there are any. */
   leads?: LeadPlan | null
   /** The terrain grid's cell, metres (the leads' shelf starts a cell inside the edge). */
   cell?: number
@@ -95,6 +98,8 @@ export interface PenguinFile {
 
 export interface SealMember {
   scale: number
+  /** Both resting spots face the same clear strip down to an open lead. */
+  haulOut?: boolean
   /** Its two lounging spots, metres apart, and the heading it lies at in each (unit vectors). */
   a: [number, number]
   b: [number, number]
@@ -195,14 +200,53 @@ export function routeAt(route: IceRoute, s: number, out: { x: number; y: number;
   if (l > 1e-6) { out.hx = dx / l; out.hz = dz / l } else { out.hx = 1; out.hz = 0 }
 }
 
-/** On the flat frozen sea: not land above it, and not an open lead below it (#892). */
 /** True when a route stays out of the water: every sample on the ice or the land, none in a lead. */
 function dryRoute(world: IceWorld, route: IceRoute): boolean {
   for (let i = 1; i < route.pts.length; i += 3) if (route.pts[i] < world.ice - 0.05) return false
   return true
 }
 
-const flatIce = (world: IceWorld, x: number, z: number): boolean => {
+/** True when a route keeps `room` metres from everything built, grown or lived on, half a sample either way included. */
+function routeClear({ clear }: IceWorld, { pts }: IceRoute, room: number): boolean {
+  if (clear) for (let i = 0; i < pts.length; i += 3) if (!clear(pts[i], pts[i + 2], room + ROUTE_STEP / 2)) return false
+  return true
+}
+
+/** Check between the stops too. The birds fan out at the brow, keep
+ * separate slide lanes and file back in over the first four metres. */
+function fileClear(world: IceWorld, up: IceRoute, slide: IceRoute, back: IceRoute, members: PenguinMember[]): boolean {
+  const { leads } = world
+  if (!world.clear && !leads?.count) return true
+  // The edge lookup at a single point can miss a lead in the next
+  // bucket. Ask for the whole disc, including the furthest ice scallop.
+  const near = { x: 0, z: 0, hx: 0, hz: 0, edge: 0, open: 0 }
+  const clear = (x: number, z: number, r: number) =>
+    (!leads?.count || !nearestLead(leads, x, z, r + RAGGED_AMP * leads.ragged, near))
+    && world.clear?.(x, z, r) !== false
+  const gap = members[members.length - 1].gap
+  const spread = Math.max(...members.map(m => Math.abs(m.across)))
+  // Half a sample on each side closes the gaps between successive checks.
+  const room = .3 + ROUTE_STEP / 2
+  const lane = .6 * spread, stop = Math.hypot(.6 * gap, lane)
+  if (!clear(up.pts[0], up.pts[2], gap + room)) return false
+  for (const route of [up, slide, back]) {
+    const pts = route.pts
+    for (let i = 0; i < pts.length; i += 3) {
+      const along = i * route.length / (pts.length - 3)
+      let width = route === slide ? lane : 0
+      // The slide starts three metres to the side. Cover the turn from
+      // the last huddle spot until every bird has reached its own lane.
+      if (route === up && route.length - along <= 3) width = spread + .12
+      if (route === slide && along <= PENGUIN_SLIDE + ROUTE_STEP) width = Math.max(lane, 1.5)
+      if (route === back && along <= 4 + ROUTE_STEP) width = stop
+      if (!clear(pts[i], pts[i + 2], width + room)) return false
+    }
+  }
+  return true
+}
+
+/** On the flat frozen sea: not land above it, and not an open lead below it (#892). */
+export const flatIce = (world: IceWorld, x: number, z: number): boolean => {
   const g = world.ground(x, z)
   return g <= world.ice + 0.05 && g >= world.ice - 0.05 && (!world.clear || world.clear(x, z, 1.5))
 }
@@ -225,7 +269,7 @@ function planFile(world: IceWorld, index: number, taken: [number, number][]): Pe
     for (let s = 0; s < half * 0.95; s += 4, x += ix * 4, z += iz * 4) {
       if (world.ground(x, z) > world.ice + 0.3) { foot = [x - ix * 4, z - iz * 4]; break }
     }
-    if (!foot) continue
+    if (!foot || world.clear?.(foot[0], foot[1], 1.2) === false) continue
     if (taken.some(([tx, tz]) => (tx - foot![0]) ** 2 + (tz - foot![1]) ** 2 < 120 * 120)) continue
     // Climb while the slope stays gentle enough to waddle up and steep enough to slide down.
     let bx = foot[0], bz = foot[1], by = world.ground(bx, bz), run = 0
@@ -270,6 +314,7 @@ function planFile(world: IceWorld, index: number, taken: [number, number][]): Pe
         back, across, follow, phase: 100 * unit(hash2(m, 10, seed)),
       })
     }
+    if (!fileClear(world, up, slide, back, members)) continue
     const lastGap = members[count - 1].gap
     const walkUp = (up.length + lastGap) / PENGUIN_WALK
     const dither = 9 + 14 * unit(hash2(attempt, 11, seed))
@@ -286,7 +331,7 @@ function planFile(world: IceWorld, index: number, taken: [number, number][]): Pe
   return undefined
 }
 
-/** Seals lounge on the flat ice near the first file's home: two spots each, a few metres apart. */
+/** The usual resting places on flat ice near the first file's home. */
 function planSeals(world: IceWorld, near: [number, number] | undefined): SealMember[] {
   const seed = subSeed(world.seed, 0x5ea1)
   const seals: SealMember[] = []
@@ -354,7 +399,8 @@ function planFoxes(world: IceWorld, files: readonly PenguinFile[], index: number
     }
     if (!ok) continue
     const route = straightRoute(world, stops)
-    if (!dryRoute(world, route)) continue
+    // Nor over anybody else's ground on the way from one stop to the next.
+    if (!dryRoute(world, route) || !routeClear(world, route, .6)) continue
     const at: number[] = []
     let s = 0
     for (let i = 0; i < stops.length - 1; i++) {
@@ -377,8 +423,63 @@ function planFoxes(world: IceWorld, files: readonly PenguinFile[], index: number
   return undefined
 }
 
+/** A clear strip from the lip to both resting places. The lead planner already
+ * keeps the shore well away from roads, route anchors, pads and bases. */
+function byBreathingHole(world: IceWorld, files: PenguinFile[], crossings: readonly LeadCrossing[], seals: SealMember[]) {
+  const { leads, size } = world
+  if (!leads?.count) return
+  const { caps } = leads
+  const point = { x: 0, z: 0, hx: 0, hz: 0, edge: 0, open: 0 }
+  const first = hash2(0, 0, world.seed) % leads.count
+  for (let i = 0; i < leads.count; i++) {
+    const k = (first + i) % leads.count * 5, r = caps[k + 4]
+    if (r <= leads.shelf) continue
+    const dx = caps[k+2] - caps[k], dz = caps[k+3] - caps[k+1], length = Math.sqrt(dx*dx + dz*dz)
+    for (const f of length ? [.5, .25, .75] : [.5, 0]) for (const sign of [-1, 1]) {
+      const mx = caps[k] + f*dx, mz = caps[k+1] + f*dz
+      if (world.ground(mx, mz) >= world.ice || leadEdgeAt(leads, mx, mz) >= -(world.cell ?? 0)) continue
+      // On a pool also try the two sides away from a crossing's axis.
+      const nx = length ? -sign*dz/length : f === .5 ? 0 : sign
+      const nz = length ? sign*dx/length : f === .5 ? sign : 0
+      const x = mx + nx*r, z = mz + nz*r
+      const edge = (d: number) => leadEdgeAt(leads, x + nx*d, z + nz*d)
+      // Keep both stops four to ten metres back even at a scalloped lip.
+      if (edge(-.5) >= 0 || edge(.5) <= 0) continue
+      const a: [number, number] = [x + nx*4.5, z + nz*4.5]
+      const b: [number, number] = [x + nx*9.5, z + nz*9.5]
+      const free = (px: number, pz: number, gap: number) => {
+        const u = wrapDelta(a[0], px, size), v = wrapDelta(a[1], pz, size)
+        return u*u + v*v > gap*gap
+      }
+      // Reserve both the queue and the walk to either bank, and the
+      // gathering places and wide turns of the files on land.
+      if (crossings.some(c => !free(c.mx, c.mz, c.r + 34))) continue
+      if (files.some(file => [file.up, file.slide, file.back].some(({ pts }) => {
+        for (let j = 0; j < pts.length; j += 3) if (!free(pts[j], pts[j+2], 16)) return true
+        return false
+      }))) continue
+      if (seals.some(s => !free(...s.a, 13) || !free(...s.b, 13))) continue
+      let ok = true
+      for (let d = .5; d <= 9.5 && ok; d += .5) {
+        const px = x + nx*d, pz = z + nz*d
+        ok = flatIce(world, px, pz) && edge(d) > 0
+        if (d >= 4.5) {
+          const near = nearestLead(leads, px, pz, 10, point)
+          if (!near || near.edge < 4) ok = false
+          // A seal turns round on the spot. Check the whole width of
+          // that turn against the actual ice, including a jagged rim.
+          for (const u of [-1.5, 0, 1.5]) for (const v of [-1.5, 0, 1.5]) {
+            if (leadEdgeAt(leads, px+u, pz+v) <= 0) ok = false
+          }
+        }
+      }
+      if (ok) return { a, b, ha: [-nx, -nz] as [number, number], hb: [-nx, -nz] as [number, number], haulOut: true }
+    }
+  }
+}
+
 /** Everything on the ice, planned. Lists are empty where the world offers no place for them. */
-export function planIce(world: IceWorld): IcePlan {
+export function planIce(world: IceWorld, crossings: readonly LeadCrossing[] = []): IcePlan {
   const files: PenguinFile[] = []
   const taken: [number, number][] = []
   for (let i = 0; i < PENGUIN_FILES; i++) {
@@ -391,5 +492,12 @@ export function planIce(world: IceWorld): IcePlan {
     const r = planFoxes(world, files, i)
     if (r) foxes.push(r)
   }
-  return { files, seals: planSeals(world, near), foxes }
+  const seals = planSeals(world, near)
+  const shore = byBreathingHole(world, files, crossings, seals)
+  if (shore) {
+    // Keep the other animals, their sizes and their clocks where they were.
+    if (seals.length) Object.assign(seals[seals.length - 1], shore)
+    else seals.push({ ...shore, period: 100, scale: 1, offset: 0 })
+  }
+  return { files, seals, foxes }
 }

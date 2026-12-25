@@ -12,6 +12,7 @@
  *   node tools/device-bench.mjs --arm a=URL --arm b=URL --expect-build a=v26.12.2008 --expect-build b=20261220-120000-1f43c39
  *   node tools/device-bench.mjs --arm a=URL --arm b=URL --pre b="S.params.set('audio.sampleRate', 32000)" --undo b="S.params.set('audio.sampleRate', 0)"
  *   node tools/device-bench.mjs --target android-chrome --cool 1 --arm ...   (wait for thermal status <= 1 before each load)
+ *   node tools/device-bench.mjs --target android-chrome --cool-start --arm ...   (every load starts on a cool phone, or the run stops)
  *   node tools/device-bench.mjs --target android-chrome --room-port 8797 ...   (the local room server's port, reversed too)
  *   node tools/device-bench.mjs --list
  *
@@ -57,6 +58,9 @@
  * MHz; the same build then draws half the frames. Every row records the status and the GPU cap.
  * --cool N waits before each load until the status is N or lower (up to 15 minutes), so arms are
  * compared at the same state; without it, read the status columns before comparing loads.
+ * --cool-start is the strict form (24 December 2026): each load waits for status 0, a battery at
+ * 35 C or cooler and the fastest core allowed its full speed, and a phone that has not got there
+ * in 25 minutes stops the run. It never measures warm.
  *
  * Android: the phone must be on adb (--serial when more than one transport is attached). The
  * app URL's port is reversed onto the phone, so http://localhost:<port>/ is a secure context
@@ -88,10 +92,17 @@ export const SCENES = {
   // Live bots keep their brains, so their paths vary between loads: use it for within-load
   // toggles (bots, audio) and read across-load figures as approximate.
   'alpine-bots': { planet: 'alpine', seed: 4, motion: 'drive', bots: 4, live: true, heading: 0, timeOfDay: 16.5, note: 'Alpine seed 4, the drive scene with four live bots driving themselves (not deterministic).' },
+  // A scene may name a shared world (`world`, in place of planet and seed) and a place to park
+  // (`place`: x and z in metres) in place of the first pad. #1044: the redwood crowns' cards
+  // cover about twice the screen they did, so this one fills a phone's screen with the grove.
+  'alpine-grove': { planet: 'alpine', seed: 894493, world: 'alpine.894493~terrain.alpineRevision=2', place: [457.5, -309.75], motion: 'parked', bots: 0, heading: 0, timeOfDay: 10.5, note: 'Alpine 894493, parked beside the hollow stump inside a redwood grove, looking up the trunks: the cost of crowns and ferns filling the screen.' },
+  // The yardstick for the grove: the same world's densest fir and hemlock wood as v26.12.2408 plants it,
+  // found from the planted trees (46 within 80 m ahead). Read it on a build from before #1044.
+  'alpine-firwood': { planet: 'alpine', seed: 894493, world: 'alpine.894493~terrain.alpineRevision=2', place: [-540, -100], motion: 'parked', bots: 0, heading: Math.PI, timeOfDay: 10.5, note: 'Alpine 894493, parked in the densest fir and hemlock wood, trees across the frame: what a forest already costs.' },
   'archipelago-drive': { planet: 'archipelago', seed: 1, motion: 'drive', bots: 0, heading: 0, timeOfDay: 16.5, note: 'Archipelago seed 1: the drive scene over a water-heavy planet.' },
   'volcanic-drive': { planet: 'volcanic', seed: 1, motion: 'drive', bots: 0, heading: 0, timeOfDay: 16.5, note: 'Volcanic seed 1: lava, glow and particles.' },
   // On the ice beside a basin, looking over its slabs (#1019): for --toggle floes.
-  'glacial-floes': { planet: 'ice', seed: 373048, motion: 'parked', bots: 0, at: [715.6, -51.2], heading: -2.618, timeOfDay: 12, note: 'Glacial seed 373048, parked on the ice 10 m from open water, facing 14 floes, the widest 74 m across and 211 m off.' },
+  'glacial-floes': { planet: 'ice', seed: 373048, motion: 'parked', bots: 0, place: [715.6, -51.2], heading: -2.618, timeOfDay: 12, note: 'Glacial seed 373048, parked on the ice 10 m from open water, facing 14 floes, the widest 74 m across and 211 m off.' },
 }
 
 export const TARGETS = new Set(['desktop', 'android-chrome', 'android-webview'])
@@ -163,7 +174,7 @@ export const FEATURES = {
 // ---------------------------------------------------------------------------------------------
 // Pure helpers (exported for unit tests).
 
-const BOOLEAN_FLAGS = new Set(['list', 'help', 'trace', 'headless', 'no-gpu-timer'])
+const BOOLEAN_FLAGS = new Set(['list', 'help', 'trace', 'headless', 'no-gpu-timer', 'cool-start'])
 const VALUE_FLAGS = new Set([
   'scene', 'levels', 'rounds', 'blocks', 'steps', 'out', 'target', 'serial',
   'width', 'height', 'cool', 'room-port', 'webview-package', 'webview-extras',
@@ -322,6 +333,7 @@ export function parseArgs(argv) {
     width,
     height,
     coolTo,
+    coolStart: flags.has('cool-start'),
     roomPort,
     channel,
     webviewPackage: single.get('webview-package') ?? null,
@@ -391,8 +403,31 @@ export function parseThermalOutput(output) {
   const skin = skinMatch ? Number(skinMatch[1]) : null
   const gpuMaxMHz = gpuMatch && Number(gpuMatch[1]) > 0 ? Math.round(Number(gpuMatch[1]) / 1e6) : null
   const cpuMaxMHz = cpuMatch && Number(cpuMatch[1]) > 0 ? Math.round(Number(cpuMatch[1]) / 1e3) : null
-  if (status == null && skin == null && gpuMaxMHz == null && cpuMaxMHz == null) return null
-  return { status, skin, gpuMaxMHz, cpuMaxMHz }
+  const batteryMatch = /temperature:\s*(\d+)/.exec(text)
+  const batteryC = batteryMatch ? Number(batteryMatch[1]) / 10 : null
+  // Each "core=allowed/top" line is one group of cores, in kHz. The fastest is the one with the highest top.
+  const cores = [...text.matchAll(/core=(\d+)\/(\d+)/g)].map(m => [Number(m[1]), Number(m[2])]).filter(c => c[1] > 0)
+  const fastest = cores.sort((a, b) => b[1] - a[1])[0]
+  const fastCoreMHz = fastest ? [Math.round(fastest[0] / 1e3), Math.round(fastest[1] / 1e3)] : null
+  if (status == null && skin == null && gpuMaxMHz == null && cpuMaxMHz == null && batteryC == null && !fastCoreMHz) return null
+  return { status, skin, gpuMaxMHz, cpuMaxMHz, batteryC, fastCoreMHz }
+}
+
+/** The coolest battery a --cool-start load may begin at, in degrees Celsius. */
+export const COOL_START_BATTERY_C = 35
+
+/**
+ * Why a phone is not at a cool start, or null when it is: thermal status 0, the battery at
+ * COOL_START_BATTERY_C or cooler, and the fastest core allowed its full speed (within 3 percent,
+ * since some phones round the limit). A reading that is missing counts as not cool, so a phone
+ * that cannot be read is never measured as if it were.
+ */
+export function coolStartFault(t) {
+  if (!t) return 'the phone gave no thermal reading'
+  if (t.status !== 0) return `thermal status ${t.status}`
+  if (t.batteryC == null || t.batteryC > COOL_START_BATTERY_C) return `battery at ${t.batteryC} C`
+  if (!t.fastCoreMHz || t.fastCoreMHz[0] < t.fastCoreMHz[1] * 0.97) return `fastest core held to ${t.fastCoreMHz?.[0]} of ${t.fastCoreMHz?.[1]} MHz`
+  return null
 }
 
 /** Extract same-origin entry script pathnames from dist/index.html. */
@@ -560,7 +595,9 @@ export function verifyLoadedBuild({ expectedOrigin, expectedBuild = null, expect
 export function sceneURL(arm, scene, round, now = Date.now()) {
   const u = new URL(arm.url)
   const set = (k, v) => { if (!u.searchParams.has(k)) u.searchParams.set(k, String(v)) }
-  set('planet', scene.planet); set('seed', scene.seed); set('autoplay', '1'); set('vehicle', 'buggy'); set('daydream', '0')
+  if (scene.world) set('world', scene.world)
+  else { set('planet', scene.planet); set('seed', scene.seed) }
+  set('autoplay', '1'); set('vehicle', 'buggy'); set('daydream', '0')
   u.searchParams.set('room', `bench-${arm.name}-${round}-${now.toString(36)}`)
   return u.href
 }
@@ -728,7 +765,7 @@ async function rigBlock(scene) {
   const S = window.mira, g = S.game, rig = window.__rig, d = rig.driver
   const { settle, steps, weave, period } = scene.steps
   const pad = S.terrain.spawnPoint(0).position.clone()
-  if (scene.at) { pad.x = scene.at[0]; pad.z = scene.at[1] }
+  if (scene.place) pad.set(scene.place[0], 0, scene.place[1])
   S.player.teleport(pad.clone().setY(S.terrain.heightAt(pad.x, pad.z) + 1), scene.heading)
   d.plan = scene.motion === 'drive'
     ? k => k < settle ? [0, 0] : [weave * Math.sin(2 * Math.PI * (k - settle) / period), 1]
@@ -768,6 +805,7 @@ const USAGE = `Usage: node tools/device-bench.mjs [options]
   --webview-extras ARGS        Intent extras passed to android-webview (forces fresh process)
   --room-port PORT             Local room server port to reverse onto Android
   --cool N                     Wait before each Android load until thermal status <= N
+  --cool-start                 Each Android load starts at status 0, battery <= 35 C and the fastest core at full, or the run stops
   --toggle CSV                 Within-load paired feature toggles
   --pre arm=JS / --undo arm=JS Pre-reload / teardown scripts per arm
   --trace                      Collect per-thread CDP toplevel trace busy ms/s
@@ -790,7 +828,7 @@ async function main() {
     return
   }
 
-  const { sceneName, scene, levels, rounds, blocks, out, serial, trace, headless, width, height, coolTo, roomPort, channel, webviewPackage, webviewExtras, pre, undo, toggles } = config
+  const { sceneName, scene, levels, rounds, blocks, out, serial, trace, headless, width, height, coolTo, coolStart, roomPort, channel, webviewPackage, webviewExtras, pre, undo, toggles } = config
   const adb = (...a) => execFileSync('adb', [...(serial ? ['-s', serial] : []), ...a], { encoding: 'utf8', timeout: 30000 })
   const reversedPorts = new Set()
   const forwardedPorts = new Set()
@@ -860,13 +898,23 @@ async function main() {
      */
     function thermal() {
       try {
-        const t = adb('shell', 'dumpsys thermalservice | grep -m1 "Thermal Status"; dumpsys thermalservice | grep -m1 "mName=SKIN"; echo gpu=$(cat /sys/class/kgsl/kgsl-3d0/max_gpuclk 2>/dev/null); echo cpu=$(cat /sys/devices/system/cpu/cpu7/cpufreq/scaling_max_freq 2>/dev/null)')
+        const t = adb('shell', 'dumpsys thermalservice | grep -m1 "Thermal Status"; dumpsys thermalservice | grep -m1 "mName=SKIN"; echo gpu=$(cat /sys/class/kgsl/kgsl-3d0/max_gpuclk 2>/dev/null); echo cpu=$(cat /sys/devices/system/cpu/cpu7/cpufreq/scaling_max_freq 2>/dev/null); dumpsys battery | grep -m1 temperature; for p in /sys/devices/system/cpu/cpufreq/policy*; do echo core=$(cat $p/scaling_max_freq 2>/dev/null)/$(cat $p/cpuinfo_max_freq 2>/dev/null); done')
         return parseThermalOutput(t)
       } catch { return null }
     }
 
     /** Wait, screen on and page blank, until the phone has cooled to the asked status. */
     async function cool() {
+      if (coolStart) {
+        // The strict rule: wait up to 25 minutes, then stop the run. A warm load is not a measurement.
+        const t0 = Date.now()
+        for (;;) {
+          const t = thermal(), fault = coolStartFault(t)
+          if (!fault) { console.log(`cool start ${JSON.stringify(t)} after ${Math.round((Date.now() - t0) / 1000)} s`); return }
+          if (Date.now() - t0 > 25 * 60000) throw new Error(`the phone did not reach a cool start in 25 minutes: ${fault} (${JSON.stringify(t)})`)
+          await sleep(10000)
+        }
+      }
       if (coolTo == null) return
       const t0 = Date.now()
       for (;;) {
@@ -983,8 +1031,14 @@ async function main() {
 
     /** Load the scene on an arm, verify origin and build identity, install the rig, and run `body` at each level. */
     async function withLoad(arm, round, body) {
-      if (arm.target !== 'desktop') await cool()
-      const { page, close } = await open(arm)
+      // A cool start waits with the bench's own tab in front and blank. Whatever tab was in front
+      // before the first load may be a running game, which holds the phone warm for the whole wait.
+      const early = coolStart && arm.target === 'android-chrome' ? await open(arm) : null
+      if (early) await early.page.goto('about:blank').catch(() => {})
+      if (arm.target !== 'desktop') {
+        try { await cool() } catch (e) { await early?.close(); throw e }
+      }
+      const { page, close } = early ?? await open(arm)
       try {
         const errors = []; page.on('pageerror', e => errors.push(e.message))
         const t0 = Date.now()
