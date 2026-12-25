@@ -8,9 +8,10 @@ function player(device: Partial<TouchDevice>, typing = false) {
   const target = new EventTarget(), abort = new AbortController()
   const state = { inUse: false }
   state.inUse = watchTouchInUse(target, { available: true, coarse: false, fine: false, captures: true, ...device }, () => typing, inUse => { state.inUse = inUse }, abort.signal)
-  const press = (pointerType: string) => { target.dispatchEvent(Object.assign(new Event('pointerdown'), { pointerType })) }
-  const key = (code: string) => { target.dispatchEvent(Object.assign(new Event('keydown'), { code })) }
-  return { state, press, key }
+  const send = (type: string, pointerType: string, more: object = {}) => { target.dispatchEvent(Object.assign(new Event(type), { pointerType, pointerId: 1, isPrimary: true, ...more })) }
+  const press = (pointerType: string) => { send('pointerdown', pointerType); send('pointerup', pointerType) }
+  const key = (code: string, repeat = false) => { target.dispatchEvent(Object.assign(new Event('keydown'), { code, repeat })) }
+  return { state, send, press, key }
 }
 const LAPTOP = { coarse: false, fine: true }, PHONE = { coarse: true, fine: false }
 
@@ -21,6 +22,21 @@ describe('controls follow what the player is using (#972)', () => {
     press('touch'); expect(state.inUse).toBe(true)
     press('mouse'); expect(state.inUse).toBe(false)
     press('touch'); key('KeyW'); expect(state.inUse).toBe(false)
+  })
+
+  // Bug caught: with W held, every repeat of the key cancelled the look or the stick of the finger beside it.
+  it('a finger on the screen keeps it, whatever is pressed beside it', () => {
+    const { state, send, key } = player(LAPTOP)
+    send('pointerdown', 'touch')
+    const beside = () => { key('KeyW'); key('KeyW', true); send('pointermove', 'mouse', { movementX: 4 }) }
+    beside(); expect(state.inUse).toBe(true)
+    send('pointerdown', 'touch', { pointerId: 2, isPrimary: false }); send('pointerup', 'touch')
+    beside(); expect(state.inUse).toBe(true)
+    send('pointercancel', 'touch', { pointerId: 2, isPrimary: false })
+    // A key that was held all along, and a mouse that only reports where it stands, are nobody's change of hands.
+    key('KeyW', true); send('pointermove', 'mouse', { movementX: 0, movementY: 0 })
+    expect(state.inUse).toBe(true)
+    key('KeyA'); expect(state.inUse).toBe(false)
   })
 
   it('a phone keeps its thumb buttons, whatever else it reports', () => {
@@ -60,34 +76,83 @@ describe('the layout is chosen once, from the main pointer (#972)', () => {
   })
 })
 
-describe('the panels when a finger takes over from the mouse (#972)', () => {
+describe('the panels when the player changes hands (#972)', () => {
   afterEach(() => vi.unstubAllGlobals())
-  function laptop() {
-    const canvas = { requestPointerLock() {} }, document = { activeElement: null, pointerLockElement: null as object | null }
+  /** A shell in play. The browser answers a request for the cursor only when the test says so. */
+  function playing(touch: { layout: boolean; inUse: boolean }) {
+    const document = { activeElement: null, pointerLockElement: null as object | null, exitPointerLock: () => { document.pointerLockElement = null } }
+    let answer: { yes(): void; no(): void } | undefined
+    const canvas = { requestPointerLock: () => new Promise<void>((yes, no) => { answer = { yes: () => { document.pointerLockElement = canvas; yes() }, no: () => no(new Error('refused')) } }) }
     vi.stubGlobal('document', document); vi.stubGlobal('HTMLElement', class {})
     const node = () => ({ classList: { toggle() {} }, setAttribute() {}, inert: false })
-    const inspector = { open: false, element: node(), hideTooltip() {} }, touch = { inUse: false }
+    const inspector = { open: false, element: node(), hideTooltip() {} }, classes = new Map<string, boolean>()
     const shell = Object.assign(Object.create(Shell.prototype), {
-      started: true, menuVisible: false, userPaused: false, touchPanels: false, touch, inspector,
-      game: { canvas, input: { suspended: false } }, gearSelector: { element: node() }, interfaceVeil: { update() {} },
-      element: { classList: { toggle() {} }, querySelector: node },
-    }) as unknown as { syncPanels(): boolean }
-    return { frame: () => { shell.syncPanels(); return inspector.open }, touch, capture: (on: boolean) => { document.pointerLockElement = on ? canvas : null } }
+      started: true, menuVisible: false, userPaused: false, touchPanels: false, cursorPending: false, cursorRequest: 0, touch, inspector,
+      abort: new AbortController(), game: { canvas, input: { suspended: false } }, gearSelector: { element: node() }, interfaceVeil: { update() {} },
+      element: { classList: { toggle: (name: string, on: boolean) => classes.set(name, on) }, querySelector: node },
+    }) as unknown as { syncPanels(): boolean; showPanels(): void; drive(): void; captureCursor(): Promise<void> }
+    return {
+      shell, touch, open: () => { shell.syncPanels(); return inspector.open },
+      /** The driving view hides the Controls button. */
+      hidesControls: () => { shell.syncPanels(); return classes.get('is-focus') ?? false },
+      capture: (on: boolean) => { document.pointerLockElement = on ? canvas : null }, captured: () => document.pointerLockElement === canvas,
+      /** Refused twice over: Shell asks again without raw motion. */
+      refuse: async () => { for (let i = 0; i < 2; i++) { answer!.no(); await new Promise(done => setTimeout(done)) } },
+      grant: async () => { answer!.yes(); await new Promise(done => setTimeout(done)) },
+    }
   }
+  const laptop = () => playing({ layout: false, inUse: false }), tablet = () => playing({ layout: true, inUse: true })
 
   it('open panels stay open under the finger that touches them', () => {
-    const { frame, touch } = laptop()
-    expect(frame()).toBe(true)
+    const { open, touch } = laptop()
+    expect(open()).toBe(true)
     touch.inUse = true
-    expect(frame()).toBe(true)
+    expect(open()).toBe(true)
   })
 
-  it('a finger that takes over while driving does not open them', () => {
-    const { frame, touch, capture } = laptop()
+  it('a finger that takes over while driving does not open them, and opening them lets the cursor go', () => {
+    const { shell, open, touch, capture, captured } = laptop()
     capture(true)
-    expect(frame()).toBe(false)
-    touch.inUse = true; capture(false)
-    expect(frame()).toBe(false)
+    expect(open()).toBe(false)
+    touch.inUse = true
+    expect(open()).toBe(false)
+    shell.showPanels()
+    expect(open()).toBe(true); expect(captured()).toBe(false)
+  })
+
+  // Bug caught: from finger to W, the panels began to open and closed again once the browser gave the cursor.
+  it('on a laptop, going from a finger to W keeps them closed while the cursor is asked for', async () => {
+    const { shell, open, touch, grant } = laptop()
+    touch.inUse = true; shell.drive()
+    expect(open()).toBe(false)
+    touch.inUse = false; void shell.captureCursor()
+    expect(open()).toBe(false)
+    await grant()
+    expect(open()).toBe(false)
+  })
+
+  // Bug caught: on a tablet with a keyboard or mouse, W or a nudge opened the panels over the game, and Close could not close them.
+  it('on a tablet whose browser refuses the cursor, keys and a mouse leave them alone and can still close them', async () => {
+    const { shell, open, touch, refuse } = tablet()
+    expect(open()).toBe(false)
+    touch.inUse = false; void shell.captureCursor()
+    expect(open()).toBe(false)
+    await refuse()
+    expect(open()).toBe(false)
+    shell.showPanels(); expect(open()).toBe(true)
+    shell.drive(); await refuse()
+    expect(open()).toBe(false)
+  })
+
+  // Bug caught: after W the cursor was captured, which hides Controls, and a finger had no way left to the panels.
+  it('on a tablet that captured the cursor, a finger finds the Controls button and can open them', () => {
+    const { shell, open, hidesControls, touch, capture, captured } = tablet()
+    touch.inUse = false; capture(true)
+    expect(open()).toBe(false); expect(hidesControls()).toBe(true)
+    touch.inUse = true
+    expect(hidesControls()).toBe(false)
+    shell.showPanels()
+    expect(open()).toBe(true); expect(captured()).toBe(false)
   })
 })
 
@@ -112,6 +177,9 @@ describe('where the help stands (#972)', () => {
     expect(place()).toBe('column')
     touch.inUse = false; capture(true)
     expect(place()).toBe('drum')
+    // The cursor is still captured under a finger, and the rows are back.
+    touch.inUse = true
+    expect(place()).toBe('column')
   })
 
   it('on a phone it stands under the gear drum', () => expect(help(true).place()).toBe('drum'))
