@@ -117,7 +117,6 @@ export class VoiceControl {
   private readonly channelButtons: HTMLButtonElement[] = []
   private readonly roster = document.createElement('ul')
   private readonly inputRow = document.createElement('div')
-  private readonly inputLabel = document.createElement('span')
   private readonly inputPick = document.createElement('select')
   private readonly meter = document.createElement('progress')
   private inputsKey = ''
@@ -229,14 +228,15 @@ export class VoiceControl {
       this.channels.append(button)
     }
     this.inputRow.className = 'voice-input'
-    this.inputLabel.textContent = 'Microphone'
+    const inputLabel = document.createElement('span')
+    inputLabel.textContent = 'Microphone' // names the level meter too, when there is nothing to pick
     this.inputPick.setAttribute('aria-label', 'Microphone')
     this.inputPick.onchange = () => { void this.chooseInput(this.inputPick.value) }
     this.meter.className = 'voice-meter'
     this.meter.max = 1
     this.meter.value = 0
     this.meter.setAttribute('aria-label', 'Microphone level')
-    this.inputRow.append(this.inputLabel, this.inputPick, this.meter)
+    this.inputRow.append(inputLabel, this.inputPick, this.meter)
     this.roster.className = 'voice-roster'
     this.roster.setAttribute('aria-label', 'In voice')
     const hostRow = document.createElement('div')
@@ -715,7 +715,7 @@ export class VoiceControl {
     setAttr(this.mic, 'aria-pressed', s?.muted ? 'true' : 'false')
     this.channels.hidden = !live || listen
     this.inputRow.hidden = !live || listen
-    this.inputLabel.hidden = this.inputPick.hidden = this.inputCount < 2
+    this.inputPick.hidden = this.inputCount < 2
     for (let i = 0; i < this.channelButtons.length; i++) {
       const button = this.channelButtons[i]
       const on = button.dataset.channel === this.channel
