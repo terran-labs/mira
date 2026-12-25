@@ -253,9 +253,11 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
         hair.shade.multiplyScalar(.88 + .14 * edge)
         const tuft = crest(p, n)
         if (tuft) {
-          along.y += tuft * (.32 + .23 * curl)
-          along.normalize()
-          len *= 1 - .55 * tuft
+          // As the head bows, a tangent lock disappears behind the skull.
+          // Stand the short ends off the scalp while the long ones flow back.
+          along.addScaledVector(n, tuft * (1.18 + .46 * curl)).normalize()
+          hair.root *= 1 - .21 * tuft
+          len *= 1 - .62 * tuft
         }
       }
       hair.spread = width * (hair.level ? 1.83 : nearWidth)
@@ -324,6 +326,11 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
       next++
       const reach = len * (1 + .24 * guard - .26 * cap - .22 * down)
       if (brow) return reach
+      // The long apron overlaps the thighs in profile. Keep its lowest
+      // edge close to the near coat when the carrier stands upright.
+      if (hair.level && p.x > .22 && Math.abs(p.z) < .47 * girth && p.y > fit.seat && p.y < fit.seat + .54) {
+        return Math.min(reach, length * (1.34 + .28 * curl))
+      }
       // The short down of the heel and underside presses against the snow.
       // Lay the last locks out across the seat, with a broken edge.
       if (p.y < .4) return Math.min(reach, .008 + .55 * Math.max(0, p.y - .205))
