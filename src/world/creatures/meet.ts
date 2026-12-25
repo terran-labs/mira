@@ -163,8 +163,11 @@ export const WAY_ROOM = 3.3
  * seconds after that for which one that walks is to stay in the picture. A quick one sees it at once.
  */
 export const MEET_LATER = 10, MEET_STAY = 7
-/** When it is asked where the animal stands and which way it faces, seconds after a start is chosen: from the earliest look to the end of the latest. */
-const LOOKS = [0, 3, 6, MEET_LATER, 13, 15, MEET_LATER + MEET_STAY] as const
+/**
+ * When it is asked where the animal stands and which way it faces, seconds after a start is chosen: from the earliest look to the end
+ * of the latest, and every second, since one that turns round does it in three or four and shows one side its back on the way.
+ */
+const LOOKS = Array.from({ length: MEET_LATER + MEET_STAY + 1 }, (_, second) => second)
 /** The chase camera: how far behind the vehicle, how far over the ground there, and the tangent of half its angle top to bottom (camera.fov, 80 degrees). */
 export const MEET_CAMERA_BACK = 9.25, MEET_CAMERA_UP = 2, MEET_LENS = Math.tan(40 * Math.PI / 180)
 /** How high an animal's back is taken to be for a camera behind the vehicle, metres. */

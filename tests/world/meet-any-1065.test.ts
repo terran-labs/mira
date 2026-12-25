@@ -173,12 +173,16 @@ describe('a link to an animal', () => {
 
   // A quick visitor saw a tortoise from behind until it had turned round, because the start was chosen for ten seconds later (25 December 2026).
   it('never shows only the back of an animal that turns round while it may be looked at, however soon its visitor is in', () => {
-    for (const aspect of [1.6, 390 / 844]) for (let turnsAt = 1; turnsAt < MEET_LATER + MEET_STAY; turnsAt++) {
-      const ask = (t: number) => ({ ...hare, tall: 1.1, hz: t - T < turnsAt ? 1 : -1 })
-      const start = meetReply('hare', ask, T, FLAT, aspect), pose = start?.position && start.pose, say = `${aspect.toFixed(1)}, turns after ${turnsAt} s`
+    // Four seconds for the turn, by either side, with the sun on the side it turns away from.
+    for (const aspect of [1.6, 390 / 844]) for (const by of [1, -1]) for (let turnsAt = 0; turnsAt < MEET_LATER + MEET_STAY - 4; turnsAt++) {
+      const facing = (t: number) => by * Math.PI * Math.min(1, Math.max(0, (t - T - turnsAt) / 4))
+      const ask = (t: number) => ({ ...hare, tall: 1.1, hx: Math.sin(facing(t)), hz: Math.cos(facing(t)) })
+      const start = meetReply('hare', ask, T, { ...FLAT, sunAt: () => ({ x: -by, z: 0 }) }, aspect), pose = start?.position && start.pose, say = `${aspect.toFixed(1)}, turns by ${by} after ${turnsAt} s`
       expect(pose, say).toBeDefined()
-      const off = Math.acos(pose!.z / Math.hypot(pose!.x, pose!.z)) * 180 / Math.PI
-      expect(Math.max(off, 180 - off), say).toBeLessThan(110)
+      for (let second = 0; second <= MEET_LATER + MEET_STAY; second += .5) {
+        const { hx, hz } = ask(T + second), off = Math.acos((pose!.x * hx + pose!.z * hz) / Math.hypot(pose!.x, pose!.z)) * 180 / Math.PI
+        expect(off, `${say}, at ${second} s`).toBeLessThan(120)
+      }
     }
   })
 
