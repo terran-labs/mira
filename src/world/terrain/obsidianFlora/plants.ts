@@ -39,7 +39,7 @@ class Shape {
   /** `ground`: the glass underfoot, from the ground's own shader, so a root is the ground's own colour. */
   constructor(readonly ground: T.Color) {}
 
-  /** Metres over which a plant takes the ground's colour, a little shaded, toward its foot. */
+  /** Metres over which a plant comes to the ground's mean colour toward its foot, where the shared foot (surface.ts) takes over. */
   foot = 0.17
 
   /**
@@ -108,11 +108,12 @@ class Shape {
   }
 
   build(): T.BufferGeometry {
-    // The ground's colour where a plant meets it, so no foot shows as a line against the glass.
+    // The ground's colour where a plant meets it, so no foot shows as a line against the glass. No darker: the
+    // shared foot shades the join by day, and after dark a dark rim is all it was (#1067).
     const foot: number[] = []
     for (let i = 0; i < this.pos.length; i += 3) {
       const t = Math.min(1, Math.max(0, (this.pos[i + 1] + 0.01) / this.foot)), k = t * t * (3 - 2 * t)
-      this.ground.toArray(foot).forEach((c, j) => { this.pigment[i + j] = 0.8 * c + (this.pigment[i + j] - 0.8 * c) * k })
+      this.ground.toArray(foot).forEach((c, j) => { this.pigment[i + j] = c + (this.pigment[i + j] - c) * k })
     }
     const geo = new T.BufferGeometry()
     geo.setIndex(this.index)

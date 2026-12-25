@@ -2,6 +2,7 @@
  * family's seats. Walk the same tracks in reverse to leave in the morning.
  * Both walks are ordinary plan legs so a room can rebuild a visitor's trip. */
 import { sunSpatialScale } from '../../../../shared/params'
+import { drain } from '../../../core/sliced'
 import { sunDayEpoch, sunNightShare } from '../../sky/dayParams'
 import { sunTimeOfDay } from '../../sky/skyParams'
 import { cyclePhaseFromSolarHour, effectiveDayLength } from '../../sky/dayCycle'
@@ -10,6 +11,7 @@ import { legDistance, legOn, sideTrip, turnOnSpot, type CreatureGroup, type Crea
 import { pathSeat } from '../pose'
 import type { ResidentHome } from './habitat'
 import type { YetiGathering } from './yetiLife'
+import { outsideTrack } from './yetiPassage'
 import { YETI_MAX_SLOPE } from './yetiSpecies'
 
 const span = (leg: CreatureLeg) => leg.pre + leg.move + leg.post
@@ -50,6 +52,7 @@ function campGrid(group: CreatureGroup, site: YetiGathering) {
 
 interface Walk {
   into: CreatureLeg
+  outside: Pick<CreaturePath, 'x' | 'z'>
   face?: CreatureLeg
   back: CreatureLeg
   home?: CreatureLeg
@@ -58,20 +61,24 @@ interface Walk {
 
 /** Compare centres throughout both walks including the time spent waiting
  * for another walker. A disc includes the reach of a turn in either direction. */
-function clearOf(a: Pick<Walk, 'into' | 'radius'>, b: Walk, delay: number) {
-  const x = a.into, y = b.into, p = x.path, q = y.path
+function clearOf(a: Pick<Walk, 'into' | 'radius' | 'outside'>, b: Walk, delay: number, parked = false) {
+  const x = a.into, y = b.into
+  const p = parked ? a.outside : x.path, q = parked ? b.outside : y.path
+  if (parked && p === x.path && q === y.path) return true
   const finish = Math.max(delay + x.move, y.start + y.move)
-  const reach = (a.radius + b.radius) * .93 + .08
+  const reach = parked ? a.radius + b.radius + .02 : (a.radius + b.radius) * .93 + .08
   for (let t = 0; t <= finish; t += .1) {
-    const i = Math.min(p.n - 1, Math.round(legDistance(x, t - delay) / p.ds))
-    const j = Math.min(q.n - 1, Math.round(legDistance(y, t - y.start) / q.ds))
+    const i = Math.min(x.path.n - 1, Math.round(legDistance(x, t - delay) / x.path.ds))
+    const j = Math.min(y.path.n - 1, Math.round(legDistance(y, t - y.start) / y.path.ds))
+    if (parked && p.x[i] === x.path.x[i] && p.z[i] === x.path.z[i] &&
+      q.x[j] === y.path.x[j] && q.z[j] === y.path.z[j]) continue
     const dx = p.x[i] - q.x[j], dz = p.z[i] - q.z[j]
     if (dx*dx + dz*dz < reach*reach) return false
   }
   return true
 }
 
-function walks(group: CreatureGroup, site: YetiGathering, report?: (reason: string) => void) {
+function* walks(group: CreatureGroup, site: YetiGathering, report?: (reason: string) => void) {
   const grid = campGrid(group, site)
   if (!grid || group.members.some(m => !m.legs.length)) return
   const camp = group.stops.length, routes = new Array<Walk>(group.members.length)
@@ -130,6 +137,7 @@ function walks(group: CreatureGroup, site: YetiGathering, report?: (reason: stri
     // turn in place before walking out of the group to either side.
     let walk: Walk | undefined, foundPath = false
     const blockedBy = report && new Set<number>()
+    const divert = outsideTrack(site, member, i)
     for (const ground of [trial, { ...group, grid }]) {
       for (const side of [0, 1, -1, .5, -.5]) {
         const across = Math.sin(side * Math.PI / 2), along = Math.cos(side * Math.PI / 2)
@@ -139,16 +147,26 @@ function walks(group: CreatureGroup, site: YetiGathering, report?: (reason: stri
         const { parking, hearth } = site
         if (path.x.some((x, k) => Math.hypot(x - parking.x, path.z[k] - parking.z) < 3.3 + sizes[i] ||
           Math.hypot(x - hearth.x, path.z[k] - hearth.z) < 1.6 + sizes[i])) continue
+        const outside = divert ? divert(path) : path
+        if (!outside) continue
         foundPath = true
         const into = legOn(path, gait, scale, speed, camp)
-        const candidate = { into, radius: sizes[i] }
+        const candidate = { into, outside, radius: sizes[i] }
         let delay = spec.lag
-        const latest = Math.max(delay, duration + 2)
-        while (delay <= latest && !routes.every((other, j) => {
-          if (clearOf(candidate, other, delay)) return true
-          blockedBy?.add(j)
-          return false
-        })) delay += .8
+        let latest = Math.max(delay, duration + 2)
+        // One timetable for both paths, independent of traffic on this client.
+        // Allow at most five extra .8 s beats after the first ordinary opening.
+        while (delay <= latest) {
+          if (routes.every((other, j) => {
+            if (clearOf(candidate, other, delay)) return true
+            blockedBy?.add(j)
+            return false
+          })) {
+            latest = Math.min(latest, delay + 4)
+            if (routes.every(other => clearOf(candidate, other, delay, true))) break
+          }
+          delay += .8
+        }
         if (delay > latest) continue
         into.start = delay
         walk = { ...candidate, back: legOn(reverse(path), gait, scale, speed, site.stop) }
@@ -170,6 +188,7 @@ function walks(group: CreatureGroup, site: YetiGathering, report?: (reason: stri
     walk.home = turnOnSpot(spec, from.x, from.z, leave.hx, leave.hz, from.hx, from.hz, site.stop)
     duration = Math.max(duration, into.start + into.move)
     routes[i] = walk
+    yield
   }
   // Mirror the instant of the first and last moving footfall. Turning and
   // planting both feet can take different amounts of time at the two ends.
@@ -250,8 +269,14 @@ export function localRound(home: ResidentHome, site: YetiGathering, size: number
  * A frozen evening holds them at the hearth. A frozen day keeps the old round. */
 export function campRound(home: ResidentHome, site: YetiGathering, size: number, report?: (reason: string) => void,
   ground?: (x: number, z: number) => number) {
+  return drain(campRoundSteps(home, site, size, report, ground))
+}
+
+/** `campRound`, a walker at a time (#866). */
+export function* campRoundSteps(home: ResidentHome, site: YetiGathering, size: number, report?: (reason: string) => void,
+  ground?: (x: number, z: number) => number) {
   const { group } = home
-  const planned = walks(group, site, report)
+  const planned = yield* walks(group, site, report)
   if (!planned) return
   const { routes, duration, grid } = planned
   // Extra sites can be farther from a stop. Check the actual footpath

@@ -6,7 +6,8 @@
  * the bark of glowing trees fails to match the terrain they are planted in."
  *
  * Three things kept a trunk apart from its ground, and all are put right here for the Archipelago, the
- * Mire and the Desert, whose plants call `bark()`:
+ * Mire and the Desert, whose plants call `bark()`, and for the Glacial trees, which use the same parts
+ * in a material of their own (glacialFlora/glacialMaterial.ts):
  *
  *  - Its colour was picked for the plant. Bark now takes its ground's colour from the root up,
  *    all of it at the foot and a share of it to the top, and keeps its own ribs and rings as
@@ -17,12 +18,12 @@
  *  - The ground never goes black at night (#715), and is lifted more than what stands on it (#1156), so on a
  *    dark world a trunk of the ground's own colour stood at half its tone. `fillBarkToGround` ends that.
  *
- * The first metre or so of a trunk will be the exact ground under it, read per vertex, once #1067
- * lands. This is the rest of the trunk, so it takes the ground's mean colour, which costs nothing
- * to look up. A `BarkMaterial` can be rooted as well: the root's mix is laid over this one.
+ * The lowest hand's breadth of a trunk is the exact ground under it, read per vertex (`rootInGround`,
+ * #1067). This is the rest of the trunk, so it takes the ground's mean colour, which costs nothing
+ * to look up. The root's mix is laid over this one.
  */
 import * as T from 'three/webgpu'
-import { If, diffuseColor, diffuseContribution, float, mix, normalView, positionGeometry, positionWorld, property, renderGroup, smoothstep, uniform, varying, vec3, vec4 } from 'three/tsl'
+import { If, diffuseColor, diffuseContribution, float, mix, modelWorldMatrix, normalView, positionGeometry, positionLocal, property, renderGroup, smoothstep, uniform, varying, varyingProperty, vec2, vec3, vec4 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import { outdoorMinimum } from './alpineCliffs/surface'
 import { seaLevel } from '../seaLevel'
@@ -68,12 +69,21 @@ export const barkNightWrap = (nl: N): N => {
   return over.mul(over).add(BARK_SHADE_EASE ** 2).sqrt().add(nl).add(shade).mul(0.5).sub(nl.max(0))
 }
 
+/**
+ * A share of bark's own night light, less the plant's foot. `rootInGround` lights that as the ground is lit, and
+ * this fades in where that fades out.
+ */
+const aboveFoot = (builder: T.NodeBuilder, share: N): N => {
+  const own = (builder as N).material?.footOwn
+  return own ? share.mul(own()) : share
+}
+
 /** Light the far side, from inside a lighting model's `direct`. `night` is 0 by day, 1 on bark, and less on petals and leaves that take a part of it. */
-export function lightBarkAtNight(input: N, night: N): void {
+export function lightBarkAtNight(input: N, night: N, builder: T.NodeBuilder): void {
   // The sky's one light only: a headlight must not reach round a trunk.
   if (!input.lightNode?.light?.isDirectionalLight) return
   input.reflectedLight.directDiffuse.addAssign(
-    barkNightWrap(normalView.dot(input.lightDirection)).mul(night).mul(input.lightColor).mul(diffuseColor.rgb).mul(1 / Math.PI),
+    barkNightWrap(normalView.dot(input.lightDirection)).mul(aboveFoot(builder, night)).mul(input.lightColor).mul(diffuseColor.rgb).mul(1 / Math.PI),
   )
 }
 
@@ -85,9 +95,10 @@ export function lightBarkAtNight(input: N, night: N): void {
  */
 export function fillBarkToGround(builder: T.NodeBuilder, wood: N, form: N): void {
   const { directDiffuse, indirectDiffuse } = (builder as N).context.reflectedLight
-  If(wood.greaterThan(0), () => {
+  const bark = aboveFoot(builder, wood).toVar()
+  If(bark.greaterThan(0), () => {
     const shown = directDiffuse.add(indirectDiffuse).dot(vec3(0.2126, 0.7152, 0.0722))
-    indirectDiffuse.addAssign(outdoorMinimum(normalView, diffuseColor.rgb, shown.div(form)).floor.mul(form).mul(wood))
+    indirectDiffuse.addAssign(outdoorMinimum(normalView, diffuseColor.rgb, shown.div(form)).floor.mul(form).mul(bark))
   })
 }
 
@@ -132,7 +143,7 @@ export class NightBarkLighting extends T.PhysicalLightingModel {
   constructor(private readonly night: N, private readonly wood: N, private readonly form: N) { super() }
   override direct(input: N, builder: T.NodeBuilder): void {
     super.direct(input, builder)
-    lightBarkAtNight(input, this.night)
+    lightBarkAtNight(input, this.night, builder)
   }
   override indirectSpecular(builder: T.NodeBuilder): void { plantIndirectSpecular(this, builder) }
   override indirect(builder: T.NodeBuilder): void {
@@ -170,16 +181,36 @@ const state = new T.Vector2(barkGroundBlend.value, 0)
 const stateU = uniform(state).setGroup(renderGroup).onRenderUpdate(() => state.set(barkGroundBlend.value, seaLevel()))
 
 /**
+ * What a vertex tells its pixels about its bark: x, how much of its ground is sand; y, how much of the ground's
+ * colour it takes; z, how far up the foot's climb it is, and w, how far its ground leans towards the light: only
+ * `rootInGround` sets those two. One of the sixteen inputs a desktop's pixel shader has, not two: with the ground's
+ * colour in it and the foot beside it, the Desert's and the Archipelago's plants had none left (#1067).
+ */
+const barkPlace: N = varyingProperty('vec4', 'vBarkPlace')
+/** In the vertex stage: the share of the sky the ground under the foot gets. */
+const footSkyAt: N = property('float', 'FootSky')
+
+/**
  * A plant's material whose bark matches its ground. Call `bark` before the first build.
  *
  * The colour goes in after three has applied the texture, the vertex colours and the instance's: put
  * into `colorNode` it would be multiplied by the plant's own tint again (#728), and a colour node
  * would change what the leaves' cut-out shadows are made of. It is a method of the class, so that
- * #1067, which will wrap the class's, can still lay the foot over it.
+ * `rootInGround`, which wraps the class's, can still lay the foot over it.
  */
 export class BarkMaterial extends T.MeshStandardNodeMaterial {
-  /** Per vertex: the colour of the ground it stands in, and how much of that its bark takes. */
+  /** The colour of the ground it stands in, and how much of that its bark takes. */
   private barkGround: N = null
+  /** Per vertex: the first two numbers of `barkPlace`. */
+  private barkVertex: N = null
+  /** Where `rootInGround` puts how far up the foot's climb a point is, in place of an input of its own. */
+  readonly footUp: N = barkPlace.z
+  /** And where it puts how far its ground leans towards the light (`footLean`). */
+  readonly footSlope: N = barkPlace.w
+  /** And the share of the sky its ground gets. */
+  readonly footSkyAt: N = footSkyAt
+  /** Where a pixel finds that share: an input of its own, or a place in one `sharedInput` made. */
+  footSky: N = varying(footSkyAt)
   /** How much of its far side a point has lit: 0 by day, all of it on bark, and a part on petals and leaves. */
   private barkNight: N = null
 
@@ -192,11 +223,31 @@ export class BarkMaterial extends T.MeshStandardNodeMaterial {
     const { soil, sand } = groundTones(look)
     const up = positionGeometry.y
     // The ground is taken to pass through the plant's own foot.
-    const sandy = (): N => smoothstep(SAND_LOW, SAND_HIGH, positionWorld.y.sub(up).sub(stateU.y)).oneMinus().mul(SAND)
+    const base = modelWorldMatrix.mul(vec4(positionLocal, 1)).y.sub(up)
     // The Mire's shore is its soil, near enough.
-    const ground = tone(soil).distanceTo(tone(sand)) < 0.05 ? vec3(tone(soil)) : mix(vec3(tone(soil)), vec3(tone(sand)), sandy())
-    this.barkGround = varying(vec4(ground, barkGroundShare(up, top, fade).mul(stateU.x).mul(wood)))
+    const plain = tone(soil).distanceTo(tone(sand)) < 0.05
+    const sandy = plain ? float(0) : smoothstep(SAND_LOW, SAND_HIGH, base.sub(stateU.y)).oneMinus().mul(SAND)
+    this.barkVertex = vec2(sandy, barkGroundShare(up, top, fade).mul(stateU.x).mul(wood))
+    this.barkGround = vec4(plain ? vec3(tone(soil)) : mix(vec3(tone(soil)), vec3(tone(sand)), barkPlace.x), barkPlace.y)
     this.barkNight = upright.mul(dusk)
+  }
+
+  /**
+   * Two numbers a pixel reads, in one input with the foot's share of the sky. The Desert's and the Archipelago's
+   * plants have no input left for that alone. Call it before `rootInGround`, and read the pair in a pixel only: it
+   * is written once the vertex is placed.
+   */
+  sharedInput(pair: N): N {
+    const input = varying(vec3(pair, footSkyAt))
+    this.footSky = input.z
+    return input.xy
+  }
+
+  // Once three has placed and swayed the vertex. The foot, which wraps this, sets its own number after it.
+  override setupPosition(builder: T.NodeBuilder): ReturnType<T.MeshStandardNodeMaterial['setupPosition']> {
+    const local = super.setupPosition(builder)
+    if (this.barkVertex) barkPlace.assign(vec4(this.barkVertex, 0, 0))
+    return local
   }
 
   override setupDiffuseColor(builder: T.NodeBuilder): void {

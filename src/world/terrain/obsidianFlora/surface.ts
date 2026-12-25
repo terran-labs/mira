@@ -2,12 +2,13 @@
 import * as T from 'three/webgpu'
 import {
   Fn, attribute, cameraPosition, float, length, mix, modelWorldMatrix, normalViewGeometry,
-  positionLocal, positionPrevious, positionViewDirection, positionWorld, sin, smoothstep, uniform, varyingProperty, vec2, vec3, vec4,
+  positionGeometry, positionLocal, positionPrevious, positionViewDirection, positionWorld, sin, smoothstep, uniform, varyingProperty, vec2, vec3, vec4,
 } from 'three/tsl'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { applyCurve } from '../../curve'
 import { holdPlantAtNight } from '../barkGround'
 import { stationaryHistory } from '../chainSlots'
+import { rootInGround } from '../vegBlend'
 
 /**
  * Some globes hold an ember in their heart after dark: the warmest third by their own shade (`shade` in grove.ts),
@@ -16,6 +17,8 @@ import { stationaryHistory } from '../chainSlots'
 const WARM_FROM = 1.05, WARM_TO = 1.065
 /** Metres over which the reeds' ember rings fade out, before a ring is smaller than a pixel. */
 const EMBER_FROM = 28, EMBER_TO = 85
+/** No point of a plant higher up its shape than this, in metres, can meet the ground, so it need not read it. */
+const FOOT_ZONE = 0.3
 
 export function obsidianSurface(worldSize: number) {
   /** The wind: its direction, how far it bends a plant, and where its slow wave has got to (radians). */
@@ -69,8 +72,9 @@ export function obsidianSurface(worldSize: number) {
 
   // Painted in the glass's own colours from the foot up, so the night holds them just as it holds the glass.
   holdPlantAtNight(material, float(0), float(1))
-  // The feet carry the glass's mean colour (`Shape.build` in plants.ts). When #1067's shared foot lands, it goes here,
-  // `rootInGround(material, { layers: { fire: true } })`, and the painted foot goes.
+  // The last few centimetres are the ground itself, its colour and its light (#1067). They climb as a leaf's do and not
+  // as a trunk's, or a cushion of moss would be all ground. `Shape.build` in plants.ts paints the way there.
+  rootInGround(material, { layers: { fire: true }, wood: float(0), takes: positionGeometry.y.lessThan(FOOT_ZONE) })
   Object.assign(material, { stationaryPositionHistory: stationaryHistory() })
   applyCurve(material, 'instance')
   return { material, windDir, windBend, windPhase, night }

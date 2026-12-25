@@ -9,8 +9,9 @@
  * species: a stand of reeds in a hollow, a scatter of silver globes on open shelves, and a bank of
  * ferns. Cushion moss fills in round all three and leans toward the lower ground.
  */
-import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
+import { wrapCoord, wrapDelta, wrapDistance } from '../../../../shared/wrap'
 import { spaceBaseDiscs } from '../../architecture/baseFootprint'
+import { plateClearings, singerClearings } from '../../chime/sites'
 import { nearEnclosurePlan } from '../caves/enclosurePlan'
 import { forestOccupancy } from '../forest'
 import { SEA_LEVEL, type TerrainData } from '../generate'
@@ -356,9 +357,13 @@ export function obsidianPlantSites(
     clump(x, z, kind, big, kind === 'globes' && random() < 0.27)
   }
   if (look === LOOK_OBSIDIAN) return sites
+  // The Chime's plates and its two walking paths lie on level glass too, and stay as bare as the ground cover leaves them.
   // Fire's ember sprouts keep their ground: a cushion that would lie over one stays small, or is left out.
-  // Done last, so that no other plant moves for it.
+  // Both done last, so that no other plant moves for them.
+  const bare = [...plateClearings(data), ...singerClearings(data)]
   return sites.filter(site => {
+    const wide = site.radius * (site.kind === 'moss' ? SPREAD : 1)
+    if (bare.some(c => wrapDistance(site.x, site.z, c.x, c.z, size) < c.radius + wide)) return false
     if (site.kind !== 'moss') return true
     const spread = [SPREAD, 1].find(s => !sprouting?.(site.x, site.z, site.scale * s * MOSS_COVERS + BLADE))
     site.scale *= spread ?? 1

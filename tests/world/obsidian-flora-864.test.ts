@@ -6,6 +6,7 @@ import { lavaBankMargin, lavaBankStyle } from '../../shared/previewParams'
 import { wrapDelta, wrapDistance } from '../../shared/wrap'
 import { presetFor } from '../../src/core/quality'
 import { spaceBaseDiscs } from '../../src/world/architecture/baseFootprint'
+import { plateClearings, singerClearings } from '../../src/world/chime/sites'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { nearEnclosurePlan } from '../../src/world/terrain/caves/enclosurePlan'
@@ -171,6 +172,13 @@ describe.each(WORLDS)('%s, seed %i', (planet, seed) => {
     }
     expect(wrong).toEqual([])
     expect(forest.length > 0).toBe(planet === 'volcanic')
+  })
+
+  if (planet === 'volcanic') it("leaves the Chime's plates readable and its two walking paths bare", () => {
+    const { data } = sampler, bare = [...plateClearings(data), ...singerClearings(data)]
+    expect(bare.length).toBeGreaterThan(0)
+    const wide = (s: typeof sites[number]) => s.kind === 'moss' ? s.scale * MOSS_COVERS : s.radius
+    expect(sites.filter(s => bare.some(c => wrapDistance(s.x, s.z, c.x, c.z, data.size) < c.radius + wide(s)))).toEqual([])
   })
 
   if (planet === 'volcanic') it('lays moss between the ember sprouts, so none comes up through a cushion', () => {

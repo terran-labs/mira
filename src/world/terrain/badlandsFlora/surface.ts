@@ -15,7 +15,7 @@ import { prevailingWindHeading, prevailingWindStrength } from '../../weather/win
 import { holdPlantAtNight } from '../barkGround'
 import { stationaryHistory } from '../chainSlots'
 import { LEAF_TINT, useSubsurfaceLighting } from '../surfaceLook'
-import { usePlantIrradiance } from '../vegBlend'
+import { rootInGround, usePlantIrradiance } from '../vegBlend'
 import { LEAF_CUTOFF } from './atlas'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -69,7 +69,7 @@ export function createSurface(atlas: THREE.Texture) {
   useSubsurfaceLighting(material, flora.x, LEAF_TINT, false)
   usePlantIrradiance(material)
   holdPlantAtNight(material, flora.x)
-  // When #1067's shared foot lands it goes here: `rootInGround(material, { layers: { badlands: true, shore: true }, wood: flora.x.oneMinus() })`.
+  rootInGround(material, { layers: { badlands: true, shore: true }, wood: flora.x.oneMinus() })
   applyCurve(material, 'instance')
 
   return {

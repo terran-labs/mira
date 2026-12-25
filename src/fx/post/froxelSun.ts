@@ -5,9 +5,10 @@ import { deferTextureDispose } from '../../core/textureLifecycle'
 import { fogDensity } from '../../world/sky/skyParams'
 import { aerialHeightNow, fogLighting } from '../../world/weather/fog'
 import { atmoLive } from '../../world/sky/planetaryAtmo'
+import { addedMistDensity, type MistMatch } from '../../world/weather/mistLayer'
 import { shaftLook } from '../../world/weather/shaftLooks'
 import type { SunSource } from './PostChain'
-import { postVolumetricFogAmbient, postVolumetricFogAnisotropy, postVolumetricFogDensity, postVolumetricFogDistance, postVolumetricFogHeight, postVolumetricFogShafts, postVolumetricFogShade } from './params'
+import { postVolumetricFogAmbient, postVolumetricFogAnisotropy, postVolumetricFogDistance, postVolumetricFogHeight, postVolumetricFogShafts, postVolumetricFogShade } from './params'
 import { FROXEL_FAR } from './froxelGrid'
 import { FOG_CASCADE_SLOTS, FOG_HAZE_GLOW, TERRAIN_SHADE_SOFT, fogSunShaftShare, usableCascades } from './volumetricFog'
 
@@ -34,6 +35,11 @@ export interface FroxelSunInputs {
   reversedDepth: boolean
   cloudVisibility?(world: N): N
   covered?(): boolean
+  /**
+   * Who draws the added mist (mistLayer.ts), fixed when the volume is built. At 1 and 2 the volume only
+   * lights it: the scene's fog has already coloured and hidden what the mist colours and hides.
+   */
+  mistMatch?: MistMatch
 }
 
 /** Derivative of the scene's squared-exponential weather optical depth (density * distance)^2. */
@@ -97,8 +103,9 @@ export class FroxelSun {
     this.shafts.value = postVolumetricFogShafts.value * look.glow
     this.shadeDepth.value = postVolumetricFogShade.value
     this.reach.value = Math.min(FROXEL_FAR, Math.max(20, postVolumetricFogDistance.value))
-    this.mist.value = postVolumetricFogDensity.value * air * look.mist
-    const h = Math.max(1, postVolumetricFogHeight.value)
+    this.mist.value = addedMistDensity(air)
+    // The layer the scene draws has the air's own height, and the light must lie where the mist does.
+    const h = Math.max(1, this.inputs.mistMatch === 1 ? aerialHeightNow() : postVolumetricFogHeight.value)
     this.height.value = h
     this.invHeight.value = 1 / h
     this.weatherSlope.value = weatherExtinctionSlope(fogDensity.value * fogLighting.densityScale * air)
@@ -130,7 +137,7 @@ export class FroxelSun {
       const hasCompare = builder?.renderer?.hasCompatibility?.('depthTextureCompare') !== false
       const useDirectLoad = isWebGPU && !hasCompare
       // Haze and banks already colour the scene. Only directional illumination is added to them.
-      const radiance = this.sky.mul(extra).add(this.carrierSky.mul(carrier)).toVar()
+      const radiance = (this.inputs.mistMatch ? this.carrierSky.mul(carrier) : this.sky.mul(extra).add(this.carrierSky.mul(carrier))).toVar()
       If(dot(this.sunlight, this.sunlight).greaterThan(0).and(extra.add(carrier).greaterThan(1e-7)), () => {
         const visibility = float(1).toVar()
         const shade = this.inputs.source.terrainShade

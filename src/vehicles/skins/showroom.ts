@@ -20,8 +20,8 @@
  * flakes and the flip switched off for the vehicle by a per-object uniform (`VehicleLook.flakes`): with
  * them off the shader computes exactly what tier 2's computes. So at a level that gives the
  * player tier 3, the remote vehicles' tier 2 and the step down to a tier 2 level do not build a
- * second set of every vehicle shader. A session that never reaches tier 3 (a phone below Ultra)
- * keeps tier 2's own materials, without the flake code.
+ * second set of every vehicle shader. A remote vehicle's tier 2 set built before that is made again (`use`).
+ * A session that never reaches tier 3 (a phone below Ultra) keeps tier 2's own materials, without the flake code.
  */
 import * as T from 'three/webgpu'
 import {
@@ -190,33 +190,6 @@ export function drawCoveredShowroomVariant(root: T.Object3D, tier: 0 | 1 | 2, dr
   } finally {
     for (let i = restore.length - 1; i >= 0; i--) restore[i]()
   }
-}
-
-/** Per vehicle: stand-ins in each set the current level can put on it but it is not wearing (see climbShowroomStandIns). */
-const climbSets = new WeakMap<T.Object3D, () => T.Mesh[]>()
-
-/**
- * For a climb's one preparation render: stand-ins for every remote vehicle under `scene` (a bot,
- * live or parked, near or far) in each set the new level can put on it but it is not wearing now.
- * A remote vehicle wears the plain set beyond 30 m and the level's near tier inside it, and the
- * renderer draws the scene and each shadow map once per animation frame, so one render can show a
- * real mesh in one set only: the other sets need other objects. Each stand-in is a copy of a real
- * mesh in that set (the plain cockpit force field included) with the mesh's shadow casting. The
- * caller adds them to the scene, out of sight, for the one render. They are kept afterwards, out of
- * the scene, so their pipelines stay built (the renderer frees a pipeline with its last user), and
- * are let go at the next climb or when the vehicle is released.
- */
-export function climbShowroomStandIns(scene: T.Object3D, done?: WeakSet<T.Object3D>): T.Mesh[] {
-  const out: T.Mesh[] = []
-  // `done`: vehicles already given stand-ins in this climb. Making them again would release the
-  // first set, and with it pipelines nothing else holds (a jet's instanced batches), before play.
-  scene.traverse(object => {
-    const make = climbSets.get(object)
-    if (!make || done?.has(object)) return
-    done?.add(object)
-    out.push(...make())
-  })
-  return out
 }
 
 const reducedDetail = new WeakSet<T.Object3D>()
@@ -2350,9 +2323,17 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
   }
   /** Wear `tier`'s set from now: its flakes are drawn only when it is tier 3 itself (programTier). */
   const wearing = (tier: number): void => { current = tier; look.flakes = tier === 3 ? 1 : 0 }
+  /** The program tier 2's set was built with (programTier). */
+  let secondProgram = 0
   const use = (tier: ShadingTier): void => {
-    if (tier === current) return
-    let set = tiers[tier]
+    // A remote vehicle's set from before tier 3 was asked for is made again with tier 3's materials,
+    // as every bot made since has. The entry prepares each kind on a parked model, and one still in
+    // the old set would leave the new set's shaders to the first bot that arrives in play (#1217).
+    // It wears tier 2 as the level rises, so this runs under that cover. The player's own set stays:
+    // it is worn again only at a level drop, which may come in play.
+    const outdated = remote && tier === 2 && tiers[2] && secondProgram !== programTier(2) ? tiers[2] : undefined
+    if (tier === current && !outdated) return
+    let set = outdated ? undefined : tiers[tier]
     if (set) for (const e of entries) e.mesh.material = set.get(e.mesh)!
     else {
       // Keyed by source, and apart for meshes that scroll a track per instance (see `scrolls`)
@@ -2444,8 +2425,10 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
         throw error
       }
       set = new Map(entries.map(e => [e.mesh, e.mesh.material as T.Material]))
+      if (outdated) { drop(outdated); lastBoundTier = -1 }
       for (const m of set.values()) built.add(m)
       tiers[tier] = set
+      if (tier === 2) secondProgram = programTier(2)
     }
     wearing(tier)
   }
@@ -2622,43 +2605,6 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
     }
     return restore
   }
-  // Stand-ins for a climb's preparation render (see climbShowroomStandIns).
-  let climbKept: T.Mesh[] = []
-  const releaseClimbKept = (list: T.Mesh[]): void => { for (const proxy of list) (proxy as Partial<T.InstancedMesh>).dispose?.() }
-  const climbStandIns = (): T.Mesh[] => {
-    const scene = sceneOf()
-    if (!scene || !remote || reducedDetail.has(root)) return []
-    const shade = Math.max(0, Math.min(2, Math.round(vehicleShading.value))) as 0 | 1 | 2
-    const wanted = shade === current ? [] : [shade]
-    if (!wanted.length) return []
-    const displayed = entries.map(({ mesh }) => mesh.material), displayedTier = current
-    const made: T.Mesh[] = [], seen = new Set<string>()
-    try {
-      for (const tier of wanted) {
-        // Wear the set as refresh() would (bindLook gives the plain set its force-field canopy), copy, and move on.
-        use(tier)
-        bindLook(tier, scene)
-        // A remote vehicle wears its plain set far away, faced forward (faceForward).
-        if (tier === 0) faceForward(true)
-        for (const e of entries) {
-          if (reducedDetail.has(e.mesh)) continue
-          const material = e.mesh.material as T.Material
-          const pair = `${e.mesh.geometry.uuid}:${material.uuid}:${(e.mesh as Partial<T.InstancedMesh>).isInstancedMesh ? 'i' : 'm'}:${e.castShadow}:${e.mesh.receiveShadow}`
-          if (seen.has(pair)) continue
-          seen.add(pair)
-          made.push(showroomProxy(e.mesh, material, e.castShadow))
-        }
-      }
-    } finally {
-      entries.forEach(({ mesh }, i) => { mesh.material = displayed[i] })
-      wearing(displayedTier)
-    }
-    // The previous climb's stand-ins go once this render has drawn the new ones.
-    const previous = climbKept
-    climbKept = made
-    queueMicrotask(() => releaseClimbKept(previous))
-    return made
-  }
   // A remote vehicle past the plain-paint distance wears its plain set with every double-sided
   // opaque part faced forward: a front-faced copy of the part's authored material, dressed as the
   // plain set is. Seen from 35 m or more a nozzle's inner faces do not show (measured: the same
@@ -2765,13 +2711,11 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
   try { refresh() } catch (error) { releaseWaterHalves(); detach(); unsubscribe(); throw error }
   activeShowroomRefreshes.add(refresh)
   coveredShading.set(root, useCoveredVariant)
-  climbSets.set(root, climbStandIns)
   return () => {
     activeShowroomRefreshes.delete(refresh)
     releaseWaterHalves()
     for (const { mesh } of entries) forgetShowroomDraws(mesh)
     coveredShading.delete(root)
-    climbSets.delete(root); releaseClimbKept(climbKept); climbKept = []
     detach(); unsubscribe(); endWarm('cancelled'); releaseKept()
     // Shared materials go back to the pool, and the vehicle's own plain set goes back on its
     // meshes: the owner disposes whatever is attached, and must never dispose a material other
