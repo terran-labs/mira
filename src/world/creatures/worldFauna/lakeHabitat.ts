@@ -587,6 +587,8 @@ export interface CuriousUnderwaterGuest {
   readonly x: number
   readonly y: number
   readonly z: number
+  /** How far the otter has made up its mind to go along with them, 0 to 1. All the way when left out. */
+  readonly share?: number
 }
 
 const angleNear = (axis: number, yaw: number) => yaw + TAU * Math.round((axis - yaw) / TAU)
@@ -727,7 +729,7 @@ export function evaluateRiverOtterPose(
       // A visitor can draw the swimmer several metres off its loop. Give
       // it time to rejoin before the shore trip and peel away afterwards.
       const freedom = home.bank ? smooth01((round === 0 ? cycleLen - localT : localT) / 4) : 1
-      curiousBlend = freedom * smooth01((14 - gd) / 5) * smooth01((gd - 2.2) / 1.8) * (1 - backFloat * 4)
+      curiousBlend = freedom * (guest.share ?? 1) * smooth01((14 - gd) / 5) * smooth01((gd - 2.2) / 1.8) * (1 - backFloat * 4)
       // Orbit calmly at 2.9 m beside the diving vehicle's canopy.
       const orbitA = safeT * 0.48 + safePhase
       const targetX = guest.x + Math.cos(orbitA) * 2.9
