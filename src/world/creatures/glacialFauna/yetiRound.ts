@@ -314,7 +314,9 @@ export function campRound(home: ResidentHome, site: YetiGathering, size: number,
       }
       legs.push(shifted(into, daylight - duration))
       if (face) legs.push(shifted(face, daylight - duration))
-      member.legs = legs
+      // A short day parked each walker at its seat. On a longer day
+      // restore the same starting place and heading a new arrival gets.
+      Object.assign(member, original[i], { legs })
     })
   })
 }

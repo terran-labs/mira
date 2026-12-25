@@ -157,6 +157,23 @@ describe('Glacial residents (#1012)', () => {
     residents.dispose()
   })
 
+  it('agrees with a late arrival when a short day gives way to a full walking day', () => {
+    const day = sunDayLength.value
+    try {
+      sunDayLength.value = 1
+      plans.syncCamp!()
+      expect(plans.yeti!.group.members.every(m => !m.legs.length)).toBe(true)
+      sunDayLength.value = day
+      plans.syncCamp!()
+      const arriving = planResidents(data, sampler)
+      expect(plans.gathering).toEqual(arriving.gathering)
+      expect(plans.yeti!.group.members).toEqual(arriving.yeti!.group.members)
+    } finally {
+      sunDayLength.value = day
+      plans.syncCamp!()
+    }
+  })
+
   it('holds the family at the fire on a stopped evening and resumes the round in daylight', () => {
     const { gathering, yeti, syncCamp } = plans
     if (!yeti || !gathering || !syncCamp) throw Error('The Glacial family has no route to camp')
