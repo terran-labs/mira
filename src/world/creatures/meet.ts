@@ -358,6 +358,25 @@ export function meetFind(animal: Whereabouts, ground: MeetGround, aspect: number
   return look(beside, BENCH, true) ?? look(beside, EASY, true) ?? look(wide, EASY, false) ?? look(wide, EASY, false, false)
 }
 
+/** Vehicles that arrive together stand this far apart, metres (terrain/spawn.ts). */
+const APART = 7
+/**
+ * Where others who open the same link stand while somebody is at the start: in rows behind it, away from the family, and then
+ * beside it. Off the way they walk and the camp's ground, as the start is.
+ */
+function besideStart(spot: MeetSpot, from: Place, room: number, ground: MeetGround, about?: MeetAbout): { x: number; z: number }[] {
+  const size = ground.size, near = (d: number) => size ? wrapCoord(d, size) : d, out: { x: number; z: number }[] = []
+  const dx = near(spot.x - from.x), dz = near(spot.z - from.z), long = Math.hypot(dx, dz) || 1, ax = dx / long, az = dz / long
+  for (const back of [1, 2, 3, 0]) for (const across of [0, 1, -1, 2, -2]) {
+    if (!back && !across) continue
+    const x = near(spot.x + (ax * back + az * across) * APART), z = near(spot.z + (az * back - ax * across) * APART)
+    const off = (p: { x: number; z: number }) => Math.hypot(near(p.x - x), near(p.z - z))
+    if (off(from) < room || about?.camp && off(about.camp.hearth) < CAMP_GROUND + HULL || about?.way.some(one => off(one) < WAY_ROOM)) continue
+    if (Number.isFinite(footing(ground, x, z, EASY, HULL))) out.push({ x, z })
+  }
+  return out
+}
+
 /** What a world answers a link with: a start, or only where the animal is when nowhere near it will do. */
 export type MeetReply = MeetStart | (MeetAnswer & { position?: undefined })
 
@@ -371,7 +390,7 @@ export function meetReply(animal: string, ask: (t: number) => Whereabouts | unde
   const about = here.about?.(), camp = about?.camp, home = about?.home ?? here.x, hour = about?.hour
   const reply = (at: Place, spot: MeetSpot, note: string, follow?: string): MeetStart => ({
     animal: { x: at.x, y: at.y, z: at.z }, home, hour, position: new Vector3(spot.x, spot.y, spot.z), heading: spot.heading, look: spot.look,
-    ...(spot.pose ? { pose: spot.pose, follow } : {}), note,
+    ...(spot.pose ? { pose: spot.pose, follow } : {}), note, beside: besideStart(spot, at, here.keep ?? MEET_BIG, ground, about),
   })
   const fire = camp?.seated ? meetCamp(camp, ground, aspect) : undefined
   if (camp && fire) return reply(camp.hearth, fire, 'the family at its fire')

@@ -26,13 +26,14 @@ import type { MeetPose, MeetStart, Terrain } from '../../src/world/Terrain'
 import { forestOccupancy } from '../../src/world/terrain/forest'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { resolveMaterializationSpot } from '../../src/world/terrain/spawn'
 import { sharedTerrain } from './sharedTerrain'
 
 const DESKTOP = 1.6, PHONE = 390 / 844
 const T = 1_800_000_000
 
 describe('the link', () => {
-  const start = { animal: { x: 0, y: 0, z: 0 }, home: 0, position: new THREE.Vector3(10, 0, 0), heading: 1, look: 1, note: '' } as MeetStart
+  const start = { animal: { x: 0, y: 0, z: 0 }, home: 0, position: new THREE.Vector3(10, 0, 0), heading: 1, look: 1, note: '', beside: [] } as MeetStart
   const world = (meetStart: () => MeetStart | undefined, hours: number[] = [], opens = true): LinkWorld =>
     ({ terrain: { size: 2048, wrapSize: 2048, meetStart }, opens, setHour: hour => hours.push(hour) })
 
@@ -116,6 +117,19 @@ describe('on Glacial', () => {
     for (let t = T; t <= T + MEET_LATER + 30; t += 2) for (const one of everybody(at, t)) {
       expect(wrapDistance(one.x, one.z, x, z, at.size), `${animal} on ${at.seed}: one walks into the parked vehicle at ${t - T} s`).toBeGreaterThan(WAY_ROOM - 1)
     }
+    // Friends who open the same link one after another: each stands near, on ground, apart from the rest and off the family's way.
+    const here = [{ x, z }]
+    for (let friend = 0; friend < 3; friend++) {
+      const put = resolveMaterializationSpot({
+        pad: { x, y, z, heading: start.heading }, occupants: here.map(one => ({ ...one, y, human: true })), allowStackAboveBots: false, wrapSize: at.size, slot: friend + 1, places: start.beside,
+        probe: (px, pz) => ({ surfaceY: at.ground.heightAt(px, pz), baseY: at.ground.heightAt(px, pz) }),
+      })
+      expect(put, `${animal} on ${at.seed}: no place for friend ${friend + 1}`).not.toBeNull()
+      expect(wrapDistance(put!.x, put!.z, x, z, at.size)).toBeLessThan(30)
+      for (const one of here) expect(wrapDistance(put!.x, put!.z, one.x, one.z, at.size)).toBeGreaterThan(6)
+      for (let t = T; t <= T + 40; t += 2) for (const one of everybody(at, t)) expect(wrapDistance(one.x, one.z, put!.x, put!.z, at.size), `${animal} on ${at.seed}: friend ${friend + 1} is parked on somebody`).toBeGreaterThan(WAY_ROOM - 1)
+      here.push({ x: put!.x, z: put!.z })
+    }
     if (start.pose) for (let i = 0; i < 8; i++) {
       const hull = meetThrough(start.pose, x + 2.5 * Math.cos(i * Math.PI / 4), y + 1, z + 2.5 * Math.sin(i * Math.PI / 4), DESKTOP, at.size)
       expect(hull.ahead > .1 && hull.at > 0 && hull.at < 1, `${animal} on ${at.seed}: the vehicle is in the picture`).toBe(false)
@@ -183,6 +197,12 @@ describe('the camera of a link', () => {
     const driven = made()
     driven.hold.step(.02, 1, 9 + LINK_HOLD_MOVE + .01, 0)
     expect([driven.hold.held, driven.freed()]).toEqual([false, 1])
+    // Put at the pad after all, half a world from the family: an ordinary visit, and not a car nobody can see.
+    const camera = { armHeld: true, holdArm() {}, holdLine() {}, holdPose() {}, releaseArm: vi.fn() }, lost = linkCameraHold(camera)
+    lost.take({ heading: 0, pose: { x: 1, y: .1, z: 0, yaw: 0, pitch: 0, near: .1 }, animal: { x: 0, y: 0, z: 0 } }, 0)
+    lost.step(.02, 1, 400, 0)
+    expect(camera.releaseArm).toHaveBeenCalledTimes(1)
+    expect(lost.held).toBe(false)
   })
 
   it('stands where it is put, and eases back to the vehicle with no jump', () => {

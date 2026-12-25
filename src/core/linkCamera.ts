@@ -29,6 +29,8 @@ export const LINK_POSE_CLEAR = .07, LINK_POSE_GIRTH = .4
 export const LINK_POSE_STILL = 1.8
 /** How near the vehicle's middle such a lens may follow an animal, metres: any nearer and it is let go, or it would show the hull's inside. */
 export const LINK_POSE_HULL = 2.2
+/** A vehicle put further than this from such a lens, metres, was not put at the link's start: the lens is let go, and the visit is an ordinary one. */
+export const LINK_POSE_FAR = 45
 
 /** What a link's hold asks of the chase camera. */
 export interface LinkCameraRig {
@@ -128,6 +130,10 @@ export function linkCameraHold(camera: LinkCameraRig, wrap: () => number = () =>
         hold.waited += dt
         if (seq === hold.seq && hold.waited < LINK_HOLD_PLACED) return
         hold.x = x; hold.z = z
+        if (pose) {
+          const size = wrap(), near = (d: number) => size > 0 ? d - Math.round(d / size) * size : d
+          if (Math.hypot(near(pose.x - x), near(pose.z - z)) > LINK_POSE_FAR) { hold = undefined; camera.releaseArm() }
+        }
         return
       }
       const size = wrap()

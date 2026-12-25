@@ -64,6 +64,8 @@ export interface MeetStart extends MeetAnswer, SpawnPoint {
   look: number
   pose?: MeetPose
   follow?: string
+  /** Where others who open the same link are put while somebody stands at the start, nearest first. */
+  beside: readonly { x: number; z: number }[]
   /** What was found, for the console line. */
   note: string
 }
