@@ -553,6 +553,39 @@ describe('Yeti skin', () => {
     } finally { dispose() }
   })
 
+  it('lands the last step of a turn while it sits without a jump at the heel', () => {
+    const { y, member, dispose } = model()
+    const pose = newCreaturePose(2), look = yetiLookAtRest()
+    const ground = (x: number, z: number) => .12 * x - .08 * z
+    const turn = turnOnSpot(member.spec, 0, 0, 1, 0, 0, 1, 0)!
+    const whole = turn.pre + turn.move + turn.post, sitting = 1.6
+    try {
+      const heel = (side: number, begun: number, t: number) => {
+        walkPose(member, turn, Math.min(whole, t), member, ground, pose)
+        settlePose(member, ground, pose)
+        look.sit = Math.min(1, Math.max(0, (t - begun) / sitting))
+        y.posture(pose, member, look, ground)
+        applyCreaturePose(y.rig, member, pose)
+        y.animate(0, look)
+        applyCreatureLegs(y.rig, member, pose)
+        foldKnees(y.bones, member.spec.species.legs, look.sit)
+        return y.bones.limbs[side].cannon.getWorldPosition(new THREE.Vector3())
+      }
+      for (const side of [0, 1]) for (let k = -6; k < 12; k++) {
+        const begun = whole * k / 12
+        let longest = 0, from = 0
+        for (let t = 0; t < whole; t += 1 / 60) {
+          const step = heel(side, begun, t).distanceTo(heel(side, begun, t + 1 / 60))
+          if (step > longest) { longest = step; from = t }
+        }
+        // Real motion is shared among the parts of a frame. A jump stays whole in one of them.
+        let part = 0
+        for (let j = 0; j < 16; j++) part = Math.max(part, heel(side, begun, from + j / 960).distanceTo(heel(side, begun, from + (j + 1) / 960)))
+        expect(part, `foot ${side}, sitting from ${begun.toFixed(2)} s, ${from.toFixed(2)} s in`).toBeLessThan(.004 + longest / 4)
+      }
+    } finally { dispose() }
+  })
+
   it.each([0, .13, -.2])('keeps each planted foot still through a sit on gradient %s', slope => {
     const { y, member, top, dispose } = model()
     const ground = (x: number, z: number) => slope * (.7 * x - z)

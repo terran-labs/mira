@@ -41,6 +41,8 @@ export function yetiMotion(rig: CreatureRig, b: YetiSkeleton, build: BipedBuild)
   function posture(pose: CreaturePose, member: CreatureMember, v: YetiLook, ground?: CreatureGround) {
     rig.tread = ground
     const scale = member.spec.scale
+    // Read before the sit adds its own step: `foldKnees` eases out of the walk by it.
+    for (const [i, limb] of b.limbs.entries()) limb.aloft = pose.feet[i].stance ? 0 : sin(PI * pose.feet[i].swing)
     if (v.sit > 0) sitDown(pose, scale, build.tall, v.sit, ground)
     // The walking rig points a lifted foot down. A Yeti has a long forefoot,
     // so let its toes unroll from the ball and clear the uphill edge as well.

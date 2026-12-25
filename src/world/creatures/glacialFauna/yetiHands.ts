@@ -93,9 +93,13 @@ export function campHands(b: YetiSkeleton, cue: YetiCue) {
   }
 }
 
+const walked = [0, 1, 2, 3].map(() => ({ at: new V(), turn: new THREE.Quaternion() }))
+
 /** The footfall solver points the knee forward. Sitting brings the heel
  * almost straight ahead of the hip, so steer the knee up before it can turn
- * inward. Keep the exact heel position and angle from the walk. */
+ * inward. Keep the exact heel position and angle from the walk.
+ * A foot the walk still holds in the air has its heel tucked, and this solve
+ * stands the heel up. Such a leg eases from one to the other as it folds. */
 export function foldKnees(b: YetiSkeleton, legs: readonly LegSpec[], sit: number) {
   const fold = smooth(sit, .2, .82)
   if (!fold) return
@@ -103,7 +107,21 @@ export function foldKnees(b: YetiSkeleton, legs: readonly LegSpec[], sit: number
     const spec = legs[i]
     placeOf(limb.foot, b.root, at, turn)
     pole.set(1 - .8 * fold, 1.2 * fold, Math.sign(spec.hipZ) * .58 * fold)
+    const weight = fold / (fold + limb.aloft * (1 - fold))
+    if (weight === 1) {
+      solveLimb(limb, b.root, spec, { at, turn, pole })
+      continue
+    }
+    const bones = [limb.upper, limb.lower, limb.cannon, limb.foot]
+    for (const [j, bone] of bones.entries()) {
+      walked[j].at.copy(bone.position)
+      walked[j].turn.copy(bone.quaternion)
+    }
     solveLimb(limb, b.root, spec, { at, turn, pole })
+    for (const [j, bone] of bones.entries()) {
+      bone.position.lerp(walked[j].at, 1 - weight)
+      bone.quaternion.slerp(walked[j].turn, 1 - weight)
+    }
   }
 }
 
