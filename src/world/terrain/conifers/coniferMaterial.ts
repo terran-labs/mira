@@ -57,6 +57,13 @@ const farFrom = (uniform(-1e9) as any).onObjectUpdate(({ object }: { object?: TH
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const leavesLate = (uniform(0) as any).onObjectUpdate(({ object }: { object?: THREE.Object3D }) => (object?.userData.coniferLate ? 1 : 0)) as Node<'float'>
 
+/**
+ * How far from its axis this mesh's trunk stands at the soil (userData.coniferTrunk, metres, per object): wood
+ * further out is a bough and keeps its bark. A giant redwood is three times a fir's width there (#1067).
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export const trunkFoot = (uniform(1.3) as any).onObjectUpdate(({ object }: { object?: THREE.Object3D }) => Number(object?.userData.coniferTrunk) || 1.3) as Node<'float'>
+
 export interface ConiferMaterialOptions {
   /** Bark bump strength; 0 leaves the bump out of the shader entirely (phones, shrubs). */
   relief?: number

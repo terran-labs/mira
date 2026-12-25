@@ -907,7 +907,7 @@ export interface FootOptions {
    * For a tree with boughs: how far its trunk stands from its axis at the foot, root flare and all (metres,
    * in the shape's own frame). Wood further out is a bough passing over the ground and keeps its bark.
    */
-  trunk?: number
+  trunk?: N
 }
 
 /**
@@ -944,7 +944,7 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
   if (!from || m.rootedIn) return
   const { layers, reach = 1, wood, trunk } = options
   // An own property, so two materials that differ only here never share a compiled shader.
-  m.rootedIn = `${Object.keys(layers).sort().join('+')}:${reach}:${trunk ?? ''}`
+  m.rootedIn = `${Object.keys(layers).sort().join('+')}:${reach}:${trunk ? 'trunk' : ''}`
   /** The ground's colour, and 1 where a vertex found it (0 elsewhere), the colour weighted by it. */
   const seen: N = varyingProperty('vec4', 'vFootGround')
   /** How far up the climb a point is: 0 on the ground, 1 where the bark is whole. A `BarkMaterial` has room for it. */
