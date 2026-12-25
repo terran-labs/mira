@@ -56,6 +56,9 @@ describe('on the stand', () => {
         const own = coats().filter(name => name.startsWith(`${animal.body}, `))
         expect(own.length).toBeGreaterThan(0)
         for (const name of own) expect(name).toMatch(new RegExp(`, ${value} `))
+        // Near and middle, the stand must draw it. Far away the coat holds a plain one.
+        const fin = `${animal.body} fin`
+        if (model.object.getObjectByName(fin)) expect(coats().includes(fin), `${fin}, ${value}`).toBe(value !== 'far')
         // A half clear fin is drawn by itself, once for each side of the water's surface, under its owner's name.
         for (const name of coats()) expect([animal.body, ...animal.beside ?? []]).toContain(name.split(', ')[0].replace(/ fin(-beyond-water)?$/, ''))
       }
