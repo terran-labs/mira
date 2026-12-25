@@ -57,8 +57,9 @@ try {
   has(start, { ...desktop, panels: true, thumbs: false }, 'laptop at the start')
   await picture(laptop, 'laptop-start')
 
-  await laptop.locator('.world-inspector .wi-card[data-section=world] .wi-head-toggle').tap()
-  await waitForState(laptop, 'laptop: the touch to count', () => mira.shell.touch.inUse, undefined, 15)
+  await laptop.locator('.world-inspector .wi-card[data-section=world] > .wi-head').tap()
+  await waitForState(laptop, 'laptop: the touch to count and open the World card', () => mira.shell.touch.inUse &&
+    document.querySelector('.wi-card[data-section=world]').classList.contains('is-open'), undefined, 15)
   await laptop.waitForTimeout(600)
   has(await read(laptop), { ...desktop, panels: true, thumbs: false, places: start.places }, 'laptop with a finger on the panels')
   await picture(laptop, 'laptop-finger-on-panels')
