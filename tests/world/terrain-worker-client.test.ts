@@ -38,14 +38,15 @@ describe('the terrain worker client', () => {
 
   it('gives the worker up when it fails to load (a blocked or missing script)', async () => {
     const worker = fakeWorker(emit => queueMicrotask(() => emit('error', new Event('error'))))
-    expect(await requestTerrain(worker, 'a', 1, settings)).toHaveProperty('broken')
+    expect(await requestTerrain(worker, 'a', 1, settings)).toMatchObject({ dead: 'error' })
     expect(worker.listeners).toBe(0)
   })
 
   it('gives the worker up when it never answers, instead of holding the world', async () => {
     const worker = fakeWorker(() => {})
     const result = await requestTerrain(worker, 'a', 1, settings, 20)
-    expect(result).toEqual({ broken: 'no answer in 20 ms' })
+    // Not a word for any request: the worker itself is given up.
+    expect(result).toEqual({ broken: 'no answer in 20 ms', dead: 'silent' })
     expect(worker.listeners).toBe(0)
   })
 
@@ -65,7 +66,7 @@ describe('the terrain worker client', () => {
     // Reports, then silence: still given up, counted from its last word.
     const stalled = fakeWorker((emit, m) => { setTimeout(() => emit('message', reply({ key: m.key, progress: 'shape' })), 10) })
     const start = performance.now()
-    expect(await requestTerrain(stalled, 'a', 1, settings, 40)).toEqual({ broken: 'no answer in 40 ms' })
+    expect(await requestTerrain(stalled, 'a', 1, settings, 40)).toEqual({ broken: 'no answer in 40 ms', dead: 'silent' })
     expect(performance.now() - start).toBeGreaterThanOrEqual(45)
     expect(stalled.listeners).toBe(0)
     // Another world's reports do not keep this one waiting.

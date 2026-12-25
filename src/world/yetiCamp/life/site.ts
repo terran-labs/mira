@@ -1,5 +1,5 @@
 import { nearestImage, wrapDelta } from '../../../../shared/wrap'
-import type { ResidentHome } from '../../creatures/glacialFauna/habitat'
+import { DRIVE_SLOPE, type ResidentHome } from '../../creatures/glacialFauna/habitat'
 import type { YetiGathering, YetiSeat } from '../../creatures/glacialFauna/yetiLife'
 import { YETI_HOME_RADIUS } from '../../creatures/glacialFauna/yetiSpecies'
 import type { CreatureWorld } from '../../creatures/plan'
@@ -21,10 +21,11 @@ type Waters = Pick<TerrainData, 'size' | 'lava'>
 
 /** The circle includes the shelter and 1.5 m beyond. The driver's lane
  * includes both stopping distances and room for the parked buggy. */
-export function campClearing(size: number, plants: readonly WorldPlant[]) {
+export function campClearing(size: number, plants: readonly WorldPlant[], trunks = plantClearance(size, plants, 'trunkRadius')) {
   const clear = plantClearance(size, plants, 'reach')
   return ({ hearth: { x, z }, approach: a }: YetiGathering) =>
-    clear.circle(x, z, FOOTPRINT + 1.5) && clear.leg(x + 8*a.x, z + 8*a.z, x + 24*a.x, z + 24*a.z, 4)
+    clear.circle(x, z, FOOTPRINT + 1.5) && trunks.circle(x, z, FOOTPRINT + BUFFER) &&
+    clear.leg(x + 8*a.x, z + 8*a.z, x + 24*a.x, z + 24*a.z, 4)
 }
 
 /** The summit tarn, spring pools and rivers are separate from the resident survey's lakes. */
@@ -43,12 +44,12 @@ function dry(data: Waters, x: number, z: number, radius: number): boolean {
 }
 
 /** Sample both axes together. A diagonal hillside can pass each axis separately. */
-function gentle(world: CreatureWorld, x: number, z: number): boolean {
+function gentle(world: CreatureWorld, x: number, z: number, limit = RISE): boolean {
   const h = world.ground(x, z)
   if (!Number.isFinite(h) || h <= world.water) return false
   const dx = 2 * Math.max(Math.abs(world.ground(x + .5, z) - h), Math.abs(world.ground(x - .5, z) - h))
   const dz = 2 * Math.max(Math.abs(world.ground(x, z + .5) - h), Math.abs(world.ground(x, z - .5) - h))
-  return dx * dx + dz * dz < RISE * RISE
+  return dx * dx + dz * dz < limit * limit
 }
 
 function apron(world: CreatureWorld, x: number, z: number): boolean {
@@ -57,7 +58,23 @@ function apron(world: CreatureWorld, x: number, z: number): boolean {
   for (let i = -9; i <= 9; i++) for (let j = -9; j <= 9; j++) {
     if (i * i + j * j <= FOOTPRINT * FOOTPRINT && !gentle(world, x + i, z + j)) return false
   }
-  return true
+  // A single cliff leaves a way around the opposite side (including at the
+  // public camp). Two separate cliffs can split that way into dead ends.
+  // Mark the impassable sectors of the five metres reserved for driving.
+  const edge = FOOTPRINT + BUFFER
+  let blocked = 0
+  for (let i = -14; i <= 14; i++) for (let j = -14; j <= 14; j++) {
+    const d2 = i * i + j * j
+    if (d2 > FOOTPRINT * FOOTPRINT && d2 <= edge * edge && !gentle(world, x + i, z + j, DRIVE_SLOPE)) {
+      blocked |= 1 << (Math.round(Math.atan2(j, i) * 16 / Math.PI) & 31)
+    }
+  }
+  if (!blocked) return true
+  // A single sector is about 2.35 m wide, too narrow to be a second road.
+  const next = (mask: number) => (mask << 1) | (mask >>> 31)
+  const open = ~(blocked | next(blocked))
+  const starts = open & ~next(open)
+  return starts !== 0 && (starts & (starts - 1)) === 0
 }
 
 /** The driver can stop 8 to 12 m out and look back from another 10 m behind the vehicle.

@@ -263,6 +263,62 @@ describe('Glacial polar bears', () => {
     }
   })
 
+  // The walk and the paws' own pose once disagreed on the way a leg's bones face, so each leg spun by up to 19 degrees round
+  // its own length in the frame its paw left the snow, and back as it landed (#1148). Looked at over a millionth of a second,
+  // so that no walk can be too quick for it: the fastest bone we have, a goat kid's forearm, turns 58 degrees in a frame,
+  // which is .004 degrees in this time. The limit is over a hundred times that, and a tenth of the smallest spin worth curing.
+  it('keeps the bones of a leg facing the same way as its paw leaves the snow, lands or settles to rest', () => {
+    const INSTANT = 1e-6, MOST = .5, FRAME = 1 / 60
+    const spun: string[] = []
+    let changes = 0
+    for (const info of BEAR_FAMILIES.flat()) {
+      const { bear, run, pose, dispose } = build(info)
+      const gait = info.spec.species.walk, scale = info.spec.scale, n = 41
+      const path = { n, ds: .1, length: 4, x: Float64Array.from({ length: n }, (_, i) => i * .1),
+        hx: new Float64Array(n).fill(1), z: new Float64Array(n), hz: new Float64Array(n), u: new Float64Array(n) }
+      const walk = legOn(path, gait, scale, gait.speed * scale, 0)
+      const turn = turnOnSpot(info.spec, 0, 0, 1, 0, -1, 0, 0)!
+      const bones = bear.rig.legs.map(l => [l.upper, l.lower, l.cannon])
+      const facing = (leg: number) => bones[leg].map(bone => bone.getWorldQuaternion(new THREE.Quaternion()))
+      const compare = (what: string, leg: number, before: THREE.Quaternion[]) => facing(leg).forEach((now, k) => {
+        const by = THREE.MathUtils.radToDeg(now.angleTo(before[k]))
+        if (!(by < MOST)) spun.push(info.name + ', ' + bones[leg][k].name + ' ' + what + ': ' + by.toFixed(1))
+      })
+      for (const ground of [() => 0, (x: number, z: number) => .12 * x - .16 * z]) {
+        for (const step of [walk, turn]) {
+          const up = (t: number) => { run({}, t, ground, undefined, step); return pose.feet.map(foot => foot.swing > 0) }
+          let was = up(0)
+          for (let t = FRAME; t < step.pre + step.move + step.post; t += FRAME) {
+            const now = up(t)
+            for (let leg = 0; leg < 4; leg++) {
+              if (now[leg] === was[leg]) continue
+              let before = t - FRAME, after = t
+              while (after - before > INSTANT) {
+                const middle = (before + after) / 2
+                if (up(middle)[leg] === was[leg]) before = middle; else after = middle
+              }
+              up(before)
+              const held = facing(leg)
+              up(after)
+              compare(now[leg] ? 'lifting' : 'landing', leg, held)
+              changes++
+            }
+            was = now
+          }
+        }
+        for (const begin of [{ rest: 1e-5 }, { sit: 1e-5 }, { inspect: 1e-5 }]) for (let leg = 0; leg < 4; leg++) {
+          run({}, 2, ground)
+          const held = facing(leg)
+          run(begin, 2, ground)
+          compare('settling', leg, held)
+        }
+      }
+      dispose()
+    }
+    expect(changes).toBeGreaterThan(100)
+    expect(spun).toEqual([])
+  })
+
   it('keeps supporting pads planted and flush with a slope walking forward and turning around', () => {
     const slope = (x: number, z: number) => .12 * x - .16 * z
     for (const info of BEAR_FAMILIES[0].slice(0, 2)) {

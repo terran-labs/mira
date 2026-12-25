@@ -90,6 +90,26 @@ describe('loading audio', () => {
     } finally { audio.dispose() }
   })
 
+  // Bug caught: the campfire fade sets the music's gain every frame and lifts it back over a friend who is talking (#854).
+  it('keeps the music down for heard speech while it fades at the fire', () => {
+    const { audio } = mix()
+    const gain = { ...param(), setTargetAtTime: vi.fn() }
+    audio['music'] = { ...node(), gain } as unknown as GainNode
+    audio.enabled = true
+    const atFire = (t: number) => { audio['followFireSong'](t, true); return gain.setTargetAtTime.mock.lastCall![0] as number }
+    try {
+      audio['followFireSong'](0, true)
+      const quiet = atFire(1)
+      audio['resetFireMix']()
+      audio.setSpeechPresence(1)
+      expect(audio['duck']()).toBeLessThan(1)
+      audio['followFireSong'](2, true)
+      expect(atFire(3)).toBeCloseTo(quiet * audio['duck']())
+      audio.setSpeechPresence(0)
+      expect(audio['musicLevel']()).toBeCloseTo(quiet)
+    } finally { audio.dispose() }
+  })
+
   it('restores the score after driving on or losing the singing circle, without changing the lab or a mute', () => {
     const { audio, output } = mix()
     const gain = { ...param(), setTargetAtTime: vi.fn() }

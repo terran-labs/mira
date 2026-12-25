@@ -3,7 +3,7 @@ import { params } from '../../../shared/params'
 import { fxLuminousEnergy, lightTwilightReadability, rigidCurve, underwaterReachScale, wingScan } from '../../../shared/previewParams'
 import {hotExposureDim} from '../skins/hotExposure'
 import {HeadlightFade,headlightScale,headlightsEnabled,headlightBrightness,headlightDrl} from './headlights'
-import {beginFroxelLamps,isFroxelVolumeEnabled} from '../../fx/post/froxelLamps'
+import {beginFroxelLamps,froxelBeamKeep,froxelBeamShare,froxelBeamsCross,isFroxelVolumeEnabled} from '../../fx/post/froxelLamps'
 import {type ConeHaze,MAX_CONES,beamFactorFor,createConeBatch,createConeHaze,hasCone,headlightCones,hideUnusedCones,setConeHandoff,writeVehicleCones,writeVehicleFroxelLamps} from './cones'
 import {MAX_SPREAD,SPOT_MATCH,groundHit,lampAxis,lampDepth,lampPoseFor,lampRangeScale,lampWetness,poseSpot,underwaterAmount,underwaterBeam,type LampPose} from './lamps'
 import {HeadlightSpot} from './headlightSpot'
@@ -44,6 +44,8 @@ import { addCurvePivots, applyCurve, curveFactor, writeCurvePivot } from '../../
 import type {Game,System} from '../../core/Game'
 import {qualityBudget,graphicsLevel} from '../../core/quality'
 import type {Terrain} from '../../world/Terrain'
+import type {LampCave} from '../../world/terrain/caves/lampCave'
+import type {LampIce} from '../../world/terrain/lampIce'
 import type {TileShiftEvent,Vehicle,VehicleObjectEvents} from '../Vehicle'
 import {ParticleBatch} from './ParticleBatch'
 import {OPEN_END,RibbonBatch,markAnchor,trailAnchor,trailWidthAt} from './RibbonBatch'
@@ -293,6 +295,9 @@ class EffectWorld implements System {
       const waterSplit=mayHaveWaterSplit()
       let index=0
       const list=this.vehicleList
+      // Read here and not in update: PostChain sets a frame's share after update and before this draw, so the
+      // cones and the volume split a beam by the same number, however far one slow frame moved it (#954).
+      if(froxelBeamsCross())setConeHandoff(froxelBeamShare(),froxelBeamKeep())
       beginFroxelLamps(eye.x,eye.y,eye.z)
       for(let i=0;i<list.length;i++)index=list[i].writeCones(this.cones,index,list[i].coneLevel*gain,eye,waterSplit)
       hideUnusedCones(this.cones,index)
@@ -344,9 +349,16 @@ class EffectWorld implements System {
   private readonly poolHeight=(x:number,z:number)=>{this.samplePoolHeights(x,z);return this.poolSampleTop}
   /** The bed below transparent water (opaque lava still stops the pool on top). */
   private readonly poolGround=(x:number,z:number)=>{this.samplePoolHeights(x,z);return this.poolSampleBed}
+  /** The cave a lamp shines in, whose floor lies under the hill the lookups above answer (#1227). */
+  private readonly poolCave=(x:number,y:number,z:number,dirX:number,dirZ:number,reach:number)=>this.terrain?.lampCave?.(x,y,z,dirX,dirZ,reach)??null
+  /** The edge of the sea's ice by a lamp: its light ends there, and never lies on the open water (#1233). */
+  private readonly poolIce=(x:number,y:number,z:number,reach:number):LampIce|null=>this.terrain?.lampIce?.(x,y,z,reach)??null
   /** The colour a pool's light takes: the ground's own (groundTone.ts), or a dim grey on water. */
-  private readonly poolTint=(x:number,z:number,out:{r:number;g:number;b:number},beneath=false)=>{
+  private readonly poolTint=(x:number,z:number,out:{r:number;g:number;b:number},beneath=false,inCave=false,onIce=false)=>{
     const t=this.terrain! as Terrain & {liquidKindAt?(x:number,z:number):string|null}
+    // A cave's floor is dry rock, whatever the hill over it is (#724, #1227).
+    // Its light ends on the ice before it gets to a place past the edge, so it has the ice's colour.
+    if(inCave||onIce){const c=groundColour(t.lookIndex?.()??0,inCave?'rock':'ice');out.r=c[0];out.g=c[1];out.b=c[2];return}
     if(!beneath&&(!t.liquidKindAt||t.liquidKindAt(x,z))&&(t.liquidHeightAt?.(x,z)??-Infinity)>t.heightAt(x,z)){out.r=out.g=out.b=.12;return}
     const c=groundColour(t.lookIndex?.()??0,(t.surfaceAt?.(x,z)??'dust') as SurfaceKind);out.r=c[0];out.g=c[1];out.b=c[2]
   }
@@ -355,7 +367,7 @@ class EffectWorld implements System {
   private readonly coneEye=new T.Vector3()
   registerWarm(){
     // Keep sleeping ribbons registered. The covered draw exposes their live materials on both water halves.
-    this.unwarm=warmGear(this.game,[],undefined,()=>[this.marks.mesh,this.trails.mesh,this.cones,this.conesBeyond,this.pools.mesh,this.pools.beyond,...this.headlamps.meshes])
+    this.unwarm=warmGear(this.game,[],undefined,()=>[this.marks.mesh,this.trails.mesh,...this.lampMeshes()])
   }
   private hasLavaNow(): boolean {
     if (Number(params.get('terrain.dry')?.value ?? 0) > 0) return false
@@ -380,7 +392,17 @@ class EffectWorld implements System {
       yield ribbon.beyond
     }
   }
-  precompileQualityMeshes() { return this.precompileMeshes() }
+  // A climb taken outside play (a menu open) also prepares the beams, the ground light and the lamps' glass. The
+  // ground light is off up to High and on from Cinematic, and the beams are hidden from Cinematic up, where the fog
+  // volume draws them, until a shed brings them back (#860). The climb back in play to a level just left prepares nothing.
+  *precompileQualityMeshes(): Iterable<T.Mesh> {
+    yield* this.precompileMeshes()
+    yield* this.lampMeshes()
+  }
+  /** Everything that draws a vehicle's lights, both sides of the water. */
+  private lampMeshes(): T.Mesh[] {
+    return [this.cones, this.conesBeyond, this.pools.mesh, this.pools.beyond, ...this.headlamps.meshes]
+  }
   /** Replace the trail ring with one of `quads` (issue 650). The trails in flight are dropped. */
   private growTrails(quads:number){
     if(quads<=this.trails.capacity)return
@@ -531,7 +553,7 @@ class EffectWorld implements System {
       }
     }
     const terrain=this.terrain
-    if(terrain&&(sources.length>0||this.pools.drawn>0)){this.poolSampleX=Number.NaN;this.pools.update(sources,this.game.camera.position,this.poolHeight,this.poolTint,terrain.renderCellSize,-terrain.size*0.5,this.poolGround)}
+    if(terrain&&(sources.length>0||this.pools.drawn>0)){this.poolSampleX=Number.NaN;this.pools.update(sources,this.game.camera.position,this.poolHeight,this.poolTint,terrain.renderCellSize,-terrain.size*0.5,this.poolGround,this.poolCave,this.poolIce)}
     const poolsOn=this.pools.drawn>0
     const froxelBeams=conesOn && isFroxelVolumeEnabled()
     // The froxel volume draws dry-air beams only (#508); a lamp under water keeps its cone (#732).
@@ -542,8 +564,11 @@ class EffectWorld implements System {
       beginFroxelLamps(eye.x,eye.y,eye.z)
       for(let i=0;i<list.length;i++)if(list[i].writeFroxelLamps(list[i].coneLevel*gain))wetLamp=true
     }
-    setConeHandoff(froxelBeams)
-    const drawCones=conesOn && (!froxelBeams || wetLamp)
+    // While the volume fades the cones draw the rest of each beam, so none goes dark or doubles (#954).
+    const beamShare=froxelBeams?froxelBeamShare():0
+    setConeHandoff(beamShare,froxelBeamKeep())
+    // With post.froxelBeamKeep above 0 they also keep a part of every beam seen from the side (#860).
+    const drawCones=conesOn && (beamShare<1 || wetLamp || froxelBeamKeep()>0)
     const waterSplit=(drawCones||poolsOn)?mayHaveWaterSplit():false
     this.cones.visible=drawCones
     // The far half of the beams draws only while a beam drawn last frame reaches past the sea from
@@ -819,6 +844,9 @@ class VehicleEffects {
     const liquid=t.liquidHeightAt?.(x,z)??-Infinity
     return liquid>ground?liquid:ground
   }
+  /** The cave the beam being measured shines in, and what stops it there: the cave's floor under its hill (#1227). */
+  private coneCave:LampCave|null=null
+  private readonly coneInCave=(x:number,z:number)=>this.coneCave!.beamGround(x,z,this.coneTop(x,z))
   /** Whether the sea's water (not a lake's, not lava) lies over the ground at (x, z). */
   private seaAt(x:number,z:number):boolean{
     const t=this.terrain as Terrain & {liquidKindAt?(x:number,z:number):string|null}
@@ -911,7 +939,8 @@ class VehicleEffects {
       const wet=lampWetness(depth), scale=lampRangeScale(depth), reach=pose.reach*underwaterBeam(depth).reach
       const march=scale>1?reach:pose.reach
       lampAxis(pose,coneAxis,scale).applyQuaternion(coneQuat).normalize()
-      const top=wet<1?groundHit(coneOrigin,coneAxis,march,this.coneTop)??reach:0
+      const cave=this.coneCave=this.terrain.lampCave?.(coneOrigin.x,coneOrigin.y,coneOrigin.z,coneAxis.x,coneAxis.z,march)??null
+      const top=wet<1?groundHit(coneOrigin,coneAxis,march,cave?this.coneInCave:this.coneTop)??reach:0
       const bed=wet>0?groundHit(coneOrigin,coneAxis,march,this.coneSurface)??reach:0
       this.coneLengths[k]=top+(bed-top)*wet
       // The shader clips against the sea's surface, so only a beam over the sea is clipped: the

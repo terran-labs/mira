@@ -1,0 +1,13 @@
+/** Metres across and toward the opening from the fire. Shared by the
+ * furniture and its solid parts at every drawing distance. */
+export const shelterFront = -6.06, shelterBack = -8.58
+export const stakes = [[-2.76, shelterFront, 2.04], [-4.56, -5.62, 1.86], [-5.97, -4.36, 1.65], [-6.63, -2.64, 1.38]] as const
+export const sleds = [
+  { size: 1, across: 6.57, along: -2.08, angle: .065 },
+  { size: .53, across: 7.96, along: -.71, angle: -.27 },
+] as const
+export const rackX = -6.88, rackEnds = [-1.8, 1.8] as const
+export const railX = (t: number) => 5.32 + .92 * t
+export const railZ = (t: number) => 4.25 + .392 * t
+export const stoneX = (side: number) => 4.35 + side * .55
+export const stoneZ = (side: number) => -6.56 + side * .36
