@@ -75,7 +75,8 @@ describe('world arch ground (#993)', () => {
 
     // And takes the worker's heights, with the openings already cut (terrainWorker.ts).
     const made = fresh(), holes = applyRealHoleOpenings(made)
-    page.prepared.set(`${seed}:${JSON.stringify(settings)}`, { data: made, seam: 0, ms: 1, ...(holes ? { realHoles: serializeRealHoleState(holes) } : {}) })
+    const { key } = ProceduralTerrain as unknown as { key(seed: number, s: typeof settings): string }
+    page.prepared.set(key(seed, settings), { data: made, seam: 0, ms: 1, ...(holes ? { realHoles: serializeRealHoleState(holes) } : {}) })
     page.rebuildSteps(0).next()
     expect(page.prepared.size).toBe(0)
     expect(page.worldArchSite()).toEqual(first)
