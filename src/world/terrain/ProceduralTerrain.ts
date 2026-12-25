@@ -688,6 +688,7 @@ export class ProceduralTerrain implements Terrain {
       const r = game.renderer as unknown as { backend?: { isWebGPUBackend?: boolean }; hasFeature?: (name: string) => boolean }
       return shaderF16Enabled.value && r?.backend?.isWebGPUBackend !== false && typeof r?.hasFeature === 'function' && r.hasFeature('shader-f16') === true
     }
+    this.cover.feet = () => this.mireFlora.feet
     this.clip?.look.setCoverShade(this.look.coverShade)
     const scene = game.scene
     const coverVehicles: THREE.Object3D[] = []
