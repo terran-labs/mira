@@ -65,9 +65,15 @@ const OMNI_MOTOR_PULL = DEFAULT_MOTOR.pull * 2.8
  */
 export const OMNI_SUSPENSION_HANDOFF = 0.54
 
-/** Effective `groundMin` shared by downward suspension and omni-angle tire contacts. */
-export function omniSuspensionGroundMin(legacyGroundMin: number): number {
-  return vehicleOmniTireCollision.value >= 0.5 ? Math.max(legacyGroundMin, OMNI_SUSPENSION_HANDOFF) : legacyGroundMin
+/**
+ * Effective `groundMin` shared by downward suspension and omni-angle tire contacts.
+ * Only raises the handoff threshold while actively climbing from a side-lying omni-tire contact
+ * (`sideClimbing`), so airborne/flip landings and upright driving keep the legacy strut angle.
+ */
+export function omniSuspensionGroundMin(legacyGroundMin: number, sideClimbing: boolean): number {
+  return vehicleOmniTireCollision.value >= 0.5 && sideClimbing
+    ? Math.max(legacyGroundMin, OMNI_SUSPENSION_HANDOFF)
+    : legacyGroundMin
 }
 
 /** Live geometry of one wheel in chassis local frame (+X right, +Y up, -Z forward). */

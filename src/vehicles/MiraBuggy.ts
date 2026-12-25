@@ -1614,7 +1614,7 @@ export class MiraBuggy extends Vehicle {
         BUGGY_VOL_Q.probe = this.botDriven ? BUGGY_BOT_PROBE : BUGGY_PROBE
         BUGGY_VOL_Q.widthScale = widthScale
         BUGGY_VOL_Q.filterGroups = buggyGroups
-        BUGGY_VOL_Q.groundMin = omniSuspensionGroundMin(0.2)
+        BUGGY_VOL_Q.groundMin = omniSuspensionGroundMin(0.2, this.omniTireContacts > 0 || this.omniContactHold > 0)
         BUGGY_VOL_Q.botDriven = this.botDriven
         BUGGY_VOL_Q.smoother = this.contactNormals
         BUGGY_VOL_Q.wheelIndex = i
@@ -1768,7 +1768,7 @@ export class MiraBuggy extends Vehicle {
       BUGGY_OMNI_CTX.brakes = this.brakes
       BUGGY_OMNI_CTX.botDriven = this.botDriven
       BUGGY_OMNI_CTX.inLiquid = onLiquidSurface
-      BUGGY_OMNI_CTX.groundMin = omniSuspensionGroundMin(0.2)
+      BUGGY_OMNI_CTX.groundMin = omniSuspensionGroundMin(0.2, this.omniTireContacts > 0 || this.omniContactHold > 0)
       BUGGY_OMNI_CTX.chassisSafeX = Math.min(0.55, this.chassis.skid.half.x * 0.45)
       BUGGY_OMNI_CTX.chassisSafeY = this.chassis.skid.center.y + 0.15
       BUGGY_OMNI_CTX.raySlot = 7

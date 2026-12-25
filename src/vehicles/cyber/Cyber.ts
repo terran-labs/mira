@@ -906,7 +906,8 @@ export class Cyber extends Vehicle {
     const podReach = build.isTracks ? (build.chassis.dualRayReach ?? 0.52) * this.tyre : 0
     const cyberWidthScale = 1 + (this.tyre / build.tyreMul - 1) * 0.5
     const cyberHalfWidth = build.tyreHalfWidth * cyberWidthScale
-    const suspGroundMin = build.isTracks ? DEFAULT_GROUND_MIN : omniSuspensionGroundMin(DEFAULT_GROUND_MIN)
+    const sideClimbing = !build.isTracks && (this.omniTireContacts > 0 || this.omniContactHold > 0)
+    const suspGroundMin = build.isTracks ? DEFAULT_GROUND_MIN : omniSuspensionGroundMin(DEFAULT_GROUND_MIN, sideClimbing)
     let grounded = 0
     let fx = 0, fy = 0, fz = 0, tx = 0, ty = 0, tz = 0
 

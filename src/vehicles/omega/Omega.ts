@@ -857,7 +857,8 @@ export class Omega extends Vehicle {
     let appliedDrive = 0
     DOWN.set(-r01, -r11, -r21)
 
-    const suspGroundMin = pods ? GROUND_MIN : omniSuspensionGroundMin(GROUND_MIN)
+    const sideClimbing = !pods && (this.omniTireContacts > 0 || this.omniContactHold > 0)
+    const suspGroundMin = pods ? GROUND_MIN : omniSuspensionGroundMin(GROUND_MIN, sideClimbing)
     let grounded = 0, frontGrounded = 0, rearGrounded = 0, fx = 0, fy = 0, fz = 0, tx = 0, ty = 0, tz = 0, pushed = 0, bump = 0
     for (let i = 0; i < n; i++) {
       const wheel = this.wheels[i], eff = this.wheelEffects[i]
