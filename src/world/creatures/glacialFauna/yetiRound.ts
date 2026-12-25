@@ -10,6 +10,7 @@ import { legDistance, legOn, sideTrip, turnOnSpot, type CreatureGroup, type Crea
 import { pathSeat } from '../pose'
 import type { ResidentHome } from './habitat'
 import type { YetiGathering } from './yetiLife'
+import { YETI_MAX_SLOPE } from './yetiSpecies'
 
 const span = (leg: CreatureLeg) => leg.pre + leg.move + leg.post
 const end = (path: CreaturePath) => pathSeat(path, true, { x: 0, z: 0, hx: 1, hz: 0 })
@@ -187,25 +188,8 @@ function shifted(leg: CreatureLeg, offset: number): CreatureLeg {
   return { ...leg, start: offset + leg.start, turn: leg.turn && shifted(leg.turn, offset) }
 }
 
-/** The whole family is seated from arrive to leave, in group cycle seconds.
- * A frozen evening holds them at the hearth. A frozen day keeps the old round. */
-export function campRound(home: ResidentHome, site: YetiGathering, size: number, report?: (reason: string) => void) {
-  const { group } = home
-  const planned = walks(group, site, report)
-  if (!planned) return
-  const { routes, duration, grid } = planned
-  const original = group.members.map(m => ({ ...m }))
-  const slots = group.stops.map((_, i) => {
-    const s = (i + site.stop) % group.stops.length
-    const legs = original.map(m => m.legs[s])
-    const begin = Math.min(...legs.map(l => (l.turn ?? l).start))
-    const finish = Math.max(...legs.map(l => l.start + span(l)))
-    return { legs, begin, span: finish - begin }
-  })
-  const cycle = group.cycle, phase = group.phase
-  const minimum = slots.reduce((sum, slot) => sum + slot.span + 3, 0)
-  group.grid = grid
-  group.stops.push({ x: site.hearth.x, z: site.hearth.z, activity: 'rest' })
+function campClock(home: ResidentHome, size: number, plan: (day: number, daylight: number, phase: number,
+  frozenDay: boolean, rest: { arrive: number; leave: number }) => void) {
   const rest = { arrive: 0, leave: 0 }
   let lastDay = NaN, start = NaN, epoch = NaN, night = NaN, spatial = NaN
   function sync() {
@@ -223,8 +207,76 @@ export function campRound(home: ResidentHome, site: YetiGathering, size: number,
     const dawn = cyclePhaseFromSolarHour(6.75 - (local - start))
     const dusk = cyclePhaseFromSolarHour(17 - (local - start))
     const daylight = ((dusk - dawn + 1) % 1) * day
+    const phase = day ? ((cyclePhaseFromSolarHour(start) - dawn + 2) * day - epoch % day) % day : 0
+    plan(day, daylight, phase, !day && local >= 7 && local < 17, rest)
+  }
+  sync()
+  return { rest, sync }
+}
+
+/** When the file cannot reach the fire, keep each walker in its own part
+ * of the circle. By day they take turns rising to watch a neighbour or
+ * play in the snow. The ordinary steps turn them back for the evening. */
+export function localRound(home: ResidentHome, site: YetiGathering, size: number) {
+  const { group } = home
+  group.grid = campGrid(group, site)
+  group.stops = (['look', 'graze', 'rest'] as const).map(activity => ({ ...site.hearth, activity }))
+  return campClock(home, size, (day, daylight, phase, frozenDay, rest) => {
+    group.cycle = day || 90
+    group.phase = phase
+    const awake = frozenDay ? group.cycle : daylight
+    rest.arrive = awake
+    rest.leave = group.cycle
+    group.members.forEach((member, i) => {
+      const { x, z, hx, hz } = site.seats[i]
+      const legs: CreatureLeg[] = []
+      Object.assign(member, { x, z, hx, hz, legs })
+      if (awake < 32) return
+      const side = member.seed & 1 ? .8 : -.8
+      const dx = .6 * hx - side * hz, dz = .6 * hz + side * hx
+      const out = turnOnSpot(member.spec, x, z, hx, hz, dx, dz, i % 2)!
+      const back = turnOnSpot(member.spec, x, z, dx, dz, hx, hz, 2)!
+      const rounds = Math.min(12, Math.max(1, Math.floor(awake / 70)))
+      const span = awake / rounds
+      for (let n = 0; n < rounds; n++) {
+        const start = span * (n + .1 + .35 * ((member.seed >>> 0) % 101) / 100)
+        legs.push(shifted(out, start), shifted(back, start + span * .32))
+      }
+    })
+  })
+}
+
+/** The whole family is seated from arrive to leave, in group cycle seconds.
+ * A frozen evening holds them at the hearth. A frozen day keeps the old round. */
+export function campRound(home: ResidentHome, site: YetiGathering, size: number, report?: (reason: string) => void,
+  ground?: (x: number, z: number) => number) {
+  const { group } = home
+  const planned = walks(group, site, report)
+  if (!planned) return
+  const { routes, duration, grid } = planned
+  // Extra sites can be farther from a stop. Check the actual footpath
+  // between grid samples before committing to a different walk.
+  if (ground) for (const { into: { path: p } } of routes) {
+    for (let i = 1; i < p.n; i++) {
+      const rise = Math.abs(ground(p.x[i], p.z[i]) - ground(p.x[i-1], p.z[i-1]))
+      if (rise > YETI_MAX_SLOPE * Math.hypot(p.x[i] - p.x[i-1], p.z[i] - p.z[i-1])) return
+    }
+  }
+  const original = group.members.map(m => ({ ...m }))
+  const slots = group.stops.map((_, i) => {
+    const s = (i + site.stop) % group.stops.length
+    const legs = original.map(m => m.legs[s])
+    const begin = Math.min(...legs.map(l => (l.turn ?? l).start))
+    const finish = Math.max(...legs.map(l => l.start + span(l)))
+    return { legs, begin, span: finish - begin }
+  })
+  const cycle = group.cycle, phase = group.phase
+  const minimum = slots.reduce((sum, slot) => sum + slot.span + 3, 0)
+  group.grid = grid
+  group.stops.push({ x: site.hearth.x, z: site.hearth.z, activity: 'rest' })
+  return campClock(home, size, (day, daylight, offset, frozenDay, rest) => {
     const available = daylight - 2 * duration
-    if (!day && local >= 7 && local < 17) {
+    if (frozenDay) {
       group.cycle = cycle
       group.phase = phase
       rest.arrive = rest.leave = 0
@@ -232,7 +284,7 @@ export function campRound(home: ResidentHome, site: YetiGathering, size: number,
       return
     }
     group.cycle = day || cycle
-    group.phase = day ? ((cyclePhaseFromSolarHour(start) - dawn + 2) * day - epoch % day) % day : 0
+    group.phase = offset
     rest.arrive = daylight
     rest.leave = group.cycle
     // No running to keep up with an artificially short day.
@@ -264,7 +316,5 @@ export function campRound(home: ResidentHome, site: YetiGathering, size: number,
       if (face) legs.push(shifted(face, daylight - duration))
       member.legs = legs
     })
-  }
-  sync()
-  return { rest, sync }
+  })
 }

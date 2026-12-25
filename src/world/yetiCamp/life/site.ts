@@ -188,3 +188,42 @@ export function gatheringSites(seed: number, home: ResidentHome | undefined, sur
 export function gatheringAt(seed: number, home: ResidentHome | undefined, survey: CreatureWorld, data: Waters): YetiGathering | undefined {
   return gatheringSites(seed, home, survey, data)[0]
 }
+
+/** Only after the old search and both walks fail. The nearest stop need
+ * not face a clearing, and the clearing can lie between the old bearings.
+ * Work outwards in the home, keeping the same slope and parking tests. */
+export function* nearbySites(seed: number, home: ResidentHome, survey: CreatureWorld, data: Waters) {
+  const clear = survey.clear
+  if (!clear || !home.group.stops.length) return
+  const world: CreatureWorld = { ...survey, clear: (x, z, r) => clear(x, z, r) && dry(data, x, z, r) }
+  const limit = Math.min(YETI_HOME_RADIUS, home.spec.home.radius) - FOOTPRINT
+  const phase = 60 * hash2(1087, 1, seed) / 4294967296
+  const diagonal = Math.SQRT1_2
+  const turns = [[1, 0], [diagonal, diagonal], [diagonal, -diagonal], [0, 1], [0, -1],
+    [-diagonal, diagonal], [-diagonal, -diagonal], [-1, 0]]
+  for (let r = 0; r <= limit; r += 2) for (let u = -r; u <= r; u += 2) {
+    for (let v = -r; v <= r; v += Math.abs(u) === r ? 2 : 2 * r) {
+      if (u*u + v*v > limit*limit) continue
+      const x = home.x + u, z = home.z + v
+      if (!apron(world, x, z)) continue
+      let distance = Infinity, stop = 0, ax = 0, az = 1
+      for (const [i, p] of home.group.stops.entries()) {
+        const dx = p.x - x, dz = p.z - z, d = Math.hypot(dx, dz)
+        if (d >= distance) continue
+        distance = d
+        stop = i
+        ax = d ? dx / d : 0
+        az = d ? dz / d : 1
+      }
+      for (const [front, side] of turns) {
+        const fx = front * ax + side * az, fz = front * az - side * ax
+        if (!openApproach(world, x, z, fx, fz)) continue
+        const seats = circle(home, world, x, z, fx, fz)
+        if (!seats) continue
+        const site: YetiGathering = { seed, phase, stop, seats, approach: { x: fx, z: fz },
+          hearth: { x, y: world.ground(x, z), z }, parking: { x: x + PARK * fx, z: z + PARK * fz } }
+        yield { site, clearRound: offRound(home, x, z, fx, fz) }
+      }
+    }
+  }
+}

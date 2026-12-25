@@ -8,7 +8,9 @@ import { planetById } from '../../src/world/planetRecipes'
 import { forestOccupancy } from '../../src/world/terrain/forest'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { glacialFieldPhases, sampleGlacialField } from '../../src/world/terrain/glacialFields'
-import { gatheringSites } from '../../src/world/yetiCamp/life/site'
+import { gatheringSites, nearbySites } from '../../src/world/yetiCamp/life/site'
+import { localRound } from '../../src/world/creatures/glacialFauna/yetiRound'
+import { creaturePose, newCreaturePose } from '../../src/world/creatures/pose'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { DEFAULT_ROCK_RECIPES } from '../../src/world/terrain/MarsRocks'
 import { distanceToPolyline } from '../../src/world/terrain/raster'
@@ -29,6 +31,38 @@ const home: ResidentHome = {
 }
 
 describe('Glacial camp (#1087)', () => {
+  it('leaves the family apart and active when the only clearing crosses its old walk', () => {
+    const family = { ...home, group: { ...home.group, members: home.group.members.map((m, i) => ({ ...m, seed: seed + i * 13 })) } }
+    const clearing = { ...flat, clear: (x: number, z: number, r: number) => r < 10 || Math.hypot(x, z) < 1 }
+    expect(gatheringAt(seed, family, clearing, dry)).toBeUndefined()
+    const choice = nearbySites(seed, family, clearing, dry).next().value!
+    expect(choice.clearRound).toBe(false)
+    const { site } = choice
+    const { rest } = localRound(family, site, dry.size)
+    const { group } = family, plan = { groups: [group] }
+    const starts = new Set<number>()
+    for (const [i, member] of group.members.entries()) {
+      const pose = newCreaturePose(member.spec.species.legs.length)
+      const first = member.legs[0]
+      starts.add(first.start)
+      creaturePose(plan, 0, i, first.start + first.pre + first.move / 2 - group.phase, flat.ground, pose)
+      expect(pose.moving).toBe(true)
+      expect(atFire(site, i, pose.x, pose.z)).toBe(true)
+      creaturePose(plan, 0, i, (rest.arrive + rest.leave) / 2 - group.phase, flat.ground, pose)
+      expect(pose.rest).toBeGreaterThan(0)
+      expect(atFire(site, i, pose.x, pose.z)).toBe(true)
+      for (const other of site.seats.slice(0, i)) expect(Math.hypot(pose.x-other.x, pose.z-other.z)).toBeGreaterThan(1.3)
+    }
+    expect(starts.size).toBeGreaterThan(1)
+  })
+
+  it('rejects steep, wet or blocked ground even when the family stays by the fire', () => {
+    for (const world of [{ ...flat, ground: () => -1 }, { ...flat, ground: (x: number) => 30 + x / 4 },
+      { ...flat, clear: () => false }]) {
+      expect(nearbySites(seed, home, world, dry).next().done).toBe(true)
+    }
+  })
+
   it('leaves the fire, every seat and the view from behind a parked vehicle on open land', () => {
     const data = generateTerrain(seed, settingsForRecipe(planetById('ice')!))
     const sampler = new HeightSampler(data)

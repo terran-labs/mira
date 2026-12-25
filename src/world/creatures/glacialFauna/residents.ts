@@ -22,9 +22,9 @@ import type { WorldPerson } from '../../people'
 import type { TerrainData } from '../../terrain/generate'
 import type { HeightSampler } from '../../terrain/sampler'
 import { bearGroup, BEAR_FAMILIES } from './bearFamily'
-import { bearHomes, fishingHole, iceOrLand, surveyResidents, yetiHome, type ResidentHome } from './habitat'
-import { campRound } from './yetiRound'
-import { atFire, gatheringSites, type YetiGathering } from './yetiLife'
+import { bearHomes, fishingHole, iceOrLand, reachable, surveyResidents, yetiHome, type ResidentHome } from './habitat'
+import { campRound, localRound } from './yetiRound'
+import { atFire, gatheringSites, nearbySites, type YetiGathering } from './yetiLife'
 import { yetiGroup } from './yetiSpecies'
 
 export interface ResidentPlans {
@@ -56,9 +56,29 @@ export function planResidents(data: TerrainData, sampler: HeightSampler, linger 
   let gathering: YetiGathering | undefined, round: ReturnType<typeof campRound>
   // Failed walks leave the original round intact. Keep the old camp if
   // even one member cannot reach the snowy site.
-  if (yeti) for (const site of gatheringSites(data.seed, yeti, world, data)) {
-    round = campRound(yeti, site, data.size)
-    if (round) { gathering = site; break }
+  if (yeti) {
+    const sites = gatheringSites(data.seed, yeti, world, data)
+    for (const site of sites) {
+      round = campRound(yeti, site, data.size)
+      if (round) { gathering = site; break }
+    }
+    if (!round) {
+      const accessible = (s: YetiGathering) => reachable(survey.reach, data.size, s.parking.x, s.parking.z)
+      let local = sites.find(accessible), attempts = 0
+      // A route search plans ten walkers. Bound the extra work at entry.
+      for (const { site, clearRound } of nearbySites(data.seed, yeti, world, data)) {
+        if (!accessible(site)) continue
+        local ??= site
+        if (!clearRound) continue
+        round = campRound(yeti, site, data.size, undefined, world.ground)
+        if (round) { gathering = site; break }
+        if (++attempts === 2) break
+      }
+      if (!round && local) {
+        gathering = { ...local, local: true }
+        round = localRound(yeti, gathering, data.size)
+      }
+    }
   }
   return {
     yeti, bears, gathering, campRest: round?.rest, syncCamp: round?.sync,
