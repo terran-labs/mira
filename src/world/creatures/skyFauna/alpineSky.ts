@@ -69,7 +69,11 @@ const RAVEN: FlightSpec = { style: 'raven', speed: 11, climb: 1, glide: 8, circl
 /** The cast, in plan order. A follower comes straight after the bird it flies beside. */
 export const ALPINE_SKY_CAST: readonly Kind[] = [
   { name: 'Golden eagle', build: goldenEagle, spec: EAGLE, beat: 2.2, scale: 1.3, dihedral: .1, interest: .49 },
-  { name: 'Golden eagle mate', build: goldenEagle, spec: { ...EAGLE, follows: { side: 11, below: 4, behind: 2.6, wingRoom: 2.25 } }, beat: 2.3, scale: 1.2, dihedral: .1, interest: .36 },
+  // Keep the original sight line to the ground under the opening wing.
+  // The mate stands farther across the approach, clear of the first stroke.
+  { name: 'Golden eagle mate', build: goldenEagle, spec: { ...EAGLE, follows: {
+    side: 11, below: 4, behind: 2.6, seat: { ahead: .25, side: 1.1, yaw: 0 }, wingRoom: 2.25,
+  } }, beat: 2.3, scale: 1.2, dihedral: .1, interest: .36 },
   { name: 'Red-tailed hawk', build: redTailedHawk, spec: { style: 'hawk', speed: 12, climb: 1.3, glide: 10, circle: 30 }, beat: 3.2, scale: 1.3, dihedral: .06, interest: .58 },
   { name: 'Peregrine', build: peregrine, spec: { style: 'falcon', speed: 17, climb: 1.8, glide: 9, circle: 34 }, beat: 4.6, scale: 1.35, dihedral: .02, interest: .42 },
   { name: 'Raven', build: raven, spec: RAVEN, beat: 3.4, scale: 1.25, dihedral: .04, interest: 1 },
