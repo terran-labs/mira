@@ -7,6 +7,7 @@ import { Game } from '../../src/core/Game'
 import { CoveredClimbRun } from '../../src/core/coveredClimb'
 import { GOVERNOR, QualityGovernor } from '../../src/core/quality'
 import { params } from '../../shared/params'
+import { holdShaders } from '../../src/core/heldShaders'
 
 beforeEach(() => { vi.useFakeTimers() })
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers() })
@@ -56,7 +57,8 @@ async function climbing() {
     abandonClimb: vi.fn((level: number) => { governor.level = level }),
   }
   const game = Object.assign(Object.create(Game.prototype), {
-    canvas: { style: { visibility: '' } }, drawsHeld: false, view: () => 'lobby', quality,
+    canvas: { style: { visibility: '' } }, drawsHeld: false, view: () => 'lobby', quality, renderer: {},
+    systems: [{ abandonClimb: vi.fn(() => { expect(governor.level).toBe(1) }) }],
     climbStats: { taken: 0, abandoned: 0 }, abortCoveredClimb: Game.prototype.abortCoveredClimb,
   })
   game.climbJob = game.takeCoveredClimb()
@@ -90,6 +92,28 @@ it('draws the first frame of play at the level the climb left, not at the half-b
   game.view = () => 'playing'
   game.resumePlay('playing')
   expect(governor.level).toBe(1) // at once: this same frame goes on to draw
+  // The headlights a climb switched on leave the scene before that frame too, and only then.
+  expect(game.systems[0].abandonClimb).toHaveBeenCalledOnce()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(game.systems[0].abandonClimb).toHaveBeenCalledOnce()
+})
+
+// three discards a graph with its last user. A climb redraws objects for the next level's lights, and
+// the graphs it let go of had to be built again in front of the player the moment Resume was pressed.
+it('keeps the shaders play was using until the climb lets go of them, and no longer', () => {
+  const graph = { usedTimes: 1 }, program = { usedTimes: 2 }, pipeline = { usedTimes: 1, cacheKey: 'p', vertexProgram: program }
+  const cache = new Map([['g', graph]]), caches = new Map([['p', pipeline]])
+  const freed: unknown[] = []
+  const release = holdShaders({
+    _nodes: { nodeBuilderCache: cache },
+    _pipelines: { caches, _releasePipeline: p => { freed.push(p); caches.delete('p') }, _releaseProgram: p => { freed.push(p) } },
+  })
+  graph.usedTimes--; pipeline.usedTimes--; program.usedTimes-- // the only object using them is redrawn, as three counts it
+  expect([graph.usedTimes, pipeline.usedTimes]).toEqual([1, 1])
+  release(); release()
+  expect(cache.size).toBe(0)
+  expect(freed).toEqual([pipeline]) // the program still has another user
+  expect(program.usedTimes).toBe(1)
 })
 
 // After a stopped climb the last change reads "from High", as a drop from High in play does. Only the

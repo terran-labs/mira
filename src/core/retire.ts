@@ -22,6 +22,7 @@
  * materials stay with the caller: shared materials must outlive their meshes.
  */
 import type { Object3D } from 'three/webgpu'
+import { heldUses } from './heldShaders'
 
 /** Drawn frames a retired object waits, so its replacement has drawn in every pass first. */
 export const RETIRE_FRAMES = 3
@@ -130,7 +131,8 @@ function lastUser(renderer: RetireRenderer, ro: RenderObjectLike, shared: Readon
   const nodes = renderer._nodes, pipelines = renderer._pipelines
   const graph = nodes?.has(ro) ? nodes.get(ro).nodeBuilderState : undefined
   const pipeline = pipelines?.has(ro) ? pipelines.get(ro).pipeline : undefined
-  return (!!graph && shared.has(graph) && graph.usedTimes <= 1) || (!!pipeline && pipeline.usedTimes <= 1)
+  const last = (used: Used) => used.usedTimes - heldUses(used) <= 1
+  return (!!graph && shared.has(graph) && last(graph)) || (!!pipeline && last(pipeline))
 }
 
 function inScene(o: Object3D): boolean {

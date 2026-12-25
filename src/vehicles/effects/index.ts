@@ -192,6 +192,8 @@ class EffectWorld implements System {
   private serial=0
   /** One-way session latch: once real-time SpotLights enter the scene, never remove them during gameplay (#408). */
   headlightEverAttached=false
+  /** An ordinary frame has drawn with the SpotLights, so every lit shader in play now counts them. */
+  private headlightsDrawn=false
   private unwarm?:()=>void
   readonly marks:RibbonBatch
   trails:RibbonBatch
@@ -401,6 +403,17 @@ class EffectWorld implements System {
   }
   prepareWorldDraw(){
     if(this.game.isApplyingQuality)this.syncHeadlightsImmediate()
+    else this.headlightsDrawn=this.headlightEverAttached
+  }
+  /**
+   * Resume stopped the climb that attached the SpotLights (#932). Every lit shader is built for the
+   * lights in the scene, and left there they made play rebuild the whole view for lights that are off.
+   */
+  abandonClimb(){
+    if(this.headlightsDrawn||headlightsEnabled.value)return
+    this.syncHeadlightsImmediate()
+    for(let i=0;i<this.vehicleList.length;i++)this.vehicleList[i].detachHeadlights()
+    this.headlightEverAttached=false
   }
   private syncHeadlightsImmediate(){
     for(let i=0;i<this.vehicleList.length;i++)this.vehicleList[i].syncHeadlightAttachmentImmediate()
@@ -784,6 +797,7 @@ class VehicleEffects {
       this.headlightRig.beamIntensity = 0
     }
   }
+  detachHeadlights(){this.headlightRig?.removeFromParent()}
   /** Darkness at the lamps, not at the spectator's camera. */
   private headlightDarkness():number {
     if(this.vehicle.zorbed)return 0

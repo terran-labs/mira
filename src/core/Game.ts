@@ -72,6 +72,7 @@ import { FrameProfiler, Phase } from './frameProfiler'
 import { QualityController, entrySliceMs, frameCapHz, frameCapMs, loadingProgress, lobbyVehiclePreload, lobbyWorldPreload, presetFor, reportLoading, vehicleShading, type AdjacentRenderPreset, type QualityLevel, type FrameMetrics, type PostTier } from './quality'
 import { deviceClassSync } from './device'
 import { clearRetired, freeRetired, type RetireRenderer } from './retire'
+import { holdShaders, type HeldShadersRenderer } from './heldShaders'
 import { deferTextureDispose } from './textureLifecycle'
 import { climbShowroomStandIns, drawCoveredShowroomVariant, syncShowroomEnvironment } from '../vehicles/skins/showroom'
 import { PipelineCounter } from './performanceHistory'
@@ -263,6 +264,11 @@ export interface System {
    * frames is finished there.
    */
   prepareClimb?(behindVeil?: boolean): void
+  /**
+   * The level went back before its climb finished (#932): take off whatever the climb put in the
+   * scene that no ordinary frame has drawn with, so play's own shaders fit again.
+   */
+  abandonClimb?(): void
   /** Select or expose the draws the direct Minimal renderer will need, restoring them synchronously. */
   drawCoveredMinimal?(draw: () => void): void
   /** Submit registered equipment geometry on an alternate covered render target. */
@@ -1559,7 +1565,9 @@ export class Game {
     restore?.()
   }
   /** Stop a covered climb in progress (the world is rebuilt or left); its level goes back. */
-  abortCoveredClimb(): void { this.climbRun?.abort() }
+  abortCoveredClimb(): void { this.climbRun?.abort(); this.releaseHeldShaders?.() }
+  /** Lets go of the shaders play was using when the last climb started (heldShaders.ts). */
+  private releaseHeldShaders?: () => void
 
   /**
    * Resume gives the game back at once (#932). A climb still being prepared stops before this frame
@@ -1641,13 +1649,23 @@ export class Game {
     let climbed = false, to = from
     // Only Auto's own climb goes back: a level the player chose from the menu meanwhile, even
     // the one being climbed to, is theirs.
-    const goBack = () => { const g = q.governor; if (g.level === to && to !== from && g.auto && !g.levelPinned) q.abandonClimb(from) }
+    const goBack = () => {
+      const g = q.governor
+      if (g.level !== to || to === from || !g.auto || g.levelPinned) return
+      q.abandonClimb(from)
+      if (this.systems) for (const system of this.systems) system.abandonClimb?.()
+    }
     const work = async () => {
       await frame(); check()
       if (!q.pendingClimbReady()) return
       this.holdPresentedWorldSize()
       this.applyingQuality = true
-      slice(() => { climbed = q.takePendingClimb() !== null })
+      slice(() => {
+        const release = holdShaders(this.renderer as unknown as HeldShadersRenderer)
+        this.releaseHeldShaders?.()
+        this.releaseHeldShaders = release
+        climbed = q.takePendingClimb() !== null
+      })
       if (!climbed) return
       to = q.governor.level
       this.climbGoBack = goBack
@@ -1730,6 +1748,8 @@ export class Game {
     try {
       const outcome = await run.run(work)
       if (climbed && (outcome === 'done' || outcome === 'resumed')) q.governor.noteCoveredClimb(to, outcome === 'done')
+      // Play goes on with the shaders it had, so a stopped climb keeps them until the next one.
+      if (outcome === 'done' || outcome === 'aborted') this.releaseHeldShaders?.()
       if (outcome === 'done') { if (climbed) this.climbStats.taken++ }
       else if (climbed) {
         // Reapplying a preset runs terrain and vehicle listeners. Under a planet flight, wait for the cloud.

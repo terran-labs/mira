@@ -281,6 +281,47 @@ describe('bounded vehicle effects',()=>{
    expect((scene.userData.vehicleEffects as {pools:number}).pools).toBeGreaterThan(0)
   }finally{detachRemote();detachLocal()}
  })
+ // Every lit shader is built for the lights in the scene. A climb to High attaches the two headlights; when
+ // Resume stopped it they stayed, and play rebuilt the whole view for lights that were off (#932).
+ it('takes off the headlights a stopped climb attached, and keeps the ones play has drawn with',({onTestFinished})=>{
+  const saved=headlightsEnabled.value
+  onTestFinished(()=>{headlightsEnabled.value=saved})
+  headlightsEnabled.value=false
+  const systems:System[]=[],scene=new T.Scene()
+  scene.userData.headlightLevel=1 // night: the lamps would be lit
+  const game={
+   scene,camera:new T.PerspectiveCamera(),frames:0,renderer:{toneMappingExposure:1},isApplyingQuality:false,
+   add(system:System){systems.push(system)},remove(system:System){system.dispose?.()},
+  }
+  const terrain={
+   size:1000,renderCellSize:4,heightAt:()=>0,normalAt:(_x:number,_z:number,out:T.Vector3)=>out.set(0,1,0),
+   spawnPoint:()=>({position:new T.Vector3(0,2,0),heading:0}),dispose(){},
+  } as unknown as Terrain
+  const object=new T.Object3D();scene.add(object)
+  const vehicle={
+   kind:'buggy-syn3h',object,wheelsGrounded:4,wingsOpen:false,zorbed:false,landedThisStep:false,landingImpact:0,
+   colors:{body:'#1768b4',accent:'#49e6ff'},input:{x:0,y:0,z:0,w:0,brakes:false,special:false,fire:false,zorb:false},
+   body:{linvel:()=>({x:0,y:0,z:0})},getWingTip:()=>false,
+  } as unknown as Vehicle
+  const detach=attachVehicleEffects(game as unknown as Game,terrain,vehicle,{local:true})
+  const frame=()=>{game.frames++;for(const s of systems)s.update?.(1/60,1);for(const s of systems)s.prepareWorldDraw?.()}
+  const lights=()=>{let n=0;scene.traverse(o=>{if(o instanceof T.SpotLight)n++});return n}
+  const climb=(finishes:boolean)=>{
+   game.isApplyingQuality=true;headlightsEnabled.value=true
+   frame();for(const s of systems)s.prepareClimb?.()
+   expect(lights()).toBe(2)
+   if(finishes){game.isApplyingQuality=false;frame()}
+   headlightsEnabled.value=false
+   for(const s of systems)s.abandonClimb?.()
+   frame();game.isApplyingQuality=false;frame()
+  }
+  try{
+   frame();expect(lights()).toBe(0)
+   climb(false);expect(lights()).toBe(0)
+   climb(false);expect(lights()).toBe(0) // a second try starts clean
+   climb(true);expect(lights()).toBe(2) // play's shaders count them now: taking them off would rebuild the view (#408)
+  }finally{detach()}
+ })
  // Issues 658 and 675: primary thruster plumes are drawn exclusively by procedural cones
  // (JetPlume / GameHover / CyberSkin); legacy trailing puff-flame particle emission is deleted
  // fleet-wide across every vehicle kind while ground dust wash and wingtip trails stay intact.
