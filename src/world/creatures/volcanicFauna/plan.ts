@@ -1,5 +1,6 @@
 import type { TerrainData } from '../../terrain/generate'
 import { lavaSurfaceAt } from '../../terrain/lava'
+import { ROAD_FLAT_HALF } from '../../terrain/roadConstants'
 import { hash2 } from '../../terrain/noise'
 import { legOn, turnOnSpot, type CreaturePlan, type GaitSpec, type MemberSpec } from '../plan'
 import type { CreatureGround } from '../pose'
@@ -21,6 +22,8 @@ const species = { legs: tortoiseLegs, radius: 1.47, walk, fast: walk, turnRadius
 export const TORTOISE_SIZE = 1.7
 /** Half the way from one end of a bank to the other, when it is not a vent that sets it. */
 const HALF_BANK = 6.5
+/** The furthest the side of a shell gets from the line of the bank, at any moment of the round, metres: the two that walk abreast, turning on the spot. */
+const ABREAST = 3.55
 
 // Two ends of a warm bank. Leave room for the ring, fully stretched necks, and
 // the whole flight envelope, including the turn at each end of the walk.
@@ -28,10 +31,10 @@ function warmBank(data: TerrainData, land: CreatureGround, sea: number,
   clear?: (x: number, z: number, radius: number) => boolean, arrival?: Arrival): [Point, Point] | undefined {
   const { resolution, cell, seed, size, vents } = data
   const half = size * .5, margin = 5
-  const allowed = (p: Point) => {
+  const allowed = (p: Point, offRoad = 12 + margin) => {
     if (Math.max(Math.abs(p.x), Math.abs(p.z)) > half - margin - cell) return false
     const road = data.roadDist[Math.round((p.z + half) / cell) * resolution + Math.round((p.x + half) / cell)]
-    if (road < 12 + margin + cell * diagonal) return false
+    if (road < offRoad + cell * diagonal) return false
     for (const pad of data.layout.spawns) if (distance2(p, pad) < square(26 + margin)) return false
     for (const base of data.spaceBases ?? []) {
       if (distance2(p, base) < square(margin + Math.max(base.footprintRadius, base.plinthRadius, base.gradeRadius ?? 0))) return false
@@ -39,12 +42,12 @@ function warmBank(data: TerrainData, land: CreatureGround, sea: number,
     return !clear || clear(p.x, p.z, margin)
   }
   const dry = (x: number, z: number, y: number) => y > lavaSurfaceAt(data.lava, x, z, sea) + .75
-  const safe = (a: Point, b: Point) => {
+  const safe = (a: Point, b: Point, offRoad?: number) => {
     const length = Math.sqrt(distance2(a, b)), hx = (b.x - a.x) / length, hz = (b.z - a.z) / length
     const previous = new Float64Array(11)
     for (let i = -margin; i <= length + margin; i++) {
       const x = a.x + hx * i, z = a.z + hz * i
-      if (!allowed({ x, z })) return false
+      if (!allowed({ x, z }, offRoad)) return false
       let last = 0
       for (let j = -margin; j <= margin; j++) {
         const px = x - hz * j, pz = z + hx * j, y = land(px, pz)
@@ -55,13 +58,13 @@ function warmBank(data: TerrainData, land: CreatureGround, sea: number,
     }
     return true
   }
-  // In the first view when level ground lies there (#863), by a vent or not.
-  const first = arrival?.settle('basalt tortoises', { size: TORTOISE_SIZE, room: HALF_BANK + 3, drawn: 85, tries: 40 }, place => {
-    const turn = hash2(1, 4, seed)
+  // In the first view when level ground lies there (#863), by a vent or not, and as near a road as their shells keep off it.
+  const first = arrival?.settle('basalt tortoises', { size: TORTOISE_SIZE, room: HALF_BANK + 3, drawn: 85, tries: 60 }, place => {
+    const turn = hash2(1, 4, seed), offRoad = ROAD_FLAT_HALF + ABREAST
     for (let j = 0; j < 4; j++) {
       const [dx, dz] = compass[(turn + j) & 7]
       const a = { x: place.x - dx * HALF_BANK, z: place.z - dz * HALF_BANK }, b = { x: place.x + dx * HALF_BANK, z: place.z + dz * HALF_BANK }
-      if (allowed(a) && allowed(b) && safe(a, b)) return [a, b] as [Point, Point]
+      if (safe(a, b, offRoad)) return [a, b] as [Point, Point]
     }
   })
   if (first) return first

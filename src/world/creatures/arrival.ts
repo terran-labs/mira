@@ -2,9 +2,10 @@
  * One gentle animal in sight of every start (#863).
  *
  * On 78 of 84 starts a player's first look at a world held no animal one could make out (24 December 2026): they lived
- * behind the vehicle, over the edge of the pad's level ground, or half the world away. So a world gives one of its families a home the first view takes
- * in. No animal is added. A family that lives here anyway is put where it can be seen, on ground it can really use, and
- * goes on with its own life there. It is there before the cover lifts, for every player and every late joiner alike.
+ * behind the vehicle, over the edge of the pad's level ground, or half the world away. So a world gives one of its
+ * families a home the first view takes in. No animal is added. A family that lives here anyway is put where it can be
+ * seen, on ground it can really use, and goes on with its own life there. It is there before the cover lifts, for every
+ * player and every late joiner alike.
  *
  * `Arrival` knows the first view and nothing about animals: where the eye is, what it can see over the ground, and what
  * must stay free (the pad, roads, anything built, and the strip a vehicle drives off along). Each family knows its own

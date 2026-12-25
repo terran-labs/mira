@@ -128,7 +128,7 @@ export function createAresFauna(ctx: WorldFaunaContext): AresFaunaHandle {
   const pad = data.layout.spawns[0], firstClear = ctx.clear ?? (() => true)
   // A small playground in the first view when the desert is open there (#863), else a wide one further out.
   const { arrival } = ctx
-  const first = arrival?.settle('tumblers and skimmers', { size: SKIMMER_SIZE, room: ARES_SMALL, drawn: 90, clear: 42, tries: 60 }, ({ x, z }) =>
+  const first = arrival?.settle('tumblers and skimmers', { size: SKIMMER_SIZE, room: ARES_SMALL, drawn: 90, clear: 28, tries: 60 }, ({ x, z }) =>
     smallSite({ ...world, clear: (px, pz, r) => arrival.open(px, pz, r) && firstClear(px, pz, r) }, x, z))
   const plan = pad ? planAres(world, pad, first) : undefined
   if (!plan) return { update() {}, dispose() {}, triangles: { tumbler: [0, 0, 0], skimmer: [0, 0, 0] } }

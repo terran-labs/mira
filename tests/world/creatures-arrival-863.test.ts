@@ -19,16 +19,18 @@ import { sharedTerrain } from './sharedTerrain'
 // What a player would see as a bug: nobody in sight where the world has somebody to show, an animal standing on the pad, on a
 // road or right where the vehicle drives off, or two players who arrive together and meet the animals in different places.
 const SEED = 373048, MOMENTS = 12
+/** In the first view of that seed's Desert there is nothing but steep sand, where nobody can live. Here there is room. */
+const DESERT_WITH_ROOM = 7
 const originalProfile = qualityProfile.value
 afterEach(() => {
   params.set(qualityProfile.def.id, originalProfile)
   setDayClock(() => Date.now() / 1000)
 })
 
-function world(id: string): WorldFaunaContext {
-  applyPlanet(id, SEED, { nameSeed: 1, fresh: true })
+function world(id: string, seed = SEED): WorldFaunaContext {
+  applyPlanet(id, seed, { nameSeed: 1, fresh: true })
   snapSeaLevel()
-  const data = sharedTerrain(SEED, currentTerrainSettings()), sampler = new HeightSampler(data), sea = worldLavaAltitude.value
+  const data = sharedTerrain(seed, currentTerrainSettings()), sampler = new HeightSampler(data), sea = worldLavaAltitude.value
   const home = (v: number) => wrapDelta(0, v, data.size)
   const rest = (x: number, z: number) => lavaSurfaceAt(data.lava, home(x), home(z), sea)
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(80, 16 / 9), clear = openGround(data, [])
@@ -57,12 +59,13 @@ function near(ctx: WorldFaunaContext, x: number, z: number, reach: number): Map<
 describe.each(['alpine', 'ice', 'volcanic', 'ares', 'desert', 'badlands', 'obsidian'])('the first animal on %s', id => {
   it('is in sight at every moment, off the pad, the roads and the way ahead, and in one place for a desktop and a phone', () => {
     let clock = 1_800_000_000
+    const seed = id === 'desert' ? DESERT_WITH_ROOM : SEED
     setDayClock(() => clock)
     params.set(qualityProfile.def.id, 1)
-    const phone = createCast(world(id))!, there = phone.arrival.taken
+    const phone = createCast(world(id, seed))!, there = phone.arrival.taken
     phone.dispose()
     params.set(qualityProfile.def.id, 2)
-    const ctx = world(id), cast = createCast(ctx)!, { arrival } = cast
+    const ctx = world(id, seed), cast = createCast(ctx)!, { arrival } = cast
     expect(arrival.taken, 'somebody lives in the first view').toBeDefined()
     expect(there).toEqual(arrival.taken)
     const { x, z, away, dx, dz } = arrival.taken!

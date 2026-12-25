@@ -147,15 +147,17 @@ export function createObsidianFauna(ctx: WorldFaunaContext): ObsidianFaunaHandle
   }
   const seed = data.seed
   const pad = data.layout.spawns[0]
+  const { arrival } = ctx
+  // Off the pad, every road, anything built and the way a vehicle first drives.
   const keepOut = (x: number, z: number, r: number) =>
-    (!pad || dist2W(x, z, pad.x, pad.z) > (PAD_KEEP_OUT + r) ** 2) && (ctx.clear?.(x, z, r) ?? true)
+    (!pad || dist2W(x, z, pad.x, pad.z) > (PAD_KEEP_OUT + r) ** 2) && (arrival?.open(x, z, r) ?? true) && (ctx.clear?.(x, z, r) ?? true)
   const world = emberWorld(seed, land, liquid, SEA, keepOut)
   // The pack plays in the first view when there is glass for it there (#863); the gliders keep the air they had.
-  const { arrival } = ctx, playground = 13
+  const playground = 13
   const first = arrival?.settle('emberlings', { size: EMBERLING_SIZE, room: playground, drawn: 70, tries: 12 }, ({ x, z }) => {
-    const here = emberWorld(seed, land, liquid, SEA, (px, pz, r) => arrival.open(px, pz, r) && keepOut(px, pz, r)), home = { x, z, radius: playground }
-    if (!emberlingRoom(x, z, here, playground - 2)) return
-    const pack = planEmberlings(here, home), group = pack.plan.groups[0]
+    const home = { x, z, radius: playground }
+    if (!emberlingRoom(x, z, world, playground - 2)) return
+    const pack = planEmberlings(world, home), group = pack.plan.groups[0]
     return group.stops.length >= 3 && group.members.every(member => member.legs.length) && arrival.watches(group, .5) ? { home, pack } : undefined
   })
   const own = pad ? emberlingHome(seed, pad, world) : undefined

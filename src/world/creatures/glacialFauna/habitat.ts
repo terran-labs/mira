@@ -258,7 +258,7 @@ export function bearHomes(data: TerrainData, sampler: HeightSampler, survey: Res
     sites.push({ x, z, kind: 'shore', order: sites.length, score: Math.min(ice, beach) / 8 + .6 * seen + .4 * luck(j * cells + i, 4) })
   }
   const homes: (ResidentHome | undefined)[] = []
-  const first = arrival?.settle('polar bears', { size: POLAR_BEAR_SIZE, room: BEAR_NEAR_HOME, drawn: 150, clear: 40, tries: 6 }, ({ x, z }): ResidentHome | undefined => {
+  const first = arrival?.settle('polar bears', { size: POLAR_BEAR_SIZE, room: BEAR_NEAR_HOME, drawn: 150, clear: 28, tries: 6 }, ({ x, z }): ResidentHome | undefined => {
     if (!reachable(survey.reach, size, x, z) || (yeti && survey.apart(x, z, yeti.x, yeti.z) < RESIDENT_PAD_CLEAR * .6)) return
     const wide = specs[0](x, z), spec = { ...wide, home: { ...wide.home, radius: BEAR_NEAR_HOME } }
     const world = survey.worldAt(true, spec.home), clear = world.clear!
