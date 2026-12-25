@@ -40,8 +40,13 @@ ok('a folder that nobody may open is named and counts as nothing, and the rest i
 s.stays_open(); one = json.loads(s.OPEN.read_text()); s.OPEN.write_text(json.dumps([[one[0][0] - 900, one[0][0] - 400]])); s.stays_open(); two = json.loads(s.OPEN.read_text())
 s.OPEN.write_text(json.dumps([[one[0][0] - 900, one[0][0] - 200]])); s.stays_open(); joined = json.loads(s.OPEN.read_text())
 ok('it is written down when the worker ran, and a gap of more than five minutes stays a gap', len(two) == 2 and len(joined) == 1 and 899 < s.open_since(0) < 960)
-s.OPEN.write_text('[[1, '); s.stays_open(); torn = s.OPEN.read_text(); s.ROOT.chmod(0o500); s.OPEN.write_text('[]'); s.stays_open(); s.ROOT.chmod(0o700); s.OPEN.unlink()
-ok('and neither a damaged record nor one that cannot be written ends the worker', torn == '[[1, ')
+def ran(*stretches): s.OPEN.write_text(json.dumps([[time.time() - a, time.time() - b] for a, b in stretches]))
+ran((900, 20)); s.stays_open(held=True); s.stays_open(held=True); time.sleep(1); s.stays_open(); s.stays_open(); times = json.loads(s.OPEN.read_text())
+ok('the time in which the line is held does not count, however short it is', len(times) == 2 and times[1][0] - times[0][1] > 0.9 and 899 < s.open_since(0) < 901)
+s.said_last = ''; ran((900, 20)); s.stays_open(held=True); s.stays_open(); ok('nor does what went before it when a worker begins with a held line', 879 < s.open_since(0) < 881)
+s.OPEN.write_text('[[1, '); s.stays_open(); anew = json.loads(s.OPEN.read_text()); s.ROOT.chmod(0o500); s.OPEN.write_text('[]'); s.stays_open(); s.ROOT.chmod(0o700); lost = s.said_last
+ok('a damaged record is begun anew, and one that cannot be written does not end the worker', len(anew) == 1 and time.time() - anew[0][0] < 5 and lost == 'held')
+ran(*((9000 - i, 9000 - i - 0.5) for i in range(6000))); s.stays_open(); ok('and it does not grow for ever', len(json.loads(s.OPEN.read_text())) == 5000); s.OPEN.unlink(); s.said_last = ''
 s.SETTINGS.write_text('{"free_gib": 40}'); free(35); ok('each machine has limits of its own', '40 have to be' in s.stops())
 for text in ('{"free_gib": ', '[]', '{"free_gib": "many"}'):
     s.SETTINGS.write_text(text); ok(f'nothing starts while they cannot be read: {text}', 'cannot be read' in s.stops())
@@ -78,6 +83,23 @@ queue ended --since 0 | grep '"type": "space"' > "$H/told.txt"
 ok 'the thread that is named hears it when they stop, and when they go on' '[ "$(grep -o "\"rc\": \"[a-z]*\"" "$H/told.txt" | tr "\n" " ")" = "\"rc\": \"stop\" \"rc\": \"clear\" " ] && [ "$(grep -c "\"by\": \"thread-of-coordinator\"" "$H/told.txt")" = 2 ]'
 ok 'with what is free, what runs and waits, and the largest things in our home folder' 'head -1 "$H/told.txt" | grep -q "NEXUS SPACE STOP: 20.0 of 298 GiB are free, and 30 have to be. No new job starts, 2 running finish, 0 wait. .*space pass.* Ours in GiB: [a-z.-]* [0-9]" && [ "$(python3 -I -c "import json, sys; print(max(len(json.loads(l)[\"line\"]) for l in open(sys.argv[1])))" "$H/told.txt" | tail -1)" -le 300 ]'
 ok 'the cleaning ran meanwhile and measured our home folder' 'grep -q "^our home folder holds 0.0 GiB: " "$H/work.log" && [ -e "$Q/space.json" ]'
+
+# When a disk stop lasts, only the cleaning ends it: an archive that is close to its age loses its pictures while the jobs wait, and they go on.
+# Our home folder may hold 12 GiB here, `du` calls each MiB a GiB, and twelve hours are fifteen seconds.
+rm -f "$Q"/done/* "$Q/open.json"; ID=1224-100000-capture-aaaaaaaa1; C=$(git -C "$H/mira" rev-parse HEAD); mkdir -p "$H/w/out"; head -c 15000000 /dev/urandom > "$H/w/out/a.png"; echo log > "$H/w/log.txt"
+tar -C "$H/w" -czf "$Q/results/$ID.tgz" log.txt out; rm -r "${H:?}/w"; echo "{\"id\": \"$ID\", \"type\": \"capture\", \"args\": [\"$C\", \"x\", \"--\", \"node a.mjs\"]}" > "$Q/done/$ID.json"
+echo '{"file": "x.tgz", "by": "thread-one", "sha256": "0", "size": 1, "at": 1, "why": "a list has to be there"}' > "$Q/keep.jsonl"; queue space set home_gib=12 -- a test > /dev/null
+printf '#!/bin/bash\n/usr/bin/du "$@" | awk -F "\\t" -v OFS="\\t" "{ \\$1 *= 1024; print }"\n' > "$H/bin/du"; chmod +x "$H/bin/du"; cp "$H/mira-runner/nexus-queue.py" "$H/whole.py"
+sed -i '' 's/^OPEN_EVERY_S = 60/OPEN_EVERY_S = 1/' "$H/mira-runner/nexus_space.py"
+sed -i '' 's/^TIDY_AFTER_S, TIDY_SHORT_S = 60, 300/TIDY_AFTER_S, TIDY_SHORT_S = 60, 3/' "$H/mira-runner/nexus-queue.py"; rm -f "$Q/space.json"; python3 -I "$H/mira-runner/nexus-tidy.py" --all > /dev/null 2>&1; export NEXUS_TIDY_THIN_S=15; J waits 0
+( seen '[ -e "$Q/done/waits.json" ]'; sleep 2.5; queue drain ) & queue work --hours 0.03 --memory 40 > "$H/lifts.log"; wait; unset NEXUS_TIDY_THIN_S
+ok 'a disk stop lifts by itself when an archive reaches its age meanwhile' '[ "$(rc waits)" = 0 ] && [ -e "$Q/results/$ID.no-pictures.tar.gz" ] && grep -q "held: our home folder holds 1[4-9] GiB, and 1[02] is the most" "$H/lifts.log" && [ "$(grep -n "^took the pictures out of 1 archives" "$H/lifts.log" | cut -d: -f1)" -lt "$(grep -n "waits .*started" "$H/lifts.log" | cut -d: -f1)" ]'
+rm "$H/bin/du" "$Q/space.json"
+# holds <what is free>: the line is held by busy cores for some seconds. How long could jobs start?
+holds() { rm -f "$Q/open.json"; echo "$1" > "$H/free"; J held 0; ( sleep 6; queue drain ) & NEXUS_BUSY_LIMIT=0 NEXUS_FAST_SLOTS=0 queue work --hours 0.01 --memory 40 > "$H/held.log"; wait; rm -f "$Q/waiting/held.json" "$Q"/done/held.json; }
+holds '200 298'; ok 'while busy cores hold the line, the clock of the pictures stands still' 'grep -q "held: .* cores are busy" "$H/held.log" && [ ! -e "$Q/open.json" ]'
+holds '20 298'; ok 'and it goes on when the disk is short as well' 'grep -q "held: 20.0 of 298 GiB are free, .* and .* cores are busy" "$H/held.log" && [ -e "$Q/open.json" ]'
+rm "$Q/keep.jsonl"; cp "$H/whole.py" "$H/mira-runner/nexus-queue.py"; queue space set home_gib=100 -- a test > /dev/null; rm -f "$Q/space.json"
 
 # Side by side: 32 GiB are free, each run counts for one until it ends, so two or three go together and never four.
 rm -f "$Q"/done/*; echo '32.5 298' > "$H/free"; for n in 1 2 3 4 5 6; do J many$n 3; done; export NEXUS_FAST_SLOTS=4

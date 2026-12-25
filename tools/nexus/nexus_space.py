@@ -8,7 +8,8 @@ asked that it never comes to that again.
 
 A new job starts only while so much of the disk is free, whoever fills it: `free_gib`, or `free_percent` of a disk so small that this is less.
 What runs already may still write, so WRITES of each counts as gone. And it starts only while our home folder holds no more than `home_gib`,
-all of it, whoever put it there. What cannot be measured counts as too much. The jobs that run finish, and those that wait keep their places.
+all of it, whoever put it there. When nothing can be measured, that counts as too much; a single folder that nobody may open is named and counts
+as nothing. The jobs that run finish, and those that wait keep their places.
 
 nexus-tidy.py cleans after every job and when this stops them. It never removes what it has a reason to keep, whatever the limits say: when
 the rest is too much, the jobs stay stopped, and the thread named with `tell` hears it at once, with the sizes. Then somebody clears something
@@ -24,12 +25,13 @@ ROOT = HOME / 'mira-queue'
 SETTINGS = HOME / 'mira-runner/limits.json'  # each machine its own; install-runner.sh leaves it alone
 SIZES = ROOT / 'space.json'  # what our home folder held when nexus-tidy.py last measured it
 TOLD = ROOT / 'space-told'  # what `news` said last
-OPEN = ROOT / 'open.json'  # when a worker ran: [[from, to], ...]
+OPEN = ROOT / 'open.json'  # when jobs could start: [[from, to], ...]
 LIMITS = {'free_gib': 30, 'free_percent': 15, 'home_gib': 140, 'builds_gib': 8, 'builds_most': 10, 'builds_hours': 2, 'folder_minutes': 10, 'pictures_hours': 12}
 # GiB that a job may write before it ends: its checkout, its folder, the archive of that, a browser's own files. Set high and not measured.
 WRITES = {'suite': 1, 'capture': 1, 'film': 4, 'run': 1, 'fast': 1, 'rest': 1, 'cost': 1}
 AGAIN_GIB = 2  # so much better than the limit it has to be before jobs start again, or they would stop and start by turns
 LOW_GIB = 10  # and so far above the limit the one who is told hears it for the first time
+OPEN_EVERY_S = 60  # how often it is written down that jobs can start
 KNOWN_S = 4 * 3600  # a measurement is good for so long: it is made every half hour, but not beside a frame cost run
 MEASURE_S = float(os.environ.get('NEXUS_MEASURE_S') or 600)  # and so long a worker that has just begun may take for its first one
 
@@ -115,28 +117,42 @@ def news(why, running, waiting, send):
     TOLD.write_text(now)
 
 
-def stays_open():
-    """Said by the worker in every round: it writes down that it runs, once a minute. A gap of more than five minutes is one in which nobody could
-    fetch or look at anything, and it does not count against a picture (the coordinator, 24 December 2026). A full disk or a damaged file does not
-    end the worker: the time that is not written down does not count, and no picture goes while the file cannot be read."""
+said_last = ''  # what the worker said of the line in its last round: 'open', 'held', or nothing yet
+
+
+def stays_open(held=False):
+    """Said by the worker in every round: it writes down when jobs can start, once a minute. Only that time counts against a picture. The time in
+    which the line is held does not, and neither does a gap of more than five minutes, in which no worker ran. A disk stop is no such hold: the
+    cleaning is what ends it, and it would wait for a clock that stands still (the coordinator, 24 December 2026). A full disk does not end the
+    worker: what is not written down does not count. A damaged file is begun anew, and so are the 12 hours of every picture."""
+    global said_last
+    before, said_last = said_last, 'held' if held else 'open'
+    if held and before != 'open':
+        return
     now = time.time()
     try:
-        times = json.loads(OPEN.read_text()) if OPEN.exists() else []
-        if times and now - times[-1][1] < 60:
-            return
-        if times and now - times[-1][1] < 300:
+        try:
+            times = [[float(begin), float(end)] for begin, end in json.loads(OPEN.read_text())]
+        except (FileNotFoundError, ValueError, TypeError):
+            times = []
+        since = now - times[-1][1] if times else 300
+        if before != 'held' and since < 300:
+            if since < OPEN_EVERY_S and not held:
+                return
             times[-1][1] = now
+        elif held:
+            return
         else:
             times.append([now, now])
         draft = OPEN.with_name(f'.open.json.{os.getpid()}')
-        draft.write_text(json.dumps(times))
+        draft.write_text(json.dumps(times[-5000:]))  # four days, if the line is held fifty times an hour
         os.replace(draft, OPEN)
-    except (OSError, ValueError, TypeError, LookupError):
-        pass
+    except OSError:
+        said_last = 'held'  # what comes next is not joined to what was written last
 
 
 def open_since(then):
-    """For how many seconds since then a worker ran. An error when nobody can say."""
+    """For how many seconds since then jobs could start. An error when nobody can say."""
     return sum(max(0, end - max(begin, then)) for begin, end in json.loads(OPEN.read_text()))
 
 
