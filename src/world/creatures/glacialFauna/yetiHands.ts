@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu'
-import { placeOf } from '../chain'
+import { limitTurn, placeOf } from '../chain'
 import type { CreaturePose, CreatureGround } from '../pose'
 import { padTurn, solveLimb } from '../rig'
 import { smooth } from '../worldFauna/sculpt'
@@ -18,22 +18,33 @@ export function palmPad(b: YetiSkeleton, out: THREE.Vector3) {
 }
 
 const pad = new V(), reached = new V(), allowed = new THREE.Quaternion()
+const roll = new THREE.Quaternion(), longAxis = new V(0, 1, 0)
+const wristLimit = 2.45
 type Arm = YetiSkeleton['arms'][number]
 
 /** Fade into the solve from the current gesture. Never move the joint at the top of the arm. */
 export function hold(b: YetiSkeleton, arm: Arm, goal: THREE.Vector3, facing: THREE.Quaternion,
-  elbow: THREE.Vector3, weight: number) {
+  elbow: THREE.Vector3, weight: number, pronation = 0) {
   const { upper, lower, foot } = arm
   if (weight < 1) {
     saved[0].copy(upper.quaternion)
     saved[1].copy(lower.quaternion)
     saved[2].copy(foot.quaternion)
   }
-  const target = { at: goal, turn: facing, pad: palmPad(b, pad), pole: elbow, limit: 2.45 }
+  const target = { at: goal, turn: facing, pad: palmPad(b, pad), pole: elbow, limit: pronation ? undefined : wristLimit }
   let missed = solveLimb(arm, b.root, b.spec, target)
+  if (pronation) {
+    // The elbow plane fixes the forearm's bend but leaves its long axis free.
+    // Roll it before limiting the wrist, or a palm warming by the fire can
+    // pass through a half turn and hit the opposite stop in one frame.
+    roll.setFromAxisAngle(longAxis, pronation)
+    lower.quaternion.multiply(roll)
+    foot.quaternion.premultiply(roll.invert())
+    limitTurn(foot.quaternion, wristLimit)
+  }
   // When the wrist hits its limit, use the angle it actually reached. Only
   // accept a correction within the width of the pad, never lengthen an arm.
-  if (missed > .0001 && missed < .1) {
+  if (!pronation && missed > .0001 && missed < .1) {
     placeOf(foot, b.root, reached, allowed)
     target.turn = allowed
     missed = solveLimb(arm, b.root, b.spec, target)
@@ -41,7 +52,13 @@ export function hold(b: YetiSkeleton, arm: Arm, goal: THREE.Vector3, facing: THR
   if (weight < 1) {
     upper.quaternion.slerp(saved[0], 1 - weight)
     lower.quaternion.slerp(saved[1], 1 - weight)
-    foot.quaternion.slerp(saved[2], 1 - weight)
+    if (pronation) {
+      // Both poses are inside the wrist stops. Interpolate on the side
+      // containing neutral, even if the shorter path would go through a stop.
+      const q = foot.quaternion, rest = saved[2], k = rest.w < 0 ? weight - 1 : 1 - weight
+      q.set(q.x * weight + rest.x * k, q.y * weight + rest.y * k,
+        q.z * weight + rest.z * k, q.w * weight + rest.w * k).normalize()
+    } else foot.quaternion.slerp(saved[2], 1 - weight)
   }
   return missed
 }
@@ -71,7 +88,7 @@ export function campHands(b: YetiSkeleton, cue: YetiCue) {
     fingers.addScaledVector(palm, -palm.dot(fingers))
     padTurn(fingers, palm, turn).premultiply(frame)
     pole.set(-.19, -.85, s*.92).applyQuaternion(frame)
-    hold(b, arm, at, turn, pole, Math.min(1, hand.weight))
+    hold(b, arm, at, turn, pole, Math.min(1, hand.weight), -s * Math.PI / 2)
     arm.fingers.rotation.z *= 1 - .88 * hand.weight
   }
 }

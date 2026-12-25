@@ -29,6 +29,46 @@ function model(mobile = false, detail = 1, index = 1, variant = 0, shorn = false
 }
 
 describe('Yeti skin', () => {
+  it('rolls both palms toward the fire without snapping to the other wrist stop', () => {
+    const { y, member, top, dispose } = model(false, 1, 0)
+    const ground = () => 0, pose = newCreaturePose(2)
+    const b = y.bones, cue = newYetiCue()
+    const look = { ...yetiLookAtRest(), sit: 1, cue }
+    const previous = b.arms.map(() => new THREE.Quaternion())
+    const current = new THREE.Quaternion()
+    try {
+      standPose(member, member, ground, pose)
+      settlePose(member, ground, pose)
+      y.posture(pose, member, look, ground)
+      // Sweep the pad through both edges of a warming gesture. A small
+      // change of the requested normal used to turn a palm over 70 degrees.
+      for (let i = 0; i <= 160; i++) {
+        for (const side of [-1, 1]) {
+          const hand = side < 0 ? cue.left : cue.right
+          hand.x = .76
+          hand.y = -.24
+          hand.z = side * .28
+          hand.weight = .97
+          hand.palm.x = .86
+          hand.palm.y = -.5
+          hand.palm.z = side * (.96 * i / 160 - .68)
+        }
+        applyCreaturePose(y.rig, member, pose)
+        y.animate(0, look)
+        applyCreatureLegs(y.rig, member, pose)
+        foldKnees(b, member.spec.species.legs, 1)
+        restHands(b, look, pose, 0, ground)
+        campHands(b, cue)
+        top.updateMatrixWorld(true)
+        for (const [j, arm] of b.arms.entries()) {
+          arm.foot.getWorldQuaternion(current)
+          if (i) expect(current.angleTo(previous[j])).toBeLessThan(.1)
+          previous[j].copy(current)
+        }
+      }
+    } finally { dispose() }
+  })
+
   it('articulates a sign from the chest at each age and releases it when the cue clears', () => {
     const p = new THREE.Vector3()
     for (const index of [0, 1, 3, 4]) {
