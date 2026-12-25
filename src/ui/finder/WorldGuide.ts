@@ -46,7 +46,7 @@ export class WorldGuide {
       pinned: () => { const w = this.waypoint; return w.target && !w.arrived ? { ...w.target, x: w.at.x, y: w.at.y, z: w.at.z } : null },
       isPinned: find => this.waypoint.isPinned(find),
       pick: find => this.pick(find),
-      follow: find => followFind(find, this.track, this.size),
+      follow: find => followFind(find, this.track, this.size, this.at),
     }, signal)
     this.chip = new GuideChip(() => { this.waypoint.clear(); this.finder.refresh() }, signal)
     signal.addEventListener('abort', () => this.unregenerate?.(), { once: true })

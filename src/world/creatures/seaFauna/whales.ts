@@ -68,6 +68,7 @@ export class GreatWhales {
   private length = 0
   // Search can ask before the first frame. Once hidden, report nothing.
   private planned: boolean | undefined
+  private marked?: WhaleWatch
   site: WhaleSite | null = null
 
   constructor(private readonly data: TerrainData, top: THREE.Group, mobile: boolean, water: SwimSea, private readonly game?: object) {
@@ -92,6 +93,7 @@ export class GreatWhales {
       }
     }
     this.water = water
+    this.marked = undefined
     this.length = tropicWhaleLength.value
     this.site = findWhaleSite(this.data, water, this.length)
   }
@@ -210,18 +212,19 @@ export class GreatWhales {
     return { x: wrapCoord(position.x, size), y: position.y, z: wrapCoord(position.z, size), hx: h.x, hz: h.z }
   }
 
-  /** One mark for the family, even when both adults are submerged or
-   * beyond draw range. Borrow the nearer chest until the next frame. */
-  nearestAdult(x: number, z: number): Readonly<THREE.Vector3> | undefined {
+  /** The map, Search and a pinned guide share one adult. Near the
+   * midpoint, a few metres of swell must not move the mark 84 m. */
+  readonly nearestAdult = (x: number, z: number): Readonly<THREE.Vector3> | undefined => {
     if (!this.planned || !seaSettled()) return
-    let nearest: THREE.Vector3 | undefined, best = Infinity
+    let nearest: WhaleWatch | undefined, best = Infinity
     for (const { watch } of this.family) {
       if (watch.index === 2 || !watch.clear) continue
       const p = watch.position
-      const d = wrapDistance(x, z, p.x, p.z, this.data.size)
-      if (d < best) { best = d; nearest = p }
+      const d = wrapDistance(x, z, p.x, p.z, this.data.size) - (watch === this.marked ? 15 : 0)
+      if (d < best || d === best && watch === this.marked) { best = d; nearest = watch }
     }
-    return nearest
+    this.marked = nearest
+    return nearest?.position
   }
 
   wildlife(visit: WildlifeVisitor) {
@@ -237,7 +240,7 @@ export class GreatWhales {
       const calf = watch.index === 2
       const radius = WHALE_REACH * this.site.scale * (calf ? .25 : 1)
       visit(wrapCoord(x, size), y, wrapCoord(z, size), radius, radius + 4, calf ? 'great-whale-calf' : 'great-whales',
-        calf ? 'a great whale calf' : 'a great whale', true, calf ? 0 : WHALE_NOTICE)
+        calf ? 'a great whale calf' : 'a great whale', true, calf ? 0 : WHALE_NOTICE, calf ? undefined : this.nearestAdult)
     }
   }
 
@@ -246,6 +249,7 @@ export class GreatWhales {
   }
 
   dispose() {
+    this.planned = false
     this.mist.dispose()
     for (const a of this.family) { a.batch.dispose(); a.palette.dispose() }
   }

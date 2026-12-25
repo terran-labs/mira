@@ -12,7 +12,7 @@
  */
 import { wrapCoord, wrapDelta, wrapDistance } from '../../../shared/wrap'
 import type { Terrain, TerrainLandmark } from '../Terrain'
-import type { WildlifeSource } from '../wildlifeRegistry'
+import type { FamilyMark, WildlifeSource } from '../wildlifeRegistry'
 import type { GeographyKind } from './geography'
 
 export type FindGroup = 'creature' | 'driver' | 'cave' | 'peak' | 'base' | 'water' | 'landmark' | 'exit'
@@ -35,6 +35,8 @@ export interface WorldFind {
   over?: boolean
   /** What to follow live: an animal's registry id, or one bot (`botKey`). */
   live?: string
+  /** Follow the same member as the family's single minimap mark. */
+  familyMark?: FamilyMark
   /** It can go for good, as a bot does: the marker lets go of it then, and does not wait. */
   leaves?: boolean
 }
@@ -85,17 +87,22 @@ export function creatureName(label: string): string {
 }
 
 export function creatureFinds(sources: readonly WildlifeSource[], from: { x: number; z: number }, size: number): WorldFind[] {
-  interface Herd { live: string; name: string; x: number; y: number; z: number; d: number }
+  interface Herd { live: string; name: string; x: number; y: number; z: number; d: number; familyMark?: FamilyMark }
   const kinds = new Map<string, Herd[]>()
-  for (const source of sources) source((x, y, z, _radius, _buffer, id, label) => {
+  for (const source of sources) source((x, y, z, _radius, _buffer, id, label, _admirable, _notices, familyMark) => {
     const name = creatureName(label ?? id ?? '')
     if (!name || !Number.isFinite(x + y + z)) return
-    const d = wrapDistance(from.x, from.z, x, z, size)
     let herds = kinds.get(name)
     if (!herds) kinds.set(name, herds = [])
+    if (familyMark) {
+      if (herds.some(h => h.familyMark === familyMark)) return
+      const p = familyMark(from.x, from.z)
+      if (p) { x = wrapCoord(p.x, size); y = p.y; z = wrapCoord(p.z, size) }
+    }
+    const d = wrapDistance(from.x, from.z, x, z, size)
     // A herd stands where its nearest animal does, so the marker is always on one.
     const near = herds.find(h => wrapDistance(h.x, h.z, x, z, size) < HERD)
-    if (!near) herds.push({ live: id ?? label!, name, x, y, z, d })
+    if (!near) herds.push({ live: id ?? label!, name, x, y, z, d, familyMark })
     else if (d < near.d) { near.live = id ?? label!; near.x = x; near.y = y; near.z = z; near.d = d }
   })
   const out: WorldFind[] = []
@@ -104,7 +111,7 @@ export function creatureFinds(sources: readonly WildlifeSource[], from: { x: num
     const also = ALSO.filter(([test]) => test.test(lower)).map(([, words]) => words).join(' ')
     herds.sort((a, b) => a.d - b.d).slice(0, HERDS_EACH).forEach((h, i) => out.push({
       id: `creature:${lower}:${i}`, name, kind: 'Creature', group: 'creature', words: `${CREATURE_WORDS} ${also}`,
-      x: h.x, y: h.y, z: h.z, radius: 11, live: h.live,
+      x: h.x, y: h.y, z: h.z, radius: 11, live: h.live, familyMark: h.familyMark,
     }))
   }
   return out
