@@ -178,14 +178,17 @@ export function ventWorm(lod: VentDetail, bed = true): T.BufferGeometry {
   const stalk = [[0,.081], [.07,.068], [.2,.057], [.41,.052], [.55,.054],
     [.677,.061], [.724,.068], [.751,.075], [.733,.05]]
   const rings = !lod ? stalk : (lod === 1 ? [0, 1, 3, 5, 7, 8] : [0, 1, 3, 7]).map(i => stalk[i])
+  // The last tube includes the shadow of the broken tubes and the red
+  // reflected under the brush. The broad mineral foot is seen from above.
+  const wall: RGB = !lod ? [1, .81, .57] : lod === 1 ? [.91, .78, .55] : [1.19, .7, .49]
   m.sweep([9, 7, 6][lod], rings.length - 1, (_, c, s, i) => {
     // Fold the apron into the first ring at distance. Removing its mineral
     // footprint left only a patch of scarlet when looking down on the colony.
-    if (bed && lod === 2 && i === 0) return [.17 * c, -.045, .17 * s, [.114, .082, .055], 0, -1]
+    if (bed && lod === 2 && i === 0) return [.17 * c, -.045, .17 * s, [.114, .106, .063], 0, -1]
     const [y, radius] = rings[i]
     const r = radius * (1 + .054 * Math.sin(c * 5 + y * 7))
     const tint = (.125 + .16 * y + .036 * c) * (y === .733 ? .28 : 1)
-    const tube: RGB = lod === 1 ? [.91 * tint, .78 * tint, .55 * tint] : [tint, .81 * tint, .57 * tint]
+    const tube: RGB = [wall[0] * tint, wall[1] * tint, wall[2] * tint]
     return [.038 * Math.sin(y * 3.65) + r * c, y, r * s, tube]
   }, true, true)
 
@@ -212,7 +215,7 @@ export function ventWorm(lod: VentDetail, bed = true): T.BufferGeometry {
   for (const side of lod === 0 ? [-1, 1] : [0]) {
     const phase = 1.8 + side * .6
     // Water between the near filaments gives way to a single folded brush.
-    const coral = lod === 1 ? 1.25 : lod === 2 ? 1.23 : 1
+    const coral = lod === 1 ? 1.25 : lod === 2 ? 1.11 : 1
     m.sweep([6, 5, 6][lod], [3, 3, 4][lod], (t, c, s) => {
       const spread = Math.sin(t * Math.PI * .77)
       const x = .015 + .034 * t * t + [.043, .077, .142][lod] * spread * c
