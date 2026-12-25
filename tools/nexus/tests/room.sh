@@ -24,7 +24,7 @@ appendFileSync(`${H}/pids`, `${child.pid}\n`)
 J
 # C <name> <commit> <plan> [options]: the real capture script.
 C() { local n="$1" c="$2"; echo "$3" > "$H/plan"; : > "$H/starts"; shift 3
-  NEXUS_INNER=1 NEXUS_ROOM_WAIT_S=4 bash "$H/mira-runner/nexus-capture.sh" "$c" "$n" "$@" --limit 20 -- 'echo went > "$NEXUS_OUT/went"; curl -s -m 2 -o /dev/null "http://127.0.0.1:$MIRA_ROOM_PORT/" && echo with a room > "$NEXUS_OUT/went"' > "$H/$n.said" 2>&1; echo "$? $(cat "$H/mira-out/$n/went" 2>/dev/null || echo never) $(wc -c < "$H/starts" | tr -d ' ')" > "$H/$n.got"; }
+  NEXUS_INNER=1 NEXUS_ROOM_WAIT_S=4 bash "$H/mira-runner/nexus-capture.sh" "$c" "$n" "$@" --limit 20 -- 'echo went > "$NEXUS_OUT/went"; curl -s -m 2 -o /dev/null "http://127.0.0.1:$MIRA_ROOM_PORT/" && echo with a room > "$NEXUS_OUT/went"; true' > "$H/$n.said" 2>&1; echo "$? $(cat "$H/mira-out/$n/went" 2>/dev/null || echo never) $(wc -c < "$H/starts" | tr -d ' ')" > "$H/$n.got"; }
 C good "$ROOM" good; C late "$ROOM" late; C second "$ROOM" 'silent good'; AT=$SECONDS; C silent "$ROOM" 'silent silent'; TOOK=$((SECONDS - AT))
 C none "$NONE" silent; C own "$ROOM" silent --server 'exec node "$HOME/mira-runner/nexus-serve.mjs"'
 bad=0; n=0; is() { n=$((n + 1)); [ "$2" = "$3" ] || { bad=$((bad + 1)); echo "FAIL $1: $2, not $3"; }; }
@@ -36,8 +36,8 @@ is 'two silences end the job before the capture' "$(cat "$H/silent.got")" '2 nev
 is 'with the reason' "$(grep -c 'ERROR: NO ROOM SERVER on port [0-9]*, twice. The capture did not start: this says nothing about the commit' "$H/silent.said")" 1
 is 'and with what hung' "$(grep -c 'setInterval' "$H/silent.said")" 2
 is 'soon' "$([ "$TOOK" -lt 25 ] && echo yes || echo "$TOOK s")" yes
-is 'a commit without a room server is not held up' "$(cat "$H/none.got")" '1 went 1'
-is 'nor a server of the job itself' "$(cat "$H/own.got")" '1 went 1'
+is 'a commit without a room server is not held up' "$(cat "$H/none.got")" '0 went 1'
+is 'nor a server of the job itself' "$(cat "$H/own.got")" '0 went 1'
 sleep 1; left=0; for p in $(cat "$H/pids"); do kill -0 "$p" 2>/dev/null && left=$((left + 1)); done; is 'every server is stopped' "$left" 0
 export HOME="$REAL_HOME"
 if [ "$bad" = 0 ]; then rm -rf "$H"; echo "ROOM TEST PASS $n/$n"; else echo "ROOM TEST FAIL $((n - bad))/$n; scratch $H"; exit 1; fi
