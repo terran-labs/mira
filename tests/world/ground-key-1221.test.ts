@@ -11,10 +11,13 @@
  *
  * The same holds for a switch thrown on one planet. The broken beds (#898) are the case tried: thrown by hand they are
  * another shader, but a phone's level that drops them in play may only set uniforms.
+ *
+ * Badlands' burrow banks are drawn with the ground's colour by a material of their own, built once for each world. When
+ * the ground's beds change under them their bands have to change too, or three patches of even stripes lie in broken ones.
  */
 import { afterAll, describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
-import { texture } from 'three/tsl'
+import { float, texture } from 'three/tsl'
 import { params } from '../../shared/params'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { presetFor, qualityLevel, qualityProfile, type QualityLevel } from '../../src/core/quality'
@@ -71,9 +74,12 @@ const setLevel = (prof: 1 | 2, level: QualityLevel): void => {
 }
 const key = (g: Ground): string => g.material.customProgramCacheKey()
 
+/** A material as it is drawn: its fragment shader, and the numbers that shader is given. */
+interface Drawn { text: string; given: unknown[] }
+
 describe('the ground after a flight (#1221)', () => {
-  /** Run with a reader of a ground's fragment shader. */
-  const withText = (run: (text: (g: Ground) => string) => void): void => {
+  /** Run with a reader of what a material draws. */
+  const withDrawn = (run: (drawn: (material: T.Material) => Drawn) => void): void => {
     const scene = new T.Scene(), camera = new T.PerspectiveCamera()
     const env = createEnvironment({ scene, camera, renderer: {}, worldDrawDue: () => false } as unknown as Game, { size: 2048, heightAt: () => 0 } as unknown as Terrain)
     const geo = new T.PlaneGeometry(4, 4, 2, 2), n = geo.getAttribute('position').count
@@ -83,17 +89,22 @@ describe('the ground after a flight (#1221)', () => {
     Object.assign(renderer, { _bindings: undefined, hasFeature: () => false, hasCompatibility: () => false })
     Object.assign(renderer.backend, { renderer })
     renderer.shadowMap.enabled = true
-    const text = (g: Ground): string => {
-      const mesh = new T.Mesh(geo, g.material); mesh.receiveShadow = true; scene.add(mesh)
+    const drawn = (material: T.Material): Drawn => {
+      const mesh = new T.Mesh(geo, material); mesh.receiveShadow = true; scene.add(mesh)
       try {
-        const b = new T.WGSLNodeBuilder(mesh, renderer) as unknown as { scene: T.Scene; camera: T.Camera; lightsNode: unknown; build(): void; fragmentShader: string }
+        const b = new T.WGSLNodeBuilder(mesh, renderer) as unknown as {
+          scene: T.Scene; camera: T.Camera; lightsNode: unknown; build(): void; fragmentShader: string
+          uniforms: { fragment: { value: number | { toArray?(): number[] } | null }[] }
+        }
         b.scene = scene; b.camera = camera; b.lightsNode = new T.LightsNode().setLights(scene.children.filter((o) => (o as T.Light).isLight) as T.Light[])
         b.build()
-        return canon(b.fragmentShader)
+        const given = b.uniforms.fragment.map(({ value }) => typeof value === 'number' ? value : value?.toArray?.() ?? null)
+        return { text: canon(b.fragmentShader), given }
       } finally { scene.remove(mesh) }
     }
-    try { run(text) } finally { geo.dispose(); env.dispose?.() }
+    try { run(drawn) } finally { geo.dispose(); env.dispose?.() }
   }
+  const withText = (run: (text: (g: Ground) => string) => void): void => withDrawn((drawn) => run((g) => drawn(g.material).text))
 
   it.each([['phone', 1, 2], ['desktop', 2, 3]] as [string, 1 | 2, QualityLevel][])('is drawn with the new planet\'s shader: %s', (_size, prof, level) => {
     setLevel(prof, level)
@@ -150,5 +161,47 @@ describe('the ground after a flight (#1221)', () => {
       expect(terrainBedBreakup.value, 'High leaves the beds whole').toBe(0)
       expect([key(g), g.material.version]).toEqual([built, version])
     } finally { g.dispose() }
+  })
+
+  // Built once for each world, so what a level changes in play has to reach them without a rebuild.
+  it('takes the burrow banks with it when its beds change', () => {
+    withDrawn((drawn) => {
+      const banks: T.Material[] = []
+      const bank = (g: Ground): T.Material => {
+        const m = new T.MeshStandardNodeMaterial()
+        m.colorNode = g.openGround(float(1), float(0), true).col
+        banks.push(m)
+        return m
+      }
+      setLevel(1, 4)
+      params.set(terrainBedBreakup.def.id, 0)
+      enter('volcanic')
+      const g = make()
+      try {
+        // In the game's order: the ground lands, then the banks are built.
+        land(g, 'volcanic')
+        land(g, 'badlands')
+        const old = bank(g), whole = drawn(old), wholeKey = key(g)
+        params.set(terrainBedBreakup.def.id, 1)
+        const broken = drawn(old), brokenKey = key(g)
+        expect(brokenKey, 'the ground breaks its beds').not.toBe(wholeKey)
+        expect(broken.text, 'the banks build nothing').toBe(whole.text)
+        expect(broken, 'as banks built now').toEqual(drawn(bank(g)))
+        const moved = broken.given.flatMap((v, i) => JSON.stringify(v) === JSON.stringify(whole.given[i]) ? [] : [i])
+        expect(moved, 'one number breaks their bands').toHaveLength(1)
+        const bands = (): unknown => drawn(old).given[moved[0]]
+        const [even, uneven] = [whole.given[moved[0]], broken.given[moved[0]]]
+
+        // A drop to High leaves the ground as it was built, and its bands with it.
+        setLevel(1, 3)
+        expect([terrainBedBreakup.value, key(g), bands()], 'after a drop').toEqual([0, brokenKey, uneven])
+        // The next world at High has whole beds, and a climb to Cinematic in play breaks them.
+        land(g, 'volcanic')
+        land(g, 'badlands')
+        expect(bands(), 'landed at High').toBe(even)
+        setLevel(1, 4)
+        expect([key(g), bands()], 'after a climb').toEqual([brokenKey, uneven])
+      } finally { g.dispose(); for (const m of banks) m.dispose() }
+    })
   })
 })

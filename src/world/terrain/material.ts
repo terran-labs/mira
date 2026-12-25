@@ -1144,6 +1144,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   /** (share of a parting's length that may open, fault or rock block size in metres). */
   const uBedSeam = uniform(new THREE.Vector2(1, 40))
   let bedBreakOn = false
+  /** 1 where `bedBreakOn`. For earth other meshes draw (`openGround`), which is built once and must go on matching this ground when its beds are chosen again. */
+  const uBandBreak = uniform(0)
   /** 1 while the switch is on. A ground compiled with broken beds draws whole ones at 0, so a level that sheds them builds nothing. */
   const uBedShow = uniform(1)
   /** Rock without sediment (the Moon) is drawn in broken blocks, never in beds: compiled apart, so neither pays for the other. */
@@ -2644,9 +2646,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
    *
    * Badlands is banded rock, so its cream and rose bands stay. With the bed breakup (#898) they follow its faults and dip,
    * lie unevenly, and each one ends along the face: `shift` is the metres the beds are moved here, null where they are whole.
+   * `broken`, where given, is how much of that shows (0 or 1), for a caller that cannot be built again.
    */
-  const badlandsRegions = (out: GroundNode, bp: GroundNode, g: Record<'big' | 'mid' | 'fine' | 'cliff' | 'rock' | 'roadMix' | 'rutDim' | 'keep' | 'shift', GroundNode>) => {
-    const { big, mid, fine, cliff, rock, roadMix, rutDim, keep, shift } = g
+  const badlandsRegions = (out: GroundNode, bp: GroundNode, g: Record<'big' | 'mid' | 'fine' | 'cliff' | 'rock' | 'roadMix' | 'rutDim' | 'keep' | 'shift', GroundNode> & { broken?: GroundNode }) => {
+    const { big, mid, fine, cliff, rock, roadMix, rutDim, keep, shift, broken } = g
     const alkaliAmt = bp.y.mul(float(1).sub(cliff.mul(0.85))).toVar()
     If(alkaliAmt.greaterThan(0.005), () => {
       const saltMottle = smoothstep(-0.7, 0.7, mid.mul(0.65).add(fine.mul(0.35)))
@@ -2664,14 +2667,17 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const hoodooAmt = bp.w.toVar()
     const bandY: GroundNode = shift ? p.y.add(shift).toVar() : p.y
     If(hoodooAmt.greaterThan(0.005), () => {
-      const evenPhase: GroundNode = bandY.mul(0.52).add(big.mul(5.2)).add(mid.mul(1.7))
-      const phase: GroundNode = shift ? bandPhaseOf(evenPhase.toVar()).toVar() : evenPhase
+      let evenPhase: GroundNode = bandY.mul(0.52).add(big.mul(5.2)).add(mid.mul(1.7))
+      if (shift) evenPhase = evenPhase.toVar()
+      const uneven: GroundNode = shift ? bandPhaseOf(evenPhase) : evenPhase
+      const phase: GroundNode = shift ? (broken ? mix(evenPhase, uneven, broken) : uneven).toVar() : evenPhase
       const rosePhase: GroundNode = shift ? phase.mul(0.47).add(1.9).toVar() : phase.mul(0.47).add(1.9)
       let creamWave: GroundNode = sin(phase).mul(0.5).add(0.5), roseWave: GroundNode = sin(rosePhase).mul(0.5).add(0.5)
       if (shift) {
         // Lowering the wave narrows a band to a point where it ends, rather than fading it out at full width.
-        creamWave = creamWave.sub(float(1).sub(bandRunFn(phase, p, float(0), mid)).mul(0.85))
-        roseWave = roseWave.sub(float(1).sub(bandRunFn(rosePhase, p, float(1.3), mid)).mul(0.65))
+        const gone = (run: GroundNode): GroundNode => broken ? float(1).sub(run).mul(broken) : float(1).sub(run)
+        creamWave = creamWave.sub(gone(bandRunFn(phase, p, float(0), mid)).mul(0.85))
+        roseWave = roseWave.sub(gone(bandRunFn(rosePhase, p, float(1.3), mid)).mul(0.65))
       }
       const creamBand = smoothstep(0.15, 0.85, creamWave)
       const roseBand = smoothstep(0.35, 0.9, roseWave)
@@ -3836,6 +3842,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const chooseBeds = (): void => {
     bedBreakOn = wantBedBreak()
     bedBlocks = bedBreakOn && geologyStyle(bedLook).seam <= 0
+    uBandBreak.value = bedBreakOn ? 1 : 0
   }
   const rebuild = () => {
     chooseBeds()
@@ -4462,8 +4469,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         if (badlands) {
           badlandsRegions(out, makeBadlandsProvinces(), {
             big: g.big, mid: g.mid, fine: g.grit, cliff: g.cliff, rock: g.rockAmount, roadMix: float(0), rutDim: float(1), keep: float(1),
-            // Level ground is not moved by a fault, but its bands end where the ground's round it do.
-            shift: bedBreakOn ? float(0) : null,
+            // Level ground is not moved by a fault, but its bands end where the ground's round it do. The caller keeps
+            // this material until the next world, and a phone that climbs a level gets its broken beds before that.
+            shift: float(0), broken: uBandBreak,
           })
         }
         return out
