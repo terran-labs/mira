@@ -34,9 +34,9 @@ THIN = '.no-pictures.tar.gz'  # what an archive without its pictures is called, 
 FOLDERS = ('bundles', 'mira-builds')
 RESULT = r'\d{4}-\d{6}-[a-z]+-[0-9a-z~]+'  # the id of a job, and so the name of its result
 SCRIPT = r'[\w-][\w.-]*\.(?:sh|[mc]?js|m?ts|py)'  # one that a lane has put right into the queue's folder
-# What a job may say of the queue's folder without a reach for old results: one of them in full, a script there, which is read for what it says
-# itself, and what the release tool writes there.
-IN_FULL = re.compile(r'mira-queue/+(?:results/+' + RESULT + '|' + SCRIPT + r'|suites/+[\w.-]+)(?![\w~*?$\[{])')
+# What a job may say of the queue's folder without a reach for old results: one of them in full, what the release tool writes there, and a script
+# right in it, when somebody has read that for what it says itself.
+IN_FULL = re.compile(r'mira-queue/+(?:results/+' + RESULT + r'(?![\w~*?$\[{/])|(?:(' + SCRIPT + r')|suites/+[\w-][\w.-]*)(?![\w.~*?$\[{/-]))')
 
 
 @contextmanager
@@ -69,10 +69,11 @@ def kept():
     return {f: who for f, who in held.items() if who}
 
 
-def may_read_any(text):
-    """Whether a text may reach a result that it does not name in full: `results/$i.tgz`, `results/*`, `cd ~/mira-queue`, `nexus-queue.py ended`. A test
-    of the runner, which starts the one of its own checkout, may not."""
-    return bool(re.search(r'mira-queue|(?<!tools/nexus/)nexus-(?:queue|result)\.py', IN_FULL.sub('', text)))
+def may_read_any(text, opened):
+    """Whether a text may reach a result that it does not name in full: `results/$i.tgz`, `results/*`, `cd ~/mira-queue`, `nexus-queue.py ended`,
+    or a script in the queue's folder that is not among those `opened`, whose text is part of this one. A test of the runner starts the one of its
+    own checkout, and that is no reach."""
+    return bool(re.search(r'mira-queue|(?<!tools/nexus/)nexus-(?:queue|result)\.py', IN_FULL.sub(lambda m: '' if m[1] is None or m[1] in opened else m[0], text)))
 
 
 def place(name):

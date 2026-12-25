@@ -459,36 +459,42 @@ def take_place(job, old):
     job['added'] = min(job['added'], old.get('own', old['added']))
 
 
+FOLLOWS = 5  # so many scripts of our home folder deep; what one of the commit names is not followed
+
+
 def reads(job):
-    """The command, the scripts and lists that it names, at home, sent along or in its commit, and what those of our home folder name in turn."""
-    commit, seen, texts = job['args'][0], set(), []
+    """The command, the scripts and lists that it names, at home, sent along or in its commit, and what those of our home folder name in turn. And
+    which scripts right in the queue's folder are among them."""
+    commit, seen, texts, opened = job['args'][0], set(), [], set()
     todo = [(' '.join(map(str, job['args'][1:])), 0)]
     while todo and len(seen) < 60:
         text, deep = todo.pop(0)
         texts.append(text)
-        for name in dict.fromkeys(re.findall(r'(?:~|\$HOME|\$\{HOME\})?[\w./-]+\.(?:sh|[mc]?js|m?ts|py|jsonl?|txt|list|[ct]sv)\b', text) if deep < 2 else []):
+        for name in dict.fromkeys(re.findall(r'(?:~|\$HOME|\$\{HOME\})?[\w./-]+\.(?:sh|[mc]?js|m?ts|py|jsonl?|txt|list|[ct]sv)\b', text) if deep < FOLLOWS else []):
             path = re.sub(r'^(~|\$HOME|\$\{HOME\})(?=/)', str(HOME), name)
             if path in seen or path.startswith(f'{RUNNER}/') or path.startswith(f'{ROOT}/') and not re.fullmatch(nexus_keep.SCRIPT, path[len(f'{ROOT}/'):]):
                 continue
             seen.add(path)
             try:
                 if not path.startswith('/'):
-                    todo.append((git('show', f'{commit}:{os.path.normpath(path)}'), 2))
+                    todo.append((git('show', f'{commit}:{os.path.normpath(path)}'), FOLLOWS))
                 elif os.path.isfile(path) and os.path.getsize(path) < 4 << 20:
                     todo.append((Path(path).read_text(errors='replace'), deep + 1))
+                    if path.startswith(f'{ROOT}/'):
+                        opened.add(path[len(f'{ROOT}/'):])
             except (OSError, ValueError):
                 pass
-    return texts
+    return '\n'.join([*texts, *(text for text, _ in todo)]), opened
 
 
 def needs_of(job, said):
     """The results that must stay whole until this job has ended: those it was added with, and every id that it names somewhere. It ends
     the command when one of them is not there, or when the job may read any and says of none."""
-    text = '\n'.join(reads(job))
+    text, opened = reads(job)
     there, comes = lambda i: (RESULTS / f'{i}.tgz').exists(), lambda i: any((d / f'{i}.json').exists() for d in (WAITING, RUNNING))
     named = {i for i in re.findall(nexus_keep.RESULT, text) if there(i) or comes(i) or (RESULTS / f'{i}{nexus_keep.THIN}').exists()}
     how = 'Say which results it unpacks, or none: add --needs <id>[,<id>...] ... or add --needs none ...'
-    if said is None and nexus_keep.may_read_any(text):
+    if said is None and nexus_keep.may_read_any(text, opened):
         sys.exit("this job or a script of it speaks of the queue's own folder and not only of results that it names in full, so it may read any old one, and those lose their pictures "
                  f"after a while. Nothing was added. {how}{' It names these itself, and they count in any case: ' + ' '.join(sorted(named)) if named else ''}")
     missing = set(re.findall(r'mira-queue/+results/+(' + nexus_keep.RESULT + ')', text)) - named if said is None else ()

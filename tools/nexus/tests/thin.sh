@@ -93,7 +93,13 @@ echo '{}' > "$Q/running/$next.json"; add run $C 9-look -- "tar -xzf ~/mira-queue
 add run $C 9-look -- "tar -xzf ~/mira-queue/results/$needs.tgz; for i in a; do tar -xzf ~/mira-queue/results/\$i.tgz; done" > "$H/a.txt"; ok 'but one id does not speak for what a variable may name beside it' 'none && grep -q "Nothing was added. .*It names these itself, and they count in any case: $needs$" "$H/a.txt"'; no_jobs
 echo 'shoot()' > "$Q/shots.mjs"; echo 'untar("~/mira-queue/results/" + id)' > "$Q/pairs.mjs"
 add run $C 9-look --with "$Q/shots.mjs" -- 'node tools/shots.mjs' > "$H/a.txt"; ok 'a script that lies in the folder of the queue is no reach for old results' '[ "$(in_line)" = nothing ]'; no_jobs
-add run $C 9-look --with "$Q/pairs.mjs" -- 'node tools/pairs.mjs' > "$H/a.txt"; ok 'unless it says so itself' 'none && grep -q "Nothing was added" "$H/a.txt"'; no_jobs; rm "$Q/shots.mjs" "$Q/pairs.mjs"
+add run $C 9-look --with "$Q/pairs.mjs" -- 'node tools/pairs.mjs' > "$H/a.txt"; ok 'unless it says so itself' 'none && grep -q "Nothing was added" "$H/a.txt"'; no_jobs
+echo 'node b.mjs' > "$H/lists/plain.sh"; echo 'bash ~/lists/c.sh' > "$H/lists/b.sh"; echo 'node ~/mira-queue/pairs.mjs' > "$H/lists/c.sh"; echo 'bash ~/lists/b.sh' > "$H/lists/a.sh"
+for c in 'node "$HOME"/mira-queue/pairs.mjs' 'H=$HOME; node $H/mira-queue/pairs.mjs' 'cd ~ && node mira-queue/pairs.mjs' 'node ~/mira-queue//pairs.mjs' 'node ~/mira-queue/not-there-yet.mjs' 'bash ~/lists/a.sh' 'cat ~/mira-queue/suites/../results/$i.tgz'; do
+  add run $C 9-look -- "$c" > "$H/a.txt"; ok "nor when nobody has read it: $c" 'none && grep -q "Nothing was added" "$H/a.txt"'; no_jobs
+done
+for c in 'node ~/mira-queue/shots.mjs' 'node ~/mira-queue/not-there-yet.mjs'; do job 9-any "$c"; tidy --look > "$H/any.txt"; grep -q '9-any may need any' "$H/any.txt"; echo $? >> "$H/anys.txt"; no_jobs; done
+ok 'and an older job is read the same way' '[ "$(tr -d "\n" < "$H/anys.txt")" = 10 ]'; rm "$Q/shots.mjs" "$Q/pairs.mjs"
 add run $C 9-look -- 'node a.mjs --result "$HOME/mira-queue/suites/sweeps-1.json"' > "$H/a.txt"; ok 'nor is the place where a release writes' '[ "$(in_line)" = nothing ]'; no_jobs
 add run $C 9-look -- 'bash tools/nexus/tests/tidy.sh "$PWD/tools/nexus/nexus-queue.py"' > "$H/a.txt"; ok 'nor a test of the queue itself' '[ "$(in_line)" = nothing ]'; no_jobs
 add run $C 9-look -- "tar -xzf ~/mira-queue/results/$needs*" > "$H/a.txt"; ok 'nor for what a star behind it may reach' 'none && grep -q "Nothing was added" "$H/a.txt"'; no_jobs
