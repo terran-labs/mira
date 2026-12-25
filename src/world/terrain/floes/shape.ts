@@ -22,12 +22,15 @@ const DIRS: readonly (readonly [number, number])[] = [
   [-1, 0], [-0.9659258, -0.2588190], [-0.8660254, -0.5], [-0.7071068, -0.7071068], [-0.5, -0.8660254], [-0.2588190, -0.9659258],
   [0, -1], [0.2588190, -0.9659258], [0.5, -0.8660254], [0.7071068, -0.7071068], [0.8660254, -0.5], [0.9659258, -0.2588190],
 ]
+/** A corner that turns further than this (cosine of 16 degrees) is ground off into two. */
+const SHARP = 0.9612617
 const SHAPE_SEED = 0x1019f10e | 0
 const unit = (h: number): number => (h >>> 8) / 16777216
 
 /**
- * One outline: hashed spoke lengths, smoothed twice round the ring so no corner is sharp, stretched
- * a little along one axis, then its convex hull, scaled so the farthest corner is at radius 1.
+ * One outline: hashed spoke lengths, smoothed twice round the ring, stretched a little along one
+ * axis, then its convex hull with the sharp corners ground off, scaled so the farthest corner is at
+ * radius 1.
  */
 function buildOutline(shape: number): Float32Array {
   let r: number[] = []
@@ -47,7 +50,15 @@ function buildOutline(shape: number): Float32Array {
   const lower: [number, number][] = [], upper: [number, number][] = []
   for (const p of sorted) { while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) lower.pop(); lower.push(p) }
   for (let i = sorted.length - 1; i >= 0; i--) { const p = sorted[i]; while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) upper.pop(); upper.push(p) }
-  const hull = lower.slice(0, -1).concat(upper.slice(0, -1))
+  const corners = lower.slice(0, -1).concat(upper.slice(0, -1))
+  // On a giant a side is ten metres long, and a corner between two of them stands out from afar.
+  const hull: [number, number][] = []
+  for (let i = 0; i < corners.length; i++) {
+    const p = corners[i], a = corners[(i + corners.length - 1) % corners.length], b = corners[(i + 1) % corners.length]
+    const ux = p[0] - a[0], uz = p[1] - a[1], vx = b[0] - p[0], vz = b[1] - p[1]
+    if (ux * vx + uz * vz >= SHARP * Math.sqrt((ux * ux + uz * uz) * (vx * vx + vz * vz))) { hull.push(p); continue }
+    hull.push([p[0] - ux / 4, p[1] - uz / 4], [p[0] + vx / 4, p[1] + vz / 4])
+  }
   let far = 0
   for (const [x, z] of hull) far = Math.max(far, Math.sqrt(x * x + z * z))
   const out = new Float32Array(hull.length * 2)
