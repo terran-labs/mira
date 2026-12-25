@@ -10,7 +10,7 @@ import { type CreatureMember } from './world/creatures/plan'
 import { newCreaturePose, settlePose, standPose, type CreatureGround } from './world/creatures/pose'
 import { applyCreatureLegs, applyCreaturePose, padTurn, solveLimb, trunkHeight } from './world/creatures/rig'
 import { FaunaBatch } from './world/creatures/worldFauna/batch'
-import { joint, materials, randomStream } from './world/creatures/worldFauna/sculpt'
+import { joint, materials, randomStream, scenery } from './world/creatures/worldFauna/sculpt'
 import { yeti, yetiLookAtRest, type Yeti } from './world/creatures/glacialFauna/yeti'
 import { YETI_FAMILY, YETI_RIDER } from './world/creatures/glacialFauna/yetiSpecies'
 import { campHands, foldKnees, hold, palmPad, restHands } from './world/creatures/glacialFauna/yetiHands'
@@ -158,9 +158,90 @@ function shore(plan: LeadPlan, camp: Place): Place {
   return chosen
 }
 
+// Thumb dents in the bonnet, pebbles pushed into the hubs, two forked sticks bent over the seat.
+function snowCar() {
+  const root = new T.Group()
+  root.name = 'The smaller buggy'
+  const snow = 0xddebf3, packed = 0x9ebcca, stone = 0x455669, bark = 0x694433
+  const paint = scenery(new T.MeshStandardNodeMaterial({ vertexColors:true, roughness:.87 }),false)
+  const shapes: T.BufferGeometry[] = []
+  function add(g:T.BufferGeometry, color:number) {
+    const p = g.attributes.position
+    const shades = new Float32Array(p.count*3), tint = new T.Color(color)
+    for (let i=0; i<p.count; i++) {
+      const x=p.getX(i), y=p.getY(i), z=p.getZ(i)
+      const drift = 1+.059*sin(39*x+24*z)*cos(27*y)+.061*sin(95*y-103*z+33*x)
+      tint.clone().multiplyScalar(drift).toArray(shades,3*i)
+    }
+    g.setAttribute('color',new T.BufferAttribute(shades,3))
+    const part = new T.Mesh(g,paint)
+    part.castShadow = part.receiveShadow = true
+    shapes.push(g)
+    root.add(part)
+    return part
+  }
+  function lump(x:number,y:number,z:number,a:number,b:number,c:number,color=snow,power=.74) {
+    const g = new T.SphereGeometry(1,40,24), p = g.attributes.position
+    const f = (n:number) => Math.sign(n)*Math.abs(n)**power
+    for (let i=0; i<p.count; i++) {
+      const u=p.getX(i), v=p.getY(i), w=p.getZ(i)
+      const d = 1+.048*sin(5*u+3*x)*cos(4*w-2*z)+.017*cos(15*v-6*x)*sin(12*w+7*u)
+      p.setXYZ(i,a*f(u)*d,b*f(v)*d,c*f(w)*d)
+    }
+    g.computeVertexNormals()
+    const part = add(g,color)
+    part.position.set(x,y,z)
+    return part
+  }
+  function twig(points:number[][], r:number) {
+    const curve = new T.CatmullRomCurve3(points.map(([x,y,z])=>new V(x,y,z)))
+    return add(new T.TubeGeometry(curve,28,r,10,false),bark)
+  }
+  lump(.01,.287,0,.88,.206,.396,snow,.49)
+  lump(.48,.466,.002,.414,.155,.341,snow,.58).rotation.z = -.17
+  lump(-.42,.55,-.02,.147,.245,.349,packed).rotation.z = .21
+  lump(-.134,.482,0,.219,.065,.286,packed)
+  lump(.919,.267,0,.087,.065,.465,0xb8d1dc)
+  for (const s of [-1,1]) {
+    lump(.872,.464,.225*s,.059,.066,.076,0xf7d598)
+    lump(-.16,.443,s*.37,.512,.08,.057)
+    twig([[-.49,.49,.322*s],[-.43,.91,.329*s],[-.35,1.075,.293*s],
+      [-.11,1.09+.067*s,.27*s],[.083,.985,.284*s],[.32,.538,.321*s]],.029)
+    twig([[-.43,.92,.328*s],[-.492,1.012,.337*s],[-.592,1.058,.35*s]],.014)
+    lump(-.275,1.083+s*.044,.29*s,.14,.048,.052)
+  }
+  const wheels = []
+  for (const end of [-1,1]) for (const s of [-1,1]) {
+    const x = end*.627+.025*s, z = .48*s, r = .257+.016*s-.013*end
+    const wheel = lump(x,r,z,r,r,.142,packed,1)
+    const rim = lump(x,r,z+s*.099,r*.66,r*.66,.073,snow,1)
+    const hub = lump(x,r,z+s*.163,.077,.075,.038,stone,1)
+    wheels.push({x,z,r,parts:[wheel,rim,hub]})
+  }
+  // A child's steering wheel is an uneven loop, tied back onto the stick.
+  twig([[.25,.415,.008],[.13,.599,.03],[.064,.705,.028]],.019)
+  twig(Array.from({length:12},(_,i)=>{
+    const a=i*PI*2/11
+    return [.064+.08*sin(a),.704+.079*sin(a),.03+.143*cos(a)]
+  }),.017)
+  const scale = root.scale.x
+  return { root, settle(ground:CreatureGround) {
+    for (const {x,z,r,parts} of wheels) {
+      const at = root.localToWorld(new V(x,0,z))
+      const y = (ground(at.x,at.z)-root.position.y)/scale+r-.012
+      for (const part of parts) part.position.y = y
+    }
+  }, dispose() {
+    for (const shape of shapes) shape.dispose()
+    paint.dispose()
+    root.removeFromParent()
+  } }
+}
+
 export function christmasStage({ scene, live, ground: snow, camp, fire, seed, leads = currentSeaLeads }: StageOptions) {
+  let shot = '', seconds = 0, size = 0
   let ice: Place | undefined, frame = camp
-  const ground = (x:number,z:number) => frame === camp ? snow(x,z) : frame.origin.y
+  const ground = (x:number,z:number) => shot === 'family-portrait' || shot === 'narwhal-visit' ? frame.origin.y : snow(x,z)
   const wildlife = scene.getObjectByName('Glacial fauna')
   const visible = wildlife?.visible ?? true
 
@@ -207,12 +288,12 @@ export function christmasStage({ scene, live, ground: snow, camp, fire, seed, le
   const coats = players.map(p => comb(top.getObjectByName(p.root.name + ', near coat') as T.SkinnedMesh))
   const rey = new ReyRig()
   rey.setColors('#1768b4','#49e6ff')
-  top.add(rey.object)
+  const little = snowCar()
+  top.add(rey.object,little.root)
   markStaticCurveTree(top)
   fire.warm(top)
   beachFire.warm(top)
   top.visible = false
-  let shot = '', seconds = 0, size = 0
   let buggy: (YetiPoint & { heading:number }) | undefined, tusk: YetiPoint | undefined
   let clipped = false
   let faces: Landmark[] = []
@@ -245,6 +326,7 @@ export function christmasStage({ scene, live, ground: snow, camp, fire, seed, le
     }
     p.posture(stance, member, look, ground)
     root.visible = true
+    root.quaternion.identity()
     applyCreaturePose(p.rig, member, stance)
     p.animate(t, look)
     if (foot) b.pelvis.position.z = .161*foot
@@ -334,7 +416,7 @@ export function christmasStage({ scene, live, ground: snow, camp, fire, seed, le
         foldRey(arm.shoulder,arm.elbow,rey.torso.worldToLocal(palm),new V(.56*side,-1,0),.263)
       } else {
         arm.shoulder.rotation.set(.13,.05*side,side*.17)
-        arm.elbow.rotation.x = .27
+        arm.elbow.rotation.set(.27,0,0)
       }
     }
     rey.syncPose(0, seated ? .74 : 0, seated ? -1.48 : 0)
@@ -468,6 +550,65 @@ export function christmasStage({ scene, live, ground: snow, camp, fire, seed, le
     surface(8.31,-1.44,2.36,true)
   }
 
+  function swing() {
+    size = 2.35
+    const turn = sin(seconds*2.2), lift = cos(seconds*3)
+    const big = pose(1,-.74,2.82,.17,{nod:.41,turn:.16,tilt:.43,lean:.074,smile:1})
+    const small = pose(3,.83,2.8,PI-.21,{nod:-.82,turn:-.16,tilt:-.55,smile:.97})
+    // Swing the feet out, pivoting about the chest. Both knees tuck behind.
+    const b = small.bones, root = small.root
+    root.rotateZ(-.48-.12*lift)
+    root.position.y += .61+.12*lift
+    root.position.addScaledVector(new V(0,0,1).applyAxisAngle(up,yaw()),.32*turn)
+    for (const [i,limb] of b.limbs.entries()) {
+      const s = i ? -1 : 1
+      solveLimb(limb,root,small.member.spec.species.legs[i],{
+        at:new V(-.43+.18*s,.37+.09*s,.29*s),pole:new V(1,.37,.31*s),
+        turn:new Q().setFromEuler(new T.Euler(0,-.2*s,-.62-.22*s)),
+      })
+    }
+    for (const s of [-1,1]) {
+      const child = hand(small,-s), adult = hand(big,s)
+      const start = shoulder(small,child), end = shoulder(big,adult)
+      const across = end.clone().sub(start).setY(0).normalize()
+      const target = start.clone().addScaledVector(across,.292).addScaledVector(up,.23-.087*s)
+      reach(small,child,target,up.clone().negate(),across,new V(-.25,-.82,-s*.72))
+      reach(big,adult,pad(small,child),up,across.negate(),new V(-.34,-.93,.48*s))
+      child.fingers.rotation.z = .8
+      adult.fingers.rotation.z = .7
+    }
+    coats[small.index](.9)
+    coats[big.index](.47)
+    // Leave the fire visible between them, with the smaller dancers beyond it.
+    pose(2,-2.92,-2.48,.96,{foot:1,kick:.89,turn:-.49,wave:1,smile:.78})
+    pose(5,2.3,-3.22,1.98,{foot:-1,kick:.68,wave:1,smile:.75})
+    pose(6,3.96,-.1,2.49,{foot:1,kick:.72,tilt:.39,smile:.69})
+    pose(9,-4.2,-.13,.32,{foot:-1,kick:.55,turn:.34,smile:.48})
+  }
+
+  function buggyPair() {
+    // The clear strip leading out from the hearth doubles as their workshop.
+    const centre = point(0,7.3)
+    frame = {origin:{x:centre.x,y:centre.y,z:centre.z},approach:camp.approach}
+    size = 5.6
+    park(2.22,-1.19,2.06)
+    const car = little.root
+    car.visible = true
+    car.position.copy(point(-1.22,.87))
+    car.rotation.y = yaw()-.71
+    little.settle(ground)
+    const child = pose(3,-2.62,.77,.15,{sit:true,nod:.52,smile:.41,turn:-.12,tilt:.24})
+    const wheel = car.localToWorld(new V(-.602,0,.48))
+    wheel.y = ground(wheel.x,wheel.z)+.554
+    const right = hand(child,1)
+    reach(child,right,wheel,up.clone().negate(),new V(1,.05,0).applyAxisAngle(up,yaw()),new V(-.18,-.4,.89))
+    right.fingers.rotation.z = .17
+    pose(5,-.97,-.17,1.42,{nod:.34,tilt:.49,turn:-.33,smile:.71,wave:.99})
+    pose(10,-.14,1.63,2.97,{sit:true,nod:.18,turn:.27,tilt:.53})
+    pose(2,-2.43,-.94,.92,{nod:.36,turn:-.18,smile:.49,tilt:-.3})
+    pose(7,-.44,-2.14,1.78,{sit:true,nod:.3,turn:-.12,smile:.58})
+  }
+
   function at(time: number) {
     if (!Number.isFinite(time)) throw new Error('Stage time must be finite')
     seconds = time
@@ -489,12 +630,14 @@ export function christmasStage({ scene, live, ground: snow, camp, fire, seed, le
     for (const p of players) p.root.visible = false
     top.visible = true
     live.visible = false
-    rey.object.visible = false
+    rey.object.visible = little.root.visible = false
     if (shot === 'ring-dance') dance()
     else {
       for (const groom of coats) groom(0)
       if (shot === 'narwhal-visit') visit()
       else if (shot === 'family-portrait') portrait()
+      else if (shot === 'dance-close') swing()
+      else if (shot === 'snow-buggy') buggyPair()
       else fireside()
     }
     for (const p of players) if (p.root.visible) {
@@ -511,7 +654,7 @@ export function christmasStage({ scene, live, ground: snow, camp, fire, seed, le
   }
 
   function show(name: string) {
-    if (!['ring-dance','rey-at-the-fire','narwhal-visit','family-portrait'].includes(name)) throw new Error('Unknown stage shot ' + name)
+    if (!['ring-dance','rey-at-the-fire','narwhal-visit','family-portrait','dance-close','snow-buggy'].includes(name)) throw new Error('Unknown stage shot ' + name)
     shot = name
     return at(0)
   }
@@ -531,6 +674,7 @@ export function christmasStage({ scene, live, ground: snow, camp, fire, seed, le
     sleek.dispose()
     beachFire.dispose()
     top.removeFromParent()
+    little.dispose()
     rey.dispose()
     batch.dispose()
     palette.dispose()
