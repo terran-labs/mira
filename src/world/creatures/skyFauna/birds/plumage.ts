@@ -1,5 +1,5 @@
 import * as T from 'three/webgpu'
-import { Sculpt, type Coat, type Paint } from '../../worldFauna/sculpt'
+import { Sculpt, smooth, type Coat, type Paint } from '../../worldFauna/sculpt'
 import { grip, restOf, type Hold, type Shares } from '../../worldFauna/skin'
 
 export type Tier = 0 | 1 | 2
