@@ -15,7 +15,7 @@
  * fog (terminatorNodes.ts caches it per shader build).
  */
 import { DataTexture, DataUtils, HalfFloatType, LinearFilter, RGBAFormat, Vector2, Vector3, Vector4, ClampToEdgeWrapping, type Material, type NodeBuilder } from 'three/webgpu'
-import { Fn, If, bool, exp, float, max, min, mix, renderGroup, texture, uniform, vec2, wgslFn } from 'three/tsl'
+import { Fn, If, Loop, bool, exp, float, int, max, min, mix, renderGroup, select, texture, uniform, vec2, wgslFn } from 'three/tsl'
 import { useShaderF16 } from '../../../core/shaderF16'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { wrapDelta } from '../../../../shared/wrap'
@@ -284,51 +284,53 @@ export const caveSkyAccess = (world: N, maxSlots = ACCESS_SLOTS): N => Fn((_: un
     const sampleNative = terrainSkyHeight.get(builder.material)
     const nativeY = sampleNative ? float(0).toVar() : null
     const sampled = sampleNative ? bool(false).toVar() : null
-    for (let k = 0; k < slots; k++) {
-      const evalSlot = () => {
-        const a = aU[k], b = bU[k], c = cU[k]
-        if (compactWgsl && !sampleNative) {
-          const hit = skyAccessUvWgsl({ p: world, a, b, c, s: skyParamsU }).toConst()
-          If(hit.z.greaterThan(0.5), () => {
-            const cell = atlasNode.sample(hit.xy).level(0).xy
-            out.assign(min(out, skyAccessEvalWgsl({ y: world.y, v: cell, b, s: skyParamsU })))
-          })
-          return
-        }
-        const dx = world.x.sub(a.x), dz = world.z.sub(a.y)
-        const fi = dx.mul(a.z).add(dz.mul(a.w)).sub(b.x).mul(INV_CELL).toConst()
-        const fj = dz.mul(a.z).sub(dx.mul(a.w)).sub(b.y).mul(INV_CELL).toConst()
-        const inside = fi.greaterThanEqual(0).and(fj.greaterThanEqual(0)).and(fi.lessThanEqual(c.z.sub(1))).and(fj.lessThanEqual(c.w.sub(1)))
-        If(inside, () => {
-          // Texel centres sit at (u0 + i + 0.5): reading at the cell's fraction filters between cells.
-          const uv = vec2(c.x.add(fi).add(0.5), c.y.add(fj).add(0.5)).mul(skyParamsU.xy)
-          // An explicit level: a filtered read inside a branch that differs between pixels must not need derivatives.
-          const cell = atlasNode.sample(uv).level(0).toConst()
-          // Crown samples are zero off the passage. Divide by the covered weight so filtering
-          // across a wall does not pull the interpolated crown down toward the floor.
-          const roof = (sampleNative ? cell.z.div(max(cell.w, 0.5)).add(b.z) : cell.y.add(b.z).sub(ROOF_SKIN)).toConst()
-          const belowRoof = sampleNative
-            ? world.y.lessThan(roof).and(cell.w.greaterThan(0.5))
-            : world.y.lessThan(roof)
-          if (sampleNative && nativeY && sampled) {
-            // Only sample once, when the drawn point could be under a roof. Both the visible
-            // triangle and the native surface must be inside. Other materials use their own Y.
-            If(sampled.not().and(belowRoof), () => {
-              nativeY.assign(sampleNative(world.xz))
-              sampled.assign(true)
-            })
-          }
-          const insideRoof = nativeY ? belowRoof.and(nativeY.lessThan(roof)) : belowRoof
-          If(insideRoof, () => {
-            const access = skyParamsU.w.add(float(1).sub(skyParamsU.w).mul(exp(max(cell.x, 0).negate().div(skyParamsU.z))))
-            // A grid that has just been built fades in over ACCESS_FADE_MS, so a cave never pops dark.
-            out.assign(min(out, mix(float(1), access, b.w)))
-          })
+    // One copy of the lookup for every slot, in a loop: a driver writes out each copy again for each of
+    // the lit shaders, and a phone waited for that before every drive (#819).
+    const eachSlot = (slot: N | null) => {
+      // The slots are plain uniforms and cannot be indexed (see aU).
+      const slotOf = (from: N[]): N => slot ? from.slice(0, slots - 1).reduceRight((rest: N, u, k) => select(slot.equal(k), u, rest), from[slots - 1]).toConst() : from[0]
+      const a = slotOf(aU), b = slotOf(bU), c = slotOf(cU)
+      if (compactWgsl && !sampleNative) {
+        const hit = skyAccessUvWgsl({ p: world, a, b, c, s: skyParamsU }).toConst()
+        If(hit.z.greaterThan(0.5), () => {
+          const cell = atlasNode.sample(hit.xy).level(0).xy
+          out.assign(min(out, skyAccessEvalWgsl({ y: world.y, v: cell, b, s: skyParamsU })))
         })
+        return
       }
-      if (k === 0) evalSlot()
-      else If(countU.greaterThan(k + 0.5), evalSlot)
+      const dx = world.x.sub(a.x), dz = world.z.sub(a.y)
+      const fi = dx.mul(a.z).add(dz.mul(a.w)).sub(b.x).mul(INV_CELL).toConst()
+      const fj = dz.mul(a.z).sub(dx.mul(a.w)).sub(b.y).mul(INV_CELL).toConst()
+      const inside = fi.greaterThanEqual(0).and(fj.greaterThanEqual(0)).and(fi.lessThanEqual(c.z.sub(1))).and(fj.lessThanEqual(c.w.sub(1)))
+      If(inside, () => {
+        // Texel centres sit at (u0 + i + 0.5): reading at the cell's fraction filters between cells.
+        const uv = vec2(c.x.add(fi).add(0.5), c.y.add(fj).add(0.5)).mul(skyParamsU.xy)
+        // An explicit level: a filtered read inside a branch that differs between pixels must not need derivatives.
+        const cell = atlasNode.sample(uv).level(0).toConst()
+        // Crown samples are zero off the passage. Divide by the covered weight so filtering
+        // across a wall does not pull the interpolated crown down toward the floor.
+        const roof = (sampleNative ? cell.z.div(max(cell.w, 0.5)).add(b.z) : cell.y.add(b.z).sub(ROOF_SKIN)).toConst()
+        const belowRoof = sampleNative
+          ? world.y.lessThan(roof).and(cell.w.greaterThan(0.5))
+          : world.y.lessThan(roof)
+        if (sampleNative && nativeY && sampled) {
+          // Only sample once, when the drawn point could be under a roof. Both the visible
+          // triangle and the native surface must be inside. Other materials use their own Y.
+          If(sampled.not().and(belowRoof), () => {
+            nativeY.assign(sampleNative(world.xz))
+            sampled.assign(true)
+          })
+        }
+        const insideRoof = nativeY ? belowRoof.and(nativeY.lessThan(roof)) : belowRoof
+        If(insideRoof, () => {
+          const access = skyParamsU.w.add(float(1).sub(skyParamsU.w).mul(exp(max(cell.x, 0).negate().div(skyParamsU.z))))
+          // A grid that has just been built fades in over ACCESS_FADE_MS, so a cave never pops dark.
+          out.assign(min(out, mix(float(1), access, b.w)))
+        })
+      })
     }
+    if (slots === 1) eachSlot(null)
+    else Loop({ start: 0, end: int(min(countU, slots)), type: 'int', condition: '<', name: 'slot' } as never, ({ slot }: N) => eachSlot(slot))
   })
   return out
 })()
