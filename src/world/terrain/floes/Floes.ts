@@ -139,7 +139,7 @@ const wrapDelta = (d: number, size: number): number => wrapCoord(d, size)
 const _pose: FloePose = { x: 0, z: 0, yaw: 0 }, _was: FloePose = { x: 0, z: 0, yaw: 0 }
 const _swell = { x: 0, z: 0 }, _swellWas = { x: 0, z: 0 }
 const _q = { x: 0, y: 0, z: 0, w: 1 }
-const _v = new THREE.Vector3()
+const _v = new THREE.Vector3(), _by = { x: 0, z: 0 }
 const _m = new THREE.Matrix4(), _p = new THREE.Vector3(), _s = new THREE.Vector3(), _quat = new THREE.Quaternion()
 /** Where one vehicle presses, world x, y, z in a row (findFeet), and a load nobody reads. */
 const _feet: number[] = [], _noLoad = newFloeLoad()
@@ -677,9 +677,16 @@ export class Floes {
       const { p, q, pNext, qNext } = s.frame
       p.copy(pNext); q.copy(qNext); s.frame.h = dt
       this.poseOf(s.floe, next, pNext, qNext)
-      // The image of the wrapping tile nearest where the body is, so it never sweeps across the world.
-      pNext.x = p.x + wrapDelta(pNext.x - p.x, size)
-      pNext.z = p.z + wrapDelta(pNext.z - p.z, size)
+      // The world wraps and a slab may lie across its edge: its body stands on the side its nearest vehicle is on.
+      // One side is enough. The bots this client drives are kept on their player's side of the edge
+      // (ProceduralTerrain.keepSeam), and other players' vehicles stand on their own game's slab.
+      // That side changes only when the vehicle is itself moved a whole tile. The body then goes a whole tile too, set
+      // down and not swept, in the same step: to whatever rests on it, nothing has moved.
+      this.nearestRider(s.floe, next)
+      pNext.x = _by.x + wrapDelta(pNext.x - _by.x, size)
+      pNext.z = _by.z + wrapDelta(pNext.z - _by.z, size)
+      const dx = size * Math.round((pNext.x - p.x) / size), dz = size * Math.round((pNext.z - p.z) / size)
+      if (dx || dz) { p.x += dx; p.z += dz; s.body.setTranslation(p, false) }
       s.body.setNextKinematicTranslation(pNext)
       s.body.setNextKinematicRotation(qNext)
     }
@@ -782,7 +789,7 @@ export class Floes {
     return 0
   }
 
-  /** Metres from floe `i`'s rim to the nearest vehicle this client simulates (Infinity with none). */
+  /** Metres from floe `i`'s rim to the nearest vehicle this client simulates (Infinity with none), which `_by` then has the place of. */
   private nearestRider(i: number, t: number): number {
     const plan = this.plan
     this.poseAt(i, t, _pose)
@@ -791,7 +798,7 @@ export class Floes {
       if (!rider.simulated) continue
       const p = rider.vehicle.body.translation()
       const d = Math.hypot(wrapDelta(p.x - _pose.x, plan.size), wrapDelta(p.z - _pose.z, plan.size)) - plan.radius[i]
-      if (d < best) best = d
+      if (d < best) { best = d; _by.x = p.x; _by.z = p.z }
     }
     return best
   }

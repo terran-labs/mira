@@ -12,11 +12,13 @@
  * else's screen, by the slab they are parked on. (Coming back from that pause: no-reset.test.ts.)
  */
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import type RAPIER from '@dimforge/rapier3d-compat'
 import * as THREE from 'three/webgpu'
 import { FIXED_DT, initPhysics } from '../../src/core/physics'
 import { params } from '../../shared/params'
 import { seaFloeGiant } from '../../shared/seaFloeParams'
-import { VEHICLE_KINDS, type VehicleKind } from '../../src/vehicles'
+import { VEHICLE_KINDS, createVehicle, type VehicleKind } from '../../src/vehicles'
+import type { Vehicle } from '../../src/vehicles/Vehicle'
 import { FLOE_BODIES } from '../../src/world/terrain/floes/Floes'
 import { floePoseAt, type FloePlan } from '../../src/world/terrain/floes/plan'
 import { FLOE_STATE } from '../../src/world/terrain/floes/tilt'
@@ -65,6 +67,82 @@ describe('a crowded basin', () => {
     const s = scene('buggy', new THREE.Vector3(0, TOP + 1.2, 0), 12, plan)
     s.step(Math.round(3 / FIXED_DT))
     expect(s.v.body.translation().y).toBeGreaterThan(SEA)
+  }, 60_000)
+})
+
+describe('a slab across the edge of the world', () => {
+  // The world wraps, and a driver a little past its edge is moved a whole tile back, with the bots they drive.
+  // A slab's body used to stay on its own side: the driver fell through ice that was still drawn, and met ice on
+  // the far side that was not solid.
+  const plan = { ...oneFloe(seaFloeGiant.value / 2), homeZ: Float64Array.of(2048) }, half = plan.size / 2
+  /** As ProceduralTerrain.keepSeam, before anything else steps; true when it moved them. */
+  const keepSeam = (driver: Vehicle, bots: Vehicle[] = []): boolean => {
+    const z = driver.body.translation().z, dz = Math.abs(z) > half + 4 ? -Math.sign(z) * plan.size : 0
+    if (dz) driver.shiftBy(0, dz)
+    for (const bot of bots) { const d = bot.body.translation().z - z - dz; if (Math.abs(d) > half) bot.shiftBy(0, -Math.sign(d) * plan.size) }
+    return dz !== 0
+  }
+  /** On the slab `off` metres short of the edge, going `way` along z at `speed`. */
+  const set = (v: Vehicle, off: number, way: number, speed: number, x = 0): void => {
+    v.teleport(new THREE.Vector3(x, TOP + 0.75, way * (half - off)), way > 0 ? Math.PI : 0)
+    v.body.setLinvel({ x: 0, y: 0, z: way * speed }, true)
+  }
+
+  it.each([['onto it from its own side', 1], ['onto it from the far side', -1]] as const)('carries a buggy driven %s, and what rests on it, over the edge', (_, way) => {
+    const s = scene('buggy', new THREE.Vector3(0, TOP + 1.2, way * (half - 12)), 1, plan)
+    const bot = createVehicle(s.h.game, s.h.terrain, 'buggy', new THREE.Vector3(3, TOP + 1.2, way * (half - 2)))
+    s.riders.push({ vehicle: bot, simulated: true })
+    set(s.v, 14, way, 0); set(bot, 4, way, 0, 3)
+    const ride = (): boolean => { const moved = keepSeam(s.v, [bot]); bot.fixedUpdate(FIXED_DT); s.step(); bot.postPhysics(FIXED_DT); return moved }
+    for (let i = 0; i < 1 / FIXED_DT; i++) ride()
+    s.v.body.setLinvel({ x: 0, y: 0, z: way * 8 }, true)
+    Object.assign(s.input.state, { y: 0.6 })
+    const high = (v: Vehicle): number => { const p = v.body.translation(); return p.y - s.floes.topAt(p.x, p.z) }
+    let least = Infinity, moved = 0, dropped = 0, was = high(bot)
+    for (let i = 0; i < 4 / FIXED_DT; i++) {
+      const over = ride()
+      least = Math.min(least, high(s.v), high(bot))
+      if (over) { moved = i; dropped = was - high(bot) }
+      was = high(bot)
+      const z = s.v.body.translation().z
+      if (moved && Math.abs(z) < half - 14) break
+    }
+    expect(moved).toBeGreaterThan(0)
+    // Past the middle and well over the edge, both on the ice all the way: neither came down to the top of it.
+    expect(Math.abs(s.v.body.translation().z)).toBeLessThan(half - 10)
+    expect(least).toBeGreaterThan(0.3)
+    // And the one at rest never noticed.
+    expect(dropped).toBeLessThan(0.02)
+  }, 60_000)
+
+  it('stays put under a vehicle parked across the edge, on either side of it', () => {
+    for (const way of [1, -1]) for (const off of [0.5, -0.5, -3.9]) {
+      const s = scene('buggy', new THREE.Vector3(0, TOP + 1.2, way * (half - off)), 1, plan)
+      set(s.v, off, way, 0); s.input.state.brakes = true
+      s.step()
+      let slab!: RAPIER.RigidBody
+      s.h.world.forEachRigidBody(b => { if (b.isKinematic()) slab = b })
+      const side = Math.sign(slab.translation().z)
+      for (let i = 0; i < 10 / FIXED_DT; i++) {
+        expect(keepSeam(s.v)).toBe(false)
+        s.step()
+        expect(Math.sign(slab.translation().z)).toBe(side)
+      }
+      expect(s.v.body.translation().y).toBeGreaterThan(TOP)
+    }
+  }, 60_000)
+
+  it('is under a player who comes back to it from a pause, on whichever side of the edge they left', () => {
+    for (const way of [1, -1]) {
+      const s = scene('buggy', new THREE.Vector3(0, TOP + 1.2, way * (half - 3)), 1, plan)
+      set(s.v, 3, way, 0); s.input.state.brakes = true
+      s.step(Math.round(2 / FIXED_DT))
+      const was = s.v.body.translation()
+      s.wait(60); s.step(Math.round(2 / FIXED_DT))
+      const now = s.v.body.translation()
+      expect(Math.hypot(now.x - was.x, now.z - was.z)).toBeLessThan(0.3)
+      expect(now.y).toBeGreaterThan(TOP)
+    }
   }, 60_000)
 })
 

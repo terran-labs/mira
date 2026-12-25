@@ -85,7 +85,7 @@ export function scene(kind: VehicleKind, at: THREE.Vector3, radius = RADIUS, pla
     return { x: p.x, z: p.z, heading: Math.atan2(nose.z, nose.x) }
   }
   const onFloe = (): boolean => { const p = v.body.translation(); return overFloe(plan, plan.count - 1, { x: 0, z: 0, yaw: 0 }, p.x, p.z) && p.y > TOP - 1.5 }
-  return { h, v, input, floes, plan, step, wait, replan, place, time: () => t, onFloe }
+  return { h, v, riders, input, floes, plan, step, wait, replan, place, time: () => t, onFloe }
 }
 /**
  * Two players' copies of one slab, tied as the room ties them while `leader` holds the claim on it:
