@@ -173,6 +173,13 @@ export function basaltTortoise(ctx: Coat, root: THREE.Group, variant = 0) {
           pad.set(fore ? .716 : -.506,foot.position.y,side*(fore ? .166 : .291))
           goal.at.lerp(pad,foldIn)
           goal.at.y += .042*Math.sin(Math.PI*foldIn)
+          // Draw thigh and pad under the low flank plates together so
+          // the knee keeps its bend as it clears the shell.
+          if (!fore) {
+            const inward = side*.08*foldIn
+            upper.position.z -= inward
+            goal.at.z -= inward
+          }
           goal.turn.multiply(fold.setFromAxisAngle(up,side*(fore ? 1.26 : -.41)*foldIn))
         }
         goal.pole.set(fore ? -1 : 1,0,side*foldIn)
