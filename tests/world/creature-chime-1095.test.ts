@@ -4,7 +4,7 @@ import { faunaRange } from '../../shared/faunaParams'
 import { params } from '../../shared/params'
 import { CREATURE_PLANS, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
 import { resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
-import { chimeEncounter, type ChimeVisitor } from '../../src/world/creatures/obsidianFauna/chimeEncounter'
+import { CHIME_NOTICE, chimeEncounter, type ChimeVisitor } from '../../src/world/creatures/obsidianFauna/chimeEncounter'
 import type { Game } from '../../src/core/Game'
 import { mountChime } from '../../src/world/creatures/obsidianFauna/chimeSite'
 import { setWorldVehicles } from '../../src/world/people'
@@ -316,6 +316,17 @@ it('keeps the singer on the wildlife list as it steps aside and removes it on le
   setWorldVehicles(() => [{id: 8, x: site.x, y: 1, z: site.z+10, vx: 0, vz: -2}])
   try {
     expect(wildlifeSourceCount()).toBe(before+1)
+    // Search is available before anybody has looked at the singer.
+    expect(actor.whereabouts('chime')).toMatchObject({ x:site.x, y:site.y, z:site.z })
+    const homes: number[] = []
+    forEachWildlife((x,_y,z,_r,_buffer,id,label,_admirable,notices = 0) => {
+      if (id === 'fire-chime') {
+        expect(label).toBe('Chime')
+        expect(notices).toBe(CHIME_NOTICE)
+        homes.push(x,z)
+      }
+    })
+    expect(homes).toEqual([site.x,site.z])
     for (const t of [0,3]) {
       actor.update(t)
       forEachWildlife((x,_y,z,r,_buffer,id) => {
@@ -335,4 +346,5 @@ it('keeps the singer on the wildlife list as it steps aside and removes it on le
     actor.dispose()
   }
   expect(wildlifeSourceCount()).toBe(before)
+  expect(actor.whereabouts('chime')).toBeUndefined()
 })

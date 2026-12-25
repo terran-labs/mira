@@ -17,7 +17,12 @@ import { registerWildlifeSource } from '../../wildlifeRegistry'
 import { creatureRoom } from '../events'
 import type { WorldFaunaContext } from '../worldFauna'
 import { CHIME_STEP, createChime } from './chime'
-import { chimeEncounter, type ChimeCue, type ChimeVisitor } from './chimeEncounter'
+import { CHIME_NOTICE, chimeEncounter, type ChimeCue, type ChimeVisitor } from './chimeEncounter'
+
+// The older wildlife registry ignores the notice distance. The land
+// animal build uses it to keep the camera with a waiting visitor.
+type SingerVisitor = (x: number, y: number, z: number, radius: number, buffer: number,
+  id: string, label: string, admirable: boolean, notices: number) => void
 
 interface WordSite {
   yaw: number
@@ -117,8 +122,10 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
   // The bones move only when drawn. Bots and a stationary visitor still
   // need the live position when the camera is looking from elsewhere.
   let liveX = x, liveZ = z, floor = y
-  const unregister = registerWildlifeSource(visit => {
-    if (faunaRange.value > 0) visit(liveX,floor+1.5,liveZ,1.15,5.4,'fire-chime','Chime',true)
+  // Search can find the planned place before the first draw. Once
+  // walking, the same entry follows the singer even beyond sight.
+  const unregister = registerWildlifeSource((visit: SingerVisitor) => {
+    if (faunaRange.value > 0) visit(liveX,floor+1.5,liveZ,1.15,5.4,'fire-chime','Chime',true,CHIME_NOTICE)
   })
   let last = NaN, room = NaN, disposed = false, audible = false
   function update(seconds: number) {
@@ -170,5 +177,18 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
     object.removeFromParent()
     singer.dispose()
   }
-  return { update, dispose, place, singer }
+  // The cast asks about the unvisited world when planning a first
+  // encounter. Leave both walking lanes free of the visitor's vehicle.
+  function whereabouts(animal: string) {
+    if (disposed || (animal !== 'chime' && animal !== 'fire-chime')) return
+    return { x,y,z,hx:c,hz:-s,tall:3.218,about: () => {
+      const way = [{x,z}]
+      for (let i = 1; i <= 6; i++) {
+        const d = i*CHIME_STEP
+        way.push({x:x+d*c,z:z-d*s},{x:x+d*s,z:z+d*c})
+      }
+      return { home:x, way }
+    } }
+  }
+  return { update, dispose, place, singer, whereabouts }
 }

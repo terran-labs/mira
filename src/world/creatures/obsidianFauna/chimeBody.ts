@@ -287,7 +287,8 @@ export function chimeBody(ctx: Coat, b: ChimeBones) {
       [x-.003,u-.038,s*(span-.003),.08,.068],[x-.009,u-.078,z,.081,.073],
       [x-.023,u-.139,z,.074,.066],[x-.036,u-.29,z,.061,.053],
       [x-.012,elbow+.207,z,.055,.046],[x-.004,elbow+.114,z,.053,.047],
-      [x,elbow+.058,z,.06,.055],[x,elbow,z,.062,.058],
+      // Round the outside of the bend without filling the inner crook.
+      [x,elbow+.058,z,.06,.055],[x-.006,elbow,z,.068,.058],
       [x,elbow-.058,z,.061,.055],[x+.002,elbow-.114,z,.061,.05],
       [x+.003,elbow-.226,z,.064,.047],[x+.004,wrist+.133,z,.033,.029],
       [x,wrist,z,.039,.033],[x,wrist-.054,z,.056,.031]],

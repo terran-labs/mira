@@ -8,6 +8,9 @@ import { isBotId } from '../../../../shared/protocol'
 import { wrapCoord, wrapDistance } from '../../../../shared/wrap'
 import { creatureRoom, takeCreatureEvent } from '../events'
 
+/** The first turn of the head precedes the closer, sung reply. */
+export const CHIME_NOTICE = 16
+
 export interface ChimeCue {
   breathAt: number
   noteAt: number
@@ -136,7 +139,7 @@ export function chimeEncounter(beat: number, home: Home = {x:0,z:0,yaw:0,size:20
     }
     const dt = Number.isFinite(last) ? Math.max(0,now-last) : 0
     last = now
-    let guest: ChimeVisitor | undefined, nearest = 16, danger = Infinity
+    let guest: ChimeVisitor | undefined, nearest = CHIME_NOTICE, danger = Infinity
     let yieldSide = false, occupied = false
     for (const v of visitors) {
       const d = Math.hypot(v.x,v.z)
@@ -157,7 +160,7 @@ export function chimeEncounter(beat: number, home: Home = {x:0,z:0,yaw:0,size:20
       yieldSide = Math.abs(v.vx) > Math.abs(v.vz)
     }
 
-    const attention = guest ? ease((16-nearest)/5) : 0
+    const attention = guest ? ease((CHIME_NOTICE-nearest)/5) : 0
     const turn = guest ? guest.z/Math.max(1,nearest) : 0
     look += (turn*attention-look)*(1-Math.exp(-dt*2.7))
     listening += (attention-listening)*(1-Math.exp(-dt*1.95))
