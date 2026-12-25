@@ -9,6 +9,7 @@ import {
   normalWorld,
   positionWorld,
   sin,
+  smoothstep,
   texture,
   uniform,
   uv,
@@ -203,18 +204,19 @@ export function fireSurface(map: T.Texture, mobile: boolean, sun: T.Vector3) {
   const tex = texture(map, uv())
   const view = cameraPosition.sub(positionWorld).normalize()
   const rim = float(1).sub(normalWorld.dot(view).abs()).max(0).pow(2)
-  const through = view.negate().dot(uniform(sun)).max(0).pow(3)
+  const toSun = uniform(sun)
+  const through = view.negate().dot(toSun).max(0).pow(3)
   const clock = uniform(0)
   const pulse = sin(clock.mul(1.6).add(positionWorld.x.mul(0.35)))
     .mul(0.14)
     .add(0.94)
-  // Daylight coming through a leaf. It fades out with the sun: at night the leaf keeps its own dark
-  // colour, and only the hot parts below give light.
+  // Daylight coming through a leaf. It stays until the sun touches the horizon and is gone when dusk
+  // ends: at night the leaf keeps its own dark colour, and only the hot parts below give light.
   const light = through
     .mul(0.43)
     .add(rim.mul(0.14))
     .add(0.035)
-    .mul(dusk.oneMinus())
+    .mul(smoothstep(-0.06, 0, toSun.y))
   const scatter = tex.rgb
     .mul(vec3(1, 0.57, 0.19))
     .mul(leaf)
