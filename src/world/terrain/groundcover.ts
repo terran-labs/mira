@@ -48,7 +48,7 @@ import { defineParam, params, worldLavaAltitude } from '../../../shared/params'
 import { nearestImage, wrapCoord, wrapDelta } from '../../../shared/wrap'
 import type { System } from '../../core/Game'
 import { markStaticCurveTree } from '../curve'
-import { FLORA, type Ground, type LayerSpec, type Plant, type PlantShape, matchFarShape, setTint, unit } from './flora'
+import { FLORA, type Ground, type LayerSpec, type Plant, type PlantShape, SWAP_IN, SWAP_IN_BELOW, SWAP_OUT, matchFarShape, setTint, swapShape, unit } from './flora'
 import { lavaSurfaceAt, riverStripAt } from './lava'
 import { BANK_RISE, RIVER_MARGIN } from '../water/riverBed'
 import { bankAllowsPlant, bankMarginNow } from './lavaBanks'
@@ -112,9 +112,10 @@ export const MAX_PLANT_HEIGHT = 0.6
 
 /** The highest point of a plant shape at scale 1, in metres. */
 export function plantTop(geometry: THREE.BufferGeometry): number {
-  const p = geometry.getAttribute('position')
+  const p = geometry.getAttribute('position'), mark = geometry.getAttribute('aShape')
   let top = 0
-  for (let i = 0; i < p.count; i++) top = Math.max(top, p.getY(i))
+  // A far copy carried inside the shape (swapShape) does not decide how tall the plant may grow.
+  for (let i = 0; i < p.count; i++) if (!mark || mark.getZ(i) >= SWAP_IN_BELOW) top = Math.max(top, p.getY(i))
   return top
 }
 
@@ -151,7 +152,8 @@ export function layerShapes(spec: LayerSpec): PlantShape[] {
   const shapes = spec.shapes ?? [{ geometry: spec.geometry, far: spec.far }]
   // A far shape shows the colour and cover of its full shape, so a plant does not darken where it changes (#1035).
   for (const shape of shapes) if (shape.far) matchFarShape(shape.geometry, shape.far)
-  return shapes
+  // And the full shape becomes it on the way out, so the change itself cannot be seen.
+  return shapes.map((shape) => ({ geometry: swapShape(shape.geometry, shape.far), far: shape.far }))
 }
 
 /** Flower pockets: the wavelength in metres of the noise that gathers a meadow's flowers (Ground.pocket). */
@@ -464,6 +466,22 @@ export function grassDetailEnd(near: number): number {
   return Math.max(0, near * LOD_MIN_FACTOR - LOD_MARGIN - BLOCK * SHADE_SPACING)
 }
 const detailEnd = uniform(grassDetailEnd(LOD_NEAR)).setGroup(renderGroup)
+/**
+ * A layer whose near shapes carry their far one (swapShape) is sorted into near and far again after this many metres
+ * of travel. A plant drawn far can come this much closer before it is drawn near again, plus what the camera covers in
+ * the frame or two a sort may wait, so every plant is wholly its far shape `SWAP_LEAD` metres inside its own limit.
+ */
+const SWAP_STEP = 3.2
+const SWAP_LEAD = SWAP_STEP + 0.8
+/** The share of the way to that distance at which a plant begins to change. */
+const SWAP_FROM = 0.6
+const swapNear = uniform(LOD_NEAR).setGroup(renderGroup)
+/** Where the plant turned by `yaw` radians is wholly its far shape, in metres from the eye. The shader's own sum, for tests. */
+export function swapEnd(near: number, yaw: number): number {
+  return near * lodMultiple(yaw) - SWAP_LEAD
+}
+/** Each plant's own share of the detail distance, LOD_MIN_FACTOR to 1.2, from its turn. */
+const lodMultiple = (yaw: number): number => LOD_MIN_FACTOR + 0.4 * ((yaw * 2.17) % 1)
 
 /**
  * The budget as this device's own settings (client scope, never shared), so the graphics
@@ -1177,6 +1195,8 @@ class Layer {
   private readonly slotLodMul: Float32Array
   /** Alpine treadmill slots remember near (1) or far (2) until replanted. */
   private readonly slotLod: Uint8Array | null
+  /** Whether a near shape carries its far one (swapShape), so the layer is sorted again every SWAP_STEP metres. */
+  private readonly swaps: boolean
   private activeCount = 0
   /** Some slot was replanted since the instances were last written. */
   private dirty = false
@@ -1278,7 +1298,9 @@ class Layer {
     this.hasFar = this.batches.some((b) => b.far)
     this.slotShape = new Uint8Array(count)
     this.slotLodMul = new Float32Array(count)
-    this.slotLod = glacial && this.hasFar ? new Uint8Array(count) : null
+    this.swaps = this.batches.some((b) => b.far && b.near.shape.getAttribute('aShape').getZ(0) < -2)
+    // A plant that is already its far shape where it swaps may swap back and forth unseen.
+    this.slotLod = glacial && this.hasFar && !this.swaps ? new Uint8Array(count) : null
     this.cellX = new Int32Array(count)
     this.cellZ = new Int32Array(count)
     this.queue = new Int32Array(count)
@@ -1472,10 +1494,10 @@ class Layer {
     // left out as too far away may have come into reach, and a camera faster than the
     // budget (a low jet) never finishes a lap but still sees what has been replanted.
     const movedDx = camX - this.drawnX, movedDz = camZ - this.drawnZ
-    // Keep wide-block layers (wildflowers, 12.8 m margin) stepping every 6.4 m for LOD swaps,
-    // while aligning dense grass (6.4 m margin, 9.6 m randomized LOD transition band) with its
-    // 6.4 m treadmill block so driving does not trigger an extra full buffer re-sort & upload every 3.2 m.
-    const step = this.hasFar ? Math.min(this.margin, Math.max(this.margin * 0.5, 6.4)) : this.margin
+    // A layer that carries its far shapes inside its near ones is sorted every SWAP_STEP metres, so a plant
+    // keeps its full shape almost as far as the level allows (#1035). Alpine's lake grass, whose far shape is its
+    // near one's first blades, keeps to its 6.4 m treadmill block and spares the extra sort and upload.
+    const step = this.swaps ? Math.min(this.margin, SWAP_STEP) : this.hasFar ? Math.min(this.margin, Math.max(this.margin * 0.5, 6.4)) : this.margin
     if (!(done && this.dirty) && movedDx * movedDx + movedDz * movedDz < step * step) return false
     // Once a layer has completed its initial fill, stagger extra layers' compact() passes
     // across frames when the shared frame deadline has already elapsed (#408). Always let
@@ -2264,7 +2286,7 @@ class Layer {
     const P = this.slotParam
     const yaw = unit(h, 5) * Math.PI * 2
     P[s * 4] = yaw
-    const lodMul = LOD_MIN_FACTOR + 0.4 * ((yaw * 2.17) % 1)
+    const lodMul = lodMultiple(yaw)
     this.slotLodMul[s] = lodMul
     if (this.slotLod) this.slotLod[s] = 0
     // Soft cap: small plants keep their size, tall ones are pressed under the limit
@@ -2439,7 +2461,9 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
   const { origin, param, plantTint, groundAttr, local, baseColor, shape, trackFoot } = inputs
   const sway = shape.x
   const tintMix = shape.y
-  const glow = shape.z
+  const mark = shape.z
+  /** The glow without its mark (SWAP_OUT, SWAP_IN); below 0 on an extra blade of a shape that is its far form's superset. */
+  const glow = select(mark.lessThan(SWAP_IN_BELOW), mark.sub(SWAP_IN), select(mark.lessThan(-2), mark.sub(SWAP_OUT), mark))
   const own = shape.w
 
   // Thin out with distance plant by plant: each one (picked by its random turn) vanishes
@@ -2468,8 +2492,16 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
         })
         // All three vertices of a detail blade carry the same negative glow marker.
         // Shrink them together at the plant origin using the current eye distance.
-        If(glow.lessThan(0), () => {
-          sz.mulAssign(hermite(detailEnd.sub(d), 0, 1 / 5))
+        If(mark.lessThan(0), () => {
+          If(mark.lessThan(-2), () => {
+            // 0 where the plant begins to change, 1 where it is wholly its far shape. The far copy grows
+            // first, then the full shape goes, both toward the plant's foot.
+            const end = swapNear.mul(fract(param.x.mul(2.17)).mul(0.4).add(LOD_MIN_FACTOR)).sub(SWAP_LEAD).max(0.01)
+            const t = d.div(end).sub(SWAP_FROM).div(1 - SWAP_FROM).toVar()
+            sz.mulAssign(select(mark.lessThan(SWAP_IN_BELOW), hermite(t, 0, 2), invHermite(t, 0.5, 2)))
+          }).Else(() => {
+            sz.mulAssign(hermite(detailEnd.sub(d), 0, 1 / 5))
+          })
         })
         out.assign(vec2(sz, d))
       })
@@ -3148,6 +3180,7 @@ export class GroundCover implements System {
     invReachScale.value = 1 / reachScale.value
     lodNear = detailNear
     detailEnd.value = grassDetailEnd(detailNear)
+    swapNear.value = detailNear
     this.group.visible = density > 0
     if (!bend) { for (const b of benders) b.value.w = 0; anyBender.value = 0; swishTop.value = 0; swishBend.value = 0 }
     if (replant) { if (!this.replant()) this.rebuild() }

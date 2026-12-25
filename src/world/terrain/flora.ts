@@ -209,11 +209,21 @@ export class Builder {
 
 const C = (hex: number) => new THREE.Color(hex)
 
-/** Area times how much of its own colour a shape shows (aShape.w), and that colour's mean. */
+/**
+ * Marks on a vertex's glow (aShape.z), added to it: `OUT` on a full shape's own triangles, `IN` on the copy of its
+ * far shape carried inside it (swapShape). The shader takes the mark off again. A glow is 0..1, and -1 alone marks an
+ * extra blade of a shape whose far form is its first blades.
+ */
+export const SWAP_OUT = -4, SWAP_IN = -8
+/** Below this a glow carries `SWAP_IN`: the triangle belongs to the far shape. */
+export const SWAP_IN_BELOW = -6
+
+/** Area times how much of its own colour a shape shows (aShape.w), and that colour's mean. A far copy inside it is left out. */
 export function shapeMass(g: THREE.BufferGeometry): { mass: number; r: number; g: number; b: number } {
   const pos = g.getAttribute('position'), col = g.getAttribute('color'), shape = g.getAttribute('aShape')
   let mass = 0, r = 0, gr = 0, b = 0
   for (let i = 0; i + 2 < pos.count; i += 3) {
+    if (shape.getZ(i) < SWAP_IN_BELOW) continue
     const ux = pos.getX(i + 1) - pos.getX(i), uy = pos.getY(i + 1) - pos.getY(i), uz = pos.getZ(i + 1) - pos.getZ(i)
     const vx = pos.getX(i + 2) - pos.getX(i), vy = pos.getY(i + 2) - pos.getY(i), vz = pos.getZ(i + 2) - pos.getZ(i)
     const area = 0.5 * Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx)
@@ -224,6 +234,50 @@ export function shapeMass(g: THREE.BufferGeometry): { mass: number; r: number; g
   }
   const inv = mass > 0 ? 1 / mass : 0
   return { mass, r: r * inv, g: gr * inv, b: b * inv }
+}
+
+/** Whether `far` is the first triangles of `near`. */
+function startsWith(near: THREE.BufferGeometry, far: THREE.BufferGeometry): boolean {
+  const np = near.getAttribute('position'), fp = far.getAttribute('position')
+  if (fp.count > np.count) return false
+  for (let i = 0; i < fp.count; i++) {
+    if (Math.abs(fp.getX(i) - np.getX(i)) + Math.abs(fp.getY(i) - np.getY(i)) + Math.abs(fp.getZ(i) - np.getZ(i)) >= 1e-6) return false
+  }
+  return true
+}
+
+const swapped = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>()
+/**
+ * The full shape with its far shape inside it, so a plant changes gradually as the camera leaves it and is already the
+ * far shape, vertex for vertex, where the far batch takes over (#1035, the owner on 24 December 2026: "your darker
+ * grass is still popping in and out"). Plants are sorted into near and far only every few metres of travel, so before
+ * this a whole strip of ferns, flowers and grass changed shape in one frame, several times a second at driving speed.
+ *
+ * Near the camera the copy has no size. On the way out it grows inside the plant while the full shape still stands,
+ * then the full shape shrinks away behind it, so the plant never thins in between (sizeDist in groundcover.ts).
+ * Returns `near` itself where there is no far shape, or where the far shape is the near one's first blades.
+ */
+export function swapShape(near: THREE.BufferGeometry, far: THREE.BufferGeometry | undefined): THREE.BufferGeometry {
+  if (!far || far === near || startsWith(near, far)) return near
+  let g = swapped.get(near)
+  if (g) return g
+  g = new THREE.InstancedBufferGeometry()
+  g.name = near.name
+  const parts = [near, far], count = near.getAttribute('position').count + far.getAttribute('position').count
+  for (const key of ['position', 'color', 'aShape']) {
+    const size = Math.max(...parts.map((p) => p.getAttribute(key).itemSize)), out = new Float32Array(count * size)
+    let at = 0
+    for (const p of parts) {
+      const a = p.getAttribute(key)
+      for (let i = 0; i < a.count; i++, at += size) {
+        for (let k = 0; k < a.itemSize; k++) out[at + k] = a.getComponent(i, k)
+        if (key === 'aShape') out[at + 2] += p === near ? SWAP_OUT : SWAP_IN
+      }
+    }
+    g.setAttribute(key, new THREE.Float32BufferAttribute(out, size))
+  }
+  swapped.set(near, g)
+  return g
 }
 
 const matchedFar = new WeakSet<THREE.BufferGeometry>()
@@ -240,14 +294,7 @@ const matchedFar = new WeakSet<THREE.BufferGeometry>()
 export function matchFarShape(near: THREE.BufferGeometry, far: THREE.BufferGeometry): void {
   if (far === near || matchedFar.has(far)) return
   matchedFar.add(far)
-  const np = near.getAttribute('position'), fp = far.getAttribute('position')
-  if (fp.count <= np.count) {
-    let prefix = true
-    for (let i = 0; i < fp.count && prefix; i++) {
-      prefix = Math.abs(fp.getX(i) - np.getX(i)) + Math.abs(fp.getY(i) - np.getY(i)) + Math.abs(fp.getZ(i) - np.getZ(i)) < 1e-6
-    }
-    if (prefix) return
-  }
+  if (startsWith(near, far)) return
   const a = shapeMass(near), b = shapeMass(far)
   if (!(a.mass > 0) || !(b.mass > 0)) return
   const cover = Math.min(1, a.mass / b.mass)
