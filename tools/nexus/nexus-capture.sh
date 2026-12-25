@@ -91,12 +91,13 @@ if [ "$SERVER" != none ]; then
     say "the room server on port $MIRA_ROOM_PORT is silent after $ROOM_WAIT_S s, so the server starts once more. What ran:"; kin "$SERVER_PID" | cut -c1-200
     OLD=$SERVER_PID; SERVER_PID=""; killtree "$OLD"  # cleared first: finish waits for it without a limit
     for _ in $(seq 20); do kill -0 "$OLD" 2>/dev/null || break; sleep 0.5; done
-    ! kill -0 "$OLD" 2>/dev/null || die "NO ROOM SERVER on port $MIRA_ROOM_PORT, and the server $OLD does not end. The capture did not start: this says nothing about the commit"
+    # Ours, started above: left running it would lose its checkout under its feet and stay for good.
+    ! kill -0 "$OLD" 2>/dev/null || { kill -9 "$OLD"; die "NO ROOM SERVER on port $MIRA_ROOM_PORT, and the server $OLD did not end when asked. The capture did not start: this says nothing about the commit"; }
     serve
     room "$ROOM_LAST_S" || {
       RAN="$(kin "$SERVER_PID")"; cut -c1-200 <<< "$RAN"; tail -20 "$NEXUS_OUT/server.log"
       # One that hangs is still there and has said nothing. One that a commit broke has ended, and its error is in the lines above.
-      ! grep -q 'server/dev.ts' <<< "$RAN" || die "NO ROOM SERVER on port $MIRA_ROOM_PORT, twice, though it still runs. The capture did not start: this says nothing about the commit"
+      ! grep -q 'server/dev.ts' <<< "$RAN" || die "NO ROOM SERVER on port $MIRA_ROOM_PORT, twice, though it still runs. The capture did not start. Most likely the machine: a commit would show as processor time in the third column above"
       die "THE ROOM SERVER ENDED BY ITSELF, twice, and the capture did not start. Its last lines are above: the commit is the likely cause"
     }
     say "the room server answers at the second try"

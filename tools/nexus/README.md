@@ -46,7 +46,8 @@ Run such a check with the installed Google Chrome.
 Three times on 24 December 2026 it never did and printed nothing, and one of those captures waited 150 seconds for a page
 that had no room. Now a silent one is started once more after 20 seconds, and a second silence of 60 ends the job:
 
-- `NO ROOM SERVER`: it runs and does not answer. That is the machine's fault and says nothing about the commit: add the job again.
+- `NO ROOM SERVER`: it runs and does not answer. Most likely the machine's fault: add the job again. A commit that loops while
+  it loads looks the same, but its processes show processor time in the lines above.
 - `THE ROOM SERVER ENDED BY ITSELF`: its error is in the lines above. The commit is the likely cause: read them before you add it again.
 
 A capture with `--server` of its own, and a commit whose `vite.config.ts` does not name `MIRA_ROOM_PORT` (before 22 November
@@ -66,6 +67,11 @@ put a speaking name in the folder, not in the file. The Mac's disk is cleared by
 archive matches nothing there (#1063):
 
     mkdir -p .runtime/nexus/<what it shows> && scp nexus:mira-queue/results/<id>.tgz .runtime/nexus/<what it shows>/
+
+**A capture's folder stays six hours.** After that `~/mira-out/<name>` goes, once its archive holds every file of it, byte for
+byte. It stays while a waiting or running job names it, and when somebody has put a file of their own in it. The archive
+stays. `~/mira-queue/tidied.tsv` says which archive has a folder that is gone, and `nexus-tidy.py` how to unpack it: do that
+in the command of a job that compares with an old picture. Held by `tests/tidy.sh`.
 
 **Pushed a new tip?** Add the job again under the same name and do not `drop` the old one: on the same branch the new one
 replaces it and takes its place. Under another name use `--replaces <id>`: same thread, same issue, same kind. One rule for

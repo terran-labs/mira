@@ -34,7 +34,7 @@ is 'a late one is waited for' "$(cat "$H/late.got")" '0 with a room 1'
 is 'a silent one gets a second start' "$(cat "$H/second.got")" '0 with a room 2'
 is 'and the log says so' "$(grep -c 'silent after 4 s, so the server starts once more' "$H/second.said")" 1
 is 'two silences end the job before the capture' "$(cat "$H/silent.got")" '2 never 2'
-is 'with the reason' "$(grep -c 'ERROR: NO ROOM SERVER on port [0-9]*, twice, though it still runs. The capture did not start: this says nothing about the commit' "$H/silent.said")" 1
+is 'with the reason' "$(grep -c 'ERROR: NO ROOM SERVER on port [0-9]*, twice, though it still runs. The capture did not start. Most likely the machine' "$H/silent.said")" 1
 is 'and with what hung' "$(grep -c 'setInterval' "$H/silent.said")" 2
 is 'soon' "$([ "$TOOK" -lt 25 ] && echo yes || echo "$TOOK s")" yes
 is 'one that ends by itself stops the job too' "$(cat "$H/broken.got")" '2 never 2'

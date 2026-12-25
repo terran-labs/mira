@@ -172,6 +172,7 @@ LOAD_LIMIT = float(os.environ.get('NEXUS_LOAD_LIMIT') or 2 * os.cpu_count())
 # workers at low priority: the coordinator's ruling of 24 December 2026, for that suite and for nothing else. For one
 # that was not named, `wait` ends then with the reason, so that somebody decides.
 RELEASE_WAITS_S = float(os.environ.get('NEXUS_RELEASE_WAITS_S') or 900)
+TIDY_EVERY_S = float(os.environ.get('NEXUS_TIDY_EVERY_S') or 1800)  # how often nexus-tidy.py removes capture folders whose archive holds them
 GATE = ROOT / 'gate'  # what holds the line now and since when, written by the worker for `list`
 EMPTIES = ROOT / 'empties'  # the same for a job that is to run alone and waits for the others to end
 HELD = ROOT / 'held'  # written when a night cost run begins to hold the line, so that a new worker keeps to HOLD_EVERY_S too
@@ -1251,6 +1252,7 @@ def work(hours, memory):
     aside, over = {}, 0  # cost runs that stood aside, and how many of our jobs have ended
     hold, held_at = None, HELD.stat().st_mtime if HELD.exists() else 0  # the cost run that holds the line now, and when one last began to
     emptying = None  # since when the box is emptied for a job that is to run alone
+    tidy, tidied = None, 0  # nexus-tidy.py, and when it last began
     gate = None  # since when nothing starts because of the load
     for s in (signal.SIGTERM, signal.SIGINT):
         signal.signal(s, lambda sig, _f: stopping.append(sig))
@@ -1326,6 +1328,10 @@ def work(hours, memory):
         if not ending and time.time() - looked > 10:
             orphans(lost)
             looked = time.time()
+            if tidy and tidy.poll() is None or time.time() - tidied < TIDY_EVERY_S or hold or emptying or any(alone(j) for j in jobs(RUNNING) if 'type' in j):
+                pass  # it is at work, has been, or a measurement has the machine to itself
+            elif (RUNNER / 'nexus-tidy.py').exists():
+                tidied, tidy = time.time(), subprocess.Popen(['nice', '-n', '15', sys.executable, '-I', str(RUNNER / 'nexus-tidy.py')], stdin=subprocess.DEVNULL, stderr=subprocess.STDOUT)
         if not ending:
             box.look()
             now = [j for j in jobs(RUNNING) if 'type' in j and not j.get('host')]  # another worker's too, while it finishes
