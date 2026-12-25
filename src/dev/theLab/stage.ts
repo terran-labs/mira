@@ -135,6 +135,8 @@ export class Stage {
       const light = (yaw: number) => {
         const night = studioNight.value = dark()
         haze(night, fog.color)
+        // The game says here how far its lamps are up: what glows or breathes with them follows the light chosen for the stand.
+        if (model.dry) scene.userData.headlightLevel = Number(night)
         // Dry animals have only the studio's lamps to be seen by; at night those go down to moonlight.
         const out = studioUnlit.value = Boolean(model.unlit), lamps = out ? LAMPS.out : night && model.dry ? LAMPS.night : LAMPS.day
         sky.intensity = lamps.sky; key.intensity = lamps.key; rim.intensity = lamps.rim
