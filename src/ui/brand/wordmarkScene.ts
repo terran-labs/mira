@@ -276,8 +276,11 @@ export function wordmarkGlobeWipe(mark: WordmarkBox, discs: readonly WordmarkDis
     const dy = Math.max(mark.y - disc.y, 0, disc.y - mark.y - height)
     clearance = Math.min(clearance, Math.hypot(dx, dy) - disc.radius)
   }
-  return hermiteJs(clearance, 0, 1 / Math.max(1, mark.height * 0.45))
+  return hermiteJs(clearance, 0, 1 / Math.max(1, mark.height * MARK_GLOBE_CLEARANCE))
 }
+
+/** The clear space the name wants above a globe, as a share of its own height: less starts its dissolve. */
+export const MARK_GLOBE_CLEARANCE = 0.45
 
 /** Local Y of the original plane dissolve's frontier, including the field's outer glow. */
 export function wordmarkDissolveFront(wipe: number): number {

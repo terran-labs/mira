@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
-import { LOBBY_MARK_PLANE_APPROACH, lobbyMarkPlaneHeight, planeDissolveAtHeight, poseView } from '../../src/ui/brand/wordmarkScene'
+import { LOBBY_MARK_PLANE_APPROACH, lobbyMarkPlaneHeight, MARK_GLOBE_CLEARANCE, placeWordmark, planeDissolveAtHeight, poseView, raisePlacement } from '../../src/ui/brand/wordmarkScene'
 import { params } from '../../shared/params'
 import { detailsPanShare, lobbyDetailsBalancePan, lobbyDetailsPan, lobbyDetailsWordmarkY, lobbyZoom, lobbyZoomPortrait, selectSeatAngle, selectSeatOther, selectSeatSpeed, selectYawMax } from '../../src/ui/galaxy/cameraRest'
-import { orbitGapTaper, orbitInnerRadius, orbitMinGap, orbitOuterTightness, ringGap, ringInnerRadius, ringMoonRoom, ringTaper, ringTilt } from '../../src/ui/galaxy/orbitSpacing'
+import { orbitGapTaper, orbitInnerRadius, orbitMinGap, orbitOuterTightness, ringGap, ringInnerGap, ringInnerRadius, ringMoonRoom, ringTaper, ringTilt } from '../../src/ui/galaxy/orbitSpacing'
 import { LOBBY_ORBIT_PERIOD } from '../../src/ui/galaxy/motionStudy'
-import { arrivalPose, balanceLobbyMoonLanes, bodyOf, Galaxy, LOBBY_FOLLOW_RATE, lobbyBannerFit, lobbyDrawnPositions, lobbyOrbitTransform, chooseLobbyOverviewPose, compactLandscapeSky, compressLobbyOrbitPoint, chooseFollowHeading, fitDistance, followHeadingSearch, GALAXY_MAX, LOBBY_FOLLOW_MAX_PITCH, LOBBY_PAIR_MIN_GAP, lobbyLapPairGap, LobbyOrbitMotion, LobbyOverviewOffsets, lobbyBannerFrame, lobbyOrbitExtent, lobbyOrbitWidthCompression, openingDistance, orbitalPaths, orbitLayout, orbitShape, overviewProjection, pickLobbyTarget, portraitLobbyArrival, selectedWorldPose, separateLobbyDiscs, shortLandscapeOrbitView, worldRadius, type OrbitBody, type OrbitPlace } from '../../src/ui/galaxy/Galaxy'
+import { arrivalPose, balanceLobbyMoonLanes, bodyOf, Galaxy, LOBBY_FOLLOW_RATE, lobbyBannerFit, lobbyDrawnPositions, lobbyOrbitTransform, chooseLobbyOverviewPose, compactLandscapeSky, compressLobbyOrbitPoint, chooseFollowHeading, fitDistance, followHeadingSearch, GALAXY_MAX, LOBBY_FOLLOW_MAX_PITCH, LOBBY_PAIR_MIN_GAP, lobbyLapGaps, LobbyOrbitMotion, LobbyOverviewOffsets, lobbyBannerFrame, lobbyOrbitExtent, lobbyOrbitWidthCompression, openingDistance, orbitalPaths, orbitLayout, orbitShape, overviewProjection, pickLobbyTarget, portraitLobbyArrival, selectedWorldPose, separateLobbyDiscs, shortLandscapeOrbitView, worldRadius, type OrbitBody, type OrbitPlace } from '../../src/ui/galaxy/Galaxy'
 import { captionBlocked, captionOptions } from '../../src/ui/galaxy/labels'
 import { lobbyOrbitPlanets, ORDINARY_BODY, PLANETS } from '../../src/world/planets'
 
@@ -887,16 +887,24 @@ describe('galaxy layout', () => {
     { name: 'short landscape', width: 844, height: 390, landscape: true, squeeze: false },
   ]
 
-  it.each(lapViewports)('keeps unrelated globes apart over the whole lap in the $name overview', vp => {
-    const bodies = lapBodies(), start = 1_797_444_000
+  // #1073: nor may any world cross the Sun's disc, in front of it or behind: seen from the lobby's
+  // usual low tilt the innermost ones did, so the view is chosen for the whole lap. When the lobby
+  // is opened decides where the worlds stand and so which view it takes: twelve moments of a lap.
+  it.each(lapViewports)('keeps unrelated globes apart and every globe off the Sun over the whole lap in the $name overview', vp => {
+    const bodies = lapBodies()
     const frame = [0.5, 0.5, 1] as const
     const viewport = { width: vp.width, height: vp.height, frame, landscape: vp.landscape, squeeze: vp.squeeze,
       bounds: { left: 12, right: vp.width - 12, top: 8, bottom: vp.height - 24 }, blockers: [] }
     const home = arrivalPose(bodies, vp.width, vp.height)
-    const pose = chooseLobbyOverviewPose(orbitLayout(bodies, start, false, 'lobby-display'), home, viewport, lap(bodies, start, 24))
-    // Independent and denser than the solver: 120 moments of the lap at 32 headings.
-    const gap = lobbyLapPairGap(lap(bodies, start, 120), pose.pitch, pose.distance, pose.yaw, viewport, 32)
-    expect(gap, `${vp.name}: pitch ${pose.pitch.toFixed(2)}, zoom ${(pose.distance / home.distance).toFixed(2)}`).toBeGreaterThan(0)
+    for (let k = 0; k < 12; k++) {
+      const start = 1_797_444_000 + LOBBY_ORBIT_PERIOD * k / 12
+      const pose = chooseLobbyOverviewPose(orbitLayout(bodies, start, false, 'lobby-display'), home, viewport, lap(bodies, start, 24))
+      // Independent and denser than the solver: 120 moments of the lap at 32 headings.
+      const gaps = lobbyLapGaps(lap(bodies, start, 120), pose.pitch, pose.distance, pose.yaw, viewport, 32)
+      const view = `${vp.name}, arrival ${k}: pitch ${pose.pitch.toFixed(2)}, zoom ${(pose.distance / home.distance).toFixed(2)}`
+      expect(gaps.pair, `two globes, ${view}`).toBeGreaterThan(0)
+      expect(gaps.sun, `a globe and the Sun, ${view}`).toBeGreaterThan(0)
+    }
   })
 
 
@@ -912,7 +920,7 @@ describe('galaxy layout', () => {
     // lane list written here.
     const live = lobbyOrbitPlanets()
     const rosters = [live, ...PLANETS.filter(recipe => !live.includes(recipe)).map(returned => PLANETS.filter(recipe => live.includes(recipe) || recipe === returned))]
-    const settings = [ringInnerRadius, ringGap, ringTaper, ringMoonRoom, ringTilt]
+    const settings = [ringInnerRadius, ringInnerGap, ringGap, ringTaper, ringMoonRoom, ringTilt]
     const originals = settings.map(setting => setting.value)
     try {
       for (const roster of rosters) {
@@ -1247,9 +1255,9 @@ describe('galaxy layout', () => {
   // everything the view will show, and held.
   it.each([['phone Tropic', tropicTap], ['desktop Alpine', alpineTap]])('holds one reach for the centring through the turn and a lap, and no world leaves it: %s', (_, c) => {
     const { g, frame } = followRig(c)
-    const bodies = followBodies(), index = bodies.findIndex(body => body.id === c.id), ms = 100
-    // The tap, as frameSelection records it: the headings this card's view will pass through.
-    g['seatSweep'] = g['seatSweepNow'](index)
+    const bodies = followBodies(), ms = 100
+    // The tap, as frameSelection records it: this card takes its world to a seat.
+    g['seatOpen'] = true
     g['pointers'].clear()
     let t = 0
     while (t < 40_000 && (g['followPending'] || g['returnTo'])) { frame(ms); t += ms }
@@ -1278,6 +1286,36 @@ describe('galaxy layout', () => {
     // pixel or two between them: far inside the room the card keeps under a globe for its name.
     expect(worstAbove).toBeLessThanOrEqual(3)
     expect(worstBelow).toBeLessThanOrEqual(3)
+  })
+
+  // #1030: on a 2560 px window the wordmark came apart and back with a card open, each time the
+  // farthest world rose a few pixels on its tilted ring and came within the name's clear space.
+  it('stands the name clear of every seated world, or as high as the card leaves room for', () => {
+    const { g } = followRig(alpineTap)
+    g['seatOpen'] = true
+    const pose = g['selectionPose'] as { pitch: number; distance: number }
+    const view = poseView({ yaw: g['yaw'], pitch: pose.pitch, reach: pose.distance, target: [0, 0, 0] }, 0.62)
+    const sunY = overviewProjection(view, { width: alpineTap.w, height: alpineTap.h, frame: [0.5, 0.5, 1] }).sun.y
+    const reach = g['seatedReach'](1, 1) as { above: number; below: number }
+    const markFrame = { mode: 7, screen: { x: 0, y: 0, unit: 0.3 }, system: 9, correction: 0 }
+    const box = (rise: number) => g['projectMarkBox'](raisePlacement(placeWordmark(7, view, markFrame.screen, markFrame.system), rise), view)
+    let lifted = 0, capped = 0, left = 0
+    for (let rise = 0; rise < 6; rise += 0.25) for (const cardTop of [400, 440, 2000]) {
+      Object.assign(g, { markFrame, overviewMarkRise: rise, markSamples: new Float64Array(36) })
+      const lift = g['seatMarkLift'](1, 0, cardTop) as number, at = `rise ${rise}, card at ${cardTop}`
+      const before = box(rise), after = box(rise + lift)
+      const gap = (b: typeof before) => sunY - (b.y + b.height) - reach.above, wanted = (b: typeof before) => b.height * MARK_GLOBE_CLEARANCE
+      // The whole column still fits: the top inset, the name, the Sun, the worlds and the card.
+      const column = (b: typeof before) => sunY - b.y + reach.below
+      expect(lift, at).toBeGreaterThanOrEqual(0)
+      if (gap(before) >= wanted(before)) { expect(lift, at).toBe(0); left++; continue }
+      if (gap(after) >= wanted(after) - 2) lifted++
+      else { expect(column(after), at).toBeGreaterThan(cardTop - 80); capped++ }
+      if (lift > 0) expect(column(after), at).toBeLessThan(cardTop)
+    }
+    expect(lifted, 'never had to lift the name').toBeGreaterThan(0)
+    expect(capped, 'never ran out of room').toBeGreaterThan(0)
+    expect(left, 'never left a clear name alone').toBeGreaterThan(0)
   })
 
   it('keeps the one small turn budget when the seat is turned off on the registry', () => {
