@@ -20,12 +20,12 @@ const sizes = [
 const browsers = new Map()
 try {
   for (const [name, engine, options] of sizes) {
-    if (!browsers.has(engine)) browsers.set(engine, await (engine === chromium ? engine.launch({ channel: 'chrome', headless: true }) : engine.launch()))
+    if (!browsers.has(engine)) browsers.set(engine, await (engine === chromium ? engine.launch({ channel: 'chrome', headless: true, args: ['--use-angle=swiftshader'] }) : engine.launch()))
     const page = await browsers.get(engine).newPage(options)
     const errors = []; page.on('pageerror', e => errors.push(e.message))
     await page.goto(`${base}?autoplay=1&room=lobby-no-hud-${name}-${Date.now()}`)
     await page.waitForFunction(() => window.mira?.game.tick > 30 && document.querySelector('.mira-shell')?.classList.contains('is-playing'), null, { timeout: 180000 })
-    // Name what draws before anything can fail. Chrome gets no switch for the graphics card: software drawing is what caught the hidden Settings button (#1205).
+    // Named before anything can fail. Chrome draws in software on purpose: that is what caught the hidden Settings button (#1205), and a queue may add its own switch to a Chrome that names none.
     console.log(`${name}: drawn by ${await page.evaluate(() => {
       const gl = document.createElement('canvas').getContext('webgl2'), info = gl?.getExtension('WEBGL_debug_renderer_info')
       return `${info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : 'an unnamed renderer'}, game on ${window.mira.game.backend}`
