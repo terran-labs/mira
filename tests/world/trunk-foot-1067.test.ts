@@ -111,8 +111,7 @@ describe('trunks rooted in the ground (#1067)', () => {
         expect(vertex).not.toMatch(/\b(?:dpdx|dpdy|fwidth|dFdx|dFdy|textureSample|textureSampleBias|textureSampleGrad|textureGrad)\s*\(/)
         expect(vertex).toMatch(/vFootGround\s*=/)
         // Bug: a foot in the ground's own colour but lit like a wall, so the join shows as a step of light.
-        expect(vertex).toMatch(/vFootFaces\s*=/)
-        expect(fragment).toMatch(/vFootFaces/)
+        expect(fragment).toMatch(/vFootStand\s*\.zw/)
         // Bug: the ground at the foot is multiplied by the plant's own tint, and reads as ground squared (#728).
         const writes = [...fragment.matchAll(/\bDiffuseColor\s*=\s*[^;]+;/g)].map((m) => m[0])
         const tinted = writes.findIndex((w) => /vInstanceColor/.test(w)), rooted = writes.findIndex((w) => /footOwn/.test(w))
@@ -128,6 +127,22 @@ describe('trunks rooted in the ground (#1067)', () => {
       }
     })
   }
+
+  // Bug: on desktop Alpine the browser refused the conifers' branches, "17 inputs exceeds the maximum (16)", and drew bare poles.
+  it('carries the foot in two of the sixteen inputs a pixel shader may have', () => {
+    const inputs = (rooted: boolean) => {
+      if (!rooted) setFootGround(null)
+      const material = coniferMaterial(atlas(), { fade: true })
+      rootInGround(material, { layers: layerSets.trees, wood: float(1).sub(attribute('leaf', 'float')) })
+      setFootGround({ reader, look })
+      const mesh = planted(material), { fragment } = buildStages(mesh, THREE.WGSLNodeBuilder)
+      mesh.geometry.dispose(); material.dispose()
+      return (fragment.slice(fragment.indexOf('@fragment')).split('->')[0].match(/@location/g) ?? []).length
+    }
+    const bare = inputs(false)
+    expect(bare).toBeGreaterThan(0)
+    expect(inputs(true) - bare).toBeLessThanOrEqual(2)
+  })
 
   // Bug: a lab or a preview with no terrain draws plants black, or not at all.
   it('leaves a plant alone where there is no terrain to stand in', () => {

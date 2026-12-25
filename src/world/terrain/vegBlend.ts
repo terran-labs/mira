@@ -44,8 +44,8 @@ const hermite = (x: N, e0: number, invSpan: number): THREE.Node<'float'> => {
   const t = scaled.clamp(0, 1).toVar()
   return t.mul(t).mul(float(3).sub(t.mul(2)))
 }
-const invHermite = (x: N, e1: N | number, invSpan: N | number): THREE.Node<'float'> => {
-  const t = float(e1).sub(x).mul(invSpan).clamp(0, 1).toVar()
+const invHermite = (x: N, e1: N, invSpan: N): THREE.Node<'float'> => {
+  const t: N = float(e1).sub(x).mul(invSpan).clamp(0, 1).toVar()
   return t.mul(t).mul(float(3).sub(t.mul(2)))
 }
 
@@ -924,10 +924,12 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
   const height = footU.y.mul(reach)
   /** The ground's colour, and 1 where a vertex found it (0 elsewhere), the colour weighted by it. */
   const seen: N = varyingProperty('vec4', 'vFootGround')
-  /** x: the ground's height and y: its roughness, both weighted by the same; z: the vertex's own height. */
-  const stand: N = varyingProperty('vec3', 'vFootStand')
-  /** The way the ground faces, seen from the camera, weighted by the same. */
-  const faces: N = varyingProperty('vec3', 'vFootFaces')
+  /**
+   * x: the vertex's height over the ground; y: the ground's roughness and zw: its normal's x and z, weighted
+   * by the same. Two slots in all, and never three: a pixel shader takes 16 inputs, a lit conifer with motion
+   * vectors and shadows already fills 14, and one too many and the browser refuses to draw the plant.
+   */
+  const stand: N = varyingProperty('vec4', 'vFootStand')
 
   m.setupPosition = function rootedPosition(this: N, builder: unknown) {
     const local = Object.getPrototypeOf(this).setupPosition.call(this, builder)
@@ -935,19 +937,20 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
     // terrain reads its colour at the same flat place.
     const at = modelWorldMatrix.mul(vec4(positionLocal, 1)).xyz.toVar()
     seen.assign(vec4(0))
-    stand.assign(vec3(0, 0, at.y))
-    faces.assign(vec3(0))
+    // Up the crown the shape's own height will do: it only says the bark there is far above the ground.
+    stand.assign(vec4(positionGeometry.y, 0, 0, 0))
     // A crown's vertices stop here: nothing far up the shape can touch the ground.
     const low = footU.x.greaterThan(0.5).and(positionGeometry.y.lessThan(height.mul(2).add(1.5)))
     If(wood ? low.and(float(wood).greaterThan(0.01)) : low, () => {
       const ground = from.reader.read(at.xz)
       // With no atlas to read, the ground is taken to pass through the plant's own foot.
       const floor = mix(at.y.sub(positionGeometry.y), ground.height, from.reader.on).toVar()
-      If(at.y.sub(floor).lessThan(height), () => {
+      const above = at.y.sub(floor).toVar()
+      stand.x.assign(above)
+      If(above.lessThan(height), () => {
         const here = from.look.footGround(vec3(at.x, floor, at.z), ground, layers)
         seen.assign(vec4(here.col, 1))
-        stand.assign(vec3(floor, here.roughness, at.y))
-        faces.assign(cameraViewMatrix.mul(vec4(ground.normal, 0)).xyz)
+        stand.assign(vec4(above, here.roughness, ground.normal.x, ground.normal.z))
       })
     })
     return local
@@ -957,7 +960,7 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
   const own: N = Fn(() => {
     const out = float(1).toVar()
     If(seen.w.greaterThan(1e-4), () => {
-      out.assign(float(1).sub(invHermite(stand.z.sub(stand.x.div(found)), height, float(1).div(height))))
+      out.assign(float(1).sub(invHermite(stand.x, height, float(1).div(height))))
     })
     return wood ? mix(float(1), out, float(wood).clamp(0, 1)) : out
   })().toVar('footOwn')
@@ -968,8 +971,16 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
   }
   m.setupNormal = function rootedNormal(this: N, builder: unknown) {
     const bark = vec3(Object.getPrototypeOf(this).setupNormal.call(this, builder))
-    // The sliver keeps bark that faces straight away from the ground's own facing from cancelling it half way.
-    return mix(faces.div(found), bark, own).add(vec3(0, 0, 1e-5)).normalize()
+    return Fn(() => {
+      const out = bark.toVar()
+      If(own.lessThan(0.999), () => {
+        const lean = stand.zw.div(found)
+        const faces = cameraViewMatrix.mul(vec4(lean.x, float(1).sub(lean.dot(lean)).max(0).sqrt(), lean.y, 0)).xyz
+        // The sliver keeps bark that faces straight away from the ground's own facing from cancelling it half way.
+        out.assign(mix(faces, out, own).add(vec3(0, 0, 1e-5)).normalize())
+      })
+      return out
+    })()
   }
   m.roughnessNode = mix(stand.y.div(found), float(m.roughnessNode ?? materialRoughness), own)
   if (m.emissiveNode) m.emissiveNode = vec3(m.emissiveNode).mul(own)
