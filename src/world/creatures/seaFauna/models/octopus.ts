@@ -176,26 +176,28 @@ function crown(j: OctopusJoints, coat: number, level: number, mobile: boolean) {
     const end = point(.4,0,0)
     cap(prev, onArm(end, dapple(end,coat)))
 
-    // Two staggered rows follow the same cuts as the pale underside.
-    // At middle distance a single raised lip stands in for each hollow cup.
+    // Trade every other small sucker for a round rim. Seat the lip just
+    // above the underside, following its curve across the width of the cup.
     if (level === 2) continue
-    const cups = level ? 4 : mobile ? 6 : 8, facets = level ? 4 : 5
+    const cups = level ? 2 : mobile ? 4 : 5, facets = 8
     for (const side of sides) for (let i = 0; i < cups; i++) {
       const f = (i + (side > 0 ? .43 : 0))/cups
       const d = .092 + .26*f*(1.4-.4*f), r = radius(d), size = .33*r
-      const disk = (reach: number, width: number, shade: THREE.Color) => {
+      const disk = (rise: number, width: number, shade: THREE.Color) => {
         const row: number[] = []
         for (let n = 0; n < facets; n++) {
           const a = 2*Math.PI*n/facets
           const u = width*size*Math.sin(a), v = width*size*Math.cos(a)
-          row.push(onArm(point(d+v, -r*reach+side*u*.43, side*.43*r + u*.9), shade.clone()))
+          const w = side*.43*r + u*.9, local = radius(d+v)
+          const skin = .87 * Math.sqrt(Math.max(0, local*local - w*w))
+          row.push(onArm(point(d+v, -skin-rise*r, w), shade.clone()))
         }
         return row
       }
-      const foot = disk(.62, 1.04, rim)
-      const lip = disk(.995, .86, pearl)
+      const foot = disk(-.13, 1.04, rim)
+      const lip = disk(.13, .95, pearl)
       bridge(foot, lip)
-      cap(lip, onArm(point(d, -.87*r, side*.43*r), rim.clone()))
+      cap(lip, onArm(point(d, -.825*r, side*.43*r), rim.clone()))
     }
   }
 

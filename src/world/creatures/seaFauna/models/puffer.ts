@@ -9,7 +9,7 @@ export function pufferJoints(root: THREE.Group, scale = 1) {
   const head = joint(body, 'head', .03)
   const rear = joint(body, 'rear', -.041, .004)
   function pectoral(name: string, side: number) {
-    const base = joint(body, name, .005, -.003, side*.053)
+    const base = joint(body, name, .005, -.003, side*.044)
     return {
       base,
       upper: joint(base, name+' upper ray', -.006, .006, side*.02),
@@ -19,7 +19,7 @@ export function pufferJoints(root: THREE.Group, scale = 1) {
   return {
     body, head, rear, belly: joint(body, 'belly', .005, .009), tail: joint(rear, 'tail', -.044, .003),
     finL: pectoral('finL',-1), finR: pectoral('finR',1),
-    eyeL: joint(head, 'eyeL', .020, .0215, -.034), eyeR: joint(head, 'eyeR', .020, .0215, .034),
+    eyeL: joint(head, 'eyeL', .020, .018, -.028), eyeR: joint(head, 'eyeR', .020, .018, .028),
   }
 }
 
@@ -55,8 +55,8 @@ function distantFins(hold: Hold) {
   for (const s of sides) {
     const start = positions.length / 3
     for (const [x,y,z] of [
-      [-.045,.025,0],[-.054,.051,0],[-.081,.053,0],[-.066,.019,0],
-      [-.061,.041,s*.003],[-.061,.041,-s*.003],
+      [-.045,.021,0],[-.054,.044,0],[-.064,.051,0],[-.076,.049,0],[-.079,.042,0],[-.065,.016,0],
+      [-.062,.036,s*.003],[-.062,.036,-s*.003],
     ]) {
       const p = new THREE.Vector3(x,.007+s*y,z)
       p.toArray(positions,positions.length)
@@ -65,9 +65,9 @@ function distantFins(hold: Hold) {
       hold.weigh(p,1,shares)
       grip(shares,hold.bones,slots,weights)
     }
-    for (let i=0;i<4;i++) {
-      const a = start+i, b = start+(i+1)%4
-      indices.push(a,b,start+4,b,a,start+5)
+    for (let i=0;i<6;i++) {
+      const a = start+i, b = start+(i+1)%6
+      indices.push(a,b,start+6,b,a,start+7)
     }
   }
   const g = new THREE.BufferGeometry()
@@ -97,21 +97,21 @@ export function pufferSkin(ctx: Coat, j: PufferJoints) {
     { bone: j.tail, at: j.rear.position.clone().add(j.tail.position), way: new V(-1,0,0), soft: .022 },
   ])
   const body = new Sculpt(ctx, j.body, 'White spotted puffer', false, hold)
-  // The short tail and lips already have closely spaced sections.
-  // Use their intermediate rings around the belly and along the fins.
+  // Keep the eye and mouth on the same patch of skin as the sides
+  // narrow. The outer arc of the tail survives alternate rings dropping.
   body.loft([
-    [-.151,.007,0,.007,.001],[-.143,.007,0,.027,.003],
-    [-.119,.007,0,.025,.004],[-.098,.007,0,.014,.006],[-.085,.007,0,.014,.01],
-    [-.069,.008,0,.025,.021],[-.052,.006,0,.044,.04],[-.031,.003,0,.059,.056],
-    [-.008,.001,0,.068,.064],[.017,0,0,.07,.066],[.039,0,0,.065,.061],
-    [.056,.001,0,.055,.051],[.071,.002,0,.04,.039],[.082,.003,0,.024,.028],
+    [-.154,.007,0,.002,.0006],[-.151,.007,0,.016,.0015],[-.144,.007,0,.026,.002],
+    [-.134,.007,0,.030,.003],[-.121,.007,0,.026,.004],[-.098,.007,0,.013,.005],[-.085,.007,0,.011,.009],
+    [-.069,.008,0,.021,.018],[-.052,.006,0,.035,.031],[-.031,.003,0,.048,.044],
+    [-.008,.001,0,.057,.053],[.017,0,0,.060,.056],[.039,0,0,.056,.052],
+    [.056,.001,0,.047,.044],[.071,.002,0,.035,.034],[.082,.003,0,.022,.026],
     [.090,.005,0,.013,.018],[.095,.005,0,.006,.012],
     [.0974,.005,0,.003,.0105],[.098,.005,0,.0009,.009],
   ], spots, { rings: 26, nearRings: ctx.mobile ? 24 : 34, steps: 1, fixedUp: [0,1,0] })
   const ridges = new Sculpt(ctx, j.body, 'Dorsal and anal fins', false, hold)
   for (const s of sides) {
-    ridges.loft([[-.056,.007+s*.025,0,.01,.004],[-.059,.007+s*.04,0,.009,.003],
-      [-.071,.007+s*.052,0,.008,.002],[-.081,.007+s*.053,0,.001]],
+    ridges.loft([[-.055,.007+s*.018,0,.011,.004],[-.06,.007+s*.034,0,.011,.003],
+      [-.065,.007+s*.042,0,.012,.0025],[-.068,.007+s*.048,0,.008,.002],[-.069,.007+s*.051,0,.001]],
     fan, { rings: 8, nearRings: ctx.mobile ? 7 : 8, steps: 1, near: true })
   }
   ridges.finish()
@@ -123,8 +123,8 @@ export function pufferSkin(ctx: Coat, j: PufferJoints) {
     // gill the rays fan apart, with the middle shared between them.
     const out = new V(0,0,s)
     const blade = strand(root, hold, [
-      { bone: base, at: new V(0,0,s*.068), way: out, soft: .009 },
-      { bone: upper, at: new V(0,0,s*.078), way: out, soft: .009 },
+      { bone: base, at: new V(0,0,s*.059), way: out, soft: .009 },
+      { bone: upper, at: new V(0,0,s*.069), way: out, soft: .009 },
       { bone: lower, at: base.position, way: new V(0,-1,0), soft: .014 },
     ])
     const fin = new Sculpt(ctx, base, 'Golden pectoral', false, blade)
