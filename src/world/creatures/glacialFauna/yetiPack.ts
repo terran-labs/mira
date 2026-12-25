@@ -2,6 +2,7 @@
 import * as THREE from 'three/webgpu'
 import { wovenWool } from './yetiWool'
 import type { ShieldEllipsoid } from '../worldFauna/batch'
+import { useAnimalLight } from '../worldFauna/coatLight'
 import { grip, restOf, skinPlacer } from '../worldFauna/skin'
 import { joint, scenery, sides, smooth } from '../worldFauna/sculpt'
 import type { YetiSkeleton } from './yetiSkeleton'
@@ -87,6 +88,7 @@ export function makePack(b: YetiSkeleton, width: number, mobile: boolean, detail
   const plain = scenery(new THREE.MeshStandardNodeMaterial({
     side: THREE.DoubleSide, roughness: .95, vertexColors: true,
   }), mobile)
+  useAnimalLight(plain)
   const meshes: THREE.SkinnedMesh[] = []
   const triangles = [0, 0, 0]
   const fit = (skin: THREE.BufferGeometry, level: number) => {

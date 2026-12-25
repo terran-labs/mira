@@ -78,6 +78,15 @@ export interface ShieldEllipsoid {
   radius: number
 }
 
+/**
+ * The shield of an animal with its wings `open` so far, 0 folded to 1 spread, from one fitted to each. A wing reaches out
+ * faster than it opens, and so does its shield.
+ */
+export function shieldBetween(folded: ShieldEllipsoid, spread: ShieldEllipsoid, open: number, out: ShieldEllipsoid): void {
+  const share = open * (2 - open)
+  for (const key of ['offsetX', 'offsetY', 'rx', 'ry', 'rz', 'radius'] as const) out[key] = folded[key] + (spread[key] - folded[key]) * share
+}
+
 /** The bones an animal's parts follow, each once, what undoes the pose it rests in, and every part's place among them. */
 function skeletonOf(parts: Part[]) {
   const bones: THREE.Object3D[] = [], inverses: THREE.Matrix4[] = []
@@ -344,14 +353,17 @@ export class FaunaBatch {
 
   /**
    * Compute a tight, full-enclosure protective ellipsoid in `root`'s heading frame (+X forward,
-   * +Y up, +Z right, in world metres) across all posed near-detail vertices (including raised
+   * +Y up, +Z right, in world metres) across all posed vertices (including raised
    * heads, antlers, ears, tails, fins, and hooves) plus a comfortable visible margin (#797).
+   * It is fitted to the middle version, whose coat has the eyes and nose in it: a fraction of the points, and
+   * the margin holds what the near version has over it (every family measured, 24 December 2026, #1113).
    */
   fitEllipsoid(root: THREE.Object3D, poses?: readonly (() => void)[], margin?: number): ShieldEllipsoid | undefined {
     const animal = this.animals.find(a => a.root === root)
     if (!animal) return undefined
-    const nearMeshes = [animal.meshes[0], animal.meshes[1]].filter((m): m is THREE.SkinnedMesh => Boolean(m))
-    if (!nearMeshes.length) return undefined
+    const middle = animal.meshes[2]
+    const shape = (middle ? [middle] : [animal.meshes[0], animal.meshes[1]]).filter((m): m is THREE.SkinnedMesh => Boolean(m))
+    if (!shape.length) return undefined
 
     const invRoot = new THREE.Matrix4()
     const pt = new THREE.Vector3()
@@ -368,7 +380,7 @@ export class FaunaBatch {
       const sx = Math.abs(root.scale.x) || 1
       const sy = Math.abs(root.scale.y) || 1
       const sz = Math.abs(root.scale.z) || 1
-      for (const mesh of nearMeshes) {
+      for (const mesh of shape) {
         const placed = skinPlacer(mesh, invRoot), count = mesh.geometry.attributes.position.count
         for (let i = 0; i < count; i++) {
           placed(i, pt)

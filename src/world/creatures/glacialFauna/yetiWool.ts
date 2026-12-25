@@ -2,6 +2,7 @@
 import * as THREE from 'three/webgpu'
 import { attribute, cos, float, mix, smoothstep, uv, vec3 } from 'three/tsl'
 import { scenery } from '../worldFauna/sculpt'
+import { useAnimalLight } from '../worldFauna/coatLight'
 
 export interface Wool {
   warp?: number
@@ -13,6 +14,7 @@ export interface Wool {
 
 export function wovenWool(mobile: boolean, { warp = 0xe0c8a6, weft = 0x91745b, pitch = .016, band = 0, dyedVertices = false }: Wool = {}) {
   const cloth = scenery(new THREE.MeshStandardNodeMaterial({ side: THREE.DoubleSide, roughness: .95 }), mobile)
+  useAnimalLight(cloth)
   const thread = uv().div(Math.max(.001, pitch))
   const u = cos(thread.x.mul(Math.PI)), v = cos(thread.y.mul(Math.PI))
   const span = thread.fwidth()
