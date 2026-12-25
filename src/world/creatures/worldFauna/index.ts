@@ -1307,7 +1307,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       if (frozen) {
         root.visible = inRange
         if (inRange && !actor.posed) {
-          animate(simTime+phase,0,actor.gaze?.head ?? 0,simTime,0,people)
+          animate(shown%3600+phase,0,actor.gaze?.head ?? 0,simTime,0,people)
           actor.posed = true
         }
         root.userData.level = distance > 4*(smallMid*reach)**2 ? 2 : distance > 4*(smallNear*reach)**2 ? 1 : 0
