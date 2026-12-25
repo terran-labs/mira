@@ -59,6 +59,7 @@ import { WaterfallMist, cascadeSpraySources, fallsFromRivers } from '../water/mi
 import { type ConfluencePoint, type ContainedHalfWidth, blendCascadeShelves, clipRiverAboveLevel, computeContainedHalfWidths, confluenceLine, createFallMaterial, drapedRivers, IN_STILL, receivingWater, riverCrossing, riverPieces, seatLevel, waterRiverLines } from '../water/falls'
 import { paletteFor } from './palettes'
 import { retire } from '../../core/retire'
+import { drain, type SliceStep } from '../../core/sliced'
 
 /**
  * Draw order for water surfaces among transparent things. Water writes no depth, so whatever
@@ -614,6 +615,8 @@ export class Volcanics implements System {
     private readonly world?: RAPIER.World,
     /** Defer heavy inland water/lava/bank visual mesh builds from synchronous boot into warmCpuDuringBatch() (#151). */
     private readonly deferInland = false,
+    /** The caller runs `rebuildSteps()` itself, a piece at a time. */
+    deferBuild = false,
   ) {
     this.group.name = 'volcanics'
     this.newRiver.material.name = 'Inland water'
@@ -622,7 +625,7 @@ export class Volcanics implements System {
     this.emitters = new Emitters(scene)
     this.ambient = new LavaAmbient(scene)
     this.geyser = new GeyserPlume(this.group)
-    this.rebuild()
+    if (!deferBuild) this.rebuild()
   }
 
   private clearWarmInlandMesh(): void {
@@ -783,7 +786,11 @@ export class Volcanics implements System {
 
   /** Explicit rebuilds always replace the ground, even if the sampler is unchanged. */
   rebuild(): void {
-    this.rebuildSurfaces(false)
+    drain(this.rebuildSteps())
+  }
+
+  *rebuildSteps(): Generator<SliceStep, void> {
+    yield* this.surfaceSteps(false)
   }
 
   private addMesh(
@@ -919,6 +926,10 @@ export class Volcanics implements System {
   }
 
   private rebuildSurfaces(qualityOnly: boolean): void {
+    drain(this.surfaceSteps(qualityOnly))
+  }
+
+  private *surfaceSteps(qualityOnly: boolean): Generator<SliceStep, void> {
     this.clear()
     setRiverBed(this.scene, [], 0, 0)
     const data: TerrainData = this.sampler.data
@@ -928,7 +939,9 @@ export class Volcanics implements System {
     this.builtRiverSpeed = waterRiverMaxSpeed.value
     const palette = paletteFor(data.settings.look)
     this.fallMaterial.color.set(palette.seaShallow)
+    yield
     this.bed = this.groundFor(data, qualityOnly)
+    yield
     this.builtSea = this.bed.reference
     const previousSea = this.newSea
     this.newSea = hasMountainLakeWater(data)
@@ -961,6 +974,7 @@ export class Volcanics implements System {
       this.clip.renderOrder = seaOrder
       markStaticCurveTree(this.clip.group)
       this.group.add(this.clip.group)
+      yield
       this.apron = new THREE.Mesh(apronGeometry(ground, clipmapReach(layout)), seaMaterial)
       bakeIceShore(this.apron.geometry)
       this.apron.renderOrder = seaOrder
@@ -972,6 +986,7 @@ export class Volcanics implements System {
       markStaticCurveTree(this.apron)
       this.group.add(this.apron)
     }
+    yield
 
     const lava = data.lava
     const hot = this.flowsAreLava
@@ -1084,12 +1099,14 @@ export class Volcanics implements System {
           this.hasStillMesh = true
         } else queueStill(lava.lake.x, lava.lake.surface, lava.lake.z, lava.lake.radius, true, false)
       }
+      yield
       const routeLake = alpineAscentActive(data) ? data.alpineAscent?.lake : null
       for (const p of lava.pools) {
         if (!aboveSea(p.surface)) continue
         if (calmLakes && !p.hotSpring) {
           add(buildStillSurface(ground, p.x, p.surface, p.z, p.radius, stillSpacing, lip, false, seaLevel), calmLake(), true)
           this.hasStillMesh = true
+          yield
           continue
         }
         const isRouteLake = routeLake != null && p.x === routeLake.x && p.z === routeLake.z &&
@@ -1129,6 +1146,7 @@ export class Volcanics implements System {
         if (calmLakes) {
           add(buildStillSurface(ground, p.x, p.surface, p.z, p.radius, stillSpacing, lip, false, seaLevel), calmLake(), true)
           this.hasStillMesh = true
+          yield
         } else {
           queueStill(p.x, p.surface, p.z, p.radius, true, false)
         }
@@ -1151,6 +1169,7 @@ export class Volcanics implements System {
       // The drape physics floats on (ProceduralTerrain.waterRivers): one line for both.
       const lines = drapedRivers(lava, this.sampler, seaLevel, seated)
       const outlets = (data.caverns ?? []).filter(isSpringOutlet)
+      yield
       for (const [ri, r] of lava.rivers.entries()) {
         if (r.points.length < 2) continue
         // Drawn where the water is held up; off a lip it falls (falls.ts drapeRiver).
@@ -1192,6 +1211,7 @@ export class Volcanics implements System {
         }
         drawn.push({ ...pieces, width: r.width })
         beds.push(item.halfWidths ? { points: riverLine, width: r.width, halves: item.halfWidths } : { points: pieces.points, width: r.width })
+        yield
       }
       setRiverBed(this.scene, beds, data.size, waterRiverMaxSpeed.value, data.settings.look)
       const falls = fallsFromRivers(drawn).filter(fall => fall.y < iceLine)
@@ -1269,6 +1289,7 @@ export class Volcanics implements System {
     // metres above the bowl of the pool it ends in.
     const lines = seated ? waterRiverLines(data, this.sampler, this.builtSea) : undefined
     const stillAt = receivingWater(lava, data.settings.dry ? -Infinity : this.builtSea, true)
+    yield
     // The banks' field: every river as it is drawn, and the lake and pools.
     const strips: BankStrip[] = []
     const discs: BankDisc[] = lava.pools.map(p => ({ x: p.x, z: p.z, radius: p.radius, surface: p.surface }))
@@ -1289,6 +1310,7 @@ export class Volcanics implements System {
         if (riverLine.length < 2) continue
         if (defer) {
           pendingLavaRivers.push({ river: r, riverLine, seated: true })
+          yield
           continue
         }
         const ribbon = v2

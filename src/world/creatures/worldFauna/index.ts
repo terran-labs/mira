@@ -2,11 +2,12 @@ import * as THREE from 'three/webgpu'
 import type { Game } from '../../../core/Game'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
+import { drain, type SliceStep } from '../../../core/sliced'
 import { worldSeed } from '../../../../shared/params'
 import { markStaticCurveTree } from '../../curve'
 import { freezeMatrix } from '../../staticMatrix'
 import { currentHour, dayNow } from '../../sky/dayCycle'
-import { planCreatures, type CreatureMember, type CreaturePlan } from '../plan'
+import { planCreatureSteps, type CreatureMember, type CreaturePlan } from '../plan'
 import { creaturePose, creatureStanding, newCreaturePose, type CreaturePose } from '../pose'
 import { VISIT_FAR, VISIT_NEAR, planStepAside, planVisit, visitPlay, visitPose, type CreatureVisit } from '../visit'
 import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
@@ -238,7 +239,7 @@ export interface WorldFaunaContext {
 export interface WorldFaunaRecipe {
   readonly id: string
   matches(data: Pick<TerrainData, 'settings'>): boolean
-  create(ctx: WorldFaunaContext): WorldFaunaHandle
+  create(ctx: WorldFaunaContext): Generator<SliceStep, WorldFaunaHandle>
 }
 
 /**
@@ -250,9 +251,30 @@ export interface WorldFaunaRecipe {
  * `cover` is the meadow's plant cover, 0 bare to 1 dense (cover.ts); the small animals favour
  * stops in short grass when it is given. Both are asked only while planning.
  */
-export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, glacialContacts = false,
+export function createAlpineFauna(...args: AlpineFaunaArgs): WorldFaunaHandle {
+  return drain(alpineFaunaSteps(...args))
+}
+
+type AlpineFaunaArgs = [game: Game, ground: Ground, water?: Ground, glacialContacts?: boolean,
+  clear?: (x: number, z: number, radius: number) => boolean, frame?: FaunaFrame,
+  cover?: (x: number, z: number) => number, lakeHabitat?: FreshwaterHabitatAnchors, wrapSize?: number]
+
+/** `createAlpineFauna`, a piece at a time. Closed early, it takes back the animals it had made. */
+function* alpineFaunaSteps(...args: AlpineFaunaArgs): Generator<SliceStep, WorldFaunaHandle> {
+  const partial = { drop: () => {} }
+  let whole = false
+  try {
+    const fauna = yield* buildAlpineFauna(partial, ...args)
+    whole = true
+    return fauna
+  } finally {
+    if (!whole) partial.drop()
+  }
+}
+
+function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Ground, water?: Ground, glacialContacts = false,
   clear?: (x: number, z: number, radius: number) => boolean, frame: FaunaFrame = identityFaunaFrame(),
-  cover?: (x: number, z: number) => number, lakeHabitat?: FreshwaterHabitatAnchors, wrapSize = 0): WorldFaunaHandle {
+  cover?: (x: number, z: number) => number, lakeHabitat?: FreshwaterHabitatAnchors, wrapSize = 0): Generator<SliceStep, WorldFaunaHandle> {
   const { scene, camera } = game
   const land = ground
   const hasWrap = wrapSize > 0 && Number.isFinite(wrapSize)
@@ -280,15 +302,25 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
     : (frameWaterY !== undefined && Number.isFinite(frameWaterY) ? frameWaterY : 0)
   // The deer family: one plan for the world, the same in every client, sampled on the room clock.
   const pad = padKeepOut(frame)
-  const plan = planCreatures({
+  const shadeMaterial = scenery(new THREE.MeshBasicNodeMaterial({
+    vertexColors:true, transparent:true, depthWrite:false, polygonOffset:true, polygonOffsetFactor:-2,
+  }),mobile)
+  const herd: Deer[] = [], small: Small[] = [], ripples: THREE.Mesh[] = []
+  partial.drop = () => {
+    group.removeFromParent()
+    batch.dispose()
+    group.traverse(node => { if (node instanceof THREE.Mesh) { unregisterAcrossWater(node); node.geometry.dispose() } })
+    for (const ripple of ripples) (ripple.material as THREE.Material).dispose()
+    palette.dispose()
+    shadeMaterial.dispose()
+    group.clear()
+  }
+  const plan = yield* planCreatureSteps({
     seed, ground: land, water: lakeWaterY,
     clear: (x,z,r) => distW(x,z,pad.x,pad.z) > pad.radius+r && (clear?.(x,z,r) ?? true),
   }, [homeIn(frame,SIERRA_DEER_FAMILY)])
   const shade = shadeGeometry()
-  const shadeMaterial = scenery(new THREE.MeshBasicNodeMaterial({
-    vertexColors:true, transparent:true, depthWrite:false, polygonOffset:true, polygonOffsetFactor:-2,
-  }),mobile)
-  const herd: Deer[] = plan.groups[0].members.map((member,i) => {
+  for (const [i,member] of plan.groups[0].members.entries()) {
     const [name,kind,salt] = DEER[i]
     const root = joint(group,name)
     root.position.set(member.x, land(member.x, member.z), member.z)
@@ -311,7 +343,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       return contact
     })
     const isBuck = kind === 'buck', isFawn = kind === 'fawn'
-    return {
+    herd.push({
       member,root,rig,animate,pose:newCreaturePose(member.spec.species.legs.length),shade:patch,hooves,phase:poses()*36,
       shieldState: createCreatureShieldState(),
       // Tight silhouette-hugging ellipsoid just beyond the animal's physical body and antlers.
@@ -321,8 +353,9 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       shieldRz: isBuck ? .58 : isFawn ? .36 : .52,
       shieldOffsetX: 0,
       shieldOffsetY: (isBuck ? .82 : .74) * member.spec.scale,
-    }
-  })
+    })
+    yield
+  }
   const deerRange = mobile ? 60 : 110
   // Each animal is drawn whole at one of three levels by distance: full detail close up,
   // a plainer coat through the middle distance, a few hundred to a couple of thousand
@@ -332,11 +365,10 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   // The small residents: their own plan, on the same clock and the same rules as the deer.
   // Each group keeps within a few metres of home, so a group out of range skips its pose work.
   const smallSpecs = smallGroupsIn(frame)
-  const smallPlan = planCreatures({
+  const smallPlan = yield* planCreatureSteps({
     seed, ground: land, water: lakeWaterY, cover,
     clear: (x,z,r) => distW(x,z,pad.x,pad.z) > pad.radius+r && (clear?.(x,z,r) ?? true),
   }, smallSpecs)
-  const small: Small[] = []
   for (const [g,planned] of smallPlan.groups.entries()) {
     for (const [m,member] of planned.members.entries()) {
       const [name,kind,salt,length] = SMALL[g][m]
@@ -367,6 +399,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
         shieldState: createCreatureShieldState(),
         shieldRadius: sRad, shieldRx: sRx, shieldRy: sRy, shieldRz: sRz, shieldOffsetX: 0, shieldOffsetY: sOffY,
       })
+      yield
     }
   }
   // The room clock can step when the network first syncs. Follow it without a jump unless the
@@ -375,14 +408,13 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   /** The loon's last call slot considered (creatureSounds.ts); NaN until the first frame in view. */
   let loonSlot = Number.NaN
   const lane = swimHome(land, frame, lakeWaterY)
-  const ripples: THREE.Mesh[] = []
   const freshwater = resolveFreshwaterHabitat(land, frame, lane, lakeHabitat)
   const surface: Ground = (x, z) => {
     const y = water?.(x, z)
     return y !== undefined && Number.isFinite(y) && y > lakeWaterY - 2 ? y : lakeWaterY
   }
   // The swimmer's plan: open water round its cove and beaver lodge, on the room clock like everything else.
-  const swimPlan = lane ? planCreatures({ seed, ground: land, water: lakeWaterY, clear }, [swimmingBeaverGroup(lane)]) : undefined
+  const swimPlan = lane ? yield* planCreatureSteps({ seed, ground: land, water: lakeWaterY, clear }, [swimmingBeaverGroup(lane)]) : undefined
   if (lane && swimPlan) {
     const name = 'Swimming beaver'
     const root = joint(group,name,lane.x,lakeWaterY,lane.z)
@@ -567,6 +599,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       shieldRadius: 0.42, shieldRx: 0.48, shieldRy: 0.26, shieldRz: 0.24, shieldOffsetX: 0, shieldOffsetY: 0.10,
     })
   }
+  yield
   batch.build(group,palette.fur,palette.polished,!mobile)
   // Pre-seed a small pool of real CreatureShieldVisual meshes (up to 2 idle) and warm the primary
   // one behind entry cover so bumping any animal never triggers a live NodeBuilder build (#408).
@@ -1227,6 +1260,8 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
     actors.length = 0
     group.clear()
   }
+  partial.drop = dispose
+  yield
   // Fit each land and freshwater animal's protective Zorb ellipsoid to its full posed
   // near-detail silhouette (including buck antlers, raised heads, turned necks, sitting-up
   // ears, tails, fins, and hooves) plus a comfortable visible margin, independent of where
@@ -1256,6 +1291,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       () => deer.animate(0, { feed: 1, alert: 0, turn: 0, rest: 0, pace: 0, stride: 0, play: 0 }),
     ])
     deer.root.position.copy(savedPos)
+    yield
   }
   for (const animal of small) {
     savedPos.copy(animal.root.position)
@@ -1273,6 +1309,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       () => poseFor({ feed: 0, alert: 0, turn: 0, rest: 0, pace: 1, stride: .25, play: 0 }),
     ])
     animal.root.position.copy(savedPos)
+    yield
   }
   for (const actor of actors) {
     const samples: Array<() => void> = []
@@ -1283,6 +1320,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       samples.push(() => { shown = t; actor.animate(t, cur, turn, t, 0) })
     }
     applyFittedShield(actor, actor.root, samples)
+    yield
   }
   shown = Number.NaN
   update(0)
@@ -1295,7 +1333,7 @@ export const ALPINE_FAUNA_RECIPE: WorldFaunaRecipe = {
   matches: (data) => hasAlpineFaunaHabitat(data) || (hasGlacialBasin(data) && alpineRevision(data.settings) >= 2),
   create(ctx) {
     const basin = usesGlacialBasinPasses(ctx.data)
-    return createAlpineFauna(
+    return alpineFaunaSteps(
       ctx.game,
       (x, z) => ctx.sampler.heightAt(x, z),
       ctx.liquidHeightAt,
@@ -1328,8 +1366,16 @@ export function createWorldFauna(
   ctx: WorldFaunaContext,
   recipes: readonly WorldFaunaRecipe[] = DEFAULT_FAUNA_RECIPES,
 ): WorldFaunaHandle | undefined {
+  return drain(worldFaunaSteps(ctx, recipes))
+}
+
+/** `createWorldFauna`, a piece at a time. */
+export function* worldFaunaSteps(
+  ctx: WorldFaunaContext,
+  recipes: readonly WorldFaunaRecipe[] = DEFAULT_FAUNA_RECIPES,
+): Generator<SliceStep, WorldFaunaHandle | undefined> {
   for (let i = 0; i < recipes.length; i++) {
-    if (recipes[i].matches(ctx.data)) return recipes[i].create(ctx)
+    if (recipes[i].matches(ctx.data)) return yield* recipes[i].create(ctx)
   }
   return undefined
 }

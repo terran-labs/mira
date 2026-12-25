@@ -39,19 +39,47 @@ export interface BootTerrain {
   worker: Worker | null | undefined
   /** The world, or null when the terrain must generate it itself. Never rejects. */
   result: Promise<TerrainResult | null>
+  /** True once the worker has said anything at all. */
+  heard(): boolean
+  /**
+   * This world is no longer wanted from the worker. An unanswered request is ended with its worker
+   * and `result` becomes null; an idle worker is given back for the next world. Returns `worker`.
+   */
+  release(): Worker | null | undefined
 }
 
 /** A settled request: what the terrain's constructor takes. */
-export type BootGround = Omit<BootTerrain, 'result'> & { result: TerrainResult | null }
+export type BootGround = Pick<BootTerrain, 'key' | 'worker'> & { result: TerrainResult | null }
 
-/** `timeoutMs`: how long the worker may stay silent on this request (for tests; the game uses the default). */
-export function startBootTerrain(seed: number, timeoutMs = WORKER_TIMEOUT_MS): BootTerrain | null {
+/**
+ * `timeoutMs`: how long the worker may stay silent on this request (for tests; the game uses the default).
+ * `idle`: a worker an earlier request has finished with.
+ */
+export function startBootTerrain(seed: number, timeoutMs = WORKER_TIMEOUT_MS, idle?: Worker): BootTerrain | null {
   if (typeof Worker === 'undefined') return null
   let worker: Worker
-  try { worker = new Worker(new URL('./terrainWorker.ts', import.meta.url), { type: 'module' }) } catch { return null }
+  try { worker = idle ?? new Worker(new URL('./terrainWorker.ts', import.meta.url), { type: 'module' }) } catch { return null }
   const settings = currentTerrainSettings()
-  const boot: BootTerrain = { key: terrainKey(seed, settings), worker, result: Promise.resolve(null) }
-  boot.result = requestTerrain(worker, boot.key, seed, settings, timeoutMs).then(result => {
+  let heard = false, open = true, end = () => {}
+  worker.addEventListener('message', () => { heard = true }, { once: true })
+  const ended = new Promise<null>(resolve => { end = () => resolve(null) })
+  const boot: BootTerrain = {
+    key: terrainKey(seed, settings), worker, result: Promise.resolve(null),
+    heard: () => heard,
+    release() {
+      if (open) {
+        open = false
+        worker.terminate()
+        boot.worker = undefined
+        end()
+      }
+      return boot.worker
+    },
+  }
+  const answer = requestTerrain(worker, boot.key, seed, settings, timeoutMs).then(result => {
+    // Released: whatever became of the request, nobody is waiting for it.
+    if (!open) return null
+    open = false
     if ('data' in result) return result
     if ('broken' in result) {
       // Either way this instance is ended: its job is abandoned and must not run on. An error is
@@ -67,12 +95,6 @@ export function startBootTerrain(seed: number, timeoutMs = WORKER_TIMEOUT_MS): B
     } else console.warn('Terrain worker failed; generating on the main thread.', result.failed)
     return null
   })
+  boot.result = Promise.race([answer, ended])
   return boot
-}
-
-/** Wait for a boot request and hand over what the terrain's constructor needs. */
-export async function settleBootTerrain(boot: BootTerrain | null): Promise<BootGround | undefined> {
-  if (!boot) return undefined
-  const result = await boot.result
-  return { key: boot.key, worker: boot.worker, result }
 }

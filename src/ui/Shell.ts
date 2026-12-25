@@ -106,6 +106,7 @@ import { rideVehicleVisibility, rideVisibilityMix } from '../vehicles/effects/ri
 import { arrivalPath } from '../core/arrival'
 import { recipeKeys, applyPlanet, biomeLine, currentPlanet, currentWorldName, encodeWorld, freshAlpineSettings, freshAlpineWorldCode, hasAlpineWorldSettings, planetById, randomSeed } from '../world/planets'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
+import { terrainKey } from '../world/terrain/bootTerrain'
 import { TERRAIN_PARAMS, currentTerrainSettings, type TerrainSettings } from '../world/terrain/settings'
 import { nameSeedKeptAcross, randomNameSeed, worldName } from '../world/worldName'
 import { currentHour, dayNow, formatDayLength, planetDayLength } from '../world/sky/dayCycle'
@@ -1893,6 +1894,22 @@ export class Shell implements System {
    * and made again once it can be; returns true when it took the entry.
    */
   deferEntry?: (enter: () => void) => boolean
+  /**
+   * While an entry waits, the first world is still being built: `apply` sets the world this entry
+   * is for, from the settings the page opened with, so that world is the one built (firstWorld.ts).
+   * `own`: a saved world, which no public room replaces.
+   */
+  chooseFirstWorld?: (apply: () => void, own?: boolean) => void
+  /** The galaxy world already applied for a waiting tap. */
+  private chosenWorld?: string
+
+  private chooseFirst(apply?: () => void, own = false): void {
+    this.chooseFirstWorld?.(() => {
+      this.chosenWorld = undefined
+      this.selectedFreshAlpine = false
+      apply?.()
+    }, own)
+  }
   private releaseDeferredEntryAudio?: () => void
 
   resumeDeferredEntry(enter: () => void, releaseAudio?: () => void): void {
@@ -1915,7 +1932,7 @@ export class Shell implements System {
       } else this.closeMenu()
       return
     }
-    if (this.deferEntry?.(() => this.play(descend, automatic, capturedTime, galaxyId))) return
+    if (this.deferEntry?.(() => this.play(descend, automatic, capturedTime, galaxyId))) { this.chooseFirst(); return }
     recordStartupPlayRequest()
     if (!automatic) this.requestEntryCursor()
     this.syncWorldBiome(galaxyId.split('~')[0])
@@ -1964,7 +1981,14 @@ export class Shell implements System {
     if (id === 'custom') return false
     if (this.invited && !this.started && id !== current) { this.say('You were invited to another world. You can change it once you are in, if the host allows.'); return true }
     if (!canEditWorld() && id !== current && !this.canSwitchPublicPlanet(id)) { this.say('The host has locked this world.'); return true }
-    if (this.deferEntry?.(() => { this.tapWorld(galaxyId) })) return true
+    if (this.deferEntry?.(() => { this.tapWorld(galaxyId) })) {
+      this.chooseFirst(() => {
+        if (!this.changesWorld(galaxyId)) return
+        this.applyGalaxyWorld(galaxyId)
+        this.chosenWorld = galaxyId
+      })
+      return true
+    }
     if (!this.started) recordStartupPlayRequest()
     this.stopAttract()
     const timeOfDay = this.invited && !this.started ? undefined : this.lobbySolarHour(galaxyId)
@@ -1979,7 +2003,7 @@ export class Shell implements System {
       if (this.canSwitchPublicPlanet(id) && this.onSwitchPublicWorld?.(id, timeOfDay)) return
       // A same-world return is never a request to change a peer's intervening edit.
       if (this.started && id === 'alpine' && id === current) return
-      if (id !== currentPlanet().id || this.isFreshAlpineSelection(galaxyId)) {
+      if (this.changesWorld(galaxyId)) {
         if (!this.applyGalaxyWorld(galaxyId, timeOfDay)) return false
       }
       if (!this.started) { this.begin(); this.onPlay?.({ timeOfDay }) }
@@ -1989,7 +2013,7 @@ export class Shell implements System {
   private enterGalaxyWithoutFlight(galaxyId: string, capturedTimeOfDay?: number): void {
     if (this.dropping) return
     const id = galaxyId.split('~')[0]
-    const changed = id !== currentPlanet().id || this.isFreshAlpineSelection(galaxyId)
+    const changed = this.changesWorld(galaxyId)
     const timeOfDay = capturedTimeOfDay ?? (this.invited && !this.started ? undefined : this.lobbySolarHour(galaxyId))
     if (this.started) {
       this.galaxy?.setSurfaceWorld(galaxyId)
@@ -3631,7 +3655,11 @@ export class Shell implements System {
       const plan = savedWorldPlan(latest, params.all().map(p => p.def))
       const allowed = () => worldIdentity(plan) === worldIdentity(params.snapshot('world')) || (canEditWorld() && !(this.invited && !this.started))
       if (!allowed()) { this.say('This room controls its world settings. The saved world was not applied.'); return }
-      if (this.deferEntry?.(() => { void this.enterSavedWorld(entry) })) { deferred = true; return }
+      if (this.deferEntry?.(() => { void this.enterSavedWorld(entry) })) {
+        deferred = true
+        this.chooseFirst(() => params.applySnapshot(plan, 'local'), true)
+        return
+      }
       this.skyTooltip?.hide()
       this.savedEntering = true
       // Only the entry without a flight is cut here: a dive holds the sound itself and fades it over its length (issue 453).
@@ -3736,7 +3764,11 @@ export class Shell implements System {
     const { recipeId } = row
     if (this.deferEntry?.(() => {
       if (this.selectedBiome === selected) void this.enterPublicInstance(row)
-    })) return true
+    })) {
+      this.chooseFirst(created ? undefined
+        : () => applyPlanet(recipeId, canonicalSeed(recipeId), { nameSeed: canonicalNameSeed(recipeId), source: 'preset' }))
+      return true
+    }
     if (this.started && this.sessionNet()?.actualRoomName === row.room) {
       this.biomeBanner.close(false); this.closeMenu(); return true
     }
@@ -4265,7 +4297,8 @@ export class Shell implements System {
               : 'The new public world could not open. Try again.')
           }).finally(() => { this.openingPublicWorld = false })
         }
-        if (!this.deferEntry?.(open)) open()
+        if (this.deferEntry?.(open)) this.chooseFirst()
+        else open()
       },
       close: () => {
         this.biomeEntryPending?.abort()
@@ -5013,7 +5046,14 @@ export class Shell implements System {
         target[field] = typeof value === 'number' ? value : param.def.default
       }
     }
+    // A waiting tap has already built this world.
+    if (targetSeed === worldSeed.value && terrainKey(targetSeed, target) === terrainKey(targetSeed, currentTerrainSettings())) return
     void prepare.call(this.ground, targetSeed, target as TerrainSettings)
+  }
+
+  /** Entering this galaxy world sets world settings, even when a waiting tap has set most of them already. */
+  private changesWorld(galaxyId: string): boolean {
+    return galaxyId.split('~')[0] !== currentPlanet().id || this.isFreshAlpineSelection(galaxyId) || this.chosenWorld === galaxyId
   }
 
   private isFreshAlpineSelection(galaxyId: string): boolean {
@@ -5043,6 +5083,7 @@ export class Shell implements System {
       if (!fresh) { this.say('This room controls its world settings.'); return false }
     }
     this.selectedFreshAlpine = fresh
+    this.chosenWorld = undefined
     applyPlanet(id, world?.seed, {
       fresh,
       ...(world?.nameSeed !== undefined ? { nameSeed: world.nameSeed } : {}),
@@ -6141,7 +6182,7 @@ export interface EngineGate {
  * or shows the connection message after persistent failure, with Try again now. Nothing is lost
  * and the page never needs a reload.
  */
-export function createLobby(game: Game, gate: EngineGate, entryName?: string | null): { shell: Shell; audio: GameAudio; ready(): void; dispose(): void } {
+export function createLobby(game: Game, gate: EngineGate, entryName?: string | null, onWaiting?: () => void): { shell: Shell; audio: GameAudio; ready(): void; dispose(): void } {
   const audio = new GameAudio(game.camera)
   const shell = new Shell(game, audio, entryName)
   const stack = shell.bottomStack
@@ -6233,12 +6274,13 @@ export function createLobby(game: Game, gate: EngineGate, entryName?: string | n
     void audio.unlock().catch(() => {})
     pending = enter
     show()
+    onWaiting?.()
     return true
   }
   return {
     shell, audio,
     ready() {
-      stopPreLoop(); stopGate(); events.abort(); shell.deferEntry = undefined
+      stopPreLoop(); stopGate(); events.abort(); shell.deferEntry = shell.chooseFirstWorld = undefined
       const enter = pending
       const releaseAudio = releasePendingAudio
       pending = undefined; releasePendingAudio = undefined
