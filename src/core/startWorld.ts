@@ -79,18 +79,18 @@ export function applyStartWorld(
   const resumeQuery = namedAlpine ? new URLSearchParams(query) : query
   if (namedAlpine) resumeQuery.delete('planet')
   const saved = prepareResume(resumeQuery, storage)
-  if (saved) source = 'resume'
-  if (namedAlpine) {
-    if (saved?.wasHost) {
-      // A named room can hold any biome. Resolve its sparse host save against the registry
-      // before looking at the Alpine proposal, which has no authority over that world.
-      const world = Object.fromEntries(params.all().filter(p => p.def.scope === 'world')
-        .map(({ def }) => [def.id, saved.world[def.id] ?? def.default]))
-      params.applySnapshot({ ...world, 'world.seed': saved.seed, 'sun.timeOfDay': saved.timeOfDay }, 'preset')
-    } else if (!saved) {
-      applyPlanet('alpine', linkSeed(query) ?? random(), { source: 'preset' })
-    }
+  if (saved?.wasHost && (namedAlpine || source === 'fresh')) {
+    // A host save leaves out every setting at its registry default. Resolve those against the
+    // registry, not against what this page drew above: a named room's Alpine proposal has no
+    // authority over that world, and neither has the fresh Volcanic draw, whose random name and
+    // coastal fog used to be offered to the vacant room as if the host had chosen them (#963).
+    const world = Object.fromEntries(params.all().filter(p => p.def.scope === 'world')
+      .map(({ def }) => [def.id, saved.world[def.id] ?? def.default]))
+    params.applySnapshot({ ...world, 'world.seed': saved.seed, 'sun.timeOfDay': saved.timeOfDay }, 'preset')
+  } else if (namedAlpine && !saved) {
+    applyPlanet('alpine', linkSeed(query) ?? random(), { source: 'preset' })
   }
+  if (saved) source = 'resume'
   // A reload in a planet's public room: the clean address names no planet, the saved room does
   // (core/publicWorlds.ts). Its canonical world; the room's own world still comes with welcome.
   const exact = !linkedPreviewValues && !query.has('planet') && !query.has('seed') ? exactPublicRoom(asked) : null

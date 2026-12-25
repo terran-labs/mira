@@ -216,6 +216,23 @@ describe('the world a tab starts on', () => {
     expect(saved?.seed).toBe(777)
     expect(worldSeed.value).toBe(777)
   })
+  // Bug caught (#963): the save leaves out settings at their default, and the fresh Volcanic draw stayed in
+  // those gaps, so a host's reload gave the room another name and took its coastal fog away.
+  it('brings a host back to their own room with every setting as it was, defaults included', () => {
+    const start = params.snapshot('world')
+    try {
+      applyPlanet('archipelago', 4242, { source: 'preset' })
+      params.set('world.gravity', 5, 'preset')
+      const before = params.snapshot('world')
+      const saved = session(4242, { room: 'my-own-world', world: params.snapshot('world', true), timeOfDay: Number(before['sun.timeOfDay']) })
+      params.applySnapshot(start, 'preset')
+      expect(applyStartWorld(new URLSearchParams('room=my-own-world'), saved, () => 77).source).toBe('resume')
+      expect(params.snapshot('world')).toEqual(before)
+    } finally {
+      params.applySnapshot(start, 'preset')
+    }
+  })
+
   it('keeps the world across a reload of the link it was entered by', () => {
     applyStartWorld(new URLSearchParams('world=alpine.55'), session(56, { entrySeed: 55 }), () => 4242)
     expect(worldSeed.value).toBe(56)
