@@ -135,6 +135,14 @@ function gaps(data: TerrainData, all: Named, near: (o: Spot) => boolean): Record
   return out
 }
 
+/** How far any rock with a skirt rose beyond what the ground under its middle did, m: one lifted off it hides behind its own skirt. */
+function lifted(plain: TerrainData, shaped: TerrainData, before: readonly Spot[], after: readonly Spot[]): number {
+  type Rock = Spot & { y: number; skirtBottomY?: number }
+  const was = new HeightSampler(plain), is = new HeightSampler(shaped), stood = new Map((before as readonly Rock[]).map(o => [`${o.x},${o.z}`, o.y]))
+  return (after as readonly Rock[]).reduce((most, o) => o.skirtBottomY === undefined ? most
+    : Math.max(most, o.y - (stood.get(`${o.x},${o.z}`) ?? o.y) - Math.max(0, is.heightAt(o.x, o.z) - was.heightAt(o.x, o.z))), 0)
+}
+
 const REACH = 160
 /** Where a thing stands and which of its kind it is: what a player would see change. */
 const key = (o: Spot) => {
@@ -233,6 +241,8 @@ describe.each(PLANETS.map(p => p.id))('a stroke on %s', id => {
       for (const name of Object.keys(before)) {
         const why = differs(before[name], after[name], far)
         if (why) moved.push(`${name} at ${spot.x.toFixed(0)},${spot.z.toFixed(0)}: ${why}`)
+        const up = lifted(plain, shaped, before[name], after[name])
+        if (up > 0.01) hanging.push(`${name} at ${spot.x.toFixed(0)},${spot.z.toFixed(0)}: lifted ${up.toFixed(1)} m`)
       }
     }
     console.info(`${id}: ${Object.entries(before).filter(([, v]) => v.length).map(([k, v]) => `${k} ${v.length}`).join(', ')}`)
