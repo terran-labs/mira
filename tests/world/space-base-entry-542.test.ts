@@ -7,6 +7,7 @@ import { PAD_DECK_RADIUS } from '../../src/world/terrain/roadConstants'
 import { MAX_WORLD_VEHICLES } from '../../shared/params'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { featured } from '../../src/world/architecture/featuredBase'
+import { MAX_DRIVABLE_RAMP_TAN } from '../../src/world/architecture/grammar'
 import { groundFeatures } from '../../src/world/architecture/siteGrading'
 import { gardenDesign } from '../../src/world/architecture/spaceBaseGardens'
 import { buildSpaceBaseGeometry } from '../../src/world/architecture/meshBuilder'
@@ -246,19 +247,33 @@ it.each(views)('gives the first friends who join as clear a view as the first ar
   } finally { bases.dispose(); world.free() }
 }, 15000)
 
+/** The foot of the ramp a landing faces, in the world, and the way there. */
+function rampAhead(site: NonNullable<ReturnType<typeof generateTerrain>['spaceBases']>[number]) {
+  const pad = site.featured!, c = Math.cos(site.yaw), s = Math.sin(site.yaw), dx = -Math.sin(pad.heading), dz = -Math.cos(pad.heading)
+  const [foot] = groundFeatures(site.plan!).ramps
+    .map(({ toe: [u, v], halfWidth, pts }) => ({ x: site.x + u * c + v * s, z: site.z - u * s + v * c, y: site.y + pts[0][1], halfWidth }))
+    .map(at => ({ ...at, ahead: (at.x - pad.x) * dx + (at.z - pad.z) * dz, aside: Math.abs((at.x - pad.x) * dz - (at.z - pad.z) * dx) }))
+    .filter(({ ahead, aside }) => ahead > 0 && ahead < 45 && aside < 1).sort((a, b) => a.ahead - b.ahead)
+  if (!foot) throw Error('Arrival does not face a ramp')
+  return { foot, dx, dz }
+}
+const desert = () => settingsForRecipe(lobbyOrbitPlanets().find(r => cleanRecipeId(r.id) === 'desert')!)
+
+// Two Deserts set you down at the foot of a sand bank ten metres high, as steep as 45 degrees, with the ramp on top (#1119).
+it.each([42, 1042])('lands where a car can drive up to the ramp it faces: Desert %i', seed => {
+  const data = generateTerrain(seed, desert()), sampler = new HeightSampler(data), site = data.spaceBases![0], pad = site.featured!
+  const { foot, dx, dz } = rampAhead(site)
+  for (const side of [-1, 1]) for (let k = 0; k + 4 <= foot.ahead; k++) {
+    const on = (d: number) => sampler.heightAt(pad.x + dx * d + dz * side, pad.z + dz * d - dx * side)
+    expect(Math.abs(on(k + 4) - on(k)) / 4, `grade ${k} m from the landing`).toBeLessThan(MAX_DRIVABLE_RAMP_TAN + 0.05)
+  }
+}, 15000)
+
 // The level ground of a landing set lower than its ramp took the ground from under the ramp's foot (#1119). In this
 // Mire it left a ledge of half a metre between the arrival and the base.
 it('keeps the ground up to the foot of the ramp a landing faces', () => {
   const data = generateTerrain(1, settingsForRecipe(lobbyOrbitPlanets().find(r => cleanRecipeId(r.id) === 'swamp')!))
-  const sampler = new HeightSampler(data), site = data.spaceBases![0], pad = site.featured!
-  const c = Math.cos(site.yaw), s = Math.sin(site.yaw), dx = -Math.sin(pad.heading), dz = -Math.cos(pad.heading)
-  const foot = groundFeatures(site.plan!).ramps
-    .map(({ toe: [u, v], halfWidth, pts }) => ({ x: site.x + u * c + v * s, z: site.z - u * s + v * c, y: site.y + pts[0][1], halfWidth }))
-    .find(({ x, z }) => {
-      const ahead = (x - pad.x) * dx + (z - pad.z) * dz
-      return ahead > 0 && ahead < 45 && Math.abs((x - pad.x) * dz - (z - pad.z) * dx) < 1
-    })
-  if (!foot) throw Error('Arrival does not face a ramp')
+  const sampler = new HeightSampler(data), { foot, dx, dz } = rampAhead(data.spaceBases![0])
   for (const side of [-1, 0, 1]) {
     const edge = side * foot.halfWidth
     expect(foot.y - sampler.heightAt(foot.x + edge * dz, foot.z - edge * dx), 'ledge at the foot of the ramp').toBeLessThan(0.3)

@@ -178,6 +178,7 @@ function planLanding(
     const grade = withLanding(sampler, site, lane, setback, groundFree)
     if (!grade) continue
     const height = sampleSiteGrade(sampler, grade)
+    if (!laneDrives(height, at, dx, dz, setback)) continue
     const beside = standing.filter(p => p.top > y + 0.5 && Math.hypot(p.x - x, p.z - z) < LANDING_REACH + 2 * SPOT_ROOM)
     const spots = landingSlots
       .map(slot => ({ x: x + slot.x * dz + slot.z * dx, z: z - slot.x * dx + slot.z * dz }))
@@ -192,6 +193,16 @@ function planLanding(
     return { grade, spots: [...spots.filter((_, i) => !blocked[i]), ...spots.filter((_, i) => blocked[i])] }
   }
   return null
+}
+
+/** Whether both wheel tracks can climb from a landing to the ramp it faces. Two Desert worlds set you down under a 10 m bank (#1119). */
+function laneDrives(height: (x: number, z: number) => number, { x, z }: { x: number; z: number }, dx: number, dz: number, setback: number): boolean {
+  const step = 2
+  return [-1.2, 1.2].every(side => {
+    const on = (k: number) => height(x - dx * k + dz * side, z - dz * k - dx * side)
+    for (let k = 0; k + step <= setback; k += step) if (Math.abs(on(k + step) - on(k)) > MAX_DRIVABLE_RAMP_TAN * step + 0.08) return false
+    return true
+  })
 }
 
 /** Whether a vehicle set down here rests as it was placed, on ground about as high as the landing. */
