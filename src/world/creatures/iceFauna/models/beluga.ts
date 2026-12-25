@@ -84,21 +84,22 @@ export function whale(ctx: Coat, scale: number, tusk?: (skull: Sculpt) => void):
   const vent = joint(head,'blowhole',.13,crown-.016)
   const warm = color(0xc6bba7)
   const phaseMark = tusk ? 2*Math.PI*ctx.random() : 0
+  const drift = .034*Math.cos(phaseMark), shift = .09*Math.sin(phaseMark)
+  const transverse = (y: number, z: number) => y-.22*Math.abs(z)+drift
   const coat: Paint = (p,top) => {
     const { x,y,z } = p
-    const patch = Math.cos(11*x + 1.6*Math.sin(16*z))*Math.sin(15*y + 13*z)
     let skin
     if (tusk) {
-      // Broken pale islands on a dark mantle. The cap and ridge stay
-      // dark, with the largest patches just above the pale belly.
-      const fleck = Math.sin(27*x+17*z+phaseMark)*Math.cos(24*y-13*z)
-      const pools = smooth(patch+.51*fleck+.24*Math.sin(6*x+phaseMark),-.42,.45)
-      const edge = top+.13*patch+.1*Math.sin(5*x+phaseMark)
-      const mantle = smooth(edge,-.6,.39)
-      const dark = .72*smooth(x,.93,1.57)+.37*smooth(top,.69,.99)
+      // The far skin carries the average of the close mantle. The head
+      // keeps a dark hood and the belly takes the beluga's cool reflected light.
       const belly = mix(cream,blue,.16+.37*smooth(-y,.047,.42))
-      skin = mix(belly,slate,mantle*(.24+.75*pools+dark*(1-pools)))
+      const v = transverse(y,z)
+      const back = .81*smooth(v,-.3,.45)
+      const hood = smooth(x,.84,1.34)*smooth(top,-.57,.23)
+      const stock = (1-smooth(x,-2.4,-1.22))*smooth(top,-.63,.44)
+      skin = mix(belly,slate,Math.max(back,.94*hood,.73*stock))
     } else {
+      const patch = Math.cos(11*x + 1.6*Math.sin(16*z))*Math.sin(15*y + 13*z)
       skin = mix(cream,blue,.16+.37*smooth(-y,.047,.42)+.074*patch)
       const ridge = smooth(x,-1.61,-.78)*(1-smooth(x,-.78,.28))
       skin.lerp(pewter,.45*ridge*smooth(top,.91,1))
@@ -167,6 +168,10 @@ export function whale(ctx: Coat, scale: number, tusk?: (skull: Sculpt) => void):
   ],coat,[lobe(-1),lobe(1),...fins],{
     detail:[ctx.mobile ? [24,2,7] : [tusk ? 30 : 32,3,10], [20,1,7], [12,1,3]],
     latitude,contour:sculptCheek,
+    // Offset the two flanks continuously through the spine. Negative U
+    // separates this coat from the unmarked ice animals sharing its draw.
+    middleUV:!!tusk,
+    nearUV:tusk ? (x,y,z)=>[x+.31*z+shift-5,transverse(y,z)] : undefined,
     flex:melon && {bone:melon,weight:(x,y)=>smooth(x,1.14,1.398)*smooth(y,.015,.273)},
   })
   if (tusk) {
