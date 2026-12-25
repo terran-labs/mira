@@ -1141,8 +1141,8 @@ export class Trees implements System {
       applyCurve(material)
     }, coniferImpostorViews.value <= 2 ? 2 : 3, inPieces)) {
       yield step
-      // The world was built again meanwhile, and its own forest stands here.
-      if (this.conifers !== forest) return
+      // The world was built again meanwhile, and its own forest stands here. Or a cover has baked these in one go.
+      if (this.conifers !== forest || forest.baked) return
     }
     if (!forest.baked) return
     // Field evidence for the bake's cost (behind the cover: CPU submission and pipeline setup).

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { drain, runSliced, type SliceStep } from '../../src/core/sliced'
 import { ConiferForest } from '../../src/world/terrain/conifers/coniferForest'
+import { Trees } from '../../src/world/terrain/trees'
 
 /** A renderer that builds each shader beside the frames when asked to, and says what was drawn without one. */
 function standIn() {
@@ -61,5 +62,22 @@ describe('the far conifers baked between the frames of a crossing', () => {
     trees.bake(renderer, 16)
     expect(trees.baked).toBe(true)
     expect(seen.blank).toBe(0)
+  }, 60_000)
+
+  // A change of graphics level just after a crossing covers the screen and bakes them all. The job went on
+  // behind it and drew every tree a second time, in the driver's frames, to throw it away.
+  it('draws nothing more once a cover has baked them, and keeps what the cover made', async () => {
+    const { renderer, seen } = standIn(), conifers = forest()
+    const trees = Object.assign(Object.create(Trees.prototype), { renderer: () => renderer, conifers }) as { bakeConifers(inPieces: boolean): Generator<SliceStep> }
+    const job = trees.bakeConifers(true)
+    expect(job.next().done).toBe(false)
+    expect(job.next().done).toBe(false)
+    drain(trees.bakeConifers(false))
+    const made = conifers.group.getObjectByName('Conifer impostors'), drawn = seen.drawn
+    expect(made).toBeDefined()
+    expect(drawn).toBeGreaterThan(0)
+    await runSliced(job, 1000)
+    expect(seen.drawn).toBe(drawn)
+    expect(conifers.group.getObjectByName('Conifer impostors')).toBe(made)
   }, 60_000)
 })
