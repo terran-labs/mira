@@ -34,6 +34,8 @@ export function bankPoint(bank: Bank, u: number, v: number, out: Site) {
   out.z = bank.z + bank.dz * u + bank.dx * v
 }
 
+/** Eight ways round a stem. */
+const AROUND = [[1,0],[.707,.707],[0,1],[-.707,.707],[-1,0],[-.707,-.707],[0,-1],[.707,-.707]] as const
 export const lane = (i: number) => (i - 1) * 1.65
 export const edge = (i: number) => i ? 4.6 : -3.9
 
@@ -147,7 +149,16 @@ export function planMire(ctx: WorldFaunaContext): MirePlan | undefined {
   if (!best) return
   const bank = best
   const distance = (p: Site) => wrapDelta(bank.x,p.x,size)**2 + wrapDelta(bank.z,p.z,size)**2
-  const choices = plants.filter(p => (p.kind==='lantern' || p.kind==='crown') &&
+  // The lowest leaf a frog hops to is a little over a plant's own scale up, and no more than 2.5 of it out from the stem (motion.ts).
+  // On a slope the hill can come up through that leaf, and a frog on it would sit in the ground.
+  const overGround = (p: typeof plants[number]) => {
+    for (const r of [1.4,1.9,2.5]) for (let j=0; j<8; j++) {
+      const [x,z] = AROUND[j]
+      if (ground(p.x+x*r*p.scale,p.z+z*r*p.scale) > p.y+.85*p.scale) return false
+    }
+    return true
+  }
+  const choices = plants.filter(p => (p.kind==='lantern' || p.kind==='crown') && overGround(p) &&
     (!clear || clear(p.x,p.z,1)) && lavaSurfaceAt(data.lava,p.x,p.z,-Infinity)<p.y)
   choices.sort((a,b) => distance(a)-distance(b) || a.x-b.x || a.z-b.z)
   const frogs: FrogPlant[] = []
