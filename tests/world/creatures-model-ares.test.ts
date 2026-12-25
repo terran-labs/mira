@@ -9,17 +9,18 @@ import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 import { slotsOf } from './skinSlots'
 
 const seeds = [373048, 1, 4242, 90210]
-type Bounds = (tier: number) => T.Box3
+type Bounds = (tier: number, visit?: (p: T.Vector3) => void) => T.Box3
 
 /** Measure the same weighted vertices the production batch submits. */
 function examine<Model>(name: string, make: (ctx: Coat, root: T.Group) => Model,
   check: (model: Model, bounds: Bounds) => void) {
-  for (const seed of seeds) {
-    const batch = new FaunaBatch(), palette = materials(false)
+  for (const [sample, seed] of seeds.entries()) {
+    const mobile = sample >= seeds.length / 2
+    const batch = new FaunaBatch(), palette = materials(mobile)
     const top = new T.Group(), root = new T.Group()
     root.name = name
     top.add(root)
-    const model = make({ batch, palette, random: randomStream(seed), mobile: false }, root)
+    const model = make({ batch, palette, random: randomStream(seed), mobile }, root)
     batch.build(top, palette.fur, palette.polished, true)
     try {
       const meshes = top.children.filter((m): m is T.SkinnedMesh => m instanceof T.SkinnedMesh && m.name.startsWith(name))
@@ -27,7 +28,8 @@ function examine<Model>(name: string, make: (ctx: Coat, root: T.Group) => Model,
       const bound = new Set<number>()
       if (seed === seeds[0]) console.log(name, 'triangles', batch.triangles,
         'vertices by draw', meshes.map(m => m.geometry.attributes.position.count), 'bones', bones.length)
-      // Eight shell segments, four three-joint legs, neck, head, lids and tail.
+      // The tumbler uses eight saddles, twelve leg joints, neck, head, lids and tail.
+      // The skimmer uses fourteen wing joints, three tail joints, two eyes, two cheek fins and a breast.
       expect(bones.length).toBeLessThanOrEqual(24)
       for (const mesh of meshes) {
         const { position, normal, color, uv } = mesh.geometry.attributes
@@ -44,7 +46,7 @@ function examine<Model>(name: string, make: (ctx: Coat, root: T.Group) => Model,
         expect(batch.triangles[tier]).toBeGreaterThan(0)
         expect(batch.triangles[tier]).toBeLessThanOrEqual(limit)
       }
-      check(model, tier => {
+      check(model, (tier, visit) => {
         root.userData.level = tier
         batch.sync()
         top.updateMatrixWorld(true)
@@ -57,6 +59,7 @@ function examine<Model>(name: string, make: (ctx: Coat, root: T.Group) => Model,
           for (let i = 0; i < position.count; i++) {
             place(i, v)
             if (!Number.isFinite(v.x + v.y + v.z)) throw Error('Invalid posed vertex')
+            visit?.(v)
             box.expandByPoint(v)
           }
         }
@@ -79,6 +82,15 @@ it('keeps the skimmer continuous in size and clear of sand when it settles', () 
       const initial = bounds(tier)
       expect(Math.abs(initial.getSize(new T.Vector3()).z / model.span - 1)).toBeLessThan(.05)
       for (const sign of [-1, 1]) {
+        // The bank in the route points into the bend. The wing on
+        // that side must be lower, even on the coarsest mesh.
+        model.pose({ ...glide, bank: sign * .4 })
+        const inside = new T.Box3(), outside = new T.Box3()
+        bounds(tier, v => {
+          if (Math.abs(v.z) > .35 * model.span) (v.z * sign > 0 ? inside : outside).expandByPoint(v)
+        })
+        expect(inside.isEmpty() || outside.isEmpty()).toBe(false)
+        expect(inside.max.y).toBeLessThan(outside.min.y)
         const wave = { ...glide, ripple: sign * 2, amplitude: 1, bank: sign, look: sign * .65, blink: 1 }
         model.pose(wave)
         bounds(tier)
