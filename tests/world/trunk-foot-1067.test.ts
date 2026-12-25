@@ -228,8 +228,8 @@ describe('trunks rooted in the ground (#1067)', () => {
   // Bug: that light stands low, so a slope towards it is lit far more, and a foot lit as level ground was a dark ring on the Desert's sand.
   const SLOPES: Record<string, number> = { level: 0, 'towards the light': 10, 'away from the light': -10 }
   // Bug: at dusk on the Archipelago's shore a foot was a pale grey sock. The sun was down behind the ground's own slope,
-  // most of the sky's light was cut off there, and the foot counted on both. Sun, sky and bounce over pi, and what is left of the sky.
-  const DUSK = { sun: 0.6, sky: 0.409, bounce: 0.224, share: 0.23, height: 0.052, night: 0.83 }
+  // a cliff beside it hid half the sky, and the foot counted on both. Sun, sky and bounce over pi, and what a hill's shade leaves of the sky.
+  const HIDDEN = 0.5, DUSK = { sun: 0.6, sky: 0.409, bounce: 0.224, share: 0.7, height: 0.052, night: 0.83 }
   it.each(Object.keys(plants).flatMap((name) => ['night', 'dusk'].flatMap((hour) => Object.keys(SLOPES).map((slope) => [name, hour, slope]))))('%s at %s, %s: a foot is as light as its ground, on a rib and in a groove', (name, hour, slope) => {
     const kept = { ...skyAccessLight, keyDir: skyAccessLight.keyDir.clone() }, dim = { ...dimLight }
     const atNight = hour === 'night', height = atNight ? NIGHT_SKY_DIR_Y : DUSK.height
@@ -242,12 +242,12 @@ describe('trunks rooted in the ground (#1067)', () => {
     const material = plants[name].make(), { soil } = groundTones(LOOKS[name]), weights = vec3(0.2126, 0.7152, 0.0722)
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const m = material as any
-    /** The light that is really there, on the pixel's own face: at dusk the sun, and what is left of the sky. */
-    const falls = () => atNight ? nightFaceLight(normalView).add(reflection)
-      : nightFaceLight(normalView).mul(DUSK.share).add(normalView.dot(vec3(skyAccessLight.keyDir)).max(0).mul(DUSK.sun)).add(reflection)
-    // What the sky gives all that stands on the ground, as terminatorNodes.ts puts it together, and its reflection.
+    /** The one light in the sky, on the pixel's own face, and the sky itself: only that is hidden by the land about. */
+    const direct = () => normalView.dot(vec3(skyAccessLight.keyDir)).max(0).mul(atNight ? key : DUSK.sun)
+    const heaven = () => (atNight ? nightFaceLight(normalView).sub(direct()) : nightFaceLight(normalView).mul(DUSK.share)).add(reflection)
+    // What falls on all that stands on the ground, as terminatorNodes.ts and three put it together.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const standing = (N: any) => vec3(diffuseColor.rgb).mul(dimGainHere(N)).mul(falls().add(dimMinimumLight(material, null).mul(1 / Math.PI)))
+    const standing = (N: any) => vec3(diffuseColor.rgb).mul(dimGainHere(N)).mul(direct().add(heaven().add(dimMinimumLight(material, null).mul(1 / Math.PI)).mul(m.aoNode)))
     const base = THREE.NodeMaterial.prototype as unknown as { setupLighting: (N: unknown) => unknown; setupDiffuseColor: () => void; setupNormal: () => unknown }
     let bark = 0
     const lit = vi.spyOn(base, 'setupLighting').mockImplementation((N) => {
@@ -265,11 +265,11 @@ describe('trunks rooted in the ground (#1067)', () => {
     const faced = vi.spyOn(base, 'setupNormal').mockImplementation(() => vec3(0, 0, 1))
     try {
       const lean = runShader(() => vec3(footLean(vec3(lies[0], lies[1], lies[2]))), new Map() as Known)[0]
-      const pixel = (up = 0, normal = lies): Known => new Map<unknown, number[]>([['DiffuseColor', [...soil.toArray(), 1]], ['vFootGround', [...soil.toArray(), 1]], ['vFootUp', [up, lean]], ['vBarkPlace', [0, 1, up, lean]],
+      const pixel = (up = 0, normal = lies): Known => new Map<unknown, number[]>([['DiffuseColor', [...soil.toArray(), 1]], ['vFootGround', [...soil.toArray().map((c) => c * HIDDEN), HIDDEN]], ['vFootUp', [up, lean * HIDDEN]], ['vBarkPlace', [0, 1, up, lean * HIDDEN]],
         [cameraViewMatrix, new THREE.Matrix4().toArray()], [normalView, normal], [positionViewDirection, [0, 0.25, Math.sqrt(1 - 0.25 ** 2)]]])
       const bright = (rgb: number[]) => 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
       const ground = bright(runShader(() => outdoorMinimum(normalView).floor.add(
-        vec3(diffuseColor.rgb).mul(dimReflectance(diffuseColor.rgb).div(diffuseColor.rgb.dot(weights))).mul(falls())), pixel()))
+        vec3(diffuseColor.rgb).mul(dimReflectance(diffuseColor.rgb).div(diffuseColor.rgb.dot(weights))).mul(direct().add(heaven().mul(HIDDEN)))), pixel()))
       for (bark of [0.01, 0.4]) {
         const at = (up: number) => {
           // A new builder each time: the rule's gain is kept with it, and the foot sets it.

@@ -758,6 +758,8 @@ export interface GroundReading {
   normal: GroundNode
   /** Volcanic rock's share, 0 to 1 (the terrain's `volcanic`). */
   rock: GroundNode
+  /** How much of the sky's light the land round about lets in, AO_LEAST to 1 (cavity.ts); 1 with terrain.cavityAO off. */
+  occlusion: GroundNode
   /** Signed cavity, -1 a crest to 1 a crevice; 0 with terrain.cavityAO off. */
   cavity: GroundNode
   /** Tree crowns over the ground, 0 to 1 (canopyCover.ts). Worked out only where it is used. */
@@ -816,6 +818,7 @@ export class GroundReader {
       height: mean.x,
       normal: mix(vec3(0, 1, 0), normal, this.on).normalize().toVar(),
       rock: made.x,
+      occlusion: made.y,
       cavity: made.z,
       canopy: across(unpackCanopy(corner), unpackCanopy(b), unpackCanopy(c)),
     }

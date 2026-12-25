@@ -28,7 +28,7 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, cameraViewMatrix, cameraWorldMatrix, diffuseColor, float, isolate, materialEnvIntensity, materialRoughness, mix, modelWorldMatrix, normalView, normalWorld, pmremTexture, positionGeometry, positionLocal, positionViewDirection, property, renderGroup, roughness, smoothstep, texture, uniform, varyingProperty, vec2, vec3, vec4, wgslFn,
+  Fn, If, cameraViewMatrix, cameraWorldMatrix, diffuseColor, float, isolate, materialEnvIntensity, materialRoughness, mix, modelWorldMatrix, normalView, normalWorld, pmremTexture, positionGeometry, positionLocal, positionViewDirection, property, renderGroup, roughness, select, smoothstep, texture, uniform, varyingProperty, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { deferTextureDispose } from '../../core/textureLifecycle'
@@ -898,6 +898,8 @@ export const footLean = (normal: N): N => vec3(normal).dot(footTowardU).div(vec3
 
 /** The share of the climb that is all ground: some 5 cm on a trunk half a metre thick. */
 const FOOT_FULL = 0.2
+/** The ground is read this many climbs up, so a tall triangle that starts at the ground carries it past the foot. */
+const FOOT_READ = 5
 /** How far a groove or a rib of the bark moves the climb, as a share of it: soil lies in the grooves and wears off the ribs. */
 const FOOT_RIBS = 0.1
 /** How much darker the ground's colour is right at the join by day, at `terrain.vegContactShade` 1. At night a dark rim is all it was. */
@@ -964,7 +966,7 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
   const { layers, reach = 1, wood, trunk } = options
   // An own property, so two materials that differ only here never share a compiled shader.
   m.rootedIn = `${Object.keys(layers).sort().join('+')}:${reach}:${trunk ? 'trunk' : ''}`
-  /** The ground's colour, and 1 where a vertex found it (0 elsewhere), the colour weighted by it. */
+  /** Last, the share of the sky's light the ground gets where a vertex found it (0 elsewhere), and first its colour, weighted by that. */
   const seen: N = varyingProperty('vec4', 'vFootGround')
   /** How far up the climb a point is: 0 on the ground, 1 where the bark is whole. A `BarkMaterial` has room for it. */
   const place: N = m.footUp ? null : varyingProperty('vec2', 'vFootUp')
@@ -992,9 +994,10 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
       const floor = mix(at.y.sub(positionGeometry.y), ground.height, from.reader.on).toVar()
       const lift = at.y.sub(floor)
       up.assign((trunk ? lift.add(radius.sub(trunk).max(0).mul(BOUGH_LIFT)) : lift).div(climb))
-      If(up.lessThan(1 + FOOT_RIBS), () => {
-        seen.assign(vec4(from.look.footGround(vec3(at.x, floor, at.z), ground, layers), 1))
-        lean.assign(footLean(ground.normal))
+      If(up.lessThan(FOOT_READ), () => {
+        const sky = float(ground.occlusion).toVar()
+        seen.assign(vec4(vec3(from.look.footGround(vec3(at.x, floor, at.z), ground, layers)).mul(sky), sky))
+        lean.assign(footLean(ground.normal).mul(sky))
       })
     })
     return local
@@ -1048,12 +1051,15 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
       const out = lit.toVar('footLit')
       If(onFoot(), () => {
         // At night the ground's own least light, in place of the one for what stands on it.
-        const standing = diffuseColor.rgb.mul(gain).mul(dimMinimumLight(this, null)).mul(1 / Math.PI)
+        const standing = diffuseColor.rgb.mul(gain).mul(dimMinimumLight(this, null)).mul(open()).mul(1 / Math.PI)
         out.assign(out.add(outdoorMinimum(normalView).floor.sub(standing).mul(turned().oneMinus())).max(0))
       })
       return out
     })()
   }
+  /** The sky's light the foot gets: its ground's, which a cliff beside it can halve. */
+  const open = (): N => select(seen.w.greaterThan(1e-4), mix(seen.w, float(1), turned()), float(1))
+  m.aoNode = m.aoNode ? open().mul(m.aoNode) : open()
   m.roughnessNode = mix(FOOT_ROUGH, float(m.roughnessNode ?? materialRoughness), turned())
   if (m.emissiveNode) m.emissiveNode = vec3(m.emissiveNode).mul(footGlow)
   m.needsUpdate = true
