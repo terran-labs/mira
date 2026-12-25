@@ -685,6 +685,23 @@ describe('a link to an animal', () => {
     }
   })
 
+  // Beside a goat on a ledge there is room for three or four cars. Of twelve who came at once most stood far off, with no picture (#1274).
+  it('sends those a ledge has no room for on to the next, each to a place and a picture of their own', () => {
+    const x = Array.from({ length: 9 }, (_, i) => i * 200), names = x.map((_, i) => i ? `goat:${4 * i}` : 'goat')
+    const ground: MeetGround = { ...FLAT, upAt: (at, z) => Math.hypot(at - 200 * Math.min(8, Math.max(0, Math.round(at / 200))), z) < 17 ? 1 : .5 }
+    const ask = (_t: number, name = 'goat') => { const i = names.indexOf(name); return i < 0 ? undefined : { ...hare, keep: 8, tall: 1.1, x: x[i], instead: i ? undefined : names.slice(1), about: () => ({ home: x[i], way: [] }) } }
+    const cars = Array.from({ length: 12 }, (_, slot) => meetReply('goat', ask, T, ground, slot % 2 ? 390 / 844 : 1.6, [], slot))
+    expect(cars.filter(car => car?.position && car.pose).length, 'with a place and a picture').toBe(12)
+    for (const [a, one] of cars.entries()) for (const [b, two] of cars.entries()) if (b > a) {
+      const [p, q] = [one!.position!, two!.position!]
+      expect(Math.hypot(p.x - q.x, p.z - q.z), `visitors ${a} and ${b}`).toBeGreaterThan(6.9)
+    }
+    // The first friends to come are together, and one who has heard of them finds the same place.
+    expect(cars[1]!.animal.x, 'the second beside the first').toBe(cars[0]!.animal.x)
+    const there = cars.slice(0, 3).map(car => ({ ...car!.position! })), late = meetReply('goat', ask, T, ground, 390 / 844, there, 3)!.position!
+    expect(Math.hypot(late.x - cars[3]!.position!.x, late.z - cars[3]!.position!.z)).toBeLessThan(.1)
+  })
+
   it('gives no lens to a start so far off that the hold would let it go at once', () => {
     // Too steep to park on all round the animal, out to past where the hold keeps a lens.
     const start = meetFind(hare, { ...FLAT, upAt: (x, z) => Math.hypot(x, z) < LINK_POSE_FAR + 4 ? .5 : 1 })
