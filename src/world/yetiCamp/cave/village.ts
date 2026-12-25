@@ -1,7 +1,7 @@
 /** Three meshes per detail level. Each household shares the same materials
  * and adds no lights or texture samplers. */
 import * as THREE from 'three/webgpu'
-import { attribute, float, sin, uniform, vec3 } from 'three/tsl'
+import { attribute, float, normalGeometry, positionGeometry, sin, uniform, vec3 } from 'three/tsl'
 import { applyCurve } from '../../curve'
 import { wovenWool } from '../../creatures/glacialFauna/yetiWool'
 import { randomStream, scenery, type Ground } from '../../creatures/worldFauna/sculpt'
@@ -837,10 +837,7 @@ export function planApproachRamp(
   }
 }
 
-/**
- * Handcrafted Yeti timber-cribbed entry causeway ramp leading from the snow valley straight up
- * into the grand glowing cave mouth (merged into existing timber & lantern meshes -> 0 extra draws).
- */
+/** Snow grade over the drivable entry collider. */
 function buildApproachRamp(
   c: Camp,
   glow: GlowSurface,
@@ -870,73 +867,28 @@ function buildApproachRamp(
     return heightAt(wx, wz) - hearthBaseY
   }
 
-  // 1. Wide timber-log corduroy deck with frosted snow dusting in the center tire tracks.
-  const deckCols = c.steps(4, 6, 8, 10)
-  const deckRows = c.steps(12, 16, 22, 28)
-  c.frame.panel(deckCols, deckRows, (u, v) => {
-    const along = -0.05 + v * 1.04
-    const across = (u - 0.5) * 2
-    const plankRib = 0.025 * mSin(v * PI * 44)
-    // Feather the top crest seamlessly into the cave mouth floor so zero timber lip pokes above the sill.
-    const crestFade = along > 0.88 ? -0.10 * ((along - 0.88) / 0.12) : 0
-    return at(along, across, plankRib + crestFade)
+  // A packed centre between drifting shoulders. Both edges sink into the
+  // original snow, including the runout in the meadow.
+  const snow = new THREE.Color(0xe5edf5)
+  c.frame.panel(c.steps(12, 16, 20, 24), c.steps(14, 18, 24, 28), (u, v) => {
+    const along = -.1 + v * 1.11
+    const w = (2 * u - 1) * (1.65 + .08 * mSin(12 * v))
+    const p = at(along, w)
+    const shoulder = Math.max(0, (Math.abs(w) - .94) / .6)
+    const blend = Math.min(1, Math.max(shoulder, -along * 10, (along - .93) * 14))
+    const ground = Math.min(p.y + .1, worldGroundLocalY(along, w))
+    p.y += .03 + .055 * Math.abs(w) + .014 * mSin(u * 22 + v * 38)
+    p.y += (ground - .16 - p.y) * blend * blend * (3 - 2 * blend)
+    return p
   }, (u, v) => {
-    const across = Math.abs((u - 0.5) * 2)
-    const plank = Math.floor(v * 26) % 2
-    const seam = Math.pow(Math.abs(mSin(v * PI * 26)), 0.4)
-    const wood = (plank ? bark : pineWarm).clone().multiplyScalar(0.76 + 0.24 * seam)
-    // Light frosted snow dusting along edges and center crown so ramp blends naturally into Glacial snow.
-    const frost = across > 0.72 ? 0.36 : across < 0.22 ? 0.18 : 0.08
-    return wood.lerp(iceCage, frost)
+    const track = Math.exp(-65 * (Math.abs(u - .5) - .12) ** 2)
+    return snow.clone().multiplyScalar(.94 - .16 * track + .035 * mSin(36 * v + 12 * u))
   })
-
-  // Rustic cross-timber corduroy ribs (detail > 0) so the causeway reads unmistakably as Yeti log craft.
-  if (c.detail > 0) {
-    const logCount = c.detail >= 2 ? 13 : 8
-    for (let k = 0; k < logCount; k++) {
-      const lu = 0.03 + (k / (logCount - 1)) * 0.84
-      c.rod([at(lu, -0.96, 0.02), at(lu, 0.96, 0.02)], 0.085, k % 2 === 0 ? bark : pineWarm)
-    }
-  }
-
-  // 2. Solid timber-and-stone cribbing side skirts dropping smoothly into the snowy mountain slope.
   for (const sideSign of [-1, 1]) {
-    c.frame.panel(c.steps(6, 10, 12, 16), 2, (u, v) => {
-      const along = -0.03 + u * 0.98
-      const deckY = ramp.ly0 + dy * along
-      const gY = Math.min(deckY - 0.35, worldGroundLocalY(along, sideSign) - 0.9)
-      const y = gY + (deckY + 0.02 - gY) * v
-      const flare = (1 - v) * 0.45 * sideSign
-      return new V(
-        ramp.lx0 + dx * along + rx * (sideSign * hw + flare),
-        y,
-        ramp.lz0 + dz * along + rz * (sideSign * hw + flare),
-      )
-    }, (u, v) => {
-      const timberRow = Math.floor(v * 5 + u * 3) % 2
-      return (timberRow ? bark : stoneDark).clone().lerp(iceCage, 0.12 * (1 - v)).multiplyScalar(0.74 + 0.22 * v)
-    })
-
-    // Notched low timber wheel-guard curb rail along each deck edge (tapers cleanly before cave sill).
-    c.rod(path(c.steps(8, 10, 12, 14), t => {
-      const along = -0.02 + t * 0.93
-      const endDrop = t > 0.9 ? -0.14 * ((t - 0.9) / 0.1) : 0
-      return at(along, sideSign * 0.96, 0.15 + endDrop)
-    }), 0.13, pineWarm)
-
-    // Sturdy vertical cribbing timber posts anchored down into the hillside every ~6 m.
-    const postUs = c.detail > 0 ? [0.08, 0.28, 0.5, 0.72, 0.92] : [0.12, 0.5, 0.88]
-    for (const pu of postUs) {
-      const top = at(pu, sideSign * 1.01, 0.36)
-      const gY = Math.min(top.y - 0.8, worldGroundLocalY(pu, sideSign * 1.02) - 0.9)
-      c.rod([new V(top.x, gY, top.z), top], 0.16, bark)
-    }
-
-    // Two pairs of warm carved-ice lantern bollards lighting the causeway entrance and mid-climb!
     for (let li = 0; li < 2; li++) {
-      const lu = li === 0 ? 0.08 : 0.52
+      const lu = li === 0 ? .24 : .74
       const base = at(lu, sideSign * 1.03, 0.0)
-      const top = base.clone().add(new V(0, 2.05, 0))
+      const top = base.clone().add(new V(0, 1.22, 0))
       c.rod([base.clone().add(new V(0, -0.5, 0)), top], 0.14, pineWarm)
       const armTip = top.clone().add(new V(-rx * sideSign * 0.45, 0.08, -rz * sideSign * 0.45))
       c.rod([top, armTip], 0.05, bark)
@@ -981,6 +933,15 @@ export function createInteriorVillageObjects(
 
   // Material 2: Hand-woven Yeti wool domes, rugs, tapestries, curtains (warmed by interior fireLight).
   const wool = wovenWool(mobile, { band: 0.087 })
+
+  // The shared fire lights the close work. Add diffuse reflected warmth
+  // on distant walls facing the fire, using the hearth's local coordinates.
+  const towardFire = vec3(0, 1.4, 0).sub(positionGeometry)
+  const bounce = normalGeometry.dot(towardFire.normalize()).mul(.62).add(.38).clamp()
+    .div(towardFire.dot(towardFire).mul(.005).add(1))
+  for (const material of [timber, wool]) {
+    material.emissiveNode = vec3(.38, .155, .05).mul(bounce).mul(attribute('color', 'vec3'))
+  }
 
   // Material 3: Warm flickering carved-ice lantern cores & cozy glowing hut window alcoves (0 extra lights/samplers!).
   const glowClock = uniform(0)

@@ -173,7 +173,6 @@ export function planVillageHall(data: TerrainData, cleanSampler: Pick<HeightSamp
 
       // Try spacious grand hall sizes (44x48 m down to 34x36 m) where mountain cover holds safely.
       for (const [hallLong, hallWide] of [[21, 24], [19, 22], [17, 19.5]] as const) {
-        let minRimCov = Infinity
         let valid = true
         for (let k = 0; k < 8 && valid; k++) {
           const ls = hallS + RING8_COS[k] * (hallLong + 2.5)
@@ -183,7 +182,6 @@ export function planVillageHall(data: TerrainData, cleanSampler: Pick<HeightSamp
           const gh = cleanSampler.heightAt(w.x, w.z)
           const cov = gh - floorAt(c, Math.max(-c.apron, Math.min(tunnelEndS(c), ls)))
           if (cov < 13.5 || cov > 160) { valid = false; break }
-          if (cov < minRimCov) minRimCov = cov
           if (gridRoadDist(data, w.x, w.z) < 22) { valid = false; break }
         }
         if (!valid) continue
@@ -201,7 +199,18 @@ export function planVillageHall(data: TerrainData, cleanSampler: Pick<HeightSamp
         }
         if (!valid) continue
 
-        const hallHeight = Math.min(18.0, Math.max(YETI_HALL_MIN_HEIGHT, Math.floor((minRimCov - 4.0) * 2) / 2))
+        // The roof is an ellipsoid, so its low perimeter need not limit
+        // the crown. Check the rock over the corresponding arc at each ring.
+        let crown = Math.min(19, hearthCov - 4)
+        for (const fraction of [0, .55, .82, .94]) {
+          for (let k = 0; k < (fraction ? 8 : 1); k++) {
+            const ls = hallS + fraction * hallLong * RING8_COS[k]
+            toWorld(c, ls, hallT + fraction * hallWide * RING8_SIN[k], w)
+            const cover = cleanSampler.heightAt(w.x, w.z) - floorAt(c, ls) - 3.5
+            crown = Math.min(crown, cover / Math.sqrt(1 - fraction * fraction))
+          }
+        }
+        const hallHeight = Math.max(YETI_HALL_MIN_HEIGHT, Math.floor(crown * 2) / 2)
         // Prefer close-to-mouth halls (s ~ 32 m), generous hall size, and ~26 m chimney depth.
         const score = Math.abs(s - 32) * 1.4 + Math.abs(hearthCov - 27) * 0.7 - hallWide * 1.6
         if (!bestHall || score < bestHall.score) {
@@ -217,6 +226,25 @@ export function planVillageHall(data: TerrainData, cleanSampler: Pick<HeightSamp
   }
 
   return bestHall
+}
+
+/** Form a continuous snow ridge around the vent. A vertical bore through
+ * an inclined face otherwise exposes the shaft to drivers below. Keep the
+ * lip above the opening on all sides and run it back into the hillside. */
+function roundSnowRim(data: TerrainData, x: number, z: number, y: number, radius: number) {
+  const { cell, resolution: n } = data, half = data.size / 2
+  const reach = radius + 20
+  for (let j = Math.ceil((half + z - reach) / cell); j <= (half + z + reach) / cell; j++) {
+    for (let i = Math.ceil((half + x - reach) / cell); i <= (half + x + reach) / cell; i++) {
+      const dx = i * cell - half - x, dz = j * cell - half - z
+      const r = Math.hypot(dx, dz), index = j * n + i
+      if (r >= reach || data.roadDist[index] < 16) continue
+      const h = data.heights[index]
+      const ridge = y + 4 * smoothstep(2, radius + 5, r) + .45 * Math.sin(dx * .32 + dz * .14)
+      const weight = 1 - smoothstep(radius + 7, reach, r)
+      data.heights[index] = h + (ridge - h) * weight
+    }
+  }
 }
 
 /** Restore a cavern's saved pre-carve ground patch back into `data.heights` / `data.volcanic`. */
@@ -355,6 +383,7 @@ export function upgradeGlacialYetiHomeCave(
     const bestHall = planVillageHall(data, cleanSampler, c)
     if (!bestHall) continue
     restoreGroundPatch(data, c)
+    roundSnowRim(data, bestHall.hearthX, bestHall.hearthZ, bestHall.chimneyRimY, bestHall.chimneyRadius)
     const terrace = candidate.terrace
 
     // 3. Enlarge the cave mouth & throat into the single largest cave opening on Glacial.
@@ -424,7 +453,7 @@ export function upgradeGlacialYetiHomeCave(
       z: bestHall.hearthZ,
       radius: bestHall.chimneyRadius,
       floorY: bestHall.hearthY,
-      rimY: Math.ceil(bestHall.chimneyRimMaxY + 2),
+      rimY: Math.ceil(bestHall.chimneyRimY + 6),
     }
     // Keep any existing non-overlapping distant skylights, putting the hearth chimney first.
     const others = (c.skylights ?? []).filter(

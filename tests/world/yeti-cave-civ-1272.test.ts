@@ -78,6 +78,14 @@ describe('Glacial cave-dwelling Yeti civilization (#1272)', () => {
     expect(chimney!.s).toBeCloseTo(sanctuary.hearthS, 3)
     expect(chimney!.t).toBeCloseTo(sanctuary.hearthT, 3)
     expect(surfaceField(data, yc!, sanctuary.hearthX, sanctuary.hearthZ)).toBeLessThan(-0.5)
+    // There must be a continuous bank of snow in front of the vent. The
+    // old cut exposed the glowing shaft on the arrival face of the mountain.
+    for (let i = 0; i < 16; i++) {
+      const r = chimney!.radius + 6, angle = i * Math.PI / 8
+      const x = sanctuary.hearthX + r * Math.cos(angle), z = sanctuary.hearthZ + r * Math.sin(angle)
+      expect(sampler.heightAt(x, z)).toBeGreaterThan(sanctuary.chimneyRimY)
+      expect(surfaceField(data, yc!, x, z, -1)).toBeGreaterThan(0)
+    }
     const sample = { value: 0, skin: 0 }
     for (let y = sanctuary.hearthY + 2; y <= sanctuary.chimneyRimY - 1; y += 3) {
       expect(rockField(yc!, sanctuary.hearthS, sanctuary.hearthT, y, sanctuary.chimneyRimY, sample).value,

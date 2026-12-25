@@ -1166,7 +1166,7 @@ export function rockField(c: CavernPlacement, s: number, t: number, y: number, g
     const entryProx = 1 - smoothstep(2, 14, Math.abs(s - c.portal))
     const exitProx = c.through && c.exitPortal !== undefined ? 1 - smoothstep(2, 14, Math.abs(s - c.exitPortal)) : 0
     const portalProx = entryProx > exitProx ? entryProx : exitProx
-    cavity += lift * (
+    cavity += lift * (c.yetiSanctuary ? .5 : 1) * (
       1.15 * fbm3(s * 0.085, y * 0.11, t * 0.085, c.seed, 3)
       + 0.3 * noise3(s * 0.31, y * 0.31, t * 0.31, c.seed + 977)
       + geologicalWallRelief(c, s, t, y, strataCos, strataSin, ribStrength, portalProx)
@@ -1236,7 +1236,7 @@ export function rockField(c: CavernPlacement, s: number, t: number, y: number, g
     body = smoothMax(hill, collar, 3)
   }
 
-  out.value = smoothMin(body, cavity, 1.4)
+  out.value = smoothMin(body, cavity, c.yetiSanctuary ? 1.4 + 2.6 * smoothstep(.5, 3, y - floor) : 1.4)
   // Skin where neither the cavity nor the collar is near the surface.
   // (measured, for the collar, by how far the join still holds the rock off the hill).
   out.skin = smoothstep(0.4, 2.2, cavity - hill) * (1 - smoothstep(0.03, 0.5, body - hill))
@@ -1274,8 +1274,8 @@ const COL_MAX_SK = 8
 function ventRadius(radius: number, frac: number, flare: number, ds: number, dt: number) {
   if (!flare) return radius * (1 + .24 * frac * frac)
   const rim = Math.atan2(dt, ds)
-  const ribs = .75 * Math.sin(5 * rim + frac * 4) + .56 * Math.cos(9 * rim - frac * 7) + .39 * Math.sin(14 * rim + frac * 11)
-  return radius + ribs + flare * (1 - smoothstep(.08, .55, frac)) + .6 * smoothstep(.84, 1, frac)
+  const wear = .44 * Math.sin(3 * rim + frac) + .21 * Math.cos(7 * rim - frac * 4)
+  return radius + wear + flare * (1 - smoothstep(.08, .5, frac)) + 1.25 * smoothstep(.82, 1, frac)
 }
 const colSkIndex = new Uint8Array(COL_MAX_SK)
 const colSkR = new Float64Array(COL_MAX_SK)
@@ -1539,7 +1539,7 @@ export function rockFieldColumn(
     if (cavity > 6 && hill > 6) { out[fi] = cavity < hill ? cavity : hill; continue }
     if (y > floorRelief && cavity < 4.5 && cavity > -4.5) {
       const lift = smoothstep(0.2, 2.6, y - floor)
-      cavity += lift * (
+      cavity += lift * (c.yetiSanctuary ? .5 : 1) * (
         1.15 * fbm3(s085, y * 0.11, t085, c.seed, 3)
         + 0.3 * noise3(s31, y * 0.31, t31, c.seed + 977)
         + geologicalWallRelief(c, s, t, y, strataCos, strataSin, ribStrength, portalProx)
@@ -1575,6 +1575,6 @@ export function rockFieldColumn(
       const collar = -4 + (rawCollar + 4) * floorFade
       body = smoothMax(hill, collar, 3)
     }
-    out[fi] = smoothMin(body, cavity, 1.4)
+    out[fi] = smoothMin(body, cavity, c.yetiSanctuary ? 1.4 + 2.6 * smoothstep(.5, 3, y - floor) : 1.4)
   }
 }

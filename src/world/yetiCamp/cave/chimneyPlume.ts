@@ -67,11 +67,11 @@ export function createChimneyPlume(
   }
 
   // 2. Exterior curling Glacial ridge smoke plume rising +26 m above the natural rock vent!
-  const ridgeCount = mobile ? 9 : 14
+  const ridgeCount = mobile ? 22 : 32
   for (let i = 0; i < ridgeCount; i++) {
     const a = i * 2.399 + rand() * 0.5
-    const r = chimneyRadius * (.4 + rand() * .34)
-    addQuad(Math.cos(a) * r, shaftHeight - 1.2, Math.sin(a) * r, KIND_RIDGE_PLUME, i / ridgeCount + rand() * 0.06, 0.85 + rand() * 0.55, 0.11 + rand() * 0.04)
+    const r = rand() * .6
+    addQuad(Math.cos(a) * r, shaftHeight + .5, Math.sin(a) * r, KIND_RIDGE_PLUME, i / ridgeCount, .9 + rand() * .26, .094)
   }
 
   // 3. Drifting warm embers spiraling straight up the rock convection chimney shaft!
@@ -82,11 +82,11 @@ export function createChimneyPlume(
     addQuad(Math.cos(a) * r, 1.2, Math.sin(a) * r, KIND_EMBER, rand(), 0.7 + rand() * 0.7, 0.16 + rand() * 0.09)
   }
 
-  // 4. Warm convective amber hearth glow hovering softly inside the exterior rocky vent throat.
+  // 4. Reflected warmth gathers low inside the vent, keeping the sky unobstructed.
   const glowCount = mobile ? 3 : 5
   for (let i = 0; i < glowCount; i++) {
     const a = (i * Math.PI * 2) / glowCount
-    addQuad(Math.cos(a) * chimneyRadius * .92, shaftHeight - 1.4 + i * .3, Math.sin(a) * chimneyRadius * .92, KIND_THROAT_GLOW, i / glowCount, 0.9 + rand() * 0.25, 0.65 + rand() * 0.2)
+    addQuad(Math.cos(a) * chimneyRadius * .92, Math.min(shaftHeight * .43, 15) + i * .45, Math.sin(a) * chimneyRadius * .92, KIND_THROAT_GLOW, i / glowCount, 0.9 + rand() * 0.25, 0.65 + rand() * 0.2)
   }
 
   // Layer soft discs in the same batch to catch pale daylight between wisps.
@@ -134,11 +134,11 @@ export function createChimneyPlume(
       radius.assign(size.mul(age.mul(0.92).add(0.42)))
     }).ElseIf(kind.lessThan(1.5), () => {
       // Tall exterior ridge smoke plume rising +26 m above the snowy ridge and curling downwind.
-      const lift = age.mul(36.0)
-      const driftX = age.mul(age).mul(9.5).add(sin(swirl.mul(0.7)).mul(age).mul(1.8))
-      const driftZ = age.mul(age).mul(4.2).add(cos(swirl.mul(0.6)).mul(age).mul(1.6))
+      const lift = age.mul(31)
+      const driftX = age.mul(age).mul(11).add(sin(swirl.mul(0.7)).mul(age).mul(.9))
+      const driftZ = age.mul(age).mul(4.2).add(cos(swirl.mul(0.6)).mul(age).mul(.72))
       at.addAssign(vec3(driftX, lift, driftZ))
-      radius.assign(size.mul(age.mul(4.3).add(1.3)))
+      radius.assign(size.mul(age.mul(3.9).add(2.2)))
     }).ElseIf(kind.lessThan(2.5), () => {
       // Spiraling warm glowing embers rising through the rock chimney draft to the open sky!
       const lift = age.mul(shaftH.add(5.0))
@@ -185,9 +185,9 @@ export function createChimneyPlume(
       const n2 = fastNoise3(positionLocal.mul(1.65).add(vec3(phase.mul(7), clock.mul(0.35), 0)))
       const wisp = smoothstep(-0.18, 0.56, n1.mul(0.72).add(n2.mul(0.28)))
       const life = smoothstep(0.0, 0.16, age).mul(float(1).sub(smoothstep(0.54, 1.0, age)))
-      const density = isRidge.select(float(0.43), float(0.12))
-      const alpha = radial.mul(wisp).mul(life).mul(density)
-      const daySmoke = vec3(0.51, 0.57, 0.62)
+      const density = isRidge.select(mix(float(.35), float(.19), nightU), float(.085))
+      const alpha = radial.mul(wisp.mul(.72).add(.28)).mul(life).mul(density)
+      const daySmoke = vec3(.3, .34, .38)
       const nightSmoke = vec3(0.24, 0.22, 0.28)
       const warmUnder = vec3(0.95, 0.48, 0.18).mul(float(1).sub(smoothstep(0.0, 0.48, age))).mul(isRidge.select(float(0.36), float(0.65)))
       const col = mix(daySmoke, nightSmoke, nightU).add(warmUnder)

@@ -74,9 +74,9 @@ export function nearCavern(data: TerrainData, x: number, z: number, margin: numb
     const a = c.yetiSanctuary
     if (!a || belowRoofAt !== undefined) continue
     const dx = wrapDelta(a.terraceX, x, data.size), dz = wrapDelta(a.terraceZ, z, data.size)
-    const along = Math.min(58, Math.max(-40, dx * a.outX + dz * a.outZ))
-    if (dx * dx + dz * dz < (margin + 10) ** 2 ||
-        (dx - along * a.outX) ** 2 + (dz - along * a.outZ) ** 2 < (margin + 4) ** 2) return true
+    const along = Math.min(54, Math.max(-26, dx * a.outX + dz * a.outZ))
+    if (dx * dx + dz * dz < (margin + 6) ** 2 ||
+        (dx - along * a.outX) ** 2 + (dz - along * a.outZ) ** 2 < (margin * .55 + 2) ** 2) return true
   }
   return false
 }

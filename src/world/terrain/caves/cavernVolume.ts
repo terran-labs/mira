@@ -595,12 +595,14 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           // Out of the rock, turned from the cavern's frame into the world's.
           let nX = -(grad.x * c.dirX - grad.z * c.dirZ), nY = -grad.y, nZ = -(grad.x * c.dirZ + grad.z * c.dirX)
           let vx = world.x, vz = world.z
-          if (hillSkin > 0 || (isOutlet && !onFloor && !underFloor && y > original - 1.8)) {
+          if (hillSkin > 0 || (c.yetiSanctuary && y > original - 6) || (isOutlet && !onFloor && !underFloor && y > original - 1.8)) {
             normalBefore(world.x, world.z, nb)
             const nbInv = 1 / (Math.sqrt(nb.x * nb.x + nb.y * nb.y + nb.z * nb.z) || 1)
             const nbx = nb.x * nbInv, nby = nb.y * nbInv, nbz = nb.z * nbInv
             const aligned = nX * nbx + nY * nby + nZ * nbz
-            const surfaceFade = isOutlet && !onFloor && !underFloor
+            const surfaceFade = c.yetiSanctuary && !onFloor && !underFloor
+              ? 1 - smoothstep(1.45, 5.5, Math.abs(y - original))
+              : isOutlet && !onFloor && !underFloor
               ? (1 - smoothstep(0.08, 1.8, Math.abs(y - original))) * (1 - smoothstep(c.portal, c.portal + 7, s))
               : 0
             // At the opening's exterior, rock keeps the cliff's band and snow colour even where
@@ -686,10 +688,8 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           }
           vOcc[v] = occ
           vMouth[v] = mouthVal
-          // Warm golden-amber hearth firelight bounce across the Glacial Yeti cavern hall, entrance
-          // arch, vaulted rear recess, and natural rock convection chimney shaft (#1272, 0 extra lights/samplers/draws).
-          // Keep additive emissive restrained (<= 0.30) so normal-mapped Glacial rock strata, frost
-          // veins, and vaulted ceiling relief stay richly textured rather than washing out flat!
+          // The signed glow channel interpolates continuously between ice
+          // and the fire. No colour threshold around the hearth.
           const yeti = c.yetiSanctuary
           if (yeti && skin < 0.72) {
             const dsH = s - yeti.hearthS
@@ -699,24 +699,23 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
             const rockMask = 1 - smoothstep(0.15, 0.72, skin)
             // Modulate hearth bounce with rock facing + gentle surface variation so walls keep depth.
             const facingHearth = Math.max(0.28, Math.min(1, (-dsH * (nX * c.dirX + nZ * c.dirZ) - dtH * (-nX * c.dirZ + nZ * c.dirX) - dyH * nY) / Math.max(1.5, distH) * 0.55 + 0.55))
-            const hallGlow = 0.23 * facingHearth * (1 - smoothstep(1.5, 24, distH)) * rockMask
-            // Low values carry cold light from ice bands. Each branch has a pool of
-            // light beyond the fork, even where the fire is out of sight.
-            const wave = Math.sin(y * 1.36 + .24 * t + Math.sin(.34 * s) * 1.4)
-            let ice = .021 + .023 * smoothstep(.22, .99, wave)
+            const wall = 1 - smoothstep(.52, .94, Math.abs(nY))
+            const grain = noise3(s * .43, y * .55, t * .43, c.seed + 1272)
+            const shaft = smoothstep(yeti.hearthY + 8, yeti.hearthY + 19, y) *
+              (1 - smoothstep(yeti.chimneyRadius, yeti.chimneyRadius + 8, Math.hypot(dsH, dtH)))
+            const hallGlow = (.34 + .035 * grain) * facingHearth / (1 + .025 * distH * distH)
+            let ice = .016 + wall * (.01 + .012 * grain) + .018 * shaft
             for (const b of c.branches ?? []) {
               const step = b.length * .64
               const r = Math.hypot(s - b.startS - step * b.dirS, t - b.startT - step * b.dirT, y - floorY - 2)
-              ice += .033 * (1 - smoothstep(2, 13, r))
+              ice += .05 * (1 - smoothstep(1, 14, r))
             }
-            const shaft = smoothstep(yeti.hearthY + 6, yeti.hearthY + 13, y) *
-              (1 - smoothstep(yeti.chimneyRadius, yeti.chimneyRadius + 9, Math.hypot(dsH, dtH)))
-            const blue = Math.min(.078, ice + .038 * shaft) * rockMask
-            // Subtle warm lantern & hearth beckoning glow on the grand entrance throat.
-            const mouthDist = Math.hypot(s - (c.portal + 4), t - centreline(c, Math.max(0, c.portal + 4)), (y - (c.y + 3.5)) * 0.75)
-            const mouthWarm = 0.14 * (1 - smoothstep(2, 16, mouthDist)) * (1 - smoothstep(0.08, 0.62, skin))
-            const totalYetiGlow = Math.min(0.32, Math.max(blue, hallGlow * (1 - shaft), mouthWarm))
-            if (totalYetiGlow > vGlow[v]) vGlow[v] = totalYetiGlow
+            // Lanterns at the jambs, with a broad pool extending down the ramp.
+            const throat = Math.abs(t - centreline(c, Math.max(0, s)))
+            const jamb = Math.hypot(s - c.portal, throat - c.tunnelHalf * .76, y - c.y - 3)
+            const lamp = .62 / (1 + .026 * jamb * jamb) * (1 - smoothstep(10, 28, jamb))
+            const heat = hallGlow * (1 - shaft) + lamp
+            vGlow[v] = (heat - ice * smoothstep(0, 13, distIn)) * rockMask
             const hallOccLift = 0.24 * (1 - smoothstep(14, 48, distH)) * rockMask
             if (hallOccLift > 0) vOcc[v] = Math.min(1, vOcc[v] + (1 - vOcc[v]) * hallOccLift)
           }

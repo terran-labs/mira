@@ -251,7 +251,9 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
         If(frostW.greaterThan(0.001), () => {
           const rimeWarp = sin(p.x.mul(0.47).add(p.z.mul(0.39))).mul(1.9).add(cos(p.y.mul(0.61).sub(p.x.mul(0.29))).mul(1.3))
           const rimePatch = smoothstep(0.28, 0.86, sin(p.z.mul(0.33).add(rimeWarp)).mul(cos(p.x.mul(0.29).sub(p.y.mul(0.41)).add(rimeWarp.mul(0.6)))).mul(0.5).add(0.5))
-          const iceVeins = smoothstep(0.72, 0.96, bandFine.mul(0.6).add(bandBroad.mul(0.4)))
+          const iceVeins = smoothstep(.72, .96, bandFine.mul(.6).add(bandBroad.mul(.4))).mul(veinWall)
+          const fracture = abs(sin(p.x.mul(3.8).sub(p.z.mul(4.2)).add(p.y.mul(5.3)).add(veinWarp.mul(4))))
+          rockCol.mulAssign(float(1).sub(smoothstep(.84, .998, fracture).mul(veinPatch).mul(.2).mul(frostW)))
           const ledgeRime = smoothstep(-0.15, 0.82, ny).mul(0.32).add(rimePatch.mul(0.26)).add(iceVeins.mul(0.18))
           const frostTone = mix(biomeB.xyz.mul(0.82), vec3(0.82, 0.92, 1.0), rimePatch)
           rockCol.assign(mix(rockCol, frostTone, ledgeRime.clamp(0, 0.65).mul(frostW)))
@@ -292,8 +294,8 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   material.normalNode = stone.normal(select(archOn, inside, max(inside, float(1).sub(smoothstep(0.52, 0.84, normalGeometry.y)).mul(0.5).mul(exteriorStoneFade))))
   material.emissiveNode = skipInNormalsPrePass(Fn(() => {
     const out = vec3(0).toVar()
-    const g = glow.mul(lavaGlow).toVar()
-    // Positive glow only: warm magma cavern bounce on hot lava springs (#660 removes cyan water-spring emissive).
+    const g = abs(glow).mul(lavaGlow).toVar()
+    // Negative glow is confined to cold glacial passages.
     If(g.greaterThan(0.001), () => {
       // Fade interior magma bounce past 120..260 m so distant mountain caves never
       // read as a bright floating disc across a dark valley at night (#615).
@@ -302,7 +304,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
       If(distFade.greaterThan(0.001), () => {
         const pulse = sin(clock.mul(1.5).add(p.x.mul(0.22)).add(p.z.mul(0.19))).mul(0.12).add(0.94)
         // Warm golden campfire bounce on Glacial Yeti home caverns (#1272); molten magma orange on hot worlds.
-        const ice = mix(vec3(.32, .87, 1.65), vec3(1.42, .62, .16), smoothstep(.078, .12, glow))
+        const ice = glow.lessThan(0).select(vec3(.28, .73, 1.32), vec3(1.75, .61, .16))
         const glowHue = mix(vec3(1.25, .28, .03), ice, biomeA.y)
         out.assign(glowHue.mul(g).mul(pulse).mul(distFade))
       })
