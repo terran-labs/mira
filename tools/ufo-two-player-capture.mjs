@@ -46,6 +46,8 @@ const sample = page => page.evaluate(() => {
     room: net?.clock?.now?.() ?? Date.now() / 1000, busy: s.ufo.busy, available: s.ufo.available,
     craft: craft?.parent ? [craft.position.x, craft.position.y, craft.position.z] : null,
     light: Boolean(light?.visible), player: [p.x, p.y, p.z],
+    // Where the light falls on this screen, -1 to 1 each way, so a frame can be read against it.
+    lightAt: light?.visible ? (v => [+v.x.toFixed(2), +v.y.toFixed(2), v.z < 1])(light.getWorldPosition(p.clone()).project(s.game.camera)) : null,
   }
 })
 
@@ -60,18 +62,39 @@ try {
   const placed = await b.evaluate(([x, z, far]) => {
     const s = window.mira
     if (!far) { s.player.teleport({ x: x + 12, y: s.terrain.heightAt(x + 12, z + 6) + 2, z: z + 6 }, 0); return [x + 12, z + 6] }
-    // Dry ground well above the sea or lava, about 900 m off, nose toward Alice so the light is ahead.
+    // Dry ground well above the sea or lava, beyond the craft's own reach, with nothing between
+    // it and the sky over Alice: a hill in the way hides the light, rightly, and shows nothing.
     const sea = s.params.get('world.lavaAltitude')?.value ?? 0
-    for (const range of [900, 800, 1000, 700]) for (let k = 0; k < 16; k++) {
-      const a = k * Math.PI / 8, bx = x + range * Math.cos(a), bz = z + range * Math.sin(a), h = s.terrain.heightAt(bx, bz)
-      if (!(h > sea + 6)) continue
-      s.player.teleport({ x: bx, y: h + 2, z: bz }, Math.atan2(bx - x, bz - z))
-      return [bx, bz, h]
+    const top = s.terrain.heightAt(x, z) + 40
+    const clear = (bx, bz, h) => {
+      for (let i = 1; i < 60; i++) {
+        const f = i / 60
+        if (s.terrain.heightAt(bx + (x - bx) * f, bz + (z - bz) * f) > h + 4 + (top - h - 4) * f - 6) return false
+      }
+      return true
+    }
+    for (const range of [900, 700, 1100, 550]) for (let k = 0; k < 32; k++) {
+      const a = k * Math.PI / 16, bx = x + range * Math.cos(a), bz = z + range * Math.sin(a), h = s.terrain.heightAt(bx, bz)
+      if (!(h > sea + 6) || !clear(bx, bz, h)) continue
+      s.player.teleport({ x: bx, y: h + 2, z: bz }, Math.atan2(x - bx, z - bz))
+      return [bx, bz, h, range]
     }
     return null
   }, [...at, far])
   console.log('PLACED', JSON.stringify(placed))
-  if (!placed) throw new Error('no dry ground for the far player')
+  if (!placed) throw new Error('no dry ground in sight of the caller for the far player')
+  if (far) {
+    // Nose toward Alice, whichever way this vehicle counts its heading: turn round if she is not on screen.
+    await b.waitForTimeout(2500)
+    const ahead = await b.evaluate(([x, z, bx, bz, h]) => {
+      const s = window.mira, c = s.game.camera, p = s.player.object.position
+      const v = p.clone().set(x, s.terrain.heightAt(x, z) + 40, z).project(c)
+      if (Math.abs(v.x) < 0.8 && Math.abs(v.y) < 0.9 && v.z < 1) return true
+      s.player.teleport({ x: bx, y: h + 2, z: bz }, Math.atan2(x - bx, z - bz) + Math.PI)
+      return false
+    }, [...at, ...placed])
+    console.log('FACING', ahead ? 'toward the caller' : 'turned round')
+  }
   await a.waitForTimeout(6000)
   const before = await Promise.all(pages.map(sample))
   console.log('BEFORE', JSON.stringify(before))
@@ -109,6 +132,8 @@ try {
   const busyOnBob = trace.some(t => t.b.busy)
   const built = await Promise.all(pages.map(page => page.evaluate(() => window.__ufoBuilt)))
   console.log('BUILT IN PLAY', JSON.stringify({ alice: built[0].length, bob: built[1].length, alice_what: [...new Set(built[0])], bob_what: [...new Set(built[1])] }))
+  const onScreen = trace.filter(t => t.b.lightAt && t.b.lightAt[2] && Math.abs(t.b.lightAt[0]) < 1 && Math.abs(t.b.lightAt[1]) < 1)
+  console.log('LIGHT ON SCREEN', JSON.stringify({ samples: onScreen.length, first: onScreen[0]?.b.lightAt ?? null, middle: onScreen[onScreen.length >> 1]?.b.lightAt ?? null }))
   console.log('RESULT', JSON.stringify({ called, samples: trace.length, seenBoth, compared, worstGapMetres: +worst.toFixed(2), bobBusy: busyOnBob, bobLightSamples: lights, errors }))
   failed = !called || seenBoth < 20 || worst > 0 || !busyOnBob || errors.length > 0 || (far && lights < 5)
 } catch (e) {
