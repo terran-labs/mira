@@ -102,6 +102,35 @@ describe('the link', () => {
     } finally { vi.unstubAllGlobals() }
   })
 
+  it('asks once more for an animal whose family was still looking for its place, and then never again', () => {
+    const made = (found: boolean) => {
+      let answer: MeetStart | undefined, seeks = true
+      const hours: number[] = [], link = readLinkStart(new URLSearchParams('meet=yeti'), () => {}), at = world(() => answer, hours)
+      Object.assign(at.terrain, { meetSeeks: () => seeks, materializationPoint: () => ({ position: new THREE.Vector3(), heading: 0 }) })
+      expect(link.waits).toBe(false)
+      // At the welcome: the pad for now, in the light the start will have.
+      expect(link.take(at)).toBeUndefined()
+      expect([link.waits, hours.length]).toEqual([true, 1])
+      if (found) answer = start
+      return { link, at, done: () => { seeks = false } }
+    }
+    const found = made(true)
+    found.done()
+    expect(found.link.take(found.at)).toBe(start)
+    // Nobody lives there, or the search took longer than the cover: the pad, and no later arrival of this visit is moved.
+    for (const { link, at, done } of [found, made(false), made(false)]) {
+      expect(link.take(at)).toBeUndefined()
+      expect(link.waits).toBe(false)
+      done()
+      Object.assign(at.terrain, { meetStart: () => start })
+      expect(link.take(at)).toBeUndefined()
+    }
+    // A reload that has a place to resume is put there, and waits for nobody.
+    const back = readLinkStart(new URLSearchParams('meet=yeti'), () => {}, true)
+    expect(back.orSaved(() => true)).toBe(true)
+    expect(back.waits).toBe(false)
+  })
+
   it('beats a saved position, is taken once, and leaves the hour of a room that already runs alone', () => {
     for (const name of ['yeti', 'Yeti', 'polar bear', 'polar-bear', 'POLAR_BEAR']) expect(meetAnimal(name), name).toBeDefined()
     const hours: number[] = [], saved = vi.fn(() => true), link = readLinkStart(new URLSearchParams('meet=yeti'), () => {})

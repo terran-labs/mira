@@ -185,6 +185,8 @@ export interface Terrain {
    * without a position when one does and nowhere near it will do. `aspect` is the screen's width over its height.
    */
   meetStart?(animal: string, aspect?: number): MeetStart | (MeetAnswer & { position?: undefined }) | undefined
+  /** True while its family is still looking for its place: `meetStart` has no answer yet, and may have one later. */
+  meetSeeks?(animal: string): boolean
   /** Where that animal is now, by the plan that draws it: for a lens that goes with it. Moves nothing. */
   meetWhere?(animal: string): { x: number; y: number; z: number } | undefined
   /** False where a trunk, a rock or a pier stands within `r` metres of the place: for the same lens. */

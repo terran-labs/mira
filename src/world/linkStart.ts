@@ -6,6 +6,8 @@
  * - The first start of a visit that opens the link is the link's. A page that was reloaded is the same visit: it resumes where
  *   the player had driven to, as every reload does, and the link's start is used only when there is no such place to resume
  *   (`orSaved`, asked on both arrival paths in main.ts).
+ * - A family may look for its place while the entry covers the screen (Tropic's shore birds). A link that comes first waits: the
+ *   arrival stands at the pad under that cover, and asks once more before the world is shown (`waits`). The cover is held for nobody.
  * - The start is asked for once (`take`). After it the game moves nobody: a rebuild, another world or a later arrival behaves
  *   as it always has. Entering another planet first does not use it up.
  * - A link that goes to the lobby opens the card of its animal's planet there, once (`card`), and that card says who lives on
@@ -42,7 +44,7 @@ export function planetHourFor(x: number, size: number, wanted: number, now: numb
 
 /** What the start asks of the game at the moment of the first arrival. */
 export interface LinkWorld {
-  terrain: Pick<Terrain, 'meetStart' | 'wrapSize' | 'size'>
+  terrain: Pick<Terrain, 'meetStart' | 'meetSeeks' | 'materializationPoint' | 'wrapSize' | 'size'>
   /** This visitor opened the room, or plays alone, and may set its hour. */
   opens: boolean
   /** Set the planet's hour, as the sky card's slider does. */
@@ -68,6 +70,8 @@ export interface LinkStart {
    * names a start it is not even asked; on one that was reloaded it is, and once it has restored, the link's start is spent.
    */
   orSaved(saved: () => boolean): boolean
+  /** The link's animal had no place yet when `take` was asked: it is to be asked once more, before the world is shown. */
+  readonly waits: boolean
   /** The link's start, at the first arrival. Undefined then when the pad is to be used, and always afterwards. */
   take(world: LinkWorld): MeetStart | undefined
 }
@@ -76,12 +80,13 @@ export interface LinkStart {
 export function readLinkStart(query: URLSearchParams, log: (line: string) => void = line => console.info(line), reloaded = false): LinkStart {
   const raw = query.get('meet'), animal = meetAnimal(raw), asked = linkHour(query.get('time'))
   if (raw && !animal) log(`[meet] "${raw}" is not an animal this link knows (${MEET_ANIMALS.join(', ')}); starting at the pad`)
-  let taken = false, restored = false
+  let taken = false, restored = false, waits = false
   // A room, a seed or a world in the link is the world it means, whichever that is. Else it is its planet's public one.
   const own = ['room', 'seed', 'world'].some(key => query.has(key)), its = animal && MEET[animal]
   const planet = own || !its ? undefined : cleanRecipeId(query.get('planet')?.trim().toLowerCase()) ?? its.planet
   const card = its && planet === its.planet ? planet : undefined
   return {
+    get waits() { return waits && !taken },
     asks: animal !== undefined,
     card,
     says: on => card !== undefined && on === card && !taken ? `${its!.lives} here.` : undefined,
@@ -96,9 +101,17 @@ export function readLinkStart(query: URLSearchParams, log: (line: string) => voi
     take({ terrain, opens, setHour, aspect, planet: at }) {
       if (taken || animal === undefined) return undefined
       if (planet !== undefined && at !== undefined && at !== planet) { log(`[meet] the link's ${animal} is on another planet; starting at the pad`); return undefined }
-      taken = true
-      const ask = () => terrain.meetStart?.(animal, aspect)
+      const ask = () => terrain.meetStart?.(animal, aspect), size = terrain.wrapSize ?? terrain.size
       let start = ask()
+      if (!start && !waits && terrain.meetSeeks?.(animal)) {
+        waits = true
+        // The light it will most likely have, so that the world is made ready in it: the family looks for its place from the pad outwards.
+        const pad = terrain.materializationPoint?.().position
+        if (opens && pad) setHour(planetHourFor(pad.x, size, asked ?? LINK_HOUR))
+        log(`[meet] the ${animal} of this world has no place yet; asking again before the world is shown`)
+        return undefined
+      }
+      taken = true
       if (!start) { log(`[meet] no ${animal} lives in this world; starting at the pad`); return undefined }
       let light = 'the hour is left alone, this room was already running'
       if (opens) {
@@ -106,7 +119,7 @@ export function readLinkStart(query: URLSearchParams, log: (line: string) => voi
         // They keep the hours of the sun over their home, so the one asked for may be elsewhere at the new hour: it is asked
         // again, and a second round settles what the first left.
         for (let round = 0; round < 2; round++) {
-          setHour(planetHourFor(start.home, terrain.wrapSize ?? terrain.size, hour))
+          setHour(planetHourFor(start.home, size, hour))
           start = ask() ?? start
         }
         light = `it is ${hour.toFixed(1)} by the sun there`

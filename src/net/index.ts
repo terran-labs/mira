@@ -248,6 +248,8 @@ export interface NetContext {
    * Undefined, as it nearly always is, means the pad.
    */
   arrivalStart?(): { position: THREE.Vector3; heading: number; beside?: readonly { x: number; z: number }[] } | undefined
+  /** That start had no place yet when it was asked for: it is asked for once more as the placement is finished, under the cover. */
+  arrivalWaits?(): boolean
   /** Snap camera and invalidate temporal history after a local Portal Gun transit (#37). */
   onPortalTransit?(exitRotation: THREE.Quaternion, exitPosition: THREE.Vector3): void
   /** Reset transient vehicle modes (Zorb, wings, flight, heat) before a fresh spawn arrival. */
@@ -1061,6 +1063,13 @@ export class NetClient implements System {
       }
     }
     if (this.pendingPadStack) this.finishPadStack()
+    if (this.ctx.arrivalWaits?.()) {
+      const start = this.askedStart()
+      if (start) {
+        this.placePlayerAtMaterialization(start, this.connected ? this.occupants() : [])
+        if (this.connected) this.announcePlace()
+      }
+    }
   }
 
   /**
@@ -2957,11 +2966,8 @@ export class NetClient implements System {
     return fallback
   }
 
-  private placeArrivalAfterWelcome(): void {
-    this.arrivalSpawnNeeded = false
-    if (this.ctx.restoreArrivalPose?.(false)) return
-    this.ctx.onFreshArrival?.()
-    const pad = this.askedStart() ?? this.ctx.terrain.materializationPoint?.() ?? this.ctx.terrain.spawnPoint(0)
+  /** Where everybody else stands, as far as we have heard. */
+  private occupants(): MaterializationOccupant[] {
     const occupants: MaterializationOccupant[] = []
     for (const [id, r] of this.remotes) {
       // Someone we do not draw yet stands there all the same. Left out, a newcomer landed on top of them (#1197).
@@ -2976,6 +2982,15 @@ export class NetClient implements System {
         occupants.push({ x: p.x, y: p.y, z: p.z, human: false })
       }
     }
+    return occupants
+  }
+
+  private placeArrivalAfterWelcome(): void {
+    this.arrivalSpawnNeeded = false
+    if (this.ctx.restoreArrivalPose?.(false)) return
+    this.ctx.onFreshArrival?.()
+    const pad = this.askedStart() ?? this.ctx.terrain.materializationPoint?.() ?? this.ctx.terrain.spawnPoint(0)
+    const occupants = this.occupants()
     const expected = new Set<number>()
     for (const p of this.players.values()) {
       if (p.id !== this.id && !this.remotes.has(p.id) && !(this.isHost && isBotId(p.id))) expected.add(p.id)
@@ -3012,7 +3027,11 @@ export class NetClient implements System {
     this.pendingPadStack = null
     const placed = this.placePlayerAtMaterialization({ position: pending.pad, heading: pending.heading }, pending.occupants)
     this.ctx.audio?.play('materialize', placed)
-    if (!this.connected) return
+    if (this.connected) this.announcePlace()
+  }
+
+  /** Tell the room where we stand now, without waiting for the next turn to send. */
+  private announcePlace(): void {
     if (this.heartbeat.paused || this.pauseReason !== null || (typeof document !== 'undefined' && document.hidden)) {
       this.sendHeartbeat()
     } else {
