@@ -45,7 +45,7 @@ shared heavy slots, not the unit suite, were what made releases slow.
   fault.
 - **Production:** seven checks, once, on the exact beta build: the saved core browser result for
   the build's commit, the nothing-built-in-play probe with the GL error probe on WebGL 2 (and a
-  report of the same probe at Ultra, about two minutes), the frame cost tool's error verdict,
+  report of the same probe at Ultra with a second world, about three minutes), the frame cost tool's error verdict,
   the vehicle switch cost, the latency smoke, the runtime assets check and the reconnect check.
   The tier reads the core browser result and refuses when it is missing, failed or for another
   commit, printing the command that produces it.

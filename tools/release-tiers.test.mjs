@@ -54,7 +54,6 @@ import {
   nexusSuiteHowTo,
   readNexusCaveReport,
   nexusCaveHowTo,
-  formatReportRow,
 } from './release-tiers.mjs'
 
 test('failureExcerpt keeps every Vitest failure name and the output tail', () => {
@@ -197,6 +196,8 @@ test('describeUltraProbe names what Ultra built, and never reads an unfinished r
   assert.match(describeUltraProbe('webgpu: 26 s dwell, 0 native builds []', 1), /did not finish \(exit 1\)/)
   assert.match(describeUltraProbe(run('0 {}'), 1), /LOOK AT THIS: 0 built in play, but the probe failed/)
   assert.match(describeUltraProbe(`webgpu: effects dropped did not happen (post effects are full, expected base)\n${run('0 {}')}`, 1), /LOOK AT THIS: effects dropped did not happen/)
+  assert.equal(describeUltraProbe(run('2 {"second world":["graph canopy","pipeline canopy"]}'), 1), 'Ultra, report only: LOOK AT THIS: 2 built in play (second world 2)')
+  assert.match(describeUltraProbe(`webgpu: second world did not happen (archipelago was not entered in 120 s)\n${run('0 {}')}`, 1), /LOOK AT THIS: second world did not happen/)
 })
 
 test('parseQualityFrameCost requires 6 WebGPU + 6 WebGL 2 rows with finite metrics and rejects partial tables', () => {
