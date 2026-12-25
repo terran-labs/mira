@@ -468,7 +468,7 @@ def reads(job):
         texts.append(text)
         for name in dict.fromkeys(re.findall(r'(?:~|\$HOME|\$\{HOME\})?[\w./-]+\.(?:sh|[mc]?js|m?ts|py|jsonl?|txt|list|[ct]sv)\b', text) if deep < 2 else []):
             path = re.sub(r'^(~|\$HOME|\$\{HOME\})(?=/)', str(HOME), name)
-            if path in seen or path.startswith((f'{RUNNER}/', f'{ROOT}/')):
+            if path in seen or path.startswith(f'{RUNNER}/') or path.startswith(f'{ROOT}/') and not re.fullmatch(nexus_keep.SCRIPT, path[len(f'{ROOT}/'):]):
                 continue
             seen.add(path)
             try:
