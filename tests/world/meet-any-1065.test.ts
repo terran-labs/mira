@@ -175,7 +175,7 @@ describe('a link to an animal', () => {
   it('never shows only the back of an animal that turns round while it may be looked at, however soon its visitor is in', () => {
     for (const aspect of [1.6, 390 / 844]) for (let turnsAt = 1; turnsAt < MEET_LATER + MEET_STAY; turnsAt++) {
       const ask = (t: number) => ({ ...hare, tall: 1.1, hz: t - T < turnsAt ? 1 : -1 })
-      const pose = meetReply('hare', ask, T, FLAT, aspect)?.pose, say = `${aspect.toFixed(1)}, turns after ${turnsAt} s`
+      const start = meetReply('hare', ask, T, FLAT, aspect), pose = start?.position && start.pose, say = `${aspect.toFixed(1)}, turns after ${turnsAt} s`
       expect(pose, say).toBeDefined()
       const off = Math.acos(pose!.z / Math.hypot(pose!.x, pose!.z)) * 180 / Math.PI
       expect(Math.max(off, 180 - off), say).toBeLessThan(110)
@@ -186,7 +186,7 @@ describe('a link to an animal', () => {
     // At a Yeti's walk, each way round: the lens goes with it, from well before the place it was chosen for.
     for (const aspect of [1.6, 390 / 844]) for (let k = 0; k < 8; k++) {
       const hx = Math.sin(k * Math.PI / 4), hz = Math.cos(k * Math.PI / 4), ask = (t: number) => ({ ...hare, tall: 1.8, keep: 8, hx, hz, x: hx * .95 * (t - T), z: hz * .95 * (t - T) })
-      const start = meetReply('yeti', ask, T, FLAT, aspect), pose = start?.pose, plan = ask(T + MEET_LATER), say = `${aspect.toFixed(1)}, ${k * 45} degrees`
+      const start = meetReply('yeti', ask, T, FLAT, aspect), pose = start?.position && start.pose, plan = ask(T + MEET_LATER), say = `${aspect.toFixed(1)}, ${k * 45} degrees`
       expect(pose, say).toBeDefined()
       for (const later of [0, 3, 6, MEET_LATER, MEET_LATER + MEET_STAY]) {
         const at = ask(T + later), lens = { ...pose!, x: pose!.x + at.x - plan.x, z: pose!.z + at.z - plan.z }, { x, y, z } = start!.position!
