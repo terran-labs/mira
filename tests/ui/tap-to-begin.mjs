@@ -19,7 +19,8 @@ import { mkdirSync } from 'node:fs'
 
 // With or without a trailing slash: "http://host//?tap=1" makes the page throw on start, lifting the veil.
 const origin = (process.argv[2] ?? process.env.MIRA_URL ?? 'http://127.0.0.1:5291').replace(/\/+$/, '')
-const out = process.argv[3] ?? '/tmp/tap-to-begin'
+// MIRA_CHECK_OUT: where a runner wants evidence kept, so none has to edit this file (#1103).
+const out = process.argv[3] ?? (process.env.MIRA_CHECK_OUT ? `${process.env.MIRA_CHECK_OUT}/tap-to-begin` : '/tmp/tap-to-begin')
 mkdirSync(out, { recursive: true })
 
 /** Safari's rule, enforced: suspended at birth, resumed only inside a trusted gesture. */

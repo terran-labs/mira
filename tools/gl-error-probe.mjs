@@ -75,7 +75,9 @@ const errors = []
 page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
 page.on('pageerror', (e) => errors.push(e.message))
 await page.goto(`http://${host}:${app.server.address().port}/?planet=${planet}&seed=4${fromLobby ? '' : '&autoplay=1'}&vehicle=buggy&daydream=0${graphics}&room=glp2-${planet}-${backend}-${Date.now().toString(36)}${backend === 'webgl' ? '&webgl=1' : ''}`)
-await page.waitForFunction(() => window.mira?.game.renderer.backend, null, { timeout: 90000 })
+// window.mira exists before game.renderer does: without the `?.` this wait threw in its first second about
+// two runs in three ("Cannot read properties of undefined (reading 'backend')"), on a probe that gates production.
+await page.waitForFunction(() => window.mira?.game?.renderer?.backend, null, { timeout: 90000 })
 await page.evaluate(() => {
   const b = window.mira.game.renderer.backend, builder = b.createNodeBuilder, pipeline = b.createRenderPipeline
   const id = (o, m) => `${o?.name || o?.type}/${m?.name || m?.type}`

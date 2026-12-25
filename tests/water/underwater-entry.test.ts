@@ -22,6 +22,7 @@ import { params } from '../../shared/params'
 import { vehicleShading } from '../../src/core/quality'
 import { applyShowroom, setRole } from '../../src/vehicles/skins/showroom'
 import { JetPlume } from '../../src/vehicles/jetgen/JetPlume'
+import { MiraBuggySkin } from '../../src/vehicles/skins/MiraBuggySkin'
 import { MK2_FITTINGS } from '../../src/vehicles/jetgen/shipped'
 import { ZorbShield } from '../../src/vehicles/zorb'
 import { HeadlampBatch } from '../../src/vehicles/effects/headlampOptics'
@@ -106,6 +107,15 @@ describe('every unfogged see-through vehicle material fades with the water', () 
     expectFaded(createConeBatch(createConeHaze()))
     const field = makeMats(0x336699).field
     expect(glowsFadedWithWater.get(field)).toBe('additive')
+  })
+  // The wing skips the scene fog, so without its own fade it shines at full strength through any depth of water.
+  it("the Buggy's energy wing", async () => {
+    const skin = new MiraBuggySkin()
+    try {
+      await skin.ready
+      expect(skin.coveredWingMeshes.length).toBeGreaterThan(0)
+      for (const wing of skin.coveredWingMeshes) expectFaded(wing)
+    } finally { skin.dispose() }
   })
 })
 

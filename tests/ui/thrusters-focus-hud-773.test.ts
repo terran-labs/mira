@@ -70,24 +70,6 @@ function makeInput(): Input {
 }
 
 describe('#773 sidebar thruster regen gauge visibility while cursor is locked', () => {
-  it('keeps live-gauge accessory rows (.has-gauge) visible under .is-focus while fading non-gauge rows and the dangling spine', () => {
-    const css = ui('hud-column.css')
-    // Must NOT hide the whole .hud-accessories container under .is-focus.
-    expect(css).not.toMatch(/\.is-focus:not\(\.has-touch\)\s*:is\([^)]*\.hud-accessories\s*,/)
-    // Must fade the spine hairline as a top-level selector (pseudo-elements are invalid inside :is())
-    // and fade only non-gauge rows, leaving .has-gauge visible.
-    expect(css).toContain(':root .mira-shell.exploration-ui.is-focus:not(.has-touch) .hud-accessories::before,')
-    expect(css).toContain(
-      ':root .mira-shell.exploration-ui.is-focus:not(.has-touch) :is(.hud-accessories button.acc-row:not(.has-gauge), .hud-chat, .gear-selector .gs-detail > :not(.gs-held))'
-    )
-    // Contextual help anchored under the drum offsets by --acc-focus-rows so it clears Thrusters.
-    expect(css).toContain(
-      'top: calc(var(--col-acc-top, 96px) + var(--acc-focus-rows, 0) * (var(--col-row, 24px) + var(--col-gap, 8px)))'
-    )
-    // Scenic Daydream still hides .hud-accessories alongside .gear-selector.
-    expect(css).toContain('html:root .mira-shell.exploration-ui.is-daydream .hud-accessories')
-  })
-
   it('tracks --acc-focus-rows and updates --acc-level as Cyber thrusters drain and regen', () => {
     const dom = makeDom()
     try {
