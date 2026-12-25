@@ -183,7 +183,7 @@ function bearSkin(root: THREE.Group, spine: Hold, limbs: BearSkeleton['limbs'], 
 }
 
 function growLeg(body: Sculpt, root: THREE.Group, b: Build, limb: ReturnType<typeof bearSkin>['legs'][number],
-  spec: LegSpec, socket: Socket) {
+  spec: LegSpec, socket: Socket, mobile: boolean) {
   const { elbow, wrist, foot } = limb
   const { fore, footX: x, footZ: z, ankle } = spec
   const side = Math.sign(z)
@@ -209,18 +209,19 @@ function growLeg(body: Sculpt, root: THREE.Group, b: Build, limb: ReturnType<typ
     row(.27, elbow.y - .65 * low, .12, .113), row(.13, elbow.y - .82 * low, .115, .112),
     row(.05, wrist.y + .031, .112, .111), row(.01, wrist.y, .11, .112),
     row(.015, wrist.y - .038, .111, .116), row(.02, ankle + .064, .114, .12),
-    pad(ankle + .03, .111 * paw, .164 * paw, .133), pad(ankle, rear * 1.04 * paw, toe * .91, .144),
-    pad(.06, rear * 1.027 * paw, toe, .146), pad(.033, rear * .96 * paw, toe, .144),
+    pad(ankle + .03, .111 * paw, .164 * paw, .133), pad(ankle + .012, rear * 1.045 * paw, toe * .835, .14),
+    pad(.082, rear * 1.04 * paw, toe * .933, .144), pad(.065, rear * 1.027 * paw, toe * .978, .146),
+    pad(.049, rear * 1.01 * paw, toe, .146), pad(.033, rear * .96 * paw, toe, .144),
     pad(.015, rear * .83 * paw, toe * .96, .133), pad(.004, rear * .61 * paw, toe * .83, .108),
   ], (p, h, f, t) => {
     // Four shallow valleys across a continuous pad. Five crowns on the
     // front arc share their normals and hair all the way to the sole.
     const digit = Math.acos(h) * (10 / Math.PI)
-    const front = (1 - smooth(digit, 4, 5)) * (1 - smooth(p.y, .057, .125))
+    const front = (1 - smooth(digit, 4, 5)) * (1 - smooth(p.y, .069, .118))
     if (front) {
       const valley = .5 - .5 * Math.cos(Math.PI * digit)
       p.y -= .006 * valley * front * smooth(p.y, .017, .054)
-      const rounding = .034 * (1 - smooth(p.y, .004, .038))
+      const rounding = .034 * (1 - smooth(p.y, .004, .042)) + .043 * smooth(p.y, .034, .108)
       const arc = .231 - .0023*digit*digit - .01*valley - rounding
       p.x = THREE.MathUtils.lerp(p.x, x + paw*arc, front)
       p.z = THREE.MathUtils.lerp(p.z, z + Math.sign(f)*.023*digit*wide, front)
@@ -228,15 +229,15 @@ function growLeg(body: Sculpt, root: THREE.Group, b: Build, limb: ReturnType<typ
     const light = .39 + .39 * f * side + .15 * h
     const fur = mix(mix(b.shade, b.coat, light + .22), b.deep, .38 * (1 - light) + .32 * smooth(t, .84, 1))
     return mix(skin, fur, smooth(p.y, .014, .033))
-  }, { rings: 10, nearRings: 20, steps: 1, fixedUp: [1, 0, 0] })
+  }, { rings: 10, nearRings: mobile ? 15 : 20, steps: 1, fixedUp: [1, 0, 0] })
 
   // Only the short tips clear the guard hairs.
   body.over(fixed(root, foot))
   for (let i = -2; i <= 2; i++) {
-    const tip = x + (.228 - .0092 * i * i) * paw
+    const tip = x + (.226 - .0092 * i * i) * paw
     const center = z + i * .045 * wide
-    body.loft([[tip - .018, .048, center, .006], [tip + .008, .038, center, .0049],
-      [tip + .015, .021, center, .0011]], 0x382e29, { rings: 5, steps: 1, near: 'only' })
+    body.loft([[tip - .026, .05, center, .006], [tip + .005, .036, center, .0049],
+      [tip + .013, .021, center, .0011]], 0x382e29, { rings: 5, steps: 1, near: 'only' })
   }
 }
 
@@ -323,7 +324,7 @@ function bearCoat(ctx: Coat, b: Build, poll: THREE.Vector3) {
   const brisket = b.cub ? .55 : .68
   const length = .064 * b.shag
   return ivoryGroom(ctx, {
-    hairs: [2336, 322, 0, 0], length,
+    hairs: [2840, 322, 0, 0], length,
     under(p, uv, _normal, shade, level) {
       const { x, y } = p, z = Math.abs(p.z)
       const cheek = Math.max(0, x - poll.x + .02), paw = Math.max(0, .19 - y)
@@ -347,10 +348,10 @@ function bearCoat(ctx: Coat, b: Build, poll: THREE.Vector3) {
         const eye = Math.hypot(x - .161, y - .038)
         return (1 - smooth(x, .275, .32)) * smooth(eye, .032 * eyeSize(b), .057 * eyeSize(b)) * (.46 + .49 * face)
       }
-      const mask = smooth(p.y, .024, .054)
+      const mask = smooth(p.y, .013, .036)
       // Spend the close coat where it breaks the outline in profile.
       const edge = smooth(Math.abs(n.z), .18, .94)
-      return mask * (.08 + (1 - edge) ** 2 + 1.46 * (1 - smooth(p.y, .11, .245)))
+      return mask * (.08 + (1 - edge) ** 2 + 5.35 * (1 - smooth(p.y, .065, .161)))
     },
     lie(p, n, random, along, hair) {
       const crown = smooth(n.y, .36, .92)
@@ -372,6 +373,7 @@ function bearCoat(ctx: Coat, b: Build, poll: THREE.Vector3) {
       along.y -= .21 * blade
       const cuff = 1 - smooth(p.y, .125, .315)
       along.x += (1.17 * smooth(n.x, -.27, .15) + .1) * cuff
+      along.z += cuff * .24 * Math.sin(64 * p.z + 23 * p.x)
       along.y -= .83 * cuff
       along.addScaledVector(n, -along.dot(n)).normalize()
       hair.spread = (ctx.mobile ? .74 : .86) * (1 - .17 * fringe)
@@ -382,7 +384,10 @@ function bearCoat(ctx: Coat, b: Build, poll: THREE.Vector3) {
       const variation = .67 + .66 * random()
       const cheeks = smooth(p.x, poll.x - .072, poll.x + .095)
       const facialHair = .012 + .019 * belly + .008 * Math.abs(n.z)
-      return THREE.MathUtils.lerp(Math.min(.134, length * fall * variation) * short * (1 - .39*cuff), facialHair * variation, cheeks)
+      const locks = Math.min(.134, length * fall * variation) * short * (1 - .39 * cuff)
+      const fringeLength = Math.min(.028 * variation, Math.max(.006, p.y - .006))
+      const guard = THREE.MathUtils.lerp(fringeLength, locks, smooth(p.y, .065, .14))
+      return THREE.MathUtils.lerp(guard, facialHair * variation, cheeks)
     },
   })
 }
@@ -458,7 +463,7 @@ function bearBody(ctx: Coat, root: THREE.Group, bones: BearSkeleton, b: Build, l
     return mix(mask, umber, .8 * (1 - smooth(orbit, .2, 1.52)) * smooth(Math.abs(f), .66, .95))
   }, { rings: 20, nearRings: 24, steps: 2, fixedUp: [0, 1, 0], sockets: [...sockets, ...eyes] })
   for (const eye of eyes) growLids(body, root, bones, eye, b)
-  legs.forEach((spec, i) => growLeg(body, root, b, hide.legs[i], spec, sockets[i]))
+  legs.forEach((spec, i) => growLeg(body, root, b, hide.legs[i], spec, sockets[i], ctx.mobile))
   const comb = bearCoat(ctx, b, poll)
   body.finish(true, (surface, level) => {
     softenRoots(surface, b.cub, level, ctx.mobile)

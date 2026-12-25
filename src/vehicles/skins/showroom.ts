@@ -36,6 +36,7 @@ import { lightTwilightReadability } from '../../../shared/previewParams'
 import { effectiveQuality, graphicsLevel, vehicleShading } from '../../core/quality'
 import { hotExposureNode } from './hotExposure'
 import { luminousEnergyNode } from '../effects/energyTint'
+import { lampsAsPainted } from '../effects/lampDarkGround'
 import { mergedSurfaces, paintFar, registerVehicleDetail, standardEmission } from './mergeStatic'
 import { forgetShowroomDraws, hasShowroomDraw, recordShowroomDraw } from './showroomCoverage'
 import { heatOwner } from './lavaGlow'
@@ -2410,13 +2411,17 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
           const useMerged = Boolean(packed) || singlePalette
           const program = tier === 0 ? 0 : programTier(tier as 1 | 2 | 3)
           const interpolatePackedColor = Boolean(packed) && e.source.userData.interpolatePackedColor === true
-          const key = signature(sources, useMerged, program, e.mesh.name, own, accent, instanced, decorate, heated, stator, interpolatePackedColor)
+          // Rey's face: only a shader nobody else has can go without the lift that headlights give dark ground.
+          const asPainted = tier > 0 && interpolatePackedColor && e.source.userData.lampsAsPainted === true
+          const same = signature(sources, useMerged, program, e.mesh.name, own, accent, instanced, decorate, heated, stator, interpolatePackedColor)
+          const key = same !== null && asPainted ? `${same}|asPainted` : same
           const found = key === null ? undefined : pool.get(key)
           if (found) { variant = found.material; if (!taken.has(variant)) { taken.add(variant); found.users++; showroomShare.users++; showroomShare.reused++ } }
           else {
             variant = tier === 0
               ? plainPacked(e.source, sources, stator)
               : build(sources, useMerged, program as 1 | 2 | 3, e.mesh.name, own && standardEmission.has(own) ? null : own, accent, instanced, stator, interpolatePackedColor)
+            if (asPainted) lampsAsPainted(variant)
             // Split at the waterline per pixel (issue 507): before it is first drawn or warmed.
             if (splitParts.has(e.mesh)) weighWaterHalf(variant)
             // Only initialize new showroom materials. Parked users must preserve a live sky binding.
