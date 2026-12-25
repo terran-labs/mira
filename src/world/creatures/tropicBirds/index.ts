@@ -4,14 +4,14 @@ import { worldLavaAltitude } from '../../../../shared/params'
 import { nearestImage } from '../../../../shared/wrap'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
-import { runSliced } from '../../../core/sliced'
+import { drain, runSliced } from '../../../core/sliced'
 import { markStaticCurveTree } from '../../curve'
 import { worldPeople, worldVehicles } from '../../people'
 import { onSeaSettled, seaLevel } from '../../seaLevel'
 import { dayNow } from '../../sky/dayCycle'
 import { seaFrozen } from '../../terrain/seaIce'
 import { worldSeaKind } from '../../terrain/settings'
-import { plantedTropicFlora } from '../../terrain/tropicFlora/tropicLayout'
+import { plantedTropicFlora, tropicFloraAt } from '../../terrain/tropicFlora/tropicLayout'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
 import { newShielded, SeaFields, type SeaFrame } from '../seaFauna/family'
 import { isTropicSea } from '../seaFauna/world'
@@ -28,40 +28,50 @@ function create(ctx: WorldFaunaContext) {
   let disposed = false
   let sea = NaN, shore: Shore | undefined, introduced = false
   let pending: Promise<void> | undefined
-  let settled = worldLavaAltitude.value, revision = 0
+  let settled = worldLavaAltitude.value
+  let search: ReturnType<typeof findShore> | undefined
   const stop = onSeaSettled(() => { settled = worldLavaAltitude.value })
-  function current(level: number) {
+  function available() {
     return !disposed && sampler.data === data && worldSeaKind.value === 1 && !seaFrozen()
-      && level === settled && level === worldLavaAltitude.value && level === seaLevel()
+  }
+  function current(level: number) {
+    return available() && level === settled && level === worldLavaAltitude.value && level === seaLevel()
   }
   function plan() {
     return current(sea) ? shore : undefined
   }
 
-  // Flora warms first under the cover. In play its settle listener replaces
-  // the layout before our next frame. If entry timed out, retry until the
-  // map exists so every client rules out the same trees.
-  function prepare() {
-    const target = settled
-    if (!current(target) || sea === target) return pending
-    if (!plantedTropicFlora(data, target)) return
-    const job = ++revision
+  // A covered link can finish a running search. The suspended job then
+  // sees a different iterator and cannot replace this result.
+  function* advance(steps: ReturnType<typeof findShore>, visiting: boolean) {
+    while (steps === search) {
+      if (!visiting && !current(sea)) {
+        sea = NaN
+        search = undefined
+        return
+      }
+      const step = steps.next()
+      if (step.done) {
+        search = undefined
+        shore = step.value
+        introduced = !game.worldInView
+        return
+      }
+      yield
+    }
+  }
+  function begin(target: number) {
     sea = target
     shore = undefined
-    function* search() {
-      const steps = findShore(ctx, target)
-      while (job === revision) {
-        if (!current(target)) { sea = NaN; return }
-        const step = steps.next()
-        if (step.done) {
-          shore = step.value
-          introduced = !game.worldInView
-          return
-        }
-        yield
-      }
-    }
-    pending = runSliced(search(), 2).catch(error => { console.warn('Shore bird search failed', error) })
+    search = findShore(ctx, target)
+    return search
+  }
+  function prepare() {
+    if (!current(settled) || sea === settled) return pending
+    // After an entry timeout, wait for the plants and retry next frame.
+    if (!plantedTropicFlora(data, settled)) return
+    pending = runSliced(advance(begin(settled), false), 2)
+      .catch(error => { console.warn('Shore bird search failed', error) })
     return pending
   }
 
@@ -199,11 +209,20 @@ function create(ctx: WorldFaunaContext) {
     retire(group)
     palette.dispose()
   }
-  // Each name follows the same seated bird. Its partner can fly without
-  // pulling a waiting visitor's camera away from the beach.
   function whereabouts(animal: string, _t: number) {
+    // Only a visit to the pair needs the beach before the covered warm-up
+    // picks its centre. Flora reuses this map at the incoming waterline.
+    if (animal === 'booby' && !game.worldInView && available()) {
+      const target = worldLavaAltitude.value
+      if (sea !== target) {
+        tropicFloraAt(data, target)
+        begin(target)
+      }
+      if (search) drain(advance(search, true))
+      return shore && beside(shore, animal, size)
+    }
     const p = plan()
-    return introduced && p ? beside(p, animal) : undefined
+    return introduced && p ? beside(p, animal, size) : undefined
   }
   return { roots, triangles: batch.triangles, plan, prepare, update, dispose, whereabouts }
 }

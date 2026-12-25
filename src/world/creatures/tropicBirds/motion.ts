@@ -19,12 +19,21 @@ const turn = Math.PI * 2
 const sun: [number, number, number] = [0, 0, 0]
 const mod = (v: number, period: number) => ((v % period) + period) % period
 
-export function beside(shore: Shore, animal: string): Whereabouts | undefined {
-  const booby = animal === 'booby'
-  if (!booby && animal !== 'lagoon-tern') return
-  const { x, y, z, heading } = booby ? shore.pair[0] : shore.perch
-  const herd = booby ? [shore.pair[1], shore.perch] : shore.pair
-  return { x, y, z, hx: Math.cos(heading), hz: Math.sin(heading), tall: booby ? .56 : .14, keep: 5, herd }
+export function beside(shore: Shore, animal: string, size: number): (Whereabouts & { long?: number }) | undefined {
+  if (animal === 'booby') {
+    const [a, b] = shore.pair
+    const middle = (u: number, v: number) => wrapCoord(u + wrapDelta(u, v, size) / 2, size)
+    // Both headings are offsets from the same approach. The space for a
+    // centred view includes the outstretched wing on the downhill side.
+    const heading = (a.heading + b.heading) / 2
+    return {
+      x: middle(a.x, b.x), y: (a.y + b.y) / 2, z: middle(a.z, b.z),
+      hx: Math.cos(heading), hz: Math.sin(heading), tall: .56, keep: 5, long: 1.9, herd: [shore.perch],
+    }
+  }
+  if (animal !== 'lagoon-tern') return
+  const { x, y, z, heading } = shore.perch
+  return { x, y, z, hx: Math.cos(heading), hz: Math.sin(heading), tall: .14, keep: 5, herd: shore.pair }
 }
 
 function stand(root: Group, seat: SandSeat, lift = 0) {

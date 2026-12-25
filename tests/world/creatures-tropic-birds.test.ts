@@ -86,12 +86,79 @@ it.each([publicSeed, 373048, 4242])('keeps the blue feet dry and in sight of a p
   }
   for (const t of [day, day + 197, day + 500]) for (const aspect of [16 / 9, 390 / 844]) {
     setDayClock(() => t)
-    const ask = () => beside(p, 'booby')!
+    const ask = () => beside(p, 'booby', data.size)!
     const start = meetReply('booby', ask, t, ground, aspect)
     expect(start?.position).toBeDefined()
     if (!start?.position) continue
     expect(start.pose).toBeDefined()
     expect(wrapDistance(start.position.x, start.position.z, ask().x, ask().z, data.size)).toBeLessThanOrEqual(25)
+  }
+}, 30_000)
+
+it('prepares the same beach for a covered visit and an ordinary arrival, even during a sea change', async () => {
+  const ctx = world(publicSeed), data = { ...ctx.data }, sampler = new HeightSampler(data)
+  const game = { camera: new PerspectiveCamera(70, 1), scene: new Scene(), worldInView: false }
+  let probes = 0
+  const clear = (x: number, z: number, r: number) => { probes++; return ctx.clear(x, z, r) }
+  const make = () => TROPIC_SHORE_BIRDS.create({ data, sampler, clear, game } as unknown as WorldFaunaContext)
+  const level = worldLavaAltitude.value, arrival = make(), visit = make()
+  try {
+    const ask = () => visit.whereabouts('booby', day)
+    expect(visit.whereabouts('lagoon-tern', day)).toBeUndefined()
+    game.worldInView = true
+    expect(ask()).toBeUndefined()
+    expect(plantedTropicFlora(data, level)).toBeUndefined()
+    expect(probes).toBe(0)
+    game.worldInView = false
+    const at = ask()!
+    const used = probes, map = plantedTropicFlora(data, level)
+    expect(map).toBeDefined()
+    expect(used).toBeGreaterThan(0)
+    expect(at).toBeDefined()
+    await visit.prepare()
+    expect(ask()).toEqual(at)
+    expect(probes).toBe(used)
+    expect(tropicFloraAt(data, level)).toBe(map)
+    await arrival.prepare()
+    const shore = arrival.plan()!
+    expect(visit.plan()).toEqual(shore)
+    expect(at.herd).toEqual([shore.perch])
+    expect(Math.hypot(at.hx, at.hz)).toBeCloseTo(1)
+    expect(at.hx * wrapDelta(at.x, shore.park.x, data.size) +
+      at.hz * wrapDelta(at.z, shore.park.z, data.size)).toBeGreaterThan(0)
+    for (const s of shore.pair) {
+      const dx = wrapDelta(at.x, s.x, data.size), dz = wrapDelta(at.z, s.z, data.size)
+      expect(dx * at.hx + dz * at.hz).toBeCloseTo(0)
+      expect(Math.hypot(dx, dz)).toBeLessThan(at.long! / 2)
+    }
+    const [a, b] = shore.pair
+    const across = { ...shore, pair: [
+      { ...a, x: data.size / 2 - .3 }, { ...b, x: .3 - data.size / 2 },
+    ] as typeof shore.pair }
+    expect(Math.abs(beside(across, 'booby', data.size)!.x)).toBeCloseTo(data.size / 2)
+
+    setSeaClock(() => 0)
+    params.set(worldLavaAltitude.def.id, level + 1)
+    expect(seaLevel()).toBe(level)
+    const next = ask()
+    expect(next).toBeDefined()
+    expect(visit.plan()).toBeUndefined()
+    snapSeaLevel()
+    const changed = probes
+    await visit.prepare()
+    expect(probes).toBe(changed)
+    const running = arrival.prepare()
+    expect(arrival.whereabouts('booby', day)).toEqual(next)
+    const finished = probes
+    await running
+    expect(probes).toBe(finished)
+    expect(arrival.plan()).toEqual(visit.plan())
+  } finally {
+    arrival.dispose()
+    visit.dispose()
+    params.set(worldLavaAltitude.def.id, level)
+    snapSeaLevel()
+    setSeaClock()
   }
 }, 30_000)
 
@@ -193,6 +260,10 @@ it('finds each bird before drawing, even across the seam, and holds the flying b
     await birds.prepare()
     expect(probes).toBeGreaterThan(original)
     const flooded = probes
+    // An empty beach is a finished search, even for a covered visit.
+    game.worldInView = false
+    expect(birds.whereabouts('booby', now)).toBeUndefined()
+    game.worldInView = true
     expect(list()).toEqual([])
     expect(birds.roots.some(r => r.visible)).toBe(false)
     expect(birds.whereabouts('booby', now)).toBeUndefined()
