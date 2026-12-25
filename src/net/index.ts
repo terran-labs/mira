@@ -247,9 +247,9 @@ export interface NetContext {
    * The same safe start search runs round it, over the places it names `beside` it where somebody is there already.
    * Undefined, as it nearly always is, means the pad. `others` are the people already there. `again`: more of them have been heard
    * from since it was first asked, and nobody has seen the world yet; undefined then keeps the first answer, and null takes
-   * it back for the pad.
+   * it back for the pad. 'lifting': the same, as the cover lifts.
    */
-  arrivalStart?(others: readonly { x: number; y: number; z: number }[], again?: boolean): { position: THREE.Vector3; heading: number; beside?: readonly { x: number; z: number }[] } | null | undefined
+  arrivalStart?(others: readonly { x: number; y: number; z: number }[], again?: boolean | 'lifting'): { position: THREE.Vector3; heading: number; beside?: readonly { x: number; z: number }[] } | null | undefined
   /** Snap camera and invalidate temporal history after a local Portal Gun transit (#37). */
   onPortalTransit?(exitRotation: THREE.Quaternion, exitPosition: THREE.Vector3): void
   /** Reset transient vehicle modes (Zorb, wings, flight, heat) before a fresh spawn arrival. */
@@ -2920,7 +2920,7 @@ export class NetClient implements System {
 
   /** The places round a start the visit asked for: the pad's own are across the world from it. */
   private besideStart?: readonly { x: number; z: number }[]
-  private askedStart(occupants: readonly MaterializationOccupant[], again = false) {
+  private askedStart(occupants: readonly MaterializationOccupant[], again: boolean | 'lifting' = false) {
     const start = this.ctx.arrivalStart?.(occupants.filter(o => o.human), again)
     if (start !== undefined || !again) this.besideStart = start ? start.beside ?? [] : undefined
     return start === null ? this.ctx.terrain.materializationPoint?.() ?? this.ctx.terrain.spawnPoint(0) : start
@@ -2959,10 +2959,8 @@ export class NetClient implements System {
     return fallback
   }
 
-  private placeArrivalAfterWelcome(): void {
-    this.arrivalSpawnNeeded = false
-    if (this.ctx.restoreArrivalPose?.(false)) return
-    this.ctx.onFreshArrival?.()
+  /** Everybody whose place is known, for an arrival to keep clear of. */
+  private arrivalOccupants(): MaterializationOccupant[] {
     const occupants: MaterializationOccupant[] = []
     for (const [id, r] of this.remotes) {
       // Someone we do not draw yet stands there all the same. Left out, a newcomer landed on top of them (#1197).
@@ -2977,6 +2975,21 @@ export class NetClient implements System {
         occupants.push({ x: p.x, y: p.y, z: p.z, human: false })
       }
     }
+    return occupants
+  }
+
+  /** As the cover lifts: a link's start that depends on that moment is chosen by it, before anybody has seen the world. */
+  placeAsCoverLifts(): void {
+    if (!this.besideStart) return
+    const occupants = this.arrivalOccupants(), start = this.askedStart(occupants, 'lifting')
+    if (start) this.placePlayerAtMaterialization(start, occupants)
+  }
+
+  private placeArrivalAfterWelcome(): void {
+    this.arrivalSpawnNeeded = false
+    if (this.ctx.restoreArrivalPose?.(false)) return
+    this.ctx.onFreshArrival?.()
+    const occupants = this.arrivalOccupants()
     const pad = this.askedStart(occupants) ?? this.ctx.terrain.materializationPoint?.() ?? this.ctx.terrain.spawnPoint(0)
     const expected = new Set<number>()
     for (const p of this.players.values()) {

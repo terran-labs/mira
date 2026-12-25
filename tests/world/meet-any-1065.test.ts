@@ -5,21 +5,34 @@
  */
 import { afterAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
+import type RAPIER from '@dimforge/rapier3d-compat'
 import { roomSeconds } from '../../src/core/clock'
 import { LINK_POSE_CLEAR, LINK_POSE_FAR, LINK_POSE_HULL } from '../../src/core/linkCamera'
-import { CROWD_LENS, MEET, MEET_ANIMALS, MEET_LATER, MEET_LEAST, MEET_LENS, MEET_NEAREST, MEET_SMALL, MEET_STAY, meetFind, memberOf, meetReply, meetThrough, planWhereabouts, type MeetGround } from '../../src/world/creatures/meet'
+import { CROWD_LENS, MEET, MEET_ANIMALS, MEET_BERTH, MEET_LATER, MEET_LEAST, MEET_LENS, MEET_NEAREST, MEET_SMALL, MEET_STAY, meetFind, memberOf, meetReply, meetThrough, planWhereabouts, type MeetGround } from '../../src/world/creatures/meet'
 import { createCast } from '../../src/world/creatures/cast'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { lobbyOrbitPlanets } from '../../src/world/planetRecipes'
 import { applyPlanet } from '../../src/world/planets'
 import type { MeetPose } from '../../src/world/Terrain'
 import { snapSeaLevel } from '../../src/world/seaLevel'
+import { planetHourFor } from '../../src/world/linkStart'
 import { setDayClock } from '../../src/world/sky/dayCycle'
+import { sunDayEpoch, sunTimeOfDay } from '../../src/world/sky/skyParams'
 import { sunWhere } from '../../src/world/sky/sunWhere'
 import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
 import { forestOccupancy } from '../../src/world/terrain/forest'
 import { chimeObstacles } from '../../src/world/chime/sites'
-import { buildGrottoLayout, worldGrottoDensity, worldGrottoSeed, worldGrottos } from '../../src/world/terrain/Grottos'
+import { AstraFloraPhysics, cachedAstraChainShape, type SolidTrunkSite, type SpringPlantSite } from '../../src/world/terrain/astraFloraPhysics'
+import { buildFireFloraPhysics } from '../../src/world/terrain/fireFlora/FireFlora'
+import { FIRE_BANK_MARGIN, fireSites } from '../../src/world/terrain/fireFlora/layout'
+import { grow as growFire } from '../../src/world/terrain/fireFlora/plants'
+import { planGlacialFlora } from '../../src/world/terrain/glacialFlora/glacialPlacement'
+import { glacialFootprint } from '../../src/world/terrain/glacialFlora/plantFootprints'
+import { buildGrottoLayout, grottoWithin, worldGrottoDensity, worldGrottoSeed, worldGrottos } from '../../src/world/terrain/Grottos'
+import { mireSites } from '../../src/world/terrain/mireFlora/grove'
+import { grow as growMire } from '../../src/world/terrain/mireFlora/flora'
+import { plantChain, plantChainReach } from '../../src/world/terrain/plantChain'
+import { plantedSolidWithin } from '../../src/world/terrain/plantedSolids'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -33,6 +46,44 @@ import { sharedTerrain } from './sharedTerrain'
 
 const T = 1_800_000_000
 afterAll(() => setDayClock(roomSeconds))
+
+/** The physics a car meets the plants of the last world by, made as the game's planters make them. The world of bodies stays empty: nobody drives here. */
+let plants: AstraFloraPhysics | undefined
+const bodies = {} as RAPIER.World
+/** What the Yeti camp's furniture needs to be solid: somewhere to put its pieces. */
+const shelf = { createCollider: () => ({ isValid: () => false }) } as unknown as RAPIER.World
+afterAll(() => plants?.dispose())
+interface Solid { x: number; z: number; wide: number; kind: string }
+
+/** Set out a planet's plants, and say where each solid one stands and how wide it is at a car's height. */
+function plantOut(planet: RecipeId, sampler: HeightSampler, liquidHeightAt: (x: number, z: number) => number, grottos: ReturnType<typeof buildGrottoLayout> | undefined): Solid[] {
+  plants?.dispose(); plants = undefined
+  const { data } = sampler, { lava } = data, springs: SpringPlantSite[] = [], trunks: SolidTrunkSite[] = [], solids: Solid[] = []
+  const post = (x: number, z: number, wide: number, kind: string) => { solids.push({ x, z, wide, kind }) }
+  const sprung = (p: SpringPlantSite, kind: string) => { const chain = plantChain(p.shape, p.girth, p.scale, p.yaw); if (!p.soft && !chain.soft) post(p.x, p.z, plantChainReach(chain, 2.2), kind) }
+  if (planet === 'volcanic') {
+    const banks = { worldSize: data.size, strips: lava.rivers.map(r => ({ points: r.points, half: r.width * .5 })), discs: [...lava.pools, ...(lava.lake ? [lava.lake] : [])] }
+    const shape = (kind: 'araucaria' | 'fern' | 'cycad' | 'rosette') => growFire(kind, 1, 802)
+    const sites = fireSites(sampler, liquidHeightAt, banks, FIRE_BANK_MARGIN)
+    plants = buildFireFloraPhysics(sites.map((p, index) => ({ p, index, variant: 0, x: p.x, z: p.z, d: 0, tilt: new THREE.Quaternion(), wasTilted: false })), [shape('araucaria'), shape('fern'), shape('cycad'), shape('rosette')], bodies, data.size)
+    for (const p of sites) {
+      if (p.kind === 'araucaria') post(p.x, p.z, .44 * p.scale, p.kind)
+      else if (p.kind !== 'rosette') sprung({ ...p, girth: p.scale, radius: 0, shape: cachedAstraChainShape('fire:' + p.kind, shape(p.kind)), tilt: new THREE.Quaternion() }, p.kind)
+    }
+    return solids
+  }
+  if (planet === 'ice') for (const p of planGlacialFlora(sampler)) {
+    const radius = glacialFootprint(p).trunkRadius
+    if (radius > 0) { trunks.push({ x: p.x, y: p.y, z: p.z, radius, height: 6 }); post(p.x, p.z, radius, p.kind) }
+  }
+  if (grottos) for (const p of mireSites(sampler, liquidHeightAt, grottos)) {
+    const site = { x: p.x, y: p.y, z: p.z, yaw: p.yaw, girth: p.scale, scale: p.scale, radius: 4.1 * p.scale, shape: cachedAstraChainShape('mire:' + p.kind, growMire(p.kind, 1, 802)), soft: p.floating, tilt: new THREE.Quaternion() }
+    springs.push(site); sprung(site, p.kind)
+  }
+  plants = new AstraFloraPhysics(bodies, data.size)
+  plants.setSites(data.size, trunks, springs)
+  return solids
+}
 
 /** A planet's public world. */
 function worldOf(planet: RecipeId) {
@@ -51,17 +102,22 @@ function worldOf(planet: RecipeId) {
   const sea = worldLavaAltitude.value, ice = params.get('world.seaFrozen')?.value === true ? sea : -Infinity
   // The Chime's glass plates are solid too, as the game's start has them (ProceduralTerrain meetClear).
   const plates = chimeObstacles(data, 'steer'), clear = (x: number, z: number, r: number) => !trees.overlaps(x, z, r) && plates.every(p => wrapDistance(x, z, p.x, p.z, data.size) >= r + p.radius), liquidHeightAt = (x: number, z: number) => lavaSurfaceAt(data.lava, x, z, ice === sea ? -Infinity : sea)
-  const game = { camera: new THREE.PerspectiveCamera(), scene: new THREE.Scene(), isPaused: false, add() {}, remove() {} }
+  const game = { camera: new THREE.PerspectiveCamera(), scene: new THREE.Scene(), world: shelf, isPaused: false, add() {}, remove() {} }
   // The Waft tend the tall mushrooms, so theirs is the one family that asks for them.
   const height = (x: number, z: number) => sampler.heightAt(x, z), grottos = planet === 'swamp' ? buildGrottoLayout(data, height, (x, z) => 1 - sampler.normalAt(x, z, up).y,
     liquidHeightAt, (x, z) => height(x, z) <= liquidHeightAt(x, z), worldGrottos.value, worldGrottoSeed.value, worldGrottoDensity.value) : undefined
   const garden = grottos && { grove: { waterAt: liquidHeightAt, grottos }, garden: { layout: () => grottos, tend() {}, lantern() {}, plantGarden: () => true } }
+  const solids = plantOut(planet, sampler, liquidHeightAt, grottos)
   const fauna = createCast({ game, data, sampler, liquidHeightAt, clear, ...garden } as unknown as WorldFaunaContext)
+  // The Yeti camp's hearth, sleds, racks and shelter.
+  const camp = fauna?.glacial?.campObstacles?.() ?? [], open = (x: number, z: number, r: number) => clear(x, z, r) && camp.every(o => wrapDistance(x, z, o.x, o.z, data.size) >= r + o.radius)
   const ground: MeetGround = {
     heightAt: (x, z) => Math.max(sampler.heightAt(x, z), ice), liquidHeightAt, lavaAt: () => false,
-    upAt: (x, z) => sampler.heightAt(x, z) < ice ? 1 : sampler.normalAt(x, z, up).y, clear, size: data.size, sunAt: (x, z) => sunWhere(x, z, data.size),
+    upAt: (x, z) => sampler.heightAt(x, z) < ice ? 1 : sampler.normalAt(x, z, up).y, size: data.size,
+    // The game's own question (ProceduralTerrain meetClear), after the plants are set out.
+    clear: (x, z, r) => open(x, z, r) && !plantedSolidWithin(x, z, r) && !(grottos && grottoWithin(grottos, data, x, z, r)), sunAt: (x, z) => sunWhere(x, z, data.size),
   }
-  return { fauna, ground, size: data.size, plates }
+  return { fauna, ground, size: data.size, plates, solids, camp, open }
 }
 
 // #1194: whoever stops beside an animal that notices them is left parked there, and Daydream does not drive them off.
@@ -250,6 +306,62 @@ describe('a link to an animal', () => {
         expect(car.ahead > .1 && car.at > 0 && car.at < 1, `${say}: the vehicle is in the picture`).toBe(false)
       }
     } finally { fauna?.dispose() }
+  }, 60_000)
+
+  // 150 of 1476 starts beside the tortoise had one of Fire's plants against the car, 16 of 36 in the public world:
+  // the links asked for forest trees and rocks, and not for what the living worlds plant (25 December 2026).
+  it('starts nobody against a trunk or any other solid plant, nor puts the lens in one', () => {
+    for (const planet of new Set(MEET_ANIMALS.map(name => MEET[name].planet))) {
+      const { fauna, ground, size, solids, camp, open } = worldOf(planet)
+      try {
+        for (const name of MEET_ANIMALS) if (MEET[name].planet === planet) for (const later of [0, 95, 190, 285, 380, 475]) for (const aspect of [1.6, 390 / 844]) {
+          const others: { x: number; y: number; z: number }[] = []
+          // The first visitor and two friends, each with the others there.
+          for (let friend = 0; friend < 3; friend++) {
+            const start = meetReply(name, (t, who = name) => fauna?.whereabouts?.(who, t), T + later, ground, aspect, others), say = `${name}, ${later} s, ${aspect.toFixed(1)}, visitor ${friend + 1}`
+            if (!start?.position) break
+            const { x, y, z } = start.position, pose = start.pose, park = [{ x, z }, ...friend ? [] : start.beside ?? []]
+            for (const p of solids) {
+              // Those who come after the first are also let park at the places beside it.
+              for (const [i, car] of park.entries()) expect(wrapDistance(p.x, p.z, car.x, car.z, size) - p.wide, `${say}, place ${i}: a ${p.kind} at the car`).toBeGreaterThanOrEqual(MEET_BERTH)
+              if (!pose) continue
+              const px = wrapDelta(pose.x, p.x, size), pz = wrapDelta(pose.z, p.z, size)
+              expect(Math.hypot(px, pz), `${say}: the lens is in a ${p.kind}`).toBeGreaterThan(p.wide)
+              // Nor one across the middle of the picture. An animal may stand right at a plant, or beyond the edge of its leaves.
+              const dx = wrapDelta(pose.x, start.animal.x, size), dz = wrapDelta(pose.z, start.animal.z, size), long = Math.hypot(dx, dz), along = (px * dx + pz * dz) / long
+              expect(along > 0 && along < long - p.wide - 1.5 && Math.abs(px * dz - pz * dx) / long < p.wide, `${say}: a ${p.kind} before the animal`).toBe(false)
+            }
+            for (const car of park) expect(open(car.x, car.z, MEET_BERTH), `${say}: a tree, a plate or the Yeti camp at the car`).toBe(true)
+            others.push({ x, y, z })
+          }
+          expect(others.length, `${name}, ${later} s: no start at all`).toBeGreaterThan(0)
+        }
+        if (planet === 'volcanic' || planet === 'swamp' || planet === 'ice') expect(solids.length, `${planet} has no solid plants: this asks nothing`).toBeGreaterThan(50)
+        if (planet === 'ice') expect(camp.length, 'the Yeti camp is not solid: this asks nothing').toBeGreaterThan(10)
+      } finally { fauna?.dispose() }
+    }
+  }, 120_000)
+
+  // The camp's furniture is solid (#1087). By day the family is out walking, so this asks at the hour a link opens its world at.
+  it('parks everybody who comes to the Yetis at their fire clear of the hearth, the sleds and the shelter', () => {
+    const { fauna, ground, size, camp, open } = worldOf('ice'), hour = sunTimeOfDay.value, epoch = sunDayEpoch.value
+    try {
+      const ask = (t: number, who = 'yeti') => fauna!.whereabouts(who, t), first = meetReply('yeti', ask, T, ground)
+      expect(camp.length, 'the camp is not solid: this asks nothing').toBeGreaterThan(10)
+      sunTimeOfDay.value = planetHourFor(first!.home, size, first!.hour!); sunDayEpoch.value = T
+      const { parking } = ask(T)!.about!().camp!
+      for (const aspect of [1.6, 390 / 844]) {
+        const others: { x: number; y: number; z: number }[] = []
+        for (let friend = 0; friend < 4; friend++) {
+          const start = meetReply('yeti', ask, T, ground, aspect, others), say = `${aspect.toFixed(1)}, visitor ${friend + 1}`, { position: car, pose } = start!
+          expect(car && pose, `${say}: no picture of the fire`).toBeDefined()
+          if (!friend) expect(wrapDistance(car!.x, car!.z, parking.x, parking.z, size), `${say}: not at the camp's parking place`).toBeLessThan(.01)
+          for (const at of [car!, ...friend ? [] : start!.beside ?? []]) expect(open(at.x, at.z, MEET_BERTH), `${say}: in the camp's furniture`).toBe(true)
+          expect(open(pose!.x, pose!.z, .3), `${say}: the lens is in the camp's furniture`).toBe(true)
+          others.push(car!)
+        }
+      }
+    } finally { sunTimeOfDay.value = hour; sunDayEpoch.value = epoch; fauna?.dispose() }
   }, 60_000)
 
   // Nine of 64 capybara starts showed a back, each because a second one stood before the face (25 December 2026).
