@@ -406,11 +406,17 @@ function beamMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
   const fade = foot.mul(float(1).sub(uv().y)).mul(float(1).sub(hull.mul(.64)))
   // Larger waves remain readable where the fine lines have fallen below a pixel.
   const travel = u.motion.greaterThan(.5).select(u.progress, 1)
-  const reveal = smoothstep(0, .16, uv().y.add(travel.mul(5)).sub(1))
-  const wave = sin(uv().y.mul(31).add(travel.mul(24))).mul(.5).add(.5).toVar()
-  const sweep = wave.mul(wave).mul(wave).mul(.6).add(.7)
+  const reveal = smoothstep(0, .12, travel.add(uv().y.mul(.3)))
+  // Keep a faint connection to the sky as the leading edge reaches the roof.
+  // Ripples follow at metre intervals near the vehicle, coarser farther up.
+  const height = y.sub(u.scan.w).max(0)
+  const phase = height.mul(5).div(height.mul(.065).add(1)).add(travel.mul(32))
+  const wave = sin(phase).mul(.5).add(.5).toVar()
+  const crest = wave.mul(wave).mul(wave).mul(wave).mul(float(1).sub(smoothstep(.1, .6, pixel)))
+    .mul(u.motion.greaterThan(.5).select(1, 0)).toVar()
+  const sweep = crest.mul(.85).add(.56)
   const light = radial.mul(fade).mul(gain.x.mul(sweep).mul(reveal).add(pulse.mul(1.6).mul(u.column))).toVar()
-  const tint = mix(u.accent, vec3(.76, .96, 1), gain.w.mul(.22).add(pulse).clamp(0, 1))
+  const tint = mix(u.accent, vec3(.76, .96, 1), gain.w.mul(.22).add(pulse).add(crest.mul(.55)).clamp(0, 1))
   m.colorNode = tint.mul(gain.z).mul(float(1.3).add(gain.w).add(pulse.mul(2.4)))
   m.opacityNode = light.mul(gain.y.mul(.6).add(.85)).clamp(0, 1).mul(u.strength.clamp(0, 1))
   return m

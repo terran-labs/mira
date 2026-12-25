@@ -235,7 +235,7 @@ export function columnAspectScale(aspect:number,amount:number=Number(materialize
  * A larger cloud can broaden the light, but never beyond the hull it belongs to. */
 export function columnRadius(planRadius:number,size:number,aspect?:number):number {
   const hull=Number.isFinite(planRadius)&&planRadius>0?planRadius:1.5
-  const radius=Math.min(.65,Math.max(.32,hull*.28))*size
+  const radius=Math.min(.45,Math.max(.28,hull*.20))*size
   return Math.min(hull*.65,radius)*(aspect===undefined?1:columnAspectScale(aspect))
 }
 
