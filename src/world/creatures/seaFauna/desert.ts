@@ -22,7 +22,7 @@ import type { Dweller, DwellerPlan, PodMember, SchoolPlan, SwimSea } from '../sw
 import { dwellerPose, newSwimPose, podPose, type SwimPose } from '../swim/pose'
 import {
   SILVER_FISH_LENGTH, sandGrazerJoints, sandGrazerSkin, sandRayJoints, sandRaySkin, silverFishGeometry,
-  type SandGrazerJoints, type SandRayJoints,
+  flexRay, type SandGrazerJoints, type SandRayJoints,
 } from './models'
 import { fromEye2, levelAt, mountSeaFamily, nearX, nearZ, newShielded, type SeaCast, type SeaFamilyContext, type SeaFamilyHandle, type SeaFrame, type SeaStage, type Shielded } from './family'
 import { placeRoot } from './rigs'
@@ -104,23 +104,15 @@ export function poseGrazer(root: THREE.Object3D, j: SandGrazerJoints, pose: Swim
 }
 
 /**
- * A sand ray for one frame. `lift` is 0 buried and 1 gliding. A wave runs along each wing from
- * front to back; settling, the wings shimmy quickly as it works itself under the sand.
+ * A sand ray for one frame. `lift` is 0 buried and 1 gliding. The same wave runs back
+ * towards the nose when the animal settles into the sand.
  */
 export function poseRay(root: THREE.Object3D, j: SandRayJoints, pose: SwimPose, d: Dweller, t: number, x: number, z: number, lift: number, liePitch = 0, lieRoll = 0): void {
   // Buried, it lies along the slope of the bed (`liePitch`, `lieRoll`); gliding, it flies its own attitude.
   placeRoot(root, pose, x, z, pose.pitch * 0.6 * lift + liePitch * (1 - lift), pose.roll * 0.8 * lift + lieRoll * (1 - lift))
   root.scale.setScalar(d.scale)
-  const w = t * (1.6 + 1.2 * Math.min(1, pose.speed / 0.7)) + (d.seed & 1023)
-  // Half way down, it shimmies: a quick small flutter that dies away as it lies still.
-  const shimmy = lift * (1 - lift) * 4 * Math.sin(t * 17)
-  const inner = lift * 0.2 * Math.sin(w) + 0.08 * shimmy
-  const outer = lift * 0.38 * Math.sin(w - 1.1) + 0.14 * shimmy - 0.06 * (1 - lift)
-  // The left wing runs to -Z: its tip rises on a positive turn about X, the right on a negative.
-  j.wingL1.rotation.x = inner; j.wingL2.rotation.x = outer
-  j.wingR1.rotation.x = -inner; j.wingR2.rotation.x = -outer
-  j.tail1.rotation.y = lift * 0.12 * Math.sin(w * 0.5)
-  j.tail2.rotation.y = lift * 0.2 * Math.sin(w * 0.5 - 0.8)
+  const bed = RAY_BURIED * (1 - lift) - RAY_HOVER * lift / d.scale
+  flexRay(j, t, d.seed, pose.speed, lift, bed, root.rotation.z, root.rotation.x)
 }
 
 /** Sand rays: sculpted before the batch is built, posed from a dweller plan. */

@@ -252,14 +252,39 @@ it.each([false,true])('keeps the grazing lip on the head and the paddle on the t
   ctx.palette.dispose()
 })
 
-it.each([false,true])('carries both outer ray panels with their inner hinges (mobile %s)', mobile => {
-  const ctx = sample(mobile)
-  const j = sandRayJoints(new THREE.Group())
-  expect(j.wingL2.parent).toBe(j.wingL1)
-  expect(j.wingR2.parent).toBe(j.wingR1)
-  check('Sand ray',ctx.batch,j,sandRaySkin(ctx,j),
-    ['body','wingL1','wingL2','wingR1','wingR2','tail1','tail2'],[8000,3500,900])
-  ctx.palette.dispose()
+it.each([false,true])('buries the ray disc below its eyes and bends both wings without a seam (mobile %s)', async mobile => {
+  const { RAY_BURIED } = await import('../../src/world/creatures/seaFauna/desert')
+  const top = new THREE.Group(), root = new THREE.Group()
+  top.add(root)
+  const batch = new FaunaBatch(), palette = materials(mobile)
+  const j = sandRayJoints(root)
+  sandRaySkin({batch,palette,mobile,random:randomStream(1)},j)
+  batch.build(top,palette.fur,palette.polished,false)
+  try {
+    batch.triangles.forEach((n,i) => expect(n).toBeLessThanOrEqual([8000,3500,900][i]))
+    for (let level=0;level<3;level++) {
+      root.userData.level = level
+      batch.sync()
+      const blended = new Set<number>()
+      let eye = -Infinity, disc = -Infinity
+      for (const mesh of top.children) if (mesh instanceof THREE.SkinnedMesh && mesh.visible) {
+        inspect(mesh.geometry, 'Sand ray')
+        const {position:p,skinWeight:w} = mesh.geometry.attributes
+        for (let i=0;i<p.count;i++) {
+          const z = p.getZ(i)
+          if (Math.abs(z) > .11 && w.getY(i) > 0) blended.add(Math.sign(z))
+          if (p.getX(i) > .06 && p.getX(i) < .2 && Math.abs(z) < .1) eye = Math.max(eye,p.getY(i))
+          else disc = Math.max(disc,p.getY(i))
+        }
+      }
+      expect(eye).toBeGreaterThan(RAY_BURIED)
+      expect(disc).toBeLessThan(RAY_BURIED)
+      expect(blended.size).toBe(2)
+    }
+  } finally {
+    batch.dispose()
+    palette.dispose()
+  }
 })
 
 function schoolMesh(mesh: THREE.BufferGeometry, length: number, budget: number) {

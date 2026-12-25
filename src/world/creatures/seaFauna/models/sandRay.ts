@@ -1,71 +1,132 @@
-import type { Group } from 'three/webgpu'
-import { Sculpt, color, joint, mix, sides, smooth, type Coat, type Paint } from '../../worldFauna/sculpt'
+import { Euler, Vector3, type Group } from 'three/webgpu'
+import { Sculpt, color, joint, mix, sides, smooth, type Coat } from '../../worldFauna/sculpt'
+import { fixed, strand } from '../../worldFauna/skin'
 
 export function sandRayJoints(root: Group, scale = 1) {
   root.scale.setScalar(scale)
-  const body = joint(root,'body')
-  const wingL1 = joint(body,'wingL1',0,0,-.085)
-  const wingR1 = joint(body,'wingR1',0,0,.085)
-  const tail1 = joint(body,'tail1',-.202)
-  return { body, wingL1, wingR1, wingL2:joint(wingL1,'wingL2',0,0,-.18),
-    wingR2:joint(wingR1,'wingR2',0,0,.18), tail1, tail2:joint(tail1,'tail2',-.24) }
+  const body = joint(root, 'body')
+  const nose = joint(body, 'Rostrum', .145)
+  const wings = sides.map(s => {
+    const base = joint(body, 'Pectoral base', 0, 0, .088*s)
+    const mid = joint(base, 'Fin rays', -.02, 0, .122*s)
+    const tip = joint(mid, 'Wing tip', -.04, 0, .12*s)
+    return { s, base, mid, tip, lid:joint(body, 'Upper lid', .149, .079, .059*s) }
+  })
+  const tail = joint(body, 'Tail base', -.186)
+  const stem = joint(tail, 'Tail', -.166)
+  const end = joint(stem, 'Streamer', -.183)
+  const sand = [0,1,2].map(() => joint(body, 'Sand grains'))
+  return { body, nose, wings, tail, stem, end, sand }
 }
 export type SandRayJoints = ReturnType<typeof sandRayJoints>
 export type SandRaySkin = ReturnType<typeof sandRaySkin>
 
-const pearl = color(0xfff1db), loam = color(0xa06a43), dune = color(0xe3bb78)
+const pearl = color(0xf6e6cc), loam = color(0x895539), dune = color(0xdcb47b)
+const amber = color(0xd5ab57), pupil = color(0x18202a)
+const tau = 2 * Math.PI
+const toBed = new Euler()
 
-function freckles(z: number): Paint {
-  return (p,top) => {
-    const d = Math.abs(p.z + z)
-    const spot = Math.cos(72*p.x+2*Math.sin(43*d))*Math.cos(81*d+Math.sin(28*p.x))
-    const back = mix(dune,loam,.15+.32*Math.sin(28*d+9*p.x)+.5*smooth(spot,.37,.92))
-    return mix(pearl,back,smooth(top,-.16,.2)*(1-.72*smooth(d,.414,.45)))
+export function sandRaySkin(ctx: Coat, j: SandRayJoints) {
+  const { body } = j
+  // The disc, both wings and the tail are successive sections of one surface.
+  // Oblique cuts carry the leading edge a little ahead of the trailing edge.
+  const longitudinal = (bone: Group, x: number, soft: number) =>
+    ({ bone, at:new Vector3(x,0,0), way:new Vector3(1,0,0), soft })
+  const centre = strand(body, j.end, [
+    longitudinal(j.stem,-.535,.12), longitudinal(j.tail,-.352,.1),
+    longitudinal(body,-.186,.079), longitudinal(j.nose,.201,.052),
+  ])
+  const wing = j.wings.map(({s,base,mid,tip}) => {
+    const cut = (bone: Group, z: number, soft: number) =>
+      ({ bone, at:new Vector3(0,0,s*z), way:new Vector3(.14,0,s), soft })
+    return strand(body, centre, [cut(base,.088,.079),cut(mid,.21,.085),cut(tip,.33,.082)])
+  })
+  const disc = new Sculpt(ctx,body,'Sand ray',false,{
+    root:body, bones:[...new Set(wing.flatMap(w => w.bones))],
+    weigh(p,amount,shares) { wing[p.z < 0 ? 0 : 1].weigh(p,amount,shares) },
+  })
+  disc.loft([
+    [-.73,.016,0,.001,.002],[-.695,.014,0,.005,.006],[-.596,.006,0,.008,.009],
+    [-.47,0,0,.012,.014],[-.355,0,0,.016,.022],[-.276,0,0,.023,.035],
+    [-.229,0,0,.031,.06],[-.209,0,0,.036,.095],[-.196,0,0,.041,.167],
+    [-.178,0,0,.046,.24],[-.15,0,0,.052,.323],[-.111,0,0,.058,.409],
+    [-.083,0,0,.06,.442],[-.054,0,0,.062,.45],[-.01,0,0,.065,.44],
+    [.044,0,0,.065,.407],[.104,0,0,.063,.352],[.159,0,0,.055,.289],
+    [.207,0,0,.041,.219],[.245,0,0,.027,.153],[.273,0,0,.017,.09],
+    [.294,0,0,.008,.042],[.302,0,0,.002,.013],
+  ],(p,top) => {
+    const d = Math.abs(p.z)
+    const thin = smooth(d,.02,.28)
+    // Keep the keel fleshy and thin each fin continuously to a turned-up lip.
+    p.y *= 1 - .83*thin
+    p.y += .009*smooth(d,.27,.45) - .006*thin*Math.cos(19*p.x)
+    const mottle = Math.sin(57*p.x + 3*Math.cos(34*d))*Math.sin(71*d + 1.8*Math.cos(27*p.x))
+    const rays = .055*Math.cos(89*Math.atan2(d,p.x+.25)) * thin
+    const spots = smooth(mottle,.48,.94)
+    const back = mix(dune,loam,.29 + .13*Math.cos(20*d-7*p.x) + .48*spots + rays)
+    const ventral = smooth(top,-.29,.14)
+    return mix(pearl,back,ventral*(1-.73*smooth(d,.407,.45)))
+  },{rings:36,nearRings:46,steps:2,grain:.08,fixedUp:[0,1,0]})
+
+  const eyes = new Sculpt(ctx,body,'Sand ray eyes',true,fixed(body,body))
+  for (const {s,lid} of j.wings) {
+    disc.over(fixed(body,body))
+    disc.loft([[.064,.054,.056*s,.005,.01],[.107,.062,.059*s,.012,.021],
+      [.139,.063,.059*s,.019,.027],[.163,.057,.059*s,.019,.025],
+      [.19,.046,.058*s,.007,.016]],dune,{rings:12,steps:2})
+    disc.oval([.097,.073,.06*s],[.013,.002,.009],0x543a2d,.14,8,true)
+    eyes.oval([.149,.079,.059*s],[.018,.014,.017],amber,0,12)
+    eyes.oval([.155,.082,.072*s],[.012,.008,.005],pupil,-.12,10,true)
+    eyes.oval([.161,.086,.075*s],[.003,.0027,.0023],pearl,0,6,'only')
+    disc.over(fixed(body,lid))
+    disc.loft([[.13,.081,.059*s,.002,.003],[.137,.084,.059*s,.01,.015],
+      [.149,.085,.059*s,.011,.019],[.162,.083,.059*s,.009,.015],
+      [.168,.08,.059*s,.002,.003]],(_p,h) => mix(loam,dune,smooth(h,-.8,.4)),
+    {rings:12,steps:2,near:true})
   }
-}
 
-export function sandRaySkin(ctx: Coat,j: SandRayJoints) {
-  const skin = {rings:22,steps:3,grain:.06}
-  const body = new Sculpt(ctx,j.body,'Dappled sand disc')
-  body.loft([[-.271,0,0,.009,.023],[-.204,0,0,.041,.082],[-.108,0,0,.059,.121],
-    [.017,0,0,.074,.141],[.126,0,0,.068,.139],[.209,0,0,.04,.12],
-    [.274,.001,0,.019,.061],[.302,.005,0,.003,.017]],freckles(0),skin)
-  const eyes = new Sculpt(ctx,j.body,'Sand ray eyes',true)
-  for (const s of sides) {
-    body.oval([.138,.054,.057*s],[.049,.024,.028],loam,0,12)
-    body.oval([.087,.061,.058*s],[.018,.006,.014],0x543633,0,8)
-    eyes.oval([.15,.071,.06*s],[.019,.013,.017],0x20252d,0,10)
-    eyes.oval([.158,.081,.064*s],[.004,.004,.004],pearl,0,6)
-    for (let i=0; i<4; i++) {
-      const x = .153-.022*i
-      body.tube([[x,-.058-i*.002,s*.038,.002],[x-.009,-.052-i*.002,s*.071,.002],
-        [x-.025,-.042-i*.002,s*.094,.001]],0xb48a6a,5,1)
+  // Three little clouds share the opaque draw. Their grains are below a
+  // pixel at the second distance and never need a transparent billboard.
+  for (const [i,bone] of j.sand.entries()) {
+    disc.over(fixed(body,bone))
+    for (let k=0;k<6;k++) {
+      const a = i*11 + k*2.4, r = .0016 + .0012*Math.sin(a)**2
+      disc.oval([.095*Math.sin(a),.056*Math.cos(2.7*a),.087*Math.cos(a)],
+        [r,r*.83,r],mix(dune,pearl,.24+.22*Math.cos(a)),0,5,'only')
     }
   }
-  // Each panel carries a rounded return beyond the hinge. The long axis
-  // of the section is the chord, so bending about X preserves the leading edge.
-  function panel(pivot: Group, s: number, tip: boolean) {
-    const wing = new Sculpt(ctx,pivot,'Ray panel')
-    const rows = tip ? [
-      [-.025,-.004,-.033,.003,.11],[-.022,0,-.018,.019,.158],[-.025,0,0,.022,.166],
-      [-.041,0,.053,.017,.128],[-.058,.005,.11,.012,.081],[-.083,.011,.161,.007,.041],
-      [-.095,.019,.185,.002,.008],
-    ] : [
-      [.018,0,-.056,.015,.146],[.023,0,0,.046,.219],[.017,0,.06,.039,.215],
-      [-.003,0,.126,.029,.197],[-.025,0,.18,.022,.166],[-.026,0,.195,.016,.153],
-      [-.024,0,.205,.003,.121],
-    ]
-    for (const row of rows) row[2] *= s
-    wing.loft(rows,freckles((tip ? .265 : .085)*s),{...skin,axis:[-s,0,0]})
-    return wing.finish()
+  return { body:disc.finish(), eyes:eyes.finish() }
+}
+
+/** The same fraction of lift drives the sweep on departure and the reverse
+ * sweep on settling. A change of speed affects amplitude, never the clock. */
+export function flexRay(j: SandRayJoints, t: number, seed: number, speed: number, lift: number,
+  bed: number, pitch: number, roll: number) {
+  const w = t*2.8 + (seed & 1023)
+  const beat = smooth(lift,.35,1) * (.52 + .48*Math.min(1,speed/.7))
+  const curl = (a: number) => Math.sin(Math.PI*smooth(lift,a,a+.49))
+  j.nose.rotation.z = .26*curl(0) + .036*beat*Math.sin(w+.55)
+  const blink = smooth(Math.cos(t*1.06+seed%17),.98,.999)
+  for (const {s,base,mid,tip,lid} of j.wings) {
+    base.rotation.x = -s*(.19*curl(.11)+.15*beat*Math.sin(w))
+    mid.rotation.x = -s*(.26*curl(.26)+.23*beat*Math.sin(w-.83))
+    tip.rotation.x = -s*(.3*curl(.48)+.26*beat*Math.sin(w-1.7))
+    lid.rotation.x = s*(-.2 + 1.11*blink)
   }
-  const base = new Sculpt(ctx,j.tail1,'Tail base')
-  base.loft([[-.266,0,0,.006],[-.24,0,0,.016],[-.12,0,0,.022],[0,0,0,.037,.049],[.038,0,0,.011]],
-    freckles(0),{...skin,rings:12})
-  const tail = new Sculpt(ctx,j.tail2,'Tapered streamer')
-  tail.loft([[-.286,.032,0,.002],[-.194,.012,0,.007],[-.086,0,0,.012],[0,0,0,.016],[.016,0,0,.006]],
-    (_,top,_side,t) => mix(loam,pearl,.48-.41*top+.21*Math.cos(23*t)),{...skin,rings:10})
-  return { body:body.finish(),eyes:eyes.finish(),tail1:base.finish(),tail2:tail.finish(),
-    wingL1:panel(j.wingL1,-1,false),wingR1:panel(j.wingR1,1,false),
-    wingL2:panel(j.wingL2,-1,true),wingR2:panel(j.wingR2,1,true) }
+  j.tail.rotation.y = .105*lift*Math.sin(.51*w)
+  j.stem.rotation.y = .15*lift*Math.sin(.51*w-.76)
+  j.end.rotation.y = .18*lift*Math.sin(.51*w-1.52)
+  j.tail.rotation.z = .1*curl(.23)
+  toBed.set(-roll,0,-pitch)
+  for (let i=0;i<j.sand.length;i++) {
+    const bone = j.sand[i]
+    const cycle = t*.84 + i/3 + (seed & 63)*.017
+    const u = cycle - Math.floor(cycle)
+    const fade = smooth(lift,.03,.25)*Math.sin(Math.PI*u)
+    const x = .085 - .53*u, z = .24*Math.sin(cycle*tau*.5 + i)
+    const y = bed + .085*fade
+    // Keep the grains at the bed while the ray banks above them.
+    bone.position.set(x,y,z).applyEuler(toBed)
+    bone.scale.setScalar(Math.max(.0001,fade))
+  }
 }
