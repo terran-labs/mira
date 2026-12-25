@@ -14,7 +14,7 @@ vi.mock('../../src/world/terrain/pbrTerrainPackLoad', () => ({
   fetchAndTranscodeTerrainPack: (id: string, _tier: string, _renderer: unknown, signal: AbortSignal) => new Promise((resolve, reject) => {
     if (signal.aborted) { reject(signal.reason); return }
     signal.addEventListener('abort', () => reject(signal.reason))
-    asked.push({ id, signal, arrive: () => resolve({ texture: new THREE.CompressedArrayTexture([], 4, 4, 8), url: id, wireBytes: 1, fetchMs: 0, transcodeMs: 0, totalMs: 0 }) })
+    asked.push({ id, signal, arrive: () => resolve({ texture: new THREE.CompressedArrayTexture([], 4, 4, 8, THREE.RGBA_ASTC_4x4_Format), url: id, wireBytes: 1, fetchMs: 0, transcodeMs: 0, totalMs: 0 }) })
   }),
 }))
 
