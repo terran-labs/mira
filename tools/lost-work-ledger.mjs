@@ -65,7 +65,12 @@ const WEEK = 7 * 24 * 3_600_000
 // Nothing here waits for ever: a call that hangs is ended, and the page names what could not be read.
 const run = async (cmd, args, options = {}) => (await exec(cmd, args, { encoding: 'utf8', maxBuffer: 256 << 20, timeout: 900_000, ...options })).stdout
 /** One plain line from a failed call: paseo writes its errors as JSON, git and gh as text, and the branch report first says that it is reading. */
-const why = (error) => { const text = String(error.stderr || error.stdout || error.message).replace(/^unshipped-report: reading .*\n/, '').trim(); return (/"message":\s*"((?:[^"\\]|\\.)*)"/.exec(text)?.[1] ?? text.split('\n')[0]).slice(0, 200) }
+const why = (error) => {
+  if (error.killed && error.code == null) return 'It ran out of time and was stopped.'
+  const said = String(error.stderr ?? '').replace(/^unshipped-report: reading .*\n?/, '').trim()
+  const text = said || String(error.stdout || error.message).trim()
+  return (/"message":\s*"((?:[^"\\]|\\.)*)"/.exec(text)?.[1] ?? text.split('\n')[0]).slice(0, 200)
+}
 /** Vorteo's command, told which state it belongs to: outside an agent's thread nothing says so. */
 const paseo = (state, ...args) => run('paseo', args, { env: { ...process.env, PASEO_HOME: state } })
 const time = (iso) => { const at = Date.parse(iso ?? ''); return Number.isFinite(at) ? at : null }
