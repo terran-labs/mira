@@ -126,6 +126,8 @@ it.each([7, 90210, 373048])('keeps their bed through a stroke elsewhere, and fin
  * The bug this catches: the gardeners remembered the world they were mounted on. After a stroke somewhere else, a slider
  * that lays the groves anew sent them to a home on ground that was no longer there, and a later stroke left them in it.
  */
+/** The marshes that had another home to offer, so the check below says that some did. */
+const movedOn: number[] = []
 it.each([7, 90210, 373048])('finds them a home on the ground as it now is when the groves are laid anew, on marsh %i', async seed => {
   const { size, sampler, make, shape, home, lay, joined, stays, waft } = await marsh(seed), first = worldGrottoSeed.value, { plan } = home()
   // Where they would go if the groves were laid anew, away from where they are.
@@ -150,8 +152,9 @@ it.each([7, 90210, 373048])('finds them a home on the ground as it now is when t
   // And the next stroke on the ground they moved to is one they hear of.
   const there = home().plan!.site, stood = sampler.heightAt(there.x, there.z)
   sampler.data = make(stroke(SCULPT.carve, there.x, there.z, 20, 9, size))
-  if (sampler.heightAt(there.x, there.z) !== stood) expect(stays()).toBe(false)
+  if (sampler.heightAt(there.x, there.z) !== stood) movedOn.push(seed), expect(stays()).toBe(false)
 }, 60_000)
+it('some of those marshes had another home to offer', () => { expect(movedOn.length).toBeGreaterThan(0) })
 
 /** The bug this catches: the sea came up over the gardeners' parking place, every grove came out the same, and they stayed. */
 it('lays the groves anew when the sea moves, though every one of them comes out the same', async () => {
