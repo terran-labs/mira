@@ -410,7 +410,7 @@ describe('Yeti skin', () => {
       const t = 7.5 + i / 60
       standPose(member, member, ground, c)
       c.since = 2 + i / 60
-      c.until = 42 - i / 60
+      c.until = 58 - i / 60
       c.look = 1
       const level = Math.floor(i / 20) % 3
       y.bones.root.userData.level = small.y.bones.root.userData.level = level
@@ -470,8 +470,10 @@ describe('Yeti skin', () => {
       })
     }
     let last = sample(0)
-    for (let i = 1; i <= 40 * 60; i++) {
+    let plantedFrames = 0
+    for (let i = 1; i <= 56 * 60; i++) {
       const next = sample(i)
+      if (look.down === 1) plantedFrames++
       // A pole reversal swung an elbow across most of a metre in a single frame.
       next.forEach((p, k) => {
         const step = p.distanceTo(last[k])
@@ -483,6 +485,7 @@ describe('Yeti skin', () => {
       }
       last = next
     }
+    expect(plantedFrames).toBeGreaterThanOrEqual(10 * 60)
     adult.dispose()
     small.dispose()
   })

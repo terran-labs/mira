@@ -94,6 +94,8 @@ export interface YetiLook {
   lower?: number
   /** Meet the other’s eyes during pickup. Positive is up towards the rider. */
   glance?: number
+  /** Shoulder roll in radians while the child stays in the sling. */
+  rock?: number
   /** Keep the child's eyes open and down while finding a footing. */
   watchSnow?: number
   /** On the snow the parent looks down to the right, the baby up to the left. */

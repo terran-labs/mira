@@ -17,6 +17,8 @@ import { planResidents, Residents, type Resident, type ResidentPlans } from '../
 import { gatheringAt } from '../../src/world/creatures/glacialFauna/yetiLife'
 import { campRound } from '../../src/world/creatures/glacialFauna/yetiRound'
 import { YETI_FAMILY } from '../../src/world/creatures/glacialFauna/yetiSpecies'
+import { yetiLookAtRest } from '../../src/world/creatures/glacialFauna/yeti'
+import { carryPose } from '../../src/world/creatures/glacialFauna/yetiCarry'
 import { bodiesOverlap, type CreatureLeg } from '../../src/world/creatures/plan'
 import { plantClearance } from '../../src/world/creatures/plantClearance'
 import { creaturePose, newCreaturePose } from '../../src/world/creatures/pose'
@@ -168,6 +170,45 @@ describe('Glacial residents (#1012)', () => {
       const arriving = planResidents(data, sampler)
       expect(plans.gathering).toEqual(arriving.gathering)
       expect(plans.yeti!.group.members).toEqual(arriving.yeti!.group.members)
+    } finally {
+      sunDayLength.value = day
+      plans.syncCamp!()
+    }
+  })
+
+  it('keeps the child in the sling unless the stop leaves ten seconds on the ground', () => {
+    const day = sunDayLength.value
+    const look = yetiLookAtRest(), pose = newCreaturePose(2)
+    const index = YETI_FAMILY.findIndex(m => m.carries)
+    const ground = (x: number, z: number) => sampler.heightAt(x, z)
+    let stayed = false, played = false
+    try {
+      for (const length of [day, 120, 300, 720]) {
+        sunDayLength.value = length
+        plans.syncCamp!()
+        const { members, cycle, phase } = plans.yeti!.group
+        const { legs } = members[index]
+        for (const [i, leg] of legs.entries()) {
+          const end = leg.start + leg.pre + leg.move + leg.post
+          const next = legs[(i + 1) % legs.length]
+          const gap = ((next.turn ?? next).start - end + cycle) % cycle
+          if (gap <= 0) continue
+          const at = (elapsed: number) => {
+            creaturePose(plans.yetiPlan, 0, index, end + elapsed - phase, ground, pose)
+            return carryPose(look, pose, false)
+          }
+          const middle = gap / 2
+          if (at(middle) === 0) {
+            stayed = true
+            for (let t = .25; t < gap; t += .25) expect(at(t)).toBe(0)
+          } else {
+            played = true
+            expect(gap).toBeGreaterThan(10)
+            for (const t of [middle - 5, middle, middle + 5]) expect(at(t)).toBe(1)
+          }
+        }
+      }
+      expect(stayed && played).toBe(true)
     } finally {
       sunDayLength.value = day
       plans.syncCamp!()
