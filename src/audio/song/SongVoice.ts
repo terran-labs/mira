@@ -68,6 +68,16 @@ export function songLevel(distance: number, range: number): number {
   return Math.exp(EDGE_DECAY * t) * fade * fade * (3 - 2 * fade)
 }
 
+/**
+ * The camp is eased down close up, by up to 3 dB, so the song leaves room for the score and for speech
+ * at the fire (a listener, 24 December 2026). By about half the range, 150 m of 320, it is untouched.
+ * Apart from songLevel, which also sets how open the air sounds. Always finite, 0.7 to 1.
+ */
+export function nearTrim(distance: number, range: number): number {
+  const t = Math.max(0, fin(distance, 0)) / Math.max(1, fin(range, 320))
+  return 10 ** (-3 / 20 * unit((0.47 - t) / 0.44))
+}
+
 /** The air's low-pass (Hz) for a camp at loudness `open`: a dull drone far off, open at the fire. */
 export function songCutoff(open: number): number {
   const o = unit(fin(open, 0))
@@ -298,7 +308,7 @@ export class SongVoice {
     this.lastSong = song; this.lastNow = now
 
     const distance = Math.sqrt(best), open = songLevel(distance, range)
-    const gain = BASE * volume * open
+    const gain = BASE * volume * open * nearTrim(distance, range)
     this.plug.step(gain, now)
     if (!(Math.abs(gain - this.lastGain) <= 1e-4)) { this.lastGain = gain; this.camp.gain.setTargetAtTime(gain, now, 0.3) }
     const cutoff = clampAudioHz(this.context, songCutoff(open), 20)
