@@ -5,8 +5,8 @@
  * to a generator, or a stem added to the catalog, is here without an edit, and the one blocking
  * test (tests/world/vegetation-hard-extent-1011.test.ts) drives a vehicle at it the day it is drawn.
  */
-import { HardParts, type HardShape } from './hardParts'
-import { SceneryCatalog, stemRadiusAt } from './sceneryCatalog'
+import type { HardShape } from './hardParts'
+import { SceneryCatalog, stemHardShape } from './sceneryCatalog'
 import { desertHardShape, species as desertSpecies } from './biomeFlora/desertSpecies'
 import { fireHardShape, species as fireSpecies } from './fireFlora/plants'
 import { glacialHardShape, species as glacialSpecies } from './glacialFlora/glacialSpecies'
@@ -18,13 +18,6 @@ export interface VegetationKind {
   id: string
   /** Its trunks, stems and roots at unit scale, as its generator draws them. */
   hard(): HardShape
-}
-
-/** A catalog stem (trees.ts `rooted`) as a recorded shape: its taper, root flare and lean. */
-export function stemHardShape(stem: { height: number; radius: number; tip: number; lean: number }): HardShape {
-  const parts = new HardParts()
-  parts.record('trunk', t => ({ x: stem.lean * t, y: stem.height * t, z: 0 }), t => stemRadiusAt(stem, stem.height * t), 0, 9)
-  return parts.shape()
 }
 
 const forest: VegetationKind[] = Object.entries(SceneryCatalog)

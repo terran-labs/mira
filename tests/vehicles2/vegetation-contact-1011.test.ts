@@ -11,9 +11,11 @@
  * over easily." And his bug: a Buggy driven straight through a mangrove's roots.
  *
  * The box hull in tests/world/vegetation-hard-extent-1011.test.ts covers every plant kind. This
- * covers every vehicle, with its real colliders, wheels and throttle, against the two plants that
- * ask the most of it. They are picked by their numbers, never by name: the kind with the most
- * roots, planted as a streamed tree, and the tallest standing kind, planted on its spring.
+ * covers every vehicle, with its real colliders, wheels and throttle. The two plants that ask the
+ * most of it get the full drive below, picked by their numbers, never by name: the kind with the
+ * most roots, planted as a streamed tree, and the tallest standing kind, planted on its spring.
+ * Every other standing kind is met at its trunk, turned so the trunk leans away from the vehicle,
+ * which is the way round that makes a ramp of it, from close by and again at full pace.
  *
  * Nothing below is a typed speed, distance or angle. Each vehicle first drives its line with
  * nothing on it, which says which way it goes, how fast, how high and how far it reverses. It then
@@ -27,7 +29,9 @@
  * tail at 76 degrees. Its height was honestly earned by its own speed, so a bound on energy passed
  * it. Two things now hold it: wheels and tracks do not take timber for ground (`TIMBER_GROUPS`,
  * physics.ts), and a root collides as upright fins taller than any vehicle (`rootFins`,
- * vegetationContact.ts), so a hull meets a wall and never a ramp or a step.
+ * vegetationContact.ts), so a hull meets a wall and never a ramp or a step. The next real drive
+ * then found a Sunscroll, whose trunk leans and thins as it rises: a Buggy reached 95 degrees on it.
+ * Trunks are upright posts as high as a vehicle reaches (`trunkPosts`), and every kind is driven at.
  */
 import { beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
@@ -37,7 +41,7 @@ import { createVehicle, VEHICLE_KINDS, type VehicleKind } from '../../src/vehicl
 import type { Vehicle } from '../../src/vehicles/Vehicle'
 import { type HardShape, mainTrunk } from '../../src/world/terrain/hardParts'
 import { hullOf } from '../../src/world/terrain/seaShaft'
-import { vegRootReach, vegStandTilt, vegTallHeight, vegetationContact } from '../../src/world/terrain/vegetationContact'
+import { vegBumperHeight, vegRootReach, vegStandTilt, vegTallHeight, vegetationContact } from '../../src/world/terrain/vegetationContact'
 import { VEGETATION_KINDS } from '../../src/world/terrain/vegetationKinds'
 import { type Planted, leanOf, plant, strutAt } from '../world/vegetationRig'
 import { harness } from './harness'
@@ -82,6 +86,8 @@ interface Run {
   /** The same, and its greatest height, over the last ENDING_S of the throttle being held. */
   endTilt: number
   endHigh: number
+  /** How far it had gone a third of the way through the hold: by then a vehicle is at pace. */
+  paced: number
   /** The furthest it got from where it began to reverse. */
   retreat: number
   lean: number
@@ -123,7 +129,7 @@ function wall(world: RAPIER.World, at: THREE.Vector3, line: THREE.Vector3, ahead
  * Settle a vehicle, drive it full ahead, then full astern. `place` may plant something once the
  * vehicle is at rest and its line is known.
  */
-function run(kind: VehicleKind, place?: (world: RAPIER.World, at: THREE.Vector3) => { planted: Planted; shape: HardShape; x: number; z: number } | undefined): Run {
+function run(kind: VehicleKind, place?: (world: RAPIER.World, at: THREE.Vector3) => { planted: Planted; shape: HardShape; x: number; z: number } | undefined, astern = true): Run {
   const h = harness()
   const input = new Input(new EventTarget() as unknown as Window)
   ;(h.game as unknown as { input: Input }).input = input
@@ -133,7 +139,7 @@ function run(kind: VehicleKind, place?: (world: RAPIER.World, at: THREE.Vector3)
   const t0 = vehicle.body.translation()
   const start = new THREE.Vector3(t0.x, t0.y, t0.z)
   const placed = place?.(h.world, start)
-  const out: Run = { start, ahead: start.clone(), fastest: 0, fastestAt: '', highest: start.y, tilt: 0, endTilt: 0, endHigh: start.y, retreat: 0, lean: 0, inside: 0, vehicle }
+  const out: Run = { start, ahead: start.clone(), fastest: 0, fastestAt: '', highest: start.y, tilt: 0, endTilt: 0, endHigh: start.y, paced: 0, retreat: 0, lean: 0, inside: 0, vehicle }
   const turn = new THREE.Vector3()
 
   const phase = (seconds: number, throttle: number, each?: (p: { x: number; y: number; z: number }, tilt: number, left: number) => void) => {
@@ -165,11 +171,12 @@ function run(kind: VehicleKind, place?: (world: RAPIER.World, at: THREE.Vector3)
   }
 
   phase(AHEAD_S, 1, (p, tilt, left) => {
+    if (left >= AHEAD_S * 2 / 3) out.paced = Math.hypot(p.x - start.x, p.z - start.z)
     if (left < ENDING_S) { out.endTilt = Math.max(out.endTilt, tilt); out.endHigh = Math.max(out.endHigh, p.y) }
   })
   const a = vehicle.body.translation()
   out.ahead.set(a.x, a.y, a.z)
-  phase(BACK_S, -1, p => { out.retreat = Math.max(out.retreat, turn.set(p.x - a.x, 0, p.z - a.z).length()) })
+  if (astern) phase(BACK_S, -1, p => { out.retreat = Math.max(out.retreat, turn.set(p.x - a.x, 0, p.z - a.z).length()) })
   placed?.planted.physics.dispose()
   return out
 }
@@ -244,4 +251,48 @@ describe('every vehicle meets a solid plant as a solid thing (#1011)', () => {
       }
     }, 60_000)
   }
+
+  // One test a vehicle over every standing kind, so a kind drawn tomorrow is driven at without an edit.
+  for (const kind of KINDS) it(`${kind} driven at the trunk of every standing kind: it is no ramp, and nothing is left up on it`, (ctx) => {
+    const free = run(kind, undefined, false)
+    const line = free.ahead.clone().sub(free.start).setY(0)
+    const reach = line.length()
+    const hull = hullOf(free.vehicle.body)
+    if (reach < 2 * (hull.halfLength + RUN_UP)) return ctx.skip()
+    line.divideScalar(reach)
+    const pitchRoom = Math.atan2(hull.halfHeight, hull.halfLength)
+    const bumper = vegBumperHeight.value
+    const stuff = stuffOf(plants[0])
+    const near = run(kind, (world, at) => { wall(world, at, line, hull.halfLength + RUN_UP, hull.halfLength, reach, stuff); return undefined }, false)
+    const faults: string[] = []
+    let met = 0
+    for (const candidate of VEGETATION_KINDS) {
+      const shape = candidate.hard(), trunk = mainTrunk(shape)
+      if (!trunk || vegetationContact(shape, 1, 1).cls !== 'standing') continue
+      const foot = strutAt(trunk, bumper), top = strutAt(trunk, Math.min(vegRootReach.value, shape.height)) ?? foot
+      if (!foot || !top) continue
+      met++
+      // Turned so that the trunk leans the way the vehicle is going, its foot on the vehicle's line.
+      const yaw = Math.atan2(-line.z, line.x) - Math.atan2(-(top.z - foot.z), top.x - foot.x)
+      const fx = foot.x * Math.cos(yaw) + foot.z * Math.sin(yaw), fz = -foot.x * Math.sin(yaw) + foot.z * Math.cos(yaw)
+      for (const pace of ['close by', 'at pace'] as const) {
+        const ahead = hull.halfLength + foot.r + (pace === 'close by' ? RUN_UP : free.paced)
+        const at = run(kind, (world, from) => {
+          const x = from.x + line.x * ahead - fx, z = from.z + line.z * ahead - fz
+          return { planted: plant(world, shape, 'static', x, z, yaw), shape: { struts: [], height: 0 }, x, z }
+        }, false)
+        const say = (what: string, got: number, room: number) => { if (got > room) faults.push(`${candidate.id} ${pace}: ${what} ${got.toFixed(2)}, allowed ${room.toFixed(2)}`) }
+        // From close by, no more than a plain wall does. At pace the Buggy kicks up off any upright
+        // thing (#1121), by more or less as its nose meets it, so there only the ending is held.
+        if (pace === 'close by') {
+          say('lifted it, metres', at.highest, near.highest + hull.halfHeight)
+          say('tilted it, radians', at.tilt, near.tilt + pitchRoom)
+        }
+        say('left it up, metres', at.endHigh, free.highest + hull.halfHeight)
+        say('left it tilted, radians', at.endTilt, free.tilt + pitchRoom)
+      }
+    }
+    expect(met, 'standing kinds driven at').toBeGreaterThan(0)
+    expect(faults).toEqual([])
+  }, 60_000)
 })

@@ -30,8 +30,9 @@ import { alpineAscentActive, alpineLandscapeEnabled } from './alpineValley'
 import { ALPINE_CROWN_RADIUS } from './alpineCanopy'
 import type { TerrainData } from './generate'
 import { alpineNeedleAtlas, NEEDLE_BARK_U, needleSprayU, SIERRA_NEEDLE_CUTOFF, sierraNeedleAtlas } from './alpineNeedleAtlas'
-import { ROOT_FLARE, ROOT_FLARE_FALL, SceneryCatalog, stemRadiusAt } from './sceneryCatalog'
-import { vegBumperHeight } from './vegetationContact'
+import type { HardShape } from './hardParts'
+import { ROOT_FLARE, ROOT_FLARE_FALL, SceneryCatalog, stemHardShape, stemRadiusAt } from './sceneryCatalog'
+import { trunkCapsules, trunkPosts, vegBumperHeight } from './vegetationContact'
 import { hash2 } from './noise'
 import type { HeightSampler } from './sampler'
 import { SIERRA_CROWN_HEIGHT, SIERRA_WILLOW_RADIUS, sierraBankCover, sierraForestActive, sierraHeadlandWillowHeight } from './forestLayout'
@@ -173,8 +174,11 @@ const stems: Record<number, { height: number; radius: number; tip: number; lean:
   [SPECIES.snag]: SceneryCatalog.snag.stem,
 }
 
+/** Each stem as a recorded trunk, so the forest collides by the same posts as every other plant (issue 1011). */
+const stemShapes: Record<number, HardShape> = Object.fromEntries(Object.entries(stems).map(([species, stem]) => [species, stemHardShape(stem)]))
+
 /**
- * How a vehicle meets a planted species at a scale (issue 533): a solid capsule up its stem, a
+ * How a vehicle meets a planted species at a scale (issue 533): a solid trunk up its stem, a
  * spring that bends it and pushes back (SpringFlora, with world.scenerySpringPhysics on), or
  * nothing. The one rule `rebuild` plants colliders and springs by.
  */
@@ -495,13 +499,13 @@ export class Trees implements System {
   /** Each springy species' chain, cut once from its drawn shape (issue 710). */
   private readonly chains = new Map<number, ChainShape>()
   private readonly chainPatches: number[] = []
-  private readonly capsules = new Map<number, { collider: RAPIER.Collider; wx: number; wz: number }>()
+  /** Trunk colliders of the trees near the player, by tree: upright posts, and capsules above them. */
+  private readonly trunks = new Map<number, { colliders: RAPIER.Collider[]; wx: number; wz: number }>()
   /** The lake basin's frame, for telling which bank trees draw as broadleaves; made on first use. */
   private bankFrame?: SierraBasinFrame
   private readonly capsuleUp = new THREE.Vector3(0, 1, 0)
   private readonly capsuleAxis = new THREE.Vector3()
   private readonly capsuleQuat = new THREE.Quaternion()
-  private readonly capsulePos = { x: 0, y: 0, z: 0 }
   private lastX = Infinity
   private lastZ = Infinity
   private patches: THREE.InstancedMesh[] = []
@@ -1036,21 +1040,21 @@ export class Trees implements System {
     const bankFrame = sierraWorld ? (this.bankFrame ??= sierraBasinFrame({ seed, settings: this.sampler.data.settings, size })) : undefined
     const half = size * 0.5
     const invSize = 1 / size
-    // 1. Prune active capsules that have moved beyond the 65 m radius (~15-30 entries vs ~4,000 trees).
-    if (this.capsules.size > 0) {
-      for (const [i, existing] of this.capsules) {
+    // 1. Prune active trunks that have moved beyond the 65 m radius (~15-30 entries vs ~4,000 trees).
+    if (this.trunks.size > 0) {
+      for (const [i, existing] of this.trunks) {
         const k = i * TREE_STRIDE
         let dx = trees[k] - px, dz = trees[k + 2] - pz
         if (dx > half || dx < -half) dx -= size * Math.round(dx * invSize)
         if (dz > half || dz < -half) dz -= size * Math.round(dz * invSize)
         if (dx * dx + dz * dz > 4225) {
-          this.world.removeCollider(existing.collider, true)
-          this.capsules.delete(i)
+          for (const c of existing.colliders) this.world.removeCollider(c, true)
+          this.trunks.delete(i)
         }
       }
     }
     if (!this.stemBuckets.length) return
-    const axis = this.capsuleAxis, quat = this.capsuleQuat, up = this.capsuleUp, pos = this.capsulePos
+    const axis = this.capsuleAxis, quat = this.capsuleQuat, up = this.capsuleUp
     const invCell = PATCHES / size
     let minIx = Math.floor((px - 65 + half) * invCell)
     let maxIx = Math.floor((px + 65 + half) * invCell)
@@ -1079,37 +1083,39 @@ export class Trees implements System {
           if (dz > half || dz < -half) dz -= size * Math.round(dz * invSize)
           if (dx * dx + dz * dz > 4225) continue
           const x = px + dx, z = pz + dz
-          const existing = this.capsules.get(i)
+          const existing = this.trunks.get(i)
           if (existing && existing.wx === x && existing.wz === z) continue
           const scale = trees[k + 3], hash = hash2(treeOriginalSlots?.[i] ?? i, 7, seed)
           const girth = scale * (0.85 + 0.3 * (((hash >>> 8) & 255) * inv255))
           const angle = species === SPECIES.alpineKrum
             ? 2 * krumHalfYaw(hash, sierraWorld)
             : (hash & 255) * twoPiOver255
-          axis.set(stem.lean * girth * Math.cos(angle), stem.height * scale, -stem.lean * girth * Math.sin(angle))
-          pos.x = x + axis.x * 0.5
-          pos.y = trees[k + 1] - FOOT_SINK[species] * scale + axis.y * 0.5
-          pos.z = z + axis.z * 0.5
-          if (existing) {
-            existing.wx = x; existing.wz = z
-            existing.collider.setTranslation(pos)
-          } else {
-            // The radius drawn where a bumper meets it, root flare and all (issue 1011).
-            let radius = stemRadiusAt(stem, vegBumperHeight.value / scale) * girth
-            if (sierraWorld && species !== SPECIES.alpineKrum) {
-              const kind: ConiferKind = species === SPECIES.alpineHemlock ? 'pine' : species === SPECIES.broadleaf ? 'alder' : 'fir'
-              const bank = riparianKindFor(kind, scale, hash, trees[k], trees[k + 1], trees[k + 2], bankFrame, this.sampler)?.kind
-              if (bank === 'aspen' || bank === 'cottonwood' || bank === 'willow') {
-                radius = riparianTrunkRadiusAt(bank, FOOT_SINK[species] + vegBumperHeight.value / scale) * girth
-              }
+          const foot = trees[k + 1] - FOOT_SINK[species] * scale
+          // Seen across the world's seam: the same tree at another of its images.
+          if (existing) for (const c of existing.colliders) this.world.removeCollider(c, true)
+          // A bank tree is drawn on its own trunk: the same line, at that trunk's thickness.
+          let thick = 1
+          if (sierraWorld && species !== SPECIES.alpineKrum) {
+            const kind: ConiferKind = species === SPECIES.alpineHemlock ? 'pine' : species === SPECIES.broadleaf ? 'alder' : 'fir'
+            const bank = riparianKindFor(kind, scale, hash, trees[k], trees[k + 1], trees[k + 2], bankFrame, this.sampler)?.kind
+            if (bank === 'aspen' || bank === 'cottonwood' || bank === 'willow') {
+              thick = riparianTrunkRadiusAt(bank, FOOT_SINK[species] + vegBumperHeight.value / scale) / stemRadiusAt(stem, vegBumperHeight.value / scale)
             }
-            const axisLen = axis.length()
-            axis.divideScalar(axisLen || 1)
-            const shape = RAPIER.ColliderDesc.capsule(Math.max(0.01, axisLen / 2 - radius), radius)
-              .setRotation(quat.setFromUnitVectors(up, axis))
-              .setTranslation(pos.x, pos.y, pos.z).setFriction(0.25).setCollisionGroups(TIMBER_GROUPS)
-            this.capsules.set(i, { collider: this.world.createCollider(shape), wx: x, wz: z })
           }
+          const shape = stemShapes[species], colliders: RAPIER.Collider[] = []
+          const plant = (desc: RAPIER.ColliderDesc) => colliders.push(this.world.createCollider(desc.setFriction(0.25).setCollisionGroups(TIMBER_GROUPS)))
+          for (const p of trunkPosts(shape, girth, scale, angle)) {
+            plant(RAPIER.ColliderDesc.cylinder(p.halfHeight, p.radius * thick).setTranslation(x + p.x, foot + p.y, z + p.z))
+          }
+          // A stem is drawn straight, so what stands above its posts is one capsule, end to end.
+          const above = trunkCapsules(shape, girth, scale, angle), low = above[0], high = above[above.length - 1]
+          if (low) {
+            const half = above.reduce((sum, c) => sum + c.halfHeight, 0), along = half - low.halfHeight
+            plant(RAPIER.ColliderDesc.capsule(half, (low.radius + high.radius) * 0.5 * thick)
+              .setRotation(quat.setFromUnitVectors(up, axis.set(low.ax, low.ay, low.az)))
+              .setTranslation(x + low.x + low.ax * along, foot + low.y + low.ay * along, z + low.z + low.az * along))
+          }
+          this.trunks.set(i, { colliders, wx: x, wz: z })
         }
       }
     }
@@ -1365,8 +1371,8 @@ export class Trees implements System {
       p.dispose()
       retire(p)
     }
-    for (const entry of this.capsules.values()) this.world.removeCollider(entry.collider, true)
-    this.capsules.clear()
+    for (const entry of this.trunks.values()) for (const c of entry.colliders) this.world.removeCollider(c, true)
+    this.trunks.clear()
     this.lastX = this.lastZ = Infinity
     this.patches = []
     this.conifers?.dispose()

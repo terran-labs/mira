@@ -1,3 +1,4 @@
+import { HardParts, type HardShape } from './hardParts'
 import { REEF_KIND } from './reefShapes'
 
 export type SceneryPart =
@@ -26,6 +27,13 @@ export const ROOT_FLARE_FALL = 2
 export function stemRadiusAt(stem: { height: number; radius: number; tip: number }, y: number): number {
   const up = Math.max(0, y)
   return stem.radius + (stem.tip - stem.radius) * Math.min(1, up / stem.height) + stem.radius * ROOT_FLARE * Math.exp(-up * ROOT_FLARE_FALL)
+}
+
+/** A catalog stem (trees.ts `rooted`) as a recorded shape: its taper, root flare and lean. */
+export function stemHardShape(stem: { height: number; radius: number; tip: number; lean: number }): HardShape {
+  const parts = new HardParts()
+  parts.record('trunk', t => ({ x: stem.lean * t, y: stem.height * t, z: 0 }), t => stemRadiusAt(stem, stem.height * t), 0, 9)
+  return parts.shape()
 }
 
 /** Footprint metres at unit horizontal scale. Spring and brush coefficients are Phase 2 defaults. */
