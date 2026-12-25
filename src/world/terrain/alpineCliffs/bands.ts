@@ -36,11 +36,14 @@ export function composeBands(sampler: HeightSampler, anchors: TerrainOutcropping
   const distance = (x: number, z: number, p: { x: number; z: number }) =>
     Math.hypot(wrapDelta(x, p.x, size), wrapDelta(z, p.z, size))
   const out: TerrainOutcropping[] = []
+  // Pieces the ground does not back. They keep their places while the layout is planned and are left
+  // out of the result. Filling a gap would shift every piece planned after it, and put rock over open
+  // ground where someone in a saved world may be parked: a world can lose a cliff here, never gain one.
+  const unbacked = new Set<TerrainOutcropping>()
 
   // The minimum over every grid vertex in the padded footprint also bounds every
   // barycentric height inside it. Include the seam cell on both sides of a wrap.
-  // Returns whether the ground there holds a cliff worth standing.
-  function seat(it: TerrainOutcropping): boolean {
+  function seat(it: TerrainOutcropping): void {
     const pad = Math.ceil(it.radius / cell) + 1
     const cx = Math.round((it.x + size / 2) / cell)
     const cz = Math.round((it.z + size / 2) / cell)
@@ -70,21 +73,20 @@ export function composeBands(sampler: HeightSampler, anchors: TerrainOutcropping
     // and it may stand one storey over that.
     ridge = Math.min(ridge, across(0.6, 1.15).low + LEAST_FACE)
     const top = Math.min(it.y + it.sy, ridge + Math.min(4, it.sy * 0.07))
-    if (top < it.footMinY + LEAST_FACE) return false
     const gradient = Math.hypot(DIP_X / it.sx, DIP_Z / it.sz)
     const sy = Math.max(top - it.y, (top - bottom + 5) / 1.75, MIN_SLOPE / gradient)
     const dipCorrection = Math.min(0, MAX_SLOPE / gradient - sy)
     const y = top - sy
-    out.push({ ...it, y, sy, dipCorrection, pitch: 0, roll: 0, solid: true, topY: top, skirtBottomY: y - 0.75 * sy })
-    return true
+    const piece = { ...it, y, sy, dipCorrection, pitch: 0, roll: 0, solid: true, topY: top, skirtBottomY: y - 0.75 * sy }
+    out.push(piece)
+    if (top < it.footMinY + LEAST_FACE) unbacked.add(piece)
   }
 
   // Keep the original basin anchors up to the budget. For landlocked Alpine retain the large
   // lake anchors and let the actual steep terrain dictate the rest of the chain.
   if (!isMultiLakeWorld(data)) {
-    // A piece the mountain cannot back gives its place to the next anchor.
-    for (const it of anchors) if (out.length < MAX_PIECES) seat(it)
-    return out
+    for (const it of anchors.slice(0, MAX_PIECES)) seat(it)
+    return out.filter(it => !unbacked.has(it))
   }
   for (const it of anchors) if (it.sy >= 58 && out.length < 18) seat({ ...it, sy: it.sy * 0.81 })
 
@@ -151,9 +153,10 @@ export function composeBands(sampler: HeightSampler, anchors: TerrainOutcropping
     if (lakes.some(l => distance(x, z, l) < l.radius + radius && footMinY < l.elevation + 2)) return false
     const y = footMinY + (footMaxY - footMinY) * 0.18
     const sy = footMaxY - y + 12 + ((bits >>> 4) & 15) - step * 5
-    return seat({ x, y, z, sx, sy, sz, yaw: Math.atan2(nx, nz), pitch: 0, roll: 0,
+    seat({ x, y, z, sx, sy, sz, yaw: Math.atan2(nx, nz), pitch: 0, roll: 0,
       archetype: step === 0 ? 0 : step === 1 ? 1 : 3, radius, solid: true,
       footMinY, footMaxY, skirtBottomY: y - 0.75 * sy, topY: y + sy })
+    return true
   }
 
   for (const site of sites) {
@@ -177,5 +180,5 @@ export function composeBands(sampler: HeightSampler, anchors: TerrainOutcropping
     if (out.length >= MAX_PIECES) break
     if (it.archetype >= 2 && !out.some(o => distance(it.x, it.z, o) < it.radius + o.radius)) seat(it)
   }
-  return out
+  return out.filter(it => !unbacked.has(it))
 }
