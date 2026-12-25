@@ -8,7 +8,7 @@ W="$H/mira-queue/waiting"; D="$H/mira-queue/done"
 A() { python3 -I "$NEW" add "$@" 2> "$H/said.txt" | tail -1; }                   # prints the id
 back() { python3 -I -c 'import json, sys; p, m = sys.argv[1:]; j = json.load(open(p)); t = 60 * int(m); j["added"] -= t; j.update({"own": j["own"] - t} if "own" in j else {}); json.dump(j, open(p, "w"))' "$W/$1.json" "$2"; }
 age() { python3 -I -c 'import json, sys, time; j = json.load(open(sys.argv[1])); print(round((time.time() - j["added"]) / 60), j.get("next", False))' "$W/$1.json"; }
-one=$(A --by t1 capture "$C" 900-look-a -- 'node a'); back "$one" 50; python3 -I "$NEW" next "$one" > /dev/null 2>&1
+one=$(A --by t1 capture "$C" 900-look-a -- 'node a'); back "$one" 50; python3 -I "$NEW" next --by t1 "$one" word > /dev/null 2>&1
 two=$(A --by t1 --replaces "$one" capture "$C" 900-look-b -- 'node b'); cp "$H/said.txt" "$H/two.txt"; age "$two" > "$H/two.age"; back "$two" 20
 three=$(A --by t1 --replaces "$two" capture "$C" 900-look-c -- 'node c'); age "$three" > "$H/three.age"
 ls "$W" > "$H/waits.txt"
@@ -19,7 +19,7 @@ python3 -I "$NEW" add --replaces "$three" capture "$C" 900-look-d -- 'node d' > 
 ls "$W" > "$H/still.txt"
 # Again under the same name on the same branch: the same rule, and the mark is lost there too.
 git -C "$H/mira" update-ref refs/remotes/origin/feat/903 "$C"
-same=$(A --by t1 capture "$C" 903-same -- 'node 1'); back "$same" 40; python3 -I "$NEW" next "$same" > /dev/null 2>&1
+same=$(A --by t1 capture "$C" 903-same -- 'node 1'); back "$same" 40; python3 -I "$NEW" next --by t1 "$same" word > /dev/null 2>&1
 again=$(A --by t1 capture "$C" 903-same -- 'node 2'); cp "$H/said.txt" "$H/again.txt"; age "$again" > "$H/again.age"; back "$again" 10
 last=$(A --by t1 capture "$C" 903-same -- 'node 3'); age "$last" > "$H/last.age"; python3 -I "$NEW" drop "$last" > /dev/null 2>&1
 git -C "$H/mira" update-ref -d refs/remotes/origin/feat/903

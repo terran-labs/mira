@@ -24,19 +24,22 @@ R feat/900 "$A1"
   echo "guest $(A capture "$A1" 906-now -- 'node e')"
 } > "$H/ids"
 R feat/900 "$C1"; R release/beta-1 "$B1"
-Q next "$(awk '/^asked/ {print $2}' "$H/ids")" > /dev/null
+Q next --by t "$(awk '/^asked/ {print $2}' "$H/ids")" word > /dev/null
 # Jobs that never had a branch: a newer version of the same capture on a later commit, and two different ones.
 python3 -I - "$H" "$A1" "$C1" <<'PY'
 import json, sys, time
 h, a, c = sys.argv[1:]
-def job(jid, name, commit, ago, branch=None, kind='capture'):
-    json.dump({'id': jid, 'kind': 'v2', 'type': kind, 'args': [commit, name, '--', 'node x'], 'added': time.time() - ago, 'branch': branch, 'issues': ['903'], 'name': name}, open(f'{h}/mira-queue/waiting/{jid}.json', 'w'))
+def job(jid, name, commit, ago, branch=None, kind='capture', **more):
+    json.dump({'id': jid, 'kind': 'v2', 'type': kind, 'args': [commit, name, '--', 'node x'], 'added': time.time() - ago, 'branch': branch, 'issues': ['903'], 'name': name, **more}, open(f'{h}/mira-queue/waiting/{jid}.json', 'w'))
 job('old-ice', '903-ice', a, 900); job('new-ice', '903-ice-v2', c, 300)
 job('part-1', '903-part1', a, 800); job('part-2', '903-part2', c, 200)
 job('on-release', '903-ship', a, 700, 'release/beta-1')
+# Suites on a branch that came only in a bundle. t2 has merged t1's work and pushed it; t3 has a newer commit of its own.
+job('theirs-old', '', a, 900, 'fix/909-work', 'suite', issues=['909'], by='t1', bundled=True); job('theirs-new', '', c, 300, 'feat/900', 'suite', issues=['909'], by='t2')
+job('own-old', '', a, 890, 'fix/910-work', 'suite', issues=['910'], by='t3', bundled=True); job('own-new', '', c, 290, 'fix/910-work', 'suite', issues=['910'], by='t3', bundled=True)
 PY
 Q stale > "$H/list.txt"
-( n=0; until [ "$(ls "$H/mira-queue/done" 2>/dev/null | wc -l)" -ge 11 ] || [ $n -gt 120 ]; do sleep 0.5; n=$((n + 1)); done; Q drain ) & Q work --hours 0.05 --memory 60 > "$H/work.log"; wait
+( n=0; until [ "$(ls "$H/mira-queue/done" 2>/dev/null | wc -l)" -ge 15 ] || [ $n -gt 120 ]; do sleep 0.5; n=$((n + 1)); done; Q drain ) & Q work --hours 0.05 --memory 60 > "$H/work.log"; wait
 Q wait "$(awk '/^moved/ {print $2}' "$H/ids")" > "$H/told.txt"
 # 450 jobs that were added after it and ended before it, as on a day when the line is four hours long (#1038).
 python3 -I - "$H" <<'PY'
@@ -87,6 +90,8 @@ checks = {
     "another issue's capture on this branch still runs": rc('guest') == 0,
     'an older version of the same capture is skipped for the newer one': rc('old-ice') == 'stale' and rc('new-ice') == 0,
     'part 1 is not an older part 2': rc('part-1') == 0 and rc('part-2') == 0,
+    "a suite on a bundle's branch runs, though another thread's newer one contains its commit": rc('theirs-old') == 0 and rc('theirs-new') == 0,
+    'and is skipped for a newer one of its own thread': rc('own-old') == 'stale' and rc('own-new') == 0,
     'an older commit of a release branch still runs': rc('on-release') == 0,
     'the listing calls the same jobs stale that the worker skips': {l.split()[1] for l in read('list.txt').splitlines() if l.startswith('stale     ')} == {i for i, j in done.items() if j['rc'] == 'stale'} | {ids['asked']},
     'the ninth waiting job of an issue is refused with the eight and the way out': read('ninth.rc').strip() == '1' and '901-shot8' in read('ninth.txt') and 'into one job' in read('ninth.txt') and '901-shot9' not in waiting,

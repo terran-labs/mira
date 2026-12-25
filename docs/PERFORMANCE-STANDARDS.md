@@ -161,7 +161,7 @@ The sky material opts out of screen-space ambient occlusion. Otherwise Three r18
 
 Atmospheric optics (issue #441, 8 December 2026; graduated to default 9 December 2026) use the existing dome draw and reflection capture. The client switch `sky.atmoOptics` defaults to 1. Twilight absorption, the anti-solar arch, lunar light and the ice halo use analytic functions of the viewing and lighting directions. They add no texture reads, samplers, render targets or passes. Frame cost on desktop and phone is unmeasured.
 
-The ionosphere aurora (`sky.ionoLayers`, setting `sky.ionosphereAurora`) is drawn in the sky's own shader and costs nothing by day or on a night without an aurora. A sky pixel takes one step for each layer of the shell its ray crosses. From above the shell the layer count rises with the camera's height, to two and a half times the level's own, because a ray there skims the shell (`ionoLayers` in `src/world/sky/ionosphere.ts`). Minimal and Low keep the dome's auroras (issue #345, 5 December 2026).
+The ionosphere aurora (`sky.ionoLayers`, setting `sky.ionosphereAurora`) is drawn in the sky's own shader and costs nothing by day or on a night without an aurora. A sky pixel takes one step for each layer of the shell its ray crosses. From above the shell the layer count rises with the camera's height, to two and a half times the level's own, because a ray there skims the shell (`ionoLayers` in `src/world/sky/ionosphere.ts`). Minimal and Low draw no aurora of either kind, in the shell or on the dome (`AURORA_MIN_LEVEL` in `src/world/sky/aurora.ts`, issue #408).
 
 The surfacing effect draws its beads from Medium upward, using the waterline sheet for the
 duration of a breach. It samples the scene colour only where the renderer permits a mid-pass
@@ -561,11 +561,18 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   body and the body of every truck already in the room, waiting up to 8 seconds
   (`src/vehicles/unseenBody.ts`). A Behemoth or Leviathan first met later is fetched in play, and its
   body mounts only while the truck cannot be seen (`Vehicle.whenUnseen`,
-  `tests/vehicles2/unseen-body-mount-1025.test.ts`): the player keeps the truck they have until the new
-  one is whole, and another player's truck is out of the scene until its body is ready.
+  `tests/vehicles2/unseen-body-mount-1025.test.ts`): a player who changes truck keeps the one they have
+  until the new one is whole. Your own switch waits as long as the file takes. In your view of the room,
+  another player's old truck gives way after at most 8 seconds, to the new truck's generated build (#1092,
+  `tests/net/keep-truck-until-body-1092.test.ts`). Someone who has just arrived is not drawn until their
+  truck's body is ready, for at most the same 8 seconds. One setting holds that limit for all three waits
+  (`vehicles.bodyWait`).
   Measured on a Pixel 11 Pro in Chrome, Alpine, Medium with Auto, 24 December 2026: around the player's
   own first switch the longest frame was 50 to 63 ms, against 39 to 49 ms when the body mounted in view,
   and no shader or pipeline was built (`b35fa2175` against `f68fc3fda`, results on #1025).
+  On the same phone, entering a room that already held a Behemoth, its body was mounted 7.6 to 8.6
+  seconds before the cover lifted, on two entries with each build (`b35fa2175` and `ad3543780`), so no
+  box build was in view.
 
   | File, before its content hash | Size | Source |
   |---|---:|---|

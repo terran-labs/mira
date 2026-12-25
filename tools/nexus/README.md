@@ -92,6 +92,7 @@ physics) under its tier summary. It does not run it on the Mac. Queue it on the 
 `~/mira-queue/suites/cave-drive-report-<commit>.json`: the commit, its tree, the report's exit code and
 its table. Pull that file to `../Syn3h-stable/nexus-suites/` on the Mac. The tier reads it, counts the
 table itself and prints `NOTE` or `LOOK` with the job id. A report for another commit is not counted.
+Its `checkout` field says `fresh` when the operator queued it, as with every job of theirs.
 The report never decides a promotion; somebody reads its line first. Held by `tests/result.sh`.
 
 ## The word beside a waiting job
@@ -99,9 +100,11 @@ The report never decides a promotion; somebody reads its line first. Held by `te
 `list` prints one word for where a job stands. None of them is a hold: every job runs when its turn comes.
 
 - `release`: marked `first` or `urgent`, or a suite or rest on a `release/` branch. It goes first.
-- `next`: marked with `next`. After release work. `next by age` is any job that has waited three hours: it stands
-  with these, the oldest first, so one marked a moment ago goes behind it. What cannot wait for that is the coordinator's
-  decision: a branch on the list `urgent`, or a thread on the list `operator`, whose jobs may be marked `first`.
+- `next`: marked, on the coordinator's word, with `next --by <your thread id> <id> <whose word>`. After release work, the
+  oldest first. The list says who set the mark and when.
+- `next by age`: any job that has waited three hours. It goes right behind the marked ones, the oldest first. What cannot
+  wait for a mark's turn is the coordinator's decision: a branch on the list `urgent`, or a thread on the list
+  `operator`, whose jobs may be marked `first`. Held by `tests/mark.sh`.
 - `to accept`: its issue or its own id is on the `accept` list. `to accept by age` is any job that has waited 90
   minutes.
 - `in turn`: everything else. It counts as 30 minutes younger than it is, so accepted work that arrives
@@ -301,6 +304,29 @@ failed in a job that ended 0, by the rule of `tools/nexus-collector.mjs`, from t
 `.txt` files a run kept. The lines stand in `~/mira-queue/ended.jsonl`, which only grows, about 1 MB a day: do not trim it,
 the cursor is a place in it. Held by `tests/ended.sh`.
 
+## Checkouts are kept and used again
+
+A job used to unpack 5,300 files and copy 11,300 of packages, and delete them all at its end. macOS reports every one of
+those files to a service that watches for changes, and on 24 December 2026 that service had stopped keeping up on Nexus.
+So a checkout is now cleaned at the end of a job and given to a later one, which only moves it to its own commit. At most
+eight are kept, in `~/mira-wt.noindex/kept`.
+
+Nobody has to trust it. The next job looks before it takes one, and throws it away when a package file has changed or is
+gone, when git finds anything but the commit, when a file is hidden from git or a merge is open, when a program still works
+in it, when the job before was stopped at its limit or by a signal, or when the runner was installed since. Then it gets a fresh one, and its log says why. The release
+operator's jobs, a job marked `first` and every build always start from a fresh one, and so does each job on another Mac.
+A suite that ran in a reused one is written as `suite-reused-<commit>.json`, so a release that looks for
+`suite-<commit>.json` never finds it.
+
+The last line of a result says which it was: `checkout=fresh` or `checkout=reused`. When a pass or a failure looks strange
+and it says `reused`, look at that first. Held by `tests/keep.sh`.
+
+A job that was killed outright, or a restart of the machine, leaves its folder behind, and an older runner leaves the kept
+ones. Nothing sweeps those. With the queue drained and no job running, this clears them all:
+
+    git -C ~/mira worktree list | awk '$1 ~ /mira-wt.noindex/ { print $1 }' | while read -r d; do git -C ~/mira worktree remove --force "$d"; done
+    rm -r ~/mira-wt.noindex/kept
+
 ## No quiet times
 
 By day no clock holds anything but the long measurements above, and at night none holds anything at all. On 24 December 2026 a window
@@ -348,6 +374,27 @@ jobs, what ran at a random moment had ended after 5 minutes in the middle and wi
 
 `quiet off` still works and removes a window left by an older version. `quiet HH:MM HH:MM` is
 refused.
+
+## Settings for one arm, and the reflection cube
+
+    add cost <A> <A> <name> --passes --params '{"sun.timeOfDay":12}' --params-b '{"sky.paintedDeck":3}'
+    add cost <A> <A> <name> --passes --levels 4,5 --cube --params-b '{"sky.paintedDeck":3}'
+
+`--params` goes to every arm. `--params-b` goes to B alone, on top of it, and is set again after each change
+of level, so it also holds a setting the level's own preset writes, and is read back at every visit. Every
+row names the setting. Where B did not hold it, because its build does not know it or something wrote over
+it, the report says NOT IN EFFECT, withholds that level's comparison as REFUSED and the job ends 3.
+
+`--cube` forces a whole reflection cube refresh, six faces of sky and their filtering, in every frame of all
+three arms. The rig's sun stands still, so without it no timed frame holds one. Every row is marked worst
+case: in play a refresh comes only when the sky has changed and is spread over five frames. Add `--passes` to
+read the faces apart from the rest. If one counted frame went without its refresh, the job ends 3 and gives no
+number.
+
+`nexus-noise.mjs` sets the limits from runs of one build against itself. It refuses a run with `--params-b`, a
+smoke run, one cut short, one whose load went above the cores, and a `--cube` run that missed a refresh.
+
+Neither option changes the control arm, the load check or what is withheld.
 
 ## Every job goes through the queue
 

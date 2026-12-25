@@ -18,8 +18,9 @@ for f in "$D"/tools/nexus/*; do
 done
 rm -rf "$D/tools"
 rmdir "$D"
-echo "$SHA" > "$HOME/mira-runner/INSTALLED"
 set +eu # the library is written for scripts without these
 . "$HOME/mira-runner/nexus-lib.sh" 2>/dev/null || true
 for s in "$HOME"/mira-nm/*/; do [ -d "$s" ] && node "$HOME/mira-runner/nexus-chrome.mjs" "${s%/}"; done
+# After the repair above: a kept checkout older than this file has the packages from before it and is thrown away (nexus-lib.sh).
+echo "$SHA" > "$HOME/mira-runner/INSTALLED"
 echo "installed tools/nexus/ of $SHA as ~/mira-runner"

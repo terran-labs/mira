@@ -38,15 +38,100 @@ limit() {
   wait "$pid"
 }
 
-WT=""
-drop_tree() { [ -z "$WT" ] || { cd "$HOME"; git -C "$HOME/mira" worktree remove --force "$WT" 2>/dev/null || say "could not remove $WT"; }; }
+# A job's checkout is kept for a later job instead of being deleted (#1066). Deleting one is 5,300 files and 11,300 of
+# packages, 48 million files a day on 24 December 2026, and macOS reports each to a service that had stopped keeping up.
+# Moving a kept one to another commit touches the files that differ. The queue decides who may (NEXUS_KEEP=1): never the
+# release operator's jobs or one marked `first`, and nothing on another Mac. A job marks its end with ENDED=1; one that was
+# stopped leaves nothing to keep. Whoever takes a kept checkout looks first, and throws it away when anything is odd.
+export NEXUS_CHECKOUT=fresh  # or reused: nexus-result.py writes it down, and a release reads only a suite that says fresh
+WT=""; ENDED=""; KEPT="$TREES/kept"; KEEP_MOST=8
+remove_tree() { git -C "$HOME/mira" worktree remove --force "$1" 2>/dev/null || say "could not remove $1"; rm -f "$KEPT/$(basename "$1").stamp"; }
+# What tools keep for themselves among the packages. No job's checkout begins with any of it, fresh or used. The store had
+# 4,183 such files on 24 December 2026, of 10,376 in all, from checkouts elsewhere that link to it. Vitest names an entry
+# after the folder it ran in, among other things, so no job could ever have read one: each copied and deleted them for nothing.
+CACHES=".vite .vite-temp .vitest-cache .cache"
+packages() { (cd "$1/node_modules" 2>/dev/null && ls -A | grep -vxF "$(printf '%s\n' $CACHES)" | cksum); }  # the names at the top, to notice one that is gone
 
-# make_tree <commit>: a worktree of its own with dependencies, in $WT; full hash in $SHA.
+drop_tree() {
+  [ -n "$WT" ] || return 0
+  cd "$HOME"
+  if [ -n "$ENDED" ] && [ -f "$KEPT/$(basename "$WT").stamp" ] && [ "$(ls "$KEPT" | grep -c '\.ready$')" -lt "$KEEP_MOST" ]; then
+    local c; for c in $CACHES; do rm -rf "$WT/node_modules/$c"; done
+    # Off any branch the job went to, which git would refuse to every other job for as long as this one is kept.
+    if git -C "$WT" reset -q --hard && git -C "$WT" checkout -q --detach && git -C "$WT" clean -ffdxq -e /node_modules; then
+      # Written beside its place and then moved, so nobody reads half of it.
+      echo "$WT" > "$KEPT/.$$" && mv "$KEPT/.$$" "$KEPT/$LOCK.$(basename "$WT").ready" && return 0
+    fi
+  fi
+  remove_tree "$WT"
+}
+
+# odd <checkout> <its packages' store>: says what an earlier job left in a kept checkout, or nothing.
+odd() {
+  local dir="$1" found stamp; stamp="$KEPT/$(basename "$1").stamp"
+  [ -d "$dir/node_modules" ] && [ -f "$stamp" ] || { echo "it is not whole"; return; }
+  # An install of the runner may repair the packages in their store (nexus-chrome.mjs), and somebody may install them again.
+  found="$(find "$RUNNER/INSTALLED" "$2/node_modules" -maxdepth 0 -newer "$stamp" 2>/dev/null | head -1)"
+  [ -z "$found" ] || { echo "it is older than $found"; return; }
+  found="$(find "$dir/node_modules" -mindepth 1 -cnewer "$stamp" -print 2>&1 | head -1)"
+  [ -z "$found" ] || { echo "its packages have changed: ${found#"$dir"/}"; return; }
+  [ "$(packages "$dir")" = "$(packages "$2")" ] || { echo "a package is gone"; return; }
+  found="$(git -C "$dir" status --porcelain --ignored 2>&1 | grep -v '^!! node_modules/$' | head -1)"
+  [ -z "$found" ] || { echo "git finds $found"; return; }
+  # A file can be hidden from git's own look, and a half finished merge or bisection lives beside the checkout.
+  found="$(git -C "$dir" ls-files -v | grep -v '^H' | head -1)"
+  [ -z "$found" ] || { echo "a file is hidden from git: $found"; return; }
+  found="$(ls "$(git -C "$dir" rev-parse --git-dir)" | grep -vxE 'HEAD|ORIG_HEAD|FETCH_HEAD|COMMIT_EDITMSG|index|commondir|gitdir|logs|refs' | head -1)"
+  [ -z "$found" ] || { echo "git has something open: $found"; return; }
+  # The shell that asks has a folder too, so a list without it is no answer. Nor is one that was stopped after 20 seconds:
+  # it goes to a file, so that nothing lsof has started can hold this up either. The clock is its parent's, because lsof
+  # sets the one alarm a process has for itself.
+  local list="$KEPT/.lsof.$$"
+  perl -e '$t = shift; $p = fork; if (!$p) { exec @ARGV; exit 127 } $SIG{ALRM} = sub { kill 9, $p; exit 142 }; alarm $t; waitpid $p, 0; exit($? & 127 ? 142 : $? >> 8)' \
+    "${NEXUS_LSOF_S:-20}" lsof -a -u "$(id -u)" -d cwd -Fpn > "$list" 2>/dev/null
+  [ $? -lt 128 ] || : > "$list"
+  awk -v me=$$ -v d="$(cd "$dir" && pwd -P)" '
+    /^p/ { p = substr($0, 2); if (p == me) seen = 1 }
+    /^n/ { n = substr($0, 2); if (!found && (n == d || index(n, d "/") == 1)) found = p }
+    END { if (found) print "process " found " still works in it"; else if (!seen) print "lsof did not answer" }' "$list"
+  rm -f "$list"
+}
+
+# take_kept: a kept checkout with the packages this commit wants, moved to the commit. One rename decides who gets it.
+take_kept() {
+  local ready dir why was
+  for ready in "$KEPT/$LOCK."*.ready; do
+    [ -f "$ready" ] && mv "$ready" "$KEPT/.taken.$$" 2>/dev/null || continue
+    dir="$(cat "$KEPT/.taken.$$")"; WT="$dir"; rm -f "$KEPT/.taken.$$"  # $WT from here on: a job stopped while it looks removes it
+    why="$(odd "$dir" "$HOME/mira-nm/$LOCK")"; was="$(git -C "$dir" rev-parse HEAD 2>/dev/null)"
+    if [ -z "$why" ] && git -C "$dir" checkout -q --detach -f "$SHA" 2>/dev/null && [ -z "$(git -C "$dir" status --porcelain 2>&1)" ]; then
+      NEXUS_CHECKOUT=reused
+      say "checkout reused, $(git -C "$dir" diff --name-only "$was" "$SHA" | wc -l | tr -d ' ') files changed for ${SHA:0:9}"
+      return 0
+    fi
+    say "a kept checkout is thrown away: ${why:-it did not move to ${SHA:0:9}}"
+    remove_tree "$dir"; WT=""
+  done
+  return 1
+}
+
+# make_tree <commit>: a worktree of its own with dependencies, in $WT; full hash in $SHA. $NEXUS_CHECKOUT says fresh or reused.
 make_tree() {
   SHA="$(git -C "$HOME/mira" rev-parse -q --verify "$1^{commit}")" || die "$1 is not on Nexus; ship it first (nexus-ship.sh on the host, then nexus-fetch.sh here)"
-  local short="${SHA:0:9}" lock store new
-  WT="$TREES/$short-$$"; local at=$SECONDS
-  git -C "$HOME/mira" worktree add -q --detach "$WT" "$SHA" || die "no worktree for $short"
+  local short="${SHA:0:9}" lock store new at=$SECONDS old
+  if [ "${NEXUS_KEEP:-}" = 1 ]; then
+    mkdir -p "$KEPT"
+    LOCK="$(git -C "$HOME/mira" show "$SHA:package-lock.json" | shasum -a 256 | cut -c1-16)"
+    # Kept ones for packages nobody has asked for in a day go, one at each start. When all places are taken and none is for
+    # this job's packages, the oldest one goes at once: after a change of packages nothing would be kept for a day.
+    old="$(find "$KEPT" -name '*.ready' -mtime +0 ! -name "$LOCK.*" 2>/dev/null | head -1)"
+    [ -n "$old" ] || [ "$(ls "$KEPT" | grep -c '\.ready$')" -lt "$KEEP_MOST" ] || ls "$KEPT/$LOCK."*.ready >/dev/null 2>&1 || old="$(ls -tr "$KEPT"/*.ready 2>/dev/null | head -1)"
+    [ -z "$old" ] || ! mv "$old" "$KEPT/.old.$$" 2>/dev/null || { WT="$(cat "$KEPT/.old.$$")"; rm -f "$KEPT/.old.$$"; remove_tree "$WT"; WT=""; }
+    if take_kept; then say "ready in $((SECONDS - at)) s"; cd "$WT" || die "no $WT"; return; fi
+    short=tree  # it will hold other commits as well
+  fi
+  WT="$(mktemp -d "$TREES/$short-$$-XXXX")" || die "no folder for a worktree"  # a kept one outlives its job, whose number macOS gives out again
+  git -C "$HOME/mira" worktree add -q --detach "$WT" "$SHA" || die "no worktree for ${SHA:0:9}"
   # One install per lockfile, then a copy-on-write clone, so two jobs never write to one folder.
   lock="$(shasum -a 256 "$WT/package-lock.json" | cut -c1-16)"; store="$HOME/mira-nm/$lock"
   if [ ! -d "$store" ]; then
@@ -58,9 +143,13 @@ make_tree() {
     if [ -d "$store" ]; then rm -rf "$new"; else mv "$new" "$store"; fi
   fi
   local tree=$((SECONDS - at)); at=$SECONDS
-  # One call for the whole folder, on the same volume, instead of one for each of its files.
-  python3 -I -c 'import ctypes, sys; sys.exit(ctypes.CDLL(None).clonefile(sys.argv[1].encode(), sys.argv[2].encode(), 0) != 0)' "$store/node_modules" "$WT/node_modules" \
-    || cp -Rc "$store/node_modules" "$WT/node_modules" || die "could not clone node_modules"
+  # One call for each package, on the same volume, instead of one for each of its files.
+  python3 -I -c 'import ctypes, os, sys
+clone, (there, here, caches) = ctypes.CDLL(None).clonefile, sys.argv[1:]
+os.mkdir(here)
+sys.exit(any(clone(os.path.join(there, n).encode(), os.path.join(here, n).encode(), 1) for n in os.listdir(there) if n not in caches.split()))' "$store/node_modules" "$WT/node_modules" "$CACHES" \
+    || { rm -rf "$WT/node_modules"; cp -Rc "$store/node_modules" "$WT/node_modules" && (cd "$WT/node_modules" && rm -rf $CACHES); } || die "could not clone node_modules"
+  [ "${NEXUS_KEEP:-}" != 1 ] || { sleep 0.05; touch "$KEPT/$(basename "$WT").stamp"; }  # what changes in the packages from here on is newer
   say "worktree in $tree s, dependencies in $((SECONDS - at)) s"
   cd "$WT" || die "no $WT"
 }

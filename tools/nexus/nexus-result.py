@@ -9,6 +9,9 @@ is about to freeze, and counts the results again from the lines kept here.
 The file names the commit and its tree, so a pass for another commit cannot be used, and carries the ends
 of the three logs, so the release reads the same summary lines it would have printed itself. It is a plain
 file and proves nothing about who wrote it: the release trusts our own home folder on Nexus.
+
+A suite that ran in a checkout an earlier job had used (#1066) is written as suite-reused-<commit>.json, where no
+release looks. So a release never rests on one, whoever queued it, and it never takes the place of a fresh one.
 Prints the path as `NEXUS SUITE RESULT <path>`.
 
 The second form is for a report that a production promotion reads and that never decides it (the cave driving
@@ -45,7 +48,7 @@ def write(stem, commit, wall, result):
     result = {
         **result, 'version': 1, 'commit': commit, 'tree': tree,
         'finished': time.strftime('%Y-%m-%dT%H:%M:%S%z'), 'wallS': int(wall), 'load': os.getloadavg()[0],
-        'cores': os.cpu_count(), 'queueJob': os.environ.get('NEXUS_QUEUE_JOB', ''),
+        'cores': os.cpu_count(), 'checkout': os.environ.get('NEXUS_CHECKOUT', ''), 'queueJob': os.environ.get('NEXUS_QUEUE_JOB', ''),
         'runner': installed.read_text().strip() if installed.exists() else '',
     }
     folder = Path.home() / 'mira-queue/suites'
@@ -76,7 +79,7 @@ def main(argv):
         print(__doc__)
         return 2
     commit, verdict, t, v, o, log, wall = argv
-    path = write('suite', commit, wall, {
+    path = write('suite-reused' if os.environ.get('NEXUS_CHECKOUT') == 'reused' else 'suite', commit, wall, {
         'kind': 'nexus-suite', 'verdict': verdict, 'vitestLog': f'{log}-vitest.log',  # whole, for the weekly test report (#1103)
         'checks': {
             'typecheck': {'exit': int(t), 'output': kept(f'{log}-typecheck.log')},

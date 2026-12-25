@@ -122,7 +122,7 @@ The M5 carries load from outside this project. A load rule there only binds the 
 | `list` | Every job in the order it will start, its state and its last line |
 | `wait <id>` | Returns when that job is done, with its last lines |
 | `drop <id> [why]` | Withdraws a job that has not started |
-| `next <id>`, `urgent`, `accept`, `operator` | Ordering, kept by the coordinator. `first <id>` is for the release operator: it takes only a job added with `--by` a thread on the list `operator`. A job that has waited 90 minutes counts as accepted by itself, and after three hours as marked `next`, so nobody has to ask |
+| `next --by <thread id> <id> <whose word>`, `urgent`, `accept`, `operator` | Ordering, kept by the coordinator. `first <id>` is for the release operator: it takes only a job added with `--by` a thread on the list `operator`. A job that has waited 90 minutes counts as accepted by itself, and after three hours it goes right behind those marked `next`, so nobody has to ask |
 
 A job's result is `~/mira-queue/results/<id>.txt`. A cost run's result ends with a line such as `NEXUS COST LOAD before=12.0 after=14.5 cores=32: measured`, or says `UNMEASURED` when either load was above the core count.
 

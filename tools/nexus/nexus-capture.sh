@@ -1,8 +1,8 @@
 #!/bin/bash
 # nexus-capture.sh <commit> <name> [--server '<command>'] [--with <file>]... [--limit <seconds>] -- '<capture command>'
 #
-# One browser job: a worktree, a server, the capture, the server stopped, the worktree removed. It waits
-# for a browser slot (nexus-lanes.sh). Both commands run in the worktree and see:
+# One browser job: a worktree, a server, the capture, the server stopped, the worktree cleaned for the next job or
+# removed (nexus-lib.sh). It waits for a browser slot (nexus-lanes.sh). Both commands run in the worktree and see:
 #   $NEXUS_PORT, $NEXUS_URL   a free port and http://127.0.0.1:<port>/
 #   $MIRA_ROOM_PORT           a free port for the room server, which the dev server starts itself
 #   $NEXUS_OUT                ~/mira-out/<name>, where the capture writes what you want to keep
@@ -74,8 +74,9 @@ if [ "$SERVER" != none ]; then
 fi
 deadline "$LIMIT"
 limit "$LIMIT" bash -c "$1" 2>&1 | tee "$NEXUS_OUT/capture.log"; RC=${PIPESTATUS[0]}
+[ "$RC" -ge 124 ] || ENDED=1  # one that was stopped, at its limit (124) or by a signal (128 and up), may have left anything
 # A run that includes the tool tests leaves the same loop behind as a suite does (nexus-strays.py).
 echo "strays from this job: $(python3 -I "$RUNNER/nexus-strays.py" "$WT" | tail -1 | cut -d" " -f2)"
 ls -la "$NEXUS_OUT"
-echo "NEXUS CAPTURE $([ "$RC" = 0 ] && echo DONE || echo FAILED) $SHA rc=$RC wall=$((SECONDS - START))s out=$NEXUS_OUT"
+echo "NEXUS CAPTURE $([ "$RC" = 0 ] && echo DONE || echo FAILED) $SHA rc=$RC wall=$((SECONDS - START))s checkout=$NEXUS_CHECKOUT out=$NEXUS_OUT"
 exit "$RC"

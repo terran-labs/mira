@@ -9,7 +9,8 @@
   add rest <commit>
         prints the job id. `add --by <thread id> ...` records which Vorteo thread queued it, so that its result
         can find its way back. The commit must already be on Nexus (nexus-fetch.sh). A suite, capture,
-        film or run replaces an older waiting one of the same branch and name. `add --base ...` says that an
+        film or run replaces an older waiting one of the same branch and name; on a branch that came only in a
+        bundle, one of the same thread. `add --base ...` says that an
         older commit is meant, the "before" of a comparison, so the job is never skipped as stale. An issue may
         have 8 jobs waiting, short runs not counted: put several captures into one job. `add --here ...` keeps a
         capture or a run on Nexus; otherwise another Mac may take it (nexus-away.py) and send the result back here.
@@ -40,7 +41,8 @@
                         ended 0, from its whole log and the .log and .txt files a run kept
   first <id>            the release operator only: put a waiting job ahead of everything, with the release. It must
                         have been added with --by <a thread on the list `operator`>. Everybody else has `next`
-  next <id>             put a waiting job right behind the release's
+  next --by <thread id> <id> <whose word>   put a waiting job right behind the release's. Its record keeps who marked it,
+                        when and on whose word, and `list` shows the first two
   release <id>          the release operator only: this waiting suite of a release branch is the one a release needs.
                         It waits at the gate like the rest, but 15 minutes at most, then it starts anyway
   urgent [add|remove <branch>...]  branches whose jobs go with the release, for a fault that is live
@@ -57,7 +59,7 @@
 Order: a release's suite and checks, then at night the long measurements that waited for it, those that run alone
 first, then jobs marked next, then the rest, oldest first. A job for an issue named
 with accept counts as 30 minutes older than it is, so it goes ahead without ever holding an older job back for
-longer than that. Any job that has waited 90 minutes counts as one of those, and after three hours as marked next. A job's issue is the number in its name, or in its branch. A cost run keeps its place in
+longer than that. Any job that has waited 90 minutes counts as one of those, and after three hours it goes right behind the marked ones. A job's issue is the number in its name, or in its branch. A cost run keeps its place in
 that order like any other job. When its turn comes the worker starts nothing else, lets what is running finish,
 runs it alone and then goes on with the queue. It is cut off and put back when release work arrives. Its result
 ends with the load before and after, and says UNMEASURED when either was above the number of cores. It takes its
@@ -156,7 +158,7 @@ ASIDE_LIMIT_S = float(os.environ.get('NEXUS_ASIDE_LIMIT_S', 3600))  # after stan
 HOLD_S, HOLD_EMPTY_S, HOLD_EVERY_S = (float(os.environ.get(f'NEXUS_{name}_S') or s) for name, s in (('HOLD', 900), ('HOLD_EMPTY', 180), ('HOLD_EVERY', 3600)))
 ALONE_MOST = int(os.environ.get('NEXUS_ALONE_MOST') or 1)  # captures and runs a night with --alone (the coordinator, 24 December 2026)
 HEAD_START_S = 1800  # how much later than another job an accepted one may come and still go first
-# A job that has waited so long counts as accepted, and then as marked `next`, whoever sent it: on 24 December 2026 the
+# A job that has waited so long counts as accepted, and then goes right behind those marked `next`, whoever sent it: on 24 December 2026 the
 # jobs of five issues that nobody had listed fell back all morning, until their builders asked by hand (#1066).
 AGED_ACCEPT_S, AGED_NEXT_S = 90 * 60, 3 * 3600
 # The gate. No new job starts while more than BUSY_LIMIT cores are busy (three quarters of them: 24 of Nexus's 32)
@@ -230,8 +232,13 @@ def known(commit):
 def describe(job):
     """Which branch and issue a job is for: the number in its name, else the branch its commit is the tip of."""
     kind, args = job['type'], job['args']
+    job.pop('bundled', None)  # it may have been pushed since the job was first described
     refs = [r.removeprefix('origin/') for r in git('for-each-ref', '--points-at', args[0], '--format=%(refname:short)', 'refs/remotes').split()]
     refs.sort(key=lambda r: not r.startswith('release/'))
+    if not refs:  # no tip of GitHub's: a bundle brings a thread's own branches, and none of those makes a release
+        refs = [r for r in git('for-each-ref', '--points-at', args[0], '--format=%(refname:lstrip=2)', 'refs/heads').split() if not re.match(r'release/|(main|master)$', r)]
+        if refs:
+            job['bundled'] = True
     job['branch'] = refs[0] if refs else None
     name = args[2] if kind == 'cost' else args[1] if kind in ('capture', 'film', 'run') else ''
     job['name'] = name
@@ -243,7 +250,7 @@ def describe(job):
 def rank(job, accept):
     """Where a job stands: (class, ..., time), smallest first, and the word for it. An accepted issue is a head start
     of HEAD_START_S and not a class of its own, so a job is never overtaken by one that came later than that."""
-    if job.get('first') or job.get('branch') in listed('urgent') or (job['type'] in ('suite', 'rest') and re.match(r'release/', job.get('branch') or '')):
+    if job.get('first') or job.get('branch') in listed('urgent') and not job.get('bundled') or (job['type'] in ('suite', 'rest') and re.match(r'release/', job.get('branch') or '')):
         return (0, job['added']), 'release'
     if waits_for_night(job):
         if night_left() and job.get('aside_since', 0) >= night_hours()[0]:
@@ -252,8 +259,12 @@ def rank(job, accept):
     if for_night(job):  # the night is theirs: before what is marked `next` or has waited long, and first those that need the box empty
         return (1, 0 if alone(job) else 1, job['added']), 'next, at night'
     waited = time.time() - job['added']
-    if job.get('next') or waited > AGED_NEXT_S:
-        return (1, job['added']), 'next' if job.get('next') else 'next by age'
+    # A mark goes ahead of age. When both were one class with the oldest first, every suite older than a marked one grew
+    # past three hours before its turn: one marked at 3:20 PM on 24 December 2026 fell from place 5 to 13 in two hours.
+    if job.get('next'):
+        return (1, 2, job['added']), 'next'
+    if waited > AGED_NEXT_S:
+        return (1, 3, job['added']), 'next by age'
     is_listed = {job['id'], *job.get('issues', ())} & accept
     if is_listed or waited > AGED_ACCEPT_S:
         return (2, job['added']), 'to accept' if is_listed else 'to accept by age'
@@ -488,11 +499,16 @@ def add(kind, args, by=None, base=False, here=False, away=False, night=False, lo
             continue
         if old['args'] == args:
             more = {word: True for word, on in (('here', here), ('away', away), ('night', night), ('alone', lone)) if on and not old.get(word)}
+            said = f", from now on with --{next(iter(more))}" if more else ''
+            if by in listed('operator') and old.get('by') not in listed('operator') and not old.get('fresh'):
+                more['fresh'] = True  # the release will read this one, whoever added it: no kept checkout
             # Where it may be made is news about the same job, unless it starts at this very moment.
             waits = not more or change(old['id'], without=('here', 'away') if here or away else (), **more)
-            print(f"the same job {'is waiting' if waits else 'has started'} already: {old['id']}{', from now on with --' + next(iter(more)) if more and waits else ''}", file=sys.stderr)
+            if more.get('fresh') and not waits:
+                continue  # it started just now, in whatever checkout it got: the release gets one of its own
+            print(f"the same job {'is waiting' if waits else 'has started'} already: {old['id']}{said if waits else ''}", file=sys.stderr)
             return print(old['id'])
-        if kind in ('capture', 'film', 'run', 'suite') and job['branch'] and old.get('branch') == job['branch']:
+        if kind in ('capture', 'film', 'run', 'suite') and job['branch'] and old.get('branch') == job['branch'] and one_owner(job, old):
             older.append(old)
     # The cap. A short run does not count and is not refused: the fast lane takes it past the captures anyway.
     if (job['issues'] or job['branch']) and not may_be_fast(job) and rank(job, set())[1] != 'release':
@@ -543,7 +559,7 @@ def add(kind, args, by=None, base=False, here=False, away=False, night=False, lo
     # A job skipped as stale gives its place to the same job on a newer commit, once. Otherwise a builder who pushes
     # more often than the line is long would start at the back every time and never see a picture.
     for old in ended(KEEPS_PLACE_S):
-        if old.get('rc') == 'stale' and not old.get('kept') and old['type'] == kind and lane(old) == lane(job) \
+        if old.get('rc') == 'stale' and not old.get('kept') and old['type'] == kind and lane(old) == lane(job) and one_owner(old, job) \
                 and VERSION.sub('', old.get('name') or '') == VERSION.sub('', job['name']):
             take_place(job, old)
             put(DONE / f"{old['id']}.json", {**old, 'kept': jid})
@@ -560,6 +576,11 @@ def last_line(j):
     return last[0][:150] if last else ''
 
 
+def who_marked(j):
+    mark = j.get('next') and j.get('marked')
+    return f", marked {time.strftime('%H:%M', time.localtime(mark['at']))} by {mark['by'][:8]}" if mark else ''
+
+
 def show():
     order, accept = in_order()
     for j in jobs(DONE)[-40:]:
@@ -567,7 +588,7 @@ def show():
     for j in jobs(RUNNING):
         print(f"running  {j['id']}  {j.get('name', '')}  {(time.time() - j['started']) / 60:.0f} min{', fast lane' if j.get('fast') else ''}{', on the ' + j['host'].upper() if j.get('host') else ''}" if 'started' in j else f"running  {j['id']}")
     for i, j in enumerate(order, 1):
-        print(f"waiting  {j['id']}  {i}. {rank(j, accept)[1]}{', alone' if alone(j) else ''}{', only on another Mac' if j.get('away') else ''}{', aside since ' + time.strftime('%H:%M', time.localtime(j['aside_since'])) if j.get('aside_since') else ''}  {j.get('name', '') or j.get('branch') or ''}")
+        print(f"waiting  {j['id']}  {i}. {rank(j, accept)[1]}{who_marked(j)}{', alone' if alone(j) else ''}{', only on another Mac' if j.get('away') else ''}{', aside since ' + time.strftime('%H:%M', time.localtime(j['aside_since'])) if j.get('aside_since') else ''}  {j.get('name', '') or j.get('branch') or ''}")
     held = sum(map(waits_for_night, order))
     left, ours = ({k: sum(j['type'] == k for j in some) for k in MOST} for some in (order, [j for j in order if not j.get('away') and not waits_for_night(j)]))
     minutes = max([ours[k] * MINUTES[k] / MOST[k] for k in ('suite', 'capture', 'film', 'run', 'rest')]) + ours['cost'] * MINUTES['cost'] if order else 0
@@ -597,6 +618,12 @@ VERSION = re.compile(r'[-_](?:[0-9a-f]{7,40}|(?:v|r|try)\d+)(?=[-_]|$)')
 BASE = re.compile(r'(?:^|[-_])(?:before|base|baseline|old|prev|previous)(?=[-_\d]|$)', re.I)
 
 
+def one_owner(a, b):
+    """Whether one of two jobs may stand for the other. The name of a branch that came in a bundle is only its thread's own:
+    two threads may both have one called `work`, and one that merges another's work does not run the other's suite."""
+    return bool(a.get('by') and a['by'] == b.get('by')) or not (a.get('bundled') or b.get('bundled'))
+
+
 def lane(j):
     return '#' + j['issues'][0] if j.get('issues') else j.get('branch') or '(no issue or branch)'
 
@@ -612,7 +639,7 @@ def verdict(j, tip_of, tips, others):
     def behind(a, b):  # a is an older commit on the way to b
         return a != b and subprocess.run(['git', '-C', str(HOME / 'mira'), 'merge-base', '--is-ancestor', a, b], capture_output=True).returncode == 0
 
-    c, tip = j['args'][0], tip_of.get(j.get('branch'))
+    c, tip = j['args'][0], None if j.get('bundled') else tip_of.get(j.get('branch'))
     if j['type'] == 'cost' or c in tips:
         return None  # a cost run names two commits and one of them is a base by design
     if is_base(j):
@@ -630,7 +657,7 @@ def verdict(j, tip_of, tips, others):
     if tip and behind(tip, c):
         return 'ahead', f"ahead of {j['branch']}: not pushed yet"
     called = VERSION.sub('', j.get('name') or '')
-    newer = [o for o in others if o['added'] > j['added'] + 60 and o.get('type') == j['type'] and lane(o) == lane(j)
+    newer = [o for o in others if o['added'] > j['added'] + 60 and o.get('type') == j['type'] and lane(o) == lane(j) and one_owner(o, j)
              and VERSION.sub('', o.get('name') or '') == called and behind(c, o['args'][0])]
     if newer:
         return 'stale', f"the newer {newer[-1]['id']} does the same on a later commit, {newer[-1]['args'][0][:9]}"
@@ -953,9 +980,10 @@ def note_end(job, text, folder, ended_by):
         for f in sorted(p for p in Path(folder).rglob('*') if p.suffix in ('.log', '.txt') and p.name != 'capture.log'):
             if f.is_file() and not f.is_symlink() and f.stat().st_size < 3_000_000 and f.stat().st_mtime >= job.get('started', 0) - 1:
                 texts.append(f.read_text(errors='replace'))
+    whole = RESULTS / f"{job['id']}.log"
     row = {**{k: job.get(k) for k in ('id', 'type', 'name', 'rc', 'by', 'host', 'started', 'finished')}, 'commit': job['args'][0], 'ended_by': ended_by,
            'line': ([l for l in lines if l.startswith('NEXUS ')] or lines or [''])[-1].strip()[:300], 'doubt': doubt(job, texts) if job['rc'] == 0 else None,
-           'log': str(RESULTS / f"{job['id']}.txt"), 'result': str(RESULTS / f"{job['id']}.tgz")}
+           'log': str(whole if whole.exists() else RESULTS / f"{job['id']}.txt"), 'result': str(RESULTS / f"{job['id']}.tgz")}
     out = os.open(ENDED, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
     try:
         os.write(out, (json.dumps(row) + '\n').encode())
@@ -1243,7 +1271,8 @@ def work(hours, memory):
         job.update(started=time.time(), worker=os.getpid(), **({'fast': True} if fast else {}), **({'load_start': load_now()} if alone(job) else {}))
         put(RUNNING / f'{jid}.json', job)
         log = RESULTS / f'{jid}.log'
-        env = {**os.environ, 'NEXUS_QUEUE_JOB': jid, 'MIRA_HEAVY_PRIORITY': '1' if rank(job, accept)[0][0] == 0 else '0'}  # first in line for a slot too
+        fresh_only = rank(job, accept)[0][0] == 0 or job.get('fresh') or job.get('by') in listed('operator')  # a release trusts no kept checkout
+        env = {**{k: v for k, v in os.environ.items() if k != 'NEXUS_KEEP'}, **({} if fresh_only else {'NEXUS_KEEP': '1'}), 'NEXUS_QUEUE_JOB': jid, 'MIRA_HEAVY_PRIORITY': '1' if rank(job, accept)[0][0] == 0 else '0'}  # first in line for a slot too
         if fast:
             env['NEXUS_FAST'] = '1'  # four test workers, however idle the box is (nexus-lib.sh)
         if past:
@@ -1449,7 +1478,7 @@ def work(hours, memory):
 for folder in (WAITING, RUNNING, DONE, RESULTS):
     folder.mkdir(parents=True, exist_ok=True)
 what, rest = (sys.argv[1] if len(sys.argv) > 1 else ''), sys.argv[2:]
-who = rest[1] if what == 'drop' and rest[:1] == ['--by'] and len(rest) > 2 else None
+who = rest[1] if what in ('drop', 'next') and rest[:1] == ['--by'] and len(rest) > 2 else None
 if who:
     rest = rest[2:]
 if what in ('wait', 'drop', 'first', 'next', 'release', 'returned', 'lend', 'lent', 'beat') and rest and not PLAIN.fullmatch(rest[0]):
@@ -1491,8 +1520,10 @@ elif what in ('first', 'next') and rest:
     job = waiting_job(rest[0])
     if what == 'first' and job.get('by') not in listed('operator'):  # on 24 December 2026 ten lanes had marked their own work so
         sys.exit(f"`first` is for the release operator's jobs, and {rest[0]} was added {'by ' + job['by'] if job.get('by') else 'without --by'}. Nothing was changed.\n"
-                 f'To go right behind the release: python3 ~/mira-runner/nexus-queue.py next {rest[0]}\nWhat cannot wait for that is a question for the coordinator.')
-    if not change(rest[0], **{what: True}):
+                 f'To go right behind the release, on the coordinator\'s word: python3 ~/mira-runner/nexus-queue.py next --by <your thread id> {rest[0]} <whose word>\nWhat cannot wait for that is a question for the coordinator.')
+    if what == 'next' and not (who and rest[1:]):  # eight of eleven marks that evening could not be traced to anybody's word
+        sys.exit(f'a mark says who set it and on whose word, so nothing was changed: python3 ~/mira-runner/nexus-queue.py next --by <your thread id> {rest[0]} <whose word>')
+    if not change(rest[0], **{what: True}, **({'marked': {'by': who, 'at': time.time(), 'word': ' '.join(rest[1:])}} if what == 'next' else {})):
         waiting_job(rest[0])  # it has started or ended, and this says so and ends
         sys.exit(f'somebody else was changing {rest[0]} at that moment, so nothing was changed. Try again')
     print(f'{rest[0]} goes {what}')
