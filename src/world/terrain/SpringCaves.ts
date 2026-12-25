@@ -12,6 +12,7 @@ import { fastNoise3 as mx_noise_float } from '../../core/shaderF16'
 import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { retire } from '../../core/retire'
+import type { SliceStep } from '../../core/sliced'
 import { resolvedQualityProfile } from '../../core/quality'
 import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import type { TerrainMaterial } from './material'
@@ -25,7 +26,7 @@ import {
   worldSpringCaves,
   type SpringCavePlacement,
 } from './springCaveLayout'
-import { buildSpringHood } from './caves/hoodVolume'
+import { type HoodMesh, buildSpringHood, buildSpringHoodSteps } from './caves/hoodVolume'
 import { horizonSky, horizonToward } from '../sky/horizonSky'
 import { type CaveRock, caveRockGeometry } from './caves/rockMaterial'
 import { freezeMatrix } from '../staticMatrix'
@@ -727,14 +728,14 @@ export class SpringCaves implements System {
     }
   }
 
-  private ensureCaveBuilt(entry: CaveEntry, wx: number, wz: number, markCurve = true): void {
+  private ensureCaveBuilt(entry: CaveEntry, wx: number, wz: number, markCurve = true, ready?: HoodMesh): void {
     if (entry.mesh !== null || !this.caveRock) return
     this.clearWarmMesh()
     if (this.pendingNearestIdx >= 0 && this.entries[this.pendingNearestIdx] === entry) {
       this.pendingNearestIdx = -1
     }
     const c = entry.placement
-    const hood = buildSpringHood(this.sampler.data, this.sampler, c)
+    const hood = ready ?? buildSpringHood(this.sampler.data, this.sampler, c)
     this.joinGap = this.weldedBuiltCount > 0 ? Math.max(this.joinGap, hood.joinGap) : hood.joinGap
     this.weldedBuiltCount++
     const mesh = new THREE.Mesh(caveRockGeometry('spring-cave-welded', hood), this.caveRock.material)
@@ -801,7 +802,14 @@ export class SpringCaves implements System {
   private syncZ = Infinity
   private readonly colPos = { x: 0, y: 0, z: 0 }
 
-  private flushPendingNearest(markCurve = true): void {
+  /**
+   * While this returns true the deferred hood waits for warmCpuDuringBatch(), as the distant caverns
+   * do (Caverns.holdFarFlush, #904). A hood a vehicle is near never waits: syncColliders() builds it.
+   */
+  holdNearest: (() => boolean) | null = null
+
+  /** Build the deferred hood now, if there is one. */
+  flushPendingNearest(markCurve = true, ready?: HoodMesh): void {
     const idx = this.pendingNearestIdx
     if (idx < 0 || idx >= this.entries.length) {
       this.pendingNearestIdx = -1
@@ -810,8 +818,18 @@ export class SpringCaves implements System {
     this.pendingNearestIdx = -1
     const entry = this.entries[idx]
     if (entry.mesh === null) {
-      this.ensureCaveBuilt(entry, entry.placement.x, entry.placement.z, markCurve)
+      this.ensureCaveBuilt(entry, entry.placement.x, entry.placement.z, markCurve, ready)
+      // It stands on its own tile; the next sync seats it by the vehicle.
+      this.syncX = this.syncZ = Infinity
     }
+  }
+
+  /** The deferred hood, a piece at a time, before an entry needs it (ProceduralTerrain.aheadSteps). */
+  *aheadSteps(): Generator<SliceStep, void> {
+    const rev = this.warmRevision, entry = this.entries[this.pendingNearestIdx]
+    if (!entry || entry.mesh || !this.caveRock) return
+    const hood = yield* buildSpringHoodSteps(this.sampler.data, this.sampler, entry.placement)
+    if (rev === this.warmRevision) this.flushPendingNearest(true, hood)
   }
 
   /** Build the deferred spawn-nearest welded spring cave while entry shaders compile (#151). */
@@ -820,14 +838,11 @@ export class SpringCaves implements System {
     const rev = this.warmRevision
     await yieldFrame('Building spring caves')
     if (rev !== this.warmRevision || this.pendingNearestIdx < 0) return
+    const px = this.syncX, pz = this.syncZ
     this.flushPendingNearest(true)
     this.lastPlaceCamX = NaN
     this.place()
-    if (Number.isFinite(this.syncX) && Number.isFinite(this.syncZ)) {
-      const px = this.syncX, pz = this.syncZ
-      this.syncX = this.syncZ = Infinity
-      this.syncColliders(px, pz)
-    }
+    this.syncColliders(px, pz)
   }
 
   /** Shift Rapier colliders to the tile image nearest the player (`keepSeam()`), materializing deferred caves for approaching players or movers. */
@@ -835,7 +850,7 @@ export class SpringCaves implements System {
     if (!Number.isFinite(px) || !Number.isFinite(pz)) return
     this.syncEnabled()
     if (!this.entries.length) return
-    if (this.pendingNearestIdx >= 0) this.flushPendingNearest(true)
+    if (this.pendingNearestIdx >= 0 && !this.holdNearest?.()) this.flushPendingNearest(true)
     this.hasSynced = true
     const moved = !(Math.abs(px - this.syncX) < 6 && Math.abs(pz - this.syncZ) < 6)
     const moverCount = movers?.length ?? 0
@@ -971,6 +986,8 @@ export class SpringCaves implements System {
         if (hdx * hdx + hdz * hdz > maxDist * maxDist) visible = false
       }
       if (entry.mesh === null) {
+        // Seen by nobody yet: the warm-up builds this one, not the entry's first step (#904).
+        if (i === this.pendingNearestIdx && this.holdNearest?.()) { this.lastPlaceCamX = NaN; continue }
         if (visible && this.hasSynced) {
           const buildD = Math.min(drawDist, VISUAL_BUILD_MAX_DIST) + c.clearRadius
           if (distSq <= buildD * buildD) {
@@ -1020,7 +1037,7 @@ export class SpringCaves implements System {
 
   update(dt: number): void {
     if (!this.entries.length) return
-    if (this.pendingNearestIdx >= 0) this.flushPendingNearest(true)
+    if (this.pendingNearestIdx >= 0 && !this.holdNearest?.()) this.flushPendingNearest(true)
     const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
     this.clock.value += safeDt
     this.lavaGlow.value = Math.max(0, Math.min(2, worldSpringCaveGlow.value))

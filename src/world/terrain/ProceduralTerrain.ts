@@ -97,7 +97,7 @@ import { KIND_VOLCANIC, TERRAIN_PARAM_IDS, alpineRevision, currentTerrainSetting
 /** A landlocked world's sea, metres: under any ground or carve. */
 const LANDLOCKED_SEA = -10_000
 import { paletteFor } from './palettes'
-import { bakeMapColours, MAP_GRID, type MapSurface } from './mapColours'
+import { bakeMapColoursSteps, MAP_GRID, type MapSurface } from './mapColours'
 import { type SurfaceInput, type SurfaceKind, classifySurface } from './surface'
 import { LOOK_KALRAITH, kalraithObsidianZone } from './regionalGeology'
 import { arrivalPlacesOf, materializationPointOf, spawnPointAt } from './spawn'
@@ -801,14 +801,25 @@ export class ProceduralTerrain implements Terrain {
     this.benthic = game.add(new BenthicReef(game.scene, game.world, this.sampler, game.camera, true, true), 'Benthic reef')
     yield
     this.seabed = game.add(new SeabedLife(game.scene, this.sampler, game.camera, game.world, this.look, true), 'Seabed life')
+    // A staged rebuild replants both, and the grottos, in its trees stage; until then a replant for the new sea would
+    // be on the old ground and thrown away (#904).
+    const replantComing = () => this.building !== 0
+    this.benthic.holdRebuild = this.seabed.holdRebuild = replantComing
     yield
     this.sunken = game.add(new SunkenStructures(game.scene, game.world, this.sampler, game.camera, true), 'Sunken structures')
     this.caveRock = createCaveRock(this.look)
     yield
     this.caves = game.add(new SpringCaves(game.scene, game.world, this.sampler, game.camera, this.look, this.caveRock, true, true), 'Spring caves')
+    this.caves.holdNearest = () => this.warmUpComing()
     yield
     this.arches = game.add(new NaturalArches(game.scene, game.world, this.sampler, game.camera, this.look), 'Natural arches')
     this.caverns = new Caverns(game.scene, game.world, this.sampler, game.camera, this.look, this.caveRock, Boolean(game.camera), true, () => this.clip?.look.material ?? null, true)
+    // Under the cover of an entry (the shell holds `staged` from before the world changes until
+    // the entry warm-up returns) the distant caverns wait for that warm-up, which builds them in
+    // pieces while the pipelines compile. Left to the game's next update() they were all built in one
+    // frame in front of it: 245 ms on a Pixel 11 Pro (#904). A first visit has them to build from the
+    // tap, through a dive or a direct entry that sets no `staged`: there the undrawn world says so (#904).
+    this.caverns.holdFarFlush = () => this.warmUpComing()
     yield* this.caverns.rebuildSteps()
     game.add(this.caverns, 'Caverns')
     yield
@@ -824,6 +835,7 @@ export class ProceduralTerrain implements Terrain {
     this.tropicFlora = game.add(new TropicFlora(game.scene, this.sampler, game.camera, () => game.renderer, game.world), 'Tropic flora')
     yield
     this.grottos = game.add(new Grottos(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null, true), 'Grottos')
+    this.grottos.holdRebuild = replantComing
     yield
     this.mireFlora = game.add(new MireFlora(game.scene, this.sampler, game.camera,
       isFloraActive, () => this.grottos.layout(),
@@ -1109,7 +1121,10 @@ export class ProceduralTerrain implements Terrain {
   private syncLeads(frozen: boolean): void {
     if (this.leads.sync(this.data, this.version, frozen)) drain(this.handOverLeads())
   }
-  /** The leads just planned, handed on. In pieces for the first world (#866). */
+  /**
+   * The leads just planned, handed on. In pieces for the first world (#866), where nothing plans anew
+   * meanwhile. Whoever runs these steps later must check between them that the plan is still the current one.
+   */
   private *handOverLeads(): Generator<SliceStep, void> {
     const { plan, tops } = this.leads
     const shelf = tops ? yield* shelfGeometrySteps(this.data, plan, tops) : null
@@ -1348,12 +1363,62 @@ export class ProceduralTerrain implements Terrain {
    * the heights generated off the main thread. The shell sets it while the galaxy covers the
    * world, where a half-built world cannot be seen. See regenerateStaged.
    */
-  staged = false
+  get staged(): boolean { return this.stagedNow }
+  set staged(on: boolean) {
+    const was = this.stagedNow
+    this.stagedNow = on
+    // The shell clears this before it lets the world draw again. Whatever the entry warm-up left
+    // of the deferred caverns and hood (it timed out, or threw) is built here, still under the cover,
+    // and not on the first frame in view (#904). Usually nothing is left and this costs nothing.
+    if (was && !on && this.building === 0) { this.caverns.flushDeferredFar(); this.caves.flushPendingNearest() }
+  }
+  private stagedNow = false
   /** The rebuild in progress, if any. A newer one supersedes it. */
   private building = 0
   private built: Promise<void> = Promise.resolve()
   /** True when the ground is the one in the parameters: no rebuild is queued or in progress. */
   get ready(): boolean { return this.building === 0 && !this.pending }
+
+  /**
+   * True while work with a place in the entry warm-up should wait for it: an entry holds the world,
+   * its ground is still being replaced, or no frame of it is being drawn (#904).
+   */
+  private warmUpComing(): boolean {
+    return this.staged || this.building !== 0 || (this.game as { coveredIdle?: boolean }).coveredIdle === true
+  }
+
+  /**
+   * What the first step of a world nobody has entered would build in one frame, a piece at a time,
+   * for a lobby with nothing to do (#866). `eye` is where the camera will first look from and
+   * `vehicle` where the player stands. Whatever is not finished when it is closed is built by the
+   * entry as before, and it ends by itself once another world is asked for: that one's rebuild
+   * clears what was made here like anything else of the old world.
+   */
+  *aheadSteps(eye: { x: number; z: number }, vehicle: { x: number; z: number }): Generator<SliceStep, void> {
+    const version = this.version
+    const parts = [
+      () => this.cover.aheadSteps(eye.x, eye.z),
+      () => this.caves.aheadSteps(),
+      () => this.benthic.aheadSteps(),
+      () => this.seabed.aheadSteps(),
+      () => this.spaceBases.aheadSteps(vehicle.x, vehicle.z),
+      () => this.monument.aheadSteps(),
+      () => this.mapAheadSteps(),
+      // Last: an entry builds these in pieces already.
+      () => this.caverns.aheadSteps(),
+    ]
+    for (const part of parts) {
+      const job = part()
+      try {
+        for (;;) {
+          if (this.disposed || this.version !== version || !this.ready) return
+          if (job.next().done) break
+          yield
+        }
+      } finally { job.return() }
+    }
+  }
+
   /** Resolves when the world in the parameters is fully built (now, if it already is). */
   whenReady(): Promise<void> { return this.built }
 
@@ -2225,8 +2290,7 @@ export class ProceduralTerrain implements Terrain {
   mapColourAt(x: number, z: number, layers?: MapSurface): number {
     const key = this.mapColourKey()
     if (key !== this.mapKey || layers !== this.mapLayers) {
-      const sea = this.seaHere(), lava = (worldSeaKind.value as number) === 0
-      this.mapGrid = bakeMapColours(this.data, this.sampler, { sea, lava, frozen: this.iceTop > -Infinity, snow: this.snowHeight(), open: (x, z) => this.iceTopHere(x, z) < this.iceTop - LEAD_WATER_EPS }, this.waterRivers(sea), layers)
+      this.mapGrid = drain(this.mapSteps(layers))
       this.mapKey = key
       this.mapLayers = layers
     }
@@ -2235,6 +2299,19 @@ export class ProceduralTerrain implements Terrain {
     const wz = z >= -half && z < half ? z : wrapCoord(z, size)
     const ix = Math.min(n - 1, Math.floor((wx * invSize + 0.5) * n)), iz = Math.min(n - 1, Math.floor((wz * invSize + 0.5) * n))
     return this.mapGrid![iz * n + ix]
+  }
+  private mapSteps(layers?: MapSurface): Generator<SliceStep, Uint32Array> {
+    const sea = this.seaHere(), lava = (worldSeaKind.value as number) === 0
+    return bakeMapColoursSteps(this.data, this.sampler, { sea, lava, frozen: this.iceTop > -Infinity, snow: this.snowHeight(), open: (x, z) => this.iceTopHere(x, z) < this.iceTop - LEAD_WATER_EPS }, this.waterRivers(sea), layers)
+  }
+  private *mapAheadSteps(): Generator<SliceStep, void> {
+    const key = this.mapColourKey()
+    if (key === this.mapKey) return
+    const grid = yield* this.mapSteps()
+    if (key !== this.mapColourKey()) return
+    this.mapGrid = grid
+    this.mapKey = key
+    this.mapLayers = undefined
   }
   private mapColourKeyVer = -1
   private mapColourKeySea = Number.NaN

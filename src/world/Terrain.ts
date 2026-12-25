@@ -9,6 +9,7 @@
  */
 import * as THREE from 'three/webgpu'
 import type { Game } from '../core/Game'
+import type { SliceStep } from '../core/sliced'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../core/physics'
 import type { SpringCavePlacement } from './terrain/springCaveLayout'
 import type { CavernKind, CavernPlacement } from './terrain/caves/cavernShape'
@@ -286,6 +287,8 @@ export interface Terrain {
   readonly ready?: boolean
   /** Resolves when the current staged rebuild (if any) has finished. */
   whenReady?(): Promise<void>
+  /** What an entry's first step would build at once, a piece at a time ahead of it (ProceduralTerrain). */
+  aheadSteps?(eye: { x: number; z: number }, vehicle: { x: number; z: number }): Generator<SliceStep, void>
   /**
    * Road centrelines of the current world, identical on every client. The arrays are
    * replaced on regeneration, so read them again in an `onRegenerate` listener.

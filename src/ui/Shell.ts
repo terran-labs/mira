@@ -2529,6 +2529,17 @@ export class Shell implements System {
       ;(camera.setCinematicPose as (position: Vector3, target: Vector3, fov?: number) => void).call(camera, position.clone(), look.clone(), fov)
     }
   }
+  /** Where the camera will be over the ground when a tap first shows it the world: at the top of the fall, or at the vehicle with no dive. */
+  entryEye(vehicle: { x: number; z: number }): { x: number; z: number } {
+    if (!this.galaxy?.live || matchMedia('(prefers-reduced-motion: reduce)').matches) return vehicle
+    this.descentPose()
+    return this.descentTop ?? vehicle
+  }
+  /** What the lobby leaves to other work: all it wants, nothing while the galaxy is being turned, and no more once an entry begins. */
+  get lobbyTime(): 'free' | 'held' | 'over' {
+    if (this.started || this.transitioning) return 'over'
+    return this.galaxy?.held ? 'held' : 'free'
+  }
   private ground?: Terrain
   private cinematic?: CinematicCamera
   private self?: MapEntity

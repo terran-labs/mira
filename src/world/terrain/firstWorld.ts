@@ -95,6 +95,34 @@ export class FirstWorld {
     await this.inPieces(job, this.turn)
   }
 
+  /**
+   * Work for an idle lobby once the world stands, in pieces no larger than the world's own were.
+   * `lobby` is asked before every piece: the work waits while the galaxy is held and ends at the tap.
+   */
+  async idle(job: Generator<SliceStep, unknown>, lobby: () => 'free' | 'held' | 'over'): Promise<void> {
+    const start = performance.now()
+    let pieces = 0, longest = 0, done = false
+    try {
+      while (!done) {
+        await afterFrame()
+        const time = lobby()
+        if (time === 'over') break
+        if (time === 'held') continue
+        const from = performance.now()
+        let spent = 0
+        do {
+          done = job.next().done === true
+          spent = performance.now() - from
+        } while (!done && spent < IDLE_BUDGET_MS)
+        pieces++
+        longest = Math.max(longest, spent)
+      }
+    } finally {
+      job.return(undefined)
+      recordStartupPhase('first step ahead of the tap', start, `${pieces} pieces, longest ${longest.toFixed(1)} ms, ${done ? 'finished' : 'stopped'}`)
+    }
+  }
+
   async build<T>(game: Game, steps: WorldSteps<T>): Promise<T> {
     const start = performance.now()
     let dropped = 0

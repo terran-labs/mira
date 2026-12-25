@@ -20,6 +20,7 @@ import { nearCavern } from './caves/cavernLayout'
 import { CAVERN_REACH, planDistance, toLocal } from './caves/cavernShape'
 import { cavernRoofAt } from './caves/cavernVolume'
 import { wrapDelta } from '../../../shared/wrap'
+import { drain, type SliceStep } from '../../core/sliced'
 
 /** Cells across the baked grid: 8 m each on a 2 km world, finer than any minimap draws. */
 export const MAP_GRID = 256
@@ -44,11 +45,16 @@ const mixHex = (a: number, b: number, t: number): number => {
  * Bake the grid, row by row from the north-west corner (x and z from -size/2). About 65,000
  * height, slope and liquid reads: 15 to 40 ms on a desktop, once per world and seed.
  */
-export function bakeMapColours(data: TerrainData, sampler: Pick<HeightSampler, 'heightAt' | 'normalAt'>,
+export function bakeMapColours(...from: Parameters<typeof bakeMapColoursSteps>): Uint32Array {
+  return drain(bakeMapColoursSteps(...from))
+}
+
+/** `bakeMapColours`, a few rows at a time. */
+export function* bakeMapColoursSteps(data: TerrainData, sampler: Pick<HeightSampler, 'heightAt' | 'normalAt'>,
   /** `open`: on a frozen sea, true where an open lead leaves water (#892). */
   sea: { sea: number; lava: boolean; frozen: boolean; snow: number; open?: (x: number, z: number) => boolean },
   /** The river lines the water is drawn at (falls.ts waterRiverLines); planned lines if undefined. */
-  rivers?: readonly (readonly { x: number; y: number; z: number }[])[], layers?: MapSurface): Uint32Array {
+  rivers?: readonly (readonly { x: number; y: number; z: number }[])[], layers?: MapSurface): Generator<SliceStep, Uint32Array> {
   const n = MAP_GRID, invN = 1 / n, size = data.size, pal = paletteFor(data.settings.look), dry = data.settings.dry > 0
   const summit = Math.max(1, data.layout.summitHeight), invSummit = 1 / summit
   const out = new Uint32Array(n * n), normal = new Vector3()
@@ -78,6 +84,7 @@ export function bakeMapColours(data: TerrainData, sampler: Pick<HeightSampler, '
   const hasCaverns = Boolean(caverns && caverns.length > 0)
   const cavLocal = { s: 0, t: 0 }
   for (let iz = 0; iz < n; iz++) {
+    if (iz > 0 && iz % 16 === 0) yield
     const z = ((iz + 0.5) * invN - 0.5) * size
     const rowOffset = iz * n
     for (let ix = 0; ix < n; ix++) {

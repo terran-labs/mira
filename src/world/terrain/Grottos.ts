@@ -761,6 +761,8 @@ export class Grottos implements System {
    * that is not a number, issue 419) had the two call each other until the stack ran out.
    */
   private rebuilding = false
+  /** As SeabedLife.holdRebuild: no replant in update() while the terrain's staged rebuild runs (#904). */
+  holdRebuild: (() => boolean) | null = null
   /** The terrain or a grotto setting changed: plant for the world as it is now. */
   rebuild(): void {
     if (this.rebuilding) return
@@ -1233,7 +1235,7 @@ export class Grottos implements System {
   private readonly cullSphere = new THREE.Sphere()
 
   update(): void {
-    if (!this.rebuilding && this.settingsChanged()) { this.rebuild(); return }
+    if (!this.rebuilding && !this.holdRebuild?.() && this.settingsChanged()) { this.rebuild(); return }
     if (!this.stands.length) return
     const graphics = Math.max(0, Math.min(5, Math.round(qualityLevel.value)))
     const cam = this.camera

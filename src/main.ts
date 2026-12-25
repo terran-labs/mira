@@ -1016,6 +1016,10 @@ async function main(): Promise<void> {
   // the point where ?autoplay=1 has always started (its timing unchanged).
   lobby.ready()
   if (!forgeVisit && !localView && (saved || query.has('autoplay')) && !shell.playing && !shell.transitioning) shell.play(false, true)
+  // While nobody taps, build what the first step would build at once (#866).
+  const spot = slot.current.body.translation()
+  const ahead = shell.lobbyTime !== 'over' && terrain.aheadSteps?.(shell.entryEye(spot), spot)
+  if (ahead) void firstWorld.idle(ahead, () => shell.lobbyTime).catch(error => console.warn('The first step was not built ahead', error))
 
   const panel = new ParamPanel()
   shell.setParamPanel(panel)
