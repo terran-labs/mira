@@ -29,7 +29,7 @@ import { draw, type Dweller } from '../swim/plan'
 import { dwellerPose, newSwimPose, type SwimBody, type SwimPose } from '../swim/pose'
 import { FaunaBatch } from '../worldFauna/batch'
 import { Sculpt, color, mix, scenery, type Coat } from '../worldFauna/sculpt'
-import { OCTOPUS_ARM, gardenEelGeometry, octopusJoints, octopusSkin, pufferJoints, pufferSkin, type OctopusJoints, type PufferJoints } from './models'
+import { OCTOPUS_ARM, gardenEelCoat, gardenEelGeometry, octopusJoints, octopusSkin, pufferJoints, pufferSkin, type OctopusJoints, type PufferJoints } from './models'
 import { placeRoot } from './rigs'
 
 const TAU = Math.PI * 2
@@ -74,7 +74,7 @@ const COBBLE = color(0x8a8072), COBBLE_PALE = color(0xa69d8c)
 
 /** The one material the colonies are drawn with. */
 export function createGardenEelMaterial(mobile: boolean): THREE.MeshStandardNodeMaterial {
-  const mat = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.55, metalness: 0 })
+  const mat = new THREE.MeshStandardNodeMaterial({ vertexColors: true, map: gardenEelCoat(), roughness: 0.55, metalness: 0 })
   mat.name = 'garden-eels'
   const at = attribute('eelAt', 'vec4') // (x, burrow mouth y, z, size)
   const pose = attribute('eelPose', 'vec4') // (facing x, facing z, bow, share out of the sand)
@@ -546,6 +546,7 @@ export class ReefDwellers {
   dispose(): void {
     for (const level of this.eelLevels) { this.group.remove(level.mesh); level.mesh.geometry.dispose() }
     for (const g of this.eelGeometries) g.dispose()
+    this.eelMaterial.map?.dispose()
     this.eelMaterial.dispose()
     this.meshes.length = 0
     this.colonies.clear()
