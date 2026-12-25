@@ -13,18 +13,18 @@ const ink = color(0x271823)
 const station = (i: number) => step * (i - 3.5)
 
 // Start with the exact rolling sphere. Undo the two neighbouring vertebrae's
-// blended turn at each point to find its place on the uncurled back. The
-// lip favours its own vertebra, so it slides a little farther over the
-// thinner plate beneath as the back straightens.
+// blended turn at each point to find its place on the uncurled back.
+// Neighbouring saddles share the same boundary and bone weights. The
+// rounded lip rises just inside that boundary, above a shallow groove.
 function shell(ctx: Coat, root: T.Group, back: T.Group[]) {
   const plates = (tier: Tier) => {
     const skin = new Skin(), slots: number[] = [], weights: number[] = []
     const columns = tier === 2 ? 4 : tier ? 8 : ctx.mobile ? 12 : 16
     // Station relative to this bone, outside radius, amount of honey at the lip.
     const profile = tier === 2 ? [[-.5, .244, .7], [0, .25, 0], [.5, .244, .14]]
-      : tier ? [[-.54, .247, .8], [-.39, .25, .68], [-.06, .249, .06], [.32, .234, 0], [.55, .216, 0]]
-      : [[-.54, .245, .55], [-.525, .248, .85], [-.486, .25, 1], [-.398, .25, .61],
-        [-.23, .25, .08], [.025, .249, 0], [.24, .242, .06], [.39, .225, 0], [.55, .216, 0]]
+      : tier ? [[-.5, .243, .5], [-.39, .25, .68], [-.06, .249, .06], [.32, .247, 0], [.5, .243, 0]]
+      : [[-.5, .243, .36], [-.477, .248, .85], [-.44, .25, 1], [-.38, .25, .61],
+        [-.23, .25, .08], [.025, .249, 0], [.24, .248, .06], [.39, .246, 0], [.5, .243, 0]]
     const half = arc * .5, h = sin(half), k = cos(half)
     for (let i = 0; i < back.length; i++) {
       skin.patch(profile.length - 1, columns, true, (_u, v, row) => {
@@ -32,19 +32,16 @@ function shell(ctx: Coat, root: T.Group, back: T.Group[]) {
         const latitude = (v - .5) * PI
         const tile = .5 + .5 * cos(6 * latitude)
         const end = i === 0 && along < 0 || i === 7 && along > 0
-        const rimRow = i === 0 ? 0 : profile.length - 1
-        const t = end ? .5 * along / abs(profile[rimRow][0]) : along + .023 * tile
-        const s = i + (tier === 2 ? along : t)
+        const t = end || tier === 2 ? along : along + .023 * tile * (1 - 4 * along * along)
+        const s = i + t
         const a = max(0, min(6, Math.floor(s)))
-        const slide = tier === 2 ? 0 : .024 * cos(latitude) ** 2
-        const w = max(0, min(1, s - a + slide * (i - s)))
+        const w = max(0, min(1, s - a))
         slots.push(a, a + 1, 0, 0)
         weights.push(1 - w, w, 0, 0)
         const d = (s - a - .5) * arc, b = (2 * w - 1) * h
         // The two ends meet on one meridian. All eight saddles gather
         // to a common point on each side of the closed ball.
-        // Only the buried edge thins away. Round the hood and the tail
-        // over the same curve so they meet without a point or a step.
+        // Round the hood and the tail over the same curve.
         const outer = end ? radius - .001 * smooth(abs(t), .21, .5) : r
         const size = .246 + (outer - .246 - .003 * (1 - tile)) * cos(latitude)
         const rho = size * cos(latitude), z = size * sin(latitude)
