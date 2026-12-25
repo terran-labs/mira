@@ -1292,7 +1292,7 @@ export class BuildMode {
     } else if (this.tool === 'erase') {
       this.target = this.mayRemove(this.pieceUnder(hit))
       this.candidate = null
-      this.showPreview(null)
+      this.showPlace(this.target)
     } else {
       this.target = null
       this.candidate = this.roomRule() ? null : this.propose(hit)
@@ -1400,26 +1400,40 @@ export class BuildMode {
     this.seed = (this.seed * 1664525 + 1013904223) >>> 0
   }
 
+  /** A thin lit ring `r` metres round, built from the same parts as a deck, and what is drawn with it. */
+  private litRing(r: number, more: ReturnType<typeof coursePreview> = []) {
+    const plan = previewPlan({ id: 0, k: 'pad', x: 0, y: 0, z: 0, r: 0, s: 1, g: 0 }, this.world())
+    if (!plan?.plan) return null
+    const ring = { kind: 'deck' as const, x: 0, y: 0, z: 0, radius: r, innerRadius: Math.max(r - 1.2, r * 0.9), sides: 32, thickness: 0.25, glowRim: true }
+    return { ...plan, footprintRadius: r, plan: { ...plan.plan, footprintRadius: r, primitives: [ring, ...more] } }
+  }
+
+  /**
+   * The brush's ring round the piece the remove tool is on, when that is one left out for the arch: nobody
+   * is to take away what they cannot see, and nobody can take a ring for the wall that is not there.
+   */
+  private showPlace(piece: BuildPiece | null): void {
+    if (!piece || this.mayStand.includes(piece)) { this.showPreview(null); return }
+    const { x, z } = pieceCenter(piece), r = pieceRadius(piece), shape = `place|${r}`
+    if (shape !== this.shownShape) { this.shownShape = shape; this.host.setPreview(this.litRing(r)) }
+    this.host.movePreview(x, (piece.y + (piece.y2 ?? piece.y)) / 2 + 0.6, z, 0)
+  }
+
   private showBrush(cursor: Hit | null): void {
     const hit = this.pondAim(cursor).at
     if (!hit) {
       if (this.shownShape) { this.host.setPreview(null); this.shownShape = '' }
       return
     }
-    // The brush is drawn as a thin lit ring, built from the same parts as a deck. A river brush
-    // also shows the course the water would take from here (pathBrushes.ts coursePreview).
+    // A river brush also shows the course the water would take from here (pathBrushes.ts coursePreview).
     const r = this.brush.path ? 6 : this.brushWidth
     const course = this.brush.path === 'river' && !worldPoursNothing()
     const shape = course ? courseKey(hit.x, hit.z) : `brush|${r}`
     if (shape !== this.shownShape) {
       this.shownShape = shape
-      const plan = previewPlan({ id: 0, k: 'pad', x: 0, y: 0, z: 0, r: 0, s: 1, g: 0 }, this.world())
-      if (!plan?.plan) return
-      const ring = { kind: 'deck' as const, x: 0, y: 0, z: 0, radius: r, innerRadius: Math.max(r - 1.2, r * 0.9), sides: 32, thickness: 0.25, glowRim: true }
-      this.host.setPreview({
-        ...plan, footprintRadius: r,
-        plan: { ...plan.plan, footprintRadius: r, primitives: [ring, ...(course ? coursePreview(hit.x, hit.z, (x, z) => this.host.heightAt(x, z), (x, z) => this.host.liquidHeightAt(x, z), (x, z) => this.host.groundHeld?.(x, z) ?? false) : [])] },
-      })
+      const ring = this.litRing(r, course ? coursePreview(hit.x, hit.z, (x, z) => this.host.heightAt(x, z), (x, z) => this.host.liquidHeightAt(x, z), (x, z) => this.host.groundHeld?.(x, z) ?? false) : [])
+      if (!ring) return
+      this.host.setPreview(ring)
       this.courseAt = { x: hit.x, y: hit.y, z: hit.z }
     }
     // A course is drawn where it was traced; a plain ring follows the cursor.
@@ -1938,10 +1952,12 @@ export class BuildMode {
           : this.kind.seabed ? `${touch ? 'Tap' : 'Point at'} open sea at least ${Math.ceil(seabedDepthNeeded(waterWaveHeight.value))} m deep.`
           : touch ? 'Tap the ground, a deck or a roof.' : 'Point at the ground, a deck or a roof.'
     }
-    // Nothing is drawn where a piece is left out for the arch, so this says why, whatever is in hand. The
-    // remove tool still takes it away, and says whose it is when it is not this player's.
-    const under = this.mayStand.length < this.now.p.length ? this.pieceUnder(hit) : null
-    if (under && !this.mayStand.includes(under) && !(this.tool === 'erase' && this.rule)) text = ARCH_WAY_OPEN
+    // Nothing is drawn where a piece is left out for the arch, so this says why. The remove tool still takes
+    // it away, and says whose it is when it is not this player's. A piece in hand has its own answer for the
+    // spot (propose): much of a whole base's circle is outside the way, and can be built on.
+    const tells = this.tool === 'land' || (this.tool === 'erase' && !this.rule)
+    const under = tells && this.mayStand.length < this.now.p.length ? this.pieceUnder(hit) : null
+    if (under && !this.mayStand.includes(under)) text = ARCH_WAY_OPEN
     if (this.canEdit && this.described) { name = this.described.name; text = this.described.blurb }
     if (this.notice) text = this.notice.text
     const state = `${name}|${text}|${action}|${can}`

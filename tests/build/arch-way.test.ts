@@ -72,13 +72,18 @@ function player(mine: Stands, saved: readonly BuildPiece[] = [], arch: () => Arc
   const own = { store: new Map<string, string>(), frames: [] as (() => void)[] }
   if (saved.length) own.store.set(`mira.build.v1:${KEY}`, serializeSave({ v: 1, n: 90, pieces: saved }))
   const on = <T>(run: () => T): T => { const was = page; page = own; try { return run() } finally { page = was } }
-  const now = { arch, open: false, ground: GROUND, vehicle: { x: 900, y: GROUND + 1, z: 900 }, placements: [] as readonly SpaceBasePlacement[] }
+  const now = {
+    arch, open: false, ground: GROUND, vehicle: { x: 900, y: GROUND + 1, z: 900 }, placements: [] as readonly SpaceBasePlacement[],
+    /** What build mode draws besides what stands, and where. */
+    preview: null as SpaceBasePlacement | null, at: [0, 0],
+  }
   const rebuilt: (() => void)[] = [], copy = new RoomBuild()
   let net: ReturnType<typeof joinRoom> | null = null
   const host: BuildHost = {
     canvas: new El() as never, camera: new THREE.PerspectiveCamera(), room: copy,
     heightAt: () => now.ground, liquidHeightAt: () => -Infinity, look: () => 0, worldKey: () => KEY, playing: () => true, touch: () => false,
-    setPlayerBases: placements => { now.placements = placements; mine.system.setPlayerBases(placements) }, setPreview: () => {}, movePreview: () => {},
+    setPlayerBases: placements => { now.placements = placements; mine.system.setPlayerBases(placements) },
+    setPreview: p => { now.preview = p }, movePreview: (x, _y, z) => { now.at = [x, z] },
     onWorldRebuilt: run => { rebuilt.push(run); return () => {} }, card: () => {}, cardOpen: () => now.open,
     buildCamera: () => {}, buildCameraHolds: () => true, moveCamera: () => {}, aimCamera: () => {},
     solo: () => !net, vehicle: () => now.vehicle, worldSize: () => SIZE, arch: () => now.arch(),
@@ -210,17 +215,34 @@ describe('what a player built where the way through the arch is', () => {
     }
     me.aim(BESIDE, AZ, 'erase')
     expect(me.inside.hint.textContent, 'on one that stands').not.toBe(ARCH_WAY_OPEN)
+    expect(me.now.preview, 'on one that stands').toBeNull()
     me.aim(AX, AZ, 'erase')
     expect(me.inside.primary.disabled).toBe(false)
+    // A ring marks its place, and nothing that could be taken for the piece.
+    expect(me.now.preview!.plan!.primitives).toMatchObject([{ kind: 'deck', radius: pieceRadius(PIECES[0]), innerRadius: expect.any(Number) }])
+    expect(me.now.at).toEqual([AX, AZ])
     me.act()
     expect(ids(me.mode.pieces)).toEqual([2, 3, 4])
     me.frame()
     expect(me.inside.hint.textContent, 'once it is gone').not.toBe(ARCH_WAY_OPEN)
+    expect(me.now.preview, 'once it is gone').toBeNull()
     // Undo gives it back to the build. It still does not stand.
     me.undo()
     expect(ids(me.mode.pieces)).toEqual(ALL)
     expect(me.drawn()).toEqual(CLEAR)
     expect(me.solid()).toEqual(CLEAR)
+  })
+
+  it('leaves the usual words where its circle reaches past the way and a piece can stand', () => {
+    const bridge: BuildPiece = { ...pad(1, AX, AZ), k: 'span', x2: AX + 60, y2: GROUND, z2: AZ, g2: 1 }
+    const me = player(worlds[0], [bridge], () => ARCH)
+    expect(me.inside.standing()).toEqual([])
+    me.aim(BESIDE, AZ, 'erase')
+    me.wait(6000)
+    expect(me.inside.hint.textContent, 'on its place').toBe(ARCH_WAY_OPEN)
+    me.aim(BESIDE, AZ)
+    expect(me.inside.primary.disabled).toBe(false)
+    expect(me.inside.hint.textContent).toContain('Click to build')
   })
 
   it('lends its height to no piece set down beside it', () => {
@@ -263,6 +285,7 @@ describe('what a player built where the way through the arch is', () => {
     params.set(buildEveryone.def.id, true)
     guest.aim(AX, AZ, 'erase')
     expect(guest.inside.hint.textContent).toMatch(/built this\. Only they/)
+    expect(guest.now.preview).toBeNull()
     guest.act()
     guest.wait(300); old.wait(300)
     expect(guest.mode.pieces).toHaveLength(2)
