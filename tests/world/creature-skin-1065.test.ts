@@ -2,6 +2,7 @@
  * The shared rig layer (#1065) on a made up animal: a long body on four legs with a neck, a head and a horn,
  * and nothing about it copied from a real one. What must stay true for every animal built over it.
  */
+import { float, vec3 } from 'three/tsl'
 import * as THREE from 'three/webgpu'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Chain, LEDGE, carryHead, limitTurn, mouthToGround, placeOf, standsOn } from '../../src/world/creatures/chain'
@@ -10,11 +11,13 @@ import type { CreatureMember, LegSpec, SpeciesSpec } from '../../src/world/creat
 import { newCreaturePose, type CreaturePose } from '../../src/world/creatures/pose'
 import { TREAD_LIMIT, applyCreatureLegs, applyCreaturePose, padTurn, solveLimb, standLeg, type CreatureRig, type LegJoints, type LimbSpec } from '../../src/world/creatures/rig'
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
+import { evenSky } from '../../src/world/creatures/worldFauna/coatLight'
 import { Sculpt, joint, materials, randomStream, type Coat, type Socket } from '../../src/world/creatures/worldFauna/sculpt'
 import { fixed, skinPlacer, strand, type Link } from '../../src/world/creatures/worldFauna/skin'
 import { HeadlightSpot } from '../../src/vehicles/effects/headlightSpot'
 import { LAMP_DARK_GAIN_MAX, lampsAsPainted } from '../../src/vehicles/effects/lampDarkGround'
 import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
+import { sumOf } from '../lib/shaderSum'
 
 const V = (x: number, y: number, z = 0) => new THREE.Vector3(x, y, z)
 const leg = (x: number, z: number, fore: boolean): LegSpec =>
@@ -225,6 +228,31 @@ describe('an animal in the light', () => {
     expect(raised(fur)).toBe(false)
     expect(raised(polished)).toBe(false)
     ground.dispose(); dispose()
+  })
+
+  // Colours as the screen shows them, 0 to 255, measured in the game on 24 December 2026, and what the rule makes of them in linear light.
+  type RGB = [number, number, number]
+  const lin = (c: RGB) => new THREE.Color(`rgb(${c.join(',')})`).toArray() as RGB, paint = (hex: number) => new THREE.Color(hex).toArray() as RGB
+  const under = (light: RGB, coat: RGB) => light.map((v, i) => v * coat[i]) as RGB
+  const evened = (sky: RGB, coat: RGB, night = 0) => sumOf(evenSky(vec3(...sky), vec3(...coat), float(night)))
+  /** Green against the middle of red and blue, or against the red where that is the larger. */
+  const greenness = ([r, g, b]: number[]) => g / Math.sqrt(r * Math.max(r, b))
+  const WOOL = paint(0xf3deb7)
+
+  it('leaves no turquoise back and no sage flank on a white animal in shade: it is as green as the snow beside it, and no bluer', () => {
+    const snow = ([[104, 110, 117], [84, 90, 98]] as RGB[]).map(lin), green = snow.map(greenness), blue = Math.max(...snow.map(c => c[2] / c[0]))
+    for (const seen of [[113, 129, 138], [110, 128, 139], [110, 131, 144], [123, 137, 127], [110, 121, 105], [105, 119, 111]] as RGB[]) {
+      const sky = lin(seen), coat = evened(sky, WOOL), light = (c: number[]) => .2126 * c[0] + .7152 * c[1] + .0722 * c[2]
+      for (const one of green) expect(Math.abs(greenness(coat) / one - 1), `${seen}, off the snow's green`).toBeLessThan(.03)
+      expect(coat[2] / coat[0], `${seen}, blue`).toBeLessThan(blue)
+      expect(light(coat) / light(sky), `${seen}, brightness`).toBeCloseTo(1, 3)
+    }
+  })
+
+  it('lets a white coat turn green under a green aurora, and feathers and brown hair keep their colour under a blue sky', () => {
+    const same = (sky: RGB, coat: RGB, night: number, what: string) => evened(sky, coat, night).forEach((v, i) => expect(v / sky[i], `${what}, ${'rgb'[i]}`).toBeCloseTo(1, 3))
+    for (const aurora of [[.3, 1, .5], [.2, 1, .7], [.35, .9, 1]] as RGB[]) same(under(aurora, WOOL), WOOL, 1, `aurora ${aurora}`)
+    for (const [what, hex] of [['green feather', 0x3f8f4a], ['blue feather', 0x2f5fa8], ['teal feather', 0x3aa6a0], ['brown hair', 0x7a5636]] as const) same(under([1, 1.5, 2.1], paint(hex)), paint(hex), 0, what)
   })
 })
 
