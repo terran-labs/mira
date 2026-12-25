@@ -827,15 +827,16 @@ export class BotBrain implements System {
     }
     return this.hillPhase === 'contest'
   }
-  /** True when another vehicle stands in the way within `reach` metres along `(ux, uz)`, so driving there would push it. */
+  /** True when another vehicle stands in the way within `reach` metres along `(ux, uz)`, so driving there would push it. One overhead, in the air or on a deck, does not. */
   private vehicleAlong(here: { x: number; z: number }, ux: number, uz: number, reach: number): boolean {
-    const wrap = this.terrain.wrapSize
+    const wrap = this.terrain.wrapSize, y = this.vehicle.state.translation().y
     for (let pass = 0; pass < 2; pass++) {
       const list = pass === 0 ? this.targets : this.peers
       for (let i = 0; i < list.length; i++) {
         const other = list[i]
         if (other === this.vehicle || !other.body.isValid()) continue
         const q = other.state.translation()
+        if (Math.abs(q.y - y) > 4) continue
         const dx = (wrap ? nearestImage(q.x, here.x, wrap) : q.x) - here.x, dz = (wrap ? nearestImage(q.z, here.z, wrap) : q.z) - here.z
         const along = dx * ux + dz * uz
         // Half of each vehicle's length past the reach, and half of each one's width to either side.
