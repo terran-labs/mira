@@ -332,12 +332,13 @@ export function seaLeadEdgeFromSlots(x: number, z: number): number {
 export const seaLeadEdgeHere = (): THREE.Node<'float'> => leadEdge(positionWorld.xz).toVar() as unknown as THREE.Node<'float'>
 
 /**
- * Metres of water the shelf is taken to lie under for each metre inside the lead's edge: three times its own
- * fall. By its true depth the water was clear for eight metres, and the side of a crack looked like more snow to
- * drive on (#1019). Now the ice shows as a strip of about three metres, and the water beside it is water.
+ * Metres of water the shelf is taken to lie under: this times the square of the metres inside the lead's edge.
+ * By its true depth the water was clear for eight metres, and the side of a crack looked like more snow to drive
+ * on (#1019). The shelf is as bright as the snow, so a little of it shows far: the ice stays plain for the first
+ * metre or two and is gone by about the third.
  */
-export const LEAD_LIP = 0.8
-export const leadLipDepth = (edge: THREE.Node<'float'>): THREE.Node<'float'> => edge.negate().max(0).mul(LEAD_LIP)
+export const LEAD_LIP = 1.7
+export const leadLipDepth = (edge: THREE.Node<'float'>): THREE.Node<'float'> => { const into = edge.min(0); return into.mul(into).mul(LEAD_LIP) }
 /**
  * The same, over the shelf alone, for water that sees what is really behind it: past the shelf's inner end the sea
  * is deep already, and what floats there (an ice slab's wall) is seen as far down as the water is clear.
