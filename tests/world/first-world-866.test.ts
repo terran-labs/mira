@@ -209,6 +209,9 @@ describe('the world built in pieces', () => {
     it(`${id}: is the world built at once, and leaves nothing when it is dropped`, () => {
       // Animals stand where the room clock puts them.
       vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 11, 24, 20))
+      // The caverns are cut by the clock: a clock that moves by one at each look cuts them the same way on every machine and every time.
+      let looks = 0
+      vi.spyOn(performance, 'now').mockImplementation(() => ++looks)
       applyPlanet(id, canonicalSeed(id), { nameSeed: canonicalNameSeed(id), source: 'preset', fresh: id === 'alpine' })
       params.set('world.spaceBases', 2)
       const whole = stage()
