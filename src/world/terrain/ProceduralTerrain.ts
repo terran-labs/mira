@@ -117,6 +117,7 @@ import { coniferDeepCrowns } from './conifers/coniferForest'
 /** How long a rebuild waits for the tree prep worker before planting without it. */
 const CONIFER_PREP_WAIT_MS = 2500
 import { createCast, hasCast, type CastHandle } from '../creatures/cast'
+import { leadsMoveBears } from '../creatures/glacialFauna/habitat'
 import { hasGlacialBasin } from './worldTraits'
 import { forestOccupancy } from './forest'
 import { SceneryOccupancy } from './sceneryOccupancy'
