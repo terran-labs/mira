@@ -57,7 +57,7 @@ export const bearLook = defineParam<number>({
  * the comparison (#1012): 0 inside the 12,000 limit, 1 a middle build, 2 the hero ceiling of 35,000.
  */
 export const yetiDetail = defineParam<number>({
-  ...W, id: 'fauna.yetiDetail', label: 'Yeti detail (0 lean, 1 middle, 2 hero)', default: 0, min: 0, max: 2, step: 1, deferred: true,
+  ...W, id: 'fauna.yetiDetail', label: 'Yeti detail (0 lean, 1 middle, 2 hero)', default: 1, min: 0, max: 2, step: 1, deferred: true,
 })
 /** How broad each lock of a Yeti's hair is, against the modelled width: narrower reads as hair, broader covers more skin. */
 export const yetiLockWidth = defineParam<number>({
@@ -69,11 +69,11 @@ export const residentLinger = defineParam<number>({
 })
 /** Inside this many metres a resident wears its full coat (set by the quality level, `PRESET_TABLE`). 0 never. */
 export const residentNear = defineParam<number>({
-  ...C, id: 'fauna.residentNear', label: 'Yeti and bear full coat within (m)', default: 16, min: 0, max: 60, step: 1,
+  ...C, id: 'fauna.residentNear', label: 'Yeti, bear and Bigfoot full coat within (m)', default: 16, min: 0, max: 60, step: 1,
 })
 /** Beyond this many metres a resident is drawn in its plain distant form (set by the quality level). */
 export const residentMid = defineParam<number>({
-  ...C, id: 'fauna.residentMid', label: 'Yeti and bear plain form beyond (m)', default: 55, min: 5, max: 200, step: 1,
+  ...C, id: 'fauna.residentMid', label: 'Yeti, bear and Bigfoot plain form beyond (m)', default: 55, min: 5, max: 200, step: 1,
 })
 
 /**

@@ -187,9 +187,8 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // scaled by the level, and the shade under each planted hoof is drawn from High.
   'fauna.range': [0.5, 0.6, 0.8, 1, 1, 1.2],
   'fauna.detail': [0, 0, 0, 1, 1, 1],
-  // Glacial's Yeti family and polar bears (issue 1012, src/world/creatures/glacialFauna/): every one is
-  // always drawn, because the family is the same for everyone in a room. A level decides only how close
-  // one must be for its full coat (tufts and wet eyes, two draws) and where the plain distant form begins.
+  // Glacial's Yetis and bears and Alpine's Bigfoot share coat distances.
+  // A preset changes the detail of a resident without changing who is there.
   'fauna.residentNear': [0, 0, 8, 16, 20, 26],
   'fauna.residentMid': [14, 20, 32, 55, 70, 90],
   // Mountain goats of the nearest band (issue 820): fewer goats at the lowest levels, never plainer ones.

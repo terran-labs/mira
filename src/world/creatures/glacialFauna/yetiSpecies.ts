@@ -45,7 +45,7 @@ export interface YetiMember {
   /** Sculpt seed, so each has its own face and coat. */
   salt: number
   spec: MemberSpec
-  /** Carries the smallest young on its shoulders between places. */
+  /** Carries the smallest young in a woven pack between places. */
   carries?: boolean
 }
 
@@ -72,7 +72,12 @@ export const YETI_FAMILY: readonly YetiMember[] = [
 if (YETI_FAMILY.length !== YETI_WALKERS) throw new Error('The Yeti family and its room record shape disagree')
 
 /** The smallest of all, carried between places and set down at each. It has no round of its own. */
-export const YETI_RIDER = { name: 'Yeti baby', salt: 0xb71e9, scale: .31, species: YETI_YOUNG } as const
+// A wide stance leaves room for the carrier's back. The longer folded legs
+// still have these same lengths when the little one is standing in the snow.
+const riderLegs = legs.map(l => ({ ...l, hipZ: Math.sign(l.hipZ) * .29, upper: .57, lower: .51, cannon: .14 }))
+export const YETI_RIDER = {
+  name: 'Yeti baby', salt: 0xb71e9, scale: .37, species: { ...YETI_YOUNG, legs: riderLegs },
+} as const
 
 /** The steepest ground the family walks, rise over run: about 17 degrees. */
 export const YETI_MAX_SLOPE = .3
