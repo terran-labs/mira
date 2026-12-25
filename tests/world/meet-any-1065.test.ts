@@ -5,6 +5,7 @@
  */
 import { afterAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
+import type { System } from '../../src/core/Game'
 import { roomSeconds } from '../../src/core/clock'
 import { LINK_POSE_CLEAR, LINK_POSE_FAR, LINK_POSE_HULL } from '../../src/core/linkCamera'
 import { CROWD_LENS, MEET, MEET_ANIMALS, MEET_LATER, MEET_LENS, MEET_SMALL, MEET_STAY, meetFind, memberOf, meetReply, meetThrough, planWhereabouts, type MeetGround } from '../../src/world/creatures/meet'
@@ -13,7 +14,7 @@ import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { lobbyOrbitPlanets } from '../../src/world/planetRecipes'
 import { applyPlanet } from '../../src/world/planets'
 import type { MeetPose } from '../../src/world/Terrain'
-import { snapSeaLevel } from '../../src/world/seaLevel'
+import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { sunWhere } from '../../src/world/sky/sunWhere'
 import { forestOccupancy } from '../../src/world/terrain/forest'
@@ -21,6 +22,7 @@ import { buildGrottoLayout, worldGrottoDensity, worldGrottoSeed, worldGrottos } 
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { tropicFloraAt } from '../../src/world/terrain/tropicFlora/tropicLayout'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { params, worldLavaAltitude } from '../../shared/params'
 import { cleanRecipeId, type RecipeId } from '../../shared/recipes'
@@ -41,7 +43,11 @@ function worldOf(planet: RecipeId) {
   // As the game has it (ProceduralTerrain heightAt, liquidHeightAt): the ice of a frozen sea is ground, and no liquid.
   const sea = worldLavaAltitude.value, ice = params.get('world.seaFrozen')?.value === true ? sea : -Infinity
   const clear = (x: number, z: number, r: number) => !trees.overlaps(x, z, r), liquidHeightAt = (x: number, z: number) => lavaSurfaceAt(data.lava, x, z, ice === sea ? -Infinity : sea)
-  const game = { camera: new THREE.PerspectiveCamera(), scene: new THREE.Scene(), isPaused: false, add() {}, remove() {} }
+  const systems: System[] = []
+  const game = {
+    camera: new THREE.PerspectiveCamera(), scene: new THREE.Scene(), isPaused: false,
+    add(system: System) { systems.push(system); return system }, remove() {},
+  }
   // The Waft tend the tall mushrooms, so theirs is the one family that asks for them.
   const height = (x: number, z: number) => sampler.heightAt(x, z), grottos = planet === 'swamp' ? buildGrottoLayout(data, height, (x, z) => 1 - sampler.normalAt(x, z, up).y,
     liquidHeightAt, (x, z) => height(x, z) <= liquidHeightAt(x, z), worldGrottos.value, worldGrottoSeed.value, worldGrottoDensity.value) : undefined
@@ -51,15 +57,20 @@ function worldOf(planet: RecipeId) {
     heightAt: (x, z) => Math.max(sampler.heightAt(x, z), ice), liquidHeightAt, lavaAt: () => false,
     upAt: (x, z) => sampler.heightAt(x, z) < ice ? 1 : sampler.normalAt(x, z, up).y, clear, size: data.size, sunAt: (x, z) => sunWhere(x, z, data.size),
   }
-  return { fauna, ground, size: data.size }
+  async function warm() {
+    if (planet === 'archipelago') tropicFloraAt(data, seaLevel())
+    for (const system of systems) await system.warmCpuDuringBatch?.(async () => {})
+  }
+  return { fauna, ground, size: data.size, warm }
 }
 
 // #1194: whoever stops beside an animal that notices them is left parked there, and Daydream does not drive them off.
-it('keeps a vehicle company beside every animal that notices one, on each world, and nowhere else', () => {
+it('keeps a vehicle company beside every animal that notices one, on each world, and nowhere else', async () => {
   const quiet = new Set(['cinder-moth'])
   for (const planet of ['alpine', 'ice', 'volcanic', 'desert', 'badlands', 'swamp', 'archipelago'] as const) {
-    const { fauna, ground, size } = worldOf(planet)
+    const { fauna, ground, size, warm } = worldOf(planet)
     try {
+      await warm()
       fauna!.update(1)
       const all: { x: number; z: number; id: string; notices: number }[] = []
       forEachWildlife((x, _y, z, _radius, _buffer, id, _label, _admirable, notices) => { all.push({ x, z, id: id!, notices }) })

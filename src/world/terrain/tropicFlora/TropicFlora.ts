@@ -19,7 +19,7 @@ import {
 } from '../astraFloraPhysics'
 import type { HeightSampler } from '../sampler'
 import { worldSeaKind } from '../settings'
-import { buildTropicFloraLayout, hasLagoonDepth, type TropicFloraLayout } from './tropicLayout'
+import { tropicFloraAt, hasLagoonDepth, type TropicFloraLayout } from './tropicLayout'
 import {
   createTropicAtlasTexture,
   createTropicLandMaterial,
@@ -223,7 +223,7 @@ export class TropicFlora implements System {
   private populateLayout() {
     this.layoutPending = false
     this.layoutSea = seaLevel()
-    this.layout = buildTropicFloraLayout(this.ground.data, this.layoutSea, 1, false)
+    this.layout = tropicFloraAt(this.ground.data, this.layoutSea)
     const size = this.ground.data.size
     const half = size * 0.5
     this.cellsPerSide = Math.max(1, Math.round(size / CELL))
