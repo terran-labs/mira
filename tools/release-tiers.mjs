@@ -6,7 +6,7 @@
  *
  *   node tools/release-tiers.mjs branch [--tests <path>...] [--tools]
  *   node tools/release-tiers.mjs beta [--extra <cmd>]...
- *   node tools/release-tiers.mjs production --frozen <dir> [--fingerprint <sha256>] [--receipt <file>]
+ *   node tools/release-tiers.mjs production --frozen <dir> [--fingerprint <sha256>] [--receipt <file>] [--nexus-cave <file>]
  *   node tools/release-tiers.mjs browser-core --commit <sha> --result <file> [--force]
  *   node tools/release-tiers.mjs sweeps --commit <sha> --result <file> [--force]
  *   node tools/release-tiers.mjs summarize-beta-live <staging-smoke.log> <beta-domain.log>
@@ -117,12 +117,112 @@ export function resolveTierTimeout(tier, env = process.env, { allowShortTimeout 
   return { ok: true, timeoutS, source }
 }
 
+// --- The beta suite runs on Nexus (#1050) ---------------------------------------------------
+// The owner, 24 December 2026: "Can't you run the beta releases Unit Suite on the Nexus? Why are you
+// allowing these things to overload this box here? This box needs to be responsive at all times."
+// The release Mac is also the Host he talks to, and a six worker suite on it made his answers take 10
+// to 30 seconds to register. So a beta does not run typecheck, the unit suite or the tool tests here.
+// It reads the result Nexus wrote for the exact commit (tools/nexus/nexus-result.py) and fails closed
+// without one.
+
+/** Where a Nexus suite result is looked for when no path is given: beside the frozen copies. */
+export function nexusSuiteResultPath(commit, repoDir = REPO_ROOT) {
+  return resolve(repoDir, '..', 'Syn3h-stable', 'nexus-suites', `suite-${commit}.json`)
+}
+
+/** Where a promotion looks for the cave driving report Nexus made of a commit (tools/nexus/nexus-cave.sh). */
+export function nexusCaveReportPath(commit, repoDir = REPO_ROOT) {
+  return resolve(repoDir, '..', 'Syn3h-stable', 'nexus-suites', `cave-drive-report-${commit}.json`)
+}
+
+/** The commands that produce the cave driving report, for the lines a promotion prints when it has none. */
+export function nexusCaveHowTo(commit, path) {
+  return [
+    `  on Nexus:   python3 ~/mira-runner/nexus-queue.py add run ${commit} cave-drive-report --limit 1200 -- 'bash "$HOME/mira-runner/nexus-cave.sh"'`,
+    '              python3 ~/mira-runner/nexus-queue.py wait <the id it prints>',
+    `  then pull:  ~/mira-queue/suites/cave-drive-report-${commit}.json from Nexus (node_transfer) to`,
+    `              ${path}`,
+    '  or name the pulled file: --nexus-cave <file> or MIRA_NEXUS_CAVE_REPORT=<file>',
+    '  The promotion does not wait for it. Read its NOTE or LOOK line before you promote.',
+  ].join('\n')
+}
+
+/**
+ * Turn the cave driving report Nexus wrote into what running the report here would have returned,
+ * so the same parser counts it. A report for another commit, or one that is not this report,
+ * throws with the reason in words: the tier then prints LOOK, since it never decides on a report.
+ */
+export function readNexusCaveReport(result, { commit, tree = '' }) {
+  if (result?.kind !== 'nexus-report' || result?.name !== 'cave-drive-report') throw new Error('the file is not a Nexus cave driving report')
+  if (result.commit !== commit) throw new Error(`the Nexus report is for commit ${String(result.commit).slice(0, 12)}, not ${String(commit).slice(0, 12)}`)
+  if (tree && result.tree !== tree) throw new Error(`the Nexus report's tree ${String(result.tree).slice(0, 12)} is not this commit's ${tree.slice(0, 12)}`)
+  if (!Number.isInteger(result.exit)) throw new Error('the Nexus report has no exit code')
+  return {
+    output: String(result.output ?? ''), exitCode: result.exit, durationS: Number(result.wallS) || 0,
+    from: `Nexus job ${result.queueJob || '?'}, ${result.finished ?? '?'}, load ${Number(result.load ?? 0).toFixed(0)} on ${result.cores ?? '?'} cores`,
+  }
+}
+
+/** The commands that produce a result, for the message a release prints when it has none. */
+export function nexusSuiteHowTo(commit, path) {
+  return [
+    `  on Nexus:   python3 ~/mira-runner/nexus-queue.py add suite ${commit}`,
+    '              python3 ~/mira-runner/nexus-queue.py release <the id it prints>   (starts it within 15 minutes, however busy Nexus is)',
+    '              python3 ~/mira-runner/nexus-queue.py wait <the id it prints>',
+    `  then pull:  ~/mira-queue/suites/suite-${commit}.json from Nexus (node_transfer) to`,
+    `              ${path}`,
+    '  or name the pulled file: MIRA_NEXUS_SUITE_RESULT=<file>',
+  ].join('\n')
+}
+
+/**
+ * Check a Nexus suite result against the commit a release is about to freeze. The counts are read
+ * again from the log lines the result carries, with the same parsers a run on this machine used, so a
+ * result that only says PASS is not enough.
+ */
+export function checkNexusSuite(result, { commit, tree }) {
+  const problems = []
+  if (!result || result.kind !== 'nexus-suite') return { passed: false, checks: [], problems: ['not a Nexus suite result'] }
+  if (result.commit !== commit) problems.push(`it is for commit ${String(result.commit).slice(0, 12)}, not ${commit.slice(0, 12)}`)
+  if (result.tree !== tree) problems.push(`its tree ${String(result.tree).slice(0, 12)} is not this commit's ${tree.slice(0, 12)}`)
+  if (result.verdict !== 'PASS') problems.push(`its verdict is ${result.verdict}`)
+  const parsers = { typecheck: parseTypecheck, 'unit-suite': parseVitest, 'tool-tests': parseToolTests }
+  const checks = REQUIRED_BETA_CHECKS.map((name) => {
+    const got = result.checks?.[name]
+    if (!got || !Number.isInteger(got.exit)) return { name, ok: false, counted: 'missing', reason: 'the result has no such check' }
+    return { name, ...parsers[name](String(got.output ?? ''), got.exit) }
+  })
+  for (const c of checks) if (!c.ok) problems.push(`${c.name}: ${c.reason}`)
+  return { passed: problems.length === 0, checks, problems }
+}
+
+/**
+ * The first thing a beta asks (tools/ship.sh): is there a pass from Nexus for exactly this commit? It reads one
+ * file and takes no time, so a missing result is known before the gap, the dry run and the load gate instead of
+ * after them. The beta tier asks again before it freezes. Exit 0 with a pass, else 1 with the lines to get one.
+ */
+export function reportNexusSuite(opts = {}) {
+  const commit = gitHeadCommit()
+  const path = opts.nexusResult || process.env.MIRA_NEXUS_SUITE_RESULT || nexusSuiteResultPath(commit)
+  let result = null
+  try { result = JSON.parse(readFileSync(path, 'utf8')) } catch { /* no file, or not one of ours: reported below */ }
+  const checked = result ? checkNexusSuite(result, { commit, tree: gitHeadTree() }) : { passed: false, checks: [], problems: ['there is no such file'] }
+  if (checked.passed) {
+    console.log(`NEXUS SUITE FOUND for ${commit}: ${checked.checks.map((c) => `${c.name} ${c.counted}`).join('; ')}`)
+    return 0
+  }
+  console.error(`NO PASS FROM NEXUS for ${commit || 'this commit'} at ${path}: ${checked.problems.join('; ')}\n${nexusSuiteHowTo(commit, path)}`)
+  return 1
+}
+
 /** Parse tsc typecheck output and exit status. */
 export function parseTypecheck(output, exitCode) {
   if (exitCode !== 0) {
     return { ok: false, counted: 'failed', reason: `tsc exited ${exitCode}` }
   }
-  return { ok: true, counted: '0 errors' }
+  // The Nexus suite appends how many of our files tsc read, since a clean tsc prints nothing at all.
+  const files = String(output).match(/^typecheck: (\d+) files of ours in the program/m)
+  return { ok: true, counted: files ? `0 errors in ${files[1]} files` : '0 errors' }
 }
 
 function parseVitestCounts(rest) {
@@ -253,14 +353,15 @@ export function parseGlErrorProbe(output, exitCode) {
 }
 
 /**
- * One line for the same probe at Ultra, where it drops the post effects and brings them back (#915).
+ * One line for the same probe at Ultra, where it drops the post effects and brings them back (#915)
+ * and then enters a second world without a reload (#1090).
  * A report beside the check: it never fails a release.
  */
 export function describeUltraProbe(output, exitCode) {
   const clean = stripAnsi(output)
   const built = /^webgpu: built in play (\d+) (\{.*\})\s*$/m.exec(clean)
   if (!built) return `Ultra, report only: did not finish (exit ${exitCode})`
-  const notes = [...clean.matchAll(/^webgpu: (effects .* did not happen .*)$/gm)].map((m) => m[1])
+  const notes = [...clean.matchAll(/^webgpu: ((?:effects|second world) .*did not happen .*)$/gm)].map((m) => m[1])
   if (Number(built[1]) > 0) {
     const phases = Object.entries(JSON.parse(built[2])).map(([phase, what]) => `${phase} ${what.length}`)
     notes.unshift(`${built[1]} built in play (${phases.join(', ')})`)
@@ -791,7 +892,7 @@ export function browserNotes(checks) {
 export function formatReportRow(r) {
   const dur = r.durationS !== undefined ? ` (${r.durationS.toFixed(1)} s)` : ''
   const kept = r.kept ? `  [measured ${r.measuredAt ?? 'at an unrecorded time'} on ${r.host ?? 'an unrecorded machine'}, in an earlier run that was stopped]` : ''
-  return `  ${(r.ok ? 'NOTE' : 'LOOK').padEnd(5)} ${r.name.padEnd(22)} ${r.counted}${dur}${r.reason ? `  [${r.reason}]` : ''}${kept}  (report only)`
+  return `  ${(r.ok ? 'NOTE' : 'LOOK').padEnd(5)} ${r.name.padEnd(22)} ${r.counted}${dur}${r.reason ? `  [${r.reason}]` : ''}${kept}${r.from ? `  [${r.from}]` : ''}  (report only)`
 }
 
 // --- Process execution & frozen-copy helpers ------------------------------------------------
@@ -877,6 +978,11 @@ function readBrowserCore(repoDir) {
   const list = JSON.parse(readFileSync(join(repoDir, 'ops/browser-core.json'), 'utf8'))
   if (!Array.isArray(list) || !list.length) throw new Error('ops/browser-core.json is empty or invalid')
   return list
+}
+
+function gitHeadTree(repoDir = REPO_ROOT) {
+  const r = spawnSync('git', ['-C', repoDir, 'rev-parse', 'HEAD^{tree}'], { encoding: 'utf8' })
+  return r.status === 0 ? r.stdout.trim() : ''
 }
 
 function gitHeadCommit(repoDir = REPO_ROOT) {
@@ -1008,6 +1114,30 @@ async function runWithLatencyProxy(target, fn, { rtt = 150, jitter = 30 } = {}) 
 }
 
 /**
+ * The cave driving report for a promotion (#1050). The sweep is minutes of physics on every core it can
+ * get, and the owner ruled on 24 December 2026 that nothing heavy runs on the release Mac. So the
+ * promotion reads the report Nexus made of the exact commit (tools/nexus/nexus-cave.sh) and runs
+ * nothing here. With no report it prints the lines that produce one and the tier says LOOK: a report
+ * never stops a promotion, and somebody reads its line before promoting. It runs on this Mac only
+ * when MIRA_CAVE_REPORT_ON_MAC names a reason.
+ */
+async function caveDriveReportFor(commit, frozenId, timeoutMs, given = '') {
+  const onMac = (process.env.MIRA_CAVE_REPORT_ON_MAC || '').trim()
+  if (onMac) {
+    console.log(`   WARNING: the cave driving report runs on this Mac (MIRA_CAVE_REPORT_ON_MAC=${onMac}). The rule is Nexus (#1050).`)
+    return runCaveDriveReportForCommit(commit, frozenId, timeoutMs)
+  }
+  const of = commit || gitHeadCommit(REPO_ROOT)
+  const path = given || process.env.MIRA_NEXUS_CAVE_REPORT || nexusCaveReportPath(of)
+  if (!existsSync(path)) {
+    console.log(`   No Nexus cave driving report for ${of} at ${path}. To get one:\n${nexusCaveHowTo(of, path)}`)
+    throw new Error(`no Nexus report for ${of.slice(0, 9)}: queue it with the lines above`)
+  }
+  const tree = spawnSync('git', ['-C', REPO_ROOT, 'rev-parse', `${of}^{tree}`], { encoding: 'utf8', timeout: GIT_STEP_TIMEOUT_MS })
+  return readNexusCaveReport(JSON.parse(readFileSync(path, 'utf8')), { commit: of, tree: tree.status === 0 ? tree.stdout.trim() : '' })
+}
+
+/**
  * Run the cave drive sweep (tools/cave-drive-report.ts) from the frozen release's own commit.
  * It drives the source, not the built copy, so it needs that commit checked out.
  */
@@ -1051,7 +1181,7 @@ async function runReportEntry(name, run, parse, timeoutS, graceMs = 10_000) {
     if (res?.timedOut) {
       return { name, ok: false, counted: 'did not finish', reason: `stopped at its ${timeoutS} s limit`, durationS: (Date.now() - t0) / 1000 }
     }
-    return { name, ...parse(res), durationS: res.durationS, output: res.output }
+    return { name, ...parse(res), durationS: res.durationS, output: res.output, ...(res.from ? { from: res.from } : {}) }
   } catch (error) {
     return { name, ok: false, counted: 'did not run', reason: String(error?.message ?? error) }
   } finally {
@@ -1245,9 +1375,45 @@ async function runBetaTier(opts) {
       ...(releaseWorkers ? { VITEST_MAX_WORKERS: releaseWorkers, VITEST_MAX_THREADS: releaseWorkers, VITEST_MAX_FORKS: releaseWorkers } : {}),
     },
   }
-  let ok = await runStep('typecheck', 'npm', ['run', 'typecheck'], parseTypecheck, cleanTierEnv)
-  if (ok || keepGoing) ok = (await runStep('unit-suite', 'npx', ['vitest', 'run'], parseVitest, cleanTierEnv)) && ok
-  if (ok || keepGoing) ok = (await runStep('tool-tests', 'npm', ['run', 'test:tools'], parseToolTests, cleanTierEnv)) && ok
+  let ok
+  let nexus = ''
+  const onMac = (process.env.MIRA_BETA_SUITE_ON_MAC || '').trim()
+  if (onMac) {
+    // The one way left to run the suite here: Nexus is down and the owner or the coordinator said to go on.
+    console.log(`WARNING: MIRA_BETA_SUITE_ON_MAC="${onMac}": running the beta suite on this machine, which the owner asked us not to do (#1050).`)
+    ok = await runStep('typecheck', 'npm', ['run', 'typecheck'], parseTypecheck, cleanTierEnv)
+    if (ok || keepGoing) ok = (await runStep('unit-suite', 'npx', ['vitest', 'run'], parseVitest, cleanTierEnv)) && ok
+    if (ok || keepGoing) ok = (await runStep('tool-tests', 'npm', ['run', 'test:tools'], parseToolTests, cleanTierEnv)) && ok
+  } else {
+    const commit = gitHeadCommit()
+    const tree = gitHeadTree()
+    const path = opts.nexusResult || process.env.MIRA_NEXUS_SUITE_RESULT || nexusSuiteResultPath(commit)
+    let result = null
+    try { result = JSON.parse(readFileSync(path, 'utf8')) } catch { /* reported below */ }
+    if (!commit || !tree || !result) {
+      console.error(`NO NEXUS SUITE RESULT for ${commit || 'this commit'} at ${path}.\nA beta does not run its unit suite on this machine (#1050). Get a pass for this exact commit:\n${nexusSuiteHowTo(commit, path)}`)
+      return 1
+    }
+    const checked = checkNexusSuite(result, { commit, tree })
+    for (const c of checked.checks) {
+      checks.push(c)
+      console.log(`   ${c.ok ? 'PASS' : 'FAIL'} ${c.name}: ${c.counted}${c.reason ? ` (${c.reason})` : ''}  [Nexus]`)
+    }
+    if (!checked.passed) {
+      console.error(`THE NEXUS SUITE RESULT at ${path} is not a pass for ${commit}:\n  ${checked.problems.join('\n  ')}\nFix it and run the suite again:\n${nexusSuiteHowTo(commit, path)}`)
+      if (!checks.length) return 1
+    }
+    ok = checked.passed
+    // The result's own commit, which is not this one when the result is refused.
+    nexus = `Nexus suite of ${String(result.commit ?? '?').slice(0, 9)}, finished ${result.finished ?? '?'}, ${result.wallS ?? '?'} s, load ${Number(result.load ?? 0).toFixed(0)} on ${result.cores ?? '?'} cores, job ${result.queueJob || '?'}`
+    console.log(`-- ${nexus}`)
+    // One line for the release record: which Nexus job proved this commit, and its counts.
+    console.log(`NEXUS SUITE ${ok ? 'PASS' : 'FAIL'} ${commit} job ${result.queueJob || '?'}: ${checked.checks.map((c) => `${c.name} ${c.counted}`).join('; ')}`)
+    if (!ok && !keepGoing) {
+      console.log('\n' + formatSummary({ tier: 'beta', timeoutS: timeout.timeoutS, passed: false, checks }))
+      return 1
+    }
+  }
 
   for (let i = 0; i < opts.extra.length && (ok || keepGoing); i++) {
     const extraCmd = opts.extra[i]
@@ -1262,7 +1428,7 @@ async function runBetaTier(opts) {
     })) && ok
   }
 
-  const report = { tier: 'beta', timeoutS: timeout.timeoutS, passed: checks.every((c) => c.ok), checks }
+  const report = { tier: 'beta', timeoutS: timeout.timeoutS, passed: Boolean(ok) && checks.every((c) => c.ok), checks }
   console.log('\n' + formatSummary(report))
   return report.passed ? 0 : 1
 }
@@ -1383,7 +1549,7 @@ async function runProductionTier(opts) {
       const res = await runCommand(process.execPath, ['tools/gl-error-probe.mjs', frozenDir])
       const entry = record(name, parseGlErrorProbe(res.output, res.exitCode), res.durationS, res.output)
       const ultra = await runCommand(process.execPath, ['tools/gl-error-probe.mjs', frozenDir], {
-        env: { MIRA_PROBE_GFX: '5', MIRA_PROBE_BACKENDS: 'webgpu', MIRA_PROBE_DROP: '1' },
+        env: { MIRA_PROBE_GFX: '5', MIRA_PROBE_BACKENDS: 'webgpu', MIRA_PROBE_DROP: '1', MIRA_PROBE_SECOND: 'archipelago' },
       })
       entry.report = `${describeUltraProbe(ultra.output, ultra.exitCode)} (${ultra.durationS.toFixed(1)} s)`
       console.log(`   ${entry.report}`)
@@ -1488,7 +1654,7 @@ async function runProductionTier(opts) {
   // Reports follow a full passing tier, after the receipt is written, and none is part of the
   // verdict: the frame cost timings (from the check's own run, #1103), the long sweeps' saved
   // result, and the cave drive sweep (#720, #933: every vehicle into every cave mouth on 14
-  // worlds). None is reported with --only.
+  // worlds), which Nexus runs and this reads (#1050). None is reported with --only.
   const withReports = full && passed && !refused
   const envSeconds = (name, fallback) => (Number(process.env[name]) > 0 ? Number(process.env[name]) : fallback)
   const savedReports = []
@@ -1512,7 +1678,7 @@ async function runProductionTier(opts) {
     progressPath: writeTo ? progressPath : null,
     savedReports,
     frameCostTable,
-    runReport: withReports ? (timeoutMs) => runCaveDriveReportForCommit(commit, id || 'frozen', timeoutMs) : null,
+    runReport: withReports ? (timeoutMs) => caveDriveReportFor(commit, id || 'frozen', timeoutMs, opts.nexusCave) : null,
     reportTimeoutS: envSeconds('MIRA_CAVE_REPORT_TIMEOUT_S', CAVE_REPORT_TIMEOUT_S),
   })
   return refused ? 1 : code
@@ -1662,6 +1828,8 @@ function parseArgs(argv) {
     frozen: '',
     fingerprint: '',
     receipt: '',
+    nexusResult: '',
+    nexusCave: '',
     commit: '',
     result: '',
     browserCoreResult: '',
@@ -1679,6 +1847,8 @@ function parseArgs(argv) {
     else if (a === '--frozen') opts.frozen = argv[++i] ?? ''
     else if (a === '--fingerprint') opts.fingerprint = argv[++i] ?? ''
     else if (a === '--receipt') opts.receipt = argv[++i] ?? ''
+    else if (a === '--nexus-result') opts.nexusResult = argv[++i] ?? ''
+    else if (a === '--nexus-cave') opts.nexusCave = argv[++i] ?? ''
     else if (a === '--commit') opts.commit = argv[++i] ?? ''
     else if (a === '--result') opts.result = argv[++i] ?? ''
     else if (a === '--browser-core-result') opts.browserCoreResult = argv[++i] ?? ''
@@ -1702,6 +1872,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
   if (cmd === 'branch') process.exitCode = await runBranchTier(opts)
   else if (cmd === 'beta') process.exitCode = await runBetaTier(opts)
   else if (cmd === 'production') process.exitCode = await runProductionTier(opts)
+  else if (cmd === 'suite-result') process.exitCode = reportNexusSuite(opts)
   else if (cmd === 'browser-core') process.exitCode = await runBrowserCoreCommand(opts)
   else if (cmd === 'sweeps') process.exitCode = await runSweepsCommand(opts)
   else if (cmd === 'summarize-beta-live') {
@@ -1713,7 +1884,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
       process.exitCode = summarizeBetaLive(smokeLog, betaLog)
     }
   } else {
-    console.error('usage: node tools/release-tiers.mjs <branch|beta|production|browser-core|sweeps|summarize-beta-live> [options]')
+    console.error('usage: node tools/release-tiers.mjs <branch|beta|production|browser-core|sweeps|suite-result|summarize-beta-live> [options]')
     process.exitCode = 2
   }
 }

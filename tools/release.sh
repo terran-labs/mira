@@ -63,7 +63,7 @@ cd "$(dirname "$0")/.."
 # It also holds the machine until it exits: the hold names this PID, which exec keeps through
 # heavy.sh, so the hold lifts by itself when the release ends or dies. It starts as 'gate', the
 # full hold tools/ship.sh had while it waited for the load to fall, so no job slips in between.
-# A beta then goes 'quiet' for its unit suite; other releases go 'running', which lets one other
+# A beta reads its unit suite's result from Nexus (#1050) and, like other releases, goes 'running', which lets one other
 # job share a slot. From each deploy (or a dry run's smoke) to the end of its checks the hold says
 # 'quiet' again: see machine().
 if [ -z "${MIRA_RELEASE_SLOT:-}" ] && [ -x tools/heavy.sh ]; then
@@ -306,8 +306,12 @@ fi
 machine() { [ -z "${MIRA_RELEASE_SLOT:-}" ] || python3 tools/heavy.py phase "$1" || true; }
 
 if [ -n "$BETA" ] && [ -z "$RESUME" ]; then
-  # On 24 December 2026 a test that needs 5 s ran past its 60 s limit beside other jobs, load 72.
-  machine quiet
+  # A beta's typecheck, unit suite and tool tests run on Nexus, not here (#1050; the owner, 24 December
+  # 2026: "This box needs to be responsive at all times."). The tier reads the result Nexus wrote for this
+  # exact commit and fails closed without one (tools/release-tiers.mjs). So the machine is held 'quiet'
+  # only when something does run here: extra checks, or the suite itself under MIRA_BETA_SUITE_ON_MAC,
+  # where on 24 December 2026 a test that needs 5 s ran past its 60 s limit beside other jobs, load 72.
+  if [ -n "${MIRA_BETA_EXTRA_CHECKS:-}${MIRA_BETA_SUITE_ON_MAC:-}" ]; then machine quiet; else machine running; fi
   if [ -n "${MIRA_BETA_EXTRA_CHECKS:-}" ]; then
     run_tier beta --extra "$MIRA_BETA_EXTRA_CHECKS"
   else
@@ -831,7 +835,8 @@ if ! (
 fi
 # The showcase is a separate step: a full-quality capture holds a heavy slot for about half an
 # hour, so it never runs inside a release. See docs/RELEASE-SHOWCASE.md.
-echo "Next, when no release is running: /Users/vtn/dev/Syn3h/tools/heavy.sh node tools/showcase.mjs --version $CALVER --publish"
+# It is a browser capture, so tools/heavy.sh refuses it on this machine (#1050): the coordinator says where it runs.
+echo "Next, when no release is running: the showcase, node tools/showcase.mjs --version $CALVER --publish (not on this machine: ask the coordinator where, #1050)"
 echo "After pushing main and the tags: tools/vantage.sh $CALVER (the hosted check, with this release's own checker)"
 
 # The second vantage point (the same short public check from a GitHub-hosted machine) is no

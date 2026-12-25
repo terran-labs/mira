@@ -1,14 +1,17 @@
 # Shared by nexus-suite.sh and nexus-capture.sh. Everything lives in our own home folder.
 NODE_HOME="$HOME/toolchains/node-v24.18.0-darwin-arm64"
+[ -d "$NODE_HOME" ] || NODE_HOME="$HOME/.nvm/versions/node/v24.18.0"  # another Mac that lends a hand (nexus-away.py)
 RUNNER="$HOME/mira-runner"
 unset MIRA_HEAVY_ROOT MIRA_HEAVY_SLOTS MIRA_HEAVY_LANE MIRA_HEAVY_TIMEOUT_S NEXUS_INNER NEXUS_NESTED
 export PATH="$NODE_HOME/bin:$HOME/toolchains/ffmpeg/bin:/usr/bin:/bin:/usr/sbin:/sbin" NO_COLOR=1
 export FFMPEG="$HOME/toolchains/ffmpeg/bin/ffmpeg"
+[ -x "$FFMPEG" ] || { FFMPEG=/opt/homebrew/bin/ffmpeg; PATH="$PATH:/opt/homebrew/bin"; }  # that other Mac's own
 # The box is shared: Vitest gets eight workers only when that many cores were idle over the last five seconds.
 # Never fewer than four: a suite keeps this number to its end, and one that began with two in a short spike held
 # its slot for 17 minutes. Our jobs run at low priority, so other people's work goes first either way.
 FREE="$(iostat -n 0 -c 2 -w 5 | awk -v n="$(sysctl -n hw.ncpu)" 'END { printf "%d", $3 / 100 * n }')"
 WORKERS=4; [ "$FREE" -lt 8 ] || WORKERS=8
+[ -z "${NEXUS_FAST:-}" ] || WORKERS=4  # the fast lane starts beside a busy box, so it never takes more
 export VITEST_MAX_WORKERS=$WORKERS VITEST_MAX_THREADS=$WORKERS VITEST_MAX_FORKS=$WORKERS
 ulimit -n 10240
 TREES="$HOME/mira-wt.noindex" # a name Spotlight leaves alone
@@ -20,6 +23,9 @@ die() { say "ERROR: $*"; exit 2; }
 # killtree <pid>: a process we started and its descendants, by recorded PID only.
 killtree() { local c; for c in $(pgrep -P "$1" 2>/dev/null); do killtree "$c"; done; kill "$1" 2>/dev/null || true; }
 
+# deadline <seconds>: tells what starts from here on when it will be stopped, in epoch seconds, as MIRA_HEAVY_DEADLINE. Whatever
+# can stop a job lowers it and nothing raises it, so a production tier sees the limit that will really meet it (#1103).
+deadline() { local at=$(($(date +%s) + ${1%.*})) had="${MIRA_HEAVY_DEADLINE:-}"; had="${had%.*}"; [ -n "$had" ] && [ "$had" -lt "$at" ] || export MIRA_HEAVY_DEADLINE="$at"; }
 # limit <seconds> <command...>: 124 if it had to be stopped.
 limit() {
   local max="$1" pid end; shift

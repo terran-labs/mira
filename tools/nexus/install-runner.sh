@@ -10,7 +10,7 @@ git -C "$HOME/mira" cat-file -e "$SHA:tools/nexus/nexus-queue.py" 2>/dev/null ||
 mkdir -p "$HOME/mira-runner"
 D="$(mktemp -d "$HOME/mira-runner/.new.XXXX")"
 git -C "$HOME/mira" archive "$SHA" tools/nexus | tar -x -C "$D"
-python3 -I -m py_compile "$D/tools/nexus/nexus-queue.py" "$D/tools/nexus/nexus-alone.py" "$D/tools/nexus/heavy.py"
+python3 -I -m py_compile "$D/tools/nexus/nexus-queue.py" "$D/tools/nexus/nexus-alone.py" "$D/tools/nexus/nexus-away.py" "$D/tools/nexus/nexus_short.py" "$D/tools/nexus/heavy.py"
 for f in "$D"/tools/nexus/*; do
   [ -f "$f" ] || continue # tests stay in the repository
   case "$(basename "$f")" in *.sh|nexus-chrome-exec) chmod 700 "$f" ;; *) chmod 600 "$f" ;; esac

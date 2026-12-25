@@ -50,6 +50,10 @@ import {
   parseVitest,
   resolveTierTimeout,
   validateProductionReceipt,
+  checkNexusSuite,
+  nexusSuiteHowTo,
+  readNexusCaveReport,
+  nexusCaveHowTo,
 } from './release-tiers.mjs'
 
 test('failureExcerpt keeps every Vitest failure name and the output tail', () => {
@@ -98,6 +102,7 @@ test('resolveTierTimeout enforces defaults and rejects short production limits',
 
 test('parseTypecheck accepts exit 0 and rejects non-zero', () => {
   assert.deepEqual(parseTypecheck('', 0), { ok: true, counted: '0 errors' })
+  assert.deepEqual(parseTypecheck('> tsc --noEmit\n\ntypecheck: 2778 files of ours in the program, typescript 7.0.2\n', 0), { ok: true, counted: '0 errors in 2778 files' })
   assert.equal(parseTypecheck('error TS2304', 2).ok, false)
 })
 
@@ -191,6 +196,8 @@ test('describeUltraProbe names what Ultra built, and never reads an unfinished r
   assert.match(describeUltraProbe('webgpu: 26 s dwell, 0 native builds []', 1), /did not finish \(exit 1\)/)
   assert.match(describeUltraProbe(run('0 {}'), 1), /LOOK AT THIS: 0 built in play, but the probe failed/)
   assert.match(describeUltraProbe(`webgpu: effects dropped did not happen (post effects are full, expected base)\n${run('0 {}')}`, 1), /LOOK AT THIS: effects dropped did not happen/)
+  assert.equal(describeUltraProbe(run('2 {"second world":["graph canopy","pipeline canopy"]}'), 1), 'Ultra, report only: LOOK AT THIS: 2 built in play (second world 2)')
+  assert.match(describeUltraProbe(`webgpu: second world did not happen (archipelago was not entered in 120 s)\n${run('0 {}')}`, 1), /LOOK AT THIS: second world did not happen/)
 })
 
 test('parseQualityFrameCost requires 6 WebGPU + 6 WebGL 2 rows with finite metrics and rejects partial tables', () => {
@@ -811,8 +818,9 @@ test('release.sh wires beta tier before Freeze, beta live summary before BETA OK
   assert.match(release, /are not present at \$COMMIT: nothing to queue/)
   assert.ok(!/^\s*(?:node tools\/release-tiers\.mjs sweeps|npm run test:sweeps)/m.test(release), 'release.sh must not run the sweeps')
   assert.ok(at('# --- Deploy') < at('\n  DEPLOYED=1\n'))
-  // The unit suite gets the machine to itself, and the function it calls is defined by then.
-  assert.match(release, /\nif \[ -n "\$BETA" \] && \[ -z "\$RESUME" \]; then\n(?: {2}#.*\n)* {2}machine quiet\n/)
+  // The unit suite runs on Nexus (#1050). The machine goes quiet only when something does run here, and
+  // the function it calls is defined by then.
+  assert.match(release, /\nif \[ -n "\$BETA" \] && \[ -z "\$RESUME" \]; then\n(?: {2}#.*\n)* {2}if \[ -n "\$\{MIRA_BETA_EXTRA_CHECKS:-\}\$\{MIRA_BETA_SUITE_ON_MAC:-\}" \]; then machine quiet; else machine running; fi\n/)
   assert.ok(at('machine() {') > 0 && at('machine() {') < at('run_tier beta'))
   // Production is checked in a browser too, so the machine goes quiet before its deploy (#832).
   assert.match(release, /\n {2}machine quiet\n {2}echo "Deploying from the frozen copy/)
@@ -939,6 +947,90 @@ test('serveStable serves a snapshot even when snapshot node_modules is a danglin
   }
 })
 
+// The bug these catch (#1050): a beta freezes a commit whose unit suite did not pass, because the suite
+// now runs on Nexus and the release only reads its result. A result for another commit, a failed one, or
+// one that says PASS without the counts must never be accepted.
+const nexusResult = (over = {}) => ({
+  kind: 'nexus-suite', version: 1, commit: 'a'.repeat(40), tree: 'b'.repeat(40), verdict: 'PASS',
+  checks: {
+    typecheck: { exit: 0, output: '> mira@0.0.1 typecheck\n> tsc --noEmit\n' },
+    'unit-suite': { exit: 0, output: ' Test Files  812 passed (812)\n      Tests  9120 passed | 4 skipped (9124)\n   Duration  402.11s\n' },
+    'tool-tests': { exit: 0, output: 'ℹ tests 437\nℹ pass 437\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nRan 31 tests in 13.9s\n\nOK\nRan 2 tests in 0.001s\n\nOK (skipped=1)\n' },
+  },
+  finished: '2026-12-24T10:20:00-0800', wallS: 500, load: 30, cores: 32, queueJob: '1224-101500-suite-aaaaaaaaa',
+  ...over,
+})
+const HEAD = { commit: 'a'.repeat(40), tree: 'b'.repeat(40) }
+
+test('checkNexusSuite accepts a pass for the exact commit and counts it from the result lines', () => {
+  const r = checkNexusSuite(nexusResult(), HEAD)
+  assert.equal(r.passed, true, r.problems.join('; '))
+  assert.deepEqual(r.checks.map((c) => [c.name, c.ok]), [['typecheck', true], ['unit-suite', true], ['tool-tests', true]])
+  assert.equal(r.checks[1].counted, 'files 812/812, tests 9120/9124, 4 skipped')
+  assert.equal(r.checks[2].counted, 'node 437/437, python 2/2')
+})
+
+test('checkNexusSuite refuses a result for another commit or another tree', () => {
+  assert.equal(checkNexusSuite(nexusResult(), { ...HEAD, commit: 'c'.repeat(40) }).passed, false)
+  assert.equal(checkNexusSuite(nexusResult(), { ...HEAD, tree: 'd'.repeat(40) }).passed, false)
+  assert.match(checkNexusSuite(nexusResult(), { ...HEAD, commit: 'c'.repeat(40) }).problems[0], /it is for commit aaaaaaaaaaaa, not cccccccccccc/)
+})
+
+test('checkNexusSuite refuses a failed suite, a missing check and a PASS without its counts', () => {
+  const failed = nexusResult({ verdict: 'FAIL' })
+  failed.checks['unit-suite'] = { exit: 1, output: ' Test Files  1 failed | 811 passed (812)\n      Tests  2 failed | 9118 passed | 4 skipped (9124)\n' }
+  const f = checkNexusSuite(failed, HEAD)
+  assert.equal(f.passed, false)
+  assert.match(f.problems.join('; '), /its verdict is FAIL/)
+  assert.match(f.problems.join('; '), /unit-suite: .*2 failed tests/)
+
+  const bare = nexusResult()
+  bare.checks['unit-suite'] = { exit: 0, output: '' }
+  assert.match(checkNexusSuite(bare, HEAD).problems.join('; '), /unit-suite: Vitest summary missing/)
+
+  const short = nexusResult()
+  delete short.checks['tool-tests']
+  assert.match(checkNexusSuite(short, HEAD).problems.join('; '), /tool-tests: the result has no such check/)
+
+  assert.equal(checkNexusSuite(null, HEAD).passed, false)
+  assert.equal(checkNexusSuite({ kind: 'something-else' }, HEAD).passed, false)
+})
+
+test('a beta with no Nexus result fails closed and prints the lines to get one', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'mira-nexus-result-'))
+  try {
+    const run = (env, ...args) => spawnSync(process.execPath, [new URL('./release-tiers.mjs', import.meta.url).pathname, 'beta', ...args], {
+      encoding: 'utf8', env: { ...process.env, MIRA_BETA_SUITE_ON_MAC: '', MIRA_NEXUS_SUITE_RESULT: '', ...env },
+    })
+    const none = run({}, '--nexus-result', join(dir, 'absent.json'))
+    assert.equal(none.status, 1)
+    assert.match(none.stderr, /NO NEXUS SUITE RESULT/)
+    assert.match(none.stderr, /nexus-queue\.py add suite [0-9a-f]{40}/)
+    assert.doesNotMatch(none.stdout, /-- typecheck: npm run typecheck/) // nothing was run here
+
+    const wrong = join(dir, 'wrong.json')
+    writeFileSync(wrong, JSON.stringify(nexusResult()))
+    const other = run({}, '--nexus-result', wrong)
+    assert.equal(other.status, 1)
+    assert.match(other.stderr, /is not a pass for [0-9a-f]{40}/)
+    assert.match(other.stdout, /TIER SUMMARY \(beta\): FAIL/)
+    // ship.sh asks the same question first, before it waits for anything.
+    const ask = (file) => spawnSync(process.execPath, [new URL('./release-tiers.mjs', import.meta.url).pathname, 'suite-result', '--nexus-result', file], { encoding: 'utf8' })
+    assert.equal(ask(join(dir, 'absent.json')).status, 1)
+    assert.match(ask(wrong).stderr, /NO PASS FROM NEXUS for [0-9a-f]{40} .*it is for commit aaaaaaaaaaaa/)
+    const git = (rev) => spawnSync('git', ['rev-parse', rev], { encoding: 'utf8', cwd: new URL('..', import.meta.url).pathname }).stdout.trim()
+    const right = join(dir, 'right.json')
+    writeFileSync(right, JSON.stringify(nexusResult({ commit: git('HEAD'), tree: git('HEAD^{tree}') })))
+    const found = ask(right)
+    assert.equal(found.status, 0, found.stderr)
+    assert.match(found.stdout, /NEXUS SUITE FOUND for [0-9a-f]{40}: typecheck 0 errors; unit-suite files 812\/812/)
+    assert.match(other.stdout, /NEXUS SUITE FAIL [0-9a-f]{40} job 1224-101500-suite-aaaaaaaaa: typecheck 0 errors; unit-suite files 812\/812/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+  assert.match(nexusSuiteHowTo('f'.repeat(40), '/x/suite.json'), /add suite f{40}\n.* release <the id it prints>.*\n.* wait <the id it prints>/)
+})
+
 test('the cave drive report is counted from its table and never decides the tier', () => {
   const table = [
     '| World | Gravity | Mouths | Drives | Stopped short | Seconds |',
@@ -1013,4 +1105,37 @@ test('a command given a time limit is stopped at it and says so', async () => {
   const quick = await runCommand('true', [])
   assert.equal(quick.timedOut, false)
   assert.equal(quick.exitCode, 0)
+})
+
+// The bug these catch (#1050): a promotion prints a clean cave driving line for a commit Nexus never
+// drove, or a missing or wrong report stops a promotion that a report must never stop.
+test('a promotion reads the cave driving report Nexus made of the exact commit and never decides on it', async () => {
+  const commit = 'a'.repeat(40), tree = 'b'.repeat(40)
+  const table = '| World | Gravity | Mouths | Drives | Stopped short | Seconds |\n| --- | --- | --- | --- | --- | --- |\n| alpine 7 | 9.81 | 12 | 60 | 0 | 31 |\n'
+  const result = { kind: 'nexus-report', name: 'cave-drive-report', version: 1, commit, tree, exit: 0, output: table, wallS: 190, load: 12.4, cores: 32, queueJob: '1224-120000-run-aaaaaaaaa', finished: '2026-12-24T12:00:00-0800' }
+  const clean = await runCaveDriveReport(async () => readNexusCaveReport(result, { commit, tree }), 5)
+  assert.equal(clean.ok, true)
+  assert.equal(clean.counted, '1 worlds, 60 drives, 0 stopped short')
+  assert.match(formatReportRow(clean), /^  NOTE  cave-drive-report\s+1 worlds, 60 drives, 0 stopped short \(190\.0 s\)  \[Nexus job 1224-120000-run-aaaaaaaaa, .*load 12 on 32 cores\]  \(report only\)$/)
+  // Another commit, another tree, or a file that is something else: LOOK, in words, and the tier still passes.
+  for (const [wrong, words] of [
+    [{ ...result, commit: 'c'.repeat(40) }, /is for commit cccccccccccc, not aaaaaaaaaaaa/],
+    [{ ...result, tree: 'd'.repeat(40) }, /tree dddddddddddd is not this commit's bbbbbbbbbbbb/],
+    [{ ...result, kind: 'nexus-suite' }, /not a Nexus cave driving report/],
+    [{ ...result, exit: undefined }, /no exit code/],
+  ]) {
+    const entry = await runCaveDriveReport(async () => readNexusCaveReport(wrong, { commit, tree }), 5)
+    assert.equal(entry.ok, false)
+    assert.equal(entry.counted, 'did not run')
+    assert.match(entry.reason, words)
+    assert.match(formatReportRow(entry), /^  LOOK /)
+  }
+  const passing = { tier: 'production', passed: true, checks: [{ name: 'typecheck', ok: true, counted: '0 errors' }] }
+  assert.equal(await finishProductionTier({ report: passing, runReport: async () => readNexusCaveReport({ ...result, commit: 'c'.repeat(40) }, { commit, tree }), log: () => {} }), 0)
+  // Drives that stopped short on Nexus read LOOK here and still do not stop the promotion.
+  const short = { ...result, exit: 1, output: table.replace('| 60 | 0 |', '| 60 | 2 |') }
+  const lines = []
+  assert.equal(await finishProductionTier({ report: { ...passing }, runReport: async () => readNexusCaveReport(short, { commit, tree }), log: (line) => lines.push(line) }), 0)
+  assert.match(lines.join('\n'), /LOOK  cave-drive-report\s+1 worlds, 60 drives, 2 stopped short/)
+  assert.match(nexusCaveHowTo(commit, '/x/cave.json'), /add run a{40} cave-drive-report --limit 1200 -- 'bash "\$HOME\/mira-runner\/nexus-cave\.sh"'/)
 })

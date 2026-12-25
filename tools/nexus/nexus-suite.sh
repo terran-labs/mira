@@ -6,6 +6,7 @@ set -u
 if [ -z "${NEXUS_INNER:-}" ]; then
   . "$HOME/mira-runner/nexus-lanes.sh"
   queue_only suite "$@"
+  [ -z "${NEXUS_PAST_GATE:-}" ] || echo "STARTED PAST THE GATE for a release that had waited its 15 minutes, on 8 workers at most: $NEXUS_PAST_GATE"
   exec env NEXUS_INNER=1 MIRA_HEAVY_ROOT="$HOME/mira-locks/suite" MIRA_HEAVY_SLOTS="$SUITE_SLOTS" MIRA_HEAVY_LANE=heavy \
     MIRA_HEAVY_TIMEOUT_S="${NEXUS_TIMEOUT_S:-2700}" python3 "$HOME/mira-runner/heavy.py" bash "$0" "$@"
 fi
@@ -21,6 +22,9 @@ step() { # <name> <seconds> <command...>
   say "$name rc=$rc in $((SECONDS - at)) s"; return $rc
 }
 step typecheck 600 npm run typecheck; T=$?
+# A clean tsc prints nothing and TypeScript 7 takes about 5 s here, which reads like a step that did not run
+# (asked on 24 December 2026, with two trains already out on it; it was real). So say how much it read.
+echo "typecheck: $(limit 120 npx tsc --noEmit --listFilesOnly 2>/dev/null | grep -vc node_modules) files of ours in the program, typescript $(node -p 'require("./node_modules/typescript/package.json").version' 2>/dev/null)" | tee -a "$LOG-typecheck.log"
 [ $T = 0 ] || tail -30 "$LOG-typecheck.log"
 step vitest 2400 npx vitest run; V=$?
 grep -E '^ *(Test Files|Tests|Duration) ' "$LOG-vitest.log"
@@ -32,5 +36,7 @@ grep -E '^(ℹ (tests|pass|fail|skipped)|# (tests|pass|fail)|Ran |OK|FAILED)' "$
 # Only loops of our user whose working folder is this job's own worktree are stopped (nexus-strays.py).
 echo "strays from this suite: $(python3 -I "$RUNNER/nexus-strays.py" "$WT" | tail -1 | cut -d" " -f2)"
 VERDICT=PASS; [ "$T$V$O" = 000 ] || VERDICT=FAIL
+# What a release on the Mac reads back instead of running this suite there (#1050, nexus-result.py).
+python3 -I "$RUNNER/nexus-result.py" "$SHA" "$VERDICT" "$T" "$V" "$O" "$LOG" "$((SECONDS - START))" || say "could not write the suite result"
 echo "NEXUS SUITE $VERDICT $SHA typecheck=$T vitest=$V tools=$O wall=$((SECONDS - START))s load=$(sysctl -n vm.loadavg) logs=$LOG-*.log"
 [ $VERDICT = PASS ]
