@@ -1078,12 +1078,12 @@ async function main(): Promise<void> {
   const landVehicles: WorldPerson[] = []
   const vehicleRadiusOf = (v: { zorb?: { active?: boolean; radius?: number }; camOffset?: number }) =>
     v.zorb?.active && v.zorb.radius ? v.zorb.radius : Math.max(1.25, Math.min(2.8, (v.camOffset ?? 3) * 0.5))
-  const pushVehicle = (idx: number, id: number, v: { body: { translation(): { x: number; y: number; z: number }; linvel(): { x: number; y: number; z: number } }; zorb?: { active?: boolean; radius?: number }; camOffset?: number; standingPlan(): { readonly beam: number } }) => {
+  const pushVehicle = (idx: number, id: number, v: { body: { translation(): { x: number; y: number; z: number }; linvel(): { x: number; y: number; z: number } }; zorb?: { active?: boolean; radius?: number }; camOffset?: number; standingPlan(): { readonly beam: number; readonly long: number } }) => {
     const p = v.body.translation(), vel = v.body.linvel()
-    const radius = vehicleRadiusOf(v), beam = v.zorb?.active ? 0 : v.standingPlan().beam
+    const radius = vehicleRadiusOf(v), ball = Boolean(v.zorb?.active), stand = v.standingPlan(), beam = ball ? 0 : stand.beam, long = ball ? 0 : stand.long
     const entry = landVehicles[idx]
-    if (entry) { entry.id = id; entry.x = p.x; entry.y = p.y; entry.z = p.z; entry.vx = vel.x; entry.vy = vel.y; entry.vz = vel.z; entry.radius = radius; entry.beam = beam }
-    else landVehicles[idx] = { id, x: p.x, y: p.y, z: p.z, vx: vel.x, vy: vel.y, vz: vel.z, radius, beam }
+    if (entry) { entry.id = id; entry.x = p.x; entry.y = p.y; entry.z = p.z; entry.vx = vel.x; entry.vy = vel.y; entry.vz = vel.z; entry.radius = radius; entry.beam = beam; entry.long = long }
+    else landVehicles[idx] = { id, x: p.x, y: p.y, z: p.z, vx: vel.x, vy: vel.y, vz: vel.z, radius, beam, long }
   }
   setWorldVehicles(() => {
     let n = 0

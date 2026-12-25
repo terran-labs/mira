@@ -309,7 +309,7 @@ export function createMountainGoats(ctx: WorldFaunaContext): MountainGoatsHandle
       // A trip that has begun here has forgotten what it broke off.
       for (const [i, seat] of seats.entries()) { const { trip } = flock[i]; planned(i, trip && shown >= trip.start ? Math.max(t, trip.start) : t, seat) }
       const band = seats.map((seat, i) => ({ x: seat.x + rides[i].x, z: seat.z + rides[i].z, ownX: seat.x, ownZ: seat.z, radius: flock[i].member.spec.species.radius * flock[i].member.spec.scale }))
-      const by = [{ id, x, y, z, vx, vz, turn: said.heading.turn, hull: vehicle.hull }], at = Math.floor(t * 4) / 4
+      const by = [{ id, x, y, z, vx, vz, turn: said.heading.turn, hull: vehicle.hull, long: vehicle.long }], at = Math.floor(t * 4) / 4
       for (const [i, seat] of seats.entries()) {
         const goat = flock[i]
         // One that is parked may be in the way of where the goat itself is going.
@@ -408,7 +408,7 @@ export function createMountainGoats(ctx: WorldFaunaContext): MountainGoatsHandle
     rammers = vehicles.map(v => {
       const going = calm.get(v.id), vx = v.vx ?? going?.vx ?? 0, vz = v.vz ?? going?.vz ?? 0, heading = turnRate(were.get(v.id), vx, vz, dt)
       headings.set(v.id, heading)
-      return { id: v.id, x: v.x, y: v.y, z: v.z, vx, vz, turn: heading.turn, hull: v.hull || Math.max(v.radius ?? SHIELD_DEFAULT_VEHICLE_RADIUS, v.beam ? hullOver(v.beam) : 0) }
+      return { id: v.id, x: v.x, y: v.y, z: v.z, vx, vz, turn: heading.turn, hull: v.hull || Math.max(v.radius ?? SHIELD_DEFAULT_VEHICLE_RADIUS, v.beam ? hullOver(v.beam) : 0), long: v.long }
     })
     companions = flock.map(({ pose, ride, member: { spec } }) => ({ x: pose.x, z: pose.z, ownX: pose.x - ride.x, ownZ: pose.z - ride.z, radius: spec.species.radius * spec.scale }))
 
@@ -463,7 +463,7 @@ export function createMountainGoats(ctx: WorldFaunaContext): MountainGoatsHandle
       if (!frozen && !planning && !goat.pending && !(goat.trip && shown < goat.trip.start) && shown > (goat.aside ?? 0)) {
         goat.aside = shown + .2
         const parked = rammers.filter(v => Math.hypot(v.vx, v.vz) < goatHeed.value && Math.abs(v.y - pose.y) < 2.5 && apart(pose.x, pose.z, v.x, v.z) < FURTHEST)
-          .map(v => ({ x: pose.x - dx(v.x, pose.x), z: pose.z - dx(v.z, pose.z), hull: v.hull }))
+          .map(v => ({ x: pose.x - dx(v.x, pose.x), z: pose.z - dx(v.z, pose.z), hull: Math.max(v.hull, v.long ?? 0) }))
         for (const person of vehicles) {
           if (!Number.isFinite(person.x + person.y + person.z) || (agreeing && !agreeing.speaksFor(person.id))) continue
           // One on the road below, or in the air, is not coming this way.
