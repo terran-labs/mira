@@ -51,10 +51,12 @@ export function planDrylands(ctx: Pick<WorldFaunaContext, 'data' | 'sampler' | '
     return dx*dx + dz*dz < gap*gap
   }
 
-  function safe(x: number, z: number) {
+  /** `inView` is for a home in the first view: in a base's yard, off all that stands in it, where `Arrival` has the last word. */
+  function safe(x: number, z: number, inView: boolean) {
     if (x < -half+CLEARING || z < -half+CLEARING || x > half-CLEARING || z > half-CLEARING) return false
     for (const spawn of layout.spawns) if (overlaps(x,z,spawn,SPAWN_FLAT_RADIUS+CLEARING)) return false
-    for (const base of data.spaceBases ?? []) {
+    if (inView && !ctx.arrival!.open(x, z, CLEARING)) return false
+    if (!inView) for (const base of data.spaceBases ?? []) {
       const grade = Math.max(base.gradeRadius ?? 0, base.footprintRadius, base.plinthRadius)
       if (overlaps(x,z,base,grade+CLEARING) || (base.featured && overlaps(x,z,base.featured,38+CLEARING))) return false
     }
@@ -65,8 +67,8 @@ export function planDrylands(ctx: Pick<WorldFaunaContext, 'data' | 'sampler' | '
   }
 
   /** How uneven a site is, or nothing where the four could not live or it rises more than `steep`. */
-  function lie(x: number, z: number, steep = GENTLE): { grade: number; floor: number } | undefined {
-    if (!safe(x,z)) return
+  function lie(x: number, z: number, steep = GENTLE, inView = false): { grade: number; floor: number } | undefined {
+    if (!safe(x,z,inView)) return
     const y = sampler.heightAt(x,z)
     if (!Number.isFinite(y) || y <= sea+2) return
     let grade = 0, floor = y
@@ -88,7 +90,7 @@ export function planDrylands(ctx: Pick<WorldFaunaContext, 'data' | 'sampler' | '
   // so they may live on one there. A town of mounds keeps to gentle ground.
   const steep = town ? GENTLE : .17
   const first = ctx.arrival?.settle('drylands', { size: DRYLAND_SIZE, room: CLEARING, drawn: 60, tries: 60 }, ({ x, z, dx, dz }) => {
-    const ground = lie(x,z,steep)
+    const ground = lie(x,z,steep,true)
     if (!ground || (ctx.clear && !ctx.clear(x,z,CLEARING))) return
     return { seed, town, x, z, dx, dz, floor: ground.floor, phase: hash2(863,24,seed)/4294967296 }
   })

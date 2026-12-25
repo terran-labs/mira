@@ -16,11 +16,12 @@
  * read, so every client finds the same place.
  */
 import { wrapDelta } from '../../../shared/wrap'
+import { spaceBaseDiscs, spaceBaseSolids } from '../architecture/baseFootprint'
 import { curveParam, planetRadius } from '../curve'
 import type { TerrainData } from '../terrain/generate'
 import { SPAWN_FLAT_RADIUS } from '../terrain/generate'
 import { hash2, subSeed } from '../terrain/noise'
-import { structuralOccupancy } from '../terrain/sceneryOccupancy'
+import { SceneryOccupancy, structuralOccupancy } from '../terrain/sceneryOccupancy'
 import type { HeightSampler } from '../terrain/sampler'
 import { materializationPointOf } from '../terrain/spawn'
 import type { CreatureGroup } from './plan'
@@ -74,7 +75,9 @@ export class Arrival {
   readonly hz: number
   private readonly eye: number
   private readonly fall: number
-  private readonly built: ReturnType<typeof structuralOccupancy>
+  private readonly built: SceneryOccupancy
+  /** The decks, domes and ramps that stand in a line of sight. */
+  private readonly walls: SceneryOccupancy
 
   constructor(private readonly data: TerrainData, private readonly sampler: HeightSampler, private readonly clear: Clear = () => true) {
     const start = materializationPointOf(sampler)
@@ -88,7 +91,15 @@ export class Arrival {
     this.eye = sampler.heightAt(start.x, start.z) + EYE
     // The planet is drawn round (curve.ts), so ground 50 m off lies about 1.6 m lower to the eye.
     this.fall = curveParam.def.default / (2 * planetRadius(data.size))
-    this.built = structuralOccupancy(data, [], SPAWN_FLAT_RADIUS)
+    // A visit starts in front of the world's base (#1119), so its yard is the first view. Plants keep off all the ground
+    // that was graded for a base. An animal keeps off what stands on it, its roads, and the places where others arrive.
+    this.built = structuralOccupancy({ ...data, spaceBases: [] }, [], SPAWN_FLAT_RADIUS)
+    this.walls = new SceneryOccupancy(data.size)
+    for (const base of data.spaceBases ?? []) {
+      for (const { x, z, r } of spaceBaseDiscs(base)) this.built.register({ x, z, radius: r, clearance: 2, category: 'spaceBase' })
+      for (const { x, z, r } of spaceBaseSolids(base)) this.walls.register({ x, z, radius: r, clearance: 0, category: 'spaceBase' })
+      for (const { x, z } of base.featured?.spots ?? []) this.built.register({ x, z, radius: 5, clearance: 0, category: 'pad' })
+    }
     for (const cave of data.caves ?? []) this.built.register({ x: cave.x, z: cave.z, radius: cave.clearRadius, clearance: 4, category: 'cave' })
   }
 
@@ -119,11 +130,14 @@ export class Arrival {
     return true
   }
 
-  /** How many metres of trunks, rocks and cliffs stand in the line from the start to a point. */
+  /** How many metres of trunks, rocks, cliffs and buildings stand in the line from the start to a point. */
   private hidden(x: number, z: number, room: number): number {
     const dx = wrapDelta(this.x, x, this.data.size), dz = wrapDelta(this.z, z, this.data.size), far = Math.sqrt(dx * dx + dz * dz)
     let solid = 0
-    for (let s = PATH; s < far - room; s += LOOK) if (!this.clear(this.x + dx * s / far, this.z + dz * s / far, .6)) solid += LOOK
+    for (let s = PATH; s < far - room; s += LOOK) {
+      const px = this.x + dx * s / far, pz = this.z + dz * s / far
+      if (!this.clear(px, pz, .6) || this.walls.overlaps(px, pz, .6)) solid += LOOK
+    }
     return solid
   }
 
