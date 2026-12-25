@@ -192,17 +192,68 @@ for (const lively of [false, true]) describe(`constant Zorb opening${lively ? ',
       expect(2 * v.zorb.target).toBeGreaterThan(roof)
     } finally { v.dispose(); h.world.free() }
   })
-  it('opens fully in a gap too narrow for it, and its centre stays between the walls (#1176)', () => {
+  it('opens fully in a gap too narrow for it, then eases to the room there is and grows back once there is more (#1176)', () => {
     params.set('zorb.morph', 1)
     const h = harness(), room = 4, v = createVehicle(h.game, h.terrain, 'buggy', new Vector3(0, 2, 0))
     // Thin shells, as the rocks are: past one, the same contact would push the ball on through.
-    for (const side of [-1, 1]) wall(h, side * room, -side)
+    const walls = [-1, 1].map(side => wall(h, side * room, -side))
+    const x = () => v.zorb.centre(new Vector3()).x
     try {
       v.isLocal = false; h.step(v, 100); v.input.zorb = true
-      for (let i = 0; i < 200; i++) { h.step(v); expect(Math.abs(v.zorb.centre(new Vector3()).x)).toBeLessThan(room) }
-      expect(room, 'the full ball does not fit').toBeLessThan(v.zorb.target)
-      expect(v.zorb.radius).toBeCloseTo(v.zorb.target, 4)
+      let full = -1, steps = 0
+      for (; steps < 500; steps++) {
+        h.step(v); expect(Math.abs(x())).toBeLessThan(room)
+        if (full < 0 && v.zorb.radius === v.zorb.target) full = steps
+        // The push that frees a jammed vehicle: full size on time, and held there before anything eases.
+        if (full >= 0 && steps <= full + Math.floor(0.4 / FIXED_DT)) expect(v.zorb.radius).toBe(v.zorb.target)
+      }
+      expect(full * FIXED_DT).toBeLessThan(Number(params.get('zorb.morphTime')!.value) + 0.1)
+      expect(v.zorb.radius, 'it fits between the walls').toBeLessThan(room + 0.05)
+      expect(v.zorb.radius, 'it takes the room there is').toBeGreaterThan(room - 0.1)
+      const at = v.zorb.centre(new Vector3()); h.step(v, 50)
+      expect(v.zorb.centre(new Vector3()).distanceTo(at), 'it lies still').toBeLessThan(0.01)
+      for (const w of walls) h.world.removeCollider(w, true)
+      h.step(v, 300)
+      expect(v.zorb.radius, 'resting on the ground, it still grows back').toBe(v.zorb.target)
+      expect(v.zorb.guarding).toBe(false)
     } finally { v.dispose(); h.world.free() }
+  })
+  it('never eases below the hull inside it (#1176)', () => {
+    params.set('zorb.morph', 1)
+    const h = harness(), v = createVehicle(h.game, h.terrain, 'buggy', new Vector3(0, 2, 0))
+    try {
+      v.isLocal = false; h.step(v, 100); v.input.zorb = true; h.step(v, 40)
+      for (const side of [-1, 1]) wall(h, side * 0.5, -side)
+      h.step(v, 600)
+      const c = v.zorb.centre(new Vector3())
+      for (let i = 0; i < v.body.numColliders(); i++) {
+        const hull = v.body.collider(i)
+        if (hull.isSensor() || hull.handle === v.zorb.collider!.handle) continue
+        // No part of the hull lies outside the ball, looked at from far away on every side.
+        for (let k = 0; k < 200; k++) {
+          const a = k * 2.399963, y = 1 - 2 * (k + 0.5) / 200, q = Math.sqrt(1 - y * y), d = new Vector3(Math.cos(a) * q, y, Math.sin(a) * q)
+          const t = hull.castRay(new RAPIER.Ray(c.clone().addScaledVector(d, 20), d.clone().negate()), 20, true)
+          if (t >= 0) expect(20 - t).toBeLessThan(v.zorb.radius + 1e-3)
+        }
+      }
+    } finally { v.dispose(); h.world.free() }
+  })
+  it("another player's copy of a wedged ball comes to the same size (#1176)", () => {
+    params.set('zorb.morph', 1)
+    const h = harness(), own = createVehicle(h.game, h.terrain, 'buggy', new Vector3(0, 2, 0))
+    const far = harness(), copy = createVehicle(far.game, far.terrain, 'buggy', new Vector3(0, 2, 0))
+    for (const side of [-1, 1]) { wall(h, side * 4, -side); wall(far, side * 4, -side) }
+    try {
+      own.isLocal = copy.isLocal = false; copy.zorb.followsRemotePose = true
+      h.step(own, 100); own.input.zorb = copy.input.zorb = true
+      for (let i = 0; i < 500; i++) {
+        h.step(own)
+        copy.body.setTranslation(own.body.translation(), true); copy.body.setRotation(own.body.rotation(), true); copy.body.setLinvel({ x: 0, y: 0, z: 0 }, true)
+        copy.fixedUpdate(FIXED_DT)
+      }
+      expect(own.zorb.radius).toBeLessThan(own.zorb.target)
+      expect(copy.zorb.radius).toBeCloseTo(own.zorb.radius, 1)
+    } finally { own.dispose(); copy.dispose(); h.world.free(); far.world.free() }
   })
   it.each([10, 30, 45, 60])('a ball turned along a rock %i degrees off keeps none of the speed its opening lent it (#1176)', degrees => {
     params.set('zorb.morph', 1)

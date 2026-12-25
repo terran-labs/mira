@@ -210,6 +210,12 @@ const FACE_ROUNDS = 4
 const FACE_MAX_STEP = 10
 /** Overlap, metres, under which a ball that has opened counts as clear of the rock: the solver's ordinary contact give. */
 const FACE_CLEAR = 0.02
+/** Seconds an open ball must overlap rock without a break before it eases, or be clear of it before the face guard stands down. */
+const FIT_WAIT = 0.5
+/** How fast a ball wedged at full size eases to the room there is, and grows back once there is more, m/s of radius. */
+const FIT_SPEED = 0.6
+/** Room an eased ball must have beyond its size before it grows, metres, so that it never shrinks and grows in turn. */
+const FIT_ROOM = 0.1
 /** How far the shield swells at the peak of a hop's pulse, as a fraction of the radius. */
 const PULSE_SWELL = 0.12
 /** Rate per second the swell eases back. */
@@ -252,6 +258,7 @@ const BALL_GROUPS = groups(GROUP_VEHICLE, GROUP_ALL)
 const ZERO_ROTATION = { x: 0, y: 0, z: 0, w: 1 }
 type ZorbSupport = { gap: number; up: number; nx: number; nz: number; liquid: boolean }
 const tmpV = new THREE.Vector3()
+const tmpHullQ = new THREE.Quaternion()
 const scratchVec = { x: 0, y: 0, z: 0 }
 const supportOut: ZorbSupport = { gap: 0, up: 1, nx: 0, nz: 0, liquid: false }
 const skimFlow = { x: 0, z: 0 }
@@ -443,8 +450,15 @@ export class ZorbBall {
   /** Velocity lent for just one growing step. Keep the vehicle's own motion when returning it. */
   private readonly openingPush = new THREE.Vector3()
   private openingBaseSpeed = 0
-  /** From the start of an opening until the open ball no longer overlaps rock: `keepOutside` watches every step. */
+  /** From the start of an opening until the ball has stood open and clear of rock for `FIT_WAIT`: `keepOutside` watches every step. */
   guarding = false
+  /** The open ball stands under full size, because the rock leaves no room for more (see `fitRock`). */
+  eased = false
+  /** Seconds the open ball has overlapped rock, and has been clear of it, without a break. */
+  private wedgedFor = 0
+  private clearFor = 0
+  /** Radius that still holds the whole hull, measured when a ball first eases. */
+  private hullRadius = 0
   /** Steps in which `keepOutside` put the centre back. Zero in ordinary play. */
   faceGuardHits = 0
   private readonly guardTo = new THREE.Vector3()
@@ -660,9 +674,64 @@ export class ZorbBall {
         this.faceGuardHits++
       }
     }
-    // The opening is over and the ball is clear. The classic opening has no morph: its size says when it is over.
-    if (!met && this.morphDir === 0 && Math.abs(this.radius - this.target) < 0.01 && this.isClear(to)) this.guarding = false
     return met
+  }
+
+  /**
+   * Once per step while the guard watches an open ball. A ball left at full size in a gap too small for it
+   * is pushed for ever: it shakes, or creeps on into the rock (#1176). The opening keeps its size, its rate
+   * and its push, which free a jammed vehicle. A ball still wedged `FIT_WAIT` later eases down to the room
+   * there is, never smaller than its hull, and grows back when there is more. The size follows from the pose
+   * and the rock alone, so another player's copy of the ball comes to the same one by itself.
+   */
+  private fitRock(dt: number, terrain?: ZorbLiquidTerrain): void {
+    // The classic opening has no morph: its size says when it is over.
+    if (!this.guarding || this.morphDir !== 0 || (!this.eased && this.radius !== this.target)) { this.wedgedFor = this.clearFor = 0; return }
+    const centre = this.centre(this.guardTo)
+    if (!this.isClear(centre, this.radius)) {
+      this.clearFor = 0
+      this.wedgedFor += dt
+      if (this.wedgedFor >= FIT_WAIT || this.eased) this.ease(centre, dt)
+      return
+    }
+    this.wedgedFor = 0
+    if (this.eased) { this.regrow(centre, dt, terrain); return }
+    this.clearFor += dt
+    if (this.clearFor >= FIT_WAIT) this.guarding = false
+  }
+
+  private ease(centre: THREE.Vector3, dt: number): void {
+    if (!this.eased) { this.eased = true; this.hullRadius = this.hullReach(centre) }
+    this.radius = Math.min(this.radius, Math.max(MIN_RADIUS, this.hullRadius, this.radius - FIT_SPEED * dt))
+    this.collider!.setRadius(this.radius)
+  }
+
+  /** Grow only into room for `FIT_ROOM` more. What the ball rests on is no obstacle: the test ball stands on it, as a growing ball does. */
+  private regrow(centre: THREE.Vector3, dt: number, terrain?: ZorbLiquidTerrain): void {
+    const tried = Math.min(this.target, this.radius + FIT_ROOM), support = this.support(tried, terrain)
+    if (support && support.gap < tried) centre.y += (tried - support.gap) / support.up
+    if (!this.isClear(centre, tried)) return
+    this.radius = Math.min(this.target, this.radius + FIT_SPEED * dt)
+    this.collider!.setRadius(this.radius)
+    if (this.radius === this.target) this.eased = false
+  }
+
+  /** Distance from the ball's centre to the farthest point of the vehicle's own solid shapes. */
+  private hullReach(centre: THREE.Vector3): number {
+    let reach = 0
+    for (let i = 0; i < this.body.numColliders(); i++) {
+      const c = this.body.collider(i)
+      if (c.isSensor() || c.handle === this.collider!.handle) continue
+      const at = c.translation(), turn = c.rotation(), shape = c.shape as { halfExtents?: RAPIER.Vector; vertices?: Float32Array; radius?: number; halfHeight?: number }
+      const far = (x: number, y: number, z: number, round = 0) => {
+        reach = Math.max(reach, this.guardStep.set(x, y, z).applyQuaternion(tmpHullQ.set(turn.x, turn.y, turn.z, turn.w)).add(at as THREE.Vector3).distanceTo(centre) + round)
+      }
+      const { halfExtents: h, vertices: v } = shape
+      if (h) for (let k = 0; k < 8; k++) far(k & 1 ? h.x : -h.x, k & 2 ? h.y : -h.y, k & 4 ? h.z : -h.z)
+      else if (v) for (let k = 0; k + 2 < v.length; k += 3) far(v[k], v[k + 1], v[k + 2])
+      else for (const end of [-1, 1]) far(0, end * (shape.halfHeight ?? 0), 0, shape.radius ?? 0)
+    }
+    return reach
   }
 
   /** The first rock face met from the front on the way from `at` along `move`, with its distance; none is null. */
@@ -686,10 +755,10 @@ export class ZorbBall {
     return null
   }
 
-  /** Whether the ball at `centre` overlaps no rock beyond the solver's ordinary give. */
-  private isClear(centre: THREE.Vector3): boolean {
+  /** Whether a ball of `radius` at `centre` overlaps no rock beyond the solver's ordinary give. */
+  private isClear(centre: THREE.Vector3, radius: number): boolean {
     let clear = true
-    this.openingProbe.radius = Math.max(MIN_RADIUS, this.radius)
+    this.openingProbe.radius = Math.max(MIN_RADIUS, radius)
     this.world.intersectionsWithShape(centre, ZERO_ROTATION, this.openingProbe, collider => {
       const contact = collider.contactShape(this.openingProbe, centre, ZERO_ROTATION, 0)
       if (contact && contact.distance < -FACE_CLEAR) clear = false
@@ -830,7 +899,7 @@ export class ZorbBall {
       this.carried = false
       return
     }
-    if (!on) this.releaseOpeningCarry()
+    if (!on) { this.releaseOpeningCarry(); this.eased = false }
     this.on = on
     const fast = zorbMorph.value > 0
     // Keep an opening's law and duration through a live settings change. Sampling a
@@ -894,7 +963,10 @@ export class ZorbBall {
       return
     }
     const offset = this.camOffset()
-    this.target = zorbRadius(zorbSize.value, Number.isFinite(offset) ? offset : ZORB_DEFAULT_CAM_OFFSET)
+    const size = zorbRadius(zorbSize.value, Number.isFinite(offset) ? offset : ZORB_DEFAULT_CAM_OFFSET)
+    // A new size asked for is a new opening, with its full push.
+    if (size !== this.target) this.eased = false
+    this.target = size
     this.shrinkSpeed = 0
     if (!this.collider) {
       // Vehicle.js 228-231: a fresh toggle restarts the scale from zero.
@@ -921,7 +993,7 @@ export class ZorbBall {
     // (.005 of radius).
     if (fast || this.linearOpening) {
       if (this.morphDir !== 1 || this.morphGoal !== this.target) {
-        if (this.radius !== this.target) this.beginMorph(1, this.target)
+        if (this.radius !== this.target && !this.eased) this.beginMorph(1, this.target)
         else if (this.morphDir !== 0) {
           this.morphDir = 0
           if (this.carried) { this.settling = this.morphGoal < this.morphFrom ? -1 : 1; this.settle() }
@@ -951,11 +1023,12 @@ export class ZorbBall {
         }
         this.collider.setRadius(Math.max(MIN_RADIUS, this.radius))
       } else this.carried = false
-    } else if (this.radius !== this.target) {
+    } else if (this.radius !== this.target && !this.eased) {
       this.radius += (this.target - this.radius) * Math.min(1, dt)
       if (Math.abs(this.radius - this.target) < 0.005) this.radius = this.target
       this.collider.setRadius(Math.max(MIN_RADIUS, this.radius))
     }
+    this.fitRock(dt, terrain)
     // Settings.js 1691: zorbPhysics.bounciness = zorbBounce, live. Below BOUNCE_FULL m/s the
     // restitution eases away, to none at BOUNCE_DEAD: the big bounces are untouched and the tail
     // of ever smaller ones ends after a handful instead of running on for half a minute.
@@ -1028,7 +1101,7 @@ export class ZorbBall {
 
   /** Returns whether it hopped. */
   private tryHop(): boolean {
-    if (this.hopCooldown > 0 || this.radius < this.target * 0.5) return false
+    if (this.hopCooldown > 0 || (this.radius < this.target * 0.5 && !this.eased)) return false
     if (!zorbAirHops.value && this.airborne()) return false
     this.hopCooldown = zorbHopCooldown.value
     this.hopPending = true
@@ -1371,6 +1444,8 @@ export class ZorbBall {
     }
     this.radius = 0
     this.guarding = false
+    this.eased = false
+    this.wedgedFor = this.clearFor = 0
     this.on = false
     this.hasVelocity = false
     this.masked = false
