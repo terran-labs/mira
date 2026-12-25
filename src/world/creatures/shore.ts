@@ -83,9 +83,6 @@ export function* drinkingPlaces(world: CreatureWorld, spec: GroupSpec, g: Creatu
   banks.sort((a, b) => distance(a) - distance(b))
   const options = members.map((m, i) => banks.flatMap(bank => stand(world, spec, bank, m, arriving, reach, i === 0) ?? []))
   const radii = members.map(m => m.spec.species.radius * m.spec.scale)
-  const gap = .2
-  const width = radii.reduce((sum, r) => sum + 2*r, 0) + gap*(members.length - 1)
-  const tried: DrinkingPlace[] = [], nearby: DrinkingPlace[][] = []
   for (const lead of options[0]) {
     const row = [lead]
     for (let i = 1; i < members.length; i++) {
@@ -94,23 +91,13 @@ export function* drinkingPlaces(world: CreatureWorld, spec: GroupSpec, g: Creatu
         const dx = p.x - lead.x, dz = p.z - lead.z
         const side = dz * lead.hx - dx * lead.hz, back = dx * lead.hx + dz * lead.hz
         if (Math.abs(side) > 4 || Math.abs(back) > .75 || p.hx * lead.hx + p.hz * lead.hz < .8) continue
-        if (row.some((q, j) => Math.abs((p.z - q.z) * lead.hx - (p.x - q.x) * lead.hz) < radii[i] + radii[j] + gap)) continue
+        if (row.some((q, j) => Math.abs((p.z - q.z) * lead.hx - (p.x - q.x) * lead.hz) < radii[i] + radii[j] + .2)) continue
         const value = side * side + back * back
         if (value < score) { score = value; best = p }
       }
       if (!best) break
       row.push(best)
     }
-    if (row.length !== members.length) continue
-    // One blocked approach can spend every walk trial on the same few
-    // metres of shore. Try another family-width first, keeping the closer
-    // rows in reserve for a lake with only a narrow strip of usable bank.
-    if (tried.some(p => (lead.x - p.x) ** 2 + (lead.z - p.z) ** 2 < width * width)) {
-      nearby.push(row)
-      continue
-    }
-    tried.push(lead)
-    yield row
+    if (row.length === members.length) yield row
   }
-  yield* nearby
 }

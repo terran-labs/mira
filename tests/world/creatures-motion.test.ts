@@ -2,13 +2,14 @@ import { expect, it } from 'vitest'
 import { CREATURE_ACTIVITIES, bodiesOverlap, planCreatures } from '../../src/world/creatures/plan'
 import { REACH, legReach, creatureHip, creaturePose, newCreaturePose } from '../../src/world/creatures/pose'
 import { SIERRA_DEER_FAMILY, homeIn } from '../../src/world/creatures/worldFauna/species'
-import { SIERRA_WORLDS, sierraWorld } from './sierraWorlds'
+import { SIERRA_WORLDS } from './sierraWorlds'
+import { deerWorld } from './deerWorld'
 
 // What a player would see as a bug: a deer that never leaves its spot, a hoof that skates or
 // hangs off a leg that cannot reach it, a body that jumps, an animal in the lake, or two
 // players looking at the same deer in different places.
-it.each(SIERRA_WORLDS)('walks the deer family over Sierra seed %i, revision %i, on planted hooves', (seed, revision) => {
-  const { world, ground, frame, pad, trees, rocks, inRock, water } = sierraWorld(seed, revision)
+it.each(SIERRA_WORLDS)('walks the deer family over Sierra seed %i, revision %i, on planted hooves', async (seed, revision) => {
+  const { world, ground, frame, pad, trees, rocks, inRock, water } = await deerWorld(seed, revision)
   // Every collider the terrain reports near the deer: trunks, solid erratics and shore boulders.
   expect(rocks.length, 'solid rocks to route round').toBeGreaterThan(0)
   const family = homeIn(frame, SIERRA_DEER_FAMILY)

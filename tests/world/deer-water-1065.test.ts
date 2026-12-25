@@ -7,11 +7,12 @@ import { expect, it } from 'vitest'
 import { planCreatures } from '../../src/world/creatures/plan'
 import { creaturePose, newCreaturePose } from '../../src/world/creatures/pose'
 import { SIERRA_DEER_FAMILY, homeIn, identityFaunaFrame } from '../../src/world/creatures/worldFauna/species'
-import { SIERRA_WORLDS, sierraWorld } from './sierraWorlds'
+import { SIERRA_WORLDS } from './sierraWorlds'
+import { deerWorld } from './deerWorld'
 
 // A family can appear to drink from dry grass, stand in the lake or jump between disconnected paths.
-it.each(SIERRA_WORLDS)('drinks over water on planted hooves, Sierra seed %i, revision %i', (seed, revision) => {
-  const { world, ground, frame, water } = sierraWorld(seed, revision)
+it.each(SIERRA_WORLDS)('drinks over water on planted hooves, Sierra seed %i, revision %i', async (seed, revision) => {
+  const { world, ground, frame, water } = await deerWorld(seed, revision)
   // A copied group must keep its reach when placed in the world.
   const plan = planCreatures(world, [homeIn(frame, { ...SIERRA_DEER_FAMILY })])
   const herd = plan.groups[0]
