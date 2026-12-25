@@ -27,14 +27,14 @@ type Point = { x: number; y: number; z: number }
 
 /**
  * Where a vehicle whose saved middle lies inside a rock stands instead: the nearest ground beside it
- * where the upright hull, facing `heading`, has no stone under it and stands `GAP` clear of trees and
- * the terrain's other solids. Null when the middle is outside every rock, which is nearly always: the
+ * where the upright hull, facing `heading`, has no stone under it and stands on dry land, `GAP` clear of
+ * trees and the terrain's other solids. Null when the middle is outside every rock, which is nearly always: the
  * caller then restores the pose it had, on a rock, against one or astride its edge.
  *
  * `seat(x, z)` is where the vehicle's origin rests on the open ground at a place on the map.
  */
 export function clearOfRocks(
-  body: RAPIER.RigidBody, terrain: Pick<Terrain, 'heightAt' | 'rocksNear' | 'forEachTreeSolidNear' | 'staticObstacles'>,
+  body: RAPIER.RigidBody, terrain: Pick<Terrain, 'heightAt' | 'liquidHeightAt' | 'rocksNear' | 'forEachTreeSolidNear' | 'staticObstacles'>,
   at: Point, heading: number, seat: (x: number, z: number) => Point,
 ): Point | null {
   if (!terrain.rocksNear || !Number.isFinite(at.x + at.y + at.z + heading)) return null
@@ -60,8 +60,9 @@ export function clearOfRocks(
     const ground = terrain.heightAt(x, z) + SHOWS
     return rocks.some(rock => rock.topAt(x, z) > ground)
   }
-  const open = (x: number, z: number, of: readonly Outline[]): boolean => {
-    if (stoneAt(x, z)) return false
+  const wet = (x: number, z: number): boolean => (terrain.liquidHeightAt?.(x, z) ?? -Infinity) > terrain.heightAt(x, z)
+  const open = (x: number, z: number, of: readonly Outline[], dry: boolean): boolean => {
+    if (stoneAt(x, z) || dry && wet(x, z)) return false
     for (const o of of) if (hullGap(x, z, fx, fz, halfLength, halfWidth, o) < GAP) return false
     for (let i = 0; i <= rows; i++) for (let j = 0; j <= columns; j++) {
       const u = (2 * i / rows - 1) * long, v = (2 * j / columns - 1) * wide
@@ -69,13 +70,13 @@ export function clearOfRocks(
     }
     return true
   }
-  const search = (of: readonly Outline[]): Point | null => {
+  const search = (of: readonly Outline[], dry: boolean): Point | null => {
     for (let move = STEP; move <= MOVE_MOST; move += STEP) for (let way = 0; way < WAYS; way++) {
       const a = heading + way / WAYS * Math.PI * 2, x = at.x - Math.sin(a) * move, z = at.z - Math.cos(a) * move
-      if (open(x, z, of)) return seat(x, z)
+      if (open(x, z, of, dry)) return seat(x, z)
     }
     return null
   }
-  // Clear of everything; where trees and piers leave no room for that, clear of the rocks.
-  return search(about) ?? search([])
+  // Dry and clear of everything; where water, trees and piers leave no room for that, clear of the rocks.
+  return search(about, true) ?? search([], false)
 }
