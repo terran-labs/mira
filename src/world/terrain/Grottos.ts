@@ -7,7 +7,8 @@ import { mushroomBendNode } from './mushroomBendNode'
 import { forestOccupancy } from './forest'
 import { structuralOccupancy, SceneryOccupancy, type Footprint } from './sceneryOccupancy'
 import { SceneryCatalog } from './sceneryCatalog'
-import { mushroomStack, seatFamily, type PlantSpace } from './plantSpace'
+import { mushroomStack, seatFamilySteps, type PlantSpace } from './plantSpace'
+import { drain, type SliceStep } from '../../core/sliced'
 import { canopySpace } from './plantOrder'
 /**
  * Mushroom grottos on land (#37; the owner, 3 December 2026: keep the procedural mushroom
@@ -122,13 +123,17 @@ const TABLE_SCALES = [2.5, 1.9, 1.5] as const
  * and `wet(x, z)` whether liquid lies there: no mushroom is planted in liquid or within
  * 1.2 m above its line.
  */
-export function buildGrottoLayout(
+export function buildGrottoLayout(...args: Parameters<typeof grottoLayoutSteps>): GrottoSite[] {
+  return drain(grottoLayoutSteps(...args))
+}
+
+export function* grottoLayoutSteps(
   data: TerrainData, heightAt: (x: number, z: number) => number, slopeAt: (x: number, z: number) => number,
   liquidTop: (x: number, z: number) => number, wet: (x: number, z: number) => boolean,
   treatment: number, seed: number, density: number,
   /** A mushroom that cuts through a taller plant first looks for room within its stand. */
   higher?: PlantSpace,
-): GrottoSite[] {
+): Generator<SliceStep, GrottoSite[]> {
   const sites: GrottoSite[] = []
   if (!(treatment >= 1) || !hasMarineEcosystem(data)) return sites
   // Airless Moon (look 7, #478) and barren Mars (look 9, #485): never spawn mushroom grottos.
@@ -151,6 +156,7 @@ export function buildGrottoLayout(
     return data.roadDist[iz * data.resolution + ix]
   }
   for (let k = 0; k < 900 && sites.length < want; k++) {
+    if (k % 48 === 0) yield
     const h = hash2(k, 61, base), g = hash2(k, 67, base)
     const x = (unit(h, 0) - 0.5) * data.size * 0.96, z = (unit(h, 11) - 0.5) * data.size * 0.96
     const y = heightAt(x, z)
@@ -249,7 +255,7 @@ export function buildGrottoLayout(
       const stackOf = (p: GrottoPlant) => mushroomStack(site.style, p, data.seed, build.girth, build.tall)
       let extent = 0
       for (const p of planted) extent = Math.max(extent, Math.hypot(wrap(p.x - site.x), wrap(p.z - site.z)))
-      site.plants = seatFamily(planted, higher, stackOf,
+      site.plants = yield* seatFamilySteps(planted, higher, stackOf,
         (plant, px, pz) => {
           const py = heightAt(px, pz)
           if (!dry(px, pz, py) || Math.hypot(wrap(px - site.x), wrap(pz - site.z)) > extent) return null
@@ -483,6 +489,8 @@ export class Grottos implements System {
     private readonly liquidTop: (x: number, z: number) => number,
     private readonly wet: (x: number, z: number) => boolean,
     private readonly lazyStands = false,
+    private readonly canopy?: () => PlantSpace | undefined,
+    defer = false,
   ) {
     this.group.name = 'grottos'
     this.material.name = 'grotto-mushrooms'
@@ -737,7 +745,7 @@ export class Grottos implements System {
     Object.assign(this.material, { stationaryPositionHistory: pattern.w.greaterThan(0) })
     applyCurve(this.material, 'instance')
     scene.add(this.group)
-    this.rebuild()
+    if (!defer) this.rebuild()
   }
 
   setDrawDistance(metres: number): void { this.drawDistance = Math.max(200, Math.min(effectiveSubsystemCeiling(900), metres)) }
@@ -821,9 +829,13 @@ export class Grottos implements System {
   private rebuilding = false
   /** The terrain or a grotto setting changed: plant for the world as it is now. */
   rebuild(): void {
+    drain(this.rebuildSteps())
+  }
+
+  *rebuildSteps(): Generator<SliceStep, void> {
     if (this.rebuilding) return
     this.rebuilding = true
-    try { this.plant() } finally { this.rebuilding = false }
+    try { yield* this.plant() } finally { this.rebuilding = false }
   }
 
   /** Lazily build InstancedMesh LODs `builtMaxLod + 1 .. targetMaxLod` for one stand (#151). */
@@ -970,7 +982,7 @@ export class Grottos implements System {
     this.unbuiltPhysicsCount++
   }
 
-  private plant(): void {
+  private *plant(): Generator<SliceStep, void> {
     this.clear()
     this.recordBuiltSettings()
     this.syncX = this.syncZ = NaN
@@ -980,11 +992,12 @@ export class Grottos implements System {
     // The shapes are the seed's; their paint is not in them, so a change of planet alone keeps them.
     if (data.seed !== this.builtSeed) { for (const g of this.geometries.values()) g.dispose(); this.geometries.clear(); this.profiles.clear(); this.builtSeed = data.seed }
     const n = new THREE.Vector3()
-    this.sites = buildGrottoLayout(
+    this.sites = yield* grottoLayoutSteps(
       data, (x, z) => this.sampler.heightAt(x, z), (x, z) => 1 - this.sampler.normalAt(x, z, n).y,
       this.liquidTop, this.wet, treatment, worldGrottoSeed.value, worldGrottoDensity.value,
-      canopySpace(data, seaLevel(), { sampler: this.sampler, liquid: this.liquidTop, wet: this.wet }),
+      this.canopy?.() ?? canopySpace(data, seaLevel(), { sampler: this.sampler, liquid: this.liquidTop, wet: this.wet }),
     )
+    yield
     if (!this.sites.length) { this.group.visible = false; return }
     this.footprints = new SceneryOccupancy(data.size)
     const flex = scenerySpringPhysics.value > 0 && this.builtUpgrade > 0

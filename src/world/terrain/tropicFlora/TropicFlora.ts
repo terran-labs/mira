@@ -19,7 +19,9 @@ import {
 } from '../astraFloraPhysics'
 import type { HeightSampler } from '../sampler'
 import { worldSeaKind } from '../settings'
-import { buildTropicFloraLayout, hasLagoonDepth, type TropicFloraLayout } from './tropicLayout'
+import { drain, type SliceStep } from '../../../core/sliced'
+import { PlantSpace } from '../plantSpace'
+import { tropicLayoutSteps, hasLagoonDepth, type TropicFloraLayout } from './tropicLayout'
 import {
   createTropicAtlasTexture,
   createTropicLandMaterial,
@@ -220,10 +222,30 @@ export class TropicFlora implements System {
     return (((cz % n) + n) % n) * n + (((cx % n) + n) % n)
   }
 
+  // The mushrooms need the canopy before the renderer warms up. Give both consumers
+  // one plan, tied to this ground and water level, independent of graphics quality.
+  private planting?: { data: HeightSampler['data']; sea: number; space: PlantSpace; layout: TropicFloraLayout }
+
+  *planSteps(): Generator<SliceStep, void> {
+    const data = this.ground.data, sea = seaLevel()
+    if (this.planting?.data === data && this.planting.sea === sea) return
+    this.planting = undefined
+    if (Math.round(data.settings.look) !== ARCHIPELAGO_LOOK) return
+    const space = new PlantSpace(data.size)
+    const layout = yield* tropicLayoutSteps(data, sea, 1, false, { space })
+    if (this.ground.data === data && seaLevel() === sea) this.planting = { data, sea, space, layout }
+  }
+
+  canopySpace(): PlantSpace | undefined {
+    drain(this.planSteps())
+    return this.planting?.space
+  }
+
   private populateLayout() {
     this.layoutPending = false
     this.layoutSea = seaLevel()
-    this.layout = buildTropicFloraLayout(this.ground.data, this.layoutSea, 1, false)
+    drain(this.planSteps())
+    this.layout = this.planting?.layout ?? empty()
     const size = this.ground.data.size
     const half = size * 0.5
     this.cellsPerSide = Math.max(1, Math.round(size / CELL))

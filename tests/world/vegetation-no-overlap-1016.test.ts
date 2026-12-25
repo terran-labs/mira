@@ -17,7 +17,6 @@ import { snapSeaLevel } from '../../src/world/seaLevel'
 import { buildGrottoLayout, type GrottoSite } from '../../src/world/terrain/Grottos'
 import { GROTTO_SPECIES } from '../../src/world/terrain/grottoSpecies'
 import type { TerrainData } from '../../src/world/terrain/generate'
-import { canopySpace } from '../../src/world/terrain/plantOrder'
 import {
   CROWN_ENTRY, CROWN_SHARE, PlantSpace, SLIDE_MAX, mushroomStack, plantStack, profileFrom, roomsCut, seat, seatFamily, seatInOrder, stacksClash, type PlantStack,
 } from '../../src/world/terrain/plantSpace'
@@ -90,6 +89,19 @@ describe('a plant\'s room (plantSpace.ts)', () => {
     expect(seat(space, { x: -0.6, z: 0 }, stackOf)).toBeNull()
   })
 
+  it('only tries a seeded fallback when a chime has no room along the three ordinary turns', () => {
+    const space = new PlantSpace(WORLD)
+    space.stand(plantStack(pole, 'tree', at(0, 0)))
+    const chime = at(.6, 0)
+    const stack = (p: typeof chime) => plantStack(pole, 'chime', p)
+    const moved = (p: typeof chime, x: number, z: number) => x < -1 ? { ...p, x, z } : null
+    expect(seat(space, chime, stack, { moved })).toBeNull()
+    const kept = seat(space, chime, stack, { moved, fallbackHeading: p => p.yaw })
+    expect(kept).not.toBeNull()
+    expect(Math.hypot(kept!.x - chime.x, kept!.z)).toBeLessThanOrEqual(SLIDE_MAX)
+    expect(stacksClash(stack(kept!), plantStack(pole, 'tree', at(0, 0)), WORLD)).toBe(false)
+  })
+
   it('keeps the original place of a clear neighbour planted after the clashing pair', () => {
     const plants = [{ kind: 'tree', x: 0, z: 0 }, { kind: 'fern', x: .6, z: 0 }, { kind: 'flower', x: 1.8, z: 0 }]
     const stack = (p: typeof plants[number]) => plantStack(pole, p.kind, at(p.x, p.z))
@@ -154,10 +166,11 @@ function tropic(seed: number, filtered: boolean): World {
   const sampler = new HeightSampler(data)
   const normal = { x: 0, y: 1, z: 0 }
   const height = (x: number, z: number) => sampler.heightAt(x, z)
-  const layout = buildTropicFloraLayout(data, 0, 1, false, { unfiltered: !filtered, canopyOnly: true })
+  const space = filtered ? new PlantSpace(data.size) : undefined
+  const layout = buildTropicFloraLayout(data, 0, 1, false, { unfiltered: !filtered, canopyOnly: true, space })
   const sites = buildGrottoLayout(
     data, height, (x, z) => 1 - sampler.normalAt(x, z, normal).y, () => 0, (x, z) => height(x, z) < 0, 1, 0, 1,
-    filtered ? canopySpace(data, 0) : undefined,
+    space,
   )
   const mushrooms = sites.flatMap(site => site.plants.map(p =>
     mushroomStack(site.style, p, data.seed, GROTTO_SPECIES[site.species].girth, GROTTO_SPECIES[site.species].tall)))

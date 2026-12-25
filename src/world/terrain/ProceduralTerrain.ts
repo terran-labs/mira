@@ -833,7 +833,13 @@ export class ProceduralTerrain implements Terrain {
     yield
     this.tropicFlora = game.add(new TropicFlora(game.scene, this.sampler, game.camera, () => game.renderer, game.world), 'Tropic flora')
     yield
-    this.grottos = game.add(new Grottos(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null, true), 'Grottos')
+    yield* this.tropicFlora.planSteps()
+    yield
+    this.grottos = new Grottos(game.scene, game.world, this.sampler, game.camera,
+      (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null, true,
+      () => this.tropicFlora.canopySpace(), true)
+    yield* this.grottos.rebuildSteps()
+    game.add(this.grottos, 'Grottos')
     yield
     this.mireFlora = game.add(new MireFlora(game.scene, this.sampler, game.camera,
       isFloraActive, () => this.grottos.layout(),
@@ -1721,8 +1727,9 @@ export class ProceduralTerrain implements Terrain {
       this.rtin.rebuild()
       this.buildSkyAccess()
       this.cascadeFerns.rebuild()
+      yield* this.tropicFlora.planSteps()
       this.tropicFlora.rebuild()
-      this.grottos.rebuild()
+      yield* this.grottos.rebuildSteps()
       this.mireFlora.rebuild()
       this.starBlooms = undefined
       this.biomeFlora.rebuild()

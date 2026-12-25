@@ -1,3 +1,4 @@
+import { drain, type SliceStep } from '../../../core/sliced'
 import { ARCHIPELAGO_LOOK, placeSurfBreaks } from '../../../../shared/water/surfBreaks'
 import { wrapDelta } from '../../../../shared/wrap'
 import { nearCavern } from '../caves/cavernLayout'
@@ -12,7 +13,7 @@ import { arrivalGroundOf } from '../spawn'
 import { buildSpaceCrabColonies } from '../SpaceCrabs'
 import { sampleGrid } from '../surface'
 import { spaceBaseDiscs } from '../../architecture/baseFootprint'
-import { PlantSpace, kindProfile, landKinds, plantStack, seatInOrder, stemSpacing, type PlantStack, type Slide } from '../plantSpace'
+import { PlantSpace, kindProfile, landKinds, plantStack, seatSteps, stemSpacing, type PlantStack, type Slide } from '../plantSpace'
 
 export type TropicCanopyKind = 'sunscroll' | 'cathedral-fig'
 export type TropicLagoonKind = 'tidewheel' | 'moonfire'
@@ -64,22 +65,6 @@ export function tropicCanopyStack(site: TropicCanopySite): PlantStack {
   )
 }
 
-/**
- * The canopy trees left standing once no two kinds cut through each other (issue 1016), in their
- * planted order. Figs are seated first and Sunscrolls after them, each against everything already
- * in `space`. A tree that clashes slides clear if `slide` lets it and is dropped if
- * it cannot; no other tree moves. `space` is left holding the survivors, for the kinds that yield
- * to the canopy.
- */
-export function standingTropicCanopy(
-  canopy: readonly TropicCanopySite[],
-  worldSize: number,
-  space = new PlantSpace(worldSize),
-  slide?: Slide<TropicCanopySite>,
-): TropicCanopySite[] {
-  return seatInOrder(canopy, landKinds.tropic, site => site.kind, tropicCanopyStack, space, slide)
-}
-
 /** Extract a uniform [0, 1) float from the low 16 bits of a hash (safe after right-shifting). */
 const frac16 = (bits: number): number => (bits & 0xffff) / 65536
 
@@ -96,7 +81,11 @@ export const MAX_TROPIC_LAGOON = 420
  * Compute deterministic Tropic land groves and sheltered lagoon lotus/lily pad gardens.
  * Returns empty immediately on non-Tropic or dry worlds.
  */
-export function buildTropicFloraLayout(
+export function buildTropicFloraLayout(...args: Parameters<typeof tropicLayoutSteps>): TropicFloraLayout {
+  return drain(tropicLayoutSteps(...args))
+}
+
+export function* tropicLayoutSteps(
   data: TerrainData,
   sea = 0,
   seaKind = 1,
@@ -107,7 +96,7 @@ export function buildTropicFloraLayout(
    * `space` is the plants already standing; the surviving canopy is seated into it.
    */
   options: { unfiltered?: boolean; canopyOnly?: boolean; space?: PlantSpace } = {},
-): TropicFloraLayout {
+): Generator<SliceStep, TropicFloraLayout> {
   const empty: TropicFloraLayout = { canopy: [], lagoon: [], coveCount: 0, openCorridorShare: 1, canopyPlanned: 0 }
   if (
     Math.round(data.settings.look) !== ARCHIPELAGO_LOOK ||
@@ -133,7 +122,9 @@ export function buildTropicFloraLayout(
   }
 
   // Reserve beach space-crab colonies and their routes (#707)
+  yield
   const crabs = buildSpaceCrabColonies(data, sea, seaKind)
+  yield
   for (const seed of crabs.seeds) {
     occ.register({ x: seed.homeX, z: seed.homeZ, radius: 4, clearance: TROPIC_CRAB_CLEAR, category: 'crab' })
   }
@@ -209,6 +200,7 @@ export function buildTropicFloraLayout(
   const candidates: { cx: number; cz: number; d2: number; h: number }[] = []
 
   for (let cz = 0; cz < cells; cz++) {
+    if (cz % 4 === 0) yield
     for (let cx = 0; cx < cells; cx++) {
       const h = hash2(cx, cz, gridSeed)
       const x = -half + (cx + 0.16 + 0.68 * frac16(h)) * cell
@@ -222,9 +214,11 @@ export function buildTropicFloraLayout(
   }
 
   // Deterministic radial priority: nearest islands first, tie-broken by hash
+  yield
   candidates.sort((a, b) => a.d2 - b.d2 || a.h - b.h)
 
   for (let idx = 0; idx < candidates.length && canopy.length < MAX_TROPIC_CANOPY; idx++) {
+    if (idx % 48 === 0) yield
     const c = candidates[idx]
     const h = c.h
     const h2 = hash2(c.cx, c.cz, gridSeed + 13)
@@ -271,7 +265,11 @@ export function buildTropicFloraLayout(
   // no closer to any other canopy tree than the layout's own spacing.
   let standing = canopy
   if (!options.unfiltered) {
-    const stems = stemSpacing(canopy, worldSize, spacingOf, 4.5)
+    const stems = stemSpacing<TropicCanopySite>([], worldSize, spacingOf, 4.5)
+    for (let i = 0; i < canopy.length; i++) {
+      if (i % 64 === 0) yield
+      stems.accepted(canopy[i])
+    }
     const slide: Slide<TropicCanopySite> = {
       accepted: stems.accepted,
       moved(site, x, z) {
@@ -282,7 +280,8 @@ export function buildTropicFloraLayout(
         return { ...site, x, y: y - 0.12, z }
       },
     }
-    standing = standingTropicCanopy(canopy, worldSize, options.space, slide)
+    standing = yield* seatSteps(canopy, landKinds.tropic, site => site.kind, tropicCanopyStack,
+      options.space ?? new PlantSpace(worldSize), slide)
   }
   const openShare = eligibleLandCells > 0 ? 1 - plantedLandCells / eligibleLandCells : 1
   if (options.canopyOnly) return { canopy: standing, lagoon: [], coveCount: 0, openCorridorShare: openShare, canopyPlanned }
@@ -292,7 +291,9 @@ export function buildTropicFloraLayout(
   //    Sheltered shallow turquoise coves, clear of surf breaks, spawn pads, and sea caves
   // ---------------------------------------------------------------------------
   const lagoon: TropicLagoonSite[] = []
+  yield
   const surfBreaks = placeSurfBreaks(data, sea)
+  yield
   const coveOcc = new SceneryOccupancy(worldSize)
   const lagoonOcc = new SceneryOccupancy(worldSize)
   const coveSeed = subSeed(data.seed, 8041)
@@ -343,6 +344,7 @@ export function buildTropicFloraLayout(
 
   const coveCandidates: { x: number; z: number; d2: number; h: number }[] = []
   for (let cz = 0; cz < coveCells; cz++) {
+    if (cz % 8 === 0) yield
     for (let cx = 0; cx < coveCells; cx++) {
       const h = hash2(cx, cz, coveSeed)
       const x = -half + (cx + 0.2 + 0.6 * frac16(h)) * coveCell
@@ -364,6 +366,7 @@ export function buildTropicFloraLayout(
     i < coveCandidates.length && coveCount < MAX_TROPIC_COVES && lagoon.length < MAX_TROPIC_LAGOON;
     i++
   ) {
+    if (i % 4 === 0) yield
     const c = coveCandidates[i]
     const { x, z, h } = c
     if (coveOcc.overlaps(x, z, 22, 0)) continue

@@ -183,6 +183,8 @@ export interface Slide<P> {
   moved(plant: P, x: number, z: number): P | null
   /** Reserve the new position for later plants of this kind. */
   accepted?(plant: P): void
+  /** Start the last search from a plant's own seeded heading. Undefined keeps the three normal turns. */
+  fallbackHeading?(plant: P): number | undefined
   /** Maximum distance, defaulting to SLIDE_MAX. */
   limit?: number
 }
@@ -208,17 +210,31 @@ export function seat<P extends { x: number; z: number }>(
   const length = Math.hypot(ax, az)
   if (length > 1e-6) { ax /= length; az /= length } else { ax = 1; az = 0 }
   const limit = slide.limit ?? SLIDE_MAX
+  const attempt = (dx: number, dz: number, t: number) => {
+    const next = slide.moved(plant, wrapCoord(plant.x + dx * t, size), wrapCoord(plant.z + dz * t, size))
+    if (!next) return null
+    const moved = stackOf(next)
+    if (!space.mayStand(moved)) return null
+    slide.accepted?.(next)
+    if (stand) space.stand(moved)
+    return next
+  }
   for (const turn of SLIDE_TURNS) {
     const cos = Math.cos(turn), sin = Math.sin(turn)
     const dx = ax * cos - az * sin, dz = ax * sin + az * cos
     for (let t = SLIDE_STEP; t <= limit + 1e-9; t += SLIDE_STEP) {
-      const next = slide.moved(plant, wrapCoord(plant.x + dx * t, size), wrapCoord(plant.z + dz * t, size))
-      if (!next) continue
-      const moved = stackOf(next)
-      if (!space.mayStand(moved)) continue
-      slide.accepted?.(next)
-      if (stand) space.stand(moved)
-      return next
+      const next = attempt(dx, dz, t)
+      if (next) return next
+    }
+  }
+  const heading = slide.fallbackHeading?.(plant)
+  if (heading === undefined) return null
+  const first = Math.floor(heading * spokes.length / (2 * Math.PI))
+  for (let t = SLIDE_STEP; t <= limit + 1e-9; t += SLIDE_STEP) {
+    for (let i = 0; i < spokes.length; i++) {
+      const [dx, dz] = spokes[(first + i) % spokes.length]
+      const next = attempt(dx, dz, t)
+      if (next) return next
     }
   }
   return null
@@ -242,6 +258,15 @@ export function seatFamily<P extends { x: number; z: number }>(
   tooClose: (plant: P, x: number, z: number, other: P) => boolean,
   limit = SLIDE_MAX,
 ): P[] {
+  return drain(seatFamilySteps(planted, space, stackOf, onGround, tooClose, limit))
+}
+
+export function* seatFamilySteps<P extends { x: number; z: number }>(
+  planted: readonly P[], space: PlantSpace, stackOf: (plant: P) => PlantStack,
+  onGround: (plant: P, x: number, z: number) => P | null,
+  tooClose: (plant: P, x: number, z: number, other: P) => boolean,
+  limit: number,
+): Generator<SliceStep, P[]> {
   const size = space.worldSize
   const standing: P[] = []
   for (let i = 0; i < planted.length; i++) {
@@ -255,6 +280,7 @@ export function seatFamily<P extends { x: number; z: number }>(
     const clear = others.map(stackOf).filter(other => !roomsCut(own, other, size))
     let best: P | undefined
     rings: for (let step = 1; step <= 44 && step * SLIDE_STEP <= limit + 1e-9; step++) {
+      if (step % 2 === 1) yield
       const distance = step * SLIDE_STEP
       for (const [dx, dz] of spokes) {
         const x = wrapCoord(plant.x + dx * distance, size)

@@ -507,6 +507,8 @@ export function* glacialFloraPlanSteps(sampler: HeightSampler, options: PlanOpti
   }
   const slide: Slide<PlacedGlacialPlant> = {
     accepted: stems.accepted,
+    // The chime's own seeded rotation chooses the starting spoke. No shared dice.
+    fallbackHeading: p => p.kind === 'chimes' ? p.yaw : undefined,
     moved(p, x, z) {
       const tree = p.kind === 'bristlecone', bell = p.kind === 'chimes'
       if ((groves || !bell) && x * x + z * z > reachSq) return null
