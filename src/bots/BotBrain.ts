@@ -898,6 +898,12 @@ export class BotBrain implements System {
     }
   }
   private isGone(v: Vehicle): boolean { return !v.body.isValid() || v === this.vehicle }
+  /** Drive to a place the ordinary way, round whatever stands between, and stay there. Needs a mind. `fresh`: a new trip. */
+  driveTo(dt: number, input: InputState, to: { x: number; y: number; z: number }, radius: number, seconds: number, fresh: boolean): void {
+    if (fresh || this.mind!.activity.kind !== 'hold') this.mind!.hold({ x: to.x, y: to.y, z: to.z }, radius, seconds)
+    this.mood = 'roam'; this.roam(dt, input, this.vehicle.body.translation())
+  }
+
   /** Act on the directive. True when it has driven this step; false to carry on as usual. */
   private steerByDirective(dt: number, input: InputState): boolean {
     const d = this.directive!, mind = this.mind!
@@ -918,8 +924,7 @@ export class BotBrain implements System {
         input.brakes = true
         return true
       case 'goto':
-        if (fresh || mind.activity.kind !== 'hold') mind.hold({ x: d.x, y: d.y, z: d.z }, d.radius, left)
-        this.mood = 'roam'; this.roam(dt, input, here)
+        this.driveTo(dt, input, d, d.radius, left, fresh)
         return true
       case 'avoid':
         if (fresh || mind.activity.kind !== 'flee') mind.flee(d.threat, left)
