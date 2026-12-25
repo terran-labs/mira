@@ -28,14 +28,14 @@ afterEach(() => {
   for (const [id,value] of saved) params.set(id,value)
 })
 
-function build(sampler: HeightSampler, mobile: boolean) {
+function build(sampler: HeightSampler, mobile: boolean, liquidHeightAt: (x:number,z:number)=>number = () => 0) {
   params.set(qualityLevel.def.id,mobile ? 2 : 4)
   params.set(qualityProfile.def.id,mobile ? 1 : 2)
   const scene = new T.Scene(), camera = new T.PerspectiveCamera()
   camera.position.set(mobile ? 32 : -76,5,mobile ? -36 : 93)
   const warm = new Set<System>()
   const game = {scene,camera,isPaused:false,add:(s: System) => warm.add(s),remove:(s: System) => warm.delete(s)}
-  const family = MIRE_CAST.create({sampler,data:sampler.data,game:game as unknown as Game,liquidHeightAt:() => 0})
+  const family = MIRE_CAST.create({sampler,data:sampler.data,game:game as unknown as Game,liquidHeightAt})
   return {family,scene,camera,game,warm}
 }
 
@@ -61,7 +61,8 @@ it.each([373048,1,4242,90210])('keeps the Mire family in step on safe ground thr
   const before = registrations()
   let now = 1800000000
   setDayClock(() => now)
-  const phone = build(sampler,true)
+  let water = 0, samples = 0
+  const phone = build(sampler,true,() => { samples++; return water })
   const desktop = build(sampler,false)
   const {family,scene,camera,game} = phone
   try {
@@ -117,12 +118,24 @@ it.each([373048,1,4242,90210])('keeps the Mire family in step on safe ground thr
     expect(maxDraws).toBeLessThanOrEqual(12)
     console.info('Mire',seed,'triangles',family.triangles,'peak phone draws',maxDraws)
     const held = bones(family)
+    const calls = samples, afloat = roots[0].position.y
+    water += .035
     now += 17
     family.update(ROUND+1)
     expect(bones(family)).toEqual(held)
     game.isPaused = true
     family.update(ROUND+18)
     expect(bones(family)).toEqual(held)
+    expect(samples).toBe(calls)
+    // Keep the room clock on the same frame to isolate the water alone.
+    game.isPaused = false
+    now -= 17
+    family.update(ROUND+19)
+    expect(roots[0].position.y).toBeGreaterThan(afloat)
+    const resumed = bones(family)
+    water -= .06
+    family.update(ROUND+19)
+    expect(bones(family)).toEqual(resumed)
   } finally {
     for (const run of [phone,desktop]) {
       run.family.dispose()

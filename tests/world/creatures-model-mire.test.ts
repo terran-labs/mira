@@ -100,8 +100,8 @@ function bankPair(water: number) {
   const host = capybara(ctx,plan,1), bird = heron(ctx,plan,0,host)
   top.add(host.root,bird.root)
   ctx.batch.build(top,ctx.palette.fur,ctx.palette.polished,false)
-  function pose(t: number, ground: Moment['ground']) {
-    const frame = {t,now:t,ground,visitors:[],size:2048,night:0}
+  function pose(t: number, ground: Moment['ground'], surface?: Moment['surface']) {
+    const frame = {t,now:t,ground,surface,visitors:[],size:2048,night:0}
     host.pose(frame)
     bird.pose(frame)
     top.updateMatrixWorld(true)
@@ -143,6 +143,31 @@ it('lays the long toes on the bank and keeps the awake gaze level as the belly s
         }
       }
     }
+  } finally { dispose() }
+})
+
+it('rides a crest and trough together while the paddles clear the shallows', () => {
+  const {host,bird,pose,dispose} = bankPair(0)
+  try {
+    const bed = (x: number) => -.5+.17*(x+2)
+    pose(0,bed)
+    const y = host.root.position.y, seat = bird.root.position.y, beat = host.stance.float
+    for (const wave of [-.03,.03]) {
+      pose(0,bed,()=>wave)
+      expect(host.stance.float).toBe(beat)
+      expect(host.root.position.y-y).toBeCloseTo(wave,5)
+      expect(bird.root.position.y-seat).toBeCloseTo(wave,5)
+    }
+    let low = Infinity
+    for (const t of [0,3,7,10,14,16]) {
+      pose(t,bed,()=>-.03)
+      nearSkin(host.root,(p,m,i)=>{
+        const bone = m.skeleton.bones[m.geometry.attributes.skinIndex.getX(i)]
+        if (bone.name.endsWith(' foot')) low = Math.min(low,p.y-bed(p.x))
+      })
+    }
+    expect(Number.isFinite(low)).toBe(true)
+    expect(low).toBeGreaterThan(-.002)
   } finally { dispose() }
 })
 

@@ -1,8 +1,8 @@
-import { Group, MathUtils, Quaternion } from 'three/webgpu'
+import { Group, MathUtils, Quaternion, type Vector3 } from 'three/webgpu'
 import { Chain, placeOf } from '../../chain'
 import { groom } from '../../worldFauna/groom'
 import { fixed, strand, type Hold } from '../../worldFauna/skin'
-import { Sculpt, color, joint, mix, randomStream, sides, smooth, type Socket } from '../../worldFauna/sculpt'
+import { Sculpt, color, joint, mix, randomStream, sides, smooth, type Ground, type Socket } from '../../worldFauna/sculpt'
 import { bankNormal, limb, point, settle, unit } from './limb'
 import type { CapybaraModel, MireBuilder } from './types'
 
@@ -11,6 +11,17 @@ const coffee = color(0x422c24), dark = color(0x21181a), black = color(0x100f10)
 const stand = .412
 export const capyPads = [true,false].flatMap(fore => sides.map(s => point(fore ? .263 : -.294,-stand,s*.139)))
 export const loafShift = (fore: boolean, loaf: number) => (fore ? .045 : -.042)*loaf
+
+// A low stroke can reach the bed even when the belly is afloat. Fold the
+// wrist up just enough for both edges of the web and the heel to clear it.
+function clearBed(ground: Ground, at: Vector3, turn: Quaternion, swim: number) {
+  let floor = at.y
+  for (const s of sides) for (let i=0;i<2;i++) {
+    sweep.set(i*.112,0,s*.045).applyQuaternion(turn)
+    floor = Math.max(floor,ground(at.x+sweep.x,at.z+sweep.z)-sweep.y+.002*swim)
+  }
+  at.y = floor
+}
 
 export const buildCapybara: MireBuilder<CapybaraModel> = (ctx, scale = 1) => {
   // Timing and coat colour must be chosen before the levels diverge.
@@ -224,6 +235,7 @@ export const buildCapybara: MireBuilder<CapybaraModel> = (ctx, scale = 1) => {
         }
         goal.at.lerp(sweep.set(pad.x-.148+.104*Math.cos(stroke),-.229+.056*Math.sin(stroke),s*.164),swim)
         goal.turn.multiply(turn.setFromAxisAngle(across,-.58*swim-.25*(print?.lift??0)))
+        if (swim && p.ground) clearBed(p.ground,goal.at,goal.turn,swim)
         if (resting) {
           goal.at.lerp(sweep.copy(pad).applyQuaternion(pelvis.quaternion),resting)
           goal.at.y -= .144*resting

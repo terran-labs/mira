@@ -46,6 +46,8 @@ export interface Moment {
   now: number
   night: number
   ground: Ground
+  /** Moving water is only sampled in a live pose, never to choose a bank. */
+  surface?: Ground
   visitors: readonly WorldPerson[]
   size: number
 }
@@ -148,7 +150,12 @@ export function capybara(ctx: Coat, plan: MirePlan, i: number) {
     p.passenger = i===1 ? rise(visitAt(frame.t),.985,1) : 0
     const onFoot = ground + model.stand*scale
     const afloat = Math.max(ground+.26*scale,water-model.waterline*scale)
-    root.position.y = onFoot+(afloat-onFoot)*p.float
+    // Keep the entry beat on the still contour. Add the wave after fitting the
+    // shallow pool, or the bed would swallow every trough and small crest.
+    const level = p.float && frame.surface ? frame.surface(root.position.x,root.position.z) : water
+    const wave = Number.isFinite(level) ? level-water : 0
+    const riding = Math.max(ground+.22*scale,afloat+wave)
+    root.position.y = onFoot+(riding-onFoot)*p.float
     plant(frame,angle,progress,cycles,du,dv,turn,p.loaf*(1-p.float))
     p.headPitch = (.27+.105*Math.sin(1.7*t))*graze-.06*p.loaf
     p.headYaw = .11*Math.sin(frame.now*.46+2*i)+.065*graze*Math.sin(t*5)+glance(root,frame,1.7*i)
