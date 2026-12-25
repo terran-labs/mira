@@ -60,3 +60,19 @@ export function drain<T>(job: Iterator<SliceStep, T>): T {
     if (step.done) return step.value
   }
 }
+
+/**
+ * A job that puts things in the world as it goes. It keeps `made.drop` up to date with how to take
+ * them back, and that runs when the job is closed early or throws.
+ */
+export function* orTakenBack<T>(build: (made: { drop: () => void }) => Generator<SliceStep, T>): Generator<SliceStep, T> {
+  const made = { drop: () => {} }
+  let whole = false
+  try {
+    const result = yield* build(made)
+    whole = true
+    return result
+  } finally {
+    if (!whole) made.drop()
+  }
+}

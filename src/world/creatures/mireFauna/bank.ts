@@ -1,6 +1,7 @@
 import { Vector3 } from 'three/webgpu'
 import { worldLavaAltitude } from '../../../../shared/params'
 import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
+import { drain, type SliceStep } from '../../../core/sliced'
 import { buildGrottoLayout, worldGrottoDensity, worldGrottoSeed, worldGrottos } from '../../terrain/Grottos'
 import { lavaSurfaceAt } from '../../terrain/lava'
 import { mireSites, type Site } from '../../terrain/mireFlora/grove'
@@ -138,11 +139,17 @@ function vegetation({data, sampler, grove}: WorldFaunaContext, water: number) {
 }
 
 export function planMire(ctx: WorldFaunaContext): MirePlan | undefined {
+  return drain(planMireSteps(ctx))
+}
+
+/** `planMire`, a row of the ground at a time (#866). */
+export function* planMireSteps(ctx: WorldFaunaContext): Generator<SliceStep, MirePlan | undefined> {
   const { data, sampler, clear } = ctx
   const { seed, size } = data
   const water = worldLavaAltitude.value
   const ground = (x: number, z: number) => sampler.heightAt(x,z)
   const { grottos, plants } = vegetation(ctx, water)
+  yield
   const reserved = structuralOccupancy(data)
   const start = materializationPointOf(sampler)
   for (const p of [start, ...data.layout.spawns]) reserved.register({ ...p, category:'pad', radius:42, clearance:0 })
@@ -210,6 +217,7 @@ export function planMire(ctx: WorldFaunaContext): MirePlan | undefined {
   const stride = Math.max(1,Math.floor(4/cell))
   const first = hash2(1,2,seed) % (n-1)
   for (let j=0; j<n-1; j+=stride) {
+    yield
     const iz = (first+j) % (n-1)
     for (let ix=1; ix<n-stride; ix+=stride) {
       const k = iz*n+ix
@@ -250,7 +258,9 @@ export function planMire(ctx: WorldFaunaContext): MirePlan | undefined {
     // On the bank's side of the world's seam: the family is moved to the viewer as one piece.
     if (p) frogs.push({ ...p, kind, x: bank.x+wrapDelta(bank.x,p.x,size), z: bank.z+wrapDelta(bank.z,p.z,size) })
   }
+  yield
   const lawn = firstLawn(ctx,water)
+  yield
   const rise = lawn ? undefined : firstRise(ctx,water)
   // On the bank's side of the seam, like the frogs.
   for (const p of [lawn,rise]) if (p) { p.x = bank.x+wrapDelta(bank.x,p.x,size); p.z = bank.z+wrapDelta(bank.z,p.z,size) }

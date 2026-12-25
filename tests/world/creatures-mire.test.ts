@@ -1,6 +1,7 @@
 import { afterEach, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
 import { params } from '../../shared/params'
+import { drain } from '../../src/core/sliced'
 import type { Game, System } from '../../src/core/Game'
 import { qualityLevel, qualityProfile } from '../../src/core/quality'
 import { Arrival } from '../../src/world/creatures/arrival'
@@ -37,7 +38,7 @@ function build(sampler: HeightSampler, mobile: boolean, liquidHeightAt: (x:numbe
   camera.position.set(mobile ? 32 : -76,5,mobile ? -36 : 93)
   const warm = new Set<System>()
   const game = {scene,camera,isPaused:false,add:(s: System) => warm.add(s),remove:(s: System) => warm.delete(s)}
-  const family = MIRE_CAST.create({sampler,data:sampler.data,game:game as unknown as Game,liquidHeightAt})
+  const family = drain(MIRE_CAST.create({sampler,data:sampler.data,game:game as unknown as Game,liquidHeightAt}))
   return {family,scene,camera,game,warm}
 }
 
@@ -183,7 +184,7 @@ it.each(['first','second'])('grazes the mother and calf on even ground near the 
   let now = 1800000000
   setDayClock(() => now)
   const arrival = new Arrival(data,sampler)
-  const family = MIRE_CAST.create({sampler,data,arrival,game:{scene,camera,isPaused:false} as unknown as Game,liquidHeightAt:() => 0})
+  const family = drain(MIRE_CAST.create({sampler,data,arrival,game:{scene,camera,isPaused:false} as unknown as Game,liquidHeightAt:() => 0}))
   try {
     const {bank,lawn} = family.plan!, [mother,host,calf] = family.roots
     expect(lawn,'a lawn in the first view').toBeDefined()
@@ -238,7 +239,7 @@ it.each([90210,41])('stands the wading heron on the rise near the start, everybo
   // In front of the base the capybaras find a lawn here. Without one, whatever the ground of the day, she has to stand well.
   const arrival = new Arrival(data,sampler), settle = arrival.settle.bind(arrival)
   arrival.settle = (who,ask,plan,spots) => who === 'capybaras' ? undefined : settle(who,ask,plan,spots)
-  const family = MIRE_CAST.create({sampler,data,arrival,game:{scene,camera,isPaused:false} as unknown as Game,liquidHeightAt:() => 0})
+  const family = drain(MIRE_CAST.create({sampler,data,arrival,game:{scene,camera,isPaused:false} as unknown as Game,liquidHeightAt:() => 0}))
   try {
     const {bank,lawn,rise,water} = family.plan!, wader = family.roots[4]
     expect(lawn).toBeUndefined()

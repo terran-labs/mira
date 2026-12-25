@@ -205,7 +205,7 @@ describe('the world built in pieces', () => {
     return { drawn, solid, systems: systems.map(s => s.constructor.name) }
   }
 
-  for (const id of ['alpine', 'archipelago', 'ice']) {
+  for (const id of ['volcanic', 'alpine', 'archipelago', 'ice', 'swamp']) {
     it(`${id}: is the world built at once, and leaves nothing when it is dropped`, () => {
       // Animals stand where the room clock puts them.
       vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 11, 24, 20))
@@ -234,7 +234,7 @@ describe('the world built in pieces', () => {
         expect(last - first, `steps after ${previous}`).toBeGreaterThan(1)
         return Math.ceil((first + last) / 2) + 1
       }
-      const drops = { early: Math.ceil(count * 0.15), caverns: halfway('NaturalArches'), ...(id === 'alpine' ? { outcroppings: halfway('MoonMarker') } : {}), ...(id === 'ice' ? { residents: halfway('GlacialFlora') } : {}), late: Math.ceil(count * 0.9) }
+      const drops = { early: Math.ceil(count * 0.15), caverns: halfway('NaturalArches'), ...(id === 'alpine' ? { outcroppings: halfway('MoonMarker') } : {}), ...(id === 'ice' ? { residents: halfway('GlacialFlora') } : {}), ...(id === 'volcanic' || id === 'swamp' ? { herd: count - 4 } : {}), late: Math.ceil(count * 0.9) }
       for (const [at, steps] of Object.entries(drops)) {
         const partial = stage()
         const dropped = terrainSteps(partial.game, worldSeed.value)
@@ -242,6 +242,7 @@ describe('the world built in pieces', () => {
         if (at === 'caverns') expect(partial.systems[partial.systems.length - 1].constructor.name).toBe('NaturalArches')
         if (at === 'residents') expect(partial.systems[partial.systems.length - 1].constructor.name).toBe('GlacialFlora')
         if (at === 'outcroppings') expect(partial.systems[partial.systems.length - 1].constructor.name).toBe('MoonMarker')
+        if (at === 'herd') expect(partial.game.scene.children.some(o => /^(Volcanic|Mire) wildlife$/.test(o.name))).toBe(true)
         dropped.return(undefined as never)
         const left = contents(partial)
         expect({ at, systems: left.systems, solid: left.solid, drawn: left.drawn.slice(1) }).toEqual({ at, systems: [], solid: [], drawn: [] })

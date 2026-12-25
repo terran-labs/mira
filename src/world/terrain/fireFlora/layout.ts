@@ -1,4 +1,5 @@
 import { wrapCoord } from '../../../../shared/wrap'
+import { drain, type SliceStep } from '../../../core/sliced'
 import { nearCavern } from '../caves/cavernLayout'
 import { bankAt, bankMarginNow, type BankSources } from '../lavaBanks'
 import { rng, subSeed } from '../noise'
@@ -22,6 +23,12 @@ export const FIRE_BANK_MARGIN = 4
 /** Reservations are local to this layout. These plants never enter the physics forest. */
 export function fireSites(sampler: HeightSampler, liquid: (x: number, z: number) => number, banks: BankSources,
   margin = Math.max(FIRE_BANK_MARGIN, bankMarginNow())) {
+  return drain(fireSiteSteps(sampler, liquid, banks, margin))
+}
+
+/** `fireSites`, a grove at a time (#866). */
+export function* fireSiteSteps(sampler: HeightSampler, liquid: (x: number, z: number) => number, banks: BankSources,
+  margin: number): Generator<SliceStep, FireSite[]> {
   const { data } = sampler,
     sites: FireSite[] = []
   if (data.settings.look !== 0) return sites
@@ -81,6 +88,7 @@ export function fireSites(sampler: HeightSampler, liquid: (x: number, z: number)
   const reach = Math.min(size * 0.48, layout.islandRadius * 1.25)
   const groups = Math.min(110, Math.max(16, Math.round(reach / 11)))
   for (let i = 0; i < groups; i++) {
+    yield
     const a = random() * Math.PI * 2,
       r = reach * Math.sqrt(random())
     const x = i === 0 ? arrival.x : Math.cos(a) * r,
@@ -101,6 +109,7 @@ export function fireSites(sampler: HeightSampler, liquid: (x: number, z: number)
   }
   // Follow both banks out of the caldera, including the pool at the mouth.
   for (const river of lava.rivers) {
+    yield
     const points = river.points
     for (let i = 0; i < points.length - 1; i += Math.max(1, Math.floor(points.length / 48))) {
       const p = points[i],
@@ -118,6 +127,7 @@ export function fireSites(sampler: HeightSampler, liquid: (x: number, z: number)
   // Short, irregular fans of new growth in the shelter of the taller crowns.
   // Visit only the first generation so growth cannot recurse across the map.
   for (let i = 0, n = sites.length; i < n; i++) {
+    if (i % 32 === 0) yield
     const p = sites[i]
     if (p.kind !== 'araucaria' && p.kind !== 'fern') continue
     for (const kind of ['fern', 'cycad', 'rosette', 'rosette'] as const) {

@@ -107,7 +107,7 @@ import { DEFAULT_OUTCROP_RECIPES } from './outcropRecipes'
 import { GlacialFlora } from './glacialFlora/GlacialFlora'
 import { glacialFootprint } from './glacialFlora/plantFootprints'
 import { fireFootprint } from './fireFlora/plantFootprints'
-import { FIRE_BANK_MARGIN, fireSites } from './fireFlora/layout'
+import { FIRE_BANK_MARGIN, fireSiteSteps } from './fireFlora/layout'
 import { MarsPebbles } from './MarsPebbles'
 import { Trees, forEachTreeSolidNear, type TreeSolid } from './trees'
 import type { createFireFlora } from './fireFlora/FireFlora'
@@ -315,8 +315,9 @@ export class ProceduralTerrain implements Terrain {
   }
 
   /** Fire's plants as every client plans them: a wider plant-free margin somebody sets for themselves moves no animal. */
-  private firePlants(): WorldPlant[] {
-    return fireSites(this.sampler, (x, z) => this.liquidLevelAt(x, z), this.volcanics.banks.current, FIRE_BANK_MARGIN).map(fireFootprint)
+  private *firePlants(): Generator<SliceStep, WorldPlant[]> {
+    const sites = yield* fireSiteSteps(this.sampler, (x, z) => this.liquidLevelAt(x, z), this.volcanics.banks.current, FIRE_BANK_MARGIN)
+    return sites.map(fireFootprint)
   }
 
   private refreshFauna(): void {
@@ -343,7 +344,7 @@ export class ProceduralTerrain implements Terrain {
     }
     this.faunaClear = (x, z, r) => !forest.overlaps(x, z, r) && !rocks.overlaps(x, z, r)
     yield
-    const plants = this.data.settings.look === 0 ? this.firePlants() : (yield* this.glacialFlora.planSteps()).map(glacialFootprint)
+    const plants = this.data.settings.look === 0 ? yield* this.firePlants() : (yield* this.glacialFlora.planSteps()).map(glacialFootprint)
     yield
     this.fauna = yield* castSteps({
       data: this.data,

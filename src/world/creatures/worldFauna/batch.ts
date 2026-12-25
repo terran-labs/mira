@@ -287,6 +287,11 @@ export class FaunaBatch {
    * `atLeast` pads the skeletons to another batch's bone count, so the two share its pipelines too.
    */
   build(top: THREE.Object3D, fur: THREE.Material, gloss: THREE.Material, shadows: boolean, ground?: Ground, atLeast = 0): void {
+    drain(this.buildSteps(top, fur, gloss, shadows, ground, atLeast))
+  }
+
+  /** `build`, an animal at a time (#866). */
+  *buildSteps(top: THREE.Object3D, fur: THREE.Material, gloss: THREE.Material, shadows: boolean, ground?: Ground, atLeast = 0): Generator<SliceStep, void> {
     this.top = top
     const byRoot = new Map<THREE.Object3D, Part[]>()
     for (const part of this.parts) {
@@ -334,6 +339,7 @@ export class FaunaBatch {
         animal.meshes.push(mesh)
       }
       this.animals.push(animal)
+      yield
     }
     // Warm-up copies: the smallest far mesh of each material, every vertex on one bone that
     // is put in front of the camera for the covered draw. An animal's own meshes are hidden
