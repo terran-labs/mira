@@ -103,8 +103,8 @@ const SWERVES = [0, 0.3, -0.3, 0.6, -0.6, 1, -1, 1.5, -1.5]
 const SWERVE_COS = SWERVES.map(a => Math.cos(a))
 const SWERVE_SIN = SWERVES.map(a => Math.sin(a))
 const FLIGHT_LOOK_REACHES = [12, 25, 45, 70] as const
-/** How far round a flying bot the standing things are listed for its pilot, m: a little past its longest leg. */
-const STANDING_REACH = 320
+/** How far round a flying bot the standing things are listed for its pilot, m: room to climb over the tallest base on wings. */
+const STANDING_REACH = 420
 /** How far beyond its edge a standing thing is kept clear of, m; the route planner (nav/grid.ts) keeps the same. */
 const STANDING_MARGIN = 14
 const FLEE_TURNS = [0, 0.7, -0.7, 1.4, -1.4] as const
