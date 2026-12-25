@@ -220,6 +220,7 @@ async function main() {
     scene.add(box)
   }
   if (fern) {
+    const bed = view === 'bed'
     const geometry = view === 'far' ? largeFern(seed, 'far', look) : view === 'mid' ? mid : hero
     const fernMaterial = new THREE.MeshStandardNodeMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 1 })
     const distance = Number(q.get('distance') ?? (bed ? 8 : 2))
@@ -232,7 +233,6 @@ async function main() {
     useSubsurfaceLighting(fernMaterial, float(1), LEAF_TINT, false)
     const specimen = new THREE.Mesh(geometry, fernMaterial)
     specimen.castShadow = specimen.receiveShadow = true
-    const bed = view === 'bed'
     for (let k = 0; k < (bed ? 20 : 1); k++) {
       const plant = specimen.clone()
       plant.rotation.y = k * 2.4
