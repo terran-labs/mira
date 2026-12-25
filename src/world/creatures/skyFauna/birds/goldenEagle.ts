@@ -32,7 +32,7 @@ export const goldenEagle = bird({
     const shoulder = mix(umber, mantle, .62 + rows * (.66*edge - .32))
     const coverts = mix(shoulder, sun, smooth(top,0,1) * (.17*(1-z) + rows*(.16*edge-.065)))
     const upper = mix(coverts, shaft, smooth(chord,.62,.98) + smooth(z,.56,.94))
-    const base = smooth(chord, .23, .48) * (1 - smooth(z, .57, .86))
+    const base = smooth(chord, .23, .48) * smooth(z,.11,.36) * (1 - smooth(z, .57, .86))
     const bars = .6 + .31 * Math.cos(36 * chord + 6 * z)
     return mix(upper, mix(mantle, ash, base * bars), smooth(-top, .02, .48))
   },

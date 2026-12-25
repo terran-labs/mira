@@ -52,10 +52,10 @@ export function wing(body: Group, side: number, plum: Plumage) {
     const length = 1 + pack * (.562 / reach - 1)
     arm.position.set(.03 * pack, height - .014 * pack, side * (shoulder + .039 * pack))
     arm.rotation.set(-side * lift, -side * back, 0, 'XYZ')
-    elbow.position.set(0, -.016 * pack, span * elbowAt * length)
-    elbow.rotation.set(side * (.14 * stroke - .2 * settle), side * (back - forward), 0, 'YXZ')
+    elbow.position.set(0, -.016 * pack, span * elbowAt * length * (1 - .09 * pack))
+    elbow.rotation.set(side * (.14 * stroke - .17 * settle), side * (back - forward), 0, 'YXZ')
     wrist.position.z = span * (wristAt - elbowAt) * length
-    wrist.rotation.set(side * (.29 * stroke - .08 * open * ripple + .2 * brake - .21 * settle), side * (forward - sweep), 0, 'YXZ')
+    wrist.rotation.set(side * (.29 * stroke - .08 * open * ripple + .2 * brake - .372 * settle), side * (forward - sweep), 0, 'YXZ')
     // Turn the leading edge down. A positive twist exposes the underside
     // when the wing is shut and points the trailing feathers at the breast.
     const twist = -1.38 * pack
@@ -65,7 +65,7 @@ export function wing(body: Group, side: number, plum: Plumage) {
     inner.rotation.z = twist + .08 * stroke
     hand.rotation.z = twist + .18 * stroke + .19 * brake
     coverts.scale.set(1 - .77 * pack, .9 + .1 * open - .31 * pack, length)
-    inner.scale.set(1 - .55 * pack, 1 - .37 * pack, length)
+    inner.scale.set(1 - .575 * pack, 1 - .37 * pack, length)
     hand.scale.set(1 - .896 * pack - .2 * bend, 1 - .85 * pack, length)
   }
 
@@ -120,7 +120,8 @@ export function wing(body: Group, side: number, plum: Plumage) {
       }, { axis, rings: [8,4,3][tier], steps: 1 })
     }
     if (tier) return
-    // Round overlapping ends break the trailing edge behind the elbow.
+    // Lay the rounded tips outboard of their roots. As the hand turns,
+    // each slides toward the tail over the vane behind it.
     // Keep even the innermost vane outside the breast at bind time.
     // On a short wing its inner corner can otherwise stick to the body.
     const first = Math.max(.078, .035 + .049/reach)
@@ -130,8 +131,8 @@ export function wing(body: Group, side: number, plum: Plumage) {
       const u = (t - stations[a]) / (stations[a+1] - stations[a])
       const x = outline[a][1]*(1-u) + outline[a+1][1]*u - (a === 1 ? .042 : .023)*4*u*(1-u)
       const w = .032*reach
-      s.loft([[x-.021,height,z-side*.021,.002,w*.32], [x-.01,height,z-side*.018,.006,w],
-        [x+.044,height+.004,z,.019,w], [x+.114,height+.008,z+side*.012,.022,w*.72]],
+      s.loft([[x-.011,height+.003,z+side*.022,.002,w*.18], [x+.002,height+.004,z+side*.007,.006,w],
+        [x+.044,height+.006,z,.019,w], [x+.114,height+.008,z-side*.01,.022,w*.72]],
       (_,top,edge,f) => mix(plum.vane(t,top,1-f), quill, .37*Math.abs(edge)), { rings: 4, steps: 1 })
     }
   }
