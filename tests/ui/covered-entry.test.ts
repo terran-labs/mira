@@ -431,7 +431,7 @@ it('keeps a slow WebGL discovery and confirmation covered while both advance', a
   vi.useFakeTimers()
   const pause = () => new Promise<void>(resolve => setTimeout(resolve, 8_000))
   const game = Object.assign(Object.create(Game.prototype), {
-    backend: 'webgl', renderer: {}, quality: { governor: { level: 3 } },
+    backend: 'webgl', renderer: {}, systems: [], quality: { governor: { level: 3 } },
     warmEntry: async (_signal: AbortSignal, _deadline: () => number, progress: (label: string) => void) => {
       for (let i = 0; i < 6; i++) {
         await pause()
@@ -518,7 +518,7 @@ it('prepares the entry preset again before revealing a manual return to an unfin
   vi.useFakeTimers()
   const level = 2
   const game = Object.assign(Object.create(Game.prototype), {
-    renderer: {},
+    renderer: {}, systems: [],
     quality: { governor: { level }, getQualityState: () => ({ level, overrides: {}, rung: 0, easing: null }) },
     warmEntry: () => new Promise<void>(() => {}),
   })
