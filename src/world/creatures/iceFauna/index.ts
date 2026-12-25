@@ -51,7 +51,7 @@ import { Sculpt, color, materials, mix, randomStream, type Coat } from '../world
 import { approach, forget, glance, newAttention, type Attention } from './attention'
 import { iceSkin } from './skin'
 import { LEAD_FILES, crossingPenguinAt, planLeadCrossings, type LeadCrossing } from './leadPenguins'
-import { leadDepthAt, narwhalAt, narwhalShoreward, NARWHAL_SPEED, nextNarwhalMeeting, planNarwhals, type NarwhalPod } from './narwhals'
+import { leadDepthAt, narwhalAt, narwhalShoreward, NARWHAL_SPEED, nextNarwhalMeeting, planNarwhalsSteps, type NarwhalPod } from './narwhals'
 import { currentSeaLeads, seaLeadRevision } from '../../terrain/seaIce'
 import { leadEdgeAt, nearestLead, type LeadPlan } from '../../terrain/seaLeads'
 import { seaLevel } from '../../seaLevel'
@@ -171,23 +171,25 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
   let crossings: LeadCrossing[] = []
   let pod: NarwhalPod | null = null
   let leadsNow: LeadPlan | null = null
+  const iceNow = (): number => currentSeaLeads()?.sea ?? worldLavaAltitude.value
+  const planSteps = function* (): Generator<SliceStep, void> {
+    const leads = currentSeaLeads()
+    key = iceNow(); leadKey = seaLeadRevision()
+    world = iceWorldOf(data, ctx.sampler, key, ctx.clear, leads)
+    // Penguins that cross the open leads (leadPenguins.ts), planned from the leads by query.
+    crossings = planLeadCrossings(world, leads)
+    yield
+    plan = planIce(world, crossings)
+    yield
+    // The narwhal pod: its home found in the plan by query; none when no water is wide and deep enough.
+    pod = yield* planNarwhalsSteps(world, leads, data.cell)
+    leadsNow = leads
+  }
   const current = (): IcePlan => {
-    const ice = currentSeaLeads()?.sea ?? worldLavaAltitude.value
-    const rev = seaLeadRevision()
-    if (ice !== key || rev !== leadKey) {
-      key = ice; leadKey = rev
-      const leads = currentSeaLeads()
-      world = iceWorldOf(data, ctx.sampler, ice, ctx.clear, leads)
-      // Penguins that cross the open leads (leadPenguins.ts), planned from the leads by query.
-      crossings = planLeadCrossings(world, leads)
-      plan = planIce(world, crossings)
-      // The narwhal pod: its home found in the plan by query; none when no water is wide and deep enough.
-      pod = planNarwhals(world, leads, data.cell)
-      leadsNow = leads
-    }
+    if (iceNow() !== key || seaLeadRevision() !== leadKey) drain(planSteps())
     return plan
   }
-  current()
+  yield* planSteps()
   yield
 
   // Two batches: the smooth animals on the ice skin (skin.ts), the foxes on the fur coat. Both share

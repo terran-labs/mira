@@ -39,6 +39,9 @@ import { adoptRealHoleState, applyRealHoleOpenings, realHoleState, realHoleTrial
 import { createSeaIceCollider, raiseSeaIceCollider, seaFrozen, seaLeadRevision, setSeaLeads, updateSeaLeadSlots } from './seaIce'
 import { LeadKeeper } from './leadKeeper'
 import { LEAD_WATER_EPS, NO_SEA_LEVEL, leadEdgeAt, leadWallTilesSteps, shelfGeometrySteps, iceTopAt, type LeadPlan } from './seaLeads'
+import { activeFloeView, activeFloes } from './floes/mount'
+import type { FloeView } from './floes/Floes'
+import type { IcePlace, IcePose, IceSeat, Quat, Vec3 } from './floes/place'
 import { alpineIceLine, alpineIceWaveScale, terrainSnowHeight } from './alpineIce'
 import { lavaSurfaceAt, liquidFlowAt } from './lava'
 import { magmaGeyserForce } from './geysers'
@@ -133,7 +136,7 @@ import { hasGlacialBasin } from './worldTraits'
 import { forestOccupancy } from './forest'
 import { SceneryOccupancy } from './sceneryOccupancy'
 import { Volcanics } from './volcanics'
-import { activeVehicles } from '../../vehicles/Vehicle'
+import { activeVehicles, type Vehicle } from '../../vehicles/Vehicle'
 import { groundColour } from '../../vehicles/effects/groundTone'
 import { caveBounce, caveMouthSky } from './caves/caveBounce'
 import { type Enclosure, buildEnclosureGridSteps, enclosureFrame, worldEnclosures } from './caves/skyAccess'
@@ -789,6 +792,11 @@ export class ProceduralTerrain implements Terrain {
     )
     yield* this.volcanics.rebuildSteps()
     game.add(this.volcanics, 'Lava and sea')
+    // From here on the first open leads of a visit build their shaders behind the settings veil, never in view (#1019).
+    this.volcanics.veil = (label, apply) => {
+      if (game.quality) game.quality.preparePostChange(label, apply)
+      else apply()
+    }
     if (this.volcanics.banksWanted) { this.look.setLavaBanks(); this.clip?.look.setLavaBanks() }
     // Slice the field build across the boot world's first frames.
     if (this.needsWaterLevelMap()) this.ensureWaterLevelMap()
@@ -1806,9 +1814,10 @@ export class ProceduralTerrain implements Terrain {
   }
   private readonly lampCaves = new LampCaves(this)
 
-  /** See Terrain.lampIce. */
+  /** See Terrain.lampIce. A slab afloat is ice with an edge all round it (#1019). */
   lampIce(x: number, y: number, z: number, reach: number): LampIce | null {
-    return this.lampIces.find(x, y, z, reach)
+    const slab = this.iceTop > -Infinity ? activeFloes()?.lampIce(x, y, z) : null
+    return slab ?? this.lampIces.find(x, y, z, reach)
   }
   private readonly lampIces = new LampIces(this)
 
@@ -1864,7 +1873,16 @@ export class ProceduralTerrain implements Terrain {
 
   /** See Terrain.groundAt: a cave's floor is rock, whatever the hill over it is (#724). */
   groundAt(x: number, y: number, z: number): SurfaceKind {
-    return insideEnclosureAt(this.data, x, y, z) ? 'rock' : this.surfaceAt(x, z)
+    if (insideEnclosureAt(this.data, x, y, z)) return 'rock'
+    // On an ice floe (#1019) the wheel is on ice, not on the seabed far below it.
+    if (this.iceTop > -Infinity && activeFloes()?.under(x, y, z)) return 'ice'
+    return this.surfaceAt(x, z)
+  }
+
+  /** Tyre grip on top of the surface kind's: a tipped ice floe sheds its grip (#1019, Floes.gripOn). */
+  gripScaleAt(x: number, y: number, z: number): number {
+    if (!(this.iceTop > -Infinity)) return 1
+    return activeFloes()?.gripOn(x, y, z) || 1
   }
 
   renderHeightAt(x: number, z: number): number {
@@ -1875,6 +1893,14 @@ export class ProceduralTerrain implements Terrain {
   /** The frozen sea's open leads (#892), for animals planning against them: see `nearestLead` in seaLeads.ts. Empty when the sea is open. */
   seaLeads(): LeadPlan { return this.leads.plan }
   seaLeadRevision(): number { return seaLeadRevision() }
+  /** The ice floes adrift in that open water (#1019), for maps; null with none (Terrain.seaFloes). */
+  seaFloes(): FloeView | null { return this.iceTop > -Infinity ? activeFloeView() : null }
+  floeTopAt(x: number, z: number): number { return this.iceTop > -Infinity ? activeFloes()?.topAt(x, z) ?? -Infinity : -Infinity }
+  icePlace(vehicle: Vehicle): IcePlace | null { return this.iceTop > -Infinity ? activeFloes()?.placeOf(vehicle) ?? null : null }
+  icePose(place: IcePlace, room = false): IcePose | null { return this.iceTop > -Infinity ? activeFloes()?.poseOfPlace(place, room) ?? null : null }
+  iceSince(p: Vec3, q: Quat, t: number): IcePose | null { return this.iceTop > -Infinity ? activeFloes()?.poseSince(p, q, t) ?? null : null }
+  iceSeat(who: number, pose: IcePose, rest: number, t: number, last?: IceSeat | null): IceSeat | null { return this.iceTop > -Infinity ? activeFloes()?.seatOf(who, pose, rest, t, last) ?? null : null }
+  iceShown(seat: IceSeat, pose: IcePose, carried: number): IcePose | null { return this.iceTop > -Infinity ? activeFloes()?.poseShown(seat, pose, carried) ?? null : null }
   /** Frozen sea top height, or -Infinity when the sea is not frozen. */
   get iceSurfaceLevel(): number { return this.iceTop }
 
