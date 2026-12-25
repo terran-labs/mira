@@ -86,7 +86,7 @@ import { paletteFor } from './palettes'
 import { bakeMapColours, MAP_GRID, type MapSurface } from './mapColours'
 import { type SurfaceInput, type SurfaceKind, classifySurface } from './surface'
 import { LOOK_KALRAITH, kalraithObsidianZone } from './regionalGeology'
-import { materializationPointOf, spawnPointAt } from './spawn'
+import { arrivalPlacesOf, materializationPointOf, spawnPointAt } from './spawn'
 import { GroundCover, coverMergeSupported } from './groundcover'
 import { carrySeamShift, resetSeamShift, seamShift } from './seamShift'
 import { Grottos } from './Grottos'
@@ -1983,6 +1983,8 @@ export class ProceduralTerrain implements Terrain {
     const s = materializationPointOf(this.sampler)
     return { position: new THREE.Vector3(s.x, s.y, s.z), heading: s.heading }
   }
+
+  arrivalPlaces() { return arrivalPlacesOf(this.sampler) }
 
   spawnPoint(index: number): SpawnPoint {
     const s = spawnPointAt(this.sampler, index)
