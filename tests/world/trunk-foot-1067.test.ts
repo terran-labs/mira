@@ -6,6 +6,11 @@
 import * as THREE from 'three/webgpu'
 import { attribute, cameraViewMatrix, diffuseColor, float, normalView, positionViewDirection, vec3, vec4 } from 'three/tsl'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { params } from '../../shared/params'
+import { qualityProfile } from '../../src/core/quality'
+import { applyPlanet } from '../../src/world/planets'
+import { snapSeaLevel } from '../../src/world/seaLevel'
+import { ArchipelagoFerns } from '../../src/world/terrain/ArchipelagoFerns'
 import { fireSurface } from '../../src/world/terrain/fireFlora/surface'
 import { outdoorMinimum } from '../../src/world/terrain/alpineCliffs/surface'
 import { BarkMaterial, barkForm, fillBarkToGround, groundTones, lightBarkAtNight } from '../../src/world/terrain/barkGround'
@@ -18,6 +23,8 @@ import { createTerrainMaterial, type FootLayers, type TerrainMaterial } from '..
 import { createGlacialFloraMaterial, glacialFoot } from '../../src/world/terrain/glacialFlora/glacialMaterial'
 import { surface as mireSurface } from '../../src/world/terrain/mireFlora/surface'
 import { bloomSurface } from '../../src/world/terrain/starBloom/bloomSurface'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { treeShape } from '../../src/world/terrain/trees'
 import { createTropicLandMaterial } from '../../src/world/terrain/tropicFlora/tropicMaterial'
 import { footLean, footShare, rootInGround, setFootGround } from '../../src/world/terrain/vegBlend'
@@ -29,6 +36,7 @@ import { NIGHT_SKY_DIR_Y } from '../../src/world/sky/starlightNight'
 import { pixelInputs } from '../lib/pixelInputs'
 import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 import { runShader, type Known } from '../lib/shaderSum'
+import { sharedTerrain } from './sharedTerrain'
 
 const atlas = () => new THREE.DataTexture(new Uint8Array([90, 80, 128, 255]), 1, 1)
 
@@ -262,6 +270,25 @@ describe('trunks rooted in the ground (#1067)', () => {
       } finally { mesh.geometry.dispose(); (mesh.material as THREE.Material).dispose() }
     })
   }
+
+  // The ferns under the Archipelago's cascades make their own material, with the foot and the fade each in an input.
+  it('leaves a cascade fern one of the pixel inputs too, as the game plants it', () => {
+    const profile = qualityProfile.value
+    params.set(qualityProfile.def.id, 2)
+    applyPlanet('archipelago', 8526)
+    snapSeaLevel()
+    const ferns = new ArchipelagoFerns(new THREE.Scene(), new HeightSampler(sharedTerrain(8526, currentTerrainSettings())), new THREE.PerspectiveCamera())
+    try {
+      const mesh = [...ferns.precompileMeshes()][0]
+      expect(mesh.geometry.getAttribute('lodFade'), 'the fern fades between its shapes').toBeDefined()
+      for (const backend of ['webgpu', 'webgl2'] as const) {
+        const { used, limit, names } = pixelInputs(mesh, backend)
+        counts.push(`cascade fern ${backend} ${used} of ${limit}`)
+        expect(names.some((n) => /vFootGround/.test(n))).toBe(true)
+        expect(used, names.join(' ')).toBeLessThan(limit)
+      }
+    } finally { ferns.dispose(); params.set(qualityProfile.def.id, profile) }
+  })
 
   // Bug: a fir's foot stood bright meadow green on the dark needle litter under its own crown.
   it('asks how much crown stands over the ground, so a foot in a wood is as dark as the forest floor', () => {
