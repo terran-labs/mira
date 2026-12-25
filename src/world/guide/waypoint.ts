@@ -28,6 +28,17 @@ export type CreatureTracker = (kind: string, visit: (x: number, y: number, z: nu
 
 export interface GuidePoint { x: number; y: number; z: number }
 
+/** Move a listed animal to where it is now: the nearest of its kind to where it was listed. */
+export function followFind(find: WorldFind, track: CreatureTracker, size: number): void {
+  if (!find.live) return
+  const { x, z } = find
+  let best = HOLD_REACH
+  track(find.live, (ax, ay, az) => {
+    const d = wrapDistance(x, z, ax, az, size)
+    if (d < best && Number.isFinite(ay)) { best = d; find.x = ax; find.y = ay; find.z = az }
+  })
+}
+
 export class Waypoint {
   target: WorldFind | null = null
   /** Where it is now, canonical world metres. */

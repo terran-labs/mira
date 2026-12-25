@@ -19,6 +19,8 @@ export interface FinderSource {
   pinned(): WorldFind | null
   isPinned(find: WorldFind): boolean
   pick(find: WorldFind): void
+  /** Bring a listed animal's place up to date. */
+  follow(find: WorldFind): void
 }
 
 const ICONS: Record<FindGroup, string> = {
@@ -103,9 +105,10 @@ export class WorldFinder {
     }, { signal })
   }
   private pressed = false
+  private shown = false
 
   /** True while the player is looking for something: the deep sea is surveyed then. */
-  get active(): boolean { return !this.element.hidden }
+  get active(): boolean { return this.shown && !this.element.hidden }
 
   search(query: string): void {
     const next = query.trim()
@@ -172,7 +175,9 @@ export class WorldFinder {
     const from = this.source.from(); if (!from) return
     const size = this.source.size(), heading = this.source.heading()
     for (const row of this.rows) {
-      const { find } = row, to = offsetTo(from, find, size)
+      const { find } = row
+      this.source.follow(find)
+      const to = offsetTo(from, find, size)
       setLiveText(row.where, `${distanceText(toGo(find, to.distance, find.y - from.y))} ${compassPoint(to.x, to.z)}`)
       const turn = dartTurn(to.x, to.z, heading)
       if (turn !== row.turn) { row.turn = turn; row.dart.style.rotate = `${turn}deg` }
@@ -181,8 +186,12 @@ export class WorldFinder {
     }
   }
 
-  update(dt: number): void {
-    if (this.element.hidden) return
+  /** `shown`: the sidebar is open. Opened again with a query still in the field, it looks afresh. */
+  update(dt: number, shown: boolean): void {
+    const opened = shown && !this.shown
+    this.shown = shown
+    if (!shown || this.element.hidden) return
+    if (opened) { this.refresh(); return }
     this.since += dt
     if (this.since < REFRESH) return
     this.since = 0

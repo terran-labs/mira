@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest'
 import { wrapDistance } from '../../shared/wrap'
 import { geographyOf, type GeographyPlace } from '../../src/world/guide/geography'
-import { LOST_AFTER, Waypoint, type CreatureTracker } from '../../src/world/guide/waypoint'
+import { LOST_AFTER, Waypoint, followFind, type CreatureTracker } from '../../src/world/guide/waypoint'
 import {
   HERDS_EACH, asksWayOut, compassPoint, creatureFinds, findRank, nearestFirst, nearestSea, placeFinds, searchFinds, wayOut,
   type FindTerrain, type WorldFind,
@@ -122,6 +122,15 @@ describe('the guide marker', () => {
     expect(w.isPinned(find({ live: 'deer', x: w.at.x + 4, id: 'another order' }))).toBe(true)
     expect(w.isPinned(find({ live: 'deer', x: 700 }))).toBe(false)
   })
+  it('keeps a listed animal\'s row on that animal as it walks, across the seam', () => {
+    const row = find({ live: 'deer', x: 1020, z: 0 })
+    const track: CreatureTracker = (_kind, visit) => { visit(500, 0, 0); visit(-1016, 3, 2) }
+    followFind(row, track, SIZE)
+    expect(row).toMatchObject({ x: -1016, y: 3, z: 2 })
+    followFind(row, (_kind, visit) => visit(500, 0, 0), SIZE)
+    expect(row.x, 'another animal far away is not this one').toBe(-1016)
+  })
+
   it('waits where an animal vanished, then takes the next of its kind', () => {
     let seen: [number, number] | null = [300, 0]
     const w = new Waypoint((_kind, visit) => { if (seen) visit(seen[0], 0, seen[1]) })

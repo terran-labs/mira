@@ -4,7 +4,7 @@
  */
 import { CREATURE_SOURCES, surveyDeepSea, trackCreature } from '../../world/guide/creatures'
 import { guideColor, guideHue } from '../../world/guide/params'
-import { Waypoint } from '../../world/guide/waypoint'
+import { Waypoint, followFind } from '../../world/guide/waypoint'
 import { creatureFinds, nearestFirst, nearestSea, placeFinds, searchFinds, wayOut, type FindGroup, type WorldFind } from '../../world/guide/worldIndex'
 import type { Terrain } from '../../world/Terrain'
 import { GuideChip } from './GuideChip'
@@ -40,6 +40,7 @@ export class WorldGuide {
       pinned: () => { const w = this.waypoint; return w.target && !w.arrived ? { ...w.target, x: w.at.x, y: w.at.y, z: w.at.z } : null },
       isPinned: find => this.waypoint.isPinned(find),
       pick: find => this.pick(find),
+      follow: find => followFind(find, trackCreature, this.size),
     }, signal)
     this.chip = new GuideChip(() => { this.waypoint.clear(); this.finder.refresh() }, signal)
     signal.addEventListener('abort', () => this.unregenerate?.(), { once: true })
@@ -71,8 +72,8 @@ export class WorldGuide {
     return nearestFirst(all.filter(find => groups.includes(find.group)), at, size).slice(0, CATEGORY_MOST)
   }
 
-  /** `playing`: in a world, not in the lobby. `quiet`: the chip must not show (phone panels are open, or the interface is hidden). */
-  update(dt: number, self: Place | undefined, heading: number, playing: boolean, quiet: boolean): void {
+  /** `playing`: in a world, not in the lobby. `quiet`: the chip must not show (phone panels are open, or the interface is hidden). `open`: the sidebar shows. */
+  update(dt: number, self: Place | undefined, heading: number, playing: boolean, quiet: boolean, open: boolean): void {
     this.here = playing && !!self && Number.isFinite(self.x + self.z) && !!this.terrain
     this.heading = heading
     if (this.stale) { this.stale = false; this.keepIfStillThere(); this.finder.refresh() }
@@ -83,7 +84,7 @@ export class WorldGuide {
         this.surveyed = surveyDeepSea(SURVEY_CELLS)
         if (this.surveyed) this.finder.refresh()
       }
-      this.finder.update(dt)
+      this.finder.update(dt, open)
     }
     if (guideHue.value !== this.hue) { this.hue = guideHue.value; this.shell.style.setProperty('--guide', guideColor()) }
     this.chip.update(this.waypoint, heading, this.here && !quiet)
