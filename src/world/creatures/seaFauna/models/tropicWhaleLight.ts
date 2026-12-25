@@ -9,6 +9,7 @@ import {
 import { tropicWhaleGlow, tropicWhaleGlowBreath } from '../../../../../shared/faunaParams'
 import { skipInNormalsPrePass } from '../../../../core/prePassSkip'
 import { deferTextureDispose } from '../../../../core/textureLifecycle'
+import { liquidDaylightNode } from '../../../water/daylight'
 import { randomStream, smooth } from '../../worldFauna/sculpt'
 import { strokePhase } from '../swimBody'
 import { SEA_SKIN_ROUGHNESS } from '../skin'
@@ -195,14 +196,10 @@ export function whaleLight(coat: THREE.MeshStandardNodeMaterial, gloss: THREE.Me
     const lip = smoothstep(0, 1, air.sub(width.mul(.45)).abs().div(spread)).oneMinus()
     const froth = vec3(.29, .38, .43).mul(lip).mul(edgeLight.add(.19)).mul(day)
 
-    // Let the broad sky reflection fall away at sunrise. The two light
-    // tracks near the vents then disappear into patches of darker slate.
+    // The paired markings break up in the mottling behind the vents.
     const sunlit = night.oneMinus().mul(smoothstep(0, .12, air)).mul(smoothstep(.9, 1.6, p.y))
     const crest = smoothstep(0, 1.5, runVent.abs()).oneMinus()
     const stripe = z.sub(1.02).add(p.x.mul(.041)).add(warp.mul(.075)).add(crest.mul(.23))
-    const silver = smoothstep(.045, .25, stripe.abs()).oneMinus()
-    const glint = smoothstep(.28, .97, normalView.y.add(warp.mul(.016))).mul(.81)
-    const twilight = vec3(.115, .185, .222).mul(silver.mul(.56).add(glint).add(rim.mul(.31)))
     const drift = sin(p.x.mul(.83).add(z.mul(2.6)).add(warp))
     const cloud = sin(p.x.mul(2.7).sub(p.y.mul(5)).add(z.mul(5.4)).add(drift.mul(2.1)))
     const patch = grain.mul(.44).add(drift.mul(.33)).add(cloud.mul(.23))
@@ -223,8 +220,15 @@ export function whaleLight(coat: THREE.MeshStandardNodeMaterial, gloss: THREE.Me
     // from the unmodified normal to avoid nested derivatives.
     const gleam = smoothstep(.003, normalWorld.y.fwidth().min(.06).add(.037), track.abs()).oneMinus()
       .mul(bright).mul(smoothstep(.05, .6, normalWorld.dot(view))).mul(cut.mul(.84).oneMinus())
-    const slate = vec3(.008, .017, .036).mul(patch.mul(.53).add(1))
-      .add(vec3(.042, .061, .071).mul(marking)).add(vec3(.56, .63, .67).mul(gleam))
+    const blue = vec3(.008, .017, .036).mul(patch.mul(.53).add(1))
+    const slate = blue.add(vec3(.042, .061, .071).mul(marking)).add(vec3(.56, .63, .67).mul(gleam))
+    // The water beside her reflects the horizon at a grazing angle and
+    // goes dark from above. Fade the film with the sea's scattered light.
+    // Only the wet curve along the ridge catches the last pink of the sky.
+    const horizon = view.y.clamp().oneMinus().pow(5)
+    const ridge = smoothstep(.965, 1, normalWorld.y.add(patch.mul(.012))).mul(cut.mul(.65).oneMinus())
+    const twilight = blue.mul(horizon.mul(6).add(1))
+      .add(vec3(.095, .034, .029).mul(ridge)).mul(liquidDaylightNode)
     const back = mix(twilight, slate, day).mul(sunlit)
     const pale = scar.mul(close).mul(night.oneMinus()).mul(smoothstep(0, .13, air))
     fill = fill.add(reflection).add(froth).add(back).add(vec3(.028, .032, .033).mul(pale))
