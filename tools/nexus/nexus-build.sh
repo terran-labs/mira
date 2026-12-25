@@ -19,7 +19,7 @@ unset NEXUS_KEEP  # a build is made from a fresh checkout, and takes its package
 FINISHED=""
 end() {
   local status=$?
-  drop_tree || true
+  drop_tree >&2 || true # the last line on stdout is the folder, whatever this has to say
   if [ "$status" -eq 0 ] && [ -z "$FINISHED" ]; then echo "nexus-build: stopped before the end" >&2; status=1; fi
   exit "$status"
 }

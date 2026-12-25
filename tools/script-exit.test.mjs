@@ -15,6 +15,7 @@ const upload = 'native/apple/scripts/upload-appstore.sh'
 const android = 'tools/android-webview/build.sh'
 const key = 'tools/android-webview/make-signing-key.sh'
 const nexus = 'tools/nexus/nexus-build.sh'
+const assets = 'tools/android-webview/app/src/main/assets'
 
 /** Runs a script from a scratch copy of its place in the repository. `stop` adds an unset variable after its trap. */
 function run(script, args, { stop = false, env = {}, tools = {}, files = {} } = {}) {
@@ -47,11 +48,13 @@ function run(script, args, { stop = false, env = {}, tools = {}, files = {} } = 
       env: { PATH: `${join(dir, 'bin')}:${dirname(process.execPath)}:/usr/bin:/bin`, HOME: dir, SCRATCH: dir, TMPDIR: join(dir, 'tmp'), ...env },
     })
     const called = existsSync(join(dir, 'called')) ? readFileSync(join(dir, 'called'), 'utf8') : ''
-    return { ...result, called, left: readdirSync(join(dir, 'tmp')), has: path => existsSync(join(dir, path)) }
+    return { ...result, called, left: readdirSync(dir, { recursive: true }) }
   } finally { rmSync(dir, { recursive: true, force: true }) }
 }
 
 const appleTools = {
+  // The one on macOS ignores TMPDIR, and this test has to see whether the folder is removed.
+  mktemp: 'mkdir "$SCRATCH/work" && echo "$SCRATCH/work"',
   xcodebuild: '', codesign: '', ditto: '', plutil: '',
   hdiutil: 'for last; do :; done; : > "$last"',
 }
@@ -61,7 +64,7 @@ const cases = {
   [android]: {
     args: ['--bundled', 'v26.12.1301'],
     tools: { npx: '' },
-    files: { 'tools/android-webview/gradlew': '#!/bin/sh\nmkdir -p app/build/outputs/apk/beta/debug\n: > app/build/outputs/apk/beta/debug/app-beta-debug.apk\n' },
+    files: { [`${assets}/index.html`]: '', 'tools/android-webview/gradlew': '#!/bin/sh\nmkdir -p app/build/outputs/apk/beta/debug\n: > app/build/outputs/apk/beta/debug/app-beta-debug.apk\n' },
   },
   [key]: { args: ['SCRATCH/tmp/key'] },
   [nexus]: {
@@ -69,7 +72,7 @@ const cases = {
     env: { NEXUS_INNER: '1' },
     tools: { git: 'echo 0123456789abcdef', npm: 'mkdir dist' },
     files: {
-      'mira-runner/nexus-lib.sh': 'drop_tree() { : > "$HOME/dropped"; }\nmake_tree() { cd "$HOME/tree"; }\nlimit() { shift; "$@"; }\n',
+      'mira-runner/nexus-lib.sh': 'drop_tree() { : > "$HOME/dropped"; echo could not remove; }\nmake_tree() { cd "$HOME/tree"; }\nlimit() { shift; "$@"; }\n',
       'mira-logs/x': '', 'mira-builds/x': '', 'tree/node_modules/x': '', 'tree/server/x': '', 'tree/shared/x': '', 'tree/src/x': '',
       'tree/wrangler.toml': '', 'tree/wrangler.staging.toml': '', 'tree/package.json': '', 'tree/tsconfig.json': '',
     },
@@ -82,8 +85,16 @@ for (const [script, setup] of Object.entries(cases)) {
     assert.match(out.stderr, /NEVER_SET/, 'it stopped where this test stops it')
     assert.notEqual(out.status, 0, out.stderr)
     assert.doesNotMatch(out.called, /^(npm|npx|xcodebuild) /m, 'it did not go on')
-    if (script === key) assert.match(out.stderr, /No key was kept/)
-    assert.deepEqual(out.left.filter(name => name !== 'key'), [], 'its working folder is gone')
+    if (script === dmg || script === upload) {
+      assert.match(out.called, /^mktemp /m)
+      assert.ok(!out.left.includes('work'), 'its working folder is gone')
+    }
+    if (script === android) assert.ok(!out.left.includes(assets), 'the web build is out of the app')
+    if (script === nexus) assert.ok(out.left.includes('dropped'), 'its checkout is given back')
+    if (script === key) {
+      assert.match(out.stderr, /No key was kept/)
+      assert.deepEqual(out.left.filter(path => path.startsWith('tmp/key/')), [], 'nothing is left in the key folder')
+    }
   })
 }
 
@@ -113,12 +124,13 @@ test('a signed Mac download without its notarization key is a failure', () => {
   const out = run(dmg, ['Mira', 'v26.12.1301'], { ...cases[dmg], env: { DEVELOPER_ID_APPLICATION: 'someone' } })
   assert.notEqual(out.status, 0)
   assert.match(out.stderr, /Set the notarization API key path/)
-  assert.equal(out.called, '', 'nothing was built')
+  assert.doesNotMatch(out.called, /^xcodebuild /m, 'nothing was built')
 })
 
 test('the bundled Android build and the Nexus build end 0 when they finish', () => {
   for (const script of [android, nexus]) {
     const out = run(script, cases[script].args, cases[script])
     assert.equal(out.status, 0, `${script}: ${out.stderr}`)
+    if (script === nexus) assert.match(out.stdout, /mira-builds\/012345678\n$/, 'the folder is the last line, as its callers read it')
   }
 })
