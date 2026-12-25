@@ -19,13 +19,13 @@ import { planetHourFor } from '../../src/world/linkStart'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { sunDayEpoch, sunTimeOfDay } from '../../src/world/sky/skyParams'
 import { sunWhere } from '../../src/world/sky/sunWhere'
+import { waterRiverLines } from '../../src/world/water/falls'
+import { cavernMagmaPoolSurfaceAt } from '../../src/world/terrain/caves/cavernShape'
 import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
 import { forestOccupancy } from '../../src/world/terrain/forest'
 import { chimeObstacles } from '../../src/world/chime/sites'
 import { AstraFloraPhysics, cachedAstraChainShape, type SolidTrunkSite, type SpringPlantSite } from '../../src/world/terrain/astraFloraPhysics'
 import { buildFireFloraPhysics } from '../../src/world/terrain/fireFlora/FireFlora'
-import { FIRE_BANK_MARGIN, fireSites } from '../../src/world/terrain/fireFlora/layout'
-import { fireFootprint } from '../../src/world/terrain/fireFlora/plantFootprints'
 import { grow as growFire } from '../../src/world/terrain/fireFlora/plants'
 import { planGlacialFlora } from '../../src/world/terrain/glacialFlora/glacialPlacement'
 import { glacialFootprint } from '../../src/world/terrain/glacialFlora/plantFootprints'
@@ -36,6 +36,7 @@ import { plantChain, plantChainReach } from '../../src/world/terrain/plantChain'
 import { plantedSolidWithin } from '../../src/world/terrain/plantedSolids'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { HeightSampler } from '../../src/world/terrain/sampler'
+import { springCavePoolSurfaceAt } from '../../src/world/terrain/springCaveLayout'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { VISIT_FAR, VISIT_NEAR } from '../../shared/creatureEvents'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
@@ -44,6 +45,7 @@ import { cleanRecipeId, type RecipeId } from '../../shared/recipes'
 import { forEachWildlife, wildlifeCompanyAt } from '../../src/world/wildlifeRegistry'
 import { wrapDelta, wrapDistance } from '../../shared/wrap'
 import { sharedTerrain } from './sharedTerrain'
+import { firePlants, firePlantSites } from './firePlants'
 
 const T = 1_800_000_000
 afterAll(() => setDayClock(roomSeconds))
@@ -56,9 +58,6 @@ const shelf = { createCollider: () => ({ isValid: () => false }) } as unknown as
 afterAll(() => plants?.dispose())
 interface Solid { x: number; z: number; wide: number; kind: string }
 
-/** The lava Fire's plants keep off, as the game has it (Volcanics). */
-const fireBanks = ({ size, lava }: HeightSampler['data']) => ({ worldSize: size, strips: lava.rivers.map(r => ({ points: r.points, half: r.width * .5 })), discs: [...lava.pools, ...(lava.lake ? [lava.lake] : [])] })
-
 /** Set out a planet's plants, and say where each solid one stands and how wide it is at a car's height. */
 function plantOut(planet: RecipeId, sampler: HeightSampler, liquidHeightAt: (x: number, z: number) => number, grottos: ReturnType<typeof buildGrottoLayout> | undefined): Solid[] {
   plants?.dispose(); plants = undefined
@@ -67,7 +66,7 @@ function plantOut(planet: RecipeId, sampler: HeightSampler, liquidHeightAt: (x: 
   const sprung = (p: SpringPlantSite, kind: string) => { const chain = plantChain(p.shape, p.girth, p.scale, p.yaw); if (!p.soft && !chain.soft) post(p.x, p.z, plantChainReach(chain, 2.2), kind) }
   if (planet === 'volcanic') {
     const shape = (kind: 'araucaria' | 'fern' | 'cycad' | 'rosette') => growFire(kind, 1, 802)
-    const sites = fireSites(sampler, liquidHeightAt, fireBanks(data), FIRE_BANK_MARGIN)
+    const sites = firePlantSites(sampler, worldLavaAltitude.value)
     plants = buildFireFloraPhysics(sites.map((p, index) => ({ p, index, variant: 0, x: p.x, z: p.z, d: 0, tilt: new THREE.Quaternion(), wasTilted: false })), [shape('araucaria'), shape('fern'), shape('cycad'), shape('rosette')], bodies, data.size)
     for (const p of sites) {
       if (p.kind === 'araucaria') post(p.x, p.z, .44 * p.scale, p.kind)
@@ -104,7 +103,13 @@ function worldOf(planet: RecipeId) {
   // As the game has it (ProceduralTerrain heightAt, liquidHeightAt): the ice of a frozen sea is ground, and no liquid.
   const sea = worldLavaAltitude.value, ice = params.get('world.seaFrozen')?.value === true ? sea : -Infinity
   // The Chime's glass plates are solid too, as the game's start has them (ProceduralTerrain meetClear).
-  const plates = chimeObstacles(data, 'steer'), clear = (x: number, z: number, r: number) => !trees.overlaps(x, z, r) && plates.every(p => wrapDistance(x, z, p.x, p.z, data.size) >= r + p.radius), liquidHeightAt = (x: number, z: number) => lavaSurfaceAt(data.lava, x, z, ice === sea ? -Infinity : sea)
+  const plates = chimeObstacles(data, 'steer'), clear = (x: number, z: number, r: number) => !trees.overlaps(x, z, r) && plates.every(p => wrapDistance(x, z, p.x, p.z, data.size) >= r + p.radius), level = ice === sea ? -Infinity : sea
+  // The rivers as they are drawn, and the pools of the springs and caverns (ProceduralTerrain restLevelAt).
+  const rivers = waterRiverLines(data, sampler, sea), seated = Boolean(data.settings.riverSeating) && !data.settings.waterwaysV2
+  const liquidHeightAt = (x: number, z: number) => {
+    const y = springCavePoolSurfaceAt(data.caves ?? [], x, z, lavaSurfaceAt(data.lava, x, z, level, rivers, seated ? sampler.heightAt(x, z) : undefined))
+    return data.caverns?.length ? cavernMagmaPoolSurfaceAt(data.caverns, x, z, y) : y
+  }
   const game = { camera: new THREE.PerspectiveCamera(), scene: new THREE.Scene(), world: shelf, isPaused: false, add() {}, remove() {} }
   // The Waft tend the tall mushrooms, so theirs is the one family that asks for them.
   const height = (x: number, z: number) => sampler.heightAt(x, z), grottos = planet === 'swamp' ? buildGrottoLayout(data, height, (x, z) => 1 - sampler.normalAt(x, z, up).y,
@@ -112,7 +117,7 @@ function worldOf(planet: RecipeId) {
   const garden = grottos && { grove: { waterAt: liquidHeightAt, grottos }, garden: { layout: () => grottos, tend() {}, lantern() {}, plantGarden: () => true } }
   const solids = plantOut(planet, sampler, liquidHeightAt, grottos)
   // The animals of Fire and Glacial plan their homes clear of these, as the game tells them to (ProceduralTerrain refreshFauna).
-  const footprints = planet === 'volcanic' ? fireSites(sampler, liquidHeightAt, fireBanks(data), FIRE_BANK_MARGIN).map(fireFootprint) : planet === 'ice' ? planGlacialFlora(sampler).map(glacialFootprint) : []
+  const footprints = planet === 'volcanic' ? firePlants(sampler, worldLavaAltitude.value) : planet === 'ice' ? planGlacialFlora(sampler).map(glacialFootprint) : []
   const fauna = createCast({ game, data, sampler, liquidHeightAt, clear, plants: footprints, ...garden } as unknown as WorldFaunaContext)
   // The Yeti camp's hearth, sleds, racks and shelter.
   const camp = fauna?.glacial?.campObstacles?.() ?? [], open = (x: number, z: number, r: number) => clear(x, z, r) && camp.every(o => wrapDistance(x, z, o.x, o.z, data.size) >= r + o.radius)
@@ -313,8 +318,8 @@ describe('a link to an animal', () => {
     } finally { fauna?.dispose() }
   }, 60_000)
 
-  // 150 of 1476 starts beside the tortoise had one of Fire's plants against the car, 16 of 36 in the public world:
-  // the links asked for forest trees and rocks, and not for what the living worlds plant (25 December 2026).
+  // A friend who joined somebody at the tortoises of the public Fire was seated with the car against an araucaria: the links asked
+  // for forest trees and rocks, and not for what the living worlds plant (25 December 2026).
   it('starts nobody against a trunk or any other solid plant, nor puts the lens in one', () => {
     for (const planet of new Set(MEET_ANIMALS.map(name => MEET[name].planet))) {
       const { fauna, ground, size, solids, camp, open } = worldOf(planet)

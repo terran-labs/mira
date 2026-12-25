@@ -2146,8 +2146,8 @@ export class ProceduralTerrain implements Terrain {
    * False where anything solid this terrain keeps a list of stands within `r` of the place: what the animals plan round, every
    * colliding stem at the girth of its collider, and the piers of arches, caves and buildings. A start clear by the animals'
    * list alone stood inside the flared foot of a Glacial ice tree, and the buggy was thrown out of it (24 December 2026).
-   * The planters that are not in `data.trees` are asked where their colliders come from (`plantedSolids.ts`): 150 of 1476 starts beside
-   * the tortoise had one of Fire's plants against the car (25 December 2026).
+   * The planters that are not in `data.trees` are asked where their colliders come from (`plantedSolids.ts`): a friend who joined
+   * somebody at Fire's tortoises could be seated against a tree (25 December 2026).
    */
   meetClear(x: number, z: number, r: number): boolean {
     if (this.faunaClear?.(x, z, r) === false || plantedSolidWithin(x, z, r) || this.grottos.solidWithin(x, z, r)) return false
