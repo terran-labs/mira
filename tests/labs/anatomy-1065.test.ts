@@ -6,6 +6,8 @@
 import { expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { positionLocal } from 'three/tsl'
+import { InstanceSkin, instanceSkinOf } from '../../src/world/creatures/instanceSkin'
+import { exhibits } from '../../src/dev/theLab/life'
 import { Anatomy } from '../../src/dev/theLab/anatomy'
 import { ANIMALS } from '../../src/dev/theLab/animals'
 import { standAnimal } from '../../src/dev/theLab/animalStand'
@@ -73,4 +75,72 @@ it.each(ANIMALS.filter(({ id }) => ['goat-nanny', 'emberling', 'day-octopus', 'p
   expect(ends.length).toBeGreaterThan(8)
   expect(new Set(ends.map((_, i) => of(i))).size).toBe(1)
   model.dispose!()
+})
+
+it('draws the stored instance pose, including its blended tip, after the shared rig moves on', () => {
+  const root = new THREE.Group(), base = node(root, 0), fin = node(base, 1)
+  const skin = new InstanceSkin(root, [base, fin], 2)
+  const geometry = new THREE.InstancedBufferGeometry()
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 2, 0, 0], 3))
+  geometry.setAttribute('skinIndex', new THREE.Uint16BufferAttribute([0, 0, 0, 0, 0, 1, 0, 0], 4))
+  geometry.setAttribute('skinWeight', new THREE.Float32BufferAttribute([1, 0, 0, 0, .25, .75, 0, 0], 4))
+  geometry.instanceCount = 1
+  const mesh = new THREE.Mesh(geometry), object = new THREE.Group()
+  skin.attach(mesh)
+  object.add(mesh)
+  object.position.y = 4
+  fin.rotation.z = Math.PI / 2
+  skin.write(1, 'visitor', new THREE.Matrix4().makeScale(2, 2, 2).setPosition(3, 0, 0))
+  skin.upload()
+  fin.rotation.z = 0
+  root.updateMatrixWorld(true)
+  const skeleton = new Anatomy({ object })
+  const points: THREE.Vector3[] = []
+  skeleton.bones((a, b) => points.push(a.clone(), b.clone()))
+  expect(skeleton.says).toContain('skin over 2 bones')
+  for (const at of [[3, 4, 0], [5, 4, 0], [5.5, 5.5, 0]]) {
+    expect(points.some(p => p.distanceTo(new THREE.Vector3().fromArray(at)) < 1e-5)).toBe(true)
+  }
+  geometry.instanceCount = 0
+  expect(skeleton.drawn()).toEqual([])
+  expect(skeleton.says).toBe('')
+  skin.dispose()
+  geometry.dispose()
+  mesh.material.dispose()
+})
+
+it.each(['day', 'night'])('keeps the %s shark and its skeleton together through the stroke and every distance', async light => {
+  const stand = exhibits.find(each => each.id === 'whale-shark-manta-' + light)!
+  const model = await stand.build(0, { renderer: {} as THREE.WebGPURenderer, camera: new THREE.PerspectiveCamera() })
+  try {
+    const anatomy = new Anatomy(model)
+    const shark = model.object.getObjectByName('whale-sharks-lod0') as THREE.Mesh
+    const skin = instanceSkinOf(shark)!
+    const levels: THREE.Mesh<THREE.InstancedBufferGeometry>[] = []
+    model.object.traverse(node => {
+      if (instanceSkinOf(node) === skin) levels.push(node as THREE.Mesh<THREE.InstancedBufferGeometry>)
+    })
+    expect(levels).toHaveLength(3)
+    model.object.position.set(-5, 2, 4)
+    model.object.rotation.y = .7
+    for (const dt of [0, 1.6, 2.8]) {
+      model.update!(dt)
+      model.object.updateMatrixWorld(true)
+      const frame = skin.frame(0, new THREE.Matrix4()).premultiply(shark.matrixWorld)
+      for (const active of levels) {
+        for (const mesh of levels) mesh.geometry.instanceCount = Number(mesh === active)
+        const drawn = anatomy.drawn()
+        expect(drawn.filter(mesh => instanceSkinOf(mesh) === skin)).toEqual([active])
+        const rigs = new Set(drawn.map(instanceSkinOf))
+        const count = [...rigs].reduce((sum, rig) => sum + (rig?.bones.length ?? 0), 0)
+        expect(anatomy.says).toBe(`How it moves: skin over ${count} bones.`)
+        const points: THREE.Vector3[] = []
+        anatomy.bones((a, b) => points.push(a.clone(), b.clone()))
+        for (const bone of skin.bones) {
+          const at = new THREE.Vector3().setFromMatrixPosition(bone.matrixWorld).applyMatrix4(frame)
+          expect(points.some(p => p.distanceTo(at) < 1e-5), bone.name).toBe(true)
+        }
+      }
+    }
+  } finally { model.dispose!() }
 })
