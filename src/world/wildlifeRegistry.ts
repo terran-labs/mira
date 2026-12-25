@@ -28,22 +28,22 @@ export type WildlifeVisitor = (
   y: number,
   z: number,
   radius: number,
-  buffer?: number,
-  id?: string,
-  label?: string,
-  admirable?: boolean,
-  notices?: number,
+  buffer: number | undefined,
+  id: string | undefined,
+  label: string | undefined,
+  admirable: boolean | undefined,
+  notices: number,
 ) => void
 
 /**
  * A fauna source invokes `visit(x, y, z, radius, ...)` for each live animal.
  *
  * `notices` is how near a waiting visitor has to be for this animal to take notice of them, metres:
- * the same number its own code greets, looks or walks over by. A family that notices visitors passes
- * it as the last argument and is then company for whoever stopped beside it (`wildlifeCompanyAt`,
- * #1194). One that takes no notice of anybody leaves it out.
+ * the same number its own code greets, looks or walks over by. A family that notices visitors is then
+ * company for whoever stopped beside it (`wildlifeCompanyAt`, #1194). One that takes no notice of
+ * anybody, or hides from them as the beach crabs do, says 0. Every family has to say one or the other.
  * Simple sources may ignore the optional spatial hint arguments (`refX`, `refZ`, `queryRadius`,
- * `wrapSize`) and pass just `(x, y, z, radius)`.
+ * `wrapSize`).
  */
 export type WildlifeSource = (
   visit: WildlifeVisitor,

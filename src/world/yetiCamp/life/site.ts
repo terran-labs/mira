@@ -3,8 +3,10 @@ import type { ResidentHome } from '../../creatures/glacialFauna/habitat'
 import type { YetiGathering, YetiSeat } from '../../creatures/glacialFauna/yetiLife'
 import { YETI_HOME_RADIUS } from '../../creatures/glacialFauna/yetiSpecies'
 import type { CreatureWorld } from '../../creatures/plan'
-import type { TerrainData } from '../../terrain/generate'
-import { hash2 } from '../../terrain/noise'
+import { plantClearance, type WorldPlant } from '../../creatures/plantClearance'
+import { SEA_LEVEL, type TerrainData } from '../../terrain/generate'
+import { glacialFieldPhases, sampleGlacialField } from '../../terrain/glacialFields'
+import { hash2, smoothstep } from '../../terrain/noise'
 import { distanceToPolylineCapped } from '../../terrain/raster'
 
 const FOOTPRINT = 9.5 // shelter and sleds outside the seated family
@@ -16,6 +18,14 @@ const RING = 3.8
 const PARK = 12, BUGGY = 3.3
 
 type Waters = Pick<TerrainData, 'size' | 'lava'>
+
+/** The circle includes the shelter and 1.5 m beyond. The driver's lane
+ * includes both stopping distances and room for the parked buggy. */
+export function campClearing(size: number, plants: readonly WorldPlant[]) {
+  const clear = plantClearance(size, plants, 'reach')
+  return ({ hearth: { x, z }, approach: a }: YetiGathering) =>
+    clear.circle(x, z, FOOTPRINT + 1.5) && clear.leg(x + 8*a.x, z + 8*a.z, x + 24*a.x, z + 24*a.z, 4)
+}
 
 /** The summit tarn, spring pools and rivers are separate from the resident survey's lakes. */
 function dry(data: Waters, x: number, z: number, radius: number): boolean {
@@ -122,9 +132,27 @@ function circle(home: ResidentHome, world: CreatureWorld, x: number, z: number, 
   return seats
 }
 
-/** Plan once on the same unwrapped coordinates as the round. Try the shortest walks
- * first, facing an existing stop. Never relocate the home to force a camp to fit. */
-export function gatheringAt(seed: number, home: ResidentHome | undefined, survey: CreatureWorld, data: Waters): YetiGathering | undefined {
+/** Match the glacier finish on open land, including its first metre above sea level.
+ * The existing clearance checks exclude roads and pads before a site is accepted. */
+function snowSurvey(seed: number, size: number, world: CreatureWorld) {
+  const phases = glacialFieldPhases(seed)
+  const snowy = (x: number, z: number) => {
+    const field = sampleGlacialField(x, z, size, phases)
+    return field >= .9 && field * smoothstep(0, 1, world.ground(x, z) - SEA_LEVEL) >= .9
+  }
+  function covered(x: number, z: number, radius: number) {
+    for (let i = -Math.floor(radius); i <= radius; i++) for (let j = -Math.floor(radius); j <= radius; j++) {
+      if (i * i + j * j <= radius * radius && !snowy(x + i, z + j)) return false
+    }
+    return true
+  }
+  return { snowy, covered }
+}
+
+/** Give the original site first refusal so returning drivers keep their camp.
+ * Only search for a snowy alternative if the walk to that site failed. */
+export function* gatheringSites(seed: number, home: ResidentHome | undefined, survey: CreatureWorld, data: Waters,
+  accept?: (site: YetiGathering) => boolean): Generator<YetiGathering, undefined> {
   const clear = survey.clear
   if (!home || !clear || !home.group.members.length || home.group.members.length > PLACES.length) return
   const world: CreatureWorld = { ...survey, clear: (x, z, r) => clear(x, z, r) && dry(data, x, z, r) }
@@ -132,6 +160,8 @@ export function gatheringAt(seed: number, home: ResidentHome | undefined, survey
   const limit = Math.min(YETI_HOME_RADIUS, home.spec.home.radius) - FOOTPRINT
   if (limit <= 0) return
   const phase = 60 * hash2(1087, 1, seed) / 4294967296
+  const { snowy, covered } = snowSurvey(seed, data.size, world)
+  let original: YetiGathering | undefined
   // A square perimeter gives 32 different bearings with identical results on all clients.
   const first = hash2(1087, 2, seed) % 32
   for (let d = 16; d <= 48; d += 2) for (let stop = 0; stop < stops.length; stop++) {
@@ -143,6 +173,7 @@ export function gatheringAt(seed: number, home: ResidentHome | undefined, survey
       const x = stops[stop].x - d * ax, z = stops[stop].z - d * az
       if ((x - home.x) ** 2 + (z - home.z) ** 2 > limit * limit) continue
       if (stops.some(s => (s.x - x) ** 2 + (s.z - z) ** 2 < d * d - .001)) continue
+      if (original && !snowy(x, z)) continue
       if (!apron(world, x, z)) continue
       // Try facing the stop first, then turn the opening to either side of the file.
       for (const side of [0, .6, -.6]) {
@@ -152,7 +183,67 @@ export function gatheringAt(seed: number, home: ResidentHome | undefined, survey
         const seats = circle(home, world, x, z, fx, fz)
         if (!seats) continue
         const parking = { x: x + PARK * fx, z: z + PARK * fz }
-        return { seed, phase, stop, hearth: { x, y: world.ground(x, z), z }, approach: { x: fx, z: fz }, parking, seats }
+        const site = { seed, phase, stop, hearth: { x, y: world.ground(x, z), z }, approach: { x: fx, z: fz }, parking, seats }
+        if (accept && !accept(site)) continue
+        if (!original) {
+          original = site
+          yield site
+        }
+        if (!snowy(x, z) || !covered(x, z, FOOTPRINT)) break
+        if (seats.every(s => snowy(s.x, s.z)) && covered(parking.x, parking.z, BUGGY)) {
+          if (site !== original) yield site
+          return
+        }
+      }
+    }
+  }
+}
+
+export function gatheringAt(seed: number, home: ResidentHome | undefined, survey: CreatureWorld, data: Waters): YetiGathering | undefined {
+  return gatheringSites(seed, home, survey, data).next().value
+}
+
+/** Only after the old search and both walks fail. The nearest stop need
+ * not face a clearing, and the clearing can lie between the old bearings.
+ * Work outwards in the home, keeping the same slope and parking tests. */
+export function* nearbySites(seed: number, home: ResidentHome, survey: CreatureWorld, data: Waters,
+  band: 'home' | 'outer' = 'home') {
+  const clear = survey.clear
+  if (!clear || !home.group.stops.length) return
+  const world: CreatureWorld = { ...survey, clear: (x, z, r) => clear(x, z, r) && dry(data, x, z, r) }
+  const inner = Math.min(YETI_HOME_RADIUS, home.spec.home.radius) - FOOTPRINT
+  // Beyond the walking grid only a local family can settle. Search one
+  // more home radius at a coarser spacing, only after the first pass fails.
+  const outer = band === 'outer'
+  const step = outer ? 4 : 2
+  const limit = outer ? inner + YETI_HOME_RADIUS : inner
+  const phase = 60 * hash2(1087, 1, seed) / 4294967296
+  const diagonal = Math.SQRT1_2
+  const turns = [[1, 0], [diagonal, diagonal], [diagonal, -diagonal], [0, 1], [0, -1],
+    [-diagonal, diagonal], [-diagonal, -diagonal], [-1, 0]]
+  for (let r = 0; r <= limit; r += step) for (let u = -r; u <= r; u += step) {
+    for (let v = -r; v <= r; v += Math.abs(u) === r ? step : 2 * r) {
+      const d2 = u*u + v*v
+      if (d2 > limit*limit || (outer && d2 <= inner*inner)) continue
+      const x = home.x + u, z = home.z + v
+      if (!apron(world, x, z)) continue
+      let distance = Infinity, stop = 0, ax = 0, az = 1
+      for (const [i, p] of home.group.stops.entries()) {
+        const dx = p.x - x, dz = p.z - z, d = Math.hypot(dx, dz)
+        if (d >= distance) continue
+        distance = d
+        stop = i
+        ax = d ? dx / d : 0
+        az = d ? dz / d : 1
+      }
+      for (const [front, side] of turns) {
+        const fx = front * ax + side * az, fz = front * az - side * ax
+        if (!openApproach(world, x, z, fx, fz)) continue
+        const seats = circle(home, world, x, z, fx, fz)
+        if (!seats) continue
+        const site: YetiGathering = { seed, phase, stop, seats, approach: { x: fx, z: fz },
+          hearth: { x, y: world.ground(x, z), z }, parking: { x: x + PARK * fx, z: z + PARK * fz } }
+        yield { site, clearRound: !outer && offRound(home, x, z, fx, fz) }
       }
     }
   }

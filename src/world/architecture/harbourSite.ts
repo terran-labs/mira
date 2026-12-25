@@ -131,6 +131,8 @@ export function fitHarbourSite(
   reachable: (x: number, z: number) => boolean = () => true,
   joins: (placed: NonNullable<ReturnType<typeof planDistrictSite>>) => boolean = () => true,
   opens?: Opens,
+  /** Told at every row of beach and every pose checked in full, for the same reason as in `fitFeaturedSite` (#1119). */
+  working?: () => void,
 ) {
   const { size } = sampler.data
   const limit = size / 2 - 60
@@ -159,6 +161,7 @@ export function fitHarbourSite(
     const asked = Array.from({ length: STRIDE }, (_, i) => footprint.filter((_, j) => j % STRIDE === i)).flat()
     const sites: { x: number; z: number; yaw: number; score: number }[] = []
     for (let x = -limit; x <= limit; x += 16) {
+      working?.()
       for (let z = -limit; z <= limit; z += 16) {
         const h = sampler.heightAt(x, z) - sea
         if (h < 1.2 || h > (minWet ? 9 : 60) || !free(x, z) || !reachable(x, z)) continue
@@ -189,6 +192,7 @@ export function fitHarbourSite(
     }
     sites.sort((a, b) => a.score - b.score)
     for (const { x, z, yaw } of audit ? sites : sites.slice(0, FULL_CHECKS)) {
+      working?.()
       const c = Math.cos(yaw), s = Math.sin(yaw)
       const world = (u: number, v: number): [number, number] => [x + u * c + v * s, z - u * s + v * c]
       // Level the court just proud of the beach, whatever small dune the sample stood on.
@@ -207,7 +211,6 @@ export function fitHarbourSite(
         refuse(`grading: ${why ?? 'shoulder, landing or road meets the ground'}`)
         continue
       }
-      if (!joins(placed)) { refuse('its own banks close the only way to it'); continue }
       const graded = sampleSiteGrade(sampler, placed.grade)
       const traps = harbourTraps(core, (u, v) => graded(...world(u, v)), sea, undefined, !!audit)
       if (audit && minWet) {
@@ -218,6 +221,8 @@ export function fitHarbourSite(
         refuse(traps.some(t => t.why === 'too deep') ? 'way back: too deep beside the road' : 'way back: a slope too steep to climb')
         continue
       }
+      // Asked last: it copies the whole ground and floods it, where every check above looks only near the crescent.
+      if (!joins(placed)) { refuse('its own banks close the only way to it'); continue }
       refuse('fits')
       chosen ??= { core, placed, yaw }
       if (!audit) return chosen

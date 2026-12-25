@@ -48,16 +48,19 @@ import { defineParam, params, worldLavaAltitude } from '../../../shared/params'
 import { nearestImage, wrapCoord, wrapDelta } from '../../../shared/wrap'
 import type { System } from '../../core/Game'
 import { markStaticCurveTree } from '../curve'
-import { FLORA, type Ground, type LayerSpec, type Plant, type PlantShape, setTint, unit } from './flora'
+import { FLORA, type Ground, type LayerSpec, type Plant, type PlantShape, matchFarShape, setTint, unit } from './flora'
 import { lavaSurfaceAt, riverStripAt } from './lava'
 import { BANK_RISE, RIVER_MARGIN } from '../water/riverBed'
 import { bankAllowsPlant, bankMarginNow } from './lavaBanks'
-import { KIND_VOLCANIC } from './settings'
+import { KIND_VOLCANIC, worldSeaKind } from './settings'
 import { RIVER_WIDEN, waterRiverLines } from '../water/falls'
-import type { GroundNode, TerrainMaterial } from './material'
+import { inlandWaterFor, terrainBlendWidth, type GroundNode, type TerrainMaterial } from './material'
+import { pbrRocksActive } from './pbrTerrainPacks'
+import { ROCK_THRESHOLD, ROCK_THIN_BAND, terrainRockField, type RockField } from './rockCover'
+import { seamShift } from './seamShift'
 import { hash2, phash2, pperlin, smoothstep, subSeed } from './noise'
 import { ZONE_WIND, zoneTop } from './elevationZones'
-import { zoneSnowAspect, zoneSnowHold, zoneSnowLine, zoneSnowOn, zoneSnowSoftness, zoneWindScour } from './elevationZonesShader'
+import { zoneSnowAspect, zoneSnowHold, zoneSnowLine, zoneSnowOn, zoneSnowSoftness, zoneTalusAmount, zoneTint, zoneWindScour } from './elevationZonesShader'
 import { evalTerrainSnowCover, shaderNoise3, zoneSnowCover, type TerrainSnowQuery } from './snowCover'
 import { terrainSnowHeight } from './alpineIce'
 import { outdoorMinimum } from './alpineCliffs/surface'
@@ -86,7 +89,7 @@ import { SWISH_CELL, SWISH_N, SwishField, coverSwishBend, coverSwishRise, trackF
 import { coverTrackTurn, coverWheelPrints, wheelFootprints, wheelTrail, type PrintWheel, type WheelTrail } from '../flora/wheelPrints'
 import { retire } from '../../core/retire'
 import { deviceClassSync } from '../../core/device'
-import { fireflyGlades, hoverJumpGrassRadius, vegBlend, vegContactShade, wildflowers } from '../../../shared/previewParams'
+import { terrainCavityAO, fireflyGlades, hoverJumpGrassRadius, vegBlend, vegContactShade, wildflowers } from '../../../shared/previewParams'
 import {
   CLUMP_SHADE, CLUMP_SHADE_AT, CLUMP_SHADE_TOP, PUDDLE_DEPTH, PUDDLE_REACH, ROOT_SHARPNESS, type PuddleField, blendU, clumpShadeNode, puddleShadeNode,
   puddles, rootMixNode, seatDropNode, syncVegBlend, useMattePlantLighting, useRoughPlantLighting,
@@ -146,7 +149,10 @@ export function coverHeights(look: number, treeLine = 100): { top: number; talle
 
 /** A layer's shapes: its own, or the several a `grow` rule picks between (LayerSpec.shapes). */
 export function layerShapes(spec: LayerSpec): PlantShape[] {
-  return spec.shapes ?? [{ geometry: spec.geometry, far: spec.far }]
+  const shapes = spec.shapes ?? [{ geometry: spec.geometry, far: spec.far }]
+  // A far shape shows the colour and cover of its full shape, so a plant does not darken where it changes (#1035).
+  for (const shape of shapes) if (shape.far) matchFarShape(shape.geometry, shape.far)
+  return shapes
 }
 
 /** Flower pockets: the wavelength in metres of the noise that gathers a meadow's flowers (Ground.pocket). */
@@ -469,6 +475,15 @@ const detailEnd = uniform(grassDetailEnd(LOD_NEAR)).setGroup(renderGroup)
 export const coverDensity = defineParam({ id: 'cover.density', label: 'Grass density', group: 'Graphics', scope: 'client', default: 1, min: 0, max: 1, step: 0.05 })
 export const coverReach = defineParam({ id: 'cover.reach', label: 'Plant draw distance', group: 'Graphics', scope: 'client', default: 1, min: 0, max: 1, step: 0.05 })
 export const coverDetail = defineParam({ id: 'cover.detail', label: 'Full plant shapes out to, metres', group: 'Graphics', scope: 'client', default: 24, min: 0, max: 60, step: 1 })
+/** Where plants stop at drawn rock and how gradually (#1035). The same on every level, device and channel. */
+export const coverRockThreshold = defineParam({
+  id: 'cover.rockThreshold', label: 'Rock share where plants stop', group: 'Graphics', scope: 'client',
+  default: ROCK_THRESHOLD, min: 0.05, max: 1, step: 0.01,
+})
+export const coverRockBand = defineParam({
+  id: 'cover.rockBand', label: 'Rock share over which plants thin', group: 'Graphics', scope: 'client',
+  default: ROCK_THIN_BAND, min: 0, max: 1, step: 0.01,
+})
 export const coverFlowers = defineParam({ id: 'cover.flowers', label: 'Flower density', group: 'Graphics', scope: 'client', default: 1, min: 0, max: 1, step: 0.05 })
 export const coverBend = defineParam({ id: 'cover.bend', label: 'Grass bends under vehicles', group: 'Graphics', scope: 'client', default: true })
 export const coverNightLife = defineParam({ id: 'cover.nightLife', label: 'Fireflies and spores', group: 'Graphics', scope: 'client', default: 1, min: 0, max: 1, step: 0.05 })
@@ -776,7 +791,7 @@ const PLANT_FLOATS = 16
 /** Floats per shape vertex in the merged shape buffer: position, colour and aShape, a vec4 each. */
 const SHAPE_FLOATS = 12
 
-export interface CoverEntry { batch: Batch; shape: THREE.BufferGeometry; reach: number; nightFloor?: boolean }
+export interface CoverEntry { batch: Batch; shape: THREE.BufferGeometry; reach: number }
 
 /**
  * Every plant batch of a world in one draw call instead of one per shape: 12 to 17 draws a frame
@@ -812,7 +827,6 @@ export class MergedCover {
   private readonly verts: Int32Array
   private readonly shapeAt: Int32Array
   private readonly reaches: Float64Array
-  private readonly nightFloor: Uint8Array
   /** Per batch: where its plants were sorted round (the camera then), and the farthest plant from there. */
   private readonly centre: Float64Array
   private readonly farR: Float64Array
@@ -838,7 +852,6 @@ export class MergedCover {
     const n = entries.length
     this.plantAt = new Int32Array(n); this.verts = new Int32Array(n); this.shapeAt = new Int32Array(n)
     this.reaches = new Float64Array(n)
-    this.nightFloor = new Uint8Array(n)
     this.centre = new Float64Array(n * 2); this.farR = new Float64Array(n)
     this.keyStart = new Int32Array(n * (KEYS + 1))
     this.keyLow = new Float32Array(n * KEYS); this.keyHigh = new Float32Array(n * KEYS)
@@ -898,7 +911,6 @@ export class MergedCover {
       drawnReach: reachScale.mul(reachRow.x) as unknown as CoverF,
       invBandReach: invReachScale.mul(reachRow.y) as unknown as CoverF,
       invFarReach: invReachScale.mul(reachRow.z) as unknown as CoverF,
-      nightFloor: varying(reachRow.w) as unknown as CoverF,
     }
     this.material = coverMaterialFrom(inputs, look, coverMap)
     // Nothing is read per vertex from the geometry, but three's own position node declares the
@@ -926,9 +938,8 @@ export class MergedCover {
     this.batches = entries.map((e) => e.batch)
     const shapeArr = this.shapes.array as Float32Array
     shapeArr.fill(0)
-    entries.forEach(({ batch, shape: g, reach, nightFloor }, i) => {
+    entries.forEach(({ batch, shape: g, reach }, i) => {
       this.reaches[i] = reach
-      this.nightFloor[i] = nightFloor ? 1 : 0
       batch.merged = (b) => this.take(i, b)
       const index = g.index, pos = g.getAttribute('position'), col = g.getAttribute('color'), sh = g.getAttribute('aShape')
       for (let v = 0; v < this.verts[i]; v++) {
@@ -1062,7 +1073,7 @@ export class MergedCover {
       if (row + 1 > written) written = row + 1
       const reach = this.reaches[i]
       rows[row].set(first, this.plantAt[i] + from, this.verts[i], this.shapeAt[i])
-      reachRows[row].set(reach, 5 / reach, 1 / (0.47 * reach), this.nightFloor[i])
+      reachRows[row].set(reach, 5 / reach, 1 / (0.47 * reach), 0)
       first += (to - from) * this.verts[i]
       row++
     }
@@ -1258,6 +1269,7 @@ class Layer {
     frame?: SierraBasinFrame,
     /** The coverage map's offset against world cells, shared by every layer (#784). */
     private readonly coverOff: CoverOffset = { x: 0, z: 0 },
+    private readonly rockAt?: RockField,
   ) {
     this.kind = cover ? 'grass' : spec.motes ? 'motes' : 'plants'
     const glacial = isFreshwaterWorld(sampler.data)
@@ -2233,6 +2245,20 @@ class Layer {
       if (unit(phash2(cx, cz, this.seed + 7, cells), 9) > t * t * (3 - 2 * t)) return false
       roadScale = Math.min(roadScale, 0.55 + 0.45 * t)
     }
+    // Nothing grows out of ground drawn as rock (#1035): plants thin and shorten toward its edge and
+    // stop there. A steep lake bank keeps its turf wherever the shader paints turf (rockCover.ts).
+    let rockScale = 1
+    if (this.rockAt) {
+      const rock = this.rockAt(x, y, z, sea)
+      const stop = coverRockThreshold.value
+      if (rock >= stop) return false
+      const start = Math.max(0, stop - coverRockBand.value)
+      if (rock > start) {
+        const keep = 1 - smoothstep(start, stop, rock)
+        if (unit(phash2(cx, cz, this.seed + 29, cells), 7) >= keep) return false
+        rockScale = 0.5 + 0.5 * keep
+      }
+    }
     const iz = ((wz + this.halfSize) * this.invCell + 0.5) | 0
     const ix = ((wx + this.halfSize) * this.invCell + 0.5) | 0
     const gi = (iz < this.maxIdx ? iz : this.maxIdx) * data.resolution + (ix < this.maxIdx ? ix : this.maxIdx)
@@ -2267,7 +2293,7 @@ class Layer {
     }
     if (!(p.scale > 0)) return Math.round(rootCover)
     if (apron) p.scale = Math.min(p.scale, 0.44)
-    p.scale *= roadScale
+    p.scale *= roadScale * rockScale
     const batch = this.batches[p.shape] ?? this.batches[0]
     this.slotShape[s] = batch === this.batches[p.shape] ? p.shape : 0
     // Write slot origin, yaw, LOD multiplier, and params only for surviving active cells.
@@ -2424,12 +2450,10 @@ interface CoverInputs {
   /** Where this vertex's blade reads the track map, from the plant's middle (packTrackFoot). */
   trackFoot: CoverF
   drawnReach: CoverF; invBandReach: CoverF; invFarReach: CoverF
-  /** 1 on stone layers that share the terrain's outdoor night floor (#826), omitted/0 on plants. */
-  nightFloor?: CoverF
 }
 
 /** One layer's batches drawn by instancing: plant data per instance, the shape per vertex, the reach as constants. */
-function attributeInputs(reach: number, nightFloor = false): CoverInputs {
+function attributeInputs(reach: number): CoverInputs {
   return {
     origin: attribute<'vec3'>('aOrigin', 'vec3'),
     param: attribute<'vec4'>('aParam', 'vec4'),
@@ -2442,12 +2466,11 @@ function attributeInputs(reach: number, nightFloor = false): CoverInputs {
     drawnReach: reachScale.mul(reach),
     invBandReach: invReachScale.mul(5 / reach),
     invFarReach: invReachScale.mul(1 / (0.47 * reach)),
-    nightFloor: nightFloor ? float(1) as unknown as CoverF : undefined,
   }
 }
 
-function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: THREE.Texture | null = null, nightFloor = false): THREE.MeshStandardNodeMaterial {
-  return coverMaterialFrom(attributeInputs(reach, nightFloor), look, coverMap)
+function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: THREE.Texture | null = null): THREE.MeshStandardNodeMaterial {
+  return coverMaterialFrom(attributeInputs(reach), look, coverMap)
 }
 
 function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, coverMap: THREE.Texture | null = null): THREE.MeshStandardNodeMaterial {
@@ -2763,7 +2786,7 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
   let currentBlendOn = Boolean(vegBlend.value)
   let currentBiomeKey = look?.groundBiomeKey ?? ''
   applyCoverGraph()
-  material.customProgramCacheKey = () => `groundcover:${vegBlend.value ? 'blend' : 'plain'}${inputs.nightFloor ? ':nf' : ''}${look?.groundBiomeKey ?? ''}`
+  material.customProgramCacheKey = () => `groundcover:${vegBlend.value ? 'blend' : 'plain'}${look?.groundBiomeKey ?? ''}`
   const rebuildCoverGraph = () => {
     const nextBlendOn = Boolean(vegBlend.value)
     const nextBiomeKey = look?.groundBiomeKey ?? ''
@@ -2805,12 +2828,15 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
     })
     return out
   })())
-  // Share the terrain's outdoor night floor (#715, #814, #826) strictly on stone layers with zero
-  // extra textures so cobbles never read darker than the ground beneath them at night while grass,
-  // ferns, flowers, and bioluminescent cover keep their exact contrast and silhouette.
-  material.emissiveNode = inputs.nightFloor
-    ? vertEmissive.add(outdoorMinimum(normalView).floor.mul(inputs.nightFloor))
-    : vertEmissive
+  // Everything that grows or lies on the ground shares the terrain's outdoor night minimum (#715,
+  // #814, #826, #1035), with no extra texture. #826 gave it to stones only, to keep the plants'
+  // contrast. But on a night dark enough for the minimum to be all that shows of the ground, that left
+  // every blade at its true near-black on ground held up to a visible grey: the owner's "gray sheet"
+  // with dark flecks (24 December 2026). The minimum now follows each surface's own colour, so a blade
+  // keeps its green and its tip stays paler than its root.
+  material.emissiveNode = vertEmissive.add(outdoorMinimum(normalView).floor)
+  // Low cover decides its own minimum here; the sky light must not add a second one (#1156).
+  material.userData.ownNightMinimum = true
   return material
 }
 
@@ -3601,6 +3627,20 @@ export class GroundCover implements System {
     // Revision 0 keeps its plants exactly; revised worlds thin the cover by height zone.
     const zoneFloor = glacial && alpineRevision(data.settings) >= 1 ? zoneFloorField(data, this.heightAtBound, this.snowF16(), (x, z, n) => this.sampler.heightAndNormalAt(x, z, n)) : null
     const zone: ZoneFloor = { share: 1, tundra: 0, scour: 0, lee: 0, snowFree: 1 }
+    this.plantedRockThreshold = coverRockThreshold.value
+    this.plantedRockBand = coverRockBand.value
+    this.plantedTalus = zoneTalusAmount.value * (0.5 + 0.5 * zoneTint.value)
+    this.plantedBlend = terrainBlendWidth.value
+    this.plantedPbr = pbrRocksActive()
+    this.plantedCavity = terrainCavityAO.value > 0.5
+    this.plantedF16 = this.snowF16()
+    const rockOptions = {
+      pbr: this.plantedPbr, blend: this.plantedBlend, cavityOn: this.plantedCavity,
+      useF16: this.plantedF16, shift: seamShift.value, lakes: inlandWaterFor(data, seaLevel(), worldSeaKind.value),
+      ignoreBelow: Math.max(0, this.plantedRockThreshold - this.plantedRockBand), talus: this.plantedTalus,
+    }
+    const rockAt = specs.length ? terrainRockField(data, rockOptions) : undefined
+    const cliffAt = specs.some(spec => spec.ownRockRule) ? terrainRockField(data, { ...rockOptions, basalt: false }) : undefined
     const stoneSnowHeight = terrainSnowHeight(data)
     const stoneSnowCavity = stoneSnowHeight < 10000 && data.settings.look === 2 && ascent && ((data.settings.alpineRelief ?? 0) === 4 || (data.settings.alpineRelief ?? 0) === 3)
       ? cachedCavity(data)
@@ -3652,17 +3692,14 @@ export class GroundCover implements System {
     const boulderProx = (shoreField || multiLakeShoreAt) ? sierraShoreBoulderProximity(data) : null
     const boulderHit: ShoreBoulderProximity = { inside: false, rim: 0 }
     this.layers = specs.map((spec, i) => {
-      // Layers on the same grid share a material: it depends only on the treadmill's reach and
-      // whether the layer carries the stone outdoor night floor (#826).
+      // Layers on the same grid share a material: it depends only on the treadmill's reach.
       const reach = spec.n * spec.spacing * 0.5
-      const isStone = spec.forestFloor === 'stone'
       let m: THREE.Material | undefined = spec.motes
         ? (this.flyLook ??= fireflyMaterial(reach, reachScale))
-        : this.material.find((x) => x.userData.reach === reach && Boolean(x.userData.nightFloor) === isStone)
+        : this.material.find((x) => x.userData.reach === reach)
       if (!m) {
-        const made = coverMaterial(reach, this.look, this.coverTex, isStone)
+        const made = coverMaterial(reach, this.look, this.coverTex)
         made.userData.reach = reach
-        made.userData.nightFloor = isStone
         this.material.push(made)
         m = made
       }
@@ -4051,7 +4088,7 @@ export class GroundCover implements System {
           spec.grow(ground, hash, plant)
         },
       }
-      const layer = new Layer(plantedSpec, this.sampler, (seed + i * 1013) | 0, m, shading ? this.cover : null, tracks, this.plantedMushrooms, shading ? this.coverDirtyTiles : null, growForestFloor, frame, this.coverOff)
+      const layer = new Layer(plantedSpec, this.sampler, (seed + i * 1013) | 0, m, shading ? this.cover : null, tracks, this.plantedMushrooms, shading ? this.coverDirtyTiles : null, growForestFloor, frame, this.coverOff, spec.motes || spec.growsOnRock ? undefined : spec.ownRockRule ? cliffAt : rockAt)
       // Lights are transparent: drawn after the ground and the plants, and sorted against the
       // water like every other transparent thing in the world. They fly over dry ground only.
       if (spec.motes) for (const mesh of layer.meshes) { mesh.renderOrder = 2; mesh.name = 'fireflies'; registerAcrossWater(mesh, 'above') }
@@ -4062,8 +4099,8 @@ export class GroundCover implements System {
       const entries: CoverEntry[] = []
       this.layers.forEach((layer, i) => {
         if (layer.kind === 'motes') return
-        const spec = specs[i], reach = spec.n * spec.spacing * 0.5, nightFloor = spec.forestFloor === 'stone'
-        for (const batch of layer.allBatches) entries.push({ batch, shape: batch.shape, reach, nightFloor })
+        const spec = specs[i], reach = spec.n * spec.spacing * 0.5
+        for (const batch of layer.allBatches) entries.push({ batch, shape: batch.shape, reach })
       })
       if (kept?.adopt(entries)) { this.merged = kept; kept = null }
       else if (entries.length > 0) {
@@ -4145,6 +4182,13 @@ export class GroundCover implements System {
   /** The sliders that decide what is planted, as one value to compare. */
   precompileQualityMeshes(): Iterable<THREE.Mesh> { return this.precompileMeshes() }
 
+  private plantedRockThreshold = 0
+  private plantedRockBand = 0
+  private plantedTalus = 0
+  private plantedBlend = 0
+  private plantedPbr = false
+  private plantedCavity = false
+  private plantedF16 = false
   private plantedCaptureReach = 0
   private plantedSierraSea?: number
   private plantedUndergrowth = 1
@@ -4156,6 +4200,13 @@ export class GroundCover implements System {
 
   private slidersChanged(): boolean {
     return groundCover.value !== this.plantedCover
+      || coverRockThreshold.value !== this.plantedRockThreshold
+      || coverRockBand.value !== this.plantedRockBand
+      || zoneTalusAmount.value * (0.5 + 0.5 * zoneTint.value) !== this.plantedTalus
+      || terrainBlendWidth.value !== this.plantedBlend
+      || pbrRocksActive() !== this.plantedPbr
+      || (terrainCavityAO.value > 0.5) !== this.plantedCavity
+      || this.snowF16() !== this.plantedF16
       || terrainRoadStyle.value !== this.plantedRoad
       || terrainFlowers.value !== this.plantedFlowers
       || terrainNightLife.value !== this.plantedNight

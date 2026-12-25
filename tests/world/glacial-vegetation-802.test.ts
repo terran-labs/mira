@@ -33,7 +33,7 @@ import { GlacialFlora, glacialFloraViewFor } from '../../src/world/terrain/glaci
 import { heightFog, weatherFog } from '../../src/world/weather/fog'
 import { shaderScopeErrors } from '../lib/shaderScope'
 import { uniform } from 'three/tsl'
-import { spaceBaseBlocker } from '../../src/world/architecture/baseFootprint'
+import { spaceBaseBlocker } from './spaceBaseBlocker'
 
 function assertFiniteGeometry(geo: THREE.BufferGeometry, label: string): void {
   const pos = geo.getAttribute('position')
@@ -286,6 +286,8 @@ describe('Live Glacial procedural vegetation (#802)', () => {
     const flora = new GlacialFlora(scene, gSampler, camera)
     try {
       // Idle lobby stays cold.
+      const planned = flora.plan
+      expect(planned.length).toBeGreaterThan(0)
       expect(flora.active).toBe(false)
       expect(flora.atlasResult).toBeNull()
       expect([...flora.precompileMeshes()]).toHaveLength(0)
@@ -302,6 +304,7 @@ describe('Live Glacial procedural vegetation (#802)', () => {
       // warmCpuDuringBatch completes layout + variants behind cover.
       const yields: string[] = []
       await flora.warmCpuDuringBatch(async (label) => { yields.push(label) })
+      expect(flora.placements).toBe(planned)
       expect(yields.length).toBeGreaterThanOrEqual(2)
       expect(flora.active).toBe(true)
       const mat = flora.sharedMaterial

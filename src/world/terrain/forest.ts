@@ -47,6 +47,7 @@ import {
 import { isFreshwaterWorld, usesGlacialBasinPasses } from './worldTraits'
 import { sierraBasinFrame } from './glacialBasinFrame'
 import { sierraBankThicketSites } from './glacialShore'
+import { spaceBaseDiscs } from '../architecture/baseFootprint'
 import {
   ASPEN_CROWN_RADIUS, CLONES_MOST, CLONE_LEAST_STEMS, CLONE_RADIUS_MOST, CLONE_SITE_STEMS, FOREST_RADIUS, GROVES_MOST, GROVE_LEAST_TREES, GROVE_SPREAD,
   FIR_PULL_MOST, FIR_WOODS, FIR_WOOD_RADIUS, FIR_WOOD_STAND, FOREST_LEAST_TREES, LOG_HEADINGS, REDWOOD_LOG, REDWOOD_LOG_SITE, logHeading, PAD_GROVE_LEAST_TREES,
@@ -56,7 +57,6 @@ import {
   type KindPatch, type PlannedTree,
 } from './forestKinds'
 import { plantedBankKind } from './conifers/riparianPlanting'
-import { spaceBaseDiscs } from '../architecture/baseFootprint'
 
 /** #762: the bank willow was hidden in new Alpine worlds until its generated replacement existed (now in trees.ts). */
 export const SIERRA_BANK_WILLOW_HIDDEN = false
@@ -415,15 +415,23 @@ export function onCliffFace(heightAt: (x: number, z: number) => number, x: numbe
 /** Distance from (x, z) to the nearest lava river edge, or Infinity if none is near. */
 export function riverEdgeDistance(data: TerrainData, x: number, z: number, within: number): number {
   let best = Infinity
-  const rivers = data.lava.rivers
+  const rivers = data.lava.rivers, size = data.size, half = size / 2
   for (let i = 0; i < rivers.length; i++) {
     const r = rivers[i]
-    const b = r.bounds
-    if (x < b.minX - within || x > b.maxX + within || z < b.minZ - within || z > b.maxZ + within) continue
-    const halfW = r.width * 0.5
-    const cap = (best < within ? best : within) + halfW
-    const d = distanceToPolylineCapped(r.points, false, x, z, cap) - halfW
-    if (d < best) best = d
+    const b = r.bounds, halfW = r.width * 0.5
+    // The box holds the river's middle line, so its outermost bend reaches half a width past it, and a drawn river may
+    // run on past the tile's edge, where it is asked one tile over, as its water is (lavaSurfaceAt) (#542). The world's
+    // own rivers are asked as they always were: a tree that answer let grow stays in the worlds people already have.
+    const reach = r.player ? within + halfW : within
+    const overX = r.player && (b.minX - reach < -half || b.maxX + reach > half) ? 1 : 0
+    const overZ = r.player && (b.minZ - reach < -half || b.maxZ + reach > half) ? 1 : 0
+    for (let ix = -overX; ix <= overX; ix++) for (let iz = -overZ; iz <= overZ; iz++) {
+      const px = x + ix * size, pz = z + iz * size
+      if (px < b.minX - reach || px > b.maxX + reach || pz < b.minZ - reach || pz > b.maxZ + reach) continue
+      const cap = (best < within ? best : within) + halfW
+      const d = distanceToPolylineCapped(r.points, false, px, pz, cap) - halfW
+      if (d < best) best = d
+    }
   }
   return best
 }
