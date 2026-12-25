@@ -322,7 +322,7 @@ and it says `reused`, look at that first. Held by `tests/keep.sh`.
 A job that was killed outright, or a restart of the machine, leaves its folder behind, and an older runner leaves the kept
 ones. Nothing sweeps those. With the queue drained and no job running, this clears them all:
 
-    for d in ~/mira-wt.noindex/tree-*; do git -C ~/mira worktree remove --force "$d"; done
+    git -C ~/mira worktree list | awk '$1 ~ /mira-wt.noindex/ { print $1 }' | while read -r d; do git -C ~/mira worktree remove --force "$d"; done
     rm -r ~/mira-wt.noindex/kept
 
 ## No quiet times

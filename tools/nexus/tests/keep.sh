@@ -43,8 +43,13 @@ odd runner 'true' '' 'echo x > "$H/mira-runner/INSTALLED"'
 odd store 'true' '' 'touch "$H"/mira-nm/*/node_modules'
 LSOF="$H/toolchains/ffmpeg/bin/lsof"; stub() { printf '#!/bin/bash\n%s\n' "$1" > "$LSOF"; chmod +x "$LSOF"; }
 odd silent 'true' '' 'stub "exit 1"'; rm "$LSOF"
-# An lsof that names the shell that asks, hangs, and leaves a program behind with its output open.
-printf '#!/bin/bash\necho p$(ps -o ppid= -p $PPID)\necho n/\nsleep 25 & exec sleep 25\n' > "$H/hung"
+# An lsof that names every shell above it, the one that asks among them, then hangs under an alarm of its own, and leaves a
+# program behind with its output open.
+cat > "$H/hung" <<'S'
+#!/bin/bash
+p=$PPID; while [ "$p" -gt 1 ]; do printf 'p%s\nn/\n' "$p"; p=$(ps -o ppid= -p "$p" | tr -d ' '); done
+sleep 25 & exec perl -e 'alarm 100; sleep 25'
+S
 export NEXUS_LSOF_S=1; HUNG=$SECONDS; odd hung 'true' '' 'cp "$H/hung" "$LSOF"; chmod +x "$LSOF"'; HUNG=$((SECONDS - HUNG)); unset NEXUS_LSOF_S; rm "$LSOF"
 # One that is stopped while it looks at a kept checkout removes it, and leaves nothing half taken.
 job before "$A" 'true'; stub 'touch "$HOME/looking"; sleep 2; exec /usr/sbin/lsof "$@"'

@@ -84,9 +84,11 @@ odd() {
   found="$(ls "$(git -C "$dir" rev-parse --git-dir)" | grep -vxE 'HEAD|ORIG_HEAD|FETCH_HEAD|COMMIT_EDITMSG|index|commondir|gitdir|logs|refs' | head -1)"
   [ -z "$found" ] || { echo "git has something open: $found"; return; }
   # The shell that asks has a folder too, so a list without it is no answer. Nor is one that was stopped after 20 seconds:
-  # it goes to a file, so that nothing lsof has started can hold this up either.
+  # it goes to a file, so that nothing lsof has started can hold this up either. The clock is its parent's, because lsof
+  # sets the one alarm a process has for itself.
   local list="$KEPT/.lsof.$$"
-  perl -e 'alarm shift; exec @ARGV' "${NEXUS_LSOF_S:-20}" lsof -a -u "$(id -u)" -d cwd -Fpn > "$list" 2>/dev/null
+  perl -e '$t = shift; $p = fork; if (!$p) { exec @ARGV; exit 127 } $SIG{ALRM} = sub { kill 9, $p; exit 142 }; alarm $t; waitpid $p, 0; exit($? & 127 ? 142 : $? >> 8)' \
+    "${NEXUS_LSOF_S:-20}" lsof -a -u "$(id -u)" -d cwd -Fpn > "$list" 2>/dev/null
   [ $? -lt 128 ] || : > "$list"
   awk -v me=$$ -v d="$(cd "$dir" && pwd -P)" '
     /^p/ { p = substr($0, 2); if (p == me) seen = 1 }
@@ -146,7 +148,7 @@ make_tree() {
 clone, (there, here, caches) = ctypes.CDLL(None).clonefile, sys.argv[1:]
 os.mkdir(here)
 sys.exit(any(clone(os.path.join(there, n).encode(), os.path.join(here, n).encode(), 1) for n in os.listdir(there) if n not in caches.split()))' "$store/node_modules" "$WT/node_modules" "$CACHES" \
-    || { rm -rf "$WT/node_modules"; cp -Rc "$store/node_modules" "$WT/node_modules"; } || die "could not clone node_modules"
+    || { rm -rf "$WT/node_modules"; cp -Rc "$store/node_modules" "$WT/node_modules" && (cd "$WT/node_modules" && rm -rf $CACHES); } || die "could not clone node_modules"
   [ "${NEXUS_KEEP:-}" != 1 ] || { sleep 0.05; touch "$KEPT/$(basename "$WT").stamp"; }  # what changes in the packages from here on is newer
   say "worktree in $tree s, dependencies in $((SECONDS - at)) s"
   cd "$WT" || die "no $WT"
