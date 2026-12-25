@@ -6,7 +6,7 @@ import { defaultTerrainSettings, KIND_ALPINE, LOOK_ALPINE } from '../../src/worl
 import { planCreatures } from '../../src/world/creatures/plan'
 import { creaturePose, creatureStanding, newCreaturePose } from '../../src/world/creatures/pose'
 import { visitPose } from '../../src/world/creatures/visit'
-import { creatureTrip, followCreatureTrip, proposeCreatureTrip, receiveCreatureEvent, resetCreatureEvents, setCreatureRoom, type CreatureTripState } from '../../src/world/creatures/events'
+import { creatureTrip, followCreatureTrip, planHold, proposeCreatureTrip, receiveCreatureEvent, resetCreatureEvents, setCreatureRoom, type CreatureTripState } from '../../src/world/creatures/events'
 import { CREATURE_ASIDE, CREATURE_PLAN_SHAPES, CREATURE_SCALE_MAX, CREATURE_PLANS, CREATURE_TRIP_LIMITS, CREATURE_VISIT, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
 import { SIERRA_DEER_FAMILY, SIERRA_PAD_KEEP_OUT } from '../../src/world/creatures/worldFauna/species'
 
@@ -99,6 +99,39 @@ it('plays one record as the same trip on two clients, at the same room times', (
   expect(creatureTrip(receiver.plan, { ...any, member: 9 })).toBeUndefined()
   expect(creatureTrip(receiver.plan, { ...any, kind: 9 })).toBeUndefined()
   expect(creatureTrip(receiver.plan, { ...any, end: any.end + 5 })).toBeUndefined()
+})
+
+it('follows an animal that breaks off its trip once more, for somebody who has just reconnected', () => {
+  // Reconnecting brings all the trips of that chain again. Whoever is on the second one by then must not wait
+  // for the first: the animal would go home on their screen and stand somewhere else on everybody else's.
+  const { plan } = client(373048), key = CREATURE_PLANS.alpineGoats, fawn = 1, seat = { x: 0, z: 0, hx: 1, hz: 0 }
+  plan.groups[0].aside = { pace: 1 }
+  let checked = 0
+  for (let start = 1_800_000_000; start < 1_800_000_000 + plan.groups[0].cycle && checked < 3; start += 7) {
+    if (creatureStanding(plan, 0, fawn, start, seat) < 0) continue
+    const chain: CreatureEvent[] = [], send = (e: CreatureEvent) => chain.push(e)
+    const first = planHold(plan, key, 0, fawn, start, start + 10, 7, undefined, send)
+    const second = first && planHold(plan, key, 0, fawn, start + 6, start + 20, 8, first, send)
+    const third = second && planHold(plan, key, 0, fawn, start + 14, start + 30, 7, second, send)
+    if (!third || chain.length < 3) continue
+    checked++
+    const follow = (state: CreatureTripState, now: number) => { followCreatureTrip(plan, key, 0, fawn, now, state); return state.trip?.start }
+    resetCreatureEvents(chain.slice(0, 2))
+    const back: CreatureTripState = {}
+    expect(follow(back, start + 7), 'is on the second trip').toBe(second.start)
+    // The line drops and comes back, and then the animal is asked once more.
+    resetCreatureEvents(chain.slice(0, 2))
+    expect(follow(back, start + 12), 'stays on it').toBe(second.start)
+    receiveCreatureEvent(chain[2])
+    expect(follow(back, start + 13.5), 'goes on to the third').toBe(third.start)
+    // So does somebody who reconnects with the third already agreed, or only joins now.
+    const late: CreatureTripState = { trip: second }
+    resetCreatureEvents(chain)
+    expect(follow(late, start + 13.5)).toBe(third.start)
+    resetCreatureEvents(chain)
+    expect(follow({}, start + 13.5)).toBe(third.start)
+  }
+  expect(checked, 'found chains to check').toBeGreaterThan(0)
 })
 
 it('sends nothing without a room', () => {
