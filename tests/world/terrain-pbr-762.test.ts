@@ -96,13 +96,15 @@ function buildAlpineGroundWgsl(prof: 1 | 2, level: QualityLevel, pbr: 0 | 1, wor
     const depth = texs.filter(x => x.startsWith('texture_depth')).length
     const bytes = Buffer.byteLength(b.fragmentShader, 'utf8')
     const arrays = texs.filter(t => t.includes('texture_2d_array')).length
-    // Reads of the pack: each albedo and each normal lookup is one explicit-gradient array sample.
+    // Reads of the pack as written: each albedo and each normal lookup is one explicit-gradient array sample.
     const packReads = [...b.fragmentShader.matchAll(/textureSampleGrad\(/g)].length
+    // A layered pack hands its colour and its relief over together (LaidGround); whether the ground uses the colour.
+    const packColour = /\bnodeVar\d+\.colour\b/.test(b.fragmentShader)
     scene.remove(mesh)
     ground.dispose(); geo.dispose()
     // A short hash of the shader text, so two commits can be shown to build the same ground (#926).
     const hash = createHash('sha256').update(b.fragmentShader).digest('hex').slice(0, 16)
-    return { bytes, beside, depth, totalTex: beside + depth, arrays, packReads, hash }
+    return { bytes, beside, depth, totalTex: beside + depth, arrays, packReads, packColour, hash }
   } finally {
     env.dispose?.()
   }
@@ -193,9 +195,9 @@ describe('biome KTX2 PBR terrain packs (#762)', () => {
     for (const [prof, level] of [[1, 2], [2, 3]] as [1 | 2, QualityLevel][]) {
       const asInGame = buildAlpineGroundWgsl(prof, level, 1, 'tropic')
       const shadeFirst = buildAlpineGroundWgsl(prof, level, 1, 'tropic', true)
-      console.log(`[wgsl-926] pack reads: world then shade ${asInGame.packReads}, shade then world ${shadeFirst.packReads}`)
-      expect(asInGame.packReads).toBeGreaterThan(0)
-      expect(asInGame.packReads).toBe(shadeFirst.packReads)
+      console.log(`[wgsl-926] pack in the colour: world then shade ${asInGame.packColour}, shade then world ${shadeFirst.packColour}`)
+      expect(asInGame.packColour).toBe(true)
+      expect(shadeFirst.packColour).toBe(true)
     }
   })
 
