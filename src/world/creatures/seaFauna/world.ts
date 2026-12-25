@@ -15,7 +15,13 @@ import { reefKindFamily } from '../../terrain/reefShapes'
 import type { TerrainData } from '../../terrain/generate'
 import { RECIPE_IDS } from '../../../../shared/recipes'
 import { whaleSharkWorldOf, type WhaleSharkSea } from '../../water/whaleSharks/world'
-import { clearSand, seaBedOf } from './bed'
+import { WAVE_MAX_AMPLITUDE } from '../../../../shared/water/waves'
+import { whaleSharkMinDepth } from '../../../../shared/whaleSharkParams'
+import { reefCatalog } from '../../terrain/sceneryCatalog'
+import { HeightSampler } from '../../terrain/sampler'
+import { materializationPointOf } from '../../terrain/spawn'
+import { worldSeabedSites } from '../../terrain/SeabedLife'
+import { seaBedOf } from './bed'
 import { planDwellers, type DwellerOptions, type DwellerPlan, type SwimSea } from '../swim/plan'
 
 /** terrain.look of the Tropic world (shared/recipes.ts calls it 'archipelago'). */
@@ -31,11 +37,11 @@ export const OCTOPUS_DENS: DwellerOptions = {
 }
 /** Garden eel colonies: open sand, where a current brings them their food. Only the place is used. */
 export const EEL_FIELDS: DwellerOptions = {
-  stream: 21, count: 3, minDepth: 4, maxDepth: 12, range: 5, speed: 0.3, cycle: 600, apart: 45, prefer: [],
+  siteOnly: true, stream: 21, count: 3, minDepth: 4, maxDepth: 12, range: 5, speed: 0.3, cycle: 600, apart: 45, prefer: [],
 }
 /** On open sand, a little deeper than the eel colonies. Only the site is used. */
 export const PUFFER_NESTS: DwellerOptions = {
-  stream: 22, count: 2, minDepth: 5, maxDepth: 16, range: 4, speed: 0.3, cycle: 600, apart: 70, prefer: [],
+  siteOnly: true, stream: 22, count: 2, minDepth: 5, maxDepth: 16, range: 4, speed: 0.3, cycle: 600, apart: 70, prefer: [],
 }
 
 // Only keep corals within reach of a den's outing. The swim planner's
@@ -72,17 +78,111 @@ export function isTropicSea(data: Pick<TerrainData, 'settings'>): boolean {
   return Math.round(data.settings.look) === TROPIC_LOOK
 }
 
+// A four metre bed triangle has a 1.17 m inradius. At its centre even the
+// longest ridge (1.08 m) fits on one face. Read each band once for all three
+// searches. Rank the forward view first within 120 m, then go by distance.
+function sandFromArrival(sampler: HeightSampler, level: number) {
+  const start = materializationPointOf(sampler)
+  const { cell, size } = sampler.data, half = size / 2
+  const hx = Math.round(-Math.sin(start.heading) * 1024), hz = Math.round(-Math.cos(start.heading) * 1024)
+  const left = Math.floor((start.x + half) / cell) * cell - half
+  const top = Math.floor((start.z + half) / cell) * cell - half
+  const inset = cell * (1 - Math.SQRT1_2)
+  const offsets = [inset, cell - inset]
+  const normal = { x: 0, y: 0, z: 0 }
+  const bands: { x: number; z: number; order: number; depth: number; grade: number }[][] = []
+  const reach = 120
+  function band(inner: number) {
+    const outer = inner + reach, n = Math.ceil(Math.min(outer, half) / cell)
+    const sites: typeof bands[number] = []
+    for (let j = -n; j <= n; j++) for (let i = -n; i <= n; i++) {
+      if ((Math.abs(i) + 1) ** 2 + (Math.abs(j) + 1) ** 2 < (inner / cell) ** 2) continue
+      for (const offset of offsets) {
+        const x = left + i * cell + offset, z = top + j * cell + offset
+        const dx = x - start.x, dz = z - start.z, d2 = dx * dx + dz * dz
+        if (Math.abs(dx) > half || Math.abs(dz) > half || d2 < inner * inner || d2 >= outer * outer) continue
+        const depth = level - sampler.heightAndNormalAt(x, z, normal)
+        if (depth < OCTOPUS_DENS.minDepth || depth >= whaleSharkMinDepth.value) continue
+        const grade = Math.sqrt(normal.x * normal.x + normal.z * normal.z) / normal.y
+        if (grade > .3) continue
+        const ahead = dx * hx + dz * hz, across = Math.abs(dx * hz - dz * hx)
+        const sector = inner || ahead >= across ? 0 : ahead > 0 ? 1 : 2
+        sites.push({ x: wrapCoord(x, size), z: wrapCoord(z, size), depth, grade, order: sector * reach * reach + d2 })
+      }
+    }
+    return sites.sort((a, b) => a.order - b.order)
+  }
+  return function* places(options: DwellerOptions, slope: number) {
+    for (let i = 0; i * reach < size * Math.SQRT1_2; i++) {
+      const sites = bands[i] ??= band(i * reach)
+      // Keep a flat site when there is one. A tilted circle must still
+      // follow the sand right out to the tips of the ridges.
+      const flatFirst = options === PUFFER_NESTS && i === 0
+      for (let pass = 0; pass <= (flatFirst ? 1 : 0); pass++) for (const p of sites) {
+        if (p.depth < options.minDepth || p.depth > options.maxDepth || p.grade > slope) continue
+        if (flatFirst && (pass === 0) !== (p.grade <= .1)) continue
+        yield [p.x, p.z] as const
+      }
+    }
+  }
+}
+
+const C = Math.sqrt((1 + Math.SQRT1_2) / 2), S = Math.sqrt((1 - Math.SQRT1_2) / 2), D = Math.SQRT1_2
+const RIM = [[1, 0], [C, S], [D, D], [S, C], [0, 1], [-S, C], [-D, D], [-C, S],
+  [-1, 0], [-C, -S], [-D, -D], [-S, -C], [0, -1], [S, -C], [D, -D], [C, -S]] as const
+
 /** The homes on the bed. Every list is empty when the sea is not liquid salt water. */
 export function planTropicSea(data: TerrainData, s: WhaleSharkSea): TropicSeaPlan {
   const sea = whaleSharkWorldOf(data, s)
   const floor = seaBedOf(data, sea)
-  const octopuses = planDwellers(floor.bed, OCTOPUS_DENS, clearSand(floor, 0.3))
-  return {
-    sea,
-    bed: floor.bed,
-    octopuses,
-    corals: coralsByDen(data, octopuses),
-    eels: planDwellers(floor.bed, EEL_FIELDS, clearSand(floor, 0.25)),
-    puffers: planDwellers(floor.bed, PUFFER_NESTS, clearSand(floor, 0.1)),
+  const sampler = new HeightSampler(data)
+  const live = isTropicSea(data) && s.seaKind === 1 && !s.frozen && data.settings.dry <= 0 && Number.isFinite(s.sea)
+  const planted = live ? worldSeabedSites(data, s.sea) : undefined
+  const patches = planted?.patches
+  const reef = patches && worldReefLayout(data, s.sea).instances
+  const search = patches && sandFromArrival(sampler, s.sea)
+  const reserved: { x: number; z: number; range: number }[] = []
+  const overlaps = (x: number, z: number, cx: number, cz: number, r: number) => {
+    const dx = wrapCoord(cx - x, sea.size), dz = wrapCoord(cz - z, sea.size)
+    return dx * dx + dz * dz < r * r
   }
+  const homes = (options: DwellerOptions, radius: number, slope: number) => {
+    const circle = options === PUFFER_NESTS
+    const clear = (x: number, z: number, den: boolean) => {
+      if (!den) return floor.open(x, z)
+      if (!planted || !patches || !reef) return false
+      const h = sampler.heightAt(x, z)
+      if (s.sea - h >= whaleSharkMinDepth.value) return false
+      // Use the same two metre span as the plane under the moving fish.
+      const sx = (sampler.heightAt(x + 1, z) - sampler.heightAt(x - 1, z)) / 2
+      const sz = (sampler.heightAt(x, z + 1) - sampler.heightAt(x, z - 1)) / 2
+      if (circle ? sx * sx + sz * sz > slope * slope : floor.slope(x, z) > slope) return false
+      for (const p of reserved) if (overlaps(x, z, p.x, p.z, p.range + options.range)) return false
+      if (!floor.open(x, z)) return false
+      for (const [ux, uz] of RIM) {
+        const dx = radius * ux, dz = radius * uz, px = x + dx, pz = z + dz
+        const y = sampler.heightAt(px, pz), depth = s.sea - y
+        if (depth <= WAVE_MAX_AMPLITUDE || depth >= whaleSharkMinDepth.value || !floor.open(px, pz)) return false
+        if (circle && Math.abs(h + sx * dx + sz * dz - y) > .006) return false
+      }
+      // Check only the few finalists against the actual footprints, leaving
+      // room above each kelp root for the fronds to move in the current.
+      for (const p of planted.kelp) if (overlaps(x, z, p.x, p.z, radius + p.girth + 1)) return false
+      for (let i = 0; i < patches.length; i += 3) {
+        if (overlaps(x, z, patches[i], patches[i + 1], radius + patches[i + 2])) return false
+      }
+      for (let i = 0; i < reef.length; i += BENTHIC_STRIDE) {
+        const r = reefCatalog[reef[i + 5]].radius * reef[i + 6]
+        if (overlaps(x, z, reef[i], reef[i + 2], radius + r)) return false
+      }
+      return true
+    }
+    const plan = planDwellers(floor.bed, options, clear, search?.(options, slope))
+    for (const { x, z } of plan.dwellers) reserved.push({ x, z, range: options.range })
+    return plan
+  }
+  const octopuses = homes(OCTOPUS_DENS, .6, .3)
+  const puffers = homes(PUFFER_NESTS, 1.1, .18)
+  const eels = homes(EEL_FIELDS, 3.6, .25)
+  return { sea, bed: floor.bed, octopuses, corals: coralsByDen(data, octopuses), eels, puffers }
 }

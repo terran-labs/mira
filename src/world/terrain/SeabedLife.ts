@@ -358,6 +358,25 @@ function lanternPalette(look: number, t: number, huePick: number): {
 export interface SeabedSites {
   readonly kelp: readonly Readonly<SeabedKelpItem>[]
   readonly vents: readonly Readonly<ThermalVent>[]
+  /** Tropic only. Footprints of the low growth and loose stones, packed as x, z, radius. */
+  readonly patches?: Float32Array
+}
+
+// Keep only the three numbers a search for bare sand needs. The reef and
+// kelp already have their own lists. The planting grid can go out of scope.
+function sandPatches({ grass, cobbles, seaweed, lanterns }: SeabedLifeLayout) {
+  const discs = new Float32Array(3 * (grass.length + cobbles.length + seaweed.length + lanterns.length))
+  let at = 0
+  function add(x: number, z: number, scale: number, entry: { radius: number; clearance: number }) {
+    discs[at++] = x
+    discs[at++] = z
+    discs[at++] = scale * entry.radius + entry.clearance
+  }
+  for (const p of grass) add(p.x, p.z, p.scale, SceneryCatalog.seagrass)
+  for (const p of cobbles) add(p.x, p.z, p.scaleXZ, SceneryCatalog.cobble)
+  for (const p of seaweed) add(p.x, p.z, p.scaleXZ, SceneryCatalog.seaweed)
+  for (const p of lanterns) add(p.x, p.z, p.scaleXZ, SceneryCatalog.lantern)
+  return discs
 }
 /** The kelp and vents of each living sea laid out so far, by its reef, which is one for a world, a sea level and its settings. */
 const seabedSites = new WeakMap<BenthicLayout, SeabedSites>()
@@ -365,10 +384,14 @@ const seabedSites = new WeakMap<BenthicLayout, SeabedSites>()
 /**
  * Where a living sea's kelp and vents stand. The layout behind them walks the whole world, and `SeabedLife` has
  * made it already when it planted this sea, so it is made again only for a sea nobody has planted (#1113).
- * Only these two lists are kept: the drawn seabed holds them anyway, and the rest runs to thousands of plants.
+ * The Tropic planner can also query the finished footprints without planting the whole sea a second time.
  */
 export function worldSeabedSites(data: TerrainData, sea: number): SeabedSites {
-  return seabedSites.get(worldReefLayout(data, sea)) ?? buildSeabedLifeLayout(data, sea, 1, false, true)
+  const reef = worldReefLayout(data, sea)
+  const cached = seabedSites.get(reef)
+  if (cached) return cached
+  const layout = buildSeabedLifeLayout(data, sea, 1, false, true)
+  return seabedSites.get(reef) ?? layout
 }
 
 /**
@@ -1147,7 +1170,7 @@ export function buildSeabedLifeLayout(
     grass: grass.filter(p => reserve(p.x, p.z, p.scale, 'seagrass')),
     vents: ventsOn && !freshWater ? placeThermalVents(data, s, sea, occupancy) : [],
   }
-  if (ventsOn) seabedSites.set(reefLayout, { kelp, vents: layout.vents })
+  if (ventsOn) seabedSites.set(reefLayout, { kelp, vents: layout.vents, patches: tropical ? sandPatches(layout) : undefined })
   return layout
 }
 

@@ -9,6 +9,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { faunaRange } from '../../shared/faunaParams'
+import { WAVE_MAX_AMPLITUDE } from '../../shared/water/waves'
+import { wrapCoord } from '../../shared/wrap'
+import { BENTHIC_STRIDE, worldReefLayout } from '../../src/world/terrain/benthic'
+import { buildSeabedLifeLayout, worldSeabedSites } from '../../src/world/terrain/SeabedLife'
+import { reefCatalog } from '../../src/world/terrain/sceneryCatalog'
+import { HeightSampler } from '../../src/world/terrain/sampler'
 import { params } from '../../shared/params'
 import type { Game, System } from '../../src/core/Game'
 import { setWorldVehicles } from '../../src/world/people'
@@ -119,8 +125,61 @@ const coats = (scene: THREE.Scene) => {
 }
 
 describe('homes in the Tropic sea', () => {
+  // The public sea had no circle. Probe whole footprints, including the outermost
+  // tips of the ridges, against the real ground and the reef's occupied radii.
+  it('keeps a den, a colony and a full sand circle submerged clear of coral', () => {
+    for (const seed of [8526, 41, 373048, 4242, 90210, 1, 2, 7, 13, 77, 1009, 349433, 894493, ...Array.from({ length: 28 }, (_, i) => 5000 + i * 7919)]) {
+      const { data, sea } = worldFor('archipelago', seed), plan = planTropicSea(data, sea)
+      const ground = new HeightSampler(data), reef = worldReefLayout(data, sea.sea).instances
+      const { patches, kelp } = worldSeabedSites(data, sea.sea)
+      const previous: { x: number; z: number; range: number }[] = []
+      for (const [kind, radius] of [['puffers', 1.1], ['octopuses', 0.6], ['eels', 3.6]] as const) {
+        const homes = plan[kind].dwellers
+        expect(homes.length, `${kind} on ${seed}`).toBeGreaterThan(0)
+        for (const { x, y, z } of homes) {
+          expect(y).toBeCloseTo(ground.heightAt(x, z), 5)
+          if (!patches) throw Error('Missing seabed on ' + seed)
+          for (let i = 0; i < patches.length; i += 3) {
+            const dx = wrapCoord(patches[i] - x, data.size), dz = wrapCoord(patches[i + 1] - z, data.size)
+            if (dx * dx + dz * dz < (radius + patches[i + 2]) ** 2) throw Error(`${kind} on ${seed} overlaps a seabed plant or cobble`)
+          }
+          for (const p of kelp) {
+            const dx = wrapCoord(p.x - x, data.size), dz = wrapCoord(p.z - z, data.size)
+            if (dx * dx + dz * dz < (radius + p.girth) ** 2) throw Error(`${kind} on ${seed} overlaps kelp`)
+          }
+          const { range } = plan[kind].options
+          for (const other of previous) {
+            const dx = wrapCoord(other.x - x, data.size), dz = wrapCoord(other.z - z, data.size)
+            expect(Math.hypot(dx, dz)).toBeGreaterThanOrEqual(range + other.range)
+          }
+          previous.push({ x, z, range })
+          for (let i = 0; i < reef.length; i += BENTHIC_STRIDE) {
+            const dx = wrapCoord(reef[i] - x, data.size), dz = wrapCoord(reef[i + 2] - z, data.size)
+            const room = radius + reefCatalog[reef[i + 5]].radius * reef[i + 6]
+            if (dx * dx + dz * dz < room * room) throw Error(`${kind} on ${seed} overlaps reef at ${reef[i]}, ${reef[i + 2]}`)
+          }
+          const sx = (ground.heightAt(x + 1, z) - ground.heightAt(x - 1, z)) / 2
+          const sz = (ground.heightAt(x, z + 1) - ground.heightAt(x, z - 1)) / 2
+          // Even the lowest possible wave trough must cover the whole home.
+          for (let i = 0; i <= 16; i++) {
+            const px = i ? x + radius * Math.cos(i * Math.PI / 8) : x
+            const pz = i ? z + radius * Math.sin(i * Math.PI / 8) : z
+            const height = ground.heightAt(px, pz), depth = sea.sea - height
+            // A step bigger than the lowest ridge would swallow it or leave it floating.
+            if (kind === 'puffers') expect(Math.abs(y + sx * (px - x) + sz * (pz - z) - height)).toBeLessThan(.02)
+            expect(depth, `${kind} on ${seed}`).toBeGreaterThan(WAVE_MAX_AMPLITUDE)
+            expect(plan.sea.oceanDepthAt(px, pz), `${kind} on ${seed}`).toBeGreaterThan(depth - 0.2)
+          }
+        }
+      }
+    }
+  }, 180_000)
+
   it.each(SEEDS)('seed %i: every home is on open bed under salt water, and two players find it in the same place', seed => {
-    const { data, sea } = worldFor('archipelago', seed), plan = planTropicSea(data, sea), again = planTropicSea(data, sea)
+    // The order in which a client plants its seabed and finds the animals cannot move a home.
+    const { data, sea } = worldFor('archipelago', seed), planted = { ...data }
+    buildSeabedLifeLayout(planted, sea.sea, sea.seaKind, sea.frozen, true)
+    const plan = planTropicSea({ ...data }, sea), again = planTropicSea(planted, sea)
     for (const kind of ['octopuses', 'eels', 'puffers'] as const) {
       const { dwellers, options } = plan[kind]
       expect(dwellers.length, kind).toBeGreaterThan(0)
