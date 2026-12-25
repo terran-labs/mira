@@ -38,7 +38,7 @@ type N = any // TSL node
 export const MOST_LIGHTS = 240
 /** How far under the settled sea the thread ends, metres: under the trough of an ordinary swell. */
 export const LIGHTS_END = 2.5
-/** Metres along the ground past which nothing is drawn, and over which the lights fade out before it. */
+/** Metres from the sea over the stone past which nothing is drawn, and over which the lights fade out before it. Depth is not counted. */
 export const LIGHTS_FAR = 190, LIGHTS_FADE = 40
 /** Seconds a light takes from the stone to the top: about 0.2 m a second. */
 const RISE_SECONDS = 300
@@ -107,7 +107,7 @@ export class SkyLights {
       const angle = own.y.mul(TURN).add(slow(own.z, 1, 3, own.w).mul(0.9))
       const reach = own.z.sqrt().mul(mix(float(0.8), float(2.1), loose))
       const drift = vec3(slow(own.w, 14, 16, own.y), slow(own.y, 11, 13, own.z), slow(own.z, 13, 17, own.x)).mul(0.28)
-      const here = foot.add(vec3(cos(angle).mul(reach).add(bx.mul(loose)), up, sin(angle).mul(reach).add(bz.mul(loose)))).add(drift).toVar()
+      const here = foot.add(vec3((cos(angle) as N).mul(reach).add(bx.mul(loose)), up, (sin(angle) as N).mul(reach).add(bz.mul(loose)))).add(drift).toVar()
       // Seen through the moving surface it sways, more the deeper it lies.
       const deep = run.y.sub(here.y).clamp(0, 12)
       const sway = vec3(sin(time.mul(1.9).add(own.y.mul(40))), 0, sin(time.mul(1.6).add(own.w.mul(40)))).mul(deep.mul(0.022))
@@ -117,24 +117,24 @@ export class SkyLights {
     /** x half the quad's side, y its light seen under water, z the same seen from the air. */
     const look: N = Fn(() => {
       const out = vec3(0).toVar()
-      const toEye = cameraPosition.sub(at.xyz).toVar()
+      const toEye: N = cameraPosition.sub(at.xyz).toVar()
       const distance = max(toEye.length(), 0.01).toVar()
-      const flat = toEye.xz.length()
+      const away = vec3(toEye.x, cameraPosition.y.sub(run.y).max(0), toEye.z).length()
       // Kindled over the stone, put out before the thread's end, faded away before it stops being drawn.
-      const alive = smoothstep(0, 0.7, at.w).mul(float(1).sub(smoothstep(run.x.sub(1.6), run.x.sub(0.2), at.w)))
-        .mul(float(1).sub(smoothstep(LIGHTS_FAR - LIGHTS_FADE, LIGHTS_FAR, flat))).mul(smoothstep(0.25, 1.2, distance)).toVar()
+      const alive: N = (smoothstep(0, 0.7, at.w) as N).mul(float(1).sub(smoothstep(run.x.sub(1.6), run.x.sub(0.2), at.w)))
+        .mul(float(1).sub(smoothstep(LIGHTS_FAR - LIGHTS_FADE, LIGHTS_FAR, away))).mul(smoothstep(0.25, 1.2, distance)).toVar()
       If(alive.greaterThan(0.001), () => {
         // Each swells and rests in its own slow time, so the thread never pulses as one.
         const swell = slow(own.x, 18, 30, own.z).mul(0.5).add(0.5)
         const core = own.w.mul(CORE.spread).add(CORE.least).toVar()
         const drawn = max(core, distance.mul(LEAST_ANGLE)).toVar()
         const spread = core.div(drawn)
-        const light = alive.mul(swell.mul(swell).mul(0.75).add(0.25)).mul(max(spread.mul(spread), spread.mul(0.45))).toVar()
+        const light: N = alive.mul(swell.mul(swell).mul(0.75).add(0.25)).mul(max(spread.mul(spread), spread.mul(0.45))).toVar()
         // What the surface lets through, `up` the sine of the sight line's angle to it.
         const up = toEye.y.abs().div(distance).min(1).toVar()
         const path = run.y.sub(at.y).max(0).mul(inverseSqrt(float(1).sub(float(1).sub(up.mul(up)).div(IOR2))))
         const past = float(1).sub(up).toVar(), past2 = past.mul(past)
-        const through = float(0.98).sub(past2.mul(past2).mul(past).mul(0.98)).mul(exp(path.mul(loss)))
+        const through: N = float(0.98).sub(past2.mul(past2).mul(past).mul(0.98)).mul(exp(path.mul(loss)) as N)
         out.assign(vec3(drawn.mul(HALO), light, light.mul(through)))
       })
       return out
@@ -171,7 +171,7 @@ export class SkyLights {
     return this.mesh
   }
 
-  /** Once a frame. `x`, `z` the centre stone on the copy of the tile nearest the camera, `y` its top, `away` metres to it along the ground. */
+  /** Once a frame. `x`, `z` the centre stone on the copy of the tile nearest the camera, `y` its top, `away` metres to the sea over it, along the ground and up. */
   update(x: number, y: number, z: number, sea: number, seed: number, away: number, now: number): void {
     const run = sea - LIGHTS_END - y
     const count = Math.max(0, Math.min(MOST_LIGHTS, Math.round(skyFloorLights.value)))

@@ -413,6 +413,14 @@ const newSlot = (): Slot => ({ x: 0, z: 0, heading: 0, kind: 'person', it: false
 
 const GUIDE_EDGE = 'rgba(14, 9, 2, .8)'
 const IT = '#9dff8a', HAIRLINE = 'rgba(4, 10, 18, .55)'
+/** The sky floor's orbit, map units from the mark's centre: x, y pairs round an oval leaning up to the right. */
+const orbitAt = (a: number): [number, number] => {
+  const x = 9.2 * Math.cos(a), y = 4 * Math.sin(a), c = Math.cos(.49), s = Math.sin(.49)
+  return [x * c + y * s, y * c - x * s]
+}
+const ORBIT = Array.from({ length: 28 }, (_, i) => orbitAt(i / 28 * Math.PI * 2)).flat()
+/** x, y and radius of its stones: the centre, the larger world at the upper right and the smaller across from it. */
+const ORBIT_STONES = [0, 0, 2.7, ...orbitAt(-.35), 2.5, ...orbitAt(2.55), 1.6]
 /** The marks' tight shadow's opacity (Minimap.shadow), and the rim tick's dark edge's, of HAIRLINE. */
 const MARK_SHADOW = .3, RIM_EDGE = .8
 /** Mix steps from the paint toward black (negative) or white (positive): the facet shades. */
@@ -1294,15 +1302,19 @@ export class Minimap {
       return
     }
     if (kind === 'skyfloor') {
-      // Tier 2: the whales' sky floor (#1089), as it lies: the horizon ring round the centre stone.
+      // Tier 2: the whales' sky floor (#1089), worlds going round: a centre stone, a tilted orbit and
+      // two worlds on it. No ring with a dot: that is the guide marker, and a hot spring.
       ctx.globalAlpha = alpha * .42; ctx.drawImage(this.glow(color), x - 10 * m, y - 10 * m, 20 * m, 20 * m)
-      ctx.globalAlpha = alpha * .85; ctx.strokeStyle = HAIRLINE; ctx.lineWidth = 3.6 * this.px
-      ctx.beginPath(); ctx.arc(x, y, 6.2 * m, 0, Math.PI * 2); ctx.stroke()
-      ctx.globalAlpha = alpha; ctx.strokeStyle = color; ctx.lineWidth = 1.9 * this.px
-      ctx.beginPath(); ctx.arc(x, y, 6.2 * m, 0, Math.PI * 2); ctx.stroke()
-      ctx.fillStyle = color
-      ctx.beginPath(); ctx.arc(x, y, 2.5 * m, 0, Math.PI * 2); ctx.fill()
-      ctx.globalAlpha = alpha * .85; ctx.strokeStyle = HAIRLINE; ctx.lineWidth = 1.05 * this.px; ctx.stroke()
+      ctx.beginPath()
+      for (let i = 0; i < ORBIT.length; i += 2) ctx.lineTo(x + ORBIT[i] * m, y + ORBIT[i + 1] * m)
+      ctx.closePath()
+      ctx.globalAlpha = alpha; ctx.strokeStyle = HAIRLINE; ctx.lineWidth = 3.2 * m; ctx.stroke()
+      ctx.strokeStyle = color; ctx.lineWidth = 1.5 * m; ctx.stroke()
+      for (let i = 0; i < ORBIT_STONES.length; i += 3) {
+        const px = x + ORBIT_STONES[i] * m, py = y + ORBIT_STONES[i + 1] * m, r = ORBIT_STONES[i + 2] * m
+        ctx.fillStyle = HAIRLINE; ctx.beginPath(); ctx.arc(px, py, r + .8 * m, 0, Math.PI * 2); ctx.fill()
+        ctx.fillStyle = color; ctx.beginPath(); ctx.arc(px, py, r, 0, Math.PI * 2); ctx.fill()
+      }
       ctx.globalAlpha = 1
       return
     }
@@ -1525,7 +1537,10 @@ export class Minimap {
       return
     }
     if (s.kind === 'landmark') {
-      this.drawLandmarkIcon(ctx, s, x, y, 1, m)
+      // Under the guide marker only scraps of the orbit would show, so it steps aside while that is on it.
+      const g = s.landmark === 'skyfloor' && mapGuide.value ? this.guide : null
+      const aside = g && Math.abs(g.x - s.x) < 1 && Math.abs(g.z - s.z) < 1 ? Math.min(1, this.guideShown) : 0
+      if (aside < 1) this.drawLandmarkIcon(ctx, s, x, y, 1 - aside, m)
       return
     }
     if (s.kind === 'zone') {

@@ -61,6 +61,8 @@ export class WorldGuide {
     this.places = null; this.surveyed = false
   }
   private stale = false
+  /** Landmarks came, went or moved, and nothing else did. */
+  private moved = false
   /** The landmarks `places` was made from: another list when any of them has moved. */
   private marks: ReturnType<NonNullable<Terrain['landmarks']>> | undefined
 
@@ -84,10 +86,14 @@ export class WorldGuide {
   update(dt: number, self: Place | undefined, heading: number, playing: boolean, quiet: boolean, open: boolean): void {
     this.here = playing && !!self && Number.isFinite(self.x + self.z) && !!this.terrain
     this.heading = heading
-    // The sea level moves wrecks and the sky floor without the world being made again.
+    // A settled sea at another height, or a setting, moves landmarks in a world that is otherwise the same.
     const marks = this.terrain?.landmarks?.()
-    if (marks !== this.marks) { this.marks = marks; this.places = null; this.stale = true }
-    if (this.stale) { this.stale = false; this.keepIfStillThere(); this.finder.refresh() }
+    if (marks !== this.marks) { this.marks = marks; this.places = null; this.moved = true }
+    if (this.stale || this.moved) {
+      this.keepIfStillThere(!this.stale)
+      this.stale = this.moved = false
+      this.finder.refresh()
+    }
     if (this.here) {
       this.at.x = self!.x; this.at.y = self!.y ?? 0; this.at.z = self!.z
       this.waypoint.update(dt, this.at, this.size)
@@ -101,10 +107,13 @@ export class WorldGuide {
     this.chip.update(this.waypoint, heading, this.here && !quiet)
   }
 
-  /** The world was made again. A place that is still there stays marked; anything else is let go. */
-  private keepIfStillThere(): void {
+  /**
+   * The world was made again. A place that is still there stays marked; anything else is let go.
+   * With `marksOnly` just its landmarks changed: only a landmark can be gone, and an animal, a driver or the way out is followed on.
+   */
+  private keepIfStillThere(marksOnly: boolean): void {
     const { target } = this.waypoint
-    if (!target || !this.terrain) return
+    if (!target || !this.terrain || (marksOnly && !target.id.startsWith('mark:'))) return
     this.places ??= placeFinds(this.terrain)
     if (target.live || !this.places.some(place => place.id === target.id && place.name === target.name)) this.waypoint.clear()
   }

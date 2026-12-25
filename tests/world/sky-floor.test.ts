@@ -136,7 +136,7 @@ it.each([3, 7, 17])('Tropic seed %i: the lights, the map and Search lead to the 
     const data = sharedTerrain(seed, currentTerrainSettings()), sampler = new HeightSampler(data)
     const none = { sites: () => [], grottoSites: () => [] }
     // The real terrain's own list of landmarks, without building everything it draws.
-    const terrain = Object.assign(Object.create(ProceduralTerrain.prototype) as ProceduralTerrain, { data: { ...data, spaceBases: [], monument: null, arches: [], caverns: [], caves: [], architectures: [] }, sunken: none, grottos: none, skyFloorMark: null })
+    const terrain = Object.assign(Object.create(ProceduralTerrain.prototype) as object, { data: { ...data, spaceBases: [], monument: null, arches: [], caverns: [], caves: [], architectures: [] }, sunken: none, grottos: none, skyFloorMark: null }) as unknown as ProceduralTerrain
     const marks = () => terrain.landmarks().filter(l => l.kind === 'skyfloor')
     const search = (words: string) => searchFinds(placeFinds({ size: data.size, heightAt: (x, z) => sampler.heightAt(x, z), landmarks: () => terrain.landmarks() } as FindTerrain), words, { x: 0, z: 0 }, data.size)
     floor = mountSkyFloor({ scene, camera } as unknown as Game, { data: () => data, placed: site => terrain.setSkyFloor(site) })

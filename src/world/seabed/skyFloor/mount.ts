@@ -98,9 +98,8 @@ export function mountSkyFloor(game: Game, hooks: SkyFloorGameHooks): System & { 
     // Find the site under the covered entry, not in the first frame of play: it reads the bed and
     // the reef, wreck and cave layouts the whale shark planner reads.
     warmCpuDuringBatch: async (yieldFrame: (label: string) => Promise<void>) => {
-      if (!wanted(hooks.data())) return
-      await yieldFrame('sky floor')
-      settle()
+      if (wanted(hooks.data())) await yieldFrame('sky floor')
+      settle() // In a world without a floor too: the last world's must not stay on the map.
     },
     renderUpdate: () => {
       settle()

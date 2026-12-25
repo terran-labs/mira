@@ -346,9 +346,25 @@ async function lights(size) {
     // The craft stands a little to one side of the line of sight.
     return { name: `boat-${d}m`, from: { x: eye.x, y: sea + 4.5, z: eye.z }, to: { x, y: sea - 1, z }, fov: wide, craft: { x: craft.x + 2.6, z: craft.z + 3.4 } }
   }
+  // A place on the bed from which the ground hides the thread's foot and not the rest of it.
+  const ridge = await page.evaluate(({ x, y, z }) => {
+    const ground = (a, b) => window.mira.terrain.heightAt(a, b)
+    let best = null
+    for (let r = 24; r <= 64; r += 4) for (let k = 0; k < 48; k++) {
+      const a = k / 48 * 2 * Math.PI, fx = x + Math.cos(a) * r, fz = z + Math.sin(a) * r, fy = ground(fx, fz) + 1.2
+      let top = -Infinity // How high up the thread the ground covers.
+      for (let t = 0.05; t < 0.9; t += 0.025) top = Math.max(top, fy + (ground(fx + (x - fx) * t, fz + (z - fz) * t) - fy) / t)
+      if (top < y + 22 && (!best || top > best.top)) best = { from: { x: fx, y: fy, z: fz }, top }
+    }
+    return best && best.top > y + 2 ? best : null
+  }, { x, y, z })
+  console.log(`ridge ${JSON.stringify(ridge)}`)
   const views = [
     ...[12, 25, 40, 60, 80, 110, 140].map(past),
     { name: 'over', from: { x: x - 3, y: sea + 6, z: z + 4 }, to: { x, y: sea - 12, z: z - 1 }, fov: wide, craft: { x: x + 9, z: z + 12 } },
+    // What stands in front must hide them: a hull, and rising ground.
+    { name: 'hull', from: { x: x - 25, y: sea + 2.4, z }, to: { x, y: sea - 2, z }, fov: 50, craft: { x: x - 18, z } },
+    ...ridge ? [{ name: 'ridge', from: ridge.from, to: { x, y: ridge.top, z }, fov: 64, craft: { x: x + 60, z } }] : [],
     { name: 'under-surface', from: { x: x - 7, y: sea - 5, z: z + 5 }, to: { x, y: sea - 22, z }, fov: 72, craft: { x: x + 60, z } },
     { name: 'halfway', from: { x: x - 9, y: y + 30, z: z + 7 }, to: { x, y: y + 18, z }, fov: 72, craft: { x: x + 60, z } },
     { name: 'arrive', from: { x: x - 11, y: y + 7, z: z + 8 }, to: { x, y: y + 2, z }, fov: 68, craft: { x: x + 60, z } },
@@ -374,15 +390,17 @@ async function lights(size) {
       for (const el of [map, ...map.querySelectorAll('*'), ...document.querySelectorAll('.guide-chip, .guide-chip *')]) el.style.visibility = ''
       const s = window.mira, guide = s.shell.guide, rows = {}
       for (const words of ['sky floor', 'star map', 'whales', 'seabed', 'constellation']) rows[words] = guide.find(words).slice(0, 3).map(f => [f.name, +f.x.toFixed(1), +f.y.toFixed(1), +f.z.toFixed(1)])
-      guide.pick(guide.find('sky floor')[0])
       return { rows, mark: s.terrain.landmarks().filter(l => l.kind === 'skyfloor').map(l => [l.x, l.z]), site: [s.skyFloor.site().x, s.skyFloor.site().z] }
     })
     console.log(`search ${JSON.stringify(found)}`)
     if (found.mark.length !== 1 || found.mark[0].join() !== found.site.join()) { failed = true; console.log('  the map and the stone disagree') }
     await ticks(page, 240)
+    const close = async name => { const box = await page.locator('.shell-minimap').boundingBox(); if (box) await page.screenshot({ path: `${out}/${name}-${size}.png`, clip: box }) }
+    await close('map-close') // The floor's own mark, with nothing guiding to it.
+    await page.evaluate(() => { const { guide } = window.mira.shell; guide.pick(guide.find('sky floor')[0]) })
+    await ticks(page, 60)
     const chip = () => page.evaluate(() => document.querySelector('.guide-chip')?.innerText.replace(/\s+/g, ' ').trim())
-    const box = await page.locator('.shell-minimap').boundingBox()
-    if (box) await page.screenshot({ path: `${out}/map-close-${size}.png`, clip: box })
+    await close('map-close-guided')
     await shoot(page, size, 'day', 'map')
     console.log(`chip from afar: ${await chip()}`)
     await page.evaluate(([x, y, z]) => { const s = window.mira; s.player.teleport(new s.game.camera.position.constructor(x, y, z), 0.6) }, [x + 4, sea + 1.5, z + 3])

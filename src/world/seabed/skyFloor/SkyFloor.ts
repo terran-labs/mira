@@ -51,9 +51,14 @@ const KNOB_CAPACITY = 320
 /** How deep a coral head sits in the sand, as a share of its height. */
 const SUNK = 0.14
 /** How deep a marker stone sits, as a share of its height as it lies. */
-const STONE_SUNK = 0.2
-/** The dark on the sand round a stone's foot: its reach in stone radii, and how dark it is at the stone. */
-const CONTACT = { reach: 1.75, dark: 0.88 } as const
+const STONE_SUNK = 0.28
+/**
+ * The dark on the sand round a stone's foot, in stone radii: whole from `foot`, where the stone goes
+ * into the sand under its own overhang, and falling away from there at once to nothing at `reach`.
+ * A dark that stayed whole out to the stone's widest made a stone look as if it hovered over it
+ * (the canon lead, 25 December 2026).
+ */
+const CONTACT = { reach: 1.7, foot: 0.72, dark: 0.94 } as const
 /**
  * The polyps that light a marker stone: small points of two sizes, `cells` and `fine` to a unit of
  * the pattern, with nothing lit between them. `least` and `spread` are a point's radius in cells,
@@ -222,7 +227,7 @@ export class SkyFloor {
   private buildContactMaterial(): THREE.MeshBasicNodeMaterial {
     const material = new THREE.MeshBasicNodeMaterial({ name: 'Sky floor contact', color: 0x000000, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
     const out: N = attribute('floorShade', 'float')
-    const fall: N = float(1).sub(smoothstep(1 / CONTACT.reach, 1, out))
+    const fall: N = float(1).sub(smoothstep(CONTACT.foot / CONTACT.reach, 1, out))
     material.opacityNode = fall.mul(fall).mul(CONTACT.dark)
     applyCurve(material)
     return material
@@ -296,7 +301,7 @@ export class SkyFloor {
     const dx = on ? wrapCoord(site.x - camera.x, world.size) : 0, dz = on ? wrapCoord(site.z - camera.z, world.size) : 0
     const distance = on ? Math.hypot(dx, dz, camera.y - site.y) : Infinity
     const gx = camera.x + dx, gz = camera.z + dz
-    if (on) this.lights.update(gx, world.heightAt(site.x, site.z) + STONE_RADIUS.home * 0.5 * skyFloorStoneScale.value, gz, sea, world.seed, Math.hypot(dx, dz), dayNow())
+    if (on) this.lights.update(gx, world.heightAt(site.x, site.z) + STONE_RADIUS.home * 0.5 * skyFloorStoneScale.value, gz, sea, world.seed, Math.hypot(dx, dz, Math.max(0, camera.y - sea)), dayNow())
     const visible = on && camera.y <= world.sea && distance < FLOOR_FAR
     if (this.group.visible !== visible) this.group.visible = visible
     if (!visible) return
@@ -328,7 +333,7 @@ export class SkyFloor {
         this.q.premultiply(this.qx.setFromAxisAngle(this.v.set(1, 0, 0), st.z / r))
       }
       this.m.compose(this.v.set(st.x, 0, st.z), this.q, this.s.set(r, r * flat, r))
-      // No outline is a ball, so how far it reaches down depends on how it lies: a fifth of its height is always in the sand.
+      // No outline is a ball, so how far it reaches down depends on how it lies: the same share of its height is always in the sand.
       const e = this.m.elements, hull = this.hull[which]
       let low = Infinity, high = -Infinity
       for (let k = 0; k < hull.length; k += 3) {

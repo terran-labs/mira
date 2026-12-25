@@ -241,6 +241,21 @@ describe('minimap landmark classification and rim visibility (#557)', () => {
     }
   })
 
+  it('leaves nothing of the sky floor mark under the guide marker, and brings it back after (#1089)', () => {
+    const { minimap, marksOps, cleanup } = createMinimapHarness(1000)
+    try {
+      let now = 1000
+      const drawn = (entities: MapEntity[]) => { marksOps.length = 0; minimap.setEntities(entities); minimap.update(now += 200); return marksOps.slice() }
+      const mark: MapEntity = { x: 60, z: -40, heading: 0, color: LANDMARK_DEFAULT_COLORS.skyfloor, kind: 'landmark', landmark: 'skyfloor' }
+      minimap.setGuide({ x: 60, z: -40 })
+      const guideAlone = drawn([])
+      expect(drawn([mark])).toEqual(guideAlone)
+      expect(drawn([{ ...mark, x: 90 }]).length).toBeGreaterThan(guideAlone.length)
+      minimap.setGuide(null)
+      expect(drawn([mark]).length).toBeGreaterThan(drawn([]).length)
+    } finally { cleanup() }
+  })
+
   it('keeps non-vehicles out of rim drawing and layout while respecting vehicle preferences', () => {
     const { minimap, marksOps, cleanup } = createMinimapHarness()
     const saved = [mapSelf, mapRim, personalPlayers, mapBots, mapHill, mapFlares, mapSurfBreaks]
