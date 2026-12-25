@@ -41,7 +41,7 @@
                         ended 0, from its whole log and the .log and .txt files a run kept
   first <id>            the release operator only: put a waiting job ahead of everything, with the release. It must
                         have been added with --by <a thread on the list `operator`>. Everybody else has `next`
-  next --by <thread id> <id> [whose word]   put a waiting job right behind the release's. Its record keeps who marked it,
+  next --by <thread id> <id> <whose word>   put a waiting job right behind the release's. Its record keeps who marked it,
                         when and on whose word, and `list` shows the first two
   release <id>          the release operator only: this waiting suite of a release branch is the one a release needs.
                         It waits at the gate like the rest, but 15 minutes at most, then it starts anyway
@@ -232,6 +232,7 @@ def known(commit):
 def describe(job):
     """Which branch and issue a job is for: the number in its name, else the branch its commit is the tip of."""
     kind, args = job['type'], job['args']
+    job.pop('bundled', None)  # it may have been pushed since the job was first described
     refs = [r.removeprefix('origin/') for r in git('for-each-ref', '--points-at', args[0], '--format=%(refname:short)', 'refs/remotes').split()]
     refs.sort(key=lambda r: not r.startswith('release/'))
     if not refs:  # no tip of GitHub's: a bundle brings a thread's own branches, and none of those makes a release
@@ -249,7 +250,7 @@ def describe(job):
 def rank(job, accept):
     """Where a job stands: (class, ..., time), smallest first, and the word for it. An accepted issue is a head start
     of HEAD_START_S and not a class of its own, so a job is never overtaken by one that came later than that."""
-    if job.get('first') or job.get('branch') in listed('urgent') or (job['type'] in ('suite', 'rest') and re.match(r'release/', job.get('branch') or '')):
+    if job.get('first') or job.get('branch') in listed('urgent') and not job.get('bundled') or (job['type'] in ('suite', 'rest') and re.match(r'release/', job.get('branch') or '')):
         return (0, job['added']), 'release'
     if waits_for_night(job):
         if night_left() and job.get('aside_since', 0) >= night_hours()[0]:
@@ -507,8 +508,7 @@ def add(kind, args, by=None, base=False, here=False, away=False, night=False, lo
                 continue  # it started just now, in whatever checkout it got: the release gets one of its own
             print(f"the same job {'is waiting' if waits else 'has started'} already: {old['id']}{said if waits else ''}", file=sys.stderr)
             return print(old['id'])
-        if kind in ('capture', 'film', 'run', 'suite') and job['branch'] and old.get('branch') == job['branch'] \
-                and (by and old.get('by') == by or not (job.get('bundled') or old.get('bundled'))):  # two threads may both call a branch of their own `work`
+        if kind in ('capture', 'film', 'run', 'suite') and job['branch'] and old.get('branch') == job['branch'] and one_owner(job, old):
             older.append(old)
     # The cap. A short run does not count and is not refused: the fast lane takes it past the captures anyway.
     if (job['issues'] or job['branch']) and not may_be_fast(job) and rank(job, set())[1] != 'release':
@@ -559,7 +559,7 @@ def add(kind, args, by=None, base=False, here=False, away=False, night=False, lo
     # A job skipped as stale gives its place to the same job on a newer commit, once. Otherwise a builder who pushes
     # more often than the line is long would start at the back every time and never see a picture.
     for old in ended(KEEPS_PLACE_S):
-        if old.get('rc') == 'stale' and not old.get('kept') and old['type'] == kind and lane(old) == lane(job) \
+        if old.get('rc') == 'stale' and not old.get('kept') and old['type'] == kind and lane(old) == lane(job) and one_owner(old, job) \
                 and VERSION.sub('', old.get('name') or '') == VERSION.sub('', job['name']):
             take_place(job, old)
             put(DONE / f"{old['id']}.json", {**old, 'kept': jid})
@@ -618,6 +618,12 @@ VERSION = re.compile(r'[-_](?:[0-9a-f]{7,40}|(?:v|r|try)\d+)(?=[-_]|$)')
 BASE = re.compile(r'(?:^|[-_])(?:before|base|baseline|old|prev|previous)(?=[-_\d]|$)', re.I)
 
 
+def one_owner(a, b):
+    """Whether one of two jobs may stand for the other. The name of a branch that came in a bundle is only its thread's own:
+    two threads may both have one called `work`, and one that merges another's work does not run the other's suite."""
+    return bool(a.get('by') and a['by'] == b.get('by')) or not (a.get('bundled') or b.get('bundled'))
+
+
 def lane(j):
     return '#' + j['issues'][0] if j.get('issues') else j.get('branch') or '(no issue or branch)'
 
@@ -651,7 +657,7 @@ def verdict(j, tip_of, tips, others):
     if tip and behind(tip, c):
         return 'ahead', f"ahead of {j['branch']}: not pushed yet"
     called = VERSION.sub('', j.get('name') or '')
-    newer = [o for o in others if o['added'] > j['added'] + 60 and o.get('type') == j['type'] and lane(o) == lane(j)
+    newer = [o for o in others if o['added'] > j['added'] + 60 and o.get('type') == j['type'] and lane(o) == lane(j) and one_owner(o, j)
              and VERSION.sub('', o.get('name') or '') == called and behind(c, o['args'][0])]
     if newer:
         return 'stale', f"the newer {newer[-1]['id']} does the same on a later commit, {newer[-1]['args'][0][:9]}"
@@ -1515,8 +1521,8 @@ elif what in ('first', 'next') and rest:
     if what == 'first' and job.get('by') not in listed('operator'):  # on 24 December 2026 ten lanes had marked their own work so
         sys.exit(f"`first` is for the release operator's jobs, and {rest[0]} was added {'by ' + job['by'] if job.get('by') else 'without --by'}. Nothing was changed.\n"
                  f'To go right behind the release, on the coordinator\'s word: python3 ~/mira-runner/nexus-queue.py next --by <your thread id> {rest[0]} <whose word>\nWhat cannot wait for that is a question for the coordinator.')
-    if what == 'next' and not who:  # eight of eleven marks that evening could not be traced to anybody's word
-        sys.exit(f'a mark says who set it, so nothing was changed: python3 ~/mira-runner/nexus-queue.py next --by <your thread id> {rest[0]} <whose word>')
+    if what == 'next' and not (who and rest[1:]):  # eight of eleven marks that evening could not be traced to anybody's word
+        sys.exit(f'a mark says who set it and on whose word, so nothing was changed: python3 ~/mira-runner/nexus-queue.py next --by <your thread id> {rest[0]} <whose word>')
     if not change(rest[0], **{what: True}, **({'marked': {'by': who, 'at': time.time(), 'word': ' '.join(rest[1:])}} if what == 'next' else {})):
         waiting_job(rest[0])  # it has started or ended, and this says so and ends
         sys.exit(f'somebody else was changing {rest[0]} at that moment, so nothing was changed. Try again')

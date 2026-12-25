@@ -13,7 +13,7 @@ Q() { python3 -I "$NEW" "$@" 2>&1 | grep -v -i 'safe-chain\|npm install'; }
 Q operator add thread-op > /dev/null
 for who in op builder; do J by-$who 9 1; sed -i.bak "s/\"id\"/\"by\":\"thread-$who\",\"id\"/" "$H/mira-queue/waiting/by-$who.json"; done; J by-none 9 1; rm "$H"/mira-queue/waiting/*.bak
 for j in by-op by-builder by-none gone; do Q first $j; done > "$H/first.txt"; grep -l '"first": *true' "$H"/mira-queue/waiting/by-*.json > "$H/marked.txt"
-Q next --by thread-builder by-builder >> "$H/first.txt"; Q drop by-none its commit is on no branch > "$H/dropped.txt"; [ -e "$H/mira-queue/waiting/by-none.json" ] || cat "$H/mira-queue/results/by-none.txt" >> "$H/dropped.txt"; for what in drop 'next --by thread-builder' release; do Q $what gone; done > "$H/gone.txt"; cat "$H/first.txt" "$H/gone.txt"
+Q next --by thread-builder by-builder word >> "$H/first.txt"; Q drop by-none its commit is on no branch > "$H/dropped.txt"; [ -e "$H/mira-queue/waiting/by-none.json" ] || cat "$H/mira-queue/results/by-none.txt" >> "$H/dropped.txt"; for what in drop 'next --by thread-builder' release; do Q $what gone; done > "$H/gone.txt"; cat "$H/first.txt" "$H/gone.txt"
 python3 -I - "$H/order.txt" "$H/first.txt" "$H/marked.txt" "$H/gone.txt" "$H/dropped.txt" <<'PY'
 import sys
 first, marked, gone, dropped = (open(f).read() for f in sys.argv[2:6])

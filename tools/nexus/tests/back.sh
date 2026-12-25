@@ -27,10 +27,10 @@ def loads(text, **more):
     if isinstance(record, dict) and record.get('id') == job and (q / f'waiting/{job}.json').exists():
         os.rename(q / f'waiting/{job}.json', q / f'running/{job}.json')
     return record
-json.loads, sys.argv = loads, [queue, 'next', job]
+json.loads, sys.argv = loads, [queue, 'next', '--by', 't', job, 'word']
 exec(compile(open(queue).read(), queue, 'exec'), {'__name__': '__main__', '__file__': queue})
 PY
-echo "rc=$?" >> "$N/race.txt"; Q next --by t "$K-2" > "$N/mark.txt"
+echo "rc=$?" >> "$N/race.txt"; Q next --by t "$K-2" word > "$N/mark.txt"
 echo "== first"; cat "$N/first.txt"; echo "== second"; cat "$N/second.txt"; echo "== race"; cat "$N/race.txt"; echo "== checks"
 python3 -I - "$N" "$J" "$K" <<'PY'
 import json, sys

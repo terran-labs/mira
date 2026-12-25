@@ -4,4 +4,4 @@ J() { echo "{\"id\":\"$1\",\"kind\":\"v2\",\"type\":\"$2\",\"branch\":\"$3\",\"i
 J later-45 suite b 9 45; J accepted-20 suite b 5 20; J accepted-10 suite b 5 10; J later-35 suite b 9 35; J later-5 suite b 9 5
 J cost-60 cost b 5 60; J cost-1 cost b 9 1 '"first":true,'; J release-1 suite release/beta-1 9 1; J near-2 capture b 9 2
 Q() { python3 -I $NEW "$@" 2>&1 | grep -v -i 'safe-chain\|npm install'; }
-Q next --by t near-2; Q accept 882; Q accept add 6 later-35; Q accept remove 6; Q list
+Q next --by t near-2 word; Q accept 882; Q accept add 6 later-35; Q accept remove 6; Q list
