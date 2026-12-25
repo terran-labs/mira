@@ -319,6 +319,9 @@ export interface CloudShadowFrame extends CloudShadowState {
   /** post.cloudWeather. */
   weatherAmount: number
   weatherTexture: DataTexture | null
+  /** Optional active slab bounds (shares of thickness from base, cloudColumns.ts) for the 2D shadow map. */
+  slabLow?: number
+  slabHigh?: number
 }
 
 /** Bind the live 2D projected CloudShadowMap texture (falls back to neutral 1x1 stand-in when null). */
@@ -374,8 +377,10 @@ export function updateCloudShadow(f: CloudShadowFrame): void {
   const safePlanetCover = Number.isFinite(f.planetCover) ? Math.max(0, f.planetCover) : 0
   const invWorld = 1 / Math.max(1, safeWorldSize)
   const tiles = atlasTiles(safeCells), tileScale = tiles * invWorld
-  u.deckBase.value = safeBase
-  u.deckThickness.value = safeThickness
+  const slabLow = Number.isFinite(f.slabLow) ? f.slabLow! : 0
+  const slabHigh = Number.isFinite(f.slabHigh) && f.slabHigh! > slabLow ? f.slabHigh! : 1
+  u.deckBase.value = safeBase + slabLow * safeThickness
+  u.deckThickness.value = Math.max(1, (slabHigh - slabLow) * safeThickness)
   u.deckHeight.value = safeBase + safeThickness * SHADOW_DECK_SHARE
   u.invSize.value = invWorld
   u.tileScale.value = tileScale

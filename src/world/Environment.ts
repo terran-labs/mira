@@ -58,7 +58,8 @@ import { atmoShade, setAtmoShadeMaps, shaftSkyFloorAt, spaceSunCrisp, writeAtmoL
 import { iceHaloWeight, twilightOpticsWeight } from './sky/atmoOptics'
 import { SUN_LOOK_PHYSICAL, freezingAir, sunOptics, sunOpticsLive, type SunAirInput } from './sky/sunOptics'
 import { marchSetting, newStepHold, steppedCloudShadows, steppedLimbShafts } from '../fx/post/cloudHandover'
-import { postCloudBase, postCloudBaseSpread, postCloudBillow, postCloudCirrus, postCloudDepth, postCloudHandover, postCloudLook, postClouds, postCloudStarlight, postCloudWeather } from '../fx/post/params'
+import { postCloudBase, postCloudBaseSpread, postCloudBillow, postCloudBreakup, postCloudCirrus, postCloudDepth, postCloudHandover, postCloudLook, postClouds, postCloudStarlight, postCloudWeather } from '../fx/post/params'
+import { columnExtremes, deckSlab } from '../fx/post/cloudColumns'
 import { FLAT_CLOUD_FILL, cloudPalette, cloudStarlightFill, deckThickness, nightAmbientShare, sierraCloudSheets, strataFor, type CloudPalette, type CloudSky } from '../fx/post/cloudLook'
 import { aerialMie, aerialRayleigh, aerialScattering, skyAtmoOptics, skyLimbShafts, skyMilkyWay, skyShaftCloudShade, skyShaftSkyFloor, skyShaftSkyFloorLow, skyMilkyWayByDay, skyOrbitalStarBoost, skyOrbitalStars, skySpaceSun, skyUpperDaylight, skyUpperDaylightFrom, skyUpperDaylightStarsFrom, skyUpperDaylightStarsTo, skyUpperDaylightSunrise, skyUpperDaylightTo, weatherCloudShadows } from '../../shared/previewParams'
 import { skyMarsWispsDebug, skyMarsBlueLow, skyMarsBlueNoon, skyMarsBlueTightness, skyMarsDustSpread, skyMarsGlowClear, skyMarsSunsetDepth, skyMarsWispsDrawn, skyMarsCirrus, skyMarsCirrusScale, skyMarsCirrusStreak, skyMarsDustWarmth, skyMarsRealism, skyMarsSunSize, terrainMarsRealism } from '../../shared/previewParams'
@@ -912,7 +913,11 @@ export function createEnvironment(
   const prepareWorldDraw = () => {
     castForPreparation()
     prepareReflections()
-    if (weatherCloudShadowMap.value && game.renderer) syncCloudShadow(true)
+    drawCloudShadowMap(false)
+  }
+  const prepareWorldCapture = () => {
+    prepareReflections()
+    drawCloudShadowMap(true)
   }
   const prepareReflections = () => {
     sky.updateViewLut(game.renderer)
@@ -956,6 +961,8 @@ export function createEnvironment(
     setting: 0, lightY: 1, light: { x: 0, y: 1, z: 0 }, cover: 0, planetCover: 0, atmosphere: 0, matchesClouds: false,
     base: 300, thickness: 160, worldSize: 2048, cells: 17, driftX: 0, driftZ: 0, speed: 0, weatherAmount: 1, weatherTexture: null,
   }
+  let slabCacheKey = ''
+  const cachedSlab: [number, number] = [0, 1]
   const cloudSky: CloudSky = { params: P.currentSkyParams(), intensity: 0, zenith: [0, 0, 0], toward: [0, 0, 0], twilight: [1, 1, 1], aurora: [0, 0, 0] }
   const clouds: CloudInputs = {
     haze: sky.haze,
@@ -986,8 +993,9 @@ export function createEnvironment(
     return true
   }
 
-  // A paused capture can switch the cloud graph between simulation updates.
-  const syncCloudShadow = (forceFullShadowMap = false) => {
+  // Refresh cloud shadow uniforms only (never draws CloudShadowMap; drawing happens once per frame
+  // inside prepareWorldDraw after prepareReflections so travelling weather paints first).
+  const syncCloudShadow = () => {
     ensureWeatherResolution()
     const f = cloudShadowFrame, look = clouds.look ?? 2, strata = strataFor(look, clouds.atmosphere)
     // Fair Alpine keeps its 3D volumetric deck at every altitude (#800): never suppress deck shadows.
@@ -1012,14 +1020,32 @@ export function createEnvironment(
     f.speed = clouds.speed
     f.weatherAmount = postCloudWeather.value
     f.weatherTexture = weatherMap.texture
-    f.weatherRevision = weatherMap.revision
     f.weatherVersion = weatherMap.version
+    f.weatherLayout = weatherMap.layout
     f.spread = postCloudBaseSpread.value
+    f.breakup = postCloudBreakup.value
+    f.density = clouds.density
     f.usualKind = Math.min(1, Math.max(0, 0.1 + 0.42 * Math.min(1, strata.billow) + 0.4 * strata.anvil))
     f.anvilScale = strata.anvil * 0.3
+    if (weatherCloudShadowMap.value) {
+      const nextKey = `${weatherMap.version}:${weatherMap.layout}:${f.spread}:${f.usualKind.toFixed(3)}:${f.weatherAmount}`
+      if (nextKey !== slabCacheKey) {
+        slabCacheKey = nextKey
+        if (weatherMap.map?.data) columnExtremes(weatherMap.map.data, f.spread, f.usualKind, f.weatherAmount, undefined, cachedSlab)
+        else { const d = deckSlab(f.spread); cachedSlab[0] = d[0]; cachedSlab[1] = d[1] }
+      }
+      f.slabLow = cachedSlab[0]; f.slabHigh = cachedSlab[1]
+    } else {
+      f.slabLow = 0; f.slabHigh = 1
+    }
     updateCloudShadow(f)
+  }
+
+  const drawCloudShadowMap = (forceFull = false) => {
+    if (!weatherCloudShadowMap.value || !game.renderer) return
+    if (forceFull) syncCloudShadow()
     const map = ensureCloudShadowMap()
-    if (map && game.renderer) map.update(game.renderer, f, forceFullShadowMap)
+    if (map) map.update(game.renderer, cloudShadowFrame, forceFull)
   }
 
   // One weather for everyone (#954) is another shader wherever cloud noise turns, so a switch of it waits for the
@@ -2194,7 +2220,7 @@ export function createEnvironment(
     prepareClimb: () => { reflections.invalidate() },
     discoverCoveredHelpers: discoverReflections,
     prepareWorldDraw,
-    prepareWorldCapture: prepareReflections,
+    prepareWorldCapture,
     dispose() {
       envDisposed = true
       stopCaptureExposure()

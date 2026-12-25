@@ -59,8 +59,13 @@ export const nightClouds = defineParam({
  * Projected 2D volumetric cloud shadow map (Slice B of Moonshot B): renders a sun-projected
  * 256^2 (mobile) / 512^2 (desktop) RG8 optical-depth + base-height map over the wrapping world
  * (4/6 Beer-Lambert vertical steps, amortized 1 quadrant/frame) so ground, water, and fog read
- * strictly one 2D texture instead of the weather map + 3D shape atlas (freeing 1 #772 terrain slot).
+ * strictly one 2D texture and one sampler instead of the weather map + 3D shape atlas (freeing
+ * 1 #772 texture and 1 fragment sampler on Fire Ultra terrain).
+ *
  * Off by default: off emits the exact single-slice shader from 30b335fdd.
+ * In-play toggle note: switching this setting in play rebuilds the sun light (ground/vehicles)
+ * and water immediately; lit fog inside PostChain keeps the previous shade variant until the
+ * post graph next rebuilds (a page started with the setting on uses the map in fog immediately).
  */
 export const weatherCloudShadowMap = defineParam({
   id: 'weather.cloudShadowMap', label: 'Projected 2D volumetric cloud shadow map (preview)',
