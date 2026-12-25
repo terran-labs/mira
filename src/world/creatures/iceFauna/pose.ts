@@ -321,20 +321,23 @@ export function sealAt(seal: SealMember, index: number, world: IceWorld, t: numb
     } else done = HITCH_HUMPS
     const thrown = humping ? ease((turn - SEAL_THROW[0]) / (SEAL_THROW[1] - SEAL_THROW[0])) : 0
     const k = (done + thrown) / HITCH_HUMPS
-    const dx = to[0] - from[0], dz = to[1] - from[1], d = Math.sqrt(dx * dx + dz * dz) || 1
+    const dx = to[0] - from[0], dz = to[1] - from[1]
     body.x = from[0] + dx * k; body.z = from[1] + dz * k
     body.y = world.ground(body.x, body.z)
-    const settle = Math.min(1, local / 2, (hitch - local) / 2)
-    const hx = dx / d * settle + (local < hitch / 2 ? hf[0] : ht[0]) * (1 - settle)
-    const hz = dz / d * settle + (local < hitch / 2 ? hf[1] : ht[1]) * (1 - settle)
-    body.yaw = yawOf(hx, hz)
+    // Turn through an angle. Mixing two nearly opposite directions
+    // used to spin the nose through half a turn in a single frame.
+    const settle = ease(Math.min(local, hitch - local) / 2)
+    const resting = local < hitch / 2 ? hf : ht
+    body.yaw = turnTo(yawOf(resting[0], resting[1]), yawOf(dx, dz), settle)
     body.pitch = 0
     if (humping) {
       // The second four are a little less convinced than the first.
       pose.hump = done < HITCH_HUMPS / 2 ? 1 : 0.85
       pose.humpPhase = turn * Math.PI * 2
       pose.bend = 0.1 * settle * Math.sin(turn * Math.PI * 2)
-      pose.headPitch = -0.15 * settle
+      // Lower the head before the pause and lift it again afterwards.
+      const elapsed = local - (local < restAt ? HITCH_LEAD : again)
+      pose.headPitch = -.15 * settle * ease(Math.min(elapsed, batch - elapsed) / .24)
     } else if (rest >= 0) {
       // Flat out, chin on the ice, eyes shut, breathing. Then one look to the side, and on.
       const lie = Math.sin(rest * Math.PI)
@@ -351,12 +354,13 @@ export function sealAt(seal: SealMember, index: number, world: IceWorld, t: numb
   body.pitch = 0
   // The lounging round, in fractions of what is left of the half round.
   const span = half - hitch, f = (local - hitch) / span
-  const breathe = 0.04 * Math.sin(t * 0.8 + index)
-  pose.arch = breathe
-  pose.bend = 0.12 * Math.sin(t * 0.05 + index)
+  const lying = ease(Math.min(local - hitch, half - local) / .45)
+  pose.arch = .04 * Math.sin(t * .8 + index) * lying
+  pose.bend = .12 * Math.sin(t * .05 + index) * lying
   body.act = 'lounge'
   if (f < 0.12) {
-    pose.blink = Math.max(pose.blink, 0.85) // dozing
+    const doze = ease(Math.min(local - hitch, (.12 - f) * span) / .35)
+    pose.blink = Math.max(pose.blink, .85 * doze)
     body.act = 'doze'
   } else if (f < 0.45) {
     // Rolls onto its back, waves a fore flipper lazily, rolls back.
