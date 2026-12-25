@@ -27,6 +27,7 @@
  * as shipped: the same shader takes either path by a uniform, so the switch builds nothing.
  */
 import { RUT_HALF_TRACK } from './ruts'
+import { plateClearings } from '../chime/sites'
 import { captureGroundCoverReach, effectiveGroundCoverGridN } from '../../core/captureLimits'
 import { longFrames } from '../../core/longFrames'
 import { deferTextureDispose } from '../../core/textureLifecycle'
@@ -48,7 +49,6 @@ import { defineParam, params, worldLavaAltitude } from '../../../shared/params'
 import { nearestImage, wrapCoord, wrapDelta } from '../../../shared/wrap'
 import type { System } from '../../core/Game'
 import { markStaticCurveTree } from '../curve'
-import { plateClearings } from '../chime/sites'
 import { FLORA, type Ground, type LayerSpec, type Plant, type PlantShape, setTint, unit } from './flora'
 import { lavaSurfaceAt, riverStripAt } from './lava'
 import { BANK_RISE, RIVER_MARGIN } from '../water/riverBed'
