@@ -74,7 +74,7 @@ function create(ctx: WorldFaunaContext): MireFamily {
     const poses = (small ? [2,3.3] : i<family.length ? [0,27,65] : [22,51]).map(at)
     const folded = (small ? frogBatch : batch).fitEllipsoid(root,poses,small ? .01 : .075)!
     // A standing bird keeps a narrow shield. It widens as the wings open, and not before.
-    const wings = 'wings' in animal ? animal.wings : undefined
+    const wings = birds[i-family.length]?.wings
     const spread = wings && batch.fitEllipsoid(root,wings.beats.map(at),.075)!
     const bounds = {...folded}
     root.userData.shieldBounds = bounds

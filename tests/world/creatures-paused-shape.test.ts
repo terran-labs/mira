@@ -20,6 +20,15 @@ let clock = 1_800_000_000
 setDayClock(() => clock)
 afterAll(() => { setDayClock(() => Date.now() / 1000) })
 
+type Joints = { name: string; at: number[] }[]
+/** The joint that differs most between two poses, and by how much: metres, or the share of a turn's sine, which is as much at a metre from it. */
+const furthest = (a: Joints, b: Joints) => {
+  let by = 0, name = '', place = false
+  b.forEach((joint, i) => joint.at.forEach((value, k) => { const d = Math.abs(value - a[i].at[k]); if (d > by) { by = d; name = joint.name; place = k > 11 } }))
+  return { by, name, place }
+}
+const say = ({ by, name, place }: ReturnType<typeof furthest>) => `${name || 'nothing'} ${place ? `went ${(100 * by).toFixed(1)} cm` : `turned ${(57.3 * by).toFixed(1)} degrees`}`
+
 describe('a paused game', () => {
   it.each(WORLDS)('shows every kind of animal of the %s world as finely as in play, and moves none', world => {
     applyPlanet(world, SEED, { nameSeed: 1, fresh: true })
@@ -32,15 +41,23 @@ describe('a paused game', () => {
       try {
         const names = new Set((scene.getObjectsByProperty('isSkinnedMesh', true) as THREE.SkinnedMesh[]).filter(mesh => mesh.name.includes(', near')).map(mesh => mesh.name.split(',')[0]))
         const at = new THREE.Vector3()
+        const wrong: string[] = []
         let seconds = 0, finer = 0, away = 0
         const frame = (dt: number) => { seconds += dt; clock += dt; cast.update(seconds) }
         for (const name of names) {
           const root = scene.getObjectByName(name)!
           // Its joints. The soft shadow under it is a mesh of its own, laid on the ground only for a camera that is near.
-          const joints = () => { THREE.Object3D.prototype.updateMatrixWorld.call(root, true); const all: number[] = []; root.traverse(node => { if (!(node as THREE.Mesh).isMesh) all.push(...node.matrixWorld.elements) }); return all }
+          const joints = () => {
+            THREE.Object3D.prototype.updateMatrixWorld.call(root, true)
+            const all: { name: string; at: number[] }[] = []
+            root.traverse(node => { if (!(node as THREE.Mesh).isMesh) all.push({ name: node.name || node.type, at: [...node.matrixWorld.elements] }) })
+            return all
+          }
           // The animals of the ice have no place in the scene before they are first drawn, so their family is asked.
           const find = () => { const one = activeIceFauna()?.animals().find(each => each.name === name); if (one) at.set(one.x, one.y, one.z); else root.getWorldPosition(at) }
-          const seen = () => ({ shown: root.visible, shape: root.visible ? root.userData.level : undefined })
+          // Some families hide all of theirs at once when nobody is near.
+          const drawn = () => { for (let node: THREE.Object3D | null = root; node; node = node.parent) if (!node.visible) return false; return true }
+          const seen = () => ({ shown: drawn(), shape: drawn() ? root.userData.level : undefined })
           // From where it is drawn plainly, if at all.
           find()
           for (let i = 0; i < 2; i++) { camera.position.set(at.x + 45, at.y + 2, at.z); frame(.02); find() }
@@ -54,7 +71,7 @@ describe('a paused game', () => {
           frame(.001)
           expect(paused, `${name}, paused`).toEqual(seen())
           // A centimetre is let through: a seal lies on the lowest point of the shape that is drawn, and on its side its shapes differ by 4 mm.
-          if (far.shown && paused.shown) expect(Math.max(...after.map((value, i) => Math.abs(value - before[i]))), `${name} moved, metres`).toBeLessThan(.01)
+          if (far.shown && paused.shown) { const moved = furthest(before, after); if (moved.by > .01) wrong.push(`${name} moved while paused: ${say(moved)}`) }
           if (paused.shape === 0 && far.shape !== 0) finer++
           // And from out of sight, after a minute of play.
           find()
@@ -68,8 +85,14 @@ describe('a paused game', () => {
           expect(came, `${name}, come upon while paused`).toEqual(seen())
           if (!came.shown) continue
           away++
-          expect(Math.max(...joints().map((value, i) => Math.abs(value - found[i]))), `${name} was not where it is, metres`).toBeLessThan(.02)
+          // Play goes on for a thousandth of a second, and another. A wing or an eyelid turns a degree in each of them,
+          // but whatever was shown in the wrong place gets there in the first.
+          const first = joints(), jump = furthest(found, first)
+          frame(.001)
+          const pace = furthest(first, joints())
+          if (jump.by > .01 + 2 * pace.by) wrong.push(`${name} jumped when play went on: ${say(jump)}, then ${say(pace)}`)
         }
+        expect(wrong).toEqual([])
         expect(finer, `${family.id}: animals the camera came up to`).toBeGreaterThan(0)
         expect(away, `${family.id}: animals come upon from out of sight`).toBeGreaterThan(0)
       } finally { cast.dispose() }

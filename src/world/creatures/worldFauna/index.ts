@@ -7,7 +7,7 @@ import { markStaticCurveTree } from '../../curve'
 import { freezeMatrix } from '../../staticMatrix'
 import { dayNow } from '../../sky/dayCycle'
 import { hourWhere } from '../../sky/hourWhere'
-import { planCreatures, type CreatureMember, type CreaturePlan } from '../plan'
+import { legOn, planCreatures, type CreatureGroup, type CreatureMember, type CreaturePlan, type GaitSpec } from '../plan'
 import { creaturePose, creatureStanding, newCreaturePose, type CreatureGround, type CreaturePose } from '../pose'
 import { VISIT_FAR, VISIT_NEAR, planStepAside, planVisit, visitPlay, visitPose, type CreatureVisit } from '../visit'
 import { heedVehicle } from '../makeWay'
@@ -41,7 +41,7 @@ import {
 import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../../disturbance'
 import { muleDeer, type DeerLook } from './deer'
 import { mountainGoat } from './mountainGoat'
-import { GOAT_MEMBERS, planGoats, type GoatBands, type GoatTuning } from './goatHabitat'
+import { GOAT_MAX_SLOPE, GOAT_MEMBERS, planGoats, type GoatBands, type GoatTuning } from './goatHabitat'
 import { SIERRA_DEER_FAMILY, homeIn, identityFaunaFrame, multiLakeFaunaFrame, padKeepOut, type FaunaFrame } from './species'
 import { worldFaunaCover } from './cover'
 export { worldFaunaCover } from './cover'
@@ -1554,6 +1554,26 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
     target.shieldRadius = fitted.radius
     root.userData.shieldBounds = fitted
   }
+  /**
+   * A goat on the steepest hillside it walks, straight up it, straight down and across it, at a walk and at a bound. Its hind
+   * hooves reach far down the hill then, 12 cm out of a shield that was fitted to it on level ground (24 December 2026).
+   */
+  const climbing = (goat: Deer): (() => void)[] => {
+    const { spec } = goat.member, n = 41, ds = .2, fill = (v: number, step = 0) => Float64Array.from({ length: n }, (_, i) => v + i * step)
+    const on = (gait: GaitSpec, up: number, over: number) => {
+      const leg = legOn({ n, ds, length: (n - 1) * ds, x: fill(0, ds), z: fill(0), hx: fill(1), hz: fill(0), u: fill(0) }, gait, spec.scale, gait.speed * spec.scale, 0)
+      const herd: CreatureGroup = { id: 0, stops: [{ x: 0, z: 0, activity: 'look' }], cycle: 1e3, phase: 0, members: [{ ...goat.member, legs: [leg], x: 0, z: 0, hx: 1, hz: 0 }] }
+      const hillside: Ground = (x, z) => up * x + over * z
+      return [0, .25, .5, .75].map(part => () => {
+        creaturePose({ groups: [herd] }, 0, 0, leg.pre + leg.move / 2 + part * gait.stride / gait.speed, hillside, goat.pose)
+        applyCreaturePose(goat.rig, goat.member, goat.pose)
+        goat.animate(0, { feed: 0, alert: 1, turn: 0, rest: 0, pace: 1, stride: goat.pose.stride, gait: goat.pose.gait, play: 0 })
+        applyCreatureLegs(goat.rig, goat.member, goat.pose)
+      })
+    }
+    const { walk, fast } = spec.species
+    return [walk, fast].flatMap(gait => [...on(gait, GOAT_MAX_SLOPE, 0), ...on(gait, -GOAT_MAX_SLOPE, 0)]).concat(on(walk, 0, GOAT_MAX_SLOPE))
+  }
   shown = 0
   const savedPos = new THREE.Vector3()
   for (const deer of hoofed) {
@@ -1570,12 +1590,12 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
     ]
     // Drinking, off a bank: the water is lower than the hooves, and the chest goes down with the neck.
     if (deer.drinks) samples.push([{ feed: 1, drink: 1, waterY: -.15 }, 0, -.15])
-    applyFittedShield(deer, deer.root, samples.map(([look, t = 0, ground = 0]) => () => {
+    applyFittedShield(deer, deer.root, [...samples.map(([look, t = 0, ground = 0]) => () => {
       level = ground
       deer.animate(t, { ...still, ...look })
       applyCreatureLegs(deer.rig, deer.member, deer.pose)
       level = undefined
-    }), goat ? goatBatch : batch)
+    }), ...goat ? climbing(deer) : []], goat ? goatBatch : batch)
     deer.root.position.copy(savedPos)
   }
   for (const animal of small) {

@@ -30,19 +30,20 @@ describe('an animal in its shield', () => {
     try {
       const near = (scene.getObjectsByProperty('isSkinnedMesh', true) as THREE.SkinnedMesh[]).filter(mesh => mesh.name.includes(', near'))
       const kinds = new Map<string, THREE.Object3D>()
-      // A goat's hoof on steep ground reaches past its shield, and the clock's jumps here make it worse.
-      scene.traverse(root => { const kind = root.name.replace(/[\s\d]+$/, ''); if (root.userData.shieldBounds && !kind.includes('goat') && !kinds.has(kind)) kinds.set(kind, root) })
+      scene.traverse(root => { const kind = root.name.replace(/[\s\d]+$/, ''); if (root.userData.shieldBounds && !kinds.has(kind)) kinds.set(kind, root) })
       expect(kinds.size).toBeGreaterThan(1)
       const out: string[] = []
       let seconds = 1
       for (const [kind, root] of kinds) {
         const meshes = near.filter(mesh => { let node: THREE.Object3D | null = mesh.skeleton.bones[0]; while (node && node !== root) node = node.parent; return node })
-        let worst = 0
-        for (let j = 0; j < 90; j++) for (const dt of [6.7, .03]) {
+        let worst = 0 // metres
+        // The camera counts as a vehicle here, and one that comes out of nowhere has a goat step aside. It gets a second and a half for that.
+        const goat = kind.includes('goat'), steps = goat ? [53.7, ...Array<number>(75).fill(.03)] : [6.7, .03]
+        for (let j = 0; j < (goat ? 20 : 90); j++) for (const [s, dt] of steps.entries()) {
           clock += dt; seconds += dt
           root.getWorldPosition(at); camera.position.set(at.x + 1.5, at.y + .5, at.z)
           cast.update(seconds)
-          if (!root.visible || dt > 1) continue
+          if (!root.visible || dt > 1 || (goat && (s < 45 || s % 5))) continue
           THREE.Object3D.prototype.updateMatrixWorld.call(root, true)
           into.copy(root.matrixWorld).invert()
           const shield = root.userData.shieldBounds as ShieldEllipsoid, scale = root.scale.x
@@ -50,13 +51,15 @@ describe('an animal in its shield', () => {
             const place = skinPlacer(mesh, into)
             for (let i = j % 7; i < mesh.geometry.attributes.position.count; i += 7) {
               place(i, at)
-              worst = Math.max(worst, ((at.x * scale - shield.offsetX) / shield.rx) ** 2 + ((at.y * scale - shield.offsetY) / shield.ry) ** 2 + (at.z * scale / shield.rz) ** 2)
+              const x = at.x * scale - shield.offsetX, y = at.y * scale - shield.offsetY, z = at.z * scale
+              worst = Math.max(worst, Math.hypot(x, y, z) * (1 - 1 / Math.hypot(x / shield.rx, y / shield.ry, z / shield.rz)))
             }
           }
         }
-        if (worst > 1) out.push(`${kind} ${Math.sqrt(worst).toFixed(2)}`)
+        // Two centimetres show to nobody.
+        if (worst > .02) out.push(`${kind} ${(100 * worst).toFixed(1)} cm`)
       }
-      expect(out, 'how far each reaches, 1 at its shield').toEqual([])
+      expect(out, 'who reaches out, and how far').toEqual([])
     } finally { cast.dispose() }
   })
 })
