@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
+import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { goatBands, goatLinger, goatPace, goatScurry } from '../../shared/faunaParams'
 import { planValley } from '../../src/world/creatures/alpineBig/plan'
 import { planResidents } from '../../src/world/creatures/glacialFauna/residents'
@@ -60,7 +61,8 @@ function differs(a: unknown, b: unknown, at = ''): string | undefined {
 
 function planners(): [string, () => unknown][] {
   const ice = planetById('ice')!, alpine = planetById('alpine')!, obsidian = planetById('obsidian')!
-  const glacial = sharedTerrain(SEED, settingsForRecipe(ice)), snow = new HeightSampler(glacial)
+  // The world every player is sent to: its family has a camp.
+  const glacial = sharedTerrain(canonicalSeed(ice.id), settingsForRecipe(ice)), snow = new HeightSampler(glacial)
   const lake = sierraWorld(SEED, 1), { frame, ground, world } = lake
   const data = sharedTerrain(SEED, settingsForRecipe({ ...alpine, values: { ...alpine.values, ...ALPINE_SIERRA_SETTINGS } })), sampler = new HeightSampler(data)
   const glass = sharedTerrain(SEED, settingsForRecipe(obsidian)), black = new HeightSampler(glass), pad = glass.layout.spawns[0]
