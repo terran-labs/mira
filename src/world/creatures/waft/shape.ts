@@ -1,5 +1,5 @@
 import { Bone, BufferGeometry, CatmullRomCurve3, Color, Float32BufferAttribute, MathUtils, Uint16BufferAttribute, Vector3 } from 'three/webgpu'
-import { EYE_HEIGHT, HEM_RADIUS, SIDES, SLEEVE_SCALE, sleeve, type WaftRig } from './rig'
+import { EYE_DEPTH, EYE_HEIGHT, HEM_RADIUS, SIDES, SLEEVE_SCALE, sleeve, type WaftRig } from './rig'
 
 export type Detail = 'near' | 'phone' | 'middle' | 'far'
 const resolution = {
@@ -157,17 +157,20 @@ export function waftShape(rig: WaftRig, detail: Detail) {
       }
     }
 
-    // Concentric rings form the lid, iris, pupil and a wet glint on the dome.
+    // Grow the lid out of the cheek, roll its upper edge over the iris
+    // and tuck the lower edge under it. Both close with the eye.
     const eye = rig.eyes[k]
     const rows = [
-      [.15, -.023, 0x827653], [.141, .018, 0x46573d], [.127, .044, 0x152b26],
-      [.107, .062, 0x1b342b], [.084, .071, 0x102220], [.061, .075, 0x061816],
+      [.161, -.046, 0x3b6352], [.15, .018, 0x577455], [.133, .046, 0x85915d],
+      [.12, .043, 0x284335], [.105, .056, 0x1b342b], [.082, .065, 0x102220], [.061, .069, 0x061816],
     ]
     for (const [j, [r, z, paint]] of rows.entries()) {
       const row = ring(d.eye, a => {
-        const focus = smooth(j, 2, 5)
+        const focus = smooth(j, 3, 6)
+        const lid = Math.max(0, sin(a)) ** 2 * (j === 2 ? 1 : j === 3 ? .6 : 0)
         const p = new V(side * (.226 - .032 * focus) + cos(a) * r,
-          EYE_HEIGHT + sin(a) * r * (sin(a) < 0 ? .71 : .82) - .017 * focus, .345 + z)
+          EYE_HEIGHT + sin(a) * r * (sin(a) < 0 ? .71 : .82) - .017 * focus - .009 * lid,
+          EYE_DEPTH + z + .015 * lid)
         return skin.point(p, new Color(paint), 0, .82, eye)
       })
       if (j) skin.join(last, row)
@@ -175,7 +178,7 @@ export function waftShape(rig: WaftRig, detail: Detail) {
     }
     // Close the pupil around an offset round reflection. Its soft edge
     // belongs to the dome itself and narrows with the eyelid in a blink.
-    const centre = new V(side * .194 - .02, EYE_HEIGHT, .424)
+    const centre = new V(side * .194 - .02, EYE_HEIGHT, EYE_DEPTH + .073)
     for (const [radius, paint, light] of [[.022, 0x061112, 0], [.012, 0xffedce, .47], [0, 0xfff6df, .52]]) {
       const row = ring(radius ? Math.min(10, d.eye) : 1, a => {
         const p = new V(radius * cos(a), radius * sin(a), 0).add(centre)

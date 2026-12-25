@@ -12,7 +12,7 @@ export const SIDES = [-1, 1] as const
 export const SLEEVE_SCALE = .8
 /** Radius at the two sides of the rolled hem where gardeners greet. */
 export const HEM_RADIUS = .841
-export const EYE_HEIGHT = .875
+export const EYE_HEIGHT = .875, EYE_DEPTH = .307
 export const REST_HEIGHT = 1.45, WORK_HEIGHT = .73
 export const gardenerPhase = (seed: number) => ((Math.imul(seed, 73856093) >>> 0) / 4294967296) * 2 * PI
 export const breathRate = (phase: number) => .63 + .04 * cos(phase)
@@ -71,7 +71,7 @@ export function createRig(seed: number) {
   const face = bone(hem, 'Hood', new V(0, .32, 0))
   const pod = bone(face, 'Bell', new V(0, .46, 0))
   const crown = bone(pod, 'Crown', new V(0, .59, 0))
-  const eyes = SIDES.map(s => bone(pod, s > 0 ? 'Eye' : 'Far eye', new V(.226 * s, EYE_HEIGHT - .78, .345)))
+  const eyes = SIDES.map(s => bone(pod, s > 0 ? 'Eye' : 'Far eye', new V(.226 * s, EYE_HEIGHT - .78, EYE_DEPTH)))
   // Pivot each lobe at the fold above it. The roll of the rim is shared
   // between adjacent lobes, including at the back seam.
   const petals = Array.from({ length: 4 }, (_, i) => {
