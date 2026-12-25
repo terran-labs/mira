@@ -85,6 +85,8 @@ export const terrainDetailNormal = defineParam({ ...R, id: 'terrain.detailNormal
 export const terrainMireSurface = defineParam({ ...R, id: 'terrain.mireSurface', label: 'Mire: mud surface close up' })
 /** How much of the ground's small relief the Mire's mud keeps after dark, when headlights graze it (#919, mireRelief). */
 export const terrainMireNightRelief = defineParam({ ...R, default: 0.12, id: 'terrain.mireNightRelief', label: 'Mire: mud roughness in headlights' })
+/** How much of their height the ripples in the Mire's wet mud keep after dark (#919): enough to see in headlights, not black grooves. */
+export const terrainMireNightRipple = defineParam({ ...R, default: 0.3, id: 'terrain.mireNightRipple', label: 'Mire: mud ripples in headlights' })
 /** Roughness by zone (rock, ash, road) and glitter on sand and snow. Half by default since 30 November 2026. */
 export const terrainSurfaceResponse = defineParam({ ...R, default: 0.5, id: 'terrain.surfaceResponse', label: 'Ground: surface response and glitter' })
 /** Hue and value drift every few hundred metres. */
@@ -1099,6 +1101,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   /** terrain.mireSurface: how much of the mud's close detail is drawn. */
   const uMireSurface = uniform(terrainMireSurface.value)
   const uMireNightRelief = uniform(terrainMireNightRelief.value)
+  const uMireNightRipple = uniform(terrainMireNightRipple.value)
   const mireLitter = U(MIRE_LITTER)
   const snowLine = uniform(1e6)
   // Elevation zones (#762, elevationZones.ts): the live snow and ice settings, shares of the summit height.
@@ -2214,7 +2217,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const close = float(grain.x).toVar()
     return mireSurfaceNode({
       amount: uMireSurface, at: pN, zones: mireZones, above: aboveSea, slope: terrainSlope,
-      cliff: terrainCliff, foot: worldFoot, dist: camDist, fine, mid: terrainMid, close, day: sunDaylight, relief: mireRelief(sunDaylight, uMireNightRelief),
+      cliff: terrainCliff, foot: worldFoot, dist: camDist, fine, mid: terrainMid, close, day: sunDaylight, relief: mireRelief(sunDaylight, uMireNightRelief), ripple: mireRelief(sunDaylight, uMireNightRipple),
     })
   })().toVar()
   // A stretched grain in the ground plane. Use the same transform for its
@@ -3964,6 +3967,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     if (id === terrainRelief.def.id) { uRelief.value = terrainRelief.value; return }
     if (id === terrainMireSurface.def.id) { uMireSurface.value = terrainMireSurface.value; return }
     if (id === terrainMireNightRelief.def.id) { uMireNightRelief.value = terrainMireNightRelief.value; return }
+    if (id === terrainMireNightRipple.def.id) { uMireNightRipple.value = terrainMireNightRipple.value; return }
     if (id === terrainCliffRelief.def.id) { uCliffRelief.value = terrainCliffRelief.value; return }
     if (id === terrainMacroNormalsAA.def.id) { uFarRelief.value = terrainMacroNormalsAA.value > 0 ? 1 : 0; return }
     if (id === terrainMarsRealism.def.id) { syncMarsRealism(); return }

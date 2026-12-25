@@ -244,6 +244,8 @@ export type MireSurfaceInputs = {
   day: GroundNode
   /** mireRelief at this pixel: how much of its small relief the mud has. */
   relief: GroundNode
+  /** The same for the ripples of the wet mud, which want more of it after dark. */
+  ripple: GroundNode
 }
 
 /**
@@ -384,7 +386,8 @@ export function mireSurfaceNode(o: MireSurfaceInputs): GroundNode {
         const wobble = nearest.mul(3).add(sin(flat2.y.mul(1.3).add(flat2.x.mul(0.7))).mul(2.2)).add(sin(flat2.x.mul(2.1).sub(flat2.y.mul(1.7))).mul(1.3)).toVar()
         const wave = sin(q.x.mul(S.ripple * 5.1).add(q.y.mul(S.ripple * 3.6)).add(fine.mul(6.5)).add(mid.mul(21)).add(wobble))
           .add(sin(q.x.mul(S.ripple * 6.6).add(q.y.mul(S.ripple * 2.3)).sub(fine.mul(4)).add(mid.mul(9)).sub(wobble.mul(0.6)))).mul(0.5).toVar()
-        height.addAssign(wave.mul(S.rippleHeight).mul(rippled))
+        // Eight millimetres of ripple cut black grooves in a headlight, so they lie lower after dark.
+        height.addAssign(wave.mul(S.rippleHeight).mul(o.ripple).mul(rippled))
         marks.addAssign(wave.mul(0.03).mul(rippled))
       })
 
