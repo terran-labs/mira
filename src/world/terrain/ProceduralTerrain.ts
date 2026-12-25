@@ -39,6 +39,8 @@ import { LEAD_WATER_EPS, NO_SEA_LEVEL, leadEdgeAt, leadWallTilesSteps, shelfGeom
 import { alpineIceLine, alpineIceWaveScale, terrainSnowHeight } from './alpineIce'
 import { lavaSurfaceAt, liquidFlowAt } from './lava'
 import { magmaGeyserForce } from './geysers'
+import { chimePlates } from '../chime/params'
+import { chimeObstacles, chimeSearchSteps, singerClearings } from '../chime/sites'
 import { monumentForceAt } from './monumentLayout'
 import { Monument } from './MonumentSystem'
 import { SpaceBaseSystem } from '../architecture/SpaceBaseSystem'
@@ -307,7 +309,11 @@ export class ProceduralTerrain implements Terrain {
     this.fauna?.update(this.game.time)
   }
   private fauna?: CastHandle
-  /** False where a trunk or a rock fills the disc: what the animals plan round, kept for a visit that starts beside one. */
+  /**
+   * False where a trunk or a rock fills the disc: what the animals plan round, kept for a visit that starts beside one.
+   * Bodies and nests belong in it. Ground kept free for an animal's own walk does not: a link's lens may stand over a path,
+   * and a start keeps off the way through `MeetAbout.way`. A path in here closed every place beside the Chime (#1095).
+   */
   private faunaClear?: (x: number, z: number, radius: number) => boolean
 
   /** The world the animals were planned in, and the open leads they were planned round. */
@@ -368,7 +374,13 @@ export class ProceduralTerrain implements Terrain {
     for (const o of this.lakeFloor?.obstacles() ?? []) {
       rocks.register({ x: o.x, z: o.z, radius: o.radius, clearance: 0, category: 'rock' })
     }
-    this.faunaClear = (x, z, r) => !forest.overlaps(x, z, r) && !rocks.overlaps(x, z, r)
+    const clear = (x: number, z: number, r: number) => !forest.overlaps(x, z, r) && !rocks.overlaps(x, z, r)
+    this.faunaClear = clear
+    // Reserve both paths and the glass for herd planning even if the
+    // host hides the plates. The visitor camera sees through empty paths
+    // and checks the actual plates through the solid obstacle list.
+    yield* chimeSearchSteps(this.data)
+    const reserved = [...chimeObstacles(this.data, 'steer'), ...singerClearings(this.data)]
     yield
     const plants = this.data.settings.look === 0 ? yield* this.firePlants() : (yield* this.glacialFlora.planSteps()).map(glacialFootprint)
     yield
@@ -377,7 +389,8 @@ export class ProceduralTerrain implements Terrain {
       game: this.game,
       sampler: this.sampler,
       liquidHeightAt: (x, z) => this.liquidHeightAt(x, z),
-      clear: this.faunaClear,
+      clear: !reserved.length ? clear : (x, z, r) => clear(x, z, r) &&
+        reserved.every(p => (x-p.x)**2 + (z-p.z)**2 >= (r+p.radius)**2),
       lakeHabitat: this.lakeFloor?.habitat(),
       grove: { waterAt: this.plantWaterAt, grottos: this.grottos.layout() },
       garden: this.grottos,
@@ -446,13 +459,17 @@ export class ProceduralTerrain implements Terrain {
   private staticObstacleArchs = false
   private staticObstacleMarsRocks = false
   private staticObstacleMarker?: readonly TerrainStaticObstacle[]
+  private staticObstacleCamp?: readonly TerrainStaticObstacle[]
   private staticObstacleOutcroppings = false
+  private staticObstacleChime = false
   private solidObstacleGrid: SolidObstacleGrid | null = null
   private solidObstacleGridVer = -1
   private solidObstacleGridSprings = false
   private solidObstacleGridRocks = false
   private solidObstacleGridMarker?: readonly TerrainStaticObstacle[]
+  private solidObstacleGridCamp?: readonly TerrainStaticObstacle[]
   private solidObstacleGridOutcroppings = false
+  private solidObstacleGridChime = false
   private landmarksCache: TerrainLandmark[] = []
   private landmarksVer = -1
   private landmarksArches = false
@@ -984,6 +1001,7 @@ export class ProceduralTerrain implements Terrain {
     this.trees.syncColliders(px, pz)
     this.monument.syncColliders(px, pz, otherBodies)
     this.spaceBases.syncColliders(px, pz, otherBodies)
+    this.fauna?.glacial?.syncColliders?.(f.player.body, otherBodies)
     this.benthic.syncColliders(px, pz)
     this.sunken.syncColliders(px, pz)
     this.caves.syncColliders(px, pz, otherBodies)
@@ -2441,22 +2459,27 @@ export class ProceduralTerrain implements Terrain {
   }
 
   staticObstacles(): readonly TerrainStaticObstacle[] {
+    const camp = this.fauna?.glacial?.campObstacles?.()
     const archesOn = Boolean(worldArches.value)
     const cavesOn = Boolean(worldSpringCaves.value)
     const archsOn = Boolean(worldArchitecture.value)
     const marsRocksOn = this.marsRocks.active
     const marker = this.moonMarker.obstacles()
     const outcroppingsOn = this.outcroppings.active
+    const chimeOn = Boolean(chimePlates.value)
     if (
       this.version === this.staticObstacleVer
+      && chimeOn === this.staticObstacleChime
       && archesOn === this.staticObstacleArches
       && cavesOn === this.staticObstacleCaves
       && archsOn === this.staticObstacleArchs
       && marsRocksOn === this.staticObstacleMarsRocks
       && marker === this.staticObstacleMarker
+      && camp === this.staticObstacleCamp
       && outcroppingsOn === this.staticObstacleOutcroppings
     ) return this.staticObstacleCache
     const obs: TerrainStaticObstacle[] = [...marker]
+    if (camp) obs.push(...camp)
     const m = this.data.monument
     if (m) obs.push({ x: m.x, z: m.z, radius: m.radius + 2.5, topY: m.y + 45 })
     if (cavesOn && this.data.caves) {
@@ -2520,13 +2543,17 @@ export class ProceduralTerrain implements Terrain {
       const lakeObs = this.lakeFloor.obstacles()
       for (let i = 0; i < lakeObs.length; i++) obs.push(lakeObs[i])
     }
+    // The Chime's ash plates (issue 1095), so bots plan a route round the glass.
+    if (chimeOn) obs.push(...chimeObstacles(this.data, 'route'))
     this.staticObstacleCache = obs
     this.staticObstacleVer = this.version
+    this.staticObstacleChime = chimeOn
     this.staticObstacleArches = archesOn
     this.staticObstacleCaves = cavesOn
     this.staticObstacleArchs = archsOn
     this.staticObstacleMarsRocks = marsRocksOn
     this.staticObstacleMarker = marker
+    this.staticObstacleCamp = camp
     this.staticObstacleOutcroppings = outcroppingsOn
     return obs
   }
@@ -2543,14 +2570,18 @@ export class ProceduralTerrain implements Terrain {
   ): void {
     const springs = Boolean(scenerySpringPhysics.value)
     const rocksOn = this.marsRocks.active
+    const camp = this.fauna?.glacial?.campObstacles?.()
     const marker = this.moonMarker.obstacles()
     const outcroppingsOn = this.outcroppings.active
+    const chimeOn = Boolean(chimePlates.value)
     if (
       !this.solidObstacleGrid
+      || this.solidObstacleGridChime !== chimeOn
       || this.solidObstacleGridVer !== this.version
       || this.solidObstacleGridSprings !== springs
       || this.solidObstacleGridRocks !== rocksOn
       || this.solidObstacleGridMarker !== marker
+      || this.solidObstacleGridCamp !== camp
       || this.solidObstacleGridOutcroppings !== outcroppingsOn
     ) {
       this.solidObstacleGrid = buildSolidObstacleGrid(
@@ -2559,11 +2590,15 @@ export class ProceduralTerrain implements Terrain {
         rocksOn ? this.marsRocks.obstacles() : undefined,
         marker,
         outcroppingsOn ? this.outcroppings.obstacles() : undefined,
+        camp,
+        chimeOn ? chimeObstacles(this.data, 'steer') : undefined,
       )
+      this.solidObstacleGridChime = chimeOn
       this.solidObstacleGridVer = this.version
       this.solidObstacleGridSprings = springs
       this.solidObstacleGridRocks = rocksOn
       this.solidObstacleGridMarker = marker
+      this.solidObstacleGridCamp = camp
       this.solidObstacleGridOutcroppings = outcroppingsOn
     }
     this.solidObstacleGrid.forEachNear(x, z, queryRadius, visit)

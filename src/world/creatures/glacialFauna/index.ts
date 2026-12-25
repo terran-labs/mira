@@ -26,6 +26,7 @@ import { markStaticCurveTree } from '../../curve'
 import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../../disturbance'
 import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
 import { yetiCampSteps, type Camp } from '../../yetiCamp'
+import { campSolids } from '../../yetiCamp/solids'
 import { dayNow } from '../../sky/dayCycle'
 import { hourWhere } from '../../sky/hourWhere'
 import { createYetiSpeechCue, yetiSpeechAt, type YetiSpeechCue } from '../../yetiCamp/language/timing'
@@ -57,6 +58,7 @@ import { bearLookAtRest, polarBear, type BearLook } from './polarBear'
 import { residentPlanSteps, Residents, type Resident, type ResidentPlans } from './residents'
 import { yetiLookAtRest, yetiSteps, type Yeti, type YetiLook } from './yeti'
 import { carryPose, ride, transferTime } from './yetiCarry'
+import { CAMP_COOLDOWN, campContact, cushionCampBounce } from './yetiPassage'
 import { coatSlots, yetiCoats } from './yetiCoats'
 import { campHands, foldKnees, restHands } from './yetiHands'
 import { atFire, cueFor, gatheringWeight, newYetiCue, type YetiContext } from './yetiLife'
@@ -96,6 +98,7 @@ interface Body {
 }
 
 export interface GlacialResidentsHandle extends WorldFaunaHandle {
+  campObstacles?: () => readonly import('../../Terrain').TerrainStaticObstacle[] | undefined
   /** The plans and every resident's live pose, for tools, the lab and tests. */
   residents: Residents
   plans: ResidentPlans
@@ -379,7 +382,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
 
   function driveYeti(b: Body, t: number, people: readonly WorldPerson[], now: number, huddle: number, dt: number) {
     const one = b.one!, y = b.yeti!, pose = b.pose, look = y.look, age = y.age
-    const seated = !pose.moving && atFire(gathering, one.index, pose.x, pose.z)
+    const seated = !pose.moving && atFire(gathering, one.index, pose.x, pose.z, one.spareSeat)
     const at = Math.max(pose.graze, pose.look, pose.rest, pose.drink)
     const bit = (one.member.seed >>> 3) & 1
     // What it does at a place. The old ones sit whenever the family stops. Grown ones sit to rest
@@ -652,10 +655,23 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     batch.sync()
   }
 
+  const touching: WorldPerson[] = []
   function syncShield(b: Body, o: { x: number; z: number }, dt: number, now: number, vehicles: readonly WorldPerson[], cheap: boolean) {
     if (!(faunaShield.value > 0)) { hideShield(b); return }
     placeShield(b)
-    if (stepCreatureShield(b.shieldState, shieldActor, vehicles, now, faunaShieldBounce.value, bounce, fallbackSpeed, cooldowns, wrapSize)) {
+    if (b.yeti && gathering && (b.pose.x - gathering.hearth.x) ** 2 + (b.pose.z - gathering.hearth.z) ** 2 < 36) {
+      const { species, scale } = b.member.spec
+      touching.length = 0
+      const height = b.shield.offsetY + b.shield.ry
+      for (const car of vehicles) {
+        if (campContact(car, b.pose, species.radius * scale, height, gathering, wrapSize, b.one?.crossingMouth)) touching.push(car)
+      }
+      vehicles = touching
+    }
+    const bounced = stepCreatureShield(b.shieldState, shieldActor, vehicles, now, faunaShieldBounce.value, bounce,
+      fallbackSpeed, cooldowns, wrapSize, vehicles === touching ? CAMP_COOLDOWN : undefined)
+    if (bounced) {
+      if (vehicles === touching) cushionCampBounce(bounce, touching)
       deflectVehicle(bounce.vehicleId, bounce.vx, bounce.vy, bounce.vz, bounce.wx, bounce.wy, bounce.wz)
     }
     const pulsed = b.shieldState.pulseSeq > (b.lastPulse ?? 0)
@@ -902,11 +918,18 @@ export const GLACIAL_RESIDENTS_RECIPE: WorldFaunaRecipe = {
       if (!camp) family.dispose()
     }
     const made = camp
+    // A drawing stand has no physics world. In play, build once under cover.
+    const solids = ctx.game.world && campSolids(ctx.game.world, family.plans.gathering, ctx.data.size,
+      (x, z) => ctx.sampler.heightAt(x, z))
+    if (solids) {
+      family.syncColliders = solids.syncColliders
+      family.campObstacles = () => solids.obstacles
+    }
     // Keep the original handle and its live getters. The family poses before
     // the camp reads its mouths, and gets its materials back before disposal.
     const { update, dispose } = family
     family.update = seconds => { update(seconds); made.update(seconds) }
-    family.dispose = () => { made.dispose(); dispose() }
+    family.dispose = () => { solids?.dispose(); made.dispose(); dispose() }
     return family
   },
 }

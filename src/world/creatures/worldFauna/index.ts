@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu'
 import type { Game } from '../../../core/Game'
+import type { RAPIER } from '../../../core/physics'
 import type { GroundPatch } from '../../terrain/groundPatch'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
@@ -255,6 +256,8 @@ export interface WorldFaunaHandle {
   whereabouts?(animal: string, t: number): Whereabouts | undefined
   /** Resolved freshwater lake habitat anchors (lodge, sunken logs, otter/turtle/loon zones). */
   freshwater?: ResolvedFreshwaterHabitat
+  /** Fixed structures in a settlement follow the same world image as vehicles. */
+  syncColliders?(player: RAPIER.RigidBody, movers: readonly RAPIER.RigidBody[]): void
 }
 
 export interface WorldFaunaContext {

@@ -29,7 +29,8 @@ import type { LeadPlan } from '../../terrain/seaLeads'
 import { bearGroup, BEAR_FAMILIES } from './bearFamily'
 import { BEAR_FROM_YETI, RESIDENT_PAD_CLEAR, bearHomeSteps, fishingHole, iceOrLand, reachable, surveyResidents, yetiHomeSteps, type ResidentHome, type ResidentSurvey } from './habitat'
 import { campRoundSteps, localRound } from './yetiRound'
-import { atFire, gatheringSites, nearbySites, type YetiGathering } from './yetiLife'
+import { campPassage } from './yetiPassage'
+import { atFire, gatheringSites, nearbySites, type YetiGathering, type YetiPoint } from './yetiLife'
 import { yetiGroup } from './yetiSpecies'
 import { campClearing } from '../../yetiCamp/life/site'
 
@@ -73,7 +74,7 @@ export function* residentPlanSteps(data: TerrainData, sampler: HeightSampler, li
   if (bare) world.clear = (x, z, r) => survey.free(x, z, r) && bare(x, z, r)
   let gathering: YetiGathering | undefined, round: ReturnType<typeof localRound> | undefined
   if (yeti) {
-    const clearSite = campClearing(data.size, plants)
+    const clearSite = campClearing(data.size, plants, survey.trunks)
     const accessible = (s: YetiGathering) => reachable(survey.reach, data.size, s.parking.x, s.parking.z)
     let local: YetiGathering | undefined, original = true
     // If a plant displaces the old camp, every alternative must pass
@@ -160,6 +161,10 @@ export interface Resident extends CreatureTripState {
   aside?: number
   /** Set by whoever draws it: false while it may not leave its seat (a carrier whose child is down). */
   free: boolean
+  /** A late driver must wait for this walk through the shelter entrance. */
+  crossingMouth?: boolean
+  /** Where this walker is seated while a vehicle occupies the usual place. */
+  spareSeat?: YetiPoint
 }
 
 /** How fast each vehicle is going and how long it has been unhurried, by id. */
@@ -170,6 +175,7 @@ export class Residents {
   readonly yeti: Resident[] = []
   readonly bears: Resident[] = []
   private readonly calm = new Map<number, Calm>()
+  private readonly passage?: ReturnType<typeof campPassage>
   private readonly standing = { x: 0, z: 0, hx: 1, hz: 0 }
 
   constructor(readonly plans: ResidentPlans, sampler: HeightSampler, private readonly wrapSize = 0) {
@@ -187,6 +193,7 @@ export class Residents {
     }
     // The child who walks fourth in the file is the curious one; among the bears, the first cub.
     add('yeti', plans.yetiPlan, CREATURE_PLANS.glacialYeti, 0, land, 3)
+    if (plans.gathering) this.passage = campPassage(plans.gathering, this.yeti, wrapSize)
     for (let g = 0; g < plans.bearPlan.groups.length; g++) add('bear', plans.bearPlan, CREATURE_PLANS.glacialBears, g, ice, g === 0 ? 1 : -1)
     if (plans.yetiPlan.groups[0].members.length > YETI_WALKERS || plans.bearPlan.groups.some((group, g) => group.members.length > (BEAR_GROUPS[g] ?? 0))) {
       throw new Error('Glacial residents outnumber their room record shape')
@@ -203,6 +210,7 @@ export class Residents {
 
   /** Note where every vehicle is this frame. `now` is any clock in seconds that only moves forward. */
   watch(vehicles: readonly WorldPerson[], now: number, dt: number): void {
+    this.passage?.watch(vehicles, dt)
     for (const person of vehicles) {
       if (!Number.isFinite(person.x + person.z)) continue
       const was = this.calm.get(person.id)
@@ -222,7 +230,9 @@ export class Residents {
   advance(one: Resident, shown: number, now: number, people: readonly WorldPerson[], vehicles: readonly WorldPerson[], frozen = false): void {
     const { plan, planKey, group, index, pose, ground } = one
     one.activity = creaturePose(plan, group, index, shown, ground, pose)
+    one.spareSeat = undefined
     const byFire = one.kind === 'yeti' && atFire(this.plans.gathering, index, pose.x, pose.z)
+    if (one.kind === 'yeti') this.passage?.approach(one, byFire, frozen)
     if (byFire && !one.member.legs.length) {
       one.activity = 'rest'
       pose.since = pose.until = 60
@@ -240,6 +250,7 @@ export class Residents {
       pose.since = shown - returned
       pose[one.activity] *= Math.min(1, pose.since / 1.6)
     }
+    if (byFire && !one.trip && !pose.moving && this.passage?.yieldSeat(one, frozen)) return
     if (one.trip) {
       const { start, out } = one.trip
       const seated = pose[one.activity]
