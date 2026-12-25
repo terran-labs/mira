@@ -114,8 +114,10 @@ describe('caves from the terrain worker', () => {
 
   it('a world that has gone stops the work, and the worker lets go of its ground', async () => {
     const worker = new RealWorker(), { data, caves } = await ask(worker, 'archipelago', 751482)
+    // Words about the world before this one may have come already.
+    const closed = worker.said.length
     caves.close()
-    await until(() => worker.said.some(m => m.over))
+    await until(() => worker.said.slice(closed).some(m => m.over))
     const came = worker.said.length
     await new Promise(r => setTimeout(r, 100))
     expect(worker.said.length).toBe(came)
@@ -173,7 +175,7 @@ describe('a cave at full detail from the terrain worker', () => {
     caves.wantFull(data, some[0], some[1])
     await until(() => worker.said.filter(m => m.volume && m.voxel === 1).length === 2)
     // Ahead of the far level of the caves nobody is near.
-    expect(worker.said.findIndex(m => m.voxel === 1)).toBeLessThan(data.caverns!.length)
+    expect(worker.said.filter(m => m.volume).findIndex(m => m.voxel === 1)).toBeLessThan(data.caverns!.length)
     for (const c of some) expectSame(caves.takeFull(data, c)!, buildCavernVolume(data, c, 1), `cave ${data.caverns!.indexOf(c)}`)
   }, 120_000)
 
