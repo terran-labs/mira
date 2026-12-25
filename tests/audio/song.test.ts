@@ -391,6 +391,28 @@ describe('songs by rule: the live voice', () => {
     expect(sang).toBeGreaterThan(5)
   })
 
+  it('releases the music when the listener leaves, the family stops or the fire vanishes', () => {
+    const { context, output } = fakeContext()
+    const voice = new SongVoice(context, output, {} as AudioBuffer)
+    const circle = circleOf(5)
+    let now = 0
+    const near = (x: number) => {
+      now += .1
+      voice.update([circle], { x, y: 1, z: 0 }, true, now, 900 + now)
+      return voice.nearby
+    }
+    expect(near(5)).toBe(true)
+    expect(near(5000)).toBe(false)
+    expect(near(5)).toBe(true)
+    circle.burning = false
+    expect(near(5)).toBe(false)
+    circle.burning = true
+    expect(near(5)).toBe(true)
+    circle.level = 0
+    expect(near(5)).toBe(false)
+    voice.dispose()
+  })
+
   it('is silent, unplugged and does no work when nobody is in earshot, seated, or listening', () => {
     const far = { x: 5000, y: 0, z: 0 }, near = { x: 4, y: 1, z: 0 }
     const cases: [string, (c: SongCircle) => readonly SongCircle[], { x: number; y: number; z: number }, boolean][] = [

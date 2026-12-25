@@ -120,7 +120,7 @@ import { applySubmerge } from './score/ScoreSynth'
 import { WeatherWind } from './weatherWind'
 import { LandmarkVoice } from './landmarkVoice'
 import { SongVoice } from './song/SongVoice'
-import { songVolume } from './song/params'
+import { songMusicDip, songVolume } from './song/params'
 import { songStage } from './song/stage'
 // Seats the camp's family round its song as soon as this loads, whether or not sound is on.
 import './song/yetiCircle'
@@ -625,6 +625,7 @@ export class GameAudio implements System {
   }
   /** Release every node of the mix. The context itself is closed by the caller. */
   private dropGraph(): void {
+    this.resetFireMix()
     this.stopCreatureSounds?.(); this.stopCreatureSounds = undefined
     this.stopYetis?.(); this.stopYetis = undefined; this.yetis?.stopAll()
     if (this.loadingGain) {
@@ -852,6 +853,7 @@ export class GameAudio implements System {
   pause(seconds = AUDIO_BG_FADE_OUT): void {
     if (this.paused || this.disposed) return
     this.paused = true
+    this.fireMixAt = undefined
     this.endHorns()
     this.offResumeState?.(); this.offResumeState = undefined
     this.rollingSample = undefined
@@ -957,6 +959,34 @@ export class GameAudio implements System {
     }
     node.gain.linearRampToValueAtTime(ducked ? 0 : 1, now + (ducked ? 0.32 : 0.45))
   }
+  private fireMixAt?: number
+  private fireMix = 0
+  private listeningAtFire = false
+
+  private resetFireMix(): void {
+    this.fireMix = 0
+    this.listeningAtFire = false
+    this.fireMixAt = undefined
+  }
+
+  private musicLevel(): number {
+    if (this.musicSilenced) return 0
+    return musicVolume.value * (this.enabled ? 10 ** (-this.fireMix * songMusicDip.value / 20) : LOBBY_LIFT)
+  }
+
+  /** Fade over two seconds of play. A pause may leave the audio clock running for chat. */
+  private followFireSong(now: number, nearby: boolean): void {
+    if (!this.enabled || this.musicSilenced || !this.music) return this.resetFireMix()
+    // Separate arrival and departure speeds keep a crawling buggy from rocking the mix.
+    this.listeningAtFire = nearby && this.motion.speed < (this.listeningAtFire ? 3 : 1)
+    const dt = Math.max(0, now - (this.fireMixAt ?? now))
+    this.fireMixAt = now
+    const next = this.listeningAtFire ? Math.min(1, this.fireMix + dt / 2) : Math.max(0, this.fireMix - dt / 2)
+    if (next === this.fireMix) return
+    this.fireMix = next
+    if (songMusicDip.value > 0) this.music.gain.setTargetAtTime(this.musicLevel(), now, .03)
+  }
+
   private syncMix(): void {
     if (!this.context) return
     if (this.silenced || cuesVolume.value <= 0) this.stopRoomArrival?.()
@@ -967,8 +997,9 @@ export class GameAudio implements System {
       this.master!.gain.setTargetAtTime(muted.value ? 0 : masterVolume.value, now, 0.03)
     }
     this.levelSpeech(0.03)
+    if (!this.enabled || this.musicSilenced) this.resetFireMix()
     holdGain(this.music!.gain, now)
-    this.music!.gain.setTargetAtTime(musicMuted.value ? 0 : musicVolume.value * (this.enabled ? 1 : LOBBY_LIFT), now, this.mixedFor === this.enabled ? 0.03 : 0.8)
+    this.music!.gain.setTargetAtTime(this.musicLevel(), now, this.mixedFor === this.enabled ? 0.03 : 0.8)
     this.mixedFor = this.enabled
     this.syncHush(); this.syncScore()
     this.effects!.gain.setTargetAtTime(effectsVolume.value, now, 0.03)
@@ -2068,7 +2099,10 @@ export class GameAudio implements System {
         songStage.circles.some(c => c.burning && c.singers.some(s => s.seated))) {
       this.song = new SongVoice(this.context, this.worldOut, this.engine?.noise)
     }
-    this.song?.update(songStage.circles, this.position, hearSong, now, dayNow(), worldVolume.value, transmission, this.worldSize())
+    if (this.song) {
+      this.song.update(songStage.circles, this.position, hearSong, now, dayNow(), worldVolume.value, transmission, this.worldSize())
+      this.followFireSong(now, this.song.nearby)
+    }
     if(this.baseHumSample)this.baseHum?.update(this.baseHumSample,this.position,this.rotation,this.enabled,now,worldVolume.value,transmission)
     const m=this.motion
     const cav = this.cavernSample ?? (this.cavernSample = { enclosure: 0, scale: 0, hasCrystals: 0 })

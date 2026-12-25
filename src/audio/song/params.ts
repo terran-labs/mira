@@ -7,6 +7,7 @@ const group = 'Audio'
 
 /** The songs against their designed level (1). 0 silences them and stops their scheduling. */
 export const songVolume = defineParam<number>({ id: 'audio.song', label: 'Fire songs volume', group, scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
+export const songMusicDip = defineParam<number>({ id: 'audio.songMusicDip', label: 'Music reduction by a singing fire (dB)', group, scope: 'client', default: 6, min: 0, max: 12, step: 1 })
 /** Metres from a fire where its song is first heard, as a drone and a pulse on the wind. */
 export const songRange = defineParam<number>({ id: 'audio.songRange', label: 'Fire songs heard from (m)', group, scope: 'client', default: 320, min: 60, max: 900, step: 10 })
 /**
@@ -20,4 +21,4 @@ export const songCircle = defineParam<number>({ id: 'audio.songCircle', label: '
 export const songDrone = defineParam<number>({ id: 'audio.songDrone', label: 'Fire songs: drone level', group, scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
 export const songPulse = defineParam<number>({ id: 'audio.songPulse', label: 'Fire songs: struck pulse level', group, scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
 
-rememberSettings([songVolume])
+rememberSettings([songVolume, songMusicDip])

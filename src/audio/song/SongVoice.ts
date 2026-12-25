@@ -158,6 +158,7 @@ export class SongVoice {
   private tribe?: Tribe
   private circleId = NaN
   private active = false
+  private inCircle = false
   private scheduledUntil = NaN
   private lastSong = NaN
   private lastNow = NaN
@@ -247,6 +248,8 @@ export class SongVoice {
   get nodeCount(): number { return this.disposed ? 0 : this.nodes.length }
   /** True while a circle is being voiced. */
   get singing(): boolean { return this.active }
+  /** The drone continues between phrases, even when every singer takes a breath. */
+  get nearby(): boolean { return this.active && this.inCircle && this.lastGain > 1e-4 }
   get plugged(): boolean { return this.plug.connected }
 
   /** Tune the drone and the struck instrument to a tribe: on a new camp, never per frame. */
@@ -354,6 +357,8 @@ export class SongVoice {
     this.lastSong = song; this.lastNow = now
 
     const distance = Math.sqrt(best), open = songLevel(distance, range)
+    const inside = 1 - distance / Math.max(1, fin(songCircle.value, 40))
+    this.inCircle = inside > 0
     const gain = BASE * volume * open * nearTrim(distance, range) * unit(circle.level ?? 1)
     this.plug.step(gain, now)
     if (!(Math.abs(gain - this.lastGain) <= 1e-4)) { this.lastGain = gain; this.camp.gain.setTargetAtTime(gain, now, 0.3) }
@@ -377,7 +382,6 @@ export class SongVoice {
     let seated = 0
     for (let i = 0; i < singers.length; i++) if (singers[i].seated) seated++
     const caller = callerOf(tribe, singers)
-    const inside = 1 - distance / Math.max(1, fin(songCircle.value, 40))
     this.assign(circle, caller, lx, ly, lz, worldSize, inside, now)
     const drone = DRONE * tribe.people.drone * fin(songDrone.value, 1) * (0.45 + 0.55 * Math.min(1, seated / 4))
     if (!(Math.abs(drone - this.lastDrone) <= 1e-4)) {
