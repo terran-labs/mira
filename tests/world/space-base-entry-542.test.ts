@@ -143,11 +143,6 @@ it.each(lobbyOrbitPlanets())('faces a reachable base ramp when dropping into $la
       }
     }
   }
-  // A clear centreline alone misses a guard or support that clips one side. The lane follows its ground up to the toe.
-  for (let d = -1; d <= mouth.ahead - 1; d += 0.5) {
-    const y = land(0, d)
-    expect(near.some(t => overlapsCylinder(t, 0, d, 1, y + 0.35, y + 2.5)), `base crosses the arrival lane ${d} m out`).toBe(false)
-  }
   const ray = new Ray(new Vector3(), new Vector3(0, -1, 0))
   const hit = new Vector3()
   const surface = (faces: Triangle[], h: number) => {
@@ -155,6 +150,13 @@ it.each(lobbyOrbitPlanets())('faces a reachable base ramp when dropping into $la
       if (ray.intersectTriangle(t.a, t.b, t.c, false, hit)) h = Math.max(h, hit.y)
     }
     return h
+  }
+  // A clear centreline alone misses a guard or support that clips one side. The lane is measured from what the wheels
+  // stand on: the ground, then the foot of the ramp, which on a slope begins ahead of its toe.
+  for (let d = -1; d <= mouth.ahead - 1; d += 0.5) {
+    ray.origin.set(0, land(0, d) + 1, d)
+    const y = surface(physical, land(0, d))
+    expect(near.some(t => overlapsCylinder(t, 0, d, 1, y + 0.35, y + 2.5)), `base crosses the arrival lane ${d} m out`).toBe(false)
   }
   let separation = 0, step = 0
   for (const side of [-1, 0, 1]) {
@@ -216,4 +218,23 @@ it.each(lobbyOrbitPlanets())('sets a full room down together, on level clear gro
       for (const other of spots.slice(0, i)) expect(Math.hypot(x - other.x, z - other.z), `${how} ${i} on another`).toBeGreaterThan(6)
     })
   } finally { bases.dispose(); world.free() }
+}, 15000)
+
+// The level ground of a landing set lower than its ramp took the ground from under the ramp's foot (#1119). In this
+// Mire it left a ledge of half a metre between the arrival and the base.
+it('keeps the ground up to the foot of the ramp a landing faces', () => {
+  const data = generateTerrain(1, settingsForRecipe(lobbyOrbitPlanets().find(r => cleanRecipeId(r.id) === 'swamp')!))
+  const sampler = new HeightSampler(data), site = data.spaceBases![0], pad = site.featured!
+  const c = Math.cos(site.yaw), s = Math.sin(site.yaw), dx = -Math.sin(pad.heading), dz = -Math.cos(pad.heading)
+  const foot = groundFeatures(site.plan!).ramps
+    .map(({ toe: [u, v], halfWidth, pts }) => ({ x: site.x + u * c + v * s, z: site.z - u * s + v * c, y: site.y + pts[0][1], halfWidth }))
+    .find(({ x, z }) => {
+      const ahead = (x - pad.x) * dx + (z - pad.z) * dz
+      return ahead > 0 && ahead < 45 && Math.abs((x - pad.x) * dz - (z - pad.z) * dx) < 1
+    })
+  if (!foot) throw Error('Arrival does not face a ramp')
+  for (const side of [-1, 0, 1]) {
+    const edge = side * foot.halfWidth
+    expect(foot.y - sampler.heightAt(foot.x + edge * dz, foot.z - edge * dx), 'ledge at the foot of the ramp').toBeLessThan(0.3)
+  }
 }, 15000)
