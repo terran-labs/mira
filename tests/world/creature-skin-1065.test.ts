@@ -221,12 +221,18 @@ describe('an animal in the light', () => {
 
   it('keeps a black pupil black in the headlights that raise dark ground, and never shares its shader with a road', () => {
     const { fur, polished, dispose } = materials(false), ground = new THREE.MeshStandardNodeMaterial({ vertexColors: true })
-    expect(lampsAsPainted(new THREE.MeshStandardNodeMaterial({ vertexColors: true })).customProgramCacheKey()).not.toBe(ground.customProgramCacheKey())
+    // Three makes a program's key from a material's own properties, so the mark is one. `userData` is not read.
+    expect(Object.keys(fur)).toContain('lampsAsPainted')
     // The lamps raise what is dark by up to so much, and that shows in the shader of the ground.
     const raised = (material: THREE.Material) => new RegExp(`1\\.0, ${LAMP_DARK_GAIN_MAX}\\.0 \\)`).test(lit(material, THREE.WGSLNodeBuilder).fragment)
     expect(raised(ground)).toBe(true)
     expect(raised(fur)).toBe(false)
     expect(raised(polished)).toBe(false)
+    // A copy is lit as its own key says, whichever that is.
+    const copy = fur.clone()
+    expect(raised(copy)).toBe(!Object.keys(copy).includes('lampsAsPainted'))
+    expect(raised(lampsAsPainted(copy))).toBe(false)
+    copy.dispose()
     ground.dispose(); dispose()
   })
 

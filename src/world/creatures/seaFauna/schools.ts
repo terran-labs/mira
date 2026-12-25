@@ -18,6 +18,7 @@
  */
 import * as THREE from 'three/webgpu'
 import { Fn, attribute, cameraViewMatrix, cross, float, normalize, sin, uniform, vec3, vec4 } from 'three/tsl'
+import { lampsAsPainted } from '../../../vehicles/effects/lampDarkGround'
 import { scenery } from '../worldFauna/sculpt'
 import type { SchoolPlan } from '../swim/plan'
 import { newSwimPose, partAround, schoolCentreAt, schoolFishPose, type SwimBody } from '../swim/pose'
@@ -71,7 +72,7 @@ export function createReefFishMaterial(mobile: boolean, name?: string): THREE.Me
     const twinkle = sin(pose.w.mul(TAU)).mul(0.3).add(0.7)
     mat.emissiveNode = attribute('color', 'vec3').mul(glow).mul(twinkle)
   }
-  return scenery(mat, mobile)
+  return lampsAsPainted(scenery(mat, mobile)) // fish, not ground: as dark as they are painted
 }
 
 interface Level {

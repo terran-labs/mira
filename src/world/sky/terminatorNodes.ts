@@ -413,6 +413,12 @@ function caveAccessHere(builder: NodeBuilder, world: N): N {
 }
 
 /**
+ * The mark of a material whose lighting model is its own but whose direct light is three's: a face turned from the sun
+ * takes none of it, so no shadow is looked up there. An own property, which three reads into the program's key.
+ */
+export interface PlainDirect { plainDirect?: boolean }
+
+/**
  * The sun or the moon as one directional light whose colour and direction are each place's
  * own. With the gate off it is three's DirectionalLight, value for value.
  *
@@ -498,12 +504,13 @@ class TerminatorSunLightNode extends DirectionalLightNode {
         clearcoatNormalNode?: unknown
         clearcoatNormalMap?: unknown
         __miraSubsurface?: { grazing: boolean; active: N }
-      }
+      } & PlainDirect
     }).material
     const sss = mat?.__miraSubsurface
     const isStandardDirect = !sss
       && (mat?.setupLightingModel === MeshStandardNodeMaterial.prototype.setupLightingModel
-        || mat?.setupLightingModel === MeshPhysicalNodeMaterial.prototype.setupLightingModel)
+        || mat?.setupLightingModel === MeshPhysicalNodeMaterial.prototype.setupLightingModel
+        || mat?.plainDirect)
       && !mat?.clearcoatNormalNode && !mat?.clearcoatNormalMap
     const hasLandShade = Boolean((self.shadowNode as { land?: boolean } | null)?.land)
     const lightColor = shadowed && (isStandardDirect || sss)

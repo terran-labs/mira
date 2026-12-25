@@ -12,6 +12,7 @@
  */
 import * as THREE from 'three/webgpu'
 import { diffuseColor, luminance, max, mix, renderGroup, smoothstep, uniform, vec3 } from 'three/tsl'
+import type { PlainDirect } from '../../sky/terminatorNodes'
 import { skyAccessLight } from '../../terrain/caves/skyAccessNodes'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -49,6 +50,7 @@ class CoatLighting extends THREE.PhysicalLightingModel {
 
 /** Light this material as a coat of hair, for as long as it has the hair's texture: smooth skin is lit as anything else. */
 export function useCoatLight(material: THREE.MeshStandardNodeMaterial): void {
+  ;(material as PlainDirect).plainDirect = true
   material.setupLightingModel = function (this: THREE.MeshStandardNodeMaterial) {
     return this.map ? new CoatLighting() : new THREE.PhysicalLightingModel()
   } as THREE.MeshStandardNodeMaterial['setupLightingModel']

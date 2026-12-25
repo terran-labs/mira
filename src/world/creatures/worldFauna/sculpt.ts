@@ -62,8 +62,6 @@ interface LoftOptions {
 }
 
 export function scenery<T extends THREE.Material>(material: T, mobile: boolean): T {
-  // An animal is as dark as it is painted, by headlight too: its pupils and its nose, a raven's back.
-  if (material instanceof THREE.MeshStandardNodeMaterial) lampsAsPainted(material)
   if (mobile) material.userData.leanFog = 'fx'
   applyCurve(material)
   return material
@@ -155,17 +153,18 @@ export function materials(mobile: boolean) {
   map.minFilter = THREE.LinearMipmapLinearFilter
   map.generateMipmaps = true
   map.needsUpdate = true
-  const fur = scenery(new THREE.MeshStandardNodeMaterial({
+  // An animal is as dark as it is painted, by headlight too: its pupils and its nose, a raven's back.
+  const fur = lampsAsPainted(scenery(new THREE.MeshStandardNodeMaterial({
     name: 'Sierra wildlife coat',
     vertexColors: true, roughness: .9, map,
     bumpMap: mobile ? null : map, bumpScale: .00043,
-  }), mobile)
+  }), mobile))
   useRoughEnvironment(fur)
   useCoatLight(fur)
-  const polished = scenery(new THREE.MeshStandardNodeMaterial({
+  const polished = lampsAsPainted(scenery(new THREE.MeshStandardNodeMaterial({
     name: 'Sierra wildlife gloss',
     vertexColors: true, roughness: .23,
-  }), mobile)
+  }), mobile))
   return { fur, polished, dispose() { deferTextureDispose(map); fur.dispose(); polished.dispose() } }
 }
 
