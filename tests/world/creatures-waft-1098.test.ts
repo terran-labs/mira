@@ -148,7 +148,7 @@ it('follows the same two caps for a late joiner and gives room without missing a
 
 it('greets a driver who stops once, never a bot or a passing car', () => {
   const plan = planGarden(42, LOOK_MIRE, sites, () => .2, () => -.2)!
-  const start = 2 - plan.group.phase + plan.group.cycle
+  const start = plan.group.cycle - plan.group.phase
   const driver = { id: 7, x: plan.eye.x, z: plan.eye.z, y: .8, vx: 0 }
   const bot = { ...driver, id: BOT_ID_BASE }
   const passing = { ...driver, id: 8, vx: 5 }
@@ -157,7 +157,7 @@ it('greets a driver who stops once, never a bot or a passing car', () => {
   }
   const visitors = [bot, passing, driver]
   expect(plan.welcome(start + 3, visitors, 1024)).toBeUndefined()
-  const visit = plan.welcome(start + 5, visitors, 1024)!
+  const visit = plan.welcome(start + 5.5, visitors, 1024)!
   expect(visit.who).toBe(driver.id)
   const t = (visit.start + visit.end) / 2
   const distance = (p: Vector3) => Math.hypot(p.x - driver.x, p.z - driver.z)
@@ -177,7 +177,7 @@ it('greets a driver who stops once, never a bot or a passing car', () => {
     expect(back.tending).toBeGreaterThan(0)
     expect(back.position.clone()).toEqual(plan.at(visit.end, visitors, 1024).position)
   } finally { rig.dispose() }
-  expect(plan.welcome(t + plan.group.cycle * 2, visitors, 1024)).toBeUndefined()
+  expect(plan.welcome(visit.start + plan.group.cycle * 2, visitors, 1024)).toBeUndefined()
 })
 
 it('waits for the room, then a late joiner sees the same welcome with the drivers in reverse order', () => {
