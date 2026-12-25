@@ -36,7 +36,7 @@ import { describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
 import { applyPlanet, PLANETS } from '../../src/world/planets'
 import { generateTerrain } from '../../src/world/terrain/generate'
-import { BENCH_FACE, BENCH_FILL, readDisc, SUMMIT_RADIUS_LEAST, SUMMIT_VIEW, summitHeld } from '../../src/world/terrain/roadArrivals'
+import { BENCH_FACE, BENCH_FILL, crossedTurnout, readDisc, SUMMIT_RADIUS_LEAST, SUMMIT_VIEW, summitHeld } from '../../src/world/terrain/roadArrivals'
 import { ROAD_FLAT_HALF, ROAD_WIDTH } from '../../src/world/terrain/roadConstants'
 import { roadEnds } from '../../src/world/terrain/roadEnds'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -57,6 +57,10 @@ describe('road ends (#1009)', () => {
         const at = (end: (typeof ends)[number]) => `${planet.id} seed ${seed} road ${end.road} ${end.which} at x ${Math.round(end.x)} z ${Math.round(end.z)}`
         expect(ends.filter(end => end.walled).map(at)).toEqual([])
         expect(ends.filter(end => end.arrives && !end.joins && !end.destination).map(at)).toEqual([])
+        // Nor does an outer road run across another's turnaround at another height: the disc is
+        // levelled after the roads, and cut a 2 m step along the road that did (Ares, this seed).
+        const through = data.roads.filter(road => road.arrives && crossedTurnout(road.points, data.roadTurnouts ?? []))
+        expect(through.map(road => `${planet.id} seed ${seed} ${road.arrives} road from x ${Math.round(road.points[0].x)} z ${Math.round(road.points[0].z)}`)).toEqual([])
         // The turnaround a road ends at is road out to near its rim, not a patch of open ground
         // with the paint stopping short: read on the finished world, 2 m in from the rim.
         const half = data.size / 2
@@ -96,4 +100,23 @@ describe('road ends (#1009)', () => {
       }
     })
   }
+
+  it('archipelago: the summit turnaround is level once the crater lake is banked', () => {
+    // Where the lake's bank was raised against the disc and tilted its outer cells (seed 17).
+    applyPlanet('archipelago', 17, { nameSeed: 0, fresh: true })
+    const data = generateTerrain(17, currentTerrainSettings())
+    const sampler = new HeightSampler(data), bench = data.roadTurnouts?.find(t => t.bench)
+    expect(bench, 'a built summit place').toBeTruthy()
+    // Over a Buggy's wheelbase, both ends on the disc: no steeper than a road may be.
+    const wheelbase = 2.6, { x, z, radius } = bench!
+    let steepest = 0
+    for (let i = -radius; i <= radius; i++) for (let j = -radius; j <= radius; j++) {
+      if (Math.hypot(i, j) > radius) continue
+      for (const [u, v] of [[i + wheelbase, j], [i, j + wheelbase]]) {
+        if (Math.hypot(u, v) > radius) continue
+        steepest = Math.max(steepest, Math.abs(sampler.heightAt(x + u, z + v) - sampler.heightAt(x + i, z + j)) / wheelbase)
+      }
+    }
+    expect(Math.atan(steepest) * 180 / Math.PI, 'steepest slope on the disc, degrees').toBeLessThan(15)
+  })
 })

@@ -1563,6 +1563,7 @@ function containBasins(data: TerrainData): void {
   const cell = data.cell
   const half = data.size * 0.5
   const roadDist = data.roadDist
+  const benches = (data.roadTurnouts ?? []).filter(t => t.bench)
 
   for (const b of bodies) {
     // Pools at or below ocean level sit under the sea; no berm needed on the seabed.
@@ -1606,7 +1607,13 @@ function containBasins(data: TerrainData): void {
         const ixW = ix >= 0 && ix < nMax ? ix : wrapGridIndex(ix, nMax)
         const i = row + ixW
         // Keep roads level and untouched.
-        const roadW = smoothstep(ROAD_FLAT_HALF + 1.0, ROAD_FLAT_HALF + 5.5, roadDist[i])
+        let roadW = smoothstep(ROAD_FLAT_HALF + 1.0, ROAD_FLAT_HALF + 5.5, roadDist[i])
+        // And the summit place, with every cell that touches it (#1009). It stands on the outer
+        // slope: the crest that holds the water is nearer the shore.
+        for (const t of benches) {
+          const clear = t.radius + cell * Math.SQRT2
+          roadW = Math.min(roadW, smoothstep(clear, clear + 4.5, Math.hypot(x - t.x, z - t.z)))
+        }
         if (roadW <= 0) continue
 
         // Skip river distance checks entirely when the rim terrain already meets or exceeds rimTop.

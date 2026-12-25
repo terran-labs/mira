@@ -208,6 +208,20 @@ declare module './generate' {
   }
 }
 
+/**
+ * How far a road's plan may stand off the level of a turnout it passes, metres. The disc is
+ * levelled after the roads, so a road over its edge at another height is cut by it.
+ */
+const PASSING_STEP = 0.5
+/** The first turnout this road's level strip crosses at another height, not counting one it ends in. */
+export function crossedTurnout(points: readonly RoadPoint[], turnouts: readonly RoadTurnout[]): RoadTurnout | undefined {
+  return turnouts.find((t) => {
+    const off = (p: RoadPoint) => sq(p.x - t.x) + sq(p.z - t.z)
+    if (off(points[0]) < sq(t.radius) || off(points[points.length - 1]) < sq(t.radius)) return false
+    return points.some(p => off(p) < sq(t.radius + ROAD_FLAT_HALF) && Math.abs(p.y - t.y) > PASSING_STEP)
+  })
+}
+
 /** Lattice spacing, metres. */
 export const LS = 8
 /** The steepest step the search takes: under the cap, to leave the profile room to smooth. */
@@ -1237,6 +1251,8 @@ export function arrivingApproaches(
         if (run < 1e-4 || Math.abs(p.y - q.y) > (MAX_GRADE + 1e-4) * run) { why = 'over the grade cap once smoothed'; return null }
       }
     }
+    // Running beside a laid road only costs a search more, so a line may come right past its end.
+    if (crossedTurnout(points, data.roadTurnouts ?? [])) { why = "runs through another road's turnaround"; return null }
     return { kind: 'plain', closed: false, width: ROAD_WIDTH, points, fords: [], arrives }
   }
   const nodeXZ = (k: number) => ({ x: X(k % n), z: X((k - (k % n)) / n) })
