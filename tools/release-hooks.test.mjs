@@ -128,10 +128,13 @@ for (const mode of ['beta', 'staging']) {
           env: { PATH: process.env.PATH, MIRA_RELEASE_SLOT: '1', MIRA_RELEASE_STUB: '1', MIRA_RELEASE_FORCE_FAIL: failure,
             BETA: mode === 'beta' ? '1' : '', STAGE_ONLY: mode === 'staging' ? '1' : '',
             PROMOTE: '', RESUME: '', DEST: dest, ID: 'candidate', PREV_CURRENT: 'previous',
-            MILESTONE: 'test', COMMIT: 'test', CALVER: 'test', NOTE: 'test' },
+            MILESTONE: 'test', COMMIT: 'test', COMMIT_FULL: 'test', CALVER: 'test', NOTE: 'test' },
         })
         const output = result.stdout + result.stderr
         assert.equal(result.status, failure ? 1 : 0, output)
+        // The status alone hid a script that stopped halfway: on an unset variable the shell on macOS
+        // ends 0 through the exit trap, and the one on Linux ends 2.
+        if (!failure) assert.match(result.stdout, mode === 'beta' ? /^Promote only on the owner's approval/m : /^STAGING OK/m, output)
         // Quiet before the deploy: a builder's capture once shared the machine with the smoke (#832).
         assert.match(result.stdout, /HOLD phase quiet[\s\S]*STUB: .*wrangler deploy --config wrangler.staging.toml/)
         if (failure) assert.match(output, /STUB: rollback staging syn3h-staging to stub-staging-version/)

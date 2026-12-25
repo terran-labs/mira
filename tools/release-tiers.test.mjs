@@ -936,25 +936,32 @@ test('release.sh wires beta tier before Freeze, beta live summary before BETA OK
 
 test('release.sh refuses a promotion that asks for a dry run', () => {
   // The fault (#1103): MIRA_SHIP_DRY=1 was ignored on --promote, so a rehearsal would have shipped to
-  // production. Only the part of release.sh that reads its arguments runs here.
+  // production. Only the part of release.sh from the refusal to its arguments runs here, beside a
+  // stand-in for the machine hold: a refusal must come before the hold, or every other job waits for it.
   const release = readFileSync(new URL('./release.sh', import.meta.url), 'utf8')
-  const start = release.indexOf('N="${1:-}"\n')
+  const start = release.indexOf('if [ "${3:-}" = "--promote" ]; then\n')
   const end = release.indexOf('\nSTUB="${MIRA_RELEASE_STUB:-}"', start)
   assert.ok(start > 0 && end > start)
-  const { MIRA_SHIP_DRY: _dry, MIRA_SKIP_TIER: _skip, ...clean } = process.env
-  const args = (mode, dry) => spawnSync('/bin/sh', ['-eu', '-c', `${release.slice(start, end)}\necho "GOES ON promote=$PROMOTE beta=$BETA"`, 'release.sh', '7', 'a note', ...mode],
-    { encoding: 'utf8', env: { ...clean, ...(dry === undefined ? {} : { MIRA_SHIP_DRY: dry }) } })
+  const { MIRA_SHIP_DRY: _dry, MIRA_SKIP_TIER: _skip, MIRA_RELEASE_SLOT: _slot, ...clean } = process.env
+  const cwd = mkdtempSync(join(tmpdir(), 'mira-promote-dry-'))
+  mkdirSync(join(cwd, 'tools'))
+  writeFileSync(join(cwd, 'tools/heavy.py'), 'print("HELD")\n')
+  writeFileSync(join(cwd, 'tools/heavy.sh'), '#!/bin/sh\nshift 3\nMIRA_RELEASE_SLOT=1 exec /bin/sh -eu "$PWD/part.sh" "$@"\n', { mode: 0o755 })
+  writeFileSync(join(cwd, 'part.sh'), `${release.slice(start, end)}\necho "GOES ON promote=$PROMOTE beta=$BETA"\n`)
+  const args = (mode, dry) => spawnSync('/bin/sh', ['-eu', 'part.sh', '7', 'a note', ...mode],
+    { cwd, encoding: 'utf8', env: { ...clean, ...(dry === undefined ? {} : { MIRA_SHIP_DRY: dry }) } })
   const promote = ['--promote', 'frozen-a', '--approved', 'v1', '--approval', 'ship it']
   for (const dry of ['1', 'yes']) {
     const refused = args(promote, dry)
     assert.equal(refused.status, 2, refused.stdout)
     assert.match(refused.stderr, /there is no dry promotion, and this would ship to production/)
     assert.match(refused.stderr, /release-tiers\.mjs production .*--require-receipt/, 'it names the read-only check')
-    assert.doesNotMatch(refused.stdout, /GOES ON/)
+    assert.equal(refused.stdout, '', 'nothing was held and nothing went on')
   }
   // Unset is a promotion as always, and 0 is what ship.sh hands down. A beta may still ask for one.
-  for (const dry of [undefined, '', '0']) assert.match(args(promote, dry).stdout, /GOES ON promote=1/)
-  assert.match(args(['--beta'], '1').stdout, /GOES ON promote= beta=1/)
+  for (const dry of [undefined, '', '0']) assert.match(args(promote, dry).stdout, /HELD\nGOES ON promote=1/)
+  assert.match(args(['--beta'], '1').stdout, /HELD\nGOES ON promote= beta=1/)
+  rmSync(cwd, { recursive: true, force: true })
 })
 
 test('a promotion that is refused moves nothing, and MIRA_SKIP_TIER cannot skip its receipt', () => {
