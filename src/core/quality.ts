@@ -652,13 +652,13 @@ export const lobbyVehiclePreload = defineParam<boolean>({
   scope: 'client', default: false,
 })
 /**
- * An experiment for #904. At the lobby tap, ask the browser to start building the graphics
- * pipelines that do not depend on the world (sky and reflection helpers, post effects, vehicles),
- * so they compile during the dive instead of after the world is built. Nothing is drawn and the
- * entry still waits for every pipeline (Game.requestTapPipelines). Off on both channels.
+ * #904. Keep each planet's pipeline requests on the device, and hand them to the browser at the
+ * next tap on it, so they are built during the dive instead of after the world is (keptPipelines.ts).
+ * Nothing is drawn and the entry still waits for every pipeline. Read once at start; ?tapPipes=1 and
+ * ?tapPipes=0 decide it for a visit. Off on both channels while it is measured.
  */
 export const entryTapPipelines = defineParam<boolean>({
-  id: 'gfx.entryTapPipelines', label: 'Start building vehicle and effect shaders at the lobby tap', group: 'Graphics',
+  id: 'gfx.entryTapPipelines', label: 'Start building a world\'s shaders at the tap (after a reload)', group: 'Graphics',
   scope: 'client', default: false,
 })
 const MANUAL_POST_IDS = ['post.bloom', 'post.shafts', 'post.flare', 'post.ao', 'post.contact', 'post.clouds', 'post.motionBlur', 'post.gi', 'post.heat', 'post.temporal'] as const

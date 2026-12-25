@@ -1,0 +1,209 @@
+/**
+ * #904: pipeline requests kept from one visit to the next, and handed to the browser at the tap.
+ *
+ * The bugs these catch: an entry that breaks, waits or draws from a bad shader because the store was
+ * missing, full, cut short, changed or left by another build; pipelines built twice because the entry's
+ * request no longer equals the one handed over; a store that grows without end.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { KeptStore, serveKept, type KeptBackend, type KeptReply, type KeptRequest, type KeptRow, type KeptText } from '../../src/core/keptPipelineStore'
+import { KeptPipelines, type KeptWorker } from '../../src/core/keptPipelines'
+import { installRenderPipelineCache } from '../../src/core/renderPipelineCache'
+import { installShaderModuleCache } from '../../src/core/shaderModuleCache'
+
+type Table = Map<string, unknown>
+const backend = (table: Table): KeptBackend => ({
+  keys: async () => [...table.keys()],
+  get: async keys => keys.map(k => structuredClone(table.get(k))),
+  change: async (put, drop) => { for (const k of drop) table.delete(k); for (const [k, v] of put) table.set(k, structuredClone(v)) },
+})
+
+/** A page: a device with the game's two caches over it, and the kept requests over those. */
+function visit(connect: () => Promise<KeptBackend>, build = 'build-1') {
+  const native = { modules: [] as string[], pipelines: [] as string[] }
+  const device = {
+    createShaderModule: ({ code }: { code?: string }) => { native.modules.push(code!); return { code } },
+    createBindGroupLayout: (desc: { entries: object[] }) => ({ desc }),
+    createPipelineLayout: (desc: object) => ({ desc }),
+    createRenderPipeline: (desc: { label?: string }) => ({ desc }),
+    createRenderPipelineAsync: async (desc: { label?: string }) => { native.pipelines.push(desc.label!); return { label: desc.label } },
+  }
+  const made = new WeakMap<object, { module?: { module: object; entryPoint: string } }>()
+  const gpu = {
+    isWebGPUBackend: true, device,
+    get(key: object) { let v = made.get(key); if (!v) made.set(key, v = {}); return v },
+    createProgram(p: { code: string }) { this.get(p).module = { module: this.device.createShaderModule({ code: p.code }), entryPoint: 'main' } },
+  }
+  const renderer = { backend: gpu } as never
+  installShaderModuleCache(renderer)
+  installRenderPipelineCache(renderer)
+  let work: Promise<unknown> = Promise.resolve()
+  const worker: KeptWorker = { postMessage: q => { work = Promise.all([work, serve(structuredClone(q))]) }, onmessage: null, onerror: null }
+  const serve = serveKept(connect, reply => worker.onmessage?.({ data: structuredClone(reply) as KeptReply }))
+  const kept = KeptPipelines.install(renderer, build, () => worker)!
+  /** What three does for one material during an entry. */
+  const ask = (name: string, body: string, binding = 0) => {
+    const vs = { code: `@vertex fn main() { ${name} }` }, fs = { code: `@fragment fn main() { ${body} }` }
+    gpu.createProgram(vs); gpu.createProgram(fs)
+    const layout = device.createPipelineLayout({ bindGroupLayouts: [device.createBindGroupLayout({ entries: [{ binding, visibility: 3, buffer: { type: 'uniform' } }] })] })
+    return device.createRenderPipelineAsync({
+      label: `renderPipeline_${name}_7`, layout, vertex: { ...gpu.get(vs).module!, buffers: [{ arrayStride: 12, attributes: [] }] },
+      fragment: { ...gpu.get(fs).module!, targets: [{ format: 'rgba16float' }] }, primitive: { topology: 'triangle-list', stripIndexFormat: undefined },
+    } as never)
+  }
+  /** Let the worker and the page finish everything they have to do. */
+  const settle = async () => { for (let i = 0; i < 12; i++) { await work; await vi.advanceTimersByTimeAsync(1000) } }
+  return { native, kept, ask, settle }
+}
+type Visit = ReturnType<typeof visit>
+const WORLD: [string, string][] = [['sky-dome', 'let sky = 1.0;'], ['terrain', 'let ground = 2.0;'], ['thruster', 'let flame = 3.0;']]
+async function enter(v: Visit, planet = 'alpine', world = WORLD, level = '2-0') {
+  const report = v.kept.tap(level, planet)
+  await v.settle()
+  const handed = [...v.native.pipelines]
+  v.kept.cover()
+  await Promise.all(world.map(([name, body]) => v.ask(name, body)))
+  v.kept.entered(level, planet)
+  await v.settle()
+  return { report, handed }
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  vi.stubGlobal('requestAnimationFrame', (fn: () => void) => setTimeout(fn, 16))
+  vi.stubGlobal('requestIdleCallback', undefined)
+})
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
+
+describe('a second visit', () => {
+  it('hands over what the last entry asked for, the ground first, and builds nothing twice', async () => {
+    const table: Table = new Map()
+    const first = await enter(visit(async () => backend(table)))
+    expect(first.report).toMatchObject({ from: 'none', handed: 0, asked: 3 })
+    const again = visit(async () => backend(table)), { report, handed } = await enter(again)
+    expect(handed).toHaveLength(3)
+    expect(handed[0]).toBe('renderPipeline_terrain_7')
+    expect(report).toMatchObject({ from: 'own', handed: 3, used: 3, asked: 3, wasted: [] })
+    expect(again.native.pipelines).toHaveLength(3)
+  })
+
+  it('names what was built for nothing, and does not hand it over again', async () => {
+    const table: Table = new Map()
+    await enter(visit(async () => backend(table)))
+    const { report } = await enter(visit(async () => backend(table)), 'alpine', WORLD.slice(0, 2))
+    expect(report.wasted).toEqual(['thruster'])
+    expect((await enter(visit(async () => backend(table)), 'alpine', WORLD.slice(0, 2))).report).toMatchObject({ handed: 2, wasted: [] })
+  })
+
+  it('keeps each graphics level apart', async () => {
+    const table: Table = new Map()
+    await enter(visit(async () => backend(table)))
+    expect((await enter(visit(async () => backend(table)), 'alpine', WORLD, '3-0')).report).toMatchObject({ from: 'none', handed: 0 })
+    expect((await enter(visit(async () => backend(table)))).report).toMatchObject({ from: 'own', handed: 3 })
+  })
+
+  it('hands over nothing once the way in is over', async () => {
+    const table: Table = new Map()
+    await enter(visit(async () => backend(table)))
+    const v = visit(async () => backend(table))
+    v.kept.tap('2-0', 'alpine')
+    v.kept.stop()
+    await v.settle()
+    expect(v.native.pipelines).toEqual([])
+  })
+})
+
+describe('the entry is today\'s', () => {
+  const plain = async (v: Visit) => {
+    const { report } = await enter(v)
+    expect(report).toMatchObject({ handed: 0, used: 0, asked: 3 })
+    expect(v.native.pipelines).toEqual(WORLD.map(([n]) => `renderPipeline_${n}_7`))
+  }
+  it('where there is no store (blocked storage, some private windows)', async () => {
+    await plain(visit(async () => { throw new Error('SecurityError') }))
+  })
+  it('where the disk is full', async () => {
+    const table: Table = new Map(), full = async (): Promise<KeptBackend> => ({ ...backend(table), change: async () => { throw new Error('QuotaExceededError') } })
+    await plain(visit(full))
+    await plain(visit(full))
+  })
+  it('where the worker cannot start', async () => {
+    const v = visit(async () => backend(new Map()))
+    const dead = KeptPipelines.install({ backend: { isWebGPUBackend: true, device: { createRenderPipelineAsync: async () => ({}), createRenderPipeline: () => ({}), createPipelineLayout: () => ({}), createBindGroupLayout: () => ({}), createShaderModule: () => ({}) } } } as never, 'b', () => { throw new Error('no worker') })!
+    expect(dead.tap('2-0', 'alpine').from).toBe('none')
+    await plain(v)
+  })
+  it('where what is kept came from another build, whose records go once this one has its own', async () => {
+    const table: Table = new Map()
+    await enter(visit(async () => backend(table), 'build-1'))
+    const old = [...table.keys()]
+    await plain(visit(async () => backend(table), 'build-2'))
+    expect(table.size).toBeGreaterThan(0)
+    expect(old.filter(k => table.has(k))).toEqual([])
+  })
+})
+
+describe('a damaged record', () => {
+  const damaged = (change: (data: Uint8Array) => Uint8Array, which: string) => async () => {
+    const table: Table = new Map()
+    await enter(visit(async () => backend(table)))
+    const key = [...table.keys()].filter(k => k.includes(which))[0], record = table.get(key) as { data: Uint8Array }
+    record.data = change(record.data)
+    const v = visit(async () => backend(table)), { report } = await enter(v)
+    const known = new Set(WORLD.flatMap(([n, b]) => [`@vertex fn main() { ${n} }`, `@fragment fn main() { ${b} }`]))
+    expect(v.native.modules.filter(code => !known.has(code))).toEqual([])
+    expect(report.handed).toBeLessThan(3)
+    expect(report.asked).toBe(3)
+    expect(new Set(v.native.pipelines).size).toBe(3)
+    // And the entry puts it right.
+    expect((await enter(visit(async () => backend(table)))).report.handed).toBe(3)
+  }
+  const cut = (d: Uint8Array) => d.slice(0, d.length >> 1)
+  const flip = (d: Uint8Array) => { const c = d.slice(); c[c.length >> 1] ^= 0x55; return c }
+  it('cut short: that text is not handed over', damaged(cut, '/text/'))
+  it('changed: that text is not handed over', damaged(flip, '/text/'))
+  it('a cut list hands over nothing', damaged(cut, '/set/'))
+})
+
+describe('the store', () => {
+  const row = (name: string, fs: string): KeptRow => ({ label: `renderPipeline_${name}_1`, vs: 'v', fs, layouts: '[]', state: '{}', ms: 10 })
+  const world = async (store: KeptStore, level: string, planet: string, texts: Record<string, string>, cap?: number) => {
+    const codes = new Map<string, string>(), rows: KeptRow[] = [], vs = await store.hash('vertex')
+    codes.set(vs, 'vertex')
+    for (const [name, code] of Object.entries(texts)) { const sum = await store.hash(code); codes.set(sum, code); rows.push({ ...row(name, sum), vs }) }
+    return store.save(level, planet, rows, codes, cap)
+  }
+  const names = async (store: KeptStore, level: string, planet: string) => { const out: string[] = []; const { from } = await store.load(level, planet, (r: KeptRow, _: KeptText[]) => out.push(r.label.split('_')[1])); return { from, out: out.sort() } }
+
+  it('lends a planet not entered yet only what every visited one asked for, never a ground', async () => {
+    const store = await KeptStore.open(backend(new Map()), 'b', 'd')
+    await world(store, '2', 'ice', { terrain: 'same ground', sky: 'sky', snow: 'snow' })
+    await world(store, '2', 'moon', { terrain: 'same ground', sky: 'sky', dust: 'dust' })
+    expect(await names(store, '2', 'alpine')).toEqual({ from: 'none', out: [] })
+    await world(store, '2', 'swamp', { terrain: 'same ground', sky: 'sky', dust: 'dust' })
+    expect(await names(store, '2', 'alpine')).toEqual({ from: 'shared', out: ['sky'] })
+    expect(await names(store, '3', 'alpine')).toEqual({ from: 'none', out: [] })
+  })
+
+  it('stays under its cap: the planet entered longest ago goes, with the texts only it used', async () => {
+    const table: Table = new Map(), store = await KeptStore.open(backend(table), 'b', 'd')
+    // Digits of a seeded generator: text that does not pack to nothing.
+    let seed = 1
+    const long = () => { let s = ''; while (s.length < 20000) { seed = seed * 48271 % 2147483647; s += seed.toString(36) } return s }
+    const clock = vi.spyOn(Date, 'now')
+    let last: Awaited<ReturnType<typeof world>> = null
+    for (const [i, planet] of ['ice', 'moon', 'swamp'].entries()) { clock.mockReturnValue(1000 + i); last = await world(store, '2', planet, { sky: 'sky', [planet]: long() }, 35000) }
+    clock.mockRestore()
+    expect(last!.bytes).toBeLessThanOrEqual(35000)
+    expect((await store.index()).map(s => s.planet).sort()).toEqual(['moon', 'swamp'])
+    expect(await names(store, '2', 'swamp')).toEqual({ from: 'own', out: ['sky', 'swamp'] })
+    expect([...table.keys()].filter(k => k.includes('/text/'))).toHaveLength(4)
+  })
+})
+
+it('answers every request even when the store fails under it', async () => {
+  const replies: KeptReply[] = [], broken = { keys: async () => { throw new Error('gone') }, get: async () => { throw new Error('gone') }, change: async () => { throw new Error('gone') } } as KeptBackend
+  const serve = serveKept(async () => broken, r => replies.push(r))
+  for (const q of [{ type: 'open', build: 'b', device: 'd' }, { type: 'load', id: 1, level: '2', planet: 'ice' }, { type: 'save', level: '2', planet: 'ice', rows: [] }] as KeptRequest[]) await serve(q)
+  expect(replies).toMatchObject([{ type: 'index', sets: [] }, { type: 'loaded', from: 'none' }])
+})

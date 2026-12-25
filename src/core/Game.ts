@@ -1,4 +1,5 @@
 import { CoveredPipelines } from './coveredPipelines'
+import { KeptPipelines, type KeptWorker } from './keptPipelines'
 import { drawLobbyLook, LobbyWarm } from './lobbyWarm'
 import { stageCoveredFleet, warmCoveredFleet, type StageCoveredPose, type StagedCoveredFleet } from './coveredFleet'
 import { CoveredClimbRun, SLICED_CLIMB_TOP, slicedClimbTo } from './coveredClimb'
@@ -69,7 +70,7 @@ import { disposeSharedRideHullFallback, renderRideHullDirectFallback, warmRideHu
 import { worldGravity, params } from '../../shared/params'
 import { Input } from './Input'
 import { FrameProfiler, Phase } from './frameProfiler'
-import { QualityController, entrySliceMs, frameCapHz, frameCapMs, loadingProgress, lobbyVehiclePreload, lobbyWorldPreload, presetFor, reportLoading, vehicleShading, type AdjacentRenderPreset, type QualityLevel, type FrameMetrics, type PostTier } from './quality'
+import { QualityController, entrySliceMs, entryTapPipelines, qualityProfile, frameCapHz, frameCapMs, loadingProgress, lobbyVehiclePreload, lobbyWorldPreload, presetFor, reportLoading, vehicleShading, type AdjacentRenderPreset, type QualityLevel, type FrameMetrics, type PostTier } from './quality'
 import { deviceClassSync } from './device'
 import { clearRetired, freeRetired, type RetireRenderer } from './retire'
 import { deferTextureDispose } from './textureLifecycle'
@@ -352,6 +353,16 @@ export function createClampedSizedRenderer(
   }
 }
 
+declare const __MIRA_COMMIT__: string | null | undefined
+declare const __MIRA_FREEZE_ID__: string | null | undefined
+declare const __MIRA_BUILD__: string | undefined
+/** What names this build to the kept pipeline requests; empty (keep nothing) in development, where one commit has many texts. */
+function keptBuild(): string {
+  if (import.meta.env?.DEV) return ''
+  const parts = [typeof __MIRA_FREEZE_ID__ === 'string' ? __MIRA_FREEZE_ID__ : '', typeof __MIRA_COMMIT__ === 'string' ? __MIRA_COMMIT__ : '', typeof __MIRA_BUILD__ === 'string' ? __MIRA_BUILD__ : '']
+  return parts.some(Boolean) ? parts.join(' ') : ''
+}
+
 export class Game {
   readonly scene = staticScene()
   readonly camera = new THREE.PerspectiveCamera(60, 1, 0.1, 20000)
@@ -498,6 +509,13 @@ export class Game {
     installEmptyDrawSkip(this.renderer)
     installShaderModuleCache(this.renderer)
     installRenderPipelineCache(this.renderer)
+    // Over the two caches: a request handed over at the tap and the entry's own are then one (#904).
+    if (flashSwitches.tapPipes ?? entryTapPipelines.value) {
+      this.kept = KeptPipelines.install(this.renderer, keptBuild(), () => typeof Worker === 'undefined' ? null
+        : new Worker(new URL('./keptPipelines.worker.ts', import.meta.url), { type: 'module' }) as unknown as KeptWorker)
+      // After the lobby has settled, so its first seconds share the processor with nothing new.
+      if (this.kept) setTimeout(() => this.kept?.open(), 3000)
+    }
     installOpaqueShadowStrip(this.renderer)
     this.blankFrames = new BlankFrameRecorder(this.renderer as never, {
       level: () => this.quality.governor.level,
@@ -2085,6 +2103,26 @@ export class Game {
       recordStartupPrecompile(end - start)
       try { performance.measure('mira:precompile', { start, end }) } catch { /* Older engines. */ }
     }
+  }
+
+  /** Pipeline requests kept from earlier visits (gfx.entryTapPipelines); null while that is off. */
+  private kept: KeptPipelines | null = null
+  /** What decides a text besides the planet: the level, and which profile's version of it. */
+  private keptLevel(): string { return `${this.quality.governor.level}-${qualityProfile.value}` }
+  /**
+   * The player is going to `planet`: hand the browser the pipelines it asked for last time, paced one
+   * a frame while the dive is in view, or in short slices where a cover is already up.
+   */
+  requestTapPipelines(planet: string, covered = false): void {
+    if (this.kept) startupTiming.kept = this.kept.tap(this.keptLevel(), planet, covered)
+  }
+  /** The cloud covers the view: hand over the rest. */
+  coverTapPipelines(): void { this.kept?.cover() }
+  /** The way in is over, however it ended: nothing more is handed over in view. */
+  stopTapPipelines(): void { this.kept?.stop() }
+  /** The entry's pipelines are all built. Keep its requests for the next one, unless it was cut short or changed level. */
+  keepEntryPipelines(planet: string): void {
+    if (this.incompleteEntryLevel === undefined && this.entryQualityLevel === this.quality?.governor.level) this.kept?.entered(this.keptLevel(), planet)
   }
 
   /** Start non-GPU entry fleet downloads (Cyber/Omega GLBs and tread modules) after Play is clicked. */
