@@ -9,15 +9,27 @@ export interface Fork { x: number; y: number; z: number; yaw: number; size: numb
 // One indexed surface from pole to pole. A single vertex at each end lets
 // the normal turn continuously over the lip, even on the coarsest shell.
 type Point = (u: number, angle: number) => void
+type Socket = { edge: number[]; angle: number }
 class Shell {
   private positions: number[] = []
   private pigments: number[] = []
   private tissue: number[] = []
   private faces: number[] = []
-  private joints: { index: number; normal: T.Vector3; weight: number }[] = []
+  private openings = new Set<number>()
 
-  blendWithTrunk(normal: T.Vector3, weight: number) {
-    this.joints.push({ index: this.positions.length / 3, normal, weight })
+  // Cut one square in the trunk grid per arm. Walk each boundary from
+  // bottom centre to the right, then up, so it joins an outward ring.
+  socket(sides: number, row: number, angle: number, half: number): Socket {
+    const centre = Math.round(angle * sides / tau)
+    const at = (x: number, y: number) => 1 + sides * (row + y) + (centre + sides + x) % sides
+    const edge: number[] = []
+    for (let y = -half; y < half; y++) for (let x = -half; x < half; x++) this.openings.add(at(x, y))
+    for (let i = 0; i < half; i++) edge.push(at(i, -half))
+    for (let i = -half; i < half; i++) edge.push(at(half, i))
+    for (let i = half; i > -half; i--) edge.push(at(i, half))
+    for (let i = half; i > -half; i--) edge.push(at(-half, i))
+    for (let i = -half; i < 0; i++) edge.push(at(i, -half))
+    return { edge, angle: centre * tau / sides }
   }
 
   vertex(x: number, y: number, z: number, tint: T.Color, u: number, v: number, part: number, light = 0) {
@@ -26,20 +38,24 @@ class Shell {
     this.tissue.push(u, v, part, light)
   }
 
-  sweep(rings: number, sides: number, sample: Point, foot = false) {
+  sweep(rings: number, sides: number, sample: Point, foot = false, socket?: Socket) {
     const first = this.positions.length / 3
-    sample(0, 0)
-    let row = first + 1, previous = 0
+    if (!socket) sample(0, 0)
+    let row = socket ? first : first + 1, previous = 0
     for (let i = 1; i <= rings; i++) {
       // Double the spokes only where the five toes meet the mud.
       const count = foot && i <= 2 ? 2 * sides : sides
       for (let j = 0; j < count; j++) {
         sample(i / (rings + 1), tau * j / count)
         const a = row + j, b = row + (j + 1) % count
-        if (i === 1) this.faces.push(first, a, b)
+        if (i === 1 && socket) {
+          const k = socket.edge[j], next = socket.edge[(j + 1) % count]
+          this.faces.push(k, a, b, k, b, next)
+        } else if (i === 1) this.faces.push(first, a, b)
         else {
           const k = row - previous + j * previous / count
           const next = row - previous + ((j + 1) % count) * previous / count
+          if (this.openings.has(k)) continue
           if (previous === count) this.faces.push(k, a, b, k, b, next)
           else this.faces.push(k, a, k + 1, k + 1, a, b, k + 1, b, next)
         }
@@ -75,11 +91,6 @@ class Shell {
     g.setAttribute('tissue', new T.Float32BufferAttribute(this.tissue, 4))
     g.setIndex(this.faces)
     g.computeVertexNormals()
-    const normals = g.getAttribute('normal'), v = new T.Vector3()
-    for (const { index, normal, weight } of this.joints) {
-      v.fromBufferAttribute(normals, index).lerp(normal, weight).normalize()
-      normals.setXYZ(index, v.x, v.y, v.z)
-    }
     g.computeBoundingSphere()
     return g
   }
@@ -105,19 +116,35 @@ export function lobe(kind: LobeKind, tier: Tier) {
       ? .16 + .24 * sin(t * Math.PI) + .88 * lip + roll * .69 + .14 * side * t + up * (.26 + .2 * t)
       : .14 + (1.29 * t ** 2.3 + roll * (.99 + .15 * t)) * (1 - .2 * flare)
         + .11 * side * (t + .3) + up * (.17 + .11 * t)
-    const top = T.MathUtils.smoothstep(up, -.65, .44)
+    const top = farRim ? .5 : T.MathUtils.smoothstep(up, -.65, .44)
     const edge = T.MathUtils.smoothstep(d, .65, 1) * T.MathUtils.smoothstep(t, .38, .91)
     tint.copy(shade)
     if (!pad) tint.lerp(violet, T.MathUtils.smoothstep(t + .13 * roll, .45, 1))
-    tint.lerp(green, top).lerp(rim, edge * (farRim ? .5 : 1) * (pad ? 1 : top))
+    tint.lerp(green, top).lerp(rim, edge * (pad ? 1 : top))
       .multiplyScalar(.68 + .42 * t + .16 * roll)
     // Fold the cup kind into the face weight so the material needs no
     // additional interpolator for its translucent underside.
     g.vertex(x, y, z, tint, .5 + .48 * side, t, 1, top + (pad ? 0 : 2))
   }
-  if (tier === 2) g.lip(pad ? 4 : 3, sample)
-  else g.sweep(tier === 0 ? 9 : 5, (pad ? [36, 14] : [26, 12])[tier], sample)
-  return g.finish()
+  if (tier !== 2) {
+    g.sweep(tier === 0 ? 9 : 5, (pad ? [36, 14] : [26, 12])[tier], sample)
+    return g.finish()
+  }
+  const n = pad ? 4 : 3
+  g.lip(n, sample)
+  const blade = g.finish()
+  // The fan on top is much broader than the triangles below, pulling the
+  // averaged normal up into the sky. The rolled edge itself faces out.
+  const { normal, position } = blade.attributes
+  const tangent = new T.Vector3(), next = new T.Vector3(), up = new T.Vector3(0, 1, 0)
+  for (let i = 0; i < 3 * n; i++) {
+    const prev = n + 1 + (i + 3 * n - 1) % (3 * n)
+    const after = n + 1 + (i + 1) % (3 * n)
+    tangent.fromBufferAttribute(position, after).sub(next.fromBufferAttribute(position, prev))
+    tangent.crossVectors(up, tangent).normalize()
+    normal.setXYZ(n + 1 + i, tangent.x, tangent.y, tangent.z)
+  }
+  return blade
 }
 
 function seed(g: Shell, fork: Fork, rings: number, sides: number) {
@@ -175,8 +202,7 @@ function treeLeaves(forks: Fork[]) {
   }))
 }
 
-function limb(g: Shell, tier: Tier, f: Fork, parent?: T.CatmullRomCurve3) {
-  const trunk = !parent
+function limb(g: Shell, tier: Tier, f: Fork, trunk: boolean, socket?: Socket) {
   const V = T.Vector3, tip = new V(f.x, f.y, f.z)
   const rise = f.y - 3.19
   const path = new T.CatmullRomCurve3(trunk ? [
@@ -190,16 +216,16 @@ function limb(g: Shell, tier: Tier, f: Fork, parent?: T.CatmullRomCurve3) {
   const sides = (trunk ? [30, 12, 5] : [16, 8, 3])[tier]
   const centre = new V(), axis = new V(), offset = new V(), up = new V(0, 1, 0)
   const tilt = new T.Quaternion(), tint = new T.Color()
-  const join = new V(), tangent = new V()
   g.sweep(rings, sides, (u, a) => {
     const along = T.MathUtils.clamp((u * (rings + 1) - 1) / (rings - 1), 0, 1)
-    const t = trunk ? along ** 1.32 : along
+    const t = trunk ? along ** 1.32 : socket ? .34 + .66 * along : along
     if (a === 0) {
       path.getPoint(t, centre)
       path.getTangent(t, axis)
       if (t === 0 || t === 1) axis.copy(up)
       tilt.setFromUnitVectors(up, axis)
     }
+    if (socket) a += socket.angle
     const flute = cos((trunk ? 5 : 4) * a - 7 * t + .44 * sin(3 * a + t))
     const foot = trunk ? (1 - t) ** 8 : 0
     const radius = trunk ? 1.23 - .99 * t + 1.9 * foot
@@ -209,30 +235,13 @@ function limb(g: Shell, tier: Tier, f: Fork, parent?: T.CatmullRomCurve3) {
     const r = (u === 0 || u === 1) ? 0 : radius * breadth * (1 + flute * relief + .28 * t ** 9)
     offset.set(r * cos(a), 0, r * sin(a)).applyQuaternion(tilt).add(centre)
     if (u === 1) offset.y += .13
-    // Ease the branch normals and fluting into the parent where the two
-    // skins cross. Sample the trunk at the height of each vertex.
-    let grain = flute
-    if (parent && t < .4) {
-      let low = .1, high = .7
-      for (let i = 0; i < 9; i++) {
-        const mid = (low + high) / 2
-        if (parent.getPoint(mid, join).y < offset.y) low = mid
-        else high = mid
-      }
-      const h = (low + high) / 2
-      parent.getPoint(h, join)
-      parent.getTangent(h, tangent)
-      const radial = offset.clone().sub(join).projectOnPlane(tangent)
-      const weight = 1 - T.MathUtils.smoothstep(radial.length() - (1.23 - .99 * h), -.04, .76)
-      const angle = Math.atan2(radial.z, radial.x)
-      const root = cos(5 * angle - 7 * h + .44 * sin(3 * angle + h))
-      grain += weight * (root - grain)
-      g.blendWithTrunk(radial.normalize(), weight)
-    }
-    tint.set(0x807739).multiplyScalar(.76 + .46 * grain + .14 * t)
-    g.vertex(offset.x, offset.y, offset.z, tint, .5 + .062 * offset.x + .043 * offset.z, .06 + .07 * offset.y, 0)
-  }, trunk && tier === 2)
-  return path
+    // Grain follows each axis. Let the broad flutes carry it through the
+    // shared vertices at a fork, so fine stripes never cross a limb.
+    const strength = trunk ? T.MathUtils.smoothstep(Math.abs(t - .46), .03, .19)
+      : T.MathUtils.smoothstep(t, .34, .47)
+    tint.set(0x807739).multiplyScalar(.76 + .42 * flute + .14 * t)
+    g.vertex(offset.x, offset.y, offset.z, tint, .5 + (trunk ? .36 : .19) * sin(a - .34 * t), t, 0, 1 - strength)
+  }, trunk && tier === 2, socket)
 }
 
 export function rainCatcher(tier: Tier, variant = 0) {
@@ -242,10 +251,19 @@ export function rainCatcher(tier: Tier, variant = 0) {
     const reach = 1 + .14 * sin(turn)
     return { ...f, x: f.x * reach, z: f.z * reach, y: f.y + (i ? .91 : .41) * cos(turn) }
   })
-  const trunk = limb(g, tier, branches[0])
-  for (const f of branches) {
-    if (f !== branches[0]) limb(g, tier, f, trunk)
+  const sockets = branches.map((f, i) => {
+    if (!i || tier === 2) return
+    // Centre each outlet on the rising limb. Both levels put the same
+    // number of points on the boundary as on the limb's first ring.
+    const y = 3.19 + .4 * (f.y - 3.19) - .22
+    const t = .4 + (y - 3.85) / 12.85
+    const row = Math.round(t ** (1 / 1.32) * (tier === 0 ? 29 : 15))
+    const angle = Math.atan2(f.z - .12, f.x - .46)
+    return g.socket(tier === 0 ? 30 : 12, row, angle, tier === 0 ? 2 : 1)
+  })
+  branches.forEach((f, i) => {
+    limb(g, tier, f, i === 0, sockets[i])
     seed(g, { ...f, y: f.y - .1 }, [7, 4, 1][tier], [10, 6, 4][tier])
-  }
+  })
   return { trunk: g.finish(), blade: lobe('catcher', tier), forks: treeLeaves(branches) }
 }

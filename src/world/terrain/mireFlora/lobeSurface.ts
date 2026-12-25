@@ -32,24 +32,27 @@ export function lobeSurface(atlas: T.Texture, { daylight }: ReturnType<typeof su
     })
     return result
   })().toVarying()
-  const bark = rise.mul(wood).toVarying()
+  const bark = rise.mul(wood).mul(skin.w.oneMinus()).toVarying()
   const foot = rise.oneMinus().mul(wood).toVarying()
   const up = cameraViewMatrix.mul(vec4(0, 1, 0, 0)).xyz
   material.normalNode = mix(normalViewGeometry, up, foot.mul(.9)).normalize()
-  material.colorNode = paint.mul(fibre.mul(bark.mul(1.12).add(blade.mul(.1))).add(1))
+  material.colorNode = paint.mul(fibre.mul(bark.mul(.86).add(blade.mul(.1))).add(1))
     .add(vec3(.19, .23, .08).mul(vein))
   material.roughnessNode = float(.48).add(wood.mul(.4)).sub(vein.mul(.14))
   // The atlas paints the midrib between .496 and .504. Light only a
   // stretch of that line, without picking up the adjoining side veins.
   const segment = attribute('veinCentre', 'float')
-  const along = skin.y.sub(segment).abs(), across = skin.x.sub(.5).abs()
-  const fade = smoothstep(.065, .18, along).oneMinus()
-  const threads = fade.mul(vein).mul(smoothstep(.003, .007, across).oneMinus())
+  const centre = segment.sub(bowl.mul(segment.sub(.29).mul(.67)))
+  const along = skin.y.sub(centre).abs(), across = skin.x.sub(.5).abs()
+  const fade = smoothstep(.085, .22, along).oneMinus()
+  const threads = fade.mul(map.r).mul(blade).mul(smoothstep(.004, .009, across).oneMinus())
   // Only the thin tissue next to the seed transmits its light.
   const heel = smoothstep(.05, .51, skin.y.add(across.mul(.73))).oneMinus()
-  const spill = heel.mul(blade).mul(mix(top.mul(.09).add(.095), top.mul(.29).add(.15), bowl))
+  const under = smoothstep(.21, .54, skin.y.add(across.mul(.31))).oneMinus()
+  const pad = mix(under.mul(.22), heel.mul(.18), top)
+  const spill = blade.mul(mix(pad, heel.mul(top.mul(.29).add(.15)), bowl))
   material.emissiveNode = vec3(1, .29, .06).mul(seed.mul(skin.w).mul(1.55).add(spill))
-    .add(pigment.mul(threads).mul(2.2)).mul(daylight.oneMinus())
+    .add(pigment.mul(threads).mul(1.95)).mul(daylight.oneMinus())
   applyCurve(material, 'instance')
   return material
 }
