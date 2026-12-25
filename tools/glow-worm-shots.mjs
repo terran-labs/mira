@@ -204,7 +204,7 @@ try {
           await page.waitForFunction((i) => window.mira.terrain.glowWorms.survey().some((c) => c.site === i), site.index, { timeout: 90000 })
             .catch(() => errors.push(`look ${tag}: no colony was built`))
           colony = await page.evaluate((i) => { const c = window.mira.terrain.glowWorms.survey().find((c) => c.site === i); return c && { lights: c.lights, middle: c.middle, knot: c.knot, water: c.water } }, site.index)
-          row.colonies[tag] = await page.evaluate(() => window.mira.terrain.glowWorms.built.map(({ lights, drawn, silk, mirrors, washes }) => ({ lights, drawn, silk, mirrors, washes })))
+          row.colonies[tag] = await page.evaluate(() => window.mira.terrain.glowWorms.built.map(({ lights, drawn, silk, mirrors, rock }) => ({ lights, drawn, silk, mirrors, rock })))
           if (!colony) continue
           // Aim between the floor and the middle of the lights, so the roof fills the upper frame.
           const m = colony.middle

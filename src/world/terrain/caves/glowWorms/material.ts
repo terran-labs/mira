@@ -18,13 +18,14 @@
  *     looking straight down), never as bright as the light itself, and drawn out a little along the
  *     line of sight by the ripples.
  *
- * The second is the light a cluster throws on its own rock. It multiplies what is already there
- * instead of adding to it, so the rock keeps its relief and its colour and shows them better, as
- * rock under a light does. Pools that overlap add up as light does: each is an exponential, and
- * the product of exponentials is the exponential of the sum.
+ * The second is the light a colony throws on its own rock, drawn on the rock's own triangles
+ * (plan.ts). It multiplies what is already there instead of adding to it, so the rock keeps its
+ * relief and its colour and shows them better, as rock under a light does. It lies on the rock in one
+ * layer: soft cards laid over it were cut by nearer rock in straight lines, and burned where a row of
+ * them was seen edge on.
  *
  * Nothing here is a texture, and nothing is opaque or has an edge: every shape fades to nothing
- * inside its own quad (art guide, section 7).
+ * inside its own quad, and the glow to nothing on its rock (art guide, section 7).
  *
  * The light is steady. Each larva drifts a few per cent on its own slow clock and no more.
  * Disturbed by a lamp or a fast engine, the ones nearest go dim over a few seconds, each at its
@@ -147,8 +148,8 @@ const POINT_FADE = 1.05
 const CORE_QUAD = 2.4
 /** Width of a silk card (m). */
 const SILK_WIDE = 0.22
-/** How far toward the eye the light on the rock is drawn, so rock standing proud of it does not cut it (m). */
-const WASH_PULL = 0.8
+/** How far toward the eye the light on the rock is drawn, as a share of its distance: past any rounding of the depth. */
+const WASH_PULL = 0.004
 /** How far a disturbance reaches (m): full within the first, none past the second. */
 export const DISTURB_NEAR = 7
 export const DISTURB_FAR = 30
@@ -192,6 +193,7 @@ const glareSize = (lit: N): N => mix(float(CORE_QUAD), glowWormUniforms.light.y,
 export function createGlowWormMaterial(): THREE.MeshBasicNodeMaterial {
   const u = glowWormUniforms
   const aPos = attribute<'vec3'>('gwPos', 'vec3')
+  const aNrm = attribute<'vec3'>('gwNrm', 'vec3')
   const aData = attribute<'vec4'>('gwData', 'vec4')
   const seed = aData.x, own = aData.y, kind = aData.z, aux = aData.w
   const corner = positionGeometry.xy
@@ -215,13 +217,15 @@ export function createGlowWormMaterial(): THREE.MeshBasicNodeMaterial {
       const upward = cross(eyeDir, side).toVar()
 
       If(kind.lessThan(0.5), () => {
-        // A light. Lifted toward the eye so the meshed rock, which is a little off the rock
-        // field it was planned on, never swallows it.
+        // A light. Its glare is in the eye, not on the rock, so rock may hide a light but never cut
+        // one: it is drawn nearer than its roof, at the size it has where it is, and one that hangs
+        // on the far side of a ridge is gone before the ridge's edge crosses it.
         const core = max(float(GLOW_WORM_CORE), dist.mul(least)).min(dist.mul(0.02)).toVar()
-        const lit = awake.mul(own).mul(pow(float(GLOW_WORM_CORE).div(core).min(1), POINT_FADE)).toVar()
-        const half = core.mul(glareSize(lit))
-        const lift = eyeDir.mul(dist.mul(0.012).add(0.22).min(dist.mul(0.5)))
-        out.xyz.assign(aPos.add(lift).add(side.mul(corner.x).add(upward.mul(corner.y)).mul(half.mul(2))))
+        const faces = smoothstep(-0.05, 0.07, aNrm.dot(eyeDir))
+        const lit = awake.mul(own).mul(faces).mul(pow(float(GLOW_WORM_CORE).div(core).min(1), POINT_FADE)).toVar()
+        const lift = dist.mul(0.02).add(0.45).min(dist.mul(0.5)).toVar()
+        const half = core.mul(glareSize(lit)).mul(float(1).sub(lift.div(dist)))
+        out.xyz.assign(aPos.add(eyeDir.mul(lift)).add(side.mul(corner.x).add(upward.mul(corner.y)).mul(half.mul(2))))
         out.w.assign(lit)
       }).ElseIf(kind.lessThan(1.5), () => {
         // Its silk: hangs straight down, turned about the vertical to face the eye.
@@ -373,30 +377,20 @@ export function createGlowWormMaterial(): THREE.MeshBasicNodeMaterial {
   return material
 }
 
-/** The light a cluster throws on its own rock: multiplies the rock already drawn (see the top). */
+/** The light a colony throws on its rock: multiplies the rock already drawn (see the top). */
 export function createGlowWormWashMaterial(): THREE.MeshBasicNodeMaterial {
   const u = glowWormUniforms
-  const aPos = attribute<'vec3'>('gwPos', 'vec3')
-  const aNrm = attribute<'vec3'>('gwNrm', 'vec3')
-  const aData = attribute<'vec4'>('gwData', 'vec4')
-  const corner = positionGeometry.xy
+  const aGlow = attribute<'float'>('gwGlow', 'float')
   const placed = Fn(() => {
-    const centre = modelWorldMatrix.mul(vec4(aPos, 1)).xyz.toVar()
-    const eye = cameraPosition.sub(centre).toVar()
+    const at = modelWorldMatrix.mul(vec4(positionGeometry, 1)).xyz.toVar()
+    const eye = cameraPosition.sub(at).toVar()
     const dist = eye.length().max(1e-3).toVar()
-    // Each pool multiplies what is behind it. Rock seen edge on, as the lip of a roof is, puts a whole
-    // row of them behind one another, and together they burn: they go as the rock turns away.
-    const facing = smoothstep(0.05, 0.32, abs(aNrm.dot(eye.div(dist))))
-    const t1 = normalize(cross(aNrm, vec3(1, 0, 0)).add(vec3(0, 0, 1e-5))).toVar()
-    const t2 = cross(aNrm, t1)
-    const on = aPos.add(t1.mul(corner.x).add(t2.mul(corner.y)).mul(aData.w)).toVar()
-    // Drawn nearer along the line of sight: the same place on the screen, in front of the rock's bumps.
-    const toEye = cameraPosition.sub(centre).add(aPos).sub(on).toVar()
-    on.addAssign(toEye.mul(float(WASH_PULL).div(toEye.length().max(1e-3)).min(0.5)))
-    return vec4(on as N, aData.y.mul(facing).mul(calmNode(centre, aData.x)).mul(reachFade(dist)))
+    // The rock's own triangles, drawn a hair nearer the eye than the rock so that they win over it.
+    const on = positionGeometry.add(eye.mul(dist.mul(WASH_PULL).add(0.02).div(dist).min(0.5)))
+    return vec4(on as N, aGlow.mul(calmNode(at, float(0.35))).mul(reachFade(dist)))
   })().toVar()
   const material = new THREE.MeshBasicNodeMaterial({
-    transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false,
+    transparent: true, depthWrite: false, side: THREE.FrontSide, fog: false,
     blending: THREE.CustomBlending, blendEquation: THREE.AddEquation,
     blendSrc: THREE.DstColorFactor, blendDst: THREE.OneFactor,
     blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
@@ -405,11 +399,7 @@ export function createGlowWormWashMaterial(): THREE.MeshBasicNodeMaterial {
   lightItself(material)
   material.positionNode = placed.xyz
   const vWash: N = varying(placed.w, 'vGlowWormWash')
-  material.colorNode = Fn(() => {
-    const p = uv().mul(2).sub(1).toVar()
-    const edge = float(1).sub(p.dot(p)).max(0).toVar()
-    return exp(vec3(u.wash).mul(edge.mul(edge)).mul(vWash)).sub(1)
-  })()
+  material.colorNode = exp(vec3(u.wash).mul(vWash)).sub(1)
   material.opacityNode = float(1)
   applyCurve(material)
   return material

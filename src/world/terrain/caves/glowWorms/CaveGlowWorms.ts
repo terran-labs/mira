@@ -114,6 +114,22 @@ function instanced(material: THREE.Material, name: string, n: number, fill: (i: 
   return mesh
 }
 
+/** The rock a colony lights, as a mesh of its own over the drawn rock. */
+function litRock(material: THREE.Material, name: string, lit: GlowWormColony['lit']): THREE.Mesh {
+  const g = new THREE.BufferGeometry()
+  g.name = name
+  g.setAttribute('position', new THREE.BufferAttribute(lit.positions, 3))
+  g.setAttribute('gwGlow', new THREE.BufferAttribute(lit.glow, 1))
+  g.setIndex(new THREE.BufferAttribute(lit.indices, 1))
+  const mesh = new THREE.Mesh(g, material)
+  mesh.name = name
+  mesh.castShadow = false
+  mesh.receiveShadow = false
+  mesh.frustumCulled = false
+  mesh.matrixAutoUpdate = false
+  return mesh
+}
+
 export class CaveGlowWorms implements System {
   private readonly group = new THREE.Group()
   private material: THREE.MeshBasicNodeMaterial | null = null
@@ -145,14 +161,14 @@ export class CaveGlowWorms implements System {
     this.rebuild()
   }
 
-  /** Colonies built now, for diagnostics, tools and tests. */
-  get built(): readonly { cavern: CavernPlacement; lights: number; drawn: number; silk: number; mirrors: number; washes: number }[] {
+  /** Colonies built now, for diagnostics, tools and tests. `rock` is the triangles of rock lit by them. */
+  get built(): readonly { cavern: CavernPlacement; lights: number; drawn: number; silk: number; mirrors: number; rock: number }[] {
     return [...this.colonies.values()].map(c => ({
       cavern: c.cavern, lights: c.count,
       drawn: (c.lights.geometry as THREE.InstancedBufferGeometry).instanceCount,
       silk: c.silk && c.silk.visible ? (c.silk.geometry as THREE.InstancedBufferGeometry).instanceCount : 0,
       mirrors: c.mirrors && c.mirrors.visible ? (c.mirrors.geometry as THREE.InstancedBufferGeometry).instanceCount : 0,
-      washes: c.washes ? (c.washes.geometry as THREE.InstancedBufferGeometry).instanceCount : 0,
+      rock: c.washes ? c.washes.geometry.index!.count / 3 : 0,
     }))
   }
 
@@ -250,8 +266,9 @@ export class CaveGlowWorms implements System {
   *precompileMeshes(): Iterable<THREE.Mesh> {
     if (!this.material || !this.washMaterial) return
     if (!this.warm.length) {
-      for (const material of [this.material, this.washMaterial]) {
-        const mesh = instanced(material, `${material.name}-warm`, 1, (_i, _p, nrm) => { nrm[1] = -1 })
+      const light = instanced(this.material, 'cave-glow-worm-warm', 1, (_i, _p, nrm) => { nrm[1] = -1 })
+      const rock = litRock(this.washMaterial, 'cave-glow-worm-wash-warm', { positions: new Float32Array(9), glow: new Float32Array(3), indices: new Uint32Array([0, 1, 2]) })
+      for (const mesh of [light, rock]) {
         mesh.visible = false
         this.warm.push(mesh)
       }
@@ -375,15 +392,7 @@ export class CaveGlowWorms implements System {
       dat[to * 4 + 3] = aux(from)
     }
     const lights = instanced(material, 'cave-glow-worm-lights', plan.count, copy(KIND_LIGHT, () => 0))
-    let washes: THREE.Mesh | null = null
-    if (plan.washCount > 0) {
-      washes = instanced(this.washMaterial!, 'cave-glow-worm-wash', plan.washCount, (i, pos, nrm, dat) => {
-        const w = plan.washes, o = i * 8
-        pos[i * 3] = w[o]; pos[i * 3 + 1] = w[o + 1]; pos[i * 3 + 2] = w[o + 2]
-        nrm[i * 3] = w[o + 3]; nrm[i * 3 + 1] = w[o + 4]; nrm[i * 3 + 2] = w[o + 5]
-        dat[i * 4] = (i * 0.6180339) % 1; dat[i * 4 + 1] = w[o + 7]; dat[i * 4 + 3] = w[o + 6]
-      })
-    }
+    const washes = plan.lit.indices.length > 0 ? litRock(this.washMaterial!, 'cave-glow-worm-wash', plan.lit) : null
     // Silk for a share of the lights: the shuffle already made any prefix an even sample.
     const silkCount = Math.round(plan.count * look.silkShare)
     const silkCopy = copy(KIND_SILK, i => plan.data[i * 4 + 2])

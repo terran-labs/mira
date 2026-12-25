@@ -9,8 +9,8 @@ import { applyPlanet } from '../../src/world/planets'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { sealSeam } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
-import { type RockSample, floorAt, rockField, toLocal, tunnelEndS } from '../../src/world/terrain/caves/cavernShape'
-import { cavernRoofAt } from '../../src/world/terrain/caves/cavernVolume'
+import { floorAt, toLocal, tunnelEndS } from '../../src/world/terrain/caves/cavernShape'
+import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
 import { caveGlowWorms, glowWormShare } from '../../src/world/terrain/caves/glowWorms/CaveGlowWorms'
 import { DISTURB_FLOOR, GLOW_WORM_LOOKS, createGlowWormMaterial, createGlowWormWashMaterial, glowWormCalm } from '../../src/world/terrain/caves/glowWorms/material'
 import { GLOW_WORM_MAX, cavernHostsGlowWorms, planGlowWorms } from '../../src/world/terrain/caves/glowWorms/plan'
@@ -27,18 +27,17 @@ function world(planet: string, seed: number) {
 }
 
 describe('cave glow worms (#1003)', () => {
-  it('hang from the roof of a damp cave, never at its mouth, in the air or inside the rock', () => {
+  it('hang from the roof of a damp cave, overhead and never at its mouth', () => {
     const data = world('alpine', 4)
     const hosts = (data.caverns ?? []).filter(c => cavernHostsGlowWorms(data, c))
     expect(hosts.length, 'an Alpine world has a cave that holds glow worms').toBeGreaterThan(0)
-    const sample: RockSample = { value: 0, skin: 0 }
     const local = { s: 0, t: 0 }
     let lights = 0
     for (const c of hosts) {
       const colony = planGlowWorms(data, c, GLOW_WORM_LOOKS[1])
       if (!colony) continue
       expect(colony.count).toBeLessThanOrEqual(GLOW_WORM_MAX)
-      for (const a of [colony.positions, colony.normals, colony.data, colony.washes]) {
+      for (const a of [colony.positions, colony.normals, colony.data, colony.lit.positions, colony.lit.glow]) {
         for (let i = 0; i < a.length; i++) if (!Number.isFinite(a[i])) throw new Error('non-finite glow worm value')
       }
       lights += colony.count
@@ -48,22 +47,70 @@ describe('cave glow worms (#1003)', () => {
         toLocal(c, x, z, local)
         // Past the portal: a light in the mouth is one in daylight and a draught.
         expect(local.s - c.portal, 'a glow worm sits well inside the portal, past the rock a spring mouth reshapes (#819)').toBeGreaterThan(6)
-        // Air a step out along the rock's normal and rock a step back: it hangs from a roof that is there.
-        const nx = colony.normals[i * 3], ny = colony.normals[i * 3 + 1], nz = colony.normals[i * 3 + 2]
-        const probe = (d: number): number => {
-          const px = x + nx * d, pz = z + nz * d
-          toLocal(c, px, pz, local)
-          return rockField(c, local.s, local.t, y + ny * d, cavernRoofAt(data, c, px, pz), sample).value
-        }
-        expect(probe(0.4), 'air under a glow worm').toBeLessThan(0)
-        expect(probe(-0.4), 'rock behind a glow worm').toBeGreaterThan(0)
-        toLocal(c, x, z, local)
         const sc = local.s < -c.apron ? -c.apron : local.s > endS ? endS : local.s
         expect(y - floorAt(c, sc), 'a glow worm is overhead, out of the lane').toBeGreaterThan(2)
         expect(colony.normals[i * 3 + 1], 'a glow worm hangs from a roof or an overhang').toBeLessThan(0)
       }
     }
     expect(lights, 'the world has glow worms').toBeGreaterThan(200)
+  }, 120000)
+
+  it('hang in front of the rock that is drawn, and light that same rock', () => {
+    const data = world('alpine', 4)
+    // The two smallest: the largest takes seconds to mesh and is made the same way.
+    const hosts = (data.caverns ?? []).filter(c => cavernHostsGlowWorms(data, c)).sort((a, b) => a.clearRadius - b.clearRadius).slice(0, 2)
+    let lights = 0, lit = 0
+    for (const c of hosts) {
+      const colony = planGlowWorms(data, c, GLOW_WORM_LOOKS[2])
+      if (!colony) continue
+      // Both are measured from the middle of the cavern.
+      const { positions: p, indices } = buildCavernVolume(data, c, 1).rock
+      const key = (x: number, y: number, z: number): string => `${Math.round(x * 50)},${Math.round(y * 50)},${Math.round(z * 50)}`
+      const known = new Set<string>(), over = new Map<string, number[]>()
+      for (let q = 0; q < indices.length; q += 3) {
+        const v = [indices[q] * 3, indices[q + 1] * 3, indices[q + 2] * 3]
+        const xs = v.map(a => p[a]), ys = v.map(a => p[a + 1]), zs = v.map(a => p[a + 2])
+        for (let a = 0; a < 3; a++) {
+          const b = (a + 1) % 3
+          for (const m of [0, 0.5]) {
+            const x = xs[a] + (xs[b] - xs[a]) * m, y = ys[a] + (ys[b] - ys[a]) * m, z = zs[a] + (zs[b] - zs[a]) * m
+            // And the squares round it, so that a millimetre of rounding is not a miss.
+            for (const e of [-0.004, 0.004]) for (const f of [-0.004, 0.004]) for (const g of [-0.004, 0.004]) known.add(key(x + e, y + f, z + g))
+          }
+        }
+        for (let x = Math.floor(Math.min(...xs)); x <= Math.floor(Math.max(...xs)); x++) for (let z = Math.floor(Math.min(...zs)); z <= Math.floor(Math.max(...zs)); z++) {
+          const at = over.get(`${x},${z}`)
+          if (at) at.push(q)
+          else over.set(`${x},${z}`, [q])
+        }
+      }
+      // The first drawn rock straight up from a hand under each light is just over the light.
+      let behind = 0
+      for (let i = 0; i < colony.count; i++) {
+        const x = colony.positions[i * 3], y = colony.positions[i * 3 + 1], z = colony.positions[i * 3 + 2]
+        let first = Infinity
+        for (const q of over.get(`${Math.floor(x)},${Math.floor(z)}`) ?? []) {
+          const a = indices[q] * 3, b = indices[q + 1] * 3, d = indices[q + 2] * 3
+          const ax = p[a], az = p[a + 2], bx = p[b] - ax, bz = p[b + 2] - az, dx = p[d] - ax, dz = p[d + 2] - az
+          const det = bx * dz - dx * bz
+          if (Math.abs(det) < 1e-9) continue
+          const e = ((x - ax) * dz - dx * (z - az)) / det, f = (bx * (z - az) - (x - ax) * bz) / det
+          if (e < 0 || f < 0 || e + f > 1) continue
+          const h = p[a + 1] + e * (p[b + 1] - p[a + 1]) + f * (p[d + 1] - p[a + 1])
+          if (h > y - 0.2) first = Math.min(first, h)
+        }
+        if (first < y) behind++
+      }
+      expect(behind, 'a glow worm is hidden behind the rock it hangs from').toBe(0)
+      let off = 0
+      const l = colony.lit.positions
+      for (let i = 0; i < l.length; i += 3) if (!known.has(key(l[i], l[i + 1], l[i + 2]))) off++
+      expect(off, 'glow is drawn off the rock').toBe(0)
+      lights += colony.count
+      lit += colony.lit.indices.length / 3
+    }
+    expect(lights, 'the caves have glow worms').toBeGreaterThan(100)
+    expect(lit, 'and they light their rock').toBeGreaterThan(100)
   }, 120000)
 
   it('hang over the water of a flooded cave, lights and silk, never in it', () => {
@@ -76,6 +123,7 @@ describe('cave glow worms (#1003)', () => {
       if (!colony) continue
       lights += colony.count
       mirrored += colony.overWater.length
+      for (let i = 0; i < colony.lit.glow.length; i++) if (colony.lit.positions[i * 3 + 1] < level) expect(colony.lit.glow[i], 'no glow under the water').toBe(0)
       let lowest = Infinity
       for (let i = 0; i < colony.count; i++) lowest = Math.min(lowest, colony.positions[i * 3 + 1] - colony.data[i * 4 + 2])
       expect(lowest, 'the lowest end of any thread is over the water').toBeGreaterThan(level)

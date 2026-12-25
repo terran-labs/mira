@@ -11,30 +11,29 @@
  *    leave bare rock between, as stars gather into a milky way. Never an even scatter.
  *  - The mouth is bare. Draughts dry the threads and daylight hides the light, so a colony
  *    thins to nothing toward any opening to the sky, and a through tunnel holds few.
- *  - They sit on the rock. Every light is found by walking the cave's own rock field up to its
- *    roof, so it hangs from the surface that is drawn.
+ *  - They sit on the rock, and light it. Every light hangs from the roof as it is drawn
+ *    (drawnRock.ts), and the glow round a cluster is worked out on that same surface: it follows
+ *    every ledge and stops at it.
  *
  * The plan is a pure function of the terrain data, the cavern and the look, so every player in a
- * room sees the same sky. It is built in slices (a generator) because a large chamber needs a few
- * hundred thousand rock field samples.
+ * room sees the same sky. It is built in slices (a generator) because a large chamber's rock takes
+ * a tenth of a second or more to mesh, and no frame may wait for it.
  */
 import type { TerrainData } from '../../generate'
 import {
   type CavernPlacement,
-  type RockSample,
   floorAt,
   hasChamber,
   chamberCentreS,
   isBurrow,
   isVolcanoChamber,
   planDistance,
-  rockField,
   toWorld,
   tunnelEndS,
 } from '../cavernShape'
-import { cavernRoofAt } from '../cavernVolume'
 import { isSubmergedCavern } from '../seaCaveLayout'
 import { cavernEnclosure, cavernSkylights } from '../skyAccess'
+import { DrawnRock, type RockTile, type Roof } from './drawnRock'
 
 /** Looks whose caves are damp enough: alpine (2), archipelago (3) and swamp (8). */
 export const GLOW_WORM_BIOMES: readonly number[] = [2, 3, 8]
@@ -60,9 +59,8 @@ export interface GlowWormColony {
   normals: Float32Array
   /** Per light: seed 0..1, brightness 0..1, thread length in metres, water level below (or -1e9). */
   data: Float32Array
-  /** Soft pools of light on the rock under each cluster: x, y, z, nx, ny, nz, size, gain. */
-  washes: Float32Array
-  washCount: number
+  /** The drawn rock that the lights fall on, relative to (centreX, 0, centreZ), and how strongly at each vertex. */
+  lit: { positions: Float32Array; glow: Float32Array; indices: Uint32Array }
   /** The brightest lights that hang over water, as rising indices into the arrays above. */
   overWater: Uint32Array
 }
@@ -77,14 +75,24 @@ export const NO_WATER = -1e9
 const CELL = 0.5
 /**
  * Metres past the portal before the first light, and where a colony reaches full strength.
- * The first must stay above 6: the rock within about 6 m of a spring opening is reshaped after the
- * cave field is computed (#819), so a place worked out from the field there can be off the rock.
+ * The first, less a light's reach over the rock, must stay above 6: the rock within about 6 m of a
+ * spring opening is reshaped after the cave field is computed (#819), so rock worked out from the
+ * field there is not the rock that is drawn.
  */
-const MOUTH_BARE = 7
+const MOUTH_BARE = 8
 const MOUTH_FULL = 24
-const WASH_CELL = 1.7
-/** How far a light sits off the rock field it was found on (m). */
-const OFF_ROCK = 0.12
+/** How far a light carries over the rock it hangs on (m). */
+const GLOW_REACH = 1.9
+/** Glow of one brightest light at its own foot, and the most any number of them give. */
+const GLOW_GAIN = 0.78
+const GLOW_MOST = 1.2
+/** Glow too faint to draw, and the least bend in it that is worth more triangles. */
+const GLOW_LEAST = 0.012
+const GLOW_BEND = 0.03
+/** How far a light sits off the drawn rock (m). */
+const OFF_ROCK = 0.05
+/** Least height of a light over the floor (m): out of the lane. */
+const HEADROOM = 2.2
 /** Least height of a light over standing water (m): past the longest thread, so no silk trails in it. */
 const OVER_WATER = 1.2
 
@@ -147,24 +155,7 @@ export function glowWormShelter(c: CavernPlacement, s: number, t: number): numbe
 }
 
 const _w = { x: 0, z: 0 }
-const _r: RockSample = { value: 0, skin: 0 }
-
-/** The roof over (s, t): its height, or NaN where there is no open air under a roof. */
-function roofOver(c: CavernPlacement, s: number, t: number, ground: number, floor: number, top: number): number {
-  let y = floor + 1.2
-  if (rockField(c, s, t, y, ground, _r).value >= 0) return NaN
-  for (y += 0.35; y <= top; y += 0.35) {
-    if (rockField(c, s, t, y, ground, _r).value < 0) continue
-    let lo = y - 0.35, hi = y
-    for (let i = 0; i < 5; i++) {
-      const mid = (lo + hi) / 2
-      if (rockField(c, s, t, mid, ground, _r).value < 0) lo = mid
-      else hi = mid
-    }
-    return lo
-  }
-  return NaN
-}
+const _roof: Roof = { y: 0, ns: 0, nu: -1, nt: 0 }
 
 /**
  * Plan one cavern's colony in slices. Yields between batches of work (run it to the end in a test,
@@ -184,14 +175,15 @@ export function* planGlowWormSteps(
   const e = cavernEnclosure(data, c)
   const endS = tunnelEndS(c)
   const seed = (c.seed ^ 0x51c3a7) | 0
-  const top = Math.max(c.tunnelHeight, c.chamberHeight) + 14
   const perCell = look.density * CELL * CELL
-  const pos: number[] = [], nrm: number[] = [], dat: number[] = []
+  const drawn = new DrawnRock(data, c)
+  yield
+  const pos: number[] = [], nrm: number[] = [], dat: number[] = [], plan: number[] = []
   let work = 0
   const ns = Math.ceil((e.sMax - e.sMin) / CELL), nt = Math.ceil((e.tMax - e.tMin) / CELL)
   for (let i = 0; i < ns && pos.length < GLOW_WORM_MAX * 3; i++) {
     for (let j = 0; j < nt && pos.length < GLOW_WORM_MAX * 3; j++) {
-      if (++work % 4000 === 0) yield
+      if (++work >= 400) { work = 0; yield }
       const s0 = e.sMin + (i + 0.5) * CELL, t0 = e.tMin + (j + 0.5) * CELL
       if (planDistance(c, s0, t0) > -0.4) continue
       const shelter = glowWormShelter(c, s0, t0)
@@ -212,32 +204,23 @@ export function* planGlowWormSteps(
       for (let k = 0; k < n && pos.length < GLOW_WORM_MAX * 3; k++) {
         const s = s0 + (hash(i * 4 + k, j, seed + 21) - 0.5) * CELL
         const t = t0 + (hash(i, j * 4 + k, seed + 22) - 0.5) * CELL
-        toWorld(c, s, t, _w)
-        const ground = cavernRoofAt(data, c, _w.x, _w.z)
-        const roof = roofOver(c, s, t, ground, floor, floor + top)
-        work += 24
-        if (!(roof - floor > 2.2)) continue
-        // A flooded cave's first roof can be an overhang under its water. Nothing lives there.
-        if (wet && roof < level + OVER_WATER) continue
-        // The rock's own gradient there: the light hangs a little way out along it.
-        const h = 0.2
-        const gs = rockField(c, s + h, t, roof, ground, _r).value - rockField(c, s - h, t, roof, ground, _r).value
-        const gt = rockField(c, s, t + h, roof, ground, _r).value - rockField(c, s, t - h, roof, ground, _r).value
-        const gy = rockField(c, s, t, roof + h, ground, _r).value - rockField(c, s, t, roof - h, ground, _r).value
-        let nx = -(gs * c.dirX - gt * c.dirZ), ny = -gy, nz = -(gs * c.dirZ + gt * c.dirX)
-        const nl = Math.hypot(nx, ny, nz)
-        if (!(nl > 1e-6)) { nx = 0; ny = -1; nz = 0 } else { nx /= nl; ny /= nl; nz /= nl }
+        // The roof over the open air a little way off the floor. A flooded cave's lower overhangs can be
+        // under its water, where nothing lives: there the air is looked for over the water.
+        const tile = yield* drawn.over(s, t)
+        work += 4
+        if (!tile.roofOver(s, t, wet ? Math.max(floor + 1.2, level + OVER_WATER) : floor + 1.2, _roof)) continue
         // Only roofs and overhangs: a larva hangs its threads straight down.
-        if (ny > -0.25) continue
+        if (_roof.y - floor < HEADROOM || _roof.nu > -0.25) continue
+        const { x, z } = toWorld(c, s, t, _w)
+        const nx = _roof.ns * c.dirX - _roof.nt * c.dirZ, ny = _roof.nu, nz = _roof.ns * c.dirZ + _roof.nt * c.dirX
         const r1 = hash(i * 8 + k, j * 8 + 3, seed + 31), r2 = hash(i * 8 + 5, j * 8 + k, seed + 32)
         // Most are faint and a few are brilliant, as stars are (a hungry larva burns brighter).
         const bright = 0.06 + 0.94 * r1 ** 4
         const still = shelter * (wet ? 1 : 0.6)
         const thread = look.thread * (0.25 + 0.75 * r2) * (0.35 + 0.65 * still)
-        // Out along the normal: the drawn rock is a metre grid's reading of this field, so it
-        // stands a little proud of it in places and would cut a light in half.
-        pos.push(_w.x - c.centreX + nx * OFF_ROCK, roof + ny * OFF_ROCK, _w.z - c.centreZ + nz * OFF_ROCK)
+        pos.push(x - c.centreX + nx * OFF_ROCK, _roof.y + ny * OFF_ROCK, z - c.centreZ + nz * OFF_ROCK)
         nrm.push(nx, ny, nz)
+        plan.push(s, t)
         dat.push(hash(i * 16 + k, j * 16 + k, seed + 41), bright, thread, wet ? level : NO_WATER)
       }
     }
@@ -262,25 +245,7 @@ export function* planGlowWormSteps(
   }
   yield
 
-  // The light a cluster throws on its own rock: one soft pool per patch of roof, as strong as
-  // the lights gathered there.
-  const cells = new Map<number, number[]>()
-  for (let i = 0; i < count; i++) {
-    const cx = Math.floor(positions[i * 3] / WASH_CELL), cz = Math.floor(positions[i * 3 + 2] / WASH_CELL)
-    const key = (cx + 4096) * 8192 + (cz + 4096)
-    let a = cells.get(key)
-    if (!a) { a = [0, 0, 0, 0, 0, 0, 0]; cells.set(key, a) }
-    const b = out[i * 4 + 1]
-    a[0] += positions[i * 3] * b; a[1] += positions[i * 3 + 1] * b; a[2] += positions[i * 3 + 2] * b
-    a[3] += normals[i * 3] * b; a[4] += normals[i * 3 + 1] * b; a[5] += normals[i * 3 + 2] * b
-    a[6] += b
-  }
-  const washes: number[] = []
-  for (const a of cells.values()) {
-    if (a[6] < 0.23) continue
-    const nl = Math.hypot(a[3], a[4], a[5]) || 1
-    washes.push(a[0] / a[6], a[1] / a[6], a[2] / a[6], a[3] / nl, a[4] / nl, a[5] / nl, WASH_CELL * 1.9, Math.min(1.2, a[6] / 1.66))
-  }
+  const lit = yield* lightRock(c, drawn, plan, positions, out)
 
   const wetOnes: number[] = []
   for (let i = 0; i < count; i++) if (out[i * 4 + 3] > NO_WATER / 2) wetOnes.push(i)
@@ -291,9 +256,112 @@ export function* planGlowWormSteps(
 
   return {
     count, positions, normals, data: out,
-    washes: new Float32Array(washes), washCount: washes.length / 8,
+    lit,
     overWater: new Uint32Array(wetOnes),
   }
+}
+
+/**
+ * The light the colony throws on its rock. Every triangle of the drawn rock within reach of a light is
+ * taken as it is, cut finer where the light bends across it, and the light reaching each corner added
+ * up. It is laid back over the rock in one layer (material.ts), so it follows the rock wherever it is
+ * seen from.
+ */
+function* lightRock(c: CavernPlacement, drawn: DrawnRock, plan: readonly number[], lights: Float32Array, data: Float32Array): Generator<undefined, GlowWormColony['lit'], unknown> {
+  // The lights by the square of roof they are in, and the tiles any of them reaches into.
+  const cells = new Map<number, number[]>()
+  const cellOf = (x: number, z: number): number => (Math.floor(x / GLOW_REACH) + 4096) * 8192 + Math.floor(z / GLOW_REACH) + 4096
+  for (let i = 0; i < data.length / 4; i++) {
+    const key = cellOf(lights[i * 3], lights[i * 3 + 2]), cell = cells.get(key)
+    if (cell) cell.push(i)
+    else cells.set(key, [i])
+  }
+  const tiles = new Set<RockTile>()
+  for (let i = 0; i < plan.length; i += 2) {
+    for (const ds of [-GLOW_REACH, GLOW_REACH]) for (const dt of [-GLOW_REACH, GLOW_REACH]) tiles.add(yield* drawn.over(plan[i] + ds, plan[i + 1] + dt))
+    if (i % 512 === 510) yield
+  }
+  yield
+
+  /** Light at a place on the rock, from every light near enough. */
+  const glowAt = (x: number, y: number, z: number, nx: number, ny: number, nz: number): number => {
+    let sum = 0
+    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
+      for (const i of cells.get(cellOf(x + a * GLOW_REACH, z + b * GLOW_REACH)) ?? []) {
+        const dx = lights[i * 3] - x, dy = lights[i * 3 + 1] - y, dz = lights[i * 3 + 2] - z
+        const d2 = (dx * dx + dy * dy + dz * dz) / (GLOW_REACH * GLOW_REACH)
+        if (d2 >= 1) continue
+        // Rock that turns to face a light takes more of it, and the far side of a ridge none.
+        const facing = Math.min(1, Math.max(0, 0.5 + 1.4 * (dx * nx + dy * ny + dz * nz) / (Math.sqrt(d2) * GLOW_REACH + 0.05)))
+        // No light reaches the rock under a flooded cave's water.
+        const level = data[i * 4 + 3], dry = level > NO_WATER / 2 ? ramp(level, level + 0.4, y) : 1
+        sum += data[i * 4 + 1] * (1 - d2) * (1 - d2) * facing * dry
+      }
+    }
+    return GLOW_MOST * (1 - Math.exp(-sum * GLOW_GAIN / GLOW_MOST))
+  }
+
+  const positions: number[] = [], glow: number[] = [], indices: number[] = []
+  const w = { x: 0, z: 0 }
+  for (const tile of tiles) {
+    const p = tile.positions, n = tile.normals, ix = tile.indices
+    // Corners and the middles of edges, each once: a middle belongs to both triangles on its edge.
+    const known = new Map<number, number>()
+    const strength: number[] = [], place: number[] = [], put: number[] = []
+    const corner = (a: number, b: number): number => {
+      const key = a < b ? a * 65536 + b : b * 65536 + a
+      let v = known.get(key)
+      if (v === undefined) {
+        const s = tile.s0 + (p[a * 3] + p[b * 3]) / 2, y = tile.y0 + (p[a * 3 + 1] + p[b * 3 + 1]) / 2, t = tile.t0 + (p[a * 3 + 2] + p[b * 3 + 2]) / 2
+        toWorld(c, s, t, w)
+        const x = w.x - c.centreX, z = w.z - c.centreZ
+        // The normal in the world: the plan's, turned as toWorld turns a step in it.
+        let ns = n[a * 3] + n[b * 3], nu = n[a * 3 + 1] + n[b * 3 + 1], nt = n[a * 3 + 2] + n[b * 3 + 2]
+        const l = Math.hypot(ns, nu, nt) || 1
+        ns /= l; nu /= l; nt /= l
+        v = strength.length
+        strength.push(glowAt(x, y, z, ns * c.dirX - nt * c.dirZ, nu, ns * c.dirZ + nt * c.dirX))
+        place.push(x, y, z)
+        put.push(-1)
+        known.set(key, v)
+      }
+      return v
+    }
+    const use = (v: number): number => {
+      if (put[v] < 0) {
+        put[v] = glow.length
+        glow.push(strength[v])
+        positions.push(place[v * 3], place[v * 3 + 1], place[v * 3 + 2])
+      }
+      return put[v]
+    }
+    /** Whether the light at the middle of an edge is not what its ends would make it. */
+    const bent = (from: number, middle: number, to: number): boolean => Math.abs(strength[middle] - (strength[from] + strength[to]) / 2) > GLOW_BEND
+    let since = 0
+    for (let q = 0; q < ix.length; q += 3) {
+      if (!tile.owns(q)) continue
+      const a = ix[q], b = ix[q + 1], d = ix[q + 2]
+      const A = corner(a, a), B = corner(b, b), D = corner(d, d), ab = corner(a, b), bd = corner(b, d), da = corner(d, a)
+      // An edge is judged by itself, so the triangle on its other side cuts it the same way.
+      const cuts = [bent(A, ab, B), bent(B, bd, D), bent(D, da, A)]
+      let pieces: number[]
+      if (cuts[0] && cuts[1] && cuts[2]) pieces = [A, ab, da, ab, B, bd, da, bd, D, ab, bd, da]
+      else {
+        // The outline as a fan, from the middle of a cut edge when there is one.
+        const ring = [A, ...(cuts[0] ? [ab] : []), B, ...(cuts[1] ? [bd] : []), D, ...(cuts[2] ? [da] : [])]
+        const from = Math.max(0, ring.indexOf(cuts[0] ? ab : cuts[1] ? bd : cuts[2] ? da : A))
+        pieces = []
+        for (let k = 1; k + 1 < ring.length; k++) pieces.push(ring[from], ring[(from + k) % ring.length], ring[(from + k + 1) % ring.length])
+      }
+      for (let k = 0; k < pieces.length; k += 3) {
+        const [e, f, g] = [pieces[k], pieces[k + 1], pieces[k + 2]]
+        if (Math.max(strength[e], strength[f], strength[g]) >= GLOW_LEAST) indices.push(use(e), use(f), use(g))
+      }
+      if (++since >= 24) { since = 0; yield }
+    }
+    yield
+  }
+  return { positions: new Float32Array(positions), glow: new Float32Array(glow), indices: new Uint32Array(indices) }
 }
 
 /** Plan a cavern's colony in one go (tests and tools). */
