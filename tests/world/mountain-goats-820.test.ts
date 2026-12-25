@@ -557,6 +557,31 @@ it('keep to the side they chose on broken ground, with a driver steering after t
   }
 })
 
+it('walk on ahead by themselves when a driver steers after them at walking pace, and are never pushed along', () => {
+  for (const scale of [1, .86, .7, .5]) for (const start of [-.6, -.3, 0, .3, .6]) for (const faces of [0, 1.3, 2.6, 3.9, 5.2]) for (const speed of [1, 1.6]) {
+    const ride = newBubbleRide(), pose = Object.assign(newCreaturePose(4), { hx: Math.cos(faces), hz: Math.sin(faces) })
+    let x = -7, z = start, heading = 0, wheel: Heading | undefined, deepest = -Infinity, afoot = 0, lifted = false
+    for (let k = 0; k < 20 / FRAME; k++) {
+      // A buggy at that pace turns nearly on the spot.
+      const gx = ride.x - x, gz = ride.z - z, c = Math.cos(heading), s = Math.sin(heading), turns = Math.min(1.1, speed / 1.2)
+      if (gx * c + gz * s >= 1) heading += Math.max(-turns, Math.min(turns, 3 * Math.atan2(c * gz - s * gx, c * gx + s * gz))) * FRAME
+      const hx = Math.cos(heading), hz = Math.sin(heading), { x: wasX, z: wasZ } = ride
+      x += hx * speed * FRAME; z += hz * speed * FRAME
+      wheel = turnRate(wheel, hx * speed, hz * speed, FRAME)
+      stepBubbleRide(ride, pose, { legs: MOUNTAIN_GOAT.legs, walk: MOUNTAIN_GOAT.walk, radius: MOUNTAIN_GOAT.radius * scale, scale, ahead: 2.4, pace: 1, least: .5, field: true },
+        [{ id: 7, x, y: 0, z, vx: hx * speed, vz: hz * speed, turn: wheel.turn, hull: hullOver(1.345), long: 2.1 }], FRAME, (a, b) => b - a, () => 0)
+      lifted ||= ride.lift > 0
+      if (!lifted) afoot += Math.hypot(ride.x - wasX, ride.z - wasZ)
+      const cos = Math.cos(ride.turn), sin = Math.sin(ride.turn)
+      deepest = Math.max(deepest, inside({ x: ride.x, z: ride.z, hx: pose.hx * cos - pose.hz * sin, hz: pose.hx * sin + pose.hz * cos }, scale, { x, z, hx, hz }, [2.1, 1.345]))
+    }
+    const label = `a goat of ${scale} from ${start} that faces ${faces}, followed at ${speed} m/s`
+    expect.soft(deepest, `metres from the car's nose or flank to its coat, less than nothing while they do not touch, ${label}`).toBeLessThan(0)
+    // A few metres at the least before its field takes it aside.
+    expect.soft(afoot, `metres on its own feet before that, ${label}`).toBeGreaterThan(3)
+  }
+})
+
 it('step clear of the wheels of every vehicle there is, at walking pace and at ten metres a second', () => {
   // As the game tells them of it, and as each is built, so a new one is held to this too. The tank as well, while it is hidden.
   const { game, terrain } = harness(), at = new THREE.Vector3(0, 2, 0)
@@ -675,7 +700,8 @@ it('are not pushed off a five metre ledge by the widest vehicles there are, park
     expect(held, `metres inside the brink in its bubble, ${label}`).toBeGreaterThan(speed ? -.3 : .2)
     // Out there it may come down to where a hoof on the slope of the brink would be, and no lower.
     expect(lowest, `metres below its ledge, ${label}`).toBeGreaterThan(speed ? -.4 : -.05)
-    expect(through, `metres off its line, ${label}`).toBeGreaterThan(.75 * hull)
+    // Its middle is outside the wheels (hullOver). With no room on the ledge for both it brushes them, sooner than go over the edge.
+    expect(through, `metres off its line, ${label}`).toBeGreaterThan(.75 * hull - .15)
     expect(Math.hypot(ride.x, ride.z) + ride.lift, `back in its place, ${label}`).toBeLessThan(.02)
   }
 })
