@@ -70,7 +70,8 @@ export const MEET = {
   deer: { family: 'alpine-valley-fauna', planet: 'alpine', seed: canonicalSeed('alpine'), tall: 'rig' },
   cottontail: { family: 'alpine-valley-fauna', planet: 'alpine', seed: canonicalSeed('alpine'), tall: .268 },
   chipmunk: { family: 'alpine-valley-fauna', planet: 'alpine', seed: canonicalSeed('alpine'), tall: .117 },
-  beaver: { family: 'alpine-valley-fauna', planet: 'alpine', seed: canonicalSeed('alpine'), tall: 'rig' },
+  // 0.45 m calm on the bank, sole to crown without ears or paddle (its builder, 24 December 2026; drawn at scale 1).
+  beaver: { family: 'alpine-valley-fauna', planet: 'alpine', seed: canonicalSeed('alpine'), tall: .45 },
   otter: { family: 'alpine-valley-fauna', planet: 'alpine', seed: canonicalSeed('alpine'), afloat: true },
   'pond-turtle': { family: 'alpine-valley-fauna', planet: 'alpine', seed: canonicalSeed('alpine'), afloat: true },
   loon: { family: 'alpine-valley-fauna', planet: 'alpine', seed: canonicalSeed('alpine'), afloat: true },
