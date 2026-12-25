@@ -2,7 +2,7 @@
  * The Alpine lake worlds the creature tests walk (#762): each seed at revision 0, today's fixed
  * basin, and revision 1, where the basin frame turns and moves the lake, pad and homes by seed.
  */
-import { generateTerrain } from '../../src/world/terrain/generate'
+import { sharedTerrain } from './sharedTerrain'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { forestOccupancy } from '../../src/world/terrain/forest'
 import { plantGlacialErratics } from '../../src/world/terrain/MarsRocks'
@@ -20,7 +20,7 @@ export const WATER = 0
 
 export function sierraWorld(seed: number, revision: number) {
   const settings = { ...defaultTerrainSettings(), kind: KIND_ALPINE, look: LOOK_ALPINE, alpineAscent: 1, alpineRelief: 4, alpineRevision: revision }
-  const terrain = generateTerrain(seed, settings)
+  const terrain = sharedTerrain(seed, settings)
   const sampler = new HeightSampler(terrain)
   const ground = (x: number, z: number) => sampler.heightAt(x, z)
   const frame = sierraBasinFrame(terrain)

@@ -9,8 +9,10 @@ import { SIERRA_WORLDS, WATER, sierraWorld } from './sierraWorlds'
 // spot forever, a paw that skates or a leg that cannot reach it, a body or paw that jumps, an
 // animal in the lake or on the arrival pad, or two players seeing it in different places.
 // Small feet step fast, so the clock is sampled finely enough to see every swing.
-// Every seed at revision 0 and 1, among the trees and rocks of each (sierraWorlds.ts).
-it.each(SIERRA_WORLDS)('moves the cottontails, chipmunk and bank beaver over Sierra seed %i, revision %i, on planted paws', (seed, revision) => {
+// Two seeds at revision 0 and 1, among the trees and rocks of each (sierraWorlds.ts); the deer
+// family walks all four in creatures-motion.test.ts.
+const WORLDS = SIERRA_WORLDS.slice(0, 4)
+it.each(WORLDS)('moves the cottontails, chipmunk and bank beaver over Sierra seed %i, revision %i, on planted paws', (seed, revision) => {
   const { ground, frame, pad, trees, inRock, world, sampler } = sierraWorld(seed, revision)
   const groups = smallGroupsIn(frame)
   const plan = planCreatures(world, groups)
@@ -117,7 +119,7 @@ it.each(SIERRA_WORLDS)('moves the cottontails, chipmunk and bank beaver over Sie
 
 // The swimming beaver: always on open water, never up the bank, never a jump, and the same
 // for every player. It may dive out of sight when crowded, but where it is comes from the clock.
-it.each(SIERRA_WORLDS)('swims the beaver round its lake loop on Sierra seed %i, revision %i', (seed, revision) => {
+it.each(WORLDS)('swims the beaver round its lake loop on Sierra seed %i, revision %i', (seed, revision) => {
   const { ground, frame, trees, inRock } = sierraWorld(seed, revision)
   const lane = swimHome(ground, frame)
   expect(lane, `a lane on seed ${seed} revision ${revision}`).toBeDefined()
