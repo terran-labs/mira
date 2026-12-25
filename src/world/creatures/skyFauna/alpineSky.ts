@@ -85,12 +85,14 @@ export function birdPoseFrom(flight: FlightPose, seconds: number, beat: number, 
   out.flap = stroke * flight.flapping
   out.dihedral = dihedral * (1 - flight.flapping)
   out.tail = flight.tail
-  // The tail steers a little against the bank, and drops to brake as the legs come down.
-  out.tailTwist = Math.max(-.5, Math.min(.5, -flight.roll * .35))
+  // During a roll, steer by the tilt of the wings. The head and tail then
+  // return to the same bank as the body finishes a full turn.
+  const bank = flight.roll > Math.PI / 2 ? Math.asin(Math.sin(flight.roll)) : flight.roll
+  out.tailTwist = Math.max(-.5, Math.min(.5, -bank * .35))
   out.tailPitch = flight.legs * (1 - flight.perched) * .5
   // On a perch it looks about, slowly and at its own times; in the air it looks where it is going.
   const idle = flight.perched
-  out.headYaw = idle * (Math.sin(seconds * .31 + seed * 5) * .9 + Math.sin(seconds * .83 + seed * 11) * .35) + (1 - idle) * Math.max(-.5, Math.min(.5, flight.roll * .4))
+  out.headYaw = idle * (Math.sin(seconds * .31 + seed * 5) * .9 + Math.sin(seconds * .83 + seed * 11) * .35) + (1 - idle) * Math.max(-.5, Math.min(.5, bank * .4))
   out.headPitch = idle * Math.sin(seconds * .23 + seed * 3) * .2 - (1 - idle) * Math.max(-.6, Math.min(.6, flight.pitch * .7))
   out.legs = flight.legs
   out.grip = flight.perched

@@ -22,14 +22,29 @@ function skyWorld(seed: number, revision: number) {
  */
 const FLIGHT_WORLDS: [number, number][] = [...SIERRA_WORLDS, [7, 1]]
 
+const folded = { spread: 0, flex: 0, tuck: 0, flap: 0, dihedral: 0, tail: 0, tailTwist: 0, tailPitch: 0, headYaw: 0, headPitch: 0, legs: 0, grip: 0, level: 0, stride: 0, beak: 0 }
+
 describe('creatures-sky', () => {
+  it('keeps the raven looking and steering the same way as a full roll ends', () => {
+    const flight = newFlightPose()
+    flight.perched = 0
+    for (const bank of [-1.15, -.4, 0, .4, 1.15]) {
+      flight.roll = bank + 2 * Math.PI
+      const before = birdPoseFrom(flight, 0, 3, .1, .5, { ...folded })
+      flight.roll = bank
+      const after = birdPoseFrom(flight, 0, 3, .1, .5, { ...folded })
+      expect(before.headYaw).toBeCloseTo(after.headYaw, 12)
+      expect(before.tailTwist).toBeCloseTo(after.tailTwist, 12)
+    }
+  })
+
   it.each(FLIGHT_WORLDS)('flies every bird clear of ground and canopy over Sierra seed %i, revision %i', (seed, revision) => {
     const { flight, home, ground } = skyWorld(seed, revision)
     const plan = planAlpineSky(flight, home)
     expect(plan.paths).toHaveLength(ALPINE_SKY_CAST.length)
     expect(plan.thermals.length).toBeGreaterThan(0)
     const pose = newFlightPose(), before = newFlightPose()
-    const bird = { spread: 0, flex: 0, tuck: 0, flap: 0, dihedral: 0, tail: 0, tailTwist: 0, tailPitch: 0, headYaw: 0, headPitch: 0, legs: 0, grip: 0, level: 0, stride: 0, beak: 0 }
+    const bird = { ...folded }
     plan.paths.forEach((path, index) => {
       const name = ALPINE_SKY_CAST[index].name
       expect(path.period, name).toBeGreaterThan(60)
