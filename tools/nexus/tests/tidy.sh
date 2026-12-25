@@ -26,6 +26,7 @@ echo '{"id": "7", "args": ["abc", "p7", "--", "for n in 1 2; do node pair.mjs ~/
 printf '%s' '{"id": "6", "args": ["abc", "p6", "--", "ls ~/mira-out/\"quot\"*/a.png; ls \"$NEXUS_OUT\"/../'"'bes'"'*"]}' > "$Q/waiting/6.json"
 head -c 40000 "$R/cut.tgz" > "$H/half"; mv "$H/half" "$R/cut.tgz"                            # an archive that is half written
 printf '\0\0\0\0' | dd of="$R/broken.tgz" bs=1 seek=$(($(stat -f %z "$R/broken.tgz") - 8)) conv=notrunc 2>/dev/null  # whole, but its checksum is wrong
+old cut; old broken                                                                         # both were written just now
 echo keep > "$H/elsewhere/file"; ln -s "$H/elsewhere" "$O/inside/there"; pack inside; old inside  # a link in it, also in the archive
 made target; ln -s "$O/target" "$O/a-link"; touch "$O/target/capture.log"
 ln -s "$H/elsewhere/file" "$O/link-in/new"; old link-in                                     # a link that the archive does not have
@@ -106,7 +107,7 @@ ok 'and a young one, two that no branch holds, and what was packed by hand' 'the
 # The limits: ten that nobody names, and so much disk. The oldest go first, and none is stronger than a reason to stay.
 for n in $(seq 12); do M_N[$n]=$(commit "more $n"); built "${M_N[$n]}" 1; touch -t "$(date -v-"$((100 - n))"M +%Y%m%d%H%M)" "$B/${M_N[$n]:0:9}/dist/build.json" "$B/${M_N[$n]:0:9}"; done
 touch -t "$(date -v-20M +%Y%m%d%H%M)" "$B/${YOUNG:0:9}/dist/build.json" "$B/${YOUNG:0:9}"; tidy > "$H/b-ten.txt"
-ok 'of thirteen young ones that nobody names the three oldest go' '! there "${M_N[1]}" && ! there "${M_N[2]}" && ! there "${M_N[3]}" && there "${M_N[4]}" && there "$YOUNG" && grep -q "^removed 3 builds.*within the limits.: 10" "$H/b-ten.txt"'
+ok 'of thirteen young ones that nobody names the three oldest go, and an old one' '! there "${M_N[1]}" && ! there "${M_N[2]}" && ! there "${M_N[3]}" && there "${M_N[4]}" && there "$YOUNG" && grep -q "^removed 4 builds.*within the limits.: 10" "$H/b-ten.txt" && [ ! -e "$B/${SHUT:0:9}" ]'
 echo '{"at": 1, "home": 9, "kinds": {"mira-builds": 9}}' > "$Q/space.json"; touch "$B/${M_N[12]:0:9}/dist/build.json"; tidy > "$H/b-full.txt"
 ok 'while all of them take too much all go that may, but none of the last ten minutes' '! there "${M_N[4]}" && ! there "$YOUNG" && there "${M_N[12]}" && grep -q "^removed 9 builds" "$H/b-full.txt"'
 ok 'and those with a reason to stay do, whatever the limit says' 'there "$IN_LEDGER" && there "$ON_BRANCH" && there "$WHOLE" && there "$OPENED" && there "$LINKED" && there "$TRIED" && there "$LOOSE"'; rm "$Q/space.json"
