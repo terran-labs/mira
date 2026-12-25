@@ -873,7 +873,7 @@ async function saveFiles({ rows, lasting, lastingWhole, closed: places, closedFi
   for (const a of archives) there.add(a)
   // A file may also have been on a release branch that is gone. Only a whole answer from origin can tell.
   if (!lastingWhole) for (const copy of Object.values(index.copies)) for (const f of Object.values(copy.files)) if (f.blob) there.add(f.blob)
-  told.gone.push(...forgetGone(index, (f) => there.has(f.blob ?? f.in)))
+  tellGone(told, forgetGone(index, (f) => there.has(f.blob ?? f.in)))
   for (const row of rows) if (row.path) claim(row, index.copies[row.path])
   save()
   for (const [i, row] of todo.entries()) {
@@ -925,7 +925,8 @@ async function saveFiles({ rows, lasting, lastingWhole, closed: places, closedFi
         const sent = take.length ? await sendTar(scratch, take.map((f) => f.path), `mira-rescue/${archive}`) : { ok: true }
         if (!sent.ok || sent.here !== sent.there) { told.problems.push(`${row.path} was not copied: ${sent.why || 'the copy on Nexus differs from what was sent'}`); continue }
         const manifest = { worktree: row.path, branch: row.branch, head: row.head, at: when.toISOString(), archive: take.length ? archive : null, sha256: sent.here ?? null, files: holds, notYetCopied: left, deleted, skipped }, base = `mira-rescue/${archive}`
-        const written = await run('ssh', [...SSH, `umask 077 && mkdir -p ${dirname(base)} && cat > ${base}.json.part ${take.length ? `&& mv -n ${base}.part ${base} ` : ''}&& mv -n ${base}.json.part ${base}.json`], { input: JSON.stringify(manifest, null, 1) + '\n' })
+        // `mv -n` says nothing when the name is taken, so what is left behind tells.
+        const written = await run('ssh', [...SSH, `umask 077 && mkdir -p ${dirname(base)} && cat > ${base}.json.part ${take.length ? `&& mv -n ${base}.part ${base} ` : ''}&& mv -n ${base}.json.part ${base}.json && [ ! -e ${base}.part ] && [ ! -e ${base}.json.part ]`], { input: JSON.stringify(manifest, null, 1) + '\n' })
         if (written.code) { told.problems.push(`${row.path} was sent but not named on Nexus: ${written.err.split('\n')[0]}`); continue }
         console.log(`copied  ${row.path}  ${take.length} files${left ? `, ${left} left for the next run` : ''}`)
         index.copies[row.path] = { to: `mira-rescue/${name}`, at: left ? null : when.toISOString(), files: holds, deleted }
@@ -950,6 +951,12 @@ function forgetGone(index, there) {
   return gone
 }
 
+/** Says it before the index is saved: a backup that is killed later would leave nobody who knows. */
+function tellGone(told, gone) {
+  for (const g of gone) console.error(`GONE  ${g}, is not there any more. It is sent again only if this Mac still has it`)
+  told.gone += gone.length
+}
+
 /** What a row says of its files: saved only when every one it keeps is held in its present state. `out` is what a look inside left out. */
 function claim(row, copy, out = {}) {
   const still = (row.own?.files ?? []).filter((f) => !out[f.path] && !isHeld(f, copy?.files[f.path])).length
@@ -963,12 +970,10 @@ async function backup(found, main, index, save, told) {
   if (!/^drwx------[ @.]/.test(folder)) return told.problems.push(`nothing was copied, because others could read the folder on Nexus: ${folder}`) // a plus sign there is one more rule about who may
   // First of all, so that nothing which fails after this can leave the old word standing.
   // They are named, because this is the last that anyone hears of them if the worktree or branch has gone from this Mac too.
-  told.gone.push(...forgetGone(index, (f) => f.blob || archives.has(f.in)))
+  tellGone(told, forgetGone(index, (f) => f.blob || archives.has(f.in)))
   const bundles = Object.keys(index.bundles).filter((h) => !archives.has(index.bundles[h].to.replace('mira-rescue/', '')))
-  for (const head of bundles) {
-    told.gone.push(`the commits up to ${head.slice(0, 9)}, saved in ${index.bundles[head].to}`)
-    delete index.bundles[head]
-  }
+  tellGone(told, bundles.map((head) => `the commits up to ${head.slice(0, 9)}, saved in ${index.bundles[head].to}`))
+  for (const head of bundles) delete index.bundles[head]
   for (const row of found.rows) {
     if (row.path) claim(row, index.copies[row.path])
     if (row.bundledTo && !index.bundles[row.head]) Object.assign(row, { bundledTo: null, bundledAt: null })
@@ -1005,7 +1010,7 @@ async function main() {
     process.exitCode = 1
     return
   }
-  const { rows, byRule, problems, allowed, notWorktrees, unreadable, total, read, rested, unseen } = found, told = { problems, leftOut: [], gone: [] }
+  const { rows, byRule, problems, allowed, notWorktrees, unreadable, total, read, rested, unseen } = found, told = { problems, leftOut: [], gone: 0 }
   if (flag('--push') && found.origin) try { problems.push(...await push(rows, main, found)) } catch (e) { problems.push(`pushing stopped: ${e.message}`) }
   if (BACKUP) await backup(found, main, index, save, told)
   save()
@@ -1050,7 +1055,6 @@ async function main() {
     for (const [folder, n] of rows.flatMap((r) => Object.entries(r.skipped?.testOutput ?? {}))) console.log(`    browser test output, not copied: ${n.files} files, ${(n.bytes / MB).toFixed(1)} MB, in ${folder}`)
   }
   for (const u of unreadable) console.error(`NOT READ  ${u.path}: ${u.why}`)
-  for (const g of told.gone) console.error(`GONE  ${g}, is not there any more. It is sent again only if this Mac still has it`)
   for (const l of told.leftOut) console.error(`NOT SAVED  ${l}`)
   for (const p of problems) console.error(`PROBLEM  ${p}`)
 
@@ -1061,7 +1065,7 @@ async function main() {
   const ok = !problems.length
   // A look at one worktree must not replace the record of all of them.
   if ((!only || option('--out')) && !flag('--commits')) writeWhole(file, { version: 1, source: 'local-rescue', at, goodAt: ok ? at : previous?.goodAt ?? null, ok, problem: ok ? null : `${problems.length} problems, the first: ${problems[0]}`, worktrees: total, read, oldestReadAt, notWorktrees, unreadable, closed: byRule, allowed, rows })
-  if (!ok || told.leftOut.length || told.gone.length) process.exitCode = 1
+  if (!ok || told.leftOut.length || told.gone) process.exitCode = 1
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) await main()
