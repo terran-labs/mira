@@ -190,8 +190,10 @@ describe('every vehicle meets a solid plant as a solid thing (#1011)', () => {
   })
 
   for (const subject of plants) {
-    const stuff = stuffOf(subject)
+    // Read inside a test, once: the physics engine is not loaded while the tests are being listed.
+    let made: Stuff | undefined
     for (const kind of KINDS) it(`${kind} driven at ${subject.id} (${subject.how}): stopped by it, not thrown, and backs away`, (ctx) => {
+      const stuff = made ??= stuffOf(subject)
       const free = run(kind)
       const line = free.ahead.clone().sub(free.start).setY(0)
       const reach = line.length()
