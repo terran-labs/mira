@@ -136,7 +136,7 @@ function hide(b: Bones): Hold {
  * the same vertical slice. Follow the stations round the fold. The sculpt
  * samples the paint and then the hold at each point on that ring. */
 function paw(skin: Sculpt, b: Bones, leg: Bones['legs'][number], coat: Paint,
-  thigh: number, shin: number, length: number, width: number, rings: number, compact = false) {
+  thigh: number, shin: number, length: number, width: number, rings: number, shape: 'open' | 'compact' | 'tucked' = 'open') {
   const { spec, upper, lower, cannon, foot, knee, ankle, socket } = leg
   const { hipX, hipY, hipZ, footX, footZ, fore } = spec
   const heel = spec.ankle
@@ -161,7 +161,21 @@ function paw(skin: Sculpt, b: Bones, leg: Bones['legs'][number], coat: Paint,
     [footX + length * .72, heel * .72, footZ, heel * .72, width * .94],
     [footX + length, heel * .45, footZ, heel * .24, width * .36],
   ]
-  const order = compact ? [0,2,3,5,7,8,9,11,12] : sections.map((_,i) => i)
+  if (shape === 'tucked') {
+    // In a crouch the shin folds against the thigh. The skin spans that
+    // fold, then turns back towards the heel as the leg opens.
+    const dx = knee.x - hipX, dy = hipY - ankle.y
+    const fold = (forward: number, drop: number, side: number, h: number, w: number) =>
+      [hipX + dx*forward, hipY - dy*drop, hipZ + sign*thigh*side, thigh*h, thigh*w]
+    sections[0] = fold(.27, -.12, .21, 1.14, .62)
+    sections[1] = fold(.34, .19, .34, 1.11, .65)
+    sections[2] = fold(.41, .46, .42, 1, .61)
+    sections[3] = fold(.43, .67, .44, .89, .56)
+    sections[4] = fold(.36, .87, .41, .64, .49)
+    sections[5] = fold(.23, .98, .37, .44, .42)
+    sections[6] = row(ankle.clone().lerp(calf,.25), out*.48, shin*.77, shin*.91)
+  }
+  const order = shape === 'compact' ? [0,2,3,5,7,8,9,11,12] : sections.map((_,i) => i)
   let ring = 0
   const hold: Hold = {
     root: b.root, bones: [upper, lower, cannon, foot],
@@ -262,26 +276,41 @@ function spring(b: Bones, t: number, look: SmallLook) {
 export function cottontail(ctx: Coat, root: THREE.Group, kit: boolean, legs: readonly LegSpec[], hipHeight: number): SmallAnimal {
   const b = skeleton(root, legs, hipHeight, kit ? {
     spine: [[-.075,.088],[-.027,.105],[.027,.113],[.047,.13],[.065,.15],[.089,.172]],
-    tail: [[-.133,.096],[-.152,.107],[-.169,.125]],
+    tail: [[-.13,.11],[-.145,.119],[-.158,.133]],
     eye: [.116,.191,.065,.0154], nose: [.169,.156], ears: [.074,.236,.028], fold: [.62,.32],
   } : {
     spine: [[-.09,.1],[-.028,.124],[.032,.129],[.061,.139],[.079,.164],[.098,.187]],
-    tail: [[-.155,.107],[-.174,.118],[-.191,.136]],
+    tail: [[-.152,.121],[-.167,.13],[-.18,.144]],
     eye: [.125,.203,.053,.0119], nose: [.19,.164],
     ears: [.082,.239,.023], fold: [.6,.3],
   })
+  // The elbows fold back into the breast. Open the sockets over the fold,
+  // so the coat runs down over it when the rabbit tucks its paws in.
+  for (const { spec, socket, knee } of b.legs) {
+    if (spec.fore) {
+      socket.at.x += .53 * (knee.x - spec.hipX)
+      socket.at.y = .61 * spec.hipY
+      socket.along = .029
+      socket.across = .024
+    } else {
+      socket.at.x += .26 * (knee.x - spec.hipX)
+      socket.at.y = spec.hipY
+      socket.way.set(.11, -.68, .73 * Math.sign(spec.hipZ))
+      socket.across = .04
+    }
+  }
   const holes = sockets(b)
   const skin = new Sculpt(ctx, root, 'Cottontail', false, hide(b))
   const ticked = color(kit ? 0x93735a : 0x836249)
   const rust = color(0xa65e36)
   const [snout] = b.build.nose, [earX,earY,earZ] = b.build.ears
   const [hx,hy] = b.build.spine[0]
-  const loin = b.loin.position.x, breast = b.chest.position.x
+  const loin = b.loin.position.clone(), breast = b.chest.position.clone()
   const tailX = b.build.tail[0][0]
   const coat: Paint = (p,h) => {
     const stripe = (1-smooth(Math.abs(p.z),.004,.036))*smooth(h,.58,.96)
-    const nape = smooth(p.y,.148,.214)*(1-smooth(Math.abs(p.x-.047),.012,.049))
-    const top = mix(mix(ticked,dark,.19*smooth(h,.14,1)+.21*stripe),rust,nape*.78)
+    const nape = smooth(p.y,.134,.225)*(1-smooth(Math.abs(p.x-.048),0,.062))
+    const top = mix(mix(ticked,dark,.19*smooth(h,.14,1)+.21*stripe),rust,nape*.43)
     const bib = (1-smooth(h,-.91,-.38)) * (.72+.2*smooth(p.x,.08,.18))
     const blaze = smooth(p.x,.105,.17)*(1-smooth(Math.abs(h+.24),.1,.58))
     return mix(mix(top, straw, .54*blaze), ivory, bib)
@@ -301,13 +330,20 @@ export function cottontail(ctx: Coat, root: THREE.Group, kit: boolean, legs: rea
     [snout-.004,.163,0,.02,.024],[snout,.164,0,.007,.011]], coat,
     { rings: 18, nearRings: 30, steps: 3, fixedUp: [0,1,0], sockets: holes.all, grain: 3 })
   for (const leg of b.legs) {
-    const fur: Paint = (p,h,f,t) => mix(coat(p,h,f,t), ivory, .62*smooth(t,.22,1))
+    // A folded leg turns through half a circle. Keep the light belly on
+    // the underside, even when the top of a ring turns to face the ground.
+    const fur: Paint = (p,_h,f,t) => {
+      const h = (p.y - leg.spec.hipY) / (leg.spec.fore ? .085 : .096)
+      return mix(coat(p,h,f,t), ivory, .62*smooth(t,.22,1))
+    }
     if (leg.spec.fore) paw(skin,b,leg,fur,.028,kit ? .019 : .016,.035,.015,10)
-    else paw(skin,b,leg,fur,.047,kit ? .021 : .019,kit ? .073 : .09,.018,12)
+    else paw(skin,b,leg,fur,.047,kit ? .021 : .019,kit ? .073 : .09,.018,12,'tucked')
   }
-  skin.over(tailSkin(b)).limb(holes.tail, [[-.161,.11,0,.026,.026],[-.176,.115,0,.034,.033],
-    [-.193,.129,0,.035,.031],[-.205,.146,0,.021,.02],[-.209,.156,0,.004,.005]].map(([x,y,...r]) => [x+tailX+.155,y+hy-.1,...r]),
-    (_p,h) => mix(ivory,ash,.73*smooth(h,-.82,-.13)), {rings: 11, steps: 2, grain: 3})
+  // The tail runs backwards, so the positive side of a ring faces down.
+  skin.over(tailSkin(b)).limb(holes.tail, [[-.004,.002,.021],[-.016,.006,.026],
+    [-.029,.016,.025],[-.038,.029,.015],[-.042,.037,.004]]
+    .map(([x,y,r]) => [tailX+x,b.build.tail[0][1]+y,0,r,.94*r]),
+    (_p,h) => mix(ticked,ivory,smooth(h,-.64,.2)), {rings: 11, steps: 2, grain: 3})
   const pink = color(0xb57b6b)
   const ears = b.ears.map((ear, i) => {
     const length = (snout-earX)*(kit ? .67 : .98)
@@ -324,20 +360,26 @@ export function cottontail(ctx: Coat, root: THREE.Group, kit: boolean, legs: rea
       }, {rings: 12, nearRings: 16, steps: 3, grain: 4})
     return new Chain([ear,tip], joint(tip,'Ear tip',-.01,.52*length),[1.16,.66],[.74,.26])
   })
-  muzzle(ctx,skin,b,holes.eyes,ash,.011,ivory,.07)
+  muzzle(ctx,skin,b,holes.eyes,ash,.011,ivory,.07, p => {
+    const h = (p.y-b.build.eye[1]) / .06
+    return mix(coat(p,h,0,0), straw, .17+.12*h)
+  })
   skin.finish(true, groom(ctx, {
-    hairs: [2700,1610,420,0], length: .009, root: .82, tip: 1.14,
-    thick: p => p.y > earY+.01 ? .82 : p.x > .093 || p.y < .022 ? 0 : p.x < tailX ? 2 : 1,
+    hairs: [1140,630,120,0], length: .005, root: 1.07, tip: 1.16,
+    thick(p) {
+      if (p.x < tailX) return 2
+      if (p.y > earY+.01) return .4
+      if (p.y < .027) return 0
+      if (p.x > .095) return p.y < .18 && p.x < snout-.028 ? .52 : 0
+      return 1-smooth(p.y,.045,.086)
+    },
     lie(p,n,random,along,hair) {
-      if (p.y > earY+.01) {
-        along.set(-.12,.8,-n.z*.56).normalize()
-        return .004
-      }
-      const tail = p.x < tailX
-      along.set(-.74,(tail ? .78 : -.46)+.14*random(),n.z*.25).normalize()
-      hair.shade.multiplyScalar(.67+.62*random())
-      hair.spread = 1.25
-      return (tail ? .012 : kit ? .011 : .008)*(.69+.54*random())
+      const ear = p.y > earY+.01, tail = p.x < tailX
+      along.set(ear ? -.15 : -.82,ear ? 1 : tail ? .72 : -.5,.12*n.z)
+      along.addScaledVector(n,-along.dot(n)).normalize()
+      hair.lift = .62
+      hair.spread = 1.42
+      return (ear ? .0024 : tail || kit ? .006 : .004) * (.78+.34*random())
     },
   }))
   return {
@@ -345,11 +387,20 @@ export function cottontail(ctx: Coat, root: THREE.Group, kit: boolean, legs: rea
     posture(pose,member,look) {
       const upright = Math.max(look.alert,look.play ?? 0)*(1-look.pace)
       sitUp(pose,member,.85*upright,upright,kit ? [.112,.117] : [.13,.136])
-      // The toes trail the heel on takeoff. Keep the planted prints and
-      // return to the planner's trajectory well before the next landing.
-      for (let i=2; i<4; i++) {
+      // The rig tips the long hind toes down as they leave the ground.
+      // Tuck all four paws into the arc between takeoff and first contact.
+      const bound = pose.gait?.bound
+      if (!bound || !look.pace) return
+      const phase = pose.stride - bound.at
+      const flight = (phase - Math.floor(phase)) / bound.span
+      const lift = flight < 1 ? Math.sin(Math.PI * flight) ** 2 * look.pace * member.spec.scale : 0
+      for (let i=0; i<4; i++) {
         const foot = pose.feet[i]
         if (foot.stance) continue
+        const tuck = (i < 2 ? .016 : .028) * lift
+        foot.y += tuck
+        foot.lift += tuck
+        if (i < 2) continue
         const ease = smooth(foot.swing,0,.18)*(1-smooth(foot.swing,.18,.52))
         const reach = ease*look.pace*member.spec.scale*(kit ? .045 : .061)
         foot.x -= pose.hx*reach
@@ -365,8 +416,8 @@ export function cottontail(ctx: Coat, root: THREE.Group, kit: boolean, legs: rea
       const watch = .22+.78*alert
       const flex = gather*(kit ? .76 : 1)
       b.pelvis.position.set(hx+.017*flex,hy-hipHeight+.046*bounce,0)
-      b.loin.position.x = loin-.021*flex
-      b.chest.position.x = breast-.017*flex
+      b.loin.position.set(loin.x-.026*flex,loin.y+.011*flex,0)
+      b.chest.position.set(breast.x-.019*flex,breast.y-.011*flex,0)
       b.pelvis.rotation.z += .11*gather
       b.loin.rotation.z -= .14*gather+.095*dip
       b.chest.rotation.z -= .045*gather+.16*dip
@@ -383,12 +434,12 @@ export function cottontail(ctx: Coat, root: THREE.Group, kit: boolean, legs: rea
           const hop = Math.cos(tau*(stride-.04-(t-at)*1.75))
           out.x = s*(.21+.065*s+.08*Math.sin(.84*at+s)+.32*flick)
           out.y = -.37*s + .46*(gaze?.neck ?? turn) + .38*s*flick
-          out.z = (kit && i===0 ? .74 : .11+.13*s)*(1-.68*listen)*(1-.72*pace)
+          out.z = (kit && i===0 ? .56 : .09+.15*s)*(1-.54*listen)*(1-.56*pace)
             + pace*(.59+.32*hop) + .35*dip + .08*flick + .037*Math.sin(at*2.7+s)
         })
       })
       b.brush.trail(t,.042,(at,out) => {
-        out.z = .2*listen + .22*pace*Math.sin(tau*stride-13*(t-at)) + .08*Math.sin(at*3)
+        out.z = .14*listen - pace*(.17+.21*Math.cos(tau*(stride-.86)-13*(t-at))) + .055*Math.sin(at*3)
       })
     },
   }
@@ -594,14 +645,14 @@ export function chipmunk(ctx: Coat, root: THREE.Group, legs: readonly LegSpec[],
   for (const leg of b.legs) {
     const fur: Paint = (_p,_h,_f,t) => mix(buff,cream,smooth(t,.32,.86))
     if (leg.spec.fore) {
-      paw(skin,b,leg,fur,.011,.0054,.012,.0066,8,true)
+      paw(skin,b,leg,fur,.011,.0054,.012,.0066,8,'compact')
       const {footX:x,footZ:z} = leg.spec
       skin.over(fixed(root,leg.foot))
       for (const finger of [-1,0,1]) {
         skin.tube([[x+.007,.003,z+.0029*finger,.0016],[x+.013,.0022,z+.0034*finger,.00145],
           [x+.017-.002*Math.abs(finger),.0013,z+.0039*finger,.00052]],buff,4,1)
       }
-    } else paw(skin,b,leg,fur,.017,.008,.032,.0077,9,true)
+    } else paw(skin,b,leg,fur,.017,.008,.032,.0077,9,'compact')
   }
   // Ears sweep about one transverse axis, leaving room for the seed
   // and both independent cheek pouches in the family skeleton.
