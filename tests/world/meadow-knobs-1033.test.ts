@@ -9,8 +9,8 @@
  *    collider and the shared material all index by;
  *  - scree that hangs in the air, or that shifts when the scree share is changed.
  *
- * Every Alpine world with lakes throughout gets the knobs, saved and shared ones too (#1054), so
- * there is no older seat to hold in place here.
+ * Every Alpine world with outcrops gets the knobs, saved and shared ones too (#1054), so there is
+ * no older seat to hold in place here. The first basin world's are held in sierra-outcroppings.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { applyPlanet } from '../../src/world/planets'

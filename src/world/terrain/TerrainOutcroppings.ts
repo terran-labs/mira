@@ -304,7 +304,7 @@ export class TerrainOutcroppings implements System {
       // another, whose new boulders could land on a vehicle parked in a saved world (#1169).
       const knobs = variants ? items.filter(it => it.variant) : []
       const walls = variants ? items.filter(it => !it.variant) : items
-      let debris = outsideCliffs(plantTalus(data, this.sampler, variants ? planned.filter(it => !it.variant) : planned), walls, geometries[0], data.size)
+      let debris = outsideCliffs(plantTalus(data, this.sampler, planned), walls, geometries[0], data.size)
       if (variants) {
         debris = outsideCliffs(debris, knobs, variants[0], data.size)
         // A knob's own scree (#1033), kept out of the rock of every wall and knob. It has a drawer

@@ -8,7 +8,8 @@
  *    spanning all 4 quadrants AND the far side / antipode (> 900 m from lake.centre), with zero
  *    floating skirts and zero water/pad/road/animal-home/shelter-mouth/shelter-sightline overlap.
  *  - Spherical horizon + frustum culling actively compacts `mesh.count` well below planet total,
- *    keeping <= 4 draw calls, 1 mobile AirVolume WebGPU pipeline, <= 14k visible tris on Phone
+ *    keeping <= 8 draw calls (four distance batches each for walls and meadow knobs, #1033),
+ *    1 mobile AirVolume WebGPU pipeline, <= 14k visible tris on Phone
  *    Medium, and clean WGSL validation (phone and desktop granite, f32 & f16).
  *  - Far-side solid outcroppings are indexed into `SolidObstacleGrid` for bots & Daydream.
  */
@@ -20,6 +21,7 @@ import { qualityProfile } from '../../src/core/quality'
 import { shaderF16Enabled } from '../../src/core/shaderF16'
 import { updateCurve } from '../../src/world/curve'
 import { applyPlanet } from '../../src/world/planets'
+import { composeBands } from '../../src/world/terrain/alpineCliffs/bands'
 import { nearCavern } from '../../src/world/terrain/caves/cavernLayout'
 import { generateTerrain, terrainChecksum } from '../../src/world/terrain/generate'
 import { distanceToPolylineCapped } from '../../src/world/terrain/raster'
@@ -161,6 +163,16 @@ describe('Sierra spherical full-planet granite outcroppings (#762)', () => {
         }
       }
 
+      // As drawn, a hillside shelf (archetype 2) is a knob: seated as a wall it is the sunk lump of
+      // #1033. A cliff slab never is. The taller hillside kind is a knob only where it stands alone.
+      const pieces = composeBands(sampler, items)
+      expect(pieces.some(p => p.variant === 1)).toBe(true)
+      for (const p of pieces) {
+        const where = `(${p.x.toFixed(0)}, ${p.z.toFixed(0)})`
+        if (p.archetype < 2) expect(p.variant, `wall at ${where}`).toBeUndefined()
+        if (p.archetype === 2) expect(p.variant, `knob at ${where}`).toBe(1)
+      }
+
       // Full-planet spherical distribution: every quadrant and far side (> 900 m) strongly populated.
       for (let q = 0; q < 4; q++) expect(quadrants[q], `quadrant ${q}`).toBeGreaterThanOrEqual(12)
       expect(farSide, 'far-side > 900 m from lake.centre').toBeGreaterThanOrEqual(18)
@@ -200,7 +212,8 @@ describe('Sierra spherical full-planet granite outcroppings (#762)', () => {
       expect(system.stats.visible).toBeGreaterThan(0)
       expect(system.stats.visible).toBeLessThan(Math.floor(system.stats.total * 0.55))
       expect(system.stats.drawCalls).toBeGreaterThan(0)
-      expect(system.stats.drawCalls).toBeLessThanOrEqual(4)
+      // Four distance batches for the walls and four for the meadow knobs' shell (#1033).
+      expect(system.stats.drawCalls).toBeLessThanOrEqual(8)
       expect(system.stats.visibleTriangles).toBeLessThanOrEqual(14_000)
 
       // Antipode pose (~1,024 m across the spherical world): far-side outcroppings come into view!
@@ -219,7 +232,7 @@ describe('Sierra spherical full-planet granite outcroppings (#762)', () => {
       // Uniform shadow flags & single shared material across all archetype meshes.
       const meshes: THREE.InstancedMesh[] = []
       system.group.traverse(o => { if (o instanceof THREE.InstancedMesh) meshes.push(o) })
-      expect(meshes.length).toBeLessThanOrEqual(4)
+      expect(meshes.length).toBeLessThanOrEqual(8)
       for (const m of meshes) {
         expect(m.material).toBe(system.material)
         expect(m.receiveShadow).toBe(true)

@@ -87,7 +87,9 @@ export function plantTalus(data: TerrainData, sampler: HeightSampler, sources: T
     }
     for (const stone of fan) {
       occupied.register({ x: stone.x, z: stone.z, radius: stone.radius * 0.7, clearance: 0, category: 'talus' })
-      out.push(stone)
+      // A meadow knob has scree of its own (#1033). It still takes its turn and holds its ground here:
+      // passed on, its turn would put boulders on open ground below another cliff in a saved world (#1169).
+      if (!source.variant) out.push(stone)
     }
     fans++
   }

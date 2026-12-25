@@ -8,7 +8,7 @@ import { qualityProfile } from '../../src/core/quality'
 import { applyPlanet } from '../../src/world/planets'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { DEFAULT_OUTCROP_RECIPES, plantAlpineOutcroppings } from '../../src/world/terrain/outcropRecipes'
-import { planBands } from '../../src/world/terrain/alpineCliffs/bands'
+import { MAX_PIECES, planBands } from '../../src/world/terrain/alpineCliffs/bands'
 import { buildButtress } from '../../src/world/terrain/alpineCliffs/buttress'
 import { buildKnob } from '../../src/world/terrain/alpineCliffs/meadow'
 import { outsideCliffs, plantTalus, talusCore } from '../../src/world/terrain/graniteBoulders/talus'
@@ -76,7 +76,7 @@ for (const [run, seeds] of [[true, [894493, 373048]], [LONG_SWEEPS, [4, 7, 12345
     const t0 = performance.now()
     // From the whole plan, cliffs left out by #1169 included: planted from the standing ones alone, new
     // boulders appeared on open ground at the foot of cliffs that had none, where someone may be parked.
-    const raw = plantTalus(data, sampler, planned.filter(it => !it.variant))
+    const raw = plantTalus(data, sampler, planned)
     const t1 = performance.now()
     outsideCliffs(outsideCliffs(raw, wallItems, shell, data.size), knobItems, knobShell, data.size)
     const t2 = performance.now()
@@ -129,3 +129,17 @@ for (const [run, seeds] of [[true, [894493, 373048]], [LONG_SWEEPS, [4, 7, 12345
     params.set(qualityProfile.def.id, previous)
   }
 }, 120_000)
+
+// In a world of the first Alpine revision the lone rocks became knobs (#1033), which take no boulders from
+// the walls' supply. Only 24 outcrops get any, so a turn given up there went to a later cliff. What a player
+// would hit: a pile of boulders where they had parked on open ground, after the update (#1169).
+it.each([373048, 853714, 349433, 4242])('gives a first-revision world no boulder it did not have, seed %i', seed => {
+  applyPlanet('alpine', seed, { nameSeed: 1, fresh: true })
+  const data = generateTerrain(seed, { ...currentTerrainSettings(), alpineRevision: 1 })
+  const sampler = new HeightSampler(data)
+  const anchors = plantAlpineOutcroppings(data, sampler)
+  const before = new Set(plantTalus(data, sampler, anchors.slice(0, MAX_PIECES)).map(s => JSON.stringify(s)))
+  const { planned } = planBands(sampler, anchors)
+  expect(planned.some(it => it.variant), 'a world with lone rocks').toBe(true)
+  for (const stone of plantTalus(data, sampler, planned)) expect(before.has(JSON.stringify(stone)), `new boulder at ${stone.x}, ${stone.z}`).toBe(true)
+}, 60_000)
