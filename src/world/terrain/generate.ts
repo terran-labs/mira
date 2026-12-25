@@ -28,6 +28,7 @@ import { playerRiversPass, playerRoadsPass, type PathTuning, type PlayerPaths } 
 import { createPfbmRow, createPperlinRow, fillPperlinRow, hash2, perlin, pfbm, pfbmAtX, phash2, pperlin, pperlinAtX, preparePfbmRow, preparePperlinRow, pridged, ridged, rng, smoothstep, subSeed, type PperlinRow } from './noise'
 import { type LavaFeatures, type Vent, summitLakeDepth, LAKE_DEPTH, lavaPass, ventsPass } from './lava'
 import { forestPass } from './forest'
+import type { ArchSite } from '../arch/contract'
 import { sierraBasinPass } from './glacialBasin'
 import { usesGlacialBasinPasses } from './worldTraits'
 import { cliffShelterPass } from './caves/cliffShelter'
@@ -391,6 +392,11 @@ export interface TerrainData {
    * trial layer is turned up; undefined until then, null on every other world. See fireHistory.ts.
    */
   fireHistory?: FireHistory | null
+  /**
+   * Where the world arch stands (#993), set by ProceduralTerrain while `world.arch` is on and
+   * absent otherwise. Never set by a pass: scenery reserves its ground (sceneryOccupancy.ts).
+   */
+  worldArch?: ArchSite | null
   /** Milliseconds spent in each pass, for profiling. */
   timings: Record<string, number>
 }

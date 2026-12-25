@@ -19,7 +19,9 @@ import type { System } from '../../core/Game'
 import { effectiveFarObjectCap } from '../../core/captureLimits'
 import { resolvedQualityProfile } from '../../core/quality'
 import { retire } from '../../core/retire'
-import { nearestImage, wrapDelta } from '../../../shared/wrap'
+import { nearestImage, wrapCoord, wrapDelta } from '../../../shared/wrap'
+import { inArchClearing } from '../arch/archClearing'
+import type { ArchSite } from '../arch/contract'
 import { horizonState, markStaticCurveTree, overHorizon } from '../curve'
 import { freezeMatrix } from '../staticMatrix'
 import type { TerrainStaticObstacle } from '../Terrain'
@@ -90,6 +92,16 @@ export interface OutcropRecipe {
   plant(data: TerrainData, sampler: HeightSampler): TerrainOutcropping[]
   buildGeometry(archetype: OutcropArchetype, mobile: boolean): THREE.BufferGeometry
   createMaterial(mobile: boolean): OutcropMaterialBundle
+}
+
+/** The outcroppings that stand clear of the world arch's plinth and the corridor through it (#993). */
+export function outsideArchClearing<T extends Pick<TerrainOutcropping, 'x' | 'z' | 'sx' | 'sz' | 'radius'>>(items: T[], site: ArchSite, size: number): T[] {
+  const px = site.pose.p[0], pz = site.pose.p[2]
+  return items.filter(it => {
+    // A cliff wall reaches as far as its longer side; a boulder as far as its radius.
+    const reach = Math.max(it.radius, Math.max(it.sx, it.sz) * 0.56)
+    return !inArchClearing(site, wrapCoord(it.x - px, size), wrapCoord(it.z - pz, size), reach)
+  })
 }
 
 export interface OutcropStats {
@@ -308,7 +320,9 @@ export class TerrainOutcroppings implements System {
     const procedural = !!recipe && usesButtresses(recipe)
     const anchors = recipe ? recipe.plant(data, this.sampler) : []
     yield
-    const items = procedural ? composeBands(this.sampler, anchors) : anchors
+    const composed = procedural ? composeBands(this.sampler, anchors) : anchors
+    // The world arch (#993) keeps its plinth and corridor. Absent while `world.arch` is off: the same list.
+    const items = data.worldArch ? outsideArchClearing(composed, data.worldArch, data.size) : composed
     yield
     const assets = recipe && items.length ? this.ensureRecipeAssets(recipe) : null
     // Planted, then cleared of stones buried in any cliff (#821); survivors keep their poses.
@@ -404,9 +418,9 @@ export class TerrainOutcroppings implements System {
   }
 
   private fallenFromClefts(data: TerrainData): GraniteInstance[] {
-    const trees = forestOccupancy(data), sampler = this.sampler
+    const trees = forestOccupancy(data), sampler = this.sampler, arch = data.worldArch
     return plantFissureDebris(data, sampler, (x, z, r) =>
-      trees.overlaps(x, z, r, 0.3) || !!waterBodyAt(data, x, z, sampler.heightAt(x, z) - 2, 0, 1), fissureDebrisShare.value)
+      (!!arch && inArchClearing(arch, wrapCoord(x - arch.pose.p[0], data.size), wrapCoord(z - arch.pose.p[2], data.size), r)) || trees.overlaps(x, z, r, 0.3) || !!waterBodyAt(data, x, z, sampler.heightAt(x, z) - 2, 0, 1), fissureDebrisShare.value)
   }
 
   /** `fallen`: those of the stones that came from a cleft. */

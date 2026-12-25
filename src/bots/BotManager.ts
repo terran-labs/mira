@@ -25,7 +25,7 @@ import type { RaceState } from '../../shared/protocol'
 import { BotPacer, BudgetHysteresis } from './pacing'
 import { assignTargets, type Candidate } from './tactics'
 import { difficultyScale, PER_PERSON, skill } from './skills'
-import { wrapDistance } from '../../shared/wrap'
+import { wrapDelta, wrapDistance } from '../../shared/wrap'
 import { BOT_TRAITS, cleanBotKind, type BotTraits, type BotVehicleKind } from '../../shared/protocol'
 import type { Personality } from './mind/personality'
 import { ChoreoHandle } from './choreoHandle'
@@ -37,6 +37,8 @@ import { sharkKey } from '../world/water/whaleSharks/WhaleSharks'
 import { anchorOf, newPose } from '../world/water/whaleSharks/pose'
 import { botsCreatureTrips, whaleSharksOn } from '../../shared/whaleSharkParams'
 import { hashString, seededRandom } from './random'
+import { inArchClearing } from '../world/arch/archClearing'
+import type { ArchSite } from '../world/arch/contract'
 import { CreatureEncounter, ENCOUNTER_REACH, type CreatureEncounterSpeaker, type CreatureTarget, type CreatureTowHooks } from './play/CreatureEncounter'
 
 /** The arrival effect (src/vehicles/effects/Materialize.ts), as far as bots use it. */
@@ -788,6 +790,13 @@ export class BotManager implements System {
       if (this.terrain.liquidKindAt?.(x, z) === 'lava') return null
     } else if (!isSafeGround(this.terrain, x, z) || this.terrain.normalAt(x, z, this.spotNormal).y < 0.65) {
       return null
+    }
+    // The world arch (#993) stands on this ground, and its deck is no part of the terrain's height:
+    // a bot set down here would be inside the stone, or in the way of whoever is driving at it.
+    const arch = (this.terrain as BotTerrain & { worldArchSite?(): ArchSite | null }).worldArchSite?.()
+    if (arch) {
+      const { p } = arch.pose, wrap = this.terrain.wrapSize ?? 0
+      if (inArchClearing(arch, wrapDelta(p[0], x, wrap), wrapDelta(p[2], z, wrap))) return null
     }
     const liquid = this.terrain.liquidHeightAt?.(x, z) ?? -Infinity
     const surfaceY = floats ? Math.max(ground, Number.isFinite(liquid) ? liquid : -Infinity) : ground

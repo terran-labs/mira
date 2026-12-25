@@ -1786,6 +1786,15 @@ class Layer {
       if (dz > halfWorld) dz -= worldSize; else if (dz < -halfWorld) dz += worldSize
       if (dx * dx + dz * dz <= spawnRad2) nearSpawns.push(sp)
     }
+    // The world arch's plinth (#993) keeps cover off it exactly as a pad does. Absent while `world.arch` is off.
+    const arch = data.worldArch
+    if (arch) {
+      let dx = cx - arch.pose.p[0]
+      if (dx > halfWorld) dx -= worldSize; else if (dx < -halfWorld) dx += worldSize
+      let dz = cz - arch.pose.p[2]
+      if (dz > halfWorld) dz -= worldSize; else if (dz < -halfWorld) dz += worldSize
+      if (dx * dx + dz * dz <= spawnRad2) nearSpawns.push({ x: arch.pose.p[0], z: arch.pose.p[2] })
+    }
 
     const monument = data.monument
     if (monument) {

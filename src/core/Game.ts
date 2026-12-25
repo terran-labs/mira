@@ -745,6 +745,18 @@ export class Game {
     this.postChain?.invalidateHistory?.()
   }
 
+  /**
+   * Keep temporal post-processing history across a crossing that carried the camera by one rigid
+   * turn while the picture stayed whole (a portal or Farcaster arch whose far side already filled
+   * the view, #1075, #993). Call it after the camera has been carried. When the picture is not
+   * continuous across the crossing, call `invalidatePostHistory` instead.
+   */
+  carryPostHistory(turn: THREE.Matrix4): void {
+    const chain = this.postChain
+    if (chain?.carryHistory) chain.carryHistory(turn)
+    else chain?.invalidateHistory?.()
+  }
+
   async ultrashot(): Promise<HTMLCanvasElement | null> {
     if (this.holdDraws || !this.paused || !this.started || (this.renderer as unknown as GuardedRenderer)._isDeviceLost) return null
     const ratio = this.renderer.getPixelRatio()
@@ -2696,6 +2708,7 @@ export class Game {
     readonly drawnPostTier?: PostTier
     readonly vehicleWarmContext?: object | null
     invalidateHistory?(): void
+    carryHistory?(turn: THREE.Matrix4): void
     restartHistory?(): void
     drawCoveredVehicle?(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera): boolean
     withoutGlass?<T>(draw: () => T): T

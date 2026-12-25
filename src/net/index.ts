@@ -125,7 +125,7 @@ import { nearestImage, wrapCoord, wrapDelta, wrapDistance } from '../../shared/w
 import { flatDistXZ, HUMAN_CLEAR_RADIUS, resolveMaterializationSpot, type MaterializationOccupant, type MaterializationSurface } from '../world/terrain/spawn'
 import { setWaterClock, waterTime } from '../world/water/seaWaves'
 import { RaceBridge, type RaceBots, type RacePresentation } from './races'
-import { RemoteArrivals } from './arrivals'
+import { arrivalTurn, RemoteArrivals } from './arrivals'
 import { TintTransition, type TintPair } from '../vehicles/tints'
 import { onRescue } from '../core/rescueLog'
 import { helloCreatorField } from '../core/creatorKey'
@@ -250,6 +250,30 @@ export interface NetContext {
    * The same safe start search runs round it. Undefined, as it nearly always is, means the pad.
    */
   arrivalStart?(): { position: THREE.Vector3; heading: number } | undefined
+  /**
+   * World arch (#993): true while the player's vehicle is held between worlds. The arrival is
+   * not placed and no position is published until it is released, so a player on the far world
+   * first sees the vehicle as it leaves the arch, moving.
+   */
+  arrivalHeld?(): boolean
+  /**
+   * World arch (#993): true while a driver let go drives on over the far ground before the rest of that
+   * world is built. The others there see them move, though the terrain is not `ready`.
+   */
+  arrivalDrivesOn?(): boolean
+  /**
+   * World arch (#993): a new remote vehicle came while a crossing's picture covers the screen. The
+   * promise settles when the world is shown: until then it is parked, neither drawn nor solid. Null at
+   * any other time, and in a world without the arch.
+   */
+  remoteUnseen?(vehicle: Vehicle): Promise<void> | null
+  /** World arch (#993): true for one that waited so, as it is shown. It was there all along: no arrival cloud. */
+  remoteSeen?(vehicle: Vehicle): boolean
+  /**
+   * World arch (#993): true when a remote vehicle that has just left was driving into this
+   * world's arch. It is removed without the departure effect: it went through a door.
+   */
+  leftByArch?(vehicle: Vehicle): boolean
   /** Snap camera and invalidate temporal history after a local Portal Gun transit (#37). */
   onPortalTransit?(exitRotation: THREE.Quaternion, exitPosition: THREE.Vector3): void
   /** Reset transient vehicle modes (Zorb, wings, flight, heat) before a fresh spawn arrival. */
@@ -436,8 +460,9 @@ export class NetClient implements System {
   readonly remotes = new Map<number, RemotePlayer>()
   /** New remotes are compiled before they show, people first and bots one at a time (arrivals.ts). */
   readonly arrivals = new RemoteArrivals(vehicle => {
+    if (this.ctx.remoteSeen?.(vehicle as Vehicle)) return
     this.ctx.onRemoteVehicleChanged?.(vehicle as Vehicle)
-  })
+  }, undefined, (vehicle, person) => this.ctx.remoteUnseen?.(vehicle as Vehicle) ?? arrivalTurn(vehicle, person))
   readonly players = new Map<number, PlayerInfo>()
   /** public, universe or private (welcome): who may moderate here (shared/moderation.ts). Unknown before welcome. */
   roomKind: RoomKind | null = null
@@ -1562,7 +1587,8 @@ export class NetClient implements System {
     this.cordHint()
     if (!this.connected) return
     if (this.arrivalSpawnNeeded) {
-      if (this.ctx.terrain.ready === false) return
+      // #993: an arch arrival is placed by the arch, on release (ctx.arrivalHeld).
+      if ((this.ctx.terrain.ready === false && !this.ctx.arrivalDrivesOn?.()) || this.ctx.arrivalHeld?.()) return
       this.placeArrivalAfterWelcome()
     }
     if (this.pendingPadStack) {
@@ -2634,11 +2660,32 @@ export class NetClient implements System {
     this.arrivals?.admit(info.id, vehicle, !isBotId(info.id))
     this.uiDirty = true
     // A paced arrival is heard when it is shown, with its cloud.
-    if (!this.arrivals?.isWaiting(info.id)) {
+    // #993: a first state that carries the snap flag came through a door (the world arch),
+    // moving. It is simply there: no arrival cloud and no arrival sound.
+    if (!this.arrivals?.isWaiting(info.id) && !s.teleported) {
       this.ctx.onRemoteArrival?.(vehicle)
       this.ctx.audio?.play('materialize', { x: sx, y: s.p[1], z: sz })
     }
     return r
+  }
+
+  /** World arch (#993): whether the remote player `id`, leaving now, was driving into the arch. Never a bot. */
+  private leftThroughArch(id: number): boolean {
+    if (isBotId(id)) return false
+    const r = this.remotes.get(id)
+    if (!r) return false
+    try { return this.ctx.leftByArch?.(r.vehicle) === true } catch { return false }
+  }
+
+  /**
+   * World arch (#993): publish the player's pose now, ahead of the send timer. The arch calls it
+   * as the vehicle passes the frame, so those left behind last see it in the opening.
+   */
+  announcePose(): void {
+    if (!this.connected || this.heartbeat.paused || this.arrivalSpawnNeeded || this.pendingPadStack) return
+    if (typeof document !== 'undefined' && document.hidden) return
+    this.sendTimer = 0
+    this.sendState()
   }
 
   /** `depart`: leave in the departure effect rather than vanish (one player or bot leaving). */
@@ -3128,7 +3175,7 @@ export class NetClient implements System {
         this.updateBotRole()
         this.applyHostBotOverrides()
         this.bounds.slot = msg.slot
-        if (this.arrivalSpawnNeeded && this.ctx.terrain.ready !== false) this.placeArrivalAfterWelcome()
+        if (this.arrivalSpawnNeeded && this.ctx.terrain.ready !== false && !this.ctx.arrivalHeld?.()) this.placeArrivalAfterWelcome()
         this.everWelcomed = true
         this.resendUnsent()
         // Announce our pose immediately (paused heartbeat if hidden/paused, else live state)
@@ -3173,7 +3220,8 @@ export class NetClient implements System {
         this.botKinds.delete(msg.id)
         this.players.delete(msg.id)
         this.syncBotPlayerCount()
-        this.removeRemote(msg.id, true)
+        // #993: a vehicle that drove into the world arch is gone through it, with no departure effect.
+        this.removeRemote(msg.id, !this.leftThroughArch(msg.id))
         if (this.pendingPadStack?.expected.delete(msg.id)) {
           this.pendingPadStack.seen.delete(msg.id)
           if (this.pendingPadStack.seen.size >= this.pendingPadStack.expected.size) this.finishPadStack()
