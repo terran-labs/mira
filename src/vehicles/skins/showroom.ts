@@ -20,8 +20,8 @@
  * flakes and the flip switched off for the vehicle by a per-object uniform (`VehicleLook.flakes`): with
  * them off the shader computes exactly what tier 2's computes. So at a level that gives the
  * player tier 3, the remote vehicles' tier 2 and the step down to a tier 2 level do not build a
- * second set of every vehicle shader. A session that never reaches tier 3 (a phone below Ultra)
- * keeps tier 2's own materials, without the flake code.
+ * second set of every vehicle shader. A remote vehicle's tier 2 set built before that is made again (`use`).
+ * A session that never reaches tier 3 (a phone below Ultra) keeps tier 2's own materials, without the flake code.
  */
 import * as T from 'three/webgpu'
 import {
@@ -2350,9 +2350,17 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
   }
   /** Wear `tier`'s set from now: its flakes are drawn only when it is tier 3 itself (programTier). */
   const wearing = (tier: number): void => { current = tier; look.flakes = tier === 3 ? 1 : 0 }
+  /** The program tier 2's set was built with (programTier). */
+  let secondProgram = 0
   const use = (tier: ShadingTier): void => {
-    if (tier === current) return
-    let set = tiers[tier]
+    // A remote vehicle's set from before tier 3 was asked for is made again with tier 3's materials,
+    // as every bot made since has. The entry prepares each kind on a parked model, and one still in
+    // the old set would leave the new set's shaders to the first bot that arrives in play (#1217).
+    // It wears tier 2 as the level rises, so this runs under that cover. The player's own set stays:
+    // it is worn again only at a level drop, which may come in play.
+    const outdated = remote && tier === 2 && tiers[2] && secondProgram !== programTier(2) ? tiers[2] : undefined
+    if (tier === current && !outdated) return
+    let set = outdated ? undefined : tiers[tier]
     if (set) for (const e of entries) e.mesh.material = set.get(e.mesh)!
     else {
       // Keyed by source, and apart for meshes that scroll a track per instance (see `scrolls`)
@@ -2444,8 +2452,10 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
         throw error
       }
       set = new Map(entries.map(e => [e.mesh, e.mesh.material as T.Material]))
+      if (outdated) { drop(outdated); lastBoundTier = -1 }
       for (const m of set.values()) built.add(m)
       tiers[tier] = set
+      if (tier === 2) secondProgram = programTier(2)
     }
     wearing(tier)
   }
