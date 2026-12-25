@@ -93,7 +93,8 @@ describe('goat trails', () => {
     // Half the hillside under snow: every point of the ribbon carries the share drawn where it lies.
     const at = (x: number) => x > 0 ? 1 : 0
     const g = ribbon([{ pts: new Float32Array([-2, 0, -1, 0, 1, 0, 2, 0]), wear: 1, half: .2 }], () => 0, undefined, undefined, true, at)
-    expect(Array.from(g.getAttribute('snow').array)).toEqual([0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1])
+    const snow = g.getAttribute('snow')
+    expect(Array.from({ length: snow.count }, (_, i) => snow.getX(i))).toEqual([0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1])
     // The mesh that builds the pipeline at entry has the ribbon's own layout, or the first trail in view builds one there.
     const scene = new THREE.Scene(), trails = new GoatTrails(scene, worlds.get(SEEDS[0])!.sampler, { at, sun: new THREE.Vector3(0, 1, 0) })
     const layout = (geometry: THREE.BufferGeometry) => Object.entries(geometry.attributes).map(([name, a]) => `${name} ${a.itemSize}`).sort()
