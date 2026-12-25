@@ -1346,7 +1346,8 @@ export class Mind {
       const x = wrap ? nearestImage(o.x, here.x, wrap) : o.x, z = wrap ? nearestImage(o.z, here.z, wrap) : o.z
       const r = o.radius + STANDING_MARGIN, dx = x - here.x, dz = z - here.z, apart = dx * dx + dz * dz
       if (apart > (STANDING_REACH + r) * (STANDING_REACH + r)) continue
-      if (here.y < o.topY && apart < o.radius * o.radius) continue
+      const leaving = dx * this.forward.x + dz * this.forward.z < 0
+      if (here.y < o.topY && apart < (leaving ? r * r : o.radius * o.radius)) continue
       if (place) {
         const px = (wrap ? nearestImage(place.x, x, wrap) : place.x) - x, pz = (wrap ? nearestImage(place.z, z, wrap) : place.z) - z
         if (px * px + pz * pz < r * r) continue
