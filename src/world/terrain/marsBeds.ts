@@ -146,11 +146,11 @@ export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: 
           const w = 0.62 * Math.cos(angle) * r, l = Math.sin(angle) * r
           const px = x + (c * w - s * l) / site.sx, pz = z + (s * w + c * l) / site.sz
           const y = base + height * (t + 0.13 * Math.sin(2 * angle + i) - 0.33 * w / span)
-          point(px, k ? y : Math.min(ground(px, pz), base) - height, pz, 0.65 + 0.35 * t, 1)
+          point(px, k ? y : Math.min(ground(px, pz), base) - height, pz, 0.65 + 0.35 * t, 1, 0, k ? 1 : 0)
         }
       }
       point(x, base - height * 1.2, z, 0.6, 0)
-      point(x, base + height * 1.09, z, 1, 1)
+      point(x, base + height * 1.09, z, 1, 1, 0, 1)
       close(first, count)
     }
   } else {
@@ -403,13 +403,13 @@ export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: 
     }
     // Each alcove feeds one or two narrow runs. Four thick slabs lead
     // the fall. Concentrate the splinters around their downhill ends.
-    const count = [25 * falls.length, 4 * falls.length, 6, 0][lod]
+    const count = [15 * falls.length, 4 * falls.length, 3, 0][lod]
     for (let i = 0; i < count; i++) {
       const rand = (key: number) => hash2(i, 800 + key, seed) / 0x100000000
       const fan = i % falls.length
       const { x, z, direction, width } = falls[fan]
       const rank = Math.floor(i / falls.length)
-      const slab = rank < 4, chip = rank >= 11
+      const slab = rank < 4, chip = rank >= 7
       const track = rank === 0 ? 0 : rank === 1 || (rank > 3 && rand(1) < 0.36) ? -1 : 1
       const drift = (unit(180 + fan) - 0.5) * 0.43
       const run = slab ? [0.08, 0.26, 0.32, 0.51][rank] + (rand(2) - 0.5) * 0.08 :
@@ -420,48 +420,61 @@ export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: 
         (chip ? 0.012 + 0.024 * rand(4) ** 2 : 0.038 + 0.05 * rand(4) ** 2) * (1.2 - run * 0.68)
       if (Math.hypot(u, v) + radius * 1.6 > 1.97) continue
       const px = u * height / site.sx, pz = localZ(v)
-      const thickness = summit * Math.min(slab ? 1 - bedHeights[5] : 0.8 / height, radius * (0.62 + 0.55 * rand(5)))
-      const base = Math.max(ground(px, pz), seat(u, v)) - thickness * (0.24 + 0.25 * rand(6))
+      const thickness = summit * Math.min(slab ? 1 - bedHeights[5] : 0.94 / height, radius * (0.83 + 0.42 * rand(5)))
+      const base = Math.max(ground(px, pz), seat(u, v)) - thickness * (0.18 + 0.14 * rand(6))
       const yaw = (rand(7) - 0.5) * 1.83
       const c = Math.cos(yaw), s = Math.sin(yaw)
-      const lean = (rand(8) - 0.5) * 0.54
-      const drag = direction * (0.18 + rand(9) * 0.57)
+      const lean = (rand(8) - 0.5) * 0.36
+      const drag = direction * (0.12 + rand(9) * 0.35)
       const first = vertices.length / 3
-      // Trade the six-sided slab's cap centres and clipped corners for
-      // two partings in the wall's colour. Five rows of four vertices
-      // still make 36 triangles. Only the far corner wears back.
-      const banded = !lod && slab && thickness * site.sy > 0.8
-      const corners = lod === 2 || chip ? 3 : slab && !banded ? 6 : 4
-      const cut = 0.18 + 0.54 * rand(10)
-      const slabPlan = corners === 6 ? [[-1, -1 + cut], [-1 + cut, -1], [1, -0.84], [1, 0.32], [0.54, 1], [-0.91, 1]] :
-        corners === 4 ? [[-1, -0.85], [1, -1], [0.67, 1], [-0.85, 0.64]] : [[-1, -0.74], [1, -0.51], [-0.28, 1]]
-      const depth = 0.48 + 0.33 * rand(11)
-      const levels = banded ? [0, 0.51, 0.62, 0.84, 1] : lod === 2 ? [0.42] : slab && !lod ? [0, 0.87, 1] : [0, 1]
-      for (const h of levels) for (let k = 0; k < corners; k++) {
-        const bevel = h === 1 && (!banded || k === 2)
-        const scale = radius * (1 - (bevel ? 0.08 + rand(12 + k) * 0.17 : 0))
-        const a = (slabPlan[k][0] + 0.21 * (rand(20 + k) - 0.5)) * scale
-        const b = (slabPlan[k][1] + 0.23 * (rand(30 + k) - 0.5)) * depth * scale
-        const dx = c * a - s * b, dz = s * a + c * b
-        const y = base + thickness * (h + (rand(40 + k) - 0.5) * (slab ? 0.11 : 0.42))
-        const light = banded ? (h === 0.51 ? 0.4 : h === 0.84 ? 0.52 : 0.98) : 0.58 + 0.42 * h
+      // A weathered rectangle in the plane of the fallen bed. An inset
+      // shoulder rounds the broken ends and a recessed seam splits some
+      // slabs in two. The lip, seam and crown all tip together.
+      const split = !lod && slab && rank === 1
+      const corners = lod === 2 || chip ? 4 : split ? 8 : slab ? 6 : 5
+      const depth = 0.51 + 0.30 * rand(11)
+      const levels = lod || chip ? [0, 0.91] : !slab ? [0, 0.69, 0.96] :
+        split ? [0, 0.46, 0.55, 0.62, 0.87, 0.98] : [0, 0.53, 0.69, 0.86, 0.98]
+      const seam = 0.52 + 0.12 * rand(55)
+      const start = tau * rand(56)
+      const worn = (v: number) => Math.sign(v) * Math.abs(v) ** 0.63
+      const rim = Array.from({ length: corners }, (_, k) => {
+        const angle = start + (k + 0.22 * (rand(12 + k) - 0.5)) * tau / corners
+        const a = worn(Math.cos(angle)) * (0.83 + 0.16 * rand(20 + k))
+        const b = worn(Math.sin(angle)) * depth * (0.86 + 0.13 * rand(30 + k))
+        return { a, b, nick: rand(40 + k) - 0.5 }
+      })
+      for (const h of levels) for (const { a, b, nick } of rim) {
+        const part = h === 0.55
+        const setback = h > 0.9 ? 0.16 + nick * 0.14 : part ? 0.12 + nick * 0.09 : h === 0 ? -0.09 : 0
+        const scale = radius * (1 - setback)
+        const dx = (c * a - s * b) * scale, dz = (s * a + c * b) * scale
         const bx = px + dx * height / site.sx, bz = pz + localZ(dz)
-        let by = y + (a * lean - dz * drag) * summit
-        if (banded && !h) by = Math.min(by, Math.max(ground(bx, bz), seat(u + dx, v + dz)) - 0.06 * thickness)
-        point(bx, by, bz, light, 1, 0, 0.55 * h)
+        const sand = Math.max(ground(bx, bz), seat(u + dx, v + dz))
+        // The lowest course follows the sand. Its buried cap must not
+        // drag the visible sides' normals down toward the underside.
+        const level = h + (h > 0.4 && h < 0.8 ? seam - 0.55 : 0)
+        const tilt = (a * scale * lean - dz * drag) * summit
+        const y = base + thickness * (level + nick * 0.095) + tilt
+        const by = h ? Math.max(sand + thickness * (0.24 * h), y) : sand - thickness * (0.09 + 0.08 * nick)
+        const stripe = h === 0.53 || h === 0.86 || (h === 0.69 && !slab)
+        if (!h) rimVertices.push(vertices.length / 3)
+        point(bx, by, bz, part ? 0.36 : stripe ? 0.55 : 0.97, h ? 1 : 0.18, 0, h ? 1 : 0)
       }
-      if (banded) {
-        const top = first + 16
+      if (corners === 4) {
+        // The small pieces close across the diagonal, leaving the saved
+        // cap vertices for the split faces on the parent stone.
+        const top = first + corners
         indices.push(first, first + 1, first + 2, first, first + 2, first + 3,
           top, top + 2, top + 1, top, top + 3, top + 2)
         for (let a = first; a < top; a++) {
-          const b = (a - first) % 4 === 3 ? a - 3 : a + 1
+          const b = a === first + 3 ? first : a + 1
           indices.push(a, a + 4, b, b, a + 4, b + 4)
         }
         continue
       }
-      point(px, base - thickness * 0.12, pz, 0.5, 1)
-      point(px, base + thickness * 1.02, pz, 1, 0.65, 0, 0.48)
+      point(px, base - thickness * 0.45, pz, 0.76, 1)
+      point(px, base + thickness * 1.025, pz, 1, 1, 0, 1)
       close(first, corners)
     }
   }
@@ -475,9 +488,10 @@ export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: 
   return g
 }
 
-// A long wall can pull a shared bevel normal upward through the ledge
-// above it. Average just the downward faces there. Classify slopes in
-// metres but leave normals local for OutcropBatch's inverse transpose.
+// Give the underside its own weight even when it meets a much longer
+// wall. At the outer lip a normal taken from the underside alone can
+// point through the bevel. Then the terrain bump gradient divides by a
+// near-zero projected area and lights isolated pixels on the shaded side.
 function shadeOverhangs(g: THREE.BufferGeometry, site: TerrainOutcropping, end: number) {
   const p = g.getAttribute('position'), normal = g.getAttribute('normal'), index = g.index!.array
   const sum = new Map<number, THREE.Vector3>()
@@ -495,8 +509,25 @@ function shadeOverhangs(g: THREE.BufferGeometry, site: TerrainOutcropping, end: 
       else sum.set(v, face.clone())
     }
   }
+  const scale = new THREE.Vector3(site.sx, site.sy, site.sz)
+  for (const n of sum.values()) n.divide(scale).normalize()
+  // Keep the shared normal inside the bevel's visible hemisphere. Only
+  // the bordering faces constrain it. An interior underside stays down.
+  for (let i = 0; i < end; i += 3) {
+    if (!sum.has(index[i]) && !sum.has(index[i + 1]) && !sum.has(index[i + 2])) continue
+    a.fromBufferAttribute(p, index[i])
+    b.fromBufferAttribute(p, index[i + 1])
+    c.fromBufferAttribute(p, index[i + 2])
+    const face = b.sub(a).cross(c.sub(a)).divide(scale).normalize()
+    for (let k = i; k < i + 3; k++) {
+      const n = sum.get(index[k])
+      if (!n) continue
+      const dot = n.dot(face)
+      if (dot < 0.5) n.addScaledVector(face, 0.58 - dot).normalize()
+    }
+  }
   for (const [v, n] of sum) {
-    n.normalize()
+    n.multiply(scale).normalize()
     normal.setXYZ(v, n.x, n.y, n.z)
   }
 }

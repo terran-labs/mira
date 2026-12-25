@@ -258,8 +258,11 @@ export function refreshMarsGround(outcrops: TerrainOutcroppings, ground: THREE.M
         // the angle of repose it cuts a contour across the sand. Keep
         // the dust response on the fan and the exact ground at its toe.
         const sand = bed.getY(i) === 0 && bed.getW(i) === 0 ? bed.getZ(i) : 0
-        const slope = 1 - 0.65 * sand
-        frame.setXYZW(i, normal.getX(i) * slope, normal.getY(i), normal.getZ(i) * slope, 2 * ao + atlas)
+        // Inset normals are normalized for lighting. Double length marks
+        // exposed sandstone for the Mars material, including level tops.
+        const stone = bed.getW(i) === 1 ? 2 : 1
+        const slope = stone * (1 - 0.65 * sand)
+        frame.setXYZW(i, normal.getX(i) * slope, normal.getY(i) * stone, normal.getZ(i) * slope, 2 * ao + atlas)
       }
       mesh.geometry.setAttribute('insetFrame', frame)
     }
