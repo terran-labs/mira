@@ -2,7 +2,7 @@ import * as THREE from 'three/webgpu'
 import { afterEach, describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
 import { FLORA } from '../../src/world/terrain/flora'
-import { GroundCover, MAX_COVER_ROWS, MAX_PLANT_HEIGHT, layerShapes, plantTop, zoneCoverField, zoneCoverShare, zoneTundraShare } from '../../src/world/terrain/groundcover'
+import { GroundCover, coverRockBand, coverRockThreshold, MAX_COVER_ROWS, MAX_PLANT_HEIGHT, layerShapes, plantTop, zoneCoverField, zoneCoverShare, zoneTundraShare } from '../../src/world/terrain/groundcover'
 import { ZONE_BANDS, zoneOf, zoneTop } from '../../src/world/terrain/elevationZones'
 import { sierraPlaytestURL } from '../../src/dev/theLab/alpine/entry'
 import { applyPlanet, applyWorldLink } from '../../src/world/planets'
@@ -10,6 +10,13 @@ import { generateTerrain } from '../../src/world/terrain/generate'
 import { alpineRevision, currentTerrainSettings } from '../../src/world/terrain/settings'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { freshwaterLakesOf } from '../../src/world/terrain/forestLayout'
+import { terrainCavityAO } from '../../shared/previewParams'
+import { seaLevel } from '../../src/world/seaLevel'
+import { zoneTalusAmount, zoneTint } from '../../src/world/terrain/elevationZonesShader'
+import { inlandWaterFor, terrainBlendWidth } from '../../src/world/terrain/material'
+import { pbrRocksActive } from '../../src/world/terrain/pbrTerrainPacks'
+import { terrainRockField } from '../../src/world/terrain/rockCover'
+import { worldSeaKind } from '../../src/world/terrain/settings'
 
 // #762: ferns, low shrubs and litter belong to the glacial Alpine lake only. Every other world
 // keeps exactly the cover it had, and nothing here may stand taller than the cover's cap.
@@ -89,7 +96,10 @@ describe('Alpine lake cover by height zone', () => {
     expect(valley).toBeGreaterThan(0)
   }, 60000)
 
-  it('grows shoreline ferns, sedges, bankSward, and grass relative to body.elevation on elevated rev-2 lakes with zero submersion (#762)', () => {
+  // #762 put ferns, sedges and bank sward round lakes that sit above the sea. #1035 keeps every plant off
+  // ground drawn as stone, so the rim is held where a player would call its absence a bug: a bank drawn
+  // as soil has its plants, and none of them stands on rock. A bank that is rock is bare.
+  it('rims an elevated rev-2 lake with ferns, sedges, bank sward and grass where its bank is soil, never on rock (#762, #1035)', () => {
     try {
       applyPlanet('alpine', 373048, { nameSeed: 1, fresh: true })
       const settings = { ...currentTerrainSettings(), alpineAscent: 1, alpineRelief: 4, alpineRevision: 2, landlocked: 0 }
@@ -100,35 +110,57 @@ describe('Alpine lake cover by height zone', () => {
       const elevated = lakes.find(l => !l.primary && l.elevation > 50 && l.elevation < 130)!
       expect(primary).toBeTruthy()
       expect(elevated).toBeTruthy()
+      const sea = seaLevel()
+      const rock = terrainRockField(data, {
+        pbr: pbrRocksActive(), blend: terrainBlendWidth.value, cavityOn: terrainCavityAO.value > 0.5, useF16: false,
+        shift: { x: 0, y: 0 }, lakes: inlandWaterFor(data, sea, worldSeaKind.value),
+        talus: zoneTalusAmount.value * (0.5 + 0.5 * zoneTint.value),
+      })
+      const soilBelow = coverRockThreshold.value - coverRockBand.value
 
       const scene = new THREE.Scene()
       const camera = new THREE.PerspectiveCamera()
       const cover = new GroundCover(scene, sampler, camera)
       cover.sliceMs = 10_000
+      let soilBanks = 0
       try {
         for (const lake of [primary, elevated]) {
-          // Find a real dry shoreline point just above `lake.elevation`.
-          let sx = lake.x, sz = lake.z, found = false
-          for (let a = 0; a < 32 && !found; a++) {
+          // A dry shoreline point just above the lake, on a bank drawn as soil if the lake has one.
+          let sx = lake.x, sz = lake.z, found = false, soil = false
+          for (let a = 0; a < 32 && !soil; a++) {
             const ang = (a / 32) * Math.PI * 2
             for (let r = 8; r < lake.radius + 16; r += 2) {
               const px = lake.x + Math.cos(ang) * r
               const pz = lake.z + Math.sin(ang) * r
               const h = sampler.heightAt(px, pz)
-              if (h >= lake.elevation + 0.3 && h <= lake.elevation + 2.0) {
-                sx = px; sz = pz; found = true; break
-              }
+              if (h < lake.elevation + 0.3 || h > lake.elevation + 2.0) continue
+              const onSoil = rock(px, h, pz, sea) < soilBelow
+              if (!found || onSoil) { sx = px; sz = pz; found = true; soil = onSoil }
+              if (onSoil) break
             }
           }
           expect(found, `dry shore point on lake ${lake.id}`).toBe(true)
           camera.position.set(sx, lake.elevation + 3, sz)
           for (let step = 0; step < 4; step++) cover.update(0.016)
-          const stats = cover.stats()
-          const byName = new Map(stats.names.map((name, idx) => [name, stats.planted[idx]]))
-          expect(byName.get('edge') ?? 0, `lake ${lake.id} waterline ferns/sedges`).toBeGreaterThan(20)
-          expect(byName.get('bankSward') ?? 0, `lake ${lake.id} bankSward`).toBeGreaterThan(20)
-          expect(byName.get('grass') ?? 0, `lake ${lake.id} grass`).toBeGreaterThan(50)
+          const { layers } = cover as unknown as { layers: { name: string; spec: { growsOnRock?: boolean; motes?: boolean }; activeCount: number; activeSlots: Int32Array; slotOrigin: Float32Array }[] }
+          const planted = new Map<string, number>()
+          let onRock = 0
+          for (const { name, spec, activeCount, activeSlots, slotOrigin } of layers) {
+            planted.set(name, (planted.get(name) ?? 0) + activeCount)
+            if (spec.motes || spec.growsOnRock) continue
+            for (let i = 0; i < activeCount; i++) {
+              const j = activeSlots[i] * 3
+              if (rock(slotOrigin[j], slotOrigin[j + 1], slotOrigin[j + 2], sea) >= coverRockThreshold.value) onRock++
+            }
+          }
+          expect(onRock, `lake ${lake.id}: plants on ground drawn as rock`).toBe(0)
+          if (!soil) continue
+          soilBanks++
+          expect(planted.get('edge') ?? 0, `lake ${lake.id} waterline ferns/sedges`).toBeGreaterThan(0)
+          expect(planted.get('bankSward') ?? 0, `lake ${lake.id} bankSward`).toBeGreaterThan(0)
+          expect(planted.get('grass') ?? 0, `lake ${lake.id} grass`).toBeGreaterThan(0)
         }
+        expect(soilBanks, 'lakes with a soil bank to rim').toBeGreaterThan(0)
       } finally {
         cover.dispose()
       }
@@ -136,4 +168,34 @@ describe('Alpine lake cover by height zone', () => {
       applyPlanet('volcanic', 1, { nameSeed: 0 })
     }
   }, 60_000)
+})
+
+describe('ferns by the Alpine lake (#1007)', () => {
+  const previous = params.snapshot('world')
+  afterEach(() => params.applySnapshot(previous, 'preset'))
+
+  // The bank and the waterline layer drew one fern shape, which held both layers' plant count and
+  // plants: each time one was written the other's ferns vanished, or its old ones came back, so
+  // dark ferns flashed in the meadow while driving.
+  it.each([true, false])('stay as their own layer planted them when another layer is written (one draw: %s)', (merge) => {
+    applyPlanet('alpine', 894493, { fresh: true })
+    const data = generateTerrain(894493, currentTerrainSettings())
+    const camera = new THREE.PerspectiveCamera()
+    camera.position.set(-181, 25.5, -730)
+    const cover = new GroundCover(new THREE.Scene(), new HeightSampler(data), camera, () => 1, null, undefined, merge)
+    try {
+      cover.sliceMs = Infinity
+      cover.update()
+      interface BatchView { drawn: number; originArr: Float32Array; mesh: THREE.Mesh }
+      const layers = (cover as unknown as { layers: { name: string; allBatches: BatchView[]; refreshDrawn(x: number, z: number): void }[] }).layers
+      expect(layers.map((l) => l.name)).toEqual(expect.arrayContaining(['under', 'edge']))
+      for (const layer of layers) {
+        layer.refreshDrawn(camera.position.x, camera.position.z)
+        const drawn = layer.allBatches.map((b) => b.drawn)
+        for (const other of layers) if (other !== layer) other.refreshDrawn(camera.position.x, camera.position.z)
+        expect(layer.allBatches.map((b) => b.drawn), layer.name).toEqual(drawn)
+        for (const b of layer.allBatches) expect(b.mesh.geometry.getAttribute('aOrigin').array === b.originArr, layer.name).toBe(true)
+      }
+    } finally { cover.dispose() }
+  })
 })

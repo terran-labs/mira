@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 
+// Ends a hang; it judges nothing. One of these takes 0.1 s, and 16 s when the machine stalled (#913).
+const timeout = 120_000
 const release = readFileSync(new URL('./release.sh', import.meta.url), 'utf8')
 const hook = release.slice(release.indexOf('# These artifacts describe'))
 for (const failure of ['draft', 'tag']) {
@@ -116,19 +118,23 @@ for (const mode of ['beta', 'staging']) {
         const script = [
           'fail() { echo "$*" >&2; exit 1; }; cleanup() { :; }; STUB="$MIRA_RELEASE_STUB"',
           section(release, 'staging_build_id() {', 'PREV_CURRENT='),
+          section(release, 'machine() {', '\n\n'),
           section(release, 'DEPLOYED=""\nSTAGING_DEPLOYED=', '# Wait for an HTTP server'),
           section(release, '  # --- Staging ----', '  if [ -n "$PROMOTE" ] || [ -n "${MIRA_DIRECT_RELEASE:-}" ]; then'),
           'exit 99',
         ].join('\n')
         const result = spawnSync('/bin/sh', ['-eu', '-c', script], {
-          cwd, encoding: 'utf8', timeout: 10000,
+          cwd, encoding: 'utf8', timeout,
           env: { PATH: process.env.PATH, MIRA_RELEASE_SLOT: '1', MIRA_RELEASE_STUB: '1', MIRA_RELEASE_FORCE_FAIL: failure,
             BETA: mode === 'beta' ? '1' : '', STAGE_ONLY: mode === 'staging' ? '1' : '',
             PROMOTE: '', RESUME: '', DEST: dest, ID: 'candidate', PREV_CURRENT: 'previous',
-            MILESTONE: 'test', COMMIT: 'test', CALVER: 'test', NOTE: 'test' },
+            MILESTONE: 'test', COMMIT: 'test', COMMIT_FULL: 'test', CALVER: 'test', NOTE: 'test' },
         })
         const output = result.stdout + result.stderr
         assert.equal(result.status, failure ? 1 : 0, output)
+        // The status alone hid a script that stopped halfway: on an unset variable the shell on macOS
+        // ends 0 through the exit trap, and the one on Linux ends 2.
+        if (!failure) assert.match(result.stdout, mode === 'beta' ? /^Promote only on the owner's approval/m : /^STAGING OK/m, output)
         // Quiet before the deploy: a builder's capture once shared the machine with the smoke (#832).
         assert.match(result.stdout, /HOLD phase quiet[\s\S]*STUB: .*wrangler deploy --config wrangler.staging.toml/)
         if (failure) assert.match(output, /STUB: rollback staging syn3h-staging to stub-staging-version/)
@@ -139,6 +145,27 @@ for (const mode of ['beta', 'staging']) {
     })
   }
 }
+
+test('a release that stops halfway never ends 0, and one that reaches its end does', () => {
+  // The fault (#1103): the shell on macOS ends 0 through an exit trap when a variable is unset, so
+  // ship.sh reported rc=0 for a release that had died. Runs release.sh's own exit handler and ends.
+  const handler = section(release, 'DEPLOYED=""\nSTAGING_DEPLOYED=', '# Wait for an HTTP server')
+  const run = end => spawnSync('/bin/sh', ['-eu', '-c', `cleanup() { :; }\n${handler}\n${end}`], {
+    encoding: 'utf8', timeout, env: { PATH: process.env.PATH, MILESTONE: 'm', COMMIT: 'c', ID: 'i', N: '7', CALVER: 'v1' },
+  })
+  const died = run('echo "$NEVER_SET"\necho WENT ON')
+  assert.notEqual(died.status, 0, 'an unset variable')
+  assert.match(died.stderr, /NEVER_SET/)
+  assert.doesNotMatch(died.stdout, /WENT ON/)
+  const early = run('exit 0')
+  assert.equal(early.status, 1, 'an exit that is not one of its ends')
+  assert.match(early.stderr, /RELEASE DID NOT FINISH/)
+  // The beta and staging ends run in the cases above; these are the other two.
+  const dry = run('if :; then\n' + section(release, '  echo "DRY RUN OK: ', '# --- Primary public acceptance'))
+  assert.equal(dry.status, 0, dry.stderr)
+  const last = run(section(release, '# Last, so every other step has run'))
+  assert.equal(last.status, 0, last.stderr)
+})
 
 test('staging rollback targets the saved Worker version and verifies the public build', () => {
   const script = [
@@ -155,7 +182,7 @@ test('staging rollback targets the saved Worker version and verifies the public 
     'roll_back_staging',
   ].join('\n')
   const result = spawnSync('/bin/sh', ['-eu', '-c', script], {
-    encoding: 'utf8', timeout: 5000,
+    encoding: 'utf8', timeout,
     env: { PATH: process.env.PATH, STUB: '', WRANGLER: 'wrangler', DEST: '/frozen', N: '42',
       STAGING_PREV_VERSION: 'saved-version', STAGING_LIVE_ID: 'previous', STAGING_RESTORE_URL: 'https://beta.mira.cc/' },
   })
@@ -209,7 +236,7 @@ exit 94
       const body = smokeSections[kind].replaceAll('/tmp/syn3h-domain-check.log', join(dir, 'domain.log'))
       // The callers run the smoke through run_smoke (tools/smoke-run.sh), as the scripts source it.
       const result = spawnSync('/bin/sh', ['-eu', '-c', 'fail() { echo "$*" >&2; exit 1; }; die() { fail "$@"; };\n' + readFileSync(new URL('./smoke-run.sh', import.meta.url), 'utf8') + '\n' + body], {
-        cwd: dir, encoding: 'utf8', timeout: 15000, maxBuffer: 1024 * 1024,
+        cwd: dir, encoding: 'utf8', timeout, maxBuffer: 1024 * 1024,
         env: { ...process.env, PATH: join(dir, 'bin') + ':' + process.env.PATH,
           FIXTURE: dir, CALLS: calls, CASE: scenario, H: host, URL: 'https://example.test/',
           LOG: join(dir, 'same-log'), PROXY_PORT: '12345', MIRA_SHOT_EVIDENCE_DIR: '/must-not-reuse/evidence',
@@ -290,7 +317,7 @@ esac
     writeFileSync(join(dir, 'date'), `#!/bin/sh\ncase "$1" in -u) /bin/date "$@" ;; *) n=$(cat "${dir}/clock" 2>/dev/null || echo 1000); echo $((n + 5)) > "${dir}/clock"; echo $n ;; esac\n`, { mode: 0o755 })
     const script = `${source.slice(start, end + 2)}\nsleep() { :; }\nLOG="${dir}/log"; CALVER=v0.0.0; vantage`
     const started = Date.now()
-    const result = spawnSync('/bin/sh', ['-c', script], { encoding: 'utf8', timeout: 20000, env: { PATH: `${dir}:${process.env.PATH}`, MIRA_VANTAGE_WAIT: wait } })
+    const result = spawnSync('/bin/sh', ['-c', script], { encoding: 'utf8', timeout, env: { PATH: `${dir}:${process.env.PATH}`, MIRA_VANTAGE_WAIT: wait } })
     assert.equal(result.status, 0, result.stderr)
     assert.ok(Date.now() - started < 15000, 'the step returned promptly')
     return result.stdout
@@ -319,7 +346,7 @@ test("the hosted check checks out the release's own checker, and never fails a r
   const dir = mkdtempSync(join(tmpdir(), 'mira-vantage-ref-'))
   try {
     writeFileSync(join(dir, 'gh'), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${dir}/calls"\ncase "$1 $2" in "workflow run") exit 0 ;; "run list") echo 7 ;; "run view") echo "completed success" ;; esac\n`, { mode: 0o755 })
-    const run = (...args) => spawnSync('/bin/sh', [join(process.cwd(), 'tools', 'vantage.sh'), ...args], { encoding: 'utf8', timeout: 60000, env: { PATH: `${dir}:${process.env.PATH}`, HOME: dir, MIRA_VANTAGE_WAIT: '1' } })
+    const run = (...args) => spawnSync('/bin/sh', [join(process.cwd(), 'tools', 'vantage.sh'), ...args], { encoding: 'utf8', timeout, env: { PATH: `${dir}:${process.env.PATH}`, HOME: dir, MIRA_VANTAGE_WAIT: '1' } })
     const ok = run('v26.11.2300')
     assert.equal(ok.status, 0, ok.stderr)
     assert.match(ok.stdout, /VANTAGE: GitHub public check of v26\.11\.2300 from a hosted machine: success/)

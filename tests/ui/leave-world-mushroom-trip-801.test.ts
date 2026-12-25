@@ -1,4 +1,6 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { params } from '../../shared/params'
+import { mushroomTripMax, mushroomTripMin } from '../../shared/previewParams'
 import { Shell } from '../../src/ui/Shell'
 import {
   clearMushroomTrips,
@@ -8,9 +10,17 @@ import {
   triggerMushroomTrip,
 } from '../../src/world/terrain/sanctuaryVisit'
 
+// A one second trip is at full strength at its middle, the 0.5 s stepped below.
+beforeEach(() => {
+  params.set(mushroomTripMin.def.id, 1)
+  params.set(mushroomTripMax.def.id, 1)
+})
+
 afterEach(() => {
   clearMushroomTrips()
   vi.restoreAllMocks()
+  params.set(mushroomTripMin.def.id, mushroomTripMin.def.default)
+  params.set(mushroomTripMax.def.id, mushroomTripMax.def.default)
 })
 
 function makeShellStub() {
@@ -46,7 +56,7 @@ describe('Leave world clears active #801 mushroom trip', () => {
     const handle = 42
     stepMushroomTrip(handle, 0.016, true)
     triggerMushroomTrip(handle)
-    stepMushroomTrip(handle, 0.4, true)
+    stepMushroomTrip(handle, 0.5, true)
     expect(localMushroomTrip.strength).toBeGreaterThan(0.9)
     expect(mushroomTripFor(handle)?.active).toBe(true)
 
@@ -71,7 +81,7 @@ describe('Leave world clears active #801 mushroom trip', () => {
     const handle = 77
     stepMushroomTrip(handle, 0.016, true)
     triggerMushroomTrip(handle)
-    stepMushroomTrip(handle, 0.4, true)
+    stepMushroomTrip(handle, 0.5, true)
     const strengthBefore = localMushroomTrip.strength
     expect(strengthBefore).toBeGreaterThan(0.9)
 

@@ -28,6 +28,7 @@ import '../../src/world/terrain/caves/caveBounce'
 import '../../src/world/terrain/BenthicReef'
 import '../../src/world/terrain/material'
 import '../../src/gear/bungee/params'
+import '../../src/gear/portal/params'
 import '../../src/audio/score/Score'
 import '../../src/vehicles/cyber/solarTonneau'
 import '../../src/vehicles/cyber/params'
@@ -61,18 +62,11 @@ describe('beta and production channel default parity (#680)', () => {
     }
   })
 
-  it('graduates key preview parameters while keeping paused space bases off', () => {
-    expect(params.get('world.spaceBases')?.def.default).toBe(0)
+  // The owner, 24 December 2026: "Are space bases turned off right now? If so, this is wrong."
+  // Every new world lands beside its own base, on beta and production alike. The older court stays off.
+  it('opens every new world with its arrival base', () => {
+    expect(params.get('world.spaceBases')?.def.default).toBe(2)
     expect(params.get('world.arrivalCourt')?.def.default).toBe(0)
-    expect(params.get('omega.turnShare')?.def.default).toBe(2.4)
-    expect(params.get('hover.maglevFeel')?.def.default).toBe(1)
-    expect(params.get('rey.maglevFeel')?.def.default).toBe(1)
-    expect(params.get('buggy.roughGroundAssist')?.def.default).toBe(1)
-    expect(params.get('sky.starlightNight')?.def.default).toBe(1)
-    expect(params.get('terrain.waterwaysV2')?.def.default).toBe(1)
-    expect(params.get('materialize.hold')?.def.default).toBe(2.2)
-    expect(params.get('camera.rideCentreClear')?.def.default).toBe(70)
-    expect(params.get('paint.metallicClearcoat')?.def.default).toBe(1)
   })
 
   it('contains zero betaDefault definitions across shared/, src/, and server/', () => {

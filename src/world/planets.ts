@@ -13,6 +13,7 @@ import { recipeIdForLook } from '../../shared/recipes'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { LINK_VERSION_KEY, currentLinkVersion, linkRowsFor, linkVersionValues, matchingLinkVersion, parseLinkVersion } from '../../shared/worldLinkVersion'
 import { params, type ParamSource, type ParamValue, worldNameSeed, worldSeed } from '../../shared/params'
+import { noteNewerWorld } from '../core/newerLink'
 import { randomNameSeed, seedName, worldName } from './worldName'
 import { wrapHour } from './sky/skyMath'
 import { ISLAND_SIZES, PLANETS, planetById, recipeKeys, type IslandSize, type PlanetRecipe } from './planetRecipes'
@@ -29,7 +30,9 @@ import './water/params'
 import '../fx/params'
 
 const WORLD_LINK_RE = /^([a-z]+)\.(\d+)(?:~(.*))?$/
-const RECIPE_KEYS: readonly string[] = [...recipeKeys]
+// Space bases reset with the recipe: a saved world that has them off must not pass that on to the
+// next world picked in the same visit (#542).
+const RECIPE_KEYS: readonly string[] = [...recipeKeys, 'world.spaceBases']
 const ALPINE_SIERRA_REVISION = ALPINE_SIERRA_SETTINGS['terrain.alpineRevision']
 /** Use the previous biome when selecting a recipe, including after relief slider edits. */
 export function hasAlpineWorldSettings(): boolean {
@@ -37,7 +40,6 @@ export function hasAlpineWorldSettings(): boolean {
     && (currentPlanet().id === 'alpine' || params.get('terrain.alpineAscent')?.value === 1)
 }
 
-/** Use only when an entry creates a world, before it becomes an ordinary versioned link. */
 /**
  * Mark a world code written now with the current link version (#827), when a versioned setting can
  * apply to its biome, so it keeps opening this version's ground. Codes that already carry one are kept.
@@ -48,10 +50,12 @@ export function stampLinkVersion(code: string): string {
   return `${code}${code.includes('~') ? ',' : '~'}${LINK_VERSION_KEY}=${currentLinkVersion()}`
 }
 
+/** Use only when an entry creates a world, before it becomes an ordinary versioned link. */
 export function freshAlpineWorldCode(code: string): string {
-  if (!code.startsWith('alpine.')) return code
-  if (/(?:~|,)terrain\.alpineRevision=/.test(code)) return code
-  return `${code}${code.includes('~') ? ',' : '~'}terrain.alpineRevision=${ALPINE_SIERRA_REVISION}`
+  if (code.startsWith('alpine.') && !/(?:~|,)terrain\.alpineRevision=/.test(code)) {
+    code += (code.includes('~') ? ',' : '~') + `terrain.alpineRevision=${ALPINE_SIERRA_REVISION}`
+  }
+  return stampLinkVersion(code)
 }
 
 /** A fresh seed for a newly picked planet. Not used for generation itself, so Math.random is fine. */
@@ -198,12 +202,30 @@ export function encodeWorld(): string {
   return changed.length ? `${base}~${changed.join(',')}` : base
 }
 
+/**
+ * True when a world link carries a version marker newer than this build's table (#1036): it was
+ * written by a Mira that knows versioned settings this one does not. A link names only what
+ * differs from a fresh world, so this build could not even tell which settings it is missing.
+ */
+export function worldLinkIsNewer(text: string): boolean {
+  const settings = WORLD_LINK_RE.exec(text.trim())?.[3]
+  if (!settings) return false
+  const marker = `${LINK_VERSION_KEY}=`
+  for (const pair of settings.split(',')) {
+    if (pair.startsWith(marker) && parseLinkVersion(pair.slice(marker.length)) > currentLinkVersion()) return true
+  }
+  return false
+}
+
 /** Apply a world link and return the world values it set (its own, the Sierra preset and its versioned settings) for use after session restore. */
 export function applyWorldLink(text: string, source: ParamSource = 'preset'): Record<string, ParamValue> | null {
   const m = WORLD_LINK_RE.exec(text.trim())
   if (!m) return null
   const recipe = planetById(m[1])
   if (!recipe) return null
+  // A link from a newer Mira is not opened on lowered ground (#1036): nothing is applied, and the
+  // update notice offers the reload.
+  if (worldLinkIsNewer(text)) { noteNewerWorld(); return null }
   applyPlanet(recipe.id, Number(m[2]), { source })
   const pairs: [string, ParamValue][] = []
   let alpineSierra = false

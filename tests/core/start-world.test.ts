@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { applyStartWorld, resumesLegacyAlpineHost } from '../../src/core/startWorld'
+import { applyStartWorld, refuseNewerLink, resumesLegacyAlpineHost } from '../../src/core/startWorld'
+import { forgetNewerWorld, newerWorldSeen } from '../../src/core/newerLink'
+import { currentLinkVersion } from '../../shared/worldLinkVersion'
 import { params, voiceVolume, worldNameSeed, worldSeed } from '../../shared/params'
 import type { ResumeSnapshot } from '../../src/core/resume'
 import { applyPlanet, currentPlanet, encodeWorld, freshAlpineWorldCode, planetById } from '../../src/world/planets'
@@ -187,7 +189,8 @@ describe('ordinary Alpine world version', () => {
       expect(params.get('terrain.alpineRelief')?.value).toBe(version ?? 0)
     }
     const twin = freshAlpineWorldCode(`alpine.${seed}~world.nameSeed=91`)
-    expect(twin).toBe(`alpine.${seed}~world.nameSeed=91,terrain.alpineRevision=2`)
+    expect(twin).toContain(`alpine.${seed}~world.nameSeed=91,terrain.alpineRevision=2`)
+    expect(twin.match(/(?:~|,)v=\d+/g)).toHaveLength(1)
     const legacySave = session(seed, { room, world: { 'world.seed': seed, 'terrain.kind': 2, 'terrain.alpineRelief': 0 } })
     applyStartWorld(new URLSearchParams({ room, world: twin }), legacySave)
     expect(worldNameSeed.value).toBe(91)
@@ -259,3 +262,34 @@ describe('the world a tab starts on', () => {
 })
 // An occupied room is never replaced by a newcomer's seed: tests/net/room.test.ts
 // 'adopts the first player world into an empty room only'.
+
+// #1036. The bug: an invite whose world this build cannot open was half followed. The world was
+// dropped, the room was kept, and the guest went in alone on a random world under that room's name.
+describe('a link from a newer Mira than this one', () => {
+  afterEach(() => forgetNewerWorld())
+  const address = (search: string) => {
+    const written: string[] = []
+    return { loc: { href: `https://mira.cc/${search}` }, hist: { state: null, replaceState: (_s: unknown, _t: string, url?: string | URL | null) => { written.push(String(url)) } }, written }
+  }
+
+  it('is set aside whole, room and all, so the page starts as an ordinary visit', () => {
+    const newer = `alpine.373048~v=${currentLinkVersion() + 1}`
+    const search = `?room=friends&world=${encodeURIComponent(newer)}&autoplay=1&gfx=2`
+    const query = new URLSearchParams(search), { loc, hist, written } = address(search)
+    expect(refuseNewerLink(query, loc, hist)).toBe(true)
+    expect(newerWorldSeen()).toBe(true)
+    expect([...query.keys()]).toEqual(['gfx'])
+    expect(written).toEqual(['/?gfx=2'])
+    expect(applyStartWorld(query, none).source).toBe('fresh')
+  })
+
+  it('leaves a link this build can open alone', () => {
+    const search = `?room=friends&world=${encodeURIComponent(`alpine.373048~v=${currentLinkVersion()}`)}`
+    const query = new URLSearchParams(search), { loc, hist, written } = address(search)
+    expect(refuseNewerLink(query, loc, hist)).toBe(false)
+    expect(newerWorldSeen()).toBe(false)
+    expect(query.get('room')).toBe('friends')
+    expect(written).toEqual([])
+    expect(refuseNewerLink(new URLSearchParams('room=friends'), loc, hist)).toBe(false)
+  })
+})

@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { previewFixture } from '../core/previewFixture'
 import { defineParam, params, worldSeed } from '../../shared/params'
-import { PLANETS, applyPlanet, currentPlanet, decodeWorld, encodeWorld, planetName } from '../../src/world/planets'
+import { PLANETS, applyPlanet, currentPlanet, decodeWorld, encodeWorld, planetName, worldLinkIsNewer } from '../../src/world/planets'
+import { forgetNewerWorld, newerWorldSeen } from '../../src/core/newerLink'
+import { currentLinkVersion } from '../../shared/worldLinkVersion'
 import { sharedTerrain } from './sharedTerrain'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings, hasMarsOceans, KIND_VOLCANIC, worldSeaKind } from '../../src/world/terrain/settings'
@@ -211,9 +213,8 @@ describe('compact Sierra Alpine share links (#793, #762)', () => {
     const { ALPINE_SIERRA_SETTINGS } = await import('../../shared/alpineSierra')
     const alpine = PLANETS.find(p => p.id === 'alpine')!
 
-    // An old link opens its old ground (#827). A compact rev-1 share link from v26.12.2011 carries no
-    // link version, so it opens the ground every unversioned link opened on v26.12.2307: these
-    // ground-shaping Sierra values, and every later-versioned setting at its legacy value. That
+    // A compact rev-1 share link from v26.12.2011 carries no link version (#827), so it opens with the
+    // ground-shaping Sierra values of v26.12.2307 and every later row at its legacy value. That
     // ground has the eroded ranges (alpineGeomorph 1) even for links made before #807 shipped,
     // which cannot be told apart: the owner, 23 December 2026, "Open the new eroded ranges".
     const { LINK_VERSIONS } = await import('../../shared/worldLinkVersion')
@@ -226,10 +227,16 @@ describe('compact Sierra Alpine share links (#793, #762)', () => {
     expect(params.get('terrain.alpineRevision')?.value).toBe(1)
     for (const [id, value] of Object.entries(V0_SIERRA_GROUND)) expect(params.get(id)?.value, id).toBe(value)
     for (const row of LINK_VERSIONS) if (!row.recipes || row.recipes.includes('alpine')) expect(params.get(row.id)?.value, row.id).toBe(row.legacy)
-    // A ground-shaping key added to the Sierra stamp without a link version row would move every old link.
+    // A ground-shaping key in the Sierra stamp is one of three things. It was there at version 0. Or it is
+    // a matter of taste, with a row, so older links keep what they had. Or it is an improvement for every
+    // world (the owner, 24 December 2026, worldLinkVersion.ts): then it is the registry's default too, so
+    // an old save that says nothing about it gets it as an old link does. Bug this catches: an improvement
+    // that reaches new worlds and old links but leaves the same world, saved, on the old ground.
     for (const id of Object.keys(ALPINE_SIERRA_SETTINGS)) {
       if (!TERRAIN_PARAM_IDS.has(id) || id === 'terrain.alpineRevision') continue
-      expect(id in V0_SIERRA_GROUND || LINK_VERSIONS.some(row => row.id === id), `${id} needs a LINK_VERSIONS row`).toBe(true)
+      const improvesEveryWorld = params.get(id)?.def.default === ALPINE_SIERRA_SETTINGS[id]
+      expect(id in V0_SIERRA_GROUND || LINK_VERSIONS.some(row => row.id === id) || improvesEveryWorld,
+        `${id}: better ground for every world is also its registry default; a matter of taste needs a LINK_VERSIONS row`).toBe(true)
     }
     // Shared again, it opens the same world.
     const reshared = encodeWorld(), opened = params.snapshot('world')
@@ -324,12 +331,31 @@ describe('world link versions (#827)', () => {
     applyPlanet('volcanic', 1, { source: 'preset' })
   })
 
-  it('reads a marker without treating it as a setting, and keeps an unknown version harmless', () => {
+  it('reads a marker it knows without treating it as a setting', () => {
     applyPlanet('volcanic', 1, { source: 'preset' })
-    expect(decodeWorld('desert.77~v=1')).toBe(true)
+    expect(decodeWorld(`desert.77~v=${currentLinkVersion()}`)).toBe(true)
     expect(currentPlanet().id).toBe('desert')
-    expect(decodeWorld('alpine.373048~terrain.alpineRevision=2,v=999')).toBe(true)
-    expect(params.get('terrain.alpineRevision')?.value).toBe(2)
+    applyPlanet('volcanic', 1, { source: 'preset' })
+  })
+
+  // #1036. The bug: a link written by a newer Mira names settings this build drops or lowers, so it
+  // opened on different ground from the sender's, without a word.
+  it('does not open a link from a newer version, changes nothing and says so', () => {
+    applyPlanet('volcanic', 1, { source: 'preset' })
+    forgetNewerWorld()
+    const before = params.snapshot('world')
+    const newer = `alpine.373048~terrain.alpineRevision=2,v=${currentLinkVersion() + 1}`
+    expect(worldLinkIsNewer(newer)).toBe(true)
+    expect(decodeWorld(newer)).toBe(false)
+    expect(currentPlanet().id).toBe('volcanic')
+    expect(params.snapshot('world')).toEqual(before)
+    expect(newerWorldSeen()).toBe(true)
+    // The marker alone decides: the same link at this build's version opens.
+    forgetNewerWorld()
+    expect(worldLinkIsNewer(`alpine.373048~terrain.alpineRevision=2,v=${currentLinkVersion()}`)).toBe(false)
+    expect(worldLinkIsNewer('alpine.373048')).toBe(false)
+    expect(decodeWorld(`alpine.373048~terrain.alpineRevision=2,v=${currentLinkVersion()}`)).toBe(true)
+    expect(newerWorldSeen()).toBe(false)
     applyPlanet('volcanic', 1, { source: 'preset' })
   })
 

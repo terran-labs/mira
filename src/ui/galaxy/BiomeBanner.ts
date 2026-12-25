@@ -22,6 +22,8 @@ export interface BiomeBannerOptions {
   enter(row: PublicRoomRow): void
   newWorld(recipe: RecipeId): void
   close(): void
+  /** One line about who is there, under the name: the visitor's link asked for them (`?meet=`, world/linkStart.ts). */
+  guest?(recipe: RecipeId): string | undefined
   /** The lobby logo's height on screen in CSS px, so the card's hologram grain matches it (#747). */
   markHeight?(): number | undefined
 }
@@ -86,6 +88,7 @@ export class BiomeBanner {
   private readonly title: HTMLElement
   private readonly facts: HTMLElement
   private readonly story: HTMLElement
+  private readonly guest: HTMLElement
   private readonly scrollBody: HTMLElement
   private fade?: Animation
   private retiring?: HTMLElement
@@ -140,10 +143,11 @@ export class BiomeBanner {
       <div class="biome-pane-content">
         <button type="button" class="card-close" aria-label="Close biome details">${CARD_CLOSE}</button>
         <section class="biome-banner-facts">
-          <div class="biome-banner-title">
-            <span class="biome-banner-title-glyph" aria-hidden="true"></span>
+          <div class="biome-banner-title biome-heading">
+            <span class="biome-heading-glyph" aria-hidden="true"></span>
             <h2 id="biome-banner-title" class="pc-name"></h2>
           </div>
+          <p class="biome-banner-guest" hidden></p>
           <p class="pc-history"></p>
           <dl class="pc-facts"></dl>
         </section>
@@ -165,7 +169,8 @@ export class BiomeBanner {
     this.scrollBody = banner.querySelector('.biome-pane-content')!
     this.title = banner.querySelector('#biome-banner-title')!
     this.facts = banner.querySelector('dl')!
-    this.story = banner.querySelector('.biome-banner-facts p')!
+    this.story = banner.querySelector('.pc-history')!
+    this.guest = banner.querySelector('.biome-banner-guest')!
     this.worldsTitle = banner.querySelector('[data-scroll-header-rule]')!
     this.newWorld = banner.querySelector('.biome-banner-new')!
     this.suggestion = this.newWorld.querySelector('small')!
@@ -275,13 +280,18 @@ export class BiomeBanner {
     const titleGlyph = this.title.previousElementSibling
     if (titleGlyph) titleGlyph.innerHTML = biomeGlyph(recipe)
     this.story.textContent = card?.history ?? ''
+    const guest = this.options.guest?.(recipe)
+    this.guest.textContent = guest ?? ''
+    this.guest.hidden = !guest
     if (card) {
       const [land, sea] = card.swatch
       this.element.style.setProperty('--pc-land', `#${land.toString(16).padStart(6, '0')}`)
       this.element.style.setProperty('--pc-sea', `#${sea.toString(16).padStart(6, '0')}`)
+      this.element.style.setProperty('--pc-hue', `#${card.accent.toString(16).padStart(6, '0')}`)
     }
-    // The world's atmosphere, as its limb shows from space (lobbyLook): it tints the title glyph and
-    // the divider, nothing else (#747). An airless world has none and both stay neutral.
+    // The world's atmosphere, as its limb shows from space (lobbyLook): it tints the divider, nothing
+    // else (#747). An airless world has none and it stays neutral. The heading takes the biome's
+    // colour, as the row icons do (#1031).
     const air = atmosphereTint(recipe)
     if (air) this.element.style.setProperty('--pc-air', air)
     else this.element.style.removeProperty('--pc-air')

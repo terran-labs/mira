@@ -22,6 +22,7 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { limitsTable } from './build-size-check.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const read = path => readFileSync(join(ROOT, path), 'utf8')
@@ -98,12 +99,115 @@ export function axisTable(source) {
   ].join('\n')
 }
 
-export const PRESET_ROWS = ['terrain.clipmapSpacing', 'terrain.lodRadius', 'terrain.lodMaxStep', 'terrain.microDisplacementScale', 'terrain.cliffGeologyDetail', 'gfx.shadowQuality', 'gfx.vehicleShading', 'gfx.glassBlur', 'vehicle.detailNear', 'lava.particleBudget', 'thunder.chargeDetail', 'water.seabedLife', 'fauna.range', 'fauna.detail', 'water.mireNightGlow', 'water.rippleSize', 'sky.limbShafts', 'post.clouds', 'weather.cloudShadows', 'post.underwaterFocus', 'post.underwaterFocusScale', 'post.volumetricFog', 'post.volumetricFogSteps', 'post.volumetricFogScale', 'post.froxelSlices', 'light.landShadow', 'sky.atmoRaySteps', 'sky.ionoLayers', 'post.ao', 'post.contact', 'post.bloom', 'post.temporal', 'post.gi']
+/**
+ * What each phone level draws where it starts, from MOBILE_LEVELS and MOBILE_PRESET_OVERRIDES: the
+ * canvas, the share of it the scene is drawn at before upscaling, and the scene's pixels beside Medium's.
+ */
+export function phoneSceneTable(source) {
+  const body = /export const MOBILE_LEVELS[^=]*=\s*\[([\s\S]*?)\n\]/.exec(source)?.[1]
+  const overrides = source.slice(source.indexOf('const MOBILE_PRESET_OVERRIDES'))
+  const rows = [...(body ?? '').matchAll(/\{([^}]*)\}/g)].map(([, f]) => ({
+    name: /name: '([^']*)'/.exec(f)?.[1], ratio: Number(/pixelRatio: ([\d.]+)/.exec(f)?.[1]), tier: /postTier: '(\w+)'/.exec(f)?.[1] }))
+  if (rows.length !== 6 || rows.some(r => !r.name || !r.tier || !(r.ratio > 0))) throw new Error('MOBILE_LEVELS changed shape')
+  const cells = id => {
+    const found = new RegExp(`'${id.replace(/\./g, '\\.')}':\\s*\\[([^\\]]*)\\]`).exec(overrides)?.[1].split(',').map(c => c.trim())
+    if (found?.length !== 6) throw new Error(`${id} does not have six values in MOBILE_PRESET_OVERRIDES`)
+    return found
+  }
+  const scale = cells('post.taauScale'), alone = cells('post.upscaleAlone'), temporal = cells('post.temporal'), on = cells('post.on')
+  const drawn = rows.map((r, i) => {
+    const upscales = on[i] === 'true' && temporal[i] !== 'true' && (r.tier === 'lite' || r.tier === 'full' || (r.tier === 'base' && alone[i] === 'true'))
+    const share = upscales ? Number(scale[i]) : 1
+    if (!(share > 0)) throw new Error(`post.taauScale has no number for ${r.name}`)
+    return { ...r, share, pixels: (r.ratio * share) ** 2 }
+  })
+  return ['| Phone level | Canvas pixel ratio | Scene drawn at, each way | Scene pixels beside Medium |', '|---|---|---|---|',
+    ...drawn.map((r, i) => `| ${i} ${r.name} | ${r.ratio} | ${r.share} | ${(r.pixels / drawn[2].pixels).toFixed(2)} |`)].join('\n')
+}
+
+export const PRESET_ROWS = ['terrain.clipmapSpacing', 'terrain.lodRadius', 'terrain.lodMaxStep', 'terrain.microDisplacementScale', 'terrain.cliffGeologyDetail', 'gfx.shadowQuality', 'gfx.vehicleShading', 'gfx.glassBlur', 'vehicle.detailNear', 'lava.particleBudget', 'thunder.chargeDetail', 'water.seabedLife', 'fauna.range', 'fauna.detail', 'fauna.residentNear', 'fauna.residentMid', 'water.mireNightGlow', 'water.rippleSize', 'water.riverStones', 'sky.limbShafts', 'post.clouds', 'weather.cloudShadows', 'post.underwaterFocus', 'post.underwaterFocusScale', 'post.volumetricFog', 'post.volumetricFogSteps', 'post.volumetricFogScale', 'post.froxelSlices', 'light.landShadow', 'sky.atmoRaySteps', 'sky.ionoLayers', 'post.ao', 'post.contact', 'post.bloom', 'post.temporal', 'post.gi']
+
+/** A whole number constant, `NAME = 5400` or `name: 60_000`, from a source text. */
+function numberIn(source, name, where) {
+  const found = new RegExp(`\\b${name}\\s*[:=]\\s*([\\d_]+)`).exec(source)?.[1]
+  if (!found) throw new Error(`${name} not found in ${where}`)
+  return Number(found.replace(/_/g, ''))
+}
+
+/** The names in `NAME = Object.freeze([...])`, in order. */
+function namesIn(source, name, where) {
+  const body = new RegExp(`\\b${name}\\s*=\\s*Object\\.freeze\\(\\[([^\\]]*)\\]`).exec(source)?.[1]
+  const names = [...(body ?? '').matchAll(/'([^']+)'/g)].map(([, n]) => n)
+  if (!names.length) throw new Error(`${name} not found in ${where}`)
+  return names
+}
+
+/**
+ * The time limits a test run meets (docs/TEST-STANDARD.md), from vite.config.ts and
+ * tools/release-tiers.mjs. Both are read as text, like the quality tables above.
+ */
+export function testLimitsTable(viteConfig, tiers) {
+  const seconds = ms => ms / 1000
+  const tier = name => numberIn(/TIER_TIMEOUT_DEFAULTS = Object\.freeze\(\{([^}]*)\}/.exec(tiers)?.[1] ?? '', name, 'TIER_TIMEOUT_DEFAULTS')
+  return [
+    '| Limit | Seconds | In code |',
+    '|---|---:|---|',
+    `| One test | ${seconds(numberIn(viteConfig, 'testTimeout', 'vite.config.ts'))} | \`testTimeout\`, \`vite.config.ts\` |`,
+    `| One setup or teardown hook | ${seconds(numberIn(viteConfig, 'hookTimeout', 'vite.config.ts'))} | \`hookTimeout\`, \`vite.config.ts\` |`,
+    `| Branch tier, whole job | ${tier('branch')} | \`TIER_TIMEOUT_DEFAULTS.branch\` |`,
+    `| Beta tier, whole job | ${tier('beta')} | \`TIER_TIMEOUT_DEFAULTS.beta\` |`,
+    `| Production tier, whole job | ${tier('production')} | \`TIER_TIMEOUT_DEFAULTS.production\` |`,
+    `| Shortest limit the production tier accepts | ${numberIn(tiers, 'MIN_PRODUCTION_TIMEOUT_S', 'tools/release-tiers.mjs')} | \`MIN_PRODUCTION_TIMEOUT_S\` |`,
+    `| Core browser checks, run at the beta cut | ${numberIn(tiers, 'BROWSER_CORE_TIMEOUT_S', 'tools/release-tiers.mjs')} | \`BROWSER_CORE_TIMEOUT_S\` |`,
+    `| Long sweeps (a report, unless \`MIRA_SWEEPS_REQUIRED=1\`) | ${numberIn(tiers, 'SWEEPS_TIMEOUT_S', 'tools/release-tiers.mjs')} | \`SWEEPS_TIMEOUT_S\` |`,
+    `| Cave drive report (a report, never a verdict) | ${numberIn(tiers, 'CAVE_REPORT_TIMEOUT_S', 'tools/release-tiers.mjs')} | \`CAVE_REPORT_TIMEOUT_S\` |`,
+  ].join('\n')
+}
+
+/**
+ * What each release tier requires, and which browser engines each core browser check starts.
+ * `scriptOf(name)` returns a check's source; the engines are read from its launch calls, so the
+ * table cannot name a browser the script does not open, or leave one out.
+ */
+export function releaseChecksTable(tiers, coreNames, scriptOf) {
+  // An engine counts when the script launches it by name, or names it again after importing it
+  // (tests/ui/tap-to-begin.mjs launches through a variable that holds one or the other).
+  const engines = path => {
+    const source = scriptOf(path)
+    const found = ['chromium', 'webkit', 'firefox'].filter(engine =>
+      source.includes(`${engine}.launch(`) || (source.match(new RegExp(`\\b${engine}\\b`, 'g')) ?? []).length > 1)
+    if (!found.length) throw new Error(`${path} launches no browser the table can name`)
+    return found.map(engine => engine === 'chromium' ? 'Chrome' : engine === 'webkit' ? 'WebKit' : 'Firefox').join(' and ')
+  }
+  const tool = name => PRODUCTION_CHECK_TOOLS[name] ?? (() => { throw new Error(`No tool is named for the production check ${name}`) })()
+  return [
+    '| Tier | Required check | Runs | Browsers it starts |',
+    '|---|---|---|---|',
+    ...namesIn(tiers, 'REQUIRED_BETA_CHECKS', 'tools/release-tiers.mjs').map(name => `| Beta | \`${name}\` | | none |`),
+    ...coreNames.map(name => `| Production | \`browser-core\` | \`tests/ui/${name}.mjs\` | ${engines(`tests/ui/${name}.mjs`)} |`),
+    ...namesIn(tiers, 'REQUIRED_PRODUCTION_CHECKS', 'tools/release-tiers.mjs').filter(name => name !== 'browser-core')
+      .map(name => `| Production | \`${name}\` | \`${tool(name)}\` | ${engines(tool(name))} |`),
+  ].join('\n')
+}
+
+/** The script each required production check runs (tools/release-tiers.mjs, runProductionTier). */
+export const PRODUCTION_CHECK_TOOLS = {
+  'gl-error-probe': 'tools/gl-error-probe.mjs',
+  'quality-frame-cost': 'tools/quality-frame-cost.mjs',
+  'vehicle-switch-cost': 'tools/vehicle-switch-cost.mjs',
+  'latency-smoke': 'tools/net-smoke.mjs',
+  'runtime-assets': 'tools/runtime-assets-check.mjs',
+  'reconnect-check': 'tools/reconnect-check.mjs',
+}
 
 const GENERATORS = {
+  testLimits: () => testLimitsTable(read('vite.config.ts'), read('tools/release-tiers.mjs')),
+  releaseChecks: () => releaseChecksTable(read('tools/release-tiers.mjs'), JSON.parse(read('ops/browser-core.json')), read),
+  buildSize: () => limitsTable(),
   levels: () => levelsTable(read('src/core/quality.ts')),
   presets: () => presetsTable(read('src/core/quality.ts'), PRESET_ROWS),
   axis: () => axisTable(read('src/core/quality.ts')),
+  phoneScene: () => phoneSceneTable(read('src/core/quality.ts')),
   terrainRings: () => {
     const radii = arrayLiteral(read('shared/terrainLod.ts'), 'TERRAIN_LOD_RADII')
     if (!radii?.length || radii.some(r => !Number.isInteger(Number(r)))) throw new Error('Missing terrain radius ladder')

@@ -82,14 +82,15 @@ export interface BotMatch {
  *   goto     drive to a point and stay there
  *   stay     brake where it is
  *   avoid    keep away from this vehicle
- *   control  the caller writes the controls each step; returns false when finished
+ *   control  the caller writes the controls each step; returns false when finished. `playful`
+ *            is true while it is bots enjoying themselves together, not work such as a rescue
  */
 export type BrainDirective =
   | { kind: 'follow' | 'chase'; leader: Vehicle; until: number }
   | { kind: 'goto'; x: number; y: number; z: number; radius: number; until: number }
   | { kind: 'stay'; until: number }
   | { kind: 'avoid'; threat: Vehicle; until: number }
-  | { kind: 'control'; step(dt: number, input: InputState): boolean }
+  | { kind: 'control'; step(dt: number, input: InputState): boolean; playful?(): boolean }
 
 export class BotBrain implements System {
   directive: BrainDirective | null = null
@@ -977,7 +978,7 @@ export class BotBrain implements System {
       }
       const dest = this.raceGoal.destination
       if (!this.racing || this.raceDestX !== dest.x || this.raceDestZ !== dest.z) {
-        this.mind.hold(dest, Math.max(1, dest.radius / 2), 125)
+        this.mind.hold(dest, Math.max(1, dest.radius / 2), 125, true)
         this.racing = true
         this.raceDestX = dest.x
         this.raceDestZ = dest.z
@@ -1008,7 +1009,7 @@ export class BotBrain implements System {
           // Someone is in the zone: drive at them to ram them off it (the grapple is gear).
           this.mood = 'chase'; this.moodTime = Math.max(this.moodTime, 1)
         } else if (this.mayContest && this.hillSpell(dt)) {
-          if (this.mind.activity.kind !== 'hold') this.mind.hold(match.zone, match.zone.radius, 120)
+          if (this.mind.activity.kind !== 'hold') this.mind.hold(match.zone, match.zone.radius, 120, true)
           this.mood = 'roam'; this.roam(dt, input, here); return
         }
       } else if (match?.mode === 'tag' && match.it?.body.isValid()) {

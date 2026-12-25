@@ -19,6 +19,7 @@
 import * as THREE from 'three/webgpu'
 import { defineParam, params } from '../../shared/params'
 import { paletteFor } from './terrain/palettes'
+import { dimReference } from './sky/dimLight'
 
 const g = 'Light'
 const c = 'client' as const
@@ -41,6 +42,14 @@ let cachedLook = NaN
 let cachedAlbedoR = 0
 let cachedAlbedoG = 0
 let cachedAlbedoB = 0
+
+/** The reflectance the dim-light rule holds still on a world (sky/dimLight.ts, #1156): its ground's. */
+export function groundReference(look: number): number {
+  const pal = paletteFor(look)
+  const light = albedo.setHex(pal.groundLight, THREE.SRGBColorSpace).toArray() as [number, number, number]
+  const shade = dark.setHex(pal.groundDark, THREE.SRGBColorSpace).toArray() as [number, number, number]
+  return dimReference(light, shade)
+}
 
 /**
  * Sets `ground` (the hemisphere light's ground colour) from the old value `skyGround` and the
