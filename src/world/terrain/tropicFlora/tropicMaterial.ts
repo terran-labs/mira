@@ -27,7 +27,9 @@ import {
   vec4,
 } from 'three/tsl'
 import type { Node } from 'three/webgpu'
+import { ARCHIPELAGO_LOOK } from '../../../../shared/water/surfBreaks'
 import { applyCurve } from '../../curve'
+import { BarkMaterial, lightBarkAtNight, plantIndirectSpecular } from '../barkGround'
 import { stationaryHistory } from '../chainSlots'
 import { ditherThreshold } from '../conifers/coniferImpostor'
 import { SubsurfaceLighting, subsurfaceU } from '../surfaceLook'
@@ -83,6 +85,10 @@ export const TROPIC_UNIFORMS = {
   lagoonBand: makeFloatUniform(28),
 }
 
+/** Grass throws less of the night's light back up at a trunk than snow or sand does. */
+const GRASS_BOUNCE = 0.6
+/** The same for a leaf seen from its unlit side at night: a crown over the driver was a black lid. Its colour stays its own. */
+const LEAF_BOUNCE = 0.85
 const TROPIC_BOUNCE = vec3(1.0, 0.88, 0.56)
 const TROPIC_SSS_TINT: readonly [number, number, number] = [1.18, 1.05, 0.44]
 
@@ -90,6 +96,8 @@ class TropicBotanicalLighting extends SubsurfaceLighting {
   constructor(
     private readonly leafWeight: Node<'float'>,
     private readonly sheenStrength: number,
+    /** Bark's share of the night (barkGround.ts), on a plant that has any. */
+    private readonly barkNight?: Node<'float'>,
   ) {
     super(leafWeight, TROPIC_SSS_TINT, false)
   }
@@ -108,7 +116,10 @@ class TropicBotanicalLighting extends SubsurfaceLighting {
     ;(reflectedLight.directDiffuse as any).addAssign(
       (lightColor as any).mul(leaf.mul(nl.add(0.25)).mul(rim3).mul(this.sheenStrength)),
     )
+    if (this.barkNight) lightBarkAtNight(input, this.barkNight)
   }
+
+  override indirectSpecular(builder: THREE.NodeBuilder): void { plantIndirectSpecular(this, builder) }
 
   override indirect(builder: THREE.NodeBuilder): void {
     super.indirect(builder)
@@ -131,7 +142,7 @@ class TropicBotanicalLighting extends SubsurfaceLighting {
  * shared by all three tiers.
  */
 export function createTropicLandMaterial(atlas: THREE.Texture, mobile: boolean): THREE.MeshStandardNodeMaterial {
-  const material = new THREE.MeshStandardNodeMaterial({
+  const material = new BarkMaterial({
     vertexColors: true,
     roughness: 0.56,
     metalness: 0.0,
@@ -145,6 +156,9 @@ export function createTropicLandMaterial(atlas: THREE.Texture, mobile: boolean):
 
   const botanics = attribute('botanics', 'vec2')
   const leaf = botanics.x
+  const wood = float(1).sub(leaf)
+  // Its ground is grass: moss at the foot, and brown wood above.
+  material.bark(wood, ARCHIPELAGO_LOOK, TROPIC_UNIFORMS.dusk, { top: 0.15 })
   material.emissiveNode = diffuseColor.rgb.mul(botanics.y).mul(TROPIC_UNIFORMS.dusk.mul(0.9).add(0.2))
   const t = TROPIC_UNIFORMS.time
 
@@ -192,7 +206,7 @@ export function createTropicLandMaterial(atlas: THREE.Texture, mobile: boolean):
     .clamp()
   material.maskShadowNode = shadowOut.lessThanEqual(ditherThreshold())
 
-  material.setupLightingModel = () => new TropicBotanicalLighting(leaf, 0.09)
+  material.setupLightingModel = () => new TropicBotanicalLighting(leaf, 0.09, TROPIC_UNIFORMS.dusk.mul(mix(float(LEAF_BOUNCE), float(GRASS_BOUNCE), wood)))
   ;(material as unknown as { __miraSubsurface?: { grazing: boolean; active: unknown } }).__miraSubsurface = {
     grazing: false,
     active: subsurfaceU,

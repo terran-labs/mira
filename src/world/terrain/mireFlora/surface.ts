@@ -1,13 +1,18 @@
 import * as T from 'three/webgpu'
 import {
   attribute, float, mix, normalViewGeometry, positionWorld, positionViewDirection,
-  sin, smoothstep, texture, uniform, vec3,
+  sin, smoothstep, texture, uniform, varying, vec3, vec4,
 } from 'three/tsl'
 import { applyCurve } from '../../curve'
 import { resolvedQualityProfile } from '../../../core/quality'
+import { MIRE_LOOK } from '../../water/mireGlow'
+import { BarkMaterial } from '../barkGround'
 import { rng } from '../noise'
 
 export const atlasSize = 512
+
+/** A plant's heart on the petals round it at night. */
+const HEART = vec3(1.5, .75, .38)
 
 /** R stores branching vessels, G carries the lit margin and cells, B is bark relief and velvet grain. */
 export function paintVeins(seed: number): T.Texture {
@@ -74,33 +79,44 @@ export function paintVeins(seed: number): T.Texture {
 // vessels. Keeping depth writes avoids sorting overlapping transparent instances.
 export function surface(atlas: T.Texture) {
   const seconds = uniform(0), daylight = uniform(1)
-  const material = new T.MeshStandardNodeMaterial({ side: T.DoubleSide })
+  const material = new BarkMaterial({ side: T.DoubleSide })
   material.name = 'Mire foliage'
   if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'fx'
   const N = normalViewGeometry
   const facing = N.dot(positionViewDirection)
   material.normalNode = N.mul(facing.sign())
-  const rim = facing.abs().saturate().oneMinus().pow(2.3)
+  const rim = facing.abs().min(1).oneMinus().pow(2.3)
   const coord = attribute('tissue', 'vec4')
   const map = texture(atlas, coord.xy)
   const grain = map.b.sub(.5)
   const leaf = coord.z.max(0), bark = coord.z.negate().max(0)
+  // The mesh gives bark its own depth of grain, from .55 up; all of it is wood.
+  material.bark(bark.mul(2).min(1), MIRE_LOOK, daylight.oneMinus())
   const vein = map.r.mul(leaf), edge = map.g.mul(leaf)
   const shimmer = sin(facing.abs().mul(7).add(coord.y.mul(5))).mul(.5).add(.5)
   const pearl = mix(vec3(.09, .93, 1), vec3(1, .25, .64), shimmer)
   const back = smoothstep(-.1, .4, facing.negate())
   const pulse = sin(seconds.mul(1.65).add(positionWorld.x.mul(.43)).add(positionWorld.z.mul(.36)))
     .mul(mix(float(.17), float(.035), daylight)).add(1)
-  const pigment = attribute('pigment', 'vec3'), light = attribute('glow', 'vec3')
-  material.colorNode = pigment.mul(grain.mul(bark.mul(1.25).add(.15)).add(1))
+  // By day all of it glows a little, as it shipped. At night the mesh says what small part keeps its light.
+  const own = attribute('pigment', 'vec4'), light = attribute('glow', 'vec4'), dusk = daylight.oneMinus()
+  const night = light.w.max(0)
+  // The petal's colour, and beside it a vein's light at night: one of the sixteen inputs a pixel shader has, not two.
+  const petal = varying(vec4(own.xyz, light.w.negate().max(0).mul(dusk.mul(15))))
+  material.colorNode = petal.xyz.mul(grain.mul(bark.mul(1.25).add(.15)).add(1))
     .add(pearl.mul(vein.mul(.21)))
   const pad = coord.w.negate().max(0)
   material.roughnessNode = float(.4).add(pad.mul(.42)).add(bark.mul(.26)).add(grain.mul(.17)).sub(vein.mul(.13))
-  const scatter = pearl.mul(rim.mul(.31).add(back.mul(.11)).mul(leaf))
+  // Light through a thin margin is the sun's: none of it is left at night.
+  const scatter = pearl.mul(rim.mul(.31).add(back.mul(.11)).mul(leaf.mul(daylight.mul(.79))))
   const core = facing.abs().pow(3).mul(coord.w.max(0))
-  const lamp = light.mul(core.mul(2.6).add(1)).add(vec3(1, .77, .42).mul(core.pow(2)).mul(.76))
-  const glow = lamp.add(vein.mul(pearl).mul(.47)).add(vec3(.37, 1, .84).mul(edge).mul(1.3))
-  material.emissiveNode = glow.mul(pulse).mul(mix(float(1.32), float(.53), daylight)).add(scatter.mul(mix(float(.48), float(.79), daylight)))
+  // Its own light with its heart's on it, and how much of itself a lamp's shell keeps round the flame.
+  const lamp = varying(vec4(light.xyz.mul(mix(night.mul(1.32), float(.53), daylight)).add(own.xyz.mul(HEART).mul(own.w.mul(dusk))),
+    coord.w.max(0).mul(dusk.mul(-.93)).add(1)))
+  // A vein shines in its petal's own colour. The lit margin and the cells are the day's.
+  const glow = lamp.xyz.mul(core.mul(2.6).add(lamp.w)).add(vec3(1, .77, .42).mul(core.pow(2).mul(daylight.mul(-.6).add(1))))
+    .add(vein.mul(pearl.mul(daylight.mul(.25)).add(petal.xyz.mul(petal.w)))).add(vec3(.37, 1, .84).mul(edge.mul(daylight.mul(.69))))
+  material.emissiveNode = glow.mul(pulse).add(scatter)
   applyCurve(material, 'instance')
   return { material, seconds, daylight }
 }

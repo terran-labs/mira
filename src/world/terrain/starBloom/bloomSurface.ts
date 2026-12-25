@@ -1,13 +1,18 @@
 import * as T from 'three/webgpu'
 import {
   attribute, cos, float, mix, normalGeometry, normalize, positionGeometry, positionLocal, positionViewDirection,
-  sin, smoothstep, texture, transformNormalToView, uniform, varying, vec3,
+  sin, smoothstep, texture, transformNormalToView, uniform, varying, vec3, vec4,
 } from 'three/tsl'
+import { MIRE_LOOK } from '../../water/mireGlow'
+import { BarkMaterial } from '../barkGround'
 import { rng } from '../noise'
 import { applyCurve } from '../../curve'
 import { resolvedQualityProfile } from '../../../core/quality'
 
 export const atlasSize = 512
+
+/** The flower's heart on its petals at night. */
+const HEART = vec3(1.5, .75, .38)
 
 /** R stores branching vessels, G carries the lit margin and cells, B is velvet grain. */
 export function paintVeins(seed: number): T.Texture {
@@ -80,7 +85,7 @@ export function bloomSurface(atlas: T.Texture) {
   const flex = motion.z.mul(f)
   const arch = motion.y.mul(f).mul(f.oneMinus()).mul(4)
   const offset = vec3(sin(wave), cos(wave.mul(.73)).mul(.46), cos(wave.mul(1.21))).mul(flex)
-  const material = new T.MeshStandardNodeMaterial({ side: T.DoubleSide })
+  const material = new BarkMaterial({ side: T.DoubleSide })
   material.name = 'Mire star-bloom'
   // Opaque petals take the scene's materialAir fog exactly once, before water.
   if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'fx'
@@ -97,22 +102,29 @@ export function bloomSurface(atlas: T.Texture) {
   material.normalNode = N.mul(facing.sign())
   const rim = facing.abs().saturate().oneMinus().pow(2.3)
   const coord = attribute('vein', 'vec3')
+  const leaf = coord.z.max(0)
+  material.bark(coord.z.negate().max(0), MIRE_LOOK, daylight.oneMinus())
   const map = texture(atlas, coord.xy)
   const grain = map.b.sub(.5)
-  const vein = map.r.mul(coord.z)
-  const edge = map.g.mul(coord.z)
+  const vein = map.r.mul(leaf)
+  const edge = map.g.mul(leaf)
   const shimmer = sin(facing.abs().mul(9).add(coord.y.mul(5))).mul(.5).add(.5)
   const pearl = mix(vec3(.15, .92, 1), vec3(1, .34, .75), shimmer)
   const back = smoothstep(-.1, .4, facing.negate())
   const pulse = sin(seconds.mul(2.8).add(phase).sub(coord.y.mul(5)).add(motion.w.mul(.24))).mul(.26).add(.8)
-  const pigment = attribute('pigment', 'vec3')
-  material.colorNode = pigment.mul(grain.mul(.24).add(1)).add(pearl.mul(vein.mul(.23)))
+  // By day all of it glows a little, as it shipped. At night the mesh says what small part keeps its light.
+  const own = attribute('pigment', 'vec3'), keep = attribute('night', 'vec2'), night = keep.y.max(0), dusk = daylight.oneMinus()
+  const intensity = plant.w.mul(.3).add(1)
+  // The petal's colour, and beside it a vein's light at night: one of the sixteen inputs a pixel shader has, not two.
+  const petal = varying(vec4(own, keep.y.negate().max(0).mul(dusk.mul(14)).mul(intensity)))
+  material.colorNode = petal.xyz.mul(grain.mul(.24).add(1)).add(pearl.mul(vein.mul(.23)))
   material.roughnessNode = float(.44).add(grain.mul(.23)).sub(vein.mul(.15))
-  const scatter = pearl.mul(rim.mul(.29).add(back.mul(.12)).mul(coord.z))
-  const glow = attribute('bloomLight', 'vec3').add(vein.mul(pearl).mul(.57))
-    .add(vec3(.62, 1, .81).mul(edge).mul(1.35))
-  const intensity = mix(float(1.5), float(.55), daylight).mul(plant.w.mul(.3).add(1))
-  material.emissiveNode = glow.mul(pulse).mul(intensity).add(scatter.mul(.73))
+  const scatter = pearl.mul(rim.mul(.29).add(back.mul(.12)).mul(leaf.mul(daylight.mul(.73))))
+  const lamp = varying(vec4(attribute('bloomLight', 'vec3').mul(mix(night.mul(1.5), float(.55), daylight))
+    .add(own.mul(HEART).mul(keep.x.mul(dusk))), daylight.mul(.3135)).mul(intensity))
+  // A vein shines in its petal's own colour. The lit margin and the cells are the day's.
+  const glow = lamp.xyz.add(vein.mul(pearl.mul(lamp.w).add(petal.xyz.mul(petal.w)))).add(vec3(.62, 1, .81).mul(edge.mul(lamp.w.mul(2.3684))))
+  material.emissiveNode = glow.mul(pulse).add(scatter)
   applyCurve(material, 'instance')
   return { material, seconds, daylight }
 }

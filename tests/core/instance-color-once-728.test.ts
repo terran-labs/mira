@@ -11,7 +11,8 @@
  *     references `vInstanceColor` strictly once in `DiffuseColor` (zero on cones, which carry
  *     their own `coneColour` attribute) and at most once in `EmissiveColor`.
  *  2. Across all of `src/`, no TSL material imports `instanceColor` into a `colorNode` or binds
- *     `attribute('instanceColor', ...)`.
+ *     `attribute('instanceColor', ...)`. The files in `READS_INSTANCE_COLOR` may read it, each for
+ *     the reason given there and each held by a compiled check here.
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
@@ -22,6 +23,17 @@ import { LavaBankEmbers } from '../../src/world/terrain/LavaBankEmbers'
 import { createCavernCrystalMaterial } from '../../src/world/terrain/caves/cavernCrystals'
 import { createConeBatch, createConeHaze } from '../../src/vehicles/effects/cones'
 import { createPulseGlowMaterial } from '../../src/gear/pulse'
+import { desertSurface } from '../../src/world/terrain/biomeFlora/biomeFloraMaterial'
+import { grow } from '../../src/world/terrain/biomeFlora/desertSpecies'
+import { buildStages } from '../lib/shaderScope'
+
+/** The files that may import TSL's `instanceColor`. */
+const READS_INSTANCE_COLOR = [
+  // Reads it inside emissiveNode only, which nothing multiplies by it.
+  'world/terrain/caves/cavernCrystals.ts',
+  // Reads it for the light only: a plant with a tint of 1 or more has an open seam (#1117).
+  'world/terrain/biomeFlora/biomeFloraMaterial.ts',
+]
 
 function compileFragmentWgsl(mesh: T.Mesh): string {
   const renderer = new T.WebGPURenderer({ canvas: {} as HTMLCanvasElement })
@@ -142,6 +154,23 @@ describe('instanced material instanceColor applied at most once (#728)', () => {
     }
   })
 
+  // Bug: a Desert plant's tint, or the ground colour of its bark, squared.
+  it('tints a Desert plant once, and not at all in its light', () => {
+    const geo = grow('Sunvault', 2, 802)
+    const { mat } = desertSurface(new T.DataTexture(new Uint8Array(4), 1, 1), false)
+    const mesh = new T.InstancedMesh(geo, mat, 1)
+    mesh.setColorAt(0, new T.Color(1, 1, 1))
+    try {
+      const { fragment } = buildStages(mesh, WGSLNodeBuilder)
+      const diffuse = statementFor(fragment, 'DiffuseColor')
+      expect(countOccurrences(diffuse, 'vInstanceColor'), 'Desert DiffuseColor').toBe(1)
+      expect(countOccurrences(fragment, 'vInstanceColor'), 'the whole fragment stage: its input and the diffuse').toBe(2)
+    } finally {
+      mat.dispose()
+      geo.dispose()
+    }
+  })
+
   it('forbids TSL colorNode double-application of instanceColor across all of src/', () => {
     const srcRoot = new URL('../../src', import.meta.url).pathname
     const offenders: string[] = []
@@ -151,10 +180,8 @@ describe('instanced material instanceColor applied at most once (#728)', () => {
       if (/attribute\s*\(\s*['"]instanceColor['"]/.test(text)) {
         offenders.push(`${rel}: raw attribute('instanceColor') in TSL`)
       }
-      // Only allow importing TSL `instanceColor` in files explicitly verified to use it outside colorNode
-      // (currently cavernCrystals.ts reads it solely inside emissiveNode).
       if (/import\s*\{[^}]*\binstanceColor\b[^}]*\}\s*from\s*['"]three\/tsl['"]/.test(text)) {
-        if (rel !== 'world/terrain/caves/cavernCrystals.ts') {
+        if (!READS_INSTANCE_COLOR.includes(rel)) {
           offenders.push(`${rel}: imports TSL instanceColor (verify it is never multiplied into colorNode)`)
         }
       }
