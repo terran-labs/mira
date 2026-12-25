@@ -18,6 +18,7 @@ export function createGlacialFloraMaterial(atlas: T.Texture) {
   const seconds = uniform(0),
     dusk = uniform(0)
   const material = new T.MeshStandardNodeMaterial({ side: T.DoubleSide })
+  material.userData.foliage = true
   const N = normalViewGeometry
   const facing = N.dot(positionViewDirection)
   material.normalNode = N.mul(facing.sign())

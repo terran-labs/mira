@@ -5,8 +5,8 @@
  * Layout, 1024 x 1024 (the lower half holds the bank shrubs' leaves and alder bark), every tile a power of two and aligned so a plain 2x2 box
  * filter never mixes two tiles in any mip:
  *
- *   [ fir spray   512x256 ][ pine tufts   512x256 ]
- *   [ fir bark 256][pine bark 256][ young spray 512x256 ]
+ *   [ fir spray   512x256 ][ redwood spray + bark ]
+ *   [ fir bark 256][pine bark 256][ young 256][Sierra 256 ]
  *   [ willow leaves 512x256  ][ alder leaves 512x256 ]
  *   [alder bark 256][aspen bark 256][ aspen leaves 512x256 ]
  *
@@ -27,19 +27,21 @@ export const ATLAS_H = 1024
 /** Alpha test shared by the material and the impostor bake. */
 export const CONIFER_ALPHA_CUTOFF = 0.5
 
-export type SprayTile = 'fir' | 'pine' | 'young' | 'willow' | 'alder' | 'aspen'
-export type BarkTile = 'fir' | 'pine' | 'alder' | 'aspen'
+export type SprayTile = 'fir' | 'pine' | 'young' | 'sierra' | 'willow' | 'alder' | 'aspen'
+export type BarkTile = 'redwood' | 'fir' | 'pine' | 'alder' | 'aspen'
 
 interface Rect { x: number; y: number; w: number; h: number }
 const SPRAY: Record<SprayTile, Rect> = {
   fir: { x: 0, y: 0, w: 512, h: 256 },
-  pine: { x: 512, y: 0, w: 512, h: 256 },
-  young: { x: 512, y: 256, w: 512, h: 256 },
+  pine: { x: 512, y: 0, w: 256, h: 256 },
+  young: { x: 512, y: 256, w: 256, h: 256 },
+  sierra: { x: 768, y: 256, w: 256, h: 256 },
   willow: { x: 0, y: 512, w: 512, h: 256 },
   alder: { x: 512, y: 512, w: 512, h: 256 },
   aspen: { x: 512, y: 768, w: 512, h: 256 },
 }
 const BARK: Record<BarkTile, Rect> = {
+  redwood: { x: 768, y: 0, w: 256, h: 256 },
   fir: { x: 0, y: 256, w: 256, h: 256 },
   pine: { x: 256, y: 256, w: 256, h: 256 },
   alder: { x: 0, y: 768, w: 256, h: 256 },
@@ -47,11 +49,16 @@ const BARK: Record<BarkTile, Rect> = {
 }
 /** Texels kept clear around every spray so bilinear taps at the card edge see nothing. */
 const GUTTER = 6
+// Redwood trunks remain large on screen even when the fine grain has
+// shrunk to a few texels. Keep their filtered edges inside the bark.
+const REDWOOD_GUTTER = 20
 
 /** Atlas UV for a point on a spray card: u from root to tip, v across (0.5 is the axis). */
 export function sprayUV(tile: SprayTile, u: number, v: number): [number, number] {
   const r = SPRAY[tile]
-  const x = r.x + GUTTER + u * (r.w - 2 * GUTTER)
+  // The sapling spray is halved along its length, including the gutter.
+  const inset = tile === 'young' ? GUTTER / 2 : GUTTER
+  const x = r.x + inset + u * (r.w - 2 * inset)
   const y = r.y + GUTTER + v * (r.h - 2 * GUTTER)
   return [x / ATLAS_W, y / ATLAS_H]
 }
@@ -61,8 +68,10 @@ export function barkUV(tile: BarkTile, u: number, v: number): [number, number] {
   const r = BARK[tile]
   // Four texels clear of the tile's top and bottom: at a distance, mip sampling at a tile edge
   // otherwise blends in the pale tile below, a light ring where a tall trunk restarts its bark.
-  const x = r.x + 1 + u * (r.w - 2)
-  const y = r.y + 4 + v * (r.h - 8)
+  const gx = tile === 'redwood' ? REDWOOD_GUTTER : 1
+  const gy = tile === 'redwood' ? REDWOOD_GUTTER : 4
+  const x = r.x + gx + u * (r.w - 2 * gx)
+  const y = r.y + gy + v * (r.h - 2 * gy)
   return [x / ATLAS_W, y / ATLAS_H]
 }
 
@@ -103,8 +112,16 @@ class Canvas {
     const maxX = Math.min(clip.x + clip.w - gutter - 1, Math.ceil(Math.max(x0, x1) + pad))
     const minY = Math.max(clip.y + gutter, Math.floor(Math.min(y0, y1) - pad))
     const maxY = Math.min(clip.y + clip.h - gutter - 1, Math.ceil(Math.max(y0, y1) + pad))
+    // A long diagonal needle touches a thin strip of its bounding box.
+    // Bound each scanline by the distance to the infinite line through the stroke.
+    const narrow = Math.abs(dy) > 12 && Math.abs(dx) > 12
+    const slope = narrow ? dx / dy : 0
+    const margin = narrow ? pad * Math.sqrt(1 + slope * slope) : 0
     for (let y = minY; y <= maxY; y++) {
-      for (let x = minX; x <= maxX; x++) {
+      const centre = x0 + (y + 0.5 - y0) * slope
+      const left = narrow ? Math.max(minX, Math.floor(centre - margin)) : minX
+      const right = narrow ? Math.min(maxX, Math.ceil(centre + margin)) : maxX
+      for (let x = left; x <= right; x++) {
         const px = x + 0.5 - x0, py = y + 0.5 - y0
         const t = Math.max(0, Math.min(1, (px * dx + py * dy) / len2))
         const ex = px - t * dx, ey = py - t * dy
@@ -214,42 +231,71 @@ function drawFlatSpray(c: Canvas, tile: Rect, seed: number, opts: {
   for (let x = x0; x < x1; x += 4) c.stroke(tile, x, axisY(x), x + 4, axisY(x + 4), 3.2 * (1 - 0.6 * (x - x0) / length), 3 * (1 - 0.6 * (x + 4 - x0) / length), opts.wood, opts.wood, 0.85)
 }
 
-/**
- * A pine shoot seen side on: a woody twig carrying fascicles of long, thin needles that
- * all sweep forward, thickest round the twig and ragged and spiky at the edge, ending in
- * a dense terminal brush. The outline is made of needle tips, never a smooth lobe, so a
- * card of it reads as a bottle brush and not as a leaf.
- */
-function drawPineTufts(c: Canvas, tile: Rect, seed: number, dark: RGB, mid: RGB, light: RGB, wood: RGB): void {
-  const random = rng(seed)
-  const x0 = tile.x + GUTTER + 2, x1 = tile.x + tile.w - GUTTER - 4
-  const cy = tile.y + tile.h / 2, halfH = tile.h / 2 - GUTTER - 3
-  const length = x1 - x0
-  const axisY = (x: number) => cy + 2 * Math.sin((x - x0) / length * 2.4)
-  // Fascicles from a sixth of the way along; older needles near the base are shorter.
-  const start = x0 + length * 0.14
-  for (let pass = 0; pass < 2; pass++) {
-    for (let x = start; x < x1 - 4; x += pass ? 1.6 : 2.6) {
-      const t = (x - start) / (x1 - start)
-      const reach = halfH * (pass ? 1.15 : 0.85) * (0.55 + 0.45 * Math.sin(Math.PI * Math.min(1, 0.25 + t * 0.85)))
-      for (let k = 0; k < 3; k++) {
-        const side = random() < 0.5 ? -1 : 1
-        // Needles leave the twig at 15 to 50 degrees and sweep forward.
-        const angle = side * (0.26 + random() * 0.6) * (1 - 0.35 * t)
-        const len = reach / Math.max(0.35, Math.sin(Math.abs(angle))) * (0.55 + random() * 0.45) * 0.62
-        const ax = x, ay = axisY(x) + (random() - 0.5) * 2
-        const ex = ax + Math.cos(angle) * len, ey = ay + Math.sin(angle) * len
-        // Inner pass: darker, shaded needles that close the core. Outer pass: lit tips.
-        const shade = pass ? 0.85 + 0.35 * random() : 0.55 + 0.2 * random()
-        const base = scale(mix(dark, mid, random() * 0.5), shade)
-        const tip = scale(mix(mid, light, pass ? 0.4 + 0.6 * random() : 0.2 * random()), shade)
-        c.stroke(tile, ax, ay, ex, ey, pass ? 1.25 : 1.6, 0.6, base, tip)
+/** Five loose fans on either side of a Sierra shoot. Long needles at the centre
+ * of each fan keep pointed tips even when only a few pixels cover the brush. */
+function drawSierraBrush(c: Canvas, tile: Rect): void {
+  const random = rng(7622)
+  const dark = srgb(0x22391b), green = srgb(0x416831), light = srgb(0x72934b)
+  const x = tile.x + GUTTER, y = tile.y + tile.h / 2
+  const length = tile.w - 2 * GUTTER, radius = tile.h / 2 - GUTTER - 2
+  const wood = srgb(0x6b5440)
+  c.stroke(tile, x + 2, y, x + 0.5 * length, y, 5, 2, wood, dark)
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 5; i++) {
+      const t = (i + 0.24 + 0.52 * random()) / 5
+      const angle = (1 - t) * 2.65
+      const root = 0.05 + 0.36 * t + random() * 0.11
+      const reach = 0.96 + 0.04 * random()
+      const shade = 0.79 + 0.36 * random()
+      for (let j = 0; j < 128; j++) {
+        const fan = random() - 0.5
+        const a = angle + fan * 0.52
+        const spread = reach * (0.88 + 0.12 * random() - 0.89 * Math.abs(fan))
+        const end = 0.5 + 0.49 * spread * Math.cos(a) / Math.sqrt(1 - 0.36 * Math.sin(a) ** 2)
+        const tip = y + side * radius * spread * Math.sin(a) / Math.sqrt(1 - 0.36 * Math.cos(a) ** 2)
+        const base = scale(mix(dark, green, random() * 0.52), shade)
+        const sun = scale(mix(green, light, random() * 0.67), shade)
+        const ax = x + length * (root + 0.22 * (random() - 0.3)), ay = y + 28 * (random() - 0.5)
+        c.stroke(tile, ax, ay, x + length * end, tip, 2.2, 0.55, base, sun)
       }
     }
   }
-  // The twig, visible only near the base where the needles have fallen.
-  for (let x = x0; x < x0 + length * 0.3; x += 4) {
-    c.stroke(tile, x, axisY(x), x + 4, axisY(x + 4), 4 - 2 * (x - x0) / length, 4 - 2 * (x + 4 - x0) / length, wood, wood)
+}
+
+// A patch of crumbly soil in the unused corner of the redwood gutter.
+// Four texels separate it from the bark at the closest point.
+export function rootSoilUV(u: number, v: number): [number, number] {
+  return [(BARK.redwood.x + 2 + 12 * u) / ATLAS_W, (BARK.redwood.y + 2 + 12 * v) / ATLAS_H]
+}
+
+// Long, interlaced fibres. Both axes repeat at the UV insets, with a gutter
+// on either side so a mip crossing a sector still sees bark.
+function drawRedwoodBark(c: Canvas, tile: Rect): void {
+  const w = tile.w * c.res, h = tile.h * c.res
+  const heart = srgb(0x402722), crest = srgb(0xa67962), grey = srgb(0x968c81)
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    if (x < 16 * c.res && y < 16 * c.res) {
+      const i = (tile.y * c.res + y) * c.W + tile.x * c.res + x
+      const grit = 0.9 + 0.72 * pperlin((x / c.res - 2) * 0.5, (y / c.res - 2) * 0.5, 1050, 6, 6)
+      c.r[i] = 0.43 * grit; c.g[i] = 0.31 * grit; c.b[i] = 0.22 * grit; c.a[i] = 1
+      continue
+    }
+    const u = ((x + 0.5) / c.res - REDWOOD_GUTTER) / (tile.w - 2 * REDWOOD_GUTTER)
+    const v = ((y + 0.5) / c.res - REDWOOD_GUTTER) / (tile.h - 2 * REDWOOD_GUTTER)
+    // Long sheets of bark split around one another. Pull the finer strands
+    // along the same curves, so a dark fissure survives when grain mips out.
+    const drift = 0.046 * pperlin(u * 5, v * 2, 1044, 5, 2)
+    const fibre = u + drift + 0.008 * pperlin(u * 18, v * 5, 1045, 18, 5)
+    const furrow = pperlin(fibre * 12, v * 2, 1046, 12, 2)
+    const fork = pperlin(fibre * 26, v * 4, 1047, 26, 4)
+    const grain = pperlin(fibre * 94, v * 21, 1048, 94, 21)
+    const split = Math.abs(Math.sin(Math.PI * 11 * fibre + 0.8 * fork))
+    const silver = smoothstep01(-0.12, 0.55, pperlin(fibre * 7, v * 2, 1049, 7, 2))
+    const ridge = smoothstep01(-0.04, 0.87, split + 0.45 * furrow + 0.12 * fork)
+    const col = mix(heart, mix(crest, grey, silver), ridge)
+    const i = (tile.y * c.res + y) * c.W + tile.x * c.res + x
+    const shade = 0.97 + 0.17 * fork + 0.33 * grain
+    c.r[i] = col[0] * shade; c.g[i] = col[1] * shade; c.b[i] = col[2] * shade; c.a[i] = 1
   }
 }
 
@@ -374,12 +420,30 @@ export function coniferAtlasLevels(res = 1): { data: Uint8Array; width: number; 
     envelope: t => Math.min(1, t / 0.32) ** 0.6 * (1 - Math.max(0, (t - 0.45) / 0.55) ** 1.6) * 0.98 + 0.08,
     ...fir, tip: srgb(0x9cc660),
   })
-  drawFlatSpray(c, SPRAY.young, 7622, {
+  drawFlatSpray(c, { ...SPRAY.young, w: 512 }, 7622, {
     needle: 10, needleWidth: 1.2, branchletStep: 11.5, spacing: 1.25,
     envelope: t => Math.min(1, t / 0.25) ** 0.5 * (1 - Math.max(0, (t - 0.5) / 0.5) ** 1.8) + 0.1,
     dark: srgb(0x2b4f2d), mid: srgb(0x447a41), light: srgb(0x66a052), tip: srgb(0x9cc660), wood: srgb(0x6b5440),
   })
-  drawPineTufts(c, SPRAY.pine, 7623, srgb(0x274325), srgb(0x3d6a37), srgb(0x5e8f48), srgb(0x6a4e38))
+  // Use both squares as scratch space for the original sapling spray. Canvas
+  // stores premultiplied colour, so pairs can be averaged in place, left to right.
+  for (const channel of [c.r, c.g, c.b, c.a]) {
+    const width = SPRAY.young.w * res
+    for (let row = 0; row < SPRAY.young.h * res; row++) {
+      const start = (SPRAY.young.y * res + row) * AW + SPRAY.young.x * res
+      for (let i = 0; i < width; i++) channel[start + i] = (channel[start + 2 * i] + channel[start + 2 * i + 1]) / 2
+      channel.fill(0, start + width, start + width * 2)
+    }
+  }
+  drawSierraBrush(c, SPRAY.sierra)
+  // The dormant pine spray slot now houses both redwood tiles.
+  drawFlatSpray(c, SPRAY.pine, 1044, {
+    // Separate the two ranks of needles into combs with clear air between their tips.
+    needle: 6.1, needleWidth: 1.24, branchletStep: 9.6, spacing: 1.18,
+    envelope: t => 0.12 + Math.sin(Math.PI * t ** 0.77) * 0.89,
+    dark: srgb(0x193b30), mid: srgb(0x356943), light: srgb(0x6f984e), tip: srgb(0x93bd64), wood: srgb(0x6e4836),
+  })
+  drawRedwoodBark(c, BARK.redwood)
   // Grey-brown plates with pale ridges, about twice the earlier luminance; the fissures stay dark.
   drawBark(c, BARK.fir, 7624, srgb(0xa58f7c), srgb(0x45322a), 7, 0.3, 0.12)
   // Warm weathered grey-brown plates with a hint of rust: the Sierra pine's long bare trunk
@@ -396,7 +460,9 @@ export function coniferAtlasLevels(res = 1): { data: Uint8Array; width: number; 
 
   // Unpremultiply the composited strokes, then give clear texels the mean foliage colour
   // of their tile so filtering never pulls black into an edge.
-  const tiles = [...Object.values(SPRAY)].map(t => ({ x: t.x * res, y: t.y * res, w: t.w * res, h: t.h * res }))
+  const tiles = Object.values(SPRAY).map(t => ({
+    sapling: t === SPRAY.young, x: t.x * res, y: t.y * res, w: t.w * res, h: t.h * res,
+  }))
   for (const tile of tiles) {
     let sr = 0, sg = 0, sb = 0, sa = 0
     for (let y = tile.y; y < tile.y + tile.h; y++) for (let x = tile.x; x < tile.x + tile.w; x++) {
@@ -444,10 +510,15 @@ export function coniferAtlasLevels(res = 1): { data: Uint8Array; width: number; 
     if (level > 0) tiles.forEach((tile, k) => {
       if (tile.w >> level < 2) return
       const coverage = coverageTable(a, w, tile, level)
-      let lo = 1, hi = 6
+      // The halved sapling can gain coverage as pairs of needles merge. Aim
+      // for the nearest whole texel to its original coverage in either direction.
+      const sapling = tile.sapling
+      const pixels = (tile.w >> level) * (tile.h >> level)
+      const desired = sapling ? Math.round(0.427 * pixels) / pixels : target[k]
+      let lo = sapling ? 0.5 : 1, hi = 6
       for (let it = 0; it < 18; it++) {
         const mid = (lo + hi) / 2
-        if (coverage(mid) < target[k]) lo = mid; else hi = mid
+        if (coverage(mid) < desired) lo = mid; else hi = mid
       }
       const s = 1 << level
       for (let y = tile.y / s; y < (tile.y + tile.h) / s; y++) for (let x = tile.x / s; x < (tile.x + tile.w) / s; x++) gains[y * w + x] = hi

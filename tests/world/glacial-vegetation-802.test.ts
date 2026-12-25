@@ -33,6 +33,7 @@ import { GlacialFlora, glacialFloraViewFor } from '../../src/world/terrain/glaci
 import { heightFog, weatherFog } from '../../src/world/weather/fog'
 import { shaderScopeErrors } from '../lib/shaderScope'
 import { uniform } from 'three/tsl'
+import { spaceBaseBlocker } from './spaceBaseBlocker'
 
 function assertFiniteGeometry(geo: THREE.BufferGeometry, label: string): void {
   const pos = geo.getAttribute('position')
@@ -164,11 +165,7 @@ describe('Live Glacial procedural vegetation (#802)', () => {
         const d = Math.hypot(wrapDelta(p.x, sp.x, size), wrapDelta(p.z, sp.z, size))
         expect(d).toBeGreaterThanOrEqual(GLACIAL_PAD_CLEAR - 1e-3)
       }
-      for (const sb of data.spaceBases ?? []) {
-        const d = Math.hypot(wrapDelta(p.x, sb.x, size), wrapDelta(p.z, sb.z, size))
-        const clear = Math.max(sb.footprintRadius, sb.gradeRadius ?? 0) + GLACIAL_SPACE_BASE_MARGIN
-        expect(d).toBeGreaterThanOrEqual(clear - 1e-3)
-      }
+      expect(spaceBaseBlocker(data.spaceBases, d => wrapDelta(0, d, size))(p.x, p.z, GLACIAL_SPACE_BASE_MARGIN - 1e-3)).toBe(false)
       for (const road of data.roads) {
         const rd = distanceToPolylineCapped(road.points, road.closed, p.x, p.z, GLACIAL_ROAD_CLEAR + 4)
         expect(rd).toBeGreaterThanOrEqual(GLACIAL_ROAD_CLEAR - 1e-3)
@@ -289,6 +286,8 @@ describe('Live Glacial procedural vegetation (#802)', () => {
     const flora = new GlacialFlora(scene, gSampler, camera)
     try {
       // Idle lobby stays cold.
+      const planned = flora.plan
+      expect(planned.length).toBeGreaterThan(0)
       expect(flora.active).toBe(false)
       expect(flora.atlasResult).toBeNull()
       expect([...flora.precompileMeshes()]).toHaveLength(0)
@@ -305,6 +304,7 @@ describe('Live Glacial procedural vegetation (#802)', () => {
       // warmCpuDuringBatch completes layout + variants behind cover.
       const yields: string[] = []
       await flora.warmCpuDuringBatch(async (label) => { yields.push(label) })
+      expect(flora.placements).toBe(planned)
       expect(yields.length).toBeGreaterThanOrEqual(2)
       expect(flora.active).toBe(true)
       const mat = flora.sharedMaterial

@@ -1,4 +1,5 @@
 import { Fn, If, color, float, max, min, mix, sin, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
+import { ASCENT_ROCK } from './rockCover'
 import type { GroundNode } from './material'
 
 /** Scoured stone and sheltered drift on either side of a snowbound road. */
@@ -70,7 +71,7 @@ export function ascentGranite(
 ): GroundNode {
   return Fn(() => {
     const out = vec4(0.5, 0, 0, 0).toVar()
-    const coverage = smoothstep(0.13, 0.71, float(cliff)).mul(float(natural)).mul(float(1).sub(float(snow))).toVar()
+    const coverage = smoothstep(ASCENT_ROCK.lo, ASCENT_ROCK.hi, float(cliff)).mul(float(natural)).mul(float(1).sub(float(snow))).toVar()
     If(coverage.greaterThan(0.002), () => {
       const tile = float(invTile)
       const map = vec2(p.x, p.z).mul(tile).toVar()

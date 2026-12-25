@@ -26,7 +26,7 @@ import { registerAcrossWater, unregisterAcrossWater } from '../../world/water/ac
 import { aimFrom } from '../aim'
 import { SparkBatch, type SparkSpec } from '../impact/SparkBatch'
 import { warmGear } from '../warm'
-import { portalAllowed, portalRange } from './params'
+import { gatewayGunOffered, portalAllowed, portalRange, portalReach } from './params'
 import {
   PORTAL_COOLDOWN_S,
   PORTAL_GROUND_NORMAL_Y,
@@ -184,6 +184,9 @@ export class PortalGun implements System {
     )
     this.unparam = params.onChange((id) => {
       if (id === portalAllowed.def.id && !portalAllowed.value) this.clearAll()
+      // Putting the tool away closes this player's own pair for everyone: they would have no way
+      // left to close it (#1038). Other players' pairs stay.
+      if (id === gatewayGunOffered.def.id && !gatewayGunOffered.value) this.clearOwn()
     })
 
     const unsubClear = game.input?.onClear?.(() => { this.fireWas = false })
@@ -287,7 +290,7 @@ export class PortalGun implements System {
     const vehicle = this.hooks.localVehicle()
     if (!vehicle || (typeof vehicle.body.isValid === 'function' && !vehicle.body.isValid())) return false
 
-    const range = Math.max(20, Math.min(400, portalRange.value))
+    const range = portalReach(portalRange.value)
     const aim = aimFrom(this.game, vehicle.body, range)
     const hit = this.castTerrainRay(aim.o, aim.d, range, vehicle.body)
     if (!hit) return false
@@ -357,6 +360,32 @@ export class PortalGun implements System {
       }
     }
     this.setPortal(from, wire.slot, canonical, false)
+  }
+
+  /**
+   * The room did not take the portal this player just placed in `slot` at `p` (out of reach, or too
+   * soon after the last). Nobody else has it, so it must not stay here and carry its owner alone:
+   * the slot goes back to what the room holds, `held`, or closes. Only that slot, and only while it
+   * is still the refused one: the player may have placed it again, or closed the pair, while the
+   * answer was on its way.
+   */
+  refused(slot: 0 | 1, p: readonly number[], held: PortalPose | null): void {
+    if (slot !== 0 && slot !== 1) return
+    const owner = this.hooks.self()
+    const pair = this.pairs.get(owner)
+    const mine = slot === 0 ? pair?.a : pair?.b
+    if (!pair || !mine || !Array.isArray(p) || !mine.pose.p.every((v, i) => Math.abs(v - p[i]) < 0.01)) return
+    const kept = held ? this.canonicalizePose(held) : null
+    if (kept) {
+      this.setPortal(owner, slot, kept, false)
+    } else {
+      this.removePortalMesh(mine)
+      if (slot === 0) pair.a = null
+      else pair.b = null
+      if (pair.a || pair.b) this.updatePairLinks(pair)
+      else this.pairs.delete(owner)
+    }
+    this.nextTouchSlot = slot
   }
 
   /** Remove all portals belonging to a disconnected or reset owner. */

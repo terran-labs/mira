@@ -20,6 +20,7 @@ import { usePlantIrradiance } from '../vegBlend'
 import { createGlacialFloraAtlas, type GlacialAtlasResult } from './glacialAtlas'
 import { createGlacialFloraMaterial } from './glacialMaterial'
 import { isGlacialWorld, planGlacialFlora, type PlacedGlacialPlant } from './glacialPlacement'
+import { BRISTLECONE_TRUNK } from './plantFootprints'
 import { species, buildGlacialVariants, type BuiltGlacialVariant } from './glacialSpecies'
 
 const CELL = 32
@@ -70,7 +71,8 @@ export class GlacialFlora implements System {
   private readonly lastPose = new THREE.Matrix4()
   private readonly lastProjection = new THREE.Matrix4()
   private dusk = 0
-  private placed: PlacedGlacialPlant[] = []
+  private placed: readonly PlacedGlacialPlant[] = []
+  private planned?: PlacedGlacialPlant[]
   private tilts: THREE.Quaternion[] = []
   private data = new Float32Array(0)
   private dist = new Float32Array(0)
@@ -178,6 +180,11 @@ export class GlacialFlora implements System {
     return this.placed
   }
 
+  /** Residents need the whole planting even when the lobby defers drawing it. */
+  get plan(): readonly PlacedGlacialPlant[] {
+    return this.planned ??= planGlacialFlora(this.sampler)
+  }
+
   get sharedMaterial(): THREE.MeshStandardNodeMaterial | null {
     return this.skin?.material ?? null
   }
@@ -263,10 +270,10 @@ export class GlacialFlora implements System {
     }
   }
 
-  private plant(prebuiltPlaced?: PlacedGlacialPlant[], prebuiltVariants?: BuiltGlacialVariant[]): void {
+  private plant(prebuiltPlaced?: readonly PlacedGlacialPlant[], prebuiltVariants?: BuiltGlacialVariant[]): void {
     this.pending = false
     const data = this.sampler.data
-    this.placed = prebuiltPlaced ?? planGlacialFlora(this.sampler)
+    this.placed = prebuiltPlaced ?? this.plan
     if (!this.placed.length) {
       this.clearInstances(true)
       return
@@ -307,7 +314,7 @@ export class GlacialFlora implements System {
           x: p.x,
           y: p.y,
           z: p.z,
-          radius: 0.62 * p.girth,
+          radius: BRISTLECONE_TRUNK * p.girth,
           height: 7.5 * p.height,
         })
       } else if (p.kind === 'sunrose') {
@@ -379,6 +386,7 @@ export class GlacialFlora implements System {
 
   rebuild() {
     this.revision++
+    this.planned = undefined
     const data = this.sampler.data
     const glacial = isGlacialWorld(data)
     this.clearInstances(!glacial || !this.canActivate())
@@ -404,7 +412,7 @@ export class GlacialFlora implements System {
       await yieldFrame('Glacial flora')
       if (rev !== this.revision || this.disposed || this.stats.active) return
     }
-    const placed = planGlacialFlora(this.sampler)
+    const placed = this.plan
     await yieldFrame('Glacial flora')
     if (rev !== this.revision || this.disposed || this.stats.active) return
     if (!placed.length) {
@@ -586,6 +594,7 @@ export class GlacialFlora implements System {
   }
   dispose() {
     this.disposed = true
+    this.planned = undefined
     this.revision++
     this.pending = false
     this.warmedForEntry = false
