@@ -91,6 +91,8 @@
 .biome-pane .pc-name { margin: 0 0 9px; }
 .biome-pane .biome-banner-facts { position: relative; min-width: 0; }
 .biome-pane .biome-banner-title { margin-block-end: 14px; }
+/* Who the visitor's link is for (?meet=): the first thing under the name, in the card's own accent. */
+.biome-pane .biome-banner-guest:not([hidden]) { display: block; margin: 0 0 10px; font-size: 13.5px; font-weight: 600; line-height: 1.4; color: var(--pc-heading); text-wrap: pretty; }
 .biome-pane .pc-history { display: block; margin: 0 0 22px; }
 .biome-pane .pc-facts { padding-top: 22px; padding-bottom: 4px; gap: 18px 22px; }
 .biome-pane .pc-fact small { display: block; margin-top: 4px; }

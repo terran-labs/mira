@@ -17,10 +17,10 @@ import type { MeetAnswer, MeetPose, MeetStart } from '../Terrain'
 import type { CreaturePlan } from './plan'
 import { creaturePose, newCreaturePose, type CreatureGround } from './pose'
 
-/** Every animal the link accepts. */
+/** Every animal the link accepts, the world it is met in, and who lives there as its planet's card says it (`LinkStart.says`). */
 export const MEET = {
-  yeti: { planet: 'ice', seed: canonicalSeed('ice') },
-  'polar-bear': { planet: 'ice', seed: canonicalSeed('ice') },
+  yeti: { planet: 'ice', seed: canonicalSeed('ice'), lives: 'A Yeti family lives' },
+  'polar-bear': { planet: 'ice', seed: canonicalSeed('ice'), lives: 'Polar bears live' },
 } as const
 export type MeetAnimal = keyof typeof MEET
 export const MEET_ANIMALS = Object.keys(MEET) as MeetAnimal[]
