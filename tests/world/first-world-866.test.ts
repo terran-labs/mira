@@ -72,9 +72,9 @@ describe('an entry before the first world is ready', () => {
   it('a tap on another world is entered on that world, built once', async () => {
     const first = open(), { log, steps } = builder()
     const world = first.build({} as Game, steps)
-    first.choose(tap('tropic'))
+    first.choose(tap('archipelago'))
     latest().answer()
-    expect(await world).toMatchObject({ planet: 'tropic', seed: canonicalSeed('tropic'), groundFor: canonicalSeed('tropic') })
+    expect(await world).toMatchObject({ planet: 'archipelago', seed: canonicalSeed('archipelago'), groundFor: canonicalSeed('archipelago') })
     expect(log.begun).toHaveLength(1)
   })
 
@@ -82,14 +82,14 @@ describe('an entry before the first world is ready', () => {
     const first = open(), { log, steps } = builder()
     const old = latest()
     const world = first.build({} as Game, steps)
-    first.choose(tap('tropic'))
+    first.choose(tap('archipelago'))
     expect(old.terminated).toBe(true)
     // Its answer was already on the way when the worker was ended.
     old.answer()
     await soon()
     expect(log.begun).toHaveLength(0)
     latest().answer()
-    expect(await world).toMatchObject({ planet: 'tropic', groundFor: canonicalSeed('tropic') })
+    expect(await world).toMatchObject({ planet: 'archipelago', groundFor: canonicalSeed('archipelago') })
   })
 
   it('a tap while the world is going up takes it down first, and keeps the idle worker', async () => {
@@ -97,11 +97,11 @@ describe('an entry before the first world is ready', () => {
     const world = first.build({} as Game, steps)
     latest().answer()
     await vi.waitFor(() => expect(log.begun).toHaveLength(1))
-    first.choose(tap('tropic'))
+    first.choose(tap('archipelago'))
     await vi.waitFor(() => expect(log.dropped).toHaveLength(1))
     expect(FakeWorker.made).toHaveLength(1)
     latest().answer()
-    expect(await world).toMatchObject({ planet: 'tropic', groundFor: canonicalSeed('tropic') })
+    expect(await world).toMatchObject({ planet: 'archipelago', groundFor: canonicalSeed('archipelago') })
     expect(log.dropped).toMatchObject([{ planet: 'volcanic', seed: 4711 }])
   })
 
@@ -110,7 +110,7 @@ describe('an entry before the first world is ready', () => {
     const world = first.build({} as Game, steps)
     const opened = params.snapshot('world')
     first.choose(tap('alpine'))
-    first.choose(tap('tropic'))
+    first.choose(tap('archipelago'))
     first.choose(() => {})
     expect(params.snapshot('world')).toEqual(opened)
     latest().answer()
@@ -118,11 +118,11 @@ describe('an entry before the first world is ready', () => {
   })
 
   it('a reload into a saved world builds that world, and entering it does not start again', async () => {
-    const first = open('tropic', 31337), { log, steps } = builder()
+    const first = open('archipelago', 31337), { log, steps } = builder()
     const world = first.build({} as Game, steps)
     first.choose(() => {})
     latest().answer()
-    expect(await world).toMatchObject({ planet: 'tropic', seed: 31337, groundFor: 31337 })
+    expect(await world).toMatchObject({ planet: 'archipelago', seed: 31337, groundFor: 31337 })
     expect(log.begun).toHaveLength(1)
     expect(FakeWorker.made).toHaveLength(1)
   })
@@ -147,8 +147,8 @@ describe('an entry before the first world is ready', () => {
     const first = (vi.stubGlobal('Worker', undefined), applyPlanet('volcanic', 4711, { source: 'preset' }), new FirstWorld())
     const { steps } = builder()
     const world = first.build({} as Game, steps)
-    first.choose(tap('tropic'))
-    expect(await world).toMatchObject({ planet: 'tropic', groundFor: undefined })
+    first.choose(tap('archipelago'))
+    expect(await world).toMatchObject({ planet: 'archipelago', groundFor: undefined })
   })
 })
 
@@ -178,7 +178,7 @@ describe('the world built in pieces', () => {
     const drawn: string[] = [], solid: string[] = []
     game.scene.updateMatrixWorld(true)
     game.scene.traverse(o => {
-      const parts = [o.type, o.name, o.visible, digest(Float32Array.from(o.matrixWorld.elements))]
+      const parts: (string | number | boolean)[] = [o.type, o.name, o.visible, digest(Float32Array.from(o.matrixWorld.elements))]
       const mesh = o as THREE.InstancedMesh
       if (mesh.isInstancedMesh) parts.push(mesh.count, digest(mesh.instanceMatrix.array))
       if (mesh.isMesh) {
@@ -194,8 +194,10 @@ describe('the world built in pieces', () => {
     return { drawn, solid, systems: systems.map(s => s.constructor.name) }
   }
 
-  for (const id of ['alpine', 'tropic']) {
+  for (const id of ['alpine', 'archipelago']) {
     it(`${id}: is the world built at once, and leaves nothing when it is dropped`, () => {
+      // Animals stand where the room clock puts them.
+      vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 11, 24, 20))
       applyPlanet(id, canonicalSeed(id), { nameSeed: canonicalNameSeed(id), source: 'preset', fresh: id === 'alpine' })
       const whole = stage()
       createTerrain(whole.game, worldSeed.value)
