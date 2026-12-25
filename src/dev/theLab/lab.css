@@ -381,7 +381,7 @@ figcaption { position:absolute;left:12px;bottom:9px;padding:4px 10px;font-size:.
   .variation-grid,.state-radios { grid-template-columns:1fr }
   .audio-world-grid { grid-template-columns:repeat(2,minmax(0,1fr)) }
   .audio-bench .bench fieldset,#audio-world-sliders,#audio-state-fieldset { grid-template-columns:1fr }
-  .landscape { position:relative;height:52svh;min-height:260px }.scene-title { left:13px;top:13px }
+  .landscape { position:relative;height:52svh;min-height:260px }#scene-panel .landscape { height:calc(100svh - 118px) }.scene-title { left:13px;top:13px }
   .bench { grid-template-columns:repeat(2,minmax(0,1fr)) }.bench .planet-select { display:grid!important }
   .planet-picker { display:none }.bench h2,.bench fieldset,.dayparts { grid-column:1/-1 }
   .bench fieldset { grid-template-columns:1fr 1fr;column-gap:16px }
