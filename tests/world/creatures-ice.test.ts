@@ -15,7 +15,7 @@ import { seaLevel, setSeaClock, snapSeaLevel } from '../../src/world/seaLevel'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { setDayClock } from '../../src/world/sky/dayCycle'
-import { wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
+import { wildlifeCompanyAt, wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
 import { ICE_FAMILY, createIceFauna, iceWorldOf, isGlacial } from '../../src/world/creatures/iceFauna'
 import { buildPenguin } from '../../src/world/creatures/iceFauna/models'
 import { FOXES, PENGUIN_FILES, PENGUIN_FILE_MOST, SEALS, planIce, type IcePlan, type IceWorld } from '../../src/world/creatures/iceFauna/plan'
@@ -267,6 +267,10 @@ describe('the mounted family', () => {
       let seconds = 0
       for (let i = 0; i < 30; i++) { seconds += 0.1; now += 0.1; fauna.update(seconds) }
       expect(wildlifeSourceCount()).toBe(before + 1)
+      // The bug (#1194): Daydream drives a visitor off from under the eyes of an animal that looks at them.
+      const shown = fauna.animals().filter(animal => animal.shown)
+      expect(shown.length).toBeGreaterThan(0)
+      for (const animal of shown) expect(wildlifeCompanyAt(animal.x + 10, animal.z, data.size), animal.name).toBe(true)
       const snapshot = (): number[] => { const all: number[] = []; scene.updateMatrixWorld(true); scene.traverse(o => all.push(...o.matrixWorld.elements)); return all }
       state.isPaused = true
       const held = snapshot()
