@@ -133,12 +133,14 @@ test('a job without a thread, an archived thread and an account that is out are 
   queue([], 21); late('error'); assert.equal(turn(), '', 'said once'); late('available'); turn()
   assert.equal(messages().at(-1).to, id(6)); assert.equal(messages().length, 3)
   queue([job(12, id(6))], 22); late('error'); turn()
-  writeFileSync(join(out, 'state.json'), JSON.stringify({ ...record(), waiting: record().waiting.map((j) => ({ ...j, said: j.said - 3_700_000 })) }))
-  queue([], 22); assert.match(turn(), /Skipped 1224-12-run-aaaaaaaaa: Vorteo reads its account as "error", for an hour now/); assert.deepEqual([record().waiting, messages().length], [[], 3])
+  // Its hour is not made longer by a new job that joins it.
+  const halfAnHour = () => writeFileSync(join(out, 'state.json'), JSON.stringify({ ...record(), waiting: record().waiting.map((j) => ({ ...j, said: j.said - 1_900_000 })) }))
+  halfAnHour(); queue([job(14, id(6))], 23); assert.match(turn(), /waits/); halfAnHour()
+  queue([], 23); assert.match(turn(), /Skipped 1224-12-run-aaaaaaaaa, 1224-14-run-aaaaaaaaa: Vorteo reads its account as "error", for an hour now/); assert.deepEqual([record().waiting, messages().length], [[], 3])
   // Bug: after an hour without Vorteo every job was older than an hour, and was given up in the minute in which all accounts were loading.
-  queue([job(13, id(6))], 23); fake('paseo', 'exit 1'); assert.match(turn(), /Vorteo did not answer, so 1 jobs wait/)
+  queue([job(13, id(6))], 24); fake('paseo', 'exit 1'); assert.match(turn(), /Vorteo did not answer, so 1 jobs wait/)
   writeFileSync(join(out, 'state.json'), JSON.stringify({ ...record(), waiting: record().waiting.map((j) => ({ ...j, since: Date.now() - 3_700_000, finished: j.finished - 3700 })) }))
-  queue([], 23); vorteo(); late('loading'); assert.match(turn(), /waits/); late('available'); turn(); assert.deepEqual([messages().length, messages().at(-1).to], [4, id(6)])
+  queue([], 24); vorteo(); late('loading'); assert.match(turn(), /waits/); late('available'); turn(); assert.deepEqual([messages().length, messages().at(-1).to], [4, id(6)])
 }))
 
 test('at most 10 messages leave in a minute and 12 jobs in a message, and the rest follow', () => world(({ out, queue, thread, turn, messages, record, start }) => {

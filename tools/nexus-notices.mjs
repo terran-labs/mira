@@ -187,7 +187,7 @@ async function turn(dir, sender) {
     const { wait, skip = wait && started - jobs[0].said > WAIT_MS ? `${wait}, for an hour now` : null } = against(threadRecord(thread), providers, accounts)
     if (skip) { keep({ waiting: rest, told: knowing(jobs) }); say(`Skipped ${ids(jobs)}: ${skip}.`); continue }
     if (wait) { // said once for each job, and the hour counts from then: when Vorteo comes back after a long silence, every account is loading
-      if (jobs.some((j) => !j.said)) { say(`${ids(jobs)} waits: ${wait}.`); keep({ waiting: state.waiting.map((j) => (jobs.includes(j) ? { ...j, said: started } : j)) }) }
+      if (jobs.some((j) => !j.said)) { say(`${ids(jobs)} waits: ${wait}.`); keep({ waiting: state.waiting.map((j) => (jobs.includes(j) ? { ...j, said: j.said ?? started } : j)) }) }
       continue
     }
     keep({ waiting: rest, told: knowing(jobs), sending: { thread, ids: ids(jobs) }, sentAt: [...sentAt, Date.now()] })
