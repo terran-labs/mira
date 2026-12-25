@@ -567,6 +567,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
         look.submerged = aPose.submerged
         look.rest = aPose.rest
         look.play = aPose.play
+        look.slideTime = aPose.slideTime
         look.curiosity = Math.max(curiosity, guest ? 0.85 : 0)
         look.turn = turn
         drive(shown + phaseOffset, look)

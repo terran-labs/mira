@@ -479,6 +479,8 @@ export interface AquaticPose {
   rest: number
   /** 0..1 barrel roll, back float, basking stretch or peering. */
   play: number
+  /** Otter only. Seconds from the push off the bank, zero on ordinary circuits. */
+  slideTime?: number
   /** False when calmly tucked out of sight inside the beaver lodge tunnel. */
   visible: boolean
 }
@@ -595,7 +597,8 @@ const angleNear = (axis: number, yaw: number) => yaw + TAU * Math.round((axis - 
 function visitBank(bank: OtterBank, home: Vec2XZ, land: Ground, local: number, scale: number,
   swimAxis: number, pose: AquaticPose) {
   const approach = local < 20
-  const distance = approach ? (20 - local) / 19 : (local - 25) / 18
+  const sincePush = local - 25
+  const distance = approach ? (20 - local) / 19 : sincePush / 18
   const u = clamp(distance, 0, 1)
   const p = (approach ? -1 : 1) * u * smooth01(u * 9)
   const across = Math.cos(bank.yaw), along = -Math.sin(bank.yaw)
@@ -646,6 +649,7 @@ function visitBank(bank: OtterBank, home: Vec2XZ, land: Ground, local: number, s
   pose.roll = lerp(pose.roll, roll, brace)
   pose.pace = lerp(pose.pace, .65 * running, blend)
   pose.play = lerp(pose.play, approach ? running : 0, blend)
+  pose.slideTime = Math.max(0, sincePush)
   pose.submerged = 1 - brace
 }
 
@@ -759,6 +763,7 @@ export function evaluateRiverOtterPose(
   out.pace = clamp(aSpeed / 0.24 * (0.75 + 0.25 * (1 - backFloat)), 0.12, 1)
   out.rest = backFloat
   out.play = Math.max(corkscrew, backFloat * 0.85, curiousBlend)
+  out.slideTime = 0
   out.visible = true
   if (bank) visitBank(bank, home, land, localT, safeScale, Math.atan2(ax, az), out)
   return out
