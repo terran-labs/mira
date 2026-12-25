@@ -11,6 +11,7 @@ import * as THREE from 'three/webgpu'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { params, worldLavaAltitude } from '../../shared/params'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
+import { seaFloeBasins, seaLeadCount, seaLeadGreatCount, seaLeadPools } from '../../shared/seaLeadParams'
 import { createWorld, initPhysics, RAPIER } from '../../src/core/physics'
 import { archWorldSea, archWorldSettings, asPlayed } from '../../src/world/arch/archGround'
 import { archGroundOf, archSite } from '../../src/world/arch/archLayout'
@@ -96,7 +97,8 @@ describe('world arch ground (#993)', () => {
    * The place found for a world as its recipe has it is not the place in a room whose host has moved
    * the sea or the ground. Taken there, two players in one room would drive at two arches. Nor is that
    * room's ground the one in the picture: a driver let go on it would drive over what they do not see,
-   * and one let go before it is built would have the ground change under them.
+   * and one let go before it is built would have the ground change under them. Nor is a frozen sea with open
+   * water in it, which the picture shows whole: they would drive in. So this room's sea has none.
    */
   it('ice: a place found for the recipe is not taken in a room with another sea or another ground', () => {
     const seed = canonicalSeed('ice'), there = { recipe: 'ice', seed }
@@ -106,6 +108,8 @@ describe('world arch ground (#993)', () => {
     snapSeaLevel()
     let made = seed
     const fresh = () => structuredClone(sharedTerrain(made, currentTerrainSettings(), { sealed: true }))
+    const water = [seaLeadCount, seaLeadPools, seaLeadGreatCount, seaFloeBasins].map(({ def: { id }, value }) => ({ id, value }))
+    for (const { id } of water) params.set(id, 0, 'preset')
     const page = ground(seed, fresh), wrong = { pose: { p: [1, 2, 3], n: [0, 0, 1], up: [0, 1, 0] }, groundY: 0, wet: false } as ArchSite
     const taken = () => {
       const steps = page.rebuildSteps(0)
@@ -131,6 +135,9 @@ describe('world arch ground (#993)', () => {
       expect(taken(), id).toBe(true)
       expect(page.worldArchAsOffered, id).toBe(true)
     }
+    for (const { id, value } of water) params.set(id, value, 'preset')
+    page.syncIce()
+    expect(page.worldArchAsOffered, 'open water').toBe(false)
     made = page.seed = seed + 1
     expect(page.worldArchAsOffered, 'another seed').toBe(false)
     expect(taken(), 'another seed').toBe(false)

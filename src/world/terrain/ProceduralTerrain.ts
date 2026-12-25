@@ -2432,13 +2432,14 @@ export class ProceduralTerrain implements Terrain {
   private basesVersion = -1
   /**
    * True while the ground that stands, with its bases, and all that has been set since it was made, is the
-   * world last offered: the one in the far view.
+   * world last offered: the one in the far view. Never on a frozen sea with open leads. The view has that ice
+   * whole, and a driver let go behind it would drive into water they cannot see.
    */
   get worldArchAsOffered(): boolean {
     const found = this.worldArchFound, sea = this.worldArchSeaNow()
     const is = (seed: number, settings: TerrainSettings): boolean =>
       found?.key === ProceduralTerrain.worldArchKey(recipeIdForLook(Math.round(settings.look)) ?? 'volcanic', seed, settings, sea)
-    return !this.pending && this.basesVersion === this.version && !realHoleTrial() && is(this.data.seed, this.data.settings) && is(this.seed, currentTerrainSettings())
+    return !this.pending && this.basesVersion === this.version && !this.leads.tops && !realHoleTrial() && is(this.data.seed, this.data.settings) && is(this.seed, currentTerrainSettings())
   }
 
   /**
