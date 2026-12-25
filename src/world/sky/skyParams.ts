@@ -74,6 +74,8 @@ export const skyPaintedDeck = defineParam<number>({ id: 'sky.paintedDeck', label
 export const skyShadeTable = defineParam<number>({ id: 'sky.shadeTable', label: 'Mountain and cloud shadows in the painted sky, only with the painted cloud deck on (preview)', group: 'Graphics', scope: 'client', default: 0, min: 0, max: 1, step: 0.05, deferred: true })
 /** How soft the painted deck's cloud edges are, in the shape noise's own units: the march softens a long step the same way. */
 export const skyPaintedDeckSoftness = defineParam({ id: 'sky.paintedDeckSoftness', label: 'Painted cloud deck edge softness', group: 'Graphics', scope: 'client', default: 0.1, min: 0, max: 0.3, step: 0.01 })
+/** How far heavy cloud is softened in the painted deck (paintedDeck.ts deckHeaviness): 0 cuts it as sharply as scattered cloud. Nothing under scattered cloud. */
+export const skyPaintedDeckHeavy = defineParam({ id: 'sky.paintedDeckHeavy', label: 'Painted cloud deck softening under heavy cloud', group: 'Graphics', scope: 'client', default: 1, min: 0, max: 1, step: 0.05 })
 /**
  * Layers the aurora's shell is cut into (sky.ionosphereAurora, ionosphere.ts): a sky pixel
  * takes a step for each one its ray crosses, on a night with an aurora only. 0 draws the
