@@ -281,7 +281,6 @@ function face(ctx: Coat, b: YetiSkeleton, back: Hold, look: Palette, build: Buil
   fringe?: ReturnType<typeof combYeti>) {
   const { root, skull, jaw, gaze, lids } = b
   const jawSkin = strand(root, skull, [link(jaw, at(jaw, root).add(new V(0, -.033*build.head, 0)), down, .082*build.head)])
-  const skin = new Sculpt(ctx, skull, 'Face', false, jawSkin)
   const wet = new Sculpt(ctx, skull, 'Nose', true, jawSkin)
   const glass = new Sculpt(ctx, gaze, 'Eyes', true, fixed(root, gaze))
   const e = b.eye
@@ -298,6 +297,7 @@ function face(ctx: Coat, b: YetiSkeleton, back: Hold, look: Palette, build: Buil
     },
   }
   const atJaw = at(jaw, root)
+  const skin = new Sculpt(ctx, skull, 'Smile', false, smile)
   const eyes = { ...smile, bones: [...smile.bones, lids, gaze] }
   const cheeks = new Sculpt(ctx, skull, 'Cheeks and lids', false, eyes)
   cheeks.loft([[.154, .161, 0, .074, .118], [.171, .124, 0, .115, .222], [.173, .061, 0, .119, .284],

@@ -10,7 +10,7 @@ export function shapeLids(g: THREE.BufferGeometry, b: YetiSkeleton, bones: reado
   const { position, color, skinWeight, skinIndex } = g.attributes
   const index = g.index!
   const skull = bones.indexOf(b.skull), lids = bones.indexOf(b.lids), gaze = bones.indexOf(b.gaze)
-  // Both near meshes have two sections per landmark. The seam is at
+  // Both near meshes have 10 landmarks and two sections per interval. The seam is at
   // the centre of the nose. Spend most of each half on the visible face.
   const pitch = position.count / 19, half = (pitch-1)/2
   if (!Number.isInteger(half) || half < 10) throw Error('The eyelid needs the front rows of the face')
@@ -21,7 +21,8 @@ export function shapeLids(g: THREE.BufferGeometry, b: YetiSkeleton, bones: reado
   const indices: number[] = []
   for (let i = 0; i < index.count; i += 3) {
     const first = index.getX(i)
-    const col = Math.min(first % pitch, pitch-2-first % pitch)
+    const k = first % pitch
+    const col = Math.min(k, pitch - 2 - k)
     if (Math.floor(first / pitch) === edge && col >= start && col < end) continue
     indices.push(first, index.getX(i+1), index.getX(i+2))
   }
@@ -29,7 +30,7 @@ export function shapeLids(g: THREE.BufferGeometry, b: YetiSkeleton, bones: reado
 
   // Across the closed eye the lash line bows down. The short row just
   // above it follows the lash. Each higher row gives more to the skull.
-  const rise = [1.5, 1.13, .8, .38, .05, 0, -.034, -.49, -.91, -1.38]
+  const rise = [1.5, 1.13, .8, .38, .05, 0, 0, -.49, -.91, -1.38]
   const follow = [0, .17, .48, .815, 1, 1]
   const p = new THREE.Vector3(), to = new THREE.Vector3()
   for (let row = 2; row <= 11; row++) {
@@ -62,7 +63,7 @@ export function shapeLids(g: THREE.BufferGeometry, b: YetiSkeleton, bones: reado
         // The lower lash follows the gaze but never opens with the upper
         // one. At the corners both lips of the slit have identical weights.
         if (row === edge+1) {
-          p.y += e * .072 * corner
+          p.y += e * .042 * corner
           p.x -= .002 * corner
         }
         const move = upper ? follow[v]*corner : 0
