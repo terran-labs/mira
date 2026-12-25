@@ -5,7 +5,7 @@
  */
 import { beforeAll, describe, expect, it } from 'vitest'
 import { Scene } from 'three/webgpu'
-import { worldLavaAltitude } from '../../shared/params'
+import { params, worldLavaAltitude } from '../../shared/params'
 import { SpaceBaseSystem } from '../../src/world/architecture/SpaceBaseSystem'
 import { seaSettled, setSeaClock, snapSeaLevel } from '../../src/world/seaLevel'
 import { sunCoverAt, syncSunCover } from '../../src/world/water/sunCover'
@@ -133,7 +133,7 @@ describe('Trade Wind Harbour', () => {
       expect(shade(lagoon, 0)).toBe(0)
       expect(dry.length).toBeGreaterThan(0)
       setSeaClock(() => clock)
-      worldLavaAltitude.value = altitude + 4
+      params.set(worldLavaAltitude.def.id, altitude + 4)
       clock = 1000
       expect(seaSettled()).toBe(true)
       for (const q of dry) expect(shade(q.x, q.z, SEA + 4)).toBeGreaterThan(0.9)
@@ -141,7 +141,7 @@ describe('Trade Wind Harbour', () => {
       bases.rebuild()
       for (const q of wet) expect(shade(q.x, q.z)).toBe(0)
     } finally {
-      worldLavaAltitude.value = altitude
+      params.set(worldLavaAltitude.def.id, altitude)
       setSeaClock()
       snapSeaLevel()
       bases.dispose()
