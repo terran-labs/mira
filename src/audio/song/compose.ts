@@ -124,7 +124,7 @@ function buildScale(people: SongPeople, seed: number): { cents: number[]; octave
 
 const clampInt = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v)
 
-function makeMotif(people: SongPeople, seed: number, salt: number, kind: SongSection, steps: number, degrees: number, fifth: number, syllables: number, refrainSyllables: number): Motif {
+function makeMotif(people: SongPeople, seed: number, salt: number, kind: SongSection, steps: number, degrees: number, fifth: number, syllables: number, refrainSyllables: number, wordEnds: readonly number[]): Motif {
   const u = (k: number) => hashU(seed, salt, k)
   const starts: number[] = [], lens: number[] = []
   // A call leaves room at the end for the answer to come in; every line leaves a breath.
@@ -169,8 +169,13 @@ function makeMotif(people: SongPeople, seed: number, salt: number, kind: SongSec
     degree[n - 1] = 0
   }
   const syl = new Uint8Array(n)
+  // The refrain sings whole words: notes left over after the last one that fits hold its last syllable.
+  const rounds = n - n % refrainSyllables
+  let whole = rounds
+  for (const end of wordEnds) if (rounds + end <= n) whole = Math.max(whole, rounds + end)
+  if (whole === 0) whole = n
   for (let i = 0; i < n; i++) {
-    syl[i] = kind === 'refrain' ? i % refrainSyllables : refrainSyllables + Math.floor(u(70 + i) * (syllables - refrainSyllables))
+    syl[i] = kind === 'refrain' ? Math.min(i, whole - 1) % refrainSyllables : refrainSyllables + Math.floor(u(70 + i) * (syllables - refrainSyllables))
   }
   return { n, start: Int8Array.from(starts), len: Uint8Array.from(lens), degree, syl }
 }
@@ -201,7 +206,8 @@ export function tribeOf(people: SongPeople, seed: number): Tribe {
   }
   const tongue = people.tongue
   const syllables: (readonly [number, number])[] = []
-  for (const word of tongue.refrainWords) for (const syllable of word) syllables.push(syllable)
+  const wordEnds: number[] = []
+  for (const word of tongue.refrainWords(s)) { for (const syllable of word) syllables.push(syllable); wordEnds.push(syllables.length) }
   const refrainSyllables = Math.max(1, syllables.length)
   if (!syllables.length) syllables.push([0, 0])
   const open: number[] = []
@@ -209,7 +215,7 @@ export function tribeOf(people: SongPeople, seed: number): Tribe {
   for (let i = 0; i < 8; i++) {
     syllables.push([Math.floor(hashU(s, 140, i) * tongue.onsets.length), open.length ? open[Math.floor(hashU(s, 141, i) * open.length)] : 0])
   }
-  const motif = (salt: number, kind: SongSection) => makeMotif(people, s, salt, kind, steps, degrees, fifth, syllables.length, refrainSyllables)
+  const motif = (salt: number, kind: SongSection) => makeMotif(people, s, salt, kind, steps, degrees, fifth, syllables.length, refrainSyllables, wordEnds)
   const calls: Motif[] = [], answers: Motif[] = []
   for (let i = 0; i < Math.max(1, people.pool.calls); i++) calls.push(motif(200 + i, 'call'))
   for (let i = 0; i < Math.max(1, people.pool.answers); i++) answers.push(motif(300 + i, 'answer'))

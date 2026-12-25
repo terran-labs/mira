@@ -447,16 +447,17 @@ export class SongVoice {
 
     const syllable = tribe.syllables[note.syl] ?? tribe.syllables[0]
     const vowel = tongue.vowels[alone ? tongue.hum : syllable[1]] ?? tongue.vowels[0]
-    const kind = alone ? 'nasal' : tongue.onsets[syllable[0]]?.kind ?? 'none'
+    const onset = alone ? undefined : tongue.onsets[syllable[0]], kind = alone ? 'nasal' : onset?.kind ?? 'none'
+    const from = onset?.f ?? (kind === 'nasal' && !alone ? (tongue.vowels[tongue.hum] ?? vowel).f : undefined)
     const tract = people.tract[0] + (people.tract[1] - people.tract[0]) * slot.size
     const top = ctx.sampleRate * 0.45
     for (let k = 0; k < 3; k++) {
       const target = Math.min(top, Math.max(60, fin(vowel.f[k] * tract, 500)))
       const f = slot.formants[k].frequency
-      if (kind === 'nasal' && !alone) {
-        const hum = tongue.vowels[tongue.hum] ?? vowel
-        f.setTargetAtTime(Math.min(top, Math.max(60, fin(hum.f[k] * tract, 300))), Math.max(now, t - 0.02), 0.01)
-        f.setTargetAtTime(target, t + 0.07, 0.03)
+      if (from) {
+        // A hum through the nose is held, a tongue or lip opening is slower, a k lets go at once.
+        f.setTargetAtTime(Math.min(top, Math.max(60, fin(from[k] * tract, 300))), Math.max(now, t - 0.02), 0.01)
+        f.setTargetAtTime(target, t + (kind === 'nasal' ? 0.07 : kind === 'stop' ? 0.01 : 0.04), kind === 'stop' ? 0.018 : 0.035)
       } else if (k === 1 && (kind === 'glide-low' || kind === 'glide-high')) {
         f.setTargetAtTime(Math.min(top, Math.max(60, target * (kind === 'glide-low' ? 0.55 : 1.5))), Math.max(now, t - 0.02), 0.01)
         f.setTargetAtTime(target, t + 0.03, 0.04)
@@ -465,8 +466,10 @@ export class SongVoice {
     }
     const child = slot.size < people.childBelow
     const peak = VOICE * slot.near * (isCaller && note.part === PART_CALL ? 1.25 : 1) * (alone ? 0.55 : 1) * (child ? 0.8 : 1)
-    const attack = kind === 'none' ? 0.02 : kind === 'breath' ? 0.04 : 0.045
+    const attack = kind === 'stop' ? 0.008 : kind === 'none' ? 0.02 : kind === 'breath' ? 0.04 : 0.045
     const env = slot.env.gain
+    // The throat closes before a k, and nearly closes before a breath.
+    if (kind === 'stop' || kind === 'breath') env.setTargetAtTime(kind === 'stop' ? 0 : peak * 0.12, Math.max(now, t - 0.06), 0.015)
     env.setTargetAtTime(peak, t, attack)
     // Inside a phrase the voice only dips between notes; the breath comes after the last.
     if (note.last) env.setTargetAtTime(0, t + Math.max(attack * 2, note.dur - 0.25), 0.11)

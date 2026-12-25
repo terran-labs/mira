@@ -6,6 +6,7 @@
  * Nothing here is a recording or a transcription of any real people's music. Every rule is a
  * design choice, and the numbers a tribe gets come from its seed.
  */
+import { YETI_TONGUE } from './yetiTongue'
 
 /** A vowel as three formant centres (Hz, for an adult human-sized tract) and how open the mouth is. */
 export interface SongVowel {
@@ -18,13 +19,17 @@ export interface SongVowel {
 }
 
 /** How a syllable begins. Shapes the attack and the formant glide into the vowel; no noise source. */
-export type SongOnsetKind = 'none' | 'nasal' | 'glide-low' | 'glide-high' | 'breath'
-export interface SongOnset { name: string; kind: SongOnsetKind }
+export type SongOnsetKind = 'none' | 'nasal' | 'glide-low' | 'glide-high' | 'breath' | 'stop'
+export interface SongOnset {
+  name: string
+  kind: SongOnsetKind
+  /** The mouth's formants (Hz) as the syllable begins, before it moves to the vowel. */
+  f?: readonly [number, number, number]
+}
 
 /**
- * The part of a people's language a song needs. The Yetis' sound system is being designed
- * elsewhere; STAND_IN_TONGUE below holds its place behind this interface until it is published
- * as data, and is then replaced without touching the engine.
+ * The part of a people's language a song needs, made from whatever that people speaks. The
+ * Yetis' is yetiTongue.ts.
  */
 export interface SongTongue {
   vowels: readonly SongVowel[]
@@ -32,10 +37,10 @@ export interface SongTongue {
   hum: number
   onsets: readonly SongOnset[]
   /**
-   * Words that recur, as [onset, vowel] pairs per syllable. The refrain is built from these in
-   * order, repeated to its length; calls and answers draw syllables freely.
+   * A tribe's words that recur, as [onset, vowel] pairs per syllable. The refrain sings these in
+   * order and never cuts one short; calls and answers draw syllables freely.
    */
-  refrainWords: readonly (readonly (readonly [number, number])[])[]
+  refrainWords: (tribeSeed: number) => readonly (readonly (readonly [number, number])[])[]
 }
 
 /** A struck instrument: partial ratios over a low and a high stroke pitch. */
@@ -95,35 +100,6 @@ export interface SongPeople {
   tongue: SongTongue
 }
 
-/**
- * Stand-in for the Yetis' sound system: five vowels and a hum, soft onsets, open syllables.
- * Formants are the textbook neighbourhoods for those vowel qualities.
- */
-export const STAND_IN_TONGUE: SongTongue = {
-  vowels: [
-    { name: 'a', f: [730, 1090, 2440], tilt: [0.5, 0.2], open: 1 },
-    { name: 'o', f: [520, 880, 2400], tilt: [0.45, 0.14], open: 0.7 },
-    { name: 'u', f: [330, 800, 2250], tilt: [0.3, 0.08], open: 0.4 },
-    { name: 'e', f: [480, 1750, 2500], tilt: [0.4, 0.2], open: 0.6 },
-    { name: 'ə', f: [560, 1350, 2450], tilt: [0.4, 0.16], open: 0.5 },
-    { name: 'm', f: [260, 1050, 2200], tilt: [0.08, 0.03], open: 0 },
-  ],
-  hum: 5,
-  onsets: [
-    { name: '', kind: 'none' },
-    { name: 'h', kind: 'breath' },
-    { name: 'm', kind: 'nasal' },
-    { name: 'n', kind: 'nasal' },
-    { name: 'w', kind: 'glide-low' },
-    { name: 'y', kind: 'glide-high' },
-  ],
-  refrainWords: [
-    [[1, 0], [3, 2]],
-    [[4, 1], [2, 4], [5, 0]],
-    [[3, 0], [0, 2]],
-  ],
-}
-
 /** Glacial's keystone people. Low, slow, on struck ice, with a drone the group hums. */
 export const YETI: SongPeople = {
   id: 'yeti',
@@ -146,5 +122,5 @@ export const YETI: SongPeople = {
   vibrato: 14,
   loose: 0.05,
   medium: 'air',
-  tongue: STAND_IN_TONGUE,
+  tongue: YETI_TONGUE,
 }
