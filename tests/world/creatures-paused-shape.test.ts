@@ -44,15 +44,16 @@ describe('a paused game', () => {
           find()
           for (let i = 0; i < 2; i++) { camera.position.set(at.x + 45, at.y + 2, at.z); frame(.02); find() }
           const far = seen(), before = joints()
-          game.isPaused = true
+          // The room's clock runs on while one player pauses.
+          game.isPaused = true; clock += 5
           camera.position.set(at.x + 2, at.y + .5, at.z)
           cast.update(seconds)
           const paused = seen(), after = joints()
-          game.isPaused = false
+          game.isPaused = false; clock -= 5
           frame(.001)
           expect(paused, `${name}, paused`).toEqual(seen())
-          // A tenth of a millimetre is let through: a seal lies on the lowest point of the shape that is drawn, and its shapes differ by less than that.
-          if (far.shown && paused.shown) expect(Math.max(...after.map((value, i) => Math.abs(value - before[i]))), `${name} moved, metres`).toBeLessThan(1e-4)
+          // A centimetre is let through: a seal lies on the lowest point of the shape that is drawn, and on its side its shapes differ by 4 mm.
+          if (far.shown && paused.shown) expect(Math.max(...after.map((value, i) => Math.abs(value - before[i]))), `${name} moved, metres`).toBeLessThan(.01)
           if (paused.shape === 0 && far.shape !== 0) finer++
         }
         expect(finer, `${family.id}: animals the camera came up to`).toBeGreaterThan(0)
