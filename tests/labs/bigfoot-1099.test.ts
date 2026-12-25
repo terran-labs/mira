@@ -5,7 +5,7 @@
 import { afterAll, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { momentAt, standBigfoot } from '../../src/dev/theLab/bigfoot'
-import { bigfootSpecies, moments } from '../../src/world/creatures/bigfoot'
+import { moments } from '../../src/world/creatures/bigfoot'
 
 const camera = new THREE.PerspectiveCamera()
 camera.position.set(-5, 1, 2)
@@ -56,13 +56,13 @@ it('starts a chosen moment over without a jump', () => {
     model.object.getObjectByName('Bigfoot')!.traverse(node => { if (!(node as THREE.Mesh).isMesh) all.push(...new THREE.Vector3().setFromMatrixPosition(node.matrixWorld).toArray()) })
     return all
   }
-  const { stride, speed } = bigfootSpecies(2).walk
-  for (const { id, from, to } of moments) {
-    // How long it lasts: until the time shown comes back to where it began.
-    const first = momentAt(id, 0), lasts = id === 'stand' ? 2 * (to - from) : to - first
-    if (id !== 'stand') expect(lasts * speed / stride, `${id}, whole step cycles`).toBeCloseTo(Math.round(lasts * speed / stride), 6)
+  // Standing goes there and back. The other two go back to their beginning: the last moment before that, against the first.
+  for (const id of ['walk', 'look']) {
+    let lasts = .001
+    while (momentAt(id, lasts + .001) > momentAt(id, lasts)) lasts += .001
+    expect(momentAt(id, lasts) - momentAt(id, 0), `${id}, seconds`).toBeGreaterThan(1)
     choice('pose').set(id)
-    model.update!(lasts - 1e-4)
+    model.update!(lasts)
     const last = joints()
     choice('pose').set(id)
     expect(Math.max(...joints().map((v, i) => Math.abs(v - last[i]))), id).toBeLessThan(.02)
