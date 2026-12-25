@@ -7,7 +7,7 @@
  *   node tools/gear-fx-clips.mjs --dir <built checkout> --out <folder> [--tag before] [--port 5825]
  *     [--part 1/3] [--skip-done] [--minutes 40]       films REVIEW, the set both builders share
  *     [--scenes tag,thunder,portal,wings,zorb] [--cams orbit,ride] [--times day,dusk,night]
- *     [--sizes desktop,phone] [--stills] [--probe]    any of the first four films that instead
+ *     [--sizes desktop,phone] [--android] [--stills] [--probe]    any of the first four films that instead
  *   node tools/gear-fx-clips.mjs --dir <built checkout> --out <folder> --cockpits
  *   node tools/gear-fx-clips.mjs --dir <built checkout> --out <folder> --dash [--vehicles buggy,jet] [--fps 30] [--gear red]
  *
@@ -65,6 +65,9 @@ const COCKPITS = String(opt('vehicles', 'buggy,jet,hovercraft,cyber,omega')).spl
 /** Orbit stands off the Buggy's right shoulder, so a shot is seen from the side as it leaves. Radians. */
 const ORBIT = { yaw: Number(opt('yaw', 0.62)), pitch: Number(opt('pitch', -0.14)) }
 const HOURS = { day: Number(opt('day', 10.5)), dusk: Number(opt('dusk', 17.7)), night: Number(opt('night', 18.6)) }
+// With --android a phone take is drawn as an Android phone is: the game picks its phone quality
+// profile from the user agent, and without it a phone-sized take gets the desktop one.
+const ANDROID_UA = 'Mozilla/5.0 (Linux; Android 14; Pixel 6a) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36'
 const SIZES = {
   desktop: { width: 1920, height: 1080, ratio: 1, level: Number(opt('level', 4)), touch: false },
   phone: { width: 390, height: 844, ratio: 2, level: Number(opt('phoneLevel', 2)), touch: true },
@@ -295,7 +298,7 @@ try {
   const mine = REVIEW.filter((_, i) => i % parts === part - 1)
   for (const sizeName of review ? [...new Set(mine.map((r) => r[0]))] : list('sizes', cockpits || dash ? 'desktop' : 'desktop,phone')) {
     const size = SIZES[sizeName]
-    const context = await browser.newContext({ viewport: { width: size.width, height: size.height }, deviceScaleFactor: size.ratio, isMobile: size.touch, hasTouch: size.touch })
+    const context = await browser.newContext({ viewport: { width: size.width, height: size.height }, deviceScaleFactor: size.ratio, isMobile: size.touch, hasTouch: size.touch, ...(size.touch && has('android') ? { userAgent: ANDROID_UA } : {}) })
     await context.addInitScript(() => { const now = performance.now.bind(performance); window.__cinemaWall = () => now()
       // Every pipeline the page builds, by name, so one built in view can be told.
       const built = window.__built = [], D = window.GPUDevice?.prototype
@@ -342,7 +345,14 @@ try {
           const by = lit[i].glass - lit.slice(i - 6, i).map((x) => x.glass).sort((a, b) => a - b)[3]
           if (by > jump.by) { jump.by = +by.toFixed(4); jump.at = lit[i].i }
         }
-        const report = { clip, code, kind: r.kind, fired: r.fired, fromSeat: r.fromSeat, glassJump: jump, seconds: (Date.now() - t0) / 1000, builtInView: r.built, builtNames: r.names, builtBefore: r.builtBefore, at: r.trace[0].at, firstSecond: firstSecond(r.trace), errors: errors.splice(0) }
+        // What the take was drawn as. A phone-sized take is a phone's only with a phone's user agent and
+        // the phone quality profile resolved from it; otherwise it shows the layout and nothing more.
+        const device = await page.evaluate(() => {
+          const q = window.mira.game.quality
+          return { userAgent: navigator.userAgent, profile: q?.mobile === true ? 'mobile' : q?.mobile === false ? 'desktop' : 'unknown', level: q?.level, portalView: window.mira.params.get('portal.viewSize')?.value }
+        })
+        const layoutOnly = sizeName === 'phone' && !(/Android/.test(device.userAgent) && device.profile === 'mobile')
+        const report = { clip, code, kind: r.kind, fired: r.fired, fromSeat: r.fromSeat, glassJump: jump, seconds: (Date.now() - t0) / 1000, builtInView: r.built, builtNames: r.names, builtBefore: r.builtBefore, at: r.trace[0].at, firstSecond: firstSecond(r.trace), device, ...(layoutOnly ? { layoutOnly } : {}), errors: errors.splice(0) }
         console.log(JSON.stringify(report))
         await writeFile(join(out, `${clip}.json`), JSON.stringify({ ...report, start: startOf(scene), vehicle, hour: HOURS[time], stills: scene.stills, trace: r.trace }))
       } catch (e) { failed++; ff.stdin.end(); console.log(`${clip} FAILED ${e.message} ${errors.splice(0).join(' | ')}`) }
