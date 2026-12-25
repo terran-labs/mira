@@ -43,7 +43,7 @@ describe('creatures-sky', () => {
     // 4.5 rad/s cap keeps even a turn in flight below 1.2 rad per quarter second.
     const { flight, home } = skyWorld(777, 0)
     const { paths } = planAlpineSky(flight, home)
-    const pose = newFlightPose()
+    const pose = newFlightPose(), leader = newFlightPose()
     for (const [index, path] of paths.entries()) {
       for (let i = 0; i < path.knots.length - 1; i++) {
         const a = path.knots[i], b = path.knots[i + 1]
@@ -56,6 +56,12 @@ describe('creatures-sky', () => {
           const d = pose.yaw - yaw
           if (!(Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) <= 4.5 * step + 1e-8)) {
             throw Error(`${ALPINE_SKY_CAST[index].name} yaw at ${t}`)
+          }
+          // Drawing alongside must not turn a companion across the lead's path.
+          if (path.follow && !a.still && !b.still && j === Math.ceil(frames / 2)) {
+            const other = path.follow.lead
+            const angle = flightPose(other, t - other.phase, leader).yaw - pose.yaw
+            expect(Math.atan2(Math.sin(angle), Math.cos(angle))).toBeCloseTo(0, 8)
           }
           yaw = pose.yaw
         }

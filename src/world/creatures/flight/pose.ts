@@ -217,7 +217,7 @@ function heading(path: FlightPath, i: number, p: FlightSample, e: number, t: num
   // changing tangent from a stop could switch sides halfway round a U-turn.
   if (!a.still || !b.still) {
     const edge = a.still ? b.t : a.t
-    const end = path.follow ? companionSample(path, edge, turnSample) : sampleSegment(path.knots, i, edge, turnSample)
+    const end = sampleSegment(path.knots, i, edge, turnSample)
     if (a.still) to = bearing(end, to)
     else from = bearing(end, from)
   }
@@ -237,7 +237,7 @@ const YAW_REACH = Math.PI / (2 * YAW_RATE)
 const directionSample = {} as FlightSample
 
 function directionAt(path: FlightPath, i: number, t: number) {
-  const p = path.follow ? companionSample(path, t, directionSample) : sampleSegment(path.knots, i, t, directionSample)
+  const p = sampleSegment(path.knots, i, t, directionSample)
   return heading(path, i, p, eased(path.knots, i, t), t)
 }
 
@@ -267,10 +267,7 @@ function bankAt(knots: readonly Knot[], i: number, t: number, reach: number) {
   return Math.max(-limit, Math.min(limit, tilt))
 }
 
-function turnBank(path: FlightPath, i: number, t: number) {
-  // A companion keeps the lead's turn at its own circuit time. The changing
-  // spacing between the two birds must never roll a companion onto its side.
-  const knots = (path.follow?.lead ?? path).knots
+function turnBank(knots: readonly Knot[], i: number, t: number) {
   const a = knots[i], b = knots[i + 1]
   const start = t - a.t < b.t - t
   const gap = start ? t - a.t : b.t - t
@@ -300,11 +297,16 @@ export function flightPose(path: FlightPath, seconds: number, out: FlightPose): 
   const hv = Math.hypot(p.vx, p.vz)
   out.speed = Math.hypot(hv, p.vy)
   const w = Math.min(1, Math.max(0, (hv - .4) / 2.6))
-  const yaw = turnHeading(path, i, p, e, t)
+  // Fly the bend together, each at its own circuit time. Closing the gap
+  // to the lead moves a companion sideways, but must not swing its nose
+  // around or roll it onto its side. Its own velocity still sets the pitch.
+  const turn = path.follow?.lead ?? path
+  const tangent = path.follow ? sampleSegment(turn.knots, i, t, leadSample) : p
+  const yaw = turnHeading(turn, i, tangent, e, t)
   const dx = Math.cos(yaw), dz = -Math.sin(yaw)
   out.yaw = Math.atan2(-dz, dx)
   out.pitch = Math.atan2(p.vy, Math.max(hv, 1.5)) * w
-  let roll = turnBank(path, i, t)
+  let roll = turnBank(turn.knots, i, t)
   // Wings close for a stoop only as the bird falls into it, and open again as it pulls out. The
   // stretch before a stoop can be a long level glide: blended by time alone, an eagle crossed it
   // for eight seconds with its wings shut (#863).
