@@ -11,7 +11,7 @@ import * as THREE from 'three/webgpu'
 import { defineParam } from '../../../shared/params'
 import { canonicalSeed } from '../../../shared/publicWorldIdentity'
 import { longFrames } from '../../core/longFrames'
-import { qualityLevel } from '../../core/quality'
+import { qualityLevel, resolvedQualityProfile } from '../../core/quality'
 import { deferTextureDispose } from '../../core/textureLifecycle'
 import { paintPlanetMap } from '../planetMap'
 import { type PlanetRecipe, lobbyOrbitPlanets, planetById } from '../planets'
@@ -46,6 +46,12 @@ export function skyTexturedPlanetsActive(
   setting = Number(skyTexturedPlanets.value),
 ): boolean {
   return quality >= 3 && setting > 0.5
+}
+
+/** Whether planets are drawn with their maps now. A phone draws them plain up to High. */
+export function skyPlanetMapsDrawn(): boolean {
+  const leanMobile = resolvedQualityProfile() === 'mobile' && Math.round(qualityLevel.value) <= 3
+  return !leanMobile && skyTexturedPlanetsActive()
 }
 
 export interface SkyBodyStyle {
@@ -165,10 +171,18 @@ class TileWorker {
 /** Every planet a sky of the lobby's system can hold: Mars is in it whether the lobby offers it or not (Galaxy.surfaceBodies). */
 const systemPlanets = (): string[] => [...new Set([...lobbyOrbitPlanets().map(planet => planet.id), 'ares'])]
 
+/** The maps of the sky over the player, for a second view of the same planets: the opening of a world arch (#993). */
+let overPlayer: SkyPlanetAtlas | null = null
+export const skyPlanetMaps = (): SkyPlanetAtlas | null => overPlayer
+export function lendPlanetMaps(atlas: SkyPlanetAtlas): void { overPlayer = atlas }
+
 export class SkyPlanetAtlas {
   readonly data = new Uint8Array(SKY_ATLAS_W * SKY_ATLAS_H * 4)
   readonly texture: THREE.DataTexture
   private readonly slotIds: (string | null)[] = new Array(MAX_CELESTIAL_BODIES).fill(null)
+  /** The frame each slot was last asked for in, by this sky or by a guest. */
+  private readonly askedIn: number[] = new Array(MAX_CELESTIAL_BODIES).fill(-Infinity)
+  private frame = 0
   /** Gives the worker that paints the maps (Terrain.terrainWorker), or null where there is none. */
   worker: () => TerrainWorkerLike | null = () => null
   private readonly painter = new TileWorker(() => this.worker())
@@ -202,6 +216,7 @@ export class SkyPlanetAtlas {
     }
     const base = id.split('~')[0]
     this.shown = true
+    this.askedIn[slotIndex] = this.frame
     if (this.slotIds[slotIndex] === base) return slotIndex
 
     let tile = tileCache.get(base)
@@ -216,10 +231,33 @@ export class SkyPlanetAtlas {
     }
     if (!tile) return -1
 
-    this.blitTile(slotIndex, tile)
-    this.slotIds[slotIndex] = base
-    this.texture.needsUpdate = true
+    this.put(slotIndex, base, tile)
     return slotIndex
+  }
+
+  /**
+   * The slot with a planet's map for a second view (`skyPlanetMaps`), or -1: that view draws it plain until it is painted.
+   * One map serves both. A planet this sky has not got goes into a slot nobody has asked for since the last frame, and nothing is painted for it here.
+   */
+  guestSlot(id: string | undefined, active: boolean): number {
+    if (!active || !id || id.includes(':')) return -1
+    const base = id.split('~')[0]
+    let slot = this.slotIds.indexOf(base)
+    if (slot < 0) {
+      const tile = tileCache.get(base)
+      if (!tile) return -1
+      slot = this.askedIn.findIndex(frame => frame < this.frame - 1)
+      if (slot < 0) return -1
+      this.put(slot, base, tile)
+    }
+    this.askedIn[slot] = this.frame
+    return slot
+  }
+
+  private put(slot: number, base: string, tile: Uint8Array): void {
+    this.blitTile(slot, tile)
+    this.slotIds[slot] = base
+    this.texture.needsUpdate = true
   }
 
   /**
@@ -227,6 +265,7 @@ export class SkyPlanetAtlas {
    * world comes next has its sky's maps before it is asked for. Without a worker nothing is painted ahead.
    */
   paintAhead(): void {
+    this.frame++
     const shown = this.shown
     this.shown = false
     if (this.met.length || this.plain.length) { this.plain = this.met; this.met = [] }
@@ -263,6 +302,7 @@ export class SkyPlanetAtlas {
   }
 
   dispose(): void {
+    if (overPlayer === this) overPlayer = null
     this.painter.dispose()
     deferTextureDispose(this.texture)
   }

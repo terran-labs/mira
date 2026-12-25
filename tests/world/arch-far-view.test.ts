@@ -4,15 +4,24 @@
  * world as the single call (a phone with no worker must see the same place), the far ground is the
  * destination's own ground, and a phone never gets a tier that redraws every frame.
  */
-import { describe, expect, it, vi } from 'vitest'
-import { DataUtils, DirectionalLight, GLSLNodeBuilder, HalfFloatType, Matrix4, Mesh, MeshBasicMaterial, NodeFrame, PerspectiveCamera, PlaneGeometry, RenderPipeline, RenderTarget, Scene, Vector3, Vector4, WGSLNodeBuilder, WebGPUCoordinateSystem, WebGPURenderer, type Material } from 'three/webgpu'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { DataUtils, DirectionalLight, GLSLNodeBuilder, HalfFloatType, Matrix3, Matrix4, Mesh, MeshBasicMaterial, NodeFrame, PerspectiveCamera, PlaneGeometry, RenderPipeline, RenderTarget, Scene, Vector3, Vector4, WGSLNodeBuilder, WebGPUCoordinateSystem, WebGPURenderer, type Material } from 'three/webgpu'
 import { mrt, output, uniform, velocity } from 'three/tsl'
+import { tileSize } from '../../shared/protocol'
+import { roomSeconds } from '../../src/core/clock'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { curveOffsetAt, updateCurve } from '../../src/world/curve'
 import { params, worldLavaAltitude } from '../../shared/params'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import '../../shared/previewParams'
-import { applyPlanet } from '../../src/world/planets'
+import { applyPlanet, currentPlanet } from '../../src/world/planets'
+import { setDayClock } from '../../src/world/sky/dayCycle'
+import { surfaceSky } from '../../src/world/sky/ephemeris'
+import { starFrame } from '../../src/world/sky/terminator'
+import { solarCoordinates, sunDirection, wrapHour } from '../../src/world/sky/skyMath'
+import { sunAzimuth, sunSpatialScale, sunTilt } from '../../src/world/sky/skyParams'
+import { archHour, archSun } from '../../src/world/arch/archClock'
+import type { FarPlanets } from '../../src/world/arch/farPlanets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { SPECIES, TREE_STRIDE } from '../../src/world/terrain/forest'
 import { treeContact } from '../../src/world/terrain/trees'
@@ -22,7 +31,7 @@ import { presetCell } from '../../src/core/quality'
 import { glowMarked, markGlow } from '../../src/fx/post/glowMark'
 import { PostChain } from '../../src/fx/post/PostChain'
 import { archWorldSettings, asPlayed } from '../../src/world/arch/archGround'
-import { ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH, ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, ARCH_RING_CENTRE_Y, ARCH_RING_RADIUS, FAR_VIEW_LIVE, FAR_VIEW_PAINTED, archOpeningOutlineBottom, archOpeningOutlineTop, type PortalPose } from '../../src/world/arch/contract'
+import { ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH, ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, ARCH_RING_CENTRE_Y, ARCH_RING_RADIUS, FAR_VIEW_LIVE, FAR_VIEW_PAINTED, archOpeningOutlineBottom, archOpeningOutlineTop, type ArchSite, type PortalPose } from '../../src/world/arch/contract'
 import { MARK_STONE, buildArchShape } from '../../src/world/arch/archShapes'
 import { FarView } from '../../src/world/arch/FarView'
 import { FarDim } from '../../src/world/arch/farDim'
@@ -507,6 +516,89 @@ describe('world arch far day', () => {
   })
 })
 
+describe('world arch far sun, stars and planets', () => {
+  const site: ArchSite = { pose: { p: [310, 40, -520], n: [0.6, 0, 0.8], up: [0, 1, 0] }, groundY: 33, wet: false }, pose: PortalPose = { p: [0, 6.5, 0], n: [0, 0, 1], up: [0, 1, 0] }
+  type Inside = { planets: FarPlanets; farEye: Vector3; turn: Matrix3 } & Record<'uOpenSun' | 'uSun' | 'uKey', { value: Vector3 }> & { uStarTurn: { value: Matrix3 }; uHill: { value: Vector4 } }
+  /** The opening onto a world, and that world entered: what its own sky holds for an eye there, as `Environment.ts` asks for it. */
+  const onto = (recipe: string) => {
+    const dest = { recipe, seed: 7 }, view = new FarView({ renderer: stubRenderer(), tier: () => FAR_VIEW_PAINTED, worker: false, holdGround: true }), camera = new PerspectiveCamera(60, 1.6, 0.1, 5000)
+    view.setDestination(dest, site)
+    applyPlanet(recipe, dest.seed, { source: 'preset', fresh: true })
+    const real = (eye: Vector3, now: number) => {
+      const at = { longitude: 0, latitude: 0 }
+      solarCoordinates(eye.x, eye.z, tileSize(currentTerrainSettings().planetSize), sunSpatialScale.value, sunTilt.value, at)
+      const hour = wrapHour(archHour(dest, now) + at.longitude * 12 / Math.PI), latitude = at.latitude * 180 / Math.PI, sun: Vec3 = [0, 0, 0]
+      const bodies = surfaceSky(currentPlanet().id, now, hour, latitude, sunAzimuth.value, sun, at.longitude)
+      return { bodies, sun, stars: starFrame((h, declination, out) => sunDirection(h, latitude, sunAzimuth.value, out, declination), hour) }
+    }
+    return { dest, view, camera, inside: view as unknown as Inside, real }
+  }
+  let clock = 1_798_000_000
+  beforeAll(() => { setDayClock(() => clock) })
+  afterAll(() => { setDayClock(roomSeconds) })
+
+  // One that is missing, or in another place, jumps into the sky as the driver comes through.
+  it('has the sun, the stars and every planet and moon over its horizon where the next world shows them, as large and as full', () => {
+    let framed = 0
+    for (const recipe of DESTINATIONS) {
+      const { dest, view, camera, inside: { planets, farEye, turn, uOpenSun, uStarTurn }, real } = onto(recipe)
+      let over = 0
+      for (let k = 0; k < 60; k++) {
+        clock += 97
+        view.setSun(archSun(dest, archHour(dest, clock), site.pose.p))
+        camera.position.set(Math.sin(k) * 8, 2 + k % 9, 2 + (k * 7) % 31); camera.lookAt(0, 7 + k % 5, 0)
+        // Held over the screen, as in a crossing, it may look anywhere.
+        view.fill = k % 3 === 2 ? 1 : 0
+        if (view.fill) camera.rotateY(k)
+        camera.updateMatrixWorld()
+        for (let i = 0; i < (k ? 1 : 100); i++) view.update(camera, pose, 0.016)
+        const back = turn.clone().transpose(), there = real(farEye, clock)
+        there.sun.forEach((v, i) => expect(uOpenSun.value.toArray()[i], `${recipe}'s sun`).toBeCloseTo(v, 6))
+        // The stars' own axes, each toward one star: where the opening's shader looks for it.
+        const stars = uStarTurn.value.clone().multiply(back).transpose().toArray()
+        there.stars.forEach((v, i) => expect(stars[i], `${recipe}'s stars`).toBeCloseTo(v, 6))
+        for (const body of there.bodies) {
+          if (body.direction[1] + Math.sin(body.radius) <= 0) continue
+          const mine = planets.bodies.find(b => b.id === body.id), named = `${recipe} shows ${body.id}`
+          expect(mine, named).toBeDefined(); over++
+          body.direction.forEach((v, i) => expect(mine!.direction[i], named).toBeCloseTo(v, 6))
+          expect(mine!.radius, named).toBeCloseTo(body.radius, 6); expect(mine!.phase, named).toBeCloseTo(body.phase, 6)
+          // And it is drawn wherever the sight line to it is on the screen and, unless the view fills that, goes through the ring.
+          const sight = new Vector3(...body.direction).applyMatrix3(back), on = sight.clone().add(camera.position).project(camera)
+          if (Math.abs(on.x) > 1 || Math.abs(on.y) > 1 || sight.dot(camera.getWorldDirection(new Vector3())) <= 0) continue
+          const met = sight.clone().multiplyScalar(camera.position.z / -sight.z).add(camera.position)
+          if (view.fill === 0 && (sight.z >= 0 || Math.hypot(met.x, met.y - pose.p[1] - ARCH_RING_CENTRE_Y) > ARCH_RING_RADIUS)) continue
+          expect(planets.shown.map(b => b.id), named).toContain(body.id); framed++
+        }
+      }
+      expect(over, recipe).toBeGreaterThan(0)
+      view.dispose()
+    }
+    expect(framed).toBeGreaterThan(0)
+  })
+
+  // The arch looks at that world's sun four times a second, in which a planet moves more than a pixel.
+  it('moves them as the sky moves, and not in ticks, between two looks at the sun', () => {
+    const { dest, view, camera, inside: { planets, farEye, uOpenSun, uSun, uKey, uHill }, real } = onto('ice')
+    camera.position.set(0, 3, 9); camera.updateMatrixWorld()
+    for (let frame = 0; frame < 160; frame++) {
+      clock += 1 / 60
+      if (frame % 15 === 0) view.setSun(archSun(dest, archHour(dest, clock), site.pose.p))
+      view.update(camera, pose, 1 / 60)
+      if (frame < 100) continue
+      const pixel = 60 / 1080 * Math.PI / 180
+      real(farEye, clock).bodies.forEach((body, i) => expect(Math.hypot(...body.direction.map((v, c) => v - planets.bodies[i].direction[c])), `frame ${frame}, ${body.id}`).toBeLessThan(pixel / 2))
+    }
+    // The sky goes with the driver. The light on the land does not, or it would crawl over the ground before them.
+    for (let i = 0; i < 400; i++) view.update(camera, pose, 1 / 60)
+    const onLand = () => [...uSun.value.toArray(), ...uKey.value.toArray(), ...uHill.value.toArray()], land = onLand(), sun = uOpenSun.value.clone()
+    for (let i = 0; i < 30; i++) { camera.position.x += 0.4; camera.updateMatrixWorld(); view.update(camera, pose, 1 / 60) }
+    expect(onLand()).toEqual(land)
+    expect(uOpenSun.value.angleTo(sun)).toBeGreaterThan(0.001)
+    view.dispose()
+  })
+})
+
 describe('world arch far light', () => {
   it('slides from one day to the next with every part of it going one way, and ends on that day itself', () => {
     const dayOf = (sun: [number, number, number]) => { const out = emptyFarHour(); readFarHour(inOneGo(farDaySteps(farRecipe({ recipe: 'desert', seed: 7 }), { sun, place: [0, 0], plain: true, eye: 14, strength: 1 }, emptyFarDay())), out); return out }
@@ -534,7 +626,7 @@ describe('world arch far light', () => {
     const camera = new PerspectiveCamera(60, 1.6, 0.1, 5000)
     let pose: PortalPose = { p: [0, 6.5, 0], n: [0, 0, 1], up: [0, 1, 0] }
     const stand = (z: number) => { camera.position.set(0, 3, z); camera.lookAt(0, 6, 0); camera.updateMatrixWorld() }
-    const shown = view as unknown as { uLand: { value: number }; uOpenSun: { value: Vector3 } }
+    const shown = view as unknown as { uLand: { value: number }; uOpenSide: { value: Vector3 } }
     /** Frames until `done`, or `most` of them. A frame that paints more than one piece is a phone standing still. */
     const run = (most: number, done = () => false): void => {
       for (let i = 0; i < most && !done(); i++) {
@@ -543,31 +635,33 @@ describe('world arch far light', () => {
         expect(view.stats.pieces - before).toBeLessThanOrEqual(1)
       }
     }
-    const sunAt = (sun: readonly number[]) => sun.forEach((v, i) => expect(shown.uOpenSun.value.toArray()[i]).toBeCloseTo(v, 9))
+    /** The light in the opening's sky, by its horizon. Where its sun, stars and planets stand is each frame's own. */
+    const light = () => shown.uOpenSide.value.toArray(), lit = (as: number[]) => light().forEach((v, i) => expect(v).toBeCloseTo(as[i], 9))
     const morning = [0.6, 0.64, 0.48] as const, later = [0.48, 0.8, 0.36] as const
     stand(20)
-    view.setDestination({ recipe: 'moon', seed: 7 })
+    view.setDestination({ recipe: 'desert', seed: 7 })
     run(20_000, () => view.ready)
     expect(view.ready).toBe(true)
     run(100, () => shown.uLand.value > 0)
     expect(view.stats.pieces).toBe(FAR_PAINT_PIECES)
     run(300, () => view.settled)
     // The sky keeps the old light until the land has the new one to go with it.
-    const was = shown.uOpenSun.value.clone()
+    const was = light()
     view.setSun(morning)
-    run(300, () => !shown.uOpenSun.value.equals(was))
+    run(300, () => light().join() !== was.join())
     expect(view.stats.pieces).toBe(FAR_PAINT_PIECES * 2)
     run(300, () => view.settled)
-    sunAt(morning)
+    const asMorning = light()
+    expect(asMorning).not.toEqual(was)
     // On the way in, held, and while the new world builds: none of it. Then all of it.
     view.setSun(later)
     for (const seconds of [1.5, 0]) { view.crossingIn = seconds; run(150) }
     expect(view.stats.pieces).toBe(FAR_PAINT_PIECES * 2)
-    sunAt(morning)
+    lit(asMorning)
     view.crossingIn = null
     run(300, () => view.settled)
     expect(view.stats.pieces).toBe(FAR_PAINT_PIECES * 3)
-    sunAt(later)
+    expect(light()).not.toEqual(asMorning)
     // Round to the other side: its land is another picture, and none of it shows until it is whole.
     view.setSide(false); pose = { ...pose, n: [0, 0, -1] }; stand(-20)
     run(1)
@@ -578,7 +672,7 @@ describe('world arch far light', () => {
     view.setSun(morning)
     view.warm()
     expect(view.settled).toBe(true)
-    sunAt(morning)
+    lit(asMorning)
     view.dispose()
   })
 })
