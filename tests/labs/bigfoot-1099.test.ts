@@ -58,8 +58,9 @@ it('starts a chosen moment over without a jump', () => {
   }
   const { stride, speed } = bigfootSpecies(2).walk
   for (const { id, from, to } of moments) {
-    const lasts = id === 'stand' ? 2 * (to - from) : Math.round((to - from) * speed / stride) * stride / speed
-    expect(momentAt(id, lasts - 1e-4) - momentAt(id, 0)).toBeGreaterThanOrEqual(0)
+    // How long it lasts: until the time shown comes back to where it began.
+    const first = momentAt(id, 0), lasts = id === 'stand' ? 2 * (to - from) : to - first
+    if (id !== 'stand') expect(lasts * speed / stride, `${id}, whole step cycles`).toBeCloseTo(Math.round(lasts * speed / stride), 6)
     choice('pose').set(id)
     model.update!(lasts - 1e-4)
     const last = joints()

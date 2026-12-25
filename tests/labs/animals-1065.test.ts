@@ -11,7 +11,7 @@ import { CAST } from '../../src/world/creatures/cast'
 import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 
 it('has an entry for every family the game can mount', () => {
-  const shown = new Set(ANIMALS.map(animal => animal.family))
+  const shown = new Set([...ANIMALS.map(animal => animal.family), 'alpine-bigfoot']) // Bigfoot has a stand of his own (bigfoot.ts)
   expect(CAST.map(family => family.id).filter(id => !shown.has(id))).toEqual([])
   expect(new Set(ANIMALS.map(animal => animal.id)).size).toBe(ANIMALS.length)
 })

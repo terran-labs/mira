@@ -14,20 +14,22 @@ const LEVELS = ['near', 'middle', 'far'] as const
 /** One whole step cycle, seconds. A walking moment that starts over does so in the same step. */
 const { stride, speed } = bigfootSpecies(STUDY).walk, CYCLE = stride / speed
 
-/** Seconds of the moment shown after `t` on the stand: there and back where he stands, whole step cycles where he walks. */
+/**
+ * Seconds of the moment shown after `t` on the stand: there and back where he stands, whole step cycles where he walks.
+ * The walk fits inside its moment, after he has picked up his pace. The look back begins a little before its own.
+ */
 export function momentAt(id: string, t: number): number {
   const one = moments.find(each => each.id === id)
   if (!one) return t % moments[moments.length - 1].to
   const { from, to } = one, long = to - from
   if (id === 'stand') return from + long - Math.abs(t % (2 * long) - long)
-  const cycles = Math.max(1, Math.round(long / CYCLE)) * CYCLE
+  const cycles = (id === 'walk' ? Math.max(1, Math.floor(long / CYCLE)) : Math.ceil(long / CYCLE)) * CYCLE
   return to - cycles + t % cycles
 }
 
 export function standBigfoot(camera: THREE.Object3D): Model {
   const object = new THREE.Group(), shift = new THREE.Group(), walker = createBigfoot({ study: STUDY })
   const eyes = new THREE.Vector3(), corner = new THREE.Vector3(), box = new THREE.Box3()
-  object.name = 'Bigfoot'
   // Towards whoever opens the page, a little to one side, as the animals do. He walks along +Z.
   object.rotation.y = -Math.PI / 2
   object.add(shift)
