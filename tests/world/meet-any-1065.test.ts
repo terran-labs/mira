@@ -6,7 +6,7 @@
 import { afterAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { roomSeconds } from '../../src/core/clock'
-import { LINK_POSE_CLEAR, LINK_POSE_FAR } from '../../src/core/linkCamera'
+import { LINK_POSE_CLEAR, LINK_POSE_FAR, LINK_POSE_HULL } from '../../src/core/linkCamera'
 import { MEET, MEET_ANIMALS, MEET_LATER, MEET_LENS, MEET_SMALL, MEET_STAY, meetFind, meetReply, meetThrough, planWhereabouts, type MeetGround } from '../../src/world/creatures/meet'
 import { createCast } from '../../src/world/creatures/cast'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
@@ -179,6 +179,21 @@ describe('a link to an animal', () => {
       expect(pose, say).toBeDefined()
       const off = Math.acos(pose!.z / Math.hypot(pose!.x, pose!.z)) * 180 / Math.PI
       expect(Math.max(off, 180 - off), say).toBeLessThan(110)
+    }
+  })
+
+  it('keeps the vehicle out of the lens and its picture wherever a walking animal is met', () => {
+    // At a Yeti's walk, each way round: the lens goes with it, from well before the place it was chosen for.
+    for (const aspect of [1.6, 390 / 844]) for (let k = 0; k < 8; k++) {
+      const hx = Math.sin(k * Math.PI / 4), hz = Math.cos(k * Math.PI / 4), ask = (t: number) => ({ ...hare, tall: 1.8, keep: 8, hx, hz, x: hx * .95 * (t - T), z: hz * .95 * (t - T) })
+      const start = meetReply('yeti', ask, T, FLAT, aspect), pose = start?.pose, plan = ask(T + MEET_LATER), say = `${aspect.toFixed(1)}, ${k * 45} degrees`
+      expect(pose, say).toBeDefined()
+      for (const later of [0, 3, 6, MEET_LATER, MEET_LATER + MEET_STAY]) {
+        const at = ask(T + later), lens = { ...pose!, x: pose!.x + at.x - plan.x, z: pose!.z + at.z - plan.z }, { x, y, z } = start!.position!
+        expect(Math.hypot(lens.x - x, lens.z - z), `${say}, ${later} s: the lens is in the vehicle`).toBeGreaterThan(LINK_POSE_HULL)
+        const middle = meetThrough(lens, x, y + 1, z, aspect)
+        expect(middle.ahead > .1 && middle.at > 0 && middle.at < 1, `${say}, ${later} s: the vehicle is in the picture`).toBe(false)
+      }
     }
   })
 
