@@ -5,6 +5,10 @@ import { wrapCoord, wrapDelta } from '../../shared/wrap'
 import type { Game } from '../../src/core/Game'
 import * as quality from '../../src/core/quality'
 import { ALPINE_BIG_CAST } from '../../src/world/creatures/alpineBig'
+import { blackBear, bearLegs } from '../../src/world/creatures/alpineBig/models'
+import { applyCreaturePose } from '../../src/world/creatures/rig'
+import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
+import { materials, randomStream } from '../../src/world/creatures/worldFauna/sculpt'
 import { planValley } from '../../src/world/creatures/alpineBig/plan'
 import { bearPose, elkPose, herdClock, newFrame } from '../../src/world/creatures/alpineBig/pose'
 import { RIDE } from '../../src/world/creatures/alpineBig/ride'
@@ -116,6 +120,42 @@ for (const seed of [373048, 1, 4242, 90210]) {
     expect(stood).toBeGreaterThan(100)
   })
 }
+
+// The paw targets moved smoothly while the visible elbow crossed the whole
+// chest in one frame. Follow the joints after the coat has been posed.
+it('keeps both cubs’ elbows and knees on their own side of the fold during the ride', () => {
+  const ctx = habitat(373048), v = planValley(ctx), group = v.plan.groups[v.bears]
+  const land = (x: number, z: number) => ctx.sampler.heightAt(x, z)
+  const palette = materials(false), batch = new FaunaBatch(), scene = new THREE.Group(), root = new THREE.Group()
+  scene.add(root)
+  const cub = blackBear({ batch, palette, random: randomStream(373048), mobile: false }, root, 'cub')
+  const joints = ['Forearm', 'Shin'].flatMap(name => root.getObjectsByProperty('name', name))
+  const frame = newFrame(), at = new THREE.Vector3()
+  try {
+    batch.build(scene, palette.fur, palette.polished, false)
+    expect(joints).toHaveLength(4)
+    for (const i of [1, 2]) {
+      const actor = group.members[i], leg = actor.legs[2]
+      const start = leg.start + leg.pre + leg.move + leg.post + RIDE.waits - group.phase
+      const last = joints.map(() => new THREE.Vector3())
+      for (let k = 0; k <= RIDE.takes * 240; k++) {
+        bearPose(v, i, start + k / 240, land, frame)
+        applyCreaturePose(cub.rig, actor, frame.body)
+        cub.pose(frame.bear)
+        for (const [j, joint] of joints.entries()) {
+          joint.getWorldPosition(at)
+          if (k && at.distanceTo(last[j]) > actor.spec.scale * bearLegs[j].upper / 2) {
+            throw Error(`Cub ${i} ${joint.name} jumped half a limb in 1/240 second at ${k / 240} s`)
+          }
+          last[j].copy(at)
+        }
+      }
+    }
+  } finally {
+    batch.dispose()
+    palette.dispose()
+  }
+})
 
 it('keeps each cub paw on the same slope as it starts to slide off the mother', () => {
   const ctx = habitat(373048), v = planValley(ctx), group = v.plan.groups[v.bears]

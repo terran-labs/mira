@@ -59,11 +59,13 @@ export function valleySkeleton(root: THREE.Group, specs: readonly LegSpec[], bea
   })
 
   const wanted = new THREE.Quaternion(), offset = V()
-  function step(i: number, weight: number, target: THREE.Vector3, angle: THREE.Euler, pole: THREE.Vector3) {
+  function step(i: number, weight: number, target: THREE.Vector3, angle: THREE.Euler, pole: THREE.Vector3, spread = 0) {
     const spec = specs[i], limb = limbs[i], { at, turn, pole: bend } = limb.goal, foot = contacts[i].foot
     at.copy(foot.position)
     turn.copy(foot.quaternion)
-    bend.set(spec.fore ? -1 : 1, 0, 0)
+    // When a cub folds its wrist level with the shoulder, a purely
+    // fore and aft bend would flip the elbow to the other side.
+    bend.set(spec.fore ? -1 : 1, 0, spread)
     if (weight) {
       at.lerp(target, weight)
       at.y += .072 * Math.sin(Math.PI * weight)

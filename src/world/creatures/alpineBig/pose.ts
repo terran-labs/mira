@@ -74,6 +74,8 @@ export function bearPose(plan: ValleyPlan, i: number, t: number, ground: Creatur
   const play = i ? during(time, 6, 23, 2) : 0
   out.play = play
   out.climb = i ? during(ride, -.5, RIDE.takes + .5, .5) : 0
+  // Open the elbows and knees as the cub gathers its paws under its chest.
+  bear.brace = during(ride, .35, 1.55, .3) + during(ride, 8.7, 9.6, .28)
   out.dig = i ? 0 : during(time, 49, 64, 2) * (1 - interest)
   const scrape = t * 5.4 + phase
   const lean = play * (.5 + .5 * Math.sin(2.3 * t + side))

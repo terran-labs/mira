@@ -16,6 +16,7 @@ export interface BearLook {
   blink: number
   time?: number
   gather?: number
+  brace?: number
   chew?: number
 }
 
@@ -245,7 +246,7 @@ export function blackBear(ctx: Coat, root: THREE.Group, kind: BearKind = 'adult'
           target.set(-.064,rig.legs[i].foot.position.y+.063,z*1.37)
           turn.set(.08*side,-.33*side,.69,'XYZ')
         }
-        b.step(i,weight,target,turn,pole)
+        b.step(i,weight,target,turn,pole,p.brace ? side*1.3*p.brace : 0)
       }
     },
   }
