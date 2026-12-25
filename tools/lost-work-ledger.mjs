@@ -122,7 +122,7 @@ export function worktreesFrom(rescue) {
   if (rescue?.version !== 1 || !time(rescue.goodAt)) return null
   // A local branch at the commit a worktree is on is the same work, so the two have one row, the worktree's. One
   // with no branch checked out knows neither its name nor whether it may be pushed: that comes from the branch.
-  const shown = new Set(rescue.rows.filter((r) => r.path).map((r) => r.head)), named = new Map()
+  const shown = new Set(rescue.rows.filter((r) => r.path).map((r) => r.head)), named = new Map(), unread = new Set((rescue.unreadable ?? []).map((u) => u.path))
   for (const r of rescue.rows) if (!r.path && r.branch && (r.push === 'ready' || !named.has(r.head))) named.set(r.head, { branch: r.branch, push: r.push, heldBecause: r.heldBecause })
   return rescue.rows.filter((r) => r.path || !shown.has(r.head)).map((own) => {
     const r = own.branch ? own : { ...own, ...named.get(own.head) }
@@ -138,7 +138,7 @@ export function worktreesFrom(rescue) {
       push: r.push, heldBecause: r.heldBecause, skipped: Object.entries(r.skipped ?? {}).filter(([kind, list]) => kind !== 'ignored' && Array.isArray(list)).flatMap(([, list]) => list),
       // A whole path here is a closed place. It counts, and its name stays off the page.
       ignored: { some: (r.skipped?.ignored ?? []).filter((p) => !p.startsWith('/')).slice(0, 5), all: r.skipped?.ignored?.length ?? 0 },
-      pushedTo: r.pushedTo, copied, bundleHeld: r.bundleHeld, bundled: r.unpushed && r.bundledAt ? `commits bundled ${when(time(r.bundledAt))}` : null, bundle: r.unpushed && r.bundledAt ? r.bundledTo : null, backedUp: backedUp({ ...r, copied }) }
+      pushedTo: r.pushedTo, copied, bundleHeld: r.bundleHeld, bundled: r.unpushed && r.bundledAt ? `commits bundled ${when(time(r.bundledAt))}` : null, bundle: r.unpushed && r.bundledAt ? r.bundledTo : null, unread: unread.has(r.path), backedUp: backedUp({ ...r, copied }) }
   })
 }
 
@@ -198,15 +198,16 @@ async function issueText(root, numbers) {
 }
 
 /**
- * What each of these bundles in the rescue folder on Nexus says it holds: path => [commit]. It only reads there. A bundle is
- * never written twice, so when Nexus does not answer, what it said within the last day still counts; after that nothing does.
+ * What each of these bundles in the rescue folder on Nexus says it holds: path => [commit], and nothing when the file is not
+ * the one that was sent, by the sum in the manifest beside it. It only reads there. A bundle is never written twice, so when
+ * Nexus does not answer, what it said within the last day still counts; after that nothing does.
  */
 async function bundleHeads(out, paths) {
   const file = join(out, 'bundle-heads.json')
   let before = {}
   try { before = JSON.parse(readFileSync(file, 'utf8')) } catch { /* the first time */ }
   const kept = Object.entries(before).filter(([path, k]) => paths.includes(path) && Date.now() - time(k.at) < 24 * 3_600_000)
-  const r = await reach('ssh', [...SSH, 'git --version >/dev/null || exit 3; while IFS= read -r f; do echo "= $f"; git bundle list-heads "$f" 2>/dev/null; done; echo end'], { input: paths.map((p) => `${p}\n`).join(''), limitMs: 30_000 })
+  const r = await reach('ssh', [...SSH, 'git --version >/dev/null || exit 3; while IFS= read -r f; do echo "= $f"; s="$(shasum -a 256 "$f" 2>/dev/null | cut -c1-64)"; [ ${#s} = 64 ] && grep -q "\\"sha256\\": \\"$s\\"" "$f.json" && git bundle list-heads "$f"; done 2>/dev/null; echo end'], { input: paths.map((p) => `${p}\n`).join(''), limitMs: 30_000 })
   if (r.code || !r.out.endsWith('end\n')) return new Map(kept.map(([path, k]) => [path, k.heads]))
   const said = new Map(r.out.split('= ').slice(1).map((t) => t.split('\n')).map(([path, ...lines]) => [path, lines.map((l) => /^([0-9a-f]{40}) /.exec(l)?.[1]).filter(Boolean)]))
   writeWhole(file, JSON.stringify(Object.fromEntries([...said].map(([path, heads]) => [path, { heads, at: new Date().toISOString() }])), null, 1))
@@ -363,6 +364,9 @@ async function readRecord({ root, out, state, memory, start }) {
     const left = { ...w, unpushed: patches ? patches.filter((p) => !onGitHub.has(p)).length : w.unpushed }
     return { ...left, backedUp: backedUp(left), issue, title: titles.get(issue) ?? '' }
   })
+  // While the list of closed places is newer than the reading, a branch that stands on a commit of a closed place does not say
+  // so yet. Then no line is offered or looked up and Nexus is not asked: what is once on a public issue cannot be taken back.
+  if (!marked) for (const w of all) w.bundle = null
   // A branch kept on this Mac on purpose, by a line on its issue. No branch on GitHub may have led to that issue. Asked one by one, as above.
   const own = all.filter((w) => w.branch && w.bundle && w.unpushed && !w.old && !w.closed), here = []
   await pool([...new Set(own.map((w) => w.issue))].filter((n) => n && text && !text.has(n)), async (n) => {

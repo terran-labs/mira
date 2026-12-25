@@ -187,7 +187,7 @@ describe('the real tools on a small train', { concurrency: true }, () => {
     // Bug: a cure somebody wrote down for one branch let another one with the same fault through, whose file passed without the test.
     const says = (answers) => writeFileSync(join(repo, '.runtime/ledger/answers.json'), JSON.stringify(answers))
     says({ [job.job]: `passed at ${fixed.slice(0, 9)}: the light is right\nreal: it is dark` }); nexus([job, pass(sliders)])
-    assert.match(await refused('feat/1002-sliders'), /does not hold the commit where somebody saw it pass/)
+    assert.match(await refused('feat/1002-sliders'), /somebody saw it pass at .*, which \w{9} does not hold or which is older than the failure/)
     assert.equal((await accepted('accept', 'feat/1004-daylight')).status, 0)
     says({})
     // The pass must be inside what is accepted: the fixed tip has it, the older commit and the branch cut before the fix do not.

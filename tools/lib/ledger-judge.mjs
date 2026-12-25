@@ -153,10 +153,11 @@ export function localLine(line) {
 /** Why such a line does not park this work, or null when it does. `heads` is what the bundle itself, on Nexus, says it holds. */
 function notParked(w, { at, file }, now, parkedMs) {
   if (now - at > parkedMs) return 'it is more than 14 days old'
+  if (w.unread) return 'its worktree could not be read, so nobody knows whether uncommitted files are there'
   if (w.files || w.untracked) return 'files nobody committed are here too, and no line speaks for those'
   if (!`/${w.bundle}`.endsWith(`/${file}`)) return `the bundle with this tip is ${w.bundle.split('/').at(-1)}, and it names another`
   if (!w.heads) return 'Nexus has not confirmed the bundle for a day'
-  return w.heads.includes(w.head) ? null : 'the bundle on Nexus is gone or does not hold this tip'
+  return w.heads.includes(w.head) ? null : 'the bundle on Nexus is gone, is damaged or does not hold this tip'
 }
 
 /**
@@ -299,7 +300,7 @@ export function judge(record, overrides = {}) {
     const level = parked ? 'parked' : w.closed || onlyShut ? 'watch' : w.old ? 'older' : w.backedUp ? (missed ? 'watch' : 'done') : (at && now - at < options.freshMs) || !(w.unpushed || w.files) ? 'watch' : 'red'
     add({ key: diskKey(w), closed: w.closed || undefined, backlog: level === 'red' ? before(diskKey(w), w, at) : null, issue: w.issue, title: w.title ?? '', branch: w.branch, tip: w.head?.slice(0, 9) ?? null, at, path: w.path, who: known ? ownersOf({ issue: w.issue, path: w.path }, threads, options).map(describe) : [], level, since: at,
       notes: [parked && `${line.by ?? 'Somebody'} wrote that on issue #${line.issue} ${when(line.at)}. The bundle on Nexus holds this tip.`, but && `The line on issue #${line.issue} does not park it: ${but}.`,
-        level === 'red' && w.unpushed && w.bundle && w.branch && w.issue && !w.files && !w.untracked && `When it stays on this Mac on purpose, this line on issue #${w.issue} parks it: Parked: \`${w.head.slice(0, 9)}\` on \`${w.branch}\` (local on purpose: <why>; bundle \`${w.bundle.split('/').at(-1)}\`)`,
+        level === 'red' && w.unpushed && w.bundle && w.branch && w.issue && !w.unread && !w.files && !w.untracked && `When it stays on this Mac on purpose, this line on issue #${w.issue} parks it: Parked: \`${w.head.slice(0, 9)}\` on \`${w.branch}\` (local on purpose: <why>; bundle \`${w.bundle.split('/').at(-1)}\`)`,
         w.bundleHeld && `Its commits are in no bundle, so they are on this disk only until somebody looks: ${w.bundleHeld}.`, w.skipped?.length && `Never copied, and nothing else will save them: ${w.skipped.slice(0, 12).join(', ')}${w.skipped.length > 12 ? ` and ${w.skipped.length - 12} more` : ''}.`,
         ...(w.places ?? []).map((c) => (!c.place ? `${c.files} file${c.files > 1 ? 's here are copies' : ' here is a copy'} of files of a closed place, never copied.`
           : `${c.files} file${c.files > 1 ? 's' : ''} in ${c.place.endsWith('/.runtime') ? '.runtime' : 'a closed place'}, never opened and never copied.`)),

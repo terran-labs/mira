@@ -145,11 +145,14 @@ test('parked: work on this Mac only, by a line that says why and names the bundl
   const good = 'local on purpose: a probe that breaks the build; bundle `155444-ccccccccc.bundle`'
   const row = (over) => only({ worktrees: [{ path: '(no worktree) fix/11-thing', branch: 'fix/11-thing', head, unpushed: 2, newestCommit: NOW - 30 * H, files: 0, untracked: 0, newestEdit: null, issue: 11, backedUp: null, bundled: 'commits bundled Dec 24, 3:00 PM', bundle, parked: line(good), heads: [head], ...over }] })
   assert.deepEqual([row().level, row().reasons[0].text, row().next], ['parked', 'On this Mac only, on purpose. a probe that breaks the build', ''])
-  const stays = { files: { files: 1, newestEdit: NOW - 30 * H }, 'new files': { untracked: 1, newestEdit: NOW - 30 * H }, old: { parked: line(good, NOW - 15 * 24 * H) }, 'another bundle': { parked: line(good.replace('155444', '101010')) }, 'another tip in it': { heads: ['d'.repeat(40)] }, 'nobody could ask': { heads: null } }
+  const stays = { files: { files: 1, newestEdit: NOW - 30 * H }, 'new files': { untracked: 1, newestEdit: NOW - 30 * H }, old: { parked: line(good, NOW - 15 * 24 * H) }, 'another bundle': { parked: line(good.replace('155444', '101010')) }, 'another tip in it': { heads: ['d'.repeat(40)] }, 'nobody could ask': { heads: null }, 'an unreadable worktree': { path: '/wt/11', unread: true } }
   for (const [name, over] of Object.entries(stays)) { assert.equal(row(over).level, 'red', name); assert.match(row(over).notes.join(), /does not park it: /, name) }
   // The row hands out the line, and that line parks nothing until somebody has written a reason into it.
   const [, handed] = /parks it: Parked: `c{9}` on `fix\/11-thing` \((.*)\)$/.exec(row({ parked: null }).notes.at(-1))
   assert.deepEqual([line(handed), line(handed.replace('<why>', 'a probe for the frame count')).why], [null, 'a probe for the frame count'])
+  // Bug: a worktree git could not read has no count of files, and passed for one without any.
+  const read = (unreadable) => worktreesFrom({ version: 1, goodAt: new Date(NOW).toISOString(), unreadable, rows: [{ path: '/wt/11', branch: 'fix/11-thing', head, unpushed: 2, files: 0, untracked: 0 }] })[0].unread
+  assert.deepEqual([read([{ path: '/wt/11', why: 'fatal' }]), read([])], [true, false])
   // Any other Parked line is about a branch on GitHub, and a closed place is never spoken of.
   assert.equal(line('kept for reference'), null)
   assert.deepEqual([row({ closed: true }).level, row({ closed: true }).next], ['watch', 'Nothing: it is held on purpose.'])
@@ -457,7 +460,7 @@ describe('whole runs on a small fake record', { concurrency: true }, () => {
   }))
 
   // Bug this guards: a bundle nobody has looked at, or one that is gone, taken for a second copy.
-  test('a branch on this Mac only is parked while the bundle on Nexus is known to hold its tip', inFolder(async ({ git, ledger, data, rescued, out, old, bin }) => {
+  test('a branch on this Mac only is parked while the bundle on Nexus is known to hold its tip', inFolder(async ({ git, ledger, data, rescued, out, old, bin, log, dir }) => {
     const head = git('rev-parse', 'fix/14-this-disk'), bundle = 'mira-rescue/2026-12-24/repo/120000-this.bundle', row = () => data().rows.find((r) => r.branch === 'fix/14-this-disk')
     rescued([{ path: null, branch: 'fix/14-this-disk', head, unpushed: 1, lastCommitAt: old, files: 0, untracked: 0, newestEdit: null, bundledTo: bundle, bundledAt: old }])
     const line = { body: `Parked: \`${head.slice(0, 9)}\` on \`fix/14-this-disk\` (local on purpose: a probe that breaks the build; bundle \`120000-this.bundle\`)`, createdAt: old, authorAssociation: 'OWNER', author: { login: 'someone' } }
@@ -473,7 +476,16 @@ describe('whole runs on a small fake record', { concurrency: true }, () => {
     writeFileSync(join(out, 'bundle-heads.json'), JSON.stringify({ [bundle]: { heads: [head], at: new Date(Date.now() - 25 * H).toISOString() } }))
     await ledger(); assert.deepEqual([row().level, /has not confirmed the bundle/.test(row().notes.join())], ['red', true])
     nexus('while read -r f; do echo "= $f"; done; echo end')
-    await ledger(); assert.deepEqual([row().level, /is gone or does not hold this tip/.test(row().notes.join())], ['red', true])
+    await ledger(); assert.deepEqual([row().level, /is gone, is damaged or does not hold this tip/.test(row().notes.join())], ['red', true])
+    // Bug: a place closed after the last reading. A branch on its commits is not marked yet, and its row held out a line for a
+    // public issue. Until the worktrees are read again no line is offered or looked up, and Nexus is not asked.
+    const offers = () => /parks it/.test(row().notes.join()), asks = () => readFileSync(log, 'utf8').split('\n').filter((l) => l === 'ssh').length
+    nexus(`echo ssh >> "$FAKE_LOG"; while read -r f; do echo "= $f"; echo "${head} refs/heads/rescued"; done; echo end`)
+    await ledger(); assert.deepEqual([row().level, asks()], ['parked', 1])
+    mkdirSync(join(dir, 'closed since')); writeFileSync(join(out, 'local-rescue-skip.txt'), `${join(dir, 'closed since')}\n`)
+    await ledger(); assert.deepEqual([row().level, offers(), asks()], ['red', false, 1])
+    rmSync(join(out, 'local-rescue-skip.txt'))
+    await ledger(); assert.deepEqual([row().level, offers(), asks()], ['red', false, 1])
   }))
 
   // Bugs these guard: a second install that gives everything another 48 hours, and a row that leaves the page by growing old.
