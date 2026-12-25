@@ -193,6 +193,9 @@ const SHAG_FULL = 180
  * flow into a foreleg without twisting. The part is rigid and follows its own node, unless it is given a hold:
  * then it is a skin over the hold's bones, sculpted in `parent`'s frame as before (skin.ts).
  */
+/** Works on a level's finished surface, at once or in pieces. */
+type Groom = (geometry: THREE.BufferGeometry, level: number) => void | Generator<SliceStep, void>
+
 export class Sculpt {
   /** Locks of long hair laid so far, for the triangle report (`tools/glacial-residents-triangles.ts`). Three triangles each. */
   static locks = 0
@@ -527,23 +530,25 @@ export class Sculpt {
    * is the node that carries it: move, turn, scale or hide that node as you would the mesh.
    * A part that bends has no node of its own. Its frame comes back, and only its bones move it.
    */
-  finish(animated = false, groom?: (geometry: THREE.BufferGeometry, level: number) => void): THREE.Object3D {
+  finish(animated = false, groom?: Groom): THREE.Object3D {
     return drain(this.finishSteps(animated, groom))
   }
 
   /** `finish`, one level of detail at a time (#866). */
-  *finishSteps(animated = false, groom?: (geometry: THREE.BufferGeometry, level: number) => void): Generator<SliceStep, THREE.Object3D> {
-    const finishLevel = (build: Build, level: number) => {
-      const surface = this.geometry(build)
+  *finishSteps(animated = false, groom?: Groom): Generator<SliceStep, THREE.Object3D> {
+    const finishLevel = function* (this: void, geometry: (build: Build) => THREE.BufferGeometry, build: Build, level: number): Generator<SliceStep, THREE.BufferGeometry> {
+      const surface = geometry(build)
       // A comb follows the finished normals, including the welded seam of each loft.
-      groom?.(surface, level)
+      const more = groom?.(surface, level)
+      if (more) yield* more
       return trim(surface)
     }
+    const shape = (build: Build) => this.geometry(build)
     const everyLevel = function* (builds: readonly Build[]): Generator<SliceStep, (THREE.BufferGeometry | undefined)[]> {
       const made: (THREE.BufferGeometry | undefined)[] = []
       for (const [level, build] of builds.entries()) {
         if (level) yield
-        made.push(build.indices.length ? finishLevel(build, level) : undefined)
+        made.push(build.indices.length ? yield* finishLevel(shape, build, level) : undefined)
       }
       return made
     }
@@ -560,7 +565,7 @@ export class Sculpt {
       this.batch.add(anchor, this.glossy, yield* everyLevel(this.builds))
       return anchor
     }
-    const mesh = new THREE.Mesh(finishLevel(this.builds[0], 0), this.material)
+    const mesh = new THREE.Mesh(yield* finishLevel(shape, this.builds[0], 0), this.material)
     mesh.name = this.name
     mesh.castShadow = mesh.receiveShadow = !this.mobile
     if (!animated) freezeMatrix(mesh)

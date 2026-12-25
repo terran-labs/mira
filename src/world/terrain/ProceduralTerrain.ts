@@ -451,7 +451,7 @@ export class ProceduralTerrain implements Terrain {
     // planted at the covered entry, when its result can have arrived (trees.ts plantDeferredConifers).
     if (alpineLandscapeEnabled({ settings: currentTerrainSettings() })) void prefetchConiferPrep(!!coniferDeepCrowns.value)
     resetSeamShift()
-    // As in rebuildSteps: the sea stands at this world's level. A glide would drape every river again at each level it passes (#866).
+    // As in rebuildSteps: the sea stands at this world's level, also when the page opened on a world with another (#866).
     snapSeaLevel()
     // Keep the boot worker for later worlds. After a boot timeout there is none yet (undefined) and
     // one is made on the next request; it is null only after an error event (bootTerrain.ts).

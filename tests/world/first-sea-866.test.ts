@@ -9,8 +9,9 @@ import { seaLevel, seaSettled, setSeaClock, snapSeaLevel } from '../../src/world
 import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
 
 /**
- * Bug caught: the first world of a visit built while the sea still glides from the level the page
- * opened with, so its rivers and mushrooms are laid out for a level nobody else has (#866).
+ * Bug caught: a page that opened on the Moon, whose sea stands 80 m down, and a tap on the Mire in
+ * its lobby. The Mire is that visit's first world, and was built while the sea still glided up, so
+ * its rivers and mushrooms were laid out for a level nobody else has (#866).
  */
 const SEED = 562949
 beforeAll(initPhysics)
@@ -38,18 +39,23 @@ it('the Mire has one sea level, one set of rivers and one set of grottos, howeve
   vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 11, 25, 11))
   // The clock stands still, so a glide that has begun is still at its first level.
   setSeaClock(() => 100)
-  const opened = seaLevel()
+  mire(); snapSeaLevel()
+  const plain = build(), opened = found(plain)
+  plain.dispose()
 
+  applyPlanet('moon', 1, { nameSeed: 0, source: 'preset' })
+  snapSeaLevel()
   mire()
   expect(seaSettled()).toBe(false)
   const setting = params.get('world.lavaAltitude')!.value
+  expect(seaLevel()).not.toBe(setting)
   const saved = params.snapshot('world')
   const first = build(), firstVisit = found(first)
   first.dispose()
-  expect(setting).not.toBe(opened)
   expect(firstVisit.level).toBe(setting)
   expect(firstVisit.rivers?.some(line => line.length > 1)).toBe(true)
   expect(firstVisit.grottos.length).toBeGreaterThan(0)
+  expect(firstVisit).toEqual(opened)
 
   applyPlanet('volcanic', 1, { nameSeed: 0, source: 'preset' })
   snapSeaLevel()

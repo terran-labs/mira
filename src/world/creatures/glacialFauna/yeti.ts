@@ -327,7 +327,8 @@ function* sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: BipedPalette, build: 
   }
   const groom = ctx.shorn ? undefined : combYeti(ctx, fit)
   yield
-  yield* skin.finishSteps(true, (surface, level) => {
+  yield* skin.finishSteps(true, function* (surface, level) {
+    yield
     if (level === 2 && !forest) {
       // The far loft skips the widest ring. Lower the next one at the
       // sides, keeping the wrists clear by following the pelvis weight.
@@ -343,6 +344,7 @@ function* sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: BipedPalette, build: 
       }
     }
     pack?.fit(surface, level)
+    yield
     groom?.(surface, level)
   })
   yield

@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu'
 import { Fn, attribute, float, storage, vec4 } from 'three/tsl'
 import { drain, type SliceStep } from '../../../core/sliced'
-import { cachedCavity, sampleCavity } from '../cavity'
+import { cachedCavitySteps, sampleCavity } from '../cavity'
 import type { GroundNode } from '../material'
 import type { HeightSampler } from '../sampler'
 import type { TerrainOutcropping } from '../TerrainOutcroppings'
@@ -19,7 +19,7 @@ export function bakeContacts(sampler: HeightSampler, sites: TerrainOutcropping[]
 function* contactSteps(sampler: HeightSampler, sites: TerrainOutcropping[], shell: THREE.BufferGeometry,
   target: Float32Array, variantShell?: THREE.BufferGeometry): Generator<SliceStep, void> {
   const { data } = sampler
-  const field = cachedCavity(data)
+  const field = yield* cachedCavitySteps(data)
   yield
   const ao = { ...field, cavity: field.ao }
   const d = data.cell

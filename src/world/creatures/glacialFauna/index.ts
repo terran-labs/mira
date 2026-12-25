@@ -25,7 +25,7 @@ import { nearestImage } from '../../../../shared/wrap'
 import { markStaticCurveTree } from '../../curve'
 import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../../disturbance'
 import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
-import { createYetiCamp } from '../../yetiCamp'
+import { yetiCampSteps, type Camp } from '../../yetiCamp'
 import { dayNow } from '../../sky/dayCycle'
 import { hourWhere } from '../../sky/hourWhere'
 import { createYetiSpeechCue, yetiSpeechAt, type YetiSpeechCue } from '../../yetiCamp/language/timing'
@@ -869,10 +869,10 @@ export const GLACIAL_RESIDENTS_RECIPE: WorldFaunaRecipe = {
   *create(ctx) {
     const family = yield* glacialResidentSteps(ctx)
     if (!family.plans.gathering) return family
-    let camp: ReturnType<typeof createYetiCamp> | undefined
+    let camp: Camp | undefined
     try {
       yield
-      camp = createYetiCamp(ctx, family)
+      camp = yield* yetiCampSteps(ctx, family)
     } finally {
       if (!camp) family.dispose()
     }
