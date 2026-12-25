@@ -1,0 +1,213 @@
+/**
+ * `?meet=yeti` and `?meet=polar-bear` (#1012, #1065): a visit that starts beside them.
+ *
+ * What must stay true, on real Glacial worlds: with no hour named the Yeti link opens in daylight with the whole family in the
+ * picture and the vehicle out of it; nobody is met by a vehicle standing on them or on the way they walk; an ordinary visit is
+ * untouched; and the view goes back to the vehicle without a jump.
+ */
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import * as THREE from 'three/webgpu'
+import { wrapDistance } from '../../shared/wrap'
+import { ChaseCamera, camOffset, type CameraVehicle } from '../../src/core/ChaseCamera'
+import { roomSeconds } from '../../src/core/clock'
+import type { Game } from '../../src/core/Game'
+import { LINK_HOLD_MOVE, LINK_POSE_CLEAR, linkCameraHold } from '../../src/core/linkCamera'
+import { RAPIER, initPhysics } from '../../src/core/physics'
+import { createGlacialResidents } from '../../src/world/creatures/glacialFauna'
+import { MEET, MEET_ANIMALS, MEET_BIG, MEET_LATER, MEET_STAY, WAY_ROOM, meetAnimal, meetReply, meetThrough, planWhereabouts, type MeetAnimal, type MeetGround } from '../../src/world/creatures/meet'
+import { linkHour, readLinkStart, type LinkWorld } from '../../src/world/linkStart'
+import { applyPlanet } from '../../src/world/planets'
+import { snapSeaLevel } from '../../src/world/seaLevel'
+import { setDayClock } from '../../src/world/sky/dayCycle'
+import { hourWhere } from '../../src/world/sky/hourWhere'
+import { sunTimeOfDay } from '../../src/world/sky/skyParams'
+import { sunWhere } from '../../src/world/sky/sunWhere'
+import type { MeetPose, MeetStart, Terrain } from '../../src/world/Terrain'
+import { forestOccupancy } from '../../src/world/terrain/forest'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { sharedTerrain } from './sharedTerrain'
+
+const DESKTOP = 1.6, PHONE = 390 / 844
+const T = 1_800_000_000
+
+describe('the link', () => {
+  const start = { animal: { x: 0, y: 0, z: 0 }, home: 0, position: new THREE.Vector3(10, 0, 0), heading: 1, look: 1, note: '' } as MeetStart
+  const world = (meetStart: () => MeetStart | undefined, hours: number[] = [], opens = true): LinkWorld =>
+    ({ terrain: { size: 2048, wrapSize: 2048, meetStart }, opens, setHour: hour => hours.push(hour) })
+
+  it('does nothing when it names nobody it knows, and says so quietly', () => {
+    for (const query of ['planet=ice', 'planet=ice&meet=goat', 'meet=']) {
+      const lines: string[] = [], hours: number[] = [], saved = vi.fn(() => true), ask = vi.fn(() => start)
+      const link = readLinkStart(new URLSearchParams(query), line => lines.push(line))
+      expect(link.asks).toBe(false)
+      // A saved position is restored as it always was.
+      expect(link.orSaved(saved)).toBe(true)
+      expect(link.take(world(ask, hours))).toBeUndefined()
+      expect(ask).not.toHaveBeenCalled()
+      expect(hours).toEqual([])
+      expect(lines.length).toBe(query.includes('goat') ? 1 : 0)
+    }
+    expect(readLinkStart(new URLSearchParams('meet=yeti'), () => {}).take(world(() => undefined))).toBeUndefined()
+  })
+
+  it('beats a saved position, is taken once, and leaves the hour of a room that already runs alone', () => {
+    for (const name of ['yeti', 'Yeti', 'polar bear', 'polar-bear', 'POLAR_BEAR']) expect(meetAnimal(name), name).toBeDefined()
+    const hours: number[] = [], saved = vi.fn(() => true), link = readLinkStart(new URLSearchParams('meet=yeti'), () => {})
+    expect(link.orSaved(saved)).toBe(false)
+    expect(saved).not.toHaveBeenCalled()
+    expect(link.take(world(() => start, hours))).toBe(start)
+    expect(hours.length).toBeGreaterThan(0)
+    expect(link.take(world(() => start, hours))).toBeUndefined()
+    const guest: number[] = []
+    expect(readLinkStart(new URLSearchParams('meet=yeti'), () => {}).take(world(() => start, guest, false))).toBe(start)
+    expect(guest).toEqual([])
+    expect([linkHour('22.5'), linkHour(''), linkHour(null), linkHour('noon'), linkHour('25')]).toEqual([22.5, undefined, undefined, undefined, undefined])
+  })
+})
+
+describe('on Glacial', () => {
+  const SEEDS = [MEET.yeti.seed, 373048, 1]
+  type Family = ReturnType<typeof createGlacialResidents>
+  const worlds: { seed: number; family: Family; ground: MeetGround; size: number }[] = []
+  const hour = sunTimeOfDay.value
+
+  beforeAll(() => {
+    setDayClock(() => T)
+    for (const seed of SEEDS) {
+      applyPlanet('ice', seed, { nameSeed: 1, fresh: true })
+      snapSeaLevel()
+      const data = sharedTerrain(seed, currentTerrainSettings()), sampler = new HeightSampler(data), trees = forestOccupancy(data), up = { x: 0, y: 1, z: 0 }
+      const clear = (x: number, z: number, r: number) => !trees.overlaps(x, z, r)
+      const game = { camera: new THREE.PerspectiveCamera(), scene: new THREE.Scene(), isPaused: false, add() {}, remove() {} }
+      const family = createGlacialResidents({ game: game as unknown as Parameters<typeof createGlacialResidents>[0]['game'], data, sampler, liquidHeightAt: () => -Infinity, clear })
+      worlds.push({ seed, family, size: data.size, ground: {
+        heightAt: (x, z) => sampler.heightAt(x, z), liquidHeightAt: () => -Infinity, lavaAt: () => false,
+        upAt: (x, z) => sampler.normalAt(x, z, up).y, clear, size: data.size, sunAt: (x, z) => sunWhere(x, z, data.size),
+      } })
+    }
+  }, 300_000)
+  afterAll(() => {
+    for (const { family } of worlds) family.dispose()
+    sunTimeOfDay.value = hour
+    setDayClock(roomSeconds)
+  })
+
+  /** The visit a link makes, by the code the game runs. */
+  const visit = (at: typeof worlds[number], animal: MeetAnimal, aspect: number, time?: number) => {
+    const lines: string[] = [], link = readLinkStart(new URLSearchParams(`meet=${animal}${time === undefined ? '' : `&time=${time}`}`), line => lines.push(line))
+    const start = link.take({
+      terrain: { size: at.size, wrapSize: at.size, meetStart: (name, shape) => meetReply(name, t => at.family.whereabouts!(name, t), T, at.ground, shape) },
+      opens: true, aspect, setHour: planet => { sunTimeOfDay.value = planet },
+    })
+    console.info(`[meet test] ${at.seed} ${aspect < 1 ? 'phone' : 'desktop'} ${lines.join(' | ')}`)
+    return start
+  }
+  /** Everybody of Glacial as the visitor first sees them, and a while on. */
+  const everybody = (at: typeof worlds[number], t: number) => [...at.family.residents.yeti, ...at.family.residents.bears].flatMap(one => {
+    const p = planWhereabouts(one.plan, one.group, one.index, t, one.ground)
+    return p ? [{ ...p, kind: one.kind }] : []
+  })
+  const starts = (at: typeof worlds[number], start: MeetStart, animal: string) => {
+    const { x, y, z } = start.position
+    expect(y).toBe(at.ground.heightAt(x, z))
+    expect(at.ground.clear!(x, z, 2.6), 'the start is in a tree').toBe(true)
+    // Not on anybody, nor on the way they walk for as long as a visitor sits and looks.
+    for (let t = T; t <= T + MEET_LATER + 30; t += 2) for (const one of everybody(at, t)) {
+      expect(wrapDistance(one.x, one.z, x, z, at.size), `${animal} on ${at.seed}: one walks into the parked vehicle at ${t - T} s`).toBeGreaterThan(WAY_ROOM - 1)
+    }
+    if (start.pose) for (let i = 0; i < 8; i++) {
+      const hull = meetThrough(start.pose, x + 2.5 * Math.cos(i * Math.PI / 4), y + 1, z + 2.5 * Math.sin(i * Math.PI / 4), DESKTOP, at.size)
+      expect(hull.ahead > .1 && hull.at > 0 && hull.at < 1, `${animal} on ${at.seed}: the vehicle is in the picture`).toBe(false)
+    }
+  }
+
+  it('opens the Yeti link in daylight with the whole family at its fire, on a desktop and a phone', () => {
+    let fires = 0
+    for (const at of worlds) for (const aspect of [DESKTOP, PHONE]) {
+      const start = visit(at, 'yeti', aspect)
+      expect(start, `no start beside the Yetis of ${at.seed}`).toBeDefined()
+      const local = hourWhere(at.family.plans.yeti!.x, at.size, T)
+      expect(local).toBeGreaterThan(7)
+      expect(local).toBeLessThan(17.5)
+      expect(start!.pose, `${at.seed}: no lens`).toBeDefined()
+      if (!at.family.plans.gathering) { starts(at, start!, 'yeti'); continue }
+      fires++
+      for (const wait of [MEET_LATER, MEET_LATER + MEET_STAY, MEET_LATER + 30]) for (const one of everybody(at, T + wait)) if (one.kind === 'yeti') {
+        const shows = meetThrough(start!.pose!, one.x, one.y + .5, one.z, aspect, at.size), say = `${at.seed} at ${wait} s: ${(shows.at * 100).toFixed(0)}% across, ${(shows.up * 100).toFixed(0)}% up`
+        expect(shows.ahead, say).toBeGreaterThan(3)
+        expect(shows.at, say).toBeGreaterThan(.02)
+        expect(shows.at, say).toBeLessThan(.98)
+        // Over the map, or over the drag ring of a phone.
+        expect(shows.up, say).toBeGreaterThan(aspect < 1 ? .335 : .2)
+        expect(shows.up, say).toBeLessThan(.8)
+      }
+      starts(at, start!, 'yeti')
+    }
+    expect(fires, 'no world of these has a camp').toBeGreaterThan(0)
+  })
+
+  it('finds a Yeti on its morning walk and a polar bear, with a start off their way', () => {
+    for (const at of worlds) for (const animal of MEET_ANIMALS) for (const aspect of [DESKTOP, PHONE]) {
+      if (animal === 'polar-bear' && !at.family.residents.bears.length) continue
+      const start = visit(at, animal, aspect, 10)
+      expect(start, `no start beside the ${animal} of ${at.seed}`).toBeDefined()
+      expect(wrapDistance(start!.animal.x, start!.animal.z, start!.position.x, start!.position.z, at.size)).toBeGreaterThanOrEqual(MEET_BIG - .01)
+      starts(at, start!, animal)
+    }
+  })
+})
+
+describe('the camera of a link', () => {
+  beforeAll(initPhysics)
+
+  it('goes with an animal that walks, and is let go by the first touch or by driving off, not by the landing', () => {
+    const made = () => {
+      const poses: MeetPose[] = []
+      let held = false, freed = 0
+      const camera = { holdArm: () => { held = true }, holdLine: () => { held = true }, releaseArm: () => { held = false; freed++ }, get armHeld() { return held }, holdPose: (pose: MeetPose | undefined) => { if (pose) poses.push({ ...pose }) } }
+      const hold = linkCameraHold(camera, () => 0, { ground: () => 0 })
+      hold.take({ heading: 0, pose: { x: 1, y: .1, z: 0, yaw: 0, pitch: 0, near: .1 }, animal: { x: 0, y: 0, z: 0 } }, 0)
+      // At the pad still, with a key down from the lobby: held. Then put at the start.
+      hold.step(.02, 0, 300, 0, true, { x: 0, y: 0, z: 0 })
+      hold.step(.02, 1, 9, 0, false, { x: 0, y: 0, z: 0 })
+      return { poses, hold, freed: () => freed }
+    }
+    const walked = made()
+    for (let i = 1; i <= 100; i++) walked.hold.step(.02, 1, 9 + .008 * i, 0, false, { x: .02 * i, y: 0, z: 0 })
+    expect(walked.hold.held).toBe(true)
+    expect(walked.poses.at(-1)!.x).toBeGreaterThan(2.8)
+    for (const pose of walked.poses) expect(pose.y).toBeGreaterThanOrEqual(LINK_POSE_CLEAR - 1e-9)
+    walked.hold.step(.02, 1, 9.8, 0, true)
+    expect([walked.hold.held, walked.freed()]).toEqual([false, 1])
+    const driven = made()
+    driven.hold.step(.02, 1, 9 + LINK_HOLD_MOVE + .01, 0)
+    expect([driven.hold.held, driven.freed()]).toEqual([false, 1])
+  })
+
+  it('stands where it is put, and eases back to the vehicle with no jump', () => {
+    const dt = 1 / 50, world = new RAPIER.World({ x: 0, y: -9.81, z: 0 }), lens = new THREE.PerspectiveCamera(80, DESKTOP, .5, 2000)
+    const terrain = { heightAt: () => 0, liquidHeightAt: () => -Infinity, size: 2048 } as unknown as Terrain
+    const chase = new ChaseCamera({ camera: lens, world, input: { suspended: false } } as unknown as Game, terrain), object = new THREE.Object3D()
+    object.position.set(0, .6, 0)
+    object.updateMatrixWorld(true)
+    chase.setVehicle({ kind: 'buggy', camOffset: camOffset.def.default, object, zorb: { active: false, radius: 0 }, teleportSeq: 0, body: { isValid: () => true, linvel: () => ({ x: 0, y: 0, z: 0 }) } } as unknown as CameraVehicle)
+    chase.update(dt)
+    // As at the camp: the vehicle faces -Z, and the lens stands before it.
+    chase.holdLine(0)
+    chase.holdPose({ x: 1.8, y: 2.3, z: -4.6, yaw: .24, pitch: -.1, near: .1 })
+    for (let i = 0; i < 25; i++) chase.update(dt)
+    expect(lens.position.distanceTo(new THREE.Vector3(1.8, 2.3, -4.6))).toBeLessThan(1e-6)
+    chase.releaseArm()
+    const was = lens.position.clone()
+    let most = 0
+    for (let i = 0; i < 150; i++) { chase.update(dt); most = Math.max(most, lens.position.distanceTo(was)); was.copy(lens.position) }
+    // Fourteen metres in a little over a second, eased: no frame of it is a cut.
+    expect(most).toBeLessThan(.6)
+    expect(chase.armHeld).toBe(false)
+    expect(lens.position.z).toBeGreaterThan(7)
+    expect(lens.near).toBeGreaterThan(.3)
+    chase.dispose()
+    world.free()
+  })
+})

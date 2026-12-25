@@ -42,6 +42,9 @@ import { resolveVehicleConfig } from './vehicles/configs'
 import { resolveInitialVehicleKind } from './vehicles/available'
 import { botCount, botsKeepCount } from './bots/params'
 import { CAMERA_MODE, camMode, ChaseCamera, normalizeCameraMode } from './core/ChaseCamera'
+import { linkCameraHold, type LinkCameraHold } from './core/linkCamera'
+import { readLinkStart } from './world/linkStart'
+import { canEditWorld, hostControls } from './ui/worldPermissions'
 import { flashSwitches, sunShadowsLine } from './core/flashSwitches'
 import { recordBlankFrames } from './core/blankFrames'
 import { startFlashCounter } from './ui/flashCounter'
@@ -105,6 +108,36 @@ async function main(): Promise<void> {
   const canvas = document.getElementById('game') as HTMLCanvasElement
   const hud = document.getElementById('hud') as HTMLDivElement
   const query = new URLSearchParams(location.search)
+  // ?meet=yeti and ?meet=polar-bear (world/linkStart.ts): the first start of this visit is beside them and not on the pad, and
+  // a pose saved by an earlier visit is not restored over it. Read once here; the start is asked for once, at the first
+  // arrival, when the room's clock is known. Its picture is held until the player takes the controls (core/linkCamera.ts).
+  const linkStart = readLinkStart(query)
+  let linkHold: LinkCameraHold | undefined, linkFollows: string | undefined
+  const arrivalStart = () => {
+    const room = hostControls()
+    const start = linkStart.take({
+      terrain,
+      // The visitor who opens the room, or plays alone, sets its hour, as the sky card's slider would.
+      opens: (!room || room.connected === false || room.isHost) && canEditWorld(),
+      setHour: hour => params.set('sun.timeOfDay', hour),
+      aspect: game.camera.aspect,
+    })
+    if (!start) return undefined
+    linkHold = linkCameraHold(camera, () => terrain.wrapSize ?? 0, {
+      ground: (x, z) => Math.max(terrain.heightAt(x, z), terrain.liquidHeightAt?.(x, z) ?? -Infinity),
+      clear: (x, z, r) => terrain.meetClear?.(x, z, r) ?? true,
+      still: () => matchMedia('(prefers-reduced-motion: reduce)').matches,
+    })
+    linkHold.take(start, slot.current.teleportSeq)
+    linkFollows = start.follow
+    return start
+  }
+  const turnLinkCamera = (dt: number) => {
+    if (!linkHold?.held) return
+    const p = slot.current.body.translation(), pad = game.input.state
+    const touched = pad.x !== 0 || pad.y !== 0 || pad.z !== 0 || pad.w !== 0
+    linkHold.step(dt, slot.current.teleportSeq, p.x, p.z, touched, linkFollows ? terrain.meetWhere?.(linkFollows) : undefined)
+  }
   // UFO Studies' "See on a world" (#630): a one-shot ?ufo= switch, taken out of this query and the
   // address now, before anything captures the URL, so no reload, saved session or shared link
   // carries it. Kept only for a deliberate playtest visit with an allowed shape and finish.
@@ -395,6 +428,7 @@ async function main(): Promise<void> {
 
     camera = game.add(new ChaseCamera(game, terrain), 'Chase camera')
     camera.setVehicle(player)
+    game.add({ update: turnLinkCamera }, 'Link start camera')
     slot.onChange((next) => camera.setVehicle(next))
     // A wrapping world carries the player, the camera and the bots across its seam.
     ;(terrain as { followSeam?: (f: unknown) => void }).followSeam?.({ get player() { return slot.current }, camera, others: () => bots.vehicles })
@@ -772,7 +806,8 @@ async function main(): Promise<void> {
         }
         universes.onWelcome()
       },
-      restoreArrivalPose: offline => !preparedArrival && sessionResume?.restoreOnEntry(offline) === true,
+      restoreArrivalPose: offline => linkStart.orSaved(() => !preparedArrival && sessionResume?.restoreOnEntry(offline) === true),
+      arrivalStart,
       onFreshArrival: () => freshVehicle(slot.current, game.input, { daydream: bots.daydream, materialize }),
       // Room voice (src/voice): mounts into the Chat card's Voice tab for rooms that offer it,
       // off until the player turns it on. The switches are field diagnostics, read once.
@@ -902,7 +937,7 @@ async function main(): Promise<void> {
     const first = !preparedArrival
     sessionNetwork?.finishArrivalPlacement()
     preparedArrival = true
-    if (first && sessionResume?.restoreOnEntry(true)) {
+    if (first && linkStart.orSaved(() => sessionResume?.restoreOnEntry(true) === true)) {
       shell.entryTint(saved?.colors)
       return
     }

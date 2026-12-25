@@ -43,6 +43,31 @@ export interface SpawnPoint {
   heading: number
 }
 
+/**
+ * A lens of its own for a link's first picture (`?meet=`, creatures/meet.ts): where it stands, the heading it looks along, how
+ * far that line is tipped (radians, up positive) and its near plane, metres. Ordinary play never meets one.
+ */
+export interface MeetPose {
+  x: number; y: number; z: number; yaw: number; pitch: number; near: number
+  /** How many times as far from the animal the lens stands where motion is reduced. */
+  still?: number
+}
+
+/** An animal a link asked for: where it is, where its home is, east, and the hour by the sun there it is best seen at, if it has one. */
+export interface MeetAnswer {
+  animal: { x: number; y: number; z: number }
+  home: number
+  hour?: number
+}
+/** A start beside it: the line the chase camera is given, a lens of its own, and whether that lens goes with the animal. */
+export interface MeetStart extends MeetAnswer, SpawnPoint {
+  look: number
+  pose?: MeetPose
+  follow?: string
+  /** What was found, for the console line. */
+  note: string
+}
+
 /** One road centreline. Points are about 4 m apart; y is the road surface height. */
 export interface TerrainRoadPath {
   /** 'volcano' climbs to the rim, 'rim' circles the caldera, 'plain' crosses open ground, 'hill' winds through highlands and canyons. */
@@ -151,6 +176,15 @@ export interface Terrain {
   setPadArrivalGlow?(strength: number): void
   /** A safe place to spawn player `index`. Deterministic for a given seed. */
   spawnPoint(index: number): SpawnPoint
+  /**
+   * A start beside one of the world's animals, facing it (`?meet=`, creatures/meet.ts). Undefined when none lives here, and
+   * without a position when one does and nowhere near it will do. `aspect` is the screen's width over its height.
+   */
+  meetStart?(animal: string, aspect?: number): MeetStart | (MeetAnswer & { position?: undefined }) | undefined
+  /** Where that animal is now, by the plan that draws it: for a lens that goes with it. Moves nothing. */
+  meetWhere?(animal: string): { x: number; y: number; z: number } | undefined
+  /** False where a trunk, a rock or a pier stands within `r` metres of the place: for the same lens. */
+  meetClear?(x: number, z: number, r: number): boolean
   /**
    * Height of the lava (or sea) surface at a world position, or -Infinity where there is
    * none. Vehicles use it for buoyancy.
