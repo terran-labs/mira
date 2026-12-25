@@ -498,6 +498,9 @@ export interface CuriousUnderwaterGuest {
   readonly share?: number
 }
 
+/** How far behind on the loop an otter swims, as a share of how far its clock is ahead. */
+const OTTER_BEHIND = 0.2
+
 /**
  * Evaluate a river otter's deterministic aquatic dance:
  * - Sinuous underwater corkscrew figure-8 around sunken logs / deep water (`roll` barrel rolls)
@@ -520,8 +523,8 @@ export function evaluateRiverOtterPose(
   const safeScale = Number.isFinite(scale) && scale > 0 ? scale : 1
   const cycleLen = 44
   const localT = (((safeT + safePhase) % cycleLen) + cycleLen) % cycleLen
-  // Back-floating calm spell from 25 s to 37 s; sinuous underwater corkscrew swim otherwise.
-  const backFloat = smooth01((localT - 25) / 2.4) * (1 - smooth01((localT - 35.5) / 2.2))
+  // Back-floating calm spell from 22 s to 44 s, after the last barrel roll; sinuous underwater corkscrew swim otherwise.
+  const backFloat = smooth01((localT - 22) / 2.4) * (1 - smooth01((localT - 41.6) / 2.2))
 
   // Lemniscate / figure-8 loop aligned with the sunken log axis when present.
   let ax = 1, az = 0
@@ -535,7 +538,8 @@ export function evaluateRiverOtterPose(
   }
   const px = -az, pz = ax
   const aSpeed = 0.24 * (1 - 0.82 * backFloat)
-  const theta = (safeT + safePhase * 1.37) * 0.24
+  // One with a later clock swims the same loop a little behind: 2 s for the young otter, so the pair keeps within a few metres.
+  const theta = (safeT - safePhase * OTTER_BEHIND) * 0.24
   // Slow the angular progression visually during back-float by easing the sample angle.
   const rx = Math.min(home.radius * 0.72, 5.2) * (0.85 + 0.15 * safeScale)
   const rz = Math.min(home.radius * 0.44, 3.1) * (0.85 + 0.15 * safeScale)

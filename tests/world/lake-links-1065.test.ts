@@ -37,8 +37,19 @@ it.each(['loon', 'otter'])('shows its visitor the %s within one dive, with a len
       const shown = meetThrough(lens, now3.x, now3.y + .15, now3.z, aspect)
       expect(shown.ahead > 3 && shown.ahead < 8 && shown.at > .2 && shown.at < .8 && shown.up > .335 && shown.up < .72, `${say}, ${s} s: out of the picture ${JSON.stringify(shown)}`).toBe(true)
     }
-    expect(first - MEET_LATER, `${say}: a long wait at an empty lake`).toBeLessThan(18)
+    expect(first - MEET_LATER, `${say}: a long wait at an empty lake`).toBeLessThan(21)
   }
+})
+
+it('has both otters up together in every round, near each other and never in one another', () => {
+  let both = 0, nearest = Infinity
+  for (let s = 0; s < 1200; s += .25) {
+    const a = { ...live('otter', T + s) }, b = { ...live('otter:1', T + s) }, off = Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z)
+    nearest = Math.min(nearest, off)
+    if (a.y > SEA - .15 && b.y > SEA - .15) { both++; expect(off, `${s} s`).toBeLessThan(3) }
+  }
+  expect(both / 4800).toBeGreaterThan(.1)
+  expect(nearest).toBeGreaterThan(1.2)
 })
 
 it('meets whichever otter is up first', () => {
