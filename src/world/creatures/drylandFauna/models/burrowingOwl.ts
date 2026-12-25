@@ -27,8 +27,9 @@ export const burrowingOwl: DrylandBuilder<OwlPose> = (ctx,root) => {
   const feathers = new Sculpt(ctx,frame,'barred breast',false,back)
   feathers.loft([[-1.79,7.24,0,1.74,1.95],[-1.48,8.5,0,3.14,3.65],[-.93,10.18,0,4.24,4.36],
     [-.44,12.24,0,4.73,4.92],[.1,14.31,0,4.93,5.25],[.25,16.28,0,4.36,4.86],
-    [.69,17.66,0,3.81,4.39],[.97,19.24,0,3.91,4.76],[1.12,20.56,0,4.55,5.68],
-    [.96,21.86,0,4.43,5.39],[.68,23.05,0,3.56,4.71],[.56,23.93,0,2.43,3.13],[.55,24.29,0,.86,1.12]],
+    [.69,17.66,0,3.81,4.39],[.97,19.24,0,3.91,5.02],[1.12,20.56,0,4.55,5.61],
+    [.96,21.86,0,4.43,5.36],[.68,23.05,0,3.56,4.47],[.56,23.93,0,2.43,3.13],
+    [.55,24.43,0,1.27,1.64],[.55,24.6,0,.13,.18]],
   (p,h,f) => {
     const z = Math.abs(p.z), side = smooth(z,1.9,4.4)
     const row = (p.y-12.24)*2.04
@@ -75,7 +76,7 @@ export const burrowingOwl: DrylandBuilder<OwlPose> = (ctx,root) => {
     const mantle = joint(arm,'scapulars'), coverts = joint(elbow,'coverts')
     const span = strand(frame,chest,[
       { bone:mantle,at:V(0,0,s*4.88),way:V(0,0,s),soft:1.32 },
-      { bone:coverts,at:V(0,0,s*8.37),way:V(0,0,s),soft:2.73 },
+      { bone:coverts,at:V(0,0,s*8.37),way:V(0,0,s),soft:3.38 },
       { bone:wrist,at:V(0,0,s*13.48),way:V(0,0,s),soft:3.06 },
     ])
     // A continuous leading edge from shoulder to outer primary. Keep
@@ -93,7 +94,7 @@ export const burrowingOwl: DrylandBuilder<OwlPose> = (ctx,root) => {
       const covert = mix(umber,milk,(.045+.39*spot)*(1-smooth(u,.59,.91)))
       const bar = .19+.43*smooth(Math.cos(u*27+h*2.7),-.1,.9)
       return mix(mix(covert,dark,bar*smooth(u,.38,.96)),milk,.53*smooth(-s*f,.17,.86))
-    },{ rings:10,nearRings:16,steps:2,fixedUp:[1,0,0],grain })
+    },{ rings:10,nearRings:17,steps:2,fixedUp:[1,0,0],grain })
     for (let j=0;j<9;j++) {
       const x = 4.73-1.39*j, tip = 27.37-.17*(j-3.4)**2
       const spread = .3*(4-j)
@@ -112,7 +113,15 @@ export const burrowingOwl: DrylandBuilder<OwlPose> = (ctx,root) => {
         [end+1.34,17.67,s*(z-.12),.87,.23],[end+.52,17.23,s*(z-.24),.64,.15],
         [end,16.69,s*(z-.36),.21,.069]],
       (_,h,__,u) => mix(umber,wheat,.065+.24*smooth(u,.7,.98)+.21*smooth(1-Math.abs(h),.5,.94)),
-      { rings:6,steps:1,fixedUp:[0,0,1],near:'only',grain })
+      { rings:5,steps:1,fixedUp:[0,0,1],near:'only',grain })
+    }
+    // Stagger the shorter row from the shoulder over the gaps below.
+    for (let j=0;j<3;j++) {
+      const z = 8.18+1.69*j, end = j===1 ? -5.31 : -4.66
+      feathers.loft([[2.78,17.12,s*z,.42,.17],[.56,18.11,s*(z+.07),1.08,.31],
+        [end+.98,18.21,s*(z-.36),1.17,.22],[end,17.97,s*(z-.71),.32,.084]],
+      (_,h,__,u) => mix(umber,wheat,.14+.25*smooth(u,.46,.93)*(1-h*h)),
+      { rings:4,steps:1,fixedUp:[0,0,1],near:'only',grain })
     }
     return { arm,elbow,wrist,mantle,coverts,s }
   })
