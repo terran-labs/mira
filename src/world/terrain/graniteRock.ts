@@ -700,8 +700,10 @@ function sierraForestFloor(ground: GroundNode, canopy: GroundNode, rock: GroundN
   const shade = smoothstep(0.08, 0.72, can).mul(float(1).sub(float(rock).clamp(0, 1))).toVar()
   const dapple = smoothstep(0.14, 0.68, float(fine).mul(0.62).add(float(mid).mul(0.38)))
     .mul(float(1).sub(smoothstep(0.64, 0.94, can)))
-  const litter = mix(color(0x1c1711), color(0x362a1c), smoothstep(-0.5, 0.6, float(fine).mul(0.7).add(float(mid).mul(0.3))))
-  const needles = mix(litter, color(0x4b311c), smoothstep(0.45, 0.90, can).mul(0.52))
+  // Dry needle duff reflects roughly a tenth of the light on it, red-brown (the Alpine lead, 24
+  // December 2026: the darker litter here before read as black under the redwoods).
+  const litter = mix(color(0x3d2c1e), color(0x604630), smoothstep(-0.5, 0.6, float(fine).mul(0.7).add(float(mid).mul(0.3))))
+  const needles = mix(litter, color(0x7d4c2e), smoothstep(0.45, 0.90, can).mul(0.52))
   const dappled = mix(needles, vec3(ground).mul(vec3(0.90, 0.93, 0.80)), dapple.mul(0.55))
   return mix(ground, dappled, shade.mul(0.88))
 }
