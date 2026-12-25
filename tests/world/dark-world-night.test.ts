@@ -62,4 +62,20 @@ describe('open ground at night never goes black, and stays above the caves', () 
     // Ground the night already lights past the minimum takes nothing more from it.
     expect(nightMinimumShare(0.3, 5, nightGroundRelief.def.default)).toBe(0)
   })
+
+  // The bug this catches (#1035): a relief that faded as starlight reached the ground, so pale soil, which
+  // starlight shows best, came out darker than the turf beside it and wore a bright rim where the two met.
+  it('never shows pale ground darker than darker ground at any night level', () => {
+    for (const relief of [0, nightGroundRelief.def.default, nightGroundRelief.def.max as number]) {
+      for (const starlight of [0, 0.5, 2.3, 6, 20]) {
+        let last = 0
+        for (let reflectance = 0; reflectance <= 0.9; reflectance += 0.01) {
+          const lit = reflectance * starlight
+          const shown = lit + nightMinimumShare(reflectance, lit, relief)
+          expect(shown, `relief ${relief}, starlight ${starlight}, reflectance ${reflectance.toFixed(2)}`).toBeGreaterThanOrEqual(last - 1e-9)
+          last = shown
+        }
+      }
+    }
+  })
 })

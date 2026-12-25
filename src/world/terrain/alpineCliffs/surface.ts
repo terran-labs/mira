@@ -6,14 +6,15 @@ import type { GroundNode } from '../material'
 
 /**
  * The outdoor part of the ground's night minimum. Do not bind the cave
- * access field on exposed walls. Only add what the sky leaves unlit.
+ * access field on exposed walls. Only add what the sky's own light falls short by.
  *
  * A minimum light, not a minimum grey (#1035): it takes the surface's own hue
  * (light.nightGroundOwnColour) and is a little brighter on paler ground
  * (light.nightGroundRelief), so ground the night leaves black keeps its colour and
- * its light and dark instead of becoming one flat sheet. The same arithmetic as
- * nightMinimumShare (skyAccessParams.ts). Plants call this too, so a blade takes
- * the minimum of the ground it stands on. Nothing runs by day: the radiance is 0.
+ * its light and dark instead of becoming one flat sheet. Paler ground never comes out
+ * darker than darker ground. The same arithmetic as nightMinimumShare (skyAccessParams.ts).
+ * Plants call this too, so a blade takes the minimum of the ground it stands on. Nothing
+ * runs by day: the radiance is 0.
  */
 export function outdoorMinimum(viewNormal: GroundNode) {
   const form = viewNormal.dot(positionViewDirection).clamp(0, 1).mul(1 - CAVE_MIN_EDGE).add(CAVE_MIN_EDGE).toVar()
@@ -25,8 +26,7 @@ export function outdoorMinimum(viewNormal: GroundNode) {
       const own = vec3(diffuseColor.rgb).toVar()
       const reflectance = dot(own, weights).toVar()
       const lit = reflectance.mul(nightGroundLightU).div(minLum.mul(form))
-      const unlit = float(1).sub(lit).max(0).toVar()
-      const share = unlit.mul(float(1).add(openGroundMinimumShape.y.mul(smoothstep(NIGHT_RELIEF_FROM, NIGHT_RELIEF_TO, reflectance)).mul(unlit)))
+      const share = float(1).add(openGroundMinimumShape.y.mul(smoothstep(NIGHT_RELIEF_FROM, NIGHT_RELIEF_TO, reflectance))).sub(lit).max(0)
       // Both hues at unit luminance, so the mix changes colour and not brightness. A near-black
       // surface has no hue worth scaling up: it keeps the cool tint.
       const cool = openGroundMinimumRadiance.div(minLum)

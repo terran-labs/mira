@@ -68,14 +68,14 @@ export const nightGroundOwnColour = defineParam({
 })
 /**
  * How much brighter the night minimum is on paler ground than on the darkest (#1035), so ground held up
- * by the minimum keeps its light and dark patches and does not read as a flat sheet. It fades where the
- * night's own light already shows the ground: pale rock and tropical turf keep the contrast that light gives
- * them. Added in full there, it made bare Alpine rock 2.3 times as bright and hid the Archipelago's grass.
+ * by the minimum keeps its light and dark patches and does not read as a flat sheet. The night's own light
+ * counts towards it, so ground the stars already show past its minimum takes nothing more. Rock gets the same
+ * rise as the palest turf, so raising this brightens bare rock at night along with the grass.
  * The darkest ground still shows light.nightGroundMinimum, never less. 0 is one brightness for everything.
  */
 export const nightGroundRelief = defineParam({
   id: 'light.nightGroundRelief', label: 'Open ground at night: how much brighter the minimum is on paler ground', group: 'Light', scope: 'client',
-  default: 1.2, min: 0, max: 2, step: 0.05,
+  default: 0.55, min: 0, max: 2, step: 0.05,
 })
 /**
  * The reflectance (luminance) over which the relief rises from none to all of it: dark humus to pale turf.
@@ -90,11 +90,12 @@ export const NIGHT_RELIEF_TO = 0.11
  * shader adds (alpineCliffs/surface.ts outdoorMinimum), and the tests read.
  * `reflectance` is the surface's luminance, `lit` what the night's own light already shows of it as a
  * share of the minimum. Never under `1 - lit` for any surface: the darkest ground keeps the full minimum.
+ * What shows, `lit` and this together, never falls as the ground gets paler. A share that faded with `lit`
+ * did: a pale streak came out darker than the turf round it, inside a bright rim.
  */
 export function nightMinimumShare(reflectance: number, lit: number, relief: number): number {
   const t = Math.min(1, Math.max(0, (reflectance - NIGHT_RELIEF_FROM) / (NIGHT_RELIEF_TO - NIGHT_RELIEF_FROM)))
-  const unlit = Math.max(0, 1 - Math.max(0, lit))
-  return unlit * (1 + Math.max(0, relief) * t * t * (3 - 2 * t) * unlit)
+  return Math.max(0, 1 + Math.max(0, relief) * t * t * (3 - 2 * t) - Math.max(0, lit))
 }
 
 /** The open-ground minimum is held at least this many times the cave minimum, so caves stay darker. */
