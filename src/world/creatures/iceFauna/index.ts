@@ -245,14 +245,17 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
 
   const eye = new THREE.Vector3()
   let shown = Number.NaN
+  let placedPlan: IcePlan | undefined
   let last = Number.NaN
 
   const hide = (a: Animal<unknown>): void => { a.root.visible = false; releaseField(a); forget(a.notice) }
   const hideAll = (): void => {
+    placedPlan = undefined
     for (const file of [...penguins, ...crossers]) for (const a of file) hide(a)
     for (const a of narwhals) hide(a)
     for (const a of seals) hide(a)
     for (const a of foxes) hide(a)
+    placedPlan = p
     smoothBatch.sync(); furBatch.sync()
   }
 
@@ -441,15 +444,39 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
     smoothBatch.sync(); furBatch.sync()
   }
 
-  // Bots and gear keep clear of each animal where it was last drawn.
+  // Search and the arrow need every member of the plan, even beyond the
+  // horizon. The update already places them before culling. Only a query
+  // before the first frame of a new plan needs to read the routes here.
   type IceVisitor = (x: number, y: number, z: number, radius: number, buffer: number,
     id: string, label: string, admirable: boolean, notices: number) => void
   const unregisterWildlife = registerWildlifeSource((visit: IceVisitor) => {
     if (!(faunaRange.value > 0)) return
-    for (const file of [...penguins, ...crossers]) for (const a of file) if (a.root.visible) visit(a.x, a.body.y, a.z, 0.3, 2.5, 'penguins', 'penguins', true, CURIOUS_RANGE)
-    for (const a of seals) if (a.root.visible) visit(a.x, a.body.y, a.z, 1.4, 4, 'weddell-seals', 'a Weddell seal', true, CURIOUS_RANGE)
-    for (const a of foxes) if (a.root.visible) visit(a.x, a.body.y, a.z, 0.45, 3, 'arctic-foxes', 'an arctic fox', true, CURIOUS_RANGE)
-    for (const a of narwhals) if (a.root.visible) visit(a.x, a.body.y, a.z, 2.1, 5, 'narwhals', 'a narwhal', true, CURIOUS_RANGE)
+    const p = current(), ready = placedPlan === p, t = Number.isFinite(shown) ? shown : dayNow()
+    for (let f = 0; f < p.files.length; f++) for (let m = 0; m < p.files[f].members.length; m++) {
+      const a = penguins[f][m]
+      if (!ready) penguinAt(p.files[f], m, world, t, a.body, a.pose)
+      visit(a.body.x, a.body.y, a.body.z, 0.3, 2.5, 'penguins', 'penguins', true, CURIOUS_RANGE)
+    }
+    for (let f = 0; f < crossings.length; f++) for (let m = 0; m < crossings[f].members.length; m++) {
+      const a = crossers[f][m]
+      if (!ready) crossingPenguinAt(crossings[f], m, world, t, a.body, a.pose)
+      visit(a.body.x, a.body.y, a.body.z, 0.3, 2.5, 'penguins', 'penguins', true, CURIOUS_RANGE)
+    }
+    for (let i = 0; i < p.seals.length; i++) {
+      const a = seals[i]
+      if (!ready) sealAt(p.seals[i], i, world, t, a.body, a.pose)
+      visit(a.body.x, a.body.y, a.body.z, 1.4, 4, 'weddell-seals', 'a Weddell seal', true, CURIOUS_RANGE)
+    }
+    for (let i = 0; i < p.foxes.length * 2; i++) {
+      const a = foxes[i], round = p.foxes[i >> 1]
+      if (!ready) foxAt(round, p.files[round.file], (i & 1) as 0 | 1, world, t, a.body, a.pose)
+      visit(a.body.x, a.body.y, a.body.z, 0.45, 3, 'arctic-foxes', 'an arctic fox', true, CURIOUS_RANGE)
+    }
+    if (pod && leadsNow) for (let m = 0; m < pod.members.length; m++) {
+      const a = narwhals[m]
+      if (!ready) narwhalAt(pod, m, leadsNow, world, data.cell, t, a.body, a.pose)
+      visit(a.body.x, a.body.y, a.body.z, 2.1, 5, 'narwhals', 'a narwhal', true, CURIOUS_RANGE)
+    }
   })
   // The seals on the minimap, where they were last drawn or, out of range, where the plan has them.
   const mark: WildlifeMark = { x: 0, z: 0, heading: 0, kind: 'seal', groupId: 0x1ce }

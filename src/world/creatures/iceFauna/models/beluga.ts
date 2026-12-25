@@ -90,8 +90,7 @@ export function whale(ctx: Coat, scale: number, tusk?: (skull: Sculpt) => void):
     const { x,y,z } = p
     let skin
     if (tusk) {
-      // The far skin carries the average of the close mantle. The head
-      // keeps a dark hood and the belly takes the beluga's cool reflected light.
+      // The head keeps a dark hood and the belly takes the beluga's cool reflected light.
       const belly = mix(cream,blue,.16+.37*smooth(-y,.047,.42))
       const v = transverse(y,z)
       const back = .81*smooth(v,-.3,.45)
@@ -168,6 +167,7 @@ export function whale(ctx: Coat, scale: number, tusk?: (skull: Sculpt) => void):
   ],coat,[lobe(-1),lobe(1),...fins],{
     detail:[ctx.mobile ? [24,2,7] : [tusk ? 30 : 32,3,10], [20,1,7], [12,1,3]],
     latitude,contour:sculptCheek,
+    farPaint:tusk ? (p,top)=>mix(cream,slate,smooth(top+.24*smooth(p.x,.48,1.32),-.38,.28)) : undefined,
     // Offset the two flanks continuously through the spine. Negative U
     // separates this coat from the unmarked ice animals sharing its draw.
     middleUV:!!tusk,

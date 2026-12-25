@@ -1,4 +1,4 @@
-import { Group, Quaternion, Vector3 as V } from 'three/webgpu'
+import { Group, Quaternion, Vector3 as V, type BufferGeometry } from 'three/webgpu'
 import { Chain, placeOf } from '../../chain'
 import { solveLimb } from '../../rig'
 import { fixed, strand } from '../../worldFauna/skin'
@@ -19,9 +19,28 @@ function bibFall(p: V) {
 // Leave the muzzle and toes clean. The undercoat follows the same rows across the
 // leg sockets, and the long ends follow the skin beneath them when the fox curls up.
 function winterCoat(ctx: Coat) {
-  return groom(ctx, {
-    hairs: [2740, 840, 172, 0], length: .03, root: 1.05, tip: 1.22,
+  const middle = 1260
+  const roots = new Float32Array(middle * 3)
+  let next = 0
+  const comb = groom(ctx, {
+    hairs: [2740, 840, middle, 0], length: .03, root: 1.05, tip: 1.22,
     under(p, uv, n, shade, level) {
+      // The first ring bends with both the leg and the belly. Tuck its
+      // corners inside the coarser socket when the knee folds up.
+      if (level && uv.x === 0 && Math.abs(p.y + .107) < 1e-6) {
+        const x = p.x > 0 ? .12 : -.131, z = Math.sign(p.z)*.066
+        const width = level === 2 ? .45 : .68
+        p.x = x + (p.x-x)*width
+        p.z = z + (p.z-z)*width
+      }
+      // At a distance every other ring is missing. Carry the fullness
+      // of the brush on the two remaining rings and taper into the dock.
+      if (level === 2 && p.x < -.21) {
+        const radius = p.x < -.53 ? 3 : p.x < -.45 ? 1.09 : p.x < -.3 ? 1.07 : .81
+        p.y = .014 + (p.y-.014)*radius
+        p.z *= radius
+        if (p.x > -.53 && p.x < -.3) p.x -= .018
+      }
       const { x, y, z } = p
       const brush = 1-smooth(x,-.28,-.16)
       const long = (1-smooth(x,.165,.246))*smooth(y,-.22,-.12)
@@ -41,9 +60,13 @@ function winterCoat(ctx: Coat) {
       p.addScaledVector(n,relief*(level === 0 ? .0024 : level === 1 ? .0012 : 0))
       shade.multiplyScalar(1 + relief*(level === 0 ? .13 : .065))
     },
-    thick(p,n) {
+    thick(p,n,level) {
       if (p.x > .225 || p.y < -.2) return 0
       const fringe = Math.abs(n.y) + .63*Math.abs(n.x)
+      if (level === 1) {
+        const breeches = smooth(-p.y,.045,.104)*(1-smooth(-p.y,.135,.18))
+        return .12 + 1.7*fringe*fringe + 2*breeches + bibFall(p)
+      }
       return .48 + fringe + .65*smooth(p.x,.044,.14) + 1.4*bibFall(p)
     },
     lie(p,n,random,along,hair) {
@@ -60,9 +83,29 @@ function winterCoat(ctx: Coat) {
       hair.spread = 1.23
       const centre = 1-smooth(Math.abs(p.z),.008,.024)
       const length = .028+.009*ruff+.008*brush+fall*(.012*Math.cos(lock)-.02*centre)
+      if (hair.level === 1) {
+        hair.shade.toArray(roots,next)
+        next += 3
+        hair.spread = 4.3
+        hair.flare = .12
+        return length*(1-.72*short)*(.65+.31*random())
+      }
       return length*(1-.78*short)*(.62+.56*random())
     },
   })
+  return (surface: BufferGeometry, level: number) => {
+    const base = surface.attributes.position.count
+    next = 0
+    comb(surface,level)
+    if (level !== 1) return
+    // A broad lock represents many hairs. Keep the interpolated coat
+    // colour at its root instead of giving the whole lock one dark streak.
+    const { color } = surface.attributes
+    for (let i = 0; i < next; i += 3) for (let k = 0; k < 3; k++) {
+      const light = k === 2 ? 1.09 : 1
+      color.setXYZ(base+i+k, roots[i]*light, roots[i+1]*light, roots[i+2]*light)
+    }
+  }
 }
 
 export const buildFox: IceBuilder<FoxPose> = (ctx, scale = 1) => {
@@ -163,12 +206,31 @@ export const buildFox: IceBuilder<FoxPose> = (ctx, scale = 1) => {
     [.332,.065,0,.006,.011]],soot,{rings:8})
   const glass = new Sculpt(ctx,eyes,'Fox eyes',true)
   for (const s of sides) {
-    glass.oval([.001,0,s*.065],[.014,.011,.011],0x0b101a,.19,9,true)
+    glass.oval([.001,0,s*.065],[.014,.011,.011],0x0b101a,.19,9)
     glass.oval([.008,.004,s*.073],[.0028,.0027,.002],0xe6f5ff,0,5)
     suit.loft([[.29,.05,s*.034,.0008],[.296,.044,s*.03,.0015],
       [.319,.045,s*.02,.0008]],soot,{rings:5,near:'only'})
   }
-  glass.finish()
+  glass.finish(false,(surface,level)=>{
+    if (level !== 2) return
+    // Keep the blink. Eight triangles on each cheek are enough for
+    // the exposed cap of the eye, with no hidden hemisphere.
+    const {position,normal} = surface.attributes, faces: number[] = []
+    let i = 0
+    for (const s of sides) {
+      const centre = i++
+      position.setXYZ(centre,.001,0,s*.077)
+      normal.setXYZ(centre,.42,0,s*.91)
+      for (let k = 0; k < 8; k++) {
+        const a = s*k*Math.PI/4, x = Math.cos(a), y = Math.sin(a)
+        position.setXYZ(i,.001+.014*x,.011*y+.002*x,s*(.068-.007*x))
+        normal.setXYZ(i,.6*x,.6*y,s*.8)
+        faces.push(centre,i,centre+1+(k+1)%8)
+        i++
+      }
+    }
+    surface.setIndex(faces)
+  })
   suit.over(fixed(root,powder)).oval([.322,.079,0],[.014,.008,.015],0xffffff,0,7,true)
   suit.oval([.33,.073,.008],[.009,.007,.009],0xe3f4ff,0,6,true)
   suit.finish(true, winterCoat(ctx))

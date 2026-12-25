@@ -15,7 +15,7 @@ import { seaLevel, setSeaClock, snapSeaLevel } from '../../src/world/seaLevel'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { setDayClock } from '../../src/world/sky/dayCycle'
-import { wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
+import { forEachWildlife, wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
 import { ICE_FAMILY, createIceFauna, iceWorldOf, isGlacial } from '../../src/world/creatures/iceFauna'
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
 import { materials } from '../../src/world/creatures/worldFauna/sculpt'
@@ -226,6 +226,21 @@ it('a seal settles its chin between hitches and opens its eyes without a cut', (
 })
 
 describe('the Glacial cast belongs on Glacial', () => {
+  it('keeps the whole penguin file off a resident’s home between stops', () => {
+    const { world, plan } = iceOf(373048)
+    const file = plan.files[0]
+    for (const route of [file.up, file.slide, file.back]) {
+      const mid = 3 * Math.floor(route.pts.length / 6)
+      const x = route.pts[mid], z = route.pts[mid + 2]
+      const clear = (px: number, pz: number, r: number) => Math.hypot(px - x, pz - z) >= 2 + r
+      const replanned = planIce({ ...world, clear })
+      expect(replanned.files.length).toBeGreaterThan(0)
+      for (const f of replanned.files) for (const { pts } of [f.up, f.slide, f.back]) {
+        for (let i = 0; i < pts.length; i += 3) expect(clear(pts[i], pts[i + 2], .3)).toBe(true)
+      }
+    }
+  })
+
   it.each(['volcanic', 'archipelago', 'alpine', 'moon'] as const)('%s does not mount it', planet => {
     applyPlanet(planet, 373048)
     const data = sharedTerrain(373048, currentTerrainSettings())
@@ -454,6 +469,20 @@ describe('the mounted family', () => {
       const held = snapshot()
       for (let i = 0; i < 20; i++) { seconds += 0.1; now += 0.1; fauna.update(seconds) }
       expect(snapshot()).toEqual(held)
+      // Search must find the same animals when every mesh is culled.
+      // Count the plan, excluding unused slots reserved for a bigger file.
+      camera.position.y = 10000
+      fauna.update(seconds)
+      expect(fauna.animals().some(a => a.shown)).toBe(false)
+      const found: Record<string, number> = {}
+      forEachWildlife((x, y, z, _radius, _buffer, id) => {
+        expect(Number.isFinite(x + y + z)).toBe(true)
+        if (id) found[id] = (found[id] ?? 0) + 1
+      })
+      expect(found.penguins).toBe(plan.files.reduce((n, f) => n + f.members.length, 0))
+      expect(found['weddell-seals']).toBe(plan.seals.length)
+      expect(found['arctic-foxes']).toBe(2 * plan.foxes.length)
+      expect(found.narwhals).toBeUndefined()
       // Budgets for the whole family at each level, from each model's own limit (creatures-model-ice):
       // 43 penguins (27 on the slopes at most, 2 lead files of 8), 4 narwhals, 4 seals, 2 foxes.
       const PENGUIN = [2500, 1000, 300], NARWHAL = [9000, 4000, 1200], SEAL = [8000, 3500, 1200], FOX = [6000, 2500, 400]

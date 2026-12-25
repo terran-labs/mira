@@ -6,13 +6,17 @@
  * players seeing different pods; a round that misses the moments the captures look for.
  */
 import { afterEach, describe, expect, it } from 'vitest'
+import { PerspectiveCamera, Scene } from 'three/webgpu'
+import type { Game } from '../../src/core/Game'
 import { applyPlanet } from '../../src/world/planets'
+import { setSeaLeads } from '../../src/world/terrain/seaIce'
+import { forEachWildlife } from '../../src/world/wildlifeRegistry'
 import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { leadEdgeAt, planLeads } from '../../src/world/terrain/seaLeads'
 import { seaLeadCount, seaLeadLength, seaLeadPools, seaLeadShelf, seaLeadWidth } from '../../shared/seaLeadParams'
-import { iceWorldOf } from '../../src/world/creatures/iceFauna'
+import { createIceFauna, iceWorldOf } from '../../src/world/creatures/iceFauna'
 import { NARWHAL_MIN_DEPTH, NARWHAL_MIN_OPEN, leadDepthAt, narwhalAt, planNarwhals } from '../../src/world/creatures/iceFauna/narwhals'
 import { newBody, newWhalePose } from '../../src/world/creatures/iceFauna/pose'
 import { sharedTerrain } from './sharedTerrain'
@@ -38,6 +42,33 @@ function glacial(seed: number, widths = 1) {
 }
 
 describe('the narwhal pod lives in water that fits it', () => {
+  it('finds the pod beyond the horizon and drops it when the lead closes', () => {
+    const { data, leads } = glacial(373048, 2.5)
+    const camera = new PerspectiveCamera()
+    camera.position.y = 10000
+    const game = { scene: new Scene(), camera } as unknown as Game
+    const count = () => {
+      let found = 0
+      forEachWildlife((x, y, z, _r, _b, id) => {
+        if (id === 'narwhals' && Number.isFinite(x + y + z)) found++
+      })
+      return found
+    }
+    setSeaLeads(true, (x, z) => leadEdgeAt(leads, x, z), null, leads)
+    const fauna = createIceFauna({ game, data, sampler: new HeightSampler(data) })
+    try {
+      expect(count()).toBe(4)
+      fauna.update(1)
+      expect(fauna.animals().some(a => a.shown)).toBe(false)
+      expect(count()).toBe(4)
+      setSeaLeads(false, () => Infinity, null)
+      expect(count()).toBe(0)
+    } finally {
+      fauna.dispose()
+      setSeaLeads(false, () => Infinity, null)
+    }
+  })
+
   it('on every seed has either a whole pod or none, and wider leads give it a home', () => {
     for (const seed of SEEDS) {
       const { data, leads, world } = glacial(seed)
