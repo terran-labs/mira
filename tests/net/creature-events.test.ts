@@ -386,6 +386,41 @@ describe('creature records in the room', () => {
     expect(creatureCooldown(other)).toBeLessThan(CREATURE_TRIP_LIMITS[CREATURE_ASIDE].cooldown)
   })
 
+  it('holds one goat no longer than a chain may last, however few trips are in it', () => {
+    const a = join('A'), b = join('B')
+    const first = goatSteps(a.id, { end: now() + 80 }), most = first.start + CREATURE_CHAIN_SECONDS
+    propose(a.peer, first)
+    clock += 70_000
+    const second = goatSteps(b.id, { end: now() + 80, after: first.start })
+    propose(b.peer, second)
+    clock += 70_000
+    propose(a.peer, goatSteps(a.id, { end: most + 1, after: second.start }))
+    expect(heard(b.peer)).toEqual([first, second])
+    const third = goatSteps(a.id, { end: most, after: second.start })
+    propose(a.peer, third)
+    expect(heard(b.peer)).toEqual([first, second, third])
+  })
+
+  // The driver a goat broke off for leaves the game. The goat is where the whole chain has taken it, for whoever is left.
+  it('keeps a goat\'s chain whole when somebody leaves in the middle of it, and lets the next driver follow on', () => {
+    const a = join('A'), b = join('B'), c = join('C')
+    const first = goatSteps(a.id, { end: now() + 40 })
+    propose(a.peer, first)
+    clock += 5000
+    const second = goatSteps(b.id, { end: now() + 40, after: first.start })
+    propose(b.peer, second)
+    room.disconnect(a.peer)
+    room.disconnect(b.peer)
+    clock += 5000
+    expect(join('D').peer.all('welcome')[0]!.creatures!.map(decodeCreatureEvent)).toEqual([first, second])
+    // One that follows the trip it has broken off already is still refused.
+    propose(c.peer, goatSteps(c.id, { end: now() + 30, after: first.start }))
+    const third = goatSteps(c.id, { end: now() + 30, after: second.start })
+    propose(c.peer, third)
+    expect(heard(c.peer)).toEqual([first, second, third])
+    expect(join('E').peer.all('welcome')[0]!.creatures!.map(decodeCreatureEvent)).toEqual([first, second, third])
+  })
+
   it('gives colluders across the map nothing, and an honest player by the fawn its visit within one trip', () => {
     const a = join('A'), b = join('B'), c = join('C')
     place(a.peer, [300, 0, -300]); place(b.peer, [-300, 0, 300])
