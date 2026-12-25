@@ -113,7 +113,9 @@ function ashCloth(h: number, w: number, start: number) {
   const rows = Array.from({ length: sections }, (_, i) => {
     const t = i / (sections - 1)
     const span = .087 + w * (.9*smooth(t,0,.39) - .39*smooth(t,.64,1))
-    return [start - (start + .52)*t, 0, 0, .003, span]
+    // Sample the hollow behind the neck before the cloth rises over the back.
+    const along = t * (.62 + .38*t)
+    return [start - (start + .52)*along, 0, 0, .003, span]
   })
   const lift = rows.map(() => -Infinity)
   const bend = (z: number) => .55*z*z/w
@@ -146,7 +148,9 @@ function ashCloth(h: number, w: number, start: number) {
       const d = p.x, pleat = Math.cos(11*side + .53*Math.sin(5*t))
       const hem = smooth(t,.924,1)
       const thickness = .004 * (1-hem) * smooth(t,0,.06)
-      const height = profile[i] + .039 - bend(p.z) + .01*pleat - thickness*top
+      // Seat the first fold on the nape. The pleats gain depth as they hang free.
+      const free = smooth(t,0,.18)
+      const height = lift[i] + .001 + free*(profile[i]-lift[i] + .038 + .01*pleat) - bend(p.z) - thickness*top
       p.set((d-height)*.5, h+(d+height)*.5, p.z)
       const shade = mix(basalt, ash, .74 + .1*pleat - .055*top)
       return mix(shade, dust, .46*hem + .16*smooth(-pleat,.47,1))
@@ -167,17 +171,20 @@ export function chimeBody(ctx: Coat, b: ChimeBones) {
   const { root, f, hip, ribs, neck, head, tail, heel, thigh } = b
   const h = f.hip, y = h + f.ribs, w = f.span, a = f.arm, x = f.chest
   const skullX = x + f.reach, top = y + f.throat
+  const broad = b.form === 'broad'
   // The jaw and the crest turn as one. Place the bend diagonally behind
   // the jaw so that the throat can lengthen without pulling on the muzzle.
   const back = strand(root, hip, [link(ribs, h + f.ribs * .48, .29, true),
-    link(neck, y, .16, true), { bone:head, at:new V(skullX-.176,top-.107,0), way:new V(1,.52,0), soft:.13 }])
+    link(neck, y, .16, true), { bone:head, at:new V(skullX-.176,top-.107,0), way:new V(1,.52,0), soft:broad ? .175 : .13 }])
   const body = new Sculpt(ctx, root, 'Keel to muzzle', false, back)
   body.loft([[-.231,h-.009,0,w*.42,w*.44],[-.109,h+.014,0,w*.92,w*.8],
     [.026,h+.072,0,w*1.18,w],[x*.52,h+.22,0,w*1.27,w*1.055],
     [x*.86,y-.145,0,w*1.19,w*.99],[x,y-.034,0,w*.88,w*.82],
     [x+.013,y+.088,0,.094+w*.17,.065+w*.23],[x-.028,y+.214,0,.073+w*.16,.054+w*.19],
-    [x-.088,y+f.throat*.48,0,.073+w*.11,.064+w*.1],
-    [x-.079,y+f.throat*.69,0,.087,.078],[skullX-.234,top-.182,0,.092,.082],
+    // The short throat needs to turn toward the muzzle earlier in the arch.
+    [x-(broad ? .057 : .088),y+f.throat*(broad ? .46 : .48),0,.073+w*.11,.064+w*.1],
+    [x-(broad ? .029 : .079),y+f.throat*(broad ? .62 : .69),0,broad ? .096 : .087,.078],
+    [skullX-.234,top-.182,0,.092,.082],
     [skullX-.16,top-.096,0,.106,.096],[skullX-.09,top-.027,0,.139,.121],
     [skullX-.018,top+.005,0,.162,.142],[skullX+.071,top+.004,0,.153,.137],
     [skullX+.165,top-.016,0,.112,.104],[skullX+.284,top-.037,0,.083,.078],
@@ -206,12 +213,13 @@ export function chimeBody(ctx: Coat, b: ChimeBones) {
 
   for (const { s, upper, lower, foot, toes } of b.legs) {
     const z = s*w*.66, k = h - thigh
-    limbs.over(strand(root,hip,[link(upper,h,.099),link(lower,k,.103),link(foot,heel,.076),link(toes,.071,.049)]))
+    limbs.over(strand(root,hip,[link(upper,h,.099),link(lower,k,.134),link(foot,heel,.106),link(toes,.071,.049)]))
     limbs.loft([[0,h+.121,z,w*.41,w*.43],[0,h,z,w*.719,w*.551],
-      [.003,h-.137,z,w*.697,w*.464],[.013,k+.12,z,w*.384,w*.31],
-      [.012,k,z,.066,.056],[-.016,k-.121,z,.066,.056],
-      [-.02,heel+.14,z,.045,.04],[-.01,heel+.01,z,.053,.047],
-      [0,heel-.075,z,.039,.035],[0,.19,z,.036,.032],[.003,.072,z,.052,.063]],
+      [.003,h-.137,z,w*.697,w*.464],[.013,k+.124,z,.04+w*.18,.032+w*.15],
+      [.015,k+.057,z,.066,.058],[.014,k,z,.082,.064],[.004,k-.06,z,.068,.057],
+      [-.016,k-.139,z,.071,.061],[-.02,heel+.14,z,.042,.036],
+      [-.018,heel+.056,z,.045,.04],[-.012,heel,z,.066,.052],
+      [0,heel-.075,z,.04,.035],[0,.19,z,.033,.03],[.003,.072,z,.052,.063]],
       (_, top, _side, t) => mix(plum, basalt, .49 + .42 * top + .5 * t), { rings:11 })
     limbs.over(fixed(root,toes))
     limbs.oval([.005,.055,z],[.082,.055,.075],basalt,0,8)
