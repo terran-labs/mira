@@ -202,6 +202,8 @@ export interface YetiCaveSanctuary {
   hallLong: number
   hallWide: number
   hallHeight: number
+  exitHalf: number
+  exitHeight: number
   /** Cavern-local `(s, t)` of the interior central campfire hearth beneath the chimney. */
   hearthS: number
   hearthT: number
@@ -628,12 +630,26 @@ export function floorAt(c: CavernPlacement, s: number): number {
   return c.y + slope * along - drop
 }
 
+/** A through cave keeps the original far passage. Ease the enlarged
+ * entrance back to that bore behind the hearth. */
+function towardExit(c: CavernPlacement, s: number): number {
+  const a = c.yetiSanctuary
+  return a && c.through ? smoothstep(a.hallS, a.hallS + a.hallLong, s) : 0
+}
+
+function tunnelHeightAt(c: CavernPlacement, s: number) {
+  const a = c.yetiSanctuary
+  return a ? c.tunnelHeight + (a.exitHeight - c.tunnelHeight) * towardExit(c, s) : c.tunnelHeight
+}
+
 /** Tunnel half-width at `s`: flared a quarter wider at each open mouth. */
 function tunnelHalfAt(c: CavernPlacement, s: number): number {
   const entryFlare = smoothstep(10, -4, s)
   const exitFlare = c.through ? smoothstep(c.length - 10, c.length + 4, s) : 0
   const flare = entryFlare > exitFlare ? entryFlare : exitFlare
-  return c.tunnelHalf * (1 + 0.25 * flare)
+  const a = c.yetiSanctuary
+  const half = a ? c.tunnelHalf + (a.exitHalf - c.tunnelHalf) * towardExit(c, s) : c.tunnelHalf
+  return half * (1 + 0.25 * flare)
 }
 
 /** Plan distance (metres) from `(s, t)` to a single branching side gallery and its back turnaround pocket. */
@@ -1054,8 +1070,9 @@ export function rockField(c: CavernPlacement, s: number, t: number, y: number, g
   const ribStrength = c.fractureRibs ?? 0
   const tubeBase = floor - bottomAt(c, sc)
   const tubeTopBase = floor + FLOOR_LIFT
-  const tubeH = c.tunnelHeight - FLOOR_LIFT
-  const tubeScale = Math.min(half, c.tunnelHeight)
+  const height = tunnelHeightAt(c, sc)
+  const tubeH = height - FLOOR_LIFT
+  const tubeScale = Math.min(half, height)
   const tube = y >= tubeTopBase
     ? profiledTubeAbove(c.profile, asym, strataSin, lipStep, ds, dt, across, half, y - tubeTopBase, tubeH, tubeScale)
     : across - half
@@ -1239,7 +1256,7 @@ export function rockField(c: CavernPlacement, s: number, t: number, y: number, g
   out.value = smoothMin(body, cavity, c.yetiSanctuary ? 1.4 + 2.6 * smoothstep(.5, 3, y - floor) : 1.4)
   // Skin where neither the cavity nor the collar is near the surface.
   // (measured, for the collar, by how far the join still holds the rock off the hill).
-  out.skin = smoothstep(0.4, 2.2, cavity - hill) * (1 - smoothstep(0.03, 0.5, body - hill))
+  out.skin = smoothstep(0.4, c.yetiSanctuary ? 5 : 2.2, cavity - hill) * (1 - smoothstep(0.03, 0.5, body - hill))
   return out
 }
 
@@ -1301,8 +1318,9 @@ export function rockFieldColumn(
   const floor = floorAt(c, sc)
   const tubeBase = floor - bottomAt(c, sc)
   const tubeTopBase = floor + FLOOR_LIFT
-  const tubeH = c.tunnelHeight - FLOOR_LIFT
-  const tubeScale = Math.min(half, c.tunnelHeight)
+  const height = tunnelHeightAt(c, sc)
+  const tubeH = height - FLOOR_LIFT
+  const tubeScale = Math.min(half, height)
   const tubeBelow = across - half
   const asym = c.asymmetry ?? 0
   const strataAngle = c.strataAngle ?? 0

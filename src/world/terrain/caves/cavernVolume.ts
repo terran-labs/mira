@@ -607,7 +607,9 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
               : 0
             // At the opening's exterior, rock keeps the cliff's band and snow colour even where
             // the lip bends sharply enough for its own normal to be visible.
-            skin = Math.max(skin, surfaceFade)
+            // A full skin value transfers the triangle to HoleSkin. Keep
+            // the bevel in the rock mesh even when it has pure snow colour.
+            skin = Math.max(skin, c.yetiSanctuary ? .95 * surfaceFade : surfaceFade)
             const normalBlend = Math.max(hillSkin, surfaceFade * smoothstep(-0.05, 0.7, aligned))
             nX += (nbx - nX) * normalBlend; nY += (nby - nY) * normalBlend; nZ += (nbz - nZ) * normalBlend
             const invL = 1 / (Math.sqrt(nX * nX + nY * nY + nZ * nZ) || 1)
@@ -696,7 +698,7 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
             const dtH = t - yeti.hearthT
             const dyH = y - (yeti.hearthY + 1.8)
             const distH = Math.hypot(dsH, dtH, dyH * 0.85)
-            const rockMask = 1 - smoothstep(0.15, 0.72, skin)
+            const rockMask = 1 - smoothstep(.02, .63, skin)
             // Modulate hearth bounce with rock facing + gentle surface variation so walls keep depth.
             const facingHearth = Math.max(0.28, Math.min(1, (-dsH * (nX * c.dirX + nZ * c.dirZ) - dtH * (-nX * c.dirZ + nZ * c.dirX) - dyH * nY) / Math.max(1.5, distH) * 0.55 + 0.55))
             const wall = 1 - smoothstep(.52, .94, Math.abs(nY))
@@ -713,7 +715,7 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
             // Lanterns at the jambs, with a broad pool extending down the ramp.
             const throat = Math.abs(t - centreline(c, Math.max(0, s)))
             const jamb = Math.hypot(s - c.portal, throat - c.tunnelHalf * .76, y - c.y - 3)
-            const lamp = .47 / (1 + .026 * jamb * jamb) * (1 - smoothstep(10, 28, jamb))
+            const lamp = .36 / (1 + .034 * jamb * jamb) * (1 - smoothstep(10, 28, jamb))
             const heat = hallGlow * (1 - shaft) + lamp
             vGlow[v] = (heat - ice * smoothstep(0, 13, distIn)) * rockMask
             const hallOccLift = 0.24 * (1 - smoothstep(14, 48, distH)) * rockMask

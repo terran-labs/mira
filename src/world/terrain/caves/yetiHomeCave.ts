@@ -410,6 +410,7 @@ export function upgradeGlacialYetiHomeCave(
       targetHalf = Math.min(11.5, Math.ceil(((maxOtherArea + 14) / (2 * targetHeight)) * 2) / 2)
     }
 
+    const exitHalf = c.tunnelHalf, exitHeight = c.tunnelHeight
     c.tunnelHalf = targetHalf
     c.tunnelHeight = targetHeight
     // Re-locate entry portal where hillside cover first clears the taller vaulted crown.
@@ -468,6 +469,7 @@ export function upgradeGlacialYetiHomeCave(
     const finalTerraceY = gradedSampler.heightAt(terrace.x, terrace.z)
 
     const sanctuary: YetiCaveSanctuary = {
+      exitHalf, exitHeight,
       hallS: bestHall.hallS,
       hallT: bestHall.hallT,
       hallLong: bestHall.hallLong,
