@@ -55,10 +55,13 @@ export function arrowPose(yaw: number, pitch: number, view: THREE.Vector3, out: 
   return out.premultiply(tilt.setFromAxisAngle(tiltAxis.normalize(), lean))
 }
 
-/** The dart, nose toward -Z: a raised spine, two swept wings and a deep notch, closed underneath. */
+/**
+ * The dart, nose toward -Z: a raised spine, two swept wings and a deep notch, closed underneath. The
+ * spine peaks low and well forward of the notch, or it hides it when the dart points at the camera.
+ */
 export function buildGuideArrowGeometry(): THREE.BufferGeometry {
-  const nose = [0, 0, -1.05], left = [-0.74, 0.02, 0.62], right = [0.74, 0.02, 0.62], notch = [0, 0.02, 0.22]
-  const spine = [0, 0.27, 0.16], keel = [0, -0.2, 0.16]
+  const nose = [0, 0, -1.05], left = [-0.74, 0.02, 0.62], right = [0.74, 0.02, 0.62], notch = [0, 0.02, 0.12]
+  const spine = [0, 0.2, -0.1], keel = [0, -0.18, -0.1]
   const position: number[] = [], normal: number[] = [], edge: number[] = []
   const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), n = new THREE.Vector3()
   const face = (p: number[], q: number[], r: number[], up: number) => {
@@ -87,7 +90,8 @@ function buildMaterial() {
   m.fog = false
   // Lit from above in its own colour, deep underneath, so its shape holds at noon and at night;
   // a pale rim draws the outline against snow and sky.
-  const lit = normalView.y.mul(0.5).add(0.5), facing = normalView.dot(positionViewDirection).abs()
+  // A little of the light comes from the side, so the two wings never match and the fold shows.
+  const lit = normalView.y.mul(0.5).add(0.5).add(normalView.x.mul(0.35)).clamp(0, 1), facing = normalView.dot(positionViewDirection).abs()
   const body = tint.mul(mix(float(0.45), float(3.2), lit.mul(lit))).add(tint.mul(facing.mul(0.5)))
   const rim = float(1).sub(attribute('ridge', 'float')).pow(11)
   m.colorNode = mix(body, vec3(3.4, 3, 2.2), rim.mul(0.9)).mul(scale)
