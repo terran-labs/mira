@@ -43,7 +43,11 @@ export const GROUND_TEXTURES_BESIDE_CASCADES = 13
  */
 export const LIVE_ONLY_TEXTURES = 4
 
-/** Samplers a fragment shader may bind (maxSamplersPerShaderStage). Every device grants this many, and we ask for no more. */
+/**
+ * Samplers a fragment shader may bind (maxSamplersPerShaderStage). Every device grants this many. It is a fixed number
+ * here, never what the device at hand offers: a Pixel 11 Pro offers 16 and no more, beside 48 textures (Chrome 159,
+ * 25 December 2026, #1262).
+ */
 export const SAMPLERS_PER_SHADER = 16
 
 /** Every texture only a live renderer binds is a filtered one, with a sampler of its own. */
