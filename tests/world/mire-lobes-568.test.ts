@@ -95,6 +95,38 @@ for (const kind of ['ripple', 'catcher'] as const) {
     }
   })
 
+  // Each cup is two skins. A coarse far cup once let its dark underside through the bowl.
+  it(kind + ' never shows the underside of a cup through its top', () => {
+    const area = (a: T.Vector3, b: T.Vector3, c: T.Vector3) => (b.x - a.x) * (c.z - a.z) - (b.z - a.z) * (c.x - a.x)
+    const height = ([a, b, c]: T.Vector3[], q: T.Vector3) => {
+      const d = area(a, b, c), u = area(q, b, c) / d, v = area(a, q, c) / d, w = 1 - u - v
+      return Math.min(u, v, w) < -1e-7 ? undefined : a.y * u + b.y * v + c.y * w
+    }
+    for (const tier of [0, 1, 2] as const) {
+      const { trunk, blade } = grow(tier), index = blade.index!.array
+      const point = (i: number) => new T.Vector3().fromBufferAttribute(blade.attributes.position, index[i])
+      const faces = Array.from({ length: index.length / 3 }, (_, i) => [point(3 * i), point(3 * i + 1), point(3 * i + 2)])
+      const tops = faces.filter(([a, b, c]) => area(a, b, c) < -1e-9), lows = faces.filter(([a, b, c]) => area(a, b, c) > 1e-9)
+      expect(Math.min(tops.length, lows.length)).toBeGreaterThan(0)
+      let above = 0
+      // Seen from above, the height between two faces is greatest at a corner of their overlap.
+      for (const top of tops) for (const low of lows) {
+        const corners = [...top, ...low]
+        for (let j = 0; j < 3; j++) for (let k = 0; k < 3; k++) {
+          const a = top[j], b = top[(j + 1) % 3], x = area(low[k], low[(k + 1) % 3], a), y = area(low[k], low[(k + 1) % 3], b)
+          if (x * y <= 0 && x !== y) corners.push(a.clone().lerp(b, x / (x - y)))
+        }
+        for (const q of corners) {
+          const high = height(top, q), under = height(low, q)
+          if (high !== undefined && under !== undefined) above = Math.max(above, under - high)
+        }
+      }
+      expect(above, `level ${tier}`).toBeLessThan(1e-5)
+      trunk.dispose()
+      blade.dispose()
+    }
+  })
+
   it(kind + ' bends under a landing Buggy, leaves the trunk fixed and springs back', async () => {
     const { bed, b } = await spawn(Math.PI / 2, pad ? 4.8 : 14.1)
     const scene = new T.Scene(), world = bed.game.world, springs = new SpringFlora(world, 1024)
