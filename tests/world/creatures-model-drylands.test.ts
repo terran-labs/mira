@@ -12,8 +12,8 @@ import { slotsOf } from './skinSlots'
 const seeds = [373048, 1, 4242, 90210]
 type Bounds = (tier: number) => T.Box3
 
-/** Measure the same rigid-bone vertices the production batch submits. */
-function examine<Model>(name: string, make: (ctx: Coat, root: T.Group) => Model,
+/** Measure the same vertices the production batch submits. */
+function examine<Model>(name: string, maxBones: number, make: (ctx: Coat, root: T.Group) => Model,
   check: (model: Model, bounds: Bounds, root: T.Group) => void) {
   for (const seed of seeds) {
     const batch = new FaunaBatch(), palette = materials(false)
@@ -26,9 +26,11 @@ function examine<Model>(name: string, make: (ctx: Coat, root: T.Group) => Model,
       const meshes = top.children.filter((m): m is T.SkinnedMesh => m instanceof T.SkinnedMesh && m.name.startsWith(name))
       const bones = meshes[0].skeleton.bones
       const bound = new Set<number>()
+      const weighted = name !== 'Burrowing owl'
+      let bends = false
       if (seed === seeds[0]) console.log(name, 'triangles', batch.triangles,
         'vertices by draw', meshes.map(m => m.geometry.attributes.position.count), 'bones', bones.length)
-      expect(bones.length).toBeLessThanOrEqual(16)
+      expect(bones.length).toBeLessThanOrEqual(maxBones)
       for (const mesh of meshes) {
         const { position, normal, color, uv } = mesh.geometry.attributes
         for (const attr of [position, normal, color, uv]) expect(attr.array.every(Number.isFinite)).toBe(true)
@@ -36,10 +38,13 @@ function examine<Model>(name: string, make: (ctx: Coat, root: T.Group) => Model,
         const n = new T.Vector3()
         for (let i = 0; i < position.count; i++) {
           if (n.fromBufferAttribute(normal, i).lengthSq() < .98) throw Error('Missing smooth normal')
-          for (const k of slotsOf(mesh, i)) bound.add(k)
+          const slots = slotsOf(mesh, i, weighted)
+          if (slots.length > 1) bends = true
+          for (const k of slots) bound.add(k)
         }
       }
       expect(bound.size).toBe(bones.length)
+      expect(bends).toBe(weighted)
       for (const [tier, limit] of [6000, 1600, 400].entries()) {
         expect(batch.triangles[tier]).toBeGreaterThan(0)
         expect(batch.triangles[tier]).toBeLessThanOrEqual(limit)
@@ -79,7 +84,7 @@ function grounded(box: T.Box3) {
 }
 
 it('turns the fennec ears independently and wraps the brush around the sleeping muzzle', () => {
-  examine('Fennec', fennecFox, (model, bounds, root) => {
+  examine('Fennec', 22, fennecFox, (model, bounds, root) => {
     const rest: FennecPose = { ...gaze, stride: 0, trot: 0, sit: 0, dig: 0, curl: 0, earLeft: 0, earRight: 0 }
     const left = root.getObjectByName('left ear')!, right = root.getObjectByName('right ear')!
     model.pose(rest)
@@ -117,7 +122,7 @@ it('turns the fennec ears independently and wraps the brush around the sleeping 
 })
 
 it('lifts both jerboa feet clear during a hop and returns to the same stance after grooming', () => {
-  examine('Jerboa', jerboa, (model, bounds) => {
+  examine('Jerboa', 22, jerboa, (model, bounds) => {
     const rest: JerboaPose = { ...gaze, hop: 0, phase: 0, upright: 0, groom: 0 }
     for (const tier of [0,1,2]) {
       model.pose(rest)
@@ -142,7 +147,7 @@ it('lifts both jerboa feet clear during a hop and returns to the same stance aft
 })
 
 it('keeps the owl planted through a bob and head turn and opens each wing independently', () => {
-  examine('Burrowing owl', burrowingOwl, (model, bounds) => {
+  examine('Burrowing owl', 16, burrowingOwl, (model, bounds) => {
     const rest: OwlPose = { ...gaze, bob: 0, flight: 0, flap: 0, stretchLeft: 0, stretchRight: 0 }
     for (const tier of [0,1,2]) {
       model.pose(rest)
@@ -175,7 +180,7 @@ it('keeps the owl planted through a bob and head turn and opens each wing indepe
 })
 
 it('extends the prairie dog nose to greet, stands, and lifts its forepaws in the jump', () => {
-  examine('Prairie dog', prairieDog, (model, bounds, root) => {
+  examine('Prairie dog', 19, prairieDog, (model, bounds, root) => {
     const rest: PrairieDogPose = { ...gaze, stride: 0, walk: 0, stand: 0, yip: 0, greet: 0 }
     for (const tier of [0,1,2]) {
       model.pose(rest)
