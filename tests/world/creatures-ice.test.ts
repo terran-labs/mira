@@ -164,8 +164,9 @@ it('a penguin folds its flippers and finishes its step without a jump at the ice
   bird.dispose()
 })
 
-it('the bank does not tip the penguin’s face or leave a foot hanging', () => {
+it('the bank does not tip the penguin’s face, leave a foot hanging or push the bird over backwards', () => {
   const bird = animal(buildPenguin, newPenguinPose())
+  const trunk = bird.root.getObjectByName('body')!, up = new THREE.Vector3(0, 1, 0)
   const file = iceOf(373048).plan.files[0], first = file.members[0]
   const skin = bird.top.children.find((o): o is THREE.SkinnedMesh => o instanceof THREE.SkinnedMesh && o.visible && o.name.endsWith(' coat'))!
   const { skinIndex } = skin.geometry.attributes, p = new THREE.Vector3()
@@ -175,12 +176,23 @@ it('the bank does not tip the penguin’s face or leave a foot hanging', () => {
   }
   // At the change of feet both soles are down. Also check the deliberate tilt while peering.
   const step = (first.gap + 10 * .16 * first.scale) / PENGUIN_WALK - file.offset
-  for (const t of [step, file.walkUp + 3 - file.offset]) {
+  const glide = file.walkUp + file.dither + first.follow + 1.25 - file.offset
+  for (const t of [step, file.walkUp + 3 - file.offset, glide]) {
     const level = plant(t, flat)
-    for (const [sx, sz] of [[.17,0],[-.17,0],[0,.17],[0,-.17]]) {
+    for (const [sx, sz] of [[.17,0],[-.17,0],[0,.17],[0,-.17],[.55,0],[0,-.55]]) {
       const ground = (x: number, z: number) => sx * x + sz * z
-      expect.soft(plant(t, { ...flat, ground }).angleTo(level)).toBeLessThan(Math.PI / 180)
+      const tilt = plant(t, { ...flat, ground }).angleTo(level)
+      // On a steep descent the raised bill can reach the neck's stop.
+      if (t !== glide || Math.hypot(sx, sz) <= .17) expect.soft(tilt).toBeLessThan(Math.PI / 180)
+      const spine = up.clone().transformDirection(trunk.matrixWorld)
+      if (t === glide) {
+        // With the bib down, the spine runs along the slope.
+        const normal = new THREE.Vector3(-sx, 1, -sz).normalize()
+        expect.soft(Math.abs(spine.dot(normal))).toBeLessThan(Math.sin(Math.PI / 180))
+      }
       if (t !== step) continue
+      expect.soft(spine.angleTo(up)).toBeLessThan(11 * Math.PI / 180)
+      expect.soft(spine.x * sx + spine.z * sz).toBeGreaterThan(0)
       const at = skinPlacer(skin, new THREE.Matrix4())
       for (const foot of ['footL', 'footR']) {
         let low = Infinity

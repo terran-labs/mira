@@ -8,6 +8,8 @@ import type { IceBuilder, PenguinPose } from './types'
 const black = 0x132132, white = 0xfffaed
 const snow = color(white), night = color(black), horn = color(0xc8875c)
 const STAND = .32
+const ANKLE = new V(-.02,-.244,0)
+const MAX_LEAN = Math.PI / 18
 const HEAD_LIMIT = 1.1
 export const buildPenguin: IceBuilder<PenguinPose> = (ctx, scale = 1) => {
   const root = new Group()
@@ -22,7 +24,8 @@ export const buildPenguin: IceBuilder<PenguinPose> = (ctx, scale = 1) => {
   const jaw = joint(head,'jaw',.077,.043)
   const nose = joint(head,'nose',.17,.057)
   const neck = new Chain([chest,throat,head],nose,[.32,.71,HEAD_LIMIT],[.12,.32,.56])
-  const bank = new Quaternion(), parent = new Quaternion(), angles = new Euler(), point = new V()
+  const bank = new Quaternion(), lean = new Quaternion(), parent = new Quaternion()
+  const correction = new Quaternion(), angles = new Euler(), point = new V()
   const way = new V(0,1,0)
   const coat = strand(root,tail,[
     {bone:body,at:new V(-.092,-.237),way:new V(1,.62,0),soft:.058},
@@ -33,7 +36,7 @@ export const buildPenguin: IceBuilder<PenguinPose> = (ctx, scale = 1) => {
   const limbs = sides.map(s => {
     const wing = joint(chest,s < 0 ? 'flipperL' : 'flipperR',0,.06,s*.107)
     const tip = joint(wing,'blade',-.036,-.137,s*.052)
-    const foot = joint(body,s < 0 ? 'footL' : 'footR',-.02,-.244,s*.058)
+    const foot = joint(body,s < 0 ? 'footL' : 'footR',ANKLE.x,ANKLE.y,s*.058)
     const shoulder = {at:new V(0,.13,s*.12),way:new V(0,0,s),along:.05,across:.038}
     const heel = {at:new V(-.02,-.241,s*.059),way:new V(0,-1,s*.37),along:.037,across:.028}
     return {s,wing,tip,foot,shoulder,heel}
@@ -106,13 +109,13 @@ export const buildPenguin: IceBuilder<PenguinPose> = (ctx, scale = 1) => {
         if (gait) {
           // The sole travels back precisely as far as the body travels forward through stance.
           foot.quaternion.copy(body.quaternion).invert()
-          foot.position.set(-.02+gait*reach,-.244+.042*high*gait,s*.058)
+          foot.position.set(ANKLE.x+gait*reach,ANKLE.y+.042*high*gait,s*.058)
             .sub(body.position).applyQuaternion(foot.quaternion)
         } else {
-          foot.position.set(-.02,-.244,s*.058)
+          foot.position.set(ANKLE.x,ANKLE.y,s*.058)
           foot.rotation.set(0,0,-1.48*prone+s*.42*prone*unit(p.kick)*Math.sin(p.kickPhase))
           const toe = angle-foot.rotation.z
-          depth = Math.max(depth,.244*cos-.02*sin+.131*Math.sin(toe)+.068*Math.cos(toe))
+          depth = Math.max(depth,-ANKLE.y*cos+ANKLE.x*sin+.131*Math.sin(toe)+.068*Math.cos(toe))
         }
         const spread = Math.max(unit(p.flipperSpread),.66*call)
         // Turn each blade flat before the belly meets the ice, with the tip trailing behind.
@@ -125,15 +128,35 @@ export const buildPenguin: IceBuilder<PenguinPose> = (ctx, scale = 1) => {
       if (prone && !gait) body.position.y = depth-STAND
       if (p.bankPitch || p.bankRoll) {
         const pitch = p.bankPitch ?? 0, roll = p.bankRoll ?? 0
-        // The holder lifts us vertically. Restore that distance along
-        // the bank normal so neither foot sinks when the bank tilts.
-        body.position.y += STAND * (1 - Math.cos(pitch) * Math.cos(roll))
-        // Remove only the bank in the throat's frame. The head keeps
-        // its deliberate peer, bow and counterturn against the waddle.
-        bank.setFromEuler(angles.set(roll,0,pitch,'YZX')).invert()
+        // The soles follow the whole bank. Lean a little uphill on the
+        // ankles, then take the full slope as the bib comes down.
+        bank.setFromEuler(angles.set(roll,0,pitch,'YZX'))
+        const grade = 2 * Math.acos(Math.min(1, bank.w))
+        lean.identity().slerp(bank, Math.min(.35, MAX_LEAN / grade))
+        // Inverse of the lean in the throat's frame. Keep the peer,
+        // bow and counterturn against the waddle.
+        lean.slerp(bank.invert(), smooth(prone,0,1))
         placeOf(throat,root,point,parent)
-        bank.multiply(parent).premultiply(parent.invert())
-        limitTurn(head.quaternion.premultiply(bank),HEAD_LIMIT)
+        correction.copy(lean).multiply(parent).premultiply(parent.invert())
+        limitTurn(head.quaternion.premultiply(correction),HEAD_LIMIT)
+        if (prone < 1) {
+          // Turn the torso about the ankle line. Give the feet the
+          // inverse turn in body space, preserving the step and kick.
+          lean.invert().premultiply(bank)
+          parent.copy(body.quaternion).invert()
+          point.copy(ANKLE).sub(body.position).applyQuaternion(parent)
+          parent.multiply(lean).multiply(body.quaternion).invert()
+          for (const {foot} of limbs) {
+            foot.position.sub(point).applyQuaternion(parent).add(point)
+            foot.quaternion.premultiply(parent)
+          }
+          body.position.sub(ANKLE).applyQuaternion(lean).add(ANKLE)
+          body.quaternion.premultiply(lean)
+        }
+        // The holder lifts vertically. Centre both soles on the sampled
+        // ground point even when the normal points down the hill.
+        body.position.add(point.set(0,-STAND,0).applyQuaternion(bank))
+        body.position.y += STAND
       }
     },
   } }
