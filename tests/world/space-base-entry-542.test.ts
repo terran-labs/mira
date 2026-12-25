@@ -143,11 +143,6 @@ it.each(lobbyOrbitPlanets())('faces a reachable base ramp when dropping into $la
       }
     }
   }
-  // A clear centreline alone misses a guard or support that clips one side. The lane follows its ground up to the toe.
-  for (let d = -1; d <= mouth.ahead - 1; d += 0.5) {
-    const y = land(0, d)
-    expect(near.some(t => overlapsCylinder(t, 0, d, 1, y + 0.35, y + 2.5)), `base crosses the arrival lane ${d} m out`).toBe(false)
-  }
   const ray = new Ray(new Vector3(), new Vector3(0, -1, 0))
   const hit = new Vector3()
   const surface = (faces: Triangle[], h: number) => {
@@ -155,6 +150,13 @@ it.each(lobbyOrbitPlanets())('faces a reachable base ramp when dropping into $la
       if (ray.intersectTriangle(t.a, t.b, t.c, false, hit)) h = Math.max(h, hit.y)
     }
     return h
+  }
+  // A clear centreline alone misses a guard or support that clips one side. The lane is measured from what the wheels
+  // stand on: the ground, then the foot of the ramp, which on a slope begins ahead of its toe.
+  for (let d = -1; d <= mouth.ahead - 1; d += 0.5) {
+    ray.origin.set(0, land(0, d) + 1, d)
+    const y = surface(physical, land(0, d))
+    expect(near.some(t => overlapsCylinder(t, 0, d, 1, y + 0.35, y + 2.5)), `base crosses the arrival lane ${d} m out`).toBe(false)
   }
   let separation = 0, step = 0
   for (const side of [-1, 0, 1]) {
