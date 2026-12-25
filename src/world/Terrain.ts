@@ -126,6 +126,8 @@ export interface TerrainStaticObstacle {
   radius: number
   topY: number
   airOnly?: boolean
+  /** Only wheels keep clear of it: aircraft have a wider mark for the whole. */
+  groundOnly?: boolean
 }
 
 /** Render detail request from the graphics level system. Never changes heights or physics. */
