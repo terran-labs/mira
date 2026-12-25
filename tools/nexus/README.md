@@ -391,6 +391,17 @@ ones. Nothing sweeps those. With the queue drained and no job running, this clea
     git -C ~/mira worktree list | awk '$1 ~ /mira-wt.noindex/ { print $1 }' | while read -r d; do git -C ~/mira worktree remove --force "$d"; done
     rm -r ~/mira-wt.noindex/kept
 
+## Chrome draws with metal
+
+A script that starts Chrome without a graphics switch used to have its page drawn on the processor: 10 to 11 cores a job, and
+under 30 frames a second. `nexus-capture.sh` now loads `nexus-metal.mjs` into the command's node processes, and it adds
+`--use-angle=metal --enable-gpu --ignore-gpu-blocklist` when Playwright starts Chrome. The log says `browser draws with metal`,
+or `on the processor` and why, at the first start of each process.
+
+A script's own `--use-angle`, `--use-gl` or `--disable-gpu` stays. WebKit, Firefox, cost runs and jobs added with `--alone` are
+left as they were. To draw one job on the processor, for a pair whose first half was: `-- 'NEXUS_METAL=0 node tools/shots.mjs'`.
+A command that sets `NODE_OPTIONS` must keep ours: `NODE_OPTIONS="$NODE_OPTIONS --no-warnings"`.
+
 ## No quiet times
 
 By day no clock holds anything but the long measurements above, and at night none holds anything at all. On 24 December 2026 a window

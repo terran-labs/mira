@@ -103,6 +103,8 @@ if [ "$SERVER" != none ]; then
     say "the room server answers at the second try"
   fi
 fi
+# Chrome draws on the graphics chip, also for a script that does not ask for it. NEXUS_METAL=0 in the command turns it off.
+export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--import=$RUNNER/nexus-metal.mjs"
 deadline "$LIMIT"
 limit "$LIMIT" bash -c "$1" 2>&1 | tee "$NEXUS_OUT/capture.log"; RC=${PIPESTATUS[0]}
 [ "$RC" -ge 124 ] || ENDED=1  # one that was stopped, at its limit (124) or by a signal (128 and up), may have left anything
