@@ -417,6 +417,23 @@ const SCENE_LABEL_ROOM = 36
 /** Lap samples for the lowest edge of the scene under an open card (reportSceneBottom). */
 const SCENE_BOTTOM_SAMPLES = 96
 
+/**
+ * How wide the band of twilight along each planet's shadow line is, as a multiple of what its
+ * air gives (the owner, 24 December 2026, #1057: "Make it look more like a photorealistic shadow
+ * line and less like some kind of atmospheric ripple"). At 1 a world with Earth's air has a band
+ * about 8 degrees either side of the line and an airless one under 1 degree. 0 is a hard line.
+ * An airless world is also lit as dust is, not as a matt ball: Lommel-Seeliger's law, scaled to
+ * meet Lambert's under the sun, keeps the lit face bright until the sun is low and then drops
+ * fast, as the Moon's own shadow line does. Air up to a quarter of Earth's blends the two.
+ *
+ * What he saw: the night side's fill (lobby.nightSide) was ramped on its own against the sun
+ * angle and cut off just past the shadow line, with a bump added on the line. It was brighter
+ * than the first sunlight there, so the light rose to a ring on the line and fell to a dark ring
+ * beside it before climbing into day. In the shader the fill is now the floor that sunlight rises
+ * from, fading by the sunlight's own curve, and that curve and its slope are continuous: nothing
+ * in the planet's light may be shaped by the sun angle apart from the sunlight itself.
+ */
+const twilight = defineParam({ id: 'lobby.twilight', label: 'Lobby planets: twilight width (0 a hard line)', lobbyGroup: 'Planets', group: 'Graphics', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
 const siteGlow = defineParam({ id: 'lobby.siteGlow', label: 'Lobby planets: arrival site glow', lobbyGroup: 'Planets', group: 'Graphics', scope: 'client', default: 0.33, min: 0, max: 1, step: 0.01 })
 const MAX = GALAXY_MAX
 const ZERO_VEC4 = new Float32Array(4)
@@ -1989,7 +2006,7 @@ uniform vec3 uLand[${MAX}], uSea[${MAX}];
 uniform vec4 uMapRotation[${MAX}];
 uniform vec4 uSite[${MAX}];         // xyz arrival pad in body coordinates, w brightness
 uniform vec4 uKind[${MAX}];         // x glow, y has map, z spin, w seed
-uniform float uNight;               // the night side's fill (lobby.nightSide; 0 as before)
+uniform float uNight, uTwilight;    // the night side's fill (lobby.nightSide) and the twilight's width (lobby.twilight)
 uniform vec4 uAir[${MAX}];          // the limb's colour, and how deep the air is (0 none)
 uniform vec4 uLook[${MAX}];         // x cloud cover, y ground gloss, z night glow (1 lava, 2 glowcaps), w land share
 uniform vec3 uCloud[${MAX}];        // each world's cloud colour
@@ -2367,21 +2384,16 @@ void main() {
       // On a marched world the tufts carry the cloud: the flat deck gives way as they come in.
       cloud *= 1.0 - deckFade;
     }
-    // Light. With air the terminator is a soft band; on an airless world it is a hard edge.
-    float facing = dot(shadeN, light), soft = 0.06 * min(airOf.w, 1.5);
-    float day = clamp((facing + soft) / (1.0 + soft), 0.0, 1.0);
-    day = airOf.w > 0.0 ? pow(day, 0.85) : hermite(facing, -0.01, 25.0) * max(facing, 0.0);
+    // Light: one curve from day to night, twilight as wide as the air is deep (#1057, see lobby.twilight).
+    float facing = dot(shadeN, light), soft = 0.06 * min(airOf.w, 1.5), airShare = min(airOf.w * 4.0, 1.0);
+    float band = mix(0.015, 0.04 + 0.1 * min(airOf.w, 1.5), airShare) * uTwilight + 1e-4;
+    float sunUp = (facing + soft) / (1.0 + soft);
+    float day = sunUp >= band ? sunUp : (sunUp <= -band ? 0.0 : (sunUp + band) * (sunUp + band) / (4.0 * band));
+    float seen = max(dot(normal, -ray), 0.2), lit85 = pow(day, 0.85);
+    day = airShare < 1.0 ? mix(day * (1.0 + seen) / (day + seen), lit85, airShare) : lit85;
     day *= 1.0 - tuftShadow;
-    // The night side (lobby.nightSide): a soft cool fill from the camera's side, strongest where
-    // the surface faces the viewer, as starlight and light off the rest of the system would give,
-    // and a terminator a little wider, fading into the dark. Only where the sun does not reach,
-    // so the day side is as it was.
-    float night = facing >= 0.12 ? 0.0 : (facing <= -0.02 ? 1.0 : invHermite(facing, 0.12, 1.0 / 0.14));
-    float tail = 0.0;
-    if (facing > -0.28 && facing < 0.12) {
-      tail = uNight * 0.05 * (facing < 0.0 ? hermite(facing, -0.28, 1.0 / 0.28) : invHermite(facing, 0.12, 1.0 / 0.12));
-    }
-    vec3 fill = night > 0.0 ? vec3(0.72, 0.82, 1.0) * uNight * (0.3 + 0.7 * clamp(dot(normal, -ray), 0.0, 1.0)) * night : vec3(0.0);
+    // The night side's fill (lobby.nightSide) fades only by that curve, never by a ramp of its own.
+    vec3 fill = vec3(0.72, 0.82, 1.0) * uNight * (0.3 + 0.7 * clamp(dot(normal, -ray), 0.0, 1.0)) * (1.0 - day);
     // Glints: water always, glassy or icy ground by its gloss. Lava is too rough to mirror the sun.
     float shine = wet * (uKind[found].x > 0.5 ? 0.0 : 0.55) + look.y * (1.0 - wet) * 0.8;
     float glint = 0.0;
@@ -2401,7 +2413,7 @@ void main() {
     vec3 nightBase = mix(surface, uCloud[found], cloud);
     float nightLuma = dot(nightBase, vec3(0.2126, 0.7152, 0.0722));
     float nightLift = clamp(sqrt(0.35 / max(nightLuma, 0.01)), 1.0, 3.0);
-    world += nightBase * (0.025 + 0.15 * nightLift) * fill + nightBase * tail;
+    world += nightBase * (0.025 + 0.15 * nightLift) * fill;
     // Night side: lava glows through its crust; a wetland's glowcaps make a faint green shimmer.
     float dark = facing >= 0.25 ? 0.0 : (facing <= -0.05 ? 1.0 : invHermite(facing, 0.25, 1.0 / 0.3));
     if (look.z > 0.5 && look.z < 1.5) world += surface * wet * (0.35 + 0.55 * dark) * (1.0 - cloud * 0.6);
@@ -2716,7 +2728,7 @@ void main() {
 }`
 /** Every uniform the galaxy's fragment shader reads, looked up once per context. */
 /** The companions' places for the shader, reused every frame. */
-const UNIFORMS = ['uShed', 'uAmbience', 'uDive', 'uDiveVeil', 'uDiveStreak', 'uDim', 'uWorlds', 'uFrame', 'uSize', 'uTime', 'uScale', 'uEye', 'uRight', 'uUp', 'uForward', 'uTan', 'uOrbitStretch', 'uOrbitStretchX', 'uOnly', 'uPopulation', 'uCount', 'uWorld', 'uLand', 'uSea', 'uKind', 'uSite', 'uMapRotation', 'uMaps', 'uClose', 'uCloseIndex', 'uMarkMode', 'uMarkCentre', 'uMarkRight', 'uMarkUp', 'uMarkOpacity', 'uMarkSun', 'uMarkWipe', ...(import.meta.env.DEV ? ['uMarkStudyPitch', 'uMarkStudyPlane'] as const : []), 'uMarkShape', 'uMarkShape2', 'uMarkCrisp', 'uMarkOrigin', 'uMarkSolid', 'uMetalA', 'uMetalB', 'uMetalC', 'uMetalD', 'uReveal', 'uRevealMark', 'uSunPoint', 'uArrive', 'uGlowIndex', 'uGlow', 'uGlowColour', 'uGlowTime', 'uPulse', 'uPulseColour', 'uOrbit', 'uOrbitLine', 'uField', 'uFieldBounds', 'uFieldDecode', 'uAir', 'uLook', 'uCloud', 'uPathN', 'uPathP', 'uPathShift', 'uRays', 'uBurst', 'uSpread', 'uTrail', 'uNight', 'uReliefMaps', 'uReliefClose', 'uReliefCloseIndex', 'uReliefIdx', 'uReliefShape', 'uReliefFade', 'uReliefSteps'] as const
+const UNIFORMS = ['uShed', 'uAmbience', 'uDive', 'uDiveVeil', 'uDiveStreak', 'uDim', 'uWorlds', 'uFrame', 'uSize', 'uTime', 'uScale', 'uEye', 'uRight', 'uUp', 'uForward', 'uTan', 'uOrbitStretch', 'uOrbitStretchX', 'uOnly', 'uPopulation', 'uCount', 'uWorld', 'uLand', 'uSea', 'uKind', 'uSite', 'uMapRotation', 'uMaps', 'uClose', 'uCloseIndex', 'uMarkMode', 'uMarkCentre', 'uMarkRight', 'uMarkUp', 'uMarkOpacity', 'uMarkSun', 'uMarkWipe', ...(import.meta.env.DEV ? ['uMarkStudyPitch', 'uMarkStudyPlane'] as const : []), 'uMarkShape', 'uMarkShape2', 'uMarkCrisp', 'uMarkOrigin', 'uMarkSolid', 'uMetalA', 'uMetalB', 'uMetalC', 'uMetalD', 'uReveal', 'uRevealMark', 'uSunPoint', 'uArrive', 'uGlowIndex', 'uGlow', 'uGlowColour', 'uGlowTime', 'uPulse', 'uPulseColour', 'uOrbit', 'uOrbitLine', 'uField', 'uFieldBounds', 'uFieldDecode', 'uAir', 'uLook', 'uCloud', 'uPathN', 'uPathP', 'uPathShift', 'uRays', 'uBurst', 'uSpread', 'uTrail', 'uNight', 'uTwilight', 'uReliefMaps', 'uReliefClose', 'uReliefCloseIndex', 'uReliefIdx', 'uReliefShape', 'uReliefFade', 'uReliefSteps'] as const
 /** The fresh-load heading. */
 export const FRESH_YAW = 0.6
 /**
@@ -4723,6 +4735,7 @@ export class Galaxy {
       if (glowCol) gl.uniform3f(u.uGlowColour, glowCol[0], glowCol[1], glowCol[2])
       if (nWorlds > 0) gl.uniform1fv(u.uPulse, pulseView)
       gl.uniform1f(u.uNight, nightSide.value)
+      gl.uniform1f(u.uTwilight, twilight.value)
       gl.uniform2i(u.uReliefIdx, relief.index[0], relief.index[1]); gl.uniform1i(u.uReliefCloseIndex, this.reliefCloseIndex)
       gl.uniform4f(u.uReliefShape, relief.shape[0], relief.shape[1], relief.shape[2], relief.shape[3])
       gl.uniform4f(u.uReliefFade, relief.fade[0], relief.fade[1], relief.fade[2], relief.fade[3])

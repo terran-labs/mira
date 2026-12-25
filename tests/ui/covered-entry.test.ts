@@ -349,6 +349,26 @@ it('opens play after preparation stalls and prevents a late system from drawing'
   expect(startupReportLines().join('\n')).toMatch(/Entry warm-up timed out/)
 })
 
+// Environment draws the sun's shadow maps in the dark for exactly these draws (night-lighting-pacing-808.test.ts).
+it.each(['finishes', 'stalls'] as const)('says every covered draw only prepares, and stops saying so when the entry %s (#1046)', async (end) => {
+  const preparing: boolean[] = []
+  const { shell, render, entering } = entry([{
+    prepareWorldDraw: () => { preparing.push(!!shell.game.preparingDraws) },
+    warmCovered(warm: CoveredWarm) {
+      warm.draw()
+      return end === 'stalls' ? new Promise<void>(() => {}) : Promise.resolve()
+    },
+  }], async () => {})
+  expect(!!shell.game.preparingDraws).toBe(false)
+  await vi.advanceTimersByTimeAsync(16_000)
+  await entering
+  expect(render).toHaveBeenCalled()
+  expect(preparing.length).toBeGreaterThan(0)
+  expect(preparing).not.toContain(false)
+  expect(!!shell.game.preparingDraws).toBe(false)
+  if (end === 'stalls') expect(startupReportLines().join('\n')).toMatch(/Entry warm-up timed out/)
+})
+
 it('draws distant waterfall mist through the main camera chain before a pinned entry can time out', async () => {
   let mist: WaterfallMist
   const { shell, entering } = entry([{
@@ -555,7 +575,7 @@ it.each(['complete', 'missing', 'throw', 'preset'])('covers both Jet gear states
   } }
   const game = Object.assign(Object.create(Game.prototype), {
     scene, renderer, systems: [bots],
-    quality: { governor: { level: 2 }, settleCoveredPostBudget() {}, takePixelRatio() {} },
+    quality: { governor: { level: 2 }, holdLevel: () => () => false, settleCoveredPostBudget() {}, takePixelRatio() {} },
   })
   const shading = outcome !== 'preset'
   const change = game.prepareManualQuality(() => {}, new AbortController().signal, undefined, false, shading ? vi.fn() : undefined)
@@ -576,7 +596,7 @@ it.each(['dispose', 'deadline'])('releases a cold manual change on %s and preven
   const stalled = new Promise<void>(resolve => { resume = resolve })
   const draw = vi.fn()
   const game = Object.assign(Object.create(Game.prototype), {
-    quality: { governor: { level: 3 }, settleCoveredPostBudget: vi.fn() },
+    quality: { governor: { level: 3 }, holdLevel: () => () => false, settleCoveredPostBudget: vi.fn() },
     warmVisibleQuality: async (signal: AbortSignal) => { await stalled; signal.throwIfAborted(); draw() },
   })
   const apply = vi.fn()
@@ -606,15 +626,15 @@ function slowManualChange(start = (game: Game, apply: () => void) => game.prepar
   const draws: number[] = []
   let returned = false
   const late = () => draws.filter(at => at === 1).length
-  const setLevel = vi.fn()
+  const setLevel = vi.fn(), restoreLevel = vi.fn(() => true)
   const game = Object.assign(Object.create(Game.prototype), {
-    quality: { governor: { level: 3 }, settleCoveredPostBudget: vi.fn(), takePixelRatio: vi.fn(), setLevel },
+    quality: { governor: { level: 3 }, holdLevel: () => restoreLevel, settleCoveredPostBudget: vi.fn(), takePixelRatio: vi.fn(), setLevel },
     manualQualityFallbacks: 0,
     warmVisibleQuality: async (signal: AbortSignal) => { await held; signal.throwIfAborted(); draws.push(returned ? 1 : 0) },
   })
   const apply = vi.fn()
   const change = start(game, apply).then(() => { returned = true })
-  return { game, apply, setLevel, change, release, draws, late }
+  return { game, apply, setLevel, restoreLevel, change, release, draws, late }
 }
 
 /** Queue edits as if an earlier change still held the veil, then drain the real shell queue. */
@@ -746,12 +766,13 @@ it('does not roll shading back or draw after cancellation', async () => {
 
 it.each([0, 1])('keeps the normal level fallback when mixed edit %i changes shading', async index => {
   const rollback = vi.fn()
-  const { change, order, setLevel } = slowPostChange(index === 0 ? rollback : undefined, index === 1 ? rollback : undefined)
+  const { change, order, setLevel, restoreLevel } = slowPostChange(index === 0 ? rollback : undefined, index === 1 ? rollback : undefined)
   await vi.advanceTimersByTimeAsync(MANUAL_PREPARE_HARD_MS + 10)
   await change
   expect(order).toEqual([0, 1])
   expect(rollback).not.toHaveBeenCalled()
-  expect(setLevel).toHaveBeenCalledWith(3)
+  expect(restoreLevel).toHaveBeenCalledOnce()
+  expect(setLevel).not.toHaveBeenCalled()
 })
 
 it('keeps the veil past the soft deadline until a slow preparation finishes, building nothing after', async () => {
@@ -769,15 +790,85 @@ it('keeps the veil past the soft deadline until a slow preparation finishes, bui
 })
 
 it('returns to the previous level at the hard bound, building nothing after', async () => {
-  const { game, setLevel, change, release, late } = slowManualChange()
+  const { game, setLevel, restoreLevel, change, release, late } = slowManualChange()
   await vi.advanceTimersByTimeAsync(MANUAL_PREPARE_HARD_MS + 10)
   await change
   expect(game.applyingQuality).toBe(false)
-  expect(setLevel).toHaveBeenCalledWith(3)
+  expect(restoreLevel).toHaveBeenCalledOnce()
+  expect(setLevel).not.toHaveBeenCalled()
   expect(game.manualQualityFallbacks).toBe(1)
   release()
   await vi.advanceTimersByTimeAsync(1000)
   expect(late()).toBe(0)
+})
+
+// #931: a cover that ran out of time went back by choosing the level for the player, which pinned
+// it against Auto and cleared their own settings, even when no level had changed.
+it.each(['glass', 'level', 'level twice', 'newer choice', 'pinned level', 'dropped return'])('keeps the player\'s quality settings when preparation runs out of time (%s)', async covered => {
+  const original = params.snapshot('client')
+  vi.stubGlobal('window', new EventTarget())
+  vi.stubGlobal('document', new EventTarget())
+  vi.stubGlobal('location', { search: '' })
+  vi.stubGlobal('navigator', { userAgent: 'test', maxTouchPoints: 0 })
+  const quality = new QualityController()
+  try {
+    quality.setAuto(true)
+    const pinned = covered === 'pinned level'
+    if (pinned) quality.setLevel(2)
+    const { id, min, max } = vehicleShading.def
+    params.set(id, vehicleShading.value === min ? max! : min!)
+    const before = quality.getQualityState(), chosen = before.level === 1 ? 2 : 1
+    expect(before).toMatchObject({ auto: true, pinned, overrides: { [id]: vehicleShading.value } })
+    // What the shell queues behind its cover, taken one at a time.
+    const queue: Array<() => void> = []
+    const { game } = slowManualChange(async () => {})
+    quality.manualChange = (_level, apply) => { queue.push(apply) }
+    Object.assign(game, { quality })
+    const run = async (apply: () => void, glass = false) => {
+      const change = game.prepareManualQuality(apply, new AbortController().signal, undefined, glass)
+      await vi.advanceTimersByTimeAsync(MANUAL_PREPARE_HARD_MS + 10)
+      await change
+    }
+    if (covered === 'glass') {
+      await run(() => {}, true)
+      expect(queue).toEqual([])
+    } else {
+      quality.setLevel(chosen)
+      const change = run(queue.shift()!)
+      if (covered === 'newer choice') { await vi.advanceTimersByTimeAsync(100); quality.setLevel(3) }
+      await change
+      expect(quality.getQualityState()).toMatchObject({ level: chosen, pinned: true })
+      expect(queue).toHaveLength(1)
+      if (covered === 'level twice') await run(queue.shift()!)
+      else if (covered === 'dropped return') {
+        // The shell let the return go (a room move, an abort). The next change that runs out of
+        // time still goes back, to what was live when it began.
+        queue.length = 0
+        quality.setLevel(before.level === 3 ? 4 : 3)
+        await run(queue.shift()!)
+        expect(queue).toHaveLength(1)
+        queue.shift()!()
+        expect(quality.getQualityState()).toMatchObject({ level: chosen, pinned: true })
+        return
+      } else queue.shift()!()
+      expect(queue).toEqual([])
+    }
+    const after = quality.getQualityState()
+    if (covered === 'newer choice') expect(after).toMatchObject({ level: 3, pinned: true })
+    else expect({ level: after.level, auto: after.auto, pinned: after.pinned, overrides: after.overrides })
+      .toEqual({ level: before.level, auto: true, pinned, overrides: before.overrides })
+    if (pinned) {
+      // A minute of slow frames: Auto may ease inside a level the player pinned, never leave it.
+      for (let i = 0; i < 1200; i++) {
+        quality.governor.sample(50)
+        expect(quality.governor.level).toBe(before.level)
+      }
+      expect(quality.governor.rung).toBeGreaterThan(0)
+    }
+  } finally {
+    quality.dispose()
+    for (const [id, value] of Object.entries(original)) if (params.get(id)?.value !== value) params.set(id, value, 'preset')
+  }
 })
 
 it('paces confirmation draws with GPU drains and caps relief pre-warming at thermal status 3', async () => {

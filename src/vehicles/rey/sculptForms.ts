@@ -205,8 +205,9 @@ const thigh: readonly Section[] = [
   [-.215, .072, .071, -.011], [-.119, .082, .08, -.006], [-.038, .085, .078],
   [.022, .061, .059], [.062, 0, 0],
 ]
-const shin: readonly Section[] = [
-  [-.38, 0, 0], [-.357, .043, .047], [-.264, .045, .043, .009],
+// Both materials end on this same loop. No buried shin or flat lid across the opening.
+const cuff = [.139, .051, .051, .010] as const
+const shinAboveCuff: readonly Section[] = [
   [-.175, .056, .058, .012], [-.081, .061, .062, .003], [-.007, .056, .059, -.006], [.053, 0, 0],
 ]
 const upperArm: readonly Section[] = [
@@ -221,16 +222,36 @@ const boot: readonly Section[] = [
   [REY_SCULPT_SOLE_Y, 0, 0, REY_SCULPT_SOLE_Z], [REY_SCULPT_SOLE_Y, .057, .101, -.04],
   [-.101, .066, .107, -.04], [-.085, .067, .105, -.04], [-.062, .062, .101, -.041],
   [-.037, .059, .088, -.032], [-.013, .057, .067, -.01], [.028, .056, .061, .001],
-  [.076, .061, .062, .002], [.128, .064, .064, .003], [.137, .063, .063, .003], [.139, 0, 0, .003],
+  [.076, .061, .062, .002], [.121, .062, .063, .005], [.130, .058, .059, .008],
+  [.136, .051, .051, .010], cuff,
 ]
 
-export function limbForms(add: AddForm, level: SculptLevel, limb: 'thigh' | 'shin' | 'upperArm' | 'forearm'): void {
-  const source = { thigh, shin, upperArm, forearm }[limb]
+function limbSides(level: SculptLevel): number {
+  return level === 0 ? 12 : level === 1 ? 6 : 4
+}
+
+// The two open ends would otherwise shade from opposite one-sided triangle fans.
+// At the narrowest part of the collar both surfaces have the same radial normal.
+function cuffNormals(g: T.BufferGeometry, sides: number, start: number): void {
+  for (let i = 0; i < sides; i++) {
+    const angle = i * 2 * Math.PI / sides
+    g.attributes.normal.setXYZ(start + i, Math.cos(angle), 0, Math.sin(angle))
+  }
+}
+
+export function limbForms(add: AddForm, level: SculptLevel, limb: 'thigh' | 'shin' | 'upperArm' | 'forearm',
+  ankleY = 0): void {
+  const source: readonly Section[] = limb === 'shin'
+    ? [[ankleY + cuff[0], cuff[1], cuff[2], cuff[3]], ...shinAboveCuff]
+    : { thigh, upperArm, forearm }[limb]
   const near = level === 0
   const middle = source[Math.floor(source.length / 2)]
   const sections = near ? source : [source[0], source[1], middle, source[source.length - 1]]
   const armored = level !== 2 && limb !== 'shin'
-  add(armored ? 'shell' : 'suit', loft(sections, near ? 12 : level === 1 ? 6 : 4))
+  const sides = limbSides(level)
+  const form = loft(sections, sides)
+  if (limb === 'shin') cuffNormals(form, sides, 0)
+  add(armored ? 'shell' : 'suit', form)
   if (!near) return
 
   if (limb === 'upperArm') {
@@ -262,18 +283,25 @@ export function limbForms(add: AddForm, level: SculptLevel, limb: 'thigh' | 'shi
 }
 
 export function bootForms(add: AddForm, level: SculptLevel, side: number): void {
-  if (level !== 0) {
-    add('metal', loft([boot[0], [REY_SCULPT_SOLE_Y, .066, .107, -.04],
-      boot[4], boot[9], boot[11]], level === 1 ? 8 : 4, undefined, .73))
-    return
-  }
-  add('metal', loft(boot.slice(3), 12, undefined, .73))
+  // Keep the squared toe and tread, then round the shaft to match the shin exactly.
+  const sides = limbSides(level)
+  const foot: readonly Section[] = level === 0 ? boot.slice(3, 7)
+    : [boot[0], [REY_SCULPT_SOLE_Y, .066, .107, -.04], boot[4]]
+  const shaft = level === 0 ? boot.slice(7) : [boot[7], boot[9], cuff]
+  const shell = loft([...foot, ...shaft], sides)
+  const toe = loft(foot, sides, undefined, .73)
+  shell.attributes.position.array.set(toe.attributes.position.array)
+  toe.dispose()
+  shell.computeVertexNormals()
+  cuffNormals(shell, sides, shell.attributes.position.count - sides)
+  add('metal', shell)
+  if (level !== 0) return
   add('tread', loft(boot.slice(0, 4), 12, angle => .0025 * Math.cos(6 * angle), .73))
   add('amber', loft([[-.086, .0675, .1056, -.04], [-.081, .068, .107, -.04],
     [-.077, .0665, .105, -.04]], 12, undefined, .73))
   for (const y of [.055, .114]) {
     add('ceramic', loft([[y - .016, .061, .065, .002], [y - .011, .067, .071, .002],
-      [y + .011, .067, .071, .002], [y + .016, .062, .065, .002]], 8))
+      [y + .011, .067, .071, .002], y > .08 ? [y + .016, .056, .057, .008] : [y + .016, .060, .061, .002]], 8))
     const ring = new T.TorusGeometry(.023, .0032, 3, 10).rotateY(side * Math.PI / 2)
       .translate(side * .068, y, .007)
     add(y > .08 ? 'amber' : 'metal', ring)
