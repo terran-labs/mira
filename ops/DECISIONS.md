@@ -2,6 +2,19 @@
 
 One entry per owner decision: date, what was decided, why, and what it changes.
 
+## Thursday 24 December (about 11:46 PM PST): the shared preview and the hourly betas are one flow (`#761`)
+
+**Decided** by the owner: the shared local preview, opened through its Tailscale link, and the hourly public betas on `beta.mira.cc` are one unified flow. They are never separate branches that drift apart.
+
+**Why.** The shared preview had been built from rolling `preview/1224-everything-*` branches, which carried unreviewed work. What the owner saw there could differ from what the next beta shipped.
+
+**What it changes.**
+
+- The shared preview is the latest beta plus each reviewed and accepted feature, added as it is accepted. Each hourly beta ships that exact verified tree.
+- Unreviewed or untested work never goes into the shared preview, and nobody keeps a rolling `preview/*-everything-*` branch.
+- Unfinished work stays on its own feature branch until it passes review and tests. It gets a temporary preview of its own, clearly labelled as unfinished, only when the owner explicitly asks to see it.
+- This replaces one part of the decision of 15 November below: work no longer joins the shared preview on a typecheck and unit tests alone.
+
 ## Thursday 24 December: the production receipt says what ran the checks, and those checks run on the M5 (`#1103`)
 
 **Decided** by the owner on the test audit of `#1103`, in four approved changes to the production release checks: a stopped promotion resumes from the check it stopped in; the frame cost timings leave the verdict; the ten core browser checks run when the beta is cut and the promotion reads their result; and the receipt says what ran the checks and is refused from a checkout with changed tracked files. The same day, on where they run: "Production checks always run on your M5."
