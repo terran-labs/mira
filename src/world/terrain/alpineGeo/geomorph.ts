@@ -324,12 +324,16 @@ export const GLACIATED = {
   // Their radius. At 200 a horn's crest stood 300 to 350 m from the pad and 11 degrees up, under
   // the trees; at 150 it is nearer and its top stands 18 to 20 degrees up (seed 349433).
   homePeak: 160,
-  // Four home mountains, not two: a pair a radian either side of the way out and a pair behind the
-  // pad at 2.1. Two alone filled two compass quarters, and rock stood in three of four directions
-  // from the pad on 3 of the 12 census seeds; with four it does on 6 of 12, which is what today's
-  // ground does on the same seeds, and on the owner's seed 349433 (north 4, south 13, west 10 of 18
-  // bearings each). The way out stays open: over 15 m above the pad a Buggy reaches 16.6 to 25.7
-  // percent of the ground without a road on all 12.
+  // Four home mountains, not two: a pair a radian either side of the way out, and a second pair
+  // further round toward the meadow, as far as the meadow lets a whole mountain stand (at most
+  // homeBack). Two alone filled two compass quarters. All four are horns (hornCurve): drawn as
+  // massifs they were walls 100 m from the pad whose lip hid everything above it.
+  // Census at alpineSummit 200, alpineRock 0.5 on the 12 seeds, measured over the round planet:
+  // rock over the trees in three of four directions from the pad on 5 of 12 (today's ground: 6 of
+  // 12), the owner's seed 349433 among them (north 5, east 2, south 8, west 5 of 18 bearings each);
+  // ground over 15 m above the pad reached without a road 16.6 to 26.0 percent on all 12; and with
+  // #1104's rule every arrival faces a run of open bearings 105 degrees wide or more, no ground 12
+  // degrees over the eye line within 600 m along it or along the way out.
   homeSpread: 1.0,
   homeBack: 2.1,
   hornCurve: 1.1,
