@@ -59,6 +59,33 @@ export const ARCH_DECK_BACK = 7
 export const ARCH_RAMP_SLOPE = 0.2
 export const ARCH_RAMP_MAX_LENGTH = 45
 /**
+ * How a ramp off the deck is laid, metres: its length, and its end's height over the deck, a little
+ * under the ground there. `ground` is the ground's height over the deck so far out from the ramp's top.
+ */
+export function archRampRun(ground: (out: number) => number): { length: number; end: number } {
+  let length = 5
+  for (let i = 0; i < 4; i++) length = Math.max(5, Math.min(ARCH_RAMP_MAX_LENGTH, Math.abs(ground(length) - 0.35) / ARCH_RAMP_SLOPE))
+  return { length, end: ground(length) - 0.35 }
+}
+/** How far past the deck a wet site's causeway runs at most, metres. */
+const ARCH_CAUSEWAY_REACH = 140
+/**
+ * Where a wet site's causeway comes ashore, metres in front of the opening: the first place the ground
+ * is within a metre of the deck, else as far as a causeway runs. `ground` is its height over the deck
+ * so far straight out. The one walk: the stone is built by it (archShapes.ts `footing`) and the site
+ * search measures by it (archLayout.ts), so the ground kept clear always reaches the stone's own foot.
+ */
+export function archShore(ground: (out: number) => number): number {
+  const last = ARCH_DECK_FRONT + ARCH_CAUSEWAY_REACH
+  for (let out = ARCH_DECK_FRONT + 2; out <= last; out += 2) if (ground(out) > -1) return out
+  return last
+}
+/** The foot of the ramp the causeway ends in, metres in front of the opening. */
+export function archCausewayFoot(ground: (out: number) => number): number {
+  const shore = archShore(ground)
+  return shore + archRampRun(out => ground(shore + out)).length
+}
+/**
  * The footing's terraces, metres: no wall of it stands taller than this clear of what is below, and
  * each lower terrace is this much wider all round. The stone builds them and the site search keeps
  * their ground clear.
@@ -113,6 +140,8 @@ export interface ArchSite {
   readonly groundY: number
   /** True when the footing stands in liquid and the monolith needs its causeway. */
   readonly wet: boolean
+  /** Wet sites only: how far in front of the opening the causeway's ramp has its foot, metres (`archCausewayFoot`). */
+  readonly causeway?: number
 }
 
 /** The arch as seen from one side: the site's own pose from the front, turned about from the back. */
