@@ -2,6 +2,36 @@
 
 One entry per owner decision: date, what was decided, why, and what it changes.
 
+## Thursday 24 December (about 11:46 PM PST): the shared preview and the hourly betas are one flow (`#761`)
+
+**Decided** by the owner: the shared local preview, opened through its Tailscale link, and the hourly public betas on `beta.mira.cc` are one unified flow. They are never separate branches that drift apart. In the owner's words, at 11:44 PM: "I was hoping that you would simply push each new feature as it landed into the local preview and you would incorporate all new local preview features into each successive beta release by the hour." At 11:46 PM the owner answered the question card that followed with "Unified staging preview (Recommended)".
+
+**Why.** The shared preview had been built from rolling `preview/1224-everything-*` branches, which carried unreviewed work. What the owner saw there could differ from what the next beta shipped.
+
+**What it changes.**
+
+- The shared preview is the latest beta plus each reviewed and accepted feature, added as it is accepted. Each hourly beta ships that exact verified tree.
+- Unreviewed or untested work never goes into the shared preview, and nobody keeps a rolling `preview/*-everything-*` branch.
+- Unfinished work stays on its own feature branch until it passes review and tests. It gets a temporary preview of its own, clearly labelled as unfinished, only when the owner explicitly asks to see it.
+- The three visual previews that `AGENTS.md` section 5 requires for major lava, fire, smoke, cockpit and morph reworks count as asked for: they are the owner's standing request. They stay in a clearly labelled temporary preview of their own, or in frames, and join the shared preview only once the work is accepted.
+- This replaces one part of the decision of 15 November below: work no longer joins the shared preview on a typecheck and unit tests alone.
+
+## Thursday 24 December (about 9:50 PM PST): you arrive facing open country, with the base beside or behind you (`#1119`)
+
+**Decided** by the owner on a question card, "When a world has a space base, may you arrive facing it?": "Face open country". The other choice was to face the base's ramp, which is what v26.12.2414 does.
+
+**Why.** He had asked on the same day for arrivals that face "the most interesting direction" with "no large walls, cliffs, etc. right in front of it" (`#1104`).
+
+**What it changes.** The landing stays before a ramp, but the view chooser of `#1104` now picks the way you face there too, and closes every bearing with a part of the base on it. Where a landing has the base on one side and cliffs on the rest, the site search takes a landing nearby with an open side, but never at the price of the base's outer district. That moves the ground in about one world in ten: 9 of the 88 worlds the base studies use, and 18 of 175 fresh ones. None of them loses its outer district. A landing closed all round still faces the ramp; none of the 88 is.
+
+## Thursday 24 December: the production receipt says what ran the checks, and those checks run on the M5 (`#1103`)
+
+**Decided** by the owner on the test audit of `#1103`, in four approved changes to the production release checks: a stopped promotion resumes from the check it stopped in; the frame cost timings leave the verdict; the ten core browser checks run when the beta is cut and the promotion reads their result; and the receipt says what ran the checks and is refused from a checkout with changed tracked files. The same day, on where they run: "Production checks always run on your M5."
+
+**Why.** A promotion stopped in its sixth check started again at the first and lost 45 minutes. A run with patched check files and a substituted browser left the same receipt as a clean one. WebKit crashes on Nexus, and nothing heavy runs on the release Mac (`#1050`).
+
+**What it changes.** Heavy checks (suites, typechecks, builds, browsers) run directly on Nexus through its queue. The rare job that must run on the release Mac goes through `tools/heavy.sh`. No bespoke wrappers or receipt harnesses go around a test that finishes in seconds. The release's own receipt is not such a harness: it records what ran the production checks (the checkout, the machine, each browser and its build, and a hash of the frozen copy they ran on), and a promotion reads it and runs none of them on the release Mac. `AGENTS.md` says this in one short line because the file is held under 12 KiB; the full rules are in `ops/RELEASE.md`. Rulings made the same day by the coordinator, not the owner, are marked as such there: an error in the frame cost tool still fails the tier, `MIRA_SKIP_TIER` is refused on anything that reaches production, and the long sweeps are queued by the operator after each beta.
+
 ## Thursday 24 December (about 11:47 AM PST): the art guide is approved, and loading a prepared mesh becomes a question to test (`#1065`)
 
 **Decided** by the owner after reading the art guide for modeling agents, in three parts:
@@ -13,6 +43,12 @@ One entry per owner decision: date, what was decided, why, and what it changes.
 **Why.** Nobody had written down how to rig, animate or ground a model here, and the first mountain goats showed it in their necks. The owner also asked whether generating everything costs quality. Our own record is mixed. The generated fir (`#762`) read better than a premade spruce at 400 m and was close at 40 m, but the note written at the time still found it lighter up close, against more than four times the triangles. The entry of 19 December below gives that comparison to the fir outright. The prepared Omega body (`#783`) and the loaded Alpine rock surface (`#762`) both beat the generated versions. No animal has been made both ways.
 
 **What it changes.** The rules live in `.claude/skills/mira-art-style/SKILL.md` and the files beside it, and `generate-or-load.md` there sets out what each route costs and what a fair test is. `AGENTS.md` section 1, `docs/ART-STYLE.md` sections 4 and 5 and `docs/PERFORMANCE-STANDARDS.md` section 4 agree with them. The mountain goat is the first head to head. The size limits, the ban on third-party meshes and the rule that the first download and the lobby request no model file are unchanged (`#1025`), so the build gate still refuses every model file except Omega's until the owner approves another type.
+
+## Thursday 24 December (about 9:55 AM PST): the Mac stays responsive; suites, builds and captures run on Nexus (`#1050`)
+
+**Decided** by the owner, after his answers to question cards took 10 to 30 seconds to register and a preview he had asked for could not start: "Can't you run the beta releases Unit Suite on the Nexus? Why are you allowing these things to overload this box here? This box needs to be responsive at all times." And: "Now that the Nexus is available, you should revisit your logic about what you run where. It's been taking me more than 10, sometimes even 30 seconds, for every single question I answer to register here. This is unacceptable. You need to keep yourself responsive at all times."
+**Why.** The release Mac is also the Host that runs the Vorteo server. That morning its one-minute load sat between 36 and 59 on 12 cores for most of an hour: lane jobs in three heavy and two fast slots, a beta release running its own unit suite with six workers, and about 30 live threads.
+**What it changes.** Nothing heavy runs on the Mac: no suite, build, browser capture, film or batch, through `tools/heavy.sh` or beside it. They go to Nexus with `nexus-queue.py add`. `tools/heavy.sh` has one heavy slot and one fast slot and refuses a full suite, a build and a browser capture with the line that queues it on Nexus; work that needs the Mac (the Pixel, a production shader probe, the owner's preview) names itself with `MIRA_HEAVY_NEEDS_MAC`. `tools/release.sh --beta` no longer runs the unit suite: it reads the result Nexus wrote for the exact commit and stops without one (`ops/RELEASE.md`). Replaces "at most three heavy builders on the Mac" in `ops/PROTOCOL.md` section 4.
 
 ## Thursday 24 December (9:52 PST): a saved world opens on the improved terrain (`#819`)
 

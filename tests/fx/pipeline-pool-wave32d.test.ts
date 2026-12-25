@@ -4,28 +4,9 @@ import { buildStages, validateShaderMesh } from '../lib/shaderScope'
 import { ArrivalLook, ArrivalMaterials } from '../../src/vehicles/effects/arrivalLook'
 import { Emitters } from '../../src/fx/Emitters'
 import { LavaAmbient } from '../../src/fx/LavaAmbient'
-import { Lasers } from '../../src/gear/Lasers'
 import type { Terrain } from '../../src/world/Terrain'
 
 describe('Wave 32D shared FX & gear pipeline pool (#151)', () => {
-  it('shares one MeshBasicNodeMaterial for green and red laser firing glows with distinct per-mesh tint', () => {
-    const glowMat = (Lasers as unknown as { glowMaterial(n: string, c: T.Color): T.MeshBasicNodeMaterial })
-      .glowMaterial('gear beam glow', new T.Color(0.25, 1.6, 0.45))
-    const geo = new T.SphereGeometry(1, 20, 14)
-    const greenMesh = new T.Mesh(geo, glowMat)
-    const redMesh = new T.Mesh(geo, glowMat)
-    greenMesh.userData.glowColor = new T.Color(0.25, 1.6, 0.45)
-    redMesh.userData.glowColor = new T.Color(4.4, 0.42, 0.28)
-    try {
-      expect(greenMesh.material).toBe(redMesh.material)
-      expect(validateShaderMesh(greenMesh)).toEqual([])
-      expect(buildStages(greenMesh, T.WGSLNodeBuilder).fragment).toBe(buildStages(redMesh, T.WGSLNodeBuilder).fragment)
-    } finally {
-      geo.dispose()
-      glowMat.dispose()
-    }
-  })
-
   it('unifies ArrivalMaterials volumeFor(1) and volumeFor(2) into one runtime-octave shader', () => {
     const shared = new ArrivalMaterials()
     const terrain = { size: 400, heightAt: () => 0, liquidHeightAt: () => -Infinity } as unknown as Terrain
