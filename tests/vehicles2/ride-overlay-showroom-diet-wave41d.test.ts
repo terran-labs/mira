@@ -162,12 +162,15 @@ describe('Wave 41D: rideHullOverlay & showroom shader diet (#151, #445)', () => 
       const revMat = new THREE.NodeMaterial()
       try {
         fbMat.fragmentNode = buildRideFallbackFragmentNode(pass.uniforms, THREE.ACESFilmicToneMapping, THREE.SRGBColorSpace)
-        const fbW = buildWithF16(new THREE.Mesh(geom, fbMat), THREE.WGSLNodeBuilder, true)
         const fbG = buildWithF16(new THREE.Mesh(geom, fbMat), THREE.GLSLNodeBuilder, false)
-        expect(shaderScopeErrors(fbW.vertex, fbW.fragment, 'wgsl')).toEqual([])
         expect(shaderScopeErrors(fbG.vertex, fbG.fragment, 'glsl')).toEqual([])
-        expect(wgslTextureUse(fbW.fragment).sampledTextures, 'fallback: sampled texture bindings').toBeLessThanOrEqual(16)
-        expectExplicitSampling(fbW.fragment, 'fallback')
+        for (const hasF16 of [true, false]) {
+          const label = `fallback, ${hasF16 ? 'half' : 'full'} precision`
+          const fbW = buildWithF16(new THREE.Mesh(geom, fbMat), THREE.WGSLNodeBuilder, hasF16)
+          expect(shaderScopeErrors(fbW.vertex, fbW.fragment, 'wgsl'), label).toEqual([])
+          expect(wgslTextureUse(fbW.fragment).sampledTextures, `${label}: sampled texture bindings`).toBeLessThanOrEqual(16)
+          expectExplicitSampling(fbW.fragment, label)
+        }
 
         // The composite over the scene's own depth, with the depth buffer reversed and not.
         const sceneDepthTex = new THREE.DepthTexture(1, 1)
