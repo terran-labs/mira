@@ -11,7 +11,7 @@ import {
 } from '../../src/world/arch/archClearing'
 import { type ArchGround, archSillY, archSite } from '../../src/world/arch/archLayout'
 import { buildArchShape } from '../../src/world/arch/archShapes'
-import type { ArchSite } from '../../src/world/arch/contract'
+import { type ArchSite, archShore } from '../../src/world/arch/contract'
 
 const SIZE = 1024
 /** Flat land to the west, four metres over the sea, and a sea bed three metres under it to the east. */
@@ -53,6 +53,16 @@ describe('an arch that stands in water', () => {
     for (let i = 2; i < stone.length; i += 3) end = Math.max(end, stone[i])
     expect(end, 'where the stone ends').toBeCloseTo(FOOT, 2)
     expect(kept(wet) - end).toBeCloseTo(kept(uncounted) - ARCH_APPROACH, 2)
+  })
+
+  it('comes ashore: a place whose causeway would end over open water is passed over', () => {
+    // Shallows anyone could wade, and two places without a road: one straight ahead, 220 m offshore, which would
+    // win, and one to the side with land in reach.
+    const flat = (x: number): number => bed(x) < 0 ? -0.5 : 4
+    const site = archSite({ ...COAST, heightAt: flat, roadDistance: (x, z) => Math.min(Math.hypot(x - 250, z), Math.hypot(x - 60, z - 290)) < 10 ? 999 : 0 }, 'archipelago', 1)
+    const { p, n } = site.pose, over = (out: number) => flat(p[0] + n[0] * out) - archSillY(site)
+    expect(site.wet).toBe(true)
+    expect(over(archShore(over))).toBeGreaterThan(-1)
   })
 
   it('clears plants by the same ground the rest is kept off', () => {

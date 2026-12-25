@@ -26,7 +26,7 @@
  *    world's arrivals would gain, drivers leaving it would lose on every other world;
  *  - dry ground on the landing's own land. Where a small island has none, the arch stands in
  *    the shallows with its sill above the surface and `wet` set, so the monolith builds its
- *    causeway. It is never under the surface of water or lava.
+ *    causeway, and that has to come ashore. It is never under the surface of water or lava.
  *
  * Determinism across browsers and the room server: candidates lie on a whole-metre lattice
  * round the landing and are compared by height samples, sums and square roots, which are exact
@@ -47,7 +47,7 @@ import { materializationPointOf } from '../terrain/spawn'
 import { ARCH_APPROACH, ARCH_FOOTPRINT_RADIUS, ARCH_RUNOUT, archFootprintRadiusFor } from './archClearing'
 import {
   ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH, ARCH_OPENING_HEIGHT, ARCH_RAMP_MAX_LENGTH, ARCH_RAMP_SLOPE, ARCH_RING_CENTRE, ARCH_RING_RADIUS,
-  archCausewayFoot, type ArchSite,
+  archCausewayFoot, archShore, type ArchSite,
 } from './contract'
 
 export { ARCH_APPROACH, ARCH_FOOTPRINT_RADIUS, ARCH_RUNOUT }
@@ -159,6 +159,8 @@ const planetFall = (size: number): number => 1 / (2 * PLANET_SHARE * size)
 const WADE = 0.6
 /** The deepest shallows a wet site may stand in, metres. */
 const WET_MAX_DEPTH = 5
+/** What it costs a last-resort site, in points, that its causeway reaches no land: more than anything but standing on what is built. */
+const NO_SHORE_COST = 100
 const LATTICE = 8
 /**
  * A site counts as ahead of the landing when the cosine of the angle between the landing's
@@ -521,6 +523,7 @@ const STAGES: readonly Stage[] = [
   { pass: 0, near: ARCH_WIDE, far: ARCH_FARTHEST },
   { pass: 1, near: 110, far: ARCH_WIDE },
   { pass: 2, near: 110, far: ARCH_WIDE },
+  { pass: 2, near: ARCH_WIDE, far: ARCH_FARTHEST },
   { pass: 3, near: 105, far: ARCH_WIDE },
 ]
 
@@ -605,6 +608,12 @@ function consider(
   const known = placeCost(align, turnSin, dist, tie) + penalty + relief * 4 + (wet ? depth * 3 : 0)
   if (known >= beat) return out_('beaten')
   penalty = 0
+
+  // A causeway that ends over open water takes nobody to the arch, or off it.
+  if (wet) {
+    const over = (ahead: number): number => g.heightAt(x + nx * ahead, z + nz * ahead) - sill
+    if (!(over(archShore(over)) > -1)) { if (!last) return out_('noShore'); penalty += NO_SHORE_COST }
+  }
 
   // The approach in front and the run-out behind: no wall, no drop-off, nothing built in the way.
   const frontLen = pass === 1 ? 32 : ARCH_APPROACH
