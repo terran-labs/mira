@@ -112,6 +112,15 @@ describe('trunks rooted in the ground (#1067)', () => {
         expect(end).toBeGreaterThan(Math.tan(Math.acos(0.72)))
       }
     }
+    // Bug: on a slope the thin side roots came out of the ground again and hung in the air with their cut tips.
+    // The seven of them follow the trunk, and each one's last ring is its tip.
+    for (const [geometry, trunk, sides, rings] of [[tree.hero, 36 * 61, 8, 7], [tree.mid, 16 * 16, 5, 4]] as const) {
+      const at = geometry.getAttribute('position')
+      for (let root = 0; root < 7; root++) for (let i = 0; i < sides; i++) {
+        const k = trunk + (root + 1) * sides * rings - 1 - i
+        expect((0.35 - at.getY(k)) / Math.hypot(at.getX(k), at.getZ(k))).toBeGreaterThan(Math.tan(Math.acos(0.72)))
+      }
+    }
   })
 
   // Bug: one width for every tree, a fir's, took the giant redwoods, the stump and the fallen logs for boughs, and

@@ -317,7 +317,8 @@ function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
     if (tier !== 2)
       for (let i = 0; i < 7; i++) {
         limb(
-          (t) => polar(i * 2.4 + 0.4 * t, 2 * t, 0.92 * (1 - t) ** 4 - 0.26).add(new V(-0.33, 0, 0.28)),
+          // Seen for its first half metre on level ground. Past that it dives, so its tip never comes out where the ground falls away.
+          (t) => polar(i * 2.4 + 0.4 * t, 2 * t, 0.92 * (1 - t) ** 4 - 0.26 - 2 * (Math.max(0, t - 0.25) / 0.75) ** 2).add(new V(-0.33, 0, 0.28)),
           0.33,
           pick(7, 4, 3),
           pick(6, 3, 2),
