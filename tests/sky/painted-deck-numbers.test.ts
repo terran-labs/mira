@@ -70,8 +70,9 @@ describe('painted deck numbers', () => {
   afterAll(() => { vi.doUnmock('../../src/fx/post/cloudStrata'); vi.resetModules() })
 
   it('comes out the same each time while the march is left alone', async () => {
+    // Without this the cases below prove nothing: any difference between two loads would pass for a number that moved.
     const again = await painted()
-    for (const part of ['place', 'light', 'full', 'half'] as const) expect(again[part] === shipped[part], part).toBe(true)
+    for (const part of ['place', 'light', 'full', 'half'] as const) expect(again[part], part).toBe(shipped[part])
     // The two shaders are different code: one of them would otherwise go unchecked below.
     expect(shipped.half).toContain('enable f16;')
     expect(shipped.full).not.toContain('enable f16;')
