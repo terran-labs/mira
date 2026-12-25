@@ -68,18 +68,41 @@ archive matches nothing there (#1063):
 
     mkdir -p .runtime/nexus/<what it shows> && scp nexus:mira-queue/results/<id>.tgz .runtime/nexus/<what it shows>/
 
-**A capture's folder stays six hours.** After that `~/mira-out/<name>` goes, once its archive holds every file of it, byte for
-byte. It stays when somebody has put a file of their own in it, and while a waiting or running job names it: in its command, or in a
+**A capture's folder goes ten minutes after its job.** Then `~/mira-out/<name>` is removed, when its archive holds every file of it, byte for
+byte. So look at pictures in the archive. The folder stays when somebody has put a file of their own in it, and while a waiting or running job names it: in its command, or in a
 file of our home folder that the command names. A script inside the commit is not read. A command that only says
 `~/mira-out/$n` keeps every folder until it has run, so write the names out. The archive
 stays. `~/mira-queue/tidied.tsv` says which archive has a folder that is gone, and `nexus-tidy.py` how to unpack it: do that
 in the command of a job that compares with an old picture. Held by `tests/tidy.sh`.
 
-**A build stays twelve hours.** After that `~/mira-builds/<commit>` goes, because `nexus-build.sh <commit>` makes it again in a
-few minutes. It stays when the commit was released, when a waiting or running job names it (seven letters are enough), and when
+**A build stays two hours.** After that `~/mira-builds/<commit>` goes, because `nexus-build.sh <commit>` makes it again in a
+few minutes, and before that when ten newer ones are there or all of them take more than 8 GiB. It stays when the commit was released, when a waiting or running job names it (seven letters are enough), and when
 something of ours uses it. So let a script that needs a build call `nexus-build.sh` and take the folder it prints; do
-not count on one that was there yesterday. What was packed there by hand stays, and so does a build into which somebody put or
+not count on one that was there this morning. What was packed there by hand stays, and so does a build into which somebody put or
 changed a file. A package changed in its `node_modules` is not noticed, so keep such a change elsewhere.
+
+**When the disk is short, nothing new starts.** On 24 December 2026 it had hours left, and the owner asked that this never happens again. A job
+starts only while 30 GiB are free (or 15 percent of a disk so small that this is less), what the running jobs may still write counted as
+gone, and while our whole home folder is under its limit, whoever put the things there. What runs finishes, what waits keeps its place, and
+that holds for every lane, for a release and for what another Mac would send back. The cleaning runs after every job, every half hour, and at
+once when this happens. It never removes what it has a reason to keep, whatever a limit says; then the thread that the coordinator has named
+hears it with the sizes, and somebody decides:
+
+    python3 ~/mira-runner/nexus-queue.py space                                          # free, ours by size, limits, who is told
+    python3 ~/mira-runner/nexus-queue.py space set home_gib=100 -- <whose word>         # each machine has limits of its own
+    python3 ~/mira-runner/nexus-queue.py space tell <thread id>
+    python3 ~/mira-runner/nexus-queue.py space pass <job id> <whose word>               # this one job starts all the same
+
+Folders that a lane makes by hand count as well, and nothing removes them but that lane. Delete yours when the work is done. On another Mac
+the runner looks only at the free space, because the home folder there is not ours alone. Held by `tests/space.sh`.
+
+**Keep a file that must not go.** For a result, a packed build or a bundle that is the only copy:
+
+    python3 ~/mira-runner/nexus-queue.py keep --by <thread id> <job id>[=<sha256>] bundles/<file>[=<sha256>] mira-builds/<file> -- <why>
+    python3 ~/mira-runner/nexus-queue.py keep --by <thread id> --release <file> -- <why>
+
+It ends 0 when all of them are kept, and otherwise keeps none and says why. `keep` alone lists them. No cleaning by us, by a script or by hand,
+takes a file on that list, and the runner removes nothing at all while the list is missing or not whole. Held by `tests/tidy.sh`.
 
 **Keep the disk small.** Save wide picture sweeps as `.jpg` at a quality of 90 or so, and `.png` only for comparisons pixel by
 pixel and for the final pictures: on 24 December 2026 one job of 1,665 lossless pictures took 2.8 GiB. Put a checkout
@@ -338,7 +361,7 @@ the cursor is a place in it. Held by `tests/ended.sh`.
 A job used to unpack 5,300 files and copy 11,300 of packages, and delete them all at its end. macOS reports every one of
 those files to a service that watches for changes, and on 24 December 2026 that service had stopped keeping up on Nexus.
 So a checkout is now cleaned at the end of a job and given to a later one, which only moves it to its own commit. At most
-eight are kept, in `~/mira-wt.noindex/kept`.
+seven are kept, in `~/mira-wt.noindex/kept`.
 
 Nobody has to trust it. The next job looks before it takes one, and throws it away when a package file has changed or is
 gone, when git finds anything but the commit, when a file is hidden from git or a merge is open, when a program still works
@@ -447,6 +470,8 @@ home folder with stand-in scripts and touch nothing real. On Nexus, from a check
     bash tools/nexus/tests/aside.sh "$PWD/tools/nexus/nexus-queue.py"   # ends ASIDE TEST PASS 9/9
     bash tools/nexus/tests/direct.sh "$PWD/tools/nexus/nexus-queue.py"  # ends DIRECT TEST PASS 16/16
     bash tools/nexus/tests/gate.sh "$PWD/tools/nexus/nexus-queue.py"    # ends GATE TEST PASS 18/18
+    bash tools/nexus/tests/space.sh "$PWD/tools/nexus/nexus-queue.py"   # ends SPACE TEST PASS 38/38
+    bash tools/nexus/tests/tidy.sh "$PWD/tools/nexus/nexus-queue.py"    # ends TIDY TEST PASS
     bash tools/nexus/tests/fast.sh "$PWD/tools/nexus/nexus-queue.py"    # ends FAST TEST PASS 10/10
     bash tools/nexus/tests/stale.sh "$PWD/tools/nexus/nexus-queue.py"   # ends STALE TEST PASS 18/18
     bash tools/nexus/tests/age.sh "$PWD/tools/nexus/nexus-queue.py"     # ends AGE TEST PASS 9/9
@@ -460,6 +485,9 @@ home folder with stand-in scripts and touch nothing real. On Nexus, from a check
 Then ship the commit to Nexus (`nexus-ship.sh` on the host, `nexus-fetch.sh` there) and install it:
 
     bash ~/mira-runner/install-runner.sh <commit>
+
+On a machine that has no `~/mira-queue/keep.jsonl` yet, nothing is cleaned until a thread keeps its first file. Its limits begin as they stand in
+`nexus_space.py`: name who is told, look at the sizes after the first measurement, and set `home_gib` for that machine.
 
 A running worker keeps the code it started with: `drain`, then start a new `work`.
 
