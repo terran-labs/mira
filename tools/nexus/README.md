@@ -75,6 +75,16 @@ file of our home folder that the command names. A script inside the commit is no
 stays. `~/mira-queue/tidied.tsv` says which archive has a folder that is gone, and `nexus-tidy.py` how to unpack it: do that
 in the command of a job that compares with an old picture. Held by `tests/tidy.sh`.
 
+**A build stays twelve hours.** After that `~/mira-builds/<commit>` goes, because `nexus-build.sh <commit>` makes it again in a
+few minutes. It stays when the commit was released, when a waiting or running job names it (seven letters are enough), and when
+something of ours uses it. So let a script that needs a build call `nexus-build.sh` and take the folder it prints; do
+not count on one that was there yesterday. What was packed there by hand stays.
+
+**Keep the disk small.** Save wide picture sweeps as `.jpg` at a quality of 90 or so, and `.png` only for comparisons pixel by
+pixel and for the final pictures: on 24 December 2026 one job of 1,665 lossless pictures took 2.8 GiB. Put a checkout
+you make by hand into a folder whose name ends in `.noindex`, such as `~/alpine.noindex/wt1009`. macOS reads every new file
+anywhere else for its search, and a checkout has some 16,000.
+
 **Pushed a new tip?** Add the job again under the same name and do not `drop` the old one: on the same branch the new one
 replaces it and takes its place. Under another name use `--replaces <id>`: same thread, same issue, same kind. One rule for
 both, and for a job that was skipped as stale: a place goes on once. The new job counts from when the one it replaced was
