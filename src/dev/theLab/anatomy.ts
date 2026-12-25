@@ -203,8 +203,8 @@ function swimmer(mesh: THREE.Mesh, skin: InstanceSkin): (line: Line) => void {
     const local = (i: number) => point.fromBufferAttribute(position, i).applyMatrix4(inverseBind[slot])
     const tip = new THREE.Vector3()
     for (const i of indices) if (local(i).lengthSq() > tip.lengthSq()) tip.copy(point)
-    const radius = ROUND_ITS_END * tip.length()
-    return indices.filter(i => local(i).distanceTo(tip) <= radius)
+    const near = endRegion(tip, indices.length, i => local(indices[i]))
+    return indices.filter(i => near(local(i)))
   })
   const joints = bones.map(() => new THREE.Vector3()), frame = new THREE.Matrix4()
   return line => {
@@ -238,11 +238,35 @@ function middle(carried: readonly { of: THREE.Object3D; load: Load }[]): Held {
   return { bone, at: bone.worldToLocal(at.divideScalar(points)) }
 }
 
+/** A broad jaw can have two equally distant corners. If the load
+ * balances about a local plane and the other corner is there too,
+ * include both neighbourhoods. Never pair opposite ends lengthwise. */
+function endRegion(tip: THREE.Vector3, count: number, at: (index: number) => THREE.Vector3) {
+  const reach = tip.length(), radius = (ROUND_ITS_END * reach) ** 2
+  const tolerance = reach * 1e-5
+  for (const axis of ['x', 'y', 'z'] as const) {
+    const side = Math.abs(tip[axis])
+    if (side <= ROUND_ITS_END * reach || side >= reach * Math.SQRT1_2) continue
+    const other = tip.clone()
+    other[axis] *= -1
+    let sum = 0, paired = false
+    for (let i = 0; i < count; i++) {
+      const p = at(i)
+      sum += p[axis]
+      if (p.distanceToSquared(other) <= tolerance ** 2) paired = true
+    }
+    if (paired && Math.abs(sum) <= tolerance * count)
+      return (p: THREE.Vector3) => p.distanceToSquared(tip) <= radius || p.distanceToSquared(other) <= radius
+  }
+  return (p: THREE.Vector3) => p.distanceToSquared(tip) <= radius
+}
+
 /** Bring a far end in from the hide to the middle of what lies round it, and let go of the points. */
 function comeIn(load: Load): void {
-  const { tip, all } = load, near = (ROUND_ITS_END * tip.length()) ** 2, middle = new THREE.Vector3()
+  const { tip, all } = load, middle = new THREE.Vector3()
+  const near = endRegion(tip, all.length / 3, i => point.fromArray(all, i * 3))
   let points = 0
-  for (let i = 0; i < all.length; i += 3) if (point.fromArray(all, i).distanceToSquared(tip) <= near) { middle.add(point); points++ }
+  for (let i = 0; i < all.length; i += 3) if (near(point.fromArray(all, i))) { middle.add(point); points++ }
   tip.copy(middle.divideScalar(points))
   all.length = 0
 }

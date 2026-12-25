@@ -77,6 +77,21 @@ it.each(ANIMALS.filter(({ id }) => ['goat-nanny', 'emberling', 'day-octopus', 'p
   model.dispose!()
 })
 
+it('centres the end of a broad joint but leaves an asymmetric tip on its own side', () => {
+  const end = (left: number) => {
+    const object = new THREE.Group(), base = node(object, 0), jaw = node(base, 1)
+    object.updateMatrixWorld(true)
+    const g = new THREE.BufferGeometry()
+    g.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 2, 0, left, 2, 0, .5], 3))
+    object.add(skinned(g, [base, jaw], i => [i === 0 ? 0 : 1, 0, .9]))
+    let last = NaN
+    new Anatomy({ object }).bones((_, b) => { last = b.z })
+    return last
+  }
+  expect(end(-.5)).toBeCloseTo(0)
+  expect(end(-.2)).toBeCloseTo(.5)
+})
+
 it('draws the stored instance pose, including its blended tip, after the shared rig moves on', () => {
   const root = new THREE.Group(), base = node(root, 0), fin = node(base, 1)
   const skin = new InstanceSkin(root, [base, fin], 2)
@@ -135,7 +150,15 @@ it.each(['day', 'night'])('keeps the %s shark and its skeleton together through 
         const count = [...rigs].reduce((sum, rig) => sum + (rig?.bones.length ?? 0), 0)
         expect(anatomy.says).toBe(`How it moves: skin over ${count} bones.`)
         const points: THREE.Vector3[] = []
-        anatomy.bones((a, b) => points.push(a.clone(), b.clone()))
+        const jaw = skin.bones.find(bone => bone.name === 'Jaw')!
+        const pivot = new THREE.Vector3().setFromMatrixPosition(jaw.matrixWorld).applyMatrix4(frame)
+        let jawEnd: THREE.Vector3 | undefined
+        anatomy.bones((a, b) => {
+          points.push(a.clone(), b.clone())
+          if (a.distanceTo(pivot) < 1e-5) jawEnd = b.clone()
+        })
+        expect(jawEnd).toBeDefined()
+        expect(jawEnd!.applyMatrix4(frame.clone().invert()).x).toBeCloseTo(0, 5)
         for (const bone of skin.bones) {
           const at = new THREE.Vector3().setFromMatrixPosition(bone.matrixWorld).applyMatrix4(frame)
           expect(points.some(p => p.distanceTo(at) < 1e-5), bone.name).toBe(true)
