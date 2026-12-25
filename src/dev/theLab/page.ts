@@ -1,9 +1,11 @@
 import { params } from '../../../shared/params'
 import { BIOME_NAMES, RECIPE_IDS } from '../../../shared/recipes'
 import { exhibits } from './catalog'
+import { FORMER_ITEMS } from './routes'
 import { Stage } from './stage'
 import { waitForLabRelease } from './lifetime'
-import type { Category } from './types'
+import type { Category, Choice, Model } from './types'
+import { lookOn, looksOn } from './worlds'
 
 export function mountCollection(category: Category, signal: AbortSignal) {
   if (signal.aborted) return
@@ -12,6 +14,9 @@ export function mountCollection(category: Category, signal: AbortSignal) {
   const lineup = document.querySelector<HTMLInputElement>('#lineup')!
   const state = document.querySelector<HTMLElement>('#state')!
   const controls = document.querySelector<HTMLElement>('#parameters')!
+
+  const choices = document.querySelector<HTMLElement>('#choices')!
+  const moves = document.querySelector<HTMLElement>('#moves')!
 
   const query = new URLSearchParams(location.search)
   const stage = new Stage(document.querySelector('#grid')!, signal)
@@ -22,7 +27,11 @@ export function mountCollection(category: Category, signal: AbortSignal) {
       RECIPE_IDS.findIndex((name) => name === query.get('biome')),
     ),
   )
-  lineup.checked = query.has('lineup') ? query.get('lineup') !== '0' : !query.has('item')
+  const offered = looksOn(category)
+  biome.value = String(lookOn(category, Number(biome.value)))
+  for (const option of [...biome.options]) if (!offered.includes(Number(option.value))) option.remove()
+  // An animal is worth seeing up close, so that page opens on one and not on ten small ones.
+  lineup.checked = query.has('lineup') ? query.get('lineup') !== '0' : !query.has('item') && category !== 'NPCs'
   let request = 0
 
   function showParameters(ids: string[]) {
@@ -66,6 +75,48 @@ export function mountCollection(category: Category, signal: AbortSignal) {
     controls.closest('details')!.hidden = !controls.childElementCount
   }
 
+  /** Everybody on the NPCs page can be seen by their bones. */
+  const bones: Choice = {
+    id: 'show', label: 'Show', options: [{ value: 'coat', label: 'Coat' }, { value: 'skeleton', label: 'Skeleton' }],
+    get value() { return stage.skeleton ? 'skeleton' : 'coat' },
+    set(value) { stage.skeleton = value === 'skeleton' },
+  }
+
+  /** The lists a model offers, each kept in the address under its own id and carried to the next animal. */
+  function showChoices(model: Model | undefined) {
+    choices.replaceChildren()
+    const all = () => [...model?.choices?.() ?? [], ...model && category === 'NPCs' ? [bones] : []]
+    const now = (id: string) => all().find(choice => choice.id === id)
+    for (const { id } of all()) {
+      const asked = new URLSearchParams(location.search).get(id), choice = now(id)!
+      if (asked !== null && asked !== choice.value && choice.options.some(option => option.value === asked)) choice.set(asked)
+    }
+    const lists = new Map<string, HTMLSelectElement>()
+    /** One choice may bring another with it, so every list says how things stand. */
+    const read = () => {
+      for (const [id, list] of lists) list.value = now(id)!.value
+      moves.textContent = model ? stage.says : ''
+    }
+    for (const { id, label: name, options } of all()) {
+      const label = document.createElement('label'), select = document.createElement('select')
+      for (const { value, label } of options) select.add(new Option(label, value))
+      lists.set(id, select)
+      select.addEventListener('change', () => {
+        now(id)!.set(select.value)
+        read()
+        const url = new URL(location.href)
+        for (const [each, list] of lists) {
+          if (list.selectedIndex || each === 'light' && url.searchParams.has('pose')) url.searchParams.set(each, list.value)
+          else url.searchParams.delete(each)
+        }
+        history.replaceState(null, '', url)
+      }, { signal })
+      label.append(name, select)
+      choices.append(label)
+    }
+    read()
+  }
+
   async function show() {
     if (item.value === 'water-splashes') {
       const next = new URL(location.href)
@@ -78,18 +129,27 @@ export function mountCollection(category: Category, signal: AbortSignal) {
     const look = Number(biome.value)
     const version = ++request
     const url = new URL(location.href)
+    if (category === 'NPCs') {
+      // A link from when this page was called Creatures, copied on, carries the name the page has now.
+      url.searchParams.set('section', 'npcs')
+      url.searchParams.delete('tab')
+    }
     url.searchParams.set('item', exhibit.id)
     url.searchParams.set('biome', RECIPE_IDS[look])
     url.searchParams.set('lineup', lineup.checked ? '1' : '0')
     history.replaceState(null, '', url)
     showParameters(exhibit.parameters ?? [])
+    showChoices(undefined)
+    for (const input of [biome, lineup]) input.closest('label')!.hidden = Boolean(exhibit.single)
     state.textContent = 'Loading ' + exhibit.label.toLowerCase() + '…'
-    const looks = lineup.checked
+    const looks = exhibit.single ? [{ look, label: exhibit.label }] : lineup.checked
       ? BIOME_NAMES.map((label, index) => ({ look: index, label }))
       : [{ look, label: BIOME_NAMES[look] }]
     try {
-      await stage.show(exhibit, looks)
-      if (version === request) state.textContent = ''
+      const models = await stage.show(exhibit, looks.filter(({ look }) => offered.includes(look)))
+      if (version !== request) return
+      showChoices(models?.[0])
+      state.textContent = ''
     } catch (error) {
       if (version === request) state.textContent = 'Could not open ' + exhibit.label + '. ' + String(error)
       if (version === request) console.error(error)
@@ -99,8 +159,8 @@ export function mountCollection(category: Category, signal: AbortSignal) {
   signal.addEventListener('abort', () => { ++request; waitForLabRelease(signal, stage.dispose()) }, { once: true })
   for (const exhibit of exhibits.filter((e) => e.category === category))
     item.add(new Option(exhibit.label, exhibit.id))
-  const selected = query.get('item')
-  if (selected && exhibits.some((e) => e.id === selected && e.category === category)) item.value = selected
+  const asked = query.get('item') ?? '', selected = FORMER_ITEMS[asked] ?? asked
+  if (exhibits.some((e) => e.id === selected && e.category === category)) item.value = selected
   item.addEventListener('change', () => void show(), { signal })
   biome.addEventListener('change', () => {
     lineup.checked = false

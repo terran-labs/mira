@@ -1,0 +1,122 @@
+/**
+ * Rey on the stand (#1065), alive, beside the animals. The body and every movement are the game's own `ReyRig`,
+ * told the same things the game tells it each frame, so a change to Rey shows here with no change to this file.
+ *
+ * A boot stays where it came down, so Rey really walks: through an empty world of flat ground, which the stand
+ * moves back under the camera.
+ */
+import * as THREE from 'three/webgpu'
+import { ReyRig } from '../../vehicles/rey/ReyRig'
+import type { ReyDetail } from '../../vehicles/rey/detail'
+import { REY_REST_HEIGHT, reyWalkSpeed } from '../../vehicles/rey/params'
+import type { ReyTerrainProbe } from '../../vehicles/rey/footGait'
+import { setDayClock } from '../../world/sky/dayCycle'
+import { Patch } from './animalStand'
+import type { Exhibit, Model } from './types'
+
+/** `speed` in metres a second, `lasts` how long before the next, seconds. */
+interface Pose { id: string; label: string; lasts: number; speed?: () => number; waving?: boolean }
+export const POSES: readonly Pose[] = [
+  { id: 'standing', label: 'Standing', lasts: 9 },
+  { id: 'waving', label: 'Waving', lasts: 4, waving: true },
+  // Well below the pace the gait itself calls a slow walk, and at the pace the game's own keys give.
+  { id: 'walking', label: 'Walking', lasts: 8, speed: () => .3 * reyWalkSpeed.value },
+  { id: 'running', label: 'Running', lasts: 8, speed: () => reyWalkSpeed.value },
+]
+const LEVELS = ['near', 'middle', 'far'] as const
+/** Time to settle into a pose before it is shown, and how long one chosen pose runs before it starts over, seconds. */
+const LEAD = 2, KEPT = 120
+/** How often each pose is looked at, a tenth of a second apart, to see what of Rey moves. */
+const LOOKS = 10
+/** What the room's clock says when Rey steps on the stand, seconds. */
+const NOON = 1_800_000_000
+/** The colours a new player has. */
+const BODY = '#1768b4', ACCENT = '#49e6ff'
+
+const flat: ReyTerrainProbe = (x, z, _, out) => { out.point.set(x, 0, z); out.normal.set(0, 1, 0); return true }
+
+/** What the rig is told on level ground, at a pace in metres a second. */
+const onFoot = (dt: number, reset: boolean, pace: number) => ({
+  dt, reset, speed: pace, forwardSpeed: pace, lateralSpeed: 0, verticalSpeed: 0, steer: 0, grounded: true, boardBlend: 0,
+  bankRad: 0, glideBlend: 0, towed: false, crouch: 0, terrain: flat,
+})
+
+/** The box round everything drawn of an object as it is posed now. */
+function boundsOf(object: THREE.Object3D): THREE.Box3 {
+  const box = new THREE.Box3(), corner = new THREE.Vector3()
+  object.updateMatrixWorld(true)
+  object.traverseVisible(node => {
+    const mesh = node as THREE.Mesh
+    if (!mesh.isMesh) return
+    for (let i = 0; i < mesh.geometry.attributes.position.count; i++) box.expandByPoint(mesh.getVertexPosition(i, corner).applyMatrix4(mesh.matrixWorld))
+  })
+  return box
+}
+
+export function standRey(): Model {
+  const object = new THREE.Group(), shift = new THREE.Group(), world = new THREE.Group(), rig = new ReyRig()
+  const corner = new THREE.Vector3()
+  object.name = 'Rey'
+  // Facing whoever opens the page, a little to one side, as the animals do.
+  object.rotation.y = Math.PI / 2
+  object.add(shift)
+  world.add(rig.object)
+  rig.setColors(BODY, ACCENT)
+  let clock = NOON, showing = 0, chosen = '', left = 0, night = false
+
+  const step = (dt: number, reset = false) => {
+    const { speed = () => 0, waving } = POSES[showing], pace = speed()
+    clock += dt
+    setDayClock(() => clock)
+    rig.object.position.z -= pace * dt
+    // Where a boot is planted is a place in Rey's own world, and the stand moves that world.
+    world.removeFromParent()
+    rig.update({ ...onFoot(dt, reset, pace), waving })
+    shift.position.z = -rig.object.position.z
+    shift.add(world)
+  }
+  const go = (n: number) => {
+    showing = n
+    left = chosen ? KEPT : POSES[n].lasts
+    rig.object.position.set(0, REY_REST_HEIGHT, 0)
+    step(0, true)
+    for (let t = 0; t < LEAD; t += 1 / 30) step(1 / 30)
+  }
+  go(0)
+
+  object.updateMatrixWorld(true)
+  const box = boundsOf(rig.object)
+  const radius = box.getSize(corner).length() * .5
+  object.position.copy(box.getCenter(corner)).negate()
+  const patch = new Patch(1.5 * radius, () => 0)
+  world.add(patch.mesh)
+  const lay = () => patch.lay(rig.object.position.x, 0, rig.object.position.z)
+  lay()
+
+  return {
+    object, radius: .84 * radius, dry: true,
+    get daylight() { return night ? 0 : .9 },
+    choices: () => [
+      { id: 'pose', label: 'Pose', value: chosen, options: [{ value: '', label: 'Each in turn' }, ...POSES.map(({ id, label }) => ({ value: id, label }))],
+        set(value) { chosen = value; go(Math.max(0, POSES.findIndex(pose => pose.id === value))); lay() } },
+      { id: 'detail', label: 'Detail', value: LEVELS[rig.detail], options: [{ value: 'near', label: 'Near' }, { value: 'middle', label: 'Middle' }, { value: 'far', label: 'Far' }],
+        set(value) { rig.setDetail(Math.max(0, LEVELS.indexOf(value as typeof LEVELS[number])) as ReyDetail) } },
+      { id: 'light', label: 'Light', value: night ? 'night' : 'day', options: [{ value: 'day', label: 'Day' }, { value: 'night', label: 'Night' }],
+        set(value) { night = value === 'night' } },
+    ],
+    through(look) {
+      const was = showing
+      for (let n = 0; n < POSES.length; n++) { go(n); for (let k = 0; k < LOOKS; k++) { step(.1); look() } }
+      go(was)
+      lay()
+    },
+    update(dt) {
+      step(dt)
+      if ((left -= dt) <= 0) go(chosen ? showing : (showing + 1) % POSES.length)
+      lay()
+    },
+    dispose() { rig.dispose(); patch.dispose() },
+  }
+}
+
+export const exhibits: Exhibit[] = [{ id: 'rey', label: 'Rey', category: 'NPCs', single: true, build: () => standRey() }]

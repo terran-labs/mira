@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { sections } from '../../src/dev/theLab/routes'
 
-const views = vi.hoisted(() => ({ alpine: vi.fn(), planet: vi.fn(), atmosphere: vi.fn(), spaceBases: vi.fn(), audio: vi.fn(), npcs: vi.fn(), ufoStudies: vi.fn(), collection: vi.fn() }))
+const views = vi.hoisted(() => ({ alpine: vi.fn(), planet: vi.fn(), atmosphere: vi.fn(), spaceBases: vi.fn(), audio: vi.fn(), ufoStudies: vi.fn(), collection: vi.fn() }))
 vi.mock('../../src/dev/theLab/lifetime', () => ({
   labLifetime: () => new AbortController().signal, disposeLabFrame: vi.fn(), disposeLabDocument: vi.fn(),
 }))
@@ -13,7 +13,6 @@ vi.mock('../../src/dev/theLab/planetWorkbench', () => ({ mountPlanet: views.plan
 vi.mock('../../src/dev/theLab/atmosphereWorkbench', () => ({ mountAtmosphere: views.atmosphere }))
 vi.mock('../../src/dev/theLab/spaceBasesWorkbench', () => ({ mountSpaceBases: views.spaceBases }))
 vi.mock('../../src/dev/theLab/audioWorkbench', () => ({ mountAudio: views.audio }))
-vi.mock('../../src/dev/theLab/npcs', () => ({ mountNpcs: views.npcs }))
 vi.mock('../../src/dev/theLab/ufoStudies', () => ({ mountUfoStudies: views.ufoStudies }))
 vi.mock('../../src/dev/theLab/page', () => ({ mountCollection: views.collection }))
 
@@ -46,7 +45,6 @@ afterEach(() => {
 it.each(sections)('mounts %s from its navigation link', async (section) => {
   vi.resetModules()
   const url = new URL('https://example.test/lab.html?section=' + section.toLowerCase())
-  if (section === 'NPCs') url.searchParams.set('item', 'omega-pilot')
   const nodes = new Map<string, Element>()
   const get = (id: string) => {
     if (!nodes.has(id)) nodes.set(id, new Element())
@@ -71,11 +69,6 @@ it.each(sections)('mounts %s from its navigation link', async (section) => {
       expect(panel?.id).toBe('alpine-panel')
       expect(views.alpine).toHaveBeenCalledExactlyOnceWith(panel, expect.any(AbortSignal))
       expect(get('main').dataset.ready).toBe('true')
-    } else if (section === 'NPCs') {
-      const panel = get('main').children[0]
-      expect(panel?.id).toBe('npc-panel')
-      expect(views.npcs).toHaveBeenCalledExactlyOnceWith(panel, url.searchParams, expect.any(AbortSignal))
-      expect(views.collection).not.toHaveBeenCalled()
     } else if (section === 'UFO Studies') {
       expect(get('main').children[0]?.id).toBe('ufo-panel')
       expect(views.ufoStudies).toHaveBeenCalledOnce()

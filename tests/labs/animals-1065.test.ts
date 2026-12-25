@@ -1,0 +1,124 @@
+/**
+ * Every animal of the game can be stood in the laboratory (#1065). The bug the first test catches: a family is
+ * added or renamed and nobody can look at it up close, so its faults are found by a player.
+ */
+import { afterAll, describe, expect, it } from 'vitest'
+import * as THREE from 'three/webgpu'
+import { FIRST, cornersOf, holdsFrom, towards } from '../../src/dev/theLab/aim'
+import { ANIMALS } from '../../src/dev/theLab/animals'
+import { groundOf, standAnimal } from '../../src/dev/theLab/animalStand'
+import type { Model } from '../../src/dev/theLab/types'
+import { DEFAULT_FAUNA_RECIPES } from '../../src/world/creatures/worldFauna'
+import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
+
+it('has an entry for every family the game can mount', () => {
+  const shown = new Set(ANIMALS.map(animal => animal.family))
+  expect(DEFAULT_FAUNA_RECIPES.map(family => family.id).filter(id => !shown.has(id))).toEqual([])
+  expect(new Set(ANIMALS.map(animal => animal.id)).size).toBe(ANIMALS.length)
+})
+
+const seen = (node: THREE.Object3D) => { for (let up: THREE.Object3D | null = node; up; up = up.parent) if (!up.visible) return false; return true }
+
+/** One of each family, and those that dive, bask or are carried. `EVERY_STAND=1` takes everybody. */
+const FRAMED = process.env.EVERY_STAND ? ANIMALS : [...new Set([
+  ...new Map(ANIMALS.map(animal => [animal.family, animal])).values(),
+  ...['yeti-baby', 'painted-turtle', 'loon'].map(id => ANIMALS.find(animal => animal.id === id)!),
+])]
+
+describe('on the stand', () => {
+  const stood: Model[] = []
+  afterAll(() => { for (const model of stood) model.dispose?.() })
+  // One of each family: the rest of a family goes through the same code.
+  it.each([...new Map(ANIMALS.map(animal => [animal.family, animal])).values()])('$name is alone, at the detail asked for, through everything it does', animal => {
+    const model = standAnimal(animal)
+    stood.push(model)
+    // Everybody else its family has an entry for is there under the name the entry gives.
+    for (const each of ANIMALS) if (each.family === animal.family && each.world === animal.world) {
+      for (const name of [each.body, ...each.beside ?? []]) expect(model.object.getObjectByName(name), name).toBeDefined()
+    }
+    const coats = () => {
+      const names: string[] = []
+      model.object.traverse(node => { if ((node as THREE.SkinnedMesh).isSkinnedMesh && seen(node)) names.push(node.name) })
+      return names
+    }
+    const [pose, detail] = model.choices!()
+    expect(pose.options.length).toBeGreaterThan(1)
+    for (const { value } of pose.options) {
+      pose.set(value)
+      for (const { value } of detail.options) {
+        detail.set(value)
+        model.update!(1 / 60)
+        const own = coats().filter(name => name.startsWith(`${animal.body}, `))
+        expect(own.length).toBeGreaterThan(0)
+        for (const name of own) expect(name).toMatch(new RegExp(`, ${value} `))
+        for (const name of coats()) expect([animal.body, ...animal.beside ?? []]).toContain(name.split(', ')[0])
+      }
+    }
+  })
+
+  // An animal that had landed once stood just below its picture, which had been framed on its flight.
+  it.each(FRAMED)('$name is all in the picture as each thing it does begins, on a desktop and on a phone', animal => {
+    const model = standAnimal(animal), at = new THREE.Vector3(), looks = towards(FIRST.yaw, FIRST.pitch, new THREE.Vector3()), cut: string[] = []
+    stood.push(model)
+    for (const [shape, aspect] of [['desktop', 2.1], ['phone', .69]] as const) {
+      model.choices!().find(each => each.id === 'shapes')!.set(shape)
+      for (const { value } of model.choices!()[0].options) {
+        model.choices!()[0].set(value)
+        const camera = new THREE.PerspectiveCamera(FIRST.lens, aspect), frame = model.frame!, middle = frame.getCenter(new THREE.Vector3())
+        camera.position.copy(looks).multiplyScalar(holdsFrom(cornersOf(frame), looks, camera)).add(middle)
+        camera.lookAt(middle)
+        camera.updateMatrixWorld()
+        model.object.updateMatrixWorld(true)
+        let most = 0, points = 0
+        model.object.traverse(node => {
+          const mesh = node as THREE.SkinnedMesh
+          if (!mesh.isSkinnedMesh || !seen(mesh) || !mesh.name.startsWith(`${animal.body}, `)) return
+          const placed = skinPlacer(mesh, new THREE.Matrix4())
+          for (let i = 0; i < mesh.geometry.attributes.position.count; i++, points++) {
+            placed(i, at).project(camera)
+            most = Math.max(most, Math.abs(at.x), Math.abs(at.y))
+          }
+        })
+        if (!points || most > .9) cut.push(`${shape}, ${value || 'each in turn'}: ${points ? most.toFixed(2) : 'nobody'}`)
+      }
+    }
+    // Half a picture is 1, and a tenth of it stays free.
+    expect(cut).toEqual([])
+  }, 60_000)
+
+  // The stand moves the animal's world. A buck there once took the ground for eleven metres over its head, held its
+  // mouth up to it and threw its face round from one frame to the next.
+  it.each(ANIMALS.filter(animal => animal.id === 'deer-buck'))('$name grazes with its mouth and its feet on the ground of its own world', animal => {
+    const model = standAnimal(animal)
+    stood.push(model)
+    const { sampler } = groundOf(animal.world)
+    const [pose] = model.choices!()
+    expect(pose.options.map(each => each.value)).toContain('grazing')
+    pose.set('grazing')
+    const root = model.object.getObjectByName(animal.body)!, head = root.getObjectByName('Poll')!, bones = new Set<THREE.Object3D>()
+    head.traverse(bone => bones.add(bone))
+    let world: THREE.Object3D = root
+    while (world.parent && world.parent.parent?.parent !== model.object) world = world.parent
+    const at = new THREE.Vector3()
+    for (let frame = 0; frame < 120; frame++) {
+      model.update!(1 / 60)
+      if (frame % 15) continue
+      model.object.updateMatrixWorld(true)
+      const into = world.matrixWorld.clone().invert()
+      let mouth = Infinity, foot = Infinity
+      model.object.traverse(node => {
+        const mesh = node as THREE.SkinnedMesh
+        if (!mesh.isSkinnedMesh || !seen(mesh) || !mesh.name.startsWith(`${animal.body}, `)) return
+        const placed = skinPlacer(mesh, into), { skinIndex } = mesh.geometry.attributes
+        for (let i = 0; i < skinIndex.count; i++) {
+          placed(i, at)
+          const over = at.y - sampler.heightAt(at.x, at.z)
+          if (bones.has(mesh.skeleton.bones[skinIndex.getX(i)])) mouth = Math.min(mouth, over)
+          else foot = Math.min(foot, over)
+        }
+      })
+      expect(Math.abs(foot), `a hoof, frame ${frame}`).toBeLessThan(.06)
+      expect(Math.abs(mouth), `the mouth, frame ${frame}`).toBeLessThan(.1)
+    }
+  })
+})

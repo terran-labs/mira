@@ -10,7 +10,7 @@ function creature(id: 'manta' | 'jelly', label: string): Exhibit {
   return {
     id,
     label,
-    category: 'Creatures',
+    category: 'NPCs',
     parameters: [waterAbyssalGlow.def.id],
     build(look) {
       const object = new Scene()
@@ -44,7 +44,7 @@ function sharkBesideManta(id: string, label: string, daylight: number): Exhibit 
   return {
     id,
     label,
-    category: 'Creatures',
+    category: 'NPCs',
     parameters: [waterAbyssalGlow.def.id, whaleSharkGlow.def.id],
     build(look) {
       const object = new Scene()

@@ -122,6 +122,7 @@ select,summary,.bench input[type=number],.bench button {
 }
 option { color:#29251e;background:#faf5e9 }
 .check { display:flex;align-items:center;gap:6px;min-height:34px;font-size:.87rem }
+#choices { display:contents }
 input { accent-color:#ad874c }
 details { margin-left:auto;position:relative }
 #parameters,.bench,.view-bar,.flight-help,figcaption {
@@ -130,21 +131,14 @@ details { margin-left:auto;position:relative }
 #parameters { position:absolute;right:0;top:100%;padding:16px;width:min(320px,80vw);z-index:3;max-height:55vh;overflow:auto }
 #parameters label { margin:7px 0 }
 #state { margin:10px 0;color:var(--stage-muted) }
+#moves { margin:10px 2px 0;font-size:.95rem }
+#moves:empty { display:none }
 #grid { display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px }
-figure { position:relative;margin:0;overflow:hidden;border-radius:12px;background:#ece3cf;aspect-ratio:2.05 }
+figure { position:relative;margin:0;overflow:hidden;border-radius:12px;background:#70777e;aspect-ratio:2.05 }
 figure canvas,.landscape canvas { width:100%;height:100%;display:block;touch-action:none;cursor:grab }
 figcaption { position:absolute;left:12px;bottom:9px;padding:4px 10px;font-size:.8rem }
 #grid.single { grid-template-columns:1fr }
 #grid.single figure { height:67svh;aspect-ratio:auto }
-#npc-panel { max-width:950px;margin:0 auto }
-#npc-panel .toolbar { justify-content:space-between;align-items:center }
-#npc-panel h2 { margin:0;font-size:clamp(1.2rem,3vw,1.7rem) }
-.npc-controls { display:flex;align-items:end;flex-wrap:wrap;gap:8px 14px }
-.npc-controls input { width:clamp(110px,17vw,145px);min-height:32px;margin:0 }
-.npc-actions { display:flex;gap:6px }
-.npc-actions button { min-height:34px;padding:5px 9px;border:1px solid #85776388;color:inherit;background:#ffffff14;border-radius:7px }
-.npc-stage figure { height:clamp(230px,58svh,590px);aspect-ratio:auto }
-.npc-status { color:var(--stage-muted) }
 #planet-panel,#atmosphere-panel,#splash-panel,#space-bases-panel { display:grid;grid-template-columns:minmax(0,1fr) clamp(255px,22vw,340px);gap:14px;align-items:start }
 #atmosphere-panel { grid-template-columns:minmax(0,1fr) clamp(300px,27vw,390px) }
 #audio-panel { display:grid;grid-template-columns:minmax(0,1fr) clamp(285px,26vw,380px);gap:14px;align-items:start;max-width:1370px;margin:0 auto }
