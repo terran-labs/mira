@@ -38,6 +38,24 @@ export const terrainPbrRocks = defineParam({
   step: 1,
 })
 
+/**
+ * How many samples one read of a ground pack may take where the ground is seen at a low angle (#926).
+ * 0 follows the device: 4 on phones, 8 on desktops. Read when a pack loads, so a change shows on the
+ * next world entry and builds no shader.
+ */
+export const packAnisotropy = defineParam({
+  group: 'Graphics',
+  scope: 'client',
+  id: 'gfx.packAnisotropy',
+  label: 'Ground photographs: samples at a low angle, on the next world entry (0 by device)',
+  default: 0,
+  min: 0,
+  max: 16,
+  step: 1,
+})
+const packSamples = (tier: 'mobile' | 'desktop'): number =>
+  packAnisotropy.value >= 1 ? Math.round(packAnisotropy.value) : tier === 'mobile' ? 4 : 8
+
 // The registry of packs and the worlds they belong to is data in pbrTerrainPackRegistry.ts (#926).
 // Alpine's names for the four roles every pack fills (wall rock, loose rock, shore or bed,
 // ground cover): layers 0..3 albedo, 4..7 normal and roughness.
@@ -102,6 +120,7 @@ export interface TerrainPbrPackStats {
   layers: number
   levels: number
   format: number
+  anisotropy: number
   error?: string
 }
 
@@ -296,6 +315,7 @@ export function ensureTerrainPbrPackLoaded(packId: TerrainPbrPackId = 'alpine'):
     layers: 0,
     levels: 0,
     format: 0,
+    anisotropy: packSamples(tier),
   }
   rt.stats = stats
   ;(globalThis as Record<string, unknown>).__miraPbrRocksStats = stats
@@ -310,6 +330,7 @@ export function ensureTerrainPbrPackLoaded(packId: TerrainPbrPackId = 'alpine'):
       const { fetchAndTranscodeTerrainPack } = await import('./pbrTerrainPackLoad')
       const res = await fetchAndTranscodeTerrainPack(packId, tier, renderer)
       const tex = res.texture
+      tex.anisotropy = stats.anisotropy
       stats.url = res.url
       stats.wireBytes = res.wireBytes
       stats.fetchMs = res.fetchMs

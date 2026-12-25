@@ -86,7 +86,6 @@ export async function fetchAndTranscodeTerrainPack(
   texture.wrapS = texture.wrapT = THREE.RepeatWrapping
   texture.magFilter = THREE.LinearFilter
   texture.minFilter = THREE.LinearMipmapLinearFilter
-  texture.anisotropy = tier === 'mobile' ? 4 : 8
   texture.colorSpace = THREE.NoColorSpace
   texture.needsUpdate = true
   return {

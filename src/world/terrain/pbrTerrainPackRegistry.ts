@@ -119,8 +119,8 @@ export const TERRAIN_PBR_PACKS: Readonly<Record<TerrainPbrPackId, TerrainPbrPack
       look: {
         // Printed by tools/terrain-pack-build.mjs for the desktop file, 24 December 2026.
         mean: [[0.406, 0.344, 0.276], [0.175, 0.131, 0.079], [0.230, 0.175, 0.109], [0.327, 0.240, 0.105]],
-        // Pale coral rock, a rubble bank, warm white sand and leafy turf, beside the look's palette (palettes.ts).
         wallRoughness: 0.814,
+        // Pale coral rock, a rubble bank, warm white sand and leafy turf, beside the look's palette (palettes.ts).
         colour: [[0.44, 0.4, 0.32], [0.27, 0.235, 0.165], [0.52, 0.45, 0.33], [0.12, 0.155, 0.045]],
         // The cliff keeps the generated rock's colour and beds, the turf the generated green.
         share: [0, 0.8, 0.6, 0],

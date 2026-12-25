@@ -29,7 +29,10 @@
  *  - The clock and sky: sun.dayLength 0 and the scene's time of day.
  *  - The level: the governor is off (quality.setAuto(false)) and each level is set directly.
  *  - The pose: before every block the player is teleported to the planet's first spawn pad at
- *    the scene's heading and left to settle for a second of simulation.
+ *    the scene's heading and left to settle for a second of simulation. A scene with a `view`
+ *    then holds the camera still at that eye and target.
+ *  - The ground: a world with a ground pack is measured only once the pack is in place, and each
+ *    row names the ground it was drawn with.
  *  - The motion: a driver system runs first in every physics step and writes the player's input
  *    from a fixed plan keyed on the step number (throttle and a slow weave for drive scenes,
  *    nothing for parked ones). Vehicles copy the input each step (Vehicle.fixedUpdate), so the
@@ -94,6 +97,10 @@ export const SCENES = {
   // The yardstick for the grove: the same world's densest fir and hemlock wood as v26.12.2408 plants it,
   // found from the planted trees (46 within 80 m ahead). Read it on a build from before #1044.
   'alpine-firwood': { planet: 'alpine', seed: 894493, world: 'alpine.894493~terrain.alpineRevision=2', place: [-540, -100], motion: 'parked', bots: 0, heading: Math.PI, timeOfDay: 10.5, note: 'Alpine 894493, parked in the densest fir and hemlock wood, trees across the frame: what a forest already costs.' },
+  // A `view` holds the camera at [eye, target, field of view] while the car waits on the first pad. #926:
+  // the ground shader on its own, on a cliff across the frame and on sand at a low angle.
+  'tropic-wall': { planet: 'archipelago', seed: 7, world: 'archipelago.7', view: [[-82.53, 78.7, -354.14], [-90, 99.86, -378], 58], motion: 'parked', bots: 0, heading: 0, timeOfDay: 14.5, note: 'Archipelago 7, the camera under a tall cliff that runs across the frame.' },
+  'tropic-beach': { planet: 'archipelago', seed: 7, world: 'archipelago.7', view: [[409.2, 2.2, -249.87], [416.74, 0.05, -255.11], 62], motion: 'parked', bots: 0, heading: 0, timeOfDay: 10.5, note: 'Archipelago 7, the camera at eye height on a beach beside the water.' },
   'archipelago-drive': { planet: 'archipelago', seed: 1, motion: 'drive', bots: 0, heading: 0, timeOfDay: 16.5, note: 'Archipelago seed 1: the drive scene over a water-heavy planet.' },
   'volcanic-drive': { planet: 'volcanic', seed: 1, motion: 'drive', bots: 0, heading: 0, timeOfDay: 16.5, note: 'Volcanic seed 1: lava, glow and particles.' },
 }
@@ -705,6 +712,18 @@ async function rigCrowd(scene) {
   return S.bots.vehicles.length
 }
 
+/** Wait for the world's ground pack, so no arm is measured on the ground it wears while loading. Says which ground it is. */
+async function rigGround() {
+  const pack = () => window.__miraPbrRocksStats, t0 = performance.now()
+  while (pack() && !pack().ready && !pack().failed) {
+    if (performance.now() - t0 > 120000) throw new Error(`the ${pack().packId} ground pack had not arrived after 120 s`)
+    await new Promise(r => setTimeout(r, 200))
+  }
+  const p = pack()
+  if (p?.failed) throw new Error(`the ${p.packId} ground pack failed to load: ${p.error}`)
+  return p ? `${p.packId} pack, ${p.width} px${p.anisotropy ? `, ${p.anisotropy}x anisotropic` : ''}` : 'generated'
+}
+
 /** Set a level directly and wait until it is in force and the frames are steady again. */
 async function rigLevel(level) {
   const S = window.mira, q = S.game.quality, rig = window.__rig
@@ -734,6 +753,13 @@ async function rigBlock(scene) {
   const pad = S.terrain.spawnPoint(0).position.clone()
   if (scene.place) pad.set(scene.place[0], 0, scene.place[1])
   S.player.teleport(pad.clone().setY(S.terrain.heightAt(pad.x, pad.z) + 1), scene.heading)
+  if (scene.view) {
+    const [eye, target, fov] = scene.view, V = g.camera.position.constructor
+    S.camera.setCinematicPose(new V(...eye), new V(...target), fov)
+    // The camera eases to a pose; start there, so every block draws the same still view.
+    const shot = S.camera.cinematic
+    g.camera.position.copy(shot.position); shot.look.copy(shot.target); g.camera.fov = fov
+  }
   d.plan = scene.motion === 'drive'
     ? k => k < settle ? [0, 0] : [weave * Math.sin(2 * Math.PI * (k - settle) / period), 1]
     : () => [0, 0]
@@ -1033,6 +1059,8 @@ async function main() {
         if (scene.bots) info.bots = await page.evaluate(rigCrowd, scene)
         for (const level of levels) {
           const lv = await page.evaluate(rigLevel, level)
+          lv.ground = await page.evaluate(rigGround)
+          console.log(`${arm.name} L${level} ground: ${lv.ground}`)
           await body(page, { ...info, ...lv, level })
         }
         if (errors.length) console.log('page errors:', errors.slice(0, 3).join(' | '))
