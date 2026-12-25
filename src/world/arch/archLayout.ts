@@ -19,7 +19,8 @@
  *  - no crest between the landing and the plinth, so the whole arch stands in view from its own
  *    approach, and an outlook behind it: hills, cliffs or open sea standing over the horizon on
  *    the side away from the landing, because that is the way a driver comes out (`archExitPose`)
- *    and the picture the arch gives every other world of this one. Where that view is poor
+ *    and the picture the arch gives every other world of this one. Hills are a view as long as sky
+ *    stands over them in the opening: a cliff that fills it from edge to edge is a wall. Where that view is poor
  *    straight on, the arch may stand turned a little from the landing to face a better one
  *    (`TURNS`). It is never turned right round: the door pairs front with back, so what one
  *    world's arrivals would gain, drivers leaving it would lose on every other world;
@@ -45,7 +46,7 @@ import { isLandlocked } from '../terrain/settings'
 import { materializationPointOf } from '../terrain/spawn'
 import { ARCH_APPROACH, ARCH_FOOTPRINT_RADIUS, ARCH_RUNOUT, archFootprintRadiusFor } from './archClearing'
 import {
-  ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH, ARCH_OPENING_HEIGHT, ARCH_RAMP_MAX_LENGTH, ARCH_RAMP_SLOPE,
+  ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH, ARCH_OPENING_HEIGHT, ARCH_RAMP_MAX_LENGTH, ARCH_RAMP_SLOPE, ARCH_RING_CENTRE, ARCH_RING_RADIUS,
   archCausewayFoot, type ArchSite,
 } from './contract'
 
@@ -136,6 +137,18 @@ const OUTLOOK_FROM = 64, OUTLOOK_TO = 960, OUTLOOK_STEP = 32
 const OUTLOOK_FULL = 0.12
 /** What open sea in sight counts for on a sight line with no hill over it. */
 const OUTLOOK_SEA = 0.6
+/**
+ * How a sight line crosses the opening for a driver on the way in: from OUTLOOK_BACK metres in front, or as near as brings
+ * it in OUTLOOK_ACROSS metres off the middle. `top` is the ring's height over the deck there. Of that height
+ * OUTLOOK_SKY has to be sky for a full view, and a line with no sky at all is worth nothing.
+ */
+const OUTLOOK_BACK = 60, OUTLOOK_ACROSS = 11, OUTLOOK_SKY = 0.4
+/** Land from here on out can stand in the opening, metres: just past the ramp. */
+const OUTLOOK_NEAR = 32
+const OUTLOOK_THROUGH = OUTLOOK_FAN.map(k => {
+  const back = Math.min(OUTLOOK_BACK, OUTLOOK_ACROSS / Math.max(Math.abs(k), 1e-6)), across = back * Math.abs(k)
+  return { k, back, top: ARCH_RING_CENTRE + Math.sqrt(ARCH_RING_RADIUS * ARCH_RING_RADIUS - across * across) }
+})
 /** The round planet's radius over the tile's side at the default roundness (curve.ts): 1 / (2 sqrt(pi) 0.75). */
 const PLANET_SHARE = 0.37613
 /** How far level ground drops below a level sight line, per metre squared. */
@@ -455,29 +468,36 @@ function crestOver(g: ArchGround, x: number, z: number, nx: number, nz: number, 
 /**
  * What stands over the horizon from the arch along (nx, nz), 0 to 1, on the round planet as it is drawn. An
  * arch on a bare rise looks out on sky: on a world this small, level ground is under the horizon
- * within a hundred metres. Gives up with -1 once it cannot reach `least`: most places look out on
- * nothing, and one or two sight lines say so.
+ * within a hundred metres. What stands so high that no sky is left over it in the opening counts for nothing.
+ * Gives up with -1 once it cannot reach `least`: most places look out on nothing, and one or two sight lines say so.
+ * `sky` asks for the share of the opening's height that is sky instead, as the mean of the lines.
  */
-function outlookFrom(g: ArchGround, x: number, z: number, nx: number, nz: number, sill: number, least = 0): number {
+function outlookFrom(g: ArchGround, x: number, z: number, nx: number, nz: number, sill: number, least = 0, sky = false): number {
   const rx = -nz, rz = nx, eye = sill + APPROACH_EYE
   const fall = planetFall(g.size)
   // The bare horizon's own dip, from this eye over ground at the sill: rise per metre.
   const bare = -2 * Math.sqrt(APPROACH_EYE * fall)
   let sum = 0, left = OUTLOOK_FAN.length
-  for (const k of OUTLOOK_FAN) {
+  for (const { k, back, top } of OUTLOOK_THROUGH) {
     const inv = 1 / Math.sqrt(1 + k * k)
     const dx = (nx + rx * k) * inv, dz = (nz + rz * k) * inv
-    let skyline = bare, sea = false
-    for (let d = OUTLOOK_FROM; d <= OUTLOOK_TO; d += OUTLOOK_STEP) {
+    // `wall` is the skyline as the driver sees it, from `back` metres in front of the opening.
+    let skyline = bare, sea = false, wall = bare
+    for (let d = OUTLOOK_NEAR; d <= OUTLOOK_TO; d += OUTLOOK_STEP) {
       const px = x + dx * d, pz = z + dz * d
       const liquid = g.liquidAt(px, pz)
       const wet = liquid > -Infinity
-      const rise = ((wet ? liquid : g.heightAt(px, pz)) - eye - d * d * fall) / d
+      const over = (wet ? liquid : g.heightAt(px, pz)) - eye, far = d + back
+      const seen = (over - far * far * fall) / far
+      if (seen > wall) wall = seen
+      if (d < OUTLOOK_FROM) continue
+      const rise = (over - d * d * fall) / d
       // Sea in sight: its surface is not behind anything nearer.
       if (wet && rise >= skyline - 0.01) sea = true
       if (rise > skyline) skyline = rise
     }
-    sum += Math.max(sea ? OUTLOOK_SEA : 0, Math.min(1, (skyline - bare) / OUTLOOK_FULL))
+    const open = Math.max(0, Math.min(1, 1 - (APPROACH_EYE + wall * back) / top))
+    sum += sky ? open : Math.max(sea ? OUTLOOK_SEA : 0, Math.min(1, (skyline - bare) / OUTLOOK_FULL)) * Math.min(1, open / OUTLOOK_SKY)
     left--
     if (sum + left < least * OUTLOOK_FAN.length) return -1
   }
@@ -799,4 +819,10 @@ export function archSillY(site: ArchSite): number {
 export function archHeading(site: ArchSite): number {
   // Driving in is against n. Heading h faces (-sin h, -cos h).
   return Math.atan2(site.pose.n[0], site.pose.n[2])
+}
+
+/** Share of the ring's opening that is sky for a driver on the way in, 0 to 1: on the side the picture shows (`front`), or on the way back. */
+export function archOpeningSky(ground: ArchGround, site: ArchSite, front = true): number {
+  const { p, n } = site.pose, way = front ? -1 : 1
+  return outlookFrom(ground, p[0], p[2], n[0] * way, n[2] * way, archSillY(site), 0, true)
 }
