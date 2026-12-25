@@ -96,7 +96,7 @@ async function marsh(seed: number) {
   const waft = () => cast.whereabouts('waft', 1_800_000_000)
   /** Where somebody who joins now finds them. */
   const joined = () => { const other = createCast(context())!, at = other.whereabouts('waft', 1_800_000_000); other.dispose(); return at }
-  return { size, sampler, grottos, make, shape, stands, home, lay, joined, stays: () => cast.living.find(one => one.family.id === 'waft')!.member.stays!(context(), () => true), waft }
+  return { size, sampler, grottos, make, shape, stands, home, lay, joined, stays: () => cast.living.find(one => one.family.id === 'waft')!.member.stays!(context(), () => true, () => true), waft }
 }
 
 const stroke = (t: number, x: number, z: number, r: number, a: number, size: number) => ({ sculpt: [{ t, x: wrapCoord(x, size), z: wrapCoord(z, size), r, a }] }) as unknown as GenerateOptions

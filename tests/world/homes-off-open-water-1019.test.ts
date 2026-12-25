@@ -17,6 +17,7 @@ import { planResidents } from '../../src/world/creatures/glacialFauna/residents'
 import { meetFind, planWay, planWhereabouts, type MeetGround } from '../../src/world/creatures/meet'
 import { applyPlanet } from '../../src/world/planets'
 import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
+import { NotingSampler } from '../../src/world/terrain/groundTiles'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { emptyLeadPlan, iceTopAt, leadEdgeAt, leadPlanOf, LEAD_WATER_EPS, nearestLead, RAGGED_AMP } from '../../src/world/terrain/seaLeads'
@@ -224,6 +225,11 @@ it('walks the bears round a crack that opens on their way, the same for whoever 
     for (let i = 0; i < path.n; i++, walked++) expect(leadEdgeAt(opened, path.x[i], path.z[i])).toBeGreaterThan(spec.species.radius * spec.scale)
   }
   expect(walked, 'the bears still walk').toBeGreaterThan(0)
+  // Somebody shaping land far off meanwhile (#542): the rounds they had are taken over, but none whose crack has moved.
+  const walks = (of: typeof after) => [...of.yetiPlan.groups, ...of.bearPlan.groups].map(({ stops, members }) => ({ stops, ways: members.map(m => m.legs.map(({ path }) => [path.x, path.z])) }))
+  const noting = new NotingSampler(data), had = planResidents(data, noting, 1, undefined, undefined, plants, solid)
+  expect(had.found.rounds.size, 'rounds to take over').toBeGreaterThan(0)
+  expect(walks(planResidents(data, noting, 1, undefined, undefined, plants, opened, { plans: had, untouched: () => true }))).toEqual(walks(after))
   // The camp is on land and does not move for it.
   expect(after.gathering).toEqual(before.gathering)
   // A crack no bear could reach makes nobody plan again.

@@ -30,7 +30,7 @@ import { plantMarsRocks } from '../../src/world/terrain/marsRockLayout'
 import { plantGlacialErratics } from '../../src/world/terrain/MarsRocks'
 import { plantAlpineOutcroppings } from '../../src/world/terrain/outcropRecipes'
 import { plantShoreBoulders } from '../../src/world/terrain/shoreBoulderLayout'
-import { composeBands } from '../../src/world/terrain/alpineCliffs/bands'
+import { planBands } from '../../src/world/terrain/alpineCliffs/bands'
 import { plantKnobAprons } from '../../src/world/terrain/alpineCliffs/meadow'
 import { plantTalus } from '../../src/world/terrain/graniteBoulders/talus'
 import { someOf } from '../../src/world/terrain/madeGround'
@@ -59,7 +59,7 @@ function planted(data: TerrainData): Named {
   const bed = buildSeabedLifeLayout(data, sea, 1, false, true)
   const tropic = buildTropicFloraLayout(data, sea)
   const erratics = plantGlacialErratics(data, s), outcrops = plantAlpineOutcroppings(data, s)
-  const cliffs = outcrops.length ? composeBands(s, outcrops) : []
+  const { standing: cliffs, planned } = outcrops.length ? planBands(s, outcrops) : { standing: [], planned: [] }
   const lake = buildLakeFloorLayout(data, s), herds = faunaFrameOf(data, s)
   // The banks as volcanics.ts lists them: every river, then the pools.
   const cell = (v: number) => Math.min(data.resolution - 1, Math.max(0, Math.round((wrapCoord(v, data.size) + data.size / 2) / data.cell)))
@@ -83,7 +83,7 @@ function planted(data: TerrainData): Named {
     'space crabs': buildSpaceCrabLayout(data, sea, 1).map(c => ({ ...c, x: c.homeX, z: c.homeZ })),
     'mars rocks': plantMarsRocks(data, s),
     'glacial boulders': erratics,
-    outcrops, cliffs, talus: cliffs.length ? plantTalus(data, s, someOf(cliffs, c => !c.variant)) : [],
+    outcrops, cliffs, talus: cliffs.length ? plantTalus(data, s, planned) : [],
     'knob scree': plantKnobAprons(data, s, someOf(cliffs, c => !!c.variant)),
     'shore stones': plantShoreBoulders(data, s, erratics),
     'lake logs': lake.logs.map(l => ({ x: l.start.x, y: l.start.y, z: l.start.z, yaw: l.roll, scale: l.length, kind: l.kind })),

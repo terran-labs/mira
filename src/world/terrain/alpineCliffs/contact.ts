@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu'
 import { Fn, attribute, float, storage, vec4 } from 'three/tsl'
-import { cachedCavity, sampleCavity } from '../cavity'
+import { cachedShade, sampleCavity } from '../cavity'
 import type { GroundNode } from '../material'
 import type { HeightSampler } from '../sampler'
 import type { TerrainOutcropping } from '../TerrainOutcroppings'
@@ -17,7 +17,7 @@ const REBAKE_STEP = 8
 export function bakeContacts(sampler: HeightSampler, sites: TerrainOutcropping[], shell: THREE.BufferGeometry,
   target: Float32Array, variantShell?: THREE.BufferGeometry, first = 0): void {
   const { data } = sampler
-  const field = cachedCavity(data)
+  const field = cachedShade(data)
   const ao = { ...field, cavity: field.ao }
   const d = data.cell
   const wallPos = shell.getAttribute('position')
@@ -41,6 +41,31 @@ export function bakeContacts(sampler: HeightSampler, sites: TerrainOutcropping[]
       target[k + 1] = (h(x + d, z) - h(x - d, z)) / (2 * d)
       target[k + 2] = (h(x, z + d) - h(x, z - d)) / (2 * d)
       target[k + 3] = sampleCavity(ao, data.size, d, x, z)
+    }
+  }
+}
+
+/**
+ * Only the baked shade of `bakeContacts`, when that alone has changed (weather/skyReach.ts): no height is worked out
+ * again. Baked to one side, a piece a step; the returned commit puts it into `target`, each at the place that is its own
+ * there: after a brush stroke the pieces no longer lie in the table in the order they are listed.
+ */
+export function* bakeContactShade(sampler: HeightSampler, sites: readonly TerrainOutcropping[], shell: THREE.BufferGeometry, target: Float32Array, variantShell?: THREE.BufferGeometry): Generator<void, () => void> {
+  const { data } = sampler, field = cachedShade(data), ao = { ...field, cavity: field.ao }
+  const wallPos = shell.getAttribute('position'), knobPos = variantShell?.getAttribute('position') ?? wallPos
+  const shade = new Float32Array(sites.length * CONTACT_STRIDE)
+  for (let i = 0; i < sites.length; i++) {
+    const it = sites[i], c = Math.cos(it.yaw), s = Math.sin(it.yaw), start = i * CONTACT_STRIDE, pos = it.variant ? knobPos : wallPos
+    for (let j = 0; j < pos.count; j++) {
+      const u = pos.getX(j) * it.sx, v = pos.getZ(j) * it.sz
+      shade[start + j] = sampleCavity(ao, data.size, data.cell, it.x + c * u + s * v, it.z - s * u + c * v)
+    }
+    yield
+  }
+  return () => {
+    for (let i = 0; i < sites.length; i++) {
+      const from = i * CONTACT_STRIDE, to = sites[i].ground?.x ?? from
+      for (let j = 0; j < CONTACT_STRIDE; j++) target[(to + j) * 4 + 3] = shade[from + j]
     }
   }
 }
@@ -85,6 +110,14 @@ export function contactTable(p: GroundNode) {
         owed[i].ground!.x = place++ * CONTACT_STRIDE
       }
       if (owed.length) buffer.needsUpdate = true
+    },
+    *bakeShade(sampler: HeightSampler, sites: readonly TerrainOutcropping[], shell: THREE.BufferGeometry, variantShell?: THREE.BufferGeometry): Generator<void, () => void> {
+      const put = yield* bakeContactShade(sampler, sites, shell, buffer.array as Float32Array, variantShell)
+      return () => {
+        put()
+        buffer.addUpdateRange(0, buffer.array.length)
+        buffer.needsUpdate = true
+      }
     },
   }
 }

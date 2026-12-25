@@ -124,6 +124,21 @@ describe('materialize hold in networking', () => {
     expect(arrivalStart.mock.calls).toEqual([[[], false], [[{ x: 1, y: 2, z: 3, human: true }], true]])
   })
 
+  it("puts a friend at the pad, among the pad's own places, when a link's animal has no room for one more (#1065)", () => {
+    const { net } = fixture(), at = (x: number) => ({ position: { x, y: 2, z: 3, clone: () => ({ x, y: 2, z: 3 }) }, heading: 0 }), pad = at(50)
+    const place = vi.fn((_pad: unknown, _occupants: unknown[]) => ({ x: 1, y: 2, z: 3 }))
+    Object.assign(net, {
+      arrivalSpawnNeeded: true, pendingPadStack: null, players: new Map([1, 2].map(id => [id, { id }])),
+      ctx: { ...net.ctx, terrain: { materializationPoint: () => pad }, restoreArrivalPose: () => false, onFreshArrival: () => {}, arrivalStart: (_others: unknown, again?: boolean) => again ? null : { ...at(1), beside: [{ x: 8, z: 3 }] } },
+      placePlayerAtMaterialization: place, spawnRemote: () => ({ push: () => {} }),
+    })
+    net.placeArrivalAfterWelcome()
+    const input = { x: 0, y: 0, z: 0, w: 0, brakes: false, special: false, fire: false }
+    net.onState(encodeState({ id: 2, t: 1, p: [1, 2, 3], q: [0, 0, 0, 1], v: [0, 0, 0], w: [0, 0, 0], input }).buffer)
+    expect(place.mock.calls.at(-1)![0]).toBe(pad)
+    expect(net.besideStart).toBeUndefined()
+  })
+
   it('stops waiting for someone who never says where they are', () => {
     const { net } = fixture()
     let clock = 1000
