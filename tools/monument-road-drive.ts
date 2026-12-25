@@ -22,6 +22,12 @@
  *   npx tsx tools/monument-road-drive.ts --pace walk           walk, normal or both
  *   npx tsx tools/monument-road-drive.ts --set=terrain.alpineGeomorph:2
  *   npx tsx tools/monument-road-drive.ts --road                the monument road alone, from its junction
+ *   npx tsx tools/monument-road-drive.ts --summit-turn volcanic.17,obsidian.17
+ *
+ * --summit-turn drives another thing: the last 120 m of each named world's summit road to its end,
+ * round, and 100 m back down, by the tight creep turn and by backing up, turning each way. On a
+ * summit with no built turnaround the road's own level strip (9.5 m each side of its centreline)
+ * is all there is to turn on, and the furthest wheel from the centreline says if it was enough.
  */
 import { params, worldGravity } from '../shared/params'
 import { initPhysics } from '../src/core/physics'
@@ -29,7 +35,8 @@ import { applyPlanet } from '../src/world/planets'
 import { generateTerrain } from '../src/world/terrain/generate'
 import { HeightSampler, sealSeam } from '../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../src/world/terrain/settings'
-import { driveLine, normalPace, walkingPace, wayByRoad } from '../tests/vehicles2/roadDrive'
+import { ROAD_FLAT_HALF } from '../src/world/terrain/roadConstants'
+import { driveLine, lengths, normalPace, turnAtRoadEnd, walkingPace, wayByRoad } from '../tests/vehicles2/roadDrive'
 
 const arg = (name: string) => { const i = process.argv.indexOf(name); return i < 0 ? undefined : process.argv[i + 1] }
 const flag = (name: string) => process.argv.includes(name)
@@ -39,6 +46,35 @@ const sets = (process.argv.find(a => a.startsWith('--set='))?.slice(6) ?? '').sp
   .map(kv => { const [id, v] = kv.split(':'); return [id, Number(v)] as const })
 const which = arg('--pace') ?? 'both'
 await initPhysics()
+const summits = arg('--summit-turn')?.split(',')
+if (summits) {
+  let bad = false
+  for (const world of summits) {
+    const [kind, seed] = world.split('.')
+    applyPlanet(kind, Number(seed), { nameSeed: 0, fresh: true })
+    for (const [id, value] of sets) params.set(id, value)
+    const data = generateTerrain(Number(seed), currentTerrainSettings())
+    sealSeam(data)
+    const climb = data.roads.find(r => r.kind === 'volcano')
+    if (!climb) { console.log(`${world}: no summit road`); bad = true; continue }
+    // The climb, and on a classic top the spur that carries it along the rim.
+    const top = climb.points[climb.points.length - 1]
+    const spur = data.roads.find(r => r.kind === 'rim' && !r.closed && Math.hypot(r.points[0].x - top.x, r.points[0].z - top.z) < 12)
+    const way = [...climb.points, ...(spur ? spur.points.slice(1) : [])], at = lengths(way)
+    const line = way.slice(at.findIndex(d => d >= at[at.length - 1] - 120))
+    const end = line[line.length - 1]
+    console.log(`${world}: summit ${data.roadSummit?.where ?? 'none'}, ${spur ? `the climb and its ${lengths(spur.points)[spur.points.length - 1].toFixed(0)} m spur` : 'the climb alone'}, ending at x ${end.x.toFixed(0)} z ${end.z.toFixed(0)}`)
+    for (const how of ['creep', 'backing'] as const) for (const side of [1, -1] as const) {
+      const d = turnAtRoadEnd(data, new HeightSampler(data), line, worldGravity.value, how, side, 100)
+      const kept = Math.max(d.turnOff, d.backOff) <= ROAD_FLAT_HALF
+      const good = d.returned && !d.flipped && kept
+      if (!good) bad = true
+      console.log(`  ${how}, first to the ${side === 1 ? 'right' : 'left'}: ${good ? 'TURNED and drove 100 m back' : `FAILED (${d.flipped ? 'flipped' : !d.reached ? 'did not reach the end' : !d.turned ? 'did not turn' : !d.returned ? 'did not get back down' : 'left the level strip'}${d.why ? ': ' + d.why : ''})`}; turn ${d.turnSeconds.toFixed(1)} s in ${d.legs} leg${d.legs > 1 ? 's' : ''};`
+        + ` furthest wheel from the centreline ${d.turnOff.toFixed(1)} m turning, ${d.backOff.toFixed(1)} m driving back, of ${ROAD_FLAT_HALF} m level; longest air ${d.air.toFixed(2)} s; most lean ${d.lean.toFixed(0)} deg`)
+    }
+  }
+  process.exit(bad ? 1 : 0)
+}
 interface Row { ground: string; pace: string; worlds: number; reached: number; stopped: number; flipped: number; noRoad: number; meanRouteM: number; meanSeconds: number; meanSpeed: number; longestAirS: number; furthestOffM: number }
 const ground = sets.length ? sets.map(([id, v]) => `${id} ${v}`).join(', ') : 'alpine'
 const paces = ([['walk', 'walking pace', walkingPace()], ['normal', 'a normal speed', normalPace()]] as const).filter(([key]) => which === 'both' || which === key)

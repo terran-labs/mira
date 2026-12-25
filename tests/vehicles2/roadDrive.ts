@@ -30,6 +30,7 @@ import { buggySpeed } from '../../src/vehicles/buggyParams'
 import { BUGGY_TOP_PER_SPEED } from '../../src/vehicles/lava'
 import { createTerrainCollider } from '../../src/world/terrain/collider'
 import type { TerrainData } from '../../src/world/terrain/generate'
+import { distanceToPolyline } from '../../src/world/terrain/raster'
 import type { HeightSampler } from '../../src/world/terrain/sampler'
 import { harness } from './harness'
 
@@ -78,14 +79,8 @@ export function lengths(line: readonly Point[]): number[] {
   return out
 }
 
-/**
- * Drive the line from its first point to its last, holding the speed below `pace` (m/s).
- * `ground` reads the same world's height field. The drive is given up where the vehicle makes no
- * two metres of the line in eight seconds, or flips, or has had three times the line's time at
- * that pace.
- */
-export function driveLine(data: TerrainData, ground: HeightSampler, line: readonly Point[], pace: number, gravity: number): Drive {
-  const at = lengths(line), length = at[at.length - 1]
+/** The Buggy settled at the first point of a line on a world's own collider, facing along the line. */
+function onLine(data: TerrainData, ground: HeightSampler, line: readonly Point[], gravity: number) {
   const h = harness(gravity, false)
   createTerrainCollider(h.world, data, line[0].x, line[0].z)
   const terrain = h.terrain as unknown as Record<string, unknown>
@@ -107,6 +102,19 @@ export function driveLine(data: TerrainData, ground: HeightSampler, line: readon
   const f0 = fwd()
   v.teleport(start, Math.atan2(next.x - first.x, next.z - first.z) - Math.atan2(f0.x, f0.z))
   h.step(v, 50) // settle on the suspension
+  return { h, v, input, game, fwd }
+}
+
+/**
+ * Drive the line from its first point to its last, holding the speed below `pace` (m/s).
+ * `ground` reads the same world's height field. The drive is given up where the vehicle makes no
+ * two metres of the line in eight seconds, or flips, or has had three times the line's time at
+ * that pace.
+ */
+export function driveLine(data: TerrainData, ground: HeightSampler, line: readonly Point[], pace: number, gravity: number): Drive {
+  const at = lengths(line), length = at[at.length - 1]
+  const { h, v, input, game, fwd } = onLine(data, ground, line, gravity)
+  const first = line[0]
 
   /** The point `s` metres along the line, from the segment `from` on. */
   const pointAt = (s: number, from: number): Point => {
@@ -165,6 +173,115 @@ export function driveLine(data: TerrainData, ground: HeightSampler, line: readon
   if (!out.reached && !out.why) out.why = 'ran out of time'
   h.world.free()
   return out
+}
+
+export interface TurnRound {
+  /** It came to the road's end, faced back the way it came, and drove `back` metres down again. */
+  reached: boolean
+  turned: boolean
+  returned: boolean
+  flipped: boolean
+  /** Simulated seconds turning round, and how many times it changed direction to do it. */
+  turnSeconds: number
+  legs: number
+  /** The furthest any wheel stood from the road's centreline while turning, and while driving back, metres. */
+  turnOff: number
+  backOff: number
+  /** The longest spell with no wheel on the ground, seconds, and the most it leaned from upright, degrees. */
+  air: number
+  lean: number
+  why: string
+}
+
+/** Half the Buggy's track and wheelbase (MiraBuggy.ts WHEEL_POS). */
+const WHEELS = [[-1.1, -1.3], [1.1, -1.3], [-1.1, 1.3], [1.1, 1.3]] as const
+
+/**
+ * Drive to the end of a road, turn round there and drive `back` metres down again, as a player
+ * would (#1009): 'creep' holds brake and throttle at full lock, which turns tightest; 'backing'
+ * goes forward at full lock and back at the opposite lock, changing over before a wheel is 7 m
+ * from the centreline. `side` is 1 or -1, the way it first turns. A report, not a pace test.
+ */
+export function turnAtRoadEnd(data: TerrainData, ground: HeightSampler, line: readonly Point[], gravity: number, how: 'creep' | 'backing', side: 1 | -1, back: number): TurnRound {
+  const { h, v, input, game, fwd } = onLine(data, ground, line, gravity)
+  const out: TurnRound = { reached: false, turned: false, returned: false, flipped: false, turnSeconds: 0, legs: 1, turnOff: 0, backOff: 0, air: 0, lean: 0, why: '' }
+  const s = input.state, end = line[line.length - 1]
+  let airSteps = 0, push = 0
+  /** One step of the world. False once the vehicle is on its side or roof. */
+  const step = () => {
+    h.step(v)
+    game.time += 0.02
+    airSteps = v.wheelsGrounded === 0 ? airSteps + 1 : 0
+    out.air = Math.max(out.air, airSteps / 50)
+    const q = v.body.rotation(), up = 1 - 2 * (q.x * q.x + q.z * q.z)
+    out.lean = Math.max(out.lean, Math.acos(Math.max(-1, Math.min(1, up))) * 180 / Math.PI)
+    if (up < 0.2) { out.flipped = true; out.why = 'on its side or its roof' }
+    return !out.flipped
+  }
+  const speed = () => { const vel = v.body.linvel(), f = fwd(); return vel.x * f.x + vel.z * f.z }
+  /** How far the outermost wheel stands from the road's centreline. */
+  const wheelOff = () => {
+    const p = v.body.translation(), f = fwd(), l = Math.hypot(f.x, f.z) || 1, fx = f.x / l, fz = f.z / l
+    return Math.max(...WHEELS.map(([a, b]) => distanceToPolyline(line, false, p.x - fz * a + fx * b, p.z + fx * a + fz * b)))
+  }
+  const errTo = (t: Point) => { const p = v.body.translation(), f = fwd(), e = Math.atan2(t.x - p.x, t.z - p.z) - Math.atan2(f.x, f.z); return Math.atan2(Math.sin(e), Math.cos(e)) }
+  const hold = (pace: number) => {
+    const short = pace - speed()
+    push = Math.max(0, Math.min(1, push + short * PUSH_RATE / 50))
+    s.y = Math.max(0, Math.min(1, short / Math.max(1, pace * 0.5) + push))
+    s.brakes = short < -0.3 * pace - 0.5
+  }
+  const stop = () => { s.y = 0; s.x = 0; s.brakes = true; push = 0; for (let k = 0; k < 150 && Math.abs(speed()) > 0.1; k++) if (!step()) return false; return true }
+  /** Follow a line to within `near` of its last point. `see` is called at each step. */
+  const follow = (way: readonly Point[], near: number, see?: () => void) => {
+    const at = lengths(way), last = way[way.length - 1]
+    let index = 0
+    for (let k = 0; k < Math.round((3 * at[at.length - 1] / walkingPace() + 20) * 50); k++) {
+      const p = v.body.translation()
+      for (let i = index; i < Math.min(way.length, index + 5); i++) if (Math.hypot(way[i].x - p.x, way[i].z - p.z) < Math.hypot(way[index].x - p.x, way[index].z - p.z)) index = i
+      const left = Math.hypot(last.x - p.x, last.z - p.z)
+      if (left < near) return true
+      let aim = index
+      while (aim < way.length - 1 && at[aim] < at[index] + 6) aim++
+      hold(Math.min(0.5 * normalPace(), walkingPace() + 0.3 * left))
+      s.x = Math.max(-1, Math.min(1, -errTo(way[aim]) * 2.5))
+      if (!step()) return false
+      see?.()
+    }
+    out.why = 'ran out of time'
+    return false
+  }
+  const done = () => { h.world.free(); return out }
+
+  if (!follow(line, 2) || !stop()) return done()
+  out.reached = true
+  // The way back: the same road the other way. Facing it is facing a point 12 m down it.
+  const down = [...line].reverse(), at = lengths(down)
+  const homeward = down[Math.max(1, at.findIndex(d => d >= 12))]
+  let forward = true, legStart = 0
+  for (let k = 0; k < 90 * 50; k++) {
+    out.turnSeconds = k / 50
+    if (Math.abs(errTo(homeward)) < 0.35) { out.turned = true; break }
+    if (how === 'creep') { s.brakes = true; s.y = 1; s.x = side }
+    else {
+      // Over before the edge, or after six seconds of a leg that has got nowhere.
+      const p = v.body.translation(), leaving = (forward ? 1 : -1) * (fwd().x * (p.x - end.x) + fwd().z * (p.z - end.z)) > 0
+      if ((wheelOff() > 7 && leaving && k - legStart > 25) || k - legStart > 300) {
+        if (!stop()) return done()
+        forward = !forward; legStart = k; out.legs++
+      }
+      s.brakes = false
+      s.y = Math.max(-1, Math.min(1, ((forward ? 1 : -1) * walkingPace() - speed()) * 0.6))
+      s.x = forward ? side : -side
+    }
+    if (!step()) return done()
+    out.turnOff = Math.max(out.turnOff, wheelOff())
+  }
+  if (!out.turned) { out.why = 'did not face back down the road in 90 seconds'; return done() }
+  push = 0
+  const stretch = down.slice(0, at.findIndex(d => d >= back) + 1)
+  out.returned = follow(stretch.length > 1 ? stretch : down, 3, () => { out.backOff = Math.max(out.backOff, wheelOff()) })
+  return done()
 }
 
 /** Two roads this near at some point are joined there. */
