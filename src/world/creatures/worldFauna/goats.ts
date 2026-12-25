@@ -25,7 +25,7 @@ import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMar
 import { registerWildlifeSource } from '../../wildlifeRegistry'
 import { applyBubbleRide, FURTHEST, newBubbleRide, stepBubbleRide, turnRate, wayAhead, type BubbleRide, type Companion, type Heading, type Place, type Rammer } from '../bubbleRide'
 import type { CastFamily, CastMember } from '../cast'
-import { creatureRoom, followCreatureTrip, planHold, proposeCreatureTrip, retellCreatureEvents, type CreatureTripState } from '../events'
+import { creatureKept, creatureRoom, followCreatureTrip, planHold, proposeCreatureTrip, retellCreatureEvents, type CreatureTripState } from '../events'
 import { followGaze, type Gaze } from '../gaze'
 import { footShade, shadeGeometry } from '../groundShade'
 import { heedVehicle } from '../makeWay'
@@ -408,10 +408,14 @@ export function createMountainGoats(ctx: WorldFaunaContext): MountainGoatsHandle
           const gone = heedVehicle(group, index, goat.trip, shown, passing, goatHeed.value, parked)
           if (gone === undefined) continue
           const start = Math.ceil(shown * 2) / 2 + (agreeing ? CREATURE_EVENT_LEAD : 0)
+          // One that has been kept as long as the room allows goes on with its round, on every screen alike.
+          const since = agreeing ? creatureKept(key, band, index, person.id, shown, start) : start
+          if (since === undefined) { goat.aside = shown + 1; continue }
           planning = true
-          const trip = planHold(plan, key, band, index, start, gone, person.id, goat.trip, agreeing && (e => agreeing.send(e)))
-          // Played here even if the room refuses it, so the goat still stands still for this vehicle.
-          goat.pending = trip
+          const trip = planHold(plan, key, band, index, start, gone, person.id, goat.trip, agreeing && (e => agreeing.send(e)), since)
+          // In a room it stands once the room's record is here, never on this screen alone; and it is not asked again before.
+          if (!agreeing) goat.pending = trip
+          else if (trip) goat.aside = start + .25
           // Planning searches the ground: one goat a frame, and one with nowhere to go does not ask again at once.
           if (!trip) goat.aside = shown + 1
           break

@@ -110,8 +110,8 @@ import {
 } from '../shared/chat'
 import { CHARGE_OFF, cleanChargeAim } from '../shared/chargeAim'
 import {
-  CREATURE_CHAIN_MOST, CREATURE_CHAIN_SECONDS, CREATURE_EVENT_WINDOW, CREATURE_LIVE_PER_PERSON, CREATURE_VISIT, VISIT_STILL_SPEED,
-  creatureCooldown, creatureTripReach,
+  CREATURE_EVENT_WINDOW, CREATURE_LIVE_PER_PERSON, CREATURE_VISIT, VISIT_STILL_SPEED,
+  creatureCooldown, creatureFollows, creatureTripReach,
   creatureKey, creatureTripFits, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent,
 } from '../shared/creatureEvents'
 import { decodeHornTune, encodeHornTune, TUNE_ROOM_GAP, TUNE_WINDOW } from '../shared/botTune'
@@ -2625,9 +2625,8 @@ export class Room {
     const key = creatureKey(e)
     // A goat may break off the trip it is on, but only the one its sender knew of: two drivers who
     // answer the same goat at once cannot both be right about where it is.
-    const last = this.creatures.get(key), chain = last && e.after === last.e.start ? last.chain : undefined
-    if (e.after && !chain) return
-    if (chain ? chain.length >= CREATURE_CHAIN_MOST || e.start >= last!.e.end || e.end - chain[0].start > CREATURE_CHAIN_SECONDS : last?.blocking) return
+    const last = this.creatures.get(key), chain = e.after ? last?.chain : undefined
+    if (e.after ? !creatureFollows(chain ?? [], e) : last?.blocking) return
     // Every map here holds at most one entry per real animal, and an entry a short chain. Bounds per
     // person: a few animals at once, and no claiming one again straight after its last trip for you.
     let mine = 0

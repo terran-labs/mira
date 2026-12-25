@@ -118,10 +118,10 @@ function nowhere(group: CreatureGroup, index: number, at: CreatureSeat): Creatur
 /**
  * A walk from `origin` to (tx, tz), a stand there, and a walk back into the round. Given `end` it is the
  * trip that is over at that time, which is how one is rebuilt from a record; given `until` it is the
- * first that stands clear until then, or else the one that stands longest. Undefined when there is none.
+ * first that stands clear until then, or else the one that stands longest, and is over `by` then. Undefined when there is none.
  */
 export function planAside(group: CreatureGroup, index: number, origin: Origin, start: number, tx: number, tz: number,
-  when: { end: number } | { until: number }): CreatureVisit | undefined {
+  when: { end: number } | { until: number; by?: number }): CreatureVisit | undefined {
   const { seat: home, halt, pausing, prior, ways } = origin
   const way = (a: CreatureSeat, x: number, z: number, most: number) => {
     const key = `${a.x},${a.z},${x},${z}`
@@ -138,7 +138,7 @@ export function planAside(group: CreatureGroup, index: number, origin: Origin, s
   const far = outPath ? pathSeat(outPath, true, { x: 0, z: 0, hx: 1, hz: 0 }) : home
   const out = outPath ? legOn(outPath, walk, scale, pace, 0) : nowhere(group, index, home), before = pausing + span(out)
   const given = 'end' in when ? when.end - start : undefined
-  const until = 'until' in when ? when.until - start : 0
+  const until = 'until' in when ? when.until - start : 0, most = Math.min(GOAT_TRIP_MAX, 'until' in when ? (when.by ?? Infinity) - start : Infinity)
   const rests = roundRests(group, index, start, 5)
   // Home at an easy walk; only when no seat can be reached in time that way, at a brisker one. A trip rebuilt
   // from its end comes out at the same pace: had an easier one fitted that end, it would have been chosen.
@@ -147,7 +147,7 @@ export function planAside(group: CreatureGroup, index: number, origin: Origin, s
     // Brisker by quicker steps, not longer ones, which on a slope would bring its belly down to the rock.
     const gait = brisk > 1 ? { ...walk, stride: walk.stride / Math.sqrt(brisk) } : walk
     for (const rest of rests) {
-      const latest = Math.min(rest.leave - SETTLED, GOAT_TRIP_MAX)
+      const latest = Math.min(rest.leave - SETTLED, most)
       const beeline = Math.sqrt((far.x - rest.seat.x) ** 2 + (far.z - rest.seat.z) ** 2) / (brisk * pace)
       if (given === undefined ? latest < Math.max(rest.arrive, before + LEAST + beeline) : given < rest.arrive || given > latest) continue
       const there = Math.abs(far.x - rest.seat.x) + Math.abs(far.z - rest.seat.z) < 1e-6
