@@ -5,8 +5,9 @@
 //
 //   node tools/disk-clean.mjs --order <order.json> --plan <plan.json>
 //       reads the approved paths, deletes nothing, and writes down what would go, with its proof, and what stays
-//   node tools/disk-clean.mjs --delete <plan.json> --sha256 <its checksum> --groups github,nexus,word,empty
-//       lets go of the files of those groups, each after a new reading of the file and of its other copy
+//   node tools/disk-clean.mjs --delete <plan.json> --sha256 <its checksum> --groups github,nexus,word,empty --by <thread id>
+//       lets go of the files of those groups, each after a new reading of the file and of its other copy. When that is a
+//       result of the queue, the queue must first promise that thread to keep it whole
 //
 // The order is { keep: [paths], go: [{ path, who, there, beside, word, worktree }] }, every path whole:
 //   keep      stays whatever else the order says. A path to go that touches one stops everything.
@@ -141,12 +142,12 @@ function dropEmpty(file, top) {
   for (let at = dirname(file); at === top || at.startsWith(`${top}/`); at = dirname(at)) try { rmdirSync(at) } catch (e) { if (e.code !== 'ENOENT') return }
 }
 
-async function carryOut(main, file, sum, groups) {
+async function carryOut(main, file, sum, groups, by) {
   const text = readFileSync(file)
   if (createHash('sha256').update(text).digest('hex') !== sum) throw new Error('this is not the plan with that checksum')
   if (!groups.length || groups.some((g) => !GROUPS.includes(g))) throw new Error(`--groups takes some of ${GROUPS.join(', ')}`)
   const plan = JSON.parse(text), free = () => { const s = statfsSync(main); return s.bavail * s.bsize }, before = free(), guards = () => guardsOf(main, plan.keep), { root } = await guards(), github = (await onGitHub(main)).ids
-  const { gone, stays } = await letGo(plan.go.filter((f) => groups.includes(f.group)), { guards, groups, github, say: console.log })
+  const { gone, stays } = await letGo(plan.go.filter((f) => groups.includes(f.group)), { guards, groups, github, by, say: console.log })
   for (const w of plan.worktrees.filter((w) => groups.includes(w.group))) {
     let look, last, differ = 0
     const others = (parts) => parts.reduce((n, x) => n + (x.differ ?? 0), 0), at = join(w.path, 'node_modules')
@@ -169,7 +170,7 @@ async function carryOut(main, file, sum, groups) {
 async function main() {
   if (getPriority() < 10) setPriority(10) // behind everything the owner is doing
   const root = realpathSync.native(await mainCheckout()), [order, plan, remove, sum] = ['--order', '--plan', '--delete', '--sha256'].map((o) => option(o))
-  if (remove && !order && !plan && sum) return carryOut(root, remove, sum, (option('--groups') ?? '').split(',').filter(Boolean))
+  if (remove && !order && !plan && sum) return carryOut(root, remove, sum, (option('--groups') ?? '').split(',').filter(Boolean), option('--by'))
   if (!order || !plan || remove) throw new Error('give --order and --plan to list, or --delete with --sha256 and --groups')
   if (existsSync(plan)) throw new Error(`${plan} is there already, and a plan is never written over`)
   return makePlan(root, JSON.parse(readFileSync(order, 'utf8')), plan)

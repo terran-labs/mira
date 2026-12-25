@@ -30,9 +30,11 @@ export async function onGitHub(main) {
 /**
  * The files on Nexus that nothing there clears: loose ones, never a folder. The queue tidies the folders in mira-out,
  * unpacked builds are taken away (packed ones are not), and bundles/queue-turn holds the homes of a test (its lead,
- * 24 December 2026).
+ * 24 December 2026). A result of the queue is one of them only when keep() has said so: a big archive there loses its
+ * pictures and clips after 48 hours (#1066).
  */
 export const lasting = (path) => /^(bundles\/[^/]+|mira-queue\/results\/[^/]+|mira-builds\/[^/]+\.tgz)$/.test(path)
+export const isResult = (path) => path.startsWith('mira-queue/results/')
 export const ROOTS = ['bundles', 'mira-queue/results', 'mira-builds'] // where those lie, in our home folder
 
 /** The groups, best proof first. `word` is no copy at all: a lane says that it can make this part again. */
@@ -40,10 +42,10 @@ export const GROUPS = ['empty', 'github', 'nexus', 'word', 'here']
 const rank = (p) => GROUPS.indexOf(p.group)
 export const isArchive = (path) => /\.(tar|tgz|tar\.gz)$/.test(path)
 
-/** By checksum, where a reading has each content: { path, sha256 } of the file that is it or holds it. `only` says which files count. */
+/** By checksum, where a reading has each content: { path, sha256 } of the file that is it or holds it. `only` says which files count. A result of the queue comes last, because it has to be kept first. */
 export function shelf(read, only = () => true) {
   const by = new Map()
-  for (const [path, f] of read) if (f.sha256 && only(path)) for (const c of [f, ...(f.members ?? [])]) if (c.size && !by.has(c.sha256)) by.set(c.sha256, { path, sha256: f.sha256 })
+  for (const [path, f] of [...read].sort(([a], [b]) => isResult(a) - isResult(b))) if (f.sha256 && only(path, f)) for (const c of [f, ...(f.members ?? [])]) if (c.size && !by.has(c.sha256)) by.set(c.sha256, { path, sha256: f.sha256 })
   return by
 }
 
@@ -128,12 +130,27 @@ export function writeDown(root, row) {
 }
 
 /**
+ * Asks the queue on Nexus to keep these results of its own whole, for the thread `by`, and returns those it promised,
+ * each as `<path>=<sha256>`. A promise is the command ending 0 for that very file. A queue that has no such command, a name
+ * that is none of its results, or a file that is not there or another one gives none. Only that thread can release them.
+ */
+export async function keep(places, by) {
+  const asked = [...new Set(places.filter((a) => isResult(a.path) && /^[\w~.-]+$/.test(a.path.split('/').at(-1)) && /^[0-9a-f]{64}$/.test(a.sha256)).map((a) => `${a.path.split('/').at(-1)}=${a.sha256}`))]
+  if (!asked.length) return new Set()
+  if (!/^[\w-]{8,}$/.test(by ?? '')) throw new Error('--by <thread id> must say for whom Nexus keeps a result')
+  const r = await run('ssh', [...SSH, `for f in ${asked.join(' ')}; do python3 mira-runner/nexus-queue.py keep --by ${by} "$f" -- "the copy of files deleted on the Mac, #1063" > /dev/null && echo "KEPT $f"; done; echo END`], { limitMs: 900_000 })
+  if (r.code || !r.out.endsWith('END\n')) throw new Error(`Nexus could not be asked to keep a result: ${r.err.split('\n').at(-1) || `ended ${r.code}`}`)
+  const said = new Set(r.out.split('\n').filter((l) => l.startsWith('KEPT ')).map((l) => l.slice(5)))
+  return new Set(asked.filter((a) => said.has(a)).map((a) => `mira-queue/results/${a}`))
+}
+
+/**
  * Deletes files of a list, a few at a time: reads them and the places that prove them once more, and lets go only of
  * one that is still the listed file with a proof in `groups`. A row is { path, size, mtimeMs, ctimeMs, ino, sha256, group, at }
  * and maybe { word, name } or { twin }: then Nexus must have the very same file, not only what is in it. `guards` gives
- * what is closed at that moment. Returns { gone, stays: [{ path, why }] }.
+ * what is closed at that moment. A result of the queue counts only when it is kept for the thread `by`, and it is read after that. Returns { gone, stays: [{ path, why }] }.
  */
-export async function letGo(rows, { guards, groups, github, say = () => {} }) {
+export async function letGo(rows, { guards, groups, github, by, say = () => {} }) {
   const went = [], stays = []
   for (let i = 0; i < rows.length;) {
     const some = [], now = await guards(), open = openNow(now.root)
@@ -142,12 +159,13 @@ export async function letGo(rows, { guards, groups, github, say = () => {} }) {
     if (!allowed.length) continue
     const places = [...new Set(allowed.flatMap((f) => f.at.map((a) => a.path)))], there = places.filter((p) => !isAbsolute(p)), beside = places.filter((p) => isAbsolute(p))
     const mine = await contents({ whole: allowed.map((f) => f.path), open: true })
-    const here = shelf(beside.length ? await contents({ whole: beside, open: true }) : new Map()), nexus = shelf(there.length ? await contents({ whole: there, open: true }, { nexus: true }) : new Map(), lasting)
+    const kept = await keep(allowed.flatMap((f) => f.at), by)
+    const here = shelf(beside.length ? await contents({ whole: beside, open: true }) : new Map()), nexus = shelf(there.length ? await contents({ whole: there, open: true }, { nexus: true }) : new Map(), (path, f) => lasting(path) && (!isResult(path) || kept.has(`${path}=${f.sha256}`)))
     for (const f of allowed) {
       const is = mine.get(f.path), s = lstatSync(f.path, { throwIfNoEntry: false })
       const same = is && s?.isFile() && !refuse(f.path, now) && is.sha256 === f.sha256 && ['size', 'mtimeMs', 'ctimeMs', 'ino'].every((k) => s[k] === f[k])
       const proof = same && proofs(f.twin ? { ...is, members: null } : is, { nexus, github, here, word: f.word, name: f.name, path: f.path }).find((p) => groups.includes(p.group))
-      if (!proof) { stays.push({ path: f.path, why: same ? 'its other copy is not there now' : 'it is not the file that was listed' }); continue }
+      if (!proof) { stays.push({ path: f.path, why: !same ? 'it is not the file that was listed' : f.at.some((a) => isResult(a.path) && !kept.has(`${a.path}=${a.sha256}`)) ? 'the queue on Nexus does not promise to keep its other copy' : 'its other copy is not there now' }); continue }
       writeDown(now.root, { path: f.path, size: f.size, mode: (s.mode & 0o7777).toString(8), changed: s.mtime.toISOString(), sha256: is.sha256, blob: is.blob, proof: proof.group, nexus: proof.at.filter((a) => !isAbsolute(a.path)), here: proof.at.filter((a) => isAbsolute(a.path)), said: proof.group === 'word' ? f.word.said : undefined, members: proof.members })
       unlinkSync(f.path)
       went.push(f)

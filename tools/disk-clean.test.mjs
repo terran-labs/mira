@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { QUEUE } from './lib/fake-queue.mjs'
 import { contents, guardsOf, letGo, openNow, walk } from './lib/proof.mjs'
 
 const TOOL = fileURLToPath(new URL('./disk-clean.mjs', import.meta.url))
@@ -19,7 +20,7 @@ function world() {
   const put = (path, data) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, data); return path }
   for (const d of ['bundles', 'mira-queue/results', 'mira-builds']) mkdirSync(join(home, d), { recursive: true })
   put(join(bin, 'ssh'), `#!/bin/sh\nwhile [ "$1" = -o ]; do shift 2; done\nshift\n[ -e "${root}/asleep" ] && { echo "no route" >&2; exit 255; }\ncd "${home}" && exec sh -c "$*"\n`)
-  chmodSync(join(bin, 'ssh'), 0o755)
+  chmodSync(join(bin, 'ssh'), 0o755); put(join(home, 'mira-runner/nexus-queue.py'), QUEUE)
   const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.com', PATH: `${bin}${delimiter}${process.env.PATH}` }
   const git = (...a) => execFileSync('git', ['-C', repo, ...a], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
   execFileSync('git', ['init', '-q', '--bare', '-b', 'main', join(root, 'origin.git')], { env })
@@ -28,7 +29,7 @@ function world() {
   put(join(rt, 'ledger/local-rescue-skip.txt'), '# nothing\n'); put(join(rt, 'kept/film.mp4'), randomBytes(500)); mkdirSync(lane)
   const file = (name, data = randomBytes(900)) => put(join(lane, name), data), nexus = (name, data) => put(join(home, name), data)
   const tar = (name, files, flags = '-czf') => { const from = mkdtempSync(join(root, 'tar-')); for (const [n, d] of Object.entries(files)) put(join(from, n), d); execFileSync('tar', [flags, join(lane, name), '-C', from, ...Object.keys(files)], { env: { ...env, COPYFILE_DISABLE: '1' } }); return join(lane, name) }
-  const tool = (...a) => spawnSync(process.execPath, [TOOL, ...a], { cwd: repo, env, encoding: 'utf8' })
+  const tool = (...a) => spawnSync(process.execPath, [TOOL, ...a, ...(a[0] === '--delete' && !a.includes('--by') ? ['--by', 'thread-of-mine'] : [])], { cwd: repo, env, encoding: 'utf8' })
   let n = 0
   const list = (order) => {
     const asked = put(join(root, `order-${++n}.json`), JSON.stringify({ keep: [join(rt, 'kept')], ...order })), path = join(root, `plan-${n}.json`), r = tool('--order', asked, '--plan', path)
@@ -71,7 +72,7 @@ test('lists every file with its proof, and lets go only of the proven ones of th
   await new Promise((done) => holder.stdout.once('data', done))
   const rest = w.left(), wrong = [['--sha256', 'f'.repeat(64), '--groups', 'nexus'], ['--sha256', sum], ['--sha256', sum, '--groups', 'nexus,everything'], ['--groups', 'nexus']]
   for (const a of wrong) assert.equal(w.tool('--delete', path, ...a).status, 1)
-  writeFileSync(join(w.root, 'asleep'), ''); assert.match(w.tool('--delete', path, '--sha256', sum, '--groups', 'nexus').stderr, /Nexus could not read the files: no route/); rmSync(join(w.root, 'asleep'))
+  writeFileSync(join(w.root, 'asleep'), ''); assert.match(w.tool('--delete', path, '--sha256', sum, '--groups', 'nexus').stderr, /Nexus could not be asked to keep a result: no route/); rmSync(join(w.root, 'asleep'))
   assert.match(w.tool('--order', join(w.root, 'order-1.json'), '--plan', path).stderr, /there already/)
   assert.deepEqual([w.left(), existsSync(w.log)], [rest, false])
   const d = w.tool('--delete', path, '--sha256', sum, '--groups', 'nexus,github')
@@ -85,6 +86,26 @@ test('lists every file with its proof, and lets go only of the proven ones of th
   assert.deepEqual(line('results/renamed.mp4').nexus, [{ path: 'bundles/other name.mp4', sha256: sha(film) }])
   assert.deepEqual(line('tree.tgz').members.map((m) => [m.name, m.proof, m.at ?? m.blob]), [['a/source.ts', 'github', line('source.ts').blob], ['b.txt', 'nexus', 'mira-queue/results/job.tgz']])
   assert.deepEqual(readdirSync(join(w.rt, 'beside')), ['x.png'])
+})
+
+// Bug: a file goes because an archive of the queue has it, and two days later that archive loses its pictures.
+test('a result of the queue proves a file only while the queue promises to keep it', () => {
+  const w = world(), [film, both] = [randomBytes(150_000), randomBytes(150_000)], at = 'mira-queue/results/1224-000001-capture-a~2.tgz', kept = join(w.home, 'mira-queue/keep.jsonl')
+  w.file('film.mp4', film); w.file('both.mp4', both); w.nexus('bundles/both.mp4', both); w.nexus('mira-queue/results/1224-000002-capture-b.txt', both)
+  const whole = readFileSync(w.tar('../out.tgz', { 'out/film.mp4': film })); w.nexus(at, whole)
+  const { path, plan, sum } = w.list({ go: [{ path: w.lane, there: [at] }] }), go = (...a) => w.tool('--delete', path, '--sha256', sum, '--groups', 'nexus', ...a), row = (name) => plan.go.find((f) => f.path.endsWith(name))
+  assert.deepEqual([row('film.mp4').at[0].path, row('both.mp4').at[0].path], [at, 'bundles/both.mp4'])
+
+  for (const by of [[], ['--by', 'a b; rm']]) { const r = spawnSync(process.execPath, [TOOL, '--delete', path, '--sha256', sum, '--groups', 'nexus', ...by], { cwd: w.repo, env: w.env, encoding: 'utf8' }); assert.equal(r.status, 1); assert.match(r.stderr, /--by <thread id> must say/) }
+  assert.deepEqual([w.left(), existsSync(w.log), existsSync(kept)], [['both.mp4', 'film.mp4'], false, false])
+
+  // An older queue ends 1. Then only what has another copy goes.
+  w.nexus('no-keep', ''); assert.match(go().stdout, /film\.mp4: the queue on Nexus does not promise/); assert.deepEqual([w.left(), existsSync(kept)], [['film.mp4'], false]); rmSync(join(w.home, 'no-keep'))
+  // It promised, and by the time it is read the archive is another one, with the film in it but not kept.
+  w.nexus('swap', readFileSync(w.tar('../other.tgz', { 'film.mp4': film, 'more.txt': 'more' }))); assert.match(go().stdout, /film\.mp4: its other copy is not there now/); assert.deepEqual(w.left(), ['film.mp4'])
+  assert.match(go().stdout, /film\.mp4: the queue on Nexus does not promise/)
+  w.nexus(at, whole); assert.match(go().stdout, /1 files of/); assert.equal(existsSync(w.lane), false) // with its last file
+  assert.deepEqual(JSON.parse(readFileSync(kept, 'utf8').trim().split('\n').at(-1)), { file: at.split('/').at(-1), sha256: createHash('sha256').update(whole).digest('hex'), by: 'thread-of-mine' })
 })
 
 // Bug: a lane says "I can build that again", and with it goes a draft, a commit, or what it has built since.

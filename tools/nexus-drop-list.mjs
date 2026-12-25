@@ -6,7 +6,7 @@
 //   node tools/nexus-drop-list.mjs                  the counts, then every file the rule would let go
 //   node tools/nexus-drop-list.mjs --at 2026-12-26  the same as if it were that time already
 //   node tools/nexus-drop-list.mjs --folder <path>  another folder than .runtime/nexus
-//   node tools/nexus-drop-list.mjs --delete         lets go of what the rule names now, in .runtime/nexus only
+//   node tools/nexus-drop-list.mjs --delete --by <thread id>   lets go of what the rule names now, in .runtime/nexus only
 //
 // The rule:
 //   1. A job bundle that has been here for 24 hours, when Nexus has the same file and all its commits are on GitHub.
@@ -14,7 +14,8 @@
 //   3. Nothing else: other files are counted, unpacked folders are named with their size and never let go.
 // "The same file" is one with the same SHA-256, whatever its name. Size alone only finds what to compare.
 // Files under 100 KB are only counted. Right before a file goes, it and the one on Nexus are read once more.
-// After that Nexus holds the only one: .runtime/disk-clean/gone.jsonl says where, for each file.
+// After that Nexus holds the only one: .runtime/disk-clean/gone.jsonl says where, for each file. When that one is a
+// result of the queue, the queue must first promise the thread to keep it whole, or it would lose its pictures there.
 import { closeSync, lstatSync, openSync, readdirSync, readSync, realpathSync } from 'node:fs'
 import { getPriority, setPriority } from 'node:os'
 import { join, relative } from 'node:path'
@@ -108,7 +109,7 @@ async function main() {
   for (const f of unpacked.sort((a, b) => b.size - a.size)) console.log(`unpacked  ${gb(f.size)}  ${f.files} files, last changed ${new Date(f.changed).toISOString().slice(0, 16)}Z  ${f.name}`)
   if (!remove) return console.log('Nothing was deleted.')
   const rows = (groups.get('twice') ?? []).map((f) => ({ ...f, group: 'nexus', at: [same.get(f.path)], twin: true }))
-  const { gone, stays } = rows.length ? await letGo(rows, { guards: () => guardsOf(root), groups: ['nexus'], say: console.log }) : { gone: [], stays: [] }
+  const { gone, stays } = rows.length ? await letGo(rows, { guards: () => guardsOf(root), groups: ['nexus'], by: option('--by'), say: console.log }) : { gone: [], stays: [] }
   for (const f of stays) console.log(`STAYS  ${f.path}: ${f.why}`)
   console.log(`${gone.length} files of ${gb(size(gone))} are gone. Nexus holds each of them, and ${goneList(root + '/.runtime')} says where.`)
 }
