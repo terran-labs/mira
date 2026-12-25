@@ -28,13 +28,15 @@ const outline = [
 
 // A pair of cool samples very close to each filament keeps the light
 // narrow even on the small meshes. Keep the same scallops and silk hem.
+const lanterns = [.27,.44,.61,.78]
+const middleHem = [0,.14,.27,.41,.5,.61,.765,.89,1]
 const pattern = [
   { rays:[0,.13,.253,.27,.287,.36,.423,.44,.457,.51,.593,.61,.627,.70,.763,.78,.797,.9,1],
-    veins:[3,7,11,15], rows:[.05,.22,.36,.43,.51,.59,.69,.746,.79,.864,.951,1] },
-  { rays:[0,.21,.25,.29,.48,.60,.64,.68,.84,1],
-    veins:[2,6], rows:[.05,.31,.49,.68,.755,.84,1] },
+    veins:lanterns, rows:[.05,.22,.36,.43,.51,.59,.69,.746,.79,.864,.951,1] },
+  { rays:[0,.253,.27,.287,.423,.44,.457,.51,.593,.61,.627,.763,.78,.797,1],
+    veins:lanterns, rows:[.05,.51,.69,.746,.79,1] },
   { rays:[0,.26,.395,.45,.505,.77,1],
-    veins:[3], rows:[.05,.46,.75,1] },
+    veins:[.45], rows:[.05,.46,.75,1] },
 ]
 
 /** Two faces on a single curved sheet. Stations run along the veins,
@@ -44,44 +46,61 @@ function fan(hold: Hold, pivot: T.Vector3, fore: boolean, side: number, variant:
   const xyz: number[] = [], rgb: number[] = [], uv: number[] = [], index: number[] = []
   const slots: number[] = [], weights: number[] = [], shares: Shares = new Map()
   const edge = outline[fore ? 0 : 1]
-  const p = new V(), tips = rays.map(u => edge.getPoint(u).multiplyScalar(.001))
+  const p = new V()
   const blush = mix(wine,cinnamon,(fore ? .36 : .64)+.08*Math.sin(variant*2))
-  for (const face of sides) for (const [j,r] of rows.entries()) for (const [i,u] of rays.entries()) {
-    const wave = Math.cos(2*Math.PI*(u*7+.18))
-    const arch = Math.sin(Math.PI*u)
-    const t = r*(1+.018*wave*r*r*arch)
-    p.copy(tips[i]).multiplyScalar(t)
-    p.z *= side
-    p.x += .005*Math.sin(r*Math.PI)*arch
-    p.y = .006*Math.sin(Math.PI*r)*arch - .003*r*r + .0011*wave*r*r*arch
-    p.add(pivot)
-    const n = xyz.length/3
-    xyz.push(p.x,p.y,p.z)
-    uv.push(16*p.x,16*p.z)
-    shares.clear()
-    hold.weigh(p,1,shares)
-    grip(shares,hold.bones,slots,weights)
+  // The middle wing spends its points on the veins. Beyond their
+  // ends the narrow band needs fewer rays, but the same radial steps.
+  const rings = rows.map(r => level===1 && r>.69 ? middleHem : rays)
+  for (const face of sides) for (const [j,r] of rows.entries()) {
+    const ring = rings[j], first = xyz.length/3
+    if (j) {
+      const prev = rings[j-1], start = first-prev.length
+      const tri = (a: number, b: number, c: number) => {
+        if (face===side) index.push(a,b,c)
+        else index.push(a,c,b)
+      }
+      let a = 0, b = 0
+      while (a+1<prev.length || b+1<ring.length) {
+        if (ring[b]+(ring[b+1] ?? Infinity)<=prev[a]+(prev[a+1] ?? Infinity)) {
+          tri(start+a,first+b+1,first+b)
+          b++
+        } else {
+          tri(start+a,start+a+1,first+b)
+          a++
+        }
+      }
+    }
+    for (const u of ring) {
+      const wave = Math.cos(2*Math.PI*(u*7+.18))
+      const arch = Math.sin(Math.PI*u)
+      const t = r*(1+.018*wave*r*r*arch)
+      edge.getPoint(u,p).multiplyScalar(.001*t)
+      p.z *= side
+      p.x += .005*Math.sin(r*Math.PI)*arch
+      p.y = .006*Math.sin(Math.PI*r)*arch - .003*r*r + .0011*wave*r*r*arch
+      p.add(pivot)
+      xyz.push(p.x,p.y,p.z)
+      uv.push(16*p.x,16*p.z)
+      shares.clear()
+      hold.weigh(p,1,shares)
+      grip(shares,hold.bones,slots,weights)
 
-    const margin = r+.013*wave
-    const moon = Math.abs(u-(fore ? .535 : .49))
-    const crescent = Math.abs(r-.51+3.4*moon*moon)<.047 && moon<(fore ? .094 : .135)
-    const hot = veins.includes(i) && r>.14 && r<.71
-    let shade = mix(blush,soot,.23+.54*r+.09*wave)
-    if (i===0 || i===rays.length-1) shade = mix(fawn,ash,.34)
-    else if (r===1) shade = mix(soot,fawn,.34)
-    else if (margin>.9) shade = soot
-    else if (margin>.805) shade = mix(wine,ash,.56+.24*wave)
-    else if (margin>.772) shade = cinnamon
-    else if (margin>.719) shade = mix(silk,fawn,level ? .72 : .22)
-    else if (hot) shade = mix(lantern,honey,.41+.32*Math.cos(variant+8*r))
-    else if (crescent) shade = silk
-    else if (r<.28) shade = mix(blush,fawn,.32)
-    if (face<0 && !hot) shade = mix(shade,ash,.21)
-    rgb.push(shade.r,shade.g,shade.b)
-    if (i && j) {
-      const a = n-rays.length
-      if (face===side) index.push(a-1,a,n, a-1,n,n-1)
-      else index.push(a-1,n,a, a-1,n-1,n)
+      const margin = r+.013*wave
+      const moon = Math.abs(u-(fore ? .535 : .49))
+      const crescent = Math.abs(r-.51+3.4*moon*moon)<.047 && moon<(fore ? .094 : .135)
+      const hot = veins.includes(u) && (level===1 || r>.14) && r<.71
+      let shade = mix(blush,soot,.23+.54*r+.09*wave)
+      if (u===0 || u===1) shade = mix(fawn,ash,.34)
+      else if (r===1) shade = mix(soot,fawn,.34)
+      else if (margin>.9) shade = soot
+      else if (margin>.805) shade = mix(wine,ash,.56+.24*wave)
+      else if (margin>.772) shade = cinnamon
+      else if (margin>.719) shade = mix(silk,fawn,level===2 ? .72 : .22)
+      else if (hot) shade = mix(lantern,honey,.41+.32*Math.cos(variant+8*r))
+      else if (crescent) shade = level===1 ? mix(silk,wine,.66) : silk
+      else if (r<.28) shade = mix(blush,fawn,.32)
+      if (face<0 && !hot) shade = mix(shade,ash,.21)
+      rgb.push(shade.r,shade.g,shade.b)
     }
   }
   const g = new T.BufferGeometry()
