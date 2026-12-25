@@ -1,6 +1,8 @@
 import { expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { validateShaderMesh } from '../lib/shaderScope'
+import { waterSortOf } from '../../src/world/water/acrossSurface'
+import { mireFins } from '../../src/world/creatures/seaFauna/mireFins'
 import { seaSkin } from '../../src/world/creatures/seaFauna/skin'
 import { posePuffer } from '../../src/world/creatures/seaFauna/dwellers'
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
@@ -85,6 +87,7 @@ function sample(mobile: boolean) {
 it.each([
   ['Spinner', false], ['Spinner', true], ['Green turtle', false], ['Green turtle', true],
   ['Sand grazer', false], ['Sand grazer', true],
+  ['Mire walker', false], ['Mire walker', true], ['Mud hopper', false], ['Mud hopper', true],
 ] as const)('keeps the %s skinned, smooth and within budget (mobile %s)', (animal, mobile) => {
   const root = new THREE.Group(), top = new THREE.Group()
   top.add(root)
@@ -93,14 +96,35 @@ it.each([
   const mantle: Levels = []
   class SampleSwimmer extends FaunaBatch {
     override add(...args: Parameters<FaunaBatch['add']>) {
-      if (!args[1] && args[0] === root) mantle.push(...args[2])
+      if (!mantle.length && !args[1] && args[0] === root) mantle.push(...args[2])
       super.add(...args)
     }
   }
   const palette = seaSkin(mobile), batch = new SampleSwimmer()
   const coat = { mobile, palette, batch, random: randomStream(1) }
   const spinner = animal === 'Spinner'
-  if (spinner) dolphinSkin(coat,dolphinJoints(root))
+  const fins = animal === 'Mire walker' || animal === 'Mud hopper' ? mireFins(coat) : undefined
+  if (fins) {
+    if (animal === 'Mire walker') {
+      const j = mireWalkerJoints(root)
+      expect(j.gills).toHaveLength(6)
+      for (const gill of j.gills) expect(gill.parent).toBe(j.head)
+      mireWalkerSkin(coat,j,fins)
+    } else {
+      const j = mudHopperJoints(root)
+      for (const eye of j.eyes) expect(eye.parent).toBe(j.head)
+      for (const { arm,tip } of j.arms) {
+        expect(arm.parent).toBe(j.body)
+        expect(tip.parent).toBe(arm)
+      }
+      mudHopperSkin(coat,j,fins)
+    }
+    // A submerged fin must not appear in front of the surface on a leap.
+    expect(waterSortOf(fins.sample)).toBe('split')
+    expect(fins.sample.children.some(c => c.userData.waterFarHalf)).toBe(true)
+    inspect(fins.sample.geometry,animal + ' fin')
+  }
+  else if (spinner) dolphinSkin(coat,dolphinJoints(root))
   else if (animal === 'Green turtle') turtleSkin(coat,turtleJoints(root))
   else {
     const j = sandGrazerJoints(root,.55)
@@ -110,7 +134,9 @@ it.each([
   }
   batch.build(top, palette.fur, palette.polished, !mobile)
   console.info(animal, batch.triangles)
-  const limits = animal === 'Sand grazer' ? [mobile ? 5000 : 9000,4000,1200]
+  const limits = animal === 'Mire walker' ? [mobile ? 5000 : 6000,1500,400]
+    : animal === 'Mud hopper' ? [3000,900,300]
+    : animal === 'Sand grazer' ? [mobile ? 5000 : 9000,4000,1200]
     : [mobile ? 5000 : spinner ? 9000 : 8000, 3000, spinner ? 1200 : 900]
   batch.triangles.forEach((n, i) => {
     expect(n).toBeGreaterThan(0)
@@ -177,6 +203,7 @@ it.each([
     }
     expect(position.count - edges.size/2 + index.length/3).toBe(2)
   }
+  fins?.dispose()
   batch.dispose()
   palette.dispose()
 })
@@ -442,24 +469,6 @@ function schoolMesh(mesh: THREE.BufferGeometry, length: number, budget: number) 
 it('keeps the silver school bend continuous through the fork', () => {
   const totals = ([0,1,2] as const).map(i => schoolMesh(silverFishGeometry(i),SILVER_FISH_LENGTH,[300,120,40][i]))
   console.info('Silver fish',totals)
-})
-
-it.each([false,true])('binds the mire walker plumes to the head (mobile %s)',mobile => {
-  const ctx = sample(mobile)
-  const j = mireWalkerJoints(new THREE.Group())
-  expect(j.gillsL.parent).toBe(j.head)
-  expect(j.gillsR.parent).toBe(j.head)
-  check('Mire walker',ctx.batch,j,mireWalkerSkin(ctx,j),
-    ['body','head','tail1','tail2','legFL','legFR','legHL','legHR','gillsL','gillsR'],[6000,1500,400])
-  ctx.palette.dispose()
-})
-
-it.each([false,true])('keeps the hopper eyes and walking fins attached (mobile %s)',mobile => {
-  const ctx = sample(mobile)
-  const j = mudHopperJoints(new THREE.Group())
-  check('Mud hopper',ctx.batch,j,mudHopperSkin(ctx,j),
-    ['body','head','finBack','tail','finL','finR'],[3000,900,300])
-  ctx.palette.dispose()
 })
 
 it('can bend the fry without a separate lighting mesh', () => {

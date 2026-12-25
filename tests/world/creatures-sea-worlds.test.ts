@@ -13,6 +13,7 @@ import { wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
 import { CAST } from '../../src/world/creatures/cast'
 import { createDesertSeaFauna } from '../../src/world/creatures/seaFauna/desert'
 import { createMireSeaFauna } from '../../src/world/creatures/seaFauna/mire'
+import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 import { createBadlandsSeaFauna, drifterHeight } from '../../src/world/creatures/seaFauna/badlands'
 import { applyPlanet } from '../../src/world/planets'
 import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
@@ -142,6 +143,35 @@ describe('the Mire sea', () => {
       // Two clients see the same hop.
       expect(hopperPose(again.hoppers.groups[g].hoppers[i], sea.sea, 123456.7, twin)).toEqual(hopperPose(h, sea.sea, 123456.7, pose))
     }))
+  })
+
+  it('the walker actually gets its nose into the air at the top of a gulp', () => {
+    const { data } = worldFor('swamp', SEED)
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
+    const family = createMireSeaFauna({ data, game: { scene, camera, isPaused: false } as Game })
+    try {
+      const { walkers, sea } = family.plan(), first = walkers.dwellers[0]
+      const { every, up, down } = WALKER_GULP
+      let t = 0
+      while (t < every && gulpAt(first.seed, t, every, up, down).share < 1) t += .1
+      expect(t).toBeLessThan(every)
+      setDayClock(() => t)
+      const at = family.whereabouts!('mire-walker', t)!
+      camera.position.set(at.x, at.y + 1, at.z)
+      family.update(1)
+      scene.updateMatrixWorld(true)
+      const body = scene.getObjectByName('Mire walker 0, near coat') as THREE.SkinnedMesh
+      expect(body.visible).toBe(true)
+      const point = new THREE.Vector3(), place = skinPlacer(body, new THREE.Matrix4())
+      const { position } = body.geometry.attributes
+      let nose = 0
+      for (let i = 1; i < position.count; i++) if (position.getX(i) > position.getX(nose)) nose = i
+      expect(place(nose, point).y).toBeGreaterThan(sea.sea)
+      expect(at.y).toBeCloseTo(scene.getObjectByName('Mire walker 0')!.position.y)
+    } finally {
+      setDayClock(() => Date.now() / 1000)
+      family.dispose()
+    }
   })
 
   it('a walker goes up for air and drifts back down without a step', () => {
