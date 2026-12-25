@@ -435,13 +435,17 @@ function bankAndCanopy(
   return outCol
 }
 
+function hollowShade(hollow: GroundNode): GroundNode {
+  return float(1).sub(hollow.mul(0.22))
+}
+
 /** Natural soil at a plant. Omit surface grit, bare rock and submerged beds. */
 export function alpinePlantSoil(
   y: GroundNode, yW: GroundNode, top: GroundNode, hollow: GroundNode, canopy: GroundNode,
   broad: GroundNode, mid: GroundNode, fine: GroundNode, sunward: GroundNode,
 ): GroundNode {
   const { turfCol, turfVal } = alpineTurf(float(TURF_MEAN_LUMA), y, top, hollow, broad, mid, fine, sunward)
-  return bankAndCanopy(turfCol, turfVal, yW, mid, fine, canopy, float(0))
+  return bankAndCanopy(turfCol, turfVal, yW, mid, fine, canopy, float(0)).mul(hollowShade(hollow))
 }
 
 export interface PbrAlpineSurfaceResult {
@@ -685,7 +689,7 @@ export function pbrAlpineSurface(
       })
     })
 
-    outCol.assign(outCol.mul(float(1).sub(hollow.mul(0.22))))
+    outCol.assign(outCol.mul(hollowShade(hollow)))
     return vec4(outCol, rockMask)
   })().toVar()
 

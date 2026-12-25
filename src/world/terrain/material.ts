@@ -4236,7 +4236,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       }
       // Default opts keep all biomes active for non-subscribing callers across world switches;
       // subscribing consumers (GroundCover) pass look.activeGroundBiomes and rebuild on change.
-      const g = ground(at, normalY, rockMask, false, opts)
+      // Alpine plants store cavity and canopy below zero in the rock channel.
+      // Neither field is basalt when the photographic pack is off.
+      const rock = opts.alpine && plantGround ? max(rockMask, 0) : rockMask
+      const g = ground(at, normalY, rock, false, opts)
       // As buildRoughness zones natural ground: soil 0.9, basalt 0.52, cliff rock 0.8, snow 0.42.
       let roughness: GroundNode = mix(float(0.9), float(0.52), g.rockAmount)
       roughness = mix(roughness, float(0.8), g.cliff.mul(float(1).sub(g.rockAmount)))
