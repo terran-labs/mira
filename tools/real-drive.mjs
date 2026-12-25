@@ -12,6 +12,11 @@
  *   camp   round the Yetis' camp, through their shelter, 150 m away and back, stop.
  * Left out, the route follows the link: `meet=yeti` is camp, any other `meet=` is meet, the rest is round.
  *
+ * The world is a tile that repeats, so every place is steered to at its copy nearest the car. By its numbers an
+ * animal across the seam is 2 km off; on 24 December 2026 a drive that believed them left the bears beside it and
+ * drove away. The seed and the width the world wraps at are in the result, since a link that names no seed does
+ * not say which world was driven.
+ *
  * It counts from the moment the veil lifts: page errors, materials and pipelines built in view, frames
  * over 50 ms, the car's height and tilt, and for each animal how near the car came and when it walked
  * aside. Writes drive.json and eight pictures into OUT. Open the pictures: a clean line says nothing about
@@ -96,7 +101,7 @@ function watch() {
   requestAnimationFrame(frame)
   const g = fauna?.plans?.gathering
   return {
-    wrap: t.wrapSize ?? 0, backend: m.game.renderer.backend.device ? 'webgpu' : 'webgl', level: m.params.get('gfx.quality')?.value,
+    planet: m.planets.currentPlanet().id, seed: m.params.get('world.seed').value, wrap: t.wrapSize ?? 0, backend: m.game.renderer.backend.device ? 'webgpu' : 'webgl', level: m.params.get('gfx.quality')?.value,
     vehicle: m.player.kind ?? m.player.constructor.name, car: drive.car(), animals: animals.map(one => one.kind),
     camp: g ? { x: g.hearth.x, z: g.hearth.z, ax: g.approach.x, az: g.approach.z } : undefined,
   }
@@ -113,7 +118,7 @@ note(`the veil lifted: ${start.backend}, graphics ${start.level}, ${start.vehicl
 
 // ---- The hand on the keys ----
 
-/** A place as the car sees it. The world repeats, and an animal's home can lie across its seam: 2 km off by its numbers, 8 m by road. */
+/** A place at its copy nearest the car. */
 const from = (car, place) => ({ x: nearestImage(place.x, car.x, start.wrap), z: nearestImage(place.z, car.z, start.wrap) })
 const apart = (a, b) => { const n = from(a, b); return Math.hypot(n.x - a.x, n.z - a.z) }
 const car = () => page.evaluate(() => window.drive.car())
@@ -269,6 +274,7 @@ const wrongBackend = start.backend !== 'webgpu' && !link.searchParams.has('webgl
 const faults = [failed, pageErrors.length + consoleErrors.length && 'errors', built.length && 'built in view', wrongBackend && 'not WebGPU', missed.length > 3 && 'places not reached'].filter(Boolean)
 writeFileSync(join(out, 'drive.json'), JSON.stringify({ link: link.href, route, start, driven, middle, long, levels, built, missed, pageErrors, consoleErrors, animals, pictures, notes, faults, frames, tracks }))
 console.log(`DRIVE ${route} ${link.search} ${frames.at(-1).at} s, ${driven.toFixed(0)} m driven, ${frames.length} frames, middle ${middle} ms, ${start.backend}, graphics ${levels.map(l => `${l.level} from ${l.at} s`).join(', ')}`)
+console.log(`WORLD ${start.planet}, seed ${start.seed}, ${start.wrap ? `wraps every ${start.wrap} m` : 'does not wrap'}; began at ${start.car.x.toFixed(1)}, ${start.car.z.toFixed(1)}`)
 console.log(`ERRORS page ${pageErrors.length}, console ${consoleErrors.length} ${JSON.stringify([...pageErrors, ...consoleErrors].slice(0, 6))}`)
 console.log(`BUILT in view ${built.length} ${JSON.stringify(built.slice(0, 10))}`)
 console.log(`HEIGHT over the ground less the rest height: ${low.over} m at ${low.at} s to ${high.over} m at ${high.at} s; most tilted ${(Math.acos(Math.min(1, tilt.up)) * 360 / TAU).toFixed(0)} degrees at ${tilt.at} s`)
