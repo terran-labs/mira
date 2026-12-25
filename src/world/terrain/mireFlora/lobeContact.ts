@@ -53,7 +53,7 @@ export function attachLobe(site: LobeSite, fork: Fork, shape: ReturnType<typeof 
     get bend() { return bend.value },
   }
   springs?.register({
-    x: x + site.x, y: y + site.y, z: z + site.z, yaw, mushroom, radius: mushroom.cap, wake: 18,
+    x: x + site.x, y: y + site.y, z: z + site.z, yaw, mushroom, above: y, radius: mushroom.cap, wake: 18,
     visible: () => true,
     shapes: () => mushroomColliders({ ...mushroom, yaw: 0 }),
     draw(q) { tilt.copy(q) },

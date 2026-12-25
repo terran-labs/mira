@@ -30,7 +30,10 @@ import { grow as growFire } from '../../src/world/terrain/fireFlora/plants'
 import { planGlacialFlora } from '../../src/world/terrain/glacialFlora/glacialPlacement'
 import { glacialFootprint } from '../../src/world/terrain/glacialFlora/plantFootprints'
 import { buildGrottoLayout, grottoWithin, worldGrottoDensity, worldGrottoSeed, worldGrottos } from '../../src/world/terrain/Grottos'
-import { mireSites } from '../../src/world/terrain/mireFlora/grove'
+import { MIRE_LOD, mireSites } from '../../src/world/terrain/mireFlora/grove'
+import { lobeGrove } from '../../src/world/terrain/mireFlora/lobeGrove'
+import { lobeSites } from '../../src/world/terrain/mireFlora/lobeSites'
+import { LodField } from '../../src/world/lod/lodTransitions'
 import { grow as growMire } from '../../src/world/terrain/mireFlora/flora'
 import { plantChain, plantChainReach } from '../../src/world/terrain/plantChain'
 import { plantedSolidWithin } from '../../src/world/terrain/plantedSolids'
@@ -78,12 +81,19 @@ function plantOut(planet: RecipeId, sampler: HeightSampler, liquidHeightAt: (x: 
     const radius = glacialFootprint(p).trunkRadius
     if (radius > 0) { trunks.push({ x: p.x, y: p.y, z: p.z, radius, height: 6 }); post(p.x, p.z, radius, p.kind) }
   }
-  if (grottos) for (const p of mireSites(sampler, liquidHeightAt, grottos)) {
+  const crowns = grottos ? mireSites(sampler, liquidHeightAt, grottos) : [], lobes = grottos ? lobeSites(sampler, liquidHeightAt, grottos, crowns) : []
+  for (const p of crowns) {
     const site = { x: p.x, y: p.y, z: p.z, yaw: p.yaw, girth: p.scale, scale: p.scale, radius: 4.1 * p.scale, shape: cachedAstraChainShape('mire:' + p.kind, growMire(p.kind, 1, 802)), soft: p.floating, tilt: new THREE.Quaternion() }
     springs.push(site); sprung(site, p.kind)
   }
+  // A Ripple Pad's leaves lie out from its trunk at the height of a car. A Rain Catcher holds its cups far above one.
+  for (const { kind, x, y, z, scale } of lobes) {
+    trunks.push({ x, y, z, radius: (kind === 'ripple' ? .74 : 1.1) * scale, height: (kind === 'ripple' ? 1.6 : 5.7) * scale })
+    post(x, z, (kind === 'ripple' ? 4.1 : 1.1) * scale, kind)
+  }
   plants = new AstraFloraPhysics(bodies, data.size)
   plants.setSites(data.size, trunks, springs)
+  if (lobes.length) lobeGrove(new THREE.Scene(), lobes, data.size, new THREE.MeshBasicMaterial(), { field: new LodField(MIRE_LOD, lobes.length), masked: false }, plants.floraSprings)
   return solids
 }
 
