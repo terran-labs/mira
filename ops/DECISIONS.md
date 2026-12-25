@@ -4,7 +4,7 @@ One entry per owner decision: date, what was decided, why, and what it changes.
 
 ## Thursday 24 December (about 11:46 PM PST): the shared preview and the hourly betas are one flow (`#761`)
 
-**Decided** by the owner: the shared local preview, opened through its Tailscale link, and the hourly public betas on `beta.mira.cc` are one unified flow. They are never separate branches that drift apart.
+**Decided** by the owner: the shared local preview, opened through its Tailscale link, and the hourly public betas on `beta.mira.cc` are one unified flow. They are never separate branches that drift apart. In the owner's words, at 11:44 PM: "I was hoping that you would simply push each new feature as it landed into the local preview and you would incorporate all new local preview features into each successive beta release by the hour." At 11:46 PM the owner answered the question card that followed with "Unified staging preview (Recommended)".
 
 **Why.** The shared preview had been built from rolling `preview/1224-everything-*` branches, which carried unreviewed work. What the owner saw there could differ from what the next beta shipped.
 
@@ -13,6 +13,7 @@ One entry per owner decision: date, what was decided, why, and what it changes.
 - The shared preview is the latest beta plus each reviewed and accepted feature, added as it is accepted. Each hourly beta ships that exact verified tree.
 - Unreviewed or untested work never goes into the shared preview, and nobody keeps a rolling `preview/*-everything-*` branch.
 - Unfinished work stays on its own feature branch until it passes review and tests. It gets a temporary preview of its own, clearly labelled as unfinished, only when the owner explicitly asks to see it.
+- The three visual previews that `AGENTS.md` section 5 requires for major lava, fire, smoke, cockpit and morph reworks count as asked for: they are the owner's standing request. They stay in a clearly labelled temporary preview of their own, or in frames, and join the shared preview only once the work is accepted.
 - This replaces one part of the decision of 15 November below: work no longer joins the shared preview on a typecheck and unit tests alone.
 
 ## Thursday 24 December: the production receipt says what ran the checks, and those checks run on the M5 (`#1103`)
