@@ -15,7 +15,7 @@
  * fog (terminatorNodes.ts caches it per shader build).
  */
 import { DataTexture, DataUtils, HalfFloatType, LinearFilter, RGBAFormat, Vector2, Vector3, Vector4, ClampToEdgeWrapping, type Material, type NodeBuilder } from 'three/webgpu'
-import { Fn, If, bool, exp, float, max, min, mix, renderGroup, texture, uniform, vec2, wgslFn } from 'three/tsl'
+import { Fn, If, bool, dot, exp, float, max, min, mix, renderGroup, texture, uniform, vec2, wgslFn } from 'three/tsl'
 import { useShaderF16 } from '../../../core/shaderF16'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { wrapDelta } from '../../../../shared/wrap'
@@ -386,12 +386,34 @@ export const caveInside = (access: N): N => float(1).sub(access).mul(10).clamp(0
  * Whether the directional light is the night's starlight key (sky light, darkened in caves) rather
  * than the sun (which keeps its own shadowing). Environment.ts sets it once a frame.
  */
-export const skyAccessLight = { keyIsSky: 0, night: 0, groundLight: 0 }
+export const skyAccessLight = { keyIsSky: 0, night: 0, groundLight: 0, sky: 0, bounce: 0, key: 0, keyDir: new Vector3(0, 1, 0) }
 /**
  * The night sky's light on open level ground as a luminance (the sky light plus the starlight key times
  * its height, over pi), before exposure (#715): a surface's albedo times this is roughly what the night
  * already shows it, so the open ground's minimum can fill only the shortfall and leave lit ground alone.
  */
 export const nightGroundLightU: N = uniform(0).setGroup(renderGroup).onRenderUpdate(() => skyAccessLight.groundLight)
+const nightKeyValue = new Vector3(), nightSkyValue = new Vector4(), nightUpScratch = new Vector3()
+const nightKeyU: N = uniform(nightKeyValue).setGroup(renderGroup).onRenderUpdate((frame) => {
+  nightKeyValue.copy(skyAccessLight.keyDir)
+  if (frame.camera) nightKeyValue.transformDirection(frame.camera.matrixWorldInverse)
+  return nightKeyValue.multiplyScalar(skyAccessLight.key)
+})
+const nightSkyU: N = uniform(nightSkyValue).setGroup(renderGroup).onRenderUpdate((frame) => {
+  const { sky, bounce } = skyAccessLight, up = nightUpScratch.set(0, 1, 0)
+  if (frame.camera) up.transformDirection(frame.camera.matrixWorldInverse)
+  up.multiplyScalar((sky - bounce) / 2)
+  return nightSkyValue.set(up.x, up.y, up.z, (sky + bounce) / 2)
+})
+/**
+ * The same light on a face with view space normal `n`: the night sky and the ground's bounce as the sky light
+ * mixes them, and the starlight key only where the face looks at it. On level ground it is `nightGroundLightU`.
+ * A wall turned from the key was credited with level ground's light, so its minimum came out as nothing and
+ * the rock went black (#1156). `skyShare` is the part of the sky's light a hill's shadow leaves here.
+ */
+export const nightFaceLight = (n: N, skyShare: N | null = null): N => {
+  const sky = dot(n, nightSkyU.xyz).add(nightSkyU.w).max(0)
+  return (skyShare ? sky.mul(skyShare) : sky).add(dot(n, nightKeyU).max(0))
+}
 /** 1 while the directional light is the starlight key, 0 while it is the sun. */
 export const keyIsSkyU: N = uniform(0).setGroup(renderGroup).onRenderUpdate(() => skyAccessLight.keyIsSky)

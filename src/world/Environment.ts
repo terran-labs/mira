@@ -1844,8 +1844,11 @@ export function createEnvironment(
     }
     // What the night sky already shows open level ground, per unit albedo (#715): the open ground's night
     // minimum fills only the shortfall from this, so ground the night already lights is left as it is.
-    skyAccessLight.groundLight = (0.2126 * hemi.color.r + 0.7152 * hemi.color.g + 0.0722 * hemi.color.b
-      + skyAccessLight.keyIsSky * NIGHT_SKY_DIR_Y * (0.2126 * sunColor.r + 0.7152 * sunColor.g + 0.0722 * sunColor.b)) / Math.PI
+    skyAccessLight.sky = (0.2126 * hemi.color.r + 0.7152 * hemi.color.g + 0.0722 * hemi.color.b) / Math.PI
+    skyAccessLight.bounce = (0.2126 * hemi.groundColor.r + 0.7152 * hemi.groundColor.g + 0.0722 * hemi.groundColor.b) / Math.PI
+    skyAccessLight.key = skyAccessLight.keyIsSky * (0.2126 * sunColor.r + 0.7152 * sunColor.g + 0.0722 * sunColor.b) / Math.PI
+    skyAccessLight.keyDir.copy(lightDirection)
+    skyAccessLight.groundLight = skyAccessLight.sky + skyAccessLight.key * NIGHT_SKY_DIR_Y
     // Deep in a cave the lamps come on whatever the hour (#715): the sky access where the camera is.
     const camPos = game.camera.position
     scene.userData.headlightLevel = Math.max(

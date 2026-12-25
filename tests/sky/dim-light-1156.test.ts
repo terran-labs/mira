@@ -9,7 +9,7 @@
 import { describe, expect, it } from 'vitest'
 import { DIM_FROM, dimAlbedo, dimAmount, dimGain, dimShown, lightDimContrast } from '../../src/world/sky/dimLight'
 import { groundReference } from '../../src/world/lightRig'
-import { caveMinimum, exposedForShown, nightGroundMinimum, openGroundTarget, shownFor } from '../../src/world/terrain/caves/skyAccessParams'
+import { caveMinimum, exposedForShown, nightGroundMinimum, nightLightOnFace, openGroundTarget, shownFor } from '../../src/world/terrain/caves/skyAccessParams'
 import { BIOME_LOOKS, gradeFor } from '../../src/fx/post/looks'
 import { postToneMap } from '../../src/fx/post/params'
 import { luminance } from '../../src/world/sky/skyMath'
@@ -63,6 +63,23 @@ describe('dim light keeps every kind of surface in the same scene', () => {
           // With the night's minimum light on it too: never darker than darker paint.
           const standing = dimShown(c, 0.04, 0.02, ref, x); expect(standing).toBeGreaterThanOrEqual(lastStanding * (1 - 1e-9)); lastStanding = standing
         }
+      }
+    }
+  })
+
+  it('never lets a rock face turned from the starlight go black (the Sierra wall at night, 24 December 2026)', () => {
+    const tone = Number(postToneMap.def.default), target = openGroundTarget(nightGroundMinimum.def.default, caveMinimum.def.default)
+    // The night at level 0.25 as Alpine has it, times its exposure: a little sky, less bounce, a low key (19 degrees).
+    const sky = 0.02, bounce = 0.004, key = 0.075, lowKey = Math.sin(19 * Math.PI / 180)
+    for (const [name, look] of Object.entries(BIOME_LOOKS)) {
+      const g0 = gradeFor(look, 1, { contrast: 0, saturation: 1, warmth: 0 })
+      const g = { gain: luminance(g0.gain), lift: luminance(g0.lift), contrast: g0.contrast }
+      const need = exposedForShown(target, g, tone)
+      for (const paint of [0.02, 0.1, 0.2, 0.35]) for (const [up, toKey] of [[1, lowKey], [0, 0.94], [0, -0.9], [-0.5, -0.4]]) {
+        // What really reaches the face, as three lights it, and the minimum filled up from what the shader counts.
+        const lit = paint * ((bounce + (sky - bounce) * (0.5 + 0.5 * up)) + key * Math.max(0, toKey))
+        const fill = Math.max(0, need - paint * nightLightOnFace(up, toKey, sky, bounce, key))
+        expect(shownFor(lit + fill, g, tone), `${name}, paint ${paint}, face ${up} ${toKey}`).toBeGreaterThanOrEqual(target - 0.5 / 255)
       }
     }
   })

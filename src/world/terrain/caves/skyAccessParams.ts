@@ -65,6 +65,14 @@ export function openGroundTarget(open: number, cave: number): number {
   return Math.max(o, OPEN_OVER_CAVE * c)
 }
 
+/**
+ * The night's light on a face, as the shader's `nightFaceLight` works it out: `up` and `toKey` are the cosines
+ * between the face and the sky overhead, and the face and the starlight key. Level ground has `up` 1.
+ */
+export function nightLightOnFace(up: number, toKey: number, sky: number, bounce: number, key: number): number {
+  return Math.max(0, (sky + bounce) / 2 + up * (sky - bounce) / 2) + key * Math.max(0, toKey)
+}
+
 /** Cool tint of the minimum (about unit luminance): moonlit rather than warm, so it never reads as a lamp. */
 export const CAVE_MIN_TINT: readonly [number, number, number] = [0.86, 0.98, 1.16]
 /** Share of the facing-on minimum that rock seen edge-on gets, as radiance; edge-on is the one held to the setting. */

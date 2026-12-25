@@ -3,8 +3,8 @@
  * apply it, so every lit opaque world surface follows it without knowing about it.
  */
 import { Vector2, type Material, type NodeBuilder } from 'three/webgpu'
-import { Fn, If, diffuseColor, dot, float, max, min, pow, renderGroup, uniform, vec3 } from 'three/tsl'
-import { nightGroundLightU, openGroundMinimumRadiance, standingMinimumRadiance } from '../terrain/caves/skyAccessNodes'
+import { Fn, If, diffuseColor, dot, float, max, min, normalView, pow, renderGroup, uniform, vec3 } from 'three/tsl'
+import { nightFaceLight, nightGroundLightU, openGroundMinimumRadiance, standingMinimumRadiance } from '../terrain/caves/skyAccessNodes'
 import { CAVE_MIN_EDGE } from '../terrain/caves/skyAccessParams'
 import { DIM_GAIN_MAX, DIM_GAIN_MIN, DIM_GROUND_PART, DIM_LEAST, dimLight } from './dimLight'
 
@@ -64,9 +64,11 @@ export function dimGainHere(builder: NodeBuilder): N {
  * the shade took of it.
  */
 export function dimMinimumLight(ownMinimum: boolean, skyShare: N | null): N {
-  const here = skyShare ? nightGroundLightU.mul(skyShare) : nightGroundLightU
-  if (!ownMinimum) return standingMinimumRadiance.div(dot(diffuseColor.rgb, WEIGHTS).mul(dimGainOf(diffuseColor.rgb)).max(dimU.y)).sub(here).max(0).mul(Math.PI)
+  if (!ownMinimum) {
+    const here = skyShare ? nightGroundLightU.mul(skyShare) : nightGroundLightU
+    return standingMinimumRadiance.div(dot(diffuseColor.rgb, WEIGHTS).mul(dimGainOf(diffuseColor.rgb)).max(dimU.y)).sub(here).max(0).mul(Math.PI)
+  }
   if (!skyShare) return null
   const need = dot(openGroundMinimumRadiance, WEIGHTS).mul(CAVE_MIN_EDGE).div(dimReflectance(diffuseColor.rgb).max(DIM_LEAST)).toVar()
-  return min(nightGroundLightU, need).sub(min(here, need)).mul(Math.PI)
+  return min(nightFaceLight(normalView), need).sub(min(nightFaceLight(normalView, skyShare), need)).mul(Math.PI)
 }
