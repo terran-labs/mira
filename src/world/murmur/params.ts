@@ -21,5 +21,5 @@ export const murmurBirdSize = defineParam<number>({
 })
 /** How many times larger than the vehicle its drawing is. */
 export const murmurDrawingScale = defineParam<number>({
-  ...C, id: 'murmur.drawingScale', label: 'Murmur drawing size (x vehicle)', default: 7, min: 2, max: 14, step: 0.5,
+  ...C, id: 'murmur.drawingScale', label: 'Murmur drawing size (x vehicle)', default: 8, min: 2, max: 14, step: 0.5,
 })

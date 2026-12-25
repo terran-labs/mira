@@ -196,20 +196,22 @@ export function murmurFrame(
   m[3] = 2 * (qx * qy + qz * qw); m[4] = 1 - 2 * (qx * qx + qz * qz); m[5] = 2 * (qy * qz - qx * qw)
   m[6] = 2 * (qx * qz - qy * qw); m[7] = 2 * (qy * qz + qx * qw); m[8] = 1 - 2 * (qx * qx + qy * qy)
 
-  // The arrow lies along the bearing to its target, tipped up on its far edge so its face
-  // shows to the subject below and beside it.
+  // The arrow lies along the bearing to its target and turns its face to the subject, who
+  // sees it from below and beside. (Tipped any other way it shows the driver only its edge.)
   const a = out.arrowAttitude
   let dx = (o.target?.x ?? ax + 1) - ax, dz = (o.target?.z ?? az) - az
   const dl = Math.hypot(dx, dz)
   if (dl > 1e-3) { dx /= dl; dz /= dl } else { dx = 1; dz = 0 }
-  // Across the arrow, level: the side away from the subject is the one raised.
-  let lx = -dz, lz = dx
-  if (lx * (ax - p.x) + lz * (az - p.z) < 0) { lx = -lx; lz = -lz }
-  const tilt = 0.6, c = Math.cos(tilt), s = Math.sin(tilt)
-  // Columns: along (dx, 0, dz); across (lx c, s, lz c); normal = along x across.
-  const wx = lx * c, wy = s, wz = lz * c
+  // Its face normal: toward the subject, less whatever of that runs along the arrow. A little
+  // of straight down is added first, so an arrow pointing over the subject's head still has one.
+  let nx = p.x - ax, ny = p.y - ay - 6, nz = p.z - az
+  const along = nx * dx + nz * dz
+  nx -= dx * along; nz -= dz * along
+  const nl = Math.hypot(nx, ny, nz) || 1
+  nx /= nl; ny /= nl; nz /= nl
+  // Columns: along (dx, 0, dz); across = normal x along; normal.
   a[0] = dx; a[3] = 0; a[6] = dz
-  a[1] = wx; a[4] = wy; a[7] = wz
-  a[2] = -dz * wy; a[5] = dz * wx - dx * wz; a[8] = dx * wy
+  a[1] = ny * dz; a[4] = nz * dx - nx * dz; a[7] = -ny * dx
+  a[2] = nx; a[5] = ny; a[8] = nz
   return out
 }

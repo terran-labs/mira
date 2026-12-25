@@ -19,7 +19,7 @@
  * - About one bird in twenty is late, and one in eighty never joins and keeps circling.
  * - Held, the drawing breathes, a ripple runs along it, and each bird circles its station.
  * - Loosening peels away gradually. Nothing appears or vanishes: far birds and birds within a
- *   few metres of the camera shrink to nothing, so a jet flying up to the flock sees it thin
+ *   twenty metres of the camera shrink to nothing, so a jet flying up to the flock sees it thin
  *   around the windscreen instead of paper triangles filling it.
  * - It never flees. The drawing keeps its place beside its subject whatever the subject does.
  *
@@ -51,7 +51,7 @@ const RIBBON = 5
 /** Seconds between the two points a bird's heading is taken from. */
 const HEADING_STEP = 0.12
 /** Birds shrink to nothing between these distances from the camera, metres. */
-const NEAR_FROM = 2.5, NEAR_TO = 8
+const NEAR_FROM = 5, NEAR_TO = 20
 /** The flock is drawn out to this distance, metres, shrinking over the last fifth. */
 const FAR = 900
 
@@ -135,7 +135,7 @@ export class Murmur {
       // A point inside the unit ball: where the bird rides in the ribbon's cross section.
       let x = 0, y = 0, z = 0
       do { x = random() * 2 - 1; y = random() * 2 - 1; z = random() * 2 - 1 } while (x * x + y * y + z * z > 1)
-      a.setXYZW(i, random(), x, y * 0.6, z)
+      a.setXYZW(i, random(), x, y * 0.8, z)
       b.setXYZW(i, random(), random(), random(), random())
       const p = (i % SHAPE_POINTS) * 3
       arrow.setXYZ(i, points[p], points[p + 1], points[p + 2])
@@ -161,8 +161,8 @@ export class Murmur {
         wave(p1.add(0.21)).mul(38).add(wave(p3).mul(14)),
       )
       // The ribbon swells and narrows along its length, and the swelling travels.
-      const swell = wave(p2.add(lag.mul(1.5))).mul(0.45).add(0.55)
-      return (this.centre as N).add(path).add(ride.mul(swell.mul(9)))
+      const swell = wave(p2.add(lag.mul(1.5))).mul(0.3).add(0.7)
+      return (this.centre as N).add(path).add(ride.mul(swell.mul(15)))
     }
     // A bird's own small wandering, `back` seconds ago: no bird hovers.
     const flutter = (back: N): N => {
@@ -192,7 +192,7 @@ export class Murmur {
     const asArrow = (this.arrowAttitude as N).mul(onArrow.mul(this.size))
     const ripple = vec3(0, wave(slowB.z.sub(onVehicle.x.mul(0.8))).mul(0.5), 0)
     const station = (this.anchor as N).add(mix(asVehicle, asArrow, toArrow)).add(ripple)
-      .add(ride.mul(0.45)).add(flutter0.mul(0.5))
+      .add(ride.mul(0.3)).add(flutter0.mul(0.35))
 
     // Between loose flight and its station the bird's path bows out to one side.
     const bow = ride.mul(held.mul(float(1).sub(held)).mul(20))

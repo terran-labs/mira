@@ -10,6 +10,7 @@
  * Any vehicle the game registers can be the subject. Link switches for this exhibit:
  *   murmur=<vehicle lab id>   which vehicle drives (default: the first registered)
  *   murmurT=<seconds>         hold the room clock at this moment, for matched stills
+ *   murmurStep=1              the clock moves only when a capture calls window.murmurLab.step(seconds)
  *   murmurView=seat           look from the driver's seat toward the drawing
  *   murmurView=side           stand off the vehicle's far side and look across it at the drawing
  *   murmurView=among          fly inside the flock at the drawing's place, to see birds thin round the camera
@@ -43,6 +44,7 @@ export const exhibits: Exhibit[] = [{
     const pinned = query.has('murmurT') ? Number(query.get('murmurT')) : Number.NaN
     const height = Number(query.get('murmurHeight') ?? 0) || 0
     const view = query.get('murmurView')
+    const stepped = query.get('murmurStep') === '1'
 
     const object = new THREE.Group()
     model.setLod?.(0)
@@ -100,11 +102,18 @@ export const exhibits: Exhibit[] = [{
     })
 
     const eye = model.cockpit?.eye.clone() ?? new THREE.Vector3(0, 1.4, 0)
+    // From the seat the cabin and its tinted glass would stand between the camera and the sky.
+    if (view === 'seat') for (const part of model.cockpit?.hide ?? []) part.visible = false
     const from = new THREE.Vector3(), to = new THREE.Vector3()
+    let owed = 0
+    if (stepped) (globalThis as { murmurLab?: unknown }).murmurLab = { step(seconds: number) { owed += seconds }, clock: () => clock }
     return {
       object,
       radius: 46,
-      update(dt) {
+      update(frameDt) {
+        // A stepped capture owns the clock: each frame it takes covers exactly the time it asked for.
+        const dt = stepped ? owed : frameDt
+        owed = 0
         if (!Number.isFinite(pinned)) clock += dt
         pose()
         travel.value.x += person.vx * dt
