@@ -212,7 +212,8 @@ describe('SpringCaves lazy welded materialization (Wave 35B, #151)', () => {
       // Now trigger lazy visual build via in-play camera approach after syncColliders.
       sys.syncColliders(spawn.x, spawn.z)
       cam.position.set(farCave.x + 120, farCave.y + 15, farCave.z)
-      sys.update(1 / 60)
+      // At most one cave is built a frame, and others may stand near this one (#1009).
+      for (let i = 0; i < caves.length; i++) sys.update(1 / 60)
       expect(sys.builtCount).toBeGreaterThanOrEqual(2)
 
       const meshes = [...sys.precompileMeshes()]

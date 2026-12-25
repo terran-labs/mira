@@ -83,10 +83,12 @@ export function seaOnly(c: CavernPlacement): boolean {
 /** Every mouth kind, from worlds that between them hold all of them: one cave of each kind per world, both ends. */
 export function mouths(): Mouth[] {
   const out: Mouth[] = []
-  // Alpine 3, 5 and 10 are there for their cliff outlets alone. Which springs have a steep enough
-  // face depends on where the roads run, so no one world is relied on to hold one (#1009).
+  // Alpine 5, 2024 and 65537 are there for their cliff outlets alone. Which springs have a steep
+  // enough face depends on where the roads run, so no one world is relied on to hold one (#1009).
+  // Theirs have level ground to stand a car on in front. Some outlets (Alpine 3, 10 and 123456)
+  // open high in a cliff behind a 3 m ledge: a long vehicle put down there hangs over the edge.
   for (const [planet, seed, only] of [
-    ['alpine', 7], ['archipelago', 7], ['volcanic', 3], ['alpine', 3, 'spring-outlet'], ['alpine', 5, 'spring-outlet'], ['alpine', 10, 'spring-outlet'],
+    ['alpine', 7], ['archipelago', 7], ['volcanic', 3], ['alpine', 5, 'spring-outlet'], ['alpine', 2024, 'spring-outlet'], ['alpine', 65537, 'spring-outlet'],
   ] as const) {
     const wd = world(planet, seed)
     const seen = new Set<string>()
