@@ -25,15 +25,10 @@ export function wing(body: Group, side: number, plum: Plumage) {
   const hand = joint(wrist, 'Primaries')
   const socket: Socket = { at: V(.038, .036, side * .085), way: V(0, .28, side), along: .066, across: .031 }
   const hold: Hold = {
-    root: body.parent!, bones: [body, coverts, inner, hand],
+    root: body.parent!, bones: [coverts, inner, hand],
     weigh(p, amount, shares) {
       const u = (side * p.z - shoulder) / reach
-      // Keep the inside of the armpit on the breast. A rigid first
-      // section would pull the socket through itself when the wrist turns.
-      const shoulderShare = smooth(u, 0, .15)
-      shares.set(body, amount * (1 - shoulderShare))
-      amount *= shoulderShare
-      const forearm = smooth(u, .035, .3)
+      const forearm = smooth(u, .11, .33)
       const fingers = smooth(u, .36, .72)
       shares.set(coverts, amount * (1 - forearm))
       shares.set(inner, amount * forearm * (1 - fingers))
@@ -50,23 +45,23 @@ export function wing(body: Group, side: number, plum: Plumage) {
     // Once the wrist comes home the narrow hand follows the slope of
     // the tail, with the two outermost primaries crossing at the rump.
     const settle = pack * (1 - p.level)
-    const back = 1.46 * pack + .49 * bend + .12 * brake
-    const forward = 1.72 * pack - .45 * bend - .21 * brake
-    const sweep = 1.96 * pack + .76 * bend - .09 * brake
-    const length = 1 + pack * (.54 / reach - 1)
-    arm.position.set(.115 * pack, height - .023 * pack, side * (shoulder + .019 * pack))
+    const back = 1.51 * pack + .49 * bend + .12 * brake
+    const forward = 1.8 * pack - .45 * bend - .21 * brake
+    const sweep = 1.91 * pack + .76 * bend - .09 * brake
+    const length = 1 + pack * (.5 / reach - 1)
+    arm.position.set(.067 * pack, height - .006 * pack, side * (shoulder + .036 * pack))
     arm.rotation.set(-side * lift, -side * back, 0, 'XYZ')
     elbow.position.z = span * elbowAt * length
     elbow.rotation.set(side * (.14 * stroke - .095 * settle), side * (back - forward), 0, 'YXZ')
     wrist.position.z = span * (wristAt - elbowAt) * length
-    wrist.rotation.set(side * (.29 * stroke - .08 * open * ripple + .2 * brake - .36 * settle), side * (forward - sweep), 0, 'YXZ')
+    wrist.rotation.set(side * (.29 * stroke - .08 * open * ripple + .2 * brake - .305 * settle), side * (forward - sweep), 0, 'YXZ')
     // Turn the leading edge down. A positive twist exposes the underside
     // when the wing is shut and points the trailing feathers at the breast.
     const twist = -1.36 * pack
     coverts.rotation.z = twist
     inner.rotation.z = twist + .08 * stroke
     hand.rotation.z = twist + .18 * stroke + .19 * brake
-    coverts.scale.set(1 - .71 * pack, .9 + .1 * open, length)
+    coverts.scale.set(1 - .75 * pack, .9 + .1 * open - .27 * pack, length)
     inner.scale.set(1 - .78 * pack, 1 - .4 * pack, length)
     hand.scale.set(1 - .84 * pack - .2 * bend, 1 - .85 * pack, length)
   }
@@ -82,19 +77,23 @@ export function wing(body: Group, side: number, plum: Plumage) {
       for (let j = i ? 1 : 0; j <= cuts[i]; j++) {
         const u = j / cuts[i], t = stations[i] + (stations[i+1] - stations[i]) * u
         const arch = 4 * u * (1 - u)
-        const front = a + (c-a)*u + arch * (i === 2 && !tips.length ? .065 : .014) - (i ? 0 : .044*(1-u)**3)
-        const back = b + (d-b)*u - arch * (i === 1 ? .042 : .023) + (i ? 0 : .057*(1-u)**3)
+        // Fit a small round shoulder to the opening first. Starting
+        // with a full chord lets the rear edge pass through the breast.
+        const root = i ? 0 : (1-u)**4
+        const front = (a + (c-a)*u + arch * (i === 2 && !tips.length ? .065 : .014))*(1-root) + .08*root
+        const back = (b + (d-b)*u - arch * (i === 1 ? .042 : .023))*(1-root) - .004*root
         centers.push((front + back) / 2)
-        rows.push([0, height, side*shoulder + span*t, .043 - .039*t, (front - back) / 2])
+        rows.push([0, height, side*shoulder + span*t, .043 - .039*t - .017*root, (front - back) / 2])
       }
     }
     // Parallel sections keep the wrist round as its leading edge bows.
     s.limb(socket, rows, (v, top, flank, along) => {
       const u = (side*v.z - shoulder) / reach, chord = .5 + .5 * side * flank
       v.x += centers[Math.round(along*(rows.length-1))]
-      v.y += .018 * Math.sin(Math.PI*chord) * (1 - .7*u)
+      const relief = smooth(rows[Math.round(along*(rows.length-1))][4],.01,.075)
+      v.y += .018 * Math.sin(Math.PI*chord) * (1 - .7*u) * relief
       const scallop = .5 - .5*Math.cos(2*Math.PI*(u*21 - .3*chord))
-      v.x += .009 * scallop * smooth(chord,.77,1)
+      v.x += .009 * relief * scallop * smooth(chord,.77,1)
       return plum.wing(u,chord,top).multiplyScalar(.98 - .18*scallop)
     }, { axis, rings: [16,8,4][tier], steps: 1, grain: 1.4 })
 

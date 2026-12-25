@@ -66,7 +66,7 @@ export function leg(ctx: Coat, body: Group, side: number, plum: Plumage) {
     goal.turn.setFromAxisAngle(across, -2.78*(1-down) - .12*reach)
     goal.pole.set(-down, 1-down, 0)
     solveLimb(limb, root, spec, goal)
-    foot.scale.set(1 - .26*p.grip, .58 + .42*p.grip, 1)
+    foot.scale.set(.63 + .37*down - .26*p.grip, .58 + .42*p.grip, .75 + .25*down)
   }
   return { hold, socket, draw, move }
 }
