@@ -5,7 +5,7 @@ import type { Ground } from './sculpt'
 
 /**
  * The clock each runs on, seconds past the room's, and the size of each otter. `index.ts` draws them by these. The young otter is
- * up 10 seconds before the grown one: they float side by side for 8 seconds of every 44, and one or the other for 28.
+ * up 10 seconds before the grown one: both float for 8 seconds of every 44, the young one just behind, and one or the other for 28.
  */
 export const LOON_PHASE = 7.5, OTTERS = [{ phase: 0, scale: 1 }, { phase: 10, scale: .84 }] as const
 /** How tall each shows over the water and how long it is, metres, by the drawn models: the loon with its head up, the otter on its back. */

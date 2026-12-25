@@ -540,7 +540,7 @@ export function evaluateRiverOtterPose(
   const aSpeed = 0.24 * (1 - 0.82 * backFloat)
   // One with a later clock swims the same loop a little behind: 2 s for the young otter, so the pair keeps within a few metres.
   const theta = (safeT - safePhase * OTTER_BEHIND) * 0.24
-  // Slow the angular progression visually during back-float by easing the sample angle.
+  // The paddling slows while it floats (`aSpeed`), and its way along the loop does not: it drifts about a metre a second.
   const rx = Math.min(home.radius * 0.72, 5.2) * (0.85 + 0.15 * safeScale)
   const rz = Math.min(home.radius * 0.44, 3.1) * (0.85 + 0.15 * safeScale)
   const u = Math.sin(theta) * rx
