@@ -26,6 +26,8 @@ export const TORTOISE_SIZE = 1.7
 const HALF_BANK = 6.5
 /** How far all that is built stays from the middle of a bank in a base's own ground, metres. */
 const YARD_ROOM = 20
+/** What is kept free of plants round an older home's walk, metres. The homes in the first picture need less (NEAR_ROOM). */
+export const BANK_ROOM = 5
 /** The furthest the side of a shell gets from the line of the bank, at any moment of the round, metres: the two that walk abreast, turning on the spot. */
 const ABREAST = 3.55
 /**
@@ -37,14 +39,14 @@ const NEAR_BANKS = [HALF_BANK, 4, 2.5], NEAR_ROOM = 3.6
 export const NEAR_FAR = 38
 const NEAR_POINTS = 20
 /** Where the three of them walk, from the middle of the herd: ahead, to the side, and how large each is. */
-const HERD = [[1.95, 0, 1], [-1.1, -2.16, .91], [-.86, 2.22, .83]] as const
+export const HERD = [[1.95, 0, 1], [-1.1, -2.16, .91], [-.86, 2.22, .83]] as const
 
 // Two ends of a warm bank. Leave room for the ring, fully stretched necks, and
 // the whole flight envelope, including the turn at each end of the walk.
 function warmBank(data: TerrainData, land: CreatureGround, sea: number,
   clear?: (x: number, z: number, radius: number) => boolean, arrival?: Arrival, plants: readonly WorldPlant[] = []): [Point, Point] | undefined {
   const { resolution, cell, seed, size, vents } = data
-  const half = size * .5, margin = 5, growing = plantClearance(size, plants, 'reach')
+  const half = size * .5, margin = BANK_ROOM, growing = plantClearance(size, plants, 'reach')
   /** `inView` is for a home in a base's own yard. Anywhere, `Arrival` keeps it off all that is built and the way a vehicle first drives. */
   const allowed = (p: Point, offRoad = 12 + margin, inView = false, room = margin) => {
     if (Math.max(Math.abs(p.x), Math.abs(p.z)) > half - room - cell) return false

@@ -15,6 +15,7 @@ import { iceWorldOf } from '../../src/world/creatures/iceFauna'
 import { planLeadCrossings } from '../../src/world/creatures/iceFauna/leadPenguins'
 import { planIce } from '../../src/world/creatures/iceFauna/plan'
 import { newBody, newPenguinPose, penguinAt } from '../../src/world/creatures/iceFauna/pose'
+import { plantsLeaveBareForTortoises } from '../../src/world/creatures/volcanicFauna/leaveBare'
 import { planVolcanic } from '../../src/world/creatures/volcanicFauna/plan'
 import { newFamilyPose, volcanicPose } from '../../src/world/creatures/volcanicFauna/pose'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
@@ -127,6 +128,22 @@ it('Fire keeps its herd beside the vehicle in the first picture, off every plant
   // How many other starts have one is reported, not held: tools/near-homes-report.ts.
   expect(shown).toContain(982014)
 }, 120_000)
+
+// The glass country's plants (#1093) want the same ground beside the start. 1 has no room in the first picture, so its herd lives further off.
+it.each([982014, 4242, 1])('Fire %i keeps its herd in the same place when plants grow on all the ground that is not left bare for them', seed => {
+  const { data, sampler, clear } = world('volcanic', seed), sea = worldLavaAltitude.value, { size } = data, plants = firePlants(sampler, sea)
+  const home = (all: typeof plants) => {
+    const arrival = new Arrival(data, sampler, clear!, all), plan = planVolcanic(data, (x, z) => sampler.heightAt(x, z), sea, clear, arrival, all)
+    return { arrival, plan }
+  }
+  const { arrival, plan } = home(plants), bare = plantsLeaveBareForTortoises(data, sampler, sea, clear!, plants), more = [...plants], [a, b] = plan!.groups[0].stops
+  for (const [cx, cz] of [[arrival.x, arrival.z], [(a.x + b.x) / 2, (a.z + b.z) / 2]]) for (let i = -45; i <= 45; i += 1.5) for (let j = -45; j <= 45; j += 1.5) {
+    const x = cx + i, z = cz + j, reach = .9
+    if (bare.every(c => Math.hypot(wrapDelta(c.x, x, size), wrapDelta(c.z, z, size)) >= c.radius + reach)) more.push({ x, z, reach, trunkRadius: 0 })
+  }
+  expect(more.length - plants.length, 'plants added').toBeGreaterThan(1000)
+  expect(home(more).plan).toEqual(plan)
+}, 60_000)
 
 // The nearest file lived 380 to 1100 m from the start of the public Glacial, 526290 (25 December 2026).
 it('Glacial brings its last file of penguins beside the vehicle, and moves nobody else', () => {

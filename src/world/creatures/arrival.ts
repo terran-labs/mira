@@ -65,7 +65,7 @@ export interface ArrivalPlace {
 /** The driver's eye over the ground, metres: a buggy at rest (MiraBuggy's ride height and seat). */
 const EYE = 1.6
 /** The chase camera stands this far behind it, metres. */
-const BEHIND = 10
+export const BEHIND = 10
 /** How much further than it stands on arrival a first animal is still drawn, metres: a turn on the pad, or a larger vehicle's camera. */
 const FIRST_SIGHT_MARGIN = 5
 /**
