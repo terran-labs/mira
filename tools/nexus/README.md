@@ -69,7 +69,9 @@ archive matches nothing there (#1063):
     mkdir -p .runtime/nexus/<what it shows> && scp nexus:mira-queue/results/<id>.tgz .runtime/nexus/<what it shows>/
 
 **A capture's folder stays six hours.** After that `~/mira-out/<name>` goes, once its archive holds every file of it, byte for
-byte. It stays while a waiting or running job names it, and when somebody has put a file of their own in it. The archive
+byte. It stays when somebody has put a file of their own in it, and while a waiting or running job names it: in its command, or in a
+file of our home folder that the command names. A script inside the commit is not read. A command that only says
+`~/mira-out/$n` keeps every folder until it has run, so write the names out. The archive
 stays. `~/mira-queue/tidied.tsv` says which archive has a folder that is gone, and `nexus-tidy.py` how to unpack it: do that
 in the command of a job that compares with an old picture. Held by `tests/tidy.sh`.
 

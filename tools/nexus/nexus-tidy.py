@@ -6,7 +6,8 @@ This removes a folder once it is six hours old and its archive holds all of it. 
 never removed. A folder stays when any of these holds:
 
   - something in it, or the folder itself, is younger than six hours,
-  - a waiting or running job names it, or a file in our home folder that such a job names does,
+  - a waiting or running job may read it: its command says so, or a file of our home folder that the command names. What is not
+    understood counts as a yes. `~/mira-out/$n` or `cd ~/mira-out` protects every folder, and the last line says which job that is,
   - a program of ours has something in it open,
   - no job that wrote it left an archive, or one file, link or byte of it is not in the archive.
 
@@ -33,31 +34,71 @@ HOME = Path.home()
 OUT, ROOT = HOME / 'mira-out', HOME / 'mira-queue'
 RESULTS = ROOT / 'results'
 OLD_S = float(os.environ.get('NEXUS_TIDY_S') or 6 * 3600)
-SAID = re.compile(r'(?:~|\$HOME|\$\{HOME\}|' + re.escape(str(HOME)) + r')/([\w./~-]+\.(?:sh|mjs|cjs|js|ts|py|txt|json))')
+RUNNER, REPO = HOME / 'mira-runner', HOME / 'mira'  # their scripts write a job's own folder only
+FILE = re.compile(r'[\w./~${}-]+\.(?:sh|mjs|cjs|js|json|mts|ts|py|txt|tsv|csv|list)(?!\w)')
+AT_HOME = r'(?:~|\$HOME|\$\{HOME\}|' + re.escape(str(HOME)) + ')'
+OWN = r'(?:NEXUS_OUT|MIRA_CHECK_OUT)'  # a job's own folder, and so the way to those beside it
+read = {}
 
 
-def named():
-    """What the waiting and running jobs say, and what the files in our home folder say that they name."""
+def texts_of(command):
+    """The command and every file of our home folder that it names, and that those name, without quotes. None in the list for one
+    that cannot be read, which may say anything."""
+    texts, todo, seen = [], [command], set()
+    while todo:
+        text = re.sub(r'\\\n|["\'`]', '', todo.pop())
+        texts.append(text)
+        beside = [HOME / f for f in re.findall(r'\bcd\s+' + AT_HOME + r'/([\w./-]+)', text)]
+        for name in set(FILE.findall(text)):
+            whole = re.sub('^' + AT_HOME + '/+', lambda _: f'{HOME}/', name)
+            for f in [Path(whole)] if whole.startswith('/') else [folder / whole for folder in beside]:
+                f = Path(os.path.realpath(f))
+                if f in seen or HOME not in f.parents or RUNNER in f.parents or REPO in f.parents or not os.path.isfile(f):
+                    continue
+                seen.add(f)
+                try:
+                    if f.stat().st_size > 1 << 22 or len(seen) > 500:
+                        raise OSError
+                    todo.append(f.read_text(errors='replace'))
+                except OSError:
+                    texts.append(None)
+    return texts
+
+
+def beginnings(text):
+    """How the names begin of the folders that a text may read; '' is all of them."""
+    if text is None:
+        return {''}
+    found = re.findall(r'mira-out(?:/+([\w.~-]*))?', text) + re.findall(OWN + r'\}?[\s,/]+\.\.(?:[\s,/]+([\w.~-]*))?', text)
+    if re.search(r'\b(?:cd|pushd)\s+\$\{?' + OWN, text):
+        found += re.findall(r'\.\./+([\w.~-]*)', text)
+    if re.search(r'dirname[^\n;|&]*' + OWN, text):
+        found.append('')
+    return {name.rstrip('.') for name in found}
+
+
+def jobs():
+    """(id, its own folder, how the names begin that it may read, all it says) of every waiting and running job."""
     said = []
     for folder in ('waiting', 'running'):
         for f in (ROOT / folder).glob('*.json'):
             try:
-                text = f.read_text(errors='replace')
+                key = f.name, f.stat().st_mtime
+                if key not in read:
+                    args = [str(a) for a in json.loads(f.read_text()).get('args', [])]
+                    texts = texts_of('\n'.join(args))
+                    read[key] = f.stem, (args + ['', ''])[1], set().union(*map(beginnings, texts)), '\n'.join(filter(None, texts))
+                said.append(read[key])
             except FileNotFoundError:
                 continue  # it went on to the next folder: a job that has just started is read there, one that ended has no more to say
-            said.append(text)
-            for name in set(SAID.findall(text)):
-                try:
-                    if (HOME / name).stat().st_size < 1 << 20:
-                        said.append((HOME / name).read_text(errors='replace'))
-                except OSError:
-                    pass
-    return '\n'.join(said)
+            except ValueError:
+                said.append((f.stem, '', {''}, ''))
+    return said
 
 
-def is_named(name, said):
-    """The name itself, anywhere, or a pattern that covers it: `mira-out/1003-*` or `mira-out/$n-after`."""
-    return name in said or any(name.startswith(p) for p in re.findall(r'mira-out/([\w.~-]*)[*?\[{$]', said))
+def who_needs(name):
+    """The job that may read this folder, or None. The name alone is enough: a script of the commit may put the path before it."""
+    return next((jid for jid, own, begin, text in jobs() if name == own or name in text or name.startswith(tuple(begin))), None)
 
 
 asked = [0, None]
@@ -82,7 +123,9 @@ def ask_lsof():
 def newest(folder):
     """When anything in it last changed, and what it holds: {path inside: path}, the files and links."""
     last, held = os.lstat(folder).st_mtime, {}
-    for d, folders, files in os.walk(folder):
+    def fail(error):  # os.walk would pass over a folder that it cannot list, and what is in it would never be compared
+        raise error
+    for d, folders, files in os.walk(folder, onerror=fail):
         for n in folders + files:
             p = os.path.join(d, n)
             last = max(last, os.lstat(p).st_mtime)
@@ -131,6 +174,40 @@ def archives():
     return {name: RESULTS / tgz for name, (_, tgz) in last.items()}
 
 
+def tidy(p, archive, going, stays, now, look):
+    """Remove one folder, or say why it stays: (why, bytes)."""
+    if who_needs(p.name):
+        return 'named by a job', 0
+    last, held = newest(p)
+    if time.time() - last < OLD_S:
+        return 'young', 0
+    if not archive or not archive.is_file():
+        return 'no archive', 0
+    known = [last, len(held), archive.name]
+    lack = '' if stays.get(p.name) == known else missing(held, archive)
+    if lack or stays.get(p.name) == known:
+        now[p.name] = known
+        if lack:
+            print(f'{p.name} stays: {lack}')
+        return 'not all in the archive', 0
+    # Again, and last, because it can change while an archive is read.
+    busy = in_use()
+    if busy is None or p.name in busy:
+        return 'lsof did not answer' if busy is None else 'in use', 0
+    if who_needs(p.name):
+        return 'named by a job', 0
+    size = sum(os.lstat(f).st_size for f in held.values())
+    if newest(p) != (last, held):
+        return 'changed meanwhile', 0
+    if not look:
+        with open(ROOT / 'tidied.tsv', 'a') as log:  # written first: a folder that is half gone can still be found
+            log.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}\t{p.name}\t{len(held)}\t{size}\t{archive.name}\n")
+        aside = going / f'{p.name}.{time.time_ns()}'
+        os.rename(p, aside)
+        shutil.rmtree(aside)
+    return '', size
+
+
 def main():
     look = '--look' in sys.argv[1:]
     if OUT.is_symlink() or not OUT.is_dir():
@@ -157,38 +234,16 @@ def main():
     packed = archives() if old else {}
     for p in old:
         try:
-            why, (last, held) = '', newest(p)
-        except FileNotFoundError:  # somebody is at work in it
-            kept['changed meanwhile'] = kept.get('changed meanwhile', 0) + 1
-            continue
-        archive = packed.get(p.name)
-        if time.time() - last < OLD_S:
-            why = 'young'
-        elif not archive or not archive.is_file():
-            why = 'no archive'
-        elif stays.get(p.name) == [last, len(held), archive.name]:
-            why, now[p.name] = 'not all in the archive', stays[p.name]
-        else:
-            lack = missing(held, archive)
-            if lack:
-                why, now[p.name] = 'not all in the archive', [last, len(held), archive.name]
-                print(f'{p.name} stays: {lack}')
-        if not why:  # last, because it can change while an archive is read
-            busy = in_use()
-            why = 'lsof did not answer' if busy is None else 'in use' if p.name in busy else 'named by a job' if is_named(p.name, named()) else ''
+            why, size = tidy(p, packed.get(p.name), going, stays, now, look)
+        except OSError as e:  # a file that went away meanwhile, a delete that is refused: this one, and not the others after it
+            print(f'{p.name}: {e}')
+            why = 'an error'
         if why:
             kept[why] = kept.get(why, 0) + 1
-            continue
-        size = sum(os.lstat(f).st_size for f in held.values())
-        if newest(p) != (last, held):
-            kept['changed meanwhile'] = kept.get('changed meanwhile', 0) + 1
-            continue
-        if not look:
-            with open(ROOT / 'tidied.tsv', 'a') as log:  # written first: a folder that is half gone can still be found
-                log.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}\t{p.name}\t{len(held)}\t{size}\t{archive.name}\n")
-            os.rename(p, going / p.name)
-            shutil.rmtree(going / p.name)
-        gone, freed = gone + 1, freed + size
+        else:
+            gone, freed = gone + 1, freed + size
+    for jid in [j for j, _, begin, _ in jobs() if '' in begin][:3] if old else []:
+        print(f'{jid} may read any folder, so none goes before it has ended')
     if not look:
         note.write_text(json.dumps(now))
     print(f"{'would remove' if look else 'removed'} {gone} folders, {freed / 2**30:.2f} GiB; {len(old)} were old enough, and stay: {kept or 'none'}")
