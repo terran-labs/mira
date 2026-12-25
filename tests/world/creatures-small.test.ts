@@ -170,7 +170,7 @@ it.each(WORLDS)('swims the beaver round its lake loop on Sierra seed %i, revisio
 // Seen while the Yetis were brought to the beta (24 December 2026): a rule made for bodies that bend turned the elbows of
 // a cottontail, a chipmunk and a beaver round, by up to 19 cm, whenever they sat up with their paws above their shoulders.
 it("bends the small animals' elbows back and their knees forward, also as they sit up with their paws lifted", () => {
-  const { ground, frame, world } = sierraWorld(...SIERRA_WORLDS[0])
+  const { ground, frame, world } = sierraWorld(...WORLDS[0])
   const plan = planCreatures(world, smallGroupsIn(frame)), way = new THREE.Vector3(), knee = new THREE.Vector3()
   let lifted = 0
   for (const [g, group] of plan.groups.entries()) for (const [m, member] of group.members.entries()) {
