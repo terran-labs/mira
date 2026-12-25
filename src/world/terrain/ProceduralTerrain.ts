@@ -115,7 +115,7 @@ import { coniferDeepCrowns } from './conifers/coniferForest'
 const CONIFER_PREP_WAIT_MS = 2500
 import { createWorldFauna, hasWorldFaunaRecipe, type WorldFaunaHandle } from '../creatures/worldFauna'
 import { hasGlacialBasin } from './worldTraits'
-import { TREE_STRIDE, forestOccupancy } from './forest'
+import { TREE_STRIDE, forestOccupancy, plannedTrees } from './forest'
 import { SceneryOccupancy } from './sceneryOccupancy'
 import { Volcanics } from './volcanics'
 import { activeVehicles } from '../../vehicles/Vehicle'
@@ -2192,7 +2192,7 @@ export class ProceduralTerrain implements Terrain {
    */
   private seatWorldArch(): void {
     const data = this.data
-    this.worldArchTrees = data.trees
+    this.worldArchTrees = plannedTrees(data)
     if (!worldArch.value) return
     const sea = this.worldArchSea = this.worldArchSeaNow()
     const site = data.worldArch = this.findWorldArch(sea)

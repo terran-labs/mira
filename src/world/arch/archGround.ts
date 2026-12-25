@@ -73,6 +73,7 @@ export function archWorldSea(world: ArchDestination): ArchSea {
 export function asPlayed(data: TerrainData): TerrainData {
   sealSeam(data)
   applyRealHoleOpenings(data)
-  if (data.settings.look === 0) data.trees = new Float32Array(0)
+  // Fire's old forest is left out, and its plan with it: the search reads the plan (archLayout.ts).
+  if (data.settings.look === 0) { data.trees = new Float32Array(0); delete data.treePlan }
   return data
 }
