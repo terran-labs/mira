@@ -129,6 +129,19 @@ const first = <K extends string>(look: Record<K, number>, names: Partial<Record<
   for (const key in names) if (look[key]! > .6) return names[key]!
   return otherwise
 }
+/** The same for the desert's animals, which ease from one thing into the next for a second or more: half sat down is not sitting,
+ * and nobody stops there to be looked at. */
+const WHOLLY = new Set(['sit', 'curl', 'greet'])
+/** On the wing it is long before it is wholly so, but one about to touch down does not stand yet. */
+const EASED = new Set([...WHOLLY, 'flight'])
+const settled = <K extends string>(look: Record<K, number>, names: Partial<Record<K, string>>, otherwise: string) => {
+  let doing = otherwise
+  for (const key in names) {
+    if (look[key]! > (WHOLLY.has(key) ? .95 : .6)) return names[key]!
+    if (EASED.has(key) && look[key]! > .05) doing = ''
+  }
+  return doing
+}
 /** Some do one thing by day and another by night. */
 const day = () => Math.min(3600, effectiveDayLength())
 const stirs = (still: string) => (speed: number) => speed > .05 ? 'Walking' : still
@@ -189,15 +202,15 @@ const emberling = (id: string, name: string, body: string, index: number): Anima
     }
   },
 })
-const dry = (id: string, name: string, world: string, body: string, role: Role, names: Partial<Record<keyof DrylandsHandle['animals'][number]['frame']['look'], string>>, otherwise: string): Animal => ({
-  id, name, world, family: 'drylands-cast', body, lives: 'land', beside: world === 'badlands' && role !== 'west' ? ['Burrow town'] : [],
+const dry = (id: string, name: string, world: string, body: string, role: Role, names: Partial<Record<keyof DrylandsHandle['animals'][number]['frame']['look'], string>>, otherwise: string, more: Partial<Animal> = {}): Animal => ({
+  id, name, world, family: 'drylands-cast', body, lives: 'land', beside: world === 'badlands' && role !== 'west' ? ['Burrow town'] : [], ...more,
   life(family) {
     const { frame } = (family.cast as DrylandsHandle).animals.find(each => each.role === role)!
-    return seen(family, day(), () => first(frame.look, names, otherwise), 32)
+    return seen(family, day(), () => { const does = settled(frame.look, names, otherwise); return does && does === names.flight ? { does, afoot: false } : does }, more.together ? undefined : 32)
   },
 })
 const mire = (id: string, name: string, body: string, still: string, beside: string[] = []): Animal => ({
-  id, name, world: 'swamp', family: 'mire-cast', body, lives: 'land', beside,
+  id, name, world: 'swamp', family: 'mire-cast', body, lives: 'land', beside, together: true,
   life: family => seen(family, 120, stirs(still), 120),
 })
 const big = (id: string, name: string, body: string, kind: 'bear' | 'elk', index: number): Animal => ({
@@ -302,7 +315,9 @@ export const ANIMALS: readonly Animal[] = [
     life: ({ cast }) => flies(obsidian(cast).glasswings?.plan.paths[0], 'Hanging at its roost', false) },
   dry('fennec-fox', 'Fennec fox', 'desert', 'Fennec fox', 'fox', { curl: 'Asleep', dig: 'Digging', sit: 'Sitting', trot: 'Trotting' }, 'Looking about'),
   dry('jerboa', 'Jerboa', 'desert', 'Jerboa', 'jerboa', { hop: 'Hopping', groom: 'Washing' }, 'Looking about'),
-  dry('prairie-dog', 'Prairie dog', 'badlands', 'Prairie dog west', 'west', { greet: 'Greeting', walk: 'Walking' }, 'Looking about'),
+  dry('prairie-dog', 'Prairie dog', 'badlands', 'Prairie dog west', 'west', { greet: '', walk: 'Walking' }, 'Looking about'),
+  // Nose to nose with the other, which is half of what there is to see.
+  dry('prairie-dogs-greeting', 'Prairie dogs, greeting', 'badlands', 'Prairie dog west', 'west', { greet: 'Greeting' }, '', { beside: ['Prairie dog east'], together: true, side: true }),
   dry('prairie-dog-sentinel', 'Prairie dog, sentinel', 'badlands', 'Prairie dog sentinel', 'sentinel', {}, 'Keeping watch'),
   dry('burrowing-owl', 'Burrowing owl', 'badlands', 'Burrowing owl', 'owl', { flight: 'Flying', stretchLeft: 'Stretching a wing' }, 'Looking about'),
   mire('capybara', 'Capybara', 'Capybara', 'Resting'),

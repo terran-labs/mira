@@ -67,6 +67,10 @@ export interface Animal {
   apart?: number
   /** Others that belong in the picture with it: whoever carries it, the den it lives in. The picture is still framed on the animal. */
   beside?: readonly string[]
+  /** The picture holds those beside it too: a bird on its back, or two that greet. */
+  together?: true
+  /** Shown from the side, where one of two that stand nose to nose would hide the other. */
+  side?: true
   life(family: Mounted): Life
 }
 
@@ -78,6 +82,8 @@ export const SEED = 373048
 const EPOCH = 1_800_000_000
 /** How long one thing is shown before the next, seconds, and how long before it the family is woken to settle into it. */
 const SHOWN = 9, LEAD = 2
+/** How often a thing it does is looked at to find the picture that holds all of it. */
+const LOOKS = 5
 /** How far above the animal the game's camera may be, metres: somewhere among them is every level of every animal. */
 const HEIGHTS = [1.2, 2.2, 4, 7, 11, 16, 24, 34, 48, 70, 100, 140, 190, 240, 320, 420]
 const LEVELS = ['near', 'middle', 'far'] as const
@@ -135,7 +141,8 @@ export function momentsOf(life: Life): Moment[] {
   close(life.cycle)
   const first = [...found.values()].sort((a, b) => rank(a.name) - rank(b.name) || a.at - b.at)
   const shown = first.map(each => ({ ...each, lasts: Math.min(SHOWN, each.lasts) }))
-  return life.whole ? [...shown, { name: 'Its whole round', at: 0, lasts: life.whole }] : shown
+  // A round that is partly on the wing is watched as a flight is: the picture goes up with the animal.
+  return life.whole ? [...shown, { name: 'Its whole round', at: 0, lasts: life.whole, afoot: shown.some(each => each.afoot === false) ? false : undefined }] : shown
 }
 const ORDER = ['Flying', 'Swimming', 'Looking about', 'Keeping watch', 'Sitting', 'Resting', 'Walking']
 /** A thing it does, as an address spells it. */
@@ -154,6 +161,15 @@ interface Live {
   drawn: { node: THREE.Object3D; ours: boolean }[]
   moments: Moment[]
   life: Life
+}
+
+/** The picture of one thing an animal does. */
+interface Picture {
+  /** The middle of all it takes up, on the stand, and that box about its own middle. */
+  middle: THREE.Vector3
+  frame: THREE.Box3
+  /** How far the disc of ground reaches, metres. */
+  reach: number
 }
 
 /** The outermost thing of this name: a part of one animal may be called what another animal is. */
@@ -178,8 +194,31 @@ function mount(animal: Animal, phone: boolean): Live {
     const skin = node as THREE.SkinnedMesh
     drawn.push({ node, ours: node.name !== 'Wildlife warm-up' && within(skin.isSkinnedMesh ? skin.skeleton.bones[0] : node) })
   })
-  const life = animal.life({ cast, ground: sampler, data, root: bodies[0], camera, run })
-  return { cast, run, scene, camera, sampler, root: bodies[0], bodies, drawn, life, moments: momentsOf(life) }
+  const life = animal.life({ cast, ground: sampler, data, root: bodies[0], camera, run }), moments = momentsOf(life)
+  const ground = drawn.filter(({ node, ours }) => ours && (node as THREE.SkinnedMesh).isSkinnedMesh).map(({ node }) => node as THREE.SkinnedMesh)
+    .filter(mesh => { let up: THREE.Object3D | null = mesh.skeleton.bones[0]; while (up && !up.userData.scenery) up = up.parent; return up })
+  if (ground.length) {
+    const visited = moments.flatMap(({ at, lasts }) => Array.from({ length: Math.floor(2 * lasts) + 1 }, (_, i) => life.at(EPOCH + at + i / 2))).map(({ x, z }) => ({ x, z }))
+    scene.updateMatrixWorld(true)
+    for (const mesh of ground) keepNear(mesh, visited)
+  }
+  return { cast, run, scene, camera, sampler, root: bodies[0], bodies, drawn, life, moments }
+}
+
+/** How near an animal comes to a piece of its ground, metres, for the piece to belong in the picture. */
+const NEAR = .6
+/**
+ * Leave of an animal's own ground only the pieces it goes to. The mounds of a burrow town are one mesh, and those that lie
+ * further off than the stand's disc reaches hung in the air behind the sentinel.
+ */
+function keepNear(mesh: THREE.SkinnedMesh, visited: readonly { x: number; z: number }[]): void {
+  const index = mesh.geometry.index!, { count } = mesh.geometry.attributes.position
+  const piece = Uint32Array.from({ length: count }, (_, i) => i)
+  const of = (i: number) => { while (piece[i] !== i) i = piece[i] = piece[piece[i]]; return i }
+  for (let i = 0; i < index.count; i += 3) for (const k of [1, 2]) piece[of(index.getX(i + k))] = of(index.getX(i))
+  const at = skinPlacer(mesh, new THREE.Matrix4()), near = new Set<number>()
+  for (let i = 0; i < count; i++) { at(i, corner); if (visited.some(v => Math.hypot(v.x - corner.x, v.z - corner.z) < NEAR)) near.add(of(i)) }
+  if (near.size) mesh.geometry.setIndex(Array.from(index.array).filter((_, i) => near.has(of(index.getX(i - i % 3)))))
 }
 
 const place = new THREE.Vector3(), turn = new THREE.Quaternion(), facing = new THREE.Vector3(), corner = new THREE.Vector3()
@@ -189,7 +228,7 @@ export class Patch {
   readonly mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertNodeMaterial>
   private static readonly RINGS = 26
   private static readonly SPOKES = 72
-  constructor(private readonly radius: number, private readonly height: (x: number, z: number) => number) {
+  constructor(readonly radius: number, private readonly height: (x: number, z: number) => number) {
     const { RINGS, SPOKES } = Patch, index: number[] = [], count = RINGS * SPOKES + 1
     for (let j = 0; j < SPOKES; j++) {
       const k = (j + 1) % SPOKES
@@ -233,6 +272,11 @@ export function standAnimal(animal: Animal): Model {
   const { apart = 0 } = animal, heights = apart ? [apart, ...HEIGHTS.filter(each => each > apart)] : HEIGHTS
   let live: Live, now = 0, left = 0, height = heights[0], bob = 0
   let level = 0, phone = false, night = false, chosen = '', showing = 0
+  /**
+   * What the picture has to hold for each thing it does: all of the animal from the beginning of it to the end. Every one
+   * has its own. An owl was once framed on the wing for all of them, and on its mound it stood just below the picture.
+   */
+  let pictures: Picture[] = []
   const land = animal.lives === 'land'
   let patch: Patch | undefined
 
@@ -265,20 +309,51 @@ export function standAnimal(animal: Animal): Model {
     shows(inside ? 1.06 * inside : heights.find(shows) ?? heights[0])
     pose()
   }
-  /** Go to what it does at `moment`, a little before it, and let it settle into it. */
-  const go = (n: number): void => {
-    showing = n
-    const moment = live.moments[n]
-    now = moment.at - LEAD
-    left = moment.lasts
+  /** Bring it to a time of its round, from `lead` seconds before, so that it settles into what it does there. */
+  const arrive = (at: number, lead: number) => {
+    now = at - lead
     // Asked where it is in its own world, not on the stand.
     home()
     const { x, y, z } = live.life.at(EPOCH + now)
     live.camera.position.set(x, y + heights[0], z)
     live.camera.updateMatrixWorld()
     play(0); play(1); watch(.05)
-    while (now < moment.at) { step(.05); watch(.05) }
+    while (now < at) { step(.05); watch(.05) }
+  }
+  /** Go to a thing it does. */
+  const go = (n: number): void => {
+    showing = n
+    const { at, lasts, afoot = land } = live.moments[n], box = new THREE.Box3()
+    if (!pictures[n]) for (let k = 1; k < LOOKS; k++) { arrive(at + lasts * k / LOOKS, 0); pose(); measure(box) }
+    arrive(at, LEAD)
+    left = lasts
     settleLevel()
+    if (!pictures[n]) {
+      measure(box)
+      if (box.isEmpty()) box.setFromCenterAndSize(new THREE.Vector3(), new THREE.Vector3(1, 1, 1))
+      const middle = box.getCenter(new THREE.Vector3())
+      pictures[n] = { middle, frame: box.translate(corner.copy(middle).negate()), reach: .75 * box.getSize(corner).length() }
+    }
+    const { middle, reach } = pictures[n]
+    object.position.copy(middle).negate()
+    if (!afoot || patch && reach <= patch.radius && patch.radius < 2 * reach) return
+    patch?.mesh.removeFromParent()
+    patch?.dispose()
+    patch = new Patch(reach, (x, z) => Math.max(live.sampler.heightAt(x, z), floor(animal)))
+    shift.add(patch.mesh)
+    pose()
+  }
+  /** Widen a box to hold its skin as it is now, and theirs whom the picture holds too, wherever the page has put the stand. */
+  function measure(box: THREE.Box3): void {
+    const framed = animal.together ? [animal.body, ...animal.beside ?? []] : [animal.body]
+    object.updateMatrixWorld(true)
+    const into = object.matrixWorld.clone().invert()
+    for (const { node, ours } of live.drawn) {
+      const mesh = node as THREE.SkinnedMesh
+      if (!ours || !mesh.isSkinnedMesh || !mesh.visible || !framed.some(name => mesh.name.startsWith(name + ','))) continue
+      const at = skinPlacer(mesh, into)
+      for (let i = 0; i < mesh.geometry.attributes.position.count; i += 3) box.expandByPoint(at(i, corner))
+    }
   }
   /** Nobody else on the stand, and the stand under the animal. */
   function pose() {
@@ -288,34 +363,20 @@ export function standAnimal(animal: Animal): Model {
     const moment = live.moments[showing], afoot = moment.afoot ?? land
     const y = afoot ? Math.max(live.sampler.heightAt(place.x, place.z), floor(animal)) : moment.level ?? place.y
     // Facing whoever opens the page, a little to one side.
-    spin.rotation.y = Math.PI + Math.atan2(facing.z, facing.x)
+    spin.rotation.y = Math.PI * (animal.side ? .5 : 1) + Math.atan2(facing.z, facing.x)
     shift.position.set(-place.x, -y, -place.z)
     if (patch) patch.mesh.visible = afoot
     if (afoot) patch?.lay(place.x, y, place.z)
   }
   const build = () => {
     live = mount(animal, phone)
+    pictures = []
     if (!live.moments.length) throw new Error(`${animal.name} does nothing the stand can show`)
     showing = Math.max(0, live.moments.findIndex(each => slug(each.name) === chosen))
     go(showing)
   }
   const drop = () => { live.scene.removeFromParent(); live.cast.dispose() }
   build()
-
-  // Framed by its own skin as it stands first, a little loose, because it moves.
-  const box = new THREE.Box3()
-  object.updateMatrixWorld(true)
-  const into = shift.matrixWorld.clone()
-  for (const { node, ours } of live!.drawn) {
-    const mesh = node as THREE.SkinnedMesh
-    if (!ours || !mesh.isSkinnedMesh || !mesh.visible || !mesh.name.startsWith(animal.body + ',')) continue
-    const at = skinPlacer(mesh, new THREE.Matrix4())
-    for (let i = 0; i < mesh.geometry.attributes.position.count; i += 3) box.expandByPoint(at(i, corner))
-  }
-  if (box.isEmpty()) box.setFromCenterAndSize(new THREE.Vector3().setFromMatrixPosition(into), new THREE.Vector3(1, 1, 1))
-  const radius = box.getSize(corner).length() * .5
-  object.position.copy(box.getCenter(corner)).negate()
-  if (live!.moments.some(moment => moment.afoot ?? land)) { patch = new Patch(1.5 * radius, (x, z) => Math.max(live.sampler.heightAt(x, z), floor(animal))); shift.add(patch.mesh); pose() }
 
   const choices = (): Choice[] => [
     { id: 'pose', label: 'Pose', value: chosen, options: [{ value: '', label: 'Each in turn' }, ...live.moments.map(({ name }) => ({ value: slug(name), label: name }))],
@@ -328,7 +389,8 @@ export function standAnimal(animal: Animal): Model {
       set(value) { night = value === 'night' } },
   ]
   return {
-    object, radius: .84 * radius, dry: animal.lives !== 'water', choices,
+    object, dry: animal.lives !== 'water', choices,
+    get frame() { return pictures[showing].frame },
     get daylight() { return night ? 0 : .9 },
     update(dt) {
       step(dt); watch(dt); pose()
