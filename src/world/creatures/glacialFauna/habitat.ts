@@ -16,9 +16,9 @@
  * sea ice, so their range is half beach and half ice.
  *
  * A home is chosen on the world as it was made (#542, `madeGround.ts`) and its round is planned on the
- * ground as it stands. Chosen on shaped ground, a bowl dug or a road drawn on the far side of the
- * planet scored higher than the family's own hillside, and the whole camp moved to it. Now only a
- * stroke that spoils a home moves anybody.
+ * ground as it stands. Chosen on the ground as it stands, a road drawn past an empty cave made that cave
+ * the better home, and the whole camp moved a kilometre to it. Now only a stroke that spoils a home
+ * moves anybody.
  *
  * Like the plan itself this uses integer hashing and + - * / sqrt only, on the seed and the
  * generated ground. Nothing a player's graphics settings change is read.
