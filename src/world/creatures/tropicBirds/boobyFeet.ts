@@ -87,12 +87,14 @@ export function boobyFoot(ctx: Coat, body: Group, side: number) {
         return mix(deep,light,.49+.25*h+.21*u-.14*f*f)
       },{ rings: tier ? 4 : ctx.mobile ? 6 : 10, steps: 1, fixedUp: [0,1,0] })
     }
+    // With four sides the left and right toe tips coincide in the bind
+    // pose. Five keep the two webs distinct as the first step begins.
     for (const [x,w] of toes) {
       s.loft(sections(tier,[[0,.001,.18*w*side,.007,.008],[.43*x,0,.58*w*side,.006,.007],
         [.84*x,-.002,.92*w*side,.005,.006],[x,-.004,w*side,.004,.004],
         [x+.007,-.006,w*side,.001,.001]],[],[]),
       (_,h,f,u) => mix(blue,u===1?deep:light,u===1?.76:.42+.31*h),
-      { rings: tier ? 3 : ctx.mobile ? 4 : 7, steps: 1, fixedUp: [0,1,0] })
+      { rings: tier ? 3 : ctx.mobile ? 5 : 7, steps: 1, fixedUp: [0,1,0] })
     }
   })
 

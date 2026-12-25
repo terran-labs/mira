@@ -187,7 +187,11 @@ function leg(ctx: Coat, body: Group, side: number) {
   }
 }
 
-export function whiteTern(ctx: Coat, root: Group): BirdModel & { pose(p: TernPose, t: number): void } {
+export function whiteTern(ctx: Coat, root: Group): BirdModel & {
+  readonly near: number
+  readonly mid: number
+  pose(p: TernPose, t: number): void
+} {
   const offset = ctx.random()*2*Math.PI
   const frame = joint(root,plum.name)
   frame.scale.setScalar(plum.length)
@@ -224,6 +228,9 @@ export function whiteTern(ctx: Coat, root: Group): BirdModel & { pose(p: TernPos
   const angles = new Euler(), look = new Quaternion(), inverse = new Quaternion(), origin = V(0,0)
   return {
     beakTip, length: plum.length, span: plum.span, perch: V(0,-branch*plum.length),
+    // Metres for a subpixel outline change on the spread wing and fork.
+    // Measured at 70 degrees vertically, 844 pixels on phones and 1080 on desktop.
+    near: ctx.mobile ? 10 : 18, mid: ctx.mobile ? 21 : 26,
     pose(p: TernPose, t: number) {
       const rest = 1-p.level, preen = rest*(p.preen ?? 0)
       const ripple = Math.sin(2.69*t+offset)

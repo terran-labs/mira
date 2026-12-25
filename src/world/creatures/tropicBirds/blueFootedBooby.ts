@@ -194,6 +194,9 @@ export function blueFootedBooby(ctx: Coat, root: Group, sex: Sex = 'male') {
   }
   return {
     length: plum.length, span: plum.span, strideLength: strideLength*plum.length, beakTip,
+    // Metres before each change moves the outline less than a pixel at
+    // 70 degrees vertically, 844 pixels on phones and 1080 on desktop.
+    near: ctx.mobile ? 13 : 16, mid: ctx.mobile ? 21 : 28,
     pose(p: BoobyPose, t: number) {
       const sleep = p.sleep ?? 0
       const second = (p.display ?? -1) - (p.answer ? answerDelay : 0)
