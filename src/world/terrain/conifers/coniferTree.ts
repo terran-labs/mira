@@ -110,15 +110,11 @@ export function coniferSpec(form: ConiferForm, stem: ConiferSpec['stem'], limit:
       stem, sway: 0.6, spray: 'pine', bark: 'pine', fullness: 0.7, flag: 0, deadLimbs: true, tint: [1.04, 1.02, 0.94],
     }
     case 'sierraPine': return {
-      // A tall Sierra pine (Jeffrey or lodgepole): a long bare lower trunk with a few dead stubs,
-      // an open, lopsided crown of upturned boughs in sparse whorls, warm sunlit needles.
-      // Its needles use the young-fir spray, tinted warm: the long-needle pine tile on long
-      // cards reads as palm fronds.
-      form, height: CONIFER_HEIGHT.fir, radius: 4.3, limit, crownBase: 0.38, spacing: [0.6, 1.0], boughs: [4, 6],
-      // A narrow irregular cone, blunt at the top, its tiers separated by gaps.
+      // Long clear bole, irregular tiers, rising twigs. Keep the lean above the collider.
+      form, height: CONIFER_HEIGHT.fir, radius: 4.3, limit, crownBase: 0.38, spacing: [0.72, 1.35], boughs: [3, 5],
       profile: t => (1 - t) ** 0.6 * (0.8 + 0.2 * Math.sin(Math.PI * Math.min(1, t * 2.2))),
-      pitch: t => lerp(-0.05, 0.45, t), droop: 0.3, lift: 0.55,
-      stem, sway: 0.7, spray: 'young', bark: 'pine', fullness: 0.6, flag: 0, deadLimbs: true, tint: [1.14, 1.07, 0.76], ragged: 0.45,
+      pitch: t => lerp(-0.08, 0.34, t), droop: 0.36, lift: 0.5,
+      stem, sway: 1.05, spray: 'sierra', bark: 'pine', fullness: 0.6, flag: 0, deadLimbs: true, tint: [1.1, 1.05, 0.86], ragged: 0.48,
     }
     case 'krum': return {
       form, height: CONIFER_HEIGHT.krum, radius: 4.6, limit, crownBase: 0.02, spacing: [0.3, 0.45], boughs: [5, 7],
@@ -225,6 +221,11 @@ export function growConifer(spec: ConiferSpec, seed: number): Skeleton {
       if (t > 0.35 && lee < -0.1) return
     }
     if (reach < 0.25) return
+    if (spec.form === 'sierraPine') {
+      // Stagger the forks above and below each whorl, with longer arms to leeward.
+      y += 0.52 * Math.sin(azimuth * 2.3 + y) * (1 - t)
+      reach *= 1 + 0.22 * Math.cos(azimuth + 0.7)
+    }
     const root = axis(y)
     const r0 = stemRadius(y)
     const dir = v3(Math.cos(azimuth), 0, Math.sin(azimuth))
@@ -348,7 +349,9 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel, deep = true
   const baseOn = level !== 'detail', detailOn = level !== 'mid'
   const H = spec.height
   const base = H * spec.crownBase
-  const random = rng(Math.round(H * 1000) + (hero ? 1 : 2))
+  const sierra = spec.form === 'sierraPine'
+  // Both halves of a pine brush need the same fork position, direction and roll.
+  const random = rng(Math.round(H * 1000) + (hero && !sierra ? 1 : 2))
 
   // Crown normal: away from a point on the axis a little below, so the crown shades as a
   // rounded cone, lit on top and darker beneath.
@@ -376,6 +379,8 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel, deep = true
   // -- Stem ------------------------------------------------------------------
   // The base crown is seen up close too: its trunk has the full nine sides.
   const sides = 9
+
+  const barkTint = sierra ? [1.53, 1.17, 0.96] as const : WHITE
   // The bark tile repeats round the stem (once per sector) and every barkRepeat metres up
   // it, so a metre-wide trunk is not one 256 px tile stretched around it.
   const sectors = 3
@@ -390,7 +395,7 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel, deep = true
   ringYs.push(H)
   const ringPoints = (y: number) => {
     const c = axis(y)
-    const flare = y < 1.5 ? 0.55 * Math.exp(-Math.max(0, y) * 2.6) : 0
+    const flare = y < 1.5 ? (sierra ? 0.24 : 0.55) * Math.exp(-Math.max(0, y) * 2.6) : 0
     const r = y >= H ? 0 : stemRadius(y) * (1 + flare)
     const pts: { p: Vec; n: Vec }[] = []
     for (let j = 0; j <= sides; j++) {
@@ -417,12 +422,12 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel, deep = true
       const sa = out.position.length / 3
       for (let m = 0; m <= perSector; m++) {
         const j = sct * perSector + m
-        out.vertex(a[j].p, a[j].n, shadeAt(y0), WHITE, barkUV(spec.bark, m / perSector, clamp01(v0 - k)), 0)
+        out.vertex(a[j].p, a[j].n, shadeAt(y0), barkTint, barkUV(spec.bark, m / perSector, clamp01(v0 - k)), 0)
       }
       const sb = out.position.length / 3
       for (let m = 0; m <= perSector; m++) {
         const j = sct * perSector + m
-        out.vertex(b[j].p, b[j].n, shadeAt(y1), WHITE, barkUV(spec.bark, m / perSector, clamp01(v1 - k)), 0)
+        out.vertex(b[j].p, b[j].n, shadeAt(y1), barkTint, barkUV(spec.bark, m / perSector, clamp01(v1 - k)), 0)
       }
       for (let m = 0; m < perSector; m++) {
         if (y1 >= H) out.tri(sa + m, sb + m, sa + m + 1)
@@ -443,7 +448,7 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel, deep = true
       for (let j = 0; j < n; j++) {
         const a = j / n * Math.PI * 2
         const dir = add(v3(u.x * Math.cos(a), u.y * Math.cos(a), u.z * Math.cos(a)), w, Math.sin(a))
-        out.vertex(add(pts[i], dir, r), dir, 0.62 * occlusion(pts[i]) + 0.2, WHITE, barkUV(spec.bark, j / n, s * 0.3), 0)
+        out.vertex(add(pts[i], dir, r), dir, 0.62 * occlusion(pts[i]) + 0.2, barkTint, barkUV(spec.bark, j / n, s * 0.3), 0)
       }
     }
     for (let i = 0; i + 1 < pts.length; i++) for (let j = 0; j < n; j++) {
@@ -451,7 +456,9 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel, deep = true
       out.quad(a, a + n, b + n, b)
     }
   }
-  if (detailOn) for (const stub of tree.stubs) limb([stub.from, stub.to], stub.radius, stub.radius * 0.4, 3)
+  if (detailOn) for (const stub of sierra ? tree.stubs.slice(-2) : tree.stubs) {
+    limb([stub.from, stub.to], stub.radius, stub.radius * 0.4, 3)
+  }
 
   // -- Foliage -----------------------------------------------------------------
   const tint = spec.tint
@@ -515,7 +522,56 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel, deep = true
   }
   const turn = (flat: Vec, angle: number, fall: number) => norm(v3(
     flat.x * Math.cos(angle) - flat.z * Math.sin(angle), -fall, flat.x * Math.sin(angle) + flat.z * Math.cos(angle)))
+  // Stagger the brushes along the limb. A second face and smaller shoots fill
+  // out each fork up close, keeping the first face fixed.
+  const pineBough = (b: Bough) => {
+    const root = b.points[0], elbow = at(b, 0.5), tip = at(b, 0.96)
+    if (baseOn) limb([root, elbow, tip], Math.min(0.09, 0.022 + b.length * 0.022), 0.018, 3)
+    for (let i = 0; i < 5; i++) {
+      const t = (i + lerp(0.4, 1, random())) / 5
+      const from = t < 0.5 ? add(root, sub(elbow, root), t * 2) : add(elbow, sub(tip, elbow), t * 2 - 1)
+      const azimuth = b.azimuth + (random() - 0.5) * 0.9
+      // Taller shoots at the leader align the 80 pixel bake with the bark repeat, striping the trunk.
+      const size = lerp(0.72, 1.24, random()) * lerp(1, 0.243, smooth(0.77, 1, b.t))
+      for (const hand of [-1, 1]) {
+        const angle = azimuth + hand * lerp(0.25, 1.55, random())
+        const dir = norm(v3(Math.cos(angle), lerp(-0.25, 1.15, random()) + b.t * 0.55, Math.sin(angle)))
+        const length = size * lerp(0.62, 1.16, random())
+        const side = v3(-Math.sin(angle), 0, Math.cos(angle))
+        const across = cross(dir, side)
+        const spin = random() * Math.PI
+        const brush = (origin: Vec, end: Vec, roll: number, width: number) => {
+          const fan = add(add(v3(0, 0, 0), side, Math.cos(roll)), across, Math.sin(roll))
+          const centre = add(origin, sub(end, origin), 0.55)
+          const outward = crownNormal(centre)
+          const light = lerp(0.64, 1.04, occlusion(centre)) * lerp(0.86, 1.05, b.tone)
+          const first = out.position.length / 3
+          for (const u of [0, 1]) for (const v of [0, 1]) {
+            const p = add(u ? end : origin, fan, (2 * v - 1) * width)
+            const normal = norm(add(outward, norm(sub(p, centre)), 0.38))
+            out.vertex(p, normal, light * (u ? 1.12 : 0.88), tint, sprayUV(spec.spray, u, v), 1)
+          }
+          out.quad(first, first + 2, first + 3, first + 1)
+        }
+        const end = add(from, dir, length)
+        if (baseOn) brush(from, end, spin, length * 0.48)
+        if (detailOn) {
+          brush(from, end, spin + Math.PI / 2, length * 0.43)
+          if (hand === 1) {
+            const fork = add(from, dir, length * 0.38)
+            if (i % 2 === 0) limb([from, fork], 0.019, 0.008, 3)
+            const bud = add(add(fork, dir, length * 0.36), side, length * 0.42)
+            brush(fork, bud, spin + 0.7, length * 0.26)
+          }
+        }
+      }
+    }
+  }
   for (const b of tree.boughs) {
+    if (sierra) {
+      pineBough(b)
+      continue
+    }
     const L = b.length
     const path = (s: number) => at(b, s)
     // Bough wood under the foliage: seen from beneath and between sprays up close.
@@ -631,19 +687,18 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel, deep = true
   // Core shell: a closed, slowly tapering cone of dense spray well inside the crown, so
   // neither the trunk nor the sky shows through the middle of a tree from any distance.
   // The sprays outside it carry the outline; this only fills the gaps between them.
-  if (baseOn && spec.form !== 'pine') {
+  if (baseOn && spec.form !== 'pine' && !sierra) {
     const sides = hero ? 10 : 8
     const yTop = H * 0.94, yBottom = Math.max(base + 0.4, spec.form === 'krum' ? 0.4 : 1.6)
     const rings = Math.max(3, Math.round((yTop - yBottom) / (hero ? 1.4 : 2.2)))
-    // A Sierra pine's core is thin, so light shows between its tiers.
-    const share = spec.form === 'krum' ? 0.4 : spec.form === 'sierraPine' ? 0.38 : 0.46
+    const share = spec.form === 'krum' ? 0.4 : 0.46
     const ringAt = (k: number) => {
       const y = lerp(yBottom, yTop, k / rings)
       // In the upper third the shell widens towards the crown's edge, where short boughs
       // leave sky between their sprays, so the spire reads as one dense mass; it closes
       // only over the last stretch instead of ending in a flat cut.
       const t = (y - base) / (H - base)
-      const widen = lerp(share, spec.form === 'sierraPine' ? 0.6 : 0.74, smooth(0.5, 0.85, t))
+      const widen = lerp(share, 0.74, smooth(0.5, 0.85, t))
       const close = 1 - smooth(0.88, 1, k / rings) * 0.85
       return { y, r: Math.max(0.12, crownRadius(y) * widen * close), c: axis(y) }
     }

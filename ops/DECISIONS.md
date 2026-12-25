@@ -2,6 +2,44 @@
 
 One entry per owner decision: date, what was decided, why, and what it changes.
 
+## Friday 25 December (about 10:00 AM PST): pitch moonshots before connected quota runs out
+
+**Decided** by the owner, in a note on the question card about the atmosphere and cloud moonshots: "Add a long-standing directive and encode it in our agents files when you notice connected accounts that are expiring within 3 days and/or have resets expiring in 3 days that we need to be using. You should proactively reach out to me with Moonshot ideas to implement". The note names three kinds: "This caliber of new performance visual features", "Delightful Easter eggs" and "Other functionality".
+
+**Why.** The owner wants full use of every subscription connected here.
+
+**What it changes.** Adds "Proactive quota utilization and moonshots" to `AGENTS.md`, with the full rule in `ops/PROTOCOL.md` section 1. The coordinator added two conditions: each pitch follows a quick read-only audit, and no moonshot branch starts before the owner says yes. "Resets expiring" is read as both a weekly window that resets and a saved reset that lapses. Review added one card for each ending, and that five-hour windows do not count. To stay under its 12 KiB limit, `AGENTS.md` lost only wording that `ops/PROTOCOL.md`, `src/world/AGENTS.md`, `tools/build-size-check.mjs` and the release notes guide already carry.
+
+## Thursday 24 December (about 11:46 PM PST): the shared preview and the hourly betas are one flow (`#761`)
+
+**Decided** by the owner: the shared local preview, opened through its Tailscale link, and the hourly public betas on `beta.mira.cc` are one unified flow. They are never separate branches that drift apart. In the owner's words, at 11:44 PM: "I was hoping that you would simply push each new feature as it landed into the local preview and you would incorporate all new local preview features into each successive beta release by the hour." At 11:46 PM the owner answered the question card that followed with "Unified staging preview (Recommended)".
+
+**Why.** The shared preview had been built from rolling `preview/1224-everything-*` branches, which carried unreviewed work. What the owner saw there could differ from what the next beta shipped.
+
+**What it changes.**
+
+- The shared preview is the latest beta plus each reviewed and accepted feature, added as it is accepted. Each hourly beta ships that exact verified tree.
+- Unreviewed or untested work never goes into the shared preview, and nobody keeps a rolling `preview/*-everything-*` branch.
+- Unfinished work stays on its own feature branch until it passes review and tests. It gets a temporary preview of its own, clearly labelled as unfinished, only when the owner explicitly asks to see it.
+- The three visual previews that `AGENTS.md` section 5 requires for major lava, fire, smoke, cockpit and morph reworks count as asked for: they are the owner's standing request. They stay in a clearly labelled temporary preview of their own, or in frames, and join the shared preview only once the work is accepted.
+- This replaces one part of the decision of 15 November below: work no longer joins the shared preview on a typecheck and unit tests alone.
+
+## Thursday 24 December (about 9:50 PM PST): you arrive facing open country, with the base beside or behind you (`#1119`)
+
+**Decided** by the owner on a question card, "When a world has a space base, may you arrive facing it?": "Face open country". The other choice was to face the base's ramp, which is what v26.12.2414 does.
+
+**Why.** He had asked on the same day for arrivals that face "the most interesting direction" with "no large walls, cliffs, etc. right in front of it" (`#1104`).
+
+**What it changes.** The landing stays before a ramp, but the view chooser of `#1104` now picks the way you face there too, and closes every bearing with a part of the base on it. Where a landing has the base on one side and cliffs on the rest, the site search takes a landing nearby with an open side, but never at the price of the base's outer district. That moves the ground in about one world in ten: 9 of the 88 worlds the base studies use, and 18 of 175 fresh ones. None of them loses its outer district. A landing closed all round still faces the ramp; none of the 88 is.
+
+## Thursday 24 December (about 2:45 PM PST): space bases stay on in every world (`#542`)
+
+**Decided** by the owner: "Are space bases turned off right now? If so, this is wrong. Please turn them back on and continue improving them."
+
+**Why.** `#665` had paused them in active worlds while they were reworked, so a world a player made, or a private one, opened without a base.
+
+**What it changes.** `world.spaceBases` defaults to 2: every new world opens at its planet's base, on beta and production alike (`#680`). The bases improve in place, with no setting that keeps an older one. A saved world that stored "no bases" keeps that choice.
+
 ## Thursday 24 December: the production receipt says what ran the checks, and those checks run on the M5 (`#1103`)
 
 **Decided** by the owner on the test audit of `#1103`, in four approved changes to the production release checks: a stopped promotion resumes from the check it stopped in; the frame cost timings leave the verdict; the ten core browser checks run when the beta is cut and the promotion reads their result; and the receipt says what ran the checks and is refused from a checkout with changed tracked files. The same day, on where they run: "Production checks always run on your M5."
@@ -46,7 +84,7 @@ One entry per owner decision: date, what was decided, why, and what it changes.
 
 **What it reverses.** The earlier direction was never written down here; it lived in the code. Each planet kept a real clock: its hour was the Unix time's place in the planet's day (`utcSolarHour` in `src/ui/galaxy/Galaxy.ts`), the lobby turned the planet by it, and Play handed that hour to the new world as `sun.timeOfDay`. The hour also varies round the planet (`sun.spatialScale`, `#651`), so the pad stood at whatever hour its longitude gave. A first arrival was as likely to be at night as in the day.
 
-**What it changes.** The first person into a world sets its clock so the arrival pad stands at `sun.arrivalHour`, a registry setting whose range keeps it in the morning with at least half the daylight ahead (`src/world/sky/arrival.ts`). A player joining an occupied room never moves the sun: it belongs to the room. Every world has one arrival pad, so when that pad is in night the owner was asked where the newcomer starts and chose, the same day, "Daylight in public worlds, with friends when invited": in a public world they are seated on a road on the day side, the nearest to the pad where it is morning and the sun reaches the ground (`src/world/terrain/daySeat.ts`: a canyon floor in shade at ten in the morning is no better than night); in a private room, a parallel universe, or on the first entry from a link that names the room or planet, they start at the pad beside the others, night or not. That holds while someone is there to start beside: a room keeps a dropped player's place for half a minute, and a newcomer who finds only such places starts in daylight too. Where no road is in daylight, as on an archipelago at some hours, they start on level open ground that is; only a world with no day side leaves them at the pad. A reload keeps its saved pose and hour, night included, and so do a saved world and a link that names a time or a world. The dive from space shows the hour the player lands in, the same day's ruling: the planet's turn settles to it over the dive, night included when a saved world or a world link brings a night hour (`lobby.diveLandingHour`, on; `landingPlanetHour` in `src/ui/galaxy/Galaxy.ts`). The lobby's free spin is unchanged. An invited player joining others at night is the one arrival the lobby cannot foretell, since the room answers after the dive. Night still comes round; nobody starts in it by the game's choice. The same on beta and production. Held by `tests/sky/arrive-in-daylight-1004.test.ts`.
+**What it changes.** The first person into a world sets its clock so the arrival pad stands at `sun.arrivalHour`, a registry setting whose range keeps it in the morning with at least half the daylight ahead (`src/world/sky/arrival.ts`). A player joining an occupied room never moves the sun: it belongs to the room. Every world has one arrival pad, so when that pad is in night the owner was asked where the newcomer starts and chose, the same day, "Daylight in public worlds, with friends when invited": in a public world they are seated on a road on the day side, the nearest to the pad where it is morning and the sun reaches the ground (`src/world/terrain/daySeat.ts`: a canyon floor in shade at ten in the morning is no better than night); in a private room, a parallel universe, or on the first entry from a link that names the room or planet, they start at the pad beside the others, night or not. That holds while someone is there to start beside: a room keeps a dropped player's place for half a minute, and a newcomer who finds only such places starts in daylight too. Where no road is in daylight, as on an archipelago at some hours, they start on level open ground that is; only a world with no day side leaves them at the pad. A reload keeps its saved pose and hour, night included, and so do a saved world and a link that names a time or a world. A link to an animal (`?meet=`, `#1065`) keeps the hour it sets there. The dive from space shows the hour the player lands in, the same day's ruling: the planet's turn settles to it over the dive, night included when a saved world or a world link brings a night hour (`lobby.diveLandingHour`, on; `landingHour` in `src/ui/galaxy/Galaxy.ts`). The lobby's free spin is unchanged. An invited player joining others at night is the one arrival the lobby cannot foretell, since the room answers after the dive. Night still comes round; nobody starts in it by the game's choice. The same on beta and production. Held by `tests/sky/arrive-in-daylight-1004.test.ts`.
 
 ## Thursday 24 December (about 9:15 AM PST): the build's gzip ceiling is a round 10 MiB (`#1000`)
 

@@ -544,9 +544,9 @@ export class LobbySettings {
     else this.liquidGone = window.setTimeout(() => { if (!frame.classList.contains('is-present')) frame.hidden = true }, 260)
   }
 
-  /** A quiet mark beside the version while a newer version is out. */
+  /** A quiet mark beside the version while a newer version is out: null or '' is a notice that names none. */
   markUpdate(version: string | null): void {
-    const on = version !== null, label = this.version.textContent ?? ''
+    const on = !!version, label = this.version.textContent ?? ''
     this.version.classList.toggle('has-update', on)
     this.version.setAttribute('aria-label', on ? `Version ${label}, a newer version is out: open Updates` : `Version ${label}, open Updates`)
     this.version.title = on ? `Version ${label}: a newer version is out` : `Version ${label}: what is new`

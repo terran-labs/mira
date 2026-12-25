@@ -10,6 +10,8 @@
   font: 500 12.5px/1.3 system-ui, sans-serif; color: var(--s3-ink, #fff); text-overflow: ellipsis;
   background: rgb(255 255 255 / .1); box-shadow: inset 0 0 0 .5px rgb(255 255 255 / .22);
 }
+/* One microphone and no level to read (the game's sound is off, #980): nothing to show, so no empty line. */
+.mira-shell .voice-input:not(:has(> :not([hidden]))) { display: none; }
 .mira-shell .voice-meter { flex: 1 1 60px; min-width: 60px; height: 6px; border: 0; border-radius: 3px; overflow: hidden; appearance: none; -webkit-appearance: none; background: rgb(255 255 255 / .14); }
 .mira-shell .voice-meter::-webkit-progress-bar { background: transparent; }
 .mira-shell .voice-meter::-webkit-progress-value { background: rgb(120 230 160); border-radius: 3px; transition: width .06s linear; }
@@ -47,4 +49,8 @@
 .voice-chip[hidden] { display: none; }
 html .mira-shell > .bottom-stack > .voice-chip[data-state="speaking"], .voice-chip[data-state="speaking"] { box-shadow: inset 0 0 0 1.5px rgb(120 230 160 / .9); }
 html .mira-shell > .bottom-stack > .voice-chip[data-state="muted"], .voice-chip[data-state="muted"] { color: #ffb3a8; }
+/* The key that does the same as a press (#1160). Only beside a mouse or a trackpad: a phone, and a tablet on its own, have no keys. */
+@media (any-pointer: fine) {
+  .voice-chip:is([data-state="on"], [data-state="speaking"], [data-state="muted"])::after { content: "\a0·\a0M"; }
+}
 @media (pointer: coarse) { .voice-chip { min-height: 44px; } }

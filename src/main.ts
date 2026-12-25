@@ -17,7 +17,7 @@ import { PhysicsGate } from './core/physicsGate'
 import { initPhysics } from './core/physics'
 import { initializeFrozenResources } from './core/frozenResources'
 import { ResumeSession, RESUME_KEY } from './core/resume'
-import { applyStartWorld, type PublicWorldPreset } from './core/startWorld'
+import { applyStartWorld, refuseNewerLink, type PublicWorldPreset } from './core/startWorld'
 import { createWorldEntry, freshVehicle, seatAfterRebuild } from './core/worldEntry'
 import { applyPlanet, currentPlanet, currentWorldName, encodeWorld, freshAlpineWorldCode, randomSeed } from './world/planets'
 import { ALPINE_SIERRA_SETTINGS } from '../shared/alpineSierra'
@@ -42,6 +42,9 @@ import { resolveVehicleConfig } from './vehicles/configs'
 import { resolveInitialVehicleKind } from './vehicles/available'
 import { botCount, botsKeepCount } from './bots/params'
 import { CAMERA_MODE, camMode, ChaseCamera, normalizeCameraMode } from './core/ChaseCamera'
+import { linkCameraHold, type LinkCameraHold } from './core/linkCamera'
+import { readLinkStart } from './world/linkStart'
+import { canEditWorld, hostControls } from './ui/worldPermissions'
 import { flashSwitches, sunShadowsLine } from './core/flashSwitches'
 import { recordBlankFrames } from './core/blankFrames'
 import { startFlashCounter } from './ui/flashCounter'
@@ -56,6 +59,7 @@ import { BUTTON_STYLE, showStartFailure, startupTiming } from './core/diagnostic
 import { canCreateWebGL2, startFailure } from './core/graphicsSupport'
 import { botColors, closePreconnectedSocket, net, preconnectRoom, ROOM_FULL_STATUS, startNetworking } from './net'
 import { mountWhaleSharks } from './world/water/whaleSharks/mount'
+import { mountSkyFloor } from './world/seabed/skyFloor/mount'
 import { setVehicleDeflector, setWorldPeople, setWorldVehicles, worldPeople, type WorldPerson } from './world/people'
 import { setActiveShots } from './world/disturbance'
 import { setCreatureRoom } from './world/creatures/events'
@@ -86,8 +90,9 @@ import { ThermalPlumes } from './world/weather/ThermalPlumes'
 import { WeatherSystem, applyWeatherQuery, setWeatherClock } from './world/weather'
 import { DustDevils } from './world/weather/dustDevils'
 import { SpaceCrabs, type CrabVehicleThreat } from './world/terrain/SpaceCrabs'
+import { ChimePlates } from './world/chime/ChimePlates'
 import { applyWordmarkQuery } from './ui/brand/wordmarkFlags'
-import { currentHour, realTimeOn, setDayClock, setPadHours, wallHour } from './world/sky/dayCycle'
+import { currentHour, dayNow, realTimeOn, setDayClock, setPadHours, wallHour } from './world/sky/dayCycle'
 import { sunArrivalHour } from './world/sky/dayParams'
 import { longitudeHours } from './world/sky/arrival'
 import { wrapHour } from './world/sky/skyMath'
@@ -107,18 +112,58 @@ async function main(): Promise<void> {
   const canvas = document.getElementById('game') as HTMLCanvasElement
   const hud = document.getElementById('hud') as HTMLDivElement
   const query = new URLSearchParams(location.search)
+  const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
+  const reloaded = navigation?.type === 'reload'
+  // ?meet=yeti and ?meet=polar-bear (world/linkStart.ts): a visit that opens the link starts beside them and not on the pad. A
+  // reload resumes where the player drove to. Read once here; the start is asked for once, at the first arrival, when the
+  // room's clock is known. Its picture is held until the player takes the controls (core/linkCamera.ts).
+  const linkStart = readLinkStart(query, undefined, reloaded)
+  let linkHold: LinkCameraHold | undefined, linkFollows: string | undefined
+  const arrivalStart = (others: readonly { x: number; y: number; z: number }[], again = false) => {
+    // Nobody is moved once they can see the world.
+    if (again && game.worldInView) return undefined
+    const room = hostControls()
+    const start = linkStart[again ? 'again' : 'take']({
+      terrain,
+      // The visitor who opens the room, or plays alone, sets its hour, as the sky card's slider would.
+      opens: (!room || room.connected === false || room.isHost) && canEditWorld(),
+      setHour: hour => params.set('sun.timeOfDay', hour),
+      aspect: game.camera.aspect,
+      planet: currentPlanet().id,
+      others,
+    })
+    // No room for one more beside it: the first answer's picture goes, and the visit begins as any other does.
+    if (start === null) { camera.releaseArm(); linkHold = linkFollows = undefined; bots.daydream.waitsForDriver = false; return null }
+    if (!start) return undefined
+    linkHold = linkCameraHold(camera, () => terrain.wrapSize ?? 0, {
+      ground: (x, z) => Math.max(terrain.heightAt(x, z), terrain.liquidHeightAt?.(x, z) ?? -Infinity),
+      clear: (x, z, r) => terrain.meetClear?.(x, z, r) ?? true,
+      still: () => matchMedia('(prefers-reduced-motion: reduce)').matches,
+    })
+    linkHold.take(start, slot.current.teleportSeq)
+    bots.daydream.waitsForDriver = true
+    linkFollows = start.follow
+    return start
+  }
+  const turnLinkCamera = (dt: number) => {
+    if (!linkHold?.held) return
+    const p = slot.current.body.translation(), pad = game.input.state
+    const touched = pad.x !== 0 || pad.y !== 0 || pad.z !== 0 || pad.w !== 0
+    linkHold.step(dt, slot.current.teleportSeq, p.x, p.z, touched, linkFollows ? terrain.meetWhere?.(linkFollows) : undefined)
+  }
   // UFO Studies' "See on a world" (#630): a one-shot ?ufo= switch, taken out of this query and the
   // address now, before anything captures the URL, so no reload, saved session or shared link
   // carries it. Kept only for a deliberate playtest visit with an allowed shape and finish.
   const ufoVisit = takeUfoVisit(query)
+  // A link from a newer Mira than this one is set aside whole, room included, before anything reads
+  // the address: the player stays in the ordinary lobby with the notice (#1036, core/startWorld.ts).
+  refuseNewerLink(query)
   let ufoSession: ReturnType<typeof phoneHome.mount> | undefined
   /** The visit's craft is here: automatic idle cruising waits, so a hands-off visitor still watches it. */
   let ufoVisitHold = false
   // A link's world, else this tab's resumed session, else a fresh random planet. Automated
   // browsers (navigator.webdriver: the smoke tests, frame profiles and shot tools) keep the
   // old fixed seed 1, so their measurements compare from run to run.
-  const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
-  const reloaded = navigation?.type === 'reload'
   const showUpdates = consumeUpdateReload()
   const localView = !showUpdates && import.meta.env.DEV ? consumeLocalReloadView(location.href, reloaded) : undefined
   const room = exactPublicRoom(roomFromQuery(query)) ?? ''
@@ -214,6 +259,9 @@ async function main(): Promise<void> {
   const lobby = createLobby(game, physics, query.get('name'))
   const { shell, audio } = lobby
   shell.hasWorldToResume = Boolean(saved)
+  shell.linkGuest = recipe => linkStart.says(recipe)
+  // A visit that goes straight into a world has no lobby to open the card in.
+  if (!saved && !localView && !showUpdates && !query.has('autoplay') && !query.has('forge')) shell.linkCard = linkStart.card
   const pause = new PauseState()
   let forgeCovered = false
   shell.onForgeCover = covered => {
@@ -363,6 +411,7 @@ async function main(): Promise<void> {
     // The murk focus keeps the watched vehicle's glass and effects sharp (PostChain.focusSubject).
     post.focusSubject = () => slot.current.object
     shell.hornVehicle = () => slot.current
+    if (linkStart.asks) shell.firstLook.stands = () => linkHold?.held === true
     // The sea is not drawn inside the cockpit of whichever vehicle is being driven (vehicleCutout.ts).
     // Skip per-pixel SDF evaluation across the ocean whenever the vehicle is more than 5 m from any water surface.
     setCutoutSubject(() => slot.current, (x, y, z) => {
@@ -400,6 +449,7 @@ async function main(): Promise<void> {
 
     camera = game.add(new ChaseCamera(game, terrain), 'Chase camera')
     camera.setVehicle(player)
+    game.add({ update: turnLinkCamera }, 'Link start camera')
     slot.onChange((next) => camera.setVehicle(next))
     // A wrapping world carries the player, the camera and the bots across its seam.
     ;(terrain as { followSeam?: (f: unknown) => void }).followSeam?.({ get player() { return slot.current }, camera, others: () => bots.vehicles })
@@ -494,6 +544,9 @@ async function main(): Promise<void> {
     lasers: () => sessionNetwork?.lasers,
     roomTime: () => crabRoomClock?.(),
   }), 'Beach space crabs')
+  // The Chime's ash plates in the Fire world's glass country (issue 1095), on the same room clock.
+  // Keep the ash and the singer together even before a room clock arrives.
+  game.add(new ChimePlates(game, terrain, { roomTime: dayNow }), 'Chime ash plates')
   const glassDiagnostics = () => {
     if (glassStyle.value === 0 && !liquidEligible()) return 'Glass: ' + liquidQualityHint
     // Flat is drawn by the shader in play on Android WebGPU (glassMaterial.ts), by CSS everywhere else.
@@ -782,7 +835,8 @@ async function main(): Promise<void> {
         }
         universes.onWelcome()
       },
-      restoreArrivalPose: offline => !preparedArrival && sessionResume?.restoreOnEntry(offline) === true,
+      restoreArrivalPose: offline => linkStart.orSaved(() => !preparedArrival && sessionResume?.restoreOnEntry(offline) === true),
+      arrivalStart,
       onFreshArrival: () => freshVehicle(slot.current, game.input, { daydream: bots.daydream, materialize }),
       // #1004: a saved world keeps its hour on every entry; a link that names a time or a world
       // (and the capture rigs' ?autoplay) keeps it for the page's first arrival only, since a
@@ -869,6 +923,7 @@ async function main(): Promise<void> {
     // Who is in the room as names are shown: the Players & session rows, the match board and
     // toasts mark each bot with the bot icon in its colour (src/ui/playerMarks.ts).
     // The Players card also shows each vehicle, device and place, and the room's mute.
+    shell.guide.bots = visit => connection.eachBot(visit)
     shell.setPlayerRoster(() => [...connection.players.values()].map((p) => ({
       id: p.id, name: connection.displayName(p.id), bot: Boolean(p.bot),
       color: p.bot ? botColors(p.id - BOT_ID_BASE)[0] : p.colors[0],
@@ -926,7 +981,7 @@ async function main(): Promise<void> {
     const first = !preparedArrival
     sessionNetwork?.finishArrivalPlacement()
     preparedArrival = true
-    if (first && sessionResume?.restoreOnEntry(true)) {
+    if (first && linkStart.orSaved(() => sessionResume?.restoreOnEntry(true) === true)) {
       shell.entryTint(saved?.colors)
       return
     }
@@ -954,7 +1009,8 @@ async function main(): Promise<void> {
   // yet, so an invited player joining others at night is the one arrival nobody can foretell.
   shell.landing = galaxyId => {
     if (shell.enteringSavedWorld) return { planet: undefined }
-    const here = galaxyId.split('~')[0] === currentPlanet().id
+    const beside = linkStart.lands(galaxyId.split('~')[0]), here = galaxyId.split('~')[0] === currentPlanet().id
+    if (beside !== undefined) return { local: beside }
     // Real time (#1002) is the first player's own clock, from a link too.
     if (here && realTimeOn()) return { local: wallHour() }
     if (linkKeepsHour()) return here ? { planet: currentHour() } : null
@@ -1026,17 +1082,24 @@ async function main(): Promise<void> {
     towed: () => Boolean(net?.bungee.mine?.mover),
   })
   game.add(whaleSharks, 'Whale sharks')
+  // The whales' sky floor on the Tropic's deep bed (issue 1089): one stone for each world, under its light.
+  const skyFloor = mountSkyFloor(game, { data: () => (terrain as unknown as { data?: TerrainData }).data ?? null })
+  game.add(skyFloor, 'Sky floor')
   // The people in the room, for anything on land that must treat every player alike (#762).
   const landPeople: WorldPerson[] = []
   setWorldPeople(() => {
     landPeople.length = 0
-    const p = slot.current.body.translation()
-    landPeople.push({ id: net?.id ?? 0, x: p.x, y: p.y, z: p.z })
-    if (net) for (const [id, r] of net.remotes) {
-      if (isBotId(id)) continue
-      const q = r.vehicle.body.translation()
-      landPeople.push({ id, x: q.x, y: q.y, z: q.z })
+    // Which way each faces and how big it is, so an animal that walks up stops beside the nose (#1065).
+    const person = (id: number, v: { body: { translation(): { x: number; y: number; z: number }; rotation(): { x: number; y: number; z: number; w: number } }; zorb?: { active?: boolean; radius?: number }; hullPlanRadius(): number }) => {
+      const p = v.body.translation(), q = v.body.rotation()
+      landPeople.push({
+        id, x: p.x, y: p.y, z: p.z,
+        heading: Math.atan2(2 * (q.x * q.z + q.w * q.y), 1 - 2 * (q.x * q.x + q.y * q.y)),
+        hull: v.zorb?.active && v.zorb.radius ? v.zorb.radius : v.hullPlanRadius(),
+      })
     }
+    person(net?.id ?? 0, slot.current)
+    if (net) for (const [id, r] of net.remotes) if (!isBotId(id)) person(id, r.vehicle)
     return landPeople
   })
   // The bots this client drives now and then play a tune on their horns (#1023).
@@ -1052,12 +1115,14 @@ async function main(): Promise<void> {
   const landVehicles: WorldPerson[] = []
   const vehicleRadiusOf = (v: { zorb?: { active?: boolean; radius?: number }; camOffset?: number }) =>
     v.zorb?.active && v.zorb.radius ? v.zorb.radius : Math.max(1.25, Math.min(2.8, (v.camOffset ?? 3) * 0.5))
-  const pushVehicle = (idx: number, id: number, v: { body: { translation(): { x: number; y: number; z: number }; linvel(): { x: number; y: number; z: number } }; zorb?: { active?: boolean; radius?: number }; camOffset?: number }) => {
+  const pushVehicle = (idx: number, id: number, v: Vehicle & { camOffset?: number }) => {
     const p = v.body.translation(), vel = v.body.linvel()
     const radius = vehicleRadiusOf(v)
     const entry = landVehicles[idx]
     if (entry) { entry.id = id; entry.x = p.x; entry.y = p.y; entry.z = p.z; entry.vx = vel.x; entry.vy = vel.y; entry.vz = vel.z; entry.radius = radius }
     else landVehicles[idx] = { id, x: p.x, y: p.y, z: p.z, vx: vel.x, vy: vel.y, vz: vel.z, radius }
+    landVehicles[idx].driving = Math.abs(v.input.x) > .03 || Math.abs(v.input.y) > .03
+    landVehicles[idx].chassis = v.zorb.active ? undefined : v.body
   }
   setWorldVehicles(() => {
     let n = 0
@@ -1159,7 +1224,7 @@ async function main(): Promise<void> {
     takeSample: () => takeModule?.sampleTake(),
     takeEnd: () => takeModule?.endTake() ?? null,
   }
-  Object.assign(window, { mira: { planets, game, terrain, get player() { return slot.current }, slot, swapVehicle, materialize, params, panel, shell, audio, bots, camera, lifecycle, pause, physics, capture, captureLimits, whaleSharks: whaleSharks.sharks, airVolume: airVolumeStats } })
+  Object.assign(window, { mira: { planets, game, terrain, get player() { return slot.current }, slot, swapVehicle, materialize, params, panel, shell, audio, bots, camera, lifecycle, pause, physics, capture, captureLimits, whaleSharks: whaleSharks.sharks, skyFloor, airVolume: airVolumeStats } })
   // Shell has captured invite/room state; quality, weather, resume and all other
   // startup URL readers have finished. Clean only the visible lobby, not a room
   // whose name happens to be "lobby". Autoplay is already in its intentional URL.

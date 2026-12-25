@@ -104,18 +104,20 @@ describe('development lobby motion comparison', () => {
   })
 
   // Bugs: a resumed world's dive ends over an hour the player does not land in, because its pad is only
-  // known once its map is painted; or the globe jumps on screen when that happens.
-  it('ends a dive over the landing hour with no step, whenever that hour becomes known', () => {
+  // known once its map is painted; or every dive does on a first visit, because the spot it aims at is only
+  // known once the game takes its first tick; or the globe jumps on screen when either happens.
+  it('ends a dive over the landing hour with no step, whenever that hour and the spot it aims at become known', () => {
     const steps = 240, spin = 0.0007, baseline = 4
     const ease = (p: number) => { const x = Math.min(1, p / 0.75); return 1 - x * x * x * (x * (x * 6 - 15) + 10) }
-    for (const goal of [0.1, 2, 3.9, 6]) for (const known of [0, 0.1, 0.2, 0.3, 0.37]) {
+    for (const goal of [0.1, 2, 3.9, 6]) for (const known of [0, 0.1, 0.2, 0.3, 0.37]) for (const moved of [0, 1, 3, 5]) for (const at of [1 / steps, 0.1, 0.3]) {
       expect(ease(known)).toBeGreaterThanOrEqual(LANDING_LATEST)
       let turn: LandingTurn | null = null, shown: number | undefined, travelled = 0
+      const aim = (p: number) => p < at ? goal : goal - moved - 0.0001 * p
       for (let i = 0; i <= steps; i++) {
         const p = i / steps, weight = ease(p), free = 1.3 + spin * i
         const before = baseline + motionArc(baseline, free) * weight
-        if (!turn && p >= known) turn = new LandingTurn(goal, before, free, weight)
-        const angle = turn ? turn.angle(free, weight) : before
+        if (!turn && p >= known) turn = new LandingTurn(before)
+        const angle = turn ? turn.angle(aim(p), free, weight) : before
         if (shown !== undefined) {
           const step = motionArc(shown, angle)
           // The ease's own steepest step over half a turn, quicker by the share of it already spent.
@@ -124,8 +126,8 @@ describe('development lobby motion comparison', () => {
         }
         shown = angle
       }
-      expect(motionArc(shown!, goal)).toBeCloseTo(0, 9)
-      if (known === 0) expect(Math.abs(travelled)).toBeLessThanOrEqual(Math.PI + spin * steps)
+      expect(motionArc(shown!, aim(1))).toBeCloseTo(0, 9)
+      if (known === 0 && at === 1 / steps) expect(Math.abs(travelled)).toBeLessThanOrEqual(Math.PI + spin * steps + 0.01)
     }
   })
 

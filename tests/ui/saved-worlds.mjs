@@ -10,6 +10,7 @@ import { chromium, webkit } from 'playwright-core'
 import { serverUrl } from './lib/server.mjs'
 import { holdGalaxyAt } from './lib/galaxyClock.mjs'
 import { settledLobby, waitForState } from './stateWait.mjs'
+import { BIOME_CHOICE_NAMES, BIOME_NAMES, RECIPE_IDS } from '../../shared/recipes.ts'
 const origin = serverUrl('saved-worlds').replace(/\/$/, '')
 const room = 'saved-worlds-authority'
 const entry = new URL(origin)
@@ -251,7 +252,9 @@ try {
       await settledLobby(legacy)
       assert.equal(await legacy.locator('.galaxy-label[data-world="badlands"]').count(), 0)
       const moon = legacy.locator(`.saved-world-moon[data-saved-world="${bookmark.id}"]`)
-      assert.match(await moon.getAttribute('aria-label'), /Badlands/)
+      // The world it belongs to now (#1093), whatever that world is called.
+      const badlands = RECIPE_IDS.indexOf('badlands')
+      assert.ok((await moon.getAttribute('aria-label')).includes(` · ${BIOME_NAMES[badlands]} · `))
       await moon.tap()
       await enterSaved(legacy)
       await waitForState(legacy, 'the original saved Badlands world after entry', () =>
@@ -266,6 +269,22 @@ try {
       assert.match(restored.code, /^badlands\.42~/)
       assert.match(restored.code, /(?:~|,)world\.nameSeed=77(?:,|$)/)
       assert.deepEqual(await savedEntries(legacy), [bookmark])
+      // Bug caught (#1093): a host who tried another biome on an old world could not go back to its own.
+      await worldSaveControl(legacy)
+      const biome = await legacy.evaluate(old => {
+        const { params } = window.mira
+        const button = look => document.querySelector(`.world-inspector .wi-row[data-id="terrain.look"] button[data-value="${look}"]`)
+        const state = () => ({ look: params.get('terrain.look').value, offered: !button(old).hidden })
+        const seen = { opened: state() }
+        button(0).click(); seen.repainted = state()
+        params.set('world.seed', 43); seen.anotherWorld = state(); params.set('world.seed', 42)
+        button(old).click(); seen.back = state()
+        return seen
+      }, badlands)
+      assert.deepEqual(biome, {
+        opened: { look: 6, offered: true }, repainted: { look: 0, offered: true },
+        anotherWorld: { look: 0, offered: false }, back: { look: 6, offered: true },
+      })
     } finally { await legacy.close() }
 
     const direct = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, reducedMotion: 'reduce' })
@@ -274,7 +293,7 @@ try {
       link.searchParams.set('planet', 'badlands')
       await direct.goto(link.href)
       await readyPage(direct)
-      const enter = direct.getByRole('button', { name: 'Enter Badlands', exact: true })
+      const enter = direct.getByRole('button', { name: `Enter ${BIOME_CHOICE_NAMES[RECIPE_IDS.indexOf('badlands')]}`, exact: true })
       await enter.waitFor({ state: 'visible' })
       for (const viewport of [{ width: 390, height: 844 }, { width: 625, height: 289 }, { width: 1280, height: 900 }]) {
         await direct.setViewportSize(viewport)

@@ -1,4 +1,4 @@
-import { BIOME_NAMES, RECIPE_IDS, cleanRecipeId, type RecipeId } from '../shared/recipes'
+import { BIOME_NAMES, RECIPE_IDS, cleanRecipeId, isMergedWorld, type RecipeId } from '../shared/recipes'
 import { publicPlanetIdentity } from '../shared/publicPlanetNames'
 import { canonicalNameSeed, canonicalSeed } from '../shared/publicWorldIdentity'
 import { worldName } from '../src/world/worldName'
@@ -91,7 +91,13 @@ const SEARCH_LIVE_ROOMS = 4
 
 function publicWorldAliases(recipe: RecipeId, slot: number, entry?: RegistryEntry): string[] {
   const identity = publicPlanetIdentity(recipe, slot)
-  if (slot === 1) return [worldName(canonicalNameSeed(recipe), canonicalSeed(recipe)), BIOME_NAMES[RECIPE_IDS.indexOf(recipe)]]
+  if (slot === 1) {
+    const name = worldName(canonicalNameSeed(recipe), canonicalSeed(recipe))
+    // A merged world's public room still opens from an old link (#1093). Search does not offer
+    // it as a world of its own: it is found by its own name, and only while someone is there.
+    if (isMergedWorld(recipe)) return entry?.players ? [name] : []
+    return [name, BIOME_NAMES[RECIPE_IDS.indexOf(recipe)]]
+  }
   if (slot > MAX_PUBLIC_ROOMS) {
     if (entry?.seed === undefined || entry.nameSeed === undefined) return []
     const name = worldName(entry.nameSeed, entry.seed)

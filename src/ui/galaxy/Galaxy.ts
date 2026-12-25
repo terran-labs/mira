@@ -13,7 +13,7 @@ import { readGamepads } from '../../../shared/gamepad'
 import type { LobbyPopulationSnapshot } from '../../../shared/lobbyPopulation'
 import { CLOCK_REAL, sunNightShare } from '../../world/sky/dayParams'
 import { REAL_DAY, currentHour, dayNow, effectiveDayLength, hourAt, planetDayLength, seasonOrbitTime, sunPath, surfaceObserver, wallHour } from '../../world/sky/dayCycle'
-import { solarCoordinates, wrapHour } from '../../world/sky/skyMath'
+import { solarCoordinates } from '../../world/sky/skyMath'
 import { sunSpatialScale, sunTilt, sunTimeOfDay } from '../../world/sky/skyParams'
 import { lunarLock } from '../../world/sky/dayParams'
 import { enterCelestialSystem, spinForSolarHour } from '../../world/sky/ephemeris'
@@ -4138,27 +4138,22 @@ export class Galaxy {
     return utcSolarHour(recipe, time)
   }
   /** During a dive, the turn of its world to the hour the player lands in; null leaves it on its clock. */
-  private landing: LandingTurn | null = null
-  /** The planet hour that puts the spot the dive falls toward at the hour the player will land in (#1004). */
-  private landingPlanetHour(world: GalaxyWorld): number | null {
+  private landing: { hour: number; turn: LandingTurn } | null = null
+  /** The local hour the player will land in (#1004), or null while nobody can know. */
+  private landingHour(world: GalaxyWorld): number | null {
     const landing = diveLandingHour.value ? this.options.landing?.(world.id) : null
     if (!landing) return null
-    const hours = 12 / Math.PI
-    let local: number
-    if ('local' in landing) local = landing.local
+    if ('local' in landing) return landing.local
     // A saved world on Real time takes the clock of whoever enters it (#1002).
-    else if (landing.planet === undefined && world.overrides?.['sun.clock'] === CLOCK_REAL && world.overrides['sun.dayLength'] !== 0) local = wallHour()
-    else {
-      // The arrival pad's own longitude, from the painted map (siteMapRotation).
-      const site = (this.maps.get(this.mapKey(world, SMALL)) ?? this.maps.get(this.mapKey(world, CLOSE)))?.site
-      if (!site) return null
-      const pad = { longitude: 0, latitude: 0 }
-      solarCoordinates(Math.atan2(site[0], site[2]) / Math.PI, -Math.asin(site[1]) / Math.PI, 1,
-        Number(world.overrides?.['sun.spatialScale'] ?? sunSpatialScale.def.default), Number(world.overrides?.['sun.tilt'] ?? sunTilt.def.default), pad)
-      // A saved world's clock starts again on entry, at the hour it was saved with.
-      local = (landing.planet ?? Number(world.overrides?.['sun.timeOfDay'] ?? sunTimeOfDay.def.default)) + pad.longitude * hours
-    }
-    return wrapHour(local - surfaceObserver.longitude * hours)
+    if (landing.planet === undefined && world.overrides?.['sun.clock'] === CLOCK_REAL && world.overrides['sun.dayLength'] !== 0) return wallHour()
+    // The arrival pad's own longitude, from the painted map (siteMapRotation).
+    const site = (this.maps.get(this.mapKey(world, SMALL)) ?? this.maps.get(this.mapKey(world, CLOSE)))?.site
+    if (!site) return null
+    const pad = { longitude: 0, latitude: 0 }
+    solarCoordinates(Math.atan2(site[0], site[2]) / Math.PI, -Math.asin(site[1]) / Math.PI, 1,
+      Number(world.overrides?.['sun.spatialScale'] ?? sunSpatialScale.def.default), Number(world.overrides?.['sun.tilt'] ?? sunTilt.def.default), pad)
+    // A saved world's clock starts again on entry, at the hour it was saved with.
+    return (landing.planet ?? Number(world.overrides?.['sun.timeOfDay'] ?? sunTimeOfDay.def.default)) + pad.longitude * 12 / Math.PI
   }
   /** Each world's slow turn on its axis. Nothing else turns a world. */
   private departure = { longitude: 0, latitude: 0 }
@@ -4229,14 +4224,15 @@ export class Galaxy {
       let angle = spin.angles.sample(world.id, setting, baseline, expected, rate, elapsed, diving && this.landing ? 1 : weight)
       if (diving && !this.landing && this.flight && !this.flight.reverse && weight >= LANDING_LATEST) {
         // Asked again each frame until it is known: a saved world's map may still be painting.
-        const hour = this.landingPlanetHour(world)
+        const hour = this.landingHour(world)
         if (hour !== null) {
-          const free = spin.angles.sample(world.id, setting, baseline, expected, rate, 0, 1)
-          this.landing = new LandingTurn(hour * radiansPerHour, angle, free, weight)
-          angle = free
+          this.landing = { hour, turn: new LandingTurn(angle) }
+          angle = spin.angles.sample(world.id, setting, baseline, expected, rate, 0, 1)
         }
       }
-      if (diving && this.landing) angle = this.landing.angle(angle, weight)
+      // The camera aims at the game camera's own place on the globe (face), which the game's first
+      // tick moves: the landing hour belongs over that place, wherever it is this frame.
+      if (diving && this.landing) angle = this.landing.turn.angle(this.landing.hour * radiansPerHour - surfaceObserver.longitude, angle, weight)
       spin.hours.set(world.id, angle / radiansPerHour)
     }
   }
@@ -4248,7 +4244,7 @@ export class Galaxy {
   }
   /**
    * Flying to a world, only the camera moves: the world is never turned to meet the view. Its own
-   * slow turn settles, over the dive, to the hour the player lands in (landingPlanetHour). The camera swings round the world as it falls, a curving,
+   * slow turn settles, over the dive, to the hour the player lands in (landingHour). The camera swings round the world as it falls, a curving,
    * deorbiting approach, toward the side its island is on (the map's longitude 0, latitude 0,
    * where the game spawns), kept within the lit side: see approach.
    */
@@ -5487,6 +5483,11 @@ export class Galaxy {
   private focusIndex = -1
   /** The view controls are active only on the unobstructed galaxy. */
   private get controllable(): boolean { return this.active && this.backdrop === 1 && !this.flight && this.chosen < 0 }
+  /** The lobby stands complete, in view and still: its opening is over and it waits for the visitor to choose. */
+  get awaitsChoice(): boolean {
+    // A press ends the opening on its way down: until it lifts, the visitor is choosing.
+    return this.controllable && this.opening === null && !this.returnTo && !this.drag && !this.pointers.size && !veiled()
+  }
   private orbit(x: number, y: number, zoom: number): void { this.overviewInput = this.handled = performance.now(); this.cancelFollowSearch(); this.selectionManual = true
     // Keys and sticks move the aim; the view eases after it as it does after a finger.
     this.wake = 2; this.adopt()

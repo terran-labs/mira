@@ -42,6 +42,7 @@ import {
   selectSpaceBaseArchetype,
   type BaseArchetypeId,
 } from '../../src/world/architecture'
+import { BEACON_KEY, nightLevel } from '../../src/world/architecture/baseNight'
 import { applyPlanet } from '../../src/world/planets'
 import {
   SPAWN_BLEND_RADIUS,
@@ -231,6 +232,34 @@ describe('procedural sci-fi space bases & biosphere domes (#542)', () => {
     expect(worldSpaceBases.def.id).toBe('world.spaceBases')
     expect(worldSpaceBases.def.scope).toBe('world')
     expect(params.get('world.spaceBases')).toBe(worldSpaceBases)
+  })
+
+  // Night lighting is emissive work in the materials a base already has (baseNight.ts). Bugs these would
+  // catch: lights left on in daylight, an extra draw after dusk, a beacon lamp hanging clear of its base.
+  it('is dark by day and lit from sunset, with no extra draw and its beacon on the base', () => {
+    expect([nightLevel(1), nightLevel(0), nightLevel(NaN)]).toEqual([0, 1, 0])
+    expect(nightLevel(0.5)).toBeGreaterThan(0)
+    expect(nightLevel(0.5)).toBeLessThan(1)
+    applyPlanet('desert', 1)
+    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 }), scene = new THREE.Scene()
+    const system = new SpaceBaseSystem(scene, world, new HeightSampler(generateTerrain(1, currentTerrainSettings())))
+    try {
+      system.setDaylight(1)
+      system.update(0.016)
+      const draws = system.drawCallCount()
+      system.setDaylight(0)
+      system.update(0.016)
+      expect(system.drawCallCount()).toBe(draws)
+      const roots = scene.getObjectByName('space-bases')!.children
+      expect(roots.length).toBeGreaterThan(0)
+      for (const root of roots) {
+        const beacon = root.userData[BEACON_KEY] as THREE.Vector4 | undefined
+        if (!beacon) continue
+        root.updateMatrixWorld(true)
+        const at = root.localToWorld(new THREE.Vector3(beacon.x, beacon.y, beacon.z))
+        expect(new THREE.Box3().setFromObject(root).expandByScalar(0.01).containsPoint(at)).toBe(true)
+      }
+    } finally { system.dispose(); world.free() }
   })
 
   it('leaves the terrain untouched at spaceBases=0 and places deterministic clear stations at spaceBases=1', () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Scene, Vector3, type WebGPURenderer } from 'three/webgpu'
-import { wrapDistance } from '../../shared/wrap'
+import { wrapDelta, wrapDistance } from '../../shared/wrap'
 import { PLANETS } from '../../src/world/planets'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { generateTerrain } from '../../src/world/terrain/generate'
@@ -13,7 +13,9 @@ import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { fireSites } from '../../src/world/terrain/fireFlora/layout'
 import { createFireFlora } from '../../src/world/terrain/fireFlora/FireFlora'
 import { grow, species } from '../../src/world/terrain/fireFlora/plants'
+import { fireFootprint } from '../../src/world/terrain/fireFlora/plantFootprints'
 import { fireLevels } from '../../src/world/terrain/fireFlora/mips'
+import { spaceBaseBlocker } from './spaceBaseBlocker'
 
 describe('Fire vegetation (#802)', () => {
   it('allocates no scene or atlas resources outside Fire', () => {
@@ -61,11 +63,22 @@ describe('Fire vegetation (#802)', () => {
           pads.some((p) => distance(p) < 38) ||
           distance(v) < v.calderaRadius ||
           data.caves?.some((c) => distance(c) < c.clearRadius) ||
-          data.spaceBases?.some((b) => distance(b) < Math.max(b.footprintRadius, b.gradeRadius ?? 0))
+          spaceBaseBlocker(data.spaceBases, (d) => wrapDelta(0, d, size))(x, z, 0)
         )
       }),
     ).toBeUndefined()
     expect(sites.some((p) => bankAt(banks, p.x, p.z, 35, hit))).toBe(true)
+  })
+  // The animals keep their homes off this much ground. A plant that grew wider would stand in one.
+  it('keeps every near plant inside the footprint its neighbours are told of', () => {
+    for (const kind of species) {
+      const at = grow(kind, 0, 802).getAttribute('position')
+      let widest = 0
+      for (let i = 0; i < at.count; i++) widest = Math.max(widest, Math.hypot(at.getX(i), at.getZ(i)))
+      const { reach } = fireFootprint({ x: 0, y: 0, z: 0, kind, scale: 1, yaw: 0 })
+      expect(widest, kind).toBeLessThanOrEqual(reach)
+      expect(widest, `${kind}, and it asks for little more than it needs`).toBeGreaterThan(reach * .8)
+    }
   })
   it('preserves sparse foliage at cutout distance without darkening exposed edges', () => {
     const w = 32,

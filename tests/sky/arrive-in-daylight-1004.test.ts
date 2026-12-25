@@ -37,6 +37,8 @@ import { nearCavern } from '../../src/world/terrain/caves/cavernLayout'
 import { sunReaches } from '../../src/world/terrain/daySeat'
 import { wrapDistance } from '../../shared/wrap'
 import { linkInvitesTo } from '../../src/core/roomAddress'
+import { MEET } from '../../src/world/creatures/meet'
+import { readLinkStart } from '../../src/world/linkStart'
 import { inviteAddress } from '../../src/ui/LobbyAddress'
 import { NetClient } from '../../src/net'
 
@@ -170,6 +172,40 @@ describe('an arrival that is not the first, or that names its hour, leaves the s
     expect(setArrivalClock(300, 2048, { others: 1, keepsHour: false })).toBeNull()
     expect(setArrivalClock(300, 2048, { others: 0, keepsHour: true })).toBeNull()
     expect(currentHour()).toBe(before)
+  })
+
+  // The bug: a link to the Yetis at their evening fire opens at mid-morning, or its dive shows another hour.
+  it('a link to an animal keeps the hour it sets there, which its dive shows too', () => {
+    const planet = MEET.yeti.planet
+    applyPlanet(planet, canonicalSeed(planet), { source: 'preset', resetWorld: true })
+    /** The first player into a room, by a link that starts at x and sets its own planet hour, or by none. */
+    const arrive = (start?: { x: number; planetHour: number }) => {
+      const at = (x: number) => ({ position: new THREE.Vector3(x, 0, 0), heading: 0 })
+      const net = Object.create(NetClient.prototype)
+      Object.assign(net, {
+        id: 1, game: { host: 1 }, conn: { state: 'open' }, welcomed: true, arrivalSpawnNeeded: true,
+        players: new Map([[1, { id: 1 }]]), remotes: new Map(), bots: null, placePlayerAtMaterialization: vi.fn(),
+        ctx: {
+          terrain: { size: 2048, wrapSize: 2048, materializationPoint: () => at(-300) },
+          restoreArrivalPose: () => false, onFreshArrival: () => {},
+          arrivalStart: () => start && (params.set(sunTimeOfDay.def.id, start.planetHour), at(start.x)),
+        },
+      })
+      net.placeArrivalAfterWelcome()
+      return currentHour()
+    }
+    params.set(sunTimeOfDay.def.id, 23, 'preset')
+    expect(arrive({ x: 500, planetHour: 21 })).toBeCloseTo(21)
+    expect(isDaylight(localHourAt(arrive(), -300, 2048))).toBe(true)
+
+    const link = (query: string) => readLinkStart(new URLSearchParams(query), () => {})
+    expect(link('meet=yeti').lands(planet)).toBe(MEET.yeti.hour)
+    expect(link('meet=yeti&time=5').lands(planet)).toBe(5)
+    expect(link('meet=yeti').lands('desert')).toBeUndefined()
+    expect(link(`planet=${planet}`).lands(planet)).toBeUndefined()
+    const used = link('meet=yeti')
+    used.take({ terrain: { size: 2048, meetStart: () => undefined }, opens: true, setHour: () => {}, planet })
+    expect(used.lands(planet)).toBeUndefined()
   })
 
   it('a link counts as an invite only to the room it leads to', () => {

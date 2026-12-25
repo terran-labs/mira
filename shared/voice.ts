@@ -11,12 +11,54 @@
  * Voice is off by default: nothing asks for the microphone or makes a peer connection until
  * the player turns voice on.
  */
+import { voiceRange } from './params'
 export { voiceOn } from './params'
 
 /** Pilot cap: voice participants at once in one room (speakers and listeners). */
 export const VOICE_PARTICIPANTS = 8
 
 export type VoiceChannel = 'spatial' | 'global'
+
+/**
+ * Earshot (#856). The room forwards a Nearby speaker to a listener only inside that listener's
+ * voice range plus a margin; beyond it the listener would play them at zero. A subscription
+ * starts inside range + VOICE_EARSHOT_ADD_M, far enough out that two fast vehicles closing on
+ * each other are connected before either is audible, and ends only after the speaker has been
+ * beyond range + VOICE_EARSHOT_DROP_M for VOICE_EARSHOT_LINGER_MS without a break. A speaker on
+ * Everyone always reaches everyone, and a position the room does not know counts as in earshot.
+ */
+export const VOICE_EARSHOT_ADD_M = 150
+export const VOICE_EARSHOT_DROP_M = 260
+/**
+ * How long a speaker stays relayed after leaving earshot. The wait is on the way out only: a
+ * player who takes a portal and comes straight back never stopped being relayed, and one who
+ * returns later is added at once. It is also what limits a client that reports positions or
+ * ranges either side of the edge: each drop needs this long out of range without a break, so a
+ * pair costs the room at most one drop and one return in that time. Every return makes the
+ * listener's connection a little larger (#937), so the wait is long.
+ */
+export const VOICE_EARSHOT_LINGER_MS = 20_000
+/** The room looks again at who is in earshot at most this often, as players move. */
+export const VOICE_EARSHOT_SWEEP_MS = 1_000
+/**
+ * The room measures from the listener's vehicle, but the listener hears from the camera, which
+ * can be left far behind (the Stationary camera, the photo camera). The browser adds that
+ * distance to the range it sends, in steps of this size. Below one step it adds nothing:
+ * VOICE_EARSHOT_ADD_M is wider than a step, and covers it.
+ */
+export const VOICE_RANGE_STEP_M = 100
+/** The browser repeats its range and its mutes this often, so one the room had to drop is made good. */
+export const VOICE_REPEAT_MS = 10_000
+
+/** The range a listener tells the room: how far it hears, and how far the camera is from its own vehicle. */
+export function voiceReach(range: number, cameraAway: number): number {
+  return range + (cameraAway >= VOICE_RANGE_STEP_M ? Math.ceil(cameraAway / VOICE_RANGE_STEP_M) * VOICE_RANGE_STEP_M : 0)
+}
+
+/** A listener's reach in metres as the room accepts it: finite, and no less than the slider's shortest range. */
+export function cleanVoiceRange(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.max(voiceRange.def.min ?? 0, value) : null
+}
 
 export const DEFAULT_VOICE_CHANNEL: VoiceChannel = 'spatial'
 
@@ -59,6 +101,13 @@ export const VOICE_RENEW_COVER_MS = 8_000
  * connection renews (a leave and a join within a second or two) does not blink out and back.
  */
 export const VOICE_ROSTER_GRACE_MS = 3_000
+/**
+ * A browser waits this long for the room to answer voice-join, and as long again for the answer to
+ * the microphone track it then offers, before it gives the join up and tries again (#977). The room
+ * itself waits up to 10 s for the voice provider each time (server/voiceProvider.ts), so this is
+ * longer: a slow answer still counts.
+ */
+export const VOICE_JOIN_ANSWER_MS = 13_000
 /** Message types allowed the larger budget above. */
 export const VOICE_SDP_MESSAGES: ReadonlySet<string> = new Set(['voice-publish', 'voice-answer', 'voice-offer'])
 /** TURN credential lifetime the room asks for, seconds. Refreshed before expiry while in voice. */

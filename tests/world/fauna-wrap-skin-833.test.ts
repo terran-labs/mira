@@ -11,6 +11,7 @@ import { setDayClock } from '../../src/world/sky/dayCycle'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { forEachWildlife, wildlifeCompanyAt } from '../../src/world/wildlifeRegistry'
 
 afterEach(() => setDayClock(() => Date.now() / 1000))
 
@@ -48,6 +49,10 @@ it('draws every animal where it stands, on this side of the map edge and across 
       camera.position.set(home.x + tx * data.size, home.y + 5, home.z + tz * data.size)
       fauna.update(seconds += .1)
       scene.updateMatrixWorld()
+      // An animal out of sight keeps its bones as they were until it is shown again (#1019). Show them all: the
+      // ones that were hidden while the herd moved across the edge must come with it.
+      for (const { root } of animals) root.visible = true
+      scene.updateMatrixWorld()
       for (const { mesh, root } of animals) {
         const where = `${mesh.name}, ${tx},${tz} tiles over`
         root.getWorldPosition(at)
@@ -56,5 +61,10 @@ it('draws every animal where it stands, on this side of the map edge and across 
         expect(drawnMiddle(mesh).distanceTo(at), `${where}: coat on its body`).toBeLessThan(3)
       }
     }
+    // #1194: every one of them is company for a vehicle beside it, from across the map edge too, so Daydream does not drive it away.
+    const friends: { x: number; z: number; name?: string }[] = []
+    forEachWildlife((x, _y, z, _radius, _buffer, name) => { friends.push({ x, z, name }) })
+    expect(friends.length).toBeGreaterThan(3)
+    for (const { x, z, name } of friends) expect(wildlifeCompanyAt(x + 5 + data.size, z, data.size), name).toBe(true)
   } finally { fauna.dispose() }
 })

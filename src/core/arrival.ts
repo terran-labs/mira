@@ -24,6 +24,8 @@ export interface ArrivalInput {
   floor: number; altitude: number
   /** The chase camera's arm (vehicle clearance plus orbit distance), its height ratio and field of view. */
   arm: number; heightRatio: number; fov: number
+  /** A link's held lens (ChaseCamera `linkLens`), where the path is to end in place of behind the vehicle. Only a visit with `?meet=` has one. */
+  lens?: { x: number; y: number; z: number; yaw: number; pitch: number }
 }
 export interface ArrivalPath {
   /** Where the camera stands at t = 0 and t = 1. */
@@ -36,19 +38,22 @@ export interface ArrivalPath {
 const LOG_ARRIVAL_START_HEIGHT = Math.log(ARRIVAL_START_HEIGHT)
 
 export function arrivalPath(input: ArrivalInput): ArrivalPath {
-  const { floor, arm } = input
+  const { floor, arm, lens } = input
   const atX = input.x, atZ = input.z
   const aheadX = -Math.sin(input.heading), aheadZ = -Math.cos(input.heading)
   const body = floor + Math.max(0.5, input.altitude)
   const end = new Vector3(atX - aheadX * arm, body + arm * input.heightRatio, atZ - aheadZ * arm)
-  const endLookX = end.x + aheadX * 60
-  const endLookY = end.y
-  const endLookZ = end.z + aheadZ * 60
+  const endLookX = lens ? lens.x - Math.sin(lens.yaw) * Math.cos(lens.pitch) * 60 : end.x + aheadX * 60
+  const endLookY = lens ? lens.y + Math.sin(lens.pitch) * 60 : end.y
+  const endLookZ = lens ? lens.z - Math.cos(lens.yaw) * Math.cos(lens.pitch) * 60 : end.z + aheadZ * 60
   const lookDx = endLookX - atX, lookDy = endLookY - floor, lookDz = endLookZ - atZ
   const endHeight = Math.max(1.5, end.y - floor)
   const logDelta = Math.log(endHeight) - LOG_ARRIVAL_START_HEIGHT
   const backDelta = arm - ARRIVAL_START_BACK
   const fovDelta = input.fov - ARRIVAL_START_FOV
+  // The whole fall leans over to the lens as it comes down, and is at it when it ends.
+  const lean = lens && new Vector3(lens.x - end.x, lens.y - (floor + endHeight), lens.z - end.z)
+  if (lens) end.set(lens.x, lens.y, lens.z)
   const top = new Vector3(atX - aheadX * ARRIVAL_START_BACK, floor + ARRIVAL_START_HEIGHT, atZ - aheadZ * ARRIVAL_START_BACK)
   return {
     top, end,
@@ -60,6 +65,7 @@ export function arrivalPath(input: ArrivalInput): ArrivalPath {
       const height = Math.exp(LOG_ARRIVAL_START_HEIGHT + logDelta * fall)
       const back = ARRIVAL_START_BACK + backDelta * fall
       position.set(atX - aheadX * back, floor + height, atZ - aheadZ * back)
+      if (lean) position.addScaledVector(lean, fall)
       look.set(atX + lookDx * turnTo, floor + lookDy * turnTo, atZ + lookDz * turnTo)
       return ARRIVAL_START_FOV + fovDelta * fall
     },

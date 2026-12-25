@@ -5,7 +5,7 @@
  * An animal is followed live. Sources know kinds, not individuals, so the marker holds on to the
  * one nearest where it last was; that is the same animal, or one walking beside it. While none can
  * be found (it dived, or the world has not placed it yet) the marker waits at its last place and
- * takes hold again when one of its kind appears.
+ * takes hold again when one of its kind appears. A bot that has left is let go.
  *
  * Pure: no renderer and no DOM.
  */
@@ -114,7 +114,7 @@ export class Waypoint {
         this.track(t.live, this.look)
         if (this.best <= HOLD_REACH * HOLD_REACH || (this.best < Infinity && this.lost > LOST_AFTER)) {
           this.goal.x = this.found.x; this.goal.y = this.found.y; this.goal.z = this.found.z; this.lost = 0
-        }
+        } else if (t.leaves && !this.arrived && this.lost > LOST_AFTER) { this.end('cleared'); return }
       }
       // Ease onto the last look, so ten looks a second still glide.
       const k = 1 - Math.exp(-step * 9)

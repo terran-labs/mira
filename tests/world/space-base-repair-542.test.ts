@@ -78,6 +78,10 @@ describe('Space Bases drivability, junction rail gaps, footings & Solar Lab inva
 
         // No decorative spire or minaret may stand inside any ramp, overpass, or skybridge roadway.
         for (const prim of plan.primitives) {
+          if (prim.kind === 'shard') {
+            expect(isClearOfDrivables(prim.x, prim.z, prim.width * 0.5, plan.primitives),
+              `${design.id} seed ${seed} shard at (${prim.x.toFixed(1)},${prim.z.toFixed(1)}) clear of roadways`).toBe(true)
+          }
           if (prim.kind === 'spire' || prim.kind === 'minaret') {
             expect(
               isClearOfDrivables(prim.x, prim.z, prim.baseRadius, plan.primitives),

@@ -108,7 +108,7 @@ it('remembers the choice on the device, and Auto forgets it', () => {
   expect(second.getQualityState()).toMatchObject({ resolution: .75, pixelRatio: 2.25 })
   expect(setPixelRatio).toHaveBeenLastCalledWith(2.25)
   expect(second.renderPreset(1, true).pixelRatio).toBe(2.25)
-  second.abandonClimb(1, 2, false)
+  second.governor.replayLevelBoundary(false); second['apply']()
   expect(second.getQualityState()).toMatchObject({ level: 1, resolution: .75, pixelRatio: 2.25 })
   expect(setPixelRatio).toHaveBeenLastCalledWith(2.25)
   second.setResolution(null)
