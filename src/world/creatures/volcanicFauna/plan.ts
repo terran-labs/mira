@@ -63,7 +63,9 @@ function warmBank(data: TerrainData, land: CreatureGround, sea: number,
     const rows = Math.ceil(2 * room), apart = 2 * room / rows, previous = new Float64Array(rows + 1)
     for (let i = -room; i <= length + room; i++) {
       const x = a.x + hx * i, z = a.z + hz * i
-      if (!allowed({ x, z }, offRoad, inView, room)) return false
+      // So much free round every point of the walk is room enough past its ends. The older homes keep as much again there, and stay where they are.
+      const on = room < margin ? Math.max(0, Math.min(length, i)) : i
+      if (!allowed({ x: a.x + hx * on, z: a.z + hz * on }, offRoad, inView, room)) return false
       let last = 0
       for (let row = 0; row <= rows; row++) {
         const j = row * apart - room, px = x - hz * j, pz = z + hx * j, y = land(px, pz)
