@@ -13,7 +13,7 @@
 import { drain, type SliceStep } from '../../../core/sliced'
 import type { TerrainData } from '../../terrain/generate'
 import { mountSeaFamily, type SeaCast, type SeaFamilyContext, type SeaFamilyHandle, type SeaStage } from './family'
-import { isTropicSea, planTropicSea, type TropicSeaPlan } from './world'
+import { isTropicSea, planTropicSeaSteps, type TropicSeaPlan } from './world'
 import { reef } from './reef'
 
 /** One that takes long to sculpt does it in pieces (#866). */
@@ -55,7 +55,7 @@ export function createTropicSea(ctx: SeaFamilyContext, parts: readonly TropicSea
 function* tropicSeaSteps(ctx: SeaFamilyContext, parts: readonly TropicSeaPart[] = TROPIC_SEA): Generator<SliceStep, SeaFamilyHandle<TropicSeaPlan>> {
   let failed: TropicSeaPart | undefined
   try {
-    return yield* mountSeaFamily(ctx, 'Tropic sea fauna', planTropicSea, function* (stage, plan) {
+    return yield* mountSeaFamily(ctx, 'Tropic sea fauna', planTropicSeaSteps, function* (stage, plan) {
       const built: SeaCast<TropicSeaPlan>[] = []
       let whole = false
       try {

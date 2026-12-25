@@ -10,6 +10,7 @@
  * salt water only, never lava, ice, a dry world, a barren sea or an inland lake.
  */
 import { wrapCoord } from '../../../../shared/wrap'
+import { drain, type SliceStep } from '../../../core/sliced'
 import { BENTHIC_STRIDE, worldReefLayout } from '../../terrain/benthic'
 import { reefKindFamily } from '../../terrain/reefShapes'
 import type { TerrainData } from '../../terrain/generate'
@@ -74,15 +75,20 @@ export function isTropicSea(data: Pick<TerrainData, 'settings'>): boolean {
 
 /** The homes on the bed. Every list is empty when the sea is not liquid salt water. */
 export function planTropicSea(data: TerrainData, s: WhaleSharkSea): TropicSeaPlan {
+  return drain(planTropicSeaSteps(data, s))
+}
+
+/** `planTropicSea`, a group of animals at a time (#866). */
+export function* planTropicSeaSteps(data: TerrainData, s: WhaleSharkSea): Generator<SliceStep, TropicSeaPlan> {
   const sea = whaleSharkWorldOf(data, s)
+  yield
   const floor = seaBedOf(data, sea)
   const octopuses = planDwellers(floor.bed, OCTOPUS_DENS, clearSand(floor, 0.3))
-  return {
-    sea,
-    bed: floor.bed,
-    octopuses,
-    corals: coralsByDen(data, octopuses),
-    eels: planDwellers(floor.bed, EEL_FIELDS, clearSand(floor, 0.25)),
-    puffers: planDwellers(floor.bed, PUFFER_NESTS, clearSand(floor, 0.1)),
-  }
+  yield
+  const corals = coralsByDen(data, octopuses)
+  yield
+  const eels = planDwellers(floor.bed, EEL_FIELDS, clearSand(floor, 0.25))
+  yield
+  const puffers = planDwellers(floor.bed, PUFFER_NESTS, clearSand(floor, 0.1))
+  return { sea, bed: floor.bed, octopuses, corals, eels, puffers }
 }

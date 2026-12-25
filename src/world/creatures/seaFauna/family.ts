@@ -16,7 +16,7 @@ import { worldLavaAltitude } from '../../../../shared/params'
 import { faunaRange, faunaShield, faunaShieldBounce } from '../../../../shared/faunaParams'
 import { resolvedQualityProfile } from '../../../core/quality'
 import type { Game } from '../../../core/Game'
-import { orTakenBack, type SliceStep } from '../../../core/sliced'
+import { drain, orTakenBack, type SliceStep } from '../../../core/sliced'
 import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
 import { markStaticCurveTree } from '../../curve'
 import { dayNow } from '../../sky/dayCycle'
@@ -203,12 +203,12 @@ type SeaBuilder<P> = (stage: SeaStage, plan: P) => Generator<SliceStep, SeaCast<
  * Mount a family: `planOf` plans it for a sea, `build` sculpts its animals before the batch is built.
  * A piece at a time (#866). Closed early or failing, it takes back what it had made.
  */
-export const mountSeaFamily = <P>(ctx: SeaFamilyContext, name: string, planOf: (data: TerrainData, sea: WhaleSharkSea) => P,
+export const mountSeaFamily = <P>(ctx: SeaFamilyContext, name: string, planOf: (data: TerrainData, sea: WhaleSharkSea) => Generator<SliceStep, P>,
   build: SeaBuilder<P>): Generator<SliceStep, SeaFamilyHandle<P>> => orTakenBack(taken => mount(taken, ctx, name, planOf, build))
 
 function* mount<P>(
   taken: { drop: () => void }, ctx: SeaFamilyContext, name: string,
-  planOf: (data: TerrainData, sea: WhaleSharkSea) => P,
+  planOf: (data: TerrainData, sea: WhaleSharkSea) => Generator<SliceStep, P>,
   build: SeaBuilder<P>,
 ): Generator<SliceStep, SeaFamilyHandle<P>> {
   const { game, data } = ctx
@@ -218,13 +218,18 @@ function* mount<P>(
   // The plan follows the settled sea: a rising sea replans once, not every frame.
   let plan!: P
   let key = ''
+  const seaNow = () => ({ sea: worldLavaAltitude.value, seaKind: worldSeaKind.value, frozen: seaFrozen() })
+  const keyOf = (s: ReturnType<typeof seaNow>): string => `${s.sea}|${s.seaKind}|${s.frozen}`
+  const planSteps = function* (): Generator<SliceStep, void> {
+    const s = seaNow()
+    plan = yield* planOf(data, s)
+    key = keyOf(s)
+  }
   const current = (): P => {
-    const s = { sea: worldLavaAltitude.value, seaKind: worldSeaKind.value, frozen: seaFrozen() }
-    const k = `${s.sea}|${s.seaKind}|${s.frozen}`
-    if (k !== key) { key = k; plan = planOf(data, s) }
+    if (keyOf(seaNow()) !== key) drain(planSteps())
     return plan
   }
-  current()
+  yield* planSteps()
   yield
 
   const group = new THREE.Group()
