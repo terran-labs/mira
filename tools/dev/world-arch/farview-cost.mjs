@@ -4,8 +4,10 @@
  *   node tools/dev/world-arch/farview-cost.mjs <out-dir> [--level 3] [--near alpine] [--far desert] [--at 60,25,8] [--samples 24] [--part ring|drive]
  *
  * Opens farview-cost.html, which does the measuring and says how, at 1920 x 1080, and prints its lines:
- * one a case (off, painted, low rate and live, with the ring in view at each distance), one a way to draw the
- * drive on past the ring, one for a repaint and one for what all forms hold. Also a still of each view that was measured (25m.png, drive-0.png and so on, in the lines' order), and cost.json.
+ * one a case (off, painted, low rate, low rate at 512 across, live, and live with a flat ground, with the ring in
+ * view at each distance), what the ground's shader alone takes there, one a way to draw the drive on past the ring,
+ * one for a repaint and one for what all forms hold. Also a still of each view that was measured (25m.png,
+ * drive-0.png and so on, in the lines' order), and cost.json.
  *
  * With $NEXUS_URL set it uses that server and starts none; with $NEXUS_OUT set it writes there.
  * Otherwise it starts the dev server, records its process id and stops that process at the end.
@@ -24,7 +26,7 @@ const args = process.argv.slice(2), options = new URLSearchParams()
 for (const name of ['level', 'near', 'far', 'at', 'samples', 'part']) { const i = args.indexOf(`--${name}`); if (i >= 0) options.set(name, args.splice(i, 2)[1]) }
 const out = path.resolve(process.env.NEXUS_OUT ?? args[0] ?? 'farview-cost')
 const nexusUrl = process.env.NEXUS_URL, port = 5600 + Math.floor(Math.random() * 300)
-const LIMIT_MS = 12 * 60000, sleep = ms => new Promise(r => setTimeout(r, ms))
+const LIMIT_MS = 15 * 60000, sleep = ms => new Promise(r => setTimeout(r, ms))
 await mkdir(out, { recursive: true })
 
 const server = nexusUrl ? null : spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--port', String(port), '--strictPort', '--host', '127.0.0.1'], { stdio: ['ignore', 'pipe', 'pipe'] })
