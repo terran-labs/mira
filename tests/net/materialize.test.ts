@@ -108,6 +108,22 @@ describe('materialize hold in networking', () => {
     } finally { now.mockRestore() }
   })
 
+  it("asks a link's start again once it hears who stands there, and only the people (#1065)", () => {
+    const { net } = fixture()
+    const at = (x: number) => ({ position: { x, y: 2, z: 3, clone: () => ({ x, y: 2, z: 3 }) }, heading: 0, beside: [] }), alone = at(1), clear = at(20)
+    const place = vi.fn((_pad: unknown, _occupants: unknown[]) => ({ x: 1, y: 2, z: 3 })), arrivalStart = vi.fn((_others: readonly unknown[], again?: boolean) => again ? clear : alone)
+    Object.assign(net, {
+      arrivalSpawnNeeded: true, pendingPadStack: null, players: new Map([1, 2, BOT_ID_BASE].map(id => [id, { id }])),
+      ctx: { ...net.ctx, terrain: {}, restoreArrivalPose: () => false, onFreshArrival: () => {}, arrivalStart },
+      placePlayerAtMaterialization: place, spawnRemote: () => ({ push: () => {} }),
+    })
+    net.placeArrivalAfterWelcome()
+    const input = { x: 0, y: 0, z: 0, w: 0, brakes: false, special: false, fire: false }
+    for (const id of [2, BOT_ID_BASE]) net.onState(encodeState({ id, bot: id === BOT_ID_BASE, t: 1, p: [id === 2 ? 1 : 9, 2, 3], q: [0, 0, 0, 1], v: [0, 0, 0], w: [0, 0, 0], input }).buffer)
+    expect(place.mock.calls.map(call => call[0])).toEqual([alone, clear])
+    expect(arrivalStart.mock.calls).toEqual([[[], false], [[{ x: 1, y: 2, z: 3, human: true }], true]])
+  })
+
   it('stops waiting for someone who never says where they are', () => {
     const { net } = fixture()
     let clock = 1000

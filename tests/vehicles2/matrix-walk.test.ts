@@ -1,6 +1,6 @@
 // A vehicle's own matrix walk (src/vehicles/matrixWalk.ts) against three's. Bug it catches: a
 // drawn part whose world matrix differs from what three would have computed, after the vehicle
-// moves, a part animates, a covered climb moves a hidden detail model (Game.ts), a part is added
+// moves, a part animates, a covered draw moves a hidden detail model, a part is added
 // or removed, a hand-managed matrix changes, the vehicle is culled and shown again, or a hidden
 // part the walk passed by is shown, refreshed or force-walked; and a hidden part with a class
 // of its own below it not walked.
@@ -51,7 +51,7 @@ describe('vehicle matrix walk', () => {
     }
   })
 
-  it('follows a covered climb moving and shrinking a hidden detail model, and putting it back', () => {
+  it('follows a covered draw moving and shrinking a hidden detail model, and putting it back', () => {
     const { step, same } = twins()
     step(); same()
     step(t => { t.detail.visible = true; t.hull.position.set(0, -1000, 0); t.hull.scale.setScalar(1e-6) }); same()

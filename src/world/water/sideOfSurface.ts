@@ -123,16 +123,22 @@ export function farHalfWanted(extent: WaterHalfExtent): boolean {
   return !e.empty && !(liveSide.above && e.min > liveSide.hi) && !(liveSide.below && e.max < liveSide.lo)
 }
 
-/** Update the shared transparent-effect split plane for this frame's water surface. */
-export function setWaterSplitSurface(active: boolean, level: number, withSwell: boolean): void {
+/**
+ * Update the shared transparent-effect split plane for this frame's water surface. `whereDry`: with a
+ * water field, a fragment the field calls dry ground is weighed against `level` too, not left in the
+ * air. For a frozen sea with open leads (#1019): the field holds the lakes and knows no water in the sea,
+ * and below the sea's level the only thing in sight is what lies in a lead, since the ice hides the rest.
+ */
+export function setWaterSplitSurface(active: boolean, level: number, withSwell: boolean, whereDry = false): void {
   const nextActive = active && Number.isFinite(level) ? 1 : 0
   const nextLevel = Number.isFinite(level) ? level : -1e9
   const nextSwell = active && withSwell ? 1 : 0
+  const nextManaged = nextActive && whereDry ? 2 : 1
   if (
-    splitState.managed !== 1 || splitState.active !== nextActive
+    splitState.managed !== nextManaged || splitState.active !== nextActive
     || splitState.level !== nextLevel || splitState.swell !== nextSwell
   ) {
-    splitState.managed = 1
+    splitState.managed = nextManaged
     splitState.active = nextActive
     splitState.level = nextLevel
     splitState.swell = nextSwell
@@ -399,6 +405,10 @@ function withLiveSurface(pos: N, level: N | undefined, body: (surface: N, wet: N
         depth.assign(water.z.add(rise))
         wet.assign(depth.greaterThan(0).toFloat())
         seaShare.assign(water.w)
+        // Dry by the field, but the open leads of a frozen sea are here: flat water at the sea's level.
+        If(waterSplitParamsNode.w.greaterThan(1.5).and(wet.lessThan(0.5)), () => {
+          baseLevel.assign(waterSplitParamsNode.y); depth.assign(0); seaShare.assign(0); wet.assign(1)
+        })
       })
     })
     const surface = float(-1e6).toVar()

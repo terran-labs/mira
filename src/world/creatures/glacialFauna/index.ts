@@ -157,7 +157,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
   const mobile = profile === 'mobile'
   const seed = worldSeed.value
   const land = (x: number, z: number) => sampler.heightAt(x, z)
-  const plans = planResidents(data, sampler, residentLinger.value, ctx.clear, undefined, ctx.plants)
+  const plans = planResidents(data, sampler, residentLinger.value, ctx.clear, undefined, ctx.plants, ctx.leads)
   const residents = new Residents(plans, sampler, wrapSize)
   const gathering = plans.gathering
   const exchange = gathering ? createYetiSpeechCue() : undefined

@@ -179,13 +179,11 @@ describe('Shell and HUD root disposal', () => {
     const banished = { dispose: vi.fn() }
     const board = { dispose: vi.fn() }
     const hudBoard = { dispose: vi.fn() }
-    const coveredClimb = vi.fn()
     const qualityVeil = makeEl()
     const vehicleSwitcher = { open: true, close: vi.fn(() => { vehicleSwitcher.open = false }) }
     const twinChooser = { open: true, close: vi.fn(() => { twinChooser.open = false }) }
 
     const game = {
-      onCoveredClimb: coveredClimb,
       input: { throttleBlocked: true, suspended: true, mouseFire: true },
     }
     const stubDisposable = () => ({ dispose: vi.fn() })
@@ -195,7 +193,6 @@ describe('Shell and HUD root disposal', () => {
     const shell = Object.assign(Object.create(Shell.prototype), {
       element: root,
       shaderCovered: () => false,
-      coveredClimb,
       game,
       previousSuspended: false,
       abort,
@@ -257,7 +254,6 @@ describe('Shell and HUD root disposal', () => {
     expect(vehicleSwitcher.close).toHaveBeenCalledTimes(1)
     expect(twinChooser.close).toHaveBeenCalledTimes(1)
     expect(qualityVeil.remove).toHaveBeenCalledTimes(1)
-    expect(game.onCoveredClimb).toBeUndefined()
     expect(game.input.throttleBlocked).toBe(false)
     expect(game.input.suspended).toBe(false)
     expect(game.input.mouseFire).toBe(false)

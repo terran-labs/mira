@@ -105,18 +105,22 @@ function projectAt(
   orbitTime = time,
   /** The observer's longitude, radians: given, a moon's planet stands still in its sky (parentSky.ts). */
   longitude?: number,
+  /** Every other planet and moon, drawn by the sky or not (surfaceWorlds). */
+  everyWorld = false,
 ) {
   const observer = model.paths[index]
   const spin = spinForSolarHour(position, hour)
   const scale = celestialScale.value
   const out: { id: string | undefined; direction: Vec3; radius: number; orbitalRadius: number; parent: boolean; kind?: CelestialKind; light: Vec3; phase: number; color: number; spin?: number }[] = []
   const wide = skyNeighbourWorlds.value > 0
-  const related = (wide ? model.proximate : undefined)?.[index] ?? model.neighbors?.[index]
+  const related = everyWorld ? undefined : (wide ? model.proximate : undefined)?.[index] ?? model.neighbors?.[index]
   const count = related ? related.length : model.paths.length
-  for (let k = 0; k < count && out.length < MAX_CELESTIAL_BODIES; k++) {
+  // The sky draws at most MAX_CELESTIAL_BODIES; a chart of every world (surfaceWorlds) is not capped.
+  const most = everyWorld ? Infinity : MAX_CELESTIAL_BODIES
+  for (let k = 0; k < count && out.length < most; k++) {
     const i = related ? related[k] : k
     const path = model.paths[i]
-    if (!related && path.parent !== index && observer.parent !== i) continue
+    if (everyWorld ? i === index : !related && path.parent !== index && observer.parent !== i) continue
     const at = path.positionAt(time, orbitTime)
     const ox = position[0] - at[0], oy = position[1] - at[1], oz = position[2] - at[2]
     _offset[0] = ox; _offset[1] = oy; _offset[2] = oz
@@ -146,7 +150,7 @@ function projectAt(
   // Its Trojan companions: on its own orbit a sixth of a turn ahead and behind, so each stands
   // 60 degrees from the Sun in its sky, lit from the side. They are where the lobby draws them.
   for (const trojan of model.trojans ?? []) {
-    if (trojan.parent !== index || out.length >= MAX_CELESTIAL_BODIES) continue
+    if (trojan.parent !== index || out.length >= most) continue
     const at = trojan.positionAt(time)
     const ox = position[0] - at[0], oy = position[1] - at[1], oz = position[2] - at[2]
     _offset[0] = ox; _offset[1] = oy; _offset[2] = oz
@@ -165,7 +169,7 @@ function projectAt(
   const id = model.bodies[index].id
   if (wide && id !== undefined && observer.parent === undefined && !model.paths.some(p => p.parent === index)) {
     const base = id.split('~')[0], day = planetDayLength(base)
-    for (let k = 0, n = moonletCount(base); k < n && out.length < MAX_CELESTIAL_BODIES; k++) {
+    for (let k = 0, n = moonletCount(base); k < n && out.length < most; k++) {
       // Close and quick, both running the way the world turns, tilted off its equator.
       const captured = CAPTURED_MOONLETS[k]
       const month = day * captured.month
@@ -202,6 +206,18 @@ export function spinForSolarHour(position: readonly [number, number, number], ho
 }
 /** The sky over one spot: `hour` is its local solar hour, `longitude` (radians) where it is on the world. */
 export function surfaceSky(recipe: string, time: number, hour: number, latitude: number, azimuth: number, sun: Vec3, longitude = 0) {
+  return surfaceBodies(recipe, time, hour, latitude, azimuth, sun, longitude, false)
+}
+/**
+ * Every other planet and moon of the system as it stands over a world's surface, whether the sky
+ * draws it or not, with the same Trojans and small moons surfaceSky gives (#1089: the whales'
+ * sky floor charts worlds no eye sees). Same clock, season and frame as surfaceSky, so a body
+ * both return has the same direction in both; `radius` is only meaningful for bodies the sky draws.
+ */
+export function surfaceWorlds(recipe: string, time: number, hour: number, latitude: number, azimuth: number, sun: Vec3, longitude = 0) {
+  return surfaceBodies(recipe, time, hour, latitude, azimuth, sun, longitude, true)
+}
+function surfaceBodies(recipe: string, time: number, hour: number, latitude: number, azimuth: number, sun: Vec3, longitude: number, everyWorld: boolean) {
   // The chain moves the planets: a system made under the other setting is made again.
   if (system && system.resonant !== lobbyResonantOrbits.value) system = celestialSystem(systemBodies ?? system.bodies)
   system ??= celestialSystem(PLANETS.map(p => ({ ...(p.body ?? ORDINARY_BODY), id: p.id, color: p.swatch[0] })))
@@ -219,5 +235,5 @@ export function surfaceSky(recipe: string, time: number, hour: number, latitude:
   const orbitTime = seasonOrbitTime(time, seasonal, recipe)
   const position = path.positionAt(time, orbitTime)
   sunDirection(hour, latitude, azimuth, sun, seasonsOn() ? solarDeclination(seasonal.positionAt(orbitTime)) : 0)
-  return projectAt(system, index, position, time, hour, latitude, azimuth, orbitTime, longitude)
+  return projectAt(system, index, position, time, hour, latitude, azimuth, orbitTime, longitude, everyWorld)
 }
