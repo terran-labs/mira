@@ -5,6 +5,10 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { VoiceControl } from '../../src/voice/VoiceControl'
+import { voiceDuckHold } from '../../shared/params'
+
+/** The dip's hold as tuned now, so retuning it moves these reads with it. */
+const DIP_HOLD_MS = voiceDuckHold.def.default
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -94,6 +98,38 @@ describe('who is talking', () => {
     read(61_000)
     expect(asked.at(-1)).toBeGreaterThan(0)
     clear() // voice ends mid-sentence
+    expect(asked.at(-1)).toBe(0)
+    vc.dispose()
+  })
+
+  // The bug: the motor surging back between two phrases of one sentence.
+  it('keeps the dip through a pause between phrases, after the mark has gone, then releases it', () => {
+    const asked: number[] = []
+    const { vc, levels, join, read } = control(new Set(), presence => asked.push(presence))
+    join(2)
+    levels.set(2, 1)
+    read(1_000)
+    levels.set(2, 0)
+    read(1_000 + DIP_HOLD_MS - 100) // a pause inside the dip's own hold, whatever it is tuned to
+    expect(asked.at(-1)).toBeGreaterThan(0)
+    read(1_000 + DIP_HOLD_MS * 3)
+    expect(asked.at(-1)).toBe(0)
+    vc.dispose()
+  })
+
+  // The bug: a friend says "gotta go" and leaves voice; the game stayed quiet for as long as the
+  // player was alone in voice, because nothing read levels with nobody left to read.
+  it('releases the dip after the only speaker leaves mid-hold', () => {
+    const asked: number[] = []
+    const { vc, levels, join, read, leave } = control(new Set(), presence => asked.push(presence))
+    join(2)
+    levels.set(2, 1)
+    read(1_000)
+    expect(asked.at(-1)).toBeGreaterThan(0)
+    levels.set(2, 0)
+    read(1_000 + DIP_HOLD_MS - 100) // the mark has gone, the dip is still held
+    leave(2)
+    read(1_000 + DIP_HOLD_MS * 3)
     expect(asked.at(-1)).toBe(0)
     vc.dispose()
   })

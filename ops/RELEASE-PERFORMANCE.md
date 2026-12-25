@@ -2,6 +2,8 @@
 
 Frame cost is reported for reference. Releases proceed regardless of the result or whether a measurement is available.
 
+The production tier (`ops/RELEASE.md`) runs `tools/quality-frame-cost.mjs` once and splits what it says (the owner, 24 December 2026, #1103). Its error verdict is a required check: an uncaught page error or a WebGL error at any of the six levels fails the tier, because nothing else there draws Low or Ultra. Its timings, the single-snapshot table below, are a report after the receipt and never fail anything. A measured table is saved beside the receipt as `../Syn3h-stable/tiers/<id>.json.frame-cost.md`, ready for `set-performance` below. A table taken while the one-minute load was above the machine's core count is reported as unmeasured, with both load readings, and no table is saved; the error verdict of that run stands. The production checks run on the M5 (`ops/RELEASE.md`), so the table is measured there. It names its CPU: compare it only with tables from the same machine, never with older ones taken on the release Mac.
+
 ## Paired release baseline (against the previous version)
 
 Single runs taken hours apart on a shared machine reflect load swings more than code changes. Measure each frozen beta or release paired and alternated (AB, BA, AB) against the preceding frozen snapshot, reporting medians with the `min..max` spread:
@@ -46,3 +48,13 @@ tools/heavy.sh node tools/performance-check.mjs /tmp/mira-matrix --shard 2/3 --r
 tools/heavy.sh node tools/performance-check.mjs /tmp/mira-matrix --shard 3/3 --resume
 node tools/performance-check.mjs /tmp/mira-matrix --merge
 ```
+
+## World build time (`tools/world-build-report.ts`)
+
+How long each planet's ground takes to generate, in processor milliseconds, with the three slowest stages. Reported, never a gate. World building became two to four times slower between 14 and 23 December 2026 and nothing showed it until a phone was measured (#840); one table per release makes a doubling visible the day it lands.
+
+```
+npx tsx tools/world-build-report.ts
+```
+
+Run it on Nexus as a `run` job, for the release and for the one before it, and put both tables in the release report. Compare only tables from the same machine. A phone takes several times longer than either; its figures come from the Pixel.

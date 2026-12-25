@@ -697,6 +697,146 @@ export function planDistance(c: CavernPlacement, s: number, t: number): number {
   return d
 }
 
+/** Slack added to a reach before boxing it, far above any rounding in `planDistance` (#840). */
+const PLAN_REACH_PAD = 1e-6
+let planReachFilter = true
+
+/**
+ * Tests only: turn the `planReachBoxes` filter off so a world can be built the slow way and compared
+ * with the fast one (#840). The filter never changes a result, so nothing else should call this.
+ */
+export function setPlanReachFilter(on: boolean): void { planReachFilter = on }
+
+/**
+ * Boxes in the cavern's own frame, `[s0, t0, s1, t1]` each, that together hold every point whose
+ * `planDistance` is under `reach` (#840). The grid scans that place and cut a cavern ask the full
+ * distance of every cell in a square round the whole network, and nearly all of those cells are far
+ * from any of it; `outsidePlanReach` answers those without the distance. The result of a scan is the
+ * same with or without it: a point outside every box is at `reach` or further by construction, each
+ * part of the cavity being a true distance to a segment, a circle or a scaled ellipse.
+ * Anything not finite yields a box that holds every point, so such a cavern is scanned in full.
+ */
+export function planReachBoxes(c: CavernPlacement, reach: number): number[] {
+  const r = reach + PLAN_REACH_PAD
+  const out: number[] = []
+  const everything = () => { out.push(-Infinity, -Infinity, Infinity, Infinity) }
+  // The bore: within tunnelHalfAt's widest flare of a centreline that stays between 0 and its bends.
+  const endS = tunnelEndS(c)
+  const h = Math.abs(c.tunnelHalf) * 1.25 + r
+  const descentBend = c.through ? 0 : c.descent?.bend ?? 0
+  const lo = Math.min(0, c.bend) + Math.min(0, descentBend), hi = Math.max(0, c.bend) + Math.max(0, descentBend)
+  out.push(-c.apron - h, lo - h, endS + h, hi + h)
+  const ellipse = (cs: number, ct: number, long: number, wide: number) => {
+    const m = Math.min(long, wide)
+    if (!(m > 0)) return everything()
+    const k = 1 + r / m
+    out.push(cs - long * k, ct - wide * k, cs + long * k, ct + wide * k)
+  }
+  if (hasChamber(c)) {
+    const cs = chamberCentreS(c)
+    ellipse(cs, centreline(c, cs), c.chamberLong, c.chamberWide)
+  }
+  const branch = (b: CavernBranch) => {
+    // branchPlanDistance measures in (u, v), the offset turned and scaled by the direction's length.
+    const k = b.dirS * b.dirS + b.dirT * b.dirT
+    if (!(k > 0)) return everything()
+    const es = b.startS + b.dirS * b.length / k, et = b.startT + b.dirT * b.length / k
+    const pad = (Math.max(b.halfWidth, b.pocketRadius) + r) / Math.sqrt(k)
+    out.push(Math.min(b.startS, es) - pad, Math.min(b.startT, et) - pad, Math.max(b.startS, es) + pad, Math.max(b.startT, et) + pad)
+  }
+  for (const b of c.branches ?? []) branch(b)
+  for (const b of c.subBranches ?? []) branch(b)
+  for (const loop of c.loops ?? []) {
+    if (loop.points.length < 2) continue
+    let s0 = Infinity, t0 = Infinity, s1 = -Infinity, t1 = -Infinity
+    for (const p of loop.points) {
+      if (!(p.s === p.s) || !(p.t === p.t)) { s0 = t0 = -Infinity; s1 = t1 = Infinity; break }
+      if (p.s < s0) s0 = p.s
+      if (p.s > s1) s1 = p.s
+      if (p.t < t0) t0 = p.t
+      if (p.t > t1) t1 = p.t
+    }
+    const pad = loop.halfWidth + r
+    out.push(s0 - pad, t0 - pad, s1 + pad, t1 + pad)
+  }
+  for (const ch of c.chambers ?? []) ellipse(ch.s, ch.t, ch.radiusLong, ch.radiusWide)
+  return out
+}
+
+/** True when `(s, t)` lies outside every box of `planReachBoxes`, so its `planDistance` is at least that reach. */
+export function outsidePlanReach(boxes: readonly number[], s: number, t: number): boolean {
+  if (!planReachFilter) return false
+  for (let i = 0; i < boxes.length; i += 4) {
+    // Written so that a coordinate or bound that is not a number counts as inside.
+    if (!(s < boxes[i] || s > boxes[i + 2] || t < boxes[i + 1] || t > boxes[i + 3])) return false
+  }
+  return true
+}
+
+/**
+ * The grid columns and rows that can hold a cell inside `boxes`, as `[ix0, iz0, ix1, iz1]` clipped to
+ * the scan's own window (#840). A cell outside it is outside every box, so a scan may start and stop
+ * here instead of walking its whole square. One cell of slack each way covers the rounding.
+ */
+export function planReachWindow(
+  c: CavernPlacement, boxes: readonly number[], cell: number, half: number,
+  ix0: number, iz0: number, ix1: number, iz1: number,
+): [number, number, number, number] {
+  if (!planReachFilter) return [ix0, iz0, ix1, iz1]
+  let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity
+  for (let i = 0; i < boxes.length; i += 4) {
+    for (let k = 0; k < 4; k++) {
+      const s = boxes[i + (k & 1 ? 2 : 0)], t = boxes[i + (k & 2 ? 3 : 1)]
+      const x = c.x + s * c.dirX - t * c.dirZ, z = c.z + s * c.dirZ + t * c.dirX
+      // A corner that is not a finite point leaves the window as it was.
+      if (!Number.isFinite(x) || !Number.isFinite(z)) return [ix0, iz0, ix1, iz1]
+      if (x < x0) x0 = x
+      if (x > x1) x1 = x
+      if (z < z0) z0 = z
+      if (z > z1) z1 = z
+    }
+  }
+  return [
+    Math.max(ix0, Math.floor((x0 + half) / cell) - 1), Math.max(iz0, Math.floor((z0 + half) / cell) - 1),
+    Math.min(ix1, Math.ceil((x1 + half) / cell) + 1), Math.min(iz1, Math.ceil((z1 + half) / cell) + 1),
+  ]
+}
+
+/**
+ * The span of `t` the boxes cover on the line `s`, as `[lo, hi]`; `lo > hi` when none reaches it (#840).
+ * A point on that line outside the span is outside every box. Given the cavern and the reach the
+ * boxes were made for, the bore's own box (the first) is replaced by the bore on that line exactly:
+ * its centreline there, give or take its half width and the reach, as planDistance measures it.
+ */
+export function planReachSpan(
+  boxes: readonly number[], s: number, out: [number, number], c?: CavernPlacement, reach = 0,
+): [number, number] {
+  out[0] = Infinity
+  out[1] = -Infinity
+  if (!planReachFilter) { out[0] = -Infinity; out[1] = Infinity; return out }
+  let first = 0
+  if (c) {
+    first = 4
+    const endS = tunnelEndS(c)
+    const sc = s < -c.apron ? -c.apron : s > endS ? endS : s
+    const mid = centreline(c, sc), h = tunnelHalfAt(c, sc) + reach + PLAN_REACH_PAD
+    // Past the bore's end it is a disc round that end; a value that is not a number keeps everything.
+    if (!(Math.abs(s - sc) > h)) {
+      const lo = mid - h, hi = mid + h
+      out[0] = lo === lo ? lo : -Infinity
+      out[1] = hi === hi ? hi : Infinity
+    }
+  }
+  for (let i = first; i < boxes.length; i += 4) {
+    if (s < boxes[i] || s > boxes[i + 2]) continue
+    // A bound that is not a number widens the span to everything.
+    const lo = boxes[i + 1], hi = boxes[i + 3]
+    if (!(lo >= out[0])) out[0] = lo === lo ? lo : -Infinity
+    if (!(hi <= out[1])) out[1] = hi === hi ? hi : Infinity
+  }
+  return out
+}
+
 /** Height of the pre-carve ground at a world position, on the collider's own triangles. */
 export function groundBefore(c: CavernPlacement, cell: number, half: number, x: number, z: number): number {
   return samplePatch(c.ground, c.ground.heights, cell, half, x, z, true)

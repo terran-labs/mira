@@ -150,9 +150,29 @@ export const voiceDuck = defineParam<number>({
   default: 0.35, min: 0, max: 1, step: 0.01,
 })
 /**
- * An experiment, off by default (#868): Nearby speech leaves through the world's output, so it is
- * muffled while the listener is under a liquid and rings inside a cavern, as engines do. The
- * Everyone channel stays flat whatever this says.
+ * The dip's timing (#854). Fade down and fade back are time constants of an exponential
+ * approach, not durations: the dip is about 95 percent done after three of them (150 ms at the
+ * default) and the return about 1.35 s after the hold ends. The hold is how long the dip stays
+ * after the last loud moment of speech, so the game does not surge back between phrases. The
+ * same values apply to Nearby and Everyone voices. Hidden: the player's Audio panel has one
+ * control for the dip, its depth; these three are tuned through the registry and the link.
+ */
+export const voiceDuckAttack = defineParam<number>({
+  id: 'audio.voiceDuckAttack', label: 'Voice dip: fade down (ms)', group: 'Audio', scope: 'client',
+  default: 50, min: 10, max: 500, step: 5, hidden: true,
+})
+export const voiceDuckRelease = defineParam<number>({
+  id: 'audio.voiceDuckRelease', label: 'Voice dip: fade back (ms)', group: 'Audio', scope: 'client',
+  default: 450, min: 50, max: 2000, step: 10, hidden: true,
+})
+export const voiceDuckHold = defineParam<number>({
+  id: 'audio.voiceDuckHold', label: 'Voice dip: hold after speech (ms)', group: 'Audio', scope: 'client',
+  default: 600, min: 100, max: 2000, step: 10, hidden: true,
+})
+/**
+ * An experiment, off by default (#868): Nearby speech is muffled while the listener is under a
+ * liquid and rings inside a cavern, as engines do. The Everyone channel stays clear whatever
+ * this says.
  */
 export const voiceWorld = defineParam({
   id: 'audio.voiceWorld', label: 'Nearby voices follow water and caves', group: 'Audio', scope: 'client',

@@ -18,6 +18,16 @@ export const postTaauPreset = defineParam({
   label: 'Use Zero-MRT TAAU by default on Medium and High',
   group: g, scope: c, default: true, deferred: true,
 })
+/**
+ * The upscaler on a level that draws no effects (#1041). Without it such a level ignores
+ * `post.taauScale` and draws its scene at the whole canvas: phone Low shaded 1.6 times the pixels
+ * of the Medium it relieves. Phones turn it on at Minimal and Low; desktops keep the whole canvas.
+ */
+export const postUpscaleAlone = defineParam({
+  id: 'post.upscaleAlone',
+  label: 'Upscale on levels without post effects',
+  group: g, scope: c, default: false, deferred: true,
+})
 export const postAAMode = defineParam({
   id: 'post.aaMode',
   label: 'Antialiasing experiment: 0 preset default (MSAA/TRAA or TAAU), 1 TAAU (MRT velocity), 2 MSAA-off inline edge AA, 3 TAAU (zero-MRT depth reprojection)',
@@ -112,15 +122,30 @@ export const postShaftStyle = defineParam({ id: 'post.shaftStyle', label: 'Sun s
 export const postShaftBeams = defineParam({ id: 'post.shaftBeams', label: 'Sun shaft beam strength (of the look)', group: g, scope: c, default: 1, min: 0, max: 3, step: 0.05 })
 export const postShaftCorona = defineParam({ id: 'post.shaftCorona', label: 'Sun shaft corona round the sun (of the look)', group: g, scope: c, default: 1, min: 0, max: 3, step: 0.05 })
 export const postShaftShade = defineParam({ id: 'post.shaftShade', label: 'Sun shaft shade behind cloud and ridges (of the look)', group: g, scope: c, default: 1, min: 0, max: 3, step: 0.05 })
+/**
+ * The share of post.shaftShade left when land or an object covers the whole of the sun's disc (#823). With
+ * the sun showing in a gap the shade is whole, and it is what makes the rays bold (#494). Behind a peak the
+ * same shade stood over it as one wide dark smudge, so it eases to this as the disc goes. Where the lost
+ * glare (post.sunGlare) darkens the same pixel, the stronger of the two counts, never both.
+ */
+export const postShaftShadeCovered = defineParam({ id: 'post.shaftShadeCovered', label: 'Sun shaft shade left when the sun is covered', group: g, scope: c, default: 0.5, min: 0, max: 1, step: 0.05 })
+/**
+ * How slowly the glare and that shade follow the disc being covered and uncovered, seconds (0: at once).
+ * A cliff edge crosses the disc in a few frames, and both reach far round the sun, so followed at once
+ * they stepped the whole sky's light (#823).
+ */
+export const postCoveredSunEase = defineParam({ id: 'post.coveredSunEase', label: 'Sun glare and shade: time to take hold as the sun is covered (s)', group: g, scope: c, default: 0.5, min: 0, max: 3, step: 0.05 })
+export const postCoveredSunRelease = defineParam({ id: 'post.coveredSunRelease', label: 'Sun glare and shade: time to let go as the sun comes out (s)', group: g, scope: c, default: 0.15, min: 0, max: 3, step: 0.05 })
 export const postLowSun = defineParam({ id: 'post.lowSun', label: 'Extra shafts at low sun', group: g, scope: c, default: 0.6, min: 0, max: 3, step: 0.05 })
 /**
  * The sun's glare: share of the light round the sun that is the lens's own glare from the sun's
  * disc, so it goes when something covers the disc. The chain reads how much of the disc is seen
  * (a 1x1 pass over full-resolution depth and the cloud at the sun); a vehicle passing in front
  * dims the frame round the sun by up to this, and its struts and edges make it flicker. With the
- * sun in clear view nothing changes. 0 is the look before 3008.
+ * sun in clear view nothing changes. 0 is the look before 3008. 0.35 since #823: at 0.75 a peak over a
+ * low sun stood in a dark smudge.
  */
-export const postSunGlare = defineParam({ id: 'post.sunGlare', label: 'Sun glare lost when the sun is covered', group: g, scope: c, default: 0.75, min: 0, max: 0.9, step: 0.05 })
+export const postSunGlare = defineParam({ id: 'post.sunGlare', label: 'Sun glare lost when the sun is covered', group: g, scope: c, default: 0.35, min: 0, max: 0.9, step: 0.05 })
 /** How far the sun's glare reaches, in screen heights (it falls off exponentially). */
 export const postSunGlareReach = defineParam({ id: 'post.sunGlareReach', label: 'Sun glare reach (screen heights)', group: g, scope: c, default: 0.3, min: 0.05, max: 1, step: 0.01 })
 export const postFlare = defineParam({ id: 'post.flare', label: 'Lens streak and ghosts', group: g, scope: c, default: 0.5, min: 0, max: 2, step: 0.05, deferred: true })

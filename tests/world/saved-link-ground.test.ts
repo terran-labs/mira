@@ -1,0 +1,53 @@
+/**
+ * A world link or save made before a change to the terrain still opens (#827).
+ *
+ * The owner, 24 December 2026 (#819): "saving a world should take you to that world with the improved
+ * terrain. If you want to play things exactly as they were, that's what the previous version system is
+ * for." So an old link opens on today's ground. Bugs this catches: an old link that no longer opens,
+ * opens another world or another recipe, comes up with holes in its ground, or changes when shared on.
+ */
+import { afterAll, beforeEach, expect, it } from 'vitest'
+import { params, worldSeed } from '../../shared/params'
+import { currentLinkVersion } from '../../shared/worldLinkVersion'
+import { applyPlanet, applyWorldLink, currentPlanet, encodeWorld } from '../../src/world/planets'
+import { generateTerrain } from '../../src/world/terrain/generate'
+import { sealSeam } from '../../src/world/terrain/sampler'
+import { currentTerrainSettings } from '../../src/world/terrain/settings'
+
+/** Links as players shared them on v26.12.2307. */
+const SHARED = [
+  'alpine.894493~terrain.alpineRevision=2',
+  'alpine.42~terrain.alpineRevision=2',
+  'alpine.8526~terrain.alpineRevision=2',
+  'archipelago.8526',
+  'ice.1',
+]
+
+const defaults = params.snapshot('world')
+beforeEach(() => params.applySnapshot(defaults, 'preset'))
+afterAll(() => params.applySnapshot(defaults, 'preset'))
+
+it.each(SHARED)('%s still opens its own world, on whole ground', link => {
+  const [planet, seed] = link.split('~')[0].split('.')
+  expect(applyWorldLink(link)).not.toBeNull()
+  expect(currentPlanet().id).toBe(planet)
+  expect(worldSeed.value).toBe(Number(seed))
+  const data = generateTerrain(Number(seed), currentTerrainSettings())
+  sealSeam(data)
+  expect(data.heights.every(Number.isFinite)).toBe(true)
+  expect(data.layout.spawns.length).toBeGreaterThan(0)
+  expect(encodeWorld()).toBe(link)
+})
+
+it('gives the river banks setting to a fresh Alpine world and its link, and never to an older link (#816)', () => {
+  applyPlanet('alpine', 894493, { fresh: true, nameSeed: 0, source: 'preset' })
+  expect(currentTerrainSettings().alpineRiverBanks).toBe(1)
+  const fresh = encodeWorld()
+  expect(fresh).toContain(`v=${currentLinkVersion()}`)
+  // Opened straight after the fresh world, the older link still turns the banks off, and stays unmarked when shared on.
+  applyWorldLink(SHARED[0])
+  expect(currentTerrainSettings().alpineRiverBanks).toBe(0)
+  expect(encodeWorld()).toBe(SHARED[0])
+  applyWorldLink(fresh)
+  expect(currentTerrainSettings().alpineRiverBanks).toBe(1)
+})

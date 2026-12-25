@@ -10,6 +10,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run && npm run test:tools",
     "test:tools": "node tools/run-tool-tests.mjs",
+    "test:sweeps": "MIRA_LONG_SWEEPS=1 vitest run tests/bots/island-chase.test.ts tests/core/camera-cave-lens-713.test.ts tests/vehicles2/cave-drive-through-705.test.ts tests/world/alpine-multilake-762.test.ts tests/world/cave-clear-lane-705.test.ts tests/world/massif-routes.test.ts tests/world/talus-outside-cliffs.test.ts",
+    "test:cinema": "node tools/run-tool-tests.mjs --cinema",
     "server": "tsx server/dev.ts"
   },
   "dependencies": {

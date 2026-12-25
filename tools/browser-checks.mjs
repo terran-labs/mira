@@ -18,6 +18,12 @@
  *  - Files that start their own servers (they set MIRA_NO_ROOM_SERVER) are run with none.
  *  - A file whose header says `browser-checks: skip (reason)` is listed, not run: a review tool
  *    that compares two builds, say, rather than a check.
+ * Two settings let a runner change where things go without editing a tracked file, which would
+ * make the release tier refuse the result (#1103):
+ *  - MIRA_BROWSER_CHECKS_SERVER: a script started as `node <script> <port>` in place of the dev
+ *    server (a server that watches no files, say). It gets the same environment.
+ *  - MIRA_CHECK_OUT: the folder a check keeps its pictures under, in place of /tmp. Passed on to
+ *    every check; MIRA_BROWSER_CHECKS_LOGS already does the same for the logs.
  * A failing file's log (and its server's) is also kept as <file>.failed-<time>.log, which no later
  * run overwrites. A file passes when it exits 0 within its time (10 minutes, --timeout=<s> to change). It runs in
  * the background of whatever else the machine does: run it through heavy.sh, which holds one slot.
@@ -96,8 +102,9 @@ const run = (command, argv, env, logFile, ms) => new Promise(done => {
   child.on('exit', code => { live.delete(child.pid); if (timer) clearTimeout(timer); writeFileSync(logFile, Buffer.concat(out)); done({ code, out }) })
   return child
 })
+const serverScript = process.env.MIRA_BROWSER_CHECKS_SERVER
 const startServer = (env, logFile) => {
-  const child = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', env.port, '--strictPort'], { cwd: root, env: { ...process.env, ...env.vars }, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
+  const child = spawn(process.execPath, serverScript ? [serverScript, env.port] : ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', env.port, '--strictPort'], { cwd: root, env: { ...process.env, ...env.vars }, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
   const out = []; child.stdout.on('data', d => out.push(d)); child.stderr.on('data', d => out.push(d))
   live.add(child.pid)
   child.on('exit', () => live.delete(child.pid))
