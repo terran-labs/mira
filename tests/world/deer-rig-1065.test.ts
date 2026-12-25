@@ -75,6 +75,20 @@ it.each(family.flatMap(kind => [false,true].map(mobile => ({kind,mobile}))))(
         o instanceof THREE.SkinnedMesh && o.name.startsWith(kind + ','))
       expect(meshes.length).toBeGreaterThan(0)
       meshes.forEach(checkBends)
+      if (kind === 'fawn') {
+        // Joined spot centres make pale streaks across the middle coat.
+        const coat = meshes.find(m => m.name.includes('middle coat'))!.geometry
+        const { position, color } = coat.attributes, faces = coat.index!.array
+        const spots = new Set<number>()
+        for (let i = 0; i < position.count; i++) {
+          if (Math.abs(position.getX(i)) < .31 && position.getY(i) > .76 && position.getY(i) < 1.02
+            && Math.abs(position.getZ(i)) > .07 && color.getY(i) > .65) spots.add(i)
+        }
+        expect(spots.size, 'missing flank spots').toBeGreaterThan(0)
+        for (let i = 0; i < faces.length; i++) {
+          if (spots.has(faces[i])) expect(spots.has(faces[i%3 === 2 ? i-2 : i+1]), 'joined spots').toBe(false)
+        }
+      }
       expect(meshes[0].skeleton.bones.length).toBeLessThanOrEqual(32)
       const at = newCreaturePose(4), point = new THREE.Vector3()
       const sample = (feed: number, stride: number, front?: number, drink = feed) => {
@@ -165,12 +179,12 @@ it.each(family.flatMap(kind => [false,true].map(mobile => ({kind,mobile}))))(
       const hit = new THREE.Vector3()
       const ray = new THREE.Ray(new THREE.Vector3(),new THREE.Vector3(0,0,-1))
       const corners = [new THREE.Vector3(),new THREE.Vector3(),new THREE.Vector3()]
-      const visible = (time: number, side: number, y: number) => {
+      const visible = (time: number, side: number, y: number, x = 0) => {
         animate(time,{feed:0, alert:0, turn:0, pace:0, rest:0, stride:0})
         top.updateMatrixWorld(true)
         const eye = root.getObjectByName(side < 0 ? 'Left orbit' : 'Right orbit')!
         const local = eye.matrixWorld.clone().invert()
-        ray.origin.set(0,y,side)
+        ray.origin.set(x,y,side)
         ray.direction.set(0,0,-side)
         let surface = '', z = -Infinity
         for (const mesh of meshes) {
@@ -241,6 +255,20 @@ it.each(family.flatMap(kind => [false,true].map(mobile => ({kind,mobile}))))(
         expect(visible(peak,s,.014)).toMatch(/upper lid/)
         expect(visible(peak,s,0)).toMatch(/upper lid/)
         expect(visible(peak,s,-.018)).toMatch(/lower lid/)
+        // The reflected speck sits off centre and rolls up with the eye.
+        // A sealed lash line alone did not stop it poking through the lid.
+        const eye = root.getObjectByName(s < 0 ? 'Left orbit' : 'Right orbit')!
+        const glossy = meshes.find(m => m.name.includes('near eyes'))!
+        const place = skinPlacer(glossy,eye.matrixWorld.clone().invert())
+        const { color } = glossy.geometry.attributes
+        const glint = new THREE.Vector3()
+        for (let i = 0; i < color.count; i++) {
+          if (color.getY(i) < .65) continue
+          place(i,point)
+          if (point.z*s > 0 && point.lengthSq() > glint.lengthSq()) glint.copy(point)
+        }
+        expect(glint.lengthSq()).toBeGreaterThan(0)
+        expect(visible(peak,s,glint.y,glint.x)).toMatch(/upper lid/)
       }
       // Touchdown and liftoff for each foreleg, including the opposite
       // phases of the walk and trot. A blade leaning backwards causes a shelf.

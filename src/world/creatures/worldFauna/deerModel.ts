@@ -199,7 +199,7 @@ function coatDetail(seed: number, fawn: boolean, mobile: boolean, skin: Hold) {
         if (d < best) { nearest = i; best = d }
       }
       const radius = .019 + .007*random()
-      if (nearest >= 0) centres.set(nearest,radius)
+      if (nearest >= 0) centres.set(nearest,Math.max(radius,centres.get(nearest) ?? 0))
     }
     // At distance the pattern fades into the colour of the flanks.
     const mark = (i: number, t: number) => {
@@ -211,7 +211,30 @@ function coatDetail(seed: number, fawn: boolean, mobile: boolean, skin: Hold) {
     }
     if (level && !fawn) return
 
-    // Split the triangles touching each spot, leaving all other rings alone.
+    // Keep the old allowance of two extra triangles per spotted face. On a
+    // coarse flank several spots can share a face, so spend it largest first.
+    if (fawn) {
+      const cost = new Map<number,number>()
+      let budget = 0
+      for (let k = 0; k < tri.length; k += 3) {
+        let spotted = false
+        for (let a = k; a < k+3; a++) {
+          const i = tri[a]
+          if (!centres.has(i)) continue
+          cost.set(i,(cost.get(i) ?? 0)+1)
+          spotted = true
+        }
+        if (spotted) budget++
+      }
+      for (const [i] of [...centres].sort((a,b) => b[1]-a[1])) {
+        const needed = cost.get(i) ?? 0
+        if (needed > budget) centres.delete(i)
+        else budget -= needed
+      }
+    }
+
+    // Trim a separate corner for each spot. The unpainted polygon between
+    // them keeps two bright centres from colouring an entire edge or face.
     const points: number[][] = [], faces: number[] = []
     const rim = new Map<number,number>()
     const edge = (i: number, j: number) => {
@@ -220,20 +243,22 @@ function coatDetail(seed: number, fawn: boolean, mobile: boolean, skin: Hold) {
       if (known !== undefined) return known
       const d = Math.hypot(position.getX(i)-position.getX(j),position.getY(i)-position.getY(j),position.getZ(i)-position.getZ(j))
       const k = position.count+points.length
-      points.push([i,j,Math.min(.92,centres.get(i)!/d)])
+      points.push([i,j,Math.min(centres.has(j) ? .46 : .92,centres.get(i)!/d)])
       rim.set(key,k)
       return k
     }
+    const flank: number[] = []
     if (fawn) for (let k = 0; k < tri.length; k += 3) {
-      let offset = 0
-      while (offset < 3 && !centres.has(tri[k+offset])) offset++
-      if (offset === 3) {
-        faces.push(tri[k],tri[k+1],tri[k+2])
-        continue
+      flank.length = 0
+      for (let a = 0; a < 3; a++) {
+        const i = tri[k+a]
+        if (centres.has(i)) {
+          const next = edge(i,tri[k+(a+1)%3]), prev = edge(i,tri[k+(a+2)%3])
+          faces.push(i,next,prev)
+          flank.push(prev,next)
+        } else flank.push(i)
       }
-      const i = tri[k+offset], j = tri[k+(offset+1)%3], l = tri[k+(offset+2)%3]
-      const a = edge(i,j), b = edge(i,l)
-      faces.push(i,a,b, a,j,l, a,l,b)
+      for (let a = 1; a+1 < flank.length; a++) faces.push(flank[0],flank[a],flank[a+1])
     }
 
     const hairs = level ? 0 : mobile ? 32 : 524
@@ -463,8 +488,10 @@ function face(ctx: Coat, root: THREE.Group, b: DeerSkeleton, coat: THREE.Color, 
     const eyes = new Sculpt(ctx,pair.lower,'Cinnamon eye',true,fixed(root,pair.lower))
     eyes.loft([[-.036,0,0,.002],[-.024,0,0,.021],[0,0,0,.029],[.024,0,0,.021],[.036,0,0,.002]],
       p => mix(black,chocolate,.78*smooth(Math.abs(p.y),.006,.021)),{rings:10,steps:2})
-    eyes.loft([[0,.009,s*.027,.001],[.005,.009,s*.0275,.004],[.01,.009,s*.026,.001]],
-      0xfff4d9,{rings:5,steps:1,near:'only'})
+    // The reflection rides the globe as it rolls up. Keep it thin enough
+    // to pass beneath even the flatter facets of the phone's upper lid.
+    eyes.loft([[0,.007,s*.027,.0007,.0004],[.0045,.007,s*.0277,.003,.00085],[.009,.007,s*.026,.0007,.0004]],
+      0xfff4d9,{rings:5,steps:1,near:'only',fixedUp:[0,1,0]})
     eyes.finish()
     eyelid(ctx,root,pair.upper,s,true,coat)
     eyelid(ctx,root,pair.lower,s,false,coat)
