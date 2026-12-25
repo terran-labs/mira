@@ -35,14 +35,33 @@ function spots(d: TerrainData, all: Named): Spot[] {
   return out
 }
 
-/** How far the highest thing of a kind stands over its own ground, m. Fish swim, and are left out. */
+/**
+ * How far the highest thing of a kind stands over its own ground, m. Fish swim, and are left out. A cliff or a
+ * knob is rock well below its seat, so it hangs once the foot of that buried skirt shows anywhere round it.
+ */
 function gaps(data: TerrainData, all: Named, near: (o: Spot) => boolean): Record<string, number> {
   const s = new HeightSampler(data), out: Record<string, number> = {}
+  const lowest = (o: Spot, radius: number) => {
+    let low = s.heightAt(o.x, o.z)
+    for (let r = 1; r <= 4; r++) for (let i = 0; i < 16; i++) low = Math.min(low, s.heightAt(o.x + radius * r / 4 * Math.cos(i * Math.PI / 8), o.z + radius * r / 4 * Math.sin(i * Math.PI / 8)))
+    return low
+  }
   for (const [name, list] of Object.entries(all)) {
     if (name === 'fish') continue
-    for (const o of list as readonly (Spot & { y?: number })[]) if (o.y !== undefined && near(o)) out[name] = Math.max(out[name] ?? -Infinity, o.y - s.heightAt(o.x, o.z))
+    for (const o of list as readonly (Spot & { y?: number; radius?: number; skirtBottomY?: number })[]) if (o.y !== undefined && near(o)) {
+      const gap = o.skirtBottomY === undefined ? o.y - s.heightAt(o.x, o.z) : Math.max(0, o.skirtBottomY - lowest(o, o.radius!))
+      out[name] = Math.max(out[name] ?? -Infinity, gap)
+    }
   }
   return out
+}
+
+/** How far any rock with a skirt rose beyond what the ground under its middle did, m: one lifted off it hides behind its own skirt. */
+function lifted(plain: TerrainData, shaped: TerrainData, before: readonly Spot[], after: readonly Spot[]): number {
+  type Rock = Spot & { y: number; skirtBottomY?: number }
+  const was = new HeightSampler(plain), is = new HeightSampler(shaped), stood = new Map((before as readonly Rock[]).map(o => [`${o.x},${o.z}`, o.y]))
+  return (after as readonly Rock[]).reduce((most, o) => o.skirtBottomY === undefined ? most
+    : Math.max(most, o.y - (stood.get(`${o.x},${o.z}`) ?? o.y) - Math.max(0, is.heightAt(o.x, o.z) - was.heightAt(o.x, o.z))), 0)
 }
 
 const REACH = 160
@@ -129,6 +148,8 @@ describe.each(PLANETS.map(p => p.id))('a stroke on %s', id => {
       for (const name of Object.keys(before)) {
         const why = differs(before[name], after[name], far)
         if (why) moved.push(`${name} at ${spot.x.toFixed(0)},${spot.z.toFixed(0)}: ${why}`)
+        const up = lifted(plain, shaped, before[name], after[name])
+        if (up > 0.01) hanging.push(`${name} at ${spot.x.toFixed(0)},${spot.z.toFixed(0)}: lifted ${up.toFixed(1)} m`)
       }
     }
     console.info(`${id}: ${Object.entries(before).filter(([, v]) => v.length).map(([k, v]) => `${k} ${v.length}`).join(', ')}`)

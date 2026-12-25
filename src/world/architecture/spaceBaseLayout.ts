@@ -215,7 +215,7 @@ export const spaceBasesPass = createSpaceBasesPass()
 
 /** The optional expansion runs against each candidate terrain and leaves ordinary worlds unchanged. */
 export function createSpaceBasesPass(expand?: ExpandSpaceBase): TerrainPass {
-  return { name: 'spaceBases', run(data) {
+  return { name: 'spaceBases', run(data, working) {
     if (!(data.settings.spaceBases && data.settings.spaceBases >= 1)) {
       data.spaceBases = []
       return
@@ -248,7 +248,7 @@ export function createSpaceBasesPass(expand?: ExpandSpaceBase): TerrainPass {
       const seed = data.seed === canonicalSeed(biome) ? 42 : data.seed
       const available = (x: number, z: number) => groundFree(x, z) && L.spawns.every(p =>
         Math.hypot(wrapDelta(x, p.x, size), wrapDelta(z, p.z, size)) > SPAWN_BLEND_RADIUS)
-      const site = fitFeaturedSite(data, design, dry ? -Infinity : 0, seed, available)
+      const site = fitFeaturedSite(data, design, dry ? -Infinity : 0, seed, available, working)
       if (!site) return
       const { x, y, z, yaw, plan, grade, spots, joined } = site
       const landing = grade.landing
