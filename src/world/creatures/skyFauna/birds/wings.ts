@@ -96,15 +96,19 @@ export function wing(body: Group, side: number, plum: Plumage) {
         [-.065,.044,0,.023,.16],[front*.63,.042,0,.021,.148],[front,.036,0,.009,.112],
       ]
       const far = [[back,.035,0,.012,.197],[front,.038,0,.015,.19]]
+      // Each end of the web closes with a flat fan of triangles. Join
+      // two points on the outline with a straight cut so these triangles
+      // share a plane, even where the inner feathers bow out sharply.
+      const inner = tier === 2 ? .006 : .084, outer = tier === 2 ? .346 : .268
+      const station = (outer-shoulder)/reach
+      const lead = edge(station,0)-front, trail = edge(station,1)-back
       s.loft(tier === 2 ? far : rows, (v,top,f) => {
         v.z += side*.176
-        const t = Math.max(rootAt, (side*v.z-shoulder)/reach)
         const chord = (front-v.x)/(front-back)
-        // Follow the same two curves out to the first secondaries.
-        // The flat ends of a rectangular web leave a step on both edges.
-        v.x = edge(t,0)*(1-chord) + edge(t,1)*chord
+        const across = (side*v.z-inner)/(outer-inner)
+        v.x += across*(lead*(1-chord) + trail*chord)
         v.y += .012*(1-side*f)
-        return plum.wing(t,chord,top).multiplyScalar(1-.13*chord)
+        return plum.wing(Math.max(rootAt,(side*v.z-shoulder)/reach),chord,top).multiplyScalar(1-.13*chord)
       },{ rings: [10,6,3][tier], steps: 1, fixedUp: [0,1,0] })
     })
   }
