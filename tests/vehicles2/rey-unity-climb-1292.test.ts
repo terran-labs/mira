@@ -25,6 +25,49 @@ function mesh(rig: ReyRig, name: string): T.Mesh {
   return part
 }
 
+/** The oversized right cuff used to cross the swept tail at the sill (#862).
+ * Test the animated surfaces, including both directions of edge penetration. */
+function checkTail(rig: ReyRig) {
+  const body = mesh(rig, 'rey-sculpt-body') as T.SkinnedMesh
+  const drape = mesh(rig, 'rey-drape').geometry
+  const skin = body.geometry.attributes.skinIndex
+  const index = body.geometry.index!, cloth = drape.index!
+  const ankle = body.skeleton.bones.filter(b => b.matrix.elements[13] === rig.rightLeg.ankle.position.y)[1]
+  const bone = body.skeleton.bones.indexOf(ankle)
+  const boot: { face: T.Triangle; i: number }[] = []
+  for (let i = 0; i < body.geometry.drawRange.count; i += 3) {
+    if ([0, 1, 2].every(k => skin.getX(index.getX(i + k)) === bone)) boot.push({ face: new T.Triangle(), i })
+  }
+  expect(boot.length).toBeGreaterThan(0)
+  const ray = new T.Ray(), hit = new T.Vector3(), tail = new T.Triangle(), box = new T.Box3()
+  const first = cloth.getX(cloth.count - 3)
+  function cut(p: T.Vector3, q: T.Vector3, f: T.Triangle) {
+    ray.origin.copy(p)
+    ray.direction.subVectors(q, p).normalize()
+    return ray.intersectTriangle(f.a, f.b, f.c, false, hit) && p.distanceToSquared(hit) <= p.distanceToSquared(q)
+  }
+  const pierces = (a: T.Triangle, b: T.Triangle) => cut(a.a, a.b, b) || cut(a.b, a.c, b) || cut(a.c, a.a, b)
+  return () => {
+    rig.object.updateMatrixWorld(true)
+    box.makeEmpty()
+    for (const { face, i } of boot) {
+      body.getVertexPosition(index.getX(i), face.a)
+      body.getVertexPosition(index.getX(i + 1), face.b)
+      body.getVertexPosition(index.getX(i + 2), face.c)
+      box.expandByPoint(face.a).expandByPoint(face.b).expandByPoint(face.c)
+    }
+    for (let i = 0; i < cloth.count; i += 3) {
+      if (cloth.getX(i) < first) continue
+      tail.a.fromBufferAttribute(drape.attributes.position, cloth.getX(i))
+      tail.b.fromBufferAttribute(drape.attributes.position, cloth.getX(i + 1))
+      tail.c.fromBufferAttribute(drape.attributes.position, cloth.getX(i + 2))
+      if (box.intersectsTriangle(tail) && boot.some(({ face }) => pierces(face, tail) || pierces(tail, face))) {
+        throw Error('Right boot intersects tail at ' + hit.toArray())
+      }
+    }
+  }
+}
+
 async function fixture(config = 0) {
   const { game, world, terrain } = harness()
   const systems = new Set<System>()
@@ -32,14 +75,14 @@ async function fixture(config = 0) {
     add(s: System) { systems.add(s); return s },
     remove(s: System) { systems.delete(s) },
   })
-  const rey = new Rey(game, terrain, new T.Vector3(4, .92, 8), .37)
-  rey.isLocal = true
-  const slot = new PlayerSlot(rey)
+  // Construct directly so the lab-only Tracks build isn't normalized to Standard.
+  const omega = new Omega(game, terrain, new T.Vector3(4, 1, 8), .37, config)
+  omega.isLocal = true
+  const slot = new PlayerSlot(omega)
   const swapper = createVehicleSwapper(game, terrain, slot, () => () => {})
-  const omega = swapper.swap('omega', config) as Omega
   const [base, delta] = await loadOmegaShape(config)
   omega.mountSculpted(base, undefined, delta)
-  swapper.swap('rey')
+  const rey = swapper.swap('rey') as Rey
   const materialize = new Materialize(game, terrain)
   const presentation = { wasHeld: false, materialize, isHeld: v => materialize.isHeld(v), permitted: () => true } satisfies
     NonNullable<Parameters<typeof swapper.swap>[3]>
@@ -67,6 +110,7 @@ describe('Rey in the cabin and on foot', () => {
   it.each([0, 1, 2, 3])('uses the playable head, suit and limb lengths in Omega build %i', async config => {
     const { rey, omega, dispose } = await fixture(config)
     try {
+      expect(omega.config).toBe(config)
       const driver = omega.craft.driver
       if (!(driver instanceof ReyDriver)) throw Error('Missing playable driver')
       expect(driver.rig).toBeInstanceOf(ReyRig)
@@ -158,9 +202,11 @@ describe('Rey in the cabin and on foot', () => {
       expect(omega.input.y).toBe(0)
       expect(game.input.state.y).toBe(1)
       game.input.state.y = 0
+      const clearance = checkTail(rey.rig)
       let climbed = false
       for (let i = 0; i < 180 && omega.boarding; i++) {
         frame()
+        if (omega.boarding) clearance()
         if (rey.rig.object.position.distanceTo(mark) > .1 && omega.boarding) climbed = true
       }
       expect(climbed && !omega.boarding && omega.craft.driver.object.visible).toBe(true)
@@ -168,7 +214,7 @@ describe('Rey in the cabin and on foot', () => {
       expect(omega.body.isEnabled() && omega.body.isFixed()).toBe(true)
       expect(materialize.isMaterializing(rey)).toBe(false)
       expect(materialize.isMaterializing(omega)).toBe(false)
-      for (let i = 0; i < 150 && !materialize.isMaterializing(omega); i++) frame()
+      for (let i = 0; i < 150 && !materialize.isMaterializing(omega); i++) { frame(); clearance() }
       expect(materialize.isMaterializing(omega)).toBe(true)
       for (const leg of [rey.rig.leftLeg, rey.rig.rightLeg]) {
         const sole = leg.ankle.localToWorld(new T.Vector3(0, -.109, -.039))
