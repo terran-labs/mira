@@ -77,13 +77,12 @@ export class SolidAvoidBuffer {
     for (let i = 0; i < n; i++) {
       const { px, pz, r } = this.pool[i]
       const along = px * ux + pz * uz
-      if (along < -1.25 || along > length + r) continue
+      // Inside a trunk's steering margin, a ray pointing away only increases
+      // clearance. Counting its starting point as a hit blocks the way out.
+      if (along < 0 || along > length + r) continue
       const perp = px * uz - pz * ux
       const absPerp = perp < 0 ? -perp : perp
       if (absPerp >= r) continue
-      // Keep steering clear until the rear bumper passes the trunk, without rejecting headings
-      // that angle cleanly away from a trunk already beside/behind center.
-      if (along < 0 && px * px + pz * pz >= r * r) continue
       // Exact entry distance along the ray into the inflated obstacle disc.
       const chord = Math.sqrt(r * r - perp * perp)
       const hit = along - chord
