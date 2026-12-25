@@ -29,7 +29,7 @@ import {
 import type { Node } from 'three/webgpu'
 import { ARCHIPELAGO_LOOK } from '../../../../shared/water/surfBreaks'
 import { applyCurve } from '../../curve'
-import { BarkMaterial, lightBarkAtNight, plantIndirectSpecular } from '../barkGround'
+import { BARK_FADE, BarkMaterial, lightBarkAtNight, plantIndirectSpecular } from '../barkGround'
 import { stationaryHistory } from '../chainSlots'
 import { ditherThreshold } from '../conifers/coniferImpostor'
 import { SubsurfaceLighting, subsurfaceU } from '../surfaceLook'
@@ -155,10 +155,10 @@ export function createTropicLandMaterial(atlas: THREE.Texture, mobile: boolean):
   if (mobile) material.userData.leanFog = 'fx'
 
   const botanics = attribute('botanics', 'vec2')
-  const leaf = botanics.x
+  const leaf = botanics.x.max(0)
   const wood = float(1).sub(leaf)
-  // Its ground is grass: moss at the foot, and brown wood above.
-  material.bark(wood, ARCHIPELAGO_LOOK, TROPIC_UNIFORMS.dusk, { top: 0.15 })
+  // Its ground is grass: moss at the foot, and brown wood above. A fig's trunk is short and wide, and its mesh ends the moss sooner.
+  material.bark(wood, ARCHIPELAGO_LOOK, TROPIC_UNIFORMS.dusk, { top: 0.15, fade: botanics.x.min(0).add(BARK_FADE) })
   material.emissiveNode = diffuseColor.rgb.mul(botanics.y).mul(TROPIC_UNIFORMS.dusk.mul(0.9).add(0.2))
   const t = TROPIC_UNIFORMS.time
 

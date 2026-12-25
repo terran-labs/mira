@@ -21,6 +21,8 @@ class Surface {
   faces: number[] = []
   /** Where a limb leaves its trunk: a point, the way the trunk faces there, and how much of that the limb takes. */
   joints: [number, T.Vector3, number][] = []
+  /** What wood has in the leaf's place: 0, or below 0 by how many metres sooner its moss ends (tropicMaterial.ts). */
+  wood = 0
   /** Tubes fit their rings to the whole radius profile instead of point-sampling it. See tube(). */
   fit = false
   patch(n: number, m: number, tile: number, point: Point) {
@@ -33,7 +35,7 @@ class Surface {
         this.pos.push(...p.toArray())
         this.rgb.push(...c.toArray())
         this.uv.push(((tile % 2) + 0.006 + 0.988 * u) / 2, ((tile >> 1) + 0.006 + 0.988 * v) / 2)
-        this.botanics.push(tile === 2 ? 0 : 1, l)
+        this.botanics.push(tile === 2 ? this.wood : 1, l)
         if (i < n && j < m) {
           const a = start + j * (n + 1) + i,
             b = a + n + 1
@@ -188,6 +190,8 @@ export function grow(kind: number, lod: number, seed = 802 + kind) {
   }
   if (kind === 1) {
     s.fit = true
+    // Half gone a metre up and plain bark by three. A palm's four metres is all the trunk a fig has.
+    s.wood = -1.8
     const bark = 0xb58058
     // Its foot dives, so that no open end shows on the downhill side of a slope.
     const core = (t: number) => new V(0.5 * sin(4 * t), t * 7 - 1.2 * (1 - t) ** 14, 0)

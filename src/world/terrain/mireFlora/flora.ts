@@ -23,13 +23,12 @@ interface Sample {
   spill?: number
 }
 
-/** Light in a petal's veins that comes and goes along them, so no vein is lit from end to end. */
-const broken = (s: number, t: number, i: number) =>
-  Math.max(0, sin(t * 9 + i * 2.4 + 2 * abs(s)) * cos(s * 2.6 + i * 1.7)) ** .7 * sin(PI * Math.min(1, t * 1.15)) ** .5 * (1 - s ** 6)
-
 // Distances in metres. Each specimen becomes a single indexed instancing source.
 export function grow(kind: Kind, tier: Tier, seed: number) {
   const pick = (hero: number, mid: number, far: number) => [hero, mid, far][tier]
+  /** Light in a petal's veins that comes and goes along them, so no vein is lit from end to end. The far petals are too coarse to hold that: theirs is even, and as much. */
+  const broken = (s: number, t: number, i: number) =>
+    (tier === 2 ? .38 : Math.max(0, sin(t * 9 + i * 2.4 + 2 * abs(s)) * cos(s * 2.6 + i * 1.7)) ** .7) * sin(PI * Math.min(1, t * 1.15)) ** .5 * (1 - s ** 6)
   const random = rng(seed)
   const pos: number[] = [], pigment: number[] = [], glow: number[] = [], tissue: number[] = [], index: number[] = []
   function patch(nx: number, ny: number, point: (u: number, v: number) => Sample) {

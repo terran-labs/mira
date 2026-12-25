@@ -90,8 +90,10 @@ export function surface(atlas: T.Texture) {
   const map = texture(atlas, coord.xy)
   const grain = map.b.sub(.5)
   const leaf = coord.z.max(0), bark = coord.z.negate().max(0)
-  // The mesh gives bark its own depth of grain, from .55 up; all of it is wood.
-  material.bark(bark.mul(2).min(1), MIRE_LOOK, daylight.oneMinus())
+  // The mesh gives bark its own depth of grain, from .55 up; all of it is wood. Petals are thin, and take some of the
+  // night's light on their far side too.
+  const wood = bark.mul(2).min(1)
+  material.bark(wood, MIRE_LOOK, daylight.oneMinus(), { upright: wood.mul(.45).add(.55) })
   const vein = map.r.mul(leaf), edge = map.g.mul(leaf)
   const shimmer = sin(facing.abs().mul(7).add(coord.y.mul(5))).mul(.5).add(.5)
   const pearl = mix(vec3(.09, .93, 1), vec3(1, .25, .64), shimmer)

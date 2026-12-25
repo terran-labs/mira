@@ -42,8 +42,8 @@ describe('bark that takes the colour of its ground (#1117)', () => {
         ['Lantern', growMire('lantern', tier, 802), 'tissue', (v) => v[2] <= -0.5],
         ['Star Bloom', bloomGeometry((['hero', 'mid', 'far'] as const)[tier]), 'vein', (v) => v[2] === -1],
         ['Sunvault', growDesert('Sunvault', tier, 802), 'sap', (v) => v[3] === -1],
-        ['Sunscroll', growTropic(0, tier), 'botanics', (v) => v[0] === 0],
-        ['Cathedral Fig', growTropic(1, tier), 'botanics', (v) => v[0] === 0],
+        ['Sunscroll', growTropic(0, tier), 'botanics', (v) => v[0] <= 0],
+        ['Cathedral Fig', growTropic(1, tier), 'botanics', (v) => v[0] <= 0],
       ]
       for (const [name, geo, key, isBark] of feet) {
         const a = geo.getAttribute(key)

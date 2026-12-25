@@ -11,6 +11,7 @@ interface Point {
   bud: T.Vector3
   flower?: T.Vector3
   pigment: T.Color
+  uv?: number[]
   light?: T.Color
   // Delay, bow at half-open, flexibility and oscillation phase.
   motion?: number[]
@@ -22,13 +23,13 @@ interface Point {
   spill?: number
 }
 
-/** Light in a petal's veins that comes and goes along them. */
-const broken = (s: number, t: number, i: number) =>
-  Math.max(0, sin(t * 9 + i * 2.4 + 2 * abs(s)) * cos(s * 2.6 + i * 1.7)) ** .7 * sin(PI * Math.min(1, t * 1.15)) ** .5
 
 /** Both poses use the same topology. Each ring starts opening after its enclosing sepals. */
 export function bloomGeometry(level: 'hero' | 'mid' | 'far', seed = 802) {
   const hero = level === 'hero', far = level === 'far'
+  /** Light in a petal's veins that comes and goes along them. The far petals are too coarse to hold that: theirs is even, and as much. */
+  const broken = (s: number, t: number, i: number) =>
+    (far ? .28 : Math.max(0, sin(t * 9 + i * 2.4 + 2 * abs(s)) * cos(s * 2.6 + i * 1.7)) ** .7) * sin(PI * Math.min(1, t * 1.15)) ** .5
   const random = rng(seed)
   const bud: number[] = [], flower: number[] = [], indices: number[] = []
   const surface: number[] = []
@@ -39,7 +40,7 @@ export function bloomGeometry(level: 'hero' | 'mid' | 'far', seed = 802) {
       bud.push(...p.bud.toArray())
       flower.push(...(p.flower ?? p.bud).toArray())
       surface.push(p.pigment.r, p.pigment.g, p.pigment.b, p.light?.r ?? 0, p.light?.g ?? 0,
-        p.light?.b ?? 0, u, v, p.vein ?? 0, ...(p.motion ?? [0, 0, 0, 0]), p.spill ?? 0, p.night ?? 0)
+        p.light?.b ?? 0, ...(p.uv ?? [u, v]), p.vein ?? 0, ...(p.motion ?? [0, 0, 0, 0]), p.spill ?? 0, p.night ?? 0)
       if (i && j) indices.push(k - nx - 2, k - nx - 1, k, k - nx - 2, k, k - 1)
     }
   }
@@ -71,6 +72,8 @@ export function bloomGeometry(level: 'hero' | 'mid' | 'far', seed = 802) {
           -.12 + (1 - v) ** 2 * (1.46 + .25 * crest) + .22 * sin(v * PI) * crest,
           s * (.14 + .12 * sin(v * PI))),
         pigment: C(0x132334).lerp(C(0x48876c), crest * (1 - .5 * v)), vein: -1,
+        // Nine or so fibres to a leg, no two legs alike.
+        uv: [.1 * i + .28 * u, v],
       }
     })
     // Recurved, keeled sepals. The beads nest on each central ridge.
@@ -79,7 +82,7 @@ export function bloomGeometry(level: 'hero' | 'mid' | 'far', seed = 802) {
         + (.09 * cos(s * PI) - .06 * s * s) * sin(PI * t), .32 * s * sin(PI * t) ** .66)
     grid(hero ? 6 : 4, hero ? 8 : 4, (u, v) => ({
       bud: sepal(2 * u - 1, v), pigment: C(0x073440).lerp(C(0x44dcb1), v ** 2),
-      vein: .5, light: C(0x32fadb).multiplyScalar(v ** 5 * .4),
+      vein: .5, light: C(0x32fadb).multiplyScalar(v ** 5 * .4), night: -broken(2 * u - 1, v, i),
     }))
     if (hero) for (const v of [.35, .5, .64, .77]) {
       pearl({ bud: sepal(0, v), pigment: C(0x7affdc), light: C(0x26ffbc).multiplyScalar(2), night: 1 },
@@ -124,7 +127,8 @@ export function bloomGeometry(level: 'hero' | 'mid' | 'far', seed = 802) {
       return {
         bud: closed, flower: open, pigment, light, vein: 1 - layer * .12,
         motion: [delay, (.53 - .1 * layer) * t, t * t * .027, a],
-        night: i % 2 ? 0 : -broken(s, t, i + layer),
+        // From below the lowest petals are all there is to see: those between the lit ones show theirs faintly.
+        night: (i % 2 ? layer ? 0 : -.35 : -1) * broken(s, t, i + layer),
         spill: layer / 3 * (1 - t) ** 2,
       }
     })

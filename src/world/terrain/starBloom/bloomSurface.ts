@@ -14,7 +14,7 @@ export const atlasSize = 512
 /** The flower's heart on its petals at night. */
 const HEART = vec3(1.5, .75, .38)
 
-/** R stores branching vessels, G carries the lit margin and cells, B is velvet grain. */
+/** R stores branching vessels, G carries the lit margin and cells, B is the legs' long fibre and velvet grain. */
 export function paintVeins(seed: number): T.Texture {
   // Headless terrain consumers have no drawing surface. Keep the same material
   // and water ordering with a neutral texel in place of canvas detail.
@@ -27,7 +27,8 @@ export function paintVeins(seed: number): T.Texture {
   for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
     const k = (y * n + x) * 4
     pixels.data[k + 1] = 255 * Math.exp(-Math.min(x, n - x - 1) / 3.2)
-    pixels.data[k + 2] = 255 * random()
+    const stripe = x * .39 + 1.3 * Math.sin(y * .042 + x * .073)
+    pixels.data[k + 2] = 128 + 59 * Math.sin(stripe) + 27 * Math.cos(3 * stripe) + 72 * (random() - .5)
     pixels.data[k + 3] = 255
   }
   c.putImageData(pixels, 0, 0)
@@ -102,8 +103,9 @@ export function bloomSurface(atlas: T.Texture) {
   material.normalNode = N.mul(facing.sign())
   const rim = facing.abs().saturate().oneMinus().pow(2.3)
   const coord = attribute('vein', 'vec3')
-  const leaf = coord.z.max(0)
-  material.bark(coord.z.negate().max(0), MIRE_LOOK, daylight.oneMinus())
+  const leaf = coord.z.max(0), bark = coord.z.negate().max(0)
+  // Petals are thin and people park under them: the whole flower takes some of the night's light on its far side.
+  material.bark(bark, MIRE_LOOK, daylight.oneMinus(), { upright: bark.mul(.45).add(.55) })
   const map = texture(atlas, coord.xy)
   const grain = map.b.sub(.5)
   const vein = map.r.mul(leaf)
@@ -117,8 +119,8 @@ export function bloomSurface(atlas: T.Texture) {
   const intensity = plant.w.mul(.3).add(1)
   // The petal's colour, and beside it a vein's light at night: one of the sixteen inputs a pixel shader has, not two.
   const petal = varying(vec4(own, keep.y.negate().max(0).mul(dusk.mul(14)).mul(intensity)))
-  material.colorNode = petal.xyz.mul(grain.mul(.24).add(1)).add(pearl.mul(vein.mul(.23)))
-  material.roughnessNode = float(.44).add(grain.mul(.23)).sub(vein.mul(.15))
+  material.colorNode = petal.xyz.mul(grain.mul(bark.mul(1.85).add(.15)).add(1)).add(pearl.mul(vein.mul(.23)))
+  material.roughnessNode = float(.44).add(bark.mul(.26)).add(grain.mul(.23)).sub(vein.mul(.15))
   const scatter = pearl.mul(rim.mul(.29).add(back.mul(.12)).mul(leaf.mul(daylight.mul(.73))))
   const lamp = varying(vec4(attribute('bloomLight', 'vec3').mul(mix(night.mul(1.5), float(.55), daylight))
     .add(own.mul(HEART).mul(keep.x.mul(dusk))), daylight.mul(.3135)).mul(intensity))

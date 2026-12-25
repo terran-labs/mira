@@ -14,8 +14,8 @@
  *    fill (starlightNight.ts), and an upright surface turned from the light had only the fill, an
  *    eighth of what level ground has. `lightBarkAtNight` gives it the level ground's own share.
  *
- * The first metre or so of a trunk is the exact ground under it, read per vertex by `rootInGround`
- * (#1067). This is the rest of the trunk, so it takes the ground's mean colour, which costs nothing
+ * The first metre or so of a trunk will be the exact ground under it, read per vertex, once #1067
+ * lands. This is the rest of the trunk, so it takes the ground's mean colour, which costs nothing
  * to look up. A `BarkMaterial` can be rooted as well: the root's mix is laid over this one.
  */
 import * as T from 'three/webgpu'
@@ -108,7 +108,7 @@ const SAND_LOW = 1.4
 const SAND_HIGH = 11
 
 /** Bark at this height up its plant, as the root's blend leaves it: 1 is all ground, `top` what is left of it above. In metres. */
-export const barkGroundShare = (up: N, top = BARK_TOP): N => smoothstep(0, BARK_FADE, up).mul(top - 1).add(1)
+export const barkGroundShare = (up: N, top = BARK_TOP, fade: N = BARK_FADE): N => smoothstep(0, fade, up).mul(top - 1).add(1)
 
 /** x: `barkGroundBlend`, y: the water's height. */
 const state = new T.Vector2(barkGroundBlend.value, 0)
@@ -119,8 +119,8 @@ const stateU = uniform(state).setGroup(renderGroup).onRenderUpdate(() => state.s
  *
  * The colour goes in after three has applied the texture, the vertex colours and the instance's: put
  * into `colorNode` it would be multiplied by the plant's own tint again (#728), and a colour node
- * would change what the leaves' cut-out shadows are made of. It is a method of the class, so
- * `rootInGround`, which wraps the class's, still lays the foot over it.
+ * would change what the leaves' cut-out shadows are made of. It is a method of the class, so that
+ * #1067, which will wrap the class's, can still lay the foot over it.
  */
 export class BarkMaterial extends T.MeshStandardNodeMaterial {
   /** Per vertex: the colour of the ground it stands in, and how much of that its bark takes. */
@@ -131,16 +131,16 @@ export class BarkMaterial extends T.MeshStandardNodeMaterial {
   /**
    * `wood` is 1 on bark and 0 elsewhere, from the mesh. `look` is the world. `dusk` is 0 by day.
    * `upright` is what has its far side lit, where that is more than the bark. `top` is the share of
-   * its ground's colour a trunk keeps above its foot.
+   * its ground's colour a trunk keeps above its foot, and `fade` how many metres up that is reached.
    */
-  bark(wood: N, look: number, dusk: N, { upright = wood, top = BARK_TOP }: { upright?: N; top?: number } = {}): void {
+  bark(wood: N, look: number, dusk: N, { upright = wood, top = BARK_TOP, fade = BARK_FADE }: { upright?: N; top?: number; fade?: N } = {}): void {
     const { soil, sand } = groundTones(look)
     const up = positionGeometry.y
     // The ground is taken to pass through the plant's own foot.
     const sandy = (): N => smoothstep(SAND_LOW, SAND_HIGH, positionWorld.y.sub(up).sub(stateU.y)).oneMinus().mul(SAND)
     // The Mire's shore is its soil, near enough.
     const ground = tone(soil).distanceTo(tone(sand)) < 0.05 ? vec3(tone(soil)) : mix(vec3(tone(soil)), vec3(tone(sand)), sandy())
-    this.barkGround = varying(vec4(ground, barkGroundShare(up, top).mul(stateU.x).mul(wood)))
+    this.barkGround = varying(vec4(ground, barkGroundShare(up, top, fade).mul(stateU.x).mul(wood)))
     this.barkNight = upright.mul(dusk)
   }
 
