@@ -283,6 +283,30 @@ describe('VoiceSession through the SFU', () => {
     expect(voice.state.status).toBe('live')
   })
 
+  // The level is read on the game's audio clock, which stops while the game is muted (#980). The bug:
+  // the chip stuck on "Speaking" for a silent player, and a meter stuck where it was.
+  it('stops marking speech while the game\'s audio clock is stopped, and marks it again after', async () => {
+    vi.useFakeTimers()
+    const node = { connect() {}, disconnect() {} }
+    const clock = {
+      state: 'running', createMediaStreamSource: () => node,
+      createAnalyser: () => ({ ...node, fftSize: 256, getFloatTimeDomainData: (samples: Float32Array) => { samples.fill(0.5) } }),
+    }
+    const { voice } = setup({ audioContext: clock as unknown as AudioContext })
+    await voice.enable()
+    await voice.receive(session(7))
+    await vi.advanceTimersByTimeAsync(250)
+    expect(voice.state.speaking).toBe(true)
+    expect(voice.level).toBeGreaterThan(0)
+    clock.state = 'suspended'
+    await vi.advanceTimersByTimeAsync(250)
+    expect(voice.state.speaking).toBe(false)
+    expect(voice.level).toBeUndefined()
+    clock.state = 'running'
+    await vi.advanceTimersByTimeAsync(250)
+    expect(voice.state.speaking).toBe(true)
+  })
+
   // Switching microphones (#855). Bugs caught: the old microphone left open, a second connection or
   // a renegotiation for a swap, a mute lost in the swap, and a failed swap ending voice.
   it('switches microphones on the same connection, releases the old one and keeps the mute', async () => {

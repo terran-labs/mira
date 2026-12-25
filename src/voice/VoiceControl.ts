@@ -536,7 +536,10 @@ export class VoiceControl {
   /** The meter follows the microphone while the Voice tab can be seen; in steps, so quiet frames write nothing. */
   private showLevel(): void {
     const live = this.live && !this.host.switches.listenOnly && this.host.panelsOpen?.() !== false
-    const rms = live ? this.session!.level ?? 0 : 0
+    const rms = live ? this.session!.level : 0
+    // No reading while the game's sound is off (#980): a flat meter would look like a dead microphone.
+    if (this.meter.hidden !== (rms === undefined)) this.meter.hidden = rms === undefined
+    if (rms === undefined) return
     const shown = Math.round(Math.min(1, rms / METER_FULL_RMS) * METER_STEPS) / METER_STEPS
     if (shown === this.meterShown) return
     this.meterShown = shown
