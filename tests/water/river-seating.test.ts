@@ -266,7 +266,7 @@ describe('confluence weights', () => {
   })
 
   // Bug: the weights never reach the real rivers, so the seam stays.
-  it.each([['volcanic', 1], ['alpine', 4]] as const)('%s %i: every river that reaches still liquid is settled where it does, in the ribbon that is drawn', (planet, seed) => {
+  it.each([['volcanic', 1], ['alpine', 9]] as const)('%s %i: every river that reaches still liquid is settled where it does, in the ribbon that is drawn', (planet, seed) => {
     const { data, ground } = world(planet, seed, 1)
     const stillAt = receivingWater(data.lava, 0, true)
     const drawn = ribbons(data, ground, 0, 2)

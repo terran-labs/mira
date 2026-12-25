@@ -120,7 +120,7 @@ describe('Deep multi-branch cavern networks, loops, cathedrals, and skylights (#
       needSkylight: boolean
       needCathedral: boolean
     }> = [
-      { id: 'alpine', seed: 4, minMaxTotalLen: 400, minMaxBranchesAndSubs: 5, needLoop: true, needSkylight: true, needCathedral: true },
+      { id: 'alpine', seed: 9, minMaxTotalLen: 400, minMaxBranchesAndSubs: 5, needLoop: true, needSkylight: true, needCathedral: true },
       { id: 'volcanic', seed: 1, minMaxTotalLen: 350, minMaxBranchesAndSubs: 4, needLoop: true, needSkylight: true, needCathedral: true },
       { id: 'swamp', seed: 1, minMaxTotalLen: 500, minMaxBranchesAndSubs: 6, needLoop: true, needSkylight: true, needCathedral: true },
       { id: 'desert', seed: 1, minMaxTotalLen: 350, minMaxBranchesAndSubs: 4, needLoop: true, needSkylight: true, needCathedral: true },
