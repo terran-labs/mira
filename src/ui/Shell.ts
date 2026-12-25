@@ -63,7 +63,7 @@ import { publicPlanetIdentity } from '../../shared/publicPlanetNames'
 import { nextTwinControl, twinWorldCode, type TwinAction } from './galaxy/twinActions'
 import { lobbyTwinsEnabled } from '../core/twinPreview'
 import { wordmarkSvg } from './brand/logo'
-import { Galaxy, GALAXY_MAX, compactLandscapeSky, pickLobbyTarget, utcSolarHour, type GalaxyOptions, type GalaxyWorld } from './galaxy/Galaxy'
+import { Galaxy, GALAXY_MAX, compactLandscapeSky, pickLobbyTarget, utcSolarHour, type GalaxyOptions, type GalaxyWorld, type LandingHour } from './galaxy/Galaxy'
 import { lobbyQualityPolicy } from './galaxy/lobbyQuality'
 import { deviceClassSync } from '../core/device'
 import { onThermal, setNativeGameState, thermalStatus } from '../core/thermal'
@@ -379,6 +379,8 @@ export class Shell implements System {
   private alpineSwitchRoom?: string
   onPreconnect?: (galaxyId: string) => void
   onCancelPreconnect?: () => void
+  /** The hour the player will land in on this world, for the dive from space (#1004). */
+  landing?: (galaxyId: string) => LandingHour | null
   onLeaveWorld?: () => void
   onSwitchPublicWorld?: (recipeId: string, timeOfDay?: number, address?: string, preset?: { seed: number; nameSeed: number }) => boolean
   onPrivateTwin?: (recipeId: string, worldCode: string) => void
@@ -4752,6 +4754,7 @@ export class Shell implements System {
     })
     this.galaxy = new Galaxy(this.overlay, {
       worlds,
+      landing: id => this.landing?.(id) ?? null,
       ...(this.twins ? {
         twins: true,
         onTwinAction: (id, action) => this.actOnTwin(id, action),

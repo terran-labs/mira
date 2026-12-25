@@ -88,7 +88,8 @@ import { WeatherSystem, applyWeatherQuery, setWeatherClock } from './world/weath
 import { DustDevils } from './world/weather/dustDevils'
 import { SpaceCrabs, type CrabVehicleThreat } from './world/terrain/SpaceCrabs'
 import { applyWordmarkQuery } from './ui/brand/wordmarkFlags'
-import { setDayClock, setPadHours } from './world/sky/dayCycle'
+import { currentHour, setDayClock, setPadHours } from './world/sky/dayCycle'
+import { sunArrivalHour } from './world/sky/dayParams'
 import { longitudeHours } from './world/sky/arrival'
 import { wrapHour } from './world/sky/skyMath'
 import { screenEdgesLine } from './ui/screenEdges'
@@ -653,6 +654,7 @@ async function main(): Promise<void> {
   let sessionResume: ResumeSession | undefined
   /** The page's first fresh arrival has been placed: its link's hour no longer applies (#1004). */
   let linkHourSpent = false
+  const linkKeepsHour = () => !linkHourSpent && (query.has('world') || query.has('time') || query.has('autoplay'))
   /** What the page's link invited the player to, until their first arrival (#1004). */
   let invitation: URLSearchParams | null = saved ? null : new URLSearchParams(query)
   const join = (entry?: { timeOfDay?: number; automatic?: boolean }) => {
@@ -798,7 +800,7 @@ async function main(): Promise<void> {
         return link !== null && linkInvitesTo(link, joinedRoom ?? '', currentPlanet().id)
       },
       keepsArrivalHour: () => {
-        const linked = !linkHourSpent && (query.has('world') || query.has('time') || query.has('autoplay'))
+        const linked = linkKeepsHour()
         linkHourSpent = true
         return linked || shell.enteringSavedWorld
       },
@@ -953,6 +955,14 @@ async function main(): Promise<void> {
     preconnectRoom(target.room)
   }
   shell.onCancelPreconnect = () => { closePreconnectedSocket() }
+  // What the dive shows on the way down is the hour the player lands in (#1004): the arrival's own,
+  // unless a saved world or the page's link brings one, night included. The room has not answered
+  // yet, so an invited player joining others at night is the one arrival nobody can foretell.
+  shell.landing = galaxyId => {
+    if (shell.enteringSavedWorld) return { planet: undefined }
+    if (linkKeepsHour()) return galaxyId.split('~')[0] === currentPlanet().id ? { planet: currentHour() } : null
+    return { local: sunArrivalHour.value }
+  }
   shell.onSwitchPublicWorld = (recipe, timeOfDay, address, preset): boolean => {
     if (!joined || !sessionNetwork || !joinedRoom || (!isDefaultRoom(joinedRoom) && !exactPublicRoom(joinedRoom))) return false
     const next = joinRoom(address ?? DEFAULT_ROOM, recipe)
