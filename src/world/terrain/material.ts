@@ -17,7 +17,7 @@ import { deferTextureDispose } from '../../core/textureLifecycle'
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, Loop, atan, attribute, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, color, cos, dot, float, floor, inverseSqrt, max, min, mix, mod as wrap,
-  normalGeometry, normalView, positionView, positionWorld, pow, renderGroup, select, sin, smoothstep, step, texture, time,
+  normalGeometry, normalView, normalViewGeometry, positionView, positionWorld, pow, renderGroup, select, sin, smoothstep, step, texture, time,
   uniform, uniformArray, vec2, vec3, vec4, viewportSize, wgslFn, length, round,
 } from 'three/tsl'
 import { enableF16, fastNoise3 as mx_noise_float, useShaderF16 } from '../../core/shaderF16'
@@ -3151,6 +3151,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   })()
   let curKerbMarkerEmissive: GroundNode = vec3(0)
   material.userData.ownNightMinimum = true
+  // Expose the unperturbed geometric normal so grazing vehicle headlights blend cleanly without
+  // screen-space bump-normal zebra/diffractive streaks (#1278).
+  ;(material as unknown as { headlightBaseNormal?: GroundNode }).headlightBaseNormal = clipmap?.viewNormal ?? normalViewGeometry
   const caveGroundMinimum: GroundNode = Fn(() => {
     const out = vec3(0).toVar()
     // Inside a cave the cave's minimum; in the open at night the open ground's, which is kept above it so

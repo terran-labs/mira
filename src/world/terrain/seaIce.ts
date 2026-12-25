@@ -11,7 +11,7 @@
 import * as THREE from 'three/webgpu'
 import { Fn, If, Loop, abs, attribute, cameraPosition, color, dot, float, floor, min, mix, positionLocal, positionWorld, select, smoothstep, uint, uniform, uniformArray, vec2, vec3, vec4, wgslFn } from 'three/tsl'
 import { enableF16, fastNoise3, useShaderF16 } from '../../core/shaderF16'
-import { params } from '../../../shared/params'
+import { params, surfaceSeaIceFriction } from '../../../shared/params'
 import { longFrames } from '../../core/longFrames'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { COLLIDER_MARGIN, createGridCollider } from './collider'
@@ -25,8 +25,8 @@ import { ZONE_WIND } from './elevationZones'
 import { resolvedQualityProfile } from '../../core/quality'
 import { shadeAt } from './seamShift'
 
-/** Grip of a tyre or a body on the ice sheet: the heightfield's is 1. */
-export const SEA_ICE_FRICTION = 0.06
+/** Default collider friction of a body on the floating ice sheet (#1277): the heightfield's is 1. */
+export const SEA_ICE_FRICTION = surfaceSeaIceFriction.def.default
 /** Half the slab's thickness. Thick enough that nothing tunnels through it at speed. */
 const SLAB = 2
 
@@ -53,7 +53,8 @@ export function createSeaIceCollider(world: RAPIER.World, data: TerrainData, cen
   const spanStart = longFrames.start()
   try {
     longFrames.event('terrain.collider.ice')
-    if (iceTops) return createGridCollider(world, data, iceTops, centreX, centreZ, SEA_ICE_FRICTION)
+    const friction = surfaceSeaIceFriction.value
+    if (iceTops) return createGridCollider(world, data, iceTops, centreX, centreZ, friction)
     const cx = Number.isFinite(centreX) ? centreX : 0
     const cz = Number.isFinite(centreZ) ? centreZ : 0
     const y = Number.isFinite(level) ? level : 0
@@ -62,7 +63,7 @@ export function createSeaIceCollider(world: RAPIER.World, data: TerrainData, cen
       RAPIER.ColliderDesc.cuboid(extent / 2, SLAB, extent / 2)
         .setTranslation(cx, y - SLAB, cz)
         .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
-        .setFriction(SEA_ICE_FRICTION),
+        .setFriction(friction),
     )
   } finally {
     longFrames.end('terrain.collider.ice', spanStart)

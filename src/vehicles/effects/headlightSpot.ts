@@ -1,7 +1,7 @@
 import * as T from 'three/webgpu'
 import {
   Fn, If, diffuseColor, dot, exp, float, getDistanceAttenuation, inverseSqrt, lightTargetDirection, max, mix,
-  positionWorld, renderGroup, smoothstep, uniform, vec3, vec4,
+  normalView, positionWorld, renderGroup, smoothstep, uniform, vec3, vec4,
 } from 'three/tsl'
 import { LAMP_DARK_GAIN_MAX, headlightDarkGround } from './lampDarkGround'
 import { cameraInWaterNode } from '../../world/water/daylight'
@@ -86,6 +86,46 @@ const evalHeadlightSpotFn = Fn(([c, lv, d2, cutoff, decay, coneCos, penumbraCos,
   return: 'vec4',
 })
 
+/**
+ * Geometric incidence (dot(N_geom, L)) above which headlights use 100% of the perturbed bump normal.
+ * Below this grazing threshold (flat or gently sloped ground 5..40 m ahead of low headlamps),
+ * screen-space dFdx/dFdy terrain bump slopes otherwise swing dot(N, L) between 0 and 400%+,
+ * producing wavy horizontal zebra/diffractive streaks across the headlight cone (#1278).
+ */
+export const HEADLIGHT_GRAZING_RELIEF_END = 0.55
+
+/** Minimum dot(normalView, L_eff) floor keeping irradiance = effNL * lightColor nonsingular (#1278). */
+export const HEADLIGHT_GRAZING_DOT_FLOOR = 0.25
+
+/** Pure JS twin of the grazing headlight normal stabilization used in HeadlightSpotNode (#1278). */
+export function grazingHeadlightNormalFactor(geomNL: number, bumpNL: number): number {
+  if (!Number.isFinite(geomNL) || !Number.isFinite(bumpNL) || geomNL <= 0) return 0
+  const t = Math.min(1, Math.max(0, geomNL / HEADLIGHT_GRAZING_RELIEF_END))
+  const reliefShare = t * t * (3 - 2 * t)
+  return Math.max(0, geomNL + (bumpNL - geomNL) * reliefShare)
+}
+
+// Pure typed helper shared by both headlights on terrain and cave rock (#1278): blends perturbed
+// bump incidence smoothly toward the unperturbed geometric incidence at grazing headlight angles
+// while preserving 100% of bump relief on hills, cliffs and walls facing the beam.
+// Returns vec4(effLightDir.xyz, colorScale) so PhysicalLightingModel's
+// clamp(dot(normalView, effLightDir), 0, 1) * (lightColor * colorScale) === effNL * lightColor.
+const stabilizeHeadlightGrazingFn = Fn(([rawDir, nBump, nGeom]: [
+  T.Node<'vec3'>, T.Node<'vec3'>, T.Node<'vec3'>,
+]) => {
+  const gNL = dot(nGeom, rawDir).toVar()
+  const bNL = dot(nBump, rawDir).toVar()
+  const reliefShare = smoothstep(float(0), float(HEADLIGHT_GRAZING_RELIEF_END), gNL)
+  const effNL = max(mix(gNL, bNL, reliefShare), float(0)).toVar()
+  const lift = max(float(HEADLIGHT_GRAZING_DOT_FLOOR).sub(bNL), float(0))
+  const effDir = rawDir.add(nBump.mul(lift)).normalize().toVar()
+  const effDot = max(dot(nBump, effDir), float(1e-4))
+  return vec4(effDir, effNL.div(effDot))
+}, {
+  rawDir: 'vec3', nBump: 'vec3', nGeom: 'vec3',
+  return: 'vec4',
+})
+
 class HeadlightSpotNode extends T.SpotLightNode {
   override setupDirect(builder: T.NodeBuilder) {
     const spot = this.light as HeadlightSpot
@@ -123,13 +163,27 @@ class HeadlightSpotNode extends T.SpotLightNode {
       })
       return out
     })().toVar()
+    const mat = builder.material as { lampsAsPainted?: boolean; headlightBaseNormal?: T.Node<'vec3'> } | undefined
+    const rawDir = lightVector.mul(packed.w)
     // Headlights light dark ground (#715): the lamps see every surface as reflecting at least
     // light.headlightDarkGround, so basalt and black glass return a visible pool (lampDarkGround.ts).
     // What is marked as no ground, an animal above all, is lit as it is painted (`lampsAsPainted`, #1065).
-    if ((builder.material as { lampsAsPainted?: boolean } | undefined)?.lampsAsPainted) return { lightColor: packed.xyz, lightDirection: lightVector.mul(packed.w) }
+    if (mat?.lampsAsPainted) return { lightColor: packed.xyz, lightDirection: rawDir }
     const albedo = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722)).max(1e-4)
     const darkGain = leastReflectance.div(albedo).clamp(1, LAMP_DARK_GAIN_MAX)
-    return { lightColor: packed.xyz.mul(darkGain), lightDirection: lightVector.mul(packed.w) }
+    const baseColor = packed.xyz.mul(darkGain)
+    if (!mat?.headlightBaseNormal) return { lightColor: baseColor, lightDirection: rawDir }
+    // On terrain and cave rock, guard grazing-normal stabilization inside the active beam cone so
+    // daytime and out-of-cone fragments skip it completely (#1278).
+    const baseNormal = mat.headlightBaseNormal
+    const stabilized = Fn(() => {
+      const out = vec4(rawDir, float(1)).toVar()
+      If(packed.w.greaterThan(0), () => {
+        out.assign(stabilizeHeadlightGrazingFn(rawDir, normalView, baseNormal.normalize()))
+      })
+      return out
+    })().toVar()
+    return { lightColor: baseColor.mul(stabilized.w), lightDirection: stabilized.xyz }
   }
 }
 
