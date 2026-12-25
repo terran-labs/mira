@@ -272,3 +272,106 @@ test('workerd serves frozen R2 Range requests cleanly (206/416/200) and lists 13
     await mf.dispose()
   }
 })
+
+test('workerd shards 60 simultaneous ?meet=yeti WebSockets at cap=12 out of the box and honors emergency /overflow kill switch (#1274)', async () => {
+  const out = await build({
+    entryPoints: [`${root}server/worker.ts`],
+    bundle: true, format: 'esm', platform: 'neutral', target: 'es2022', write: false,
+    external: ['cloudflare:*'],
+    conditions: ['workerd', 'worker', 'browser'], logLevel: 'silent',
+  })
+  const token = 'worker-boot-meet-burst-token'
+  const mf = new Miniflare(convertV4MiniflareOptions({
+    modules: true,
+    script: out.outputFiles[0].text,
+    compatibilityDate: '2026-11-01',
+    durableObjects: { ROOMS: 'RoomDO' },
+    bindings: { PUBLIC_OVERFLOW: 'runtime', OVERFLOW_TOKEN: token },
+    serviceBindings: { ASSETS: () => new Response('asset') },
+  }))
+  const sockets = []
+  try {
+    // NO POST /overflow toggle! Fresh cold boot with PUBLIC_OVERFLOW="runtime" must start ON by default.
+    const initial = await mf.dispatchFetch('http://localhost/overflow', {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+    assert.equal(initial.status, 200)
+    assert.deepEqual(await initial.json(), { master: true, on: true })
+
+    const origin = await mf.ready
+    const join = (room, name, { assign = false, meet = false } = {}) => {
+      const url = new URL('/ws', origin)
+      url.protocol = 'ws:'
+      url.searchParams.set('room', room)
+      if (assign) url.searchParams.set('assign', '1')
+      if (meet) url.searchParams.set('meet', '1')
+      const socket = new WebSocket(url)
+      sockets.push(socket)
+      return new Promise((resolve, reject) => {
+        const deadline = setTimeout(() => reject(new Error(`No welcome for ${name}`)), 10_000)
+        socket.on('open', () => socket.send(JSON.stringify({
+          type: 'hello', v: 2, modes: 2, sparseWorld: true, largeWelcome: true, alpineRelief4: true, name, params: {},
+        })))
+        socket.on('message', (data, binary) => {
+          if (binary) return
+          const msg = JSON.parse(data.toString())
+          if (msg.type === 'welcome') { clearTimeout(deadline); resolve(msg) }
+          else if (msg.type === 'error') { clearTimeout(deadline); reject(new Error(`${name} error: ${msg.message}`)) }
+        })
+        socket.on('error', err => { clearTimeout(deadline); reject(err) })
+        socket.on('close', code => { clearTimeout(deadline); reject(new Error(`${name} closed with ${code}`)) })
+      })
+    }
+
+    // 60 simultaneous ?meet=yeti arrivals -> 5 real Glacial rooms, 12 humans each, 0 bounces, unique slots 0..11.
+    const burst = await Promise.all(
+      Array.from({ length: 60 }, (_, i) => join('public-ice', `YetiVisitor ${i + 1}`, { assign: true, meet: true })),
+    )
+    const byRoom = new Map()
+    for (const w of burst) {
+      const list = byRoom.get(w.room) ?? []
+      list.push(w)
+      byRoom.set(w.room, list)
+    }
+    assert.equal(byRoom.size, 5)
+    for (const [roomName, list] of byRoom) {
+      assert.equal(list.length, 12, `${roomName} count`)
+      assert.equal(new Set(list.map(w => w.slot)).size, 12, `${roomName} unique arrival slots`)
+    }
+
+    // Registry /status converges to 5 rooms and 60 live players.
+    let totals = { rooms: 0, players: 0 }
+    for (let attempt = 0; attempt < 40; attempt++) {
+      totals = await (await mf.dispatchFetch('http://localhost/status')).json()
+      if (totals.rooms === 5 && totals.players === 60) break
+      await new Promise(resolve => setTimeout(resolve, 50))
+    }
+    assert.deepEqual(totals, { rooms: 5, players: 60 })
+
+    // Emergency kill switch: POST /overflow {"on": false} disables overflow cleanly, and {"on": true} re-enables it.
+    const kill = await mf.dispatchFetch('http://localhost/overflow', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ on: false }),
+    })
+    assert.equal(kill.status, 200)
+    assert.deepEqual(await kill.json(), { master: true, on: false })
+    await assert.rejects(
+      () => join('public-ice', 'OverflowBlockedWhenOff', { assign: true, meet: true }),
+      /room is full/,
+    )
+
+    const revive = await mf.dispatchFetch('http://localhost/overflow', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ on: true }),
+    })
+    assert.equal(revive.status, 200)
+    assert.deepEqual(await revive.json(), { master: true, on: true })
+    const resumed = await join('public-ice', 'OverflowResumed', { assign: true, meet: true })
+    assert.equal(resumed.room, 'public-ice#6')
+  } finally {
+    for (const socket of sockets) socket.terminate()
+    await mf.dispose()
+  }
+})

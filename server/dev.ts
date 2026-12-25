@@ -6,7 +6,7 @@
  *   MIRA_CHANNEL=beta npm run server  // use beta world defaults in local rooms
  */
 import { CLOSE_BUSY, CLOSE_ROOM_UNAVAILABLE, MAX_ROOM_PLAYERS, PROTOCOL_VERSION, maxClientFrameBytes, parseJson } from '../shared/protocol'
-import { createdPublicRoom, exactPublicBase, exactPublicRoom, type CreatedPublicWorld } from '../shared/publicRooms'
+import { createdPublicRoom, exactPublicBase, exactPublicRoom, MEET_ROOM_SOFT_CAP, type CreatedPublicWorld } from '../shared/publicRooms'
 import type { Channel } from '../shared/channel'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { WebSocketServer, type WebSocket } from 'ws'
@@ -226,8 +226,9 @@ http.on('upgrade', (req, socket, head) => {
       return
     }
     const name = roomName(asked)
-    const chosen = process.env.PUBLIC_OVERFLOW === 'runtime' && isPublicBase(name) && url.searchParams.get('assign') === '1'
-      ? registry.assign({ base: name, cap: MAX_ROOM_PLAYERS, prefer: url.searchParams.get('prefer'), full: url.searchParams.get('full') }, Date.now())
+    const softCap = url.searchParams.get('meet') === '1' ? MEET_ROOM_SOFT_CAP : undefined
+    const chosen = process.env.PUBLIC_OVERFLOW !== 'off' && isPublicBase(name) && url.searchParams.get('assign') === '1'
+      ? registry.assign({ base: name, cap: MAX_ROOM_PLAYERS, ...(softCap !== undefined ? { softCap } : {}), prefer: url.searchParams.get('prefer'), full: url.searchParams.get('full') }, Date.now())
       : name
     if (chosen === null) ws.close(CLOSE_BUSY, 'busy')
     else attach(ws, chosen)
