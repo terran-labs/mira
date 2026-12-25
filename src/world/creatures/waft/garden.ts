@@ -1,5 +1,5 @@
-import { AdditiveBlending, Mesh, MeshBasicNodeMaterial, Vector3 } from 'three/webgpu'
-import { uniform, vertexColor } from 'three/tsl'
+import { AdditiveBlending, Mesh, MeshBasicNodeMaterial, PlaneGeometry, Vector2, Vector3 } from 'three/webgpu'
+import { positionGeometry, uniform } from 'three/tsl'
 import { VISIT_FAR, type CreatureEvent } from '../../../../shared/creatureEvents'
 import { faunaDetail, faunaRange } from '../../../../shared/faunaParams'
 import { nearestImage, wrapDistance } from '../../../../shared/wrap'
@@ -11,12 +11,56 @@ import { dayNow } from '../../sky/dayCycle'
 import { materializationPointOf } from '../../terrain/spawn'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
-import { shadeGeometry } from '../groundShade'
 import type { Whereabouts } from '../meet'
 import type { WorldFaunaContext } from '../worldFauna'
 import { createBody } from './body'
+import { plantBed } from './plant'
 import { CROWN_HEIGHT } from './rig'
 import { COMPANION, planGarden } from './route'
+
+// A tilted disc can disappear into a ridge, cutting the light in a
+// straight line. Follow the drawn terrain on its own cell diagonals.
+// Only the centre of the falloff moves between grid crossings.
+function groundLight(ctx: WorldFaunaContext, light: ReturnType<typeof createBody>['light']) {
+  const { drawnGround, sampler } = ctx
+  const cell = ctx.data.cell || .5, radius = 2.75
+  const pitch = cell / 2 ** Math.max(0, Math.round(Math.log2(cell / .5)))
+  const count = 2 * (Math.ceil(radius / pitch) + 1)
+  const geometry = new PlaneGeometry(count * pitch, count * pitch, count, count)
+  geometry.rotateX(-Math.PI / 2)
+  const vertices = geometry.getAttribute('position')
+  const patch = { spacing: 0, relief: 0, morph: 0 }
+  const centre = uniform(new Vector2()), strength = uniform(0)
+  const mat = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: AdditiveBlending,
+    polygonOffset: true, polygonOffsetFactor: -2 })
+  const delta = positionGeometry.xz.sub(centre)
+  const fade = delta.dot(delta).div(radius * radius).oneMinus().max(0)
+  mat.colorNode = light
+  mat.opacityNode = fade.mul(fade).mul(strength)
+  applyCurve(mat)
+  const pool = new Mesh(geometry, mat)
+  pool.name = 'Waft ground light'
+  pool.frustumCulled = false
+  let lastX = NaN, lastZ = NaN
+  function follow(point: Vector3, height: number) {
+    const x = Math.round(point.x / pitch) * pitch, z = Math.round(point.z / pitch) * pitch
+    centre.value.set(point.x - x, point.z - z)
+    strength.value = Math.min(.21, 1.6 / Math.max(1, (point.y - height) ** 2))
+    const changed = drawnGround?.patchAt(x, z, count * pitch / 2, patch)
+    if (!changed && x === lastX && z === lastZ) return
+    lastX = x
+    lastZ = z
+    pool.position.set(x, 0, z)
+    const surface = drawnGround ?? sampler
+    const lift = .006 + .033 * patch.morph
+    for (let i = 0; i < vertices.count; i++) {
+      vertices.setY(i, surface.heightAt(x + vertices.getX(i), z + vertices.getZ(i)) + lift)
+    }
+    vertices.needsUpdate = true
+    geometry.computeBoundingSphere()
+  }
+  return { pool, follow }
+}
 
 /** The two gardeners share the same geometry and a path. The botanical
  * layout and the mushrooms' physics belong to Grottos. */
@@ -42,7 +86,7 @@ export function createGardener(ctx: WorldFaunaContext) {
     const layout = garden.layout()
     if (sites !== layout) {
       sites = layout
-      active = planGarden(data.seed, data.settings.look, sites, ground, water, ctx.clear, {
+      active = plantBed(ctx, sites) ?? planGarden(data.seed, data.settings.look, sites, ground, water, ctx.clear, {
         size: data.size, arrival: materializationPointOf(sampler), roads: data.roads,
       })
       garden.tend(active?.plants ?? [])
@@ -69,32 +113,20 @@ export function createGardener(ctx: WorldFaunaContext) {
         const { eye, entry, caps } = route
         const aim = caps[0].clone().lerp(caps[1], .5)
         aim.y += .91
-        return { home: route.site.x, way: [], view: {
+        return { home: route.site.x, hour: 13, way: [], view: {
           entry: { ...entry }, eye: { x: eye.x, y: ground(eye.x, eye.z) + 1.63, z: eye.z }, aim,
         } }
       },
     }
   }
 
-  // The pool follows the slope. No shadow map or point light. It fades
-  // with the same pulse as the hands and spreads across the moss.
-  const geometry = shadeGeometry(r => (1 - r * r) ** 2)
   const residents = [first, second].map(body => {
-    const mat = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: AdditiveBlending,
-      polygonOffset: true, polygonOffsetFactor: -2 })
-    const strength = uniform(0)
-    mat.colorNode = body.light
-    mat.opacityNode = vertexColor().a.mul(strength)
-    applyCurve(mat)
-    const pool = new Mesh(geometry, mat)
-    pool.name = 'Waft ground light'
+    const { pool, follow } = groundLight(ctx, body.light)
     body.inner.visible = body.mantle.visible = pool.visible = false
-    pool.frustumCulled = false
-    pool.scale.set(2.75, 1, 2.75)
     registerAcrossWater(pool, 'above')
     markStaticCurveTree(body.root)
     scene.add(body.root, pool)
-    return { body, pool, strength, point: new Vector3(), patch: new Vector3(), light: 0 }
+    return { body, pool, follow, point: new Vector3(), patch: new Vector3(), light: 0 }
   })
   const warm = () => residents.flatMap(({ body, pool }) => [body.inner, body.mantle, pool])
   const warming = { precompileMeshes: warm, precompileQualityMeshes: warm, dispose() {} }
@@ -119,7 +151,7 @@ export function createGardener(ctx: WorldFaunaContext) {
     const poses = visitors && route ? route.pairAt(held, visitors, data.size, visit) : undefined
     if (poses) { pending = false; located = true }
     for (const [i, resident] of residents.entries()) {
-      const { body, point, pool, strength, patch } = resident
+      const { body, point, pool, follow, patch } = resident
       const { root, task, inner, mantle } = body
       inner.visible = mantle.visible = pool.visible = !!near
       if (!near) {
@@ -145,11 +177,6 @@ export function createGardener(ctx: WorldFaunaContext) {
         task.wave = now.wave
         task.waiting = now.waiting
         root.rotation.y = now.yaw
-        const y = ground(point.x, point.z)
-        pool.position.y = y + .035
-        pool.rotation.z = Math.atan((ground(point.x + 1, point.z) - ground(point.x - 1, point.z)) * .5)
-        pool.rotation.x = -Math.atan((ground(point.x, point.z + 1) - ground(point.x, point.z - 1)) * .5)
-        strength.value = Math.min(.21, 1.6 / Math.max(1, (point.y - y) ** 2))
       }
       root.position.set(nearestImage(point.x, eye.x, data.size), point.y, nearestImage(point.z, eye.z, data.size))
       const distance = root.position.distanceTo(eye)
@@ -158,8 +185,7 @@ export function createGardener(ctx: WorldFaunaContext) {
         const pulse = body.pose(held, level)
         resident.light = Math.min(.86, poses[i].warmth + .36 * pulse * task.tending)
       } else if (root.userData.level !== level) body.setLevel(level)
-      pool.position.x = root.position.x
-      pool.position.z = root.position.z
+      follow(root.position, ground(point.x, point.z))
       garden!.lantern(nearestImage(patch.x, eye.x, data.size), patch.y, nearestImage(patch.z, eye.z, data.size),
         resident.light, i)
     }
@@ -195,9 +221,9 @@ export function createGardener(ctx: WorldFaunaContext) {
       pool.removeFromParent()
       retire(body.root, pool)
       pool.material.dispose()
+      pool.geometry.dispose()
       body.dispose()
     }
-    geometry.dispose()
   }
   return { update, dispose, whereabouts, root: first.root, get route() { return currentRoute() } }
 }

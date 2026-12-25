@@ -250,7 +250,7 @@ export interface WorldFaunaContext {
   /** What the marsh grove is planted by, for animals that live on its plants (mireFauna). */
   grove?: { waterAt: Ground; grottos: readonly { x: number; z: number }[] }
   /** The Waft need individual caps, changes of layout and a way to light the ones they tend. */
-  garden?: Pick<Grottos, 'layout' | 'tend' | 'lantern'>
+  garden?: Pick<Grottos, 'layout' | 'tend' | 'lantern'> & Partial<Pick<Grottos, 'plantGarden'>>
   /** All planned plants before any client chooses what to draw. */
   plants?: readonly WorldPlant[]
   /** The terrain's own look, for what an animal builds out of the ground. Labs and tests have none. */
