@@ -488,9 +488,12 @@ def add(kind, args, by=None, base=False, here=False, away=False, night=False, lo
             continue
         if old['args'] == args:
             more = {word: True for word, on in (('here', here), ('away', away), ('night', night), ('alone', lone)) if on and not old.get(word)}
+            said = f", from now on with --{next(iter(more))}" if more else ''
+            if by in listed('operator') and not old.get('fresh'):
+                more['fresh'] = True  # the release will read this one, whoever added it: no kept checkout
             # Where it may be made is news about the same job, unless it starts at this very moment.
             waits = not more or change(old['id'], without=('here', 'away') if here or away else (), **more)
-            print(f"the same job {'is waiting' if waits else 'has started'} already: {old['id']}{', from now on with --' + next(iter(more)) if more and waits else ''}", file=sys.stderr)
+            print(f"the same job {'is waiting' if waits else 'has started'} already: {old['id']}{said if waits else ''}", file=sys.stderr)
             return print(old['id'])
         if kind in ('capture', 'film', 'run', 'suite') and job['branch'] and old.get('branch') == job['branch']:
             older.append(old)
@@ -953,9 +956,10 @@ def note_end(job, text, folder, ended_by):
         for f in sorted(p for p in Path(folder).rglob('*') if p.suffix in ('.log', '.txt') and p.name != 'capture.log'):
             if f.is_file() and not f.is_symlink() and f.stat().st_size < 3_000_000 and f.stat().st_mtime >= job.get('started', 0) - 1:
                 texts.append(f.read_text(errors='replace'))
+    whole = RESULTS / f"{job['id']}.log"
     row = {**{k: job.get(k) for k in ('id', 'type', 'name', 'rc', 'by', 'host', 'started', 'finished')}, 'commit': job['args'][0], 'ended_by': ended_by,
            'line': ([l for l in lines if l.startswith('NEXUS ')] or lines or [''])[-1].strip()[:300], 'doubt': doubt(job, texts) if job['rc'] == 0 else None,
-           'log': str(next((f for f in (RESULTS / f"{job['id']}.log",) if f.exists()), RESULTS / f"{job['id']}.txt")), 'result': str(RESULTS / f"{job['id']}.tgz")}
+           'log': str(whole if whole.exists() else RESULTS / f"{job['id']}.txt"), 'result': str(RESULTS / f"{job['id']}.tgz")}
     out = os.open(ENDED, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
     try:
         os.write(out, (json.dumps(row) + '\n').encode())
@@ -1243,7 +1247,7 @@ def work(hours, memory):
         job.update(started=time.time(), worker=os.getpid(), **({'fast': True} if fast else {}), **({'load_start': load_now()} if alone(job) else {}))
         put(RUNNING / f'{jid}.json', job)
         log = RESULTS / f'{jid}.log'
-        fresh_only = rank(job, accept)[0][0] == 0 or job.get('by') in listed('operator')  # a release trusts no kept checkout
+        fresh_only = rank(job, accept)[0][0] == 0 or job.get('fresh') or job.get('by') in listed('operator')  # a release trusts no kept checkout
         env = {**{k: v for k, v in os.environ.items() if k != 'NEXUS_KEEP'}, **({} if fresh_only else {'NEXUS_KEEP': '1'}), 'NEXUS_QUEUE_JOB': jid, 'MIRA_HEAVY_PRIORITY': '1' if rank(job, accept)[0][0] == 0 else '0'}  # first in line for a slot too
         if fast:
             env['NEXUS_FAST'] = '1'  # four test workers, however idle the box is (nexus-lib.sh)

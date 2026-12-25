@@ -310,8 +310,10 @@ eight are kept, in `~/mira-wt.noindex/kept`.
 
 Nobody has to trust it. The next job looks before it takes one, and throws it away when a package file has changed or is
 gone, when git finds anything but the commit, when a file is hidden from git or a merge is open, when a program still works
-in it, or when the job before was stopped at its limit. Then it gets a fresh one, and its log says why. The release
+in it, when the job before was stopped at its limit or by a signal, or when the runner was installed since. Then it gets a fresh one, and its log says why. The release
 operator's jobs, a job marked `first` and every build always start from a fresh one, and so does each job on another Mac.
+A suite that ran in a reused one is written as `suite-reused-<commit>.json`, so a release that looks for
+`suite-<commit>.json` never finds it.
 
 The last line of a result says which it was: `checkout=fresh` or `checkout=reused`. When a pass or a failure looks strange
 and it says `reused`, look at that first. Held by `tests/keep.sh`.

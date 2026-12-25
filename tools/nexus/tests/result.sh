@@ -36,6 +36,8 @@ ok "a pass for the exact commit is accepted, with its counts" '[[ "$OK" == "ACCE
 ok "the same result is refused for another commit" '[[ "$OTHER" == REFUSED*"it is for commit"* ]]'
 ok "a failed suite is refused" '[[ "$BAD" == REFUSED*"its verdict is FAIL"*"2 failed tests"* ]]'
 ok "the earlier result of that commit is kept beside the new one" '[ "$(ls "$H/mira-queue/suites" | wc -l)" -eq 2 ]'
+cp "$R" "$H/before.json"; NEXUS_CHECKOUT=reused python3 -I "$SRC/nexus-result.py" "$A" PASS 0 0 0 "$L" 80 > /dev/null
+ok "a suite in a checkout that was used before is written where no release looks, and replaces nothing" 'cmp -s "$R" "$H/before.json" && grep -q "\"checkout\": \"reused\"" "$H/mira-queue/suites/suite-reused-$A.json"'
 # The second form: a report a promotion reads (the cave driving report). Written for the commit, read back by
 # the release's own reader, refused for another commit, and a report with a stopped drive reads as not clean.
 CAVE="$H/logs/cave.log"

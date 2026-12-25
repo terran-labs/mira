@@ -74,9 +74,9 @@ if [ "$SERVER" != none ]; then
 fi
 deadline "$LIMIT"
 limit "$LIMIT" bash -c "$1" 2>&1 | tee "$NEXUS_OUT/capture.log"; RC=${PIPESTATUS[0]}
-[ "$RC" = 124 ] || ENDED=1  # one that had to be stopped may have left anything
+[ "$RC" -ge 124 ] || ENDED=1  # one that was stopped, at its limit (124) or by a signal (128 and up), may have left anything
 # A run that includes the tool tests leaves the same loop behind as a suite does (nexus-strays.py).
 echo "strays from this job: $(python3 -I "$RUNNER/nexus-strays.py" "$WT" | tail -1 | cut -d" " -f2)"
 ls -la "$NEXUS_OUT"
-echo "NEXUS CAPTURE $([ "$RC" = 0 ] && echo DONE || echo FAILED) $SHA rc=$RC wall=$((SECONDS - START))s checkout=$CHECKOUT out=$NEXUS_OUT"
+echo "NEXUS CAPTURE $([ "$RC" = 0 ] && echo DONE || echo FAILED) $SHA rc=$RC wall=$((SECONDS - START))s checkout=$NEXUS_CHECKOUT out=$NEXUS_OUT"
 exit "$RC"
