@@ -9,7 +9,7 @@
  * buggy can reach. With more than one hour every take is filmed at each, or at those named after its band: `creep@shelf@10`.
  *
  * Takes: `valley` (the band from the nearest ground well below it that can see all four), `zoom` (the
- * same through a long lens), `ledge` (all four on their perch, with the drop beside them), `road` (the band from the nearest road that can see it), `portrait` (nanny and kid),
+ * same through a long lens), `ledge` (all four on their perch, with the drop beside them), `road` (the band from the nearest road that can see it), `hillside` (its slope from 60 m, where most of the trails show), `portrait` (nanny and kid),
  * `billy` (side on), `leap` (one in mid bound, side on), `start` (the first view of `?meet=goat`, in a page of its own), `detail` (the nanny at each of her three levels, from one camera), `bound` (a
  * clip of the band crossing its hill), `aside` (a clip of a buggy driving past), `creep` (a clip of
  * a buggy at walking pace along a granite shelf, through the band that lives on it) and `weave` (the
@@ -140,6 +140,24 @@ const install = async ([band, seconds]) => {
       eye ??= camera(all, 24, 1.9, Math.atan2(home.z - all.z, home.x - all.x))
       cue(t + 2, lead); look(eye, all, phone ? 62 : 44)
       return { t, fromRoad: found, dist: round(eye.distanceTo(all)), eye: spot(eye), at: spot(all) }
+    }
+    if (name === 'hillside') {
+      const t = when(k => standing(k).every(v => v > 8)), all = middle(at(t)); all.y += .5
+      // Every third metre of the trails about the band, and the place about 60 m off that sees most of them.
+      const trail = s.terrain.goatTrails.map.lines.flatMap(({ pts }) => Array.from({ length: Math.ceil(pts.length / 6) }, (_, i) => {
+        const x = all.x + ((pts[6 * i] - all.x + size * 1.5) % size) - size / 2, z = all.z + ((pts[6 * i + 1] - all.z + size * 1.5) % size) - size / 2
+        return new V(x, land(x, z) + .3, z)
+      })).filter(p => Math.hypot(p.x - all.x, p.z - all.z) < 45)
+      let eye, best = -1
+      for (let k = 0; k < 36; k++) for (const up of [3, 10, 20]) {
+        const a = k * Math.PI / 18, x = all.x + Math.cos(a) * 60, z = all.z + Math.sin(a) * 60, e = new V(x, land(x, z) + up, z)
+        if (sight(e, all) < .2) continue
+        const seen = trail.filter(p => sight(e, p) > .05).length
+        if (seen > best) { best = seen; eye = e }
+      }
+      if (!eye) throw Error('no place 60 m off sees them')
+      cue(t + 2, lead); look(eye, all, phone ? 62 : 50)
+      return { t, trail: trail.length, seen: best, dist: round(eye.distanceTo(all)), eye: spot(eye), at: spot(all) }
     }
     if (name === 'valley' || name === 'zoom') {
       const t = when(k => standing(k).every(v => v > 8)), all = middle(at(t)); all.y += .5
