@@ -83,6 +83,8 @@ export interface MaterializationSpotOptions {
   vehicleClearRadius?: number
   /** Arrival slot hint used to alternate ring sides across multiple arrivals. Defaults to 0. */
   slot?: number
+  /** Places known to be clear, nearest first, in a world entered at its base. The rings would reach into it (#1119). */
+  places?: readonly { readonly x: number; readonly z: number }[]
 }
 
 /** Horizontal distance on XZ, respecting wrapping worlds when `wrapSize > 0`. */
@@ -193,7 +195,8 @@ export function resolveMaterializationSpot(options: MaterializationSpotOptions):
   const { pad, probe } = options
   const allowStackAboveBots = options.allowStackAboveBots ?? true
   const wrapSize = options.wrapSize && options.wrapSize > 0 ? options.wrapSize : 0
-  const humanRadius = options.humanClearRadius ?? HUMAN_CLEAR_RADIUS
+  // Known places stand 7 m apart. Someone who settled a little nearer still leaves the next one free.
+  const humanRadius = options.humanClearRadius ?? (options.places ? HUMAN_CLEAR_RADIUS - 0.5 : HUMAN_CLEAR_RADIUS)
   const vehicleRadius = options.vehicleClearRadius ?? SPACING
   const slot = options.slot ?? 0
 
@@ -225,24 +228,23 @@ export function resolveMaterializationSpot(options: MaterializationSpotOptions):
     }
   }
 
-  // Search concentric rings around the pad apron for an unobstructed spot clear of humans and bots.
-  const botStackCandidates: { x: number; z: number; baseY: number; surfaceY: number; count: number; highestY: number }[] = []
-  for (const radius of PAD_CLEAR_RADII) {
-    const steps = Math.max(8, Math.round((2 * Math.PI * radius) / 6))
-    for (const offset of ringOffsets(steps, slot)) {
+  // Search the known places, or else concentric rings around the pad apron, for a spot clear of humans and bots.
+  const around = options.places ?? PAD_CLEAR_RADII.flatMap(radius =>
+    ringOffsets(Math.max(8, Math.round((2 * Math.PI * radius) / 6)), slot).map(offset => {
       const angle = pad.heading + offset
-      const cx = pad.x - Math.sin(angle) * radius
-      const cz = pad.z - Math.cos(angle) * radius
-      const surf = probe(cx, cz)
-      if (!surf) continue
-      if (hasHumanInColumn(humans, cx, cz, humanRadius, wrapSize)) continue
-      const col = columnBots(bots, cx, cz, surf.surfaceY, surf.baseY, vehicleRadius, wrapSize)
-      if (col.count === 0) {
-        return { x: cx, y: surf.baseY, z: cz, heading: pad.heading, stacked: false }
-      }
-      if (allowStackAboveBots) {
-        botStackCandidates.push({ x: cx, z: cz, baseY: surf.baseY, surfaceY: surf.surfaceY, count: col.count, highestY: col.highestY })
-      }
+      return { x: pad.x - Math.sin(angle) * radius, z: pad.z - Math.cos(angle) * radius }
+    }))
+  const botStackCandidates: { x: number; z: number; baseY: number; surfaceY: number; count: number; highestY: number }[] = []
+  for (const { x: cx, z: cz } of around) {
+    const surf = probe(cx, cz)
+    if (!surf) continue
+    if (hasHumanInColumn(humans, cx, cz, humanRadius, wrapSize)) continue
+    const col = columnBots(bots, cx, cz, surf.surfaceY, surf.baseY, vehicleRadius, wrapSize)
+    if (col.count === 0) {
+      return { x: cx, y: surf.baseY, z: cz, heading: pad.heading, stacked: false }
+    }
+    if (allowStackAboveBots) {
+      botStackCandidates.push({ x: cx, z: cz, baseY: surf.baseY, surfaceY: surf.surfaceY, count: col.count, highestY: col.highestY })
     }
   }
 
@@ -277,6 +279,9 @@ const baseApproach = ({ data }: HeightSampler) => {
   const approach = alpineAscentActive(data) ? undefined : data.spaceBases?.[0]?.featured
   return approach?.joined ? approach : undefined
 }
+
+/** The clear places round the arrival, nearest first, in a world entered at its base. A pad has open ground all round. */
+export const arrivalPlacesOf = (sampler: HeightSampler) => baseApproach(sampler)?.spots
 
 /** The arrival pad and the arriving vehicle must agree on both centre and orientation. */
 export function materializationPointOf(sampler: HeightSampler): SpawnSpot {
