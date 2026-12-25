@@ -142,7 +142,8 @@ export function grow(kind: number, lod: number, seed = 802 + kind) {
   }
   if (kind === 1) {
     const bark = 0xb58058
-    const core = (t: number) => new V(0.5 * sin(4 * t), t * 7, 0)
+    // Its foot dives, so that no open end shows on the downhill side of a slope.
+    const core = (t: number) => new V(0.5 * sin(4 * t), t * 7 - 1.2 * (1 - t) ** 14, 0)
     s.tube(
       q(15, 8, 5),
       q(12, 6, 3),

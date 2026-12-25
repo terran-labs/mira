@@ -16,7 +16,7 @@ export function desertSurface(atlas: T.Texture, mobile: boolean) {
   const mat = new BarkMaterial({ vertexColors: true, side: T.DoubleSide, alphaTest: .5 })
   const detail = texture(atlas, uv())
   const sap = attribute('sap', 'vec4')
-  // The mesh marks bark -1, and a cactus's body -.5: that keeps its green. Leaves are thin and a cactus
+  // The mesh marks bark -1, and a cactus's body -.5 above its foot: that keeps its green. Leaves are thin and a cactus
   // is waxy, so the whole plant takes some of the night's light on its far side, not its bark alone.
   mat.bark(sap.w.mul(-2).sub(1).saturate(), LOOK_DESERT, daylight.oneMinus(), { upright: float(1) })
   const rim = normalView.dot(positionViewDirection).abs().saturate().oneMinus().pow(2.7)

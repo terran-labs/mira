@@ -14,7 +14,7 @@ const radial = (o: T.Vector3, a: number, r: number, y: number, side = 0) =>
 type Sample = (u: number, t: number) => [T.Vector3, T.Color, T.Color, number?]
 /**
  * The fourth number of a point: what it is made of, or how much of its light it keeps at night (#1117).
- * Bark takes its ground's colour and a cactus's body keeps its own. Everything else is 0, dark but for
+ * Bark takes its ground's colour; a cactus's body keeps its own above its foot. Everything else is 0, dark but for
  * the sky's light on it, up to 1 in a fruit or the heart of a flower. Bark below -1 is where a trunk's
  * seam is open.
  */
@@ -101,7 +101,8 @@ export function grow(name: Species, lod: Tier, seed: number) {
   }
 
   if (name === 'Sunvault') {
-    const trunk = (t: number) => radial(root, .2, .76 * sin(t * 4), 6.55 * t, .57 * t)
+    // The foot dives, and the roots with it: on a slope their ends stay under the sand downhill.
+    const trunk = (t: number) => radial(root, .2, .76 * sin(t * 4), 6.55 * t - 1.3 * (1 - t) ** 14, .57 * t)
     // Three broken lengths of a seam, clear of the roots and the boughs. Each is one line of the mesh,
     // whole in its middle and nothing at its ends. Only some trees show them. The lines of a smaller
     // mesh are further apart and its seams wider, so they are dimmer: the light is the same.
@@ -147,12 +148,14 @@ export function grow(name: Species, lod: Tier, seed: number) {
     }
   }
   if (name === 'Ember Harp') {
+    // The lowest half metre over the sand, which lies .35 up the mesh, is as sandy as bark is. It is all body above.
+    const foot = (y: number) => Math.min(1, Math.max(0, 1.2 - y) / .6)
     for (let i = 0; i < 6; i++) {
       const a = i * golden, height = i ? 3 + random() * 2.4 : 6.7
       const spine = (t: number) => radial(root, a + .35 * t, i ? (.19 + .23 * i) * (1 - cos(PI * t)) : .13 * t,
         height * t, .21 * sin(t * tau))
       const r = (t: number) => (i ? .31 : .57) * (.66 + .53 * sin(PI * t) ** .65 + .27 * cos(3 * PI * t))
-      limb(spine, r, detail(24, 10, 4), detail(16, 9, 4), 0x123348, 0x56cfa0, 8, 0x26846a, BODY)
+      limb(spine, r, detail(24, 10, 4), detail(16, 9, 4), 0x123348, 0x56cfa0, 8, 0x26846a, (_, t) => BODY - .5 * foot(height * t))
       if (lod === 0) for (let k = 1; k <= 9; k++) for (let j = 0; j < 5; j++) {
         const t = k / 11, b = tau * j / 5 + t * 1.72
         const base = radial(spine(t), b, .86 * r(t), 0)
