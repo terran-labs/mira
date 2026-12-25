@@ -1,42 +1,42 @@
 /**
  * The banks of the prairie dog town: earth thrown up round three burrows.
  *
- * A bank is ground, not an animal. Its outer 40 percent is the desert itself: the terrain's own colour and
- * roughness at that spot (`groundSurface`, as the roots of the ground cover read them) under the terrain's own
- * normal, so it is lit like the sand beside it and no line shows where the two meet. Only the earth round the
- * mouth is freshly dug: darker, and falling off softly. Its grain is noise in metres through the solid, so it
- * cannot stretch down into the hole.
+ * A bank is ground, not an animal. It is drawn with the terrain's own colour, grain and small bumps, worked out at
+ * every pixel (`openGround`), so the clouds in the sand run on through it. Towards the mouth the earth is freshly dug:
+ * a little darker and redder, never paler. The outer third has no edge: it is thrown out in clods and crumbs, with more
+ * and more of the sand between them. Those gaps are cut out, not see-through, so the banks stay one solid draw.
  */
 import * as T from 'three/webgpu'
-import { attribute, Fn, float, mix, modelWorldMatrix, normalView, positionGeometry, positionView, smoothstep, varying, vec3, vec4 } from 'three/tsl'
+import { attribute, Fn, float, mix, normalView, positionGeometry, positionView, smoothstep, vec3, vec4 } from 'three/tsl'
 import { fastNoise3 } from '../../../core/shaderF16'
 import { applyCurve } from '../../curve'
 import { outdoorMinimum } from '../../terrain/alpineCliffs/surface'
 import type { TerrainData } from '../../terrain/generate'
 import type { TerrainMaterial } from '../../terrain/material'
 import { paletteFor } from '../../terrain/palettes'
-import { useRoughEnvironment } from '../../terrain/vegBlend'
+import { LOOK_BADLANDS } from '../../terrain/regionalGeology'
+import { useAdaptiveRoughEnvironment } from '../../terrain/vegBlend'
 import { joint, type Ground } from '../worldFauna/sculpt'
 import { locate, MOUND_HEIGHT, mounds, type DrylandPlan } from './plan'
 
 type N = any // TSL's arithmetic nodes are dynamically typed.
 
-/** Each ring out from the mouth: radius and height, metres. The ledge between the fifth and the sixth is level: animals stand on it. */
+/** Each ring out from the mouth: radius and height, metres. The ledge between the fourth and the fifth is level: animals stand on it. */
 const RINGS = [
-  [0,.02], [.1,.046], [.129,.145], [.16,MOUND_HEIGHT], [.34,MOUND_HEIGHT], [.5,.112], [.68,.058], [.9,.017], [1.15,-.03],
+  [0,.02], [.1,.046], [.129,.145], [.16,MOUND_HEIGHT], [.34,MOUND_HEIGHT], [.39,.118], [.44,.072], [.5,.036], [.56,.014], [.62,.003],
 ] as const
-/** Where the mouth ends and the level ledge begins. */
-const LEDGE = RINGS[3][0]
+/** Where the mouth ends and the level ledge begins, and where that ends. */
+const LEDGE = RINGS[3][0], BROW = RINGS[4][0]
 const RIM = RINGS[RINGS.length-1][0]
-/** From here out a bank is the ground. */
-const GROUND_FROM = .6*RIM
+/** From here out a bank comes apart. */
+const CRUMBLES_FROM = .41
 
 const wobble = (a: number, u: number, v: number) => 1+.06*Math.sin(3*a+u)+.05*Math.cos(5*a+v)
 /** The mouth opens on the pad's side of the ledge, so the rings are not about one middle. */
 const middle = (radius: number) => -.27+.23*Math.min(radius,.7)
 
 /** The ledge is level. Further out the bank follows the ground, on a slope too. */
-const follows = (radius: number) => T.MathUtils.smoothstep(radius,.34,.9)
+const follows = (radius: number) => T.MathUtils.smoothstep(radius,BROW,.56)
 
 /** Which ring of the bank at (u, v) runs through the place (du, dv) from it. */
 function ringThrough(u: number, v: number, du: number, dv: number): number {
@@ -76,28 +76,29 @@ export function moundGround(site: DrylandPlan, ground: Ground): Ground {
 }
 
 /** The desert's ground with fresh earth in it. Without the terrain's material (labs, tests) the sand is the palette's. */
-function earth(look: TerrainMaterial | undefined, sand: T.Color): T.MeshStandardNodeMaterial {
+function earth(look: TerrainMaterial | undefined, sand: T.Color, badlands: boolean): T.MeshStandardNodeMaterial {
   const material = new T.MeshStandardNodeMaterial({ name: 'Burrow bank', roughness: .9, metalness: 0 })
-  useRoughEnvironment(material)
-  // x: how freshly dug, y: volcanic share of the ground, z: how level the ground is, w: how deep in the mouth.
-  const kind: N = attribute('aEarth','vec4')
-  const ground: N = varying(Fn(() => {
-    const at = modelWorldMatrix.mul(vec4(positionGeometry,1)).xyz.toVar()
-    const here = look?.groundSurface(at,kind.z,kind.y,{ alpine: false, snow: false, lava: false })
-    return vec4(vec3(here?.col ?? sand),here?.roughness ?? float(.9))
-  })(),'vBankGround')
+  useAdaptiveRoughEnvironment(material)
+  // x: how freshly dug, y: volcanic share of the ground, z: how level the ground is, w: how deep in the mouth, and below 0 how far gone at the rim.
+  const kind: N = attribute('aEarth','vec4'), deep: N = kind.w.max(0)
+  const ground = look?.openGround(kind.z,kind.y,badlands)
+  const clods: N = fastNoise3(positionGeometry.mul(19)).toVar()
+  // Crumbs a centimetre or two across go before they are smaller than a pixel.
+  const crumbs: N = fastNoise3(positionGeometry.mul(61)).mul(float(1).sub(smoothstep(3,9,positionView.z.negate()))).toVar()
   const soil: N = Fn(() => {
-    const clods: N = fastNoise3(positionGeometry.mul(19)).toVar()
-    // Crumbs a centimetre or two across go before they are smaller than a pixel.
-    const crumbs: N = fastNoise3(positionGeometry.mul(61)).mul(float(1).sub(smoothstep(3,9,positionView.z.negate())))
     const dug: N = kind.x.add(kind.x.mul(float(1).sub(kind.x)).mul(clods).mul(.9)).clamp(0,1).toVar()
-    const fresh: N = vec3(.66,.6,.56).mul(clods.mul(.1).add(crumbs.mul(.13)).add(1))
-    return vec4(ground.xyz.mul(mix(vec3(1),fresh,dug)).mul(float(1).sub(kind.w.mul(.62))),mix(ground.w,float(.96),dug))
+    const fresh: N = vec3(.72,.6,.53).mul(clods.mul(.1).add(crumbs.mul(.13)).add(1))
+    return vec4(vec3(ground?.col ?? sand).mul(mix(vec3(1),fresh,dug)).mul(float(1).sub(deep.mul(.8))),mix(ground?.roughness ?? float(.9),float(.96),dug))
   })()
   material.colorNode = soil.xyz
   material.roughnessNode = soil.w
+  if (ground) material.normalNode = ground.normal(normalView)
+  // Little of the sky reaches the bottom of the burrow, by day or by night.
+  material.aoNode = float(1).sub(deep.mul(.88))
   // The least light open ground has at night: the terrain's own.
-  material.emissiveNode = outdoorMinimum(normalView).floor
+  material.emissiveNode = outdoorMinimum(normalView).floor.mul(float(1).sub(deep))
+  // Clods lie thick at first and thin out to single crumbs. Nothing is left at the last ring.
+  material.maskNode = clods.mul(.62).add(crumbs.mul(.38)).mul(.62).add(.5).greaterThan(kind.w.negate().mul(1.12).sub(.06))
   applyCurve(material)
   return material
 }
@@ -123,9 +124,10 @@ export function buildMounds(top: T.Group, site: DrylandPlan, data: TerrainData, 
       const rock = data.volcanic[iz*data.resolution+ix] ?? 0
       let previousCount = 0
       for (const [j,[radius,h]] of RINGS.entries()) {
-        if (sides < 20 && (j === 1 || j === 5)) continue
+        if (sides < 20 && (j === 1 || j === 5 || j === 7)) continue
         const row = pos.length/3, n = j ? sides : 1
-        const dug = 1-T.MathUtils.smoothstep(radius,.12,.6), deep = 1-T.MathUtils.smoothstep(radius,.1,.16)
+        const dug = 1-T.MathUtils.smoothstep(radius,.14,.5)
+        const deep = 1-T.MathUtils.smoothstep(radius,.1,LEDGE)-T.MathUtils.clamp((radius-CRUMBLES_FROM)/(RIM-CRUMBLES_FROM),0,1)
         for (let i=0;i<n;i++) {
           const a = 2*Math.PI*i/n, r = radius*wobble(a,u,v)
           locate(site,u+r*Math.cos(a),v+middle(radius)+r*Math.sin(a),p)
@@ -133,7 +135,7 @@ export function buildMounds(top: T.Group, site: DrylandPlan, data: TerrainData, 
           up.set(ground(p.x-.5,p.z)-ground(p.x+.5,p.z),1,ground(p.x,p.z-.5)-ground(p.x,p.z+.5)).normalize()
           pos.push(p.x-site.x,y-site.floor,p.z-site.z)
           kind.push(dug,rock,up.y,deep)
-          grounds.push(up.x,up.y,up.z,T.MathUtils.smoothstep(radius,.3,GROUND_FROM))
+          grounds.push(up.x,up.y,up.z,T.MathUtils.smoothstep(radius,.42,.56))
           if (!j) continue
           const b = row+i, c = row+(i+1)%n
           if (previousCount === 1) indices.push(row-1,c,b)
@@ -157,7 +159,7 @@ export function buildMounds(top: T.Group, site: DrylandPlan, data: TerrainData, 
     return g
   }
   const pal = paletteFor(data.settings.look)
-  const material = earth(look,new T.Color(pal.groundDark).lerp(new T.Color(pal.groundLight),.5))
+  const material = earth(look,new T.Color(pal.groundDark).lerp(new T.Color(pal.groundLight),.5),data.settings.look === LOOK_BADLANDS)
   const meshes = [40,26,14].map((sides,level) => {
     const mesh = new T.Mesh(bank(sides),material)
     mesh.name = 'Burrow town, '+['near','middle','far'][level]
