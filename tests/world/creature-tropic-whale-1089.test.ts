@@ -14,7 +14,11 @@ import { slotsOf } from './skinSlots'
 it('keeps the whale recognisable when a visitor returns at night', () => {
   const masks = [1089, 1089, 1090].map(seed => whaleMask(seed, 'adult'))
   masks.push(whaleMask(1089, 'calf'))
-  const [first, again, other, calf] = masks.map(mask => mask.image.data)
+  const [first, again, other, calf] = masks.map(mask => {
+    const pixels = mask.image.data
+    if (!pixels) throw Error('Missing whale constellation')
+    return pixels
+  })
   expect(first.every((v, i) => v === again[i])).toBe(true)
   expect(first.some((v, i) => v !== other[i])).toBe(true)
   expect(calf.some(v => v > 0)).toBe(true)
