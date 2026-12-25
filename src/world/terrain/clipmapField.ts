@@ -8,6 +8,7 @@ import type { GroundNode } from './material'
 import { MORPH_START, MORPH_END } from './clipmapGrid'
 import { curveInverseRadius, limbEaseUniform } from '../curve'
 import { AO_LEAST, CAVITY_UNPACK, type CavityField, cachedCavitySteps, cachedShade, packCavity, shadeSteps } from './cavity'
+import { wideSkyOn } from '../weather/skyReach'
 import { CANOPY_SCALE, ROAD_STEPS, bakeCanopyCover, packRoadCanopy } from './canopyCover'
 import { MICRO_FLAG, MICRO_HEIGHT, MICRO_FADE_START, reliefExclusions, reliefProfile, reliefHarmonics } from './clipmapMicro'
 import { insetSinkLevels } from './terrainInsets'
@@ -346,7 +347,8 @@ export class ClipmapField {
     const cavity = this.cavity.value > 0.5 || this._cavityPending, holes = this.holes.value > 0.5
     bakeCanopyCover(data)
     yield
-    if (cavity) { yield* cachedCavitySteps(data); yield; yield* shadeSteps(data) }
+    if (cavity) { yield* cachedCavitySteps(data); yield }
+    if (cavity || wideSkyOn()) yield* shadeSteps(data)
     this.ready = { data, cavity, holes, packed: yield* packSteps(data, cavity, holes) }
   }
 
