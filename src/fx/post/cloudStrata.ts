@@ -286,11 +286,6 @@ return vec3<f32>(nc+ex,1.0,ex);
 return vec3<f32>(nc,0.0,0.0);
 }`)
 
-const cloudBounceF16 = wgslFn(`
-fn cloudBounceF16(b:vec3<f32>,lo:f32,rh:f32,dY:f32)->vec3<f32>{
-return b*(f32(f16(lo)*f16(lo)*(1.0h-min(f16(rh),1.0h)*0.25h))*(0.65+clamp(0.5-dY*0.5,0.0,1.0)*0.35));
-}`)
-
 const cloudAtlasDirectLook3F16 = wgslFn(`
 fn cloudAtlasDirectLook3F16(
 tauIn:f32,rhoIn:f32,crevasseIn:f32,lowerIn:f32,powderIn:f32,backlitIn:f32,
@@ -1472,7 +1467,7 @@ export function cloudVolumeStrata(
               const baseIllum = ambient.add(directLight).mul(albedo).add(starAdd)
               const illumination = (look3
                 ? (useF16
-                  ? baseIllum.add(cloudBounceF16({ b: bounce, lo: lower, rh: rho, dY: direction.y }))
+                  ? baseIllum.add(bounce.mul(lower.mul(lower)))
                   : baseIllum.add(bounceTerm.mul(lower.mul(lower)).mul(float(1).sub(rho.min(1).mul(0.25)))))
                 : baseIllum).toVar()
               const alpha = float(1).sub(exp(rho.mul(stepHere).mul(-EXTINCTION))).toVar()

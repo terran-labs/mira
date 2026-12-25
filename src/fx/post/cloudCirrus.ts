@@ -67,11 +67,6 @@ else if(oY>=lo&&oY<=hi){e=st;}
 return vec4<f32>(s,min(max(0.0,e-s-g),5400.0),gs,g);
 }`)
 
-const cirrusMidUvWgsl = wgslFn(`
-fn cirrusMidUvWgsl(oXZ:vec2<f32>,dXZ:vec2<f32>,h:vec4<f32>,iT:f32)->vec2<f32>{
-return (oXZ+dXZ*(h.x+h.y*0.5))*iT+vec2<f32>(f32(${0.5 - CIRRUS_NEAR}),0.5);
-}`)
-
 const cirrusBlendWgsl = wgslFn(`
 fn cirrusBlendWgsl(o:vec4<f32>,rad:vec3<f32>,tr:f32,vis:f32,oY:f32,lo:f32)->vec4<f32>{
 let rA=1.0-tr;let cA=min(rA*vis,f32(${CIRRUS_OPACITY_CAP}));
@@ -95,6 +90,7 @@ return vec3<f32>(ph,mW*mC*farF,cW*cC*farF);
 /** Compact f16 volumetric altostratus + cirrus step opacity + radiance accumulator for mobile WebGPU f16. */
 const cirrusStepEvalF16 = wgslFn(`
 fn cirrusStepEvalF16(sh:vec4<f32>,uIn:f32,pr:vec3<f32>,sD:f32,d:f32,tr:f32,fl:vec3<f32>,sA:vec3<f32>)->vec4<f32>{
+if(uIn<=0.0||uIn>=1.0||d<=f32(${CIRRUS_NEAR_FADE_START})){return vec4<f32>(0.0,0.0,0.0,tr);}
 let nf=clamp((d-f32(${CIRRUS_NEAR_FADE_START}))/f32(${CIRRUS_NEAR_FADE_END - CIRRUS_NEAR_FADE_START}),0.0,1.0);
 let u=f16(uIn);var dn:f16=0.0h;
 if(pr.y>0.002&&u<0.62h){
@@ -119,8 +115,8 @@ fn cirrusGeoCurlWgsl(org:vec3<f32>,dir:vec3<f32>,d:f32,ce:vec3<f32>,R:f32,iR:f32
 let pt=org+dir*d;var p=pt.xz;var al=pt.y;
 if(iR>0.0){let r=pt-ce;let r2=max(dot(r,r),1e-8);let il=inverseSqrt(r2);let n=r*il;let s2=dot(n.xz,n.xz);
 p=org.xz+n.xz*(min(1.0+s2*(0.16666667+s2*0.075),1.32)*R);al=r2*il-R;}
-let u=(al-sl.x)*sl.z;
-return vec4<f32>(p.x*geo.z*0.55+geo.x,u*0.35+ev*0.005,p.y*geo.z*0.55+geo.y,u);
+let u=(al-sl.x)*sl.z;let hi=step(0.32,u);
+return vec4<f32>(p.x*geo.z*mix(0.75,0.34,hi)+geo.x,u*0.35+ev*0.005+mix(0.17,0.53,hi),p.y*geo.z*mix(0.52,1.18,hi)+geo.y,u);
 }`)
 
 /** Compact WGSL spherical geodesic point + altitude + far-side fade helper for desktop cirrus march. */
@@ -131,13 +127,6 @@ let r=pt-ce;let r2=max(dot(r,r),1e-8);let il=inverseSqrt(r2);
 let n=r*il;let s2=dot(n.xz,n.xz);let f=min(1.0+s2*(0.16666667+s2*0.075),1.32);
 let p=oXZ+n.xz*(f*R);let t=clamp((n.y-f32(${CIRRUS_FAR_COS_TO}))/f32(${CIRRUS_FAR_COS_FROM - CIRRUS_FAR_COS_TO}),0.0,1.0);
 return vec4<f32>(p.x,p.y,r2*il-R,t*t*(3.0-2.0*t));
-}`)
-
-/** Compact WGSL curl-warped cirrus UVW computation for mobile f16 single-sample step. */
-const cirrusStepUvwWgsl = wgslFn(`
-fn cirrusStepUvwWgsl(gu:vec4<f32>,dC:vec2<f32>,cRgb:vec3<f32>,cS:f32)->vec3<f32>{
-let cv=cRgb*2.0-1.0;let hi=step(0.32,gu.w);let ca=cS*mix(1.0,1.5,hi);
-return vec3<f32>((gu.x-dC.x)*1.8181818*mix(0.75,0.34,hi)+dC.x+cv.x*ca,gu.y+mix(0.17,0.53,hi)+cv.y*(cS*0.42),(gu.z-dC.y)*1.8181818*mix(0.52,1.18,hi)+dC.y+cv.z*ca);
 }`)
 
 export interface CirrusSlabBounds {
@@ -359,7 +348,7 @@ export function createVolumetricCirrus(deps: {
     }) as N).toVar()
     If(hit.y.greaterThan(1), () => {
       const stepDist = hit.y.mul(invSteps).toVar()
-      const w0 = deps.weatherNode.sample(cirrusMidUvWgsl({ oXZ: origin.xz, dXZ: direction.xz, h: hit, iT: uGeo.w })).level(float(0))
+      const w0 = deps.weatherNode.sample(origin.xz.add(direction.xz.mul(hit.x)).mul(uGeo.w).add(vec2(0.5 - CIRRUS_NEAR, 0.5))).level(float(0))
       const prep = (cirrusPrepF16({
         cosA: dot(direction, uDir), w: w0, mW: uAmp.x, cW: uAmp.y, outW: uAmp.z, farF: float(1), gGlow: uAmp.w,
       }) as N).toVar()
@@ -372,15 +361,13 @@ export function createVolumetricCirrus(deps: {
           org: origin, dir: direction, d, ce: deps.centre, R: deps.radius, iR: deps.invR,
           sl: uSlab, geo: uGeo, ev: deps.evolve,
         }) as N).toVar()
-        If(d.greaterThan(CIRRUS_NEAR_FADE_START).and(gu.w.greaterThan(0)).and(gu.w.lessThan(1)), () => {
-          const cRgb = deps.curlNode.sample(gu.xyz).level(float(0)).rgb
-          const sh = deps.shapeNode.sample(cirrusStepUvwWgsl({ gu, dC: uGeo.xy, cRgb, cS: uSlab.w })).level(float(0))
-          const stepRes = (cirrusStepEvalF16({
-            sh, uIn: gu.w, pr: prep, sD: stepDist, d, tr: trans, fl: uFillAlb, sA: uSunAlb,
-          }) as N).toVar()
-          radAcc.addAssign(stepRes.xyz)
-          trans.assign(stepRes.w)
-        })
+        const cVec = deps.curlNode.sample(gu.xyz.mul(0.55)).level(float(0)).rgb.mul(2).sub(1)
+        const sh = deps.shapeNode.sample(gu.xyz.add(cVec.mul(uSlab.w))).level(float(0))
+        const stepRes = (cirrusStepEvalF16({
+          sh, uIn: gu.w, pr: prep, sD: stepDist, d, tr: trans, fl: uFillAlb, sA: uSunAlb,
+        }) as N).toVar()
+        radAcc.addAssign(stepRes.xyz)
+        trans.assign(stepRes.w)
       })
       out.assign(cirrusBlendWgsl({ o: out, rad: radAcc, tr: trans, vis: seenFrom, oY: origin.y, lo: uSlab.x }))
     })
@@ -540,8 +527,8 @@ export function createVolumetricCirrus(deps: {
                   org: origin, dir: direction, d, ce: deps.centre, R: deps.radius, iR: deps.invR,
                   sl: uSlab, geo: uGeo, ev: deps.evolve,
                 }) as N).toVar()
-                const cRgb = deps.curlNode.sample(gu.xyz).level(float(0)).rgb
-                const sh = deps.shapeNode.sample(cirrusStepUvwWgsl({ gu, dC: uGeo.xy, cRgb, cS: curlScale })).level(float(0))
+                const cVec = deps.curlNode.sample(gu.xyz.mul(0.55)).level(float(0)).rgb.mul(2).sub(1)
+                const sh = deps.shapeNode.sample(gu.xyz.add(cVec.mul(curlScale))).level(float(0))
                 const stepRes = (cirrusStepEvalF16({
                   sh, uIn: u, pr: vec3(float(1), midAmp, cirAmp), sD: stepDist, d, tr: trans,
                   fl: baseAmb.mul(deps.albedo), sA: directCol.mul(deps.albedo),
