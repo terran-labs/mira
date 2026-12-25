@@ -11,7 +11,9 @@
  *    occlusion, the night's starlight key and the fog (terminatorNodes.ts), the cave rock's
  *    sunlight bounced in through the mouth (rockMaterial.ts), and hand-lit reflected or scattered
  *    light (water glint, spray, mist, smoke and dust). Anything that glows (crystals, magma, glowing
- *    life, headlights, lamps) never reads it, so it stays the light inside a dark cave.
+ *    life, headlights, lamps) never reads it, so it stays the light inside a dark cave. That
+ *    includes what the sky light itself hands on: three multiplies a basic material's own colour by
+ *    the occlusion, and plasma bolts deep in a cave had about a third of their light (#1138).
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
@@ -27,11 +29,15 @@ import { sealSeam } from '../../src/world/terrain/sampler'
 import { centreline, chamberCentreS, floorAt, hasChamber, toWorld } from '../../src/world/terrain/caves/cavernShape'
 import { cavernRoofAt } from '../../src/world/terrain/caves/cavernVolume'
 import { buildAccessGrids, skyAccess, skyAccessAt } from '../../src/world/terrain/caves/skyAccess'
-import { setSkyAccessGrids, skyAccessHere } from '../../src/world/terrain/caves/skyAccessNodes'
+import { caveSkyAccess, setSkyAccessGrids, skyAccessHere } from '../../src/world/terrain/caves/skyAccessNodes'
 import { postToneMap } from '../../src/fx/post/params'
 import { caveFalloff, caveFloor, caveMinimum, caveMinimumShown, exposedForShown, gridDistanceAt, shownFor, type AccessGrid } from '../../src/world/terrain/caves/skyAccessParams'
 import { BIOME_LOOKS, LOOKS, gradeFor, type Look } from '../../src/fx/post/looks'
 import { caveToHeadlights } from '../../src/world/headlightDaylight'
+import { TerminatorSkyLight } from '../../src/world/sky/terminatorNodes'
+import { createLavaMaterial } from '../../src/fx/material'
+import * as THREE from 'three/webgpu'
+import { positionWorld, vec3 } from 'three/tsl'
 
 afterEach(() => { applyPlanet('volcanic', 1, { nameSeed: 0 }); params.set(terrainCaves.def.id, terrainCaves.def.default) })
 
@@ -178,7 +184,40 @@ describe('sky access in real caves', () => {
   }
 })
 
+/** The fragment shader a material is really drawn with under one sky light. */
+function shaderUnder(sky: THREE.Light, material: THREE.Material, Builder: typeof THREE.WGSLNodeBuilder | typeof THREE.GLSLNodeBuilder): string {
+  const renderer = new THREE.WebGPURenderer({ canvas: {} as HTMLCanvasElement })
+  Object.assign(renderer, { _bindings: undefined }); Object.assign(renderer.backend, { renderer })
+  renderer.hasFeature = () => false
+  ;(renderer as unknown as { hasCompatibility: () => boolean }).hasCompatibility = () => false
+  const scene = new THREE.Scene(), mesh = new THREE.Mesh(new THREE.PlaneGeometry(), material)
+  scene.add(mesh, sky)
+  const b = new Builder(mesh, renderer) as unknown as { scene: THREE.Scene; camera: THREE.Camera; lightsNode: THREE.LightsNode; build(): void; fragmentShader: string }
+  b.scene = scene; b.camera = new THREE.PerspectiveCamera(); b.lightsNode = new THREE.LightsNode().setLights([sky])
+  b.build()
+  return b.fragmentShader
+}
+
 describe('emissive output keeps its light', () => {
+  it('is not darkened by the sky light, which darkens lit surfaces once (#1138)', () => {
+    const lookups = (shader: string) => (shader.match(/textureSampleLevel|textureLod/g) ?? []).length
+    const basic = (o = {}) => new THREE.MeshBasicNodeMaterial({ fog: false, ...o })
+    const byHand = basic({ transparent: true })
+    byHand.colorNode = vec3(1).mul(caveSkyAccess(positionWorld))
+    for (const Builder of [THREE.WGSLNodeBuilder, THREE.GLSLNodeBuilder]) {
+      // The lookups our sky light adds to a material's shader, over three's own.
+      const added = (material: THREE.Material) =>
+        lookups(shaderUnder(new TerminatorSkyLight(0xffffff, 0xffffff, 1), material, Builder)) - lookups(shaderUnder(new THREE.HemisphereLight(), material, Builder))
+      expect(added(basic()), 'opaque light').toBe(0)
+      expect(added(basic({ transparent: true, blending: THREE.AdditiveBlending })), 'see-through light').toBe(0)
+      expect(added(new THREE.MeshBasicMaterial({ fog: false })), 'light in a plain material').toBe(0)
+      expect(added(createLavaMaterial().material), 'lava').toBe(0)
+      // Spray and mist darken themselves; the sky light on top made it twice.
+      expect(added(byHand), 'darkened by hand').toBe(0)
+      expect(added(new THREE.MeshStandardNodeMaterial({ fog: false })), 'lit surface').toBeGreaterThan(0)
+    }
+  })
+
   it('reads sky access only in the sky light, the starlight key, the fog and the rock bounce fill', () => {
     const root = join(__dirname, '../../src')
     const users: string[] = []
