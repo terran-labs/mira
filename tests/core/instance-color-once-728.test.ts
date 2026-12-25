@@ -31,8 +31,6 @@ import { buildStages } from '../lib/shaderScope'
 const READS_INSTANCE_COLOR = [
   // Reads it inside emissiveNode only, which nothing multiplies by it.
   'world/terrain/caves/cavernCrystals.ts',
-  // Reads it for the light only: a plant with a tint of 1 or more has an open seam (#1117).
-  'world/terrain/biomeFlora/biomeFloraMaterial.ts',
 ]
 
 function compileFragmentWgsl(mesh: T.Mesh): string {

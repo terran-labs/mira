@@ -35,6 +35,7 @@ const fernTo = (uniform(1e9) as any).onObjectUpdate(({ object }: { object?: THRE
 export function groveFernMaterial(): THREE.MeshStandardNodeMaterial {
   const material = new THREE.MeshStandardNodeMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 1, metalness: 0 })
   material.name = 'Grove ferns'
+  material.userData.foliage = true
   useSubsurfaceLighting(material, float(1), LEAF_TINT, false)
   useRoughEnvironment(material)
   if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'fx'

@@ -29,7 +29,7 @@ import {
 import type { Node } from 'three/webgpu'
 import { ARCHIPELAGO_LOOK } from '../../../../shared/water/surfBreaks'
 import { applyCurve } from '../../curve'
-import { BARK_FADE, BarkMaterial, lightBarkAtNight, plantIndirectSpecular } from '../barkGround'
+import { BARK_FADE, BarkMaterial, barkForm, fillBarkToGround, lightBarkAtNight, plantIndirectSpecular } from '../barkGround'
 import { stationaryHistory } from '../chainSlots'
 import { ditherThreshold } from '../conifers/coniferImpostor'
 import { SubsurfaceLighting, subsurfaceU } from '../surfaceLook'
@@ -134,6 +134,7 @@ class TropicBotanicalLighting extends SubsurfaceLighting {
     ;(reflectedLight.indirectDiffuse as any).addAssign(
       (irradiance as any).mul(diffuseColor.rgb).mul(lift).mul(leaf),
     )
+    if (this.barkNight) fillBarkToGround(builder, leaf.oneMinus(), barkForm)
   }
 }
 
@@ -151,6 +152,7 @@ export function createTropicLandMaterial(atlas: THREE.Texture, mobile: boolean):
     alphaTest: TROPIC_ALPHA_CUTOFF,
   })
   material.name = 'Tropic canopy flora'
+  material.userData.foliage = true
   material.alphaToCoverage = true
   if (mobile) material.userData.leanFog = 'fx'
 
@@ -230,6 +232,7 @@ export function createTropicLagoonMaterial(atlas: THREE.Texture, mobile: boolean
     alphaTest: TROPIC_ALPHA_CUTOFF,
   })
   material.name = 'Tropic lagoon flora'
+  material.userData.foliage = true
   material.alphaToCoverage = true
   if (mobile) material.userData.leanFog = 'fx'
 

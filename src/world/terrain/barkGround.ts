@@ -5,7 +5,7 @@
  * the surrounding terrain environment. I love it when vegetation glows, but I don't love it when
  * the bark of glowing trees fails to match the terrain they are planted in."
  *
- * Two things kept a trunk apart from its ground, and both are put right here for every world:
+ * Three things kept a trunk apart from its ground, and all are put right here for every world:
  *
  *  - Its colour was picked for the plant. Bark now takes its ground's colour from the root up,
  *    all of it at the foot and a share of it to the top, and keeps its own ribs and rings as
@@ -13,14 +13,17 @@
  *  - Its far side went black at night. The night has one low light that casts no shadow, and a dim
  *    fill (starlightNight.ts), and an upright surface turned from the light had only the fill, an
  *    eighth of what level ground has. `lightBarkAtNight` gives it the level ground's own share.
+ *  - The ground never goes black at night (#715), and is lifted more than what stands on it (#1156), so on a
+ *    dark world a trunk of the ground's own colour stood at half its tone. `fillBarkToGround` ends that.
  *
  * The first metre or so of a trunk will be the exact ground under it, read per vertex, once #1067
  * lands. This is the rest of the trunk, so it takes the ground's mean colour, which costs nothing
  * to look up. A `BarkMaterial` can be rooted as well: the root's mix is laid over this one.
  */
 import * as T from 'three/webgpu'
-import { diffuseColor, diffuseContribution, mix, normalView, positionGeometry, positionWorld, renderGroup, smoothstep, uniform, varying, vec3, vec4 } from 'three/tsl'
+import { If, diffuseColor, diffuseContribution, mix, normalView, positionGeometry, positionWorld, property, renderGroup, smoothstep, uniform, varying, vec3, vec4 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
+import { outdoorMinimum } from './alpineCliffs/surface'
 import { seaLevel } from '../seaLevel'
 import { paletteFor } from './palettes'
 
@@ -58,13 +61,27 @@ export const barkNightWrap = (nl: N): N => {
   return over.mul(over).add(BARK_SHADE_EASE ** 2).sqrt().add(nl).add(shade).mul(0.5).sub(nl.max(0))
 }
 
-/** Light bark's far side, from inside a lighting model's `direct`. `night` is 0 by day and on anything that is not bark. */
+/** Light the far side, from inside a lighting model's `direct`. `night` is 0 by day, 1 on bark, and less on petals and leaves that take a part of it. */
 export function lightBarkAtNight(input: N, night: N): void {
   // The sky's one light only: a headlight must not reach round a trunk.
   if (!input.lightNode?.light?.isDirectionalLight) return
   input.reflectedLight.directDiffuse.addAssign(
     barkNightWrap(normalView.dot(input.lightDirection)).mul(night).mul(input.lightColor).mul(diffuseColor.rgb).mul(1 / Math.PI),
   )
+}
+
+/**
+ * Bark shows at least what bare ground of its colour would on the same face (`outdoorMinimum`), so a trunk is never the
+ * dark thing on a pale floor. Call it when every light is in: it fills up what is missing and adds nothing where
+ * there is enough. What glows is added after this. By day it does nothing. `wood` is 1 on bark, and `form` its own
+ * ribs and rings round 1 (`barkForm`), or a trunk held up by this would be one flat tone.
+ */
+export function fillBarkToGround(builder: T.NodeBuilder, wood: N, form: N): void {
+  const { directDiffuse, indirectDiffuse } = (builder as N).context.reflectedLight
+  If(wood.greaterThan(0), () => {
+    const shown = directDiffuse.add(indirectDiffuse).dot(vec3(0.2126, 0.7152, 0.0722))
+    indirectDiffuse.addAssign(outdoorMinimum(normalView, diffuseColor.rgb, shown.div(form)).floor.mul(form).mul(wood))
+  })
 }
 
 /**
@@ -79,14 +96,18 @@ export function plantIndirectSpecular(model: T.PhysicalLightingModel, builder: T
   reflectedLight.indirectDiffuse.addAssign(diffuseContribution.mul(single.add(multi).oneMinus()).mul(sky))
 }
 
-/** The standard lighting for a plant, with bark's far side lit at night as above. By day it adds nothing. */
+/** The standard lighting for a plant, with bark lit at night as above. By day it adds nothing. */
 export class NightBarkLighting extends T.PhysicalLightingModel {
-  constructor(private readonly night: N) { super() }
+  constructor(private readonly night: N, private readonly wood: N, private readonly form: N) { super() }
   override direct(input: N, builder: T.NodeBuilder): void {
     super.direct(input, builder)
     lightBarkAtNight(input, this.night)
   }
   override indirectSpecular(builder: T.NodeBuilder): void { plantIndirectSpecular(this, builder) }
+  override indirect(builder: T.NodeBuilder): void {
+    super.indirect(builder)
+    if (this.wood) fillBarkToGround(builder, this.wood, this.form)
+  }
 }
 
 // ---------------------------------------------------------------------------------------
@@ -107,6 +128,9 @@ const SAND = 0.9
 const SAND_LOW = 1.4
 const SAND_HIGH = 11
 
+/** Bark's own light and dark places, round 1: its ribs and rings, whatever colour it takes. Only a `BarkMaterial` sets it, with its colour. */
+export const barkForm: N = property('float', 'BarkForm')
+
 /** Bark at this height up its plant, as the root's blend leaves it: 1 is all ground, `top` what is left of it above. In metres. */
 export const barkGroundShare = (up: N, top = BARK_TOP, fade: N = BARK_FADE): N => smoothstep(0, fade, up).mul(top - 1).add(1)
 
@@ -125,7 +149,7 @@ const stateU = uniform(state).setGroup(renderGroup).onRenderUpdate(() => state.s
 export class BarkMaterial extends T.MeshStandardNodeMaterial {
   /** Per vertex: the colour of the ground it stands in, and how much of that its bark takes. */
   private barkGround: N = null
-  /** How much of its far side a point has lit: 0 by day, and always on leaves. */
+  /** How much of its far side a point has lit: 0 by day, all of it on bark, and a part on petals and leaves. */
   private barkNight: N = null
 
   /**
@@ -148,11 +172,12 @@ export class BarkMaterial extends T.MeshStandardNodeMaterial {
     super.setupDiffuseColor(builder)
     if (!this.barkGround) return
     // Its own light and dark places, drawn in the ground's colour.
-    const form = diffuseColor.g.sqrt().mul(1.3).add(0.5)
-    ;(diffuseColor as N).rgb.assign(mix(diffuseColor.rgb, this.barkGround.rgb.mul(form), this.barkGround.a))
+    barkForm.assign(diffuseColor.g.sqrt().mul(1.3).add(0.5))
+    ;(diffuseColor as N).rgb.assign(mix(diffuseColor.rgb, this.barkGround.rgb.mul(barkForm), this.barkGround.a))
   }
 
   override setupLightingModel(): T.PhysicalLightingModel {
-    return new NightBarkLighting(this.barkNight)
+    // All bark takes some of its ground's colour, and nothing else does: that says what is wood.
+    return new NightBarkLighting(this.barkNight, this.barkGround && this.barkGround.a.mul(8).min(1), barkForm)
   }
 }

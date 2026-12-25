@@ -11,6 +11,7 @@ import { usePlantIrradiance } from '../vegBlend'
 export function desertSurface(atlas: T.Texture, mobile: boolean) {
   const daylight = uniform(1)
   const mat = new BarkMaterial({ vertexColors: true, side: T.DoubleSide, alphaTest: .5 })
+  mat.userData.foliage = true
   const detail = texture(atlas, uv())
   const sap = attribute('sap', 'vec4')
   // The mesh marks bark -1, and a cactus's body -.5 above its foot: that keeps its green. Leaves are thin and a cactus
