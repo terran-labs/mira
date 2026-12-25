@@ -56,7 +56,7 @@ const read = async () => {
     sea: s.params.get('world.lavaAltitude')?.value ?? 0,
     radius: s.params.get('water.skyFloorRadius')?.value,
     stones: s.skyFloor.floor.placed.map(p => ({ id: p.id, kind: p.kind, x: +p.x.toFixed(2), z: +p.z.toFixed(2), radius: +p.radius.toFixed(2), glow: +p.glow.toFixed(2), pixel: site && pixel(drawn(new V(at.x + p.x, site.y + p.radius * 0.6, at.z + p.z))) })),
-    drawn: { stones: s.skyFloor.floor.stones.reduce((sum, m) => sum + m.count, 0), chart: s.skyFloor.floor.near.count, contacts: s.skyFloor.floor.contact.count, near: s.skyFloor.floor.near.visible, visible: s.skyFloor.floor.group.visible },
+    drawn: { stones: s.skyFloor.floor.stones.reduce((sum, m) => sum + m.count, 0), chart: s.skyFloor.floor.near.count, contactCorners: s.skyFloor.floor.contact.geometry.drawRange.count, near: s.skyFloor.floor.near.visible, visible: s.skyFloor.floor.group.visible },
     sky: [...sky].map(b => ({ id: b.id, kind: b.kind, direction: b.direction.map(v => +v.toFixed(4)), pixel: pixel(new V(...b.direction).multiplyScalar(1000).add(camera.position)) })),
   }
 }

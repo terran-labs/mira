@@ -1,11 +1,11 @@
 /**
  * The whales' sky floor (issue #1089): what is drawn.
  *
- * Five instanced draws at a time. The marker stones (one draw to each of their three outlines, one
- * material) are placed every frame from the ephemeris while the camera is near, each with a dark
- * contact on the sand under it (one draw). The fixed coral chart is placed once per
- * world, in a near shape and a far one, switched by distance (discrete levels of detail,
- * docs/PERFORMANCE-STANDARDS.md), in the reef's own coral material.
+ * Five draws at a time, four of them instanced. The marker stones (one draw to each of their three
+ * outlines, one material) are placed every frame from the ephemeris while the camera is near, each
+ * with a dark contact laid along the sand under it (one draw for them all). The fixed coral chart
+ * is placed once per world, in a near shape and a far one, switched by distance (discrete levels of
+ * detail, docs/PERFORMANCE-STANDARDS.md), in the reef's own coral material.
  *
  * The stones and coral are opaque, so they are drawn before the water and take the surface's
  * refraction, tint and depth absorption like the bed they lie on. The contact is transparent and
@@ -31,7 +31,7 @@ import { nightBloomNode, nightVisNode } from '../../terrain/bioGlow'
 import { useAdaptiveRoughEnvironment } from '../../terrain/vegBlend'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import { BELOW_HORIZON_SHELF, chartKnobs, mulberry } from './layout'
-import { CORAL_RADIUS, STONE_OUTLINES, contactGeometry, coralGeometry, stoneGeometry } from './shape'
+import { CONTACT_CORNERS, CORAL_RADIUS, STONE_OUTLINES, contactGeometry, coralGeometry, drapeContact, stoneGeometry } from './shape'
 import type { SkyFloorSite } from './site'
 import { CROWN_FROM, MAX_STONES, stonesAt, type Stone } from './stones'
 
@@ -66,8 +66,6 @@ const POLYPS = { cells: 12, fine: 23, least: 0.13, spread: 0.17, core: 2.8, fine
 const OUTLINE_OF: Readonly<Record<string, number>> = { sun: 0, volcanic: 2, alpine: 1, desert: 2, swamp: 0, ice: 0, ares: 1, moon: 2 }
 const outlineOf = (s: Stone): number => s.kind === 'home' ? 1 : OUTLINE_OF[s.id] ?? 0
 
-const UP = new THREE.Vector3(0, 1, 0)
-
 export interface SkyFloorWorld {
   seed: number
   size: number
@@ -81,7 +79,7 @@ export class SkyFloor {
   readonly group = new THREE.Group()
   /** The marker stones, a batch to each outline (shape.ts). */
   readonly stones: THREE.InstancedMesh[] = []
-  readonly contact: THREE.InstancedMesh
+  readonly contact: THREE.Mesh
   readonly near: THREE.InstancedMesh
   readonly far: THREE.InstancedMesh
   /** The stones as last placed, for anything that wants to stand at one (a carrier, a lesson). */
@@ -128,8 +126,12 @@ export class SkyFloor {
       for (let i = 0; i < p.count; i += 7) hull.push(p.getX(i), p.getY(i), p.getZ(i))
       this.hull.push(new Float32Array(hull))
     }
-    this.contact = mesh(contactGeometry(), this.contactMaterial, MAX_STONES, 'sky-floor-contact')
-    this.contact.instanceMatrix.setUsage(THREE.StreamDrawUsage)
+    this.contact = new THREE.Mesh(contactGeometry(MAX_STONES), this.contactMaterial)
+    this.contact.name = 'sky-floor-contact'
+    this.contact.frustumCulled = false
+    freezeMatrix(this.contact)
+    this.group.add(this.contact)
+    this.contactAt.setUsage(THREE.StreamDrawUsage)
     registerAcrossWater(this.contact, 'below')
     // The chart's two shapes share one set of matrices.
     this.near = mesh(coralGeometry(false), this.coralMaterial, KNOB_CAPACITY, 'sky-floor-chart-near')
@@ -213,7 +215,7 @@ export class SkyFloor {
   /** The dark where a stone meets the sand: the light it keeps off the bed close to its foot. */
   private buildContactMaterial(): THREE.MeshBasicNodeMaterial {
     const material = new THREE.MeshBasicNodeMaterial({ name: 'Sky floor contact', color: 0x000000, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
-    const out: N = (positionGeometry as N).xz.length()
+    const out: N = attribute('floorShade', 'float')
     const fall: N = float(1).sub(smoothstep(1 / CONTACT.reach, 1, out))
     material.opacityNode = fall.mul(fall).mul(CONTACT.dark)
     applyCurve(material)
@@ -221,8 +223,8 @@ export class SkyFloor {
   }
 
   /** Every batch, holding at least one instance, for the covered warm up: the group is hidden until the camera is near. */
-  warmMeshes(): THREE.InstancedMesh[] {
-    const all = [...this.stones, this.contact, this.near, this.far]
+  warmMeshes(): THREE.Mesh[] {
+    const all = [...this.stones, this.near, this.far]
     this.m.makeScale(0, 0, 0)
     for (const batch of all) {
       if (batch.count > 0) continue
@@ -230,7 +232,9 @@ export class SkyFloor {
       batch.instanceMatrix.needsUpdate = true
       batch.count = 1
     }
-    return all
+    const contact = this.contact.geometry
+    if (contact.drawRange.count === 0) contact.setDrawRange(0, CONTACT_CORNERS)
+    return [...all, this.contact]
   }
 
   /** Lay the floor at a site of a world, or take it up with null. */
@@ -240,7 +244,7 @@ export class SkyFloor {
     this.radius = radius
     this.detail = -1
     for (const batch of this.stones) batch.count = 0
-    this.contact.count = 0
+    this.contact.geometry.setDrawRange(0, 0)
     this.near.count = 0
     this.far.count = 0
     this.placed.length = 0
@@ -250,6 +254,8 @@ export class SkyFloor {
     this.group.updateMatrixWorld(true)
     markStaticCurveTree(this.group)
   }
+
+  private get contactAt(): THREE.BufferAttribute { return this.contact.geometry.getAttribute('position') as THREE.BufferAttribute }
 
   /** How far the floor reaches from its centre: the horizon ring and the shelf outside it. */
   static reach(radius: number): number { return radius * (1 + BELOW_HORIZON_SHELF) + 3 }
@@ -298,12 +304,13 @@ export class SkyFloor {
     const scale = skyFloorStoneScale.value
     const n = Math.min(stones.length, MAX_STONES)
     for (const batch of this.stones) batch.count = 0
+    const contactAt = this.contactAt, bedAt = (x: number, z: number): number => world.heightAt(site.x + x, site.z + z)
     for (let i = 0; i < n; i++) {
       const st = stones[i]
       const r = st.radius * scale
       const flat = st.kind === 'home' ? 0.5 : 1
       const which = outlineOf(st), batch = this.stones[which], slot = batch.count++
-      const wx = site.x + st.x, wz = site.z + st.z, bed = world.heightAt(wx, wz)
+      const bed = bedAt(st.x, st.z)
       // Rolled, not slid: its turn is its distance travelled over its radius, on each axis.
       if (st.kind === 'home') this.q.identity()
       else {
@@ -322,13 +329,10 @@ export class SkyFloor {
       e[13] = bed - low - (high - low) * STONE_SUNK
       batch.setMatrixAt(slot, this.m)
       this.stoneTint[which].setXYZW(slot, st.tint[0], st.tint[1], st.tint[2], st.glow)
-      // Its contact lies on the bed's own slope.
-      const slopeX = (world.heightAt(wx + 1, wz) - world.heightAt(wx - 1, wz)) / 2, slopeZ = (world.heightAt(wx, wz + 1) - world.heightAt(wx, wz - 1)) / 2
-      this.q.setFromUnitVectors(UP, this.s.set(-slopeX, 1, -slopeZ).normalize())
-      this.contact.setMatrixAt(i, this.m.compose(this.v.set(st.x, bed + 0.03, st.z), this.q, this.s.setScalar(r * CONTACT.reach)))
+      drapeContact(contactAt.array as Float32Array, i, st.x, st.z, r * CONTACT.reach, bedAt)
     }
-    this.contact.count = n
-    this.contact.instanceMatrix.needsUpdate = true
+    this.contact.geometry.setDrawRange(0, n * CONTACT_CORNERS)
+    contactAt.needsUpdate = true
     for (let k = 0; k < STONE_OUTLINES; k++) {
       this.stones[k].instanceMatrix.needsUpdate = true
       this.stoneTint[k].needsUpdate = true
@@ -338,7 +342,8 @@ export class SkyFloor {
   dispose(): void {
     this.group.parent?.remove(this.group)
     unregisterAcrossWater(this.contact)
-    for (const batch of [...this.stones, this.contact, this.near, this.far]) { batch.geometry.dispose(); batch.dispose() }
+    for (const batch of [...this.stones, this.near, this.far]) { batch.geometry.dispose(); batch.dispose() }
+    this.contact.geometry.dispose()
     this.stoneMaterial.dispose(); this.contactMaterial.dispose(); this.coralMaterial.dispose()
   }
 }

@@ -119,12 +119,76 @@ export function stoneGeometry(which: number): THREE.BufferGeometry {
   return g
 }
 
-/** The dark at a stone's foot: a flat disc of radius 1, its own shade left to the material. */
-export function contactGeometry(): THREE.BufferGeometry {
-  const g = new THREE.RingGeometry(0.001, 1, 28, 4)
-  g.rotateX(-Math.PI / 2)
+/** The rings of a contact patch, as shares of its radius: closest together where its edge fades. */
+const CONTACT_RINGS = [0.15, 0.35, 0.5, 0.62, 0.74, 0.87, 1] as const
+const CONTACT_TURNS = 32
+const CONTACT_POINTS = CONTACT_RINGS.length * CONTACT_TURNS
+/** Triangle corners in one stone's patch. */
+export const CONTACT_CORNERS = (CONTACT_RINGS.length - 1) * CONTACT_TURNS * 6
+/** How far the patch lies above level ground, metres. */
+const CONTACT_LIFT = 0.03
+
+/**
+ * The dark on the sand round each stone's foot, one patch to a stone in one shape: `floorShade` is
+ * a point's share of the way to the patch's edge. The points are laid by `drapeContact`.
+ */
+export function contactGeometry(stones: number): THREE.BufferGeometry {
+  const g = new THREE.BufferGeometry(), points = stones * CONTACT_POINTS
+  const shade = new Float32Array(points), up = new Float32Array(points * 3), index: number[] = []
+  for (let i = 0; i < points; i++) {
+    shade[i] = CONTACT_RINGS[Math.floor(i % CONTACT_POINTS / CONTACT_TURNS)]
+    up[i * 3 + 1] = 1
+  }
+  for (let s = 0; s < stones; s++) for (let ring = 0; ring + 1 < CONTACT_RINGS.length; ring++) for (let k = 0; k < CONTACT_TURNS; k++) {
+    const a = s * CONTACT_POINTS + ring * CONTACT_TURNS, next = (k + 1) % CONTACT_TURNS
+    const b = a + CONTACT_TURNS
+    index.push(a + k, a + next, b + k, b + k, a + next, b + next)
+  }
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(points * 3), 3))
+  g.setAttribute('normal', new THREE.BufferAttribute(up, 3))
+  g.setAttribute('floorShade', new THREE.BufferAttribute(shade, 1))
+  g.setIndex(index)
+  g.setDrawRange(0, 0)
   g.name = 'sky-floor-contact'
   return g
+}
+
+const raised = new Float32Array(CONTACT_POINTS)
+
+/**
+ * Lay one stone's contact on the bed: every point at the ground's own height. A flat patch, tilted
+ * to one slope, went into the sand wherever the bed bends under it and left a straight hard edge
+ * (seed 19, 25 December 2026). A ridge between two points would still come through the line that
+ * joins them, so where the ground turns down along any edge of the patch's triangles, a point is
+ * raised by half of the turn over that edge: what the ridge can stand above it. `x`, `z` are from
+ * the floor's centre.
+ */
+export function drapeContact(out: Float32Array, stone: number, x: number, z: number, radius: number, bed: (x: number, z: number) => number): void {
+  const first = stone * CONTACT_POINTS * 3 + 1, rings = CONTACT_RINGS.length, turns = CONTACT_TURNS
+  let low = Infinity, high = -Infinity
+  for (let ring = 0, i = first; ring < rings; ring++) for (let k = 0; k < turns; k++, i += 3) {
+    const a = k / turns * 2 * Math.PI, r = CONTACT_RINGS[ring] * radius
+    const px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r, h = bed(px, pz)
+    out[i - 1] = px; out[i] = h; out[i + 1] = pz
+    if (h < low) low = h
+    if (h > high) high = h
+  }
+  raised.fill(0)
+  if (high - low > 0.01) for (let ring = 0, at = 0; ring < rings; ring++) {
+    const inner = ring > 0 ? CONTACT_RINGS[ring] - CONTACT_RINGS[ring - 1] : 0, outer = ring + 1 < rings ? CONTACT_RINGS[ring + 1] - CONTACT_RINGS[ring] : 0
+    for (let k = 0; k < turns; k++, at++) {
+      const h = out[first + at * 3], next = k + 1 < turns ? 1 : 1 - turns, back = k > 0 ? -1 : turns - 1
+      let up = h - (out[first + (at + next) * 3] + out[first + (at + back) * 3]) / 2
+      if (inner > 0 && outer > 0) {
+        const half = Math.max(inner, outer) / 2
+        // Straight out, and along the triangles' slanted edges.
+        up = Math.max(up, ((h - out[first + (at - turns) * 3]) / inner + (h - out[first + (at + turns) * 3]) / outer) * half,
+          ((h - out[first + (at - turns + next) * 3]) / inner + (h - out[first + (at + turns + back) * 3]) / outer) * half)
+      }
+      if (up > 0) raised[at] = up
+    }
+  }
+  for (let i = 0; i < CONTACT_POINTS; i++) out[first + i * 3] += CONTACT_LIFT + raised[i]
 }
 
 /** Radius a coral head is built at, metres: the size of a real one, so its polyps are the reef's size (BenthicReef.ts, POLYP_DENSITY). */

@@ -1,5 +1,5 @@
 /**
- * The whales' sky floor (issue #1089). Two invariants.
+ * The whales' sky floor (issue #1089). Three invariants.
  *
  * The bug it catches: a floor that is mirrored, turned or scaled against the sky. Such a floor
  * looks finished by itself and is wrong the moment a diver looks up, which is the one thing the
@@ -13,6 +13,7 @@ import { surfaceSky } from '../../src/world/sky/ephemeris'
 import type { Vec3 } from '../../src/world/sky/skyMath'
 import { clearOfHome, floorObserver, stonesAt, type Stone } from '../../src/world/seabed/skyFloor/stones'
 import { findSkyFloorSite, hasSkyFloor } from '../../src/world/seabed/skyFloor/site'
+import { contactGeometry, drapeContact } from '../../src/world/seabed/skyFloor/shape'
 import { SkyFloor } from '../../src/world/seabed/skyFloor/SkyFloor'
 import { applyPlanet } from '../../src/world/planets'
 import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
@@ -82,4 +83,30 @@ it.each([3, 7, 17])('Tropic seed %i lays a sky floor on open sea bed', seed => {
     applyPlanet('volcanic', 1)
     snapSeaLevel()
   }
+})
+
+/**
+ * The bug it catches: the dark at a stone's foot cut off by a straight hard edge where the bed
+ * bends under it, as on seed 19 on 25 December 2026. Every part of the patch dark enough to see
+ * stays above the ground, wherever a ridge, a valley or the two together run under it.
+ */
+it('the dark at a stone\'s foot is never cut by the ground under it', () => {
+  const shape = contactGeometry(1), at = shape.getAttribute('position').array as Float32Array
+  const shade = shape.getAttribute('floorShade').array, index = shape.getIndex()!.array
+  let deepest = 0
+  for (const radius of [0.8, 3.3]) for (const bend of [-0.2, 0, 0.2]) for (let turn = 0; turn < 12; turn++) for (let off = -1; off <= 1; off += 0.125) {
+    const cx = Math.cos(turn * 0.27), cz = Math.sin(turn * 0.27)
+    const bed = (x: number, z: number) => 0.2 * x - 60 - bend * Math.abs(x * cx + z * cz - off * radius) - Math.abs(bend) * 0.4 * Math.abs(z * cx - x * cz)
+    drapeContact(at, 0, 0, 0, radius, bed)
+    for (let i = 0; i < index.length; i += 3) for (let e = 0; e < 3; e++) {
+      const a = index[i + e], b = index[i + (e + 1) % 3]
+      const out = (shade[a] + shade[b]) / 2
+      if (out < 0.3 || out > 0.92) continue // Under the stone, or too faint to show an edge.
+      for (const t of [0, 0.25, 0.5, 0.75]) {
+        const p = [0, 1, 2].map(k => at[a * 3 + k] * (1 - t) + at[b * 3 + k] * t)
+        deepest = Math.max(deepest, bed(p[0], p[2]) - p[1])
+      }
+    }
+  }
+  expect(deepest).toBeLessThanOrEqual(0)
 })
