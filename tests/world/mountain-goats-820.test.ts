@@ -8,7 +8,7 @@
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import type { Game } from '../../src/core/Game'
-import { initPhysics } from '../../src/core/physics'
+import { FIXED_DT, initPhysics } from '../../src/core/physics'
 import { createVehicle, VEHICLE_KINDS } from '../../src/vehicles'
 import { vehicleConfigs } from '../../src/vehicles/configs'
 import { Tank } from '../../src/vehicles/Tank'
@@ -39,6 +39,7 @@ import { ZONE_BANDS } from '../../src/world/terrain/elevationZones'
 import { freshwaterLakesOf } from '../../src/world/terrain/forestLayout'
 import { TREE_STRIDE, forestOccupancy, plannedTrees } from '../../src/world/terrain/forest'
 import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
+import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { CREATURE_SOUND_HOOVES, onCreatureSound } from '../../src/world/creatureSounds'
@@ -653,6 +654,8 @@ function buggyAmongGoats(clear = worlds.get(SEEDS[0])!.clear) {
       Object.assign(buggy, { x, z, y: ground(x, z) + .6, vx, vy: 0, vz })
       fauna.update(seconds)
     },
+    /** Let time go by for the room, and say how late it now is for the game. */
+    goOn(dt = 0) { clock += dt; return seconds += dt },
     /** Go on to a time this goat is standing, far enough ahead that the animals' clock jumps there instead of gliding. */
     settle(m: number, skip = 200, least = 6) {
       clock += skip
@@ -719,6 +722,47 @@ it('are lifted over a Buggy driven right at them, never move it, and are set dow
     expect(pushes, 'never pushes').toBe(0)
   } finally { off(); fauna.dispose() }
 }, 60_000)
+
+it.each([60, 120])('are lifted and set down a little further in every picture at %i a second, though the Buggy goes on fifty times a second', rate => {
+  const { fauna, buggy, seat, names, goat, drive, settle, goOn, camera } = buggyAmongGoats(), { ground } = worlds.get(SEEDS[0])!, speed = 9, lead = 26
+  try {
+    settle(2, 200, 14)
+    const { x, z } = seat, body = goat(names[2]).position
+    for (let i = 0; i < 20; i++) drive(x - lead, z, 0, 0)
+    const game = { time: goOn(), camera }, floor = body.y, high: number[] = []
+    const terrain = Object.assign(Object.create(ProceduralTerrain.prototype), {
+      game, share: 0, animalsAt: -Infinity, followCamera() {}, volcanics: { afterCamera() {} }, fauna, goatTrails: { update() {} },
+    }) as ProceduralTerrain
+    for (let i = 0, left = 0, gone = -lead; i < (2 * lead / speed + 3) * rate; i++) {
+      for (left += 1 / rate; left >= FIXED_DT; left -= FIXED_DT) {
+        game.time += FIXED_DT; gone += speed * FIXED_DT
+        Object.assign(buggy, { x: x + gone, y: ground(x + gone, z) + .6, z, vx: speed, vy: 0, vz: 0 })
+      }
+      goOn(1 / rate); terrain.afterCamera(left / FIXED_DT); high.push(body.y - floor)
+    }
+    const top = Math.max(...high), up = high.findIndex(y => y > .1), over = high.findIndex(y => y > .9 * top)
+    const last = (least: number) => high.reduce((at, y, i) => y > least ? i : at, -1), down = last(.9 * top), set = last(.1)
+    expect(top, 'metres up').toBeGreaterThan(1.5)
+    expect(high.at(-1), 'metres up when it has long gone').toBeCloseTo(0, 2)
+    for (const [way, from, to] of [[1, up, over], [-1, down, set]]) for (let i = from + 1; i < to; i++) {
+      const went = way * (high[i] - high[i - 1]), next = way * (high[i + 1] - high[i])
+      expect(went, `metres in picture ${i - from} on its way ${way > 0 ? 'up' : 'down'}`).toBeGreaterThan(0)
+      expect(next / went, `picture ${i - from} on its way ${way > 0 ? 'up' : 'down'}, beside the next`).toBeGreaterThan(.6)
+      expect(next / went, `picture ${i - from} on its way ${way > 0 ? 'up' : 'down'}, beside the next`).toBeLessThan(1.6)
+    }
+  } finally { fauna.dispose() }
+}, 30_000)
+
+it.each([30, 60, 120, 144])('judge how a vehicle falls and turns the same at %i pictures a second', rate => {
+  // Its speed is a new one fifty times a second, whatever the pictures. Too little of a fall, and one that comes down on a goat is thought to pass over it.
+  let comer: Comer | undefined
+  for (let i = 0; i <= rate; i++) {
+    const t = Math.floor(i / rate / FIXED_DT + 1e-6) * FIXED_DT
+    comer = comerOf({ id: 7, x: 0, y: 0, z: 0, vx: 10 * Math.cos(t), vy: -9.81 * t, vz: 10 * Math.sin(t), ...BUGGY }, comer, i ? 1 / rate : 0)
+  }
+  expect(Math.abs(comer!.falls + 9.81), 'metres a second squared it is off in the fall').toBeLessThan(.9)
+  expect(Math.abs(comer!.turn - 1), 'radians a second it is off in the turn').toBeLessThan(.1)
+})
 
 it('float over a Buggy that has parked where they stand for as long as they would have stood there, and go on with their day', () => {
   const { fauna, buggy, seat, names, goat, drive, settle } = buggyAmongGoats(), { ground } = worlds.get(SEEDS[0])!

@@ -30,24 +30,29 @@ export interface Comer {
   hx: number; hz: number; turn: number; falls: number
   /** Half its width and its length, and how far it reaches under and over its own middle, metres. */
   beam: number; long: number; under: number; top: number
+  /** Seconds since its speed was another. */
+  since: number
 }
 /** A size for whoever has none to tell, metres. */
 const SIZE = 1.5, UNDER = .6, TOP = 1.2
 /** A driver's hands and a car's springs are never quite still: how it turns and falls is evened out over this long, seconds. */
 const EVENS = .3
+/** Its speed changes with each step of the physics, and pictures come in between. When it has been the same for longer than this, seconds, it goes straight on. */
+const SAME = .1
 /** A vehicle now, given what it was a moment before. */
 export function comerOf(v: WorldPerson, was: Comer | undefined, dt: number): Comer {
   const vx = v.vx ?? 0, vy = v.vy ?? 0, vz = v.vz ?? 0, speed = Math.hypot(vx, vz), goes = speed > .3
-  let turn = was?.turn ?? 0, falls = was?.falls ?? 0
-  if (was && dt > 0) {
-    const k = Math.min(1, dt / EVENS), before = Math.hypot(was.vx, was.vz)
-    const now = goes && before > .3 ? Math.atan2(was.vx * vz - was.vz * vx, was.vx * vx + was.vz * vz) / dt : 0
+  let turn = was?.turn ?? 0, falls = was?.falls ?? 0, since = (was?.since ?? 0) + dt
+  if (was && dt > 0 && (vx !== was.vx || vy !== was.vy || vz !== was.vz || since > SAME)) {
+    const k = Math.min(1, since / EVENS), before = Math.hypot(was.vx, was.vz)
+    const now = goes && before > .3 ? Math.atan2(was.vx * vz - was.vz * vx, was.vx * vx + was.vz * vz) / since : 0
     turn = was.turn + (Math.max(-1.5, Math.min(1.5, now)) - was.turn) * k
-    falls = was.falls + (Math.max(-12, Math.min(0, (vy - was.vy) / dt)) - was.falls) * k
+    falls = was.falls + (Math.max(-12, Math.min(0, (vy - was.vy) / since)) - was.falls) * k
+    since = 0
   }
   const hx = v.heading !== undefined ? -Math.sin(v.heading) : goes ? vx / speed : was?.hx ?? 1, hz = v.heading !== undefined ? -Math.cos(v.heading) : goes ? vz / speed : was?.hz ?? 0
   const size = v.radius ?? SIZE
-  return { id: v.id, x: v.x, y: v.y, z: v.z, vx, vy, vz, hx, hz, turn, falls, beam: v.beam || size, long: v.long || size, under: v.under ?? UNDER, top: v.top ?? TOP }
+  return { id: v.id, x: v.x, y: v.y, z: v.z, vx, vy, vz, hx, hz, turn, falls, since, beam: v.beam || size, long: v.long || size, under: v.under ?? UNDER, top: v.top ?? TOP }
 }
 
 /** How far a goat's body reaches from its middle at unit scale, coat and horns: ahead, behind, to a side and up, metres. */
