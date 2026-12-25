@@ -140,7 +140,7 @@ export function bakeForestPictures(renderer: THREE.WebGPURenderer, pictured: Bui
 // One forest exists at a time. Its uniforms and the impostor material are shared by every
 // forest of the session so a rebuilt world reuses compiled pipelines.
 const UNIFORMS: ImpostorUniforms = { near: { value: 140 }, band: { value: 15 }, worldSize: { value: 0 }, far: { value: 2000 } }
-let impostorCache: { key: string; atlas: ImpostorAtlas; material?: THREE.MeshStandardNodeMaterial } | undefined
+let impostorCache: { key: string; variants: number; atlas: ImpostorAtlas; material?: THREE.MeshStandardNodeMaterial } | undefined
 
 const CELL = 32
 /** Detail fade band, metres, and how far the near radius may move per update. */
@@ -294,15 +294,34 @@ export class ConiferForest {
     return ((cz % n) + n) % n * n + ((cx % n) + n) % n
   }
 
-  get baked(): boolean { return !!this.impostor }
+  /** Whether the far trees are drawn from pictures of this forest's own variants, no more and no fewer. */
+  get baked(): boolean { return !!this.impostor && impostorCache?.variants === this.variants.length }
+
+  /** What the pictures depend on, beside how many variants are among them. The sprays texture's version is in it: a finer atlas swapped in rebakes. */
+  private pictureKey(frame: number, views: 2 | 3): string {
+    const sprays = this.material.map!
+    return `${frame}:${sprays.uuid}:${sprays.version}:${this.deep ? 'deep' : 'plain'}:${views}`
+  }
+
+  /**
+   * Draw the far trees from the pictures the last forest was baked to, where they serve: nothing is drawn or
+   * compiled, so it is safe in view. A forest planted again under a player's brush (#542) has no cover to bake
+   * behind; without this its far trees stayed meshes, thousands of them, until the next world. Pictures of more
+   * variants than are planted serve too: somebody can fell the last redwood.
+   */
+  takeUpPictures(frame: number, views: 2 | 3 = 3): boolean {
+    if (this.impostor || !impostorCache?.material) return !!this.impostor
+    if (impostorCache.key !== this.pictureKey(frame, views) || impostorCache.variants < this.variants.length) return false
+    this.drawFar(impostorCache.material)
+    return true
+  }
 
   /** Bake (or reuse) the impostor atlas and build the one far draw. Call behind the cover. */
   bake(renderer: THREE.WebGPURenderer, frame: number, prepare?: (material: THREE.MeshStandardNodeMaterial) => void, views: 2 | 3 = 3): void {
-    if (this.impostor) return
-    // The sprays texture's version is in the key: a finer atlas swapped in rebakes.
-    const sprays = this.material.map!
-    const key = `${frame}:${sprays.uuid}:${sprays.version}:${this.deep ? 'deep' : 'plain'}:${views}:${this.variants.length}`
-    if (!impostorCache || impostorCache.key !== key) {
+    if (this.baked) return
+    this.unbake()
+    const sprays = this.material.map!, key = this.pictureKey(frame, views)
+    if (!impostorCache || impostorCache.key !== key || impostorCache.variants !== this.variants.length) {
       impostorCache?.atlas.dispose()
       impostorCache?.material?.dispose()
       // Mesh-only variants, last in the table, take no block.
@@ -311,8 +330,17 @@ export class ConiferForest {
       const atlas = bakeForestPictures(renderer, pictured, sprays, frame, upright)
       // A variant with a far mesh is a picture only past its own reach.
       pictured.forEach((v, i) => { if (v.farReach > 0) atlas.variants[i].near = v.farReach })
-      impostorCache = { key, atlas }
+      impostorCache = { key, variants: this.variants.length, atlas }
     }
+    if (!impostorCache.material) {
+      impostorCache.material = impostorMaterial(impostorCache.atlas, this.uniforms, views)
+      prepare?.(impostorCache.material)
+    }
+    this.drawFar(impostorCache.material)
+  }
+
+  /** The one draw of every tree past the mesh reach, each a picture turned to the camera. */
+  private drawFar(material: THREE.MeshStandardNodeMaterial): void {
     const geometry = impostorGeometry(this.count)
     const tree = geometry.getAttribute('tree') as THREE.InstancedBufferAttribute
     const form = geometry.getAttribute('form') as THREE.InstancedBufferAttribute
@@ -325,11 +353,6 @@ export class ConiferForest {
       pictures++
     }
     geometry.instanceCount = pictures
-    if (!impostorCache.material) {
-      impostorCache.material = impostorMaterial(impostorCache.atlas, this.uniforms, views)
-      prepare?.(impostorCache.material)
-    }
-    const material = impostorCache.material
     this.impostor = new THREE.Mesh(geometry, material)
     this.impostor.name = 'Conifer impostors'
     this.impostor.frustumCulled = false

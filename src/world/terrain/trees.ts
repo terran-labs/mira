@@ -1031,6 +1031,9 @@ export class Trees implements System {
     this.conifers.group.matrixAutoUpdate = false
     this.group.add(this.conifers.group)
     this.conifers.group.updateMatrixWorld(true)
+    // Planted again in view, by a player's brush, there is no cover to bake behind: the pictures baked at entry serve.
+    const { frame, views } = this.pictureSize()
+    this.conifers.takeUpPictures(frame, views)
     this.plantGroveFerns()
   }
 
@@ -1110,19 +1113,25 @@ export class Trees implements System {
     console.info(`[conifers] adopted the ${levels[0].width} px needle atlas painted in a worker`)
   }
 
+  /**
+   * Twelve variants pack 4 by 3 blocks: 80 px frames keep the desktop atlas near 2560 by 1920.
+   * A world with redwoods packs sixteen 4 by 4 (coniferVariants.ts has the cost).
+   */
+  private pictureSize(): { frame: number; views: 2 | 3 } {
+    return { frame: resolvedQualityProfile() === 'mobile' ? 64 : 80, views: coniferImpostorViews.value <= 2 ? 2 : 3 }
+  }
+
   /** Bake the far conifers once the renderer exists, behind the cover. */
   private bakeConifers(): void {
     const renderer = this.renderer?.()
     if (!this.conifers || this.conifers.baked || !renderer) return
-    // Twelve variants pack 4 by 3 blocks: 80 px frames keep the desktop atlas near 2560 by 1920.
-    // A world with redwoods packs sixteen 4 by 4 (coniferVariants.ts has the cost).
-    const frame = resolvedQualityProfile() === 'mobile' ? 64 : 80
+    const { frame, views } = this.pictureSize()
     this.conifers.bake(renderer, frame, material => {
       if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'fx'
       usePlantIrradiance(material)
       Object.assign(material, { stationaryPositionHistory: stationaryHistory() })
       applyCurve(material)
-    }, coniferImpostorViews.value <= 2 ? 2 : 3)
+    }, views)
     // Field evidence for the bake's cost (CPU submission and pipeline setup, behind the cover).
     console.info(`[conifers] impostors baked in ${Math.round(this.conifers.bakeMs)} ms at ${frame} px`)
     this.cullDirty = true
