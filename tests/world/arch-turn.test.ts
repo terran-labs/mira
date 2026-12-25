@@ -80,7 +80,8 @@ describe('the light on a vehicle over the picture at a crossing', () => {
   }
   /**
    * From Alpine at noon to a Desert ring `place` metres round that planet, where it is another hour. `hold` false: as if
-   * there were no crossing. `hill` true: the near ring stands in a pit too deep for the noon sun.
+   * there were no crossing. `hill` true: the near ring stands in a pit too deep for the sun, and two hours round from the
+   * middle of the tile, for there it stands straight overhead at noon and nothing is in shade.
    */
   const cross = (place: number, hill: boolean, hold: boolean) => {
     const saved = params.snapshot('all')
@@ -90,7 +91,9 @@ describe('the light on a vehicle over the picture at a crossing', () => {
     }
     params.set('light.landShadow', Number(hill))
     const game = { scene: new Scene(), camera: new PerspectiveCamera(), renderer: { toneMappingExposure: 1 }, worldDrawDue: () => false }
-    const env = createEnvironment(game as unknown as Game, { size: TILE, heightAt: (x: number, z: number) => hill && Math.abs(Math.hypot(x, z) - 60) < 20 ? 400 : 0 } as unknown as Terrain)
+    const start = hill ? TILE / 12 : 0
+    game.camera.position.x = start
+    const env = createEnvironment(game as unknown as Game, { size: TILE, heightAt: (x: number, z: number) => hill && Math.abs(Math.hypot(x - start, z) - 60) < 20 ? 400 : 0 } as unknown as Terrain)
     try {
       world('alpine')
       for (let i = 0; i < 3; i++) env.update!(1 / 60, 0)
