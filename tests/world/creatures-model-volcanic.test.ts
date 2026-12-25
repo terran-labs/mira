@@ -6,6 +6,7 @@ import type { CreatureMember } from '../../src/world/creatures/plan'
 import { newCreaturePose } from '../../src/world/creatures/pose'
 import { applyCreaturePose } from '../../src/world/creatures/rig'
 import { basaltTortoise, cinderMoth, tortoiseLegs, volcanicMaterials } from '../../src/world/creatures/volcanicFauna/models'
+import { newFamilyPose, volcanicPose } from '../../src/world/creatures/volcanicFauna/pose'
 import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 import { slotsOf } from './skinSlots'
 
@@ -156,5 +157,21 @@ it.each([0,1,2,3])('Basalt tortoise %i plants its feet, grazes and tucks under t
   model.pose(carry)
   bounds()
   expect(matrices()).toEqual(snapshot)
+
+  // At night on a 17% bank the folded front pads sank 4 cm into the rock.
+  const bank = (x: number) => .17*x
+  const frame = newFamilyPose()
+  const stop = { x:0,z:0,activity:'rest' as const }
+  const group = { id:0,members:[{...member,seed:0}],stops:[stop],cycle:90,phase:0 }
+  model.rig.root.userData.level = 0
+  model.rig.tread = bank
+  volcanicPose({groups:[group]},0,13,0,bank,frame)
+  applyCreaturePose(model.rig,member,frame.body)
+  model.pose(frame.look,frame.body)
+  expect(model.eyes.scale.y).toBeLessThan(.05)
+  for (const {foot} of model.rig.legs) {
+    foot.getWorldPosition(point)
+    expect(Math.abs(point.y-bank(point.x))).toBeLessThan(.01)
+  }
   dispose()
 })

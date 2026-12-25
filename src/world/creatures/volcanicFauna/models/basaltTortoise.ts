@@ -179,11 +179,11 @@ export function basaltTortoise(ctx: Coat, root: THREE.Group, variant = 0) {
             const inward = side*.08*foldIn
             upper.position.z -= inward
             goal.at.z -= inward
-            // Follow the bank along the plane of the planted sole.
-            if (step?.stance) {
-              pad.copy(up).applyQuaternion(foot.quaternion)
-              goal.at.y -= ((goal.at.x-foot.position.x)*pad.x + (goal.at.z-foot.position.z)*pad.z)/pad.y
-            }
+          }
+          // Both pairs slide along the plane of the planted sole.
+          if (step?.stance) {
+            pad.copy(up).applyQuaternion(foot.quaternion)
+            goal.at.y -= ((goal.at.x-foot.position.x)*pad.x + (goal.at.z-foot.position.z)*pad.z)/pad.y
           }
           goal.turn.multiply(fold.setFromAxisAngle(up,side*(fore ? 1.26 : -.41)*foldIn))
         }
