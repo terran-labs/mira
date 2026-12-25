@@ -14,7 +14,8 @@ import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import '../../shared/previewParams'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
-import { TREE_STRIDE } from '../../src/world/terrain/forest'
+import { SPECIES, TREE_STRIDE } from '../../src/world/terrain/forest'
+import { treeContact } from '../../src/world/terrain/trees'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import '../../src/world/water/params'
 import { presetCell } from '../../src/core/quality'
@@ -39,6 +40,7 @@ import { STARLIGHT_EXPOSED_TARGET } from '../../src/world/sky/starlightNight'
 import { FAR_FINE_CELL, FAR_FINE_SIDE, FAR_SKY_AZ, FAR_SKY_EL, FAR_WORLD_CELLS, buildFarWorld, farHeightAt, farPlanetRadius, farRecipe, farSky, farStarFrame, farWorldSteps, inOneGo } from '../../src/world/arch/farWorld'
 import { archFarView, archShimmer, farViewTier } from '../../src/world/arch/farViewParams'
 import { archGroundOf, archSite } from '../../src/world/arch/archLayout'
+import { addFarPlants } from '../../src/world/arch/farPlants'
 import { FarStandingBuilder, addFarBase } from '../../src/world/arch/farStanding'
 import { generateWorldSpaceBase, selectSpaceBaseArchetype } from '../../src/world/architecture/archetypes'
 import { buildSpaceBaseGeometry } from '../../src/world/architecture/meshBuilder'
@@ -255,6 +257,19 @@ describe('world arch far world', () => {
 })
 
 describe('world arch far skyline', () => {
+  it('draws every kind of plant that stops a car, near and far: else a world stands without its biggest trees until it is driven into', () => {
+    // Enough of one kind beside the way through that its plainest form is met too.
+    const many = 600, trees = new Float32Array(many * TREE_STRIDE), missing: string[] = []
+    for (const [name, species] of Object.entries(SPECIES)) {
+      if (treeContact(species, 1, false) !== 'solid') continue
+      for (let i = 0; i < many; i++) trees.set([70 + i % 40, 0, (Math.floor(i / 40) - 7) * 3, 1, species], i * TREE_STRIDE)
+      const world = { trees, seed: 7, size: 4096, settings: archWorldSettings({ recipe: 'alpine', seed: 7 }) }
+      const drawn = addFarPlants(new FarStandingBuilder(), world, { pose: { p: [0, 8, 0], n: [0, 0, 1], up: [0, 1, 0] }, groundY: 0, wet: false }, Infinity, () => 0)
+      if (drawn.length / 2 < many) missing.push(`${name}: ${drawn.length / 2} of ${many}`)
+    }
+    expect(missing).toEqual([])
+  })
+
   it('stands each space base in the outline the game gives it', () => {
     // The player picks out a tower through the opening and drives in to find it. The far view builds
     // its own plain shapes, so a base that changes in the game must change here too.
