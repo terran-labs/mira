@@ -13,7 +13,7 @@ import { bakeCanopyCover, packRoadCanopy } from '../../src/world/terrain/canopyC
 import { ClipmapField, SMOOTH_FLAG, packClipmap } from '../../src/world/terrain/clipmapField'
 import { MICRO_FLAG, reliefExclusions } from '../../src/world/terrain/clipmapMicro'
 import { COLLIDER_MARGIN, createTerrainCollider, heightfieldDesc } from '../../src/world/terrain/collider'
-import { MAX_TREES, MIN_PLANT_HEIGHT, ROAD_CLEARANCE, SPECIES, TREE_STRIDE, desertCactusShare, forestPass } from '../../src/world/terrain/forest'
+import { MAX_TREES, MIN_PLANT_HEIGHT, ROAD_CLEARANCE, SPECIES, TREE_STRIDE, desertCactusShare, forestPass, onCliffFace } from '../../src/world/terrain/forest'
 import { SPAWN_BLEND_RADIUS, generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
 import { fbm, hash2, smoothstep, subSeed } from '../../src/world/terrain/noise'
 import { distanceToPolylineCapped } from '../../src/world/terrain/raster'
@@ -290,7 +290,12 @@ function referenceForestPass(data: TerrainData): Float32Array {
       if (out.length >= MAX_TREES * TREE_STRIDE) break
     }
   }
-  return new Float32Array(out)
+  // #917: the shipped pass takes trees off cliff faces after placement; the reference does the same.
+  const culled: number[] = []
+  for (let at = 0; at < out.length; at += TREE_STRIDE) {
+    if (!onCliffFace((px, pz) => s.heightAt(px, pz), out[at], out[at + 1], out[at + 2])) culled.push(...out.slice(at, at + TREE_STRIDE))
+  }
+  return new Float32Array(culled)
 }
 
 describe('Wave 45C/46D clipmap, collider, and forest bit-exact acceleration (#151)', () => {
@@ -349,9 +354,11 @@ describe('Wave 45C/46D clipmap, collider, and forest bit-exact acceleration (#15
   })
 
   it('produces bit-exact reliefExclusions, packClipmap, and fused ClipmapField.relief across river worlds, non-pow2 grids, and unsealed seam maxima', () => {
+    // The reference packer knows neither cave mouths nor a base's paved ground.
+    const plain = { caves: 0, spaceBases: 0 }
     for (const planet of ['archipelago', 'volcanic', 'alpine'] as const) {
       applyPlanet(planet, 4)
-      const data = generateTerrain(4, { ...currentTerrainSettings(), caves: 0 }, { resolution: 129 })
+      const data = generateTerrain(4, { ...currentTerrainSettings(), ...plain }, { resolution: 129 })
       expect(reliefExclusions(data), `${planet} reliefExclusions`).toEqual(referenceReliefExclusions(data))
 
       const expected = referencePackClipmapNoCavity(data)
@@ -369,7 +376,7 @@ describe('Wave 45C/46D clipmap, collider, and forest bit-exact acceleration (#15
 
     // Non-power-of-two grid (resolution: 51 -> n = 50) exercises the non-pow2 modulo branches.
     applyPlanet('volcanic', 4)
-    const nonPow2 = generateTerrain(4, { ...currentTerrainSettings(), caves: 0 }, { resolution: 51 })
+    const nonPow2 = generateTerrain(4, { ...currentTerrainSettings(), ...plain }, { resolution: 51 })
     expect(nonPow2.resolution - 1).toBe(50)
     expect(reliefExclusions(nonPow2), 'non-pow2 reliefExclusions').toEqual(referenceReliefExclusions(nonPow2))
     const expectedNonPow2 = referencePackClipmapNoCavity(nonPow2)
@@ -384,7 +391,7 @@ describe('Wave 45C/46D clipmap, collider, and forest bit-exact acceleration (#15
 
     // Verify fused relief scan still catches an unsealed seam maximum on row n or col n.
     applyPlanet('archipelago', 4)
-    const unsealed = generateTerrain(4, { ...currentTerrainSettings(), caves: 0 }, { resolution: 65 })
+    const unsealed = generateTerrain(4, { ...currentTerrainSettings(), ...plain }, { resolution: 65 })
     unsealed.heights[unsealed.resolution * (unsealed.resolution - 1) + 7] = 987.5
     const field = new ClipmapField()
     try {

@@ -1,4 +1,5 @@
-import { currentTint, glassShaderSelected, onPaintedTint, presentLiquid, respectReducedTransparency } from '../../ui/glassMaterial'
+import { currentTint, glassShaderSelected, liquidFallbackTintFloor, onPaintedTint, presentLiquid, respectReducedTransparency } from '../../ui/glassMaterial'
+import { BlurFade, glassBlur } from '../../ui/hudFrost'
 import * as THREE from 'three/webgpu'
 import { Fn, float, max, renderOutput, rtt, toneMappingExposure, uniform, uv, vec3, vec4 } from 'three/tsl'
 import { acesToSrgbF16, enableF16, useShaderF16 } from '../../core/shaderF16'
@@ -80,6 +81,8 @@ export class GlassPost {
         delete root.dataset.driveGlass
         this.driveBlock = ''
         this.controls?.invalidate()
+        // The lobby's glass shares these uniforms and always keeps its frost.
+        this.settleBlur(true)
       }
       this.driving = false
       return
@@ -90,6 +93,7 @@ export class GlassPost {
       this.enteredAt = performance.now()
       this.lastReason = 'drive started'
       this.changedAt = 0
+      this.settleBlur(this.wantsBlur)
     }
     if (!glassShaderSelected(this.isWebGPU())) {
       this.timing.monitoring = false
@@ -113,6 +117,19 @@ export class GlassPost {
     }
   }
 
+  /** The level's gfx.glassBlur (#810). The merged-button lab pilot needs the blur, so it keeps it. */
+  private get wantsBlur(): boolean { return glassBlur.value || !!this.controls?.pairSlots }
+
+  private settleBlur(on: boolean) {
+    this.blurFade.settle(on)
+    this.applyBlur()
+  }
+
+  private applyBlur() {
+    this.blurAmount.value = this.blurFade.amount
+    this.updateTuning()
+  }
+
   private record(showing: boolean, reason: string) {
     if (this.showing === showing && this.lastReason === reason) return
     this.showing = showing
@@ -122,6 +139,7 @@ export class GlassPost {
 
   diagnosticLine(): string {
     const count = this.showing ? this.controls?.visibleCount ?? 0 : 0
+    const blur = this.blurAmount.value > 0
     const cost = count && this.timing.ms !== null ? this.timing.ms.toFixed(2) + ' ms' : 'unavailable'
     const changes = [regularOverrides()]
     for (const p of [glassThickness, glassBevel, glassIndex, glassDispersion]) {
@@ -130,7 +148,8 @@ export class GlassPost {
     if (this.controls?.pressOnly) changes.push('glassMerge=zorb-brake-pressed')
     if (this.controls?.clearMaterial) changes.push('glassMaterial=clear')
     const overrides = changes.filter(Boolean).join(', ')
-    return `Glass: ${this.showing ? 'on' : 'shed'} at ${this.changedAt.toFixed(1)} s (${this.lastReason}), ${count} visible surfaces, glass-only GPU time (two blur passes) ${cost}` + (overrides ? `\nGlass overrides: ${overrides}` : '')
+    return `Glass: ${this.showing ? 'on' : 'shed'} at ${this.changedAt.toFixed(1)} s (${this.lastReason}), ${count} visible surfaces` +
+      (!this.showing ? '' : blur ? `, blur on, glass-only GPU time (two blur passes) ${cost}` : ', blur off (gfx.glassBlur), no blur passes drawn') + (overrides ? `\nGlass overrides: ${overrides}` : '')
   }
 
   private controls?: GlassButton
@@ -148,10 +167,21 @@ export class GlassPost {
     inkResponse: uniform(1), face: uniform(new THREE.Vector4()), panel: uniform(new THREE.Vector2()), edges: uniform(new THREE.Vector3()),
   }
   private readonly frost = uniform(1)
+  /** Share of blur the composite shows; at 0 the two blur passes are not drawn (#810). */
+  private readonly blurAmount = uniform(1)
+  private readonly blurFade = new BlurFade()
+  /** Frames the blur still draws, unseen, after the rail pass is made. Three marks the blur's materials
+   *  for rebuild whenever a pass that reads them is built, and they settle over a few draws. Without
+   *  this they would be built in view when a later change of level turns blur on. */
+  private blurSettling = 0
+  private lastRestore?: object
   private readonly unsubscribe: () => void
   private revision = 0
   private updateTuning = () => {
-    const coverage = currentTint() * 0.01
+    // Without blur the Liquid face takes Flat's denser tint, as it does below Medium, so its labels
+    // still read over a sharp scene.
+    const tint = currentTint(), clearness = 1 - this.blurAmount.value
+    const coverage = (tint + Math.max(0, liquidFallbackTintFloor() - tint) * clearness) * 0.01
     const cov4 = Math.min(1, coverage * 4)
     this.tuning.inkResponse.value = cov4
     const opacity = Math.max(0, (coverage - .25) * (4 / 3)) * .97
@@ -179,7 +209,7 @@ export class GlassPost {
   }
   constructor(private readonly mode: string) {
     this.updateTuning()
-    const stopSettings = params.onChange(id => { if (id.startsWith('glass.')) this.updateTuning() })
+    const stopSettings = params.onChange(id => { if (id.startsWith('glass.')) this.updateTuning(); else if (id === glassBlur.def.id) this.wake() })
     const stopTint = onPaintedTint(this.updateTuning)
     this.unsubscribe = () => { stopSettings(); stopTint() }
     if (mode === 'inline') installGalaxyGlass((gl, canvas) => createLobbyGlass(gl, canvas, {
@@ -281,10 +311,14 @@ export class GlassPost {
       return pass
     }
     if (flatMode) {
-      const pipeline = pipelineFor(composeFlatGlass(original, glass, blurred))
+      const pipeline = pipelineFor(composeFlatGlass(original, glass, blurred, blur && this.blurAmount))
       return { pipeline, resting: undefined, blur, getRestore: undefined, flatMode: true }
     }
-    const regular = glass.clearMaterial ? undefined : { ...this.tuning, exposure: blur?.exposure }
+    // The adapted exposure is read from the blur target, which holds an old frame while blur is off.
+    const gaussian = blur
+    const regular = glass.clearMaterial ? undefined : gaussian
+      ? { ...this.tuning, frost: this.blurAmount, exposure: (at: N): N => gaussian.exposure(at).mul(this.blurAmount) }
+      : { ...this.tuning, exposure: undefined }
     if (glass.pressOnly && glass.pairSlots && blurred) {
       const rest = composeGlass(original, sample, glass, this.material, filtered, blurred, false, regular)
       resting = new THREE.RenderPipeline(renderer, velocity ? rest.context({ velocity }) : rest)
@@ -318,7 +352,10 @@ export class GlassPost {
       controls.flatMode = graph.flatMode
       controls.invalidate()
     }
-    if (!this.graphReady && this.driving && !covered) this.setDriveSurface(!this.driveBlock)
+    if (!this.graphReady && this.driving && !covered) {
+      this.setDriveSurface(!this.driveBlock)
+      this.settleBlur(this.wantsBlur) // Nothing of the shader's was on screen to fade from.
+    }
     this.graphReady = true
     if (!covered && this.driving && this.driveBlock) {
       this.clearRail()
@@ -340,7 +377,12 @@ export class GlassPost {
       this.sourcePerPoint.value = perPoint
       this.blurMipLevel.value = Math.log2(Math.max(2 * perPoint, 1))
     }
-    graph.blur?.update(view.x, view.y, covered || controls.hasSurface)
+    if (!covered && this.driving && this.blurFade.step(this.wantsBlur, performance.now())) this.applyBlur()
+    // Covered draws always run the blur, so its passes are built before a level that needs them.
+    const settling = !covered && this.blurSettling > 0
+    if (settling) this.blurSettling--
+    const blurring = covered || (controls.hasSurface && (settling || this.blurAmount.value > 0))
+    graph.blur?.update(view.x, view.y, blurring)
     if (covered) {
       graph.resting?.render()
     }
@@ -350,7 +392,7 @@ export class GlassPost {
     } else {
       const direct = graph.resting && !controls.pairSlots?.value.z ? graph.resting : graph.pipeline
       if (covered) graph.pipeline.render()
-      else this.timing.draw(this.renderer!, direct, graph.blur?.passes ?? EMPTY_PASSES)
+      else this.timing.draw(this.renderer!, direct, blurring && graph.blur ? graph.blur.passes : EMPTY_PASSES)
     }
     if (!covered) {
       const on = controls.available
@@ -363,6 +405,7 @@ export class GlassPost {
       if (!graph.flatMode && on && controls.nativeCards.size && graph.getRestore) {
         const renderer = this.renderer!
         const restore = graph.getRestore()
+        if (restore !== this.lastRestore) { this.lastRestore = restore; this.blurSettling = 4 }
         this.railActive = true
         this.rail.draw(renderer.domElement, controls.nativeCards, renderer.backend as unknown as {device?: GPUDevice; context?: GPUCanvasContext})
         // The native layer owns these card pixels. Restore only the world and fixed controls beneath it.
@@ -382,7 +425,7 @@ export class GlassPost {
         }
       } else this.clearRail()
       if (this.driving && !graph.flatMode) this.setDrivePresent(on)
-      if (controls.animating) this.wake()
+      if (controls.animating || (this.driving && this.blurFade.fading)) this.wake()
     }
   }
 
@@ -408,5 +451,6 @@ export class GlassPost {
     this.controls?.dispose()
     this.controls = undefined
     this.renderer = undefined
+    this.lastRestore = undefined
   }
 }

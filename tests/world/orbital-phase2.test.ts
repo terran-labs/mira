@@ -7,12 +7,12 @@
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import { applyChannelDefaults, params } from '../../shared/params'
-import { skyLimbShafts, skyNeighbourWorlds, skySpaceSun } from '../../shared/previewParams'
+import { skyLimbShafts, skyNeighbourWorlds, skyShaftSkyFloor, skyShaftSkyFloorLow, skySpaceSun } from '../../shared/previewParams'
 import { LEVELS, presetFor, type QualityLevel } from '../../src/core/quality'
 import { orbitalPaths } from '../../src/ui/galaxy/Galaxy'
 import { ORDINARY_BODY, PLANETS } from '../../src/world/planets'
 import {
-  SHAFT_CLOUD_MOST, SHAFT_SKY_FLOOR, SHAFT_SOFT, atmoShade, setAtmoShadeMaps, shaftCloud, shaftLand, shaftSun, shaftTile, spaceSunCrisp,
+  SHAFT_CLOUD_MOST, SHAFT_DAY_SUN, SHAFT_LOW_SUN, SHAFT_SKY_FLOOR, SHAFT_SOFT, atmoShade, setAtmoShadeMaps, shaftCloud, shaftLand, shaftSkyFloorAt, shaftSun, shaftTile, spaceSunCrisp,
 } from '../../src/world/sky/atmoNodes'
 import { dayFloor } from '../../src/world/sky/dayParams'
 import { effectiveDayLength, planetDayLength, seasonOrbitTime, sunPath } from '../../src/world/sky/dayCycle'
@@ -213,6 +213,16 @@ describe('shafts in the planet\'s air', () => {
     // more than once is left (SHAFT_SKY_FLOOR, #556), so the day's sky behind cloud is never crushed to black.
     expect(shaftSun(1, 1, 1, 1)).toBe(1)
     expect(shaftSun(1, 0, 1, 1)).toBeCloseTo(SHAFT_SKY_FLOOR, 12)
+  })
+
+  it('lights the dusk sky inside a mountain\'s shadow without taking contrast from the day\'s shafts (#823)', () => {
+    const day = skyShaftSkyFloor.value, low = skyShaftSkyFloorLow.value
+    const at = (degrees: number) => shaftSkyFloorAt(Math.sin(degrees * Math.PI / 180), day, low)
+    for (const degrees of [SHAFT_DAY_SUN, 30, 60, 90]) expect(at(degrees), `${degrees} degrees`).toBeCloseTo(day, 9)
+    for (const degrees of [-5, 0, SHAFT_LOW_SUN]) expect(at(degrees), `${degrees} degrees`).toBeCloseTo(low, 9)
+    // The sky never steps as the sun climbs through the hand over.
+    for (let d = 0; d < 30; d += 0.1) expect(Math.abs(at(d + 0.1) - at(d))).toBeLessThan(0.02)
+    expect(shaftSkyFloorAt(NaN, day, low)).toBeCloseTo(day, 9)
   })
 
   it('shades a step under the land\'s shadow and clears one above it, softly', () => {

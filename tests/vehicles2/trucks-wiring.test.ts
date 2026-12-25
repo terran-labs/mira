@@ -94,7 +94,7 @@ describe('Omega (#451) shared registration and preview gating', () => {
       [2, 'Tracks'],
       [3, 'Leviathan'],
     ])
-    expect(ACCESSORIES.omega.map(a => a.id)).toEqual(['roof', 'crab', 'zorb', 'flip'])
+    expect(ACCESSORIES.omega.map(a => a.id)).toEqual(['roof', 'crab', 'zorb', 'horn', 'flip'])
 
     // Explicitly disabled: hidden remotely and in switcher.
     params.set('vehicles.newTrucks', 0)

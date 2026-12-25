@@ -3,11 +3,12 @@
  * 18 November 2026: "the particle effects for your laser hits are frankly quite disappointing".
  * They were four soft growing puffs and a flat ring. Now, in layers (recipes.ts for the why):
  *
- *   flash   a hot bright core at the point, a tenth of a second, which the bloom pass spreads;
+ *   burst   a ball of the shot's own plasma that swells off the surface, tears open and cools
+ *           (plasma/PlasmaFx.ts, issue 825; it was a round flash);
  *   sparks  streaks thrown out along the surface, white-hot cooling to the gear's colour,
  *           with drag and gravity, bouncing once off the surface (SparkBatch);
- *   light   a soft disc of the gear's light on the ground around it, fading (a stand-in for a
- *           real light, so no shader is rebuilt);
+ *   light   the gear's light on whatever is round it (plasma/PlasmaLights.ts), or, where the frame's
+ *           depth may not be read, a soft disc on the ground;
  *   debris  what the surface throws up: dust or clods or powder in the ground's own colour,
  *           steam from water, embers from lava;
  *   scorch  on solid ground, a mark that glows at its rim, cools dark and fades (ScorchMarks).
@@ -24,7 +25,8 @@ import { graphicsLevel, qualityBudget } from '../../core/quality'
 import { warmGear } from '../warm'
 import { ParticleBatch } from '../../vehicles/effects/ParticleBatch'
 import { dustSprite } from '../../vehicles/effects/sprites'
-import { flashSprite } from './flashSprite'
+import { plasmaFx, type PlasmaFx } from '../plasma/PlasmaFx'
+import { NO_FLOOR } from '../plasma/PlasmaVolumes'
 import { surfaceTone, type Tone } from '../../vehicles/effects/groundTone'
 import type { SurfaceKind } from '../../world/terrain/surface'
 import { ImpactPulses } from '../pulse'
@@ -58,7 +60,8 @@ const EMBER = new T.Color(3.2, 0.9, 0.12)
 
 export class ImpactFx {
   private sparks!: SparkBatch
-  private flash!: ParticleBatch
+  private readonly plasma: PlasmaFx
+  private readonly releasePlasma: () => void
   private debris!: ParticleBatch
   private readonly light: ImpactPulses
   private readonly scorch = new ScorchMarks()
@@ -82,11 +85,13 @@ export class ImpactFx {
   readonly stats = { impacts: 0, sparks: 0, debris: 0, scorches: 0, last: '' as ImpactSurface | '' }
 
   constructor(private readonly game: Game, private readonly terrain: () => ImpactTerrain | undefined) {
+    const plasma = plasmaFx(game)
+    this.plasma = plasma.look; this.releasePlasma = plasma.release
     this.light = new ImpactPulses(game, 'glow')
     game.scene.add(this.scorch.mesh)
     this.rebuild()
     // Prepared again for each new graphics level, by hand or automatic (warm.ts).
-    this.unwarm = warmGear(game, [], undefined, () => [this.sparks.mesh, this.flash.mesh, this.debris.mesh, this.scorch.mesh])
+    this.unwarm = warmGear(game, [], undefined, () => [this.sparks.mesh, this.debris.mesh, this.scorch.mesh])
   }
 
   /** Pools for the current quality level. Sparks and debris are a share of the particle budget. */
@@ -97,21 +102,19 @@ export class ImpactFx {
     this.scorch.limit = this.level === 0 ? 0 : this.level === 1 ? 12 : SCORCH_CAPACITY
     if (this.sparks) this.sparks.resetCapacity(sparkCount)
     else {
-      this.sparks = new SparkBatch(sparkCount, 'gear impact sparks')
-      // Never thinner than about two and a half pixels: at the default (about one and a half) a
-      // spark 20 m off was too faint to register from the chase camera.
-      this.sparks.minWidth.value = 0.0065
+      this.sparks = new SparkBatch(sparkCount, 'gear impact sparks', false, true)
+      // Wide enough for its glow to register from the chase camera 20 m off; the hot core inside is a third of it.
+      this.sparks.minWidth.value = 0.013
+      this.sparks.taper.value = 1
       this.game.scene.add(this.sparks.mesh)
     }
     const octaves = this.level === 0 ? 1 : 2
-    if (this.flash) {
-      this.flash.resetCapacity(24, octaves)
+    if (this.debris) {
       this.debris.resetCapacity(Math.max(24, Math.floor(budget * 0.05)), octaves)
       return
     }
-    this.flash = new ParticleBatch(24, flashSprite, true, octaves)
     this.debris = new ParticleBatch(Math.max(24, Math.floor(budget * 0.05)), dustSprite, false, octaves)
-    this.game.scene.add(this.flash.mesh, this.debris.mesh)
+    this.game.scene.add(this.debris.mesh)
   }
 
   private noise(): number {
@@ -144,32 +147,28 @@ export class ImpactFx {
     const scale = (thunder ? 1.8 : 1) * far, view = onVehicle ? viewHeight(this.game.camera, distance) : 0
     this.stats.impacts++; this.stats.last = surface
 
-    // Flash: one or two hot cores, briefly very bright; smaller and dimmer right by the camera
-    // (a hit on your own car), where at full size it filled the view.
+    // The burst: the shot's plasma let go at the surface. A quick hot heart, and round it a ball of
+    // gas that swells, tears and cools. Smaller and dimmer right by the camera (a hit on your own
+    // car), where at full size it filled the view.
     const near = nearLens(distance, NEAR_HIT)
     const flashVal = impactFlash.value
     if (flashVal > 0) {
-      this.color.copy(color).multiplyScalar(2).addScalar(2.5).multiplyScalar(near)
-      // Lifted off the surface by a third of its size: through the ground, a camera-facing flash
-      // was cut in half by it; lifted further, it floated free of the hit.
-      const lifted = this.b.copy(at).addScaledVector(n, flashVal * scale * 0.3)
-      const core = Math.max(flashVal * scale, view * 0.12) * near
-      this.flash.emit(lifted, this.v.set(0, 0, 0), thunder ? 0.12 : 0.09, core, core * 3, this.color)
-      if (thunder) this.flash.emit(lifted, this.v.set(0, 0, 0), 0.2, flashVal * 2 * near, flashVal * 4 * near, this.color.copy(color).multiplyScalar(0.9 * near))
-      // After the flash, a faint glow of plasma in the gear's colour that fades over about 0.3 s:
-      // something for the eye to follow once the core has gone.
-      const glowLife = thunder ? 0.4 : 0.32
-      this.flash.emit(lifted, this.v.set(0, 0.4, 0), glowLife, flashVal * scale * 1.1 * near, flashVal * scale * 1.2 * near, this.color.copy(color).multiplyScalar(0.35 * near))
-      const end = this.clock + glowLife
-      if (end > this.particleEnd) this.particleEnd = end
-      this.glint(lifted, scale * near, thunder, this.c4.copy(color).multiplyScalar(near), view * near)
+      const size = Math.max(flashVal * scale * 0.5, view * 0.05) * near
+      // On open ground it sits into the surface and spreads over it; on a wall or a vehicle it hangs off.
+      const floor = !onVehicle && n.y > 0.6 ? at.y : NO_FLOOR
+      const lifted = this.b.copy(at).addScaledVector(n, size * 0.32)
+      const drift = this.v.copy(n).multiplyScalar(size * 1.6)
+      this.plasma.burst({ at: lifted, drift, color, seconds: thunder ? 0.85 : 0.5, from: size * 0.3, to: size * (thunder ? 1.7 : 1.25), strength: 0.85 * near, floor,
+        light: impactLightRadius.value * (thunder ? 6 : 8 / 3) * Math.sqrt(far), lightStrength: impactLight.value * (thunder ? 2 : 1.3) * near })
+      this.plasma.burst({ at: lifted, color, seconds: thunder ? 0.2 : 0.13, from: size * 0.22, to: size * 0.62, strength: 1.9 * near, floor })
+      if (onVehicle) this.glint(lifted, scale * near, thunder, this.c4.copy(color).multiplyScalar(near), view * near)
     }
 
     // Sparks: a cone around the normal, two waves (the second slower and a touch later in life).
     const tangent = this.a.copy(Math.abs(n.y) < 0.9 ? T.Object3D.DEFAULT_UP : this.b.set(1, 0, 0)).cross(n).normalize()
     const bitangent = this.b.crossVectors(n, tangent)
     const s = this.spec
-    s.normal.x = n.x; s.normal.y = n.y; s.normal.z = n.z; s.bounce = recipe.bounce; s.width = thunder ? 0.03 : 0.02
+    s.normal.x = n.x; s.normal.y = n.y; s.normal.z = n.z; s.bounce = recipe.bounce; s.width = thunder ? 0.1 : 0.065
     const speed = impactSparkSpeed.value * recipe.speed * (thunder ? 1.35 : 1)
     const twoPi = Math.PI * 2
     this.color.copy(color)
@@ -179,13 +178,13 @@ export class ImpactFx {
         .addScaledVector(tangent, Math.cos(a) * spread).addScaledVector(bitangent, Math.sin(a) * spread)
         .normalize().multiplyScalar(speed * (second ? 0.3 + this.noise() * 0.25 : 0.6 + this.noise() * 0.8))
       s.life = second ? 1.35 + this.noise() * 0.75 : 0.3 + this.noise() * 0.3
-      s.drag = second ? 1.2 : 4.5; s.gravity = second ? 1.2 : 0.6; s.streak = second ? 0.035 : 0.06
+      s.drag = second ? 1.2 : 4.5; s.gravity = second ? 1.2 : 0.6; s.streak = second ? 0.04 : 0.075
       this.sparks.emit(at, v, s, this.color)
     }
     this.stats.sparks += counts.sparks
 
-    // Light on the ground around it.
-    const lightVal = impactLight.value
+    // Light on the ground around it, where the plasma cannot light the world itself.
+    const lightVal = this.plasma.lights.active ? 0 : impactLight.value
     if (lightVal > 0) {
       this.color.copy(color).multiplyScalar(0.5 * lightVal)
       this.lightSpec.radius = impactLightRadius.value * (thunder ? 2.5 : 1) * Math.sqrt(far)
@@ -212,44 +211,37 @@ export class ImpactFx {
   }
 
   /**
-   * The muzzle flash where a shot leaves the vehicle, along unit `dir`: a hot core for a few
-   * frames and a short cone of streaks thrown forward. The vehicle's own glow (Lasers.addGlow)
-   * swells around it; this is the bright moment that says "that one fired". Same batches as an
-   * impact, so no material of its own.
+   * Streaks thrown forward where a shot leaves the hull, along unit `dir`, carried on by the
+   * vehicle's own `velocity`. The bloom round them is the plasma's (Lasers.muzzle).
    */
-  muzzle(at: T.Vector3, dir: T.Vector3, color: T.Color, thunder: boolean): void {
+  muzzle(at: T.Vector3, dir: T.Vector3, color: T.Color, thunder: boolean, velocity?: { x: number; y: number; z: number }): void {
     const distance = this.game.camera.position.distanceTo(at)
-    const closeTag = !thunder && distance < 3
-    const size = closeTag ? 0.14 : Math.max(thunder ? 1.4 : 0.9, viewHeight(this.game.camera, distance) * 0.04)
-    const lifted = this.b.copy(at).addScaledVector(dir, closeTag ? 1.5 : size * 0.3)
-    const muzzleLife = thunder ? 0.09 : 0.06
-    this.flash.emit(lifted, this.v.set(0, 0, 0), muzzleLife, size, size * 1.6, this.color.copy(color).multiplyScalar(1.5).addScalar(2))
-    const end = this.clock + muzzleLife
-    if (end > this.particleEnd) this.particleEnd = end
+    const size = Math.max(thunder ? 1.4 : 0.9, viewHeight(this.game.camera, distance) * 0.04)
     const s = this.spec
     s.normal.x = 0; s.normal.y = 1; s.normal.z = 0; s.bounce = -1
-    s.drag = 9; s.gravity = 0; s.streak = 0.05
+    s.drag = 9; s.gravity = 0
     const side = this.right.copy(Math.abs(dir.y) < 0.9 ? T.Object3D.DEFAULT_UP : this.up.set(1, 0, 0)).cross(dir).normalize()
     const up = this.up.crossVectors(dir, side)
     const count = this.level <= 0 ? 3 : thunder ? 9 : 6
     const sizeFactor = Math.max(1, size / 0.9)
     const baseSpeed = (thunder ? 34 : 26) * sizeFactor
-    const baseWidth = (thunder ? 0.05 : 0.035) * sizeFactor
+    const baseWidth = (thunder ? 0.11 : 0.075) * sizeFactor
     const twoPi = Math.PI * 2
     s.width = baseWidth
     this.color.copy(color)
     for (let i = 0; i < count; i++) {
-      const a = this.noise() * twoPi, spread = 0.12 + this.noise() * 0.22
+      const a = this.noise() * twoPi, spread = 0.08 + this.noise() * 0.42
       const v = this.v.copy(dir).addScaledVector(side, Math.cos(a) * spread).addScaledVector(up, Math.sin(a) * spread).normalize()
-        .multiplyScalar(baseSpeed * (0.6 + this.noise() * 0.6))
-      s.life = 0.1 + this.noise() * 0.08
-      this.sparks.emit(lifted, v, s, this.color)
+        .multiplyScalar(baseSpeed * (0.25 + this.noise() * 0.95))
+      if (velocity) { v.x += velocity.x; v.y += velocity.y; v.z += velocity.z }
+      s.life = 0.1 + this.noise() * 0.14; s.streak = 0.025 + this.noise() * 0.03
+      this.sparks.emit(at, v, s, this.color)
     }
   }
 
   /**
-   * A glint: four white-hot rays thrown out across the screen from the flash, gone in a fifth of
-   * a second. The flash alone is a round blob that sinks into a bright sky or your own headlight;
+   * A glint on a vehicle that was hit: four white-hot rays thrown out across the screen, gone in a
+   * fifth of a second. The burst alone is a round blob that sinks into a bright sky or your own headlight;
    * a star of thin lines reads as "something hit there" at a glance. Drawn by the spark batch
    * (no material of its own): rays with no gravity, heavy drag and a long streak.
    */
@@ -317,27 +309,25 @@ export class ImpactFx {
     const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(0.1, dt) : 0
     this.clock += safeDt
     this.sparks.flush()
-    this.sparks.clock.value = this.clock; this.flash.clock.value = this.clock; this.debris.clock.value = this.clock
+    this.sparks.clock.value = this.clock; this.debris.clock.value = this.clock
     this.scorch.update(this.clock)
     this.light.update(safeDt)
   }
 
   /** Carry everything drawn across a world seam. */
   shift(dx: number, dz: number): void {
-    this.sparks.shift(dx, dz); this.flash.shift(dx, dz); this.debris.shift(dx, dz); this.scorch.shift(dx, dz); this.light.shift(dx, dz)
+    this.sparks.shift(dx, dz); this.debris.shift(dx, dz); this.scorch.shift(dx, dz); this.light.shift(dx, dz)
   }
 
   reset(): void {
     this.clock = Math.max(this.clock + 10, this.particleEnd + 1)
     this.particleEnd = -Infinity
+    this.plasma.reset()
     this.sparks.clear()
     this.scorch.clear()
     this.sparks.clock.value = this.clock
     this.scorch.clock.value = this.clock
-    this.flash.clock.value = this.clock
     this.debris.clock.value = this.clock
-    this.flash.mesh.visible = false
-    this.flash.beyond.visible = false
     this.debris.mesh.visible = false
     this.debris.beyond.visible = false
     this.light.reset()
@@ -345,6 +335,7 @@ export class ImpactFx {
 
   dispose(): void {
     this.unwarm()
-    this.sparks.dispose(); this.flash.dispose(); this.debris.dispose(); this.scorch.dispose(); this.light.dispose()
+    this.sparks.dispose(); this.debris.dispose(); this.scorch.dispose(); this.light.dispose()
+    this.releasePlasma()
   }
 }

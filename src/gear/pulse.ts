@@ -11,12 +11,15 @@ import type { Game } from '../core/Game'
 import { hotExposureNode } from '../vehicles/skins/hotExposure'
 import { attachWaterHalf, waterHalfWeight } from '../world/water/sideOfSurface'
 import { readInstancedHeights } from '../world/water/heightEnvelope'
+import { fastNoise3 } from '../core/shaderF16'
 import { sharedLook, warmGear } from './warm'
 
 type N = any // TSL's arithmetic nodes are dynamically typed.
 const CAPACITY = 16
 /** The ring's dark edge: where it lies (the bright band ends at 0.94 of the quad), how wide, how dark. */
 const EDGE_AT = 0.965, EDGE_HALF = 0.035, EDGE_ALPHA = 0.85
+/** An impact ring's share of that darkness: enough to hold over snow, not enough to look drawn on (#825). */
+const EDGE_IMPACT = 0.6
 /** The half-width of an impact ring's edge band on screen, pixels: at least, and at most. */
 export const EDGE_MIN_PX = 1.5, EDGE_MAX_PX = 3
 /** At night, inside your beam: the edge at this share of its daytime strength (and 0.6 of its width). */
@@ -212,8 +215,13 @@ export function createPulseGlowMaterial(kind: 'ring' | 'glow', name?: string): T
         If(isGlowU.greaterThan(0.5), () => {
           out.assign(inv.pow(2.2).mul(w))
         }).Else(() => {
-          const band = max(float(0), float(1).sub(r.sub(0.74).abs().mul(5))).toVar()
-          out.assign(band.mul(band).add(inv.mul(inv).mul(inv).mul(0.18)).mul(w))
+          // Read from the ground it crosses, so the front tears and heals as it runs outward.
+          const torn = fastNoise3(positionWorld.mul(0.9)).toVar()
+          const front = r.add(torn.mul(0.07)).sub(0.76).toVar()
+          // Sharp ahead, trailing off behind: a front has a leading side.
+          const band = max(float(0), float(1).sub(max(front.mul(6.5), front.mul(-2.7)))).toVar()
+          const wisp = torn.mul(0.75).add(0.62).clamp(0.08, 1.3)
+          out.assign(band.mul(band).mul(wisp).add(inv.mul(inv).mul(inv).mul(0.18)).mul(w))
         })
       })
     })
@@ -368,7 +376,7 @@ export class ImpactPulses {
         // strong black band against dark ground would look cut out.
         const lit = Math.max(day, e.beam * EDGE_NIGHT_ALPHA)
         if (day < 1 && e.beam > day) { half *= 0.6 + 0.4 * day; at = 0.94 + half }
-        this.edges.look.set(this.edgeFirst + i, this.transform.matrix, rem2 * lit, at, half)
+        this.edges.look.set(this.edgeFirst + i, this.transform.matrix, rem2 * lit * EDGE_IMPACT, at, half)
       } else {
         // A water contact can overwrite a live dry ring in this shared pool.
         this.edges?.look.set(this.edgeFirst + i, null, 0)

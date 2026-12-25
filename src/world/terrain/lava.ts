@@ -829,7 +829,8 @@ function carveRiverChannelV2(
   const n = data.resolution
   const half = data.size * 0.5
   const wetHalf = r.width * 0.5
-  const alpineBanks = data.settings.kind === KIND_ALPINE && (data.settings.alpineRevision ?? 0) >= 2
+  // Its own world setting: worlds made before it keep the banks they were made with.
+  const alpineBanks = data.settings.kind === KIND_ALPINE && (data.settings.alpineRevision ?? 0) >= 2 && data.settings.alpineRiverBanks === 1
   const bankCrestOuter = wetHalf + Math.max(5.5, cell * 1.45)
   const maxReach = bankCrestOuter + 28
   const bankSeed = subSeed(data.seed, 91)
