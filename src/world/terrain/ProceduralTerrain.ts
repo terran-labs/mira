@@ -60,6 +60,7 @@ import { springCavePoolSurfaceAt, worldSpringCaves } from './springCaveLayout'
 import { cavernMagmaPoolSurfaceAt } from './caves/cavernShape'
 import { SpringCaves } from './SpringCaves'
 import { Caverns } from './caves/Caverns'
+import { CaveGlowWorms } from './caves/glowWorms/CaveGlowWorms'
 import { RtinTerrain } from './rtin/RtinTerrain'
 import { type RtinBuild, levelsDownTo } from './rtin/rtinMesh'
 import { rtinFinest as rtinFinest_, rtinOn } from './rtin/rtinParams'
@@ -433,6 +434,8 @@ export class ProceduralTerrain implements Terrain {
   private arches!: NaturalArches
   /** The prototype cavern (#288). Builds nothing unless the world has one (terrain.caves). */
   caverns!: Caverns
+  /** Glow worm colonies on the damp roofs of this world's caves (#1003). */
+  glowWorms!: CaveGlowWorms
   /** Far terrain as static error-bounded chunks (#762, rtin/), drawn beyond the clipmap's exact rings. */
   rtin!: RtinTerrain
   private cascadeFerns!: ArchipelagoFerns
@@ -813,6 +816,10 @@ export class ProceduralTerrain implements Terrain {
     yield* this.caverns.rebuildSteps()
     game.add(this.caverns, 'Caverns')
     yield
+    // The caves that can hold a colony, and the materials. The colonies are planned later, a few milliseconds a frame.
+    this.glowWorms = game.add(new CaveGlowWorms(game.scene, this.sampler, game.camera, (x, z) => this.liquidLevelAt(x, z),
+      () => game.renderer.toneMappingExposure, () => this.playerMotion()), 'Cave glow worms')
+    yield
     this.rtin = game.add(new RtinTerrain(game.scene, this.sampler, game.camera as THREE.PerspectiveCamera | undefined,
       () => this.clip?.look.material ?? null, () => this.clip?.field.farReach.value ?? 0,
       () => game.renderer?.domElement?.height ?? 900, () => this.terrainWorker()), 'Far terrain')
@@ -973,6 +980,18 @@ export class ProceduralTerrain implements Terrain {
   private colliderX = 0
   private colliderZ = 0
   private seam: SeamFollowers | null = null
+  private readonly playerMotionScratch = { x: 0, z: 0, speed: 0 }
+
+  /** Where the player's vehicle is and how fast it goes (m/s), or null before there is one. */
+  private playerMotion(): { x: number; z: number; speed: number } | null {
+    const body = this.seam?.player.body
+    if (!body?.isValid()) return null
+    const at = body.translation(), v = body.linvel(), out = this.playerMotionScratch
+    out.x = at.x
+    out.z = at.z
+    out.speed = Math.hypot(v.x, v.y, v.z)
+    return out
+  }
 
   /**
    * Tell the terrain who lives on it, so a wrapping world can carry them across its seam.
@@ -1700,6 +1719,7 @@ export class ProceduralTerrain implements Terrain {
       this.caves.rebuild()
       this.arches.rebuild()
       this.caverns.rebuild()
+      this.glowWorms.rebuild()
       this.rtin.rebuild()
       this.buildSkyAccess()
       this.cascadeFerns.rebuild()
@@ -2916,6 +2936,7 @@ export class ProceduralTerrain implements Terrain {
     remove(this.caves)
     remove(this.arches)
     remove(this.caverns)
+    remove(this.glowWorms)
     remove(this.rtin)
     setSkyAccessGrids([], 0)
     remove(this.cascadeFerns)
