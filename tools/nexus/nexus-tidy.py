@@ -1,11 +1,11 @@
-"""nexus-tidy.py [--look]
+"""nexus-tidy.py [--look] [--all]
 
 A capture is kept twice: its folder ~/mira-out/<name>, and the archive ~/mira-queue/results/<id>.tgz that the queue makes of that
 folder when the job ends. On 24 December 2026 the second copies were 17 of the 218 GiB in use, and the disk had hours left (#1066).
-This removes a folder once it is six hours old and its archive holds all of it. The worker starts it every half hour. An archive is
-never removed. A folder stays when any of these holds:
+This removes a folder ten minutes after its job ended (`folder_minutes`), when its archive holds all of it. The worker starts it after each job,
+when the disk is short, and every half hour. An archive is never removed. A folder stays when any of these holds:
 
-  - something in it, or the folder itself, is younger than six hours,
+  - something in it, the folder itself or its archive is younger than that,
   - a waiting or running job may read it: its command says so, or a file of our home folder that the command names. What is not
     understood counts as a yes. `~/mira-out/$n` or `cd ~/mira-out` protects every folder, and the last line says which job that is,
   - a program of ours has something in it open,
@@ -17,14 +17,20 @@ has a removed folder is written in ~/mira-queue/tidied.tsv. To get one back:
     grep '<name>' ~/mira-queue/tidied.tsv      # when, name, files, bytes, archive
     mkdir -p ~/mira-out/<name> && tar -xzf ~/mira-queue/results/<id>.tgz -C ~/mira-out/<name> --strip-components 1 out
 
-A build in ~/mira-builds goes too, twelve hours old, because nexus-build.sh makes it again from its commit. It stays when its commit was
+A build in ~/mira-builds goes too, because nexus-build.sh makes it again from its commit: when it is two hours old (`builds_hours`), when ten
+newer ones that nobody names are there (`builds_most`), or, the oldest first, while all of them take more than 8 GiB (`builds_gib`). The limits
+are those of nexus_space.py, and none of them is stronger than a reason to stay. A build stays when it is ten minutes old, when its commit was
 released or is on no branch here, when a file in it was put there or changed after the build was made, when a waiting or running job names
 it, and when something of ours uses it or links to it. What was packed there by hand stays. A package that somebody changed in its
 node_modules is not noticed, and goes with it. A job that puts the folder together from a variable, as in
 `~/mira-builds/$1` or join(home, 'mira-builds', sha), keeps only the builds whose commit stands somewhere in what it says.
 
+Nothing at all goes while the list of what threads keep (nexus_keep.py) is missing or not whole.
+
+--all also removes what two caches of ours in ~/.tmp have not written for a day, and then measures our home folder for nexus_space.py.
 --look says what would go and removes nothing."""
 import fcntl
+import functools
 import glob
 import itertools
 import json
@@ -38,12 +44,16 @@ import time
 import zlib
 from pathlib import Path
 
+sys.path.append(os.path.dirname(os.path.realpath(__file__)))  # python3 -I leaves this folder out
+import nexus_keep
+import nexus_space
+
 HOME = Path.home()
 OUT, ROOT = HOME / 'mira-out', HOME / 'mira-queue'
 RESULTS = ROOT / 'results'
 BUILDS = HOME / 'mira-builds'
-OLD_S = float(os.environ.get('NEXUS_TIDY_S') or 6 * 3600)
-BUILD_OLD_S = float(os.environ.get('NEXUS_TIDY_BUILD_S') or 12 * 3600)
+OLD_S = float(os.environ.get('NEXUS_TIDY_S') or nexus_space.limits()['folder_minutes'] * 60)
+CACHES, CACHE_OLD_S = ('node-compile-cache', 'tsx-*'), 24 * 3600  # in ~/.tmp. Whoever misses something there makes it again
 OWN_S = float(os.environ.get('NEXUS_TIDY_OWN_S') or 60)  # a file that came this long after build.json is not the build's
 RUNNER, REPO = HOME / 'mira-runner', HOME / 'mira'  # their scripts write a job's own folder only
 AT_HOME = r'(?:~|\$HOME|\$\{HOME\}|' + re.escape(str(HOME)) + ')'
@@ -235,6 +245,8 @@ def tidy(p, archive, going, stays, now, look):
         return 'young', 0
     if not archive or not archive.is_file():
         return 'no archive', 0
+    if time.time() - archive.lstat().st_mtime < OLD_S:
+        return 'young', 0  # its job has just ended, however long ago it wrote the last picture
     known = [last, len(held), archive.name]
     lack = '' if stays.get(p.name) == known else missing(held, archive)
     if lack or stays.get(p.name) == known:
@@ -275,6 +287,7 @@ def released():
     return {c[:9] for c in said['betas'] | said['history'] | set(git('rev-list', '--first-parent', '--since=30.days', *refs).split())}
 
 
+@functools.lru_cache(None)
 def links():
     """Builds that a link of our home folder points to: a checkout made by hand may borrow a build's packages."""
     skip = [x for p in (HOME / 'Library', OUT, BUILDS, HOME / 'mira-wt.noindex') for x in ('-path', str(p), '-o')]
@@ -282,20 +295,47 @@ def links():
     return {m[1] for link in said.splitlines() if os.path.islink(link) for m in [re.search(r'mira-builds/([^/]+)', os.readlink(link))] if m}
 
 
+@functools.lru_cache(None)
+def of_builds(text):
+    """Whether a text looks at the folder of all builds, and the short commits in it."""
+    return bool(re.search(r'mira-builds(?:/*[*;&|\s)]|/*$)', text)), tuple(set(re.findall(r'\b[0-9a-f]{7,8}\b', text)))
+
+
+def who_builds(name):
+    """The job that names this build, or None: by the whole commit, its first nine letters or fewer, or all of the folder. An unreadable one may
+    name any."""
+    return next((jid for jid, _, _, text, unsure in jobs() if unsure or name in text or of_builds(text)[0] or name.startswith(of_builds(text)[1])), None)
+
+
 def tidy_builds(going, look):
-    old = [p for p in sorted(BUILDS.iterdir()) if re.fullmatch('[0-9a-f]{9}', p.name) and p.is_dir() and not p.is_symlink()
-           and time.time() - max((f.lstat().st_mtime for f in (p, p / 'dist/build.json') if f.exists()), default=time.time()) > BUILD_OLD_S] if BUILDS.is_dir() else []
+    made, limit = {}, nexus_space.limits()
+    for p in BUILDS.iterdir() if BUILDS.is_dir() else []:
+        if re.fullmatch('[0-9a-f]{9}', p.name) and p.is_dir() and not p.is_symlink():
+            made[p] = max((f.lstat().st_mtime for f in (p, p / 'dist/build.json') if f.exists()), default=time.time())
+    old = sorted((p for p in made if time.time() - made[p] > OLD_S), key=made.get)  # the oldest first
     if not old:
         return print('no build is old enough')
-    gone, freed, kept, out, linked = 0, 0, {}, released(), links()
+    gone, freed, kept, out = 0, 0, {}, released()
+    takes = nexus_space.sizes().get('kinds', {}).get(BUILDS.name, 0)  # GiB, as last measured
+
+    def stays(p):
+        """Why it stays, for all that is quickly said."""
+        return ('which ones were released cannot be told' if not out else 'released' if p.name in out else 'named by a job' if who_builds(p.name) else '')
+    free = []
     for p in old:
-        busy = in_use(BUILDS)
-        # A job says the whole commit, its first nine letters or fewer, or all of the folder. An unreadable one may say any.
-        named = any(unsure or p.name in text or re.search(r'mira-builds(?:/*[*;&|\s)]|/*$)', text)
-                    or any(p.name.startswith(c) for c in re.findall(r'\b[0-9a-f]{7,8}\b', text)) for _, _, _, text, unsure in jobs())
-        why = ('released' if p.name in out else 'which ones were released cannot be told' if not out else 'named by a job' if named
-               else 'lsof did not answer' if busy is None else 'in use' if p.name in busy or p.name in linked
-               else 'its commit is on no branch here' if not git('for-each-ref', '--count=1', '--contains', p.name).strip() else '')
+        why = stays(p)
+        if why:
+            kept[why] = kept.get(why, 0) + 1
+        else:
+            free.append(p)
+    for n, p in enumerate(free):
+        why = ''
+        if time.time() - made[p] <= limit['builds_hours'] * 3600 and len(free) - n <= limit['builds_most'] and takes - freed / 2**30 <= limit['builds_gib']:
+            why = 'within the limits'
+        else:
+            busy = in_use(BUILDS)
+            why = ('its commit is on no branch here' if not git('for-each-ref', '--count=1', '--contains', p.name).strip()
+                   else 'lsof did not answer' if busy is None else 'in use' if p.name in busy or p.name in links() else stays(p))  # once more, and last
         if why:
             kept[why] = kept.get(why, 0) + 1
             continue
@@ -303,13 +343,13 @@ def tidy_builds(going, look):
         # which nobody can set: a file that `cp -p` or `rsync -a` puts there keeps the date of its original, and that is older than the build.
         size, files, own = 0, 0, ''
         try:
-            made = os.lstat(p / 'dist/build.json').st_ctime if (p / 'dist/build.json').exists() else 0
+            built = os.lstat(p / 'dist/build.json').st_ctime if (p / 'dist/build.json').exists() else 0
             for d, folders, names in os.walk(p, onerror=fail):
                 if d == str(p) and 'node_modules' in folders:
                     folders.remove('node_modules')  # a clone of the store: some 8,000 files, and next to no bytes of its own
                 for f in [os.path.join(d, n) for n in names + [x for x in folders if os.path.islink(os.path.join(d, x))]]:
                     files, size = files + 1, size + os.lstat(f).st_size
-                    own = own or (os.path.relpath(f, p) if os.lstat(f).st_ctime > made + OWN_S else '')
+                    own = own or (os.path.relpath(f, p) if os.lstat(f).st_ctime > built + OWN_S else '')
         except OSError as e:
             print(f'{p.name}: {e}')
             kept['an error'] = kept.get('an error', 0) + 1
@@ -331,18 +371,41 @@ def tidy_builds(going, look):
                 continue
             time.sleep(float(os.environ.get('NEXUS_TIDY_REST_S') or 3))  # some 8,000 files each, and macOS reports every one
         gone, freed = gone + 1, freed + size
-    print(f"{'would remove' if look else 'removed'} {gone} builds, {freed / 2**30:.2f} GiB; {len(old)} were old enough, and stay: {kept or 'none'}")
+    print(f"{'would remove' if look else 'removed'} {gone} builds, {freed / 2**30:.2f} GiB, of {len(made)}, and stay: {kept or 'none'}")
+
+
+def tidy_caches(look):
+    """What two caches of ours have not written for a day: 3.8 GiB on 24 December 2026, and nothing else ever cleared them."""
+    count, freed = 0, 0
+    for top in [p for name in CACHES for p in (HOME / '.tmp').glob(name) if p.is_dir() and not p.is_symlink()]:
+        for d, _, names in os.walk(top):  # it follows no link
+            for f in (os.path.join(d, n) for n in names):
+                try:
+                    s = os.lstat(f)
+                    if time.time() - max(s.st_mtime, s.st_ctime) > CACHE_OLD_S:
+                        if not look:
+                            os.unlink(f)
+                        count, freed = count + 1, freed + s.st_size
+                except OSError:
+                    pass  # somebody else was quicker
+    print(f"{'would remove' if look else 'removed'} {count} files of caches, {freed / 2**30:.2f} GiB")
 
 
 def main():
-    look = '--look' in sys.argv[1:]
+    look, whole = '--look' in sys.argv[1:], '--all' in sys.argv[1:]
     if OUT.is_symlink() or not OUT.is_dir():
-        sys.exit(f'{OUT} is not a folder of its own')
+        print(f'nothing is removed, because {OUT} is not a folder of its own')
+        return measured(whole)
     lock = open(ROOT / 'tidy.lock', 'a')  # held until this ends: two workers overlap for a while when one takes over
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         return print('another one is at work')
+    try:
+        nexus_keep.kept()
+    except (OSError, ValueError, KeyError) as e:
+        print(f'nothing is removed, because the list of what threads keep is missing or not whole: {type(e).__name__} {e}')
+        return measured(whole)
     # Folders whose archive did not hold all of it, as they were then: not read again until something about them is different.
     note = ROOT / 'tidy.json'
     try:
@@ -372,11 +435,21 @@ def main():
         print(f'{jid} may read any folder, so none goes before it has ended')
     if not look:
         note.write_text(json.dumps(now))
-    try:
-        tidy_builds(going, look)
-    except (OSError, subprocess.SubprocessError) as e:
-        print(f'builds: {e}')
+    for step, name in [(lambda: tidy_builds(going, look), 'builds'), *([(lambda: tidy_caches(look), 'caches')] if whole else [])]:
+        try:
+            step()
+        except (OSError, subprocess.SubprocessError, ValueError) as e:
+            print(f'{name}: {e}')
     print(f"{'would remove' if look else 'removed'} {gone} folders, {freed / 2**30:.2f} GiB; {len(old)} were old enough, and stay: {kept or 'none'}")
+    measured(whole)
+
+
+def measured(whole):
+    if whole:  # after the cleaning, so that nobody stops for what has just gone
+        try:
+            print(f"our home folder holds {nexus_space.measure()['home']:.1f} GiB: {nexus_space.by_size()}")
+        except (OSError, subprocess.SubprocessError, ValueError) as e:
+            print(f'our home folder was not measured: {type(e).__name__} {e}')
 
 
 if __name__ == '__main__':

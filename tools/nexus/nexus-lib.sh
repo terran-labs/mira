@@ -44,7 +44,7 @@ limit() {
 # release operator's jobs or one marked `first`, and nothing on another Mac. A job marks its end with ENDED=1; one that was
 # stopped leaves nothing to keep. Whoever takes a kept checkout looks first, and throws it away when anything is odd.
 export NEXUS_CHECKOUT=fresh  # or reused: nexus-result.py writes it down, and a release reads only a suite that says fresh
-WT=""; ENDED=""; KEPT="$TREES/kept"; KEEP_MOST=8
+WT=""; ENDED=""; KEPT="$TREES/kept"; KEEP_MOST=7
 remove_tree() { git -C "$HOME/mira" worktree remove --force "$1" 2>/dev/null || say "could not remove $1"; rm -f "$KEPT/$(basename "$1").stamp"; }
 # What tools keep for themselves among the packages. No job's checkout begins with any of it, fresh or used. The store had
 # 4,183 such files on 24 December 2026, of 10,376 in all, from checkouts elsewhere that link to it. Vitest names an entry

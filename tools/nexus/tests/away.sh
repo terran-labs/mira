@@ -15,7 +15,7 @@ printf '#!/bin/bash\nwhile [ "$1" = -o ]; do shift 2; done; shift\n[ ! -e "%s/cu
 printf '#!/bin/bash\nfor i in 1 2 3; do echo "CPU usage: 1.0%% user, 1.0%% sys, $(cat "%s/idle")%% idle"; done; sleep 0.3\n' "$B" > "$B/top"
 printf '#!/bin/bash\nprintf "a\\nb\\n6 3 92 1 1 1\\n10 5 %%s 1 1 1\\n" "$(cat "%s/cores")"\n' "$B" > "$B/iostat"
 printf '#!/bin/bash\necho "Now drawing from \x27$(cat "%s/power")\x27"\n' "$B" > "$B/pmset"; echo 'AC Power' > "$B/power"; echo 39 > "$B/load"; chmod +x "$B"/*
-mkdir -p "$N/mira-runner" "$N/mira-queue/waiting" "$N/scripts" "$M/mira-runner"; cp "$NEW" "$HERE/nexus_short.py" "$N/mira-runner/"
+mkdir -p "$N/mira-runner" "$N/mira-queue/waiting" "$N/scripts" "$M/mira-runner"; cp "$NEW" "$HERE"/nexus_*.py "$N/mira-runner/"
 # The stand-in capture proves it had the commit and the file, and writes a picture.
 cat > "$M/mira-runner/nexus-capture.sh" <<'SH'
 #!/bin/bash

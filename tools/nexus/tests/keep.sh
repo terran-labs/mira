@@ -60,15 +60,15 @@ job branch "$A" 'git checkout -q -b mine; echo m > src/m; git add -A; git -c use
 C() { NEXUS_INNER=1 bash "$H/mira-runner/nexus-capture.sh" "$A" "$1" --server none --limit "$2" -- "pwd > \"\$NEXUS_OUT/where\"; $3" > "$H/$1.said" 2>&1; }
 C limit 2 'sleep 40'; C signal 60 'kill -9 $$'; C fault 60 'exit 3'
 where() { [ -e "$(cat "$H/mira-out/$1/where")" ] && echo kept || echo gone; }; WHERE="$(where limit) $(where signal) $(where fault)"
-# Two at the same time get two, and no more than eight are kept.
+# Two at the same time get two, and no more than seven are kept.
 job first "$A" 'touch "$HOME/in1"; await "$HOME/in2"' & await "$H/in1"
 job second "$A" 'touch "$HOME/in2"'; wait
 for i in 1 2 3 4 5 6 7 8 9 10; do ( job "many$i" "$A" "touch \$HOME/m$i; await \$HOME/go$i"; touch "$H/end$i" ) & done
 for i in 1 2 3 4 5 6 7 8 9 10; do await "$H/m$i"; done
 for i in 1 2 3 4 5 6 7 8 9 10; do touch "$H/go$i"; await "$H/end$i"; done; wait
 KEPT=$(ls "$H/mira-wt.noindex/kept" | grep -c 'ready$'); TREES=$(ls -d "$H"/mira-wt.noindex/tree-* | wc -l); KNOWN=$(G worktree list | grep -c 'tree-')
-# Eight are kept for other packages: the oldest makes room, so the next job on the new ones finds one.
-job third "$NEWEST" 'true'; job after-third "$NEWEST" "$LOOK"; EIGHT=$(ls "$H/mira-wt.noindex/kept" | grep -c 'ready$')
+# Seven are kept for other packages: the oldest makes room, so the next job on the new ones finds one.
+job third "$NEWEST" 'true'; job after-third "$NEWEST" "$LOOK"; SEVEN=$(ls "$H/mira-wt.noindex/kept" | grep -c 'ready$')
 # The queue says who may.
 unset NEXUS_KEEP; N=$(date +%s); echo op > "$H/mira-queue/operator"
 printf '#!/bin/bash\necho "keep=${NEXUS_KEEP:-no}"; echo "NEXUS CAPTURE DONE x rc=0 wall=1s"\n' > "$H/mira-runner/nexus-run.sh"; cp "$H/mira-runner/nexus-run.sh" "$H/mira-runner/nexus-suite.sh"
@@ -109,8 +109,8 @@ ok 'one that is stopped while it looks at a kept checkout removes it' '[ -s "$H/
 ok 'a branch that a job went to is free again, and the next job sees nothing of it' '[ "$HELD" -eq 0 ] && [ "$(got after-branch)" = reused ] && [ "$(cat "$H/after-branch.out")" = "$CLEAN_A" ]'
 ok 'the capture script keeps none that was stopped at its limit or by a signal, and one that ended with a fault' '[ "$WHERE" = "gone gone kept" ] && grep -q "rc=124 .*checkout=" "$H/limit.said" && grep -q "rc=137 " "$H/signal.said" && grep -q "rc=3 " "$H/fault.said"'
 ok 'two jobs at the same time get two checkouts' '! same first second'
-ok 'at most eight are kept, and what is not kept is gone' '[ "$KEPT" -eq 8 ] && [ "$KEPT" -eq "$TREES" ] && [ "$KEPT" -eq "$KNOWN" ]'
-ok 'when all eight are for other packages, one makes room' '[ "$KEPT $EIGHT" = "8 8" ] && [ "$(got third) $(got after-third)" = "fresh reused" ]'
+ok 'at most seven are kept, and what is not kept is gone' '[ "$KEPT" -eq 7 ] && [ "$KEPT" -eq "$TREES" ] && [ "$KEPT" -eq "$KNOWN" ]'
+ok 'when all seven are for other packages, one makes room' '[ "$KEPT $SEVEN" = "7 7" ] && [ "$(got third) $(got after-third)" = "fresh reused" ]'
 ok 'the queue lets anybody reuse one, but not the operator nor a job marked first' '[ "$(keeps anybody) $(keeps operator) $(keeps marked)" = "keep=1 keep=no keep=no" ]'
 ok 'nor for a suite that somebody else had added when the operator asked for the same one' '[ -n "$OWN" ] && [ "$HANDED" = "$THEIRS" ] && [ "$(keeps "$OWN") $(keeps "$HANDED")" = "keep=1 keep=no" ]'
 ok 'and when that one starts at the same moment, the operator gets a suite of its own' '[ -n "$LATE" ] && [ "$LATE" != "$OWN" ] && [ "$(keeps "$LATE")" = keep=no ]'

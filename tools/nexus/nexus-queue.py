@@ -47,6 +47,10 @@
                         It waits at the gate like the rest, but 15 minutes at most, then it starts anyway
   urgent [add|remove <branch>...]  branches whose jobs go with the release, for a fault that is live
   operator [add|remove <thread id>...]  the threads whose jobs may be marked first; the coordinator keeps the list
+  keep [--by <thread id> [--release] <file>[=<sha256>]... -- <why>]   files that nobody removes until you release them (nexus_keep.py): results,
+                        packed builds and bundles. Alone it lists them
+  space                 how much of the disk is free, what our home folder holds, and the limits above which no new job starts
+                        (nexus_space.py says how to change them, who hears it, and how one job is let through)
   accept [add|remove <issue or job id>...]   the issues, or single jobs, that go before other work
   away [add|remove <issue>...]      the issues whose captures another Mac takes first
   closed [add|remove <machine>...]  the other Macs that get no new job now; what they have still comes back
@@ -68,6 +72,7 @@ minutes at most and once an hour (HOLD_S). Otherwise it stands aside, the line m
 on, and it is tried again each time a later job ends. When the night ends and no quiet stretch came, it ends with the
 UNMEASURED line, so that whoever waits for it is woken and can decide. The release operator's has one hour, by day too.
 How many run at once is worked out before each start from what other people are using: see room().
+No new job starts while the disk is short, a release's neither and in no lane (nexus_space.py).
 No new job starts while more than three quarters of the cores are busy, or while the one-minute load is above twice
 the number of cores, whoever is using them. What is running finishes, a release waits like the rest (a suite named
 with `release` for 15 minutes at most, then it starts anyway), and `list` ends with a line that says which of the two
@@ -84,7 +89,9 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 sys.path.append(os.path.dirname(os.path.realpath(__file__)))  # python3 -I leaves this folder out
+import nexus_keep
 import nexus_short
+import nexus_space
 
 HOME = Path.home()
 ROOT, RUNNER = HOME / 'mira-queue', HOME / 'mira-runner'
@@ -172,7 +179,9 @@ LOAD_LIMIT = float(os.environ.get('NEXUS_LOAD_LIMIT') or 2 * os.cpu_count())
 # workers at low priority: the coordinator's ruling of 24 December 2026, for that suite and for nothing else. For one
 # that was not named, `wait` ends then with the reason, so that somebody decides.
 RELEASE_WAITS_S = float(os.environ.get('NEXUS_RELEASE_WAITS_S') or 900)
-TIDY_EVERY_S = float(os.environ.get('NEXUS_TIDY_EVERY_S') or 1800)  # how often nexus-tidy.py removes capture folders whose archive holds them
+TIDY_EVERY_S = float(os.environ.get('NEXUS_TIDY_EVERY_S') or 1800)  # how often nexus-tidy.py cleans and measures our home folder
+TIDY_AFTER_S, TIDY_SHORT_S = 60, 300  # it cleans after each job too, but not oftener than this, and while the disk is short it measures as often as that
+TIDY_LIMIT_S = 1800  # one that is still at it then hangs: it is ended, and the next one goes on
 GATE = ROOT / 'gate'  # what holds the line now and since when, written by the worker for `list`
 EMPTIES = ROOT / 'empties'  # the same for a job that is to run alone and waits for the others to end
 HELD = ROOT / 'held'  # written when a night cost run begins to hold the line, so that a new worker keeps to HOLD_EVERY_S too
@@ -567,6 +576,9 @@ def add(kind, args, by=None, base=False, here=False, away=False, night=False, lo
             print(f"keeps the place of {old['id']}, which was skipped as stale", file=sys.stderr)
             break
     put(WAITING / f'{jid}.json', job)
+    short = nexus_space.stops([slot_kind(j) for j in jobs(RUNNING) if 'type' in j])
+    if short:
+        print(f'it waits like all the others until the disk has room again: {short}', file=sys.stderr)
     print(jid)
 
 
@@ -603,9 +615,12 @@ def show():
     try:
         gate = json.loads(GATE.read_text())
         if time.time() - gate['seen'] < 60:  # an older one was left by a worker that is gone
-            print(f"held since {time.strftime('%H:%M', time.localtime(gate['since']))}: {gate['why']}. No new job starts until that clears, except in the fast lane; what is running finishes")
+            print(f"held since {time.strftime('%H:%M', time.localtime(gate['since']))}: {gate['why']}. No new job starts until that clears{'' if 'space' in gate['by'] else ', except in the fast lane'}; what is running finishes")
     except (OSError, ValueError, KeyError):
         pass
+    disk = nexus_space.stops([slot_kind(j) for j in jobs(RUNNING) if 'type' in j])
+    if disk:
+        print(f'no job starts in any lane, because the disk is short: {disk}. Say `space` for more')
     try:
         empties = json.loads(EMPTIES.read_text())
         if time.time() - empties['seen'] < 10:
@@ -749,7 +764,7 @@ def issues_away():
 def lend(host, kind):
     """Hand the first capture or short run that may go to the worker on another Mac and print it as JSON, or nothing."""
     beat(host)
-    if host in listed('closed'):
+    if host in listed('closed') or nexus_space.stops([slot_kind(j) for j in jobs(RUNNING) if 'type' in j]):  # what it makes comes back to this disk
         return
     its = note_of(host).get('lane') if note_of(host).get('lane') in issues_away() else None
     here = {lane(j) for j in jobs(RUNNING) + ended(SAME_PLACE_S) if j.get('type') == 'capture' and not j.get('host') and 'started' in j}
@@ -985,6 +1000,10 @@ def note_end(job, text, folder, ended_by):
     row = {**{k: job.get(k) for k in ('id', 'type', 'name', 'rc', 'by', 'host', 'started', 'finished')}, 'commit': job['args'][0], 'ended_by': ended_by,
            'line': ([l for l in lines if l.startswith('NEXUS ')] or lines or [''])[-1].strip()[:300], 'doubt': doubt(job, texts) if job['rc'] == 0 else None,
            'log': str(whole if whole.exists() else RESULTS / f"{job['id']}.txt"), 'result': str(RESULTS / f"{job['id']}.tgz")}
+    append_end(row)
+
+
+def append_end(row):
     out = os.open(ENDED, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
     try:
         os.write(out, (json.dumps(row) + '\n').encode())
@@ -1140,6 +1159,11 @@ def release_suite(job):
     return job.get('type') == 'suite' and bool(re.match(r'release/', job.get('branch') or ''))
 
 
+def may_pass(job, why, short):
+    """Whether this job starts although the line is held: by the cores or the load (`why`), because the disk is `short`, or by both."""
+    return (not why or may_pass_gate(job)) and (not short or bool(job.get('space')))
+
+
 def may_pass_gate(job):
     """Only the suite of a release branch, named with `release`, and only once it has waited RELEASE_WAITS_S."""
     return bool(job.get('release')) and release_suite(job) and time.time() - job['added'] > RELEASE_WAITS_S
@@ -1161,10 +1185,12 @@ def say_release_waits(jid):
     except (OSError, ValueError, KeyError):
         why = ''
     order = [j['id'] for j in in_order()[0]]
-    why = why or f"{order.index(jid) if jid in order else 0} jobs go before it and {len([j for j in jobs(RUNNING) if 'type' in j])} are running"
+    short = nexus_space.stops([slot_kind(j) for j in jobs(RUNNING) if 'type' in j])
+    why = short or why or f"{order.index(jid) if jid in order else 0} jobs go before it and {len([j for j in jobs(RUNNING) if 'type' in j])} are running"
     print(f"NEXUS RELEASE WAITS {jid} has not started after {RELEASE_WAITS_S / 60:.0f} minutes: {why}.\n"
           'It keeps its place in the line. '
-          + ('It was named and should have started: see that a worker runs and that no other suite does (list).' if job.get('release') else
+          + (f'No name helps against a full disk. On the coordinator\'s word: python3 ~/mira-runner/nexus-queue.py space pass {jid} <whose word>' if short else
+             'It was named and should have started: see that a worker runs and that no other suite does (list).' if job.get('release') else
              f'If a release needs it now, its operator names it and it starts within seconds:\n  python3 ~/mira-runner/nexus-queue.py release {jid}'))
     sys.exit(3)
 
@@ -1252,7 +1278,8 @@ def work(hours, memory):
     aside, over = {}, 0  # cost runs that stood aside, and how many of our jobs have ended
     hold, held_at = None, HELD.stat().st_mtime if HELD.exists() else 0  # the cost run that holds the line now, and when one last began to
     emptying = None  # since when the box is emptied for a job that is to run alone
-    tidy, tidied = None, 0  # nexus-tidy.py, and when it last began
+    tidy, tidied, whole, cleaned = None, 0, 0, 0  # nexus-tidy.py, when it last began, when it last measured as well, and how many jobs had ended then
+    short, begun = '', time.time()  # why nothing starts because of the disk
     gate = None  # since when nothing starts because of the load
     for s in (signal.SIGTERM, signal.SIGINT):
         signal.signal(s, lambda sig, _f: stopping.append(sig))
@@ -1328,10 +1355,17 @@ def work(hours, memory):
         if not ending and time.time() - looked > 10:
             orphans(lost)
             looked = time.time()
-            if tidy and tidy.poll() is None or time.time() - tidied < TIDY_EVERY_S or hold or emptying or any(alone(j) for j in jobs(RUNNING) if 'type' in j):
-                pass  # it is at work, has been, or a measurement has the machine to itself
-            elif (RUNNER / 'nexus-tidy.py').exists():
-                tidied, tidy = time.time(), subprocess.Popen(['nice', '-n', '15', sys.executable, '-I', str(RUNNER / 'nexus-tidy.py')], stdin=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+            at = time.time()
+            measure = at - whole > (TIDY_SHORT_S if short else TIDY_EVERY_S)
+            if tidy and tidy.poll() is None:
+                if at - tidied > TIDY_LIMIT_S:
+                    print(f"[queue {time.strftime('%H:%M:%S')}] the cleaning, pid {tidy.pid}, was still at it after {TIDY_LIMIT_S / 60:.0f} minutes and is ended", flush=True)
+                    tidy.kill()
+            elif hold or emptying or any(alone(j) for j in jobs(RUNNING) if 'type' in j):
+                pass  # a measurement has the machine to itself
+            elif (measure or over > cleaned and at - tidied > TIDY_AFTER_S) and (RUNNER / 'nexus-tidy.py').exists():
+                tidied, whole, cleaned = at, at if measure else whole, over
+                tidy = subprocess.Popen(['nice', '-n', '15', sys.executable, '-I', str(RUNNER / 'nexus-tidy.py'), *(['--all'] if measure else [])], stdin=subprocess.DEVNULL, stderr=subprocess.STDOUT)
         if not ending:
             box.look()
             now = [j for j in jobs(RUNNING) if 'type' in j and not j.get('host')]  # another worker's too, while it finishes
@@ -1348,8 +1382,10 @@ def work(hours, memory):
                         never_calm(j)
             order = [j for j in order if not j.get('away') and not waits_for_night(j)]  # those for another Mac are none of this worker's business
             by, why = holds(box)
+            short = nexus_space.stops(stopped=bool(short), up=time.time() - begun)
+            nexus_space.news(short, len(kinds), len(order), append_end)
             # Those that could start now. One that the gate holds as well would only take the box from a measurement.
-            release = [j for j in order if rank(j, accept)[0][0] == 0 and (not why or may_pass_gate(j))]
+            release = [j for j in order if rank(j, accept)[0][0] == 0 and may_pass(j, why, short)]
             for jid, (job, child, log, _) in list(live.items()):
                 if alone(job) and release:  # a release does not wait for a measurement: it runs again later
                     os.killpg(child.pid, signal.SIGTERM)
@@ -1371,12 +1407,13 @@ def work(hours, memory):
                 elif time.time() - held_at > HOLD_S or hold['empty'] and time.time() - hold['empty'] > HOLD_EMPTY_S:
                     print(f"[queue {time.strftime('%H:%M:%S')}] {hold['id']} held the line for {(time.time() - held_at) / 60:.0f} minutes: load {load_now():.0f}, {len(kinds)} of ours still running", flush=True)
                     hold = cost_next = None
-            if why:
+            if why or short:
+                by, says = '+'.join(filter(None, ('space' if short else '', by))), ' and '.join(filter(None, (short, why)))
                 if not gate or gate['by'] != by:  # once for each hold, and again when what holds it changes
-                    print(f"[queue {time.strftime('%H:%M:%S')}] held: {why}, so no new job starts; {len(kinds)} running finish, {len(order)} wait", flush=True)
-                gate = {'since': gate['since'] if gate else time.time(), 'by': by, 'why': why, 'seen': time.time()}
+                    print(f"[queue {time.strftime('%H:%M:%S')}] held: {says}, so no new job starts; {len(kinds)} running finish, {len(order)} wait", flush=True)
+                gate = {'since': gate['since'] if gate else time.time(), 'by': by, 'why': says, 'seen': time.time()}
                 put(GATE, gate)
-                order = [j for j in order if may_pass_gate(j)][:1]
+                order = [j for j in order if may_pass(j, why, short)][:1]
             elif gate:
                 print(f"[queue {time.strftime('%H:%M:%S')}] clear after {(time.time() - gate['since']) / 60:.0f} minutes held: jobs start again", flush=True)
                 gate = None
@@ -1457,6 +1494,8 @@ def work(hours, memory):
                     if fits != 'yes':
                         ahead = True
                         continue
+                if nexus_space.stops(kinds) and not job.get('space'):
+                    break  # those that run may still write as much as is left: the next one starts when one of them has ended
                 if not start(job, accept, kinds, fresh, past=why):
                     continue  # dropped a moment ago, or skipped as stale
                 started += 1
@@ -1466,6 +1505,8 @@ def work(hours, memory):
             # gate holds. Nothing starts here while a cost run runs or waits for the box to empty.
             if not cost_next and 'cost' not in kinds and load_now() <= LOAD_LIMIT:
                 for job in line:
+                    if (short or nexus_space.stops(kinds)) and not job.get('space'):
+                        continue
                     if kinds.count('fast') >= (FAST_SLOTS if load_now() <= FAST_MORE_LOAD else min(FAST_SLOTS, 1)) or sum(GIB[k] for k in kinds) + GIB['fast'] > memory:
                         break
                     if may_be_fast(job):
@@ -1547,6 +1588,18 @@ elif what == 'release' and rest:
         waiting_job(rest[0])  # it has started or ended, and this says so and ends
         sys.exit(f'somebody else was changing {rest[0]} at that moment, so nothing was changed. Try again')
     print(f'{rest[0]} is a release\'s: it starts at {time.strftime("%H:%M", time.localtime(job["added"] + RELEASE_WAITS_S))} at the latest, or when no other suite runs after that')
+elif what == 'keep':
+    nexus_keep.main(rest)
+elif what == 'space' and rest[:1] == ['pass']:
+    if not rest[2:]:
+        sys.exit('say which job, and on whose word: space pass <job id> <whose word>')
+    waiting_job(rest[1])
+    if not change(rest[1], space=' '.join(rest[2:])):
+        waiting_job(rest[1])  # it has started or ended, and this says so and ends
+        sys.exit(f'somebody else was changing {rest[1]} at that moment, so nothing was changed. Try again')
+    print(f'{rest[1]} starts however short the disk is, when its turn comes')
+elif what == 'space':
+    nexus_space.main(rest, [slot_kind(j) for j in jobs(RUNNING) if 'type' in j])
 elif what in ('accept', 'urgent', 'away', 'operator', 'closed'):
     if rest:  # by name, so that nobody clears the coordinator's list while adding to it
         if rest[0] not in ('add', 'remove') or len(rest) < 2:

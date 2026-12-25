@@ -16,7 +16,7 @@ printf '#!/bin/bash\nfor i in 1 2 3; do echo "CPU usage: 1.0%% user, 1.0%% sys, 
 printf '#!/bin/bash\nprintf "a\\nb\\n6 3 92 1 1 1\\n10 5 %%s 1 1 1\\n" "$(cat "%s/cores")"\n' "$B" > "$B/iostat"
 printf '#!/bin/bash\necho "Now drawing from \x27$(cat "%s/power")\x27"\n' "$B" > "$B/pmset"; chmod +x "$B/ssh" "$B/top" "$B/iostat" "$B/pmset"
 echo 'AC Power' > "$B/power"; echo 45 > "$B/load"; echo 95 > "$B/idle"; echo 5 > "$B/cores"
-mkdir -p "$N/mira-runner" "$N/mira-queue/waiting" "$M/mira-runner" "$M/keep"; cp "$NEW" "$HERE/nexus_short.py" "$N/mira-runner/"; echo safe > "$M/keep/file"
+mkdir -p "$N/mira-runner" "$N/mira-queue/waiting" "$M/mira-runner" "$M/keep"; cp "$NEW" "$HERE"/nexus_*.py "$N/mira-runner/"; echo safe > "$M/keep/file"
 # Somebody else's process on that Mac: it listens on a socket in the home folder and is still there at the end.
 cat > "$B/other.py" <<'PY'
 import os, socket, sys, time

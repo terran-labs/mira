@@ -5,7 +5,7 @@
 NEW="$1"; H="$(mktemp -d)"; REAL_HOME="$HOME"
 export NEXUS_NIGHT=off NEXUS_LOAD_FOR_TEST=5 NEXUS_BUSY_LIMIT=1000 HOME="$H" PATH="$H/bin:$PATH"; unset NEXUS_LOAD_LIMIT
 mkdir -p "$H/bin" "$H/mira-runner" "$H/mira-queue/waiting" "$H/mira-out"
-cp "$NEW" "$(dirname "$NEW")/nexus_short.py" "$H/"
+cp "$NEW" "$(dirname "$NEW")"/nexus_*.py "$H/"
 printf '#!/bin/bash\nprintf "a\\nb\\n6 3 92 1 1 1\\n10 5 85 1 1 1\\n"\n' > "$H/bin/iostat"; chmod +x "$H/bin/iostat"
 # The stand-in prints what the job's command says, keeps what it writes in its folder, and ends as the real one does.
 cat > "$H/mira-runner/nexus-run.sh" <<'R'
