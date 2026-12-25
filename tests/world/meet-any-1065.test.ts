@@ -7,7 +7,7 @@ import { afterAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { roomSeconds } from '../../src/core/clock'
 import { LINK_POSE_CLEAR, LINK_POSE_FAR, LINK_POSE_HULL } from '../../src/core/linkCamera'
-import { MEET, MEET_ANIMALS, MEET_LATER, MEET_LENS, MEET_SMALL, MEET_STAY, meetFind, memberOf, meetReply, meetThrough, planWhereabouts, type MeetGround } from '../../src/world/creatures/meet'
+import { MEET, MEET_ANIMALS, MEET_LATER, MEET_LEAST, MEET_LENS, MEET_NEAREST, MEET_SMALL, MEET_STAY, meetFind, memberOf, meetReply, meetThrough, planWhereabouts, type MeetGround } from '../../src/world/creatures/meet'
 import { createCast } from '../../src/world/creatures/cast'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { lobbyOrbitPlanets } from '../../src/world/planetRecipes'
@@ -55,7 +55,7 @@ function worldOf(planet: RecipeId) {
     heightAt: (x, z) => Math.max(sampler.heightAt(x, z), ice), liquidHeightAt, lavaAt: () => false,
     upAt: (x, z) => sampler.heightAt(x, z) < ice ? 1 : sampler.normalAt(x, z, up).y, clear, size: data.size, sunAt: (x, z) => sunWhere(x, z, data.size),
   }
-  return { fauna, ground, size: data.size }
+  return { fauna, ground, size: data.size, plates }
 }
 
 // #1194: whoever stops beside an animal that notices them is left parked there, and Daydream does not drive them off.
@@ -120,6 +120,7 @@ describe('a link to an animal', () => {
           const feet = meetThrough(start.pose, at.x, at.y, at.z, aspect, size), head = meetThrough(start.pose, at.x, at.y + (at.tall ?? 0), at.z, aspect, size)
           expect(feet.up, `${say}: its feet are behind the buttons`).toBeGreaterThan(.335)
           expect(head.up, `${say}: its head is behind the speed line`).toBeLessThan(.68)
+          if (start.follow) expect(head.up - feet.up, `${say}: a speck`).toBeGreaterThan(MEET_LEAST * .9)
           expect(feet.at, `${say}: over at the left edge`).toBeGreaterThan(.2)
           expect(feet.at, `${say}: over the buttons' side`).toBeLessThan(.6)
           shown[name] = (shown[name] ?? 0) + 1
@@ -130,12 +131,12 @@ describe('a link to an animal', () => {
     console.info('[meet any] phone', shown)
   }, 120_000)
 
-  it('shows a small animal large and in the open, with the vehicle out of the picture', () => {
+  it('shows a small animal in the open and no speck, from no nearer than it is at ease with, with the vehicle out of the picture', () => {
     const { fauna, ground, size } = worldOf('alpine'), plan = fauna!.alpine!.smallCreatures
     let starts = 0, lenses = 0
     try {
-      // The cottontails and the chipmunk, as they are any few minutes of their day.
-      for (const [group, tall] of [[0, .268], [1, .117]]) for (let i = 0; i < 8; i++) for (const aspect of [1.6, 390 / 844]) {
+      // Where the cottontails and the chipmunk are any few minutes of their day: one as tall as a booby, and one just tall enough for a link.
+      for (const [group, tall] of [[0, .56], [1, .33]]) for (let i = 0; i < 8; i++) for (const aspect of [1.6, 390 / 844]) {
         const now = T + i * 97, ask = (t: number) => { const at = planWhereabouts(plan, group, 0, t, ground.heightAt); return at && { ...at, tall, keep: 5 } }
         const start = meetReply('small', ask, now, ground, aspect), say = `group ${group}, ${i}, ${aspect < 1 ? 'phone' : 'desktop'}`
         expect(tall).toBeLessThan(MEET_SMALL)
@@ -146,7 +147,8 @@ describe('a link to an animal', () => {
         if (!pose) continue
         lenses++
         const at = ask(now + MEET_LATER)!, feet = meetThrough(pose, at.x, at.y, at.z, aspect, size)
-        expect(tall / (2 * MEET_LENS * feet.ahead), `${say}: a speck`).toBeGreaterThan(.1)
+        expect(tall / (2 * MEET_LENS * feet.ahead), `${say}: a speck`).toBeGreaterThan(MEET_LEAST * .9)
+        expect(Math.hypot(wrapDelta(at.x, pose.x, size), wrapDelta(at.z, pose.z, size)), `${say}: the lens is on top of it`).toBeGreaterThan(MEET_NEAREST - .01)
         expect(feet.up, `${say}: under the map or the drag ring`).toBeGreaterThan(aspect < 1 ? .335 : .2)
         expect(feet.up, say).toBeLessThan(.6)
         expect(feet.at, say).toBeGreaterThan(.2)
@@ -211,6 +213,18 @@ describe('a link to an animal', () => {
     }
   })
 
+  it('has the whole of a long animal in the picture, on a phone as well', () => {
+    // A seal on the ice: lower than a bear, and three times as long as it is high.
+    for (const aspect of [1.6, 390 / 844]) for (let k = 0; k < 24; k++) {
+      const round = k * Math.PI / 12, seal = { ...hare, tall: .8, long: 2.7 }, pose = meetFind(seal, { ...FLAT, sunAt: () => ({ x: Math.sin(round), z: Math.cos(round) }) }, aspect)!.pose!
+      for (const end of [-1, 1]) {
+        const { at } = meetThrough(pose, seal.hx * end * seal.long / 2, .3, seal.hz * end * seal.long / 2, aspect)
+        expect(at, `${aspect.toFixed(1)}, sun at ${k * 15}: an end of it is cut off`).toBeGreaterThan(.01)
+        expect(at, `${aspect.toFixed(1)}, sun at ${k * 15}: an end of it is cut off`).toBeLessThan(.99)
+      }
+    }
+  })
+
   // Nine of 64 capybara starts showed a back, each because a second one stood before the face (25 December 2026).
   it('meets the neighbour that stands before the face of the one asked for, and else the one asked for', () => {
     const round = [-60, 0, 60].map(degrees => ({ x: 1.6 * Math.sin(degrees * Math.PI / 180), z: 1.6 * Math.cos(degrees * Math.PI / 180) }))
@@ -241,7 +255,7 @@ describe('a link to an animal', () => {
   }, 120_000)
 
   it('parks a visitor near enough for the Chime to answer, and pictures it singing', () => {
-    const { fauna, ground, size } = worldOf('volcanic')
+    const { fauna, ground, size, plates } = worldOf('volcanic')
     try {
       for (const aspect of [1.6, 390 / 844]) for (let i = 0; i < 6; i++) {
         const now = T + i * 5, ask = (t: number) => fauna!.whereabouts('chime', t), at = ask(now)!, start = meetReply('chime', ask, now, ground, aspect), say = `${aspect.toFixed(1)}, ${i}`
@@ -251,6 +265,15 @@ describe('a link to an animal', () => {
         expect(away, `${say}: out of its hearing`).toBeLessThan(VISIT_FAR)
         const pose = start?.position && start.pose, dx = wrapDelta(at.x, pose!.x, size), dz = wrapDelta(at.z, pose!.z, size)
         expect((dx * at.hx + dz * at.hz) / Math.hypot(dx, dz), `${say}: its back is to the lens`).toBeGreaterThan(Math.cos(100 * Math.PI / 180))
+        const car = start!.position!
+        expect(wrapDistance(car.x, car.z, pose!.x, pose!.z, size), `${say}: arrival beam at the lens`).toBeGreaterThanOrEqual(5)
+        // In a head-on view the whole row lay behind the singer.
+        const singer = meetThrough(pose!, at.x, at.y + 1, at.z, aspect, size)
+        const word = plates.filter(p => wrapDistance(p.x, p.z, at.x, at.z, size) < 4)
+        expect(word.some(p => {
+          const plate = meetThrough(pose!, p.x, at.y + 1, p.z, aspect, size)
+          return plate.ahead > 0 && plate.at > 0 && plate.at < singer.at - .5 / (2 * singer.ahead * MEET_LENS * aspect)
+        }), `${say}: the nearest sign is hidden`).toBe(true)
       }
     } finally { fauna?.dispose() }
   }, 60_000)
