@@ -384,29 +384,50 @@ async function lights(size) {
   }
   if (wants('day', 'map', size)) {
     await page.evaluate(pose, null)
-    await page.evaluate(([x, y, z]) => { const s = window.mira; s.player.teleport(new s.game.camera.position.constructor(x, y, z), 0.6) }, [x + 170, sea + 1.5, z + 120])
+    // Afloat on open water some way off: deep all round, so the craft lies at rest.
+    const afloat = await page.evaluate(({ x, z, sea }) => {
+      const ground = (a, b) => window.mira.terrain.heightAt(a, b)
+      for (let r = 120; r <= 260; r += 20) for (let k = 0; k < 24; k++) {
+        const a = k / 24 * 2 * Math.PI, at = { x: x + Math.cos(a) * r, z: z + Math.sin(a) * r }
+        let top = -Infinity
+        for (let j = 0; j < 12; j++) for (const d of [0, 10, 25]) top = Math.max(top, ground(at.x + Math.cos(j) * d, at.z + Math.sin(j) * d))
+        if (top < sea - 6) return at
+      }
+      return null
+    }, { x, z, sea })
+    if (!afloat) throw new Error('no open water near the floor')
+    console.log(`the map is read from ${JSON.stringify(afloat)}`)
+    await page.evaluate(([x, y, z]) => { const s = window.mira; s.player.teleport(new s.game.camera.position.constructor(x, y, z), 0.6) }, [afloat.x, sea + 1.5, afloat.z])
     const found = await page.evaluate(() => {
       const map = document.querySelector('.shell-minimap')
-      for (const el of [map, ...map.querySelectorAll('*'), ...document.querySelectorAll('.guide-chip, .guide-chip *')]) el.style.visibility = ''
+      for (const el of [...map.querySelectorAll('*'), ...document.querySelectorAll('.guide-chip *')]) el.style.visibility = ''
+      // Said outright: what they stand in is still hidden, and they would take after it.
+      for (const el of [map, ...document.querySelectorAll('.guide-chip')]) el.style.visibility = 'visible'
       const s = window.mira, guide = s.shell.guide, rows = {}
       for (const words of ['sky floor', 'star map', 'whales', 'seabed', 'constellation']) rows[words] = guide.find(words).slice(0, 3).map(f => [f.name, +f.x.toFixed(1), +f.y.toFixed(1), +f.z.toFixed(1)])
-      return { rows, mark: s.terrain.landmarks().filter(l => l.kind === 'skyfloor').map(l => [l.x, l.z]), site: [s.skyFloor.site().x, s.skyFloor.site().z] }
+      const whales = guide.find('whales').map(f => f.name)
+      return { rows, whales: `${whales.indexOf('Sky floor') + 1} of ${whales.length}`, mark: s.terrain.landmarks().filter(l => l.kind === 'skyfloor').map(l => [l.x, l.z]), site: [s.skyFloor.site().x, s.skyFloor.site().z] }
     })
     console.log(`search ${JSON.stringify(found)}`)
     if (found.mark.length !== 1 || found.mark[0].join() !== found.site.join()) { failed = true; console.log('  the map and the stone disagree') }
     await ticks(page, 240)
     const close = async name => { const box = await page.locator('.shell-minimap').boundingBox(); if (box) await page.screenshot({ path: `${out}/${name}-${size}.png`, clip: box }) }
-    await close('map-close') // The floor's own mark, with nothing guiding to it.
+    // The floor's own mark, with nothing guiding to it.
+    await close('map-close')
+    await shoot(page, size, 'day', 'map')
     await page.evaluate(() => { const { guide } = window.mira.shell; guide.pick(guide.find('sky floor')[0]) })
     await ticks(page, 60)
     const chip = () => page.evaluate(() => document.querySelector('.guide-chip')?.innerText.replace(/\s+/g, ' ').trim())
     await close('map-close-guided')
-    await shoot(page, size, 'day', 'map')
-    console.log(`chip from afar: ${await chip()}`)
+    await shoot(page, size, 'day', 'map-guided')
+    const afar = await chip()
+    console.log(`chip from afar: ${afar}`)
     await page.evaluate(([x, y, z]) => { const s = window.mira; s.player.teleport(new s.game.camera.position.constructor(x, y, z), 0.6) }, [x + 4, sea + 1.5, z + 3])
     await ticks(page, 240)
     await shoot(page, size, 'day', 'map-over')
-    console.log(`chip right over it: ${await chip()}`)
+    const over = await chip()
+    console.log(`chip right over it: ${over}`)
+    if (!afar || !over?.includes('below')) { failed = true; console.log('  the chip does not lead down to the floor') }
   }
   await page.close()
   if (size !== 'desktop' || !wants('night', 'arrive-least', size)) return

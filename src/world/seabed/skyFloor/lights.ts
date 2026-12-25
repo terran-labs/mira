@@ -46,14 +46,16 @@ const RISE_SECONDS = 300
 const WANDER_SECONDS = 1200
 /** Over 1, lights climb faster the higher they are, so they stand closer together near the stone. */
 const THINNING = 1.6
-/** Radius of a light's bright middle, metres: the least, and how much more the largest has. */
-const CORE = { least: 0.035, spread: 0.035 } as const
+/** Radius of a light's bright middle, metres: the least, and how much more the largest has. Larger ones read as bubbles beside the stone. */
+const CORE = { least: 0.016, spread: 0.026 } as const
 /** Never drawn smaller than this share of its distance, or it would sparkle; its light is spread to match. */
 const LEAST_ANGLE = 0.0021
 /** The quad is this many cores to a side of its middle: the core and a faint halo. */
 const HALO = 5
 /** Brightness after dark, and by day, when the eye is far less sensitive (the sky's auto exposure). */
-const GAIN = { night: 7, day: 16 } as const
+const GAIN = { night: 15, day: 35 } as const
+/** The share of that kept under water, where no surface dims them: little beside the eye, more over the metres in `from` to `to`, so the way down still shows. */
+const WET = { near: 0.17, far: 0.5, day: 0.7, from: 12, to: 45 } as const
 /** The soft white of the stones' flecks. */
 const PALE: readonly [number, number, number] = [0.93, 1, 0.94]
 const TURN = Math.PI * 2
@@ -97,17 +99,17 @@ export class SkyLights {
     const slow = (pick: N, least: number, spread: number, from: N): N => sin(wander.mul(pick.mul(spread).floor().add(least)).add(from.mul(TURN)))
 
     const at: N = Fn(() => {
-      const climbed = fract(own.x.add(run.z)).pow(THINNING).toVar()
-      const up = climbed.mul(run.x).toVar()
+      const climbed: N = fract(own.x.add(run.z)).pow(THINNING).toVar()
+      const up: N = climbed.mul(run.x).toVar()
       // The thread's own bends: held at the stone, loose above it.
-      const loose = smoothstep(0, 14, up).toVar()
-      const bx = sin(up.mul(0.11).add(wander.mul(3)).add(bend.x)).mul(1.8).add(sin(up.mul(0.23).sub(wander.mul(5)).add(bend.y)).mul(0.8))
-      const bz = cos(up.mul(0.097).sub(wander.mul(4)).add(bend.y)).mul(1.8).add(sin(up.mul(0.26).add(wander.mul(7)).add(bend.x)).mul(0.8))
-      // Each light keeps its own place beside it, and drifts about that.
+      const loose: N = smoothstep(0, 14, up).toVar()
+      const bx: N = (sin(up.mul(0.11).add(wander.mul(3)).add(bend.x)) as N).mul(2.4).add((sin(up.mul(0.23).sub(wander.mul(5)).add(bend.y)) as N).mul(1.1))
+      const bz: N = (cos(up.mul(0.097).sub(wander.mul(4)).add(bend.y)) as N).mul(2.4).add((sin(up.mul(0.26).add(wander.mul(7)).add(bend.x)) as N).mul(1.1))
+      // Each light keeps its own place beside it, most of them close in, and drifts about that.
       const angle = own.y.mul(TURN).add(slow(own.z, 1, 3, own.w).mul(0.9))
-      const reach = own.z.sqrt().mul(mix(float(0.8), float(2.1), loose))
+      const reach: N = own.z.mul(mix(float(0.7), float(1.7), loose))
       const drift = vec3(slow(own.w, 14, 16, own.y), slow(own.y, 11, 13, own.z), slow(own.z, 13, 17, own.x)).mul(0.28)
-      const here = foot.add(vec3((cos(angle) as N).mul(reach).add(bx.mul(loose)), up, (sin(angle) as N).mul(reach).add(bz.mul(loose)))).add(drift).toVar()
+      const here: N = foot.add(vec3((cos(angle) as N).mul(reach).add(bx.mul(loose)), up, (sin(angle) as N).mul(reach).add(bz.mul(loose)))).add(drift).toVar()
       // Seen through the moving surface it sways, more the deeper it lies.
       const deep = run.y.sub(here.y).clamp(0, 12)
       const sway = vec3(sin(time.mul(1.9).add(own.y.mul(40))), 0, sin(time.mul(1.6).add(own.w.mul(40)))).mul(deep.mul(0.022))
@@ -135,7 +137,8 @@ export class SkyLights {
         const path = run.y.sub(at.y).max(0).mul(inverseSqrt(float(1).sub(float(1).sub(up.mul(up)).div(IOR2))))
         const past = float(1).sub(up).toVar(), past2 = past.mul(past)
         const through: N = float(0.98).sub(past2.mul(past2).mul(past).mul(0.98)).mul(exp(path.mul(loss)) as N)
-        out.assign(vec3(drawn.mul(HALO), light, light.mul(through)))
+        const wet: N = mix(float(WET.day), mix(float(WET.near), float(WET.far), smoothstep(WET.from, WET.to, distance)), nightVisNode)
+        out.assign(vec3(drawn.mul(HALO), light.mul(wet), light.mul(through)))
       })
       return out
     })().toVar()
