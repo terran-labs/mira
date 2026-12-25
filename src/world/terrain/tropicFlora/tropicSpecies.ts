@@ -1,3 +1,4 @@
+import type { HardParts, HardRole } from '../hardParts'
 import * as T from 'three/webgpu'
 function random(seed: number) {
   return () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296
@@ -14,6 +15,7 @@ type Path = (t: number) => T.Vector3
 
 // Indexed patches share one material, including stems, pollen and luminous margins.
 class Surface {
+  constructor(private readonly measure?: HardParts) {}
   pos: number[] = []
   rgb: number[] = []
   uv: number[] = []
@@ -60,8 +62,9 @@ class Surface {
    */
   tube(
     n: number, m: number, path: Path, radius: (t: number) => number,
-    color: number, light = 0, tile = 2, shade = 0.55, profile?: T.Vector3,
+    color: number, light = 0, tile = 2, shade = 0.55, role?: HardRole, profile?: T.Vector3,
   ) {
+    if (role) this.measure?.record(role, path, radius)
     let axis = new V(0.77, 0.2, 0.6).normalize()
     // A level with few rings must not point-sample a curved radius: a prop root is thick at
     // both ends and thin between, and three samples drew the far root half again too thick
@@ -137,8 +140,8 @@ class Surface {
 }
 
 export const species = ['Sunscroll Tree Fern', 'Cathedral Fig', 'Tidewheel Lily Pad', 'Moonfire Lotus'] as const
-export function grow(kind: number, lod: number, seed = 802 + kind) {
-  const s = new Surface(),
+export function grow(kind: number, lod: number, seed = 802 + kind, measure?: HardParts) {
+  const s = new Surface(measure),
     rng = random(seed)
   const q = (hero: number, mid: number, far: number) => [hero, mid, far][lod]
   function spray(
@@ -193,7 +196,7 @@ export function grow(kind: number, lod: number, seed = 802 + kind) {
     s.tube(
       q(16, 9, 6), q(24, 12, 8), stem,
       (t) => girth + 0.43 * (1 - t) ** 6 + 0.19 * t ** 9,
-      lod === 2 ? 0xc3804c : 0xc58852,
+      lod === 2 ? 0xc3804c : 0xc58852, 0, 2, 0.55, 'trunk',
     )
     // The bark bands and croziers below are sculpted ring by ring: leave them as sampled.
     s.fit = false
@@ -257,7 +260,7 @@ export function grow(kind: number, lod: number, seed = 802 + kind) {
       core,
       // And its top comes to a point under the crown.
       (t) => 0.64 + 1.2 * (1 - t) ** 4 - 0.6 * t ** 5,
-      bark,
+      bark, 0, 2, 0.55, 'trunk',
     )
     for (let i = 0; i < 10; i++) {
       const a = i * 2.4,
@@ -278,7 +281,7 @@ export function grow(kind: number, lod: number, seed = 802 + kind) {
         around = q(8, 5, 1),
         along = q(7, 4, 2)
       const drawn = s.tube(around, along, branch, girth, bark, 0, 2, 0.55 + 0.45 * joint,
-        lod === 2 ? new V(0, 1, 0) : undefined)
+        undefined, lod === 2 ? new V(0, 1, 0) : undefined)
       // The middle of the limb as its few rings draw it, and how thick a thing can be there and stay inside it.
       const inside = (t: number): [T.Vector3, number] => {
         const k = Math.min(along - 1, Math.floor(t * along)), f = t * along - k
@@ -315,6 +318,7 @@ export function grow(kind: number, lod: number, seed = 802 + kind) {
           0,
           2,
           0.55,
+          'root',
           lod === 2 ? radial(a, 1, 0) : undefined,
         )
       }

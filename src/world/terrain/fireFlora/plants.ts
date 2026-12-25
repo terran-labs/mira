@@ -1,3 +1,4 @@
+import type { HardParts, HardRole } from '../hardParts'
 import { BufferGeometry, Float32BufferAttribute, Vector3 as V } from 'three/webgpu'
 import { random, tile } from './surface'
 
@@ -20,6 +21,7 @@ function offset(p: V, a: number, r: number, h: number) {
 // Sweep any cross section along a centre line. Keeping the same attribute
 // layout lets the conifer baker sample the geometry without a material fork.
 class Plant {
+  constructor(private readonly measure?: HardParts) {}
   pos: number[] = []
   uv: number[] = []
   color: number[] = []
@@ -58,7 +60,8 @@ class Plant {
         }
       }
   }
-  stem(path: Path, r: (t: number) => number, n: number, m: number, k: number = tile.bark, heat = 0) {
+  stem(path: Path, r: (t: number) => number, n: number, m: number, k: number = tile.bark, heat = 0, role?: HardRole) {
+    if (role) this.measure?.record(role, path, r, .055)
     // Parallel transport prevents the cross section flipping on tight curls.
     let frame = east.clone()
     this.grid(
@@ -124,8 +127,8 @@ class Plant {
   }
 }
 
-export function grow(kind: Species, lod: Level, seed: number) {
-  const p = new Plant(),
+export function grow(kind: Species, lod: Level, seed: number, measure?: HardParts) {
+  const p = new Plant(measure),
     rand = random(seed),
     hero = lod === 0,
     far = lod === 2
@@ -140,7 +143,7 @@ export function grow(kind: Species, lod: Level, seed: number) {
       trunk,
       (t) => r * (1 - (pine ? 0.98 : 0.33) * t + 0.84 * pow(1 - t, 16)),
       tier(23, 13, 6),
-      tier(12, 7, 4),
+      tier(12, 7, 4), tile.bark, 0, 'trunk',
     )
     if (!far)
       for (let i = 0; i < 9; i++) {
@@ -149,7 +152,7 @@ export function grow(kind: Species, lod: Level, seed: number) {
           (t) => offset(trunk(0.12 * (1 - t)), a, r * 0.4 + 1.16 * t * t, 0.05),
           (t) => 0.26 * (1 - 0.95 * t),
           tier(6, 3, 0),
-          tier(5, 3, 0),
+          tier(5, 3, 0), tile.bark, 0, 'root',
         )
       }
     if (pine) {
@@ -247,7 +250,7 @@ export function grow(kind: Species, lod: Level, seed: number) {
     }
   } else if (kind === 'cycad') {
     const trunk = (t: number) => new V(0.08 * t, t * 1.39 - 0.09, 0)
-    p.stem(trunk, (t) => 0.28 + 0.11 * sin(t * PI), 8, tier(12, 7, 4))
+    p.stem(trunk, (t) => 0.28 + 0.11 * sin(t * PI), 8, tier(12, 7, 4), tile.bark, 0, 'trunk')
     // Overlapping leaf scars with a raised keel on each diamond, facing out from the trunk, as the cone's scales do.
     if (!far)
       for (let i = 0; i < 84; i++) {

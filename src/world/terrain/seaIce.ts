@@ -9,7 +9,7 @@
  * Inland Alpine ice uses the same material and friction with its own clipped surfaces.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, Loop, abs, attribute, cameraPosition, color, dot, float, floor, int, min, mix, positionLocal, positionWorld, select, smoothstep, uint, uniform, uniformArray, vec2, vec3, vec4, wgslFn } from 'three/tsl'
+import { Fn, If, Loop, abs, attribute, cameraPosition, color, dot, float, floor, int, min, mix, output, positionLocal, positionWorld, select, smoothstep, uint, uniform, uniformArray, vec2, vec3, vec4, wgslFn } from 'three/tsl'
 import { enableF16, fastNoise3, useShaderF16 } from '../../core/shaderF16'
 import { params } from '../../../shared/params'
 import { longFrames } from '../../core/longFrames'
@@ -19,10 +19,11 @@ import type { TerrainData } from './generate'
 import { SEA_ICE } from './palettes'
 import { NO_SEA_LEVEL, RAGGED_AMP, RAGGED_OCTAVES, raggedNoise, type LeadPlan, type LeadShelf, type WallTile } from './seaLeads'
 import { clipmapNodes } from '../water/clipmap'
+import { WATER_MARK, waterSceneCopy } from '../water/refraction'
 import { ICE_SHARE, SNOW_TINT, useSubsurfaceLighting } from './surfaceLook'
 import { SHORE_REACH, SHORE_ROUGHNESS, SHORE_SNOW } from './iceShore'
 import { ZONE_WIND } from './elevationZones'
-import { SUNK_SIZE, sunkIceDepth } from './sunkIce'
+import { LEAD_LIP, SUNK_SIZE, sunkIceDepth } from './sunkIce'
 import { resolvedQualityProfile } from '../../core/quality'
 import { shadeAt } from './seamShift'
 
@@ -327,7 +328,7 @@ export function seaLeadEdgeFromSlots(x: number, z: number): number {
 
 /**
  * Metres to the lead's edge at this pixel, below 0 where its water is open: the mask of the lead's sea draw
- * (volcanics.ts) and, on a phone, how that water knows its shelf. One value for both: it holds a loop.
+ * (volcanics.ts) and how that water knows its shelf. One value for both: it holds a loop.
  */
 export const seaLeadEdgeHere = (): THREE.Node<'float'> => leadEdge(positionWorld.xz).toVar() as unknown as THREE.Node<'float'>
 
@@ -339,6 +340,9 @@ export function seaLeadIceDepth(edge: THREE.Node<'float'>, eye: THREE.Node<'vec3
 export function seaLeadSlabs(): { data: THREE.Vector4[]; base: number } | null {
   return resolvedQualityProfile() === 'mobile' ? { data: leadData.array as THREE.Vector4[], base: LEAD_SLABS } : null
 }
+
+/** Metres of water a desktop's lead takes its marked shelf to lie under (sunkIce.ts LEAD_LIP, the phone's rule too). */
+export const leadLipDepth = (edge: THREE.Node<'float'>): THREE.Node<'float'> => { const into = edge.min(0); return into.mul(into).mul(LEAD_LIP) }
 
 let leadsPresent = false
 let leadEdgeCpu: (x: number, z: number) => number = () => Infinity
@@ -377,6 +381,9 @@ export function createLeadEdgeMaterial(): THREE.MeshStandardNodeMaterial {
   const sunk = mix(vec3(0.5, 0.72, 0.78), vec3(0.06, 0.16, 0.22), smoothstep(0, 2.6, h.negate()))
   material.colorNode = mix(wall, sunk, shelf)
   material.roughnessNode = mix(mix(float(0.18), float(0.6), snow), float(0.3), shelf)
+  // Under water that reads the frame copy the shelf says that it is one, in the copy's alpha: the lead's water hides the
+  // ice (LEAD_LIP) and nothing else, so a hull or a whale over it stays as clear as in any water (#501).
+  if (resolvedQualityProfile() === 'desktop') material.outputNode = vec4(output.rgb, mix(float(1), float(WATER_MARK), shelf.mul(waterSceneCopy)))
   return material
 }
 let currentPlan: LeadPlan | null = null

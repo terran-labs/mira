@@ -95,6 +95,7 @@ import * as planets from './world/planets'
 import { WaterEffects } from './world/water/WaterEffects'
 import { ThermalPlumes } from './world/weather/ThermalPlumes'
 import { WeatherSystem, applyWeatherQuery, setWeatherClock } from './world/weather'
+import { applyCelebrationQuery } from './world/creatures/celebrations'
 import { DustDevils } from './world/weather/dustDevils'
 import { SpaceCrabs, type CrabVehicleThreat } from './world/terrain/SpaceCrabs'
 import { ChimePlates } from './world/chime/ChimePlates'
@@ -117,6 +118,7 @@ async function main(): Promise<void> {
   const canvas = document.getElementById('game') as HTMLCanvasElement
   const hud = document.getElementById('hud') as HTMLDivElement
   const query = new URLSearchParams(location.search)
+  applyCelebrationQuery(location.search)
   const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
   const reloaded = navigation?.type === 'reload'
   // ?meet=yeti and ?meet=polar-bear (world/linkStart.ts): a visit that opens the link starts beside them and not on the pad. A
@@ -489,8 +491,8 @@ async function main(): Promise<void> {
     game.add(new DustDevils(game, terrain, environment, () => slot.current?.object.position), 'Mars dust devils')
     applyWeatherQuery(location.search)
     // The round planet is drawn relative to the camera: place it after the camera has moved (including paused photo framing, #487).
-    const afterCamera = () => (terrain as { afterCamera?: () => void }).afterCamera?.()
-    game.add({ update: afterCamera, prepareWorldCapture: afterCamera }, 'Terrain after camera')
+    const afterCamera = (share?: number) => (terrain as { afterCamera?: (share?: number) => void }).afterCamera?.(share)
+    game.add({ update: (_dt, share) => afterCamera(share), prepareWorldCapture: () => afterCamera() }, 'Terrain after camera')
 
     // The start screen collects the name and unlocks audio. Networking joins on Play so the
     // room sees the chosen name. ?autoplay=1 skips the screen for automated checks.

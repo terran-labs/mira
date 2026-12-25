@@ -1,3 +1,4 @@
+import { PlantSpace, kindProfile, landKinds, plantStack, seatInOrder, stemSpacing } from '../plantSpace'
 import * as T from 'three/webgpu'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { nearestImage, wrapCoord } from '../../../../shared/wrap'
@@ -46,7 +47,12 @@ export function poolFits(sampler: HeightSampler, level: Water, x: number, z: num
   return true
 }
 
-export function mireSites(sampler: HeightSampler, level: Water, grottos: readonly Site[]) {
+export function mirePlantStack(p: Plant) {
+  const id = 'mire:' + p.kind
+  return plantStack(kindProfile(id), id, { ...p, girth: p.scale, height: p.scale })
+}
+
+export function mireSites(sampler: HeightSampler, level: Water, grottos: readonly Site[], unfiltered = false) {
   const { data } = sampler, { size } = data
   const sites: Plant[] = []
   if (Math.round(data.settings.look) !== LOOK_MIRE) return sites
@@ -60,22 +66,31 @@ export function mireSites(sampler: HeightSampler, level: Water, grottos: readonl
     if (base.featured) reserve(base.featured, 36)
   }
   for (const g of grottos) reserve(g, 28)
+  const planted = new SceneryOccupancy(size)
+  const stem = (kind: Kind, floating: boolean, scale: number) =>
+    floating ? 1.73 * scale : kind === 'lantern' ? 2.5 * scale : 4.3 * scale
   const random = rng(data.seed ^ 0x802a)
   const normal = new T.Vector3()
+  function dry(x: number, z: number, ground: number, water: number) {
+    return ground - water >= 1.9 && ground - water <= 20 && sampler.normalAt(x, z, normal).y >= .964
+  }
+  function space(x: number, z: number, radius: number, ground: number, gap: number) {
+    return !occupied.overlaps(x, z, radius, gap) && !forest.overlaps(x, z, radius)
+      && !nearEnclosurePlan(data, x, z, radius + 4, ground)
+  }
   function place(x: number, z: number, kind: Kind) {
     const floating = kind === 'lotus' || kind === 'pad'
     const ground = sampler.heightAt(x, z), water = level(x, z)
     // Leave the immediate shoreline for the star-blooms.
     if (!Number.isFinite(water) || (floating ? water - ground < .75 || water - ground > 4
-      : ground - water < 1.9 || ground - water > 20 || sampler.normalAt(x, z, normal).y < .964)) return false
+      : !dry(x, z, ground, water))) return false
     const scale = kind === 'lantern' ? .72 + random() * .5 : kind === 'pad' ? .46 + random() * .53 : .72 + random() * .28
-    const radius = floating ? 1.73 * scale : kind === 'lantern' ? 2.5 * scale : 4.3 * scale
-    if (occupied.overlaps(x, z, radius, floating ? .45 : 2) || forest.overlaps(x, z, radius)
-      || nearEnclosurePlan(data, x, z, radius + 4, ground)) return false
+    const radius = stem(kind, floating, scale), gap = floating ? .45 : 2
+    if (!space(x, z, radius, ground, gap) || planted.overlaps(x, z, radius, gap)) return false
     if (floating && !poolFits(sampler, level, x, z, water, scale)) return false
     const plant = { x, y: floating ? water : ground - .04, z, kind, scale, yaw: random() * tau, floating }
     sites.push(plant)
-    reserve(plant, radius)
+    planted.register({ x, z, radius, category: 'Mire flora', clearance: 0 })
     return true
   }
 
@@ -95,7 +110,19 @@ export function mireSites(sampler: HeightSampler, level: Water, grottos: readonl
       }
     }
   }
-  return sites
+  if (unfiltered) return sites
+  // Preserve both the original random stream and the ground chosen for pads and lotuses.
+  const radius = (p: Plant) => stem(p.kind, p.floating, p.scale)
+  const stems = stemSpacing(sites, size, radius, 4.3 + 2)
+  return seatInOrder(sites, landKinds.mire, p => p.kind, mirePlantStack, new PlantSpace(size), {
+    accepted: stems.accepted,
+    moved(p, x, z) {
+      if (stems.overlaps(p, x, z, radius(p) + 2)) return null
+      const ground = sampler.heightAt(x, z)
+      if (!dry(x, z, ground, level(x, z)) || !space(x, z, radius(p), ground, 2)) return null
+      return { ...p, x, y: ground - .04, z }
+    },
+  })
 }
 
 /**

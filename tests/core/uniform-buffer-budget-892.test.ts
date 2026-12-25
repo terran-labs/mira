@@ -39,8 +39,8 @@ const UNIFORM_BUFFERS_PER_STAGE = 12
 const saved = params.snapshot('all')
 afterAll(() => { params.applySnapshot(saved) })
 
-/** The uniform buffers each stage of `mesh` declares, lit by every light in `scene`. */
-function uniformBuffers(mesh: T.Mesh, scene: T.Scene, camera: T.Camera): { vertex: number; fragment: number } {
+/** The uniform buffers each stage of `mesh` declares, lit by every light in `scene`, and its loops over the leads near. */
+function uniformBuffers(mesh: T.Mesh, scene: T.Scene, camera: T.Camera): { vertex: number; fragment: number; leadLoops: number } {
   const renderer = new T.WebGPURenderer({ canvas: {} as HTMLCanvasElement })
   Object.assign(renderer, { _bindings: undefined })
   Object.assign(renderer.backend, { renderer })
@@ -58,7 +58,7 @@ function uniformBuffers(mesh: T.Mesh, scene: T.Scene, camera: T.Camera): { verte
     b.fogNode = (scene as unknown as { fogNode: unknown }).fogNode
     b.build()
     const count = (src: string) => (src.match(/var<uniform>/g) ?? []).length
-    return { vertex: count(b.vertexShader), fragment: count(b.fragmentShader) }
+    return { vertex: count(b.vertexShader), fragment: count(b.fragmentShader), leadLoops: (b.fragmentShader.match(/\bleadShape < /g) ?? []).length }
   } finally { scene.remove(mesh) }
 }
 
@@ -69,7 +69,7 @@ function variants(prof: 1 | 2, level: QualityLevel) {
   const env = createEnvironment({ scene, camera, renderer: {}, worldDrawDue: () => false } as unknown as Game, { size: 2048, heightAt: () => 0 } as unknown as Terrain)
   const sea = apronGeometry({ size: 200, heightAt: () => -20 } as never, 100)
   const flat = new T.PlaneGeometry(4, 4, 2, 2)
-  const out: { tag: string; vertex: number; fragment: number }[] = []
+  const out: { tag: string; vertex: number; fragment: number; leadLoops: number }[] = []
   const tag = `${prof === 2 ? 'desktop' : 'phone'} level ${level}`
   try {
     const ocean = createWaterSurface('sea'), lead = createLeadWater()
@@ -90,6 +90,8 @@ describe('uniform buffers per stage on the frozen sea (#892)', () => {
         rows.push(`${v.tag}: vertex ${v.vertex}, fragment ${v.fragment}`)
         expect(v.vertex, `${v.tag}: vertex uniform buffers`).toBeLessThanOrEqual(UNIFORM_BUFFERS_PER_STAGE)
         expect(v.fragment, `${v.tag}: fragment uniform buffers`).toBeLessThanOrEqual(UNIFORM_BUFFERS_PER_STAGE)
+        // The mask and the shelf seen under the water (#1019) share one walk over the leads: a second one would double its cost.
+        if (v.tag.endsWith('lead water')) expect(v.leadLoops, `${v.tag}: loops over the leads near`).toBe(1)
       }
     }
     // Reported, not asserted: how close each material sits to the limit.

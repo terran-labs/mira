@@ -81,7 +81,7 @@ export function setSlab(data: THREE.Vector4[], base: number, s: number, shape: n
  * shelf is as bright as the snow: a quarter of its light still looks two thirds white, so the water has to
  * close fast. The ice shows as a lip along the edge, and three metres out the water is water.
  */
-const SHELF = 1.7
+export const LEAD_LIP = 1.7
 
 type F = THREE.Node<'float'>
 /**
@@ -91,7 +91,7 @@ type F = THREE.Node<'float'>
  */
 export const sunkIceDepth = (at: (index: number | THREE.Node<'int'>) => THREE.Node<'vec4'>, edge: F, p: THREE.Node<'vec2'>, eye: THREE.Node<'vec3'>, grazing: F, bed: F): F => Fn(() => {
   const into = edge.min(0)
-  const seen = min(bed, into.mul(into).mul(SHELF)).toVar()
+  const seen = min(bed, into.mul(into).mul(LEAD_LIP)).toVar()
   const dx = p.x.sub(at(X)).toVar(), dz = p.y.sub(at(Z)).toVar()
   const past = dx.mul(dx).add(dz.mul(dz)).sub(at(REACH)).toVar()
   const least = min(min(past.x, past.y), min(past.z, past.w)).toVar()

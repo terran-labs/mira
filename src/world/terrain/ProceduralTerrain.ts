@@ -20,7 +20,7 @@ import { longFrames } from '../../core/longFrames'
 import { buildWaterLevelMapSteps, clearWaterLevelMap, type InlandBounds } from '../weather/waterLevelMap'
 import { recordInitialTerrainGeneration, recordStartupPhase } from '../../core/diagnostics'
 import type { Game, System } from '../../core/Game'
-import type { RAPIER } from '../../core/physics'
+import { FIXED_DT, type RAPIER } from '../../core/physics'
 import { glacialGroves, scenerySpringPhysics, terrainClipmap } from '../../../shared/previewParams'
 import { createClipmap } from './clipmap'
 import { ClipmapField, GroundReader } from './clipmapField'
@@ -104,6 +104,7 @@ const LANDLOCKED_SEA = -10_000
 import { paletteFor } from './palettes'
 import { bakeMapColours, MAP_GRID, type MapSurface } from './mapColours'
 import { type SurfaceInput, type SurfaceKind, classifySurface } from './surface'
+import { faunaGround } from './faunaGround'
 import { LOOK_KALRAITH, kalraithObsidianZone } from './regionalGeology'
 import { arrivalPlacesOf, materializationPointOf, spawnPointAt } from './spawn'
 import { GroundCover, coverMergeSupported } from './groundcover'
@@ -113,7 +114,7 @@ import { createStarBlooms } from './starBloom/StarBlooms'
 import { MireFlora } from './mireFlora/MireFlora'
 import { ObsidianFlora } from './obsidianFlora/ObsidianFlora'
 import { BadlandsFlora } from './badlandsFlora/BadlandsFlora'
-import { BiomeFloraSystem } from './biomeFlora/BiomeFloraSystem'
+import { BiomeFloraSystem, LOOK_DESERT } from './biomeFlora/BiomeFloraSystem'
 import { MarsRocks } from './MarsRocks'
 import { MoonMarker } from './MoonMarker'
 import type { RockShell } from './graniteBoulders/rockShell'
@@ -312,6 +313,9 @@ export class ProceduralTerrain implements Terrain {
   private lodSystem!: System
   private wasRound = false
   private cameraLed = false
+  /** How much of the next physics step has passed in this picture, 0 to 1, and the time the animals have in it, seconds. */
+  private share = 0
+  private animalsAt = -Infinity
   private followCamera: () => void = () => {}
   private skyMesh: AlienSkyMesh | null = null
   private sunLight: THREE.DirectionalLight | null = null
@@ -323,12 +327,18 @@ export class ProceduralTerrain implements Terrain {
    * Call once per frame after the camera has moved (register a system after the camera's).
    * The round planet, levels of detail and horizon culling are all measured from the
    * camera, so doing them before it moves would draw the world one frame behind it.
+   * `share` is how much of the next physics step has passed: the game's time stands still between two of those, and an animal that goes by that alone
+   * stops in every sixth picture at 60 a second, beside vehicles that do not (#820). A picture drawn again, for a capture, keeps what it had.
    */
-  afterCamera(): void {
+  afterCamera(share = this.share): void {
     this.cameraLed = true
+    this.share = share
     this.followCamera()
     this.volcanics.afterCamera()
-    this.fauna?.update(this.game.time)
+    // After a pause or a stall the game drops what it had of a step: the animals wait for it then, and never go back by that little.
+    const at = this.game.time + share * FIXED_DT
+    if (at >= this.animalsAt || at < this.animalsAt - FIXED_DT) this.animalsAt = at
+    this.fauna?.update(this.animalsAt)
   }
   private fauna?: CastHandle
   /**
@@ -371,7 +381,8 @@ export class ProceduralTerrain implements Terrain {
 
   /** Fire's plants as every client plans them: a wider plant-free margin somebody sets for themselves moves no animal. */
   private *firePlants(): Generator<SliceStep, WorldPlant[]> {
-    const sites = yield* fireSiteSteps(this.sampler, (x, z) => this.liquidLevelAt(x, z), this.volcanics.banks.current, FIRE_BANK_MARGIN)
+    const sites = yield* fireSiteSteps(this.sampler, (x, z) => this.liquidLevelAt(x, z), this.volcanics.banks.current,
+      FIRE_BANK_MARGIN, { grottos: this.grottos.layout() })
     return sites.map(fireFootprint)
   }
 
@@ -417,6 +428,8 @@ export class ProceduralTerrain implements Terrain {
       sampler: this.sampler,
       liquidHeightAt: (x, z) => this.liquidHeightAt(x, z),
       clear: this.faunaGround,
+      bare: (x, z, r) => clear(x, z, r) && !this.outcroppings?.drawnOver(x, z, r),
+      ...faunaGround(this.sampler, worldLavaAltitude.value),
       lakeHabitat: this.lakeFloor?.habitat(),
       grove: { waterAt: this.plantWaterAt, grottos: this.grottos.layout() },
       garden: this.grottos,
@@ -632,7 +645,7 @@ export class ProceduralTerrain implements Terrain {
       if (this.disposed || this.data.settings.look !== 0 || !isFloraActive()) return
       if (this.fireFlora !== undefined || !this.fireFloraMod) return
       this.fireFlora = this.fireFloraMod.createFireFlora(game.scene, game.renderer, this.sampler,
-        (x, z) => this.liquidLevelAt(x, z), this.volcanics.banks.current, this.sunDirScratch, game.world)
+        (x, z) => this.liquidLevelAt(x, z), this.volcanics.banks.current, this.sunDirScratch, game.world, this.grottos.layout())
     }
     const startFireFloraLoad = (): void => {
       if (this.data.settings.look !== 0 || !isFloraActive()) return
@@ -857,7 +870,19 @@ export class ProceduralTerrain implements Terrain {
     yield
     this.tropicFlora = game.add(new TropicFlora(game.scene, this.sampler, game.camera, () => game.renderer, game.world), 'Tropic flora')
     yield
-    this.grottos = game.add(new Grottos(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null, true), 'Grottos')
+    yield* this.tropicFlora.planSteps()
+    this.biomeFlora = new BiomeFloraSystem(game.scene, game.world, this.sampler, game.camera,
+      (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null)
+    yield* this.biomeFlora.planSteps()
+    yield
+    // Solid ice is dry for a vehicle. A mushroom still needs soil above the waterline,
+    // even if a lead opens or freezes over after the first player arrives.
+    const grottoWater = (x: number, z: number) => this.waterBelowIce(x, z)
+    this.grottos = new Grottos(game.scene, game.world, this.sampler, game.camera,
+      grottoWater, (x, z) => this.sampler.heightAt(x, z) <= grottoWater(x, z), true,
+      () => this.tropicFlora.canopySpace() ?? this.biomeFlora.canopySpace(), true)
+    yield* this.grottos.rebuildSteps()
+    game.add(this.grottos, 'Grottos')
     yield
     this.mireFlora = game.add(new MireFlora(game.scene, this.sampler, game.camera,
       isFloraActive, () => this.grottos.layout(),
@@ -871,7 +896,7 @@ export class ProceduralTerrain implements Terrain {
     yield
     this.badlandsFlora = game.add(new BadlandsFlora(game.scene, this.sampler, game.camera, isFloraActive, () => this.grottos.layout(), game.world, () => game.renderer?.coordinateSystem), 'Badlands flora')
     yield
-    this.biomeFlora = game.add(new BiomeFloraSystem(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null), 'Biome flora')
+    game.add(this.biomeFlora, 'Biome flora')
     this.biomeFlora.setRenderer(() => game.renderer)
     this.marsRocks = new MarsRocks(game.scene, game.world, this.sampler, game.camera, true, true)
     yield
@@ -888,7 +913,8 @@ export class ProceduralTerrain implements Terrain {
     yield* this.lakeFloor.rebuildSteps()
     game.add(this.lakeFloor, 'Lake floor scenery')
     yield
-    this.glacialFlora = game.add(new GlacialFlora(game.scene, this.sampler, game.camera, game.world), 'Glacial flora')
+    this.glacialFlora = game.add(new GlacialFlora(game.scene, this.sampler, game.camera, game.world,
+      () => this.grottos.layout()), 'Glacial flora')
     this.glacialFlora.setRenderer(() => game.renderer)
     // After the trees and the rocks: the animals plan their routes round both.
     yield* this.faunaSteps()
@@ -914,6 +940,33 @@ export class ProceduralTerrain implements Terrain {
     this.cover.setVehicles(() => collectGroundCoverVehicles(scene, coverVehicles))
     // The Alpine forest, if its worker has answered by now: planted here it is not part of the entry.
     yield* this.trees.plantReadySteps()
+
+    // Checking the water in Grottos.update can itself signal that the sea has
+    // settled. Join that change before sampling the Desert canopy in the open.
+    let desertChange: { mushrooms?: () => boolean } | undefined
+    // Fire and Glacial reserve the mushrooms before planning both plants and homes.
+    // Update them together so an arriving player gets the same world as the host.
+    this.grottos.onLayoutChange = replant => {
+      const look = this.data.settings.look
+      if (look === LOOK_DESERT && desertChange) {
+        desertChange.mushrooms = replant
+        return
+      }
+      if (look !== LOOK_GLACIAL && look !== 0) { replant(); return }
+      const apply = () => {
+        if (this.disposed || !replant()) return
+        if (look === LOOK_GLACIAL) this.glacialFlora.rebuild()
+        else {
+          this.fireFlora?.dispose()
+          this.fireFlora = undefined
+          buildFireFlora()
+          this.obsidianFlora.rebuild()
+        }
+        this.refreshFauna()
+      }
+      if (game.quality) game.quality.preparePostChange('Moving plants', apply)
+      else apply()
+    }
 
     const follow = (id: string) => {
       // Only the terrain that owns the history follows the slider: a terrain being replaced never reloads its old world (#685).
@@ -965,6 +1018,22 @@ export class ProceduralTerrain implements Terrain {
       this.waterLevelMapVersion = -1
       this.ensureWaterLevelMap()
       this.tropicFlora.syncSeaLevel()
+      if (this.biomeFlora.seaChanged && !desertChange) {
+        const data = this.data
+        desertChange = {}
+        const apply = () => {
+          const replant = desertChange?.mushrooms
+          desertChange = undefined
+          if (this.disposed) return
+          const changed = this.data === data && this.biomeFlora.seaChanged
+          if (changed) this.biomeFlora.replant()
+          // The deferred callback also clears the grottos' pending flag. A
+          // smaller tide change can miss their rounded key but move a tree.
+          if (!replant?.() && changed) this.grottos.rebuild()
+        }
+        if (game.quality) game.quality.preparePostChange('Moving the Desert plants', apply)
+        else apply()
+      }
     })
   }
 
@@ -1768,8 +1837,10 @@ export class ProceduralTerrain implements Terrain {
       this.rtin.rebuild()
       this.buildSkyAccess()
       this.cascadeFerns.rebuild()
+      yield* this.tropicFlora.planSteps()
       this.tropicFlora.rebuild()
-      this.grottos.rebuild()
+      yield* this.biomeFlora.planSteps()
+      yield* this.grottos.rebuildSteps()
       this.mireFlora.rebuild()
       this.obsidianFlora.rebuild()
       this.badlandsFlora.rebuild()
@@ -2255,6 +2326,10 @@ export class ProceduralTerrain implements Terrain {
   private restLevelAt(x: number, z: number, cellGround?: number): number {
     const ice = this.inlandIceHeightAt(x, z)
     if (ice > -Infinity && ice > this.sampler.heightAt(x, z)) return -Infinity
+    return this.waterBelowIce(x, z, cellGround)
+  }
+
+  private waterBelowIce(x: number, z: number, cellGround?: number): number {
     const sea = this.seaHere()
     const seaKind = worldSeaKind.value as number
     const seaFrozen = waterSeaFrozen.value

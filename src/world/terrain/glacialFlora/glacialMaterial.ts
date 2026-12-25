@@ -353,8 +353,9 @@ export function createGlacialFloraMaterial(atlas: T.Texture) {
   material.roughnessNode = float(0.31)
     .add(s.needle.mul(dusk).mul(NEEDLE_NIGHT))
     .add(s.bark.mul(0.26))
-    .add(s.grain.mul(0.17))
-    .sub(s.map.r.mul(s.leaf).mul(0.13))
+    // A petal and a bell are even: the bark's stripes and the leaf's vessels in their gloss stood out as a ladder of
+    // fine lines wherever the low sun grazed a curled edge.
+    .add(s.grain.mul(0.17).sub(s.map.r.mul(s.leaf).mul(0.13)).mul(s.petal.oneMinus()))
 
   const far = smoothstep(LINE_NEAR, LINE_FAR, positionView.z.negate())
   // The tint a plant was planted with, spread to a number that is its alone.
