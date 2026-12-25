@@ -28,9 +28,10 @@ export function createBody(seed: number, levels: readonly Detail[], stand = fals
   // headlight boost for roads. The wet glint and the inner light remain.
   lampsAsPainted(flesh)
   lampsAsPainted(tissue)
-  // The opaque surface has small glints on the eyes and fingertips.
+  // Only the tiny inlaid reflection should shine across the dark pupil.
+  // On the opaque mesh the second coordinate is surface roughness.
   flesh.emissiveNode = light.mul(uv().x).mul(.7)
-  flesh.roughnessNode = uv().y.mul(.55)
+  flesh.roughnessNode = uv().y
   const rim = float(1).sub(dot(normalView, positionViewDirection).abs()).pow(2)
   // Follow the folds in bind space. Integer frequencies meet at the back
   // seam. Fade the ribs before they become smaller than a pixel.

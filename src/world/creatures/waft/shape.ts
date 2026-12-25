@@ -150,7 +150,7 @@ export function waftShape(rig: WaftRig, detail: Detail) {
         const row = ring(radius ? d.finger : 1, a => {
           const p = new V(side * (.485 - .005 * drop / .16) + f * (.04 + drop * .038) + sin(a) * radius,
             (-1.19 - drop + .018 * Math.abs(f)) * SLEEVE_SCALE, .009 * sin(PI * drop / .16) + cos(a) * radius)
-          return skin.point(p, wax, .19 * smooth(drop, .1, .155), 1, run[7], finger, smooth(drop, .039, .114))
+          return skin.point(p, wax, .19 * smooth(drop, .1, .155), .55, run[7], finger, smooth(drop, .039, .114))
         })
         if (j) skin.join(row, last)
         last = row
@@ -161,14 +161,14 @@ export function waftShape(rig: WaftRig, detail: Detail) {
     const eye = rig.eyes[k]
     const rows = [
       [.15, -.023, 0x827653], [.141, .018, 0x46573d], [.127, .044, 0x152b26],
-      [.107, .062, 0x344d3c], [.084, .071, 0x182e2a], [.061, .075, 0x061816],
+      [.107, .062, 0x1b342b], [.084, .071, 0x102220], [.061, .075, 0x061816],
     ]
     for (const [j, [r, z, paint]] of rows.entries()) {
       const row = ring(d.eye, a => {
         const focus = smooth(j, 2, 5)
         const p = new V(side * (.226 - .032 * focus) + cos(a) * r,
           EYE_HEIGHT + sin(a) * r * (sin(a) < 0 ? .71 : .82) - .017 * focus, .345 + z)
-        return skin.point(p, new Color(paint), 0, .24, eye)
+        return skin.point(p, new Color(paint), 0, .82, eye)
       })
       if (j) skin.join(last, row)
       last = row
@@ -180,7 +180,7 @@ export function waftShape(rig: WaftRig, detail: Detail) {
       const row = ring(radius ? Math.min(10, d.eye) : 1, a => {
         const p = new V(radius * cos(a), radius * sin(a), 0).add(centre)
         p.z -= (p.x - side * .194) ** 2 + ((p.y - EYE_HEIGHT + .017) / .82) ** 2
-        return skin.point(p, new Color(paint), light, .24, eye)
+        return skin.point(p, new Color(paint), light, light ? .38 : .82, eye)
       })
       skin.join(last, row)
       last = row
