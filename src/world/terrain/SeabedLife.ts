@@ -3720,6 +3720,13 @@ export class SeabedLife implements System {
     shoal.displaced=displaced
   }
 
+  /**
+   * While this returns true, update() does not replant for a changed sea (#904). The terrain sets
+   * it for a staged rebuild: the sea changes first, and a replant then is on the ground about to
+   * be replaced, thrown away when the rebuild plants the new one.
+   */
+  holdRebuild: (() => boolean) | null = null
+
   update(dt = 0): void {
     if (this.disposed) return
     syncVegBlend()
@@ -3727,7 +3734,7 @@ export class SeabedLife implements System {
     const seaKind = worldSeaKind.value as number
     const frozen = seaFrozen()
     // Never from inside a rebuild, and never because the sea's level is not a number both times (issue 419).
-    if (!this.rebuilding && (!this.built || seaKind !== this.builtSeaKind || frozen !== this.builtFrozen || (!Object.is(sea, this.builtSea) && seaSettled()))) {
+    if (!this.rebuilding && !this.holdRebuild?.() && (!this.built || seaKind !== this.builtSeaKind || frozen !== this.builtFrozen || (!Object.is(sea, this.builtSea) && seaSettled()))) {
       const hadSync = Number.isFinite(this.lastSyncX) && Number.isFinite(this.lastSyncZ)
       this.rebuild()
       if (hadSync) this.syncColliders(this.lastSyncX, this.lastSyncZ)

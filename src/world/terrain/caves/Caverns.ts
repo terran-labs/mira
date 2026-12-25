@@ -71,6 +71,11 @@ export const NON_URGENT_SLICE_BUDGET_MS = 3.5
  * finish upgrading to 1 m detail promptly without stalling a 60 fps frame (#408, #805).
  */
 export const URGENT_UPGRADE_SLICE_BUDGET_MS = 8.0
+/**
+ * Main-thread time (ms) the covered entry gives the caves still to build before each pause (#904).
+ * Under the 50 ms of a long task, and long enough that the timer between turns costs little.
+ */
+export const FAR_WARM_BUDGET_MS = 24
 /** Ticks between mover checks while the player is stationary and an unbuilt cavern remains. */
 const MOVER_POLL_TICKS = 15
 const _colPos = { x: 0, y: 0, z: 0 }
@@ -416,7 +421,11 @@ function buildSplitRockGeometries(
 export class Caverns implements System {
   private readonly group = new THREE.Group()
   private readonly entries: CavernEntry[] = []
+  /** Caves of this world still to build. A cave leaves when its entry is made. */
   private pendingFar: CavernPlacement[] = []
+  /** The build of `pendingFar`, stopped between two pieces, and the cave it is in the middle of. */
+  private farWork: Generator<SliceStep, void> | null = null
+  private farNow: CavernPlacement | null = null
   private warmRevision = 0
   /** The cave finds' material (#724). */
   private findMat: THREE.MeshStandardNodeMaterial | null = null
@@ -489,6 +498,7 @@ export class Caverns implements System {
   private clear(): void {
     this.warmRevision++
     this.pendingFar.length = 0
+    this.farWork = this.farNow = null
     if (this.pendingBuild) {
       this.disposePrepared(this.pendingBuild.prepared)
       this.pendingBuild = null
@@ -961,12 +971,59 @@ export class Caverns implements System {
     return entry
   }
 
+  /** Build every far volume still deferred, now. For the terrain, as an entry's cover is about to lift (#904). */
+  flushDeferredFar(): void {
+    this.flushPendingFar()
+  }
+
   private flushPendingFar(): void {
-    if (!this.pendingFar.length) return
+    this.buildPendingFar(Infinity)
+  }
+
+  private *pendingFarSteps(): Generator<SliceStep, void> {
     while (this.pendingFar.length > 0) {
-      const next = this.pendingFar.shift()
-      if (next) this.buildFarEntry(next)
+      const next = this.farNow = this.pendingFar[0]
+      try {
+        const volume = yield* cavernVolumeSteps(this.sampler.data, next, 2)
+        yield
+        this.addFarEntry(next, volume)
+      } finally {
+        // Also when it threw: one bad cave is not tried again, and does not keep the rest.
+        this.pendingFar.splice(this.pendingFar.indexOf(next), 1)
+        this.farNow = null
+      }
+      yield
     }
+    this.settlePendingFar()
+  }
+
+  /** Go on with the caves still to build for about `budgetMs`. True once every cave stands. */
+  private buildPendingFar(budgetMs: number): boolean {
+    if (!this.pendingFar.length && !this.farWork) return true
+    this.farWork ??= this.pendingFarSteps()
+    const until = performance.now() + budgetMs
+    do {
+      if (this.stepPendingFar()) return true
+    } while (performance.now() < until)
+    return false
+  }
+
+  private stepPendingFar(): boolean {
+    let done: boolean | undefined = true
+    try { return (done = this.farWork!.next().done) === true } finally { if (done) this.farWork = null }
+  }
+
+  /**
+   * While this returns true, update() leaves the deferred far volumes for warmCpuDuringBatch(),
+   * which builds them a piece at a time while the entry's pipelines compile (#904). The terrain sets it
+   * for the time the world is under an entry's cover. Once it is false update() builds whatever is
+   * left, so a warm-up that was skipped or gave up costs a long frame and never a missing cavern.
+   * A cavern a vehicle is near never waits: syncColliders() builds it before the physics step.
+   */
+  holdFarFlush: (() => boolean) | null = null
+
+  /** After deferred far volumes were built: seat them and take up the colliders where they were. */
+  private settlePendingFar(): void {
     markStaticCurveTree(this.group)
     this.placedInvR = NaN
     this.place()
@@ -978,27 +1035,55 @@ export class Caverns implements System {
     }
   }
 
-  /** Build deferred distant cavern far volumes while entry shaders compile (#151). */
-  async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>): Promise<void> {
-    if (!this.pendingFar.length) return
-    const rev = this.warmRevision
-    while (this.pendingFar.length > 0) {
-      await yieldFrame('Building caverns')
-      if (rev !== this.warmRevision) return
-      const next = this.pendingFar.shift()
-      if (!next) break
-      this.buildFarEntry(next)
+  /**
+   * Build, now, any deferred cavern within reach of the player or another vehicle, so its collider
+   * can be attached before the step that needs it. The reach is the widest at which syncColliders()
+   * attaches one; beyond it a built cavern and a deferred one collide the same (not at all), and the
+   * warm-up can build it in pieces.
+   */
+  private buildPendingFarNear(px: number, pz: number, movers?: readonly RAPIER.RigidBody[]): void {
+    const size = this.sampler.data.size
+    let built = false
+    for (let i = this.pendingFar.length - 1; i >= 0; i--) {
+      const c = this.pendingFar[i]
+      const reach = c.clearRadius + URGENT_COLLIDER_MARGIN
+      const reachSq = reach * reach
+      let dx = wrapDelta(px, c.centreX, size), dz = wrapDelta(pz, c.centreZ, size)
+      let near = dx * dx + dz * dz <= reachSq
+      for (let j = 0; !near && movers && j < movers.length; j++) {
+        const body = movers[j]
+        if (!body.isValid()) continue
+        const t = body.translation()
+        if (!Number.isFinite(t.x + t.z)) continue
+        dx = wrapDelta(t.x, c.centreX, size)
+        dz = wrapDelta(t.z, c.centreZ, size)
+        near = dx * dx + dz * dz <= reachSq
+      }
+      if (!near) continue
+      if (c === this.farNow) while (this.farNow === c) this.stepPendingFar()
+      else {
+        this.pendingFar.splice(i, 1)
+        this.buildFarEntry(c)
+      }
+      built = true
     }
-    if (rev !== this.warmRevision) return
+    if (!built) return
     markStaticCurveTree(this.group)
     this.placedInvR = NaN
-    this.place()
-    if (Number.isFinite(this.lastSyncX) && Number.isFinite(this.lastSyncZ)) {
-      const px = this.lastSyncX, pz = this.lastSyncZ
-      this.lastSyncX = NaN
-      this.lastSyncZ = NaN
-      this.syncColliders(px, pz)
-    }
+    // No place() here: this runs inside a fixed step, and update() places every frame before the
+    // draw; the reset above makes its next call seat the new meshes.
+    // Make this call walk the entries even if the player has not moved since the last one.
+    this.hasDeferredNear = true
+  }
+
+  /** Build the caves still to come while the entry's shaders compile, a piece at a time (#151, #904). */
+  async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>): Promise<void> {
+    if (!this.pendingFar.length && !this.farWork) return
+    const rev = this.warmRevision
+    do {
+      await yieldFrame('Building caverns')
+      if (rev !== this.warmRevision) return
+    } while (!this.buildPendingFar(FAR_WARM_BUDGET_MS))
   }
 
   rebuild(): void {
@@ -1072,6 +1157,7 @@ export class Caverns implements System {
   /** Shift each collider to the tile image nearest the player (`keepSeam()`), materializing lazy caverns for approaching players or movers. */
   syncColliders(px: number, pz: number, movers?: readonly RAPIER.RigidBody[]): void {
     if (!this.entries.length || !Number.isFinite(px + pz)) return
+    if (this.pendingFar.length > 0) this.buildPendingFarNear(px, pz, movers)
     const sdx = px - this.lastSyncX, sdz = pz - this.lastSyncZ
     const moved = !(sdx * sdx + sdz * sdz < 36)
     const moverCount = movers?.length ?? 0
@@ -1437,7 +1523,7 @@ export class Caverns implements System {
   update(dt = 0): void {
     this.sawUpdate = true
     this.nonUrgentRanThisFrame = false
-    if (this.pendingFar.length > 0) this.flushPendingFar()
+    if ((this.pendingFar.length > 0 || this.farWork) && !this.holdFarFlush?.()) this.flushPendingFar()
     if (Number.isFinite(dt) && dt > 0 && this.hasVolcanoChamber && !(this.sampler.data.caves?.length)) {
       this.caveRock.clock.value += dt
     }
