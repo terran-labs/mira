@@ -59,7 +59,7 @@ function trunk(seed: number, young: boolean, broken: boolean) {
 
 function column(out: MeshOut, tree: ReturnType<typeof trunk>, look: RedwoodLook, far: boolean) {
   const bands = far ? [[-1, 0, 2.5, 8, 18, 30, 44, 53, tree.top]] : [
-    [-1.3, 0, 0.35, 0.7, 1, 1.6, 2.5, 3, 3.3, 3.7, 4.5, 5.8, 7, 8.5],
+    [-1.3, 0, 0.35, 0.7, 1, 1.6], [1.6, 2.5, 3, 3.3, 3.7, 4.5], [4.5, 5.8, 7, 8.5],
     [8.5, 11, 16, 22], [22, 30, 37], [37, 44, 50], [50, 56, tree.top],
   ]
   const sectors = far ? 1 : tree.young ? 3 : 6
@@ -77,16 +77,22 @@ function column(out: MeshOut, tree: ReturnType<typeof trunk>, look: RedwoodLook,
       const fire = Math.cos(a - tree.phase - 1.8 + 0.05 * Math.sin(2 * y))
       const char = y < 4.5 ? smooth(0.925 + 0.014 * Math.max(0, y), 1, fire) * (1 - smooth(2.4, 4.5, y)) : 0
       const tint = barkTint(look, a, y, Math.sin(a + tree.phase))
-      // Keep each ridge aligned through the join, but stretch it differently
-      // around the stem. Both offsets vanish at the tile boundaries.
+      // Thread each strip through successive bands. Adjacent strips stay
+      // joined at the edges, but the furrows cross and fork within them.
       const t = (y - heights[0]) / (heights[heights.length - 1] - heights[0])
       const s = j / steps
-      const u = s + 0.065 * Math.sin(s * Math.PI) * Math.sin(a * 3 + tree.phase)
-      const v = t + 0.21 * Math.sin(t * Math.PI) * Math.sin(a * 4 + tree.phase)
+      const braid = Math.sin(1.82 * y + a * 3 + tree.phase) + 0.43 * Math.sin(3.89 * y - a * 5)
+      const u = s + Math.sin(s * Math.PI) * (0.034 * Math.sin(a * 3 + tree.phase) + 0.021 * braid)
+      const v = t + 0.067 * Math.sin(t * Math.PI) * Math.sin(a * 4 + tree.phase)
       const weather = 0.5 + 0.5 * Math.cos(a - tree.phase)
       tint[0] *= 1 - 0.26 * weather
       tint[1] *= 1 + 0.13 * weather
       tint[2] *= 1 + 0.4 * weather
+      // Worn faces gather grey fibres while the recesses keep the red.
+      const crest = smooth(0.08, 0.41, -fold) * (1 - smooth(4.5, 8.5, y))
+      tint[0] *= 1 - crest * 0.08
+      tint[1] *= 1 + crest * 0.14
+      tint[2] *= 1 + crest * 0.28
       const shadow = 1 - 0.42 * smooth(-0.45, 0.05, fold) * (1 - smooth(3, 8, y))
       const shade = shadow * (1 - char * 0.94) * (0.46 + 0.54 * smooth(-0.4, 1.5, y))
       out.vertex(p, normal, shade, tint, barkUV('redwood', u, v), 0)
@@ -129,20 +135,24 @@ function stub(out: MeshOut, root: Vec, tip: Vec, a: number, look: RedwoodLook) {
   const side = radial(a + Math.PI / 2)
   const up = cross(axis, side)
   const tint = barkTint(look, a, root.y, 0)
-  const sides = 7
+  const sides = 9
   const cap = out.vertex(add(tip, axis, -0.028), axis, 1.41, [1, 1, 0.87], barkUV('redwood', 0.42, 0.4), 0)
   for (let j = 0; j <= sides; j++) {
     const angle = tau * j / sides
     const n = add(add(v3(0, 0, 0), side, Math.cos(angle)), up, Math.sin(angle))
-    const split = 0.056 * Math.sin(3 * angle + a)
-    const u = 0.25 + 0.43 * j / sides
-    const k = out.vertex(add(add(root, axis, -0.1), n, 0.28), norm(add(n, axis, 1.35)), 0.77, tint, barkUV('redwood', u, 0.24), 0)
-    out.vertex(add(add(root, axis, 0.32), n, 0.125), norm(add(n, axis, 0.2)), 0.86, tint, barkUV('redwood', u, 0.29), 0)
-    out.vertex(add(add(tip, axis, split), n, 0.061), n, 0.95, tint, barkUV('redwood', u, 0.4), 0)
+    const split = 0.071 * Math.sin(4 * angle + a) + 0.046 * Math.cos(angle)
+    const u = 0.3 + 0.29 * j / sides
+    const shoulder = add(root, axis, 0.215 - 0.028 * n.y)
+    const k = out.vertex(add(root, n, 0.179), norm(add(n, axis, 1.85)), 0.79, tint, barkUV('redwood', u, 0.19), 0)
+    out.vertex(add(shoulder, n, 0.166 - 0.025 * n.y), norm(add(n, axis, 0.43)), 0.88, tint, barkUV('redwood', u, 0.24), 0)
+    out.vertex(add(add(root, axis, 0.34), n, 0.094), norm(add(n, axis, 0.18)), 0.74, tint, barkUV('redwood', u, 0.29), 0)
+    out.vertex(add(add(tip, axis, split), n, 0.066), n, 0.92, [0.92, 1.14, 1.21], barkUV('redwood', u, 0.44), 0)
     if (j) {
-      out.quad(k - 3, k, k + 1, k - 2)
-      out.quad(k - 2, k + 1, k + 2, k - 1)
-      out.tri(k - 1, k + 2, cap)
+      for (let row = 0; row < 3; row++) {
+        const b = k + row
+        out.quad(b - 4, b, b + 1, b - 3)
+      }
+      out.tri(k - 1, k + 3, cap)
     }
   }
 }
@@ -174,8 +184,9 @@ export function redwoodTree(form: RedwoodForm, seed: number, level: ConiferLevel
     const start = young ? 11 : torn ? 23.5 : old ? 24 : 24.8
     const rise = young ? 5 : 6
     const bottom = start + rise
-    const y = secondary ? 51 + high * 10 : low ? start + rise * i / 7
-      : bottom + (tree.top - bottom) * high + (1 - high) * Math.sin(t * 32 + phase) * 0.69
+    const lift = young ? 0 : (old ? 2.4 : 3.2) * (1 - smooth(0.12, 0.45, t))
+    const y = secondary ? 51 + high * 10 : low ? start + lift + rise * i / 7
+      : bottom + lift + (tree.top - bottom) * high + (1 - high) * Math.sin(t * 32 + phase) * 0.69
     const huge = torn && i === 0
     let a = huge ? 0.12 : i * 2.4 + random() * 0.92
     // Missing neighbours leave windows on opposite faces of the crown.
@@ -184,12 +195,14 @@ export function redwoodTree(form: RedwoodForm, seed: number, level: ConiferLevel
       if (y > 48 && y < 52 && Math.cos(a - phase + 2.5) > 0.46) a -= 1.76
     }
     const d = radial(a), side = radial(a + Math.PI / 2)
-    const r = secondary ? 0.26 : tree.radius(y)
+    const r = secondary ? 0.28 - 0.2 * high : tree.radius(y)
     const origin = secondary ? add(elbowTop, sub(second, elbowTop), high) : tree.axis(y)
-    const size = young ? 6.1 - 4.65 * t ** 1.48 : old ? 8.48 - 7.38 * high ** 2.7
-      : secondary ? 3.18 - 2.05 * high : broken ? 8.27 - 3.56 * high ** 3
-        : (7.3 + 1.3 * d.x) * (1 - 0.81 * high ** 3.5)
-    const reach = huge ? 8.9 : Math.max(r + 0.62, size * (0.77 + random() * 0.23) * (low && !young ? 0.78 + i * 0.031 : 1))
+    const size = young ? 5.9 - 3.95 * t ** 1.7 : old ? 8.86 - 4.37 * high ** 4
+      : secondary ? 4.83 - 2.12 * high : broken ? 8.67 - 3.15 * high ** 3
+        : (8.2 + 0.79 * d.x) * (1 - 0.58 * high ** 3.8)
+    // The old tops flatten out. Only a young stem ends in a spire.
+    const taper = 1 - (young ? 0.68 : secondary ? 0.38 : 0.11) * smooth(0.83, 1, high)
+    const reach = huge ? 8.9 : size * taper * (0.86 + random() * 0.14) * (low && !young ? 0.88 + i * 0.018 : 1)
     const root = add(origin, d, r * 0.68)
     const drop = (huge ? 3.1 : 2.66 - 3.14 * t) * (0.74 + random() * 0.42)
     const elbow = add(add(root, d, (reach - r) * 0.39), v3(0, 1, 0), -drop * 0.64)
@@ -199,49 +212,75 @@ export function redwoodTree(form: RedwoodForm, seed: number, level: ConiferLevel
       if (base && !far && d.x < -0.77) limb(out, crown, [root, elbow], 0.28, 0.14, 'redwood')
       continue
     }
-    // Keep spray variation off the limb random stream. The four distant
-    // planes and the smaller shoots share the same stem, elbow and tip.
-    const width = reach * spread
+    // Short shoots on the inner bough drape over the stem. Keep this
+    // layer even on the light mesh so the centre stays dark in silhouette.
+    const shoots = rng(seed * 173 + i)
+    const top = high > 0.89
+    const depth = young ? 0.76 : secondary ? 0.82 : 1
+    const skirt = depth * taper * (low ? 0.77 : 1)
+    const innerPairs = young ? 2 : 3
+    if (base) for (let j = 0; j < (far ? 1 : innerPairs); j++) {
+      const bearing = a + j * 2.35
+      const forward = radial(bearing)
+      const across = radial(bearing + Math.PI / 2)
+      const anchor = add(origin, forward, r * 0.97)
+      for (const hand of [-1, 1]) {
+        const extent = skirt * (1 + 0.21 * Math.sin(i * 4.1 + hand + j))
+        const rise = top && j === 1 ? (secondary ? -0.83 : 0.23) : -(far ? 4.9 : 3.85) * extent
+        const outer = add(add(anchor, forward, (top ? 1.45 : 2.24) * extent), across, hand * 2.06 * extent)
+        const point = add(outer, v3(0, 1, 0), rise)
+        spray(out, anchor, point, extent * (far ? 2.57 : 1.48), hand * 0.56, foliage * 0.86)
+      }
+    }
+    // Divert a few outer sprays from the crowded lower whorls to
+    // short shoots on the scar. Its missing long limbs still show in profile.
+    const scar = torn && i >= 4 && i < 16
+    if (scar && base) {
+      const axis = tree.axis(39.7 + 0.57 * (i - 4))
+      const bearing = i * 2.4 + phase
+      const foot = add(axis, radial(bearing), 0.81)
+      const tip = add(add(foot, radial(bearing + 0.41), 2.85), v3(0, -3.97, 0))
+      spray(out, foot, tip, 2.28, 0.17, foliage * 0.87)
+    }
     if (far) {
       for (const hand of [-1, 1]) {
-        const outer = add(add(end, side, hand * reach * 0.15), v3(0, -1, 0), reach * 0.08)
-        spray(out, root, outer, width * 0.36, hand * 0.72, foliage)
-        const hanging = add(add(arch, side, hand * reach * 0.31), v3(0, -1, 0), reach * 0.23)
-        spray(out, elbow, hanging, width * 0.29, hand * 1.18, foliage)
+        if (scar && hand < 0) continue
+        const outer = add(add(end, side, hand * reach * 0.24), v3(0, -1, 0), reach * 0.19)
+        spray(out, add(root, sub(elbow, root), 0.46), outer, reach * spread * 0.41, hand * 0.84, foliage)
       }
       continue
     }
     if (base) limb(out, crown, [root, elbow, arch, end], huge ? 0.46 : 0.19 - t * 0.1, 0.018, 'redwood')
-    const shoots = rng(seed * 173 + i)
-    const pairs = young ? 8 : 12
-    // Each old folded card paid for four separate two-triangle shoots.
-    // Alternate flat sprays with hanging ones. The last four pairs fill
-    // only the near crown and never change the position of a base spray.
+    // The last four pairs only draw up close. Their random draws follow
+    // the permanent sprays, so switching levels never moves a branch.
+    const pairs = (young ? 8 : 12) - innerPairs
     for (let j = 0; j < pairs + (detail ? 4 : 0); j++) {
       const fine = j >= pairs
-      const f = fine ? 0.52 + (j - pairs) * 0.105 : (j + 0.25) / pairs
+      const f = fine ? 0.52 + (j - pairs) * 0.105 : 0.17 + (j + 0.35) * 0.83 / pairs
       for (const hand of [-1, 1]) {
         const u = f + 0.02 * shoots()
         const p = u < 0.42 ? add(root, sub(elbow, root), u / 0.42)
           : u < 0.79 ? add(elbow, sub(arch, elbow), (u - 0.42) / 0.37)
             : add(arch, sub(end, arch), (u - 0.79) / 0.21)
-        const hanging = j % 3 === 1
-        const span = reach * (fine ? 0.21 : 0.43) * (0.74 + 0.36 * shoots()) * (1 - 0.56 * u ** 3)
-        const front = Math.min(span * (0.42 + 0.44 * shoots()), reach * (1.02 - u))
+        const hanging = j % 2 === 1
+        const span = reach * (fine ? 0.235 : 0.47) * (0.82 + 0.32 * shoots()) * (1 - 0.41 * u ** 3)
+        const front = Math.min(span * (0.42 + 0.44 * shoots()), reach * (1.06 - u))
         const outer = add(add(p, d, front), side, hand * span * (hanging ? 0.45 : 0.83))
-        const tip = add(outer, v3(0, -1, 0), span * ((hanging ? 0.78 : 0.16) + 0.31 * shoots()))
+        const tip = add(outer, v3(0, -1, 0), span * ((hanging ? 0.86 : 0.32) + 0.31 * shoots()))
         const roll = hand * ((hanging ? 0.98 : 0.08) + 0.66 * shoots())
-        if (fine || base) spray(out, p, tip, Math.min(1.42, span * 0.55 * spread), roll, foliage)
+        if (scar && j === 0 && hand < 0) continue
+        if (fine || base) spray(out, p, tip, Math.min(1.31, span * (fine ? 0.3 : 0.35) * spread), roll, foliage)
       }
     }
   }
   if (detail) {
-    for (let i = 0; i < 9; i++) {
-      const y = young ? 3 + random() * 7 : 6 + random() * 21, a = random() * tau
+    // Five round stubs with collars use the same triangles as nine simple pegs.
+    for (let i = 0; i < 5; i++) {
+      const y = young ? 5 + random() * 5 : 6 + random() * 21, a = random() * tau
       const root = add(tree.surface(y, a - 0.009 * y), radial(a), -0.16)
-      const tip = add(root, v3(Math.cos(a), 0.4, Math.sin(a)), 0.5 + random() * 0.8)
+      const tip = add(root, v3(Math.cos(a), 0.4, Math.sin(a)), 0.49 + random() * 0.61)
       stub(out, root, tip, a, look)
-      if (i % 3 === 0) for (const turn of [-0.6, 0, 0.6]) {
+      if (i % 2 === 0) for (const turn of [-0.6, 0, 0.6]) {
         const bud = add(tip, norm(sub(root, tip)), 0.13)
         const shoot = norm(add(radial(a + turn), v3(0, 1, 0), random()))
         // The card fades near the lens. Give it a short woody rachis
@@ -250,6 +289,16 @@ export function redwoodTree(form: RedwoodForm, seed: number, level: ConiferLevel
         leafCard(out, { center: root, radius: v3(2, 2, 2) }, 'pine', bud,
           shoot, 1.2, 0.44, turn, 0.13, 0.92)
       }
+    }
+  }
+  // Leaves may overhang the bough tip but must fit the planting clearance.
+  const limit = young ? 6.5 : 9.5 // forestKinds planting radii
+  for (let k = 0; k < out.position.length; k += 3) {
+    const distanceSq = out.position[k] ** 2 + out.position[k + 2] ** 2
+    if (distanceSq > limit * limit) {
+      const scale = limit / Math.sqrt(distanceSq)
+      out.position[k] *= scale
+      out.position[k + 2] *= scale
     }
   }
   return out.build()
