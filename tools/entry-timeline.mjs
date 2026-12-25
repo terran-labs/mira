@@ -5,8 +5,9 @@
  *   tools/heavy.sh node tools/entry-timeline.mjs URL [options]
  *
  * Options:
- *   --phone          390 x 844 CSS pixels, DPR 3, touch, 4x CPU throttling: a stand-in for a
- *                    phone, not a phone (the GPU is still this Mac's)
+ *   --phone          390 x 844 CSS pixels, DPR 3, touch, a phone's browser name and so the phone
+ *                    profile, 4x CPU throttling: a stand-in for a phone, not a phone (the GPU is
+ *                    still this Mac's)
  *   --cpu N          CPU throttling factor (default 1, or 4 with --phone)
  *   --headed         a visible window instead of headless Chrome
  *   --profile        record a CPU profile and print the stacks of the slowest frames
@@ -20,6 +21,7 @@
  * `mira:` user-timing measures overlapping them and, with --profile, the heaviest stacks.
  */
 import { chromium } from 'playwright-core'
+import { checkProfile, PHONE } from './lib/phone-page.mjs'
 import { loadavg } from 'node:os'
 
 const args = process.argv.slice(2)
@@ -119,7 +121,7 @@ function profileIndex(prof, offsetMs) {
 
 async function run(index) {
   const context = await browser.newContext(phone
-    ? { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, hasTouch: true, isMobile: true }
+    ? { ...PHONE, deviceScaleFactor: 3 }
     : { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 })
   const level = opt('level', null)
   if (level !== null) await context.addInitScript(q => { try { localStorage.setItem('mira.quality.v2', JSON.stringify({ level: q, auto: false, pinned: true, overrides: {} })) } catch {} }, Number(level))
@@ -135,6 +137,7 @@ async function run(index) {
   const room = `entry-${Date.now()}-${index}`
   await page.goto(`${url}${url.includes('?') ? '&' : '?'}room=${room}`, { waitUntil: 'load', timeout: 180000 })
   await page.waitForFunction(() => window.mira?.shell && document.documentElement.dataset.boot !== 'loading' && window.mira.shell.galaxy?.live, null, { timeout: 180000, polling: 100 })
+  await checkProfile(page, phone, 'entry-timeline')
   await page.waitForTimeout(4000)
   const info = await page.evaluate(async () => {
     const adapter = await navigator.gpu?.requestAdapter?.().catch(() => null)

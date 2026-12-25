@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { chromium } from 'playwright-core'
+import { checkProfile, PHONE } from './lib/phone-page.mjs'
 
 const [origin, backend, entry, output, viewport = 'desktop', fleet = 'stock', multiplayer = 'solo', world] = process.argv.slice(2)
 assert(['stock','unshed','empty'].includes(fleet) && ['solo','peer','arrival','manual'].includes(multiplayer))
@@ -19,13 +20,13 @@ if (backend === 'webgl') url.searchParams.set('webgl','1')
 const browser = await chromium.launch({channel:'chrome', headless:false})
 try {
   const phone = viewport === 'phone'
-  const page = await browser.newPage({viewport:phone ? {width:390,height:844} : {width:1280,height:720},
-    deviceScaleFactor:phone ? 2 : 1, isMobile:phone, hasTouch:phone})
+  const page = await browser.newPage(phone ? PHONE : {viewport:{width:1280,height:720}})
   const errors = []
   page.on('pageerror', e => errors.push(e.message))
   page.on('console', msg => { if (msg.type()==='error') console.error(msg.text()) })
   await page.goto(url.href)
   await page.waitForFunction(() => window.mira?.game)
+  await checkProfile(page, phone, 'quality-drop-check')
   await page.evaluate(({level,fleet,multiplayer}) => {
     const {game, shell, params} = window.mira
     if (fleet === 'empty') params.set('bots.count',0)

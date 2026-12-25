@@ -14,13 +14,11 @@
 // without a reload, and a drive there. What one world prepared is not always there for the next (#1090).
 import { chromium } from 'playwright-core'
 import { serveStable } from './serve-stable.mjs'
+import { checkProfile, PHONE } from './lib/phone-page.mjs'
 const dir = process.argv[2] ?? '.'
 const host = process.argv[3] === "beta" ? "beta.localhost" : "127.0.0.1"
 if (process.argv[4] && !['desktop', 'phone'].includes(process.argv[4])) throw new Error(`the page is desktop or phone, not ${process.argv[4]}`)
 const phone = process.argv[4] === 'phone'
-// A small window is not a phone page: src/core/device.ts goes by the user agent (#1032). It reads the
-// Android and Mobile words only, so the Chrome version below need not match the installed one.
-const PHONE_AGENT = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36'
 const level = process.env.MIRA_PROBE_GFX || (process.argv[4] ? (phone ? 2 : 4) : '')
 const graphics = level === '' ? '' : `&gfx=${level}`
 const backends = (process.env.MIRA_PROBE_BACKENDS || 'webgl,webgpu').split(',').map((s) => s.trim()).filter(Boolean)
@@ -34,9 +32,7 @@ const browser = await chromium.launch({ channel: 'chrome', headless: true, args:
 for (const planet of planets) {
 for (const backend of backends) {
 const label = planets.length > 1 ? `${planet}/${backend}` : backend
-const page = await browser.newPage(phone
-  ? { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, userAgent: PHONE_AGENT }
-  : { viewport: { width: 1440, height: 900 } })
+const page = await browser.newPage(phone ? PHONE : { viewport: { width: 1440, height: 900 } })
 await page.addInitScript(() => {
   const log = window.__glErrors = []
   window.__phase = 'loading'
@@ -113,11 +109,7 @@ const preparation = await page.evaluate(() => {
 console.log(`${label}: covered entry ${JSON.stringify({ route: fromLobby ? 'lobby' : 'autoplay', ...preparation })}`)
 const actualBackend = await page.evaluate(() => window.mira.game.renderer.backend.device ? 'webgpu' : 'webgl')
 if (actualBackend !== backend) throw new Error(`Expected ${backend}, got ${actualBackend}`)
-// A built page has no module to ask, so read the profile the quality governor runs.
-const mobile = await page.evaluate(() => window.mira.game.quality.governor.mobile)
-console.log(`${label}: profile ${mobile === undefined ? 'unknown' : mobile ? 'mobile' : 'desktop'}`)
-if (mobile === undefined) throw new Error('the probe cannot read the profile: governor.mobile is gone (src/core/quality.ts)')
-if (mobile !== phone) throw new Error(`the game does not run its ${phone ? 'mobile' : 'desktop'} profile on a ${phone ? 'phone' : 'desktop'} page`)
+await checkProfile(page, phone, label)
 await page.evaluate(() => { window.__phase = 'entry dwell' })
 await page.waitForTimeout(26000)
 const dwellBuilds = await page.evaluate(() => window.__dwellBuilds)

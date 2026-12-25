@@ -30,6 +30,7 @@
  */
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
+import { checkProfile, PHONE } from './lib/phone-page.mjs'
 
 const [out = '/tmp/mira357-frames', specPath, ...flags] = process.argv.slice(2)
 const flag = (name) => flags.find(f => f.startsWith(`--${name}=`))?.slice(name.length + 3)
@@ -42,7 +43,7 @@ if (!specPath) { console.log('usage: shaft-shots.mjs <out> <shots.json> [flags]'
 const spec = JSON.parse(await readFile(specPath, 'utf8'))
 const SHOTS = spec.shots ?? {}
 const TAKES = spec.takes?.length ? spec.takes : [{ tag: '', params: {} }]
-const VIEW = { desktop: { width: 1440, height: 900 }, phone: { width: 390, height: 844 } }
+const VIEW = { desktop: { viewport: { width: 1440, height: 900 } }, phone: PHONE }
 // The whole job is bounded: a hung page must not hold a heavy slot.
 setTimeout(() => { console.log('shaft-shots: deadline reached, giving up'); process.exit(2) }, 50 * 60 * 1000).unref()
 await mkdir(out, { recursive: true })
@@ -162,7 +163,7 @@ try {
     const byWorld = Map.groupBy(Object.keys(SHOTS), n => `${SHOTS[n].planet}:${SHOTS[n].seed ?? 4}`)
     for (const [world, shots] of byWorld) {
       const [planet, seed] = world.split(':')
-      const page = await browser.newPage({ viewport: VIEW[size], deviceScaleFactor: size === 'phone' ? 2 : 1, isMobile: size === 'phone', hasTouch: size === 'phone' })
+      const page = await browser.newPage(VIEW[size])
       const errors = []
       page.on('pageerror', e => errors.push(e.message))
       // The dev room server accepts localhost origins only, so this page plays alone and its
@@ -170,6 +171,7 @@ try {
       page.on('console', m => { if (m.type() === 'error' && !/WebSocket connection to .* failed/.test(m.text())) errors.push(m.text()) })
       await page.goto(`${base}?planet=${planet}&seed=${seed}&autoplay=1&vehicle=jet&daydream=0&room=shaft-${backend}-${size}-${planet}-${Date.now().toString(36)}${backend === 'webgl' ? '&webgl=1' : ''}`)
       await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning, null, { timeout: 180000 })
+      await checkProfile(page, size === 'phone', 'shaft-shots')
       const actual = await page.evaluate(() => window.mira.game.backend)
       await page.evaluate(helpers)
       await page.evaluate(({ level, first }) => {
