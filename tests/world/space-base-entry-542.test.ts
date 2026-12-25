@@ -4,6 +4,7 @@ import { initPhysics, RAPIER } from '../../src/core/physics'
 import { SpaceBaseSystem } from '../../src/world/architecture/SpaceBaseSystem'
 import { overlapsCylinder } from '../../src/world/architecture/supportClearance'
 import { PAD_DECK_RADIUS } from '../../src/world/terrain/roadConstants'
+import { MAX_WORLD_VEHICLES } from '../../shared/params'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { featured } from '../../src/world/architecture/featuredBase'
 import { groundFeatures } from '../../src/world/architecture/siteGrading'
@@ -13,8 +14,13 @@ import { settingsForRecipe } from '../../src/world/planetMap'
 import { lobbyOrbitPlanets } from '../../src/world/planetRecipes'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
-import { materializationPointOf } from '../../src/world/terrain/spawn'
+import {
+  arrivalPlacesOf, materializationPointOf, resolveMaterializationSpot, spawnPointAt, type MaterializationOccupant,
+} from '../../src/world/terrain/spawn'
+import { wrapDistance } from '../../shared/wrap'
 import { cleanRecipeId } from '../../shared/recipes'
+import { createNavigator } from '../../src/bots/nav/grid'
+import { GROUND, terrainOf } from '../bots/nav/fixtures'
 
 beforeAll(initPhysics)
 
@@ -99,14 +105,15 @@ it.each(lobbyOrbitPlanets())('faces a reachable base ramp when dropping into $la
   })
   const mouth = entrances.find(p => p.ahead > 0 && p.lateral < p.halfWidth && p.aligned > 0.99)
   if (!mouth) throw Error('Arrival does not face a ramp')
-  // A clear centreline alone misses a guard or support that clips one side.
-  const lane = new Box3(new Vector3(-1, 0.35, -2), new Vector3(1, 2.5, mouth.ahead))
+  const land = (side: number, d: number) =>
+    sampler.heightAt(pad.x - d * dx + side * dz, pad.z - d * dz - side * dx) - floor
   const face = new Triangle()
   const xyz = (v: Vector3): [number, number, number] => [v.x, v.y, v.z]
-  const approach = new Box3(new Vector3(-1, -1, -2), new Vector3(1, 1, mouth.ahead + 1))
-  const physical: Triangle[] = [], rendered: Triangle[] = []
+  const approach = new Box3(new Vector3(-2, -15, -3), new Vector3(2, 15, mouth.ahead + 1))
+  const physical: Triangle[] = [], rendered: Triangle[] = [], near: [number, number, number][][] = []
   const disc = new Box3(new Vector3(-PAD_DECK_RADIUS, 0.35, -PAD_DECK_RADIUS),
     new Vector3(PAD_DECK_RADIUS, 2.5, PAD_DECK_RADIUS))
+  const sky = new Box3(new Vector3(-10, 2.5, -10), new Vector3(10, 60, 10))
   const visible = [meshes.deck, meshes.trim].map(m => ({ vertices: m.positions, indices: m.indices }))
   for (const mesh of [collider, collider.guards!, ...visible]) {
     const vertex = (v: Vector3, i: number) => {
@@ -120,10 +127,14 @@ it.each(lobbyOrbitPlanets())('faces a reachable base ramp when dropping into $la
       vertex(face.b, i + 1)
       vertex(face.c, i + 2)
       if (approach.intersectsTriangle(face)) {
+        near.push([xyz(face.a), xyz(face.b), xyz(face.c)])
         if (mesh === collider) physical.push(face.clone())
         else if (mesh !== collider.guards) rendered.push(face.clone())
       }
-      if (lane.intersectsTriangle(face)) throw Error('Base crosses the arrival lane')
+      // #1104: the Glacial arrival stood under its spiral's own ring road, and the Desert one under a raised road.
+      if (sky.intersectsTriangle(face) && overlapsCylinder(
+        [xyz(face.a), xyz(face.b), xyz(face.c)], 0, 0, sky.max.x, sky.min.y, sky.max.y,
+      )) throw Error('Something of the base stands or hangs over the arrival')
       if (disc.intersectsTriangle(face) && overlapsCylinder(
         [xyz(face.a), xyz(face.b), xyz(face.c)], 0, 0, PAD_DECK_RADIUS, disc.min.y, disc.max.y,
       )) {
@@ -131,6 +142,11 @@ it.each(lobbyOrbitPlanets())('faces a reachable base ramp when dropping into $la
         throw Error(`Arrival disc hits ${layer} face ${i / 3} at ${JSON.stringify(face)}`)
       }
     }
+  }
+  // A clear centreline alone misses a guard or support that clips one side. The lane follows its ground up to the toe.
+  for (let d = -1; d <= mouth.ahead - 1; d += 0.5) {
+    const y = land(0, d)
+    expect(near.some(t => overlapsCylinder(t, 0, d, 1, y + 0.35, y + 2.5)), `base crosses the arrival lane ${d} m out`).toBe(false)
   }
   const ray = new Ray(new Vector3(), new Vector3(0, -1, 0))
   const hit = new Vector3()
@@ -144,11 +160,11 @@ it.each(lobbyOrbitPlanets())('faces a reachable base ramp when dropping into $la
   for (const side of [-1, 0, 1]) {
     let previous = 0
     for (let d = -2; d <= mouth.ahead + 1; d += 0.25) {
-      const height = sampler.heightAt(pad.x - d * dx + side * dz, pad.z - d * dz - side * dx)
-      if (height <= Number(recipe.values['world.lavaAltitude'] ?? 0)) throw Error('Wet arrival')
-      ray.origin.set(side, 1, d)
-      const contact = surface(physical, height - floor)
-      separation = Math.max(separation, Math.abs(surface(rendered, height - floor) - contact))
+      const height = land(side, d)
+      if (height + floor <= Number(recipe.values['world.lavaAltitude'] ?? 0)) throw Error('Wet arrival')
+      ray.origin.set(side, height + 1, d)
+      const contact = surface(physical, height)
+      separation = Math.max(separation, Math.abs(surface(rendered, height) - contact))
       step = Math.max(step, Math.abs(contact - previous))
       previous = contact
     }
@@ -156,4 +172,48 @@ it.each(lobbyOrbitPlanets())('faces a reachable base ramp when dropping into $la
   // Allow the thin asphalt decal, but no floating road or curb across the ramp mouth.
   expect(separation).toBeLessThan(0.05)
   expect(step).toBeLessThan(0.2)
+}, 15000)
+
+// A base picked for its shelf alone stood on an isle or a ledge of its own: on the lobby's Fire and Alpine nobody could
+// drive from it to the mountain, and every bot that arrived there stayed there (#1119).
+it.each(lobbyOrbitPlanets())('leaves a way to drive from the base to the mountain and back in $label', recipe => {
+  const data = generateTerrain(canonicalSeed(cleanRecipeId(recipe.id)!), settingsForRecipe(recipe))
+  expect(data.spaceBases?.[0]?.featured).toBeDefined()
+  const sea = data.settings.dry > 0 ? -Infinity : Number(recipe.values['world.lavaAltitude'] ?? 0)
+  const nav = createNavigator(terrainOf(data, sea))
+  const base = materializationPointOf(new HeightSampler(data)), rim = data.roads.find(r => r.kind === 'rim')!.points[0]
+  expect(nav.route(base, rim, GROUND)?.reached, 'to the mountain').toBe(true)
+  expect(nav.route(rim, base, GROUND)?.reached, 'back to the base').toBe(true)
+}, 15000)
+
+// #1119: the places for everyone after the first stayed at the old pad, 1 km from the base. A bot appeared at the base
+// while a friend stood at the pad, and a stuck bot hopped back to where nobody was. Whoever joined while the arrival was
+// taken got a place on a ring round it that knew nothing of the base: in Mire the sixth stood inside it.
+it.each(lobbyOrbitPlanets())('sets a full room down together, on level clear ground, beside the base in $label', recipe => {
+  const data = generateTerrain(canonicalSeed(cleanRecipeId(recipe.id)!), settingsForRecipe(recipe))
+  const sampler = new HeightSampler(data), arrival = materializationPointOf(sampler), up = { x: 0, y: 0, z: 0 }
+  expect(data.spaceBases?.[0]?.featured).toBeDefined()
+  const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 }), bases = new SpaceBaseSystem(new Scene(), world, sampler)
+  const slots = Array.from({ length: MAX_WORLD_VEHICLES }, (_, slot) => spawnPointAt(sampler, slot))
+  // The same room joining one by one, before anyone has driven off.
+  const joining: MaterializationOccupant[] = []
+  for (const slot of slots.keys()) {
+    const at = resolveMaterializationSpot({
+      pad: arrival, occupants: joining, slot, wrapSize: data.size, allowStackAboveBots: false, places: arrivalPlacesOf(sampler),
+      probe: (x, z) => { const y = sampler.heightAt(x, z); return { surfaceY: y, baseY: y + 1 } },
+    })
+    if (!at) throw Error(`Nowhere for vehicle ${slot + 1}`)
+    joining.push({ ...at, human: true })
+  }
+  try {
+    bases.syncColliders(arrival.x, arrival.z)
+    world.step()
+    for (const [how, spots] of [['slot', slots], ['joining', joining]] as const) spots.forEach(({ x, z }, i) => {
+      expect(wrapDistance(x, z, arrival.x, arrival.z, data.size), `${how} ${i} from the arrival`).toBeLessThan(40)
+      expect(sampler.normalAt(x, z, up).y, `${how} ${i} stands level`).toBeGreaterThan(0.99)
+      const body = new RAPIER.Cylinder(1.55, 3.2), at = { x, y: sampler.heightAt(x, z) + 1.65, z }
+      expect(Boolean(world.intersectionWithShape(at, { x: 0, y: 0, z: 0, w: 1 }, body)), `${how} ${i} is inside the base`).toBe(false)
+      for (const other of spots.slice(0, i)) expect(Math.hypot(x - other.x, z - other.z), `${how} ${i} on another`).toBeGreaterThan(6)
+    })
+  } finally { bases.dispose(); world.free() }
 }, 15000)

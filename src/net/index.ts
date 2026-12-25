@@ -2861,6 +2861,7 @@ export class NetClient implements System {
       allowStackAboveBots: false,
       wrapSize: wrap,
       slot: this.slot,
+      places: this.ctx.terrain.arrivalPlaces?.(),
     })
     if (resolved) {
       const pos = new THREE.Vector3(resolved.x, resolved.y, resolved.z)
