@@ -31,6 +31,8 @@ function hoods(hidden: { now: boolean }) {
   const world = createWorld(9.81), look = createTerrainMaterial(), rock = createCaveRock(look)
   const caves = new SpringCaves(new THREE.Scene(), world, new HeightSampler(data), new THREE.PerspectiveCamera(), look, rock, true, true)
   caves.holdNearest = () => hidden.now
+  // No hood is built for the camera's view either: place() has its own reason to build one.
+  caves.setDrawDistance(0)
   // Far from every cave, so that only the hold decides.
   const size = data.size, away = (x: number, z: number) => Math.min(...data.caves!.map(c => {
     const dx = c.x - x, dz = c.z - z
