@@ -16,8 +16,8 @@ import { goatBands, goatLinger, goatPace, goatScurry } from '../../shared/faunaP
 import { CAST } from '../../src/world/creatures/cast'
 import { planResidents, Residents } from '../../src/world/creatures/glacialFauna/residents'
 import {
-  MEET, MEET_ANIMALS, MEET_ARM_MOST, MEET_ASPECT, MEET_AT, MEET_FOOT_TALL, MEET_FOOT_WIDE, MEET_LOOK_UP, MEET_RIDE, MEET_ARM_CLEAR, meetArmClear, meetCameraUp, meetFlat, meetFloor, MEET_BIG, MEET_CAMERA_BACK, MEET_CAMERA_RISE, MEET_CLOSEST, MEET_LENS, MEET_SHARE, MEET_DRAUGHT, MEET_EASY, MEET_FURTHEST, MEET_HERD, MEET_LEVEL, MEET_NEAREST, MEET_SHOW, MEET_SHOW_BY, MEET_SHOW_FROM, MEET_SHOW_REACH, MEET_SMALL, MEET_STAND, MEET_STAY, MEET_PASS, MEET_SWIMMER, meetAfloat, meetAnimal, meetAtVent, meetBand,
-  meetBoughs, meetCameraRoom, meetCrowned, MEET_CROWN, MEET_PORTRAIT_GIRTH, meetThrough, meetTall, meetWatch, meetWatches, MEET_WATCH_WITHIN, meetFind, meetLow, meetOpen, meetPicture, meetRank, meetShaded, meetSide, meetSmall, headingOf, meetLink, meetRefused, meetSees, meetSeesHerd, meetStartAt, meetSurface, meetWithin, planWhereabouts, startAsked, startLink, startNear, swimWhereabouts,
+  MEET, MEET_ANIMALS, MEET_ARM_MOST, MEET_ASPECT, MEET_AT, MEET_FOOT_TALL, MEET_FOOT_WIDE, MEET_LOOK_UP, MEET_RIDE, MEET_ARM_CLEAR, meetArmClear, meetCameraUp, meetFlat, meetFloor, MEET_BIG, MEET_CAMERA_BACK, MEET_CAMERA_RISE, MEET_CLOSEST, MEET_LENS, MEET_SHARE, MEET_DRAUGHT, MEET_EASY, MEET_FURTHEST, MEET_HERD, MEET_LEVEL, MEET_MOMENT_MOST, MEET_NEAREST, MEET_SHOW, MEET_SHOW_BY, MEET_SHOW_FROM, MEET_SHOW_REACH, MEET_SMALL, MEET_STAND, MEET_STAY, MEET_PASS, MEET_SWIMMER, meetAfloat, meetAnimal, meetAtVent, meetBand,
+  meetBoughs, meetCameraRoom, meetCrowned, MEET_CROWN, MEET_PORTRAIT_GIRTH, meetThrough, meetTall, meetWatch, meetWatches, MEET_WATCH_WITHIN, meetFind, meetLow, meetOpen, meetPicture, meetRank, meetShaded, meetSide, meetSmall, headingOf, meetLink, meetRefused, meetSees, meetSeesHerd, meetStartAt, meetSurface, meetWithin, planMoment, planWhereabouts, startAsked, startLink, startNear, swimWhereabouts,
   type MeetAnimal, type MeetGround, type MeetSpot, type Whereabouts,
 } from '../../src/world/creatures/meet'
 import { planTropicSea } from '../../src/world/creatures/seaFauna/world'
@@ -42,7 +42,11 @@ import { sunDayEpoch, sunTimeOfDay } from '../../src/world/sky/skyParams'
 import { planValley } from '../../src/world/creatures/alpineBig/plan'
 import { crownsOf } from '../../src/world/terrain/canopyCover'
 import { planGoats } from '../../src/world/creatures/worldFauna/goatHabitat'
-import { BADLANDS, DESERT } from '../../src/world/creatures/drylandFauna/plan'
+import { BADLANDS, DESERT, type DrylandPlan } from '../../src/world/creatures/drylandFauna/plan'
+import { drylandPose, newFrame, owlRest } from '../../src/world/creatures/drylandFauna/pose'
+import { planCreatures } from '../../src/world/creatures/plan'
+import { creaturePose, newCreaturePose } from '../../src/world/creatures/pose'
+import { SIERRA_CHIPMUNK } from '../../src/world/creatures/worldFauna/speciesSmall'
 import { multiLakeFaunaFrame, planDeerFamily, type FaunaFrame } from '../../src/world/creatures/worldFauna/species'
 import { sierraBasinFrame } from '../../src/world/terrain/glacialBasinFrame'
 import { freshwaterLakesOf } from '../../src/world/terrain/forestLayout'
@@ -382,8 +386,8 @@ describe('the room an animal is given', () => {
       expect(apartOf(spot, pose), label).toBeLessThan(MEET_WATCH_WITHIN)
       // And the vehicle's own camera is on that side too: when the lens lets go, the view does not swing round the animal.
       expect(apartOf(spot, { x: spot.x + Math.sin(spot.look) * spot.arm, z: spot.z + Math.cos(spot.look) * spot.arm }), label).toBeLessThan(MEET_WATCH_WITHIN)
-      expect(spot.share, label).toBeCloseTo(head.up - foot.up, 1)
       const foot = meetThrough(pose, 0, 0, 0, aspect), head = meetThrough(pose, 0, height, 0, aspect)
+      expect(spot.share, label).toBeCloseTo(head.up - foot.up, 1)
       expect(head.up - foot.up, label).toBeGreaterThan(.11)
       expect(head.up - foot.up, label).toBeLessThan(.22)
       expect(foot.up, label).toBeGreaterThan(meetFloor(aspect))
@@ -406,6 +410,60 @@ describe('the room an animal is given', () => {
     expect(meetWatch({ ...open, clear: () => false }, spot, bear)).toBeUndefined()
     // One that does not watch: the ordinary picture.
     expect(meetFind({ ...bear, watches: undefined }, open)!.spot!.pose).toBeUndefined()
+  })
+
+  // The bugs it catches: the portraits of 24 December 2026. The car stood between the owl's mounds and she flew under it; the lens
+  // looked at the back of the leaf a tree frog sat on; and the beaver was a dark shape with the sun behind it.
+  it('keeps the car off the ground a family goes about on, and stands on the side an animal is seen from and the sun is on', () => {
+    const apartOf = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.abs(Math.atan2(a.x * b.z - a.z * b.x, a.x * b.x + a.z * b.z))
+    for (const aspect of [MEET_ASPECT, .46]) for (let i = 0; i < 12; i++) {
+      const way = { x: Math.sin(i * Math.PI / 6), z: Math.cos(i * Math.PI / 6) }, label = `way ${i} on ${aspect}`
+      const owl = { x: 0, y: .16, z: 0, hx: 1, hz: 0, tall: meetTall('burrowing-owl')!, keep: 5, watches: true, home: { x: way.x * 2.8, z: way.z * 2.8, r: 4.5 } }
+      const met = meetFind(owl, open, false, aspect)!.spot!
+      expect(met.pose, `a lens for the owl, ${label}`).toBeDefined()
+      expect(Math.hypot(met.x - owl.home.x, met.z - owl.home.z), label).toBeGreaterThan(owl.home.r + 2)
+      const frog = { x: 0, y: .5, z: 0, hx: 1, hz: 0, tall: meetTall('tree-frog')!, keep: 5, faces: way }
+      const seen = meetFind(frog, open, false, aspect)!.spot!
+      expect(seen.pose, `a lens for the frog, ${label}`).toBeDefined()
+      expect(apartOf(seen.pose!, way), label).toBeLessThan(55 * Math.PI / 180)
+      expect(apartOf(seen, seen.pose!), label).toBeLessThan(MEET_WATCH_WITHIN)
+      const beaver = { x: 0, y: 0, z: 0, hx: 1, hz: 0, tall: meetTall('beaver')!, keep: 5, watches: true }
+      const lit = meetFind(beaver, { ...open, sunAt: () => ({ ...way, rise: 1 }) }, false, aspect)!.spot!
+      expect(lit.pose, `a lens for the beaver, ${label}`).toBeDefined()
+      expect(apartOf(lit.pose!, way), label).toBeLessThan(Math.PI / 2)
+    }
+  })
+
+  // The bug it catches: the owl left her mound two seconds into the visit, and the chipmunk ran through grass taller than he is.
+  it('waits for the owl to come down and for the chipmunk to stand where the grass is short, and never long', () => {
+    const site = { x: 40, z: -70, dx: .6, dz: .8, phase: .37, town: true } as DrylandPlan, frame = newFrame()
+    const moment = { hour: 12, watch: 0, reach: .3, size: 4096, ground: () => 0, visitors: [] }
+    const owl = (seconds: number) => { drylandPose(site, 'owl', { ...moment, seconds }, frame); return { x: frame.x, y: frame.y, z: frame.z } }
+    for (let t = 1000; t < 1032; t += .25) {
+      const wait = owlRest(site, t), first = owl(t + wait)
+      expect(wait).toBeGreaterThanOrEqual(0)
+      expect(wait).toBeLessThanOrEqual(MEET_MOMENT_MOST)
+      for (let s = 0; s <= 10; s += .5) {
+        const at = owl(t + wait + s)
+        expect(Math.hypot(at.x - first.x, at.y - first.y, at.z - first.z), `${s} s into a visit asked for at ${t}`).toBeLessThan(.02)
+      }
+    }
+    // Short grass on one half of his round and tall on the other: where he stands in the short within the time, he is met there.
+    const cover = (x: number) => x > 0 ? .8 : 0, ground = () => 0
+    const plan = planCreatures({ seed: 7, ground, water: -100, cover }, [{ ...SIERRA_CHIPMUNK, home: { x: 0, z: 0, radius: 3 } }])
+    const pose = newCreaturePose(4), stands = (t: number) => { creaturePose(plan, 0, 0, t, ground, pose); return !pose.moving && pose.since >= .5 && pose.until >= 2.5 }
+    let met = 0
+    for (let t = 0; t < 600; t += 25) {
+      const wait = planMoment(plan, 0, 0, t, ground, cover)
+      expect(wait).toBeLessThanOrEqual(MEET_MOMENT_MOST)
+      let any = false, short = false
+      for (let s = 0; s <= MEET_MOMENT_MOST; s += .25) if (stands(t + s)) { any = true; if (pose.x < -.5) short = true }
+      if (!any) { expect(wait).toBe(0); continue }
+      met++
+      expect(stands(t + wait), `standing when he is met, asked at ${t}`).toBe(true)
+      if (short) expect(pose.x, `in the short grass, asked at ${t}`).toBeLessThan(0)
+    }
+    expect(met).toBeGreaterThan(12)
   })
 
   // The bug it catches: preview round 21's black bear. The lens of a 16 m arm stood in a fir, and the fir's needles were
@@ -738,6 +796,13 @@ describe('the hold on a link\'s picture', () => {
       return { poses, hold: linkCameraHold(camera, () => 0, world), freed: () => freed }
     }
     const pose = { x: 1, y: .1, z: 0, yaw: 0, pitch: 0, near: .1 }, animal = { x: 0, y: 0, z: 0 }
+    // The cover lifts later than the start was planned for: the lens stands again for where the animal is by then, and goes with it from there.
+    const late = made({ ground: () => 0 })
+    late.hold.take({ heading: 0, pose, animal }, 0)
+    late.hold.aim({ ...pose, x: 6 }, { x: 5, y: 0, z: 0 })
+    expect(late.poses.at(-1)!.x).toBe(6)
+    for (let i = 0; i < 200; i++) late.hold.step(.05, 1, 5, 9, false, { x: 5.5, y: 0, z: 0 })
+    expect(late.poses.at(-1)!.x).toBeCloseTo(6.5, 3)
     const a = made({ ground: () => 0 })
     a.hold.take({ heading: 0, pose, animal }, 0)
     expect(a.hold.posed).toBe(true)

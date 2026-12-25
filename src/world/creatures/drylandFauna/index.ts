@@ -25,7 +25,7 @@ import { prairieDog } from './models/prairieDog'
 import type { DrylandModel } from './models/types'
 import { buildMounds, moundGround } from './mounds'
 import { CLEARING, matchesDrylands, planDrylands, type DrylandPlan } from './plan'
-import { drylandPose, newFrame, SAND, TOWN, type Frame, type Moment, type Role } from './pose'
+import { drylandPose, owlRest, newFrame, SAND, TOWN, type Frame, type Moment, type Role } from './pose'
 import { poseWhereabouts, type Whereabouts } from '../meet'
 
 const watch = defineParam({
@@ -221,7 +221,7 @@ function create(ctx: WorldFaunaContext): DrylandsHandle {
     if (!role || !animals.some(a => a.role === role)) return undefined
     drylandPose(site,role,{ ...moment, seconds: t, hour: hourWhere(site.x,moment.size,t), visitors: [] },asked)
     const at = poseWhereabouts({ x: asked.x, y: asked.y, z: asked.z, hx: Math.cos(asked.yaw), hz: -Math.sin(asked.yaw) })
-    return at && { ...at, home: { x: site.x, z: site.z, r: CLEARING } }
+    return at && { ...at, home: { x: site.x, z: site.z, r: CLEARING }, ...(role === 'owl' ? { moment: () => owlRest(site,t) } : {}) }
   }
   const handle = { site, animals, update, dispose, whereabouts }
   top.userData.fauna = handle

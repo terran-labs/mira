@@ -204,6 +204,10 @@ export interface Terrain {
   meetStart?(animal: string, floats?: boolean, aspect?: number): MeetStart | MeetRefusal | undefined
   /** Where the `nth` of an animal's kind is now, by the plan that draws it: for a link's lens that stands beside it. Moves nothing. */
   meetWhere?(animal: string, nth?: number): { x: number; y: number; z: number } | undefined
+  /** Seconds until that animal is best seen, by its own round; undefined for one with no such moment. The arrival stays covered until then. */
+  meetMoment?(animal: string, nth?: number): number | undefined
+  /** That lens again for where the animal is now, from a start already taken; undefined where it has no place. */
+  meetLens?(animal: string, nth: number, at: { position: THREE.Vector3; look: number; arm: number }, aspect?: number): { pose: MeetPose; animal: { x: number; y: number; z: number } } | undefined
   /** False where a trunk, a rock or a pier stands within `r` metres of the place: for the same lens. */
   meetClear?(x: number, z: number, r: number): boolean
   /**

@@ -55,7 +55,7 @@ import {
 } from './lakeHabitat'
 import { divingLoon, pondTurtle, riverOtter, type FreshwaterLook } from './freshwater'
 import { GLACIAL_RESIDENTS_RECIPE } from '../glacialFauna'
-import { MEET_SMALL, planWhereabouts, swimWhereabouts, type Whereabouts } from '../meet'
+import { MEET_SMALL, planMoment, planWhereabouts, swimWhereabouts, type Whereabouts } from '../meet'
 
 export {
   resolveFreshwaterHabitat,
@@ -1611,7 +1611,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
     const group = SMALL_MEET[animal]
     if (group !== undefined) {
       const at = planWhereabouts(smallPlan, group, 0, t, land)
-      return at && { ...at, keep: MEET_SMALL }
+      return at && { ...at, keep: MEET_SMALL, moment: () => planMoment(smallPlan, group, 0, t, land, cover) }
     }
     // The lake's own, each from the function that draws it, at the asked time and with nobody near:
     // the grown otter, the painted turtle and the loon, met from the water beside them.

@@ -2073,6 +2073,7 @@ export class Shell implements System {
       await this.game.precompile(label => {
         if (progress.textContent !== label) progress.textContent = label
       })
+      await this.arrivalMoment?.()
     } finally { progress.remove() }
   }
 
@@ -2375,6 +2376,8 @@ export class Shell implements System {
   }
   /** Start the visible arrival after the world is ready to draw. */
   onPrepareWorldArrival?: () => void
+  /** A `?meet=` link's animal comes to its best moment, seconds at the most, while the arrival is still covered. Resolves at once for every other visit. */
+  arrivalMoment?: () => Promise<void>
   onCancelWorldArrival?: () => void
   /** The vehicle's arrival starts. `lead` is seconds before the camera lands, when it starts early (issue 423). */
   onWorldArrival?: (lead?: number) => void

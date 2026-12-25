@@ -123,6 +123,7 @@ async function main(): Promise<void> {
   let linkHold: LinkCameraHold | undefined
   // A small animal's portrait: which of its kind the lens stands beside, asked of the terrain each frame the lens is held.
   let linkSubject: { name: string; nth: number } | undefined
+  let linkTaken: ReturnType<typeof linkStart.take>
   const arrivalStart = () => {
     const net = hostControls()
     const start = linkStart.take({
@@ -141,8 +142,23 @@ async function main(): Promise<void> {
       })
       linkHold.take(start, slot.current.teleportSeq)
       linkSubject = start.subject
+      linkTaken = start
     }
     return start
+  }
+  // The world is ready and still covered: wait for the animal to come down on its mound or to stand in short grass (`Terrain.meetMoment`),
+  // then stand the lens for where it is. Its own round and the clock are left alone.
+  const linkMoment = async () => {
+    const start = linkTaken, subject = linkSubject
+    if (!start?.pose || !subject || !linkHold?.posed) return
+    const wait = terrain.meetMoment?.(subject.name, subject.nth)
+    if (wait === undefined) return
+    if (wait > 0) {
+      console.info(`[meet] the ${subject.name} is best seen in ${wait.toFixed(1)} s: the arrival waits for it`)
+      await new Promise<void>(resolve => setTimeout(resolve, wait * 1000))
+    }
+    const again = terrain.meetLens?.(subject.name, subject.nth, { position: start.position, look: start.look ?? start.heading, arm: start.arm ?? 0 }, game.camera.aspect)
+    if (again) linkHold.aim(again.pose, again.animal)
   }
   const turnLinkCamera = (dt: number) => {
     if (!linkHold?.held) return
@@ -962,6 +978,12 @@ async function main(): Promise<void> {
     }
     sessionResume?.retire()
     void materialize.begin(slot.current, worldEntryMaterializeOptions())
+  }
+  shell.arrivalMoment = async () => {
+    if (!linkStart.asks || preparedArrival) return
+    // A visit alone is placed only now; one in a room already was, and this does nothing.
+    sessionNetwork?.finishArrivalPlacement()
+    await linkMoment()
   }
   shell.onWorldArrival = (lead?: number) => materialize.revealArrival(slot.current, lead)
   shell.onCancelWorldArrival = () => { materialize.cancel(slot.current); ufoSession?.cancel() }

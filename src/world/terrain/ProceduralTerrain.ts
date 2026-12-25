@@ -112,8 +112,8 @@ import { crownsOf } from './canopyCover'
 /** How long a rebuild waits for the tree prep worker before planting without it. */
 const CONIFER_PREP_WAIT_MS = 2500
 import { createCast, hasCast, type CastHandle } from '../creatures/cast'
-import { MEET_CAMERA_BACK, MEET_LATER, MEET_STAY, meetTall, meetWatches, meetAtVent, meetBand, meetFind, meetFramed, meetRank, meetRefused, meetSmall, startNear, type MeetFound, type MeetGround } from '../creatures/meet'
-import type { MeetRefusal, MeetStart, StartPlace } from '../Terrain'
+import { MEET_CAMERA_BACK, MEET_LATER, MEET_MOMENT_MOST, MEET_STAY, meetWatch, meetTall, meetWatches, meetAtVent, meetBand, meetFind, meetFramed, meetRank, meetRefused, meetSmall, startNear, type MeetFound, type MeetGround } from '../creatures/meet'
+import type { MeetPose, MeetRefusal, MeetStart, StartPlace } from '../Terrain'
 import { dayNow } from '../sky/dayCycle'
 import { sunWhere } from '../sky/sunWhere'
 import { hasGlacialBasin } from './worldTraits'
@@ -2100,10 +2100,12 @@ export class ProceduralTerrain implements Terrain {
       if (tall !== undefined) asked = { ...asked, tall }
       if (meetWatches(animal)) asked = { ...asked, watches: true }
       // The same question for the moment the arrival's cover lifts: an animal on its round has walked on by then.
-      const next = asked.later ? undefined : this.fauna?.whereabouts(animal, now + MEET_LATER, nth)
-      if (next) asked = { ...asked, later: { x: next.x, y: next.y, z: next.z } }
+      const soon = asked.later ? undefined : this.fauna?.whereabouts(animal, now + MEET_LATER, nth)
+      // One that says when it is best seen is met where it is then: the cover stays until that moment (`meetMoment`).
+      const wait = soon?.moment?.() ?? 0, seen = now + MEET_LATER + wait, next = wait > 0 ? this.fauna?.whereabouts(animal, seen, nth) ?? soon : soon
+      if (next) asked = { ...asked, later: { x: next.x, y: next.y, z: next.z }, ...(next.faces ? { faces: next.faces } : {}) }
       // And where it has walked to a few seconds into the visit: asked only of one whose place is its own and not a show's or a perch's.
-      const then = next ? this.fauna?.whereabouts(animal, now + MEET_LATER + MEET_STAY, nth) : undefined
+      const then = next ? this.fauna?.whereabouts(animal, seen + MEET_STAY, nth) : undefined
       if (then && Number.isFinite(then.x + then.y + then.z)) asked = { ...asked, after: { x: then.x, y: then.y, z: then.z } }
       const one = meetFind(asked, ground, floats, aspect)
       const score = meetRank(one?.spot)
@@ -2140,6 +2142,21 @@ export class ProceduralTerrain implements Terrain {
   meetWhere(animal: string, nth = 0): { x: number; y: number; z: number } | undefined {
     const at = this.fauna?.whereabouts(animal, dayNow(), nth)
     return at && Number.isFinite(at.x + at.y + at.z) ? at : undefined
+  }
+
+  /** Seconds until the `nth` of a kind is best seen, by its own round: undefined for one that has no such moment. Nothing is moved. */
+  meetMoment(animal: string, nth = 0): number | undefined {
+    const wait = this.fauna?.whereabouts(animal, dayNow(), nth)?.moment?.()
+    return wait === undefined || !Number.isFinite(wait) ? undefined : Math.min(MEET_MOMENT_MOST, Math.max(0, wait))
+  }
+
+  /** The lens of a link's start again, for where the animal is now: the start was chosen while the world was still being prepared. */
+  meetLens(animal: string, nth: number, at: { position: THREE.Vector3; look: number; arm: number }, aspect?: number): { pose: MeetPose; animal: { x: number; y: number; z: number } } | undefined {
+    const now = dayNow(), here = this.fauna?.whereabouts(animal, now, nth), then = here && this.fauna?.whereabouts(animal, now + MEET_STAY, nth)
+    if (!here) return undefined
+    const { x, y, z } = at.position, tall = meetTall(animal) ?? here.tall
+    const lens = meetWatch(this.meetGround(), { x, y, z, look: at.look, arm: at.arm }, { ...here, tall, ...(then ? { after: { x: then.x, y: then.y, z: then.z } } : {}) }, aspect)
+    return lens && { pose: lens.pose, animal: { x: here.x, y: here.y, z: here.z } }
   }
 
   /** False where a trunk, a rock or a pier stands within `r` of the place: for the same lens. */

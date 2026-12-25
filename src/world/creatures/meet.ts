@@ -60,6 +60,11 @@ export interface Whereabouts {
   home?: { x: number; z: number; r: number }
   /** The way it can be seen from, along the ground, for one that clings to a leaf or a wall: the lens and the vehicle stand on that side. */
   faces?: { x: number; z: number }
+  /**
+   * Seconds from the asked time until it is best looked at first: the owl just down on a mound, the chipmunk standing where the grass
+   * is short. 0 is now. Worked out only when asked. The arrival stays covered until then (`MEET_MOMENT_MOST` at the longest); the animal keeps its own round.
+   */
+  moment?(): number
   /** It turns its head to a parked vehicle by more than 60 degrees (`MEET`): met with the lens on the vehicle's side of it (`meetWatch`). */
   watches?: boolean
 }
@@ -190,6 +195,35 @@ export function planWhereabouts(plan: CreaturePlan | undefined, group: number, i
   creaturePose(plan, group, index, t, ground, pose)
   if (!Number.isFinite(pose.x) || !Number.isFinite(pose.y) || !Number.isFinite(pose.z)) return undefined
   return { x: pose.x, y: pose.y, z: pose.z, hx: pose.hx, hz: pose.hz, herd, ...(tall ? { tall } : {}) }
+}
+
+/** The longest an arrival stays covered for an animal's moment, seconds (`Whereabouts.moment`). */
+export const MEET_MOMENT_MOST = 16
+/** How long a small animal is to stay where it stands when it is first seen, at the least, and to have stood there, seconds. */
+const MOMENT_STAYS = 2.5, MOMENT_SETTLED = .5
+/** How far round it the plant cover is asked, metres; a later moment has to be barer by this much; sitting up counts for as much as this. */
+const MOMENT_ROUND = .45, MOMENT_BARER = .06, MOMENT_SITS = .1
+
+/**
+ * Seconds from `t` until a small walking animal stands where it is seen best: settled, for a while yet, with the least plant cover
+ * round it (`cover`, 0 bare to 1 a lush sward), and up on its haunches before down on all fours. 0 where it never settles in the time.
+ * The lens never looks down into tall grass instead: from above, a chipmunk is a striped back (the lane lead, 24 December 2026).
+ */
+export function planMoment(plan: CreaturePlan, group: number, index: number, t: number, ground: CreatureGround,
+  cover?: (x: number, z: number) => number): number {
+  const member = plan.groups[group]?.members[index]
+  if (!member) return 0
+  const pose = newCreaturePose(member.spec.species.legs.length)
+  let least = Infinity, best = 0
+  for (let wait = 0; wait <= MEET_MOMENT_MOST; wait += .25) {
+    creaturePose(plan, group, index, t + wait, ground, pose)
+    if (pose.moving || pose.since < MOMENT_SETTLED || pose.until < MOMENT_STAYS || !Number.isFinite(pose.x + pose.z)) continue
+    let thick = cover?.(pose.x, pose.z) ?? 0
+    for (let i = 0; i < 6 && cover; i++) thick = Math.max(thick, cover(pose.x + MOMENT_ROUND * Math.cos(i * Math.PI / 3), pose.z + MOMENT_ROUND * Math.sin(i * Math.PI / 3)))
+    const cost = thick - MOMENT_SITS * Math.max(pose.graze, pose.drink)
+    if (cost < least - MOMENT_BARER) { least = cost; best = wait }
+  }
+  return best
 }
 
 /**
@@ -761,6 +795,8 @@ const WATCH_STILL = 1.25
 const watchOff = (tall: number) => (tall < MEET_PORTRAIT_UNDER ? meetPortraitBack(tall) : tall / (2 * MEET_LENS * WATCH_SHARES[0])) * Math.cos(WATCH_SWINGS[0]) + WATCH_ROOM + .01
 /** How far to the side of the way an animal can be seen from (`Whereabouts.faces`) its lens may stand. */
 const WATCH_FACES = 50 * Math.PI / 180
+/** A lens is on the sunny side of an animal within this of the way to the sun, a cosine: a dark animal against a bright sky stays dark. */
+const WATCH_SUNNY = .25
 /** How far left of the vehicle's own camera's line a watcher stands, as a share of its distance: clear of the vehicle when the view is back there. */
 const WATCH_SIDE = .22
 
@@ -1194,7 +1230,16 @@ export function meetFind(animal: Whereabouts, ground: MeetGround, floats = false
       rings.push({ ahead, apart, arm: b, side: WATCH_SIDE })
     }
     const lens: Lens = (x, y, z, line, arm) => meetWatch(ground, { x, y, z, look: line, arm }, at, aspect)?.pose
-    return look(rings, 'near', false, wanted, false, false, lens) ?? look(rings, 'easy', false, wanted, false, false, lens)
+    // With the sun behind the lens where there is such a place. A small one is met on a bank for it; for a large one a bench comes first.
+    const sun = ground.sunAt?.(at.x, at.z), away = (d: number) => ground.size ? wrapCoord(d, ground.size) : d
+    const lit: Lens = (x, y, z, line, arm) => {
+      const pose = lens(x, y, z, line, arm), dx = pose ? away(pose.x - at.x) : 0, dz = pose ? away(pose.z - at.z) : 0
+      return pose && sun && dx * sun.x + dz * sun.z > WATCH_SUNNY * Math.hypot(dx, dz) ? pose : undefined
+    }
+    const on = (by: MeetSearch, eye: Lens) => look(rings, by, false, wanted, false, false, eye)
+    if (!sun) return on('near', lens) ?? on('easy', lens)
+    return at.tall! < MEET_PORTRAIT_UNDER ? on('near', lit) ?? on('easy', lit) ?? on('near', lens) ?? on('easy', lens)
+      : on('near', lit) ?? on('near', lens) ?? on('easy', lit) ?? on('easy', lens)
   }
   // One too small to show from behind the vehicle: a lens of its own beside it, the vehicle behind it on the same line (`meetPortrait`).
   const portrait = (): MeetSpot | undefined => {

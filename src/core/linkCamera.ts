@@ -69,6 +69,8 @@ export interface LinkLensWorld {
 export interface LinkCameraHold {
   /** A link's start was taken: hold its picture. `seq` is the vehicle's placement count before it is put there. */
   take(start: LinkPicture, seq: number): void
+  /** The held lens again, for where its animal is as the cover lifts. Nothing where no such lens is held. */
+  aim(pose: MeetPose, animal: { x: number; y: number; z: number }): void
   /**
    * Each frame: the vehicle's placement count and where it is. Lets the picture go once it is driven off. For a lens of
    * its own: whether the controls are touched, which lets it go, and where its animal is now, which it goes with.
@@ -89,19 +91,29 @@ export function linkCameraHold(camera: LinkCameraRig, wrap: () => number = () =>
     /** Standing still, for reduced motion. */
     still?: boolean
   } | undefined
+  /** The lens as it is to stand: where motion is reduced, further off along the line from the animal's feet, which stay where they were in the picture. */
+  const stand = (planned: MeetPose, still: boolean, a?: { x: number; y: number; z: number }): MeetPose => {
+    const pose = { ...planned }
+    if (still && a) {
+      const size = wrap(), near = (d: number) => size > 0 ? d - Math.round(d / size) * size : d, further = pose.still ?? LINK_POSE_STILL
+      pose.x = a.x + near(pose.x - a.x) * further; pose.y = a.y + (pose.y - a.y) * further; pose.z = a.z + near(pose.z - a.z) * further
+    }
+    return pose
+  }
   return {
     take(start, seq) {
       camera.holdArm(start.arm)
       camera.holdLine(start.look ?? start.heading, start.tip ?? 0)
-      const pose = camera.holdPose && start.pose ? { ...start.pose } : undefined, a = start.animal
-      const still = pose !== undefined && world.still?.() === true
-      if (pose && still && a) {
-        // Further off along the line from the animal's feet to the lens: its feet stay where they were in the picture.
-        const size = wrap(), near = (d: number) => size > 0 ? d - Math.round(d / size) * size : d, further = pose.still ?? LINK_POSE_STILL
-        pose.x = a.x + near(pose.x - a.x) * further; pose.y = a.y + (pose.y - a.y) * further; pose.z = a.z + near(pose.z - a.z) * further
-      }
+      const a = start.animal, still = world.still?.() === true, pose = camera.holdPose && start.pose ? stand(start.pose, still, a) : undefined
       camera.holdPose?.(pose)
       hold = { seq, waited: 0, ...(pose ? { pose, still, ...(a ? { from: { x: a.x, y: a.y, z: a.z } } : {}) } : {}) }
+    },
+    aim(planned, animal) {
+      if (!hold?.pose || !camera.armHeld) return
+      hold.pose = stand(planned, hold.still === true, animal)
+      hold.from = { x: animal.x, y: animal.y, z: animal.z }
+      hold.lens = undefined
+      camera.holdPose?.(hold.pose)
     },
     step(dt, seq, x, z, touched = false, subject) {
       if (!hold || !Number.isFinite(dt)) return
