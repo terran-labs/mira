@@ -7,7 +7,7 @@ import { params } from '../../shared/params'
 import { PART_ANSWER, PART_CALL, PART_PULSE, PART_REFRAIN, callerOf, degreeHz, hashU, singerPose, sings, songNotes, sungNote, tribeOf, type SongNote } from '../../src/audio/song/compose'
 import { songMaxVoices, songRange, songVolume } from '../../src/audio/song/params'
 import { YETI, type SongPeople } from '../../src/audio/song/people'
-import { POOL, SongVoice, nearGain, nearTrim, songCutoff, songLevel } from '../../src/audio/song/SongVoice'
+import { POOL, SongVoice, nearGain, nearTrim, songCutoff, songLevel, strikeShape } from '../../src/audio/song/SongVoice'
 import { songStage, type SongCircle } from '../../src/audio/song/stage'
 import { yetiSongCircle } from '../../src/audio/song/yetiCircle'
 
@@ -308,6 +308,28 @@ describe('songs by rule: the live voice', () => {
     voice.dispose()
     expect(voice.nodeCount).toBe(0)
     expect(voice.update([circle], near, true, 99, 99)).toBe(0)
+  })
+
+  // Bugs caught: two players hearing different knocks; every knock identical (a listener, 24 December
+  // 2026, found the identical knocks the first thing to tire); a knock thrown out of range.
+  it('strikes no two strokes alike, the same on every client, within bounds', () => {
+    const a = { level: 0, ring: 0, cents: 0, click: 0 }, b = { level: 0, ring: 0, cents: 0, click: 0 }
+    for (const seed of SEEDS) {
+      const tribe = tribeOf(YETI, seed), out: SongNote[] = [], seen = new Set<string>()
+      const n = songNotes(tribe, 4000, 4000 + 2 * tribe.verse, out)
+      let strokes = 0
+      for (let i = 0; i < n; i++) {
+        if (out[i].part !== PART_PULSE) continue
+        strokes++
+        strikeShape(tribe.seed, out[i].time, a); strikeShape(tribe.seed, out[i].time, b)
+        expect(a).toEqual(b)
+        expect(a.level >= 0.7 && a.level <= 1.12 && a.ring >= 0.75 && a.ring <= 1.3 && Math.abs(a.cents) <= 18 && a.click >= 0.45 && a.click <= 1.1).toBe(true)
+        seen.add(`${a.level.toFixed(3)}:${a.ring.toFixed(3)}:${a.cents.toFixed(1)}`)
+      }
+      expect(strokes).toBeGreaterThan(10)
+      expect(seen.size).toBeGreaterThan(strokes * 0.9)
+    }
+    for (const v of [NaN, Infinity, -Infinity, 1e12]) expect(Object.values(strikeShape(v, v, a)).every(Number.isFinite)).toBe(true)
   })
 
   it('writes each note once, a second or so ahead, and starts over cleanly when the room clock jumps', () => {
