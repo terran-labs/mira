@@ -407,8 +407,16 @@ available in the lab. Fuller crowns keep the previous triangle counts but cover
 more pixels. Pixel 11 Pro, Chrome, 25 December 2026, `tools/device-bench.mjs` alpine-grove,
 Medium at render scale 0.9, heat status 0: 10.81 to 11.53 ms of graphics time in the
 grove (`f33391309`, three blocks) against 11.08 to 11.86 on the open meadow at the same
-place (`b3df2228d`, three blocks), a tie within the spread. High and night have not been
-measured.
+place (`b3df2228d`, three blocks), a tie within the spread. High held at render scale
+1.25, same phone, browser, scene and night, heat status 0, four blocks each in the order
+before, after, after, before: 18.09 to 19.20 ms in the grove against 18.42 to 19.53 on the
+open meadow, a tie within the spread. Both are over the 14 ms the graphics chip may take, at
+49 to 53 frames a second. Triangles 444,000 against 320,000. On a warm phone (heat status 1),
+after a minute of play that began at High with automatic quality on, the grove read about
+1.6 ms above the meadow in both pairs, one reading each. Automatic quality had changed the
+settings by then: the first pair ended at Medium, render scale 0.9 (14.35 against 12.78 ms),
+the second at High, 0.85 in the grove and 1 on the meadow (15.07 against 13.43 ms). Warm
+blocks at a held level are still to be measured. Night has not been measured.
 
 **Terrain rings.** In the clipmap (`terrain.clipmap`, on by default), High-res distance controls the half-width of the
 central grid around the camera. Its displayed reach is the ring radius times the selected
