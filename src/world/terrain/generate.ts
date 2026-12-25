@@ -1325,7 +1325,8 @@ function evalShapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: num
     // pad's is 160: what a road needs to leave the foot ring, and no more. Since the world came
     // down to one pad (3 December 2026) their roads ran into the cliffs that grew there.
     // The surveyed valley's own direction gets none: its ground stays as surveyed (L.surveyAnchor).
-    const lanes = L.routeAnchors
+    // Alpine gets none: its mountains are eroded from this ground in a later pass, and its roads arrive without.
+    const lanes = s.kind === KIND_ALPINE ? L.spawns : L.routeAnchors
     // Seven washes the same would read from the air as the spokes of a wheel. One of them stays
     // shut, chosen by the world's seed, and the open ones swing wider and change width as they go.
     const shut = 1 + (Math.floor(Math.abs(S.approach)) % 7)
