@@ -34,7 +34,8 @@ import { HeightAboveGround } from './heightAboveGround'
 import { altitudeAboveSea } from './altitude'
 import { distanceText, speedUnit, speedValue } from './units'
 import type { PerformanceSource } from '../core/performance'
-import { SavedWorldStore, SAVED_WORLDS_KEY, savedName, savedWorldPlan, worldIdentity, type SavedWorld } from './galaxy/savedWorlds'
+import { SavedWorldStore, SAVED_WORLDS_KEY, savedName, savedWorldIsNewer, savedWorldPlan, worldIdentity, type SavedWorld } from './galaxy/savedWorlds'
+import { forgetNewerWorld, noteNewerWorld } from '../core/newerLink'
 import { SavedMoons } from './galaxy/SavedMoons'
 import type { Game, System } from '../core/Game'
 import type { NetClient } from '../net'
@@ -181,7 +182,7 @@ import { REPORT_ICON } from './report/sheetHtml'
 import { Lessons, type TipInput, type TipLine } from './help/lessons'
 import { keyFor } from './help/bindings'
 import { keycap } from './keycap'
-import { wrapDelta } from '../../shared/wrap'
+import { nearestImage, wrapDelta } from '../../shared/wrap'
 import { controlTips, disableContextTips } from './help/params'
 import './help/help.css'
 import { startHudReveal } from './hudReveal'
@@ -365,6 +366,8 @@ const heading = (text: string) => `<h2 tabindex="-1">${text}</h2>`
 export interface CinematicCamera {
   setCinematicPose(position: Vector3, target: Vector3): void
   clearCinematicPose(): void
+  /** The lens a link's first picture is held at (`?meet=`), null on every other visit. */
+  readonly linkLens?: { x: number; y: number; z: number; yaw: number; pitch: number } | null
   orbitWhilePaused?(dx: number, dy: number): boolean
   zoomWhilePaused?(deltaY: number, deltaMode?: number, source?: 'wheel' | 'pinch'): boolean
   readonly livePhotoActive?: boolean
@@ -1961,7 +1964,7 @@ export class Shell implements System {
     this.syncWorldBiome(galaxyId.split('~')[0])
     const timeOfDay = automatic || this.invited ? undefined : (capturedTime ?? this.lobbySolarHour(currentPlanet().id))
     this.unlockAudio()
-    const join = () => { this.begin(); this.onPlay?.({ timeOfDay, automatic }) }
+    const join = () => { this.begin(automatic); this.onPlay?.({ timeOfDay, automatic }) }
     if (descend && this.galaxy?.live && this.menuVisible && !matchMedia('(prefers-reduced-motion: reduce)').matches) { void this.descent(galaxyId, join); return }
     const releaseAudio = this.audio.holdLoadingAudio()
     try {
@@ -1975,8 +1978,11 @@ export class Shell implements System {
     void this.audio.unlock().catch(() => this.toast('Audio is unavailable. You can still play.'))
   }
   /** The session starts: the name is kept and the choices that cannot change in play are fixed. */
-  private begin(): void {
+  private begin(automatic = false): void {
     longFrames.event('Join world')
+    // A world the player chose replaces the link that could not be opened (#1036). One the tab resumed
+    // by itself does not: Reload still takes them to what they asked for.
+    if (!automatic) forgetNewerWorld()
     // Play has begun: from here the cursor request made at the entering gesture (if any) is
     // judged like any other.
     this.enteringByGesture = false
@@ -2454,9 +2460,12 @@ export class Shell implements System {
     const live = this.arrivalVehicle?.(), ground = this.ground, camera = this.cinematic
     const self = live ?? this.self
     if (!self || !camera) { this.descentTop = undefined; return () => {} }
+    // A link's first picture is where the fall ends, in the copy of a repeating world that the vehicle stands in.
+    const lens = camera.linkLens, size = ground?.wrapSize ?? 0
     // The path itself is src/core/arrival.ts, built from where the vehicle is now.
     const path = arrivalPath({ x: self.x, z: self.z, heading: self.heading, floor: ground?.heightAt(self.x, self.z) ?? 0, altitude: live?.altitude ?? this.telemetry.altitude,
-      arm: camOffset.value + camDistance.value, heightRatio: camHeight.value, fov: camFov.value })
+      arm: camOffset.value + camDistance.value, heightRatio: camHeight.value, fov: camFov.value,
+      ...(lens ? { lens: { ...lens, x: nearestImage(lens.x, self.x, size), z: nearestImage(lens.z, self.z, size) } } : {}) })
     this.descentTop = path.top
     const position = new Vector3(), look = new Vector3()
     return t => {
@@ -3693,6 +3702,8 @@ export class Shell implements System {
       // Read again: another tab may have deleted or changed the record after rendering it.
       const latest = this.savedWorlds.read().entries.find(saved => saved.id === entry.id)
       if (!latest) { this.say('That saved world is no longer available.'); this.refreshSavedWorlds(); return }
+      // Saved by a newer Mira (#1036): not opened on lowered ground. The update notice offers the reload.
+      if (savedWorldIsNewer(latest)) { noteNewerWorld(); return }
       const plan = savedWorldPlan(latest, params.all().map(p => p.def))
       const allowed = () => worldIdentity(plan) === worldIdentity(params.snapshot('world')) || (canEditWorld() && !(this.invited && !this.started))
       if (!allowed()) { this.say('This room controls its world settings. The saved world was not applied.'); return }

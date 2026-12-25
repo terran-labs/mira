@@ -8,7 +8,7 @@
  * Worker-safe: plain arrays, no three.js.
  */
 import type { TerrainData } from './generate'
-import { SPECIES, TREE_STRIDE } from './forest'
+import { SPECIES, TREE_STRIDE, groveShade } from './forest'
 
 /** Crown radius in metres at unit scale, by species, for the shade a tree casts on the floor. */
 const CROWN_RADIUS: Partial<Record<number, number>> = {
@@ -18,7 +18,23 @@ const CROWN_RADIUS: Partial<Record<number, number>> = {
   [SPECIES.broadleaf]: 3.8,
   [SPECIES.alpineKrum]: 2.2,
   [SPECIES.bush]: 1.2,
+  // Kinds of forest (#1044). A redwood's crown is measured: 8.7 to 9.5 m at unit height, a young one 6.5 m.
+  [SPECIES.redwood]: 9,
+  [SPECIES.redwoodYoung]: 6.5,
+  [SPECIES.alpinePine]: 3.6,
+  [SPECIES.aspen]: 2.6,
+  [SPECIES.cottonwood]: 4,
+  [SPECIES.willow]: 3.5,
 }
+
+/**
+ * The canopy a redwood grove's floor carries between its trunks (#1044), by the grove's shade
+ * (forest.ts, groveShade). The ground shaders lay their full duff from 0.72 and stop breaking it
+ * with dappled green from 0.92 to 0.94 (graniteRock.ts sierraForestFloor, pbrTerrainPacks.ts,
+ * material.ts): at this value the floor between the giants is needle litter with mossy green in
+ * patches, and under each crown, where the crown's own shade carries it to 1, unbroken needles.
+ */
+export const GROVE_FLOOR_CANOPY = 0.72
 
 type CanopyWorld = Pick<TerrainData, 'settings' | 'trees' | 'resolution' | 'cell' | 'size'>
 
@@ -70,6 +86,26 @@ function bakeCanopyField(data: CanopyWorld): Float32Array {
       let sum = 0
       for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) sum += raw[wrap(z + dz) * n + wrap(x + dx)]
       out[z * n + x] = Math.min(1, sum / 9 * 1.6)
+    }
+  }
+  // A grove's floor is litter from trunk to trunk, not a disc under each crown. Only the squares of
+  // the grove's shade that hold any are visited.
+  const grove = groveShade(data)
+  if (grove) {
+    const g = grove.cells, f = grove.field
+    const any = (gx: number, gz: number) => f[(((gz % g) + g) % g) * g + (((gx % g) + g) % g)] > 0
+    for (let gz = 0; gz < g; gz++) {
+      for (let gx = 0; gx < g; gx++) {
+        if (!(any(gx, gz) || any(gx - 1, gz) || any(gx + 1, gz) || any(gx, gz - 1) || any(gx, gz + 1)
+          || any(gx - 1, gz - 1) || any(gx + 1, gz - 1) || any(gx - 1, gz + 1) || any(gx + 1, gz + 1))) continue
+        const x1 = Math.min(n, Math.ceil((gx + 1) * grove.cell / cell)), z1 = Math.min(n, Math.ceil((gz + 1) * grove.cell / cell))
+        for (let iz = Math.ceil(gz * grove.cell / cell); iz < z1; iz++) {
+          for (let ix = Math.ceil(gx * grove.cell / cell); ix < x1; ix++) {
+            const floor = GROVE_FLOOR_CANOPY * grove.at(ix * cell - half, iz * cell - half)
+            if (floor > out[iz * n + ix]) out[iz * n + ix] = floor
+          }
+        }
+      }
     }
   }
   return out
