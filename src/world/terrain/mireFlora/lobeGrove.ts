@@ -12,6 +12,11 @@ import { rainCatcher, ripplePad, type Fork, type LobeKind } from './lobes'
 const TIERS = [0, 1, 2] as const
 /** How far a cup may swing out of the plant's resting outline, as a share of its size. */
 const SWING = 1.15
+/**
+ * How high the ground's colour climbs a Rain Catcher, in climbs of the shared foot (0.25 m each): 1.25 m, about
+ * the lowest third of the trunk below its boughs. A Ripple Pad is squat and near its ground in colour, and takes the usual one.
+ */
+const CATCHER_CLIMBS = 5
 
 /** Everything the plant covers at rest, wood and cups together. */
 function outline(trunk: T.BufferGeometry, blade: T.BufferGeometry, forks: readonly Fork[]) {
@@ -36,9 +41,6 @@ function outline(trunk: T.BufferGeometry, blade: T.BufferGeometry, forks: readon
 export function lobeGrove(scene: T.Scene, sites: LobeSite[], size: number, material: T.Material,
   { field, masked }: { field: LodField; masked: boolean }, springs?: SpringFlora) {
   const meshes: LodLevelMesh[] = []
-  // `seat` is one instance's own three numbers. On a trunk they are the ground under it, y = x X + y Z + z.
-  // On a cup the first is where along its midrib a stretch of vein is lit at night.
-  const trunks: (LodLevelMesh & { seat: T.InstancedBufferAttribute })[] = []
   function batch(name: string, geometry: T.BufferGeometry, capacity: number) {
     const level = lodLevelMesh(geometry, material, capacity, name, { tinted: false, masked })
     scene.add(level.mesh)
@@ -74,20 +76,18 @@ export function lobeGrove(scene: T.Scene, sites: LobeSite[], size: number, mater
         // A plant's cups are always placed together, so a slot keeps its fork.
         const n = members.length * forks.length
         if (!cups[level]) {
-          const lamp = new Float32Array(3 * n)
-          for (let j = 0; j < n; j++) {
+          const lamp = Float32Array.from({ length: n }, (_, j) => {
             const i = j % forks.length
-            lamp[3 * j] = i % 3 === 0 ? .32 + (i * .71 % .4) : -1
-          }
-          blade.setAttribute('seat', new T.InstancedBufferAttribute(lamp, 3))
+            return i % 3 === 0 ? .32 + (i * .71 % .4) : -1
+          })
+          blade.setAttribute('veinCentre', new T.InstancedBufferAttribute(lamp, 1))
           cups[level] = batch(name + ' lobes', blade, n)
         } else blade.dispose()
-        const seat = new T.InstancedBufferAttribute(new Float32Array(3 * plants.length), 3)
-        seat.setUsage(T.StreamDrawUsage)
-        trunk.setAttribute('seat', seat)
-        const wood = { ...batch(name + ' base', trunk, plants.length), seat }
-        trunks.push(wood)
-        return wood
+        // Wood carries no vein, but one material asks both meshes for the number. A trunk's says over how many
+        // climbs its foot gives the ground's colour way: the same on all, for a slot holds a different plant from frame to frame.
+        const climbs = new Float32Array(plants.length).fill(kind === 'catcher' ? CATCHER_CLIMBS : 0)
+        trunk.setAttribute('veinCentre', new T.InstancedBufferAttribute(climbs, 1))
+        return batch(name + ' base', trunk, plants.length)
       })
       return plants.map(p => ({
         p, base, cups, bounds, size: p.scale, x: p.x, z: p.z, d: 0,
@@ -139,14 +139,10 @@ export function lobeGrove(scene: T.Scene, sites: LobeSite[], size: number, mater
         // The last stretch before the end of the reach draws the whole plant into its foot.
         const left = lodEdge(distance, far)
         foot.makeScale(left, left, left).setPosition(x * (1 - left), p.y * (1 - left), z * (1 - left))
-        // Whichever level the trunk goes to, it takes that mesh's next slot. Leave its ground there.
-        const { y, dx, dz } = p.bed ?? { y: p.y, dx: 0, dz: 0 }
-        for (const { mesh, seat } of item.base) seat.setXYZ(mesh.count, dx, dz, y - dx * x - dz * z)
         placeLod(item.base, field, index, m.premultiply(foot), null)
         for (const leaf of item.leaves) placeLod(item.cups, field, index, bladeMatrix(m, leaf, x, p.y, z).premultiply(foot), null)
       }
       for (const level of meshes) uploadLod(level)
-      for (const { mesh, seat } of trunks) seat.needsUpdate = mesh.visible
     },
     dispose() {
       warm.removeFromParent()

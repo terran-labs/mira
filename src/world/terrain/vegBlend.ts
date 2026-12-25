@@ -906,6 +906,12 @@ const FOOT_SHADE = 0.25
 const FOOT_ROUGH = 0.9
 /** What a leaf that touches the ground takes of a trunk's climb: about 3 cm. */
 const FOOT_LEAF = 0.12
+/**
+ * A broad flat foot (`FootOptions.skirt`), as shares of `terrain.vegFootHeight`, from the look accepted for the
+ * Mire's lobed plants (#568): all ground to `full`; the ground's light turned into the plant's own round by `round`;
+ * the crease shaded from `full`, deepest at `crease` and gone by `clear`. None at the rim, or the rim would show.
+ */
+const SKIRT = { full: 0.16, round: 2.2, crease: 0.8, clear: 3.2, shade: 1.2 }
 /** How fast a bough gets its bark back past `FootOptions.trunk`: this many metres of height for each metre out. */
 const BOUGH_LIFT = 3
 
@@ -921,6 +927,21 @@ export interface FootOptions {
    * in the shape's own frame). Wood further out is a bough passing over the ground and keeps its bark.
    */
   trunk?: N
+  /**
+   * For a foot that spreads out flat over the ground, wider than a trunk's flare. A trunk meets the ground at an angle
+   * and shows where it ends; a rim lying nearly level reads as a patch laid on the ground if it is shaded where they
+   * meet. Every height is then the setting's own, whatever the foot's width.
+   */
+  skirt?: boolean
+  /**
+   * For a broad foot under a tall trunk whose own colour is far from its ground's: over how many climbs the ground's
+   * colour gives way to the bark's, 1 or less for the usual one. Green down to a hand's breadth over brown soil showed
+   * a line all along the foot (the Mire's Rain Catcher, #568). Only the colour climbs: the light turns into the trunk's
+   * own round as low as on any other, or the trunk is lit flat. Every vertex of one plant has the same number, and
+   * pixels read it too, so give one the material has an input for already. Up to
+   * about 8 at the setting's 0.25 m: a higher climb ends above where the vertices ask for the ground.
+   */
+  climbs?: N
   /** For plants of several kinds in one material: true at a vertex whose kind takes its foot from the ground. The others keep their own colour and light down to the root. */
   takes?: N
 }
@@ -963,9 +984,12 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
   const from = footGround
   const m = material as N
   if (!from || m.rootedIn) return
-  const { layers, reach = 1, wood, trunk, takes } = options
+  const { layers, reach = 1, wood, trunk, takes, climbs, skirt = false } = options
+  const full = skirt ? SKIRT.full : FOOT_FULL, ribbed = skirt ? 0 : FOOT_RIBS, round = skirt ? SKIRT.round : 1
+  /** Where the bark's own colour is whole. A new node each time, as `turned` below. */
+  const whole = (): N => climbs ? float(climbs).max(1) : 1
   // An own property, so two materials that differ only here never share a compiled shader.
-  m.rootedIn = `${Object.keys(layers).sort().join('+')}:${reach}:${trunk ? 'trunk' : ''}:${takes ? 'some' : ''}`
+  m.rootedIn = `${Object.keys(layers).sort().join('+')}:${reach}:${trunk ? 'trunk' : ''}:${takes ? 'some' : ''}:${skirt ? 'skirt' : ''}:${climbs ? 'tall' : ''}`
   /** The ground's colour, and its weight: 1 where a vertex found it and 0 elsewhere. */
   const seen: N = varyingProperty('vec4', 'vFootGround')
   /** How far up the climb a point is: 0 on the ground, 1 where the bark is whole. A `BarkMaterial` has room for it. */
@@ -986,10 +1010,10 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
     skyAt.assign(0)
     const radius = positionGeometry.xz.length().toVar()
     // By the trunk's width, never the plant's height: 0.6 of the setting on a stem, 1.6 on a wide root flare.
-    const thick = radius.mul(2).add(0.5).clamp(0.6, 1.6)
+    const thick = skirt ? float(1) : radius.mul(2).add(0.5).clamp(0.6, 1.6)
     const climb = footU.y.mul(reach).mul(wood ? mix(float(FOOT_LEAF), thick, float(wood).clamp(0, 1)) : thick).toVar()
     // Up the crown the shape's own height will do: it only says the bark there is far above the ground.
-    up.assign(positionGeometry.y.max(climb.mul(2)).div(climb))
+    up.assign(positionGeometry.y.max(climb.mul(skirt ? 4 : 2)).div(climb))
     // A crown's vertices stop here: nothing far up the shape can touch the ground.
     const near = footU.x.greaterThan(0.5).and(positionGeometry.y.lessThan(footU.y.mul(4).add(1.5)))
     If(takes ? near.and(takes) : near, () => {
@@ -998,7 +1022,7 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
       const floor = mix(at.y.sub(positionGeometry.y), ground.height, from.reader.on).toVar()
       const lift = at.y.sub(floor)
       up.assign((trunk ? lift.add(radius.sub(trunk).max(0).mul(BOUGH_LIFT)) : lift).div(climb))
-      If(up.lessThan(1 + FOOT_RIBS), () => {
+      If(up.lessThan(climbs ? whole().max(SKIRT.round) : skirt ? SKIRT.round : 1 + FOOT_RIBS), () => {
         seen.assign(vec4(from.look.footGround(vec3(at.x, floor, at.z), ground, layers), 1))
         lean.assign(footLean(ground.normal))
         skyAt.assign(ground.occlusion)
@@ -1009,14 +1033,14 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
 
   // The light's share: from the climb alone, as three may ask for the normal before the bark's colour is there to read.
   // A new node each time: three works a shared one out once, inside the first branch that asks.
-  const turned = (): N => smoothstep(FOOT_FULL, 1, up)
+  const turned = (to = round): N => smoothstep(full, to, up)
   // Bark with a night fill of its own leaves the foot to the one below (`fillBarkToGround`).
-  m.footOwn = turned
+  m.footOwn = () => turned()
   m.setupNormal = function rootedNormal(this: N, builder: unknown) {
     const bark = vec3(Object.getPrototypeOf(this).setupNormal.call(this, builder))
     return Fn(() => {
       const out = bark.toVar()
-      If(seen.w.greaterThan(1e-4).and(up.lessThan(1)), () => {
+      If(seen.w.greaterThan(1e-4).and(up.lessThan(round)), () => {
         const above = cameraViewMatrix.mul(vec4(footTowardU.mul(lean.div(seen.w)).add(vec3(0, 1, 0)).normalize(), 0)).xyz
         // The sliver keeps bark that faces straight down from cancelling it half way.
         out.assign(mix(above, out, turned()).add(vec3(0, 0, 1e-5)).normalize())
@@ -1031,17 +1055,21 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
     If(seen.w.greaterThan(1e-4), () => {
       // The bark's own tone says where it is a groove and where a rib. A mean bark is about 0.35 on this scale.
       const ribs = diffuseColor.rgb.dot(vec3(0.2126, 0.7152, 0.0722)).sqrt().sub(0.35).mul(5).clamp(-1, 1)
-      const own = smoothstep(FOOT_FULL, 1, up.add(ribs.mul(FOOT_RIBS)))
-      const shade = smoothstep(0, 1, up).oneMinus().mul(footU.z).oneMinus()
+      const own = smoothstep(full, whole(), up.add(ribs.mul(ribbed)))
+      const shade = skirt ? float(1) : smoothstep(0, 1, up).oneMinus().mul(footU.z).oneMinus()
       // Mixed as the eye sees brightness, near enough. Mixed as light, pale ground on dark bark stays pale to the
       // top of the climb and stops there: a sock.
       const blend = mix(seen.xyz.div(seen.w).mul(shade).sqrt(), diffuseColor.rgb.max(0).sqrt(), own).toVar('footBlend')
       diffuseColor.assign(vec4(blend.mul(blend), diffuseColor.a))
     })
+    if (skirt) {
+      const crease = smoothstep(SKIRT.full, SKIRT.crease, up).mul(smoothstep(SKIRT.crease, SKIRT.clear, up).oneMinus())
+      diffuseColor.rgb.mulAssign(crease.mul(footU.z.mul(SKIRT.shade)).oneMinus())
+    }
   }
   // Round the finished light and not in the lighting model, which the shadows compare with three's own (terminatorNodes.ts).
   m.setupLighting = function rootedLighting(this: N, builder: unknown) {
-    const onFoot = (): N => seen.w.greaterThan(1e-4).and(up.lessThan(1))
+    const onFoot = (): N => seen.w.greaterThan(1e-4).and(up.lessThan(round))
     // Ground takes half of the dim-light rule and a plant all of it (dimLight.ts). Every light the rule reaches is
     // multiplied by this one number, so the foot sets it to its ground's before they fall: whatever cuts or tints
     // that light, a hill's shade or a low sun, does the same to both.
@@ -1064,7 +1092,7 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
   /** The sky's light the foot gets: its ground's, which a cliff beside it can halve. */
   const open = (): N => select(seen.w.greaterThan(1e-4), mix(sky.div(seen.w.max(1e-4)), float(1), turned()), float(1))
   m.aoNode = m.aoNode ? open().mul(m.aoNode) : open()
-  m.roughnessNode = mix(FOOT_ROUGH, float(m.roughnessNode ?? materialRoughness), turned())
+  m.roughnessNode = mix(FOOT_ROUGH, float(m.roughnessNode ?? materialRoughness), turned(1))
   if (m.emissiveNode) m.emissiveNode = vec3(m.emissiveNode).mul(footGlow)
   m.needsUpdate = true
 }
