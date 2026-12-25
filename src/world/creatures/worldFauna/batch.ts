@@ -78,6 +78,15 @@ export interface ShieldEllipsoid {
   radius: number
 }
 
+/**
+ * The shield of an animal with its wings `open` so far, 0 folded to 1 spread, from one fitted to each. A wing reaches out
+ * faster than it opens, and so does its shield.
+ */
+export function shieldBetween(folded: ShieldEllipsoid, spread: ShieldEllipsoid, open: number, out: ShieldEllipsoid): void {
+  const share = open * (2 - open)
+  for (const key of ['offsetX', 'offsetY', 'rx', 'ry', 'rz', 'radius'] as const) out[key] = folded[key] + (spread[key] - folded[key]) * share
+}
+
 /** The bones an animal's parts follow, each once, what undoes the pose it rests in, and every part's place among them. */
 function skeletonOf(parts: Part[]) {
   const bones: THREE.Object3D[] = [], inverses: THREE.Matrix4[] = []

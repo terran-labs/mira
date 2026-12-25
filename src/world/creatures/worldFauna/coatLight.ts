@@ -5,9 +5,10 @@
  * BY DAY.
  * Skylight is strongly blue. A cream coat reflects little blue and much red, and what the two have in common is
  * green, so a mountain goat stood in the snow with sage flanks and a turquoise back. Real hair scatters light on
- * from hair to hair and evens that out. So a coat takes the sky's light with no more blue than this world's snow shows
- * in the same shade (snowShade.ts), and with green just under the middle of its red and blue. It keeps its brightness.
- * On Alpine that snow is nearly grey. On Glacial it is as blue as the sky, and so is a white bear beside it.
+ * from hair to hair and evens that out. So a coat takes the sky's light with no more blue than this world's snow or sand
+ * shows in the same shade (snowShade.ts), and with green just under the middle of its red and blue. It keeps its
+ * brightness. Alpine's snow is nearly grey, and a desert's sand has no blue to give: a fennec's back is as neutral as
+ * its flank. On Glacial shade is as blue as the sky, and so is a white bear in it.
  *
  * Only the sky's light is evened out, only by day and only in air. The sun, the moon, a lamp and a glowing plant light
  * a coat as they light anything, a brown coat stays brown, blue and green paint keep their colour, at night a white
@@ -19,14 +20,15 @@
  * (#1056, #1117), so an animal takes that light too, times its own colour, on the side away from the moon. The moonlit
  * side stays as it is, belly line and all. The light is strongest on what is turned half away and falls to less than
  * half over what is turned right away, where the ground lies in the animal's own shadow, so a body keeps its shape. A
- * dark coat stays dark, and where there is no moonlight, as deep in a cave, there is none of this either.
+ * dark coat stays dark, and where there is no moonlight, as deep in a cave, there is none of this either. Dark ground
+ * gives back as much less as it is darker than snow (snowShade.ts): over black glass there is next to nothing.
  */
 import * as THREE from 'three/webgpu'
-import { diffuseColor, luminance, max, mix, normalView, normalWorld, renderGroup, smoothstep, uniform, vec3 } from 'three/tsl'
+import { diffuseColor, luminance, max, mix, normalView, normalWorld, positionWorld, renderGroup, smoothstep, uniform, vec3 } from 'three/tsl'
 import { NIGHT_SKY_DIR_Y, STARLIGHT_KEY_SHARE } from '../../sky/starlightNight'
 import type { PlainDirect } from '../../sky/terminatorNodes'
 import { keyIsSkyU, skyAccessLight } from '../../terrain/caves/skyAccessNodes'
-import { snowShadeBlueNode } from '../../terrain/snowShade'
+import { groundBrightnessAt, shadeBlueNode } from '../../terrain/snowShade'
 import { cameraInWaterNode } from '../../water/daylight'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -38,11 +40,11 @@ const JUST_UNDER = .97
 const green = (c: N): N => c.g.div(c.r.max(c.b).max(1e-6))
 
 /**
- * The sky's light on a coat of this paint, evened out as above. `snowBlue` is the most blue the snow here has in shade, as
- * a share of its red. `asItIs` is 1 at night and under water, where the light stays what it is.
+ * The sky's light on a coat of this paint, evened out as above. `mostBlue` is the most blue it may have here, as a share
+ * of its red. `asItIs` is 1 at night and under water, where the light stays what it is.
  */
-export function evenSky(sky: N, paint: N, snowBlue: N, asItIs: N): N {
-  const blue: N = sky.b.min(sky.r.mul(snowBlue))
+export function evenSky(sky: N, paint: N, mostBlue: N, asItIs: N): N {
+  const blue: N = sky.b.min(sky.r.mul(mostBlue))
   const most: N = max(JUST_UNDER, green(paint), green(sky.div(paint.max(1e-3)))).mul(sky.r.mul(sky.r.max(blue)).sqrt())
   const kept: N = vec3(sky.r, sky.g.min(most), blue).toVar()
   const even: N = kept.mul(luminance(sky).div(luminance(kept).max(1e-6)))
@@ -62,8 +64,8 @@ const MOST = .84, BENEATH = .1, SHADOWED = .6
 const LEVELWARD = Math.sqrt(1 - NIGHT_SKY_DIR_Y ** 2)
 
 /**
- * The light an animal takes from the lit ground at night, as a share of the night's one low light. `nl` is the cosine
- * between its surface and that light, `up` the height of its normal: 1 on its back, -1 under its belly.
+ * The light an animal takes from lit snow at night, as a share of the night's one low light. `nl` is the cosine between
+ * its surface and that light, `up` the height of its normal: 1 on its back, -1 under its belly.
  */
 export function groundLightAtNight(nl: N, up: N): N {
   // How far it is turned from the moon on the level: 1 right away, 0 side on, on top or underneath, -1 towards it.
@@ -78,7 +80,7 @@ class AnimalLighting extends THREE.PhysicalLightingModel {
     if (!input.lightNode?.light?.isDirectionalLight) return
     // It comes from all over the ground, so it is summed with the sky's light and takes the shade in the creases.
     input.reflectedLight.indirectDiffuse.addAssign(
-      groundLightAtNight(normalView.dot(input.lightDirection), normalWorld.y).mul(keyIsSkyU).mul(input.lightColor).mul(diffuseColor.rgb).mul(1 / Math.PI),
+      groundLightAtNight(normalView.dot(input.lightDirection), normalWorld.y).mul(groundBrightnessAt(positionWorld.y)).mul(keyIsSkyU).mul(input.lightColor).mul(diffuseColor.rgb).mul(1 / Math.PI),
     )
   }
 }
@@ -88,7 +90,7 @@ class CoatLighting extends AnimalLighting {
     super.indirect(builder)
     // The sky's light, with the shade in the creases already in it. The light from the ground is in it at night alone.
     const { indirectDiffuse } = (builder as unknown as { context: { reflectedLight: Record<string, N> } }).context.reflectedLight
-    indirectDiffuse.assign(evenSky(indirectDiffuse.toVar(), diffuseColor.rgb, snowShadeBlueNode, max(nightU, cameraInWaterNode)))
+    indirectDiffuse.assign(evenSky(indirectDiffuse.toVar(), diffuseColor.rgb, shadeBlueNode, max(nightU, cameraInWaterNode)))
   }
 }
 

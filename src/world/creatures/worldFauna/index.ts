@@ -264,6 +264,8 @@ interface Actor extends Watcher, Shielded {
   fallbackPos?: { x: number; y: number; z: number }
   /** True once `animate` has placed this actor at a live `shown` pose (#796). */
   posed?: boolean
+  /** Its furthest poses, for its shield, where the first minute of its round does not have them. */
+  furthest?: readonly (() => void)[]
 }
 
 export interface WorldFaunaHandle {
@@ -568,8 +570,13 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
         drive(t, look)
         return aPose.submerged
       }
+      // Its body rolls right over as it swims up or down, and its long tail beats all the while.
+      const furthest = Array.from({ length: 16 }, (_, k) => () => {
+        body.rotation.set(k * Math.PI / 4, 0, k < 8 ? -.36 : .36)
+        drive(k * .4, { ...look, pace: 1, submerged: 1, rest: 0, play: 1, curiosity: .85, turn: k % 2 ? .64 : -.64 })
+      })
       actors.push({
-        root, animate, phase: phaseOffset, range: mobile ? 46 : 82, swimmer: false, radius: 12,
+        root, animate, furthest, phase: phaseOffset, range: mobile ? 46 : 82, swimmer: false, radius: 12,
         wildlifeId: 'alpine-river-otter', wildlifeLabel: 'river otters', wildlifeBuffer: 3.6,
         fallbackPos: { x: otterHome.x, y: lakeWaterY, z: otterHome.z },
         shieldState: createCreatureShieldState(),
@@ -915,10 +922,23 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       // Coming back counts as arriving: the loon's first slot in view is skipped again.
       loonSlot = Number.NaN
       if (!frozen) {
-        for (const actor of actors) { actor.quietSince = undefined; hideShield(actor) }
+        for (const actor of actors) { actor.quietSince = undefined; actor.posed = false; hideShield(actor) }
         for (const deer of herd) hideShield(deer)
         for (const animal of small) hideShield(animal)
       }
+    }
+    // The clock goes on with nobody near: whoever pauses and flies up sees them where they are now.
+    if (!frozen) {
+      const room = dayNow()
+      // Match WhaleSharkClock.SNAP_GAP (20 s) so resuming after a pause or Ultra Shot catches up
+      // smoothly instead of teleporting wildlife forward on the first unpaused frame (#796).
+      if (!initialized || !(Math.abs(room-shown) < 20) || !(dt > 0 && dt < .6)) {
+        // A clock put back leaves every time an animal was waiting for in the future: a goat would
+        // stand in a vehicle's way until the clock had caught up.
+        if (room < shown) for (const animal of [...hoofed,...small]) forgetTrips(animal)
+        shown = room
+      }
+      else shown += dt*(1+Math.max(-.5,Math.min(.5,(room-shown-dt)*.5)))
     }
     if (!group.visible && !goatsNear) return
     if (hasWrap && group.visible) {
@@ -934,16 +954,6 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
     }
     const close = faunaDetail.value >= 1
     if (!frozen) {
-      const room = dayNow()
-      // Match WhaleSharkClock.SNAP_GAP (20 s) so resuming after a pause or Ultra Shot catches up
-      // smoothly instead of teleporting wildlife forward on the first unpaused frame (#796).
-      if (!initialized || !(Math.abs(room-shown) < 20) || !(dt > 0 && dt < .6)) {
-        // A clock put back leaves every time an animal was waiting for in the future: a goat would
-        // stand in a vehicle's way until the clock had caught up.
-        if (room < shown) for (const animal of [...hoofed,...small]) forgetTrips(animal)
-        shown = room
-      }
-      else shown += dt*(1+Math.max(-.5,Math.min(.5,(room-shown-dt)*.5)))
       // The loon wails now and then at dusk and dawn, from its home water, by the sun over that water (not over the
       // camera, #863). The first slot seen is skipped, so arriving at the lake never sets one off.
       if (freshwater.loonHome) {
@@ -1290,10 +1300,15 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       const distance = dist2W(eye.x, eye.z, root.position.x, root.position.z) + (eye.y - root.position.y) ** 2
       const inRange = distance < (range*reach)**2
       // While frozen (paused / Ultra Shot), never pop an unposed culled actor into frame at a
-      // stale anchor and never re-run animate(), which samples live wall-clock waterTime() waves
-      // through surface(x, z) and would bob aquatic wildlife between capture frames (#796).
+      // stale anchor: it is posed once, by the clock as it stands. Never again after that: animate()
+      // samples live wall-clock waterTime() waves through surface(x, z), which would bob aquatic
+      // wildlife between capture frames (#796).
       if (frozen) {
-        root.visible = Boolean(actor.posed) && inRange
+        root.visible = inRange
+        if (inRange && !actor.posed) {
+          animate(simTime+phase,0,actor.gaze?.head ?? 0,simTime,0,people)
+          actor.posed = true
+        }
         root.userData.level = distance > 4*(smallMid*reach)**2 ? 2 : distance > 4*(smallNear*reach)**2 ? 1 : 0
         continue
       }
@@ -1301,7 +1316,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       root.userData.level = distance > 4*(smallMid*reach)**2 ? 2 : distance > 4*(smallNear*reach)**2 ? 1 : 0
       if (!root.visible) {
         actor.quietSince = undefined
-        if (!actor.swimmer) continue
+        if (!actor.swimmer) { actor.posed = false; continue }
       }
       // Stay a respectful distance. Passing at speed or closing right in
       // earns no attention. Each visit ends in a long stretch of ordinary life.
@@ -1589,6 +1604,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       const cur = i === 0 ? 1 : 0
       samples.push(() => { shown = t; actor.animate(t, cur, turn, t, 0) })
     }
+    if (actor.furthest) samples.push(...actor.furthest)
     applyFittedShield(actor, actor.root, samples)
   }
   shown = Number.NaN

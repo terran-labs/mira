@@ -21,7 +21,7 @@ import {
 } from 'three/tsl'
 import { enableF16, fastNoise3 as mx_noise_float, useShaderF16 } from '../../core/shaderF16'
 import { shadeAt } from './seamShift'
-import { setSnowShade, snowShadeLight } from './snowShade'
+import { setGroundShade, snowShadeLight } from './snowShade'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { applyCurve } from '../curve'
 import { paletteFor } from './palettes'
@@ -3933,6 +3933,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   applyCurve(material)
 
   let paletteTrack = 1
+  // The animals on this ground take its colour in shade and its brightness at night from it (snowShade.ts, #1065).
+  let zonedSnow: boolean | undefined
+  const noteGround = () => {
+    if (zonedSnow === undefined) return // no world yet
+    setGroundShade(currentLook, zonedSnow, zonedSnow && zOn.value > 0 && zoneSnowOn.value > 0.5 ? zTop.value * zoneSnowLine.value : snowLine.value)
+  }
   const applyRoadStyle = () => {
     const style = terrainRoadStyle.value as number
     const t = style === 1 ? 0 : style === 2 ? Math.max(paletteTrack, 0.9) : paletteTrack
@@ -3993,6 +3999,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     setZoneTop(height) {
       zOn.value = height > 0 ? 1 : 0
       if (height > 0) zTop.value = Math.max(20, height)
+      noteGround()
     },
     setFissureBeds(on) {
       fissureBedsOn = on
@@ -4071,7 +4078,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const nextAscent = nextAlpine && ascent
       const nextGranitic = ascent && relief === 4
       const nextSierra = nextGranitic || (ascent && relief === 3)
-      setSnowShade(nextGranitic)
+      zonedSnow = nextGranitic
+      noteGround()
       const nextRouteLook = hasRoutePalette
       const nextSparkle = c.sparkle > 0
       const nextMars = Math.round(look) === LOOK_MARS

@@ -17,7 +17,7 @@ import { fixed, skinPlacer, strand, type Link } from '../../src/world/creatures/
 import { HeadlightSpot } from '../../src/vehicles/effects/headlightSpot'
 import { LAMP_DARK_GAIN_MAX, lampsAsPainted } from '../../src/vehicles/effects/lampDarkGround'
 import { NIGHT_SKY_DIR_Y, STARLIGHT_KEY_SHARE } from '../../src/world/sky/starlightNight'
-import { snowShadeBlue } from '../../src/world/terrain/snowShade'
+import { brightnessAt, groundBrightness, shadeBlue } from '../../src/world/terrain/snowShade'
 import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 import { sumOf } from '../lib/shaderSum'
 
@@ -242,7 +242,9 @@ describe('an animal in the light', () => {
   type RGB = [number, number, number]
   const lin = (c: RGB) => new THREE.Color(`rgb(${c.join(',')})`).toArray() as RGB, paint = (hex: number) => new THREE.Color(hex).toArray() as RGB
   const under = (light: RGB, coat: RGB) => light.map((v, i) => v * coat[i]) as RGB
-  const evened = (sky: RGB, coat: RGB, night = 0, granitic = true) => sumOf(evenSky(vec3(...sky), vec3(...coat), float(snowShadeBlue(granitic)), float(night)))
+  /** Worlds by the number of their ground (palettes.ts). Alpine is granite country. */
+  const FIRE = 0, DESERT = 1, ALPINE = 2, GLACIAL = 4, OBSIDIAN = 5
+  const evened = (sky: RGB, coat: RGB, night = 0, look = ALPINE) => sumOf(evenSky(vec3(...sky), vec3(...coat), float(shadeBlue(look, look === ALPINE)), float(night)))
   const light = (c: number[]) => .2126 * c[0] + .7152 * c[1] + .0722 * c[2]
   /** Green against the middle of red and blue, or against the red where that is the larger. */
   const greenness = ([r, g, b]: number[]) => g / Math.sqrt(r * Math.max(r, b))
@@ -262,12 +264,31 @@ describe('an animal in the light', () => {
   it.each([2.1, 5, 9.5])('keeps a white animal as blue as the snow of its own world under a sky %s times as blue as red', blue => {
     const sky: RGB = [1, .98 * Math.sqrt(blue), blue]
     for (const [what, coat] of [['white', paint(0xf6f4ee)], ['wool', WOOL]] as const) {
-      const lit = under(sky, coat), [grey, open] = [evened(lit, coat), evened(lit, coat, 0, false)]
+      const lit = under(sky, coat), [grey, open] = [evened(lit, coat), evened(lit, coat, 0, GLACIAL)]
       for (const seen of [grey, open]) { expect(light(seen) / light(lit), `${what}, brightness`).toBeCloseTo(1, 3); expect(greenness(seen), `${what}, green`).toBeLessThan(1) }
       // Alpine's shaded snow is nearly grey, every other world's takes the sky's own blue.
       expect(grey[2] / grey[0], `${what} on Alpine`).toBeLessThan(1.42)
       expect(open[2] / open[0] / (lit[2] / lit[0]), `${what} on Glacial`).toBeCloseTo(1, 3)
     }
+  })
+
+  // The sky's light on the Desert, in linear light, on a level back and on a side that leans away from the sun: measured on 24 December 2026.
+  it.each([['26', [.3651, .891, 2.0151], [.6324, .8916, 1.5628]], ['40', [.447, 1.2696, 3.2854], [.889, 1.3346, 2.6168]]] as [string, RGB, RGB][])(
+    'leaves no blue stripe along the back of a cream animal in the shade of the Desert, the sun at %s degrees', (_, back, side) => {
+      for (const [what, coat] of [['wool', WOOL], ['a fennec\'s milk', paint(0xffebce)], ['a fennec\'s dune', paint(0xe6b57e)], ['white', paint(0xf6f4ee)]] as const) {
+        const [top, flank] = [back, side].map(sky => {
+          const lit = under(sky, coat), seen = evened(lit, coat, 0, DESERT)
+          expect(light(seen) / light(lit), `${what}, brightness`).toBeCloseTo(1, 3)
+          return seen[2] / seen[0]
+        })
+        expect(top, `${what}, blue against red on the back`).toBeLessThan(1)
+        // Tan hair keeps its own warmth on the side, as the sand does.
+        if (what !== 'a fennec\'s dune') expect(top / flank, `${what}, how much bluer the back is`).toBeLessThan(1.05)
+      }
+    })
+
+  it('holds a coat to the ground beside it only where that is as pale as the coat', () => {
+    for (let look = 0; look < 10; look++) if (look !== DESERT) expect(shadeBlue(look, false), `ground ${look}`).toBeGreaterThan(100)
   })
 
   it('lets a white coat turn green under a green aurora, and feathers and brown hair keep their colour under a blue sky', () => {
@@ -288,6 +309,15 @@ describe('an animal in the light', () => {
       if (n.x > .1) expect(given(n), `${up} up, ${round} round, the moonlit side is as it was`).toBeLessThan(.001)
     }
     expect(given(V(0, -1)) / snow, 'and its belly line stays dark').toBeLessThan(.05)
+  })
+
+  it('gives back far less light at night over basalt and black glass than over snow, and all of it over a snow line', () => {
+    expect(groundBrightness(GLACIAL)).toBe(1)
+    for (const look of [FIRE, OBSIDIAN]) expect(groundBrightness(look), `ground ${look}`).toBeLessThan(.25)
+    // Alpine's goats keep 36 m or more under the drawn snow, or 14 m or more over it (measured, 24 December 2026).
+    const at = (over: number) => sumOf(brightnessAt(float(300 + over), float(.2), float(300)))[0]
+    expect(at(-36)).toBeCloseTo(.2, 5)
+    expect(at(14)).toBeCloseTo(1, 5)
   })
 })
 

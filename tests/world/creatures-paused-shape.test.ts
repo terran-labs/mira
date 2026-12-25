@@ -1,7 +1,8 @@
 /**
  * A paused game still shows an animal as finely as the camera's distance asks for (#1065, #796). The bug this
  * catches: a player pauses, brings the camera up to an animal, and looks at the coarse shape meant for far off,
- * or at nothing, until play goes on. And nobody may stir while the game is paused.
+ * or at nothing, until play goes on. Or the camera comes from out of sight and finds it in the pose, or in the
+ * place, it was last seen in, until play goes on and it jumps. And nobody may stir while the game is paused.
  */
 import { afterAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
@@ -31,7 +32,7 @@ describe('a paused game', () => {
       try {
         const names = new Set((scene.getObjectsByProperty('isSkinnedMesh', true) as THREE.SkinnedMesh[]).filter(mesh => mesh.name.includes(', near')).map(mesh => mesh.name.split(',')[0]))
         const at = new THREE.Vector3()
-        let seconds = 0, finer = 0
+        let seconds = 0, finer = 0, away = 0
         const frame = (dt: number) => { seconds += dt; clock += dt; cast.update(seconds) }
         for (const name of names) {
           const root = scene.getObjectByName(name)!
@@ -55,8 +56,22 @@ describe('a paused game', () => {
           // A centimetre is let through: a seal lies on the lowest point of the shape that is drawn, and on its side its shapes differ by 4 mm.
           if (far.shown && paused.shown) expect(Math.max(...after.map((value, i) => Math.abs(value - before[i]))), `${name} moved, metres`).toBeLessThan(.01)
           if (paused.shape === 0 && far.shape !== 0) finer++
+          // And from out of sight, after a minute of play.
+          find()
+          for (const dt of [61, .02]) { camera.position.set(at.x + 400, at.y + 30, at.z); frame(dt) }
+          if (seen().shown) continue
+          game.isPaused = true; clock += 5
+          for (let i = 0; i < 2; i++) { find(); camera.position.set(at.x + 6, at.y + 1, at.z); cast.update(seconds) }
+          const came = seen(), found = joints()
+          game.isPaused = false; clock -= 5
+          frame(.001)
+          expect(came, `${name}, come upon while paused`).toEqual(seen())
+          if (!came.shown) continue
+          away++
+          expect(Math.max(...joints().map((value, i) => Math.abs(value - found[i]))), `${name} was not where it is, metres`).toBeLessThan(.02)
         }
         expect(finer, `${family.id}: animals the camera came up to`).toBeGreaterThan(0)
+        expect(away, `${family.id}: animals come upon from out of sight`).toBeGreaterThan(0)
       } finally { cast.dispose() }
     }
   })
