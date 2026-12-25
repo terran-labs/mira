@@ -600,11 +600,19 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
             const nbInv = 1 / (Math.sqrt(nb.x * nb.x + nb.y * nb.y + nb.z * nb.z) || 1)
             const nbx = nb.x * nbInv, nby = nb.y * nbInv, nbz = nb.z * nbInv
             const aligned = nX * nbx + nY * nby + nZ * nbz
-            const surfaceFade = c.yetiSanctuary && !onFloor && !underFloor
-              ? 1 - smoothstep(1.45, 5.5, Math.abs(y - original))
-              : isOutlet && !onFloor && !underFloor
-              ? (1 - smoothstep(0.08, 1.8, Math.abs(y - original))) * (1 - smoothstep(c.portal, c.portal + 7, s))
-              : 0
+            const home = c.yetiSanctuary
+            let surfaceFade = 0
+            if (home && !onFloor && !underFloor) {
+              const atVent = y > home.hearthY + 12 &&
+                Math.hypot(s - home.hearthS, t - home.hearthT) < home.chimneyRadius + 6
+              // The steep entrance has more vertical cover than the ridge.
+              // Let wet rock show just beneath the rolled bank of snow.
+              surfaceFade = atVent
+                ? 1 - smoothstep(.28, 1.25, Math.abs(y - original))
+                : 1 - smoothstep(1.45, 5.5, Math.abs(y - original))
+            } else if (isOutlet && !onFloor && !underFloor) {
+              surfaceFade = (1 - smoothstep(.08, 1.8, Math.abs(y - original))) * (1 - smoothstep(c.portal, c.portal + 7, s))
+            }
             // At the opening's exterior, rock keeps the cliff's band and snow colour even where
             // the lip bends sharply enough for its own normal to be visible.
             // A full skin value transfers the triangle to HoleSkin. Keep

@@ -237,7 +237,10 @@ function roundSnowRim(data: TerrainData, x: number, z: number, y: number, radius
       const r = Math.hypot(dx, dz), index = j * n + i
       if (r >= reach || data.roadDist[index] < 16) continue
       const h = data.heights[index]
+      // Roll the last drift over the flue, with a higher windward edge.
+      const drift = 1 - smoothstep(0, 5, Math.abs(r - radius - 3))
       const ridge = y + 4 * smoothstep(2, radius + 5, r) + .45 * Math.sin(dx * .32 + dz * .14)
+        + drift * (1.25 + .4 * Math.sin(dz * .38))
       const weight = 1 - smoothstep(radius + 7, reach, r)
       data.heights[index] = h + (ridge - h) * weight
     }
