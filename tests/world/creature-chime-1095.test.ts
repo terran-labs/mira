@@ -121,18 +121,22 @@ describe.each(['adult','child','elder'] as const)('Chime %s', age => {
       for (const level of [0,1,2]) {
         c.pose('listen',level)
         const active = new Set(), gap = tips.map(() => Infinity)
+        const litEyes = new Set<number>()
         c.object.traverseVisible(node => {
           if (!(node instanceof SkinnedMesh)) return
           const at = skinPlacer(node, new Matrix4())
-          const { skinWeight, skinIndex } = node.geometry.attributes
+          const { skinWeight, skinIndex, uv } = node.geometry.attributes
           for (let i = 0; i < skinWeight.count; i++) {
             for (let k = 0; k < 4; k++) {
               if (skinWeight.getComponent(i,k) > 0) active.add(node.skeleton.bones[skinIndex.getComponent(i,k)])
             }
             at(i,p)
             tips.forEach((tip,j) => { gap[j] = Math.min(gap[j], p.distanceTo(tip)) })
+            // At road distance the iris must carry the glint without the small white oval.
+            if (uv.getY(i) > .981) litEyes.add(Math.sign(head.worldToLocal(p).z))
           }
         })
+        expect(litEyes, `eye glints at level ${level}`).toEqual(new Set([-1,1]))
         expect(active.size).toBe(c.boneCount)
         // The bell has a hollow bore. Its wall sits further from the axis.
         expect(gap[1]).toBeLessThan((f.rim + .005)*f.scale)
