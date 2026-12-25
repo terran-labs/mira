@@ -1308,6 +1308,8 @@ async function main(): Promise<void> {
   const bounceSpin = { x: 0, y: 0, z: 0 }
   setVehicleDeflector((id, vx, vy, vz, wx, wy, wz) => {
     if (!Number.isFinite(vx + vy + vz + wx + wy + wz)) return false
+    // Behind the picture over a world arch crossing (#993) nobody sees the animal: a driver let go there would be thrown by nothing.
+    if ((terrain as ProceduralTerrain).unseen?.hiding) return false
     const v = id === (net?.id ?? 0) ? slot.current : isBotId(id) ? bots.vehicles[id - BOT_ID_BASE] : undefined
     if (!v || v.body.isKinematic()) return false
     const clampLin = (c: number) => Math.max(-32, Math.min(32, c))
