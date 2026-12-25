@@ -131,6 +131,12 @@ interface Slot {
   size: number
   near: number
   px: number; py: number; pz: number
+  /** When the notes booked last begin, and when the last of them ends (audio clock). */
+  starts: Float64Array
+  booked: number
+  until: number
+  /** A voice whose singer has left is still finishing a note until then. */
+  busy: number
 }
 
 export class SongVoice {
@@ -200,7 +206,7 @@ export class SongVoice {
       }
       kRate(osc.frequency)
       const p = panner('equalpower'); env.connect(p).connect(this.camp)
-      this.slots.push({ osc, formants, levels, env, vibrato, panner: p, owner: -1, size: 1, near: 1, px: NaN, py: NaN, pz: NaN })
+      this.slots.push({ osc, formants, levels, env, vibrato, panner: p, owner: -1, size: 1, near: 1, px: NaN, py: NaN, pz: NaN, starts: new Float64Array(16).fill(-1), booked: 0, until: 0, busy: 0 })
     }
 
     // Drone: the root and the tribe's fifth, each a pair a fraction of a hertz apart, and two
@@ -273,12 +279,27 @@ export class SongVoice {
       s.vibrato.gain.cancelScheduledValues(now)
       s.osc.frequency.cancelScheduledValues(now)
       for (let k = 0; k < 3; k++) { s.formants[k].frequency.cancelScheduledValues(now); s.levels[k].gain.cancelScheduledValues(now) }
+      s.starts.fill(-1); s.until = 0; s.busy = 0
     }
     this.strikeEnv.gain.cancelScheduledValues(now); this.strikeEnv.gain.setTargetAtTime(0, now, 0.05)
     for (let i = 0; i < this.strike.length; i++) this.strike[i].frequency.cancelScheduledValues(now)
     if (this.clickEnv) { this.clickEnv.gain.cancelScheduledValues(now); this.clickEnv.gain.setTargetAtTime(0, now, 0.02) }
     this.scheduledUntil = NaN
     this.written = 0
+  }
+
+  /**
+   * A singer has left its seat: it finishes the note it is on and starts no other, though the
+   * next ones are already booked.
+   */
+  private leave(slot: Slot, now: number): void {
+    let next = Infinity
+    for (let i = 0; i < slot.starts.length; i++) if (slot.starts[i] > now && slot.starts[i] < next) next = slot.starts[i]
+    const stop = Math.max(now, next < Infinity ? next - 0.065 : slot.until - 0.07)
+    slot.osc.frequency.cancelScheduledValues(stop); slot.vibrato.gain.cancelScheduledValues(stop)
+    for (let k = 0; k < 3; k++) { slot.formants[k].frequency.cancelScheduledValues(stop); slot.levels[k].gain.cancelScheduledValues(stop) }
+    slot.env.gain.cancelScheduledValues(stop); slot.env.gain.setTargetAtTime(0, stop, 0.08)
+    slot.owner = -1; slot.busy = stop + 0.4; slot.until = 0; slot.starts.fill(-1)
   }
 
   /** Nobody to hear or nothing to sing: fade, stop scheduling, and unplug once silent. */
@@ -345,10 +366,14 @@ export class SongVoice {
       p.positionX.value = bx; p.positionY.value = fy; p.positionZ.value = bz
     }
 
+    const singers = circle.singers
+    for (let k = 0; k < this.slots.length; k++) {
+      const slot = this.slots[k]
+      if (slot.owner >= 0 && !singers[slot.owner]?.seated) this.leave(slot, now)
+    }
     if (Number.isNaN(this.scheduledUntil)) this.scheduledUntil = song
     if (this.scheduledUntil >= song + LOOKAHEAD) return gain
-    // Only now, a couple of times a second, is anything decided or written.
-    const singers = circle.singers
+    // Only now, a couple of times a second, is anything else decided or written.
     let seated = 0
     for (let i = 0; i < singers.length; i++) if (singers[i].seated) seated++
     const caller = callerOf(tribe, singers)
@@ -406,7 +431,7 @@ export class SongVoice {
     }
     for (let i = 0; i < count; i++) {
       if (want[i] < 0) continue
-      for (let k = 0; k < this.slots.length; k++) if (this.slots[k].owner < 0) { this.slots[k].owner = want[i]; this.slots[k].px = NaN; break }
+      for (let k = 0; k < this.slots.length; k++) if (this.slots[k].owner < 0 && this.slots[k].busy <= now) { this.slots[k].owner = want[i]; this.slots[k].px = NaN; break }
     }
     let used = 0
     for (let k = 0; k < this.slots.length; k++) {
@@ -441,6 +466,7 @@ export class SongVoice {
     const sung = sungNote(tribe, slot.owner, slot.size, note, isCaller, this.sung)
     const t = at + sung.late
     if (!(t >= now + 0.01) || !(note.dur > 0)) return
+    slot.starts[slot.booked++ & 15] = t; slot.until = Math.max(slot.until, t + note.dur)
     const hz = clampAudioHz(ctx, fin(sung.hz * 2 ** (sung.detune / 1200), 110), 20)
     const glide = Math.max(0.012, fin(people.glide, 0.035))
     slot.osc.frequency.setTargetAtTime(hz, Math.max(now, t - glide), glide / 2.5)

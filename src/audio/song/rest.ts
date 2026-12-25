@@ -10,14 +10,16 @@ export interface SongRest {
   start: number
   /** Seconds until somebody sings again. 0 for a people who never rest. */
   length: number
+  /** The verse it falls in, counted from song time 0. The Yetis rest once a verse. */
+  slot: number
 }
 
 const notes: SongNote[] = []
-let kept: Tribe | undefined, from = 0, start = 0, end = 0
+let kept: Tribe | undefined, from = 0, start = 0, end = 0, slot = 0
 
 /** The rest under way at song time `t`, or else the next one. The struck pulse goes on through it. */
 export function nextRest(tribe: Tribe, t: number, out: SongRest): SongRest {
-  out.start = Infinity; out.length = 0
+  out.start = Infinity; out.length = 0; out.slot = 0
   if (!Number.isFinite(t)) return out
   // Asked every frame, it is worked out once a verse.
   if (tribe !== kept || !(t >= from && t < end)) {
@@ -30,6 +32,7 @@ export function nextRest(tribe: Tribe, t: number, out: SongRest): SongRest {
       let to = b + 1
       while (kind(to) === 'rest') to++
       start = b * bar
+      slot = Math.floor(b / form.length)
       let n = songNotes(tribe, (b - 1) * bar - tribe.step, b * bar, notes), quiet = -Infinity
       for (let i = 0; i < n; i++) if (notes[i].part !== PART_PULSE) quiet = Math.max(quiet, notes[i].time + notes[i].dur)
       if (quiet > -Infinity) start = quiet
@@ -41,7 +44,7 @@ export function nextRest(tribe: Tribe, t: number, out: SongRest): SongRest {
     }
     kept = tribe; from = t
   }
-  out.start = start; out.length = Math.max(0, end - start)
+  out.start = start; out.length = Math.max(0, end - start); out.slot = slot
   return out
 }
 

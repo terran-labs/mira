@@ -147,19 +147,23 @@ describe('songs by rule: what is sung', () => {
   })
 
   it('tells the camp when nobody sings, so talk never lands on a line', () => {
-    const out: SongNote[] = [], rest = { start: 0, length: 0 }
+    const out: SongNote[] = [], rest = { start: 0, length: 0, slot: 0 }
     for (const seed of SEEDS) {
       const tribe = tribeOf(YETI, seed), t0 = 1_766_600_000, starts = new Set<number>()
+      let before = { start: -Infinity, slot: NaN }
       for (let t = t0; t < t0 + 4 * tribe.verse; t += 0.83) {
         yetiSongRest(seed, t, rest)
-        const { start, length } = rest
+        const { start, length, slot } = rest
         expect(length).toBeGreaterThan(tribe.bar * 0.9)
         expect(start + length).toBeGreaterThan(t)
         expect(start - t).toBeLessThan(tribe.verse)
         // Asked fresh or in passing, on any client, it is the same rest.
         nextRest(tribeOf(YETI, seed + 1), t, rest)
-        expect(yetiSongRest(seed, t, rest)).toEqual({ start, length })
+        expect(yetiSongRest(seed, t, rest)).toEqual({ start, length, slot })
         starts.add(start)
+        // Each rest is counted once, so the lesson moves on by one word at a time.
+        if (before.slot === before.slot) expect(slot - before.slot).toBe(start > before.start ? 1 : 0)
+        before = { start, slot }
         for (const s of copy(out, songNotes(tribe, start - tribe.bar, start + length, out))) {
           if (s.part !== PART_PULSE) expect(s.time + s.dur).toBeLessThanOrEqual(start + 1e-6)
         }
@@ -329,6 +333,39 @@ describe('songs by rule: the live voice', () => {
       expect(fake.made).toBe(built)
       expect(voice.nodeCount).toBe(built - 1)
     }
+  })
+
+  // A listener, 24 December 2026, heard those who rose begin one more vowel before they stopped.
+  it('lets a singer who leaves finish its note and start no other', () => {
+    const { context, output } = fakeContext()
+    const voice = new SongVoice(context, output, {} as AudioBuffer)
+    const circle = circleOf(6), caller = callerOf(tribeOf(YETI, circle.tribeSeed), circle.singers)
+    const gone = (caller + 1) % 6, listener = { x: 1, y: 1, z: 1 }
+    let sang = 0
+    for (let trial = 0; trial < 40; trial++) {
+      circle.singers[gone].seated = true
+      run(voice, context, [circle], listener, 3 + trial * 0.137)
+      const slot = (voice as unknown as { slots: { owner: number; env: { gain: Record<string, unknown> } }[] }).slots.find(s => s.owner === gone)!
+      const env = slot.env.gain, kept = env.setTargetAtTime, now = context.currentTime
+      let mine: { v: number; t: number }[] = []
+      env.setTargetAtTime = (v: number, t: number) => { mine.push({ v, t }); return env }
+      env.cancelScheduledValues = (t: number) => { mine = mine.filter(e => e.t < t); return env }
+      // Two more seconds of booking with it seated, then it stands.
+      run(voice, context, [circle], listener, 2)
+      circle.singers[gone].seated = false
+      const left = context.currentTime, peak = Math.max(0, ...mine.map(e => e.v))
+      run(voice, context, [circle], listener, 4)
+      expect(left).toBeGreaterThan(now)
+      if (peak > 0) {
+        sang++
+        // A note begins at full level; the only thing left to come is the end of the one under way.
+        expect(mine.filter(e => e.t > left + 0.02 && e.v > peak * 0.7)).toEqual([])
+        expect(mine.sort((a, b) => a.t - b.t).at(-1)!.v).toBe(0)
+      }
+      expect(slot.owner).toBe(-1)
+      env.setTargetAtTime = kept; env.cancelScheduledValues = () => env
+    }
+    expect(sang).toBeGreaterThan(5)
   })
 
   it('is silent, unplugged and does no work when nobody is in earshot, seated, or listening', () => {
