@@ -142,7 +142,9 @@ function worldShelves(sampler: HeightSampler, clear: (x: number, z: number) => b
 }
 
 /** How many of the best poses for a whole district are then tried in full. */
-const BROAD_POSES = 120
+const BROAD_POSES = 400
+/** A district reaches some 300 m one way, so where it points matters more than for the base alone. */
+const BROAD_YAWS = Array.from({ length: 24 }, (_, i) => i * Math.PI / 12)
 /** How far (m) the ground may rise or fall along a lane off one of the base's ramps. */
 const LANE_RISE = 10
 /** How far (m) the ground may rise above the base under a road. Roads stand on tall columns, but cannot run through a hill. */
@@ -163,8 +165,8 @@ function broadPoses(
   const poses: { x: number; z: number; yaw: number; score: number }[] = []
   for (const { x, z } of worldShelves(sampler, clear)) {
     if (!reach(x, z)) continue
-    const y = sampler.heightAt(x, z)
-    for (const yaw of YAWS) {
+    const y = sampler.heightAt(x, z), here: typeof poses = []
+    for (const yaw of BROAD_YAWS) {
       const cos = Math.cos(yaw), sin = Math.sin(yaw)
       const at = ([u, v]: number[]): [number, number] => [x + u * cos + v * sin, z - u * sin + v * cos]
       let over = 0, under = 0
@@ -176,8 +178,10 @@ function broadPoses(
       }
       // Heights first: asking about roads and liquids costs far more.
       if (!lanes.every(p => level(p, LANE_RISE, -LANE_RISE)) || !roads.every(p => level(p, ROAD_RISE, -Infinity))) continue
-      if (lanes.every(p => clear(...at(p))) && roads.every(p => clear(...at(p)))) poses.push({ x, z, yaw, score: over + under * 0.5 })
+      if (lanes.every(p => clear(...at(p))) && roads.every(p => clear(...at(p)))) here.push({ x, z, yaw, score: over + under * 0.5 })
     }
+    // A few from each place, or a hundred turns of one good shelf would crowd out the next.
+    poses.push(...here.sort((a, b) => a.score - b.score).slice(0, 4))
   }
   return poses.sort((a, b) => a.score - b.score).slice(0, BROAD_POSES)
 }
