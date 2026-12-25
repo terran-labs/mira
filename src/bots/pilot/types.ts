@@ -76,10 +76,10 @@ export interface SwimTarget {
   tethered?: boolean
 }
 
-/** What the mind asks of the pilot each physics step. */
 /** Something standing on the ground, to an aircraft (`DriveGoal.standing`). */
 export interface StandingThing { x: number; z: number; r: number; topY: number }
 
+/** What the mind asks of the pilot each physics step. */
 export interface DriveGoal {
   /** The point to head for now (already a look-ahead point on the route, not the far goal). */
   x: number
