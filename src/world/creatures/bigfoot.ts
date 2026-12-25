@@ -39,7 +39,7 @@ const forms = [
 ]
 export type BigfootStudy = 0 | 1 | 2
 /** The stand and forest use the same build unless comparing the three studies. */
-export const BIGFOOT_BUILD: BigfootStudy = 1
+export const BIGFOOT_BUILD: BigfootStudy = 2
 export function bigfootSpecies(study: BigfootStudy = BIGFOOT_BUILD) { return forms[study].species }
 
 export function bigfoot(ctx: Coat & { detail?: number }, root: THREE.Group, study: BigfootStudy = BIGFOOT_BUILD) {
