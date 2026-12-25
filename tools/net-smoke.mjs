@@ -547,6 +547,13 @@ try {
     window.mira.player.teleport(s.position, 0)
     return { x: s.position.x, z: s.position.z }
   })
+  // The hunter goes first, and the victim only once its page has seen the hunter arrive. Placed together, the
+  // hunter's jump back to the pad crosses the victim on the victim's page: that counts as the ram, "it" passes
+  // before a key is pressed, and the hunter never hears one (3 of 6 recorded openings, 25 December 2026).
+  await V.waitForFunction(({ peer, target }) => {
+    const p = window.miraNet.remotes.get(peer)?.vehicle.body.translation()
+    return !!p && Math.hypot(p.x - target.x, p.z - target.z) < 1
+  }, { peer: idH, target: hunterStart }, { timeout: 20000 })
   const victimStart = await V.evaluate(() => {
     const s = window.mira.terrain.spawnPoint(0)
     s.position.z -= 7

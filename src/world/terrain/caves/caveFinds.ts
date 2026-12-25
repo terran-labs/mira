@@ -652,6 +652,7 @@ export function planCaveFinds(data: TerrainData, c: CavernPlacement, volume: Cav
 export function createCaveFindMaterial(): THREE.MeshStandardNodeMaterial {
   const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.55, metalness: 0 })
   mat.name = 'cave-finds'
+  mat.userData.ownNightMinimum = true
   if (resolvedQualityProfile() === 'mobile') mat.userData.leanFog = 'underwater'
   useAdaptiveRoughEnvironment(mat, 0.9)
   const col = attribute('color', 'vec3')
