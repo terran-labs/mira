@@ -25,6 +25,8 @@ export const SKY_TILE_H = 64
 export const SKY_ATLAS_W = SKY_ATLAS_COLS * SKY_TILE_W
 export const SKY_ATLAS_H = SKY_ATLAS_ROWS * SKY_TILE_H
 const SKY_TILE_TERRAIN_RES = 65
+/** How long a cover waits for maps the worker still owes (`SkyPlanetAtlas.whole`). */
+const COVER_WAIT_MS = 2000
 
 /** High+ rotating textured sky planets toggle (default: 1, client-scoped). */
 export const skyTexturedPlanets = defineParam({
@@ -170,9 +172,11 @@ export class SkyPlanetAtlas {
   /** Gives the worker that paints the maps (Terrain.terrainWorker), or null where there is none. */
   worker: () => TerrainWorkerLike | null = () => null
   private readonly painter = new TileWorker(() => this.worker())
-  /** Since the last `paintAhead`: a planet was drawn, and one was still without its map. */
+  /** Since the last `paintAhead`: a planet was drawn, and those met without their map. */
   private shown = false
-  private short = false
+  private met: string[] = []
+  /** The planets the last frame drew without their map. */
+  private plain: string[] = []
   /** The system's planets whose maps are still to be painted ahead; made on first use. */
   private toCome?: string[]
 
@@ -202,7 +206,7 @@ export class SkyPlanetAtlas {
 
     let tile = tileCache.get(base)
     if (tile === undefined) {
-      this.short = true
+      this.met.push(base)
       if (this.painter.ask(base) || budget.remaining <= 0) return -1
       budget.remaining--
       const start = longFrames.start()
@@ -223,12 +227,25 @@ export class SkyPlanetAtlas {
    * world comes next has its sky's maps before it is asked for. Without a worker nothing is painted ahead.
    */
   paintAhead(): void {
-    const settled = this.shown && !this.short
-    this.shown = this.short = false
-    if (!settled) return
+    const shown = this.shown
+    this.shown = false
+    if (this.met.length || this.plain.length) { this.plain = this.met; this.met = [] }
+    if (!shown || this.plain.length) return
     this.toCome ??= systemPlanets()
     while (this.toCome.length && tileCache.has(this.toCome[0])) this.toCome.shift()
     if (this.toCome.length) this.painter.ask(this.toCome[0])
+  }
+
+  /**
+   * For a cover about to lift: comes back when every planet of this sky has its map. What the worker still owes after
+   * COVER_WAIT_MS is painted here, out of sight, one a turn.
+   */
+  async whole(turn: () => Promise<void>): Promise<void> {
+    const until = performance.now() + COVER_WAIT_MS, owed = () => this.plain.find(base => !tileCache.has(base))
+    for (let base = owed(); base; base = owed()) {
+      if (performance.now() >= until || !this.painter.ask(base)) keepTile(base, buildSkyPlanetTile(base))
+      await turn()
+    }
   }
 
   private blitTile(slotIndex: number, tile: Uint8Array): void {

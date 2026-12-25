@@ -2196,6 +2196,7 @@ export function createEnvironment(
         banks.update(hour, game.camera.position, sun[1], cloudShadowFrame.base)
       }
     },
+    finishCovered: (turn: () => Promise<void>) => sky.skyPlanetAtlas.whole(turn),
     prepareClimb: () => { reflections.invalidate() },
     discoverCoveredHelpers: discoverReflections,
     prepareWorldDraw,
