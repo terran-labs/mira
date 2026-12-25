@@ -45,6 +45,7 @@ import {
   type SpaceBaseLod,
 } from './meshBuilder'
 import type { SpaceBasePlacement } from './spaceBaseLayout'
+import { baseHumAt, baseHumSite, type BaseHumSample, type BaseHumSite } from './baseHum'
 
 /** Base per-structure edge-distance LOD thresholds (m) and hysteresis half-bands (#552). */
 export const SPACE_BASE_LOD_THRESHOLDS = [
@@ -127,6 +128,8 @@ export class SpaceBaseSystem implements System {
   private readonly mistMaterial: THREE.MeshBasicNodeMaterial
   private readonly butterflyMaterial: THREE.MeshBasicNodeMaterial
   private readonly entries: BaseEntry[] = []
+  /** Where the bases hum, for the audio (baseHum.ts): rebuilt with the bases. */
+  private humSites: BaseHumSite[] = []
   private readonly colPos = { x: 0, y: 0, z: 0 }
   private drawDistance = 1800
   private minLod: SpaceBaseLod = 0
@@ -229,7 +232,13 @@ export class SpaceBaseSystem implements System {
     return tris
   }
 
+  /** How near the listener is to a base and whether they are under a dome (#850). Allocates nothing. */
+  humAt(p: { x: number; y: number; z: number }, out: BaseHumSample): BaseHumSample {
+    return baseHumAt(this.humSites, this.sampler.data.size, p.x, p.y, p.z, out)
+  }
+
   private clear(): void {
+    this.humSites = []
     for (const entry of this.entries) {
       entry.buildCtx = null
       entry.colliderData = null
@@ -359,6 +368,8 @@ export class SpaceBaseSystem implements System {
       const source = p.plan ?? (isArrival ? this.arrivalPlan(p) : generateWorldSpaceBase(p.archetype, p.look, p.seed))
       const { plan, detail } = p.featured ? gardenDesign(p.featured.biome, source) : { plan: source, detail: undefined }
       if (i === 0) this.glassTint.value.set(plan.palette.glass)
+      const hum = baseHumSite(p, plan)
+      if (hum) this.humSites.push(hum)
       // Anchor every ground-entry ramp toe smoothly to actual world terrain height (#552).
       // Arrival Court (#567) already computes its own wheel-track aprons inside arrivalPlan().
       const cosY = Math.cos(p.yaw), sinY = Math.sin(p.yaw)
@@ -523,8 +534,9 @@ export class SpaceBaseSystem implements System {
   }
 
   private arrivalPlacement(): SpaceBasePlacement | null {
-    const { settings, seed } = this.sampler.data
-    if (!settings.arrivalCourt) return null
+    const { settings, seed, spaceBases } = this.sampler.data
+    // Planet arrival puts its own base at the pad. An old link that names only the court gets one base, not two.
+    if (!settings.arrivalCourt || spaceBases?.[0]?.featured) return null
     const pad = materializationPointOf(this.sampler)
     return {
       x: pad.x, y: pad.y - SPAWN_CLEARANCE, z: pad.z, yaw: pad.heading,

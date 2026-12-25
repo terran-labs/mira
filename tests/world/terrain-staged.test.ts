@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ResumeSession, type ResumeSnapshot } from '../../src/core/resume'
 import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
 
 /**
@@ -26,5 +27,42 @@ describe('a staged terrain rebuild', () => {
       expect(warn).toHaveBeenCalledOnce()
     } finally { warn.mockRestore() }
   })
+})
 
+// The room's welcome sets its world and places the player in one task; the ground follows in the
+// next. Bug caught: a reload in a private room whose world is not the link's judged the saved place
+// on the old ground, said it had resumed, and left the player on the arrival pad (#968).
+describe('a reload into a room with another world', () => {
+  afterEach(() => { vi.unstubAllGlobals() })
+
+  it.each([false, true])('restores the saved place on the room\'s ground, not the one it replaces (staged %s)', async (staged) => {
+    vi.stubGlobal('window', new EventTarget()); vi.stubGlobal('document', new EventTarget())
+    const saved: ResumeSnapshot = {
+      version: 1, savedAt: Date.now(), room: 'friends', seed: 1, wasHost: false, world: {}, kind: 'buggy', colors: { body: '#123456', accent: '#abcdef' },
+      p: [10, 5, 20], q: [0, 0, 0, 1], v: [1, 2, 3], w: [0, 0, 0], wingsOpen: true, special: false, cameraMode: 0, timeOfDay: 10,
+    }
+    let ground = 100
+    const events: string[] = []
+    const terrain = Object.create(ProceduralTerrain.prototype) as { readonly ready: boolean; queueRebuild(): void }
+    Object.defineProperties(terrain, { size: { value: 2000 }, heightAt: { value: () => ground }, supportBelow: { value: undefined } })
+    Object.assign(terrain, {
+      serial: 0, building: 0, built: Promise.resolve(), pending: false, staged,
+      *rebuildSteps() { ground = 0; events.push('rebuilt: onto the pad'); yield },
+    })
+    const player = {
+      kind: 'buggy', colors: saved.colors, input: {}, setColors() {}, postPhysics() {}, getState: () => saved,
+      teleport: () => events.push('restored'), body: { setRotation() {}, setLinvel() {}, setAngvel() {} },
+    }
+    const session = new ResumeSession({
+      game: { input: { state: {} } }, terrain, player, room: 'friends', saved, toast() {},
+      network: { connected: true, isHost: false }, storage: { setItem() {} },
+    } as never)
+    try {
+      terrain.queueRebuild()
+      expect(session.restoreOnEntry(false)).toBe(false)
+      await vi.waitFor(() => expect(terrain.ready).toBe(true))
+      expect(session.restoreOnEntry(false)).toBe(true)
+      expect(events).toEqual(['rebuilt: onto the pad', 'restored'])
+    } finally { session.dispose() }
+  })
 })
