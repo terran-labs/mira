@@ -66,6 +66,12 @@ export class RemotePlayer {
   jumped = false
   /** Local arrival clock (`performance.now()`) of the latest pushed state snapshot. */
   lastPushedAt = -Infinity
+  /**
+   * It came into the world moving (#993) and no physics step has had it yet. Until then it is put
+   * outright where playback has it, so it sets off from there at its own speed: blended toward that
+   * place it would run after it, faster than the car it copies.
+   */
+  arriving = false
   /** Removes this vehicle's effects; call before removing the vehicle. */
   disposeEffects: () => void = () => {}
   private readonly q = new THREE.Quaternion()
@@ -163,7 +169,7 @@ export class RemotePlayer {
     this.setPhysical(near && this.responding && !this.paused)
 
     const ex = px - cx, ey = py - cy, ez = pz - cz
-    const snap = teleported || ex * ex + ey * ey + ez * ez > SNAP_DISTANCE_SQ
+    const snap = this.arriving || teleported || ex * ex + ey * ey + ez * ez > SNAP_DISTANCE_SQ
     if (snap) {
       scratchPos.x = px; scratchPos.y = py; scratchPos.z = pz
       scratchRot.x = s.q[0]; scratchRot.y = s.q[1]; scratchRot.z = s.q[2]; scratchRot.w = s.q[3]

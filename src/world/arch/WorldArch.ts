@@ -471,6 +471,9 @@ export class WorldArch implements System {
     return size > 0 ? [nearestImage(pose.p[0], eye.x, size), pose.p[1], nearestImage(pose.p[2], eye.z, size)] : pose.p
   }
 
+  /** The hour it is in that world, by which the picture is lit: what a driver who crosses now brings there. */
+  hourOf(destination: ArchDestination): number | undefined { return this.options.hour?.(destination) }
+
   /**
    * Light the picture by the far world's own clock, seen from where its arch stands: a day passes
    * in minutes, so the hour a recipe opens at is soon not the hour a driver would come out to.
