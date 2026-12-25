@@ -18,13 +18,13 @@ import {
   createShieldBounce, stepCreatureShield,
 } from '../shield'
 import { CreatureShieldVisual } from '../shieldVisual'
-import type { MeetAbout, Whereabouts } from '../meet'
+import { memberOf, type MeetAbout, type Whereabouts } from '../meet'
 import type { WorldFaunaContext } from '../worldFauna'
 import { FaunaBatch, shieldBetween } from '../worldFauna/batch'
 import { materials, randomStream } from '../worldFauna/sculpt'
 import { frogSkin } from './skin'
 import { CAPYBARA_SIZE, planMireSteps, type MirePlan } from './bank'
-import { capybara, capybaraPlace, chorus, frog, heron, interest, ROUND, type Moment } from './motion'
+import { capybara, CAPYBARA_SCALE, capybaraPlace, chorus, frog, heron, interest, ROUND, type Moment } from './motion'
 
 /** How tall the grown capybara without a passenger stands, metres: measured on the drawn animal, 25 December 2026. */
 const CAPYBARA_TALL = .76
@@ -101,6 +101,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     const actor = { x:0,y:0,z:0,radius:bounds.radius,naturalEscape:false }
     return {
       root, small, bounds, actor, field:createCreatureShieldState(),
+      firstSight:small ? 0 : ctx.arrival?.firstSight(i<family.length ? 'capybaras' : 'great blue heron') ?? 0,
       open:wings && spread && (() => { shieldBetween(folded,spread,wings.open(),bounds); actor.radius = bounds.radius }),
       label:small ? 'Tree frogs' : i<family.length ? 'Capybaras' : 'Great blue herons',
       kind:small ? 'mire-frog' : i<family.length ? 'mire-capybara' : 'mire-heron',
@@ -194,7 +195,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
         actor.z = root.position.z - bounds.offsetX*Math.sin(root.rotation.y)
       }
     }
-    const reach = faunaRange.value
+    const reach = faunaRange.value, far = (mobile ? 75 : 120)*reach
     top.visible = reach>0 && worldSeaKind.value===1
     const by = first && off(first,eye) < off(bank,eye) ? first : bank
     top.position.set(nearestImage(by.x,eye.x,data.size)-by.x,0,nearestImage(by.z,eye.z,data.size)-by.z)
@@ -203,7 +204,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
       const p = a.root.position
       a.distance = ((p.x+top.position.x-eye.x)**2+(p.y-eye.y)**2+(p.z+top.position.z-eye.z)**2) /
         (a.small ? .035 : 1)
-      a.root.visible = top.visible && a.distance < ((mobile ? 75 : 120)*reach)**2
+      a.root.visible = top.visible && a.distance < Math.max(far,a.firstSight)**2
       if (a.root.visible) visible++
     }
     // Each close coat adds one glossy draw. Give that draw to the closest
@@ -253,15 +254,16 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   const places = family.map((_,i) => capybaraPlace(plan,i)), {model} = family[0]
   /** For `?meet=capybara`: the grown one without a passenger, who grazes on the lawn in the first view where there is one. */
   function whereabouts(animal: string, t: number): Whereabouts | undefined {
-    if (disposed || animal!=='capybara' || worldSeaKind.value!==1) return undefined
-    const second = (at: number) => mod(at+plan!.offset,ROUND), herd = [1,2].map(i => {
+    const which = memberOf(animal,'capybara')
+    if (disposed || which===undefined || !places[which] || worldSeaKind.value!==1) return undefined
+    const second = (at: number) => mod(at+plan!.offset,ROUND), herd = [0,1,2].filter(i => i!==which).map(i => {
       const p = {x:0,z:0}
       places[i](second(t),p)
       return p
     })
-    const at = {x:0,z:0}, yaw = places[0](second(t),at)
+    const at = {x:0,z:0}, yaw = places[which](second(t),at), scale = CAPYBARA_SCALE[which]
     // In the pool she floats, with her feet off the bed.
-    const y = Math.max(sampler.heightAt(at.x,at.z),plan!.water-model.waterline-model.stand)
+    const y = Math.max(sampler.heightAt(at.x,at.z),plan!.water-(model.waterline+model.stand)*scale)
     const about = (): MeetAbout => {
       const way: {x: number; z: number}[] = []
       for (const place of places) for (let s=0; s<=60; s+=2) {
@@ -272,7 +274,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
       }
       return {home:at.x,way}
     }
-    return {...at,y,hx:Math.cos(yaw),hz:-Math.sin(yaw),tall:CAPYBARA_TALL,herd,about}
+    return {...at,y,hx:Math.cos(yaw),hz:-Math.sin(yaw),tall:CAPYBARA_TALL*scale,herd,about}
   }
   const handle = {plan,roots,triangles,update,dispose,whereabouts}
   top.userData.fauna = handle

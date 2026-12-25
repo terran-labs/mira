@@ -128,6 +128,7 @@ Settings each level owns, chosen for what they cost ("default" is the parameter'
 | `fauna.residentNear` | 0 | 0 | 8 | 16 | 20 | 26 |
 | `fauna.residentMid` | 14 | 20 | 32 | 55 | 70 | 90 |
 | `water.mireNightGlow` | 0 | 0 | default | default | default | default |
+| `bases.nightLights` | 0 | default | default | default | default | default |
 | `water.rippleSize` | 64 | 64 | 96 | 128 | 128 | 256 |
 | `water.riverStones` | 1 | 2 | default | default | default | default |
 | `sky.limbShafts` | 0 | 0 | 0 | default | default | default |
@@ -320,6 +321,8 @@ A graph that draws no effects (tier `base`: Low, and a shed) leaves out the four
 Fog and cloud coupled (`post.cloudFogBridge`, a world setting, issue #438 stage 3, 8 December 2026; graduated to default 9 December 2026; `src/world/weather/fogBridge.ts`) adds no draw, pass, material, texture or sampler. The scene fog reads the fourth channel of the fog map it already samples, and skips that term when the setting is off. The two maps are re-coupled on the CPU only when one is rebuilt or the setting changes, never in steady play, and switching it builds no shader. With it on, the cloud march covers only the heights the world's weather map reaches (`columnExtremes` in `src/fx/post/cloudColumns.ts`), worked out once per map; the step count is unchanged. Its frame cost has not been measured.
 
 The Mire's night glow (`water.mireNightGlow`, issue #402, 6 December 2026; graduated to default 9 December 2026) adds no mesh, pass, render target or texture. Its light is worked out in the underwater fog node that every material already evaluates (`src/world/water/underwater.ts`) and in the existing mote batch (`src/world/water/motes.ts`), behind one uniform (`mireGlowUniforms.strength` in `src/world/water/mireGlow.ts`): the code is in those shaders at every level, so the setting, a quality change, nightfall or a dive builds nothing. With the strength at 0 (any other world, daylight, out of water, Minimal and Low) a fragment pays two uniform branches. With it on, a submerged fragment adds two screen-space derivatives and about a dozen sines for the biofilm, and a fragment seen through the water adds six exponentials for the algal bands, the mist and underside terms, and a loop over the four nearest vents. Its frame cost has not been measured on a quiet machine or on the reference phone.
+
+A base's night lighting (`bases.nightLights`, issue #542, 23 December 2026, `src/world/architecture/baseNight.ts`) adds no light source, mesh, draw, pass, render target, texture or material. Landing lights, the beacon and warm glass are emissive terms in the two shared base materials, behind one uniform, so the setting, a quality change or nightfall builds nothing. By day, with the setting at 0, and at Minimal a base fragment pays one uniform comparison. After dusk a solid fragment adds three smoothsteps, two sines, one cosine, one power and two square roots; a glass fragment adds one sine. Its frame cost has not been measured.
 
 The frame-rate cap, the render-scale axis and the thermal guard:
 
@@ -524,7 +527,9 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   23 December 2026; the second world `#1090`, 24 December 2026). The trip has a page of its
   own because a second world at the end of the longer run found nothing on v26.12.2405, where
   this one found 12 builds in one run and 15 in another (Nexus, headless Chrome, 24 December
-  2026). With `gfx.lobbyVehiclePreload` enabled
+  2026). A last run enters as a phone with Auto on, forces each step Auto can take in play across
+  a level edge and back, and reports the same way (`#961`, 23 December 2026). With
+  `gfx.lobbyVehiclePreload` enabled
   on a driver with parallel pipeline compilation, the idle galaxy prepares the available
   player vehicles, bot reserve looks, Zorb shields and gear one cold mesh per available
   frame, then confirms the complete look.

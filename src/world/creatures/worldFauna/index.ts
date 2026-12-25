@@ -7,7 +7,8 @@ import { drain, type SliceStep } from '../../../core/sliced'
 import { worldSeed } from '../../../../shared/params'
 import { markStaticCurveTree } from '../../curve'
 import { freezeMatrix } from '../../staticMatrix'
-import { currentHour, dayNow } from '../../sky/dayCycle'
+import { dayNow } from '../../sky/dayCycle'
+import { hourWhere } from '../../sky/hourWhere'
 import { planCreatureSteps, type CreatureMember, type CreaturePlan } from '../plan'
 import { creaturePose, creatureStanding, newCreaturePose, type CreaturePose } from '../pose'
 import { VISIT_FAR, VISIT_NEAR, planStepAside, planVisit, visitPlay, visitPose, type CreatureVisit } from '../visit'
@@ -22,6 +23,7 @@ import {
 import { CreatureShieldVisual } from '../shieldVisual'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import type { TerrainData } from '../../terrain/generate'
+import type { Grottos } from '../../terrain/Grottos'
 import type { TerrainMaterial } from '../../terrain/material'
 import type { HeightSampler } from '../../terrain/sampler'
 import type { WorldPlant } from '../plantClearance'
@@ -31,7 +33,6 @@ import { hasAlpineFaunaHabitat, hasGlacialBasin, usesGlacialBasinPasses } from '
 import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
 import { CREATURE_SOUND_HOOVES, CREATURE_SOUND_LOON, LOON_SLOT_SECONDS, emitCreatureSound, loonCalls } from '../../creatureSounds'
-import { localHourOr } from '../../sky/localHour'
 import { nearestImage, wrapDelta } from '../../../../shared/wrap'
 import { joint, materials, randomStream, scenery, type Ground } from './sculpt'
 import { FaunaBatch } from './batch'
@@ -49,7 +50,7 @@ import { lookout, smallGroupsIn, swimHome, swimmingBeaverGroup } from './species
 import {
   evaluateBeaverLodgePose, evaluateDivingLoonPose, evaluatePondTurtlePose, evaluateRiverOtterPose,
   newAquaticPose, resolveFreshwaterHabitat,
-  type AquaticPose, type BeaverLodgeAnchor, type CuriousUnderwaterGuest, type FreshwaterHabitatAnchors,
+  type AquaticPose, type BeaverLodgeAnchor, type FreshwaterHabitatAnchors,
   type ResolvedFreshwaterHabitat, type SunkenLogAnchor, type Vec2XZ, type Vec3XYZ,
 } from './lakeHabitat'
 import { divingLoon, pondTurtle, riverOtter, type FreshwaterLook } from './freshwater'
@@ -102,6 +103,8 @@ function wake(root: THREE.Group, mobile: boolean) {
 
 type Pose = (phase: number, curiosity: number, turn: number, seconds: number, depth: number, people?: readonly WorldPerson[]) => number | void
 interface Watcher {
+  /** How far it looks up, eats and rests, and which way its head is turned, as shown. None while it is out of sight. */
+  heed?: number; meal?: number; ease?: number; way?: number
   quietSince?: number
   visit?: number
   dive?: number
@@ -204,6 +207,22 @@ function attention(actor: Watcher, seconds: number, gentle: boolean, distance: n
   return attentionAt(actor, seconds)
 }
 
+/** How much of the way a head goes up or down in a second, large and small. What its plan eases is slower than that, and passes as it is. */
+const MIND = 1.1, QUICK = 1.8
+/** How fast a head turns at most, radians a second. */
+const TURN = 1.6
+/** From `was` toward `to`: a visitor who slows down, a trip that begins and a walk that starts are all there in one frame, and a head is not. */
+const calmly = (was: number | undefined, to: number, most: number) => was === undefined ? to : Math.max(was - most, Math.min(was + most, to))
+
+/** How long an otter takes to join a diver, or to go back to its own round, seconds. */
+const ALONG = 4
+/** How fast it swims (m/s) and turns (radians a second) for a diver at most: about what its own round takes. */
+const SWIM = 1.7, VEER = 1.4
+const angle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
+
+/** Out of sight it forgets who was near, and has no way to go back to its plan when it is next seen. */
+function unwatch(animal: Watcher): void { animal.quietSince = animal.heed = animal.meal = animal.ease = animal.way = undefined }
+
 interface Actor extends Watcher, Shielded {
   root: THREE.Group
   animate: Pose
@@ -249,6 +268,8 @@ export interface WorldFaunaContext {
   arrival?: Arrival
   /** What the marsh grove is planted by, for animals that live on its plants (mireFauna). */
   grove?: { waterAt: Ground; grottos: readonly { x: number; z: number }[] }
+  /** The Waft need individual caps, changes of layout and a way to light the ones they tend. */
+  garden?: Pick<Grottos, 'layout' | 'tend' | 'lantern'> & Partial<Pick<Grottos, 'plantGarden'>>
   /** All planned plants before any client chooses what to draw. */
   plants?: readonly WorldPlant[]
   /** The terrain's own look, for what an animal builds out of the ground. Labs and tests have none. */
@@ -508,21 +529,44 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       const drive = riverOtter({ ...ctx, random: randomStream(seed ^ salt) }, body, scale)
       const aPose = newAquaticPose()
       const look: FreshwaterLook = { pace: 0.7, submerged: 1, rest: 0, play: 0, curiosity: 0, turn: 0 }
-      const guestScratch: { x: number; y: number; z: number } = { x: 0, y: 0, z: 0 }
-      const animate: Pose = (t, curiosity, turn, _seconds, _depth, curPeople) => {
-        let guest: CuriousUnderwaterGuest | undefined
-        if (curPeople) {
-          let best = 14
-          for (let i = 0; i < curPeople.length; i++) {
-            const p = curPeople[i]
-            if (p.y > lakeWaterY - 0.35 || !Number.isFinite(p.x + p.z)) continue
-            if ((calm.get(p.id)?.speed ?? 0) > 3.8) continue
-            const dx = dxW(otterHome.x, p.x), dz = dxW(otterHome.z, p.z)
-            const d = Math.hypot(dx, dz)
-            if (d < best) { best = d; guestScratch.x = otterHome.x + dx; guestScratch.y = p.y; guestScratch.z = otterHome.z + dz; guest = guestScratch }
-          }
+      const guest = { x: 0, y: 0, z: 0, share: 0 }
+      // Where it is shown, where its own round had it, and whether it is off that round.
+      const round = newAquaticPose(), at = { x: 0, y: 0, z: 0, yaw: 0 }, was = { x: 0, y: 0, z: 0, yaw: 0 }
+      let away = false
+      // Whom it goes along with, how far it has got with that, and when it was last asked.
+      let friend: number | undefined, along = 0, asked = NaN
+      const animate: Pose = (t, curiosity, turn, seconds, _depth, curPeople) => {
+        let met = false, best = 14
+        if (curPeople) for (const p of curPeople) {
+          const dx = dxW(otterHome.x, p.x), dz = dxW(otterHome.z, p.z), far = Math.hypot(dx, dz)
+          if (!(far < 14) || !Number.isFinite(p.y)) continue
+          const diver = p.y <= lakeWaterY - 0.35 && (calm.get(p.id)?.speed ?? 0) <= 3.8
+          // One at a time: whoever else is near waits until it has parted from the one it has. One who drives off is let go.
+          if (!diver || p.id !== friend && (along || far >= best)) continue
+          best = far; friend = p.id; met = true
+          guest.x = otterHome.x + dx; guest.y = p.y; guest.z = otterHome.z + dz
         }
-        evaluateRiverOtterPose(otterHome, otterLog, land, surface, shown, phaseOffset, scale, guest, aPose)
+        // A diver may slow down in one frame. The otter swims over to them, and back to its round, in a few seconds.
+        const dt = seconds > asked ? seconds - asked : 0
+        along = Math.max(0, Math.min(1, along + (met ? 1 : -1) * dt / ALONG))
+        asked = seconds
+        if (!met && !along) friend = undefined
+        guest.share = along * along * (3 - 2 * along)
+        evaluateRiverOtterPose(otterHome, otterLog, land, surface, shown, phaseOffset, scale, along ? guest : undefined, aPose)
+        const own = along ? evaluateRiverOtterPose(otterHome, otterLog, land, surface, shown, phaseOffset, scale, undefined, round) : aPose
+        const { x, y, z, yaw } = own
+        if (along || away) {
+          // Where a diver draws it hangs on how far off they are, and they drive off faster than any otter. So it swims
+          // there itself, no further in a frame than its own round takes it or SWIM does, and faces the way it goes.
+          const most = Math.max(SWIM * dt, Math.hypot(x - was.x, y - was.y, z - was.z)), turns = Math.max(VEER * dt, Math.abs(angle(yaw - was.yaw)))
+          const dx = aPose.x - at.x, dy = aPose.y - at.y, dz = aPose.z - at.z, far = Math.hypot(dx, dy, dz), late = far > most
+          const veer = angle((late ? Math.atan2(-dz, dx) : aPose.yaw) - at.yaw)
+          away = late || Math.abs(veer) > turns
+          if (late) { aPose.x = at.x + dx * most / far; aPose.y = at.y + dy * most / far; aPose.z = at.z + dz * most / far }
+          aPose.yaw = at.yaw + Math.max(-turns, Math.min(turns, veer))
+        }
+        was.x = x; was.y = y; was.z = z; was.yaw = yaw
+        at.x = aPose.x; at.y = aPose.y; at.z = aPose.z; at.yaw = aPose.yaw
         root.position.set(aPose.x, aPose.y, aPose.z)
         root.rotation.y = aPose.yaw
         body.rotation.z = aPose.pitch
@@ -531,7 +575,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
         look.submerged = aPose.submerged
         look.rest = aPose.rest
         look.play = aPose.play
-        look.curiosity = Math.max(curiosity, guest ? 0.85 : 0)
+        look.curiosity = Math.max(curiosity, 0.85 * guest.share)
         look.turn = turn
         drive(t, look)
         return aPose.submerged
@@ -820,12 +864,12 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       // smoothly instead of teleporting wildlife forward on the first unpaused frame (#796).
       if (!initialized || !(Math.abs(room-shown) < 20) || !(dt > 0 && dt < .6)) shown = room
       else shown += dt*(1+Math.max(-.5,Math.min(.5,(room-shown-dt)*.5)))
-      // The loon wails now and then at dusk and dawn, from its home water. The first slot seen
-      // is skipped, so arriving at the lake never sets one off.
+      // The loon wails now and then at dusk and dawn, from its home water, by the sun over that water (not over the
+      // camera, #863). The first slot seen is skipped, so arriving at the lake never sets one off.
       if (freshwater.loonHome) {
         const slot = Math.floor(shown / LOON_SLOT_SECONDS)
         if (slot !== loonSlot) {
-          if (Number.isFinite(loonSlot) && loonCalls(slot, seed, localHourOr(currentHour(shown)))) {
+          if (Number.isFinite(loonSlot) && loonCalls(slot, seed, hourWhere(freshwater.loonHome.x, wrapSize, shown))) {
             emitCreatureSound(CREATURE_SOUND_LOON, freshwater.loonHome.x, lakeWaterY, freshwater.loonHome.z)
           }
           loonSlot = slot
@@ -933,7 +977,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       // Far enough off, the plain version of the animal is indistinguishable and far cheaper.
       root.userData.level = distance > (deerMid*reach)**2 ? 2 : distance > (deerNear*reach)**2 ? 1 : 0
       if (!root.visible) {
-        if (!frozen) deer.quietSince = undefined
+        if (!frozen) unwatch(deer)
         for (const patch of deer.hooves) patch.visible = false
         hideShield(deer)
         continue
@@ -986,9 +1030,12 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       const toward = THREE.MathUtils.clamp(Math.atan2(Math.sin(direction),Math.cos(direction)),-.64,.64)
       const scan = .55*Math.sin(shown*.37+phase)
       const cruise = member.spec.species.walk.speed*member.spec.scale
+      const feed = deer.meal = calmly(deer.meal,Math.max(pose.graze,pose.drink),MIND*dt)
+      const alert = deer.heed = calmly(deer.heed,Math.max(.75*pose.look,curiosity),MIND*dt)
+      const rest = deer.ease = calmly(deer.ease,pose.rest,MIND*dt)
+      const turn = deer.way = calmly(deer.way,curiosity > .02 ? toward : scan,TURN*dt)
       deer.animate(shown%3600+phase,{
-        feed: Math.max(pose.graze,pose.drink), alert: Math.max(.75*pose.look,curiosity),
-        turn: curiosity > .02 ? toward : scan, rest: pose.rest,
+        feed, alert, turn, rest,
         pace: Math.min(1,pose.speed/cruise), stride: pose.stride, play,
       })
     }
@@ -998,7 +1045,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       const home = smallSpecs[animal.group].home
       if (dist2W(eye.x, eye.z, home.x, home.z) > (range+home.radius)**2) {
         root.visible = false
-        if (!frozen) animal.quietSince = undefined
+        if (!frozen) unwatch(animal)
         hideShield(animal)
         continue
       }
@@ -1041,7 +1088,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       const distance = dist2W(eye.x, eye.z, pose.x, pose.z) + (eye.y - pose.y) ** 2
       root.visible = distance < (range*reach)**2
       root.userData.level = distance > (smallMid*reach)**2 ? 2 : distance > (smallNear*reach)**2 ? 1 : 0
-      if (!root.visible) { if (!frozen) animal.quietSince = undefined; hideShield(animal); continue }
+      if (!root.visible) { if (!frozen) unwatch(animal); hideShield(animal); continue }
       if (!paused) syncShield(animal,pose.x,pose.y,pose.z,pose.yaw,false,dt,simTime,vehicles,mobile || distance > 40*40)
       // Like the deer, a small animal looks up at a quiet visitor or slow explorer while standing.
       let curiosity = pose.moving ? 0 : (frozen ? attentionAt(animal,simTime) : attention(animal,simTime,gentle,distance,8,phase))
@@ -1069,10 +1116,12 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       const direction = Math.atan2(-dxW(pose.z,lookZ),dxW(pose.x,lookX))-pose.yaw
       const toward = THREE.MathUtils.clamp(Math.atan2(Math.sin(direction),Math.cos(direction)),-.64,.64)
       const cruise = member.spec.species.walk.speed*member.spec.scale
+      const feed = animal.meal = calmly(animal.meal,Math.max(pose.graze,pose.drink),QUICK*dt)
+      const alert = animal.heed = calmly(animal.heed,Math.max(.75*pose.look,curiosity,animal.lookout ? lookout(shown,member.seed,pose.since,pose.until) : 0),QUICK*dt)
+      const rest = animal.ease = calmly(animal.ease,pose.rest,QUICK*dt)
+      const turn = animal.way = calmly(animal.way,curiosity > .02 ? toward : .5*Math.sin(shown*.43+phase),TURN*dt)
       const look: SmallLook = {
-        feed: Math.max(pose.graze,pose.drink),
-        alert: Math.max(.75*pose.look,curiosity,animal.lookout ? lookout(shown,member.seed,pose.since,pose.until) : 0),
-        turn: curiosity > .02 ? toward : .5*Math.sin(shown*.43+phase), rest: pose.rest,
+        feed, alert, turn, rest,
         pace: Math.min(1,pose.speed/cruise), stride: pose.stride, play,
       }
       animal.posture(pose,member,look)
@@ -1096,7 +1145,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       root.visible = inRange
       root.userData.level = distance > 4*(smallMid*reach)**2 ? 2 : distance > 4*(smallNear*reach)**2 ? 1 : 0
       if (!root.visible) {
-        actor.quietSince = undefined
+        unwatch(actor)
         if (!actor.swimmer) continue
       }
       // Stay a respectful distance. Passing at speed or closing right in
@@ -1131,7 +1180,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
         }
       }
       const direction = Math.atan2(-dxW(root.position.z,gazeEye.z),dxW(root.position.x,gazeEye.x))-root.rotation.y
-      const turn = THREE.MathUtils.clamp(Math.atan2(Math.sin(direction),Math.cos(direction)),-.64,.64)
+      const turn = actor.way = calmly(actor.way,THREE.MathUtils.clamp(Math.atan2(Math.sin(direction),Math.cos(direction)),-.64,.64),TURN*dt)
       const submerged = animate(simTime+phase,curiosity,turn,simTime,depth,people) ?? depth
       actor.posed = true
       // Aquatic animals use diving/underwater agility as their natural defensive state; once

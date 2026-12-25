@@ -63,7 +63,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   const site = plan
   yield
 
-  const { game, sampler } = ctx
+  const { game, sampler } = ctx, firstSight = ctx.arrival?.firstSight('drylands') ?? 0
   const { scene, camera } = game
   const mobile = resolvedQualityProfile() === 'mobile'
   const top = joint(scene,'Drylands wildlife')
@@ -201,7 +201,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     const tx = nearestImage(site.x,eye.x,moment.size)-site.x
     const tz = nearestImage(site.z,eye.z,moment.size)-site.z
     top.position.set(tx,0,tz)
-    const far = (mobile ? 60 : 105)*range
+    const far = range > 0 ? Math.max((mobile ? 60 : 105)*range,firstSight) : 0
     const mid = (mobile ? 12 : 19)*range
     const near = (faunaDetail.value ? 5 : 3)*range
     function detail(root: T.Group) {

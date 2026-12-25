@@ -228,13 +228,13 @@ describe('the world built in pieces', () => {
       expect(got.drawn).toEqual(expected.drawn)
 
       // A tap can take the world down at any piece: early and late, and halfway through a system that
-      // is not yet the game's, with some of its meshes and colliders made (the caverns, the outcroppings, an ice world's Yetis and bears).
+      // is not yet the game's, with some of its meshes and colliders made (the caverns, the outcroppings, an ice world's Yetis and bears, the marsh's gardeners after its herd).
       const halfway = (previous: string) => {
         const first = after.indexOf(previous), last = after.lastIndexOf(previous)
         expect(last - first, `steps after ${previous}`).toBeGreaterThan(1)
         return Math.ceil((first + last) / 2) + 1
       }
-      const drops = { early: Math.ceil(count * 0.15), caverns: halfway('NaturalArches'), ...(id === 'alpine' ? { outcroppings: halfway('MoonMarker') } : {}), ...(id === 'ice' ? { residents: halfway('GlacialFlora') } : {}), ...(id === 'volcanic' || id === 'swamp' || id === 'badlands' ? { herd: count - 4 } : id === 'desert' ? { herd: count - 2 } : {}), late: Math.ceil(count * 0.9) }
+      const drops = { early: Math.ceil(count * 0.15), caverns: halfway('NaturalArches'), ...(id === 'alpine' ? { outcroppings: halfway('MoonMarker') } : {}), ...(id === 'ice' ? { residents: halfway('GlacialFlora') } : {}), ...(id === 'volcanic' || id === 'swamp' || id === 'badlands' ? { herd: count - 4 } : id === 'desert' ? { herd: count - 2 } : {}), ...(id === 'swamp' ? { gardeners: count - 1 } : {}), late: Math.ceil(count * 0.9) }
       for (const [at, steps] of Object.entries(drops)) {
         const partial = stage()
         const dropped = terrainSteps(partial.game, worldSeed.value)
@@ -242,7 +242,7 @@ describe('the world built in pieces', () => {
         if (at === 'caverns') expect(partial.systems[partial.systems.length - 1].constructor.name).toBe('NaturalArches')
         if (at === 'residents') expect(partial.systems[partial.systems.length - 1].constructor.name).toBe('GlacialFlora')
         if (at === 'outcroppings') expect(partial.systems[partial.systems.length - 1].constructor.name).toBe('MoonMarker')
-        if (at === 'herd') expect(partial.game.scene.children.some(o => /^(Volcanic|Mire|Drylands) wildlife$/.test(o.name))).toBe(true)
+        if (at === 'herd' || at === 'gardeners') expect(partial.game.scene.children.some(o => /^(Volcanic|Mire|Drylands) wildlife$/.test(o.name))).toBe(true)
         dropped.return(undefined as never)
         const left = contents(partial)
         expect({ at, systems: left.systems, solid: left.solid, drawn: left.drawn.slice(1) }).toEqual({ at, systems: [], solid: [], drawn: [] })

@@ -47,6 +47,7 @@ import {
 import { isFreshwaterWorld, usesGlacialBasinPasses } from './worldTraits'
 import { sierraBasinFrame } from './glacialBasinFrame'
 import { sierraBankThicketSites } from './glacialShore'
+import { spaceBaseDiscs } from '../architecture/baseFootprint'
 import {
   ASPEN_CROWN_RADIUS, CLONES_MOST, CLONE_LEAST_STEMS, CLONE_RADIUS_MOST, CLONE_SITE_STEMS, FOREST_RADIUS, GROVES_MOST, GROVE_LEAST_TREES, GROVE_SPREAD,
   FIR_PULL_MOST, FIR_WOODS, FIR_WOOD_RADIUS, FIR_WOOD_STAND, FOREST_LEAST_TREES, LOG_HEADINGS, REDWOOD_LOG, REDWOOD_LOG_SITE, logHeading, PAD_GROVE_LEAST_TREES,
@@ -547,9 +548,10 @@ export const forestPass: TerrainPass = {
     const rawSpaceBases = data.spaceBases ?? []
     for (let bi = 0; bi < rawSpaceBases.length; bi++) {
       const sb = rawSpaceBases[bi]
-      // Clear of the base and its graded approach lanes (#542).
-      const sr = Math.max(sb.footprintRadius, sb.gradeRadius ?? 0) + 6
-      caves.push({ x: sb.x, z: sb.z, r2: sr * sr })
+      // Clear of the ground the base stands on and of each ramp's run-out (#542). Trees return
+      // to the graded land between its roads.
+      if (sb.featured) caves.push({ x: sb.featured.x, z: sb.featured.z, r2: 36 * 36 })
+      for (const d of spaceBaseDiscs(sb)) caves.push({ x: d.x, z: d.z, r2: (d.r + 6) ** 2 })
     }
     const arches = data.arches ?? []
     const archPiers: { x: number; z: number; pr2: number }[] = []

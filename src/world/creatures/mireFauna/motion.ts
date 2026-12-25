@@ -145,6 +145,9 @@ function atBank(bank: Bank, i: number, route: readonly Crossing[], t: number, ou
 
 /** Who has a round on the lawn: the mother and the calf, where there is one. The heron's host never leaves the bank. */
 const lawnOf = (plan: MirePlan, i: number) => i===1 ? undefined : plan.lawn
+/** The mother, the one with a passenger and the calf, beside the size the model is drawn at. */
+export const CAPYBARA_SCALE = [1,1.06,.72] as const
+
 const lawnSecond = (t: number, i: number) => mod(t-(i===2 ? 1.9 : 0),ROUND)
 const bankSecond = (t: number, i: number) => mod(t-i*.72,ROUND)
 
@@ -190,7 +193,7 @@ function grazing(root: Group, stand: number, feet: ReturnType<typeof footing>, p
 }
 
 export function capybara(ctx: Coat, plan: MirePlan, i: number) {
-  const scale = [1,1.06,.72][i]
+  const scale = CAPYBARA_SCALE[i]
   const {root,model} = buildCapybara(ctx,scale)
   const {bank,water} = plan
   if (!i) wetCoat(ctx,water)

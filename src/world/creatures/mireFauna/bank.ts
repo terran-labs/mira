@@ -138,12 +138,28 @@ function vegetation({data, sampler, grove}: WorldFaunaContext, water: number) {
   return { grottos, plants: mireSites(sampler, level, grottos) }
 }
 
+// Share the original bank and wild plant reservations for the lifetime of this cast.
+interface MireHome { free(x: number, z: number, r: number): boolean; plan?: MirePlan }
+const homes = new WeakMap<WorldFaunaContext, MireHome>()
+export function mireHome(ctx: WorldFaunaContext): MireHome {
+  return drain(mireHomeSteps(ctx))
+}
+/** `mireHome`, a row of the ground at a time (#866). A survey closed early leaves nothing behind. */
+export function* mireHomeSteps(ctx: WorldFaunaContext): Generator<SliceStep, MireHome> {
+  const known = homes.get(ctx)
+  if (known) return known
+  const home = yield* surveyMire(ctx)
+  if (ctx.arrival && ctx.garden) homes.set(ctx, home)
+  return home
+}
 export function planMire(ctx: WorldFaunaContext): MirePlan | undefined {
-  return drain(planMireSteps(ctx))
+  return mireHome(ctx).plan
+}
+export function* planMireSteps(ctx: WorldFaunaContext): Generator<SliceStep, MirePlan | undefined> {
+  return (yield* mireHomeSteps(ctx)).plan
 }
 
-/** `planMire`, a row of the ground at a time (#866). */
-export function* planMireSteps(ctx: WorldFaunaContext): Generator<SliceStep, MirePlan | undefined> {
+function* surveyMire(ctx: WorldFaunaContext): Generator<SliceStep, MireHome> {
   const { data, sampler, clear } = ctx
   const { seed, size } = data
   const water = worldLavaAltitude.value
@@ -237,7 +253,7 @@ export function* planMireSteps(ctx: WorldFaunaContext): Generator<SliceStep, Mir
       if (fits(bank)) { best=bank; score=distance }
     }
   }
-  if (!best) return
+  if (!best) return { free, plan: undefined }
   const bank = best
   const distance = (p: Site) => wrapDelta(bank.x,p.x,size)**2 + wrapDelta(bank.z,p.z,size)**2
   // The lowest leaf a frog hops to is a little over a plant's own scale up, and no more than 2.5 of it out from the stem (motion.ts).
@@ -264,5 +280,9 @@ export function* planMireSteps(ctx: WorldFaunaContext): Generator<SliceStep, Mir
   const rise = lawn ? undefined : firstRise(ctx,water)
   // On the bank's side of the seam, like the frogs.
   for (const p of [lawn,rise]) if (p) { p.x = bank.x+wrapDelta(bank.x,p.x,size); p.z = bank.z+wrapDelta(bank.z,p.z,size) }
-  return { bank, ...(lawn ? { lawn } : {}), ...(rise ? { rise } : {}), water, frogs, offset: hash2(863,8,seed) % 120 }
+  if (ctx.garden) for (const p of [bank,lawn,rise]) {
+    if (p) reserved.register({ x:p.x, z:p.z, category:'wildlife', radius:9, clearance:0 })
+  }
+  const plan = { bank, ...(lawn ? { lawn } : {}), ...(rise ? { rise } : {}), water, frogs, offset: hash2(863,8,seed) % 120 }
+  return { free, plan }
 }
