@@ -53,6 +53,7 @@ import {
   type ResolvedFreshwaterHabitat, type SunkenLogAnchor, type Vec2XZ, type Vec3XYZ,
 } from './lakeHabitat'
 import { divingLoon, pondTurtle, riverOtter, type FreshwaterLook } from './freshwater'
+import { LOON_PHASE, OTTERS, lakeWhereabouts } from './lakeWhereabouts'
 
 export {
   resolveFreshwaterHabitat,
@@ -486,8 +487,8 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
     const otterHome = freshwater.otterHome
     const otterLog = freshwater.sunkenLogs[0]
     const otterSpecs = [
-      ['River otter', 1.0, 0, 0x710a3],
-      ['Young river otter', 0.84, 15.5, 0x710b9],
+      ['River otter', OTTERS[0].scale, OTTERS[0].phase, 0x710a3],
+      ['Young river otter', OTTERS[1].scale, OTTERS[1].phase, 0x710b9],
     ] as const
     for (const [name, scale, phaseOffset, salt] of otterSpecs) {
       const root = joint(group, name, otterHome.x, lakeWaterY - 1.0, otterHome.z)
@@ -611,7 +612,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
     const aPose = newAquaticPose()
     const look: FreshwaterLook = { pace: 0.5, submerged: 0, rest: 0, play: 0, curiosity: 0, turn: 0 }
     const animate: Pose = (t, curiosity, turn, _seconds, depth) => {
-      evaluateDivingLoonPose(loonHome, land, surface, shown, 7.5, depth, aPose)
+      evaluateDivingLoonPose(loonHome, land, surface, shown, LOON_PHASE, depth, aPose)
       root.position.set(aPose.x, aPose.y, aPose.z)
       root.rotation.y = aPose.yaw
       body.rotation.z = aPose.pitch
@@ -628,7 +629,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       return aPose.submerged
     }
     actors.push({
-      root, animate, phase: 7.5, range: mobile ? 55 : 95, swimmer: true, radius: 12,
+      root, animate, phase: LOON_PHASE, range: mobile ? 55 : 95, swimmer: true, radius: 12,
       wildlifeId: 'alpine-common-loon', wildlifeLabel: 'a common loon', wildlifeBuffer: 3.8,
       fallbackPos: { x: loonHome.x, y: lakeWaterY, z: loonHome.z },
       shieldState: createCreatureShieldState(),
@@ -1363,7 +1364,10 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   }
   shown = Number.NaN
   update(0)
-  return { update, dispose, creatures: plan, smallCreatures: smallPlan, freshwater }
+  return {
+    update, dispose, creatures: plan, smallCreatures: smallPlan, freshwater,
+    whereabouts: (animal, t) => lakeWhereabouts(freshwater, land, lakeWaterY, animal, t),
+  }
 }
 
 /** Alpine valley deer herd & lakeside residents recipe for `createWorldFauna`. */

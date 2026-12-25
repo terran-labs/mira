@@ -118,6 +118,13 @@ export interface Whereabouts extends Place {
    * it is, and `y` is the water there. Nobody asks where it goes next, so the lens waits for it here, and may stand over the water.
    */
   shows?: number
+  /**
+   * For one that swims about, now under the water and now on it: `shows` is when it is next up, and this is where it is, with `y` the
+   * water over it. The lens goes along with it at the top of the water, above it while it is below.
+   */
+  swims?: boolean
+  /** The names of others who come up in turn with it: a link meets whichever is up first (`firstUp`). Each answers `whereabouts` by that name. */
+  turns?: readonly string[]
   /** Its family's own ground, worked out only when a start is looked for. */
   about?(): MeetAbout
 }
@@ -714,6 +721,17 @@ function besideStart(spot: MeetSpot, from: Place, room: number, ground: MeetGrou
 const NEIGHBOUR = 3.5
 /** What a start is worth that shares the picture of those who are there: less than any of its own, and more than one far from them. */
 const SHARED = .8
+/** Whether the lens goes along with it: with all but one that waits below, and shows itself in one place. */
+const goesAlong = (one: Whereabouts): boolean => one.shows === undefined || one.swims === true
+/** The one who is up first, of it and those it takes turns with. */
+function firstUp(animal: string, first: Whereabouts, ask: (name: string) => Whereabouts | undefined): { name: string; met: Whereabouts } {
+  let best = { name: animal, met: first }
+  for (const name of first.turns ?? []) {
+    const met = ask(name)
+    if (met && (met.shows ?? Infinity) < (best.met.shows ?? Infinity)) best = { name, met }
+  }
+  return best
+}
 /** What a world answers a link with: a start, or only where the animal is when nowhere near it will do. */
 export type MeetReply = MeetStart | (MeetAnswer & { position?: undefined })
 
@@ -766,7 +784,7 @@ export function meetReply(animal: string, ask: (t: number, name?: string) => Whe
     if (best) return reply(about.view.aim, best, 'where it is seen best from')
   }
   const find = (name: string, met: Whereabouts, its: MeetAbout | undefined) => {
-    const seen: Whereabouts = met.shows === undefined ? { ...met, looks: LOOKS.map(later => ask(now + later, name) ?? met) } : met, crowd = crowdAt(met, (car, shape) => {
+    const seen: Whereabouts = goesAlong(met) ? { ...met, looks: LOOKS.map(later => ask(now + later, name) ?? met) } : met, crowd = crowdAt(met, (car, shape) => {
       const dx = near(car.x - met.x), dz = near(car.z - met.z)
       return meetWatch(ground, { ...car, look: Math.atan2(dx, dz) - asideAt(Math.hypot(dx, dz), shape) }, seen, shape)
     })
@@ -809,7 +827,8 @@ export function meetReply(animal: string, ask: (t: number, name?: string) => Whe
     const friend = bestOf(joined, 1)
     best = (friend && friend.worth >= SHARED ? friend : bestOf(names.filter(name => !joined.includes(name)), 1 + ONE_BACK, friend))!
   } else {
-    best = find(animal, first, about)
+    const { name: up, met: soonest } = firstUp(animal, first, name => ask(now + MEET_LATER, name))
+    best = find(up, soonest, about)
     if (best.spot?.pose && best.turned > BACK) for (const [i, one] of (first.herd ?? []).entries()) {
       if (off(one, first) > NEIGHBOUR) continue
       const name = neighbourName(animal, i + 1), met = ask(now + MEET_LATER, name)
@@ -823,6 +842,6 @@ export function meetReply(animal: string, ask: (t: number, name?: string) => Whe
   // One that answers only a near visitor would keep silent for a friend sent further off: they get the start everybody has.
   const silent = crowd && met.within !== undefined && (!clear || !!spot && spot.distance > met.within)
   if (!spot || silent) return { animal: { x: here.x, y: here.y, z: here.z }, home, hour }
-  const how = `${spot.pose ? '' : spot.seen ? ', from behind the vehicle' : ', where the ground may hide it'}${best.name === animal ? '' : first.instead ? ', met in its place' : ', met in place of its neighbour'}${row ? ', in a row with those there' : ''}${met.shows === undefined ? '' : `, up in ${Math.max(0, met.shows - now).toFixed(0)} s`}`
-  return reply(met, spot, `${spot.distance.toFixed(0)} m from it${how}`, met.shows === undefined ? best.name : undefined, its, row)
+  const how = `${spot.pose ? '' : spot.seen ? ', from behind the vehicle' : ', where the ground may hide it'}${best.name === animal ? '' : first.instead ? ', met in its place' : first.turns ? ', the first to come up' : ', met in place of its neighbour'}${row ? ', in a row with those there' : ''}${met.shows === undefined ? '' : `, up in ${Math.max(0, met.shows - now).toFixed(0)} s`}`
+  return reply(met, spot, `${spot.distance.toFixed(0)} m from it${how}`, goesAlong(met) ? best.name : undefined, its, row)
 }
