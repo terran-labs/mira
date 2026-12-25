@@ -8,8 +8,8 @@
  * Two classes (the coordinator, 24 December 2026). A world the sky draws gets a large stone that
  * glows softly while its light is above the horizon. A world the sky does not draw gets a small
  * unlit stone at its true place: the whales have worked out more than an eye can see. A moon of
- * another world is a pebble against its parent's stone. The Sun has a stone, and the two Trojan
- * companions and any small moons the sky shows are pebbles. This world is the centre stone.
+ * another world is a pebble against its parent's stone. The Sun has a stone. This world is the
+ * centre stone. Bodies with no world of their own (the ephemeris's small moons) get none.
  *
  * A stone's place is a plain function of the room clock: nothing is integrated, so a carrier can
  * be given the same course later (the canon lead, 24 December 2026).
@@ -28,10 +28,10 @@ import { risen, skyToFloor } from './layout'
  */
 const MERGED_AWAY: ReadonlySet<string> = new Set(['obsidian', 'badlands'])
 
-export type StoneKind = 'home' | 'sun' | 'world' | 'unseen' | 'moon' | 'pebble'
+export type StoneKind = 'home' | 'sun' | 'world' | 'unseen' | 'moon'
 
 export interface Stone {
-  /** The body it stands for: a recipe id, 'sun', or the ephemeris id of a Trojan or small moon. */
+  /** The body it stands for: a recipe id, or 'sun'. */
   id: string
   kind: StoneKind
   /** Metres from the centre stone, world X and Z. */
@@ -52,13 +52,12 @@ export const STONE_RADIUS = {
   world: (size: number) => 0.8 + 0.7 * size,
   unseen: (size: number) => 0.4 + 0.3 * size,
   moon: 0.45,
-  pebble: 0.38,
 } as const
 
 const PALE: readonly [number, number, number] = [0.80, 0.79, 0.74]
 /**
- * The floor lies below the reach of daylight (site.ts), so every stone carries a little light of
- * its own or it could not be found: a world below the horizon rests at REST_GLOW, a world no eye
+ * By night the deep plain is dark, so every stone carries a little light of its own or it could
+ * not be found: a world below the horizon rests at REST_GLOW, a world no eye
  * sees at UNSEEN_GLOW.
  */
 export const REST_GLOW = 0.16
@@ -121,36 +120,28 @@ export function stonesAt(recipe: string, place: FloorPlace, radius: number, out:
       const id = body.id
       if (id === undefined) continue
       const world = planetById(base(id))
-      const companion = body.kind === 'trojan' || body.kind === 'moonlet'
-      const moonOf = !companion && world?.body?.parent && body.kind === 'neighbour' ? world.body.parent : undefined
+      // Small moons and companions have no world of their own to stand for.
+      if (body.kind === 'trojan' || body.kind === 'moonlet' || !world || MERGED_AWAY.has(world.id)) continue
+      const moonOf = world.body?.parent && body.kind === 'neighbour' ? world.body.parent : undefined
       if ((moonOf !== undefined) !== (pass === 1)) continue
-      if (!companion && (!world || MERGED_AWAY.has(world.id))) continue
       const seen = drawn.some(d => d.id === id)
-      if (companion) {
-        // A light the sky shows with no world of its own: a pebble under it. One the sky does not show is left off.
-        if (!seen) continue
-        const s = put(id, 'pebble', STONE_RADIUS.pebble)
-        skyToFloor(body.direction, radius, at)
-        s.x = at.x; s.z = at.z; s.glow = REST_GLOW + 0.5 * risen(body.direction)
-        continue
-      }
-      const size = world!.body?.size ?? 1
+      const size = world.body?.size ?? 1
       if (moonOf !== undefined) {
         // Another world's moon: never in this sky. A pebble resting against its parent's stone, on the side away from the centre.
         const parent = out.slice(0, n).find(s => s.id === moonOf)
         if (!parent) continue
-        const s = put(world!.id, 'moon', STONE_RADIUS.moon)
+        const s = put(world.id, 'moon', STONE_RADIUS.moon)
         const reach = Math.hypot(parent.x, parent.z) || 1
         const gap = parent.radius + STONE_RADIUS.moon * 0.9
         s.x = parent.x + parent.x / reach * gap; s.z = parent.z + parent.z / reach * gap
-        tintOf(world!.swatch[0], 0.12, s.tint)
+        tintOf(world.swatch[0], 0.12, s.tint)
         s.glow = UNSEEN_GLOW
         continue
       }
-      const s = put(world!.id, seen ? 'world' : 'unseen', seen ? STONE_RADIUS.world(size) : STONE_RADIUS.unseen(size))
+      const s = put(world.id, seen ? 'world' : 'unseen', seen ? STONE_RADIUS.world(size) : STONE_RADIUS.unseen(size))
       skyToFloor(body.direction, radius, at)
       s.x = at.x; s.z = at.z
-      tintOf(world!.swatch[0], seen ? 0.22 : 0.1, s.tint)
+      tintOf(world.swatch[0], seen ? 0.22 : 0.1, s.tint)
       s.glow = seen ? REST_GLOW + (1 - REST_GLOW) * risen(body.direction) : UNSEEN_GLOW
     }
   }
@@ -158,5 +149,5 @@ export function stonesAt(recipe: string, place: FloorPlace, radius: number, out:
   return out
 }
 
-/** The most stones a floor can hold: this world, the Sun, every recipe, and the sky's companions. */
-export const MAX_STONES = PLANETS.length + 8
+/** The most stones a floor can hold: the Sun and every recipe, this world's among them. */
+export const MAX_STONES = PLANETS.length + 1

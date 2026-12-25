@@ -8,8 +8,8 @@
  *
  * Where that is, measured on archipelago seeds 3, 7 and 17 (24 December 2026): the Tropic's bed
  * falls steeply from its shoals to a plain about 60 m down. Between 26 and 46 m no disc this wide
- * had less than 17 m of relief, so the floor lies on the deep plain, below the reach of daylight,
- * and is read by its own soft light (SkyFloor.ts).
+ * had less than 17 m of relief, so the floor lies on the deep plain. Daylight still reaches it
+ * there (captured the same day); after dark it is read by its own soft light (SkyFloor.ts).
  *
  * Every input is the generated world and its settled sea, so every client finds the same place.
  */

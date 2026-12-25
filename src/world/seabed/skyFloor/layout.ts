@@ -3,8 +3,8 @@
  *
  * A ground plan with the zenith at the centre. A light at compass bearing A and angle z from
  * straight up lies `radius * z / 90 degrees` from the centre stone, in direction A. So every
- * marker lies under its light: a diver at the centre who faces a stone and tilts up finds the
- * world it stands for. The horizon is the ring at `radius`. A world below the horizon waits a
+ * marker lies in its light's direction: the floor is a map read below and checked from the
+ * surface, since the sky cannot be seen from 60 m down. The horizon is the ring at `radius`. A world below the horizon waits a
  * little outside the ring, at the bearing it will rise from.
  *
  * Directions are the sky's own (src/world/sky/skyMath.ts): unit vectors, Y up, +X east, -Z north.

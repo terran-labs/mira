@@ -1,10 +1,10 @@
 /**
  * The whales' sky floor (issue #1089): what is drawn.
  *
- * Three instanced draws at most, one material. The marker stones (one draw) are placed every
+ * Two instanced draws at a time. The marker stones (one draw, a material of their own) are placed every
  * frame from the ephemeris while the camera is near. The fixed coral chart is placed once per
  * world, in a near shape and a far one, switched by distance (discrete levels of detail,
- * docs/PERFORMANCE-STANDARDS.md).
+ * docs/PERFORMANCE-STANDARDS.md), in the reef's own coral material.
  *
  * Everything is opaque, so it is drawn before the water and takes the surface's refraction, tint
  * and depth absorption like the bed it lies on. Nothing here is transparent; a halo added later
@@ -14,16 +14,18 @@
  * "nothing but physics moves a player").
  */
 import * as THREE from 'three/webgpu'
-import { attribute, positionGeometry, renderGroup, uniform, vec3 } from 'three/tsl'
+import { Fn, If, abs, attribute, float, instanceIndex, positionGeometry, renderGroup, smoothstep, uniform, vec3 } from 'three/tsl'
 import { wrapCoord } from '../../../../shared/wrap'
 import { skyFloorDetail, skyFloorDrawn, skyFloorGlow, skyFloorStoneScale } from '../../../../shared/skyFloorParams'
 import { skipInNormalsPrePass } from '../../../core/prePassSkip'
 import { fastNoise3 } from '../../../core/shaderF16'
 import { applyCurve, markStaticCurveTree } from '../../curve'
 import { freezeMatrix } from '../../staticMatrix'
-import { nightBloomNode } from '../../terrain/bioGlow'
+import { createOpaqueStoneMaterial, stoneLook } from '../../terrain/BenthicReef'
+import { bioSwell, nightBloomNode, nightVisNode } from '../../terrain/bioGlow'
+import { useAdaptiveRoughEnvironment } from '../../terrain/vegBlend'
 import { BELOW_HORIZON_SHELF, chartKnobs, mulberry } from './layout'
-import { coralGeometry, stoneGeometry } from './shape'
+import { CORAL_RADIUS, coralGeometry, stoneGeometry } from './shape'
 import type { SkyFloorSite } from './site'
 import { MAX_STONES, stonesAt, type Stone } from './stones'
 
@@ -34,6 +36,11 @@ export const CHART_NEAR = 90, FLOOR_FAR = 360
 const KNOB_CAPACITY = 320
 /** How deep a stone or head sits in the sand, as a share of its height. */
 const SUNK = 0.14
+/**
+ * The light in a stone's cracks. The eye is about seven times less sensitive by day than by night
+ * (the sky's auto exposure), so the light is lifted by day to stay readable through the water.
+ */
+const CRACK = { level: 0.45, dayLift: 1.5 } as const
 
 export interface SkyFloorWorld {
   seed: number
@@ -49,7 +56,9 @@ export class SkyFloor {
   readonly far: THREE.InstancedMesh
   /** The stones as last placed, for anything that wants to stand at one (a carrier, a lesson). */
   readonly placed: Stone[] = []
-  private readonly material: THREE.MeshStandardNodeMaterial
+  private readonly stoneMaterial = this.buildStoneMaterial()
+  /** The reef's own coral: the same shader and pipeline, so the chart compiles nothing new. */
+  private readonly coralMaterial = createOpaqueStoneMaterial({ isPolyp: 1, name: 'benthic-polyp' })
   private readonly stoneTint: THREE.InstancedBufferAttribute
   private site: SkyFloorSite | null = null
   private world: SkyFloorWorld | null = null
@@ -63,11 +72,8 @@ export class SkyFloor {
 
   constructor(parent: THREE.Object3D) {
     this.group.name = 'sky-floor'
-    this.material = this.buildMaterial()
-    const tint = (count: number, usage: THREE.Usage) => new THREE.InstancedBufferAttribute(new Float32Array(count * 4), 4).setUsage(usage)
-    const mesh = (geometry: THREE.BufferGeometry, count: number, name: string, tintAttribute: THREE.InstancedBufferAttribute) => {
-      geometry.setAttribute('floorTint', tintAttribute)
-      const out = new THREE.InstancedMesh(geometry, this.material, count)
+    const mesh = (geometry: THREE.BufferGeometry, material: THREE.Material, count: number, name: string) => {
+      const out = new THREE.InstancedMesh(geometry, material, count)
       out.name = name
       out.count = 0
       out.frustumCulled = false
@@ -77,13 +83,14 @@ export class SkyFloor {
       this.group.add(out)
       return out
     }
-    this.stoneTint = tint(MAX_STONES, THREE.DynamicDrawUsage)
-    this.stones = mesh(stoneGeometry(), MAX_STONES, 'sky-floor-stones', this.stoneTint)
+    this.stoneTint = new THREE.InstancedBufferAttribute(new Float32Array(MAX_STONES * 4), 4).setUsage(THREE.DynamicDrawUsage)
+    const stone = stoneGeometry()
+    stone.setAttribute('floorTint', this.stoneTint)
+    this.stones = mesh(stone, this.stoneMaterial, MAX_STONES, 'sky-floor-stones')
     this.stones.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
-    // The chart's two shapes share one set of matrices and tints.
-    const knobTint = tint(KNOB_CAPACITY, THREE.StaticDrawUsage)
-    this.near = mesh(coralGeometry(false), KNOB_CAPACITY, 'sky-floor-chart-near', knobTint)
-    this.far = mesh(coralGeometry(true), KNOB_CAPACITY, 'sky-floor-chart-far', knobTint)
+    // The chart's two shapes share one set of matrices.
+    this.near = mesh(coralGeometry(false), this.coralMaterial, KNOB_CAPACITY, 'sky-floor-chart-near')
+    this.far = mesh(coralGeometry(true), this.coralMaterial, KNOB_CAPACITY, 'sky-floor-chart-far')
     this.far.instanceMatrix = this.near.instanceMatrix
     this.group.visible = false
     freezeMatrix(this.group)
@@ -91,21 +98,48 @@ export class SkyFloor {
     markStaticCurveTree(this.group)
   }
 
-  private buildMaterial(): THREE.MeshStandardNodeMaterial {
-    const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.84, metalness: 0 })
-    material.name = 'Sky floor'
+  /**
+   * A marker stone: the seabed's weathered stone, paler, with living light in its cracks. The
+   * light is small and local, never the whole surface (docs/ART-STYLE.md, #1056). Everything is
+   * read at the shape's own coordinates, so it turns with the stone as it rolls.
+   */
+  private buildStoneMaterial(): THREE.MeshStandardNodeMaterial {
+    const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.88, metalness: 0.03 })
+    material.name = 'Sky floor stone'
     material.userData.leanFog = 'underwater'
-    const tint: N = attribute('floorTint', 'vec4') // pale colour, glow 0..1
-    const glow = (uniform(1) as N).setGroup(renderGroup).onRenderUpdate(() => Math.max(0, skyFloorGlow.value))
-    // A faint mottle that rides with the stone as it rolls: the shape's own coordinates, not the world's.
-    const mottle = (fastNoise3((positionGeometry as N).mul(3.1).add(tint.xyz.mul(37))) as N).mul(0.5).add(0.5)
-    const colour = tint.xyz.mul(mottle.mul(0.22).add(0.86))
-    material.colorNode = skipInNormalsPrePass(colour, vec3(0.5))
-    // Living glow (docs/ART-STYLE.md): dim and steady, never pulsing together. Not for the night
-    // only: the floor lies on the deep plain where no daylight reaches (site.ts), and its own light
-    // is what a diver finds it by. Brighter after dark with every other glow in the sea.
-    material.emissiveNode = skipInNormalsPrePass(colour.mul(tint.w).mul(glow).mul(nightBloomNode).mul(0.3), vec3(0))
-    applyCurve(material)
+    useAdaptiveRoughEnvironment(material, 0.84)
+    const tint: N = attribute('floorTint', 'vec4') // pale colour, light 0..1
+    const strength = (uniform(1) as N).setGroup(renderGroup).onRenderUpdate(() => Math.max(0, skyFloorGlow.value))
+    const organ: N = (float(instanceIndex) as N).mul(0.6180339887).fract().toVarying('vSkyStone')
+    // Each stone its own piece of the pattern. About metres: a marker is 0.4 to 1.9 across its radius.
+    const at: N = (positionGeometry as N).mul(1.3).add(organ.mul(23))
+    const stone = stoneLook(at, { scale: 1.7, relief: 1.1, bedding: 0, silt: 0.45 })
+    material.colorNode = skipInNormalsPrePass(Fn(() => {
+      const out = vec3(stone.anchor, stone.anchor, stone.anchor).toVar()
+      out.assign(stone.paint(tint.xyz))
+      return out
+    })(), vec3(0.5))
+    material.roughnessNode = skipInNormalsPrePass(stone.roughness, float(1))
+    material.normalNode = stone.normal()
+    material.emissiveNode = skipInNormalsPrePass(Fn(() => {
+      const out = vec3(0).toVar()
+      const level = tint.w.mul(strength).toVar()
+      If(level.greaterThan(0.001), () => {
+        // Cracks lie where a slow noise crosses zero: a bright thread in a soft margin.
+        const off = abs(fastNoise3(at.mul(0.95).add(7.3)) as N).toVar()
+        const thread = float(1).sub(smoothstep(0.012, 0.07, off))
+        const margin = float(1).sub(smoothstep(0, 0.3, off))
+        const lit = thread.add(margin.mul(margin).mul(0.22)).toVar()
+        If(lit.greaterThan(0.001), () => {
+          // Slow, and each stone in its own time: never so low that a risen world looks set.
+          const rise = (bioSwell(organ, at.y.mul(0.5)) as N).mul(0.3).add(0.7)
+          const hour = nightBloomNode.add(float(1).sub(nightVisNode).mul(CRACK.dayLift))
+          out.assign(tint.xyz.mul(lit).mul(level).mul(rise).mul(hour).mul(CRACK.level))
+        })
+      })
+      return out
+    })(), vec3(0))
+    applyCurve(material, 'instance')
     return material
   }
 
@@ -133,24 +167,18 @@ export class SkyFloor {
     const site = this.site!, world = this.world!
     const knobs = chartKnobs(this.radius, world.seed, detail)
     const rand = mulberry(world.seed ^ 0x77c1)
-    const tint = this.near.geometry.getAttribute('floorTint') as THREE.InstancedBufferAttribute
     const n = Math.min(knobs.length, KNOB_CAPACITY)
     for (let i = 0; i < n; i++) {
       const k = knobs[i]
       const y = world.heightAt(site.x + k.x, site.z + k.z)
       this.q.setFromAxisAngle(this.v.set(0, 1, 0), rand() * Math.PI * 2)
       const wide = k.size * (0.9 + rand() * 0.25)
-      this.m.compose(this.v.set(k.x, y - k.size * 0.66 * SUNK, k.z), this.q, this.s.set(wide, k.size, wide * (0.85 + rand() * 0.3)))
+      this.m.compose(this.v.set(k.x, y - k.size * 0.66 * SUNK, k.z), this.q, this.s.set(wide, k.size, wide * (0.85 + rand() * 0.3)).divideScalar(CORAL_RADIUS))
       this.near.setMatrixAt(i, this.m)
-      // Pale coral: bone to a breath of rose or sea green, head by head.
-      const warm = rand(), shade = 0.72 + rand() * 0.14
-      // Each head a little light of its own, none quite alike, so the chart can be read in the dark.
-      tint.setXYZW(i, shade * (1 + 0.04 * warm), shade * (0.97 + 0.03 * (1 - warm)), shade * (0.9 + 0.06 * (1 - warm)), (k.part === 'north' ? 0.3 : 0.1) + rand() * 0.08)
     }
     this.near.count = n
     this.far.count = n
     this.near.instanceMatrix.needsUpdate = true
-    tint.needsUpdate = true
     this.detail = detail
   }
 
@@ -201,6 +229,6 @@ export class SkyFloor {
     this.group.parent?.remove(this.group)
     this.stones.geometry.dispose(); this.near.geometry.dispose(); this.far.geometry.dispose()
     this.stones.dispose(); this.near.dispose(); this.far.dispose()
-    this.material.dispose()
+    this.stoneMaterial.dispose(); this.coralMaterial.dispose()
   }
 }

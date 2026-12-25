@@ -75,13 +75,48 @@ function blob(seed: number, around: number, up: number, squash: number, list: Sw
   return g
 }
 
-/** A marker stone, radius 1: a rounded cobble. About 1,000 triangles. */
+/** A marker stone, radius 1: a rounded cobble with a few worn shoulders. About 1,000 triangles. */
 export function stoneGeometry(): THREE.BufferGeometry {
-  return blob(11, 28, 18, 0.92, swells(11, 5, [1.4, 2.6], 0.13), 0)
+  return blob(11, 28, 18, 0.92, [...swells(11, 5, [1.4, 2.6], 0.15), ...swells(13, 5, [3.4, 5.6], 0.05)], 0)
 }
 
-/** A coral head, radius 1: a low dome of soft lobes on a flat foot. `far` is the distant shape (docs/PERFORMANCE-STANDARDS.md: discrete levels). */
+/** Radius a coral head is built at, metres: the size of a real one, so its polyps are the reef's size (BenthicReef.ts, POLYP_DENSITY). */
+export const CORAL_RADIUS = 0.4
+
+/** Pale coral, linear: the shaded valleys between the lobes and the crests that carry the polyps. */
+const VALLEY = [0.30, 0.27, 0.22] as const, CREST = [0.86, 0.82, 0.72] as const
+
+/**
+ * A coral head, radius CORAL_RADIUS: a low dome of soft lobes on a flat foot. `far` is the distant
+ * shape (docs/PERFORMANCE-STANDARDS.md: discrete levels). It carries what the reef's shared
+ * material reads (createOpaqueStoneMaterial): `color`, `surf` (living glow, bare stone) and `bio`
+ * (foot to crown, round the head, limb, share of the glow that is polyps).
+ */
 export function coralGeometry(far: boolean): THREE.BufferGeometry {
-  const list = [...swells(23, 4, [1.5, 2.5], 0.16), ...swells(29, 7, [5, 8], far ? 0 : 0.11)]
-  return far ? blob(23, 8, 5, 0.66, list, 0.85) : blob(23, 16, 10, 0.66, list, 0.85)
+  const broad = swells(23, 4, [1.5, 2.5], 0.16), lobes = swells(29, 7, [5, 8], 0.13)
+  const g = far ? blob(23, 8, 5, 0.66, broad, 0.85) : blob(23, 20, 12, 0.66, [...broad, ...lobes], 0.85)
+  const position = g.getAttribute('position') as THREE.BufferAttribute
+  const n = position.count
+  const color = new Float32Array(n * 3), surf = new Float32Array(n * 2), bio = new Float32Array(n * 4)
+  const d = new THREE.Vector3()
+  for (let i = 0; i < n; i++) {
+    d.fromBufferAttribute(position, i)
+    d.y /= 0.66
+    d.normalize()
+    // How far out the lobes stand here: 0 in a valley, 1 on a crest. The far shape takes the middle.
+    let out = 0
+    if (!far) for (const s of lobes) out += s.a * Math.sin((d.x * s.wx + d.y * s.wy + d.z * s.wz) * s.f + s.p)
+    const crest = far ? 0.6 : Math.min(1, Math.max(0, 0.5 + out / 0.16))
+    const up = Math.min(1, Math.max(0, (d.y + 1) / 2))
+    for (let c = 0; c < 3; c++) color[i * 3 + c] = VALLEY[c] + (CREST[c] - VALLEY[c]) * crest
+    surf[i * 2] = 0.7 * (0.25 + 0.75 * crest) * (0.35 + 0.65 * up)
+    bio[i * 4] = up
+    bio[i * 4 + 1] = Math.atan2(d.z, d.x) / (2 * Math.PI) + 0.5
+    bio[i * 4 + 3] = 0.6
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(color, 3))
+  g.setAttribute('surf', new THREE.BufferAttribute(surf, 2))
+  g.setAttribute('bio', new THREE.BufferAttribute(bio, 4))
+  g.scale(CORAL_RADIUS, CORAL_RADIUS, CORAL_RADIUS)
+  return g
 }

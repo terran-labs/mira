@@ -1,40 +1,56 @@
 /**
  * Captures of the whales' sky floor (issue #1089) for review. Not a blocking check.
  *
- *   node tools/sky-floor-shots.mjs <url> <out dir> [planet:seed]
+ *   node tools/sky-floor-shots.mjs <url> <out dir> [planet:seed] [desktop,phone,dive]
  *
- * Opens the game at <url> (a server somebody else started), finds the floor the world laid, picks
- * the night hour with the most worlds above the horizon, and takes, at desktop and phone size:
- * the floor from above, a downward and an upward look from one spot over its centre, and the
- * sky from the surface over it. Writes shots.json beside the PNGs with the stones and the sky's
- * own bodies at that moment, so the two can be compared by number as well as by eye.
+ * Opens the game at <url> (a server somebody else started) and finds the floor the world laid.
+ *   desktop, phone  the evening hour with the most worlds well up, and a day hour: the floor from
+ *                   above, from a diver's eye, from its edge, and the sea and the sky from the
+ *                   surface over it. The phone page has a phone's user agent and touch, and the
+ *                   run fails if the game does not take its phone profile.
+ *   dive            a hovercraft at rest on the sea over the floor becomes the submarine by its own
+ *                   key and dives by its own key: the time to the bed, and the driver's view.
+ * Writes shots.json beside the PNGs with the stones, the sky's own bodies and where each falls in
+ * the frame, and compare-<size>.png: the floor from above beside the sky at the same moment, named.
  */
 import { chromium } from 'playwright-core'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 
-const [url = 'http://127.0.0.1:5173/', out = './sky-floor-shots', world = 'archipelago:7'] = process.argv.slice(2)
-const [planet, seed] = world.split(':')
+const [url = 'http://127.0.0.1:5173/', out = './sky-floor-shots', world = 'archipelago:7', partsArg = 'desktop,phone,dive'] = process.argv.slice(2)
+const [planet, seed] = world.split(':'), parts = partsArg.split(',')
+const PHONE_AGENT = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36'
+const SIZES = {
+  desktop: { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 },
+  phone: { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, userAgent: PHONE_AGENT },
+}
 await mkdir(out, { recursive: true })
 // The whole job is bounded: a hung page must not hold a browser slot.
-setTimeout(() => { console.log('sky-floor-shots: deadline reached, giving up'); process.exit(2) }, 20 * 60 * 1000).unref()
+setTimeout(() => { console.log('sky-floor-shots: deadline reached, giving up'); process.exit(2) }, 25 * 60 * 1000).unref()
 
 const ticks = async (page, n) => {
   const from = await page.evaluate(() => window.mira.game.tick)
   await page.waitForFunction(({ from, n }) => window.mira.game.tick >= from + n, { from, n }, { timeout: 180000 })
 }
 
-/** The floor as the game holds it now. Runs in the page. */
-const read = () => {
-  const s = window.mira, site = s.skyFloor.site()
-  // The discs the sky is drawing this frame (Shell keeps the environment for its sky tooltips).
+/** The floor as the game holds it now, and where each stone and light falls in the frame. Runs in the page. */
+const read = async () => {
+  const { localSolarHour } = await import('/src/world/sky/localHour.ts')
+  const s = window.mira, site = s.skyFloor.site(), camera = s.game.camera, V = camera.position.constructor
+  const pixel = v => {
+    const p = v.clone().project(camera)
+    const front = v.clone().sub(camera.position).dot(camera.getWorldDirection(new V())) > 0
+    return front && Math.abs(p.x) <= 1 && Math.abs(p.y) <= 1 ? [Math.round((p.x + 1) / 2 * innerWidth), Math.round((1 - p.y) / 2 * innerHeight)] : null
+  }
   const sky = s.shell?.skyEnvironment?.().celestialBodies ?? []
+  const at = s.skyFloor.floor.group.position
   return {
-    site,
+    site, localHour: +(+localSolarHour.value).toFixed(2), daylight: s.params.get('sun.timeOfDay')?.value,
+    camera: camera.position.toArray().map(v => +v.toFixed(1)),
     sea: s.params.get('world.lavaAltitude')?.value ?? 0,
     radius: s.params.get('water.skyFloorRadius')?.value,
-    stones: s.skyFloor.floor.placed.map(p => ({ id: p.id, kind: p.kind, x: +p.x.toFixed(2), z: +p.z.toFixed(2), radius: +p.radius.toFixed(2), glow: +p.glow.toFixed(2) })),
-    drawn: { stones: s.skyFloor.floor.stones.count, chart: s.skyFloor.floor.near.count, visible: s.skyFloor.floor.group.visible },
-    sky: [...sky].map(b => ({ id: b.id, kind: b.kind, direction: b.direction.map(v => +v.toFixed(4)) })),
+    stones: s.skyFloor.floor.placed.map(p => ({ id: p.id, kind: p.kind, x: +p.x.toFixed(2), z: +p.z.toFixed(2), radius: +p.radius.toFixed(2), glow: +p.glow.toFixed(2), pixel: site && pixel(new V(at.x + p.x, site.y + p.radius, at.z + p.z)) })),
+    drawn: { stones: s.skyFloor.floor.stones.count, chart: s.skyFloor.floor.near.count, near: s.skyFloor.floor.near.visible, visible: s.skyFloor.floor.group.visible },
+    sky: [...sky].map(b => ({ id: b.id, kind: b.kind, direction: b.direction.map(v => +v.toFixed(4)), pixel: pixel(new V(...b.direction).multiplyScalar(1000).add(camera.position)) })),
   }
 }
 
@@ -44,80 +60,174 @@ const pose = ({ from, to, fov, car }) => {
   if (car) s.player.teleport(new V(car.x, s.terrain.heightAt(car.x, car.z) + 1, car.z), 0)
   s.camera.setCinematicPose(new V(from.x, from.y, from.z), new V(to.x, to.y, to.z), fov)
 }
+const setParam = (page, id, value) => page.evaluate(([id, value]) => window.mira.params.set(id, value), [id, value])
+/** Degrees the Sun is below the horizon, from its stone: the shelf outside the ring holds 90 degrees (layout.ts). */
+const sunBelow = (now, R) => { const s = now.stones.find(s => s.kind === 'sun'); return s ? (Math.hypot(s.x, s.z) / R - 1) / 0.22 * 90 : 0 }
 
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
-const report = { world, shots: [] }
-let failed = false
-try {
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 })
-  const errors = []
-  page.on('pageerror', e => errors.push(`pageerror: ${e.message}`))
-  page.on('console', m => { if (m.type() === 'error') errors.push(`console: ${m.text()}`) })
-  await page.goto(`${url}?autoplay=1&vehicle=buggy&planet=${planet}&seed=${seed}&gfx=4&daydream=0&room=skyfloor-${Date.now().toString(36)}`)
+const report = { world, shots: [], dives: [] }
+let failed = false, hours = null
+
+async function open(size, vehicle) {
+  const page = await browser.newPage(SIZES[size])
+  page.faults = []
+  page.on('pageerror', e => page.faults.push(`pageerror: ${e.message}`))
+  page.on('console', m => { if (m.type() === 'error') page.faults.push(`console: ${m.text()}`) })
+  await page.goto(`${url}?autoplay=1&vehicle=${vehicle}&planet=${planet}&seed=${seed}&gfx=${size === 'phone' ? 3 : 4}&daydream=0&room=skyfloor-${size}-${Date.now().toString(36)}`)
   await page.waitForFunction(() => window.mira?.game.tick > 10 && window.mira.shell?.playing && !window.mira.shell.transitioning, null, { timeout: 240000 })
+  const profile = await page.evaluate(async () => (await import('/src/core/quality.ts')).resolvedQualityProfile())
+  if (profile !== (size === 'phone' ? 'mobile' : 'desktop')) throw new Error(`the ${size} page runs the ${profile} profile`)
   await page.evaluate(() => {
     const s = window.mira
-    s.params.set('bots.count', 0); s.params.set('daydream.seconds', 0)
-    s.params.set('sun.dayLength', 0); s.params.set('weather.storminess', 0); s.params.set('weather.cloudCoverage', 0)
+    for (const [id, v] of [['bots.count', 0], ['daydream.seconds', 0], ['gfx.auto', false], ['sun.dayLength', 0], ['weather.storminess', 0], ['weather.cloudCoverage', 0]]) s.params.set(id, v)
     const canvas = document.querySelector('canvas')
     for (const el of document.body.querySelectorAll('*')) if (!el.contains(canvas) && el !== canvas) el.style.visibility = 'hidden'
   })
   await ticks(page, 60)
   const first = await page.evaluate(read)
-  console.log(`site ${JSON.stringify(first.site)} sea ${first.sea} radius ${first.radius}`)
+  console.log(`${size} ${vehicle} profile=${profile} site ${JSON.stringify(first.site)} sea ${first.sea} radius ${first.radius}`)
   if (!first.site) throw new Error('this world laid no sky floor')
-  const { x, z, y } = first.site, sea = first.sea, R = first.radius
-  const car = { x: x + 170, z: z + 40 }
-  // Stand over the floor so it is placed, then find the night hour with the most lights up.
-  await page.evaluate(pose, { from: { x, y: y + 20, z: z + 0.5 }, to: { x, y, z }, fov: 60, car })
-  let best = { hour: 0, lit: -1 }
-  const hours = []
-  for (let hour = 0; hour < 24; hour += 1) {
-    await page.evaluate(h => window.mira.params.set('sun.timeOfDay', h), hour)
-    await ticks(page, 6)
-    const now = await page.evaluate(read)
-    const sun = now.stones.find(s => s.kind === 'sun')
-    const sunDown = sun ? Math.hypot(sun.x, sun.z) > R * 1.06 : false
-    const lit = now.stones.filter(s => s.kind === 'world' && s.glow > 0.9).length
-    hours.push({ hour, lit, sunDown })
-    if (sunDown && lit > best.lit) best = { hour, lit }
-  }
-  console.log(`hours ${JSON.stringify(hours)}`)
-  console.log(`night hour ${best.hour} with ${best.lit} worlds up`)
-  report.hours = hours
-  const noon = hours.filter(h => !h.sunDown).sort((a, b) => b.lit - a.lit)[0]?.hour ?? 12
+  return { page, first }
+}
 
-  const views = [
-    { name: 'above', from: { x, y: y + 24, z: z + 0.5 }, to: { x, y, z }, fov: 78 },
-    { name: 'down', from: { x, y: y + 7, z: z + 4 }, to: { x, y: y + 0.5, z: z - R * 0.45 }, fov: 72 },
-    { name: 'up', from: { x, y: y + 7, z: z + 4 }, to: { x, y: y + 60, z: z + 3.5 }, fov: 100 },
-    { name: 'surface-up', from: { x, y: sea + 1.8, z }, to: { x, y: sea + 60, z: z - 0.5 }, fov: 110 },
-    { name: 'low', from: { x: x + R * 0.9, y: y + 2.2, z: z + R * 0.9 }, to: { x, y: y + 0.8, z }, fov: 60 },
-  ]
-  for (const [label, hour] of [['night', best.hour], ['day', noon]]) {
-    await page.evaluate(h => window.mira.params.set('sun.timeOfDay', h), hour)
-    await ticks(page, 30)
-    for (const size of [{ name: 'desktop', width: 1440, height: 900 }, { name: 'phone', width: 390, height: 844 }]) {
-      await page.setViewportSize({ width: size.width, height: size.height })
-      for (const view of views) {
-        if (label === 'day' && view.name !== 'above' && view.name !== 'low') continue
-        await page.evaluate(pose, { ...view, car })
-        await ticks(page, view === views[0] && size.name === 'desktop' ? 200 : 50)
-        await page.evaluate(pose, { ...view })
-        await ticks(page, 6)
-        const file = `${out}/${label}-${view.name}-${size.name}.png`
-        await page.screenshot({ path: file })
-        const state = await page.evaluate(read)
-        report.shots.push({ file, hour, view: view.name, size: size.name, ...state, errors: errors.splice(0) })
-        console.log(`${file} hour=${hour} stones=${state.drawn.stones} chart=${state.drawn.chart} sky=${state.sky.length} errors=${report.shots.at(-1).errors.length}`)
-        for (const e of report.shots.at(-1).errors) { failed = true; console.log(`  ${e.slice(0, 300)}`) }
+/** The evening with the most worlds well up, and a day hour. Read once, on the first page. */
+async function findHours(page, R) {
+  if (hours) return hours
+  const list = []
+  for (let hour = 0; hour < 24; hour += 0.5) {
+    await setParam(page, 'sun.timeOfDay', hour)
+    await ticks(page, 4)
+    const now = await page.evaluate(read)
+    const up = now.stones.filter(s => s.kind === 'world').map(s => 90 * Math.hypot(s.x, s.z) / R).filter(z => z < 88)
+    list.push({ hour, localHour: now.localHour, sunBelow: +sunBelow(now, R).toFixed(1), up: up.length, high: up.filter(z => z < 60).length })
+  }
+  const night = list.filter(h => h.sunBelow > 12).sort((a, b) => b.high * 2 + b.up - a.high * 2 - a.up)[0]
+  const day = list.filter(h => h.sunBelow < -35).sort((a, b) => a.sunBelow - b.sunBelow)[0]
+  if (!night || !day) throw new Error(`no night or no day found: ${JSON.stringify(list)}`)
+  console.log(`hours ${JSON.stringify(list)}`)
+  console.log(`night ${JSON.stringify(night)} day ${JSON.stringify(day)}`)
+  report.hours = list
+  return hours = { night, day }
+}
+
+async function shoot(page, size, label, name) {
+  const file = `${out}/${label}-${name}-${size}.png`
+  await page.screenshot({ path: file })
+  const state = await page.evaluate(read)
+  const errors = page.faults.splice(0)
+  report.shots.push({ file, size, label, view: name, ...state, errors })
+  console.log(`${file} local=${state.localHour} stones=${state.drawn.stones} chart=${state.drawn.chart} sky=${state.sky.length} errors=${errors.length}`)
+  for (const e of errors) { failed = true; console.log(`  ${e.slice(0, 300)}`) }
+  return state
+}
+
+async function stills(size) {
+  const { page, first } = await open(size, 'buggy')
+  const { x, z, y } = first.site, sea = first.sea, R = first.radius
+  // Parked out of every frame.
+  const car = { x: x + 170, z: z + 40 }
+  await page.evaluate(pose, { from: { x, y: y + 20, z: z + 0.5 }, to: { x, y, z }, fov: 60, car })
+  await ticks(page, 60)
+  const { night, day } = await findHours(page, R)
+  const nearest = first.stones.filter(s => s.kind === 'world').sort((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z))[0]
+  const wide = size === 'phone' ? 100 : 78
+  const views = now => {
+    // A diver beside a marker: the stone's own surface has to hold up at arm's length.
+    const s = now.stones.filter(s => s.kind === 'world' && s.glow > 0.9)[0] ?? nearest
+    const sx = x + s.x, sz = z + s.z
+    return [
+      { name: 'above', from: { x, y: y + 24, z: z + 0.5 }, to: { x, y, z }, fov: wide },
+      { name: 'eye', from: { x, y: y + 7, z: z + 4 }, to: { x, y: y + 0.5, z: z - R * 0.45 }, fov: 72 },
+      { name: 'edge', from: { x: x + R * 0.75, y: y + 5, z: z + R * 0.75 }, to: { x, y: y + 0.5, z }, fov: 64 },
+      { name: 'stone', from: { x: sx + 4.2, y: y + 2.4, z: sz + 2.4 }, to: { x: sx, y: y + 1, z: sz }, fov: 50 },
+      { name: 'boat', from: { x, y: sea + 5, z: z + 9 }, to: { x, y: sea - 20, z: z - 6 }, fov: 70 },
+      // North at the top, as the floor is drawn from above. Clear of a 2.4 m sea.
+      { name: 'sky', from: { x, y: sea + 7, z }, to: { x, y: sea + 107, z: z + 0.5 }, fov: 126 },
+    ]
+  }
+  for (const [label, hour] of [['night', night.hour], ['day', day.hour]]) {
+    await setParam(page, 'sun.timeOfDay', hour)
+    await ticks(page, 260) // The eye settles.
+    for (const view of views(await page.evaluate(read))) {
+      if (label === 'day' && view.name === 'sky') continue
+      await page.evaluate(pose, view)
+      await ticks(page, view.name === 'sky' || view.name === 'boat' ? 260 : 90)
+      await page.evaluate(pose, view)
+      await ticks(page, 6)
+      await shoot(page, size, label, view.name)
+      if (label === 'day' && view.name === 'stone') {
+        // The same stone with its light off: what the light itself adds by day.
+        await setParam(page, 'water.skyFloorGlow', 0)
+        await ticks(page, 10)
+        await shoot(page, size, label, 'stone-unlit')
+        await setParam(page, 'water.skyFloorGlow', 1)
       }
     }
   }
-  const last = report.shots.find(s => s.view === 'above')
-  console.log(`stones ${JSON.stringify(last?.stones)}`)
-  console.log(`sky ${JSON.stringify(last?.sky)}`)
   await page.close()
+  await compare(size)
+}
+
+/** The floor from above beside the sky at the same moment, each light named on both, with a grown whale's length for scale. */
+async function compare(size) {
+  const of = view => report.shots.find(s => s.size === size && s.label === 'night' && s.view === view)
+  const floor = of('above'), sky = of('sky')
+  if (!floor || !sky) return
+  const { width, height } = SIZES[size].viewport
+  const names = { archipelago: 'Tropic (you are here)', swamp: 'Mire', alpine: 'Alpine', desert: 'Desert', volcanic: 'Fire', ice: 'Glacial', ares: 'Mars', moon: 'Moon', sun: 'Sun' }
+  const tag = (p, text) => p ? `<i style="left:${p[0]}px;top:${p[1]}px"></i><b style="left:${Math.min(p[0] + 14, width - 90)}px;top:${p[1] - 9}px">${text}</b>` : ''
+  // 28 m on the bed, from the frame's own scale: the camera is 24 m up and looks straight down.
+  const fov = size === 'phone' ? 100 : 78, metre = height / 2 / Math.tan(fov * Math.PI / 360) / 24
+  const pane = async (shot, title, tags, extra = '') => `<div style="position:relative;width:${width}px;height:${height}px"><img style="width:100%;height:100%" src="data:image/png;base64,${(await readFile(shot.file)).toString('base64')}">${tags}${extra}<h1>${title}</h1></div>`
+  const whale = `<u style="left:${width / 2 - 14 * metre}px;width:${28 * metre}px"></u><b style="left:${width / 2 - 60}px;bottom:14px">28 m, a grown whale</b>`
+  const page = await browser.newPage({ viewport: { width: width * 2 + 8, height } })
+  await page.setContent(`<style>body{margin:0;background:#111;display:flex;gap:8px;font:14px system-ui}b,h1{position:absolute;color:#fff;text-shadow:0 0 4px #000,0 0 2px #000;font-weight:600;white-space:nowrap}h1{left:14px;top:10px;margin:0;font-size:18px}i{position:absolute;width:22px;height:22px;margin:-12px;border:1px solid #fff9;border-radius:50%}u{position:absolute;bottom:38px;height:6px;border:1px solid #fff;border-top:0}</style>`
+    + await pane(floor, 'The floor from above. North up, east right.', floor.stones.map(s => tag(s.pixel, names[s.id] ?? s.id)).join(''), whale)
+    + await pane(sky, 'The sky, same moment. North up, east left.', sky.sky.map(b => tag(b.pixel, names[b.id] ?? b.id)).join('')))
+  await page.screenshot({ path: `${out}/compare-${size}.png` })
+  await page.close()
+}
+
+async function dive() {
+  const { page, first } = await open('desktop', 'hovercraft')
+  const { x, z, y } = first.site, sea = first.sea
+  const { night, day } = await findHours(page, first.radius)
+  const craft = () => page.evaluate(() => { const s = window.mira, p = s.player.object.position, v = s.player.body.linvel(); return { x: +p.x.toFixed(1), y: +p.y.toFixed(1), z: +p.z.toFixed(1), speed: +Math.hypot(v.x, v.y, v.z).toFixed(2), sub: s.player.wingsOpen === true, time: s.game.tick } })
+  for (const [label, hour] of [['day', day.hour], ['night', night.hour]]) {
+    await setParam(page, 'sun.timeOfDay', hour)
+    // Afloat over the floor's south edge, facing north, at rest before the dive.
+    await page.evaluate(([x, y, z]) => { const s = window.mira; s.camera.clearCinematicPose?.(); s.player.teleport(new s.game.camera.position.constructor(x, y, z), 0) }, [x, sea + 1.5, z + 14])
+    await ticks(page, 400)
+    const start = await craft()
+    await shoot(page, 'desktop', label, 'dive-start')
+    await page.keyboard.press('Space')
+    await ticks(page, 30)
+    if (!(await craft()).sub) await page.evaluate(() => { console.log('the hovercraft did not take the key') })
+    await page.keyboard.down('KeyF')
+    const from = (await craft()).time, path = []
+    let half = false, last = null
+    for (let i = 0; i < 240; i++) {
+      await ticks(page, 30)
+      const now = await craft()
+      path.push({ t: +((now.time - from) / 60).toFixed(1), y: now.y, speed: now.speed })
+      if (!half && now.y < y + 26) { half = true; await shoot(page, 'desktop', label, 'dive-26m-up') }
+      if (now.y < y + 4 || (last && now.y < y + 12 && Math.abs(now.y - last.y) < 0.05)) break
+      last = now
+    }
+    await page.keyboard.up('KeyF')
+    await ticks(page, 120)
+    await shoot(page, 'desktop', label, 'dive-arrived')
+    const end = await craft()
+    report.dives.push({ label, start, end, seconds: path.at(-1)?.t, path })
+    console.log(`dive ${label}: start ${JSON.stringify(start)} end ${JSON.stringify(end)} seconds of game time ${path.at(-1)?.t}`)
+    console.log(`  path ${JSON.stringify(path.filter((_, i) => i % 6 === 0))}`)
+    if (!end.sub || end.y > y + 15) { failed = true; console.log('  the dive did not reach the floor') }
+  }
+  await page.close()
+}
+
+try {
+  for (const part of parts) await (part === 'dive' ? dive() : stills(part))
 } catch (e) {
   failed = true
   console.log(`sky-floor-shots failed: ${e?.stack ?? e}`)
