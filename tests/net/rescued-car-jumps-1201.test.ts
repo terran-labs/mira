@@ -4,7 +4,7 @@
  * The bug it catches: the nets for a car that fell out of the world, or whose position broke, did not
  * say they had moved it. Other screens slid their copy the whole way to the pad in a tenth of a
  * second, through any car on the line; in Tag that touch passes "it". A bot that gives up and hops back
- * to a pad did the same, and does it far more often.
+ * to a pad did the same, and does it far more often. So did a car that is given another place while it arrives.
  */
 import * as THREE from 'three/webgpu'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -33,7 +33,7 @@ function client(parts: object) {
   const net = Object.assign(Object.create(NetClient.prototype), {
     clock, stats: {}, botKinds: new Map(), botTimers: new WeakMap(), send: () => {},
     conn: { state: 'open', send: (bytes: Uint8Array) => sent.push(bytes) }, ...parts,
-  }) as { sendState(): void; sendBot(id: number, bot: Vehicle): void; checkBotsStuck(): void }
+  }) as { sendState(): void; sendBot(id: number, bot: Vehicle): void; checkBotsStuck(): void; placeAsCoverLifts(): void; finishArrivalPlacement(): void; sendHeartbeat(): void }
   return { net, clock, last: (): WireState => decodeState(sent.at(-1)!)! }
 }
 
@@ -42,6 +42,60 @@ function sender(v: Vehicle) {
   const { net, clock, last } = client({ ctx: { player: v, terrain: {} } })
   return (t: number): WireState => { clock.t = t; net.sendState(); return { ...last(), id: 2 } }
 }
+
+/** Another player's screen: a parked car halfway along the straight line from where the copy was last seen to its new place. */
+function expectNobodyPushed(sent: readonly WireState[], from: { x: number; z: number }, to: { x: number; z: number }) {
+  const other = harness(), parked = createVehicle(other.game, other.terrain, 'buggy', new THREE.Vector3((from.x + to.x) / 2, 1, (from.z + to.z) / 2))
+  const copy = createVehicle(other.game, other.terrain, 'buggy', new THREE.Vector3(from.x, 1, from.z))
+  parked.isLocal = true; copy.isLocal = false
+  try {
+    other.step(parked, 100)
+    const remote = new RemotePlayer(info, copy), stood = { ...parked.body.translation() }
+    for (const s of sent) remote.push(s, s.t, 20)
+    let nearest = Infinity
+    for (let t = 1; t < 1.4; t += FIXED_DT) {
+      remote.steer(t, 0.1, parked.body.translation(), 40, 0.1)
+      copy.fixedUpdate(FIXED_DT); parked.fixedUpdate(FIXED_DT); other.world.step()
+      copy.postPhysics(FIXED_DT); parked.postPhysics(FIXED_DT)
+      const a = copy.body.translation(), b = parked.body.translation()
+      nearest = Math.min(nearest, Math.hypot(a.x - b.x, a.z - b.z))
+    }
+    const at = copy.body.translation(), after = parked.body.translation()
+    expect(Math.hypot(at.x - to.x, at.z - to.z), 'the copy is at its new place').toBeLessThan(1)
+    expect(nearest, 'and was never beside the parked car').toBeGreaterThan(10)
+    expect(Math.hypot(after.x - stood.x, after.y - stood.y, after.z - stood.z), 'which has not moved').toBeLessThan(0.1)
+  } finally { copy.dispose(); parked.dispose(); other.world.free() }
+}
+
+describe('a car given another place while it arrives', () => {
+  it.each(['as the cover lifts', 'when the others are heard from', 'when they are heard from and the page is paused'] as const)('jumps there on every screen: %s', when => {
+    const own = harness(), car = createVehicle(own.game, own.terrain, 'buggy', new THREE.Vector3(40, 1, 0)), paused = when.endsWith('paused')
+    car.isLocal = true
+    const place = { position: new THREE.Vector3(0, 0, 0), heading: 0, beside: [] }
+    const { net, clock, last } = client({
+      welcomed: true, slot: 0, kind: 'buggy', remotes: new Map(), spotNormal: new THREE.Vector3(), besideStart: [], arrivalSpawnNeeded: false,
+      pendingPadStack: null, heartbeat: { paused }, pauseReason: null,
+      ctx: { player: car, terrain: own.terrain, arrivalStart: () => place },
+    })
+    const seq = car.teleportSeq
+    const state = (t: number): WireState => { clock.t = t; if (paused) net.sendHeartbeat(); else net.sendState(); return { ...last(), id: 2 } }
+    try {
+      const sent = [state(1), state(1.05)]
+      clock.t = 1.1
+      if (when === 'as the cover lifts') { net.placeAsCoverLifts(); sent.push(state(1.1)) } else {
+        Object.assign(net, { pendingPadStack: { pad: place.position, heading: 0, expected: new Set(), seen: new Set(), occupants: [], waited: 0, counted: 0 } })
+        net.finishArrivalPlacement()
+        sent.push({ ...last(), id: 2 })
+      }
+      sent.push(state(1.15), state(1.2))
+      expect(sent.map(s => Boolean(s.teleported)), 'told once').toEqual([false, false, true, false, false])
+      const to = car.body.translation()
+      expect(Math.hypot(to.x, to.z), 'the car was moved').toBeLessThan(5)
+      expect(car.teleportSeq, "the player's own camera is left alone").toBe(seq)
+      expectNobodyPushed(sent, { x: 40, z: 0 }, to)
+    } finally { car.dispose(); own.world.free() }
+  })
+})
 
 describe('a car put back by a safety net', () => {
   it.each(['its own net', 'the bounds guard'] as const)('counts as a jump: %s', net => {
@@ -73,28 +127,8 @@ describe('a car put back by a safety net', () => {
     own.step(car)
     const pad = car.body.translation()
     sent.push(state(1.1), state(1.15), state(1.2))
-    // Another player's screen: a parked car halfway along the straight line to the pad. The copy last
-    // seen on the ground 40 m off, so the line runs along the ground.
-    const other = harness(), parked = createVehicle(other.game, other.terrain, 'buggy', new THREE.Vector3((40 + pad.x) / 2, 1, pad.z / 2))
-    const copy = createVehicle(other.game, other.terrain, 'buggy', new THREE.Vector3(40, 1, 0))
-    parked.isLocal = true; copy.isLocal = false
-    try {
-      other.step(parked, 100)
-      const remote = new RemotePlayer(info, copy), stood = { ...parked.body.translation() }
-      for (const s of sent) remote.push(s, s.t, 20)
-      let nearest = Infinity
-      for (let t = 1; t < 1.4; t += FIXED_DT) {
-        remote.steer(t, 0.1, parked.body.translation(), 40, 0.1)
-        copy.fixedUpdate(FIXED_DT); parked.fixedUpdate(FIXED_DT); other.world.step()
-        copy.postPhysics(FIXED_DT); parked.postPhysics(FIXED_DT)
-        const a = copy.body.translation(), b = parked.body.translation()
-        nearest = Math.min(nearest, Math.hypot(a.x - b.x, a.z - b.z))
-      }
-      const at = copy.body.translation(), after = parked.body.translation()
-      expect(Math.hypot(at.x - pad.x, at.z - pad.z), 'the copy is at the pad').toBeLessThan(1)
-      expect(nearest, 'and was never beside the parked car').toBeGreaterThan(10)
-      expect(Math.hypot(after.x - stood.x, after.y - stood.y, after.z - stood.z), 'which has not moved').toBeLessThan(0.1)
-    } finally { car.dispose(); own.world.free(); copy.dispose(); parked.dispose(); other.world.free() }
+    // The copy last seen on the ground 40 m off, so the line runs along the ground.
+    try { expectNobodyPushed(sent, { x: 40, z: 0 }, pad) } finally { car.dispose(); own.world.free() }
   })
 
   it.each(['its own hop', 'the hop of a bot nobody manages', 'the lift out of lava'] as const)('and so does a stuck bot: %s', how => {
