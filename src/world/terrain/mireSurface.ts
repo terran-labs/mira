@@ -16,13 +16,13 @@
  * placed by noise the ground already has.
  *
  * Cost on the bare shore near the camera: one loop over nine cells for the plates and pits, one loop
- * of three turns for the stems (one hash a turn), and twelve sines or cosines. Beyond
+ * of three turns for the stems (one hash a turn), and fourteen sines or cosines. Beyond
  * `MIRE_SURFACE.reach`, or where plates are finer than a pixel: neither loop. On every other world:
  * the caller's uniform test.
  *
- * No library noise is read here. A phone's driver writes a helper out again at every call, and the
- * ground's shader is the last thing an entry waits for, so each pattern is one short loop whose
- * length is a uniform (no compiler can write it out nine times) over a hash of a few operations.
+ * No library noise is read here: the ground's shader is the last thing an entry waits for on a
+ * phone, and a phone's driver writes a helper out again at every call. Each pattern is one short
+ * search over a hash of a few operations, written as a loop or turn by turn (MIRE_SURFACE_BUILD).
  */
 import { Fn, If, Loop, abs, array, cos, float, floor, fract, max, min, mix, renderGroup, select, sin, smoothstep, step, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import { MIRE_MUD_DROWNED } from './mireZones'
@@ -38,8 +38,8 @@ export const MIRE_SURFACE = {
   plates: 4.3,
   /** Heights over the water (m) of the drift line of stems, bottom and top. */
   drift: [0.78, 1.02],
-  /** Stems: the cells to the metre of the first of the three grids they lie on (one stem to a cell, so 10 to 20 cm long), and the pixel footprints (m) between which single stems fade out. */
-  stem: 2.6, stemFade: [0.004, 0.012],
+  /** Stems: the cells to the metre of the first of the three grids they lie on (one stem to a cell, so 10 to 30 cm long), and the pixel footprints (m) between which single stems fade out. */
+  stem: 2.2, stemFade: [0.004, 0.012],
   /**
    * Plates fall into groups of a few. The seams between groups are the main cracks, which so join
    * into a net; inside a group this share of the seams stay hairlines and the rest open a little.
@@ -52,17 +52,25 @@ export const MIRE_SURFACE = {
   /** How far the place is bent before the plates are read, in plates, slowly and quickly: no seam runs straight. */
   wander: [0.11, 0.035],
   /** The share of the wet mud's sites that hold a pit. */
-  pits: 0.38,
+  pits: 0.22,
   /** Ripples to the metre on wet mud. */
   ripple: 9,
   /** Relief, in the ground's height units (material.ts multiplies by terrain.relief). */
-  crackDepth: 0.085, curl: 0.034, pitDepth: 0.04, rippleHeight: 0.011, stemHeight: 0.02,
+  crackDepth: 0.085, curl: 0.034, pitDepth: 0.04, rippleHeight: 0.008, stemHeight: 0.02,
   /** A water film's roughness: a mirror for the sky, broken by the ground's own grain. */
   filmRoughness: 0.055,
 } as const
 
 /** Dead reed stems and leaf litter, and the scum the water leaves. Linear albedo, low in colour so neither glows in a headlight. */
-export const MIRE_LITTER = 0x9a9072, MIRE_SCUM = 0x8c8c6e
+export const MIRE_LITTER = 0xaaa07c, MIRE_SCUM = 0x8c8c6e
+
+/**
+ * How the two searches below are written into the shader: as loops whose length is a uniform, or
+ * written out turn by turn. Fewer written out operations did not make a phone compile #819's ground
+ * any faster, so which of the two a phone compiles quicker is for the phone to say: build the ground
+ * both ways and time them there. Read when the ground's material is built.
+ */
+export const MIRE_SURFACE_BUILD = { loops: true }
 
 const turns = new Map<number, GroundNode>()
 /** A loop's length as a uniform, so the loop stays a loop in the compiled shader. */
@@ -86,20 +94,19 @@ const cellHash = (cell: GroundNode): GroundNode => {
 
 /**
  * The three nearest of the points scattered one to a unit cell, and what lies between them. `near`
- * is the squared distance from `uv` to the nearest; `seam` the distance (in cells) to the line
- * halfway between the nearest two, which is the seam between two plates; `corner` the distance to
- * the point where the three plates meet. `a`, `b` and `c` are the three points, nearest first:
- * each is vec4(the way to it, its own number 0 to 1, its group's number). One loop over the nine
- * cells round `uv`; call it once, inside a shader function.
+ * is the squared distance from `uv` to the nearest. `seam` and `seam3` are the distances (in cells)
+ * to the lines halfway between the nearest point and the second and third: the nearer of the two is
+ * the plate's edge. `corner` is the distance to the point where the three plates meet, and `sure`
+ * how much farther the fourth point is than the third (in squared distance): near 0 the third is
+ * about to change, and nothing may hang on which it is. `a`, `b` and `c` are the three points,
+ * nearest first: each is vec4(the way to it, its own number 0 to 1, its group's number). One loop
+ * over the nine cells round `uv`; call it once, inside a shader function.
  */
-function nearestThree(uv: GroundNode): Record<'near' | 'seam' | 'corner' | 'a' | 'b' | 'c', GroundNode> {
+function nearestThree(uv: GroundNode): Record<'near' | 'seam' | 'seam3' | 'corner' | 'sure' | 'a' | 'b' | 'c', GroundNode> {
   const home: GroundNode = floor(uv).toVar(), within: GroundNode = uv.sub(home).toVar()
   const a: GroundNode = vec4(8, 8, 0, 0).toVar(), b: GroundNode = vec4(8, 8, 0, 0).toVar(), c: GroundNode = vec4(8, 8, 0, 0).toVar()
-  const da: GroundNode = float(128).toVar(), db: GroundNode = float(128).toVar(), dc: GroundNode = float(128).toVar()
-  Loop({ start: 0, end: turnsOf(9), type: 'int', condition: '<', name: 'mireCell' } as never, ({ mireCell }: GroundNode) => {
-    const k: GroundNode = float(mireCell).toVar()
-    const row: GroundNode = floor(k.add(0.5).mul(1 / 3)).toVar()
-    const cell: GroundNode = vec2(k.sub(row.mul(3)).sub(1), row.sub(1)).toVar()
+  const da: GroundNode = float(128).toVar(), db: GroundNode = float(128).toVar(), dc: GroundNode = float(128).toVar(), dd: GroundNode = float(128).toVar()
+  const visit = (cell: GroundNode): void => {
     const own: GroundNode = cellHash(home.add(cell)).toVar()
     const to: GroundNode = cell.add(own).sub(within).toVar()
     const d: GroundNode = to.dot(to).toVar()
@@ -108,22 +115,34 @@ function nearestThree(uv: GroundNode): Record<'near' | 'seam' | 'corner' | 'a' |
     const coarse: GroundNode = floor(home.add(cell).add(own.yx.mul(MIRE_SURFACE.groupPush)).mul(1 / MIRE_SURFACE.group))
     const site: GroundNode = vec4(to, own.x, coarse.dot(vec2(0.37, 0.61))).toVar()
     If(d.lessThan(da), () => {
-      c.assign(b); dc.assign(db); b.assign(a); db.assign(da); a.assign(site); da.assign(d)
+      dd.assign(dc); c.assign(b); dc.assign(db); b.assign(a); db.assign(da); a.assign(site); da.assign(d)
     }).ElseIf(d.lessThan(db), () => {
-      c.assign(b); dc.assign(db); b.assign(site); db.assign(d)
+      dd.assign(dc); c.assign(b); dc.assign(db); b.assign(site); db.assign(d)
     }).ElseIf(d.lessThan(dc), () => {
-      c.assign(site); dc.assign(d)
+      dd.assign(dc); c.assign(site); dc.assign(d)
+    }).ElseIf(d.lessThan(dd), () => {
+      dd.assign(d)
     })
-  })
-  const span: GroundNode = b.xy.sub(a.xy).toVar()
-  const seam = a.xy.add(b.xy).dot(span).div(max(span.length(), 1e-4).mul(2))
+  }
+  if (MIRE_SURFACE_BUILD.loops) {
+    Loop({ start: 0, end: turnsOf(9), type: 'int', condition: '<', name: 'mireCell' } as never, ({ mireCell }: GroundNode) => {
+      const k: GroundNode = float(mireCell).toVar()
+      const row: GroundNode = floor(k.add(0.5).mul(1 / 3)).toVar()
+      visit(vec2(k.sub(row.mul(3)).sub(1), row.sub(1)).toVar())
+    })
+  } else for (let row = -1; row <= 1; row++) for (let col = -1; col <= 1; col++) visit(vec2(col, row))
+  // The distance to the line halfway between the nearest point and another.
+  const halfway = (other: GroundNode): GroundNode => {
+    const span: GroundNode = other.xy.sub(a.xy).toVar()
+    return a.xy.add(other.xy).dot(span).div(max(span.length(), 1e-4).mul(2))
+  }
   // The corner is as far from each of the three points as from the others.
   const turn: GroundNode = a.x.mul(b.y.sub(c.y)).add(b.x.mul(c.y.sub(a.y))).add(c.x.mul(a.y.sub(b.y))).mul(2).toVar()
   const corner = vec2(
     da.mul(b.y.sub(c.y)).add(db.mul(c.y.sub(a.y))).add(dc.mul(a.y.sub(b.y))),
     da.mul(c.x.sub(b.x)).add(db.mul(a.x.sub(c.x))).add(dc.mul(b.x.sub(a.x))),
   ).div(select(abs(turn).lessThan(1e-4), float(1e-4), turn)).length()
-  return { near: da, seam, corner, a, b, c }
+  return { near: da, seam: halfway(b), seam3: halfway(c), corner, sure: dd.sub(dc), a, b, c }
 }
 
 /** How far the seam between two of those points opens, 0 to 1: a main crack between two groups, a hairline or a small crack inside one. */
@@ -143,12 +162,10 @@ const STEM_WAYS = [[0.914, 0.407, 3.7, 11.3], [-0.292, 0.956, 47.1, 5.9], [0.616
  * turns and one hash a turn; call it once, inside a shader function.
  */
 function stemsLaid(at: GroundNode, share: GroundNode, foot: GroundNode): GroundNode {
-  const ways: GroundNode = array(STEM_WAYS.map((w) => vec4(w[0], w[1], w[2], w[3]))).toConst()
   const out: GroundNode = vec3(0).toVar()
-  Loop({ start: 0, end: turnsOf(STEM_WAYS.length), type: 'int', condition: '<', name: 'mireStem' } as never, ({ mireStem }: GroundNode) => {
-    const way: GroundNode = ways.element(mireStem).toConst()
-    // Each grid is a little finer than the last, so no two line up.
-    const scale: GroundNode = float(mireStem).mul(0.65).add(MIRE_SURFACE.stem).toVar()
+  // Each grid is a little finer than the last, so no two line up.
+  const finer = 0.65
+  const visit = (way: GroundNode, scale: GroundNode): void => {
     const st: GroundNode = vec2(at.x.mul(way.x).add(at.y.mul(way.y)), at.y.mul(way.x).sub(at.x.mul(way.y))).mul(scale).add(way.zw).toVar()
     const home: GroundNode = floor(st).toVar()
     const h: GroundNode = cellHash(home).toVar()
@@ -157,20 +174,28 @@ function stemsLaid(at: GroundNode, share: GroundNode, foot: GroundNode): GroundN
     const c: GroundNode = st.sub(home).sub(0.5).sub(r.sub(0.5).mul(0.3)).toVar()
     const heading: GroundNode = h.x.mul(6.2832).toVar()
     const way2: GroundNode = vec2(cos(heading), sin(heading)).toVar()
-    const half: GroundNode = h.y.mul(0.17).add(0.16).toVar()
+    // From a scrap to a whole leaf: most are short.
+    const half: GroundNode = h.y.mul(h.y).mul(0.26).add(0.07).toVar()
     const along: GroundNode = c.dot(way2).div(half).toVar()
-    const bend = r.x.sub(0.5).mul(0.22).mul(along.mul(along).sub(1)).mul(half)
+    // Most lie nearly straight and a few are bowed.
+    const bend = r.x.sub(0.5).mul(abs(r.x.sub(0.5))).mul(1.6).mul(along.mul(along).sub(1)).mul(half)
     const across: GroundNode = c.y.mul(way2.x).sub(c.x.mul(way2.y)).add(bend).toVar()
     const leafy: GroundNode = step(0.72, r.y).toVar()
-    // Half its width in cells: 8 mm of stem or 2 cm of leaf, narrowing to its ends.
-    const wide: GroundNode = max(mix(0.0125, 0.03, leafy).mul(scale).mul(1 / 3).mul(float(1).sub(mix(0.35, 0.85, leafy).mul(along).mul(along))), 1e-5).toVar()
+    // Half its width in cells: about 8 mm of stem or 2 cm of leaf, each its own, narrowing to its ends.
+    const wide: GroundNode = max(mix(0.0125, 0.03, leafy).mul(fract(r.x.mul(7.7)).mul(0.8).add(0.6)).mul(scale).mul(1 / 3).mul(float(1).sub(mix(0.35, 0.85, leafy).mul(along).mul(along))), 1e-5).toVar()
     const off: GroundNode = abs(across).div(wide).toVar()
     const filled = step(fract(r.x.mul(3.3).add(r.y)), share).mul(step(abs(along), 1))
     // Its edge is never sharper than a pixel.
     const body: GroundNode = float(1).sub(smoothstep(0.55, foot.mul(scale).div(wide).add(1), off)).mul(filled).toVar()
     const back: GroundNode = max(float(1).sub(off.mul(off)), 0)
     If(body.greaterThan(out.x), () => { out.assign(vec3(body, back.mul(body), r.y)) })
-  })
+  }
+  if (MIRE_SURFACE_BUILD.loops) {
+    const ways: GroundNode = array(STEM_WAYS.map((w) => vec4(w[0], w[1], w[2], w[3]))).toConst()
+    Loop({ start: 0, end: turnsOf(STEM_WAYS.length), type: 'int', condition: '<', name: 'mireStem' } as never, ({ mireStem }: GroundNode) => {
+      visit(ways.element(mireStem).toConst(), float(mireStem).mul(finer).add(MIRE_SURFACE.stem).toVar())
+    })
+  } else STEM_WAYS.forEach((w, turn) => visit(vec4(w[0], w[1], w[2], w[3]), float(MIRE_SURFACE.stem + turn * finer)))
   return out
 }
 
@@ -243,7 +268,8 @@ export function mireSurfaceNode(o: MireSurfaceInputs): GroundNode {
         const tone = dry.sub(0.55).mul(0.3).mul(z.x).sub(smoothstep(0.1, 0.6, fine.negate()).mul(soft).mul(0.14)).toVar()
         // What the near detail adds to the tone: none of it shows through a film of water.
         const marks = float(0).toVar()
-        const litter = strewn.mul(0.2).toVar()
+        // From far off the drift line is a pale, patchy band of chaff.
+        const litter = strewn.mul(0.5).mul(smoothstep(-0.7, 0.5, fine.add(mid.mul(0.6)))).toVar()
 
         const near = float(1).sub(smoothstep(S.reach * 0.65, S.reach, o.dist)).mul(o.amount).toVar()
         const cellPixel = foot.mul(S.plates).toVar()
@@ -258,46 +284,64 @@ export function mireSurfaceNode(o: MireSurfaceInputs): GroundNode {
             sin(flat2.x.mul(2.3).sub(mid.mul(7))).mul(S.wander[0]).add(sin(flat2.x.mul(8.3).sub(flat2.y.mul(4.3))).mul(S.wander[1])),
           )).toVar()
           const sites = nearestThree(uv)
-          const seam: GroundNode = sites.seam.toVar(), nearest: GroundNode = sites.near.toVar()
+          const nearest: GroundNode = sites.near.toVar()
           const cracked = smoothstep(0.1, 0.55, dry).toVar()
+          const own = fract(sites.a.z.mul(9.7)).toVar()
+          // The plate's edge is the nearer of its seams with the two nearest plates.
+          const seam2: GroundNode = sites.seam.toVar(), seam3: GroundNode = sites.seam3.toVar()
+          const seam: GroundNode = min(seam2, seam3).toVar()
           // Toward the corner where three plates meet, a seam narrows to the wider of the two seams
           // it meets there: a crack keeps its width only where another as wide carries on, and
-          // otherwise dies away to a point.
-          const whole: GroundNode = seamOpens(sites.a, sites.b).toVar()
-          const met = min(whole, max(seamOpens(sites.a, sites.c), seamOpens(sites.b, sites.c)))
-          const open = mix(met, whole, smoothstep(0, S.taper, sites.corner)).toVar()
+          // otherwise dies away to a point. Where the third plate is about to change, no narrowing.
+          const settled: GroundNode = smoothstep(0, 0.12, sites.sure).toVar()
+          const clear: GroundNode = float(1).sub(float(1).sub(smoothstep(0, S.taper, sites.corner)).mul(settled)).toVar()
+          const open2: GroundNode = seamOpens(sites.a, sites.b).toVar(), open3: GroundNode = seamOpens(sites.a, sites.c).toVar(), open23: GroundNode = seamOpens(sites.b, sites.c).toVar()
+          // The width passes from one seam's to the other's over a few centimetres, so nothing
+          // jumps where the second nearest plate changes.
+          const open: GroundNode = mix(
+            mix(min(open3, max(open2, open23)), open3, clear),
+            mix(min(open2, max(open3, open23)), open2, clear),
+            smoothstep(-0.06, 0.06, seam3.sub(seam2)),
+          ).toVar()
+          // Farther off the lips go first, then the small cracks, then the relief of the main
+          // cracks, whose dark lines are left: far mud is smooth plates, not noise. A lip dies
+          // before a corner, and most plates barely curl: the driest do.
+          const lipSeen = float(1).sub(smoothstep(0.02, 0.07, cellPixel)).mul(mix(1, smoothstep(0.08, 0.3, sites.corner), settled))
+          const curls: GroundNode = smoothstep(0.7, 1.15, dry.add(own.sub(0.5).mul(0.8))).mul(0.88).add(0.12).mul(lipSeen).toVar()
+          const smallSeen = mix(float(1).sub(smoothstep(0.05, 0.13, cellPixel)), 1, smoothstep(0.5, 0.8, open))
+          const reliefSeen = float(1).sub(smoothstep(0.06, 0.16, cellPixel))
           const wide = open.mul(open).mul(S.crackWidth).add(0.008).mul(dry.mul(0.6).add(0.6)).toVar()
           // A crack finer than a pixel is drawn a pixel wide and that much fainter.
           const crack = float(1).sub(smoothstep(wide.mul(0.35), wide.add(cellPixel.mul(1.4)), seam))
-            .mul(cracked).mul(smoothstep(0, 0.2, open).mul(0.55).add(0.45)).mul(wide.div(wide.add(cellPixel))).toVar()
+            .mul(cracked).mul(smoothstep(0, 0.2, open).mul(0.55).add(0.45)).mul(wide.div(wide.add(cellPixel))).mul(smallSeen).toVar()
           // A plate dishes: its edge curls up toward an open crack, with a raised rim at the lip.
-          const curl = float(1).sub(smoothstep(0.03, 0.3, seam)).mul(cracked).mul(float(1).sub(crack)).mul(open.mul(0.75).add(0.25)).toVar()
-          const rim = smoothstep(wide, wide.add(0.025), seam).mul(float(1).sub(smoothstep(wide.add(0.025), wide.add(0.14), seam))).mul(open).mul(open).mul(cracked).toVar()
+          const curl = float(1).sub(smoothstep(0.03, 0.3, seam)).mul(cracked).mul(float(1).sub(crack)).mul(open.mul(0.75).add(0.25)).mul(curls).toVar()
+          const rim = smoothstep(wide, wide.add(0.025), seam).mul(float(1).sub(smoothstep(wide.add(0.025), wide.add(0.14), seam))).mul(open).mul(open).mul(cracked).mul(curls).toVar()
           // Each plate its own tone; each pit its own size, most of them small.
-          const own = fract(sites.a.z.mul(9.7)).toVar()
           const reach2 = own.mul(own).mul(own).mul(0.075).add(0.006).toVar()
-          const holed = step(1 - S.pits, sites.a.z).mul(soft).toVar()
+          // A pit is gone before it is finer than a pixel.
+          const holed = step(1 - S.pits, sites.a.z).mul(soft).mul(float(1).sub(smoothstep(0.4, 2.5, cellPixel.mul(cellPixel).div(reach2)))).toVar()
           const pit = float(1).sub(smoothstep(reach2.mul(0.45), reach2, nearest)).mul(holed).toVar()
           const lip = smoothstep(reach2, reach2.mul(1.3), nearest).mul(float(1).sub(smoothstep(reach2.mul(1.3), reach2.mul(2.6), nearest))).mul(holed)
-          height.addAssign(curl.add(rim.mul(0.7)).mul(S.curl).sub(crack.mul(open.mul(0.6).add(0.4)).mul(S.crackDepth)).sub(pit.mul(S.pitDepth)).add(lip.mul(S.pitDepth * 0.3)).mul(plates))
+          height.addAssign(curl.add(rim.mul(0.7)).mul(S.curl).sub(crack.mul(open.mul(0.6).add(0.4)).mul(reliefSeen).mul(S.crackDepth)).sub(pit.mul(S.pitDepth)).add(lip.mul(S.pitDepth * 0.15)).mul(plates))
           marks.addAssign(curl.mul(0.2).add(rim.mul(0.1)).sub(crack.mul(0.62)).sub(pit.mul(0.42)).add(own.sub(0.5).mul(0.14).mul(cracked)).mul(plates))
 
           // Ripples on the high spots of the wet mud (the hollows hold the film): two trains of
-          // them a few degrees apart, so they fork and die out, pushed about by the sites.
+          // them a few degrees apart, so they fork and die out, and both meander.
           const rippled = float(1).sub(smoothstep(0.25, 0.75, foot.mul(S.ripple * 1.6))).mul(near).mul(soft).mul(smoothstep(0.1, 0.5, fine)).toVar()
-          const wobble = nearest.mul(3)
+          const wobble = nearest.mul(3).add(sin(flat2.y.mul(1.3).add(flat2.x.mul(0.7))).mul(2.2)).add(sin(flat2.x.mul(2.1).sub(flat2.y.mul(1.7))).mul(1.3)).toVar()
           const wave = sin(q.x.mul(S.ripple * 5.1).add(q.y.mul(S.ripple * 3.6)).add(fine.mul(6.5)).add(mid.mul(21)).add(wobble))
             .add(sin(q.x.mul(S.ripple * 6.6).add(q.y.mul(S.ripple * 2.3)).sub(fine.mul(4)).add(mid.mul(9)).sub(wobble.mul(0.6)))).mul(0.5).toVar()
           height.addAssign(wave.mul(S.rippleHeight).mul(rippled))
-          marks.addAssign(wave.mul(0.04).mul(rippled))
+          marks.addAssign(wave.mul(0.03).mul(rippled))
         })
 
         // Single dead stems and leaves, where one is wider than a pixel.
         const stems: GroundNode = float(1).sub(smoothstep(S.stemFade[0], S.stemFade[1], foot)).mul(near).toVar()
         If(stems.greaterThan(0.002).and(strewn.greaterThan(0.004)), () => {
           const read: GroundNode = stemsLaid(q.add(vec2(fine, mid).mul(0.05)), mix(0.1, 0.95, strewn), foot).toVar()
-          // Some are bleached and some are rotting.
-          litter.assign(mix(litter, read.x.mul(read.z.mul(0.45).add(0.55)), stems))
+          // Some are bleached and some are rotting; the chaff between them is thinner than it looked from far off.
+          litter.assign(mix(litter, max(read.x.mul(read.z.mul(0.45).add(0.55)), litter.mul(0.6)), stems))
           height.addAssign(read.y.mul(S.stemHeight).mul(stems))
         })
 
