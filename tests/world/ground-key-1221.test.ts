@@ -8,6 +8,9 @@
  * Every ordered pair of planets is flown, there and back, on a phone's level 2 and a desktop's level 3. Where a fresh
  * ground has another shader the key must change; where it has the same one the key must not, or the same shader is built
  * twice. The key must also depend only on the planet, not on the one before it.
+ *
+ * A lava world wears its ground photographs only where the device grants the textures for them (#926), so both sizes are
+ * flown twice: on a device that grants the default 16, and on one that grants all the ground can use.
  */
 import { afterAll, describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
@@ -15,7 +18,7 @@ import { texture } from 'three/tsl'
 import { params } from '../../shared/params'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { presetFor, qualityLevel, qualityProfile, type QualityLevel } from '../../src/core/quality'
-import { BASELINE_SAMPLED_TEXTURES, noteGrantedSampledTextures } from '../../src/core/textureBudget'
+import { BASELINE_SAMPLED_TEXTURES, GROUND_SAMPLED_TEXTURES, noteGrantedSampledTextures } from '../../src/core/textureBudget'
 import { ClipmapField } from '../../src/world/terrain/clipmapField'
 import { type GroundNode, createTerrainMaterial, inlandWaterFor } from '../../src/world/terrain/material'
 import { createEnvironment } from '../../src/world/Environment'
@@ -30,8 +33,10 @@ import type { Game } from '../../src/core/Game'
 import type { Terrain } from '../../src/world/Terrain'
 
 const saved = params.snapshot('all')
-afterAll(() => { params.applySnapshot(saved) })
-noteGrantedSampledTextures({ backend: { isWebGPUBackend: true, device: { limits: { maxSampledTexturesPerShaderStage: BASELINE_SAMPLED_TEXTURES } } } })
+const grant = (textures: number): void => {
+  noteGrantedSampledTextures({ backend: { isWebGPUBackend: true, device: { limits: { maxSampledTexturesPerShaderStage: textures } } } })
+}
+afterAll(() => { params.applySnapshot(saved); grant(BASELINE_SAMPLED_TEXTURES) })
 
 type Ground = ReturnType<typeof createTerrainMaterial>
 const ids = PLANETS.map((p) => p.id)
@@ -62,7 +67,11 @@ const canon = (s: string): string => {
 }
 
 describe('the ground after a flight (#1221)', () => {
-  it.each([['phone', 1, 2], ['desktop', 2, 3]] as [string, 1 | 2, QualityLevel][])('is drawn with the new planet\'s shader: %s', (_size, prof, level) => {
+  it.each([
+    ['phone', 1, 2, BASELINE_SAMPLED_TEXTURES], ['desktop', 2, 3, BASELINE_SAMPLED_TEXTURES],
+    ['phone', 1, 2, GROUND_SAMPLED_TEXTURES], ['desktop', 2, 3, GROUND_SAMPLED_TEXTURES],
+  ] as [string, 1 | 2, QualityLevel, number][])('is drawn with the new planet\'s shader: %s, profile %i, level %i, %i textures granted', (_size, prof, level, granted) => {
+    grant(granted)
     params.set(qualityProfile.def.id, prof); params.set(qualityLevel.def.id, level)
     for (const [id, v] of Object.entries(presetFor(level))) params.set(id, v)
     enter(ids[0])
@@ -91,6 +100,7 @@ describe('the ground after a flight (#1221)', () => {
         try { land(g, id); return [id, { text: text(g), key: key(g) }] } finally { g.dispose() }
       }))
       expect(new Set([...fresh.values()].map((f) => f.text)).size, 'planets have grounds of their own').toBeGreaterThan(3)
+      expect(fresh.get('volcanic')!.key.includes(':volcanic'), 'the lava world wears its photographs where they fit').toBe(granted >= GROUND_SAMPLED_TEXTURES)
       const keepsOldShader: string[] = [], buildsTwice: string[] = [], dependsOnLast: string[] = []
       for (const from of ids) {
         const g = make()
