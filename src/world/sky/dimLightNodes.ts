@@ -54,8 +54,10 @@ export const dimReflectance = (rgb: N): N => dot(rgb, WEIGHTS).mul(dimGainOf(rgb
  * The night minimum's share on a steep face, by its light and paint: nightFormOnFace (skyAccessParams.ts). `paint` is
  * the luminance the rule leaves of its colour, `light` its nightFaceLight.
  */
-export const nightFaceForm = (paint: N, light: N): N =>
-  paint.div(dimU.y).mul(light.add(NIGHT_RELIEF_LEAST)).div(nightGroundLightU.add(NIGHT_RELIEF_LEAST)).min(NIGHT_FORM_MAX).mul(1 - CAVE_MIN_EDGE).add(CAVE_MIN_EDGE)
+export const nightFaceForm = (paint: N, light: N): N => {
+  const shown = paint.mul(light.add(NIGHT_RELIEF_LEAST)).toVar(), level = dimU.y.mul(nightGroundLightU.add(NIGHT_RELIEF_LEAST))
+  return shown.div(shown.add(level.mul(NIGHT_FORM_MAX - 1))).mul(NIGHT_FORM_MAX * (1 - CAVE_MIN_EDGE)).add(CAVE_MIN_EDGE)
+}
 
 const gains = new WeakMap<NodeBuilder, N>()
 /** The light's multiplier for the surface being shaded, worked out once per shader. */

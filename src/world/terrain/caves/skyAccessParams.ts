@@ -88,7 +88,9 @@ export const nightFaceShape = defineParam({
   id: 'light.nightFaceShape', label: 'Cliffs and boulders at night: how much of their light and shade the minimum keeps', group: 'Light', scope: 'client',
   default: 1, min: 0, max: 1, step: 0.05,
 })
-/** The most a steep face counts as lit, as a multiple of the world's ground lying level under the same night. */
+/**
+ * The most a steep face counts as lit, as a multiple of the world's ground lying level under the same night. It is
+ * approached and never reached: a hard stop left pale rock on Obsidian's black ground one flat tone. */
 export const NIGHT_FORM_MAX = 1.5
 /**
  * The reflectance (luminance) over which the relief rises from none to all of it: dark humus to pale turf.
@@ -166,10 +168,11 @@ export function nightLightOnFace(up: number, toKey: number, sky: number, bounce:
  * The minimum on a steep face as a share of the facing-on minimum (#1156), in place of the eye's angle: CAVE_MIN_EDGE,
  * which shows as the setting, where neither light nor paint reaches, and more the more the night shows of the face.
  * `shown` is what the night's own light shows of it, as a multiple of the world's ground lying level. It rises with
- * the light and with paler paint alike, so ledges and strata keep their order.
+ * the light and with paler paint alike, so ledges and strata keep their order. As lit as level ground counts as 1.
  */
 export function nightFormOnFace(shown: number): number {
-  return CAVE_MIN_EDGE + (1 - CAVE_MIN_EDGE) * Math.min(NIGHT_FORM_MAX, Math.max(0, shown))
+  const s = Math.max(0, shown)
+  return CAVE_MIN_EDGE + (1 - CAVE_MIN_EDGE) * NIGHT_FORM_MAX * s / (s + NIGHT_FORM_MAX - 1)
 }
 
 /** Cool tint of the minimum (about unit luminance): moonlit rather than warm, so it never reads as a lamp. */

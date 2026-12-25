@@ -15,7 +15,8 @@ import type { GroundNode } from '../material'
  * its light and dark instead of becoming one flat sheet. Paler ground never comes out
  * darker than darker ground on the same slope, and the extra falls as starlight does, so
  * hills and rock keep their shape. On a cliff the minimum follows the night's light and the rock's paint in place
- * of the eye's angle (nightFaceForm, #1156), so strata show and it never flattens into a cut-out. The same arithmetic as nightMinimumShare (skyAccessParams.ts).
+ * of the eye's angle (nightFaceForm, #1156), so strata show and it never flattens into a cut-out. The same arithmetic as
+ * nightMinimumShare and nightFormOnFace (skyAccessParams.ts).
  * Plants call this too, so a blade takes the minimum of the ground it stands on. Nothing
  * runs by day: the radiance is 0.
  * A material that adds this itself sets `userData.ownNightMinimum`, or the sky light
