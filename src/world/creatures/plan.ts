@@ -254,7 +254,13 @@ const unit = (a: number, b: number, seed: number) => hash2(a, b, seed) / 4294967
 /** Walkable ground round a group's home. Opaque outside this file. */
 export type CreatureGrid = Grid
 interface Grid {
-  n: number; cell: number; x0: number; z0: number
+  n: number; cell: number
+  /**
+   * Keep the world x and z together in a separate array for each map. In Node 24.18,
+   * planning the bears sometimes changed the Yeti map's corner and cut off the route
+   * to camp (#1144). We have not reproduced this in a browser.
+   */
+  corner: Float64Array
   /** Metres to the nearest blocked cell, 0 when blocked. */
   clearance: Float32Array
   /** Metres to the nearest cell under water. */
@@ -332,13 +338,14 @@ export function buildGrid(world: CreatureWorld, spec: GroupSpec): Grid {
   }
   chamfer(clearance, n, cell)
   chamfer(shore, n, cell)
-  return spec.contour ? { n, cell, x0, z0, clearance, shore, height, contour: spec.contour, even: (path, half) => even(world, spec, path, half) } : { n, cell, x0, z0, clearance, shore }
+  const corner = Float64Array.of(x0, z0)
+  return spec.contour ? { n, cell, corner, clearance, shore, height, contour: spec.contour, even: (path, half) => even(world, spec, path, half) } : { n, cell, corner, clearance, shore }
 }
 
-const cellX = (g: Grid, k: number) => g.x0 + (k % g.n + .5) * g.cell
-const cellZ = (g: Grid, k: number) => g.z0 + (Math.floor(k / g.n) + .5) * g.cell
+const cellX = (g: Grid, k: number) => g.corner[0] + (k % g.n + .5) * g.cell
+const cellZ = (g: Grid, k: number) => g.corner[1] + (Math.floor(k / g.n) + .5) * g.cell
 function cellAt(g: Grid, x: number, z: number): number {
-  const i = Math.floor((x - g.x0) / g.cell), j = Math.floor((z - g.z0) / g.cell)
+  const i = Math.floor((x - g.corner[0]) / g.cell), j = Math.floor((z - g.corner[1]) / g.cell)
   return i < 0 || j < 0 || i >= g.n || j >= g.n ? -1 : j * g.n + i
 }
 function clearanceAt(g: Grid, x: number, z: number): number {
