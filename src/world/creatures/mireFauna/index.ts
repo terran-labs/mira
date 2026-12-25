@@ -3,6 +3,7 @@ import { faunaDetail, faunaRange, faunaShield, faunaShieldBounce } from '../../.
 import { nearestImage, wrapDelta } from '../../../../shared/wrap'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
+import { orTakenBack, type SliceStep } from '../../../core/sliced'
 import { markStaticCurveTree } from '../../curve'
 import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../../disturbance'
 import { deflectVehicle, worldPeople, worldVehicles } from '../../people'
@@ -22,7 +23,7 @@ import type { WorldFaunaContext } from '../worldFauna'
 import { FaunaBatch, shieldBetween } from '../worldFauna/batch'
 import { materials, randomStream } from '../worldFauna/sculpt'
 import { frogSkin } from './skin'
-import { CAPYBARA_SIZE, planMire, type MirePlan } from './bank'
+import { CAPYBARA_SIZE, planMireSteps, type MirePlan } from './bank'
 import { capybara, CAPYBARA_SCALE, capybaraPlace, chorus, frog, heron, interest, ROUND, type Moment } from './motion'
 
 /** How tall the grown capybara without a passenger stands, metres: measured on the drawn animal, 25 December 2026. */
@@ -39,11 +40,12 @@ export interface MireFamily {
   whereabouts?(animal: string, t: number): Whereabouts | undefined
 }
 
-function create(ctx: WorldFaunaContext): MireFamily {
+function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<SliceStep, MireFamily> {
   const {data,game,sampler} = ctx
   const {scene,camera} = game
-  const plan = planMire(ctx)
+  const plan = yield* planMireSteps(ctx)
   if (!plan) return { roots:[],triangles:[],update() {},dispose() {} }
+  yield
 
   const mobile = resolvedQualityProfile() === 'mobile'
   const batch = new FaunaBatch()
@@ -52,18 +54,28 @@ function create(ctx: WorldFaunaContext): MireFamily {
   const top = new Group()
   top.name = 'Mire wildlife'
   scene.add(top)
-  const family = [0,1,2].map(i => capybara(coat,plan,i))
-  const birds = [0,1].map(i => heron(coat,plan,i,family[1]))
   const skin = frogSkin(mobile)
   const frogBatch = new FaunaBatch()
+  // Until `dispose` can take it all back.
+  made.drop = () => {
+    frogBatch.dispose()
+    batch.dispose()
+    top.removeFromParent()
+    retire(top)
+    skin.dispose()
+    palette.dispose()
+  }
+  const family: ReturnType<typeof capybara>[] = [], birds: ReturnType<typeof heron>[] = [], frogs: ReturnType<typeof frog>[] = []
+  for (const i of [0,1,2]) { family.push(capybara(coat,plan,i)); yield }
+  for (const i of [0,1]) { birds.push(heron(coat,plan,i,family[1])); yield }
   const frogCoat = { ...coat, batch:frogBatch, palette:skin }
-  const frogs = plan.frogs.flatMap(plant => [0,1,2].map(i => frogBatch.alike(frog,() => frog(frogCoat,plant,i))))
+  for (const plant of plan.frogs) for (const i of [0,1,2]) { frogs.push(frogBatch.alike(frog,() => frog(frogCoat,plant,i))); yield }
   const animals = [...family,...birds,...frogs]
   const roots = animals.map(a => a.root)
   top.add(...roots)
   for (const { root } of family) root.userData.onLegs = true
-  batch.build(top,palette.fur,palette.polished,!mobile,(x,z) => sampler.heightAt(x,z))
-  frogBatch.build(top,skin.fur,palette.polished,!mobile)
+  yield* batch.buildSteps(top,palette.fur,palette.polished,!mobile,(x,z) => sampler.heightAt(x,z))
+  yield* frogBatch.buildSteps(top,skin.fur,palette.polished,!mobile)
   const triangles = batch.triangles.map((n,i) => n+frogBatch.triangles[i])
   markStaticCurveTree(top)
 
@@ -72,7 +84,7 @@ function create(ctx: WorldFaunaContext): MireFamily {
     ground:(x,z) => sampler.heightAt(x,z),
   }
   // Fit once in local space. The host always moves before its passenger.
-  const residents = animals.map((animal,i) => {
+  const fitted = (animal: typeof animals[number], i: number) => {
     const {root} = animal
     const small = i >= family.length+birds.length
     const at = (t: number) => () => {
@@ -95,7 +107,9 @@ function create(ctx: WorldFaunaContext): MireFamily {
       kind:small ? 'mire-frog' : i<family.length ? 'mire-capybara' : 'mire-heron',
       visual:undefined as CreatureShieldVisual | undefined, pulse:0, distance:0,
     }
-  })
+  }
+  const residents: ReturnType<typeof fitted>[] = []
+  for (const [i,animal] of animals.entries()) { residents.push(fitted(animal,i)); yield }
   const pool = [new CreatureShieldVisual(scene)]
   pool[0].resetForPool()
   let warming = false, disposed = false
@@ -266,6 +280,9 @@ function create(ctx: WorldFaunaContext): MireFamily {
   top.userData.fauna = handle
   return handle
 }
+
+/** A piece at a time (#866). */
+const create = (ctx: WorldFaunaContext) => orTakenBack(made => build(made,ctx))
 
 export const MIRE_CAST = {
   id:'mire-cast',

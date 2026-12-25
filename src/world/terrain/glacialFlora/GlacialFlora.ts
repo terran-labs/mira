@@ -4,6 +4,8 @@ import type { System } from '../../../core/Game'
 import type { RAPIER } from '../../../core/physics'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { viewState } from '../../../core/renderOptions'
+import { retire } from '../../../core/retire'
+import type { SliceStep } from '../../../core/sliced'
 import { applyCurve } from '../../curve'
 import { shadowQuality } from '../../sky/skyParams'
 import {
@@ -18,7 +20,7 @@ import type { HeightSampler } from '../sampler'
 import { usePlantIrradiance } from '../vegBlend'
 import { createGlacialFloraAtlas, type GlacialAtlasResult } from './glacialAtlas'
 import { createGlacialFloraMaterial } from './glacialMaterial'
-import { isGlacialWorld, planGlacialFlora, type PlacedGlacialPlant } from './glacialPlacement'
+import { glacialFloraPlanSteps, isGlacialWorld, planGlacialFlora, type PlacedGlacialPlant } from './glacialPlacement'
 import { BRISTLECONE_TRUNK } from './plantFootprints'
 import { species, buildGlacialVariants, type BuiltGlacialVariant } from './glacialSpecies'
 
@@ -184,6 +186,11 @@ export class GlacialFlora implements System {
     return this.planned ??= planGlacialFlora(this.sampler)
   }
 
+  /** `plan`, made a few rows at a time (#866). */
+  *planSteps(): Generator<SliceStep, readonly PlacedGlacialPlant[]> {
+    return this.planned ??= yield* glacialFloraPlanSteps(this.sampler)
+  }
+
   get sharedMaterial(): THREE.MeshStandardNodeMaterial | null {
     return this.skin?.material ?? null
   }
@@ -216,12 +223,12 @@ export class GlacialFlora implements System {
     this.tilts = []
     for (const mesh of this.warmList) {
       mesh.removeFromParent()
-      mesh.dispose()
+      retire(mesh)
     }
     this.warmList.length = 0
     this.warmGeo?.dispose()
     this.warmGeo = null
-    for (const mesh of this.group.children) (mesh as THREE.InstancedMesh).dispose()
+    retire(...this.group.children)
     this.group.clear()
     this.batches.length = this.order.length = 0
     this.cells.clear()
