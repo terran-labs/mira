@@ -72,6 +72,8 @@ const ALSO: readonly (readonly [RegExp, string])[] = [
   [/\bfox/, 'vixen cub'], [/\bwol[fv]/, 'dog howl pack'], [/\botter/, 'weasel'], [/\bbeaver/, 'lodge dam'],
   [/\b(cottontail|rabbit|hare)/, 'rabbit bunny hare'], [/\bchipmunk/, 'squirrel'], [/\bjerboa/, 'mouse rodent hopping'],
   [/\bprairie dog/, 'gopher marmot meerkat burrow'], [/\bcapybara/, 'rodent guinea pig'], [/\bfrog/, 'toad amphibian'],
+  [/\bchime/, 'glass singer bell song obsidian'],
+  [/\bwaft/, 'mushroom gardener mycelium spore cap'],
   [/\b(eagle|hawk|falcon|peregrine|osprey)/, 'bird raptor eagle hawk falcon flying wing'], [/\bowl/, 'bird raptor wing'],
   [/\braven/, 'bird crow flock wing'], [/\b(heron|flamingo)/, 'bird wader crane stork wing'],
   [/\b(booby|boobies|tern|gull|puffin|albatross|frigatebird|tropicbird|pelican)/, 'bird seabird seagull flock wing'],

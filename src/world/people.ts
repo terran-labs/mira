@@ -15,6 +15,10 @@ export interface WorldPerson {
   vz?: number
   /** Approximate horizontal envelope radius of the vehicle (m), including an active Zorb. */
   radius?: number
+  /** A driver, Daydream or a bot asking to steer or pull away, even from rest. */
+  driving?: boolean
+  /** Solid chassis for close contact. A vehicle in a Zorb keeps its spherical shield instead. */
+  chassis?: import('@dimforge/rapier3d-compat').RigidBody
   /** Radius of its solid hull seen from above (`Vehicle.hullPlanRadius`), or of an open Zorb round it (m). */
   hull?: number
   /** The way its vehicle faces, radians about +Y with 0 facing -Z (a spawn heading), when known. */

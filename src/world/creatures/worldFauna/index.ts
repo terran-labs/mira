@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu'
 import type { Game } from '../../../core/Game'
+import type { RAPIER } from '../../../core/physics'
 import type { GroundPatch } from '../../terrain/groundPatch'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
@@ -25,6 +26,7 @@ import type { TerrainData } from '../../terrain/generate'
 import type { Grottos } from '../../terrain/Grottos'
 import type { TerrainMaterial } from '../../terrain/material'
 import type { HeightSampler } from '../../terrain/sampler'
+import type { LeadPlan } from '../../terrain/seaLeads'
 import type { WorldPlant } from '../plantClearance'
 import { sierraBasinFrame } from '../../terrain/glacialBasinFrame'
 import { alpineRevision } from '../../terrain/settings'
@@ -253,6 +255,8 @@ export interface WorldFaunaHandle {
   whereabouts?(animal: string, t: number): Whereabouts | undefined
   /** Resolved freshwater lake habitat anchors (lodge, sunken logs, otter/turtle/loon zones). */
   freshwater?: ResolvedFreshwaterHabitat
+  /** Fixed structures in a settlement follow the same world image as vehicles. */
+  syncColliders?(player: RAPIER.RigidBody, movers: readonly RAPIER.RigidBody[]): void
 }
 
 export interface WorldFaunaContext {
@@ -271,6 +275,8 @@ export interface WorldFaunaContext {
   garden?: Pick<Grottos, 'layout' | 'tend' | 'lantern'> & Partial<Pick<Grottos, 'plantGarden'>>
   /** All planned plants before any client chooses what to draw. */
   plants?: readonly WorldPlant[]
+  /** The open leads in a frozen sea (#892), planned before the animals. */
+  leads?: LeadPlan | null
   /** The terrain's own look, for what an animal builds out of the ground. Labs and tests have none. */
   look?: TerrainMaterial
   /** Small ground effects can follow the visible triangles instead of the collider. */

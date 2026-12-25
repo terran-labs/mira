@@ -11,6 +11,7 @@ import { markStaticCurveTree } from '../../curve'
 import { worldPeople, worldVehicles } from '../../people'
 import { dayNow } from '../../sky/dayCycle'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
+import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
 import type { CastFamily } from '../cast'
 import type { Whereabouts } from '../meet'
@@ -83,6 +84,13 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
   const unregister = registerWildlifeSource(visit => {
     if (present()) visit(liveX,floor+1.5,liveZ,CHIME_RADIUS,5.4,'fire-chime','Chime',true,CHIME_NOTICE)
   })
+  const mark: WildlifeMark = { kind: 'chime', x, z }
+  const unmark = registerWildlifeMarkSource(emit => {
+    if (!present()) return
+    mark.x = liveX
+    mark.z = liveZ
+    emit(mark)
+  })
   let last = NaN, room = NaN, disposed = false, audible = false
   function update(seconds: number) {
     if (disposed || !Number.isFinite(seconds)) return
@@ -136,6 +144,7 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
     disposed = true
     hooks.voice?.(site,undefined)
     unregister()
+    unmark()
     guard.dispose()
     game.remove(precompile)
     unregisterAcrossWater(object)

@@ -12,6 +12,7 @@ import {
 import { WhaleSharkMarks } from './whaleSharkMarks'
 import { WildlifeMarks } from './wildlifeMarks'
 import { MapCutaways } from './mapCutaways'
+import { MapOpenWater } from './mapOpenWater'
 
 import { guideColor, guideHue } from '../world/guide/params'
 
@@ -458,6 +459,7 @@ export class Minimap {
   private readonly sharkMarks = new WhaleSharkMarks()
   private readonly wildlifeMarks = new WildlifeMarks()
   private readonly cutaways = new MapCutaways()
+  private readonly openWater = new MapOpenWater()
   private readonly sharkPlace: MarkPlace = { x: 0, y: 0, distance: 0, bearing: 0, blend: 0 }
   private readonly wildlifePlace: MarkPlace = { x: 0, y: 0, distance: 0, bearing: 0, blend: 0 }
   // Build wildlife silhouettes once with the map, before play.
@@ -480,15 +482,30 @@ export class Minimap {
     'L-5.6 4.2 L-3.7 .8 L-2.6 -3.3 L-4.6 -1.7 L-7 2.5 Q-10 4 -9 .9 L-6.3 -4.1 Q-3.6 -7 .2 -7Z')
   private readonly bearHead = typeof Path2D === 'undefined' ? null : new Path2D(
     'M-5.2 -3.6 A2.3 2.3 0 1 1 -1.8 -5.4 Q0 -6.0 1.8 -5.4 A2.3 2.3 0 1 1 5.2 -3.6 Q6.8 -.8 5.6 2.6 Q4.0 6.2 0 6.8 Q-4.0 6.2 -5.6 2.6 Q-6.8 -.8 -5.2 -3.6Z')
+  // A seal lounging on the ice, seen from the side: round head lifted, plump body, hind flippers (#863).
+  private readonly seal = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M6.6 -2.4 A2.2 2 0 1 0 2.8 -1.2 Q1 -.4 -1.8 0 Q-5 .6 -6.4 2 L-8.4 1 L-7.8 3 L-8.6 4.6 L-6.2 3.6 Q-2 4.8 2.8 3.6 Q5.6 2.6 6.2 .2 Q7.2 -.8 6.6 -2.4Z')
   // A capybara standing, seen from the side: blunt square muzzle, small ear, barrel body, short legs (#863).
   private readonly capybara = typeof Path2D === 'undefined' ? null : new Path2D(
     'M-7.6 -.6 Q-7 -3.2 -3 -3.4 L3 -3.6 L3.6 -4.8 L4.8 -4.6 L5 -3.6 Q7.8 -3.4 8.2 -1.6 L8.2 .4 Q7 1.6 5 1.6 L4.6 5 L3 5 L2.8 2.6 L-3.2 2.8 L-3.4 5 L-5 5 L-5.4 2.6 Q-7.8 2 -7.6 -.6Z')
+  // Chime in profile. The crest sweeps back to the flared mouth of the horn.
+  private readonly chime = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M-8 8 C0 6 -5 -2 1 -4.8 Q-4 -5 -7 -3.8 Q-8.8 -5 -7.5 -9.4 Q-3.5 -7 2.3 -7 Q5 -7 6 -4.6 ' +
+    'Q12 -1.2 5.4 -2 C-.1 -3 3 11 -8 9Z M5 -4.6 A1.1 1.1 0 1 0 2.8 -4.6 A1.1 1.1 0 1 0 5 -4.6Z')
+  // Waft bellflower with a ruff above the eyes and a flared hem.
+  private readonly waft = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M-1.95 -6 Q-3.9 -6.9 -4.3 -9 Q-2.3 -8.2 -1.4 -8.8 Q0 -10.3 1.4 -8.8 Q2.3 -8.2 4.3 -9 Q3.9 -6.9 1.95 -6 ' +
+    'C6 -4.4 4.6 1 7.2 3.6 Q8.7 5.7 5 5 Q1.8 4.3 1 5.4 Q-.6 6.7 -2.5 5.4 Q-3.4 4.5 -5 5 Q-8.7 5.7 -7.2 3.6 ' +
+    'C-4.6 1 -6 -4.4 -1.95 -6Z M-.5 -1.7 A1.67 1.4 0 1 0 -3.84 -1.7 A1.67 1.4 0 1 0 -.5 -1.7Z ' +
+    'M1.4 -1.6 A1.43 1.3 0 1 0 4.26 -1.6 A1.43 1.3 0 1 0 1.4 -1.6Z')
   // Yeti (#1012): a tall shaggy head, a tuft on the crown and at each cheek, round a bare face.
   private readonly yetiHead = typeof Path2D === 'undefined' ? null : new Path2D(
     'M0 -8.2 Q1.2 -6.9 2.6 -6.6 Q5.6 -5.6 5.9 -2.2 Q7.6 -.4 6.2 1.6 Q6.6 4.2 4.2 5.4 Q2.4 7.4 0 7.0 ' +
     'Q-2.4 7.4 -4.2 5.4 Q-6.6 4.2 -6.2 1.6 Q-7.6 -.4 -5.9 -2.2 Q-5.6 -5.6 -2.6 -6.6 Q-1.2 -6.9 0 -8.2Z')
   private readonly yetiFace = typeof Path2D === 'undefined' ? null : new Path2D(
-    'M0 -3.4 Q3.6 -3.6 3.8 -.2 Q3.6 3.6 0 4.0 Q-3.6 3.6 -3.8 -.2 Q-3.6 -3.6 0 -3.4Z')
+    'M0 -4 Q3.6 -4 3.8 -.2 Q3.6 3.6 0 4 Q-3.6 3.6 -3.8 -.2 Q-3.6 -4 0 -4Z')
+  private readonly yetiEyes = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M-3.1 -1 A1.05 1.2 0 1 0 -1 -1 A1.05 1.2 0 1 0 -3.1 -1Z M1 -1 A1.05 1.2 0 1 0 3.1 -1 A1.05 1.2 0 1 0 1 -1Z')
   /** Which form people and you are drawn in. 'dart' ships; 'kite' is the alternative shown to the owner. */
   static markStyle: 'dart' | 'kite' = 'dart'
   readonly element = document.createElement('aside')
@@ -863,6 +880,8 @@ export class Minimap {
     ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, this.marks.width, this.marks.height)
     ctx.setTransform(k, 0, 0, k, UNITS * 0.5 * k, UNITS * 0.5 * k)
     if (!this.marksStyled) { ctx.lineJoin = 'miter'; ctx.lineCap = 'butt'; this.marksStyled = true }
+    // Open water first, under the cave cutaways and every mark; same centre as the ground picture.
+    this.openWater.draw(ctx, this.terrain, cx, cz, size, this.turn, UNITS, RIM, this.width)
     this.cutaways.draw(ctx, cx, cz, size, this.turn, UNITS, RIM)
     const unitsPerMetre = UNITS / size, rimDistance = RIM_UNITS * (size * (1 / UNITS)), farthest = size * Math.SQRT1_2
     const halfSize = size * 0.5
@@ -919,7 +938,7 @@ export class Minimap {
       const at = placeMark(dx * cosT - dz * sinT, dx * sinT + dz * cosT, unitsPerMetre, 0, this.sharkPlace)
       if (at.distance <= rimDistance) this.drawShark(ctx, at, m)
     }
-    // World-agnostic large wildlife marks (Alpine deer today; future bears, elk, etc.).
+    // Animals and peoples share the Wildlife switch.
     // Never emits rim edge arrows; fades out smoothly before the rim ring.
     this.wildlifeMarks.update(size, mapWildlife.value)
     const rimFadeBand = HANDOVER * (size * (1 / UNITS))
@@ -1429,8 +1448,21 @@ export class Minimap {
       ctx.restore()
       return
     }
+    if (kind === 'seal') {
+      if (this.seal) {
+        const scale = .9 * m
+        ctx.scale(scale, scale)
+        ctx.strokeStyle = 'rgba(14, 22, 34, .86)'
+        ctx.lineWidth = 2.2
+        ctx.stroke(this.seal)
+        ctx.fillStyle = '#d6dee8'
+        ctx.fill(this.seal)
+      }
+      ctx.restore()
+      return
+    }
     if (kind === 'yeti') {
-      if (this.yetiHead && this.yetiFace) {
+      if (this.yetiHead && this.yetiFace && this.yetiEyes) {
         const scale = .95 * m
         ctx.scale(scale, scale)
         // Pale fur with a dark outline that holds against snow, and the bare slate face inside it.
@@ -1441,6 +1473,21 @@ export class Minimap {
         ctx.fill(this.yetiHead)
         ctx.fillStyle = '#56657a'
         ctx.fill(this.yetiFace)
+        ctx.fillStyle = '#141c28'
+        ctx.fill(this.yetiEyes)
+      }
+      ctx.restore()
+      return
+    }
+    if (kind === 'chime' || kind === 'waft') {
+      const icon = kind === 'chime' ? this.chime : this.waft
+      if (icon) {
+        ctx.scale(m, m)
+        ctx.strokeStyle = 'rgba(20, 28, 40, .9)'
+        ctx.lineWidth = 2.4
+        ctx.stroke(icon)
+        ctx.fillStyle = kind === 'chime' ? '#ffce68' : '#dff0c0'
+        ctx.fill(icon)
       }
       ctx.restore()
       return

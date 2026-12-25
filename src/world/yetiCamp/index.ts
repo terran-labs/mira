@@ -87,7 +87,8 @@ export function createYetiCamp({ data, sampler, game, drawnGround }: WorldFaunaC
     const distance = Math.hypot(x - eye.x, hearth.y - eye.y, z - eye.z)
     const reach = faunaRange.value
     const campMargin = (mobile ? 450 : 800) * reach - distance
-    const visible = residentsOn.value > 0 && reach > 0 && campMargin > 0
+    // Keep obstacles visible to approaching drivers without extending the song's range.
+    const visible = residentsOn.value > 0 && (distance < 120 || campMargin > 0)
     if (!visible) {
       hideGathering(frame)
       if (camp.visible) {
@@ -136,7 +137,7 @@ export function createYetiCamp({ data, sampler, game, drawnGround }: WorldFaunaC
     }
     const one = family.residents.yeti[cue.speaker]
     const talking = one && !one.trip && !one.pose.moving &&
-      atFire(plan, cue.speaker, one.pose.x, one.pose.z) && family.mouth(cue.speaker, mouth)
+      atFire(plan, cue.speaker, one.pose.x, one.pose.z, one.spareSeat) && family.mouth(cue.speaker, mouth)
     emit(cue, talking ? mouth : null, weight)
   }
 
