@@ -98,8 +98,9 @@ export function yetiMotion(rig: CreatureRig, b: YetiSkeleton, build: BipedBuild)
     const watching = smooth(Math.max(snow, Math.abs(meet)), 0, .28)
     b.gaze.position.y = -.028 - .009 * snow
     const blink = (1-watching)*smooth(cos(t*1.07+.31*sin(.63*t)), .988, .9998)
-    b.lids.position.x = .25 - .057 * (1 - blink)
-    b.lids.rotation.z = -1.61 * blink - .16 * huddle * (1 - blink)
+    b.lids.position.y = b.gaze.position.y
+    b.lids.position.z = b.gaze.position.z
+    b.lids.rotation.z = b.lidArc * (1 - blink) * (1 - .13 * huddle)
     const opening = clamp(cue?.voiceOpen ?? 0, 0, 1)
     b.jaw.rotation.z = .075*v.alert-.055*play*(.5+.5*sin(t*2.9))-.009*(1+breath) - .22 * opening
     for (const [i, limb] of b.arms.entries()) {
