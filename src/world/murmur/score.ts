@@ -22,8 +22,12 @@ export const T_ARROW = 26
 /** Seconds into a turn the birds begin to peel away into loose flight. */
 export const T_RELEASE = 38
 
-/** A visitor within this many metres of the flock's home is greeted. */
-export const REACH = 600
+/**
+ * A visitor within this many metres of the flock's home is greeted, and it stays with them, drawing,
+ * for most of that way: a buggy driving straight out covers 20 metres a second. Under half the
+ * world's width, so nobody in reach is ever seen from both sides of the wrap.
+ */
+export const REACH = 1000
 /** A driver's eye rides about this far behind their vehicle and above it, metres. */
 export const EYE_BACK = 8, EYE_UP = 3
 /**
@@ -222,11 +226,11 @@ export function murmurFrame(
   const p = near[((turn % n) + n) % n]
   const before = near[(((turn - 1) % n) + n) % n]
   out.subject = p.id
-  // The flock comes out to meet a visitor over the outer half of its reach, and draws only
-  // once it has arrived. Both follow the visitor's distance, so nothing switches.
-  const come = 1 - smooth(REACH * 0.5, REACH, Math.hypot(p.x - home.x, p.z - home.z))
+  // The flock comes out to meet a visitor over the outer part of its reach, and draws only
+  // once it has nearly arrived. Both follow the visitor's distance, so nothing switches.
+  const come = 1 - smooth(REACH * 0.6, REACH, Math.hypot(p.x - home.x, p.z - home.z))
   out.come = come
-  out.near = smooth(0.9, 1, come)
+  out.near = smooth(0.7, 0.95, come)
   out.arrow = o.target ? 1 : 0
 
   const at = stationOf(home, p, turn, o, p.view.scale, RISE_DRAWN)
