@@ -11,7 +11,7 @@ import { params, worldSeed } from '../../shared/params'
 import { ALPINE_RIVER_BANKS_VERSION } from '../../shared/worldLinkVersion'
 import { applyPlanet, applyWorldLink, currentPlanet, encodeWorld } from '../../src/world/planets'
 import { generateTerrain } from '../../src/world/terrain/generate'
-import { sealSeam } from '../../src/world/terrain/sampler'
+import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 
 /** Links as players shared them on v26.12.2307. */
@@ -60,6 +60,14 @@ it('keeps the old Glacial ground after visiting and sharing a new cave village',
     applyWorldLink(old)
     const settings = currentTerrainSettings()
     expect(settings.yetiCavern).toBe(0)
+    // A vehicle parked by the old fire and a vehicle inside the original
+    // tunnel must still have the same ground under their wheels (#827).
+    const terrain = generateTerrain(worldSeed.value, settings)
+    const ground = new HeightSampler(terrain)
+    expect(ground.heightAt(668.7820474281351, 701.6026154869882)).toBeCloseTo(18.16467163, 5)
+    expect(ground.heightAt(-534, -198)).toBeCloseTo(8.57996702, 5)
+    expect(ground.heightAt(-502, -200)).toBeCloseTo(11.67053986, 5)
+    expect(terrain.caverns?.some(c => c.yetiSanctuary)).toBe(false)
     expect(encodeWorld()).toBe('ice.526290')
     applyWorldLink(fresh)
     expect(currentTerrainSettings().yetiCavern).toBe(1)

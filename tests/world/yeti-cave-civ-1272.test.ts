@@ -52,7 +52,7 @@ function buildGlacial(seed: number) {
 }
 
 describe('Glacial cave-dwelling Yeti civilization (#1272)', () => {
-  it.each([526290, 1, 7, 44, 58, 91, 200, 373048])('anchors Yetis to the largest Glacial cave opening with grand hall and natural rock chimney on seed %i', seed => {
+  it.each([526290, 1, 7, 25, 44, 58, 64, 91, 200, 373048])('anchors Yetis to the largest Glacial cave opening with grand hall and natural rock chimney on seed %i', seed => {
     const { data, sampler } = buildGlacial(seed)
     const yc = findYetiHomeCavern(data)
     expect(yc, `seed ${seed} upgraded Yeti home cavern`).toBeDefined()
