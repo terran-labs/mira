@@ -240,9 +240,10 @@ export class FaunaBatch {
    * and wear its meshes, so a colony costs one animal's sculpting and one animal's memory. `shape` names it:
    * the builder itself will do.
    *
-   * Only for a builder that makes the same animal every time: nothing taken from the random stream (tufts of
-   * fur are), and any difference in size on the root's scale. Its paint is asked for the first animal alone, so
-   * it must not keep anything there that a pose reads (the seal does, and is built one by one).
+   * Only for a builder that makes the same animal every time: what it takes from the random stream (tufts of
+   * fur) is the first animal's for all of them, and any difference in size is on the root's scale. Its paint
+   * is asked for the first animal alone, so it must not keep anything there that a pose reads (the seal does,
+   * and is built one by one).
    */
   alike<T>(shape: object, build: () => T): T {
     let mould = this.moulds.get(shape)

@@ -186,10 +186,14 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
   const yetiVariant = yetiLook.value, bearVariant = bearLook.value
   // The Yeti wears long hair at the budget the setting names. The bears keep their short coat, built lean.
   const shaggy = { ...coat, detail: yetiDetail.value, lockWidth: yetiLockWidth.value }
+  // Walkers of one age wear one body and one combed coat (#1113): size is on the root, and each keeps its own joints.
+  // The carrier's coat is cut for the sling, so it is made by itself.
+  const wardrobe: Partial<Record<YetiAge, object>> = {}
   for (const one of residents.yeti) {
     const info = YETI_FAMILY[one.index], made = body(info.name, one.member, 0, .62, .5)
     made.one = one
-    const built = yeti({ ...shaggy, carries: info.carries, random: randomStream(seed ^ info.salt) }, made.root, info.age, yetiVariant, one.member.spec.species.legs, trunkHeight(one.member))
+    const dress = () => yeti({ ...shaggy, carries: info.carries, random: randomStream(seed ^ info.salt) }, made.root, info.age, yetiVariant, one.member.spec.species.legs, trunkHeight(one.member))
+    const built = info.carries ? dress() : batch.alike(wardrobe[info.age] ??= {}, dress)
     made.rig = built.rig
     const look = yetiLookAtRest()
     if (gathering) look.cue = newYetiCue()
