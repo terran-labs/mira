@@ -13,6 +13,8 @@ export interface StartupPhase { name: string; startMs: number; endMs: number; ms
 export interface StartupTiming {
   phases: StartupPhase[]
   initialTerrainMs?: number
+  /** Where the first world was generated: the terrain worker, or the main thread (the fallback). */
+  initialTerrainOn?: 'worker' | 'main'
   firstLobbyFrameMs?: number
   firstWorldFrameMs?: number
   playRequestMs?: number
@@ -57,8 +59,9 @@ export async function timeStartup<T>(name: string, step: () => Promise<T> | T): 
 }
 
 /** First startup terrain generation, before any room or player world changes. */
-export function recordInitialTerrainGeneration(durationMs: number): void {
+export function recordInitialTerrainGeneration(durationMs: number, on?: 'worker' | 'main'): void {
   if (!Number.isFinite(durationMs) || durationMs < 0) return
+  if (startupTiming.initialTerrainMs === undefined) startupTiming.initialTerrainOn = on
   startupTiming.initialTerrainMs ??= durationMs
 }
 
@@ -79,7 +82,7 @@ export function cancelStartupPlayRequest(): void {
 }
 
 export type EntryStep = 'before world wait' | 'join skipped' | 'join connected' | 'join failed' | 'join timed out'
-  | 'required frame' | 'ground wait' | 'before precompile' | 'precompile setup' | 'priority' | 'fleet prefetch'
+  | 'required frame' | 'ground wait' | 'ground files' | 'before precompile' | 'precompile setup' | 'priority' | 'fleet prefetch'
   | 'worldPrimaryDiscovery' | 'worldDiscovery' | 'nearStaging' | 'fleetNear' | 'fleetFar' | 'alternatesDiscovery' | 'alternate discovery' | 'pipeline wait'
   | 'startup wait' | 'priority confirmation' | 'near confirmation' | 'far confirmation' | 'world confirmation'
   | 'world' | 'alternates' | 'final' | 'queue drain' | 'precompile exit' | 'to reveal' | 'reveal to playable'
@@ -161,7 +164,7 @@ export function startupReportLines(): string[] {
     'Startup and entry timings',
     `Page response from navigation ${ms(response)}`,
     `Entry module from navigation ${ms(phase('run remaining modules to main()')?.endMs)}`,
-    `Initial terrain generation ${ms(t.initialTerrainMs)}`,
+    `Initial terrain generation ${ms(t.initialTerrainMs)}${t.initialTerrainOn === 'worker' ? ' (in the worker)' : t.initialTerrainOn === 'main' ? ' (on the main thread)' : ''}`,
     `First world frame submitted from navigation ${ms(t.firstWorldFrameMs)}`,
     `First lobby frame submitted from navigation ${ms(t.firstLobbyFrameMs)}`,
     `Covered entry precompile (elapsed) ${ms(t.entryPrecompileMs)}`,
