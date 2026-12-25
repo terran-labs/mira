@@ -26,6 +26,7 @@ import {
   type MireWalkerJoints, type MudHopperJoints,
 } from './models'
 import { fromEye2, levelAt, mountSeaFamily, nearX, nearZ, type SeaCast, type SeaFamilyContext, type SeaFamilyHandle, type SeaFrame, type SeaStage } from './family'
+import { smooth } from '../worldFauna/sculpt'
 import { placeRoot } from './rigs'
 import { ReefSchools, createReefFishMaterial, type ReefFishModel } from './schools'
 import { MIRE_WALKERS, MUD_HOPPERS, WALKER_GULP, isMireSea, planMireSea, type MireSeaPlan } from './worlds'
@@ -67,7 +68,7 @@ export function poseWalker(root: THREE.Object3D, j: MireWalkerJoints, pose: Swim
   j.body.rotation.y = 0.12 * walking * Math.sin(w)
   j.tail1.rotation.y = -0.2 * walking * Math.sin(w - 0.8) + 0.35 * swim
   j.tail2.rotation.y = -0.3 * walking * Math.sin(w - 1.6) + 0.5 * Math.sin(t * 7 - 0.9) * climbing
-  j.head.rotation.set(0, -0.1 * walking * Math.sin(w), 0.25 * (rise > 0.98 ? 1 : 0) + 0.05 * Math.sin(t * 0.9))
+  j.head.rotation.set(0, -0.1 * walking * Math.sin(w), 0.25 * smooth(rise, 0.9, 1) + 0.05 * Math.sin(t * 0.9))
   // The gills always wave, slowly, and stream back on the way down.
   const wave = 0.18 * Math.sin(t * 1.7 + (d.seed & 63))
   j.gillsL.rotation.set(wave + 0.3 * sinking, 0.2 * sinking, 0)
@@ -84,9 +85,10 @@ export function poseHopper(root: THREE.Object3D, j: MudHopperJoints, pose: SwimP
   j.finR.rotation.set(-0.35 * (1 - pose.air), -0.8 * pose.air, 0)
   // The flag lies flat along the back and stands up about its front edge.
   j.finBack.rotation.set(0, 0, -1.25 + 1.25 * pose.upright)
-  // It looks about: a small quick turn of the head now and then.
-  const slot = Math.floor(t / 2.3 + (h.seed & 15))
-  j.head.rotation.set(0, 0.25 * (((slot * 7 + (h.seed & 7)) % 5) - 2) / 2 * (1 - pose.air), 0.08)
+  // It looks about: a small quick turn of the head now and then, in a fifth of a second.
+  const turns = t / 2.3 + (h.seed & 15), slot = Math.floor(turns), way = (n: number) => 0.125 * (((n * 7 + (h.seed & 7)) % 5) - 2)
+  const look = way(slot - 1) + (way(slot) - way(slot - 1)) * smooth(turns - slot, 0, 0.09)
+  j.head.rotation.set(0, look * (1 - pose.air), 0.08)
 }
 
 function build(stage: SeaStage, plan: MireSeaPlan): SeaCast<MireSeaPlan> {

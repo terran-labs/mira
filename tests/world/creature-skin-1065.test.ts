@@ -782,6 +782,18 @@ describe('nothing twitches', () => {
     }
   })
 
+  it('in a leg that is stretched too far and then sat down on, until its bones lie level and past it', () => {
+    const old = animal({ ...coat, batch: new FaunaBatch() }, new THREE.Group(), 'Sits down', false), at = newCreaturePose(4), v = new THREE.Vector3()
+    LEGS.forEach((spec, i) => { Object.assign(at.feet[i], { x: spec.footX, y: 0, z: spec.footZ, hx: 1, hz: 0 }) })
+    const shins = old.legs.map(leg => leg.lower), ends = new Set<boolean>()
+    expect(jump(old.legs.flatMap(leg => [leg.upper, leg.lower, leg.cannon]), 3000, f => {
+      at.y = .1 - .51 * f
+      applyCreaturePose(old.rig, member, at)
+      for (const bone of shins) ends.add(v.set(0, -1, 0).applyQuaternion(bone.quaternion).y > 0)
+    })).toBeLessThan(.06)
+    expect(ends.size, 'a shin passes through level').toBe(2)
+  })
+
   it('in a limb that reaches past its length and folds right up, with every bone ending where the next begins', () => {
     const legs = one.legs[0], bones = [legs.upper, legs.lower, legs.cannon, legs.foot], spec = LEGS[0], turn = new THREE.Quaternion()
     const a = new THREE.Vector3(), b = new THREE.Vector3(), q = new THREE.Quaternion(), lengths = [spec.upper, spec.lower, spec.cannon]
