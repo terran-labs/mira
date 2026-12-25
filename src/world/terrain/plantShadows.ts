@@ -16,6 +16,7 @@ import * as THREE from 'three/webgpu'
 import { length, positionWorld, uniform } from 'three/tsl'
 import type { Node } from 'three/webgpu'
 import { defineParam } from '../../../shared/params'
+import { retire } from '../../core/retire'
 import { shadowLight } from '../lowSunShadow'
 import { shadowQuality } from '../sky/skyParams'
 import { composeTiltedMatrix } from './astraFloraPhysics'
@@ -210,7 +211,7 @@ export class PlantShadows {
 
   /** Forget every plant and kind. Geometry and materials are the plant system's own. */
   clear(): void {
-    for (const { mesh } of this.kinds) { mesh?.removeFromParent(); mesh?.dispose() }
+    for (const { mesh } of this.kinds) { mesh?.removeFromParent(); retire(mesh) }
     this.kinds.length = this.numbers.length = this.tilts.length = this.widest = 0
     this.cells.clear()
     this.lastReach = -1
