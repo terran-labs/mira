@@ -1,3 +1,4 @@
+import { recipeIdForLook, worldIdForLook } from '../../../../shared/recipes'
 import { wrapDelta } from '../../../../shared/wrap'
 import { SPAWN_FLAT_RADIUS, type TerrainData } from '../../terrain/generate'
 import { lavaSurfaceAt } from '../../terrain/lava'
@@ -5,8 +6,6 @@ import { hash2 } from '../../terrain/noise'
 import { ROAD_FLAT_HALF } from '../../terrain/roadConstants'
 import type { WorldFaunaContext } from '../worldFauna'
 
-export const DESERT = 1
-export const BADLANDS = 6
 export const PERCH = 2.55
 export const MOUND_HEIGHT = .16
 // All four paths, including the tips of wings and tails, stay inside this disc.
@@ -25,10 +24,17 @@ export interface DrylandPlan extends Point {
   dz: number
   phase: number
   floor: number
+  /** Nothing grows here, on Mars's own ground: the pair keep their heads up where others nibble grass. */
+  barren?: boolean
 }
 
-export function matchesDrylands(data: Pick<TerrainData, 'settings'>) {
-  return data.settings.look === DESERT || data.settings.look === BADLANDS
+/**
+ * The prairie dog town and its owl belong to the Badlands, which are a region of Mars (#1093): they live on Mars, and on a
+ * world saved or linked as the old Badlands. The Desert has the fox and the jerboa.
+ */
+const townWorld = (look: number) => worldIdForLook(look) === 'ares'
+export function matchesDrylands({ settings: { look } }: Pick<TerrainData, 'settings'>) {
+  return townWorld(look) || worldIdForLook(look) === 'desert'
 }
 
 export function locate(site: DrylandPlan, u: number, v: number, out: Point) {
@@ -44,7 +50,7 @@ export function planDrylands(ctx: Pick<WorldFaunaContext, 'data' | 'sampler' | '
   const { seed, size, cell, resolution, layout } = data
   const pad = layout.spawns[0]
   if (!pad || !matchesDrylands(data)) return
-  const town = data.settings.look === BADLANDS
+  const town = townWorld(data.settings.look), barren = recipeIdForLook(data.settings.look) === 'ares'
   const half = size * .5
   function overlaps(x: number, z: number, other: Point, gap: number) {
     const dx = wrapDelta(x, other.x, size), dz = wrapDelta(z, other.z, size)
@@ -93,7 +99,7 @@ export function planDrylands(ctx: Pick<WorldFaunaContext, 'data' | 'sampler' | '
   const first = ctx.arrival?.settle('drylands', { size: DRYLAND_SIZE, room: CLEARING, drawn: 60, onward: 60, tries: 400 }, ({ x, z, dx, dz }) => {
     const ground = lie(x,z,steep,true)
     if (!ground || (ctx.clear && !ctx.clear(x,z,CLEARING))) return
-    return { seed, town, x, z, dx, dz, floor: ground.floor, phase: hash2(863,24,seed)/4294967296 }
+    return { seed, town, barren, x, z, dx, dz, floor: ground.floor, phase: hash2(863,24,seed)/4294967296 }
   })
   if (first) return first
 
@@ -112,7 +118,7 @@ export function planDrylands(ctx: Pick<WorldFaunaContext, 'data' | 'sampler' | '
       if (!ground) continue
       const cost = ground.grade + radius*.000008
       if (cost >= score || (ctx.clear && !ctx.clear(x,z,CLEARING))) continue
-      best = { seed, town, x, z, dx, dz, floor: ground.floor, phase: hash2(863,i,seed)/4294967296 }
+      best = { seed, town, barren, x, z, dx, dz, floor: ground.floor, phase: hash2(863,i,seed)/4294967296 }
       score = cost
     }
     if (best && (score < .002 || (radius === 190 && from === ctx.arrival))) return best
