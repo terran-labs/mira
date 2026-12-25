@@ -450,9 +450,13 @@ export function solveOmniTireContacts(ctx: OmniTireContext, out: OmniTireResult)
 
   const stiffMul = Math.max(0.4, Math.min(2.0, Number.isFinite(vehicleOmniTireStiffness.value) ? vehicleOmniTireStiffness.value : 1))
   const alpha = Math.min(MAX_ALPHA, BASE_ALPHA * stiffMul)
-  const kScale = alpha / (dt * dt)
   const cScale = BASE_BETA / dt
+  const baumgarteRate = alpha / (BASE_BETA * dt)
   const gRef = Math.max(2.5, Number.isFinite(ctx.gravity) ? ctx.gravity : 9.81)
+  // Cap position-correction separation speed (Baumgarte velocity clamp) so rapid steering sweeps
+  // into the ground lift heavy tires smoothly onto the surface instead of vaulting the chassis
+  // into the air, while impact arrest (`-vN` when approaching) remains completely uncapped.
+  const maxCorrSpeed = Math.max(0.70, 0.075 * gRef) * Math.sqrt(stiffMul)
   const weightCap = mass * gRef * 4
 
   // Pass 3: Solve coupled normal support forces and precompute per-contact tread drive direction
@@ -481,8 +485,9 @@ export function solveOmniTireContacts(ctx: OmniTireContext, out: OmniTireResult)
     if (depth > maxDepth) maxDepth = depth
 
     const pen = depth < MAX_SPRING_DEPTH ? depth : MAX_SPRING_DEPTH
-    const rawN = mEff * (kScale * pen - cScale * vN)
-    const maxN = mEff * (MAX_ALPHA * MAX_SPRING_DEPTH / (dt * dt) + 0.85 * Math.max(0, -vN) / dt) + weightCap
+    const vTarget = Math.min(maxCorrSpeed, baumgarteRate * pen)
+    const rawN = mEff * cScale * (vTarget - vN)
+    const maxN = mEff * cScale * (maxCorrSpeed + 0.85 * Math.max(0, -vN)) + weightCap
     const fNormal = rawN > 0 ? (rawN < maxN ? rawN : maxN) : 0
     cNormalForce[c] = fNormal
     cHasDrive[c] = 0
