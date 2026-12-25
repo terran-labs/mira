@@ -10,7 +10,8 @@
  */
 export type SliceStep = void | undefined | PromiseLike<unknown>
 
-const nextFrame = (): Promise<void> => new Promise(resolve => {
+/** The next animation frame, or the next timer while the page is hidden. */
+export const nextFrame = (): Promise<void> => new Promise(resolve => {
   // A hidden page gets no animation frames; carry on with timers there, including when the
   // tab becomes hidden while a frame callback is already queued.
   if (typeof requestAnimationFrame === 'undefined' || (typeof document !== 'undefined' && document.hidden)) {
@@ -52,7 +53,10 @@ export async function runSliced(job: Iterator<SliceStep>, budgetMs = 6): Promise
   }
 }
 
-/** Run `job` to the end now. Promises it yields are not waited for. */
-export function drain(job: Iterator<SliceStep>): void {
-  while (!job.next().done) { /* Each step does its own work. */ }
+/** Run `job` to the end now and give back what it returns. Promises it yields are not waited for. */
+export function drain<T>(job: Iterator<SliceStep, T>): T {
+  for (;;) {
+    const step = job.next()
+    if (step.done) return step.value
+  }
 }
