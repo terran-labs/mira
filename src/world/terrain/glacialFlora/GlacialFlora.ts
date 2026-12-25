@@ -138,7 +138,7 @@ export class GlacialFlora implements System {
   private dusk = 0
   private placed: readonly PlacedGlacialPlant[] = []
   private planned?: readonly PlacedGlacialPlant[]
-  /** `flora.glacialGroves` as `planned` was laid out (#1056). A change plans the plants again. */
+  /** `flora.glacialGroves` as `planned` was laid out (#1056). After a change the plants stand until relayout(). */
   private plannedGroves = glacialGroves.value
   private tilts: THREE.Quaternion[] = []
   private data = new Float32Array(0)
@@ -250,13 +250,27 @@ export class GlacialFlora implements System {
   }
 
   /** Residents need the whole planting even when the lobby defers drawing it.
-   * The same list until the ground or the layout switch changes, so a holder can tell by identity. */
+   * The same list until the ground changes or relayout() is called, so a holder can tell by identity. */
   get plan(): readonly PlacedGlacialPlant[] {
-    if (this.plannedGroves !== glacialGroves.value) {
+    if (!this.planned) {
       this.plannedGroves = glacialGroves.value
-      if (isGlacialWorld(this.sampler.data)) this.planned = undefined
+      this.planned = planGlacialFlora(this.sampler)
     }
-    return this.planned ??= planGlacialFlora(this.sampler)
+    return this.planned
+  }
+
+  /** True when the room, or the owner's switch, has changed the layout since these plants were planned. */
+  get layoutChanged(): boolean {
+    return !!this.planned && this.plannedGroves !== glacialGroves.value && isGlacialWorld(this.sampler.data)
+  }
+
+  /** Lay the plants out as the switch now says. True when they moved. It takes longer than a frame, so whoever calls
+   * it in play covers it (ProceduralTerrain.ts). */
+  relayout(): boolean {
+    if (!this.layoutChanged) return false
+    this.planned = undefined
+    if (this.stats.active) this.restart()
+    return true
   }
 
   get sharedMaterial(): THREE.MeshStandardNodeMaterial | null {
@@ -556,8 +570,6 @@ export class GlacialFlora implements System {
       if (this.stats.active || this.skin) this.restart()
       return
     }
-    // The room, or the owner's switch, changed how the plants are laid out: plan them again.
-    if (this.stats.active && this.placed !== this.plan) this.restart()
     if (this.pending) this.plant()
     if (!this.skin || !this.variants) return
     if (dt > 0) this.skin.seconds.value += dt

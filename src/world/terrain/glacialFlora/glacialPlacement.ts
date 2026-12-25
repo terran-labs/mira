@@ -71,6 +71,32 @@ export const GLACIAL_GROVE = {
   margin: 20,
 } as const
 
+/** How far out an ice tree's roots lie on the ground, for each metre of its girth. */
+const ROOT_SPREAD = 1.7
+/** With groves, no ice tree stands where the ground its roots lie on is this steep: 35 degrees, as metres down for each metre out. */
+const TREE_STEEP = 0.7002
+/** Sixteen ways round a circle, written out: every player must get the same trees, and sines may differ in their last digit between machines. */
+const [A, B, D] = [0.92388, 0.382683, 0.707107]
+const ROUND = [
+  [1, 0], [A, B], [D, D], [B, A], [0, 1], [-B, A], [-D, D], [-A, B], [-1, 0], [-A, -B], [-D, -D], [-B, -A], [0, -1], [B, -A], [D, -D], [A, -B],
+] as const
+
+/**
+ * How steep the ground is that a tree's roots lie on, as metres down for each metre out: the tilt of all of it, or
+ * the fall to one side where the tree stands on a lip. The normal at the trunk alone is one triangle's, and says nothing of a drop a step away.
+ */
+function rootSlope(sampler: HeightSampler, x: number, z: number, reach: number): number {
+  const y = sampler.heightAt(x, z)
+  let gx = 0, gz = 0, fall = 0
+  for (const [dx, dz] of ROUND) {
+    const h = sampler.heightAt(x + dx * reach, z + dz * reach)
+    gx += dx * h
+    gz += dz * h
+    fall = Math.max(fall, y - h)
+  }
+  return Math.max((Math.sqrt(gx * gx + gz * gz) * 2) / ROUND.length, fall) / reach
+}
+
 export function isGlacialWorld(data: Pick<TerrainData, 'settings'>): boolean {
   return data.settings.look === LOOK_GLACIAL
 }
@@ -438,5 +464,8 @@ export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
       if (unit(hash2(p.roll, 41, groveSeed)) < 0.6 ? tree(p.x, p.z, lerp(0.66, 1.05, unit(hash2(p.roll, 42, groveSeed))), p.roll) : flower(p.x, p.z, p.roll)) lone++
     }
   }
-  return out.concat(yard.slice(0, GLACIAL_MAX_PLANTS - out.length))
+  const plants = out.concat(yard.slice(0, GLACIAL_MAX_PLANTS - out.length))
+  // Where a root shows its underside no ice tree stands (#1056). Taken out of the finished layout, so nothing else moves.
+  return glacialGroves.value < 0.5 ? plants
+    : plants.filter((p) => p.kind !== 'bristlecone' || rootSlope(sampler, p.x, p.z, ROOT_SPREAD * p.girth) < TREE_STEEP)
 }

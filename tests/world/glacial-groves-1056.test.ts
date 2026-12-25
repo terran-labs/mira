@@ -55,7 +55,7 @@ describe('Groves: plants gather with open ground between (#1056)', () => {
     params.set(glacialGroves.def.id, glacialGroves.def.default)
   })
 
-  it('hands the animals the plants that will stand, when the layout changes in the lobby or behind the entry cover', async () => {
+  it('keeps the plants where they stand until a change of layout is covered, then hands the animals the new ones', async () => {
     const { sampler } = glacialWorld(OWNER_SEED)
     const classes = new Set(['is-galaxy'])
     let covered = false
@@ -69,6 +69,9 @@ describe('Groves: plants gather with open ground between (#1056)', () => {
       const groves = flora.plan
       expect(flora.plan).toBe(groves)
       params.set(glacialGroves.def.id, 0)
+      flora.update()
+      expect(flora.plan).toBe(groves)
+      expect(flora.relayout()).toBe(true)
       const scatter = flora.plan
       expect(scatter).not.toBe(groves)
       expect(scatter).not.toEqual(groves)
@@ -76,7 +79,11 @@ describe('Groves: plants gather with open ground between (#1056)', () => {
       // The room's setting arrives while the plants are being built behind the cover.
       covered = true
       let waits = 0
-      await flora.warmCpuDuringBatch(async () => { if (++waits === 2) params.set(glacialGroves.def.id, 1) })
+      await flora.warmCpuDuringBatch(async () => {
+        if (++waits !== 2) return
+        params.set(glacialGroves.def.id, 1)
+        flora.relayout()
+      })
       expect(waits).toBeGreaterThanOrEqual(2)
       expect(flora.active).toBe(true)
       expect(flora.placements).toBe(flora.plan)
@@ -238,6 +245,36 @@ describe('Groves: plants gather with open ground between (#1056)', () => {
       // must not lose most of them (the first grove plan kept 72 of 1,760).
       expect(placed.length, `seed ${seed}`).toBeLessThanOrEqual(today.placed.length)
       expect(placed.length, `seed ${seed}`).toBeGreaterThan(today.placed.length / 2)
+    }
+  })
+
+  // Bug: trees on a cliff's lip or a steep slope stood on roots that hung in the air and showed their cut ends.
+  it('stands no ice tree on a lip or on ground of 35 degrees, and every root ends in the ground', () => {
+    const root = buildGlacialVariants().find((v) => v.kind === 'bristlecone')!.hero.getAttribute('position')
+    // The trunk's 61 rings of 36 points come first, its end the lowest. Seven side roots follow, 7 rings of 8, the tip last.
+    const ends = Array.from({ length: 36 }, (_, i) => i)
+    for (let side = 1; side <= 7; side++) for (let i = 1; i <= 8; i++) ends.push(36 * 61 + side * 56 - i)
+    for (const seed of [canonicalSeed('ice'), OWNER_SEED, 4]) {
+      const { sampler } = glacialWorld(seed)
+      const trees = plan(sampler, true).placed.filter((p) => p.kind === 'bristlecone')
+      expect(trees.length).toBeGreaterThan(100)
+      for (const p of trees) {
+        const label = `seed ${seed} (${p.x.toFixed(1)}, ${p.z.toFixed(1)})`
+        const ground = sampler.heightAt(p.x, p.z), reach = 1.7 * p.girth
+        let fall = 0
+        for (let i = 0; i < 72; i++) {
+          const way = (i / 36) * Math.PI
+          fall = Math.max(fall, ground - sampler.heightAt(p.x + reach * Math.cos(way), p.z + reach * Math.sin(way)))
+        }
+        // A degree over the limit: the planner looks sixteen ways, this looks seventy-two.
+        expect((Math.atan(fall / reach) * 180) / Math.PI, label).toBeLessThan(36)
+        const c = Math.cos(p.yaw), s = Math.sin(p.yaw)
+        const highest = Math.max(...ends.map((k) => {
+          const x = root.getX(k) * p.girth, z = root.getZ(k) * p.girth
+          return p.y + root.getY(k) * p.height - sampler.heightAt(p.x + x * c + z * s, p.z - x * s + z * c)
+        }))
+        expect(highest, label).toBeLessThan(0)
+      }
     }
   })
 
