@@ -27,6 +27,9 @@ export const MIRE_ZONES = {
 /** How far under the water (m) the mud loses its colour and surface to the dark silt of the bed. */
 export const MIRE_MUD_DROWNED = 0.5
 
+/** How wet the mud keeps the ground, for `zones` of mireGroundZones: soaked at the water's edge, less so behind it. */
+export const mireSoak = (zones: GroundNode): GroundNode => max(zones.z, zones.y.mul(0.7))
+
 /**
  * vec4(crust, wetMud, waterline, turf), each 0 to 1. Crust, mud and turf add up to 1; the
  * waterline is separate, and lies over whichever of them is there.

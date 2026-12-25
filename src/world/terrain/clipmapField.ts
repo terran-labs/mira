@@ -263,6 +263,23 @@ export function packClipmap(data: TerrainData, cavity = false, holes = false): F
   return packClipmapWithRelief(data, cavity, holes).rgba
 }
 
+/** The packed normal of one atlas texel, its flags taken off. */
+const unpackBits = (p: GroundNode) => p.w.sub(p.w.mul(1 / SMOOTH_FLAG).floor().mul(SMOOTH_FLAG)).toVar()
+const unpackNormal = (bits: GroundNode) => {
+  const hi = bits.mul(1 / NORMAL_RANGE).floor().toVar()
+  const lo = bits.sub(hi.mul(NORMAL_RANGE))
+  const xz = vec2(lo, hi).mul(2 / (NORMAL_RANGE - 1)).sub(1).toVar()
+  return vec3(xz.x, float(1).sub(xz.x.abs()).sub(xz.y.abs()).max(0), xz.y).normalize()
+}
+/** The forest canopy a packed texel carries as the fraction of its road distance (canopyCover.ts). */
+const unpackCanopy = (p: GroundNode) => p.z.sub(p.z.floor()).mul(1 / CANOPY_SCALE)
+/** (volcanic share, occlusion, signed cavity) of one atlas texel, while the cavity bake is in it. */
+const unpackCavity = (p: GroundNode) => {
+  const code = p.y.floor().toVar()
+  const hi = code.mul(1 / CAVITY_UNPACK.levels).floor().toVar()
+  return vec3(p.y.sub(code).mul(2), code.sub(hi.mul(CAVITY_UNPACK.levels)).mul(CAVITY_UNPACK.aoStep).add(AO_LEAST), hi.mul(CAVITY_UNPACK.cavityStep).sub(1))
+}
+
 export interface ClipmapUpdateOptions {
   /** Defer `bakeCavity(data)` into `warmCavity()` / `ensureCavityBuilt()` (#151). Default `false`. */
   deferCavity?: boolean
@@ -528,7 +545,6 @@ export class ClipmapField {
       const m = p.w.mul(1 / MICRO_FLAG).floor()
       return p.w.sub(m.mul(MICRO_FLAG)).mul(1 / SMOOTH_FLAG).floor()
     }
-    const unpackBits = (p: GroundNode) => p.w.sub(p.w.mul(1 / SMOOTH_FLAG).floor().mul(SMOOTH_FLAG)).toVar()
     const cubic = (aIn: GroundNode, bIn: GroundNode, cIn: GroundNode, dIn: GroundNode, t: GroundNode) => {
       const ca = aIn.toVar(), cb = bIn.toVar(), cc = cIn.toVar(), cd = dIn.toVar()
       return cb.add(t.mul(0.5).mul(cc.sub(ca).add(t.mul(ca.mul(2).sub(cb.mul(5)).add(cc.mul(4)).sub(cd)
@@ -571,12 +587,6 @@ export class ClipmapField {
       y.subAssign(holeHidden.mul(HOLE_SINK))
       return y
     })().toVar()
-    const unpackNormal = (bits: GroundNode) => {
-      const hi = bits.mul(1 / NORMAL_RANGE).floor().toVar()
-      const lo = bits.sub(hi.mul(NORMAL_RANGE))
-      const xz = vec2(lo, hi).mul(2 / (NORMAL_RANGE - 1)).sub(1).toVar()
-      return vec3(xz.x, float(1).sub(xz.x.abs()).sub(xz.y.abs()).max(0), xz.y).normalize()
-    }
     // Height and its two analytic slopes share the same phase and envelope.
     const micro = Fn(() => {
       const relief = vec3(0).toVar()
@@ -653,17 +663,11 @@ export class ClipmapField {
     // The baked cavity light rides the volcanic channel's whole-number part (cavity.ts). Each corner
     // is taken apart before the three are mixed: a mix of packed values means nothing. Off, the
     // channel is the plain mask, read exactly as it always was.
-    const unpackCavity = (p: GroundNode) => {
-      const code = p.y.floor().toVar()
-      const hi = code.mul(1 / CAVITY_UNPACK.levels).floor().toVar()
-      return vec3(p.y.sub(code).mul(2), code.sub(hi.mul(CAVITY_UNPACK.levels)).mul(CAVITY_UNPACK.aoStep).add(AO_LEAST), hi.mul(CAVITY_UNPACK.cavityStep).sub(1))
-    }
     // Pack (volcanic, ao, cavity, road) into one vec4 varying so Three.js builds ONE VaryingNode
     // stack instead of four separate stacks that each re-emit the triangle fetches.
     // B carries road distance in whole 1/16 m steps and the forest canopy as its fraction: take each
     // corner apart before interpolating, as with the cavity code (a mix of packed values means nothing).
     const unpackRoad = (p: GroundNode) => p.z.floor().mul(1 / ROAD_STEPS)
-    const unpackCanopy = (p: GroundNode) => p.z.sub(p.z.floor()).mul(1 / CANOPY_SCALE)
     const clipAttrs = Fn(() => {
       const out = vec4(sample.y, 1, 0, interpolateTri(unpackRoad(corner), unpackRoad(b), unpackRoad(c))).toVar()
       If(this.cavity.greaterThan(0.5), () => {
@@ -745,5 +749,80 @@ export class ClipmapField {
       hasMicro: () => this.hasMicro(),
       onMicroEnable: (listener: () => void) => this.onMicroEnable(listener),
     }
+  }
+}
+
+/** The ground at a place, as the atlas holds it. */
+export interface GroundReading {
+  height: GroundNode
+  normal: GroundNode
+  /** Volcanic rock's share, 0 to 1 (the terrain's `volcanic`). */
+  rock: GroundNode
+  /** Signed cavity, -1 a crest to 1 a crevice; 0 with terrain.cavityAO off. */
+  cavity: GroundNode
+  /** Tree crowns over the ground, 0 to 1 (canopyCover.ts). Worked out only where it is used. */
+  canopy: GroundNode
+}
+
+/**
+ * The drawn ground at any place, for a material that outlives the terrain's meshes: a plant's foot
+ * (#1067). It reads the same atlas and the same cell triangles as the ground, three texels a reading,
+ * and works in the vertex stage. The field it follows may be replaced (`follow`) with no shader built.
+ * With no field (terrain.clipmap off) `on` is 0 and a reading is level, bare ground at height 0.
+ */
+export class GroundReader {
+  private field: ClipmapField | null = null
+  private readonly none = new T.DataTexture(new Float32Array(4), 1, 1, T.RGBAFormat, T.FloatType)
+  private readonly atlas = texture(this.none)
+  /** x: cells a metre, y: half the atlas in cells, z: one over the atlas in cells, w: 1 while the cavity bake is packed in. */
+  private readonly grid = uniform(new T.Vector4(1, 0, 1, 0)).setGroup(renderGroup).onRenderUpdate(() => {
+    const f = this.field
+    if (f) this.scratch.set(f.invCell.value, f.halfPeriod.value, f.invPeriod.value, f.cavity.value)
+    return this.scratch
+  })
+  private readonly scratch = new T.Vector4(1, 0, 1, 0)
+  readonly on = uniform(0).setGroup(renderGroup).onRenderUpdate(() => (this.field ? 1 : 0))
+
+  constructor() {
+    this.none.wrapS = this.none.wrapT = T.RepeatWrapping
+    this.none.needsUpdate = true
+  }
+
+  follow(field: ClipmapField | null): void {
+    this.field = field
+    this.atlas.value = field?.atlas ?? this.none
+  }
+
+  /** Call inside a `Fn`: it leaves variables in the caller's block. */
+  read(xz: GroundNode): GroundReading {
+    const at = xz.mul(this.grid.x).add(this.grid.y).toVar()
+    const ij = at.floor().toVar(), f = at.fract().toVar()
+    const low = f.x.add(f.y).lessThanEqual(1).toFloat().toVar()
+    const wB = mix(float(1).sub(f.y), f.x, low).toVar()
+    const wC = mix(float(1).sub(f.x), f.y, low).toVar()
+    const texel = (offset: GroundNode): GroundNode =>
+      (this.atlas as GroundNode).sample(ij.add(offset).add(0.5).mul(this.grid.z)).level(float(0)).toVar()
+    const corner = texel(vec2(float(1).sub(low))), b = texel(vec2(1, 0)), c = texel(vec2(0, 1))
+    const across = (pCorner: GroundNode, pB: GroundNode, pC: GroundNode): GroundNode =>
+      pCorner.mul(float(1).sub(wB).sub(wC)).add(pB.mul(wB)).add(pC.mul(wC))
+    const mean = across(corner, b, c).toVar()
+    // A mix of packed values means nothing: each corner is taken apart first, as the ground's own are.
+    const made = vec3(mean.y, 1, 0).toVar()
+    If(this.grid.w.greaterThan(0.5), () => {
+      made.assign(across(unpackCavity(corner), unpackCavity(b), unpackCavity(c)))
+    })
+    const normal = across(unpackNormal(unpackBits(corner)), unpackNormal(unpackBits(b)), unpackNormal(unpackBits(c))).toVar()
+    return {
+      height: mean.x,
+      normal: mix(vec3(0, 1, 0), normal, this.on).normalize().toVar(),
+      rock: made.x,
+      cavity: made.z,
+      canopy: across(unpackCanopy(corner), unpackCanopy(b), unpackCanopy(c)),
+    }
+  }
+
+  dispose(): void {
+    this.follow(null)
+    this.none.dispose()
   }
 }
