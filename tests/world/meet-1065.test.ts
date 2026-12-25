@@ -8,7 +8,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { wrapDistance } from '../../shared/wrap'
-import { ChaseCamera, camOffset, type CameraVehicle } from '../../src/core/ChaseCamera'
+import { CAMERA_MODE, ChaseCamera, camMode, camOffset, type CameraVehicle } from '../../src/core/ChaseCamera'
 import { roomSeconds } from '../../src/core/clock'
 import type { Game } from '../../src/core/Game'
 import { LINK_HOLD_MOVE, LINK_POSE_CLEAR, linkCameraHold } from '../../src/core/linkCamera'
@@ -18,7 +18,7 @@ import { MEET, MEET_ANIMALS, MEET_BIG, MEET_LATER, MEET_STAY, WAY_ROOM, meetAnim
 import { canonicalSeed, joinRoom } from '../../src/core/publicWorlds'
 import { RESUME_KEY, ResumeSession } from '../../src/core/resume'
 import { applyStartWorld } from '../../src/core/startWorld'
-import { worldSeed } from '../../shared/params'
+import { params, worldSeed } from '../../shared/params'
 import { linkHour, readLinkStart, type LinkWorld } from '../../src/world/linkStart'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
@@ -257,7 +257,8 @@ describe('the camera of a link', () => {
     expect(lost.held).toBe(false)
   })
 
-  it('stands where it is put, and eases back to the vehicle with no jump', () => {
+  /** The game's camera on a vehicle at rest that faces -Z, on open ground. */
+  const parked = () => {
     const dt = 1 / 50, world = new RAPIER.World({ x: 0, y: -9.81, z: 0 }), lens = new THREE.PerspectiveCamera(80, DESKTOP, .5, 2000)
     const terrain = { heightAt: () => 0, liquidHeightAt: () => -Infinity, size: 2048 } as unknown as Terrain
     const chase = new ChaseCamera({ camera: lens, world, input: { suspended: false } } as unknown as Game, terrain), object = new THREE.Object3D()
@@ -265,6 +266,27 @@ describe('the camera of a link', () => {
     object.updateMatrixWorld(true)
     chase.setVehicle({ kind: 'buggy', camOffset: camOffset.def.default, object, zorb: { active: false, radius: 0 }, teleportSeq: 0, body: { isValid: () => true, linvel: () => ({ x: 0, y: 0, z: 0 }) } } as unknown as CameraVehicle)
     chase.update(dt)
+    return { chase, lens, object, dt, end: () => { chase.dispose(); world.free() } }
+  }
+
+  it('looks out over the nose at the animal when the view key is pressed at the first picture', () => {
+    const { chase, lens, object, dt, end } = parked(), was = camMode.value, out = new THREE.Vector3()
+    try {
+      // As beside a bear: the line is off to the right of it, so that it shows left of the hull.
+      chase.holdLine(-.6)
+      chase.holdPose({ x: 1.8, y: 1.1, z: -4.6, yaw: .24, pitch: -.1, near: .1 })
+      for (let i = 0; i < 25; i++) chase.update(dt)
+      params.set(camMode.def.id, CAMERA_MODE.ride)
+      for (let i = 0; i < 3; i++) chase.update(dt)
+      lens.getWorldDirection(out)
+      expect(Math.abs(Math.atan2(out.x, -out.z))).toBeLessThan(.02)
+      expect(lens.position.distanceTo(object.position)).toBeLessThan(3)
+      expect(chase.armHeld).toBe(false)
+    } finally { params.set(camMode.def.id, was); end() }
+  })
+
+  it('stands where it is put, and eases back to the vehicle with no jump', () => {
+    const { chase, lens, dt, end } = parked()
     // As at the camp: the vehicle faces -Z, and the lens stands before it.
     chase.holdLine(0)
     chase.holdPose({ x: 1.8, y: 2.3, z: -4.6, yaw: .24, pitch: -.1, near: .1 })
@@ -279,7 +301,6 @@ describe('the camera of a link', () => {
     expect(chase.armHeld).toBe(false)
     expect(lens.position.z).toBeGreaterThan(7)
     expect(lens.near).toBeGreaterThan(.3)
-    chase.dispose()
-    world.free()
+    end()
   })
 })
