@@ -156,7 +156,9 @@ function movingShield(top: THREE.Group, root: THREE.Group) {
     bounds.rx = k * rx + .085
     bounds.ry = k * ry + .085
     bounds.rz = k * side + .085
-    bounds.radius = Math.max(bounds.rx * .85, bounds.rz + .12)
+    // The hands swing along the long axis. Trimming that radius lets a
+    // fast buggy reach his coat between shield checks on the return walk.
+    bounds.radius = Math.max(bounds.rx, bounds.rz + .12)
   }
   return { bounds, fit }
 }
