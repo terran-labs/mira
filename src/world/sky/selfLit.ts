@@ -7,8 +7,8 @@ import type { Material } from 'three/webgpu'
  * light's darkness in a cave is put (terminatorNodes.ts), so the sky light asks this first (#1138).
  *
  * A few basic materials paint something that is not a light, such as a bubble or an animal's shade. They stand
- * on the ground, which over a cave is the hill, so none is inside one. One that could be multiplies its own
- * colour by `caveAccessAt(positionWorld)`, as spray and mist do by hand.
+ * on the ground, which over a cave is the hill, so none is inside one. One that could be takes the cave's
+ * darkness into its own colour by hand, as spray and mist do.
  */
 export function isSelfLit(material: Material | null | undefined): boolean {
   const m = material as { isMeshBasicMaterial?: boolean; isMeshBasicNodeMaterial?: boolean } | null | undefined
