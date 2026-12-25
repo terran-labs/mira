@@ -184,8 +184,9 @@ export function planLeads(data: TerrainData, sea: number, o: LeadOptions): LeadP
   for (const p of data.layout.routeAnchors) sites.push(p.x, p.z)
   for (const r of data.roads) for (const p of r.points) sites.push(p.x, p.z)
   for (const b of data.spaceBases ?? []) sites.push(b.x, b.z)
-  // The arch (#993) may stand out on the ice. It is seated before any lead is planned, by the ground and the sea alone, and
-  // this reaches past both ends of the way through it.
+  // The arch (#993) may stand out on the ice, and this reaches past both ends of the way through it. The ground and the sea
+  // alone say where it stands. A rebuild seats it before it plans the leads. When a host moves the sea in play the leads are
+  // planned first, round the arch that still stands, and again once the arch has followed with its rebuild.
   if (data.worldArch) sites.push(data.worldArch.pose.p[0], data.worldArch.pose.p[2])
   const clearOfSites = (x: number, z: number, r: number): boolean => {
     const keep = (r + LEAD_SITE_CLEAR) * (r + LEAD_SITE_CLEAR)

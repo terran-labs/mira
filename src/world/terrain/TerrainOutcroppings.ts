@@ -27,7 +27,8 @@ import { freezeMatrix } from '../staticMatrix'
 import type { TerrainStaticObstacle } from '../Terrain'
 import type { TerrainData } from './generate'
 import type { HeightSampler } from './sampler'
-import { composeBands } from './alpineCliffs/bands'
+import { type CavityField, cachedShade } from './cavity'
+import { planBands } from './alpineCliffs/bands'
 import { ShoreBoulders, type GraniteInstance } from './ShoreBoulders'
 import { graniteSurface, graniteCollider } from './graniteBoulders/collision'
 import { outsideCliffs, plantTalus } from './graniteBoulders/talus'
@@ -70,6 +71,8 @@ export interface OutcropMaterialBundle {
   /** Optional hook called on rebuild to refresh biome uniforms (e.g., snowLine, zoneTop). */
   syncTerrain?(data: TerrainData): void
   bakeContacts?(sampler: HeightSampler, items: TerrainOutcropping[], shell: THREE.BufferGeometry, variantShell?: THREE.BufferGeometry): void
+  /** The baked shade of those contacts alone, when only that has changed. */
+  bakeContactShade?(sampler: HeightSampler, items: readonly TerrainOutcropping[], shell: THREE.BufferGeometry, variantShell?: THREE.BufferGeometry): Generator<void, () => void>
   /** Optional hook for binding a biome KTX2 PBR texture array. */
   setPbrRockArray?(tex: THREE.Texture | null): void
 }
@@ -174,6 +177,8 @@ export class TerrainOutcroppings implements System {
   /** The talus as drawn, collided and listed for bots: one array feeds all three (#821). */
   talusStones: readonly GraniteInstance[] = []
   private cliffView: CliffView | null = null
+  /** What the cliffs' feet took from the land's baked shade, for `relight`. */
+  private contacts: { data: HeightSampler['data']; items: readonly TerrainOutcropping[]; shell: THREE.BufferGeometry; variantShell?: THREE.BufferGeometry; bundle: OutcropMaterialBundle; shade: CavityField } | null = null
   private solidSpecs: SolidOutcropSpec[] = []
   private solidObstaclesList: TerrainStaticObstacle[] = []
   private size = 0
@@ -268,6 +273,24 @@ export class TerrainOutcroppings implements System {
     return assets
   }
 
+  /**
+   * The land's baked shade has changed (weather/skyReach.ts): the cliffs' feet carry a copy, which would show as a seam.
+   * Bakes it to one side, in steps, and returns the commit that puts it in.
+   */
+  *relight(): Generator<void, (() => void) | undefined> {
+    const c = this.contacts
+    if (!c || c.data !== this.sampler.data) return
+    const shade = cachedShade(c.data)
+    if (shade === c.shade) return
+    const put = yield* c.bundle.bakeContactShade!(this.sampler, c.items, c.shell, c.variantShell)
+    return () => {
+      // Built anew meanwhile: those took the same settings.
+      if (this.contacts !== c) return
+      c.shade = shade
+      put()
+    }
+  }
+
   rebuild(): void {
     this.clear()
     const data = this.sampler.data
@@ -278,9 +301,10 @@ export class TerrainOutcroppings implements System {
 
     const anchors = recipe.plant(data, this.sampler)
     const procedural = usesButtresses(recipe)
-    const composed = procedural ? composeBands(this.sampler, anchors) : anchors
-    // The world arch (#993) keeps its plinth and corridor. Absent while `world.arch` is off: the same list.
-    const items = data.worldArch ? outsideArchClearing(composed, data.worldArch, data.size) : composed
+    const { standing, planned } = procedural ? planBands(this.sampler, anchors) : { standing: anchors, planned: anchors }
+    // The world arch (#993) keeps its plinth and corridor. Absent while `world.arch` is off: the same list. A cliff it
+    // takes keeps its place in the plan, as any that is left out does, and no loose rock is planted on the arch's ground.
+    const items = data.worldArch ? outsideArchClearing(standing, data.worldArch, data.size) : standing
     this.lastActive = items.length > 0
     if (!items.length) return
 
@@ -297,6 +321,7 @@ export class TerrainOutcroppings implements System {
     const shellOf = (it: TerrainOutcropping) => it.variant && variants ? variants[0] : geometries[0]
     matBundle.syncTerrain?.(data)
     matBundle.bakeContacts?.(this.sampler, items, geometries[0], variants?.[0])
+    if (matBundle.bakeContactShade) this.contacts = { data, items, shell: geometries[0], variantShell: variants?.[0], bundle: matBundle, shade: cachedShade(data) }
     if (procedural) this.cliffView = new CliffView()
 
     const buckets: [TerrainOutcropping[], TerrainOutcropping[], TerrainOutcropping[], TerrainOutcropping[]] = [[], [], [], []]
@@ -313,10 +338,12 @@ export class TerrainOutcroppings implements System {
     }
 
     if (procedural) {
-      // Planted, then cleared of stones buried in any cliff (#821); survivors keep their poses.
+      // Planted, then cleared of stones buried in any cliff (#821); survivors keep their poses. Planted
+      // from the whole plan: only so many cliffs get stones, and one left out would pass its turn to
+      // another, whose new boulders could land on a vehicle parked in a saved world (#1169).
       const knobs = variants ? items.filter(it => it.variant) : []
       const walls = variants ? items.filter(it => !it.variant) : items
-      let debris = outsideCliffs(plantTalus(data, this.sampler, walls), walls, geometries[0], data.size)
+      let debris = outsideCliffs(plantTalus(data, this.sampler, planned), walls, geometries[0], data.size)
       if (variants) {
         debris = outsideCliffs(debris, knobs, variants[0], data.size)
         // A knob's own scree (#1033), kept out of the rock of every wall and knob. It has a drawer
@@ -800,6 +827,7 @@ export class TerrainOutcroppings implements System {
     this.knobScree?.clear()
     this.knobStones = []
     this.cliffView = null
+    this.contacts = null
     for (let i = 0; i < this.solidSpecs.length; i++) {
       const c = this.solidSpecs[i].collider
       if (c && c.isValid()) this.world.removeCollider(c, true)

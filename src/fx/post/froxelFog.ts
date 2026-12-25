@@ -51,6 +51,7 @@ import {
 } from './froxelGrid'
 import { froxelLampsNow } from './froxelLamps'
 import { FroxelSun, froxelTurnCut, type FroxelSunInputs } from './froxelSun'
+import type { MistMatch } from '../../world/weather/mistLayer'
 export type { FroxelSunInputs } from './froxelSun'
 import { postFroxelLampGain, postFroxelLampForward } from './params'
 
@@ -131,6 +132,8 @@ export class FroxelFogNode extends Node {
   private readonly prevView = new Matrix4()
   private readonly prevProj = new Matrix4()
   private readonly sun?: FroxelSun
+  /** Who draws the added mist (world/weather/mistLayer.ts). Fixed for the life of the node: it shapes the shaders. */
+  private get mistMatch(): MistMatch { return this.sun?.inputs.mistMatch ?? 0 }
 
   constructor(readonly grid: FroxelGrid, private readonly camera: Camera, private readonly banks: FogBanksInput | undefined, sunlight?: FroxelSunInputs) {
     super('float')
@@ -233,12 +236,20 @@ export class FroxelFogNode extends Node {
         const sigma = float(0).toVar()
         If(u.haze.x.greaterThan(1e-7), () => { sigma.addAssign(u.haze.x.mul(exp(above.mul(u.haze.y).negate()))) })
         if (banks) {
-          If(banks.detail.greaterThan(0.5).and(banks.weights.x.add(banks.weights.y).greaterThan(0)), () => {
+          // The mist that rises between the banks (fogBridge.ts), which the scene's fog already draws: the
+          // map's fourth channel, read with the others.
+          const rising = this.mistMatch ? banks.bridge : undefined
+          const any = banks.weights.x.add(banks.weights.y)
+          If(banks.detail.greaterThan(0.5).and((rising ? any.add(rising) : any).greaterThan(0)), () => {
             const bank = banks.map.sample(world.xz.mul(banks.invSize).add(0.5)).level(float(0)).toVar()
             const w1 = banks.weights.x.mul(bank.r).toVar()
             If(w1.greaterThan(1e-5), () => { sigma.addAssign(w1.mul(exp(above.div(banks.height.max(1)).negate()))) })
             const w2 = banks.weights.y.mul(bank.g).toVar()
             If(w2.greaterThan(1e-5), () => { sigma.addAssign(w2.mul(exp(max(above.sub(bank.b), 0).mul(u.haze.w)))) })
+            if (rising) {
+              const w3 = rising.mul(bank.a).toVar()
+              If(w3.greaterThan(1e-5), () => { sigma.addAssign(w3.mul(exp(max(above.sub(bank.b), 0).mul(banks.invBridgeReach).negate()))) })
+            }
           })
         }
         let extra: N, lampDensity: N = sigma
@@ -388,8 +399,9 @@ export class FroxelFogNode extends Node {
           // The slab's depth: the far end less the near, by the same exponential spacing.
           const depth = near.mul(depthScale).toVar()
           if (extraDepth) {
-            const extra = this.mistAt(vertical, near.mul(halfRatio), horizSq).toVar()
-            extraDepth.addAssign(extra.mul(depth))
+            // Mist the scene draws hides nothing here (mistMatch); with none drawn it dims no light either.
+            const extra = this.mistMatch === 2 ? float(0) : this.mistAt(vertical, near.mul(halfRatio), horizSq).toVar()
+            if (!this.mistMatch) extraDepth.addAssign(extra.mul(depth))
             const extinction = cell.a.add(extra).toVar()
             const transmit = exp(extinction.mul(depth).negate()).toVar()
             // Integrate constant emission through the slab. For tiny optical depths,
@@ -434,8 +446,8 @@ export class FroxelFogNode extends Node {
           const cell = this.injectedNode.load(ivec2(px, py)).level(0).toVar()
           const depth = near.mul(depthScale).toVar()
           if (extraDepth && extraAlpha) {
-            const extra = this.mistAt(vertical, near.mul(halfRatio), horizSq).toVar()
-            If(extra.greaterThan(0), () => {
+            const extra = this.mistMatch === 2 ? float(0) : this.mistAt(vertical, near.mul(halfRatio), horizSq).toVar()
+            if (!this.mistMatch) If(extra.greaterThan(0), () => {
               extraDepth.addAssign(extra.mul(depth))
               extraAlpha.assign(exp(extraDepth.negate()).oneMinus())
             })
@@ -469,7 +481,7 @@ export class FroxelFogNode extends Node {
     const banks = this.banks
     const inAir = !this.sun || air > 0
     const scattering = this.sun && air > 0 && (h.density > 0 || this.sun.mist.value > 0 || this.sun.weatherSlope.value > 0 ||
-      (banks && banks.detail.value > 0.5 && banks.weights.value.x + banks.weights.value.y > 0))
+      (banks && banks.detail.value > 0.5 && banks.weights.value.x + banks.weights.value.y + (this.mistMatch ? banks.bridge?.value ?? 0 : 0) > 0))
     const lit = !!(inAir && (count > 0 && gain > 0 || scattering))
     this.stats.lamps = count
     if (count > 0) { const l = lamps[0]; this.stats.first = [l.x, l.y, l.z, l.reach, l.r, l.g, l.b] }

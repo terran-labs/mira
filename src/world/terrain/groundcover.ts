@@ -27,6 +27,7 @@
  * as shipped: the same shader takes either path by a uniform, so the switch builds nothing.
  */
 import { RUT_HALF_TRACK } from './ruts'
+import { plateClearings, singerClearings } from '../chime/sites'
 import { captureGroundCoverReach, effectiveGroundCoverGridN } from '../../core/captureLimits'
 import { longFrames } from '../../core/longFrames'
 import { deferTextureDispose } from '../../core/textureLifecycle'
@@ -1315,6 +1316,10 @@ class Layer {
         const pr = a.pierRadius + 4, pr2 = pr * pr
         for (const pier of archPierPositions(a)) this.archPiers.push({ x: pier.x, z: pier.z, pr2, r: pr })
       }
+    }
+    // Leave the ash legible and the singer's two walking paths clear (#1095).
+    for (const c of [...plateClearings(data), ...singerClearings(data)]) {
+      this.archPiers.push({ x: c.x, z: c.z, pr2: c.radius * c.radius, r: c.radius })
     }
   }
 
