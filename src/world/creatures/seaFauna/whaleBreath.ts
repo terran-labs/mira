@@ -3,6 +3,8 @@
  * or two clients with different frame rates see the same cloud. */
 import * as THREE from 'three/webgpu'
 import { smoothstep, uv } from 'three/tsl'
+import { skyRadiance, sunlightColor, sunE, SKY_SCALE, type Vec3 } from '../../sky/skyMath'
+import { currentSkyParams } from '../../sky/skyParams'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import { randomStream, scenery, smooth } from '../worldFauna/sculpt'
 
@@ -13,13 +15,16 @@ export class WhaleBreath {
   private readonly parcels: { side: number; born: number; speed: number; angle: number; spread: number }[]
   private readonly right = new THREE.Vector3()
   private readonly across = new THREE.Vector3()
+  private readonly view: Vec3 = [0, 0, 0]
+  private readonly sky: Vec3 = [0, 0, 0]
+  private readonly direct: Vec3 = [0, 0, 0]
   private count = 0
 
   constructor(group: THREE.Group, mobile: boolean, seed: number) {
     const random = randomStream(seed), n = mobile ? 32 : 48
     this.parcels = Array.from({ length: n }, (_, i) => ({
-      side: i % 2 ? 1 : -1, born: (i + random()) * 1.14 / n,
-      speed: 7.5 + random() * 2.2, angle: random() * 2 * Math.PI, spread: .32 + 1.38 * random(),
+      side: i % 2 ? 1 : -1, born: (i + random()) * 1.52 / n,
+      speed: 7.5 + random() * 2.2, angle: random() * 2 * Math.PI, spread: .2 + .8 * random(),
     }))
     const g = new THREE.BufferGeometry()
     const corners = [], faces = []
@@ -36,7 +41,6 @@ export class WhaleBreath {
     g.setIndex(faces)
     const material = scenery(new THREE.MeshBasicNodeMaterial({
       transparent: true, depthWrite: false, vertexColors: true, side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
     }), mobile)
     material.forceSinglePass = true
     const q = uv().mul(2).sub(1)
@@ -55,34 +59,41 @@ export class WhaleBreath {
     this.mesh.visible = false
   }
 
-  add(vent: THREE.Vector3, eye: THREE.Vector3, turn: THREE.Quaternion, sun: readonly number[],
-    seconds: number, open: number, scale: number) {
+  /** Call between clear() and draw(), once per animal, up to three.
+   * Seconds are relative to peak exhale. A narwhal has a single vent. */
+  add(vent: THREE.Vector3, eye: THREE.Vector3, turn: THREE.Quaternion, sun: Vec3,
+    seconds: number, open: number, scale: number, vents: 1 | 2 = 2) {
     if (!(open > 0)) return
     const right = this.right.set(eye.z - vent.z, 0, vent.x - eye.x).normalize()
     const side = this.across.set(0, 0, 1).applyQuaternion(turn).setY(0).normalize()
-    const day = smooth(sun[1], -.12, .32)
-    // Looking into the sun, more light travels on through the drops.
-    // Add scattered light to the sky so even the dense root stays pale.
-    const towardSun = ((vent.x - eye.x) * sun[0] + (vent.y - eye.y) * sun[1] + (vent.z - eye.z) * sun[2])
-      / Math.max(.01, vent.distanceTo(eye))
-    const scattered = .015 + day * (1.08 + .82 * Math.max(0, towardSun) ** 3)
-    const density = smooth(open, 0, .55) * 48 / this.parcels.length
+    // Borrow the same graded sky and transmitted sun as a low cloud.
+    const v = this.view, air = currentSkyParams()
+    const range = Math.max(.01, vent.distanceTo(eye))
+    v[0] = (vent.x - eye.x) / range
+    v[1] = Math.abs(vent.y - eye.y) / range
+    v[2] = (vent.z - eye.z) / range
+    const sky = skyRadiance(v, sun, air, this.sky)
+    const direct = sunlightColor(sun, air, this.direct)
+    const forward = Math.max(0, v[0] * sun[0] + v[1] * sun[1] + v[2] * sun[2])
+    const light = sunE(1) * SKY_SCALE * .22 * (.76 + .4 * forward ** 3)
+    const density = smooth(open, 0, .55) * (.06 + .94 * smooth(sun[1], -.16, .05))
+      * (1 - .68 * smooth(seconds, .06, 1.15)) * 48 / this.parcels.length
     for (const p of this.parcels) {
-      const t = seconds + .9 - p.born
+      const t = seconds + .99 - p.born
       if (t <= 0 || t >= 1.6) continue
       // The paired fans spread immediately, then drift as the drops slow.
       const h = p.speed * t - 4.7 * t * t
-      const lift = scale * h, spread = (.035 + 1.36 * t) * p.spread
-      const offset = p.side * (.212 + .235 * h)
+      const lift = scale * h, spread = (.03 + .84 * t * t) * p.spread
+      const offset = vents === 1 ? 0 : p.side * (.212 + .54 * h)
       const x = vent.x + scale * (side.x * offset + Math.cos(p.angle) * spread + .85 * t * t)
       const z = vent.z + scale * (side.z * offset + Math.sin(p.angle) * spread)
-      const r = scale * (.34 + 1.38 * t + .13 * spread)
-      const opacity = density * smooth(t, 0, .038) * (1 - smooth(t, .69, 1.6)) * .19 / (1 + 2.7 * t)
+      const r = scale * (.19 + .87 * t + .36 * spread)
+      const opacity = density * smooth(t, 0, .035) * (1 - smooth(t, .62, 1.6)) * .103 / (1 + 1.35 * t)
       for (let j = 0; j < 4; j++) {
         const sx = j === 1 || j === 2 ? 1 : -1, sy = j < 2 ? -1 : 1
         const v = this.count * 4 + j
         this.positions.setXYZ(v, x + sx * r * right.x, vent.y + Math.max(.01, lift + sy * r), z + sx * r * right.z)
-        this.colors.setXYZW(v, scattered, scattered * 1.02, scattered * 1.05, opacity)
+        this.colors.setXYZW(v, sky[0] + light * direct[0], sky[1] + light * direct[1], sky[2] + light * direct[2], opacity)
       }
       this.count++
     }

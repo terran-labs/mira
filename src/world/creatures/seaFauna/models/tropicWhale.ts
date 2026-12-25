@@ -75,7 +75,12 @@ function sections(brow: number): Parameters<typeof swimBody>[2] {
 function headSurface(profile: Parameters<typeof swimBody>[2]) {
   const start = profile.findIndex(row => row[0] === 8.12)
   const end = profile.findIndex(row => row[0] === 11.04)
+  const crest = profile.findIndex(row => row[0] === 12.38)
+  // The extra eyelid sections lie on straight chords. Use only the
+  // original head sections for the continuous curve over the forehead.
+  const arch = profile.filter(([x]) => x <= 8.94 || x === CROWN || x >= 10.45)
   return (p: THREE.Vector3, top: number, side: number, level: number) => {
+    const x = p.x
     if (p.x > profile[start][0] && p.x < profile[end][0]) {
       // Slide the upper rows only a little. They already turn across the brow.
       const spread = .26 * smooth(top, .18, .94) + smooth(-top, .39, .76)
@@ -93,6 +98,27 @@ function headSurface(profile: Parameters<typeof swimBody>[2]) {
         p.y += delta(1) + top * delta(2)
         p.z += side * delta(3)
       }
+    }
+    if (level === 0 && x > profile[start][0] && x < profile[crest][0] && top > .18) {
+      // Fan the same rings evenly over the crown. Estimate tangents in
+      // metres so changing the distance between sections leaves no corner.
+      let i = start
+      while (profile[i + 1][0] < x) i++
+      const span = i - start + (x - profile[i][0]) / (profile[i + 1][0] - profile[i][0])
+      const across = THREE.MathUtils.lerp(profile[start][0], profile[crest][0], span / (crest - start))
+      let j = 1
+      while (arch[j + 1][0] < across) j++
+      const [a, b, c, d] = [arch[j - 1], arch[j], arch[j + 1], arch[j + 2]]
+      const dx = c[0] - b[0], t = (across - b[0]) / dx
+      const curve = (k: number) => {
+        const left = (c[k] - a[k]) / (c[0] - a[0]), right = (d[k] - b[k]) / (d[0] - b[0])
+        return THREE.MathUtils.lerp(b[k], c[k], t * t * (3 - 2 * t))
+          + dx * t * (1 - t) * ((1 - t) * left - t * right)
+      }
+      const blend = smooth(top, .18, .67)
+      p.x = THREE.MathUtils.lerp(p.x, across, blend)
+      p.y = THREE.MathUtils.lerp(p.y, curve(1) + top * curve(2), blend)
+      p.z = THREE.MathUtils.lerp(p.z, side * curve(3), blend)
     }
     contour(p, top, side, level)
   }
