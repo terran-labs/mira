@@ -23,8 +23,8 @@ import { hullOf } from '../../src/world/terrain/seaShaft'
 import { Trees, blankSolid, forEachTreeSolidNear, treeSolidsOf, type TreeSolid } from '../../src/world/terrain/trees'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
-import { SPECIES, TREE_STRIDE } from '../../src/world/terrain/forest'
-import { LOG_HEADINGS, REDWOOD_FLARE_RADIUS, REDWOOD_LOG, REDWOOD_STUMP, REDWOOD_YOUNG_FOOT_RADIUS, logHeading } from '../../src/world/terrain/forestKinds'
+import { SPECIES, TREE_STRIDE, redwoodCover } from '../../src/world/terrain/forest'
+import { LOG_HEADINGS, REDWOOD_FLARE_RADIUS, REDWOOD_LOG, REDWOOD_LOG_SITE, REDWOOD_STUMP, REDWOOD_YOUNG_FOOT_RADIUS, logHeading } from '../../src/world/terrain/forestKinds'
 import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
 import { fernReaches } from '../../src/world/terrain/groveFerns'
 import { leanVertex, plantLean, standing } from '../../src/world/terrain/fernLean'
@@ -127,6 +127,32 @@ describe('Redwood groves (#1044)', () => {
       for (let k = 0; k <= 8; k++) {
         const along = (REDWOOD_LOG.rootAt + (REDWOOD_LOG.half - REDWOOD_LOG.rootAt) * k / 8) * s
         expect(roadEdge(data, t[i] + heading[0] * along, t[i + 2] + heading[1] * along)).toBeGreaterThan(REDWOOD_LOG.rootRadius * s)
+      }
+    }
+  })
+
+  // The first frames of the joined build (24 December 2026) found this world's promised log on its
+  // grove's fringe: meadow grass underfoot, one redwood in the picture and built pylons close behind it,
+  // where a player was told there is a fallen giant in the forest. Every log lies whole in the
+  // grove's interior shade, its middle and both its ends, well away from every pad and base. (The
+  // planting weighs the trees before the tree list rounds them, so the measure is held a hair under.)
+  it('lays every fallen log whole in the grove\'s full shade, away from pads and bases', () => {
+    const { data } = world()
+    const t = data.trees
+    for (let i = 0; i < t.length; i += TREE_STRIDE) {
+      if (t[i + 4] !== SPECIES.redwoodLog) continue
+      const heading = LOG_HEADINGS[logHeading(t[i], t[i + 2], data.seed)], half = REDWOOD_LOG.half * t[i + 3]
+      const where = `log at ${t[i].toFixed(0)}, ${t[i + 2].toFixed(0)}`
+      for (const along of [-half, 0, half]) {
+        const x = t[i] + heading[0] * along, z = t[i + 2] + heading[1] * along
+        expect(redwoodCover(t, x, z, data.size), `${where}: the redwoods' shade ${along.toFixed(0)} m along it`).toBeGreaterThan(REDWOOD_LOG_SITE.cover - 0.02)
+        for (const pad of data.layout.spawns) {
+          expect(Math.hypot(wrapDelta(pad.x, x, data.size), wrapDelta(pad.z, z, data.size)), `${where} and the pad at ${pad.x.toFixed(0)}, ${pad.z.toFixed(0)}`).toBeGreaterThan(REDWOOD_LOG_SITE.padBerth)
+        }
+        for (const base of data.spaceBases ?? []) {
+          expect(Math.hypot(wrapDelta(base.x, x, data.size), wrapDelta(base.z, z, data.size)), `${where} and the base at ${base.x.toFixed(0)}, ${base.z.toFixed(0)}`)
+            .toBeGreaterThan(Math.max(base.footprintRadius, base.gradeRadius ?? 0) + REDWOOD_LOG_SITE.baseBerth)
+        }
       }
     }
   })

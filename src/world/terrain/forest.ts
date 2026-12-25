@@ -49,7 +49,7 @@ import { sierraBasinFrame } from './glacialBasinFrame'
 import { sierraBankThicketSites } from './glacialShore'
 import {
   ASPEN_CROWN_RADIUS, CLONES_MOST, CLONE_LEAST_STEMS, CLONE_RADIUS_MOST, CLONE_SITE_STEMS, FOREST_RADIUS, GROVES_MOST, GROVE_LEAST_TREES, GROVE_SPREAD,
-  FIR_PULL_MOST, FIR_WOODS, FIR_WOOD_RADIUS, FIR_WOOD_STAND, FOREST_LEAST_TREES, LOG_HEADINGS, REDWOOD_LOG, logHeading, PAD_GROVE_LEAST_TREES,
+  FIR_PULL_MOST, FIR_WOODS, FIR_WOOD_RADIUS, FIR_WOOD_STAND, FOREST_LEAST_TREES, LOG_HEADINGS, REDWOOD_LOG, REDWOOD_LOG_SITE, logHeading, PAD_GROVE_LEAST_TREES,
   PARKS_MOST, PARK_LEAST_PINES, PARK_MERGED_LEAST, PARK_MOST_PINES, PARK_RADIUS_MOST, PARK_SMALL_UNDER, PINE_CROWN_RADIUS, PINE_GAP, REDWOOD_CROWN_RADIUS,
   REDWOOD_FLARE_RADIUS, REDWOOD_TRUNK_GAP, REDWOOD_YOUNG_CROWN_RADIUS, REDWOOD_YOUNG_FOOT_RADIUS, STUMP_GAP, STUMP_RADIUS,
   aspenCandidates, firStand, forestKindWeights, forestKindsOf, newKindWeights, pineCandidates, redwoodCandidates,
@@ -207,6 +207,28 @@ export const GROVE_SHADE = {
   /** The summed shade that counts as none, and as the grove's interior. */
   none: 0.3, full: 1,
 } as const
+
+/**
+ * The shade standing redwoods cast at (x, z): the sum groveShade smooths, from the trees alone, so a
+ * log or a stump adds nothing to its own. `trees` is a tree list (TREE_STRIDE). GROVE_SHADE.full and
+ * over is the grove's interior.
+ */
+export function redwoodCover(trees: ArrayLike<number>, x: number, z: number, size: number): number {
+  let sum = 0
+  for (let i = 0; i < trees.length; i += TREE_STRIDE) {
+    const species = trees[i + 4]
+    let radius: number, weight: number
+    if (species === SPECIES.redwood) { radius = REDWOOD_CROWN_RADIUS * Math.max(0.3, trees[i + 3]) + GROVE_SHADE.reach; weight = 1 }
+    else if (species === SPECIES.redwoodYoung) { radius = REDWOOD_YOUNG_CROWN_RADIUS * Math.max(0.3, trees[i + 3]) + GROVE_SHADE.youngReach; weight = GROVE_SHADE.young }
+    else continue
+    const dx = wrapDelta(trees[i], x, size), dz = wrapDelta(trees[i + 2], z, size)
+    const d2 = dx * dx + dz * dz, r2 = radius * radius
+    if (d2 >= r2) continue
+    const fall = 1 - d2 / r2
+    sum += weight * fall * fall
+  }
+  return sum
+}
 
 export interface GroveShade {
   /** Squares along a side, their width in metres, and the measure in each. */
@@ -760,14 +782,21 @@ export const forestPass: TerrainPass = {
       fillTo(kinds.groves.find(g => g.pad), PAD_GROVE_LEAST_TREES)
       fillTo(kinds.groves.find(g => g.forest), FOREST_LEAST_TREES)
       kinds.stumps = stumps.slice()
-      // Fallen logs: one or two in each grove, lying level on the ground between the trunks, clear
-      // of every foot and stump, and of roads, pads, caves and water by the pass's own clearances.
+      // Fallen logs: one or two in each grove, lying level on the ground between the trunks in the
+      // grove's full shade (REDWOOD_LOG_SITE): of the places tried, the most covered one that is clear
+      // of every foot and stump, of roads, pads, caves and water by the pass's own clearances, and of
+      // a base by a wide berth.
       const logSeed = subSeed(seed, 1046)
       const lying: { x: number; z: number; radius: number }[] = []
+      // The standing redwoods as the tree list will carry them, for the shade over a place.
+      const standing: number[] = []
+      for (const tree of stood) standing.push(tree.x, tree.y, tree.z, tree.scale, tree.young ? SPECIES.redwoodYoung : SPECIES.redwood)
+      const baseBerths = rawSpaceBases.map(sb => ({ x: sb.x, z: sb.z, r: Math.max(sb.footprintRadius, sb.gradeRadius ?? 0) + REDWOOD_LOG_SITE.baseBerth }))
       kinds.groves.forEach((g, k) => {
         let want = 1 + (hash2(k, 3, logSeed) & 1)
         const reach = g.radius * 0.6
-        for (let n = 0; n < 240 && want > 0; n++) {
+        const sites: { x: number; y: number; z: number; scale: number; cover: number; along: { x: number; z: number; radius: number }[] }[] = []
+        for (let n = 0; n < REDWOOD_LOG_SITE.tries; n++) {
           const h = hash2(n, k, logSeed), h2 = hash2(k, n, logSeed + 1)
           // Whole metres: the heading is read back from the place (logHeading).
           const x = wrapCoord(Math.round(g.x + ((h & 1023) / 511.5 - 1) * reach), worldSize)
@@ -779,6 +808,10 @@ export const forestPass: TerrainPass = {
           const ya = s.heightAt(x + dir[0] * half, z + dir[1] * half), yb = s.heightAt(x - dir[0] * half, z - dir[1] * half)
           // It is drawn level: its ends stand at one height and the ground between neither bridges nor buries it.
           if (Math.abs(ya - yb) > 0.7 || Math.abs((ya + yb) * 0.5 - y0) > 0.45) continue
+          // The whole log under the crowns: its middle and both its ends.
+          const cover = Math.min(redwoodCover(standing, x, z, worldSize),
+            redwoodCover(standing, x + dir[0] * half, z + dir[1] * half, worldSize), redwoodCover(standing, x - dir[0] * half, z - dir[1] * half, worldSize))
+          if (cover < REDWOOD_LOG_SITE.cover) continue
           const along: { x: number; z: number; radius: number }[] = []
           let clear = true
           for (let t = -1; t <= 1 && clear; t += 0.25) {
@@ -786,18 +819,45 @@ export const forestPass: TerrainPass = {
             const radius = (t < -0.7 ? REDWOOD_LOG.rootRadius : REDWOOD_LOG.radius) * scale
             if (!kindSiteClear(px, s.heightAt(px, pz), pz, radius, radius + 2, 0.9)) clear = false
             for (const other of stood) {
-              const dx = wrapDelta(other.x, px, worldSize), dz = wrapDelta(other.z, pz, worldSize), gap = other.foot + radius + 2.5
+              const dx = wrapDelta(other.x, px, worldSize), dz = wrapDelta(other.z, pz, worldSize), gap = other.foot + radius + REDWOOD_LOG_SITE.trunkGap
               if (dx * dx + dz * dz < gap * gap) clear = false
             }
-            for (const other of [...stumps, ...lying]) {
+            for (const other of stumps) {
               const dx = wrapDelta(other.x, px, worldSize), dz = wrapDelta(other.z, pz, worldSize), gap = other.radius + radius + 3
+              if (dx * dx + dz * dz < gap * gap) clear = false
+            }
+            // Every pad of the world, the designed one too, and a wide berth round a base.
+            for (const pad of L.spawns) {
+              const dx = wrapDelta(pad.x, px, worldSize), dz = wrapDelta(pad.z, pz, worldSize), gap = Math.max(padClear, REDWOOD_LOG_SITE.padBerth) + radius
+              if (dx * dx + dz * dz < gap * gap) clear = false
+            }
+            for (const base of baseBerths) {
+              const dx = wrapDelta(base.x, px, worldSize), dz = wrapDelta(base.z, pz, worldSize), gap = base.r + radius
               if (dx * dx + dz * dz < gap * gap) clear = false
             }
             along.push({ x: px, z: pz, radius })
           }
-          if (!clear) continue
-          logs.push(x, (ya + yb + y0) / 3, z, scale, SPECIES.redwoodLog)
-          for (const part of along) {
+          if (clear) sites.push({ x, y: (ya + yb + y0) / 3, z, scale, cover, along })
+        }
+        // The most covered place first; the order they were tried in settles a tie. A second log
+        // lies well away from the first, not beside it.
+        sites.sort((a, b) => b.cover - a.cover)
+        const laid: { x: number; z: number }[] = []
+        for (const site of sites) {
+          if (want <= 0) break
+          let free = true
+          for (const other of laid) {
+            const dx = wrapDelta(other.x, site.x, worldSize), dz = wrapDelta(other.z, site.z, worldSize)
+            if (dx * dx + dz * dz < REDWOOD_LOG_SITE.apart * REDWOOD_LOG_SITE.apart) free = false
+          }
+          for (const part of site.along) for (const other of lying) {
+            const dx = wrapDelta(other.x, part.x, worldSize), dz = wrapDelta(other.z, part.z, worldSize), gap = other.radius + part.radius + 3
+            if (dx * dx + dz * dz < gap * gap) free = false
+          }
+          if (!free) continue
+          logs.push(site.x, site.y, site.z, site.scale, SPECIES.redwoodLog)
+          laid.push(site)
+          for (const part of site.along) {
             lying.push(part)
             grove.register({ x: part.x, z: part.z, radius: part.radius + 1.5, clearance: 0, category: 'tree' })
           }

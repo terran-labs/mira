@@ -49,9 +49,25 @@ export const REDWOOD_YOUNG_SCALE_MIN = 0.4
  * A fallen redwood at scale 1 (redwoods/redwoodLog.ts): 16 m along its own X from the torn root
  * plate at -8 to the broken end at +8, its axis `axisY` above its origin. `radius` is the solid
  * trunk's, `rootRadius` the root plate's, a ball at `rootAt` along the axis. It beds `sink` into
- * the ground. One or two lie in each grove, carried in the tree list as SPECIES.redwoodLog.
+ * the ground. One or two lie in each grove that has the shade for one (REDWOOD_LOG_SITE), carried in
+ * the tree list as SPECIES.redwoodLog.
  */
 export const REDWOOD_LOG = { half: 8, radius: 1.3, rootRadius: 2.3, rootAt: -7.4, axisY: 1.18, sink: 0.25, scaleMin: 0.85, scaleMax: 1.1 } as const
+/**
+ * Where a fallen log may lie. The first rule took the first clear place it tried, and on Alpine
+ * 894493 that was the grove's fringe: meadow grass underfoot and a base ten metres off (frames of
+ * the joined build, 24 December 2026). The Alpine lead ruled the same day: in full shade, "the place
+ * in the grove with the most cover that is wide enough to take the log", never beside a pad, never
+ * on a road, a base or a stream, and clear of a vehicle's way through the grove.
+ *
+ * `cover` is the least shade of standing redwoods (forest.ts, redwoodCover) the log's middle and both
+ * its ends must have: 1 is the grove's interior. `tries` places are weighed in each grove and the
+ * most covered clear one takes the log; a grove with no such place has none. `trunkGap` is the clear
+ * ground kept between the log and any trunk's foot, metres, `padBerth` the metres kept from a pad's
+ * middle, `baseBerth` the metres kept beyond a base's graded ground, and `apart` the least distance
+ * between a grove's two logs, middle to middle.
+ */
+export const REDWOOD_LOG_SITE = { cover: 1, tries: 400, trunkGap: 3.5, padBerth: 70, baseBerth: 30, apart: 30 } as const
 /**
  * The sixteen ways a log may lie: where its broken end points from its root, as (x, z). Heading k
  * is the drawn instance turned k times 22.5 degrees about the vertical, which carries its own +X
