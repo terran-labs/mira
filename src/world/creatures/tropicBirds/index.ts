@@ -39,8 +39,9 @@ function create(ctx: WorldFaunaContext) {
   const birds = [dancer(coat, false), dancer(coat, true), tern(coat, false), tern(coat, true)]
   const roots = birds.map(b => b.root)
   group.add(...roots)
-  scene.add(group)
   batch.build(group, palette.fur, palette.polished, !mobile, (x, z) => sampler.heightAt(x, z))
+  group.visible = false
+  scene.add(group)
   markStaticCurveTree(group)
   const fields = new SeaFields(scene, size, mobile)
   const residents = birds.map(b => {
@@ -97,7 +98,15 @@ function create(ctx: WorldFaunaContext) {
     } else if (p !== placed) move(p)
     view.reach = faunaRange.value
     group.visible = !!p && view.reach > 0
-    if (!group.visible) return
+    if (!group.visible) {
+      // A shield hangs in the scene, outside the hidden group.
+      for (const b of residents) {
+        b.root.visible = false
+        fields.release(b.field)
+      }
+      batch.sync()
+      return
+    }
     camera.getWorldPosition(eye)
     view.x = eye.x
     view.y = eye.y

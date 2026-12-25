@@ -1,5 +1,6 @@
 import { afterEach, expect, it } from 'vitest'
 import { PerspectiveCamera, Scene, Vector3 } from 'three/webgpu'
+import { params, worldLavaAltitude } from '../../shared/params'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { WAVE_MAX_AMPLITUDE } from '../../shared/water/waves'
 import { wrapDelta, wrapDistance } from '../../shared/wrap'
@@ -79,8 +80,10 @@ it('finds each bird before drawing, even across the seam, and holds the flying b
   setDayClock(() => now)
   const ctx = world(publicSeed), size = ctx.data.size
   const game = { camera: new PerspectiveCamera(70, 1), scene: new Scene(), isPaused: false }
-  const sources = wildlifeSourceCount()
-  const birds = TROPIC_SHORE_BIRDS.create({ ...ctx, game } as unknown as WorldFaunaContext)
+  const sources = wildlifeSourceCount(), startSea = worldLavaAltitude.value
+  // Simulate an island whose only clearing is at the original waterline.
+  const clear = (x: number, z: number, r: number) => worldLavaAltitude.value === startSea && ctx.clear(x, z, r)
+  const birds = TROPIC_SHORE_BIRDS.create({ ...ctx, clear, game } as unknown as WorldFaunaContext)
   function list() {
     const entries: { id: string; x: number; z: number; range: number }[] = []
     forEachWildlife((x, _y, z, _r, _b, id, _label, _show, range) => {
@@ -116,7 +119,22 @@ it('finds each bird before drawing, even across the seam, and holds the flying b
     birds.update(3)
     expect(birds.roots[3].position.distanceTo(fly)).toBeGreaterThan(0)
     expect(list()).not.toEqual(before)
+    const live = list(), drawn = birds.roots.map(r => r.position.clone())
+    birds.whereabouts('lagoon-tern', now + 7200)
+    expect(list()).toEqual(live)
+    expect(birds.roots.map(r => r.position)).toEqual(drawn)
+
+    params.set(worldLavaAltitude.def.id, startSea + 5)
+    birds.update(4)
+    expect(list()).toEqual([])
+    expect(birds.roots.some(r => r.visible)).toBe(false)
+    expect(birds.whereabouts('booby', now)).toBeUndefined()
+    params.set(worldLavaAltitude.def.id, startSea)
+    birds.update(5)
+    expect(list()).toEqual(live)
+    expect(first.visible).toBe(true)
   } finally {
+    params.set(worldLavaAltitude.def.id, startSea)
     birds.dispose()
     updateCurve(new Vector3(), size)
   }
