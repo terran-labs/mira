@@ -95,9 +95,9 @@ export function whale(ctx: Coat, scale: number, tusk?: (skull: Sculpt) => void):
       const belly = mix(cream,blue,.16+.37*smooth(-y,.047,.42))
       const v = transverse(y,z)
       const back = .81*smooth(v,-.3,.45)
-      const hood = smooth(x,.84,1.34)*smooth(top,-.57,.23)
+      const hood = smooth(x,.42,1.36)*smooth(top,-.57,.23)
       const stock = (1-smooth(x,-2.4,-1.22))*smooth(top,-.63,.44)
-      skin = mix(belly,slate,Math.max(back,.94*hood,.73*stock))
+      skin = mix(belly,slate,Math.max(back,.73*stock)*(1-hood)+.94*hood)
     } else {
       const patch = Math.cos(11*x + 1.6*Math.sin(16*z))*Math.sin(15*y + 13*z)
       skin = mix(cream,blue,.16+.37*smooth(-y,.047,.42)+.074*patch)

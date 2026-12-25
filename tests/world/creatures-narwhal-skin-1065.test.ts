@@ -21,6 +21,8 @@ function stages(mesh: T.Mesh, Builder: typeof T.WGSLNodeBuilder | typeof T.GLSLN
     const b = new Builder(mesh,renderer) as unknown as {
       scene:T.Scene, camera:T.Camera, lightsNode:T.LightsNode, build():void, vertexShader:string, fragmentShader:string
     }
+    // The offline builder has no GPU device to query for the skinning limit.
+    Object.assign(b,{ getUniformBufferLimit:()=>65536 })
     b.scene = scene
     b.camera = new T.PerspectiveCamera()
     b.lightsNode = new T.LightsNode().setLights([sky])
