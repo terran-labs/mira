@@ -31,12 +31,14 @@ export interface BubbleRide {
   turn: number; aim: number
   /** Where its pose had it last. */
   px: number; pz: number
+  /** The way its feet take it to be going, metres a second: its own speed, a moment late. */
+  vx: number; vz: number
   /** The free footing it is on its way to, in the world. */
   spot?: { x: number; z: number }
   hooves: Hoof[]
 }
 export const newBubbleRide = (): BubbleRide => ({
-  x: 0, z: 0, lift: 0, y: 0, side: 1, hx: 1, hz: 0, round: false, carried: false, idle: 0, rest: 0, turn: 0, aim: 0, px: NaN, pz: NaN,
+  x: 0, z: 0, lift: 0, y: 0, side: 1, hx: 1, hz: 0, round: false, carried: false, idle: 0, rest: 0, turn: 0, aim: 0, px: NaN, pz: NaN, vx: 0, vz: 0,
   hooves: Array.from({ length: 4 }, () => ({ x: 0, z: 0, fromX: 0, fromZ: 0, step: 1 })),
 })
 
@@ -128,6 +130,8 @@ const TOUCH = .2
 const LAST = .5, GENTLY = 3
 /** Seconds a hoof is off the ground in a step at unit scale, shorter on shorter legs, and how high it goes, metres. */
 const STEP = .18, RISE = .1
+/** How soon its hooves take up a new speed of the body, a share a second. */
+const SOON = 12
 /** The fastest a bubble goes, metres a second, and how long it keeps hold once the goat could stand clear by itself, seconds. */
 const OUT = 9, HOLD = .5
 /** How high it floats, metres, how fast it comes down into a drop it is carried over, and goes up a step in the rock, metres a second. */
@@ -420,7 +424,12 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
     const more = Math.atan2(Math.sin(ride.aim - ride.turn), Math.cos(ride.aim - ride.turn)), most = (ahead ? TURN / 2 : TURN) * dt
     ride.turn = Math.abs(more) <= most ? ride.aim : ride.turn + Math.sign(more) * most
   }
-  walkHooves(ride, at, (ride.x - wasX) / dt, (ride.z - wasZ) / dt, goat.scale, dt)
+  // It can stop short or set off in one frame, for a vehicle or a neighbour. A hoof in the air that aimed by that at once
+  // would jump as far as it lands ahead, 5 to 9 cm.
+  const soon = Math.min(1, dt * SOON)
+  ride.vx += ((ride.x - wasX) / dt - ride.vx) * soon; ride.vz += ((ride.z - wasZ) / dt - ride.vz) * soon
+  if (Math.abs(ride.vx) + Math.abs(ride.vz) < .001) ride.vx = ride.vz = 0
+  walkHooves(ride, at, ride.vx, ride.vz, goat.scale, dt)
   return off()
 }
 
