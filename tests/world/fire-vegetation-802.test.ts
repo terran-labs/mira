@@ -158,7 +158,8 @@ describe('Fire vegetation (#802)', () => {
   it('fills the far pictures at every bake, and keeps only the pictures', () => {
     const map = new DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1)
     const live = new Set<RenderTarget>(), filled = new Map<RenderTarget, number>()
-    let target: RenderTarget | null = null
+    let target: RenderTarget | null = null, failAfter = Infinity
+    const mips = new Map<RenderTarget, number>()
     const renderer = {
       autoClear: true, getRenderTarget: () => null, getClearColor: (c: Color) => c, getClearAlpha: () => 1, setClearColor() {},
       setRenderTarget(next: RenderTarget | null) {
@@ -169,6 +170,8 @@ describe('Fire vegetation (#802)', () => {
       },
       render(scene: Scene, camera: OrthographicCamera) {
         expect(live.has(target!), 'drawn into a target already given back').toBe(true)
+        if (!failAfter--) throw new Error('the device is gone')
+        if (target!.texture.generateMipmaps && target!.texture.mipmapsAutoUpdate) mips.set(target!, (mips.get(target!) ?? 0) + 1)
         const quad = scene.children[0] as Mesh<PlaneGeometry>
         // The atlas is filled by plain quads; the plants themselves are drawn into the scratch.
         if (scene.children.length === 1 && camera.right - camera.left === target!.width) filled.set(target!, filled.get(target!)! + quad.geometry.parameters.width * quad.geometry.parameters.height)
@@ -181,10 +184,18 @@ describe('Fire vegetation (#802)', () => {
       for (const t of live) {
         expect(t.depthBuffer).toBe(false)
         expect(filled.get(t)).toBe(t.width * t.height)
+        expect(mips.get(t), 'mips made once, from the whole picture').toBe(1)
       }
       expect(renderer.autoClear).toBe(true)
       baked.dispose()
       expect(live.size).toBe(0)
+    }
+    // A bake that fails gives the screen back: the game would go on drawing into a scratch nobody sees.
+    const plants = [1, 2, 3].map((h) => new BoxGeometry(1, h, 1))
+    for (const fill of [[1, 1, 1], undefined]) for (failAfter of [1, 2]) {
+      if (!fill && failAfter === 2) continue
+      expect(() => bakeImpostors(renderer as unknown as WebGPURenderer, plants, map, 48, undefined, undefined, fill)).toThrow('the device is gone')
+      expect([target, renderer.autoClear, live.size]).toEqual([null, true, 0])
     }
   })
 })

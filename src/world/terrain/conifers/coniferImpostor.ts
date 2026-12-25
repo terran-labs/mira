@@ -259,35 +259,43 @@ export function bakeImpostors(renderer: THREE.WebGPURenderer, geometries: THREE.
   const previous = renderer.getRenderTarget()
   const clear = renderer.getClearColor(new THREE.Color()), clearAlpha = renderer.getClearAlpha()
   const autoClear = renderer.autoClear
-  renderer.autoClear = true
-  if (fill) {
-    // Black with no alpha adds nothing, so the mean of a scratch block is the plant's colour times its share.
-    renderer.setClearColor(0x000000, 0)
-    softBake(renderer, colorTarget, true, scene, camera, parts, variants, frame, fill)
-    for (const mesh of meshes) mesh.material = normals
-    softBake(renderer, normalTarget, false, scene, camera, parts, variants, frame, fill)
-  } else {
-    // Clear colour is the mean foliage tone so filtered edges never pull in black.
-    renderer.setClearColor(0x2c4630, 0)
-    renderer.setRenderTarget(colorTarget)
-    renderer.render(scene, camera)
-    for (const mesh of meshes) mesh.material = normals
-    renderer.setClearColor(0x808000, 0)
-    renderer.setRenderTarget(normalTarget)
-    renderer.render(scene, camera)
+  try {
+    renderer.autoClear = true
+    if (fill) {
+      // Black with no alpha adds nothing, so the mean of a scratch block is the plant's colour times its share.
+      renderer.setClearColor(0x000000, 0)
+      softBake(renderer, colorTarget, true, scene, camera, parts, variants, frame, fill)
+      for (const mesh of meshes) mesh.material = normals
+      softBake(renderer, normalTarget, false, scene, camera, parts, variants, frame, fill)
+    } else {
+      // Clear colour is the mean foliage tone so filtered edges never pull in black.
+      renderer.setClearColor(0x2c4630, 0)
+      renderer.setRenderTarget(colorTarget)
+      renderer.render(scene, camera)
+      for (const mesh of meshes) mesh.material = normals
+      renderer.setClearColor(0x808000, 0)
+      renderer.setRenderTarget(normalTarget)
+      renderer.render(scene, camera)
+    }
+    // Only for an atlas that holds an upright tree, the same switch as the anisotropy above: every
+    // other atlas (the firs before redwoods, fire flora) keeps the texels it has always had.
+    if (!fill && upright?.some(Boolean)) {
+      spreadEdges(renderer, colorTarget, true)
+      spreadEdges(renderer, normalTarget, false)
+    }
+  } catch (error) {
+    deferTextureDispose(colorTarget)
+    deferTextureDispose(normalTarget)
+    throw error
+  } finally {
+    // Also when a bake fails: a renderer left pointing at a bake's target draws the game where nobody sees it.
+    renderer.setRenderTarget(previous)
+    renderer.setClearColor(clear, clearAlpha)
+    renderer.autoClear = autoClear
+    for (const mesh of meshes) mesh.dispose()
+    colour.dispose()
+    normals.dispose()
   }
-  // Only for an atlas that holds an upright tree, the same switch as the anisotropy above: every
-  // other atlas (the firs before redwoods, fire flora) keeps the texels it has always had.
-  if (!fill && upright?.some(Boolean)) {
-    spreadEdges(renderer, colorTarget, true)
-    spreadEdges(renderer, normalTarget, false)
-  }
-  renderer.setRenderTarget(previous)
-  renderer.setClearColor(clear, clearAlpha)
-  renderer.autoClear = autoClear
-  for (const mesh of meshes) mesh.dispose()
-  colour.dispose()
-  normals.dispose()
   return {
     color: colorTarget.texture, normal: normalTarget.texture, variants, cols, rows, frame, soft: !!fill, bakeMs: performance.now() - t0,
     dispose() { deferTextureDispose(colorTarget); deferTextureDispose(normalTarget) },
@@ -321,25 +329,30 @@ function softBake(renderer: THREE.WebGPURenderer, target: THREE.RenderTarget, sr
   const flat = new THREE.Scene()
   flat.add(quad)
   const close = camera.clone()
-  parts.forEach(({ mesh, variant, from }, k) => {
-    const { col, row } = variants[variant], left = col * wide, bottom = (row * n + from) * frame
-    for (const part of parts) part.mesh.visible = part.mesh === mesh
-    close.left = left; close.right = left + wide; close.bottom = bottom; close.top = bottom + high
-    close.updateProjectionMatrix()
-    renderer.autoClear = true
-    renderer.setRenderTarget(scratch)
-    renderer.render(scene, close)
-    gain.value = fill[variant]
-    quad.position.set(left + wide / 2, bottom + high / 2, 0)
-    // The blocks share one target: only the first may clear it.
-    renderer.autoClear = k === 0
-    renderer.setRenderTarget(target)
-    renderer.render(flat, camera)
-  })
-  for (const part of parts) part.mesh.visible = true
-  mean.dispose()
-  quad.geometry.dispose()
-  deferTextureDispose(scratch)
+  try {
+    parts.forEach(({ mesh, variant, from }, k) => {
+      const { col, row } = variants[variant], left = col * wide, bottom = (row * n + from) * frame
+      for (const part of parts) part.mesh.visible = part.mesh === mesh
+      close.left = left; close.right = left + wide; close.bottom = bottom; close.top = bottom + high
+      close.updateProjectionMatrix()
+      renderer.autoClear = true
+      renderer.setRenderTarget(scratch)
+      renderer.render(scene, close)
+      gain.value = fill[variant]
+      quad.position.set(left + wide / 2, bottom + high / 2, 0)
+      // The blocks share one target: only the first may clear it.
+      renderer.autoClear = k === 0
+      // And only the last makes its mips, or a phone makes them for every block.
+      target.texture.mipmapsAutoUpdate = k === parts.length - 1
+      renderer.setRenderTarget(target)
+      renderer.render(flat, camera)
+    })
+  } finally {
+    for (const part of parts) part.mesh.visible = true
+    mean.dispose()
+    quad.geometry.dispose()
+    deferTextureDispose(scratch)
+  }
 }
 
 export function frameBasis(d: THREE.Vector3): { right: THREE.Vector3; up: THREE.Vector3 } {
