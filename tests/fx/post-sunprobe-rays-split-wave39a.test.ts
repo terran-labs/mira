@@ -137,7 +137,7 @@ describe('PostChain sunProbeOn vs shaftsOn split (Wave 39A, #151 / #445)', () =>
   it('keeps maskTex, raysFirstTex, raysTex, sunSeenTex, and reworkShafts intact on Mobile High (post.shafts > 0)', () => {
     setParam(qualityProfile.def.id, 1) // mobile
     for (const [id, value] of Object.entries(presetFor(3, 'mobile'))) setParam(id, value)
-    // At 0 the chain leaves the sharpening code out, and no other test builds it for phone High.
+    // At 0 the chain leaves the sharpening code out. No other test sets it, so they all lose it if the default changes.
     setParam('post.sharpen', 0.45)
 
     const high = buildChain(3)
