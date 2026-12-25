@@ -28,6 +28,7 @@ import { createYetiCamp } from '../../yetiCamp'
 import { dayNow } from '../../sky/dayCycle'
 import { hourWhere } from '../../sky/hourWhere'
 import { createYetiSpeechCue, yetiSpeechAt, type YetiSpeechCue } from '../../yetiCamp/language/timing'
+import { createSingingPose } from '../../yetiCamp/life/singing'
 import { freezeMatrix } from '../../staticMatrix'
 import { skyAccessLight } from '../../terrain/caves/skyAccessNodes'
 import { isGlacialWorld } from '../../terrain/glacialFlora/glacialPlacement'
@@ -57,7 +58,7 @@ import { yeti, yetiLookAtRest, type Yeti, type YetiLook } from './yeti'
 import { carryPose, ride } from './yetiCarry'
 import { coatSlots, yetiCoats } from './yetiCoats'
 import { campHands, foldKnees, restHands } from './yetiHands'
-import { atFire, cueFor, newYetiCue, type YetiContext } from './yetiLife'
+import { atFire, cueFor, gatheringWeight, newYetiCue, type YetiContext } from './yetiLife'
 import { YETI_FAMILY, YETI_RIDER, type YetiAge } from './yetiSpecies'
 
 /** How far off a resident is drawn, metres, before the quality level's scale. They are large and pale on a pale world. */
@@ -96,6 +97,8 @@ export interface GlacialResidentsHandle extends WorldFaunaHandle {
   plans: ResidentPlans
   readonly group: THREE.Group
   readonly shownSeconds: number
+  /** The fire can still be in range after the walkers stop updating. */
+  readonly gatheringState: 'hidden' | 'present'
   /** The same turn and vowel that the visible family is acting out. */
   readonly speech?: Readonly<YetiSpeechCue>
   /** Write the visible mouth in the same world image as the resident. */
@@ -153,6 +156,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
   const residents = new Residents(plans, sampler, wrapSize)
   const gathering = plans.gathering
   const exchange = gathering ? createYetiSpeechCue() : undefined
+  const singing = gathering && createSingingPose(gathering)
   const context: YetiContext = { gathering, hour: 0, settled: 0 }
   const group = joint(scene, 'Glacial residents')
   freezeMatrix(group)
@@ -288,6 +292,9 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
   const previous = camera.position.clone()
   const offset = homes.map(() => ({ x: 0, z: 0, near: false }))
   let shown = Number.NaN, last = 0, selfReady = false, waver = -1, waveSince = 0
+  // Walking eases through clock corrections. The mixer and mouths must take
+  // the correction together, but a paused redraw keeps the last vowel.
+  let voiceTime = Number.NaN
   /** How far down from the woven seat the smallest is, 0 riding to 1 on the snow. */
   let down = 0
 
@@ -395,6 +402,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
       context.settled = b.campWeight
       const cue = cueFor(one.index, shown, look.cue, context)
       if (cue.sit > 0) {
+        singing?.apply(one.index, cue)
         look.sit = Math.max(look.sit, cue.sit)
         turn = turn * warmth - cue.turn
         look.alert = Math.max(look.alert, cue.sit)
@@ -513,6 +521,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     let previousTime = shown
     if (!frozen) {
       const room = dayNow()
+      voiceTime = room
       if (!initialized || !(Math.abs(room - shown) < 20) || !(dt > 0 && dt < .6)) {
         previousTime = Number.NaN
         shown = room
@@ -546,13 +555,16 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     if (!frozen && offset[0].near) plans.syncCamp?.()
     if (offset[0].near && gathering && exchange && plans.yeti) {
       context.hour = hourWhere(plans.yeti.x, data.size, shown)
-      context.speech = yetiSpeechAt(gathering.seed, shown + gathering.phase, exchange)
-    } else context.speech = undefined
+      context.speech = yetiSpeechAt(gathering.seed, voiceTime + gathering.phase, exchange)
+    } else {
+      context.speech = undefined
+    }
     if (offset[0].near) for (const b of bodies) {
       if (!b.yeti || !b.one) continue
       b.pose = b.one.pose
       residents.advance(b.one, shown, now, people, vehicles, frozen)
     }
+    if (offset[0].near) singing?.sample(voiceTime, residents.yeti, gatheringWeight(context.hour) > 0)
     const selected = offset[0].near ? fullCoats(camera, offset[0], near2, coatSlots(profile, qualityBudget(profile))) : undefined
     for (const b of bodies) {
       const o = offset[b.home], one = b.one
@@ -771,6 +783,10 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
   return {
     update, dispose, residents, plans, group,
     get shownSeconds() { return shown },
+    get gatheringState(): GlacialResidentsHandle['gatheringState'] {
+      if (disposed || !gathering || !offset[0].near) return 'hidden'
+      return 'present'
+    },
     get speech() {
       if (disposed || !context.speech || !exchange) return
       if (exchange.speaker < 0) return exchange
