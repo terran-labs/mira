@@ -191,7 +191,8 @@ export function createTropicLandMaterial(atlas: THREE.Texture, mobile: boolean):
   const dist = length(positionWorld.sub(cameraPosition))
   const fade = dist.sub(TROPIC_UNIFORMS.near).div(TROPIC_UNIFORMS.band).clamp()
   // A tree changing level is drawn at both levels for the fade, each pixel kept by one (#1015).
-  // Both scatters drop pixels outright; opacity is the leaf's own, whose edges are softened (#1158).
+  // Both scatters drop pixels outright. The leaf's cutout is read above, outside both: read inside
+  // a per-pixel choice, it loses pixels that should stay (#1158).
   material.maskNode = fade.lessThanEqual(ditherThreshold()).and(lodDitherKeep(attribute('lodFade', 'float')))
   material.opacityNode = coverage
 
