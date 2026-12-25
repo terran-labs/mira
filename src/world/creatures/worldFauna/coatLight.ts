@@ -26,7 +26,9 @@ const JUST_UNDER = .97
 const green = (c: N): N => c.g.div(c.r.max(c.b).max(1e-6))
 
 /** The sky's light on a coat of this paint, evened out as above. `night` is 0 by day and 1 at night. */
-export function evenSky(sky: N, paint: N, night: N): N {
+export function evenSky(skyIn: N, paintIn: N, night: N): N {
+  // At an outline both are read a little outside the triangle and can fall just under zero, where the last ratio would make one white pixel.
+  const sky: N = skyIn.max(0), paint: N = paintIn.max(0)
   const blue: N = sky.b.min(sky.r.mul(SNOW_BLUE))
   const most: N = max(JUST_UNDER, green(paint), green(sky.div(paint.max(1e-3)))).mul(sky.r.mul(sky.r.max(blue)).sqrt())
   const kept: N = vec3(sky.r, sky.g.min(most), blue).toVar()

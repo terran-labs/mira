@@ -255,6 +255,15 @@ describe('an animal in the light', () => {
     }
   })
 
+  it('makes no white pixel on an outline, where paint and light are read just outside the triangle and fall below zero', () => {
+    const near = [-.02, -.012, -.004, -.0005, 0, .0005, .004, .012, .02], light = [.8, 1.1, 1.6]
+    for (const r of near) for (const g of near) for (const b of near) {
+      const coat: RGB = [r, g, b], sky = under(light as RGB, coat), out = evened(sky, coat)
+      expect(Math.min(...out), `paint ${coat}`).toBeGreaterThanOrEqual(0)
+      expect(Math.max(...out), `paint ${coat}`).toBeLessThan(.05)
+    }
+  })
+
   it('lets a white coat turn green under a green aurora, and feathers and brown hair keep their colour under a blue sky', () => {
     const same = (sky: RGB, coat: RGB, night: number, what: string) => evened(sky, coat, night).forEach((v, i) => expect(v / sky[i], `${what}, ${'rgb'[i]}`).toBeCloseTo(1, 3))
     for (const aurora of [[.3, 1, .5], [.2, 1, .7], [.35, .9, 1]] as RGB[]) same(under(aurora, WOOL), WOOL, 1, `aurora ${aurora}`)
