@@ -8,8 +8,9 @@ import { PART_ANSWER, PART_CALL, PART_PULSE, PART_REFRAIN, callerOf, degreeHz, h
 import { songMaxVoices, songRange, songVolume } from '../../src/audio/song/params'
 import { YETI, type SongPeople } from '../../src/audio/song/people'
 import { POOL, SongVoice, nearGain, nearTrim, songCutoff, songLevel, strikeShape } from '../../src/audio/song/SongVoice'
+import { nextRest, yetiSongRest } from '../../src/audio/song/rest'
 import { songStage, type SongCircle } from '../../src/audio/song/stage'
-import { createYetiSongFeed, yetiSongCircle } from '../../src/audio/song/yetiCircle'
+import { yetiSongCircle, yetiSongListener } from '../../src/audio/song/yetiCircle'
 import { yetiWord } from '../../src/world/yetiCamp/language/words'
 
 const SEEDS = [0, 1, 7, 42, 1087, 123456, -99, 2 ** 31, 2 ** 40 + 3]
@@ -145,6 +146,30 @@ describe('songs by rule: what is sung', () => {
     }
   })
 
+  it('tells the camp when nobody sings, so talk never lands on a line', () => {
+    const out: SongNote[] = [], rest = { start: 0, length: 0 }
+    for (const seed of SEEDS) {
+      const tribe = tribeOf(YETI, seed), t0 = 1_766_600_000, starts = new Set<number>()
+      for (let t = t0; t < t0 + 4 * tribe.verse; t += 0.83) {
+        yetiSongRest(seed, t, rest)
+        const { start, length } = rest
+        expect(length).toBeGreaterThan(tribe.bar * 0.9)
+        expect(start + length).toBeGreaterThan(t)
+        expect(start - t).toBeLessThan(tribe.verse)
+        // Asked fresh or in passing, on any client, it is the same rest.
+        nextRest(tribeOf(YETI, seed + 1), t, rest)
+        expect(yetiSongRest(seed, t, rest)).toEqual({ start, length })
+        starts.add(start)
+        for (const s of copy(out, songNotes(tribe, start - tribe.bar, start + length, out))) {
+          if (s.part !== PART_PULSE) expect(s.time + s.dur).toBeLessThanOrEqual(start + 1e-6)
+        }
+      }
+      expect(starts.size).toBeGreaterThanOrEqual(4)
+    }
+    expect(nextRest(tribeOf({ ...YETI, id: 'restless', form: ['call', 'answer'] }, 1), 5, rest).length).toBe(0)
+    expect(nextRest(tribeOf(YETI, 1), NaN, rest).length).toBe(0)
+  })
+
   it('has one alone hum every line, a caller call only with someone to answer, and the same caller as others sit', () => {
     expect(sings(PART_CALL, true, 1) && sings(PART_ANSWER, true, 1) && sings(PART_REFRAIN, true, 1)).toBe(true)
     expect(sings(PART_CALL, true, 2) && !sings(PART_CALL, false, 2) && sings(PART_ANSWER, false, 2) && !sings(PART_ANSWER, true, 2)).toBe(true)
@@ -202,22 +227,28 @@ describe('songs by rule: what is sung', () => {
     const circle = yetiSongCircle(gathering, 4, true, [at(12, -4), at(30, 30), at(10.1, -2.1)])
     expect(circle).toMatchObject({ id: 4, tribeSeed: 77, phase: 12.5, burning: true, fire: { x: 10, y: 3, z: -4 } })
     expect(circle.singers.map(s => s.seated)).toEqual([true, false, true])
-    expect(yetiSongCircle(gathering, 4, false, [], circle)).toBe(circle)
+    expect(yetiSongCircle(gathering, 4, false, undefined, circle)).toBe(circle)
     expect(circle.singers.every(s => s.seated)).toBe(true)
     expect(circle.singers.map(s => s.size)).toEqual([1, 0.9, 0.1])
-    // The camp's feed: a walker passing its seat or away on a trip is not singing, day is quiet,
-    // and leaving the world takes the circle off the stage without touching another camp's.
-    const feed = createYetiSongFeed(gathering)
-    feed.update(true, [at(12, -4), at(8, -4, true), { ...at(10, -2), trip: {} }])
+    // As the camp publishes it: a walker passing its seat, away on a trip or missing does not
+    // sing, day is quiet, and leaving the world empties the stage but for another camp's circle.
+    const hear = yetiSongListener()
+    hear({ plan: gathering, active: true, walkers: [at(12, -4), at(8, -4, true), { ...at(10, -2), trip: {} }] })
     expect(songStage.circles).toHaveLength(1)
-    expect(songStage.circles[0].singers.map(s => s.seated)).toEqual([true, false, false])
-    feed.update(false, [])
-    expect(songStage.circles[0].burning).toBe(false)
-    feed.clear()
+    const live = songStage.circles[0]
+    expect(live.singers.map(s => s.seated)).toEqual([true, false, false])
+    hear({ plan: gathering, active: true, walkers: [undefined, at(8, -4)] })
+    expect(songStage.circles[0]).toBe(live)
+    expect(live.singers.map(s => s.seated)).toEqual([false, true, false])
+    hear({ plan: gathering, active: false, walkers: [at(12, -4)] })
+    expect(live.burning).toBe(false)
+    hear({ plan: { ...gathering, seed: 78 }, active: true, walkers: [] })
+    expect(songStage.circles.map(c => c.tribeSeed)).toEqual([78])
+    hear(undefined)
     expect(songStage.circles).toHaveLength(0)
     const other = [circle]
     songStage.setCircles(other)
-    feed.clear()
+    hear(undefined)
     expect(songStage.circles).toBe(other)
   })
 })
