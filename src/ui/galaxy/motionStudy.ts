@@ -78,6 +78,11 @@ const TAU = Math.PI * 2
 const MAX_CLOCK_CORRECTION = 0.72
 /** Signed shortest arc, including when clocks cross the 0 / 2π meridian. */
 export const motionArc = (from: number, to: number): number => ((to - from + Math.PI) % TAU + TAU) % TAU - Math.PI
+/** The arc between two moving angles, the short way round at first and the same way round from then on. */
+export const carriedArc = (before: number | undefined, from: number, to: number): number => {
+  const arc = motionArc(from, to)
+  return before === undefined ? arc : before + motionArc(before, arc)
+}
 
 interface AngleState {
   phase: number
@@ -140,10 +145,8 @@ export class MotionStudyAngles {
       state.flightOffset = undefined
       return preview <= 0 ? baseline : state.phase
     }
-    const offset = motionArc(baseline, state.phase)
     // Keep the same winding during a flight even if the two angles pass opposite one another.
-    state.flightOffset = state.flightOffset === undefined ? offset
-      : state.flightOffset + motionArc(state.flightOffset, offset)
+    state.flightOffset = carriedArc(state.flightOffset, baseline, state.phase)
     return baseline + state.flightOffset * preview
   }
 }

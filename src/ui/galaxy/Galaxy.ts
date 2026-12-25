@@ -12,7 +12,7 @@
 import { readGamepads } from '../../../shared/gamepad'
 import type { LobbyPopulationSnapshot } from '../../../shared/lobbyPopulation'
 import { currentHour, dayNow, effectiveDayLength, hourAt, planetDayLength, seasonOrbitTime, sunPath, surfaceObserver } from '../../world/sky/dayCycle'
-import { solarCoordinates } from '../../world/sky/skyMath'
+import { solarCoordinates, wrapHour } from '../../world/sky/skyMath'
 import { sunSpatialScale, sunTilt, sunTimeOfDay } from '../../world/sky/skyParams'
 import { lunarLock } from '../../world/sky/dayParams'
 import { enterCelestialSystem, spinForSolarHour } from '../../world/sky/ephemeris'
@@ -43,7 +43,7 @@ import { cameraEaseTime, lobbyDetailsPan, lobbyDetailsWordmarkY, lobbyZoom, lobb
 import { c2Omega, c2Redirect, c2Rest, c2Settled, c2SpringStep, type C2State } from './cameraEase'
 import { orbitGapTaper, orbitInnerRadius, orbitLineOpacity, orbitMinGap, orbitOuterTightness } from './orbitSpacing'
 import { PresentClock } from './presentClock'
-import { getMotionStudy, hasMotionStudy, lobbySpinSetting, lobbyWhimsySpinPeriod, LOBBY_MOON_PERIOD, LOBBY_ORBIT_PERIOD, MotionStudyAngles, subscribeMotionStudy } from './motionStudy'
+import { carriedArc, getMotionStudy, hasMotionStudy, lobbySpinSetting, lobbyWhimsySpinPeriod, LOBBY_MOON_PERIOD, LOBBY_ORBIT_PERIOD, MotionStudyAngles, subscribeMotionStudy } from './motionStudy'
 import { canWarm, flushWarmed, hasParallelCompile, linkProgram, programsReady, warmPrograms } from './programWarm'
 import { clearOpeningCue, introMode, LEAVING_SECONDS, openingCue, resolveOpeningCue, SPIRAL_TURN, leavingMark, openingState, RETURN_MARK_FROM, RETURN_SECONDS, RETURN_VIEW_SECONDS, returningMark, SETTLED, type OpeningMode, type OpeningState, wordmarkFade } from './opening'
 /** The opening plays once per page load: returning from a world goes straight to the lobby. */
@@ -97,8 +97,16 @@ export function siteMapRotation(site: readonly number[], scale: number, tilt: nu
     -Math.sin(pitch) * Math.sin(sum), Math.cos(pitch) * Math.cos(diff)]
 }
 
+/**
+ * The hour a player will land in (#1004): a local hour at the landing, or the planet's hour the
+ * world will keep, the globe's own clock when undefined.
+ */
+export type LandingHour = { local: number } | { planet: number | undefined }
+
 export interface GalaxyOptions {
   worlds: readonly GalaxyWorld[]
+  /** Asked once as a dive starts: the hour the player will land in, or null when nobody can know. */
+  landing?(id: string): LandingHour | null
   twins?: boolean
   onTwinAction?(worldId: string, action: TwinAction): void
   /** Private caption anchors in host-relative CSS pixels, keyed by the public recipe ID. */
@@ -434,6 +442,8 @@ const SCENE_BOTTOM_SAMPLES = 96
  * in the planet's light may be shaped by the sun angle apart from the sunlight itself.
  */
 const twilight = defineParam({ id: 'lobby.twilight', label: 'Lobby planets: twilight width (0 a hard line)', lobbyGroup: 'Planets', group: 'Graphics', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
+/** The dive from space ends over the hour the player lands in (#1004). Off, the planet keeps its own clock's hour. */
+const diveLandingHour = defineParam({ id: 'lobby.diveLandingHour', label: 'Dive from space: show the hour you land in', lobbyGroup: 'Planets', group: 'Graphics', scope: 'client', default: true })
 const siteGlow = defineParam({ id: 'lobby.siteGlow', label: 'Lobby planets: arrival site glow', lobbyGroup: 'Planets', group: 'Graphics', scope: 'client', default: 0.33, min: 0, max: 1, step: 0.01 })
 const MAX = GALAXY_MAX
 const ZERO_VEC4 = new Float32Array(4)
@@ -3413,7 +3423,7 @@ export class Galaxy {
     // world landing, perf/smooth-entry's ascend): it kindles again, once, from here.
     if (this.leaving !== null && !this.reduced?.matches) this.returning = this.present.now
     const keepDive = fadeDive && !this.reduced?.matches && this.dive > 0
-    this.leaving = null; this.arriving = 0; this.arrived = false; this.diving = false; if (!keepDive) { this.dive = 0; this.diveLook = null }; this.flight = undefined; this.flightDone = false; this.blur = 0
+    this.leaving = null; this.arriving = 0; this.arrived = false; this.diving = false; if (!keepDive) { this.dive = 0; this.diveLook = null }; this.landing = null; this.flight = undefined; this.flightDone = false; this.blur = 0
     if (this.away) this.startReturn() }
   private surfaceBodies(withColor = true) {
     const worlds = this.options.worlds.filter(world => world.roomPhase === undefined)
@@ -3439,6 +3449,7 @@ export class Galaxy {
     if (!this.active || !this.live || !targetWorld) return Promise.resolve(false)
     this.diveLook = this.lookOf(targetWorld)
     this.choose(id); this.arrived = true; this.diving = true; this.wake = 2; this.away = true
+    this.landing = this.landingPlanetHour(targetWorld); this.landingArc = undefined
     // One timed path from wherever the view is now, so a slow frame never makes it lurch:
     // across the system to the world, round to its lit side, and down into its air.
     this.flightDone = false
@@ -3487,7 +3498,7 @@ export class Galaxy {
     const index = this.options.worlds.findIndex(world => world.id === id)
     if (!this.gl || index < 0 || index >= MAX) { this.home(); return { launch() {}, done: Promise.resolve() } }
     this.departure = { ...surfaceObserver }
-    this.roomPlanet = id
+    this.roomPlanet = id; this.landing = null
     this.spinClock = this.clock = dayNow()
     const yaw = this.yaw
     this.diveLook = look ?? this.lookOf(this.options.worlds[index])
@@ -4098,6 +4109,27 @@ export class Galaxy {
     }
     return utcSolarHour(recipe, time)
   }
+  /** During a dive, the planet hour its world settles to, and the arc left to it; null leaves it on its clock. */
+  private landing: number | null = null
+  private landingArc: number | undefined
+  /** The planet hour that puts the spot the dive falls toward at the hour the player will land in (#1004). */
+  private landingPlanetHour(world: GalaxyWorld): number | null {
+    const landing = diveLandingHour.value ? this.options.landing?.(world.id) : null
+    if (!landing) return null
+    const hours = 12 / Math.PI
+    let local: number
+    if ('local' in landing) local = landing.local
+    else {
+      // The arrival pad's own longitude, from the painted map (siteMapRotation).
+      const site = (this.maps.get(this.mapKey(world, SMALL)) ?? this.maps.get(this.mapKey(world, CLOSE)))?.site
+      if (!site) return null
+      const pad = { longitude: 0, latitude: 0 }
+      solarCoordinates(Math.atan2(site[0], site[2]) / Math.PI, -Math.asin(site[1]) / Math.PI, 1,
+        Number(world.overrides?.['sun.spatialScale'] ?? sunSpatialScale.def.default), Number(world.overrides?.['sun.tilt'] ?? sunTilt.def.default), pad)
+      local = (landing.planet ?? this.worldHour(world, this.clock)) + pad.longitude * hours
+    }
+    return wrapHour(local - surfaceObserver.longitude * hours)
+  }
   /** Each world's slow turn on its axis. Nothing else turns a world. */
   private departure = { longitude: 0, latitude: 0 }
   private roomPlanet: string | undefined
@@ -4162,7 +4194,13 @@ export class Galaxy {
       const baseline = this.worldHour(world, this.spinClock) * radiansPerHour
       const expected = setting?.mode === 'world-clock' ? this.worldHour(world, this.clock) * radiansPerHour : baseline
       const rate = period === undefined ? PLANET_SPIN_RATE : 2 * Math.PI / period
-      const angle = spin.angles.sample(world.id, setting, baseline, expected, rate, elapsed, weight)
+      // A dive ends the same ease at the hour the player lands in, the short way round (#1004).
+      const landing = this.landing !== null && worlds[this.chosen] === world ? this.landing * radiansPerHour : null
+      let angle = spin.angles.sample(world.id, setting, baseline, expected, rate, elapsed, landing === null ? weight : 1)
+      if (landing !== null) {
+        this.landingArc = carriedArc(this.landingArc, landing, angle)
+        angle = landing + this.landingArc * weight
+      }
       spin.hours.set(world.id, angle / radiansPerHour)
     }
   }
@@ -4173,8 +4211,8 @@ export class Galaxy {
     return spinForSolarHour(position, hour)
   }
   /**
-   * Flying to a world, only the camera moves: the world keeps its own slow turn and is never
-   * turned to meet the view. The camera swings round the world as it falls, a curving,
+   * Flying to a world, only the camera moves: the world is never turned to meet the view. Its own
+   * slow turn settles, over the dive, to the hour the player lands in (landingPlanetHour). The camera swings round the world as it falls, a curving,
    * deorbiting approach, toward the side its island is on (the map's longitude 0, latitude 0,
    * where the game spawns), kept within the lit side: see approach.
    */

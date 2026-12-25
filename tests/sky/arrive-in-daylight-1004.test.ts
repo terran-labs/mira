@@ -68,7 +68,7 @@ function padOf(planet: string, seed: number) {
 }
 
 /** Joins a room through the real placement code, on this ground, and says where the player was set down. */
-function joinRoomOn(world: ReturnType<typeof padOf>, roomKind: 'public' | 'universe' | 'private', invited = false, dropped: number[] = []) {
+function joinRoomOn(world: ReturnType<typeof padOf>, roomKind: 'public' | 'universe' | 'private', invited = false, dropped?: number[]) {
   const { pad, data, sampler } = world, sea = worldLavaAltitude.value
   const teleport = vi.fn()
   const wet = (x: number, z: number) => lavaSurfaceAt(data.lava, x, z, sea) > sampler.heightAt(x, z)
@@ -76,7 +76,7 @@ function joinRoomOn(world: ReturnType<typeof padOf>, roomKind: 'public' | 'unive
   Object.assign(net, {
     id: 2, slot: 0, kind: 'buggy', roomKind, game: { host: 1 }, conn: { state: 'open' }, welcomed: true,
     arrivalSpawnNeeded: true, pendingPadStack: null, spotNormal: new THREE.Vector3(),
-    players: new Map([[1, { id: 1 }], [2, { id: 2 }]]), dropped: new Set(dropped), remotes: new Map(), bots: null,
+    players: new Map([[1, { id: 1 }], [2, { id: 2 }]]), dropped: dropped && new Set(dropped), remotes: new Map(), bots: null,
     ctx: {
       player: { teleport, restHeight: () => 1, body: { setLinvel: vi.fn() } }, game: { time: 1 },
       terrain: {
@@ -127,7 +127,8 @@ describe('the first player into a world arrives in daylight', () => {
           expect(joinRoomOn(pad, 'public', true).fromPad, what).toBeLessThan(30)
           expect(joinRoomOn(pad, 'private').fromPad, what).toBeLessThan(30)
           expect(joinRoomOn(pad, 'universe').fromPad, what).toBeLessThan(30)
-          // Unless everyone there has dropped: then there is nobody to start beside in the dark.
+          // Unless the room said everyone there has dropped (an older room says nothing, as above):
+          // then there is nobody to start beside in the dark.
           expect(isDaylight(localHourAt(sun, joinRoomOn(pad, 'public', true, [1]).at.x, pad.size)), what).toBe(true)
           expect(currentHour(), what).toBe(sun)
         }
