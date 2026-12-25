@@ -27,14 +27,14 @@ function warm(hand: YetiHandGoal, side: number, time: number, reach: number): vo
 const [sun, horizon, track] = VISITOR_SIGN
 // Sweep back along the horizon so the hand starts beside the sun's right edge.
 const signSteps = [
-  { begin: .14, end: .43, line: sun, draw: true },
-  { begin: .43, end: .49, line: [sun[sun.length - 1], horizon[1]], draw: false },
-  { begin: .49, end: .65, line: [horizon[1], horizon[0]], draw: true },
+  { begin: .14, end: .40, line: sun, draw: true },
+  { begin: .40, end: .50, line: [sun[sun.length - 1], horizon[1]], draw: false },
+  { begin: .50, end: .65, line: [horizon[1], horizon[0]], draw: true },
   { begin: .65, end: .75, line: [horizon[0], track[0]], draw: false },
   { begin: .75, end: .85, line: track, draw: true },
 ] as const
 
-/** Turn the palm edge on and draw it back between strokes. */
+/** A shallow dip separates strokes. A full turn here made the palm flash edge on and back. */
 function sign(hand: YetiHandGoal, t: number, child: boolean): number {
   const amount = hold(t, 1, .14)
   if (!amount) return 0
@@ -50,12 +50,12 @@ function sign(hand: YetiHandGoal, t: number, child: boolean): number {
   const size = child ? .6 : .72
   const y = .18 + size * (mix(from[1], to[1], progress) - .5)
   const z = .49 - size * (mix(from[0], to[0], progress) - .5)
-  hand.x = mix(hand.x, .68 - .14 * edge, amount)
+  hand.x = mix(hand.x, .68 - .06 * edge, amount)
   hand.y = mix(hand.y, y, amount)
   hand.z = mix(hand.z, z, amount)
-  hand.palm.x = mix(hand.palm.x, 1 - .9 * edge, amount)
+  hand.palm.x = mix(hand.palm.x, 1, amount)
   hand.palm.y = mix(hand.palm.y, line === track ? -.25 * u : 0, amount)
-  hand.palm.z = mix(hand.palm.z, edge, amount)
+  hand.palm.z = mix(hand.palm.z, .6 * edge, amount)
   hand.weight = mix(hand.weight, 1, amount)
   return amount
 }

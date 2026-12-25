@@ -228,7 +228,7 @@ describe('Signs at the fire', () => {
 
   it('lets only the speaker open their mouth while the elder and child draw the same one-handed sign', () => {
     for (const member of [0, 3]) for (const spoken of [true, false]) {
-      // Follow a complete exchange or a silent lesson. The palm turns edge on
+      // Follow a complete exchange or a silent lesson. The palm tilts away
       // between strokes. Read the sign from the guest's side, right and up.
       const strokes: { x: number; y: number }[][] = []
       let drawing = false
@@ -257,6 +257,24 @@ describe('Signs at the fire', () => {
       expect(track[0].y).toBeCloseTo(horizon[0].y, 2)
       expect(track.at(-1)!.y).toBeLessThan(track[0].y)
       expect(track.at(-1)!.x).toBeGreaterThan(track[0].x)
+    }
+  })
+
+  it('keeps the palm from flashing edge on between strokes, even during a quick reply', () => {
+    // At 30 fps the elder used to turn more than 40 degrees in a frame and immediately reverse.
+    for (const member of [0, 3]) {
+      const out = newYetiCue()
+      let previous: typeof out.right.palm | undefined
+      for (let frame = 0; frame < 120; frame++) {
+        const t = frame / 30, state = exchange(t)
+        state.speech.replyDelay = 1.35
+        const { right } = cueFor(member, t, out, state)
+        const { x, y, z } = right.palm
+        if (previous && right.weight === 1) {
+          expect(x * previous.x + y * previous.y + z * previous.z).toBeGreaterThan(Math.cos(Math.PI / 6))
+        }
+        previous = right.weight === 1 ? { x, y, z } : undefined
+      }
     }
   })
 
