@@ -13,10 +13,11 @@
  *   - B: normalized highest cloud top height fraction inside the deck slab [0, 1]
  *   - A: 1
  *
- * Weather-read seam: on `30b335fdd`, this binds the single live `weatherMap.texture` via
- * `syncWeatherTexture()` just as `cloudStrata.ts` does; when travelling weather (`7087103f`) lands,
- * swap only that weather sample inside `buildMaterial()` so projected shadows stay locked to moving
- * weather fronts without touching any lit ground/water/fog shader.
+ * Weather-read seam: on `30b335fdd` and on `feat/954-weather-pass` (where the travelling-weather
+ * blend is drawn into `weatherMap.texture`), this binds the single live `weatherMap.texture` via
+ * `syncWeatherTexture()` just as `cloudStrata.ts` does. When `feat/954-weather-pass` merges, update
+ * only the lift-scaling line in `update()` from `safePlanetCover * LIFT_COVER * weatherAmount` to
+ * `liftScale(weatherAmount, safePlanetCover, safeCover)` to match `cloudShadow.ts`.
  *
  * Amortized 1 quadrant/frame via `scissorTest` on steady frames (full map on init, world change,
  * sun-angle jump, or capture). Every lit surface (terrain, water, vehicles) samples strictly ONE

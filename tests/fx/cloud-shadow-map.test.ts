@@ -133,10 +133,10 @@ describe('projected 2D volumetric cloud shadow map (Slice B)', () => {
     }
   })
 
-  it('frees 1 #772 sampled texture slot on Volcanic Ultra terrain (13 -> 12 beside cascades) when enabled', () => {
+  it('frees 1 #772 sampled texture AND 1 fragment sampler on Fire/Volcanic Ultra terrain (never adding a sampler)', () => {
     const coverage = new THREE.DataTexture(new Uint8Array(4), 1, 1)
     const coverShade = (at: GroundNode, col: GroundNode): GroundNode => col.mul(texture(coverage, at.xz).r)
-    const countVolcanicUltraBeside = (shadowMapOn: boolean) => {
+    const inspectVolcanicUltra = (shadowMapOn: boolean, kind: 'clipmap' | 'mesh') => {
       params.set(qualityProfile.def.id, 2)
       params.set(qualityLevel.def.id, 5)
       for (const [id, v] of Object.entries(presetFor(5))) params.set(id, v)
@@ -150,7 +150,7 @@ describe('projected 2D volumetric cloud shadow map (Slice B)', () => {
         const lights = scene.children.filter(o => (o as THREE.Light).isLight) as THREE.Light[]
         const field = new ClipmapField()
         field.setMicroGain(1)
-        const ground = createTerrainMaterial(field.nodes())
+        const ground = kind === 'clipmap' ? createTerrainMaterial(field.nodes()) : createTerrainMaterial()
         ground.setLook(0, true, true, 1e6)
         ground.setLavaBanks()
         ground.setRoads([], 2048, [{ x: 0, z: 0 }])
@@ -161,22 +161,32 @@ describe('projected 2D volumetric cloud shadow map (Slice B)', () => {
         geo.setAttribute('road', new THREE.BufferAttribute(new Float32Array(n), 1))
         const { fragment } = buildMat(ground.material, THREE.WGSLNodeBuilder, true, lights, scene, geo)
         const textures = [...fragment.matchAll(/var\s+\w+\s*:\s*(texture_[\w<>, ]+)/g)].map(m => m[1])
+        const samplers = [...fragment.matchAll(/var\s+\w+\s*:\s*(sampler(?:_comparison)?)\b/g)].map(m => m[1])
         const beside = textures.filter(t => !t.startsWith('texture_depth')).length
+        const nonCmpSamplers = samplers.filter(s => s === 'sampler').length
         const has3d = textures.some(t => t.startsWith('texture_3d'))
         ground.dispose()
         geo.dispose()
-        return { beside, has3d, fragment }
+        return { beside, has3d, samplers: samplers.length, nonCmpSamplers, totalTextures: textures.length }
       } finally {
         env.dispose?.()
       }
     }
 
-    const off = countVolcanicUltraBeside(false)
-    const on = countVolcanicUltraBeside(true)
-    expect(off.has3d).toBe(true)
-    expect(on.has3d).toBe(false)
-    expect(on.beside).toBe(off.beside - 1)
-    expect(on.beside).toBeLessThanOrEqual(12)
+    for (const kind of ['clipmap', 'mesh'] as const) {
+      const off = inspectVolcanicUltra(false, kind)
+      const on = inspectVolcanicUltra(true, kind)
+      expect(off.has3d, `${kind} OFF binds 3D shape atlas`).toBe(true)
+      expect(on.has3d, `${kind} ON replaces 3D shape atlas with 2D shadow map`).toBe(false)
+      expect(on.beside, `${kind} ON drops 1 non-depth texture`).toBe(off.beside - 1)
+      expect(on.beside, `${kind} ON <= 12 textures beside cascades`).toBeLessThanOrEqual(12)
+      // Desktop Ultra Fire ground is already at the 16-sampler WebGPU hardware ceiling:
+      // ON must replace the weather + shape samplers with ONE shadow-map sampler (never add one).
+      expect(on.samplers, `${kind} ON drops 1 fragment sampler vs OFF`).toBe(off.samplers - 1)
+      expect(on.nonCmpSamplers, `${kind} ON drops 1 filtering sampler vs OFF`).toBe(off.nonCmpSamplers - 1)
+      expect(off.samplers, `${kind} OFF fragment samplers within WebGPU 16 limit`).toBeLessThanOrEqual(16)
+      expect(on.samplers, `${kind} ON fragment samplers strictly under WebGPU 16 limit`).toBeLessThanOrEqual(15)
+    }
     coverage.dispose()
   })
 
