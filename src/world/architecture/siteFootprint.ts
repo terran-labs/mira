@@ -83,7 +83,9 @@ export function districtFootprintClear(
       case 'oasis-pool': return disk(p.x, p.z, p.radius)
       case 'minaret':
       case 'spire': return disk(p.x, p.z, p.baseRadius * 1.5)
+      case 'shard': return disk(p.x, p.z, p.width * 0.5)
       case 'plinth': return disk(p.x, p.z, p.topRadius)
+      case 'sail': return disk(p.x, p.z, p.mastRadius * 2, p.y + p.foot)
       case 'room': return disk(p.x, p.z, Math.hypot(p.length * 0.5, p.halfWidth + p.wallThickness))
       case 'arch': return disk(p.x, p.z, p.halfSpan + p.thickness + Math.abs(p.sweep))
       case 'ogee-arch': return disk(p.x, p.z, p.halfSpan + p.frameWidth + p.depth * 0.5)
@@ -127,6 +129,7 @@ const SPOT_ROOM = 5.5, SPOTS_NEAR = 8
 /** Beside and behind the first arrival, never ahead of it, where the ramp starts. */
 const LANDING_REACH = 34
 const landingSlots = slotsWithin(LANDING_REACH).filter(slot => slot.z >= 0)
+const nearSlots = landingSlots.filter(slot => Math.hypot(slot.x, slot.z) <= ARRIVAL_SLOT_RADIUS).length
 
 type Landed = { grade: SiteGrade; spots: { x: number; z: number }[]; open: boolean }
 /** Whether a landing has a side with open country to face, on the ground as its base would leave it (#1119). */
@@ -147,7 +150,9 @@ export function standingParts(plan: SpaceBasePlan, place: (x: number, z: number)
 /** Whether anything stands over, beside or in the face of a driver who lands here facing back along (dx, dz), with this much to spare (m). */
 export const inTheWay = (standing: readonly Standing[], { x, y, z }: { x: number; y: number; z: number }, dx: number, dz: number, spare = 0): boolean =>
   standing.some(p => {
-    const u = p.x - x, v = p.z - z, d = Math.hypot(u, v), ahead = -(u * dx + v * dz)
+    const u = p.x - x, v = p.z - z
+    if (Math.abs(u) > LANDING_VIEW + spare || Math.abs(v) > LANDING_VIEW + spare) return false
+    const d = Math.hypot(u, v), ahead = -(u * dx + v * dz)
     return d < LANDING_ROOM + spare ? p.top > y + 0.5
       : d < LANDING_VIEW + spare && p.top > y + EYE_HEIGHT && ahead > 0 && Math.abs(u * dz - v * dx) < ahead * VIEW_SPREAD
   })
@@ -185,15 +190,18 @@ function planLanding(
     if (!grade) continue
     const height = sampleSiteGrade(sampler, grade)
     if (!laneDrives(height, at, dx, dz, setback)) continue
-    const beside = standing.filter(p => p.top > y + 0.5 && Math.hypot(p.x - x, p.z - z) < LANDING_REACH + 2 * SPOT_ROOM)
-    const spots = landingSlots
-      .map(slot => ({ x: x + slot.x * dz + slot.z * dx, z: z - slot.x * dx + slot.z * dz }))
-      .filter((spot, i) => i === 0 || (groundFree(spot.x, spot.z) && standsLevel(height, spot, y)
-        && !beside.some(p => Math.hypot(p.x - spot.x, p.z - spot.z) < SPOT_ROOM)))
+    const near = LANDING_REACH + SPOT_ROOM
+    const beside = standing.filter(p => p.top > y + 0.5 && Math.abs(p.x - x) < near && Math.abs(p.z - z) < near)
+    const spots: Landed['spots'] = []
+    for (const [i, slot] of landingSlots.entries()) {
+      // Nearest first: stop as soon as too few of the near ones are left.
+      if (spots.length + Math.max(0, nearSlots - i) < SPOTS_NEAR) break
+      const spot = { x: x + slot.x * dz + slot.z * dx, z: z - slot.x * dx + slot.z * dz }
+      if (!spots.length || (!beside.some(p => (p.x - spot.x) ** 2 + (p.z - spot.z) ** 2 < SPOT_ROOM ** 2)
+        && groundFree(spot.x, spot.z) && standsLevel(height, spot, y))) spots.push(spot)
+    }
     // One for every vehicle a world holds.
     if (spots.length < MAX_WORLD_VEHICLES) continue
-    const { x: u, z: v } = spots[SPOTS_NEAR - 1]
-    if (Math.hypot(u - x, v - z) > ARRIVAL_SLOT_RADIUS) continue
     if (opens(height, at, standing)) return { grade, spots, open: true }
     shut ??= { grade, spots, open: false }
   }
