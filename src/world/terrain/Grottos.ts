@@ -672,7 +672,7 @@ export class Grottos implements System {
     this.slots.clear()
     for (const c of this.colliders) if (c.collider.isValid()) this.world.removeCollider(c.collider, true)
     this.colliders = []
-    for (const s of this.stands) for (const mesh of s.allMeshes) { this.group.remove(mesh); mesh.dispose(); retire(mesh) }
+    for (const s of this.stands) for (const mesh of s.allMeshes) { this.group.remove(mesh); retire(mesh) }
     this.stands = []
     this.sites = []
     this.footprints = undefined
