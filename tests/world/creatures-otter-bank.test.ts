@@ -81,9 +81,10 @@ it('supports the belly and each paw without burying any of the skin at every pla
   expect(plan.otterHome?.bank?.y).toBeGreaterThan(0)
   checkFooting(plan, slope, 4242)
   // Revised Alpine can carry turf to the water. The shallow alternative
-  // still rests on the bed. Leaving it must not snap down to diving depth.
+  // still rests on the bed. Leave only an oblique route from the log so
+  // checking across that route would mistake uphill grass for an obstacle.
   const shelf = resolveFreshwaterHabitat(slope, frame, undefined, logs, {
-    ...shore(4242), grassy: (x, z) => slope(x, z) >= -.05,
+    ...shore(4242), bare: x => x > 3, grassy: (x, z) => slope(x, z) >= -.05,
   })
   const home = shelf.otterHome!
   expect(home.bank?.y).toBeLessThan(0)
