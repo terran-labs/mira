@@ -44,7 +44,7 @@ import { diveNight, diveNightFade, diveNightShare, cameraEaseTime, lobbyDetailsP
 import { c2Omega, c2Redirect, c2Rest, c2Settled, c2SpringStep, type C2State } from './cameraEase'
 import { orbitGapTaper, orbitInnerRadius, orbitLineOpacity, orbitMinGap, orbitOuterTightness } from './orbitSpacing'
 import { PresentClock } from './presentClock'
-import { getMotionStudy, LANDING_LATEST, LandingTurn, hasMotionStudy, lobbySpinSetting, lobbyWhimsySpinPeriod, LOBBY_MOON_PERIOD, LOBBY_ORBIT_PERIOD, MotionStudyAngles, subscribeMotionStudy } from './motionStudy'
+import { getMotionStudy, LANDING_LATEST, landingGoal, LandingTurn, hasMotionStudy, lobbySpinSetting, lobbyWhimsySpinPeriod, LOBBY_MOON_PERIOD, LOBBY_ORBIT_PERIOD, MotionStudyAngles, subscribeMotionStudy } from './motionStudy'
 import { canWarm, flushWarmed, hasParallelCompile, linkProgram, programsReady, warmPrograms } from './programWarm'
 import { clearOpeningCue, introMode, LEAVING_SECONDS, openingCue, resolveOpeningCue, SPIRAL_TURN, leavingMark, openingState, RETURN_MARK_FROM, RETURN_SECONDS, RETURN_VIEW_SECONDS, returningMark, SETTLED, type OpeningMode, type OpeningState, wordmarkFade } from './opening'
 /** The opening plays once per page load: returning from a world goes straight to the lobby. */
@@ -3778,8 +3778,10 @@ export class Galaxy {
     this.clearTwinLayout()
     this.markStart = null; this.markRig.pose = null; this.leaving = null
     clearTimeout(this.chromeTimer); this.chromeTimer = undefined
-    // An opening cut short here must not leave the lobby's controls held back.
-    if (this.opening) { clearOpeningCue(); this.opening = null; this.chrome(null) }
+    // Nothing here may leave the lobby's controls held back: not an opening cut short, nor one that
+    // has just ended, whose clearing (chromeTimer) was dropped above (#1205).
+    if (this.opening) { clearOpeningCue(); this.opening = null }
+    this.chrome(null)
     // A finished or abandoned drop does not outlive the context: the next showing starts clean.
     this.home(); this.diveNightNow = 0
     this.logo?.dispose(); this.logo = null; this.options.onLogo?.(false)
@@ -4138,22 +4140,16 @@ export class Galaxy {
     return utcSolarHour(recipe, time)
   }
   /** During a dive, the turn of its world to the hour the player lands in; null leaves it on its clock. */
-  private landing: { hour: number; turn: LandingTurn } | null = null
-  /** The local hour the player will land in (#1004), or null while nobody can know. */
-  private landingHour(world: GalaxyWorld): number | null {
+  private landing: { hour: { local: number } | { planet: number }; turn: LandingTurn } | null = null
+  /** The hour the player will land in (#1004), or null while nobody can know. */
+  private landingHour(world: GalaxyWorld): { local: number } | { planet: number } | null {
     const landing = diveLandingHour.value ? this.options.landing?.(world.id) : null
     if (!landing) return null
-    if ('local' in landing) return landing.local
+    if ('local' in landing) return landing
     // A saved world on Real time takes the clock of whoever enters it (#1002).
-    if (landing.planet === undefined && world.overrides?.['sun.clock'] === CLOCK_REAL && world.overrides['sun.dayLength'] !== 0) return wallHour()
-    // The arrival pad's own longitude, from the painted map (siteMapRotation).
-    const site = (this.maps.get(this.mapKey(world, SMALL)) ?? this.maps.get(this.mapKey(world, CLOSE)))?.site
-    if (!site) return null
-    const pad = { longitude: 0, latitude: 0 }
-    solarCoordinates(Math.atan2(site[0], site[2]) / Math.PI, -Math.asin(site[1]) / Math.PI, 1,
-      Number(world.overrides?.['sun.spatialScale'] ?? sunSpatialScale.def.default), Number(world.overrides?.['sun.tilt'] ?? sunTilt.def.default), pad)
+    if (landing.planet === undefined && world.overrides?.['sun.clock'] === CLOCK_REAL && world.overrides['sun.dayLength'] !== 0) return { local: wallHour() }
     // A saved world's clock starts again on entry, at the hour it was saved with.
-    return (landing.planet ?? Number(world.overrides?.['sun.timeOfDay'] ?? sunTimeOfDay.def.default)) + pad.longitude * 12 / Math.PI
+    return { planet: landing.planet ?? Number(world.overrides?.['sun.timeOfDay'] ?? sunTimeOfDay.def.default) }
   }
   /** Each world's slow turn on its axis. Nothing else turns a world. */
   private departure = { longitude: 0, latitude: 0 }
@@ -4223,7 +4219,7 @@ export class Galaxy {
       const diving = this.diving && worlds[this.chosen] === world
       let angle = spin.angles.sample(world.id, setting, baseline, expected, rate, elapsed, diving && this.landing ? 1 : weight)
       if (diving && !this.landing && this.flight && !this.flight.reverse && weight >= LANDING_LATEST) {
-        // Asked again each frame until it is known: a saved world's map may still be painting.
+        // Asked again each frame until it is known: a link's hour waits for the world it names.
         const hour = this.landingHour(world)
         if (hour !== null) {
           this.landing = { hour, turn: new LandingTurn(angle) }
@@ -4231,8 +4227,8 @@ export class Galaxy {
         }
       }
       // The camera aims at the game camera's own place on the globe (face), which the game's first
-      // tick moves: the landing hour belongs over that place, wherever it is this frame.
-      if (diving && this.landing) angle = this.landing.turn.angle(this.landing.hour * radiansPerHour - surfaceObserver.longitude, angle, weight)
+      // tick moves: a local landing hour belongs over that place, wherever it is this frame.
+      if (diving && this.landing) angle = this.landing.turn.angle(landingGoal(this.landing.hour, surfaceObserver.longitude), angle, weight)
       spin.hours.set(world.id, angle / radiansPerHour)
     }
   }

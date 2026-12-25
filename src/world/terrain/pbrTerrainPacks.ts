@@ -319,6 +319,15 @@ export function ensureTerrainPbrPackLoaded(packId: TerrainPbrPackId = 'alpine'):
 const sampleAlbedoGrad = (packNode: GroundNode, uv: GroundNode, dx: GroundNode, dy: GroundNode, layer: GroundNode) =>
   pow(max(packNode.sample(uv).depth(layer).grad(dx, dy).xyz, vec3(0.0001)), vec3(2.2))
 
+/**
+ * The same photographs at a fixed small mip: the tone of about half a metre of ground, not its grain.
+ * For a reading at a point with no pixel to filter by, such as a plant's foot in the vertex stage
+ * (#1067), where three's WGSL has no gradient sampling.
+ */
+const MEAN_MIP = 6
+const sampleAlbedoMean: typeof sampleAlbedoGrad = (packNode, uv, _dx, _dy, layer) =>
+  pow(max(packNode.sample(uv).depth(layer).level(float(MEAN_MIP)).xyz, vec3(0.0001)), vec3(2.2))
+
 const sampleNormRoughGrad = (packNode: GroundNode, uv: GroundNode, dx: GroundNode, dy: GroundNode, layer: GroundNode) =>
   packNode.sample(uv).depth(layer).grad(dx, dy).xyz
 
@@ -336,11 +345,11 @@ const triWeights = (n: GroundNode) => {
 }
 
 /** Triplanar linear albedo with explicit gradients (legal inside WebGPU non-uniform control flow). */
-const triAlbedoGradFn = (packNode: GroundNode, pos: GroundNode, dpx: GroundNode, dpy: GroundNode, w: GroundNode, layer: GroundNode) => {
+const triAlbedoGradFn = (packNode: GroundNode, pos: GroundNode, dpx: GroundNode, dpy: GroundNode, w: GroundNode, layer: GroundNode, sample = sampleAlbedoGrad) => {
   const p = vec3(pos), gx = vec3(dpx), gy = vec3(dpy)
-  const x = sampleAlbedoGrad(packNode, vec2(p.z, p.y), vec2(gx.z, gx.y), vec2(gy.z, gy.y), layer)
-  const y = sampleAlbedoGrad(packNode, vec2(p.x, p.z), vec2(gx.x, gx.z), vec2(gy.x, gy.z), layer)
-  const z = sampleAlbedoGrad(packNode, vec2(p.x, p.y), vec2(gx.x, gx.y), vec2(gy.x, gy.y), layer)
+  const x = sample(packNode, vec2(p.z, p.y), vec2(gx.z, gx.y), vec2(gy.z, gy.y), layer)
+  const y = sample(packNode, vec2(p.x, p.z), vec2(gx.x, gx.z), vec2(gy.x, gy.z), layer)
+  const z = sample(packNode, vec2(p.x, p.y), vec2(gx.x, gx.y), vec2(gy.x, gy.y), layer)
   return x.mul(w.x).add(y.mul(w.y)).add(z.mul(w.z))
 }
 
@@ -437,7 +446,10 @@ export function pbrAlpineSurface(
    * lake they follow its own surface, so a lake at 10 or 72 m has a cobble bed, not meadow.
    */
   inlandWater?: GroundNode,
+  /** Only the colour's mean tone at `p`, read without derivatives (sampleAlbedoMean): `dpx` and `dpy` are not used. */
+  meanTone = false,
 ): PbrAlpineSurfaceResult {
+  const albedo = meanTone ? sampleAlbedoMean : sampleAlbedoGrad
   const packNode = runtimeFor('alpine').node
   const up = vec3(normal).normalize().toVar()
   const slope = float(1).sub(up.y).toVar()
@@ -495,13 +507,13 @@ export function pbrAlpineSurface(
     // #1035: with distance the two repeating reads blur toward the picture's mean, so no tile grid shows on a far slope.
     const grainGone = camD.sub(turfGrainU.x).mul(turfGrainU.y).clamp(0, 1).toVar()
     const grainSpread = grainGone.mul(grainGone).mul(TURF_FAR_SPREAD).add(1).toVar()
-    const turfA = sampleAlbedoGrad(packNode, turfUvA, dxzX.mul(grainSpread.mul(0.14)), dxzY.mul(grainSpread.mul(0.14)), int(LAYER_TURF_ALBEDO)).toVar()
-    const turfB = sampleAlbedoGrad(packNode, turfUvB, turfDxB.mul(grainSpread), turfDyB.mul(grainSpread), int(LAYER_TURF_ALBEDO)).toVar()
+    const turfA = albedo(packNode, turfUvA, dxzX.mul(grainSpread.mul(0.14)), dxzY.mul(grainSpread.mul(0.14)), int(LAYER_TURF_ALBEDO)).toVar()
+    const turfB = albedo(packNode, turfUvB, turfDxB.mul(grainSpread), turfDyB.mul(grainSpread), int(LAYER_TURF_ALBEDO)).toVar()
     const turfRaw = mix(turfA, turfB, smoothstep(-0.35, 0.45, float(mid)).mul(0.42).add(0.32)).toVar()
 
     if (rich) {
       If(closeGroundFade.greaterThan(0.01).and(rockMask.lessThan(0.95)), () => {
-        const turfC = sampleAlbedoGrad(packNode, xz.mul(0.94).add(warp2.mul(0.15)), dxzX.mul(0.94), dxzY.mul(0.94), int(LAYER_TURF_ALBEDO)).toVar()
+        const turfC = albedo(packNode, xz.mul(0.94).add(warp2.mul(0.15)), dxzX.mul(0.94), dxzY.mul(0.94), int(LAYER_TURF_ALBEDO)).toVar()
         const microGain = smoothstep(0.06, 0.36, luma(turfC)).mul(0.75).add(0.62)
         turfRaw.assign(mix(turfRaw, turfRaw.mul(microGain).mul(0.55).add(turfC.mul(0.55)), closeGroundFade.mul(0.65)))
       })
@@ -547,7 +559,7 @@ export function pbrAlpineSurface(
     if (rich) {
       If(closeGroundFade.greaterThan(0.01).and(rockMask.lessThan(0.92)).and(yW.greaterThan(-0.1)), () => {
         const gritUv = xz.mul(1.08).add(warp2.mul(0.22))
-        const gritCob = sampleAlbedoGrad(packNode, gritUv, dxzX.mul(1.08), dxzY.mul(1.08), int(LAYER_COBBLE_ALBEDO)).toVar()
+        const gritCob = albedo(packNode, gritUv, dxzX.mul(1.08), dxzY.mul(1.08), int(LAYER_COBBLE_ALBEDO)).toVar()
         const gritLuma = luma(gritCob)
         const gritCol = mix(gritCob, vec3(gritLuma), 0.62).mul(vec3(0.68, 0.71, 0.66))
           .mul(mix(float(0.45), float(1.38), smoothstep(0.05, 0.25, gritLuma)))
@@ -599,10 +611,10 @@ export function pbrAlpineSurface(
     If(rockMask.greaterThan(0.002).and(graniteWeight.lessThan(1)), () => {
       const pMacro = vec3(pN).mul(0.0135).add(vec3(warp2.x, warp2.y, warp2.x.negate()).mul(0.05)).toVar()
       const pMed = vec3(pN).mul(0.068).add(vec3(warp2.y, warp2.x.negate(), warp2.y).mul(0.12)).toVar()
-      const faceMacro = triAlbedoGradFn(packNode, pMacro, gx.mul(0.0135), gy.mul(0.0135), w, int(LAYER_CLIFF_ALBEDO)).toVar()
-      const faceMed = triAlbedoGradFn(packNode, pMed, gx.mul(0.068), gy.mul(0.068), w, int(LAYER_CLIFF_ALBEDO)).toVar()
+      const faceMacro = triAlbedoGradFn(packNode, pMacro, gx.mul(0.0135), gy.mul(0.0135), w, int(LAYER_CLIFF_ALBEDO), albedo).toVar()
+      const faceMed = triAlbedoGradFn(packNode, pMed, gx.mul(0.068), gy.mul(0.068), w, int(LAYER_CLIFF_ALBEDO), albedo).toVar()
       const boulderDetail = rich
-        ? triAlbedoGradFn(packNode, vec3(pN).mul(0.24), gx.mul(0.24), gy.mul(0.24), w, int(LAYER_BOULDER_ALBEDO)).toVar()
+        ? triAlbedoGradFn(packNode, vec3(pN).mul(0.24), gx.mul(0.24), gy.mul(0.24), w, int(LAYER_BOULDER_ALBEDO), albedo).toVar()
         : faceMed
 
       const macroLuma = luma(faceMacro).toVar()
@@ -655,8 +667,8 @@ export function pbrAlpineSurface(
       const talusUvB = vec2(xz.x.mul(0.21).add(xz.y.mul(0.14)), xz.y.mul(0.21).sub(xz.x.mul(0.14))).toVar()
       const talusDxB = vec2(dxzX.x.mul(0.21).add(dxzX.y.mul(0.14)), dxzX.y.mul(0.21).sub(dxzX.x.mul(0.14)))
       const talusDyB = vec2(dxzY.x.mul(0.21).add(dxzY.y.mul(0.14)), dxzY.y.mul(0.21).sub(dxzY.x.mul(0.14)))
-      const talusA = sampleAlbedoGrad(packNode, talusUvA, dxzX.mul(0.11), dxzY.mul(0.11), int(LAYER_BOULDER_ALBEDO))
-      const talusB = sampleAlbedoGrad(packNode, talusUvB, talusDxB, talusDyB, int(LAYER_BOULDER_ALBEDO))
+      const talusA = albedo(packNode, talusUvA, dxzX.mul(0.11), dxzY.mul(0.11), int(LAYER_BOULDER_ALBEDO))
+      const talusB = albedo(packNode, talusUvB, talusDxB, talusDyB, int(LAYER_BOULDER_ALBEDO))
       const talusCol = toGranite(mix(talusA, talusB, smoothstep(-0.4, 0.4, float(mid)).mul(0.5).add(0.25)))
         .mul(mix(vec3(0.70, 0.69, 0.65), vec3(1.16, 1.13, 1.07), smoothstep(-0.45, 0.45, float(broad).mul(0.6).add(float(mid).mul(0.4))))).toVar()
       const lowMoss = float(1).sub(smoothstep(top.mul(0.32), top.mul(0.50), y))
@@ -680,8 +692,8 @@ export function pbrAlpineSurface(
         const rotDx = vec2(dxzX.x.mul(0.74).sub(dxzX.y.mul(0.67)), dxzX.x.mul(0.67).add(dxzX.y.mul(0.74))).mul(0.54)
         const rotDy = vec2(dxzY.x.mul(0.74).sub(dxzY.y.mul(0.67)), dxzY.x.mul(0.67).add(dxzY.y.mul(0.74))).mul(0.54)
         const fineUv = xz.mul(1.22).add(warp2.mul(0.2)).toVar()
-        const largeCob = sampleAlbedoGrad(packNode, rotUv, rotDx, rotDy, int(LAYER_COBBLE_ALBEDO)).toVar()
-        const smallCob = sampleAlbedoGrad(packNode, fineUv, dxzX.mul(1.22), dxzY.mul(1.22), int(LAYER_COBBLE_ALBEDO)).toVar()
+        const largeCob = albedo(packNode, rotUv, rotDx, rotDy, int(LAYER_COBBLE_ALBEDO)).toVar()
+        const smallCob = albedo(packNode, fineUv, dxzX.mul(1.22), dxzY.mul(1.22), int(LAYER_COBBLE_ALBEDO)).toVar()
         const cobBlend = smoothstep(-0.35, 0.45, float(mid).mul(0.7).add(luma(largeCob).sub(luma(smallCob)).mul(0.6))).toVar()
         const cobRaw = mix(smallCob, largeCob, cobBlend).toVar()
         const cobTone = luma(cobRaw)
@@ -706,6 +718,8 @@ export function pbrAlpineSurface(
     outCol.assign(outCol.mul(float(1).sub(hollow.mul(0.22))))
     return vec4(outCol, rockMask)
   })().toVar()
+  // The normal and roughness photographs need derivatives; a mean tone is matte turf or stone.
+  if (meanTone) return { colour: colMask.xyz, normalDelta: vec3(0), roughness: float(0.9), rockExposure: colMask.w }
 
   const normRough = Fn(() => {
     // Crisp tactile normal relief on mossy turf & forest floors (0.42 scale on all tiers, plus

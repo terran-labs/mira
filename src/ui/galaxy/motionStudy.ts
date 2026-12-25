@@ -84,13 +84,21 @@ export const carriedArc = (before: number | undefined, from: number, to: number)
   return before === undefined ? arc : before + motionArc(before, arc)
 }
 
+/**
+ * The angle a dive's world ends at (#1004). A local hour belongs over the spot the camera aims at,
+ * at `longitude` (radians). A planet's hour is the whole globe's: it needs no landing spot, and the
+ * hour over any spot is then the one a player standing there has.
+ */
+export const landingGoal = (landing: { readonly local: number } | { readonly planet: number }, longitude: number): number =>
+  'local' in landing ? landing.local * Math.PI / 12 - longitude : landing.planet * Math.PI / 12
+
 /** A landing hour learned with less of the dive's ease left than this is let go: the turn would whip round. */
 export const LANDING_LATEST = 0.5
 /** Radians. A goal that moves further than this between two frames has been learned, not drifted. */
 const LANDING_MOVED = 0.1
 /**
  * The turn of a dive's world to the hour the player lands in (#1004). That hour can become known
- * after the dive has begun (a saved world's map, which places its pad, is still being painted), and
+ * after the dive has begun (a link's hour, once the world it names is the one loaded), and
  * its goal moves when the spot the camera aims at does (the game's first tick puts its camera over
  * the pad). Each time the turn takes over from the angle on screen, the short way round, and spends
  * what is left of the dive's own ease.

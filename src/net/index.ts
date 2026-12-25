@@ -252,9 +252,9 @@ export interface NetContext {
    * The same safe start search runs round it, over the places it names `beside` it where somebody is there already.
    * Undefined, as it nearly always is, means the pad. `others` are the people already there. `again`: more of them have been heard
    * from since it was first asked, and nobody has seen the world yet; undefined then keeps the first answer, and null takes
-   * it back for the pad.
+   * it back for the pad. 'lifting': the same, as the cover lifts.
    */
-  arrivalStart?(others: readonly { x: number; y: number; z: number }[], again?: boolean): { position: THREE.Vector3; heading: number; beside?: readonly { x: number; z: number }[] } | null | undefined
+  arrivalStart?(others: readonly { x: number; y: number; z: number }[], again?: boolean | 'lifting'): { position: THREE.Vector3; heading: number; beside?: readonly { x: number; z: number }[] } | null | undefined
   /** Snap camera and invalidate temporal history after a local Portal Gun transit (#37). */
   onPortalTransit?(exitRotation: THREE.Quaternion, exitPosition: THREE.Vector3): void
   /** Reset transient vehicle modes (Zorb, wings, flight, heat) before a fresh spawn arrival. */
@@ -543,6 +543,9 @@ export class NetClient implements System {
     expected: Set<number>
     seen: Set<number>
     occupants: MaterializationOccupant[]
+    /** This arrival followed an invite, and was given a seat on the day side (daylightSeat). */
+    invited: boolean
+    seated: boolean
     /** Milliseconds waited so far, and when that was last counted (padWaitOver). */
     waited: number
     counted: number
@@ -2383,10 +2386,15 @@ export class NetClient implements System {
     return { ...vehicle.getState(), hoverSub: kindBit && !vehicle.zorbed }
   }
 
-  private sendState(): void {
-    const seq = this.ctx.player.teleportSeq ?? 0
-    const teleported = seq !== (this.lastPlayerTeleportSeq ?? 0)
+  /** Whether the car has jumped since the last state sent. True once for each jump. */
+  private tellJump(): boolean {
+    const seq = this.ctx.player.teleportSeq ?? 0, jumped = seq !== (this.lastPlayerTeleportSeq ?? 0)
     this.lastPlayerTeleportSeq = seq
+    return jumped
+  }
+
+  private sendState(): void {
+    const teleported = this.tellJump()
     const s = this.vehicleState(this.ctx.player)
     this.conn.send(encodeState({ id: 0, t: this.clock.now(), ...s, p: this.canonical(s.p), ...(teleported ? { teleported: true } : {}) }) as Uint8Array<ArrayBuffer>)
     this.stats.statesSent++
@@ -2945,7 +2953,7 @@ export class NetClient implements System {
     const s = this.vehicleState(this.ctx.player)
     // A wave's timer runs in the physics step, which a pause stops: a paused rider is not waving (#889).
     if (this.ctx.player.kind === 'rey') s.hoverSub = false
-    this.conn.send(encodeState({ id: 0, t: this.clock.now(), ...s, p: this.canonical(s.p), v: [0, 0, 0], w: [0, 0, 0], paused: true, userPaused: this.pauseReason === 'user' }) as Uint8Array<ArrayBuffer>)
+    this.conn.send(encodeState({ id: 0, t: this.clock.now(), ...s, p: this.canonical(s.p), v: [0, 0, 0], w: [0, 0, 0], paused: true, userPaused: this.pauseReason === 'user', ...(this.tellJump() ? { teleported: true } : {}) }) as Uint8Array<ArrayBuffer>)
     this.stats.heartbeats++
   }
 
@@ -2965,7 +2973,7 @@ export class NetClient implements System {
 
   /** The places round a start the visit asked for: the pad's own are across the world from it. */
   private besideStart?: readonly { x: number; z: number }[]
-  private askedStart(occupants: readonly MaterializationOccupant[], again = false) {
+  private askedStart(occupants: readonly MaterializationOccupant[], again: boolean | 'lifting' = false) {
     const start = this.ctx.arrivalStart?.(occupants.filter(o => o.human), again)
     if (start !== undefined || !again) this.besideStart = start ? start.beside ?? [] : undefined
     return start === null ? this.landingPad() : start
@@ -2979,6 +2987,9 @@ export class NetClient implements System {
     pad: { position: THREE.Vector3; heading: number },
     occupants: readonly MaterializationOccupant[],
   ): THREE.Vector3 {
+    // Others may have seen the car already: their copy must jump there too, not slide through whoever stands between
+    // (#1201). Only the next state says so: the car's own count would also let go of the camera a link has placed.
+    this.lastPlayerTeleportSeq = (this.ctx.player.teleportSeq ?? 0) - 1
     const wrap = this.ctx.terrain.wrapSize ?? 0
     const resolved = resolveMaterializationSpot({
       pad: { x: pad.position.x, y: this.ctx.terrain.heightAt(pad.position.x, pad.position.z) + this.ctx.player.restHeight(), z: pad.position.z, heading: pad.heading },
@@ -3008,11 +3019,8 @@ export class NetClient implements System {
     return fallback
   }
 
-  private placeArrivalAfterWelcome(): void {
-    this.arrivalSpawnNeeded = false
-    if (this.ctx.restoreArrivalPose?.(false)) return
-    this.ctx.onFreshArrival?.()
-    const invited = this.ctx.invitedArrival?.() === true
+  /** Everybody whose place is known, for an arrival to keep clear of. */
+  private arrivalOccupants(): MaterializationOccupant[] {
     const occupants: MaterializationOccupant[] = []
     for (const [id, r] of this.remotes) {
       // Someone we do not draw yet stands there all the same. Left out, a newcomer landed on top of them (#1197).
@@ -3027,10 +3035,26 @@ export class NetClient implements System {
         occupants.push({ x: p.x, y: p.y, z: p.z, human: false })
       }
     }
+    return occupants
+  }
+
+  /** As the cover lifts: a link's start that depends on that moment is chosen by it, before anybody has seen the world. The hour stays (#1004). */
+  placeAsCoverLifts(): void {
+    if (!this.besideStart) return
+    const occupants = this.arrivalOccupants(), start = this.askedStart(occupants, 'lifting')
+    if (start) this.placePlayerAtMaterialization(start, occupants)
+  }
+
+  private placeArrivalAfterWelcome(): void {
+    this.arrivalSpawnNeeded = false
+    if (this.ctx.restoreArrivalPose?.(false)) return
+    this.ctx.onFreshArrival?.()
+    const invited = this.ctx.invitedArrival?.() === true
+    const occupants = this.arrivalOccupants()
     // A link to an animal starts beside it, and has set its own hour there (world/linkStart.ts).
     const start = this.askedStart(occupants), landing = start ?? this.landingPad()
     this.arriveByDaylight(landing.position.x, { ownHour: start !== undefined })
-    const pad = start ?? this.daylightSeat(landing, invited) ?? landing
+    const seat = start ? null : this.daylightSeat(landing, invited, occupants), pad = seat ?? landing
     const expected = new Set<number>()
     for (const p of this.players.values()) {
       if (p.id !== this.id && !this.remotes.has(p.id) && !(this.isHost && isBotId(p.id))) expected.add(p.id)
@@ -3043,6 +3067,8 @@ export class NetClient implements System {
         expected,
         seen: new Set(),
         occupants,
+        invited,
+        seated: seat !== null,
         waited: 0,
         counted: performance.now(),
       }
@@ -3055,8 +3081,9 @@ export class NetClient implements System {
    * invited player, in any room that is not public, and where no dry ground is in daylight. Those
    * two start at the pad to be with someone, so not when everyone there has dropped and only their
    * places are kept. Someone alone at night chose the hour (keepsArrivalHour), so they start at the pad too.
+   * A seat somebody stands on is taken: the next one is as good, and the places round the pad are in the dark.
    */
-  private daylightSeat(pad: { position: THREE.Vector3 }, invited: boolean): { position: THREE.Vector3; heading: number } | null {
+  private daylightSeat(pad: { position: THREE.Vector3 }, invited: boolean, occupants: readonly MaterializationOccupant[]): { position: THREE.Vector3; heading: number } | null {
     const terrain = this.ctx.terrain
     if (this.otherPeople() === 0 || !terrain.roadPaths) return null
     if ((this.roomKind !== 'public' || invited) && this.hasCompany()) return null
@@ -3064,6 +3091,7 @@ export class NetClient implements System {
     if (isDaylight(localHourAt(planetHour, pad.position.x, terrain.size))) return null
     const obstacles = (terrain.staticObstacles?.() ?? []).filter(o => !o.airOnly), wrap = terrain.wrapSize ?? 0
     const clear = (x: number, y: number, z: number) => {
+      if (occupants.some(o => flatDistXZ(x, z, o.x, o.z, wrap) < HUMAN_CLEAR_RADIUS + 1)) return false
       const at = this.probePlayerMaterialization(x, z)
       // A road well off its ground is a bridge or a tunnel; in water even a hovercraft is off the road.
       return at !== null && Math.abs(y - at.surfaceY) < 1.5 && terrain.liquidKindAt?.(x, z) == null
@@ -3106,7 +3134,9 @@ export class NetClient implements System {
     this.pendingPadStack = null
     // Whoever opened the same link before is mostly heard from only now, and a link's start keeps clear of them, its lens too.
     const again = this.besideStart && pending.occupants.some(o => o.human) ? this.askedStart(pending.occupants, true) : undefined
-    const placed = this.placePlayerAtMaterialization(again ?? { position: pending.pad, heading: pending.heading }, pending.occupants)
+    // So does a day seat. And a link whose animal has no room for one more starts as any newcomer does.
+    const seat = pending.seated || (again && !this.besideStart) ? this.daylightSeat(again ?? this.landingPad(), pending.invited, pending.occupants) : null
+    const placed = this.placePlayerAtMaterialization(seat ?? again ?? { position: pending.pad, heading: pending.heading }, pending.occupants)
     this.ctx.audio?.play('materialize', placed)
     if (!this.connected) return
     if (this.heartbeat.paused || this.pauseReason !== null || (typeof document !== 'undefined' && document.hidden)) {

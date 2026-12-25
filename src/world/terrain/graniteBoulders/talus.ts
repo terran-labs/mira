@@ -8,11 +8,17 @@ import { SceneryOccupancy, structuralOccupancy } from '../sceneryOccupancy'
 import { hash2, rng } from '../noise'
 import { waterBodyAt } from '../../water/waterBody'
 import { nearestImage } from '../../../../shared/wrap'
+import { drain, type SliceStep } from '../../../core/sliced'
 import { Euler, Quaternion, Vector3, type BufferGeometry } from 'three/webgpu'
 
 /** Build from the largest resting blocks inwards. Smaller pieces pack the
  * gaps and trail back towards the cliff. Only accepted fans reserve ground. */
 export function plantTalus(data: TerrainData, sampler: HeightSampler, sources: TerrainOutcropping[]): GraniteInstance[] {
+  return drain(plantTalusSteps(data, sampler, sources))
+}
+
+/** `plantTalus`, a fan at a time. */
+export function* plantTalusSteps(data: TerrainData, sampler: HeightSampler, sources: TerrainOutcropping[]): Generator<SliceStep, GraniteInstance[]> {
   const out: GraniteInstance[] = []
   const structures = structuralOccupancy(data), trees = forestOccupancy(data)
   const occupied = new SceneryOccupancy(data.size)
@@ -92,6 +98,7 @@ export function plantTalus(data: TerrainData, sampler: HeightSampler, sources: T
       if (!source.variant) out.push(stone)
     }
     fans++
+    yield
   }
   return out
 }
@@ -113,6 +120,11 @@ const GRID = 32
  * (buildButtress(0)), the same on every device, so every player keeps the same stones.
  */
 export function outsideCliffs(stones: readonly GraniteInstance[], walls: readonly TalusWall[], shell: BufferGeometry, size: number): GraniteInstance[] {
+  return drain(outsideCliffsSteps(stones, walls, shell, size))
+}
+
+/** `outsideCliffs`, a few stones at a time. */
+export function* outsideCliffsSteps(stones: readonly GraniteInstance[], walls: readonly TalusWall[], shell: BufferGeometry, size: number): Generator<SliceStep, GraniteInstance[]> {
   const pos = shell.getAttribute('position'), index = shell.index
   const T = index ? index.count / 3 : pos.count / 3
   const v = (t: number, k: number) => index ? index.getX(t * 3 + k) : t * 3 + k
@@ -137,6 +149,7 @@ export function outsideCliffs(stones: readonly GraniteInstance[], walls: readonl
     for (let j = Math.max(0, Math.floor((c - z0) / ch)); j <= Math.min(GRID - 1, Math.floor((d - z0) / ch)); j++)
       for (let i = Math.max(0, Math.floor((a - x0) / cw)); i <= Math.min(GRID - 1, Math.floor((b - x0) / cw)); i++) cells[j * GRID + i].push(t)
   }
+  yield
   function crossings(x: number, y: number, z: number): number {
     const cell = cellOf(x, z)
     if (cell < 0) return 0
@@ -157,7 +170,7 @@ export function outsideCliffs(stones: readonly GraniteInstance[], walls: readonl
   const frames = walls.map(w => ({ w, inv: q.setFromEuler(e.set(w.pitch, w.yaw, w.roll, 'YXZ')).clone().invert(), r: reach * Math.max(w.sx, w.sy, w.sz) }))
   // Three nearly coincident rays, two of which must agree, so a ray grazing an edge cannot flip it.
   const nudge = [[0, 0], [0.0031, 0.0017], [-0.0019, 0.0029]]
-  return stones.filter(stone => {
+  const stands = (stone: GraniteInstance): boolean => {
     const c = talusCore(stone)
     for (const { w, inv, r } of frames) {
       const wx = nearestImage(w.x, c.x, size), wz = nearestImage(w.z, c.z, size)
@@ -169,5 +182,11 @@ export function outsideCliffs(stones: readonly GraniteInstance[], walls: readonl
       if (odd >= 2) return false
     }
     return true
-  })
+  }
+  const kept: GraniteInstance[] = []
+  for (let i = 0; i < stones.length; i++) {
+    if (i > 0 && i % 128 === 0) yield
+    if (stands(stones[i])) kept.push(stones[i])
+  }
+  return kept
 }
