@@ -47,6 +47,13 @@ const STEP_BACK = 0.12
 /** Share of the birds on the outline and edges. The rest fill the faces. */
 const EDGE_SHARE = 0.65
 
+/**
+ * Something all wing, much wider than it is tall, is drawn climbing away, its belly turned `BANK`
+ * radians to the driver: they see the plan of its wings and not one thin line. Decided by width over
+ * height, and level below the first number.
+ */
+const WINGS_FROM = 2.2, WINGS_FULL = 2.9, BANK = -1
+
 /** Budget of triangles weighed per slice before `pause` is awaited. */
 const SLICE = 40000
 
@@ -143,6 +150,13 @@ export async function sampleVehicleShape(
     many[n * 3 + 1] = (a.y + (b.y - a.y) * s + (c.y - a.y) * t - centre.y) / half
     many[n * 3 + 2] = (a.z + (b.z - a.z) * s + (c.z - a.z) * t - centre.z) / half
     if (pause && ++sinceYield >= SLICE / 4) { sinceYield = 0; await pause() }
+  }
+  const wings = Math.min(1, Math.max(0, (extent.x / extent.y - WINGS_FROM) / (WINGS_FULL - WINGS_FROM)))
+  if (wings > 0) {
+    // Turned about the line across the driver's picture.
+    const across = new THREE.Vector3().crossVectors(new THREE.Vector3(...SIGHT), new THREE.Vector3(0, 1, 0)).normalize()
+    const bank = new THREE.Matrix4().makeRotationAxis(across, BANK * wings)
+    for (let n = 0; n < many.length; n += 3) a.fromArray(many, n).applyMatrix4(bank).toArray(many, n)
   }
   return { points: drawn(many, random) }
 }
