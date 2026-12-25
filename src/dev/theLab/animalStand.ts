@@ -67,6 +67,10 @@ export interface Animal {
   apart?: number
   /** Others that belong in the picture with it: whoever carries it, the den it lives in. The picture is still framed on the animal. */
   beside?: readonly string[]
+  /** The picture holds those beside it too: a bird on its back, or two that greet. */
+  together?: true
+  /** Shown from the side, where one of two that stand nose to nose would hide the other. */
+  side?: true
   life(family: Mounted): Life
 }
 
@@ -178,8 +182,31 @@ function mount(animal: Animal, phone: boolean): Live {
     const skin = node as THREE.SkinnedMesh
     drawn.push({ node, ours: node.name !== 'Wildlife warm-up' && within(skin.isSkinnedMesh ? skin.skeleton.bones[0] : node) })
   })
-  const life = animal.life({ cast, ground: sampler, data, root: bodies[0], camera, run })
-  return { cast, run, scene, camera, sampler, root: bodies[0], bodies, drawn, life, moments: momentsOf(life) }
+  const life = animal.life({ cast, ground: sampler, data, root: bodies[0], camera, run }), moments = momentsOf(life)
+  const ground = drawn.filter(({ node, ours }) => ours && (node as THREE.SkinnedMesh).isSkinnedMesh).map(({ node }) => node as THREE.SkinnedMesh)
+    .filter(mesh => { let up: THREE.Object3D | null = mesh.skeleton.bones[0]; while (up && !up.userData.scenery) up = up.parent; return up })
+  if (ground.length) {
+    const visited = moments.flatMap(({ at, lasts }) => Array.from({ length: Math.floor(2 * lasts) + 1 }, (_, i) => life.at(EPOCH + at + i / 2))).map(({ x, z }) => ({ x, z }))
+    scene.updateMatrixWorld(true)
+    for (const mesh of ground) keepNear(mesh, visited)
+  }
+  return { cast, run, scene, camera, sampler, root: bodies[0], bodies, drawn, life, moments }
+}
+
+/** How near an animal comes to a piece of its ground, metres, for the piece to belong in the picture. */
+const NEAR = .6
+/**
+ * Leave of an animal's own ground only the pieces it goes to. The mounds of a burrow town are one mesh, and those that lie
+ * further off than the stand's disc reaches hung in the air behind the sentinel.
+ */
+function keepNear(mesh: THREE.SkinnedMesh, visited: readonly { x: number; z: number }[]): void {
+  const index = mesh.geometry.index!, { count } = mesh.geometry.attributes.position
+  const piece = Uint32Array.from({ length: count }, (_, i) => i)
+  const of = (i: number) => { while (piece[i] !== i) i = piece[i] = piece[piece[i]]; return i }
+  for (let i = 0; i < index.count; i += 3) for (const k of [1, 2]) piece[of(index.getX(i + k))] = of(index.getX(i))
+  const at = skinPlacer(mesh, new THREE.Matrix4()), near = new Set<number>()
+  for (let i = 0; i < count; i++) { at(i, corner); if (visited.some(v => Math.hypot(v.x - corner.x, v.z - corner.z) < NEAR)) near.add(of(i)) }
+  if (near.size) mesh.geometry.setIndex(Array.from(index.array).filter((_, i) => near.has(of(index.getX(i - i % 3)))))
 }
 
 const place = new THREE.Vector3(), turn = new THREE.Quaternion(), facing = new THREE.Vector3(), corner = new THREE.Vector3()
@@ -288,7 +315,7 @@ export function standAnimal(animal: Animal): Model {
     const moment = live.moments[showing], afoot = moment.afoot ?? land
     const y = afoot ? Math.max(live.sampler.heightAt(place.x, place.z), floor(animal)) : moment.level ?? place.y
     // Facing whoever opens the page, a little to one side.
-    spin.rotation.y = Math.PI + Math.atan2(facing.z, facing.x)
+    spin.rotation.y = Math.PI * (animal.side ? .5 : 1) + Math.atan2(facing.z, facing.x)
     shift.position.set(-place.x, -y, -place.z)
     if (patch) patch.mesh.visible = afoot
     if (afoot) patch?.lay(place.x, y, place.z)
@@ -305,10 +332,10 @@ export function standAnimal(animal: Animal): Model {
   // Framed by its own skin as it stands first, a little loose, because it moves.
   const box = new THREE.Box3()
   object.updateMatrixWorld(true)
-  const into = shift.matrixWorld.clone()
+  const into = shift.matrixWorld.clone(), framed = animal.together ? [animal.body, ...animal.beside ?? []] : [animal.body]
   for (const { node, ours } of live!.drawn) {
     const mesh = node as THREE.SkinnedMesh
-    if (!ours || !mesh.isSkinnedMesh || !mesh.visible || !mesh.name.startsWith(animal.body + ',')) continue
+    if (!ours || !mesh.isSkinnedMesh || !mesh.visible || !framed.some(name => mesh.name.startsWith(name + ','))) continue
     const at = skinPlacer(mesh, new THREE.Matrix4())
     for (let i = 0; i < mesh.geometry.attributes.position.count; i += 3) box.expandByPoint(at(i, corner))
   }
