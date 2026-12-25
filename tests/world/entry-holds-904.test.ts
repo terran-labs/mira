@@ -56,6 +56,27 @@ describe('the hood nearest the start', () => {
     } finally { w.close() }
   }, 60_000)
 
+  it('waits even where the camera would see it: nobody looks yet', async () => {
+    const hidden = { now: true }, w = hoods(hidden)
+    try {
+      w.caves.setDrawDistance(w.data.size * 2)
+      w.caves.syncColliders(w.far.x, w.far.z)
+      // The warm-up's own hood, by building it alone in a second world.
+      const alone = hoods({ now: true })
+      let at = { x: 0, z: 0 }
+      try {
+        await alone.caves.warmCpuDuringBatch(async () => {})
+        alone.world.forEachCollider(k => { at = k.translation() })
+      } finally { alone.close() }
+      const standsThere = () => { let there = false; w.world.forEachCollider(k => { const t = k.translation(); if (Math.abs(t.x - at.x) < 0.01 && Math.abs(t.z - at.z) < 0.01) there = true }); return there }
+      for (let i = 0; i < w.data.caves!.length + 2; i++) w.caves.update(1 / 60)
+      expect(standsThere()).toBe(false)
+      hidden.now = false
+      w.caves.update(1 / 60)
+      expect(standsThere()).toBe(true)
+    } finally { w.close() }
+  }, 60_000)
+
   it('is built by the first update in view when no warm-up came', () => {
     const hidden = { now: true }, w = hoods(hidden)
     try {

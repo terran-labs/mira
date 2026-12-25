@@ -977,6 +977,8 @@ export class SpringCaves implements System {
         if (hdx * hdx + hdz * hdz > maxDist * maxDist) visible = false
       }
       if (entry.mesh === null) {
+        // Seen by nobody yet: the warm-up builds this one, not the entry's first step (#904).
+        if (i === this.pendingNearestIdx && this.holdNearest?.()) { this.lastPlaceCamX = NaN; continue }
         if (visible && this.hasSynced) {
           const buildD = Math.min(drawDist, VISUAL_BUILD_MAX_DIST) + c.clearRadius
           if (distSq <= buildD * buildD) {
