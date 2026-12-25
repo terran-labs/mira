@@ -1,7 +1,7 @@
 /**
  * World arch (#993): the far view in the game's own arch, in the game's own frame.
  *
- *   node tools/dev/world-arch/farview-ingame.mjs <out-dir> [--only alpine-into-desert,alpine-into-desert-night] [--tiers] [--eye] [--no-game] [--phone] [--shimmer] [--round]
+ *   node tools/dev/world-arch/farview-ingame.mjs <out-dir> [--only alpine-into-desert,alpine-into-desert-night] [--tiers] [--eye] [--no-game] [--phone] [--shimmer] [--round] [--surface]
  *
  * With $NEXUS_URL set it uses that server and starts none; with $NEXUS_OUT set it writes there.
  * Otherwise it starts the dev server, records its process id and stops that process at the end.
@@ -40,6 +40,12 @@
  *    there, how much of the land is in the picture (`land`), and what the picture is at (`phase`). The
  *    last line for each way gives the same over every frame drawn, not only those saved.
  *
+ *  - with --surface, in place of every other take: the opening's own surface, without it and with it, from
+ *    the same place in the same light. surface-<near>-into-<far>-<tier>-<place>-off has `arch.shimmer` at 0,
+ *    -on has it at its default, and -on-later is 2.5 s after that, for how it moves. The places: the driver's
+ *    own view with the car 25 m and 8 m off, and an eye 25 m off and 65 degrees aside, where a pool mirrors
+ *    most. Live, or painted with --phone. A SURFACE line for each says what the surface is at.
+ *
  * For each take it prints where this world draws its sill, and where the picture puts the far sill,
  * the far deck's far edge and level far ground's horizon, as rows of the frame down its middle. The
  * two sills must be one row. Between the deck's edge and the horizon is all the level ground there is
@@ -77,7 +83,11 @@ const EYE = has('--eye') ? TIERS.flatMap(t => [60, 25, 8].map(d => [d, t])) : []
 const EYE_ABOVE_SILL = 1.6
 /** The way past the ring: how far off, how high over the ground, metres, and how fast there and back, metres a second. */
 const ROUND = has('--round') ? { radius: 25, up: 2.5, ways: [['slow', 5, [0, 180]], ['fast', 20, [180, 0]]], tiers: PHONE ? [TIERS[0]] : [TIERS[0], LIVE] } : null
-if (ROUND) { DRIVE.length = 0; EYE.length = 0 }
+/** Where the opening's surface is shown from: the car's distance, or the eye's and how far aside it stands, metres and degrees. And how long after the first the later frame is, ms. */
+const SURFACE = has('--surface') ? { places: [['25m', 25, 0], ['8m', 8, 0], ['25m-aside', 25, 65]], later: 2500 } : null
+/** A run of one kind of take alone. */
+const ALONE = ROUND !== null || SURFACE !== null
+if (ALONE) { DRIVE.length = 0; EYE.length = 0 }
 /** How far the buggy may roll from where it was put before a take is of the wrong place, metres. */
 const SEAT_STRAY_M = 10
 /** How long after a car has left the light is shown, seconds, and where it went through: metres over the sill and to one side. */
@@ -427,8 +437,8 @@ try {
       await page.waitForFunction(() => window.mira.worldArch.pictureSite?.() !== null, null, { timeout: PICTURE_LIMIT_MS, polling: 250 })
       console.log(`PICTURE ${name}: its ground is there after ${((Date.now() - asked) / 1000).toFixed(1)} s`)
       // The far world loads behind the takes: its own frame is the last take and need not wait for it.
-      if (!has('--no-game') && !ROUND && farWorld?.key !== `${pair.far}:${shown.seed}`) farWorld = { key: `${pair.far}:${shown.seed}`, entry: enter(ctx, pair.far, row, shown.seed, true) }
-      const farEntry = has('--no-game') || ROUND ? null : farWorld.entry
+      if (!has('--no-game') && !ALONE && farWorld?.key !== `${pair.far}:${shown.seed}`) farWorld = { key: `${pair.far}:${shown.seed}`, entry: enter(ctx, pair.far, row, shown.seed, true) }
+      const farEntry = has('--no-game') || ALONE ? null : farWorld.entry
       farEntry?.catch(() => {})
       // This world by day either way: what is judged is the picture.
       const hours = row.hours = { near: await setHour(page, false, DAY), far: await setHour(page, true, pair.night ? NIGHT : DAY) }
@@ -451,7 +461,7 @@ try {
         const got = await drive(`drive-${name}-${label}-${distance}m`, distance, tier, 1)
         if (label === BESIDE.label && BESIDE.at.includes(distance) && got.ok) beside.push([distance, got])
       }
-      if (pair.back && !ROUND) await drive(`back-${name}-live-25m`, 25, 2, -1)
+      if (pair.back && !ALONE) await drive(`back-${name}-live-25m`, 25, 2, -1)
       for (const [distance, [tier, label]] of EYE) await take(`ingame-${name}-${label}-${distance}m`, async () => {
         await setTier(page, tier)
         const placed = await page.evaluate(({ distance, above, height }) => {
@@ -497,6 +507,40 @@ try {
         if (tier === 0 && !(trace.at(-1).land >= 1)) throw new Error(`the land was not all there at the end: ${trace.at(-1).land}`)
         return { files, trace }
       })
+
+      for (const [place, distance, aside] of SURFACE?.places ?? []) {
+        const [tier, label] = PHONE ? TIERS[0] : LIVE, stem = `surface-${name}-${label}-${place}`
+        let stood = null
+        for (const [state, strength, wait] of [['off', 0, 0], ['on', null, 0], ['on-later', null, SURFACE.later]]) await take(`${stem}-${state}`, async () => {
+          if (!stood) {
+            await setTier(page, tier)
+            stood = await seat(page, aside ? 60 : distance, 1)
+            if (aside) await page.evaluate(({ distance, aside, height }) => {
+              const s = window.mira, t = s.terrain, V = s.game.camera.position.constructor, { p, n } = t.worldArchSite().pose, c = Math.cos(aside * Math.PI / 180), k = Math.sin(aside * Math.PI / 180)
+              const x = p[0] + (n[0] * c + n[2] * k) * distance, z = p[2] + (n[2] * c - n[0] * k) * distance, y = Math.max(p[1] - height / 2, t.heightAt(x, z)) + 2.5, long = Math.hypot(p[0] - x, p[1] - y, p[2] - z) / 2
+              s.camera.setCinematicPose(new V(x, y, z), new V(x + (p[0] - x) / long, y + (p[1] - y) / long, z + (p[2] - z) / long), 62)
+            }, { distance, aside, height: openingHeight })
+            await page.waitForFunction(() => window.mira.worldArch.view.settled, null, { timeout: PICTURE_LIMIT_MS, polling: 250 })
+            await sleep(3500)
+          }
+          const at = await page.evaluate(async ({ strength, wait }) => {
+            const { params, worldArch } = window.mira, shimmer = params.get('arch.shimmer')
+            if (!worldArch.view.pool) throw new Error('this build has no surface in the opening')
+            params.set('arch.shimmer', strength ?? shimmer.def.default)
+            // The surface comes back a little at a time, by the frames drawn.
+            for (let i = 0, by = performance.now() + wait; i < 4 || performance.now() < by; i++) await new Promise(r => requestAnimationFrame(r))
+            const { pool, uPoolSky } = worldArch.view
+            return { strength: shimmer.value, lean: pool.lean * 180 / Math.PI, mirror: pool.mirror, beat: [...pool.beat], sky: uPoolSky.value.toArray(), coming: worldArch.view.crossingIn, calm: worldArch.view.lessMotion?.matches ?? null }
+          }, { strength, wait })
+          if ((at.mirror > 0) !== (at.strength > 0)) throw new Error(`strength ${at.strength}, and the surface is at ${at.mirror}`)
+          const seen = await measure(page)
+          await page.screenshot({ path: path.join(out, `${stem}-${state}.png`) })
+          say(`${stem}-${state}`, seen)
+          console.log(`SURFACE ${stem}-${state}: strength ${at.strength}, leans a sight line ${at.lean.toFixed(2)} deg at most, mirrors at ${at.mirror.toFixed(2)} a sky of ${at.sky.map(v => v.toFixed(3)).join(' ')}, waves at ${at.beat.map(v => v.toFixed(1)).join(' ')}${at.calm ? ', less motion asked for' : ''}`)
+          return { ...at, ...seen }
+        })
+        await page.evaluate(() => { window.mira.camera.clearCinematicPose?.() })
+      }
 
       // The far world itself, from the same eye.
       for (const [i, [distance, seenThere]] of farEntry ? beside.entries() : []) {

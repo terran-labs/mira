@@ -1,7 +1,7 @@
 /**
  * World arch (#993): the far view. Through the opening you see the other world as it is.
  *
- * The opening is clear air onto another place, a door in a wall: no film, no swirl. A small
+ * The opening is a door in a wall onto another place, and it reads as one: no film, no swirl. A small
  * separate scene holds a coarse true copy of the destination (`farWorld.ts`): its ground, what
  * stands on it (`farStanding.ts`), its sea, its sky with its own sun, and its own haze. It is seen from the far arch, looking out
  * along its normal, and the picture is shown in a mesh that fills the near arch's opening.
@@ -32,6 +32,9 @@
  * looks. Both worlds are drawn round, and the near arch stands lower on screen than its flat
  * place: the sight line is always the screen's own, and the far eye's height is set so the far
  * sill falls on the near one (farSight.ts).
+ *
+ * Over the picture lies the opening's own surface, a still pool stood on edge (farPool.ts): near the ring
+ * the sight line sways a little and this world's sky shows faintly in it. It is gone before a crossing.
  *
  * Before the far ground is ready the opening shows the destination's own sky over its own
  * horizon haze, still and dim (available at once: the sky needs no terrain), and the ground
@@ -80,6 +83,7 @@ import {
 } from './contract'
 import { FAR_AIR_DIST, FAR_AIR_HEIGHT, FAR_AIR_REACH, FAR_AIR_TOP, FAR_AIR_TURN, emptyFarAir, emptyFarDay, farDaySteps, type FarDay } from './farAir'
 import { FAR_FADE_SECONDS, FAR_LAND_SECONDS, FAR_QUIET_SECONDS, copyFarHour, emptyFarHour, emptyFarNumbers, readFarHour, slideAir, slideNumbers, slideSky } from './farHour'
+import { FarPool, poolSurface } from './farPool'
 import { FAR_GRADE_SIDE, copyGrade, frameGrade, frameTone, gradeCube, noGrade, sameGrade, worldGrade } from './farGrade'
 import { FAR_FINE_CUT, FAR_FINE_REACH, FAR_MESH_SIDE, FAR_OPENING_MARGIN, buildFarDeck, buildFarFineMesh, buildFarMesh, buildFarOpening, emptyFarMesh, farDeckStone, farGroundRings, farMeshIndices, farRingIndices, type FarDeck, type FarMesh } from './farMesh'
 import {
@@ -495,6 +499,16 @@ export class FarView {
   private readonly uFill: N = uniform(0)
   /** The light of a vehicle's passing: where in the opening it began, how far on it is (0 to 1), and its strength (0: none). */
   private readonly uShimmer: N = uniform(new THREE.Vector4(0, 0, 1, 0))
+  /** The opening's own surface: how far it leans a sight line and how strongly it mirrors, its waves' beats, and what it mirrors, this world's light from above and from below. */
+  private readonly pool = new FarPool()
+  private readonly uPool: N = uniform(new THREE.Vector2(0, 0))
+  private readonly uPoolBeat: N = uniform(new THREE.Vector3())
+  private readonly uPoolSky: N = uniform(new THREE.Color(0, 0, 0))
+  private readonly uPoolGround: N = uniform(new THREE.Color(0, 0, 0))
+  private readonly lessMotion = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null
+  /** This world's sky light, and frames until it is looked for again where there is none. */
+  private skyLamp: THREE.HemisphereLight | null = null
+  private lampLook = 0
   private readonly uDim: N = uniform(0)
   // The light as the opening shows it: its sky, that sky's sun and exposure, and the horizon to the sun's side.
   private readonly uOpenSun: N = uniform(new THREE.Vector3(0.3, 0.6, 0.2))
@@ -916,7 +930,7 @@ export class FarView {
     this.uDim.value = this.dim
     this.uGlow.value.copy(this.glow)
     {
-      const age = this.shimmerAge / SHIMMER_SECONDS, on = this.uShimmer.value.set(0, 0, age, Math.min(1, age * 12) * (1 - age) * (1 - age) * archShimmer.value)
+      const age = this.shimmerAge / SHIMMER_SECONDS, on = this.uShimmer.value.set(0, 0, age, Math.min(1, age * 12) * (1 - age) * (1 - age) * archShimmer.value * FarPool.left(this.crossingIn))
       if (on.w > 0) {
         const s = this.v.copy(this.shimmerAt).sub(mesh.position), x = s.dot(this.uR.value), y = s.dot(this.uU.value) - ARCH_RING_CENTRE_Y
         const k = Math.min(1, ARCH_RING_RADIUS * SHIMMER_WITHIN / Math.max(Math.hypot(x, y), 1e-3))
@@ -959,6 +973,12 @@ export class FarView {
     this.farLook.set(0, 0, -1).transformDirection(camera.matrixWorld).applyMatrix3(this.turn).normalize()
     const speed = dt > 0 && Number.isFinite(this.lastEye.x) ? Math.min(60, Math.hypot(a - this.lastEye.x, b - this.lastEye.y, depth - this.lastEye.z) / dt) : 0
     this.lastEye.set(a, b, depth)
+    this.pool.step(dt, archShimmer.value, {
+      coming: this.crossingIn, held: filling, off: Math.hypot(depth, Math.max(0, Math.hypot(a, b - ARCH_RING_CENTRE_Y) - ARCH_RING_RADIUS)), speed,
+      left: 1 - this.shimmerAge / SHIMMER_SECONDS, calm: this.lessMotion?.matches === true,
+    })
+    this.uPool.value.set(this.pool.lean, this.pool.mirror); this.uPoolBeat.value.fromArray(this.pool.beat)
+    this.mirrorSky()
     const turned = this.shownFront !== this.front
     // Every line of sight goes through the opening, under its crown, until the view is held over the screen.
     this.trimGround(sill + (filling ? Math.max(H, over) : H), Math.max(FAR_PICTURE_BACK, filling ? Math.hypot(a, depth) : 0))
@@ -1021,7 +1041,9 @@ export class FarView {
     }
     // A low rate picture is read until the next one: it takes in what the opening will uncover by then.
     const pad = WINDOW_PAD + (this.tier === FAR_VIEW_LOW_RATE ? Math.min(0.35, speed * FAR_LOW_RATE_INTERVAL * 1.3 / Math.max(depth, 1)) : 0)
-    const px = (right - left) * pad, py = (top - bottom) * pad
+    // And what a sight line that leans on the opening's surface sees past its edge.
+    const lean = this.pool.lean * 1.3 * (1 + Math.max(left * left, right * right) + Math.max(top * top, bottom * bottom))
+    const px = (right - left) * pad + lean, py = (top - bottom) * pad + lean
     left -= px; right += px; top += py; bottom -= py
     if (fill > 0) {
       const box = following ? this.screenReach(camera, this.uR.value.toArray(), this.uU.value.toArray(), this.uN.value.toArray(), FILL_PAD) : this.screenReach(camera, r1, u1, n1, FILL_PAD)
@@ -1051,6 +1073,17 @@ export class FarView {
     this.sinceRender = 0
     this.paintDirty = false
     this.shownFront = this.front
+  }
+
+  /** What the opening's surface has to mirror: this world's sky and ground, as bright as its own sky light has them (Environment.ts). None in a bare test scene. */
+  private mirrorSky(): void {
+    if (!this.skyLamp?.parent && this.lampLook-- <= 0) {
+      this.skyLamp = (this.apertureMesh.parent?.children.find(o => (o as THREE.HemisphereLight).isHemisphereLight) as THREE.HemisphereLight | undefined) ?? null
+      this.lampLook = this.skyLamp ? 0 : 120
+    }
+    const lamp = this.skyLamp, k = (lamp?.intensity ?? 0) / Math.PI
+    if (!lamp) return
+    this.uPoolSky.value.copy(lamp.color).multiplyScalar(k); this.uPoolGround.value.copy(lamp.groundColor).multiplyScalar(k)
   }
 
   /** The far arch's frame on the face the driver comes out of, in the far scene, whose origin is that arch's ground point: small numbers, exact at any world size. */
@@ -2157,9 +2190,16 @@ export class FarView {
     // its own flat position would look too high through it: 0.4 m at 25 m off, enough to hide the
     // whole far deck under the near sill.
     const view = (getViewPosition as N)(screenUV, float(0.5), cameraProjectionMatrixInverse)
-    const sight = normalize(cameraWorldMatrix.mul(vec4(view, 0)).xyz)
+    const sight = normalize(cameraWorldMatrix.mul(vec4(view, 0)).xyz).toVar()
     // In the opening's frame: across, up, and through it.
     const across = dot(sight, this.uR).toVar(), up = dot(sight, this.uU).toVar(), out = max(dot(sight, this.uN).negate(), 1e-4).toVar()
+    // From here on the sight line is the one that leans on the opening's surface, and the surface's own light waits to be laid on top.
+    const mirrored: N = vec3(0, 0, 0).toVar()
+    if (opening) If(this.uPool.y.greaterThan(0), () => {
+      const surface = poolSurface(positionGeometry.xy, across, up, out, this.uPool, this.uPoolBeat, this.uPoolSky, this.uPoolGround), lean: N = surface.lean.toVar()
+      mirrored.assign(surface.light)
+      sight.addAssign(this.uR.mul(lean.x).add(this.uU.mul(lean.y))); across.addAssign(lean.x); up.addAssign(lean.y)
+    })
     let far: N
     if (layers && spare) {
       far = vec4(0, 0, 0, 0).toVar()
@@ -2192,8 +2232,8 @@ export class FarView {
     // Bent the other way from this world's colour grade, which the whole frame is about to go through, to the far world's own.
     const own = texture3D(this.gradeTex, encodeFar(light).mul((FAR_GRADE_SIDE - 1) / FAR_GRADE_SIDE).add(0.5 / FAR_GRADE_SIDE), float(0)).rgb
     const seen = decodeFar(own).mul(this.uGain).mul(this.uDim.mul(this.uDim))
-    // Nothing lies over the view but the light of a vehicle's passing. Only between destinations does the opening hold a little of the frame's own light.
-    return seen.add(this.uGlow.mul(float(1).sub(this.uDim).mul(0.05)))
+    // Over the view lie the light of a vehicle's passing and the surface's faint mirror. Only between destinations does the opening hold a little of the frame's own light.
+    return seen.add(this.uGlow.mul(float(1).sub(this.uDim).mul(0.05))).add(mirrored)
   }
 
   /** The opening in its frame. */
