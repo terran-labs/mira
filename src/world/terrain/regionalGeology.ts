@@ -219,6 +219,8 @@ export const LOOK_OBSIDIAN = 5
  * anything that lives on black glass (an animal cast, a sound, an effect) keys on this and never
  * on a look number alone. On the Fire world it is the glass veins and plateaus
  * (`kalraithObsidianZone`); on a world saved or linked as the old Obsidian it is everywhere.
+ * First callers: the animal and plant casts of #863 (branch `feat/863-cast`), for this function,
+ * `badlandsCountry` and `LOOK_OBSIDIAN` alike.
  */
 export function obsidianCountry(look: number, x: number, z: number, size: number): number {
   if (look === LOOK_OBSIDIAN) return 1
