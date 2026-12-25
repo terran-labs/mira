@@ -80,6 +80,10 @@ export interface Whereabouts extends Place {
   long?: number
   /** The nearest a start may be, metres. */
   keep?: number
+  /** Horizontal distance to the lens in metres, independent of the space the vehicle needs. */
+  lensDistance?: number
+  /** Signed angles from its face towards its work, in order of preference, in radians. */
+  aside?: readonly number[]
   /** The way it is seen best from, where that is not straight before its face: with what it tends beside it. A unit vector over the ground. */
   best?: { hx: number; hz: number }
   /** The furthest a visitor may park for it to answer them, metres: a start within that goes before any other. */
@@ -324,13 +328,16 @@ function worstOff(way: number, animal: Whereabouts): number {
   for (const face of faces) off = Math.max(off, angleTo(way, face))
   return off
 }
+// Where the subject has a written side, keep that view as the sun moves.
 const viewCost = (way: number, animal: Whereabouts, sun?: { x: number; z: number }): number =>
-  faceCost(way, animal) + (animal.best ? ASIDE * angleTo(way, animal.best) : 0) + (sun ? (1 - (Math.sin(way) * sun.x + Math.cos(way) * sun.z)) / 2 * SHADE : 0)
+  faceCost(way, animal) + (animal.best ? ASIDE * angleTo(way, animal.best) :
+    sun ? (1 - (Math.sin(way) * sun.x + Math.cos(way) * sun.z)) / 2 * SHADE : 0)
 /** What the side away from the vehicle's own camera costs a lens, whose view goes back there past the vehicle. */
 const FAR_SIDE = .4
 /** How far from an animal its lens stands, metres, the wanted distance first: for its share of the picture, with all its length in it. */
-function lensBacks({ tall = 0, long = 0, keep }: Whereabouts, aspect: number): readonly number[] {
+function lensBacks({ tall = 0, long = 0, keep, lensDistance }: Whereabouts, aspect: number): readonly number[] {
   const small = tall < MEET_SMALL, whole = long / (2 * MEET_LENS * aspect * WIDEST), nearest = Math.max(whole, small || keep !== undefined ? MEET_NEAREST : 0)
+  if (lensDistance !== undefined) return [Math.max(nearest, lensDistance)]
   const backs = small ? SMALL_STEPS.map(step => nearest * step) : SHARES.map(share => Math.max(nearest, tall / (2 * MEET_LENS * share)))
   return backs.filter((back, i) => i === 0 || back !== backs[i - 1] && (!small || tall / (2 * MEET_LENS * back) >= MEET_LEAST))
 }
@@ -364,11 +371,18 @@ export function meetWatch(ground: MeetGround, spot: Place & { look: number }, an
   const turned = aspect < 1 ? 0 : Math.atan((.5 - LENS_AT) * 2 * MEET_LENS * aspect), small = tall < MEET_SMALL, sun = ground.sunAt?.(animal.x, animal.z)
   // How far from there it stands whenever it may be looked at, and the lens with it: before it has come there, and as it walks on.
   const moves = [{ x: 0, z: 0 }, ...(animal.looks ?? []).map(one => ({ x: near(one.x - animal.x), z: near(one.z - animal.z) }))]
+  // A row of writing disappears behind its maker in a head-on view.
+  // Try the written side first, subject to the same ground and hull checks.
+  const preferred = animal.aside?.map(angle => Math.atan2(animal.hx, animal.hz) - angle)
+    .filter(way => Math.cos(way - car) >= .5)
+  const swings = preferred?.length ? [0, ...SWINGS] : SWINGS
   for (const back of lensBacks(animal, aspect)) {
     if (back * Math.cos(SWINGS[0]) > off - HULL_ROOM) continue
-    for (const swing of SWINGS) {
+    for (const swing of swings) {
       const [beside, across] = [car + swing, car - swing].sort((a, b) => Math.hypot(Math.sin(a) * back - ex, Math.cos(a) * back - ez) - Math.hypot(Math.sin(b) * back - ex, Math.cos(b) * back - ez))
-      for (const way of viewCost(across, animal, sun) + FAR_SIDE < viewCost(beside, animal, sun) ? [across, beside] : [beside, across]) {
+      const ways = swing === 0 && preferred ? preferred :
+        viewCost(across, animal, sun) + FAR_SIDE < viewCost(beside, animal, sun) ? [across, beside] : [beside, across]
+      for (const way of ways) {
         const ox = Math.sin(way) * back, oz = Math.cos(way) * back, x = near(animal.x + ox), z = near(animal.z + oz), under = ground.heightAt(x, z)
         if (!Number.isFinite(under) || ground.liquidHeightAt(x, z) > under || ground.lavaAt(x, z) || ground.clear?.(x, z, small ? SMALL_CLEAR : LENS_CLEAR) === false) continue
         const up = small ? Math.max(tall * SMALL_UP, SMALL_LOW) : Math.max(1.1, tall * .85), eye = { x, y: Math.max(animal.y, under) + up, z }
@@ -385,7 +399,7 @@ export function meetWatch(ground: MeetGround, spot: Place & { look: number }, an
         // The ground at the bottom of a low lens's picture may be nearer than the near plane: it stops short of it, so the ground is
         // never cut, nor when the lens goes with the animal and comes as near the ground as it may.
         const low = Math.atan(MEET_LENS), foot = LINK_POSE_CLEAR * Math.cos(low) / Math.sin(Math.max(.05, low - pitch))
-        const pose: MeetPose = { ...eye, yaw: Math.atan2(ox, oz) - turned, pitch, near: small ? Math.min(NEAR, foot * .8) : NEAR, still: Math.max(1, Math.min(1.25, off / (back * Math.cos(swing)))) }
+        const pose: MeetPose = { ...eye, yaw: Math.atan2(ox, oz) - turned, pitch, near: small ? Math.min(NEAR, foot * .8) : NEAR, still: Math.max(1, Math.min(1.25, off / (back * Math.cos(way - car)))) }
         if (!moves.some(by => showsHull({ ...pose, x: pose.x + by.x, z: pose.z + by.z }, spot, aspect, size))) return pose
       }
     }

@@ -29,7 +29,8 @@ export interface SingerHooks {
 }
 
 /** How far to the written side of its face a visitor by a link looks from, radians. */
-const ASIDE = 40 * Math.PI / 180
+const ASIDE = [35, 28, 40].map(degrees => degrees * Math.PI / 180)
+const along = Math.cos(ASIDE[0]), towards = Math.sin(ASIDE[0])
 
 export const CHIME_CAST: CastFamily = {
   id: 'chime',
@@ -154,7 +155,8 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
       }
       return { home:x, way }
     // Its plates stand in a row behind it with their writing to one side: from there both are seen.
-    }, best: { hx:c*Math.cos(ASIDE)+s*Math.sin(ASIDE), hz:c*Math.sin(ASIDE)-s*Math.cos(ASIDE) }, within: VISIT_FAR - .5 }
+    }, aside: ASIDE, keep: 12, lensDistance: 6.5, within: VISIT_FAR - .5,
+      best: { hx:c*along+s*towards, hz:c*towards-s*along } }
   }
   return { update, dispose, place, singer, whereabouts }
 }

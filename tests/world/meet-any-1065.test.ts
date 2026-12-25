@@ -55,7 +55,7 @@ function worldOf(planet: RecipeId) {
     heightAt: (x, z) => Math.max(sampler.heightAt(x, z), ice), liquidHeightAt, lavaAt: () => false,
     upAt: (x, z) => sampler.heightAt(x, z) < ice ? 1 : sampler.normalAt(x, z, up).y, clear, size: data.size, sunAt: (x, z) => sunWhere(x, z, data.size),
   }
-  return { fauna, ground, size: data.size }
+  return { fauna, ground, size: data.size, plates }
 }
 
 // #1194: whoever stops beside an animal that notices them is left parked there, and Daydream does not drive them off.
@@ -255,7 +255,7 @@ describe('a link to an animal', () => {
   }, 120_000)
 
   it('parks a visitor near enough for the Chime to answer, and pictures it singing', () => {
-    const { fauna, ground, size } = worldOf('volcanic')
+    const { fauna, ground, size, plates } = worldOf('volcanic')
     try {
       for (const aspect of [1.6, 390 / 844]) for (let i = 0; i < 6; i++) {
         const now = T + i * 5, ask = (t: number) => fauna!.whereabouts('chime', t), at = ask(now)!, start = meetReply('chime', ask, now, ground, aspect), say = `${aspect.toFixed(1)}, ${i}`
@@ -265,6 +265,15 @@ describe('a link to an animal', () => {
         expect(away, `${say}: out of its hearing`).toBeLessThan(VISIT_FAR)
         const pose = start?.position && start.pose, dx = wrapDelta(at.x, pose!.x, size), dz = wrapDelta(at.z, pose!.z, size)
         expect((dx * at.hx + dz * at.hz) / Math.hypot(dx, dz), `${say}: its back is to the lens`).toBeGreaterThan(Math.cos(100 * Math.PI / 180))
+        const car = start!.position!
+        expect(wrapDistance(car.x, car.z, pose!.x, pose!.z, size), `${say}: arrival beam at the lens`).toBeGreaterThanOrEqual(5)
+        // In a head-on view the whole row lay behind the singer.
+        const singer = meetThrough(pose!, at.x, at.y + 1, at.z, aspect, size)
+        const word = plates.filter(p => wrapDistance(p.x, p.z, at.x, at.z, size) < 4)
+        expect(word.some(p => {
+          const plate = meetThrough(pose!, p.x, at.y + 1, p.z, aspect, size)
+          return plate.ahead > 0 && plate.at > 0 && plate.at < singer.at - .5 / (2 * singer.ahead * MEET_LENS * aspect)
+        }), `${say}: the nearest sign is hidden`).toBe(true)
       }
     } finally { fauna?.dispose() }
   }, 60_000)
