@@ -803,8 +803,9 @@ export abstract class Vehicle implements System {
     }
     const r = b.rotation()
     const upY = 1 - 2 * (r.x * r.x + r.z * r.z)
-    // A zorbed vehicle tumbles with its ball by design; do not set it upright.
-    if (this.zorbed) this.stuckSteps = 0
+    // A zorbed vehicle tumbles with its ball by design; do not set it upright. One that is held (the world arch, #993) lies
+    // still because it is held: the seconds count from when it is let go.
+    if (this.zorbed || b.isKinematic()) this.stuckSteps = 0
     else if (this.uprightRescue(t, upY, speedSq, ground)) return null
     const out = this.safetyOut
     out.t.x = t.x; out.t.y = t.y; out.t.z = t.z
