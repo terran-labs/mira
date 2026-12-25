@@ -195,6 +195,8 @@ export class VoiceSession {
     }
   }
   private switching = false
+  /** A microphone just opened and not yet in use: leaving voice stops it too. */
+  private incoming?: MediaStream
 
   private async switchInput(deviceId: string, generation: number): Promise<boolean> {
     let next: MediaStream
@@ -207,13 +209,20 @@ export class VoiceSession {
     const track = next.getAudioTracks().find(t => t.readyState === 'live')
     if (generation !== this.generation || !track) { stop(); return false }
     track.enabled = !this.current.muted
+    const sender = this.sender
+    // A connection closed in this moment may never settle the handover, so nothing after it can be
+    // relied on to stop the new microphone (reset does).
+    this.incoming = next
     try {
-      await this.sender?.replaceTrack(track)
+      await sender?.replaceTrack(track)
     } catch {
       stop()
       return false
+    } finally {
+      if (this.incoming === next) this.incoming = undefined
     }
-    if (generation !== this.generation) { stop(); return false }
+    // Voice ended, or its connection was replaced and carries the microphone before.
+    if (generation !== this.generation || sender !== this.sender) { stop(); return false }
     const old = this.stream
     // The new microphone ended while it was being handed over (unplugged at that moment): nobody
     // was watching it yet. Put the one before back, so voice is never live and silent.
@@ -552,7 +561,8 @@ export class VoiceSession {
     this.answerDue = undefined
     const stream = this.stream
     this.stream = undefined
-    for (const track of stream?.getTracks() ?? []) track.stop()
+    for (const track of [...stream?.getTracks() ?? [], ...this.incoming?.getTracks() ?? []]) track.stop()
+    this.incoming = undefined
     this.releaseAudioSession?.()
     this.releaseAudioSession = undefined
     this.stopMeter?.()

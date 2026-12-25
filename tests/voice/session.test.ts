@@ -399,6 +399,36 @@ describe('VoiceSession through the SFU', () => {
     expect(second.enabled).toBe(false)
   })
 
+  // A connection that closes while a new microphone is handed to it may never say that it is done.
+  // The bugs: that microphone open after voice was turned off, and one left open or in use beside a
+  // connection that carries the other.
+  it('leaves no microphone behind when the connection goes away in the middle of a switch', async () => {
+    for (const gone of ['voice off', 'replaced'] as const) {
+      Peer.instances = []
+      track = new Track()
+      const { voice } = setup()
+      await voice.enable()
+      await voice.receive(session(1))
+      const second = new Track(), handing = deferred<void>()
+      getUserMedia.mockResolvedValueOnce(new Stream([second]))
+      Peer.instances[0].sender.replaceTrack.mockImplementationOnce(() => handing.promise)
+      const switching = voice.setInput('headset')
+      for (let i = 0; i < 10; i++) await Promise.resolve() // let the switch reach the handover
+      if (gone === 'voice off') {
+        voice.disable()
+        expect(second.stop).toHaveBeenCalled()
+        expect(track.stop).toHaveBeenCalled()
+        continue
+      }
+      await voice.receive(session(2))
+      handing.resolve()
+      expect(await switching).toBe(false)
+      expect(second.stop).toHaveBeenCalled()
+      expect(track.stop).not.toHaveBeenCalled()
+      expect(Peer.instances.at(-1)!.addTransceiver).toHaveBeenCalledWith(track, expect.anything())
+    }
+  })
+
   it('keeps the microphone in use when the chosen one cannot be opened', async () => {
     const { voice } = setup()
     await voice.enable()

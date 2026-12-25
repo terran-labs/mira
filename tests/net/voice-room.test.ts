@@ -392,7 +392,7 @@ describe('room voice through the SFU', () => {
     const a = f.join()
     const answers = () => a.all('voice-session').length + a.all('voice-end').length
     for (let i = 1; i <= 8; i++) {
-      f.advance(1_500) // no browser asks sooner
+      f.advance(500) // off and on again, as fast as anyone taps
       await f.voiceJoin(a)
       expect(answers()).toBe(i)
       f.send(a, { type: 'voice-leave' })
