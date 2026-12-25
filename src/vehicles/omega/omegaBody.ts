@@ -4,7 +4,7 @@
  * skid plates front and rear, a full-size spare on the rear gate, recovery hooks, a lit bar
  * across the nose that spells O M E G A (five bays between six bars), and an open cabin with a dashboard, wheel, seats and
  * roll bars, so it reads from above with its sky roof off (omegaRoof.ts). The gecko drives
- * (drivers/GeckoDriver.ts).
+ * (drivers/ReyDriver.ts).
  *
  * No model, no texture, no shader of its own: plain materials tagged with showroom roles.
  * The sculpted body batches the opaque shell, cabin details and glass separately. The steering
@@ -16,6 +16,7 @@
  */
 import * as T from 'three/webgpu'
 import { retire } from '../../core/retire'
+import { ReyDriver } from '../drivers/ReyDriver'
 import { GeckoDriver, addGeckoSilhouette } from '../drivers/GeckoDriver'
 import { headlightDrl } from '../effects/headlights'
 import { markRideInterior } from '../effects/rideVisibility'
@@ -119,7 +120,7 @@ export interface OmegaSculptedParts {
 
 export class OmegaBody {
   readonly object = new T.Group()
-  readonly driver: GeckoDriver
+  driver: GeckoDriver | ReyDriver
   private transferDriverHidden = false
   readonly roof: OmegaRoof
   readonly is6x6: boolean
@@ -315,7 +316,7 @@ export class OmegaBody {
     column.add(this.steering)
     this.object.add(column)
 
-    // The driver, seated behind the wheel.
+    // The inexpensive box stand-in has no sculpted cabin yet.
     this.driver = new GeckoDriver({ wheel: [OMEGA_WHEEL[0] - OMEGA_SEAT[0], OMEGA_WHEEL[1] - OMEGA_SEAT[1], OMEGA_WHEEL[2] - OMEGA_SEAT[2]], wheelRake: 0.42 })
     this.driver.object.position.set(...OMEGA_SEAT)
     this.object.add(this.driver.object)
@@ -481,7 +482,7 @@ export class OmegaBody {
   /**
    * Draw the sculpted meshes (generated base and optional configuration delta) in place of
    * the box build: the close build (composed Class-A exterior shell + shared cabin/hardware,
-   * drop glass, roof, steering wheel) and the two distant ones. The driver stays. The box build's
+   * drop glass, roof, steering wheel) and the two distant ones. The box build's
    * shapes are disposed; its materials the sculpted ones share are kept. Call with the showroom detached.
    */
   attachGlb(baseScene: T.Object3D, deltaScene?: T.Object3D | null): void {
@@ -693,9 +694,9 @@ export class OmegaBody {
     const lod1 = distant(nodes.lod1, 1), lod2 = distant(nodes.lod2, 2)
     markReducedShowroomDetail(lod1); markReducedShowroomDetail(lod2)
 
-    // Retire the box build, keeping the driver and every material the sculpted meshes still draw with.
+    // The stand-in is retired under cover, before the showroom binds the playable rig.
     const keep = new Set<T.Material>(Object.values(this.palette!))
-    const retired = [...this.near.filter(part => part !== this.driver.object), ...this.far]
+    const retired = [...this.near, ...this.far]
     const geometries = new Set<T.BufferGeometry>(), materials = new Set<T.Material>()
     for (const part of retired) {
       part.removeFromParent()
@@ -709,7 +710,10 @@ export class OmegaBody {
     for (const m of materials) m.dispose()
     if (retired.length) retire(...retired)
 
-    this.object.add(close, lod1, lod2)
+    const suppressed = this.driver.object.userData.rideSuppressed
+    this.driver = new ReyDriver(OMEGA_SEAT)
+    this.driver.object.userData.rideSuppressed = suppressed
+    this.object.add(close, lod1, lod2, this.driver.object)
     this.near = [close, this.driver.object]
     this.far = [lod1, lod2]
     this.poseDistantRoof = [distantRoofMotion(lod1, this.is6x6), distantRoofMotion(lod2, this.is6x6)]
@@ -766,6 +770,10 @@ export class OmegaBody {
    * cabin, seats and the lighter trim, much more faintly (trimTint.ts).
    */
   setColors(body: T.ColorRepresentation, accent: T.ColorRepresentation, trim?: T.ColorRepresentation): void {
+    if (this.driver instanceof ReyDriver) {
+      const hex = (value: T.ColorRepresentation) => '#' + new T.Color(value).getHexString()
+      this.driver.rig.setColors(hex(body), hex(accent), trim === undefined ? undefined : hex(trim))
+    }
     this.paint.color.set(body)
     this.hook.color.set(accent)
     if (trim !== undefined) { this.trimColour.set(trim); this.applyTrim() }
@@ -877,7 +885,7 @@ export class OmegaBody {
     const glb = this.glb
     if (!glb) return this.near.reduce((count, part) => count + triangleCount(part), 0)
     let count = 0
-    for (const part of this.near) part.traverse(o => {
+    for (const part of this.near) part.traverseVisible(o => {
       if (!(o instanceof T.Mesh) || o.userData.omegaGlassProxy) return
       if (o === glb.closedGlass && !glb.closedGlassGate.visible) return
       if (o === glb.movingGlass?.mesh && !glb.movingGlassGate.visible) return
@@ -887,6 +895,7 @@ export class OmegaBody {
     return count
   }
   dispose(): { geometries: number; materials: number } {
+    if (this.driver instanceof ReyDriver) this.driver.rig.dispose()
     const counts = disposeCraft(this.object)
     // The sculpted meshes' own materials sit inside merged draws, which disposeCraft does not see.
     if (this.palette) for (const m of new Set(Object.values(this.palette))) m.dispose()

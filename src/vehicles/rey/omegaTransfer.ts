@@ -1,5 +1,7 @@
 /** Local, render-only choreography for the existing Rey rig. Coordinates are in Omega's body frame. */
 import * as T from 'three/webgpu'
+import { ContactIK } from './contactIK'
+import { reyBootSize } from './params'
 import type { Terrain } from '../../world/Terrain'
 import type { Omega } from '../omega/Omega'
 import { OMEGA_SEAT } from '../omega/omegaBody'
@@ -28,7 +30,6 @@ const EXIT_JOIN_SECONDS = .32
 const ELBOW_TO_PALM = .263
 const SOLE_TO_ANKLE = new T.Vector3(0, .109, .039)
 const UP = new T.Vector3(0, 1, 0)
-const DOWN = new T.Vector3(0, -1, 0)
 const FORWARD = new T.Vector3(0, 0, -1)
 const BACK = new T.Vector3(0, 0, 1)
 const RIGHT = new T.Vector3(1, 0, 0)
@@ -112,33 +113,6 @@ export function canTransfer(pose: PlayerSwapPose, vehicle: Vehicle, terrain: Ter
     && Math.hypot(angvel.x, angvel.y, angvel.z) < .15
     && Number.isFinite(y) && Number.isFinite(w) && 1 - 2 * (x * x + z * z) > .96
     && Number.isFinite(dryGround(terrain, position.x, position.z))
-}
-
-/** Aim a pair of bones at a contact with the elbow/knee bending toward the supplied pole. */
-class ContactIK {
-  private readonly direction = new T.Vector3()
-  private readonly bend = new T.Vector3()
-  private readonly upper = new T.Vector3()
-  private readonly lower = new T.Vector3()
-  private readonly inverse = new T.Quaternion()
-
-  solve(first: T.Group, second: T.Group, target: T.Vector3, pole: T.Vector3, lowerLength: number): void {
-    first.parent!.worldToLocal(this.direction.copy(target)).sub(first.position)
-    const upperLength = second.position.length()
-    const reach = T.MathUtils.clamp(this.direction.length(), .02, upperLength + lowerLength - .001)
-    if (this.direction.lengthSq() < 1e-8) this.direction.copy(DOWN)
-    else this.direction.normalize()
-    this.bend.copy(pole).addScaledVector(this.direction, -pole.dot(this.direction))
-    if (this.bend.lengthSq() < 1e-8) this.bend.set(1, 0, 0).addScaledVector(this.direction, -this.direction.x)
-    this.bend.normalize()
-    const along = (reach * reach + upperLength * upperLength - lowerLength * lowerLength) / (2 * reach)
-    this.upper.copy(this.direction).multiplyScalar(along)
-      .addScaledVector(this.bend, Math.sqrt(Math.max(0, upperLength * upperLength - along * along)))
-    this.lower.copy(this.direction).multiplyScalar(reach).sub(this.upper)
-    first.quaternion.setFromUnitVectors(DOWN, this.upper.normalize())
-    this.lower.applyQuaternion(this.inverse.copy(first.quaternion).invert())
-    second.quaternion.setFromUnitVectors(DOWN, this.lower.normalize())
-  }
 }
 
 /** The cached truck or rider is still owned by the swapper throughout the pose. */
@@ -398,8 +372,11 @@ export class OmegaTransfer {
     this.capeGather = T.MathUtils.smoothstep(time, .28, .69) * (1 - T.MathUtils.smoothstep(time, 1.47, DURATION))
     // With the rider still sideways, a positive pelvis-local roll carries the
     // hanging tail rearward in the cab as the trailing toe turns inboard.
-    this.tailDeflection = .38 * T.MathUtils.smoothstep(time, 1.14, 1.23)
-      * (1 - T.MathUtils.smoothstep(time, 1.33, 1.44))
+    // Oversize boots need two opposite clearances, at the cuff and then at the toe (#862).
+    const big = Math.max(0, (Number(reyBootSize.value) - 1) / .2)
+    this.tailDeflection = (.38 + .3 * big) * T.MathUtils.smoothstep(time, 1.14 - .1 * big, 1.23)
+      * (1 - T.MathUtils.smoothstep(time, 1.33, 1.44 + .1 * big))
+      - .3 * big * T.MathUtils.smoothstep(time, .55, .68) * (1 - T.MathUtils.smoothstep(time, .80, .95))
     rig.syncPose(dt, this.capeGather, this.tailDeflection)
   }
 
