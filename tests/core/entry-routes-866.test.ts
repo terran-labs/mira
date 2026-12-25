@@ -72,7 +72,7 @@ const routes: Record<string, Route> = {
   'a room, then a seed': { lobby: l => { l.name('ridge-friends'); l.type(555) }, world: ['volcanic', 555, 0, 'named'] },
   'a room, then a planet card': { lobby: l => l.name('ridge-friends'), tap: card('ice'), world: ['ice', pub('ice'), 0, 'named'] },
   'a room, then the Alpine card': { lobby: l => l.name('ridge-friends'), tap: card('alpine'), world: ['alpine', pub('alpine'), 0, 'named'] },
-  'a saved world': { tap: saved, world: ['archipelago', 777, 0, 'own'] },
+  'a saved world': { tap: saved, world: ['desert', 777, 0, 'own'] },
   'a link with a world': { link: 'world=ice.777', world: ['ice', 777, 0, 'own'] },
   'a link with a planet and a seed': { link: 'planet=desert&seed=5512', world: ['desert', 5512, 0, 'own'] },
   'a link with a planet': { link: 'planet=ice', world: ['ice', pub('ice'), 2, 'public'] },
