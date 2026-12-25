@@ -46,6 +46,7 @@ import { alpineLandformPass } from './alpineLandform'
 import { alpineGeomorphPass } from './alpineGeo/pass'
 import { alpineGlaciatedPass, glaciatedRange, hornHeightFor, type AlpineLandforms } from './alpineGeo/landformPass'
 import { type Road, roadsPass, surveyApproachFirst } from './roads'
+import { paintTurnouts } from './roadArrivals'
 import { KIND_ALPINE, KIND_DESERT, KIND_VOLCANIC, alpineRevision, hasMarsOceans, isLandlocked, massifArchetype, type TerrainSettings } from './settings'
 import { massifRelief } from './massif'
 import { graniteBench } from './alpineGranite'
@@ -1619,6 +1620,9 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
     timings[pass.name] = now() - t
     options.onPass?.(pass.name)
   }
+  t = now()
+  paintTurnouts(data)
+  timings.turnoutPaint = now() - t
   // The sea renderer, maps and vehicle effects use the world's actual dry setting.
   data.settings.dry = settings.dry
   return data

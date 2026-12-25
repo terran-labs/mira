@@ -236,6 +236,17 @@ describe('roads', () => {
         }
       }
 
+      // A road that ends at a turnout: drawn as road to near the disc's rim on every side, and
+      // not past it (#1009: up close the disc was not drawn at all).
+      const end = pts[pts.length - 1]
+      field.setRoads([diagRoad], 2048, [{ x: end.x, y: end.y, z: end.z, radius: 16 }])
+      field.update(end.x, end.z)
+      for (let k = 0; k < 16; k++) {
+        const c = Math.cos(k * Math.PI / 8), s = Math.sin(k * Math.PI / 8)
+        expect(field.distAt(end.x + 14 * c, end.z + 14 * s), `turnout paint, bearing ${k}`).toBeLessThan(5.5)
+        if (c + s > -0.5) expect(field.distAt(end.x + 17 * c, end.z + 17 * s), `past the turnout, bearing ${k}`).toBeGreaterThan(5.5)
+      }
+
       // Real Archipelago road network also maintains continuous parallel tracks along diagonal stretches.
       applyPlanet('archipelago', 17)
       const arch = sharedTerrain(17, currentTerrainSettings())

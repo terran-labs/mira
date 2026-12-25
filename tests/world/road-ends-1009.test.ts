@@ -37,7 +37,7 @@ import { params } from '../../shared/params'
 import { applyPlanet, PLANETS } from '../../src/world/planets'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { BENCH_FACE, BENCH_FILL, readDisc, SUMMIT_RADIUS_LEAST, SUMMIT_VIEW, summitHeld } from '../../src/world/terrain/roadArrivals'
-import { ROAD_FLAT_HALF } from '../../src/world/terrain/roadConstants'
+import { ROAD_FLAT_HALF, ROAD_WIDTH } from '../../src/world/terrain/roadConstants'
 import { roadEnds } from '../../src/world/terrain/roadEnds'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -57,6 +57,18 @@ describe('road ends (#1009)', () => {
         const at = (end: (typeof ends)[number]) => `${planet.id} seed ${seed} road ${end.road} ${end.which} at x ${Math.round(end.x)} z ${Math.round(end.z)}`
         expect(ends.filter(end => end.walled).map(at)).toEqual([])
         expect(ends.filter(end => end.arrives && !end.joins && !end.destination).map(at)).toEqual([])
+        // The turnaround a road ends at is road out to near its rim, not a patch of open ground
+        // with the paint stopping short: read on the finished world, 2 m in from the rim.
+        const half = data.size / 2
+        for (const t of data.roadTurnouts ?? []) {
+          const bare: string[] = []
+          const reach = Math.ceil(t.radius / data.cell), ci = Math.round((t.x + half) / data.cell), cj = Math.round((t.z + half) / data.cell)
+          for (let j = cj - reach; j <= cj + reach; j++) for (let i = ci - reach; i <= ci + reach; i++) {
+            const d = Math.hypot(i * data.cell - half - t.x, j * data.cell - half - t.z)
+            if (d <= t.radius - 2 && !(data.roadDist[j * data.resolution + i] < ROAD_WIDTH / 2)) bare.push(`${d.toFixed(1)} m out`)
+          }
+          expect(bare, `${planet.id} seed ${seed} turnout at x ${Math.round(t.x)} z ${Math.round(t.z)}: ground not marked as road`).toEqual([])
+        }
         if (!data.layout.massif) continue
         const where = `${planet.id} seed ${seed} summit`
         const summit = data.roadSummit

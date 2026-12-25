@@ -39,12 +39,13 @@
  */
 import { FOOT_RING, SEA_LEVEL, SPAWN_BLEND_RADIUS, type TerrainData } from './generate'
 import { smoothstep } from './noise'
-import { sq } from './raster'
+import { distanceToPolylineCapped, sq } from './raster'
 import { MAX_GRADE, ROAD_FLAT_HALF, ROAD_SHOULDER, ROAD_WIDTH } from './roadConstants'
 import { RoadHeap } from './roadHeap'
 import { footRadius, profile, smoothPlan, type Road, type RoadPoint } from './roads'
 import type { HeightSampler } from './sampler'
 import { KIND_ALPINE, hasMarsOceans, isLandlocked } from './settings'
+import { turnoutRoadDist, turnoutShapes } from './turnoutPaint'
 
 /** A crossing between two approach directions that exists but is too steep to grade. */
 export interface RoadSaddle {
@@ -467,6 +468,44 @@ export function gradeTurnouts(data: TerrainData): void {
       if (asRoad < roadDist[k]) roadDist[k] = asRoad
     }
   }
+}
+
+/**
+ * Mark each turnout as road out to near its rim. Call once, after the last pass: the marks the
+ * grading leaves are what later passes keep clear of, and changing those would move what they
+ * build. As marked by the grading a disc reads as a road that stops 4 m short of its rim, so
+ * less than two thirds of the level ground was painted, and the rest sounded and grew grass as
+ * open ground (24 December 2026).
+ *
+ * Nothing changes outside a disc but the paint that joins it to its road, which lies on the
+ * road's own level strip.
+ */
+export function paintTurnouts(data: TerrainData): void {
+  const turnouts = data.roadTurnouts
+  if (!turnouts?.length) return
+  const { roadDist, resolution: n, cell: c } = data
+  const half = data.size / 2, edge = ROAD_WIDTH / 2
+  const shapes = turnoutShapes(turnouts, data.roads)
+  shapes.forEach((shape, index) => {
+    const { x, z, radius } = turnouts[index]
+    const i0 = Math.max(0, Math.floor((Math.min(shape.minX, x - radius) + half) / c)), i1 = Math.min(n - 1, Math.ceil((Math.max(shape.maxX, x + radius) + half) / c))
+    const j0 = Math.max(0, Math.floor((Math.min(shape.minZ, z - radius) + half) / c)), j1 = Math.min(n - 1, Math.ceil((Math.max(shape.maxZ, z + radius) + half) / c))
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const px = i * c - half, pz = j * c - half, k = j * n + i
+      const d = Math.sqrt(sq(px - x) + sq(pz - z))
+      const mark = turnoutRoadDist(shape, px, pz)
+      let was = roadDist[k]
+      if (d > radius) {
+        if (mark > edge) continue
+      } else if (was >= Math.max(0, d - (radius - ROAD_FLAT_HALF)) - 1e-3) {
+        // The grading's own mark, not a road's: what the roads, and any disc that overlaps, say.
+        was = mark
+        for (const other of shapes) was = Math.min(was, turnoutRoadDist(other, px, pz))
+        for (const road of data.roads) was = Math.min(was, distanceToPolylineCapped(road.points, road.closed, px, pz, was))
+      }
+      roadDist[k] = Math.min(was, mark)
+    }
+  })
 }
 
 /** What the ground makes of a disc: its mean height, its relief, and how much of the horizon is open. */

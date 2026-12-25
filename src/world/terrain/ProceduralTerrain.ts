@@ -238,7 +238,7 @@ export class ProceduralTerrain implements Terrain {
     this.clip = { field, look, holeMask: nodes.holeMask }
     look.setSummit(this.summitHeight())
     look.setZoneTop(alpineRevision(this.data.settings) >= 1 ? zoneTop(this.data) : 0)
-    look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
+    look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns, this.data.roadTurnouts)
     this.syncFireHistory()
     if (this.look.coverShade) look.setCoverShade(this.look.coverShade)
     look.setDetail(this.detail)
@@ -392,7 +392,7 @@ export class ProceduralTerrain implements Terrain {
     this.look.setSummit(this.summitHeight())
     this.look.setZoneTop(alpineRevision(this.data.settings) >= 1 ? zoneTop(this.data) : 0)
     this.lightLake()
-    this.look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
+    this.look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns, this.data.roadTurnouts)
     this.syncFireHistory()
     this.meshes = this.makeMeshes(true)
     game.scene.add(this.meshes.group)
@@ -1266,7 +1266,7 @@ export class ProceduralTerrain implements Terrain {
     this.look.setSummit(this.summitHeight())
     this.look.setZoneTop(alpineRevision(this.data.settings) >= 1 ? zoneTop(this.data) : 0)
     this.lightLake()
-    this.look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
+    this.look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns, this.data.roadTurnouts)
     this.syncFireHistory()
     if (this.clip) {
       const nextMask = realHoleState(this.data) ? this.clip.holeMask : null
@@ -1302,7 +1302,7 @@ export class ProceduralTerrain implements Terrain {
     if (this.data.size === old.size && this.data.resolution === old.resolution) {
       this.clip?.look.setSummit(this.summitHeight())
       this.clip?.look.setZoneTop(alpineRevision(this.data.settings) >= 1 ? zoneTop(this.data) : 0)
-      this.clip?.look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
+      this.clip?.look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns, this.data.roadTurnouts)
       for (const _ of this.meshes.updateSteps(this.data)) { yield; if (superseded()) return }
     } else {
       const spanStart = longFrames.start()

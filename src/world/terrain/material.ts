@@ -29,7 +29,9 @@ import { glacialSurface } from './glacialMaterial'
 import { applyFireHistory, fireHistoryObsidian } from './fireHistoryShading'
 import { PAD_SURFACE_RADIUS, ROAD_WIDTH } from './roadConstants'
 import { PLANET_ROAD_SURFACES, rasterCauseway, roadSurfacePaletteFor } from './routeSurface'
+import type { RoadTurnout } from './roadArrivals'
 import type { Road } from './roads'
+import { turnoutRoadDist, turnoutShapes, type TurnoutShape } from './turnoutPaint'
 import { LOOK_ALPINE, isLandlocked, terrainRoadStyle } from './settings'
 import { waterBodiesOf } from '../water/waterBody'
 import { alpineIceLine } from './alpineIce'
@@ -175,6 +177,7 @@ export class RoadField {
   private readonly bestTheta = new Float64Array(ROAD_TEX_N * ROAD_TEX_N)
   private readonly touchedSlots = new Int32Array(ROAD_TEX_N * ROAD_TEX_N)
   private slices: RoadSlice[] = []
+  private turnouts: TurnoutShape[] = []
   private worldSize = 2048
   private ox = NaN
   private oz = NaN
@@ -318,7 +321,9 @@ export class RoadField {
     this.cleared = true
   }
 
-  setRoads(roads: readonly Road[], worldSize: number): void {
+  /** `turnouts` are the level discs roads end at, drawn as road where the window reaches one. */
+  setRoads(roads: readonly Road[], worldSize: number, turnouts: readonly RoadTurnout[] = []): void {
+    this.turnouts = turnoutShapes(turnouts, roads)
     this.worldSize = Math.max(256, worldSize)
     const hasStyles = roads.some(road => road.surface === 'causeway')
     if (hasStyles || this.hasStyles) {
@@ -565,6 +570,32 @@ export class RoadField {
         }
       }
     }
+    // Turnouts over the roads that end at them, wherever they read nearer than a centreline. The
+    // phase runs round the disc in whole turns, so joints across the road lie radially at its rim.
+    for (const turnout of this.turnouts) {
+      const reach = ROAD_FIELD_MAX_DIST - ROAD_WIDTH / 2
+      const shiftX = size * Math.round((wcx - turnout.x) * invSize)
+      const shiftZ = size * Math.round((wcz - turnout.z) * invSize)
+      const tx0 = Math.max(ix0, Math.floor((turnout.minX + shiftX - reach) * INV_ROAD_TEX_CELL))
+      const tx1 = Math.min(ix1, Math.floor((turnout.maxX + shiftX + reach) * INV_ROAD_TEX_CELL))
+      const tz0 = Math.max(iz0, Math.floor((turnout.minZ + shiftZ - reach) * INV_ROAD_TEX_CELL))
+      const tz1 = Math.min(iz1, Math.floor((turnout.maxZ + shiftZ + reach) * INV_ROAD_TEX_CELL))
+      const cycles = Math.max(1, Math.round((Math.PI * 2 * turnout.radius) / ROAD_ALONG_PERIOD))
+      for (let iz = tz0; iz <= tz1; iz++) {
+        const z = (iz + 0.5) * ROAD_TEX_CELL - shiftZ
+        const row = (iz & ROAD_TEX_MASK) * ROAD_TEX_N
+        for (let ix = tx0; ix <= tx1; ix++) {
+          const x = (ix + 0.5) * ROAD_TEX_CELL - shiftX
+          const dist = turnoutRoadDist(turnout, x, z)
+          const slot = row + (ix & ROAD_TEX_MASK)
+          const prev = best[slot]
+          if (dist * dist >= prev) continue
+          if (prev === maxD2) touched[touchedCount++] = slot
+          best[slot] = dist * dist
+          bestTheta[slot] = Math.atan2(z - turnout.z, x - turnout.x) * cycles
+        }
+      }
+    }
     // Evaluate sqrt, cos, and sin once per winning texel instead of once per overlapping segment.
     for (let k = 0; k < touchedCount; k++) {
       const slot = touched[k]
@@ -610,8 +641,8 @@ export interface TerrainMaterial {
    * ground inside one colours by its own waterline (bed, wet collar, shore) instead of the sea's.
    */
   setInlandWater(bodies: readonly { x: number; z: number; radius: number; surface: number }[], data?: TerrainData): void
-  /** Register road splines and spawn/materialization pad centres for crisp close-up road/pad rendering. */
-  setRoads(roads: readonly Road[], worldSize: number, spawns?: readonly { x: number; z: number }[]): void
+  /** Register road splines, the turnouts they end at and spawn/materialization pad centres for crisp close-up road/pad rendering. */
+  setRoads(roads: readonly Road[], worldSize: number, spawns?: readonly { x: number; z: number }[], turnouts?: readonly RoadTurnout[]): void
   /** Update the rolling high-resolution RoadField around the active camera position. */
   updateRoadCamera(camX: number, camZ: number): void
   groundColour(at: GroundNode, normalY: GroundNode, rockMask: GroundNode, rockOnly?: boolean): GroundNode
@@ -4020,7 +4051,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         }
       }
     },
-    setRoads(roads, worldSize, spawns = []) {
+    setRoads(roads, worldSize, spawns = [], turnouts = []) {
       const sz = Math.max(256, worldSize)
       uWorldSize.value = sz
       uInvWorldSize.value = 1 / sz
@@ -4030,7 +4061,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         if (i < count) padUniforms[i].value.set(spawns[i].x, spawns[i].z)
         else padUniforms[i].value.set(1e6, 1e6)
       }
-      if (!sharedRoadField) roadField.setRoads(roads, worldSize)
+      if (!sharedRoadField) roadField.setRoads(roads, worldSize, turnouts)
       roadTexActive.value = roads.length > 0 ? 1 : 0
       if (!sharedRoadField && count > 0) roadField.update(spawns[0].x, spawns[0].z)
     },

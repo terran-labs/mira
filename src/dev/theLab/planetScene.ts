@@ -256,7 +256,7 @@ export async function createScene(
     ground.setSea(ocean.position.y)
     ground.setLook(settings.look, isLava, !stock || isLava, settings.snowLine * data.layout.volcano.height)
     ground.setSummit(data.layout.volcano.height)
-    ground.setRoads(data.roads, size, data.layout.spawns)
+    ground.setRoads(data.roads, size, data.layout.spawns, data.roadTurnouts)
     if (reset) view(preset, true, pose)
     light(hour)
     canvas.dataset.generation = String(Number(canvas.dataset.generation ?? 0) + 1)

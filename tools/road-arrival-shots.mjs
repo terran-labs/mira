@@ -54,6 +54,7 @@ const sizes = flags.includes('--phone') ? ['phone'] : flags.includes('--desktop'
 const backends = flags.includes('--webgl') ? ['webgl'] : flags.includes('--webgpu') ? ['webgpu'] : ['webgpu']
 const extra = value('set') ?? ''
 const tag = value('tag') ?? ''
+const PHONE_UA = 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Mobile Safari/537.36'
 const VIEW = { desktop: { width: 1440, height: 900 }, phone: { width: 390, height: 844 } }
 const SHOTS = ['arrival', 'arrival-air', 'summit', 'summit-air', 'monument-junction', 'monument-road', 'pad-monument', 'pad-road']
 const names = shotList === 'all' ? SHOTS : shotList.split(',')
@@ -222,7 +223,7 @@ try {
   for (const link of list.split('+')) for (const backend of backends) for (const size of sizes) {
     const world = extra ? `${link}${link.includes('~') ? ',' : '~'}${extra}` : link
     const label = link.split('~')[0].replace('.', '-')
-    const page = await browser.newPage({ viewport: VIEW[size], deviceScaleFactor: size === 'phone' ? 2 : 1, isMobile: size === 'phone', hasTouch: size === 'phone' })
+    const page = await browser.newPage({ viewport: VIEW[size], deviceScaleFactor: size === 'phone' ? 2 : 1, isMobile: size === 'phone', hasTouch: size === 'phone', ...(size === 'phone' ? { userAgent: PHONE_UA } : {}) })
     const errors = []
     page.on('pageerror', e => { errors.push(e.message); console.error(e.message) })
     page.on('console', m => { if (m.type() === 'error') { errors.push(m.text()); console.error(m.text()) } })
@@ -230,6 +231,9 @@ try {
       await page.goto(`${base}?world=${world}&autoplay=1&vehicle=jet&daydream=0&room=arrivals-${label}-${size}-${Date.now().toString(36)}${backend === 'webgl' ? '&webgl=1' : ''}`)
       await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning, null, { timeout: 180000 })
       const actual = await page.evaluate(() => window.mira.game.backend)
+      // A phone take off the phone's quality profile is a desktop frame at phone size: refuse it.
+      const profile = await page.evaluate(async () => (await import('/src/core/quality.ts')).resolvedQualityProfile())
+      if (size === 'phone' && profile !== 'mobile') throw new Error(`phone take resolved the '${profile}' quality profile, not 'mobile'`)
       await page.evaluate(() => {
         const { params, game } = window.mira
         game.quality.setAuto(false)
@@ -247,13 +251,14 @@ try {
         await ticks(page, 240)
         const file = `${label}-${name}-${size}-${actual}${tag ? '-' + tag : ''}.png`
         await page.screenshot({ path: `${out}/${file}` })
-        const row = { file, world, backend: actual, size, ...posed, pin: `--pose=${name}:${posed.pose}`, errors: errors.splice(0) }
+        const row = { file, world, backend: actual, size, profile, ...posed, pin: `--pose=${name}:${posed.pose}`, errors: errors.splice(0) }
         report.push(row)
         console.log(JSON.stringify(row))
       }
     } catch (error) {
       console.log(`${world} ${size} ${backend}: FAILED, ${String(error).split('\n')[0]}`)
       report.push({ world, size, backend, failed: String(error) })
+      process.exitCode = 1
     }
     await page.close()
   }
