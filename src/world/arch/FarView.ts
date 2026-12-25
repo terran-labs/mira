@@ -59,6 +59,7 @@ import {
 import { registerPrePassSkip } from '../../core/prePassSkip'
 import { qualityBudget, qualityLevel, qualityProfile, resolvedQualityProfile } from '../../core/quality'
 import { fastFractalNoise3, fastNoise3 } from '../../core/shaderF16'
+import { glowShare, showsSky } from '../../fx/post/glowMark'
 import type { Grade } from '../../fx/post/looks'
 import { rigidCurve } from '../../../shared/previewParams'
 import { orthonormalPortalFrame } from '../../gear/portal/portalMath'
@@ -873,6 +874,7 @@ export class FarView {
   update(camera: THREE.PerspectiveCamera, nearArchPose: PortalPose, dt: number): void {
     if (this.disposed) return
     const mesh = this.apertureMesh
+    showsSky(this, false)
     const want = this.tierOf()
     if (want !== this.tier) { this.tier = want; this.buildTier() }
     else if (this.plane && this.widest !== archFarPixels.value) this.sizePlane(this.plane)
@@ -915,6 +917,7 @@ export class FarView {
       this.sphere.center.set(p[0], p[1], p[2])
       if (!this.frustum.intersectsSphere(this.sphere)) return
     }
+    showsSky(this, true)
 
     this.prepare()
     this.pump()
@@ -1196,6 +1199,7 @@ export class FarView {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    showsSky(this, false)
     unregisterAcrossWater(this.apertureMesh)
     this.apertureMesh.removeFromParent()
     this.worker?.terminate()
@@ -2246,7 +2250,7 @@ export class FarView {
     return from.mul(sheen.mul(sheen).mul(rim).mul(float(1).sub(out.mul(0.5))).mul(this.uShimmer.w))
   }
 
-  /** The far picture along this pixel's sight line, as light for the main scene. `opening`: in its ring, not held over the screen. Call inside an `Fn`. */
+  /** The far picture along this pixel's sight line, as light for the main scene, and in `a` how much of it may glow. `opening`: in its ring, not held over the screen. Call inside an `Fn`. */
   private picture(opening = false): N {
     const { plane, layers, spare } = this
     // The sight line as the screen has it. The opening is drawn bent round this world's planet, so
@@ -2296,7 +2300,17 @@ export class FarView {
     const own = texture3D(this.gradeTex, encodeFar(light).mul((FAR_GRADE_SIDE - 1) / FAR_GRADE_SIDE).add(0.5 / FAR_GRADE_SIDE), float(0)).rgb
     const seen = decodeFar(own).mul(this.uGain).mul(this.uDim.mul(this.uDim))
     // Over the view lie the light of a vehicle's passing and the surface's faint mirror. Only between destinations does the opening hold a little of the frame's own light.
-    return seen.add(this.uGlow.mul(float(1).sub(this.uDim).mul(0.05))).add(mirrored)
+    return vec4(seen.add(this.uGlow.mul(float(1).sub(this.uDim).mul(0.05))).add(mirrored), glowShare(open))
+  }
+
+  /**
+   * Lay a material's pixels down as they are, alpha and all: that is the glow's mark (glowMark.ts), and
+   * no opacity. Not `NoBlending`, for which the weather's fog would take a mark of 0 for a pixel unseen.
+   */
+  private laid(m: THREE.Material): void {
+    m.blending = THREE.CustomBlending
+    m.blendSrc = THREE.OneFactor
+    m.blendDst = THREE.ZeroFactor
   }
 
   /** The opening in its frame. */
@@ -2306,8 +2320,13 @@ export class FarView {
     m.transparent = true
     m.depthWrite = true
     m.side = THREE.FrontSide
+    this.laid(m)
     if (this.curve) applyCurve(m)
-    m.colorNode = Fn(() => vec4(this.picture(true), this.uAlpha))()
+    m.colorNode = Fn(() => {
+      // At the far end of its range it comes pixel by pixel: there is no see-through to be had.
+      If((interleavedGradientNoise as N)(screenCoordinate.xy).greaterThanEqual(this.uAlpha), () => { Discard() })
+      return this.picture(true)
+    })()
     return m
   }
 
@@ -2328,6 +2347,7 @@ export class FarView {
     m.depthWrite = !wipe
     m.side = THREE.DoubleSide
     m.forceSinglePass = true
+    this.laid(m)
     if (this.curve) applyCurve(m)
     const square = attribute('farSquare', 'vec2'), open = smoothstep(0, 1, this.uFill)
     // The depth of a point straight ahead, whichever way the renderer's depth runs. The wipe is a hair nearer.
@@ -2336,7 +2356,7 @@ export class FarView {
     m.vertexNode = vec4(at.xy, ahead.z.div(ahead.w).mul(at.w), at.w)
     m.colorNode = Fn(() => {
       If((interleavedGradientNoise as N)(screenCoordinate.xy.add(this.uGrain)).lessThan(this.uDissolve), () => { Discard() })
-      return vec4(this.picture(), 1)
+      return this.picture()
     })()
     return m
   }

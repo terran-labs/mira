@@ -17,6 +17,7 @@ import { TREE_STRIDE } from '../../src/world/terrain/forest'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import '../../src/world/water/params'
 import { presetCell } from '../../src/core/quality'
+import { glowMarked, markGlow } from '../../src/fx/post/glowMark'
 import { archWorldSettings, asPlayed } from '../../src/world/arch/archGround'
 import { ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH, ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, ARCH_RING_CENTRE_Y, ARCH_RING_RADIUS, FAR_VIEW_LIVE, FAR_VIEW_PAINTED, archOpeningOutlineBottom, archOpeningOutlineTop, type PortalPose } from '../../src/world/arch/contract'
 import { MARK_STONE, buildArchShape } from '../../src/world/arch/archShapes'
@@ -657,6 +658,27 @@ describe('world arch opening and tiers', () => {
     }
     console.info(`world arch far picture: ${sizes.join(', ')}`)
     view.dispose()
+  })
+
+  it('marks its open sky for the glow only while it is in view and a glow is drawn: else a low far sun whites the frame out, or the canvas is left with a hole', () => {
+    const view = new FarView({ renderer: stubRenderer(), tier: () => FAR_VIEW_LIVE, worker: false, holdGround: true })
+    const camera = new PerspectiveCamera(60, 1.6, 0.1, 5000), pose: PortalPose = { p: [0, 6.5, 0], n: [0, 0, 1], up: [0, 1, 0] }
+    const marked = (glowing: boolean): number => { markGlow(glowing); return glowMarked.value }
+    const look = (z: number): void => { camera.lookAt(0, 6, z); camera.updateMatrixWorld(); view.update(camera, pose, 0.016) }
+    expect(glowMarked.value).toBe(0)
+    camera.position.set(0, 3, 30)
+    look(0)
+    expect(marked(true)).toBe(0) // nowhere to lead yet
+    view.setDestination({ recipe: 'desert', seed: 7 })
+    look(0)
+    expect(marked(true)).toBe(1)
+    expect(marked(false)).toBe(0)
+    look(60)
+    expect(marked(true)).toBe(0) // behind the camera
+    look(0)
+    expect(marked(true)).toBe(1)
+    view.dispose()
+    expect(marked(true)).toBe(0)
   })
 
   it('paints once on every phone level: a phone never redraws another world each frame', () => {
