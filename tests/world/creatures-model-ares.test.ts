@@ -5,12 +5,13 @@ import { materials, randomStream, type Coat } from '../../src/world/creatures/wo
 import { dustSkimmer } from '../../src/world/creatures/aresFauna/models/dustSkimmer'
 import { rustTumbler } from '../../src/world/creatures/aresFauna/models/rustTumbler'
 import type { SkimmerPose, TumblerPose } from '../../src/world/creatures/aresFauna/models/types'
+import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 import { slotsOf } from './skinSlots'
 
 const seeds = [373048, 1, 4242, 90210]
 type Bounds = (tier: number) => T.Box3
 
-/** Measure the same rigid-bone vertices the production batch submits. */
+/** Measure the same weighted vertices the production batch submits. */
 function examine<Model>(name: string, make: (ctx: Coat, root: T.Group) => Model,
   check: (model: Model, bounds: Bounds) => void) {
   for (const seed of seeds) {
@@ -26,7 +27,8 @@ function examine<Model>(name: string, make: (ctx: Coat, root: T.Group) => Model,
       const bound = new Set<number>()
       if (seed === seeds[0]) console.log(name, 'triangles', batch.triangles,
         'vertices by draw', meshes.map(m => m.geometry.attributes.position.count), 'bones', bones.length)
-      expect(bones.length).toBeLessThanOrEqual(16)
+      // Eight shell segments, four three-joint legs, neck, head, lids and tail.
+      expect(bones.length).toBeLessThanOrEqual(24)
       for (const mesh of meshes) {
         const { position, normal, color, uv } = mesh.geometry.attributes
         for (const attr of [position, normal, color, uv]) expect(attr.array.every(Number.isFinite)).toBe(true)
@@ -34,7 +36,7 @@ function examine<Model>(name: string, make: (ctx: Coat, root: T.Group) => Model,
         const n = new T.Vector3()
         for (let i = 0; i < position.count; i++) {
           if (n.fromBufferAttribute(normal, i).lengthSq() < .98) throw Error('Missing smooth normal')
-          for (const k of slotsOf(mesh, i)) bound.add(k)
+          for (const k of slotsOf(mesh, i, true)) bound.add(k)
         }
       }
       expect(bound.size).toBe(bones.length)
@@ -51,8 +53,9 @@ function examine<Model>(name: string, make: (ctx: Coat, root: T.Group) => Model,
         const box = new T.Box3(), v = new T.Vector3()
         for (const mesh of draws) {
           const position = mesh.geometry.attributes.position
+          const place = skinPlacer(mesh, new T.Matrix4())
           for (let i = 0; i < position.count; i++) {
-            mesh.applyBoneTransform(i, v.fromBufferAttribute(position, i))
+            place(i, v)
             if (!Number.isFinite(v.x + v.y + v.z)) throw Error('Invalid posed vertex')
             box.expandByPoint(v)
           }
