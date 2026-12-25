@@ -13,7 +13,9 @@ import { BIGFOOT_CAST, createForestWalker } from '../../src/world/creatures/bigf
 import { CAST } from '../../src/world/creatures/cast'
 import { at, bigfootPlacement, planBigfoot } from '../../src/world/creatures/bigfootTrail'
 import { approach, bigfootWalker } from '../../src/world/creatures/bigfootWalker'
-import { setDayClock } from '../../src/world/sky/dayCycle'
+import { planetDayLength, setDayClock } from '../../src/world/sky/dayCycle'
+import { sunDayEpoch, sunDayLength, sunTimeOfDay } from '../../src/world/sky/skyParams'
+import { planetHourFor } from '../../src/world/linkStart'
 import { creaturePose, newCreaturePose } from '../../src/world/creatures/pose'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { planetById } from '../../src/world/planetRecipes'
@@ -22,7 +24,7 @@ import { forestOccupancy } from '../../src/world/terrain/forest'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { CREATURE_SOURCES, trackCreature } from '../../src/world/guide/creatures'
 import { creatureFinds, searchFinds } from '../../src/world/guide/worldIndex'
-import { meetAnimal } from '../../src/world/creatures/meet'
+import { MEET_LATER, meetAnimal } from '../../src/world/creatures/meet'
 import { WildlifeMarks } from '../../src/ui/wildlifeMarks'
 import { forEachWildlifeNear, wildlifeCompanyAt } from '../../src/world/wildlifeRegistry'
 import { sharedTerrain } from './sharedTerrain'
@@ -38,6 +40,39 @@ function edge(seed = 373048) {
 }
 
 describe('Alpine tree line', () => {
+  it.each([373048, 894493])('offers the first visitor a short wait where the afternoon allows it on Alpine %i', seed => {
+    const { data, trail } = edge(seed)
+    const { group, line, member } = trail
+    const anchor = sunTimeOfDay.value, length = sunDayLength.value
+    const epoch = sunDayEpoch.value
+    function wait(hour: number) {
+      sunTimeOfDay.value = planetHourFor(line.x, data.size, hour, epoch)
+      trail.sync()
+      const leg = member.legs[0]
+      const until = leg.start + leg.pre - group.phase - epoch - MEET_LATER
+      return (until % group.cycle + group.cycle) % group.cycle
+    }
+    try {
+      sunDayLength.value = planetDayLength('alpine')
+      trail.sync()
+      const hour = trail.visitHour()
+      expect(hour).toBeGreaterThanOrEqual(14.5)
+      expect(hour).toBeLessThanOrEqual(16.5)
+      const seconds = wait(hour)
+      expect(trail.visitHour()).toBe(hour)
+      const first = wait(14.5), last = wait(16.5)
+      // If the last opening misses the departure it sees the next cycle.
+      if (last > 40 && last <= first) expect(seconds).toBeCloseTo(last)
+      else {
+        expect(seconds).toBeGreaterThanOrEqual(12)
+        expect(seconds).toBeLessThanOrEqual(40)
+      }
+    } finally {
+      sunTimeOfDay.value = anchor
+      sunDayLength.value = length
+    }
+  })
+
   it.each([373048, 894493, 4242])('crosses at dusk and rests behind a trunk at each end on Alpine %i', seed => {
     const { ctx, trail, data } = edge(seed)
     const { plan, world, group, member, tree, parking, crossing, dusk, line } = trail

@@ -18,7 +18,7 @@ import { materializationPointOf } from '../terrain/spawn'
 import type { WorldFaunaContext } from './worldFauna'
 import { bigfootSpecies } from './bigfoot'
 import { creatureOrigin, planAside } from './makeWay'
-import type { Whereabouts } from './meet'
+import { MEET_LATER, type Whereabouts } from './meet'
 import { buildGridSteps, legOn, prepareReturns, turnOnSpot, type CreatureGroup, type CreatureWorld } from './plan'
 
 interface Point { x: number; z: number }
@@ -399,11 +399,31 @@ function* chooseWalk(ctx: Habitat, water: number) {
   yield* prepareReturns(group, 0)
   yield
   const plan = { groups: [group] }
-  // A fresh visit catches the afternoon light on his face. The walk still follows dusk.
-  const visitHour = 15
   const dusk = 17.65 + .8 * seed / 4294967296
   // At local dusk the walker enters the meadow at full pace.
   const crossing = 6 + out.pre + out.ramp/2 + (length/2 - half)/out.speed
+  // Only the link asks for an opening hour. Try whole local minutes against
+  // both planned departures. The sky clock can run faster near dusk.
+  function visitHour() {
+    const day = effectiveDayLength()
+    if (!day) return 15
+    const offset = hourWhere(line.x, ctx.data.size, sunDayEpoch.value) - sunTimeOfDay.value
+    const evening = cyclePhaseFromSolarHour(dusk - offset)
+    let best = Infinity, hour = 15
+    for (let minute = 14*60 + 30; minute <= 16*60 + 30; minute++) {
+      const phase = cyclePhaseFromSolarHour(minute/60 - offset)
+      const lift = crossing + (phase - evening)*day + MEET_LATER
+      let wait = Infinity
+      for (const leg of member.legs) {
+        const until = (leg.start + leg.pre - lift) % group.cycle
+        wait = Math.min(wait, until < 0 ? until + group.cycle : until)
+      }
+      // Leave time for a look back. Outside that window prefer the shortest wait.
+      const score = wait >= 12 && wait <= 40 ? Math.abs(wait - 24) : 40 + wait
+      if (score < best) { best = score; hour = minute/60 }
+    }
+    return hour
+  }
   function sync() {
     const day = effectiveDayLength()
     const epoch = sunDayEpoch.value, anchor = sunTimeOfDay.value

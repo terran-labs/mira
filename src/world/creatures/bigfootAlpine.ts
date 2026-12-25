@@ -98,7 +98,7 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
     if (!at) return
     return {
       ...at, keep: 25, lensDistance: aspect => aspect < 1 ? 7.55 : 5.4, lensCost: forestView(data, at),
-      about: () => ({ home: line.x, hour: visitHour, way: planWay(plan, 0, t, world.ground) }),
+      about: () => ({ home: line.x, hour: visitHour(), way: planWay(plan, 0, t, world.ground) }),
     }
   }
 
