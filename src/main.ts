@@ -59,6 +59,7 @@ import { BUTTON_STYLE, showStartFailure, startupTiming } from './core/diagnostic
 import { canCreateWebGL2, startFailure } from './core/graphicsSupport'
 import { botColors, closePreconnectedSocket, net, preconnectRoom, ROOM_FULL_STATUS, startNetworking } from './net'
 import { mountWhaleSharks } from './world/water/whaleSharks/mount'
+import { mountSkyFloor } from './world/seabed/skyFloor/mount'
 import { setVehicleDeflector, setWorldPeople, setWorldVehicles, worldPeople, type WorldPerson } from './world/people'
 import { setActiveShots } from './world/disturbance'
 import { setCreatureRoom } from './world/creatures/events'
@@ -89,8 +90,9 @@ import { ThermalPlumes } from './world/weather/ThermalPlumes'
 import { WeatherSystem, applyWeatherQuery, setWeatherClock } from './world/weather'
 import { DustDevils } from './world/weather/dustDevils'
 import { SpaceCrabs, type CrabVehicleThreat } from './world/terrain/SpaceCrabs'
+import { ChimePlates } from './world/chime/ChimePlates'
 import { applyWordmarkQuery } from './ui/brand/wordmarkFlags'
-import { setDayClock } from './world/sky/dayCycle'
+import { dayNow, setDayClock } from './world/sky/dayCycle'
 import { wrapHour } from './world/sky/skyMath'
 import { screenEdgesLine } from './ui/screenEdges'
 import { restoreHeadlightPreferences } from './vehicles/effects/headlights'
@@ -128,6 +130,8 @@ async function main(): Promise<void> {
       planet: currentPlanet().id,
       others,
     })
+    // No room for one more beside it: the first answer's picture goes, and the visit begins as any other does.
+    if (start === null) { camera.releaseArm(); linkHold = linkFollows = undefined; bots.daydream.waitsForDriver = false; return null }
     if (!start) return undefined
     linkHold = linkCameraHold(camera, () => terrain.wrapSize ?? 0, {
       ground: (x, z) => Math.max(terrain.heightAt(x, z), terrain.liquidHeightAt?.(x, z) ?? -Infinity),
@@ -534,6 +538,9 @@ async function main(): Promise<void> {
     lasers: () => sessionNetwork?.lasers,
     roomTime: () => crabRoomClock?.(),
   }), 'Beach space crabs')
+  // The Chime's ash plates in the Fire world's glass country (issue 1095), on the same room clock.
+  // Keep the ash and the singer together even before a room clock arrives.
+  game.add(new ChimePlates(game, terrain, { roomTime: dayNow }), 'Chime ash plates')
   const glassDiagnostics = () => {
     if (glassStyle.value === 0 && !liquidEligible()) return 'Glass: ' + liquidQualityHint
     // Flat is drawn by the shader in play on Android WebGPU (glassMaterial.ts), by CSS everywhere else.
@@ -1038,6 +1045,9 @@ async function main(): Promise<void> {
     towed: () => Boolean(net?.bungee.mine?.mover),
   })
   game.add(whaleSharks, 'Whale sharks')
+  // The whales' sky floor on the Tropic's deep bed (issue 1089): one stone for each world, under its light.
+  const skyFloor = mountSkyFloor(game, { data: () => (terrain as unknown as { data?: TerrainData }).data ?? null })
+  game.add(skyFloor, 'Sky floor')
   // The people in the room, for anything on land that must treat every player alike (#762).
   const landPeople: WorldPerson[] = []
   setWorldPeople(() => {
@@ -1175,7 +1185,7 @@ async function main(): Promise<void> {
     takeSample: () => takeModule?.sampleTake(),
     takeEnd: () => takeModule?.endTake() ?? null,
   }
-  Object.assign(window, { mira: { planets, game, terrain, get player() { return slot.current }, slot, swapVehicle, materialize, params, panel, shell, audio, bots, camera, lifecycle, pause, physics, capture, captureLimits, whaleSharks: whaleSharks.sharks, airVolume: airVolumeStats } })
+  Object.assign(window, { mira: { planets, game, terrain, get player() { return slot.current }, slot, swapVehicle, materialize, params, panel, shell, audio, bots, camera, lifecycle, pause, physics, capture, captureLimits, whaleSharks: whaleSharks.sharks, skyFloor, airVolume: airVolumeStats } })
   // Shell has captured invite/room state; quality, weather, resume and all other
   // startup URL readers have finished. Clean only the visible lobby, not a room
   // whose name happens to be "lobby". Autoplay is already in its intentional URL.

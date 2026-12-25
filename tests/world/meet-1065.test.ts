@@ -117,6 +117,8 @@ describe('the link', () => {
     expect(asked.mock.calls.map(call => call[2])).toEqual([heard])
     expect(hours.length).toBe(before)
     expect(readLinkStart(new URLSearchParams('meet=yeti'), () => {}).again(world(() => start))).toBeUndefined()
+    // No room for one more beside it: the start everybody has, and not the first one's place.
+    expect(link.again(world(() => ({ animal: start.animal, home: start.home }) as typeof start, hours))).toBeNull()
     const guest: number[] = []
     expect(readLinkStart(new URLSearchParams('meet=yeti'), () => {}).take(world(() => start, guest, false))).toBe(start)
     expect(guest).toEqual([])
@@ -156,7 +158,7 @@ describe('on Glacial', () => {
   const visit = (at: typeof worlds[number], animal: MeetAnimal, aspect: number, time?: number) => {
     const lines: string[] = [], link = readLinkStart(new URLSearchParams(`meet=${animal}${time === undefined ? '' : `&time=${time}`}`), line => lines.push(line))
     const start = link.take({
-      terrain: { size: at.size, wrapSize: at.size, meetStart: (name, shape) => meetReply(name, t => at.family.whereabouts!(name, t), T, at.ground, shape) },
+      terrain: { size: at.size, wrapSize: at.size, meetStart: (name, shape) => meetReply(name, (t, who = name) => at.family.whereabouts!(who, t), T, at.ground, shape) },
       // An hour that is set is anchored at now, as the game's own clock does it (`bindDayClock`).
       opens: true, aspect, setHour: planet => { sunTimeOfDay.value = planet; sunDayEpoch.value = T },
     })
