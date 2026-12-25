@@ -332,6 +332,7 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
   const n = IMPOSTOR_GRID
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.82, metalness: 0, side: THREE.DoubleSide })
   material.name = 'Conifer impostors'
+  material.userData.foliage = true
   const tree = attribute('tree', 'vec4'), form = attribute('form', 'vec4')
   const near = uniform(uniforms.near.value).onRenderUpdate(() => uniforms.near.value)
   const band = uniform(uniforms.band.value).onRenderUpdate(() => uniforms.band.value)

@@ -96,9 +96,11 @@ function earth(look: TerrainMaterial | undefined, sand: T.Color, badlands: boole
   // Little of the sky reaches the bottom of the burrow, by day or by night.
   material.aoNode = float(1).sub(deep.mul(.88))
   // The least light open ground has at night: what the level ground round it gets, darkened as its earth is. Asked for
-  // its own colour and slope, a bank would be filled up with grey just because it is darker, and stand out pale.
+  // its own colour and slope, a bank would be filled up just because it is darker or turned away, and stand out pale.
   const up: N = cameraViewMatrix.mul(vec4(0,1,0,0)).xyz.normalize()
   material.emissiveNode = outdoorMinimum(up,bare).floor.mul(tint).mul(float(1).sub(deep))
+  // So the night's light follows the ground's rule here, and the sky light adds no second minimum (#1156).
+  material.userData.ownNightMinimum = true
   // Clods lie thick at first and thin out to single crumbs. Nothing is left at the last ring.
   material.maskNode = clods.mul(.62).add(crumbs.mul(.38)).mul(.62).add(.5).greaterThan(kind.w.negate().mul(1.12).sub(.06))
   applyCurve(material)
