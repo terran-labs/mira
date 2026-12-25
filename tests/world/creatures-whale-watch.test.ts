@@ -241,7 +241,7 @@ it('keeps foam during a hold without replaying an entry or frothing on pause', (
 
 it('shows the exhale at the open vents and clears it when the animal goes under', () => {
   const top = new THREE.Group(), family = new GreatWhales(data, top, false, sea)
-  const plume = top.getObjectByName('Great whale breath') as THREE.Mesh
+  const plume = top.getObjectByName('Whale breath') as THREE.Mesh
   const site = family.site!, eye = new THREE.Vector3(site.x, 1, site.z)
   const hour = sunTimeOfDay.value, length = sunDayLength.value
   const builder = THREE.NodeBuilder.prototype as THREE.NodeBuilder & { getUniformBufferLimit(): number }
