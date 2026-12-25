@@ -43,8 +43,12 @@ export const FAR_LAYERS: readonly FarLayer[] = [
 export const FAR_LAYERS_WIDTH = 1024, FAR_LAYERS_HEIGHT = 1292, FAR_LAYERS_ARC = Math.PI * 2 / 3
 /** Painted in this many upright slices, each by a camera turned to its middle. */
 export const FAR_LAYERS_SLICES = 4
+/** One layer of one slice is a piece, the most of a picture that a frame in play paints. */
+export const FAR_PAINT_PIECES = FAR_LAYERS_SLICES * FAR_LAYERS.length
 /** Bytes a pixel of them: packed light with coverage, and one over the distance. */
 export const FAR_LAYERS_BYTES = 4 + 2
+/** And of the second light, which the next hour's is painted into while the first is on show. */
+export const FAR_SPARE_BYTES = 4
 
 /** Each layer's lowest and highest rise, metres up for a metre along: [low, high] by layer. */
 export type FarRows = readonly (readonly [number, number])[]

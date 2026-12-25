@@ -26,7 +26,8 @@ import { WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
 import { trackedAcrossWater, unsortedTransparent } from '../../src/world/water/acrossSurface'
 import { FAR_MESH_SIDE, FAR_OPENING_MARGIN, buildFarDeck, buildFarFineMesh, buildFarMesh, buildFarOpening, farDeckStone, farGroundRings, farRingIndices } from '../../src/world/arch/farMesh'
 import { FAR_DAY_SHARE, emptyFarDay, farDaySteps } from '../../src/world/arch/farAir'
-import { FAR_LAYERS, farWorldRows } from '../../src/world/arch/farLayers'
+import { FAR_LAYERS, FAR_PAINT_PIECES, farWorldRows } from '../../src/world/arch/farLayers'
+import { copyFarHour, emptyFarHour, readFarHour, slideAir, slideNumbers, slideSky } from '../../src/world/arch/farHour'
 import { farEyeOverSill } from '../../src/world/arch/farSight'
 import { luminance } from '../../src/world/sky/skyMath'
 import { STARLIGHT_EXPOSED_TARGET } from '../../src/world/sky/starlightNight'
@@ -440,6 +441,82 @@ describe('world arch far day', () => {
     expect(run(10)).toEqual([])
     view.warm()
     expect(run(1)).toHaveLength(1)
+    view.dispose()
+  })
+})
+
+describe('world arch far light', () => {
+  it('slides from one day to the next with every part of it going one way, and ends on that day itself', () => {
+    const dayOf = (sun: [number, number, number]) => { const out = emptyFarHour(); readFarHour(inOneGo(farDaySteps(farRecipe({ recipe: 'desert', seed: 7 }), { sun, place: [0, 0], plain: true, eye: 14, strength: 1 }, emptyFarDay())), out); return out }
+    // Over dusk, where the night's light takes over from the sun's.
+    const unit = (x: number, y: number, z: number): [number, number, number] => { const l = Math.hypot(x, y, z); return [x / l, y / l, z / l] }
+    const a = dayOf(unit(1, 0.06, 0.08)), b = dayOf(unit(1, -0.07, 0.08)), at = emptyFarHour(), sky = new Uint16Array(a.sky.length), worst = { haze: 0, number: 0 }
+    copyFarHour(a, at)
+    const signed = (h: number) => (h & 0x8000 ? -(h & 0x7fff) : h), outside = (v: number, p: number, q: number) => Math.max(0, Math.min(p, q) - v, v - Math.max(p, q))
+    for (let step = 1; step <= 8; step++) {
+      slideAir(a.air, b.air, step / 8, at.air); slideNumbers(a.at, b.at, step / 8, at.at); slideSky(a.sky, b.sky, step / 8, sky)
+      for (const part of ['through', 'shade', 'glow'] as const) at.air[part].forEach((v, i) => { worst.haze = Math.max(worst.haze, outside(signed(v), signed(a.air[part][i]), signed(b.air[part][i]))) })
+      // Directions keep their length instead.
+      for (const [name, list] of Object.entries(at.at) as [keyof typeof at.at, number[]][]) if (!['sun', 'key', 'bearing'].includes(name)) list.forEach((v, i) => { worst.number = Math.max(worst.number, outside(v, a.at[name][i], b.at[name][i])) })
+      expect(Math.hypot(...at.at.sun)).toBeCloseTo(1, 6)
+      expect(allFinite(Object.values(at.at).flat()), `at ${step / 8}`).toBe(true)
+    }
+    expect(worst.haze).toBe(0)
+    expect(worst.number).toBeLessThan(1e-9)
+    expect(at.at).toEqual(b.at)
+    expect(at.air).toEqual(b.air)
+  })
+
+  it('is painted a piece a frame, shows no land and no light by halves, and waits while a crossing is close', () => {
+    const view = new FarView({ renderer: stubRenderer(), tier: () => FAR_VIEW_PAINTED, worker: false })
+    const camera = new PerspectiveCamera(60, 1.6, 0.1, 5000)
+    let pose: PortalPose = { p: [0, 6.5, 0], n: [0, 0, 1], up: [0, 1, 0] }
+    const stand = (z: number) => { camera.position.set(0, 3, z); camera.lookAt(0, 6, 0); camera.updateMatrixWorld() }
+    const shown = view as unknown as { uLand: { value: number }; uOpenSun: { value: Vector3 } }
+    /** Frames until `done`, or `most` of them. A frame that paints more than one piece is a phone standing still. */
+    const run = (most: number, done = () => false): void => {
+      for (let i = 0; i < most && !done(); i++) {
+        const before = view.stats.pieces
+        view.update(camera, pose, 1 / 60)
+        expect(view.stats.pieces - before).toBeLessThanOrEqual(1)
+      }
+    }
+    const sunAt = (sun: readonly number[]) => sun.forEach((v, i) => expect(shown.uOpenSun.value.toArray()[i]).toBeCloseTo(v, 9))
+    const morning = [0.6, 0.64, 0.48] as const, later = [0.48, 0.8, 0.36] as const
+    stand(20)
+    view.setDestination({ recipe: 'moon', seed: 7 })
+    run(20_000, () => view.ready)
+    expect(view.ready).toBe(true)
+    run(100, () => shown.uLand.value > 0)
+    expect(view.stats.pieces).toBe(FAR_PAINT_PIECES)
+    run(300, () => view.settled)
+    // The sky keeps the old light until the land has the new one to go with it.
+    const was = shown.uOpenSun.value.clone()
+    view.setSun(morning)
+    run(300, () => !shown.uOpenSun.value.equals(was))
+    expect(view.stats.pieces).toBe(FAR_PAINT_PIECES * 2)
+    run(300, () => view.settled)
+    sunAt(morning)
+    // On the way in, held, and while the new world builds: none of it. Then all of it.
+    view.setSun(later)
+    for (const seconds of [1.5, 0]) { view.crossingIn = seconds; run(150) }
+    expect(view.stats.pieces).toBe(FAR_PAINT_PIECES * 2)
+    sunAt(morning)
+    view.crossingIn = null
+    run(300, () => view.settled)
+    expect(view.stats.pieces).toBe(FAR_PAINT_PIECES * 3)
+    sunAt(later)
+    // Round to the other side: its land is another picture, and none of it shows until it is whole.
+    view.setSide(false); pose = { ...pose, n: [0, 0, -1] }; stand(-20)
+    run(1)
+    expect(shown.uLand.value).toBe(0)
+    run(100, () => shown.uLand.value > 0)
+    expect(view.stats.pieces).toBe(FAR_PAINT_PIECES * 4)
+    // Under a cover nothing is left for later.
+    view.setSun(morning)
+    view.warm()
+    expect(view.settled).toBe(true)
+    sunAt(morning)
     view.dispose()
   })
 })
