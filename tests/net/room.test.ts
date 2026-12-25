@@ -1167,6 +1167,49 @@ describe('Room rejoin as the same player (game.rejoin)', () => {
     room.tick()
     expect(room.heldCount).toBe(0)
   })
+
+  // A page load counts its shot ids from 1 (src/gear/Lasers.ts), and the rejoin secret outlives a
+  // reload (session storage). A room that still remembered the last page's missed shots refused
+  // the new page's first ones in silence: seen by the shooter only, tagging nobody.
+  describe('shot ids after a reload', () => {
+    const PAGE_1 = '1'.repeat(32)
+    const PAGE_2 = '2'.repeat(32)
+    const shot = (id: number) => ({ id, o: [0, 0.5, -2], d: [0, 0, -1], boost: 0, t: clock / 1000 })
+    function pair() {
+      const a = join('A', { ...on, 'game.mode': 0 }, { resume: SECRET_A, page: PAGE_1 })
+      const b = join('B', {}, { resume: SECRET_B })
+      clock += 10_000
+      room.receive(a.peer, here())
+      room.receive(b.peer, state([0, 0, -30]))
+      send(a.peer, { type: 'fire', shot: shot(1) })
+      expect(b.peer.all('fire')).toHaveLength(1)
+      return { a, b }
+    }
+
+    it('relays a reloaded page\'s shots from its first, and lets them tag', () => {
+      const { a, b } = pair()
+      room.disconnect(a.peer)
+      clock += 3000
+      const back = join('A', {}, { resume: SECRET_A, page: PAGE_2 })
+      expect(back.id).toBe(a.id)
+      room.receive(back.peer, here())
+      room.receive(b.peer, state([0, 0, -30]))
+      send(back.peer, { type: 'fire', shot: shot(1) })
+      expect(b.peer.all('fire')).toHaveLength(2)
+      send(b.peer, { type: 'hit', shooter: a.id, shot: 1 })
+      expect(back.peer.last('hit')).toEqual({ type: 'hit', shooter: a.id, victim: b.id, shot: 1 })
+    })
+
+    it('still refuses a repeated id from the same page after its own reconnect', () => {
+      const { a, b } = pair()
+      room.disconnect(a.peer)
+      clock += 3000
+      const back = join('A', {}, { resume: SECRET_A, page: PAGE_1 })
+      room.receive(back.peer, here())
+      send(back.peer, { type: 'fire', shot: shot(1) })
+      expect(b.peer.all('fire')).toHaveLength(1)
+    })
+  })
 })
 
 describe('Room relayed shoves', () => {

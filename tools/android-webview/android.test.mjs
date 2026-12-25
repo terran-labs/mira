@@ -1,6 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { runInNewContext } from 'node:vm'
 import { androidVersion } from './version.mjs'
 
@@ -26,6 +29,39 @@ test('release publication and manual runs verify artifacts before upload', () =>
   assert.match(workflow, /types: \[published\]/)
   assert.match(workflow, /workflow_dispatch:/)
   assert.match(workflow, /apksigner" verify[\s\S]+actions\/upload-artifact[\s\S]+github.event_name == 'release'[\s\S]+gh release upload/)
+})
+
+test('a failed app build adds one line to the release page and never touches its notes', () => {
+  const workflow = JSON.parse(execFileSync('ruby', ['-ryaml', '-rjson', '-e', 'puts JSON.generate(YAML.safe_load(STDIN.read))'], {
+    input: readFileSync(new URL('../../.github/workflows/android-apk.yml', import.meta.url)), encoding: 'utf8',
+  }))
+  const { report } = workflow.jobs
+  assert.equal(report.needs, 'build')
+  assert.equal(report.if, "always() && github.event_name == 'release'")
+  const dir = mkdtempSync(join(tmpdir(), 'mira-android-report-'))
+  try {
+    // Stands in for GitHub: a read prints page.md, a PATCH replaces it and leaves a mark.
+    writeFileSync(join(dir, 'gh'), '#!/bin/sh\ncase "$*" in *PATCH*) cp after.md page.md; touch edited ;; *) cat page.md ;; esac\n', { mode: 0o755 })
+    const page = join(dir, 'page.md'), notes = '## Mira\n\nNotes with $signs, `ticks` and a \\ slash.\n'
+    writeFileSync(page, notes)
+    const run = (RESULT) => {
+      rmSync(join(dir, 'edited'), { force: true })
+      execFileSync('bash', ['-e', '-c', report.steps[0].run], {
+        env: { PATH: `${dir}:${process.env.PATH}`, RUNNER_TEMP: dir, RELEASE: 'release', RUN: 'https://example.test/run', RESULT },
+      })
+      return readFileSync(page, 'utf8')
+    }
+    assert.equal(run('success'), notes)
+    assert.ok(!existsSync(join(dir, 'edited')), 'a good build leaves the page alone')
+    for (const result of ['failure', 'cancelled']) {
+      const text = run(result)
+      assert.ok(text.startsWith(notes))
+      assert.equal(text.split('https://example.test/run').length, 2, 'one line, however often it fails')
+    }
+    assert.equal(run('success').trimEnd(), notes.trimEnd())
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
 
 test('MainActivity supports file pickers, external browser tabs, and MediaStore screenshot saves', () => {
