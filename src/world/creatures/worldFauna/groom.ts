@@ -86,19 +86,26 @@ export function groom(ctx: Coat, style: Groom) {
     triangles.set(index.array)
     const along = new THREE.Vector3(), width = new THREE.Vector3()
     const hair: GuardHair = { level, shade, spread: 1, flare: 0, lift: 1, tip: style.tip }
-    const blend = (dest: THREE.Vector3, attr: THREE.BufferAttribute | THREE.InterleavedBufferAttribute,
-      ia: number, ib: number, ic: number, r: number, s: number) =>
-      dest.fromBufferAttribute(attr, ia).multiplyScalar(1 - r)
-        .addScaledVector(a.fromBufferAttribute(attr, ib), r - s).addScaledVector(b.fromBufferAttribute(attr, ic), s)
+    // Three numbers to a corner. The order of the sums is part of the result: every lock depends on it to the last digit.
+    const blend = (dest: THREE.Vector3, from: ArrayLike<number>, ia: number, ib: number, ic: number, r: number, s: number) => {
+      const i = ia * 3, j = ib * 3, k = ic * 3, q = 1 - r, t = r - s
+      dest.x = from[i] * q + from[j] * t + from[k] * s
+      dest.y = from[i + 1] * q + from[j + 1] * t + from[k + 1] * s
+      dest.z = from[i + 2] * q + from[j + 2] * t + from[k + 2] * s
+      return dest
+    }
+    const skinAt = position.array, skinWay = normal.array, skinTint = color.array, faces = index.array
+    const corners = [0, 0, 0], by = [0, 0, 0]
+    const at = pos.array, way = norms.array, dye = tint.array, map = coords.array
     let face = 0
     for (let i = 0; i < count; i++) {
       const sample = (i + random()) * area / count
       while (face + 1 < areas.length && sample >= areas[face]) face++
-      const j = face * 3, ia = index.getX(j), ib = index.getX(j + 1), ic = index.getX(j + 2)
+      const j = face * 3, ia = faces[j], ib = faces[j + 1], ic = faces[j + 2]
       const r = Math.sqrt(random()), s = random() * r
-      blend(p, position, ia, ib, ic, r, s)
-      blend(n, normal, ia, ib, ic, r, s).normalize()
-      blend(shade, color, ia, ib, ic, r, s)
+      blend(p, skinAt, ia, ib, ic, r, s)
+      blend(n, skinWay, ia, ib, ic, r, s).normalize()
+      blend(shade, skinTint, ia, ib, ic, r, s)
       hair.spread = 1
       hair.flare = 0
       hair.lift = 1
@@ -109,20 +116,27 @@ export function groom(ctx: Coat, style: Groom) {
       width.crossVectors(along, n).addScaledVector(n, .78 * (random() - .5)).normalize().multiplyScalar(spread)
       // A narrow root tucked inside the wool and a pale tip that turns away from the skin.
       const start = base + i * 3
-      if (slots) growFrom(slots, weights, [ia, ib, ic], [1 - r, r - s, s], start, 3)
+      if (slots) {
+        corners[0] = ia; corners[1] = ib; corners[2] = ic
+        by[0] = 1 - r; by[1] = r - s; by[2] = s
+        growFrom(slots, weights, corners, by, start, 3)
+      }
       p.addScaledVector(n, -.046 * len)
-      pos.setXYZ(start, p.x - width.x, p.y - width.y, p.z - width.z)
-      pos.setXYZ(start + 1, p.x + width.x, p.y + width.y, p.z + width.z)
+      const to = start * 3
+      at[to] = p.x - width.x; at[to + 1] = p.y - width.y; at[to + 2] = p.z - width.z
+      at[to + 3] = p.x + width.x; at[to + 4] = p.y + width.y; at[to + 5] = p.z + width.z
       p.addScaledVector(along, len).addScaledVector(n, len * (.21 + .21 * random() + hair.flare) * hair.lift)
-      pos.setXYZ(start + 2, p.x, p.y, p.z)
+      at[to + 6] = p.x; at[to + 7] = p.y; at[to + 8] = p.z
       shade.multiplyScalar(.62 + .53 * random())
       const u = random(), v = random()
       for (let k = 0; k < 3; k++) {
         const gain = k === 2 ? hair.tip : style.root
         if (k === 2) n.addScaledVector(along, .18).normalize()
-        norms.setXYZ(start + k, n.x, n.y, n.z)
-        tint.setXYZ(start + k, shade.x * gain, shade.y * gain, shade.z * gain)
-        coords.setXY(start + k, u + (k === 2 ? len * 2.6 : 0), v + (k === 1 ? .014 : 0))
+        const c = to + k * 3
+        way[c] = n.x; way[c + 1] = n.y; way[c + 2] = n.z
+        dye[c] = shade.x * gain; dye[c + 1] = shade.y * gain; dye[c + 2] = shade.z * gain
+        map[(start + k) * 2] = u + (k === 2 ? len * 2.6 : 0)
+        map[(start + k) * 2 + 1] = v + (k === 1 ? .014 : 0)
         triangles[index.count + i * 3 + k] = start + k
       }
     }
