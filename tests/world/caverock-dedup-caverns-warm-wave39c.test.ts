@@ -240,7 +240,7 @@ describe('cave-rock mobile receiveShadow dedup + Caverns/SpringCaves warmCpuDuri
       await caves.warmCpuDuringBatch(async (label) => { labels.push(label) })
       expect(labels).toEqual(['Building spring caves'])
       expect(caves.builtCount).toBe(1)
-      expect(caverns.solidCaves).toBe(1)
+      expect(world.colliders.len()).toBe(1)
       const builtMeshes = [...caves.precompileMeshes()]
       expect(builtMeshes).toHaveLength(1)
       expect(builtMeshes[0].name).toBe('spring-cave')
@@ -252,7 +252,7 @@ describe('cave-rock mobile receiveShadow dedup + Caverns/SpringCaves warmCpuDuri
       const spawn = data.layout.spawns?.[0] ?? { x: 0, z: 0 }
       caves.syncColliders(spawn.x, spawn.z)
       expect(caves.builtCount).toBeGreaterThanOrEqual(1)
-      expect(caverns.solidCaves).toBeGreaterThanOrEqual(1)
+      expect(world.colliders.len()).toBeGreaterThanOrEqual(1)
     } finally {
       caves.dispose()
       caveRock.dispose()
