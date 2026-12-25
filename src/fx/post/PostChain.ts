@@ -61,7 +61,7 @@ import {
   builtinAOContext, getViewPosition, builtinShadowContext, context, mrt, nodeObject, normalView, output, positionView, reference, screenUV, renderOutput, renderGroup, rtt, screenCoordinate, smoothstep, step, texture, toneMappingExposure, uniform, uv, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
 import { acesToSrgbF16, enableF16, useShaderF16 } from '../../core/shaderF16'
-import { liveGrade } from '../../world/terrain/caves/skyAccessParams'
+import { liveGrade, liveTone } from '../../world/terrain/caves/skyAccessParams'
 import { BLOOM_MIPS, fastBloom } from './FastBloomNode'
 import { CLOUD_SUN_TRIGGER_LO, cloudCompositeHdr, cloudHdrBackgroundScale, coveredSunGlare, coveredSunKept, coveredSunStep, easedDiscSeen, shaftShadeShareCpu, sierraCloudEdgeRadiance, sunProbeCloudOpen } from './sunGlare'
 import { effectiveAoScale, effectiveCloudScale } from '../../core/captureLimits'
@@ -1087,6 +1087,7 @@ export class PostChain {
       liveGrade.lift = 0.2126 * g.lift[0] + 0.7152 * g.lift[1] + 0.0722 * g.lift[2]
       liveGrade.contrast = g.contrast
     }
+    liveTone.map = Math.max(0, TONE_MAPS.indexOf(spec.toneMap))
     u.vignette.value = P.postVignette.value
     u.grain.value = P.postGrain.value
     u.seed.value = (u.seed.value + 61.7) % 4096

@@ -4,9 +4,9 @@
  */
 import { Vector2, type Material, type NodeBuilder } from 'three/webgpu'
 import { Fn, If, diffuseColor, dot, float, max, min, pow, renderGroup, uniform, vec3 } from 'three/tsl'
-import { nightGroundLightU, openGroundMinimumRadiance } from '../terrain/caves/skyAccessNodes'
+import { nightGroundLightU, openGroundMinimumRadiance, standingMinimumRadiance } from '../terrain/caves/skyAccessNodes'
 import { CAVE_MIN_EDGE } from '../terrain/caves/skyAccessParams'
-import { DIM_GAIN_MAX, DIM_GAIN_MIN, DIM_LEAST, dimLight } from './dimLight'
+import { DIM_GAIN_MAX, DIM_GAIN_MIN, DIM_GROUND_PART, DIM_LEAST, dimLight } from './dimLight'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any // TSL node
@@ -26,27 +26,27 @@ export function followsDimLight(material: Material | null | undefined): boolean 
 const WEIGHTS = vec3(0.2126, 0.7152, 0.0722)
 
 /** The multiplier the rule gives the light on a linear colour: dimLight.ts dimGain of its luminance. */
-const dimGainOf = (rgb: N): N => Fn(() => {
+const dimGainOf = (rgb: N, part = 1): N => Fn(() => {
   const out = float(1).toVar()
   If(dimU.x.greaterThan(0.001), () => {
-    out.assign((pow as N)(dimU.y.div(max(dot(rgb, WEIGHTS), DIM_LEAST)), dimU.x).clamp(DIM_GAIN_MIN, DIM_GAIN_MAX))
+    out.assign((pow as N)(dimU.y.div(max(dot(rgb, WEIGHTS), DIM_LEAST)), dimU.x.mul(part)).clamp(DIM_GAIN_MIN, DIM_GAIN_MAX))
   })
   return out
 })()
 
 /**
- * The luminance a colour shows of the night's light under the rule. The ground's night minimum
+ * The luminance rock's or ground's colour shows of the night's light under the rule. The ground's night minimum
  * (alpineCliffs/surface.ts) fills up from this. Were it to count the plain reflectance, pale rock would be
  * credited with light the rule takes away and come out darker than the turf beside it (#1035).
  */
-export const dimReflectance = (rgb: N): N => dot(rgb, WEIGHTS).mul(dimGainOf(rgb))
+export const dimReflectance = (rgb: N): N => dot(rgb, WEIGHTS).mul(dimGainOf(rgb, DIM_GROUND_PART))
 
 const gains = new WeakMap<NodeBuilder, N>()
 /** The light's multiplier for the surface being shaded, worked out once per shader. */
 export function dimGainHere(builder: NodeBuilder): N {
   const cached = gains.get(builder)
   if (cached) return cached
-  const made = (dimGainOf(diffuseColor.rgb) as N).toVar()
+  const made = (dimGainOf(diffuseColor.rgb, builder.material?.userData?.ownNightMinimum ? DIM_GROUND_PART : 1) as N).toVar()
   gains.set(builder, made)
   return made
 }
@@ -65,7 +65,7 @@ export function dimGainHere(builder: NodeBuilder): N {
  */
 export function dimMinimumLight(ownMinimum: boolean, skyShare: N | null): N {
   const here = skyShare ? nightGroundLightU.mul(skyShare) : nightGroundLightU
-  if (!ownMinimum) return openGroundMinimumRadiance.mul(CAVE_MIN_EDGE).div(dimReflectance(diffuseColor.rgb).max(dimU.y)).sub(here).max(0).mul(Math.PI)
+  if (!ownMinimum) return standingMinimumRadiance.div(dot(diffuseColor.rgb, WEIGHTS).mul(dimGainOf(diffuseColor.rgb)).max(dimU.y)).sub(here).max(0).mul(Math.PI)
   if (!skyShare) return null
   const need = dot(openGroundMinimumRadiance, WEIGHTS).mul(CAVE_MIN_EDGE).div(dimReflectance(diffuseColor.rgb).max(DIM_LEAST)).toVar()
   return min(nightGroundLightU, need).sub(min(here, need)).mul(Math.PI)

@@ -19,7 +19,7 @@ import { Fn, If, bool, exp, float, max, min, mix, renderGroup, texture, uniform,
 import { useShaderF16 } from '../../../core/shaderF16'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { wrapDelta } from '../../../../shared/wrap'
-import { ACCESS_CELL, CAVE_MIN_EDGE, CAVE_MIN_TINT, ROOF_SKIN, caveFalloff, caveFloor, caveMinimum, exposedForShown, liveGrade, nightGroundMinimum, openGroundTarget, type AccessGrid } from './skyAccessParams'
+import { ACCESS_CELL, CAVE_MIN_EDGE, CAVE_MIN_TINT, ROOF_SKIN, caveFalloff, caveFloor, caveMinimum, exposedForShown, liveGrade, liveTone, nightGroundMinimum, openGroundTarget, type AccessGrid } from './skyAccessParams'
 import type { GridFrame } from './skyAccess'
 import { gridDistanceAt, skyAccess } from './skyAccessParams'
 
@@ -361,6 +361,19 @@ export const openGroundMinimumRadiance: N = uniform(openMinValue).setGroup(rende
   const night = Number.isFinite(skyAccessLight.night) ? Math.max(0, Math.min(1, skyAccessLight.night)) : 0
   const k = night * exposedForShown(target, liveGrade) / (CAVE_MIN_EDGE * exposure)
   return openMinValue.set(CAVE_MIN_TINT[0] * k, CAVE_MIN_TINT[1] * k, CAVE_MIN_TINT[2] * k)
+})
+
+/**
+ * The same minimum for what stands on the ground (sky/dimLightNodes.ts, #1156): the radiance that shows as the
+ * setting through the tone curve that is really on screen.
+ */
+const standingMinValue = new Vector3()
+export const standingMinimumRadiance: N = uniform(standingMinValue).setGroup(renderGroup).onRenderUpdate((frame) => {
+  const rawExp = (frame.renderer as { toneMappingExposure?: number } | null)?.toneMappingExposure
+  const exposure = Number.isFinite(rawExp) && rawExp! > 0.02 ? rawExp! : 0.02
+  const night = Number.isFinite(skyAccessLight.night) ? Math.max(0, Math.min(1, skyAccessLight.night)) : 0
+  const k = night > 0 ? night * exposedForShown(openGroundTarget(nightGroundMinimum.value, caveMinimum.value), liveGrade, liveTone.map) / exposure : 0
+  return standingMinValue.set(CAVE_MIN_TINT[0] * k, CAVE_MIN_TINT[1] * k, CAVE_MIN_TINT[2] * k)
 })
 
 /**

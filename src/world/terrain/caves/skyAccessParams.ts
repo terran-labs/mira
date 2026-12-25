@@ -75,6 +75,8 @@ export const CAVE_MIN_EDGE = 0.55
  * it whenever the grade changes; with post processing off it stays at no grade.
  */
 export const liveGrade = { gain: 1, lift: 0, contrast: 0 }
+/** The tone curve on screen, as post.toneMap numbers them: 0 ACES, 1 AgX, 2 Neutral. PostChain writes it. */
+export const liveTone = { map: 0 }
 
 /** ACES filmic (three's fit, as PostChain and shaderF16 apply it) then the sRGB curve, for a grey radiance already times the exposure. */
 export function acesDisplay(exposed: number): number {
@@ -82,6 +84,16 @@ export function acesDisplay(exposed: number): number {
   const m = Math.min(200, exposed / 0.6)
   const r = (m * (m + 0.0245786) - 0.000090537) / (m * (0.983729 * m + 0.432951) + 0.238081)
   const lin = Math.min(1, Math.max(0, r))
+  return lin <= 0.0031308 ? lin * 12.92 : 1.055 * Math.pow(lin, 1 / 2.4) - 0.055
+}
+
+/** AgX (three's fit and constants, whose matrices leave a grey grey) then the sRGB curve, for a grey already times the exposure. */
+export function agxDisplay(exposed: number): number {
+  if (!Number.isFinite(exposed) || exposed <= 0) return 0
+  const x = Math.min(1, Math.max(0, (Math.log2(Math.max(exposed, 1e-10)) + 12.47393) / 16.499999))
+  const x2 = x * x, x4 = x2 * x2
+  const y = 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232
+  const lin = Math.min(1, Math.pow(Math.max(0, y), 2.2))
   return lin <= 0.0031308 ? lin * 12.92 : 1.055 * Math.pow(lin, 1 / 2.4) - 0.055
 }
 
@@ -96,21 +108,23 @@ export function gradeDisplay(v: number, g: { gain: number; lift: number; contras
 }
 
 /** What the screen shows for a grey radiance already times the exposure, after tone map and grade. */
-export function shownFor(exposed: number, g: { gain: number; lift: number; contrast: number }): number {
-  return gradeDisplay(acesDisplay(exposed), g)
+export function shownFor(exposed: number, g: { gain: number; lift: number; contrast: number }, toneMap = 0): number {
+  return gradeDisplay(toneMap === 1 ? agxDisplay(exposed) : acesDisplay(exposed), g)
 }
 
 /**
  * The exposed grey radiance the screen shows as `target` under grade `g`: the inverse of `shownFor`,
- * by bisection (both curves rise monotonically from black). 0 when the grade's own lift already shows
+ * by bisection (the curves rise monotonically from black). The caves' and the open ground's minimums still
+ * ask for ACES (`toneMap` 0) though the game draws with AgX, so they show brighter than their settings: the
+ * owner chose the night by its look, so that level is theirs to change (#1156). 0 when the grade's own lift already shows
  * the target, or the target is 0.
  */
-export function exposedForShown(target: number, g: { gain: number; lift: number; contrast: number }): number {
-  if (!(target > 0) || shownFor(0, g) >= target) return 0
+export function exposedForShown(target: number, g: { gain: number; lift: number; contrast: number }, toneMap = 0): number {
+  if (!(target > 0) || shownFor(0, g, toneMap) >= target) return 0
   let lo = 0, hi = 4
   for (let i = 0; i < 40; i++) {
     const mid = (lo + hi) / 2
-    if (shownFor(mid, g) < target) lo = mid; else hi = mid
+    if (shownFor(mid, g, toneMap) < target) lo = mid; else hi = mid
   }
   return hi
 }

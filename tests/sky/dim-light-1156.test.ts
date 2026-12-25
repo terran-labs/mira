@@ -3,7 +3,7 @@
  * conifers crushed to black, beside a cliff that stayed bright, all in the same light.
  *
  * What must stay true, however the setting is tuned: daylight is untouched; dusk never spreads pale and
- * dark paint to twice what noon shows between them, on any world's grade (Alpine's was three times); what is paler stays paler; the
+ * dark paint to twice what noon shows between them, on any world's grade (Alpine's was over five times); what is paler stays paler; the
  * world's ground keeps the night level the owner chose (#715).
  */
 import { describe, expect, it } from 'vitest'
@@ -11,6 +11,7 @@ import { DIM_FROM, dimAlbedo, dimAmount, dimGain, dimShown, lightDimContrast } f
 import { groundReference } from '../../src/world/lightRig'
 import { caveMinimum, exposedForShown, nightGroundMinimum, openGroundTarget, shownFor } from '../../src/world/terrain/caves/skyAccessParams'
 import { BIOME_LOOKS, gradeFor } from '../../src/fx/post/looks'
+import { postToneMap } from '../../src/fx/post/params'
 import { luminance } from '../../src/world/sky/skyMath'
 
 const NEEDLE = 0.04, LEAF = 0.3
@@ -37,9 +38,10 @@ describe('dim light keeps every kind of surface in the same scene', () => {
     for (const [name, look] of Object.entries(BIOME_LOOKS)) {
       const g0 = gradeFor(look, 1, { contrast: 0, saturation: 1, warmth: 0 })
       const g = { gain: luminance(g0.gain), lift: luminance(g0.lift), contrast: g0.contrast }
-      const minimum = exposedForShown(openGroundTarget(nightGroundMinimum.def.default, caveMinimum.def.default), g)
+      const tone = Number(postToneMap.def.default)
+      const minimum = exposedForShown(openGroundTarget(nightGroundMinimum.def.default, caveMinimum.def.default), g, tone)
       const spread = (light: number, least: number, x: number) => {
-        const shown = (c: number) => shownFor(dimShown(c, light / Math.PI, least, 0.1, x), g)
+        const shown = (c: number) => shownFor(dimShown(c, light / Math.PI, least, 0.1, x), g, tone)
         return shown(LEAF) / shown(NEEDLE)
       }
       const noon = spread(NOON, 0, 0)

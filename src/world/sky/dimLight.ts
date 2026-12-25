@@ -11,7 +11,7 @@
  * reflectance `c` and the ground's, `ref`, the light it receives is multiplied by (ref / c) ^ exponent.
  * Ground stays at the night level the owner chose (#715), pale leaves and rock come down and dark needles
  * come up. Hue and order are kept: what is paler by day is paler at night. The power also evens out the
- * grain inside one surface, so the setting is no higher than the woods need.
+ * grain inside one surface, so rock and ground, whose look is their grain, take half of it.
  *
  * It is on the sky's light and the sun's or the starlight key's only (terminatorNodes.ts), so headlights,
  * lamps, lava and anything that glows still show true colours. By day the exponent is 0.
@@ -23,7 +23,7 @@ import { luminance, smoothstep, type RGB } from './skyMath'
 
 export const lightDimContrast = defineParam({
   id: 'light.dimContrast', label: 'Dusk and night: how far paint contrast is evened out', group: 'Light', scope: 'client',
-  default: 0.25, min: 0, max: 0.8, step: 0.05,
+  default: 0.5, min: 0, max: 0.8, step: 0.05,
 })
 
 /** Sun heights (sine) between which the rule fades in: none above about 11.5 degrees, all of it at sunset. */
@@ -32,6 +32,8 @@ export const DIM_FULL = 0
 /** The most and least a surface's light is multiplied by, so black paint does not turn grey nor snow go dull. */
 export const DIM_GAIN_MAX = 3
 export const DIM_GAIN_MIN = 0.5
+/** The part of the setting that rock, ground and low cover take, to keep their grain. */
+export const DIM_GROUND_PART = 0.5
 /** The least reflectance the rule reads, so pure black stays black. */
 export const DIM_LEAST = 1 / 256
 
