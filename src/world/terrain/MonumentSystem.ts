@@ -24,7 +24,7 @@ import { MONUMENT_ACCENT_HEX, type MonumentCollider, type ShapeMesh, buildMonume
 import { type ArchitecturePlacement, worldArchitecture } from './architectureLayout'
 import { architectureFinish, structureDetail, structureInlay, structurePolish } from './architectureFinish'
 import { buildArchitectureShape } from './architectureShapes'
-import { chorusLight, countGathered, landmarkResonance, stepChorus, stepResonance } from './landmarkResonance'
+import { CHORUS_MAX, chorusLight, countGathered, landmarkResonance, stepChorus, stepResonance } from './landmarkResonance'
 import { clearSanctuary, sanctuaryVisit } from './sanctuaryVisit'
 import { landmarkChorus, monumentPhenomena } from '../../../shared/previewParams'
 import { worldPeople } from '../people'
@@ -549,6 +549,8 @@ export function monumentColliderDesc(
 }
 
 const MOTE_COUNT = 28
+/** The motes each person after the first brings to a gathering (#939), up to four people. */
+const MOTES_EACH = 14
 const BOLT_STEP = 100 / MOTE_COUNT
 
 const hermite = (x: THREE.Node<'float'>, lo: number | THREE.Node<'float'>, invSpan: number): THREE.Node<'float'> => {
@@ -633,6 +635,8 @@ export class Monument implements System {
   private readonly effect = uniform(1)
   private readonly emissiveGain = uniform(2.1)
   private readonly fxColor = uniform(new THREE.Color(0x48e8d8))
+  /** The chorus as the motes show it: 1 alone, 2 to 4 with company. */
+  private readonly company = uniform(1)
   /** The biome's accent before the landmark's answer brightens it (landmarkResonance.ts). */
   private readonly accent = new THREE.Color(0x48e8d8)
   private readonly lastCamera = { x: 0, y: 0, z: 0, set: false }
@@ -723,7 +727,10 @@ export class Monument implements System {
       })
       return delta
     })().toVar() : vec2(0, 1)
-    const radiusAttr = attribute('moteRadius', 'float')
+    // The column's radius, and how much company brings this mote: 0 is always here, 1 comes with the second person.
+    const place = attribute('motePlace', 'vec2')
+    const radiusAttr = place.x
+    const present = this.company.sub(place.y).clamp(0, 1)
     const age = fract(this.clock.mul(1 / 5.5).add(mSeed.x)).toVar()
     const fxMat = new THREE.SpriteNodeMaterial({
       transparent: true,
@@ -790,14 +797,14 @@ export class Monument implements System {
     // Broad and faint in a ring, so the motes run together into one soft light; collapse to zero area when effect or ambient alpha is zero.
     const effectOn = this.effect.greaterThan(0.001).select(float(1), float(0)).toVar()
     const ambientOn = moteAlphaV.greaterThan(0.001).select(effectOn, float(0)).toVar()
-    const sz = float(0.55).add(mSeed.z.mul(0.65)).mul(mix(float(1), float(2.6), this.ringMode)).toVar()
+    const sz = float(0.55).add(mSeed.z.mul(0.65)).mul(mix(float(1), float(2.6), this.ringMode)).mul(present).toVar()
     fxMat.scaleNode = vec2(sz.mul(ambientOn), sz.mul(ambientOn))
     if (sanctuaryOptics) {
       // Each billboard spans consecutive knots, projected onto the camera plane. Its ends
       // overlap slightly so the channel stays joined through sharp bends at any view angle.
       fxMat.scaleNode = Fn(() => {
         const active = this.pillar.greaterThan(0).select(effectOn, ambientOn)
-        const size = vec2(sz.add(this.pillar.mul(6)), sz.add(this.pillar.mul(11))).mul(active).toVar()
+        const size = vec2(sz.add(this.pillar.mul(6)), sz.add(this.pillar.mul(11))).mul(active).mul(present).toVar()
         If(this.bolt.greaterThan(0), () => { size.assign(vec2(1.2, boltDelta.length().add(0.45)).mul(effectOn)) })
         return size
       })()
@@ -1047,7 +1054,7 @@ export class Monument implements System {
       fxGeom.setAttribute('moteHeight', new THREE.InstancedBufferAttribute(new Float32Array([0.5]), 1))
     }
     fxGeom.setAttribute('moteSeed', new THREE.InstancedBufferAttribute(new Float32Array([0.5, 0.5, 0.5]), 3))
-    fxGeom.setAttribute('moteRadius', new THREE.InstancedBufferAttribute(new Float32Array([4]), 1))
+    fxGeom.setAttribute('motePlace', new THREE.InstancedBufferAttribute(new Float32Array([4, 0]), 2))
     const mesh = new THREE.Mesh(fxGeom, this.fxMaterial)
     mesh.frustumCulled = false
     mesh.renderOrder = 2
@@ -1238,19 +1245,21 @@ export class Monument implements System {
     }
 
     // Subtle resonance motes (28 sprites, 1 draw): rising over a courtyard, or dancing inside a ring.
-    const count = MOTE_COUNT
+    // Those that company brings follow them in the same buffers and are drawn only while somebody has.
+    const count = MOTE_COUNT + MOTES_EACH * (CHORUS_MAX - 1)
     const seeds = new Float32Array(count * 3)
-    const radii = new Float32Array(count)
+    const places = new Float32Array(count * 2)
     for (let i = 0; i < count; i++) {
       seeds[i * 3] = hash(m.seed + i * 3)
       seeds[i * 3 + 1] = hash(m.seed + i * 3 + 1)
       seeds[i * 3 + 2] = hash(m.seed + i * 3 + 2)
-      radii[i] = Math.max(2.5, m.radius * 0.58)
+      places[i * 2] = Math.max(2.5, m.radius * 0.58)
+      places[i * 2 + 1] = i < MOTE_COUNT ? 0 : 1 + Math.floor((i - MOTE_COUNT) / MOTES_EACH)
     }
     const plane = new THREE.PlaneGeometry(1, 1)
     const fxGeom = new THREE.InstancedBufferGeometry().copy(plane as unknown as THREE.InstancedBufferGeometry)
     plane.dispose()
-    fxGeom.instanceCount = count
+    fxGeom.instanceCount = MOTE_COUNT
     if (this.sanctuaryOptics) {
       const ends = new Float32Array(count * 4)
       let x = 0, z = 0
@@ -1261,10 +1270,10 @@ export class Monument implements System {
         x = nextX; z = nextZ
       }
       fxGeom.setAttribute('boltEnds', new THREE.InstancedBufferAttribute(ends, 4))
-      fxGeom.setAttribute('moteHeight', new THREE.InstancedBufferAttribute(Float32Array.from({ length: count }, (_, i) => (i + 0.5) / count), 1))
+      fxGeom.setAttribute('moteHeight', new THREE.InstancedBufferAttribute(Float32Array.from({ length: count }, (_, i) => (i + 0.5) / MOTE_COUNT), 1))
     }
     fxGeom.setAttribute('moteSeed', new THREE.InstancedBufferAttribute(seeds, 3))
-    fxGeom.setAttribute('moteRadius', new THREE.InstancedBufferAttribute(radii, 1))
+    fxGeom.setAttribute('motePlace', new THREE.InstancedBufferAttribute(places, 2))
     const fxMesh = new THREE.Mesh(fxGeom, this.fxMaterial)
     fxMesh.frustumCulled = false
     fxMesh.renderOrder = 2
@@ -1893,6 +1902,10 @@ export class Monument implements System {
     const visit = sanctuaryVisit
     this.pillar.value = monumentPhenomena.value && visit.effect === 5 ? visit.strength : 0
     this.bolt.value = monumentPhenomena.value && visit.effect === 3 ? Math.max(0, 1 - visit.elapsed * 2) : 0
+    // Each person brings some motes too: a line already at full white cannot show that it got brighter, least of all
+    // on a phone. The sanctuary's pillar and bolt are drawn with the first 28 alone.
+    this.company.value = 1 + (r.chorus - 1) * (1 - Math.min(1, this.pillar.value))
+    if (this.fxMesh) (this.fxMesh.geometry as THREE.InstancedBufferGeometry).instanceCount = MOTE_COUNT + (this.bolt.value ? 0 : MOTES_EACH * Math.ceil(this.company.value - 1))
     if (this.bolt.value) this.fxColor.value.lerp(this.skyWhite, this.bolt.value)
     if (this.pillar.value) this.fxColor.value.setHSL((visit.elapsed * 0.1) % 1, 0.85, 0.62).multiplyScalar(2)
     if (monumentPhenomena.value && visit.charge) {

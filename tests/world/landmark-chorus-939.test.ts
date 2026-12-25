@@ -28,11 +28,13 @@ it('answers two people only while the world has the chorus on', () => {
   const monument = new Monument(new THREE.Scene(), createWorld(9.81), new HeightSampler(data), camera)
   const light = (monument as unknown as { fxColor: { value: THREE.Color } }).fxColor.value
   setWorldPeople(() => [{ id: 1, x: m.x + 3, y: m.y, z: m.z }, { id: 2, x: m.x, y: m.y, z: m.z - 6 }])
-  const run = (on: number) => { landmarkChorus.value = on; for (let i = 0; i < 1200; i++) monument.update(1 / 60); return { gathered: landmarkResonance.gathered, chorus: landmarkResonance.chorus, light: light.r + light.g + light.b } }
+  const motes = () => ((monument as unknown as { fxMesh: THREE.Mesh }).fxMesh.geometry as THREE.InstancedBufferGeometry).instanceCount
+  const run = (on: number) => { landmarkChorus.value = on; for (let i = 0; i < 1200; i++) monument.update(1 / 60); return { gathered: landmarkResonance.gathered, chorus: landmarkResonance.chorus, light: light.r + light.g + light.b, motes: motes() } }
   const off = run(0), on = run(1)
   expect(off).toMatchObject({ gathered: 0, chorus: 1 })
   expect(on).toMatchObject({ gathered: 2, chorus: 2 })
   expect(on.light).toBeGreaterThan(off.light)
+  expect(on.motes).toBeGreaterThan(off.motes)
   // Turned off again, it lets the voice and the light go.
   expect(run(0)).toEqual(off)
   monument.dispose()
