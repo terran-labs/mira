@@ -176,6 +176,41 @@ describe('Glacial residents (#1012)', () => {
     }
   })
 
+  it('locates the elder for a daylight link before the first frame after a stopped night', () => {
+    const { yeti, gathering } = plans
+    if (!yeti || !gathering) throw Error('The Glacial family has no route to camp')
+    const day = sunDayLength.value, hour = sunTimeOfDay.value
+    const camera = new THREE.PerspectiveCamera()
+    const game = { camera, scene: new THREE.Scene(), isPaused: false, add() {}, remove() {} }
+    let family: ReturnType<typeof createGlacialResidents> | undefined
+    setDayClock(() => BASE)
+    try {
+      sunDayLength.value = 0
+      const shift = hourWhere(yeti.x, data.size, BASE) - hour
+      sunTimeOfDay.value = (19 - shift + 24) % 24
+      family = createGlacialResidents({ game: game as unknown as Parameters<typeof createGlacialResidents>[0]['game'],
+        data, sampler, liquidHeightAt: () => 0 })
+      const seat = gathering.seats[0]
+      const night = family.whereabouts!('yeti', BASE)!
+      expect(apart(night.x, night.z, seat.x, seat.z)).toBeLessThan(.01)
+
+      // The link changes the sun and asks again before the family has drawn a single daylight frame.
+      sunTimeOfDay.value = (10 - shift + 24) % 24
+      const start = family.whereabouts!('yeti', BASE)!
+      camera.position.set(gathering.parking.x, gathering.hearth.y + 2, gathering.parking.z)
+      family.update(1)
+      const elder = family.residents.yeti[0].pose
+      expect(family.shownSeconds).toBe(BASE)
+      expect(apart(elder.x, elder.z, seat.x, seat.z)).toBeGreaterThan(.01)
+      expect(apart(start.x, start.z, elder.x, elder.z)).toBeLessThan(.01)
+    } finally {
+      family?.dispose()
+      sunDayLength.value = day
+      sunTimeOfDay.value = hour
+      setDayClock(roomSeconds)
+    }
+  })
+
   it('keeps the speaker and the visible mouth together at the parked vehicle, even on a paused redraw', () => {
     const { gathering, campRest, yeti } = plans
     if (!gathering || !campRest || !yeti) throw Error('The Glacial family has no route to camp')
