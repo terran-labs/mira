@@ -59,6 +59,7 @@ import type { LobbyPopulationSnapshot } from '../../shared/lobbyPopulation'
 import { createdPublicRoom, exactPublicRoom, publicRoomAddress, publicRoomId, type PublicRoomRow } from '../../shared/publicRooms'
 import { cleanRecipeId, type RecipeId } from '../../shared/recipes'
 import { lookupPublicWorld, PublicWorldError } from '../net/publicWorlds'
+import { linkedPublicRoom } from './galaxy/publicDirectory'
 import { proposeNewWorld, type ClaimedPublicWorld, type createNewWorldForMe, type NewWorldProposal } from './galaxy/newWorldForMe'
 import { publicPlanetIdentity } from '../../shared/publicPlanetNames'
 import { nextTwinControl, twinWorldCode, type TwinAction } from './galaxy/twinActions'
@@ -4324,6 +4325,8 @@ export class Shell implements System {
       markHeight: () => this.galaxy?.markShown ? this.galaxy.wordmarkScreenBox()?.height : undefined,
       name: row => this.publicPlanetName(row),
       guest: recipe => this.linkGuest?.(recipe),
+      meetName: recipe => this.publicPlanetName({ ...linkedPublicRoom(recipe, publicRoomFor(recipe), []), players: 0, active: 0, held: 0, capacity: 0 }),
+      meet: (recipe, rows) => { if (!this.openingPublicWorld) void this.enterPublicInstance(linkedPublicRoom(recipe, publicRoomFor(recipe), rows)) },
       enter: row => { if (!this.openingPublicWorld) void this.enterPublicInstance(row) },
       newWorld: recipe => {
         const selected = this.selectedBiome

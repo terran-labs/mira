@@ -3,7 +3,7 @@ import { BANNER_RETIRE_MS, BANNER_REVEAL_MS, hologramMaskPosition } from '../../
 import { atmosphereTint, BiomeBanner } from '../../src/ui/galaxy/BiomeBanner'
 import {
   applyPublicRoomAvailability, fetchPublicRoomAvailability, fetchRecommendedPublicRooms, mergeRankedPublicRooms,
-  PublicDirectoryCursorExpired, publicRoomRefreshTargets, rankedRoomJoinable, type RankedPublicRoom,
+  linkedPublicRoom, PublicDirectoryCursorExpired, publicRoomRefreshTargets, rankedRoomJoinable, type RankedPublicRoom,
 } from '../../src/ui/galaxy/publicDirectory'
 
 function row(slot: number, patch: Partial<RankedPublicRoom> = {}): RankedPublicRoom {
@@ -45,6 +45,39 @@ describe('biome banner atmosphere tint', () => {
     for (const tint of [fire, alpine]) expect(tint).toMatch(/^rgb\(\d{1,3} \d{1,3} \d{1,3}\)$/)
     expect(fire).not.toBe(alpine)
     expect(atmosphereTint('moon')).toBeUndefined()
+  })
+})
+
+// Bug it catches: the button of a visitor's link (?meet=) that promises an animal and leads to a land without it.
+describe("the button to a visitor's animals", () => {
+  it("leads to the planet's own public world, whoever is there, and never to one a player made", () => {
+    const own = { room: 'public-alpine', recipeId: 'alpine', slot: 1, joinable: true }
+    const made = row(1025, { room: 'public-alpine#1025~d3a7594c-474f-42ef-a68a-136e4c73317d', name: 'Somebody\u2019s' })
+    const full = row(1, { availableSeats: 0, joinable: false }), second = row(2)
+    expect(linkedPublicRoom('alpine', 'public-alpine', [])).toEqual(own)
+    expect(linkedPublicRoom('alpine', 'public-alpine', [made])).toEqual(own)
+    expect(linkedPublicRoom('alpine', 'public-alpine', [made, full, second])).toBe(second)
+    // Full, and no other: the way in says so.
+    expect(linkedPublicRoom('alpine', 'public-alpine', [full, made])).toEqual(own)
+  })
+
+  it('stands on the card with its line, first, and on no other card', () => {
+    vi.stubGlobal('document', { createElement: () => ({ dataset: {}, querySelector: () => ({ textContent: '' }) }) })
+    try {
+      const read = () => ({ textContent: '', hidden: false }), small = read(), guest = read()
+      const meet = { hidden: false, focus: vi.fn(), querySelector: () => small }, newWorld = { focus: vi.fn() }
+      const banner: BiomeBanner = Object.assign(Object.create(BiomeBanner.prototype), {
+        element: { ...paneSurface('biome-banner'), hidden: true }, facts: { replaceChildren: vi.fn(), append: vi.fn(), parentElement: { scrollTop: 0 } }, story: read(), guest, title: read(), suggestion: read(),
+        meet, newWorld, scrollBody: { scrollTop: 0 }, scroller: { scrollTop: 0 }, reducedMotion: { matches: true }, retirePane: vi.fn(), resetDirectory: vi.fn(), load: vi.fn(),
+        options: { close: vi.fn(), guest: (recipe: string) => recipe === 'ice' ? 'Polar bears live here.' : undefined, meetName: () => 'Glacial One' },
+      })
+      banner.show('ice')
+      expect([guest.hidden, guest.textContent, meet.hidden, small.textContent]).toEqual([false, 'Polar bears live here.', false, 'Glacial One'])
+      expect([meet.focus.mock.calls.length, newWorld.focus.mock.calls.length]).toEqual([1, 0])
+      banner.show('alpine')
+      expect([guest.hidden, guest.textContent, meet.hidden]).toEqual([true, '', true])
+      expect([meet.focus.mock.calls.length, newWorld.focus.mock.calls.length]).toEqual([1, 1])
+    } finally { vi.unstubAllGlobals() }
   })
 })
 
@@ -146,7 +179,7 @@ describe('biome banner directory', () => {
       cloneNode: vi.fn(() => outgoing), before: vi.fn(),
     }
     const banner: BiomeBanner = Object.assign(Object.create(BiomeBanner.prototype), {
-      element, facts, story: read(), guest: read(), title: read(), suggestion: read(), newWorld: { focus },
+      element, facts, story: read(), guest: read(), title: read(), suggestion: read(), newWorld: { focus }, meet: { hidden: true },
       scrollBody: { scrollTop: 0 }, scroller: { scrollTop: 0 }, reducedMotion,
       resetDirectory: vi.fn(), load: vi.fn(), options: { close: vi.fn() },
     })
@@ -220,7 +253,7 @@ describe('biome banner directory', () => {
     const element = { ...paneSurface('biome-banner'), hidden: true, animate, cloneNode: vi.fn(), before: vi.fn() }
     const banner: BiomeBanner = Object.assign(Object.create(BiomeBanner.prototype), {
       element, facts: { replaceChildren: vi.fn(), append: vi.fn(), parentElement: { scrollTop: 0 } }, story: read(), guest: read(), title: read(),
-      suggestion: read(), newWorld: { focus }, scrollBody: { scrollTop: 0 }, scroller: { scrollTop: 0 }, reducedMotion,
+      suggestion: read(), newWorld: { focus }, meet: { hidden: true }, scrollBody: { scrollTop: 0 }, scroller: { scrollTop: 0 }, reducedMotion,
       resetDirectory: vi.fn(), load: vi.fn(), options: { close: vi.fn() },
     })
     let release: (() => void) | undefined
