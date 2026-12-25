@@ -4,6 +4,9 @@
  *
  *  - Open air is exactly as it was: sky access is 1 outside every cave, above the hill over a cave,
  *    and at the mouth, so nothing outside a cave changes brightness.
+ *  - A mountainside with a cave behind it is as bright as any other: black slivers and jagged strips
+ *    ran down the steep walls over caves (#1202).
+ *  - The ground inside a cave stays dark where it climbs the walls, not only on the flat floor (#1202).
  *  - Light never increases with depth: walking from an opening toward the back of a cave, sky access
  *    never rises (a through tunnel is brightest at both ends and darkest between them).
  *  - Deep inside a cave really is darker than the mouth (the feature does something).
@@ -25,13 +28,13 @@ import '../../src/core/quality'
 import { applyPlanet } from '../../src/world/planets'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { generateTerrain } from '../../src/world/terrain/generate'
-import { sealSeam } from '../../src/world/terrain/sampler'
-import { centreline, chamberCentreS, floorAt, hasChamber, toWorld } from '../../src/world/terrain/caves/cavernShape'
-import { cavernRoofAt } from '../../src/world/terrain/caves/cavernVolume'
-import { buildAccessGrids, skyAccess, skyAccessAt } from '../../src/world/terrain/caves/skyAccess'
+import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
+import { centreline, chamberCentreS, floorAt, hasChamber, isSpringOutlet, rockField, toWorld } from '../../src/world/terrain/caves/cavernShape'
+import { buildCavernVolume, cavernRoofAt } from '../../src/world/terrain/caves/cavernVolume'
+import { buildAccessGrid, buildAccessGrids, skyAccess, skyAccessAt } from '../../src/world/terrain/caves/skyAccess'
 import { caveSkyAccess, setSkyAccessGrids, skyAccessHere } from '../../src/world/terrain/caves/skyAccessNodes'
 import { postToneMap } from '../../src/fx/post/params'
-import { caveFalloff, caveFloor, caveMinimum, caveMinimumShown, exposedForShown, gridDistanceAt, shownFor, type AccessGrid } from '../../src/world/terrain/caves/skyAccessParams'
+import { ROOF_SKIN, caveFalloff, caveFloor, caveMinimum, caveMinimumShown, exposedForShown, gridDistanceAt, shownFor, type AccessGrid } from '../../src/world/terrain/caves/skyAccessParams'
 import { BIOME_LOOKS, LOOKS, gradeFor, type Look } from '../../src/fx/post/looks'
 import { caveToHeadlights } from '../../src/world/headlightDaylight'
 import { TerminatorSkyLight } from '../../src/world/sky/terminatorNodes'
@@ -182,6 +185,64 @@ describe('sky access in real caves', () => {
       }
     }, 60_000)
   }
+})
+
+describe('the ground over and inside a cave', () => {
+  // Fire's steepest walls stand over its caverns: this world had 1300 square metres of open slope drawn black.
+  it('leaves the open mountainside over every cavern lit, and the carved floor inside dark', () => {
+    const data = world('volcanic', 3), ground = new HeightSampler(data), w = { x: 0, z: 0 }
+    expect(data.caverns?.length ?? 0).toBeGreaterThan(0)
+    for (const c of data.caverns!) {
+      const grid = buildAccessGrid(data, c), name = `${c.kind} at ${c.centreX.toFixed(0)}, ${c.centreZ.toFixed(0)}`
+      // The hill as it is drawn from a distance, at the middle of every triangle and of its sides.
+      const { positions: p, indices } = buildCavernVolume(data, c, 2).ground
+      let seen = 0, black = 0
+      for (let i = 0; i < indices.length; i += 3) {
+        for (const share of [[1 / 3, 1 / 3, 1 / 3], [0.5, 0.5, 0], [0, 0.5, 0.5], [0.5, 0, 0.5]]) {
+          const at = (axis: number) => share.reduce((sum, f, k) => sum + f * p[indices[i + k] * 3 + axis], 0)
+          const x = c.centreX + at(0), y = at(1), z = c.centreZ + at(2), native = ground.heightAt(x, z)
+          if (native > y) continue
+          seen++
+          if (skyAccess(gridDistanceAt(grid, x, y, z, native), L, FLOOR) < 0.9) black++
+        }
+      }
+      expect(seen, `${name}: hill drawn over it`).toBeGreaterThan(0)
+      expect(black, `${name}: dark places on the open hill, of ${seen}`).toBe(0)
+      const deep = hasChamber(c) ? chamberCentreS(c) : c.length * 0.5
+      toWorld(c, deep, centreline(c, deep), w)
+      const floor = ground.heightAt(w.x, w.z)
+      expect(skyAccess(gridDistanceAt(grid, w.x, floor, w.z, floor), L, FLOOR), `${name}: its floor`).toBeLessThan(0.5)
+    }
+  }, 60_000)
+})
+
+describe('the ground inside a spring outlet', () => {
+  // An outlet is cut tighter than other caves, so its ground climbs the foot of the walls: a rule that
+  // knew the floor only by its height would leave lit patches in the dark at the back.
+  it('is dark wherever the tunnel is, up the walls as well as on the floor', () => {
+    const data = world('alpine', 3), ground = new HeightSampler(data), w = { x: 0, z: 0 }, rock = { value: 0, skin: 0 }
+    const outlets = (data.caverns ?? []).filter(isSpringOutlet)
+    expect(outlets.length, 'spring outlets in this world').toBeGreaterThan(0)
+    for (const c of outlets) {
+      const grid = buildAccessGrid(data, c)
+      let seen = 0, climbing = 0, lit = 0
+      for (let t = grid.t0; t < grid.t0 + grid.nt; t += 0.5) {
+        for (let s = grid.s0; s < grid.s0 + grid.ns; s += 0.5) {
+          toWorld(c, s, t, w)
+          const y = ground.heightAt(w.x, w.z), hill = cavernRoofAt(data, c, w.x, w.z)
+          // Ground under the hill, with the tunnel's air over it, further in than daylight reaches.
+          if (y + ROOF_SKIN > hill || rockField(c, s, t, y + 0.3, hill, rock).value > 0) continue
+          if (skyAccess(gridDistanceAt(grid, w.x, y, w.z), L, FLOOR) > 0.5) continue
+          seen++
+          if (y > floorAt(c, s) + c.tunnelHeight * 0.5) climbing++
+          if (skyAccess(gridDistanceAt(grid, w.x, y, w.z, y), L, FLOOR) > 0.5) lit++
+        }
+      }
+      expect(seen, 'ground deep inside').toBeGreaterThan(0)
+      expect(climbing, 'ground up the walls').toBeGreaterThan(0)
+      expect(lit, `lit places deep inside, of ${seen}`).toBe(0)
+    }
+  }, 60_000)
 })
 
 /** The fragment shader a material is really drawn with under one sky light. */

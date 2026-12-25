@@ -22,8 +22,8 @@
  * beds alternate with thin ones, and each knob is turned off its fall line by its own amount.
  *
  * The shell is built on the cliff shell's grid (buttress.ts buildShell), so it shares the material,
- * the pipeline, the levels of detail and the contact table. Every Alpine world with lakes
- * throughout (revision 2 and later, bands.ts) gets it, a saved or shared one too: there is no
+ * the pipeline, the levels of detail and the contact table. Every Alpine world with outcrops
+ * (revision 1 and later, bands.ts) gets it, a saved or shared one too: there is no
  * setting and no old seat (the owner, 24 December 2026, #1054: better terrain reaches every
  * world). Where a wall took the anchor it stays a wall.
  */
