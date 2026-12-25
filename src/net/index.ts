@@ -123,7 +123,7 @@ import { nearestImage, wrapCoord, wrapDelta, wrapDistance } from '../../shared/w
 import { flatDistXZ, HUMAN_CLEAR_RADIUS, resolveMaterializationSpot, type MaterializationOccupant, type MaterializationSurface } from '../world/terrain/spawn'
 import { setWaterClock, waterTime } from '../world/water/seaWaves'
 import { RaceBridge, type RaceBots, type RacePresentation } from './races'
-import { RemoteArrivals } from './arrivals'
+import { RemoteArrivals, bodyWait } from './arrivals'
 import { TintTransition, type TintPair } from '../vehicles/tints'
 import { onRescue } from '../core/rescueLog'
 import { helloCreatorField } from '../core/creatorKey'
@@ -378,6 +378,8 @@ export class NetClient implements System {
   private assignedRoom: string | null = null
   /** Public room that just refused us as full, so the next assign skips it. */
   private refusedRoom: string | null = null
+  /** The room the chat log and this screen's mutes belong to, as it named itself. */
+  private chatRoom: string | null = null
   private overflowRetries = 0
   private busyRetries = 0
   private helloSent = false
@@ -1456,6 +1458,7 @@ export class NetClient implements System {
         if (!bodyAlive(this.ctx.game.world, r.vehicle)) {
           r.releasePose()
           this.remotes.delete(id)
+          this.dropChange(id)
           this.struck?.delete(id)
           this.hitAt?.delete(id)
           this.botShotAt?.delete(id)
@@ -2665,6 +2668,7 @@ export class NetClient implements System {
     const r = this.remotes.get(id)
     if (!r) return
     this.remotes.delete(id)
+    this.dropChange(id)
     this.struck?.delete(id)
     this.hitAt?.delete(id)
     this.botShotAt?.delete(id)
@@ -2740,7 +2744,22 @@ export class NetClient implements System {
     }
   }
 
-  /** Kind or colours changed: recolour, or rebuild the vehicle if the kind changed. */
+  /**
+   * Remotes whose next vehicle is built but whose body is still on its way, by id (#1092). The
+   * next vehicle is parked here, out of the scene and out of the game's systems, while `remotes`
+   * keeps the one they are seen in: a player has one vehicle in the world at every moment.
+   */
+  private readonly changing = new Map<number, Vehicle>()
+
+  /** Forget a change under way and let its parked vehicle go. Its body arriving later does nothing. */
+  private dropChange(id: number): void {
+    const vehicle = this.changing?.get(id)
+    if (!vehicle) return
+    this.changing.delete(id)
+    if (!this.retainReplica(id, vehicle)) vehicle.dispose()
+  }
+
+  /** Kind or colours changed: recolour, or change the vehicle if the kind or configuration did. */
   private applyProfile(info: PlayerInfo): void {
     const r = this.remotes.get(info.id)
     if (!r) return
@@ -2748,47 +2767,79 @@ export class NetClient implements System {
     r.vehicle.name = info.name
     const extras = r.vehicle as VehicleExtras
     if (r.owned && needsRebuild(extras.kind, info.kind, extras.config, info.vcfg)) {
+      const next = this.changing?.get(info.id) as VehicleExtras | undefined
+      // Already on its way: it takes the colours of the latest profile when it takes over.
+      if (next && !needsRebuild(next.kind, info.kind, next.config, info.vcfg)) return
+      this.dropChange(info.id)
       const t = r.vehicle.body.translation()
-      const q = r.vehicle.body.rotation()
-      r.releasePose()
-      r.disposeEffects()
-      if (isBotId(info.id)) this.ctx.cancelRemoteDeparture?.(r.vehicle)
-      if (this.retainReplica(info.id, r.vehicle)) this.ctx.game.remove(r.vehicle, false)
-      else this.ctx.game.remove(r.vehicle)
       const v = this.makeReplica(info, new THREE.Vector3(t.x, t.y, t.z))
-      v.body.setRotation(q, true)
-      this.ctx.game.add(v)
-      const next = new RemotePlayer(info, v)
-      next.wrapSize = this.wrapSize
-      next.groundAt = this.groundAt
-      if (extras.kind === info.kind) next.clearance = r.clearance
-      if (Number.isFinite(r.delay)) next.delay = r.delay
-      if (Number.isFinite(r.lastPushedAt)) next.lastPushedAt = r.lastPushedAt
-      if (Number.isFinite(r.lastContactAt)) next.lastContactAt = r.lastContactAt
-      if (Number.isFinite(r.lastRamSent)) next.lastRamSent = r.lastRamSent
-      if (typeof r.paused === 'boolean') next.paused = r.paused
-      if (typeof r.responding === 'boolean') next.responding = r.responding
-      next.disposeEffects = this.attachEffects(v)
-      for (const s of [...r.buffer.states].reverse()) next.buffer.push(s, s.t, netSendRate.value, false)
-      next.buffer.copyTimingFrom(r.buffer as never)
-      this.remoteTints?.delete(info.id)
-      this.remotes.set(info.id, next)
-      const [body, accent] = isBotId(info.id) ? botColors(info.id - BOT_ID_BASE) : info.colors
-      ;(v as VehicleExtras).setColors?.(body, accent, info.trim ?? DEFAULT_TRIM)
-      // Still waiting its turn to be shown: the new vehicle waits in its place, unseen.
-      if (this.arrivals?.replace(info.id, v)) return
-      // Its body is still on its way: it waits parked and is revealed once mounted (#1025).
-      if (this.arrivals?.admitForBody(info.id, v, !isBotId(info.id))) return
-      try {
-        this.ctx.onRemoteVehicleChanged?.(v)
-      } catch (err) {
-        // A cosmetic effect must not interrupt profile or subsequent snapshot handling.
-        console.warn('remote arrival effect failed', err)
-      }
+      // Someone still waiting to be shown has no vehicle on screen to keep (arrivals.replace).
+      const body = this.arrivals?.isWaiting(info.id) ? null : bodyWait(v)
+      if (!body) { this.changeVehicle(r, v); return }
+      // They keep the vehicle they are seen in until the new one is whole, as the player's own
+      // switch does. The wait is bounded (vehicles.bodyWait): a body that fails or never answers
+      // hands over to the generated build, whose body then mounts only out of sight.
+      v.isLocal = false
+      v.setParked(true)
+      this.changing.set(info.id, v)
+      void body.then(() => {
+        if (this.changing.get(info.id) !== v) return
+        const now = this.remotes.get(info.id)
+        // Gone from the physics world: the next step forgets this remote (fixedUpdate).
+        if (!now || !bodyAlive(this.ctx.game.world, now.vehicle)) { this.dropChange(info.id); return }
+        this.changing.delete(info.id)
+        const at = now.vehicle.body.translation()
+        const place = new THREE.Vector3(at.x, at.y, at.z)
+        v.setParked(false)
+        v.teleport(place, 0)
+        v.snapPose(place, new THREE.Quaternion().copy(now.vehicle.body.rotation()))
+        this.changeVehicle(now, v)
+      })
       return
     }
+    // The vehicle they are seen in is the one announced: any change under way was taken back.
+    this.dropChange(info.id)
     // One profile per change; each client eases to it on its own, so a Randomize costs the room one message.
     if (!isBotId(info.id)) this.tintRemote(info.id, extras, info.colors, info.trim ?? DEFAULT_TRIM)
+  }
+
+  /** Put remote `r` in vehicle `v`, where its present one is, and retire that one. */
+  private changeVehicle(r: RemotePlayer, v: Vehicle): void {
+    const info = r.info
+    const extras = r.vehicle as VehicleExtras
+    const q = r.vehicle.body.rotation()
+    r.releasePose()
+    r.disposeEffects()
+    if (isBotId(info.id)) this.ctx.cancelRemoteDeparture?.(r.vehicle)
+    if (this.retainReplica(info.id, r.vehicle)) this.ctx.game.remove(r.vehicle, false)
+    else this.ctx.game.remove(r.vehicle)
+    v.body.setRotation(q, true)
+    this.ctx.game.add(v)
+    const next = new RemotePlayer(info, v)
+    next.wrapSize = this.wrapSize
+    next.groundAt = this.groundAt
+    if (extras.kind === info.kind) next.clearance = r.clearance
+    if (Number.isFinite(r.delay)) next.delay = r.delay
+    if (Number.isFinite(r.lastPushedAt)) next.lastPushedAt = r.lastPushedAt
+    if (Number.isFinite(r.lastContactAt)) next.lastContactAt = r.lastContactAt
+    if (Number.isFinite(r.lastRamSent)) next.lastRamSent = r.lastRamSent
+    if (typeof r.paused === 'boolean') next.paused = r.paused
+    if (typeof r.responding === 'boolean') next.responding = r.responding
+    next.disposeEffects = this.attachEffects(v)
+    for (const s of [...r.buffer.states].reverse()) next.buffer.push(s, s.t, netSendRate.value, false)
+    next.buffer.copyTimingFrom(r.buffer as never)
+    this.remoteTints?.delete(info.id)
+    this.remotes.set(info.id, next)
+    const [body, accent] = isBotId(info.id) ? botColors(info.id - BOT_ID_BASE) : info.colors
+    ;(v as VehicleExtras).setColors?.(body, accent, info.trim ?? DEFAULT_TRIM)
+    // Still waiting its turn to be shown: the new vehicle waits in its place, unseen.
+    if (this.arrivals?.replace(info.id, v)) return
+    try {
+      this.ctx.onRemoteVehicleChanged?.(v)
+    } catch (err) {
+      // A cosmetic effect must not interrupt profile or subsequent snapshot handling.
+      console.warn('remote arrival effect failed', err)
+    }
   }
 
   /** True on the rebuild that brings a different world (see core/worldEntry.ts). */
@@ -3076,6 +3127,9 @@ export class NetClient implements System {
           this.assignedRoom = msg.room
           if (isDefaultRoom(this.ctx.room)) this.saveAssignedSeat(canonicalRoom(this.ctx.room), msg.room)
         }
+        // Another world, or another copy of a full one: ids mean other people there.
+        if (this.chatRoom !== null && this.chatRoom !== msg.room) this.chat.newRoom()
+        this.chatRoom = msg.room
         this.id = msg.id
         this.slot = msg.slot
         // The vehicle's own fall and underground rescue puts it back at this slot.
@@ -3228,6 +3282,9 @@ export class NetClient implements System {
         break
       case 'portal':
         if (msg.from !== this.id && this.players.has(msg.from)) this.portals?.applyRemote(msg.from, msg.portal)
+        break
+      case 'portal-refused':
+        this.portals?.refused(msg.slot, msg.p, msg.held)
         break
       case 'unhook':
         // The player our cord (or our bot's) is tied to asked to be let go. The room checked it.

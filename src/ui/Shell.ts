@@ -24,6 +24,7 @@ import { DEFAULT_ROOM, isDefaultRoom, roomFromQuery } from '../core/roomAddress'
 import { canonicalNameSeed, canonicalSeed, isNamedWorldRoom, publicRoomFor } from '../core/publicWorlds'
 import { modeChoices, modeName } from './modeAvailability'
 import { GEAR_LABELS, type GearRack, type GearId } from '../gear/Gear'
+import { persistGatewayGun } from '../gear/portal/preference'
 import { GearSelector, type GearSource } from './gear/GearSelector'
 import { tagModeFor } from './tagStick'
 import { postTier } from '../fx/post/gate'
@@ -86,7 +87,7 @@ import { Inspector } from './inspector/Inspector'
 import { buggyForwardHeld, FocusHud, omegaRideDriveTelemetry } from './inspector/FocusHud'
 import { bindSwitch, switchWord } from './inspector/switch'
 import { RaceHud, type RaceRole } from './RaceHud'
-import { DEFAULT_TRIM, MAX_NAME_LENGTH, MODE_KOTH, type RaceState } from '../../shared/protocol'
+import { DEFAULT_TRIM, isBotId, MAX_NAME_LENGTH, MODE_KOTH, type RaceState } from '../../shared/protocol'
 import { diagnostics, interfaceMode } from './inspector/params'
 import { confirmedMapAdmin, mapNorthUp, mapVisible as showMinimap } from './minimapLayers'
 import { effectiveMapShow } from '../../shared/mapParams'
@@ -702,6 +703,7 @@ export class Shell implements System {
       leave: () => this.playerPanel.leave(),
       openId: () => this.playerPanel?.openId ?? null,
     })
+    this.abort.signal.addEventListener('abort', persistGatewayGun(), { once: true })
     this.touch = new TouchControls(game.input); this.element.classList.toggle('has-touch', this.touch.available)
     // TAG reads the gear in hand: Plasma Tag streams while held, other gear sends on the lift,
     // and Cancel drops a charge or carry the way the in-play guide does (src/ui/tagStick.ts).
@@ -1919,6 +1921,7 @@ export class Shell implements System {
     if (this.dropping) return
     this.stopAttract()
     if (this.started) {
+      if (this.returnIsGone) { this.tapWorld(currentPlanet().id); return }
       if (this.leftWorld && descend && this.galaxy?.live && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
         void this.descent(galaxyId)
       } else this.closeMenu()
@@ -2019,6 +2022,15 @@ export class Shell implements System {
   /** True from a drop's tap until the player is on the ground. */
   private dropping = false
   private leftWorld = false
+  /**
+   * The player-made public planet this player was the last to leave. The room service retires it then, so
+   * there is nothing to return to: the lobby offers the standing planet of that kind instead (#974).
+   */
+  private retiredRoom?: string
+  private get returnIsGone(): boolean {
+    return this.leftWorld && this.retiredRoom !== undefined && this.sessionNet()?.room === this.retiredRoom
+      && this.canSwitchPublicPlanet(currentPlanet().id)
+  }
   /** True while a descent into a world or an ascent out of one is running. */
   get transitioning(): boolean { return this.dropping || this.savedEntering }
   /** A saved world is being entered (enterSavedWorld): it opens in a private room of its own. */
@@ -2030,6 +2042,8 @@ export class Shell implements System {
     this.closeAbout()
     this.lobbyAddress?.showLobby()
     if (this.exitAsking) this.setExitAsking(false)
+    const enter = this.element.querySelector<HTMLButtonElement>('.shell-play')
+    if (enter) enter.textContent = this.returnIsGone ? 'Enter World ›' : 'Return to Game ›'
     this.menuVisible = true; this.overlay.hidden = false; this.overlay.inert = false; if (this.galaxy) this.galaxy.enabled = true
     setNativeGameState(false, 'none')
     this.releaseCursor()
@@ -2434,6 +2448,7 @@ export class Shell implements System {
     // transition ends by putting the menu where it belongs.
     if (!this.started || this.dropping) return
     this.lobbySpotlight?.close(false)
+    if (this.returnIsGone) { this.tapWorld(currentPlanet().id); return }
     if (this.leftWorld) { void this.enterWithoutFlight(undefined, false, { arrivalCue: false }); return }
     recordInvitedPlay()
     // A welcome may have replaced the proposed recipe. Only replace the previous
@@ -2676,7 +2691,10 @@ export class Shell implements System {
       this.leftWorld = true
       clearMushroomTrips()
       this.onLeaveWorld?.()
-      this.sessionNet()?.leaveWorld()
+      const net = this.sessionNet()
+      // Bots do not keep a planet: with no other person here, leaving retires one a player made.
+      this.retiredRoom = net && createdPublicRoom(net.room) && [...net.players.keys()].every(id => id === net.id || isBotId(id)) ? net.room : undefined
+      net?.leaveWorld()
       void this.ascent()
     }
     else this.element.querySelector<HTMLButtonElement>(this.userPaused ? '.pause-exit' : '.exit-world')?.focus({ preventScroll: true })

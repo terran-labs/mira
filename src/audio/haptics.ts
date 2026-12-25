@@ -12,17 +12,22 @@ export const vibrateStrength = defineParam({ id: 'audio.vibrateStrength', label:
 
 /** Shortest and longest pulse at strength 1, ms. Short enough to read as a thump, never a buzz. */
 export const HAPTIC_MS = [12, 55] as const
-/** At most one pulse in this many ms, so a bouncing landing is felt once. */
+/** At most one pulse in this many ms, so a bouncing landing is felt once, unless the next blow is clearly the harder. */
 export const HAPTIC_GAP_MS = 220
+/** How much stronger, of 1, a blow must be to be felt so soon after another: a light touchdown must not hide the plunge behind it. */
+export const HAPTIC_HARDER = .25
 /** A landing softer than this (m/s of impact) is not felt; one at or above the second is a full pulse. */
 export const HAPTIC_LANDING = [5, 16] as const
 /** The same for going into water or lava, which gives way: the same speed is felt less than on the ground. */
 export const HAPTIC_WATER = [5, 22] as const
-/** Back in the water within this many ms is the same crossing, so a row of skips is felt once. */
+/** Back in the water within this many ms is the same crossing, so a row of skips is felt once, and again only by a clearly harder one. */
 export const HAPTIC_SKIP_MS = 1000
 
 let lastPulse = -Infinity
+let lastStrength = 0
 let lastWet = -Infinity
+/** The hardest entry of this crossing. */
+let crossing = 0
 
 const between = (speed: number, [soft, hard]: readonly [number, number]) => Number.isFinite(speed) ? Math.max(0, Math.min(1, (speed - soft) / (hard - soft))) : 0
 
@@ -35,25 +40,27 @@ export function landingFeel(impact: number): number { return between(impact, HAP
  * creeping into a pond is as gentle as a buggy.
  */
 export function feelWater(speed: number, nowMs: number = performance.now()): boolean {
-  const dry = nowMs - lastWet
+  const strength = between(speed, HAPTIC_WATER), again = nowMs - lastWet < HAPTIC_SKIP_MS
   lastWet = nowMs
-  return dry >= HAPTIC_SKIP_MS && hapticPulse(between(speed, HAPTIC_WATER), nowMs)
+  if (again && strength < crossing + HAPTIC_HARDER) return false
+  crossing = strength
+  return hapticPulse(strength, nowMs)
 }
 
 /**
  * Vibrate once, `strength` 0..1. Returns whether a pulse was asked for. Silent on a device without
- * the API, with the setting off, with the page hidden, or within HAPTIC_GAP_MS of the last pulse.
+ * the API, with the setting off, with the page hidden, or within HAPTIC_GAP_MS of a pulse about as strong.
  */
 export function hapticPulse(strength: number, nowMs: number = performance.now()): boolean {
   if (!(strength > 0) || !vibrateOnImpact.value) return false
   const nav = typeof navigator === 'undefined' ? undefined : navigator
   if (!nav || typeof nav.vibrate !== 'function') return false
   if (typeof document !== 'undefined' && document.hidden) return false
-  if (nowMs - lastPulse < HAPTIC_GAP_MS) return false
-  lastPulse = nowMs
+  if (nowMs - lastPulse < HAPTIC_GAP_MS && strength < lastStrength + HAPTIC_HARDER) return false
+  lastPulse = nowMs; lastStrength = Math.min(1, strength)
   try { nav.vibrate(Math.round((HAPTIC_MS[0] + (HAPTIC_MS[1] - HAPTIC_MS[0]) * Math.min(1, strength)) * vibrateStrength.value)) } catch { return false }
   return true
 }
 
 /** For tests: forget the last pulse and the last time in the water. */
-export function resetHaptics(): void { lastPulse = lastWet = -Infinity }
+export function resetHaptics(): void { lastPulse = lastWet = -Infinity; lastStrength = crossing = 0 }
