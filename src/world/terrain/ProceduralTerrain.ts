@@ -107,6 +107,8 @@ import { TerrainOutcroppings } from './TerrainOutcroppings'
 import { DEFAULT_OUTCROP_RECIPES } from './outcropRecipes'
 import { GlacialFlora } from './glacialFlora/GlacialFlora'
 import { glacialFootprint } from './glacialFlora/plantFootprints'
+import { fireFootprint } from './fireFlora/plantFootprints'
+import { FIRE_BANK_MARGIN, fireSites } from './fireFlora/layout'
 import { MarsPebbles } from './MarsPebbles'
 import { Trees, forEachTreeSolidNear, type TreeSolid } from './trees'
 import type { createFireFlora } from './fireFlora/FireFlora'
@@ -118,6 +120,7 @@ import { coniferDeepCrowns } from './conifers/coniferForest'
 const CONIFER_PREP_WAIT_MS = 2500
 import { createCast, hasCast, type CastHandle } from '../creatures/cast'
 import { leadsMoveBears } from '../creatures/glacialFauna/habitat'
+import type { WorldPlant } from '../creatures/plantClearance'
 import { hasGlacialBasin } from './worldTraits'
 import { forestOccupancy } from './forest'
 import { SceneryOccupancy } from './sceneryOccupancy'
@@ -306,14 +309,31 @@ export class ProceduralTerrain implements Terrain {
   /**
    * The leads were planned again under a world that stands: the sea moved, or the host changed how many there are. Where that
    * reaches a shore of the polar bears, the animals are made again behind the veil, as for somebody who joins now. The seals
-   * and penguins find new places by themselves (iceFauna/index.ts).
+   * and penguins find new places by themselves (iceFauna/index.ts). Changes made while the veil is up are run one after the
+   * other under it, so each asks again: the first makes the animals for the leads of that moment, and the rest find it done.
    */
   private replanBears(): void {
-    const shores = this.fauna?.glacial?.plans.shores, data = this.data
-    if (!shores || this.faunaData !== data || !leadsMoveBears(shores, this.faunaLeads, this.leads.plan)) return
-    const apply = () => { if (!this.disposed && this.data === data) this.refreshFauna() }
+    const data = this.data
+    const moved = () => {
+      const shores = this.fauna?.glacial?.plans.shores
+      return !this.disposed && !!shores && this.data === data && this.faunaData === data && leadsMoveBears(shores, this.faunaLeads, this.leads.plan)
+    }
+    if (!moved()) return
+    const apply = () => { if (moved()) this.refreshFauna() }
     if (this.game.quality) this.game.quality.preparePostChange('Moving the bears to solid ice', apply)
     else apply()
+  }
+
+  /** The still water level the marsh plants are planted by: each lake's own, NaN in lava and ice.
+   * Whatever sits on those plants plans with this too, or it plans for plants that never grew. */
+  private readonly plantWaterAt = (x: number, z: number): number => {
+    const body = this.liquidBodyAt(x, z)
+    return body?.liquid === 'lava' || body?.frozen ? NaN : this.restSurface
+  }
+
+  /** Fire's plants as every client plans them: a wider plant-free margin somebody sets for themselves moves no animal. */
+  private firePlants(): WorldPlant[] {
+    return fireSites(this.sampler, (x, z) => this.liquidLevelAt(x, z), this.volcanics.banks.current, FIRE_BANK_MARGIN).map(fireFootprint)
   }
 
   private refreshFauna(): void {
@@ -344,8 +364,10 @@ export class ProceduralTerrain implements Terrain {
       liquidHeightAt: (x, z) => this.liquidHeightAt(x, z),
       clear: this.faunaClear,
       lakeHabitat: this.lakeFloor?.habitat(),
-      plants: this.glacialFlora.plan.map(glacialFootprint),
+      grove: { waterAt: this.plantWaterAt, grottos: this.grottos.layout() },
+      plants: this.data.settings.look === 0 ? this.firePlants() : this.glacialFlora.plan.map(glacialFootprint),
       leads: this.leads.plan,
+      look: this.look,
       drawnGround: {
         heightAt: (x, z) => this.renderHeightAt(x, z),
         patchAt: (x, z, radius, out) => updateGroundPatch(this.clip?.field, this.data.cell, x, z, radius, out),
@@ -461,10 +483,7 @@ export class ProceduralTerrain implements Terrain {
     const isFloraActive = () => !game.isPreEntry?.() && (!isCoveredIdle() || isEntryWarming())
     const ensureStarBlooms = () => {
       if (this.starBlooms !== undefined || !isFloraActive()) return
-      this.starBlooms = createStarBlooms(game.scene, this.sampler, (x, z) => {
-        const body = this.liquidBodyAt(x, z)
-        return body?.liquid === 'lava' || body?.frozen ? NaN : this.restSurface
-      }, this.grottos.layout())
+      this.starBlooms = createStarBlooms(game.scene, this.sampler, this.plantWaterAt, this.grottos.layout())
     }
     const prefetchFireFlora = (): Promise<typeof import('./fireFlora/FireFlora') | undefined> | undefined => {
       if (this.data.settings.look !== 0 || !isFloraActive()) return undefined
@@ -674,10 +693,7 @@ export class ProceduralTerrain implements Terrain {
     this.grottos = game.add(new Grottos(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null, true), 'Grottos')
     this.mireFlora = game.add(new MireFlora(game.scene, this.sampler, game.camera,
       isFloraActive, () => this.grottos.layout(),
-      (x, z) => {
-        const body = this.liquidBodyAt(x, z)
-        return body?.liquid === 'lava' || body?.frozen ? NaN : this.restSurface
-      }, (x, z) => this.liquidHeightAt(x, z), () => this.sunDirScratch.y, game.world), 'Mire flora')
+      this.plantWaterAt, (x, z) => this.liquidHeightAt(x, z), () => this.sunDirScratch.y, game.world), 'Mire flora')
     this.biomeFlora = game.add(new BiomeFloraSystem(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null), 'Biome flora')
     this.biomeFlora.setRenderer(() => game.renderer)
     this.marsRocks = game.add(new MarsRocks(game.scene, game.world, this.sampler, game.camera, true), 'Mars basalt rocks')

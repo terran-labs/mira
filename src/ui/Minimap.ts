@@ -480,6 +480,9 @@ export class Minimap {
   // A seal lounging on the ice, seen from the side: round head lifted, plump body, hind flippers (#863).
   private readonly seal = typeof Path2D === 'undefined' ? null : new Path2D(
     'M6.6 -2.4 A2.2 2 0 1 0 2.8 -1.2 Q1 -.4 -1.8 0 Q-5 .6 -6.4 2 L-8.4 1 L-7.8 3 L-8.6 4.6 L-6.2 3.6 Q-2 4.8 2.8 3.6 Q5.6 2.6 6.2 .2 Q7.2 -.8 6.6 -2.4Z')
+  // A capybara standing, seen from the side: blunt square muzzle, small ear, barrel body, short legs (#863).
+  private readonly capybara = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M-7.6 -.6 Q-7 -3.2 -3 -3.4 L3 -3.6 L3.6 -4.8 L4.8 -4.6 L5 -3.6 Q7.8 -3.4 8.2 -1.6 L8.2 .4 Q7 1.6 5 1.6 L4.6 5 L3 5 L2.8 2.6 L-3.2 2.8 L-3.4 5 L-5 5 L-5.4 2.6 Q-7.8 2 -7.6 -.6Z')
   // Yeti (#1012): a tall shaggy head, a tuft on the crown and at each cheek, round a bare face.
   private readonly yetiHead = typeof Path2D === 'undefined' ? null : new Path2D(
     'M0 -8.2 Q1.2 -6.9 2.6 -6.6 Q5.6 -5.6 5.9 -2.2 Q7.6 -.4 6.2 1.6 Q6.6 4.2 4.2 5.4 Q2.4 7.4 0 7.0 ' +
@@ -1440,6 +1443,19 @@ export class Minimap {
         ctx.fill(this.yetiHead)
         ctx.fillStyle = '#56657a'
         ctx.fill(this.yetiFace)
+      }
+      ctx.restore()
+      return
+    }
+    if (kind === 'capybara') {
+      if (this.capybara) {
+        const scale = .9 * m
+        ctx.scale(scale, scale)
+        ctx.strokeStyle = 'rgba(34, 22, 12, .86)'
+        ctx.lineWidth = 2.2
+        ctx.stroke(this.capybara)
+        ctx.fillStyle = '#d9b48a'
+        ctx.fill(this.capybara)
       }
       ctx.restore()
       return

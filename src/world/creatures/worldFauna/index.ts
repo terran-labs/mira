@@ -21,6 +21,7 @@ import {
 import { CreatureShieldVisual } from '../shieldVisual'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import type { TerrainData } from '../../terrain/generate'
+import type { TerrainMaterial } from '../../terrain/material'
 import type { HeightSampler } from '../../terrain/sampler'
 import type { LeadPlan } from '../../terrain/seaLeads'
 import type { WorldPlant } from '../plantClearance'
@@ -39,6 +40,7 @@ import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../../distu
 import { muleDeer, type DeerLook } from './deer'
 import { SIERRA_DEER_FAMILY, homeIn, identityFaunaFrame, multiLakeFaunaFrame, padKeepOut, type FaunaFrame } from './species'
 import { worldFaunaCover } from './cover'
+import type { Arrival } from '../arrival'
 import type { Whereabouts } from '../meet'
 import { GLACIAL_RESIDENTS_RECIPE } from '../glacialFauna'
 export { worldFaunaCover } from './cover'
@@ -243,10 +245,16 @@ export interface WorldFaunaContext {
   clear?: (x: number, z: number, radius: number) => boolean
   /** Optional beaver lodge, dam, and sunken-log anchors placed by lake-floor scenery. */
   lakeHabitat?: FreshwaterHabitatAnchors
+  /** The first view of the world, for a family that could live in it (#863). `createCast` sets it. */
+  arrival?: Arrival
+  /** What the marsh grove is planted by, for animals that live on its plants (mireFauna). */
+  grove?: { waterAt: Ground; grottos: readonly { x: number; z: number }[] }
   /** All planned plants before any client chooses what to draw. */
   plants?: readonly WorldPlant[]
   /** The open leads in a frozen sea (#892), planned before the animals. */
   leads?: LeadPlan | null
+  /** The terrain's own look, for what an animal builds out of the ground. Labs and tests have none. */
+  look?: TerrainMaterial
   /** Small ground effects can follow the visible triangles instead of the collider. */
   drawnGround?: {
     heightAt: Ground

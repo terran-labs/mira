@@ -12,10 +12,14 @@
  */
 import { wrapDelta } from '../../../shared/wrap'
 import type { TerrainData } from '../terrain/generate'
+import { Arrival } from './arrival'
+import { DRYLANDS_CAST } from './drylandFauna'
 import { GLACIAL_RESIDENTS_RECIPE, type GlacialResidentsHandle } from './glacialFauna'
-import { ALPINE_FAUNA_RECIPE, type WorldFaunaContext, type WorldFaunaHandle } from './worldFauna'
 import { ICE_FAMILY } from './iceFauna'
 import type { Whereabouts } from './meet'
+import { MIRE_CAST } from './mireFauna'
+import { VOLCANIC_CAST } from './volcanicFauna'
+import { ALPINE_FAUNA_RECIPE, type WorldFaunaContext, type WorldFaunaHandle } from './worldFauna'
 
 export interface CastMember {
   update(seconds: number): void
@@ -28,11 +32,15 @@ export interface CastFamily {
   readonly id: string
   matches(data: Pick<TerrainData, 'settings'>): boolean
   create(ctx: WorldFaunaContext): CastMember
+  /** For a family that can live in sight of the start (arrival.ts): the length or height of its largest animal, metres. */
+  readonly arrival?: number
 }
 
 /** Every family, in mount order. A new family adds its import above and one entry here. The ice animals come after the Yeti
  * and the bears, whose homes they keep off. */
-export const CAST: readonly CastFamily[] = [ALPINE_FAUNA_RECIPE, GLACIAL_RESIDENTS_RECIPE, ICE_FAMILY]
+export const CAST: readonly CastFamily[] = [
+  ALPINE_FAUNA_RECIPE, GLACIAL_RESIDENTS_RECIPE, ICE_FAMILY, VOLCANIC_CAST, DRYLANDS_CAST, MIRE_CAST,
+]
 
 export interface CastHandle extends CastMember {
   /** The mounted families' ids, in mount order, for tools and tests. */
@@ -41,6 +49,8 @@ export interface CastHandle extends CastMember {
   readonly alpine?: WorldFaunaHandle
   /** Glacial's Yeti family and polar bears when they are mounted (#1012), for tools. */
   readonly glacial?: GlacialResidentsHandle
+  /** The first view, and which family lives in it (#863), for tools and tests. */
+  readonly arrival: Arrival
   whereabouts(animal: string, t: number): Whereabouts | undefined
 }
 
@@ -63,27 +73,33 @@ function besideResidents(ctx: WorldFaunaContext, { plans }: GlacialResidentsHand
 /**
  * Mount every family that suits the world. One family failing to build must not cost the world
  * its other animals, so a throw is logged and that family is skipped.
+ *
+ * One of them lives in sight of the start (arrival.ts). Those that could are built first, the largest
+ * animal leading, since it is the one seen best from there. The rest follow in mount order. The Yeti and the
+ * bears come before them all: whoever else lives in Glacial is told what ground is theirs.
  */
 export function createCast(ctx: WorldFaunaContext, cast: readonly CastFamily[] = CAST): CastHandle | undefined {
-  const members: CastMember[] = []
-  const ids: string[] = []
-  let alpine: WorldFaunaHandle | undefined, glacial: GlacialResidentsHandle | undefined, here = ctx
-  for (let i = 0; i < cast.length; i++) {
-    const family = cast[i]
-    if (!family.matches(ctx.data)) continue
+  const suited = cast.filter(family => family.matches(ctx.data))
+  if (!suited.length) return undefined
+  const arrival = ctx.arrival ?? new Arrival(ctx.data, ctx.sampler, ctx.clear)
+  let here: WorldFaunaContext = { ...ctx, arrival }
+  const mounted = new Map<CastFamily, CastMember>()
+  let alpine: WorldFaunaHandle | undefined, glacial: GlacialResidentsHandle | undefined
+  const turn = (family: CastFamily) => family === GLACIAL_RESIDENTS_RECIPE ? 1e9 : family.arrival ?? 0
+  for (const family of suited.slice().sort((a, b) => turn(b) - turn(a))) {
     try {
       const member = family.create(here)
-      members.push(member)
-      ids.push(family.id)
+      mounted.set(family, member)
       if (family === ALPINE_FAUNA_RECIPE) alpine = member as WorldFaunaHandle
-      if (family === GLACIAL_RESIDENTS_RECIPE) here = besideResidents(ctx, glacial = member as GlacialResidentsHandle)
+      if (family === GLACIAL_RESIDENTS_RECIPE) here = besideResidents(here, glacial = member as GlacialResidentsHandle)
     } catch (error) {
       console.error(`[cast] ${family.id} failed to mount`, error)
     }
   }
+  const living = suited.filter(family => mounted.has(family)), ids = living.map(family => family.id), members = living.map(family => mounted.get(family)!)
   if (!members.length) return undefined
   return {
-    ids, alpine, glacial,
+    ids, alpine, glacial, arrival,
     update(seconds) { for (let i = 0; i < members.length; i++) members[i].update(seconds) },
     dispose() { for (let i = 0; i < members.length; i++) members[i].dispose() },
     whereabouts(animal, t) {

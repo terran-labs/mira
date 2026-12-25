@@ -146,7 +146,7 @@ describe('biome banner directory', () => {
       cloneNode: vi.fn(() => outgoing), before: vi.fn(),
     }
     const banner: BiomeBanner = Object.assign(Object.create(BiomeBanner.prototype), {
-      element, facts, story: read(), title: read(), suggestion: read(), newWorld: { focus },
+      element, facts, story: read(), guest: read(), title: read(), suggestion: read(), newWorld: { focus },
       scrollBody: { scrollTop: 0 }, scroller: { scrollTop: 0 }, reducedMotion,
       resetDirectory: vi.fn(), load: vi.fn(), options: { close: vi.fn() },
     })
@@ -219,7 +219,7 @@ describe('biome banner directory', () => {
     vi.stubGlobal('getComputedStyle', () => ({ opacity: '0', getPropertyValue: () => '' }))
     const element = { ...paneSurface('biome-banner'), hidden: true, animate, cloneNode: vi.fn(), before: vi.fn() }
     const banner: BiomeBanner = Object.assign(Object.create(BiomeBanner.prototype), {
-      element, facts: { replaceChildren: vi.fn(), append: vi.fn(), parentElement: { scrollTop: 0 } }, story: read(), title: read(),
+      element, facts: { replaceChildren: vi.fn(), append: vi.fn(), parentElement: { scrollTop: 0 } }, story: read(), guest: read(), title: read(),
       suggestion: read(), newWorld: { focus }, scrollBody: { scrollTop: 0 }, scroller: { scrollTop: 0 }, reducedMotion,
       resetDirectory: vi.fn(), load: vi.fn(), options: { close: vi.fn() },
     })
