@@ -343,14 +343,19 @@ export function standAnimal(animal: Animal): Model {
     shift.add(patch.mesh)
     pose()
   }
+  /** Which of the bodies on the stand a skin belongs to: the nearest its bones hang from. One may ride on another. */
+  function whose(mesh: THREE.SkinnedMesh): THREE.Object3D | undefined {
+    let up: THREE.Object3D | null = mesh.skeleton.bones[0]
+    while (up && !live.bodies.includes(up)) up = up.parent
+    return up ?? undefined
+  }
   /** Widen a box to hold its skin as it is now, and theirs whom the picture holds too, wherever the page has put the stand. */
   function measure(box: THREE.Box3): void {
-    const framed = animal.together ? [animal.body, ...animal.beside ?? []] : [animal.body]
     object.updateMatrixWorld(true)
     const into = object.matrixWorld.clone().invert()
     for (const { node, ours } of live.drawn) {
       const mesh = node as THREE.SkinnedMesh
-      if (!ours || !mesh.isSkinnedMesh || !mesh.visible || !framed.some(name => mesh.name.startsWith(name + ','))) continue
+      if (!ours || !mesh.isSkinnedMesh || !mesh.visible || !animal.together && whose(mesh) !== live.root) continue
       const at = skinPlacer(mesh, into)
       for (let i = 0; i < mesh.geometry.attributes.position.count; i += 3) box.expandByPoint(at(i, corner))
     }
@@ -390,7 +395,7 @@ export function standAnimal(animal: Animal): Model {
   ]
   return {
     object, dry: animal.lives !== 'water', choices,
-    own: node => node.name.startsWith(animal.body + ','),
+    own: node => (node as THREE.SkinnedMesh).isSkinnedMesh && whose(node as THREE.SkinnedMesh) === live.root,
     through(look) {
       for (const { at, lasts } of live.moments) for (let k = 0; k <= 2 * LOOKS; k++) { arrive(at + lasts * k / (2 * LOOKS), 0); look() }
       go(showing)

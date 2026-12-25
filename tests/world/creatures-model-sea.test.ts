@@ -372,7 +372,7 @@ it.each([false, true])('keeps the puffer fins and eyes attached during inflation
   expect(coats).toHaveLength(3)
   coats.forEach((mesh, level) => {
     const at = skinPlacer(mesh, new THREE.Matrix4()), index = mesh.geometry.index!.array
-    const { bones } = mesh.skeleton, { skinIndex } = mesh.geometry.attributes
+    const bones: THREE.Object3D[] = mesh.skeleton.bones, { skinIndex } = mesh.geometry.attributes
     const points = Array.from({length:skinIndex.count}, (_, i) => at(i, new THREE.Vector3()))
     for (const part of pivots) {
       const pivot = part.parent!
