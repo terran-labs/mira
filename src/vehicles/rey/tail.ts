@@ -4,6 +4,10 @@ import type { ReyStopMotion } from './footGait'
 import { reyTailResponse } from './params'
 
 const links = 5
+// Coil from the root along the seat, then up the far side. Directions leave
+// the bind lengths alone, including the much shorter last link.
+const seated = [[0, -.04, 1], [.33, -.03, 1], [.47, .37, 1], [-.13, .9, .72], [-.58, .92, .04]]
+  .map(([x, y, z]) => new T.Vector3(x, y, z).normalize())
 const { clamp } = T.MathUtils
 const rest = new T.CubicBezierCurve3(new T.Vector3(0, -.012, .058), new T.Vector3(0, -.27, .233),
   new T.Vector3(0, -.612, .285), new T.Vector3(0, -.565, .455))
@@ -76,7 +80,7 @@ export class ReyTail {
     }
   }
 
-  update(p: ReyPoseInput, deflection = 0, climbing = false, follow?: ReyStopMotion) {
+  update(p: ReyPoseInput, deflection = 0, climbing = false, follow?: ReyStopMotion, coil = 0) {
     const dt = clamp(p.dt || 0, 0, .1), speed = clamp(p.speed || 0, 0, 30)
     const board = clamp(p.boardBlend || 0, 0, 1), glide = clamp(p.glideBlend || 0, 0, 1)
     const steer = clamp(p.steer || 0, -1, 1), fall = clamp(-(p.verticalSpeed || 0) / 9, 0, 1)
@@ -107,6 +111,14 @@ export class ReyTail {
         sway * (1 - u) + carry * outside * .21 * (1 - u) + (i === 0 ? deflection : 0))
       bone.updateMatrix()
       this.delta.subVectors(bind[i + 1], bind[i])
+      if (coil > 0) {
+        // The pelvis is already tilted. Solve in its moving frame so the
+        // tail remains above the floor as Rey reclines. The tip arrives last.
+        this.direction.copy(seated[i]).transformDirection(this.inverse.copy(this.parent).invert())
+        this.correction.setFromUnitVectors(this.point.copy(this.delta).normalize(), this.direction)
+        bone.quaternion.slerp(this.correction, T.MathUtils.smoothstep(coil, .42 * u, .66 + .34 * u))
+        bone.updateMatrix()
+      }
       if (i >= 2 && p.terrain && !climbing && !board && !p.swimming) {
         this.point.copy(this.delta).applyMatrix4(bone.matrix).applyMatrix4(this.world)
         if (p.terrain(this.point.x, this.point.z, this.pelvis.matrixWorld.elements[13], this.floor)) {

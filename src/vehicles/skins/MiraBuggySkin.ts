@@ -19,6 +19,7 @@ import { headlightCones } from '../effects/cones'
 import { luminousEnergyNode, pickEnergyColor } from '../effects/energyTint'
 import { params } from '../../../shared/params'
 import { buildParts } from '../buggygen/parts'
+import { buggyEntry, type BuggyEntry } from '../buggygen/entry'
 import { attachWaterHalf, waterHalfWeight } from '../../world/water/sideOfSurface'
 import { fadeGlowWithWater } from '../../world/water/glowSight'
 import { applyInlineRideFade } from '../effects/rideVisibility'
@@ -592,6 +593,7 @@ const scratch = {
  */
 export class MiraBuggySkin implements BuggySkin {
   readonly object = new THREE.Group()
+  entry?: BuggyEntry
   readonly ready: Promise<void>
   /** The lamps are emissive faces of the body mesh (see build). */
   readonly ownLamps = true
@@ -754,6 +756,7 @@ export class MiraBuggySkin implements BuggySkin {
     // Transparent canopy glass never casts opaque shadows (matches HoverBody and Tank).
     canopy.name = 'Canopy'
     this.object.add(canopy)
+    this.entry = buggyEntry(canopy)
     this.tyreBatch = new THREE.InstancedMesh(getSharedWheelGeometry(BUGGY_TYRE_SEGMENTS), createWheelMaterial(), 4)
     this.tyreBatch.name = 'Smooth tyres and chrome rings'
     this.tyreBatch.castShadow = this.tyreBatch.receiveShadow = true

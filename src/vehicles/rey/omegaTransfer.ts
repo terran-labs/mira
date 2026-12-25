@@ -23,7 +23,8 @@ type Beat = {
   rightHand: Point
 }
 
-const DURATION = 1.85
+export const TRANSFER_SECONDS = 1.85
+const DURATION = TRANSFER_SECONDS
 const LANDING_SETTLE_SECONDS = .2
 const EXIT_WALK_SECONDS = 1
 const EXIT_JOIN_SECONDS = .32

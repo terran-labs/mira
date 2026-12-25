@@ -1,8 +1,10 @@
 import * as THREE from 'three/webgpu'
+import type { BuggyEntry } from '../buggygen/entry'
 
 /** Angles are radians. Wheel order is front left, front right, rear left, rear right. */
 export interface BuggySkin {
   readonly object: THREE.Group
+  readonly entry?: BuggyEntry
   /** Resolves when geometry is attached; rejects on an asset load failure. */
   readonly ready: Promise<void>
   /** True when the model's own faces are the lamps, so the effects lane skips its lamp blobs. */

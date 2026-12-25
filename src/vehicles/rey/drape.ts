@@ -195,7 +195,7 @@ export class ReyDrape {
     this.tow = source.tow
   }
 
-  update(p: ReyPoseInput, gather = 0, _tailDeflection = 0, follow?: ReyStopMotion): void {
+  update(p: ReyPoseInput, gather = 0, _tailDeflection = 0, follow?: ReyStopMotion, seated = 0): void {
     const dt = bounded(p.dt, 0, 0.1)
     const forward = bounded(p.forwardSpeed, -20, 60)
     const speed = bounded(p.speed, 0, 60)
@@ -234,9 +234,23 @@ export class ReyDrape {
     this.gravity.set(0, -1, 0).applyQuaternion(this.orientation)
     const safeGather = bounded(gather, 0, 1)
     this.writeCape(speed, safeGather, follow)
+    if (seated) this.poolHem(seated)
     this.writeTail()
     this.position.needsUpdate = true
     this.object.geometry.computeVertexNormals()
+  }
+
+  /** Roll the loose cloth behind the hips as they settle. Keep the shoulder
+   * and clasp pinned and bring the two lower corners inside the tub. */
+  private poolHem(amount: number): void {
+    const a = this.position
+    for (let i = 0; i < this.tailStart; i++) {
+      const y = a.getY(i)
+      const tuck = T.MathUtils.smoothstep(.212 - y, 0, .27) * amount
+      const rise = Math.max(0, .072 - y)
+      const fold = amount * rise * rise / (rise + .07)
+      a.setXYZ(i, a.getX(i) * (1 - .13 * tuck), y + fold, a.getZ(i) + .36 * fold)
+    }
   }
 
   private writeCape(speed: number, gather: number, follow?: ReyStopMotion): void {

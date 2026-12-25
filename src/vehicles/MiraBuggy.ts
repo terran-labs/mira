@@ -887,6 +887,9 @@ export class MiraBuggy extends Vehicle {
     return this.skinReady
   }
 
+  /** Only the generated cabin can supply reliable palm and foot contacts. */
+  getEntryPoints() { return this.skinReady ? this.skin?.entry : undefined }
+
   /** Wait for the current real skin to finish attaching. Failed builds follow the normal retry path. */
   async waitForCoveredBody(): Promise<boolean> {
     const skin = this.skin
