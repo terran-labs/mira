@@ -21,8 +21,8 @@
  * read its climb numbers as freezes.
  *
  * Real frame evidence is withheld between steps (governor.sample returns null), so only the
- * replay moves the level. WebGL 2's capability ceiling is Medium: climbs above it are refused,
- * which shows as "reached 2", and is correct.
+ * replay moves the level. WebGL 2 takes no climb at an entry (#932), and its ceiling is Medium: such
+ * a step shows the level it stayed at, which is correct.
  *
  * Every node graph and render pipeline the backend makes is recorded with its material, object,
  * named ancestors and owner (a bot's kind, or the player). Builds while covered are counted apart;
