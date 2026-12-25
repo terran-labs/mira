@@ -1,64 +1,82 @@
-import type * as THREE from 'three/webgpu'
+import * as THREE from 'three/webgpu'
 import { Sculpt, color, joint, mix, sides, smooth, type Coat, type Paint } from '../../worldFauna/sculpt'
+import { strand } from '../../worldFauna/skin'
 
 export function pufferJoints(root: THREE.Group, scale = 1) {
   root.scale.setScalar(scale)
   const body = joint(root, 'body')
   return {
-    body, tail: joint(body, 'tail', -.085, .007),
-    finL: joint(body, 'finL', .014, 0, -.053),
-    finR: joint(body, 'finR', .014, 0, .053),
+    body, belly: joint(body, 'belly', .005, .009), tail: joint(body, 'tail', -.085, .007),
+    finL: joint(body, 'finL', .005, -.003, -.053), finR: joint(body, 'finR', .005, -.003, .053),
+    eyeL: joint(body, 'eyeL', .054, .025, -.040), eyeR: joint(body, 'eyeR', .054, .025, .040),
   }
 }
 
 export type PufferJoints = ReturnType<typeof pufferJoints>
 export type PufferSkin = ReturnType<typeof pufferSkin>
 
-const ivory = color(0xfff0cc), ochre = color(0xf3b33d), lagoon = color(0x386862)
-const kelp = color(0x233940), amber = color(0xe5a334)
+const ivory = color(0xffefc7), honey = color(0xe9a049), umber = color(0x966537)
+const lagoon = color(0x386661), kelp = color(0x193a40), pupil = color(0x0d1926)
 
-const spots: Paint = (p, top, side) => {
-  const back = mix(ochre, lagoon, smooth(top, -.23, .58))
-  const collar = Math.hypot(p.x-.014, p.y)
-  const band = Math.abs(p.x-.054 + p.y*.38)
-  const bars = (1-smooth(band, .002, .011)) * smooth(Math.abs(side), .55, .85)
-  const cheek = mix(back, kelp, bars + 1-smooth(collar, .009, .015))
-  const fleck = Math.sin(243*p.x + 8*top) * Math.cos(231*p.y + Math.abs(p.z)*70)
-  return mix(cheek, ivory, smooth(-top, .31, .66) + smooth(fleck, .55, .91))
+const fan: Paint = (_p, top, side, t) => mix(honey, ivory,
+  .18 + .44*smooth(t,.35,.96) + .25*Math.cos(14*top)*Math.abs(side))
+
+const spots: Paint = (p, top, side, t) => {
+  if (p.x < -.088) return fan(p,top,side,1-t*4)
+  const belly = smooth(-top,.15,.65)
+  const base = mix(umber, lagoon, smooth(top,-.36,.49)).lerp(ivory,belly)
+  const collar = Math.hypot(p.x-.009,p.y+.002)
+  const orbit = Math.hypot(p.x-.054,p.y-.025)
+  const dark = 1-smooth(Math.min(collar,orbit),.016,.026)
+  base.lerp(kelp,dark*smooth(Math.abs(side),.46,.8))
+  const dot = Math.cos(246*p.x + 23*p.y + 2*side) * Math.cos(219*p.y + 179*Math.abs(p.z) + 4*top)
+  return base.lerp(ivory, smooth(dot,.36,.8) * (1-dark*.83) * (1-belly))
 }
 
 export function pufferSkin(ctx: Coat, j: PufferJoints) {
-  const body = new Sculpt(ctx, j.body, 'White spotted puffer')
-  const tail = new Sculpt(ctx, j.tail, 'Rounded caudal fan')
-  const eyes = new Sculpt(ctx, j.body, 'Puffer eyes', true)
-  const skin = { rings: 26, steps: 3, grain: .07 }
+  // Leave the cheeks and the fin roots on the skull. Only the soft belly
+  // fills out, and the same skin narrows to the hinge of the tail.
+  const root = j.body.parent!, V = THREE.Vector3
+  const belly = strand(root, j.body, [
+    { bone: j.belly, at: new V(0,-.025,0), way: new V(-.19,-1,0), soft: .032 },
+  ])
+  const hold = strand(root, belly, [
+    { bone: j.tail, at: j.tail.position, way: new V(-1,0,0), soft: .026 },
+  ])
+  const body = new Sculpt(ctx, j.body, 'White spotted puffer', false, hold)
   body.loft([
-    [-.098,.007,0,.005],[-.085,.007,0,.015,.009],[-.068,.006,0,.024,.018],
-    [-.051,.003,0,.041,.035],[-.027,0,0,.059,.053],[.002,0,0,.068,.062],
-    [.031,0,0,.066,.058],[.055,.001,0,.055,.048],[.074,.001,0,.038,.035],
-    [.089,.004,0,.017,.021],[.095,.005,0,.009,.012],
-  ], spots, skin)
+    [-.151,.007,0,.004,.001],[-.148,.007,0,.02,.002],[-.137,.007,0,.029,.003],
+    [-.119,.007,0,.025,.004],[-.098,.007,0,.014,.006],[-.085,.007,0,.014,.01],
+    [-.069,.008,0,.025,.021],[-.052,.006,0,.044,.04],[-.031,.003,0,.059,.056],
+    [-.008,.001,0,.068,.064],[.017,0,0,.07,.066],[.039,0,0,.065,.061],
+    [.056,.001,0,.055,.051],[.071,.002,0,.04,.039],[.082,.003,0,.024,.028],
+    [.091,.005,0,.012,.017],[.095,.005,0,.007,.012],
+  ], spots, { rings: 23, steps: 2, fixedUp: [0,1,0] })
   for (const s of sides) {
-    eyes.oval([.056,.024,s*.043], [.016,.017,.013], 0xf5b94a, 0, 10)
-    // Stay below Sculpt's 11 mm cutoff even when the mobile oval samples its equator.
-    eyes.oval([.061,.025,s*.05], [.011,.0108,.009], 0x102335, 0, 7)
-    eyes.oval([.065,.03,s*.057], [.003,.003,.002], 0xfcffff, 0, 5)
-    body.oval([.094,.005+s*.004,0], [.006,.004,.01], s > 0 ? amber : ivory, 0, 5)
-    body.loft([[-.052,.007+s*.027,0,.01,.004],[-.057,.007+s*.043,0,.01,.003],
-      [-.067,.007+s*.052,0,.007,.002],[-.072,.007+s*.052,0,.001]],
-    amber, { ...skin, rings: 7, steps: 2 })
+    body.oval([.093,.005+s*.004,0],[.006,.004,.011],s > 0 ? honey : ivory,0,7,'only')
+    body.loft([[-.056,.007+s*.025,0,.01,.004],[-.059,.007+s*.04,0,.009,.003],
+      [-.071,.007+s*.052,0,.008,.002],[-.081,.007+s*.053,0,.001]],
+    fan, { rings: 8, steps: 1, near: true })
   }
-  const fan: Paint = (_p, _top, side, t) => mix(amber, ivory, smooth(t, .65, 1) + .28*Math.abs(side))
-  tail.loft([[.012,0,0,.009,.005],[0,0,0,.014,.008],[-.025,0,0,.017,.004],
-    [-.051,0,0,.029,.003],[-.065,0,0,.019,.002],[-.067,0,0,.004,.001]],
-  fan, { ...skin, rings: 12, steps: 1 })
   function pectoral(pivot: THREE.Group, s: number) {
     const fin = new Sculpt(ctx, pivot, 'Golden pectoral')
-    fin.loft([[0,0,-s*.006,.005,.003],[0,0,s*.006,.009,.004],[-.007,0,s*.019,.016,.003],
-      [-.016,0,s*.029,.013,.002],[-.021,0,s*.032,.004,.001]],
-    fan, { ...skin, axis: [-s,0,0], rings: 10, steps: 1 })
+    fin.loft([[0,0,-s*.006,.005,.003],[0,0,s*.006,.009,.004],[-.006,0,s*.021,.017,.003],
+      [-.016,0,s*.032,.015,.002],[-.026,0,s*.035,.004,.001]],
+    fan, { axis: [-s,0,0], rings: 10, steps: 1 })
     return fin.finish()
   }
-  return { body: body.finish(), tail: tail.finish(), finL: pectoral(j.finL,-1),
-    finR: pectoral(j.finR,1), eyes: eyes.finish() }
+  function eye(pivot: THREE.Group, s: number) {
+    // The pupil, iris and two light rings face along the eye's own axis.
+    const eye = new Sculpt(ctx, pivot, 'Puffer eyes', true)
+    eye.loft([
+      [-.006,0,-s*.009,.005],[-.003,0,-s*.005,.014],[0,0,0,.018],
+      [.004,0,s*.007,.017],[.007,0,s*.011,.014],[.009,0,s*.014,.011],
+      [.010,0,s*.016,.007],[.011,0,s*.017,.002],
+    ], (_p,_top,_side,t) => [kelp,kelp,ivory,lagoon,honey,pupil,pupil,pupil][Math.round(t*7)].clone(),
+    { axis: [-s,0,.62], rings: 12, nearRings: 15, steps: 1 })
+    eye.oval([.011,.006,s*.014],[.0028,.0026,.0024],0xfcffff,0,5,'only')
+    return eye.finish()
+  }
+  return { body: body.finish(), finL: pectoral(j.finL,-1), finR: pectoral(j.finR,1),
+    eyeL: eye(j.eyeL,-1), eyeR: eye(j.eyeR,1) }
 }

@@ -206,12 +206,44 @@ it.each([0,1,2] as const)('keeps reef fish %i closed with a continuous nose to t
 })
 
 it.each([false, true])('keeps the puffer fins and eyes attached during inflation (mobile %s)', mobile => {
-  const ctx = sample(mobile)
-  const joints = pufferJoints(new THREE.Group())
-  const skin = pufferSkin(ctx, joints)
-  for (const part of [joints.finL, joints.finR, joints.tail]) expect(part.parent).toBe(joints.body)
-  check('Puffer', ctx.batch, joints, skin, ['body','tail','finL','finR'], [3000,1200,300])
-  ctx.palette.dispose()
+  const group = new THREE.Group(), root = new THREE.Group()
+  const palette = materials(mobile), batch = new FaunaBatch()
+  group.add(root)
+  const joints = pufferJoints(root)
+  const skin = pufferSkin({ mobile, palette, random: randomStream(1), batch }, joints)
+  batch.build(group, palette.fur, palette.polished, false)
+  // Inflating the belly must leave the eyes round and the four pivots inside the fish.
+  joints.belly.scale.set(1.08,1.3,1.22)
+  group.updateMatrixWorld(true)
+  const pivots = [skin.finL, skin.finR, skin.eyeL, skin.eyeR]
+  const coats = group.children.filter(c => c.name.endsWith(' coat')) as THREE.SkinnedMesh[]
+  expect(coats).toHaveLength(3)
+  coats.forEach((mesh, level) => {
+    const at = skinPlacer(mesh, new THREE.Matrix4()), index = mesh.geometry.index!.array
+    const { bones } = mesh.skeleton, { skinIndex } = mesh.geometry.attributes
+    const points = Array.from({length:skinIndex.count}, (_, i) => at(i, new THREE.Vector3()))
+    for (const part of pivots) {
+      const pivot = part.parent!
+      expect(pivot.parent).toBe(joints.body)
+      const ray = new THREE.Ray(pivot.position, new THREE.Vector3(0,0,Math.sign(pivot.position.z)))
+      const hit = new THREE.Vector3()
+      let inside = false
+      for (let i = 0; i < index.length; i += 3) {
+        const bone = bones[skinIndex.getX(index[i])]
+        if (bone !== joints.body && bone !== joints.belly) continue
+        if (ray.intersectTriangle(points[index[i]],points[index[i+1]],points[index[i+2]],false,hit)) {
+          inside = true
+          break
+        }
+      }
+      expect(inside).toBe(true)
+    }
+    inspect(mesh.geometry)
+    expect(batch.triangles[level]).toBeLessThanOrEqual([3000,1200,300][level])
+  })
+  console.info('Puffer', batch.triangles)
+  batch.dispose()
+  palette.dispose()
 })
 
 it('keeps every garden eel bend anchored at the burrow', () => {
