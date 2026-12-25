@@ -83,7 +83,7 @@ SCRIPT = {'suite': 'nexus-suite.sh', 'capture': 'nexus-capture.sh', 'film': 'nex
 # starts to lower its own quality, which would change what a capture shows. Four already fill the GPU.
 MOST = {'suite': 1, 'capture': 4, 'film': 1, 'run': 4, 'rest': 1, 'cost': 1}
 CORES = {'suite': 5, 'capture': 2, 'film': 3, 'run': 2, 'fast': 2, 'rest': 3, 'cost': 2}
-GIB = {'suite': 3.5, 'capture': 4.6, 'film': 4.6, 'run': 1.5, 'fast': 1.5, 'rest': 4, 'cost': 3.5}
+GIB = {'suite': 3.5, 'capture': 4.6, 'film': 4.6, 'run': 3, 'fast': 3, 'rest': 4, 'cost': 3.5}
 # Measured over the 12 hours to 10:22 on 24 December 2026 (69 suites, 389 captures, 621 runs, 10 films, 11 rests,
 # 5 cost runs): medians 5.7, 1.7, 0.4, 1.3, 2.9 and 8.9 minutes, rounded up. The table before it said 10, 2.5,
 # 1.5, 6, 4 and 12: for the line of 10:20 that day `list` would say 187 minutes with it and 130 with this one.
