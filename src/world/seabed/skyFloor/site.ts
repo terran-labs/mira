@@ -28,6 +28,8 @@ export interface SkyFloorSite {
   depth: number
   /** Highest less lowest bed across the floor, metres. */
   relief: number
+  /** How many of the places sampled across the floor have something standing on the bed (a reef head, a vent, a wreck). 0 is a bare floor. */
+  crowded: number
 }
 
 /** The Tropic look (terrain.look): the whales' world. */
@@ -42,6 +44,13 @@ const DEPTH_WEIGHT = 6
 const STEP = 24
 /** A metre of relief costs as much as this many metres of distance from the home island. */
 const RELIEF_WEIGHT = 120
+/**
+ * A sampled place with something standing on it costs as much as this many metres of distance.
+ * A cost, not a bar: on archipelago seed 3 no disc of the plain this wide is wholly bare
+ * (measured 24 December 2026), and a floor with a reef head at its edge is still a floor. A cave
+ * bore or inland water under any part of it is a bar.
+ */
+const CROWD_WEIGHT = 400
 
 const RING_POINTS = 12
 
@@ -67,7 +76,7 @@ export function findSkyFloorSite(data: TerrainData, sea: number, reach: number, 
       const y = sampler.heightAt(x, z)
       const depth = sea - y
       if (!(depth >= DEPTH_LEAST)) continue
-      let low = y, high = y, clear = true
+      let low = y, high = y, clear = true, crowded = 0
       for (let ring = 1; ring <= 3 && clear; ring++) {
         const r = reach * ring / 3
         for (let k = 0; k < RING_POINTS; k++) {
@@ -77,15 +86,21 @@ export function findSkyFloorSite(data: TerrainData, sea: number, reach: number, 
           if (h < low) low = h
           if (h > high) high = h
           if (sea - h < DEPTH_LEAST || high - low > RELIEF_MOST) { clear = false; break }
-          // Something stands on the bed here, or this is not the open sea.
-          if (open && open.oceanDepthAt(px, pz) < sea - h - 0.75) { clear = false; break }
+          if (open) {
+            const water = open.oceanDepthAt(px, pz)
+            // Not the open sea at all (a cave's bore, inland water): no floor here.
+            if (!(water > 0)) { clear = false; break }
+            // Something stands on the bed here.
+            if (water < sea - h - 0.75) crowded++
+          }
         }
       }
       if (!clear) continue
+      // The centre stone's own place is bare.
       if (open && open.oceanDepthAt(x, z) < depth - 0.75) continue
       const relief = high - low
-      const score = relief * RELIEF_WEIGHT + (depth - DEPTH_LEAST) * DEPTH_WEIGHT + Math.hypot(x, z)
-      if (score < bestScore) { bestScore = score; best = { x, z, y, depth, relief } }
+      const score = relief * RELIEF_WEIGHT + crowded * CROWD_WEIGHT + (depth - DEPTH_LEAST) * DEPTH_WEIGHT + Math.hypot(x, z)
+      if (score < bestScore) { bestScore = score; best = { x, z, y, depth, relief, crowded } }
     }
   }
   return best
