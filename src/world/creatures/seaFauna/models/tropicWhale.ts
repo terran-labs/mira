@@ -139,17 +139,19 @@ export function buildTropicWhale(ctx: Coat, seed = 1089, age: WhaleAge = 'adult'
       ],
     }
   }
-  // The coat's UV channels stay free for future markings.
+  // Body UVs stay zero. The eyes use both channels for reflected light.
   const profile = sections(brow)
   const blink = joint(body.spine[0], 'Lids', eye.x - body.stations[0], eye.y)
   swimBody(ctx, body, profile, skin(random()), [...hands.map(pectoral), ...flukes.map(fluke)], {
     latitude, contour: headSurface(profile), flex: { bone: blink, weight: blinkWeight },
-    detail: [ctx.mobile ? [64, 2, 16] : [64, 3, 20], [32, 1, 9], [12, 1, 5]],
+    // Move triangles from the flat spans of the fins and the dense eye
+    // rings into the tight turn around the forehead and chin.
+    detail: [ctx.mobile ? [72, 2, 13] : [72, 3, 15], [32, 1, 9], [12, 1, 5]],
   })
 
   const forehead = profile.find(row => row[0] === CROWN)!
   const look = whaleFace(ctx, root, body.spine[0], body.stations[0], forehead, offset, blink)
-  const light = whaleLight(ctx.palette.fur, seed, age)
+  const light = whaleLight(ctx.palette.fur, ctx.palette.polished, seed, age)
 
   // Both landmarks follow the skull, including its independent turn and lift.
   const skull = body.spine[0]
@@ -163,8 +165,8 @@ export function buildTropicWhale(ctx: Coat, seed = 1089, age: WhaleAge = 'adult'
       vent.set(CROWN - body.stations[0], forehead[1] + forehead[2], 0).applyMatrix4(skull.matrixWorld)
       return cue
     },
-    pose(seconds: number, visitor?: THREE.Vector3, rise = 0, daylight = liquidDaylight.value, air?: number) {
-      light(seconds, daylight)
+    pose(seconds: number, visitor?: THREE.Vector3, rise = 0, daylight = liquidDaylight.value, air?: number, target?: THREE.Vector3) {
+      light(seconds, daylight, target)
       const up = smooth(rise, 0, 1)
       const beat = strokePhase(seconds, 1 / 7.2, offset)
       const cycle = strokePhase(seconds, 1 / 21.6, offset)

@@ -15,11 +15,13 @@ const crown = color(0x233e56)
 class Surface {
   private points: number[] = []
   private shades: number[] = []
+  private reflections: number[] = []
   private triangles: number[] = []
 
-  point(x: number, y: number, z: number, shade: THREE.Color) {
+  point(x: number, y: number, z: number, shade: THREE.Color, glint = 0, amber = 0) {
     this.points.push(x, y, z)
     this.shades.push(shade.r, shade.g, shade.b)
+    this.reflections.push(glint, amber)
   }
 
   // A single pole, then rings running anticlockwise around local +Z.
@@ -37,7 +39,7 @@ class Surface {
     const g = new THREE.BufferGeometry()
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.points, 3))
     g.setAttribute('color', new THREE.Float32BufferAttribute(this.shades, 3))
-    g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(this.points.length / 3 * 2), 2))
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(this.reflections, 2))
     g.setIndex(this.triangles)
     g.computeVertexNormals()
     return g
@@ -65,11 +67,13 @@ function globe(n: number, phase: number, near: boolean) {
       const iris = mix(umber, honey, gold).lerp(pupil, smooth(angle, .45, .525))
       const white = mix(sclera, ink, .31 + .69 * smooth(angle, .67, .99))
       const shade = angle < .28 ? pupil.clone() : iris.lerp(white, smooth(angle, .56, .705))
-      if (near || n > 7) {
-        const distance = Math.hypot(x + .041, y - .054)
-        shade.lerp(wet, near ? Math.exp(-((distance / .015) ** 2)) : 1 - smooth(distance, .009, .042))
-      }
-      lens.point(x, y, radius * cos(angle), shade)
+      const distance = Math.hypot(x + .041, y - .054)
+      const glint = near ? Math.exp(-((distance / .015) ** 2)) : n > 7 ? 1 - smooth(distance, .009, .042) : 0
+      shade.lerp(wet, glint)
+      // Keep the black pupil. The warm reflection lies low on the iris.
+      const rim = smooth(angle, .25, .34) * (1 - smooth(angle, .45, .54))
+      const amber = rim * (.55 + .45 * ray) * (.65 - .35 * sin(a))
+      lens.point(x, y, radius * cos(angle), shade, glint, amber)
     })
   }
   return lens.mesh()
@@ -104,7 +108,7 @@ export function whaleFace(ctx: Coat, root: THREE.Group, skull: THREE.Group, skul
     const nostril = joint(skull, 'Blowhole', x - skullX, y + height - .013, side * .239)
     nostril.rotation.set(-PI / 2 + side * .093, 0, side * .21)
     batch.add(iris, true, batch.worn ? [] : [
-      globe(mobile ? 36 : 64, phase, true), globe(20, phase, false), globe(7, phase, false),
+      globe(mobile ? 32 : 48, phase, true), globe(20, phase, false), globe(7, phase, false),
     ])
     batch.add(nostril, false, batch.worn ? [] : [vent(mobile ? 16 : 28), vent(10)])
     return { side, frame, iris, nostril }

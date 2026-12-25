@@ -74,6 +74,7 @@ export class WhaleWatch {
   readonly turn = new THREE.Quaternion()
   private readonly angles = new THREE.Euler(0, 0, 0, 'YZX')
   lift = 0
+  runoff = 0
   breath = 0
   clear = true
 
@@ -142,6 +143,9 @@ export class WhaleWatch {
     this.roll = lerp(this.roll, lerp(-.28 * rise, -this.side * .6, attention), slow)
     this.turn.setFromEuler(this.angles.set(this.roll, yaw, this.pitch, 'YZX'))
     this.lift = clamp((this.pitch - .07) / 1.17, 0, 1)
+    // A sheet of water on the emerging cheek breaks into threads over
+    // the first seconds of the hold. Use room time so a pause holds it.
+    this.runoff = rise * (1 - smooth(clock, 20, 32))
     const depth = lerp(lerp(7.4, 1.65, air * (1 - smooth(this.lift, 0, .5))), 7.9, this.lift)
     // The chest follows the long swell while the short waves run up the
     // cheek. Even a deep trough leaves room for the flukes on a full dive.

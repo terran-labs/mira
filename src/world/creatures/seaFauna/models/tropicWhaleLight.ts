@@ -2,7 +2,10 @@
  * seed serve all three shapes. The half of the map on the hands
  * uses distance out from the spine instead of height up the flank. */
 import * as THREE from 'three/webgpu'
-import { positionGeometry, select, smoothstep, texture, uniform, vec2, vec3 } from 'three/tsl'
+import {
+  diffuseColor, mix, normalView, normalWorld, positionGeometry, positionView, positionViewDirection,
+  select, smoothstep, texture, uniform, uv, vec2, vec3,
+} from 'three/tsl'
 import { tropicWhaleGlow, tropicWhaleGlowBreath } from '../../../../../shared/faunaParams'
 import { skipInNormalsPrePass } from '../../../../core/prePassSkip'
 import { deferTextureDispose } from '../../../../core/textureLifecycle'
@@ -81,7 +84,7 @@ export function whaleIntensity(seconds: number, daylight: number, offset: number
 }
 
 /** Attach once to the whale's own coat, before building its batch. */
-export function whaleLight(coat: THREE.MeshStandardNodeMaterial, seed: number, age: WhaleAge) {
+export function whaleLight(coat: THREE.MeshStandardNodeMaterial, gloss: THREE.MeshStandardNodeMaterial, seed: number, age: WhaleAge) {
   const mask = whaleMask(seed, age)
   coat.addEventListener('dispose', () => deferTextureDispose(mask))
   const p = positionGeometry, z = p.z.abs()
@@ -91,9 +94,33 @@ export function whaleLight(coat: THREE.MeshStandardNodeMaterial, seed: number, a
   const ink = texture(mask, vec2(p.x.add(14).div(28), v)).r
   // Rigid eye and vent vertices are in their own local frame, close to z=0.
   const light = uniform(0)
-  coat.emissiveNode = skipInNormalsPrePass(vec3(1, .75, .37).mul(light).mul(ink).mul(smoothstep(.33, .43, z)), vec3(0))
+  const night = uniform(0)
+  const moon = uniform(new THREE.Vector3(0, 1, 0))
+  const direct = normalWorld.dot(moon).clamp()
+  const horizon = normalWorld.y.mul(.5).add(.5)
+  const rim = normalView.dot(positionViewDirection).abs().oneMinus().clamp().pow(3)
+  // Use the posed normal for the long reflections down the wet cheek.
+  // Keep sky fill in the colour of the skin, including the throat folds.
+  const sky = diffuseColor.rgb.mul(vec3(.077, .117, .17))
+    .mul(horizon.add(.44).add(direct.mul(.63)))
+  const stripe = smoothstep(.08, .7, normalView.x.abs()).mul(smoothstep(.7, 1, normalView.x.abs()).oneMinus())
+  const sheen = vec3(.038, .067, .095).mul(rim.add(stripe.mul(.32))).mul(horizon.add(direct))
+  const fill = sky.add(sheen).mul(night).mul(smoothstep(.31, .48, p.length()))
+  // The eye joins the coat at middle distance. Its two reflection masks
+  // follow the iris through that switch and fold under the lid in a blink.
+  const reflected = vec3(.39, .53, .68).mul(uv().x).mul(night).mul(direct.mul(.45).add(.63))
+    .add(vec3(.16, .067, .021).mul(uv().y).mul(light))
+  // Keep the established distant brightness. At arm's length suppress
+  // the last few quantised mask values before they can outline the glow.
+  const point = ink.mul(ink.mul(ink).mul(.88).add(.12)).mul(smoothstep(.012, .12, ink))
+  const radiance = mix(point, ink, smoothstep(10, 36, positionView.length()))
+  const stars = vec3(1, .75, .37).mul(light).mul(radiance).mul(smoothstep(.33, .43, z))
+  gloss.emissiveNode = skipInNormalsPrePass(reflected, vec3(0))
+  coat.emissiveNode = skipInNormalsPrePass(stars.add(reflected).add(fill), vec3(0))
   const offset = randomStream(Math.imul(seed, 0x779b43))()
-  return (seconds: number, daylight: number) => {
+  return (seconds: number, daylight: number, target?: THREE.Vector3) => {
     light.value = whaleIntensity(seconds, daylight, offset)
+    night.value = 1 - smooth(daylight, .08, .65)
+    if (target) moon.value.copy(target)
   }
 }

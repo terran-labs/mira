@@ -33,7 +33,7 @@ export function latitude(angle: number, around: number, x: number, y: number, he
   const step = 2 * PI / around
   const theta = sign > 0 ? angle : 2 * PI - angle
   const near = around >= 48
-  const row = near ? 20 : 10
+  const row = near ? 23 : 10
   const index = Math.round(theta / step)
   const d = index - row
   const latitudeOf = (h: number) => acos(clamp((h - y) / height, -.96, .96))
@@ -41,7 +41,7 @@ export function latitude(angle: number, around: number, x: number, y: number, he
   const span = d < 0 ? jaw : PI - jaw
   const count = d < 0 ? row : around / 2 - row
   const tight = near ? 2 : 1
-  const edge = Math.min((near ? .076 : .045) / height, tight * span / count)
+  const edge = Math.min((near ? .092 : .074) / height, tight * span / count)
   const distance = abs(d) < tight ? edge * .26 * abs(d) : lerp(edge, span, (abs(d) - tight) / (count - tight))
   let target = jaw + Math.sign(d) * distance
 
@@ -54,7 +54,7 @@ export function latitude(angle: number, around: number, x: number, y: number, he
   const dx = x - eye.x
   // Spread the rows over the whole nape. Pulling them into the socket
   // over a single middle span turned the triangles above the eye inside out.
-  const spanToEye = dx < 0 ? eye.x - 5.7 : 2.85
+  const spanToEye = near ? (dx < 0 ? 2.25 : 1.52) : dx < 0 ? eye.x - 5.7 : 2.85
   if (d < -tight && abs(dx) < spanToEye) {
     const arc = opening(dx)
     const lo = -eye.lower * arc, hi = eye.upper * arc
@@ -89,7 +89,7 @@ function socket(p: THREE.Vector3, dx: number, dy: number) {
   const d = abs(dy) - opening(dx) * (dy > 0 ? eye.upper : eye.lower)
   const mound = .077 * bell(dx / .472) * bell((dy - .046) / .257)
   const brow = .037 * bell(dx / .37) * bell((dy - .204 + .43 * dx * dx) / .112)
-  const fold = .018 * bell((d - .06) / .02) * bell(dx / .251)
+  const fold = .024 * bell((d - .065) / .028) * bell(dx / .286)
   const base = abs(p.z) + mound + brow - fold
   const round = eye.radius ** 2 - (p.x - centre.x) ** 2 - (p.y - centre.y) ** 2
   // Past the exposed cap, continue along its tangent. Clamping the
@@ -102,15 +102,15 @@ function socket(p: THREE.Vector3, dx: number, dy: number) {
   const blend = Math.max(0, .062 - abs(rim - base))
   const cheek = Math.max(rim, base) + blend * blend / (.062 * 4)
   const edge = -.027 + .056 * smooth(d, -.018, .014)
+  const lid = .016 * bell((d - .028) / .025) * bell(dx / .198)
   const follow = (1 - smooth(d, .012, .052)) * (1 - smooth(abs(dx), .144, .195))
   const wrinkle = smooth(-dx, .135, .22) * (1 - smooth(-dx, .27, .51))
   const a = dy + .08 + .13 * dx
   const folds = bell(a / .021) + .74 * bell((a + .087) / .025)
-  p.z = Math.sign(p.z) * (lerp(cheek, globe + edge, follow) - .013 * wrinkle * folds)
+  p.z = Math.sign(p.z) * (lerp(cheek, globe + edge, follow) + lid - .018 * wrinkle * folds)
 }
 
-// Five valleys run along fixed meridians, four samples apart near and two
-// apart at middle distance. Cut them into the throat so the ridges between
+// Five valleys run along fixed meridians. Cut them into the throat so the ridges between
 // them follow the original silhouette, even where the chin is narrow.
 function pleat(x: number, top: number) {
   if (top > -.59 || x < -2.7 || x > 13.76) return 0
@@ -137,11 +137,11 @@ export function contour(p: THREE.Vector3, top: number, side: number, level: numb
   const dx = p.x - eye.x, dy = p.y - eye.y
   if (abs(dx) < 1.5 && abs(dy) < 1.15) socket(p, dx, dy)
   const d = p.y - mouth(p.x)
-  const roll = .034 * bell((d + .066) / .065) + .018 * bell((d - .048) / .051)
-  const crease = .019 * bell(d / .019)
+  const roll = .058 * bell((d + .082) / .074) + .033 * bell((d - .067) / .056)
+  const crease = .034 * bell(d / .027)
   const smile = smooth(p.x, 9.25, 9.53) * (1 - smooth(p.x, 13.65, 14))
   const dimple = .025 * bell((p.x - 9.32) / .118) * bell(d / .079)
-  p.z += side * (smile * (roll - (level ? 0 : crease)) - dimple)
+  p.z += side * (smile * (roll - (level === 2 ? 0 : crease)) - dimple)
 }
 
 export function skin(seed: number): Paint {
@@ -165,13 +165,16 @@ export function skin(seed: number): Paint {
     coat.lerp(pearl, (side > 0 ? .36 : .17) * healed * bell((top - .45) / .26) + .045 * trace)
 
     const dx = x - eye.x, dy = y - eye.y
-    if (abs(dx) < .32 && abs(dy) < .27) {
+    if (abs(dx) < .52 && abs(dy) < .32) {
       const d = abs(dy) - opening(dx) * (dy > 0 ? eye.upper : eye.lower)
       const edge = 1 - smooth(abs(dx), .147, .219)
       coat.lerp(rim, edge * (.71 * bell(d / .024) + .21 * bell(dy / .012)))
-      coat.multiplyScalar(1 - .19 * edge * bell((d - .061) / .022))
+      const wrinkles = bell((dy + .08 + .13 * dx) / .026) + .7 * bell((dy + .167 + .13 * dx) / .029)
+      const tail = smooth(-dx, .13, .23) * (1 - smooth(-dx, .28, .51))
+      coat.multiplyScalar(1 - .33 * edge * bell((d - .061) / .024) - .28 * tail * wrinkles)
+      coat.lerp(pearl, .14 * edge * bell((d - .025) / .019))
     }
     const smile = smooth(x, 9.31, 9.56) * (1 - smooth(x, 13.96, 14))
-    return coat.lerp(lip, .82 * smile * bell((p.y - mouth(x)) / .012))
+    return coat.lerp(lip, .56 * smile * bell((p.y - mouth(x)) / .024))
   }
 }

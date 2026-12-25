@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu'
-import { float, materialColor, mix, positionWorld, smoothstep } from 'three/tsl'
+import { float, materialColor, mix, positionGeometry, positionWorld, sin, smoothstep, uniform } from 'three/tsl'
 import { tropicWhaleLength } from '../../../../shared/faunaParams'
 import { nearestImage, wrapDistance } from '../../../../shared/wrap'
 import { skipInNormalsPrePass } from '../../../core/prePassSkip'
@@ -42,13 +42,21 @@ function animal(top: THREE.Group, mobile: boolean, seed: number, index: number) 
   // Opaque skin writes depth before the water on either side. Only
   // reflectance changes at the moving seam. No transparent second skin.
   const height = surfaceOffsetNode(positionWorld).y
-  const wet = smoothstep(.04, .94, height).oneMinus()
-  palette.fur.roughnessNode = skipInNormalsPrePass(mix(float(SEA_SKIN_ROUGHNESS), float(.26), wet), float(1))
-  palette.fur.colorNode = materialColor.rgb.mul(mix(float(1), float(.82), wet))
+  // The rest frame's X axis is nearly vertical during the watch. Water
+  // drains towards the chest, staying in uneven tracks across the cheek.
+  const runoff = uniform(0)
+  const p = positionGeometry
+  const tracks = sin(p.y.mul(36).add(sin(p.y.mul(9).add(p.x.mul(1.6)))).add(p.z.mul(7)))
+  const front = runoff.mul(1.5).sub(p.x.sub(8).mul(.085)).add(tracks.mul(.12))
+  const sheet = smoothstep(.04, .92, front).mul(runoff)
+  const film = sheet.mul(.42).add(.48)
+  const wet = mix(float(1), film, smoothstep(.04, 1.15, height))
+  palette.fur.roughnessNode = skipInNormalsPrePass(mix(float(SEA_SKIN_ROUGHNESS), float(.17), wet), float(1))
+  palette.fur.colorNode = skipInNormalsPrePass(materialColor.rgb.mul(mix(float(1), float(.72), wet)), materialColor.rgb)
   batch.build(top, palette.fur, palette.polished, false)
   root.visible = false
   const voice: WhaleVoice = { ...model.landmarks(), seconds: 0, seed }
-  return { batch, palette, root, model, voice, watch: new WhaleWatch(index), aim: new THREE.Vector3() }
+  return { batch, palette, root, model, voice, runoff, watch: new WhaleWatch(index), aim: new THREE.Vector3() }
 }
 
 export class GreatWhales {
@@ -94,7 +102,7 @@ export class GreatWhales {
         if (d < best || (d === best && guest && v.id < guest.id)) { guest = v; best = d; guide = watch }
       }
     }
-    for (const { root, model, watch, batch, voice, aim } of this.family) {
+    for (const { root, model, watch, batch, voice, aim, runoff } of this.family) {
       const scale = site.scale * (watch.index === 2 ? .25 : 1)
       watch.update(site, size, sea, t, dt, sky, watch === guide ? guest : undefined, vehicles)
       const p = watch.position, pos = root.position
@@ -104,6 +112,7 @@ export class GreatWhales {
       pos.y += lift
       root.visible = watch.clear && distance < 360 * range
       if (root.visible) {
+        runoff.value = watch.runoff
         model.root.position.y = -lift
         model.root.scale.setScalar(scale)
         model.root.quaternion.copy(watch.turn)
@@ -111,11 +120,11 @@ export class GreatWhales {
         aim.copy(watch.look).sub(p)
         aim.y -= lift
         const bend = .39 * watch.lift
-        model.pose(t, aim, bend, 1 - sky.dark, 0)
+        model.pose(t, aim, bend, 1 - sky.dark, 0, sky.target)
         const { vent } = model.landmarks()
         const surface = sea + liquidWaveOffset(SEA_BODY, vent.x, vent.z, site.depth)
         const breath = watch.breath * smooth(vent.y - surface, 0, .22)
-        if (breath > 0) model.pose(t, aim, bend, 1 - sky.dark, breath)
+        if (breath > 0) model.pose(t, aim, bend, 1 - sky.dark, breath, sky.target)
         Object.assign(voice, model.landmarks())
         voice.seconds = t
       }
