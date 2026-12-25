@@ -5,7 +5,7 @@
  * exactly that, on a lead plan with no basins); a slab adrift over the narwhals' water, so a
  * narwhal surfaces through ice; the floes' own copy of the narwhals' home drifting from the one the
  * animals use, which would put slabs over the real pod; a slab adrift across the line penguins swim
- * over a pool, so the birds pass through ice.
+ * over a pool, so the birds pass through ice; a slab drifting through the trunk of a tree on the shore.
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import { applyPlanet } from '../../src/world/planets'
@@ -20,6 +20,8 @@ import { narwhalAt, planNarwhals, type NarwhalPod } from '../../src/world/creatu
 import { CROSS_MAX_OPEN, planLeadCrossings } from '../../src/world/creatures/iceFauna/leadPenguins'
 import type { IceWorld } from '../../src/world/creatures/iceFauna/plan'
 import { newBody, newWhalePose } from '../../src/world/creatures/iceFauna/pose'
+import { planGlacialFlora } from '../../src/world/terrain/glacialFlora/glacialPlacement'
+import { glacialFootprint } from '../../src/world/terrain/glacialFlora/plantFootprints'
 import { floeSites, narwhalWater, planWorldFloes } from '../../src/world/terrain/floes/mount'
 import type { FloePlan } from '../../src/world/terrain/floes/plan'
 import { sharedTerrain } from './sharedTerrain'
@@ -68,7 +70,7 @@ function nearestNarwhal(pod: NarwhalPod, leads: LeadPlan, world: IceWorld, cell:
 }
 
 describe('floes on the Glacial worlds', () => {
-  for (const seed of SEEDS) it(`seed ${seed}: has floes, and none drifts over the water the penguins and narwhals swim in`, () => {
+  for (const seed of SEEDS) it(`seed ${seed}: has floes, and none drifts over the water the penguins and narwhals swim in, or into a plant`, () => {
     const { data, sea, leads } = glacial(seed)
     const world = iceWorldOf(data, new HeightSampler(data), sea, undefined, leads)
     const plan = planWorldFloes(leads, seed, narwhalWater(data, leads))
@@ -79,6 +81,9 @@ describe('floes on the Glacial worlds', () => {
     }
     const pod = planNarwhals(world, leads, data.cell)
     if (pod) expect(nearestNarwhal(pod, leads, world, data.cell, plan)).toBeGreaterThan(2)
+    const plants = planGlacialFlora(new HeightSampler(data)).map(glacialFootprint)
+    expect(plants.length).toBeGreaterThan(0)
+    expect(Math.min(...plants.map(p => toSlab(plan, p.x, p.z) - p.trunkRadius)), 'metres from a trunk to the nearest slab').toBeGreaterThan(0)
   })
 
   // Wide enough for the pod and slabs in one crack. The bug: slabs kept off the pod's middle line only, and it swims to a shore to breathe.

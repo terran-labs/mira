@@ -44,6 +44,8 @@ import { addCurvePivots, applyCurve, curveFactor, writeCurvePivot } from '../../
 import type {Game,System} from '../../core/Game'
 import {qualityBudget,graphicsLevel} from '../../core/quality'
 import type {Terrain} from '../../world/Terrain'
+import type {LampCave} from '../../world/terrain/caves/lampCave'
+import type {LampIce} from '../../world/terrain/lampIce'
 import type {TileShiftEvent,Vehicle,VehicleObjectEvents} from '../Vehicle'
 import {ParticleBatch} from './ParticleBatch'
 import {OPEN_END,RibbonBatch,markAnchor,trailAnchor,trailWidthAt} from './RibbonBatch'
@@ -349,12 +351,19 @@ class EffectWorld implements System {
   private readonly poolHeight=(x:number,z:number)=>{this.samplePoolHeights(x,z);return this.poolSampleTop}
   /** The bed below transparent water (opaque lava still stops the pool on top). */
   private readonly poolGround=(x:number,z:number)=>{this.samplePoolHeights(x,z);return this.poolSampleBed}
+  /** The cave a lamp shines in, whose floor lies under the hill the lookups above answer (#1227). */
+  private readonly poolCave=(x:number,y:number,z:number,dirX:number,dirZ:number,reach:number)=>this.terrain?.lampCave?.(x,y,z,dirX,dirZ,reach)??null
+  /** The edge of the sea's ice by a lamp: its light ends there, and never lies on the open water (#1233). */
+  private readonly poolIce=(x:number,y:number,z:number,reach:number):LampIce|null=>this.terrain?.lampIce?.(x,y,z,reach)??null
   /** The colour a pool's light takes: the ground's own (groundTone.ts), or a dim grey on water. */
-  private readonly poolTint=(x:number,z:number,out:{r:number;g:number;b:number},beneath=false)=>{
+  private readonly poolTint=(x:number,z:number,out:{r:number;g:number;b:number},beneath=false,inCave=false,onIce=false)=>{
     const t=this.terrain! as Terrain & {liquidKindAt?(x:number,z:number):string|null}
-    const wet=(!t.liquidKindAt||t.liquidKindAt(x,z))&&(t.liquidHeightAt?.(x,z)??-Infinity)>t.heightAt(x,z)
+    // A cave's floor is dry rock, whatever the hill over it is (#724, #1227).
+    // Its light ends on the ice before it gets to a place past the edge, so it has the ice's colour.
+    if(inCave||onIce){const c=groundColour(t.lookIndex?.()??0,inCave?'rock':'ice');out.r=c[0];out.g=c[1];out.b=c[2];return}
+    const wet=!beneath&&(!t.liquidKindAt||t.liquidKindAt(x,z))&&(t.liquidHeightAt?.(x,z)??-Infinity)>t.heightAt(x,z)
     const slab=wet&&(t.floeTopAt?.(x,z)??-Infinity)>-Infinity
-    if(wet&&!beneath&&!slab){out.r=out.g=out.b=.12;return}
+    if(wet&&!slab){out.r=out.g=out.b=.12;return}
     const c=groundColour(t.lookIndex?.()??0,(slab?'ice':t.surfaceAt?.(x,z)??'dust') as SurfaceKind);out.r=c[0];out.g=c[1];out.b=c[2]
   }
   private readonly coneHaze:ConeHaze
@@ -548,7 +557,7 @@ class EffectWorld implements System {
       }
     }
     const terrain=this.terrain
-    if(terrain&&(sources.length>0||this.pools.drawn>0)){this.poolSampleX=Number.NaN;this.pools.update(sources,this.game.camera.position,this.poolHeight,this.poolTint,terrain.renderCellSize,-terrain.size*0.5,this.poolGround)}
+    if(terrain&&(sources.length>0||this.pools.drawn>0)){this.poolSampleX=Number.NaN;this.pools.update(sources,this.game.camera.position,this.poolHeight,this.poolTint,terrain.renderCellSize,-terrain.size*0.5,this.poolGround,this.poolCave,this.poolIce)}
     const poolsOn=this.pools.drawn>0
     const froxelBeams=conesOn && isFroxelVolumeEnabled()
     // The froxel volume draws dry-air beams only (#508); a lamp under water keeps its cone (#732).
@@ -839,6 +848,9 @@ class VehicleEffects {
     const liquid=t.liquidHeightAt?.(x,z)??-Infinity
     return liquid>ground?liquid:ground
   }
+  /** The cave the beam being measured shines in, and what stops it there: the cave's floor under its hill (#1227). */
+  private coneCave:LampCave|null=null
+  private readonly coneInCave=(x:number,z:number)=>this.coneCave!.beamGround(x,z,this.coneTop(x,z))
   /** Whether the sea's water (not a lake's, not lava) lies over the ground at (x, z). */
   private seaAt(x:number,z:number):boolean{
     const t=this.terrain as Terrain & {liquidKindAt?(x:number,z:number):string|null}
@@ -931,7 +943,8 @@ class VehicleEffects {
       const wet=lampWetness(depth), scale=lampRangeScale(depth), reach=pose.reach*underwaterBeam(depth).reach
       const march=scale>1?reach:pose.reach
       lampAxis(pose,coneAxis,scale).applyQuaternion(coneQuat).normalize()
-      const top=wet<1?groundHit(coneOrigin,coneAxis,march,this.coneTop)??reach:0
+      const cave=this.coneCave=this.terrain.lampCave?.(coneOrigin.x,coneOrigin.y,coneOrigin.z,coneAxis.x,coneAxis.z,march)??null
+      const top=wet<1?groundHit(coneOrigin,coneAxis,march,cave?this.coneInCave:this.coneTop)??reach:0
       const bed=wet>0?groundHit(coneOrigin,coneAxis,march,this.coneSurface)??reach:0
       this.coneLengths[k]=top+(bed-top)*wet
       // The shader clips against the sea's surface, so only a beam over the sea is clipped: the

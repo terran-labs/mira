@@ -2,7 +2,8 @@
  * What a vehicle leaves and throws on a slab of ice afloat (#1019).
  *
  * Bugs these catch: a tyre mark left hanging in the air, or sunk in the ice, once the slab it was laid on
- * has rocked and drifted on; the pool of light from another vehicle's lamps lying on the seabed under the slab.
+ * has rocked and drifted on; the pool of light from another vehicle's lamps lying on the seabed under the slab,
+ * cut off because the slab lies past the edge of the sea's ice (#1233), or hanging from the slab's rim down through the water.
  */
 import { expect, it } from 'vitest'
 import * as T from 'three/webgpu'
@@ -10,8 +11,12 @@ import type { Game, System } from '../../src/core/Game'
 import type { Terrain } from '../../src/world/Terrain'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
 import { attachVehicleEffects } from '../../src/vehicles/effects'
-import { groundPools } from '../../src/vehicles/effects/pools'
+import { GroundPools, ICE_CLEAR, ICE_SOFT, groundPools } from '../../src/vehicles/effects/pools'
+import { LAMP_POSES } from '../../src/vehicles/effects/lamps'
 import { headlightsEnabled } from '../../src/vehicles/effects/headlights'
+import { Floes } from '../../src/world/terrain/floes/Floes'
+import type { FloePlan } from '../../src/world/terrain/floes/plan'
+import { FLOE_SHAPES } from '../../src/world/terrain/floes/shape'
 import { params } from '../../shared/params'
 
 const BED = -12, SEA = 0, TOP = 0.5
@@ -84,4 +89,47 @@ it('lays the light of another vehicle\'s lamps on the slab under it, and on the 
   expect(lit.length).toBeGreaterThan(0)
   for (const y of lit) expect(Math.abs(y - TOP)).toBeLessThan(0.2)
   for (const y of heights(false)) expect(y).toBeLessThan(SEA - 5)
+})
+
+it('ends the light of lamps on a slab at its rim, and lies on the slab however it leans', () => {
+  const n = FLOE_SHAPES, one = (v: number) => new Float32Array(n).fill(v), pose = LAMP_POSES.buggy
+  // Slabs in a row, one of each shape, the first across the edge of the world map.
+  const plan: FloePlan = { count: n, size: 2048, sea: SEA, homeX: Float64Array.from({ length: n }, (_, i) => i ? i * 200 : 1020), homeZ: new Float64Array(n), radius: one(24),
+    shape: Uint8Array.from({ length: n }, (_, i) => i), amp: one(0), rate: one(0), phaseA: one(0), phaseB: one(0), yaw: one(0.4), swing: one(0), swingRate: one(0), swingPhase: one(0) }
+  const floes = new Floes(new T.Scene(), { plan: () => plan, revision: () => 1, roomTime: () => 0, riders: () => [], view: out => out.set(0, 5, 0),
+    tuning: () => ({ tipGiant: 3, tipSmall: 8, refMass: 100, period: 3, damping: 0.5, giantRadius: 40, gravity: 9.81 }) }, null)
+  const pools = new GroundPools(1), object = new T.Object3D(), at = (x: number, z: number) => floes.topAt(x, z)
+  try {
+    expect(at(1020, 0)).toBeGreaterThan(SEA)
+    const state = (floes as unknown as { state: Float64Array }).state
+    for (let i = 0; i < n; i++) { state[i * state.length / n + 1] = 0.12 * (i % 2 ? 1 : -1); state[i * state.length / n + 2] = 0.05 * i }
+    for (const withIce of [true, false]) {
+      let lit = 0, past = 0, off = 0, dark = 0
+      for (let i = 0; i < n; i++) for (let turn = 0; turn < 6.2; turn += 0.8) {
+        const x = plan.homeX[i] + 6 * Math.sin(turn), z = 6 * Math.cos(turn)
+        object.position.set(x, at(x, z) + pose.restHeight, z)
+        object.rotation.y = turn
+        object.updateMatrixWorld(true)
+        pools.update([{ object, pose, size: 1, strength: 1 }], object.position, (px, pz) => Math.max(SEA, at(px, pz)), (_x, _z, out) => { out.r = out.g = out.b = 0.5 }, 4, -1024,
+          (px, pz) => Math.max(BED, at(px, pz)), undefined, withIce ? (lx, ly, lz) => floes.lampIce(lx, ly, lz) : undefined)
+        const g = pools.mesh.geometry, p = g.getAttribute('position'), edge = g.getAttribute('poolEdge'), index = g.index!, before = lit
+        for (let k = 0; k < g.drawRange.count; k += 3) for (const [a, b] of [[1 / 3, 1 / 3], [0.1, 0.1], [0.8, 0.1], [0.1, 0.8]]) {
+          const [q, r, t] = [index.getX(k), index.getX(k + 1), index.getX(k + 2)], mix = (f: (v: number) => number) => f(q) * (1 - a - b) + f(r) * a + f(t) * b
+          // The shader's own rule (pools.ts poolMaterial).
+          if (!((mix(v => edge.getX(v)) - ICE_CLEAR) / ICE_SOFT > 0)) continue
+          const px = mix(v => p.getX(v)), pz = mix(v => p.getZ(v)), top = at(px, pz)
+          if (Math.hypot(px - x, pz - z) > pose.reach * 0.8) continue
+          if (top === -Infinity) { past++; continue }
+          lit++
+          if (Math.abs(mix(v => p.getY(v)) - top) > 0.2) off++
+        }
+        if (lit === before) dark++
+      }
+      if (withIce) expect({ past, off, dark }, 'lit places past the rim, lit places off the ice, lamps that light nothing').toEqual({ past: 0, off: 0, dark: 0 })
+      else expect(past, 'without the rim, light hangs in the water: this test can see the fault').toBeGreaterThan(0)
+    }
+    // Under the slab, and over the open sea, it is not the slab's light.
+    expect(floes.lampIce(200, SEA - 3, 0)).toBeNull()
+    expect(floes.lampIce(100, 2, 0)).toBeNull()
+  } finally { pools.dispose(); floes.dispose() }
 })

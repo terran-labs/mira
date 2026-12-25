@@ -163,11 +163,12 @@ const FLAG_HOVER_SUB = 64
 /** The sender snapped across a discontinuity (Portal Gun transit or teleport): do not lerp from the previous state. */
 export const FLAG_TELEPORT = 128
 /**
- * The same bit beside FLAG_PAUSED, where a snap means nothing: the sender is parked on a floating
- * ice slab (#1019), and the pose is where that is on the slab as it lies with nobody on it. An
- * older receiver reads a snap to that pose.
+ * The fire bit beside FLAG_PAUSED, where it means nothing, as a stopped game fires nothing: the sender is
+ * parked on a floating ice slab (#1019), and the pose is where that is on the slab as it lies with nobody
+ * on it. Not the snap's bit: a paused page can also have been given another place (#1201). An older
+ * receiver shows the pose as it is.
  */
-const FLAG_ON_ICE = FLAG_TELEPORT
+const FLAG_ON_ICE = FLAG_FIRE
 
 /**
  * Layout of a state record. The player id slot is written as 0 by the sender and
@@ -246,7 +247,7 @@ export function encodeState(s: WireState, out?: Uint8Array): Uint8Array {
   dv.setInt8(O_IN + 1, clampAxis(inp.y))
   dv.setInt8(O_IN + 2, clampAxis(inp.z))
   dv.setInt8(O_IN + 3, clampAxis(inp.w))
-  dv.setUint8(O_FLAGS, (inp.brakes ? FLAG_BRAKES : 0) | (inp.special ? FLAG_SPECIAL : 0) | (inp.fire ? FLAG_FIRE : 0) | (s.paused ? FLAG_PAUSED : 0) | (s.paused && s.userPaused ? FLAG_USER_PAUSE : 0) | (inp.zorb ? FLAG_ZORB : 0) | (s.hoverSub ? FLAG_HOVER_SUB : 0) | ((s.paused ? s.onIce : s.teleported) ? FLAG_TELEPORT : 0))
+  dv.setUint8(O_FLAGS, (inp.brakes ? FLAG_BRAKES : 0) | (inp.special ? FLAG_SPECIAL : 0) | ((s.paused ? s.onIce : inp.fire) ? FLAG_FIRE : 0) | (s.paused ? FLAG_PAUSED : 0) | (s.paused && s.userPaused ? FLAG_USER_PAUSE : 0) | (inp.zorb ? FLAG_ZORB : 0) | (s.hoverSub ? FLAG_HOVER_SUB : 0) | (s.teleported ? FLAG_TELEPORT : 0))
   return buf
 }
 
@@ -299,7 +300,7 @@ export function decodeState(data: ArrayBuffer | Uint8Array): WireState | null {
       w: Math.max(-1, dv.getInt8(O_IN + 3) / AXIS_SCALE),
       brakes: (flags & FLAG_BRAKES) !== 0,
       special: (flags & FLAG_SPECIAL) !== 0,
-      fire: (flags & FLAG_FIRE) !== 0,
+      fire: !paused && (flags & FLAG_FIRE) !== 0,
       zorb: (flags & FLAG_ZORB) !== 0,
     },
     paused,
@@ -307,7 +308,8 @@ export function decodeState(data: ArrayBuffer | Uint8Array): WireState | null {
   }
   if (paused && (flags & FLAG_USER_PAUSE) !== 0) state.userPaused = true
   if ((flags & FLAG_HOVER_SUB) !== 0) state.hoverSub = true
-  if (paused) { if ((flags & FLAG_ON_ICE) !== 0) state.onIce = true } else if ((flags & FLAG_TELEPORT) !== 0) state.teleported = true
+  if (paused && (flags & FLAG_ON_ICE) !== 0) state.onIce = true
+  if ((flags & FLAG_TELEPORT) !== 0) state.teleported = true
   return state
 }
 
@@ -668,6 +670,8 @@ export type ClientMessage =
   | { type: 'voice-channel'; channel: VoiceChannel }
   /** Players this listener has muted: the room stops sending their speech. */
   | { type: 'voice-mutes'; ids: number[] }
+  /** How far from their own vehicle this listener can hear, in metres (voiceReach), so the room can stop sending Nearby speakers beyond it (#856). Sent only to a room whose voice-session carried `earshot`. */
+  | { type: 'voice-range'; m: number }
   /** Whether this player's own microphone is open: sent on joining voice and on every change (#966). */
   | { type: 'voice-mic'; open: boolean }
   /**
@@ -828,7 +832,7 @@ export type TagEvent =
 
 export type ServerMessage =
   /** Voice (shared/voice.ts): a session for this join, with its ICE servers. */
-  | { type: 'voice-session'; gen: number; iceServers: VoiceIceServer[]; ttl: number }
+  | { type: 'voice-session'; gen: number; iceServers: VoiceIceServer[]; ttl: number; /** This room applies earshot and takes `voice-range` (#856). */ earshot?: true }
   | { type: 'voice-answer'; gen: number; sdp: string }
   /** The SFU's offer adding subscriptions; each mid plays speaker `from`. */
   | { type: 'voice-offer'; gen: number; sdp: string; tracks: { mid: string; from: number }[] }

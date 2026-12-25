@@ -21,9 +21,10 @@ import { buildWaterLevelMapSteps, clearWaterLevelMap, type InlandBounds } from '
 import { recordInitialTerrainGeneration, recordStartupPhase } from '../../core/diagnostics'
 import type { Game, System } from '../../core/Game'
 import type { RAPIER } from '../../core/physics'
-import { scenerySpringPhysics, terrainClipmap } from '../../../shared/previewParams'
+import { glacialGroves, scenerySpringPhysics, terrainClipmap } from '../../../shared/previewParams'
 import { createClipmap } from './clipmap'
-import { ClipmapField } from './clipmapField'
+import { ClipmapField, GroundReader } from './clipmapField'
+import { currentFootGround, setFootGround } from './vegBlend'
 import { updateGroundPatch } from './groundPatch'
 import { curveParam, syncCurveObject, updateCurve } from '../curve'
 import { AlienSkyMesh } from '../sky/AlienSkyMesh'
@@ -31,6 +32,8 @@ import { geographyOf, type GeographyPlace } from '../guide/geography'
 import type { FloraPick, SpawnPoint, Terrain, TerrainLandmark, TerrainRenderQuality, TerrainRoadPath, TerrainStaticObstacle, TerrainSummit, TerrainVent } from '../Terrain'
 import { LANDMARK_DEFAULT_COLORS } from '../../../shared/mapParams'
 import { DESERT_SANCTUARY_IDS } from '../architecture/grammar'
+import { LampCaves, type LampCave } from './caves/lampCave'
+import { LampIces, type LampIce } from './lampIce'
 import { createTerrainColliders, recenterTerrainColliders, terrainColliderSteps } from './collider'
 import { adoptRealHoleState, applyRealHoleOpenings, realHoleState, realHoleTrial, supportBelowAt } from './caves/realHoles'
 import { createSeaIceCollider, raiseSeaIceCollider, seaFrozen, seaLeadRevision, setSeaLeads, updateSeaLeadSlots } from './seaIce'
@@ -119,6 +122,7 @@ import { FIRE_BANK_MARGIN, fireSiteSteps } from './fireFlora/layout'
 import { MarsPebbles } from './MarsPebbles'
 import { Trees, forEachTreeSolidNear, type TreeSolid } from './trees'
 import type { createFireFlora } from './fireFlora/FireFlora'
+import { plantedSolidWithin } from './plantedSolids'
 import { buildSolidObstacleGrid, type SolidObstacleGrid } from './solidObstacleGrid'
 import { prefetchConiferPrep } from './conifers/coniferPrep'
 import { coniferDeepCrowns } from './conifers/coniferForest'
@@ -254,8 +258,12 @@ export class ProceduralTerrain implements Terrain {
 
   private *meshSteps(deferCavity: boolean): Generator<SliceStep, TerrainMeshes> {
     // The Caverns system below draws every cavern's own ground, so the grid under it is hidden (#762).
-    if (!terrainClipmap.value) return createTerrainMeshes(this.data, this.look.material, insetHoleCells)
+    if (!terrainClipmap.value) {
+      this.groundReader.follow(null)
+      return createTerrainMeshes(this.data, this.look.material, insetHoleCells)
+    }
     const field = new ClipmapField()
+    this.groundReader.follow(field)
     field.setInsetHoles(true)
     const nodes = field.nodes()
     const look = createTerrainMaterial(nodes, this.look.roadField)
@@ -286,6 +294,8 @@ export class ProceduralTerrain implements Terrain {
     this.meshes.updateLod(this.game.camera.position)
     this.game.scene.add(this.meshes.group)
   }
+  /** The drawn ground's height, lean and rock at any place, for the feet of plants (#1067). */
+  private readonly groundReader = new GroundReader()
   /** The terrain's colliders: one heightfield, or chunks with the real-hole trial (caves/realHoles.ts). */
   private colliders: RAPIER.Collider[] = []
   private readonly listeners = new Set<() => void>()
@@ -550,6 +560,7 @@ export class ProceduralTerrain implements Terrain {
     // Nothing without weather.lightMap. With it, before anything that reads the land's shade.
     yield* shadeSteps(this.data)
     this.look = createTerrainMaterial()
+    setFootGround({ reader: this.groundReader, look: this.look })
     this.look.setSummit(this.summitHeight())
     this.look.setZoneTop(alpineRevision(this.data.settings) >= 1 ? zoneTop(this.data) : 0)
     this.lightLake()
@@ -892,6 +903,14 @@ export class ProceduralTerrain implements Terrain {
         if (id !== lightMap.def.id && lightMap.value < 0.5) return
         const apply = () => { this.light = this.landLight() }
         if (game.quality) game.quality.preparePostChange('Applying land light', apply)
+        else apply()
+        return
+      }
+      // The layout switch moves the Glacial plants on the same ground, and the animals plan round them: both behind the veil in play.
+      if (id === glacialGroves.def.id) {
+        if (!this.glacialFlora.layoutChanged) return
+        const apply = () => { if (!this.disposed && this.glacialFlora.relayout()) this.refreshFauna() }
+        if (game.quality) game.quality.preparePostChange('Moving the Glacial plants', apply)
         else apply()
         return
       }
@@ -1789,6 +1808,19 @@ export class ProceduralTerrain implements Terrain {
     return supportBelowAt(this.data, x, y, z, this.heightAt(x, z)).y
   }
 
+  /** See Terrain.lampCave. */
+  lampCave(x: number, y: number, z: number, dirX: number, dirZ: number, reach: number): LampCave | null {
+    return this.lampCaves.find(x, y, z, dirX, dirZ, reach)
+  }
+  private readonly lampCaves = new LampCaves(this)
+
+  /** See Terrain.lampIce. A slab afloat is ice with an edge all round it (#1019). */
+  lampIce(x: number, y: number, z: number, reach: number): LampIce | null {
+    const slab = this.iceTop > -Infinity ? activeFloes()?.lampIce(x, y, z) : null
+    return slab ?? this.lampIces.find(x, y, z, reach)
+  }
+  private readonly lampIces = new LampIces(this)
+
   /** See Terrain.viewHeightAt: over a cavern, a lens above the hill's surface stays above it. */
   viewHeightAt(x: number, z: number, y: number): number {
     const ground = this.supportBelow(x, y, z)
@@ -2378,9 +2410,11 @@ export class ProceduralTerrain implements Terrain {
    * False where anything solid this terrain keeps a list of stands within `r` of the place: what the animals plan round, every
    * colliding stem at the girth of its collider, and the piers of arches, caves and buildings. A start clear by the animals'
    * list alone stood inside the flared foot of a Glacial ice tree, and the buggy was thrown out of it (24 December 2026).
+   * The planters that are not in `data.trees` are asked where their colliders come from (`plantedSolids.ts`): a friend who joined
+   * somebody at Fire's tortoises could be seated against a tree (25 December 2026).
    */
   meetClear(x: number, z: number, r: number): boolean {
-    if (this.faunaClear?.(x, z, r) === false) return false
+    if (this.faunaClear?.(x, z, r) === false || plantedSolidWithin(x, z, r) || this.grottos.solidWithin(x, z, r)) return false
     const size = this.wrapSize
     const within = (ox: number, oz: number, radius: number) =>
       Math.hypot(size ? wrapDelta(x, ox, size) : ox - x, size ? wrapDelta(z, oz, size) : oz - z) < r + radius
@@ -2943,6 +2977,8 @@ export class ProceduralTerrain implements Terrain {
     }
     this.clip?.look.dispose()
     this.caveRock?.dispose()
+    if (this.look && currentFootGround()?.look === this.look) setFootGround(null)
+    this.groundReader.dispose()
     this.look?.dispose()
     if (this.colliders) {
       for (const c of this.colliders) this.game.world.removeCollider(c, false)

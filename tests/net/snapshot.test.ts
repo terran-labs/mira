@@ -204,11 +204,19 @@ describe('SnapshotBuffer', () => {
     expect(plain.teleported).toBeUndefined()
   })
 
-  it('a paused player parked on an ice slab says so in the same bit, and neither is read as the other (#1019)', () => {
+  it('a paused player parked on an ice slab says so, and it is read as neither a jump nor a shot (#1019)', () => {
     const parked = decodeState(encodeState({ id: 7, ...snap(2.5, 220, 10), paused: true, onIce: true }))!
     expect([parked.onIce, parked.teleported]).toEqual([true, undefined])
     // The room keeps a player's last state decoded and encodes it again for a newcomer.
     expect(decodeState(encodeState(parked))!.onIce).toBe(true)
+    // A paused page given another place says so too (#1201), on the ice or off it, and a stopped game fires nothing.
+    const firing = snap(2.5, 220, 10); firing.input = { ...firing.input, fire: true }
+    for (const onIce of [true, undefined]) {
+      const moved = decodeState(encodeState({ id: 7, ...firing, paused: true, onIce, teleported: true }))!
+      expect([moved.onIce, moved.teleported, moved.input.fire]).toEqual([onIce, true, false])
+    }
+    expect(decodeState(encodeState({ id: 7, ...firing }))!).toMatchObject({ input: { fire: true } })
+    expect(decodeState(encodeState({ id: 7, ...firing }))!.onIce).toBeUndefined()
     expect(decodeState(encodeState({ id: 7, ...snap(2.5, 220, 10), paused: true }))!.onIce).toBeUndefined()
     expect(decodeState(encodeState({ id: 7, ...snap(2.5, 220, 10), teleported: true }))!.onIce).toBeUndefined()
   })
