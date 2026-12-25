@@ -330,6 +330,8 @@ export class VoiceControl {
           }
           // The first word waits for the join to be sent (below): the room ignores one before it.
           if (this.micTold !== undefined) this.tellMic()
+          // A renewal is over once the room has answered the new session, not before (#977).
+          if (state.status === 'live' && !state.waiting) this.endRenewal()
           this.render()
         },
       })
@@ -350,7 +352,6 @@ export class VoiceControl {
       // The page may have been hidden, or come back, while the session was connecting: settle the
       // microphone now, or it would be open on a hidden page (or stay shut on a visible one).
       this.applyMute()
-      this.endRenewal()
       this.tellMic()
       this.sentMutes = ''
       this.sendMutes()
@@ -536,7 +537,10 @@ export class VoiceControl {
   /** The meter follows the microphone while the Voice tab can be seen; in steps, so quiet frames write nothing. */
   private showLevel(): void {
     const live = this.live && !this.host.switches.listenOnly && this.host.panelsOpen?.() !== false
-    const rms = live ? this.session!.level ?? 0 : 0
+    const rms = live ? this.session!.level : 0
+    // No reading while the game's sound is off (#980): a flat meter would look like a dead microphone.
+    if (this.meter.hidden !== (rms === undefined)) this.meter.hidden = rms === undefined
+    if (rms === undefined) return
     const shown = Math.round(Math.min(1, rms / METER_FULL_RMS) * METER_STEPS) / METER_STEPS
     if (shown === this.meterShown) return
     this.meterShown = shown
@@ -686,6 +690,7 @@ export class VoiceControl {
     if (!this.connected) return ''
     if (!voiceOn.value) return 'Off in this room'
     if (s?.status !== 'live') return this.wanted ? 'Reconnecting' : 'Off'
+    if (s.waiting) return 'Connecting'
     const others = this.members.size
     const who = others ? ` · ${others} other${others === 1 ? '' : 's'}` : ''
     if (this.host.switches.listenOnly) return `Listening${who}`
@@ -725,6 +730,7 @@ export class VoiceControl {
     else if (!allowed && !live) line = 'The host has turned voice off in this room.'
     else if (!this.driving && !live && !this.starting) line = this.message || 'Voice is available once you are in the world.'
     else if (this.starting && s?.status === 'requesting') line = 'Asking for the microphone…'
+    else if (live && s.waiting) line = 'Connecting to voice…'
     else if (live && !line) line = this.members.size ? '' : 'Nobody else is in voice yet.'
     setText(this.status, line)
     this.status.hidden = !line
@@ -741,9 +747,10 @@ export class VoiceControl {
       setAttr(this.chip, 'aria-label', 'Voice reconnecting. The microphone is off')
       this.chip.dataset.state = 'away'
     } else if (chipShown) {
-      setText(this.chip, s!.muted ? 'Mic muted · M' : s!.speaking ? 'Speaking · M' : 'Mic on · M')
-      setAttr(this.chip, 'aria-label', s!.muted ? 'Microphone muted. Unmute (M)' : 'Microphone on. Mute (M)')
-      const chipState = s!.muted ? 'muted' : s!.speaking ? 'speaking' : 'on'
+      // Until the room has answered, nobody hears this player: the chip never says "Mic on" before that (#977).
+      setText(this.chip, s!.muted ? 'Mic muted · M' : s!.waiting ? 'Voice connecting' : s!.speaking ? 'Speaking · M' : 'Mic on · M')
+      setAttr(this.chip, 'aria-label', s!.muted ? 'Microphone muted. Unmute (M)' : s!.waiting ? 'Voice connecting. Mute (M)' : 'Microphone on. Mute (M)')
+      const chipState = s!.muted ? 'muted' : s!.waiting ? 'connecting' : s!.speaking ? 'speaking' : 'on'
       if (this.chip.dataset.state !== chipState) this.chip.dataset.state = chipState
     }
     this.onVoiceChange?.()

@@ -6,11 +6,11 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { params } from '../../shared/params'
-import { VOICE_RENEW_HARD_BYTES, VOICE_RENEW_MIN_AGE_MS, VOICE_RENEW_SOFT_BYTES, VOICE_ROSTER_GRACE_MS, voiceOn } from '../../shared/voice'
+import { VOICE_RENEW_COVER_MS, VOICE_RENEW_HARD_BYTES, VOICE_RENEW_MIN_AGE_MS, VOICE_RENEW_SOFT_BYTES, VOICE_ROSTER_GRACE_MS, voiceOn } from '../../shared/voice'
 
-interface FakeState { status: 'off' | 'requesting' | 'live' | 'error'; muted: boolean; speaking: boolean; failure?: string; ended?: string }
+interface FakeState { status: 'off' | 'requesting' | 'live' | 'error'; muted: boolean; speaking: boolean; waiting?: boolean; failure?: string; ended?: string }
 const made: FakeSession[] = []
-/** What the next sessions' enable() does: 'live', or a failure name to refuse the microphone with. */
+/** What the next sessions' enable() does: 'live', 'waiting' for a join the room has yet to answer, or a failure name to refuse the microphone with. */
 let nextEnable: string = 'live'
 class FakeSession {
   state: FakeState = { status: 'off', muted: false, speaking: false }
@@ -20,7 +20,7 @@ class FakeSession {
   constructor(readonly options: { muted?: boolean; onState(state: FakeState): void }) { made.push(this); if (options.muted) this.state = { ...this.state, muted: true } }
   set(patch: Partial<FakeState>) { this.state = { ...this.state, ...patch }; this.options.onState(this.state) }
   async enable() {
-    if (nextEnable === 'live') { this.set({ status: 'live' }); return true }
+    if (nextEnable === 'live' || nextEnable === 'waiting') { this.set({ status: 'live', waiting: nextEnable === 'waiting' }); return true }
     this.set({ status: 'error', failure: nextEnable })
     return false
   }
@@ -349,6 +349,29 @@ describe('voice comes back by itself', () => {
     expect(inner.summary()).toContain('muted')
   })
 
+  // The new session has a microphone but no answer from the room yet (#977): still the old picture,
+  // unless the answer takes so long that the picture would be untrue.
+  it('keeps the control reading on until the room answers the renewed session, but not for ever', async () => {
+    const c = await turnedOn()
+    const summary = () => (c.vc as unknown as { summary(): string }).summary()
+    const renewed = async () => {
+      nextEnable = 'waiting'
+      await c.frame(true, VOICE_RENEW_MIN_AGE_MS + 1)
+      const old = made.at(-1)!
+      old.answerBytes = VOICE_RENEW_HARD_BYTES
+      await c.frame()
+      await c.frame()
+      expect(made.at(-1)).not.toBe(old)
+    }
+    await renewed()
+    expect(summary()).toBe('On')
+    made.at(-1)!.set({ waiting: false })
+    expect(summary()).toBe('On')
+    await renewed()
+    await c.frame(true, VOICE_RENEW_COVER_MS + 1)
+    expect(summary()).toBe('Connecting')
+  })
+
   // What the others see when someone's connection renews: nothing. The bug: a name blinking out
   // of the voice list and back.
   it('keeps a player in the voice list through a leave and a quick return, and drops one who stays gone', async () => {
@@ -608,6 +631,23 @@ describe('the mic chip through a pause', () => {
 
 // Opening a microphone takes a moment (#855). The bug: one picked in that moment was refused, the
 // first one stayed, and the player was told that the second could not be opened.
+describe('a join the room has not answered yet (#977)', () => {
+  // The bug: "On" and "Mic on" while nobody can hear this player.
+  it('reads as connecting, never as on, until the answer', async () => {
+    nextEnable = 'waiting'
+    const c = await turnedOn()
+    await c.frame()
+    const inner = c.vc as unknown as { summary(): string; chip: { textContent: string; hidden: boolean }; status: { textContent: string } }
+    expect(inner.chip.hidden).toBe(false)
+    expect(inner.chip.textContent).not.toContain('Mic on')
+    expect(inner.summary()).toBe('Connecting')
+    expect(inner.status.textContent).toContain('Connecting')
+    made.at(-1)!.set({ waiting: false })
+    expect(inner.chip.textContent).toContain('Mic on')
+    expect(inner.summary()).toBe('On')
+  })
+})
+
 describe('picking a second microphone while the first is still opening', () => {
   /** A live session on the built-in microphone that, like the real one, opens one at a time. */
   async function picking() {
