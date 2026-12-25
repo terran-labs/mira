@@ -307,45 +307,65 @@ function chamfer(field: Float32Array, n: number, cell: number): void {
   }
 }
 
-export function buildGrid(world: CreatureWorld, spec: GroupSpec): Grid {
+type GridSpec = Pick<GroupSpec, 'home' | 'cell' | 'maxSlope' | 'swim' | 'contour'>
+
+export function buildGrid(world: CreatureWorld, spec: GridSpec): Grid {
+  const steps = buildGridSteps(world, spec)
+  for (;;) {
+    const step = steps.next()
+    if (step.done) return step.value
+  }
+}
+
+/** A late arrival can build its walking map over several frames. Sample
+ * only fixed terrain and obstacles, in the same order on every client. */
+export function* buildGridSteps(world: CreatureWorld, spec: GridSpec): Generator<void, Grid> {
   const { cell } = spec, { x, z, radius } = spec.home
   const n = Math.max(8, Math.ceil(2 * radius / cell))
   const x0 = x - n * cell / 2, z0 = z - n * cell / 2
   const maxSlope = spec.maxSlope
   const height = new Float32Array(n * n)
-  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-    height[j * n + i] = world.ground(x0 + (i + .5) * cell, z0 + (j + .5) * cell)
+  for (let j = 0; j < n; j++) {
+    if ((j & 3) === 0) yield
+    for (let i = 0; i < n; i++) {
+      height[j * n + i] = world.ground(x0 + (i + .5) * cell, z0 + (j + .5) * cell)
+    }
   }
   const clearance = new Float32Array(n * n), shore = new Float32Array(n * n)
   const far = 4 * radius
-  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-    const k = j * n + i, h = height[k]
-    const cx = x0 + (i + .5) * cell, cz = z0 + (j + .5) * cell
-    const dx = cx - x, dz = cz - z
-    shore[k] = h < world.water ? 0 : far
-    const swim = spec.swim
-    let open = Number.isFinite(h) && (swim === undefined ? h > world.water + .06 : h < world.water - swim)
-      && dx * dx + dz * dz < radius * radius && i > 0 && j > 0 && i < n - 1 && j < n - 1
-    if (open && swim !== undefined) open = world.clear?.(cx, cz, cell * .75) ?? true
-    else if (open) {
-      const rise = Math.max(Math.abs(height[k - 1] - h), Math.abs(height[k + 1] - h),
-        Math.abs(height[k - n] - h), Math.abs(height[k + n] - h))
-      // Steepness is the whole gradient, not the worse of two axes: a diagonal slope is
-      // steeper than either reading.
-      const gx = (height[k + 1] - height[k - 1]) / (2 * cell), gz = (height[k + n] - height[k - n]) / (2 * cell)
-      open = rise <= maxSlope * cell * 1.2 && gx * gx + gz * gz <= maxSlope * maxSlope
-        && (world.clear?.(cx, cz, cell * .75) ?? true)
-      if (open) {
-        // A ledge narrower than a cell hides between cell centres: look half a cell out too.
-        const q = cell * .5
-        const lip = Math.max(Math.abs(world.ground(cx - q, cz) - h), Math.abs(world.ground(cx + q, cz) - h),
-          Math.abs(world.ground(cx, cz - q) - h), Math.abs(world.ground(cx, cz + q) - h))
-        open = lip <= maxSlope * q * 1.1
+  for (let j = 0; j < n; j++) {
+    if ((j & 3) === 0) yield
+    for (let i = 0; i < n; i++) {
+      const k = j * n + i, h = height[k]
+      const cx = x0 + (i + .5) * cell, cz = z0 + (j + .5) * cell
+      const dx = cx - x, dz = cz - z
+      shore[k] = h < world.water ? 0 : far
+      const swim = spec.swim
+      let open = Number.isFinite(h) && (swim === undefined ? h > world.water + .06 : h < world.water - swim)
+        && dx * dx + dz * dz < radius * radius && i > 0 && j > 0 && i < n - 1 && j < n - 1
+      if (open && swim !== undefined) open = world.clear?.(cx, cz, cell * .75) ?? true
+      else if (open) {
+        const rise = Math.max(Math.abs(height[k - 1] - h), Math.abs(height[k + 1] - h),
+          Math.abs(height[k - n] - h), Math.abs(height[k + n] - h))
+        // Steepness is the whole gradient, not the worse of two axes: a diagonal slope is
+        // steeper than either reading.
+        const gx = (height[k + 1] - height[k - 1]) / (2 * cell), gz = (height[k + n] - height[k - n]) / (2 * cell)
+        open = rise <= maxSlope * cell * 1.2 && gx * gx + gz * gz <= maxSlope * maxSlope
+          && (world.clear?.(cx, cz, cell * .75) ?? true)
+        if (open) {
+          // A ledge narrower than a cell hides between cell centres: look half a cell out too.
+          const q = cell * .5
+          const lip = Math.max(Math.abs(world.ground(cx - q, cz) - h), Math.abs(world.ground(cx + q, cz) - h),
+            Math.abs(world.ground(cx, cz - q) - h), Math.abs(world.ground(cx, cz + q) - h))
+          open = lip <= maxSlope * q * 1.1
+        }
       }
+      clearance[k] = open ? far : 0
     }
-    clearance[k] = open ? far : 0
   }
+  yield
   chamfer(clearance, n, cell)
+  yield
   chamfer(shore, n, cell)
   const corner = Float64Array.of(x0, z0)
   const grid: Grid = { n, cell, corner, clearance, shore }
@@ -750,7 +770,7 @@ const WALK_SLOPE = .8, BOUND_SLOPE = .72
  * under the trunk either: with its feet reaching down either side, the belly would meet the rock. Given
  * `bounds`, whether it may be taken at a bound as well.
  */
-function even(world: CreatureWorld, spec: GroupSpec, path: CreaturePath, half: number, bounds = false): boolean {
+function even(world: CreatureWorld, spec: GridSpec, path: CreaturePath, half: number, bounds = false): boolean {
   const { maxSlope } = spec
   const every = Math.max(1, Math.round(.2 / path.ds)), run = every * path.ds
   const most = maxSlope * run * 1.25 + .02
