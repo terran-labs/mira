@@ -54,9 +54,16 @@ export function sunvaultWood(lod: Tier, limb: Limb, ease: (parent: Path, w: numb
     const rows = stations[kind]
     for (const t of rows) {
       const center = path(t), r = radius(t) * breadth[kind]
-      const tone = from.clone().lerp(new Color(to), t).multiplyScalar(.82)
-      const point = (u: number) => vertex(tile.rind, u, t,
-        [center.clone().addScaledVector(side, r * (2 * u - 1)), tone, new Color(0), part])
+      const tone = from.clone().lerp(new Color(to), t)
+      const point = (u: number) => {
+        const offset = 2 * u - 1
+        // A two-sided strip flips its normal when seen from behind. Keep
+        // the light edge above the shaded edge from either side of the tree.
+        const height = side.y * offset
+        const shade = kind === 'cord' ? .82 : 1.04 + .84 * height
+        return vertex(tile.rind, u, t, [center.clone().addScaledVector(side, r * offset),
+          tone.clone().multiplyScalar(shade), new Color(0), part])
+      }
       if (rows.length === 2 && t === 1) {
         faces.push(prev, prev + 1, point(.5))
         break
