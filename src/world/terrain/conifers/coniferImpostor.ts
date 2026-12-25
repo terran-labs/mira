@@ -404,10 +404,9 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
   const uvB = varyingProperty('vec2', 'vImpostorUVB')
   const uvC = views === 3 ? varyingProperty('vec2', 'vImpostorUVC') : null
   const weights = varyingProperty(views === 3 ? 'vec3' : 'vec2', 'vImpostorWeights')
-  const fade = varyingProperty('float', 'vImpostorFade')
-  const yawV = varyingProperty('float', 'vImpostorYaw')
-  const coverageGain = varyingProperty('float', 'vImpostorCoverage')
-  const tint = varyingProperty('float', 'vImpostorTint')
+  // Four values of the whole tree in one: a device need only pass 16 variables between the stages.
+  const whole = varyingProperty('vec4', 'vImpostorWhole')
+  const fade = whole.x, yawV = whole.y, coverageGain = whole.z, tint = whole.w
   // Twig edges: the spray's place in its atlas; the pixel's place in sprays, in the tree's own frame;
   // and the push, the spray's mean, how much of the effect is left here, and the mips to step down.
   const twigTile = twigs ? varyingProperty('vec4', 'vImpostorTwigTile') : null
@@ -483,15 +482,14 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
     // same band) and falls over the far band before the draw distance, both through the screen-door
     // dither, so a distant tree dissolves in as you approach instead of appearing in one frame.
     const farBand = far.mul(IMPOSTOR_FAR_BAND.share).clamp(IMPOSTOR_FAR_BAND.min, IMPOSTOR_FAR_BAND.max)
-    fade.assign(clamp(dist.sub(meshReach).div(riseBand), 0, 1).mul(clamp(far.sub(dist).div(farBand), 0, 1)))
-    yawV.assign(yaw)
-    tint.assign(form.w)
+    const shownShare = clamp(dist.sub(meshReach).div(riseBand), 0, 1).mul(clamp(far.sub(dist).div(farBand), 0, 1))
     // Texels per pixel, for keeping the outline as full in small mips as at full size.
     const pixels = radius.mul(height).mul(2).div(dist).mul(400)
     const level = max(float(0), log2(float(atlas.frame).div(max(pixels, 1))))
     // The upright bake fills gaps between sprays. A gain of 0.68 gives
     // it a cutoff near 0.74 at handover. Keep the distant mip boost.
-    coverageGain.assign(level.mul(0.15).add(1).mul(upright.mul(-0.32).add(1)))
+    const gain = level.mul(0.15).add(1).mul(upright.mul(-0.32).add(1))
+    whole.assign(vec4(shownShare, yaw, gain, form.w))
     if (twigs) {
       const levels = twigs.sprays.mipmaps as unknown as { data: ArrayLike<number>; width: number }[] | undefined
       const middles = table.map((_, i) => sprayMiddle(twigs.tiles[i] ?? 'fir', levels))
