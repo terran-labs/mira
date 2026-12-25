@@ -670,7 +670,7 @@ describe('world arch surface', () => {
   })
 
   it('gives the opening a shader both backends take', () => {
-    for (const tier of [FAR_VIEW_PAINTED, FAR_VIEW_LIVE]) {
+    for (const tier of [FAR_VIEW_PAINTED, FAR_VIEW_LIVE] as const) {
       const view = new FarView({ renderer: stubRenderer(), tier: () => tier, worker: false, holdGround: true, curve: false })
       const wgsl = buildStages(view.apertureMesh, WGSLNodeBuilder), glsl = buildStages(view.apertureMesh, GLSLNodeBuilder)
       expect([...shaderScopeErrors(wgsl.vertex, wgsl.fragment, 'wgsl'), ...wgslReservedKeywordErrors(wgsl.fragment)]).toEqual([])
