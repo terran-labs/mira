@@ -15,7 +15,11 @@ const SIZE = 4096
 function standIn() {
   // The matrix walk records whether the parts' matrices are skipped (matrixWalk.ts): only for the cull.
   const culled: boolean[] = []
-  const v = { hiddenReasons: 0, object: { visible: true }, matrixWalk: { setCulled: (c: boolean) => culled.push(c) } } as unknown as Vehicle
+  // Made from the prototype so the arbiter's own helpers are there, as they are on a real vehicle;
+  // no body mount is held (unseenWork is empty), so a change of visibility has nothing to release.
+  const v = Object.assign(Object.create(Vehicle.prototype), {
+    hiddenReasons: 0, object: { visible: true }, matrixWalk: { setCulled: (c: boolean) => culled.push(c) }, unseenWork: [],
+  }) as unknown as Vehicle
   return {
     v, culled,
     hide: (reason: VehicleHidden, hidden: boolean) => Vehicle.prototype.setHidden.call(v, reason, hidden),

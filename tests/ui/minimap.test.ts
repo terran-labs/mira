@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Quaternion, Vector3, Matrix4 } from 'three'
-import { ARROW, FORMS, MAP_LUMA, Minimap, RIM, RIM_AURA_STOPS, UNITS, ZORB_DOT, cameraHeading, followTurn, turnOffset, heightPixels, mapPoint, markColor, markShades, markLook, placeMark, placePole, rimArrowMetrics, rimFade, type MarkPlace } from '../../src/ui/Minimap'
+import { ARROW, FORMS, MAP_LUMA, Minimap, RIM, RIM_AURA_STOPS, UNITS, ZORB_DOT, cameraHeading, followTurn, turnOffset, heightPixels, mapPoint, mapScroll, markColor, markShades, markLook, placeMark, placePole, rimArrowMetrics, rimFade, type MarkPlace } from '../../src/ui/Minimap'
 import type { Terrain } from '../../src/world/Terrain'
 import { wrapDelta } from '../../shared/wrap'
 
@@ -15,6 +15,16 @@ describe('minimap projection and terrain cache', () => {
     const pixels = heightPixels({ size: 600, heightAt(x) { calls++; return x } }, 8)
     expect(calls).toBe(64); expect(pixels.length).toBe(256)
     expect(pixels[28]).toBeGreaterThan(pixels[0]); expect(pixels[3]).toBe(255)
+  })
+  it('shades a magma cave roof like the ground a driver stands on above it', () => {
+    const roof = (x: number, z: number) => 150 + x * 0.3 - z * 0.1
+    const floor = (x: number, z: number) => Math.abs(x) < 20 && Math.abs(z) < 20 ? 30 : roof(x, z)
+    const surface = { size: 128, heightAt: roof, mapColourAt: () => 0x887766 }
+    const chamber = {
+      ...surface, heightAt: floor,
+      viewHeightAt: (x: number, z: number, y: number) => y >= roof(x, z) ? roof(x, z) : floor(x, z),
+    }
+    expect(heightPixels(chamber, 8)).toEqual(heightPixels(surface, 8))
   })
 })
 
@@ -480,6 +490,72 @@ describe('Zorb minimap 2D circle markers', () => {
       expect(marksCanvas.clears).toBe(3)
       expect(terrainCanvas.style.transform).toBe('rotate(0.0000rad)')
 
+      minimap.dispose()
+    } finally {
+      ;(globalThis as unknown as { document: unknown }).document = prevDocument
+      ;(globalThis as unknown as { window: unknown }).window = prevWindow
+    }
+  })
+})
+
+// #1005. The bug: the ground picture scrolled in whole tile pixels and both layers redrew ten
+// times a second, so a mark slid off the ground feature it marked and the map stepped as it moved.
+describe('the ground picture and the marks are one sheet (#1005)', () => {
+  it('lands a fixed place on the same map point for the picture and for its mark, at any centre', () => {
+    const world = 2048, n = 160, spot = { x: 310.5, z: -777.25 }, at = place()
+    // Whole and fractional tile pixels, and centres either side of the world's seam.
+    for (const [cx, cz] of [[0, 0], [3.7, -9.1], [317.123, -770.9], [1023.9, 1023.9], [-1023.9, -1000.01], [640, 6.4]]) {
+      const [px, pz] = mapPoint(spot.x, spot.z, world, n)
+      const pictureX = (px + mapScroll(cx, world, n)) * UNITS / n, pictureZ = (pz + mapScroll(cz, world, n)) * UNITS / n
+      placeMark(wrapDelta(cx, spot.x, world), wrapDelta(cz, spot.z, world), UNITS / world, 0, at, false)
+      // The tile repeats every UNITS across the map, so compare within one repeat.
+      const offX = pictureX - (UNITS / 2 + at.x), offZ = pictureZ - (UNITS / 2 + at.y)
+      expect(offX - UNITS * Math.round(offX / UNITS)).toBeCloseTo(0, 6)
+      expect(offZ - UNITS * Math.round(offZ / UNITS)).toBeCloseTo(0, 6)
+    }
+  })
+  it('scrolls the picture by a fraction of a tile pixel, with the marks, as soon as the player moves', () => {
+    const prevDocument = globalThis.document, prevWindow = globalThis.window
+    interface Rec { className: string; blit: number[]; clears: number }
+    const canvases: Rec[] = []
+    const makeEl = (tag: string) => {
+      const rec: Rec = { className: '', blit: [], clears: 0 }
+      if (tag === 'canvas') canvases.push(rec)
+      // Every drawing call is accepted; only the picture's blit and the marks' clear are recorded.
+      const ctx = new Proxy({} as Record<string, unknown>, {
+        get: (target, key: string) => key in target ? target[key]
+          : key === 'drawImage' ? (_image: unknown, ...a: number[]) => { rec.blit = a }
+          : key === 'clearRect' ? () => { rec.clears++ }
+          : key === 'createImageData' ? (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) })
+          : () => ({ addColorStop() {} }),
+      })
+      return {
+        get className() { return rec.className }, set className(v: string) { rec.className = v },
+        width: 160, height: 160, textContent: '', hidden: false, dataset: {} as Record<string, string>,
+        style: { transform: '', translate: '', opacity: '' },
+        setAttribute() {}, append() {}, remove() {},
+        getBoundingClientRect: () => ({ left: 0, top: 0, width: 160, height: 160 }),
+        getContext: tag === 'canvas' ? () => ctx : undefined,
+      }
+    }
+    try {
+      ;(globalThis as unknown as { document: unknown }).document = { createElement: makeEl }
+      ;(globalThis as unknown as { window: unknown }).window = { devicePixelRatio: 1 }
+      const world = 600, n = 160
+      const minimap = new Minimap({ size: world, heightAt: () => 0 } as unknown as Terrain, makeEl('div') as unknown as HTMLElement)
+      // The picture's canvas is made just before the marks' canvas.
+      const marksAt = canvases.findIndex(c => c.className === 'shell-minimap-marks')
+      const picture = canvases[marksAt - 1]!, marks = canvases[marksAt]!
+      const self = { x: 100.3, z: -40.7, heading: 0, color: '#1768b4', self: true }
+      minimap.setSelf(self); minimap.setView(0); minimap.update(1000)
+      expect(picture.blit[0]).toBeCloseTo(mapScroll(100.3, world, n), 9)
+      expect(picture.blit[1]).toBeCloseTo(mapScroll(-40.7, world, n), 9)
+      expect(Number.isInteger(picture.blit[0])).toBe(false)
+      // One frame later and a metre on (a quarter of a tile pixel): both layers follow at once.
+      const drawn = marks.clears
+      self.x = 101.3; minimap.update(1016)
+      expect(marks.clears).toBe(drawn + 1)
+      expect(picture.blit[0]).toBeCloseTo(mapScroll(101.3, world, n), 9)
       minimap.dispose()
     } finally {
       ;(globalThis as unknown as { document: unknown }).document = prevDocument
