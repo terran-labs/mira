@@ -190,9 +190,11 @@ const PAD_RAY_BIAS = .45
  * craft sits down this far (m) in this time (s) and holds its spot. Any input, or ice that leans too far, lifts it
  * again in that time (s).
  */
-const SKIRT_STILL = .5, SKIRT_WAIT = 1, SKIRT_DROP = .35, SKIRT_SIT = .9, SKIRT_LIFT = .4
+const SKIRT_STILL = .5, SKIRT_WAIT = 1, SKIRT_SIT = .9
+export const SKIRT_DROP = .35, SKIRT_LIFT = .4
 /** The hold's spring to its spot and its damping, 1/s^2 and 1/s: critically damped. */
-const SKIRT_SPRING = 30, SKIRT_DAMPING = 11
+export const SKIRT_SPRING = 30
+const SKIRT_DAMPING = 11
 const SURFACE_TOLERANCE = .03
 const HULL_ROOF_FRICTION = .1
 // Engage roof grip once the hull tips more than 30 degrees past sideways.
