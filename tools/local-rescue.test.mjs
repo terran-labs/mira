@@ -3,7 +3,7 @@
 import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -137,6 +137,10 @@ test('a quick run reads what holds something, what git touched and the longest u
   const picked = new Set(quickList(worktrees, { readAt, held: new Set(['/w280']), touched }).map((w) => w.path))
   for (const p of ['/w250', '/w280', '/w299', '/w0', '/w99']) assert.ok(picked.has(p), p)
   assert.ok(!picked.has('/w200'))
+  // Bug: every worktree that held anything was read every hour, 200 of them for nothing new.
+  const hour = 3_600_000, now = 50 * hour, read = { '/w200': now - hour, '/w210': now - 6 * hour, '/w220': now - hour, '/w230': now - hour }
+  const later = new Set(quickList(worktrees, { readAt: { ...readAt, ...read }, held: new Set(Object.keys(read)), touched: new Map([...touched, ['/w230', now]]), resting: new Set(['/w200', '/w210', '/w230']), now }).map((w) => w.path))
+  assert.deepEqual(Object.keys(read).filter((p) => later.has(p)), ['/w210', '/w220', '/w230'], 'rested long enough, not saved, touched by git')
 })
 
 test('two worktrees of the same name get different folders that are safe in a shell', () => {
@@ -626,6 +630,46 @@ test('a backup of the commits alone sends no file, and leaves the record as it w
   const stopped = tool('--backup')
   assert.deepEqual([stopped.status, stopped.record], [1, last])
   assert.match(stopped.stderr, /everything is left to do\. The backup stopped while it was still looking, because a release holds this Mac/)
+})
+
+// Bug: a worktree that is left alone for some hours vanished from the record, or work in it was never copied.
+test('a saved and quiet worktree rests between readings, and one that needs a look does not', () => {
+  const { at, env, git, write, tool } = setUp('resting'), quiet = join(at, 'quiet'), shut = join(at, 'shut'), list = join(at, 'local-rescue-skip.txt'), indexFile = join(at, 'record-index.json')
+  for (const w of [quiet, shut]) git('worktree', 'add', '-q', '--detach', w)
+  const on = (where, ...a) => execFileSync('git', ['-C', where, ...a], { env, encoding: 'utf8' }).trim()
+  write('own.ts', 'x\n', quiet); on(quiet, 'add', '-A'); on(quiet, 'commit', '-qm', 'own')
+  const put = (name, days = 10) => { const when = new Date(Date.now() - days * 86_400_000); write(name, 'x\n', quiet); utimesSync(join(quiet, name), when, when) }
+  const look = (...args) => { const r = tool('--quick', ...args), row = r.record.rows.find((x) => x.path === quiet); return { row, files: row.untracked, saved: !!row.copiedAt, oldest: r.record.oldestReadAt, said: r.stdout } }
+  const shows = (r, files, saved, why) => assert.deepEqual([r.files, r.saved], [files, saved], why)
+  put('a.ts')
+  shows(look('--backup', '--files'), 1, true)
+  const first = look()
+  put('b.ts')
+  const second = look()
+  shows(second, 1, true, 'it rests, and its row stays')
+  assert.equal(second.oldest, first.oldest)
+  assert.match(second.said, /not read again: 1 worktrees/)
+  shows(look('--backup', '--files'), 2, true, 'a backup leaves none out')
+
+  look(); put('c.ts')
+  shows(look(), 2, true)
+  writeFileSync(list, `${shut}\n`)
+  shows(look(), 3, false, 'the closed places changed')
+  put('d.ts')
+  shows(look(), 4, false, 'not all of it is saved')
+
+  look('--backup', '--files'); look(); put('e.ts')
+  const index = JSON.parse(readFileSync(indexFile, 'utf8'))
+  writeFileSync(indexFile, JSON.stringify({ ...index, readAt: { ...index.readAt, [quiet]: index.readAt[quiet] + 1 } }))
+  shows(look(), 5, false, 'another version of the tool has read it since')
+
+  put('f.ts', 1); look('--backup', '--files'); look(); put('g.ts')
+  shows(look(), 7, false, 'somebody worked there this week')
+
+  put('f.ts'); put('g.ts'); look('--backup', '--files'); look()
+  on(shut, 'checkout', '-q', '--detach', on(quiet, 'rev-parse', 'HEAD'))
+  const { row } = look()
+  assert.deepEqual([row.closed, Object.keys(row.skipped.places)], [true, [quiet]], 'a closed worktree stands on its commit now')
 })
 
 // Bug: private notes in the main checkout, and worktrees nobody may look into, were opened to be searched

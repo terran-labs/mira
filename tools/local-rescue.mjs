@@ -61,7 +61,7 @@
 // tool searches and sends nothing, in every mode, keeps the last good record and ends 1.
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { accessSync, constants, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { accessSync, constants, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { getPriority, loadavg, setPriority, tmpdir } from 'node:os'
 import { dirname, extname, join, relative } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -77,6 +77,7 @@ const BACKUP = process.argv.includes('--backup')
 const AT_ONCE = BACKUP ? 1 : 4 // git processes side by side
 const BUSY = 12 // the load above which a backup stops: this Mac has 12 cores, and the owner comes first
 const OLDEST = 100 // worktrees a quick run reads again although nothing points at them, longest unread first
+const REST = 5.5 * 3_600_000 // how long a quick run leaves a saved and quiet worktree alone: with an hourly job, every sixth hour
 
 const MEDIA = new Set(('.png .jpg .jpeg .webp .gif .avif .heic .tif .tiff .bmp .psd .ico .ppm .rgb .rgba .exr .hdr .ktx2 '
   + '.mp4 .mov .webm .avi .mkv .m4v .h264 .wav .mp3 .m4a .ogg .flac .aac .aif .aiff '
@@ -303,12 +304,31 @@ export function folderFor(path, main) {
 /**
  * Which worktrees a quick run reads: those that held something last time, those where git did
  * anything since they were last read, and the OLDEST longest unread. So an edit that no git command
- * has noticed is still found within a day, and an idle worktree is not read every hour.
+ * has noticed is still found within a day, and an idle worktree is not read every hour. One in `resting`
+ * holds something, but all of it is saved and old, so it waits up to REST; see mayRest().
  */
-export function quickList(worktrees, { readAt, held, touched }) {
-  const sure = worktrees.filter((w) => held.has(w.path) || !readAt[w.path] || (touched.get(w.path) ?? Infinity) > readAt[w.path])
-  const rest = worktrees.filter((w) => !sure.includes(w)).sort((a, b) => readAt[a.path] - readAt[b.path])
+export function quickList(worktrees, { readAt, held, touched, resting = new Set(), now = Date.now() }) {
+  const waits = (path) => resting.has(path) && now - readAt[path] < REST
+  const sure = worktrees.filter((w) => !readAt[w.path] || (touched.get(w.path) ?? Infinity) > readAt[w.path] || (held.has(w.path) && !waits(w.path)))
+  const rest = worktrees.filter((w) => !sure.includes(w) && !held.has(w.path)).sort((a, b) => readAt[a.path] - readAt[b.path])
   return [...sure, ...rest.slice(0, OLDEST)]
+}
+
+/** Whether what a worktree holds is all saved, with nothing left out that somebody may miss, and no edit in DAYS. */
+function mayRest({ files, skipped, newest, closed }, copy) {
+  const { ignored, buildOutput, testOutput, ...missed } = skipped
+  return !closed && !!copy?.at && newest < Date.now() - DAYS * 86_400_000 && files.every((f) => isHeld(f, copy.files[f.path]))
+    && Object.values(missed).every((m) => !(typeof m === 'number' ? m : Object.keys(m).length))
+}
+
+/**
+ * What decides which places are closed: the list beside the record, and this tool. After a change of either,
+ * what was read before may say too much, so nothing rests on it.
+ */
+function rulesFor(record) {
+  const list = join(dirname(record), 'local-rescue-skip.txt'), hash = createHash('sha1')
+  try { for (const f of [fileURLToPath(import.meta.url), fileURLToPath(new URL('./lib/lost-work.mjs', import.meta.url)), list]) hash.update(readFileSync(f)) } catch { return null }
+  return hash.update(String(statSync(list).ctimeMs)).digest('hex')
 }
 
 /** Where git keeps each worktree's own HEAD, index and reflog: its path to that folder. */
@@ -587,8 +607,11 @@ async function survey(main, only, index, save, places) {
   const published = new Set(line ? (await git(main, ['ls-tree', '-r', '--name-only', '-z', line])).split('\0') : [])
 
   const paths = new Set(worktrees.map((w) => w.path + '/')), read = new Map(), problems = [], unreadable = []
+  // A backup leaves none out. Nor does one rest that another version of this tool has read since, or that is closed by now.
+  const resting = new Set(BACKUP ? [] : worktrees.filter((w) => index.resting[w.path] && index.resting[w.path].at === index.readAt[w.path] && !placeOf(real(w.path), closed)).map((w) => w.path))
   const wanted = process.argv.includes('--commits') ? [] : only ? worktrees.filter((w) => w.path === only || w.branch === only)
-    : process.argv.includes('--quick') ? quickList(worktrees, { readAt: index.readAt, held: new Set(index.held), touched: lastTouched(main) }) : worktrees
+    : process.argv.includes('--quick') ? quickList(worktrees, { readAt: index.readAt, held: new Set(index.held), touched: lastTouched(main), resting }) : worktrees
+  for (const w of wanted) resting.delete(w.path)
   // Kept as it goes, so a run that is stopped does not leave the next one to read everything again.
   const held = new Set(index.held.filter((p) => paths.has(p + '/'))), keep = () => { index.held = [...held]; save() }
   await pool(wanted, async (w) => {
@@ -599,11 +622,13 @@ async function survey(main, only, index, save, places) {
       const own = await readFiles(w.path, paths, closed, BACKUP ? {} : index.leftOut[w.path]) // a backup looks inside again
       read.set(w.path, { startedAt, ...own })
       index.readAt[w.path] = startedAt
+      if (mayRest(own, index.copies[w.path])) index.resting[w.path] = { at: startedAt, files: own.changed.length + own.deleted.length, untracked: own.untracked.length, newest: own.newest, skipped: own.skipped }
+      else delete index.resting[w.path]
       held[own.changed.length || own.untracked.length || own.deleted.length ? 'add' : 'delete'](w.path)
       if (read.size % 25 === 0) keep()
     } catch (e) { if (existsSync(join(w.path, '.git'))) unreadable.push({ path: w.path, why: e.message.slice(0, 300) }) } // else a builder removed it just now
   })
-  for (const p of Object.keys(index.readAt)) if (!paths.has(p + '/')) { delete index.readAt[p]; delete index.leftOut[p] }
+  for (const p of Object.keys(index.readAt)) if (!paths.has(p + '/')) { delete index.readAt[p]; delete index.leftOut[p]; delete index.resting[p] }
   keep()
   // Without origin's word this list rests on what this Mac remembers, so it is not a good one.
   if (!origin) problems.push('origin could not be asked which branches it has and which were deleted there, so every branch is held')
@@ -656,7 +681,9 @@ async function survey(main, only, index, save, places) {
     const itself = theirs.some((w) => w.path === path), shutHere = shut.get(head)?.size ?? 0
     if (only && ![path, branch, ref].includes(only)) continue
     const own = read.get(path), unpushed = reach.get(branch) ?? unpushedFrom(head, commits)
-    if (!unpushed.size && !shutHere && !own?.changed.length && !own?.untracked.length && !own?.deleted.length) continue
+    // One that rests keeps what its last reading said.
+    const said = own ? { files: own.changed.length + own.deleted.length, untracked: own.untracked.length, newest: own.newest, skipped: own.skipped } : resting.has(path) ? index.resting[path] : null
+    if (!unpushed.size && !shutHere && !said?.files && !said?.untracked) continue
     const copy = index.copies[path], still = own?.files.filter((f) => !isHeld(f, copy?.files[f.path])).length ?? 0
     const checked = secret && text && { secret, text, sealed, excused, message: [...unpushed].some((h) => telling.has(h)) }
     const given = { adds: [...unpushed].flatMap((h) => commits.get(h).adds), sizes, published, checked }
@@ -680,16 +707,16 @@ async function survey(main, only, index, save, places) {
       push: !unpushed.size && !shutHere ? 'none' : held ? 'held' : 'ready', heldBecause: held, pushCommand: command,
       pushedTo: !unpushed.size && !shutHere && !itself && remote.get(branch) ? branch : null,
       bundledTo: kept?.to ?? null, bundledAt: kept?.base.every((h) => !unpushed.has(h)) ? kept.at : null, bundleHeld: shutHere ? held : unpushed.size ? mustStay(given) : null,
-      files: (own?.changed.length ?? 0) + (own?.deleted.length ?? 0), untracked: own?.untracked.length ?? 0,
-      newestEdit: own?.newest ? new Date(own.newest).toISOString() : null, copiedTo: copy?.to ?? null, copiedAt: still || itself || shutHere ? null : copy?.at ?? null, stillToCopy: still,
-      skipped: own?.skipped ?? null, own,
+      files: said?.files ?? 0, untracked: said?.untracked ?? 0,
+      newestEdit: said?.newest ? new Date(said.newest).toISOString() : null, copiedTo: copy?.to ?? null, copiedAt: still || itself || shutHere ? null : copy?.at ?? null, stillToCopy: still,
+      skipped: said?.skipped ?? null, own,
     })
   }
   // What the rule keeps on this disk only, each commit once: those of the listed places and of what stands on them.
   const counted = rows.filter((r) => r.closed).flatMap((r) => Object.values(r.skipped?.places ?? {})), sum = (what) => counted.reduce((n, k) => n + k[what], 0)
   // `copies` are the commits that match a closed one, `withCopies` all that stay here because of them.
   const byRule = { places: places.length, worktrees: theirs.length, commits: kept.size, files: sum('files'), bytes: sum('bytes'), copies: copied.copies.length, withCopies: [...second].filter((c) => !open.has(c) && !kept.has(c)).length, without: copied.without }
-  return { rows, byRule, problems, allowed: [...allowed.values()].map((a) => ({ ...a, versions: a.versions.size })), notWorktrees, unreadable, total: worktrees.length, read: read.size, origin, looked: reach, unseen, closed, closedFiles: copied.files, lasting: [...origin?.tips ?? []].filter(([r, tip]) => /^(main|release\/.+)$/.test(r) && onOrigin.has(tip)).map(([, tip]) => tip) }
+  return { rows, byRule, problems, allowed: [...allowed.values()].map((a) => ({ ...a, versions: a.versions.size })), notWorktrees, unreadable, total: worktrees.length, read: read.size, rested: resting.size, origin, looked: reach, unseen, closed, closedFiles: copied.files, lasting: [...origin?.tips ?? []].filter(([r, tip]) => /^(main|release\/.+)$/.test(r) && onOrigin.has(tip)).map(([, tip]) => tip) }
 }
 
 /** Pushes the ready rows. `origin` is what the survey saw there, `looked` the commits it looked at, by branch. */
@@ -900,7 +927,7 @@ async function main() {
   const flag = (f) => process.argv.includes(f), main = await mainCheckout(), folder = ledgerFolder(main), only = option('--only')
   const file = option('--out') ?? join(folder, 'local-rescue.json'), previous = readRecord(file), at = new Date().toISOString()
   // What this tool remembers between runs: when it read each worktree, which held something, and what Nexus has.
-  const indexFile = file.replace(/(\.json)?$/, '-index.json'), index = { readAt: {}, held: [], copies: {}, bundles: {}, leftOut: {}, ...readRecord(indexFile) }
+  const indexFile = file.replace(/(\.json)?$/, '-index.json'), index = { readAt: {}, held: [], copies: {}, bundles: {}, leftOut: {}, resting: {}, ...readRecord(indexFile) }
   const save = () => writeWhole(indexFile, index), busy = busyWith(`${indexFile}.lock`)
   if (busy) { console.error(`another run, process ${busy}, is at work on this record, so this one did nothing`); process.exitCode = 75; return }
   if (flag('--commits') && flag('--files')) { console.error('--commits and --files each leave the other out: give one, or neither for both'); process.exitCode = 2; return }
@@ -909,6 +936,8 @@ async function main() {
   // Before it reads anything: the look itself is work for this Mac too.
   const stop = BACKUP ? await mustStop() : null
   if (stop) { console.error(`NOT SAVED  everything is left to do. The backup did not start, because ${stop}`); process.exitCode = 1; return }
+  const rules = rulesFor(file) // before the list is read, so a change made meanwhile counts next time
+  if (!rules || index.rules !== rules) Object.assign(index, { rules, resting: {} })
   let found
   try { found = await survey(main, only, index, save, placesToSkip(file)) } catch (e) {
     if (e instanceof Stopped) { console.error(`NOT SAVED  everything is left to do. The backup stopped while it was still looking, because ${e.message}`); process.exitCode = 1; return }
@@ -918,12 +947,14 @@ async function main() {
     process.exitCode = 1
     return
   }
-  const { rows, byRule, problems, allowed, notWorktrees, unreadable, total, read, unseen } = found, told = { problems, leftOut: [] }
+  const { rows, byRule, problems, allowed, notWorktrees, unreadable, total, read, rested, unseen } = found, told = { problems, leftOut: [] }
   if (flag('--push') && found.origin) try { problems.push(...await push(rows, main, found)) } catch (e) { problems.push(`pushing stopped: ${e.message}`) }
   if (BACKUP) await backup(found, main, index, save, told)
   save()
 
   const sum = (f) => rows.reduce((n, r) => n + f(r), 0)
+  // What a row says about files is as old as its reading. This is the oldest one shown.
+  const oldest = rows.filter((r) => r.path && (r.files || r.untracked) && index.readAt[r.path]).reduce((t, r) => Math.min(t, index.readAt[r.path]), Infinity), oldestReadAt = Number.isFinite(oldest) ? new Date(oldest).toISOString() : null
   if (!flag('--counts')) {
     for (const r of rows) {
       console.log(`\n${r.path ?? '(no worktree)'}  ${r.branch ?? r.ref ?? '(no branch)'}  ${r.head.slice(0, 9)}`)
@@ -942,6 +973,7 @@ async function main() {
   const reasons = {}
   for (const r of rows) if (r.push === 'held') { const why = r.heldBecause.split(/[:;]/)[0].replace(r.branch, 'branch').replace(r.ref, 'a stash entry, tag or other ref').replace(/ on \d{4}-\d\d-\d\d$/, ''); reasons[why] = (reasons[why] ?? 0) + 1 }
   if (!flag('--commits')) console.log(`read the files of ${read} of ${total} worktrees${notWorktrees.length ? `, and ${notWorktrees.length} folders have lost their .git, so nobody can say what changed there: ${notWorktrees.join(', ')}` : ''}`)
+  if (rested) console.log(`  not read again: ${rested} worktrees whose files are all saved and older than ${DAYS} days. What they show is from ${oldestReadAt} or later`)
   console.log(`commits on no remote: ${rows.filter((r) => r.unpushed).length} branches or worktrees, ${rows.filter((r) => r.push === 'ready').length} ready to push, ${rows.filter((r) => r.push === 'held').length} held`)
   for (const [why, n] of Object.entries(reasons).sort((a, b) => b[1] - a[1])) console.log(`  held ${String(n).padStart(4)}  ${why}`)
   if (unseen) console.log(`  not compared: ${unseen} branches deleted on origin whose last commit was never on this Mac. A part of one of them would not be noticed`)
@@ -954,7 +986,7 @@ async function main() {
   if (rows.some((r) => r.ref)) console.log(`  ${rows.filter((r) => r.ref).length} of them are no branch: ${rows.filter((r) => r.ref).map((r) => r.ref).join(', ')}`)
   if (!flag('--commits')) {
     console.log(`uncommitted files: ${rows.filter((r) => r.files || r.untracked).length} worktrees, ${sum((r) => r.files)} changed, ${sum((r) => r.untracked)} new`)
-    console.log(`  a backup would keep ${sum((r) => r.own?.files.length ?? 0)} files, ${Math.round(sum((r) => (r.own?.files ?? []).reduce((n, f) => n + f.size, 0)) / MB)} MB`)
+    console.log(`  a backup would keep ${sum((r) => r.own?.files.length ?? 0)} files, ${Math.round(sum((r) => (r.own?.files ?? []).reduce((n, f) => n + f.size, 0)) / MB)} MB${rested ? ', of the worktrees read now' : ''}`)
     console.log(`  left out: ${sum((r) => r.skipped?.secretLike.length ?? 0)} that look like secrets, ${sum((r) => r.skipped?.sealed.length ?? 0)} that cannot be searched, ${sum((r) => r.skipped?.tooLarge.length ?? 0)} over 50 MB, ${sum((r) => Object.values(r.skipped?.places ?? {}).reduce((n, p) => n + p.files, 0))} in places that are never opened, ${sum((r) => r.skipped?.buildOutput ?? 0)} build files, ${sum((r) => r.skipped?.ignored.length ?? 0)} files or folders that git ignores, ${sum((r) => r.skipped?.otherRepositories.length ?? 0)} other repositories`)
     for (const [folder, n] of rows.flatMap((r) => Object.entries(r.skipped?.testOutput ?? {}))) console.log(`    browser test output, not copied: ${n.files} files, ${(n.bytes / MB).toFixed(1)} MB, in ${folder}`)
   }
@@ -968,7 +1000,7 @@ async function main() {
   }
   const ok = !problems.length
   // A look at one worktree must not replace the record of all of them.
-  if ((!only || option('--out')) && !flag('--commits')) writeWhole(file, { version: 1, source: 'local-rescue', at, goodAt: ok ? at : previous?.goodAt ?? null, ok, problem: ok ? null : `${problems.length} problems, the first: ${problems[0]}`, worktrees: total, read, notWorktrees, unreadable, closed: byRule, allowed, rows })
+  if ((!only || option('--out')) && !flag('--commits')) writeWhole(file, { version: 1, source: 'local-rescue', at, goodAt: ok ? at : previous?.goodAt ?? null, ok, problem: ok ? null : `${problems.length} problems, the first: ${problems[0]}`, worktrees: total, read, oldestReadAt, notWorktrees, unreadable, closed: byRule, allowed, rows })
   if (!ok || told.leftOut.length) process.exitCode = 1
 }
 
