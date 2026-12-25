@@ -28,6 +28,7 @@
  *    pods circle each other.
  * 5. Events on top: an adult roams solo and rejoins, an adult breaches, an adult is curious.
  */
+import { drain } from '../../../core/sliced'
 import { wrapCoord } from '../../../../shared/wrap'
 import { hash2, subSeed } from '../../terrain/noise'
 
@@ -205,6 +206,11 @@ export function emptyPlan(world: Pick<WhaleSharkWorld, 'seed' | 'size' | 'sea'>,
 
 /** Build the ocean depth grid. */
 export function buildWhaleSharkGrid(world: WhaleSharkWorld, minDepth: number): WhaleSharkGrid {
+  return drain(buildWhaleSharkGridSteps(world, minDepth))
+}
+
+/** The same a row at a time. */
+export function* buildWhaleSharkGridSteps(world: WhaleSharkWorld, minDepth: number): Generator<undefined, WhaleSharkGrid> {
   const n = Math.max(8, Math.round(world.size / CELL))
   const cell = world.size / n
   const half = world.size / 2
@@ -222,6 +228,7 @@ export function buildWhaleSharkGrid(world: WhaleSharkWorld, minDepth: number): W
       depth[j * n + i] = v
       open[j * n + i] = v >= minDepth ? 1 : 0
     }
+    yield
   }
   const safe = new Uint8Array(n * n)
   for (let j = 0; j < n; j++) {
@@ -530,9 +537,14 @@ function cruiseY(sea: number, bed: number, cruiseDepth: number, bodyHalf: number
 
 /** Plan every family for a world. Empty when its ocean cannot hold one. */
 export function planWhaleSharks(world: WhaleSharkWorld, o: WhaleSharkPlanOptions = DEFAULT_PLAN_OPTIONS): WhaleSharkPlan {
+  return drain(planWhaleSharksSteps(world, o))
+}
+
+/** The same a grid row or a family at a time, for a plan made while the game is in play (mount.ts). */
+export function* planWhaleSharksSteps(world: WhaleSharkWorld, o: WhaleSharkPlanOptions): Generator<undefined, WhaleSharkPlan> {
   const plan = emptyPlan(world, o)
   if (!(o.families > 0) || !Number.isFinite(world.sea) || !(world.size > 0)) return plan
-  const grid = buildWhaleSharkGrid(world, o.minDepth)
+  const grid = yield* buildWhaleSharkGridSteps(world, o.minDepth)
   plan.grid = grid
   const { label, sizes } = components(grid)
   if (!sizes.length) return plan
@@ -640,6 +652,7 @@ export function planWhaleSharks(world: WhaleSharkWorld, o: WhaleSharkPlanOptions
     // Rotate the cycle so a meeting starts at the shared moment; otherwise a seeded phase.
     fam.phase = meet ? ((meetAt(f) - built.meetStart) % period + period) % period : draw(seed, f, 7) * period
     fam.events = planEvents(seed, fam, o, period)
+    yield
   }
   // A family whose itinerary could not be built (no water route at all) is dropped.
   plan.families = families.filter(fam => fam.legs.length > 0)
