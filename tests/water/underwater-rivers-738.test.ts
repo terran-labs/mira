@@ -33,9 +33,12 @@ afterEach(() => {
 describe('river and waterfall sheets against the sea from below (#738)', () => {
   it('draw before the water while the camera is under it, and exactly as before above it', () => {
     let rivers = 0, falls = 0
-    for (const planet of ['archipelago', 'alpine'] as const) {
-      applyPlanet(planet, 1)
-      const sampler = new HeightSampler(generateTerrain(1, currentTerrainSettings()))
+    // Which world has a waterfall moves with the roads its rivers meet, so Alpine is searched for one.
+    const worlds = [['archipelago', 1], ...Array.from({ length: 8 }, (_, i) => ['alpine', i + 1] as const)] as const
+    for (const [planet, seed] of worlds) {
+      if (seed > 1 && falls > 0) break
+      applyPlanet(planet, seed)
+      const sampler = new HeightSampler(generateTerrain(seed, currentTerrainSettings()))
       const camera = new THREE.PerspectiveCamera()
       camera.position.set(0, 50, 0)
       const volcanics = new Volcanics(new THREE.Scene(), sampler, () => 1, () => 1, camera)
