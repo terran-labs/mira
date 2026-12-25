@@ -39,15 +39,14 @@ describe('creatures-sky', () => {
   })
 
   it('turns smoothly at every takeoff, hover and landing through a day', () => {
-    // One circuit covers every launch and landing at any hour. Even the
-    // quickest turn stays below the existing 1.2 radians per quarter second.
+    // One circuit covers every bend, launch and landing at any hour. The
+    // 4.5 rad/s cap keeps even a turn in flight below 1.2 rad per quarter second.
     const { flight, home } = skyWorld(777, 0)
     const { paths } = planAlpineSky(flight, home)
     const pose = newFlightPose()
     for (const [index, path] of paths.entries()) {
       for (let i = 0; i < path.knots.length - 1; i++) {
         const a = path.knots[i], b = path.knots[i + 1]
-        if (!a.still && !b.still) continue
         const frames = Math.ceil((b.t - a.t) * 30)
         const step = (b.t - a.t) / frames
         let yaw = flightPose(path, a.t - path.phase, pose).yaw

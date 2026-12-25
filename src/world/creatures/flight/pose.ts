@@ -230,6 +230,29 @@ function heading(path: FlightPath, i: number, p: FlightSample, e: number, t: num
   return from + turn * (ease * e + (1 - ease) * (t - a.t) / seconds)
 }
 
+// A tight bend can still turn the tangent too fast on the approach to
+// a moving knot. Face along the two tangents either side of the bend,
+// with enough time for even a half turn. Shorter bends meet halfway.
+const YAW_REACH = Math.PI / (2 * YAW_RATE)
+const directionSample = {} as FlightSample
+
+function directionAt(path: FlightPath, i: number, t: number) {
+  const p = path.follow ? companionSample(path, t, directionSample) : sampleSegment(path.knots, i, t, directionSample)
+  return heading(path, i, p, eased(path.knots, i, t), t)
+}
+
+function turnHeading(path: FlightPath, i: number, p: FlightSample, e: number, t: number) {
+  const knots = path.knots
+  const k = t - knots[i].t < knots[i + 1].t - t ? i : i + 1
+  const edge = knots[k]
+  if (edge.still || k === 0 || k === knots.length - 1 || Math.abs(t - edge.t) >= YAW_REACH) return heading(path, i, p, e, t)
+  const before = Math.min(YAW_REACH, (edge.t - knots[k - 1].t) / 2)
+  const after = Math.min(YAW_REACH, (knots[k + 1].t - edge.t) / 2)
+  const from = directionAt(path, k - 1, edge.t - before)
+  const to = directionAt(path, k, edge.t + after)
+  return from + shortest(to - from) * ((t - edge.t + before) / (before + after))
+}
+
 function bankAt(knots: readonly Knot[], i: number, t: number, reach: number) {
   const p = sampleSegment(knots, i, t, leadSample)
   const speed = Math.hypot(p.vx, p.vz)
@@ -277,7 +300,7 @@ export function flightPose(path: FlightPath, seconds: number, out: FlightPose): 
   const hv = Math.hypot(p.vx, p.vz)
   out.speed = Math.hypot(hv, p.vy)
   const w = Math.min(1, Math.max(0, (hv - .4) / 2.6))
-  const yaw = heading(path, i, p, e, t)
+  const yaw = turnHeading(path, i, p, e, t)
   const dx = Math.cos(yaw), dz = -Math.sin(yaw)
   out.yaw = Math.atan2(-dz, dx)
   out.pitch = Math.atan2(p.vy, Math.max(hv, 1.5)) * w
