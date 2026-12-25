@@ -793,14 +793,14 @@ export class BotBrain implements System {
     if (mindDriven && onSafeHere && (!commandingMove || this.probeCorridor(here, ux, uz, 4.5, false, 0) === Infinity)) {
       return
     }
-    // Crawling or stopped near the edge: reverse away only if the opposite direction is dry and clear of wildlife (#795); otherwise hold brakes.
+    // Crawling or stopped near the edge: reverse away only if the opposite direction is dry and clear of wildlife (#795) and vehicles (#1200); otherwise hold brakes.
     const backClear = this.probeCorridor(here, -ux, -uz, 9, false) === Infinity
     let wildlifeBehind = false
     if (backClear) {
       this.wildlifeObs.collect(here.x, here.y ?? this.vehicle.state.translation().y, here.z, 12, this.wildlifePad, this.terrain.wrapSize)
       wildlifeBehind = this.wildlifeObs.count > 0 && this.wildlifeObs.firstHit(-ux, -uz, 9) < Infinity
     }
-    if (backClear && !wildlifeBehind) {
+    if (backClear && !wildlifeBehind && !this.vehicleAlong(here, -ux, -uz, 9)) {
       input.brakes = false
       input.y = -direction * p.topThrottle.value * 0.55
       // Reversing swings the nose away from the steered side, so invert awaySide when direction > 0.
@@ -825,6 +825,23 @@ export class BotBrain implements System {
       if (this.hillPhase === 'away') { this.mind?.reset(); this.moodTime = 0 }
     }
     return this.hillPhase === 'contest'
+  }
+  /** True when another vehicle stands in the way within `reach` metres along `(ux, uz)`, so driving there would push it. */
+  private vehicleAlong(here: { x: number; z: number }, ux: number, uz: number, reach: number): boolean {
+    const wrap = this.terrain.wrapSize
+    for (let pass = 0; pass < 2; pass++) {
+      const list = pass === 0 ? this.targets : this.peers
+      for (let i = 0; i < list.length; i++) {
+        const other = list[i]
+        if (other === this.vehicle || !other.body.isValid()) continue
+        const q = other.state.translation()
+        const dx = (wrap ? nearestImage(q.x, here.x, wrap) : q.x) - here.x, dz = (wrap ? nearestImage(q.z, here.z, wrap) : q.z) - here.z
+        const along = dx * ux + dz * uz
+        // Half of each vehicle's length past the reach, and half of each one's width to either side.
+        if (along > 0 && along < reach + 3 && Math.abs(dz * ux - dx * uz) < 3.5) return true
+      }
+    }
+    return false
   }
   /** Nearest other vehicle within `radius` metres, for a bot that is "it" to run from. */
   private nearestWithin(here: { x: number; z: number }, radius: number): Vehicle | null {
