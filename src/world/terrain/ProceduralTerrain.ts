@@ -41,7 +41,7 @@ import { lavaSurfaceAt, liquidFlowAt } from './lava'
 import { magmaGeyserForce } from './geysers'
 import { monumentForceAt } from './monumentLayout'
 import { Monument } from './MonumentSystem'
-import { spaceBaseOverhangs, spaceBaseSolids, spaceBaseTop } from '../architecture/baseFootprint'
+import { type BaseDisc, spaceBaseOverhangs, spaceBaseSolids, spaceBaseTop } from '../architecture/baseFootprint'
 import { SpaceBaseSystem, type BaseArrivalCue } from '../architecture/SpaceBaseSystem'
 import { builtSolidAt } from '../../build/builtSolid'
 import { builtPassage, type Passage } from '../../build/builtPassage'
@@ -97,6 +97,8 @@ import { KIND_VOLCANIC, TERRAIN_PARAM_IDS, alpineRevision, currentTerrainSetting
 
 /** A landlocked world's sea, metres: under any ground or carve. */
 const LANDLOCKED_SEA = -10_000
+/** A road somebody built this far over the ground is driven under, m. The tallest vehicle is 4 m. */
+const DRIVE_UNDER = 6
 import { paletteFor } from './palettes'
 import { MAP_GRID, mapColourSteps, type MapSurface } from './mapColours'
 import { type SurfaceInput, type SurfaceKind, classifySurface } from './surface'
@@ -447,6 +449,9 @@ export class ProceduralTerrain implements Terrain {
   private readonly cover: GroundCover
   private staticObstacleCache: TerrainStaticObstacle[] = []
   private staticObstacleVer = -1
+  /** What players built here, for bots to go round, and who asked to hear when that changes. */
+  private playerBases: readonly SpaceBasePlacement[] = []
+  private readonly builtListeners = new Set<() => void>()
   private staticObstacleArches = false
   private staticObstacleCaves = false
   private staticObstacleArchs = false
@@ -2484,15 +2489,15 @@ export class ProceduralTerrain implements Terrain {
         }
       }
     }
-    if (this.data.spaceBases && this.data.spaceBases.length) {
-      for (const sb of this.data.spaceBases) {
-        const topY = spaceBaseTop(sb)
-        obs.push({ x: sb.x, z: sb.z, radius: sb.footprintRadius + 6, topY, airOnly: true })
-        // Its parts, each at its own height, follow the whole: a flying bot that goes in among them reads these instead.
-        for (const d of spaceBaseSolids(sb)) obs.push({ x: d.x, z: d.z, radius: d.r, topY: d.top, groundOnly: true })
-        for (const d of spaceBaseOverhangs(sb)) obs.push({ x: d.x, z: d.z, radius: d.r, topY: d.top, airOnly: true, groundOnly: true })
-      }
+    const list = (sb: SpaceBasePlacement, under?: (d: BaseDisc) => boolean) => {
+      obs.push({ x: sb.x, z: sb.z, radius: sb.footprintRadius + 6, topY: spaceBaseTop(sb), airOnly: true })
+      // Its parts, each at its own height, follow the whole: a flying bot that goes in among them reads these instead.
+      for (const d of spaceBaseSolids(sb)) obs.push({ x: d.x, z: d.z, radius: d.r, topY: d.top, groundOnly: true, ...(under?.(d) ? { airOnly: true } : {}) })
+      for (const d of spaceBaseOverhangs(sb)) obs.push({ x: d.x, z: d.z, radius: d.r, topY: d.top, airOnly: true, groundOnly: true })
     }
+    for (const sb of this.data.spaceBases ?? []) list(sb)
+    // A bridge somebody built high over a valley must not close the valley. What stands on the seabed is in nobody's way.
+    for (const sb of this.playerBases) if (!sb.underSea) list(sb, d => d.road !== undefined && d.road > this.heightAt(d.x, d.z) + DRIVE_UNDER)
     if (marsRocksOn) {
       const rocks = this.marsRocks.obstacles()
       for (let i = 0; i < rocks.length; i++) obs.push(rocks[i])
@@ -2797,7 +2802,19 @@ export class ProceduralTerrain implements Terrain {
     return Number.isFinite(rise) ? rise : 0
   }
   /** Bases the player built in this world, drawn and collided by the world's base system (#542). */
-  setPlayerBases(placements: readonly SpaceBasePlacement[], arrive?: BaseArrivalCue): void { this.spaceBases.setPlayerBases(placements, arrive) }
+  setPlayerBases(placements: readonly SpaceBasePlacement[], arrive?: BaseArrivalCue): void {
+    this.spaceBases.setPlayerBases(placements, arrive)
+    // Build mode hands over the same placements again after every change that touched none of them.
+    const before = this.playerBases
+    if (placements.length === before.length && placements.every((p, i) => p === before[i])) return
+    this.playerBases = [...placements]
+    this.staticObstacleVer = -1
+    for (const listener of this.builtListeners) listener()
+  }
+  onBuilt(listener: () => void): () => void {
+    this.builtListeners.add(listener)
+    return () => { this.builtListeners.delete(listener) }
+  }
   builtSolidAt(x: number, y: number, z: number, rest: number): boolean {
     return builtSolidAt(this.spaceBases.playerColliders(), x, y, z, rest)
   }
@@ -2854,6 +2871,7 @@ export class ProceduralTerrain implements Terrain {
     this.game.remove(this.cover)
     this.listeners.clear()
     this.pictures.clear()
+    this.builtListeners.clear()
     this.game.scene.remove(this.meshes.group)
     this.meshes.dispose()
     this.clip?.look.dispose()

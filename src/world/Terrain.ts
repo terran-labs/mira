@@ -330,8 +330,10 @@ export interface Terrain {
   geography?(): readonly GeographyPlace[]
   /** Exact chamber landmark, queried only for a room-confirmed creator. */
   mapSanctum?(cave: CavernPlacement): { x: number; z: number } | null
-  /** Static obstacle cylinders (monuments, caves, arch piers/crowns) for bot pathing. */
+  /** Static obstacle cylinders (monuments, caves, arch piers/crowns, bases) for bot pathing. */
   staticObstacles?(): readonly TerrainStaticObstacle[]
+  /** Told when what a player built here changed, and with it `staticObstacles`, on ground that stayed the same (#542). Returns unsubscribe. */
+  onBuilt?(listener: () => void): () => void
   /**
    * Zero-allocation O(1) spatial query over nearby solid ground obstacles (colliding tree trunks
    * and solid boulders/rocks) for local bot steering. Invokes `visit(ox, oz, radius)` with each

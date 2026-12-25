@@ -13,8 +13,8 @@ import type { ArchPrimitive, SpaceBasePlan } from './grammar'
 import type { SpaceBasePlacement } from './spaceBaseLayout'
 import { skybridgeCenterline } from './roadRibbon'
 
-/** `top` is the world height (m) of what stands on it. */
-export interface BaseDisc { readonly x: number; readonly z: number; readonly r: number; readonly top: number }
+/** `top` is the world height (m) of what stands on it. `road`: the height of the road it is a piece of. */
+export interface BaseDisc { readonly x: number; readonly z: number; readonly r: number; readonly top: number; readonly road?: number }
 
 type Point = readonly [number, number, number]
 
@@ -143,8 +143,8 @@ export function spaceBaseDiscs(base: SpaceBasePlacement): readonly BaseDisc[] {
   const c = Math.cos(base.yaw), s = Math.sin(base.yaw)
   const discs: BaseDisc[] = [], hard: BaseDisc[] = []
   // `high`: how far what stands there reaches above the base's own ground. `open`: ground kept clear that a vehicle may still stand on.
-  const add = (lx: number, lz: number, r: number, high: number, open = false) => {
-    const disc = { x: base.x + lx * c + lz * s, z: base.z - lx * s + lz * c, r, top: base.y + high }
+  const add = (lx: number, lz: number, r: number, high: number, open = false, road?: number) => {
+    const disc = { x: base.x + lx * c + lz * s, z: base.z - lx * s + lz * c, r, top: base.y + high, ...(road === undefined ? {} : { road: base.y + road }) }
     discs.push(disc)
     if (!open) hard.push(disc)
   }
@@ -158,11 +158,11 @@ export function spaceBaseDiscs(base: SpaceBasePlacement): readonly BaseDisc[] {
       const n = Math.max(1, Math.ceil(length / step))
       for (let k = 0; k < n; k++) {
         const t = k / n
-        add(a[0] + (b[0] - a[0]) * t, a[2] + (b[2] - a[2]) * t, r, Math.max(a[1], b[1]) + 2, open)
+        add(a[0] + (b[0] - a[0]) * t, a[2] + (b[2] - a[2]) * t, r, Math.max(a[1], b[1]) + 2, open, a[1] + (b[1] - a[1]) * t)
       }
     }
     const last = points[closed ? 0 : points.length - 1]
-    add(last[0], last[2], r, last[1] + 2, open)
+    add(last[0], last[2], r, last[1] + 2, open, last[1])
   }
   for (const p of plan.primitives) {
     const r = solid(p)
@@ -191,7 +191,7 @@ export function spaceBaseDiscs(base: SpaceBasePlacement): readonly BaseDisc[] {
   ]
   solids.set(base, hard.flatMap(d => {
     const r = open.reduce((least, o) => Math.min(least, Math.hypot(d.x - o.x, d.z - o.z) - o.r), d.r)
-    return r > 1 ? [{ x: d.x, z: d.z, r, top: d.top }] : []
+    return r > 1 ? [{ ...d, r }] : []
   }))
   return discs
 }

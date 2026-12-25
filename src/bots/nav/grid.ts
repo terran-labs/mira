@@ -265,6 +265,16 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
   const heap = new NodeHeap()
   const lastQuery = { expansions: 0, capped: false }
 
+  /** What stands in the way is asked again; the ground under it is still known. */
+  function forgetObstacles() {
+    obsBlocked.fill(0)
+    edgeCaches = []
+    groundObs = null
+    flyObs = null
+    groundHash = null
+    flyHash = null
+  }
+
   function allocate() {
     half = terrain.size / 2
     nf = Math.floor(terrain.size / FINE) + 1
@@ -282,12 +292,7 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
       closed = new Uint32Array(nc * nc)
     }
     ground.fill(NaN)
-    obsBlocked.fill(0)
-    edgeCaches = []
-    groundObs = null
-    flyObs = null
-    groundHash = null
-    flyHash = null
+    forgetObstacles()
     road.fill(0)
     seen.fill(0)
     closed.fill(0)
@@ -893,12 +898,13 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
   const unsubscribe = terrain.onRegenerate?.(() => allocate())
   // The wet cells are cached; a sea that has glided to a new level makes them stale.
   const unsubscribeSea = onSeaSettled(() => allocate())
+  const unsubscribeBuilt = terrain.onBuilt?.(forgetObstacles)
 
   return {
     route,
     passable,
     invalidate: allocate,
-    dispose() { unsubscribe?.(); unsubscribeSea() },
+    dispose() { unsubscribe?.(); unsubscribeSea(); unsubscribeBuilt?.() },
     lastQuery,
     get memoryBytes() {
       const hashBytes =
