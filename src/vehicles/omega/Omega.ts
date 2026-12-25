@@ -306,6 +306,7 @@ export class Omega extends Vehicle {
   /** Active omni-angle tire contacts and max penetration depth from the last fixed step (#1270). */
   omniTireContacts = 0
   omniTireDepth = 0
+  private omniContactHold = 0
   private readonly omniWheels: OmniTireWheel[]
   /** The roll assist's charge, 0 to 1 (chassis rollAssist), for the engine note and tests. */
   rollCharge = 0
@@ -714,6 +715,7 @@ export class Omega extends Vehicle {
       this.airReach = 0
       this.omniTireContacts = 0
       this.omniTireDepth = 0
+      this.omniContactHold = 0
       this.contactNormals.resetAll()
       resetAirGyroState(this.airGyro)
       this.rimSpeed.fill(0)
@@ -819,11 +821,11 @@ export class Omega extends Vehicle {
         AIR_STEER.rear = clamp(AIR_STEER.rear, -maxRearRad, maxRearRad)
       }
     }
-    // Side-lying omni-tire cooperative steering (#1270): when lying on a side in tire contact,
-    // align rear wheels in-phase with the fronts (within rear arch cap) so every biting tyre
-    // exerts righting torque in the same roll direction instead of cancelling out in yaw.
-    if (!isTracks && r11 < SHOULDER_TILT && this.omniTireContacts > 0) {
-      const rearLim = rearCapDeg * Math.PI / 180
+    // Side-lying omni-tire cooperative steering (#1270): when lying on a side in tire contact
+    // (with brief hold across climbing hops), steer rear wheels in-phase up to the crab-steer cap
+    // so front and rear tyres exert symmetric righting torque without spinning the truck in yaw.
+    if (!isTracks && r11 < SHOULDER_TILT && (this.omniTireContacts > 0 || this.omniContactHold > 0)) {
+      const rearLim = crabCapDeg * Math.PI / 180
       STEER.rear = clamp(STEER.front, -rearLim, rearLim)
       if (this.airReach > 0) AIR_STEER.rear = clamp(AIR_STEER.front, -rearLim, rearLim)
     }
@@ -1109,6 +1111,7 @@ export class Omega extends Vehicle {
     this.shoulderEase = tilted && asking && !inLiquid ? Math.min(1, this.shoulderEase + dt / SHOULDER_EASE) : 0
     this.omniTireContacts = 0
     this.omniTireDepth = 0
+    this.omniContactHold = 0
     if (!pods) {
       const hw = OMEGA.wheelWidth * build.width * (1 + (omegaTireScale.value - 1) * 0.5) * 0.5
       for (let i = 0; i < n; i++) {
@@ -1151,6 +1154,7 @@ export class Omega extends Vehicle {
       const omni = solveOmniTireContacts(OMEGA_OMNI_CTX, OMEGA_OMNI_OUT)
       this.omniTireContacts = omni.contacts
       this.omniTireDepth = omni.maxDepth
+      this.omniContactHold = omni.contacts > 0 ? 0.4 : Math.max(0, this.omniContactHold - dt)
       if (omni.contacts > 0) {
         fx += omni.fx; fy += omni.fy; fz += omni.fz
         tx += omni.tx; ty += omni.ty; tz += omni.tz
@@ -1369,6 +1373,7 @@ export class Omega extends Vehicle {
     this.shoulderEase = 0
     this.omniTireContacts = 0
     this.omniTireDepth = 0
+    this.omniContactHold = 0
     this.rollState.charge = 0; this.rollState.t = 0; this.rollCharge = 0
     this.pitchState.charge = 0; this.pitchState.t = 0; this.pitchCharge = 0
     this.windS.fill(0); this.windF.fill(0)

@@ -733,6 +733,7 @@ export class MiraBuggy extends Vehicle {
   /** Active omni-angle tire contacts and max penetration depth from the last fixed step (#1270). */
   omniTireContacts = 0
   omniTireDepth = 0
+  private omniContactHold = 0
   private readonly omniWheels: OmniTireWheel[]
   override get airAttitude(): AirGyroState { return this.airGyro }
   override get unloadedWheelSpeed(): number { return this.wheelsGrounded > 0 ? 0 : this.motorSpeed }
@@ -1157,6 +1158,7 @@ export class MiraBuggy extends Vehicle {
       this.wheelsGrounded = 0
       this.omniTireContacts = 0
       this.omniTireDepth = 0
+      this.omniContactHold = 0
       this.hitDistance.fill(-1)
       this.stuckBumpTime.fill(0)
       this.sliding.fill(false)
@@ -1395,7 +1397,7 @@ export class MiraBuggy extends Vehicle {
     // Side-lying omni-tire cooperative steering (#1270): when lying on a side in tire contact
     // (wings folded, non-tracked), align rear wheels in-phase with the fronts so all 4 wheels
     // exert righting torque in the same roll direction instead of cancelling out in yaw.
-    if (ub.r11 < 0.45 && this.omniTireContacts > 0 && !this.areWingsOpen && !crabbing && (this.chassis.dualRayReach ?? 0) === 0) {
+    if (ub.r11 < 0.45 && (this.omniTireContacts > 0 || this.omniContactHold > 0) && !this.areWingsOpen && !crabbing && (this.chassis.dualRayReach ?? 0) === 0) {
       targetRear = targetFront
     }
     if (this.chassis.maxSteerDeg !== undefined) {
@@ -1774,6 +1776,7 @@ export class MiraBuggy extends Vehicle {
       const omni = solveOmniTireContacts(BUGGY_OMNI_CTX, BUGGY_OMNI_OUT)
       this.omniTireContacts = omni.contacts
       this.omniTireDepth = omni.maxDepth
+      this.omniContactHold = omni.contacts > 0 ? 0.4 : Math.max(0, this.omniContactHold - dt)
       if (omni.contacts > 0) {
         ub.addForce(this.v2.set(omni.fx, omni.fy, omni.fz))
         ub.addTorque(this.v3.set(omni.tx, omni.ty, omni.tz))
@@ -2643,6 +2646,7 @@ export class MiraBuggy extends Vehicle {
     this.wheelsGrounded = 0
     this.omniTireContacts = 0
     this.omniTireDepth = 0
+    this.omniContactHold = 0
     this.bumpGroundHold = 0
     this.peakGroundShare = 0
     this.followPast = 0

@@ -456,6 +456,7 @@ export class Cyber extends Vehicle {
   /** Active omni-angle tire contacts and max penetration depth from the last fixed step (#1270). */
   omniTireContacts = 0
   omniTireDepth = 0
+  private omniContactHold = 0
   private readonly omniWheels: OmniTireWheel[]
   private readonly rollState: RollAssistState = { charge: 0, t: 0 }
 
@@ -794,6 +795,7 @@ export class Cyber extends Vehicle {
       this.airReach = 0
       this.omniTireContacts = 0
       this.omniTireDepth = 0
+      this.omniContactHold = 0
       this.contactNormals.resetAll()
       resetAirGyroState(this.airGyro)
       resetAirGyroState(this.thrusterArming)
@@ -872,9 +874,9 @@ export class Cyber extends Vehicle {
     } else {
       const rig = steerRig(this.steerInput, crabCmd, horizSpeed, wheelbase, Math.max(1, gravity), STEER_LIMITS, STEER_OUT)
       // Side-lying omni-tire cooperative steering (#1270): align rear wheels in-phase with the fronts
-      // while in side-lying tire contact so all biting tyres roll the chassis upright together.
-      if (!build.isTracks && r11 < SHOULDER_TILT && this.omniTireContacts > 0) {
-        const rearLim = STEER_LIMITS.rearSteer * (Math.PI / 180)
+      // (up to crab-steer reach, held across brief climbing hops) so all biting tyres roll upright together.
+      if (!build.isTracks && r11 < SHOULDER_TILT && (this.omniTireContacts > 0 || this.omniContactHold > 0)) {
+        const rearLim = (build.is6x6 ? build.rearSteerDeg : Math.min(22, build.maxSteerDeg)) * (Math.PI / 180)
         rig.rear = clamp(rig.front, -rearLim, rearLim)
       }
       for (let i = 0; i < n; i++) {
@@ -1174,6 +1176,7 @@ export class Cyber extends Vehicle {
     this.shoulderEase = tilted && asking && !inLiquidNow ? Math.min(1, this.shoulderEase + dt / SHOULDER_EASE) : 0
     this.omniTireContacts = 0
     this.omniTireDepth = 0
+    this.omniContactHold = 0
     let shoulderBit = false
     if (!build.isTracks) {
       for (let i = 0; i < n; i++) {
@@ -1216,6 +1219,7 @@ export class Cyber extends Vehicle {
       const omni = solveOmniTireContacts(CYBER_OMNI_CTX, CYBER_OMNI_OUT)
       this.omniTireContacts = omni.contacts
       this.omniTireDepth = omni.maxDepth
+      this.omniContactHold = omni.contacts > 0 ? 0.4 : Math.max(0, this.omniContactHold - dt)
       if (omni.contacts > 0) {
         fx += omni.fx; fy += omni.fy; fz += omni.fz
         tx += omni.tx; ty += omni.ty; tz += omni.tz
@@ -1583,6 +1587,7 @@ export class Cyber extends Vehicle {
     this.shoulderEase = 0
     this.omniTireContacts = 0
     this.omniTireDepth = 0
+    this.omniContactHold = 0
     this.rollState.charge = 0; this.rollState.t = 0
     this.windS.fill(0); this.windF.fill(0)
     this.drop.fill(this.build.travel / 2); this.lastDrop.fill(this.build.travel / 2)

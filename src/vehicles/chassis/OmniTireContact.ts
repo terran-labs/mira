@@ -51,11 +51,11 @@ const MAX_RIGHTING_OMEGA = 3.2
 /** Maximum penetration depth clamped per step for normal spring force (prevents crash launches). */
 const MAX_SPRING_DEPTH = 0.35
 /** Symplectic-Euler critically damped parameters: alpha <= 0.28, beta = 0.74 -> double root ~0.5. */
-const BASE_ALPHA = 0.25
+const BASE_ALPHA = 0.26
 const MAX_ALPHA = 0.28
 const BASE_BETA = 0.74
 /** Low-gear crawler hub-motor pull multiple for omni-angle tread traction (strictly capped by Coulomb grip mu * fNormal). */
-const OMNI_MOTOR_PULL = DEFAULT_MOTOR.pull * 2.2
+const OMNI_MOTOR_PULL = DEFAULT_MOTOR.pull * 2.8
 
 /** Live geometry of one wheel in chassis local frame (+X right, +Y up, -Z forward). */
 export interface OmniTireWheel {
