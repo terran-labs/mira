@@ -1,7 +1,8 @@
 /**
  * The weather and fog maps with every setting of #954 off, to the byte, as they were before it (335246f37).
- * This holds only that the preview settings leave today's sky alone. When the default weather is changed on
- * purpose, print the new digests here, or delete the file with the previews.
+ * This holds only that the preview settings leave today's sky alone, for the merge that brings them in.
+ * DELETE THIS FILE in the first commit that changes a weather default or the weather formula on purpose: from
+ * then on these digests pin tuning, and printing new ones would hold nothing a player could see.
  */
 import { createHash } from 'node:crypto'
 import { expect, it } from 'vitest'

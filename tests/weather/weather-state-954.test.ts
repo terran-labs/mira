@@ -16,6 +16,7 @@ import { MOIST_TOP, liftShare, localCover, strataFor } from '../../src/fx/post/c
 import { postCloudBase, postCloudBaseSpread, postCloudBillow, postCloudDepth, postCloudFogBridge, postCloudWeather } from '../../src/fx/post/params'
 import { cloudCoverage } from '../../src/world/sky/skyParams'
 import type { Terrain } from '../../src/world/Terrain'
+import { snapSeaLevel } from '../../src/world/seaLevel'
 import { createFogBanks } from '../../src/world/weather/fogBanks'
 import { createFogCloudBridge } from '../../src/world/weather/fogBridge'
 import { type FogMap, buildFogMap } from '../../src/world/weather/fogMap'
@@ -366,6 +367,30 @@ describe('the map at run time', () => {
     expect(Buffer.from(wm.map.data).equals(Buffer.from(built))).toBe(true)
     expect(wm.version).toBe(version); expect(wm.revision).toBeGreaterThan(revision + 1)
     wm.dispose()
+  })
+
+  // The bug: a host raises the sea, the fog couples again, and the sky keeps the cloud of the old coast.
+  it.each(['world.lavaAltitude', 'terrain.look', 'world.seed', 'ice on a lake'])('has the ground of today once the fog couples again after a move of %s', what => {
+    let ice = -Infinity
+    const land = { size: SIZE, heightAt: (x: number, z: number) => Math.max(hills.heightAt(x, z), ice), onRegenerate: () => () => {} }
+    const enter = () => {
+      const wm = createWeatherMap(land), bridge = createFogCloudBridge({ map: buildFogMap(hills, 0, 7, 64), refreshMap() {} }, wm)
+      bridge.update()
+      return { wm, bridge }
+    }
+    const setting = params.get(what), usual = setting?.value
+    set(postCloudFogBridge, 1)
+    const played = enter(), before = played.wm.map.data.slice(), version = played.wm.version
+    if (setting) { params.set(what, what === 'world.lavaAltitude' ? 40 : 5); snapSeaLevel() } else ice = 30
+    set(postCloudFogBridge, 0); played.bridge.update()
+    set(postCloudFogBridge, 1); played.bridge.update()
+    const entered = enter()
+    if (setting) { params.set(what, usual!); snapSeaLevel() }
+    expect(same(entered.wm.map.data, before)).toBe(false)
+    expect(same(played.wm.map.data, entered.wm.map.data)).toBe(true)
+    // Whoever keeps something made from the bytes by their version makes it again.
+    expect(played.wm.version).toBeGreaterThan(version)
+    played.wm.dispose(); entered.wm.dispose()
   })
 })
 

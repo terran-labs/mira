@@ -4,7 +4,7 @@
  */
 import { zoneTop } from './elevationZones'
 import { zoneSnowAspect, zoneSnowHold, zoneSnowLine, zoneSnowOn, zoneSnowSoftness, zoneWindScour } from './elevationZonesShader'
-import { cachedCavity, sampleCavity } from './cavity'
+import { cachedCavity, sampleCavity, shadeSteps } from './cavity'
 import { shaderF16Enabled } from '../../core/shaderF16'
 import { type TerrainSnowQuery, evalTerrainSnowCover } from './snowCover'
 import { publishLandHulls } from './landParting'
@@ -61,6 +61,7 @@ import { insideEnclosureAt } from './caves/enclosurePlan'
 import { COASTAL_GROTTO_MARKER_COLOR, SEA_CAVE_MARKER_COLOR, isCoastalGrotto, isSeaCavern, isSubmergedCavern } from './caves/seaCaveLayout'
 import { smoothstep } from './noise'
 import { type CaveRock, createCaveRock } from './caves/rockMaterial'
+import { finishWideSky, lightMap, lightMapFloor, lightMapOpen, takeSkySettings } from '../weather/skyReach'
 import { weatherTime } from '../weather/wind'
 import { waterRiverLines } from '../water/falls'
 import { seaWaves, setWaterClock } from '../water/seaWaves'
@@ -263,6 +264,10 @@ export class ProceduralTerrain implements Terrain {
   private readonly listeners = new Set<() => void>()
   private readonly unsubscribe: () => void
   private pending = false
+  /** A change of weather.lightMap or its dials on its way to the land (weather/skyReach.ts), or null. */
+  private light: Generator<void> | null = null
+  /** How many of those the land has put in: a capture script reads it to know that a switch has landed. */
+  lightCommits = 0
   private readonly lodSystem: System
   private wasRound = false
   private cameraLed = false
@@ -384,10 +389,12 @@ export class ProceduralTerrain implements Terrain {
     resetSeamShift()
     this.data = this.generate()
     // Fire replaces the old snags and crystal props, including their tree colliders.
-    if (this.data.settings.look === 0) this.data.trees = new Float32Array(0)
+    if (this.data.settings.look === 0) { this.data.trees = new Float32Array(0); delete this.data.treePlan }
     applyRealHoleOpenings(this.data)
     recordInitialTerrainGeneration(this.lastGenerateMs)
     this.sampler = new HeightSampler(this.data)
+    takeSkySettings()
+    finishWideSky(this.data)
     this.look = createTerrainMaterial()
     this.look.setSummit(this.summitHeight())
     this.look.setZoneTop(alpineRevision(this.data.settings) >= 1 ? zoneTop(this.data) : 0)
@@ -490,6 +497,14 @@ export class ProceduralTerrain implements Terrain {
           await yieldFrame('Fire flora')
         }
       },
+      // Behind the veil of a settings change: a change of light, giving the browser its turn between slices.
+      warmClimbLooks: async ({ yieldFrame }) => {
+        while (this.light && !this.disposed) {
+          this.stepLight(8)
+          await new Promise<void>(resolve => setTimeout(resolve, 0))
+          await yieldFrame('Applying land light')
+        }
+      },
       // Bots and their LOD materials may arrive after the camera update in the same frame.
       prepareWorldDraw: () => {
         if (!isCoveredIdle()) this.clip?.field.ensureCavityBuilt()
@@ -501,6 +516,8 @@ export class ProceduralTerrain implements Terrain {
       // Until something calls afterCamera() itself, do the camera-dependent work here.
       update: dt => {
         if (!isCoveredIdle()) this.clip?.field.ensureCavityBuilt()
+        // No veil to wait for, or it was given up before the terrain's turn: the change is still taken, a little a frame.
+        if (this.light && !game.isApplyingQuality) this.stepLight(4)
         if (!this.cameraLed) this.followCamera()
         ensureStarBlooms()
         this.starBlooms?.update(dt, game.camera.position, this.seam?.player.body.translation(),
@@ -633,7 +650,7 @@ export class ProceduralTerrain implements Terrain {
     this.biomeFlora = game.add(new BiomeFloraSystem(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null), 'Biome flora')
     this.biomeFlora.setRenderer(() => game.renderer)
     this.marsRocks = game.add(new MarsRocks(game.scene, game.world, this.sampler, game.camera, true), 'Mars basalt rocks')
-    this.outcroppings = game.add(new TerrainOutcroppings(game.scene, game.world, this.sampler, game.camera, DEFAULT_OUTCROP_RECIPES, true, game.renderer), 'Terrain outcroppings')
+    this.outcroppings = game.add(new TerrainOutcroppings(game.scene, game.world, this.sampler, game.camera, DEFAULT_OUTCROP_RECIPES, true), 'Terrain outcroppings')
     this.lakeFloor = game.add(new LakeFloorScenery(game.scene, game.world, this.sampler, game.camera), 'Lake floor scenery')
     this.glacialFlora = game.add(new GlacialFlora(game.scene, this.sampler, game.camera, game.world), 'Glacial flora')
     this.glacialFlora.setRenderer(() => game.renderer)
@@ -663,6 +680,14 @@ export class ProceduralTerrain implements Terrain {
       if (id === terrainClipmap.def.id) {
         const apply = () => { if (!this.disposed && !!this.clip !== !!terrainClipmap.value) this.replaceMeshes() }
         if (game.quality) game.quality.preparePostChange('Applying terrain detail', apply)
+        else apply()
+        return
+      }
+      if (id === lightMap.def.id || id === lightMapFloor.def.id || id === lightMapOpen.def.id) {
+        // With the light map off its dials change nothing: no veil for them.
+        if (id !== lightMap.def.id && lightMap.value < 0.5) return
+        const apply = () => { this.light = this.landLight() }
+        if (game.quality) game.quality.preparePostChange('Applying land light', apply)
         else apply()
         return
       }
@@ -698,6 +723,26 @@ export class ProceduralTerrain implements Terrain {
   }
 
   private static readonly isSkyMesh = (o: unknown) => o instanceof AlienSkyMesh
+
+  /**
+   * Take the light settings as they stand and shade again whatever keeps a copy: the atlas and the cliffs' feet. Each
+   * gets its copy ready to one side, in steps, and hands back a commit. The commits share one step with no baking in it,
+   * so half a change never shows and the job can be dropped at any step before that.
+   */
+  private *landLight(): Generator<void> {
+    const { data } = this
+    takeSkySettings()
+    yield* shadeSteps(data)
+    const commits = [this.clip && (yield* this.clip.field.relight(data)), yield* this.outcroppings.relight()]
+    yield
+    for (const commit of commits) commit?.()
+    this.lightCommits++
+  }
+  /** Go on with a change of light for about `ms`. */
+  private stepLight(ms: number): void {
+    const from = performance.now()
+    while (this.light && performance.now() - from < ms) if (this.light.next().done) this.light = null
+  }
 
   private syncSceneCurve(): void {
     const round = curveParam.value > 0
@@ -1252,7 +1297,7 @@ export class ProceduralTerrain implements Terrain {
     }
     this.fireFlora?.dispose()
     this.fireFlora = null
-    if (this.data.settings.look === 0) this.data.trees = new Float32Array(0)
+    if (this.data.settings.look === 0) { this.data.trees = new Float32Array(0); delete this.data.treePlan }
     // Another world, or this one at another size: its patterns start where its positions say.
     if (!old || old.seed !== this.data.seed || old.size !== this.data.size) resetSeamShift()
     this.mireFlora?.clear()
@@ -1295,6 +1340,10 @@ export class ProceduralTerrain implements Terrain {
     yield
     if (superseded()) return
     mark = performance.now()
+    // The land's wider sky before anything that reads its shade: the atlas, the cave pits and the cliffs.
+    this.light = null
+    takeSkySettings()
+    for (const _ of shadeSteps(this.data)) { yield; if (superseded()) return }
     if (this.data.size === old.size && this.data.resolution === old.resolution) {
       this.clip?.look.setSummit(this.summitHeight())
       this.clip?.look.setZoneTop(alpineRevision(this.data.settings) >= 1 ? zoneTop(this.data) : 0)
@@ -1936,6 +1985,10 @@ export class ProceduralTerrain implements Terrain {
     if (bestD2 >= 9025) return 0
     const prox = 1 - Math.sqrt(bestD2) * (1 / 95)
     return prox > 1 ? 1 : prox
+  }
+
+  spaceBaseHum(p: { x: number; y: number; z: number }, out: { near: number; dome: number; x: number; z: number }): { near: number; dome: number; x: number; z: number } {
+    return this.spaceBases.humAt(p, out)
   }
 
   monumentProximity(p: { x: number; y: number; z: number }): number {

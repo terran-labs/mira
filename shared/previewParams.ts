@@ -508,6 +508,16 @@ export const alpineGeomorph = defineParam<number>({
   group: 'Terrain', scope: 'world', deferred: true, default: 0, min: 0, max: 1, step: 1,
 })
 
+/**
+ * Alpine river banks (#816). 1 cuts a revision 2 Alpine world's steep river reaches deeper and gives
+ * them shoulders, so cascades sit in the rock instead of on it. It moves the ground beside rivers by
+ * metres, so fresh Alpine worlds stamp it on and every world made before it stays at 0.
+ */
+export const alpineRiverBanks = defineParam<number>({
+  id: 'terrain.alpineRiverBanks', label: 'Alpine river banks (#816)',
+  group: 'Terrain', scope: 'world', deferred: true, default: 0, min: 0, max: 1, step: 1,
+})
+
 /** Saved vehicles rely on the original ground. 0 keeps the stock terrain,
  * 1 and 2 retain the Ascent valleys, 3 the original Sierra and 4 its glacial basin. */
 export const alpineRelief = defineParam<number>({
@@ -619,6 +629,29 @@ export const mushroomWheelGive = defineParam<number>({
 export const mushroomSpringPop = defineParam<number>({
   id: 'world.mushroomSpringPop', label: 'Small mushroom lift multiplier',
   group: 'World', scope: 'world', default: 1.2, min: 0, max: 2, step: 0.05,
+})
+
+/**
+ * How long a mushroom trip lasts (issue 999): each trip draws its own length, uniform between
+ * these two, when it starts. Client scoped: a trip is drawn and played on each player's own
+ * screen and is never sent to the room. If the minimum is set above the maximum the two swap.
+ */
+export const mushroomTripMin = defineParam<number>({
+  id: 'world.mushroomTripMin', label: 'Mushroom trip shortest (s)',
+  group: 'World', scope: 'client', default: 20, min: 1, max: 600, step: 1,
+})
+export const mushroomTripMax = defineParam<number>({
+  id: 'world.mushroomTripMax', label: 'Mushroom trip longest (s)',
+  group: 'World', scope: 'client', default: 90, min: 1, max: 600, step: 1,
+})
+/**
+ * How round or sharp a mushroom trip's rise and fall is (issue 999). Strength follows one curve
+ * over the whole trip, zero at both ends and full at the middle: sin squared at 1, a broader
+ * crest below 1, a narrower one above. The peak stays at the middle at any value.
+ */
+export const mushroomTripShape = defineParam<number>({
+  id: 'world.mushroomTripShape', label: 'Mushroom trip curve (below 1 broad, above 1 sharp)',
+  group: 'World', scope: 'client', default: 1, min: 0.6, max: 3, step: 0.05,
 })
 
 export const floraBend = defineParam<number>({
@@ -1205,10 +1238,13 @@ export const weatherSynoptic = defineParam<number>({
  * One weather for every player and every graphics level (#954, src/world/weather/weatherState.ts): the weather map is one
  * size whatever the level draws, a change in play is built a slice a frame, and cloud drifts on the
  * room's clock. 0 is the weather as it was.
+ *
+ * Hidden until it is finished: cloud shadows leave their clouds and the dome's clouds jump now and then. A world
+ * link still sets it (?world=alpine.7~weather.shared=1), and so does params.set, so it can be worked on and filmed.
  */
 export const weatherShared = defineParam<number>({
-  id: 'weather.shared', label: 'One weather for every player and level (preview)', group: 'Weather', scope: 'world',
-  default: 0, min: 0, max: 1, step: 1,
+  id: 'weather.shared', label: 'Clouds drift on the room\'s clock (host only, preview)', group: 'Weather', scope: 'world',
+  default: 0, min: 0, max: 1, step: 1, hidden: true,
 })
 
 /**
@@ -1217,17 +1253,18 @@ export const weatherShared = defineParam<number>({
  * the old set, always toward +x.
  */
 export const weatherWindTerrain = defineParam<number>({
-  id: 'weather.windTerrain', label: 'Mountain weather follows the wind (preview)', group: 'Weather', scope: 'world',
+  id: 'weather.windTerrain', label: 'Mountain cloud and valley fog follow the wind (host only, preview)', group: 'Weather', scope: 'world',
   default: 0, min: 0, max: 1, step: 1,
 })
 
 /**
  * Weather systems travel (#954, src/world/weather/movingWeather.ts): lows, fronts and storm cells go downwind at this many
  * metres a second on the room's clock, over mountains that keep their own cloud. 0 they stand still, as they did.
+ * Hidden with weather.shared, and for as long.
  */
 export const weatherSystemSpeed = defineParam<number>({
-  id: 'weather.systemSpeed', label: 'Weather systems travel (m/s, preview)', group: 'Weather', scope: 'world',
-  default: 0, min: 0, max: 8, step: 0.25,
+  id: 'weather.systemSpeed', label: 'Weather systems travel (m/s, host only, preview)', group: 'Weather', scope: 'world',
+  default: 0, min: 0, max: 8, step: 0.25, hidden: true,
 })
 /**
  * How often the picture of weather that travels (#954, src/world/weather/weatherPass.ts) is drawn: this many times for each cell
@@ -1239,14 +1276,17 @@ export const weatherPictureSteps = defineParam<number>({
   id: 'weather.pictureSteps', label: 'Travelling weather drawn (times a cell, preview)', group: 'Weather', scope: 'client',
   default: 64, min: 4, max: 64, step: 4, choices: [4, 8, 16, 64],
 })
-/** While systems travel: seconds for the ground to take up most of the rain that falls on it, and to dry of it. */
+/**
+ * While systems travel: seconds for the ground to take up most of the rain that falls on it, and to dry of it.
+ * Hidden until wet ground is something a player can see.
+ */
 export const weatherWetting = defineParam<number>({
-  id: 'weather.wetting', label: 'Ground wets in (s, preview)', group: 'Weather', scope: 'world',
-  default: 45, min: 5, max: 600, step: 5,
+  id: 'weather.wetting', label: 'Ground wets in (s, host only, preview)', group: 'Weather', scope: 'world',
+  default: 45, min: 5, max: 600, step: 5, hidden: true,
 })
 export const weatherDrying = defineParam<number>({
-  id: 'weather.drying', label: 'Ground dries in (s, preview)', group: 'Weather', scope: 'world',
-  default: 240, min: 10, max: 1200, step: 10,
+  id: 'weather.drying', label: 'Ground dries in (s, host only, preview)', group: 'Weather', scope: 'world',
+  default: 240, min: 10, max: 1200, step: 10, hidden: true,
 })
 /**
  * Cap cloud (#954): the most cover the low deck gains where the land lifts the air, however little the planet has of
@@ -1266,6 +1306,10 @@ export const weatherStormCloud = defineParam<number>({
   id: 'weather.stormCloud', label: 'Passing storms bring cloud (share of a cap, preview)', group: 'Weather', scope: 'world',
   default: 0, min: 0, max: 1, step: 0.05,
 })
+/** The host's alone (shared/chat.ts): changing one lays the weather out again for everyone in the room. */
+export const WEATHER_HOST_ONLY_PARAM_IDS: readonly string[] = [
+  weatherShared.def.id, weatherWindTerrain.def.id, weatherSystemSpeed.def.id, weatherWetting.def.id, weatherDrying.def.id,
+]
 
 /**
  * Wet shores (issue 429, src/world/terrain/surfaceLook.ts). 1 darkens and glosses the sand and

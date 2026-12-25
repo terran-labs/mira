@@ -88,11 +88,11 @@ export interface WeatherMap {
   readonly map: WeatherMapData
   /** Main-thread time the last build took, milliseconds. */
   readonly buildMs: number
-  /** Counts builds. rebuild() and refresh() move only `revision`: whoever holds something made from the bytes keys to that too. */
+  /** Counts builds. Bytes put back and refresh() move only `revision`: whoever holds something made from the bytes keys to that too. */
   readonly version: number
   /** Counts the builds that laid out other weather: every build but one that only changed the map's size. */
   readonly layout: number
-  /** Put back the bytes the last build gave (fogBridge.ts, to take back what it fed). Not a new build. */
+  /** Put back the bytes the last build gave (fogBridge.ts, to take back what it fed). A new build only if what that one read has moved. */
   rebuild(): void
   /** What the fog gives the cloud (fogBridge.ts): the last step of a build done over several frames. */
   feeder: WeatherFeeder | null
@@ -617,10 +617,25 @@ export function createWeatherMap(
   /** A build asked for in play: worked at by step(), into bytes nobody reads yet. */
   let job: { steps: Generator<void, Built>; cells: number; ms: number; resize: boolean } | null = null
 
+  /** All a layout reads besides the ground's heights and its own number of cells. */
+  const inputs = () => ({
+    size: terrain.size, seed: Number(params.get('world.seed')?.value ?? 0), look: Math.round(Number(params.get('terrain.look')?.value ?? 2)), sea: seaLevel(),
+    synoptic: weatherSynoptic.value > 0, orographic: weatherOrographic.value, heading: weatherWindTerrain.value > 0 ? prevailingWindBaseHeading() : undefined,
+  })
+  /** What the newest layout read: its inputs, and every height it asked for as x, z, height. */
+  let read: { inputs: ReturnType<typeof inputs>; heights: number[] } = { inputs: inputs(), heights: [] }
   const begin = (targetCells: number) => {
-    const seed = Number(params.get('world.seed')?.value ?? 0), look = Math.round(Number(params.get('terrain.look')?.value ?? 2))
-    return weatherLayerSteps(terrain, seed, look, seaLevel(), targetCells, weatherSynoptic.value > 0, weatherOrographic.value,
-      weatherWindTerrain.value > 0 ? prevailingWindBaseHeading() : undefined)
+    const from = inputs(), heights: number[] = []
+    read = { inputs: from, heights }
+    const ground: WeatherGround = { size: from.size, heightAt(x, z) { const h = terrain.heightAt(x, z); heights.push(x, z, h); return h } }
+    return weatherLayerSteps(ground, from.seed, from.look, from.sea, targetCells, from.synoptic, from.orographic, from.heading)
+  }
+  /** Something the newest layout read has moved since: the sea, which lays nothing out as it glides, or ice on a lake. */
+  const stale = (): boolean => {
+    const now = inputs(), { inputs: was, heights } = read
+    for (const key of Object.keys(now) as (keyof typeof now)[]) if (now[key] !== was[key]) return true
+    for (let i = 0; i < heights.length; i += 3) if (terrain.heightAt(heights[i], heights[i + 1]) !== heights[i + 2]) return true
+    return false
   }
   /** Where the systems go, or null when they stand still or there are none. */
   const track = (): WeatherTrack | null => speed > 0 && weatherSynoptic.value > 0
@@ -773,7 +788,12 @@ export function createWeatherMap(
     get buildMs() { return buildMs },
     get version() { return version },
     get layout() { return layout },
-    rebuild() { if (disposed || version === 0 || moving) return; data.set(built); fed = false; revision++; texture.needsUpdate = true },
+    rebuild() {
+      if (disposed || version === 0 || moving) return
+      data.set(built); fed = false; revision++; texture.needsUpdate = true
+      // Those bytes are the ground's own only while the ground, the sea and the settings they came from still stand.
+      if (stale()) change()
+    },
     step,
     get building() { return job !== null },
     ensureResolution,

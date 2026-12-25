@@ -16,8 +16,12 @@
  * holds a mask from 0 to 1, so its whole numbers were free; the mask is halved into the
  * fraction, exact to about one part in 8000. The other three channels are not touched.
  *
+ * The land beyond the widest of those radii is weather/skyReach.ts's (weather.lightMap, issue 954): `cachedShade` is this
+ * bake with that joined to it, for whatever reads `ao`.
+ *
  * Plain numbers: no renderer.
  */
+import { finishWideSky, mixSteps, skySteps, wideSkyOn, withWideSky, withWideSkyAt } from '../weather/skyReach'
 import type { TerrainData } from './generate'
 
 /** The darkest the baked occlusion goes. */
@@ -116,6 +120,32 @@ export function cachedCavity(data: Pick<TerrainData, 'resolution' | 'heights' | 
     CAVITY_CACHE.set(data.heights, field)
   }
   return field
+}
+
+/**
+ * The bake with the sky that the land beyond its reach hides (weather/skyReach.ts), for whatever reads `ao`: `cavity` is
+ * the bake's own. With weather.lightMap 0 it is cachedCavity's field itself, and so it is until the wider sky is worked
+ * out. `now` works it out if need be.
+ */
+export function cachedShade(data: Pick<TerrainData, 'resolution' | 'heights' | 'cell'>, now = false): CavityField {
+  if (now && wideSkyOn()) finishWideSky(data)
+  return withWideSky(cachedCavity(data), data, AO_LEAST, CAVITY_LEVELS)
+}
+/** Get `cachedShade` ready for this land a little a step, for a change in play. Nothing to do with weather.lightMap 0. */
+export function* shadeSteps(data: Pick<TerrainData, 'resolution' | 'heights' | 'cell'>): Generator<void> {
+  if (!wideSkyOn()) return
+  yield* skySteps(data)
+  yield* mixSteps(cachedCavity(data), data, AO_LEAST, CAVITY_LEVELS)
+}
+/**
+ * The same for one place that keeps its own copy of the bake: `ao` is that copy at world (x, z). It is `ao` itself with
+ * weather.lightMap 0, and it never works the wider sky out: that is done with the world, before anything that would
+ * call this is built. A switch in play leaves a copy behind until it is baked again, which ProceduralTerrain.ts
+ * `landLight` is the place for. The answer is not rounded to a stored level, so it can differ from the ground beside it
+ * by one, about 2 percent.
+ */
+export function shadeWithSky(ao: number, data: Pick<TerrainData, 'resolution' | 'heights' | 'cell'>, x: number, z: number): number {
+  return withWideSkyAt(ao, data, x, z)
 }
 
 /** Bilinear read of the baked signed cavity (-1 crest .. 1 crevice) at wrapped world (x, z). */
