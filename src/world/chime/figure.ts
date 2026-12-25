@@ -249,6 +249,7 @@ export function settleGrains(figure: Figure, homes: Float32Array, out?: Float32A
   }
   for (let i = 0; i < energyGrid.length; i++) energyGrid[i] *= energyGrid[i]
   const h = 1 / GRID
+  const stray = new Uint8Array(count)
   for (let i = 0; i < count; i++) {
     const ho = i * HOME_STRIDE
     let x = homes[ho] * 0.5 + 0.5, y = homes[ho + 1] * 0.5 + 0.5
@@ -268,13 +269,30 @@ export function settleGrains(figure: Figure, homes: Float32Array, out?: Float32A
     }
     // A little of its own scatter, so a line of ash has a soft width and is not a wire.
     let u = x * 2 - 1 + (homes[ho + 2] - 0.5) * 0.034, v = y * 2 - 1 + (homes[ho + 3] - 0.5) * 0.034
-    const r = plateRadius(u, v)
-    // Ash driven to the rim banks against it in a soft drift, not a drawn edge.
-    if (r > ASH_REACH) { const bank = ASH_REACH * (1 - 0.07 * homes[ho + 2]) / r; u *= bank; v *= bank }
     const ro = i * REST_STRIDE
+    if (!(plateRadius(u, v) <= ASH_REACH)) stray[i] = 1
     rest[ro] = Number.isFinite(u) ? u : homes[ho]
     rest[ro + 1] = Number.isFinite(v) ? v : homes[ho + 1]
     rest[ro + 2] = Number.isFinite(loud) ? loud : 0
+  }
+  // A grain whose nearest line runs off the plate would pile up at the rim, where the sign has no
+  // line. It joins the ash of a neighbour that found one, the nearest home of a fixed sample.
+  const stride = Math.max(1, Math.floor(count / 97))
+  for (let i = 0; i < count; i++) {
+    if (!stray[i]) continue
+    const hu = homes[i * HOME_STRIDE], hv = homes[i * HOME_STRIDE + 1], ro = i * REST_STRIDE
+    let best = -1, nearest = Infinity
+    for (let j = i % stride; j < count; j += stride) {
+      if (stray[j]) continue
+      const du = homes[j * HOME_STRIDE] - hu, dv = homes[j * HOME_STRIDE + 1] - hv, d = du * du + dv * dv
+      if (d < nearest) { nearest = d; best = j }
+    }
+    if (best >= 0) {
+      rest[ro] = rest[best * REST_STRIDE] + (homes[i * HOME_STRIDE + 2] - 0.5) * 0.034
+      rest[ro + 1] = rest[best * REST_STRIDE + 1] + (homes[i * HOME_STRIDE + 3] - 0.5) * 0.034
+    }
+    const r = plateRadius(rest[ro], rest[ro + 1])
+    if (r > ASH_REACH) { rest[ro] *= ASH_REACH / r; rest[ro + 1] *= ASH_REACH / r }
   }
   return rest
 }
