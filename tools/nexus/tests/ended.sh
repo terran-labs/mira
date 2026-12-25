@@ -2,6 +2,7 @@
 # ended.sh <nexus-queue.py>: what the queue tells about jobs that ended, for the program that wakes their threads (#1063).
 # One line a job, once, oldest first; a cursor that goes on where the last call stopped; and `doubt` for a job that ended
 # 0 though its log, or a file it kept, says that something failed. In a throwaway home folder with stand-in scripts.
+. "$(dirname "$0")/own-folder.sh"
 NEW="$1"; H="$(mktemp -d)"; REAL_HOME="$HOME"
 export NEXUS_NIGHT=off NEXUS_LOAD_FOR_TEST=5 NEXUS_BUSY_LIMIT=1000 HOME="$H" PATH="$H/bin:$PATH"; unset NEXUS_LOAD_LIMIT
 mkdir -p "$H/bin" "$H/mira-runner" "$H/mira-queue/waiting" "$H/mira-out"

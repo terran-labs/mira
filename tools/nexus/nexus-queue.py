@@ -470,8 +470,12 @@ def reads(job):
     while todo and len(seen) < 60:
         text, deep = todo.pop(0)
         texts.append(text)
-        for name in dict.fromkeys(re.findall(r'(?:~|\$HOME|\$\{HOME\})?[\w./-]+\.(?:sh|[mc]?js|m?ts|py|jsonl?|txt|list|[ct]sv)\b', text) if deep < FOLLOWS else []):
+        bare = re.sub(r'["\'`]', '', text)  # "$HOME"/lists/a.sh is the same file
+        beside = [f'{HOME}/{f}' for f in re.findall(r'\bcd\s+(?:~|\$HOME|\$\{HOME\})/([\w./-]+)', bare)]
+        names = re.findall(r'(?:~|\$HOME|\$\{HOME\})?[\w./-]+\.(?:sh|[mc]?js|m?ts|py|jsonl?|txt|list|[ct]sv)\b', bare) if deep < FOLLOWS else []
+        for name in dict.fromkeys(n for name in names for n in [name, *(f'{f}/{name}' for f in beside if name[0] not in '~$/')]):
             path = re.sub(r'^(~|\$HOME|\$\{HOME\})(?=/)', str(HOME), name)
+            path = os.path.normpath(path) if path.startswith('/') else path
             if path in seen or path.startswith(f'{RUNNER}/') or path.startswith(f'{ROOT}/') and not re.fullmatch(nexus_keep.SCRIPT, path[len(f'{ROOT}/'):]):
                 continue
             seen.add(path)

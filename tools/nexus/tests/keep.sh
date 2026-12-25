@@ -2,6 +2,7 @@
 # keep.sh <nexus-queue.py>: a job's checkout is kept, cleaned and given to a later job (nexus-lib.sh), which finds in it
 # what a fresh one holds and nothing else. One that an earlier job left odd is thrown away, with the reason. The release
 # operator's jobs and one marked `first` always get a fresh one. In a throwaway home folder with its own small repository.
+. "$(dirname "$0")/own-folder.sh"
 NEW="$1"; HERE="$(cd "$(dirname "$NEW")" && pwd)"; H="$(mktemp -d)" || exit 1; H="$(cd "$H" && pwd -P)"; REAL_HOME="$HOME"
 export HOME="$H" NEXUS_NIGHT=off; unset NEXUS_KEEP NEXUS_FAST NEXUS_BUSY_LIMIT NEXUS_LOAD_LIMIT NEXUS_QUEUE_JOB
 mkdir -p "$H/toolchains/ffmpeg/bin" "$H/mira-runner" "$H/mira-queue/waiting"; cp "$HERE"/*.sh "$HERE"/*.py "$H/mira-runner/"
@@ -114,6 +115,6 @@ ok 'when all seven are for other packages, one makes room' '[ "$KEPT $SEVEN" = "
 ok 'the queue lets anybody reuse one, but not the operator nor a job marked first' '[ "$(keeps anybody) $(keeps operator) $(keeps marked)" = "keep=1 keep=no keep=no" ]'
 ok 'nor for a suite that somebody else had added when the operator asked for the same one' '[ -n "$OWN" ] && [ "$HANDED" = "$THEIRS" ] && [ "$(keeps "$OWN") $(keeps "$HANDED")" = "keep=1 keep=no" ]'
 ok 'and when that one starts at the same moment, the operator gets a suite of its own' '[ -n "$LATE" ] && [ "$LATE" != "$OWN" ] && [ "$(keeps "$LATE")" = keep=no ]'
-[ "$F" -eq 0 ] && echo "KEEP TEST PASS $T/$T" || { echo "kept $KEPT, folders $TREES, known to git $KNOWN; scratch $H"; echo "KEEP TEST FAIL $((T - F))/$T"; }
+[ "$F" -eq 0 ] && echo "KEEP TEST PASS $T/$T" || { echo "kept $KEPT, folders $TREES, known to git $KNOWN"; echo "KEEP TEST FAIL $((T - F))/$T"; }
 export HOME="$REAL_HOME"; [ "$F" -eq 0 ] && rm -rf "$H"
 exit "$F"

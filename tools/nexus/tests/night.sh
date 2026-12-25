@@ -4,6 +4,7 @@
 # release operator's own cost run start; another Mac does not get them either. At night they go right behind a release,
 # as long as their limit ends before the night does. In a throwaway home folder with stand-in scripts, with the hours
 # given by hand: 0-0 is never night, and 0-30 always is, with six hours left even just before midnight.
+. "$(dirname "$0")/own-folder.sh"
 NEW="$1"; H="$(mktemp -d)"; REAL_HOME="$HOME"
 export NEXUS_FAST_SLOTS=0 NEXUS_LOAD_FOR_TEST=5 NEXUS_BUSY_LIMIT=1000 HOME="$H" PATH="$H/bin:$PATH"; unset NEXUS_NIGHT NEXUS_LOAD_LIMIT
 mkdir -p "$H/bin" "$H/mira-runner" "$H/mira-queue/waiting"; ln -s "$REAL_HOME/mira" "$H/mira"

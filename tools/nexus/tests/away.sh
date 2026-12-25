@@ -7,6 +7,7 @@
 # silent comes back, and what that Mac sends afterwards changes nothing.
 # And no name can make the worker there delete anything but folders it made and named itself: a capture named `..` would
 # once have taken the whole home folder, on a Mac that is not ours. Short runs there have a test of their own, short.sh.
+. "$(dirname "$0")/own-folder.sh"
 NEW="$1"; HERE="$(cd "$(dirname "$NEW")" && pwd)"; REAL_HOME="$HOME"; N="$(mktemp -d)"; M="$(mktemp -d)"; B="$(mktemp -d)"
 unset NEXUS_BUSY_LIMIT NEXUS_LOAD_LIMIT NEXUS_QUEUE_JOB
 export NEXUS_NIGHT=off  # the night has its own test (night.sh)

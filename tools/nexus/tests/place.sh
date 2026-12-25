@@ -2,6 +2,7 @@
 # place.sh <nexus-queue.py>: a job added with --replaces withdraws a waiting one of its own thread, issue and kind and takes
 # over the time that one has waited since it was itself added, and no more, so a tip pushed again and again does not live at
 # the front. And a Mac on the list `closed` gets no job. In a throwaway home folder; nothing is started.
+. "$(dirname "$0")/own-folder.sh"
 NEW="$1"; H="$(mktemp -d)"; REAL_HOME="$HOME"; export HOME="$H" NEXUS_NIGHT=off; mkdir -p "$H/mira-queue/waiting"
 git init -q "$H/mira"; C=$(git -C "$H/mira" -c user.name=t -c user.email=t@t commit -q --allow-empty -m a; git -C "$H/mira" rev-parse HEAD)
 W="$H/mira-queue/waiting"; D="$H/mira-queue/done"

@@ -1,6 +1,7 @@
 #!/bin/bash
 # space.sh <nexus-queue.py>: no job starts while the disk is short, whoever filled it, and somebody is told (nexus_space.py, #1066). The
 # worker runs in a throwaway home folder with stand-in scripts, and reads what is free from a file.
+. "$(dirname "$0")/own-folder.sh"
 NEW="$1"; HERE="$(cd "$(dirname "$NEW")" && pwd)"; H="$(mktemp -d)" || exit 1; H="$(cd "$H" && pwd -P)"; REAL_HOME="$HOME"
 export HOME="$H" PATH="$H/bin:$PATH" NEXUS_NIGHT=off NEXUS_LOAD_FOR_TEST=5 NEXUS_BUSY_LIMIT=1000 NEXUS_FREE_FOR_TEST="$H/free" NEXUS_TIDY_EVERY_S=5; unset NEXUS_QUEUE_JOB NEXUS_TIDY_S NEXUS_MEASURE_S
 Q="$H/mira-queue"; mkdir -p "$H/bin" "$H/mira-runner" "$H/mira-out" "$Q/waiting"; cp "$HERE"/*.py "$H/mira-runner/"
@@ -118,4 +119,4 @@ ok 'a cleaning that hangs is ended, and the job beside it is not touched' '[ "$(
 echo 'raise SystemExit("no")' > "$H/mira-runner/nexus-tidy.py"; J after 1; ( seen '[ -e "$Q/done/after.json" ]'; queue drain ) & queue work --hours 0.01 --memory 40 > "$H/fails.log"; wait
 ok 'nor by one that fails' '[ "$(rc after)" = 0 ]'
 export HOME="$REAL_HOME"
-chflags -R nouchg "$H"; if [ "$F" = 0 ]; then rm -rf "$H"; echo "SPACE TEST PASS $T/$T"; else echo "scratch $H"; echo "SPACE TEST FAIL $((T - F))/$T"; exit 1; fi
+chflags -R nouchg "$H"; if [ "$F" = 0 ]; then rm -rf "$H"; echo "SPACE TEST PASS $T/$T"; else echo "SPACE TEST FAIL $((T - F))/$T"; exit 1; fi

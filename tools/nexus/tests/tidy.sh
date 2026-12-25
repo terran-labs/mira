@@ -1,6 +1,7 @@
 #!/bin/bash
 # tidy.sh <nexus-queue.py>: a capture's folder goes once it is old and its archive holds all of it, and stays in every other case
 # (nexus-tidy.py, #1066). It deletes what builders look at, so each reason to stay has a case. In a throwaway home folder.
+. "$(dirname "$0")/own-folder.sh"
 NEW="$1"; HERE="$(cd "$(dirname "$NEW")" && pwd)"; H="$(mktemp -d)" || exit 1; H="$(cd "$H" && pwd -P)"; REAL_HOME="$HOME"
 export HOME="$H" PATH="$H/bin:$PATH" NEXUS_FREE_FOR_TEST="$H/free" NEXUS_NIGHT=off NEXUS_LOAD_FOR_TEST=5 NEXUS_BUSY_LIMIT=1000; unset NEXUS_TIDY_S NEXUS_TIDY_EVERY_S NEXUS_QUEUE_JOB
 Q="$H/mira-queue"; O="$H/mira-out"; R="$Q/results"; mkdir -p "$H/bin" "$H/mira-runner" "$Q/waiting" "$Q/running" "$R" "$O" "$H/elsewhere"
@@ -139,4 +140,4 @@ rm -f "$Q"/waiting/*.json "$Q"/running/*.json; cp "$HERE"/*.py "$H/mira-runner/"
 python3 -I "$H/mira-runner/nexus-queue.py" work --hours 0.02 --memory 40 > "$H/work.log" 2>&1; wait
 ok 'the worker starts it' '[ ! -e "$O/late" ] && [ ! -e "$O/open" ] && grep -q "^removed" "$H/work.log"'
 export HOME="$REAL_HOME"
-chflags -R nouchg "$H"; if [ "$F" = 0 ]; then rm -rf "$H"; echo "TIDY TEST PASS $T/$T"; else echo "scratch $H"; echo "TIDY TEST FAIL $((T - F))/$T"; exit 1; fi
+chflags -R nouchg "$H"; if [ "$F" = 0 ]; then rm -rf "$H"; echo "TIDY TEST PASS $T/$T"; else echo "TIDY TEST FAIL $((T - F))/$T"; exit 1; fi

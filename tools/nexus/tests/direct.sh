@@ -2,6 +2,7 @@
 # direct.sh <nexus-queue.py>: a runner script called by hand is refused and prints the `add` line to use; the
 # same script started by the queue runs; and a cost run treats a live job that took a lane slot beside the
 # queue as a job ahead of it. In a throwaway home folder.
+. "$(dirname "$0")/own-folder.sh"
 NEW="$1"; SRC="$(cd "$(dirname "$1")" && pwd)"; H="$(mktemp -d)"; REAL_HOME="$HOME"
 export NEXUS_FAST_SLOTS=0  # the fast lane has its own test
 export NEXUS_NIGHT=off  # the night has its own test (night.sh)

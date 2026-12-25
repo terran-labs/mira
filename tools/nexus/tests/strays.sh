@@ -1,6 +1,7 @@
 #!/bin/bash
 # strays.sh <nexus-queue.py>: nexus-strays.py stops the endless loop a tool test left behind only inside the
 # folder it is given, and leaves the same loop in another folder, and any other command, alone.
+. "$(dirname "$0")/own-folder.sh"
 SRC="$(cd "$(dirname "$1")" && pwd)"; H="$(mktemp -d)"; mkdir -p "$H/mine" "$H/other"
 ( cd "$H/mine" && exec python3 -c 'while True: pass' ) & A=$!
 ( cd "$H/other" && exec python3 -c 'while True: pass' ) & B=$!

@@ -1,6 +1,7 @@
 #!/bin/bash
 # turn.sh <nexus-queue.py>: a cost run takes its turn and has the box to itself only while it runs.
 # Everything happens in a throwaway home folder with stand-in scripts, so the real queue is not touched.
+. "$(dirname "$0")/own-folder.sh"
 NEW="$1"; H="$(mktemp -d)"; REAL_HOME="$HOME"
 export NEXUS_FAST_SLOTS=0  # the fast lane has its own test
 export NEXUS_NIGHT=off  # the night has its own test (night.sh)

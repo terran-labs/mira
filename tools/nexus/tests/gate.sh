@@ -3,6 +3,7 @@
 # the one-minute load is above twice the cores. What is running finishes, a release's suite waits like the
 # rest and goes first when the line moves, and `list` says which limit holds it. In a throwaway home folder
 # with stand-in scripts; the busy cores come from a stand-in iostat that reads the idle percentage from a file.
+. "$(dirname "$0")/own-folder.sh"
 NEW="$1"; H="$(mktemp -d)"; REAL_HOME="$HOME"
 export NEXUS_FAST_SLOTS=0  # the fast lane has its own test
 export HOME="$H" PATH="$H/bin:$PATH"; mkdir -p "$H/bin" "$H/mira-runner" "$H/mira-queue/waiting"

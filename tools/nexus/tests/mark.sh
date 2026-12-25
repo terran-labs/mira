@@ -2,6 +2,7 @@
 # mark.sh <nexus-queue.py>: a mark goes ahead of age, and its record says who set it, when and on whose word. And a newer
 # suite withdraws the older one of its branch also when that branch came only in a bundle, but then only its own thread's.
 # In a throwaway home folder; nothing is started.
+. "$(dirname "$0")/own-folder.sh"
 NEW="$1"; H="$(mktemp -d)"; REAL_HOME="$HOME"; export HOME="$H" NEXUS_NIGHT=off; W="$H/mira-queue/waiting"; mkdir -p "$W"
 Q() { python3 -I "$NEW" "$@" 2>&1 | grep -v -i 'safe-chain\|npm install'; }
 N=$(date +%s)

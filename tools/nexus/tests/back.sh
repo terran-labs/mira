@@ -4,6 +4,7 @@
 # the log in place are whole and those of the first, the second changes nothing, and nothing is left over. Before that Mac
 # sends a result once more it asks whether the job is still its own. And a job that starts in the moment when somebody
 # marks it is not put back in the line: it ran twice, over its own record and into its own pictures.
+. "$(dirname "$0")/own-folder.sh"
 NEW="$1"; N="$(mktemp -d)"; B="$(mktemp -d)"; J=1224-120000-capture-abc; TAR="$(command -v tar)"
 mkdir -p "$N"/mira-queue/{waiting,running,done,results,back} "$N/mira-out"; git init -q "$N/mira"
 # A slow disk: packing the pictures starts two seconds late.

@@ -2,6 +2,7 @@
 # fetch.sh <nexus-queue.py>: nexus-fetch.sh tries a failed fetch once more, prints each ref read back from the
 # repository, and fails when the fetch fails twice. In a throwaway home folder, with a stand-in git that fails
 # the first fetches it is told to and hands everything else to the real one.
+. "$(dirname "$0")/own-folder.sh"
 SRC="$(cd "$(dirname "$1")" && pwd)"; H="$(mktemp -d)"; REAL_HOME="$HOME"; REAL_GIT="$(command -v git)"
 export HOME="$H" GIT_CONFIG_GLOBAL=/dev/null; mkdir -p "$H/bin"
 git init -q "$H/src"; git -C "$H/src" -c user.name=t -c user.email=t@t commit -q --allow-empty -m one

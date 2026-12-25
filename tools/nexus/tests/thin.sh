@@ -2,6 +2,7 @@
 # thin.sh <nexus-queue.py>: a large archive loses its pictures and clips 12 hours after its job ended, and nothing else. One that a thread keeps or a job
 # needs loses nothing (nexus-tidy.py, nexus_keep.py, `add --needs`, #1066). What goes here is gone for good, so each reason to stay whole has a case.
 # In a throwaway home folder. "Large" is 200 kB here and "old" is three seconds.
+. "$(dirname "$0")/own-folder.sh"
 NEW="$1"; HERE="$(cd "$(dirname "$NEW")" && pwd)"; H="$(mktemp -d)" || exit 1; H="$(cd "$H" && pwd -P)"; REAL_HOME="$HOME"
 export HOME="$H" COPYFILE_DISABLE=1 NEXUS_NIGHT=off NEXUS_TIDY_BIG=200000 NEXUS_TIDY_THIN_S=3; unset NEXUS_TIDY_S NEXUS_QUEUE_JOB
 Q="$H/mira-queue"; R="$Q/results"; W="$Q/waiting"; mkdir -p "$W" "$Q/running" "$Q/done" "$R" "$H/mira-out" "$H/lists"
@@ -98,6 +99,10 @@ echo 'node b.mjs' > "$H/lists/plain.sh"; echo 'bash ~/lists/c.sh' > "$H/lists/b.
 for c in 'node "$HOME"/mira-queue/pairs.mjs' 'H=$HOME; node $H/mira-queue/pairs.mjs' 'cd ~ && node mira-queue/pairs.mjs' 'node ~/mira-queue//pairs.mjs' 'node ~/mira-queue/not-there-yet.mjs' 'bash ~/lists/a.sh' 'cat ~/mira-queue/suites/../results/$i.tgz'; do
   add run $C 9-look -- "$c" > "$H/a.txt"; ok "nor when nobody has read it: $c" 'none && grep -q "Nothing was added" "$H/a.txt"'; no_jobs
 done
+mkdir -p "$H/lists/deep"; echo 'untar("~/mira-queue/results/" + id)' > "$H/lists/deep/any.sh"
+for c in 'bash "$HOME"/lists/deep/any.sh' "bash '$H'/lists/deep/any.sh" 'cd ~/lists/deep && bash any.sh' 'cd "$HOME/lists" && bash deep/any.sh'; do
+  add run $C 9-look -- "$c" > "$H/a.txt"; ok "nor when a script elsewhere at home does: $c" 'none && grep -q "Nothing was added" "$H/a.txt"'; no_jobs
+done
 for c in 'node ~/mira-queue/shots.mjs' 'node ~/mira-queue/not-there-yet.mjs'; do job 9-any "$c"; tidy --look > "$H/any.txt"; grep -q '9-any may need any' "$H/any.txt"; echo $? >> "$H/anys.txt"; no_jobs; done
 ok 'and an older job is read the same way' '[ "$(tr -d "\n" < "$H/anys.txt")" = 10 ]'; rm "$Q/shots.mjs" "$Q/pairs.mjs"
 add run $C 9-look -- 'node a.mjs --result "$HOME/mira-queue/suites/sweeps-1.json"' > "$H/a.txt"; ok 'nor is the place where a release writes' '[ "$(in_line)" = nothing ]'; no_jobs
@@ -180,4 +185,4 @@ RC=$?; ok 'a run that is cut off at the seventh has put five in place, measured 
 NEXUS_TIDY_THIN_FOR_S=0.000001 tidy > "$H/budget.txt"; ok 'one whose time is up ends with what it has begun' '[ "$(thin_ones)" = $((WAS + 6)) ] && grep -q "their turn comes with the next run" "$H/budget.txt"'
 tidy > "$H/rest.txt"; ok 'and the next one does the rest, with nothing left lying about' '! ls "$R" | grep -q "^${P}2.*tgz" && ! grep -q "their turn" "$H/rest.txt" && [ -z "$(ls -A "$R" | grep "^\..*thin")" ]'
 export HOME="$REAL_HOME"; chflags -R nouchg "${H:?}"
-if [ "$F" = 0 ]; then rm -rf "${H:?}"; echo "THIN TEST PASS $T/$T"; else echo "scratch $H"; echo "THIN TEST FAIL $((T - F))/$T"; exit 1; fi
+if [ "$F" = 0 ]; then rm -rf "${H:?}"; echo "THIN TEST PASS $T/$T"; else echo "THIN TEST FAIL $((T - F))/$T"; exit 1; fi

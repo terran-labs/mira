@@ -2,6 +2,7 @@
 # stale.sh <nexus-queue.py>: a job whose commit has been overtaken is skipped when it reaches the front, and whoever
 # waits for it is told why; the "before" of a comparison still runs. And `add` takes at most 8 waiting jobs for one
 # issue, or 4 for each of its threads and 24 in all. In a throwaway home folder with its own small repository and stand-in scripts.
+. "$(dirname "$0")/own-folder.sh"
 NEW="$1"; H="$(mktemp -d)"; REAL_HOME="$HOME"
 export HOME="$H" PATH="$H/bin:$PATH" NEXUS_LOAD_FOR_TEST=5 NEXUS_FAST_SLOTS=1; mkdir -p "$H/bin" "$H/mira-runner" "$H/mira-queue"
 unset NEXUS_BUSY_LIMIT NEXUS_LOAD_LIMIT

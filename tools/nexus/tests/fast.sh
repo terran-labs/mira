@@ -5,6 +5,7 @@
 # Nothing starts in the lane from the moment a frame cost run has its turn until that run ends. With two places the
 # second is taken only while the load is at or below the number of cores. In a throwaway home
 # folder with stand-in scripts, and each step waits for the one before it and not for a clock.
+. "$(dirname "$0")/own-folder.sh"
 NEW="$1"; H="$(mktemp -d)"; REAL_HOME="$HOME"
 export HOME="$H" PATH="$H/bin:$PATH" NEXUS_FAST_SLOTS=1 NEXUS_FAST_LIMIT_S=8; mkdir -p "$H/bin" "$H/mira-runner" "$H/mira-queue/waiting"
 unset NEXUS_BUSY_LIMIT NEXUS_LOAD_LIMIT

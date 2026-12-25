@@ -1,6 +1,7 @@
 : "${TOP:?run it with all.sh}" "${NEW:?run it with all.sh}"  # without them it would write at the root of the disk, and its git commands would reach the clone
 H=$(mktemp -d "$TOP/or.XXXX") || exit 1; export HOME=$H
 mkdir -p $H/mira-runner $H/mira-queue/{running,results}
+echo '{"file": "x.tgz", "by": "thread-one", "sha256": "0", "size": 1, "at": 1, "why": "a list has to be there"}' > $H/mira-queue/keep.jsonl
 for s in suite capture run cost rest; do printf '#!/bin/bash\nsleep ${T:-1}; echo "NEXUS CAPTURE DONE x rc=0 wall=1s"\n' > $H/mira-runner/nexus-$s.sh; done
 git init -q $H/mira; cd $H/mira || exit 1; git -c user.name=t -c user.email=t@t commit -q --allow-empty -m "$H"; A=$(git rev-parse HEAD)  # a commit no other test has: a job counts as going on when any process runs that script on that commit
 J() { echo "{\"id\":\"$1\",\"kind\":\"$2\",$4\"args\":[\"$A\"$3],\"added\":1}" > $H/mira-queue/running/$1.json; }

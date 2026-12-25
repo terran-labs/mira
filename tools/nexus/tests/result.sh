@@ -2,6 +2,7 @@
 # result.sh <nexus-queue.py>: what nexus-result.py writes for a suite is what the release accepts
 # (tools/release-tiers.mjs checkNexusSuite), for the exact commit and no other, and what it writes for the
 # cave driving report is what a promotion reads (readNexusCaveReport). In a throwaway home folder.
+. "$(dirname "$0")/own-folder.sh"
 SRC="$(cd "$(dirname "$1")" && pwd)"; TIERS="$SRC/../release-tiers.mjs"; H="$(mktemp -d)"; REAL_HOME="$HOME"
 export HOME="$H" NEXUS_QUEUE_JOB=test-job; mkdir -p "$H/mira-runner" "$H/logs"; unset NEXUS_CHECKOUT  # a job of the queue has it, and it changes the name of the result
 git init -q "$H/mira"; git -C "$H/mira" -c user.name=t -c user.email=t@t commit -q --allow-empty -m a
