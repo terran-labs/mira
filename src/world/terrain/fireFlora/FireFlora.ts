@@ -1,6 +1,7 @@
 import * as T from 'three/webgpu'
 import { attribute } from 'three/tsl'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
+import { defineParam } from '../../../../shared/params'
 import { nearestImage } from '../../../../shared/wrap'
 import type { RAPIER } from '../../../core/physics'
 import { qualityBudget, qualityLevel, resolvedQualityProfile } from '../../../core/quality'
@@ -37,6 +38,21 @@ export const FIRE_LOD = registerLodKind({
   id: 'fire.flora', levels, transition: 'dither', shadow: 'none',
   reaches: () => [(view.small ? 14 : 45) * view.detail, (view.small ? 40 : 105) * view.detail],
 })
+
+/**
+ * Texels across the baked picture of each tall plant. A phone changes to it at 32 m, where it stands about
+ * 210 pixels tall. Read when the plants are baked: with the world, and when the quality profile changes.
+ */
+export const fireFarDots = defineParam({
+  id: 'fire.farDots', label: "Detail of Fire's distant plants, dots across", group: 'Graphics', scope: 'client',
+  default: 80, min: 48, max: 80, step: 32, choices: [48, 80], deferred: true,
+})
+/**
+ * The gain on each picture's coverage, in the order of `species`, that holds its area at the middle shape's
+ * where the two change over. Worked out from both shapes at 48 and at 80 texels (issue 1015): with no gain the
+ * araucaria is 17 per cent too full and the cycad 8.
+ */
+const FAR_FILL = [0.77, 0.98, 0.84] as const
 
 export interface FireFloraRecord {
   p: ReturnType<typeof fireSites>[number]
@@ -149,9 +165,10 @@ export function createFireFlora(
     renderer,
     tiers.slice(0, 3).map((group) => group[0].mesh.geometry),
     map,
-    mobile ? 48 : 80,
+    fireFarDots.value,
     undefined,
     emberLights(),
+    FAR_FILL,
   )
   const farGeometry = impostorGeometry(sites.length)
   const trees = farGeometry.getAttribute('tree') as T.InstancedBufferAttribute

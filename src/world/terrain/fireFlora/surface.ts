@@ -255,7 +255,8 @@ export function fireSurface(map: T.Texture, mobile: boolean, sun: T.Vector3) {
   // phones, which have no bump, a green tree turned brown as it changed from the picture to its shape.
   material.normalNode = mobile ? normalViewGeometry : bumpMap(tex.g, float(0.42), normalViewGeometry)
   // The flat picture's embers: the same branch ends, baked (emberLights). As much light in all as the
-  // points above give where the shape gives way to the picture; a phone's picture has fewer texels.
-  const flatEmbers = (lights: T.Node<'float'>) => FIRE_LIGHT.mul(lights.mul(dusk).mul(mobile ? 0.35 : 0.25))
+  // points above give where the shape gives way to the picture: at 32 m on a phone and three times as far on
+  // desktop, where the points have already faded. A picture holds a little under half of the branch ends' area.
+  const flatEmbers = (lights: T.Node<'float'>) => FIRE_LIGHT.mul(lights.mul(dusk).mul(mobile ? 0.5 : 0.32))
   return { material, clock, dusk, flatEmbers }
 }

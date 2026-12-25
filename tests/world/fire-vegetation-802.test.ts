@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { attribute, normalViewGeometry } from 'three/tsl'
-import { DataTexture, Mesh, Scene, Vector3, type WebGPURenderer } from 'three/webgpu'
+import { BoxGeometry, Color, DataTexture, Mesh, type OrthographicCamera, type PlaneGeometry, type RenderTarget, Scene, Vector3, type WebGPURenderer } from 'three/webgpu'
 import { wrapDelta, wrapDistance } from '../../shared/wrap'
 import { PLANETS } from '../../src/world/planets'
 import { settingsForRecipe } from '../../src/world/planetMap'
@@ -17,7 +17,7 @@ import { grow, species } from '../../src/world/terrain/fireFlora/plants'
 import { fireFootprint } from '../../src/world/terrain/fireFlora/plantFootprints'
 import { fireLevels } from '../../src/world/terrain/fireFlora/mips'
 import { fireSurface, tile } from '../../src/world/terrain/fireFlora/surface'
-import { impostorGeometry, impostorMaterial, type ImpostorAtlas } from '../../src/world/terrain/conifers/coniferImpostor'
+import { bakeImpostors, impostorGeometry, impostorMaterial, type ImpostorAtlas } from '../../src/world/terrain/conifers/coniferImpostor'
 import { lodDitherKeep } from '../../src/world/lod/lodFadeNode'
 import { lodLevelMesh } from '../../src/world/lod/lodInstances'
 import { validateShaderMesh } from '../lib/shaderScope'
@@ -147,10 +147,44 @@ describe('Fire vegetation (#802)', () => {
       mesh.count = 1
       expect(validateShaderMesh(mesh), kind).toEqual([])
     }
-    const baked = { color: map, normal: map, variants: [{ radius: 1, centerY: 1, col: 0, row: 0 }], cols: 1, rows: 1, frame: 48 }
+    const baked = { color: map, normal: map, variants: [{ radius: 1, centerY: 1, col: 0, row: 0 }], cols: 1, rows: 1, frame: 48, soft: true }
     const far = lodLevelMesh(impostorGeometry(1), material, 1, 'far', { tinted: false }).mesh.geometry
     const uniforms = { near: { value: 0 }, band: { value: 1 }, worldSize: { value: 0 }, far: { value: 900 } }
     const keep = lodDitherKeep(attribute<'float'>('lodFade', 'float'))
     expect(validateShaderMesh(new Mesh(far, impostorMaterial(baked as unknown as ImpostorAtlas, uniforms, phone ? 2 : 3, keep)))).toEqual([])
+  })
+  // The plants are baked again for each world and each change of quality profile. A scratch or a depth buffer kept
+  // from one bake is memory a phone never gets back; a part of the atlas left out is a plant that vanishes far away.
+  it('fills the far pictures at every bake, and keeps only the pictures', () => {
+    const map = new DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1)
+    const live = new Set<RenderTarget>(), filled = new Map<RenderTarget, number>()
+    let target: RenderTarget | null = null
+    const renderer = {
+      autoClear: true, getRenderTarget: () => null, getClearColor: (c: Color) => c, getClearAlpha: () => 1, setClearColor() {},
+      setRenderTarget(next: RenderTarget | null) {
+        target = next
+        if (!next || filled.has(next)) return
+        live.add(next); filled.set(next, 0)
+        next.addEventListener('dispose', () => live.delete(next))
+      },
+      render(scene: Scene, camera: OrthographicCamera) {
+        expect(live.has(target!), 'drawn into a target already given back').toBe(true)
+        const quad = scene.children[0] as Mesh<PlaneGeometry>
+        // The atlas is filled by plain quads; the plants themselves are drawn into the scratch.
+        if (scene.children.length === 1 && camera.right - camera.left === target!.width) filled.set(target!, filled.get(target!)! + quad.geometry.parameters.width * quad.geometry.parameters.height)
+      },
+    }
+    for (let world = 0; world < 2; world++) {
+      const plants = [1, 2, 3].map((h) => new BoxGeometry(1, h, 1))
+      const baked = bakeImpostors(renderer as unknown as WebGPURenderer, plants, map, 48, undefined, undefined, [1, 1, 1])
+      expect([...live].map((t) => t.texture)).toEqual([baked.color, baked.normal])
+      for (const t of live) {
+        expect(t.depthBuffer).toBe(false)
+        expect(filled.get(t)).toBe(t.width * t.height)
+      }
+      expect(renderer.autoClear).toBe(true)
+      baked.dispose()
+      expect(live.size).toBe(0)
+    }
   })
 })
