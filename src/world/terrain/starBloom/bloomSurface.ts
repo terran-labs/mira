@@ -114,10 +114,7 @@ export function bloomSurface(atlas: T.Texture, masked = false) {
     .add(vec3(.62, 1, .81).mul(edge).mul(1.35))
   const intensity = mix(float(1.5), float(.55), daylight).mul(plant.w.mul(.3).add(1))
   material.emissiveNode = glow.mul(pulse).mul(intensity).add(scatter.mul(.73))
-  if (masked) {
-    material.alphaTest = .5
-    material.opacityNode = lodDitherKeep(attribute<'float'>('lodFade', 'float'))
-  }
+  if (masked) material.maskNode = lodDitherKeep(attribute<'float'>('lodFade', 'float'))
   applyCurve(material, 'instance')
   return { material, seconds, daylight }
 }

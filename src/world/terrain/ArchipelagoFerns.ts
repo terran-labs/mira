@@ -228,10 +228,7 @@ export class ArchipelagoFerns implements System {
       Object.assign(this.material, { stationaryPositionHistory: stationaryHistory() })
       this.material.maskShadowNode = plantShadowMask(FERN_SHADOWS)
       this.masked = solidMask(mobile)
-      if (this.masked) {
-        this.material.opacityNode = lodDitherKeep(attribute<'float'>('lodFade', 'float'))
-        this.material.alphaTest = 0.5
-      }
+      if (this.masked) this.material.maskNode = lodDitherKeep(attribute<'float'>('lodFade', 'float'))
       applyCurve(this.material)
     } else if (mobile) {
       this.material.userData.leanFog = 'fx'
