@@ -23,7 +23,7 @@ const reverse = (path: CreaturePath): CreaturePath => ({
  * the sleds. Keep the same exclusions for subsequent visits and steps aside. */
 function campGrid(group: CreatureGroup, site: YetiGathering) {
   if (!group.grid) return
-  const { n, x0, z0, cell } = group.grid
+  const { n, cell, corner: [x0, z0] } = group.grid
   const clearance = group.grid.clearance.slice()
   const { hearth, approach, parking } = site
   const px = parking.x - hearth.x, pz = parking.z - hearth.z
@@ -90,7 +90,7 @@ function walks(group: CreatureGroup, site: YetiGathering, report?: (reason: stri
     const from = starts[i], seat = site.seats[i]
     // Those ahead in the file may already be sitting. Those behind it may
     // not yet have moved. Only reserve their cells in the planning copy.
-    const { n, x0, z0, cell } = grid
+    const { n, cell, corner: [x0, z0] } = grid
     const first = Math.floor((from.z - z0) / cell) * n + Math.floor((from.x - x0) / cell)
     // The existing stop may be clear of the vehicle by less than half a
     // cell. Let it step out of its own cell and check the actual prints.
