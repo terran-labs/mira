@@ -16,8 +16,9 @@
  *
  * Cost on the bare shore near the camera: one loop over nine cells for the plates and pits, one loop
  * of three turns for the stems (one hash a turn), and fourteen sines or cosines. Beyond
- * `MIRE_SURFACE.reach`, or where plates are finer than a pixel: neither loop. On every other world:
- * the caller's uniform test.
+ * `MIRE_SURFACE.reach`, or where plates are finer than a pixel: neither loop. On every other
+ * world, and on the Mire with the look off: nothing, for the ground's shader is built without it
+ * (material.ts, biomeMire).
  *
  * No library noise is read here: the ground's shader is the last thing an entry waits for on a
  * phone, and a phone's driver writes a helper out again at every call. Each pattern is one short
@@ -219,8 +220,6 @@ function stemsLaid(at: GroundNode, share: GroundNode, foot: GroundNode): GroundN
 }
 
 export type MireSurfaceInputs = {
-  /** 1 on the Mire with the wetland look on. */
-  on: GroundNode
   /** terrain.mireSurface, 0 to 1: how much of the near detail is drawn. */
   amount: GroundNode
   /** The seam-shifted world position the ground's patterns are read at. */
@@ -265,150 +264,148 @@ export function mireSurfaceNode(o: MireSurfaceInputs): GroundNode {
   const S = MIRE_SURFACE
   return Fn(() => {
     const out = vec4(0).toVar()
-    If(float(o.on).greaterThan(0.5), () => {
-      const z = vec4(o.zones).toVar()
-      const h = float(o.above).toVar()
-      const bare = z.x.add(z.y).mul(float(1).sub(o.cliff)).mul(smoothstep(-MIRE_MUD_DROWNED * 0.3, 0, h)).toVar()
-      If(bare.greaterThan(0.01), () => {
-        const fine = float(o.fine).toVar(), mid = float(o.mid).toVar()
-        const foot = float(o.foot).toVar()
-        const q = vec2(o.at.x, o.at.z).toVar()
-        const flat = float(1).sub(smoothstep(0.02, 0.085, o.slope)).toVar()
-        // 0 on wet mud to 1 on dry crust: the crust dries as it climbs.
-        const dry = smoothstep(0.5, 1.3, h.add(fine.mul(0.2)).add(mid.mul(0.25))).mul(float(1).sub(z.y)).toVar()
-        const soft = float(1).sub(dry).toVar()
+    const z = vec4(o.zones).toVar()
+    const h = float(o.above).toVar()
+    const bare = z.x.add(z.y).mul(float(1).sub(o.cliff)).mul(smoothstep(-MIRE_MUD_DROWNED * 0.3, 0, h)).toVar()
+    If(bare.greaterThan(0.01), () => {
+      const fine = float(o.fine).toVar(), mid = float(o.mid).toVar()
+      const foot = float(o.foot).toVar()
+      const q = vec2(o.at.x, o.at.z).toVar()
+      const flat = float(1).sub(smoothstep(0.02, 0.085, o.slope)).toVar()
+      // 0 on wet mud to 1 on dry crust: the crust dries as it climbs.
+      const dry = smoothstep(0.5, 1.3, h.add(fine.mul(0.2)).add(mid.mul(0.25))).mul(float(1).sub(z.y)).toVar()
+      const soft = float(1).sub(dry).toVar()
 
-        // The mud's own lie, too small for the ground's mesh: the ground's 0.7 a metre noise and its
-        // close relief (noise to 23 a metre), both of which the pixel has already and both of which
-        // are in the ground's normal. Water stands where this is low, so a pool has bays and spits
-        // that follow the relief the eye can see, and nothing here is a pattern of its own.
-        const lobes: GroundNode = float(o.close).mul(S.closeLie).toVar()
-        const micro: GroundNode = fine.mul(0.5).add(lobes).toVar()
+      // The mud's own lie, too small for the ground's mesh: the ground's 0.7 a metre noise and its
+      // close relief (noise to 23 a metre), both of which the pixel has already and both of which
+      // are in the ground's normal. Water stands where this is low, so a pool has bays and spits
+      // that follow the relief the eye can see, and nothing here is a pattern of its own.
+      const lobes: GroundNode = float(o.close).mul(S.closeLie).toVar()
+      const micro: GroundNode = fine.mul(0.5).add(lobes).toVar()
 
-        // A film of water where the mud lies under the level the water stands at: over half of
-        // it at the water's edge, a fifth 30 cm up, none a metre up, none on a slope. `depth` is
-        // how far under that level this point lies. Past where a pool is a pixel wide it is the
-        // same share of an even sheen.
-        const level: GroundNode = mix(0.06, -0.46, smoothstep(0, 1.2, h).sqrt()).toVar()
-        const depth: GroundNode = level.sub(micro).toVar()
-        // It thins out to damp mud at its margin: an edge cut clean read as a shape
-        // laid on the ground.
-        const pool = smoothstep(-0.06, 0.16, depth)
-        const even = smoothstep(-0.34, 0.34, level).mul(0.8)
-        const pools = float(1).sub(smoothstep(0.3, 0.9, foot.mul(1.1)))
-        const film = mix(even, pool, pools).mul(flat).mul(bare).toVar()
+      // A film of water where the mud lies under the level the water stands at: over half of
+      // it at the water's edge, a fifth 30 cm up, none a metre up, none on a slope. `depth` is
+      // how far under that level this point lies. Past where a pool is a pixel wide it is the
+      // same share of an even sheen.
+      const level: GroundNode = mix(0.06, -0.46, smoothstep(0, 1.2, h).sqrt()).toVar()
+      const depth: GroundNode = level.sub(micro).toVar()
+      // It thins out to damp mud at its margin: an edge cut clean read as a shape
+      // laid on the ground.
+      const pool = smoothstep(-0.06, 0.16, depth)
+      const even = smoothstep(-0.34, 0.34, level).mul(0.8)
+      const pools = float(1).sub(smoothstep(0.3, 0.9, foot.mul(1.1)))
+      const film = mix(even, pool, pools).mul(flat).mul(bare).toVar()
 
-        // The drift line: stems lie thick in a band at high water and thin out above it.
-        const hd = h.add(mid.mul(0.16)).add(fine.mul(0.05)).toVar()
-        const driftBand = smoothstep(S.drift[0] - 0.09, S.drift[0], hd).mul(float(1).sub(smoothstep(S.drift[1], S.drift[1] + 0.16, hd))).toVar()
-        const strewn = max(driftBand,smoothstep(S.drift[1], S.drift[1] + 0.5, hd).mul(0.22).mul(float(1).sub(smoothstep(2.2, 3.2, hd)))).toVar()
+      // The drift line: stems lie thick in a band at high water and thin out above it.
+      const hd = h.add(mid.mul(0.16)).add(fine.mul(0.05)).toVar()
+      const driftBand = smoothstep(S.drift[0] - 0.09, S.drift[0], hd).mul(float(1).sub(smoothstep(S.drift[1], S.drift[1] + 0.16, hd))).toVar()
+      const strewn = max(driftBand,smoothstep(S.drift[1], S.drift[1] + 0.5, hd).mul(0.22).mul(float(1).sub(smoothstep(2.2, 3.2, hd)))).toVar()
 
-        // In headlights the light comes from behind the eye: a groove's near wall is black and its
-        // far wall bright, which the eye takes for a cord lit from above. So after dark the cracks and
-        // pits have no relief and are told by their darkness.
-        const carved: GroundNode = float(o.day).toVar()
-        const height = float(0).toVar()
-        // Damp crust is darker than dry, and mud darkens slowly toward a pool: its edge is told by
-        // what the water mirrors, not by an outline.
-        const tone = dry.sub(0.55).mul(0.3).mul(z.x).sub(smoothstep(-0.32, 0.05, depth).mul(soft).mul(0.14)).toVar()
-        // What the near detail adds to the tone: none of it shows through a film of water.
-        const marks = float(0).toVar()
-        // From far off the drift line is a pale, patchy band of chaff.
-        const litter = strewn.mul(0.5).mul(smoothstep(-0.7, 0.5, fine.add(mid.mul(0.6)))).toVar()
+      // In headlights the light comes from behind the eye: a groove's near wall is black and its
+      // far wall bright, which the eye takes for a cord lit from above. So after dark the cracks and
+      // pits have no relief and are told by their darkness.
+      const carved: GroundNode = float(o.day).toVar()
+      const height = float(0).toVar()
+      // Damp crust is darker than dry, and mud darkens slowly toward a pool: its edge is told by
+      // what the water mirrors, not by an outline.
+      const tone = dry.sub(0.55).mul(0.3).mul(z.x).sub(smoothstep(-0.32, 0.05, depth).mul(soft).mul(0.14)).toVar()
+      // What the near detail adds to the tone: none of it shows through a film of water.
+      const marks = float(0).toVar()
+      // From far off the drift line is a pale, patchy band of chaff.
+      const litter = strewn.mul(0.5).mul(smoothstep(-0.7, 0.5, fine.add(mid.mul(0.6)))).toVar()
 
-        const near = float(1).sub(smoothstep(S.reach * 0.65, S.reach, o.dist)).mul(o.amount).toVar()
-        const cellPixel = foot.mul(S.plates).toVar()
-        const plates = float(1).sub(smoothstep(0.15, 0.4, cellPixel)).mul(near).toVar()
-        If(plates.greaterThan(0.002), () => {
-          // One read of the cells, at a place bent a little so that no seam runs straight. The line
-          // halfway between the nearest two sites is the seam between two plates of the crust: a
-          // crack. At a site in soft mud, a pit.
-          const flat2 = q.mul(S.plates).add(vec2(fine, mid).mul(0.8)).toVar()
-          const uv = flat2.add(vec2(
-            sin(flat2.y.mul(2.9).add(fine.mul(4))).mul(S.wander[0]).add(sin(flat2.y.mul(9.7).add(flat2.x.mul(3.1))).mul(S.wander[1])),
-            sin(flat2.x.mul(2.3).sub(mid.mul(7))).mul(S.wander[0]).add(sin(flat2.x.mul(8.3).sub(flat2.y.mul(4.3))).mul(S.wander[1])),
-          )).toVar()
-          const sites = nearestThree(uv)
-          const nearest: GroundNode = sites.near.toVar()
-          const cracked = smoothstep(0.1, 0.55, dry).toVar()
-          const own = fract(sites.a.z.mul(9.7)).toVar()
-          // The plate's edge is the nearer of its seams with the two nearest plates.
-          const seam2: GroundNode = sites.seam.toVar(), seam3: GroundNode = sites.seam3.toVar()
-          const seam: GroundNode = min(seam2, seam3).toVar()
-          // Toward the corner where three plates meet, a seam narrows to the wider of the two seams
-          // it meets there: a crack keeps its width only where another as wide carries on, and
-          // otherwise dies away to a point. Where the third plate is about to change, no narrowing.
-          const settled: GroundNode = smoothstep(0, 0.12, sites.sure).toVar()
-          const clear: GroundNode = float(1).sub(float(1).sub(smoothstep(0, S.taper, sites.corner)).mul(settled)).toVar()
-          const open2: GroundNode = seamOpens(sites.a, sites.b).toVar(), open3: GroundNode = seamOpens(sites.a, sites.c).toVar(), open23: GroundNode = seamOpens(sites.b, sites.c).toVar()
-          // The width passes from one seam's to the other's over a few centimetres, so nothing
-          // jumps where the second nearest plate changes.
-          const open: GroundNode = mix(
-            mix(min(open3, max(open2, open23)), open3, clear),
-            mix(min(open2, max(open3, open23)), open2, clear),
-            smoothstep(-0.06, 0.06, seam3.sub(seam2)),
-          ).toVar()
-          // Farther off the lips go first, then the small cracks, then the relief of the main
-          // cracks, whose dark lines are left: far mud is smooth plates, not noise. A lip dies
-          // before a corner, and most plates barely curl: the driest do.
-          const lipSeen = float(1).sub(smoothstep(0.02, 0.07, cellPixel)).mul(mix(1, smoothstep(0.08, 0.3, sites.corner), settled))
-          const curls: GroundNode = smoothstep(0.7, 1.15, dry.add(own.sub(0.5).mul(0.8))).mul(0.88).add(0.12).mul(lipSeen).toVar()
-          const smallSeen = mix(float(1).sub(smoothstep(0.05, 0.13, cellPixel)), 1, smoothstep(0.5, 0.8, open))
-          const reliefSeen = float(1).sub(smoothstep(0.06, 0.16, cellPixel))
-          // A crack is not one width along its length: it swells and pinches with the mud's lie.
-          const wide = open.mul(open).mul(S.crackWidth).add(0.008).mul(dry.mul(0.6).add(0.6)).mul(lobes.mul(8).add(1).clamp(0.4, 1.9)).toVar()
-          // A crack finer than a pixel is drawn a pixel wide and that much fainter.
-          // A groove carries relief only where it is a few pixels wide: a finer one is a dark line.
-          const grooved = smoothstep(0.6, 2.2, wide.div(max(cellPixel, 1e-5))).toVar()
-          const crack = float(1).sub(smoothstep(wide.mul(0.35), wide.add(cellPixel.mul(1.4)), seam))
-            .mul(cracked).mul(smoothstep(0, 0.2, open).mul(0.55).add(0.45)).mul(wide.div(wide.add(cellPixel))).mul(smallSeen).toVar()
-          // The bottom of a wide crack is in the dark.
-          const core = float(1).sub(smoothstep(0, wide.mul(0.6), seam)).mul(open).mul(cracked).mul(grooved).toVar()
-          // A plate dishes: it lifts from its middle to its edge at an open crack, with a low rim at the lip.
-          const curl = float(1).sub(smoothstep(0.03, 0.42, seam)).mul(cracked).mul(float(1).sub(crack)).mul(open.mul(0.75).add(0.25)).mul(curls).toVar()
-          const rim = smoothstep(wide, wide.add(0.025), seam).mul(float(1).sub(smoothstep(wide.add(0.025), wide.add(0.14), seam))).mul(open).mul(open).mul(cracked).mul(curls).toVar()
-          // Each plate its own tone; each pit its own size, most of them small.
-          const reach2 = own.mul(own).mul(own).mul(0.075).add(0.006).toVar()
-          // A pit is gone before it is finer than a pixel.
-          // One dry plate in sixteen has a pit too.
-          const holed = step(1 - S.pits, sites.a.z).mul(mix(step(0.94, sites.a.z).mul(0.7), 1, soft)).mul(float(1).sub(smoothstep(0.4, 2.5, cellPixel.mul(cellPixel).div(reach2)))).toVar()
-          // No pit is round: each is drawn out its own way.
-          const drawn: GroundNode = sites.a.xy.dot(vec2(fract(own.mul(5.7)), fract(own.mul(3.1))).sub(0.5).mul(2.2)).toVar()
-          const pitAt: GroundNode = nearest.add(drawn.mul(drawn)).toVar()
-          const pit = float(1).sub(smoothstep(reach2.mul(0.45), reach2, pitAt)).mul(holed).toVar()
-          const lip = smoothstep(reach2, reach2.mul(1.3), pitAt).mul(float(1).sub(smoothstep(reach2.mul(1.3), reach2.mul(2.6), pitAt))).mul(holed)
-          height.addAssign(curl.mul(grooved.mul(0.6).add(0.4)).add(rim.mul(grooved).mul(0.3)).mul(S.curl).sub(crack.mul(open.mul(open).mul(1.3).add(0.3)).mul(reliefSeen).mul(grooved).mul(S.crackDepth)).sub(pit.mul(S.pitDepth)).add(lip.mul(S.pitDepth * 0.15)).mul(plates).mul(carved))
-          marks.addAssign(curl.mul(0.2).add(rim.mul(0.1)).sub(crack.mul(float(0.86).sub(float(o.day).mul(0.24)))).sub(core.mul(0.3)).sub(pit.mul(0.3)).add(own.sub(0.5).mul(0.22).mul(cracked)).mul(plates))
+      const near = float(1).sub(smoothstep(S.reach * 0.65, S.reach, o.dist)).mul(o.amount).toVar()
+      const cellPixel = foot.mul(S.plates).toVar()
+      const plates = float(1).sub(smoothstep(0.15, 0.4, cellPixel)).mul(near).toVar()
+      If(plates.greaterThan(0.002), () => {
+        // One read of the cells, at a place bent a little so that no seam runs straight. The line
+        // halfway between the nearest two sites is the seam between two plates of the crust: a
+        // crack. At a site in soft mud, a pit.
+        const flat2 = q.mul(S.plates).add(vec2(fine, mid).mul(0.8)).toVar()
+        const uv = flat2.add(vec2(
+          sin(flat2.y.mul(2.9).add(fine.mul(4))).mul(S.wander[0]).add(sin(flat2.y.mul(9.7).add(flat2.x.mul(3.1))).mul(S.wander[1])),
+          sin(flat2.x.mul(2.3).sub(mid.mul(7))).mul(S.wander[0]).add(sin(flat2.x.mul(8.3).sub(flat2.y.mul(4.3))).mul(S.wander[1])),
+        )).toVar()
+        const sites = nearestThree(uv)
+        const nearest: GroundNode = sites.near.toVar()
+        const cracked = smoothstep(0.1, 0.55, dry).toVar()
+        const own = fract(sites.a.z.mul(9.7)).toVar()
+        // The plate's edge is the nearer of its seams with the two nearest plates.
+        const seam2: GroundNode = sites.seam.toVar(), seam3: GroundNode = sites.seam3.toVar()
+        const seam: GroundNode = min(seam2, seam3).toVar()
+        // Toward the corner where three plates meet, a seam narrows to the wider of the two seams
+        // it meets there: a crack keeps its width only where another as wide carries on, and
+        // otherwise dies away to a point. Where the third plate is about to change, no narrowing.
+        const settled: GroundNode = smoothstep(0, 0.12, sites.sure).toVar()
+        const clear: GroundNode = float(1).sub(float(1).sub(smoothstep(0, S.taper, sites.corner)).mul(settled)).toVar()
+        const open2: GroundNode = seamOpens(sites.a, sites.b).toVar(), open3: GroundNode = seamOpens(sites.a, sites.c).toVar(), open23: GroundNode = seamOpens(sites.b, sites.c).toVar()
+        // The width passes from one seam's to the other's over a few centimetres, so nothing
+        // jumps where the second nearest plate changes.
+        const open: GroundNode = mix(
+          mix(min(open3, max(open2, open23)), open3, clear),
+          mix(min(open2, max(open3, open23)), open2, clear),
+          smoothstep(-0.06, 0.06, seam3.sub(seam2)),
+        ).toVar()
+        // Farther off the lips go first, then the small cracks, then the relief of the main
+        // cracks, whose dark lines are left: far mud is smooth plates, not noise. A lip dies
+        // before a corner, and most plates barely curl: the driest do.
+        const lipSeen = float(1).sub(smoothstep(0.02, 0.07, cellPixel)).mul(mix(1, smoothstep(0.08, 0.3, sites.corner), settled))
+        const curls: GroundNode = smoothstep(0.7, 1.15, dry.add(own.sub(0.5).mul(0.8))).mul(0.88).add(0.12).mul(lipSeen).toVar()
+        const smallSeen = mix(float(1).sub(smoothstep(0.05, 0.13, cellPixel)), 1, smoothstep(0.5, 0.8, open))
+        const reliefSeen = float(1).sub(smoothstep(0.06, 0.16, cellPixel))
+        // A crack is not one width along its length: it swells and pinches with the mud's lie.
+        const wide = open.mul(open).mul(S.crackWidth).add(0.008).mul(dry.mul(0.6).add(0.6)).mul(lobes.mul(8).add(1).clamp(0.4, 1.9)).toVar()
+        // A crack finer than a pixel is drawn a pixel wide and that much fainter.
+        // A groove carries relief only where it is a few pixels wide: a finer one is a dark line.
+        const grooved = smoothstep(0.6, 2.2, wide.div(max(cellPixel, 1e-5))).toVar()
+        const crack = float(1).sub(smoothstep(wide.mul(0.35), wide.add(cellPixel.mul(1.4)), seam))
+          .mul(cracked).mul(smoothstep(0, 0.2, open).mul(0.55).add(0.45)).mul(wide.div(wide.add(cellPixel))).mul(smallSeen).toVar()
+        // The bottom of a wide crack is in the dark.
+        const core = float(1).sub(smoothstep(0, wide.mul(0.6), seam)).mul(open).mul(cracked).mul(grooved).toVar()
+        // A plate dishes: it lifts from its middle to its edge at an open crack, with a low rim at the lip.
+        const curl = float(1).sub(smoothstep(0.03, 0.42, seam)).mul(cracked).mul(float(1).sub(crack)).mul(open.mul(0.75).add(0.25)).mul(curls).toVar()
+        const rim = smoothstep(wide, wide.add(0.025), seam).mul(float(1).sub(smoothstep(wide.add(0.025), wide.add(0.14), seam))).mul(open).mul(open).mul(cracked).mul(curls).toVar()
+        // Each plate its own tone; each pit its own size, most of them small.
+        const reach2 = own.mul(own).mul(own).mul(0.075).add(0.006).toVar()
+        // A pit is gone before it is finer than a pixel.
+        // One dry plate in sixteen has a pit too.
+        const holed = step(1 - S.pits, sites.a.z).mul(mix(step(0.94, sites.a.z).mul(0.7), 1, soft)).mul(float(1).sub(smoothstep(0.4, 2.5, cellPixel.mul(cellPixel).div(reach2)))).toVar()
+        // No pit is round: each is drawn out its own way.
+        const drawn: GroundNode = sites.a.xy.dot(vec2(fract(own.mul(5.7)), fract(own.mul(3.1))).sub(0.5).mul(2.2)).toVar()
+        const pitAt: GroundNode = nearest.add(drawn.mul(drawn)).toVar()
+        const pit = float(1).sub(smoothstep(reach2.mul(0.45), reach2, pitAt)).mul(holed).toVar()
+        const lip = smoothstep(reach2, reach2.mul(1.3), pitAt).mul(float(1).sub(smoothstep(reach2.mul(1.3), reach2.mul(2.6), pitAt))).mul(holed)
+        height.addAssign(curl.mul(grooved.mul(0.6).add(0.4)).add(rim.mul(grooved).mul(0.3)).mul(S.curl).sub(crack.mul(open.mul(open).mul(1.3).add(0.3)).mul(reliefSeen).mul(grooved).mul(S.crackDepth)).sub(pit.mul(S.pitDepth)).add(lip.mul(S.pitDepth * 0.15)).mul(plates).mul(carved))
+        marks.addAssign(curl.mul(0.2).add(rim.mul(0.1)).sub(crack.mul(float(0.86).sub(float(o.day).mul(0.24)))).sub(core.mul(0.3)).sub(pit.mul(0.3)).add(own.sub(0.5).mul(0.22).mul(cracked)).mul(plates))
 
-          // Ripples on the high spots of the wet mud, clear of the pools: two trains of them a few
-          // degrees apart, so they fork and die out, and both meander.
-          const rippled = float(1).sub(smoothstep(0.25, 0.75, foot.mul(S.ripple * 1.6))).mul(near).mul(soft).mul(smoothstep(0.1, 0.5, fine)).mul(smoothstep(0.05, 0.2, depth.negate())).toVar()
-          const wobble = nearest.mul(3).add(sin(flat2.y.mul(1.3).add(flat2.x.mul(0.7))).mul(2.2)).add(sin(flat2.x.mul(2.1).sub(flat2.y.mul(1.7))).mul(1.3)).toVar()
-          const wave = sin(q.x.mul(S.ripple * 5.1).add(q.y.mul(S.ripple * 3.6)).add(fine.mul(6.5)).add(mid.mul(21)).add(wobble))
-            .add(sin(q.x.mul(S.ripple * 6.6).add(q.y.mul(S.ripple * 2.3)).sub(fine.mul(4)).add(mid.mul(9)).sub(wobble.mul(0.6)))).mul(0.5).toVar()
-          height.addAssign(wave.mul(S.rippleHeight).mul(rippled))
-          marks.addAssign(wave.mul(0.03).mul(rippled))
-        })
-
-        // Single dead stems and leaves, where one is wider than a pixel.
-        const stems: GroundNode = float(1).sub(smoothstep(S.stemFade[0], S.stemFade[1], foot)).mul(near).toVar()
-        If(stems.greaterThan(0.002).and(strewn.greaterThan(0.004)), () => {
-          const read: GroundNode = stemsLaid(q.add(vec2(fine, mid).mul(0.05)), mix(0.1, 0.95, strewn), foot).toVar()
-          // Some are bleached and some are rotting; the chaff between them is thinner than it looked from far off.
-          // A stem is a little darker toward its edges, which rounds it.
-          litter.assign(mix(litter, max(read.x.mul(read.z.mul(0.45).add(0.55)).mul(read.y.mul(0.2).add(0.8)), litter.mul(0.6)), stems))
-        })
-
-        const lying = float(1).sub(film)
-        // Under a film the surface is the water's: level with the pool's edge, whose lie flattens with the mud's.
-        const raised: GroundNode = height.mul(lying).mul(bare).add(film.mul(level).mul(S.lie).mul(pools).mul(o.relief))
-        out.assign(vec4(
-          raised,
-          tone.add(marks.mul(lying)).mul(bare),
-          film,
-          litter.mul(lying).mul(bare),
-        ))
+        // Ripples on the high spots of the wet mud, clear of the pools: two trains of them a few
+        // degrees apart, so they fork and die out, and both meander.
+        const rippled = float(1).sub(smoothstep(0.25, 0.75, foot.mul(S.ripple * 1.6))).mul(near).mul(soft).mul(smoothstep(0.1, 0.5, fine)).mul(smoothstep(0.05, 0.2, depth.negate())).toVar()
+        const wobble = nearest.mul(3).add(sin(flat2.y.mul(1.3).add(flat2.x.mul(0.7))).mul(2.2)).add(sin(flat2.x.mul(2.1).sub(flat2.y.mul(1.7))).mul(1.3)).toVar()
+        const wave = sin(q.x.mul(S.ripple * 5.1).add(q.y.mul(S.ripple * 3.6)).add(fine.mul(6.5)).add(mid.mul(21)).add(wobble))
+          .add(sin(q.x.mul(S.ripple * 6.6).add(q.y.mul(S.ripple * 2.3)).sub(fine.mul(4)).add(mid.mul(9)).sub(wobble.mul(0.6)))).mul(0.5).toVar()
+        height.addAssign(wave.mul(S.rippleHeight).mul(rippled))
+        marks.addAssign(wave.mul(0.03).mul(rippled))
       })
+
+      // Single dead stems and leaves, where one is wider than a pixel.
+      const stems: GroundNode = float(1).sub(smoothstep(S.stemFade[0], S.stemFade[1], foot)).mul(near).toVar()
+      If(stems.greaterThan(0.002).and(strewn.greaterThan(0.004)), () => {
+        const read: GroundNode = stemsLaid(q.add(vec2(fine, mid).mul(0.05)), mix(0.1, 0.95, strewn), foot).toVar()
+        // Some are bleached and some are rotting; the chaff between them is thinner than it looked from far off.
+        // A stem is a little darker toward its edges, which rounds it.
+        litter.assign(mix(litter, max(read.x.mul(read.z.mul(0.45).add(0.55)).mul(read.y.mul(0.2).add(0.8)), litter.mul(0.6)), stems))
+      })
+
+      const lying = float(1).sub(film)
+      // Under a film the surface is the water's: level with the pool's edge, whose lie flattens with the mud's.
+      const raised: GroundNode = height.mul(lying).mul(bare).add(film.mul(level).mul(S.lie).mul(pools).mul(o.relief))
+      out.assign(vec4(
+        raised,
+        tone.add(marks.mul(lying)).mul(bare),
+        film,
+        litter.mul(lying).mul(bare),
+      ))
     })
     return out
   })()

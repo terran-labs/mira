@@ -1,0 +1,95 @@
+/**
+ * The Mire's mud surface (#919) is in the ground's shader on the Mire with its look on, and nowhere else.
+ *
+ * The bugs this catches: a phone that enters Alpine, the Tropics or Mars waits on, and then pays for,
+ * mud it can never see; a player who travels from the Mire takes the mud along, or comes back to a
+ * shore without it; and turning the look off leaves its cost behind.
+ *
+ * The ground is built as texture-budget-772.test.ts builds it, in the real lit scene, and its fragment
+ * shader is read as text. The mud's two loops name their counters, so its text can be told by name.
+ */
+import { afterAll, describe, expect, it } from 'vitest'
+import * as T from 'three/webgpu'
+import { params } from '../../shared/params'
+import '../../src/world/terrain/settings'
+import { mireWetland } from '../../shared/previewParams'
+import { presetFor, qualityLevel, qualityProfile, type QualityLevel } from '../../src/core/quality'
+import { BASELINE_SAMPLED_TEXTURES, noteGrantedSampledTextures } from '../../src/core/textureBudget'
+import { ClipmapField } from '../../src/world/terrain/clipmapField'
+import { createTerrainMaterial } from '../../src/world/terrain/material'
+import { createEnvironment } from '../../src/world/Environment'
+import type { Game } from '../../src/core/Game'
+import type { Terrain } from '../../src/world/Terrain'
+
+const saved = params.snapshot('all')
+afterAll(() => { params.applySnapshot(saved) })
+
+function fragment(mesh: T.Mesh, scene: T.Scene, camera: T.Camera): string {
+  const renderer = new T.WebGPURenderer({ canvas: {} as HTMLCanvasElement })
+  Object.assign(renderer, { _bindings: undefined })
+  Object.assign(renderer.backend, { renderer })
+  renderer.hasFeature = () => false
+  ;(renderer as unknown as { hasCompatibility: () => boolean }).hasCompatibility = () => false
+  renderer.shadowMap.enabled = true
+  mesh.receiveShadow = true
+  scene.add(mesh)
+  try {
+    const lights = scene.children.filter(o => (o as T.Light).isLight) as T.Light[]
+    const b = new T.WGSLNodeBuilder(mesh, renderer) as unknown as { scene: T.Scene; camera: T.Camera; lightsNode: unknown; build(): void; fragmentShader: string }
+    b.scene = scene; b.camera = camera; b.lightsNode = new T.LightsNode().setLights(lights)
+    b.build()
+    return b.fragmentShader
+  } finally { scene.remove(mesh) }
+}
+
+type Ground = ReturnType<typeof createTerrainMaterial>
+type World = { name: string; look: number; snow?: number; ascent?: boolean; relief?: number }
+const MIRE: World = { name: 'Mire', look: 8 }
+const OTHERS: World[] = [
+  { name: 'Alpine', look: 2, snow: 50, ascent: true, relief: 4 }, { name: 'Tropic', look: 3 }, { name: 'Mars', look: 9 },
+]
+const go = (g: Ground, w: World) => g.setLook(w.look, false, false, w.snow ?? 1e6, false, !!w.ascent, w.relief ?? 0)
+const muddy = (src: string) => /mireCell/.test(src) && /mireStem/.test(src)
+const anyMud = (src: string) => /mireCell|mireStem/.test(src)
+
+describe('the Mire mud surface in the ground shader (#919)', () => {
+  it.each([['phone', 1, 2], ['desktop', 2, 3]] as [string, 1 | 2, QualityLevel][])('is built on the Mire with its look on, and nowhere else: %s', (_size, prof, level) => {
+    noteGrantedSampledTextures({ backend: { isWebGPUBackend: true, device: { limits: { maxSampledTexturesPerShaderStage: BASELINE_SAMPLED_TEXTURES } } } })
+    params.set(qualityProfile.def.id, prof); params.set(qualityLevel.def.id, level)
+    for (const [id, v] of Object.entries(presetFor(level))) params.set(id, v)
+    const scene = new T.Scene(), camera = new T.PerspectiveCamera()
+    const env = createEnvironment({ scene, camera, renderer: {}, worldDrawDue: () => false } as unknown as Game, { size: 2048, heightAt: () => 0 } as unknown as Terrain)
+    const geo = new T.PlaneGeometry(4, 4, 2, 2), n = geo.getAttribute('position').count
+    geo.setAttribute('volcanic', new T.BufferAttribute(new Float32Array(n), 1))
+    geo.setAttribute('road', new T.BufferAttribute(new Float32Array(n), 1))
+    const read = (g: Ground) => fragment(new T.Mesh(geo, g.material), scene, camera)
+    const fresh = (w: World, look: 0 | 1): string => {
+      params.set(mireWetland.def.id, look)
+      const g = createTerrainMaterial(new ClipmapField().nodes())
+      try { go(g, w); return read(g) } finally { g.dispose() }
+    }
+    try {
+      const on = fresh(MIRE, 1), off = fresh(MIRE, 0)
+      expect(muddy(on)).toBe(true)
+      expect(anyMud(off)).toBe(false)
+      const plain = new Map(OTHERS.map((w) => [w.name, fresh(w, 0)]))
+      for (const w of OTHERS) {
+        expect(anyMud(plain.get(w.name)!), w.name).toBe(false)
+        // Compared as a flag: a failure should name the world, not print two shaders.
+        expect(fresh(w, 1) === plain.get(w.name), `${w.name} has the same ground with the Mire's look on and off`).toBe(true)
+      }
+      // One traveller's ground: each stop has what a fresh ground there has, coming and going.
+      params.set(mireWetland.def.id, 1)
+      const g = createTerrainMaterial(new ClipmapField().nodes())
+      for (const w of OTHERS) {
+        go(g, MIRE); expect(read(g) === on, `the Mire before ${w.name}`).toBe(true)
+        go(g, w); expect(read(g) === plain.get(w.name), `${w.name} after the Mire`).toBe(true)
+      }
+      go(g, MIRE)
+      // The setting moved while standing there.
+      params.set(mireWetland.def.id, 0); expect(read(g) === off, 'the look turned off on the Mire').toBe(true)
+      params.set(mireWetland.def.id, 1); expect(read(g) === on, 'the look turned on again').toBe(true)
+      g.dispose()
+    } finally { geo.dispose(); env.dispose?.() }
+  }, 60_000) // One real shader build per stop, about a quarter second each on a quiet machine.
+})
