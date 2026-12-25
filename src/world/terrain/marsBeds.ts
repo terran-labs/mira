@@ -1,8 +1,8 @@
 import * as THREE from 'three/webgpu'
 import type { HeightSampler } from './sampler'
-import { MARS_WIND, marsStrataStep } from './marsRegolith'
+import { marsStrataStep } from './marsRegolith'
 import { hash2, smoothstep } from './noise'
-import { matchMarsRimNormals, stitchMarsRim } from './marsRunout'
+import { matchMarsRimNormals } from './marsRunout'
 import type { OutcropArchetype, TerrainOutcropping } from './TerrainOutcroppings'
 
 // Leave room for a foreground cliff even if all other silhouettes are visible.
@@ -44,7 +44,6 @@ function jointPlan(site: TerrainOutcropping, seed: number) {
   const flank = collapse + 1.36 + rand(22) * 2.2
   const spread = 4 + 9 * rand(23), second = rand(24) * 0.95
   const head = 0.23 + 0.19 * rand(25)
-  const cap = site.archetype === 1 ? 0.67 + 0.09 * rand(28) : 0.55 + 0.08 * rand(28)
   const tilt = (rand(29) - 0.5) * 0.14
   function section(angle: number) {
     const u = Math.cos(angle), v = Math.sin(angle)
@@ -59,51 +58,7 @@ function jointPlan(site: TerrainOutcropping, seed: number) {
     const toe = Math.min(1.14, 0.19 + 0.77 / support + 0.13 * bay)
     return { u, v, bay, toe, support }
   }
-  return { phase, collapse, flank, head, cap, tilt, section }
-}
-
-// Follow a joint right across the top, including both ends on the rim.
-// Cut each crossed edge once. The neighbouring wall triangle must use
-// the same new rim vertex or the step would open a hole in the collider.
-function cutCap(vertices: number[], surface: number[], indices: number[], first: number,
-  bottom: number, project: (x: number, z: number) => number, at: number) {
-  const distances: number[] = []
-  for (let i = first; i < vertices.length / 3; i++) {
-    const d = project(vertices[3 * i], vertices[3 * i + 2]) - at
-    distances[i] = Math.abs(d) < 0.002 ? 0 : d
-  }
-  const edges = new Map<number, number>()
-  const stride = vertices.length / 3
-  const cut = (a: number, b: number) => {
-    if (a < first || b < first || a === bottom || b === bottom || distances[a] * distances[b] >= 0) return -1
-    const key = Math.min(a, b) * stride + Math.max(a, b)
-    const known = edges.get(key)
-    if (known !== undefined) return known
-    const t = distances[a] / (distances[a] - distances[b])
-    const index = vertices.length / 3
-    for (let k = 0; k < 3; k++) vertices.push(vertices[3 * a + k] * (1 - t) + vertices[3 * b + k] * t)
-    for (let k = 0; k < 4; k++) surface.push(Math.round(surface[4 * a + k] * (1 - t) + surface[4 * b + k] * t))
-    distances[index] = 0
-    edges.set(key, index)
-    return index
-  }
-  const end = indices.length
-  for (let i = 0; i < end; i += 3) {
-    if (indices[i] < first && indices[i + 1] < first && indices[i + 2] < first) continue
-    for (let k = 0; k < 3; k++) {
-      const a = indices[i + k], b = indices[i + (k + 1) % 3], c = indices[i + (k + 2) % 3]
-      const ab = cut(a, b)
-      if (ab < 0) continue
-      const bc = cut(b, c), ca = cut(c, a)
-      indices[i] = a
-      indices[i + 1] = ab
-      indices[i + 2] = ca < 0 ? c : ca
-      if (ca >= 0) indices.push(ca, ab, c)
-      if (bc >= 0) indices.push(ab, b, bc, ab, bc, c)
-      else indices.push(ab, b, c)
-      break
-    }
-  }
+  return { phase, collapse, flank, head, tilt, section }
 }
 
 export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: OutcropArchetype): THREE.BufferGeometry {
@@ -135,9 +90,9 @@ export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: 
     site.z + z * site.sz * cos - x * site.sx * sin,
   ) - site.y) / site.sy
   const floor = (site.skirtBottomY - site.y) / site.sy
-  let rimVertices: number[] = []
+  const rimVertices: number[] = []
   if (yardang) {
-    const n = [32, 28, 20, 12][lod]
+    const n = [32, 28, 16, 12][lod]
     const sides = Array.from({ length: n }, (_, i) => {
       const angle = tau * i / n + plan.phase
       const { u, v, bay, toe, support } = plan.section(angle)
@@ -168,7 +123,7 @@ export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: 
 
     // Scatter debris down the two chutes. Sample each foot in world space so
     // the fragments sit in the actual ground, including on the downhill side.
-    for (let i = 0; i < [16, 10, 5, 0][lod]; i++) {
+    for (let i = 0; i < [16, 10, 4, 0][lod]; i++) {
       const rand = (j: number) => hash2(i, j, seed) / 0x100000000
       const big = i < 6
       const a = (i % 3 ? plan.collapse : plan.flank) + (rand(1) - 0.5) * 1.48
@@ -198,246 +153,286 @@ export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: 
       close(first, count)
     }
   } else {
-    const n = [32, 24, 16, 12][lod]
     const unit = (i: number) => hash2(i, 84, seed) / 0x100000000
-    // Keep the cliff and its entire debris fan inside the surveyed disc.
-    // Radial distances below are in tower heights, not model-space axes.
     const wear = unit(202)
-    const breadth = 0.56 + 0.44 * smoothstep(0, 0.65, wear)
     const original = site.archetype === 1 ? 1 : 0.72 + 0.24 * unit(26)
     const height = Math.min(site.radius / 2.04, site.sy * original * (1 - 0.28 * smoothstep(0.69, 1, wear)))
     const summit = height / site.sy
-    const dip = tau * unit(16)
-    const gradient = (0.006 + unit(17) * 0.026) * Math.min(1, site.sy / site.sx)
-    const dipAt = (x: number, z: number) =>
-      (x * site.sx * Math.cos(dip) + z * site.sz * Math.sin(dip)) * gradient / site.sy
-    const capThickness = 0.048 + unit(18) * 0.044
-    const top = (x: number, z: number) => {
-      const a = 9 * x + 5 * z + plan.phase, b = 13 * z - 7 * x
-      return summit + dipAt(x, z) + 0.011 * Math.sin(a) + 0.007 * Math.cos(b)
+    // Work in tower heights on two joint sets, up to 19 degrees off
+    // square. Every bed and both sides of a split inherit the same lines.
+    const shear = (unit(19) - 0.5) * 0.68
+    const dipX = (unit(16) - 0.5) * 0.058, dipZ = (unit(17) - 0.5) * 0.054
+    const dip = (x: number, z: number) => dipX * x + dipZ * z
+    // Each axis has a wide face next to several narrower ribs. Only
+    // exposed edges need geometry, even where a joint crosses the bench.
+    const grid = (width: number, offset: number) => {
+      const wide = offset === 42 ? 1 + Math.floor(2 * unit(offset)) : Math.floor(4 * unit(offset))
+      const spans = Array.from({ length: 4 }, (_, i) =>
+        i === wide ? 4 : i === (wide + 1) % 4 ? 1 : 1.25 + unit(offset + i + 1) * 1.25)
+      const total = spans.reduce((sum, v) => sum + v, 0)
+      const lines = [-width / 2]
+      for (const span of spans) lines.push(lines[lines.length - 1] + width * span / total)
+      return lines
     }
+    const xs = grid(1.34 + 0.22 * unit(26), 32), zs = grid(1.04 + 0.21 * unit(28), 42)
+    const breach = unit(55) < 0.5 ? 1 : 2
+    const front = unit(56) < 0.5 ? 0 : 3
+    const absent = new Set([front * 4 + breach, (3 - front) * 4 + (3 - breach),
+      front * 4 + (breach === 1 ? 3 : 0)])
+    if (unit(70) < 0.6) absent.add((3 - front) * 4 + (breach === 1 ? 0 : 3))
+    type Corner = { x: number; z: number }
+    const outline: Corner[] = []
+    const occupied = (i: number, j: number) => i >= 0 && i < 4 && j >= 0 && j < 4 && !absent.has(j * 4 + i)
+    const next = new Map<number, number>()
+    for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) {
+      if (!occupied(i, j)) continue
+      const a = j * 5 + i
+      if (!occupied(i, j - 1)) next.set(a, a + 1)
+      if (!occupied(i + 1, j)) next.set(a + 1, a + 6)
+      if (!occupied(i, j + 1)) next.set(a + 6, a + 5)
+      if (!occupied(i - 1, j)) next.set(a + 5, a)
+    }
+    let vertex = next.keys().next().value!
+    for (let k = 0; k < next.size; k++) {
+      outline.push({ x: xs[vertex % 5], z: zs[Math.floor(vertex / 5)] })
+      vertex = next.get(vertex)!
+    }
+    const towerSide = unit(57) < 0.5 ? 1 : -1
+    const towerX = towerSide * (xs[4] + 0.25 + 0.1 * unit(59))
+    const towerZ = (unit(58) - 0.5) * 0.54
+    const w = 0.088 + 0.046 * unit(60), d = 0.1 + 0.07 * unit(61)
+    const tower = [{ x: towerX - w, z: towerZ - d }, { x: towerX + w, z: towerZ - d },
+      { x: towerX + w, z: towerZ + d }, { x: towerX - w, z: towerZ + d }]
 
-    // Drop one or two plates along parallel bedding fractures. Offsets
-    // are in metres so small remnants do not inherit giant steps.
-    const strike = plan.phase + tau * unit(203)
-    const axisX = Math.cos(strike) * site.sx, axisZ = Math.sin(strike) * site.sz
-    const project = (x: number, z: number) => axisX * x + axisZ * z
-    const plates = unit(204) < 0.57 ? 2 : 1
-    const stepsAcross = Array.from({ length: plates }, (_, i) => ({
-      fraction: (plates === 1 ? 0.5 : i ? 0.67 : 0.33) + (unit(205 + i) - 0.5) * 0.14,
-      drop: Math.min(0.42 + 1.04 * unit(207 + i), 0.078 * summit * site.sy + 0.13) / site.sy,
-      bevel: 0.10 + unit(209 + i) * 0.17,
-    }))
-    const totalDrop = stepsAcross.reduce((sum, joint) => sum + joint.drop, 0)
-
-    // Shear a corner off the actual footprint. An occasional fracture
-    // reaches nearly through the centre, leaving half the tower in rubble.
-    const failure = plan.phase + tau * unit(211)
-    const major = unit(212) < 0.24
-    const breaks = 1 + Math.floor(2.65 * unit(213))
-    const scars = Array.from({ length: breaks }, (_, i) => ({
-      angle: failure + (i ? tau * (i + 0.44 * (unit(214 + i) - 0.5)) / breaks : 0),
-      limit: i ? 0.61 + 0.17 * unit(217 + i) : major ? 0.21 : 0.46 + 0.19 * unit(220),
-      width: 0.16 + unit(221 + i) * 0.43,
-      depth: 0.035 + 0.105 * unit(224 + i),
-    }))
-    const section = (angle: number) => {
-      const { u: dx, v: dz, support } = plan.section(angle)
-      const u = dx * height / site.sx, v = dz * height / site.sz
-      const radius = Math.min(0.94, (plan.cap + 0.16) / (support * Math.hypot(dx, dz / breadth)))
-      let wall = radius, split = 0, index = 0, best = -2
-      for (const [k, scar] of scars.entries()) {
-        const along = Math.cos(angle - scar.angle)
-        if (along > best) { best = along; index = k }
-        if (along <= 0) continue
-        const crack = smoothstep(Math.cos(scar.width), 1, along)
-        split = Math.max(split, scar.depth * crack)
-        wall = Math.min(wall, scar.limit / along)
+    // The surface rises almost vertically through the resistant beds.
+    // Round only the last few centimetres where each ledge catches light.
+    const ledge = 0.53 + 0.05 * unit(62)
+    const beds = [0, 0.27, 0.398, ledge, ledge + 0.067, 0.86 + 0.05 * unit(63), 1]
+    const bevel = Math.min(0.01, 0.16 / height)
+    const localX = (x: number, z: number) => (x + shear * z) * height / site.sx
+    const localZ = (z: number) => z * height / site.sz
+    function wall(path: Corner[], last: number, detached: boolean) {
+      const edges = path.map(({ x, z }, i) => {
+        const end = path[(i + 1) % path.length]
+        const dx = Math.sign(end.x - x), dz = Math.sign(end.z - z)
+        return { x, z, dx, dz, length: Math.hypot(end.x - x, end.z - z) }
+      })
+      const first = vertices.length / 3
+      const rim: THREE.Vector2[] = []
+      const rand = (i: number, key: number) => hash2(i, key + (detached ? 500 : 100), seed) / 0x100000000
+      const block = edges.map(({ length }, i) => ({
+        lean: (rand(i, 3) < 0.18 ? -1 : 1) * (0.053 + 0.115 * rand(i, 4)),
+        fault: (rand(i, 5) - 0.5) * Math.min(0.032, 0.5 / height),
+        missing: 0.025 + 0.105 * rand(i, 6) ** 2,
+        turn: length * (rand(i, 8) - 0.5) * 0.13,
+      }))
+      const shoulder = unit(74) < 0.5 ? 1 : -1
+      const ring = (bed: number, h: number, erosion: number, light: number, cap = false) => {
+        const start = vertices.length / 3
+        const setback = edges.map((_, i) => {
+          const lost = rand(i, 100 + bed) ** 4
+          const across = Math.min(edges[(i + 1) % edges.length].length, edges[(i + edges.length - 1) % edges.length].length)
+          const pinch = smoothstep(0.18, 0.8, rand(i, 40 + bed))
+          const lean = (Math.max(h, 0.25) - 0.59) * block[i].lean
+          return THREE.MathUtils.clamp(0.014 + lean + 0.038 * lost + erosion * pinch, -0.033, across * 0.27)
+        })
+        for (const [i, edge] of edges.entries()) {
+          const { x, z, dx, dz, length } = edge
+          const before = (i + edges.length - 1) % edges.length, prev = edges[before]
+          const turn = prev.dx * dz - prev.dz * dx
+          const open = !turn && rand(i, 7) < 0.37
+          const width = Math.min(prev.length, length)
+          const radius = Math.min(0.15 * width, bevel * (0.6 + rand(i, 1)) + erosion * 0.24)
+          const sx = x - dz * setback[i] - (turn ? prev.dz * setback[before] : 0)
+          const sz = z + dx * setback[i] + (turn ? prev.dx * setback[before] : 0)
+          // A joint displaces the whole sequence. Above the upper
+          // parting, broken slabs lower one shoulder of the skyline.
+          const emit = (px: number, pz: number, shade: number, spall = 0) => {
+            const end = block[i]
+            const shift = end.turn * spall
+            px -= dz * shift
+            pz += dx * shift
+            px += 0.018 * Math.sin(pz * 10 + bed * 0.4 + plan.phase)
+            pz += 0.015 * Math.sin(px * 13 - bed * 0.6)
+            const chip = 0.009 * Math.sin(px * 23 + pz * 15) + 0.003 * Math.sin(pz * 34 - px * 12)
+            const collapse = 0.096 * smoothstep(0.25, 0.72, shoulder * px)
+            const notch = shade < 0.5 ? 0.065 : 0
+            const drop = (collapse + end.missing + notch + spall * 0.025) * smoothstep(0.52, 1, h)
+            const y = h ? (h + dip(px, pz) + end.fault + chip - drop) * summit : floor
+            point(localX(px, pz), y, localZ(pz), light * shade, cap ? 0.35 : 1, 0, cap ? 0.35 : 0)
+            if (cap || !h) rim.push(new THREE.Vector2(px, pz))
+          }
+          if (turn && lod < 2) {
+            emit(sx - prev.dx * radius, sz - prev.dz * radius, 1)
+            emit(sx + dx * radius, sz + dz * radius, 1)
+          } else if (open && lod < 2) {
+            const depth = Math.min(0.08, width * 0.24) * (0.54 + rand(i, bed + 20) * 0.46)
+            emit(x - prev.dz * setback[before] - dx * radius, z + prev.dx * setback[before] - dz * radius, 1)
+            emit(sx - dz * depth, sz + dx * depth, 0.46)
+            emit(sx + dx * radius, sz + dz * radius, 1)
+          } else emit(sx, sz, 1)
+          if (lod === 0 && length > 0.22) {
+            // Hollow out the exposed part of a bed between its two
+            // intact shoulders. Short faces have room for one chip.
+            const hollow = rand(i, bed + 30) ** 2 * 0.048
+            const count = length > 0.36 ? 3 : 1
+            for (let j = 1; j <= count; j++) {
+              const f = j / (count + 1)
+              const after = (i + 1) % edges.length, following = edges[after]
+              const bend = dx * following.dz - dz * following.dx
+              const lo = turn * setback[before] + radius
+              const hi = length - bend * setback[after] - 0.15 * Math.min(length, following.length)
+              const along = lo + (hi - lo) * (f + 0.08 * (rand(i, 51 + j) - 0.5))
+              const scoop = Math.sin(Math.PI * f) ** 4
+              const inset = setback[i] + hollow * scoop
+              emit(x + dx * along - dz * inset, z + dz * along + dx * inset, 1 - 3 * hollow * scoop, f - 0.5)
+            }
+          }
+        }
+        const n = vertices.length / 3 - start
+        if (cap || !h) {
+          for (const [a, b, c] of THREE.ShapeUtils.triangulateShape(rim, [])) {
+            indices.push(start + a, start + (cap ? c : b), start + (cap ? b : c))
+          }
+          rim.length = 0
+        }
+        if (start > first) for (let i = 0; i < n; i++) {
+          const a = start + i, b = start + (i + 1) % n
+          indices.push(a - n, a, b - n, b - n, a, b)
+        }
       }
-      wall = Math.max(0.16, wall - split * 0.52)
-      const wind = (dx * cos + dz * sin) * MARS_WIND[0] + (dz * cos - dx * sin) * MARS_WIND[1]
-      const drift = Math.max(0, wind) ** 2
-      const lobe = 0.095 * Math.sin(3 * angle + dip) + 0.07 * Math.sin(5 * angle + strike)
-      const reach = 1.78 + lobe + drift * 0.13 + (radius - wall) * 0.29
-      const run = THREE.MathUtils.clamp(reach - wall, 1, Math.min(1.50, site.radius / height - wall - 0.01))
-      const toe = wall + run
-      const ankle = ground(u * toe, v * toe)
-      const channel = smoothstep(0.45, 1, Math.cos(7 * angle + strike + Math.sin(angle * 3)))
-      const knee = summit * (0.49 - 0.064 * channel + 0.17 * lobe) + ankle * 0.26
-      return { u, v, index, split, wall, lost: radius - wall, run, toe, ankle, knee, channel }
+      ring(1, 0, 0, 0.5)
+      for (let k = 1; k <= last; k++) {
+        const h = beds[k], low = beds[k - 1]
+        const recess = 0.017 + 0.018 * marsStrataStep((site.y + low * height) * 0.48)
+        if (lod === 0 && k > 1) {
+          ring(k, low + bevel, recess, 0.45)
+          ring(k, low + 2 * bevel, 0.007, 0.63)
+          ring(k, low + 3 * bevel, 0, 0.9)
+        }
+        if (lod === 0 || (lod === 1 && k === last)) ring(k, h - bevel, 0, 0.97)
+        if (lod < 2 || k === last || k === 3 || (k === 5 && lod === 2)) ring(k, h, bevel, 1, k === last)
+        if (lod === 1 && k < last) ring(k, h + bevel, recess, 0.51)
+      }
     }
+    wall(outline, 6, false)
+    wall(tower, unit(66) < 0.5 ? 4 : 5, true)
 
-    // Integrate a grade of about 32 degrees back from the cliff. Ramp
-    // the grade down to zero at the plain, over more distance in long fans.
-    const slope = (ray: ReturnType<typeof section>, t: number) => {
-      const { u, v, toe, run, ankle, knee, channel } = ray
-      const r = toe - t * run
-      const x = u * r, z = v * r
-      const rise = Math.max(0, knee - ankle)
-      // On the uphill side there is less rise left. Give that fan a
-      // longer shallow tail, keeping the last pitch below the wall.
-      // Join a power curve to a straight slope with equal tangents.
-      const pitch = run * summit * 0.63
-      const bend = THREE.MathUtils.clamp(2 * (1 - rise / pitch), 0.28, 0.85)
-      const power = THREE.MathUtils.clamp(bend / Math.max(0.01, rise / pitch - (1 - bend)), 2, 6)
-      const q = t < bend ? bend / power * (t / bend) ** power : t - bend + bend / power
-      const fill = rise * q / (1 - bend + bend / power)
-      const gully = channel * summit * 0.37 * t * t * (1 - t) ** 2
-      const groundY = ground(x, z)
-      const blend = smoothstep(0, 0.82, t)
-      const y = groundY + (ankle - groundY) * blend + fill - gully
-      // Avoid coplanar patches on a rising dune. This lower bound also
-      // meets the ground with zero extra slope at the rim.
-      return { x, z, y: Math.max(groundY + 0.12 * summit * t * t, y) }
-    }
-    const sides = Array.from({ length: n }, (_, i) => {
-      const angle = failure + tau * i / n
-      const ray = section(angle)
-      const { u, v, index, split, wall, lost } = ray
-      const chip = unit(Math.round(128 * i / n) + 30) - 0.5
-      const lean = (unit(11 + index) - 0.68) * 0.12
-      const retreat = Math.min(wall * 0.36, 0.22 * lost + 0.52 * split)
-      const lip = Math.max(0.067, wall + 0.64 * lean - retreat + 0.038 * chip)
-      const reach = Math.max(0, (0.71 + 0.32 * Math.sin(3 * angle + dip) + chip * 0.47) - 2.4 * split - 1.5 * lost)
-      const under = lip - 0.044 * reach
-      const soffit = top(u * under, v * under) - totalDrop - summit * capThickness * 1.18 + chip * 0.014
-      const tilt = dipAt(u * wall, v * wall)
-      return { ...ray, angle, chip, lean, tilt, retreat, lip, reach, soffit }
+    // The transverse section of each fall grades from a 34 degree
+    // slope to a tangent contact with the sand. Take their upper envelope
+    // so fans merge below the alcoves, including on sloping ground.
+    const falls = Array.from(absent, cell => {
+      const i = cell % 4, j = Math.floor(cell / 4)
+      const x = (xs[i] + xs[i + 1]) / 2, z = (zs[j] + zs[j + 1]) / 2
+      return { x: x + shear * z, z, direction: j ? 1 : -1, width: xs[i + 1] - xs[i] }
     })
-
-    // Start on the terrain and work uphill. Inset and collider use the
-    // same triangles. Split the outer ring at every terrain edge below.
-    const courses = [[0, 0.15, 0.33, 0.51, 0.68, 0.85, 1], [0, 0.25, 0.47, 0.74, 1],
-      [0, 0.31, 0.66, 1], [0, 0.48, 1]][lod]
-    for (const t of courses) {
-      for (const side of sides) {
-        const { x, y, z } = slope(side, t)
-        point(x, y, z, 1 - 0.1 * t, 0.45 * t, t)
+    const fans = outline.map(({ x, z }, i) => {
+      const b = outline[(i + 1) % outline.length]
+      const u = x + shear * z, v = z
+      const dx = b.x + shear * b.z - u, dz = b.z - v
+      return { u, v, dx, dz, rise: 0.24 + unit(130 + i) * 0.11 }
+    })
+    const foot = vertices.length / 3
+    const segments = [44, 22, 12, 10][lod], rows = [14, 8, 5, 4][lod]
+    const apron = (x: number, z: number, perimeter: boolean) => {
+      let relief = -1
+      for (const { u, v, dx, dz, rise } of fans) {
+        const t = THREE.MathUtils.clamp(((x - u) * dx + (z - v) * dz) / (dx * dx + dz * dz), 0, 1)
+        const run = Math.hypot(x - u - t * dx, z - v - t * dz)
+        relief = Math.max(relief, rise - 0.68 * run)
+      }
+      for (const fall of falls) {
+        const run = (z - fall.z) * fall.direction
+        const across = Math.abs(x - fall.x - run * shear)
+        const margin = Math.max(0, across - 0.55 * Math.max(0, run) - 0.13 * fall.width)
+        const slope = 0.68 * Math.hypot(run, across) + 0.84 * margin
+        relief = Math.max(relief, 0.48 - slope)
+      }
+      const px = x * height / site.sx, pz = localZ(z)
+      const land = ground(px, pz)
+      const excess = (summit * relief - land) / summit
+      const blend = perimeter ? 0 : smoothstep(0, 0.18, excess)
+      const fill = Math.max(0, excess + 0.13)
+      const rise = excess > 0.13 ? excess : fill * fill / 0.52
+      // Bury the tail. At the actual intersection the light and normal
+      // have already handed back to the terrain, including far meshes.
+      const y = land + summit * (perimeter ? -0.055 : rise - 0.012 * (1 - blend))
+      if (perimeter || blend < 1) rimVertices.push(vertices.length / 3)
+      point(px, y, pz, 1 - 0.07 * blend, 0, blend)
+    }
+    for (let row = 0; row < rows; row++) {
+      const r = 2 * (1 - row / rows)
+      for (let j = 0; j < segments; j++) {
+        const a = tau * j / segments
+        apron(r * Math.cos(a), r * Math.sin(a), !row)
       }
     }
-
-    // The height available in metres limits how many beds can survive.
-    // Only form a lip where weathering has removed the softer bed below.
-    const roof = 1 - 1.18 * capThickness - totalDrop / summit - 0.025
-    const layers = Math.min(2, Math.max(1, Math.floor(height * (roof - 0.53) / (2 + 1.10 * unit(22)))))
-    const weights = Array.from({ length: layers + 1 }, (_, k) => 0.65 + unit(182 + k) * 0.86)
-    const total = weights.reduce((a, b) => a + b, 0)
-    let cursor = 0.53
-    const steps = [[0, 1, 2, 3], [0, 2, 3], [0, 2], []][lod]
-    for (let k = 0; k < layers && steps.length; k++) {
-      const unitBed = (j: number) => hash2(k, j, seed) / 0x100000000
-      const interval = weights[k] * (roof - 0.53) / total
-      cursor += interval
-      const thickness = Math.min(interval * 0.46, (roof - cursor) * 0.60, (0.49 + 1.22 * unitBed(27)) / height)
-      const hardness = 0.43 + 0.34 * unitBed(28) + 0.23 * marsStrataStep((site.y + height * cursor) * 0.48)
-      const erodedSide = plan.phase + tau * unitBed(29)
-      const stepBack = 0.012 + unitBed(30) * 0.052
-      for (const step of steps) {
-        for (const { u, v, angle, index, chip, lean, tilt, knee, soffit, split, wall, retreat } of sides) {
-          const level = cursor + thickness * [-0.72, -0.36, 0.38, 0.63][step]
-          // Keep intact beds level. Compress only below a fallen cap so
-          // the last ledge never cuts through its underside.
-          const datum = Math.min(knee + 0.012, soffit - 0.03)
-          const span = (soffit - 0.01 - datum) * (level - 0.53) / (roof - 0.53)
-          const h = THREE.MathUtils.clamp(level * summit + tilt, datum + 0.4 * span, datum + span)
-          const intact = split ? 0 : smoothstep(-0.42, 0.70, Math.cos(angle - erodedSide) + chip * 0.25)
-          const scour = intact * (0.25 + 0.75 * unitBed(index + 31))
-          const exposure = hardness * scour
-          const recession = retreat * smoothstep(0.34, 0.9, level) + stepBack * exposure
-          const ledge = [-0.047, 0.049, 0.044, -0.025][step] * exposure
-          const r = Math.max(0.062, wall + (level - 0.36) * lean - recession + ledge + chip * 0.012)
-          const light = 0.94 - exposure * [0.40, 0.10, -0.06, 0.04][step] - 1.2 * split
-          point(u * r, h, v * r, light, 1)
-        }
-      }
-    }
-
-    // The outside of the resistant bed is continuous with the walls.
-    // Split only the top sheet and the triangles touching its perimeter.
-    const rim = lod < 2 ? [0, 1, 2, 3] : [0, 1, 3]
-    const first = vertices.length / 3 + n * (rim.length - 1)
-    for (const step of rim) {
-      for (const { u, v, split, chip, lip, reach } of sides) {
-        const r = lip + reach * [-0.044, 0.031, 0.034, 0.008][step]
-        const depth = summit * capThickness * [1.18, 0.90, 0.18, 0][step]
-        const y = top(u * r, v * r) - depth + chip * 0.014 - (step === 3 ? 0 : totalDrop)
-        point(u * r, y, v * r, [0.67, 0.78, 0.92, 0.96][step] - split, 1, 0, 1)
-      }
-    }
-    for (const { u, v, lip } of sides) {
-      const x = u * lip * 0.53, z = v * lip * 0.53
-      point(x, top(x, z), z, 1, 1, 0, 1)
-    }
-    const bottom = vertices.length / 3
     point(0, floor - 0.03, 0, 0.6, 0)
-    point(0, top(0, 0), 0, 1, 1, 0, 1)
-    close(0, n)
+    apron(0, 0, false)
+    close(foot, segments)
 
-    const extent = sides.map(({ u, v, lip }) => project(u * lip, v * lip))
-    const low = Math.min(...extent), high = Math.max(...extent)
-    for (const { fraction, drop, bevel } of stepsAcross) {
-      const at = low + (high - low) * fraction
-      if (lod < 2) {
-        cutCap(vertices, surface, indices, first, bottom, project, at - bevel)
-        cutCap(vertices, surface, indices, first, bottom, project, at + bevel)
-      }
-      for (let i = first; i < vertices.length / 3; i++) {
-        if (i === bottom) continue
-        const d = project(vertices[3 * i], vertices[3 * i + 2]) - at
-        vertices[3 * i + 1] -= drop * smoothstep(-bevel, bevel, d)
-      }
+    // Start each fall at an empty cell. The first slabs lean together,
+    // then smaller chips spread wider as the fall runs out. Project onto
+    // the actual fan triangles so a small chip cannot float over a gully.
+    const seat = (x: number, z: number) => {
+      const angle = ((Math.atan2(z, x) / tau + 1) % 1) * segments
+      const i = Math.min(segments - 1, Math.floor(angle)), j = (i + 1) % segments
+      // Intersect the radial line with the chord, then use barycentric
+      // weights within the same diagonal used by close().
+      const step = tau / segments, theta = (angle - i) * step
+      const radial = Math.hypot(x, z) * Math.cos(theta - step / 2) / Math.cos(step / 2)
+      const level = THREE.MathUtils.clamp(rows * (1 - radial / 2), 0, rows - 1.001)
+      const row = Math.floor(level), f = level - row
+      const w = Math.sin(theta) / (Math.sin(theta) + Math.sin(step - theta)) * (rows - level)
+      const y = (k: number) => vertices[(foot + row * segments + k) * 3 + 1]
+      const high = rows - row
+      if (w <= (1 - f) * high) return y(i) * (1 - f - w / high) + y(j) * (w / high) + y(i + segments) * f
+      const b = (w - (1 - f) * high) / (high - 1)
+      return y(j) * (1 - f) + y(i + segments) * (f - b) + y(j + segments) * b
     }
-
-    rimVertices = stitchMarsRim(site, sampler, n, vertices, surface, indices)
-
-    // Large blocks travel to the toe. The finer scree banks against
-    // them. Use a face of the actual slope as the anchor of each stone.
-    const piles = major ? 5 : 2 + breaks
-    const count = [16, 9, 4, 0][lod]
+    const count = [82, 16, 6, 0][lod]
     for (let i = 0; i < count; i++) {
-      const k = i % piles
-      const scar = scars[k < breaks ? k : 0]
-      const rand = (j: number) => hash2(i, j, seed) / 0x100000000
-      const a = scar.angle + (unit(260 + k) - 0.5) * (major ? 1.67 : 0.94)
-      const big = i < piles
-      const radius = height * (big ? 0.073 + 0.061 * rand(2) : 0.014 + 0.052 * rand(2) ** 2)
-      const angle = a + (big ? 0 : 0.47 * (rand(5) - 0.5))
-      const along = ((angle - failure) / tau + 2) % 1 * n
-      const slot = Math.floor(along)
-      const t = 0.21 + 0.24 * unit(280 + k) + (big ? 0 : 0.37 * rand(4))
-      const row = courses.findIndex(value => value > t) - 1
-      const w = along - slot, f = (t - courses[row]) / (courses[row + 1] - courses[row])
-      const lo = row * n + slot, hi = row * n + (slot + 1) % n
-      const seat = (axis: number) => {
-        const at = (index: number) => vertices[3 * index + axis]
-        return w + f <= 1
-          ? at(lo) * (1 - w - f) + at(hi) * w + at(lo + n) * f
-          : at(hi + n) * (w + f - 1) + at(hi) * (1 - f) + at(lo + n) * (1 - w)
-      }
-      const x = seat(0), z = seat(2)
-      const yaw = a + rand(6) * 2.6
+      const rand = (key: number) => hash2(i, 800 + key, seed) / 0x100000000
+      const { x, z, direction, width } = falls[i % falls.length]
+      const rank = Math.floor(i / falls.length)
+      const run = rank < 2 ? 0.06 + 0.13 * rank : 0.11 + 0.65 * rand(1)
+      const radius = Math.min(width * 0.45, rank === 0 ? 0.145 : rank === 1 ? 0.098 :
+        (0.028 + 0.063 * rand(2) ** 2) * (1 - run))
+      const spread = rank === 0 ? 0 : rank === 1 ? radius : (rand(3) - 0.5) * (0.24 + run * 0.78)
+      const u = x + spread, v = z + direction * run
+      if (Math.hypot(u, v) + radius * 1.4 > 1.97) continue
+      const px = u * height / site.sx, pz = localZ(v)
+      const thickness = summit * (rank < 2 ? Math.min(radius * 1.08, 1 - beds[5]) : radius * (0.4 + 0.65 * rand(4)))
+      const anchor = Math.max(ground(px, pz), seat(u, v))
+      const base = anchor - thickness * (0.36 + 0.16 * rand(5))
+      const yaw = (rand(6) - 0.5) * 1.65
       const c = Math.cos(yaw), s = Math.sin(yaw)
-      const blockHeight = radius * (0.64 + 0.68 * rand(7)) / site.sy
-      const burial = (1 + rand(8)) / 3
-      const base = Math.max(ground(x, z), seat(1)) - burial * blockHeight
-      const start = vertices.length / 3
-      const corners = big ? (lod === 0 ? 8 : 6) : 5
-      const rings = big && lod === 0 ? 3 : 2
-      for (let level = 0; level < rings; level++) {
-        const h = level / (rings - 1)
-        for (let j = 0; j < corners; j++) {
-          const phase = tau * j / corners
-          const r = radius * (0.96 - 0.31 * h ** 4) * (1 + 0.12 * Math.sin(3 * phase + i) - 0.06 * Math.cos(4 * phase))
-          const l = Math.sin(phase) * r, d = 0.69 * Math.cos(phase) * r + (rand(9) - 0.5) * l
-          const dx = c * d - s * l, dz = s * d + c * l
-          const fall = (dx * Math.cos(angle) + dz * Math.sin(angle)) * 0.48 / site.sy
-          const y = base + blockHeight * (0.08 + 0.76 * h + 0.13 * l / radius) - fall
-          point(x + dx / site.sx, y, z + dz / site.sz, 0.61 + 0.32 * h, h, 0, 0.57 * h)
+      const lean = rank === 1 ? 0.47 : (rand(7) - 0.5) * 0.45
+      const corners = lod > 1 || rank > 4 ? 4 : 8
+      const split = i === 0 && lod < 2
+      const levels = lod === 0 && rank < 3 ? [0, 0.19, 0.93, 1] : [0, 0.92]
+      for (const half of split ? [-1, 1] : [0]) {
+        const start = vertices.length / 3
+        const centre = half * radius * 0.49
+        const tilt = lean + half * 0.14
+        for (const h of levels) {
+          for (let k = 0; k < corners; k++) {
+            const face = Math.floor(k * 4 / corners)
+            const q = corners === 4 ? 0 : k % 2 ? 0.89 + 0.09 * rand(k + 10) : 0.03 + 0.11 * rand(k + 10)
+            const reach = radius * (0.88 + 0.14 * rand(20 + k) - (h === 1 ? 0.06 : 0))
+            const a = ([q, 1, 1 - q, 0][face] * 2 - 1) * reach * (half ? 0.45 : 1)
+            const b = ([0, q, 1, 1 - q][face] * 2 - 1) * reach * (0.48 + 0.32 * rand(8))
+            const dx = c * (a + centre) - s * b, dz = s * (a + centre) + c * b
+            const y = base + thickness * (h + 0.07 * (rand(30 + k) - 0.5)) + (a * tilt - dz * direction * 0.45) * summit
+            point(px + dx * height / site.sx, y, pz + localZ(dz), 0.58 + 0.41 * h, 1, 0, 0.65 * h)
+          }
         }
+        const cx = px + c * centre * height / site.sx, cz = pz + localZ(s * centre)
+        const footY = Math.max(ground(cx, cz), seat(u + c * centre, v + s * centre))
+        point(cx, Math.min(base, footY) - thickness * 0.12, cz, 0.5, 1)
+        point(cx, base + thickness * 1.01 - s * centre * direction * 0.45 * summit, cz, 1, 0.65, 0, 0.48)
+        close(start, corners)
       }
-      point(x, base, z, 0.53, 0)
-      point(x, base + blockHeight, z, 0.94, 1, 0, 0.62)
-      close(start, corners)
     }
   }
   const g = new THREE.BufferGeometry()

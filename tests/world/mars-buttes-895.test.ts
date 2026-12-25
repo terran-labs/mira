@@ -57,6 +57,8 @@ it('keeps each rock closed, grounded and inside the avoidance footprint at all f
       }
       for (const lod of [0, 1, 2, 3] as const) {
         const geo = mars.buildSite!(site, sampler, lod)
+        if (lod === 1) expect(geo.index!.count / 3).toBeLessThanOrEqual(2500)
+        if (lod >= 2) expect(geo.index!.count / 3).toBeLessThanOrEqual(500)
         const p = geo.getAttribute('position'), idx = geo.index!.array
         const edges = new Set<number>()
         // A single buried tower vertex cannot rule out a floating block.

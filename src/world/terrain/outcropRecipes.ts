@@ -34,7 +34,6 @@ import {
   type OutcropArchetype, type OutcropRecipe, type OutcropStats, type TerrainOutcropping,
 } from './TerrainOutcroppings'
 import { hasGlacialLandform, usesGlacialBasinPasses } from './worldTraits'
-import { VOLCANIC_OUTCROP_RECIPE } from './volcanicBasalt'
 import { MARS_OUTCROP_RECIPE } from './marsButtes'
 
 export { OUTCROP_ARCHETYPES, type OutcropArchetype, type OutcropStats, type TerrainOutcropping }
@@ -490,5 +489,5 @@ export const ALPINE_OUTCROP_RECIPE: OutcropRecipe = {
 
 /** Registered biome outcropping recipes; future biomes append here without changing core engine code. */
 export const DEFAULT_OUTCROP_RECIPES: readonly OutcropRecipe[] = [
-  ALPINE_OUTCROP_RECIPE, VOLCANIC_OUTCROP_RECIPE, MARS_OUTCROP_RECIPE,
+  ALPINE_OUTCROP_RECIPE, MARS_OUTCROP_RECIPE,
 ]

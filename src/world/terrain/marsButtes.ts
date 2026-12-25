@@ -237,8 +237,8 @@ export const MARS_OUTCROP_RECIPE: OutcropRecipe = {
   createMaterial,
 }
 
-// Same open-air inset contract as Caverns.insetGeometry. The 1.25
-// doorway in #819 has a roof. Here the full atlas is valid everywhere.
+// Open ground uses the terrain atlas across the foot. Higher up, the
+// existing packed inset AO channel carries the shade beneath each ledge.
 export function refreshMarsGround(outcrops: TerrainOutcroppings, ground: THREE.Material | null) {
   if (outcrops.group.name !== MARS_OUTCROP_RECIPE.groupName || !outcrops.active) return
   const material = ground ?? outcrops.material
@@ -249,9 +249,12 @@ export function refreshMarsGround(outcrops: TerrainOutcroppings, ground: THREE.M
     // Its wrap shifts positions only, so these world normals stay valid.
     if (ground && !mesh.geometry.hasAttribute('insetFrame')) {
       const normal = mesh.geometry.getAttribute('normal')
+      const bed = mesh.geometry.getAttribute('marsBed')
       const frame = new THREE.BufferAttribute(new Float32Array(normal.count * 4), 4)
       for (let i = 0; i < normal.count; i++) {
-        frame.setXYZW(i, normal.getX(i), normal.getY(i), normal.getZ(i), 2 * 255 + 1)
+        const atlas = 1 - Math.max(bed.getY(i), bed.getZ(i), bed.getW(i))
+        const ao = Math.round(bed.getX(i) * 255)
+        frame.setXYZW(i, normal.getX(i), normal.getY(i), normal.getZ(i), 2 * ao + atlas)
       }
       mesh.geometry.setAttribute('insetFrame', frame)
     }
