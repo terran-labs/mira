@@ -7,6 +7,7 @@ import { RideVehicleLook, RideVisibilityPreference, rideVehicleVisibility } from
 import type { Game, System } from './Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups, FIXED_DT } from './physics'
 import { CameraDirector } from './CameraDirector'
+import { CHASE_DISTANCE, CHASE_OFFSET, CHASE_RISE, ROOF_MARGIN, ROOF_OVER_EYE } from './chaseStand'
 import type { CameraPathPlayer, CameraPathSpec, CameraPose } from './CameraPath'
 import { LivePhotoCamera, type LivePhotoAxes } from './livePhotoCamera'
 import {
@@ -56,7 +57,7 @@ import { rememberSettings } from './rememberedSettings'
 const number = (id: string, label: string, value: number, min: number, max: number, step = 0.1) => defineParam({ id: `camera.${id}`, label, group: 'Camera', scope: 'client', default: value, min, max, step })
 const boolean = (id: string, label: string, value: boolean) => defineParam({ id: `camera.${id}`, label, group: 'Camera', scope: 'client', default: value })
 // _Runtime.prefab:8755-8795, terra.buggy.prefab:586, CoreCamera.cs:177.
-export const camDistance = number('distance', 'Orbit distance', 6.25, 0, 32, 0.25)
+export const camDistance = number('distance', 'Orbit distance', CHASE_DISTANCE, 0, 32, 0.25)
 /**
  * The farthest the wheel or a pinch takes the chase and orbit cameras from a ground vehicle
  * (zoomLimits): 14 until 22 November 2026, when the owner asked to pinch "a bit further" away.
@@ -69,7 +70,7 @@ export function cameraWheelNotches(deltaY: number, deltaMode: number): number {
   if (!Number.isFinite(deltaY)) return 0
   return Math.max(-1, Math.min(1, deltaY / (deltaMode === 0 ? 100 : 1)))
 }
-export const camHeight = number('height', 'Vertical bump ratio', 0.15, 0, 0.6, 0.01)
+export const camHeight = number('height', 'Vertical bump ratio', CHASE_RISE, 0, 0.6, 0.01)
 /** Multiplier on silhouette-aware reticle clearance above the vehicle in chase and orbit views (#516). */
 export const camAimClearance = number('aimClearance', 'Aim reticle clearance', 1, 0, 2, 0.05)
 /**
@@ -90,7 +91,7 @@ export const camUnifiedOrbit = defineParam<number>({
 /** Ceiling-aware maximum vertical lift (m) before pulling inward along a cliff or wall (#554). */
 export const camMaxArmLift = number('maxArmLift', 'Max obstacle camera lift (m)', 2.2, 0, 6, 0.1)
 /** Tight margin (m) above a vehicle's roof top for the center aim reticle in unified orbit (#554). */
-export const camRoofMargin = number('roofMargin', 'Aim reticle roof margin (m)', 0.38, 0.1, 1.2, 0.02)
+export const camRoofMargin = number('roofMargin', 'Aim reticle roof margin (m)', ROOF_MARGIN, 0.1, 1.2, 0.02)
 /** Multi-ray lateral whisker stability (0..1) around thin columns and railings (#554). */
 export const camPillarStability = number('pillarStability', 'Thin column whisker stability', 0.75, 0, 1, 0.05)
 export const camMode = defineParam<number>({
@@ -108,7 +109,7 @@ export const camMode = defineParam<number>({
 /** In Orbit mode, gently recenter behind travel direction while driving after camera.autoDelay (#777). */
 export const camAutoFollow = boolean('autoFollow', 'Auto-follow while driving', true)
 const toggleRide = () => params.set(camMode.def.id, normalizeCameraMode(camMode.value) === CAMERA_MODE.ride ? CAMERA_MODE.orbit : CAMERA_MODE.ride)
-export const camOffset = number('offset', 'Vehicle clearance', 3, 0, 10)
+export const camOffset = number('offset', 'Vehicle clearance', CHASE_OFFSET, 0, 10)
 export const camFov = number('fov', 'Orbit FOV', 80, 40, 110, 1)
 export const camRideFov = number('rideFov', 'Ride FOV', 70, 10, 110, 0.01)
 export const cockpitZoomDial = defineParam({ id: 'camera.cockpitZoomDial', label: 'Ride zoom dial', group: 'Camera', scope: 'client', default: true })
@@ -187,7 +188,7 @@ export function vehicleRoofTop(vehicle: CameraVehicle): number {
   else if (kind === 'hovercraft') roof = 1.02
   else if (kind === 'rey') roof = 0.95
   const rideY = (vehicle.ridePosition ?? vehicle.ridePos)?.position.y
-  if (rideY !== undefined && Number.isFinite(rideY)) roof = Math.max(roof, rideY + 0.28)
+  if (rideY !== undefined && Number.isFinite(rideY)) roof = Math.max(roof, rideY + ROOF_OVER_EYE)
   return roof
 }
 
@@ -227,7 +228,7 @@ export function unifiedAimClearance(
   const zorbR = vehicle.zorb?.active && vehicle.zorb.radius > 0 ? vehicle.zorb.radius : 0
   if (!vehicle.kind && !(zorbR > 0)) return 0
   const roof = vehicleRoofTop(vehicle)
-  const margin = Math.max(0.1, Number.isFinite(camRoofMargin.value) ? camRoofMargin.value : 0.38)
+  const margin = Math.max(0.1, Number.isFinite(camRoofMargin.value) ? camRoofMargin.value : ROOF_MARGIN)
   const safePitch = Number.isFinite(pitchRad) ? pitchRad : 0
   const halfLen = vehicleCabinHalfLength(vehicle)
   const pitchedRoof = roof * Math.cos(safePitch) + halfLen * 0.28 * Math.abs(Math.sin(safePitch))

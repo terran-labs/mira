@@ -47,6 +47,10 @@ export interface LeadCrossing {
   sea: number
 }
 
+/** Whether a file may cross water of this kind (LEAD_KIND) and open radius, metres. No ice slab floats where one may (terrain/floes/mount.ts). */
+export const penguinsCross = (kind: number, open: number): boolean =>
+  open * 2 >= CROSS_MIN_OPEN && open * 2 <= CROSS_MAX_OPEN && kind !== LEAD_KIND.great && kind !== LEAD_KIND.basin
+
 const unit = (h: number): number => (h >>> 8) / 16777216
 
 /** Plan crossings for the world's leads, or none without any. */
@@ -63,9 +67,8 @@ export function planLeadCrossings(world: IceWorld, leads: LeadPlan | null): Lead
   for (const c of order) {
     if (out.length >= LEAD_FILES) break
     const k = c * 5
-    const r = caps[k + 4], open = r - leads.shelf
-    if (open * 2 < CROSS_MIN_OPEN || open * 2 > CROSS_MAX_OPEN) continue
-    if (kindOf[c] === LEAD_KIND.great || kindOf[c] === LEAD_KIND.basin) continue
+    const r = caps[k + 4]
+    if (!penguinsCross(kindOf[c], r - leads.shelf)) continue
     const mx = (caps[k] + caps[k + 2]) / 2, mz = (caps[k + 1] + caps[k + 3]) / 2
     let ux = caps[k + 2] - caps[k], uz = caps[k + 3] - caps[k + 1]
     const l = Math.sqrt(ux * ux + uz * uz)

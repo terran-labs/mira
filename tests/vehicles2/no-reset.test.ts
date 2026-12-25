@@ -5,12 +5,13 @@
  * Bugs caught: the Hill sending a player in lava back to their pad; the hovercraft's hull
  * guard shooting a sunk craft 59 m up to the surface; a resume refusing a pose in liquid; a
  * same-world rebuild sending the player to a spawn pad; a reload sending them there because the
- * ground has risen over the spot where they parked; a bot's self-recovery hop moving a vehicle a
+ * ground has risen over the spot where they parked, or putting them on that ground when the ice
+ * slab they left has only drifted on; a bot's self-recovery hop moving a vehicle a
  * person drives.
  */
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
-import { initPhysics } from '../../src/core/physics'
+import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, groups, initPhysics, RAPIER } from '../../src/core/physics'
 import { Input } from '../../src/core/Input'
 import type { Game } from '../../src/core/Game'
 import { params, worldSeed } from '../../shared/params'
@@ -21,8 +22,10 @@ import { BoundsGuard } from '../../src/modes/Tag'
 import { BotBrain } from '../../src/bots/BotBrain'
 import { reseatPosition } from '../../src/core/worldEntry'
 import { onRescue, type RescueCause } from '../../src/core/rescueLog'
-import { ResumeSession, type ResumeSnapshot } from '../../src/core/resume'
+import { parseResume, ResumeSession, type ResumeSnapshot } from '../../src/core/resume'
 import { harness } from './harness'
+import { RADIUS, SEA, TOP, driftingFloe, reach, scene } from './floe-scene'
+import { emptyFloePlan, floePoseAt, type FloePlan } from '../../src/world/terrain/floes/plan'
 import { jetLiquidFloat } from '../../shared/jetLiquidParams'
 import { seaLeadShelf } from '../../shared/seaLeadParams'
 import { createGridCollider } from '../../src/world/terrain/collider'
@@ -218,6 +221,61 @@ describe('nets that may move a player are for broken states only', () => {
   })
 })
 
+describe('an ice slab that drifted on while a player was away (#1019)', () => {
+  const turn = (a: number): number => Math.abs(Math.atan2(Math.sin(a), Math.cos(a)))
+
+  // The bug: the slab's body put in its new place in one step, under a vehicle left at its old one.
+  it.each(KINDS)('%s resting on it: after a pause of 1 second, 1 minute and 1 hour its place on the ice is unchanged to a centimetre', kind => {
+    const s = scene(kind, new THREE.Vector3(0, TOP + 5, 0), RADIUS, driftingFloe(RADIUS)), a = s.floes.arrival()!
+    s.v.teleport(new THREE.Vector3(a.x + 4, s.floes.topAt(a.x + 4, a.z) + s.v.restHeight(), a.z), a.heading)
+    Object.assign(s.input.state, { brakes: true })
+    s.step(Math.round(5 / FIXED_DT))
+    for (const seconds of [1, 60, 3600]) {
+      const from = s.place(), speed = s.v.body.linvel()
+      s.wait(seconds); s.step()
+      const to = s.place(), slab = s.floes.view(), clock = floePoseAt(s.plan, 0, s.time(), { x: 0, z: 0, yaw: 0 })
+      expect(Math.hypot(to.x - from.x, to.z - from.z)).toBeLessThan(0.01)
+      expect(turn(to.heading - from.heading)).toBeLessThan(0.01)
+      // Not thrown: a parked vehicle is still parked. And the slab is where every other player has it.
+      expect(Math.hypot(s.v.body.linvel().x, s.v.body.linvel().z)).toBeLessThan(Math.hypot(speed.x, speed.z) + 0.5)
+      expect(Math.hypot(slab.x[0] - clock.x, slab.z[0] - clock.z)).toBeLessThan(0.01)
+      s.step(Math.round(1 / FIXED_DT))
+      expect(s.v.body.translation().y).toBeGreaterThan(SEA)
+    }
+  }, 60_000)
+
+  it.each([
+    ['in the water beside it', (): number => reach(driftingFloe(RADIUS)) + 5, SEA + 0.2],
+    ['on ground far from it', (): number => 300, 0.7],
+    ['in the air above it', (): number => 0, TOP + 4],
+  ] as const)('is no rescue: a vehicle %s is not moved', (_where, away, y) => {
+    for (const kind of ['buggy', 'hovercraft'] as const) {
+      const s = scene(kind, new THREE.Vector3(0, TOP + 40, 0), RADIUS, driftingFloe(RADIUS)), f = s.floes.view()
+      s.v.teleport(new THREE.Vector3(f.x[0] + away(), y, f.z[0]), 0)
+      s.step(2)
+      const carried: unknown[] = [], real = s.v.carryPose.bind(s.v)
+      s.v.carryPose = (...pose) => { carried.push(pose); real(...pose) }
+      const from = s.v.body.translation()
+      s.wait(60); s.step()
+      const to = s.v.body.translation()
+      expect(carried).toEqual([])
+      expect(Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z)).toBeLessThan(0.5)
+    }
+  }, 60_000)
+
+  it.each([['gone', () => emptyFloePlan(4096, SEA)], ['another one, planned afresh in the same water', () => ({ ...driftingFloe(RADIUS), homeX: Float64Array.of(6) })]] as const)('its slab %s: the vehicle stays where it is and physics takes over', (_what, next) => {
+    const s = scene('buggy', new THREE.Vector3(0, TOP + 5, 0), RADIUS, driftingFloe(RADIUS)), a = s.floes.arrival()!
+    s.v.teleport(new THREE.Vector3(a.x, a.y + s.v.restHeight(), a.z), a.heading)
+    s.step(Math.round(3 / FIXED_DT))
+    const place = s.floes.placeOf(s.v)!, from = s.v.body.translation()
+    s.wait(60); s.replan(next()); s.step()
+    const to = s.v.body.translation()
+    expect(Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z)).toBeLessThan(0.5)
+    // Nor does a pose saved on the old slab find a home on the new one.
+    expect(s.floes.poseOfPlace(place)).toBeNull()
+  }, 60_000)
+})
+
 describe('every vehicle leaves an open lead in sea ice under its own power (#892)', () => {
   // A round lead in a frozen sea, built from the real lead code: the ice collider is the shelved
   // heightfield seaLeads.ts makes, the water is where its top lies below the sea, the bed is 12 m
@@ -319,4 +377,64 @@ describe('a reload whose ground has risen over the saved spot (#968)', () => {
       if (!liquid) expect(v.contactHeight(), 'on the surface').toBeGreaterThan(-0.5)
     } finally { off(); session.dispose() }
   })
+})
+
+describe('a reload by a player who was parked on a drifting ice slab (#1019, #968)', () => {
+  afterEach(() => { vi.unstubAllGlobals() })
+  // The bugs: ground that rose where the slab used to be takes the player off a slab that is still
+  // there; a slab that is gone leaves them under that ground; and anything but physics moves them after.
+  it('goes to the slab first, then on top of ground that rose over the spot, then to the spot as saved, and after that only physics moves it', () => {
+    const drifting = (): FloePlan => ({ ...driftingFloe(RADIUS), amp: Float32Array.of(40) })
+    const visit = (s: ReturnType<typeof scene>, saved: ResumeSnapshot | null) => {
+      s.h.terrain.icePlace = v => s.floes.placeOf(v)
+      s.h.terrain.icePose = (place, room) => s.floes.poseOfPlace(place, room)
+      Object.assign(s.input.state, { brakes: true })
+      const kept: string[] = []
+      const session = new ResumeSession({ game: s.h.game as unknown as Game, terrain: s.h.terrain, player: s.v, room: 'lobby', saved, storage: { setItem: (_key: string, value: string) => { kept.push(value) } }, toast: () => {} })
+      return { session, kept, restored: session.restoreOnEntry(true) }
+    }
+    const before = scene('buggy', new THREE.Vector3(0, TOP + 5, 0), RADIUS, drifting()), at = before.floes.view()
+    before.v.teleport(new THREE.Vector3(at.x[0] + 4, before.floes.topAt(at.x[0] + 4, at.z[0]) + before.v.restHeight(), at.z[0]), 0.7)
+    // After the first scene: the physics engine reads its clock from `window` on its very first step.
+    vi.stubGlobal('window', new EventTarget()); vi.stubGlobal('document', new EventTarget())
+    const parked = visit(before, null)
+    before.step(Math.round(5 / FIXED_DT))
+    const spot = before.place()
+    parked.session.save(); parked.session.dispose()
+    const saved = parseResume(parked.kept[0])!, [x, y, z] = saved.p
+    expect(saved.ice, 'saved with its place on the slab').toBeDefined()
+
+    const RISEN = TOP + 4
+    for (const [slab, risen] of [[true, true], [false, true], [false, false]]) {
+      const now = `slab ${slab ? 'there' : 'gone'}, ground ${risen ? 'risen' : 'as it was'}`
+      // Five minutes on: the slab has drifted clear of the spot, and the player starts somewhere else.
+      const s = scene('buggy', new THREE.Vector3(300, SEA + 2, 300), RADIUS, slab ? drifting() : emptyFloePlan(4096, SEA), before.time() + 300)
+      if (risen) {
+        s.h.terrain.heightAt = (px, pz) => Math.max(Math.abs(px - x), Math.abs(pz - z)) < 6 ? RISEN : 0
+        s.h.world.createCollider(RAPIER.ColliderDesc.cuboid(6, RISEN / 2, 6).setTranslation(x, RISEN / 2, z).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)))
+      }
+      s.step()
+      const back = visit(s, saved), b = s.v.body, seat = s.v.restHeight()
+      const rescues: RescueCause[] = [], off = onRescue(cause => rescues.push(cause))
+      try {
+        expect(back.restored, now).toBe(true)
+        const p = b.translation()
+        if (slab) {
+          expect(Math.hypot(p.x - x, p.z - z), `${now}: the slab has moved on`).toBeGreaterThan(RADIUS + 10)
+          expect(Math.hypot(s.place().x - spot.x, s.place().z - spot.z), `${now}: its spot on the ice`).toBeLessThan(0.02)
+        } else {
+          expect(Math.hypot(p.x - x, p.z - z), now).toBeLessThan(0.001)
+          expect(p.y, now).toBeCloseTo(risen ? RISEN + seat : y, 3)
+        }
+        const bounds = new BoundsGuard(s.v, s.h.terrain), writes = watchWrites(s.v)
+        for (let i = 0; i < Math.round(3 / FIXED_DT); i++) { s.step(); bounds.postPhysics() }
+        expect(writes, now).toEqual([])
+        expect(rescues, now).toEqual([])
+        const after = b.translation()
+        if (slab) expect(Math.hypot(s.place().x - spot.x, s.place().z - spot.z), `${now}: still parked there`).toBeLessThan(0.1)
+        else if (risen) expect(after.y, `${now}: still on the ground`).toBeGreaterThan(RISEN)
+        else expect(after.y, `${now}: into the water the slab left`).toBeLessThan(y - 0.3)
+      } finally { off(); back.session.dispose() }
+    }
+  }, 60_000)
 })

@@ -7,10 +7,13 @@
  * and no sources, as tests had it before, a tree fern stood on the public Fire that nobody sees there (25 December 2026).
  */
 import { wrapCoord } from '../../shared/wrap'
+import { chimeObstacles, singerClearings } from '../../src/world/chime/sites'
 import type { WorldPlant } from '../../src/world/creatures/plantClearance'
 import { cavernMagmaPoolSurfaceAt } from '../../src/world/terrain/caves/cavernShape'
 import { FIRE_BANK_MARGIN, fireSites } from '../../src/world/terrain/fireFlora/layout'
 import { fireFootprint } from '../../src/world/terrain/fireFlora/plantFootprints'
+import { forestOccupancy } from '../../src/world/terrain/forest'
+import type { TerrainData } from '../../src/world/terrain/generate'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import type { BankSources } from '../../src/world/terrain/lavaBanks'
 import type { HeightSampler } from '../../src/world/terrain/sampler'
@@ -34,6 +37,12 @@ export function firePlantSites(sampler: HeightSampler, sea: number) {
       springCavePoolSurfaceAt(data.caves, x, z, lavaSurfaceAt(lava, x, z, sea, lines, seated ? sampler.heightAt(x, z) : undefined)))
   }
   return fireSites(sampler, liquid, banks, FIRE_BANK_MARGIN)
+}
+
+/** The ground the game gives its animals to plan on (`ProceduralTerrain`, `clear` of the cast): off the trees, and off the Chime's plates and paths on Fire. Its loose rocks are not in it. */
+export function animalGround(data: TerrainData): (x: number, z: number, radius: number) => boolean {
+  const forest = forestOccupancy(data), reserved = [...chimeObstacles(data, 'steer'), ...singerClearings(data)]
+  return (x, z, r) => !forest.overlaps(x, z, r) && reserved.every(p => (x - p.x) ** 2 + (z - p.z) ** 2 >= (r + p.radius) ** 2)
 }
 
 /** What the animals plan their homes clear of. */

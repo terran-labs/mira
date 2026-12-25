@@ -217,6 +217,17 @@ export function bankAt(sources: BankSources, x: number, z: number, reach: number
 }
 
 /**
+ * The plants that stay when a player keeps `margin` metres of bank bare on their own screen. That setting
+ * may only hide: each client plans the same plants in the same places first, so friends see the same ones (#1093).
+ */
+export function clearOfBanks<T extends { x: number; z: number }>(
+  plants: readonly T[], radius: (plant: T) => number, margin: number, ...lava: readonly BankSources[]
+): T[] {
+  const hit: BankHit = { distance: 0, dirX: 0, dirZ: 0, surface: 0 }
+  return plants.filter(p => !lava.some(sources => bankAt(sources, p.x, p.z, margin + radius(p), hit)))
+}
+
+/**
  * Whether a plant may stand at (x, z): not within the look's margin of the lava's edge. The
  * margin is ragged (`ragged` is any number in 0..1 that varies over a few metres, a hash of the
  * place) so the bare ground has no drawn outline. With the setting off every place may.

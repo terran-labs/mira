@@ -29,6 +29,7 @@ import { type CavityField, cachedShade } from './cavity'
 import { planBands } from './alpineCliffs/bands'
 import { ShoreBoulders, type GraniteInstance } from './ShoreBoulders'
 import { graniteSurface, graniteCollider } from './graniteBoulders/collision'
+import { rockShell, type RockShell } from './graniteBoulders/rockShell'
 import { outsideCliffsSteps, plantTalusSteps } from './graniteBoulders/talus'
 import { drain, type SliceStep } from '../../core/sliced'
 import { CliffView } from './alpineCliffs/lod'
@@ -249,6 +250,28 @@ export class TerrainOutcroppings implements System {
     }
     for (const stone of this.talusStones) if (wrapDelta(x, stone.x, size) ** 2 + wrapDelta(z, stone.z, size) ** 2 < (stone.radius + radius) ** 2) return true
     return false
+  }
+
+  /**
+   * Every solid rock with stone within `reach` of (x, z): cliffs, meadow rocks and their loose
+   * blocks, each as its collider stands, at its image nearest that spot. For a saved spot at entry
+   * (rockClearance.ts), not for each frame.
+   */
+  rocksNear(x: number, z: number, reach: number): RockShell[] {
+    const out: RockShell[] = [], spans = new Map<THREE.BufferGeometry, number>()
+    for (const { item, geometry } of this.solidSpecs) {
+      let span = spans.get(geometry)
+      if (span === undefined) {
+        const pos = geometry.getAttribute('position')
+        span = 0
+        for (let i = 0; i < pos.count; i++) span = Math.max(span, Math.hypot(pos.getX(i), pos.getY(i), pos.getZ(i)))
+        spans.set(geometry, span)
+      }
+      const wx = nearestImage(item.x, x, this.size), wz = nearestImage(item.z, z, this.size)
+      const radius = span * Math.max(item.sx, item.sy, item.sz)
+      if (Math.hypot(wx - x, wz - z) <= reach + radius) out.push(rockShell(geometry, item, wx, wz, radius))
+    }
+    return out
   }
 
   setDrawDistance(distance: number): void {

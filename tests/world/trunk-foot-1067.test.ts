@@ -8,7 +8,8 @@ import { attribute, cameraViewMatrix, diffuseColor, float, normalView, positionV
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { fireSurface } from '../../src/world/terrain/fireFlora/surface'
 import { outdoorMinimum } from '../../src/world/terrain/alpineCliffs/surface'
-import { BarkMaterial, barkForm, fillBarkToGround, groundTones, lightBarkAtNight } from '../../src/world/terrain/barkGround'
+import { createSurface as badlandsSurface } from '../../src/world/terrain/badlandsFlora/surface'
+import { BarkMaterial, barkForm, fillBarkToGround, groundTones, holdPlantAtNight, lightBarkAtNight } from '../../src/world/terrain/barkGround'
 import { desertSurface } from '../../src/world/terrain/biomeFlora/biomeFloraMaterial'
 import { ClipmapField, GroundReader } from '../../src/world/terrain/clipmapField'
 import { coniferMaterial, trunkFoot } from '../../src/world/terrain/conifers/coniferMaterial'
@@ -17,10 +18,11 @@ import { ConiferForest, CONIFER_VARIANTS } from '../../src/world/terrain/conifer
 import { createTerrainMaterial, type FootLayers, type TerrainMaterial } from '../../src/world/terrain/material'
 import { createGlacialFloraMaterial, glacialFoot } from '../../src/world/terrain/glacialFlora/glacialMaterial'
 import { surface as mireSurface } from '../../src/world/terrain/mireFlora/surface'
+import { obsidianSurface } from '../../src/world/terrain/obsidianFlora/surface'
 import { bloomSurface } from '../../src/world/terrain/starBloom/bloomSurface'
 import { treeShape } from '../../src/world/terrain/trees'
 import { createTropicLandMaterial } from '../../src/world/terrain/tropicFlora/tropicMaterial'
-import { footLean, footShare, rootInGround, setFootGround } from '../../src/world/terrain/vegBlend'
+import { footLean, footShare, rootInGround, setFootGround, usePlantIrradiance } from '../../src/world/terrain/vegBlend'
 import { nightFaceLight, skyAccessLight } from '../../src/world/terrain/caves/skyAccessNodes'
 import { groundReference } from '../../src/world/lightRig'
 import { dimLight, lightDimContrast } from '../../src/world/sky/dimLight'
@@ -38,7 +40,7 @@ function planted(material: THREE.MeshStandardNodeMaterial, instanced: Record<str
   const n = geometry.getAttribute('position').count
   const add = (name: string, size: number) => geometry.setAttribute(name, new THREE.BufferAttribute(new Float32Array(n * size).fill(0.4), size))
   add('color', 3); add('leaf', 1); add('sap', 4); add('botanics', 2); add('warmth', 1); add('tissue', 4); add('pigment', 4); add('glow', 4); add('night', 2)
-  add('openPosition', 3); add('openNormal', 3); add('motion', 4); add('vein', 3); add('bloomLight', 3)
+  add('openPosition', 3); add('openNormal', 3); add('flesh', 4); add('flora', 4); add('motion', 4); add('vein', 3); add('bloomLight', 3)
   for (const [name, size] of Object.entries(instanced)) geometry.setAttribute(name, new THREE.InstancedBufferAttribute(new Float32Array(size), size))
   const mesh = new THREE.InstancedMesh(geometry, material, 1)
   mesh.setMatrixAt(0, new THREE.Matrix4())
@@ -127,10 +129,14 @@ describe('trunks rooted in the ground (#1067)', () => {
     desert: { make: () => desertSurface(atlas(), false).mat, glows: true },
     tropic: { make: () => createTropicLandMaterial(atlas(), false), glows: true },
     fire: { make: () => {
-      const { material } = fireSurface(atlas(), false, new THREE.Vector3(0, 1, 0))
+      const { material, leaf } = fireSurface(atlas(), false, new THREE.Vector3(0, 1, 0))
       rootInGround(material, { layers: layerSets.fire, wood: attribute('leaf', 'float').oneMinus() })
+      usePlantIrradiance(material)
+      holdPlantAtNight(material, leaf)
       return material
     }, glows: true },
+    glass: { make: () => obsidianSurface(4096).material, glows: true },
+    badlands: { make: () => badlandsSurface(atlas()).material },
     mire: { make: () => mireSurface(atlas()).material, glows: true },
     glacial: { make: () => {
       const { material } = createGlacialFloraMaterial(atlas())
@@ -175,9 +181,9 @@ describe('trunks rooted in the ground (#1067)', () => {
   // Bug: at night a redwood stood on a black hem. The ground never goes black, and the foot, painted and turned like
   // the ground, did. Worked out from the shaders' own nodes, for a foot right at the soil under starlight alone.
   // The ground looks of palettes.ts.
-  const LOOKS: Record<string, number> = { conifer: 2, desert: 1, tropic: 3, fire: 0, mire: 8, glacial: 4, 'star bloom': 8, 'plain bark on trees': 2, 'plain bark on glacial': 4, 'plain bark on fire': 0, 'plain bark on shore': 3 }
-  // The night's light on each world as the game had it on screen (25 December 2026): sky, bounce and key, over pi.
-  const NIGHTS: Record<number, [number, number, number]> = { 0: [0.00416, 0.00101, 0.0419], 1: [0.0038, 0.00148, 0.0388], 2: [0.00555, 0.00119, 0.0582], 3: [0.0038, 0.00131, 0.0389], 4: [0.00422, 0.00241, 0.0424], 8: [0.0052, 0.00142, 0.0491] }
+  const LOOKS: Record<string, number> = { conifer: 2, desert: 1, tropic: 3, fire: 0, mire: 8, glacial: 4, glass: 0, badlands: 6, 'star bloom': 8, 'plain bark on trees': 2, 'plain bark on glacial': 4, 'plain bark on fire': 0, 'plain bark on shore': 3 }
+  // The night's light on each world as the game had it on screen (25 December 2026): sky, bounce and key, over pi. The old Badlands (6) were not measured: the Desert's stands in.
+  const NIGHTS: Record<number, [number, number, number]> = { 0: [0.00416, 0.00101, 0.0419], 1: [0.0038, 0.00148, 0.0388], 2: [0.00555, 0.00119, 0.0582], 3: [0.0038, 0.00131, 0.0389], 4: [0.00422, 0.00241, 0.0424], 6: [0.0038, 0.00148, 0.0388], 8: [0.0052, 0.00142, 0.0491] }
   // Bug: that light stands low, so a slope towards it is lit far more, and a foot lit as level ground was a dark ring on the Desert's sand.
   const SLOPES: Record<string, number> = { level: 0, 'towards the light': 10, 'away from the light': -10 }
   // Bug: at dusk on the Archipelago's shore a foot was a pale grey sock. The sun was down behind the ground's own slope,

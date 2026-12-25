@@ -741,6 +741,8 @@ export class Game {
     try {
       return await this.quality.withUltraCapture(async () => {
         this.renderer.setPixelRatio(targetRatio)
+        // The picture is copied a few frames from here, too soon for a fade up to Ultra's clouds and mist (#824).
+        this.postChain?.skipHandovers?.()
         // WebGL links on the first visible draw. Batch WebGPU pipelines before settling.
         const batch = this.backend === 'webgpu' ? CoveredPipelines.forRenderer(this.renderer, this.scene) : null
         if (this.systems) for (const system of this.systems) system.prepareClimb?.()
@@ -762,6 +764,8 @@ export class Game {
         return this.copyFrame(2, true)
       }, targetRatio)
     } finally {
+      // First, so a throw below cannot leave a fade back from Ultra to play out in view (#824).
+      this.postChain?.skipHandovers?.()
       this.renderer.setPixelRatio(ratio)
       for (const system of this.systems) system.prepareClimb?.()
       this.redrawPaused()
@@ -826,6 +830,8 @@ export class Game {
   redrawPaused(): void {
     if (this.holdDraws || !this.started || !this.paused || document.hidden) return
     this.viewFit?.fit()
+    // Frames come only when something changes, so a fade would stop part way: a paused view shows its end (#824).
+    this.postChain?.skipHandovers?.()
     this.drawWorldCapture(1)
   }
 
@@ -2400,6 +2406,7 @@ export class Game {
     readonly vehicleWarmContext?: object | null
     invalidateHistory?(): void
     restartHistory?(): void
+    skipHandovers?(): void
     drawCoveredVehicle?(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera): boolean
     withoutGlass?<T>(draw: () => T): T
     warmCovered?(warm: CoveredWarm, preset: AdjacentRenderPreset): Promise<void>

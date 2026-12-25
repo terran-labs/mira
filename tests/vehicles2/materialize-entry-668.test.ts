@@ -92,7 +92,8 @@ describe('world-entry materialization elevation contract (#668)', () => {
     const src = readFileSync(resolve(__dirname, '../../src/main.ts'), 'utf8')
     const start = src.indexOf('shell.onPrepareWorldArrival =')
     expect(start).toBeGreaterThan(-1)
-    const block = src.slice(start, start + 500)
+    // The whole function, however long it grows: it ends at the first closing brace at its own indent.
+    const block = src.slice(start, src.indexOf('\n  }\n', start))
     expect(block).toContain('sessionResume?.restoreOnEntry(true)')
     expect(block).toContain('worldEntryMaterializeOptions()')
     expect(block).not.toContain('hover: 0')
