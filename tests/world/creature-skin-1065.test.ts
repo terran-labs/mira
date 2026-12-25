@@ -17,6 +17,7 @@ import { fixed, skinPlacer, strand, type Link } from '../../src/world/creatures/
 import { HeadlightSpot } from '../../src/vehicles/effects/headlightSpot'
 import { LAMP_DARK_GAIN_MAX, lampsAsPainted } from '../../src/vehicles/effects/lampDarkGround'
 import { NIGHT_SKY_DIR_Y, STARLIGHT_KEY_SHARE } from '../../src/world/sky/starlightNight'
+import { snowShadeBlue } from '../../src/world/terrain/snowShade'
 import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 import { sumOf } from '../lib/shaderSum'
 
@@ -241,7 +242,8 @@ describe('an animal in the light', () => {
   type RGB = [number, number, number]
   const lin = (c: RGB) => new THREE.Color(`rgb(${c.join(',')})`).toArray() as RGB, paint = (hex: number) => new THREE.Color(hex).toArray() as RGB
   const under = (light: RGB, coat: RGB) => light.map((v, i) => v * coat[i]) as RGB
-  const evened = (sky: RGB, coat: RGB, night = 0) => sumOf(evenSky(vec3(...sky), vec3(...coat), float(night)))
+  const evened = (sky: RGB, coat: RGB, night = 0, granitic = true) => sumOf(evenSky(vec3(...sky), vec3(...coat), float(snowShadeBlue(granitic)), float(night)))
+  const light = (c: number[]) => .2126 * c[0] + .7152 * c[1] + .0722 * c[2]
   /** Green against the middle of red and blue, or against the red where that is the larger. */
   const greenness = ([r, g, b]: number[]) => g / Math.sqrt(r * Math.max(r, b))
   const WOOL = paint(0xf3deb7)
@@ -249,10 +251,22 @@ describe('an animal in the light', () => {
   it('leaves no turquoise back and no sage flank on a white animal in shade: it is as green as the snow beside it, and no bluer', () => {
     const snow = ([[104, 110, 117], [84, 90, 98]] as RGB[]).map(lin), green = snow.map(greenness), blue = Math.max(...snow.map(c => c[2] / c[0]))
     for (const seen of [[113, 129, 138], [110, 128, 139], [110, 131, 144], [123, 137, 127], [110, 121, 105], [105, 119, 111]] as RGB[]) {
-      const sky = lin(seen), coat = evened(sky, WOOL), light = (c: number[]) => .2126 * c[0] + .7152 * c[1] + .0722 * c[2]
+      const sky = lin(seen), coat = evened(sky, WOOL)
       for (const one of green) expect(Math.abs(greenness(coat) / one - 1), `${seen}, off the snow's green`).toBeLessThan(.03)
       expect(coat[2] / coat[0], `${seen}, blue`).toBeLessThan(blue)
       expect(light(coat) / light(sky), `${seen}, brightness`).toBeCloseTo(1, 3)
+    }
+  })
+
+  // The sky alone is twice as blue as red on a flank, five times and more on a back with the sun high.
+  it.each([2.1, 5, 9.5])('keeps a white animal as blue as the snow of its own world under a sky %s times as blue as red', blue => {
+    const sky: RGB = [1, .98 * Math.sqrt(blue), blue]
+    for (const [what, coat] of [['white', paint(0xf6f4ee)], ['wool', WOOL]] as const) {
+      const lit = under(sky, coat), [grey, open] = [evened(lit, coat), evened(lit, coat, 0, false)]
+      for (const seen of [grey, open]) { expect(light(seen) / light(lit), `${what}, brightness`).toBeCloseTo(1, 3); expect(greenness(seen), `${what}, green`).toBeLessThan(1) }
+      // Alpine's shaded snow is nearly grey, every other world's takes the sky's own blue.
+      expect(grey[2] / grey[0], `${what} on Alpine`).toBeLessThan(1.42)
+      expect(open[2] / open[0] / (lit[2] / lit[0]), `${what} on Glacial`).toBeCloseTo(1, 3)
     }
   })
 

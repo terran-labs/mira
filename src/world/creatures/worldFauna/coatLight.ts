@@ -5,12 +5,13 @@
  * BY DAY.
  * Skylight is strongly blue. A cream coat reflects little blue and much red, and what the two have in common is
  * green, so a mountain goat stood in the snow with sage flanks and a turquoise back. Real hair scatters light on
- * from hair to hair and evens that out. So a coat takes the sky's light with no more blue than snow shows in the
- * same shade, and with green just under the middle of its red and blue. It keeps its brightness.
+ * from hair to hair and evens that out. So a coat takes the sky's light with no more blue than this world's snow shows
+ * in the same shade (snowShade.ts), and with green just under the middle of its red and blue. It keeps its brightness.
+ * On Alpine that snow is nearly grey. On Glacial it is as blue as the sky, and so is a white bear beside it.
  *
- * Only the sky's light is evened out, and only by day. The sun, the moon, a lamp and a glowing plant light a coat
- * as they light anything, a brown coat stays brown, blue and green paint keep their colour, and at night a white
- * bear turns green under a green aurora.
+ * Only the sky's light is evened out, only by day and only in air. The sun, the moon, a lamp and a glowing plant light
+ * a coat as they light anything, a brown coat stays brown, blue and green paint keep their colour, at night a white
+ * bear turns green under a green aurora, and under water a coat is as blue as the bed below it.
  *
  * AT NIGHT. The night has one low light that casts no shadow, and a dim fill (starlightNight.ts). Level snow takes both.
  * A flank turned from that light had only the fill, a seventh of what the snow has, so a polar bear stood nearly black
@@ -25,26 +26,29 @@ import { diffuseColor, luminance, max, mix, normalView, normalWorld, renderGroup
 import { NIGHT_SKY_DIR_Y, STARLIGHT_KEY_SHARE } from '../../sky/starlightNight'
 import type { PlainDirect } from '../../sky/terminatorNodes'
 import { keyIsSkyU, skyAccessLight } from '../../terrain/caves/skyAccessNodes'
+import { snowShadeBlueNode } from '../../terrain/snowShade'
+import { cameraInWaterNode } from '../../water/daylight'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any // TSL node
 
-/** The most blue, as a share of its red. Snow beside a goat, both in shade, measured 1.28 to 1.41 (24 December 2026). */
-const SNOW_BLUE = 1.3
-/** The most green, as a share of the middle of red and blue, when neither paint nor light has more. The same snow measured .98 to .99. */
+/** The most green, as a share of the middle of red and blue, when neither paint nor light has more. Alpine snow in shade measured .98 to .99 (24 December 2026). */
 const JUST_UNDER = .97
 /** How green a colour is, against the larger of its red and blue: under .8 for any blue sky, over 1 only for what is really green. */
 const green = (c: N): N => c.g.div(c.r.max(c.b).max(1e-6))
 
-/** The sky's light on a coat of this paint, evened out as above. `night` is 0 by day and 1 at night. */
-export function evenSky(sky: N, paint: N, night: N): N {
-  const blue: N = sky.b.min(sky.r.mul(SNOW_BLUE))
+/**
+ * The sky's light on a coat of this paint, evened out as above. `snowBlue` is the most blue the snow here has in shade, as
+ * a share of its red. `asItIs` is 1 at night and under water, where the light stays what it is.
+ */
+export function evenSky(sky: N, paint: N, snowBlue: N, asItIs: N): N {
+  const blue: N = sky.b.min(sky.r.mul(snowBlue))
   const most: N = max(JUST_UNDER, green(paint), green(sky.div(paint.max(1e-3)))).mul(sky.r.mul(sky.r.max(blue)).sqrt())
   const kept: N = vec3(sky.r, sky.g.min(most), blue).toVar()
   const even: N = kept.mul(luminance(sky).div(luminance(kept).max(1e-6)))
   // Blue and green paint is what it is.
   const painted: N = smoothstep(1.1, 1.4, paint.g.max(paint.b).div(paint.r.max(1e-3)))
-  return mix(even, sky, painted.max(night))
+  return mix(even, sky, painted.max(asItIs))
 }
 
 /** 0 by day, 1 from the end of dusk to the start of dawn. */
@@ -84,7 +88,7 @@ class CoatLighting extends AnimalLighting {
     super.indirect(builder)
     // The sky's light, with the shade in the creases already in it. The light from the ground is in it at night alone.
     const { indirectDiffuse } = (builder as unknown as { context: { reflectedLight: Record<string, N> } }).context.reflectedLight
-    indirectDiffuse.assign(evenSky(indirectDiffuse.toVar(), diffuseColor.rgb, nightU))
+    indirectDiffuse.assign(evenSky(indirectDiffuse.toVar(), diffuseColor.rgb, snowShadeBlueNode, max(nightU, cameraInWaterNode)))
   }
 }
 
