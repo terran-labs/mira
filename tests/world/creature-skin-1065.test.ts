@@ -266,12 +266,14 @@ describe('an animal in the light', () => {
     // The night's one low light is 1. Level snow has its share of that and the dim fill; so has an animal, by the way each part of it faces.
     const fill = NIGHT_SKY_DIR_Y * (1 - STARLIGHT_KEY_SHARE) / STARLIGHT_KEY_SHARE, snow = NIGHT_SKY_DIR_Y + fill, moon = V(Math.sqrt(1 - NIGHT_SKY_DIR_Y ** 2), NIGHT_SKY_DIR_Y)
     const had = (n: THREE.Vector3) => Math.max(0, n.dot(moon)) + fill * (1 + n.y) / 2, given = (n: THREE.Vector3) => sumOf(groundLightAtNight(float(n.dot(moon)), float(n.y)))[0]
-    for (const [part, n] of [['flank', V(-1, 0)], ['flank tipped down', V(-.8, -.6)], ['belly', V(0, -1)], ['back turned away', V(-.6, .8)]] as const) expect((had(n) + given(n)) / snow, part).toBeGreaterThan(.6)
+    for (const [part, n] of [['flank turned right away', V(-1, 0)], ['flank tipped down', V(-.8, -.6)], ['back turned away', V(-.6, .8)], ['flank turned half away', V(-.5, 0, .866)]] as const) expect((had(n) + given(n)) / snow, part).toBeGreaterThan(.35)
+    expect(given(V(-1, 0)), 'a body keeps its shape').toBeLessThan(.7 * given(V(-.5, 0, .866)))
     for (let up = -90; up <= 90; up += 10) for (let round = 0; round <= 180; round += 10) {
       const [a, b] = [up, round].map(v => v * Math.PI / 180), n = V(Math.cos(a) * Math.cos(b), Math.sin(a), Math.cos(a) * Math.sin(b)), all = had(n) + given(n)
-      expect(all, `${up} up, ${round} round`).toBeLessThan(1.06 * Math.max(snow, had(n)))
+      expect(all, `${up} up, ${round} round`).toBeLessThan(1.03 * Math.max(snow, had(n)))
+      if (n.x > .1) expect(given(n), `${up} up, ${round} round, the moonlit side is as it was`).toBeLessThan(.001)
     }
-    expect(given(V(1, 0)) / had(V(1, 0)), 'the moonlit side is as it was').toBeLessThan(.01)
+    expect(given(V(0, -1)) / snow, 'and its belly line stays dark').toBeLessThan(.05)
   })
 })
 
