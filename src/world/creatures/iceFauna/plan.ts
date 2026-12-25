@@ -27,7 +27,7 @@
  * summit tarn, and swimmers (whales.ts) plan over whatever liquid body they are handed.
  */
 import { hash2, subSeed } from '../../terrain/noise'
-import type { LeadPlan } from '../../terrain/seaLeads'
+import { nearestLead, RAGGED_AMP, type LeadPlan } from '../../terrain/seaLeads'
 
 /** What the plan reads from the world. Every function is a pure function of the generated world. */
 export interface IceWorld {
@@ -204,8 +204,14 @@ function dryRoute(world: IceWorld, route: IceRoute): boolean {
 /** Check between the stops too. The birds fan out at the brow, keep
  * separate slide lanes and file back in over the first four metres. */
 function fileClear(world: IceWorld, up: IceRoute, slide: IceRoute, back: IceRoute, members: PenguinMember[]): boolean {
-  const { clear } = world
-  if (!clear) return true
+  const { leads } = world
+  if (!world.clear && !leads?.count) return true
+  // The edge lookup at a single point can miss a lead in the next
+  // bucket. Ask for the whole disc, including the furthest ice scallop.
+  const near = { x: 0, z: 0, hx: 0, hz: 0, edge: 0, open: 0 }
+  const clear = (x: number, z: number, r: number) =>
+    (!leads?.count || !nearestLead(leads, x, z, r + RAGGED_AMP * leads.ragged, near))
+    && world.clear?.(x, z, r) !== false
   const gap = members[members.length - 1].gap
   const spread = Math.max(...members.map(m => Math.abs(m.across)))
   // Half a sample on each side closes the gaps between successive checks.
@@ -217,7 +223,10 @@ function fileClear(world: IceWorld, up: IceRoute, slide: IceRoute, back: IceRout
     for (let i = 0; i < pts.length; i += 3) {
       const along = i * route.length / (pts.length - 3)
       let width = route === slide ? lane : 0
+      // The slide starts three metres to the side. Cover the turn from
+      // the last huddle spot until every bird has reached its own lane.
       if (route === up && route.length - along <= 3) width = spread + .12
+      if (route === slide && along <= PENGUIN_SLIDE + ROUTE_STEP) width = Math.max(lane, 1.5)
       if (route === back && along <= 4 + ROUTE_STEP) width = stop
       if (!clear(pts[i], pts[i + 2], width + room)) return false
     }

@@ -15,6 +15,7 @@ import { faunaRange } from '../../shared/faunaParams'
 import { seaLevel, setSeaClock, snapSeaLevel } from '../../src/world/seaLevel'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { HeightSampler } from '../../src/world/terrain/sampler'
+import { leadPlanOf, nearestLead } from '../../src/world/terrain/seaLeads'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { forEachWildlife, wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
 import { ICE_FAMILY, createIceFauna, iceWorldOf, isGlacial } from '../../src/world/creatures/iceFauna'
@@ -227,6 +228,18 @@ it('a seal settles its chin between hitches and opens its eyes without a cut', (
 })
 
 describe('the Glacial cast belongs on Glacial', () => {
+  it('keeps the gathering place dry when a crack misses the centreline and there is no scenery callback', () => {
+    const { world, plan } = iceOf(373048)
+    const [x, z] = plan.files[0].home
+    const leads = leadPlanOf([x + 3, z, x + 3, z, .5], 0, world.size, world.ice)
+    const next = planIce({ ...world, leads })
+    expect(next.files.length).toBeGreaterThan(0)
+    const near = { x: 0, z: 0, hx: 0, hz: 0, edge: 0, open: 0 }
+    for (const f of next.files) {
+      expect(nearestLead(leads, f.home[0], f.home[1], f.members[f.members.length - 1].gap, near)).toBeNull()
+    }
+  })
+
   it('keeps the whole penguin file off a resident’s home between stops', () => {
     const { world, plan } = iceOf(373048)
     const file = plan.files[0]
