@@ -35,13 +35,21 @@ export function reefPaint(material: THREE.MeshStandardNodeMaterial) {
   const hue = vec3(...seaTint(LOOK_NAMES.indexOf('archipelago')))
   material.emissiveNode = Fn(() => {
     const p = uv(), cup = p.x.mul(-10).toVar()
+    // Measure a pixel on the continuous skin before wrapping the row or branching.
+    const skin = vec2(cup.mul(.065), p.y)
+    const dx = skin.dFdx().toVar(), dy = skin.dFdy().toVar()
     const light = vec3(0).toVar()
     If(nightVisNode.greaterThan(0).and(cup.greaterThan(.5)).and(cup.lessThan(5)), () => {
       const along = fract(cup.add(.5)).sub(.5).mul(.065)
       const strength = float(1).sub(smoothstep(1, 4.6, cup))
       // The outer cups are smaller. Fade from the centre with no flat core.
       const radius = strength.mul(.007).add(.006)
-      const dot = float(1).sub(smoothstep(0, radius, length(vec2(along, p.y))))
+      // Half brightness is at half the radius, so the diameter there is radius.
+      // Aim for 1.5 pixels on either axis until the next cup or the arm itself
+      // leaves no more room. Keep the dark gaps even on a foreshortened arm.
+      const pixel = dx.mul(dx).add(dy.mul(dy)).sqrt()
+      const axes = pixel.mul(1.5).max(vec2(radius)).min(vec2(.0325, .02))
+      const dot = float(1).sub(smoothstep(0, 1, length(vec2(along, p.y).div(axes))))
       const breath = bioSwell(float(.43), cup.mul(.15)).mul(.14).add(.18)
       light.assign(hue.mul(dot).mul(strength).mul(breath).mul(glow).mul(nightVisNode).mul(nightBloomNode))
     })
