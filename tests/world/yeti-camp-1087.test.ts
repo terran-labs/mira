@@ -10,6 +10,7 @@ import * as sky from '../../src/world/sky/dayCycle'
 import * as solar from '../../src/world/sky/hourWhere'
 import { LOOK_GLACIAL } from '../../src/world/terrain/glacialFields'
 import { YETI_CAMP_FAMILY } from '../../src/world/yetiCamp'
+import { onYetiGathering } from '../../src/world/yetiCamp/gathering'
 import * as fire from '../../src/world/yetiCamp/fire'
 import { createYetiSpeechCue } from '../../src/world/yetiCamp/language'
 import { onYetiPhrase, type YetiPhrase } from '../../src/world/yetiSpeech'
@@ -31,7 +32,7 @@ function scene() {
 
 // Stand in for the already mounted walkers. A culled family has no current pose.
 function residents(group: THREE.Group, plans: object) {
-  return { group, plans, shownSeconds: NaN, residents: { yeti: [] }, update() {}, dispose() {} } as unknown as GlacialResidentsHandle
+  return { group, plans, shownSeconds: NaN, gatheringState: 'present', residents: { yeti: [] }, update() {}, dispose() {} } as unknown as GlacialResidentsHandle
 }
 
 afterEach(() => { vi.restoreAllMocks() })
@@ -98,6 +99,59 @@ describe('Glacial camp and residents', () => {
     } finally {
       camp.dispose()
       off()
+    }
+  })
+
+  it('keeps seats visible between words but withdraws stale poses and keeps sunset quiet', () => {
+    const { ctx, game } = scene()
+    const hour = vi.spyOn(solar, 'hourWhere').mockReturnValue(20)
+    const pose = { ...hearth, moving: false }
+    const plan = { ...gathering, seats: [hearth] }
+    const family = residents(new THREE.Group(), { yeti: hearth, gathering: plan })
+    Object.assign(family, { shownSeconds: 10, residents: { yeti: [{ pose }] } })
+    const camp = YETI_CAMP_FAMILY.create(ctx, { glacial: family })
+    const seen: ({ active: boolean; moving: boolean } | undefined)[] = []
+    const off = onYetiGathering(frame => {
+      if (frame) expect(frame.plan).toBe(plan)
+      seen.push(frame && { active: frame.active, moving: frame.walkers[0].pose.moving })
+    })
+    try {
+      // The listener arrived after mount. There is no speaker.
+      expect(seen.at(-1)).toEqual({ active: true, moving: false })
+      pose.moving = true
+      camp.update(1)
+      expect(seen.at(-1)?.moving).toBe(true)
+      Object.assign(family, { gatheringState: 'sunset' })
+      camp.update(2)
+      expect(seen.at(-1)?.active).toBe(false)
+      Object.assign(family, { gatheringState: 'present' })
+      hour.mockReturnValue(12)
+      camp.update(3)
+      expect(seen.at(-1)?.active).toBe(false)
+      hour.mockReturnValue(20)
+      game.isPaused = true
+      camp.update(4)
+      expect(seen.at(-1)).toBeUndefined()
+      game.isPaused = false
+      camp.update(5)
+      expect(seen.at(-1)?.active).toBe(true)
+      Object.assign(family, { gatheringState: 'hidden' })
+      camp.update(6)
+      expect(seen.at(-1)).toBeUndefined()
+      Object.assign(family, { gatheringState: 'present' })
+      camp.update(7)
+      expect(seen.at(-1)?.active).toBe(true)
+      game.camera.position.y += size
+      camp.update(8)
+      expect(seen.at(-1)).toBeUndefined()
+      game.camera.position.y -= size
+      camp.update(9)
+      expect(seen.at(-1)?.active).toBe(true)
+      camp.dispose()
+      expect(seen.at(-1)).toBeUndefined()
+    } finally {
+      off()
+      camp.dispose()
     }
   })
 

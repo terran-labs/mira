@@ -172,6 +172,17 @@ describe('Signs at the fire', () => {
     expect(gatheringWeight(18)).toBeLessThan(gatheringWeight(21))
   })
 
+  it('keeps both hands warming when a verse leaves too little time to teach or greet', () => {
+    for (const [member, t] of [[0, .6], [3, 2.6]]) {
+      const silent = { ...exchange(t).speech, speaker: -1, voiceOpen: 0 }
+      const warming = cueFor(member, t, newYetiCue(), { ...context, speech: { ...silent, meaning: 'fire' } })
+      for (const meaning of ['visitor', 'welcome']) {
+        const speech = { ...silent, skipped: true, meaning }
+        expect(cueFor(member, t, newYetiCue(), { ...context, speech })).toEqual(warming)
+      }
+    }
+  })
+
   it('lets only the speaker open their mouth and the child repeat the open arc and inward stroke', () => {
     for (const [member, start, duration] of [[0, -.22, 2.32], [3, 1.88, 2]]) {
       const trace = (fraction: number) => {

@@ -1,5 +1,6 @@
 import type { YetiCue, YetiHandGoal, YetiContext } from '../../creatures/glacialFauna/yetiLife'
 import { hash2 } from '../../terrain/noise'
+import { LOOK_UP, WATCH_BEFORE_REPLY, WATCH_DURATION } from '../language/timing'
 
 const { sin, cos } = Math
 const clamp = (t: number) => Math.min(1, Math.max(0, t))
@@ -109,13 +110,13 @@ export function gestures(index: number, seconds: number, out: YetiCue, context: 
   const start = 4 + 6 * hash2(cycle, 3, gathering.seed) / 4294967296
   const elapsed = speech ? -speech.untilCall : beat - start
   const delay = speech ? speech.replyDelay : 2.3
-  const lesson = !speech || speech.meaning === 'visitor'
+  const lesson = !speech || (!speech.skipped && speech.meaning === 'visitor')
   const teacher = index === 0, child = index === 3
   const teaching = lesson && teacher ? sign(out.right, (elapsed + .22) / (delay + .32), false) : 0
   const reply = lesson && child ? sign(out.right, (elapsed - delay + .12) / 2, true) : 0
-  const watch = !lesson ? 0 : child ? -hold(elapsed + .35, delay + .35, .32)
-    : teacher ? hold(elapsed - delay + .33, 2.6, .45) : 0
-  const hello = speech ? (speech.meaning === 'welcome' && teacher ? hold(elapsed + .16, 2.1, .48) : 0)
+  const watch = !lesson ? 0 : child ? -hold(elapsed + LOOK_UP, delay + LOOK_UP, .32)
+    : teacher ? hold(elapsed - delay + WATCH_BEFORE_REPLY, WATCH_DURATION, .45) : 0
+  const hello = speech ? (!speech.skipped && speech.meaning === 'welcome' && teacher ? hold(elapsed + .16, 2.1, .48) : 0)
     : teacher ? hold(beat - 18, 2.6, .6) : 0
   if (hello) welcome(out.left, hello)
   const praise = lesson && teacher ? hold(elapsed - delay - 1.4, .82, .4) : 0
