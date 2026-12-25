@@ -28,7 +28,7 @@ import { mainCheckout, option, run, writeWhole } from './lib/lost-work.mjs'
 import { contents, gone as goneList, GROUPS, guardsOf, isArchive, lasting, letGo, onGitHub, openNow, proofs, refuse, ROOTS, shelf, walk, writeDown } from './lib/proof.mjs'
 
 const SMALL = 100 * 1024 // a smaller file on Nexus is only found inside an archive that `there` names
-const INSTALLED = ['.bin', '.package-lock.json'], CACHES = ['.vitest-cache', '.vite', '.cache'] // what npm writes; what is written again when it is missing
+const INSTALLED = ['.bin', '.package-lock.json'], CACHES = ['.vitest-cache', '.vite'] // what npm writes; what is written again when it is missing (.cache is not: lanes keep their own work there)
 const gb = (bytes) => `${(bytes / 1e9).toFixed(3)} GB`, total = (l) => l.reduce((n, f) => n + f.size, 0)
 
 /** The same guards without the one worktree that may go itself. */
