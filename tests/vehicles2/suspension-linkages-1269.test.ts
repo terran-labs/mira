@@ -44,7 +44,7 @@ import { sherpa } from '../../src/vehicles/tank/shipped'
 import { NextJet } from '../../src/vehicles/jetgen/NextJet'
 import { SHIPPED_JET } from '../../src/vehicles/jetgen/shipped'
 import { GameHover } from '../../src/vehicles/hover/GameHover'
-import { LOWWING } from '../../src/vehicles/hover/lowwing'
+import { LOWWING_SPEC } from '../../src/vehicles/hover/lowwing'
 
 const TOL = 0.002 // 2 mm geometric endpoint tolerance
 
@@ -420,7 +420,7 @@ describe('Fleet-wide suspension linkages and undercarriage geometry invariants (
     })
 
     it('keeps Hovercraft lift ports symmetric and attached to the Lowwing belly', () => {
-      const hover = new GameHover(LOWWING)
+      const hover = new GameHover(LOWWING_SPEC)
       try {
         expect(hover.liftPorts).toHaveLength(4)
         for (const port of hover.liftPorts) {
