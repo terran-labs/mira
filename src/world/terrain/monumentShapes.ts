@@ -1361,9 +1361,10 @@ const keystoneSpan: Design = (b, C, ground, seed, R) => {
     b.sweep(socket, socketProf, () => ({ c: mixc(C.body, C.paving, 0.4), gloss: 0.1, course: 1 }), { capEnd: true })
     // The socket is wider than the pier's colliders: solid where it is drawn (#484).
     b.hulls(socket, socketProf, -Infinity)
-    const finH = d.f(2.6, 4.4), finX = side * (x0 - (x0 - xk) * share * 0.55)
+    // It grows out of the pier's leaning stretch, 0.55 of the way up it: begun level with the pier's head it hung in the air.
+    const finH = d.f(2.6, 4.4), finX = side * (x0 - (x0 - xk) * share * 0.55), finFoot = knee + (top * 0.8 - knee) * 0.55
     const finial = [
-      level(finX, top - 0.6, 0, ha * 0.62, hb * 0.58),
+      level(finX, finFoot, 0, ha * 0.62, hb * 0.58),
       level(finX, top + finH, 0, 0.16, 0.22),
     ]
     const finialProf = bar(1, 1, 0.24, 0.07)
