@@ -70,6 +70,11 @@ export function installShots() {
     if (hit) { seen.over = hit.timeOfImpact - vehicle.restHeight(); seen.on = shots.nameOf(hit.collider) }
     return seen
   }
+  /** All that a drive starts from: where the vehicle's body is and how it moves. */
+  shots.stand = vehicle => {
+    const list = v => [v.x, v.y, v.z, ...('w' in v ? [v.w] : [])], { body } = vehicle
+    return { at: list(body.translation()), turn: list(body.rotation()), going: list(body.linvel()), spin: list(body.angvel()) }
+  }
   /**
    * The camera against a vehicle: degrees round it from straight behind, degrees up, metres away. `arm`
    * is the share of its full arm in use and `rock` what its look-ahead for rock leaves of that.
@@ -79,6 +84,16 @@ export function installShots() {
     const lens = ahead(game.camera.quaternion), nose = ahead(vehicle.object.quaternion), deg = 180 / Math.PI
     const turn = Math.atan2(-lens[0], -lens[2]) - Math.atan2(-nose[0], -nose[2])
     return { round: Math.atan2(Math.sin(turn), Math.cos(turn)) * deg, up: Math.asin(Math.max(-1, Math.min(1, lens[1]))) * deg, away: game.camera.position.distanceTo(vehicle.object.position), arm: mira.camera.arm, rock: mira.camera.rockTrace?.[0] ?? null }
+  }
+  let sun = null
+  /** The sun or moon on a vehicle, as it comes to the screen: how much of it, degrees round from its nose and degrees up. And the exposure. */
+  shots.lit = vehicle => {
+    if (!sun?.parent) { sun = null; game.scene.traverse(o => { if (!sun && o.isDirectionalLight && o.castShadow) sun = o }) }
+    const live = window.__miraTerminator, exposure = game.renderer.toneMappingExposure
+    if (!sun || !live?.camLight) return null
+    const [r, g, b] = live.on ? live.camLight : sun.color.toArray(), { x, y, z } = sun.position, q = vehicle.object.quaternion, deg = 180 / Math.PI
+    const turn = Math.atan2(x, z) - Math.atan2(-2 * (q.x * q.z + q.w * q.y), -(1 - 2 * (q.x * q.x + q.y * q.y)))
+    return { much: (0.2126 * r + 0.7152 * g + 0.0722 * b) * exposure, round: Math.atan2(Math.sin(turn), Math.cos(turn)) * deg, up: Math.asin(y / (Math.hypot(x, y, z) || 1)) * deg, exposure }
   }
   game.drawPresentedWorld = function (...args) {
     const drawn = draw.apply(this, args)
@@ -193,11 +208,11 @@ export function recordCrossing({ approach, on, dissolve, look = null }) {
     if (mira.player !== car) note('moved', 'it is another vehicle now')
     if (r.phase === 'held') for (const [name, come] of Object.entries(waits)) r.waits[name] = come() ? r.waits[name] ?? at : null
     if (r.phase === 'in' && held) { r.phase = 'held'; r.crossedAt = at; r.clockIn = shots.clockOff() }
-    else if (r.phase === 'held' && onward) { r.phase = 'on'; r.leftAt = at; r.clockOut = shots.clockOff() }
+    else if (r.phase === 'held' && onward) { r.phase = 'on'; r.leftAt = at; r.clockOut = shots.clockOff(); r.stood = shots.stand(car) }
     else if (r.phase === 'held' && !held) { r.phase = 'over'; r.endedAt = at }
     else if (r.phase === 'on' && !onward) { r.phase = 'shown'; r.shownAt = at }
     if ((r.phase === 'on' || r.phase === 'shown') && held) note('held again', 'another crossing began')
-    const sample = { at, phase: r.phase, ...shots.look(mira.player), ...shots.lens(mira.player) }
+    const sample = { at, phase: r.phase, ...shots.look(mira.player), ...shots.lens(mira.player), lit: shots.lit(mira.player) }
     if (r.samples.length < 6000) r.samples.push(sample)
 
     if (r.phase === 'in') {
@@ -216,7 +231,7 @@ export function recordCrossing({ approach, on, dissolve, look = null }) {
       if (sample.buried > 0.5) note('fell', 'it is under the ground the picture shows', `${sample.buried.toFixed(1)} m`)
       const mark = shots.due(on, at - r.leftAt)
       if (mark !== null) {
-        shots.take(`on-${mark.toFixed(1)}s`, sample)
+        shots.take(`on-${mark.toFixed(Number.isInteger(Math.round(mark * 100) / 10) ? 1 : 2)}s`, sample)
         // Longer behind the picture than that: one every two seconds.
         if (!on.length) on.push(mark + 2)
       }
@@ -227,6 +242,40 @@ export function recordCrossing({ approach, on, dissolve, look = null }) {
     }
     if (r.driving && r.phase !== 'in') window.__archTick('away')
     r.done = (r.phase === 'shown' && at - r.shownAt > 2500) || (r.phase === 'over' && at - r.endedAt > 1000)
+  })
+}
+
+/**
+ * Runs in the driver's page once the real world is on show: the first of the drive behind the picture made again over the real
+ * deck, for a still of it from the place of the picture `like`. The test puts the vehicle back where it was let go, with the
+ * speed it had, and its camera with it, and drives as before; `name` is taken as far past the plane as `like` was.
+ * What went wrong, or null.
+ */
+export async function driveOffAgain({ like, name, limit }) {
+  const { mira } = window, { game, worldArch } = mira, shots = window.__archShots, car = mira.player, lens = game.camera
+  const from = window.__archOn.stood, there = shots.pictures.find(p => p.name === like)?.about
+  if (!from || !there) return `there is no ${like} to take again`
+  const site = worldArch.standing
+  if (!site) return 'the arch it came out of is gone'
+  const Matrix = lens.matrixWorld.constructor, Vector = lens.position.constructor, Turn = lens.quaternion.constructor
+  const pose = ({ at, turn }) => new Matrix().compose(new Vector(...at), new Turn(...turn).normalize(), new Vector(1, 1, 1))
+  const turn = pose(from).multiply(pose(shots.stand(car)).invert())
+  car.carryPose(turn)
+  const [x, y, z] = from.going, [a, b, c] = from.spin, { p, n } = site.pose, side = Math.sign(there.front) || -1
+  car.body.setLinvel({ x, y, z }, true)
+  car.body.setAngvel({ x: a, y: b, z: c }, true)
+  mira.camera.carry(turn, { p, n: n.map(v => v * side) })
+  game.invalidatePostHistory()
+  return new Promise(resolve => {
+    const by = performance.now() + limit
+    const over = why => { game.input.external.y = 0; shots.after.splice(shots.after.indexOf(run), 1); resolve(why) }
+    const run = () => {
+      const sample = { at: performance.now(), ...shots.look(car), ...shots.lens(car) }
+      if (Math.abs(sample.front) >= Math.abs(there.front)) { shots.take(name, sample); over(null); return }
+      if (sample.at > by) { over(`it came ${Math.abs(sample.front).toFixed(1)} m past the plane in ${limit / 1000} s, and ${like} was ${Math.abs(there.front).toFixed(1)} m past it`); return }
+      window.__archTick('away')
+    }
+    shots.after.push(run)
   })
 }
 
@@ -388,6 +437,25 @@ function cameraVerdict(r) {
   return { lines, failures }
 }
 
+/** The light on the car, from half a second before the plane to a second after it was let go. For the eye to judge with the stills: none of it is a failure. */
+function lightLines(r) {
+  const seen = r.samples.filter(s => s.lit), before = seen.filter(s => s.phase === 'in').at(-1), out = seen.filter(s => s.at >= r.leftAt)
+  if (!before || !out.length) return ['ON light on the car: not seen on both sides of the crossing']
+  const told = ({ lit }) => `${lit.much.toFixed(3)} from ${lit.round.toFixed(0)} degrees round and ${lit.up.toFixed(0)} up, exposure ${lit.exposure.toFixed(3)}`
+  const later = out.filter(s => s.at - r.leftAt <= 1000).at(-1), run = seen.filter(s => s.at >= before.at - 500 && s.at <= later.at)
+  const way = l => { const a = l.round * Math.PI / 180, u = l.up * Math.PI / 180; return [Math.sin(a) * Math.cos(u), Math.sin(u), Math.cos(a) * Math.cos(u)] }
+  const steps = run.slice(1).map((s, i) => {
+    const a = run[i].lit, b = s.lit, [p, q] = [way(a), way(b)]
+    return { at: s.at, by: Math.abs(b.much - a.much), turned: Math.acos(Math.max(-1, Math.min(1, p[0] * q[0] + p[1] * q[1] + p[2] * q[2]))) * 180 / Math.PI }
+  })
+  const when = at => (at < r.leftAt ? `${ms(r.leftAt - at)} before it was let go` : `${ms(at - r.leftAt)} after`), most = key => steps.reduce((a, b) => (b[key] > a[key] ? b : a), steps[0])
+  const whole = Math.abs(later.lit.much - before.lit.much), much = most('by'), turned = most('turned')
+  return [
+    `ON light on the car at the plane: ${told(before)}; let go: ${told(out[0])}; ${ms(later.at - r.leftAt)} later: ${told(later)}`,
+    `ON light on the car, the most between two draws: ${much.by.toFixed(3)} of ${whole.toFixed(3)} in all, ${when(much.at)}; turned ${turned.turned.toFixed(1)} degrees, ${when(turned.at)}`,
+  ]
+}
+
 /** What the drive came to: the lines to print, and what makes it a failure. `during` and `after` are frame lengths, null in a film. */
 export function driveOnVerdict({ record: r, hold, during, after }) {
   const lines = [], failures = [], since = at => ms(at - hold.startedAt)
@@ -414,7 +482,7 @@ export function driveOnVerdict({ record: r, hold, during, after }) {
   const wet = r.samples.filter(s => s.liquid && s.at >= r.leftAt), deepest = Math.max(0, ...wet.map(s => s.liquid.deep))
   const told = e => `${places[e.kind]}: ${e.kind === 'stopped' ? `against ${e.what}` : e.what}${e.detail ? ` (${e.detail})` : ''}, ${ms(e.at - r.leftAt)} after it was let go${e.phase === 'shown' ? ', the world on show' : ''}${e.kind === 'liquid' ? `, at most ${deepest.toFixed(1)} m deep` : e.times > 1 ? `, ${e.times} times` : ''}`
   const camera = cameraVerdict(r)
-  lines.push(...camera.lines)
+  lines.push(...camera.lines, ...lightLines(r))
   failures.push(...camera.failures)
   const again = r.events.filter(e => ['moved', 'jumped', 'held again'].includes(e.kind))
   lines.push(`ON put back or held again: ${again.length || hold.drove?.replaced ? 'YES, below' : 'never'}`)
