@@ -35,7 +35,7 @@ const forms = [
   study(1.52, 1.99, 1.04, { tall: 1.01, girth: .863, head: .866, eye: .79, arm: 1.31, shag: .095,
     stoop: .84, grey: 0, forest: { waist: 1.21, brow: .036, drop: .064 } }),
   study(1.46, 1.87, 1.04, { tall: 1.366, girth: 1.016, head: .915, eye: .79, arm: 1.604, shag: .104,
-    stoop: .84, grey: 0, forest: { waist: 1.19, brow: .035, drop: .07 } }),
+    stoop: .84, grey: 0, forest: { waist: 1.19, brow: .035, drop: .07, longReach: true } }),
 ]
 export type BigfootStudy = 0 | 1 | 2
 /** The stand and forest use the same build unless comparing the three studies. */

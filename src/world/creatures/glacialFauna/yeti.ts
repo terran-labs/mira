@@ -54,8 +54,8 @@ export interface BipedBuild {
   arm: number; shag: number
   /** How far it carries its head forward and down, and how grey its face fur has gone, 0 to 1. */
   stoop: number; grey: number
-  /** Alpine adults carry less around the waist and more over the brow. */
-  forest?: { waist: number; brow: number; drop: number }
+  /** The Alpine builds carry more around the waist and over the brow. */
+  forest?: { waist: number; brow: number; drop: number; longReach?: boolean }
 }
 
 const BUILDS: Readonly<Record<YetiAge | 'baby', BipedBuild>> = {
@@ -274,7 +274,7 @@ function sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: BipedPalette, build: B
   const pack = ctx.carries ? makePack(b, g, ctx.mobile, detail) : undefined
   const fit = {
     pack, detail, arm, chest: flank.bones.indexOf(b.chest), width: ctx.lockWidth ?? 1, length: build.shag * 1.94, shoulder: y(2.08),
-    wrist: origin(b.arms[0].foot).y, head: origin(b.skull), size, girth: g, forest: !!forest,
+    wrist: origin(b.arms[0].foot).y, head: origin(b.skull), size, girth: g, forest: !!forest, longReach: forest?.longReach,
   }
   const groom = ctx.shorn ? undefined : combYeti(ctx, fit)
   skin.finish(true, (surface, level) => {
