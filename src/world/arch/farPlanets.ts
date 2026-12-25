@@ -19,7 +19,7 @@
  */
 import * as THREE from 'three/webgpu'
 import { Break, If, Loop, abs, dFdx, dFdy, dot, float, int, max, mix, renderGroup, select, smoothstep, sqrt, texture, uniform, uniformArray, vec3, vec4 } from 'three/tsl'
-import { lobbyCelestial, skyAtmoOptics } from '../../../shared/previewParams'
+import { lobbyCelestial, skyAtmoOptics, skyNeighbourWorlds } from '../../../shared/previewParams'
 import { tileSize } from '../../../shared/protocol'
 import { callCelestialBodyDisc, celestialAtlasUvFn } from '../sky/AlienSkyMesh'
 import { lunarAureoleNode } from '../sky/atmoOptics'
@@ -56,10 +56,10 @@ const CLOCK_APART = 0.25
 const HOURS = 12 / Math.PI, DEGREES = 180 / Math.PI
 
 /** What of a world decides where its planets stand. */
-interface Place { dest: ArchDestination; recipe: ReturnType<typeof archWorldRecipe>; size: number; scale: number; tilt: number; azimuth: number; on: boolean }
+interface Place { dest: ArchDestination; recipe: ReturnType<typeof archWorldRecipe>; size: number; scale: number; tilt: number; azimuth: number; on: boolean; neighbours: boolean }
 function placeOf(dest: ArchDestination): Place {
   const recipe = archWorldRecipe(dest), of = (def: { id: string; default: unknown }): number => Number(recipe.values[def.id] ?? def.default)
-  return { dest, recipe, size: tileSize(archWorldSettings(dest).planetSize), scale: of(sunSpatialScale.def), tilt: of(sunTilt.def), azimuth: of(sunAzimuth.def), on: of(lobbyCelestial.def) > 0 }
+  return { dest, recipe, size: tileSize(archWorldSettings(dest).planetSize), scale: of(sunSpatialScale.def), tilt: of(sunTilt.def), azimuth: of(sunAzimuth.def), on: of(lobbyCelestial.def) > 0, neighbours: of(skyNeighbourWorlds.def) > 0 }
 }
 
 /** In the maps' place while none are drawn: one texel, read as the maps are, for that decides the shader. A phone up to High never holds more. */
@@ -115,7 +115,7 @@ export class FarPlanets {
    */
   set(dest: ArchDestination, sun: ArrayLike<number>, site: readonly [number, number], eye: THREE.Vector3, radius: number, sights: readonly FarSight[], held = false, now = dayNow()): void {
     if (this.place?.dest !== dest) { this.place = placeOf(dest); this.told.hour = this.hour = NaN }
-    const { recipe, size, scale, tilt, azimuth, on } = this.place, { here, there, toward, ray, shown } = this
+    const { recipe, size, scale, tilt, azimuth, on, neighbours } = this.place, { here, there, toward, ray, shown } = this
     solarCoordinates(site[0], site[1], size, scale, tilt, here)
     solarCoordinates(eye.x, eye.z, size, scale, tilt, there)
     toward[0] = sun[0]; toward[1] = sun[1]; toward[2] = sun[2]
@@ -126,7 +126,7 @@ export class FarPlanets {
     starFrame((h, declination, out) => sunDirection(h, latitude, azimuth, out, declination), hour, this.stars)
     if (!on) { sunDirection(hour, latitude, azimuth, this.sun); this.none(); return }
     // The time the sky over the player is drawn for: after a pause that one is still catching up.
-    this.bodies = surfaceSky(recipe.id, Number.isFinite(skyClock.now) ? skyClock.now : now, hour, latitude, azimuth, this.sun, there.longitude)
+    this.bodies = surfaceSky(recipe.id, Number.isFinite(skyClock.now) ? skyClock.now : now, hour, latitude, azimuth, this.sun, there.longitude, neighbours)
     // From here on as Environment.ts and the sky's shader have it.
     const horizon = -limbSine(Math.min(radius, FLAT_WORLD_RADIUS), Math.max(eye.y, ATMO_MIN_ALTITUDE)), high = this.sun[1], atmo = farAtmo(recipe)
     const byDay = Math.min(1, Math.max(0, (high + 0.1) / 0.45)), glow = atmo && skyAtmoOptics.value > 0 ? Math.max(nightAmount(high), Math.min(1, twilightAmount(high) * 0.55)) : 0

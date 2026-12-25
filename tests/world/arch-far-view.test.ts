@@ -578,6 +578,21 @@ describe('world arch far sun, stars and planets', () => {
     expect(framed).toBeGreaterThan(0)
   })
 
+  // Alpine's sky has its own moon alone and every other world's its neighbours too: read off the wrong one, they come into the sky, or leave it, at the crossing.
+  it("has the next world's planets and not those of the world it is seen from", () => {
+    for (const [from, to] of [['alpine', 'moon'], ['alpine', 'desert'], ['ice', 'alpine']]) {
+      const { dest, view, camera, inside: { planets, farEye }, real } = onto(to)
+      applyPlanet(from, 7, { source: 'preset', fresh: true })
+      view.setSun(archSun(dest, archHour(dest, clock), site.pose.p))
+      camera.position.set(0, 3, 9); camera.updateMatrixWorld()
+      for (let i = 0; i < 100; i++) view.update(camera, pose, 0.016)
+      const shown = planets.bodies.map(b => b.id)
+      applyPlanet(to, 7, { source: 'preset', fresh: true })
+      expect(shown, `${to} from ${from}`).toEqual(real(farEye, clock).bodies.map(b => b.id))
+      view.dispose()
+    }
+  })
+
   // The arch looks at that world's sun four times a second, in which a planet moves more than a pixel.
   it('moves them as the sky moves, and not in ticks, between two looks at the sun', () => {
     const { dest, view, camera, inside: { planets, farEye, uOpenSun, uSun, uKey, uHill }, real } = onto('ice')
