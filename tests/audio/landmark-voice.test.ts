@@ -3,7 +3,7 @@
 // landmark heard with world.monumentEffect at 0 or in the lobby.
 import { describe, expect, it } from 'vitest'
 import { LANDMARK_MODES, landmarkChord, landmarkChorusMix, landmarkMix, scheduleSanctuaryThunder } from '../../src/audio/landmarkVoice'
-import { GATHER_ENTER, GATHER_LEAVE, chorusLight, countGathered, landmarkResonance, stepChorus, stepResonance, type GatherPerson, type LandmarkResonance } from '../../src/world/terrain/landmarkResonance'
+import { GATHER_FULL, GATHER_NONE, chorusLight, countGathered, landmarkResonance, stepChorus, stepResonance, type GatherPerson, type LandmarkResonance } from '../../src/world/terrain/landmarkResonance'
 
 const right = { x: 1, y: 0, z: 0 }
 const state = (over: Partial<LandmarkResonance> = {}): LandmarkResonance =>
@@ -62,22 +62,21 @@ describe('landmark voice', () => {
 })
 
 // The chorus at the landmark (#939). Bugs these catch: two players at the same landmark hearing
-// different chords; a voice flickering for someone parked on the ring's edge; a non-finite gain
+// different chords; a voice stepping in or out as someone crosses the ring's edge; a non-finite gain
 // stopping the frame's audio; and the landmark changing for a room that has the chorus off.
 describe('landmark chorus', () => {
   const R = 15
   const at = (id: number, x: number, z = 0, y = 4): GatherPerson => ({ id, x, y, z })
-  /** A client: its own memory of who is inside, and its own smoothed state. */
+  /** A client: its own smoothed state. */
   const client = () => {
     const s = state({ swell: 0, gathered: 0, chorus: 1 })
-    const inside = new Map<number, boolean>()
-    return { s, step: (people: GatherPerson[], size = 0, dt = 1 / 60) => { stepChorus(s, dt, countGathered(s, people, size, inside)); return s.gathered } }
+    return { s, step: (people: GatherPerson[], size = 0, dt = 1 / 60) => { stepChorus(s, dt, countGathered(s, people, size)); return s.gathered } }
   }
   const voicing = (s: LandmarkResonance) => ({ ...landmarkChorusMix(s, 0.1, 0.1, 1) })
 
   it('gives every client the same count and voicing from the same positions', () => {
     const SIZE = 4096
-    const people = [at(1, 3), at(2, -20, 10), at(7, 0, R * GATHER_ENTER - 1), at(9, 400), at(4, 12, -12, 9)]
+    const people = [at(1, 3), at(2, -20, 10), at(7, 0, R * GATHER_FULL - 5), at(9, 400), at(4, 12, -12, 9)]
     // The second client lists the same people in another order, a world's width away.
     const shifted = [...people].reverse().map(p => at(p.id, p.x + SIZE, p.z - SIZE, p.y))
     const a = client(), b = client()
@@ -93,33 +92,41 @@ describe('landmark chorus', () => {
     expect(voicing(a.s).overtone).toBe(0)
   })
 
-  it('keeps a person parked on the ring edge counted without flicker', () => {
-    const c = client()
-    const edge = R * GATHER_ENTER, band = R * (GATHER_LEAVE - GATHER_ENTER)
-    expect(c.step([at(1, 0), at(2, edge + 0.5 * band)])).toBe(1)
-    expect(c.step([at(1, 0), at(2, edge - 0.01)])).toBe(2)
-    // Rocking across the edge they came in by, anywhere short of the leave edge.
-    for (let i = 0; i < 400; i++) expect(c.step([at(1, 0), at(2, edge + (i % 2 ? 0.9 : -0.9) * band * Math.sin(i))])).toBe(2)
-    expect(c.step([at(1, 0), at(2, R * GATHER_LEAVE + 0.01)])).toBe(1)
-    // Someone who left the room is forgotten, not held open.
-    expect(c.step([at(1, 0), at(2, 0)])).toBe(2)
-    expect(c.step([at(1, 0)])).toBe(1)
+  it('sounds the same to somebody who joins later, wherever the others are parked', () => {
+    // One person is in the courtyard, another drove in and backed out to the edge of the ring.
+    const early = client(), edge = R * (GATHER_FULL + GATHER_NONE) / 2
+    for (let i = 0; i < 600; i++) early.step([at(1, 0), at(2, 5)])
+    for (let i = 0; i < 1200; i++) early.step([at(1, 0), at(2, edge)])
+    const late = client()
+    for (let i = 0; i < 1200; i++) late.step([at(1, 0), at(2, edge)])
+    expect(late.s.gathered).toBe(early.s.gathered)
+    expect(late.s.chorus).toBeCloseTo(early.s.chorus, 2)
+  })
+
+  it('lets a person out across the edge without a step, and forgets one who left the room', () => {
+    const count = (d: number) => countGathered(state(), [at(1, 0), at(2, d)], 0)
+    expect(count(0)).toBe(2)
+    expect(count(R * GATHER_NONE + 1)).toBe(1)
+    for (let d = R * GATHER_FULL - 2; d < R * GATHER_NONE + 2; d += 0.05) {
+      const lost = count(d) - count(d + 0.05)
+      expect(lost > -1e-9 && lost < 0.05, `${d} m: ${lost}`).toBe(true)
+    }
+    expect(countGathered(state(), [at(1, 0)], 0)).toBe(1)
   })
 
   it('stays finite whatever the positions, frame times and state', () => {
     const odd = [0, 1e-9, 30, 1e6, Infinity, -Infinity, NaN]
-    const inside = new Map<number, boolean>()
     for (const v of odd) for (const w of odd) {
       const s = state({ x: v, radius: w, chorus: w, effect: v })
-      const n = countGathered(s, [at(1, w, v, w), at(2, v, w, v), at(NaN, 0)], v, inside)
-      expect(Number.isInteger(n) && n >= 0).toBe(true)
+      const n = countGathered(s, [at(1, w, v, w), at(2, v, w, v), at(NaN, 0)], v)
+      expect(n >= 0 && n <= 3).toBe(true)
       stepChorus(s, w, v)
-      expect(s.chorus >= 1 && s.chorus <= 4 && Number.isInteger(s.gathered)).toBe(true)
+      expect(s.chorus >= 1 && s.chorus <= 4 && Number.isFinite(s.gathered)).toBe(true)
       expect(Number.isFinite(chorusLight(w))).toBe(true)
       for (const u of odd) expect(finite({ ...landmarkChorusMix(state({ chorus: u }), v, w, u) })).toBe(true)
     }
     // A person with no real position is nobody, not somebody standing in the core.
-    expect(countGathered(state(), [at(1, NaN), at(2, 0, 0, Infinity)], 4096, new Map())).toBe(0)
+    expect(countGathered(state(), [at(1, NaN), at(2, 0, 0, Infinity)], 4096)).toBe(0)
   })
 
   it('changes nothing with the chorus off or one person, and adds only light in a vacuum', () => {
@@ -146,10 +153,13 @@ describe('landmark chorus', () => {
     expect(s.chorus).toBe(1)
   })
 
-  it('never adds more under the sanctuary pillar than it adds without it', () => {
+  it('keeps four people and the sanctuary pillar no louder than the louder of the two alone', () => {
     const s = state({ gathered: 4, chorus: 4 })
     const sum = (m: { two: number; three: number; overtone: number }) => m.two + m.three + m.overtone
-    const plain = sum(landmarkChorusMix(s, 0.1, 0.1, 1))
-    for (const strength of [0, 0.1, 0.5, 1, 3]) expect(sum(landmarkChorusMix(s, 0.1, 0.1 * (1 + strength), 1))).toBeLessThanOrEqual(plain)
+    const crowd = 0.1 + sum(landmarkChorusMix(s, 0.1, 0.1, 1))
+    for (const strength of [0, 0.1, 0.5, 1, 3]) {
+      const pillar = 0.1 * (1 + strength)
+      expect(pillar + sum(landmarkChorusMix(s, 0.1, pillar, 1))).toBeLessThanOrEqual(Math.max(pillar, crowd) + 1e-9)
+    }
   })
 })

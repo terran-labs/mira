@@ -39,7 +39,7 @@ export interface LandmarkResonance {
   clock: number
   /** `world.monumentEffect`, 0..2. 0 silences the voice and stills the answer. */
   effect: number
-  /** People inside the gather ring right now, a whole number. 0 with `world.landmarkChorus` off. */
+  /** People gathered here right now; one near the ring's outer edge counts in part. 0 with `world.landmarkChorus` off. */
   gathered: number
   /** The chorus, 1..4, smoothed: 1 is today's solo chord, each whole step above it one more voice. */
   chorus: number
@@ -82,10 +82,10 @@ export function resonanceDrive(distance: number, speed: number, radius: number):
   return near * near * (0.25 + 0.75 * pace)
 }
 
-/** The gather ring, in clearing radii: the edge `resonanceDrive` already answers from. */
-export const GATHER_ENTER = 2.6
-/** A person inside stays counted out to here, so one parked on the edge does not flicker. */
-export const GATHER_LEAVE = 3
+/** The gather ring, in clearing radii: the edge `resonanceDrive` already answers from. Inside it a person counts whole. */
+export const GATHER_FULL = 2.6
+/** Beyond the ring a person's share eases away, to nothing here, so somebody on the edge is never a step in the sound. */
+export const GATHER_NONE = 3
 /** Voices the chorus can reach. A fifth to twelfth person adds nothing louder. */
 export const CHORUS_MAX = 4
 /** Seconds (time constants) the chorus takes to rise to a new arrival and to let one go. */
@@ -98,35 +98,27 @@ const CHORUS_LIGHT_STEP = 0.2
 export interface GatherPerson { id: number; x: number; y: number; z: number }
 
 /**
- * How many of `people` are gathered at the landmark, and who: `inside` remembers the ids counted
- * last time, which is what gives the ring its leave band. A pure function of the positions and
- * that memory, so every client with the same positions gets the same count. `worldSize` wraps a
- * landmark near the map seam (0 for a world that does not wrap). Allocates only when somebody
- * crosses the ring.
+ * How many of `people` are gathered at the landmark: each counts 1 inside the ring and less across
+ * its edge. It depends on where they are now and on nothing before, so somebody who has just joined
+ * the room hears what everybody else hears. `worldSize` wraps a landmark near the map seam (0 for a
+ * world that does not wrap).
  */
-export function countGathered(
-  s: LandmarkResonance,
-  people: readonly GatherPerson[],
-  worldSize: number,
-  inside: Map<number, boolean>,
-): number {
-  if (!s.active || !Number.isFinite(s.x) || !Number.isFinite(s.y) || !Number.isFinite(s.z)) { inside.clear(); return 0 }
+export function countGathered(s: LandmarkResonance, people: readonly GatherPerson[], worldSize: number): number {
+  if (!s.active || !Number.isFinite(s.x) || !Number.isFinite(s.y) || !Number.isFinite(s.z)) return 0
   const rRaw = finite(s.radius, 15)
   const r = rRaw > 4 ? rRaw : 4
-  const enter = r * GATHER_ENTER, leave = r * GATHER_LEAVE
-  // Anyone remembered but not seen this time has left the room.
-  for (const id of inside.keys()) inside.set(id, false)
+  const full = r * GATHER_FULL, none = r * GATHER_NONE
+  let count = 0
   for (let i = 0; i < people.length; i++) {
     const p = people[i]
     if (!Number.isFinite(p.x) || !Number.isFinite(p.y) || !Number.isFinite(p.z)) continue
     const dx = (worldSize > 0 ? nearestImage(p.x, s.x, worldSize) : p.x) - s.x
     const dz = (worldSize > 0 ? nearestImage(p.z, s.z, worldSize) : p.z) - s.z
     const dy = p.y - s.y
-    const edge = inside.has(p.id) ? leave : enter
-    if (dx * dx + dy * dy + dz * dz < edge * edge) inside.set(p.id, true)
+    // Written from the far edge in, so a distance that is not a number is nobody.
+    count += smoothstep(none, full, Math.sqrt(dx * dx + dy * dy + dz * dz))
   }
-  for (const [id, seen] of inside) if (!seen) inside.delete(id)
-  return inside.size
+  return count
 }
 
 /**
@@ -136,7 +128,7 @@ export function countGathered(
 export function stepChorus(s: LandmarkResonance, dt: number, gathered: number): void {
   const rawStep = finite(dt)
   const step = rawStep < 0 ? 0 : rawStep > 0.25 ? 0.25 : rawStep
-  const n = Math.floor(finite(gathered))
+  const n = finite(gathered)
   s.gathered = n > 0 ? n : 0
   const want = s.active && s.effect > 0 ? Math.max(1, Math.min(CHORUS_MAX, s.gathered)) : 1
   const now = finite(s.chorus, 1)

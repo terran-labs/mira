@@ -659,8 +659,6 @@ export class Monument implements System {
   private warmRevision = 0
   private disposed = false
   private placement: MonumentPlacement | null = null
-  /** Who is counted at the landmark, for the gather ring's leave band (landmarkResonance.ts). */
-  private readonly gathered = new Map<number, boolean>()
   private mainColliderSpecs: MonumentCollider[] = []
   private mainYaw = 0
   private colliders: PlacedCollider[] = []
@@ -1128,7 +1126,6 @@ export class Monument implements System {
     landmarkResonance.swell = 0
     landmarkResonance.gathered = 0
     landmarkResonance.chorus = 1
-    this.gathered.clear()
     this.lastPlaceX = NaN
   }
 
@@ -1889,8 +1886,7 @@ export class Monument implements System {
     // The chorus (#939): count the people gathered here, the same on every client, from each
     // person's vehicle and not this camera. Off, the count is 0 and the chorus rests on 1.
     const chorusOn = landmarkChorus.value > 0 && eff > 0
-    if (!chorusOn && this.gathered.size) this.gathered.clear()
-    stepChorus(r, dt, chorusOn ? countGathered(r, worldPeople(), this.sampler.data.size, this.gathered) : 0)
+    stepChorus(r, dt, chorusOn ? countGathered(r, worldPeople(), this.sampler.data.size) : 0)
     const lift = r.swell * Math.max(0, Math.min(2, landmarkAnswer.value)) * Math.min(1, eff) * 0.9
     // The private swell answers this player; the chorus is shared, whatever the camera's distance.
     this.fxColor.value.copy(this.accent).multiplyScalar(1 + lift + chorusLight(r.chorus) * Math.min(1, eff))
