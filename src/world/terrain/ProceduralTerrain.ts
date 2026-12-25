@@ -683,14 +683,16 @@ export class ProceduralTerrain implements Terrain {
     this.benthic = game.add(new BenthicReef(game.scene, game.world, this.sampler, game.camera, true, true), 'Benthic reef')
     yield
     this.seabed = game.add(new SeabedLife(game.scene, this.sampler, game.camera, game.world, this.look, true), 'Seabed life')
-    // A staged rebuild replants both in its trees stage; until then a replant for the new sea would
+    // A staged rebuild replants both, and the grottos, in its trees stage; until then a replant for the new sea would
     // be on the old ground and thrown away (#904).
-    this.benthic.holdRebuild = this.seabed.holdRebuild = () => this.building !== 0
+    const replantComing = () => this.building !== 0
+    this.benthic.holdRebuild = this.seabed.holdRebuild = replantComing
     yield
     this.sunken = game.add(new SunkenStructures(game.scene, game.world, this.sampler, game.camera, true), 'Sunken structures')
     this.caveRock = createCaveRock(this.look)
     yield
     this.caves = game.add(new SpringCaves(game.scene, game.world, this.sampler, game.camera, this.look, this.caveRock, true, true), 'Spring caves')
+    this.caves.holdNearest = () => this.warmUpComing()
     yield
     this.arches = game.add(new NaturalArches(game.scene, game.world, this.sampler, game.camera, this.look), 'Natural arches')
     this.caverns = new Caverns(game.scene, game.world, this.sampler, game.camera, this.look, this.caveRock, Boolean(game.camera), true, () => this.clip?.look.material ?? null, true)
@@ -699,7 +701,7 @@ export class ProceduralTerrain implements Terrain {
     // pieces while the pipelines compile. Left to the game's next update() they were all built in one
     // frame in front of it: 245 ms on a Pixel 11 Pro (#904). A first visit has them to build from the
     // tap, through a dive or a direct entry that sets no `staged`: there the undrawn world says so (#904).
-    this.caverns.holdFarFlush = () => this.staged || this.building !== 0 || (game as { coveredIdle?: boolean }).coveredIdle === true
+    this.caverns.holdFarFlush = () => this.warmUpComing()
     yield* this.caverns.rebuildSteps()
     game.add(this.caverns, 'Caverns')
     yield
@@ -715,6 +717,7 @@ export class ProceduralTerrain implements Terrain {
     this.tropicFlora = game.add(new TropicFlora(game.scene, this.sampler, game.camera, () => game.renderer, game.world), 'Tropic flora')
     yield
     this.grottos = game.add(new Grottos(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null, true), 'Grottos')
+    this.grottos.holdRebuild = replantComing
     yield
     this.mireFlora = game.add(new MireFlora(game.scene, this.sampler, game.camera,
       isFloraActive, () => this.grottos.layout(),
@@ -1169,9 +1172,9 @@ export class ProceduralTerrain implements Terrain {
     const was = this.stagedNow
     this.stagedNow = on
     // The shell clears this before it lets the world draw again. Whatever the entry warm-up left
-    // of the deferred caverns (it timed out, or threw) is built here, still under the cover,
+    // of the deferred caverns and hood (it timed out, or threw) is built here, still under the cover,
     // and not on the first frame in view (#904). Usually nothing is left and this costs nothing.
-    if (was && !on && this.building === 0) this.caverns.flushDeferredFar()
+    if (was && !on && this.building === 0) { this.caverns.flushDeferredFar(); this.caves.flushPendingNearest() }
   }
   private stagedNow = false
   /** The rebuild in progress, if any. A newer one supersedes it. */
@@ -1179,6 +1182,15 @@ export class ProceduralTerrain implements Terrain {
   private built: Promise<void> = Promise.resolve()
   /** True when the ground is the one in the parameters: no rebuild is queued or in progress. */
   get ready(): boolean { return this.building === 0 && !this.pending }
+
+  /**
+   * True while work with a place in the entry warm-up should wait for it: an entry holds the world,
+   * its ground is still being replaced, or no frame of it is being drawn (#904).
+   */
+  private warmUpComing(): boolean {
+    return this.staged || this.building !== 0 || (this.game as { coveredIdle?: boolean }).coveredIdle === true
+  }
+
   /** Resolves when the world in the parameters is fully built (now, if it already is). */
   whenReady(): Promise<void> { return this.built }
 
