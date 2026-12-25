@@ -774,6 +774,15 @@ function consider(
  * Always returns a finite, canonical site.
  */
 export function archSiteSearch(ground: ArchGround, recipe: string, seed: number, tally?: ArchTally): ArchSiteSearch {
+  const steps = archSiteSteps(ground, recipe, seed, tally)
+  for (;;) { const step = steps.next(); if (step.done) return step.value }
+}
+
+/** Places looked at between two yields of `archSiteSteps`. */
+const PLACES_A_STEP = 16
+
+/** The same search a few places at a time, for a world in play: on drowned islands it takes 0.4 s on a fast desktop. */
+export function* archSiteSteps(ground: ArchGround, recipe: string, seed: number, tally?: ArchTally): Generator<void, ArchSiteSearch> {
   const size = ground.size
   const salt = (textHash(`mira.arch:${recipe}`) ^ (Number.isFinite(seed) ? Math.floor(seed) : 0)) | 0
   const lx = Number.isFinite(ground.landing.x) ? ground.landing.x : 0
@@ -786,13 +795,17 @@ export function archSiteSearch(ground: ArchGround, recipe: string, seed: number,
 
   const trial: Candidate = { x: 0, z: 0, nx: 0, nz: 1, lx: 0, lz: 1, dist: 0, sill: 0, groundY: 0, wet: false, score: Infinity, onLine: 0, crest: 0, outlook: 0, shows: 0, blocked: false }
   const best: Candidate = { ...trial }
-  let found: Stage | null = null
+  let found: Stage | null = null, looked = 0
   for (const stage of STAGES) {
+    yield
     // Every place and turn of the ring, those that cost least by position alone first: a good site is
     // met early, and the search ends where position alone costs more than the best one found.
     const reachCells = Math.ceil(stage.far / LATTICE) + 1
     const xs: number[] = [], zs: number[] = [], ties: number[] = [], costs: number[] = []
+    // By whole points of cost, each put in order only when the search comes to it: the far stage has a hundred thousand.
+    const byCost: number[][] = []
     for (let iz = -reachCells; iz <= reachCells; iz++) {
+      if (iz % PLACES_A_STEP === 0) yield
       for (let ix = -reachCells; ix <= reachCells; ix++) {
         const x = originX + ix * LATTICE, z = originZ + iz * LATTICE
         const toX = wrapCoord(lx - x, size), toZ = wrapCoord(lz - z, size)
@@ -800,16 +813,19 @@ export function archSiteSearch(ground: ArchGround, recipe: string, seed: number,
         if (!(dist >= stage.near && dist <= stage.far)) continue
         const tie = hash32(salt, ix, iz) / 4294967296, align = alignOf(toX / dist, toZ / dist, faceX, faceZ)
         xs.push(x); zs.push(z); ties.push(tie)
-        for (const [, turnSin] of TURNS) costs.push(placeCost(align, turnSin, dist, tie))
+        for (const [, turnSin] of TURNS) {
+          const cost = placeCost(align, turnSin, dist, tie)
+          ;(byCost[Math.floor(cost)] ??= []).push(costs.push(cost) - 1)
+        }
       }
     }
-    const order = Uint32Array.from(costs, (_, i) => i).sort((a, b) => costs[a] - costs[b] || a - b)
     const blocked = new Uint8Array(xs.length)
-    for (let n = 0; n < order.length; n++) {
-      const place = Math.floor(order[n] / TURNS.length), turn = order[n] % TURNS.length
+    search: for (const near of byCost) for (const at of near?.sort((a, b) => costs[a] - costs[b] || a - b) ?? []) {
+      const place = Math.floor(at / TURNS.length), turn = at % TURNS.length
       if (blocked[place]) continue
+      if (++looked % PLACES_A_STEP === 0) yield
       // A hair of slack: a score adds the same terms in another order.
-      if (costs[order[n]] - 1e-9 >= best.score) break
+      if (costs[at] - 1e-9 >= best.score) break search
       const score = consider(ground, stage, turn, xs[place], zs[place], ties[place], faceX, faceZ, trial, best.score, stage === STAGES[0] && turn === 0 ? tally : undefined)
       if (score < best.score) Object.assign(best, trial)
       if (trial.blocked) blocked[place] = 1

@@ -32,7 +32,7 @@ import type { FloraPick, SpawnPoint, Terrain, TerrainLandmark, TerrainRenderQual
 import { LANDMARK_DEFAULT_COLORS } from '../../../shared/mapParams'
 import { recipeIdForLook } from '../../../shared/recipes'
 import { withoutArchPlants } from '../arch/archClearing'
-import { type ArchSea, archGroundOf, archHeading, archSite } from '../arch/archLayout'
+import { type ArchGround, type ArchSea, archGroundOf, archHeading, archSite, archSiteSteps } from '../arch/archLayout'
 import type { ArchSite } from '../arch/contract'
 import { worldArch } from '../arch/params'
 import type { UnseenSolids } from '../arch/unseenSolids'
@@ -729,7 +729,7 @@ export class ProceduralTerrain implements Terrain {
         this.ensureWaterLevelMap()
         this.tropicFlora.rebuild()
         // After the rest of a preset or a room's settings, which arrive in the same step.
-        queueMicrotask(() => this.reseatWorldArch())
+        queueMicrotask(() => { void this.reseatWorldArch() })
       }
       // The world arch (#993) reserves ground: trees, rocks and ground cover keep off its plinth and
       // the corridor through it, and that is decided when the world is planted. So turning it on or
@@ -743,7 +743,7 @@ export class ProceduralTerrain implements Terrain {
       this.waterLevelMapVersion = -1
       this.ensureWaterLevelMap()
       this.tropicFlora.syncSeaLevel()
-      this.reseatWorldArch()
+      void this.reseatWorldArch()
     })
   }
 
@@ -2187,6 +2187,9 @@ export class ProceduralTerrain implements Terrain {
 
   /** The place an arch was found on a world ahead of its rebuild, under everything the search reads. */
   private worldArchFound?: { key: string; site: ArchSite }
+  /** The same, found in play for a sea that has moved. `worldArchSearch` counts those searches: a newer one ends the older. */
+  private worldArchMoved?: { key: string; site: ArchSite }
+  private worldArchSearch = 0
   private static worldArchKey(recipe: string, seed: number, settings: TerrainSettings, sea: ArchSea): string {
     return `${recipe}:${sea.level}:${sea.frozen}:${ProceduralTerrain.key(seed, settings)}`
   }
@@ -2216,29 +2219,54 @@ export class ProceduralTerrain implements Terrain {
    * seed and the room's sea setting, so every client finds the same site.
    */
   private findWorldArch(sea: ArchSea): ArchSite {
-    const recipe = recipeIdForLook(Math.round(this.data.settings.look)) ?? 'volcanic'
-    const found = this.worldArchFound
+    return this.worldArchKnown(sea) ?? archSite(this.worldArchGround(sea), this.worldArchRecipe(), this.data.seed)
+  }
+  private worldArchRecipe(): string { return recipeIdForLook(Math.round(this.data.settings.look)) ?? 'volcanic' }
+  /** The place already found under everything the search reads: by the far view's worker, or while the sea moved in play. */
+  private worldArchKnown(sea: ArchSea): ArchSite | undefined {
     // A trial of other cave openings changes the ground under the same settings.
-    if (found && !realHoleTrial() && found.key === ProceduralTerrain.worldArchKey(recipe, this.data.seed, this.data.settings, sea)) return found.site
+    if (realHoleTrial()) return undefined
+    const key = ProceduralTerrain.worldArchKey(this.worldArchRecipe(), this.data.seed, this.data.settings, sea)
+    return [this.worldArchFound, this.worldArchMoved].find(found => found?.key === key)?.site
+  }
+  private worldArchGround(sea: ArchSea): ArchGround {
     // Always from the forest as generated: a client that cleared its trees for the arch and one
     // that has not must score the same ground, or they could disagree after the sea moves.
-    const data = this.worldArchTrees && this.worldArchTrees !== this.data.trees ? { ...this.data, trees: this.worldArchTrees } : this.data
-    return archSite(archGroundOf(data, sea), recipe, this.data.seed)
+    return archGroundOf(this.worldArchTrees && this.worldArchTrees !== this.data.trees ? { ...this.data, trees: this.worldArchTrees } : this.data, sea)
   }
 
   /**
    * The sea has come to rest at another level, frozen or thawed. Where the arch would now stand
    * somewhere else, rebuild the world with it there: a player who joins later finds it there, and
-   * two players in one world must drive at one arch.
+   * two players in one world must drive at one arch. The place is looked for a little a frame: whoever is
+   * driving meanwhile must not feel a host's hand on the sea.
    */
-  private reseatWorldArch(): void {
-    const stands = this.worldArchSite()
+  private async reseatWorldArch(): Promise<void> {
     // A rebuild on its way seats the arch by the sea it finds.
-    if (!stands || this.disposed || this.pending || this.replacing || this.building !== 0) return
+    const settled = (): boolean => this.worldArchSite() !== null && !this.disposed && !this.pending && !this.replacing && this.building === 0
+    if (!settled()) return
     const sea = this.worldArchSeaNow(), was = this.worldArchSea
     if (was && was.level === sea.level && was.frozen === sea.frozen) return
     this.worldArchSea = sea
-    const site = this.findWorldArch(sea)
+    const { data } = this, search = ++this.worldArchSearch, over = (): boolean => search !== this.worldArchSearch || data !== this.data || !settled()
+    let site = this.worldArchKnown(sea)
+    if (!site) {
+      const steps = archSiteSteps(this.worldArchGround(sea), this.worldArchRecipe(), data.seed)
+      const job = function* (): Generator<void> {
+        for (;;) {
+          // The sea has moved again, or this ground is on its way out.
+          if (over()) return
+          const step = steps.next()
+          if (step.done) { site = step.value.site; return }
+          yield
+        }
+      }
+      await runSliced(job(), 3)
+      if (over() || !site) return
+      // For the rebuild, which would look for it again in one piece.
+      if (!realHoleTrial()) this.worldArchMoved = { key: ProceduralTerrain.worldArchKey(this.worldArchRecipe(), data.seed, data.settings, sea), site }
+    }
+    const stands = this.worldArchSite()!
     if (site.wet !== stands.wet || site.pose.p.some((v, i) => v !== stands.pose.p[i]) || site.pose.n.some((v, i) => v !== stands.pose.n[i])) this.queueRebuild()
   }
 
