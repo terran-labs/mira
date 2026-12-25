@@ -207,7 +207,10 @@ export class ReefDwellers {
         [0.18, -0.33, 0.13, 0.4], [0.2, 0.31, 0.14, -0.3], [-0.33, 0.24, 0.12, 0.7], [-0.31, -0.2, 0.11, -0.5],
       ]
       // Low and small beside the animal: the first frames had seven balls that hid it.
-      ring.forEach(([x, z, r, tilt], k) => stones.oval([x * 0.9, r * COBBLE_SIZE * 0.3, z * 0.9], [r * COBBLE_SIZE, r * COBBLE_SIZE * 0.45, r * COBBLE_SIZE * 0.8], k % 2 ? COBBLE : COBBLE_PALE, tilt * 0.2, 10))
+      ring.forEach(([x, z, r, tilt], k) => stones.oval(
+        [x * 0.9, r * COBBLE_SIZE * 0.3, z * 0.9],
+        [r * COBBLE_SIZE, r * COBBLE_SIZE * 0.45, r * COBBLE_SIZE * 0.8],
+        k % 2 ? COBBLE : COBBLE_PALE, tilt * 0.2, 9))
       stones.finish()
 
       const root = new THREE.Group()
