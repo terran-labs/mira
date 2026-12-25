@@ -24,7 +24,7 @@ afterEach(() => {
 })
 
 function buildWorld(planet: string, seed: number) {
-  applyPlanet(planet, seed, { nameSeed: 1 })
+  applyPlanet(planet, seed, { nameSeed: 1, fresh: true })
   params.set(terrainCaves.def.id, 1)
   const data = generateTerrain(seed, currentTerrainSettings())
   sealSeam(data)

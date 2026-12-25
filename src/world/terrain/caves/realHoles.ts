@@ -9,10 +9,12 @@
  * heightfield/trimesh colliders), and each cavern draws its cut cells through the clipmap's own
  * ground material:
  *
- *  - changed cells on a 1 m lattice split identically to the terrain, cut where the combined rock
- *    field is air at the surface (12-step bisection marching triangles: an irregular geological
- *    lip, never a preset shelf);
- *  - inner ring (1 cell out) as fans from each cell's centre, sharing 1 m lattice points with
+ *  - changed cells (where the cave's field leaves the hill's surface anywhere, by any amount) are
+ *    drawn and collided by the cave's own mesh (cavernVolume.ts), which there is the hill and the
+ *    lip and the tunnel as one welded skin. That mesh ends on the changed cells' outer edges, on the
+ *    terrain's own 1 m lattice points, to the bit (#817: the cut and the cave used to be two meshes
+ *    on two lattices joined by overlap, and a triangle could go missing where their rules disagreed);
+ *  - inner ring (1 cell out) as fans from each cell's centre, sharing those 1 m lattice points with
  *    changed neighbours and only the 4 m corners with outer cells;
  *  - outer ring (2 cells out) as plain 2-triangle 4 m terrain cells so every corner of every
  *    changed cell has clipmap sink level >= 2 across both 1-2 m and 4 m clipmap rings, while the
@@ -27,6 +29,7 @@ import type { TerrainData } from '../generate'
 import { wrapDelta } from '../../../../shared/wrap'
 import { CAVERN_REACH, FLOOR_LIFT, type CavernPlacement, type RockSample, floorAt, isSpringOutlet, planDistance, rockField, toLocal } from './cavernShape'
 import { isSeaCavern } from './seaCaveLayout'
+import { solvedFloorAt, solvedRockAt } from './springSolve'
 import type { InsetCells } from './cavernVolume'
 
 /** Which caverns a test override opens, by index in `data.caverns`, and whether it adds the stacked crossing. */
@@ -47,7 +50,7 @@ export function realHoleTrial(): RealHoleTrial | null {
  * containing interior magma pools.
  */
 export function isRealHoleEligible(c: CavernPlacement): boolean {
-  if (isSpringOutlet(c)) return false
+  if (isSpringOutlet(c)) return c.solved !== undefined
   if (isSeaCavern(c)) return false
   if (c.magmaPool) return false
   return true
@@ -86,6 +89,7 @@ export function realHoleTransfers(serialized: SerializedRealHoleState): Transfer
       skin.boundaryVertices.buffer,
       skin.loopEdges.buffer,
       skin.insetCells.cells.buffer,
+      skin.changedMask.buffer,
     )
   }
   return out
@@ -157,23 +161,26 @@ export function surfaceField(data: TerrainData, c: CavernPlacement, x: number, z
   // Ground at or below the tunnel's floor is ground, not an opening: in front of a mouth the hill falls
   // away under the floor's height, the tunnel's profile is air over it, and cutting it would leave
   // nothing under a wheel (measured: Mire 944053 cavern 2, 2 to 6 m before its east mouth).
-  if (dy <= 0 && h + dy <= floorAt(c, fieldLocal.s) + FLOOR_LIFT) return v > 0.01 ? v : 0.01
+  // A solved cave's rock holds its own ground, the bed of its stream included.
+  if (!c.solved && dy <= 0 && h + dy <= floorAt(c, fieldLocal.s) + FLOOR_LIFT) return v > 0.01 ? v : 0.01
   return v
 }
 
-/** Combined surface field across multiple trial caverns: negative wherever any cavern opens the surface. */
-function combinedSurfaceField(data: TerrainData, caverns: readonly CavernPlacement[], x: number, z: number, dy = 0, sample: RockSample = { value: 0, skin: 0 }): number {
-  let best = Infinity
-  for (let k = 0; k < caverns.length; k++) {
-    const v = surfaceField(data, caverns[k], x, z, dy, sample)
-    if (v < best) best = v
-  }
-  return best
-}
-
-const LATTICE = 4
+/** Lattice steps across one terrain cell: the 1 m lattice the ring and the cave's mesh share on a 4 m grid. */
+export const LATTICE = 4
 /** How far above and below the surface a cell is probed for rock that stands proud or air that opens it. */
 const PROBE = 0.05
+/**
+ * The hill's surface is the cave's business wherever the field's skin measure there is under this:
+ * the lip's rounding reaches the surface (cavernShape.ts rockField, `skin`). Just short of 1 so a
+ * cell is taken whenever the cave's mesh would leave the terrain at all inside it.
+ */
+const SKIN_UNDISTURBED = 0.9999
+/**
+ * The visual lift of every ring vertex off the outer loop, and of the cave's hill vertices: keeps the
+ * inset clear of a coarser clipmap ring that has not sunk (cavernVolume.ts). The collider has none.
+ */
+export const HOLE_SKIN_LIFT = 0.02
 /**
  * Plain-cell ring width around changed cells: 2 cells ensures every corner of every changed cell
  * reaches clipmap sink level >= 2, keeping openings cut across both 1-2 m and 4 m clipmap rings.
@@ -203,13 +210,22 @@ function cellChanged(
     const x = x0 + i * cell / LATTICE, z = z0 + j * cell / LATTICE
     if (surfaceField(data, c, x, z, -PROBE, sample) < 0) return true // air under the surface: an opening
     if (surfaceField(data, c, x, z, PROBE, sample) > 0) return true // rock over the surface: a collar
+    // The lip's rounding reaches the surface here: the cave's mesh leaves the hill, however little.
+    toLocal(c, x, z, local)
+    const h = terrainSurfaceAt(data, x, z)
+    if (rockField(c, local.s, local.t, h, h, sample).skin < SKIN_UNDISTURBED) return true
   }
   return false
 }
 
 function cavernYBounds(c: CavernPlacement): [number, number] {
+  if (c.solved) return [c.solved.y - 1, c.solved.top + 2]
   const yLo = Math.min(c.y, c.exitY ?? c.y) - 10
   const yHi = Math.max(c.y, c.exitY ?? c.y) + Math.max(c.tunnelHeight, c.chamberHeight) + 14
+  // A skylight's chimney opens the hill far above the roof, and on a steep slope above its own rim:
+  // no height is too high for one. Without this the cells its upper side cuts stayed the terrain's,
+  // and the chimney's wall ended on nothing there (#817: Tropic 751482, lava tube and volcano chamber).
+  if (c.skylights?.length) return [yLo, Infinity]
   return [yLo, yHi]
 }
 
@@ -220,9 +236,13 @@ export interface HoleSkin {
   indices: Uint32Array
   /** 1 for vertices lying on the outer canonical 4 m perimeter loop shared with surrounding terrain. */
   boundaryVertices: Uint8Array
-  /** Cells with the 1 m lattice, and the ring cells (inner fans + outer 4 m ring). */
+  /** Cells the cave's own mesh draws (no triangles here), and the ring cells (inner fans + outer 4 m ring). */
   changedCells: number
   ringCells: number
+  /** 1 where a cell of `insetCells` is a changed cell: the cave's mesh draws it and ends on its outer edges. */
+  changedMask: Uint8Array
+  /** Other real-opening caves, by index in data.caverns, whose openings reach cells this one draws, or the reverse. */
+  partners: number[]
   /** The loop: grid vertex index pairs of every edge this skin's cells share with unowned terrain. */
   loopEdges: Uint32Array
   /** Bounding cell mask for terrainInsets.ts (insetHoleCells / insetSinkLevels / RTIN / mesh fallback). */
@@ -232,7 +252,6 @@ export interface HoleSkin {
 /** Build a HoleSkin from precomputed global changed/owned masks and a cavern's owner ID within a tight bbox. */
 function assembleSkinForCells(
   data: TerrainData,
-  cutCaverns: readonly CavernPlacement[],
   globalChanged: Uint8Array,
   globalRing1: Uint8Array,
   globalOwned: Uint8Array,
@@ -243,7 +262,6 @@ function assembleSkinForCells(
   scanIz1: number,
 ): HoleSkin {
   const n = data.resolution, cells = n - 1, cell = data.cell, half = data.size / 2
-  const sample: RockSample = { value: 0, skin: 0 }
   let ix0 = cells, iz0 = cells, ix1 = -1, iz1 = -1
   let changedCells = 0, ringCells = 0
   for (let iz = scanIz0; iz <= scanIz1; iz++) {
@@ -263,6 +281,7 @@ function assembleSkinForCells(
       positions: new Float32Array(0), normals: new Float32Array(0), indices: new Uint32Array(0),
       boundaryVertices: new Uint8Array(0), changedCells: 0, ringCells: 0, loopEdges: new Uint32Array(0),
       insetCells: { ix0: 0, iz0: 0, cellsX: 0, cellsZ: 0, cells: new Uint8Array(0) },
+      changedMask: new Uint8Array(0), partners: [],
     }
   }
 
@@ -294,68 +313,14 @@ function assembleSkinForCells(
     keyed.set(key, v)
     return v
   }
-  const fieldAt = new Map<number, number>()
-  const evalField = (x: number, z: number) => cutCaverns.length === 1
-    ? surfaceField(data, cutCaverns[0], x, z, 0, sample)
-    : combinedSurfaceField(data, cutCaverns, x, z, 0, sample)
-  const valueOf = (v: number) => {
-    let f = fieldAt.get(v)
-    if (f === undefined) { f = evalField(pos[v * 3], pos[v * 3 + 2]); fieldAt.set(v, f) }
-    return f
-  }
-  /** Where an edge's field crosses zero, as a new vertex on the terrain's surface (kept off the ends). */
-  const cross = (a: number, b: number): number => {
-    const ax = pos[a * 3], az = pos[a * 3 + 2], bx = pos[b * 3], bz = pos[b * 3 + 2]
-    const fa = valueOf(a)
-    let lo = 0, hi = 1
-    for (let k = 0; k < 12; k++) {
-      const m = (lo + hi) / 2
-      const fm = evalField(ax + (bx - ax) * m, az + (bz - az) * m)
-      if ((fm >= 0) === (fa >= 0)) lo = m; else hi = m
-    }
-    let t = (lo + hi) / 2
-    t = t < 0.02 ? 0.02 : t > 0.98 ? 0.98 : t
-    const x = ax + (bx - ax) * t, z = az + (bz - az) * t
-    const v = vertex(x, z)
-    // Underlap only the bottom cut, never the outer clipmap loop or the
-    // brow. Both the ground collider and the rendered skin use this edge.
-    const h = terrainSurfaceAt(data, x, z)
-    for (const c of cutCaverns) {
-      toLocal(c, x, z, fieldLocal)
-      const grade = floorAt(c, fieldLocal.s) + FLOOR_LIFT
-      if (Math.abs(h - grade) < 0.08 && planDistance(c, fieldLocal.s, fieldLocal.t) < 0) {
-        pos[v * 3 + 1] = grade - 0.32
-        break
-      }
-    }
-    return v
-  }
-  /** Keep the part of triangle (a, b, d) where the rock is at the surface (field >= 0). */
-  const clipped = (a: number, b: number, d: number) => {
-    const ins = [a, b, d].map(v => valueOf(v) >= 0)
-    const count = ins.filter(Boolean).length
-    if (count === 3) { idx.push(a, b, d); return }
-    if (count === 0) return
-    const tri = [a, b, d]
-    const odd = count === 1 ? ins.indexOf(true) : ins.indexOf(false)
-    const p = tri[odd], q = tri[(odd + 1) % 3], r = tri[(odd + 2) % 3]
-    const pq = cross(p, q), pr = cross(p, r)
-    if (count === 1) idx.push(p, pq, pr)
-    else { idx.push(pq, q, r); idx.push(pq, r, pr) }
-  }
-
   for (let iz = iz0; iz <= iz1; iz++) for (let ix = ix0; ix <= ix1; ix++) {
     const ci = iz * cells + ix
     if (!isMine(ci)) continue
     const x0 = -half + ix * cell, z0 = -half + iz * cell
     if (globalChanged[ci]) {
-      const step = cell / LATTICE
-      for (let j = 0; j < LATTICE; j++) for (let i = 0; i < LATTICE; i++) {
-        const a = vertex(x0 + i * step, z0 + j * step), b = vertex(x0 + (i + 1) * step, z0 + j * step)
-        const d = vertex(x0 + i * step, z0 + (j + 1) * step), e = vertex(x0 + (i + 1) * step, z0 + (j + 1) * step)
-        // The terrain's split of a cell (mesh.ts, sampler.ts): (a, d, b) and (b, d, e).
-        clipped(a, d, b); clipped(b, d, e)
-      }
+      // The cave's own mesh draws a changed cell whole: hill, lip and tunnel as one skin that ends on
+      // this cell's outer edges, on the same 1 m lattice points the fans beside it use (#817).
+      continue
     } else if (globalRing1[ci]) {
       // Inner ring cell: fan from its centre so it shares 1 m lattice vertices with any changed
       // neighbour and only the 4 m corners with outer ring cells (zero T-junctions).
@@ -385,9 +350,11 @@ function assembleSkinForCells(
   const loop: number[] = []
   const cellsX = ix1 - ix0 + 1, cellsZ = iz1 - iz0 + 1
   const boxCells = new Uint8Array(cellsX * cellsZ)
+  const changedMask = new Uint8Array(cellsX * cellsZ)
   for (let iz = iz0; iz <= iz1; iz++) for (let ix = ix0; ix <= ix1; ix++) {
     if (!isMine(iz * cells + ix)) continue
     boxCells[(iz - iz0) * cellsX + (ix - ix0)] = 1
+    if (globalChanged[iz * cells + ix]) changedMask[(iz - iz0) * cellsX + (ix - ix0)] = 1
     const v = (x: number, z: number) => z * n + x
     if (iz === 0 || !globalOwned[(iz - 1) * cells + ix]) loop.push(v(ix, iz), v(ix + 1, iz))
     if (ix === cells - 1 || !globalOwned[iz * cells + ix + 1]) loop.push(v(ix + 1, iz), v(ix + 1, iz + 1))
@@ -399,39 +366,8 @@ function assembleSkinForCells(
     positions: Float32Array.from(pos), normals: Float32Array.from(nor), indices: Uint32Array.from(idx),
     boundaryVertices: Uint8Array.from(bnd), changedCells, ringCells, loopEdges: Uint32Array.from(loop),
     insetCells: { ix0, iz0, cellsX, cellsZ, cells: boxCells },
+    changedMask, partners: [],
   }
-}
-
-/** Own the cells cavern `c` changes and a 2-cell ring round them; build the skin that replaces them. */
-export function buildHoleSkin(data: TerrainData, c: CavernPlacement, owned: Uint8Array): HoleSkin {
-  const n = data.resolution, cells = n - 1
-  const g = c.ground
-  const sample: RockSample = { value: 0, skin: 0 }
-  const [yLo, yHi] = cavernYBounds(c)
-  const changed = new Uint8Array(cells * cells)
-  const ix0 = Math.max(0, g.ix0), iz0 = Math.max(0, g.iz0)
-  const ix1 = Math.min(cells - 1, g.ix0 + g.nx - 2), iz1 = Math.min(cells - 1, g.iz0 + g.nz - 2)
-  for (let iz = iz0; iz <= iz1; iz++) for (let ix = ix0; ix <= ix1; ix++) {
-    if (cellChanged(data, c, ix, iz, sample, yLo, yHi)) changed[iz * cells + ix] = 1
-  }
-  const ring1 = new Uint8Array(cells * cells)
-  const mine = new Uint8Array(cells * cells)
-  for (let iz = iz0; iz <= iz1; iz++) for (let ix = ix0; ix <= ix1; ix++) {
-    if (!changed[iz * cells + ix]) continue
-    for (let dz = -HOLE_RING_WIDTH; dz <= HOLE_RING_WIDTH; dz++) for (let dx = -HOLE_RING_WIDTH; dx <= HOLE_RING_WIDTH; dx++) {
-      const jx = ix + dx, jz = iz + dz
-      if (jx < 0 || jz < 0 || jx >= cells || jz >= cells) continue
-      const idx = jz * cells + jx
-      mine[idx] = 1
-      owned[idx] = 1
-      if (Math.abs(dx) <= 1 && Math.abs(dz) <= 1 && !changed[idx]) ring1[idx] = 1
-    }
-  }
-  return assembleSkinForCells(
-    data, [c], changed, ring1, owned, idx => mine[idx] === 1,
-    Math.max(0, ix0 - HOLE_RING_WIDTH), Math.max(0, iz0 - HOLE_RING_WIDTH),
-    Math.min(cells - 1, ix1 + HOLE_RING_WIDTH), Math.min(cells - 1, iz1 + HOLE_RING_WIDTH),
-  )
 }
 
 /**
@@ -557,6 +493,14 @@ export function applyRealHoleOpenings(data: TerrainData): RealHoleState | null {
   const owned = new Uint8Array(cells * cells)
   const globalRing1 = new Uint8Array(cells * cells)
   const bboxes: Array<[number, number, number, number]> = []
+  /** Caves whose openings share cells: each meshes the other's field too, so the shared lip is one surface. */
+  const partnerSets = new Map<number, Set<number>>()
+  const pair = (a: number, b: number) => {
+    if (a === b || a < 0 || b < 0) return
+    let sa = partnerSets.get(a); if (!sa) partnerSets.set(a, sa = new Set())
+    let sb = partnerSets.get(b); if (!sb) partnerSets.set(b, sb = new Set())
+    sa.add(b); sb.add(a)
+  }
   for (let k = 0; k < chosen.length; k++) {
     const ci = chosen[k], c = caverns[k], g = c.ground
     const [yLo, yHi] = cavernYBounds(c)
@@ -568,6 +512,7 @@ export function applyRealHoleOpenings(data: TerrainData): RealHoleState | null {
       const idx = iz * cells + ix
       globalChanged[idx] = 1
       if (owner[idx] < 0) owner[idx] = ci
+      else pair(owner[idx], ci)
       if (ix < minX) minX = ix
       if (ix > maxX) maxX = ix
       if (iz < minZ) minZ = iz
@@ -609,22 +554,14 @@ export function applyRealHoleOpenings(data: TerrainData): RealHoleState | null {
   const skins = new Map<number, HoleSkin>()
   const activeCaverns: number[] = []
   for (let k = 0; k < chosen.length; k++) {
-    const ci = chosen[k], c = caverns[k]
+    const ci = chosen[k]
     const [bx0, bz0, bx1, bz1] = bboxes[k]
     if (bx1 < bx0) {
       data.caverns[ci].realHole = undefined
       continue
     }
-    // Only include other chosen caverns whose footprints can overlap this cavern's bbox.
-    const localCaverns: CavernPlacement[] = [c]
-    for (let j = 0; j < chosen.length; j++) {
-      if (j === k) continue
-      const o = caverns[j]
-      const r = c.clearRadius + o.clearRadius + 16
-      const dx = wrapDelta(c.centreX, o.centreX, data.size), dz = wrapDelta(c.centreZ, o.centreZ, data.size)
-      if (dx * dx + dz * dz <= r * r) localCaverns.push(o)
-    }
-    const skin = assembleSkinForCells(data, localCaverns, globalChanged, globalRing1, owned, idx => owner[idx] === ci, bx0, bz0, bx1, bz1)
+    const skin = assembleSkinForCells(data, globalChanged, globalRing1, owned, idx => owner[idx] === ci, bx0, bz0, bx1, bz1)
+    skin.partners = [...(partnerSets.get(ci) ?? [])].sort((p, q) => p - q)
     if (skin.insetCells.cellsX === 0) {
       data.caverns[ci].realHole = undefined
       continue
@@ -662,6 +599,46 @@ export function realHoleSkinFor(data: TerrainData, c: CavernPlacement): HoleSkin
   return state.skins.get(idx) ?? null
 }
 
+/** What the cave's mesher needs to end its mesh exactly where the ring begins (#817). */
+export interface RealHoleZone {
+  /** Whole-grid cell box of this cave's changed cells (inclusive), for sizing the meshed volume. */
+  ix0: number; iz0: number; ix1: number; iz1: number
+  /** Lowest and highest terrain height at any corner of a changed cell. */
+  yMin: number; yMax: number
+  /** True where whole-grid cell (ix, iz) is one this cave's mesh draws. */
+  changed(ix: number, iz: number): boolean
+  /** The other real-opening caves whose field this cave's mesh includes. */
+  partners: CavernPlacement[]
+}
+
+/** The cells a real-opening cave's own mesh draws, or null where it is not one. */
+export function realHoleZoneFor(data: TerrainData, c: CavernPlacement): RealHoleZone | null {
+  const skin = realHoleSkinFor(data, c)
+  if (!skin || skin.insetCells.cellsX === 0) return null
+  const { ix0: bx, iz0: bz, cellsX, cellsZ } = skin.insetCells
+  const mask = skin.changedMask
+  const n = data.resolution, h = data.heights
+  let ix0 = Infinity, iz0 = Infinity, ix1 = -Infinity, iz1 = -Infinity, yMin = Infinity, yMax = -Infinity
+  for (let j = 0; j < cellsZ; j++) for (let i = 0; i < cellsX; i++) {
+    if (!mask[j * cellsX + i]) continue
+    const ix = bx + i, iz = bz + j
+    if (ix < ix0) ix0 = ix
+    if (ix > ix1) ix1 = ix
+    if (iz < iz0) iz0 = iz
+    if (iz > iz1) iz1 = iz
+    const at = iz * n + ix
+    yMin = Math.min(yMin, h[at], h[at + 1], h[at + n], h[at + n + 1])
+    yMax = Math.max(yMax, h[at], h[at + 1], h[at + n], h[at + n + 1])
+  }
+  if (ix1 < ix0) return null
+  const changed = (ix: number, iz: number): boolean => {
+    const i = ix - bx, j = iz - bz
+    return i >= 0 && j >= 0 && i < cellsX && j < cellsZ && mask[j * cellsX + i] === 1
+  }
+  const partners = skin.partners.map(i => data.caverns![i]).filter(Boolean)
+  return { ix0, iz0, ix1, iz1, yMin, yMax, changed, partners }
+}
+
 /** What `supportBelow` found: the ground's height and where it came from. */
 export interface Support { y: number; kind: 'exterior' | 'cave' | 'none' }
 
@@ -680,6 +657,8 @@ const CAVITY_WALL_REACH = 3.5
  * so `Vehicle.guardGround` never teleports a wall-scraping vehicle onto the hill roof overhead.
  */
 const CAVITY_WALL_ROCK_TOL = 0.85
+/** Eight ways round a point, a metre each. */
+const ROUND_ABOUT = Array.from({ length: 8 }, (_, i) => [Math.cos(i * Math.PI / 4), Math.sin(i * Math.PI / 4)] as const)
 
 /**
  * The highest ground at or just below height `y` at (x, z) on a world with real holes, from the
@@ -704,6 +683,42 @@ export function supportBelowAt(data: TerrainData, x: number, y: number, z: numbe
     toLocal(c, wx, wz, supportLocal)
     const pd = planDistance(c, supportLocal.s, supportLocal.t)
     if (pd > c.clearRadius) continue
+    if (c.solved) {
+      if (pd > CAVITY_WALL_REACH) continue
+      // The highest floor at or under `y`; a point just inside the rock is lifted to the floor over it.
+      const under = Math.min(y + tol, h - 0.05)
+      // Under a low roof the point itself may be the only air there is.
+      const here = solvedRockAt(c.solved, wx, under, wz), first = here < 0 ? 0 : -tol
+      let ax = wx, az = wz
+      // -2: the point itself. -1: out of the rock the short way. Then each of ROUND_ABOUT.
+      for (let beside = -2; beside < ROUND_ABOUT.length; beside++) {
+        if (beside >= 0) { ax = wx + ROUND_ABOUT[beside][0]; az = wz + ROUND_ABOUT[beside][1] }
+        let found = false
+        for (let lift = first; lift <= 3; lift += 0.5) {
+          if (under + lift > h - 0.05 || !(solvedRockAt(c.solved, ax, under + lift, az) < 0)) continue
+          const floor = solvedFloorAt(c.solved, ax, az, under + lift)
+          if (floor === undefined) break
+          found = true
+          if (lift <= 0) { if (floor > best) { best = floor; kind = 'cave' } }
+          else if (floor < nearestCaveFloor) nearestCaveFloor = floor
+          break
+        }
+        if (found) break
+        if (beside !== -2) continue
+        // A corner pressed into a wall stands on the floor beside it: step out of the rock the short way, and
+        // where the wall leans or ends in a point, so that way misses, look a metre round it for the cave's air.
+        // Under a low ledge the rock at the point is thinner than the rock half a metre up.
+        if (here < 0 || Math.min(here, solvedRockAt(c.solved, wx, under - tol, wz)) >= CAVITY_WALL_ROCK_TOL) break
+        const gx = solvedRockAt(c.solved, wx + 0.5, under, wz) - solvedRockAt(c.solved, wx - 0.5, under, wz)
+        const gz = solvedRockAt(c.solved, wx, under, wz + 0.5) - solvedRockAt(c.solved, wx, under, wz - 0.5)
+        const out = (here + 0.4) / Math.max(0.05, Math.sqrt(gx * gx + gz * gz))
+        ax = wx - gx * out
+        az = wz - gz * out
+      }
+      // A few centimetres the weather scuffed off the hill are not an opening.
+      if (surfaceField(data, c, wx, wz) < 0 && solvedRockAt(c.solved, wx, h - 0.5, wz) < 0) opened = true
+      continue
+    }
     const floor = floorAt(c, supportLocal.s) + FLOOR_LIFT
     let inCavity = pd <= 0
     if (!inCavity && pd <= CAVITY_WALL_REACH && floor <= h + 0.15) {

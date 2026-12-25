@@ -1818,12 +1818,15 @@ class Layer {
     if (caves && caves.length) {
       for (let i = 0; i < caves.length; i++) {
         const c = caves[i]
-        const cr = treadRad + c.clearRadius
-        let dx = cx - c.x
+        // Bare only at the pool's own edge: nothing stands over a spring (#819), and a wider clearing
+        // drew a bald ring round it. The stream beyond is kept clear by its drawn water.
+        const clear = c.poolRadius + 1.5
+        const cr = treadRad + clear
+        let dx = cx - c.poolX
         if (dx > halfWorld) dx -= worldSize; else if (dx < -halfWorld) dx += worldSize
-        let dz = cz - c.z
+        let dz = cz - c.poolZ
         if (dz > halfWorld) dz -= worldSize; else if (dz < -halfWorld) dz += worldSize
-        if (dx * dx + dz * dz <= cr * cr) nearCaves.push({ x: c.x, z: c.z, r2: c.clearRadius * c.clearRadius })
+        if (dx * dx + dz * dz <= cr * cr) nearCaves.push({ x: c.poolX, z: c.poolZ, r2: clear * clear })
       }
     }
     const spaceBases = data.spaceBases
@@ -1859,7 +1862,7 @@ class Layer {
     if (caverns && caverns.length) {
       for (let i = 0; i < caverns.length; i++) {
         const c = caverns[i]
-        const cr = treadRad + c.clearRadius + 21
+        const cr = treadRad + c.clearRadius + 27
         let dx = cx - c.centreX
         if (dx > halfWorld) dx -= worldSize; else if (dx < -halfWorld) dx += worldSize
         let dz = cz - c.centreZ
@@ -2166,7 +2169,8 @@ class Layer {
       }
     }
     // Over a cavern the grid's ground is the cavern's floor: nothing grows inside or on the pit.
-    if (this.hasNearCavern && nearCavern(data, wx, wz, 21)) return false
+    // The cover thins out over the last 6 m rather than stopping at a line (#817): each plant's own margin.
+    if (this.hasNearCavern && nearCavern(data, wx, wz, 21 + 6 * unit(h, 23))) return false
     const caves = this.nearCaves
     if (caves.length) {
       for (let i = 0; i < caves.length; i++) {

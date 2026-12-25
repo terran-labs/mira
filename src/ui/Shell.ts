@@ -5215,7 +5215,7 @@ export class Shell implements System {
     this.selectedFreshAlpine = fresh
     this.chosenWorld = undefined
     applyPlanet(id, world?.seed, {
-      fresh,
+      fresh: fresh || (id !== 'alpine' && !this.savedEntering && !this.invited && !this.hasWorldToResume),
       ...(world?.nameSeed !== undefined ? { nameSeed: world.nameSeed } : {}),
       ...(timeOfDay !== undefined ? { timeOfDay } : {}),
     })

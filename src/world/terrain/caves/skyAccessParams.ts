@@ -132,7 +132,25 @@ export function nightGroundShown(reflectance: number, lit: number, skyShare: num
   const here = lit * skyShare, need = nightMinimumShare(reflectance, 0, relief, face)
   return here + nightMinimumShare(reflectance, lit, relief, face) + Math.min(lit, need) - Math.min(here, need)
 }
-
+/**
+ * A hill's shade takes a share of the sky's light as well as the sun (light.landShadowSky). At the door of
+ * a cave cut from that hill's own rock (#819) this much of it is given back to someone standing there, whose
+ * eye is used to the shade: the rock round the mouth was near black under a bright blue sky.
+ */
+export const doorstepSky = defineParam({
+  id: 'light.doorstepSky', label: 'Cave mouth in a hill\'s shade: sky light given back', group: 'Light', scope: 'client',
+  default: 0.85, min: 0, max: 1, step: 0.05,
+})
+/** Metres from the eye within which it is given back whole. */
+export const doorstepNear = defineParam({
+  id: 'light.doorstepNear', label: 'Cave mouth in a hill\'s shade: all of it within (m)', group: 'Light', scope: 'client',
+  default: 18, min: 0, max: 100, step: 1,
+})
+/** Metres from the eye past which none is, so from down the hill the shade is one shade with no pale ring in it. */
+export const doorstepFar = defineParam({
+  id: 'light.doorstepFar', label: 'Cave mouth in a hill\'s shade: none past (m)', group: 'Light', scope: 'client',
+  default: 42, min: 1, max: 200, step: 1,
+})
 /** The open-ground minimum is held at least this many times the cave minimum, so caves stay darker. */
 export const OPEN_OVER_CAVE = 1.5
 /** The open ground's on-screen minimum for given settings: never under OPEN_OVER_CAVE times the cave's. */
@@ -249,6 +267,37 @@ export const ACCESS_SEALED = 250
 export const MAX_SIDE = 512
 /** A point this far below the hill's surface is under it. Hill skin lies on the surface itself. */
 export const ROOF_SKIN = 0.75
+/**
+ * Metres outside a cave's threshold the grid keeps counting (#817): an open cell holds minus its
+ * distance to the nearest covered passage, no further than this. Every reader of the passage
+ * distance clamps at 0, so sky access is unchanged; the mouth's materials read the sign.
+ */
+export const THRESHOLD_OUTSIDE = 12
+/** Cells from a grid's edge over which the threshold eases to fully outside, so no blend ends at the grid's box. */
+export const THRESHOLD_EDGE = 3
+
+/**
+ * The cave mouth's one surface (#817). The owner, 24 December 2026: "Cave entrance textures are
+ * still not continuous... I want textures blended perfectly smoothly." The terrain's ground and the
+ * cave's rock read one number, the signed distance to the threshold (negative outside, positive
+ * inside), and both turn it into the same two weights with these settings (mouthBlend.ts).
+ */
+export const caveMouthBare = defineParam({
+  id: 'terrain.caveMouthBare', label: 'Cave mouth: metres outside where grass starts giving way to bare earth', group: 'Terrain', scope: 'client',
+  default: 6, min: 1, max: THRESHOLD_OUTSIDE, step: 0.5,
+})
+export const caveMouthStone = defineParam({
+  id: 'terrain.caveMouthStone', label: 'Cave mouth: metres outside where earth starts giving way to cave stone', group: 'Terrain', scope: 'client',
+  default: 3, min: 0.5, max: THRESHOLD_OUTSIDE, step: 0.5,
+})
+export const caveMouthBreakup = defineParam({
+  id: 'terrain.caveMouthBreakup', label: 'Cave mouth: metres the blend wanders by its noise', group: 'Terrain', scope: 'client',
+  default: 1.6, min: 0, max: 4, step: 0.1,
+})
+export const caveMouthStain = defineParam({
+  id: 'terrain.caveMouthStain', label: 'Cave mouth: damp staining under the brow and below joints', group: 'Terrain', scope: 'client',
+  default: 0.3, min: 0, max: 1, step: 0.05,
+})
 
 /** One cavern's plan grid, in its own (s along, t across) frame. */
 export interface AccessGrid {
@@ -273,10 +322,19 @@ export interface AccessGrid {
   d: Float32Array
   /** The hill's height over each cell, relative to `baseY`. */
   roof: Float32Array
-  /** Where the terrain runs inside as the floor, and the height it is inside under. Used only by terrain. */
+  /**
+   * Where the terrain runs inside as the floor, and the height it is inside under (#1202). Used only by terrain.
+   * Absent for a cave of its hill's own rock, whose `roof` already stands well over its ground.
+   */
   terrain?: { crown: Float32Array; passage: Uint8Array }
+  /**
+   * Metres on the map from the threshold, whatever lies between, up to THRESHOLD_OUTSIDE: how far
+   * outside the hill over the cave and beside it counts as. The passage distance where absent.
+   */
+  outside?: Float32Array
+  /** The cave is cut from its hill's own rock (#819): its doorway keeps the hill's stone, and only level ground turns to earth. */
+  own?: boolean
 }
-
 
 /** Bilinear read of a grid layer at fractional cell (fi, fj), clamped to the grid. */
 export function sampleGrid(g: AccessGrid, layer: ArrayLike<number>, fi: number, fj: number): number {
@@ -288,6 +346,22 @@ export function sampleGrid(g: AccessGrid, layer: ArrayLike<number>, fi: number, 
   const fx = fi - i0, fz = fj - j0
   const a = layer[j0 * g.ns + i0], b = layer[j0 * g.ns + i1], c = layer[j1 * g.ns + i0], e = layer[j1 * g.ns + i1]
   return (a * (1 - fx) + b * fx) * (1 - fz) + (c * (1 - fx) + e * fx) * fz
+}
+
+/** The share of a carved floor's cell from which the sky's light counts as shut out over it, half way in from the open cell beside it. */
+export const FLOOR_COVER = 0.5
+/** The share from which the threshold counts from its floor (#817): almost none, so the ground's materials cross a doorway without a step. */
+export const FLOOR_COVER_SEEN = 0.02
+/**
+ * The height a point is under cover below at cell (fi, fj), as the shader reads it; -Infinity where nothing covers it.
+ * The hill's surface for everything but terrain. Terrain is under cover only as a cave's own carved floor (#1202),
+ * which has `least` of its cell there; a cave of its hill's own rock (#819) goes by its roof for the terrain too.
+ */
+function coverAt(g: AccessGrid, fi: number, fj: number, terrain: boolean, least: number): number {
+  const floor = terrain ? g.terrain : undefined
+  if (!floor) return g.baseY + sampleGrid(g, g.roof, fi, fj) - ROOF_SKIN
+  const share = sampleGrid(g, floor.passage, fi, fj)
+  return share > least ? g.baseY + sampleGrid(g, floor.crown, fi, fj) / share : -Infinity
 }
 
 const _l = { s: 0, t: 0 }
@@ -303,11 +377,32 @@ export function gridDistanceAt(g: AccessGrid, x: number, y: number, z: number, n
   _l.t = -dx * g.dirZ + dz * g.dirX
   const fi = (_l.s - g.s0) / ACCESS_CELL, fj = (_l.t - g.t0) / ACCESS_CELL
   if (fi < 0 || fj < 0 || fi > g.ns - 1 || fj > g.nt - 1) return 0
-  const vault = nativeTerrainY === undefined ? undefined : g.terrain
-  const passage = vault ? sampleGrid(g, vault.passage, fi, fj) : 1
-  if (passage <= 0.5) return 0
-  const roof = g.baseY + (vault ? sampleGrid(g, vault.crown, fi, fj) / passage : sampleGrid(g, g.roof, fi, fj) - ROOF_SKIN)
-  if (Math.max(y, nativeTerrainY ?? y) >= roof) return 0
-  return sampleGrid(g, g.d, fi, fj)
+  if (Math.max(y, nativeTerrainY ?? y) >= coverAt(g, fi, fj, nativeTerrainY !== undefined, FLOOR_COVER)) return 0
+  // Open cells hold a negative distance (#817, THRESHOLD_OUTSIDE): open sky is 0 here, as the shader clamps it.
+  return Math.max(0, sampleGrid(g, g.d, fi, fj))
+}
+
+/**
+ * Signed distance to a cave's threshold by one grid, as the shader reads it (#817, caveSkyField):
+ * positive under cover (the passage distance), negative outside, -THRESHOLD_OUTSIDE at the grid's
+ * edge and beyond. On the hill over a cave it is minus the passage distance under it, so the brow
+ * reads 0 where it meets the mouth and the hilltop reads far outside. A cave of its hill's own rock
+ * counts the height over its roof too: a cliff that goes straight up from the door is soon far from it.
+ * Callers handle world wrap.
+ */
+export function gridThresholdAt(g: AccessGrid, x: number, y: number, z: number, nativeTerrainY?: number): number {
+  if (!Number.isFinite(x + y + z) || (nativeTerrainY !== undefined && !Number.isFinite(nativeTerrainY))) return -THRESHOLD_OUTSIDE
+  const dx = x - g.x, dz = z - g.z
+  const s = dx * g.dirX + dz * g.dirZ
+  const t = -dx * g.dirZ + dz * g.dirX
+  const fi = (s - g.s0) / ACCESS_CELL, fj = (t - g.t0) / ACCESS_CELL
+  if (fi < 0 || fj < 0 || fi > g.ns - 1 || fj > g.nt - 1) return -THRESHOLD_OUTSIDE
+  const roof = g.baseY + sampleGrid(g, g.roof, fi, fj), stands = Math.max(y, nativeTerrainY ?? y)
+  const under = stands < coverAt(g, fi, fj, nativeTerrainY !== undefined, FLOOR_COVER_SEEN)
+  const d = sampleGrid(g, g.d, fi, fj)
+  const away = g.outside ? sampleGrid(g, g.outside, fi, fj) + (g.own ? Math.max(0, stands - roof) : 0) : Math.abs(d)
+  const signed = Math.min(THRESHOLD_OUTSIDE, Math.max(-THRESHOLD_OUTSIDE, under ? d : -away))
+  const edge = Math.min(1, Math.max(0, Math.min(fi, fj, g.ns - 1 - fi, g.nt - 1 - fj) / THRESHOLD_EDGE))
+  return -THRESHOLD_OUTSIDE + (signed + THRESHOLD_OUTSIDE) * edge
 }
 

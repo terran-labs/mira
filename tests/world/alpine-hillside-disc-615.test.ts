@@ -1,27 +1,16 @@
 /**
  * Issue #615 invariants:
- * 1. `springCavesPass` rejects sheer-cliff river heads where the cave mouth hangs in mid-air
- *    (`floorY - mouthGround > MAX_SPRING_CAVE_MOUTH_HANG` or `floorY - frontLipGround > MAX_SPRING_CAVE_FRONT_HANG`),
- *    eliminating the floating glowing cyan cliff cave on Alpine seed 7 (`(-57.4, 591.8, -231.6)`)
- *    and similar sheer-cliff overhangs across biomes while preserving valid drivable caves.
- * 2. Near-camera firefly fade and angular core cap prevent close meadow fireflies from swelling
+ * 1. Near-camera firefly fade and angular core cap prevent close meadow fireflies from swelling
  *    into bright moon-like discs in front of low cameras while leaving mid/far fireflies unchanged.
- * 3. `createCaveRock` compiles cleanly with zero shader scope errors after adding distance fade
+ * 2. `createCaveRock` compiles cleanly with zero shader scope errors after adding distance fade
  *    to `caveGlow`.
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { float } from 'three/tsl'
 import { applyPlanet } from '../../src/world/planets'
-import { sharedTerrain } from './sharedTerrain'
-import { HeightSampler } from '../../src/world/terrain/sampler'
-import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
 import { createCaveRock } from '../../src/world/terrain/caves/rockMaterial'
-import {
-  MAX_SPRING_CAVE_FRONT_HANG,
-  MAX_SPRING_CAVE_MOUTH_HANG,
-} from '../../src/world/terrain/springCaveLayout'
 import {
   FIREFLY_MAX_ANGULAR_CORE,
   FIREFLY_NEAR_FADE_END,
@@ -36,39 +25,6 @@ afterEach(() => {
 })
 
 describe('issue #615: Alpine hillside bright disc invariants', () => {
-  it('never places floating sheer-cliff spring caves across biomes and eliminates the Alpine seed 7 cliff floater', () => {
-    const checks: readonly (readonly [string, number])[] = [
-      ['alpine', 7],
-      ['alpine', 1],
-      ['alpine', 4],
-      ['volcanic', 1],
-      ['volcanic', 7],
-      ['archipelago', 1],
-      ['desert', 1],
-      ['swamp', 1],
-    ]
-    let totalCaves = 0
-    for (const [planet, seed] of checks) {
-      applyPlanet(planet, seed, { nameSeed: 1 })
-      const data = sharedTerrain(seed, currentTerrainSettings(), { sealed: true })
-      const s = new HeightSampler(data)
-      const caves = data.caves ?? []
-      totalCaves += caves.length
-      for (const c of caves) {
-        const mouthGround = s.heightAt(c.x, c.z)
-        const frontLipGround = s.heightAt(c.x + c.dirX * c.depthFront, c.z + c.dirZ * c.depthFront)
-        expect(c.y - mouthGround, `${planet} ${seed} mouth overhang`).toBeLessThanOrEqual(MAX_SPRING_CAVE_MOUTH_HANG)
-        expect(c.y - frontLipGround, `${planet} ${seed} front lip overhang`).toBeLessThanOrEqual(MAX_SPRING_CAVE_FRONT_HANG)
-      }
-      if (planet === 'alpine' && seed === 7) {
-        // The floating cliff-face spring cave at (-57.4, 591.8, -231.6) must no longer be placed.
-        const cliffFloater = caves.find((c) => Math.hypot(c.x - -57.4, c.z - -231.6) < 25)
-        expect(cliffFloater).toBeUndefined()
-      }
-    }
-    expect(totalCaves).toBeGreaterThanOrEqual(6)
-  })
-
   it('fades and angularly caps near-lens fireflies while keeping meadow fireflies unchanged', () => {
     const core = 0.06
     expect(fireflyNearScale(0.3, core).nearFade).toBe(0)

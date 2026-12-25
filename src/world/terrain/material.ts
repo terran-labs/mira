@@ -16,7 +16,7 @@ import { longFrames } from '../../core/longFrames'
 import { deferTextureDispose } from '../../core/textureLifecycle'
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, Loop, atan, attribute, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, color, cos, dot, float, floor, inverseSqrt, max, min, mix, mod as wrap,
+  Fn, If, Loop, atan, attribute, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, color, cos, diffuseColor, dot, float, floor, inverseSqrt, max, min, mix, mod as wrap,
   normalGeometry, normalView, positionView, positionWorld, pow, renderGroup, select, sin, smoothstep, step, texture, time,
   uniform, uniformArray, vec2, vec3, vec4, viewportSize, wgslFn, length, round,
 } from 'three/tsl'
@@ -64,8 +64,9 @@ import {
   BUTTRESS_HEIGHT, CRAG_FREQUENCY, CRAG_HEIGHT, MACRO_FADE, MACRO_FROM, MACRO_FULL, MACRO_GAIN, MACRO_TO, SPECULAR_AA_CAP, SPECULAR_AA_GAIN,
   STRATA_BIG, STRATA_FREQUENCY, STRATA_HEIGHT, STRATA_MID, STRATA_RATE,
 } from './macroRelief'
-import { caveAccessAt, daylightAt } from '../sky/terminatorNodes'
-import { caveInside, caveMinimumRadiance, setTerrainSkyHeight } from './caves/skyAccessNodes'
+import { caveAccessAt, caveOwnRockAt, caveThresholdAt, daylightAt } from '../sky/terminatorNodes'
+import { mouthBlendAt, mouthSkyShare, mouthSurface, setMouthPalette, setSpringMarks, springMarksAt, springThaw } from './caves/mouthBlend'
+import { caveMinimumRadiance, doorwayInside, ownRockGlow, setTerrainSkyHeight, sunOnPool } from './caves/skyAccessNodes'
 import { graniteSurfaceNodes, outdoorMinimum } from './alpineCliffs/surface'
 import { SNOW_SHARE, SNOW_TINT, WET_FEATHER, WET_FULL_SHARE, WET_GAIN, WET_POWER, WET_REACH, WET_REACH_LEAST, WET_ROUGHNESS, WET_UNDER_FROM, WET_UNDER_GONE, useSubsurfaceLighting, wetShoresActive, wetShoresSetting } from './surfaceLook'
 import { waterSeaFrozen } from '../water/params'
@@ -2955,6 +2956,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         if (shadeCover) out.assign(shadeCover(p, out))
       }
       if (!biomeLava) {
+        // The mouth's earth first, so a stream's gravel lies on it and runs on into the cave.
+        shadeCaveMouth(out)
         shadeRiverBed(p, out, {
           distance: camDist, normal: surfaceNormal, sun: sunDir, daylight: sunDaylight,
           pixel: pDx.dot(pDx).mul(pDy.dot(pDy)).sqrt().sqrt(), lean: isLeanMobile,
@@ -2966,16 +2969,48 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   }
 
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.95, metalness: 0 })
-  if (clipmap) setTerrainSkyHeight(material, clipmap.nativeHeight)
+  if (clipmap) setTerrainSkyHeight(material, clipmap.nativeHeight, clipmap.doorway)
   useAdaptiveRoughEnvironment(material, 0.84)
+  // One surface across a cave mouth (#817, caves/mouthBlend.ts). The ground and the cave's rock read
+  // the same signed distance to the threshold (it rides the sky light's own cave lookup: no texture
+  // read here) and carry their colour through the same bare earth into the same stone, so the look
+  // changes over metres by that distance and its noise, never where two meshes meet. Laid over the
+  // finished colour and roughness, whatever built them, and off roads and pads.
+  material.userData.caveThreshold = true
+  const caveThreshold: GroundNode = caveThresholdAt(p)
+  const caveOwnRock: GroundNode = caveOwnRockAt(p)
+  const caveMouth: GroundNode = mouthBlendAt(p, caveThreshold).toVar()
+  const caveMouthNatural = () => float(1).sub(max(curRoadPad.paved, max(curRoadPad.padMask, curRoadPad.padShoulder))).clamp(0, 1)
+  const shadeCaveMouth = (out: GroundNode): void => {
+    // The weights first, at the top level: the shared cave lookup is assigned where it is first built.
+    const mouth = vec4(caveMouth).toVar()
+    If(max(mouth.x, mouth.y).greaterThan(0.001), () => {
+      const steep = smoothstep(0.25, 0.65, float(1).sub(vec3(surfaceNormal).y))
+      out.assign(mix(out, mouthSurface(out, mouth, steep, caveOwnRock), caveMouthNatural()))
+    })
+  }
+  // Everywhere but on lava worlds buildColour has laid it already, under the river's gravel.
+  const withCaveMouthColour = (colour: GroundNode): GroundNode => !biomeLava ? colour : Fn(() => {
+    const out = vec3(colour).toVar()
+    shadeCaveMouth(out)
+    return out
+  })()
+  // Bare earth and stone are matte, as the cave rock is where it meets the ground (rockMaterial.ts, 0.92).
+  const withCaveMouthRoughness = (roughness: GroundNode): GroundNode =>
+    mix(float(roughness), float(0.92), max(caveMouth.x, caveMouth.y).mul(caveMouthNatural()))
   const wrapPrePassOutputs = () => {
-    material.colorNode = skipInNormalsPrePass(material.colorNode, vec3(0.5))
-    material.roughnessNode = skipInNormalsPrePass(material.roughnessNode, float(1))
+    // What a spring has left on the walls of its mouth (#819) goes over the finished rock of every world:
+    // Alpine's granite has by now covered whatever the mouth's own blend put there.
+    const marked = springMarksAt(withCaveMouthColour(material.colorNode), p, caveThreshold, caveOwnRock,
+      smoothstep(0.3, 0.7, float(1).sub(vec3(surfaceNormal).y)).mul(caveMouthNatural())).toVar()
+    material.colorNode = skipInNormalsPrePass(marked.xyz, vec3(0.5))
+    material.roughnessNode = skipInNormalsPrePass(mix(withCaveMouthRoughness(material.roughnessNode), float(0.2), marked.w), float(1))
     material.emissiveNode = skipInNormalsPrePass(material.emissiveNode, vec3(0))
   }
   material.colorNode = buildColour()
   // The sky's light reaches a hollow less: the baked occlusion, on every level and device. 1 with terrain.cavityAO off.
-  const groundAo = skipInNormalsPrePass(bakedAo, float(1))
+  // Under a cave's brow it sees less sky still (#817, mouthSkyShare): 1 away from a mouth.
+  const groundAo = skipInNormalsPrePass(float(bakedAo).mul(mouthSkyShare(caveThreshold, caveOwnRock)), float(1))
   material.aoNode = groundAo
   // Snow takes light a little past the terminator and glows where the sun skims it (issue 430).
   // Compile the custom subsurface lighting model ONLY on snow worlds (Alpine, Ice) on Desktop
@@ -3077,13 +3112,29 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   })()
   let curKerbMarkerEmissive: GroundNode = vec3(0)
   material.userData.ownNightMinimum = true
-  const caveGroundMinimum: GroundNode = Fn(() => {
+  /** What a cave's lava throws on the rock that looks on it, before the rock's own colour. */
+  const CAVE_LAVA_LIGHT = vec3(3, 1.15, 0.24)
+  // Built with each material build, not once: what a pool throws depends on the world's liquid.
+  const caveGroundMinimum = (): GroundNode => Fn(() => {
     const out = vec3(0).toVar()
     // Inside a cave the cave's minimum; in the open at night the open ground's, which is kept above it so
     // a cave always reads darker than outside (#715). Both are on-screen values held through the grade.
-    const within = caveInside(caveAccessAt(positionWorld)).toVar()
+    const within = doorwayInside(caveAccessAt(positionWorld), caveThreshold, caveOwnRock).toVar()
     const { form, floor: openFloor } = outdoorMinimum(normalView)
-    out.assign(mix(openFloor, caveMinimumRadiance.mul(form), within))
+    out.assign(mix(openFloor, caveMinimumRadiance.mul(form).mul(ownRockGlow(diffuseColor.rgb, caveOwnRock, positionWorld)), within))
+    // A spring cave's pool lights the rock that looks on it (#819): lava by its own glow, water with the
+    // daylight that comes in at the mouth, and only under cover: a brow in its own hill's shade has none to pass on.
+    if (clipmap) {
+      const lit = float(clipmap.poolLit).toVar()
+      If(lit.greaterThan(0.002), () => {
+        // Eyes near a pool adapt to its light. From the hill outside, the same light made the back wall
+        // brighter than the brow over it, and the mouth read inside out (as rockMaterial.ts, adaptation).
+        const toEye = cameraPosition.sub(positionWorld)
+        const adapted = mix(float(1), float(0.03), smoothstep(12 * 12, 34 * 34, toEye.dot(toEye)))
+        const thrown = biomeLava ? CAVE_LAVA_LIGHT.mul(glow) : sunOnPool.mul(caveAccessAt(positionWorld)).mul(within).mul(adapted).mul(0.55 / Math.PI)
+        out.addAssign(diffuseColor.rgb.mul(thrown).mul(lit))
+      })
+    }
     return out
   })()
   // `contact`: the #685 trial contact from the banks (bankGround), (height, weight, gloss), while they are drawn.
@@ -3116,7 +3167,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     // Cave floors never go fully black either (#715): where the terrain's own ground runs inside a cave,
     // the same faint cool minimum as the cave rock, scaled by neither the night level, the depth nor the
     // ground's colour, and nothing in open air.
-    em = em.add(caveGroundMinimum)
+    em = em.add(caveGroundMinimum())
     return em
   }
 
@@ -3571,7 +3622,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         material.roughnessNode = mix(float(material.roughnessNode as GroundNode), float(SHORE_ROUGHNESS), glaze)
         // The heightfield bake sees the hollow under the lake. Packed snow
         // at the level of the ice no longer sits at the bottom of that hollow.
-        material.aoNode = skipInNormalsPrePass(mix(bakedAo, float(1), glaze), float(1))
+        material.aoNode = skipInNormalsPrePass(mix(bakedAo, float(1), glaze).mul(mouthSkyShare(caveThreshold, caveOwnRock)), float(1))
         // The level ice and the last few centimetres of compressed snow
         // reflect the same sky. Leave steep rock and the collision slope alone.
         const up = cameraViewMatrix.mul(vec4(0, 1, 0, 0)).xyz
@@ -3701,8 +3752,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           return cover
         })().toVar()
         const shelves = sierraShelfSnow(p, surfaceNormal, summit, snowLine, big, mid, bakedCavity)
-        curZoneSnow = zoned
-        base = { ...base, snow: mix(base.snow, mix(shelves, vec4(zoned).x, zSnowOn), bareGround).toVar() }
+        const lies = float(1).sub(springThaw(caveThreshold, caveOwnRock, mid, fine)).toVar()
+        curZoneSnow = vec4(vec4(zoned).x.mul(lies), vec4(zoned).yzw).toVar()
+        base = { ...base, snow: mix(base.snow, mix(shelves, vec4(zoned).x, zSnowOn), bareGround).mul(lies).toVar() }
       }
       const richGranite = rich && geoTier2 && !leanMobile
       const graniteWeight = smoothstep(GRANITE_FACE.lo, GRANITE_FACE.hi, terrainSlope).mul(bareGround).mul(zOn).toVar()
@@ -3936,6 +3988,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const original = paletteFor(look)
       const c = nextGlacial ? paletteFor(groundLook) : original
       for (const k in pal) pal[k as keyof typeof pal].value.setHex(c[k as keyof typeof pal])
+      setMouthPalette(pal.rockDark.value, pal.rockLight.value, pal.darkRockA.value, pal.darkRockB.value)
+      setSpringMarks(currentLook)
       if (nextGlacial) {
         pal.shore.value.setHex(original.shore)
         pal.roadDark.value.setHex(original.roadDark)

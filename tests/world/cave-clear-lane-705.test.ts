@@ -24,7 +24,7 @@ import { applyPlanet } from '../../src/world/planets'
 import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
 import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
-import { currentTerrainSettings, worldSeaKind } from '../../src/world/terrain/settings'
+import { KIND_VOLCANIC, currentTerrainSettings, worldSeaKind } from '../../src/world/terrain/settings'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { LEVIATHAN_DRAWING_GROUND, LEVIATHAN_SHAPE } from '../../src/vehicles/cyber/shape'
 import {
@@ -47,6 +47,9 @@ import { buildGrottoLayout } from '../../src/world/terrain/Grottos'
 import { TREE_STRIDE } from '../../src/world/terrain/forest'
 import { SceneryCatalog } from '../../src/world/terrain/sceneryCatalog'
 import { terrainCaves } from '../../shared/previewParams'
+import { isRealHoleEligible } from '../../src/world/terrain/caves/realHoles'
+import { solvedPlanAt } from '../../src/world/terrain/caves/springSolve'
+import { type SpringCave, isSpringCave } from './springWay'
 
 beforeAll(initPhysics)
 beforeEach(() => { params.set(caveDripstoneDensity.def.id, 1) })
@@ -172,9 +175,11 @@ function placedObstacles(data: TerrainData, ground: HeightSampler, sea: number):
   // The trunk is solid; a vehicle passes under a canopy that clears it (minCanopyClearY).
   for (const p of [...succ.paddles, ...succ.rosettes]) out.push({ x: p.x, y: p.y, z: p.z, top: p.y + 3, radius: p.trunkRadius, what: 'succulent' })
   // Lava bank stones, planted on every lava river and pool bank with the cave guard volcanics.ts gives them.
+  const hot = data.settings.kind === KIND_VOLCANIC
   const banks = {
-    strips: data.lava.rivers.map(r => ({ points: r.points, half: (r.width + 1.5) * 0.5 })),
-    discs: [...data.lava.pools, ...(data.lava.lake ? [data.lava.lake] : [])].map(p => ({ x: p.x, z: p.z, radius: p.radius, surface: p.surface })),
+    // Rivers of water, or of ice, have no such banks (volcanics.ts, `flowsAreLava`).
+    strips: hot ? data.lava.rivers.map(r => ({ points: r.points, half: (r.width + 1.5) * 0.5 })) : [],
+    discs: hot ? [...data.lava.pools, ...(data.lava.lake ? [data.lava.lake] : [])].map(p => ({ x: p.x, z: p.z, radius: p.radius, surface: p.surface })) : [],
     worldSize: data.size,
   }
   const bankGround = { size: data.size, heightAt: (x: number, z: number) => ground.heightAt(x, z), roadDistanceAt: () => 1e6, blocked: (x: number, z: number) => nearCavern(data, x, z, 4) }
@@ -220,8 +225,12 @@ function laneFaults(data: TerrainData, ground: HeightSampler, c: CavernPlacement
 
   const physics = createWorld(9.81)
   try {
+    // The rock alone where the game cuts the mouth out of the hill itself (#705): the copy of the hill
+    // this list starts with is not there, and on a cliff its 4 m cells hang down across the doorway.
+    const vertices = volume.collider.vertices
+    const indices = isRealHoleEligible(c) ? volume.collider.indices.slice(volume.ground.indices.length) : volume.collider.indices
     physics.createCollider(
-      RAPIER.ColliderDesc.trimesh(volume.collider.vertices, volume.collider.indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
+      RAPIER.ColliderDesc.trimesh(vertices, indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
         .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
         .setTranslation(c.centreX, 0, c.centreZ),
     )
@@ -316,6 +325,18 @@ function laneFaults(data: TerrainData, ground: HeightSampler, c: CavernPlacement
     if (o.top < g + UNDER_GAP || o.y >= g + LANE_TOP) continue
     if (faults.some(f => f.startsWith(`${label}: ${o.what} in`))) continue
     faults.push(`${label}: ${o.what} in a lane at s=${local.s.toFixed(1)} t=${local.t.toFixed(1)} r=${o.radius.toFixed(1)}`)
+  }
+  return faults
+}
+
+/** A spring's cave (#819) has no lane; spring-cave-drive-819 drives it. Nothing placed may stand on its floor or before its door. */
+function springFaults(data: TerrainData, ground: HeightSampler, c: SpringCave, placed: readonly Obstacle[]): string[] {
+  const m = c.mouths![0], faults: string[] = []
+  for (const o of placed) {
+    const dx = o.x - m.x, dz = o.z - m.z, out = dx * m.outX + dz * m.outZ, side = Math.abs(dz * m.outX - dx * m.outZ)
+    const before = out > 0 && out < 12 && side < LANE_HALF + o.radius
+    const within = solvedPlanAt(c.solved, o.x, o.z) < o.radius && o.y < ground.heightAt(o.x, o.z) - 1
+    if (before || within) faults.push(`spring cave at (${m.x.toFixed(0)}, ${m.z.toFixed(0)}): ${o.what} ${within ? 'on its floor' : `${out.toFixed(0)} m before its door`}`)
   }
   return faults
 }
@@ -451,7 +472,7 @@ describe('every cave keeps a clear lane for the widest vehicle (#705)', () => {
       for (const c of data.caverns ?? []) {
         kinds.add(kindOf(c))
         if (c.branches?.length) kinds.add('branch')
-        faults.push(...laneFaults(data, ground, c, placed, turnRooms))
+        faults.push(...isSpringCave(c) ? springFaults(data, ground, c, placed) : laneFaults(data, ground, c, placed, turnRooms))
       }
       console.log(`${planet} ${seed} turning:\n  ${turnRooms.join('\n  ')}`)
       expect(faults, faults.join('\n')).toEqual([])

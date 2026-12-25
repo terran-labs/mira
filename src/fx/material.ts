@@ -1,11 +1,11 @@
 import type { Node, Texture } from 'three/webgpu'
 import { Color, DoubleSide, MeshBasicNodeMaterial, Vector2, Vector3, Vector4 } from 'three/webgpu'
 import {
-  Break, Discard, Fn, If, Loop, abs, attribute, cameraPosition, dFdx, dFdy, exp, faceDirection, float, floor, fract, inverseSqrt, length, max, min, mix, modelWorldMatrix, positionGeometry, positionLocal, positionWorld, renderGroup, select, sin,
+  Break, Discard, Fn, If, Loop, abs, attribute, cameraPosition, dFdx, dFdy, exp, faceDirection, float, floor, fract, inverseSqrt, length, max, min, mix, modelWorldMatrix, positionGeometry, positionLocal, positionWorld, renderGroup, select, sin, step,
   smoothstep, texture, uniform, uniformArray, uv, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../core/shaderF16'
-import { NO_BED } from '../world/water/bed'
+import { NO_BED, POOL_EDGE_LEAST } from '../world/water/bed'
 import { cameraInLavaNode } from '../world/water/daylight'
 import { lavaSurfaceMaterials } from '../world/water/underwater'
 import { cutCockpit } from '../world/water/vehicleCutout'
@@ -821,9 +821,13 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
 
   // Lava over the bed here, for the shore (one read of the bed texture; explicit mip 0 when
   // evaluated inside the near-distance guard so WebGPU uniformity stays intact).
-  const shoreDepthNode = o.shoreline
+  const overBed = o.shoreline
     ? (unified ? select(uIsClipmap!, altitude, positionWorld.y) : (o.clipmap ? altitude : positionWorld.y)).sub(bedAt(positionWorld.xz, unified || !!o.far))
     : null
+  // The bed texture holds the hill over a cave's pool, which carries its own depth (bed.ts POOL_EDGE).
+  const shoreDepthNode = overBed && (unified || (river && o.confluence))
+    ? mix(overBed, attribute<'float'>('flowSpeed', 'float'), step(POOL_EDGE_LEAST, attribute<'float'>('edge', 'float')))
+    : overBed
   const lavaShoreChillFn = shoreDepthNode ? makeLavaShoreChillFn() : null
 
   /**

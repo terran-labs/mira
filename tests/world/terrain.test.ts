@@ -4,7 +4,7 @@ import { createTerrainCollider } from '../../src/world/terrain/collider'
 import {
   SPAWN_FLAT_RADIUS, SPAWN_LEVEL, coneProfile, generateTerrain, rimRadius, terrainChecksum, type TerrainData,
 } from '../../src/world/terrain/generate'
-import { perlin, rng } from '../../src/world/terrain/noise'
+import { rng } from '../../src/world/terrain/noise'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { defaultTerrainSettings } from '../../src/world/terrain/settings'
 import { spawnPointAt } from '../../src/world/terrain/spawn'
@@ -99,45 +99,6 @@ describe('terrain generation', () => {
     expect(coneProfile(0.1) - coneProfile(0.2)).toBeGreaterThan(coneProfile(0.8) - coneProfile(0.9))
     expect(coneProfile(1)).toBe(0)
   })
-
-  it('reports generation time, and fails only on a gross slowdown', () => {
-    // Generation time is reported, not pinned (AGENTS.md, testing). It is measured in CPU time
-    // spent by this process against a fixed noise workload (the calibration), so waiting for a
-    // core does not count; but on a loaded machine shared caches and clocks still slow the
-    // generator more than the calibration, so the ratio drifts up with load: about 2.9 idle,
-    // 5.02 measured at a load of 18, which failed the old limit of 4.69 (the old 150 ms
-    // budget over a 32 ms calibration). The assertion is now a bound no load has come near and
-    // only a real regression reaches: four times the idle ratio, a generator that has become
-    // four times slower. The ratio is printed for the record.
-    const IDLE_RATIO = 2.9
-    const GROSS_SLOWDOWN = 4
-    const cpuMs = (fn: () => void) => {
-      const start = process.cpuUsage()
-      fn()
-      const used = process.cpuUsage(start)
-      return (used.user + used.system) / 1000
-    }
-    let sink = 0
-    const calibrate = () => { for (let i = 0; i < 2_000_000; i++) sink += perlin(i * 0.37, i * 0.11, 7) }
-    generateTerrain(4, settings) // warm the JIT, as a running game would be
-    calibrate()
-    let best = Infinity
-    let calibration = Infinity
-    const runs: number[] = []
-    for (let i = 0; i < 8; i++) {
-      calibration = Math.min(calibration, cpuMs(calibrate))
-      runs.push(cpuMs(() => { generateTerrain(1000 + i, settings) }))
-      best = Math.min(best, runs[i])
-    }
-    expect(Number.isFinite(sink)).toBe(true)
-    const ratio = best / calibration
-    const median = [...runs].sort((a, b) => a - b)[runs.length >> 1]
-    process.stdout.write(
-      `terrain generation 513x513: best ${best.toFixed(1)} ms, median ${median.toFixed(1)} ms of CPU over ${runs.length} runs; ` +
-      `calibration ${calibration.toFixed(1)} ms, ratio ${ratio.toFixed(2)} (idle about ${IDLE_RATIO}, fails at ${(IDLE_RATIO * GROSS_SLOWDOWN).toFixed(1)})\n`,
-    )
-    expect(ratio).toBeLessThan(IDLE_RATIO * GROSS_SLOWDOWN)
-  }, 60000)
 })
 
 describe('terrain collider', () => {

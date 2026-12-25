@@ -526,6 +526,8 @@ export function riverPieces(
   tapered = false,
   /** Keep broad sheets across Archipelago stepped cascades, tapering only when rock flanks narrow (#571). */
   cascade = false,
+  /** Half the liquid's width at a point, for a river that is not one width all along (#819). */
+  halfAt?: (x: number, z: number) => number,
 ): RiverPieces {
   const draped = ready ? [...ready] : drapeRiver(ground, points, waterAt)
   const drops = findDrops(draped)
@@ -538,7 +540,8 @@ export function riverPieces(
       : width
   const sheetTapered = tapered && !cascade
   const sheetAt = (lip: Point, foot: Point) => {
-    const broad = buildFallSheet(ground, lip, foot, fallWidth, gravity, maxSpeed, sheetTapered)
+    const share = halfAt ? 2 * halfAt(lip.x, lip.z) / width : 1
+    const broad = buildFallSheet(ground, lip, foot, fallWidth * share, gravity, maxSpeed, sheetTapered)
     if (broad || !cascade) return broad
     return (
       buildFallSheet(ground, lip, foot, width * 0.85, gravity, maxSpeed, false) ??

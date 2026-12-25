@@ -19,18 +19,16 @@ import '../../src/core/quality'
 import { createWorld, initPhysics } from '../../src/core/physics'
 import { applyPlanet } from '../../src/world/planets'
 import { TERRAIN_PARAM_IDS, currentTerrainSettings } from '../../src/world/terrain/settings'
-import { defaultPasses, generateTerrain, terrainChecksum } from '../../src/world/terrain/generate'
+import { type TerrainData, defaultPasses, generateTerrain, passesForWorld, terrainChecksum } from '../../src/world/terrain/generate'
 import { sharedTerrain } from './sharedTerrain'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
-import { SpringCaves } from '../../src/world/terrain/SpringCaves'
 import { Caverns } from '../../src/world/terrain/caves/Caverns'
 import { createClipmap } from '../../src/world/terrain/clipmap'
 import { ClipmapField } from '../../src/world/terrain/clipmapField'
 import { cavernPass, nearCavern } from '../../src/world/terrain/caves/cavernLayout'
 import { CAVERN_REACH, FLOOR_LIFT, centreline, chamberCentreS, floorAt, planDistance, toLocal, toWorld } from '../../src/world/terrain/caves/cavernShape'
 import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
-import { buildSpringHood } from '../../src/world/terrain/caves/hoodVolume'
 import { createCaveRock } from '../../src/world/terrain/caves/rockMaterial'
 import { surfaceNets } from '../../src/world/terrain/caves/surfaceNets'
 
@@ -38,6 +36,9 @@ import { surfaceNets } from '../../src/world/terrain/caves/surfaceNets'
 function caveLevelMeshes(caverns: { precompileMeshes(): Iterable<THREE.Mesh> }): THREE.Mesh[] {
   return [...caverns.precompileMeshes()].filter(m => m.name !== 'cave-finds-warm' && m.name !== 'cave-crystals-warm')
 }
+
+/** The first cave with a lane and a chamber of its own. A spring's cave (#819) has neither: spring-caves-819 holds those. */
+const firstCavern = (data: TerrainData) => data.caverns!.find(c => !c.solved)!
 
 beforeAll(initPhysics)
 afterEach(() => { applyPlanet('volcanic', 1, { nameSeed: 0 }); params.set(terrainCaves.def.id, terrainCaves.def.default) })
@@ -79,7 +80,7 @@ describe('the setting', () => {
   it('off, a world is exactly the world without the cave pass', () => {
     for (const [planet, seed] of [['volcanic', 3], ['badlands', 3], ['alpine', 1]] as const) {
       const off = world(planet, seed, 0).data
-      const without = generateTerrain(seed, off.settings, { passes: defaultPasses().filter(p => p !== cavernPass) }); sealSeam(without)
+      const without = generateTerrain(seed, off.settings, { passes: passesForWorld(off).filter(p => p !== cavernPass) }); sealSeam(without)
       expect(off.caverns).toEqual([])
       expect(terrainChecksum(off)).toBe(terrainChecksum(without))
       expect(Array.from(off.trees)).toEqual(Array.from(without.trees))
@@ -111,7 +112,9 @@ describe('the portal cut', () => {
   })
 
   it('only lowers ground, only near a cavern, and never under a road', () => {
-    const on = world('volcanic', 3, 1).data, off = world('volcanic', 3, 0).data
+    // The pass itself, on the ground the rivers left: springs shape their own hills before it.
+    const { settings } = world('volcanic', 3, 1).data
+    const on = generateTerrain(3, settings, { passes: defaultPasses() }), off = generateTerrain(3, settings, { passes: defaultPasses().filter(p => p !== cavernPass) })
     const caverns = on.caverns!, local = { s: 0, t: 0 }
     const n = on.resolution, half = on.size / 2
     let changed = 0
@@ -134,7 +137,7 @@ describe('the portal cut', () => {
 
   it('leaves a level floor from the slope to the back of the chamber', () => {
     const { data, ground } = world('volcanic', 3, 1)
-    const c = data.caverns![0], w = { x: 0, z: 0 }
+    const c = firstCavern(data), w = { x: 0, z: 0 }
     for (let s = c.portal; s <= chamberCentreS(c) + c.chamberLong - 3; s += 2) {
       for (const t of [-3, 0, 3]) {
         toWorld(c, s, centreline(c, s) + t, w)
@@ -161,7 +164,7 @@ describe('the portal cut', () => {
 
   it('places headlights in shelter inside the chamber, with daylight above it and before the portal', () => {
     const { data, ground } = world('volcanic', 3, 1)
-    const c = data.caverns![0], w = { x: 0, z: 0 }
+    const c = firstCavern(data), w = { x: 0, z: 0 }
     toWorld(c, c.length, centreline(c, c.length), w)
     const lampY = ground.heightAt(w.x, w.z) + 1
     expect(nearCavern(data, w.x, w.z, 0, lampY)).toBe(true)
@@ -173,7 +176,7 @@ describe('the portal cut', () => {
 
   it('keeps the clipmap on the carved floor through the mouth and into the chamber', () => {
     const { data, ground } = world('volcanic', 3, 1)
-    const c = data.caverns![0]
+    const c = firstCavern(data)
     const field = new ClipmapField()
     const material = new THREE.MeshBasicMaterial()
     const meshes = createClipmap(data, material, field)
@@ -193,7 +196,7 @@ describe('the portal cut', () => {
   it('keeps trees and built things off the cavern', () => {
     const { data } = world('volcanic', 3, 1)
     for (let i = 0; i < data.trees.length; i += 4) expect(nearCavern(data, data.trees[i], data.trees[i + 2], 16)).toBe(false)
-    const c = data.caverns![0]
+    const c = firstCavern(data)
     for (const a of data.architectures ?? []) expect(Math.hypot(a.x - c.centreX, a.z - c.centreZ)).toBeGreaterThan(c.clearRadius)
     if (data.monument) expect(Math.hypot(data.monument.x - c.centreX, data.monument.z - c.centreZ)).toBeGreaterThan(c.clearRadius)
   })
@@ -229,7 +232,7 @@ describe('the cavern volume', () => {
   for (const [planet, seed] of [['volcanic', 3], ['badlands', 3]] as const) {
     it(`${planet} ${seed}: valid smooth rock, a clear drive, and a roof whose rim is under the ground`, () => {
       const { data, ground } = world(planet, seed, 1)
-      const c = data.caverns![0]
+      const c = firstCavern(data)
       const v = buildCavernVolume(data, c)
       const rock = meshHealth(v.rock.positions, v.rock.normals, v.rock.indices)
       const hill = meshHealth(v.ground.positions, v.ground.normals, v.ground.indices)
@@ -287,49 +290,23 @@ describe('the cavern volume', () => {
   }
 })
 
-describe('spring caves welded into their slope', () => {
-  it('every hood is valid rock whose edge ends under the ground it joins', () => {
-    let hoods = 0
-    for (const [planet, seed] of [['volcanic', 1], ['volcanic', 3], ['alpine', 1], ['archipelago', 1]] as const) {
-      const { data, ground } = world(planet, seed, 1)
-      for (const cave of data.caves ?? []) {
-        const hood = buildSpringHood(data, ground, cave)
-        const health = meshHealth(hood.positions, hood.normals, hood.indices)
-        expect(health.finite && health.inRange).toBe(true)
-        expect(health.agree).toBeGreaterThan(0.99)
-        expect(hood.indices.length / 3).toBeGreaterThan(300)
-        // Where the hood has become the hill it is on the heightfield's own surface and then
-        // put under it: no edge of rock in the air, on a cliff face either.
-        expect(hood.joinGap).toBeLessThan(-0.05)
-        for (let i = 0; i < hood.skin.length; i++) {
-          if (hood.skin[i] < 0.9999) continue
-          expect(hood.positions[i * 3 + 1]).toBeLessThan(ground.heightAt(hood.positions[i * 3] + cave.x, hood.positions[i * 3 + 2] + cave.z))
-        }
-        hoods++
-      }
-    }
-    expect(hoods).toBeGreaterThan(3)
-  })
-})
-
 describe('rebuilds', () => {
-  it('a cavern and a welded hood leave nothing behind when rebuilt or disposed', () => {
+  it('a cavern leaves nothing behind when rebuilt or disposed', () => {
     const { data, ground } = world('volcanic', 3, 1)
     const scene = new THREE.Scene(), physics = createWorld(9.81)
     const look = createTerrainMaterial(), rock = createCaveRock(look)
     const before = physics.colliders.len()
     const caverns = new Caverns(scene, physics, ground, undefined, look, rock)
-    const springs = new SpringCaves(scene, physics, ground, undefined, look, rock)
     const count = () => ({ colliders: physics.colliders.len(), meshes: scene.children.reduce((sum, group) => sum + group.children.length, 0) })
     const first = count()
     const cavernCount = data.caverns?.length ?? 0
     expect(cavernCount).toBeGreaterThanOrEqual(1)
-    expect(first.colliders).toBe(before + cavernCount + (data.caves?.length ?? 0))
+    expect(first.colliders).toBe(before + cavernCount)
     expect(caverns.stats).toMatchObject({ count: cavernCount })
     expect(caveLevelMeshes(caverns)).toHaveLength(cavernCount * 4)
-    for (let i = 0; i < 3; i++) { caverns.rebuild(); springs.rebuild() }
+    for (let i = 0; i < 3; i++) caverns.rebuild()
     expect(count()).toEqual(first)
-    caverns.dispose(); springs.dispose()
+    caverns.dispose()
     expect(physics.colliders.len()).toBe(before)
     expect(scene.children).toHaveLength(0)
     rock.dispose(); look.dispose(); physics.free()
@@ -360,7 +337,7 @@ describe('the cavity fill', () => {
   // #644: the mouth's sky reaches the lip of the portal's rock but never the open ground.
   it('puts the mouth sky on the mouth rock only, never the open ground', () => {
     const { data } = world('volcanic', 3, 1)
-    const c = data.caverns![0]
+    const c = firstCavern(data)
     const v = buildCavernVolume(data, c)
     const P = v.rock.positions, local = { s: 0, t: 0 }
     let lip = 0
@@ -426,7 +403,7 @@ describe('the cavity fill', () => {
   it('measures the sun reaching a cavern floor: none at night, some down the mouth', async () => {
     const { cavernSunShare } = await import('../../src/world/terrain/caves/sunReach')
     const { data } = world('volcanic', 3, 1)
-    const c = data.caverns![0]
+    const c = firstCavern(data)
     expect(cavernSunShare(data, c, { x: 0, y: -1, z: 0 })).toBe(0)
     // A low sun straight down the tunnel, behind a viewer standing in the mouth, reaches the floor.
     const intoMouth = cavernSunShare(data, c, { x: -c.dirX, y: Math.tan(8 * Math.PI / 180), z: -c.dirZ })
@@ -438,7 +415,7 @@ describe('the cavity fill', () => {
   })
   it('is zero in front of the portal and on the open ground, and lights the floor inside', () => {
     const { data } = world('volcanic', 3, 1)
-    const c = data.caverns![0]
+    const c = firstCavern(data)
     const v = buildCavernVolume(data, c)
     const P = v.rock.positions, local = { s: 0, t: 0 }
     let inside = 0

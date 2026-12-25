@@ -26,7 +26,7 @@ beforeAll(initPhysics)
 describe('every wheeled vehicle drives in through every kind of cave mouth (#705, #720)', () => {
   const all = mouths()
   it('the worlds hold the mouth kinds', () => {
-    for (const k of ['cavern', 'through-tunnel', 'volcano-chamber', 'lava-tube', 'spring-outlet', 'submarine cave', 'coastal grotto', 'burrow']) {
+    for (const k of ['cavern', 'through-tunnel', 'volcano-chamber', 'lava-tube', 'submarine cave', 'coastal grotto', 'burrow']) {
       expect(all.some(m => kindOf(m.cave) === k), k).toBe(true)
     }
   })

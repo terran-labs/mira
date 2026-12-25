@@ -87,6 +87,8 @@ export function mouths(): Mouth[] {
     const wd = world(planet, seed)
     const seen = new Set<string>()
     for (const c of wd.data.caverns ?? []) {
+      // A spring's cave (#819) has no lane to steer by: spring-cave-drive-819 drives those.
+      if (c.solved) continue
       const kind = kindOf(c)
       if (seen.has(kind)) continue
       seen.add(kind)
@@ -102,6 +104,7 @@ export function worldMouths(planet: string, seed: number): { mouths: Mouth[]; gr
   const gravity = Number(params.get('world.gravity')?.value ?? 9.81)
   const out: Mouth[] = []
   for (const c of wd.data.caverns ?? []) {
+    if (c.solved) continue
     for (const exit of c.through ? [false, true] : [false]) {
       out.push({ label: `${planet} ${seed} ${kindOf(c)} (${c.x.toFixed(0)}, ${c.z.toFixed(0)})${exit ? ' exit' : ''}`, ...wd, cave: c, exit })
     }

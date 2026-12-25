@@ -16,14 +16,14 @@
  */
 import { DirectionalLight, DirectionalLightNode, HemisphereLight, HemisphereLightNode, Matrix3, type Matrix4, MeshPhysicalNodeMaterial, MeshStandardNodeMaterial, Node as ThreeNode, Vector3, Vector4, type Node, type NodeBuilder } from 'three/webgpu'
 import {
-  Fn, If, abs, acos, cameraViewMatrix, normalize, clamp, cos, dot, float, floor, int, inverseSqrt, max, min, mix, nodeObject, normalView, positionViewDirection, positionWorld, renderGroup, select, sin,
+  Fn, If, abs, acos, cameraPosition, cameraViewMatrix, normalize, clamp, cos, dot, float, floor, int, inverseSqrt, max, min, mix, nodeObject, normalView, positionViewDirection, positionWorld, renderGroup, select, sin,
   smoothstep, sqrt, uniform, uniformArray, vec2, vec3, vec4, length,
 } from 'three/tsl'
 import { MOON_RISE } from './skyMath'
 import { AMBIENT_HEIGHTS, AMBIENT_SCALE_MAX, LIGHT_KEYS, NEAR_BAND, SUN_SET_HEIGHT, terminatorLive } from './terminator'
-import { landShadeHere, landSkylightHere } from '../weather/terrainShade'
-import { caveInside, caveMinimumRadiance, caveSkyAccess, keyIsSkyU } from '../terrain/caves/skyAccessNodes'
-import { CAVE_MIN_EDGE } from '../terrain/caves/skyAccessParams'
+import { landShadeHere, landSkylightHere, landSunlightHere } from '../weather/terrainShade'
+import { caveInside, caveMinimumRadiance, caveSkyAccess, caveSkyField, doorstepSkyAt, keyIsSkyU } from '../terrain/caves/skyAccessNodes'
+import { CAVE_MIN_EDGE, THRESHOLD_OUTSIDE } from '../terrain/caves/skyAccessParams'
 import { dimGainHere, dimMinimumLight, followsDimLight } from './dimLightNodes'
 
 type N = any // TSL node
@@ -342,6 +342,40 @@ export function caveAccessAt(world: N): N {
   return nodeObject(new CaveAccessNode(world))
 }
 
+class CaveThresholdNode extends ThreeNode {
+  constructor(private readonly world: N) { super() }
+  override getNodeType(): string { return 'float' }
+  override setup(builder: NodeBuilder): ThreeNode {
+    caveAccessHere(builder, this.world)
+    const cached = accessByBuilder.get(builder)
+    return (cached?.threshold ?? float(-THRESHOLD_OUTSIDE)) as ThreeNode
+  }
+}
+/**
+ * Signed metres to the nearest cave threshold at a point (#817, skyAccessNodes.ts caveSkyField):
+ * negative outside, positive inside, the same number in the terrain's ground and the cave's rock, so
+ * the two can cross-fade across a mouth and agree at every point. It rides the sky light's own
+ * lookup: no texture read of its own. Only a material that sets `userData.caveThreshold` gets it;
+ * any other reads fully outside. First use it at the top level of a shader function, never under a
+ * condition (the shared value is assigned where it is first built).
+ */
+export function caveThresholdAt(world: N): N {
+  return nodeObject(new CaveThresholdNode(world))
+}
+
+class CaveOwnRockNode extends ThreeNode {
+  constructor(private readonly world: N) { super() }
+  override getNodeType(): string { return 'float' }
+  override setup(builder: NodeBuilder): ThreeNode {
+    caveAccessHere(builder, this.world)
+    return (accessByBuilder.get(builder)?.own ?? float(0)) as ThreeNode
+  }
+}
+/** 1 near a cave cut from its hill's own rock (#819), else 0; from the same lookup as `caveThresholdAt`, on the same terms. */
+export function caveOwnRockAt(world: N): N {
+  return nodeObject(new CaveOwnRockNode(world))
+}
+
 class CaveFogFloorNode extends ThreeNode {
   constructor(private readonly world: N) { super() }
   override getNodeType(): string { return 'vec3' }
@@ -404,12 +438,21 @@ const litWorld = (builder: NodeBuilder): N => ((builder.context as { positionWor
  * along a cave's passage from its nearest opening. Built once per shader and shared by the sky
  * light, the sky reflection, the night's starlight key and the fog, like the terminator's terms.
  */
-const accessByBuilder = new WeakMap<NodeBuilder, { world: N; access: N }>()
+const accessByBuilder = new WeakMap<NodeBuilder, { world: N; access: N; threshold: N | null; own: N | null }>()
 function caveAccessHere(builder: NodeBuilder, world: N): N {
   const cached = accessByBuilder.get(builder)
   if (cached && cached.world === world) return cached.access
+  // The two materials that meet at a cave mouth also take the signed distance to its threshold (#817),
+  // from the same texture read. Every other lit shader keeps the access alone, unchanged.
+  const wantsThreshold = (builder.material as { userData?: { caveThreshold?: boolean } } | null)?.userData?.caveThreshold === true
+  if (wantsThreshold) {
+    const field = (caveSkyField(world) as N).toVar()
+    const access = field.x as N, threshold = field.y as N, own = field.z as N
+    accessByBuilder.set(builder, { world, access, threshold, own })
+    return access
+  }
   const access = (caveSkyAccess(world) as N).toVar()
-  accessByBuilder.set(builder, { world, access })
+  accessByBuilder.set(builder, { world, access, threshold: null, own: null })
   return access
 }
 
@@ -489,11 +532,17 @@ class TerminatorSunLightNode extends DirectionalLightNode {
       return out
     })()
     const access = caveAccessHere(builder, world)
+    // The hill over a spring's cave casts nothing into the sun's shadow maps: the land's own shade keeps the sun
+    // out, and a phone at Medium draws none, so the sun came through the hill and lit the foot of the cave's
+    // back wall (#819). The sun fades over the way in at every level.
+    const cave = accessByBuilder.get(builder)
+    const roof = cave?.own && cave.threshold ? float(1).sub(cave.own.mul(smoothstep(0.5, 8, cave.threshold))) : null
     const colour = Fn(() => {
       const out = vec3(plain).toVar()
       If(terminatorOn, () => { out.assign(lightFromSoftNear(terms.z, terms.y)) })
       // The night's starlight key is sky light: caves darken it with depth (#715). The sun keeps its shadows.
-      return out.mul(mix(float(1), access, keyIsSkyU))
+      const lit = out.mul(mix(float(1), access, keyIsSkyU))
+      return roof ? lit.mul(roof) : lit
     })()
     const dirVar = direction.toVar()
     const mat = (builder as unknown as {
@@ -546,6 +595,13 @@ export class TerminatorSkyLight extends HemisphereLight {
   /** Whether hills shade this light (Environment.ts multiplies its colour by landSkylightHere). */
   land = false
 }
+/** Hue of the light under a cave's roof, which has come off its stone. */
+export const CAVE_LIGHT_HUE = [1.04, 1, 0.94] as const
+/** What ground in a hill's shadow sends back up of the sky light it still gets: its mean albedo. */
+const SHADED_GROUND = 0.28
+/** The share of its sky light a cave keeps when looked into from the open, 34 m off and more. */
+const CAVE_FROM_AFAR = 0.1
+
 class TerminatorSkyLightNode extends HemisphereLightNode {
   static get type() { return 'TerminatorSkyLightNode' }
   private readonly dirVal = new Vector3(0, 1, 0)
@@ -563,16 +619,62 @@ class TerminatorSkyLightNode extends HemisphereLightNode {
     })
   }
   override setup(builder: NodeBuilder) {
+    // Going in at a doorway of the hill's own rock (#819), light has come off stone and not straight from
+    // the sky or the open country: it keeps its strength and eases to the hue of light off stone. It eases
+    // over the whole way in, since a tall brow looks at the sky for metres past its door. On the hill, nothing.
+    const self = this as unknown as { colorNode: N; groundColorNode: N }, plain = self.colorNode, country = self.groundColorNode
+    const land = Boolean((this as unknown as { light: TerminatorSkyLight | null }).light?.land)
+    let sky = plain
+    // The share of the sky's light a hill's shade leaves here, or null: what the night's minimum is measured from.
+    let skyShare: N | null = land ? landSkylightHere : null
+    caveAccessHere(builder, litWorld(builder))
+    const cave = accessByBuilder.get(builder)
+    let unlit: N | null = null
+    if (cave?.own && cave.threshold) {
+      // Eyes used to the day see little past a cave's door, and get used to its dark as they come up to it. A
+      // cave in its hill's shadow was lighter within than its own brow, and read as a stain on the hill. The
+      // cave's own rock takes it too: left out, the back wall stood as a pale smooth lens in the dark.
+      const eye = cameraPosition.sub(litWorld(builder))
+      const eye2 = eye.dot(eye).toVar()
+      unlit = mix(1, CAVE_FROM_AFAR, cave.own.mul(smoothstep(1, 8, cave.threshold)).mul(smoothstep(12 * 12, 34 * 34, eye2)))
+      // A hill's shade takes a share of the sky's light as well, which draws a mountain's shadow at sunset.
+      // Standing in that shade before a cave, the eye is used to it: the rock round the door was near black
+      // under a bright blue sky. It is given back near the door and near the eye alone, so from down the
+      // hill the shade is one shade and no pale ring stands round the mouth.
+      if (land) {
+        const given = mix(float(1), float(1).div((landSkylightHere as N).max(0.2)), doorstepSkyAt(cave.own, cave.threshold, eye2)).toVar()
+        sky = plain.mul(given)
+        skyShare = landSkylightHere.mul(given)
+        self.colorNode = sky
+      }
+    }
+    if (cave?.own && cave.threshold && !(builder.material as { userData?: { caveRock?: boolean } }).userData?.caveRock) {
+      const deep = cave.own.mul(smoothstep(3, 12, cave.threshold)).mul(0.9)
+      // The light from below is sunlit country's, green as its meadows. Before a cave the ground is stone, earth
+      // and water, so a brow leaning out over it takes the hue of light off stone: under the meadow's it was a
+      // teal stain on granite. Before a mouth in its hill's shadow the ground has no sun to send back either,
+      // and returns its share of the sky instead: a pale ring stood round every shaded cave. A hill's face
+      // looks up and hardly sees either, so this comes in over the last metres before the door.
+      const sunlit: N | null = land ? landSunlightHere : null
+      const stony = (light: N): N => vec3(CAVE_LIGHT_HUE[0], CAVE_LIGHT_HUE[1], CAVE_LIGHT_HUE[2]).mul(light.dot(vec3(0.2126, 0.7152, 0.0722)))
+      const before = cave.own.mul(smoothstep(-THRESHOLD_OUTSIDE, -4, cave.threshold))
+      const below = mix(country, sunlit ? mix(sky.mul(SHADED_GROUND), stony(country), sunlit) : stony(country), before)
+      const offStone = (light: N): N => mix(light, stony(light), deep)
+      self.colorNode = offStone(sky)
+      self.groundColorNode = offStone(below)
+    }
     ;(HemisphereLightNode.prototype.setup as unknown as (this: unknown, builder: NodeBuilder) => void).call(this, builder)
+    self.colorNode = plain
+    self.groundColorNode = country
     const { ambientOcclusion: occlusion, irradiance } = builder.context as { ambientOcclusion?: N; irradiance?: N }
     if (!occlusion) return undefined as never
     // The place's share of the sky light, and inside a cave its sky access (#715): both are on the
     // occlusion, which three multiplies into the sky light and the sky reflection alike.
-    occlusion.mulAssign(getSharedTerminator(builder, litWorld(builder)).terms.w.mul(caveAccessHere(builder, litWorld(builder))))
+    const share = getSharedTerminator(builder, litWorld(builder)).terms.w.mul(caveAccessHere(builder, litWorld(builder)))
+    occlusion.mulAssign(unlit ? share.mul(unlit) : share)
     // So is the dim-light rule (#1156), and with it the night's minimum light for what stands on the ground.
     if (followsDimLight(builder.material)) {
-      const land = (this as unknown as { light: TerminatorSkyLight | null }).light?.land
-      const least = irradiance ? dimMinimumLight(builder.material, land ? landSkylightHere : null) : null
+      const least = irradiance ? dimMinimumLight(builder.material, skyShare) : null
       if (least) irradiance.addAssign(least)
       occlusion.mulAssign(dimGainHere(builder))
     }

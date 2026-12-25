@@ -78,7 +78,8 @@ export function nearOneCavern(data: TerrainData, c: CavernPlacement, x: number, 
   if (planDistance(c, nearCavernLocal.s, nearCavernLocal.t) >= margin) return false
   // From the entry portal to the exit portal (or chamber back), the hillside roofs the tunnel.
   // A vehicle on top of the mountain is in daylight.
-  const insideSpan = nearCavernLocal.s >= c.portal && (c.exitPortal === undefined || nearCavernLocal.s <= c.exitPortal)
+  // A solved cave's plan is the hollow itself, whichever way its door faces (#819).
+  const insideSpan = c.solved !== undefined || (nearCavernLocal.s >= c.portal && (c.exitPortal === undefined || nearCavernLocal.s <= c.exitPortal))
   return belowRoofAt === undefined || (insideSpan && belowRoofAt < groundBefore(c, data.cell, data.size / 2, cx, cz))
 }
 
@@ -654,8 +655,8 @@ export function findMountainTunnels(data: TerrainData, existing: readonly Cavern
   return placed
 }
 
-/** Keep the ground under the cavern, then cut the cavern's floor and the ring round it. */
-export function carveCavern(data: TerrainData, c: CavernPlacement): void {
+/** Keep the ground under and around a cavern as it stands, before anything is cut from it. Returns the patch's grid box. */
+export function captureGround(data: TerrainData, c: CavernPlacement): { ix0: number; iz0: number; ix1: number; iz1: number } {
   const n = data.resolution, cell = data.cell, half = data.size / 2
   const reach = c.clearRadius + CAVERN_REACH + 3 * cell
   const ix0 = Math.max(0, Math.floor((c.centreX - reach + half) / cell))
@@ -671,7 +672,13 @@ export function carveCavern(data: TerrainData, c: CavernPlacement): void {
     }
   }
   c.ground = { ix0, iz0, nx, nz, heights, volcanic }
+  return { ix0, iz0, ix1, iz1 }
+}
 
+/** Keep the ground under the cavern, then cut the cavern's floor and the ring round it. */
+export function carveCavern(data: TerrainData, c: CavernPlacement): void {
+  const n = data.resolution, cell = data.cell, half = data.size / 2
+  const { ix0, iz0, ix1, iz1 } = captureGround(data, c)
   const local = { s: 0, t: 0 }
   // Keep the original banks close to carved spring outlets. A wide excavated ring leaves
   // a suspended strip of restored hillside when viewed from the fall.
@@ -715,6 +722,8 @@ export const cavernPass: TerrainPass = {
     // Preserve any cliff-carved spring outlets placed upstream by springCavesPass (#572, #705)
     // and still place mountain caverns, volcano chambers, branches, and hillside burrows cleanly clear of them.
     const placed: CavernPlacement[] = data.caverns ? data.caverns.slice() : []
+    // A solved spring cave cuts nothing from the height grid; it keeps the hill as its stream left it.
+    for (const c of placed) if (c.solved) captureGround(data, c)
     if (!data.settings.caves) {
       data.caverns = placed
       return

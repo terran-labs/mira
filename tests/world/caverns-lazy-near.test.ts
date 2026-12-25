@@ -72,7 +72,7 @@ describe('Caverns lazy near-detail materialization (#151)', () => {
     applyPlanet('volcanic', 3, { nameSeed: 1 })
     params.set(terrainCaves.def.id, 1)
     const fullData = generateTerrain(3, currentTerrainSettings()); sealSeam(fullData)
-    const c = fullData.caverns![0]
+    const c = fullData.caverns!.find(c => !c.solved)!
     expect(c).toBeDefined()
     const data = { ...fullData, caverns: [c] }
     const ground = new HeightSampler(data)
@@ -182,7 +182,7 @@ describe('Caverns lazy near-detail materialization (#151)', () => {
     applyPlanet('volcanic', 4, { nameSeed: 1 })
     params.set(terrainCaves.def.id, 1)
     const fullData = generateTerrain(4, currentTerrainSettings()); sealSeam(fullData)
-    const c = fullData.caverns![0]
+    const c = fullData.caverns!.find(c => !c.solved)!
     expect(c).toBeDefined()
     const data = { ...fullData, caverns: [c] }
     const ground = new HeightSampler(data)
@@ -233,7 +233,7 @@ describe('Caverns lazy near-detail materialization (#151)', () => {
     applyPlanet('volcanic', 4, { nameSeed: 1 })
     params.set(terrainCaves.def.id, 1)
     const fullData = generateTerrain(4, currentTerrainSettings()); sealSeam(fullData)
-    const c = fullData.caverns![0]
+    const c = fullData.caverns!.find(c => !c.solved)!
     expect(c).toBeDefined()
     const data = { ...fullData, caverns: [c] }
     const ground = new HeightSampler(data)

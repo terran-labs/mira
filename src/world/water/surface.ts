@@ -42,7 +42,7 @@ import {
 } from './params'
 import { clipmapNodes } from './clipmap'
 import { bentGrazing, curveFactor, curveInverseRadius } from '../curve'
-import { NO_BED, type WaterBed } from './bed'
+import { CAVE_WALL_SHINE, NO_BED, POOL_EDGE, POOL_EDGE_LEAST, type WaterBed } from './bed'
 import { ICE_WAVE_BLEND } from '../terrain/alpineIce'
 import { cameraInWaterNode, liquidDaylightNode } from './daylight'
 import { airFogOf, waterFogComposerOf, waterSurfaceMaterials } from './underwater'
@@ -819,20 +819,23 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
     ? vec4(vertChurn, attribute<'float'>('edge', 'float'), uv().x, uv().y)
     : vec4(0, 0, 0, 0)).toVarying('vWaterRiverB')
   const vWaterSurfY = (hasRiverAttrs ? select(uIsSea, level, positionGeometry.y) : positionGeometry.y.add(level.mul(0))).toVarying('vWaterSurfY')
-  const flowSpeed = vWaterRiverA.x
   const steep = vWaterRiverA.y
   const settle = vWaterRiverA.z
   const thinAttr = vWaterRiverA.w
   const churn = vWaterRiverB.x
+  // On a cave's pool this is its depth (bed.ts POOL_EDGE).
+  const flowSpeed = vWaterRiverA.x
   const edge = vWaterRiverB.y
+  const isCavePool = edge.greaterThan(POOL_EDGE_LEAST)
   const riverUv = vWaterRiverB.zw
   // Thinning an end away only works where sheets blend. Where the water composites what is
   // behind it itself (refraction.ts: WebGPU from Medium up) a sheet replaces the one under it,
   // and a thinned ribbon would show the bare bed through the lake. There the ribbon is drawn
   // whole instead: it is drawn after the lake (volcanics.ts) and settled it is shaded exactly
-  // as the lake is, so the same pixels come out and its end still cannot be seen.
+  // as the lake is, so the same pixels come out and its end still cannot be seen. A cave's pool
+  // lies over its stream instead, and thins away in both.
   const whole = uniform(0).setGroup(renderGroup).onRenderUpdate(({ renderer }) => (refractionOn(renderer as never) ? 1 : 0))
-  const thin: THREE.Node<'float'> = select(uIsRiver, max(thinAttr, whole), float(1))
+  const thin: THREE.Node<'float'> = select(uIsRiver, max(thinAttr, select(isCavePool, float(0), whole)), float(1))
 
   const shoreFade = uniform(waterShoreFade.value).setGroup(renderGroup).onRenderUpdate(() => waterShoreFade.value)
   const invShoreFade = uniform(1 / Math.max(1e-3, waterShoreFade.value)).setGroup(renderGroup).onRenderUpdate(() => 1 / Math.max(1e-3, waterShoreFade.value))
@@ -903,10 +906,10 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
     })
     return vec2(outH, outS)
   })().toVar()
-  const bedHeight = bed.x
+  const bedHeight = select(isCavePool, surfaceY.sub(flowSpeed), bed.x)
   const depth = surfaceY.sub(bedHeight).toVar()
   /** Rise of the bed per metre across the ground here (texels per metre times rise per texel). */
-  const bedSlope = bed.y
+  const bedSlope = select(isCavePool, float(0), bed.y)
   /** Metres from here to the water's edge, the bank taken as a plane at this slope. */
   const toShore = max(depth, 0).div(bedSlope.max(0.01)).toVar()
   const shoalHere = shoalNode(depth).toVar()
@@ -1956,7 +1959,10 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
       return model
     } as typeof material.setupLightingModel
   }
-  material.emissiveNode = select(faceDirection.greaterThan(0), aboveLight.mul(caveSkyAccess(positionWorld)), below)
+  // Under a roof the water mirrors the cave's walls where it cannot see the sky, as on phones (#819).
+  const skyOpen = caveSkyAccess(positionWorld).toVar()
+  const wallShine = sunLightCol.mul(skyOpen.oneMinus().mul(CAVE_WALL_SHINE)).mul(pow(float(1).sub(max(dot(upNormal, toEye), 0)), 5).mul(0.98).add(0.02))
+  material.emissiveNode = select(faceDirection.greaterThan(0), aboveLight.add(wallShine).mul(skyOpen), below)
   // The captured hull and sky already took the water column's extinction. Only the
   // interface contributes here; beyond the critical angle none of the captured sky transmits.
   // The underside only exists for a camera in the water; from above it would be the far sea
@@ -2721,6 +2727,46 @@ export function buildStillSurface(ground: { heightAt(x: number, z: number): numb
   }
   geometry.setAttribute('churn', new THREE.BufferAttribute(churn, 1))
   geometry.setAttribute('edge', new THREE.BufferAttribute(edge, 1))
+  geometry.setIndex(index)
+  geometry.computeBoundingSphere()
+  return geometry
+}
+
+/**
+ * Still water with an outline of its own, for a pool in a cave (#819): a level sheet at `y` over
+ * every metre cell of the box from (x0, z0) with a wet corner, so its edge lies just inside the rock.
+ * `bedAt` is the height of the floor at a metre point, or undefined where there is no water, and
+ * `shareAt` how much of the water is there to see, 0 to 1. See POOL_EDGE (bed.ts) for how the shaders
+ * know it from other still water.
+ */
+export function buildPoolSheet(x0: number, z0: number, nx: number, nz: number, y: number, bedAt: (x: number, z: number) => number | undefined, shareAt: (x: number, z: number) => number = () => 1): THREE.BufferGeometry | null {
+  const beds = new Float32Array(nx * nz).fill(NaN), at = new Int32Array(nx * nz).fill(-1)
+  for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) beds[j * nx + i] = bedAt(x0 + i, z0 + j) ?? NaN
+  const positions: number[] = [], uvs: number[] = [], bed: number[] = [], shares: number[] = [], index: number[] = []
+  const vertex = (k: number): number => {
+    if (at[k] >= 0) return at[k]
+    const x = x0 + k % nx, z = z0 + Math.floor(k / nx), share = shareAt(x, z)
+    positions.push(x, y, z); uvs.push(x, z); bed.push(Number.isNaN(beds[k]) ? y : y + (beds[k] - y) * share); shares.push(share)
+    return at[k] = bed.length - 1
+  }
+  for (let j = 0; j < nz - 1; j++) for (let i = 0; i < nx - 1; i++) {
+    const k = j * nx + i
+    if (Number.isNaN(beds[k]) && Number.isNaN(beds[k + 1]) && Number.isNaN(beds[k + nx]) && Number.isNaN(beds[k + nx + 1])) continue
+    const a = vertex(k), b = vertex(k + 1), c = vertex(k + nx), d = vertex(k + nx + 1)
+    if (Math.max(shares[a], shares[b], shares[c], shares[d]) === 0) continue
+    index.push(a, c, b, b, c, d)
+  }
+  if (!index.length) return null
+  const count = bed.length, geometry = new THREE.BufferGeometry()
+  const still = (value: number, size = 1) => new THREE.BufferAttribute(new Float32Array(count * size).fill(value), size)
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
+  geometry.setAttribute('groundHeight', new THREE.Float32BufferAttribute(bed, 1))
+  geometry.setAttribute('confluence', new THREE.Float32BufferAttribute(shares.flatMap(share => [1, share]), 2))
+  geometry.setAttribute('flowSpeed', new THREE.Float32BufferAttribute(bed.map(floor => Math.max(0, y - floor)), 1))
+  geometry.setAttribute('slope', still(0))
+  geometry.setAttribute('churn', still(0))
+  geometry.setAttribute('edge', still(POOL_EDGE))
   geometry.setIndex(index)
   geometry.computeBoundingSphere()
   return geometry

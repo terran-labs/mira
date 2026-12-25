@@ -48,26 +48,21 @@ function world(planet: string, seed: number) {
 }
 
 describe('the sky access curve', () => {
-  it('does not darken a coarse exterior terrain triangle below the vault crown (#740)', () => {
-    const roof = 12, crown = 10, floor = 2
+  it('does not darken a coarse exterior terrain triangle that dips below a cave roof (#740)', () => {
+    const roof = 12, floor = 2
     const grid: AccessGrid = {
       x: 0, z: 0, dirX: 1, dirZ: 0, s0: 0, t0: 0, baseY: 0,
       ns: 2, nt: 2, centreX: 0.5, centreZ: 0.5, radius: 1,
       d: new Float32Array([0, 20, 0, 20]),
       roof: new Float32Array(4).fill(roof),
-      terrain: { crown: new Float32Array([0, crown, 0, crown]), passage: new Uint8Array([0, 1, 0, 1]) },
     }
     const x = 1, z = 0.5
     expect(gridDistanceAt(grid, x, roof, z, roof)).toBe(0)
-    expect(gridDistanceAt(grid, x, crown - 1, z, roof)).toBe(0)
-    expect(gridDistanceAt(grid, x, crown - 1, z, (roof + crown) / 2)).toBe(0)
-    expect(gridDistanceAt(grid, x, (roof + crown) / 2, z, (roof + crown) / 2)).toBe(0)
+    // The far triangle dips two metres under the roof, but the ground it stands for does not.
+    expect(gridDistanceAt(grid, x, roof - 2, z, roof)).toBe(0)
+    expect(gridDistanceAt(grid, x, roof - 2, z)).toBeGreaterThan(0)
     expect(gridDistanceAt(grid, x, floor, z, floor)).toBeGreaterThan(0)
-    expect(gridDistanceAt(grid, x, crown, z)).toBeGreaterThan(0)
     expect(gridDistanceAt(grid, 0, floor, z, floor)).toBe(0)
-    expect(gridDistanceAt(grid, 0.5, floor, z, floor)).toBe(0)
-    expect(gridDistanceAt(grid, 0.75, crown - 0.5, z, floor)).toBeGreaterThan(0)
-    expect(gridDistanceAt(grid, 0.5, floor, z)).toBeGreaterThan(0)
   })
 
   it('is exactly 1 at or outside an opening and never rises with depth', () => {
@@ -91,10 +86,9 @@ describe('sky access in real caves', () => {
     it(`on ${planet} ${seed}: 1 in open air, never brighter deeper in, dark at the back`, () => {
       const data = world(planet, seed)
       const caverns = data.caverns ?? []
-      if (caverns.length === 0 && (data.caves?.length ?? 0) === 0) return
+      if (!caverns.length) return
       const grids = buildAccessGrids(data)
-      // Every enclosed space has a grid: each cavern placement, then each welded spring hood.
-      expect(grids.length).toBe(caverns.length + (data.caves?.length ?? 0))
+      expect(grids.length).toBe(caverns.length)
       const w = { x: 0, z: 0 }
       let deepest = 1
       caverns.forEach((c, k) => {
@@ -107,6 +101,13 @@ describe('sky access in real caves', () => {
         // Along the floor from each opening toward the deepest point: never rising when no
         // overhead skylight (#805) or interconnecting loop opens a shorter path to the sky.
         const hasSkyOrLoop = Boolean((c.skylights?.length ?? 0) > 0 || (c.loops?.length ?? 0) > 0)
+        if (c.solved) {
+          // A spring cave (#819) has no centreline to walk: its hall, past the threshold, is no brighter than its door.
+          const { mouth, feeder } = c.solved, at = (p: { x: number; z: number }) => skyAccessAt([grids[k]], p.x, c.y + 1, p.z, L, FLOOR)
+          expect(at(feeder)).toBeLessThanOrEqual(at(mouth) + 0.02)
+          deepest = Math.min(deepest, at(feeder))
+          return
+        }
         const walk = (from: number, to: number) => {
           let last = 1
           const step = from < to ? 0.5 : -0.5
@@ -139,23 +140,6 @@ describe('sky access in real caves', () => {
         } else {
           walk(-c.apron, mid)
         }
-      })
-      // Spring hoods: 1 well out in front of the mouth and above the hill, never brighter walking in.
-      ;(data.caves ?? []).forEach((c, k) => {
-        const g = grids[caverns.length + k]
-        const at = (lz: number) => ({ x: c.x + lz * c.dirX, z: c.z + lz * c.dirZ })
-        const out = at(c.depthFront + 12)
-        expect(skyAccessAt([g], out.x, c.y + 1, out.z, L, FLOOR)).toBe(1)
-        let last = 1
-        for (let lz = c.depthFront + 6; lz >= -c.poolCenterBack; lz -= 0.5) {
-          const p = at(lz)
-          const a = skyAccessAt([g], p.x, c.y + 1.5, p.z, L, FLOOR)
-          expect(a).toBeLessThanOrEqual(last + 0.02)
-          last = Math.min(last, a)
-          deepest = Math.min(deepest, a)
-        }
-        const over = at(-c.poolCenterBack)
-        expect(skyAccessAt([g], over.x, c.y + c.chamberHeight + 30, over.z, L, FLOOR)).toBe(1)
       })
       // At least one cave on the world is genuinely dark inside.
       expect(deepest).toBeLessThan(0.5)
@@ -317,7 +301,7 @@ describe('cave walls never go fully black (#715, the owner 15 December 2026)', (
       const grids = buildAccessGrids(data)
       const caverns = data.caverns ?? []
       grids.forEach((g, k) => {
-        kinds.add(k < caverns.length ? (caverns[k].kind ?? 'cavern') : 'spring hood')
+        kinds.add(caverns[k].kind ?? 'cavern')
         let deepest = 0
         for (let i = 0; i < g.d.length; i++) deepest = Math.max(deepest, g.d[i])
         const access = skyAccess(deepest, caveFalloff.def.default, caveFloor.def.default)

@@ -14,7 +14,7 @@ import { Caverns } from '../../src/world/terrain/caves/Caverns'
 import { createCaveRock } from '../../src/world/terrain/caves/rockMaterial'
 import { nearCavern, nearOneCavern, nearWeldedRock } from '../../src/world/terrain/caves/cavernLayout'
 import { cavernMagmaPoolSurfaceAt, magmaBasinDrop, type CavernPlacement } from '../../src/world/terrain/caves/cavernShape'
-import { insideEnclosureAt, insideSpringHood, nearEnclosurePlan } from '../../src/world/terrain/caves/enclosurePlan'
+import { insideEnclosureAt, nearEnclosurePlan } from '../../src/world/terrain/caves/enclosurePlan'
 import { applyRealHoleOpenings, supportBelowAt } from '../../src/world/terrain/caves/realHoles'
 import { buildAccessGrids, skyAccessAt } from '../../src/world/terrain/caves/skyAccess'
 import { followSkyAccess, nearestUnbuilt, setSkyAccessGrids, skyAccessHere, skyAccessSlotsInUse } from '../../src/world/terrain/caves/skyAccessNodes'
@@ -68,10 +68,6 @@ describe('caverns, grottos, arches, and Space Bases toroidal wrap-seam & non-fin
       const sup = supportBelowAt(data, bad, 10, 0, 12)
       expect(sup.kind).toBe('exterior')
       expect(sup.y).toBe(12)
-    }
-
-    if (data.caves && data.caves.length > 0) {
-      expect(insideSpringHood(data.caves[0], Number.NaN, 5, 0, data.size)).toBe(false)
     }
 
     // Valid toroidal wrapped coordinates (+size) still match the canonical cavern placement.

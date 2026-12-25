@@ -187,11 +187,13 @@ export const STREAM_TUCK = 0.05
  * Triangles wholly on a lake go. A row that crosses the lake's edge passes just under its ice.
  * `within` is how far above a lake a stream still counts as lying in it. A lake's disc runs on under
  * its banks, so only where it covers the ground does it take the stream's place: the stream keeps
- * its ice down to the real shore.
+ * its ice down to the real shore. Where a lake `thins` away over its stream (a spring's pool at its
+ * cave's door, #819), the stream runs on under it, to be there when the lake has gone.
  * Returns false when nothing of the stream is left.
  */
 export function tuckStreamIce(
   stream: BufferGeometry, lakes: AlpineIceGround, ground: { heightAt(x: number, z: number): number }, within: number,
+  thins: (x: number, z: number) => boolean = () => false,
 ): boolean {
   if (lakes.empty) return true
   const p = stream.getAttribute('position')
@@ -200,7 +202,7 @@ export function tuckStreamIce(
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i), z = p.getZ(i), top = lakes.heightAt(x, z)
     if (p.getY(i) > top + within || ground.heightAt(x, z) > top) continue
-    covered[i] = 1
+    covered[i] = thins(x, z) ? 0 : 1
     any = true
     p.setY(i, Math.min(p.getY(i), top - STREAM_TUCK))
   }

@@ -148,8 +148,10 @@ describe('core cave opening geometry and floor seam (#762)', () => {
             const dataAttr = mesh.geometry.getAttribute('cavernData')
             const norAttr = mesh.geometry.getAttribute('normal')
             // No interior rock triangle may cross well above OUTER_ROCK_ISO (exact iso-contour clip).
+            // Only those it draws: the rest cast the shadow of the outer rock.
             let straddling = 0
-            for (let i = 0; i < idx.count; i += 3) {
+            const drawn = (mesh.geometry.userData.caveInnerIndices as number | undefined) ?? idx.count
+            for (let i = 0; i < drawn; i += 3) {
               const vs = [idx.getX(i), idx.getX(i + 1), idx.getX(i + 2)]
               for (const vi of vs) {
                 const score = dataAttr.getX(vi) * smoothstep(-0.28, 0.08, norAttr.getY(vi))

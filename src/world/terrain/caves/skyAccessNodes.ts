@@ -2,9 +2,10 @@
  * Sky access (#715, skyAccess.ts) in the shaders: one small texture holding every cavern's plan
  * grid, and the few caverns nearest the camera as uniforms.
  *
- * Four half floats per cell hold passage distance, hill roof, terrain crown and terrain passage mask.
- * A world's grids are packed in rows and built under the entry
- * cover, and swapped in by value: a texture node's value changing is a bind group change, never a
+ * Four half floats per cell. The first two are passage distance and the hill's roof. The other two are for
+ * whichever cave it is: the height its carved floor is inside under and that floor's share of the cell, 0 to 1
+ * (#1202), or for a cave of its hill's own rock (#819) the distance outside its threshold and -1.
+ * A world's grids are packed in rows and built under the entry cover, and swapped in by value: a texture node's value changing is a bind group change, never a
  * shader or pipeline build. With no cavern near the camera the slot count is 0 and every lit pixel
  * skips the whole lookup on a uniform branch; the same shader runs either way, on WebGPU and on
  * WebGL 2 alike, because the count is a uniform value and not part of the shader's source.
@@ -14,12 +15,12 @@
  * Evaluated once per pixel and shared by the sky light, the sky reflection, the night key and the
  * fog (terminatorNodes.ts caches it per shader build).
  */
-import { DataTexture, DataUtils, HalfFloatType, LinearFilter, RGBAFormat, Vector2, Vector3, Vector4, ClampToEdgeWrapping, type Material, type NodeBuilder } from 'three/webgpu'
-import { Fn, If, bool, dot, exp, float, max, min, mix, renderGroup, smoothstep, texture, uniform, vec2, wgslFn } from 'three/tsl'
+import { Color, DataTexture, DataUtils, HalfFloatType, LinearFilter, RGBAFormat, Vector2, Vector3, Vector4, ClampToEdgeWrapping, type Material, type NodeBuilder } from 'three/webgpu'
+import { Fn, If, abs, bool, cameraPosition, dot, exp, float, max, min, mix, renderGroup, select, smoothstep, texture, uniform, vec2, vec3, wgslFn } from 'three/tsl'
 import { useShaderF16 } from '../../../core/shaderF16'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { wrapDelta } from '../../../../shared/wrap'
-import { ACCESS_CELL, CAVE_MIN_EDGE, CAVE_MIN_TINT, NIGHT_RELIEF_FACE_MAX, NIGHT_RELIEF_FROM, NIGHT_RELIEF_LEAST, NIGHT_RELIEF_TO, NIGHT_RELIEF_UP_FROM, NIGHT_RELIEF_UP_TO, ROOF_SKIN, caveFalloff, caveFloor, caveMinimum, exposedForShown, liveGrade, liveTone, nightGroundMinimum, nightGroundOwnColour, nightGroundRelief, openGroundTarget, type AccessGrid } from './skyAccessParams'
+import { ACCESS_CELL, CAVE_MIN_EDGE, CAVE_MIN_TINT, FLOOR_COVER, FLOOR_COVER_SEEN, NIGHT_RELIEF_FACE_MAX, NIGHT_RELIEF_FROM, NIGHT_RELIEF_LEAST, NIGHT_RELIEF_TO, NIGHT_RELIEF_UP_FROM, NIGHT_RELIEF_UP_TO, ROOF_SKIN, THRESHOLD_EDGE, THRESHOLD_OUTSIDE, caveFalloff, caveFloor, caveMinimum, doorstepFar, doorstepNear, doorstepSky, exposedForShown, liveGrade, liveTone, nightGroundMinimum, nightGroundOwnColour, nightGroundRelief, openGroundTarget, type AccessGrid } from './skyAccessParams'
 import type { GridFrame } from './skyAccess'
 import { gridDistanceAt, skyAccess } from './skyAccessParams'
 
@@ -162,6 +163,8 @@ export function skyAccessTextureState(): { texture: DataTexture; version: number
   return { texture: tex, version: tex.version, width: atlasWidth, height: atlasHeight }
 }
 
+/** In the fourth number: a cave of its hill's own rock. */
+const OWN_ROCK = DataUtils.toHalfFloat(-1)
 /** Write one finished grid into its place and start its fade in. A texture upload, never a shader build. */
 export function fillSkyAccess(index: number, grid: AccessGrid, now = performance.now()): void {
   const p = placed[index]
@@ -171,8 +174,8 @@ export function fillSkyAccess(index: number, grid: AccessGrid, now = performance
     const src = j * grid.ns + k, dst = ((p.v0 + j) * atlasWidth + p.u0 + k) * 4
     atlasData[dst] = h(grid.d[src])
     atlasData[dst + 1] = h(grid.roof[src])
-    atlasData[dst + 2] = h(grid.terrain?.crown[src] ?? grid.roof[src] - ROOF_SKIN)
-    atlasData[dst + 3] = h(grid.terrain?.passage[src] ?? 1)
+    atlasData[dst + 2] = h((grid.own ? grid.outside : grid.terrain?.crown)?.[src] ?? 0)
+    atlasData[dst + 3] = grid.own ? OWN_ROCK : h(grid.terrain?.passage[src] ?? 0)
   }
   atlasTex.needsUpdate = true
   p.readyAt = Number.isFinite(now) ? now : 0
@@ -261,11 +264,16 @@ export function skyAccessSlotsInUse(): number { return live.count }
 const INV_CELL = 1 / ACCESS_CELL
 const skyAccessUvWgsl: N = wgslFn(`fn skyAccessUv(p:vec3<f32>,a:vec4<f32>,b:vec4<f32>,c:vec4<f32>,s:vec4<f32>)->vec3<f32>{let dx=p.x-a.x;let dz=p.z-a.y;let fi=(dx*a.z+dz*a.w-b.x)*${INV_CELL};let fj=(dz*a.z-dx*a.w-b.y)*${INV_CELL};let ok=select(0.0,1.0,fi>=0.0&&fj>=0.0&&fi<=c.z-1.0&&fj<=c.w-1.0);return vec3<f32>((c.x+fi+0.5)*s.x,(c.y+fj+0.5)*s.y,ok);}`)
 const skyAccessEvalWgsl: N = wgslFn(`fn skyAccessEval(y:f32,v:vec2<f32>,b:vec4<f32>,s:vec4<f32>)->f32{if(y>=v.y+b.z-${ROOF_SKIN}){return 1.0;}return mix(1.0,s.w+(1.0-s.w)*exp(-max(v.x,0.0)/s.z),b.w);}`)
-const terrainSkyHeight = new WeakMap<Material, (xz: N) => N>()
+const terrainSkyHeight = new WeakMap<Material, { nativeHeight: (xz: N) => N; doorway: N }>()
 
-/** The clipmap's source surface keeps its identity when coarse triangles dip below a cave roof. */
-export function setTerrainSkyHeight(material: Material, nativeHeight: (xz: N) => N): void {
-  terrainSkyHeight.set(material, nativeHeight)
+/**
+ * The clipmap's source surface keeps its identity when coarse triangles dip below a cave roof.
+ * `doorway` is 0 to 1 on the doorway of a cave of its hill's own rock (#819), how far inside each point
+ * of it stands, and -1 on everything else. A cliff leans over its own foot, so whether a point is under
+ * a roof in plan says nothing of whether the day falls on it.
+ */
+export function setTerrainSkyHeight(material: Material, nativeHeight: (xz: N) => N, doorway: N): void {
+  terrainSkyHeight.set(material, { nativeHeight, doorway })
 }
 
 /**
@@ -276,12 +284,30 @@ export function setTerrainSkyHeight(material: Material, nativeHeight: (xz: N) =>
  * body once and reuses it in later materials, with the uniform and texture names of the first, which
  * the later ones never declare (WebGPU "struct member not found", WebGL a name clash with a matrix).
  */
-export const caveSkyAccess = (world: N, maxSlots = ACCESS_SLOTS): N => Fn((_: unknown[], builder: NodeBuilder) => {
+export const caveSkyAccess = (world: N, maxSlots = ACCESS_SLOTS): N => skyField(world, maxSlots, false)
+
+/**
+ * Sky access and the signed distance to the nearest cave threshold, from the one texture read (#817):
+ * `x` is caveSkyAccess exactly; `y` is metres, positive under cover (the passage distance), negative
+ * outside, and -THRESHOLD_OUTSIDE away from every cave near the camera. On the hill over a cave it is
+ * minus the passage distance under it: 0 where the brow meets the mouth, far outside on the hilltop.
+ * `z` is 1 near a cave of its hill's own rock (#819), whose doorway keeps the hill's stone, else 0.
+ * It eases to fully outside over the grid's last cells and follows the grid's fade in, so nothing
+ * ends at a box or pops. For the two materials that meet at a mouth (the terrain and the cave rock),
+ * through terminatorNodes.ts caveThresholdAt, which shares the lookup with the sky light.
+ */
+export const caveSkyField = (world: N): N => skyField(world, ACCESS_SLOTS, true)
+
+const skyField = (world: N, maxSlots: number, withThreshold: boolean): N => Fn((_: unknown[], builder: NodeBuilder) => {
   const out = float(1).toVar()
+  const threshold = withThreshold ? float(-THRESHOLD_OUTSIDE).toVar() : null
+  const own = withThreshold ? float(0).toVar() : null
   const slots = Math.max(1, Math.min(ACCESS_SLOTS, maxSlots))
-  const compactWgsl = useShaderF16(builder)
+  // The compact functions return sky access alone: the threshold takes the plain path.
+  const compactWgsl = useShaderF16(builder) && !withThreshold
   If(countU.greaterThan(0.5), () => {
-    const sampleNative = terrainSkyHeight.get(builder.material)
+    const native = terrainSkyHeight.get(builder.material)
+    const sampleNative = native?.nativeHeight
     const nativeY = sampleNative ? float(0).toVar() : null
     const sampled = sampleNative ? bool(false).toVar() : null
     for (let k = 0; k < slots; k++) {
@@ -304,12 +330,12 @@ export const caveSkyAccess = (world: N, maxSlots = ACCESS_SLOTS): N => Fn((_: un
           const uv = vec2(c.x.add(fi).add(0.5), c.y.add(fj).add(0.5)).mul(skyParamsU.xy)
           // An explicit level: a filtered read inside a branch that differs between pixels must not need derivatives.
           const cell = atlasNode.sample(uv).level(0).toConst()
-          // Crown samples are zero off the passage. Divide by the covered weight so filtering
-          // across a wall does not pull the interpolated crown down toward the floor.
-          const roof = (sampleNative ? cell.z.div(max(cell.w, 0.5)).add(b.z) : cell.y.add(b.z).sub(ROOF_SKIN)).toConst()
-          const belowRoof = sampleNative
-            ? world.y.lessThan(roof).and(cell.w.greaterThan(0.5))
-            : world.y.lessThan(roof)
+          const hillRoof = cell.y.add(b.z).sub(ROOF_SKIN)
+          // Terrain is inside a cave only as its carved floor (#1202), and a cave of its hill's own rock goes by its
+          // roof. The floor's height is nothing off the floor: over its share of the cell, a filtered read keeps it whole.
+          const least = withThreshold ? FLOOR_COVER_SEEN : FLOOR_COVER
+          const roof = (sampleNative ? select(cell.w.lessThan(0), hillRoof, cell.z.div(max(cell.w, least)).add(b.z)) : hillRoof).toConst()
+          const belowRoof = sampleNative ? world.y.lessThan(roof).and(abs(cell.w).greaterThan(least)) : world.y.lessThan(roof)
           if (sampleNative && nativeY && sampled) {
             // Only sample once, when the drawn point could be under a roof. Both the visible
             // triangle and the native surface must be inside. Other materials use their own Y.
@@ -318,11 +344,27 @@ export const caveSkyAccess = (world: N, maxSlots = ACCESS_SLOTS): N => Fn((_: un
               sampled.assign(true)
             })
           }
-          const insideRoof = nativeY ? belowRoof.and(nativeY.lessThan(roof)) : belowRoof
-          If(insideRoof, () => {
+          // 1 under the roof, 0 out of it, and between the two over the first steps in at a doorway.
+          const underRoof: N = nativeY && native
+            ? select(native.doorway.lessThan(0), belowRoof.and(nativeY.lessThan(roof)).select(float(1), float(0)), native.doorway.mul(float(1).sub(smoothstep(roof, roof.add(2), world.y)))).toVar()
+            : belowRoof.select(float(1), float(0))
+          if (threshold) {
+            const ownHere = max(cell.w.negate(), 0).toConst()
+            // Under the roof the passage distance, signed as the grid holds it (open cells are negative);
+            // on the hill over the cave, minus the distance outside, and in a cave of its hill's own rock
+            // the height over the roof as well. Eased out over the grid's last cells and by its fade in.
+            const over = max(world.y.sub(roof).sub(ROOF_SKIN), 0).mul(ownHere)
+            const signed = mix(mix(abs(cell.x), cell.z.add(over), ownHere).negate(), cell.x, underRoof).clamp(-THRESHOLD_OUTSIDE, THRESHOLD_OUTSIDE)
+            const edge = min(min(fi, fj), min(c.z.sub(1).sub(fi), c.w.sub(1).sub(fj))).mul(1 / THRESHOLD_EDGE).clamp(0, 1)
+            const here = mix(float(-THRESHOLD_OUTSIDE), signed, edge.mul(b.w)).toVar()
+            own!.assign(select(here.greaterThan(threshold) as N, ownHere, own!))
+            threshold.assign(max(threshold, here))
+          }
+          // The threshold counts from the floor's first edge, so nothing steps at a doorway; the sky from half way in.
+          If(sampleNative && withThreshold ? underRoof.greaterThan(0).and(abs(cell.w).greaterThan(FLOOR_COVER)) : underRoof.greaterThan(0), () => {
             const access = skyParamsU.w.add(float(1).sub(skyParamsU.w).mul(exp(max(cell.x, 0).negate().div(skyParamsU.z))))
             // A grid that has just been built fades in over ACCESS_FADE_MS, so a cave never pops dark.
-            out.assign(min(out, mix(float(1), access, b.w)))
+            out.assign(min(out, mix(float(1), access, b.w.mul(underRoof))))
           })
         })
       }
@@ -330,7 +372,7 @@ export const caveSkyAccess = (world: N, maxSlots = ACCESS_SLOTS): N => Fn((_: un
       else If(countU.greaterThan(k + 0.5), evalSlot)
     }
   })
-  return out
+  return threshold ? vec3(out, threshold, own!) : out
 })()
 
 /**
@@ -383,10 +425,52 @@ export const standingMinimumRadiance: N = uniform(standingMinValue).setGroup(ren
 })
 
 /**
+ * The sun's light on the pool of the spring cave nearest the camera (#819): what open level ground gets,
+ * times how much of that pool and its doorstep the sun reaches. ProceduralTerrain.ts sets it once a frame.
+ */
+export const sunOnPool: N = uniform(new Color(0, 0, 0)).setGroup(renderGroup)
+
+/**
  * How much a point is inside a cave, for the walls' minimum: 0 in open air, all of it a short way past
  * an opening and then constant, so the minimum does not fall with depth as the sky's light does.
  */
 export const caveInside = (access: N): N => float(1).sub(access).mul(10).clamp(0, 1)
+
+/**
+ * The same for the two materials of a doorway. In a cave of its hill's `own` rock (#819) the minimum
+ * waits for the dark: a metre in from a cliff's shaded foot it was brighter than the cliff, and lit
+ * the whole mouth like a lamp.
+ */
+export const doorwayInside = (access: N, threshold: N, own: N): N => caveInside(access).mul(mix(float(1), smoothstep(2, 11, threshold), own))
+
+/** The share of the least light a cave keeps when looked into from the open, 34 m off and more. */
+const GLOW_FROM_AFAR = 0.35
+/**
+ * How a cave cut from its hill's `own` rock (#819) wears its least light (light.caveMinimum): 1 elsewhere.
+ * Laid on evenly it was a flat violet wash over the deepest rock, paler than the wall below it, so the back
+ * of a cave read as mist. Here it follows the stone's own colour and marks, and eases off when seen from the
+ * open, whose light the eye is used to. It never reaches nothing: the owner asked that no wall go fully black.
+ * Nor does it pass the least light itself, so that at night pale rock within is not lighter than its own brow.
+ */
+export const ownRockGlow = (stone: N, own: N, world: N): N => {
+  const lum = stone.dot(vec3(0.2126, 0.7152, 0.0722)).max(0.001).toVar()
+  const eye = cameraPosition.sub(world).toVar()
+  const seen = mix(float(1), float(GLOW_FROM_AFAR), smoothstep(12 * 12, 34 * 34, eye.dot(eye)))
+  return mix(vec3(1), mix(vec3(1), stone.div(lum), 0.7).mul(lum.mul(2.6).clamp(0.5, 1)).mul(seen), own)
+}
+
+const doorstep = new Vector3()
+/** (share given back, near and far squared), read from the registry once a frame. */
+const doorstepU: N = uniform(doorstep).setGroup(renderGroup).onRenderUpdate(() => {
+  const near = Math.max(0, doorstepNear.value), far = Math.max(near + 1, doorstepFar.value)
+  return doorstep.set(Math.min(1, Math.max(0, doorstepSky.value)), near * near, far * far)
+})
+/**
+ * How much of the sky light taken by a hill's shade is given back at a spring cave's door (light.doorstepSky),
+ * 0 to 1, by the hill's `own` rock, the distance to the `threshold` and the eye's distance squared.
+ */
+export const doorstepSkyAt = (own: N, threshold: N, eye2: N): N => own.mul(smoothstep(-THRESHOLD_OUTSIDE, -THRESHOLD_OUTSIDE / 2, threshold))
+  .mul(float(1).sub(smoothstep(doorstepU.y, doorstepU.z, eye2))).mul(doorstepU.x)
 
 /**
  * Whether the directional light is the night's starlight key (sky light, darkened in caves) rather

@@ -29,7 +29,7 @@ import {
 } from './params'
 import { clipmapNodes } from './clipmap'
 import { bentGrazing } from '../curve'
-import { NO_BED, type WaterBed } from './bed'
+import { CAVE_WALL_SHINE, NO_BED, POOL_EDGE_LEAST, type WaterBed } from './bed'
 import { aerationLight, riverFlow } from './riverFlow'
 import { cameraInWaterNode, liquidDaylightNode } from './daylight'
 import { waterSurfaceMaterials } from './underwater'
@@ -157,13 +157,15 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
     ? vec4(vertChurn, attribute<'float'>('edge', 'float'), uv().x, uv().y)
     : vec4(0, 0, 0, 0)).toVarying('vWaterRiverB')
   const vWaterSurfY = (hasRiverAttrs ? select(uIsSea, level, positionGeometry.y) : positionGeometry.y.add(level.mul(0))).toVarying('vWaterSurfY')
-  const flowSpeed = vWaterRiverA.x
   const steep = vWaterRiverA.y
   const settle = vWaterRiverA.z
   // Mobile water always alpha-blends (no mid-pass refraction copy), so river confluence ends thin out cleanly.
   const thinAttr = vWaterRiverA.w
   const churn = vWaterRiverB.x
+  const flowSpeed = vWaterRiverA.x
   const edge = vWaterRiverB.y
+  // 1 on a cave's pool, which carries its own depth in place of a speed (bed.ts POOL_EDGE).
+  const cavePool = step(POOL_EDGE_LEAST, edge)
   const riverUv = vWaterRiverB.zw
   const inlandIce = uniform(new THREE.Vector2(0, 0)).setGroup(renderGroup)
 
@@ -433,7 +435,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
       hermite(typeof length === 'number' ? float(length) : length, fpGone, invFpSpan)
 
     // Single bilinear bed fetch (no 4-tap triangle split, no 8-tap curvature raymarch).
-    const depth = vWaterSurfY.sub(bedAt(p.xz)).toConst()
+    const depth = mix(vWaterSurfY.sub(bedAt(p.xz)), flowSpeed, cavePool).toConst()
     const shoalHere = shoalNode(depth).toConst()
     const grazingHere = bentGrazing(p, cameraPosition).toConst()
 
@@ -787,7 +789,9 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         // Slot 0 tracks the cavern nearest the camera and skips on a single uniform branch outside caves.
         // A lead is a hole in the open sea's ice: there is no roof over it and no air beaten into it.
         const skyOpen: THREE.Node<'float'> = lead ? float(1) : caveSkyAccess(p, 1).toConst()
-        const shine = envSpec.mul(fresnel).add(glint).mul(skyOpen).toConst()
+        // Under a roof it mirrors the cave's walls: mirroring nothing, a pool ended in a black band at its far shore.
+        const mirrored = lead ? envSpec : envSpec.add(sunLightCol.mul(skyOpen.oneMinus().mul(CAVE_WALL_SHINE)))
+        const shine = mirrored.mul(fresnel).add(glint).mul(skyOpen).toConst()
         const body = (lead ? diffuse : diffuse.add(aerationLight(foam, current, liquidDaylightNode))).mul(skyOpen).toConst()
         const foamOp = foam.mul(0.9).toConst()
         const opticalGrazing = clearLook ? clearLook.grazing(grazingHere, upNormal, viewDir) : grazingHere

@@ -75,11 +75,45 @@ export function skylightShaftPool(
   return best
 }
 
+/** Points from a solved cave's pool out over its doorstep, metres of doorstep, and how a ray looks past its hill. */
+const POOL_SAMPLES = 12
+const DOORSTEP = 10
+const FAR_STEP = 8
+const FAR_REACH = 600
+/** Half its pool and doorstep in the sun, and a cave's walls get all the light that water throws. */
+export const POOL_SUN = 2
+
+/**
+ * Share of a solved cave's pool and doorstep (#819) that the sun reaches: past its own brow, and past
+ * the land beyond it, since a mouth often lies in the shadow of the mountain across the valley.
+ */
+function poolSunShare(data: TerrainData, c: CavernPlacement, dx: number, dy: number, dz: number, land?: (x: number, z: number) => number): number {
+  const { pool, water } = c.solved!, m = c.mouths?.[0] ?? c.solved!.mouth
+  const out = Math.hypot(m.x - pool.x, m.z - pool.z) || 1
+  const ox = (m.x - pool.x) / out, oz = (m.z - pool.z) / out
+  let lit = 0
+  for (let i = 0; i < POOL_SAMPLES; i++) {
+    const along = (out + DOORSTEP) * i / (POOL_SAMPLES - 1), x0 = pool.x + ox * along, z0 = pool.z + oz * along
+    const y0 = (along > out ? Math.max(water, cavernRoofAt(data, c, x0, z0)) : water) + LIFT
+    let clear = true, d = STEP
+    for (; clear && d <= REACH; d += STEP) {
+      const x = x0 + dx * d, y = y0 + dy * d, z = z0 + dz * d, ground = cavernRoofAt(data, c, x, z)
+      if (y > ground + 6) break
+      toLocal(c, x, z, _l)
+      clear = rockField(c, _l.s, _l.t, y, ground, _sample).value <= 0
+    }
+    if (land) for (; clear && d <= FAR_REACH; d += FAR_STEP) clear = y0 + dy * d > land(x0 + dx * d, z0 + dz * d)
+    if (clear) lit++
+  }
+  return lit / POOL_SAMPLES
+}
+
 /** Share of the floor's sample points with a clear line to the sun (mouths and overhead skylights); 0 when sun is down. */
-export function cavernSunShare(data: TerrainData, c: CavernPlacement, sun: { x: number; y: number; z: number }): number {
+export function cavernSunShare(data: TerrainData, c: CavernPlacement, sun: { x: number; y: number; z: number }, land?: (x: number, z: number) => number): number {
   const len = Math.hypot(sun.x, sun.y, sun.z)
   if (!Number.isFinite(len) || !(len > 0) || !Number.isFinite(sun.y) || sun.y <= 0) return 0
   const dx = sun.x / len, dy = sun.y / len, dz = sun.z / len
+  if (c.solved) return poolSunShare(data, c, dx, dy, dz, land)
   let lit = 0
   let total = 0
   const traceOpen = (s: number, t: number): boolean => {

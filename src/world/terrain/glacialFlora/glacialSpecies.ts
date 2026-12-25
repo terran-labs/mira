@@ -1,7 +1,8 @@
 import * as T from 'three/webgpu'
 import { rng } from '../noise'
 
-export const species = ['bristlecone', 'sunrose', 'chimes'] as const
+/** The last two hang from a spring's brow (springIce.ts) and are a metre long at a height of 1. */
+export const species = ['bristlecone', 'sunrose', 'chimes', 'icicles', 'icefall'] as const
 export type GlacialSpeciesKind = (typeof species)[number]
 export type Tier = 0 | 1 | 2
 const { sin, cos, PI, abs } = Math
@@ -198,6 +199,34 @@ function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
         }))
         pearl(stem(1), 0.041, 0xffbb32, 3.1)
       }
+  } else if (kind === 'icicles') {
+    // A handful of icicles from one seep: clouded where they hold on, clear blue to the tip, ringed by
+    // every thaw that fed them. They spread and darken where they join the rock, and run on up into it.
+    for (let i = 0; i < pick(8, 6, 4); i++) {
+      const a = i * 2.4, away = 0.09 + 0.36 * Math.sqrt(random()), length = i ? 0.24 + 0.62 * random() ** 1.3 : 1
+      const thick = (0.05 + 0.05 * random()) * (0.55 + 0.6 * length), phase = random() * tau, bend = 0.03 * (random() - 0.5)
+      patch(pick(7, 5, 4), pick(11, 5, 3), (u, t) => {
+        const ring = 1 + pick(0.09, 0.05, 0) * sin(t * length * 46 + phase) + 0.07 * cos(3 * tau * u + phase)
+        const r = thick * ((1 - t) ** 0.8 * ring + 0.9 * Math.exp(-t * length * 4.5)) * Math.min(1, 0.15 + 12 * t) + 0.002
+        return {
+          p: polar(u * tau, r, 0).add(polar(a, away + bend * t, -length * t)),
+          tint: color(0xb4cfdf).lerp(color(0x6da6cc), Math.min(1, t * 1.8)).lerp(color(0x3f7fb0), Math.max(0, t - 0.5)).multiplyScalar(1 - 0.6 * Math.exp(-t * 5)),
+        }
+      })
+    }
+  } else if (kind === 'icefall') {
+    // One pipe of a frozen seep, brow to floor: thaw and frost have swollen and pinched it all the way
+    // down, and it stands in the mound its own drips built. A seep is a row of these grown together.
+    const phase = random() * tau
+    patch(pick(14, 9, 5), pick(20, 9, 4), (u, t) => {
+      const a = u * tau, rib = 0.5 + 0.5 * cos(3 * a + phase + 2.2 * t)
+      const swell = 1 + 0.16 * sin(t * 17 + phase) + 0.1 * sin(t * 41 + 2 * a)
+      const out = (0.72 + 0.28 * rib) * swell * (0.8 + 0.35 * (1 - t) ** 3) * Math.min(1, 0.1 + 14 * t) + 1.5 * t ** 14
+      return {
+        p: new V(cos(a) * out + 0.35 * sin(t * 6 + phase), -t, sin(a) * out + 0.3 * sin(t * 5)),
+        tint: color(0x4a86b2).lerp(color(0xb2cddd), rib ** 1.5 * 0.75 + 0.25 * t ** 6).multiplyScalar(1 - 0.6 * Math.exp(-t * 14)),
+      }
+    })
   } else {
     // Each shepherd's crook carries a separate suspended, ribbed bell.
     for (let i = 0; i < 7; i++) {
