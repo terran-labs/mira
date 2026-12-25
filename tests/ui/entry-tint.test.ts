@@ -65,6 +65,17 @@ describe('entry tint', () => {
     ])
   })
 
+  it('takes the vehicle a link named out of the address when the player changes to another (#1181)', () => {
+    const { shell } = entry('hovercraft'), dropVehicle = vi.fn()
+    Object.assign(shell, {
+      vehicleSwap: () => ({ kind: 'jet', config: 0, colors: { ...buggy } }), onTint: vi.fn(), audio: { cue: vi.fn() }, lobbyAddress: { dropVehicle },
+    })
+    shell['switchVehicle']('hovercraft', 0)
+    expect(dropVehicle).not.toHaveBeenCalled()
+    shell['switchVehicle']('jet', 0)
+    expect(dropVehicle).toHaveBeenCalledTimes(1)
+  })
+
   it.each(['buggy', 'buggy-syn3h', 'buggy-classic', 'jet'] as const)(
     'keeps shared colors for a normal %s entry',
     kind => {

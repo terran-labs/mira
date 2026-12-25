@@ -1846,7 +1846,7 @@ export class Shell implements System {
           this.choice.vehicleKind = kind
           this.choice.vehicleConfigs = savedConfigs
           this.activeVehicleConfig = next.config ?? config
-          if (!sameKind) this.resumedTint = null
+          if (!sameKind) { this.resumedTint = null; this.lobbyAddress?.dropVehicle() }
           // Paint the vehicle in its own resolved colours when switching into or out of a signature vehicle.
           const own = this.resumedTint ?? tintFor(this.choice, kind)
           const nextTrim = next.colors?.trim ?? own.trim
