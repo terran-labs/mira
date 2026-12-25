@@ -23,6 +23,7 @@ import { createClipmap } from './clipmap'
 import { ClipmapField } from './clipmapField'
 import { curveParam, syncCurveObject, updateCurve } from '../curve'
 import { AlienSkyMesh } from '../sky/AlienSkyMesh'
+import { geographyOf, type GeographyPlace } from '../guide/geography'
 import type { FloraPick, SpawnPoint, Terrain, TerrainLandmark, TerrainRenderQuality, TerrainRoadPath, TerrainStaticObstacle, TerrainSummit, TerrainVent } from '../Terrain'
 import { LANDMARK_DEFAULT_COLORS } from '../../../shared/mapParams'
 import { DESERT_SANCTUARY_IDS } from '../architecture/grammar'
@@ -86,7 +87,7 @@ import { paletteFor } from './palettes'
 import { bakeMapColours, MAP_GRID, type MapSurface } from './mapColours'
 import { type SurfaceInput, type SurfaceKind, classifySurface } from './surface'
 import { LOOK_KALRAITH, kalraithObsidianZone } from './regionalGeology'
-import { materializationPointOf, spawnPointAt } from './spawn'
+import { arrivalPlacesOf, materializationPointOf, spawnPointAt } from './spawn'
 import { GroundCover, coverMergeSupported } from './groundcover'
 import { carrySeamShift, resetSeamShift, seamShift } from './seamShift'
 import { Grottos } from './Grottos'
@@ -384,7 +385,7 @@ export class ProceduralTerrain implements Terrain {
     resetSeamShift()
     this.data = this.generate()
     // Fire replaces the old snags and crystal props, including their tree colliders.
-    if (this.data.settings.look === 0) this.data.trees = new Float32Array(0)
+    if (this.data.settings.look === 0) { this.data.trees = new Float32Array(0); delete this.data.treePlan }
     applyRealHoleOpenings(this.data)
     recordInitialTerrainGeneration(this.lastGenerateMs)
     this.sampler = new HeightSampler(this.data)
@@ -633,7 +634,7 @@ export class ProceduralTerrain implements Terrain {
     this.biomeFlora = game.add(new BiomeFloraSystem(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null), 'Biome flora')
     this.biomeFlora.setRenderer(() => game.renderer)
     this.marsRocks = game.add(new MarsRocks(game.scene, game.world, this.sampler, game.camera, true), 'Mars basalt rocks')
-    this.outcroppings = game.add(new TerrainOutcroppings(game.scene, game.world, this.sampler, game.camera, DEFAULT_OUTCROP_RECIPES, true, game.renderer), 'Terrain outcroppings')
+    this.outcroppings = game.add(new TerrainOutcroppings(game.scene, game.world, this.sampler, game.camera, DEFAULT_OUTCROP_RECIPES, true), 'Terrain outcroppings')
     this.lakeFloor = game.add(new LakeFloorScenery(game.scene, game.world, this.sampler, game.camera), 'Lake floor scenery')
     this.glacialFlora = game.add(new GlacialFlora(game.scene, this.sampler, game.camera, game.world), 'Glacial flora')
     this.glacialFlora.setRenderer(() => game.renderer)
@@ -681,14 +682,7 @@ export class ProceduralTerrain implements Terrain {
       }
       if (!TERRAIN_PARAM_IDS.has(id)) return
       if (id === worldSeed.def.id) this.seed = worldSeed.value
-      // A preset or a late-join snapshot sets several values at once: regenerate once.
-      if (this.pending) return
-      this.pending = true
-      queueMicrotask(() => {
-        this.pending = false
-        if (this.staged) this.regenerateStaged()
-        else this.regenerate()
-      })
+      this.queueRebuild()
     })
     this.unsubscribeSeaLevel = onSeaSettled(() => {
       this.waterLevelMapVersion = -1
@@ -1068,8 +1062,8 @@ export class ProceduralTerrain implements Terrain {
   /** The rebuild in progress, if any. A newer one supersedes it. */
   private building = 0
   private built: Promise<void> = Promise.resolve()
-  /** True when no staged rebuild is in progress. */
-  get ready(): boolean { return this.building === 0 }
+  /** True when the ground is the one in the parameters: no rebuild is queued or in progress. */
+  get ready(): boolean { return this.building === 0 && !this.pending }
   /** Resolves when the world in the parameters is fully built (now, if it already is). */
   whenReady(): Promise<void> { return this.built }
 
@@ -1179,6 +1173,17 @@ export class ProceduralTerrain implements Terrain {
     void runSliced(steps(), 3).catch(error => { console.warn('Sky access build failed', error) })
   }
 
+  /** A preset or a late-join snapshot sets several values at once: regenerate once, when they are all in. */
+  private queueRebuild(): void {
+    if (this.pending) return
+    this.pending = true
+    queueMicrotask(() => {
+      this.pending = false
+      if (this.staged) this.regenerateStaged()
+      else this.regenerate()
+    })
+  }
+
   regenerate(): void {
     longFrames.event('terrain.rebuild')
     // Anything staged is superseded: this builds the current parameters completely, now.
@@ -1252,7 +1257,7 @@ export class ProceduralTerrain implements Terrain {
     }
     this.fireFlora?.dispose()
     this.fireFlora = null
-    if (this.data.settings.look === 0) this.data.trees = new Float32Array(0)
+    if (this.data.settings.look === 0) { this.data.trees = new Float32Array(0); delete this.data.treePlan }
     // Another world, or this one at another size: its patterns start where its positions say.
     if (!old || old.seed !== this.data.seed || old.size !== this.data.size) resetSeamShift()
     this.mireFlora?.clear()
@@ -1938,6 +1943,10 @@ export class ProceduralTerrain implements Terrain {
     return prox > 1 ? 1 : prox
   }
 
+  spaceBaseHum(p: { x: number; y: number; z: number }, out: { near: number; dome: number; x: number; z: number }): { near: number; dome: number; x: number; z: number } {
+    return this.spaceBases.humAt(p, out)
+  }
+
   monumentProximity(p: { x: number; y: number; z: number }): number {
     const m = this.data.monument
     if (!m) return 0
@@ -1975,6 +1984,8 @@ export class ProceduralTerrain implements Terrain {
     const s = materializationPointOf(this.sampler)
     return { position: new THREE.Vector3(s.x, s.y, s.z), heading: s.heading }
   }
+
+  arrivalPlaces() { return arrivalPlacesOf(this.sampler) }
 
   spawnPoint(index: number): SpawnPoint {
     const s = spawnPointAt(this.sampler, index)
@@ -2024,6 +2035,20 @@ export class ProceduralTerrain implements Terrain {
 
   mapSanctum(cave: CavernPlacement): { x: number; z: number } | null {
     return grottoEasterEggPlacement(cave)
+  }
+
+  private geographyCache: readonly GeographyPlace[] = []
+  private geographyKey = ''
+  geography(): readonly GeographyPlace[] {
+    // The sea decides which peaks are islands and which are drowned; whole metres are enough.
+    const wet = this.data.settings.dry <= 0
+    const key = `${this.version}:${wet ? Math.round(seaLevel()) : 'dry'}:${worldSeaKind.value}`
+    if (key !== this.geographyKey) {
+      this.geographyKey = key
+      const liquid = this.data.settings.kind === KIND_VOLCANIC || (wet && (worldSeaKind.value as number) === 0) ? 'lava' : wet || this.data.inlandLakes?.length ? 'water' : null
+      this.geographyCache = geographyOf({ data: this.data, heightAt: (x, z) => this.sampler.heightAt(x, z), sea: wet ? seaLevel() : -Infinity, liquid })
+    }
+    return this.geographyCache
   }
 
   landmarks(): readonly TerrainLandmark[] {

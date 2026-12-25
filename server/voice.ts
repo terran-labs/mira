@@ -43,6 +43,8 @@ export const VOICE_ANSWER_MS = 10_000
 /** A subscription the SFU could not give yet is retried after this long, a few times. */
 export const VOICE_RETRY_MS = 1_500
 const VOICE_RETRIES = 5
+/** Microphone changes are gathered this long into one list for the room, so tapping mute cannot flood it. */
+export const VOICE_MICS_MS = 100
 /** TURN refreshes one member may ask for, at most one per this many ms. */
 export const ICE_REFRESH_MS = 300_000
 /** The one track a member publishes. */
@@ -81,6 +83,8 @@ interface Member {
   misses: Map<number, { gen: number; count: number }>
   retry: ReturnType<typeof setTimeout> | null
   pubTimer: ReturnType<typeof setTimeout> | null
+  /** Whether their own microphone is open, as their browser last said. Null: it has not (#966). */
+  micOpen: boolean | null
 }
 
 function sendTo(peer: Peer, message: ServerMessage): boolean {
@@ -104,6 +108,8 @@ export class RoomVoice {
     private readonly now: () => number,
     private readonly tag: string,
     private readonly track: (p: Promise<unknown>) => void = p => { void p },
+    /** Send to everyone in the room, in voice or not. */
+    private readonly tellRoom: (message: ServerMessage) => void = () => {},
     /** Metres between two players the short way round the world, or null when either position is unknown (#856). Absent: no earshot rule. */
     private readonly distance: ((a: VoicePlayer, b: VoicePlayer) => number | null) | null = null,
   ) {}
@@ -125,7 +131,7 @@ export class RoomVoice {
     if (this.members.size >= VOICE_PARTICIPANTS) { sendTo(peer, { type: 'voice-end', reason: 'full' }); return }
     const member: Member = {
       peer, player, gen: this.nextGen++, listen: listen === true, joinedAt: this.now(), sessionId: null, turnUsers: [], iceAt: this.now(),
-      pubMid: null, ready: false, subs: new Map(), busy: true, awaiting: null, mutes: new Set(), range: VOICE_RANGE_MAX_M, dwell: new Map(), misses: new Map(), retry: null, pubTimer: null,
+      pubMid: null, ready: false, subs: new Map(), busy: true, awaiting: null, mutes: new Set(), range: VOICE_RANGE_MAX_M, dwell: new Map(), misses: new Map(), retry: null, pubTimer: null, micOpen: null,
     }
     this.members.set(player, member)
     player.voiceChannel = DEFAULT_VOICE_CHANNEL
@@ -308,6 +314,34 @@ export class RoomVoice {
     if (this.distance) for (const other of this.members.values()) if (other !== m) this.pump(other)
   }
 
+  /**
+   * The player's own microphone opened or closed: everyone in the room may see which (#966).
+   * Never refused for rate, like leaving: a dropped word would leave a closed microphone shown
+   * as open, or worse. The room hears at most one list per VOICE_MICS_MS.
+   */
+  setMic(player: VoicePlayer, open: unknown): void {
+    const m = this.members.get(player)
+    if (!m || m.listen || typeof open !== 'boolean') { this.rejected++; return }
+    if (m.micOpen === open) return
+    m.micOpen = open
+    this.micsChanged()
+  }
+
+  private micsTimer: ReturnType<typeof setTimeout> | null = null
+  private micsChanged(): void {
+    this.micsTimer ??= setTimeout(() => { this.micsTimer = null; this.tellRoom(this.mics()) }, VOICE_MICS_MS)
+  }
+  private mics(): Extract<ServerMessage, { type: 'voice-mics' }> {
+    const open: number[] = [], off: number[] = []
+    for (const m of this.members.values()) if (m.micOpen !== null) (m.micOpen ? open : off).push(m.player.info.id)
+    return { type: 'voice-mics', open, off }
+  }
+  /** Someone arrived: tell them whose microphone is open, if anyone has said. */
+  welcome(peer: Peer): void {
+    const mics = this.mics()
+    if (mics.open.length || mics.off.length) sendTo(peer, mics)
+  }
+
   /** The player left voice, dropped, rejoined elsewhere or was removed. Never rate limited. */
   leave(player: VoicePlayer, reason?: VoiceEndReason): void {
     const m = this.members.get(player)
@@ -323,6 +357,8 @@ export class RoomVoice {
   /** Consent does not survive hibernation: the members and their SFU sessions are gone. */
   restoreState(peer: Peer, player: VoicePlayer, wasInVoice: boolean): void {
     player.voiceChannel = DEFAULT_VOICE_CHANNEL
+    // Nobody is in voice after a wake: what this browser was told about microphones is over.
+    if (this.configured) sendTo(peer, this.mics())
     if (!wasInVoice) return
     peer.setVoiceState?.(false, DEFAULT_VOICE_CHANNEL)
     sendTo(peer, { type: 'voice-end', reason: 'reset' })
@@ -481,6 +517,7 @@ export class RoomVoice {
     m.player.voiceChannel = DEFAULT_VOICE_CHANNEL
     m.peer.setVoiceState?.(false, DEFAULT_VOICE_CHANNEL)
     if (reason) sendTo(m.peer, { type: 'voice-end', reason })
+    if (m.micOpen !== null) this.micsChanged()
     logEvent('voice_leave', { room: this.tag, player: m.player.info.id, why, seconds: Math.round((this.now() - m.joinedAt) / 1000), members: this.members.size })
     for (const other of this.members.values()) {
       other.misses.delete(m.player.info.id)
