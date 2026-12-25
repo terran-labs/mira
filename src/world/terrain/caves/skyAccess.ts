@@ -51,12 +51,13 @@ export interface Enclosure {
   tMax: number
   /** Height the roof values are kept relative to (half floats are finer near 0). */
   baseY: number
-  /** Spring vaults need their actual passage crown for terrain classification on steep banks. */
-  terrainVault?: boolean
   /**
    * One plan column at local (s, t), world (wx, wz): whether it is open to the sky (an opening),
    * a passage under cover (air a vehicle or the camera can be in), or rock under cover; and the
    * roof's top there in world metres (a point above `roof - ROOF_SKIN` is outside, on the hill or the hood).
+   * `crown` is set only where the terrain itself runs inside, as the floor: terrain under it is inside, and all
+   * other terrain is outside. The roof cannot tell the two apart on a steep wall: read between 1 m cells it
+   * stands metres over the hill's own creases, and drew them as black slivers (#740, #1202).
    */
   column(s: number, t: number, wx: number, wz: number, out: ColumnSample): void
 }
@@ -97,7 +98,7 @@ export function* buildEnclosureGridSteps(e: Enclosure, out: { grid?: AccessGrid 
   const { ns, nt, s0, t0 } = f
   const n = ns * nt
   const d = new Float32Array(n), roof = new Float32Array(n)
-  const terrain = e.terrainVault ? { crown: new Float32Array(n), passage: new Uint8Array(n) } : undefined
+  const terrain = { crown: new Float32Array(n), passage: new Uint8Array(n) }
   const kind = new Uint8Array(n)
   const col: ColumnSample = { kind: ColumnKind.Open, roof: 0 }
   for (let j = 0; j < nt; j++) {
@@ -105,11 +106,12 @@ export function* buildEnclosureGridSteps(e: Enclosure, out: { grid?: AccessGrid 
     for (let i = 0; i < ns; i++) {
       const s = s0 + i * ACCESS_CELL
       const wx = e.x + s * e.dirX - t * e.dirZ, wz = e.z + s * e.dirZ + t * e.dirX
+      col.crown = undefined
       e.column(s, t, wx, wz, col)
       const k = j * ns + i
       kind[k] = col.kind
       roof[k] = col.roof - e.baseY
-      if (terrain && col.kind === ColumnKind.Passage && col.crown !== undefined) {
+      if (col.crown !== undefined) {
         terrain.crown[k] = col.crown - e.baseY
         terrain.passage[k] = 1
       }
@@ -227,6 +229,9 @@ export function hasSkylightAt(c: CavernPlacement, s: number, t: number, wx: numb
   return false
 }
 
+/** How far past a cavern's plan outline its walls' relief can leave the carved floor showing (m). */
+const FLOOR_PAST_PLAN = 2
+
 /** A cavern placement (data.caverns: hillside caverns, through tunnels, spring outlets, sea caves and tide grottos, volcano chambers, lava tubes). */
 export function cavernEnclosure(data: TerrainData, c: CavernPlacement): Enclosure {
   const endS = Math.max(tunnelEndS(c), hasChamber(c) ? chamberCentreS(c) + c.chamberLong : 0)
@@ -291,13 +296,18 @@ export function cavernEnclosure(data: TerrainData, c: CavernPlacement): Enclosur
       const sc = s < -c.apron ? -c.apron : s > endS ? endS : s
       // The hill covers a column when it stands a crown's height over the floor there: the same rule
       // that places the portal ("where the hill first covers the tunnel's crown").
-      const covered = top - floorAt(c, sc) > c.tunnelHeight * 0.85
-      const inPlan = planDistance(c, s, t) < 0.5
+      const floor = floorAt(c, sc)
+      const covered = top - floor > c.tunnelHeight * 0.85
+      const plan = planDistance(c, s, t)
+      const inPlan = plan < 0.5
       // An explicit overhead skylight shaft (#805) opens a passage column straight to the sky so
       // daylight, dusk amber, and moonlight flood smoothly out from the skylight pool into surrounding halls.
-      const skylight = covered && planDistance(c, s, t) < 1.5 && hasSkylightAt(c, s, t, wx, wz, data.size)
+      const skylight = covered && plan < 1.5 && hasSkylightAt(c, s, t, wx, wz, data.size)
       out.kind = !covered || skylight ? ColumnKind.Open : inPlan ? ColumnKind.Passage : ColumnKind.Rock
       out.roof = top
+      // The carved floor runs a little way under the walls. Half the tunnel's height is well over it, and
+      // well under the hill, which stands at least 0.85 of that height over the floor wherever it covers one.
+      if (out.kind !== ColumnKind.Open && plan < FLOOR_PAST_PLAN) out.crown = floor + c.tunnelHeight * 0.5
     },
   }
 }
@@ -318,7 +328,6 @@ export function springHoodEnclosure(data: TerrainData, c: SpringCavePlacement): 
     // s = -lz (into the hill), t = lx: the hood's world = c + lx * (dirZ, -dirX) + lz * (dirX, dirZ).
     x: c.x, z: c.z, dirX: -c.dirX, dirZ: -c.dirZ,
     sMin: -(c.depthFront + 8), sMax: c.depthBack + c.wallThick + 4, tMin: -maxHalf, tMax: maxHalf, baseY: c.y,
-    terrainVault: true,
     column(s, t, wx, wz, out) {
       const lx = t, lz = -s
       const hill = sampleSurface(data, data.heights, wx, wz)

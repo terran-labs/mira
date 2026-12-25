@@ -4,6 +4,8 @@
  *
  *  - Open air is exactly as it was: sky access is 1 outside every cave, above the hill over a cave,
  *    and at the mouth, so nothing outside a cave changes brightness.
+ *  - A mountainside with a cave behind it is as bright as any other: black slivers and jagged strips
+ *    ran down the steep walls over caves (#1202).
  *  - Light never increases with depth: walking from an opening toward the back of a cave, sky access
  *    never rises (a through tunnel is brightest at both ends and darkest between them).
  *  - Deep inside a cave really is darker than the mouth (the feature does something).
@@ -23,10 +25,10 @@ import '../../src/core/quality'
 import { applyPlanet } from '../../src/world/planets'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { generateTerrain } from '../../src/world/terrain/generate'
-import { sealSeam } from '../../src/world/terrain/sampler'
+import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { centreline, chamberCentreS, floorAt, hasChamber, toWorld } from '../../src/world/terrain/caves/cavernShape'
-import { cavernRoofAt } from '../../src/world/terrain/caves/cavernVolume'
-import { buildAccessGrids, skyAccess, skyAccessAt } from '../../src/world/terrain/caves/skyAccess'
+import { buildCavernVolume, cavernRoofAt } from '../../src/world/terrain/caves/cavernVolume'
+import { buildAccessGrid, buildAccessGrids, skyAccess, skyAccessAt } from '../../src/world/terrain/caves/skyAccess'
 import { setSkyAccessGrids, skyAccessHere } from '../../src/world/terrain/caves/skyAccessNodes'
 import { postToneMap } from '../../src/fx/post/params'
 import { caveFalloff, caveFloor, caveMinimum, caveMinimumShown, exposedForShown, gridDistanceAt, shownFor, type AccessGrid } from '../../src/world/terrain/caves/skyAccessParams'
@@ -176,6 +178,35 @@ describe('sky access in real caves', () => {
       }
     }, 60_000)
   }
+})
+
+describe('the ground over and inside a cave', () => {
+  // Fire's steepest walls stand over its caverns: this world had 1300 square metres of open slope drawn black.
+  it('leaves the open mountainside over every cavern lit, and the carved floor inside dark', () => {
+    const data = world('volcanic', 3), ground = new HeightSampler(data), w = { x: 0, z: 0 }
+    expect(data.caverns?.length ?? 0).toBeGreaterThan(0)
+    for (const c of data.caverns!) {
+      const grid = buildAccessGrid(data, c), name = `${c.kind} at ${c.centreX.toFixed(0)}, ${c.centreZ.toFixed(0)}`
+      // The hill as it is drawn from a distance, at the middle of every triangle and of its sides.
+      const { positions: p, indices } = buildCavernVolume(data, c, 2).ground
+      let seen = 0, black = 0
+      for (let i = 0; i < indices.length; i += 3) {
+        for (const share of [[1 / 3, 1 / 3, 1 / 3], [0.5, 0.5, 0], [0, 0.5, 0.5], [0.5, 0, 0.5]]) {
+          const at = (axis: number) => share.reduce((sum, f, k) => sum + f * p[indices[i + k] * 3 + axis], 0)
+          const x = c.centreX + at(0), y = at(1), z = c.centreZ + at(2), native = ground.heightAt(x, z)
+          if (native > y) continue
+          seen++
+          if (skyAccess(gridDistanceAt(grid, x, y, z, native), L, FLOOR) < 0.9) black++
+        }
+      }
+      expect(seen, `${name}: hill drawn over it`).toBeGreaterThan(0)
+      expect(black, `${name}: dark places on the open hill, of ${seen}`).toBe(0)
+      const deep = hasChamber(c) ? chamberCentreS(c) : c.length * 0.5
+      toWorld(c, deep, centreline(c, deep), w)
+      const floor = ground.heightAt(w.x, w.z)
+      expect(skyAccess(gridDistanceAt(grid, w.x, floor, w.z, floor), L, FLOOR), `${name}: its floor`).toBeLessThan(0.5)
+    }
+  }, 60_000)
 })
 
 describe('emissive output keeps its light', () => {
