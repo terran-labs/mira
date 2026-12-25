@@ -52,7 +52,7 @@ const EDGE_SHARE = 0.8
  * radians to the driver: they see the plan of its wings and not one thin line. Decided by width over
  * height, and level below the first number.
  */
-const WINGS_FROM = 2.2, WINGS_FULL = 2.9, BANK = -1
+const WINGS_FROM = 2.6, WINGS_FULL = 3, BANK = -1
 
 /** Budget of triangles weighed per slice before `pause` is awaited. */
 const SLICE = 40000
@@ -73,9 +73,10 @@ export async function sampleVehicleShape(
     if (!mesh.isMesh || !shown(o, root)) return
     const position = mesh.geometry?.getAttribute('position')
     if (!position || position.itemSize < 3) return
-    // Light is not part of a vehicle's shape: beams, flames and glows are drawn additively.
+    // Light is not part of a vehicle's shape: beams and glows are drawn additively, and a thruster's
+    // flame carries its strength in `plume`, its mesh there at full length even while it is out.
     const material = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material
-    if (material?.blending === THREE.AdditiveBlending) return
+    if (material?.blending === THREE.AdditiveBlending || mesh.userData.plume) return
     const index = mesh.geometry.getIndex()
     const drawn = mesh.geometry.drawRange
     const all = (index ? index.count : position.count) / 3
