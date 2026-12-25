@@ -7,7 +7,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import assert from 'node:assert/strict'
 
 const base = (process.argv[2] ?? process.env.MIRA_URL ?? 'http://127.0.0.1:5173').replace(/\/$/, '')
-const out = process.argv[3] ?? '/tmp/me-card'
+const out = process.argv[3] ?? (process.env.MIRA_CHECK_OUT ? `${process.env.MIRA_CHECK_OUT}/me-card` : '/tmp/me-card')
 await mkdir(out, { recursive: true })
 const room = `mecard-${Date.now().toString(36)}`
 const report = { room, errors: [], steps: [] }
