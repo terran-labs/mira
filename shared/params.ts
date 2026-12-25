@@ -280,6 +280,11 @@ export const worldLavaAltitude = defineParam({
   default: 0, min: -80, max: 60, step: 0.5,
 })
 
+const snowFinish = { group: 'Terrain', scope: 'client', default: 1, min: 0, max: 1, step: 0.01 } as const
+export const snowRidges = defineParam({ ...snowFinish, id: 'terrain.snowRidges', label: 'Snow ridge relief' })
+export const snowGlaze = defineParam({ ...snowFinish, id: 'terrain.snowGlaze', label: 'Snow glaze in hollows' })
+export const snowGlints = defineParam({ ...snowFinish, id: 'terrain.snowGlints', label: 'Snow crystal glints' })
+
 /** Shared terrain seed. A world is a seed plus a parameter set. */
 export const worldSeed = defineParam({
   id: 'world.seed', label: 'Seed', group: 'World', scope: 'world',
