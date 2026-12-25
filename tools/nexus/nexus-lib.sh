@@ -46,13 +46,17 @@ limit() {
 export NEXUS_CHECKOUT=fresh  # or reused: nexus-result.py writes it down, and a release reads only a suite that says fresh
 WT=""; ENDED=""; KEPT="$TREES/kept"; KEEP_MOST=8
 remove_tree() { git -C "$HOME/mira" worktree remove --force "$1" 2>/dev/null || say "could not remove $1"; rm -f "$KEPT/$(basename "$1").stamp"; }
-packages() { (cd "$1/node_modules" 2>/dev/null && ls -A | cksum); }  # the names at the top, to notice one that is gone
+# What tools keep for themselves among the packages. No job's checkout begins with any of it, fresh or used. The store had
+# 4,183 such files on 24 December 2026, of 10,376 in all, from checkouts elsewhere that link to it. Vitest names an entry
+# after the folder it ran in, among other things, so no job could ever have read one: each copied and deleted them for nothing.
+CACHES=".vite .vite-temp .vitest-cache .cache"
+packages() { (cd "$1/node_modules" 2>/dev/null && ls -A | grep -vxF "$(printf '%s\n' $CACHES)" | cksum); }  # the names at the top, to notice one that is gone
 
 drop_tree() {
   [ -n "$WT" ] || return 0
   cd "$HOME"
   if [ -n "$ENDED" ] && [ -f "$KEPT/$(basename "$WT").stamp" ] && [ "$(ls "$KEPT" | grep -c '\.ready$')" -lt "$KEEP_MOST" ]; then
-    rm -rf "$WT/node_modules/.vite" "$WT/node_modules/.vite-temp" "$WT/node_modules/.cache"
+    local c; for c in $CACHES; do rm -rf "$WT/node_modules/$c"; done
     # Off any branch the job went to, which git would refuse to every other job for as long as this one is kept.
     if git -C "$WT" reset -q --hard && git -C "$WT" checkout -q --detach && git -C "$WT" clean -ffdxq -e /node_modules; then
       # Written beside its place and then moved, so nobody reads half of it.
@@ -137,9 +141,12 @@ make_tree() {
     if [ -d "$store" ]; then rm -rf "$new"; else mv "$new" "$store"; fi
   fi
   local tree=$((SECONDS - at)); at=$SECONDS
-  # One call for the whole folder, on the same volume, instead of one for each of its files.
-  python3 -I -c 'import ctypes, sys; sys.exit(ctypes.CDLL(None).clonefile(sys.argv[1].encode(), sys.argv[2].encode(), 0) != 0)' "$store/node_modules" "$WT/node_modules" \
-    || cp -Rc "$store/node_modules" "$WT/node_modules" || die "could not clone node_modules"
+  # One call for each package, on the same volume, instead of one for each of its files.
+  python3 -I -c 'import ctypes, os, sys
+clone, (there, here, caches) = ctypes.CDLL(None).clonefile, sys.argv[1:]
+os.mkdir(here)
+sys.exit(any(clone(os.path.join(there, n).encode(), os.path.join(here, n).encode(), 1) for n in os.listdir(there) if n not in caches.split()))' "$store/node_modules" "$WT/node_modules" "$CACHES" \
+    || { rm -rf "$WT/node_modules"; cp -Rc "$store/node_modules" "$WT/node_modules"; } || die "could not clone node_modules"
   [ "${NEXUS_KEEP:-}" != 1 ] || { sleep 0.05; touch "$KEPT/$(basename "$WT").stamp"; }  # what changes in the packages from here on is newer
   say "worktree in $tree s, dependencies in $((SECONDS - at)) s"
   cd "$WT" || die "no $WT"

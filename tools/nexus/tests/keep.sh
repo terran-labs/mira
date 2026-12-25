@@ -11,7 +11,7 @@ git init -q "$H/mira"; mkdir "$H/mira/src"; echo one > "$H/mira/src/a"; echo sam
 G add -A; G commit -qm a; A=$(G rev-parse HEAD); echo two > "$H/mira/src/a"; echo new > "$H/mira/src/c"; G add -A; G commit -qm b; B=$(G rev-parse HEAD)
 echo '{"other":1}' > "$H/mira/package-lock.json"; G add -A; G commit -qm c; C=$(G rev-parse HEAD)
 echo '{"third":1}' > "$H/mira/package-lock.json"; G add -A; G commit -qm d; NEWEST=$(G rev-parse HEAD)
-for c in "$A" "$C" "$NEWEST"; do s="$H/mira-nm/$(G show "$c:package-lock.json" | shasum -a 256 | cut -c1-16)/node_modules"; mkdir -p "$s/pkg/lib" "$s/two"; echo code > "$s/pkg/lib/x.js"; echo t > "$s/two/y.js"; done
+for c in "$A" "$C" "$NEWEST"; do s="$H/mira-nm/$(G show "$c:package-lock.json" | shasum -a 256 | cut -c1-16)/node_modules"; mkdir -p "$s/pkg/lib" "$s/two"; echo code > "$s/pkg/lib/x.js"; echo t > "$s/two/y.js"; mkdir "$s/.vitest-cache" "$s/.bin"; echo old > "$s/.vitest-cache/r"; ln -s ../pkg/lib/x.js "$s/.bin/x"; done
 # job <name> <commit> <what it does in its checkout> [stopped]: as a runner script does it. Prints fresh or reused, and the folder.
 # Each is a process of its own, as in the queue. await <file>: waits for it, at most half a minute.
 await() { local i; for i in $(seq 300); do [ -e "$1" ] && return; sleep 0.1; done; echo "FAIL waited for $1"; }; export -f await
@@ -22,8 +22,8 @@ S
 job() { bash "$H/job.sh" "$@"; }
 got() { cut -d' ' -f1 "$H/$1.got"; }; dir() { cut -d' ' -f2 "$H/$1.got"; }
 same() { [ "$(dir "$1")" = "$(dir "$2")" ]; }
-export NEXUS_KEEP=1; LOOK='cat src/a; ls src; cat node_modules/pkg/lib/x.js; git status --porcelain --ignored; git rev-parse HEAD'
-job one "$A" 'echo mine > src/a; echo left > src/left; mkdir -p out node_modules/.vite; echo o > out/o; echo v > node_modules/.vite/v'
+export NEXUS_KEEP=1; LOOK='cat src/a; ls src; cat node_modules/.bin/x; ls -A node_modules; git status --porcelain --ignored; git rev-parse HEAD'
+job one "$A" 'echo mine > src/a; echo left > src/left; mkdir -p out node_modules/.vite node_modules/.vitest-cache; echo o > out/o; echo v > node_modules/.vite/v; echo mine > node_modules/.vitest-cache/r'
 job two "$B" "$LOOK"
 ( unset NEXUS_KEEP; job plain "$B" "$LOOK" )
 job back "$A" "$LOOK"
@@ -71,19 +71,13 @@ J() { echo "{\"id\":\"$1\",\"kind\":\"v2\",\"type\":\"run\",\"branch\":\"b\",\"i
 J anybody ''; J operator ',"by":"op"'; J marked ',"first":true'
 add() { python3 -I "$NEW" add --by "$1" suite "$2" 2>/dev/null | tail -1; }; OWN=$(add builder "$A"); THEIRS=$(add builder "$B"); HANDED=$(add op "$B")
 # The operator asks for the builder's other suite at the very moment it starts: the mark comes too late.
-LATE=$(python3 -I - "$NEW" "$A" 2>/dev/null <<'P' | tail -1
-import importlib.machinery, importlib.util, sys
-q = importlib.util.module_from_spec(importlib.util.spec_from_loader('q', importlib.machinery.SourceFileLoader('q', sys.argv[1])))
-q.__spec__.loader.exec_module(q)
-q.change = lambda *a, **k: False
-q.add('suite', [sys.argv[2]], by='op')
-P
-)
+awk '{ print } /^def change\(/ { print "    return False" }' "$NEW" > "$H/mira-runner/late.py"
+LATE=$(python3 -I "$H/mira-runner/late.py" add --by op suite "$A" 2>/dev/null | tail -1)
 ( for i in $(seq 80); do [ "$(ls "$H/mira-queue/done" 2>/dev/null | wc -l)" -ge 6 ] && break; sleep 0.5; done; python3 -I "$NEW" drain ) > /dev/null 2>&1 &
 NEXUS_KEEP=1 NEXUS_LOAD_FOR_TEST=5 NEXUS_BUSY_LIMIT=1000 python3 -I "$NEW" work --hours 0.03 --memory 40 > "$H/work.log" 2>&1; wait
 HALF=$(ls -A "$H/mira-wt.noindex/kept" | grep -c '^[.]'); keeps() { head -1 "$H/mira-queue/results/$1.log"; }
 F=0; T=0; ok() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; F=$((F + 1)); fi; T=$((T + 1)); }
-CLEAN_A=$(printf 'one\na\nb\ncode\n!! node_modules/\n%s' "$A"); CLEAN_B=$(printf 'two\na\nb\nc\ncode\n!! node_modules/\n%s' "$B")
+CLEAN_A=$(printf 'one\na\nb\ncode\n.bin\npkg\ntwo\n!! node_modules/\n%s' "$A"); CLEAN_B=$(printf 'two\na\nb\nc\ncode\n.bin\npkg\ntwo\n!! node_modules/\n%s' "$B")
 ok 'the second job gets the checkout of the first, at its own commit, with nothing left in it' '[ "$(got one) $(got two)" = "fresh reused" ] && same one two && [ "$(cat "$H/two.out")" = "$CLEAN_B" ]'
 ok 'it says so, and how many files that changed' 'grep -q "checkout reused, 2 files changed" "$H/two.said"'
 ok 'a job without the word of the queue gets a fresh one, and leaves none' '[ "$(got plain)" = fresh ] && ! same plain two && [ ! -e "$(dir plain)" ] && [ "$(cat "$H/plain.out")" = "$CLEAN_B" ]'
