@@ -85,6 +85,8 @@ const MOUTH_FULL = 24
 const WASH_CELL = 1.7
 /** How far a light sits off the rock field it was found on (m). */
 const OFF_ROCK = 0.12
+/** Least height of a light over standing water (m): past the longest thread, so no silk trails in it. */
+const OVER_WATER = 1.2
 
 function hash(x: number, y: number, seed: number): number {
   let h = (Math.imul(x | 0, 0x27d4eb2d) ^ Math.imul(y | 0, 0x165667b1) ^ Math.imul(seed | 0, 0x9e3779b1)) >>> 0
@@ -215,6 +217,8 @@ export function* planGlowWormSteps(
         const roof = roofOver(c, s, t, ground, floor, floor + top)
         work += 24
         if (!(roof - floor > 2.2)) continue
+        // A flooded cave's first roof can be an overhang under its water. Nothing lives there.
+        if (wet && roof < level + OVER_WATER) continue
         // The rock's own gradient there: the light hangs a little way out along it.
         const h = 0.2
         const gs = rockField(c, s + h, t, roof, ground, _r).value - rockField(c, s - h, t, roof, ground, _r).value
@@ -234,7 +238,7 @@ export function* planGlowWormSteps(
         // stands a little proud of it in places and would cut a light in half.
         pos.push(_w.x - c.centreX + nx * OFF_ROCK, roof + ny * OFF_ROCK, _w.z - c.centreZ + nz * OFF_ROCK)
         nrm.push(nx, ny, nz)
-        dat.push(hash(i * 16 + k, j * 16 + k, seed + 41), bright, thread, wet && level < roof - 0.5 ? level : NO_WATER)
+        dat.push(hash(i * 16 + k, j * 16 + k, seed + 41), bright, thread, wet ? level : NO_WATER)
       }
     }
   }

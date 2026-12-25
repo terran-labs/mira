@@ -66,6 +66,24 @@ describe('cave glow worms (#1003)', () => {
     expect(lights, 'the world has glow worms').toBeGreaterThan(200)
   }, 120000)
 
+  it('hang over the water of a flooded cave, lights and silk, never in it', () => {
+    const data = world('alpine', 4)
+    let lights = 0, mirrored = 0
+    for (const c of (data.caverns ?? []).filter(h => cavernHostsGlowWorms(data, h))) {
+      // Flooded deep enough to cover the lower overhangs of its walls.
+      const level = floorAt(c, tunnelEndS(c)) + 3.5
+      const colony = planGlowWorms(data, c, GLOW_WORM_LOOKS[3], () => level)
+      if (!colony) continue
+      lights += colony.count
+      mirrored += colony.overWater.length
+      let lowest = Infinity
+      for (let i = 0; i < colony.count; i++) lowest = Math.min(lowest, colony.positions[i * 3 + 1] - colony.data[i * 4 + 2])
+      expect(lowest, 'the lowest end of any thread is over the water').toBeGreaterThan(level)
+    }
+    expect(lights, 'a flooded cave still has glow worms').toBeGreaterThan(100)
+    expect(mirrored, 'and the water shows them').toBeGreaterThan(100)
+  }, 120000)
+
   it('shine as brightly deep in a cave as near its mouth', () => {
     // A lit material is multiplied by the share of the sky's light that reaches it, about a tenth 30 m in.
     for (const material of [createGlowWormMaterial(), createGlowWormWashMaterial()]) {

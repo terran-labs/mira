@@ -93,7 +93,7 @@ export const GLOW_WORM_LOOKS: Readonly<Record<1 | 2 | 3, GlowWormLook>> = {
   // that still shows from across a chamber as a fine string of light under each larva.
   3: {
     name: 'Silk Curtains', color: [0.06, 0.92, 0.64], gain: 10, haloSize: 9, halo: 0.09, wash: 0.6,
-    silk: 0.3, silkFar: 26, silkShare: 0.85, silkFall: 9, mirror: 0.7, density: 10, drift: 5, cover: 0.46, thread: 0.8,
+    silk: 0.45, silkFar: 26, silkShare: 0.85, silkFall: 9, mirror: 0.7, density: 10, drift: 5, cover: 0.46, thread: 0.8,
   },
 }
 
@@ -308,7 +308,7 @@ export function createGlowWormMaterial(): THREE.MeshBasicNodeMaterial {
           // The thread itself, a third of a millimetre wide. Never drawn thinner than a pixel:
           // it is made fainter instead, as everything finer than a pixel is below.
           const w = max(float(0.0003), px.mul(0.75)).toVar()
-          strands.addAssign(exp(d.mul(d).div(w.mul(w)).negate()).mul(pow(float(0.0003).div(w), 0.6)).mul(there))
+          strands.addAssign(exp(d.mul(d).div(w.mul(w)).negate()).mul(pow(float(0.0003).div(w), 0.8)).mul(there))
           // Droplets one to two centimetres apart, each its own size and a little out of place.
           const every = h2.mul(50).add(55).toVar()
           const along = metres.mul(every).add(h1.mul(17)).toVar()
@@ -318,8 +318,13 @@ export function createGlowWormMaterial(): THREE.MeshBasicNodeMaterial {
           const r = max(real, max(px, py).mul(0.75)).toVar()
           const bead = exp(d.mul(d).add(dy.mul(dy)).div(r.mul(r)).negate()).mul(pow(real.div(r), 1.1)).mul(hb.mul(0.7).add(0.45))
           // Where they are finer than the pixels the thread shows their average, so they never
-          // turn into a grid of dots.
-          const run = exp(d.mul(d).div(r.mul(r)).negate()).mul(pow(float(0.0012).div(r).min(1), 0.6)).mul(0.35)
+          // turn into a grid of dots: what the droplets above come to along the thread and no more,
+          // stronger where bigger ones have run together. Any even or brighter and it is a solid bar.
+          const lump = metres.mul(22).add(h1.mul(29)).toVar()
+          const l0 = floor(lump).toVar(), lf = fract(lump).toVar()
+          const heavy = mix(hash1(l0.mul(91.7).add(id)), hash1(l0.add(1).mul(91.7).add(id)), lf.mul(lf).mul(lf.mul(-2).add(3))).toVar()
+          const run = exp(d.mul(d).div(r.mul(r)).negate()).mul(pow(float(0.0011).div(r).min(1), 1.1))
+            .mul(r.mul(every).mul(1.4).min(1)).mul(heavy.mul(heavy).mul(1.9).add(0.35))
           beads.addAssign(mix(bead, run, smoothstep(0.25, 0.5, py.mul(every))).mul(there))
         }
         // And where whole threads are finer than the pixels, the snare is a string of light a pixel
@@ -377,14 +382,18 @@ export function createGlowWormWashMaterial(): THREE.MeshBasicNodeMaterial {
   const corner = positionGeometry.xy
   const placed = Fn(() => {
     const centre = modelWorldMatrix.mul(vec4(aPos, 1)).xyz.toVar()
-    const dist = cameraPosition.sub(centre).length()
+    const eye = cameraPosition.sub(centre).toVar()
+    const dist = eye.length().max(1e-3).toVar()
+    // Each pool multiplies what is behind it. Rock seen edge on, as the lip of a roof is, puts a whole
+    // row of them behind one another, and together they burn: they go as the rock turns away.
+    const facing = smoothstep(0.05, 0.32, abs(aNrm.dot(eye.div(dist))))
     const t1 = normalize(cross(aNrm, vec3(1, 0, 0)).add(vec3(0, 0, 1e-5))).toVar()
     const t2 = cross(aNrm, t1)
     const on = aPos.add(t1.mul(corner.x).add(t2.mul(corner.y)).mul(aData.w)).toVar()
     // Drawn nearer along the line of sight: the same place on the screen, in front of the rock's bumps.
     const toEye = cameraPosition.sub(centre).add(aPos).sub(on).toVar()
     on.addAssign(toEye.mul(float(WASH_PULL).div(toEye.length().max(1e-3)).min(0.5)))
-    return vec4(on as N, aData.y.mul(calmNode(centre, aData.x)).mul(reachFade(dist)))
+    return vec4(on as N, aData.y.mul(facing).mul(calmNode(centre, aData.x)).mul(reachFade(dist)))
   })().toVar()
   const material = new THREE.MeshBasicNodeMaterial({
     transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false,

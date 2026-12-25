@@ -17,8 +17,9 @@
  *   close   beside the densest knot of lights, a little over a metre from it and just below, in open
  *           air by the cave's own rock field: the silk seen from its side. Lamps off.
  *   mouth   from outside the portal looking in, lamps off: what a driver sees arriving.
- *   lamps   the wide pose with the buggy in the door (on the water where there is any), headlamps
- *           on: the rock, and the roof in the beam gone dim.
+ *   unlit   from wherever along the passage a lamp's beam would fall on the most lights, looking
+ *   lamps   at them: with the lamps off, then with the buggy under the camera and its headlamps on
+ *           and time for the roof to answer. The same place twice, so the dimming can be measured.
  *
  * Look 0 is the same cave with no glow worms, to tell what is theirs from what is the cave's.
  * For the lamps-off frames the buggy waits outside, behind the mouth camera, so its arrival light
@@ -184,7 +185,7 @@ try {
         row.state[path.slice(out.length + 1)] = await state(page)
       }
       for (const { look, tag, change } of films) {
-        const names = ['wide', 'close', 'lamps', 'mouth'].map((k) => `${out}/look${tag}-${size}-${k}.png`)
+        const names = ['wide', 'close', 'lamps', 'mouth', 'unlit'].map((k) => `${out}/look${tag}-${size}-${k}.png`)
         const wanted = look === 0 ? [names[0], names[3]] : change ? [names[0], names[1], names[3]] : names
         if (wanted.every((p) => existsSync(p))) continue
         await stage(page, `look ${tag}`)
@@ -244,11 +245,40 @@ try {
         await ticks(page, 120)
         await shoot(names[3])
         if (look > 0 && !change && !existsSync(names[2])) {
-          // Lamps: the buggy in the door with its headlamps on, and time for the roof to answer.
+          // Lamps: off and on from one place, chosen by the beam's own reach (material.ts).
           await stage(page, `look ${tag} lamps`)
-          await page.evaluate(() => window.mira.params.set('light.headlightBrightness', window.__lamps))
-          await pose(page, errors, eye, aim, stand(site, site.door, 0), heading)
+          const shine = await page.evaluate(async ({ i, back, mid, up }) => {
+            const { BEAM_NEAR, BEAM_FAR } = await import('/src/world/terrain/caves/glowWorms/material.ts')
+            const worms = window.mira.terrain.glowWorms, cavern = worms.survey().find((c) => c.site === i).cavern
+            const c = worms.colonies.get(cavern), p = c.plan.positions, d = c.plan.data, o = c.group.position
+            const ramp = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
+            let best = null
+            for (const f of [0, 0.25, 0.5, 0.75, 1]) for (let a = 0; a < 24; a++) {
+              const at = [0, 1, 2].map((k) => back[k] + (mid[k] - back[k]) * f); at[1] = up
+              const hx = Math.cos(a / 24 * 2 * Math.PI), hz = Math.sin(a / 24 * 2 * Math.PI)
+              let sum = 0, rise = 0
+              for (let n = 0; n < c.count; n++) {
+                const x = o.x + p[n * 3] - at[0], y = p[n * 3 + 1] - at[1], z = o.z + p[n * 3 + 2] - at[2]
+                const span = Math.hypot(x, y, z), flat = Math.hypot(x, z) || 1
+                const lit = (1 - ramp(0.25, 0.6, y / span)) * ramp(0.35, 0.85, (x * hx + z * hz) / flat) * (1 - ramp(BEAM_NEAR, BEAM_FAR, span)) * d[n * 4 + 1]
+                sum += lit; rise += lit * y / flat
+              }
+              if (!best || sum > best.sum) best = { sum, at, target: [at[0] + hx * 12, at[1] + 12 * rise / Math.max(sum, 1e-6), at[2] + hz * 12], heading: Math.atan2(-hx, -hz) }
+            }
+            return best
+          }, { i: site.index, back: site.back, mid: site.mid, up: eye[1] })
+          if (!(shine.sum > 0)) errors.push(`look ${tag}: no light stands where a lamp's beam falls`)
+          await pose(page, errors, shine.at, shine.target, null, shine.heading)
           await ticks(page, 720)
+          await quiet(page)
+          await ticks(page, 60)
+          await shoot(names[4])
+          await page.evaluate(() => window.mira.params.set('light.headlightBrightness', window.__lamps))
+          const under = [shine.at[0], shine.at[1] - 1.5, shine.at[2]]
+          await pose(page, errors, shine.at, shine.target, under, shine.heading)
+          await ticks(page, 720)
+          // Set down again just before the picture: over water it has been sinking all this while.
+          await pose(page, errors, shine.at, shine.target, under, shine.heading)
           await shoot(names[2])
           await page.evaluate(() => window.mira.params.set('light.headlightBrightness', 0))
           await pose(page, errors, eye, aim, site.park, heading)
