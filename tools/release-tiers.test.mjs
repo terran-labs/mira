@@ -12,6 +12,7 @@ import {
   browserCoreResultPath,
   hasSweepsScript,
   readSweepsResult,
+  sweepsVerdict,
   sweepsResultPath,
   browserNotes,
   browsersOfScript,
@@ -541,6 +542,17 @@ test('the long sweeps are one report line at promotion and never refuse it', asy
   assert.equal(hasSweepsScript('not json'), false)
   assert.equal(sweepsResultPath('/stable/tiers', commit), `/stable/tiers/sweeps-${commit}.json`)
 
+  // The fault (#1103, the prune's review): a printed command nobody was told to run, and a LOOK
+  // among other lines. A promotion says in one line whether they passed on this exact build; it
+  // shows by default and refuses only when the setting says so.
+  assert.deepEqual(sweepsVerdict(passed), { ok: true, refuse: false, line: 'LONG SWEEPS: passed on this build (files 7/7, tests 41/41, saved 2026-12-24T23:30:00.000Z on nexus).' })
+  assert.match(sweepsVerdict(missing).line, /^LONG SWEEPS: NOT PASSED ON THIS BUILD \(no saved result; never run for this commit.*Shown, not refused: MIRA_SWEEPS_REQUIRED=1 makes this a refusal\.$/)
+  assert.equal(sweepsVerdict(missing).refuse, false)
+  assert.deepEqual([sweepsVerdict(failed, { required: true }).refuse, sweepsVerdict(passed, { required: true }).refuse], [true, false])
+  assert.match(sweepsVerdict(failed, { required: true }).line, /This promotion is refused \(MIRA_SWEEPS_REQUIRED=1\)\.$/)
+  assert.match(sweepsVerdict(undefined).line, /the receipt says nothing about them/)
+  assert.equal(sweepsVerdict(absent).line, 'LONG SWEEPS: none at this commit, nothing to run.')
+
   // NOTE and LOOK under the summary, and a missing or failed sweep leaves the tier passing with its receipt.
   const report = () => ({ tier: 'production', id: 'frozen-x', passed: true, checks: [{ name: 'gl-error-probe', ok: true, counted: '2/2' }], reports: [] })
   assert.match(formatSummary({ ...report(), reports: [passed] }), /NOTE  long-sweeps\s+files 7\/7, tests 41\/41, saved .*\(report only\)/)
@@ -661,6 +673,12 @@ test('the production tier refuses without a saved core browser pass, and --only 
     const carried = promote()
     assert.equal(carried.status, 0, carried.stderr + carried.stdout)
     assert.match(carried.stdout, /TIER SUMMARY \(production\): PASS \(7\/7 checks/)
+    // The promotion states the long sweeps of this build in one line, and refuses only on the setting.
+    assert.match(carried.stdout, /^LONG SWEEPS: NOT PASSED ON THIS BUILD .*Shown, not refused/m)
+    const required = spawnSync(process.execPath, [new URL('./release-tiers.mjs', import.meta.url).pathname, 'production',
+      '--frozen', frozen, '--fingerprint', 'fp-a', '--receipt', receipt, '--require-receipt'], { encoding: 'utf8', env: { ...env, MIRA_HEAVY_TIMEOUT_S: '600', MIRA_SWEEPS_REQUIRED: '1' } })
+    assert.equal(required.status, 1, 'with the setting on, a promotion without a sweeps pass is refused')
+    assert.match(required.stdout, /This promotion is refused \(MIRA_SWEEPS_REQUIRED=1\)/)
     writeFileSync(join(frozen, 'dist/build.json'), JSON.stringify({ id: 'frozen-a', version: 'v26.12.2407', commit }) + ' ')
     const changed = promote()
     assert.equal(changed.status, 1)
@@ -825,7 +843,8 @@ test('release.sh wires beta tier before Freeze, beta live summary before BETA OK
   assert.ok(!/CORE_LINE "\$CORE_RESULT".*\|\| fail/.test(release), 'a failed core browser run must not fail the beta')
   // The long sweeps: release.sh only prints the line to queue, after BETA OK, and says so when the
   // commit has no such script. It never runs them itself.
-  assert.ok(at('release-tiers.mjs sweeps --commit $COMMIT_FULL --result <file>') > at('echo "BETA OK:'))
+  assert.ok(at('run $COMMIT_FULL long-sweeps --limit 2000') > at('echo "BETA OK:'))
+  assert.match(release, /nexus-queue\.py add --by <your thread id> run \$COMMIT_FULL long-sweeps/, 'the printed line names a thread, so the queue tells somebody')
   assert.match(release, /are not present at \$COMMIT: nothing to queue/)
   assert.ok(!/^\s*(?:node tools\/release-tiers\.mjs sweeps|npm run test:sweeps)/m.test(release), 'release.sh must not run the sweeps')
   assert.ok(at('# --- Deploy') < at('\n  DEPLOYED=1\n'))

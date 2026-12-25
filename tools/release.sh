@@ -642,12 +642,13 @@ else
     echo "The production checks run on the M5 too, ahead of the promotion, on a copy of $ID:"
     echo "  node tools/release-tiers.mjs production --frozen <copy of $ID> --fingerprint ${FINGERPRINT:-<fingerprint>} --receipt <file>"
     echo "Read its LOOK lines, then put the receipt here as ../Syn3h-stable/tiers/$ID.json (the promotion reads it and runs none of them)."
-    # The long sweeps (npm run test:sweeps, #1103) are never run here and never stop anything: the
-    # promotion prints their saved result for this commit as a report line.
+    # The long sweeps (npm run test:sweeps, #1103) are never run here and never stop a beta. Queuing
+    # them on Nexus is the operator's step after BETA OK (ops/RELEASE.md), and the promotion says in
+    # one line whether they passed on this build.
     if git show "$COMMIT_FULL:package.json" 2>/dev/null | grep -q '"test:sweeps"'; then
-      echo "The long sweeps are a report at promotion. Queue them for this commit where heavy work is allowed:"
-      echo "  node tools/release-tiers.mjs sweeps --commit $COMMIT_FULL --result <file>"
-      echo "then put the result here as ../Syn3h-stable/tiers/sweeps-$COMMIT_FULL.json."
+      echo "YOUR STEP NOW: queue the long sweeps for this commit on Nexus, in turn (never 'first', never on this Mac), under your own thread id:"
+      echo "  python3 ~/mira-runner/nexus-queue.py add --by <your thread id> run $COMMIT_FULL long-sweeps --limit 2000 -- 'node tools/release-tiers.mjs sweeps --commit $COMMIT_FULL --result \"\$HOME/mira-queue/suites/sweeps-$COMMIT_FULL.json\"'"
+      echo "Send the result line to the coordinator, and put the result file here as ../Syn3h-stable/tiers/sweeps-$COMMIT_FULL.json: the promotion states whether they passed on this build."
     else
       echo "The long sweeps (npm run test:sweeps) are not present at $COMMIT: nothing to queue."
     fi

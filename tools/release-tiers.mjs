@@ -747,6 +747,19 @@ export function readSweepsResult(result, { commit, present = true, path = '<file
   return { name, ok: true, counted: `${c.counted}, saved ${result.ranAt ?? 'at an unrecorded time'}${c.ranBy?.host ? ` on ${c.ranBy.host}` : ''}${toolsNote(c.ranBy)}` }
 }
 
+/**
+ * What a promotion says about the long sweeps of the exact build it is promoting, in one line the
+ * approver cannot miss (the coordinator, 24 December 2026). It shows and does not refuse, unless
+ * MIRA_SWEEPS_REQUIRED=1 says a promotion needs their pass.
+ */
+export function sweepsVerdict(entry, { required = false } = {}) {
+  const none = /^not present at this commit/.test(entry?.counted ?? '')
+  if (entry?.ok) return { ok: true, refuse: false, line: none ? 'LONG SWEEPS: none at this commit, nothing to run.' : `LONG SWEEPS: passed on this build (${entry.counted}).` }
+  const what = entry ? `${entry.counted}${entry.reason ? `; ${entry.reason}` : ''}` : 'the receipt says nothing about them'
+  const rule = required ? 'This promotion is refused (MIRA_SWEEPS_REQUIRED=1).' : 'Shown, not refused: MIRA_SWEEPS_REQUIRED=1 makes this a refusal.'
+  return { ok: false, refuse: required, line: `LONG SWEEPS: NOT PASSED ON THIS BUILD (${what}). ${rule}` }
+}
+
 /** Where the core browser checks' result for a commit is kept: beside the tier receipts. */
 export function browserCoreResultPath(tiersDir, commit) {
   return join(tiersDir, `browser-core-${commit}.json`)
@@ -1468,7 +1481,15 @@ async function runProductionTier(opts) {
     if (check.valid) {
       console.log(formatSummary({ ...saved, fromReceipt: true, promoting: opts.requireReceipt }))
       if (madeBy.look) console.log(`${madeBy.look}\n${opts.requireReceipt ? 'READ THIS' : 'READ BEFORE PROMOTING'}: the line above.`)
-      return 0
+      // The long sweeps of this exact build, as they stand now: the result beside the receipt
+      // when there is one (they may have finished after the receipt was made), else the receipt's.
+      const sweepsFile = opts.sweepsResult ? resolve(opts.sweepsResult) : sweepsResultPath(dirname(receiptPath), commit)
+      const sweeps = existsSync(sweepsFile)
+        ? readSweepsResult(readJson(sweepsFile), { commit, present: sweepsPresentAt(commit), path: sweepsFile })
+        : (saved.reports ?? []).find((r) => r.name === 'long-sweeps')
+      const verdict = sweepsVerdict(sweeps, { required: process.env.MIRA_SWEEPS_REQUIRED === '1' })
+      console.log(verdict.line)
+      return verdict.refuse ? 1 : 0
     }
     console.log(`Receipt ${receiptPath} is not reused: ${saved ? check.reason : 'it cannot be read'}.${opts.requireReceipt ? '' : ' Running the production tier...'}`)
   }

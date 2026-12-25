@@ -33,13 +33,22 @@ shared heavy slots, not the unit suite, were what made releases slow.
   another commit, whatever commit the file claims. A saved pass for the commit is not run again
   without `--force`. The command stops inside `MIRA_HEAVY_DEADLINE` when the job that runs it
   sets one, and does not start with too little time left.
-- **At the beta cut, as a report:** the long sweeps (`npm run test:sweeps`: the sweep cases held
-  out of the blocking suite behind `MIRA_LONG_SWEEPS=1`). Nothing else runs them. `release.sh
-  --beta` prints the line to queue under `BETA OK` and never runs it on the release machine:
-  `node tools/release-tiers.mjs sweeps --commit <commit> --result <file>`, with the result put at
-  `../Syn3h-stable/tiers/sweeps-<commit>.json`. The promotion prints their state as one report
-  line, `NOTE` when they passed and `LOOK` when they failed or were never run, and is never
-  refused over it. A commit from before the script existed says the sweeps are not present.
+- **At the beta cut, the operator's step:** the long sweeps (`npm run test:sweeps`: the sweep
+  cases held out of the blocking suite behind `MIRA_LONG_SWEEPS=1`). Nothing else runs them, so
+  queuing them is a step, not a suggestion (the coordinator, 24 December 2026). After `BETA OK`
+  the release operator queues them on Nexus for the beta's commit, in turn (never `first`, never
+  on the Mac), under the operator's own thread id, with the line `release.sh --beta` prints:
+  `python3 ~/mira-runner/nexus-queue.py add --by <thread id> run <commit> long-sweeps --limit 2000
+  -- 'node tools/release-tiers.mjs sweeps --commit <commit> --result
+  "$HOME/mira-queue/suites/sweeps-<commit>.json"'`. The operator sends the result line to the
+  coordinator and puts the result file at `../Syn3h-stable/tiers/sweeps-<commit>.json` on the
+  release machine (and beside the receipt on the M5 when the tier runs after them). It never
+  blocks the beta. At a promotion the tier states whether the sweeps ran and passed on that exact
+  build, in one line that begins `LONG SWEEPS:`; not run or failed reads `NOT PASSED ON THIS
+  BUILD`. That line shows and does not refuse. `MIRA_SWEEPS_REQUIRED=1` makes it a refusal; the
+  setting is off until the coordinator turns it on. The tier's own report line reads `NOTE` when
+  they passed and `LOOK` when they failed or were never run. A commit from before the script
+  existed says the sweeps are not present.
   Queued sweeps wait for the night unless an operator adds them sooner (the owner's night rule),
   so a promotion on the day of its beta shows `LOOK` for them; that is the rule working, not a
   fault.
@@ -152,7 +161,8 @@ differs for no fault. Do not replace the content hash with it. So the tier hashe
 outside `node_modules` and top-level dot folders (a link is hashed by where it points; a Finder `.DS_Store` is passed over except inside `dist`, where it would be deployed), before the first check and again before the receipt,
 and writes it into the receipt and the progress file. The promotion hashes the copy it is about
 to ship the same way and refuses a receipt made on other bytes, saying which top-level part
-differs or is missing. A copy with one changed byte gets no promotion.
+differs or is missing. When it says `dist differs` and nothing was changed on purpose, look for
+a `.DS_Store` that Finder left inside `dist` and delete it. A copy with one changed byte gets no promotion.
 
 **The tools that made a receipt** (the coordinator, 24 December 2026). A receipt made by tools at
 a commit the release checkout does not have is refused. So is one made when what the checks are
