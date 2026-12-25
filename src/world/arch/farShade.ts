@@ -64,7 +64,7 @@ export class FarShade {
   private waits = false
   /** The two sweeps in the texture differ. */
   private apart = false
-  private room: { top: Float32Array; spare: Float32Array; signed: Float32Array; next: Uint16Array } | null = null
+  private room: { top: Float32Array<ArrayBuffer>; spare: Float32Array<ArrayBuffer>; signed: Float32Array<ArrayBuffer>; next: Uint16Array } | null = null
 
   /** True once the newest sweep is of this land under this light, whole: on show, or waiting for `show`. */
   has(land: Float32Array, key: readonly number[]): boolean { return this.stages === null && this.isFor(land, key) }
