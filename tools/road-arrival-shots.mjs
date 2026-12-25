@@ -4,7 +4,7 @@
  * monument and of the road from the arrival pad. A capture, not a check.
  *
  *   node tools/road-arrival-shots.mjs /tmp/out [links] [shots] [--desktop|--phone] [--webgl|--webgpu]
- *     [--set=id=value,id=value] [--tag=name] [--at=x,z] [--toward=x,z] [--pose=shot:ex,ey,ez,lx,ly,lz]
+ *     [--set=id=value,id=value] [--tag=name] [--level=N] [--at=x,z] [--toward=x,z] [--pose=shot:ex,ey,ez,lx,ly,lz]
  *
  * `links` is a list of world links as the game takes them after `?world=`, joined with `+` (a
  * link has commas of its own). Default: one of each kind on seed 349433. An Alpine link must
@@ -38,6 +38,9 @@
  * classic straight approach against the routed road: take the classic frame, copy its pose, give
  * it to the other run). It applies to every link of the run, so give one link with it.
  *
+ * Every take names its renderer and its quality level (desktop 4, phone 2, or --level=N) and refuses a
+ * frame drawn by another, so a pair taken on different days or builds matches. Each row records both.
+ *
  * Serves this checkout itself and stops it when done; where NEXUS_URL is set (a capture job on
  * Nexus, which serves the checkout already) it uses that server and starts none. Writes a report
  * beside the PNGs.
@@ -56,6 +59,7 @@ const extra = value('set') ?? ''
 const tag = value('tag') ?? ''
 const PHONE_UA = 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Mobile Safari/537.36'
 const VIEW = { desktop: { width: 1440, height: 900 }, phone: { width: 390, height: 844 } }
+const LEVEL = value('level') ? { desktop: +value('level'), phone: +value('level') } : { desktop: 4, phone: 2 }
 const SHOTS = ['arrival', 'arrival-air', 'summit', 'summit-air', 'monument-junction', 'monument-road', 'pad-monument', 'pad-road']
 const names = shotList === 'all' ? SHOTS : shotList.split(',')
 for (const n of names) if (!SHOTS.includes(n)) { console.log(`unknown shot ${n}; known: ${SHOTS.join(', ')}`); process.exit(1) }
@@ -228,9 +232,10 @@ try {
     page.on('pageerror', e => { errors.push(e.message); console.error(e.message) })
     page.on('console', m => { if (m.type() === 'error') { errors.push(m.text()); console.error(m.text()) } })
     try {
-      await page.goto(`${base}?world=${world}&autoplay=1&vehicle=jet&daydream=0&room=arrivals-${label}-${size}-${Date.now().toString(36)}${backend === 'webgl' ? '&webgl=1' : ''}`)
+      await page.goto(`${base}?world=${world}&autoplay=1&vehicle=jet&daydream=0&gfx=${LEVEL[size]}&room=arrivals-${label}-${size}-${Date.now().toString(36)}${backend === 'webgl' ? '&webgl=1' : ''}`)
       await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning, null, { timeout: 180000 })
       const actual = await page.evaluate(() => window.mira.game.backend)
+      if (actual !== backend) throw new Error(`asked for ${backend}, the game drew with ${actual}`)
       // A phone take off the phone's quality profile is a desktop frame at phone size: refuse it.
       const profile = await page.evaluate(async () => (await import('/src/core/quality.ts')).resolvedQualityProfile())
       if (size === 'phone' && profile !== 'mobile') throw new Error(`phone take resolved the '${profile}' quality profile, not 'mobile'`)
@@ -249,9 +254,11 @@ try {
         if (typeof posed === 'string') { console.log(`${world} ${name}: skipped, ${posed}`); report.push({ world, shot: name, skipped: posed }); continue }
         // The camera eases to its pose, the ground refines round it and the exposure settles.
         await ticks(page, 240)
+        const level = await page.evaluate(() => window.mira.game.quality.governor.level)
+        if (level !== LEVEL[size]) throw new Error(`asked for quality level ${LEVEL[size]}, the game is at ${level}`)
         const file = `${label}-${name}-${size}-${actual}${tag ? '-' + tag : ''}.png`
         await page.screenshot({ path: `${out}/${file}` })
-        const row = { file, world, backend: actual, size, profile, ...posed, pin: `--pose=${name}:${posed.pose}`, errors: errors.splice(0) }
+        const row = { file, world, backend: actual, level, size, profile, ...posed, pin: `--pose=${name}:${posed.pose}`, errors: errors.splice(0) }
         report.push(row)
         console.log(JSON.stringify(row))
       }
