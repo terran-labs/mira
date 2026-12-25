@@ -120,9 +120,10 @@ export function wing(body: Group, side: number, plum: Plumage) {
       const relief = smooth(rows[row][4],.01,.075)
       v.y += .018 * Math.sin(Math.PI*chord) * (1 - .7*u) * relief
       const scallop = .5 - .5*Math.cos(2*Math.PI*(u*21 - .3*chord))
-      // The secondary tips share the wing's edge and colour. Separate
-      // points caught the light of the underside through the upper wing.
-      v.x += .005 * relief * scallop * smooth(chord,.77,1)
+      // Keep the shoulder's trailing corner forward of the breast as
+      // the wing closes. Soften the edge only beyond that first section.
+      const inset = row === 0 ? .009 : .005
+      v.x += inset * relief * scallop * smooth(chord,.77,1)
       return plum.wing(u,chord,top).multiplyScalar(.98 - .18*scallop)
     }, { axis, rings: [16,8,4][tier], steps: 1, grain: 1.4 })
 
