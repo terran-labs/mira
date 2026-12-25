@@ -110,6 +110,8 @@ export const buildSeal: IceBuilder<SealPose> = (ctx, scale = 1) => {
     const ankle = {at:new V(-1.12,-.09,s*.133),way:new V(-.6,0,s),along:.078,across:.079}
     return { s,fore,wrist,hind,elbow,ankle }
   })
+  const flank = new V()
+  const reach = (x:number,y:number,z:number) => Math.abs(z) - (.385 - .34*(x-.365) - 1.24*y*y)
   const skin = new Sculpt(ctx,chest,'Silver dapple',false,hide)
   // Spend the old longitudinal samples on a rounder cross section.
   skin.loft(profile.map(([x,y,h,w]) => [x,y,0,h,w]),hideColour,{
@@ -128,7 +130,10 @@ export const buildSeal: IceBuilder<SealPose> = (ctx, scale = 1) => {
       const blend = 1-smooth(t,0,.4)
       p.z += .11*side*blend
       p.x -= s*.036*side*blend
-      return mix(grey,velvet,.49+.18*top+.24*t*Math.cos(11*side))
+      const blade = mix(grey,velvet,.49+.18*top+.24*t*Math.cos(11*side))
+      if (ctx.mobile || t >= .3) return blade
+      const fade = (1-smooth(t,0,.3))*(1-smooth(reach(p.x,p.y,p.z),0,.11))
+      return blade.lerp(hideColour(flank.copy(p),0,0,0),fade)
     },{
       rings:14,steps:2,grain:.08,fixedUp:[0,1,0],
     })
@@ -164,7 +169,24 @@ export const buildSeal: IceBuilder<SealPose> = (ctx, scale = 1) => {
     [1.063,-.064,0,.048,.116],[1.108,-.07,0,.042,.108],[1.169,-.056,0,.014,.056]],
   (p,top) => mix(mix(grey,silver,.92-.36*smooth(p.x,.98,1.13)),lip,smooth(top,.48,.86)),
   {rings:14,steps:3,grain:.08})
-  skin.finish(false,({attributes:{position,uv}}) => {
+  skin.finish(false,({attributes:{position,uv,normal}},level) => {
+    // The finer mesh puts a square of short faces around the elbow. Carry the
+    // ribs' curvature out to the blade, across both copies of its seam.
+    if (!ctx.mobile && !level) {
+      const p = new V(), rib = new V(), n = new V()
+      for (let i=0;i<position.count;i++) {
+        p.fromBufferAttribute(position,i)
+        const {x,y,z} = p
+        const radius = Math.hypot((x-.365)/.12,(y+.126)/.087)
+        if (radius >= 2 || Math.abs(z)<.2) continue
+        // The flank tapers from .427 to .329 between the chest and neck.
+        const blend = (1-smooth(radius,1,2))*(1-smooth(reach(x,y,z),0,.11))
+        if (!blend) continue
+        rib.set(.34,2.48*y,Math.sign(z)).normalize()
+        n.fromBufferAttribute(normal,i).lerp(rib,.84*blend).normalize()
+        normal.setXYZ(i,n.x,n.y,n.z)
+      }
+    }
     // Rest coordinates travel with the hide. Reserve negative V for seals.
     for (let i=0;i<uv.count;i++) uv.setXY(i,position.getX(i),position.getY(i)-2)
   })

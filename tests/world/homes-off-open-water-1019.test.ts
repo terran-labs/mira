@@ -112,8 +112,12 @@ it('keeps the penguins, seals and foxes on solid ice and off the bears\' and the
     for (const file of plan.files) for (let m = 0; m < file.members.length; m++) for (let t = 0; t < file.period; t += .5) {
       penguinAt(file, m, ice, t, body, newPenguinPose()); walks('a penguin')
     }
+    const shore = plan.seals.find(s => s.haulOut)
     for (const round of plan.foxes) for (const which of [0, 1] as const) for (let t = 0; t < plan.files[round.file].period; t += .5) {
       foxAt(round, plan.files[round.file], which, ice, t, body, newFoxPose()); walks('a fox')
+      if (shore) for (const [x,z] of [shore.a, shore.b]) {
+        if (Math.hypot(wrapDelta(body.x,x,data.size),wrapDelta(body.z,z,data.size)) < 2) say('a fox','through a resting seal')
+      }
     }
     for (const [i, seal] of plan.seals.entries()) for (let t = 0; t < seal.period; t += .5) { sealAt(seal, i, ice, t, body, newSealPose()); walks('a seal') }
     lives.crossings += crossings.length

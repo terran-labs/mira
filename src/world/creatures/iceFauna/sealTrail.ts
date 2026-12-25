@@ -1,4 +1,6 @@
 import * as THREE from 'three/webgpu'
+import { normalView } from 'three/tsl'
+import { outdoorMinimum } from '../../terrain/alpineCliffs/surface'
 import { SEA_ICE } from '../../terrain/palettes'
 import { GROUND_SHADE_ORDER } from '../groundShade'
 import { scenery, smooth } from '../worldFauna/sculpt'
@@ -45,7 +47,10 @@ export function sealTrail(mobile: boolean) {
     name: 'Scoured ice', vertexColors: true, transparent: true, depthWrite: false,
     roughness: .83, polygonOffset: true, polygonOffsetFactor: -1,
   }), mobile)
+  // Transparent snow skips the automatic night floor. Match the ice under it.
+  material.emissiveNode = outdoorMinimum(normalView).floor
   const mesh = new THREE.Mesh(geometry, material)
+  mesh.receiveShadow = !mobile
   mesh.name = 'Seal trail'
   mesh.visible = false
   // Below the animal's contact shade, and before water from either side.
