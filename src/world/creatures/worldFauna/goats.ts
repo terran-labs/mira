@@ -20,6 +20,7 @@ import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../../distu
 import { worldPeople, worldVehicles, type WorldPerson } from '../../people'
 import { dayNow } from '../../sky/dayCycle'
 import { freezeMatrix } from '../../staticMatrix'
+import { skyAccessLight } from '../../terrain/caves/skyAccessNodes'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
@@ -327,6 +328,8 @@ export function createMountainGoats(ctx: WorldFaunaContext): MountainGoatsHandle
         shown = room
       } else shown += dt * (1 + Math.max(-.5, Math.min(.5, (room - shown - dt) * .5)))
     }
+    // The shade under a hoof is painted: it dims with the ground at night, as the shade under the body does, or it would glow there.
+    shadeMaterial.color.setScalar(1 - .95 * skyAccessLight.night)
     // Each is drawn whole at one of three levels by distance. Metres, before the quality level's scale. They live
     // high and are seen from the valley: further off than the deer, in the plain version.
     const reach = faunaRange.value, range = (mobile ? 130 : 220) * reach, near = (mobile ? 6 : 9) * reach, mid = (mobile ? 18 : 30) * reach

@@ -459,9 +459,10 @@ try {
       await save()
     }
     await page.close()
-    // What the link shows: the animal's own world and the first view of it, with nothing chosen here but the hour. A room named in it would choose the world.
+    // What the link shows: the animal's own world and the first view of it, with nothing chosen here but the hour. The lobby would offer that
+    // world; straight into play it has to be named. A room named in it would choose the world.
     for (const hour of HOURS) if (TAKES.map(take => take.split('@')).some(([name, , at]) => name === 'start' && wanted(at, hour))) {
-      const { page, errors } = await open(size, 'meet=goat', hour)
+      const { page, errors } = await open(size, 'planet=alpine&meet=goat', hour)
       await ticks(page, 90)
       await page.evaluate(() => { const canvas = window.mira.game.renderer.domElement; for (const el of document.body.querySelectorAll('*')) if (!el.contains(canvas) && el !== canvas) el.style.visibility = 'hidden' })
       const seen = await page.evaluate(() => { const { game, terrain } = window.mira, c = game.camera.position; return { seed: terrain.data.seed, eye: [c.x, c.y, c.z], backend: game.backend } })
