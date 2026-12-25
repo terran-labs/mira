@@ -20,8 +20,8 @@
  *    Of both, no more pixels are drawn than the opening covers on screen (`farPictureFit`).
  *
  * The pictures hold the land only. The sky is in none of them: the opening's shader reads it by
- * direction wherever no land covers it, as sharp as the screen in every form, its sun and its stars
- * at their hour.
+ * direction wherever no land covers it, as sharp as the screen in every form, its sun, its stars and
+ * its planets (farPlanets.ts) at their hour.
  *
  * The light follows the far world's own hour. Each time its sun has moved two degrees, or ten for a
  * painted picture in full night (WorldArch `followSun`), its sky, light and haze are worked out anew
@@ -85,6 +85,7 @@ import {
 import { FAR_AIR_DIST, FAR_AIR_HEIGHT, FAR_AIR_REACH, FAR_AIR_TOP, FAR_AIR_TURN, emptyFarAir, emptyFarDay, farDaySteps, type FarDay } from './farAir'
 import { FarDim } from './farDim'
 import { FAR_FADE_SECONDS, FAR_LAND_SECONDS, FAR_QUIET_SECONDS, copyFarHour, emptyFarHour, emptyFarNumbers, readFarHour, slideAir, slideNumbers, slideSky } from './farHour'
+import { FarPlanets, type FarSight } from './farPlanets'
 import { FarPool, POOL_OVER_DARK, POOL_STEEPEST, poolSurface, throughPool } from './farPool'
 import { FAR_GRADE_SIDE, copyGrade, frameGrade, frameTone, gradeCube, noGrade, sameGrade, shownTone, unposted, worldGrade } from './farGrade'
 import { FAR_FINE_CUT, FAR_FINE_REACH, FAR_MESH_SIDE, FAR_OPENING_MARGIN, buildFarDeck, buildFarFineMesh, buildFarMesh, buildFarOpening, emptyFarMesh, farDeckStone, farGroundRings, farMeshIndices, farRingIndices, type FarDeck, type FarMesh } from './farMesh'
@@ -550,6 +551,9 @@ export class FarView {
   private readonly uFill: N = uniform(0)
   /** The light of a vehicle's passing: where in the opening it began, how far on it is (0 to 1), and its strength (0: none). */
   private readonly uShimmer: N = uniform(new THREE.Vector4(0, 0, 1, 0))
+  /** That world's planets and moon, and what of its sky can be seen: all the screen takes in, and of that what the ring does. */
+  private readonly planets = new FarPlanets()
+  private readonly sights: readonly [FarSight, FarSight] = [{ axis: new THREE.Vector3(), angle: 0 }, { axis: new THREE.Vector3(), angle: 0 }]
   /** The opening's own surface: how far it leans a sight line and how strongly it mirrors, its waves' beats, and what it mirrors, this world's light from above and from below. */
   private readonly pool = new FarPool()
   private readonly uPool: N = uniform(new THREE.Vector2(0, 0))
@@ -873,6 +877,20 @@ export class FarView {
     this.starFrame.set(f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8])
   }
 
+  /** Stand that world's planets in its sky for the eye as it is now. `toRing`: from the eye to the middle of the opening. */
+  private setPlanets(camera: THREE.PerspectiveCamera, toRing: THREE.Vector3, filling: boolean): void {
+    const shown = this.dayShown
+    if (!shown) { this.planets.none(); return }
+    const [screen, ring] = this.sights, lens = camera.projectionMatrix.elements, off = toRing.length(), reach = this.sphere.radius
+    // A sight line that leans on the opening's surface sees a little past either.
+    const lean = this.pool.lean * POOL_STEEPEST
+    screen.axis.copy(this.farLook); screen.angle = Math.atan(Math.hypot(1 / lens[0], 1 / lens[5])) + lean
+    ring.angle = filling || off <= reach ? Math.PI : Math.asin(reach / off) + lean
+    ring.axis.copy(toRing).divideScalar(Math.max(off, 1e-6)).applyMatrix3(this.turn)
+    // The sun handed in last is the wanted world's, and the one on show may still be the world before it.
+    this.planets.set(shown.dest, shown.dest === this.dest && this.starSun ? this.starSun : this.dayNow.at.sun, this.sunPlace, this.farEye, this.farRadius, this.sights)
+  }
+
   /** True while the opening shows a painted picture, whose light is painted anew for a moved sun. */
   get isPainted(): boolean { return this.tier === FAR_VIEW_PAINTED }
 
@@ -1056,6 +1074,7 @@ export class FarView {
     const rows = this.renderer.getDrawingBufferSize?.(this.v2d.set(0, 0)).y
     this.uPoolGrain.value = rows ? 2 * Math.max(Math.hypot(a, b, depth), 1) / (camera.projectionMatrix.elements[5] * rows) : 0.05
     this.mirrorSky(exposure)
+    this.setPlanets(camera, this.v.set(-dx, -dy, -dz), filling)
     const turned = this.shownFront !== this.front
     // Every line of sight goes through the opening, under its crown, until the view is held over the screen.
     this.trimGround(sill + (filling ? Math.max(H, over) : H), Math.max(FAR_PICTURE_BACK, filling ? Math.hypot(a, depth) : 0))
@@ -1319,7 +1338,7 @@ export class FarView {
     for (const m of [this.ground, this.fine, this.sheet, this.deck, this.standing]) { m.geometry.dispose(); (m.material as THREE.Material).dispose() }
     this.skyTex.dispose(); this.openSky.dispose(); this.depthTex.dispose(); this.gradeTex.dispose()
     this.airTex.through.dispose(); this.airTex.shade.dispose(); this.airTex.glow.dispose()
-    this.shade.dispose()
+    this.shade.dispose(); this.planets.dispose()
   }
 
   // -------------------------------------------------------------------------------------
@@ -2102,19 +2121,22 @@ export class FarView {
     return m
   }
 
-  /** The far sky as the opening shows it, toward a unit direction, with its sun and its high cloud, and in `a` how much of a star's light comes through. */
-  private skyLight(dir: N): N {
+  /** The far sky as the opening shows it, toward a unit direction, with its sun, `planets` and its high cloud, and in `a` how much of a star's light comes through. */
+  private skyLight(dir: N, planets: ReturnType<FarPlanets['over']>): N {
     const read: N = this.skyRead(dir, this.openSky).toVar()
     // The sun's disc, the game's own size (AlienSkyMesh.ts). Its glow is the sky model's own.
     const disc = clamp(dot(dir, this.uOpenSun).sub(SUN_DISC_COS).mul(SUN_DISC_EDGE), 0, 1).mul(40)
-    const sky: N = read.rgb.add(this.uOpenDisc.mul(disc))
+    const sky: N = read.rgb.add(this.uOpenDisc.mul(disc).mul(planets.past))
     // High thin cloud from the recipe's cover: still, and lit as `farLight` says.
     const puff = texture(this.puffs.texture, vec2(atan(dir.z, dir.x).div(Math.PI * 2), sqrt(asin(clamp(dir.y, 0, 1)).div(Math.PI / 2))), float(0)).r
     const cover = smoothstep(float(1.02).sub(this.uClouds.mul(0.75)), float(1.32).sub(this.uClouds.mul(0.75)), puff.add(0.25))
       .mul(smoothstep(0.015, 0.2, dir.y)).mul(smoothstep(0, 0.05, this.uClouds))
     // Seen through the air before it, as a star is.
     const veil = cover.mul(0.8).mul(read.a)
-    return vec4(mix(sky, sky.mul(this.uCloudSky).add(this.uCloudLight), veil), read.a.mul(float(1).sub(veil)))
+    const bare = read.a.mul(float(1).sub(veil)).toVar()
+    // A planet stands behind the air and the cloud: its light comes through them, and the sky's own from behind it is gone.
+    const stands = planets.light.sub(read.rgb.mul(planets.hides)).mul(bare)
+    return vec4(max(mix(sky, sky.mul(this.uCloudSky).add(this.uCloudLight), veil).add(stands), 0), bare.mul(planets.past))
   }
 
   /** The far ground. `coarse`: the two-tile copy, which leaves the finer ring's square to the ring. */
@@ -2397,7 +2419,8 @@ export class FarView {
     }
     if (moving) this.motion.assign(this.motionOf(normalize(view), nearness))
     const land = vec4(far).toVar(), sky = vec4(0, 0, 0, 0).toVar(), open = float(1).sub(land.a)
-    If(land.a.lessThan(0.996), () => { sky.assign(this.skyLight(normalize(this.uTurn.mul(sight)))) })
+    const toSky: N = normalize(this.uTurn.mul(sight)).toVar(), planets = this.planets.over(toSky)
+    If(land.a.lessThan(0.996), () => { sky.assign(this.skyLight(toSky, planets)) })
     // Laid together packed, as the pixels of the land's own edges are: a bright sky does not eat them.
     const light = decodeFar(land.rgb.add(encodeFar(sky.rgb.mul(this.uOpenExpose)).mul(open))).toVar()
     // The game's own stars (`AlienSkyMesh.ts`), set here at the screen's sharpness wherever the far sky

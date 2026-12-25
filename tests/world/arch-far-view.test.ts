@@ -4,15 +4,23 @@
  * world as the single call (a phone with no worker must see the same place), the far ground is the
  * destination's own ground, and a phone never gets a tier that redraws every frame.
  */
-import { describe, expect, it, vi } from 'vitest'
-import { DataUtils, DirectionalLight, GLSLNodeBuilder, HalfFloatType, Matrix4, Mesh, MeshBasicMaterial, NodeFrame, PerspectiveCamera, PlaneGeometry, RenderPipeline, RenderTarget, Scene, Vector3, Vector4, WGSLNodeBuilder, WebGPUCoordinateSystem, WebGPURenderer, type Material } from 'three/webgpu'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { DataUtils, DirectionalLight, GLSLNodeBuilder, HalfFloatType, Matrix3, Matrix4, Mesh, MeshBasicMaterial, NodeFrame, PerspectiveCamera, PlaneGeometry, RenderPipeline, RenderTarget, Scene, Vector3, Vector4, WGSLNodeBuilder, WebGPUCoordinateSystem, WebGPURenderer, type Material } from 'three/webgpu'
 import { mrt, output, uniform, velocity } from 'three/tsl'
+import { tileSize } from '../../shared/protocol'
+import { roomSeconds } from '../../src/core/clock'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { curveOffsetAt, updateCurve } from '../../src/world/curve'
 import { params, worldLavaAltitude } from '../../shared/params'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import '../../shared/previewParams'
-import { applyPlanet } from '../../src/world/planets'
+import { applyPlanet, currentPlanet } from '../../src/world/planets'
+import { setDayClock } from '../../src/world/sky/dayCycle'
+import { surfaceSky } from '../../src/world/sky/ephemeris'
+import { solarCoordinates, wrapHour } from '../../src/world/sky/skyMath'
+import { sunAzimuth, sunSpatialScale, sunTilt } from '../../src/world/sky/skyParams'
+import { archHour, archSun } from '../../src/world/arch/archClock'
+import type { FarPlanets } from '../../src/world/arch/farPlanets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { SPECIES, TREE_STRIDE } from '../../src/world/terrain/forest'
 import { treeContact } from '../../src/world/terrain/trees'
@@ -22,7 +30,7 @@ import { presetCell } from '../../src/core/quality'
 import { glowMarked, markGlow } from '../../src/fx/post/glowMark'
 import { PostChain } from '../../src/fx/post/PostChain'
 import { archWorldSettings, asPlayed } from '../../src/world/arch/archGround'
-import { ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH, ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, ARCH_RING_CENTRE_Y, ARCH_RING_RADIUS, FAR_VIEW_LIVE, FAR_VIEW_PAINTED, archOpeningOutlineBottom, archOpeningOutlineTop, type PortalPose } from '../../src/world/arch/contract'
+import { ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH, ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, ARCH_RING_CENTRE_Y, ARCH_RING_RADIUS, FAR_VIEW_LIVE, FAR_VIEW_PAINTED, archOpeningOutlineBottom, archOpeningOutlineTop, type ArchSite, type PortalPose } from '../../src/world/arch/contract'
 import { MARK_STONE, buildArchShape } from '../../src/world/arch/archShapes'
 import { FarView } from '../../src/world/arch/FarView'
 import { FarDim } from '../../src/world/arch/farDim'
@@ -503,6 +511,77 @@ describe('world arch far day', () => {
     expect(run(10)).toEqual([])
     view.warm()
     expect(run(1)).toHaveLength(1)
+    view.dispose()
+  })
+})
+
+describe('world arch far planets', () => {
+  const site: ArchSite = { pose: { p: [310, 40, -520], n: [0.6, 0, 0.8], up: [0, 1, 0] }, groundY: 33, wet: false }, pose: PortalPose = { p: [0, 6.5, 0], n: [0, 0, 1], up: [0, 1, 0] }
+  type Inside = { planets: FarPlanets; farEye: Vector3; turn: Matrix3 }
+  /** The opening onto a world, and that world entered: what its own sky holds for an eye there, as `Environment.ts` asks for it. */
+  const onto = (recipe: string) => {
+    const dest = { recipe, seed: 7 }, view = new FarView({ renderer: stubRenderer(), tier: () => FAR_VIEW_PAINTED, worker: false, holdGround: true }), camera = new PerspectiveCamera(60, 1.6, 0.1, 5000)
+    view.setDestination(dest, site)
+    applyPlanet(recipe, dest.seed, { source: 'preset', fresh: true })
+    const real = (eye: Vector3, now: number) => {
+      const at = { longitude: 0, latitude: 0 }
+      solarCoordinates(eye.x, eye.z, tileSize(currentTerrainSettings().planetSize), sunSpatialScale.value, sunTilt.value, at)
+      return surfaceSky(currentPlanet().id, now, wrapHour(archHour(dest, now) + at.longitude * 12 / Math.PI), at.latitude * 180 / Math.PI, sunAzimuth.value, [0, 0, 0], at.longitude)
+    }
+    return { dest, view, camera, inside: view as unknown as Inside, real }
+  }
+  let clock = 1_798_000_000
+  beforeAll(() => { setDayClock(() => clock) })
+  afterAll(() => { setDayClock(roomSeconds) })
+
+  // One that is missing, or in another place, jumps into the sky as the driver comes through.
+  it('has every planet and moon the next world shows over its horizon, where, as large and as full as that world shows it', () => {
+    let framed = 0
+    for (const recipe of DESTINATIONS) {
+      const { dest, view, camera, inside: { planets, farEye, turn }, real } = onto(recipe)
+      let over = 0
+      for (let k = 0; k < 60; k++) {
+        clock += 97
+        view.setSun(archSun(dest, archHour(dest, clock), site.pose.p))
+        camera.position.set(Math.sin(k) * 8, 2 + k % 9, 2 + (k * 7) % 31); camera.lookAt(0, 7 + k % 5, 0)
+        // Held over the screen, as in a crossing, it may look anywhere.
+        view.fill = k % 3 === 2 ? 1 : 0
+        if (view.fill) camera.rotateY(k)
+        camera.updateMatrixWorld()
+        for (let i = 0; i < (k ? 1 : 100); i++) view.update(camera, pose, 0.016)
+        const back = turn.clone().transpose()
+        for (const body of real(farEye, clock)) {
+          if (body.direction[1] + Math.sin(body.radius) <= 0) continue
+          const mine = planets.bodies.find(b => b.id === body.id), named = `${recipe} shows ${body.id}`
+          expect(mine, named).toBeDefined(); over++
+          body.direction.forEach((v, i) => expect(mine!.direction[i], named).toBeCloseTo(v, 6))
+          expect(mine!.radius, named).toBeCloseTo(body.radius, 6); expect(mine!.phase, named).toBeCloseTo(body.phase, 6)
+          // And it is drawn wherever the sight line to it is on the screen and, unless the view fills that, goes through the ring.
+          const sight = new Vector3(...body.direction).applyMatrix3(back), on = sight.clone().add(camera.position).project(camera)
+          if (Math.abs(on.x) > 1 || Math.abs(on.y) > 1 || sight.dot(camera.getWorldDirection(new Vector3())) <= 0) continue
+          const met = sight.clone().multiplyScalar(camera.position.z / -sight.z).add(camera.position)
+          if (view.fill === 0 && (sight.z >= 0 || Math.hypot(met.x, met.y - pose.p[1] - ARCH_RING_CENTRE_Y) > ARCH_RING_RADIUS)) continue
+          expect(planets.shown.map(b => b.id), named).toContain(body.id); framed++
+        }
+      }
+      expect(over, recipe).toBeGreaterThan(0)
+      view.dispose()
+    }
+    expect(framed).toBeGreaterThan(0)
+  })
+
+  // The arch looks at that world's sun four times a second, in which a planet moves more than a pixel.
+  it('moves them as the sky moves, and not in ticks, between two looks at the sun', () => {
+    const { dest, view, camera, inside: { planets, farEye }, real } = onto('ice')
+    camera.position.set(0, 3, 9); camera.updateMatrixWorld()
+    for (let frame = 0; frame < 160; frame++) {
+      clock += 1 / 60
+      if (frame % 15 === 0) view.setSun(archSun(dest, archHour(dest, clock), site.pose.p))
+      view.update(camera, pose, 1 / 60)
+      if (frame < 100) continue
+      const pixel = 60 / 1080 * Math.PI / 180
+      real(farEye, clock).forEach((body, i) => expect(Math.hypot(...body.direction.map((v, c) => v - planets.bodies[i].direction[c])), `frame ${frame}, ${body.id}`).toBeLessThan(pixel / 2))
+    }
     view.dispose()
   })
 })
