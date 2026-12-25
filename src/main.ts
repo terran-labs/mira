@@ -24,7 +24,7 @@ import { ALPINE_SIERRA_SETTINGS } from '../shared/alpineSierra'
 import { lobbyTwinsEnabled } from './core/twinPreview'
 import { privateTwinURL } from './ui/galaxy/privateTwinInvite'
 import { createNewWorldForMe } from './ui/galaxy/newWorldForMe'
-import { canonicalNameSeed, canonicalSeed, joinRoom, namesItsOwnWorld, proposesNamedAlpine } from './core/publicWorlds'
+import { canonicalNameSeed, canonicalSeed, joinRoom, namesItsOwnWorld, proposesNamedAlpine, publicRoomFor } from './core/publicWorlds'
 import { createdPublicRoom, exactPublicRoom, publicRoomAddress } from '../shared/publicRooms'
 import { createPublicWorld, lookupPublicWorld, publicWorldClaim, PublicWorldError } from './net/publicWorlds'
 import { twinWorldCode } from './ui/galaxy/twinActions'
@@ -135,6 +135,7 @@ async function main(): Promise<void> {
       // The visitor who opens the room, or plays alone, sets its hour, as the sky card's slider would.
       opens: (!room || room.connected === false || room.isHost) && canEditWorld(),
       setHour: hour => params.set('sun.timeOfDay', hour),
+      slot: sessionNetwork?.slot,
       aspect: game.camera.aspect,
       planet: currentPlanet().id,
       others,
@@ -824,6 +825,8 @@ async function main(): Promise<void> {
       colors: tint,
       name,
       room: target.room,
+      meet: linkStart.asks,
+      meetFallbackRoom: linkStart.asks && !query.has('room') && linkStart.card ? publicRoomFor(linkStart.card) : undefined,
       proposeAlpineCreation,
       // Only automatic requests can fall through to a parallel universe.
       onJoinStatus: message => {
@@ -993,7 +996,7 @@ async function main(): Promise<void> {
     if (isDefaultRoom(asked) && (shell.enteringSavedWorld || namesItsOwnWorld(query, worldSeed.value))) return
     const planetId = galaxyId.split('~')[0] || currentPlanet().id
     const target = joinRoom(asked, planetId)
-    preconnectRoom(target.room)
+    preconnectRoom(target.room, linkStart.asks)
   }
   shell.onCancelPreconnect = () => { closePreconnectedSocket() }
   shell.onSwitchPublicWorld = (recipe, timeOfDay, address, preset): boolean => {

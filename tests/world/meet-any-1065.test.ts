@@ -15,7 +15,7 @@ import { lobbyOrbitPlanets } from '../../src/world/planetRecipes'
 import { applyPlanet } from '../../src/world/planets'
 import type { MeetPose } from '../../src/world/Terrain'
 import { snapSeaLevel } from '../../src/world/seaLevel'
-import { planetHourFor } from '../../src/world/linkStart'
+import { planetHourFor, readLinkStart, type LinkWorld } from '../../src/world/linkStart'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { sunDayEpoch, sunTimeOfDay } from '../../src/world/sky/skyParams'
 import { sunWhere } from '../../src/world/sky/sunWhere'
@@ -150,10 +150,13 @@ it('keeps a vehicle company beside every animal that notices one, on each world,
         .find(p => all.every(a => Math.hypot(wrapDelta(a.x, p.x, size), wrapDelta(a.z, p.z, size)) >= 60))
       expect(alone, `${planet}: no open ground`).toBeDefined()
       expect(wildlifeCompanyAt(alone!.x, alone!.z, size), planet).toBe(false)
-      // And whoever opens a link to one is parked near enough to be left there. The garden is met from the start of its way in.
+      // And whoever opens a link to one is parked near enough to be left there. The garden (`waft`) and a seated Yeti camp
+      // (#1275, `pose === undefined`, >= 36 m approach) intentionally start back along the way in so the driver approaches.
       for (const name of MEET_ANIMALS) if (MEET[name].planet === planet && name !== 'waft') {
         const start = meetReply(name, (t, who = name) => fauna!.whereabouts(who, t), T - MEET_LATER, ground)
-        expect(start?.position && wildlifeCompanyAt(start.position.x, start.position.z, size), `a link to ${name}`).toBe(true)
+        expect(start?.position, `a link to ${name}`).toBeDefined()
+        if (!start?.position || (name === 'yeti' && !start.pose)) continue
+        expect(wildlifeCompanyAt(start.position.x, start.position.z, size), `a link to ${name}`).toBe(true)
       }
     } finally { fauna?.dispose() }
   }
@@ -353,22 +356,59 @@ describe('a link to an animal', () => {
   }, 120_000)
 
   // The camp's furniture is solid (#1087). By day the family is out walking, so this asks at the hour a link opens its world at.
+  // Both were true alone: plants set out late move a start (#1065), and those who arrive together are told apart by their slot (#1274).
+  // Lost together, twelve friends would land on one spot as their covers lift, or against a tree.
+  it('keeps twelve who open one link together apart and off the plants, once more as their covers lift', () => {
+    const hour = sunTimeOfDay.value, epoch = sunDayEpoch.value, planted: string[] = []
+    try {
+      for (const [name, at, times] of [['yeti', 17.1, 1], ['tortoise', 10, 6]] as const) {
+        const planet = MEET[name].planet, { fauna, ground, size, open } = worldOf(planet)
+        try {
+          const home = fauna!.whereabouts(name, T)!
+          sunTimeOfDay.value = planetHourFor(home.x, size, at, T); sunDayEpoch.value = T
+          for (let i = 0; i < times; i++) {
+            const now = T + i * 97
+            // Before the plants of this world are set out, and after.
+            let set = false
+            const terrain = { size, wrapSize: size, meetStart: (animal: string, aspect?: number, others?: LinkWorld['others'], slot?: number) =>
+              meetReply(animal, (t, who = animal) => fauna!.whereabouts(who, t), now, set ? ground : { ...ground, clear: open }, aspect, others, slot) }
+            const ask = (slot: number, others: { x: number; y: number; z: number }[], lifting: boolean): LinkWorld => ({ terrain, opens: false, setHour() {}, aspect: 1.6, planet, others, slot, lifting })
+            const links = Array.from({ length: 12 }, () => readLinkStart(new URLSearchParams(`planet=${planet}&meet=${name}`), () => {}))
+            const first = links.map((link, slot) => link.take(ask(slot, [], false))!.position)
+            const blocked = (p: { x: number; z: number }) => !ground.clear!(p.x, p.z, 2.6)
+            if (first.some(blocked)) planted.push(`${name} ${i}`)
+            set = true
+            const good = (places: { x: number; y: number; z: number }[], how: string) => places.forEach((p, a) => {
+              expect(blocked(p), `${name} ${i}, ${how}: visitor ${a} stands at something solid`).toBe(false)
+              places.forEach((q, b) => { if (b > a) expect(wrapDistance(p.x, p.z, q.x, q.z, size), `${name} ${i}, ${how}: visitors ${a} and ${b}`).toBeGreaterThan(6.9) })
+            })
+            good(links.map((link, slot) => link.again(ask(slot, [], true))?.position ?? first[slot]), 'before anybody is heard from')
+            // One cover after another, each with word of where everybody else is by then.
+            const places = [...first]
+            links.forEach((link, slot) => { places[slot] = link.again(ask(slot, places.filter((_, other) => other !== slot), true))?.position ?? places[slot] })
+            good(places, 'one after another')
+          }
+        } finally { fauna?.dispose() }
+      }
+      expect(planted.length, 'no first start stood at a plant, so this says nothing about them').toBeGreaterThan(0)
+    } finally { sunTimeOfDay.value = hour; sunDayEpoch.value = epoch }
+  }, 120_000)
+
   it('parks everybody who comes to the Yetis at their fire clear of the hearth, the sleds and the shelter', () => {
     const { fauna, ground, size, camp, open } = worldOf('ice'), hour = sunTimeOfDay.value, epoch = sunDayEpoch.value
     try {
       const ask = (t: number, who = 'yeti') => fauna!.whereabouts(who, t), first = meetReply('yeti', ask, T, ground)
       expect(camp.length, 'the camp is not solid: this asks nothing').toBeGreaterThan(10)
       sunTimeOfDay.value = planetHourFor(first!.home, size, first!.hour!); sunDayEpoch.value = T
-      const { parking } = ask(T)!.about!().camp!
       for (const aspect of [1.6, 390 / 844]) {
         const others: { x: number; y: number; z: number }[] = []
         for (let friend = 0; friend < 4; friend++) {
           const start = meetReply('yeti', ask, T, ground, aspect, others), say = `${aspect.toFixed(1)}, visitor ${friend + 1}`
           const car = start?.position, pose = start?.position && start.pose, beside = !friend && start?.position ? start.beside ?? [] : []
-          expect(car && pose, `${say}: no picture of the fire`).toBeDefined()
-          if (!friend) expect(wrapDistance(car!.x, car!.z, parking.x, parking.z, size), `${say}: not at the camp's parking place`).toBeLessThan(.01)
+          expect(car, `${say}: no start at the fire`).toBeDefined()
           for (const at of [car!, ...beside]) expect(open(at.x, at.z, MEET_BERTH), `${say}: in the camp's furniture`).toBe(true)
-          expect(open(pose!.x, pose!.z, .3), `${say}: the lens is in the camp's furniture`).toBe(true)
+          // They come from well back and behind their own vehicle since #1275. A lens of the link's own, where there is one, stands clear too.
+          if (pose) expect(open(pose.x, pose.z, .3), `${say}: the lens is in the camp's furniture`).toBe(true)
           others.push(car!)
         }
       }

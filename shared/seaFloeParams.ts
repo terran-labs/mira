@@ -21,8 +21,8 @@ export const seaFloesPerLead = defineParam({ ...P, id: 'sea.floes.perLead', labe
 /** The widest floe's diameter, metres. Mediums are about half this, small ones about a quarter. */
 export const seaFloeGiant = defineParam({ ...P, id: 'sea.floes.giant', label: 'Giant floe diameter (m)', default: 80, min: 20, max: 140, step: 2 })
 /**
- * How far a floe leans, degrees, with a vehicle of `sea.floes.refMass` parked on its rim. Sea ice
- * has a friction of 0.06, so anything past 3.4 degrees sheds a braked vehicle.
+ * How far a floe leans, degrees, with a vehicle of `sea.floes.refMass` parked on its rim. Past
+ * `sea.floes.slickAt` the ice has let go, and a braked vehicle slides off.
  */
 export const seaFloeTipAtRim = defineParam({ ...P, id: 'sea.floes.tipAtRim', label: 'Giant floe lean at the rim (deg)', default: 8, min: 0, max: 14, step: 0.5 })
 /** The same for the smallest floes, which tip hard; sizes between lean between the two. */
@@ -40,10 +40,10 @@ export const seaFloeRefMass = defineParam({ ...P, id: 'sea.floes.refMass', label
  */
 export const seaFloeMassShare = defineParam({ ...P, id: 'sea.floes.massShare', label: 'Floe lean by vehicle mass (0 alike, 1 true weight)', default: 0.35, min: 0, max: 1, step: 0.05 })
 /**
- * Tyre grip on a tipped floe, as a share of the grip on level sea ice. A tyre on ice holds a braked
- * buggy on a slope of 20 degrees and more, so a slab that only leaned would never shed a wheeled
- * vehicle: as a slab tips, meltwater sheets across it and the tyres let go. Level, a floe drives
- * like the ice sheet. (Hulls and skids slide on the ice's own friction and need none of this.)
+ * Hold on a tipped floe, as a share of level sea ice's: tyre grip (`surface.grip.seaIce`) and the
+ * friction of hulls, skids and Zorbs (`surface.friction.seaIce`). Both hold a braked vehicle on a
+ * slope of 20 degrees and more, so a slab that only leaned would never shed one: as a slab tips,
+ * meltwater sheets across it and everything lets go. Level, a floe holds like the ice sheet (#1277).
  */
 export const seaFloeSlick = defineParam({ ...P, id: 'sea.floes.slick', label: 'Tyre grip on a tipped floe (share of ice grip)', default: 0.15, min: 0.02, max: 1, step: 0.01 })
 /** The lean, degrees, at which a floe starts to lose its grip. */
