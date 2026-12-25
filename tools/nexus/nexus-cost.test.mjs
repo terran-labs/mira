@@ -113,9 +113,8 @@ mkdirSync(join(TOP, 'empty'))
 
 let count = 0
 /** Run nexus-cost.mjs on two named builds. An empty PATH keeps it from asking this machine who else is busy. */
-function cost(a, b, args, { load = 5 } = {}) {
-  const out = join(TOP, `out-${++count}`)
-  mkdirSync(out)
+function cost(a, b, args, { load = 5, out = join(TOP, `out-${++count}`) } = {}) {
+  mkdirSync(out, { recursive: true })
   const run = spawnSync(process.execPath, ['--require', join(TOP, 'box.cjs'), SCRIPT, ...(a ? [join(TOP, a), join(TOP, b)] : []), ...args, '--out', out],
     { encoding: 'utf8', timeout: 60000, env: { HOME: TOP, PATH: join(TOP, 'empty'), NEXUS_TOOLS: join(TOP, 'tools'), TEST_LOAD: String(load) } })
   const json = (name) => { try { return JSON.parse(readFileSync(join(out, name), 'utf8')) } catch { return null } }
@@ -322,9 +321,34 @@ test('the load check and the withheld numbers hold with the new options too', ()
   assert.equal(busy.status, 4, busy.stderr)
   assert.match(busy.stdout, /UNMEASURED: the load was above the 32 cores/)
   assert.doesNotMatch(busy.stdout, /\| gpu \|/)
+  assert.deepEqual(Object.keys(busy.summary), ['unmeasured'])
   const drift = cost('drift', 'drift', options)
   assert.equal(drift.status, 3, drift.stderr)
   assert.match(drift.stdout, /\| Medium \(B alone has [^|]*\) \| gpu \| .* \| withheld \| 6% \(control 5%\) \| REFUSED: control outside the limit \|/)
+  assert.equal(drift.summary['2.gpu'].verdict, 'REFUSED: control outside the limit')
+  assert.equal(drift.summary['2.gpu'].change, null)
+})
+
+// Bug: a second run under the same name that never reached a result left the first one's figures to be read as its own.
+test('a run that gives no result leaves no earlier result in its folder', () => {
+  const small = ['--rounds', '5', '--levels', '2']
+  for (const [why, build, args, load, status] of [
+    ['died in the first arm', 'bare', [...small, '--cube'], 5, 1],
+    ['unmeasured', 'plain', small, 40, 4],
+  ]) {
+    const first = cost('plain', 'newer', small), out = dirname(first.file)
+    assert.equal(typeof first.summary['2.gpu'].change[0], 'number', why)
+    const second = cost(build, build, args, { load, out })
+    assert.equal(second.status, status, `${why}: ${second.stderr}`)
+    assert.equal(second.summary?.['2.gpu'], undefined, why)
+  }
+})
+
+// Bug: judging a run that was stopped half way ended in "Cannot read properties of undefined", which says nothing.
+test('a saved run that was cut short says so', () => {
+  const again = judged(cost('plain', 'plain', ['--rounds', '5', '--levels', '2']), (saved) => { saved.runs.pop() })
+  assert.notEqual(again.status, 0)
+  assert.match(again.stderr, /this run was cut short: it has 14 of 15 measurements/)
 })
 
 // Bug: cost.json is written before a run is judged, so a run that never became a result could loosen the limits.

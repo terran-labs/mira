@@ -13,7 +13,7 @@
 // happen in every frame (no number is reported).
 // Exit 4: unmeasured, because the box's load went above its cores. No number is reported then.
 import { execFileSync } from 'node:child_process'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { cpus, homedir, loadavg } from 'node:os'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
@@ -121,6 +121,9 @@ const METRICS = { gpu: 'gpu', script: 'script', total: 'full' }
 const orders = [['A', 'A2', 'B'], ['B', 'A2', 'A'], ['A2', 'B', 'A'], ['A', 'B', 'A2'], ['B', 'A', 'A2'], ['A2', 'A', 'B']]
 const dirs = { A: dirA, A2: dirA, B: dirB }
 const runs = saved?.runs ?? []
+if (saved && runs.length < rounds * 3) throw new Error(`this run was cut short: it has ${runs.length} of ${rounds * 3} measurements, so there is nothing to judge`)
+// A folder used before still holds that run's verdict. If this run ends early, nobody may read the old one as its own.
+if (!saved) for (const name of ['cost.md', 'summary.json']) rmSync(join(out, name), { force: true })
 // A number counts only while the load of the whole box, ours and everybody else's, stays within its cores.
 // Each measurement waits for that, ten minutes in all, and the load is read again when it has ended.
 const cores = saved?.cores ?? cpus().length
@@ -197,8 +200,10 @@ if (cube && !cubes.whole) {
 }
 const over = loads.filter((l) => l > cores).length
 if (over && !smoke) {
-  const text = [lines[0], lines[1], '', `UNMEASURED: the load was above the ${cores} cores at ${over} of ${loads.length} readings, so this run gives no number. Run it again when the box is quieter.`].join('\n')
+  const why = `UNMEASURED: the load was above the ${cores} cores at ${over} of ${loads.length} readings, so this run gives no number. Run it again when the box is quieter.`
+  const text = [lines[0], lines[1], '', why].join('\n')
   writeFileSync(join(out, 'cost.md'), text + '\n')
+  writeFileSync(join(out, 'summary.json'), JSON.stringify({ unmeasured: why }, null, 1))
   report(text)
   process.exit(4)
 }
@@ -223,9 +228,10 @@ for (const level of levels) for (const metric of Object.keys(METRICS)) {
   else if (change.filter((v) => Math.sign(v) === Math.sign(mb)).length < rounds - 1) verdict = 'not consistent between rounds'
   else verdict = mb > 0 ? 'B COSTS MORE' : 'B COSTS LESS'
   const range = (v) => `${pct(median(v))} (${pct(Math.min(...v))} to ${pct(Math.max(...v))})`
-  // A refused row shows its control and hides the comparison: a number on the page gets quoted.
-  lines.push(`| ${marked(plainName(level))} | ${metric} | ${median(base).toFixed(3)} | ${control.length ? range(control) : 'n/a'} | ${verdict.startsWith('REFUSED') ? 'withheld' : range(change)} | ${limit === null ? 'n/a' : `${limit.change}% (control ${limit.control}%)`} | ${verdict} |`)
-  summary[`${level}.${metric}`] = { a: median(base), control, change: unset[level] ? null : change, limit, verdict, ...marks }
+  // A refused row shows its control and hides the comparison, here and in summary.json: a number on the page gets quoted.
+  const withheld = verdict.startsWith('REFUSED')
+  lines.push(`| ${marked(plainName(level))} | ${metric} | ${median(base).toFixed(3)} | ${control.length ? range(control) : 'n/a'} | ${withheld ? 'withheld' : range(change)} | ${limit === null ? 'n/a' : `${limit.change}% (control ${limit.control}%)`} | ${verdict} |`)
+  summary[`${level}.${metric}`] = { a: median(base), control, change: withheld ? null : change, limit, verdict, ...marks }
 }
 // One render pass at a time. There is no limit measured beforehand for a pass, so this run's own control
 // sets it: a change counts when it is larger than the most the same build differed from itself in any
