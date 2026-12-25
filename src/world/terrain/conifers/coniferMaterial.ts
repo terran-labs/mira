@@ -62,8 +62,8 @@ export function coniferMaterial(atlas: THREE.Texture, options: ConiferMaterialOp
   } else {
     material.normalNode = normalViewGeometry
   }
-  // Every scatter pattern goes in the mask, never the opacity: alpha to coverage would thin the
-  // pixels it keeps too, and sky would show through the crown (ditherThreshold, #1158).
+  // Every scatter pattern goes in the mask, so the leaf texture is never read inside a branch
+  // that changes from pixel to pixel; there, sky showed through the crown (ditherThreshold, #1158).
   material.opacityNode = sprayOpacity(atlas)
   const clearOfEye = foliageClearOfEye()
   material.maskNode = clearOfEye

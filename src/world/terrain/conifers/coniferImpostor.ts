@@ -194,9 +194,9 @@ export function impostorGeometry(capacity: number): THREE.InstancedBufferGeometr
 }
 
 /**
- * Screen-door threshold for dithered hand-overs, stable per pixel. Use it in maskNode, never in the
- * opacity of a material with alphaToCoverage: three softens such an edge by how fast the opacity
- * changes between pixels, so a pattern of zeros thins the pixels it keeps as well (#1158).
+ * Screen-door threshold for dithered hand-overs, stable per pixel. Use it in maskNode, not to
+ * choose an opacity: select() is a branch, and a leaf texture read inside a branch that differs
+ * between neighbouring pixels gets an undefined mip, which dropped half the pixels kept (#1158).
  */
 export const ditherThreshold = Fn(() => {
   // Interleaved gradient noise (Jimenez 2014): evenly spread thresholds, so a half-faded
