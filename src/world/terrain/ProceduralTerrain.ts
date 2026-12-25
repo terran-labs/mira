@@ -1513,7 +1513,6 @@ export class ProceduralTerrain implements Terrain {
         this.colliderZ = 0
         this.colliders = createTerrainColliders(this.game.world, this.data)
       }
-      this.iceDirty = true; this.syncIce()
     } finally {
       longFrames.end('terrain.collider.replace', colliderStart)
     }
@@ -1521,6 +1520,8 @@ export class ProceduralTerrain implements Terrain {
     // The maps go on showing the ground they show until a reshape has done the rest, and then take it whole (#542).
     this.mapHold = !reshaping ? -1 : this.mapHold < 0 ? this.version : this.mapHold
     this.version++
+    // After the version moves on, or the leads would be planned again at the next step.
+    this.iceDirty = true; this.syncIce()
     console.info(`terrain regenerated: seed ${this.seed}, ${this.lastGenerateMs.toFixed(0)} ms${ready ? ' off the main thread' : ''}`)
     // Its listeners are told, with the ground it replaced (regeneratedByReshape, groundRiseAt).
     this.byReshape = reshaping
