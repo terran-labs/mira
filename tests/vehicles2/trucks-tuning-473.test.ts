@@ -193,7 +193,7 @@ describe('zero hexagon scale shader on Cyber and Omega (#450, #451)', () => {
 })
 
 describe('always-on HDR emissive bloom headlights and DRLs (#450, #451)', () => {
-  it('emits above the daylight HDR bloom threshold (exposed above post.bloomThreshold at the sky's default exposure) on Omega, Cyber, Hovercraft and Buggy, and lights the Jet ribbon by its daytime running light', async () => {
+  it('emits above the daylight HDR bloom threshold (exposed above post.bloomThreshold at the default sky exposure) on Omega, Cyber, Hovercraft and Buggy, and lights the Jet ribbon by its daytime running light', async () => {
     const DAY_EXPOSURE = skyExposure.def.default as number
     const BLOOM_THRESHOLD = postBloomThreshold.def.default as number
     headlightsEnabled.value = true
