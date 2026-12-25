@@ -43,9 +43,16 @@ const VOICE_REFUSE_MS = 250
 export const VOICE_PUBLISH_MS = 15_000
 /** A browser has this long to answer an SFU offer. */
 export const VOICE_ANSWER_MS = 10_000
-/** A subscription the SFU could not give yet is retried after this long, a few times. */
+/** A speaker the SFU has nothing from yet is still connecting. They are asked for again after this long, a few times. */
 export const VOICE_RETRY_MS = 1_500
 const VOICE_RETRIES = 5
+/**
+ * After those, a speaker is asked for on every fourth turn of the same timer, for about two minutes more: on a slow
+ * network a browser needs longer than the quick tries, and giving up would leave its player silent here for good. One
+ * that cannot connect at all finds out for itself well before that, and joins again.
+ */
+export const VOICE_SLOW_TURNS = 4
+export const VOICE_TRIES = VOICE_RETRIES + 20
 /** Microphone changes are gathered this long into one list for the room, so tapping mute cannot flood it. */
 export const VOICE_MICS_MS = 100
 /** TURN refreshes one member may ask for, at most one per this many ms. */
@@ -83,7 +90,8 @@ interface Member {
   mutes: Set<number>
   /** How far this listener hears Nearby speakers, metres (#856): no limit until the browser says. */
   range: number
-  misses: Map<number, { gen: number; count: number }>
+  /** Speakers the SFU had nothing from yet, by id: tries so far, and turns of the retry timer left before the next (#856). */
+  misses: Map<number, { gen: number; count: number; wait: number }>
   retry: ReturnType<typeof setTimeout> | null
   pubTimer: ReturnType<typeof setTimeout> | null
   /** Whether their own microphone is open, as their browser last said. Null: it has not (#966). */
@@ -392,16 +400,11 @@ export class RoomVoice {
     return player.voiceJoinBudget.take(now)
   }
 
-  private missCount(m: Member, speaker: Member): number {
-    const entry = m.misses.get(speaker.player.info.id)
-    return entry && entry.gen === speaker.gen ? entry.count : 0
-  }
-
   private bumpMiss(m: Member, speaker: Member): void {
     const id = speaker.player.info.id
     const prev = m.misses.get(id)
     const count = prev && prev.gen === speaker.gen ? prev.count + 1 : 1
-    m.misses.set(id, { gen: speaker.gen, count })
+    m.misses.set(id, { gen: speaker.gen, count, wait: count < VOICE_RETRIES ? 1 : VOICE_SLOW_TURNS })
   }
 
   /** One negotiation at a time: drop what should not be heard, then add what should. */
@@ -429,15 +432,19 @@ export class RoomVoice {
       }))
       return
     }
-    // Someone the relay had nothing from yet is still connecting, and only the retry timer asks for
-    // them again. A pump for any other reason must not: the earshot sweep alone pumps every second,
-    // and would spend their few tries before they could connect, leaving them silent here (#856).
-    const want = [...speakers.values()].filter(s => {
-      if (m.subs.has(s.player.info.id)) return false
-      const misses = this.missCount(m, s)
-      return misses === 0 || (!m.retry && misses < VOICE_RETRIES)
-    })
+    // Someone the relay had nothing from yet is still connecting, and only turns of the retry timer
+    // bring their next try closer. A pump for any other reason must not: the earshot sweep alone
+    // pumps every second, and would spend the tries before they could connect (#856).
+    const want: Member[] = []
+    let waiting = false
+    for (const [id, s] of speakers) {
+      if (m.subs.has(id)) continue
+      const miss = m.misses.get(id)
+      if (miss?.gen !== s.gen) want.push(s)
+      else if (miss.count < VOICE_TRIES) { if (miss.wait <= 0) want.push(s); else waiting = true }
+    }
     if (want.length) this.track(this.subscribe(m, want))
+    else if (waiting) this.retryLater(m)
   }
 
   private async subscribe(m: Member, speakers: Member[]): Promise<void> {
@@ -448,10 +455,10 @@ export class RoomVoice {
     } catch (error) {
       if (!this.current(m)) return
       if (error instanceof VoiceProviderError && error.op === 'subscribe' && error.code === 'tracks') {
-        // Not available yet (a speaker still connecting): try again shortly.
+        // Not available yet (a speaker still connecting): the pump arranges the next try.
         for (const s of speakers) this.bumpMiss(m, s)
         m.busy = false
-        this.retryLater(m)
+        this.pump(m)
         return
       }
       this.fail(m, error)
@@ -474,7 +481,7 @@ export class RoomVoice {
     for (const s of speakers) if (!tracks.some(t => t.from === s.player.info.id)) this.bumpMiss(m, s)
     if (!tracks.length) {
       m.busy = false
-      if ([...m.misses.values()].some(entry => entry.count < VOICE_RETRIES)) this.retryLater(m)
+      this.pump(m)
       return
     }
     if (!sendTo(m.peer, { type: 'voice-offer', gen: m.gen, sdp: result.offer, tracks })) { this.fail(m, new VoiceProviderError('offer', 200, 'size')); return }
@@ -496,13 +503,16 @@ export class RoomVoice {
     }
     if (!this.current(m)) return
     m.busy = false
-    if ([...m.misses.values()].some(entry => entry.count < VOICE_RETRIES)) this.retryLater(m)
     this.pump(m)
   }
 
   private retryLater(m: Member): void {
     if (m.retry) return
-    m.retry = setTimeout(() => { m.retry = null; this.pump(m) }, VOICE_RETRY_MS)
+    m.retry = setTimeout(() => {
+      m.retry = null
+      for (const miss of m.misses.values()) miss.wait--
+      this.pump(m)
+    }, VOICE_RETRY_MS)
   }
 
   private fail(m: Member, error: unknown): void {

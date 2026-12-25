@@ -14,7 +14,7 @@ import { Room, type Peer } from '../../server/room'
 import { PROTOCOL_VERSION, encodeState, type ServerMessage } from '../../shared/protocol'
 import { VOICE_EARSHOT_ADD_M, VOICE_EARSHOT_DROP_M, VOICE_EARSHOT_LINGER_MS, VOICE_EARSHOT_SWEEP_MS } from '../../shared/voice'
 import { voiceRange } from '../../shared/params'
-import { VOICE_RETRY_MS } from '../../server/voice'
+import { VOICE_RETRY_MS, VOICE_SLOW_TURNS, VOICE_TRIES } from '../../server/voice'
 import { type VoiceProvider, VoiceProviderError } from '../../server/voiceProvider'
 import { emptyInputLike } from './helpers'
 
@@ -193,6 +193,19 @@ describe('voice earshot', () => {
     expect(b.hears).toEqual([a.id])
   })
 
+  it('still hears a speaker whose slow network needed longer than the quick tries', async () => {
+    vi.useFakeTimers()
+    const f = fixture()
+    const [a, b] = [f.join(), f.join()]
+    f.sfu.empty = true
+    await f.speak(a); await f.speak(b)
+    await vi.advanceTimersByTimeAsync(20_000)
+    f.sfu.empty = false // they have connected at last
+    await vi.advanceTimersByTimeAsync(VOICE_RETRY_MS * VOICE_SLOW_TURNS)
+    await f.settle([a, b])
+    expect(b.hears).toEqual([a.id])
+  })
+
   it('hears a newcomer at once while another speaker is still connecting', async () => {
     vi.useFakeTimers()
     const f = fixture()
@@ -218,7 +231,7 @@ describe('voice earshot', () => {
     f.place(a, 0)
     // Every retry asks again until the room gives up on the speaker.
     const retry = async () => { f.place(b, INSIDE); await f.settle([a, b]); await vi.advanceTimersByTimeAsync(VOICE_RETRY_MS) }
-    for (let i = 0; i < 12; i++) await retry()
+    for (let i = 0; i < VOICE_TRIES * VOICE_SLOW_TURNS; i++) await retry()
     const asked = () => f.sfu.subscribed.filter(s => s.session === 'session2').length
     const gaveUp = asked()
     await retry()
