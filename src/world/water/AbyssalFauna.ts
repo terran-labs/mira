@@ -93,24 +93,24 @@ fn mantaShineF16(
   let spanH = f16(span);
   let insideH = f16(inside);
   let isTailH = f16(isTail);
-  let edge = select(0.0h, (1.0h - smoothstep(0.0h, 0.16h, insideH)) * (1.0h - isTailH * 0.65h), insideH < 0.16h);
+  let edge = select(0.0h, (1.0h - smoothstep(0.0h, 0.062h, insideH)) * (1.0h - isTailH * 0.45h), insideH < 0.062h);
   let pulse = f16(sin((span + chord * isTail) * 6.0 + waveZ)) * 0.5h + 0.5h;
   let run = pulse * pulse * f16(waveY);
   let h1 = vec3<f16>(hue1);
-  var em = h1 * (edge * (run * 0.45h + 0.22h));
+  var em = h1 * (edge * (run * 0.16h + 0.064h));
   var washOut = vec3<f16>(0.0h);
   if (isTail < 0.5) {
     var ray : f16 = 0.0h;
-    if (spanH > 0.1h) {
+    if (spanH > 0.19h) {
       let rOff = f16(abs(fract(chord * 5.0) - 0.5));
       if (rOff < 0.09h) {
         let rW = select(1.0h, 1.0h - smoothstep(0.02h, 0.09h, rOff), rOff > 0.02h);
-        let sW = select(1.0h, smoothstep(0.1h, 0.35h, spanH), spanH < 0.35h);
+        let sW = select(1.0h, smoothstep(0.19h, 0.35h, spanH), spanH < 0.35h);
         ray = rW * sW;
       }
     }
     let wash = h1 * ((1.0h - spanH * 0.6h) * (run * 0.05h + 0.035h));
-    em += vec3<f16>(hue2) * (ray * (run * 0.4h + 0.06h));
+    em += vec3<f16>(hue2) * (ray * (run * 0.58h + 0.16h));
     washOut = wash * f16(emissionBase);
   }
   return vec3<f32>(em * f16(waveX) + washOut);
@@ -1304,7 +1304,7 @@ export class AbyssalFauna {
       // Light along the outline and down five fin rays, pulsing from the spine to the tips.
       const edge = Fn(() => {
         const e = float(0).toVar()
-        If(inside.lessThan(0.16), () => { e.assign(invHermite(inside, 0, 1 / 0.16).mul(float(1).sub(isTail.mul(0.65)))) })
+        If(inside.lessThan(0.062), () => { e.assign(invHermite(inside, 0, 1 / 0.062).mul(float(1).sub(isTail.mul(0.45)))) })
         return e
       })()
       const vMantaHueSeen = vec4(hue2, seen.mul(tint.w)).toVarying('vMantaHueSeen')
@@ -1324,22 +1324,22 @@ export class AbyssalFauna {
           }
           const pulse = sin(span.add(chord.mul(isTail)).mul(6).add(vMantaWave.z)).mul(0.5).add(0.5).toVar()
           const run = pulse.mul(pulse).mul(vMantaWave.y).toVar()
-          const em = hue.mul(edge.mul(run.mul(0.45).add(0.22))).toVar()
+          const em = hue.mul(edge.mul(run.mul(0.16).add(0.064))).toVar()
           const washOut = vec3(0, 0, 0).toVar()
           If(isTail.lessThan(0.5), () => {
             const ray = float(0).toVar()
-            If(span.greaterThan(0.1), () => {
+            If(span.greaterThan(0.19), () => {
               const rOff = chord.mul(5).fract().sub(0.5).abs().toVar()
               If(rOff.lessThan(0.09), () => {
                 const rW = float(1).toVar()
                 If(rOff.greaterThan(0.02), () => { rW.assign(invHermite(rOff, 0.02, 1 / 0.07)) })
                 const sW = float(1).toVar()
-                If(span.lessThan(0.35), () => { sW.assign(hermite(span, 0.1, 1 / 0.25)) })
+                If(span.lessThan(0.35), () => { sW.assign(hermite(span, 0.19, 1 / 0.16)) })
                 ray.assign(rW.mul(sW))
               })
             })
             const wash = hue.mul(float(1).sub(span.mul(0.6))).mul(run.mul(0.05).add(0.035))
-            em.addAssign(vMantaHueSeen.xyz.mul(ray.mul(run.mul(0.4).add(0.06))))
+            em.addAssign(vMantaHueSeen.xyz.mul(ray.mul(run.mul(0.58).add(0.16))))
             washOut.assign(wash.mul(emissionBase))
           })
           out.assign(em.mul(vMantaWave.x).add(washOut))

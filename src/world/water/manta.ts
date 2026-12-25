@@ -64,7 +64,9 @@ export class MantaRig {
       b[i + 1].rotation.set(.072 * lift * Math.cos(lead - .85), 0, side * (mid - a), 'ZXY')
       b[i + 2].rotation.set(.073 * lift * Math.cos(lead - 1.68), 0, side * (tip - mid), 'ZXY')
       const scoop = .075 * Math.sin(beat * .53 + .47 * side)
-      b[LOBE + (side > 0 ? 1 : 0)].rotation.set(scoop - .29 * feed, side * (.1 - .32 * feed), side * (.28 - .59 * feed + scoop))
+      // A curled scoop presents its edge while cruising. Roll the broad
+      // face out into the flow a little before the spine banks to feed.
+      b[LOBE + (side > 0 ? 1 : 0)].rotation.set(scoop - .23 * feed, side * (.08 - .3 * feed), side * (.94 - .9 * feed + scoop))
     }
     for (let i = 0; i < 3; i++) {
       const wave = .6 * beat - 1.1 * (i + 1)
@@ -86,27 +88,32 @@ export function mantaShape(near = false) {
     skinIndex: [] as number[], skinWeight: [] as number[], paint: [] as number[],
   }
   const half = near
-    ? [.018, .05, .077, .095, .107, .119, .13, .14, .152, .165, .18, .20, .23, .27, .32, .37, .43, .49, .56, .63, .7, .76, .84, .92, .97, 1]
-    : [.018, .095, .14, .20, .37, .56, .76, .92, 1]
+    ? [.018, .05, .077, .091, .099, .107, .119, .13, .14, .152, .165, .174, .18, .19, .20, .23, .27, .32, .37, .43, .49, .56, .63, .7, .76, .84, .92, 1]
+    : [.018, .077, .107, .14, .174, .20, .37, .56, .76, .92, 1]
   const columns = [...half.slice().reverse().map(x => -x), ...half]
-  const rows = near ? 25 : 5, stride = rows + 1
+  const rows = near ? 24 : 4, stride = rows + 1
   const weight = (a: number, b: number, f: number, c = 0, g = 0) => {
     s.skinIndex.push(a, b, c, 0)
     s.skinWeight.push((1 - f) * (1 - g), f * (1 - g), g, 0)
   }
   for (const x of columns) {
     const a = Math.abs(x), side = Math.sign(x), wing = x < 0 ? LEFT : RIGHT
-    const horn = bell(a, .14, .033)
-    const lead = -.535 + .685 * a ** 1.63 - .19 * horn
+    const across = (a - .14) / .045
+    const paddle = 1 - smoothstep(Math.abs(across), .79, 1.27)
+    const reach = paddle * (.14 + .047 * Math.sqrt(Math.max(0, 1 - across * across)))
+    const tip = smoothstep(a, .71, 1)
+    const lead = -.535 + .685 * a ** 1.63
     const back = .5 - .3 * a - .063 * Math.sin(a * Math.PI)
     for (let r = 0; r <= rows; r++) {
       const c = r / rows
-      const z = lead + (back - lead) * c
-      const lip = smoothstep(-z, .45, .71)
-      const curl = horn * lip
-      const y = .144 * (1 - a) ** 1.7 * Math.sin(c * Math.PI) ** .78
-        + .025 * (1 - a) * Math.sin(c * TAU) + curl * (.068 + (a - .14) * 3.6)
-      s.position.push(x - side * .026 * curl, y, z)
+      // Only the front of the sheet extends into the paddles. Stretching
+      // a whole column pulls a sharp corner into every luminous ray.
+      const arch = Math.sin(c * Math.PI)
+      const z = lead + (back - lead) * c + .09 * tip - reach * (1 - smoothstep(c, 0, .23))
+      const curl = paddle * smoothstep(-z, .47, .67)
+      const y = .144 * (1 - a) ** 1.7 * arch ** .78
+        + .025 * (1 - a) * Math.sin(c * TAU) + curl * (.025 + .024 * across * across)
+      s.position.push(x - side * (.016 * curl + .027 * tip * (1 - arch)), y, z)
       s.part.push(a, c, 0, Math.min(1, 2 * c, 2 - 2 * c, (1 - a) * 3))
       // A pale shoulder that forks behind the eye, and five gill slits below it.
       const shoulder = bell(z, -.32 + .51 * a, .07) * bell(a, .3, .16)
@@ -117,8 +124,8 @@ export function mantaShape(near = false) {
       const bend = smoothstep(Math.abs(z), .12, .41)
       // The trailing edge borrows the next joint outboard, which beats later.
       const u = a + .083 * (c - .42)
-      if (a <= .18) {
-        const fan = smoothstep(-z, .495, .665) * smoothstep(horn, .1, .9)
+      if (a <= .19) {
+        const fan = smoothstep(-z, .48, .65) * paddle
         weight(0, head, bend, LOBE + (x > 0 ? 1 : 0), fan)
       } else if (u < .33) {
         weight(0, head, bend, wing, smoothstep(u, .16, .33))
@@ -135,7 +142,7 @@ export function mantaShape(near = false) {
   }
 
   let left = half.length * stride - 1, right = left + stride
-  const steps = near ? 22 : 11
+  const steps = near ? 24 : 12
   for (let i = 1; i <= steps; i++) {
     const f = i / steps, k = s.position.length / 3
     for (const side of [-1, 1]) {
