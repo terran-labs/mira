@@ -90,6 +90,8 @@ const GROUND_KINDS = new Set(['buggy', 'buggy-syn3h', 'buggy-classic', 'cyber', 
 const INITIAL_DELAY_S = 35
 /** Long enough to drive there round lakes and ridges, s: half a planet is a kilometre. */
 const APPROACH_TIMEOUT_S = 150
+/** Between two looks at the map for a road to the cave, s: each can take as long as a frame. */
+const LOOK_UP_EVERY_S = 0.25
 const EXIT_TIMEOUT_S = 45
 const CIRCLE_SPEED = 7.5
 const TUNNEL_SPEED = 9.5
@@ -251,10 +253,23 @@ interface Session {
   members: Member[]
 }
 
+/** The most bots that go together. */
+const MOST_GUESTS = 4
+
+/** A cave's mouth, the place before it that a bot drives to, and a coordinate on the side of the planet that `ref` is on. */
+function wayTo(cavern: CavernPlacement, { wrapSize: size }: BotTerrain) {
+  return {
+    near: (v: number, ref: number) => size ? nearestImage(v, ref, size) : v,
+    mouth: toWorld(cavern, -cavern.apron, 0, { x: 0, z: 0 }), front: toWorld(cavern, -cavern.apron - 6, 0, { x: 0, z: 0 }),
+  }
+}
+
 export class CavernHangout {
   private people: Vehicle[] = []
   private session: Session | null = null
   private nextAt = INITIAL_DELAY_S
+  /** An outing being thought about: the cave, the caves still to try, who has been looked up and who has a road there. */
+  private outing: { cavern: CavernPlacement; others: CavernPlacement[]; asked: Set<BotBrain>; able: BotBrain[] } | null = null
   private readonly random: () => number
   private readonly scratchA: Point = { x: 0, z: 0 }
   private readonly scratchLoc = { s: 0, t: 0 }
@@ -283,6 +298,7 @@ export class CavernHangout {
       this.session = null
     }
     this.people = []
+    this.outing = null
     this.nextAt = INITIAL_DELAY_S
   }
 
@@ -320,7 +336,8 @@ export class CavernHangout {
 
     if (now < this.nextAt) return
     this.nextAt = now + 5
-    this.tryStart(now, terrain, caverns, brains, say)
+    const crew = this.crewWithRoad(now, terrain, caverns, brains)
+    if (crew) this.start(now, terrain, crew.cavern, crew.bots, say)
   }
 
   private tendSession(now: number, terrain: BotTerrain, brains: readonly BotBrain[], say: Tell): void {
@@ -422,27 +439,31 @@ export class CavernHangout {
     return cycle >= PAUSE_CYCLE_S - PAUSE_HOLD_S
   }
 
-  private tryStart(
-    now: number,
-    terrain: BotTerrain,
-    caverns: readonly CavernPlacement[],
-    brains: readonly BotBrain[],
-    say: Tell,
-  ): void {
+  /**
+   * Who goes, and where to. Nobody is asked along to a cave they have no road to: their minds would give the trip up in the
+   * first moments, just after somebody had said to come (#1238). One bot is looked up a step, the nearest first; where fewer
+   * than two can come, another cave is tried, and after the last one they stay at home for as long as between two gatherings.
+   */
+  private crewWithRoad(now: number, terrain: BotTerrain, caverns: readonly CavernPlacement[], brains: readonly BotBrain[]): { cavern: CavernPlacement; bots: BotBrain[] } | null {
     const free = brains.filter(b =>
       !b.directive && !b.holdRecovery && !b.vehicle.isLocal && !b.remote &&
       GROUND_KINDS.has(b.vehicle.kind) && b.vehicle.body.isValid() && !b.vehicle.zorb.active,
     )
-    if (free.length < 2) return
+    if (free.length < 2) { this.outing = null; return null }
 
+    const turnTo = (caves: CavernPlacement[]) => {
+      const cavern = caves[Math.floor(this.random() * caves.length)]
+      this.outing = cavern ? { cavern, others: caves.filter(c => c !== cavern), asked: new Set(), able: [] } : null
+    }
     // A bot flock circles a chamber; a hillside burrow's turnaround room is too small for one (#705 phase 4).
-    const dryCaverns = caverns.filter(c => !isSeaCavern(c) && !isBurrow(c))
-    if (dryCaverns.length === 0) return
-    const cavern = dryCaverns[Math.floor(this.random() * dryCaverns.length)]
-    const size = terrain.wrapSize
-    const near = (v: number, ref: number) => size ? nearestImage(v, ref, size) : v
-    const mouth = toWorld(cavern, -cavern.apron, 0, { x: 0, z: 0 }), front = toWorld(cavern, -cavern.apron - 6, 0, { x: 0, z: 0 })
+    if (!this.outing || !caverns.includes(this.outing.cavern)) turnTo(caverns.filter(c => !isSeaCavern(c) && !isBurrow(c)))
+    const outing = this.outing
+    if (!outing) return null
+    const { cavern, asked } = outing, { near, mouth, front } = wayTo(cavern, terrain)
+    // One that was called to something else since it was looked up is no longer free.
+    outing.able = outing.able.filter(brain => free.includes(brain))
     const ranked = free
+      .filter(brain => !asked.has(brain))
       .map(brain => {
         const p = brain.vehicle.body.translation()
         const dx = near(p.x, mouth.x) - mouth.x
@@ -451,8 +472,24 @@ export class CavernHangout {
       })
       .sort((a, b) => a.d - b.d)
 
-    const count = Math.min(4, ranked.length)
-    const crew = ranked.slice(0, count).map(r => r.brain)
+    for (const { brain } of ranked) {
+      if (outing.able.length >= MOST_GUESTS) break
+      asked.add(brain)
+      const p = brain.vehicle.body.translation()
+      if (!brain.mind) outing.able.push(brain)
+      else {
+        if (brain.mind.hasRoadTo({ x: near(front.x, p.x), y: cavern.y, z: near(front.z, p.z) })) outing.able.push(brain)
+        if (outing.able.length < MOST_GUESTS && ranked.some(r => !asked.has(r.brain))) { this.nextAt = now + LOOK_UP_EVERY_S; return null }
+      }
+    }
+    if (outing.able.length >= 2) { this.outing = null; return { cavern, bots: outing.able } }
+    turnTo(outing.others)
+    this.nextAt = now + (this.outing ? LOOK_UP_EVERY_S : tuning.botsCavernInterval.value)
+    return null
+  }
+
+  private start(now: number, terrain: BotTerrain, cavern: CavernPlacement, crew: readonly BotBrain[], say: Tell): void {
+    const { near, mouth, front } = wayTo(cavern, terrain), count = crew.length
     const duration = CAVERN_HANGOUT_MIN_S + this.random() * (CAVERN_HANGOUT_MAX_S - CAVERN_HANGOUT_MIN_S)
     const session: Session = {
       cavern,
@@ -479,6 +516,7 @@ export class CavernHangout {
       let elapsed = 0
       let exitElapsed = 0
       let goal: { x: number; y: number; z: number } | null = null
+      let ashore = false
       const branchCount = cavern.branches?.length ?? 0
       const member: Member = {
         brain,
@@ -518,9 +556,12 @@ export class CavernHangout {
               member.phase = 'enter'
             } else {
               // The way there is an ordinary drive. Steered straight at the mouth, a bot ran into whatever stood between: a base, trees, a lake.
-              // When its own mind gives the trip up, finding no way or stuck on something, so does the bot.
-              const fresh = goal === null
-              if (!fresh && brain.mind!.activity.kind !== 'hold') return false
+              // When its own mind gives the trip up, finding no way or stuck on something, so does the bot. One that stopped
+              // in water is sent to the shore first (BotBrain.ts), and carries on from there.
+              const { kind, destination } = brain.mind!.activity, holds = kind === 'hold', ours = destination?.x === goal?.x && destination?.z === goal?.z
+              if (goal && !holds && !ashore) return false
+              const fresh = goal === null || !holds
+              ashore = !fresh && !ours
               goal ??= { x: near(front.x, pos.x), y: cavern.y, z: near(front.z, pos.z) }
               brain.driveTo(safeDt, input, goal, 8, APPROACH_TIMEOUT_S, fresh)
               return true
