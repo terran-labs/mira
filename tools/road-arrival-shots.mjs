@@ -33,6 +33,9 @@
  * of the ground before Sierra with the Ascent on, such as `alpine.373048`: it has no turnout of
  * the roads' own, so the outer end of the road marked 'arrival' stands for one there.
  *
+ * `spring` frames the hot spring nearest --at (the first one without it) and `monument` the monument,
+ * each from the side with the clearest view of it over the ground.
+ *
  * Each frame's line prints its pose as a ready --pose value. --pose pins a shot's eye and the
  * point it looks at, so the same ground can be framed on two builds whose roads differ (the
  * classic straight approach against the routed road: take the classic frame, copy its pose, give
@@ -60,7 +63,7 @@ const tag = value('tag') ?? ''
 const PHONE_UA = 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Mobile Safari/537.36'
 const VIEW = { desktop: { width: 1440, height: 900 }, phone: { width: 390, height: 844 } }
 const LEVEL = value('level') ? { desktop: +value('level'), phone: +value('level') } : { desktop: 4, phone: 2 }
-const SHOTS = ['arrival', 'arrival-air', 'summit', 'summit-air', 'monument-junction', 'monument-road', 'pad-monument', 'pad-road']
+const SHOTS = ['arrival', 'arrival-air', 'summit', 'summit-air', 'monument-junction', 'monument-road', 'pad-monument', 'pad-road', 'spring', 'monument']
 const names = shotList === 'all' ? SHOTS : shotList.split(',')
 for (const n of names) if (!SHOTS.includes(n)) { console.log(`unknown shot ${n}; known: ${SHOTS.join(', ')}`); process.exit(1) }
 const at = value('at')?.split(',').map(Number) ?? null
@@ -152,6 +155,21 @@ const pose = ({ name, pin, at, toward }) => {
     const found = classic ? { road: climb, fromEnd: true } : roadTo(place)
     if (!found) return 'no road ends at the summit place'
     return { ...frame(place, found, name === 'summit-air'), place: { x: place.x, y: place.y, z: place.z, radius: place.radius, where: summit.where } }
+  }
+  if (name === 'spring' || name === 'monument') {
+    const springs = data.lava.pools.filter(p => p.hotSpring).sort((a, b) => at ? Math.hypot(a.x - at[0], a.z - at[1]) - Math.hypot(b.x - at[0], b.z - at[1]) : 0)
+    const place = name === 'spring' ? springs[0] : data.monument
+    if (!place) return `no ${name === 'spring' ? 'hot spring' : 'monument'} on this world`
+    const [back, up, aim] = name === 'spring' ? [30, 13, 1] : [95, 34, 10]
+    const y = t.heightAt(place.x, place.z)
+    let best = null
+    for (let i = 0; i < 16; i++) {
+      const dx = Math.cos(i * Math.PI / 8), dz = Math.sin(i * Math.PI / 8)
+      let clear = Infinity
+      for (let s = 0.3; s <= 1.15; s += 0.05) clear = Math.min(clear, y + aim + (up - aim) * s - t.heightAt(place.x + dx * back * s, place.z + dz * back * s))
+      if (!best || clear > best.clear) best = { dx, dz, clear }
+    }
+    return { ...set([place.x + best.dx * back, y + up, place.z + best.dz * back], [place.x, y + aim, place.z], 60), clear: +best.clear.toFixed(1), place: { x: place.x, y, z: place.z } }
   }
   // The monument's road, where the world has one.
   const index = data.monumentRoad ? data.monumentRoad.road : -1
