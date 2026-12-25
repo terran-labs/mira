@@ -435,7 +435,8 @@ export class LandmarkVoice {
     // A finer step than the chord's: a chorus voice is a small share of it, smaller still far off.
     if (Math.abs(gain - last) <= 1e-5 && !(gain === 0 && last !== 0)) return
     this.lastChoir[i] = gain
-    this.choirGains[i].gain.setTargetAtTime(gain, now, 0.25)
+    // The two voices follow closely, so an arrival is heard as one (`stepChorus` eases it already).
+    this.choirGains[i].gain.setTargetAtTime(gain, now, i < 2 ? 0.12 : 0.25)
     if (i === 2) this.choirFlutter.gain.setTargetAtTime(gain * 0.35, now, 0.25)
   }
 

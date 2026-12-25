@@ -88,8 +88,13 @@ export const GATHER_FULL = 2.6
 export const GATHER_NONE = 3
 /** Voices the chorus can reach. A fifth to twelfth person adds nothing louder. */
 export const CHORUS_MAX = 4
-/** Seconds (time constants) the chorus takes to rise to a new arrival and to let one go. */
-const CHORUS_RISE = 0.85
+/**
+ * Seconds (time constants) the chorus takes to rise to a new arrival and to let one go. The second
+ * and third person's voices are in within about 0.8 s: any slower and, over a world's score, they
+ * pass for one of the score's own swells. The fourth person's overtone opens slowly.
+ */
+const CHORUS_RISE = 0.25
+const CHORUS_RISE_TOP = 0.85
 const CHORUS_FALL = 1.7
 /** Inlay brightening per added voice, as a share of the accent colour. */
 const CHORUS_LIGHT_STEP = 0.2
@@ -132,7 +137,8 @@ export function stepChorus(s: LandmarkResonance, dt: number, gathered: number): 
   s.gathered = n > 0 ? n : 0
   const want = s.active && s.effect > 0 ? Math.max(1, Math.min(CHORUS_MAX, s.gathered)) : 1
   const now = finite(s.chorus, 1)
-  let next = now + (want - now) * (1 - Math.exp(-step / (want > now ? CHORUS_RISE : CHORUS_FALL)))
+  const tau = want <= now ? CHORUS_FALL : now < CHORUS_MAX - 1 ? CHORUS_RISE : CHORUS_RISE_TOP
+  let next = now + (want - now) * (1 - Math.exp(-step / tau))
   if (Math.abs(want - next) < 1e-3) next = want
   s.chorus = next < 1 ? 1 : next > CHORUS_MAX ? CHORUS_MAX : finite(next, 1)
 }
