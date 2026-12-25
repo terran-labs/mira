@@ -198,8 +198,22 @@ export class VoiceSession {
     }
   }
   private switching = false
-  /** A microphone just opened and not yet in use: leaving voice stops it too. */
-  private incoming?: MediaStream
+  /** Settles a microphone handover under way (handTo). */
+  private abandon?: () => void
+
+  /**
+   * Hand the sender another microphone. A browser may never settle this once the connection is
+   * closed, so dropConnection() does: whoever waits then finds the sender replaced, and stops
+   * the microphone it was bringing.
+   */
+  private handTo(sender: RTCRtpSender | undefined, track: MediaStreamTrack): Promise<void> {
+    if (!sender) return Promise.resolve()
+    return new Promise((resolve, reject) => {
+      this.abandon = () => resolve()
+      sender.replaceTrack(track).then(resolve, reject)
+    })
+  }
+
 
   private async switchInput(deviceId: string, generation: number): Promise<boolean> {
     let next: MediaStream
@@ -213,16 +227,11 @@ export class VoiceSession {
     if (generation !== this.generation || !track) { stop(); return false }
     track.enabled = !this.current.muted
     const sender = this.sender
-    // A connection closed in this moment may never settle the handover, so nothing after it can be
-    // relied on to stop the new microphone (reset does).
-    this.incoming = next
     try {
-      await sender?.replaceTrack(track)
+      await this.handTo(sender, track)
     } catch {
       stop()
       return false
-    } finally {
-      if (this.incoming === next) this.incoming = undefined
     }
     // Voice ended, or its connection was replaced and carries the microphone before.
     if (generation !== this.generation || sender !== this.sender) { stop(); return false }
@@ -231,7 +240,7 @@ export class VoiceSession {
     // was watching it yet. Put the one before back, so voice is never live and silent.
     if (track.readyState !== 'live') {
       const before = old?.getAudioTracks().find(t => t.readyState === 'live')
-      if (before) await this.sender?.replaceTrack(before).catch(() => {})
+      if (before) await this.handTo(sender, before).catch(() => {})
       stop()
       return false
     }
@@ -566,8 +575,7 @@ export class VoiceSession {
     this.answerDue = undefined
     const stream = this.stream
     this.stream = undefined
-    for (const track of [...stream?.getTracks() ?? [], ...this.incoming?.getTracks() ?? []]) track.stop()
-    this.incoming = undefined
+    for (const track of stream?.getTracks() ?? []) track.stop()
     this.releaseAudioSession?.()
     this.releaseAudioSession = undefined
     this.stopMeter?.()
@@ -583,6 +591,8 @@ export class VoiceSession {
     clearTimeout(this.refresh)
     this.refresh = undefined
     this.sender = undefined
+    this.abandon?.()
+    this.abandon = undefined
     this.answerSize = 0
     const connection = this.connection
     this.connection = undefined
