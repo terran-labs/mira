@@ -16,7 +16,7 @@
 import { tileSize } from '../../../shared/protocol'
 import { wrapDelta } from '../../../shared/wrap'
 import type { PlanetRecipe } from '../planetRecipes'
-import { ATMO_EYE_HEIGHT, atmoMarch, createAtmoState, planetarySkyRadiance, updateAtmoState, type AtmoState } from '../sky/planetaryAtmo'
+import { ATMO_EYE_HEIGHT, FLAT_WORLD_RADIUS, atmoMarch, createAtmoState, planetarySkyRadiance, updateAtmoState, type AtmoState } from '../sky/planetaryAtmo'
 import { starFrame } from '../sky/terminator'
 import { settingsForRecipe } from '../planetMap'
 import { generateTerrain, passesForWorld, type TerrainData, type TerrainPass } from '../terrain/generate'
@@ -308,8 +308,7 @@ const MID_RISE = 0.35
 /** A world's shell of air, for its sky and for the haze over its land (farAir.ts), or null where it has none. One table, brought up to date at each call. */
 export function farAtmo(recipe: PlanetRecipe, p: SkyParams = farSkyParams(recipe)): AtmoState | null {
   if (!(p.atmosphere! > 0.01 && num(recipe, 'sky.planetaryAtmo', 1) > 0)) return null
-  const round = farPlanetRadius(recipe), radius = Number.isFinite(round) ? round : 50_000 // planetaryAtmo.ts FLAT_WORLD_RADIUS
-  return updateAtmoState(ATMO, p, radius, num(recipe, 'sky.atmoHeight', 720), num(recipe, 'sky.atmoDensity', 1), ATMO_STEPS, ATMO_SUN_PATH)
+  return updateAtmoState(ATMO, p, Math.min(farPlanetRadius(recipe), FLAT_WORLD_RADIUS), num(recipe, 'sky.atmoHeight', 720), num(recipe, 'sky.atmoDensity', 1), ATMO_STEPS, ATMO_SUN_PATH)
 }
 
 /** Run steps to their end with nothing in between, for a caller with the time. */

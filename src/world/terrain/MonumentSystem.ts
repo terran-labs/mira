@@ -15,12 +15,13 @@ import { resolvedQualityProfile } from '../../core/quality'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { retire } from '../../core/retire'
 import { params } from '../../../shared/params'
+import { worldArch } from '../arch/params'
 import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { paletteFor } from "./palettes"
 import type { HeightSampler } from './sampler'
 import { worldMonumentEffect, worldMonumentVariant, type MonumentPlacement } from './monumentLayout'
-import { MONUMENT_ACCENT_HEX, type MonumentCollider, type ShapeMesh, buildMonumentShape, clampMonumentVariant } from './monumentShapes'
+import { MONUMENT_ACCENT_HEX, type MonumentCollider, type ShapeMesh, buildMonumentShape, clampMonumentVariant, monumentVariantBeside } from './monumentShapes'
 import { type ArchitecturePlacement, worldArchitecture } from './architectureLayout'
 import { architectureFinish, structureDetail, structureInlay, structurePolish } from './architectureFinish'
 import { buildArchitectureShape } from './architectureShapes'
@@ -1195,6 +1196,11 @@ export class Monument implements System {
     }
   }
 
+  /** The design to stand here now: the one asked for, or this world's (-1), or its answer to the arch. */
+  private wantedVariant(): number {
+    return monumentVariantBeside(worldArch.value, worldMonumentVariant.value, this.placement?.kind ?? -1)
+  }
+
   private buildMainMonument(m: MonumentPlacement): void {
     const yaw = Math.atan2(m.dirX, m.dirZ)
     const sinY = Math.sin(yaw)
@@ -1320,7 +1326,7 @@ export class Monument implements System {
     const m = this.sampler.data.monument ?? null
     const archs = this.sampler.data.architectures ?? []
     this.placement = m
-    this.builtVariant = clampMonumentVariant(worldMonumentVariant.value)
+    this.builtVariant = this.wantedVariant()
     this.archEnabled = Boolean(worldArchitecture.value)
     this.archGroup.visible = this.archEnabled
     if (!m && !archs.length) {
@@ -1844,7 +1850,7 @@ export class Monument implements System {
 
   update(dt: number): void {
     // A new design is new geometry and colliders on the same material: no shader is built.
-    if (clampMonumentVariant(worldMonumentVariant.value) !== this.builtVariant) {
+    if (this.wantedVariant() !== this.builtVariant) {
       const px = Number.isFinite(this.syncX) ? this.syncX : this.colTileX
       const pz = Number.isFinite(this.syncZ) ? this.syncZ : this.colTileZ
       this.rebuild()

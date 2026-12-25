@@ -82,7 +82,7 @@ export type EntryStep = 'before world wait' | 'join skipped' | 'join connected' 
   | 'required frame' | 'ground wait' | 'before precompile' | 'precompile setup' | 'priority' | 'fleet prefetch'
   | 'worldPrimaryDiscovery' | 'worldDiscovery' | 'nearStaging' | 'fleetNear' | 'fleetFar' | 'alternatesDiscovery' | 'alternate discovery' | 'pipeline wait'
   | 'startup wait' | 'priority confirmation' | 'near confirmation' | 'far confirmation' | 'world confirmation'
-  | 'world' | 'alternates' | 'final' | 'queue drain' | 'precompile exit' | 'to reveal' | 'reveal to playable'
+  | 'world' | 'alternates' | 'covered work wait' | 'final' | 'queue drain' | 'precompile exit' | 'to reveal' | 'reveal to playable'
 
 /** Partition the first Play by elapsed wall time. Async compilation can overlap
  * several steps. Only its remaining wait belongs to the pipeline wait step. */

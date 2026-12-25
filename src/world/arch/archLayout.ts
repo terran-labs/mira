@@ -25,8 +25,9 @@
  *    (`TURNS`). It is never turned right round: the door pairs front with back, so what one
  *    world's arrivals would gain, drivers leaving it would lose on every other world;
  *  - dry ground on the landing's own land. Where a small island has none, the arch stands in
- *    the shallows with its sill above the surface and `wet` set, so the monolith builds its
- *    causeway, and that has to come ashore. It is never under the surface of water or lava.
+ *    the shallows with its sill above the surface and `wet` set, so the monolith builds a
+ *    causeway off each end, and both have to come ashore: a driver leaves by the front and
+ *    arrives by the back. It is never under the surface of water or lava.
  *
  * Determinism across browsers and the room server: candidates lie on a whole-metre lattice
  * round the landing and are compared by height samples, sums and square roots, which are exact
@@ -159,8 +160,14 @@ const planetFall = (size: number): number => 1 / (2 * PLANET_SHARE * size)
 const WADE = 0.6
 /** The deepest shallows a wet site may stand in, metres. */
 const WET_MAX_DEPTH = 5
-/** What it costs a last-resort site, in points, that its causeway reaches no land: more than anything but standing on what is built. */
+/** What it costs a last-resort site, in points, for each causeway that reaches no clear land: more than anything but standing on a road or on what is built. */
 const NO_SHORE_COST = 100
+/** How far on from a causeway's shore there must be land to drive on, metres: room to come off it and turn. */
+const SHORE_WALK = 24
+/** Where across a causeway its ground is measured, metres: the middle, and two metres in from each edge. */
+const WAY_LANES = [0, -5, 5]
+/** How far anything built stands from the middle of a causeway, metres: half its width and a metre. */
+const CAUSEWAY_CLEAR = 8
 const LATTICE = 8
 /**
  * A site counts as ahead of the landing when the cosine of the angle between the landing's
@@ -534,6 +541,32 @@ const placeCost = (align: number, turnSin: number, dist: number, tie: number): n
 const alignOf = (lx: number, lz: number, faceX: number, faceZ: number): number => Math.round((-lx * faceX - lz * faceZ) * 16) / 16
 
 /**
+ * Whether the causeway off one end of a wet place takes a driver to land they can drive on. Nothing stands up through it,
+ * and for SHORE_WALK on from its shore there is no wall, no drop and no water or lava, however shallow: a bank with the sea
+ * behind it is no shore. One side of the way may be closed there, never the middle: turned down for a rock at one edge,
+ * two of eight drowned worlds got a deck twelve metres in the air instead. Nothing built stands in the way either, past
+ * where the walk of the approach looks. (dx, dz) points out of that end, whose deck stops `deck` metres from the opening.
+ */
+function comesAshore(g: ArchGround, x: number, z: number, dx: number, dz: number, deck: number, sill: number): boolean {
+  const over = (out: number): number => g.heightAt(x + dx * out, z + dz * out) - sill
+  const shore = archShore(deck, over)
+  if (!(over(shore) > -1)) return false
+  /** The lanes met closed so far, a bit each: the middle is the first. */
+  let closed = 0
+  for (let d = deck + STEP; d <= shore + SHORE_WALK; d += STEP) {
+    const past = d - shore
+    for (let lane = 0; lane < WAY_LANES.length; lane++) {
+      const px = x + dx * d - dz * WAY_LANES[lane], pz = z + dz * d + dx * WAY_LANES[lane], h = g.heightAt(px, pz)
+      if (past < 0 ? h <= sill : Math.abs(h - sill) <= ARCH_WALL_STEP + ARCH_WALL_GRADE * past && g.liquidAt(px, pz) === -Infinity) continue
+      closed |= 1 << lane
+      if (past <= -STEP || closed & 1 || closed === 6) return false
+    }
+    if (d > ARCH_APPROACH && g.structureClearance(x + dx * d, z + dz * d) < CAUSEWAY_CLEAR) return false
+  }
+  return true
+}
+
+/**
  * Score one place for one stage, the arch standing at one of the TURNS to the landing, or return
  * Infinity where the stage rules it out. Lower is better. Fills `out` with what the site would be.
  */
@@ -609,10 +642,10 @@ function consider(
   if (known >= beat) return out_('beaten')
   penalty = 0
 
-  // A causeway that ends over open water takes nobody to the arch, or off it.
-  if (wet) {
-    const over = (ahead: number): number => g.heightAt(x + nx * ahead, z + nz * ahead) - sill
-    if (!(over(archShore(over)) > -1)) { if (!last) return out_('noShore'); penalty += NO_SHORE_COST }
+  // A causeway that takes nobody to land takes nobody to the arch by the front, or off it by the back.
+  if (wet) for (const sign of [1, -1]) if (!comesAshore(g, x, z, nx * sign, nz * sign, sign > 0 ? ARCH_DECK_FRONT : ARCH_DECK_BACK, sill)) {
+    if (!last) return out_('noShore')
+    penalty += NO_SHORE_COST
   }
 
   // The approach in front and the run-out behind: no wall, no drop-off, nothing built in the way.
@@ -741,6 +774,15 @@ function consider(
  * Always returns a finite, canonical site.
  */
 export function archSiteSearch(ground: ArchGround, recipe: string, seed: number, tally?: ArchTally): ArchSiteSearch {
+  const steps = archSiteSteps(ground, recipe, seed, tally)
+  for (;;) { const step = steps.next(); if (step.done) return step.value }
+}
+
+/** Places looked at between two yields of `archSiteSteps`. */
+const PLACES_A_STEP = 16
+
+/** The same search a few places at a time, for a world in play: on drowned islands it takes 0.4 s on a fast desktop. */
+export function* archSiteSteps(ground: ArchGround, recipe: string, seed: number, tally?: ArchTally): Generator<void, ArchSiteSearch> {
   const size = ground.size
   const salt = (textHash(`mira.arch:${recipe}`) ^ (Number.isFinite(seed) ? Math.floor(seed) : 0)) | 0
   const lx = Number.isFinite(ground.landing.x) ? ground.landing.x : 0
@@ -753,13 +795,17 @@ export function archSiteSearch(ground: ArchGround, recipe: string, seed: number,
 
   const trial: Candidate = { x: 0, z: 0, nx: 0, nz: 1, lx: 0, lz: 1, dist: 0, sill: 0, groundY: 0, wet: false, score: Infinity, onLine: 0, crest: 0, outlook: 0, shows: 0, blocked: false }
   const best: Candidate = { ...trial }
-  let found: Stage | null = null
+  let found: Stage | null = null, looked = 0
   for (const stage of STAGES) {
+    yield
     // Every place and turn of the ring, those that cost least by position alone first: a good site is
     // met early, and the search ends where position alone costs more than the best one found.
     const reachCells = Math.ceil(stage.far / LATTICE) + 1
     const xs: number[] = [], zs: number[] = [], ties: number[] = [], costs: number[] = []
+    // By whole points of cost, each put in order only when the search comes to it: the far stage has a hundred thousand.
+    const byCost: number[][] = []
     for (let iz = -reachCells; iz <= reachCells; iz++) {
+      if (iz % PLACES_A_STEP === 0) yield
       for (let ix = -reachCells; ix <= reachCells; ix++) {
         const x = originX + ix * LATTICE, z = originZ + iz * LATTICE
         const toX = wrapCoord(lx - x, size), toZ = wrapCoord(lz - z, size)
@@ -767,16 +813,19 @@ export function archSiteSearch(ground: ArchGround, recipe: string, seed: number,
         if (!(dist >= stage.near && dist <= stage.far)) continue
         const tie = hash32(salt, ix, iz) / 4294967296, align = alignOf(toX / dist, toZ / dist, faceX, faceZ)
         xs.push(x); zs.push(z); ties.push(tie)
-        for (const [, turnSin] of TURNS) costs.push(placeCost(align, turnSin, dist, tie))
+        for (const [, turnSin] of TURNS) {
+          const cost = placeCost(align, turnSin, dist, tie)
+          ;(byCost[Math.floor(cost)] ??= []).push(costs.push(cost) - 1)
+        }
       }
     }
-    const order = Uint32Array.from(costs, (_, i) => i).sort((a, b) => costs[a] - costs[b] || a - b)
     const blocked = new Uint8Array(xs.length)
-    for (let n = 0; n < order.length; n++) {
-      const place = Math.floor(order[n] / TURNS.length), turn = order[n] % TURNS.length
+    search: for (const near of byCost) for (const at of near?.sort((a, b) => costs[a] - costs[b] || a - b) ?? []) {
+      const place = Math.floor(at / TURNS.length), turn = at % TURNS.length
       if (blocked[place]) continue
+      if (++looked % PLACES_A_STEP === 0) yield
       // A hair of slack: a score adds the same terms in another order.
-      if (costs[order[n]] - 1e-9 >= best.score) break
+      if (costs[at] - 1e-9 >= best.score) break search
       const score = consider(ground, stage, turn, xs[place], zs[place], ties[place], faceX, faceZ, trial, best.score, stage === STAGES[0] && turn === 0 ? tally : undefined)
       if (score < best.score) Object.assign(best, trial)
       if (trial.blocked) blocked[place] = 1
@@ -794,9 +843,9 @@ export function archSiteSearch(ground: ArchGround, recipe: string, seed: number,
     best.sill = best.wet ? l + ARCH_WET_FREEBOARD : base
     best.groundY = base
   }
-  /** The ground so far straight out in front of the place chosen, over its deck. */
-  const inFront = (out: number): number => {
-    const h = ground.heightAt(best.x + best.nx * out, best.z + best.nz * out)
+  /** The ground so far straight out from the place chosen, in front of it (1) or behind it (-1), over its deck. */
+  const outward = (sign: 1 | -1) => (out: number): number => {
+    const h = ground.heightAt(best.x + best.nx * out * sign, best.z + best.nz * out * sign)
     return Number.isFinite(h) ? h - best.sill : -Infinity
   }
   const site: ArchSite = {
@@ -808,7 +857,7 @@ export function archSiteSearch(ground: ArchGround, recipe: string, seed: number,
     groundY: best.groundY,
     wet: best.wet,
     // Measured once the place is chosen, so it has no say in which that is.
-    ...(best.wet ? { causeway: archCausewayFoot(inFront) } : {}),
+    ...(best.wet ? { causeways: { front: archCausewayFoot(ARCH_DECK_FRONT, outward(1)), back: archCausewayFoot(ARCH_DECK_BACK, outward(-1)) } } : {}),
   }
   return { site, pass: found?.pass ?? 3, shows: best.shows, footprintRadius: archFootprintRadiusFor(best.sill - best.groundY, best.wet), standingOnLine: best.onLine, crest: best.crest, outlook: best.outlook, outlookBack: outlookFrom(ground, best.x, best.z, best.nx, best.nz, best.sill), distance: best.dist, dirX: -best.lx, dirZ: -best.lz }
 }
