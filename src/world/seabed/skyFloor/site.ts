@@ -59,11 +59,13 @@ const RING_POINTS = 12
  * highest latitude (skyMath.ts, solarCoordinates: 30 degrees at the default tilt). Where a world
  * passes close to straight overhead or straight underfoot, its stone races round the floor, and
  * the worlds pass that way over most of the Tropic. Measured 25 December 2026 with the lobby's
- * planets, over one Tropic day at 1 s steps, the fastest stone ran at 6.6 to 73 m/s nearer the
- * equator than 23 degrees, and slowed steadily beyond: 4.1 m/s at 24 degrees south, 3.0 at 27 and
- * 2.4 at 30, and in the north 5.5 at 25, 4.1 at 27 and 3.0 at 30.
- * The weight is the least of those tried that kept every floor of seeds 1 to 42 to 3.3 m/s. Half
- * of it left one at 6.5, and twice it was no slower. A cost, not a bar.
+ * planets, over one Tropic day at 1 s steps and at x = 0, the fastest stone ran at 4.8 to 73 m/s
+ * nearer the equator than 23 degrees, and slowed steadily beyond: 2.9 m/s at 24 degrees south, 2.1
+ * at 27 and 1.7 at 30, and in the north 3.8 at 25, 2.9 at 27 and 2.1 at 30. Latitude is not all of
+ * it: the whole sky turns faster while it is night at x = 0 (sun.nightShare), so how fast a stone
+ * swings past also depends on the floor's x.
+ * The weight is the least of those tried that kept every floor of seeds 1 to 42 to 2.3 m/s. Half
+ * of it left one at 4.5, and twice it was no slower. A cost, not a bar.
  */
 const LATITUDE_WEIGHT = 8000
 /** 0 at the highest latitude, 1 on the solar equator. */
