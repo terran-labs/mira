@@ -10,6 +10,7 @@ import { CARD_CLOSE } from '../cardClose'
 import { formatInt } from '../formatNumber'
 import { FACT_ICONS } from './PlanetTooltip'
 import { biomeGlyph } from './biomeGlyphs'
+import './biome-glyphs.css'
 import { activePlayersLabel } from './presence'
 import {
   applyPublicRoomAvailability, fetchPublicRoomAvailability, fetchRecommendedPublicRooms, mergeRankedPublicRooms,
