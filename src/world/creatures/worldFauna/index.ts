@@ -51,7 +51,7 @@ import { lookout, smallGroupsIn, swimHome, swimmingBeaverGroup } from './species
 import {
   evaluateBeaverLodgePose, evaluateDivingLoonPose, evaluatePondTurtlePose, evaluateRiverOtterPose,
   newAquaticPose, resolveFreshwaterHabitat,
-  type AquaticPose, type BeaverLodgeAnchor, type CuriousUnderwaterGuest, type FreshwaterHabitatAnchors,
+  type AquaticPose, type BeaverLodgeAnchor, type FreshwaterHabitatAnchors,
   type ResolvedFreshwaterHabitat, type SunkenLogAnchor, type Vec2XZ, type Vec3XYZ,
 } from './lakeHabitat'
 import { divingLoon, pondTurtle, riverOtter, type FreshwaterLook } from './freshwater'
@@ -259,6 +259,9 @@ function attention(actor: Watcher, seconds: number, gentle: boolean, distance: n
 const MIND = 1.1, QUICK = 1.8
 /** From `was` toward `to`: a visitor who slows down, a trip that begins and a walk that starts are all there in one frame, and a head is not. */
 const calmly = (was: number | undefined, to: number, most: number) => was === undefined ? to : Math.max(was - most, Math.min(was + most, to))
+
+/** How long an otter takes to join a diver, or to go back to its own round, seconds. */
+const ALONG = 4
 
 /** Out of sight it forgets who was near, and has no way to go back to its plan when it is next seen. */
 function unwatch(animal: Watcher): void { animal.quietSince = animal.heed = animal.meal = animal.ease = undefined }
@@ -552,21 +555,26 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       const drive = riverOtter({ ...ctx, random: randomStream(seed ^ salt) }, body, scale)
       const aPose = newAquaticPose()
       const look: FreshwaterLook = { pace: 0.7, submerged: 1, rest: 0, play: 0, curiosity: 0, turn: 0 }
-      const guestScratch: { x: number; y: number; z: number } = { x: 0, y: 0, z: 0 }
-      const animate: Pose = (_t, curiosity, turn, _seconds, _depth, curPeople) => {
-        let guest: CuriousUnderwaterGuest | undefined
-        if (curPeople) {
-          let best = 14
-          for (let i = 0; i < curPeople.length; i++) {
-            const p = curPeople[i]
-            if (p.y > lakeWaterY - 0.35 || !Number.isFinite(p.x + p.z)) continue
-            if ((calm.get(p.id)?.speed ?? 0) > 3.8) continue
-            const dx = dxW(otterHome.x, p.x), dz = dxW(otterHome.z, p.z)
-            const d = Math.hypot(dx, dz)
-            if (d < best) { best = d; guestScratch.x = otterHome.x + dx; guestScratch.y = p.y; guestScratch.z = otterHome.z + dz; guest = guestScratch }
-          }
+      const guest = { x: 0, y: 0, z: 0, share: 0 }
+      // Whom it goes along with, how far it has got with that, and when it was last asked.
+      let friend: number | undefined, along = 0, asked = NaN
+      const animate: Pose = (_t, curiosity, turn, seconds, _depth, curPeople) => {
+        let met = false, best = 14
+        if (curPeople) for (const p of curPeople) {
+          const dx = dxW(otterHome.x, p.x), dz = dxW(otterHome.z, p.z), far = Math.hypot(dx, dz)
+          if (!(far < 14) || !Number.isFinite(p.y)) continue
+          const diver = p.y <= lakeWaterY - 0.35 && (calm.get(p.id)?.speed ?? 0) <= 3.8
+          // It stays with the one it has until it has parted from them, also while they drive off.
+          if (p.id !== friend) { if (!diver || along || far >= best) continue; best = far; friend = p.id }
+          if (diver) met = true
+          guest.x = otterHome.x + dx; guest.y = p.y; guest.z = otterHome.z + dz
         }
-        evaluateRiverOtterPose(otterHome, otterLog, land, surface, shown, phaseOffset, scale, guest, aPose)
+        // A diver may slow down in one frame. The otter swims over to them, and back to its round, in a few seconds.
+        along = Math.max(0, Math.min(1, along + (met ? 1 : -1) * (seconds > asked ? seconds - asked : 0) / ALONG))
+        asked = seconds
+        if (!met && !along) friend = undefined
+        guest.share = along * along * (3 - 2 * along)
+        evaluateRiverOtterPose(otterHome, otterLog, land, surface, shown, phaseOffset, scale, along ? guest : undefined, aPose)
         root.position.set(aPose.x, aPose.y, aPose.z)
         root.rotation.y = aPose.yaw
         body.rotation.z = aPose.pitch
@@ -576,7 +584,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
         look.rest = aPose.rest
         look.play = aPose.play
         look.slideTime = aPose.slideTime
-        look.curiosity = Math.max(curiosity, guest ? 0.85 : 0)
+        look.curiosity = Math.max(curiosity, 0.85 * guest.share)
         look.turn = turn
         drive(shown + phaseOffset, look)
         return aPose.submerged
