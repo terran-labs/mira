@@ -9,11 +9,13 @@
  * and none has a limit.
  *
  * BRIGHTNESS. How much of the night's light the ground throws back at what stands on it: all that snow would, or as
- * much less as this world's ground is darker than snow. Over the snow line it is snow.
+ * much less as this world's ground is darker than snow. Over the snow line it is snow, and that line is where the
+ * ground draws it at this moment: a player may move it, or take the snow away, in the middle of play.
  */
 import * as THREE from 'three/webgpu'
 import { mix, renderGroup, smoothstep, uniform } from 'three/tsl'
 import { groundAlbedo } from '../lightRig'
+import { zoneSnowLine, zoneSnowOn } from './elevationZonesShader'
 import { paletteFor } from './palettes'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -42,17 +44,23 @@ export function shadeBlue(look: number, granitic: boolean): number {
 }
 
 /** Until a world is entered: snow, and no limit. */
-const here = { blue: 1e3, bright: 1, snowFrom: 1e6 }
-/** `snowFrom` is the height snow is drawn from, in metres, or a huge number where there is none. */
-export function setGroundShade(look: number, granitic: boolean, snowFrom: number): void {
+const here = { blue: 1e3, bright: 1, top: 0, line: 1e6 }
+/**
+ * `top` is the height, in metres, that the snow line is a share of where a world's snow lies by zones (elevationZonesShader.ts),
+ * or nothing. `line` is the height snow is drawn from without them, or a huge number where there is none.
+ */
+export function setGroundShade(look: number, granitic: boolean, top: number, line: number): void {
   here.blue = shadeBlue(look, granitic)
   here.bright = groundBrightness(look)
-  here.snowFrom = snowFrom
+  here.top = top
+  here.line = line
 }
+/** The height the ground draws its snow from now. */
+export const snowFrom = (): number => here.top > 0 && zoneSnowOn.value > 0.5 ? here.top * zoneSnowLine.value : here.line
 const live = (value: () => number): N => uniform(value()).setGroup(renderGroup).onRenderUpdate(value)
 export const shadeBlueNode: N = live(() => here.blue)
-const brightNode: N = live(() => here.bright), snowFromNode: N = live(() => here.snowFrom)
+const brightNode: N = live(() => here.bright), snowFromNode: N = live(snowFrom)
 
 /** How bright the ground is at this height, as a share of snow: bare below the snow line, snow over it. */
-export const brightnessAt = (height: N, bare: N, snowFrom: N): N => mix(bare, 1, smoothstep(-25, 10, height.sub(snowFrom)))
+export const brightnessAt = (height: N, bare: N, from: N): N => mix(bare, 1, smoothstep(-25, 10, height.sub(from)))
 export const groundBrightnessAt = (height: N): N => brightnessAt(height, brightNode, snowFromNode)

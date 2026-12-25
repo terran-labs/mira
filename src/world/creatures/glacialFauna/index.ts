@@ -26,6 +26,7 @@ import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../../distu
 import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
 import { dayNow } from '../../sky/dayCycle'
 import { freezeMatrix } from '../../staticMatrix'
+import { skyAccessLight } from '../../terrain/caves/skyAccessNodes'
 import { isGlacialWorld } from '../../terrain/glacialFlora/glacialPlacement'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
@@ -323,7 +324,8 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     if (waver === bodies.indexOf(b)) {
       const into = now - waveSince
       wave = smooth(into, 0, 1.2) * (1 - smooth(into, 5, 6.4))
-      if (into > 6.4 || pose.moving) { waver = -1; if (pose.moving) wave = 0 }
+      // The first step starts at rest. Let the pose lower the hand as pace rises.
+      if (into > 6.4) waver = -1
     }
     look.alert = alert; look.tilt = tilt; look.wave = wave
     attend(look, turn, .7)
@@ -417,6 +419,8 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
       batch.sync()
       return
     }
+    // The shade's blue is painted, not lit. As bright as by day it would glow on the night's snow.
+    shadeMaterial.color.setScalar(1 - .95 * skyAccessLight.night)
     let people = worldPeople()
     if (!people.length) {
       if (!frozen || !selfReady) { self.x = eye.x; self.y = eye.y; self.z = eye.z; selfReady = true }
@@ -553,8 +557,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     group.clear()
   }
 
-  // Fit each one's shield to its whole posed outline: standing, turned, seated and arm raised, a bear at every
-  // part of its stride, and the young with their arms flung up at play.
+  // Fit each shield to the standing, seated and walking poses, including waving and play.
   for (const b of bodies) {
     const one = b.one
     if (!one) continue
@@ -562,14 +565,25 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     const samples: (() => void)[] = []
     if (b.yeti) {
       const y = b.yeti, play = y.age === 'young' ? 1 : y.age === 'adolescent' ? .6 : 0
-      const looks: [set: Partial<YetiLook>, t: number][] = [[{}, 0], [{ alert: 1, turn: .7 }, 0], [{ alert: 1, turn: -.7 }, 0], [{ wave: 1 }, 0], [{ sit: 1 }, 0]]
-      if (y.pack) looks.push([{ pace: 1, stride: .25 }, 0], [{ pace: 1, stride: .75 }, 0], [{ sit: 1, down: .65, lower: 1 }, 0])
+      // The belly reaches forward halfway into a sit and the fingers reach out halfway into a wave.
+      const sets: Partial<YetiLook>[] = [{}, { alert: 1, turn: .7 }, { alert: 1, turn: -.7 }, { wave: .6 }, { wave: 1 }, { sit: .5 }, { sit: 1 }]
+      if (y.pack) sets.push({ pace: 1, stride: .25 }, { pace: 1, stride: .75 }, { sit: 1, down: .65, lower: 1 })
+      const looks: [set: Partial<YetiLook>, t: number, round?: number][] = sets.map(set => [set, 0])
+      // Use a whole stride from the round so the rear heel reaches its actual limit.
+      const { walk } = one.member.spec.species, { cycle } = one.plan.groups[one.group]
+      const period = walk.stride / walk.speed
+      const under = (t: number) => { stand(t); return one.pose.moving && one.pose.speed > .97 * walk.speed * one.member.spec.scale }
+      for (let t = 0; t < cycle; t += .5) {
+        if (!under(t) || !under(t + period)) continue
+        for (let k = 0; k < 8; k++) looks.push([{ pace: 1 }, 0, t + k / 8 * period])
+        break
+      }
       // Seconds at which one arm or the other is right up, with the body turned most to either side.
       if (play) for (const t of [.476, 1.428, 3.332, 4.284, 6.188]) looks.push([{ play, alert: .6 * play }, t])
-      for (const [set, t] of looks) {
+      for (const [set, t, round] of looks) {
         samples.push(() => {
-          stand()
-          const v = { ...yetiLookAtRest(), ...set }
+          stand(round)
+          const v = { ...yetiLookAtRest(), ...(round === undefined ? {} : { stride: one.pose.stride }), ...set }
           y.posture(one.pose, one.member, v, flat)
           applyCreaturePose(b.rig, one.member, one.pose)
           y.animate(t, v)

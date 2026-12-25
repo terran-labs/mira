@@ -47,7 +47,8 @@ export function poseDolphin(root: THREE.Object3D, j: DolphinJoints, pose: SwimPo
   const effort = clamp01(0.22 + pose.speed / 5) * (1 - 0.85 * pose.air)
   // One beat at every speed, and more or less of it: on a clock that counts from 1970 a rate that changes throws the tail anywhere, every frame.
   const w = TAU * (member.sway + member.beat * t)
-  const a = effort * (1 - 0.45 * pose.upright) + 0.35 * pose.upright
+  // Holding itself up out of the water on its tail alone is the hardest work it does: the deepest strokes.
+  const a = effort + (0.95 - effort) * pose.upright
   j.chest.rotation.z = a * 0.09 * Math.sin(w)
   j.tail1.rotation.z = a * 0.24 * Math.sin(w - 0.9)
   // The stock is rigid rings: a sharp turn at one joint shows as a step right round the body.
