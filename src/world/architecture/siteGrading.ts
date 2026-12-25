@@ -273,13 +273,19 @@ function gradeHeight(g: SiteGrade, px: number, pz: number, d: number, h: number,
   // A lane's own core keeps its profile: cut beside a ramp running near it, the lane dipped
   // 1.5 m (an Alpine Spiral Skydeck approach).
   if (!laneCore) for (const r of g.cuts) {
+    // A grid cell beyond the edge as well, so no uncut node lifts the ground at the ramp's edge.
+    const reach = r.halfWidth + 1.5 + cell
+    // Most of a site is far from most ramps: outside a segment's box by more than that is out of
+    // its reach. The millimetre keeps rounding from ever deciding it.
+    const far = reach + 1e-3
     for (let k = 0; k + 1 < r.pts.length; k++) {
       const a = r.pts[k], b = r.pts[k + 1]
+      if (px < Math.min(a[0], b[0]) - far || px > Math.max(a[0], b[0]) + far
+        || pz < Math.min(a[2], b[2]) - far || pz > Math.max(a[2], b[2]) + far) continue
       if (a[1] - g.y > 4 && b[1] - g.y > 4) continue
       const sx = b[0] - a[0], sz = b[2] - a[2], len2 = sx * sx + sz * sz || 1
       const t = Math.max(0, Math.min(1, ((px - a[0]) * sx + (pz - a[2]) * sz) / len2))
-      // A grid cell beyond the edge as well, so no uncut node lifts the ground at the ramp's edge.
-      if (Math.hypot(px - a[0] - t * sx, pz - a[2] - t * sz) > r.halfWidth + 1.5 + cell) continue
+      if (Math.hypot(px - a[0] - t * sx, pz - a[2] - t * sz) > reach) continue
       const ry = a[1] + (b[1] - a[1]) * t
       h = Math.min(h, ry - Math.min(1, Math.max(0.05, (ry - g.y) * 0.5)))
     }
