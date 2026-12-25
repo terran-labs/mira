@@ -358,7 +358,8 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     if (waver === bodies.indexOf(b)) {
       const into = now - waveSince
       wave = smooth(into, 0, 1.2) * (1 - smooth(into, 5, 6.4))
-      if (into > 6.4 || pose.moving) { waver = -1; if (pose.moving) wave = 0 }
+      // The first step starts at rest. Let the pose lower the hand as pace rises.
+      if (into > 6.4) waver = -1
     }
     look.alert = alert; look.tilt = tilt; look.wave = wave
     look.pace = Math.min(1, pose.speed / cruise); look.stride = pose.stride
