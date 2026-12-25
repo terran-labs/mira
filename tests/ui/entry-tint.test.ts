@@ -68,7 +68,7 @@ describe('entry tint', () => {
   it('takes the vehicle a link named out of the address when the player changes to another (#1181)', () => {
     const { shell } = entry('hovercraft'), dropVehicle = vi.fn()
     Object.assign(shell, {
-      vehicleSwap: () => ({ kind: 'jet', config: 0, colors: { ...buggy } }), onTint: vi.fn(), audio: { cue: vi.fn() }, lobbyAddress: { dropVehicle },
+      vehicleSwap: (kind: VehicleKind) => ({ kind, config: 0, colors: { ...buggy } }), onTint: vi.fn(), audio: { cue: vi.fn() }, lobbyAddress: { dropVehicle },
     })
     shell['switchVehicle']('hovercraft', 0)
     expect(dropVehicle).not.toHaveBeenCalled()
