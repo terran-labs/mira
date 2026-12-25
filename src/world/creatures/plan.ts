@@ -765,7 +765,7 @@ function even(world: CreatureWorld, spec: GroupSpec, path: CreaturePath, half: n
 }
 
 /** Leave room for earlier walkers. A score of 1000 means even the best departure overlaps. */
-function spaceWalkers(built: CreatureMember[], s: number): boolean {
+function spaceWalkers(built: CreatureMember[], s: number, finalRoute = false): boolean {
   let clear = true
   for (let m = 0; m < built.length; m++) {
     const leg = built[m].legs[s]
@@ -785,7 +785,12 @@ function spaceWalkers(built: CreatureMember[], s: number): boolean {
         const sVal = crowds(built, s, m, option, bestScore)
         if (sVal < bestScore) { bestScore = sVal; bestWait = option; if (sVal === 0) break }
       }
-      if (bestScore >= 1000) clear = false
+      if (bestScore >= 1000) {
+        // A walker waiting in another's path can get clear by leaving with the leader.
+        // While choosing a shore we can still try a different route with the usual lag.
+        if (finalRoute && wait > 0 && crowds(built, s, m, 0, 1000) < 1000) bestWait = 0
+        else clear = false
+      }
       wait = bestWait
     }
     leg.start = wait
@@ -1190,7 +1195,7 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
         let turning = 0
         for (const member of built) { const turn = member.legs[s].turn; if (turn) turning = Math.max(turning, turn.pre + turn.move + turn.post) }
         t += turning
-        spaceWalkers(built, s)
+        spaceWalkers(built, s, true)
         let window = 0
         for (const member of built) {
           const leg = member.legs[s]
