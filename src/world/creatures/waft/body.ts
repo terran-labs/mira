@@ -32,6 +32,10 @@ export function createBody(seed: number, levels: readonly Detail[], stand = fals
   // On the opaque mesh the second coordinate is surface roughness.
   flesh.emissiveNode = light.mul(uv().x).mul(.7)
   flesh.roughnessNode = uv().y
+  // The lamp washes the pale lid and the pads tending the cap. Let
+  // their own pigment take that light so the pupil stays dark.
+  const bounce = new IrradianceNode(vec3(1, .76, .44).mul(pulse).mul(night).mul(1.45))
+  flesh.setupLightMap = () => bounce
   const rim = float(1).sub(dot(normalView, positionViewDirection).abs()).pow(2)
   // Follow the folds in bind space. Integer frequencies meet at the back
   // seam. Fade the ribs before they become smaller than a pixel.

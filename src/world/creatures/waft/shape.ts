@@ -180,7 +180,7 @@ export function waftShape(rig: WaftRig, detail: Detail) {
     const eye = rig.eyes[k]
     const rows = [
       [.161, -.046, 0x3b6352], [.15, .018, 0x577455], [.133, .046, 0x85915d],
-      [.12, .043, 0x284335], [.105, .056, 0x1b342b], [.082, .065, 0x102220], [.061, .069, 0x061816],
+      [.12, .043, 0x345747], [.105, .056, 0x203d35], [.082, .065, 0x102220], [.061, .069, 0x061816],
     ]
     for (const [j, [r, z, paint]] of rows.entries()) {
       const row = ring(d.eye, a => {
