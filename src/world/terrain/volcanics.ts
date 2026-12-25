@@ -614,6 +614,8 @@ export class Volcanics implements System {
     private readonly world?: RAPIER.World,
     /** Defer heavy inland water/lava/bank visual mesh builds from synchronous boot into warmCpuDuringBatch() (#151). */
     private readonly deferInland = false,
+    /** True while whoever rebuilt the world does what is deferred a piece at a time (`slowSteps`): the updates leave it alone. */
+    private readonly leavesInland: () => boolean = () => false,
   ) {
     this.group.name = 'volcanics'
     this.newRiver.material.name = 'Inland water'
@@ -875,41 +877,36 @@ export class Volcanics implements System {
     this.place()
   }
 
-  private flushPendingInland(): void {
-    const p = this.pendingInland
-    if (!p) return
-    while (p.stills.length > 0) this.buildPendingStill(p, p.stills.shift()!)
-    while (p.waterRivers.length > 0) this.buildPendingWaterRiver(p, p.waterRivers.shift()!)
-    while (p.lavaRivers.length > 0) this.buildPendingLavaRiver(p, p.lavaRivers.shift()!)
-    if (p.needBankDress) {
-      p.needBankDress = false
-      this.makeBankDress()
-    }
-    this.finishPendingInland()
-  }
+  /** All of it now. */
+  finishSlowWork(): void { for (const _ of this.slowSteps()) { /* Each step does its own work. */ } }
 
   /** Build deferred inland water, lava, and bank-stone meshes while entry pipelines compile (#151). */
   async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>): Promise<void> {
+    for (const label of this.slowSteps()) await yieldFrame(label)
+  }
+
+  /** What `rebuild` deferred, a piece behind each yield, which says what the piece is. */
+  *slowSteps(): Generator<string, void> {
     const p = this.pendingInland
     if (!p) return
     const rev = p.revision
     if (p.stills.length > 0) {
-      await yieldFrame(p.hot ? 'Building lava lakes' : 'Building inland water')
+      yield p.hot ? 'Building lava lakes' : 'Building inland water'
       if (rev !== this.warmRevision || this.pendingInland !== p) return
       while (p.stills.length > 0) this.buildPendingStill(p, p.stills.shift()!)
     }
     while (p.waterRivers.length > 0) {
-      await yieldFrame('Building inland rivers')
+      yield 'Building inland rivers'
       if (rev !== this.warmRevision || this.pendingInland !== p) return
       this.buildPendingWaterRiver(p, p.waterRivers.shift()!)
     }
     while (p.lavaRivers.length > 0) {
-      await yieldFrame('Building lava rivers')
+      yield 'Building lava rivers'
       if (rev !== this.warmRevision || this.pendingInland !== p) return
       this.buildPendingLavaRiver(p, p.lavaRivers.shift()!)
     }
     if (p.needBankDress) {
-      await yieldFrame('Building lava banks')
+      yield 'Building lava banks'
       if (rev !== this.warmRevision || this.pendingInland !== p) return
       p.needBankDress = false
       this.makeBankDress()
@@ -1540,7 +1537,7 @@ export class Volcanics implements System {
     if (worldGravity.value !== this.builtGravity || waterRiverMaxSpeed.value !== this.builtRiverSpeed ||
       (!Object.is(level, this.builtSea) && seaSettled())) this.rebuild()
     else if (Math.round(qualityLevel.value) !== this.bodyLevel) this.rebuildSurfaces(true)
-    if (this.pendingInland && !this.skipVisual?.()) this.flushPendingInland()
+    if (this.pendingInland && !this.skipVisual?.() && !this.leavesInland()) this.finishSlowWork()
   }
 
   prepareWorldDraw(): void {
@@ -1554,7 +1551,7 @@ export class Volcanics implements System {
 
   renderUpdate(dt: number): void {
     if (this.skipVisual?.()) return
-    if (this.pendingInland) this.flushPendingInland()
+    if (this.pendingInland && !this.leavesInland()) this.finishSlowWork()
     const level = seaLevel()
     if (!this.cameraLed) this.place()
     // The sea kind is a live slider: swap the look the moment it changes.
@@ -1652,8 +1649,8 @@ export class Volcanics implements System {
     const cam = this.camera?.position
     if (cam && (this.ambient.on || flowsAreLava)) windDrift(cam.x, cam.y, cam.z, this.wind)
     if (this.banksWanted) {
-      // A setting turned on in play (the first time): plant then.
-      this.makeBankDress()
+      // A setting turned on in play (the first time): plant then. What is deferred brings its own.
+      if (!this.pendingInland) this.makeBankDress()
       if (cam) this.bankRocks?.update(cam.x, cam.z)
       if (this.camera) this.bankEmbers?.update(dt, this.banks.current, this.camera, dim, bankLightNow(), this.wind)
     }

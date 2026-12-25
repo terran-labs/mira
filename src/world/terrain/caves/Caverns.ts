@@ -20,6 +20,7 @@
 import * as THREE from 'three/webgpu'
 import type { System } from '../../../core/Game'
 import { longFrames } from '../../../core/longFrames'
+import { drain } from '../../../core/sliced'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../../core/physics'
 import { registerPrePassSkip } from '../../../core/prePassSkip'
 import { resolvedQualityProfile } from '../../../core/quality'
@@ -416,6 +417,8 @@ export class Caverns implements System {
   private readonly group = new THREE.Group()
   private readonly entries: CavernEntry[] = []
   private pendingFar: CavernPlacement[] = []
+  /** The one of them whose rock is half made. */
+  private farBuild: { placement: CavernPlacement; stepper: CavernVolumeStepper } | null = null
   private warmRevision = 0
   /** The cave finds' material (#724). */
   private findMat: THREE.MeshStandardNodeMaterial | null = null
@@ -452,6 +455,8 @@ export class Caverns implements System {
      * more to compile (#762). Other worlds keep the shipped look.
      */
     private readonly groundMaterial: () => THREE.Material | null = () => null,
+    /** True while whoever rebuilt the world does what is deferred a piece at a time (`slowSteps`): `update` leaves it alone. */
+    private readonly leavesFar: () => boolean = () => false,
   ) {
     this.group.name = 'caverns'
     // Placed once and re-seated across the seam in update(): kept out of the per-render matrix walk (staticMatrix.ts).
@@ -486,6 +491,7 @@ export class Caverns implements System {
   private clear(): void {
     this.warmRevision++
     this.pendingFar.length = 0
+    this.farBuild = null
     if (this.pendingBuild) {
       this.disposePrepared(this.pendingBuild.prepared)
       this.pendingBuild = null
@@ -910,9 +916,7 @@ export class Caverns implements System {
     if (markCurve) markStaticCurveTree(this.group)
   }
 
-  private buildFarEntry(c: CavernPlacement): CavernEntry {
-    const data = this.sampler.data
-    const farVol = buildCavernVolume(data, c, 2)
+  private buildFarEntry(c: CavernPlacement, farVol: CavernVolume = buildCavernVolume(this.sampler.data, c, 2)): CavernEntry {
     this.stats.ms += farVol.ms
     const far = this.buildLevelMeshes(farVol, c, 2, c.centreX, c.centreZ, true, Boolean(c.outletPilot), isSubmergedCavern(c))
     this.stats.far += (farVol.ground.indices.length + farVol.rock.indices.length) / 3
@@ -949,11 +953,24 @@ export class Caverns implements System {
     return entry
   }
 
-  private flushPendingFar(): void {
-    if (!this.pendingFar.length) return
-    while (this.pendingFar.length > 0) {
-      const next = this.pendingFar.shift(), start = longFrames.start()
-      if (next) this.buildFarEntry(next)
+  /**
+   * What `rebuild` deferred, a piece behind each yield: `sliceMs` of one cavern's rock, or all of it.
+   * Left halfway, the next to ask goes on from there.
+   */
+  *slowSteps(sliceMs = NON_URGENT_SLICE_BUDGET_MS): Generator<void> {
+    if (!this.farBuild && !this.pendingFar.length) return
+    const rev = this.warmRevision
+    while (this.farBuild || this.pendingFar.length > 0) {
+      yield
+      if (rev !== this.warmRevision) return
+      const start = longFrames.start(), next = this.farBuild ? null : this.pendingFar.shift()
+      const build = this.farBuild ?? (next ? { placement: next, stepper: createCavernVolumeStepper(this.sampler.data, next, 2) } : null)
+      // Somebody else has finished it meanwhile.
+      if (!build) return
+      this.farBuild = null
+      const volume = build.stepper.step(sliceMs)
+      if (volume) this.buildFarEntry(build.placement, volume)
+      else this.farBuild = build
       if (longFrames.tracing) longFrames.end('caverns.far', start)
     }
     markStaticCurveTree(this.group)
@@ -967,27 +984,12 @@ export class Caverns implements System {
     }
   }
 
+  /** All of it now. */
+  finishSlowWork(): void { drain(this.slowSteps(Infinity)) }
+
   /** Build deferred distant cavern far volumes while entry shaders compile (#151). */
   async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>): Promise<void> {
-    if (!this.pendingFar.length) return
-    const rev = this.warmRevision
-    while (this.pendingFar.length > 0) {
-      await yieldFrame('Building caverns')
-      if (rev !== this.warmRevision) return
-      const next = this.pendingFar.shift()
-      if (!next) break
-      this.buildFarEntry(next)
-    }
-    if (rev !== this.warmRevision) return
-    markStaticCurveTree(this.group)
-    this.placedInvR = NaN
-    this.place()
-    if (Number.isFinite(this.lastSyncX) && Number.isFinite(this.lastSyncZ)) {
-      const px = this.lastSyncX, pz = this.lastSyncZ
-      this.lastSyncX = NaN
-      this.lastSyncZ = NaN
-      this.syncColliders(px, pz)
-    }
+    for (const _ of this.slowSteps(Infinity)) await yieldFrame('Building caverns')
   }
 
   rebuild(): void {
@@ -1422,7 +1424,7 @@ export class Caverns implements System {
   update(dt = 0): void {
     this.sawUpdate = true
     this.nonUrgentRanThisFrame = false
-    if (this.pendingFar.length > 0) this.flushPendingFar()
+    if ((this.farBuild || this.pendingFar.length > 0) && !this.leavesFar()) this.finishSlowWork()
     if (Number.isFinite(dt) && dt > 0 && this.hasVolcanoChamber && !(this.sampler.data.caves?.length)) {
       this.caveRock.clock.value += dt
     }

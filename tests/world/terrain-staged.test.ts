@@ -73,7 +73,7 @@ describe('a staged terrain rebuild', () => {
       moonMarker: { rebuild() {}, syncColliders() {}, obstacles: () => noStone },
       needsWaterLevelMap: () => false, buildSkyAccess() {}, refreshFauna() {},
       ...over,
-    }) as Pick<ProceduralTerrain, 'forEachSolidObstacleNear' | 'staticObstacles' | 'unseen'> & { rebuildSteps(token: number): Generator<unknown> }
+    }) as Pick<ProceduralTerrain, 'forEachSolidObstacleNear' | 'staticObstacles' | 'unseen' | 'finishSlowWork'> & { rebuildSteps(token: number): Generator<unknown> }
   }
 
   /**
@@ -134,6 +134,33 @@ describe('a staged terrain rebuild', () => {
     unseen.hiding = false
     expect(unseen.wake(null, 0)).toBe(true)
     expect(solid()).toEqual([10, 20, 30, 40])
+  }, 60_000)
+
+  /**
+   * Behind a crossing's picture the caves are made a piece a frame. If the picture has to go halfway, the
+   * rest must stand by the time the world is seen, and the driver must not have met any of it before.
+   */
+  it('makes the rest of a cave at once when its cover goes early, solid only once it is shown', async () => {
+    await initPhysics()
+    const HIGH = 5000, world = createWorld(9.81)
+    let made = 0
+    const make = () => { world.createCollider(RAPIER.ColliderDesc.cuboid(1, 1, 1).setTranslation(60 + made++, HIGH, 0)) }
+    const caves = { rebuild() {}, syncColliders() {}, *slowSteps() { while (made < 3) { yield; make() } }, finishSlowWork() { while (made < 3) make() } }
+    const t = page({ game: { world }, caves, spreadsSlowWork: true })
+    const solid = () => {
+      let n = 0
+      world.forEachCollider(c => { if (c.isEnabled() && c.translation().y === HIGH) n++ })
+      return n
+    }
+    const unseen = t.unseen = new UnseenSolids(world), steps = t.rebuildSteps(0)
+    for (let i = 0; i < 100 && made === 0; i++) steps.next()
+    expect([made, solid()]).toEqual([1, 0])
+    unseen.hiding = false
+    t.finishSlowWork()
+    expect([made, solid()]).toEqual([3, 0])
+    for (const _ of steps) expect(solid()).toBe(0)
+    expect(unseen.wake(null, 0)).toBe(true)
+    expect([made, solid()]).toEqual([3, 3])
   }, 60_000)
 })
 

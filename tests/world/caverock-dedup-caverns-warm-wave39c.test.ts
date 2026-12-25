@@ -161,7 +161,8 @@ describe('cave-rock mobile receiveShadow dedup + Caverns/SpringCaves warmCpuDuri
     const eagerCount = eager.stats.count
     eager.dispose()
 
-    const caverns = new Caverns(scene, world, sampler, cam, look, caveRock, true, true)
+    let leaves = false
+    const caverns = new Caverns(scene, world, sampler, cam, look, caveRock, true, true, undefined, () => leaves)
     try {
       // Only spawn-nearest cavern is built synchronously at boot.
       expect(caverns.stats.count).toBe(1)
@@ -178,6 +179,19 @@ describe('cave-rock mobile receiveShadow dedup + Caverns/SpringCaves warmCpuDuri
       // Rebuild resets to 1 synchronous cavern, and update() safety fallback flushes the rest if warmCpuDuringBatch was skipped.
       caverns.rebuild()
       expect(caverns.stats.count).toBe(1)
+      caverns.update()
+      expect(caverns.stats.count).toBe(eagerCount)
+      expect(caverns.stats.far).toBe(eagerFarTris)
+
+      // While the world's rebuild does it a slice at a time, update() leaves it alone. A cover that goes
+      // early finds a cavern half made: that one must not be missing from the world for good.
+      leaves = true
+      caverns.rebuild()
+      const slices = caverns.slowSteps(0)
+      for (let i = 0; i < 3; i++) slices.next()
+      caverns.update()
+      expect(caverns.stats.count).toBe(1)
+      leaves = false
       caverns.update()
       expect(caverns.stats.count).toBe(eagerCount)
       expect(caverns.stats.far).toBe(eagerFarTris)

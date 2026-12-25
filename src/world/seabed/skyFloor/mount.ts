@@ -28,6 +28,8 @@ import { SkyFloor } from './SkyFloor'
 export interface SkyFloorGameHooks {
   /** The generated world in play, or null before one exists. */
   data(): TerrainData | null
+  /** True while the settings are already the next world's and `data` is still the last one's. */
+  awaitsGround?(): boolean
 }
 
 /**
@@ -59,7 +61,7 @@ export function mountSkyFloor(game: Game, hooks: SkyFloorGameHooks): System & { 
     data !== null && hasSkyFloor(madeWorld(data), worldLavaAltitude.value, worldSeaKind.value, seaFrozen())
   const settle = (): void => {
     const data = hooks.data()
-    if (!data) return
+    if (!data || hooks.awaitsGround?.()) return
     // The settled sea (the target of its glide), so a rising sea lays the floor once, not every frame.
     const sea = worldLavaAltitude.value, seaKind = worldSeaKind.value, frozen = seaFrozen()
     const radius = skyFloorRadius.value
