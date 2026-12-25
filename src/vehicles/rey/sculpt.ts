@@ -4,6 +4,7 @@ import { retire } from '../../core/retire'
 import { GECKO_COLOURS } from '../drivers/GeckoDriver'
 import { craftMaterial } from '../omega/craftKit'
 import { mergedMaterial } from '../skins/mergeStatic'
+import { ReyEyes } from './eyes'
 import { reyBootSize, reyFaceDepth, reyFingerLength } from './params'
 import { bootForms, farBoard, farCape, farTail, handForms, headForms, limbForms, pelvisForms, torsoForms,
   REY_SCULPT_SOLE_Y, REY_SCULPT_SOLE_Z, type AddForm, type SculptLevel, type Surface } from './sculptForms'
@@ -26,7 +27,7 @@ export interface ReySculpt {
   /** Mount at identity under the same rig root as pelvis. The near head mounts under joints.head. */
   readonly object: T.Group
   /** Copies joint matrices after animation. Call for the active LOD and when switching to a new one. */
-  update(boardBlend?: number): void
+  update(boardBlend?: number, blink?: number, gaze?: number): void
   /** Sets visibility of both the body and any separately mounted head. */
   setVisible(visible: boolean): void
   setColors(body: string, accent: string, trim?: string): void
@@ -36,7 +37,7 @@ export interface ReySculpt {
 
 function makePalette(level: SculptLevel): Record<Exclude<Surface, 'jaw' | 'jawBlend'>, T.MeshStandardMaterial> {
   const lamp = (hex: number, intensity: number) => craftMaterial('lamp', hex, { glow: hex, glowStrength: intensity })
-  const eyeRoughness = level === 2 ? .21 : .14
+  const eyeRoughness = level === 2 ? .21 : .085
   return {
     ceramic: craftMaterial('trim', 0xf2e5cf, { roughness: .34, metalness: .14 }),
     suit: craftMaterial('trim', 0xb4a28b, { roughness: .74, metalness: .04 }),
@@ -50,12 +51,12 @@ function makePalette(level: SculptLevel): Record<Exclude<Surface, 'jaw' | 'jawBl
     amber: lamp(0xffac31, 1.85),
     core: lamp(0xe98412, 1.08),
     cyan: lamp(0x68dfff, 1.75),
-    skin: craftMaterial('trim', GECKO_COLOURS.skin, { roughness: .49 }),
+    skin: craftMaterial('trim', GECKO_COLOURS.skin, { roughness: .64 }),
     mouth: craftMaterial('trim', 0x6a2e10, { roughness: .57 }),
     sclera: craftMaterial('trim', 0xffefd7, { roughness: level === 2 ? .21 : .16 }),
-    iris: craftMaterial('trim', level === 2 ? 0x2165e8 : 0x3f92f7, { roughness: eyeRoughness, metalness: .12 }),
-    irisRim: craftMaterial('trim', 0x132d75, { roughness: level === 2 ? .29 : eyeRoughness }),
-    pupil: craftMaterial('trim', 0x060e22, { roughness: level === 2 ? .13 : .10 }),
+    iris: craftMaterial('trim', 0xffbc31, { roughness: eyeRoughness, metalness: .12 }),
+    irisRim: craftMaterial('trim', 0x652508, { roughness: level === 2 ? .29 : eyeRoughness }),
+    pupil: craftMaterial('trim', 0x110906, { roughness: level === 2 ? .13 : .10 }),
   }
 }
 
@@ -293,7 +294,8 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
     handForms(at(elbow, 'fingers'), level)
   }
   const bodyIndices = bodyParts.reduce((total, part) => total + part.index!.count, 0)
-  headForms(at(head, 'face', new T.Matrix4()), level)
+  const eyes = attachedHead ? new ReyEyes(() => headVertices) : undefined
+  headForms(at(head, 'face', new T.Matrix4()), level, eyes)
   const shadow: number[] | undefined = attachedHead ? [] : undefined
   const bodyGeometry = pack(bodyParts, shadow)
   const fullIndices = bodyGeometry.index!.count
@@ -331,12 +333,13 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
   }
   const scale = new T.Vector3()
   let faceDepth = 1, fingerLength = 1, bootSize = 1
-  const update = (boardBlend = 0) => {
+  const update = (boardBlend = 0, blink = 0, gaze = 0) => {
     updateBones()
     if (faceDepth !== reyFaceDepth.value) {
       faceDepth = reyFaceDepth.value
       applyProportion(headMesh?.geometry ?? bodyGeometry, tunable.face, scale.set(1, 1, faceDepth))
     }
+    if (headMesh) eyes?.update(headMesh.geometry, blink, gaze, faceDepth)
     if (fingerLength !== reyFingerLength.value && tunable.fingers.length) {
       fingerLength = reyFingerLength.value
       applyProportion(bodyGeometry, tunable.fingers, scale.set(1, fingerLength, 1))

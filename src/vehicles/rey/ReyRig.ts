@@ -70,6 +70,10 @@ export class ReyRig {
   private readonly views: { sculpt: ReturnType<typeof buildSculpt>; drape?: ReyDrape }[]
   private level: ReyDetail = 0
   private lastPose?: ReyPoseInput
+  private blinkTime = 2.8
+  private lookTime = 0
+  private gaze = 0
+  private blink = 0
   private transferGather = 0
   private transferTail = 0
   private readonly transferPose = {
@@ -113,7 +117,7 @@ export class ReyRig {
     this.show(next, true)
     // A distance change can arrive after the pose update on the same frame.
     const { sculpt, drape } = this.views[next]
-    sculpt.update(this.lastPose?.boardBlend)
+    sculpt.update(this.lastPose?.boardBlend, this.blink, this.gaze)
     if (this.lastPose && drape) {
       if (previousDrape) drape.copyMotionFrom(previousDrape)
       drape.update({ ...this.lastPose, dt: 0, reset: !previousDrape }, this.transferGather, this.transferTail)
@@ -152,31 +156,48 @@ export class ReyRig {
     return pickReyEnergyHex(accent, trim === undefined ? [body] : [body, trim])
   }
 
+  private expression(dt: number, steer: number): void {
+    const step = Number.isFinite(dt) ? T.MathUtils.clamp(dt, 0, .1) : 0
+    this.lookTime += step
+    this.blinkTime -= step
+    if (this.blinkTime < -.21) this.blinkTime = 3.3 + 1.4 * Math.sin(this.lookTime * 1.7)
+    // Close quickly, linger at the seam, then let the upper lid lift more slowly.
+    const t = -this.blinkTime
+    this.blink = T.MathUtils.smoothstep(t, 0, .073) * (1 - T.MathUtils.smoothstep(t, .093, .21))
+    const glance = Math.sin(this.lookTime * 1.6)
+    const target = Number.isFinite(steer) && Math.abs(steer) > .05 ? steer
+      : Math.sign(glance) * .45 * T.MathUtils.smoothstep(Math.abs(glance), .86, .95)
+    this.gaze += (target - this.gaze) * (1 - Math.exp(-18 * step))
+    if (Math.abs(target - this.gaze) < .001) this.gaze = target
+  }
+
   update(p: ReyPoseInput): void {
     this.lastPose = p
     this.motion.update(p, this)
     const { sculpt, drape } = this.views[this.level]
     const boardBlend = Number.isFinite(p.boardBlend) ? p.boardBlend : 0
-    sculpt.update(boardBlend)
-    if (this.transferGather > 0 || this.transferTail > 0) {
+    this.expression(p.dt, p.steer)
+    sculpt.update(boardBlend, this.blink, this.gaze)
+    if (this.transferGather > 0 || this.transferTail !== 0) {
       // Ease the cloth and tail back to their live shapes after an interrupted exit.
       const dt = Number.isFinite(p.dt) && p.dt > 0 ? p.dt : 0
       const decay = Math.exp(-10 * dt)
       this.transferGather *= decay
       this.transferTail *= decay
       if (this.transferGather < .005) this.transferGather = 0
-      if (this.transferTail < .005) this.transferTail = 0
+      if (Math.abs(this.transferTail) < .005) this.transferTail = 0
     }
     drape?.update(p, this.transferGather, this.transferTail)
   }
 
   /** Transfers pose the joints directly while vehicle physics stays in the active slot. */
-  syncPose(dt: number, gather = 0, tailDeflection = 0): void {
+  syncPose(dt: number, gather = 0, tailDeflection = 0, gaze = 0): void {
     const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
     const safeGather = Number.isFinite(gather) ? Math.max(0, Math.min(1, gather)) : 0
     const safeTail = Number.isFinite(tailDeflection) ? Math.max(-1.5, Math.min(1.5, tailDeflection)) : 0
     const { sculpt, drape } = this.views[this.level]
-    sculpt.update(0)
+    this.expression(safeDt, gaze)
+    sculpt.update(0, this.blink, this.gaze)
     this.transferGather = safeGather
     this.transferTail = safeTail
     this.transferPose.dt = safeDt
