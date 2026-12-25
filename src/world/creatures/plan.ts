@@ -25,6 +25,7 @@
  * 5. Stride follows speed, so steps shorten as an animal pulls up. `pose.ts` keys footfalls to
  *    distance along the path: a planted foot is one fixed world point until it lifts.
  */
+import { NodeHeap } from '../../bots/nav/heap'
 import { hash2, subSeed } from '../terrain/noise'
 import { drinkingPlaces, type DrinkingPlace } from './shore'
 
@@ -228,6 +229,8 @@ export interface CreatureLeg {
 export interface CreatureMember {
   spec: MemberSpec
   legs: CreatureLeg[]
+  /** Optional ways back to the stops of a long walk, keyed by destination cell. */
+  returns?: Map<number, ReturnField>
   /** Fixed while the group cannot travel: where it stands. */
   x: number; z: number; hx: number; hz: number
   seed: number
@@ -475,7 +478,10 @@ function route(g: Grid, from: number, to: number, need: number, taut: boolean, {
   if (!(cost[to] < Infinity)) return
   const cells: number[] = []
   for (let k = to; k >= 0; k = prev[k]) cells.push(k)
-  cells.reverse()
+  return routePoints(g, cells.reverse(), need, taut)
+}
+
+function routePoints(g: Grid, cells: number[], need: number, taut: boolean): number[] {
   const { height } = g
   const climbed = height ? [0] : undefined
   if (height && climbed) for (let k = 1; k < cells.length; k++) climbed.push(climbed[k - 1] + Math.abs(height[cells[k]] - height[cells[k - 1]]))
@@ -497,6 +503,59 @@ function route(g: Grid, from: number, to: number, need: number, taut: boolean, {
 }
 
 const PATH_MARGIN = .1
+
+interface ReturnField { cost: Float64Array; next: Int32Array }
+
+/**
+ * A second driver can interrupt a detour off the route. Work back from each
+ * rest to every possible starting cell, in slices, before showing the walker.
+ * Keep the heap private across yields and publish the complete set at once.
+ */
+export function* prepareReturns(group: CreatureGroup, index: number): Generator<void> {
+  const g = group.grid
+  if (!g) return
+  const member = group.members[index], { species, scale } = member.spec
+  const need = species.radius * scale + PATH_MARGIN, comfort = need + 1.2
+  const fields = new Map<number, ReturnField>()
+  const size = g.n * g.n, heap = new NodeHeap()
+  const settled = new Uint8Array(size)
+  for (const { path } of member.legs) {
+    const goal = cellAt(g, path.x[path.n - 1], path.z[path.n - 1])
+    if (goal < 0 || fields.has(goal)) continue
+    yield
+    const cost = new Float64Array(size).fill(Infinity), next = new Int32Array(size).fill(-1)
+    cost[goal] = 0
+    settled.fill(0)
+    heap.push(goal, 0)
+    let count = 0
+    while (heap.size) {
+      if (++count % 128 === 0) yield
+      const b = heap.pop()
+      if (settled[b]) continue
+      settled[b] = 1
+      // In the forward walk a -> b, the price and clearance test belong
+      // to b. A tight starting cell can be left, but never entered.
+      if (g.clearance[b] < need) continue
+      const crowd = Math.max(0, comfort - g.clearance[b]) / comfort
+      const bx = b % g.n, bz = (b - bx) / g.n
+      for (let i = 0; i < 8; i++) {
+        const x = bx + NDX[i], z = bz + NDZ[i]
+        if (x < 0 || z < 0 || x >= g.n || z >= g.n) continue
+        const a = z * g.n + x
+        if (settled[a]) continue
+        let price = cost[b] + NW[i] * g.cell * (1 + 2.5 * crowd)
+        if (g.height && g.contour) price += g.contour * Math.abs(g.height[a] - g.height[b])
+        if (price < cost[a]) {
+          cost[a] = price
+          next[a] = b
+          heap.push(a, price)
+        } else if (price === cost[a] && b < next[a]) next[a] = b
+      }
+    }
+    fields.set(goal, { cost, next })
+  }
+  member.returns = fields
+}
 
 /**
  * Walk a polyline the way an animal would: start on the heading it already has, turn no
@@ -709,10 +768,17 @@ export function sideTrip(group: CreatureGroup, index: number, x: number, z: numb
   const from = cellAt(g, x, z), goal = cellAt(g, toX, toZ)
   if (from < 0 || goal < 0 || g.clearance[goal] < need) return
   const ds = Math.max(.03, .1 * scale * species.radius / .7), turn = species.turnRadius * scale
-  const found = search(g, from, need, goal, most)
+  const home = member.returns?.get(goal)
+  let cells: number[] | undefined
+  if (home) {
+    if (!Number.isFinite(home.cost[from]) || home.cost[from] > most) return
+    cells = []
+    for (let k = from; k >= 0; k = home.next[k]) cells.push(k)
+  }
+  const found = cells ? undefined : search(g, from, need, goal, most)
   // Straight there, or on a hillside by the way its round would go when straight is too steep.
   for (const taut of g.even ? [true, false] : [true]) for (const tight of [1, .5, .28]) {
-    const points = route(g, from, goal, need, taut, found)
+    const points = cells ? routePoints(g, cells, need, taut) : route(g, from, goal, need, taut, found)
     if (!points) return
     points[0] = x; points[1] = z
     if (points.length < 4) points.push(toX, toZ)
