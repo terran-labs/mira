@@ -1,7 +1,7 @@
 import { If, color, float, max, min, mix, pow, sin, smoothstep, vec3 } from 'three/tsl'
 import type { GroundNode } from './material'
 import {
-  MARS_COLORS, MARS_CROSS, MARS_FINE_AMP, MARS_FINE_FREQ, MARS_FINE_REACH,
+  MARS_BEDS, MARS_COLORS, MARS_CROSS, MARS_FINE_AMP, MARS_FINE_FREQ, MARS_FINE_REACH,
   MARS_MEGA_AMP, MARS_MEGA_FREQ, MARS_MEGA_REACH, MARS_WIND,
 } from './marsRegolith'
 
@@ -37,8 +37,8 @@ export function marsBasalt(p: GroundNode, big: GroundNode, mid: GroundNode, wall
 export function marsWallColour(out: GroundNode, wall: GroundNode, camDist: GroundNode,
   { p, pN, big, mid, fine, ms, worldFoot, resolved, jointedMesh = false }: BedInputs) {
   If(wall.greaterThan(0.01), () => {
-    const bedCoordM = p.y.mul(0.48).add(big.mul(3.6)).add(mid.mul(1.15)).toVar()
-    const unevenBed = bedCoordM.add(sin(bedCoordM.mul(1.7).add(0.5)).mul(0.28)).toVar()
+    const bedCoordM = p.y.mul(MARS_BEDS.perMetre).add(big.mul(MARS_BEDS.big)).add(mid.mul(MARS_BEDS.mid)).toVar()
+    const unevenBed = bedCoordM.add(sin(bedCoordM.mul(MARS_BEDS.uneven.k).add(MARS_BEDS.uneven.p)).mul(MARS_BEDS.uneven.a)).toVar()
     const bedFrac = unevenBed.fract().toVar()
     const bedEdge = min(bedFrac, float(1).sub(bedFrac)).toVar()
     // Uneven alternating bands of deep oxidized hematite ironstone, warm ochre mudstone, and dusty shelves.
@@ -88,8 +88,8 @@ export function marsWallRelief(height: GroundNode, cliff: GroundNode, dist: Grou
   If(wallN.greaterThan(0.02).and(dist.lessThan(180)), () => {
     const stepRes = resolved(0.48).mul(invHermite(dist, 65, 1 / 115)).toVar()
     If(stepRes.greaterThan(0.002), () => {
-      const bedCoordN = p.y.mul(0.48).add(big.mul(3.6)).add(mid.mul(1.15))
-      const unevenN = bedCoordN.add(sin(bedCoordN.mul(1.7).add(0.5)).mul(0.28))
+      const bedCoordN = p.y.mul(MARS_BEDS.perMetre).add(big.mul(MARS_BEDS.big)).add(mid.mul(MARS_BEDS.mid))
+      const unevenN = bedCoordN.add(sin(bedCoordN.mul(MARS_BEDS.uneven.k).add(MARS_BEDS.uneven.p)).mul(MARS_BEDS.uneven.a))
       const bx = unevenN.fract().mul(2).sub(1)
       const bx2 = bx.mul(bx)
       const ledgeNose = float(1).sub(bx2.mul(bx2))
@@ -97,8 +97,8 @@ export function marsWallRelief(height: GroundNode, cliff: GroundNode, dist: Grou
     })
     const jointResN = resolved(0.85).mul(invHermite(dist, 45, 1 / 85)).toVar()
     If(jointResN.greaterThan(0.002).and(ms.w.greaterThan(0.12)), () => {
-      const bedCoordNJ = p.y.mul(0.48).add(big.mul(3.6)).add(mid.mul(1.15))
-      const unevenNJ = bedCoordNJ.add(sin(bedCoordNJ.mul(1.7).add(0.5)).mul(0.28)).toVar()
+      const bedCoordNJ = p.y.mul(MARS_BEDS.perMetre).add(big.mul(MARS_BEDS.big)).add(mid.mul(MARS_BEDS.mid))
+      const unevenNJ = bedCoordNJ.add(sin(bedCoordNJ.mul(MARS_BEDS.uneven.k).add(MARS_BEDS.uneven.p)).mul(MARS_BEDS.uneven.a)).toVar()
       const hardBedN = hermite(sin(unevenNJ.mul(2.15).add(0.6)), 0.15, 1 / 0.45)
       const warpJN = mid.mul(0.75).add(fine.mul(0.45)).toVar()
       const jWN = max(float(0.11), worldFoot.mul(0.9)).toVar()
