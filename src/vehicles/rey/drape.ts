@@ -16,7 +16,7 @@ export function capeColor(body: string): T.Color {
 // Tuck the open ends inside the ceramic neck ring, above the moving socket.
 const COLLAR = { y: .465, z: .005, radiusX: .106, radiusZ: .102, halfArc: 2.13 }
 const DETAIL = [
-  { width: 26, shoulder: 6, drop: 11, rings: 11, sides: 10, sleeveRadius: .094 },
+  { width: 26, shoulder: 6, drop: 11, rings: 11, sides: 10, sleeveRadius: .102 },
   { width: 12, shoulder: 3, drop: 6, rings: 6, sides: 6, sleeveRadius: .116 },
 ] as const
 
@@ -291,7 +291,7 @@ export class ReyDrape {
           cubic(rootX, rootX + .066 * u, shoulderX + .012 * u, shoulderX, t) + .019 * u * lip + .016 * u * over,
           cubic(COLLAR.y, .481 - .026 * wrap, shoulderY + .117, shoulderY, t) + crest + .55 * pleat
             + (.022 - .012 * amount) * ridge - .014 * lip - .047 * over,
-          cubic(rootZ, lerp(rootZ + .045, -.159, wrap), lerp(shoulderZ - .055, -.080, wrap), shoulderZ, t)
+          cubic(rootZ, lerp(rootZ + .045, -.112, wrap), lerp(shoulderZ - .055, -.080, wrap), shoulderZ, t)
             + pleat * (1 - 1.45 * wrap * roll))
         // Protect the whole shoulder panel. The wider triangles at middle
         // detail need extra room where the cloth spans the curve.
