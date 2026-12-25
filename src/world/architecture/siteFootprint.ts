@@ -140,12 +140,12 @@ function standingParts(plan: SpaceBasePlan, place: (x: number, z: number) => rea
   return parts
 }
 
-/** Whether anything stands over, beside or in the face of a driver who lands here facing back along (dx, dz). */
-const inTheWay = (standing: readonly Standing[], { x, y, z }: { x: number; y: number; z: number }, dx: number, dz: number): boolean =>
+/** Whether anything stands over, beside or in the face of a driver who lands here facing back along (dx, dz), with this much to spare (m). */
+const inTheWay = (standing: readonly Standing[], { x, y, z }: { x: number; y: number; z: number }, dx: number, dz: number, spare = 0): boolean =>
   standing.some(p => {
     const u = p.x - x, v = p.z - z, d = Math.hypot(u, v), ahead = -(u * dx + v * dz)
-    return d < LANDING_ROOM ? p.top > y + 0.5
-      : d < LANDING_VIEW && p.top > y + EYE_HEIGHT && ahead > 0 && Math.abs(u * dz - v * dx) < ahead * VIEW_SPREAD
+    return d < LANDING_ROOM + spare ? p.top > y + 0.5
+      : d < LANDING_VIEW + spare && p.top > y + EYE_HEIGHT && ahead > 0 && Math.abs(u * dz - v * dx) < ahead * VIEW_SPREAD
   })
 
 /**
@@ -178,6 +178,7 @@ function planLanding(
     const grade = withLanding(sampler, site, lane, setback, groundFree)
     if (!grade) continue
     const height = sampleSiteGrade(sampler, grade)
+    if (!laneDrives(height, at, dx, dz, setback)) continue
     const beside = standing.filter(p => p.top > y + 0.5 && Math.hypot(p.x - x, p.z - z) < LANDING_REACH + 2 * SPOT_ROOM)
     const spots = landingSlots
       .map(slot => ({ x: x + slot.x * dz + slot.z * dx, z: z - slot.x * dx + slot.z * dz }))
@@ -186,9 +187,23 @@ function planLanding(
     // One for every vehicle a world holds.
     if (spots.length < MAX_WORLD_VEHICLES) continue
     const { x: u, z: v } = spots[SPOTS_NEAR - 1]
-    if (Math.hypot(u - x, v - z) <= ARRIVAL_SLOT_RADIUS) return { grade, spots }
+    if (Math.hypot(u - x, v - z) > ARRIVAL_SLOT_RADIUS) continue
+    // Those with as clear a view as the landing go to the first who join. On public Ice the second faced a column (#1119).
+    // A metre to spare: a deck is built up to 0.4 m outside the points that stand for its rim here.
+    const blocked = spots.map(spot => inTheWay(standing, { ...spot, y }, dx, dz, 1))
+    return { grade, spots: [...spots.filter((_, i) => !blocked[i]), ...spots.filter((_, i) => blocked[i])] }
   }
   return null
+}
+
+/** Whether both wheel tracks can climb from a landing to the ramp it faces. Two Desert worlds set you down under a 10 m bank (#1119). */
+function laneDrives(height: (x: number, z: number) => number, { x, z }: { x: number; z: number }, dx: number, dz: number, setback: number): boolean {
+  const step = 2
+  return [-1.2, 1.2].every(side => {
+    const on = (k: number) => height(x - dx * k + dz * side, z - dz * k - dx * side)
+    for (let k = 0; k + step <= setback; k += step) if (Math.abs(on(k + step) - on(k)) > MAX_DRIVABLE_RAMP_TAN * step + 0.08) return false
+    return true
+  })
 }
 
 /** Whether a vehicle set down here rests as it was placed, on ground about as high as the landing. */
