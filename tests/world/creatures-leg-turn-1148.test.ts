@@ -1,0 +1,76 @@
+/**
+ * A walking animal's leg never turns right round from one frame to the next (#1148). The bug this catches: as a crouching
+ * animal's bone passed through level, or its knee through straight, the bone spun half a turn in one frame, and a player
+ * saw the skin of the leg wring and flash. Each animal is watched over the moments at which it once did that worst, on a
+ * walk that 200 seconds of play had searched. No joint of these animals turns more than some 30 degrees in a sixtieth of
+ * a second, however it is tuned, so 60 is no matter of taste.
+ */
+import { afterAll, describe, expect, it } from 'vitest'
+import * as THREE from 'three/webgpu'
+import type { Game } from '../../src/core/Game'
+import { CAST, createCast } from '../../src/world/creatures/cast'
+import { setWorldPeople, setWorldVehicles } from '../../src/world/people'
+import { applyPlanet } from '../../src/world/planets'
+import { setDayClock } from '../../src/world/sky/dayCycle'
+import { generateTerrain } from '../../src/world/terrain/generate'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { currentTerrainSettings } from '../../src/world/terrain/settings'
+
+const SEED = 894493, MOST = 60, FPS = 60, BEFORE = 1.5, AFTER = .5
+const ONCE: Record<string, readonly (readonly [name: string, clock: number])[]> = {
+  volcanic: [['Basalt tortoise 1', 1800136240.904], ['Basalt tortoise 3', 1800136688.82]],
+  obsidian: [['Emberling leader', 1800139024.87], ['Late Emberling', 1800138080.52]],
+  alpine: [['Beaver on the bank', 1800000696.217], ['Mountain goat nanny', 1800004421.633], ['Mountain goat kid', 1800005122.266], ['Black bear adult 1', 1800009308.316]],
+}
+let clock = 0
+setDayClock(() => clock)
+const player = { id: 1, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, radius: 2 }
+setWorldPeople(() => [player] as never)
+setWorldVehicles(() => [player] as never)
+afterAll(() => { setDayClock(() => Date.now() / 1000); setWorldPeople(() => []); setWorldVehicles(() => []) })
+
+describe('the legs of a walking animal', () => {
+  it.each(Object.keys(ONCE))('never spin round in one frame on the %s world', world => {
+    applyPlanet(world, SEED, { nameSeed: 1, fresh: true })
+    const data = generateTerrain(SEED, currentTerrainSettings()), sampler = new HeightSampler(data)
+    const wrong: string[] = [], watched = new Set<string>()
+    for (const family of CAST.filter(each => each.matches(data))) {
+      const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(), game = { scene, camera, isPaused: false, add() {}, remove() {} }
+      const cast = createCast({ data, sampler, game: game as unknown as Game, liquidHeightAt: () => 0,
+        grove: { waterAt: (x: number, z: number) => sampler.heightAt(x, z) < 0 ? 0 : NaN, grottos: [] } }, [family])
+      if (!cast) continue
+      try {
+        let seconds = 0
+        for (const [name, moment] of ONCE[world]) {
+          const root = scene.getObjectByName(name)
+          if (!root) continue
+          watched.add(name)
+          const legs: THREE.Object3D[] = [], at = new THREE.Vector3(), scale = new THREE.Vector3(), turn = new THREE.Quaternion(), body = new THREE.Quaternion()
+          root.traverse(node => { if (/thigh|shin|arm|gaskin|haunch|hip|knee|hock|elbow|wrist|shoulder/i.test(node.name) && !(node as THREE.Mesh).isMesh) legs.push(node) })
+          expect(legs.length, `${name} has legs`).toBeGreaterThan(3)
+          const frame = (dt: number) => {
+            clock += dt; seconds += dt; cast.update(seconds)
+            root.getWorldPosition(at)
+            camera.position.set(at.x + 12, at.y + 3, at.z)
+            player.x = at.x + 30; player.y = at.y; player.z = at.z
+          }
+          // Long enough since the last animal that nobody is still on the way.
+          clock = moment - BEFORE; seconds += 211
+          for (let i = 0; i < 3; i++) frame(0)
+          let last: THREE.Quaternion[] | undefined, most = 0, who = '', when = 0
+          for (let i = 0; i < (BEFORE + AFTER) * FPS; i++) {
+            frame(1 / FPS)
+            THREE.Object3D.prototype.updateMatrixWorld.call(root, true)
+            root.matrixWorld.decompose(at, body, scale); body.invert()
+            const now = legs.map(leg => { leg.matrixWorld.decompose(at, turn, scale); return turn.clone().premultiply(body) })
+            if (last) now.forEach((q, k) => { const by = THREE.MathUtils.radToDeg(q.angleTo(last![k])); if (by > most) { most = by; who = legs[k].name; when = clock } })
+            last = now
+          }
+          if (!(most < MOST)) wrong.push(`${name}: ${who} turned ${most.toFixed(0)} degrees in one frame at ${when.toFixed(3)}`)
+        }
+      } finally { cast.dispose() }
+    }
+    expect(wrong).toEqual([])
+    expect([...watched].sort()).toEqual(ONCE[world].map(([name]) => name).sort())
+  })
+})
