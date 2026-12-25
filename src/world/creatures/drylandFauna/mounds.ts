@@ -25,6 +25,8 @@ type N = any // TSL's arithmetic nodes are dynamically typed.
 const RINGS = [
   [0,.02], [.1,.046], [.129,.145], [.16,MOUND_HEIGHT], [.34,MOUND_HEIGHT], [.5,.112], [.68,.058], [.9,.017], [1.15,-.03],
 ] as const
+/** Where the mouth ends and the level ledge begins. */
+const LEDGE = RINGS[3][0]
 const RIM = RINGS[RINGS.length-1][0]
 /** From here out a bank is the ground. */
 const GROUND_FROM = .6*RIM
@@ -53,7 +55,10 @@ function heightOf(r: number): number {
   return -Infinity
 }
 
-/** The ground with the banks on it: what a prairie dog on its mound is standing on. */
+/**
+ * The ground with the banks on it, for the shade under the animals that stand there. It has no mouth: the lookout
+ * stands at the edge of it, and its shade would tip into the hole and sink into the ledge on the other side.
+ */
 export function moundGround(site: DrylandPlan, ground: Ground): Ground {
   const p = { x: 0, z: 0 }
   const tops = mounds.map(([u,v]) => { locate(site,u,v,p); return { u, v, x: p.x, z: p.z, floor: ground(p.x,p.z) } })
@@ -64,7 +69,7 @@ export function moundGround(site: DrylandPlan, ground: Ground): Ground {
       const dx = x-at.x, dz = z-at.z
       if (dx*dx+dz*dz > (1.5*RIM)**2) continue
       const r = ringThrough(at.u,at.v,dx*site.dz-dz*site.dx,dx*site.dx+dz*site.dz)
-      top = Math.max(top,at.floor+heightOf(r)+follows(r)*(bare-at.floor))
+      top = Math.max(top,at.floor+heightOf(Math.max(r,LEDGE))+follows(r)*(bare-at.floor))
     }
     return top
   }
