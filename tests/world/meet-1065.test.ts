@@ -17,7 +17,7 @@ import { CAST } from '../../src/world/creatures/cast'
 import { planResidents, Residents } from '../../src/world/creatures/glacialFauna/residents'
 import {
   MEET, MEET_ANIMALS, MEET_ARM_MOST, MEET_ASPECT, MEET_AT, MEET_FOOT_TALL, MEET_FOOT_WIDE, MEET_LOOK_UP, MEET_RIDE, meetFloor, MEET_BIG, MEET_CAMERA_BACK, MEET_CAMERA_RISE, MEET_CLOSEST, MEET_LENS, MEET_SHARE, MEET_DRAUGHT, MEET_EASY, MEET_FURTHEST, MEET_HERD, MEET_LEVEL, MEET_NEAREST, MEET_SHOW, MEET_SHOW_BY, MEET_SHOW_FROM, MEET_SHOW_REACH, MEET_SMALL, MEET_STAND, MEET_SWIMMER, meetAfloat, meetAnimal, meetAtVent, meetBand,
-  meetCameraRoom, meetFind, meetOpen, meetPicture, meetRank, meetSide, meetSmall, headingOf, meetLink, meetRefused, meetSees, meetSeesHerd, meetStartAt, meetSurface, meetWithin, planWhereabouts, startAsked, startLink, startNear, swimWhereabouts,
+  meetCameraRoom, meetFind, meetOpen, meetPicture, meetRank, meetShaded, meetSide, meetSmall, headingOf, meetLink, meetRefused, meetSees, meetSeesHerd, meetStartAt, meetSurface, meetWithin, planWhereabouts, startAsked, startLink, startNear, swimWhereabouts,
   type MeetAnimal, type MeetGround, type MeetSpot, type Whereabouts,
 } from '../../src/world/creatures/meet'
 import { planTropicSea } from '../../src/world/creatures/seaFauna/world'
@@ -35,6 +35,7 @@ import { namesItsOwnWorld } from '../../src/core/publicWorlds'
 import { LINK_HOUR, clockOf, linkHour, planetHourFor, readLinkStart, type LinkWorld } from '../../src/world/linkStart'
 import type { MeetStart } from '../../src/world/Terrain'
 import { hourWhere } from '../../src/world/sky/hourWhere'
+import { sunWhere } from '../../src/world/sky/sunWhere'
 import { sunDayEpoch, sunTimeOfDay } from '../../src/world/sky/skyParams'
 import { planGoats } from '../../src/world/creatures/worldFauna/goatHabitat'
 import { multiLakeFaunaFrame, planDeerFamily, type FaunaFrame } from '../../src/world/creatures/worldFauna/species'
@@ -323,6 +324,46 @@ describe('the first picture', () => {
     expect(meetFloor(.46)).toBe(MEET_FOOT_TALL)
     expect(meetFloor(1.6)).toBe(MEET_FOOT_WIDE)
     expect(meetSide(.46)).toBeLessThan(meetSide(1.6))
+  })
+
+  it('looks at an animal from its sunny side and never at its tail, and knows one that stands in shade', () => {
+    // The bug this would catch: round 19's deer (24 December 2026), met looking into the sun at their dark sides and their tails.
+    const doe = { x: 0, y: 0, z: 0, hx: 1, hz: 0, tall: 1.07 }
+    /** From the animal to the lens along the ground, a unit vector: the side of it the picture shows. */
+    const lens = (ground: MeetGround) => {
+      const spot = meetFind(doe, ground)!.spot!
+      const x = spot.x + Math.sin(spot.look) * spot.arm, z = spot.z + Math.cos(spot.look) * spot.arm, far = Math.hypot(x, z)
+      return { x: x / far, z: z / far, spot }
+    }
+    // No sun to go by: face on, as it was.
+    expect(lens(open).x).toBeGreaterThan(.9)
+    expect(lens(open).spot.shaded).toBeUndefined()
+    for (const [sx, sz] of [[0, 1], [0, -1], [.6, .8], [-.6, -.8], [-1, 0], [1, 0]]) {
+      const from = lens({ ...open, sunAt: () => ({ x: sx, z: sz, rise: 1 }) }), say = `sun from ${sx}, ${sz}: seen from ${from.x.toFixed(2)}, ${from.z.toFixed(2)}`
+      // Never the unlit side: the sun is behind the camera or beside it, never before it.
+      expect(from.x * sx + from.z * sz, say).toBeGreaterThan(-.05)
+      // And never its tail, even with the sun straight behind it: side on then.
+      expect(from.x, say).toBeGreaterThan(-.2)
+      // The picture is the same picture: a tenth of the height, where the plan puts it across.
+      expect(from.spot.share!, say).toBeGreaterThanOrEqual(MEET_SHARE - 1e-6)
+      expect(from.spot.at, say).toBeCloseTo(MEET_AT, 3)
+      expect(from.spot.shaded, say).toBe(false)
+    }
+    // With the sun on its flank it is that flank; with the sun ahead of it, its face.
+    expect(lens({ ...open, sunAt: () => ({ x: 0, z: 1, rise: 1 }) }).z).toBeGreaterThan(.5)
+    expect(lens({ ...open, sunAt: () => ({ x: 1, z: 0, rise: 1 }) }).x).toBeGreaterThan(.9)
+    // Shade: a hill toward the sun that a low sun does not clear, and a trunk near it on that side.
+    const hill: MeetGround = { ...open, heightAt: x => x > 30 ? 50 : 0 }
+    expect(meetShaded(hill, doe, { x: 1, z: 0, rise: 1 })).toBe(true)
+    expect(meetShaded(hill, doe, { x: 1, z: 0, rise: 2 })).toBe(false)
+    expect(meetShaded(hill, doe, { x: -1, z: 0, rise: 1 })).toBe(false)
+    const trunk: MeetGround = { ...open, clear: (x, z, r) => Math.hypot(x - 6, z) > r + .4 }
+    expect(meetShaded(trunk, doe, { x: 1, z: 0, rise: 1 })).toBe(true)
+    expect(meetShaded(trunk, doe, { x: 0, z: 1, rise: 1 })).toBe(false)
+    // A start says so, and one of its kind in the sun is taken before it.
+    const lee = meetFind(doe, { ...hill, sunAt: () => ({ x: 1, z: 0, rise: 1 }) })!.spot!
+    expect(lee.shaded).toBe(true)
+    expect(meetRank(lee)).toBe(meetRank({ ...lee, shaded: false }) + 1)
   })
 
   it('stands the vehicle where it can, and keeps the camera where the animal is a tenth of the picture', () => {
@@ -992,6 +1033,10 @@ describe('in the worlds the table names', () => {
       for (const wanted of [LINK_HOUR, linkHour('22')!]) {
         params.set(sunTimeOfDay.def.id, planetHourFor(x, size, wanted, now), 'preset')
         params.set(sunDayEpoch.def.id, now, 'preset')
+        // And the side of an animal the link's picture takes for lit is the side the sky lights.
+        const sun = sunWhere(x, 0, size, now)
+        if (wanted === LINK_HOUR) { expect(sun, 'the sun at mid morning').toBeDefined(); expect(Number.isFinite(sun!.x) && Number.isFinite(sun!.z) && sun!.rise > 0).toBe(true); expect(Math.hypot(sun!.x, sun!.z)).toBeCloseTo(1, 6) }
+        else expect(sun, 'the sun at 22').toBeUndefined()
         // Within a minute of the asked hour, by the sun at that place, whatever the planet's own hour.
         expect(Math.abs(((hourWhere(x, size, now) - wanted + 36) % 24) - 12), `asked ${wanted}`).toBeLessThan(.02)
       }

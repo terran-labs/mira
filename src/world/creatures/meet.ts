@@ -203,7 +203,12 @@ export interface MeetSpot {
   by: MeetSearch
   /** False when no place in reach had the animal in view, and this is the best of those that did not. */
   seen: boolean
+  /** True when the animal stands in the shadow of the ground or of a tree (`meetShaded`). Left out where the world does not say where the sun is, or it is down. */
+  shaded?: boolean
 }
+
+/** Toward the sun along the ground from a place, a unit vector, and how steeply it stands: its height over its distance along the ground. */
+export interface MeetSun { x: number; z: number; rise: number }
 
 /** What the search asks of a world. Nothing is kept: every answer is the terrain's own. */
 export interface MeetGround {
@@ -217,6 +222,8 @@ export interface MeetGround {
   clear?(x: number, z: number, radius: number): boolean
   /** The width of a world that repeats. Every place is brought inside it, and no start is outside it. */
   size?: number
+  /** Which way the sun is from that place now. Undefined when it is down, or too near overhead to light one flank more than the other. */
+  sunAt?(x: number, z: number): MeetSun | undefined
 }
 
 /** Why a place is not fit to start on. */
@@ -419,6 +426,18 @@ export const MEET_CAMERA_CLEAR = 10, MEET_CAMERA_SIDE = 1.5
 const HERD_LEFT = 40 * Math.PI / 180, HERD_RIGHT = 15 * Math.PI / 180, HERD_FAR = 45
 /** What a start with none of the herd in view costs beside one that has one: a third of the way round the animal. */
 const ALONE = 3
+/**
+ * What the camera's place round the animal costs (the lane lead, 24 December 2026, from preview
+ * round 19's deer, met looking into the sun at its dark side and its tail): the lit flank first,
+ * its side or three quarter front before its back, and its face toward the camera between two
+ * places otherwise equal. `SHADE` for a camera that looks straight into the sun at the animal's
+ * dark side, nothing for one with the sun behind it; `FACE` for each radian round from straight
+ * ahead of it, so side on costs half a metre of arm; and `BACK` more for each radian past
+ * `BEHIND`, where the picture is of its tail.
+ */
+const SHADE = 2, FACE = .3, BEHIND = 100 * Math.PI / 180, BACK = 3
+/** How far toward the sun the ground is asked whether it shades an animal, metres; how far a trunk is, and how near the line it stands. */
+const SHADE_FAR = 240, SHADE_TREE = 14, SHADE_GIRTH = 1.5
 
 interface Eye { x: number; y: number; z: number }
 
@@ -472,6 +491,21 @@ export function meetSees(ground: MeetGround, x: number, y: number, z: number, he
 export function meetOpen(ground: MeetGround, x: number, y: number, z: number, heading: number, animal: { x: number; y: number; z: number },
   arm: number = MEET_CAMERA_BACK): boolean {
   return sight(ground, meetEye(ground, x, y, z, heading, arm), animal.x, animal.y, animal.z, true)
+}
+
+/**
+ * Whether an animal stands in shadow: the ground rises over the line from the middle of it to
+ * the sun within 240 m, or a trunk or a rock stands within a metre and a half of that line in
+ * the first 14 m. A tree is taken for tall enough to shade what stands that near it.
+ */
+export function meetShaded(ground: MeetGround, animal: { x: number; y: number; z: number; tall?: number }, sun: MeetSun): boolean {
+  const size = ground.size, y = animal.y + (animal.tall ?? MEET_BACK) / 2
+  for (let d = 2; d <= SHADE_FAR; d += d < 30 ? 2 : 6) {
+    const x = size ? wrapCoord(animal.x + sun.x * d, size) : animal.x + sun.x * d, z = size ? wrapCoord(animal.z + sun.z * d, size) : animal.z + sun.z * d
+    if (ground.heightAt(x, z) > y + sun.rise * d) return true
+    if (d <= SHADE_TREE && ground.clear?.(x, z, SHADE_GIRTH) === false) return true
+  }
+  return false
 }
 
 /**
@@ -697,7 +731,8 @@ export interface MeetFound {
  * float, or finds no open water within 60 m (a narwhal under the sea ice), is offered dry
  * ground or ice by the same three searches. Of the places a start may be, the one most nearly
  * level with the animal or a little above it wins, so a goat on a ledge is met from the ledge's
- * own bench and not from the foot of its cliff; then one the camera sees its face from.
+ * own bench and not from the foot of its cliff; then one on its sunny side (`MeetGround.sunAt`),
+ * then one the camera sees its face or its flank from and not its tail.
  *
  * `aspect` is the screen's width over its height: where the animal is put across the picture
  * holds for a phone as for a desktop. Undefined only when the animal's place is not a finite one.
@@ -752,6 +787,9 @@ export function meetFind(animal: Whereabouts, ground: MeetGround, floats = false
     ?? look(all, 'steepest', false, undefined, false)
   // The line is tipped last, for the place that was chosen: it moves nothing but the lens on its arm.
   if (spot) spot.tip = meetTip(ground, spot, at, aspect)
+  // Where it stands is its own affair: a start only says whether that is in the sun, for choosing between two of its kind.
+  const sun = spot && !at.afloat ? ground.sunAt?.(at.x, at.z) : undefined
+  if (spot && sun) spot.shaded = meetShaded(ground, at, sun)
   return { animal: at, spot, refused: spot ? spot.by === 'near' && !meetSmall(spot) ? {} : wanted : last }
 }
 
@@ -760,14 +798,14 @@ export const meetSmall = (spot: Pick<MeetSpot, 'share'>): boolean => spot.share 
 
 /**
  * How good a start is, for choosing between two animals of a kind: 0 for one found by the first
- * search with the animal in view, a tenth of the height and nothing before it, and more for each
- * thing it lacks. A small picture is worse than a bank: `?meet=deer` asks for a deer, not for a
+ * search with the animal in view, a tenth of the height, in the sun and nothing before it, and
+ * more for each thing it lacks. A small picture is worse than a bank: `?meet=deer` asks for a deer, not for a
  * certain one, and the next of the herd may stand where it can be shown.
  */
 export function meetRank(spot: MeetSpot | undefined): number {
   if (!spot) return 99
   return (spot.by === 'near' ? 0 : spot.by === 'easy' ? 4 : spot.by === 'wide' ? 8 : spot.by === 'flattest' ? 12 : 16)
-    + (meetSmall(spot) ? 6 : 0) + (spot.seen ? 0 : 2) + (spot.open ? 0 : 1)
+    + (meetSmall(spot) ? 6 : 0) + (spot.seen ? 0 : 2) + (spot.open ? 0 : 1) + (spot.shaded ? 1 : 0)
 }
 
 /** The start alone: see `meetFind`. */
@@ -797,6 +835,7 @@ function search(animal: Whereabouts, was: { x: number; y: number; z: number } | 
   // Where it comes from, from where it will be: the way it walks meanwhile.
   const wx = was ? (size ? wrapCoord(was.x - animal.x, size) : was.x - animal.x) : 0, wz = was ? (size ? wrapCoord(was.z - animal.z, size) : was.z - animal.z) : 0
   const walked = wx * wx + wz * wz
+  const sun = ground.sunAt?.(animal.x, animal.z)
   let best: MeetSpot | undefined, least = Infinity
   for (const { ahead, apart: radius, arm } of rings) {
     // The far rings are long: twice the places round them, so a bench is not stepped over.
@@ -851,14 +890,19 @@ function search(animal: Whereabouts, was: { x: number; y: number; z: number } | 
           if (!meetOpen(ground, x, y, z, look, animal, arm)) hidden = HIDDEN
         }
       }
+      // From the animal to the lens along the ground is `right` along the camera's right less `ahead` along its line: the flank
+      // the picture shows is the lit one when that is toward the sun.
+      const dark = sun ? (1 - ((right * rx - ahead * fx) * sun.x + (right * rz - ahead * fz) * sun.z) / Math.hypot(ahead, right)) / 2 * SHADE : 0
+      // Its face, its side, and only then its tail.
+      const about = Math.abs(turn) * FACE + Math.max(0, Math.abs(turn) - BEHIND) * BACK
       // Level with the animal or a little above it is best; looking up at it from below is worst.
       const rise = y - animal.y, level = onWater ? 0 : rise < 0 ? -rise * 1.5 : Math.max(0, rise - 3)
       // The size it was wanted at, for one met for the picture; else the middle of its band.
       const off = want !== undefined ? Math.abs(ahead - want) * .3 : Math.abs(radius - first.apart) * .15
       const cost = anyFooting
         // Flat first, then near: ten degrees flatter is worth about sixty metres further off.
-        ? (1 - ground.upAt(x, z)) * 200 + radius * .2 + Math.abs(turn) * .5 + alone + hidden
-        : level + Math.abs(turn) * 1.5 + off + apart * 2 + alone + hidden + (arm - MEET_CAMERA_BACK) * ARM_COST
+        ? (1 - ground.upAt(x, z)) * 200 + radius * .2 + Math.abs(turn) * .5 + alone + hidden + dark
+        : level + about + dark + off + apart * 2 + alone + hidden + (arm - MEET_CAMERA_BACK) * ARM_COST
       if (cost >= least) continue
       least = cost
       // Both headings are taken from the way out, which holds across the world's seam too.
