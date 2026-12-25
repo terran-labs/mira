@@ -194,7 +194,10 @@ function planLanding(
         && groundFree(spot.x, spot.z) && standsLevel(height, spot, y))) spots.push(spot)
     }
     // One for every vehicle a world holds.
-    if (spots.length >= MAX_WORLD_VEHICLES) return { grade, spots }
+    if (spots.length < MAX_WORLD_VEHICLES) continue
+    // Those with as clear a view as the landing go to the first who join. On public Ice the second faced a column (#1119).
+    const blocked = spots.map(spot => inTheWay(standing, { ...spot, y }, dx, dz))
+    return { grade, spots: [...spots.filter((_, i) => !blocked[i]), ...spots.filter((_, i) => blocked[i])] }
   }
   return null
 }
