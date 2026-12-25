@@ -12,6 +12,7 @@
  *  - how open it is: the share of what it faces that is air and not rock close by. A ledge is dark in
  *    its corner and a roof is dark where it meets the wall, before the sun or the sky is asked.
  */
+import { drain } from '../../../core/sliced'
 import { sampleField } from './surfaceNets'
 
 /** Costs of a step to a face, edge and corner neighbour, tenths of a voxel. */
@@ -30,31 +31,43 @@ export const DAYLIGHT_REACH = 20
  * A hollow worn a few metres into the hill with nothing over it is as light as the hill.
  */
 export function daylightIn(field: Float32Array, nx: number, ny: number, nz: number, ground: Float32Array, y0: number, vox: number): Float32Array {
+  return drain(daylightSteps(field, nx, ny, nz, ground, y0, vox))
+}
+
+/** Samples of one distance looked at between two pauses. */
+const DAYLIGHT_TURN = 2048
+
+/** The same walk, able to stop after each layer and each `DAYLIGHT_TURN` samples (#819). */
+export function* daylightSteps(field: Float32Array, nx: number, ny: number, nz: number, ground: Float32Array, y0: number, vox: number): Generator<undefined, Float32Array> {
   const out = new Float32Array(field.length)
   const unit = vox / 10, last = Math.ceil(DAYLIGHT_REACH / unit)
   const due: number[][] = Array.from({ length: last + 18 }, () => [])
   const roofed = new Uint8Array(nx * nz)
-  for (let iy = ny - 1; iy >= 0; iy--) for (let iz = 0; iz < nz; iz++) for (let ix = 0; ix < nx; ix++) {
-    const i = (iz * ny + iy) * nx + ix, column = iz * nx + ix
-    if (field[i] > 0) { out[i] = -1; roofed[column] = 1; continue }
-    const under = ground[column] - (y0 + iy * vox)
-    if (under <= 0) continue
-    if (!roofed[column]) { due[0].push(i); continue }
-    out[i] = DAYLIGHT_REACH
-    // Its own column opens to the sky a step up, or a neighbour's does.
-    for (const [dx, dy, dz, cost] of NEAR) {
-      const jx = ix + dx, jy = iy + dy, jz = iz + dz
-      if (jx < 0 || jy < 0 || jz < 0 || jx >= nx || jy >= ny || jz >= nz) continue
-      const j = (jz * ny + jy) * nx + jx
-      if (field[j] > 0 || ground[jz * nx + jx] - (y0 + jy * vox) > 0) continue
-      const d = Math.min(cost, Math.max(3, Math.round(under / unit)))
-      if (d * unit < out[i]) out[i] = d * unit
+  for (let iy = ny - 1; iy >= 0; iy--) {
+    for (let iz = 0; iz < nz; iz++) for (let ix = 0; ix < nx; ix++) {
+      const i = (iz * ny + iy) * nx + ix, column = iz * nx + ix
+      if (field[i] > 0) { out[i] = -1; roofed[column] = 1; continue }
+      const under = ground[column] - (y0 + iy * vox)
+      if (under <= 0) continue
+      if (!roofed[column]) { due[0].push(i); continue }
+      out[i] = DAYLIGHT_REACH
+      // Its own column opens to the sky a step up, or a neighbour's does.
+      for (const [dx, dy, dz, cost] of NEAR) {
+        const jx = ix + dx, jy = iy + dy, jz = iz + dz
+        if (jx < 0 || jy < 0 || jz < 0 || jx >= nx || jy >= ny || jz >= nz) continue
+        const j = (jz * ny + jy) * nx + jx
+        if (field[j] > 0 || ground[jz * nx + jx] - (y0 + jy * vox) > 0) continue
+        const d = Math.min(cost, Math.max(3, Math.round(under / unit)))
+        if (d * unit < out[i]) out[i] = d * unit
+      }
+      if (out[i] < DAYLIGHT_REACH) due[Math.round(out[i] / unit)].push(i)
     }
-    if (out[i] < DAYLIGHT_REACH) due[Math.round(out[i] / unit)].push(i)
+    yield
   }
   for (let now = 0; now < last; now++) {
     const here = due[now]
     for (let k = 0; k < here.length; k++) {
+      if (k % DAYLIGHT_TURN === DAYLIGHT_TURN - 1) yield
       const i = here[k]
       if (Math.round(out[i] / unit) !== now) continue
       const ix = i % nx, rest = (i - ix) / nx, iy = rest % ny, iz = (rest - iy) / ny

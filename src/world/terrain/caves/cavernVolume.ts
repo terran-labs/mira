@@ -29,7 +29,7 @@ import {
 } from './cavernShape'
 import { noise3 } from './field'
 import { solvedRockAt } from './springSolve'
-import { daylightAt, daylightIn, openAt } from './daylight'
+import { daylightAt, daylightSteps, openAt } from './daylight'
 import { createSurfaceNetsStepper, fieldGradient, type NetMesh, type SurfaceNetsStepper } from './surfaceNets'
 import { HOLE_SKIN_LIFT, LATTICE, realHoleOwnSurface, realHoleSkinFor, realHoleZoneFor, terrainNormalAt, terrainSurfaceAt } from './realHoles'
 
@@ -426,6 +426,7 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
   let under!: Uint8Array, floorVertex!: Uint8Array
   /** Solved caves only (#819): metres in from daylight by sample, and per vertex how far its own light and ground values replace the heightfield's. */
   let day: Float32Array | null = null, vOwn: Float32Array | null = null, vShade: Float32Array | null = null, vLit: Float32Array | null = null
+  let dayWork: ReturnType<typeof daylightSteps> | null = null
   let vCursor = 0
 
   const gNx = g.nx, gNz = g.nz
@@ -730,13 +731,18 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           edgeKey = new Float64Array(count).fill(-1)
           seated.clear()
         }
-        if (c.solved && worldFrame) day = daylightIn(field, nx, ny, nz, groundCol, y0, vox)
+        if (c.solved && worldFrame) dayWork = daylightSteps(field, nx, ny, nz, groundCol, y0, vox)
         vCursor = 0
         stage = 3
         if (deadline !== Infinity && performance.now() >= deadline) return null
       }
 
       if (stage === 3) {
+        while (dayWork) {
+          const turn = dayWork.next()
+          if (turn.done) { day = turn.value; dayWork = null }
+          if (deadline !== Infinity && performance.now() >= deadline) return null
+        }
         const maxVaultH = maxCavityH + 2.5
         let vDone = 0
         for (; vCursor < count; vCursor++) {
