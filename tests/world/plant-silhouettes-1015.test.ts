@@ -1,8 +1,9 @@
-import type { BufferGeometry } from 'three/webgpu'
+import { type BufferGeometry, Color, Triangle, Vector3 } from 'three/webgpu'
 import { expect, it } from 'vitest'
 import { buildFernGeometry } from '../../src/world/terrain/ArchipelagoFerns'
 import { grow as fire, species as firePlants } from '../../src/world/terrain/fireFlora/plants'
 import { grow as mire, species as mirePlants } from '../../src/world/terrain/mireFlora/flora'
+import { grow, species } from '../../src/world/terrain/tropicFlora/tropicSpecies'
 
 // A branch can jump to the other side of a tree without changing its bounding box.
 // Project the indexed triangles into 5 cm cells, counting overlapping leaves just once.
@@ -31,18 +32,44 @@ function silhouette(g: BufferGeometry, angle: number) {
   return cells
 }
 
-function checkTransitions(kind: string, levels: BufferGeometry[]) {
+// Losing the darker lower leaves can brighten a whole grove without changing its
+// shape. Weight the leaf tint by surface area so adding rows does not change it.
+function crownTint(g: BufferGeometry) {
+  const { position, color, uv } = g.attributes, indices = g.index!.array
+  const face = new Triangle(), sum = new Vector3(), tint = new Vector3()
+  let area = 0
+  for (let i = 0; i < indices.length; i += 3) {
+    if (uv.getY(indices[i]) >= .5) continue // Bark and young curled stems
+    face.a.fromBufferAttribute(position, indices[i])
+    face.b.fromBufferAttribute(position, indices[i + 1])
+    face.c.fromBufferAttribute(position, indices[i + 2])
+    const weight = face.getArea()
+    for (let j = i; j < i + 3; j++) sum.addScaledVector(tint.fromBufferAttribute(color, indices[j]), weight / 3)
+    area += weight
+  }
+  return new Color(sum.x / area, sum.y / area, sum.z / area).convertLinearToSRGB().toArray()
+}
+
+function checkTransitions(kind: string, levels: BufferGeometry[], canopy = false) {
   try {
     for (let i = 1; i < levels.length; i++) {
-      let shared = 0, total = 0
+      let shared = 0, total = 0, previous = 0
       for (let view = 0; view < 4; view++) {
         const angle = view * Math.PI / 4
         const a = silhouette(levels[i - 1], angle), b = silhouette(levels[i], angle)
         for (const cell of a) if (b.has(cell)) shared++
         total += a.size + b.size
+        previous += a.size
       }
       // Leave two points below the 92 percent design target for sampling at the edges.
       expect(shared / (total - shared), `${kind} from level ${i - 1} to ${i}`).toBeGreaterThanOrEqual(.9)
+      if (canopy && i === 2) {
+        const ratio = (total - previous) / previous
+        expect(Math.abs(ratio - 1), `${kind} change in covered area`).toBeLessThanOrEqual(.05)
+        const middle = crownTint(levels[1]), far = crownTint(levels[2])
+        for (const [channel, value] of middle.entries())
+          expect(Math.abs(value - far[channel]), `${kind} change in leaf colour`).toBeLessThan(.08)
+      }
     }
   } finally {
     for (const g of levels) g.dispose()
@@ -50,6 +77,7 @@ function checkTransitions(kind: string, levels: BufferGeometry[]) {
 }
 
 it('keeps the same plant in view as the player approaches', () => {
+  for (const kind of [0, 1]) checkTransitions(species[kind], [grow(kind, 0), grow(kind, 1), grow(kind, 2)], true)
   checkTransitions('cascade fern', [buildFernGeometry(true), buildFernGeometry(false)])
   // Both groves use seed 802. Fire bakes the three taller species from their near meshes.
   for (const kind of firePlants) {

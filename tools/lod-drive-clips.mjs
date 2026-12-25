@@ -196,7 +196,9 @@ async function film({ scene, start, fps, seconds, epoch, hour, sink, still, palm
   await s.capture.begin({ epochMs: epoch, seed: 'mira-1015' })
   s.params.set('sun.timeOfDay', hour)
   window.__placeAtStart(s, start)
-  if (!palm) s.camera.snapBehind()
+  // Behind the body as just placed: the drawn car still has its old pose here, and a camera that starts
+  // in front stays there, taking the drive for reversing (the drives of 24 December, 3:10 PM).
+  if (!palm) s.camera.snapBehind(s.player.body.rotation())
   const ext = g.input.external, dt = 1000 / fps, trace = []
   // Hold the scene's speed with the throttle, and the line with the wheel, as a driver would:
   // left alone the Buggy drifts metres off a 60 m run-up on a cross slope, and into a trunk
@@ -256,6 +258,11 @@ async function film({ scene, start, fps, seconds, epoch, hour, sink, still, palm
       built += g.performance.pipelinesFresh ?? 0
       const v = s.player.body.linvel(), row = { i, speed: +Math.hypot(v.x, v.y, v.z).toFixed(3), vy: +v.y.toFixed(3), throttle: +(ext.z ?? 0).toFixed(3),
         grounded: s.player.wheelsGrounded, wheels: s.player.getWaterWheels().map((w) => +w.y.toFixed(4)) }
+      if (!palm) {
+        // How squarely the camera looks along the line: 1 is straight ahead, below 0 is backward.
+        const e = g.camera.matrixWorld.elements
+        row.ahead = +((-e[8] * fx - e[10] * fz) / Math.hypot(e[8], e[10])).toFixed(3)
+      }
       if (palm) {
         const c = g.camera.position, { field } = window.__plantsOf(world)
         row.distance = +Math.hypot(c.x - palm.x, c.y - palm.y, c.z - palm.z).toFixed(2)
@@ -366,6 +373,8 @@ try {
           // The filming rule: already under way on frame 0, at the scene's speed, and not slowing.
           const slowest = Math.min(...r.trace.map((x) => x.speed))
           if (!palm && slowest < SCENE.speed * 0.8) { failed++; console.log(`${clip} REFUSED: ${slowest} m/s at its slowest, the scene asks for ${SCENE.speed}`) }
+          const ahead = Math.min(...r.trace.map((x) => x.ahead ?? 1))
+          if (ahead < 0.8) { failed++; console.log(`${clip} REFUSED: the camera looks away from the drive (${ahead})`) }
           await writeFile(join(out, `${clip}.json`), JSON.stringify({ ...report, line, trace: r.trace }))
         } finally { ff.stdin.end(); wss.close() }
       } catch (e) { failed++; console.log(`${clip} FAILED ${e.message} ${errors.splice(0).join(' | ')}`) }

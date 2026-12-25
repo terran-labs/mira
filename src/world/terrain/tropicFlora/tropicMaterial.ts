@@ -6,6 +6,7 @@ import {
   cameraPosition,
   cos,
   diffuseColor,
+  faceDirection,
   float,
   length,
   mix,
@@ -150,12 +151,16 @@ export function createTropicLandMaterial(atlas: THREE.Texture, mobile: boolean):
   material.emissiveNode = diffuseColor.rgb.mul(botanics.y).mul(TROPIC_UNIFORMS.dusk.mul(0.9).add(0.2))
   const t = TROPIC_UNIFORMS.time
 
+  // The far fig's limbs and roots are flat strips, seen from either side. Bark turns its normal to
+  // the viewer, or a strip seen from its back is lit from its far side and takes the haze meant for
+  // surfaces facing the sun: the pale far bark of #1013 again (#1015).
+  const barkNormal = normalViewGeometry.mul(faceDirection)
   // Bark bump relief on desktop trunks (omitted on phones to save 3 texture reads, mirroring coniferMaterial.ts)
   if (!mobile) {
-    const barkBump = bumpMap(texture(atlas, uv()).g, float(3.4), normalViewGeometry)
+    const barkBump = bumpMap(texture(atlas, uv()).g, float(3.4), barkNormal)
     material.normalNode = leaf.greaterThan(0.35).select(normalViewGeometry, barkBump)
   } else {
-    material.normalNode = normalViewGeometry
+    material.normalNode = leaf.greaterThan(0.35).select(normalViewGeometry, barkNormal)
   }
 
   // Gentle trade-wind sway derived analytically from height, radial frond reach, and `leaf`
