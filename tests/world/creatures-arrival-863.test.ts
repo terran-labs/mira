@@ -14,6 +14,8 @@ import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { forestOccupancy } from '../../src/world/terrain/forest'
+import { FIRE_BANK_MARGIN, fireSites } from '../../src/world/terrain/fireFlora/layout'
+import { fireFootprint } from '../../src/world/terrain/fireFlora/plantFootprints'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -67,6 +69,20 @@ describe.each([['volcanic', 373048], ['volcanic', 77], ['volcanic', 894493], ['d
     const homes = id === 'volcanic'
       ? planVolcanic(data, (x, z) => sampler.heightAt(x, z), sea, clear, arrival)!.groups[0].stops : [planDrylands({ data, sampler, clear, arrival }, sea)!]
     for (const home of homes) expect(Math.hypot(wrapDelta(arrival.x, home.x, data.size), wrapDelta(arrival.z, home.z, data.size))).toBeLessThanOrEqual(SHORT_DRIVE)
+  }, 60_000)
+})
+
+// Seeds 2 and 3 had a trunk, a cycad and rosettes in the bank the herd walked (25 December 2026).
+describe.each([2, 3, 373048])('the herd on Fire, seed %i', seed => {
+  it('lives on a bank where no plant grows', () => {
+    const { data, sampler, clear } = world('volcanic', seed), arrival = new Arrival(data, sampler, clear!), sea = worldLavaAltitude.value, { lava, size } = data
+    const banks = { worldSize: size, strips: lava.rivers.map(r => ({ points: r.points, half: r.width * .5 })), discs: [...lava.pools, ...(lava.lake ? [lava.lake] : [])] }
+    const plants = fireSites(sampler, (x, z) => lavaSurfaceAt(lava, x, z, sea), banks, FIRE_BANK_MARGIN).map(fireFootprint)
+    expect(plants.length).toBeGreaterThan(100)
+    const [a, b] = planVolcanic(data, (x, z) => sampler.heightAt(x, z), sea, clear, arrival, plants)!.groups[0].stops
+    for (let t = 0; t <= 1; t += .1) for (const p of plants) {
+      expect(Math.hypot(wrapDelta(p.x, a.x + (b.x - a.x) * t, size), wrapDelta(p.z, a.z + (b.z - a.z) * t, size))).toBeGreaterThan(p.reach + 3.5)
+    }
   }, 60_000)
 })
 

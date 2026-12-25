@@ -60,7 +60,7 @@ export function createVolcanicFauna(ctx: WorldFaunaContext): FamilyHandle {
   const { game, sampler, data } = ctx
   const { scene, camera } = game
   const land = (x: number, z: number) => sampler.heightAt(x, z)
-  const plan = planVolcanic(data, land, worldLavaAltitude.value, ctx.clear, ctx.arrival)
+  const plan = planVolcanic(data, land, worldLavaAltitude.value, ctx.clear, ctx.arrival, ctx.plants)
   if (!plan) return { update() {}, dispose() {} }
   const group = plan.groups[0], home = group.stops[0]
   const mobile = resolvedQualityProfile() === 'mobile'

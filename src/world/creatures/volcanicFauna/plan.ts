@@ -4,6 +4,7 @@ import { ROAD_FLAT_HALF } from '../../terrain/roadConstants'
 import { hash2 } from '../../terrain/noise'
 import { legOn, turnOnSpot, type CreaturePlan, type GaitSpec, type MemberSpec } from '../plan'
 import type { CreatureGround } from '../pose'
+import { plantClearance, type WorldPlant } from '../plantClearance'
 import { SHORT_DRIVE, type Arrival } from '../arrival'
 import { tortoiseLegs } from './models/basaltTortoise'
 
@@ -30,9 +31,9 @@ const ABREAST = 3.55
 // Two ends of a warm bank. Leave room for the ring, fully stretched necks, and
 // the whole flight envelope, including the turn at each end of the walk.
 function warmBank(data: TerrainData, land: CreatureGround, sea: number,
-  clear?: (x: number, z: number, radius: number) => boolean, arrival?: Arrival): [Point, Point] | undefined {
+  clear?: (x: number, z: number, radius: number) => boolean, arrival?: Arrival, plants: readonly WorldPlant[] = []): [Point, Point] | undefined {
   const { resolution, cell, seed, size, vents } = data
-  const half = size * .5, margin = 5
+  const half = size * .5, margin = 5, growing = plantClearance(size, plants, 'reach')
   /** `inView` is for a home in a base's own yard. Anywhere, `Arrival` keeps it off all that is built and the way a vehicle first drives. */
   const allowed = (p: Point, offRoad = 12 + margin, inView = false) => {
     if (Math.max(Math.abs(p.x), Math.abs(p.z)) > half - margin - cell) return false
@@ -48,6 +49,7 @@ function warmBank(data: TerrainData, land: CreatureGround, sea: number,
   const dry = (x: number, z: number, y: number) => y > lavaSurfaceAt(data.lava, x, z, sea) + .75
   const safe = (a: Point, b: Point, offRoad?: number, inView = false) => {
     const length = Math.sqrt(distance2(a, b)), hx = (b.x - a.x) / length, hz = (b.z - a.z) / length
+    if (!growing.leg(a.x, a.z, b.x, b.z, margin)) return false
     const previous = new Float64Array(11)
     for (let i = -margin; i <= length + margin; i++) {
       const x = a.x + hx * i, z = a.z + hz * i
@@ -121,8 +123,8 @@ function traverse(spec: MemberSpec, a: Point, b: Point, to: number) {
 }
 
 export function planVolcanic(data: TerrainData, land: CreatureGround, sea: number,
-  clear?: (x: number, z: number, radius: number) => boolean, arrival?: Arrival): CreaturePlan | undefined {
-  const bank = warmBank(data, land, sea, clear, arrival)
+  clear?: (x: number, z: number, radius: number) => boolean, arrival?: Arrival, plants?: readonly WorldPlant[]): CreaturePlan | undefined {
+  const bank = warmBank(data, land, sea, clear, arrival, plants)
   if (!bank) return
   const [a, b] = bank, length = Math.sqrt(distance2(a, b))
   const hx = (b.x - a.x) / length, hz = (b.z - a.z) / length
