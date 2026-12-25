@@ -302,7 +302,7 @@ test('lost work stops new work after two hours, and a run that could not see nev
   assert.equal(verdict({ treesAt: NOW - H, nexusAt: NOW - H }).headline, 'New work may start')
   // Bug: commits of a work branch were saved by nobody and shown nowhere, because a scratch worktree had closed it.
   assert.equal(verdict({ scratched: 2 }).headline, '2 work branches hold commits on this Mac only that nobody saves, so this line is red. The local rescue names them. New work may start')
-  assert.equal(verdict({ lost: 1 }).headline, '1 saved archive on Nexus is gone or changed, so this line is red. The local rescue names it. New work may start')
+  assert.equal(verdict({ lost: 1 }).headline, '1 saved archive is gone, changed or without its second copy, so this line is red. The local rescue names it. New work may start')
   assert.equal(verdict({ treesAt: NOW - 7 * H, nexusAt: null }).headline, 'New work may start, but this page has no recent reading of the worktrees or the Nexus jobs')
   // The coordinator, 24 December: past a day without a look at the worktrees, nobody can say nothing is lost.
   const day = (over) => { const v = verdict({ nexusAt: NOW, ...over }); return [v.stopped, v.headline] }
@@ -533,7 +533,7 @@ describe('whole runs on a small fake record', { concurrency: true }, () => {
     // Bug: a saved archive that was gone from Nexus was named in the job's log and nowhere else. The page says how many, not which.
     rescued([], { nexus: { at: old, archives: 3, byHand: 0, trouble: ['2026-12-24/shut/lost.bundle'] } })
     await ledger(); const html = readFileSync(join(out, 'ledger.html'), 'utf8')
-    assert.match(html, /<h1 class="no">1 saved archive on Nexus is gone or changed/); assert.ok(!html.includes('lost.bundle'))
+    assert.match(html, /<h1 class="no">1 saved archive is gone, changed or without its second copy/); assert.ok(!html.includes('lost.bundle'))
   }))
 
   // Bugs these guard: a second install that gives everything another 48 hours, and a row that leaves the page by growing old.

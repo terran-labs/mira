@@ -52,10 +52,11 @@ export const firstLine = (d, now = Date.now()) => (now - (d.waiting ?? 0) < DEFA
 export const scratchedText = (count) => `${count} work branch${count > 1 ? 'es hold' : ' holds'} commits on this Mac only that nobody saves, so this line is red. The local rescue names ${count > 1 ? 'them' : 'it'}. `
 
 /**
- * Saved archives that the last backup found gone or changed on Nexus: what was in them may be on this Mac only, however safe its
- * rows look. Only how many, as above. It stops nothing: whether work is lost is not known until somebody has looked.
+ * Saved archives that the last backup found gone or changed on Nexus, or whole there and without their second copy on this Mac, as
+ * one put there by hand is at first. The record does not say which, so the words fit all three. Only how many, as above. It stops
+ * nothing: whether work is lost is not known until somebody has looked.
  */
-export const lostText = (count) => `${count} saved archive${count > 1 ? 's' : ''} on Nexus ${count > 1 ? 'are' : 'is'} gone or changed, so this line is red. The local rescue names ${count > 1 ? 'them' : 'it'}. `
+export const lostText = (count) => `${count} saved archive${count > 1 ? 's are' : ' is'} gone, changed or without ${count > 1 ? 'their' : 'its'} second copy, so this line is red. The local rescue names ${count > 1 ? 'them' : 'it'}. `
 
 /** What was on one disk only before the rule started, and until when it does not count. */
 export const backlogText = (b) => `Not counted until ${when(b.until)}: ${rowsOf(b)} on one disk only from before the start. With commits, waiting for a push or a decision to drop them: ${b.push}. Files only, waiting for the backup: ${b.backup}.`
