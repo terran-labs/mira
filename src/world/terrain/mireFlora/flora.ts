@@ -1,3 +1,4 @@
+import type { HardParts } from '../hardParts'
 import * as T from 'three/webgpu'
 import { rng } from '../noise'
 
@@ -24,7 +25,7 @@ interface Sample {
 }
 
 // Distances in metres. Each specimen becomes a single indexed instancing source.
-export function grow(kind: Kind, tier: Tier, seed: number) {
+export function grow(kind: Kind, tier: Tier, seed: number, measure?: HardParts) {
   const pick = (hero: number, mid: number, far: number) => [hero, mid, far][tier]
   /** Light in a petal's veins that comes and goes along them, so no vein is lit from end to end. The far petals are too coarse to hold that: theirs is even, and as much. */
   const broken = (s: number, t: number, i: number) =>
@@ -53,9 +54,11 @@ export function grow(kind: Kind, tier: Tier, seed: number) {
   if (tall || kind === 'crown') {
     const neck = tall ? 6.9 : 3.1
     const axis = (v: number) => polar(v * 3.9, (tall ? .55 : .22) * sin(PI * v), v * neck - .18)
+    const girth = (v: number) => (tall ? .48 : .34) + .77 * (1 - v) ** 6 + .45 * v ** 5
+    measure?.record('trunk', axis, girth, .19)
     patch(pick(64, 32, 12), pick(19, 11, 5), (u, v) => {
       const rib = (.5 + .5 * cos(8 * tau * u)) ** 2
-      const r = (tall ? .48 : .34) + .77 * (1 - v) ** 6 + .45 * v ** 5
+      const r = girth(v)
       return {
         p: polar(tau * u + 2 * v, r * (.92 + .27 * rib), 0).add(axis(v)),
         tint: color(0x20132c).lerp(color(0x337665), rib * .84 + .15 * v),
@@ -135,11 +138,13 @@ export function grow(kind: Kind, tier: Tier, seed: number) {
         return polar(a, reach * (.61 * t - .17 * sin(t * tau) + .39 * t ** 6),
           -.14 + h * (1.49 * v - .49 * v ** 3) + .45 * sin(v * PI) - .12 * v ** 9, .44 * sin(t * tau))
       }
+      const width = (t: number) => .045 + .135 * (1 - t) ** 3 + .059 * t ** 12
+      measure?.record('stem', stem, width)
       patch(pick(9, 6, 3), pick(23, 12, 6), (u, t) => {
         const tangent = stem(t + .001).sub(stem(t - .001)).normalize()
         const side = polar(a, 0, 0, 1)
         const front = tangent.clone().cross(side).normalize()
-        const r = .045 + .135 * (1 - t) ** 3 + .059 * t ** 12
+        const r = width(t)
         return {
           p: stem(t).addScaledVector(front, cos(u * tau) * r)
             .addScaledVector(front.cross(tangent), sin(u * tau) * r),

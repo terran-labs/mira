@@ -1,3 +1,4 @@
+import type { GrottoSite } from '../Grottos'
 import type { Camera, Mesh, PerspectiveCamera, Scene } from 'three/webgpu'
 import type { System } from '../../../core/Game'
 import { nextFrame, type SliceStep } from '../../../core/sliced'
@@ -35,7 +36,7 @@ export class ObsidianFlora implements System {
 
   constructor(
     private scene: Scene, private sampler: HeightSampler, private camera: Camera,
-    private entered: () => boolean, private grottos: () => readonly { x: number; z: number }[],
+    private entered: () => boolean, private grottos: () => readonly GrottoSite[],
     private ground?: () => FireGround,
   ) { this.laid = sampler.data }
 

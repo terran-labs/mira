@@ -1,3 +1,4 @@
+import type { HardParts, HardRole } from '../hardParts'
 import * as T from 'three/webgpu'
 function random(seed: number) {
   return () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296
@@ -14,6 +15,7 @@ type Path = (t: number) => T.Vector3
 
 // Indexed patches share one material, including stems, pollen and luminous margins.
 class Surface {
+  constructor(private readonly measure?: HardParts) {}
   pos: number[] = []
   rgb: number[] = []
   uv: number[] = []
@@ -44,7 +46,8 @@ class Surface {
       }
   }
   /** `shade` is how much of its colour a tube has where it starts. It has all of it at its end. Returns the radius it drew at each ring. */
-  tube(n: number, m: number, path: Path, radius: (t: number) => number, color: number, light = 0, tile = 2, shade = 0.55) {
+  tube(n: number, m: number, path: Path, radius: (t: number) => number, color: number, light = 0, tile = 2, shade = 0.55, role?: HardRole) {
+    if (role) this.measure?.record(role, path, radius)
     let axis = new V(0.77, 0.2, 0.6).normalize()
     // A level with few rings must not point-sample a curved radius: a prop root is thick at
     // both ends and thin between, and three samples drew the far root half again too thick
@@ -117,8 +120,8 @@ class Surface {
 }
 
 export const species = ['Sunscroll Tree Fern', 'Cathedral Fig', 'Tidewheel Lily Pad', 'Moonfire Lotus'] as const
-export function grow(kind: number, lod: number, seed = 802 + kind) {
-  const s = new Surface(),
+export function grow(kind: number, lod: number, seed = 802 + kind, measure?: HardParts) {
+  const s = new Surface(measure),
     rng = random(seed)
   const q = (hero: number, mid: number, far: number) => [hero, mid, far][lod]
   function spray(
@@ -143,7 +146,7 @@ export function grow(kind: number, lod: number, seed = 802 + kind) {
   if (kind === 0) {
     s.fit = true
     const stem = (t: number) => new V(1.8 * t * t, 10 * t - 0.3, sin(t * 4) * 0.56)
-    s.tube(q(16, 9, 5), q(24, 12, 5), stem, (t) => 0.33 + 0.43 * (1 - t) ** 6 + 0.19 * t ** 9, 0xc58852)
+    s.tube(q(16, 9, 5), q(24, 12, 5), stem, (t) => 0.33 + 0.43 * (1 - t) ** 6 + 0.19 * t ** 9, 0xc58852, 0, 2, 0.55, 'trunk')
     // The bark bands and croziers below are sculpted ring by ring: leave them as sampled.
     s.fit = false
     if (lod < 2)
@@ -201,7 +204,7 @@ export function grow(kind: number, lod: number, seed = 802 + kind) {
       core,
       // And its top comes to a point under the crown.
       (t) => 0.64 + 1.2 * (1 - t) ** 4 - 0.6 * t ** 5,
-      bark,
+      bark, 0, 2, 0.55, 'trunk',
     )
     for (let i = 0; i < q(10, 8, 5); i++) {
       const a = i * 2.4,
@@ -254,7 +257,7 @@ export function grow(kind: number, lod: number, seed = 802 + kind) {
               .setY(o.y)
               .add(radial(a + 0.5 * sin(t * 6 + j), reach * t, -(o.y + 0.6) * t)),
           (t) => 0.1 + 0.21 * t ** 6 + (neck - 0.1) * (1 - t) ** 7,
-          bark,
+          bark, 0, 2, 0.55, 'root',
         )
       }
       for (let k = 0; k < 4; k++) {

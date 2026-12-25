@@ -1,3 +1,4 @@
+import type { HardParts, HardRole } from '../hardParts'
 import * as T from 'three/webgpu'
 import { rng } from '../noise'
 
@@ -59,7 +60,7 @@ const FLARE_FALL = 1.43
 const ROOT_END = -1.6
 
 // Distances in metres. Each specimen becomes a single indexed instancing source.
-function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
+export function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number, measure?: HardParts) {
   const pick = (hero: number, mid: number, far: number) => [hero, mid, far][tier]
   const random = rng(seed)
   const kindIndex = species.indexOf(kind)
@@ -159,7 +160,9 @@ function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
     join?: (u: number, j: number) => Joint,
     /** How far a vein is hushed at a point of the skin, 0 to 1: beside a limb that grows out of this one. */
     hush?: (p: T.Vector3) => number,
+    role?: HardRole,
   ) {
+    if (role) measure?.record(role, path, t => 1.14 * girthOf(radius, t, upright))
     const skin = barkSkin(path, radius, upright)
     // The ring a root flare leans on, for a trunk with one more ring under its end.
     const flare = rows && rows[0] < 0 ? rows[2] : undefined
@@ -313,7 +316,7 @@ function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
     limb(spine, TRUNK, pick(35, 15, 6), pick(60, 15, 6), true, (t) => ({
       thread: 0.3 + 0.7 * t,
       core: t > 0.02 && t < 0.98 ? 1 : 0,
-    }), tier === 2 ? undefined : [-1, ...ringsBy(pick(59, 14, 6), (t) => 1.5 + Math.max(left(t), right(t)))], undefined, hush)
+    }), tier === 2 ? undefined : [-1, ...ringsBy(pick(59, 14, 6), (t) => 1.5 + Math.max(left(t), right(t)))], undefined, hush, 'trunk')
     if (tier !== 2)
       for (let i = 0; i < 7; i++) {
         limb(
@@ -323,7 +326,7 @@ function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
           pick(7, 4, 3),
           pick(6, 3, 2),
           false,
-          (t) => ({ thread: 0.25 * (1 - t) ** 2 }),
+          (t) => ({ thread: 0.25 * (1 - t) ** 2 }), undefined, undefined, undefined, 'root',
         )
       }
     for (const [i, { random, h, az, arm, girth, sides, slim, lines }] of arms.entries()) {
