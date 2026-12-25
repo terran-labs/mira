@@ -1,5 +1,7 @@
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
+import { validateShaderMesh } from '../lib/shaderScope'
+import { seaSkin } from '../../src/world/creatures/seaFauna/skin'
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
 import { materials, randomStream } from '../../src/world/creatures/worldFauna/sculpt'
 import {
@@ -93,7 +95,7 @@ it.each([
       super.add(...args)
     }
   }
-  const palette = materials(mobile), batch = new SampleSwimmer()
+  const palette = seaSkin(mobile), batch = new SampleSwimmer()
   const coat = { mobile, palette, batch, random: randomStream(1) }
   const spinner = animal === 'Spinner'
   if (spinner) dolphinSkin(coat,dolphinJoints(root))
@@ -120,6 +122,18 @@ it.each([
   for (const mesh of meshes) {
     const g = mesh.geometry
     inspect(g, mesh.name)
+    if (!spinner && mesh.material === palette.fur && mesh.name.includes('near')) {
+      // Skinning asks the device for this limit. The offline builder has no device.
+      const builder = THREE.NodeBuilder.prototype as THREE.NodeBuilder & { getUniformBufferLimit(): number }
+      const limit = vi.spyOn(builder,'getUniformBufferLimit').mockReturnValue(65536)
+      try { expect(validateShaderMesh(mesh)).toEqual([]) } finally { limit.mockRestore() }
+    }
+    if (animal === 'Sand grazer' && mesh.material === palette.fur) {
+      const uv = g.attributes.uv
+      let saddle = false
+      for (let i = 0; i < uv.count; i++) if (uv.getX(i) < -2) saddle = true
+      expect(saddle).toBe(!mesh.name.includes('far'))
+    }
     if (animal === 'Green turtle' && mesh.material === palette.fur) {
       // On a phone a leading scale can still span four pixels at the
       // switch. Both the shell and the flippers must carry their markings.
