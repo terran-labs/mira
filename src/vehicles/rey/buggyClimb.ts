@@ -92,7 +92,7 @@ export class BuggyClimb {
     rotation.slerp(offsetRotation.setFromEuler(turn.set(-.28, -.43, 0, 'YXZ')), swing)
     rotation.slerp(offsetRotation.setFromEuler(turn.set(1.23, -side * .13, 0, 'YXZ')), land)
     target.add(offset.copy(sole).applyQuaternion(rotation))
-    rig.object.localToWorld(target)
+    rig.object.parent!.localToWorld(target)
     const out = left ? plant * (1 - swing) : 0
     pole.set(side * (.12 + .81 * out), .1 * out + .94 * swing, -1 + .66 * out)
       .lerp(offset.set(side * .135, 1, -.2), fold).applyAxisAngle(xAxis, -rig.pelvis.rotation.x)
@@ -121,7 +121,7 @@ export class BuggyClimb {
     target.y += .082 * Math.sin(Math.PI * release)
     target.lerp(front.wrist, drive)
     target.y += .12 * Math.sin(Math.PI * drive)
-    rig.object.localToWorld(target)
+    rig.object.parent!.localToWorld(target)
     pole.set(side * .7, -.32, .98).lerp(offset.set(-side * .24, -1, .05)
       .applyAxisAngle(xAxis, -rig.pelvis.rotation.x - rig.torso.rotation.x), release)
     this.ik.solve(arm.shoulder, arm.elbow, target, pole, arm.wrist.position.length())
