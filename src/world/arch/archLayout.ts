@@ -512,8 +512,8 @@ interface Stage {
   readonly far: number
 }
 /**
- * The order, the same on every world; the first with any site decides, unless all it has looks out at a wall.
- * A sound site a drive away matters more than a poor one close by.
+ * The order, the same on every world; the first with any site decides. A sound site a drive away
+ * matters more than a poor one close by.
  */
 const STAGES: readonly Stage[] = [
   { pass: 0, near: ARCH_NEAR, far: ARCH_WIDE },
@@ -760,7 +760,6 @@ export function archSiteSearch(ground: ArchGround, recipe: string, seed: number,
         for (const [, turnSin] of TURNS) costs.push(placeCost(align, turnSin, dist, tie))
       }
     }
-    const before = best.score
     const order = Uint32Array.from(costs, (_, i) => i).sort((a, b) => costs[a] - costs[b] || a - b)
     const blocked = new Uint8Array(xs.length)
     for (let n = 0; n < order.length; n++) {
@@ -772,9 +771,7 @@ export function archSiteSearch(ground: ArchGround, recipe: string, seed: number,
       if (score < best.score) Object.assign(best, trial)
       if (trial.blocked) blocked[place] = 1
     }
-    if (best.score < before) found = stage
-    // A place near the landing that looks out at a wall is held against the sound ones farther out, which pay for the drive.
-    if (found && !(best.outlook < 0 && stage === STAGES[0])) break
+    if (best.score < Infinity) { found = stage; break }
   }
   if (!found) {
     // No finite ground anywhere in reach (a broken world): stand it ahead of the landing.

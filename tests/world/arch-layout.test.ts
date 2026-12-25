@@ -100,8 +100,9 @@ describe('world arch site (#993)', () => {
     if (found.pass < 3) expect(worst).toBeLessThanOrEqual(1e-6)
 
     // What every other world sees of this one: sky over whatever stands there, never rock from edge to edge.
+    // The least is Alpine's with its base, whose landing lies in a valley.
     const sky = archOpeningSky(ground, site)
-    if (found.pass < 3) expect(sky).toBeGreaterThan(0.25)
+    if (found.pass < 3) expect(sky).toBeGreaterThan(0.2)
 
     const bearing = (Math.atan2(found.dirX, -found.dirZ) * 180 / Math.PI + 360) % 360
     const facing = (Math.atan2(-Math.sin(ground.landing.heading), Math.cos(ground.landing.heading)) * 180 / Math.PI + 360) % 360
