@@ -12,6 +12,9 @@ import * as THREE from 'three/webgpu'
 import { params, worldSeed } from '../../../shared/params'
 import { onSeaSettled, seaLevel, seaLevelSpeed, seaSettled, snapSeaLevel } from '../seaLevel'
 import { nearestImage, wrapCoord, wrapDelta } from '../../../shared/wrap'
+import { meetReply, type MeetGround, type MeetReply } from '../creatures/meet'
+import { dayNow } from '../sky/dayCycle'
+import { sunWhere } from '../sky/sunWhere'
 import { captureFarObjects, effectiveFarObjectCap } from '../../core/captureLimits'
 import { longFrames } from '../../core/longFrames'
 import { buildWaterLevelMapSteps, clearWaterLevelMap, type InlandBounds } from '../weather/waterLevelMap'
@@ -21,6 +24,8 @@ import type { RAPIER } from '../../core/physics'
 import { scenerySpringPhysics, terrainClipmap } from '../../../shared/previewParams'
 import { createClipmap } from './clipmap'
 import { ClipmapField } from './clipmapField'
+import { MORPH_START } from './clipmapGrid'
+import { MICRO_FADE_START } from './clipmapMicro'
 import { curveParam, syncCurveObject, updateCurve } from '../curve'
 import { AlienSkyMesh } from '../sky/AlienSkyMesh'
 import { geographyOf, type GeographyPlace } from '../guide/geography'
@@ -286,6 +291,8 @@ export class ProceduralTerrain implements Terrain {
     this.fauna?.update(this.game.time)
   }
   private fauna?: WorldFaunaHandle
+  /** False where a trunk or a rock fills the disc: what the animals plan round, kept for a visit that starts beside one. */
+  private faunaClear?: (x: number, z: number, radius: number) => boolean
 
   private refreshFauna(): void {
     this.fauna?.dispose()
@@ -305,13 +312,42 @@ export class ProceduralTerrain implements Terrain {
     for (const o of this.lakeFloor?.obstacles() ?? []) {
       rocks.register({ x: o.x, z: o.z, radius: o.radius, clearance: 0, category: 'rock' })
     }
+    this.faunaClear = (x, z, r) => !forest.overlaps(x, z, r) && !rocks.overlaps(x, z, r)
     this.fauna = createWorldFauna({
       data: this.data,
       game: this.game,
       sampler: this.sampler,
       liquidHeightAt: (x, z) => this.liquidHeightAt(x, z),
-      clear: (x, z, r) => !forest.overlaps(x, z, r) && !rocks.overlaps(x, z, r),
+      clear: this.faunaClear,
       lakeHabitat: this.lakeFloor?.habitat(),
+      drawnGround: {
+        heightAt: (x, z) => this.renderHeightAt(x, z),
+        patchAt: (x, z, radius, out) => {
+          const field = this.clip?.field
+          out.morph = 0
+          out.relief = field?.microGain.value ?? 0
+          out.spacing = this.data.cell
+          if (!field) return
+          const eye = field.eye.value
+          const d = Math.max(Math.abs(x - eye.x), Math.abs(z - eye.y))
+          let step = field.finest.value
+          // The relief fades before vertices start moving. A zero spacing
+          // means the patch straddles that transition and must track the eye.
+          const band = field.morphBand.value
+          while (step > 0 && step <= field.maxMorphStep.value) {
+            const fade = step === field.finest.value && field.microGain.value > 0 ? MORPH_START - MICRO_FADE_START : 0
+            const near = (d - radius) / step, far = (d + radius) / step
+            if (far < band.x - fade - 2) break
+            if (near <= band.y + 3) {
+              out.spacing = 0
+              out.morph = smoothstep(band.x - 2, band.x - 1, far) * smoothstep(band.y + 3, band.y + 2, near)
+              return
+            }
+            step *= 2
+          }
+          out.spacing = step
+        },
+      },
     })
     // The animals' own share of opening a world (#1113), in `miraStartup.phases` and as `mira:world animals`.
     recordStartupPhase('world animals', started, `look ${Math.round(this.data.settings.look)}`)
@@ -1993,6 +2029,39 @@ export class ProceduralTerrain implements Terrain {
   spawnPoint(index: number): SpawnPoint {
     const s = spawnPointAt(this.sampler, index)
     return { position: new THREE.Vector3(s.x, s.y, s.z), heading: s.heading }
+  }
+
+  /** A start beside a Yeti or a polar bear, for `?meet=` (creatures/meet.ts). They are met where they are; nothing is moved. */
+  meetStart(animal: string, aspect?: number): MeetReply | undefined {
+    return meetReply(animal, t => this.fauna?.whereabouts?.(animal, t), dayNow(), this.meetGround(), aspect)
+  }
+
+  /** Where one of them is now, by the plan that draws it: for a link's lens that goes with it. */
+  meetWhere(animal: string): { x: number; y: number; z: number } | undefined { return this.fauna?.whereabouts?.(animal, dayNow()) }
+
+  /**
+   * False where anything solid this terrain keeps a list of stands within `r` of the place: what the animals plan round, every
+   * colliding stem at the girth of its collider, and the piers of arches, caves and buildings. A start clear by the animals'
+   * list alone stood inside the flared foot of a Glacial ice tree, and the buggy was thrown out of it (24 December 2026).
+   */
+  meetClear(x: number, z: number, r: number): boolean {
+    if (this.faunaClear?.(x, z, r) === false) return false
+    const size = this.wrapSize
+    const within = (ox: number, oz: number, radius: number) =>
+      Math.hypot(size ? wrapDelta(x, ox, size) : ox - x, size ? wrapDelta(z, oz, size) : oz - z) < r + radius
+    let open = true
+    this.forEachSolidObstacleNear(x, z, r, (ox, oz, radius) => { if (open && within(ox, oz, radius)) open = false })
+    return open && !this.staticObstacles().some(o => !o.airOnly && within(o.x, o.z, o.radius))
+  }
+
+  /** What a link's start asks of this world: its own answers, nothing kept. */
+  private meetGround(): MeetGround {
+    const up = new THREE.Vector3()
+    return {
+      heightAt: (x, z) => this.heightAt(x, z), liquidHeightAt: (x, z) => this.liquidHeightAt(x, z),
+      lavaAt: (x, z) => this.liquidKindAt(x, z) === 'lava', upAt: (x, z) => this.normalAt(x, z, up).y,
+      clear: (x, z, r) => this.meetClear(x, z, r), size: this.wrapSize, sunAt: (x, z) => sunWhere(x, z, this.wrapSize),
+    }
   }
 
   thermalVentSites() { return this.seabed.sites }

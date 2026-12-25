@@ -1,0 +1,832 @@
+/**
+ * Glacial's residents, drawn (#1012): an adorable family of Yeti and the polar bears of the shore.
+ * Who they are and where each one is comes from residents.ts; this file gives each a body
+ * (yeti.ts, polarBear.ts) and decides what its face, arms and posture are doing.
+ *
+ * Cost. Every resident is always drawn at every graphics level, because the family is the same
+ * for everyone in a room and a file with the young missing would be a different scene. A level
+ * decides only how near one must be for its full coat (`fauna.residentNear`), where its plain
+ * distant form begins (`fauna.residentMid`) and how far off it is drawn at all (`fauna.range`).
+ * An animal is switched whole between its three forms, never thinned (batch.ts). All of them share
+ * one coat material and one gloss material, built and warmed under the loading cover.
+ *
+ * What a behaviour is here: a pure function of the place on the round, the member and the room
+ * clock, so every player sees the same Yeti sit down at the same moment. Only where a head turns
+ * and whether an arm waves depend on who is watching, as a deer's glance does.
+ */
+import * as THREE from 'three/webgpu'
+import type { Game } from '../../../core/Game'
+import { qualityBudget, resolvedQualityProfile } from '../../../core/quality'
+import { retire } from '../../../core/retire'
+import { params, worldSeed } from '../../../../shared/params'
+import { bearLook, faunaRange, faunaShield, faunaShieldBounce, residentLinger, residentMid, residentNear, residentsOn, yetiDetail, yetiLockWidth, yetiLook } from '../../../../shared/faunaParams'
+import { nearestImage } from '../../../../shared/wrap'
+import { markStaticCurveTree } from '../../curve'
+import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../../disturbance'
+import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
+import { createYetiCamp } from '../../yetiCamp'
+import { dayNow } from '../../sky/dayCycle'
+import { hourWhere } from '../../sky/hourWhere'
+import { createYetiSpeechCue, yetiSpeechAt, type YetiSpeechCue } from '../../yetiCamp/language/timing'
+import { freezeMatrix } from '../../staticMatrix'
+import { skyAccessLight } from '../../terrain/caves/skyAccessNodes'
+import { isGlacialWorld } from '../../terrain/glacialFlora/glacialPlacement'
+import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
+import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
+import { registerWildlifeSource } from '../../wildlifeRegistry'
+import { followGaze, type Gaze } from '../gaze'
+import type { CreatureMember } from '../plan'
+import { creaturePose, newCreaturePose, type CreatureGround, type CreaturePose } from '../pose'
+import { MEET_BIG, MEET_LATER, planWay, planWhereabouts, type MeetAbout, type Whereabouts } from '../meet'
+import { applyCreatureLegs, applyCreaturePose, trunkHeight, type CreatureRig } from '../rig'
+import {
+  absorbCreatureShieldLaser, absorbCreatureShieldShot, createCreatureShieldState, createShieldBounce, stepCreatureShield,
+  type CreatureShieldState, type ShieldActor,
+} from '../shield'
+import { CreatureShieldVisual } from '../shieldVisual'
+import { FaunaBatch } from '../worldFauna/batch'
+import { joint, materials, randomStream, scenery } from '../worldFauna/sculpt'
+import type { WorldFaunaContext, WorldFaunaHandle, WorldFaunaRecipe } from '../worldFauna'
+import { SEA_LEVEL } from '../../terrain/generate'
+import { waterSeaFrozen } from '../../water/params'
+import { BEAR_FAMILIES, bearSlide } from './bearFamily'
+import { iceOrLand } from './habitat'
+import { bearLookAtRest, polarBear, type BearLook } from './polarBear'
+import { planResidents, Residents, type Resident, type ResidentPlans } from './residents'
+import { yeti, yetiLookAtRest, type Yeti, type YetiLook } from './yeti'
+import { carryPose, ride } from './yetiCarry'
+import { coatSlots, yetiCoats } from './yetiCoats'
+import { campHands, foldKnees, restHands } from './yetiHands'
+import { atFire, cueFor, newYetiCue, type YetiContext } from './yetiLife'
+import { YETI_FAMILY, YETI_RIDER, type YetiAge } from './yetiSpecies'
+
+/** How far off a resident is drawn, metres, before the quality level's scale. They are large and pale on a pale world. */
+const DRAWN = 230, DRAWN_MOBILE = 150
+/** A parked vehicle this near earns a wave, after this many seconds. */
+const WAVE_NEAR = 34, WAVE_AFTER = 4
+const YETI_BUFFER = 6.5, BEAR_BUFFER = 7
+/** The hour a link to the Yetis opens at: the whole family sits at its fire from 17:00 by the sun at its home (yetiRound.ts), and it is still day. */
+const YETI_HOUR = 17.1
+
+interface Body {
+  one?: Resident
+  name: string
+  root: THREE.Group
+  rig: CreatureRig
+  pose: CreaturePose
+  member: CreatureMember
+  shade: THREE.Mesh
+  phase: number
+  home: number
+  shieldState: CreatureShieldState
+  shieldVisual?: CreatureShieldVisual
+  lastPulse?: number
+  shield: { offsetX: number; offsetY: number; rx: number; ry: number; rz: number; radius: number }
+  /** Share of the greeting carried from the previous frame. */
+  warmth: number
+  tiltWeight: number
+  campWeight?: number
+  yeti?: Yeti & { look: YetiLook; age: YetiAge | 'baby'; carries: boolean }
+  bear?: ReturnType<typeof polarBear> & { look: BearLook & { gazeAt?: number }; kind: string; slideAt: (time: number) => number }
+}
+
+export interface GlacialResidentsHandle extends WorldFaunaHandle {
+  /** The plans and every resident's live pose, for tools, the lab and tests. */
+  residents: Residents
+  plans: ResidentPlans
+  readonly group: THREE.Group
+  readonly shownSeconds: number
+  /** The same turn and vowel that the visible family is acting out. */
+  readonly speech?: Readonly<YetiSpeechCue>
+  /** Write the visible mouth in the same world image as the resident. */
+  mouth(index: number, out: THREE.Vector3): boolean
+  /** Triangles in the near, middle and far forms of every resident together. */
+  triangles: readonly number[]
+}
+
+const smooth = THREE.MathUtils.smoothstep
+
+// A soft patch of shade that travels under a resident: thin legs and pale fur lose the shadow map.
+function shadeGeometry() {
+  const points: number[] = [], colors: number[] = [], indices: number[] = []
+  const rings = 4, segments = 16
+  for (let i = 0; i <= rings; i++) {
+    const r = i / rings
+    for (let j = 0; j < segments; j++) {
+      const a = j * Math.PI * 2 / segments
+      points.push(r * Math.cos(a), 0, r * Math.sin(a))
+      // Snow shade is blue and plain to see. At a third of this the first frames showed animals floating.
+      colors.push(.05, .1, .2, .58 * (1 - r * r) ** 1.5)
+      if (i) {
+        const n = segments * i + j, next = segments * i + (j + 1) % segments
+        indices.push(n - segments, next, n, next, n - segments, next - segments)
+      }
+    }
+  }
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3))
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 4))
+  geometry.setIndex(indices)
+  return geometry
+}
+
+/**
+ * Lay a shade patch on the ground under an animal. The patch hangs from the animal's root, which
+ * stands upright, so on a slope a flat patch is half buried uphill and in the air downhill.
+ */
+function layShade(patch: THREE.Mesh, pose: CreaturePose, ground: CreatureGround): void {
+  const d = .7, { x, z, hx, hz } = pose
+  const ahead = ground(x + hx * d, z + hz * d) - ground(x - hx * d, z - hz * d)
+  // The animal's right is (-hz, hx).
+  const right = ground(x - hz * d, z + hx * d) - ground(x + hz * d, z - hx * d)
+  patch.rotation.set(Math.atan2(-right, 2 * d), 0, Math.atan2(ahead, 2 * d))
+}
+
+export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidentsHandle {
+  const { game, sampler, data } = ctx, { scene, camera } = game as Game
+  const wrapSize = data.size > 0 && Number.isFinite(data.size) ? data.size : 0
+  const profile = resolvedQualityProfile()
+  const mobile = profile === 'mobile'
+  const seed = worldSeed.value
+  const land = (x: number, z: number) => sampler.heightAt(x, z)
+  const plans = planResidents(data, sampler, residentLinger.value, ctx.clear)
+  const residents = new Residents(plans, sampler, wrapSize)
+  const gathering = plans.gathering
+  const exchange = gathering ? createYetiSpeechCue() : undefined
+  const context: YetiContext = { gathering, hour: 0, settled: 0 }
+  const group = joint(scene, 'Glacial residents')
+  freezeMatrix(group)
+  const palette = materials(mobile, true)
+  const batch = new FaunaBatch()
+  const coat = { mobile, palette, batch, random: randomStream(seed ^ 0x1012a) }
+  const poses = randomStream(seed ^ 0x1012b)
+  const shade = shadeGeometry()
+  const shadeMaterial = scenery(new THREE.MeshBasicNodeMaterial({
+    vertexColors: true, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2,
+  }), mobile)
+  const homes = [plans.yeti, ...plans.bears].map(home => home ? { x: home.x, z: home.z, radius: home.spec.home.radius } : undefined)
+  const bodies: Body[] = []
+  const body = (name: string, member: CreatureMember, home: number, width: number, length: number): Body => {
+    const root = joint(group, name)
+    root.scale.setScalar(member.spec.scale)
+    const patch = new THREE.Mesh(shade, shadeMaterial)
+    patch.name = `${name} shade`
+    patch.position.y = .05
+    patch.scale.set(length, 1, width)
+    root.add(patch)
+    registerAcrossWater(patch, 'above')
+    const made: Body = {
+      name, root, member, home, warmth: 0, tiltWeight: 0, shade: patch, phase: poses() * 36, pose: newCreaturePose(member.spec.species.legs.length),
+      rig: undefined as unknown as CreatureRig, shieldState: createCreatureShieldState(),
+      shield: { offsetX: 0, offsetY: 1.2 * member.spec.scale, rx: 1, ry: 1.4, rz: 1, radius: 1 },
+    }
+    bodies.push(made)
+    return made
+  }
+  const yetiVariant = yetiLook.value, bearVariant = bearLook.value
+  // The Yeti wears long hair at the budget the setting names. The bears keep their short coat, built lean.
+  const shaggy = { ...coat, detail: yetiDetail.value, lockWidth: yetiLockWidth.value }
+  for (const one of residents.yeti) {
+    const info = YETI_FAMILY[one.index], made = body(info.name, one.member, 0, .62, .5)
+    made.one = one
+    const built = yeti({ ...shaggy, carries: info.carries, random: randomStream(seed ^ info.salt) }, made.root, info.age, yetiVariant, one.member.spec.species.legs, trunkHeight(one.member))
+    made.rig = built.rig
+    const look = yetiLookAtRest()
+    if (gathering) look.cue = newYetiCue()
+    made.yeti = { ...built, look, age: info.age, carries: Boolean(info.carries) }
+  }
+  // The smallest rides. It has a body and a pose of its own, and no round: it goes where its carrier does.
+  const carrier = bodies.find(b => b.yeti?.carries)
+  const fullCoats = yetiCoats(bodies, carrier)
+  let rider: Body | undefined
+  if (carrier) {
+    const member: CreatureMember = { spec: { species: YETI_RIDER.species, scale: YETI_RIDER.scale, lag: 0, side: 0 }, legs: [], x: 0, z: 0, hx: 1, hz: 0, seed: YETI_RIDER.salt }
+    rider = body(YETI_RIDER.name, member, 0, .62, .5)
+    const built = yeti({ ...shaggy, random: randomStream(seed ^ YETI_RIDER.salt) }, rider.root, 'baby', yetiVariant, member.spec.species.legs, trunkHeight(member))
+    rider.rig = built.rig
+    rider.yeti = { ...built, look: yetiLookAtRest(), age: 'baby', carries: false }
+  }
+  for (const one of residents.bears) {
+    const info = BEAR_FAMILIES[one.group][one.index], made = body(info.name, one.member, 1 + one.group, .7, 1.25)
+    made.one = one
+    // A patch five centimetres above the ice tints the whole far heel blue.
+    // Keep the shade under the cream fur, at the level of the black pads.
+    made.shade.position.y = .01
+    const built = polarBear({ ...coat, random: randomStream(seed ^ info.salt) }, made.root, info.kind, bearVariant, one.member.spec.species.legs, trunkHeight(one.member))
+    made.rig = built.rig
+    const solidIce = (x: number, z: number) => land(x, z) < SEA_LEVEL && ctx.liquidHeightAt(x, z) === -Infinity
+    const slideAt = bearSlide(one.plan.groups[one.group], one.index, one.ground, solidIce)
+    made.bear = { ...built, kind: info.kind, look: bearLookAtRest(), slideAt }
+  }
+  // The hole each bear group fishes at: still dark water in a ring of slush, smaller than a wheel.
+  const holeMaterial = scenery(new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: .18, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 }), mobile)
+  const holes: THREE.Mesh[] = []
+  for (const [g, hole] of plans.holes.entries()) {
+    if (!hole) continue
+    const mesh = new THREE.Mesh(holeGeometry(randomStream(seed ^ (0x401e + g))), holeMaterial)
+    mesh.name = 'Fishing hole'
+    mesh.position.set(hole.x, iceOrLand(land(hole.x, hole.z)) + .015, hole.z)
+    mesh.userData.home = 1 + g
+    group.add(mesh)
+    registerAcrossWater(mesh, 'above')
+    holes.push(mesh)
+  }
+  batch.build(group, palette.fur, palette.polished, !mobile)
+
+  // Shields, as every protected animal has (creatures/shield.ts): one pooled visual, warmed under cover.
+  const shieldPool: CreatureShieldVisual[] = [new CreatureShieldVisual(scene)]
+  shieldPool[0].resetForPool()
+  let disposed = false, shieldWarmPending = false
+  const acquireShield = () => { const pooled = shieldPool.pop(); if (pooled) { pooled.activateFromPool(); return pooled } return new CreatureShieldVisual(scene) }
+  const releaseShield = (visual: CreatureShieldVisual) => { if (shieldPool.length < 2) { visual.resetForPool(); shieldPool.push(visual) } else visual.dispose() }
+  const hideShield = (b: Body) => { if (b.shieldVisual) { releaseShield(b.shieldVisual); b.shieldVisual = undefined } }
+  const shieldActor: ShieldActor = { x: 0, y: 0, z: 0, radius: 1, naturalEscape: false }
+  const bounce = createShieldBounce()
+  const cooldowns = new Map<number, number>()
+  const placeShield = (b: Body) => {
+    const p = b.pose, cy = Math.cos(p.yaw), sy = Math.sin(p.yaw)
+    shieldActor.x = p.x + b.shield.offsetX * cy
+    shieldActor.y = p.y + b.shield.offsetY
+    shieldActor.z = p.z - b.shield.offsetX * sy
+    shieldActor.radius = b.shield.radius
+  }
+  const fallbackSpeed = (id: number) => residents.speedOf(id)
+
+  const warmMeshes = function* (): Iterable<THREE.Mesh> {
+    if (disposed) return
+    yield* batch.warmMeshes(camera)
+    if (carrier?.yeti?.pack) yield* carrier.yeti.pack.meshes
+    if (bodies.length) yield bodies[0].shade
+    yield* holes
+    const warm = shieldPool[0]
+    if (warm) { warm.prepareForWarm(camera); shieldWarmPending = true; yield warm.mesh }
+  }
+  const warmUp = { precompileMeshes: warmMeshes, precompileQualityMeshes: warmMeshes, dispose() {} }
+  const warming = typeof (game as Game).add === 'function'
+  if (warming) (game as Game).add(warmUp, 'Glacial residents warm-up')
+  markStaticCurveTree(group)
+
+  const unhear = onDisturbance((x, y, z, radius, _source, kind) => {
+    if (disposed || kind !== DISTURBANCE_LASER || game.isPaused || !(faunaShield.value > 0)) return
+    for (const b of bodies) {
+      if (!b.root.visible) continue
+      placeShield(b)
+      absorbCreatureShieldLaser(b.shieldState, shieldActor, x, y, z, radius, last, wrapSize)
+    }
+  })
+  let shotDt = 1 / 60, shotNow = 0
+  const scanShot = (x: number, y: number, z: number, vx: number, vy: number, vz: number) => {
+    for (const b of bodies) {
+      if (!b.root.visible) continue
+      placeShield(b)
+      absorbCreatureShieldShot(b.shieldState, shieldActor, x, y, z, vx, vy, vz, shotDt, shotNow, wrapSize)
+    }
+  }
+
+  const stormy = params.get('weather.storminess')
+  const self: WorldPerson = { id: 0, x: 0, y: 0, z: 0 }, alone = [self]
+  const previous = camera.position.clone()
+  const offset = homes.map(() => ({ x: 0, z: 0, near: false }))
+  let shown = Number.NaN, last = 0, selfReady = false, waver = -1, waveSince = 0
+  /** How far down from the woven seat the smallest is, 0 riding to 1 on the snow. */
+  let down = 0
+
+  /** Whom a resident looks at: the nearest slow or parked person in `reach`, and how warmly, 0 to 1. */
+  const guestOf = (b: Body, people: readonly WorldPerson[], reach: number, out: { x: number; z: number; id: number }) => {
+    let best = reach
+    for (const person of people) {
+      if (!Number.isFinite(person.x + person.z) || residents.speedOf(person.id) > 3.2) continue
+      const x = wrapSize ? nearestImage(person.x, b.pose.x, wrapSize) : person.x, z = wrapSize ? nearestImage(person.z, b.pose.z, wrapSize) : person.z
+      const d = Math.hypot(x - b.pose.x, z - b.pose.z)
+      if (d > 2.5 && d < best) { best = d; out.x = x; out.z = z; out.id = person.id }
+    }
+    return best < reach ? smooth(reach - best, 0, reach * .6) : 0
+  }
+  const guest = { x: 0, z: 0, id: 0 }
+
+  // Eligibility changes in a single frame when a driver brakes or a resident
+  // starts walking. Let the body take one stride to lift or lower its head.
+  // Only the weight lingers. The shared guest coordinates belong to this frame.
+  const greet = (b: Body, target: number, dt: number) => {
+    const walk = b.member.spec.species.walk
+    const step = dt * walk.speed / walk.stride
+    b.warmth += THREE.MathUtils.clamp(target - b.warmth, -step, step)
+    return b.warmth
+  }
+  const turnTo = (b: Body, x: number, z: number) => {
+    if (wrapSize) {
+      x = nearestImage(x, b.pose.x, wrapSize)
+      z = nearestImage(z, b.pose.z, wrapSize)
+    }
+    return Math.atan2(-(z - b.pose.z), x - b.pose.x) - b.pose.yaw
+  }
+
+  // Choose the visitor before easing. Advancing twice in one frame would make a visiting
+  // cub follow two targets and turn twice as fast. Frozen redraws have no elapsed time.
+  const attend = (look: { turn: number; gaze?: Gaze; gazeAt?: number }, target: number, limit: number) => {
+    const elapsed = look.gazeAt === undefined ? 0 : shown - look.gazeAt
+    look.gaze = followGaze(look.gaze, target, limit, elapsed < 0 ? Infinity : elapsed)
+    look.gazeAt = shown
+    look.turn = look.gaze.head
+  }
+
+  function driveYeti(b: Body, t: number, people: readonly WorldPerson[], now: number, huddle: number, dt: number) {
+    const one = b.one!, y = b.yeti!, pose = b.pose, look = y.look, age = y.age
+    const seated = !pose.moving && atFire(gathering, one.index, pose.x, pose.z)
+    const at = Math.max(pose.graze, pose.look, pose.rest, pose.drink)
+    const bit = (one.member.seed >>> 3) & 1
+    // What it does at a place. The old ones sit whenever the family stops. Grown ones sit to rest
+    // and some of them wherever the others forage. The young never sit unless everybody is resting.
+    let sit = age === 'elder' ? Math.max(pose.rest, pose.graze, bit ? pose.look : 0)
+      : age === 'adult' ? Math.max(pose.rest, bit ? pose.graze : 0)
+        : pose.rest
+    let play = age === 'young' ? Math.max(pose.graze, pose.look) : age === 'adolescent' ? .6 * pose.graze : 0
+    // When the weather closes in everyone settles together, heads down, wherever they have stopped.
+    sit = Math.max(sit, huddle * at)
+    play *= 1 - huddle
+    const cruise = one.member.spec.species.walk.speed * one.member.spec.scale
+    // A car on the camp approach can watch the lesson. Come closer and
+    // the teacher and child give the visitor their full attention.
+    const target = pose.moving ? 0 : guestOf(b, people, seated ? 8 : 40, guest)
+    const warmth = greet(b, target, dt)
+    let alert = Math.max(.6 * pose.look * (1 - sit), warmth * (1 - .5 * huddle)), turn = target > .02 ? turnTo(b, guest.x, guest.z) : 0, tilt = 0, wave = 0
+    let tiltAtVisitor = false
+    if (one.visiting >= 0 && one.trip) {
+      const person = people.find(p => p.id === one.visitor)
+      if (person) turn = turnTo(b, person.x, person.z)
+      alert = Math.max(alert, one.visiting); tilt = one.play * Math.sin(t * .9); play = Math.max(play * (1 - one.visiting), .5 * one.play)
+    } else if (target > .3 && !pose.moving) {
+      // A grown one, the nearest to a vehicle that has stopped a while, raises an arm to it.
+      // The young tip their heads at it instead.
+      const parked = residents.parkedFor(guest.id, now) > WAVE_AFTER && Math.hypot(guest.x - pose.x, guest.z - pose.z) < WAVE_NEAR
+      if (age === 'young' || age === 'adolescent') tiltAtVisitor = parked
+      else if (parked && dt > 0 && waver < 0 && now > waveSince + 14) { waver = bodies.indexOf(b); waveSince = now }
+    }
+    // A driver can start or stop in one frame. Let the youngster finish
+    // the tilt on the same slow rhythm as it began.
+    b.tiltWeight += THREE.MathUtils.clamp(Number(tiltAtVisitor) - b.tiltWeight, -dt, dt)
+    tilt += b.tiltWeight * (1 - one.play) * .8 * Math.sin(t * .55 + b.phase)
+    if (waver === bodies.indexOf(b)) {
+      const into = now - waveSince
+      wave = smooth(into, 0, 1.2) * (1 - smooth(into, 5, 6.4))
+      // The first step starts at rest. Let the pose lower the hand as pace rises.
+      if (into > 6.4) waver = -1
+    }
+    look.alert = alert; look.tilt = tilt; look.wave = wave
+    look.pace = Math.min(1, pose.speed / cruise); look.stride = pose.stride
+    look.sit = sit; look.play = play; look.huddle = huddle * at
+    // A child that gets up to make room still sits in the first frames of its walk. Take up the pat, or
+    // leave it, only while the sit is too shallow for `restHands` to place a palm, or the hand snaps to the snow.
+    if (look.pat === undefined || sit <= .45) look.pat = age === 'young' && !seated
+    if (y.carries) {
+      down = carryPose(look, pose, Boolean(one.trip))
+      one.free = down === 0
+      look.huddle *= smooth(down, .94, 1)
+    }
+    if (look.cue) {
+      context.carrying = y.carries && down < 1
+      const ready = y.carries ? 8 : 1.6
+      // A detour can be booked while both hands are still at the fire.
+      // Ease the whole gesture from its current weight, including the lean
+      // and gaze, so a change of plan also works halfway through the rise.
+      const settled = seated && !one.trip && one.visiting < 0 ? smooth(Math.min(pose.since, pose.until), ready, ready + 2.8)
+        * (1 - look.wave) * (1 - warmth) * (1 - look.huddle) : 0
+      const weight = b.campWeight ?? settled
+      const step = dt / .75
+      b.campWeight = weight + THREE.MathUtils.clamp(settled - weight, -step, step)
+      context.settled = b.campWeight
+      const cue = cueFor(one.index, shown, look.cue, context)
+      if (cue.sit > 0) {
+        look.sit = Math.max(look.sit, cue.sit)
+        turn = turn * warmth - cue.turn
+        look.alert = Math.max(look.alert, cue.sit)
+      }
+    }
+    attend(look, turn, .7)
+    y.posture(pose, one.member, look, one.ground)
+    b.shade.position.y = .05 + (one.ground(pose.x, pose.z) - pose.y) / one.member.spec.scale
+    applyCreaturePose(b.rig, one.member, pose)
+    y.animate(t, look)
+    applyCreatureLegs(b.rig, one.member, pose)
+    foldKnees(y.bones, one.member.spec.species.legs, look.sit)
+    restHands(y.bones, look, pose, t, one.ground)
+    if (look.cue) campHands(y.bones, look.cue)
+  }
+
+  const glancePose = newCreaturePose(4)
+  const approach = (value: number, target: number, step: number) => THREE.MathUtils.clamp(target, value - step, value + step)
+  function driveBear(b: Body, t: number, people: readonly WorldPerson[], previousTime = Number.NaN) {
+    const one = b.one!, bear = b.bear!, pose = b.pose, look = bear.look, cub = bear.kind === 'cub'
+    const hole = plans.holes[one.group]
+    // At the place furthest out on the ice the grown bear fishes, flat at the hole, and the cubs play.
+    const stop = hole && plans.bearPlan.groups[one.group].stops[hole.stop]
+    const fishing = stop && !pose.moving && Math.hypot(pose.x - stop.x, pose.z - stop.z) < 9 ? Math.max(pose.graze, pose.look, pose.rest, pose.drink) : 0
+    const bit = (one.member.seed >>> 3) & 1
+    const target = pose.moving ? 0 : guestOf(b, people, 32, guest)
+    // A step aside can interrupt any part of a stop, including a roll or a fishing dip.
+    // Only blend consecutive poses. The shield fit, a clock seek and a bear coming
+    // back into view all need the current pose immediately. A paused redraw holds it.
+    const walk = one.member.spec.species.walk
+    const elapsed = look.gazeAt === previousTime ? shown - previousTime : Infinity
+    const step = elapsed >= 0 && elapsed <= .6 ? elapsed * walk.speed / walk.stride : 1
+    b.warmth = approach(b.warmth, target, step)
+    const warmth = b.warmth
+    const fish = cub ? 0 : fishing
+    const copy = cub && one.index === 2 ? smooth(pose.since, 2, 3.6) * smooth(pose.until, 1, 3) * pose.graze : 0
+    const play = cub ? Math.max(pose.graze * (1 - copy), fishing, one.play) : 0
+    const delay = (one.member.seed & 7) * .23, since = pose.since - delay
+    const pause = smooth(since, 3, 4.6) * (1 - smooth(since, 8, 10)) * smooth(pose.until, 1, 3)
+    const inspect = bear.kind === 'lone' ? pause * (1 - fishing) * (1 - warmth) : 0
+    const free = (1 - fishing) * (1 - inspect)
+    // Smell the snow before settling into it. The straggler copies the first part a little late.
+    const settle = smooth(pose.since, 4, 6)
+    const sit = free * (cub ? pose.look : Math.max(pose.look, bit ? 0 : pose.graze * settle))
+    const roll = free * (cub || !bit ? 0 : pose.graze * settle * smooth(Math.sin(t * .11 + b.phase), .2, .7))
+    const feed = free * (cub ? copy : pose.graze * (1 - roll) * (1 - sit))
+    look.slide = pose.moving && !one.trip && waterSeaFrozen.value ? bear.slideAt(shown) : 0
+    let alert = Math.max(one.visiting, warmth * (1 - fish) * (1 - roll))
+    let turn = target > .02 ? turnTo(b, guest.x, guest.z) : 0
+    if (one.visiting >= 0) { const person = people.find(p => p.id === one.visitor); if (person) turn = turnTo(b, person.x, person.z) }
+    if (bear.kind === 'mother' && pause > 0 && !one.trip && !fishing) {
+      // Keep her head up when she turns from the straggler to the driver.
+      alert = Math.max(alert, pause)
+      const cub = target <= .02 && residents.bears.find(other => other.group === one.group && other.index === 2)
+      if (cub) {
+        // The mother is advanced first. Sample her straggler at this same room time.
+        creaturePose(cub.plan, cub.group, cub.index, shown, cub.ground, glancePose)
+        turn = turnTo(b, glancePose.x, glancePose.z)
+      }
+    }
+    look.fish = approach(look.fish, fish, step)
+    look.play = approach(look.play, play, step)
+    look.inspect = approach(look.inspect ?? 0, inspect, step)
+    look.sit = approach(look.sit, sit, step)
+    look.roll = approach(look.roll, roll, step)
+    look.rest = approach(look.rest, free * pose.rest, step)
+    look.feed = approach(look.feed, feed, step)
+    look.alert = approach(look.alert, alert, step)
+    attend(look, turn, 2.1)
+    const cruise = walk.speed * one.member.spec.scale
+    look.pace = Math.min(1, pose.speed / cruise); look.stride = pose.stride
+    bear.posture(pose, one.member, look, t, one.ground, hole)
+    applyCreaturePose(b.rig, one.member, pose)
+    bear.animate(t, look)
+    applyCreatureLegs(b.rig, one.member, pose)
+    bear.paws(pose, one.member)
+  }
+
+  /** The smallest: in the woven pack while the family walks, set down beside it at each place. */
+  function driveRider(t: number, people: readonly WorldPerson[], dt: number) {
+    if (!rider || !carrier?.one) return
+    const y = rider.yeti!
+    // Let the baby notice a parked visitor even while the adult watches the path.
+    const target = guestOf(carrier, people, 40, guest)
+    const warmth = greet(rider, target, dt)
+    const turn = target > .02 ? turnTo(carrier, guest.x, guest.z) : .56 * Math.sin(t * .4)
+    attend(y.look, turn, .82)
+    ride(carrier.yeti!, carrier.pose, y, rider.member, rider.pose, y.look, down, land, t, warmth)
+  }
+
+  function update(seconds: number) {
+    if (disposed || !Number.isFinite(seconds)) return
+    const eye = camera.position
+    if (!Number.isFinite(eye.x + eye.y + eye.z)) return
+    if (shieldWarmPending) { shieldWarmPending = false; for (const pooled of shieldPool) pooled.resetForPool() }
+    const initialized = Number.isFinite(shown), rawDt = seconds - last, paused = Boolean(game.isPaused)
+    // Paused and while an Ultra Shot redraws, everyone holds exactly the pose they had (#796).
+    const frozen = initialized && (paused || !(rawDt > 0))
+    const dt = frozen ? 0 : rawDt, now = frozen ? last : seconds
+    if (!frozen) { last = seconds; previous.copy(eye) }
+    const reach = faunaRange.value
+    const drawn = (mobile ? DRAWN_MOBILE : DRAWN) * reach
+    group.visible = residentsOn.value > 0 && reach > 0
+    let anyNear = false
+    for (const [h, home] of homes.entries()) {
+      const o = offset[h]
+      if (!home) { o.near = false; continue }
+      // The world wraps: draw each home's residents on the copy of it nearest the eye.
+      o.x = wrapSize ? nearestImage(home.x, eye.x, wrapSize) - home.x : 0
+      o.z = wrapSize ? nearestImage(home.z, eye.z, wrapSize) - home.z : 0
+      o.near = group.visible && Math.hypot(home.x + o.x - eye.x, home.z + o.z - eye.z) < drawn + home.radius + 12
+      anyNear ||= o.near
+    }
+    for (const hole of holes) hole.visible = offset[hole.userData.home as number].near
+    // The clock goes on with nobody near: whoever pauses and flies up sees them where they are now.
+    let previousTime = shown
+    if (!frozen) {
+      const room = dayNow()
+      if (!initialized || !(Math.abs(room - shown) < 20) || !(dt > 0 && dt < .6)) {
+        previousTime = Number.NaN
+        shown = room
+      } else shown += dt * (1 + Math.max(-.5, Math.min(.5, (room - shown - dt) * .5)))
+    }
+    if (!anyNear) {
+      context.speech = undefined
+      if (!frozen) for (const b of bodies) { b.root.visible = false; hideShield(b) }
+      else for (const b of bodies) b.root.visible = false
+      batch.sync()
+      return
+    }
+    // The shade's blue is painted, not lit. As bright as by day it would glow on the night's snow.
+    shadeMaterial.color.setScalar(1 - .95 * skyAccessLight.night)
+    let people = worldPeople()
+    if (!people.length) {
+      if (!frozen || !selfReady) { self.x = eye.x; self.y = eye.y; self.z = eye.z; selfReady = true }
+      people = alone
+    }
+    let vehicles = worldVehicles()
+    if (!vehicles.length) vehicles = people
+    if (!frozen) {
+      residents.watch(vehicles, now, dt)
+      if (cooldowns.size > 32) for (const [id, at] of cooldowns) if (now - at > 10) cooldowns.delete(id)
+      if (dt > 0 && faunaShield.value > 0) { shotDt = dt; shotNow = now; forEachActiveShot(scanShot) }
+    }
+    const storm = typeof stormy?.value === 'number' ? stormy.value : 0
+    const huddle = smooth(storm, .55, .8)
+    const near2 = residentNear.value ** 2, mid2 = residentMid.value ** 2
+    const t = shown % 3600
+    if (!frozen && offset[0].near) plans.syncCamp?.()
+    if (offset[0].near && gathering && exchange && plans.yeti) {
+      context.hour = hourWhere(plans.yeti.x, data.size, shown)
+      context.speech = yetiSpeechAt(gathering.seed, shown + gathering.phase, exchange)
+    } else context.speech = undefined
+    if (offset[0].near) for (const b of bodies) {
+      if (!b.yeti || !b.one) continue
+      b.pose = b.one.pose
+      residents.advance(b.one, shown, now, people, vehicles, frozen)
+    }
+    const selected = offset[0].near ? fullCoats(camera, offset[0], near2, coatSlots(profile, qualityBudget(profile))) : undefined
+    for (const b of bodies) {
+      const o = offset[b.home], one = b.one
+      if (!one || !o.near) { if (one) { b.root.visible = false; if (!frozen) hideShield(b) } continue }
+      b.pose = one.pose
+      if (!b.yeti) residents.advance(one, shown, now, people, vehicles, frozen)
+      const pose = one.pose
+      const distance = (pose.x + o.x - eye.x) ** 2 + (pose.y - eye.y) ** 2 + (pose.z + o.z - eye.z) ** 2
+      b.root.visible = distance < drawn * drawn
+      b.root.userData.level = distance > mid2 ? 2 : distance > near2 ? 1 : 0
+      if (b.yeti && b.root.userData.level === 0 && !selected?.includes(b)) b.root.userData.level = 1
+      if (!b.root.visible) { if (!frozen) hideShield(b); continue }
+      if (b.yeti) driveYeti(b, t + b.phase, people, now, huddle, dt)
+      else driveBear(b, t + b.phase, people, previousTime)
+      b.root.position.x += o.x; b.root.position.z += o.z
+      b.shade.visible = b.root.userData.level < 2
+      if (b.shade.visible) layShade(b.shade, pose, one.ground)
+      if (!paused) syncShield(b, o, dt, now, vehicles, mobile || distance > 60 * 60)
+    }
+    if (rider && carrier) {
+      rider.root.visible = carrier.root.visible
+      rider.root.userData.level = carrier.root.userData.level
+      if (rider.root.visible) {
+        driveRider(t, people, dt)
+        rider.root.position.x += offset[0].x; rider.root.position.z += offset[0].z
+        rider.shade.visible = down > .83 && rider.root.userData.level < 2
+        if (rider.shade.visible) layShade(rider.shade, rider.pose, land)
+        // Protect the baby independently as soon as it leaves the pack.
+        if (!paused && down > .24) syncShield(rider, offset[0], dt, now, vehicles, true)
+        else hideShield(rider)
+      } else hideShield(rider)
+    }
+    batch.sync()
+  }
+
+  function syncShield(b: Body, o: { x: number; z: number }, dt: number, now: number, vehicles: readonly WorldPerson[], cheap: boolean) {
+    if (!(faunaShield.value > 0)) { hideShield(b); return }
+    placeShield(b)
+    if (stepCreatureShield(b.shieldState, shieldActor, vehicles, now, faunaShieldBounce.value, bounce, fallbackSpeed, cooldowns, wrapSize)) {
+      deflectVehicle(bounce.vehicleId, bounce.vx, bounce.vy, bounce.vz, bounce.wx, bounce.wy, bounce.wz)
+    }
+    const pulsed = b.shieldState.pulseSeq > (b.lastPulse ?? 0)
+    if (!pulsed && !b.shieldVisual) return
+    if (pulsed) b.lastPulse = b.shieldState.pulseSeq
+    const visual = b.shieldVisual ??= acquireShield()
+    visual.update(dt, now, b.shieldState, shieldActor.x + o.x, shieldActor.y, shieldActor.z + o.z, b.shield.rx, b.shield.ry, b.shield.rz, b.pose.yaw, cheap)
+    if (!visual.mesh.visible) { releaseShield(visual); b.shieldVisual = undefined }
+  }
+
+  // Minimap marks for the large wildlife (#799): the family clusters into one Yeti mark, each bear group into one bear.
+  const mark: WildlifeMark = { x: 0, z: 0, heading: 0, kind: 'yeti', groupId: 60 }
+  const scratch = newCreaturePose(4)
+  const flat = () => 0
+  // Four feet in the scratch pose are enough for anybody: a Yeti fills the first two.
+  const whereabouts = (one: Resident, live: boolean, t: number, ground: (x: number, z: number) => number) => {
+    if (live) return one.pose
+    creaturePose(one.plan, one.group, one.index, t, ground, scratch)
+    return scratch
+  }
+  const unregisterMarks = registerWildlifeMarkSource(emit => {
+    if (!(residentsOn.value > 0)) return
+    const t = Number.isFinite(shown) ? shown : dayNow()
+    for (const b of bodies) {
+      if (!b.one) continue
+      const p = whereabouts(b.one, b.root.visible, t, flat)
+      mark.x = p.x; mark.z = p.z; mark.heading = p.yaw
+      mark.kind = b.yeti ? 'yeti' : 'bear'; mark.groupId = b.yeti ? 60 : 70 + b.one.group
+      emit(mark)
+    }
+  })
+  // Everyone is in the neutral wildlife registry (#795), so bots keep a respectful distance and the
+  // field guide (#885) finds a page for each by its id.
+  const unregisterWildlife = registerWildlifeSource((visit, refX, refZ, queryRadius, wrap) => {
+    if (!(residentsOn.value > 0) || !(faunaRange.value > 0)) return
+    const bounded = refX != null && refZ != null && queryRadius != null
+    const t = Number.isFinite(shown) ? shown : dayNow()
+    for (const b of bodies) {
+      const one = b.one
+      if (!one) continue
+      const home = homes[b.home]!
+      if (bounded) {
+        const hx = wrap ? nearestImage(home.x, refX, wrap) : home.x, hz = wrap ? nearestImage(home.z, refZ, wrap) : home.z
+        if ((hx - refX) ** 2 + (hz - refZ) ** 2 > (queryRadius + home.radius + 16) ** 2) continue
+      }
+      const p = whereabouts(one, b.root.visible, t, one.ground)
+      const buffer = b.yeti ? YETI_BUFFER : BEAR_BUFFER
+      if (bounded) {
+        const wx = wrap ? nearestImage(p.x, refX, wrap) : p.x, wz = wrap ? nearestImage(p.z, refZ, wrap) : p.z
+        if ((wx - refX) ** 2 + (wz - refZ) ** 2 > (queryRadius + buffer) ** 2) continue
+      }
+      visit(p.x, p.y, p.z, b.shield.radius, buffer, b.yeti ? 'glacial-yeti' : 'glacial-polar-bear', b.yeti ? 'a Yeti family' : 'polar bears', !one.trip)
+    }
+  })
+
+  function dispose() {
+    if (disposed) return
+    disposed = true
+    unregisterMarks(); unregisterWildlife(); unhear()
+    group.removeFromParent()
+    if (warming) (game as Game).remove(warmUp)
+    carrier?.yeti?.pack?.dispose()
+    batch.dispose()
+    for (const b of bodies) { unregisterAcrossWater(b.shade); b.shieldVisual?.dispose(); b.shieldVisual = undefined }
+    for (const hole of holes) unregisterAcrossWater(hole)
+    for (const pooled of shieldPool) pooled.dispose()
+    shieldPool.length = 0
+    cooldowns.clear()
+    retire(group)
+    group.traverse(node => { if (node instanceof THREE.Mesh) node.geometry.dispose() })
+    palette.dispose(); shadeMaterial.dispose(); holeMaterial.dispose()
+    residents.dispose()
+    bodies.length = 0
+    group.clear()
+  }
+
+  // Fit each one's shield to its whole posed outline: standing, turned, seated and arm raised, at every part of its
+  // stride, a bear at every place of its round, and the young with their arms flung up at play.
+  for (const b of bodies) {
+    const one = b.one
+    if (!one) continue
+    const stand = (t = 0, on: CreatureGround = flat) => { creaturePose(one.plan, one.group, one.index, t, on, one.pose); b.pose = one.pose }
+    const samples: (() => void)[] = [], { walk } = one.member.spec.species, { cycle } = one.plan.groups[one.group]
+    /** The first second of its round at which that is so, if there is one. */
+    const first = (is: (t: number) => boolean) => { for (let t = 0; t < cycle; t += .5) if (is(t)) return t; return undefined }
+    const under = (t: number) => { stand(t); return one.pose.moving && one.pose.speed > .97 * walk.speed * one.member.spec.scale }
+    // Eight parts of a stride, from the first moment at which it is well under way.
+    const going = first(t => under(t) && under(t + walk.stride / walk.speed))
+    const strides = going === undefined ? [] : [0, 1, 2, 3, 4, 5, 6, 7].map(k => going + k / 8 * walk.stride / walk.speed)
+    if (b.yeti) {
+      const y = b.yeti, play = y.age === 'young' ? 1 : y.age === 'adolescent' ? .6 : 0
+      // Half way down it leans furthest over its feet, and an arm on its way up to a wave points straight out.
+      const sets: Partial<YetiLook>[] = [{}, { alert: 1, turn: .7 }, { alert: 1, turn: -.7 }, { wave: .6 }, { wave: 1 }, { sit: .5 }, { sit: 1 }]
+      if (y.pack) sets.push({ pace: 1, stride: .25 }, { pace: 1, stride: .75 }, { sit: 1, down: .65, lower: 1 })
+      const looks: [set: Partial<YetiLook>, t: number, round?: number][] = sets.map(set => [set, 0])
+      for (const t of strides) looks.push([{ pace: 1 }, 0, t])
+      // Seconds at which one arm or the other is right up, with the body turned most to either side.
+      if (play) for (const t of [.476, 1.428, 3.332, 4.284, 6.188]) looks.push([{ play, alert: .6 * play }, t])
+      for (const [set, t, round] of looks) {
+        samples.push(() => {
+          stand(round)
+          const v = { ...yetiLookAtRest(), ...(round === undefined ? {} : { stride: one.pose.stride }), ...set }
+          y.posture(one.pose, one.member, v, flat)
+          applyCreaturePose(b.rig, one.member, one.pose)
+          y.animate(t, v)
+          applyCreatureLegs(b.rig, one.member, one.pose)
+          foldKnees(y.bones, one.member.spec.species.legs, v.sit)
+          restHands(y.bones, v, one.pose, t, flat)
+        })
+      }
+    } else if (b.bear) {
+      const bear = b.bear, hole = plans.holes[one.group]
+      const take = (set: Partial<BearLook>, t = 0) => samples.push(() => {
+        stand(t)
+        const v = { ...bearLookAtRest(), ...set, stride: one.pose.stride }
+        bear.posture(one.pose, one.member, v, 0, flat, hole)
+        applyCreaturePose(b.rig, one.member, one.pose)
+        bear.animate(0, v)
+        applyCreatureLegs(b.rig, one.member, one.pose)
+        bear.paws(one.pose, one.member)
+      })
+      for (const set of [{}, { alert: 1, turn: 2.1 }, { alert: 1, turn: -2.1 }, { sit: 1 }, { feed: 1 },
+        { rest: 1 }, { roll: .5 }, { roll: 1 }, { slide: 1 }, { inspect: 1 }] as Partial<BearLook>[]) take(set)
+      for (const t of strides) take({ pace: 1 }, t)
+      // At every place of its round as it is there in play, on that ground and at the moment it is busiest: lying down its paws
+      // follow a slope, and at the hole the leader's goes right down in the water. Then half way there.
+      const { stops } = one.plan.groups[one.group], busiest = stops.map(() => ({ t: NaN, most: 0 }))
+      for (let t = 0; t < cycle; t += .5) {
+        stand(t)
+        const { x, z, moving, graze, look, rest, drink } = one.pose, busy = Math.max(graze, look, rest, drink)
+        if (moving || !busy) continue
+        const off = (s: number) => Math.hypot(x - stops[s].x, z - stops[s].z)
+        const here = busiest[stops.reduce((near, _, s) => off(s) < off(near) ? s : near, 0)]
+        if (busy > here.most) { here.most = busy; here.t = t }
+      }
+      for (const [s, { t, most }] of busiest.entries()) if (most) for (const later of hole?.stop === s ? [0, 1.6] : [0]) {
+        samples.push(() => { stand(t, one.ground); bear.look.gaze = undefined; driveBear(b, bear.dipsAt + later, []) })
+      }
+    }
+    const fitted = batch.fitEllipsoid(b.root, samples)
+    if (fitted) {
+      b.yeti?.pack?.protect(fitted, samples)
+      b.root.userData.shieldBounds = b.shield = fitted
+    }
+    // Nobody has looked at anything yet.
+    if (b.bear) Object.assign(b.bear.look, { gaze: undefined, gazeAt: undefined })
+  }
+  if (rider) rider.shield = { offsetX: 0, offsetY: .32, rx: .45, ry: .5, rz: .42, radius: .45 }
+  update(0)
+  // The elder at the head of the family's file, and the first bear there is: the mother, where she has a home.
+  //
+  // Where the family has a camp (#1087) its round is rewritten to the day's clock: when it walks in at dusk, how long
+  // the day's round is. The camp does that as a near frame is drawn. A link asks before any frame, straight after it has
+  // set the hour, so the round is brought to the clock here first: without it the link read yesterday's walk, said 8 m,
+  // and the family was drawn 31 m off on a desktop and 46 m on a phone (preview round 20, 24 December 2026). The camp's
+  // own check costs nothing when the clock has not moved. Asked for by name, since the camp is not in every build.
+  const toClock = (plans as { syncCamp?: () => void }).syncCamp
+  const meet = (animal: string, t: number): Whereabouts | undefined => {
+    toClock?.()
+    const one = animal === 'yeti' ? residents.yeti[0] : animal === 'polar-bear' ? residents.bears[0] : undefined
+    const at = one && planWhereabouts(one.plan, one.group, one.index, t, one.ground)
+    if (!one || !at) return undefined
+    const { plan, group: g, ground } = one, fire = one.kind === 'yeti' ? plans.gathering : undefined
+    // Asked only when a start is looked for: the way the family walks, and whether it sits at its fire as the visitor first sees it.
+    const about = (): MeetAbout => {
+      const everybody = plan.groups[g].members.every((_, i) => {
+        creaturePose(plan, g, i, t + MEET_LATER, ground, scratch)
+        return !scratch.moving && atFire(fire, i, scratch.x, scratch.z)
+      })
+      return {
+        home: (one.kind === 'yeti' ? plans.yeti : plans.bears[g])?.x ?? at.x, way: planWay(plan, g, t, ground),
+        ...(fire ? { hour: YETI_HOUR, camp: { hearth: fire.hearth, approach: fire.approach, parking: fire.parking, seated: everybody } } : {}),
+      }
+    }
+    return { ...at, keep: MEET_BIG, about }
+  }
+  return {
+    update, dispose, residents, plans, group,
+    get shownSeconds() { return shown },
+    get speech() {
+      if (disposed || !context.speech || !exchange) return
+      if (exchange.speaker < 0) return exchange
+      const speaker = bodies[exchange.speaker]
+      return speaker?.root.visible && speaker.yeti?.look.cue?.sit ? exchange : undefined
+    },
+    mouth(index, out) {
+      const b = bodies[index]
+      if (disposed || !group.visible || !b?.root.visible || !b.yeti || b.one?.index !== index) return false
+      b.yeti.bones.jaw.localToWorld(out.set(.17, -.097, 0))
+      return true
+    },
+    triangles: batch.triangles.map((n, level) => n + (carrier?.yeti?.pack?.triangles[level] ?? 0)), whereabouts: meet,
+    creatures: plans.yetiPlan, smallCreatures: plans.bearPlan,
+  }
+}
+
+/** Still, dark water in a ring of slush and broken ice, a little proud of the sheet. */
+function holeGeometry(random: () => number): THREE.BufferGeometry {
+  const points: number[] = [], colors: number[] = [], indices: number[] = []
+  const segments = 28, rings = [0, .34, .42, .5, .72, .95]
+  // Water, its edge, wet slush, slush, and the scatter fading into the ice.
+  const shades = [[.02, .05, .08, .96], [.03, .07, .11, .96], [.5, .62, .7, .92], [.86, .9, .93, .9], [.9, .93, .95, .55], [.92, .95, .97, 0]]
+  const wobble = Array.from({ length: segments }, () => .88 + .24 * random())
+  for (let i = 0; i < rings.length; i++) for (let j = 0; j < segments; j++) {
+    const a = j * Math.PI * 2 / segments, r = rings[i] * (i ? wobble[j] : 1)
+    points.push(r * Math.cos(a), i >= 2 && i <= 4 ? .03 * (1 - Math.abs(i - 3) * .5) : 0, r * Math.sin(a))
+    colors.push(...shades[i])
+    if (i) {
+      const n = segments * i + j, next = segments * i + (j + 1) % segments
+      indices.push(n - segments, next, n, next, n - segments, next - segments)
+    }
+  }
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3))
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 4))
+  geometry.setIndex(indices)
+  geometry.computeVertexNormals()
+  return geometry
+}
+
+/** Glacial's Yeti family and polar bears, for `createWorldFauna`. */
+export const GLACIAL_RESIDENTS_RECIPE: WorldFaunaRecipe = {
+  id: 'glacial-residents',
+  matches: data => isGlacialWorld(data),
+  create(ctx) {
+    const family = createGlacialResidents(ctx)
+    if (!family.plans.gathering) return family
+    const camp = createYetiCamp(ctx, family)
+    // Keep the original handle and its live getters. The family poses before
+    // the camp reads its mouths, and gets its materials back before disposal.
+    const { update, dispose } = family
+    family.update = seconds => { update(seconds); camp.update(seconds) }
+    family.dispose = () => { camp.dispose(); dispose() }
+    return family
+  },
+}
