@@ -88,7 +88,8 @@ export const CAVERN_PLAYER_WELCOME_LINES = [
 
 const GROUND_KINDS = new Set(['buggy', 'buggy-syn3h', 'buggy-classic', 'cyber', 'omega', 'tank'])
 const INITIAL_DELAY_S = 35
-const APPROACH_TIMEOUT_S = 80
+/** Long enough to drive there round lakes and ridges, s: half a planet is a kilometre. */
+const APPROACH_TIMEOUT_S = 150
 const EXIT_TIMEOUT_S = 45
 const CIRCLE_SPEED = 7.5
 const TUNNEL_SPEED = 9.5
@@ -434,7 +435,7 @@ export class CavernHangout {
     const cavern = dryCaverns[Math.floor(this.random() * dryCaverns.length)]
     const size = terrain.wrapSize
     const near = (v: number, ref: number) => size ? nearestImage(v, ref, size) : v
-    const mouth = toWorld(cavern, -cavern.apron, 0, { x: 0, z: 0 })
+    const mouth = toWorld(cavern, -cavern.apron, 0, { x: 0, z: 0 }), front = toWorld(cavern, -cavern.apron - 6, 0, { x: 0, z: 0 })
     const ranked = free
       .map(brain => {
         const p = brain.vehicle.body.translation()
@@ -471,6 +472,7 @@ export class CavernHangout {
       const pilot = createGroundPilot(vehicle)
       let elapsed = 0
       let exitElapsed = 0
+      let sent = false
       const branchCount = cavern.branches?.length ?? 0
       const member: Member = {
         brain,
@@ -508,6 +510,11 @@ export class CavernHangout {
             const dx = wx - targetX, dz = wz - targetZ
             if ((loc.s >= -cavern.apron - 6 && Math.abs(loc.t) <= cavern.tunnelHalf + 4) || dx * dx + dz * dz < 14 * 14) {
               member.phase = 'enter'
+            } else if (brain.mind) {
+              // The way there is an ordinary drive. Steered straight at the mouth, a bot ran into whatever stood between: a base, trees, a lake.
+              brain.driveTo(safeDt, input, { x: near(front.x, pos.x), y: cavern.y, z: near(front.z, pos.z) }, 8, APPROACH_TIMEOUT_S, !sent)
+              sent = true
+              return true
             }
           }
 
