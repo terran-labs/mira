@@ -66,19 +66,20 @@ const RAVEN: FlightSpec = { style: 'raven', speed: 11, climb: 1, glide: 8, circl
 /** The cast, in plan order. A follower comes straight after the bird it flies beside. */
 export const ALPINE_SKY_CAST: readonly Kind[] = [
   { name: 'Golden eagle', build: goldenEagle, spec: EAGLE, beat: 2.2, scale: 1.3, dihedral: .1 },
-  { name: 'Golden eagle mate', build: goldenEagle, spec: { ...EAGLE, follows: { side: 11, below: 4, behind: 2.6 } }, beat: 2.3, scale: 1.2, dihedral: .1 },
+  { name: 'Golden eagle mate', build: goldenEagle, spec: { ...EAGLE, follows: { side: 11, below: 4, behind: 2.6, seat: { ahead: .25, side: 1.1, yaw: 0 } } }, beat: 2.3, scale: 1.2, dihedral: .1 },
   { name: 'Red-tailed hawk', build: redTailedHawk, spec: { style: 'hawk', speed: 12, climb: 1.3, glide: 10, circle: 30 }, beat: 3.2, scale: 1.3, dihedral: .06 },
   { name: 'Peregrine', build: peregrine, spec: { style: 'falcon', speed: 17, climb: 1.8, glide: 9, circle: 34 }, beat: 4.6, scale: 1.35, dihedral: .02 },
   { name: 'Raven', build: raven, spec: RAVEN, beat: 3.4, scale: 1.25, dihedral: .04 },
-  { name: 'Raven second', build: raven, spec: { ...RAVEN, follows: { side: 6, below: -2, behind: 1.7, seat: { back: 1.35, yaw: .86 } } }, beat: 3.5, scale: 1.2, dihedral: .04 },
-  { name: 'Raven third', build: raven, spec: { ...RAVEN, follows: { side: -7, below: 1.5, behind: 3.1, seat: { back: 1.12, yaw: -.65 } } }, beat: 3.3, scale: 1.15, dihedral: .04 },
+  { name: 'Raven second', build: raven, spec: { ...RAVEN, follows: { side: 6, below: -2, behind: 1.7, seat: { ahead: 1.08, side: 1.2, yaw: .86 } } }, beat: 3.5, scale: 1.2, dihedral: .04 },
+  { name: 'Raven third', build: raven, spec: { ...RAVEN, follows: { side: -7, below: 1.5, behind: 3.1, seat: { ahead: .91, side: -1.25, yaw: -.65 } } }, beat: 3.3, scale: 1.15, dihedral: .04 },
 ]
 
 /** The plan for a world, for the family, tools and tests alike. */
 export function planAlpineSky(world: FlightWorld, home: { x: number; z: number }, terrain?: TerrainData): FlightPlan {
   const area = { x: home.x, z: home.z, range: ALPINE_SKY_RANGE }
-  const air = terrain && alpineAir(world, area, terrain)
-  return planFlight(world, area, ALPINE_SKY_CAST.map(kind => kind.spec), air)
+  const specs = ALPINE_SKY_CAST.map(kind => kind.spec)
+  const air = terrain && alpineAir(world, area, terrain, specs)
+  return planFlight(world, area, specs, air)
 }
 
 /** Turn where a bird is in its circuit into how its model holds itself. */

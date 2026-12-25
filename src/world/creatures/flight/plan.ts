@@ -46,7 +46,7 @@ export interface Thermal { x: number; z: number; radius: number; floor: number; 
 export interface Perch {
   x: number; y: number; z: number
   /** A clear approach from which a visitor can see this bird. */
-  watch?: { fx: number; fz: number; ridge: boolean }
+  watch?: { fx: number; fz: number; ridge: boolean; style: FlightStyle }
 }
 
 export interface Knot {
@@ -107,7 +107,7 @@ export interface FlightSpec {
   /** Radius of its thermal circle, metres. */
   circle: number
   /** A companion flies the same circuit beside the bird before it: metres to the side, metres below, seconds behind. */
-  follows?: { side: number; below: number; behind: number; seat?: { back: number; yaw: number } }
+  follows?: { side: number; below: number; behind: number; seat?: { ahead: number; side: number; yaw: number } }
 }
 
 export interface FlightHome { x: number; z: number; range: number }
@@ -164,7 +164,7 @@ function pick<T extends Scored>(list: T[], count: number, apart: number, out: T[
 }
 
 /** A top, and how far it stands over the ground forty metres round it. */
-interface Top extends Scored { over: number }
+export interface Top extends Scored { over: number }
 
 /** Room for a pair side by side, metres: within it nothing stands higher than a sitting bird's feet, or much lower. */
 export const SEAT = 2.4
@@ -244,7 +244,7 @@ function tops(world: FlightWorld, home: FlightHome, step: number): Top[] {
  * perches are tops that stand clear of what is round them.
  */
 export function surveyAir(world: FlightWorld, home: FlightHome,
-  lookout?: (p: Perch, over: number, directions: typeof RING) => Perch['watch'],
+  lookouts?: (candidates: readonly Top[], directions: typeof RING, spacing: number) => Top[],
 ): { thermals: Thermal[]; perches: Perch[] } {
   const step = Math.max(24, home.range / 9)
   const lift: Scored[] = [], seats: Scored[] = []
@@ -276,21 +276,14 @@ export function surveyAir(world: FlightWorld, home: FlightHome,
   // A swell in a meadow is a poor lookout, so tops that stand clear come first.
   const bold = all.filter(c => c.over >= 3), open = world.grassy ? bold.filter(c => !world.grassy!(c.x, c.z)) : bold
   // Bare rock and snow first, spread over the valley, then closer together, then the rest.
-  let found: Scored[] = []
-  if (lookout) {
-    // Several walks can reach the same summit. Check its sightline just once.
-    const candidates = pick([...all], all.length, 2)
-    for (const p of candidates) p.watch = lookout(p, p.over, RING)
-    const visible = candidates.filter(p => p.watch)
-    pick(visible.filter(p => p.watch!.ridge), 4, apart * .25, found)
-    pick(visible, 4, apart * .25, found)
-  }
+  // Several walks can reach the same summit. Check its sightline only once.
+  const low = lookouts ? surveyed.filter(c => c.over < .8 && sittable(world, c)) : undefined
+  let found: Scored[] = lookouts ? lookouts(pick([...all, ...low!], surveyed.length, 2), RING, apart * .25) : []
   for (const [list, near] of [[open, 1], [open, .5], [bold, 1], [bold, .5], [all, .5], [all, .25]] as const) found = pick([...list], 8, apart * near, found)
   // Scarce summits need lower lookouts. Keep every good seat and check
   // the slope, overhang and landing spiral of each substitute too.
   if (found.length < 8) {
-    const low = surveyed.filter(c => c.over < .8 && sittable(world, c))
-    pick(low, 8, apart * .25, found)
+    pick(low ?? surveyed.filter(c => c.over < .8 && sittable(world, c)), 8, apart * .25, found)
     if (found.length < 8) pick(seats.filter(c => sittable(world, c)), 8, apart * .25, found)
   }
   const perches = found.map(({ x, y, z, watch }) => watch ? { x, y, z, watch } : { x, y, z })
@@ -789,10 +782,11 @@ function beside(world: FlightWorld, lead: Circuit, follows: NonNullable<FlightSp
     for (const p of lead.used) { const d = (p.x - k.x) ** 2 + (p.z - k.z) ** 2; if (d < near) near = d }
     const s = Math.min(1, Math.sqrt(near) / 120), open = s * s * (3 - 2 * s)
     const sign = follows.side < 0 ? -1 : 1, close = Math.min(1.1, Math.abs(follows.side))
-    const side = k.still && k.mode === MODE_PERCH ? close * sign : (close + (Math.abs(follows.side) - close) * open) * sign
     const seated = k.mode === MODE_PERCH
-    const back = seated && lookout ? follows.seat?.back ?? 0 : 0
-    const x = k.x - k.fz * side - k.fx * back, z = k.z + k.fx * side - k.fz * back
+    const seat = seated && lookout ? follows.seat : undefined
+    const side = seat?.side ?? (seated ? close : close + (Math.abs(follows.side) - close) * open) * sign
+    const ahead = seat?.ahead ?? 0
+    const x = k.x - k.fz * side + k.fx * ahead, z = k.z + k.fx * side + k.fz * ahead
     const y = seated ? world.ground(x, z) : k.y - follows.below * open
     c.knots.push({ ...k, x, y, z })
     if (seated && lookout && !c.used.some(p => p.x === x && p.z === z)) c.used.push({ x, y, z })
