@@ -1,7 +1,7 @@
 /**
  * World arch (#993): the far view in the game's own arch, in the game's own frame.
  *
- *   node tools/dev/world-arch/farview-ingame.mjs <out-dir> [--only alpine-into-desert,alpine-into-desert-night] [--tiers] [--eye] [--no-game] [--phone] [--shimmer] [--round] [--surface] [--clip] [--strengths 0,0.5,1,2]
+ *   node tools/dev/world-arch/farview-ingame.mjs <out-dir> [--only alpine-into-desert,alpine-into-desert-night] [--tiers] [--eye] [--no-game] [--phone] [--shimmer] [--round] [--surface] [--clip] [--strengths 0,0.5,1,2] [--shade]
  *
  * With $NEXUS_URL set it uses that server and starts none; with $NEXUS_OUT set it writes there.
  * Otherwise it starts the dev server, records its process id and stops that process at the end.
@@ -55,6 +55,13 @@
  *    where there is an ffmpeg ($FFMPEG, or the usual places), else the frames in a folder and the command that
  *    makes one of them. A CLIP line says what the surface did, how many frames a second were taken and how
  *    long the rest will be.
+ *  - with --shade, and nothing else: no arch to look through, but the real ground behind one, to find what makes it
+ *    darker than the picture of it. The world, seed and hour of the drive film ($SHADE_WORLD, recipe:seed:hour, for
+ *    another), the eye 28 m on from its ring the way a driver leaves it, looking along that way, everything held
+ *    still. One frame as it is, then with the hills' shade off, the clouds' off, both off, the hollows' off, all three
+ *    off, and as it is once more, which says how far to trust the rest. shade-<state>.png. A LIGHT line for each gives
+ *    the mean light on the screen, linear, of the flattest open patch of ground on the left, in the middle and on the
+ *    right, the same places every time, and what the game itself says each of the three is at.
  *
  * For each take it prints where this world draws its sill, and where the picture puts the far sill,
  * the far deck's far edge and level far ground's horizon, as rows of the frame down its middle. The
@@ -80,8 +87,14 @@ await mkdir(out, { recursive: true })
 
 const USUAL = [{ near: 'alpine', far: 'desert', back: true }, { near: 'alpine', far: 'desert', night: true }, { near: 'alpine', far: 'volcanic' }, { near: 'desert', far: 'archipelago' }]
 const nameOf = p => `${p.near}-into-${p.far}${p.night ? '-night' : ''}`
+/** The real ground's own light: the world, the eye and the ground it looks at, metres on from the ring and over the ground, and a patch's side; and what is off in each frame. */
+const SHADE = has('--shade') ? {
+  world: process.env.SHADE_WORLD ?? 'volcanic:982014:8', level: 3, eye: 28, up: 3.2, look: 46, from: 38, to: 44, patch: 3,
+  states: [['as-it-is', []], ['hills-off', ['hills']], ['clouds-off', ['clouds']], ['hills-clouds-off', ['hills', 'clouds']], ['hollows-off', ['hollows']], ['all-off', ['hills', 'clouds', 'hollows']], ['as-it-is-again', []]],
+} : null
+const SHADES = { hills: 'light.landShadow', clouds: 'weather.cloudShadows', hollows: 'terrain.cavityAO' }
 /** `--only` takes any two worlds, as near-into-far by recipe name, not only the usual three. */
-const PAIRS = only?.map(name => USUAL.find(p => name === nameOf(p)) ?? { near: name.split('-into-')[0], far: name.split('-into-')[1].replace(/-night$/, ''), night: name.endsWith('-night') }) ?? USUAL
+const PAIRS = SHADE ? [] : only?.map(name => USUAL.find(p => name === nameOf(p)) ?? { near: name.split('-into-')[0], far: name.split('-into-')[1].replace(/-night$/, ''), night: name.endsWith('-night') }) ?? USUAL
 /** How high the sun may stand at an arch, degrees: well up and not overhead by day, well under by night. And the hours tried, best first. */
 const DAY = { up: [20, 62], hours: [15, 9.5, 14, 10.5, 12, 16, 8, 17, 7, 18, 6, 19, 5, 20, 4, 21, 3, 22, 2, 23, 1, 0] }
 const NIGHT = { up: [-90, -25], hours: [0, 23, 1, 22, 2, 21, 3, 20, 4, 19, 5, 18, 6, 17, 7, 16, 8, 15, 9, 14, 10, 13, 11, 12] }
@@ -267,14 +280,14 @@ const measure = page => page.evaluate(height => {
     lines, rows: lines ? { nearSill: row(lines.nearSill), farSill: row(lines.sill), farDeckEdge: row(lines.deck), farHorizon: row(lines.horizon), level: row(0) } : null,
     sun: window.__miraTerminator?.sun ? [...window.__miraTerminator.sun] : null, farSun: view?.uSun?.value?.toArray?.() ?? null,
     farEye: view?.farEye?.toArray?.() ?? null, farLook: view?.farLook?.toArray?.() ?? null, pictureSite: s.worldArch.pictureSite?.() ?? null,
-    shown: view?.apertureMesh?.visible ?? null, farView: s.params.get('arch.farView')?.value ?? null, stats: view?.stats ? { ...view.stats } : null,
+    shown: view?.apertureMesh?.visible ?? null, farView: s.params.get('arch.farView')?.value ?? null, stats: view?.stats ? { ...view.stats, shade: { ...view.shade?.work, sun: view.uHill?.value.x } } : null,
   }
 }, openingHeight)
 const say = (name, m) => {
   const r = m.rows
   console.log(`FRAME ${name}: eye ${m.eyeOverSill.toFixed(2)} m over the sill, ${Math.abs(m.eyeBack).toFixed(1)} m back, exposure ${Number(m.exposure).toFixed(3)} (${clock()})`)
   if (r) console.log(`SILL ${name}: this world's sill row ${r.nearSill.toFixed(1)}, far sill row ${r.farSill.toFixed(1)}, far deck ends ${r.farDeckEdge.toFixed(1)}, level far ground ends ${r.farHorizon.toFixed(1)}: ${(r.farSill - r.farDeckEdge).toFixed(1)} rows of deck, ${Math.max(0, r.farDeckEdge - r.farHorizon).toFixed(1)} of level ground beyond it`)
-  if (m.stats) console.log(`STANDING ${name}: ${m.stats.standingTriangles} triangles stand on the far world in one draw, ${m.stats.baseTriangles} of them bases; its ground is ${m.stats.groundTriangles}`)
+  if (m.stats) console.log(`STANDING ${name}: ${m.stats.standingTriangles} triangles stand on the far world in one draw, ${m.stats.baseTriangles} of them bases; its ground is ${m.stats.groundTriangles}. Its hills take ${m.stats.shade.sun?.toFixed(2)} of the sun in their shade: ${m.stats.shade.sweeps} sweeps so far, the longest stage ${m.stats.shade.longest?.toFixed(1)} ms`)
 }
 
 /** Seat the buggy at rest `distance` m off the opening, facing it (`face` 1 before the front, -1 behind), and wait until it is still. */
@@ -409,8 +422,8 @@ const roundPicture = async (page, index) => Buffer.from(await page.evaluate(asyn
  * What makes the opening's frames differ by its strength alone, put in the page: the level the page chose for
  * itself is kept and no longer eased (a film's frames would read as slow ones and cost it its sharpness).
  */
-const holdQuality = async page => {
-  const level = await page.evaluate(() => { window.mira.params.set('gfx.auto', false); return window.mira.game.quality.governor.level })
+const holdQuality = async (page, wanted = null) => {
+  const level = await page.evaluate(wanted => { const { params, game } = window.mira; params.set('gfx.auto', false); if (wanted !== null) params.set('gfx.quality', wanted); return wanted ?? game.quality.governor.level }, wanted)
   await sleep(500)
   await page.waitForFunction(() => !window.mira.game.quality.isLoading, null, { timeout: PICTURE_LIMIT_MS, polling: 250 })
   const now = await page.evaluate(() => { const g = window.mira.game; return { auto: window.mira.params.get('gfx.auto').value, level: g.quality.governor.level, rung: g.quality.governor.rung, ratio: g.renderer.getPixelRatio(), canvas: [g.canvas.width, g.canvas.height] } })
@@ -492,6 +505,92 @@ const installFilm = (page, settings) => page.evaluate(({ height, fps, up, epoch,
   return { steepest: Math.max(...even.slice(1).map((y, i) => Math.abs(y - even[i]) / STEP)) }
 }, { height: openingHeight, beat: BEAT, ...settings })
 
+/**
+ * Stand the eye behind the ring and choose the ground to measure: of the open ground ahead the flattest patch on each
+ * side and in the middle, out of the ring's own shadow, so that only the land, the clouds and the hollows are left to
+ * darken it. Kept in the page for `lightOf`; where each lies is returned.
+ */
+const standForShade = (page, settings) => page.evaluate(async ({ eye, up, look, from, to, patch }) => {
+  const s = window.mira, t = s.terrain, V = s.game.camera.position.constructor, { archExitPose, ARCH_RING_CENTRE_Y, ARCH_RING_OUTER_RADIUS } = await import('/src/world/arch/contract.ts')
+  const { p, n } = archExitPose(t.worldArchSite().pose, true), at = (on, aside) => [p[0] + n[0] * on - n[2] * aside, p[2] + n[2] * on + n[0] * aside]
+  // The car waits on the other side of the ring, at the eye's back.
+  const [bx, bz] = at(-60, 0)
+  s.player.teleport({ x: bx, y: t.heightAt(bx, bz) + 3, z: bz, clone() { return { ...this } } }, 0)
+  const [ex, ez] = at(eye, 0), [lx, lz] = at(look, 0), here = new V(ex, t.heightAt(ex, ez) + up, ez), way = new V(lx, t.heightAt(lx, lz), lz).sub(here).normalize()
+  s.camera.setCinematicPose(here, here.clone().addScaledVector(way, 2), 62)
+  window.archShade = { spots: null, choose() {
+    const sun = window.__miraTerminator.sun, sz = sun[0] * n[0] + sun[2] * n[2], sx = sun[2] * n[0] - sun[0] * n[2]
+    const inRing = (on, aside, y) => { const k = -on / sz; return k > 0 && Math.hypot(aside + sx * k, y - p[1] + sun[1] * k - ARCH_RING_CENTRE_Y) < ARCH_RING_OUTER_RADIUS + 2 }
+    this.spots = [['left', -6.5, -4], ['middle', -2, 2], ['right', 4, 6.5]].map(([name, a, b]) => {
+      let best = null
+      for (let on = from; on <= to; on++) for (let aside = a; aside <= b; aside += 0.5) {
+        const points = [], heights = []
+        for (let i = 0; i < 12; i++) for (let j = 0; j < 12; j++) { const [x, z] = at(on + (i / 11 - 0.5) * patch, aside + (j / 11 - 0.5) * patch), y = t.heightAt(x, z); points.push([x, y, z]); heights.push(y) }
+        const rise = Math.max(...heights) - Math.min(...heights)
+        if (!inRing(on, aside, heights[0]) && (!best || rise < best.rise)) best = { name, on, aside, rise, points }
+      }
+      return best
+    }).filter(Boolean)
+    return this.spots.map(({ points, ...spot }) => spot)
+  } }
+}, { ...settings })
+/** Turn the named ones off and the others on, and wait until the game itself says so and has drawn them for a while. What it says. */
+const setShades = (page, off) => page.evaluate(async ({ off, ids, limit }) => {
+  const s = window.mira, { landShadowNow } = await import('/src/world/weather/terrainShade.ts'), { cloudShadowUniforms } = await import('/src/world/weather/cloudShadow.ts')
+  for (const [name, id] of Object.entries(ids)) s.params.set(id, off.includes(name) ? 0 : 1)
+  const now = () => ({ hills: landShadowNow.value, clouds: cloudShadowUniforms.strength.value, hollows: s.terrain.clip?.field.cavity.value ?? null })
+  const until = performance.now() + limit
+  for (let calm = 0; calm < 90;) {
+    await new Promise(r => requestAnimationFrame(r))
+    const is = now(), done = off.every(name => !(is[name] > 0)) && (off.includes('hills') || is.hills > 0) && (off.includes('hollows') || is.hollows > 0)
+    calm = done && !s.game.quality.isLoading && !s.shell.transitioning && s.terrain.ready !== false ? calm + 1 : 0
+    if (performance.now() > until) throw new Error(`the ground's light did not come to rest with ${off.join(' and ') || 'nothing'} off: ${JSON.stringify(is)}`)
+  }
+  return now()
+}, { off, ids: SHADES, limit: PICTURE_LIMIT_MS })
+/** The light on the screen at the chosen ground, linear, over four frames; the last of them as a file's bytes. */
+const lightOf = page => page.evaluate(async () => {
+  const { game } = window.mira, draw = game.drawPresentedWorld, own = Object.hasOwn(game, 'drawPresentedWorld'), { spots } = window.archShade, canvas = game.renderer.domElement
+  const linear = v => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4 }, sums = spots.map(() => [0, 0, 0, 0])
+  let sheet = null
+  for (let k = 0; k < 4; k++) {
+    // Straight after a draw, while the canvas still holds it, with the camera that drew it.
+    const { bitmap, camera } = await new Promise((resolve, reject) => {
+      const limit = setTimeout(() => reject(new Error('no frame was drawn in 10 s')), 10000)
+      game.drawPresentedWorld = function (...args) {
+        const drawn = draw.apply(this, args)
+        if (own) game.drawPresentedWorld = draw; else delete game.drawPresentedWorld
+        clearTimeout(limit)
+        const camera = game.camera.clone()
+        createImageBitmap(canvas).then(bitmap => resolve({ bitmap, camera }), reject)
+        return drawn
+      }
+    })
+    camera.updateMatrixWorld(); camera.updateProjectionMatrix()
+    sheet = new OffscreenCanvas(bitmap.width, bitmap.height)
+    const pen = sheet.getContext('2d', { willReadFrequently: true })
+    pen.drawImage(bitmap, 0, 0)
+    bitmap.close()
+    const { data } = pen.getImageData(0, 0, sheet.width, sheet.height)
+    spots.forEach((spot, i) => {
+      const seen = spot.points.map(([x, y, z]) => { const v = camera.position.clone().set(x, y, z).project(camera); return [Math.round((v.x + 1) / 2 * sheet.width), Math.round((1 - v.y) / 2 * sheet.height)] })
+      if (k === 0) spot.box = [Math.min(...seen.map(q => q[0])), Math.min(...seen.map(q => q[1])), Math.max(...seen.map(q => q[0])), Math.max(...seen.map(q => q[1]))]
+      for (const [x, y] of seen) {
+        if (x < 0 || y < 0 || x >= sheet.width || y >= sheet.height) continue
+        const o = (y * sheet.width + x) * 4
+        for (let c = 0; c < 3; c++) sums[i][c] += linear(data[o + c])
+        sums[i][3]++
+      }
+    })
+    await new Promise(r => setTimeout(r, 120))
+  }
+  const bytes = new Uint8Array(await (await sheet.convertToBlob({ type: 'image/png' })).arrayBuffer())
+  let text = ''
+  for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  const p = game.camera.position
+  return { png: btoa(text), camera: [p.x, p.y, p.z], exposure: game.renderer.toneMappingExposure, sun: [...window.__miraTerminator.sun], light: spots.map((spot, i) => ({ name: spot.name, box: spot.box, points: sums[i][3], rgb: sums[i].slice(0, 3).map(v => v / Math.max(1, sums[i][3])) })) }
+})
+
 const FFMPEG = CLIP ? [process.env.FFMPEG, '/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg', 'ffmpeg'].find(f => f && spawnSync(f, ['-version'], { timeout: 10000 }).status === 0) : null
 /** What turns a folder of frames into a clip: the picture's colours said outright, or a player guesses them from its size. */
 const encodeWith = (frames, film) => ['-y', '-loglevel', 'error', '-framerate', String(CLIP.fps), '-i', path.join(frames, '%05d.jpg'), '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2:out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709', '-c:v', 'libx264', '-crf', '17', '-movflags', '+faststart', film]
@@ -511,6 +610,43 @@ try {
   const chromePath = process.env.NEXUS_CHROME ?? process.env.CHROME_PATH
   browser = process.env.NEXUS_CDP ? await chromium.connectOverCDP(process.env.NEXUS_CDP) : await chromium.launch({ ...(chromePath ? { executablePath: chromePath } : { channel: 'chrome' }), headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist', '--disable-background-timer-throttling', '--disable-renderer-backgrounding'] })
   const ctx = await browser.newContext(PAGE)
+
+  if (SHADE) {
+    const [planet, seedText, hourText] = SHADE.world.split(':'), row = { name: `shade-${planet}`, takes: [], errors: [] }
+    results.pairs.push(row)
+    try {
+      const { page } = await enter(ctx, planet, row, seedText, true), q = row.quality = await holdQuality(page, SHADE.level)
+      console.log(`QUALITY ${row.name}: held at level ${q.level}, rung ${q.rung}, scale ${q.ratio.toFixed(2)}, canvas ${q.canvas.join(' x ')}`)
+      // The clouds stand where they are, or the last frame's shade is not the first's.
+      await page.evaluate(() => { window.mira.params.set('weather.cloudSpeed', 0) })
+      await standForShade(page, SHADE)
+      await sleep(5000)
+      const hour = await setHour(page, false, { up: [-90, 90], hours: [Number(hourText)] })
+      row.spots = await page.evaluate(() => window.archShade.choose())
+      if (!row.spots.length) throw new Error("all of the ground ahead lies in the ring's own shadow")
+      console.log(`LIGHT ${row.name}: seed ${seedText}, ${hour.hour} h, the sun ${hour.high.toFixed(1)} deg up; the eye ${SHADE.eye} m on from the ring; ${row.spots.map(p => `${p.name} is ${p.on} m on and ${p.aside} to the right, flat to ${(p.rise * 100).toFixed(0)} cm in ${SHADE.patch} m`).join('; ')}`)
+      await hideInterface(page)
+      let first = null
+      for (const [state, off] of SHADE.states) {
+        const entry = { name: `shade-${state}`, ok: false }
+        row.takes.push(entry)
+        try {
+          const is = await setShades(page, off)
+          await sleep(1500)
+          const { png, ...seen } = await lightOf(page)
+          entry.file = path.join(out, `shade-${state}.png`)
+          await writeFile(entry.file, Buffer.from(png, 'base64'))
+          Object.assign(entry, { is, ...seen, ok: seen.light.every(l => l.points > 0) })
+          first ??= seen
+          const moved = Math.hypot(...seen.camera.map((v, i) => v - first.camera[i])), turned = Math.acos(Math.min(1, seen.sun.reduce((sum, v, i) => sum + v * first.sun[i], 0) / Math.hypot(...seen.sun) / Math.hypot(...first.sun))) * 180 / Math.PI
+          console.log(`LIGHT shade-${state}: hills at ${is.hills.toFixed(2)}, clouds at ${is.clouds.toFixed(2)}, hollows at ${is.hollows}; ${seen.light.map((l, i) => `${l.name} ${l.rgb.map(v => v.toFixed(3)).join(' ')} (${(l.rgb[0] / Math.max(first.light[i].rgb[0], 1e-6)).toFixed(2)} times the first in red)`).join('; ')}; exposure ${seen.exposure.toFixed(3)}, since the first the eye moved ${moved.toFixed(3)} m and the sun ${turned.toFixed(2)} deg (${clock()})`)
+          if (!entry.ok) throw new Error('a patch is out of the frame')
+        } catch (e) { entry.ok = false; entry.error = String(e); failed(entry.name, e) }
+      }
+      console.log(`LIGHT ${row.name}: in the frames ${first?.light.map(l => `${l.name} is ${l.box.join(' ')}`).join('; ') ?? 'nothing was measured'} (left top right bottom)`)
+    } catch (e) { if (e instanceof Stop) throw e; row.error = String(e); failed(row.name, e) }
+    for (const text of new Set(row.errors)) console.log(`PAGE ${row.name}: ${text.slice(0, 300)}`)
+  }
 
   let near = null, farWorld = null
   for (const [index, pair] of PAIRS.entries()) {
