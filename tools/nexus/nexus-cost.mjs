@@ -208,7 +208,7 @@ if (over && !smoke) {
   process.exit(4)
 }
 let refused = false
-const summary = {}
+const summary = {}, refusedAt = new Set() // the levels whose GPU time the control refused
 for (const level of levels) for (const metric of Object.keys(METRICS)) {
   const base = [], control = [], change = []
   for (let r = 0; r < rounds; r++) {
@@ -230,12 +230,14 @@ for (const level of levels) for (const metric of Object.keys(METRICS)) {
   const range = (v) => `${pct(median(v))} (${pct(Math.min(...v))} to ${pct(Math.max(...v))})`
   // A refused row shows its control and hides the comparison, here and in summary.json: a number on the page gets quoted.
   const withheld = verdict.startsWith('REFUSED')
+  if (withheld && metric === 'gpu') refusedAt.add(level)
   lines.push(`| ${marked(plainName(level))} | ${metric} | ${median(base).toFixed(3)} | ${control.length ? range(control) : 'n/a'} | ${withheld ? 'withheld' : range(change)} | ${limit === null ? 'n/a' : `${limit.change}% (control ${limit.control}%)`} | ${verdict} |`)
   summary[`${level}.${metric}`] = { a: median(base), control, change: withheld ? null : change, limit, verdict, ...marks }
 }
 // One render pass at a time. There is no limit measured beforehand for a pass, so this run's own control
 // sets it: a change counts when it is larger than the most the same build differed from itself in any
-// round, larger than 1% and 0.02 ms, and has the same sign in all rounds but one at most.
+// round, larger than 1% and 0.02 ms, and has the same sign in all rounds but one at most. Where the level's own
+// GPU time was refused, its passes keep A and the control and lose the comparison: the run says to run it again.
 for (const level of levels) {
   const names = [...new Set(runs.flatMap((r) => Object.keys(r.levels[level].passes ?? {})))]
   if (!names.length) continue
@@ -249,9 +251,10 @@ for (const level of levels) {
     const only = !base.length ? 'only in B' : change.every((v) => v === -100) ? 'only in A' : null
     const limit = Math.max(1, ...control.map(Math.abs)), mb = median(change), ms = base.length ? median(base) : null
     const steady = change.filter((v) => Math.sign(v) === Math.sign(mb)).length >= rounds - 1
-    const verdict = unset[level] ? 'REFUSED: B did not hold its setting' : smoke ? 'SMOKE TEST, not a result' : only ?? (control.length < 5 ? 'too few samples' : Math.abs(mb) <= limit || Math.abs(mb) * ms / 100 < 0.02 ? 'no difference' : !steady ? 'not consistent between rounds' : mb > 0 ? 'B COSTS MORE' : 'B COSTS LESS')
-    rows.push([ms ?? Infinity, `| ${marked(name.replaceAll('|', '/'))} | ${ms === null ? 'n/a' : ms.toFixed(3)} | ${control.length ? `${limit.toFixed(1)}%` : 'n/a'} | ${unset[level] ? 'withheld' : only ? 'n/a' : `${pct(mb)} (${pct(Math.min(...change))} to ${pct(Math.max(...change))})`} | ${verdict} |`])
-    summary[`${level}.pass.${name}`] = { a: ms, control, change: unset[level] ? null : change, limit, verdict, ...marks }
+    const withheld = unset[level] ? 'REFUSED: B did not hold its setting' : refusedAt.has(level) ? 'REFUSED: the GPU time of this level was refused' : null
+    const verdict = withheld ? withheld : smoke ? 'SMOKE TEST, not a result' : only ?? (control.length < 5 ? 'too few samples' : Math.abs(mb) <= limit || Math.abs(mb) * ms / 100 < 0.02 ? 'no difference' : !steady ? 'not consistent between rounds' : mb > 0 ? 'B COSTS MORE' : 'B COSTS LESS')
+    rows.push([ms ?? Infinity, `| ${marked(name.replaceAll('|', '/'))} | ${ms === null ? 'n/a' : ms.toFixed(3)} | ${control.length ? `${limit.toFixed(1)}%` : 'n/a'} | ${withheld ? 'withheld' : only ? 'n/a' : `${pct(mb)} (${pct(Math.min(...change))} to ${pct(Math.max(...change))})`} | ${verdict} |`])
+    summary[`${level}.pass.${name}`] = { a: ms, control, change: withheld ? null : change, limit, verdict, ...marks }
   }
   lines.push('', `GPU time of each pass, ${marked(plainName(level))}. Passes overlap, so they do not add up to the frame.`, '', '| Pass | A ms | Largest control difference | B against A, median (range) | Verdict |', '|---|---:|---:|---:|---|', ...rows.sort((x, y) => y[0] - x[0]).map((r) => r[1]))
 }
