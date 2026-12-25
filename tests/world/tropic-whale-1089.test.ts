@@ -125,6 +125,49 @@ it.each([false, true])('keeps the whale welded and the eye on its visitor throug
   }
   expect(new THREE.Vector3(1, 0, 0).transformDirection(eye.parent!.matrixWorld).y)
     .toBeGreaterThan(Math.sin(THREE.MathUtils.degToRad(50)))
+
+  // The chest must spread when the vents open. Find the breath and the
+  // blink in the actual stroke instead of prescribing their timing.
+  const vent = root.getObjectByName('Blowhole')!, lids = root.getObjectByName('Lids')!
+  let inhale = time, rest = time, blink = time, most = -Infinity, least = Infinity, shut = Infinity
+  for (let i = 0; i < 240; i++) {
+    const t = time + i / 8
+    pose(t)
+    if (vent.scale.y > most) { most = vent.scale.y; inhale = t }
+    if (vent.scale.y < least) { least = vent.scale.y; rest = t }
+    if (lids.scale.y < shut) { shut = lids.scale.y; blink = t }
+  }
+  root.userData.level = 0
+  batch.sync()
+  const throat = draws.find(m => m.visible && m.material === palette.fur)!
+  const position = batch.shells[0].attributes.position
+  const nearGroove = (z: number) => {
+    const target = new THREE.Vector3(4, -2.5, z), point = new THREE.Vector3()
+    let nearest = 0, best = Infinity
+    for (let i = 0; i < position.count; i++) {
+      const d = point.fromBufferAttribute(position, i).distanceToSquared(target)
+      if (d < best) { best = d; nearest = i }
+    }
+    return nearest
+  }
+  const left = nearGroove(-1.2), right = nearGroove(1.2)
+  const width = (t: number) => {
+    pose(t, undefined, 1)
+    top.updateMatrixWorld(true)
+    const place = skinPlacer(throat, new THREE.Matrix4())
+    return place(left, new THREE.Vector3()).distanceTo(place(right, new THREE.Vector3()))
+  }
+  expect(width(inhale)).toBeGreaterThan(width(rest))
+  pose(blink, undefined, 1)
+  top.updateMatrixWorld(true)
+  pose(blink, eye.localToWorld(new THREE.Vector3(0, 0, 4)), 1)
+  expect(lids.scale.y).toBeLessThan(1)
+  top.updateMatrixWorld(true)
+  for (const level of [0, 1]) {
+    root.userData.level = level
+    batch.sync()
+    checkLids(draws.find(m => m.visible && m.material === palette.fur)!, batch.shells[level], iris)
+  }
   pose(time + 1)
   top.updateMatrixWorld(true)
   for (const level of [0, 1]) {

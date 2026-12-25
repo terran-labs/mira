@@ -105,9 +105,8 @@ export function whaleFace(ctx: Coat, root: THREE.Group, skull: THREE.Group, skul
 
   const aim = new THREE.Vector3()
   const inverse = new THREE.Matrix4()
-  return (seconds: number, visitor: THREE.Vector3 | undefined, rise: number) => {
+  return (seconds: number, visitor: THREE.Vector3 | undefined, rise: number, breath: number) => {
     const blink = 1 - smooth(1 - cos(strokePhase(seconds, 1 / 9.4, phase)), .001, .022)
-    const breath = smooth(cos(strokePhase(seconds, 1 / 21.6, phase)), .937, .994)
     let attention = 0, follow = 0
     for (const { side, frame, iris, nostril } of eyes) {
       // The visitor is in the frame containing the animal. The stand or a
@@ -134,9 +133,10 @@ export function whaleFace(ctx: Coat, root: THREE.Group, skull: THREE.Group, skul
       iris.rotation.set(-pitch, yaw, 0, 'YXZ')
       nostril.scale.y = .156 + .844 * breath
     }
-    // One symmetric joint draws both slits shut, carrying the skin forward
-    // over the corneas. The unweighted cheek and the skull stay where they are.
-    lids.position.y = eye.y + .066 * follow / Math.max(1, attention) * (1 - blink)
-    lids.scale.set(1, 1 - .64 * blink, 1 + .006 * blink)
+    // Open the upper lid another tenth when looking at a visitor. Scale
+    // about the lower rim, then yield to the blink.
+    const lift = .1 * Math.min(1, attention) * (1 - blink)
+    lids.position.y = eye.y + .066 * follow / Math.max(1, attention) * (1 - blink) + eye.lower * lift
+    lids.scale.set(1, 1 - .64 * blink + lift, 1 + .006 * blink)
   }
 }

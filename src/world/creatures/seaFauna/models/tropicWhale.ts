@@ -165,7 +165,13 @@ export function buildTropicWhale(ctx: Coat, seed = 1089) {
         if (i === body.shoulder) continue
         body.spine[i].rotation.y = yaw(i) - yaw(i < body.shoulder ? i + 1 : i - 1)
       }
-      look(seconds, visitor, up)
+      // The same breath opens the vents and spreads the pleats. End the
+      // expansion before the skull and the tail so neither grows with it.
+      const breath = smooth(cos(cycle), .937, .994)
+      const breadth = 1 + .036 * breath
+      body.spine[body.shoulder].scale.z = breadth
+      body.spine[2].scale.z = body.spine[8].scale.z = 1 / breadth
+      look(seconds, visitor, up, breath)
       for (const { s, arm, tip } of hands) {
         arm.rotation.x = s * .16 * Math.sin(cycle + s * .56)
         tip.rotation.x = s * .24 * Math.sin(cycle + s * .56 - .75)

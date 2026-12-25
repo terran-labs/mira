@@ -11,6 +11,7 @@ const lip = color(0x47343b), pearl = color(0xb8c9c7), rim = color(0x233441)
 
 export const eye = {
   x: 9.64, y: -.16, z: 2.479, radius: .295, inset: .203,
+  upper: .119, lower: .121,
   outward: new THREE.Vector3(.228, -.138, 1).normalize(),
 }
 // The globe's centre in the right half of the head. Mirror across the cheek.
@@ -53,7 +54,7 @@ export function latitude(angle: number, around: number, x: number, y: number, he
   const dx = x - eye.x
   if (d < -tight && abs(dx) < 1.16) {
     const arc = opening(dx)
-    const lo = -.121 * arc, hi = .119 * arc
+    const lo = -eye.lower * arc, hi = eye.upper * arc
     const lids = near ? [
       -.23, lo - .064, lo - .032, lo - .009, lo + .012, 0,
       hi - .012, hi + .009, hi + .035, hi + .068, hi + .137, .375,
@@ -74,7 +75,7 @@ export function blinkWeight(x: number, y: number) {
 // At the aperture the cheek tucks just behind the wet globe. Follow the
 // globe for the rolled edge only, leaving the brow a much longer curve.
 function socket(p: THREE.Vector3, dx: number, dy: number) {
-  const d = abs(dy) - opening(dx) * (dy > 0 ? .119 : .121)
+  const d = abs(dy) - opening(dx) * (dy > 0 ? eye.upper : eye.lower)
   const mound = .077 * bell(dx / .472) * bell((dy - .046) / .257)
   const brow = .037 * bell(dx / .37) * bell((dy - .204 + .43 * dx * dx) / .112)
   const fold = .018 * bell((d - .06) / .02) * bell(dx / .251)
@@ -97,17 +98,24 @@ function socket(p: THREE.Vector3, dx: number, dy: number) {
   p.z = Math.sign(p.z) * (lerp(cheek, globe + edge, follow) - .013 * wrinkle * folds)
 }
 
-// Let the channels fan out over the throat and disappear behind the hands.
+// Five valleys run along fixed meridians, four samples apart near and two
+// apart at middle distance. Cut them into the throat so the ridges between
+// them follow the original silhouette, even where the chin is narrow.
 function pleat(x: number, top: number) {
-  if (top > -.5 || x < -2 || x > 13.72) return 0
-  const fade = smooth(x, -2, 3.1) * (1 - smooth(x, 12.68, 13.72)) * smooth(-top, .605, .81)
-  return fade * cos(acos(-top) * (15.4 + 1.35 * smooth(x, 3.8, 12.4)))
+  if (top > -.59 || x < -2.7 || x > 13.76) return 0
+  const fade = smooth(x, -2.7, 1.8) * (1 - smooth(x, 12.6, 13.76)) * smooth(-top, .59, .75)
+  const valley = .5 + .5 * cos(16 * acos(-top))
+  return fade * valley * valley
 }
 
 export function contour(p: THREE.Vector3, top: number, side: number, level: number) {
   const ridge = (p.x + 6.24) / 1.04
   if (top > 0) p.y += .51 * top ** 17 * exp(-ridge * ridge)
-  const fold = (level === 2 ? .012 : .068) * pleat(p.x, top)
+  // Ease the two changes of slope where the narrow neck joins the
+  // forehead and the chest. Keep the mouth and the nape where they are.
+  const keel = .055 * bell((p.x - 10.53) / .83) - .091 * bell((p.x - 7.84) / 1.17)
+  p.y += keel * smooth(-top, .31, .9)
+  const fold = (level === 2 ? .008 : .041) * pleat(p.x, top)
   p.y -= top * fold
   p.z -= side * fold
   // Carry the muscle of the shoulder out onto the leading edge of the hand.
@@ -137,7 +145,7 @@ export function skin(seed: number): Paint {
     const eddy = sin(x * 1.9 + z * 2 + phase) * cos(y * 3.2 + sin(x + z))
     const cloud = cos(x * 3.2 - y * 2.1 + eddy) * sin(3.4 * z + eddy * 2)
     const grain = sin(x * 143 + 59 * z) * sin(y * 127 + phase + 43 * x)
-    coat.multiplyScalar(1 + .072 * eddy + .044 * cloud + .036 * grain - .186 * pleat(x, top))
+    coat.multiplyScalar(1 + .072 * eddy + .044 * cloud + .036 * grain - .34 * pleat(x, top))
 
     // Pale healed tracks across the shoulder and behind the cheek.
     const scar = x - (3.6 + 1.7 * seed) - top * 1.4 + .14 * cos(top * 5)
@@ -147,7 +155,7 @@ export function skin(seed: number): Paint {
 
     const dx = x - eye.x, dy = y - eye.y
     if (abs(dx) < .32 && abs(dy) < .27) {
-      const d = abs(dy) - opening(dx) * (dy > 0 ? .119 : .121)
+      const d = abs(dy) - opening(dx) * (dy > 0 ? eye.upper : eye.lower)
       const edge = 1 - smooth(abs(dx), .147, .219)
       coat.lerp(rim, edge * (.71 * bell(d / .024) + .21 * bell(dy / .012)))
       coat.multiplyScalar(1 - .19 * edge * bell((d - .061) / .022))
