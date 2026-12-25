@@ -574,10 +574,30 @@ describe('levels, fine-tuning and the governor', () => {
         params.set(id, second)
         expect(labels).toHaveLength(1)
       } finally {
-        params.set(id, 0)
+        params.set(id, params.get(id)!.def.default)
         c.dispose()
       }
     })
+
+  // A player would see headlights change back by themselves on the next quality step, or new ones on a phone.
+  it('keeps the beams a player chose through a change of level, and holds a phone at the volume\'s own (#860)', async () => {
+    const { c } = await boot({ adapter: 'available' })
+    const beams = params.get('post.beamSum')!, profile = params.get('gfx.profile')!
+    try {
+      profile.set(1)
+      for (const level of [3, 4, 5] as const) { c.setLevel(level); expect(beams.value, `level ${level}`).toBe(0) }
+      profile.set(2)
+      c.setLevel(4)
+      expect(beams.value).toBe(beams.def.default)
+      params.set('post.beamSum', 0)
+      c.setLevel(5)
+      expect(beams.value).toBe(0)
+    } finally {
+      profile.set(0)
+      params.set('post.beamSum', beams.def.default)
+      c.dispose()
+    }
+  })
 
   it('reports measured displayHz and keeps gfx.cap60 off by default (#105)', async () => {
     expect(fpsCap60.def.default).toBe(false)
