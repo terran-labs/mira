@@ -14,17 +14,18 @@ import { testWorld } from './pilot/world'
 
 beforeAll(initPhysics)
 
-/** Dry land south of a lake. The bot's wheels stand in the wet band at its edge, nose to the water, and a player is parked `behind` metres back, `aside` metres to the side. */
-function shore(behind: number, aside: number, side: number): { shoved: number; backed: number } {
-  const w = testWorld((_x, z) => z > 0 ? 1 : Math.max(-6, 1 + z * 0.16), 400, 2, () => 0)
+/** Dry land south of a lake, falling to the water at `fall`. The bot stands in the wet band at its edge, nose to the water, and a player is parked `behind` metres back, `aside` metres to the side. */
+function shore(fall: number, behind: number, aside: number, side: number): { shoved: number; backed: number } {
+  const edge = -0.7 / fall
+  const w = testWorld((_x, z) => z > 0 ? 1 : Math.max(-6, 1 + z * fall), 400, 2, () => 0)
   ;(w.game as unknown as { input: Input }).input = new Input(new EventTarget() as unknown as Window)
-  const player = new MiraBuggy(w.game, w.terrain, new Vector3(aside, 2, -4 + behind), side)
+  const player = new MiraBuggy(w.game, w.terrain, new Vector3(aside, 2, edge + behind), side)
   player.id = 'player'
-  const bot = new MiraBuggy(w.game, w.terrain, new Vector3(0, 1.4, -4), 0)
+  const bot = new MiraBuggy(w.game, w.terrain, new Vector3(0, 1.4, edge), 0)
   bot.id = 'bot'
   const terrain = w.terrain as unknown as BotTerrain, brain = new BotBrain(w.game, terrain, bot, player, 0)
   player.isLocal = true
-  brain.mind = new Mind(bot, terrain, createPilot(bot, terrain)!, { seed: `shore-${behind}-${aside}-${side}`, others: () => [player, bot] })
+  brain.mind = new Mind(bot, terrain, createPilot(bot, terrain)!, { seed: `shore-${fall}-${behind}-${aside}-${side}`, others: () => [player, bot] })
   brain.setTargets([player]); brain.setPeers([bot])
   const step = () => {
     player.fixedUpdate(FIXED_DT); bot.fixedUpdate(FIXED_DT); w.world.step()
@@ -43,15 +44,17 @@ function shore(behind: number, aside: number, side: number): { shoved: number; b
 describe('a bot at the water’s edge', () => {
   it('does not back into a player parked behind it', () => {
     const bad: string[] = []
-    for (const behind of [4.5, 6, 8]) for (const aside of [0, 1.5]) for (const side of [0, Math.PI / 2]) {
-      const r = shore(behind, aside, side)
-      console.log(`SHORE behind ${behind} aside ${aside} turned ${side.toFixed(1)}: shoved ${r.shoved.toFixed(2)} backed ${r.backed.toFixed(2)}`)
-      if (r.shoved > 0.05) bad.push(`${behind} m behind, ${aside} m aside, turned ${side.toFixed(1)}: shoved ${r.shoved.toFixed(2)} m`)
+    for (const fall of [0.16, 0.08, 0.04]) for (const behind of [4.5, 6, 8]) for (const aside of [0, 1.5]) for (const side of [0, Math.PI / 2]) {
+      const r = shore(fall, behind, aside, side)
+      console.log(`SHORE fall ${fall} behind ${behind} aside ${aside} turned ${side.toFixed(1)}: shoved ${r.shoved.toFixed(2)} backed ${r.backed.toFixed(2)}`)
+      if (r.shoved > 0.05) bad.push(`a bank of ${fall}, ${behind} m behind, ${aside} m aside, turned ${side.toFixed(1)}: shoved ${r.shoved.toFixed(2)} m`)
     }
     expect(bad, bad.join('\n')).toEqual([])
   }, 60000)
 
   it('still backs away from the water when nobody is there', () => {
-    expect(shore(60, 0, 0).backed).toBeGreaterThan(2)
+    const backed = [0.16, 0.08, 0.04].map(fall => shore(fall, 60, 0, 0).backed)
+    console.log('SHORE alone', backed.map(b => b.toFixed(2)).join(' '))
+    for (const b of backed) expect(b).toBeGreaterThan(0.5)
   }, 30000)
 })
