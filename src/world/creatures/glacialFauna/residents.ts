@@ -15,7 +15,7 @@
 import { ASIDE_NEAR, ASIDE_SPEED, BEAR_GROUPS, CREATURE_ASIDE, CREATURE_PLANS, CREATURE_VISIT, VISIT_FAR, VISIT_NEAR, YETI_WALKERS } from '../../../../shared/creatureEvents'
 import { wrapDelta } from '../../../../shared/wrap'
 import { creatureRoom, followCreatureTrip, proposeCreatureTrip, type CreatureTripState } from '../events'
-import type { CreatureActivity, CreatureGroup, CreatureMember, CreaturePlan, GroupSpec } from '../plan'
+import { buildGrid, type CreatureActivity, type CreatureGroup, type CreatureMember, type CreaturePlan, type GroupSpec } from '../plan'
 import { creaturePose, creatureStanding, newCreaturePose, type CreatureGround, type CreaturePose } from '../pose'
 import { planStepAside, planVisit, visitPlay, visitPose } from '../visit'
 import type { WorldPerson } from '../../people'
@@ -25,7 +25,7 @@ import { glacialFootprint } from '../../terrain/glacialFlora/plantFootprints'
 import type { WorldPlant } from '../plantClearance'
 import type { HeightSampler } from '../../terrain/sampler'
 import { bearGroup, BEAR_FAMILIES } from './bearFamily'
-import { bearHomes, fishingHole, iceOrLand, reachable, surveyResidents, yetiHome, type ResidentHome } from './habitat'
+import { BEAR_FROM_YETI, RESIDENT_PAD_CLEAR, bearHomes, fishingHole, iceOrLand, reachable, surveyResidents, yetiHome, type ResidentHome } from './habitat'
 import { campRound, localRound } from './yetiRound'
 import { atFire, gatheringSites, nearbySites, type YetiGathering } from './yetiLife'
 import { yetiGroup } from './yetiSpecies'
@@ -53,7 +53,7 @@ const nobody = (spec: GroupSpec): CreatureGroup => ({ id: spec.id, stops: [], me
 export function planResidents(data: TerrainData, sampler: HeightSampler, linger = 1,
   clear?: (x: number, z: number, radius: number) => boolean, bare?: typeof clear,
   plants: readonly WorldPlant[] = planGlacialFlora(sampler).map(glacialFootprint)): ResidentPlans {
-  const survey = surveyResidents(data, sampler, clear)
+  const survey = surveyResidents(data, sampler, clear, plants)
   const yeti = yetiHome(data, sampler, survey, (x, z) => yetiGroup({ x, z }, linger))
   const bears = bearHomes(data, sampler, survey, yeti, BEAR_FAMILIES.map((_, g) => (x: number, z: number) => bearGroup(g, { x, z }, linger)))
   const world = survey.worldAt(false)
@@ -88,6 +88,24 @@ export function planResidents(data: TerrainData, sampler: HeightSampler, linger 
         round = campRound(yeti, site, data.size, undefined, world.ground)
         if (round) { gathering = site; break }
         if (++attempts === 2) break
+      }
+      if (!round && !local) {
+        const pad = data.layout.spawns[0] ?? { x: 0, z: 0 }
+        for (const { site } of nearbySites(data.seed, yeti, world, data, 'outer')) {
+          const { x, z } = site.hearth
+          if (!clearSite(site) || !accessible(site) || !reachable(survey.reach, data.size, x, z)) continue
+          if (survey.apart(x, z, pad.x, pad.z) <= RESIDENT_PAD_CLEAR ||
+            bears.some(b => b && survey.apart(x, z, b.x, b.z) <= BEAR_FROM_YETI)) continue
+          // This family lives at the fire. Centre its clock, drawing range
+          // and steps aside here, within the clearing we checked for plants.
+          yeti.x = x
+          yeti.z = z
+          yeti.kind = 'open'
+          yeti.spec = yetiGroup(site.hearth, linger)
+          yeti.group.grid = buildGrid(world, { ...yeti.spec, home: { x, z, radius: 10 } })
+          local = site
+          break
+        }
       }
       if (!round && local) {
         gathering = { ...local, local: true }
