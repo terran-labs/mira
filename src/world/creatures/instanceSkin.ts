@@ -27,11 +27,13 @@ export class InstanceSkin {
   private readonly history: Float32Array
   private readonly previous: T.DataTexture
   private readonly snapshot: Float32Array
+  private readonly frames: T.Matrix4[]
   private last = new Map<Identity,number>()
   private writing = new Map<Identity,number>()
 
   constructor(readonly root: T.Object3D, readonly bones: readonly T.Object3D[], private readonly capacity: number) {
     this.inverseBind = bones.map(bone => restOf(bone,root).invert())
+    this.frames = Array.from({ length:capacity },() => new T.Matrix4())
     // Three affine rows per joint. Integer texel fetches avoid filtering
     // across a joint boundary and work on both WebGPU and WebGL 2.
     const width = 3*bones.length
@@ -52,8 +54,15 @@ export class InstanceSkin {
     skins.set(mesh,this)
   }
 
-  write(row: number, id: Identity = row): void {
+  /** The same placement the batch applies after skinning, for the joint overlay. */
+  frame(row: number, out: T.Matrix4): T.Matrix4 {
+    return out.copy(this.frames[row])
+  }
+
+  write(row: number, id: Identity = row, frame?: T.Matrix4): void {
     if (!Number.isInteger(row) || row<0 || row>=this.capacity) throw new RangeError('Swimmer outside its bone palette')
+    if (frame) this.frames[row].copy(frame)
+    else this.frames[row].identity()
     this.root.updateWorldMatrix(true,true)
     this.inverseRoot.copy(this.root.matrixWorld).invert()
     const start = row*this.stride, dst = this.data
