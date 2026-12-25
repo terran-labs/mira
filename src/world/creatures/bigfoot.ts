@@ -30,12 +30,12 @@ function study(hip: number, stride: number, speed: number, build: BipedBuild) {
 
 /** Compare the reach and slope of the shoulder without changing the camera or scale. */
 const forms = [
-  study(1.32, 1.77, .84, { tall: 1.02, girth: 1.11, head: .91, eye: .79, arm: 1.29, shag: .099,
-    stoop: .87, grey: 0, forest: { waist: 1.29, brow: .037, drop: .06 } }),
-  study(1.34, 1.77, 1.04, { tall: 1.01, girth: .95, head: .866, eye: .79, arm: 1.27, shag: .095,
+  study(1.24, 1.66, .84, { tall: .918, girth: 1.235, head: .94, eye: .79, arm: 1.19, shag: .099,
+    stoop: .91, grey: 0, forest: { waist: 1.29, brow: .037, drop: .028 } }),
+  study(1.52, 1.99, 1.04, { tall: 1.01, girth: .863, head: .866, eye: .79, arm: 1.31, shag: .095,
     stoop: .84, grey: 0, forest: { waist: 1.21, brow: .036, drop: .064 } }),
-  study(1.49, 1.88, 1.04, { tall: 1.12, girth: .891, head: .86, eye: .79, arm: 1.435, shag: .094,
-    stoop: .84, grey: 0, forest: { waist: 1.15, brow: .035, drop: .07 } }),
+  study(1.46, 1.87, 1.04, { tall: 1.366, girth: 1.016, head: .915, eye: .79, arm: 1.604, shag: .104,
+    stoop: .84, grey: 0, forest: { waist: 1.19, brow: .035, drop: .07 } }),
 ]
 export type BigfootStudy = 0 | 1 | 2
 /** The stand and forest use the same build unless comparing the three studies. */
