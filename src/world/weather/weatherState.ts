@@ -66,6 +66,7 @@ import type { MovingWeather } from './movingWeather'
 import { sharedWeather } from './params'
 import type { WeatherMap } from './weatherMap'
 import { type FogMap, type WeatherMapData, type WeatherSample, fogHourWeights, sampleFogMap, sampleWeatherMap } from './weatherSample'
+import { frameBudget } from './steps'
 import { type WindFrame, windAt } from './wind'
 
 type N = any // TSL node
@@ -419,8 +420,6 @@ export interface WeatherState {
   dispose(): void
 }
 
-/** What a map build in play may spend a frame, by its own clock, milliseconds. */
-export const BUILD_BUDGET_MS = 1
 /**
  * How far an update may carry the deck and leave it the same weather to look at, in lattice cells: a few metres of
  * a cloud some hundred across. At the usual drift that is two seconds, so a hitch is no jump however long its frame
@@ -437,10 +436,11 @@ export function createWeatherState(source: WeatherSource): WeatherState {
   const drift = { x: 0, z: 0 }
   const seen = { layout: source.weatherMap.layout, fog: frame.fog, air: frame.air > 0, clock: NaN, law: { ...source.law() }, on: sharedWeather() }
   const update = (now = source.now(), hold = false): boolean => {
+    const budget = frameBudget(now - clock)
     clock = now
-    source.weatherMap.move(now, hold)
+    source.weatherMap.move(now, hold, budget)
     // One map at a time, the fog's first: the cloud's takes its share of the fog as it is built.
-    const placed = !hold && !source.stepFog?.(BUILD_BUDGET_MS) && source.weatherMap.step(BUILD_BUDGET_MS)
+    const placed = !hold && !source.stepFog?.(budget) && source.weatherMap.step(budget)
     frame = source.frame()
     const law = source.law(), map = source.weatherMap, on = sharedWeather()
     let jumped = map.layout !== seen.layout || seen.fog !== null && frame.fog !== seen.fog

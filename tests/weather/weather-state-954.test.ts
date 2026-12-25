@@ -331,6 +331,26 @@ describe('the map at run time', () => {
     expect(frame(quick)[0]).toBeGreaterThan(5)
   })
 
+  // A Pixel that drew 24 frames a second waited 10 to 14 s for weather that a phone drawing 60 had in five.
+  it('takes about as long to lay weather out where few frames are drawn as where many are, and never holds a frame long', () => {
+    const wait = (fps: number, hitch = 0) => {
+      const { wm, state, tick } = world()
+      let now = 0, longest = 0
+      // Every slice takes a fifth of a millisecond by this clock.
+      vi.spyOn(performance, 'now').mockImplementation(() => now += 0.2)
+      set(weatherWindTerrain, weatherWindTerrain.value > 0 ? 0 : 1)
+      expect(wm.building).toBe(true)
+      const frames = until(() => { tick(hitch || 1 / fps); const from = now; state.update(); longest = Math.max(longest, now - from); return !wm.building })
+      vi.restoreAllMocks()
+      wm.dispose()
+      return { seconds: frames / fps, longest }
+    }
+    const many = wait(60), few = wait(24)
+    expect(few.seconds).toBeLessThan(many.seconds * 1.4)
+    // However long the frame before was.
+    expect(wait(24, 2).longest).toBeLessThan(5)
+  })
+
   it('lays the fog out again under a turned wind a slice at a time, and both maps end as a world entered that way has them', () => {
     set(postCloudFogBridge, 1)
     const land = { size: SIZE, heightAt: hills.heightAt, liquidKindAt: () => null, onRegenerate: () => () => {} } as unknown as Terrain

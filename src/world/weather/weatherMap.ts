@@ -118,9 +118,10 @@ export interface WeatherMap {
   soak(): THREE.DataTexture
   /**
    * Once a frame: carry moving weather to room second `now`, and take up a speed the world has adopted
-   * (params.ts systemSpeed). `hold` leaves the mist's next layout alone this frame. Nothing while systems stand still.
+   * (params.ts systemSpeed). `hold` leaves the mist's next layout alone this frame, and `budgetMs`
+   * is the most it may take of any other: mostly less, for the work is spread over the way there. Nothing while systems stand still.
    */
-  move(now: number, hold?: boolean): void
+  move(now: number, hold?: boolean, budgetMs?: number): void
   /**
    * Before the world is drawn: draw moving weather where move() carried it. Nothing while systems stand still, or while
    * nothing reads the picture (weatherPictureRead). On the frame something starts to, this is where it catches up.
@@ -159,8 +160,6 @@ export interface WeatherLayers {
 
 const smooth = (e0: number, e1: number, x: number) => { const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t) }
 
-/** The most a frame spends on the next layout of moving weather, milliseconds. Most take much less: the work is spread over the way there. */
-const MOVE_BUDGET_MS = 1
 /** Rows worked between two chances to stop: of plain noise, and of the land's heights, the dearest thing a build reads. */
 const NOISE_ROWS = 8, GROUND_ROWS = 2
 
@@ -733,7 +732,7 @@ export function createWeatherMap(
     if (job) change(job.cells, job.resize && !other, true)
     else job = { steps: work(cells, false, moving.layers), cells, ms: 0, resize: !other }
   }
-  const move = (now: number, hold = false) => {
+  const move = (now: number, hold = false, budgetMs = 1) => {
     carried = false
     if (disposed || !Number.isFinite(now)) return
     clock = now
@@ -744,7 +743,7 @@ export function createWeatherMap(
       change(resolveCells(), false, true)
     }
     if (!moving) return
-    const went = moving.advance(now, hold || job ? 0 : MOVE_BUDGET_MS, data)
+    const went = moving.advance(now, hold || job ? 0 : budgetMs, data)
     if (went === 'jumped') layout++
     if (moving.lost && !job) again()
     if (went === 'copied') { carried = true; revision++ }
