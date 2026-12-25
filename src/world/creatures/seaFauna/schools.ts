@@ -17,7 +17,7 @@
  * The fish are opaque: they write depth and need no place in the water's draw order.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, attribute, cameraViewMatrix, cross, float, normalize, sin, uniform, vec3, vec4 } from 'three/tsl'
+import { Fn, attribute, cameraViewMatrix, cross, float, floor, normalize, sin, uniform, vec3, vec4 } from 'three/tsl'
 import { lampsAsPainted } from '../../../vehicles/effects/lampDarkGround'
 import { scenery } from '../worldFauna/sculpt'
 import type { SchoolPlan } from '../swim/plan'
@@ -31,6 +31,8 @@ export interface ReefFishModel {
 
 /** Share of a fish's length its tail swings to each side. */
 const TAIL_SWING = 0.11
+/** Whole turns of the tail phase say how deep a fish strokes, in so many parts of the swing above. */
+const DEPTHS = 64
 /** Metres of water a fish keeps between itself and a hull it parts round. */
 const HULL_MARGIN = 1.6
 const TAU = Math.PI * 2
@@ -46,7 +48,7 @@ export function createReefFishMaterial(mobile: boolean, name?: string): THREE.Me
   const mat: THREE.MeshStandardNodeMaterial & Partial<SchoolGlow> = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.05 })
   mat.name = name ?? 'reef-schools'
   const at = attribute('fishAt', 'vec4') // (x, y, z, size)
-  const pose = attribute('fishPose', 'vec4') // (heading x, heading z, climb, tail phase in turns)
+  const pose = attribute('fishPose', 'vec4') // (heading x, heading z, climb, tail phase in turns and in its whole turns how deep the stroke is: DEPTHS is as painted)
   const local = attribute('position', 'vec3')
   const bend = attribute('fishBend', 'float') // metres of swing at this vertex, 0 at the nose
   const u = attribute('uv', 'vec2').x
@@ -57,7 +59,7 @@ export function createReefFishMaterial(mobile: boolean, name?: string): THREE.Me
   const up = cross(right, forward)
   mat.positionNode = Fn(() => {
     // A wave runs from the shoulders to the tail: each point swings a little after the one ahead.
-    const swing = sin(pose.w.mul(TAU).sub(u.mul(4.2))).mul(bend)
+    const swing = sin(pose.w.mul(TAU).sub(u.mul(4.2))).mul(bend).mul(floor(pose.w).div(DEPTHS))
     const lz = local.z.add(swing)
     const p = forward.mul(local.x).add(up.mul(local.y)).add(right.mul(lz))
     return at.xyz.add(p.mul(at.w))
@@ -192,8 +194,10 @@ export class ReefSchools {
           at[k] = this.spot.x; at[k + 1] = this.spot.y; at[k + 2] = this.spot.z; at[k + 3] = fish.scale
           ps[k] = pose.hx; ps[k + 1] = pose.hz; ps[k + 2] = Math.tan(pose.pitch)
           // Tail beat: quicker in a faster school, each on its own phase. Not by the fish's own speed: on a clock that counts from 1970 any change of rate throws the beat anywhere.
+          // A fish that hurries, on the outside of a turn, strokes deeper.
           const beat = fish.phase + t * (2.2 + 1.6 * Math.min(1.5, school.speed))
-          ps[k + 3] = beat - Math.floor(beat)
+          const depth = 0.4 + 0.6 * Math.min(1.6, pose.speed / Math.max(0.1, school.speed))
+          ps[k + 3] = beat - Math.floor(beat) + Math.round(DEPTHS * depth)
         }
       }
       for (const level of levels) {

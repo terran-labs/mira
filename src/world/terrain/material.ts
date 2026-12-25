@@ -3937,7 +3937,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   let zonedSnow: boolean | undefined
   const noteGround = () => {
     if (zonedSnow === undefined) return // no world yet
-    setGroundShade(currentLook, zonedSnow, zonedSnow && zOn.value > 0 && zoneSnowOn.value > 0.5 ? zTop.value * zoneSnowLine.value : snowLine.value)
+    setGroundShade(currentLook, zonedSnow, zonedSnow && zOn.value > 0 ? zTop.value : 0, snowLine.value)
   }
   const applyRoadStyle = () => {
     const style = terrainRoadStyle.value as number
