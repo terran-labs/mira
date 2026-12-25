@@ -181,7 +181,7 @@ it('takes gesture-only input immediately and joins from the lobby form once the 
 it('uses the covered entry when returning after Exit World', () => {
   const { shell } = flight()
   const closeMenu = Shell.prototype.closeMenu.bind(shell)
-  Object.assign(shell, { started: true, leftWorld: true, enterWithoutFlight: vi.fn() })
+  Object.assign(shell, { started: true, leftWorld: true, sessionNet: () => undefined, enterWithoutFlight: vi.fn() })
   closeMenu()
   expect(shell.enterWithoutFlight).toHaveBeenCalledOnce()
 })

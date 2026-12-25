@@ -1095,7 +1095,7 @@ export function createEnvironment(
     // The brightest neighbour for the night-side glow's planetshine (#607): its weight, colour and direction.
     let shineWeight = 0
     if (celestial) {
-      const bodies = surfaceSky(currentPlanet().id, now, hour, surfaceObserver.latitude * RAD_TO_DEG, P.sunAzimuth.value, sun)
+      const bodies = surfaceSky(currentPlanet().id, now, hour, surfaceObserver.latitude * RAD_TO_DEG, P.sunAzimuth.value, sun, surfaceObserver.longitude)
       celestialBodies.length = bodies.length
       const atlasBudget = { remaining: 1 }
       for (let i = 0; i < sky.bodies.length; i++) {

@@ -34,7 +34,8 @@ import { HeightAboveGround } from './heightAboveGround'
 import { altitudeAboveSea } from './altitude'
 import { distanceText, speedUnit, speedValue } from './units'
 import type { PerformanceSource } from '../core/performance'
-import { SavedWorldStore, SAVED_WORLDS_KEY, savedName, savedWorldPlan, worldIdentity, type SavedWorld } from './galaxy/savedWorlds'
+import { SavedWorldStore, SAVED_WORLDS_KEY, savedName, savedWorldIsNewer, savedWorldPlan, worldIdentity, type SavedWorld } from './galaxy/savedWorlds'
+import { forgetNewerWorld, noteNewerWorld } from '../core/newerLink'
 import { SavedMoons } from './galaxy/SavedMoons'
 import type { Game, System } from '../core/Game'
 import type { NetClient } from '../net'
@@ -57,7 +58,7 @@ import { BiomeBanner } from './galaxy/BiomeBanner'
 import { mountLobbyTotals } from './galaxy/LobbyTotals'
 import type { LobbyPopulationSnapshot } from '../../shared/lobbyPopulation'
 import { createdPublicRoom, exactPublicRoom, publicRoomAddress, publicRoomId, type PublicRoomRow } from '../../shared/publicRooms'
-import { cleanRecipeId, type RecipeId } from '../../shared/recipes'
+import { BIOME_CHOICE_NAMES, RECIPE_IDS, cleanRecipeId, type RecipeId } from '../../shared/recipes'
 import { lookupPublicWorld, PublicWorldError } from '../net/publicWorlds'
 import { proposeNewWorld, type ClaimedPublicWorld, type createNewWorldForMe, type NewWorldProposal } from './galaxy/newWorldForMe'
 import { publicPlanetIdentity } from '../../shared/publicPlanetNames'
@@ -332,6 +333,8 @@ export const PLAY_ICON = 'M9 6.4v11.2l8.6-5.6Z'
 export const LEAVE_WORLD_ICON = 'M9.52 16.57a3 3 0 1 0 6 0a3 3 0 1 0 -6 0M9.53 16.31C7.46 13.84 9.56 10.28 16.54 4.43M12.54 4.43L16.54 4.43L15.84 8.37'
 /** How long PAUSED and its resume line stay before fading, with nothing moving (ms). */
 const PAUSE_WHISPER_MS = 2500
+/** How long going back to a player-made planet waits to hear whether it still exists (goBack). */
+const RETURN_ANSWER_MS = 1500
 /** Pause actions use the same line icons as the rail. */
 const WELCOME_ICON = 'M12 20.2a8.2 8.2 0 1 0 0-16.4 8.2 8.2 0 0 0 0 16.4ZM12 11v5.2M12 7.9v.1'
 const DAYDREAM_ICON = 'M19.5 14.5A7.5 7.5 0 0 1 9.5 4.5a7.5 7.5 0 1 0 10 10ZM17 4.2v3.6M15.2 6h3.6'
@@ -1953,7 +1956,7 @@ export class Shell implements System {
     if (this.started) {
       if (this.returnIsGone) { this.tapWorld(currentPlanet().id); return }
       if (this.leftWorld && descend && this.galaxy?.live && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
-        void this.descent(galaxyId)
+        this.goBack(() => void this.descent(galaxyId))
       } else this.closeMenu()
       return
     }
@@ -1963,7 +1966,7 @@ export class Shell implements System {
     this.syncWorldBiome(galaxyId.split('~')[0])
     const timeOfDay = automatic || this.invited ? undefined : (capturedTime ?? this.lobbySolarHour(currentPlanet().id))
     this.unlockAudio()
-    const join = () => { this.begin(); this.onPlay?.({ timeOfDay, automatic }) }
+    const join = () => { this.begin(automatic); this.onPlay?.({ timeOfDay, automatic }) }
     if (descend && this.galaxy?.live && this.menuVisible && !matchMedia('(prefers-reduced-motion: reduce)').matches) { void this.descent(galaxyId, join); return }
     const releaseAudio = this.audio.holdLoadingAudio()
     try {
@@ -1977,8 +1980,11 @@ export class Shell implements System {
     void this.audio.unlock().catch(() => this.toast('Audio is unavailable. You can still play.'))
   }
   /** The session starts: the name is kept and the choices that cannot change in play are fixed. */
-  private begin(): void {
+  private begin(automatic = false): void {
     longFrames.event('Join world')
+    // A world the player chose replaces the link that could not be opened (#1036). One the tab resumed
+    // by itself does not: Reload still takes them to what they asked for.
+    if (!automatic) forgetNewerWorld()
     // Play has begun: from here the cursor request made at the entering gesture (if any) is
     // judged like any other.
     this.enteringByGesture = false
@@ -2060,6 +2066,25 @@ export class Shell implements System {
   private get returnIsGone(): boolean {
     return this.leftWorld && this.retiredRoom !== undefined && this.sessionNet()?.room === this.retiredRoom
       && this.canSwitchPublicPlanet(currentPlanet().id)
+  }
+  private askingReturn = false
+  /**
+   * Go back to the world this player left. The others may have left a player-made planet since, which retires it
+   * too (#1131), so ask the room service first. With no answer in time, go back anyway.
+   */
+  private goBack(enter: () => void): void {
+    const room = this.sessionNet()?.room
+    if (!room || !createdPublicRoom(room) || !this.canSwitchPublicPlanet(currentPlanet().id)) { enter(); return }
+    if (this.askingReturn) return
+    this.askingReturn = true
+    void lookupPublicWorld(room, AbortSignal.timeout(RETURN_ANSWER_MS)).catch((error: unknown) => {
+      if (error instanceof PublicWorldError && error.code === 'unavailable') this.retiredRoom = room
+    }).then(() => {
+      this.askingReturn = false
+      // The player chose another world while waiting.
+      if (!this.leftWorld || this.transitioning || this.sessionNet()?.room !== room) return
+      if (this.returnIsGone) this.tapWorld(currentPlanet().id); else enter()
+    })
   }
   /** True while a descent into a world or an ascent out of one is running. */
   get transitioning(): boolean { return this.dropping || this.savedEntering }
@@ -2481,7 +2506,7 @@ export class Shell implements System {
     if (!this.started || this.dropping) return
     this.lobbySpotlight?.close(false)
     if (this.returnIsGone) { this.tapWorld(currentPlanet().id); return }
-    if (this.leftWorld) { void this.enterWithoutFlight(undefined, false, { arrivalCue: false }); return }
+    if (this.leftWorld) { this.goBack(() => void this.enterWithoutFlight(undefined, false, { arrivalCue: false })); return }
     recordInvitedPlay()
     // A welcome may have replaced the proposed recipe. Only replace the previous
     // vehicle reload intent once we actually enter the new private Alpine world.
@@ -3698,6 +3723,8 @@ export class Shell implements System {
       // Read again: another tab may have deleted or changed the record after rendering it.
       const latest = this.savedWorlds.read().entries.find(saved => saved.id === entry.id)
       if (!latest) { this.say('That saved world is no longer available.'); this.refreshSavedWorlds(); return }
+      // Saved by a newer Mira (#1036): not opened on lowered ground. The update notice offers the reload.
+      if (savedWorldIsNewer(latest)) { noteNewerWorld(); return }
       const plan = savedWorldPlan(latest, params.all().map(p => p.def))
       const allowed = () => worldIdentity(plan) === worldIdentity(params.snapshot('world')) || (canEditWorld() && !(this.invited && !this.started))
       if (!allowed()) { this.say('This room controls its world settings. The saved world was not applied.'); return }
@@ -4377,7 +4404,8 @@ export class Shell implements System {
       const enter = document.createElement('button')
       enter.type = 'button'
       enter.className = 'galaxy-linked-entry'
-      enter.textContent = `Enter ${currentPlanet().label}`
+      // Name the world the player will be in, with its region for a merged world (#1093).
+      enter.textContent = `Enter ${BIOME_CHOICE_NAMES[RECIPE_IDS.indexOf(current as RecipeId)] ?? currentPlanet().label}`
       enter.addEventListener('click', () => this.play(), { signal: this.abort.signal })
       nav.append(enter)
       nav.hidden = false

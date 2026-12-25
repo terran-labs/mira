@@ -170,6 +170,8 @@ To check a promotion without making one, on the release machine, in the checkout
 `release-notes/betas.tsv`, then `node tools/release-tiers.mjs production --frozen <frozen copy>
 --fingerprint <fingerprint> --receipt ../Syn3h-stable/tiers/<id>.json --require-receipt`, which only
 reads the receipt and must end 0. Neither deploys anything or moves `../Syn3h-stable/current`.
+Ending 0 does not mean the promotion will pass: a promotion also checks the secrets, the approval,
+the version and the notes.
 
 **A receipt describes bytes, not a claim.** The fingerprint is given to the tier on the command
 line. The M5 cannot recompute it: the fingerprint bundles the Worker with the release
@@ -237,7 +239,8 @@ removed the first variable and stopped a tier at 2,700 s that believed it had 7,
   M5 ahead of the promotion and carry the receipt over ("Production checks always run on the
   M5", above); the refusal prints the lines.
 
-1. **Beta.** The Orchestrator assembles the train on the Foreman's word, runs the train's checks,
+1. **Beta.** The train is the exact tree the shared preview has shown (`ops/DECISIONS.md`, 24 December 2026, `#761`).
+   The Orchestrator assembles the train on the Foreman's word, runs the train's checks,
    then `tools/ship.sh <n> "note" --beta` (Nexus pass, gap, load gate, dry run, load gate again, then `tools/release.sh <n>
    "note" --beta`). That freezes the build, deploys the frozen copy unedited to the staging
    Worker, checks it there (settle, frozen versions, full two-player smoke) and at
