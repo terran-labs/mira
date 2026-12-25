@@ -20,7 +20,7 @@ function face(ctx: Coat, head: Group, root: Group, plum: Plumage) {
   const lids = joint(head, 'Upper lids', eyeX, eyeY+.018)
   const bone = fixed(root,head)
   part(ctx, head, 'Upper bill', bone, (s,tier) => {
-    const rows = [[base-.006,-.002,0,.027,.036],[base+.012,.002,0,.03,.031],
+    const rows = [[base-.006,-.002,0,.026,.032],[base+.012,.001,0,.028,.034],
       [base+plum.bill*.45,.004,0,.024,.025],[bill-.017,.001,0,.019,.018],
       [bill-.005,point*.38,0,.013,.011],[bill,point,0,.001,.001]]
     s.loft(tier === 2 ? [rows[0],rows[5]] : tier ? [rows[0],rows[2],rows[4],rows[5]] : rows,
@@ -32,9 +32,9 @@ function face(ctx: Coat, head: Group, root: Group, plum: Plumage) {
       if (plum.gape !== undefined) {
         // The cheek is convex. Follow it around to the cere so the middle
         // of the gold line cannot disappear into the face.
-        s.tube([[eyeX-.007,-.009,side*.056,.001],[eyeX+.003,-.011,side*.054,.0022],
-          [base,-.012,side*.048,.0027],[base+.011,-.011,side*.036,.003],
-          [base+.017,-.009,side*.026,.003]],plum.gape,5,1)
+        s.tube([[eyeX,-.01,side*.054,.0006],[eyeX+.007,-.011,side*.052,.0012],
+          [base,-.0115,side*.046,.0014],[base+.009,-.011,side*.036,.0015],
+          [base+.014,-.01,side*.026,.0014]],plum.gape,5,1)
       }
     }
   }, true)

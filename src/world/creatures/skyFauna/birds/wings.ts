@@ -46,24 +46,24 @@ export function wing(body: Group, side: number, plum: Plumage) {
     // the tail, with the two outermost primaries crossing at the rump.
     const settle = pack * (1 - p.level)
     const back = 1.51 * pack + .49 * bend + .12 * brake
-    const forward = 1.8 * pack - .45 * bend - .21 * brake
-    const sweep = 1.91 * pack + .76 * bend - .09 * brake
-    const length = 1 + pack * (.5 / reach - 1)
-    arm.position.set(.067 * pack, height - .006 * pack, side * (shoulder + .036 * pack))
+    const forward = 1.77 * pack - .45 * bend - .21 * brake
+    const sweep = 1.84 * pack + .76 * bend - .09 * brake
+    const length = 1 + pack * (.593 / reach - 1)
+    arm.position.set(.078 * pack, height - .028 * pack, side * (shoulder + .022 * pack))
     arm.rotation.set(-side * lift, -side * back, 0, 'XYZ')
     elbow.position.z = span * elbowAt * length
-    elbow.rotation.set(side * (.14 * stroke - .095 * settle), side * (back - forward), 0, 'YXZ')
+    elbow.rotation.set(side * (.14 * stroke - .205 * settle), side * (back - forward), 0, 'YXZ')
     wrist.position.z = span * (wristAt - elbowAt) * length
-    wrist.rotation.set(side * (.29 * stroke - .08 * open * ripple + .2 * brake - .305 * settle), side * (forward - sweep), 0, 'YXZ')
+    wrist.rotation.set(side * (.29 * stroke - .08 * open * ripple + .2 * brake - .19 * settle), side * (forward - sweep), 0, 'YXZ')
     // Turn the leading edge down. A positive twist exposes the underside
     // when the wing is shut and points the trailing feathers at the breast.
-    const twist = -1.36 * pack
+    const twist = -1.4 * pack
     coverts.rotation.z = twist
     inner.rotation.z = twist + .08 * stroke
     hand.rotation.z = twist + .18 * stroke + .19 * brake
-    coverts.scale.set(1 - .75 * pack, .9 + .1 * open - .27 * pack, length)
-    inner.scale.set(1 - .78 * pack, 1 - .4 * pack, length)
-    hand.scale.set(1 - .84 * pack - .2 * bend, 1 - .85 * pack, length)
+    coverts.scale.set(1 - .51 * pack, .9 + .1 * open - .31 * pack, length)
+    inner.scale.set(1 - .52 * pack, 1 - .37 * pack, length)
+    hand.scale.set(1 - .8 * pack - .2 * bend, 1 - .85 * pack, length)
   }
 
   function draw(s: Sculpt, tier: Tier) {
@@ -154,7 +154,10 @@ export function tail(ctx: Coat, body: Group, plum: Plumage) {
     }
   })
   return (p: BirdPose, follow: number, flare: number) => {
-    fan.scale.z = .34 + .66*Math.max(p.tail,flare)*(1-p.tuck)
-    fan.rotation.set(p.tailTwist, 0, p.tailPitch - .43*(1-p.level) + .16*flare + follow, 'ZXY')
+    // The outer vanes slide under the middle pair as the wrists settle.
+    const closed = (1-p.level)*smooth(1-p.spread,.72,1)
+    const width = .34 - .14*closed
+    fan.scale.z = width + (1-width)*Math.max(p.tail,flare)*(1-p.tuck)
+    fan.rotation.set(p.tailTwist, 0, p.tailPitch - .43*(1-p.level) + .16*flare + .066*closed + follow, 'ZXY')
   }
 }
