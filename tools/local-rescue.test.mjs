@@ -690,17 +690,25 @@ test('a saved and quiet worktree rests between readings, and one that needs a lo
 // Bug: a tar or bundle that was gone from Nexus stayed in the index when it could not be sent again, so the next
 // listing called the work saved (the reviewer, 24 December 2026).
 test('what is gone from Nexus is not called saved, also when it cannot be sent again', () => {
-  const { repo, nexus, bin, git, commit, write, tool } = setUp('gone'), there = join(nexus, 'mira-rescue'), day = new Date().toLocaleDateString('sv')
+  const { at, repo, nexus, bin, git, commit, write, tool } = setUp('gone'), there = join(nexus, 'mira-rescue'), day = new Date().toLocaleDateString('sv')
   git('checkout', '-q', '-b', 'fix/80-gone'); commit('src/b.ts', 'two\n'); write('new.ts', 'x\n')
   let said
   const saved = (...args) => { said = tool(...args); const row = said.record.rows.find((x) => x.branch === 'fix/80-gone'); return [!!row.bundledAt, !!row.copiedAt] }
   assert.deepEqual([saved('--backup'), saved()], [[true, true], [true, true]])
 
   rmSync(there, { recursive: true }); mkdirSync(there); writeFileSync(join(there, day), 'no folder can be made here')
+  const ssh = readFileSync(join(bin, 'ssh'), 'utf8'), lost = /^GONE {2}1 files of .*\/repo, saved in mira-rescue\/\S+, is not there any more\..*\nGONE {2}the commits up to \w{9}, saved in mira-rescue\/\S+\.bundle, is not/m
+  const index = join(at, 'record-index.json'), before = readFileSync(index)
+  writeFileSync(join(bin, 'ssh'), ssh.replace('#!/bin/sh\n', '#!/bin/sh\ncase "$*" in *.part*) kill -9 $PPID ;; esac\n')) // the tool, at the first thing it sends
+  const killed = tool('--backup')
+  assert.equal(killed.signal, 'SIGKILL')
+  assert.match(killed.stderr, lost, 'the index has forgotten them already')
+  writeFileSync(join(bin, 'ssh'), ssh); writeFileSync(index, before)
+
   writeFileSync(join(bin, 'git'), `#!/bin/sh\ncase "$*" in *--filter=object:type=blob*) exit 3 ;; esac\nexec "${execFileSync('which', ['git'], { encoding: 'utf8' }).trim()}" "$@"\n`, { mode: 0o700 })
   assert.deepEqual(saved('--backup'), [false, false], 'git failed before the first file')
   assert.match(said.stderr, /the files were not all saved/)
-  assert.match(said.stderr, /^GONE {2}1 files of .*\/repo, saved in mira-rescue\/\S+, is not there any more\..*\nGONE {2}the commits up to \w{9}, saved in mira-rescue\/\S+\.bundle, is not/m)
+  assert.match(said.stderr, lost)
   rmSync(join(bin, 'git'))
   assert.deepEqual([saved(), saved('--backup'), saved()], [[false, false], [false, false], [false, false]], 'nothing could be sent')
   rmSync(join(there, day)); chmodSync(join(repo, 'new.ts'), 0o000)
@@ -718,6 +726,12 @@ test('what is gone from Nexus is not called saved, also when it cannot be sent a
   assert.equal(said.status, 1)
   assert.match(said.stderr, /^GONE {2}1 files of .*\n$/)
   assert.deepEqual([saved(), said.status, said.stderr], [[true, true], 0, ''])
+
+  // Bug: "mv -n" does nothing and says nothing when the name is taken, and the file counted as saved.
+  writeFileSync(join(bin, 'mv'), '#!/bin/sh\n', { mode: 0o700 }); write('last.ts', 'z\n')
+  assert.deepEqual([saved('--backup'), saved()], [[true, false], [true, false]])
+  rmSync(join(bin, 'mv'))
+  assert.deepEqual([saved('--backup'), saved()], [[true, true], [true, true]])
 })
 
 // Bug: when origin did not answer, or had a newer main than this Mac, every file that is on the release line counted
