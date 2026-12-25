@@ -22,6 +22,7 @@ import { CreatureShieldVisual } from '../shieldVisual'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import type { TerrainData } from '../../terrain/generate'
 import type { HeightSampler } from '../../terrain/sampler'
+import type { WorldPlant } from '../plantClearance'
 import { sierraBasinFrame } from '../../terrain/glacialBasinFrame'
 import { alpineRevision } from '../../terrain/settings'
 import { hasAlpineFaunaHabitat, hasGlacialBasin, usesGlacialBasinPasses } from '../../terrain/worldTraits'
@@ -238,6 +239,8 @@ export interface WorldFaunaContext {
   clear?: (x: number, z: number, radius: number) => boolean
   /** Optional beaver lodge, dam, and sunken-log anchors placed by lake-floor scenery. */
   lakeHabitat?: FreshwaterHabitatAnchors
+  /** All planned plants before any client chooses what to draw. */
+  plants?: readonly WorldPlant[]
   /** Small ground effects can follow the visible triangles instead of the collider. */
   drawnGround?: {
     heightAt: Ground

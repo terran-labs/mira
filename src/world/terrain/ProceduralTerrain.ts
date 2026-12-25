@@ -102,6 +102,7 @@ import { MarsRocks } from './MarsRocks'
 import { TerrainOutcroppings } from './TerrainOutcroppings'
 import { DEFAULT_OUTCROP_RECIPES } from './outcropRecipes'
 import { GlacialFlora } from './glacialFlora/GlacialFlora'
+import { glacialFootprint } from './glacialFlora/plantFootprints'
 import { MarsPebbles } from './MarsPebbles'
 import { Trees } from './trees'
 import type { createFireFlora } from './fireFlora/FireFlora'
@@ -319,6 +320,7 @@ export class ProceduralTerrain implements Terrain {
       liquidHeightAt: (x, z) => this.liquidHeightAt(x, z),
       clear: this.faunaClear,
       lakeHabitat: this.lakeFloor?.habitat(),
+      plants: this.glacialFlora.plan.map(glacialFootprint),
       drawnGround: {
         heightAt: (x, z) => this.renderHeightAt(x, z),
         patchAt: (x, z, radius, out) => updateGroundPatch(this.clip?.field, this.data.cell, x, z, radius, out),
