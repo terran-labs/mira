@@ -314,7 +314,10 @@ export class ProceduralTerrain implements Terrain {
 
   /** Fire's plants as every client plans them: a wider plant-free margin somebody sets for themselves moves no animal. */
   private firePlants(): WorldPlant[] {
-    return fireSites(this.sampler, (x, z) => this.liquidLevelAt(x, z), this.volcanics.banks.current, FIRE_BANK_MARGIN).map(fireFootprint)
+    const start = longFrames.start()
+    const plants = fireSites(this.sampler, (x, z) => this.liquidLevelAt(x, z), this.volcanics.banks.current, FIRE_BANK_MARGIN).map(fireFootprint)
+    if (longFrames.tracing) longFrames.end('fauna.firePlants', start)
+    return plants
   }
 
   private refreshFauna(): void {
@@ -1960,10 +1963,12 @@ export class ProceduralTerrain implements Terrain {
   mapColourAt(x: number, z: number, layers?: MapSurface): number {
     const key = this.mapColourKey()
     if (key !== this.mapKey || layers !== this.mapLayers) {
+      const start = longFrames.start()
       const sea = this.seaHere(), lava = (worldSeaKind.value as number) === 0
       this.mapGrid = bakeMapColours(this.data, this.sampler, { sea, lava, frozen: this.iceTop > -Infinity, snow: this.snowHeight() }, this.waterRivers(sea), layers)
       this.mapKey = key
       this.mapLayers = layers
+      if (longFrames.tracing) longFrames.end('terrain.mapColours', start)
     }
     const n = MAP_GRID, size = this.data.size, half = size * 0.5, invSize = 1 / size
     const wx = x >= -half && x < half ? x : wrapCoord(x, size)

@@ -10,6 +10,7 @@
 import * as THREE from 'three/webgpu'
 import { defineParam } from '../../../shared/params'
 import { canonicalSeed } from '../../../shared/publicWorldIdentity'
+import { longFrames } from '../../core/longFrames'
 import { qualityLevel } from '../../core/quality'
 import { deferTextureDispose } from '../../core/textureLifecycle'
 import { paintPlanetMap } from '../planetMap'
@@ -132,7 +133,9 @@ export class SkyPlanetAtlas {
     if (tile === undefined) {
       if (budget.remaining <= 0) return -1
       budget.remaining--
+      const start = longFrames.start()
       tile = buildSkyPlanetTile(base)
+      if (longFrames.tracing) longFrames.end('sky.planetTile', start)
       if (tileCache.size >= MAX_SKY_TILE_CACHE) {
         const oldest = tileCache.keys().next().value
         if (oldest !== undefined) tileCache.delete(oldest)

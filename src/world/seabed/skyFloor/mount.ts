@@ -14,6 +14,7 @@ import type { Mesh } from 'three/webgpu'
 import { worldLavaAltitude } from '../../../../shared/params'
 import { skyFloorRadius } from '../../../../shared/skyFloorParams'
 import type { Game, System } from '../../../core/Game'
+import { longFrames } from '../../../core/longFrames'
 import { currentPlanet } from '../../planets'
 import { sunSpatialScale } from '../../sky/skyParams'
 import type { TerrainData } from '../../terrain/generate'
@@ -71,6 +72,7 @@ export function mountSkyFloor(game: Game, hooks: SkyFloorGameHooks): System & { 
         const start = performance.now()
         site = findSkyFloorSite(made, sea, SkyFloor.reach(radius), whaleSharkWorldOf(made, { sea, seaKind, frozen }))
         searchMs = performance.now() - start
+        if (longFrames.tracing) longFrames.end('skyFloor.search', start)
       }
     }
     lastData = data

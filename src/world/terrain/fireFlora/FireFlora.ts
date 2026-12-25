@@ -1,6 +1,7 @@
 import * as T from 'three/webgpu'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { nearestImage } from '../../../../shared/wrap'
+import { longFrames } from '../../../core/longFrames'
 import type { RAPIER } from '../../../core/physics'
 import { qualityLevel, resolvedQualityProfile } from '../../../core/quality'
 import { applyCurve, curveDrop } from '../../curve'
@@ -100,6 +101,12 @@ export function buildFireFloraPhysics(
   return physics
 }
 
+/** One part of the building, by its own name in the trace of long frames (`?hitchTrace=1`). */
+function part<R>(name: string, make: () => R): R {
+  const start = longFrames.start()
+  try { return make() } finally { if (longFrames.tracing) longFrames.end(`fireFlora.${name}`, start) }
+}
+
 export function createFireFlora(
   scene: T.Scene,
   renderer: T.WebGPURenderer,
@@ -109,11 +116,11 @@ export function createFireFlora(
   sun: T.Vector3,
   world?: RAPIER.World,
 ) {
-  const sites = fireSites(sampler, liquid, banks)
+  const sites = part('sites', () => fireSites(sampler, liquid, banks))
   if (!sites.length) return null
   const size = sampler.data.size
   const mobile = resolvedQualityProfile() === 'mobile'
-  const map = atlas(802, mobile)
+  const map = part('atlas', () => atlas(802, mobile))
   const surface = fireSurface(map, mobile, sun)
   function prepare(material: T.MeshStandardNodeMaterial, batch?: 'instance') {
     if (mobile) material.userData.leanFog = 'fx'
@@ -125,7 +132,7 @@ export function createFireFlora(
   const tiers = species.map((kind) => {
     const levels: Level[] = kind === 'rosette' ? [0, 1, 2] : [0, 1]
     return levels.map((lod) => {
-      const geometry = grow(kind, lod, 802)
+      const geometry = part('grow', () => grow(kind, lod, 802))
       const mesh = new T.InstancedMesh(geometry, surface.material, [18, 64, 60][lod])
       mesh.instanceMatrix.setUsage(T.StreamDrawUsage)
       mesh.name = 'Fire ' + kind + ' ' + ['hero', 'mid', 'far'][lod]
@@ -142,14 +149,14 @@ export function createFireFlora(
       }
     })
   })
-  const baked = bakeImpostors(
+  const baked = part('impostors', () => bakeImpostors(
     renderer,
     tiers.slice(0, 3).map((group) => group[0].mesh.geometry),
     map,
     mobile ? 48 : 80,
     undefined,
     emberLights(),
-  )
+  ))
   const farGeometry = impostorGeometry(sites.length)
   const trees = farGeometry.getAttribute('tree') as T.InstancedBufferAttribute
   const forms = farGeometry.getAttribute('form') as T.InstancedBufferAttribute
@@ -182,7 +189,7 @@ export function createFireFlora(
     wasTilted: false,
   }))
   let tiltDirty = false
-  const physics = buildFireFloraPhysics(
+  const physics = part('physics', () => buildFireFloraPhysics(
     records,
     [tiers[0][1].mesh.geometry, tiers[1][1].mesh.geometry, tiers[2][1].mesh.geometry, tiers[3][1].mesh.geometry],
     world,
@@ -190,7 +197,7 @@ export function createFireFlora(
     () => {
       tiltDirty = true
     },
-  )
+  ))
   const CELL = 32
   const cellsPerSide = Math.max(1, Math.round(size / CELL))
   const half = size * 0.5

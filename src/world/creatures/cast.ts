@@ -10,6 +10,7 @@
  * Families draw and animate only. Where each animal is comes from the world seed and the room
  * clock inside the family, the same for every player.
  */
+import { longFrames } from '../../core/longFrames'
 import type { TerrainData } from '../terrain/generate'
 import { Arrival } from './arrival'
 import { DRYLANDS_CAST } from './drylandFauna'
@@ -73,6 +74,7 @@ export function createCast(ctx: WorldFaunaContext, cast: readonly CastFamily[] =
   const mounted = new Map<CastFamily, CastMember>()
   let alpine: WorldFaunaHandle | undefined, glacial: GlacialResidentsHandle | undefined
   for (const family of suited.slice().sort((a, b) => (b.arrival ?? 0) - (a.arrival ?? 0))) {
+    const start = longFrames.start()
     try {
       const member = family.create(here)
       mounted.set(family, member)
@@ -80,6 +82,8 @@ export function createCast(ctx: WorldFaunaContext, cast: readonly CastFamily[] =
       if (family === GLACIAL_RESIDENTS_RECIPE) glacial = member as GlacialResidentsHandle
     } catch (error) {
       console.error(`[cast] ${family.id} failed to mount`, error)
+    } finally {
+      if (longFrames.tracing) longFrames.end(`fauna.${family.id}`, start)
     }
   }
   const living = suited.filter(family => mounted.has(family)), ids = living.map(family => family.id), members = living.map(family => mounted.get(family)!)

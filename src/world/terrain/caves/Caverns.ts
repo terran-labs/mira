@@ -952,8 +952,9 @@ export class Caverns implements System {
   private flushPendingFar(): void {
     if (!this.pendingFar.length) return
     while (this.pendingFar.length > 0) {
-      const next = this.pendingFar.shift()
+      const next = this.pendingFar.shift(), start = longFrames.start()
       if (next) this.buildFarEntry(next)
+      if (longFrames.tracing) longFrames.end('caverns.far', start)
     }
     markStaticCurveTree(this.group)
     this.placedInvR = NaN
