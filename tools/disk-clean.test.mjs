@@ -233,5 +233,9 @@ test('a file listed for its twin on Nexus wants the very same file there', async
   for (let i = 0; i < 401; i++) w.file(`many/${i}.txt`, 'one')
   const many = walk(join(w.lane, 'many')).files.map((f) => ({ ...f, sha256: createHash('sha256').update('one').digest('hex'), at: row.at })), list = join(w.home, 'mira-queue/keep.jsonl'); rmSync(list)
   assert.deepEqual([(await letGo(many, { guards: () => guardsOf(w.repo), groups: ['nexus'], by: 'thread-of-mine' })).gone.length, readFileSync(list, 'utf8').trim().split('\n').length], [401, 1])
+  // Listed for a copy on Nexus, but by now GitHub has it: then no thread keeps anything for it.
+  const pub = w.file('public.txt', 'one'), github = new Set([(await contents({ whole: [pub] })).get(pub).blob])
+  await letGo([{ ...many[0], ...walk(pub).files[0] }], { guards: () => guardsOf(w.repo), groups: ['github', 'nexus'], github, by: 'thread-of-mine' })
+  assert.deepEqual([w.gone().at(-1).path, w.gone().at(-1).proof, w.gone().at(-1).keptFor], [pub, 'github', undefined])
   assert.deepEqual([existsSync(path), (await go({})).gone.length, existsSync(path)], [true, 1, false])
 })

@@ -168,7 +168,7 @@ export async function letGo(rows, { guards, groups, github, by, say = () => {} }
       const same = is && s?.isFile() && !refuse(f.path, now) && is.sha256 === f.sha256 && ['size', 'mtimeMs', 'ctimeMs', 'ino'].every((k) => s[k] === f[k])
       const proof = same && proofs(f.twin ? { ...is, members: null } : is, { nexus, github, here, word: f.word, name: f.name, path: f.path }).find((p) => groups.includes(p.group))
       if (!proof) { stays.push({ path: f.path, why: !same ? 'it is not the file that was listed' : f.at.some(promise) ? `the queue on Nexus does not promise to keep its other copy: ${promise(f.at.find(promise))}` : 'its other copy is not there now' }); continue }
-      writeDown(now.root, { path: f.path, size: f.size, mode: (s.mode & 0o7777).toString(8), changed: s.mtime.toISOString(), sha256: is.sha256, blob: is.blob, proof: proof.group, nexus: proof.at.filter((a) => !isAbsolute(a.path)), here: proof.at.filter((a) => isAbsolute(a.path)), said: proof.group === 'word' ? f.word.said : undefined, members: proof.members, keptFor: f.at.some((a) => !isAbsolute(a.path)) ? by : undefined })
+      writeDown(now.root, { path: f.path, size: f.size, mode: (s.mode & 0o7777).toString(8), changed: s.mtime.toISOString(), sha256: is.sha256, blob: is.blob, proof: proof.group, nexus: proof.at.filter((a) => !isAbsolute(a.path)), here: proof.at.filter((a) => isAbsolute(a.path)), said: proof.group === 'word' ? f.word.said : undefined, members: proof.members, keptFor: proof.at.some((a) => !isAbsolute(a.path)) ? by : undefined })
       unlinkSync(f.path)
       went.push(f)
     }
