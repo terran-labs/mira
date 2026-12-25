@@ -13,6 +13,8 @@ import { coniferMaterial } from '../../src/world/terrain/conifers/coniferMateria
 import { SPECIES } from '../../src/world/terrain/forest'
 import { createTerrainMaterial, type FootLayers, type TerrainMaterial } from '../../src/world/terrain/material'
 import { createGlacialFloraMaterial } from '../../src/world/terrain/glacialFlora/glacialMaterial'
+import { BarkMaterial } from '../../src/world/terrain/barkGround'
+import { MIRE_LOOK } from '../../src/world/water/mireGlow'
 import { buildGlacialVariants } from '../../src/world/terrain/glacialFlora/glacialSpecies'
 import { surface as mireSurface } from '../../src/world/terrain/mireFlora/surface'
 import { bloomSurface } from '../../src/world/terrain/starBloom/bloomSurface'
@@ -117,6 +119,13 @@ describe('trunks rooted in the ground (#1067)', () => {
       rootInGround(material, { layers: layerSets.glacial, wood: float(1).sub(attribute('tissue', 'vec4').z.max(0)) })
       return material
     }, glows: true },
+    // A foot spread flat over the ground carries the ground's slope as well: the most a plant's foot asks for.
+    'broad foot': { make: () => {
+      const m = new BarkMaterial({ vertexColors: true })
+      m.bark(float(1), MIRE_LOOK, float(0))
+      rootInGround(m, { layers: { shore: true }, skirt: true })
+      return m
+    } },
     'star bloom': { make: () => bloomSurface(atlas()).material, instanced: { bloomPose: 4 }, glows: true },
   }
   for (const [name, plant] of Object.entries(plants)) for (const target of TARGETS) {
