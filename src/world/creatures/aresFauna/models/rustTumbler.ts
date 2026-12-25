@@ -64,16 +64,16 @@ function shell(ctx: Coat, root: T.Group, back: T.Group[]) {
       weights.push(1, 0, 0, 0)
       const start = i * plate, end = start + plate - stride
       for (let j = start; j < end; j += stride) {
-        skin.triangle(j + stride, j, centre)
-        skin.triangle(j + columns, j + columns + stride, centre)
+        skin.triangle(j, j + stride, centre)
+        skin.triangle(j + columns + stride, j + columns, centre)
       }
       if (i) {
-        skin.triangle(start, centre - 1, centre)
-        skin.triangle(start + columns, centre, centre - 1)
+        skin.triangle(start, centre, centre - 1)
+        skin.triangle(start + columns, centre - 1, centre)
       }
       if (i === 0 || i === back.length - 1) for (let j = 0; j < columns; j++) {
-        if (i === 0) skin.triangle(j, j + 1, centre)
-        else skin.triangle(end + j + 1, end + j, centre)
+        if (i === 0) skin.triangle(j + 1, j, centre)
+        else skin.triangle(end + j, end + j + 1, centre)
       }
     }
     const geometry = skin.finish()
