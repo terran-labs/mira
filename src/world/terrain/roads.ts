@@ -492,13 +492,15 @@ function keptSurvey(data: TerrainData, s: HeightSampler, foot: Road): { index: n
  * Alpine alone, on purpose: of 104 worlds of the other planets none had lost its base to the roads, and keeping a place
  * there would have moved the bases of 64 for nothing.
  */
-function keptForBase(data: TerrainData, trunk: readonly Road[], ends: readonly { x: number; y: number; z: number }[] = []): (x: number, z: number) => boolean {
+function keptForBase(
+  data: TerrainData, trunk: readonly Road[], ends: readonly { x: number; y: number; z: number }[], working?: () => void,
+): (x: number, z: number) => boolean {
   if (data.settings.spaceBases !== 2 || data.settings.look !== LOOK_ALPINE) return () => false
   const trial: TerrainData = { ...data, heights: data.heights.slice(), roadDist: data.roadDist.slice(), roads: [...trunk],
     roadTurnouts: [...(data.roadTurnouts ?? []), ...ends.map(p => ({ x: p.x, y: p.y, z: p.z, radius: TURNOUT_RADIUS }))] }
   flattenRoads(trial, trial.roads)
   gradeTurnouts(trial)
-  const site = keepBaseSite(trial)
+  const site = keepBaseSite(trial, working)
   planLap(data, 'base site')
   if (!site) return () => false
   data.keptBase = { x: site.x, z: site.z, yaw: site.yaw }
@@ -1668,7 +1670,7 @@ function alignCrossing(primary: Road, secondary: Road): void {
 
 /** A folded climb on the arrival flank. Each reversal is a pair of quarter-circle
  * Beziers. The tread stays wide at the inside of the turn even on small planets. */
-function massifRoads(data: TerrainData, s: HeightSampler, style: number): Road[] {
+function massifRoads(data: TerrainData, s: HeightSampler, style: number, working?: () => void): Road[] {
   const { volcano: v, summitHeight, spawnRadius } = data.layout
   const R = v.radius
   const random = rng(subSeed(data.seed, 318))
@@ -1787,7 +1789,7 @@ function massifRoads(data: TerrainData, s: HeightSampler, style: number): Road[]
   const outsideOutlet = (road: Road) => road.points.every(p => rayDist2D(p.x - v.x, p.z - v.z, sx, sz) >= clearance)
   planLap(data, 'trunk roads')
   const survey = keptSurvey(data, s, foot)
-  const kept = keptForBase(data, [main, ...(rim ? [rim] : []), foot, ...(survey ? [survey.road] : [])], arc ? [foot.points[0], foot.points[foot.points.length - 1]] : [])
+  const kept = keptForBase(data, [main, ...(rim ? [rim] : []), foot, ...(survey ? [survey.road] : [])], arc ? [foot.points[0], foot.points[foot.points.length - 1]] : [], working)
   const laid = arrivingApproaches(data, s, foot, main, (x, z) => rayDist2D(x - v.x, z - v.z, sx, sz) < clearance || kept(x, z), survey)
   const approaches = laid.filter((road): road is Road => !!road)
   if (arc) {
@@ -1884,12 +1886,12 @@ function gradeMassifBanks(data: TerrainData): void {
 
 export const roadsPass: TerrainPass = {
   name: 'roads',
-  run(data) {
+  run(data, working) {
     const s = new HeightSampler(data)
     const style = data.layout.massif
     planLap(data)
     if (style) {
-      data.roads = massifRoads(data, s, style)
+      data.roads = massifRoads(data, s, style, working)
       levelRoadEndsInTurnouts(data)
       gradeMassifBanks(data)
       planLap(data, 'banks')
@@ -1921,7 +1923,7 @@ export const roadsPass: TerrainPass = {
     const v = data.layout.volcano
     planLap(data, 'trunk roads')
     const survey = keptSurvey(data, s, foot)
-    const kept = keptForBase(data, [main, rim, foot, ...(survey ? [survey.road] : [])])
+    const kept = keptForBase(data, [main, rim, foot, ...(survey ? [survey.road] : [])], [], working)
     const laid = arrivingApproaches(data, s, foot, main, (x, z) => (!!spill && rayWithin2D(x - v.x, z - v.z, spill.dirX, spill.dirZ, 48)) || kept(x, z), survey)
     const approaches = laid.filter((road): road is Road => !!road)
     const hills = hillRoads(data, s, foot, approaches, main, laid, kept)

@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { applyStartWorld, resumesLegacyAlpineHost } from '../../src/core/startWorld'
+import { applyStartWorld, refuseNewerLink, resumesLegacyAlpineHost } from '../../src/core/startWorld'
+import { forgetNewerWorld, newerWorldSeen } from '../../src/core/newerLink'
+import { currentLinkVersion } from '../../shared/worldLinkVersion'
 import { params, voiceVolume, worldNameSeed, worldSeed } from '../../shared/params'
 import type { ResumeSnapshot } from '../../src/core/resume'
 import { applyPlanet, currentPlanet, encodeWorld, freshAlpineWorldCode, planetById } from '../../src/world/planets'
@@ -7,6 +9,9 @@ import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { proposesNamedAlpine } from '../../src/core/publicWorlds'
 import { LobbyAddress } from '../../src/ui/LobbyAddress'
+import { applyRoomWorld } from '../../src/net/params'
+import { bindDayClock, currentHour, dayNow, setDayClock } from '../../src/world/sky/dayCycle'
+import { roomSeconds } from '../../src/core/clock'
 
 // Bugs caught: a reload rolling a new planet under a player; a shared link opening the
 // wrong world; every new room starting on the same planet.
@@ -258,5 +263,74 @@ describe('the world a tab starts on', () => {
     expect(worldSeed.value).toBe(12)
   })
 })
+describe('the hour across a reload (#1188)', () => {
+  const defaults = params.snapshot('world')
+  afterEach(() => { setDayClock(roomSeconds); params.applySnapshot(defaults, 'preset') })
+  const NOW = 1_800_000_000
+  /** A page in the room for half an hour, whose day was last set as it came in. */
+  const page = (planet: string, room: string, wasHost: boolean) => session(canonicalSeed(planet), {
+    room, wasHost, timeOfDay: 9.3, world: { ...params.snapshot('world'), 'world.seed': canonicalSeed(planet), 'sun.timeOfDay': 3, 'sun.dayEpoch': NOW - 1800 },
+  })
+  const reload = (query: string, saved: Pick<Storage, 'getItem'>) => {
+    setDayClock(() => NOW)
+    expect(applyStartWorld(new URLSearchParams(query), saved).source).toBe('resume')
+    return bindDayClock()
+  }
+
+  it.each([
+    ['ice', 'public-ice', 'planet=ice&meet=yeti&autoplay=1'], ['ice', 'public-ice', ''], ['desert', 'public-desert', ''],
+    ['alpine', 'public-alpine', ''], ['ice', 'camp', 'room=camp'],
+  ])('is the one on screen for the page that ran the room: %s in %s, address "%s"', (planet, room, query) => {
+    applyPlanet(planet, canonicalSeed(planet), { source: 'preset' })
+    const unbind = reload(query, page(planet, room, true))
+    try {
+      // The half hour before the reload is in the hour that was saved, and is not counted again.
+      expect(currentHour()).toBeCloseTo(9.3, 3)
+      expect(params.get('sun.dayEpoch')?.value).toBe(dayNow())
+    } finally { unbind() }
+  })
+
+  it("is the room's for a guest, whatever hour the guest's page had saved", () => {
+    applyPlanet('ice', canonicalSeed('ice'), { source: 'preset' })
+    const usual = params.get('sun.timeOfDay')!.value
+    const unbind = reload('', page('ice', 'public-ice', false))
+    try {
+      expect(params.get('sun.timeOfDay')?.value).toBe(usual)
+      applyRoomWorld({ ...params.snapshot('world'), 'sun.timeOfDay': 21, 'sun.dayEpoch': NOW })
+      expect(currentHour()).toBeCloseTo(21, 3)
+    } finally { unbind() }
+  })
+})
 // An occupied room is never replaced by a newcomer's seed: tests/net/room.test.ts
 // 'adopts the first player world into an empty room only'.
+
+// #1036. The bug: an invite whose world this build cannot open was half followed. The world was
+// dropped, the room was kept, and the guest went in alone on a random world under that room's name.
+describe('a link from a newer Mira than this one', () => {
+  afterEach(() => forgetNewerWorld())
+  const address = (search: string) => {
+    const written: string[] = []
+    return { loc: { href: `https://mira.cc/${search}` }, hist: { state: null, replaceState: (_s: unknown, _t: string, url?: string | URL | null) => { written.push(String(url)) } }, written }
+  }
+
+  it('is set aside whole, room and all, so the page starts as an ordinary visit', () => {
+    const newer = `alpine.373048~v=${currentLinkVersion() + 1}`
+    const search = `?room=friends&world=${encodeURIComponent(newer)}&autoplay=1&gfx=2`
+    const query = new URLSearchParams(search), { loc, hist, written } = address(search)
+    expect(refuseNewerLink(query, loc, hist)).toBe(true)
+    expect(newerWorldSeen()).toBe(true)
+    expect([...query.keys()]).toEqual(['gfx'])
+    expect(written).toEqual(['/?gfx=2'])
+    expect(applyStartWorld(query, none).source).toBe('fresh')
+  })
+
+  it('leaves a link this build can open alone', () => {
+    const search = `?room=friends&world=${encodeURIComponent(`alpine.373048~v=${currentLinkVersion()}`)}`
+    const query = new URLSearchParams(search), { loc, hist, written } = address(search)
+    expect(refuseNewerLink(query, loc, hist)).toBe(false)
+    expect(newerWorldSeen()).toBe(false)
+    expect(query.get('room')).toBe('friends')
+    expect(written).toEqual([])
+    expect(refuseNewerLink(new URLSearchParams('room=friends'), loc, hist)).toBe(false)
+  })
+})

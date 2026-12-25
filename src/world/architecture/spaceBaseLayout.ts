@@ -222,7 +222,7 @@ function baseGroundFree(data: TerrainData): (x: number, z: number) => boolean {
 }
 
 /** The one search for the base a planet's arrivals stand at. It grades `data`'s ground for the base it returns. */
-function fitPlanetBase(data: TerrainData, options: Parameters<typeof fitFeaturedSite>[5]) {
+function fitPlanetBase(data: TerrainData, options: Parameters<typeof fitFeaturedSite>[6], working?: () => void) {
   const look = Math.max(0, Math.min(9, Math.round(data.settings.look))), biome = recipeIdForLook(look)
   if (!biome) return null
   const design = featured[biome], size = data.size, groundFree = baseGroundFree(data)
@@ -231,7 +231,7 @@ function fitPlanetBase(data: TerrainData, options: Parameters<typeof fitFeatured
   const seed = data.seed === canonicalSeed(biome) ? 42 : data.seed
   const available = (x: number, z: number) => groundFree(x, z) && data.layout.spawns.every(p =>
     Math.hypot(wrapDelta(x, p.x, size), wrapDelta(z, p.z, size)) > SPAWN_BLEND_RADIUS)
-  const site = fitFeaturedSite(data, design, data.settings.dry > 0 ? -Infinity : 0, seed, available, options)
+  const site = fitFeaturedSite(data, design, data.settings.dry > 0 ? -Infinity : 0, seed, available, working, options)
   return site && { site, biome, design, seed, look }
 }
 
@@ -242,9 +242,9 @@ function fitPlanetBase(data: TerrainData, options: Parameters<typeof fitFeatured
  * planet base or no place for one that wheels can leave. The base pass then asks for this same place first
  * (fitPlanetBase), so a world is searched once.
  */
-export function keepBaseSite(trial: TerrainData): { x: number; z: number; yaw: number; ground: { x: number; z: number }[] } | null {
+export function keepBaseSite(trial: TerrainData, working?: () => void): { x: number; z: number; yaw: number; ground: { x: number; z: number }[] } | null {
   if (trial.settings.spaceBases !== 2) return null
-  const before = trial.heights.slice(), fitted = fitPlanetBase(trial, { joinedOnly: true })
+  const before = trial.heights.slice(), fitted = fitPlanetBase(trial, { joinedOnly: true }, working)
   if (!fitted) return null
   const { x, z, yaw, plan, grade, spots } = fitted.site
   const c = Math.cos(yaw), s = Math.sin(yaw), n = trial.resolution, half = trial.size / 2
@@ -263,7 +263,7 @@ export const spaceBasesPass = createSpaceBasesPass()
 
 /** The optional expansion runs against each candidate terrain and leaves ordinary worlds unchanged. */
 export function createSpaceBasesPass(expand?: ExpandSpaceBase): TerrainPass {
-  return { name: 'spaceBases', run(data) {
+  return { name: 'spaceBases', run(data, working) {
     if (!(data.settings.spaceBases && data.settings.spaceBases >= 1)) {
       data.spaceBases = []
       return
@@ -279,7 +279,7 @@ export function createSpaceBasesPass(expand?: ExpandSpaceBase): TerrainPass {
 
     if (data.settings.spaceBases === 2) {
       data.spaceBases = []
-      const fitted = fitPlanetBase(data, { kept: data.keptBase })
+      const fitted = fitPlanetBase(data, { kept: data.keptBase }, working)
       delete data.keptGround
       if (!fitted) return
       const { site, biome, design, seed } = fitted

@@ -129,6 +129,9 @@ describe('moons and neighbour planets', () => {
       const sun: [number, number, number] = [0, 0, 0]
       for (const body of surfaceSky(id, time, 12, 10, 0, sun)) {
         if (body.kind === 'moonlet' || body.kind === 'trojan') continue
+        // The one exception: Alpine hangs still over the Moon, so the stone there always faces it (the
+        // owner, 24 December 2026, #1100: "Hold Alpine still"). ephemeris.test.ts holds where it stands.
+        if (id === 'moon' && body.id === 'alpine') continue
         const at = paths[bodies.findIndex(b => b.id === body.id)].positionAt(time, orbitTime)
         const toBody = at.map((v, axis) => v - here[axis]), toSun = here.map(v => -v)
         const distance = Math.hypot(...toBody)

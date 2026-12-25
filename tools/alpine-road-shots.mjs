@@ -19,9 +19,13 @@
  * serves the checkout already) it uses that server and starts none. Writes a report beside the PNGs: per frame, shader modules and
  * pipelines built while the pose was held, per page those built by switching between the looks
  * in play (0 is right for both), and console errors.
+ *
+ * Phone frames from before 24 December 2026 (#1135) are the desktop game in a narrow window. Do not
+ * compare across that date.
  */
 import { mkdir, writeFile } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
+import { checkProfile, PHONE } from './lib/phone-page.mjs'
 
 const [out = '/tmp/pico/alpine-roads-319/frames', list = 'all', ...flags] = process.argv.slice(2)
 const sizes = flags.includes('--phone') ? ['phone'] : flags.includes('--desktop') ? ['desktop'] : ['desktop', 'phone']
@@ -32,7 +36,7 @@ const tag = flags.find(f => f.startsWith('--tag='))?.slice(6) ?? ''
 const link = flags.find(f => f.startsWith('--link='))?.slice(7) ?? `alpine.${seed}~terrain.alpineRevision=2,v=1,terrain.massifStyle=1,terrain.planetRouteStyles=1`
 const from = flags.find(f => f.startsWith('--from='))?.slice(7).split(',').map(Number)
 if (from && (from.length !== 4 || from.some(v => !Number.isFinite(v)) || !(Math.hypot(from[2], from[3]) > 0))) { console.log('--from wants x,z,dx,dz'); process.exit(1) }
-const VIEW = { desktop: { width: 1440, height: 900 }, phone: { width: 390, height: 844 } }
+const VIEW = { desktop: { viewport: { width: 1440, height: 900 } }, phone: PHONE }
 // The whole job is bounded: a hung page must not hold a heavy slot.
 setTimeout(() => { console.log('alpine-road-shots: deadline reached, giving up'); process.exit(2) }, 40 * 60 * 1000).unref()
 
@@ -145,12 +149,13 @@ const report = []
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
 try {
   for (const backend of backends) for (const size of sizes) {
-    const page = await browser.newPage({ viewport: VIEW[size], deviceScaleFactor: size === 'phone' ? 2 : 1, isMobile: size === 'phone', hasTouch: size === 'phone' })
+    const page = await browser.newPage(VIEW[size])
     const errors = []
     page.on('pageerror', e => { errors.push(e.message); console.error(e.message) })
     page.on('console', m => { if (m.type() === 'error') { errors.push(m.text()); console.error(m.text()) } })
     await page.goto(`${base}?world=${link}&autoplay=1&vehicle=jet&daydream=0&room=roads-${backend}-${size}-${Date.now().toString(36)}${backend === 'webgl' ? '&webgl=1' : ''}`)
     await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning, null, { timeout: 180000 })
+    await checkProfile(page, size === 'phone', 'alpine-road-shots')
     const actual = await page.evaluate(() => window.mira.game.backend)
     if (actual !== backend) throw new Error('Backend fallback to ' + actual)
     await page.evaluate(() => {

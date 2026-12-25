@@ -32,24 +32,9 @@
 import { InstancedBufferAttribute, Matrix4, StreamDrawUsage, Vector3, Vector4, type BufferGeometry, type Material, type Object3D } from 'three/webgpu'
 import { rigidCurve } from '../../shared/previewParams'
 import { Fn, If, attribute, cameraViewMatrix, cos, float, inverseSqrt, max, modelWorldMatrix, positionLocal, referenceAttribute, renderGroup, select, sin, smoothstep, sqrt, uniform, vec2, vec3, vec4 } from 'three/tsl'
-import { defineParam } from '../../shared/params'
+import { curveParam } from './curveParam'
 
-/**
- * 1 is the true planet: the sphere with the same surface area as the world. Lower values
- * draw a larger, flatter planet (0.5 is twice the radius), 0 is flat, and values above 1
- * draw a smaller, tighter ball than the world really is.
- *
- * The default is 0.75, the owner's choice on 16 November 2026 (it was 0.71): the planet is
- * drawn about 1.33 times its true radius, so the world plainly curves away and the centre's
- * summit still stands clear of the horizon from the spawn pads of every recipe at its own
- * size except the Moon, whose low crater rim was already hidden at 0.71.
- * tools/terrainlab/pad-view.ts has the geometry. Rooms bring their own value: one that
- * stored 0.71 (a saved world, a link that names it) keeps 0.71.
- */
-export const curveParam = defineParam<number>({
-  id: 'world.curve', label: 'Planet roundness (1 true, 0 flat)', group: 'World', scope: 'world',
-  default: 0.75, min: 0, max: 1.8, step: 0.01,
-})
+export { curveParam }
 
 /**
  * The true radius of the planet for a world tile `size` metres across.
@@ -202,6 +187,7 @@ export function updateCurve(cameraPosition: Vector3, size: number): void {
   const floor = viewFloor(cameraPosition.y)
   const eyeLow = floor + 1
   const eye = cameraPosition.y > eyeLow ? cameraPosition.y : eyeLow
+  cameraHeight = cameraPosition.y
   if (size !== lastUpdSize || cv !== lastUpdCurve) {
     lastUpdSize = size
     lastUpdCurve = cv
@@ -249,6 +235,7 @@ let eyeAngle = 0
 let eyeAngleMargin = 0.02
 let eyeHorizonDist = 0
 let seaHorizonAngle = 0
+let cameraHeight = 0
 const dropScratch = { x: 0, y: 0, z: 0 }
 
 /**
@@ -279,6 +266,22 @@ export function overHorizon(x: number, z: number, radius: number, top: number): 
   if (!(top > 0)) return d * invR > seaHorizonAngle
   const R = curveR || 1 / invR
   return d * invR > eyeAngleMargin + Math.acos(R / (R + top + 2))
+}
+
+/**
+ * How far off, in metres over the ground, the camera can still see what lies in the sea's own flat surface at
+ * height `level` and stands no more than `above` over it: Infinity on a flat world. For a frozen sea's cracks
+ * (#1019). overHorizon gives everything two metres more for waves and tops, which from a driver's seat keeps
+ * open water that lies flat in the ice for 55 metres after the ice has hidden it. The sheet hides it here, so
+ * the sheet's own sphere is the horizon. From under the surface it is overHorizon's reach: a crack is seen
+ * along its length from below.
+ */
+export function surfaceReach(level: number, above: number): number {
+  if (!(state.z > 0)) return Infinity
+  const R = curveR || 1 / state.z, top = level + above
+  if (!(cameraHeight > level)) return (top > 0 ? eyeAngleMargin + Math.acos(R / (R + top + 2)) : seaHorizonAngle) * R
+  const sheet = R + level, eye = Math.max(cameraHeight, level + 1)
+  return (Math.acos(sheet / (R + eye)) + Math.acos(sheet / (sheet + above)) + 0.02) * R
 }
 
 /** 1 / R in use, 0 when flat. For tests and tools. */
