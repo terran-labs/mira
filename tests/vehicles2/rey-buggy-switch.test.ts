@@ -5,6 +5,7 @@ import { initPhysics } from '../../src/core/physics'
 import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
 import { MiraBuggySkin } from '../../src/vehicles/skins/MiraBuggySkin'
 import { PlayerSlot } from '../../src/vehicles/PlayerSlot'
+import { drawPlayerVehicleWarm } from '../../src/vehicles/PlayerVehicleWarm'
 import type { Rey } from '../../src/vehicles/rey/Rey'
 import { REY_REST_HEIGHT } from '../../src/vehicles/rey/params'
 import { BUGGY_EXIT_SECONDS } from '../../src/vehicles/rey/buggyExit'
@@ -61,6 +62,9 @@ it('leaves the same Buggy parked, pauses without advancing the rig and boards it
   for (let i = 0; i < 160; i++) frame()
   expect(rey.footfalls - landings).toBe(2)
   expect(rey.rig.object.parent).toBe(rey.object)
+  expect(car.object.parent).toBe(game.scene)
+  Object.assign(game, { camera: new T.PerspectiveCamera() })
+  drawPlayerVehicleWarm(game, rey, car, { draw: () => {} })
   expect(car.object.parent).toBe(game.scene)
   rey.wheelsGrounded = 2
   expect(swap()).toMatchObject({ hold: false, visuals: false })
