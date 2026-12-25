@@ -18,11 +18,15 @@
  * them) is counted from the first settled night frame to the end: across the lamps going off
  * and on, the camera going under the surface and back, and every pose above.
  * 390x844 is a touch phone (hasTouch, isMobile, DPR 2).
+ *
+ * Phone frames from before 24 December 2026 (#1135) are the desktop game in a narrow window. Do not
+ * compare across that date.
  */
 import { chromium } from 'playwright-core'
 import { execFileSync } from 'node:child_process'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { serveStable } from './serve-stable.mjs'
+import { checkProfile, PHONE } from './lib/phone-page.mjs'
 
 const argv = process.argv.slice(2)
 const flag = (n) => argv.includes(n)
@@ -43,11 +47,12 @@ const report = { build: name, backend: webgl ? 'webgl2' : 'webgpu', frames: [], 
 /** Load the game with `vehicle`, at night, and start counting shader work once it has settled. */
 async function open(viewport, vehicle) {
   const phone = viewport.width < viewport.height
-  const ctx = await browser.newContext(phone ? { viewport, hasTouch: true, isMobile: true, deviceScaleFactor: 2 } : { viewport })
+  const ctx = await browser.newContext(phone ? { ...PHONE, viewport } : { viewport })
   const page = await ctx.newPage()
   page.on('pageerror', (e) => report.errors.push(`${vehicle} ${viewport.width}: ${e.message}`))
   await page.goto(`http://127.0.0.1:${port}/?autoplay=1&vehicle=${vehicle}&planet=archipelago&seed=4&room=whl${Date.now().toString(36)}&daydream=0${webgl ? '&webgl=1' : ''}`)
   await page.waitForFunction(() => window.mira?.game.tick > 30 && window.mira.shell.playing && !window.mira.shell.transitioning, null, { timeout: 240000 })
+  await checkProfile(page, phone, 'water-headlight-frames')
   const backend = await page.evaluate(() => {
     const s = window.mira
     s.game.quality.setAuto?.(false)

@@ -12,9 +12,13 @@
  * tail, enlarged), `sheet.png` (every crop, off beside on) and `frames.json`, which holds, for
  * each view, how many pixels of the tail crop differ between off and on and by how much: the
  * side view's should be none.
+ *
+ * Phone frames from before 24 December 2026 (#1135) are the desktop game in a narrow window. Do not
+ * compare across that date.
  */
 import { chromium } from 'playwright-core'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { checkProfile, PHONE } from './lib/phone-page.mjs'
 
 const [base = 'http://127.0.0.1:5442/', out = '/tmp/pico/hover-flame', backendsArg = 'webgpu,webgl', sizesArg = 'desktop,phone', glowArg = ''] = process.argv.slice(2)
 const SIZES = { desktop: { width: 1440, height: 900 }, phone: { width: 390, height: 844 } }
@@ -150,13 +154,14 @@ try {
   const tool = await browser.newPage()
   for (const backend of backends) for (const size of sizes) {
     const { width, height } = SIZES[size]
-    const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 })
+    const page = await browser.newPage({ ...(size === 'phone' ? PHONE : {}), viewport: { width, height }, deviceScaleFactor: 1 })
     const errors = []
     page.on('pageerror', e => errors.push(`pageerror: ${e.message}`))
     page.on('console', m => { if (m.type() === 'error') errors.push(`console: ${m.text()}`) })
     await page.routeWebSocket(/\/ws/, socket => socket.close())
     await page.goto(`${base}?autoplay=1&vehicle=hovercraft&planet=archipelago&seed=1&gfx=4&freeze=1${backend === 'webgl' ? '&webgl=1' : ''}`)
     await page.waitForFunction(() => window.mira?.game.tick > 10, null, { timeout: 180000 })
+    await checkProfile(page, size === 'phone', 'hover-flame-shots')
     const start = await page.evaluate(() => {
       const s = window.mira
       s.params.set('bots.count', 0); s.params.set('daydream.seconds', 0)

@@ -11,10 +11,14 @@
  * Serves this checkout with a private vite cache and stops it when done. Writes PNGs and
  * report.json (per frame: height, sun elevation, the air left at the camera, star gains and
  * the mean colour of the upper sky).
+ *
+ * Phone frames from before 24 December 2026 (#1135) are the desktop game in a narrow window. Do not
+ * compare across that date.
  */
 import { mkdir, writeFile } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
 import sharp from 'sharp'
+import { checkProfile, PHONE } from './lib/phone-page.mjs'
 
 const [out = '/tmp/mira-556-climb', ...flags] = process.argv.slice(2)
 const sizes = flags.includes('--phone') ? ['phone'] : flags.includes('--desktop') ? ['desktop'] : ['desktop', 'phone']
@@ -98,12 +102,13 @@ const report = []
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
 try {
   for (const size of sizes) {
-    const page = await browser.newPage({ viewport: VIEW[size], deviceScaleFactor: size === 'phone' ? 2 : 1, isMobile: size === 'phone', hasTouch: size === 'phone' })
+    const page = await browser.newPage(size === 'phone' ? PHONE : { viewport: VIEW[size], deviceScaleFactor: 1 })
     const errors = []
     page.on('pageerror', e => errors.push(e.message))
     page.on('console', m => { if (m.type() === 'error') errors.push(m.text()) })
     await page.goto(`${base}?planet=alpine&seed=7&autoplay=1&vehicle=jet&daydream=0&room=climb-${size}-${Date.now().toString(36)}${extraQuery ? '&' + extraQuery : ''}`)
     await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning, null, { timeout: 240000 })
+    await checkProfile(page, size === 'phone', 'daylight-climb-shots')
     await page.evaluate(helpers)
     await page.evaluate(({ TIME, sets }) => {
       const { params, game } = window.mira

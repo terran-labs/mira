@@ -8,9 +8,13 @@
  * Localized thermals (the beta's look) are turned on. Prints, per page, how many shader modules
  * and pipelines were built after the world had loaded (none is right), and any page or console
  * error. Writes shots.json beside the PNGs.
+ *
+ * Phone frames from before 24 December 2026 (#1135) are the desktop game in a narrow window. Do not
+ * compare across that date.
  */
 import { chromium } from 'playwright-core'
 import { mkdir, writeFile } from 'node:fs/promises'
+import { checkProfile, PHONE } from './lib/phone-page.mjs'
 
 const [base = 'http://127.0.0.1:5776/', out = '/tmp/pico/thermals', planets = 'desert,alpine', backends = 'webgpu,webgl', sizes = 'desktop,phone'] = process.argv.slice(2)
 const VIEW = { desktop: { width: 1440, height: 900 }, phone: { width: 390, height: 844 } }
@@ -72,7 +76,7 @@ const report = []
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
 try {
   for (const planet of planets.split(',')) for (const backend of backends.split(',')) for (const size of sizes.split(',')) {
-    const page = await browser.newPage({ viewport: VIEW[size], deviceScaleFactor: size === 'phone' ? 2 : 1, isMobile: size === 'phone', hasTouch: size === 'phone' })
+    const page = await browser.newPage(size === 'phone' ? PHONE : { viewport: VIEW[size], deviceScaleFactor: 1 })
     const errors = []
     page.on('pageerror', e => errors.push(`pageerror: ${e.message}`))
     page.on('console', m => { if (m.type() === 'error') errors.push(`console: ${m.text()}`) })
@@ -80,6 +84,7 @@ try {
     await page.goto(`${base}?autoplay=1&vehicle=jet&planet=${planet}&seed=1&gfx=4${backend === 'webgl' ? '&webgl=1' : ''}`)
     // Past the covered entry: a frame taken under its veil is black.
     await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning, null, { timeout: 180000 })
+    await checkProfile(page, size === 'phone', 'thermal-shots')
     const actual = await page.evaluate(() => window.mira.game.backend)
     await page.evaluate(helpers)
     await page.evaluate(() => {

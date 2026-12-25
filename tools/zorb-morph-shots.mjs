@@ -18,9 +18,13 @@
  * asked to build once play had settled (it should be none). Writes `cost.json`.
  *
  * Against a build without `zorb.morph` (main) only style 0 means anything.
+ *
+ * Phone frames from before 24 December 2026 (#1135) are the desktop game in a narrow window. Do not
+ * compare across that date.
  */
 import { chromium } from 'playwright-core'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { checkProfile, PHONE } from './lib/phone-page.mjs'
 
 const [base = 'http://127.0.0.1:5411/', out = '/tmp/pico/zorb-morph', mode = 'frames', stylesArg = '0,1,2,3', sizesArg = 'desktop,phone', scenesArg = 'land,water'] = process.argv.slice(2)
 const NAMES = ['classic', 'meridian-fold', 'lattice-bloom', 'petal-unfurl']
@@ -116,13 +120,14 @@ const helpers = () => {
 
 async function open(browser, size) {
   const { width, height } = SIZES[size]
-  const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 })
+  const page = await browser.newPage({ ...(size === 'phone' ? PHONE : {}), viewport: { width, height }, deviceScaleFactor: 1 })
   const errors = []
   page.on('pageerror', e => errors.push(`pageerror: ${e.message}`))
   page.on('console', m => { if (m.type() === 'error') errors.push(`console: ${m.text()}`) })
   await page.routeWebSocket(/\/ws/, socket => socket.close())
   await page.goto(`${base}?autoplay=1&vehicle=buggy&planet=archipelago&seed=1&gfx=4&freeze=1`)
   await page.waitForFunction(() => window.mira?.game.tick > 10, null, { timeout: 180000 })
+  await checkProfile(page, size === 'phone', 'zorb-morph-shots')
   const start = await page.evaluate(() => {
     const s = window.mira
     s.params.set('bots.count', 0); s.params.set('daydream.seconds', 0)

@@ -12,9 +12,13 @@
  * would show most), and the meadow beside the grotto itself. Each run also reports what the
  * GPU was asked to build while the camera moved about the meadow once it had settled there
  * (none is right), console errors, and what the ground cover draws. Writes report.json.
+ *
+ * Phone frames from before 24 December 2026 (#1135) are the desktop game in a narrow window. Do not
+ * compare across that date.
  */
 import { chromium } from 'playwright-core'
 import { mkdir, writeFile } from 'node:fs/promises'
+import { checkProfile, PHONE } from './lib/phone-page.mjs'
 
 const [base = 'http://beta.localhost:5713/', out = '/tmp/pico/wildflowers', ...flags] = process.argv.slice(2)
 const list = (name, all) => (flags.find((f) => f.startsWith(`--${name}=`))?.slice(name.length + 3) ?? all).split(',')
@@ -145,13 +149,14 @@ try {
   /** A page in the world, settled: `on` is the preview. */
   const open = async (world, size, backend, on) => {
     const phone = size === 'phone'
-    const page = await browser.newPage({ viewport: phone ? { width: 390, height: 844 } : { width: 1440, height: 900 }, deviceScaleFactor: phone ? 2 : 1 })
+    const page = await browser.newPage(phone ? PHONE : { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 })
     const errors = []
     page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`))
     page.on('console', (m) => { if (m.type() === 'error') errors.push(`console: ${m.text()}`) })
     await page.routeWebSocket(/\/ws/, (socket) => socket.close())
     await page.goto(`${base}?autoplay=1&vehicle=buggy&world=${world}.1~terrain.wildflowers=${on ? 1 : 0}&gfx=${phone ? 2 : 4}&daydream=0${backend === 'webgl' ? '&webgl=1' : ''}`)
     await page.waitForFunction(() => window.mira?.game.tick > 10, null, { timeout: 180000 })
+    await checkProfile(page, phone, 'wildflower-shots')
     await page.evaluate(helpers)
     const setting = await page.evaluate(() => {
       const s = window.mira

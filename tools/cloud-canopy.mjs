@@ -5,9 +5,12 @@
 // "water" compares the horizon, a submerged craft and a moving wake.
 // "splash" adds a controlled water entry next to the craft to isolate spray.
 // "offsets" checks wind positions when the original phase is unknown.
+// Phone frames from before 24 December 2026 (#1135) are the desktop game in a narrow window. Do not
+// compare across that date.
 import { mkdir, writeFile } from 'node:fs/promises'
 import { createServer } from 'vite'
 import { chromium } from 'playwright-core'
+import { checkProfile, PHONE } from './lib/phone-page.mjs'
 
 const [out, subject = 'hovercraft', size = 'desktop', backend = 'webgpu', mode] = process.argv.slice(2)
 if (!out) throw Error('Choose an output directory outside the worktree')
@@ -22,8 +25,7 @@ let browser
 try {
   browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
   const page = await browser.newPage({
-    viewport: phone ? { width: 390, height: 844 } : { width: 1816, height: 1171 },
-    deviceScaleFactor: 2, isMobile: phone, hasTouch: phone,
+    ...(phone ? PHONE : { viewport: { width: 1816, height: 1171 }, deviceScaleFactor: 2 }),
   })
   page.setDefaultTimeout(90000)
   const errors = []
@@ -43,6 +45,7 @@ try {
     room: 'canopy' + Date.now().toString(36), ...(backend === 'webgl' ? { webgl: '1' } : {}) })
   await page.goto(url.href)
   await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning && window.mira.game.postChain, null, { timeout: 180000 })
+  await checkProfile(page, phone, 'cloud-canopy')
   const settle = async n => {
     const tick = await page.evaluate(() => window.mira.game.tick)
     await page.waitForFunction(goal => window.mira.game.tick >= goal && !document.querySelector('.quality-change-veil'), tick + n)

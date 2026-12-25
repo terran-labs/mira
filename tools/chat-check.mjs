@@ -14,9 +14,13 @@
  * Screenshots of the card closed and open, on desktop and phone (both orientations), and on a
  * phone with a stand-in on-screen keyboard (a shrunken visual viewport).
  * Exits non zero on any failure.
+ *
+ * Phone frames from before 24 December 2026 (#1135) are the desktop game in a narrow window. Do not
+ * compare across that date.
  */
 import { chromium } from 'playwright-core'
 import { mkdirSync } from 'node:fs'
+import { checkProfile, PHONE } from './lib/phone-page.mjs'
 
 const base = process.argv[2] ?? 'http://127.0.0.1:5183/'
 const out = process.argv[3] && !process.argv[3].startsWith('--') ? process.argv[3] : '/tmp/syn3h-chat-check'
@@ -34,6 +38,7 @@ async function open(name, opts, extra = '') {
   page.on('pageerror', (e) => errors.push(`${name}: ${e.message}`))
   await page.goto(`${base}?room=${room}&name=${name}&autoplay=1${extra}`)
   await page.waitForFunction((touch) => Boolean(window.mira?.shell?.playing && !window.mira.shell.transitioning && window.miraChat?.panel) && (touch || Boolean(document.querySelector('.mira-shell.is-playing aside.world-inspector .wi-card[data-section="chat"]'))), Boolean(opts.hasTouch), { timeout: 60000 })
+  await checkProfile(page, Boolean(opts.isMobile), `chat-check ${name}`)
   await page.waitForTimeout(2500)
   return { ctx, page }
 }
@@ -205,9 +210,9 @@ try {
   const layouts = [
     ['desktop-1280', { viewport: { width: 1280, height: 800 } }],
     ['desktop-1440', { viewport: { width: 1440, height: 900 } }],
-    ['phone-portrait', { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 }],
-    ['phone-landscape', { viewport: { width: 844, height: 390 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 }],
-    ['phone-landscape-lefthand', { viewport: { width: 844, height: 390 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 }, true],
+    ['phone-portrait', PHONE],
+    ['phone-landscape', { ...PHONE, viewport: { width: 844, height: 390 } }],
+    ['phone-landscape-lefthand', { ...PHONE, viewport: { width: 844, height: 390 } }, true],
   ]
   for (const [name, opts, hand] of layouts) {
     const touch = Boolean(opts.hasTouch)

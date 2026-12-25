@@ -11,10 +11,14 @@
  * queue drained between samples), first with the level's own shark setting, then with
  * water.whaleSharkDrawn at 0. The difference is the sharks' cost. Also recorded: sharks drawn
  * at each level of detail and bubbles, and the machine's one-minute load before and after.
+ *
+ * Phone frames from before 24 December 2026 (#1135) are the desktop game in a narrow window. Do not
+ * compare across that date.
  */
 import { chromium } from 'playwright-core'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { cpus, loadavg } from 'node:os'
+import { checkProfile, PHONE } from './lib/phone-page.mjs'
 
 const [base = 'http://127.0.0.1:5617/', out = '/tmp/mira-717/cost', ...flags] = process.argv.slice(2)
 // --phone: a phone's viewport (390x844 at 2x) on this desktop GPU, with the mobile presets. Not a
@@ -29,13 +33,14 @@ const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsa
 const rows = []
 try {
   const page = await browser.newPage(phone
-    ? { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true }
+    ? PHONE
     : { viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 })
   const errors = []
   page.on('pageerror', e => errors.push(e.message))
   await page.routeWebSocket(/\/ws/, socket => socket.close())
   await page.goto(`${base}?autoplay=1&vehicle=hovercraft&world=archipelago.7&daydream=0`)
   await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning && window.mira.whaleSharks, null, { timeout: 300000 })
+  await checkProfile(page, phone, 'whale-shark-frame-cost')
   await page.evaluate(() => {
     const { params, game } = window.mira
     game.quality.setAuto(false)

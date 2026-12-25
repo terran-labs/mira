@@ -12,11 +12,15 @@
  * look to settle. The waterline sheet is forced on (as mid crossing) so its line always draws, and
  * the line it computes is marked in magenta over the frame, so where the drawn water's edge sits
  * against it can be seen. After the rise, frames of the lens clearing every 0.15 s.
+ *
+ * Phone frames from before 24 December 2026 (#1135) are the desktop game in a narrow window. Do not
+ * compare across that date.
  */
 import { chromium } from 'playwright-core'
 import { execFileSync } from 'node:child_process'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { serveStable } from './serve-stable.mjs'
+import { checkProfile, PHONE } from './lib/phone-page.mjs'
 
 const argv = process.argv.slice(2)
 const opt = (n, d) => { const i = argv.indexOf(n); return i >= 0 ? argv[i + 1] : d }
@@ -38,12 +42,13 @@ for (const build of builds) {
   if (Number(execFileSync('lsof', ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-t']).toString().trim().split('\n')[0]) !== process.pid) throw new Error(`port ${port} is not ours`)
   for (const viewport of sizes) {
     const phone = viewport.width < viewport.height
-    const ctx = await browser.newContext(phone ? { viewport, hasTouch: true, isMobile: true, deviceScaleFactor: 2 } : { viewport })
+    const ctx = await browser.newContext(phone ? { ...PHONE, viewport } : { viewport })
     const page = await ctx.newPage()
     await page.addInitScript((overlay) => { window.wlfOverlay = overlay }, build.name === 'old')
     page.on('pageerror', (e) => report.errors.push(`${build.name}: ${e.message}`))
     await page.goto(`http://127.0.0.1:${port}/?autoplay=1&vehicle=buggy&planet=alpine&seed=4&room=wlf${Date.now().toString(36)}&daydream=0${webgl ? '&webgl=1' : ''}`)
     await page.waitForFunction(() => window.mira?.game.tick > 30 && window.mira.shell.playing, null, { timeout: 240000 })
+    await checkProfile(page, phone, 'waterline-frames')
     await page.evaluate((level) => {
       const s = window.mira
       s.params.set('bots.count', 0); s.params.set('sun.timeOfDay', 11); s.params.set('sun.dayLength', 0)

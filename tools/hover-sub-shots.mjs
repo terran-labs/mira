@@ -12,10 +12,14 @@
  * lighting and scheme (`<out>/sheet-<size>-<env>-<scheme>.png`: one row per view, front first;
  * 0, 50 and 100 % left to right), and `<out>/<size>/panel-*.png` with the lab's own controls on show.
  * Exits non zero on any page error or console error.
+ *
+ * Phone frames from before 24 December 2026 (#1135) are the desktop game in a narrow window. Do not
+ * compare across that date.
  */
 import { mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { chromium } from 'playwright-core'
+import { PHONE } from './lib/phone-page.mjs'
 
 const [base = 'http://127.0.0.1:5295/', out = '/tmp/pico/hover-sub-295', sizesArg = 'desktop,phone', envsArg = 'surface,underwater', schemesArg = 'mantle,dive,veil,lantern', viewsArg = 'front:36:13,rear:-144:15', morphsArg = '0,50,100'] = process.argv.slice(2)
 const SIZES = { desktop: { width: 1440, height: 900, dist: 7 }, phone: { width: 390, height: 844, dist: 14 } }
@@ -35,7 +39,8 @@ try {
     const { width, height, dist } = SIZES[size]
     const dir = join(out, size)
     mkdirSync(dir, { recursive: true })
-    const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: size === 'phone' ? 2 : 1 })
+    // The lab has no game to ask which profile it runs, so there is no profile check here.
+    const page = await browser.newPage(size === 'phone' ? PHONE : { viewport: { width, height }, deviceScaleFactor: 1 })
     page.on('pageerror', e => errors.push(`${size}: ${e.message}`))
     page.on('console', m => { if (m.type() === 'error') errors.push(`${size}: console: ${m.text()}`) })
     const open = async query => {

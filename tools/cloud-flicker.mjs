@@ -33,10 +33,14 @@
  * sampled where the camera's rotation carried the pixel, so steady motion cancels and a flash
  * does not. `step` is |L(t) - L(t-1)| on the same tracks. Reported: mean, p95, p99 and the share
  * of samples over 8 ("flashes").
+ *
+ * Phone frames from before 24 December 2026 (#1135) are the desktop game in a narrow window. Do not
+ * compare across that date.
  */
 import { mkdir, writeFile } from 'node:fs/promises'
 import { execFileSync } from 'node:child_process'
 import { chromium } from 'playwright-core'
+import { checkProfile, PHONE } from './lib/phone-page.mjs'
 
 const [out = '/tmp/mira709-flicker', ...flags] = process.argv.slice(2)
 const flag = (name) => flags.find(f => f.startsWith(`--${name}=`))?.slice(name.length + 3)
@@ -399,7 +403,7 @@ try {
   const groups = Map.groupBy(takes, t => `${t.backend}|${t.size}`)
   for (const [key, list] of groups) {
     const [backend, size] = key.split('|')
-    const page = await browser.newPage({ viewport: VIEW[size], deviceScaleFactor: canyon || size === 'phone' ? 2 : 1, isMobile: size === 'phone', hasTouch: size === 'phone' })
+    const page = await browser.newPage(size === 'phone' ? PHONE : { viewport: VIEW[size], deviceScaleFactor: canyon ? 2 : 1 })
     const errors = []
     page.on('pageerror', e => errors.push(e.message))
     page.on('console', m => { if (m.type() === 'error' && !/WebSocket connection to .* failed/.test(m.text())) errors.push(m.text()) })
@@ -411,6 +415,7 @@ try {
     const world = canyon ? 'planet=alpine&seed=373048&vehicle=hovercraft' : 'planet=archipelago&seed=8526&vehicle=omega'
     await page.goto(`${base}?${world}&autoplay=1&daydream=0&room=flicker-${backend}-${size}-${Date.now().toString(36)}${backend === 'webgl' ? '&webgl=1' : ''}`)
     await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning && window.mira.game.postChain, null, { timeout: 180000 })
+    await checkProfile(page, size === 'phone', 'cloud-flicker')
     const actual = await page.evaluate(() => window.mira.game.backend)
     await page.evaluate(install)
     if (canyon) await page.evaluate(async size => {

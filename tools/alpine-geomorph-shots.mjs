@@ -12,9 +12,13 @@
  *  - valley: 120 m over the lake's far shore, looking at the same range.
  * Desktop 1280 x 720 at level 4, phone 390 x 844 at level 2, WebGPU. Serves this checkout and stops
  * the server when done; the whole job has a deadline.
+ *
+ * Phone frames from before 24 December 2026 (#1135) are the desktop game in a narrow window. Do not
+ * compare across that date.
  */
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
+import { checkProfile, PHONE } from './lib/phone-page.mjs'
 
 const [out = '/tmp/mira-807-rd1/frames', ...flags] = process.argv.slice(2)
 const opt = (name, fallback) => flags.find(f => f.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback
@@ -97,13 +101,14 @@ const browser = await chromium.launch({ channel: 'chrome', headless: true, args:
 try {
   for (const seed of seeds) for (const size of sizes) for (const mode of modes) {
     const view = VIEW[size]
-    const page = await browser.newPage({ viewport: { width: view.width, height: view.height }, deviceScaleFactor: size === 'phone' ? 2 : 1, isMobile: size === 'phone', hasTouch: size === 'phone' })
+    const page = await browser.newPage(size === 'phone' ? PHONE : { viewport: { width: view.width, height: view.height }, deviceScaleFactor: 1 })
     const errors = []
     page.on('pageerror', e => errors.push(e.message))
     page.on('console', m => { if (m.type() === 'error') errors.push(m.text()) })
     const room = `geo807-${seed}-${size}-${mode}-${Date.now().toString(36)}`
     await page.goto(`${base}?world=alpine.${seed}~${sierra},terrain.alpineGeomorph=${mode}&autoplay=1&vehicle=buggy&daydream=0&gfx=${view.level}&room=${room}`)
     await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning, null, { timeout: 240000 })
+    await checkProfile(page, size === 'phone', 'alpine-geomorph-shots')
     const world = await page.evaluate(() => {
       const d = window.mira.terrain.data
       return { geomorph: d.settings.alpineGeomorph ?? 0, revision: d.settings.alpineRevision ?? 0, relief: d.settings.alpineRelief, ms: d.timings.alpineGeomorph ?? 0, backend: window.mira.game.backend }

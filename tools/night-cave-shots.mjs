@@ -19,12 +19,16 @@
  *
  * Resumable: a take whose frame is already in the out dir is skipped, so a run stopped by a release
  * hold or a deadline is started again with the same arguments and loses nothing it finished.
+ *
+ * Phone frames from before 24 December 2026 (#1135) are the desktop game in a narrow window. Do not
+ * compare across that date.
  */
 import { chromium } from 'playwright-core'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { serveStable } from './serve-stable.mjs'
+import { checkProfile, PHONE } from './lib/phone-page.mjs'
 
 const [dir = '.', out = '/tmp/mira715/frames', ...flags] = process.argv.slice(2)
 const flag = (name, fallback) => flags.find((f) => f.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback
@@ -127,13 +131,14 @@ let failed = false
 
 async function openWorld(world, size, { vehicle = 'buggy', gfx } = {}) {
   const phone = size === 'phone'
-  const page = await browser.newPage({ viewport: phone ? { width: 390, height: 844 } : { width: 1280, height: 720 }, deviceScaleFactor: phone ? 2 : 1 })
+  const page = await browser.newPage(phone ? PHONE : { viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 })
   const errors = []
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`))
   page.on('console', (m) => { if (m.type() === 'error' && !/status of 405/.test(m.text())) errors.push(`console: ${m.text()}`) })
   await page.routeWebSocket(/\/ws/, (socket) => socket.close())
   await page.goto(`${base}?autoplay=1&vehicle=${vehicle}&world=${world}&gfx=${gfx ?? (phone ? 2 : 4)}&daydream=0${backend === 'webgl' ? '&webgl=1' : ''}`)
   await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning, null, { timeout: 240000 })
+  await checkProfile(page, phone, 'night-cave-shots')
   const setting = await page.evaluate(() => {
     const s = window.mira, b = s.game.renderer.backend, builder = b.createNodeBuilder, pipeline = b.createRenderPipeline
     const id = (o, m) => `${o?.name || o?.type}/${m?.name || m?.type}`

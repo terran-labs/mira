@@ -24,11 +24,15 @@
  * --probe   the night view three more ways, to tell a glow that follows the pixel grid from one
  *           that follows the scene behind the line: a calm sea level, a calm sea rolled 1.5
  *           degrees, and the waves with post.bloom at 0.
+ *
+ * Phone frames from before 24 December 2026 (#1135) are the desktop game in a narrow window. Do not
+ * compare across that date.
  */
 import { chromium } from 'playwright-core'
 import { execFileSync } from 'node:child_process'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { serveStable } from './serve-stable.mjs'
+import { checkProfile, PHONE } from './lib/phone-page.mjs'
 
 const argv = process.argv.slice(2)
 const opt = (n, d) => { const i = argv.indexOf(n); return i >= 0 ? argv[i + 1] : d }
@@ -119,12 +123,13 @@ for (const build of builds) {
   if (Number(execFileSync('lsof', ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-t']).toString().trim().split('\n')[0]) !== process.pid) throw new Error(`port ${port} is not ours`)
   for (const viewport of sizes) for (const level of levels) {
     const phone = viewport.width < viewport.height
-    const ctx = await browser.newContext(phone ? { viewport, hasTouch: true, isMobile: true, deviceScaleFactor: 2 } : { viewport })
+    const ctx = await browser.newContext(phone ? { ...PHONE, viewport } : { viewport })
     const page = await ctx.newPage()
     page.on('pageerror', (e) => report.errors.push(`${build.name}: ${e.message}`))
     try {
       await page.goto(`http://127.0.0.1:${port}/?autoplay=1&vehicle=buggy&planet=archipelago&seed=4&room=wmf${Date.now().toString(36)}&daydream=0${webgl ? '&webgl=1' : ''}`)
       await page.waitForFunction(() => window.mira?.game.tick > 30 && window.mira.shell.playing && !window.mira.shell.transitioning, null, { timeout: 240000 })
+      await checkProfile(page, phone, 'waterline-meniscus-frames')
       const drawn = await page.evaluate(() => window.mira.game.backend)
       await page.evaluate((level) => {
         const s = window.mira

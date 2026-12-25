@@ -13,9 +13,13 @@
  * uniforms), GL or WebGPU validation errors, and console and page errors. The page is opened on
  * beta.localhost, so preview defaults are the beta's. Serves this checkout itself and stops it
  * when done.
+ *
+ * Phone frames from before 24 December 2026 (#1135) are the desktop game in a narrow window. Do not
+ * compare across that date.
  */
 import { mkdir, writeFile } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
+import { checkProfile, PHONE } from './lib/phone-page.mjs'
 
 const [out = '/tmp/mira401-frames', ...flags] = process.argv.slice(2)
 const flag = (name, fallback) => flags.find(f => f.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback
@@ -127,13 +131,14 @@ const report = []
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
 try {
   for (const backend of backends) for (const size of sizes) {
-    const page = await browser.newPage({ viewport: VIEW[size], deviceScaleFactor: size === 'phone' ? 2 : 1, isMobile: size === 'phone', hasTouch: size === 'phone' })
+    const page = await browser.newPage(size === 'phone' ? PHONE : { viewport: VIEW[size], deviceScaleFactor: 1 })
     const errors = []
     page.on('pageerror', e => errors.push(e.message))
     // The dev room server accepts localhost origins only, so this page plays alone; its socket retries are left out.
     page.on('console', m => { if (m.type() === 'error' && !/WebSocket connection to .* failed/.test(m.text())) errors.push(m.text()) })
     await page.goto(`${base}?planet=volcanic&seed=${seed}&autoplay=1&vehicle=jet&daydream=0&room=bank-${backend}-${size}-${Date.now().toString(36)}${backend === 'webgl' ? '&webgl=1' : ''}`)
     await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning, null, { timeout: 240000 })
+    await checkProfile(page, size === 'phone', 'lava-bank-shots')
     const actual = await page.evaluate(() => window.mira.game.backend)
     await page.evaluate(helpers)
     await page.evaluate(({ level, sets, first }) => {

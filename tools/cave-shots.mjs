@@ -12,10 +12,14 @@
  * graphs and pipelines built after entry (none is right), the cavern's triangle counts and
  * build time, the drive's result and the page's errors, in report.json beside the PNGs.
  * `--off` adds the same outside views with `terrain.caves` 0 on desktop WebGPU, to compare.
+ *
+ * Phone frames from before 24 December 2026 (#1135) are the desktop game in a narrow window. Do not
+ * compare across that date.
  */
 import { chromium } from 'playwright-core'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { serveStable } from './serve-stable.mjs'
+import { checkProfile, PHONE } from './lib/phone-page.mjs'
 
 const [dir = '.', out = '/tmp/pico/caves-288', ...flags] = process.argv.slice(2)
 const flag = (name, fallback) => flags.find((f) => f.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback
@@ -132,7 +136,7 @@ try {
   for (const run of runs) {
     const phone = run.size === 'phone'
     const label = `${run.world.replace('.', '')}-${run.size}-${run.backend}${run.caves ? '' : '-off'}`
-    const page = await browser.newPage({ viewport: phone ? { width: 390, height: 844 } : { width: 1440, height: 900 }, deviceScaleFactor: phone ? 2 : 1 })
+    const page = await browser.newPage(phone ? PHONE : { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 })
     const errors = []
     page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`))
     // The static server answers no POST (the game's own reports home): not the page's fault.
@@ -144,6 +148,7 @@ try {
     const row = { ...run, label, shots: [], errors }
     try {
       await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning, null, { timeout: 180000 })
+      await checkProfile(page, phone, 'cave-shots')
       row.setting = await page.evaluate(() => {
         const s = window.mira, c = s.terrain.data.caverns?.[0]
         return {

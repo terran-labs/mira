@@ -15,10 +15,14 @@
  *
  * Writes clip-<tag>-<scene>-<time>-<size>.mp4, its middle frame, and a trace per clip of every
  * shot in flight on every frame (position, speed, under water or not).
+ *
+ * Phone frames from before 24 December 2026 (#1135) are the desktop game in a narrow window. Do not
+ * compare across that date.
  */
 import { chromium } from 'playwright-core'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { execFileSync } from 'node:child_process'
+import { checkProfile, PHONE } from './lib/phone-page.mjs'
 
 const [base = 'http://127.0.0.1:5617/', out = '/tmp/mira-733/clips', scenesArg = 'fire,impact,down,up', ...flags] = process.argv.slice(2)
 const sizes = flags.includes('--phone') ? ['phone'] : flags.includes('--desktop') ? ['desktop'] : ['desktop', 'phone']
@@ -35,12 +39,13 @@ const browser = await chromium.launch({ channel: 'chrome', headless: true, args:
 try {
   for (const size of sizes) {
     const phone = size === 'phone'
-    const page = await browser.newPage({ viewport: phone ? { width: 390, height: 844 } : { width: 1280, height: 720 }, deviceScaleFactor: phone ? 2 : 1 })
+    const page = await browser.newPage(phone ? PHONE : { viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 })
     const errors = []
     page.on('pageerror', e => errors.push(e.message))
     await page.routeWebSocket(/\/ws/, socket => socket.close())
     await page.goto(`${base}?autoplay=1&vehicle=hovercraft&world=archipelago.8526&daydream=0`)
     await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning && window.miraNet, null, { timeout: 300000 })
+    await checkProfile(page, phone, 'underwater-laser-clips')
     await page.evaluate(({ hour }) => {
       const s = window.mira
       s.game.quality.setAuto(false)

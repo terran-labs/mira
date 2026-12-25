@@ -6,12 +6,16 @@
  * Set PROFILER_WAIT_QUIET=1 to gate launch on host load below 3 and run unchanged terrain tests.
  * Otherwise host load is recorded and paired measurements run immediately.
  * CPU submission time, GPU timestamp time and RAF interval are separate measurements.
+ *
+ * Phone frames from before 24 December 2026 (#1135) are the desktop game in a narrow window. Do not
+ * compare across that date.
  */
 import './lib/legacy-env.mjs' // legacy environment names, see docs/NAMES.md
 import { chromium } from 'playwright-core'
 import { loadavg } from 'node:os'
 import { execFileSync } from 'node:child_process'
 import { writeFile } from 'node:fs/promises'
+import { checkProfile, PHONE } from './lib/phone-page.mjs'
 const url=process.argv[2]??'http://127.0.0.1:5186/?autoplay=1&vehicle=buggy'
 const output=process.argv[3]??'/tmp/syn3h-frame-profile.json', headless=process.argv[4]==='headless'
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms))
@@ -28,12 +32,13 @@ const cases=['baseline','shadow0','shadow1','shadow3','terrainLow','terrainMediu
 try {
  for(const [width,height] of process.argv[5]==='fire'||process.argv[5]==='fireworks'?[[1280,720],[390,844]]:process.argv[5]==='probe'?[[1280,720]]:process.argv[5]==='round'?[[1920,1080]]:process.argv[5]==='verify'?[[1920,1080],[390,844]]:[[1280,720],[1920,1080],[390,844]]) {
   for(const variant of process.argv[5]==='fire'?['baseline','fire8','baselineLow','fire8Low']:process.argv[5]==='fireworks'?['fireworks6','fireworks6Low']:process.argv[5]==='probe'?['baseline']:process.argv[5]==='round'?['round','flat','roundMoving','flatMoving','roundBots8','flatBots8','round','flat']:process.argv[5]==='verify'?(width===390?['qualityMobile4','qualitySafe2']:['qualityDesktop8']):width===390?['phone0','phone1','phone2']:cases){
-   const context=await browser.newContext({viewport:{width,height},deviceScaleFactor:width===390?3:process.argv[5]==='verify'?2:1})
+   const context=await browser.newContext(width===390?{...PHONE,deviceScaleFactor:3}:{viewport:{width,height},deviceScaleFactor:process.argv[5]==='verify'?2:1})
    await context.routeWebSocket(/\/ws(?:\?|$)/,socket=>socket.close())
    const page=await context.newPage(), errors=[]
    page.on('pageerror',e=>errors.push(e.message))
    page.on('console',m=>{if(m.type()==='error')errors.push(m.text())})
    await page.goto(url);await page.waitForFunction(()=>window.mira?.game.tick>10,null,{timeout:90000})
+   await checkProfile(page,width===390,'frame-profile')
    const setup=await page.evaluate(async variant=>{
     const s=window.mira,g=s.game,r=g.renderer;s.shell.play();s.bots.remote=false
     s.params.set('gfx.level',2);s.params.set('bots.count',0);s.params.set('sun.dayLength',0)

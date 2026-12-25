@@ -1,19 +1,23 @@
 // Run against a local game build with the opt-in lobby compositor.
 // node tools/glass-reference/lobby-layer.mjs ORIGIN EVIDENCE_DIRECTORY
+// Phone frames from before 24 December 2026 (#1135) are the desktop game in a narrow window. Do not
+// compare across that date.
 import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { chromium } from 'playwright-core'
+import { checkProfile, PHONE } from '../lib/phone-page.mjs'
 
 const [origin, output] = process.argv.slice(2)
 await mkdir(output, { recursive: true })
 const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
 try {
   for (const [device, width, height, ratio] of [['phone', 390, 844, 3], ['desktop', 1440, 900, 1]]) {
-    const page = await browser.newPage({ viewport: { width, height }, hasTouch: true, deviceScaleFactor: ratio, isMobile: device === 'phone' })
+    const page = await browser.newPage({ ...(device === 'phone' ? PHONE : { hasTouch: true }), viewport: { width, height }, deviceScaleFactor: ratio })
     await page.goto(new URL('/?glass=inline', origin).href)
     const gear = page.locator('.lobby-gear[data-glass-surface="shader"]')
     await gear.waitFor({timeout: 60000})
+    await checkProfile(page, device === 'phone', 'lobby-layer')
     await gear.tap()
     const card = page.locator('#lobby-settings[data-glass-surface="shader"]')
     await card.waitFor()

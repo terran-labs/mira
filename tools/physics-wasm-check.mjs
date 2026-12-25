@@ -17,11 +17,15 @@
  * page without a reload.
  * Screenshots of each in the shot directory.
  * Prints one JSON line per case and exits non zero if anything fails.
+ *
+ * Phone frames from before 24 December 2026 (#1135) are the desktop game in a narrow window. Do not
+ * compare across that date.
  */
 import { chromium, webkit } from 'playwright-core'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
+import { checkProfile, PHONE } from './lib/phone-page.mjs'
 
 const [base, dist, which = 'both', shots = '/tmp/physics-wasm-check'] = process.argv.slice(2)
 if (!base || !dist) { console.error('usage: physics-wasm-check.mjs URL DIST [chrome|webkit|both] [shot dir]'); process.exit(2) }
@@ -62,7 +66,7 @@ const watch = () => {
   w.requestAnimationFrame = callback => raf(time => { w.__frames++; callback(time) })
 }
 const sep = base.includes('?') ? '&' : '?'
-const SIZES = { phone: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }, desktop: { viewport: { width: 1280, height: 800 } } }
+const SIZES = { phone: { ...PHONE, deviceScaleFactor: 1 }, desktop: { viewport: { width: 1280, height: 800 } } }
 const WASM = /\.wasm(\?|$)/
 const started = page => page.waitForFunction(() => window.mira?.game?.tick > 5, null, { timeout: 90000 }).then(() => true, () => false)
 const instantiations = s => s.filter(c => c.api === 'instantiate' || c.api === 'instantiateStreaming').length
@@ -99,6 +103,7 @@ for (const name of which === 'both' ? ['chrome', 'webkit'] : [which]) {
         // The lobby opens while physics retries in place, and the world finishes loading by itself.
         const lobby = await page.waitForFunction(() => document.documentElement.dataset.boot === 'done' && !!window.mira?.shell?.galaxy, null, { timeout: 30000 }).then(() => true, () => false)
         const ok = await started(page)
+        if (ok) await checkProfile(page, size === 'phone', 'physics-wasm-check')
         await page.screenshot({ path: `${shots}/${tag}-recovered.png` })
         const after = await page.evaluate(() => ({ wasm: window.__wasm, fetches: window.__wasmFetches, gateState: window.mira?.physics?.state ?? null, fatal: getComputedStyle(document.getElementById('fatal')).display }))
         report({ browser: name, size, case: 'first two downloads fail', loadMs: Date.now() - t0, lobbyOpened: lobby, requests: requests.length, cacheModes: after.fetches, gateState: after.gateState, responses, instantiations: instantiations(after.wasm), errors },

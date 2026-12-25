@@ -12,9 +12,13 @@
  * the printed line carry the graph the renderer actually drew (`game.drawnPostTier`). It also
  * prints every visible transparent mesh within 80 m drawn after the water (render order above
  * -2) and whether it is registered under the water, so the bubbles can be named.
+ *
+ * Phone frames from before 24 December 2026 (#1135) are the desktop game in a narrow window. Do not
+ * compare across that date.
  */
 import { chromium } from 'playwright-core'
 import { mkdir, writeFile } from 'node:fs/promises'
+import { checkProfile, PHONE } from './lib/phone-page.mjs'
 
 const [base = 'http://127.0.0.1:5736/', out = '/tmp/mira-736', label = 'after', ...flags] = process.argv.slice(2)
 const webgl = flags.includes('--webgl')
@@ -29,13 +33,14 @@ const report = []
 try {
   for (const graph of below ? ['preset'] : ['preset', 'base']) for (const size of below ? ['desktop'] : ['desktop', 'phone']) {
     const phone = size === 'phone'
-    const page = await browser.newPage({ viewport: phone ? { width: 390, height: 844 } : { width: 1440, height: 900 }, deviceScaleFactor: phone ? 2 : 1 })
+    const page = await browser.newPage(phone ? PHONE : { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 })
     const errors = []
     page.on('pageerror', e => errors.push(`pageerror: ${e.message}`))
     page.on('console', m => { if (m.type() === 'error' && !/status of (404|405)/.test(m.text())) errors.push(`console: ${m.text()}`) })
     await page.routeWebSocket(/\/ws/, socket => socket.close())
     await page.goto(`${base}?autoplay=1&vehicle=hovercraft&world=archipelago.8526&gfx=4&daydream=0${graph === 'base' ? '&post=base' : ''}${webgl ? '&webgl=1' : ''}`)
     await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning, null, { timeout: 240000 })
+    await checkProfile(page, phone, 'water-bubbles-shots')
     const ticks = async n => {
       const from = await page.evaluate(() => window.mira.game.tick)
       await page.waitForFunction(({ from, n }) => window.mira.game.tick >= from + n, { from, n }, { timeout: 120000 })

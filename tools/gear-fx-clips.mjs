@@ -27,6 +27,9 @@
  * the ground and hub heights in the body's frame (metres: their change is the suspension's travel), and the
  * picture's brightness, 0 to 1: `mean` for all of it, `low` for the lower half, `glass` for the middle
  * of the view ahead (the windscreen in Ride) and `green`, how far green stands above red and blue there.
+ *
+ * Phone frames from before 24 December 2026 (#1135) are the desktop game in a narrow window. Do not
+ * compare across that date.
  */
 import { chromium } from 'playwright-core'
 import { WebSocketServer } from 'ws'
@@ -36,6 +39,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { pageHoldLook, placeAtStart } from './lib/cinema-look.mjs'
+import { checkProfile, PHONE } from './lib/phone-page.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const args = process.argv.slice(2)
@@ -268,7 +272,7 @@ try {
   const mine = REVIEW.filter((_, i) => i % parts === part - 1)
   for (const sizeName of review ? [...new Set(mine.map((r) => r[0]))] : list('sizes', cockpits || dash ? 'desktop' : 'desktop,phone')) {
     const size = SIZES[sizeName]
-    const context = await browser.newContext({ viewport: { width: size.width, height: size.height }, deviceScaleFactor: size.ratio, isMobile: size.touch, hasTouch: size.touch })
+    const context = await browser.newContext({ ...(size.touch ? PHONE : {}), viewport: { width: size.width, height: size.height }, deviceScaleFactor: size.ratio })
     await context.addInitScript(() => { const now = performance.now.bind(performance); window.__cinemaWall = () => now()
       // Every pipeline the page builds, by name, so one built in view can be told.
       const built = window.__built = [], D = window.GPUDevice?.prototype
@@ -291,6 +295,7 @@ try {
       const room = `gear-${Date.now().toString(36)}-${sizeName}`
       await page.goto(`http://127.0.0.1:${port}/?capture=1&autoplay=1&planet=alpine&seed=894493&vehicle=${vehicle}&daydream=0&gfx=${size.level}&room=${room}`)
       await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning && window.miraNet && window.mira.game.tick > 30, null, { timeout: 180000 })
+      await checkProfile(page, size.touch, 'gear-fx-clips')
       const held = await page.evaluate(pageHoldLook, { look: {
         'gfx.auto': false, 'gfx.quality': size.level, 'daydream.seconds': 0, 'bots.count': 0, 'weather.storminess': 0,
         'sun.dayLength': 0, 'sun.spatialScale': 0, 'sun.timeOfDay': HOURS[time], 'terrain.alpineRevision': 2, 'camera.autoFollow': false, 'camera.distance': 6, ...JSON.parse(opt('params', '{}')) } })

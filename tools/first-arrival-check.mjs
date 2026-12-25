@@ -1,10 +1,13 @@
 // Cold first host arrival. Serve a local production build with its room server.
 // Usage: node tools/first-arrival-check.mjs ORIGIN webgpu|webgl desktop|phone KIND DISTANCE OUTPUT.json
 // For the two 5 m hysteresis bands run 24, 27.5, 31 and 114, 117.5, 121 metres.
+// Phone frames from before 24 December 2026 (#1135) are the desktop game in a narrow window. Do not
+// compare across that date.
 import assert from 'node:assert/strict'
 import { writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { chromium } from 'playwright-core'
+import { checkProfile, PHONE } from './lib/phone-page.mjs'
 
 const [origin, backend, viewport, kind, metres, output] = process.argv.slice(2)
 const distance = Number(metres)
@@ -18,12 +21,12 @@ if (backend === 'webgl') url.searchParams.set('webgl', '1')
 const browser = await chromium.launch({ channel: 'chrome', headless: false })
 try {
   const phone = viewport === 'phone'
-  const page = await browser.newPage({ viewport: phone ? { width: 390, height: 844 } : { width: 1280, height: 720 },
-    hasTouch: phone, isMobile: phone, deviceScaleFactor: phone ? 2 : 1 })
+  const page = await browser.newPage(phone ? PHONE : { viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 })
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
   await page.goto(url.href)
   await page.waitForFunction(() => window.mira?.shell)
+  await checkProfile(page, phone, 'first-arrival-check')
   await page.evaluate(() => {
     const { game, shell, params } = window.mira
     game.quality.setLevel(3)

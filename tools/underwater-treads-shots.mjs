@@ -9,9 +9,13 @@
  * errors and every node graph and pipeline built after entry (the build-in-view rule,
  * docs/PERFORMANCE-STANDARDS.md), and writes <label>-shots.json beside the PNGs. Run it on two
  * checkouts with two labels for a before and after.
+ *
+ * Phone frames from before 24 December 2026 (#1135) are the desktop game in a narrow window. Do not
+ * compare across that date.
  */
 import { chromium } from 'playwright-core'
 import { mkdir, writeFile } from 'node:fs/promises'
+import { checkProfile, PHONE } from './lib/phone-page.mjs'
 import { serveStable } from './serve-stable.mjs'
 
 const [dir = '.', out = '/tmp/mira331-frames', label = 'after', backendArg = 'webgpu,webgl', worldArg = '', paramArg = '{}'] = process.argv.slice(2)
@@ -105,14 +109,16 @@ const browser = await chromium.launch({ channel: 'chrome', headless: true, args:
 const report = { label, dir, shots: [], pages: [] }
 let failed = false
 try {
-  for (const backend of backendArg.split(',')) for (const world of WORLDS) {
+  // A page of its own for each size: a desktop page made narrow still runs the desktop game (#1135).
+  for (const backend of backendArg.split(',')) for (const world of WORLDS) for (const size of Object.keys(SIZES)) {
     if (worldArg && world.planet !== worldArg) continue
-    const page = await browser.newPage({ viewport: SIZES.desktop, deviceScaleFactor: 1 })
+    const page = await browser.newPage({ ...(size === 'phone' ? PHONE : {}), viewport: SIZES[size], deviceScaleFactor: 1 })
     const errors = []
     page.on('pageerror', e => errors.push(`pageerror: ${e.message}`))
     page.on('console', m => { if (m.type() === 'error') errors.push(`console: ${m.text()}`) })
-    await page.goto(`http://127.0.0.1:${app.server.address().port}/?autoplay=1&vehicle=buggy&planet=${world.planet}&seed=${world.seed}&gfx=4&daydream=0&room=t331-${label}-${backend}-${Date.now().toString(36)}${backend === 'webgl' ? '&webgl=1' : ''}`)
+    await page.goto(`http://127.0.0.1:${app.server.address().port}/?autoplay=1&vehicle=buggy&planet=${world.planet}&seed=${world.seed}&gfx=4&daydream=0&room=t331-${label}-${backend}-${size}-${Date.now().toString(36)}${backend === 'webgl' ? '&webgl=1' : ''}`)
     await page.waitForFunction(() => window.mira?.game.tick > 10 && window.mira.shell?.playing && !window.mira.shell.transitioning, null, { timeout: 180000 })
+    await checkProfile(page, size === 'phone', 'underwater-treads-shots')
     const start = await page.evaluate((extra) => {
       const s = window.mira, b = s.game.renderer.backend, builder = b.createNodeBuilder, pipeline = b.createRenderPipeline
       window.__built = []
@@ -127,7 +133,7 @@ try {
       for (const el of document.body.querySelectorAll('*')) if (!el.contains(canvas) && el !== canvas) el.style.visibility = 'hidden'
       return { backend: b.constructor?.name, level: s.game.quality.governor.level, size: s.terrain.data.size }
     }, JSON.parse(paramArg))
-    console.log(`${label} ${backend} ${world.planet}:${world.seed} start ${JSON.stringify(start)}`)
+    console.log(`${label} ${backend} ${world.planet}:${world.seed} ${size} start ${JSON.stringify(start)}`)
     await ticks(page, 120)
     const scenes = [{ name: `${world.planet}-seabed`, wet: true, views: ['wheels', 'close', 'back', 'across'] }]
     if (world.dry) scenes.push({ name: `${world.planet}-dry`, wet: false, views: ['close', 'back'] })
@@ -137,30 +143,27 @@ try {
       for (const length of scene.wet ? [150, 110, 80] : [260, 180]) if (!run) run = await page.evaluate(findRun, { wet: scene.wet, length })
       if (!run) { failed = true; console.log(`${scene.name}: no run found`); continue }
       console.log(`${scene.name}: run ${JSON.stringify(run)}`)
-      for (const [size, viewport] of Object.entries(SIZES)) {
-        await page.setViewportSize(viewport)
-        await page.evaluate(startRun, { run, throttle: 0.8 })
-        // Long enough to lay a track that reaches into the distance, short enough to still be on the run.
-        await page.waitForTimeout(scene.wet ? 5000 : 4000)
-        for (const view of size === 'phone' ? scene.views.filter(v => v !== 'close' || !scene.wet) : scene.views) {
-          const state = await page.evaluate(pose, { run, view })
-          // The camera's ease to a pose, and for a standing view the buggy's drive on into the distance.
-          await page.waitForTimeout(3200)
-          const file = `${out}/${label}-${backend}-${scene.name}-${size}-${view}.png`
-          await page.screenshot({ path: file })
-          report.shots.push({ file, backend, scene: scene.name, size, view, ...state })
-          console.log(`${file} ${JSON.stringify(state)}`)
-        }
+      await page.evaluate(startRun, { run, throttle: 0.8 })
+      // Long enough to lay a track that reaches into the distance, short enough to still be on the run.
+      await page.waitForTimeout(scene.wet ? 5000 : 4000)
+      for (const view of size === 'phone' ? scene.views.filter(v => v !== 'close' || !scene.wet) : scene.views) {
+        const state = await page.evaluate(pose, { run, view })
+        // The camera's ease to a pose, and for a standing view the buggy's drive on into the distance.
+        await page.waitForTimeout(3200)
+        const file = `${out}/${label}-${backend}-${scene.name}-${size}-${view}.png`
+        await page.screenshot({ path: file })
+        report.shots.push({ file, backend, scene: scene.name, size, view, ...state })
+        console.log(`${file} ${JSON.stringify(state)}`)
       }
       await page.evaluate(() => { clearInterval(window.__drive); clearInterval(window.__aim); window.mira.camera.clearCinematicPose?.(0) })
     }
     const built = await page.evaluate(() => window.__built)
-    report.pages.push({ backend, world: world.planet, renderer: start.backend, errors, built })
-    console.log(`${label} ${backend} ${world.planet}: console errors ${errors.length}, built after entry ${built.length}`)
+    report.pages.push({ backend, world: world.planet, size, renderer: start.backend, errors, built })
+    console.log(`${label} ${backend} ${world.planet} ${size}: console errors ${errors.length}, built after entry ${built.length}`)
     for (const e of errors) console.log(`  ${e.slice(0, 300)}`)
     for (const b of built) console.log(`  ${b}`)
-    // Builds are reported, not failed on: this tool teleports across the map and resizes the
-    // window, which play does not. Compare the list with a run on main.
+    // Builds are reported, not failed on: this tool teleports across the map, which
+    // play does not. Compare the list with a run on main.
     if (errors.length) failed = true
     await page.close()
   }

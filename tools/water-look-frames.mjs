@@ -18,11 +18,15 @@
  * queue.onSubmittedWorkDone on WebGPU, gl.finish on WebGL 2). The water's cost is the median
  * with it shown minus the median with it hidden. Shader work (node builds and pipelines) is
  * counted across the measured frames and across each quality change after settling.
+ *
+ * Phone frames from before 24 December 2026 (#1135) are the desktop game in a narrow window. Do not
+ * compare across that date.
  */
 import { chromium } from 'playwright-core'
 import { execFileSync } from 'node:child_process'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { serveStable } from './serve-stable.mjs'
+import { checkProfile, PHONE } from './lib/phone-page.mjs'
 
 const argv = process.argv.slice(2)
 const flag = (n) => argv.includes(n)
@@ -50,12 +54,13 @@ for (const build of builds) {
   if (Number(execFileSync('lsof', ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-t']).toString().trim().split('\n')[0]) !== process.pid) throw new Error(`port ${port} is not ours`)
   for (const viewport of sizes) {
     const phone = viewport.width < viewport.height
-    const ctx = await browser.newContext(phone ? { viewport, hasTouch: true, isMobile: true, deviceScaleFactor: 2 } : { viewport })
+    const ctx = await browser.newContext(phone ? { ...PHONE, viewport } : { viewport })
     const page = await ctx.newPage()
     if (previewSwell > 0) await page.addInitScript((l) => { window.wlPreviewSwell = l }, previewSwell)
     page.on('pageerror', (e) => report.errors.push(`${build.name} ${viewport.width}: ${e.message}`))
     await page.goto(`http://127.0.0.1:${port}/?autoplay=1&vehicle=hovercraft&planet=alpine&seed=4&room=wl${Date.now().toString(36)}&daydream=0${webgl ? '&webgl=1' : ''}`)
     await page.waitForFunction(() => window.mira?.game.tick > 30 && window.mira.shell.playing, null, { timeout: 240000 })
+    await checkProfile(page, phone, 'water-look-frames')
     const backend = await page.evaluate(() => {
       const s = window.mira
       s.params.set('bots.count', 0); s.params.set('sun.dayLength', 0)

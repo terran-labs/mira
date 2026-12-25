@@ -1,18 +1,22 @@
 // Against the local Vite game. Supply the origin and either webgpu or webgl.
 // Only the budget's frame intervals are synthetic. Both composites draw on
 // the real backend and its program creation hooks remain active throughout.
+// Phone frames from before 24 December 2026 (#1135) are the desktop game in a narrow window. Do not
+// compare across that date.
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright-core'
+import { checkProfile, PHONE } from '../lib/phone-page.mjs'
 
 const [origin, backend] = process.argv.slice(2)
 assert(['webgpu', 'webgl'].includes(backend))
 const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
 try {
-  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true })
+  const page = await browser.newPage({ ...PHONE, deviceScaleFactor: 1 })
   const url = new URL('/', origin)
   url.search = '?glass=inline&gfx=3&planet=alpine&seed=19' + (backend === 'webgl' ? '&webgl=1' : '')
   await page.goto(url.href)
   await page.waitForFunction(() => window.mira?.shell.galaxy?.live)
+  await checkProfile(page, true, 'drive-budget')
   await page.evaluate(() => {
     window.mira.params.set('bots.count', 0)
     window.mira.bots.daydream.setBlocker(() => true)

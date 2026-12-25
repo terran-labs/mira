@@ -15,10 +15,14 @@
  * what the GPU was asked to build on coming up to each (none is right). `--webgl` runs the
  * page on WebGL 2 (`?webgl=1`), where the count is of programs and shaders; `--control` makes
  * the same visits with the grottos never drawn, so what else is built on the way can be told apart.
+ *
+ * Phone frames from before 24 December 2026 (#1135) are the desktop game in a narrow window. Do not
+ * compare across that date.
  */
 import { readFile } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
 import { mkdir, writeFile } from 'node:fs/promises'
+import { checkProfile, PHONE } from './lib/phone-page.mjs'
 
 const [base = 'http://127.0.0.1:5631/', out = '/tmp/pico/grottos', treatmentArg = '1', list = 'frames', ...flags] = process.argv.slice(2)
 const treatment = Number(treatmentArg)
@@ -97,7 +101,7 @@ try {
   for (const size of sizes) {
     const phone = size === 'phone', report = {}
     const open = async (world, grottos) => {
-      const page = await browser.newPage({ viewport: phone ? { width: 390, height: 844 } : { width: 1440, height: 900 }, deviceScaleFactor: phone ? 2 : 1 })
+      const page = await browser.newPage(phone ? PHONE : { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 })
       const errors = []
       page.on('pageerror', e => errors.push(`pageerror: ${e.message}`))
       page.on('console', m => { if (m.type() === 'error') errors.push(`console: ${m.text()}`) })
@@ -107,6 +111,7 @@ try {
       const webgl = flags.includes('--webgl') ? '&webgl=1' : ''
       await page.goto(grottos ? `${base}?autoplay=1&vehicle=buggy&world=${world}.1~world.grottos=${grottos}&gfx=4${webgl}` : `${base}?autoplay=1&vehicle=buggy&planet=${world}&seed=1&gfx=4${webgl}`)
       await page.waitForFunction(() => window.mira?.game.tick > 10, null, { timeout: 180000 })
+      await checkProfile(page, phone, 'grotto-shots')
       await page.evaluate(helpers)
       await page.evaluate(() => {
         const s = window.mira

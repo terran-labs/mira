@@ -90,7 +90,7 @@ const subjects = () => {
   return { list, reef: { instances: n, solid: reef.colliders.length, colliders: s.terrain.benthic.colliders.length }, sunken: sunken.map(p => ({ kind: p.site.kind, breaching: !!p.site.breaching, x: Math.round(p.site.x), z: Math.round(p.site.z), depth: +(-p.site.y).toFixed(1), scale: +p.site.scale.toFixed(2), colliders: p.colliders.length })) }
 }
 
-/** Aim the camera at a subject. `view` is 'wide', 'close', 'through', or 'phone'. Runs in the page. */
+/** Aim the camera at a subject. `view` is 'wide', 'close', 'through', or 'narrow'. Runs in the page. */
 const pose = ({ t, view }) => {
   const s = window.mira, V = s.game.camera.position.constructor
   const ground = (x, z) => s.terrain.heightAt(x, z)
@@ -106,7 +106,7 @@ const pose = ({ t, view }) => {
     const position = new V(cx, Math.max(ground(cx, cz) + 2.5, sea + 6.5), cz)
     const carX = t.x + dx * 20 - dz * 12, carZ = t.z + dz * 20 + dx * 12
     s.player.teleport(new V(carX, Math.max(ground(carX, carZ) + 0.8, sea + 0.4), carZ), Math.atan2(carX - t.x, carZ - t.z))
-    s.camera.setCinematicPose(position, new V(t.x, sea + 2.2, t.z), view === 'phone' ? 62 : 52)
+    s.camera.setCinematicPose(position, new V(t.x, sea + 2.2, t.z), view === 'narrow' ? 62 : 52)
     return { camera: { x: +position.x.toFixed(1), y: +position.y.toFixed(1), z: +position.z.toFixed(1) }, car: { x: carX, z: carZ } }
   }
 
@@ -233,7 +233,7 @@ try {
   for (const t of found.list) {
     if (only && !t.name.includes(only)) continue
     const views = t.breach
-      ? ['wide', 'phone']
+      ? ['wide', 'narrow']
       : t.deepBeam
         ? ['wide']
         : t.wreck
@@ -244,15 +244,16 @@ try {
               ? ['wide']
               : ['wide', 'close']
     for (const view of views) {
-      if (view === 'phone') await page.setViewportSize({ width: 390, height: 844 })
+      // The same desktop page made narrow, to see the framing. It is not the phone game (#1135).
+      if (view === 'narrow') await page.setViewportSize({ width: 390, height: 844 })
       const placed = await page.evaluate(pose, { t, view })
       // Let the camera settle and the patches near it draw, then put the buggy back on the bed.
-      await ticks(page, view === 'phone' ? 20 : 260)
+      await ticks(page, view === 'narrow' ? 20 : 260)
       await page.evaluate(pose, { t, view })
       await ticks(page, 8)
       const file = `${out}/${t.name}-${view}.png`
       await page.screenshot({ path: file })
-      if (view === 'phone') await page.setViewportSize({ width: 1440, height: 900 })
+      if (view === 'narrow') await page.setViewportSize({ width: 1440, height: 900 })
       const row = { file, name: t.name, view, depth: +t.depth.toFixed(1), size: +t.size.toFixed(1), colliders: t.colliders, errors: errors.splice(0), ...placed }
       report.push(row)
       console.log(`${file} depth=${row.depth} size=${row.size} errors=${row.errors.length}`)

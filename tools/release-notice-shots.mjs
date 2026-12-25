@@ -7,9 +7,13 @@
  * The room server's message is stood in for by the event the client raises on receiving it
  * (`mira:off-release`, src/net/index.ts), so no second deployment is needed. Each size takes the
  * lobby with the notice, then a world with the panels open, where the notice is a chip.
+ *
+ * Phone frames from before 24 December 2026 (#1135) are the desktop game in a narrow window. Do not
+ * compare across that date.
  */
 import { chromium } from 'playwright-core'
 import { mkdir } from 'node:fs/promises'
+import { checkProfile, PHONE } from './lib/phone-page.mjs'
 
 const [base = 'http://127.0.0.1:5836/', out = '/tmp/mira-836'] = process.argv.slice(2)
 await mkdir(out, { recursive: true })
@@ -29,7 +33,7 @@ const browser = await chromium.launch({ channel: 'chrome', headless: true, args:
 let failed = false
 try {
   for (const size of SIZES) {
-    const context = await browser.newContext({ viewport: size.viewport, hasTouch: size.touch, isMobile: size.touch, deviceScaleFactor: 2 })
+    const context = await browser.newContext({ ...(size.touch ? PHONE : {}), viewport: size.viewport, deviceScaleFactor: 2 })
     const page = await context.newPage()
     page.on('pageerror', e => { failed = true; console.log(`${size.name} pageerror: ${e.message}`) })
 
@@ -46,6 +50,7 @@ try {
 
     await page.goto(`${base}?autoplay=1&world=archipelago.8526&gfx=2&room=notice-836-${size.name}-${Date.now()}`)
     await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning, null, { timeout: 240000 })
+    await checkProfile(page, size.touch, 'release-notice-shots')
     await page.waitForTimeout(2000)
     await noDevTools(page)
     await apart(page)

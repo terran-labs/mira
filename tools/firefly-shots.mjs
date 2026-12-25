@@ -8,9 +8,13 @@
  * spots.json beside the PNGs; with --spots it stands where that file says, so two builds can
  * be compared from the same ground. Prints, per view, how many flies are drawn and how high
  * the highest flies.
+ *
+ * Phone frames from before 24 December 2026 (#1135) are the desktop game in a narrow window. Do not
+ * compare across that date.
  */
 import { chromium } from 'playwright-core'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { checkProfile, PHONE } from './lib/phone-page.mjs'
 
 const [base = 'http://127.0.0.1:5713/', out = '/tmp/pico/fireflies', list = 'alpine,archipelago,swamp', ...flags] = process.argv.slice(2)
 const sizes = flags.includes('--phone') ? ['phone'] : flags.includes('--desktop') ? ['desktop'] : ['desktop', 'phone']
@@ -69,13 +73,14 @@ const report = []
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
 try {
   for (const planet of list.split(',')) for (const size of sizes) {
-    const page = await browser.newPage({ viewport: VIEW[size], deviceScaleFactor: size === 'phone' ? 2 : 1 })
+    const page = await browser.newPage(size === 'phone' ? PHONE : { viewport: VIEW[size], deviceScaleFactor: 1 })
     const errors = []
     page.on('pageerror', e => errors.push(`pageerror: ${e.message}`))
     page.on('console', m => { if (m.type() === 'error') errors.push(`console: ${m.text()}`) })
     await page.routeWebSocket(/\/ws/, socket => socket.close())
     await page.goto(`${base}?autoplay=1&vehicle=buggy&planet=${planet}&seed=1&gfx=4`)
     await page.waitForFunction(() => window.mira?.game.tick > 10, null, { timeout: 180000 })
+    await checkProfile(page, size === 'phone', 'firefly-shots')
     await page.evaluate(helpers)
     await page.evaluate(() => {
       const s = window.mira

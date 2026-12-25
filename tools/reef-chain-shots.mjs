@@ -17,10 +17,14 @@
  * from the owner's own camera (217.6, -57.6, 651.2, looking at his Omega's place), with the game
  * paused for each. Writes frames, a clip (clip-<size>.mp4 at 15 frames a second of game time)
  * and trace-<size>.json: per frame the Omega's position and speed and the coral's spring lean.
+ *
+ * Phone frames from before 24 December 2026 (#1135) are the desktop game in a narrow window. Do not
+ * compare across that date.
  */
 import { chromium } from 'playwright-core'
 import { mkdir, writeFile, rm } from 'node:fs/promises'
 import { execFileSync } from 'node:child_process'
+import { checkProfile, PHONE } from './lib/phone-page.mjs'
 
 const [base = 'http://127.0.0.1:5613/', out = '/tmp/mira-710/shots', mode = 'after', ...flags] = process.argv.slice(2)
 const sizes = flags.includes('--phone') ? ['phone'] : flags.includes('--desktop') ? ['desktop'] : ['desktop', 'phone']
@@ -48,7 +52,7 @@ const browser = await chromium.launch({ channel: 'chrome', headless: true, args:
 try {
   for (const size of sizes) {
     const phone = size === 'phone'
-    const page = await browser.newPage({ viewport: phone ? { width: 390, height: 844 } : { width: 1440, height: 900 }, deviceScaleFactor: phone ? 2 : 1 })
+    const page = await browser.newPage(phone ? PHONE : { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 })
     const errors = []
     page.on('pageerror', e => errors.push(`pageerror: ${e.message}`))
     // The static server answers no POST (the game's own reports home): not the page's fault.
@@ -57,6 +61,7 @@ try {
     await page.goto(url)
     // Entry done (the veil lifted and the arrival over): a pose set before it is put back at the pad.
     await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning, null, { timeout: 240000 })
+    await checkProfile(page, phone, 'reef-chain-shots')
     await page.evaluate((sets) => {
       const s = window.mira
       s.game.quality.setAuto(false)

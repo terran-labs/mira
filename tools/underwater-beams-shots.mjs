@@ -15,9 +15,13 @@
  *
  * Per shot it records the headlight cone meshes' visibility and instance count, the lamp
  * depth, and the level, to trace-<tag>.json beside the frames.
+ *
+ * Phone frames from before 24 December 2026 (#1135) are the desktop game in a narrow window. Do not
+ * compare across that date.
  */
 import { chromium } from 'playwright-core'
 import { mkdir, writeFile } from 'node:fs/promises'
+import { checkProfile, PHONE } from './lib/phone-page.mjs'
 
 const [base = 'http://127.0.0.1:5617/', out = '/tmp/mira-732/shots', kindsArg = 'hovercraft,buggy,omega,jet,cyber', levelsArg = '4,3', ...flags] = process.argv.slice(2)
 const sizes = flags.includes('--phone') ? ['phone'] : flags.includes('--desktop') ? ['desktop'] : ['desktop', 'phone']
@@ -38,12 +42,13 @@ try {
   for (const size of sizes) {
     const phone = size === 'phone'
     for (const kind of kinds) {
-      const page = await browser.newPage({ viewport: phone ? { width: 390, height: 844 } : { width: 1280, height: 720 }, deviceScaleFactor: phone ? 2 : 1 })
+      const page = await browser.newPage(phone ? PHONE : { viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 })
       const errors = []
       page.on('pageerror', e => errors.push(e.message))
       await page.routeWebSocket(/\/ws/, socket => socket.close())
       await page.goto(`${base}?autoplay=1&vehicle=${kind}&world=archipelago.8526&daydream=0${forceBase ? '&post=base' : ''}`)
       await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning, null, { timeout: 300000 })
+      await checkProfile(page, phone, 'underwater-beams-shots')
       await page.evaluate(({ hour }) => {
         const s = window.mira
         s.game.quality.setAuto(false)

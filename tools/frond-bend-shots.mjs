@@ -11,9 +11,13 @@
  * track recorded against the direction driven, the frame interval with the camera still, and
  * how many shader modules and pipelines were built during the drive (none is right). Both
  * 1440x900 and 390x844 by default. Writes shots-<size>.json beside the PNGs.
+ *
+ * Phone frames from before 24 December 2026 (#1135) are the desktop game in a narrow window. Do not
+ * compare across that date.
  */
 import { chromium } from 'playwright-core'
 import { mkdir, writeFile } from 'node:fs/promises'
+import { checkProfile, PHONE } from './lib/phone-page.mjs'
 
 const [base = 'http://127.0.0.1:5613/', out = '/tmp/pico/frond-bend', list = 'grass,sea', ...flags] = process.argv.slice(2)
 const uncapped = flags.includes('--uncapped')
@@ -142,13 +146,14 @@ try {
   for (const size of sizes) {
     const phone = size === 'phone', report = {}
     for (const name of list.split(',')) {
-      const page = await browser.newPage({ viewport: phone ? { width: 390, height: 844 } : { width: 1440, height: 900 }, deviceScaleFactor: phone ? 2 : 1 })
+      const page = await browser.newPage(phone ? PHONE : { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 })
       const errors = []
       page.on('pageerror', e => errors.push(`pageerror: ${e.message}`))
       page.on('console', m => { if (m.type() === 'error') errors.push(`console: ${m.text()}`) })
       await page.routeWebSocket(/\/ws/, socket => socket.close())
       await page.goto(`${base}?autoplay=1&vehicle=buggy&planet=${planet}&seed=1&gfx=4`)
       await page.waitForFunction(() => window.mira?.game.tick > 10, null, { timeout: 180000 })
+      await checkProfile(page, phone, 'frond-bend-shots')
       await page.evaluate(helpers)
       await page.evaluate(() => {
         const s = window.mira

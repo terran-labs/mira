@@ -14,9 +14,13 @@
  * progress and position. The first recorded frame is taken after a two second preroll, so the
  * crab is already about its business. `moment` ({ kind: 'dance' | 'journey', figure?, lead? }) runs
  * the crabs' room clock from just before such a moment in the filmed crab's plan.
+ *
+ * Phone frames from before 24 December 2026 (#1135) are the desktop game in a narrow window. Do not
+ * compare across that date.
  */
 import { mkdir, writeFile } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
+import { checkProfile, PHONE } from './lib/phone-page.mjs'
 
 const [out = '/tmp/mira707-crabs', ...flags] = process.argv.slice(2)
 const flag = (name) => flags.find(f => f.startsWith(`--${name}=`))?.slice(name.length + 3)
@@ -237,13 +241,14 @@ const browser = await chromium.launch({ channel: 'chrome', headless: true, args:
 try {
   for (const take of takes) {
     const name = `${take.size}-${take.backend}-L${take.level}-${take.tag}`
-    const page = await browser.newPage({ viewport: VIEW[take.size], deviceScaleFactor: take.size === 'phone' ? 2 : 1, isMobile: take.size === 'phone', hasTouch: take.size === 'phone' })
+    const page = await browser.newPage(take.size === 'phone' ? PHONE : { viewport: VIEW[take.size], deviceScaleFactor: 1 })
     const errors = []
     page.on('pageerror', e => errors.push(e.message))
     page.on('console', m => { if (m.type() === 'error' && !/WebSocket connection to .* failed/.test(m.text())) errors.push(m.text()) })
     await page.addInitScript(initHook)
     await page.goto(`${base}?planet=archipelago&seed=4&autoplay=1&vehicle=buggy&daydream=0&room=crab-${Date.now().toString(36)}${take.backend === 'webgl' ? '&webgl=1' : ''}`)
     await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning, null, { timeout: 180000 })
+    await checkProfile(page, take.size === 'phone', 'crab-shots')
     await page.evaluate(install)
     await page.evaluate(({ level, phone }) => {
       const { game, params } = window.mira

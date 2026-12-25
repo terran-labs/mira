@@ -12,11 +12,15 @@
  * edge. Per screen column, the distance from the green band's centre to the nearest red edge.
  * Columns where either is missing (the line is off screen, or the cut is hidden) are skipped and
  * counted. Fails if any frame's 95th percentile exceeds MAX_PX.
+ *
+ * Phone frames from before 24 December 2026 (#1135) are the desktop game in a narrow window. Do not
+ * compare across that date.
  */
 import { chromium } from 'playwright-core'
 import { execFileSync } from 'node:child_process'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { serveStable } from './serve-stable.mjs'
+import { checkProfile, PHONE } from './lib/phone-page.mjs'
 
 const MAX_PX = 3
 const argv = process.argv.slice(2)
@@ -43,11 +47,12 @@ const report = { backend: webgl ? 'webgl2' : 'webgpu', maxPx: MAX_PX, frames: []
 
 for (const viewport of sizes) {
   const phone = viewport.width < viewport.height
-  const ctx = await browser.newContext(phone ? { viewport, hasTouch: true, isMobile: true, deviceScaleFactor: 2 } : { viewport })
+  const ctx = await browser.newContext(phone ? { ...PHONE, viewport } : { viewport })
   const page = await ctx.newPage()
   page.on('pageerror', (e) => report.errors.push(e.message))
   await page.goto(`http://127.0.0.1:${port}/?autoplay=1&vehicle=buggy&planet=alpine&seed=4&room=wla${Date.now().toString(36)}&daydream=0${webgl ? '&webgl=1' : ''}`)
   await page.waitForFunction(() => window.mira?.game.tick > 30 && window.mira.shell.playing, null, { timeout: 240000 })
+  await checkProfile(page, phone, 'waterline-agreement')
   await page.evaluate(() => {
     const s = window.mira
     s.params.set('bots.count', 0); s.params.set('sun.timeOfDay', 11); s.params.set('sun.dayLength', 0)

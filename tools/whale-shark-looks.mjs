@@ -18,10 +18,14 @@
  * Clips (8 s at 15 frames a second of the sharks' clock; already moving on frame one):
  *   swim: the family cruising past the fixed camera at dusk
  *   pod: a family circled up as a pod, from beside the ring
+ *
+ * Phone frames from before 24 December 2026 (#1135) are the desktop game in a narrow window. Do not
+ * compare across that date.
  */
 import { chromium } from 'playwright-core'
 import { mkdir, writeFile, rm } from 'node:fs/promises'
 import { execFileSync } from 'node:child_process'
+import { checkProfile, PHONE } from './lib/phone-page.mjs'
 
 const [base = 'http://127.0.0.1:5617/', out = '/tmp/mira-717/looks', what = 'stills,clips', ...flags] = process.argv.slice(2)
 const sizes = flags.includes('--phone') ? ['phone'] : flags.includes('--desktop') ? ['desktop'] : ['desktop', 'phone']
@@ -39,13 +43,14 @@ const browser = await chromium.launch({ channel: 'chrome', headless: true, args:
 try {
   for (const size of sizes) {
     const phone = size === 'phone'
-    const page = await browser.newPage({ viewport: phone ? { width: 390, height: 844 } : { width: 1280, height: 720 }, deviceScaleFactor: phone ? 2 : 1 })
+    const page = await browser.newPage(phone ? PHONE : { viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 })
     const errors = []
     page.on('pageerror', e => errors.push(`pageerror: ${e.message}`))
     page.on('console', m => { if (m.type() === 'error' && !/status of 405/.test(m.text())) errors.push(`console: ${m.text()}`) })
     await page.routeWebSocket(/\/ws/, socket => socket.close())
     await page.goto(url)
     await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning && window.mira.whaleSharks, null, { timeout: 300000 })
+    await checkProfile(page, phone, 'whale-shark-looks')
     await page.evaluate(() => {
       const s = window.mira
       s.game.quality.setAuto(false)

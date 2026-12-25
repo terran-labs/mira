@@ -12,9 +12,13 @@
  *  - snowline: 26 m downhill of a moderate slope at the snowline, nearest the pad.
  *  - dusk: 150 m over the pad at golden hour, facing the summit.
  * `--root` serves another checkout (a before build) with the same poses. Writes report.json.
+ *
+ * Phone frames from before 24 December 2026 (#1135) are the desktop game in a narrow window. Do not
+ * compare across that date.
  */
 import { mkdir, writeFile } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
+import { checkProfile, PHONE } from './lib/phone-page.mjs'
 
 const [out = '/tmp/mira-807-rd4', ...flags] = process.argv.slice(2)
 const sizes = flags.includes('--phone') ? ['phone'] : flags.includes('--desktop') ? ['desktop'] : ['desktop', 'phone']
@@ -148,7 +152,7 @@ const browser = await chromium.launch({ channel: 'chrome', headless: true, args:
 try {
   for (const size of sizes) {
     const v = VIEW[size]
-    const context = await browser.newContext({ viewport: { width: v.width, height: v.height }, deviceScaleFactor: size === 'phone' ? 2 : 1, isMobile: size === 'phone', hasTouch: size === 'phone' })
+    const context = await browser.newContext(size === 'phone' ? PHONE : { viewport: { width: v.width, height: v.height }, deviceScaleFactor: 1 })
     await context.addInitScript(t => { Date.now = () => t }, PINNED_NOW)
     const page = await context.newPage()
     const errors = []
@@ -156,6 +160,7 @@ try {
     page.on('console', m => { if (m.type() === 'error') { errors.push(m.text()); console.error(m.text()) } })
     await page.goto(`${base}?world=alpine.${seed}~terrain.alpineRevision=2&autoplay=1&vehicle=jet&daydream=0&gfx=${v.gfx}&room=surf807-${size}-${Date.now().toString(36)}`)
     await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning, null, { timeout: 240000 })
+    await checkProfile(page, size === 'phone', 'alpine-surface-shots')
     await page.evaluate(helpers)
     await page.evaluate((sets) => {
       const { params, game } = window.mira

@@ -22,11 +22,15 @@
  * vehicle going under the sea. Builds of the lamps' own draws are listed apart from any other.
  * `--beta` loads the page as beta.localhost, which the game takes for the beta channel: the
  * preview is then on from the first frame, as on beta.mira.cc, with every other beta preview. 390x844 is a touch phone (hasTouch, isMobile, DPR 2).
+ *
+ * Phone frames from before 24 December 2026 (#1135) are the desktop game in a narrow window. Do not
+ * compare across that date.
  */
 import { chromium } from 'playwright-core'
 import { execFileSync } from 'node:child_process'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { serveStable } from './serve-stable.mjs'
+import { checkProfile, PHONE } from './lib/phone-page.mjs'
 
 const argv = process.argv.slice(2)
 const flag = (n) => argv.includes(n)
@@ -48,12 +52,13 @@ const report = { build: name, backend: webgl ? 'webgl2' : 'webgpu', channel: bet
 /** Load the game with `vehicle`, the preview off, and find the day, the night and a place in the sea. */
 async function open(viewport, vehicle) {
   const phone = viewport.width < viewport.height
-  const ctx = await browser.newContext(phone ? { viewport, hasTouch: true, isMobile: true, deviceScaleFactor: 2 } : { viewport })
+  const ctx = await browser.newContext(phone ? { ...PHONE, viewport } : { viewport })
   const page = await ctx.newPage()
   page.on('pageerror', (e) => report.errors.push(`${vehicle} ${viewport.width}: ${e.message}`))
   page.on('console', (m) => { if (m.type() === 'error') report.errors.push(`${vehicle} ${viewport.width} console: ${m.text().slice(0, 300)}`) })
   await page.goto(`http://${beta ? 'beta.localhost' : '127.0.0.1'}:${port}/?autoplay=1&vehicle=${vehicle}&planet=archipelago&seed=4&room=hl${Date.now().toString(36)}&daydream=0${webgl ? '&webgl=1' : ''}`)
   await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning, null, { timeout: 240000 })
+  await checkProfile(page, phone, 'headlamp-frames')
   await countBuilds(page)
   await page.waitForFunction(() => window.mira.game.tick > 30, null, { timeout: 60000 })
   report.previewAtEntry = await page.evaluate(() => window.mira.params.get('light.headlampOptics').value)

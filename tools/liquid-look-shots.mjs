@@ -6,9 +6,13 @@
  * Headed Chrome (headless paces frames oddly on this machine). One browser, closed at the end.
  * `--phone` uses a 390x844 viewport and 4x CPU throttling. Each scenario writes one or more
  * PNGs and a line of timing (median and p90 frame interval over two seconds of rAF).
+ *
+ * Phone frames from before 24 December 2026 (#1135) are the desktop game in a narrow window. Do not
+ * compare across that date.
  */
 import { chromium } from 'playwright-core'
 import { mkdir, writeFile } from 'node:fs/promises'
+import { checkProfile, PHONE } from './lib/phone-page.mjs'
 
 const [base = 'http://127.0.0.1:5292/', out = '/tmp/liquid-look', list = '', ...flags] = process.argv.slice(2)
 const phone = flags.includes('--phone')
@@ -119,7 +123,7 @@ try {
   for (const name of chosen) {
     const sc = SCENARIOS[name]
     if (!sc) { console.log(`unknown scenario ${name}`); continue }
-    const page = await browser.newPage({ viewport: phone ? { width: 390, height: 844 } : { width: 1280, height: 720 }, deviceScaleFactor: phone ? 3 : 1 })
+    const page = await browser.newPage(phone ? { ...PHONE, deviceScaleFactor: 3 } : { viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 })
     const errors = []
     page.on('pageerror', e => errors.push(e.message))
     page.on('console', m => { if (m.type() === 'error') errors.push(m.text()) })
@@ -127,6 +131,7 @@ try {
     if (phone) { const cdp = await page.context().newCDPSession(page); await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 }) }
     await page.goto(`${base}?autoplay=1&vehicle=${sc.vehicle}&planet=${sc.planet}&seed=1`)
     await page.waitForFunction(() => window.mira?.game.tick > 10, null, { timeout: 120000 })
+    await checkProfile(page, phone, 'liquid-look-shots')
     await page.evaluate(helpers)
     const spot = await page.evaluate(({ sc, quality }) => {
       const s = window.mira

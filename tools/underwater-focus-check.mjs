@@ -34,6 +34,9 @@
  * --builds  node graphs built and pipelines requested from a settled view in air through a dive
  *           to the grove, a look up, back into air and a second dive: with the effect off, switched on through the settings
  *           veil, and on from a saved setting at entry (the covered entry preparation).
+ *
+ * Phone frames from before 24 December 2026 (#1135) are the desktop game in a narrow window. Do not
+ * compare across that date.
  */
 import { chromium } from 'playwright-core'
 import assert from 'node:assert/strict'
@@ -42,6 +45,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { cpus, loadavg } from 'node:os'
 import { pathToFileURL } from 'node:url'
 import { serveStable } from './serve-stable.mjs'
+import { checkProfile, PHONE } from './lib/phone-page.mjs'
 
 /** Parse CLI arguments (pure, exported for unit tests). */
 export function parseArgs(argv) {
@@ -120,6 +124,7 @@ async function enter(backend, context, saved) {
   if (saved) await page.addInitScript((state) => { localStorage.setItem('mira.quality.v2', JSON.stringify(state)) }, saved)
   await page.goto(`http://127.0.0.1:${port}/?autoplay=1&vehicle=hovercraft&planet=${encodeURIComponent(planet)}&seed=${seed}&daydream=0&room=uf${Date.now().toString(36)}${backend === 'webgl' ? '&webgl=1' : ''}`)
   await page.waitForFunction(() => window.mira?.game.tick > 30 && window.mira.shell.playing && !window.mira.shell.transitioning, null, { timeout: 240000 })
+  await checkProfile(page, Boolean(context?.isMobile), 'underwater-focus-check')
   const drawn = await page.evaluate(() => window.mira.game.backend)
   if (drawn !== backend) throw new Error(`asked for ${backend}, drawing with ${drawn}`)
   await page.evaluate(() => {
@@ -361,7 +366,7 @@ if (flag('--invariants')) for (const backend of backends) {
 
 if (all || flag('--frames')) {
   const sizes = [{ name: 'desktop-1440x900', context: { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 } },
-    { name: 'phone-390x844', context: { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true } }]
+    { name: 'phone-390x844', context: PHONE }]
   for (const backend of backends) for (const size of sizes) {
     // WebGL 2 at desktop size only: it is there to show the two backends draw the same picture.
     if (backend === 'webgl' && size.name.startsWith('phone')) continue

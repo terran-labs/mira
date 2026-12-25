@@ -4,12 +4,16 @@
  * tools/heavy.sh node tools/distance-fog.mjs /tmp/fog-after desktop webgpu lite
  * Repeat with phone, webgl, and full. Pass a built checkout or a frozen snapshot.
  * Set MIRA_FOG_TIMING=1 only in a reserved quiet window. Each run uses a fresh browser.
+ *
+ * Phone frames from before 24 December 2026 (#1135) are the desktop game in a narrow window. Do not
+ * compare across that date.
  */
 import { mkdir, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { chromium } from 'playwright-core'
 import { resolveCaptureTeleport } from './capture-landmarks.mjs'
 import { serveStable } from './serve-stable.mjs'
+import { checkProfile, PHONE } from './lib/phone-page.mjs'
 
 const [out, profile = 'desktop', backend = 'webgpu', tier = 'lite', root = process.cwd(), only] = process.argv.slice(2)
 if (!out || !['desktop', 'phone'].includes(profile) || !['webgpu', 'webgl'].includes(backend) || !['lite', 'full'].includes(tier)) {
@@ -139,7 +143,7 @@ try {
     const run = { label, shot, errors: [], frames: [] }
     report.runs.push(run)
     const context = await browser.newContext({
-      viewport, deviceScaleFactor: 2, isMobile: phone, hasTouch: phone,
+      ...(phone ? PHONE : { viewport, deviceScaleFactor: 2 }),
       ...(shot.distance ? { recordVideo: { dir: directory } } : {}),
     })
     try {
@@ -154,6 +158,7 @@ try {
       if (backend === 'webgl') query.set('webgl', '1')
       await page.goto('http://beta.localhost:' + app.server.address().port + '/?' + query)
       await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning, null, { timeout: 180_000 })
+      await checkProfile(page, phone, 'distance-fog')
       if (timing) {
         await page.waitForFunction(() => Number.isFinite(window.miraStartup?.firstPlayableFrameMs), null, { timeout: 60_000 })
         const entry = await page.evaluate(() => {

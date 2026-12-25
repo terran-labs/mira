@@ -5,6 +5,9 @@
  *   tools/heavy.sh node tools/conifer-lab-shots.mjs /tmp/out 'form=fir&view=near&light=front' ...
  *
  * Writes <out>/<n>-<query>.png and prints the lab's report for each.
+ *
+ * Phone frames from before 24 December 2026 (#1135) are the desktop game in a narrow window. Do not
+ * compare across that date.
  */
 import { spawn } from 'node:child_process'
 import { mkdir, writeFile } from 'node:fs/promises'
@@ -13,9 +16,11 @@ import { once } from 'node:events'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
+import { PHONE } from './lib/phone-page.mjs'
 
 const [out = '/tmp/conifer-lab', ...queries] = process.argv.slice(2)
-const size = process.env.SIZE === 'phone' ? { width: 390, height: 844 } : { width: 1440, height: 900 }
+// The lab has no game to ask which profile it runs, so there is no profile check here.
+const size = process.env.SIZE === 'phone' ? { ...PHONE, deviceScaleFactor: 1 } : { viewport: { width: 1440, height: 900 } }
 await mkdir(out, { recursive: true })
 const root = fileURLToPath(new URL('..', import.meta.url))
 const probe = createServer(); probe.listen(0, '127.0.0.1'); await once(probe, 'listening')
@@ -36,7 +41,7 @@ try {
     await delay(250)
   }
   browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
-  const page = await browser.newPage({ viewport: size })
+  const page = await browser.newPage(size)
   page.on('console', m => { if (m.type() === 'error' || m.type() === 'warning') console.log('[page]', m.text().slice(0, 300)) })
   page.on('pageerror', e => console.log('[pageerror]', e.message))
   let n = 0
