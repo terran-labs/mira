@@ -28,6 +28,8 @@ import './weather/params'
 // Registers the water's sliders, among them world.seaFrozen once the liquids work defines it.
 import './water/params'
 import '../fx/params'
+// Known from the start: a room or a link may say how many of these plants stand before the file that draws them has loaded.
+import '../../shared/obsidianFloraParams'
 
 const WORLD_LINK_RE = /^([a-z]+)\.(\d+)(?:~(.*))?$/
 // Space bases reset with the recipe: a saved world that has them off must not pass that on to the

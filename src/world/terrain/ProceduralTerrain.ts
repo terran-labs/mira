@@ -9,7 +9,7 @@ import { shaderF16Enabled } from '../../core/shaderF16'
 import { type TerrainSnowQuery, evalTerrainSnowCover } from './snowCover'
 import { publishLandHulls } from './landParting'
 import * as THREE from 'three/webgpu'
-import { params, worldSeed } from '../../../shared/params'
+import { params, worldLavaAltitude, worldSeed } from '../../../shared/params'
 import { onSeaSettled, seaLevel, seaLevelSpeed, seaSettled, snapSeaLevel } from '../seaLevel'
 import { nearestImage, wrapCoord, wrapDelta } from '../../../shared/wrap'
 import { meetReply, type MeetGround, type MeetReply } from '../creatures/meet'
@@ -110,6 +110,8 @@ import { carrySeamShift, resetSeamShift, seamShift } from './seamShift'
 import { Grottos } from './Grottos'
 import { createStarBlooms } from './starBloom/StarBlooms'
 import { MireFlora } from './mireFlora/MireFlora'
+import { ObsidianFlora } from './obsidianFlora/ObsidianFlora'
+import { BadlandsFlora } from './badlandsFlora/BadlandsFlora'
 import { BiomeFloraSystem } from './biomeFlora/BiomeFloraSystem'
 import { MarsRocks } from './MarsRocks'
 import { MoonMarker } from './MoonMarker'
@@ -333,6 +335,8 @@ export class ProceduralTerrain implements Terrain {
    * and a start keeps off the way through `MeetAbout.way`. A path in here closed every place beside the Chime (#1095).
    */
   private faunaClear?: (x: number, z: number, radius: number) => boolean
+  /** The ground the animals are planned on: `faunaClear`, and off the Chime's plates and paths. Fire's glass plants find the herd's walk with this same one. */
+  private faunaGround?: (x: number, z: number, radius: number) => boolean
 
   /** The world the animals were planned in, and the open leads they were planned round. */
   private faunaData?: TerrainData
@@ -379,6 +383,7 @@ export class ProceduralTerrain implements Terrain {
     this.fauna = undefined
     this.faunaData = this.data
     this.faunaLeads = this.leads.plan
+    this.faunaGround = undefined
     if (!hasCast(this.data)) return
     const started = performance.now()
     const forest = forestOccupancy(this.data)
@@ -399,6 +404,8 @@ export class ProceduralTerrain implements Terrain {
     // and checks the actual plates through the solid obstacle list.
     yield* chimeSearchSteps(this.data)
     const reserved = [...chimeObstacles(this.data, 'steer'), ...singerClearings(this.data)]
+    this.faunaGround = !reserved.length ? clear : (x, z, r) => clear(x, z, r) &&
+      reserved.every(p => (x-p.x)**2 + (z-p.z)**2 >= (r+p.radius)**2)
     yield
     const plants = this.data.settings.look === 0 ? yield* this.firePlants() : (yield* this.glacialFlora.planSteps()).map(glacialFootprint)
     yield
@@ -407,8 +414,7 @@ export class ProceduralTerrain implements Terrain {
       game: this.game,
       sampler: this.sampler,
       liquidHeightAt: (x, z) => this.liquidHeightAt(x, z),
-      clear: !reserved.length ? clear : (x, z, r) => clear(x, z, r) &&
-        reserved.every(p => (x-p.x)**2 + (z-p.z)**2 >= (r+p.radius)**2),
+      clear: this.faunaGround,
       lakeHabitat: this.lakeFloor?.habitat(),
       grove: { waterAt: this.plantWaterAt, grottos: this.grottos.layout() },
       garden: this.grottos,
@@ -454,6 +460,8 @@ export class ProceduralTerrain implements Terrain {
   // Undefined until the first world update after planting, null when no blooms grow.
   private starBlooms?: ReturnType<typeof createStarBlooms>
   private mireFlora!: MireFlora
+  private obsidianFlora!: ObsidianFlora
+  private badlandsFlora!: BadlandsFlora
   /** The bodies whose hulls part the land's foliage this step (issue 710). */
   private readonly partBodies: RAPIER.RigidBody[] = []
   /** Reusable multi-tier procedural biome flora system (active on Desert, #802). */
@@ -846,6 +854,14 @@ export class ProceduralTerrain implements Terrain {
       isFloraActive, () => this.grottos.layout(),
       this.plantWaterAt, (x, z) => this.liquidHeightAt(x, z), () => this.sunDirScratch.y, game.world), 'Mire flora')
     yield
+    this.obsidianFlora = game.add(new ObsidianFlora(game.scene, this.sampler, game.camera, isFloraActive, () => this.grottos.layout(),
+      () => ({
+        liquid: (x, z) => this.liquidLevelAt(x, z), banks: this.volcanics.banks.current,
+        animals: this.faunaGround && { clear: this.faunaGround, sea: worldLavaAltitude.value },
+      })), 'Obsidian flora')
+    yield
+    this.badlandsFlora = game.add(new BadlandsFlora(game.scene, this.sampler, game.camera, isFloraActive, () => this.grottos.layout(), game.world, () => game.renderer?.coordinateSystem), 'Badlands flora')
+    yield
     this.biomeFlora = game.add(new BiomeFloraSystem(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null), 'Biome flora')
     this.biomeFlora.setRenderer(() => game.renderer)
     this.marsRocks = new MarsRocks(game.scene, game.world, this.sampler, game.camera, true, true)
@@ -1083,6 +1099,7 @@ export class ProceduralTerrain implements Terrain {
     this.grottos.syncColliders(px, pz, otherBodies)
     this.tropicFlora.syncColliders(px, pz)
     this.mireFlora.syncColliders(px, pz)
+    this.badlandsFlora.syncColliders(px, pz)
     this.biomeFlora.syncColliders(px, pz)
     this.fireFlora?.syncColliders(px, pz)
     this.glacialFlora.syncColliders(px, pz)
@@ -1609,6 +1626,7 @@ export class ProceduralTerrain implements Terrain {
     // Another world, or this one at another size: its patterns start where its positions say.
     if (!old || old.seed !== this.data.seed || old.size !== this.data.size) resetSeamShift()
     this.mireFlora?.clear()
+    this.badlandsFlora?.clear()
     this.sampler.data = this.data
     this.starBlooms?.dispose()
     this.starBlooms = null
@@ -1730,6 +1748,8 @@ export class ProceduralTerrain implements Terrain {
       this.tropicFlora.rebuild()
       this.grottos.rebuild()
       this.mireFlora.rebuild()
+      this.obsidianFlora.rebuild()
+      this.badlandsFlora.rebuild()
       this.starBlooms = undefined
       this.biomeFlora.rebuild()
       this.marsRocks.rebuild()
@@ -2962,6 +2982,8 @@ export class ProceduralTerrain implements Terrain {
     remove(this.tropicFlora)
     remove(this.grottos)
     remove(this.mireFlora)
+    remove(this.obsidianFlora)
+    remove(this.badlandsFlora)
     remove(this.biomeFlora)
     remove(this.marsRocks)
     remove(this.moonMarker)

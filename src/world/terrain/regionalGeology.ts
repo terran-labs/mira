@@ -20,6 +20,9 @@ const smooth = (lo: number, hi: number, x: number): number => {
   return t * t * (3 - 2 * t)
 }
 
+/** How much of the ground is glass at most: the soil under it shows through the rest, and its red is strong enough to see. */
+export const KALRAITH_GLASS_COVER = 0.95
+
 /** Palette colors for Kalraith's regional obsidian provinces (hex sRGB, matching #696 `palettes.ts`). */
 export const KALRAITH_OBSIDIAN_COLORS = {
   groundDark: 0x262133,
