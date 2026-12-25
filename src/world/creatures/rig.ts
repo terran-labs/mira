@@ -133,6 +133,9 @@ function raise(length: number, reach: number, stand: THREE.Vector3, fold: number
   leanTo(far, length, stand, fold)
 }
 
+/** The share of its two long bones' length at which a limb starts to lean its third: a knee or an elbow that is allowed to lock snaps as it opens again. */
+const SHY = .995
+
 /** Some direction square to `way`. */
 function square(way: THREE.Vector3, out: THREE.Vector3): THREE.Vector3 {
   return Math.abs(way.x) < .9 ? out.set(1, 0, 0).addScaledVector(way, -way.x) : out.set(0, 1, 0).addScaledVector(way, -way.y)
@@ -213,7 +216,7 @@ export function solveLimb(limb: Omit<LegJoints, 'cannon'> & { cannon?: THREE.Obj
       // It stands as it does in a stride for as long as the pad lies on something a foot can stand on, so a leg
       // goes from walking to this without a jump. On anything steeper, a wall or a flank, it stands off the pad.
       const over = THREE.MathUtils.smoothstep(Math.acos(Math.min(1, Math.max(-1, heel.y))), TREAD_LIMIT, 2.2 * TREAD_LIMIT)
-      raise(long, spec.upper + spec.lower - 1e-4, shin.copy(UP).lerp(heel, over).normalize(), 0)
+      raise(long, SHY * (spec.upper + spec.lower), shin.copy(UP).lerp(heel, over).normalize(), 0)
     }
     pole.copy(goal.pole)
     const d = bendTo(spec, pole)
@@ -265,8 +268,7 @@ function placeLeg(leg: LegJoints, spec: LegSpec, fold: number, up: THREE.Vector3
   if (span > 1e-6) line.multiplyScalar(1 / span)
   else line.copy(UP)
   const reach = spec.upper + spec.lower - 1e-4
-  // A knee that is allowed to lock snaps as it opens again: it starts to lean just before that.
-  if (alive) raise(spec.cannon, .995 * reach, UP, fold)
+  if (alive) raise(spec.cannon, SHY * reach, UP, fold)
   else for (let lean = .3; ; lean += .175) if (leanTo(Math.min(1, lean), spec.cannon, UP, fold) <= reach || lean >= 1) break
   // A knee bends square to its leg, in the plane of the animal's flank. Straight ahead would do for a leg that hangs, but
   // one held out level would find its knee on the other side as it passes: a cub's hind leg as it comes down off its mother.
