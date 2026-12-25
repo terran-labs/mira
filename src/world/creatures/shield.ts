@@ -4,8 +4,8 @@
  * before its dive completes). Contrast beach space crabs (`SpaceCrabs.ts`), which burrow in
  * under a fifth of a second and therefore never need a field.
  *
- * Pure physics and state logic: no renderer or Rapier imports, zero per-frame allocations in
- * the hot path, and strictly bounded finite outputs so nothing can ever produce a non-finite
+ * Physics and state logic with zero per-frame allocations in the hot path
+ * and strictly bounded finite outputs so nothing can ever produce a non-finite
  * vehicle velocity or fling a player violently across the map.
  *
  * Owner playtest tuning (19 December 2026):
@@ -73,6 +73,8 @@ export interface ShieldBounce {
 }
 
 export interface CreatureShieldState {
+  /** Local simulation time of the previous vehicle check. */
+  checkedAt?: number
   /** World seconds until which the brief impact pulse holds before rapid fade-out. */
   activeUntil: number
   /** World seconds of the most recent physical contact or laser hit. */
@@ -151,6 +153,11 @@ export function stepCreatureShield(
   const scale = Number.isFinite(bounceScale) ? clamp(bounceScale, 0.4, 2.0) : 1.0
   const cooldowns = sharedCooldowns ?? state.cooldowns
   const hasWrap = wrapSize > 0 && Number.isFinite(wrapSize)
+  // A 30 Hz picture can span two physics steps. Cover both, but never turn
+  // a long pause into a bounce several metres from the animal.
+  const elapsed = now - (state.checkedAt ?? now)
+  state.checkedAt = now
+  const slowFrame = elapsed > FIXED_DT + 1e-6
 
   for (let i = 0; i < vehicles.length; i++) {
     const v = vehicles[i]
@@ -173,9 +180,9 @@ export function stepCreatureShield(
     const vy = Number.isFinite(v.vy) ? (v.vy as number) : 0
     const vz = hasVel ? (v.vz as number) : 0
     const nose = v.nose ?? long, tail = v.tail ?? long
-    // A wide bow can travel half a metre between checks at 25 m/s. Keep the
-    // existing timing inside the stock footprint and look one step ahead outside it.
-    const sweep = actor.sweepSeconds ?? (box && extendsBeyondBuggy(beam, nose, tail) ? FIXED_DT : 0)
+    // At full frame rate only a wide bow or a walker needs advance notice.
+    const sweep = box && slowFrame ? 2 * FIXED_DT
+      : actor.sweepSeconds ?? (box && extendsBeyondBuggy(beam, nose, tail) ? FIXED_DT : 0)
     // Reject distant pairs before paying for the rotation.
     const limit = actor.radius + vRad + beam + long + sweep * (Math.abs(vx) + Math.abs(vz))
     if (!onHull && distSq > limit * limit) continue
@@ -318,7 +325,7 @@ export function absorbCreatureShieldLaser(
 /** Minimum seconds between consecutive in-flight laser bolt pulses on the same animal. */
 const SHIELD_SHOT_COOLDOWN = 0.14
 /** A bolt goes on by whole physics steps (core/physics.ts FIXED_DT), and is looked for over as many as can have passed since the last picture: over less, it would skip an animal. */
-const SHOT_STEP = 0.02
+const SHOT_STEP = FIXED_DT
 
 /**
  * Intercept a live in-flight gear bolt whose last-frame segment intersects the animal's tight
