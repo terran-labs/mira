@@ -86,21 +86,30 @@ export const carriedArc = (before: number | undefined, from: number, to: number)
 
 /** A landing hour learned with less of the dive's ease left than this is let go: the turn would whip round. */
 export const LANDING_LATEST = 0.5
+/** Radians. A goal that moves further than this between two frames has been learned, not drifted. */
+const LANDING_MOVED = 0.1
 /**
  * The turn of a dive's world to the hour the player lands in (#1004). That hour can become known
- * after the dive has begun (a saved world's map, which places its pad, is still being painted), so
- * the turn takes over from the angle on screen and spends what is left of the dive's own ease.
+ * after the dive has begun (a saved world's map, which places its pad, is still being painted), and
+ * its goal moves when the spot the camera aims at does (the game's first tick puts its camera over
+ * the pad). Each time the turn takes over from the angle on screen, the short way round, and spends
+ * what is left of the dive's own ease.
  */
 export class LandingTurn {
-  private readonly shift: number
+  private shift = 0
+  private from = 1
   private arc: number | undefined
-  /** `shown` is the angle on screen, `free` the lobby's own turning angle, `from` the ease still left (1 to 0). */
-  constructor(private readonly goal: number, shown: number, free: number, private readonly from: number) {
-    this.shift = motionArc(free, shown)
-  }
-  angle(free: number, weight: number): number {
-    this.arc = carriedArc(this.arc, this.goal, free + this.shift)
-    return this.goal + this.arc * Math.min(1, weight / this.from)
+  private goal: number | undefined
+  /** `shown` is the angle on screen. */
+  constructor(private shown: number) {}
+  /** `goal` is where the turn ends, `free` the lobby's own turning angle, `weight` the ease still left (1 to 0). */
+  angle(goal: number, free: number, weight: number): number {
+    if (this.goal === undefined || (weight >= LANDING_LATEST && Math.abs(motionArc(this.goal, goal)) > LANDING_MOVED)) {
+      this.shift = motionArc(free, this.shown); this.from = weight; this.arc = undefined
+    }
+    this.goal = goal
+    this.arc = carriedArc(this.arc, goal, free + this.shift)
+    return this.shown = goal + this.arc * Math.min(1, weight / this.from)
   }
 }
 
