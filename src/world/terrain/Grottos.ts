@@ -351,6 +351,19 @@ export class Grottos implements System {
   tend(plants: readonly GrottoPlant[]): void {
     this.tended = plants
     this.lastUpdX = NaN
+    this.prepareGarden()
+  }
+
+  // Build just the occupied stand with its residents, up to this device's
+  // detail ceiling. The other grottos still wait for a driver to approach.
+  private prepareGarden(): void {
+    const cap = this.tended[0]
+    if (!cap) return
+    const stand = this.stands.find(s => s.site.plants.includes(cap))
+    if (!stand) return
+    const graphics = Math.max(0, Math.min(5, Math.round(qualityLevel.value)))
+    this.ensureStandVisual(stand, LOD_CAP[graphics])
+    this.ensureStandPhysics(stand)
   }
 
   lantern(x: number, y: number, z: number, strength: number, index = 0): void {
@@ -701,6 +714,7 @@ export class Grottos implements System {
     for (const s of this.stands) for (const mesh of s.allMeshes) { this.group.remove(mesh); mesh.dispose(); retire(mesh) }
     this.stands = []
     this.sites = []
+    this.tended = []
     this.footprints = undefined
     this.count = 0
     this.inView = 0
@@ -943,7 +957,10 @@ export class Grottos implements System {
     const first = this.stands.find(s => s.allMeshes.length > 0)?.allMeshes[0]
     if (first) yield first
   }
-  precompileQualityMeshes(): Iterable<THREE.Mesh> { return this.precompileMeshes() }
+  precompileQualityMeshes(): Iterable<THREE.Mesh> {
+    this.prepareGarden()
+    return this.precompileMeshes()
+  }
 
   private readonly colPos = { x: 0, y: 0, z: 0 }
 
