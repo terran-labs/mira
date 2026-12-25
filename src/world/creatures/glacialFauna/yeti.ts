@@ -285,6 +285,7 @@ function sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: BipedPalette, build: B
     }
   }
 
+  const palmEnd = .278
   for (const [i, limb] of b.arms.entries()) {
     const { s, upper, lower, foot, fingers, thumb } = limb
     const shoulder = origin(upper), elbow = origin(lower), wrist = origin(foot), z = shoulder.z
@@ -303,7 +304,7 @@ function sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: BipedPalette, build: B
       row(elbow.y, .187, .171), row(elbow.y-.10*arm, .188, .173), row(elbow.y-.22*arm, .202, .182),
       row(elbow.y-.35*arm, .201, .18), row(wrist.y+.075*arm, .16, .143),
       palm(0, 0, 0, .113, .125), palm(.008, -.086, 0, .091, .14),
-      palm(.017, -.127, 0, .089, .143), palm(.022, -.166, 0, .068, .134), palm(.035, -.232, 0, .048, .113), palm(.05, -.278, 0, .021, .083),
+      palm(.017, -.127, 0, .089, .143), palm(.022, -.166, 0, .068, .134), palm(.035, -.232, 0, .048, .113), palm(.05, -palmEnd, 0, .021, .083),
     ], (p, h, f) => {
       const shade = mix(frost, look.under, .17 + .3 * smooth(-s*f, -.24, .97) + .18 * smooth(shoulder.y-p.y, 0, arm))
       const pads = smooth(p.x, .022*arm, .091*arm) * (1-smooth(p.y, wrist.y-.135*arm, wrist.y))
@@ -326,6 +327,23 @@ function sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: BipedPalette, build: B
   }
   const groom = ctx.shorn ? undefined : combYeti(ctx, fit)
   skin.finish(true, (surface, level) => {
+    if (forest && level === 1) {
+      // Only the close model has individual fingers. On the six-sided palm
+      // curl the two pairs past the centre crease, longer on the thumb side.
+      const { position, color } = surface.attributes
+      const tip = fit.wrist - palmEnd * arm, wristZ = Math.abs(origin(b.arms[0].foot).z)
+      for (let i = 0; i < position.count; i++) {
+        if (Math.abs(position.getY(i) - tip) > .01 * arm) continue
+        const across = (Math.abs(position.getZ(i)) - wristZ) / arm
+        if (Math.abs(across) > .09 || Math.abs(position.getX(i) / arm - .05) > .025) continue
+        if (Math.abs(across) < .03) {
+          color.setXYZ(i, color.getX(i) * .55, color.getY(i) * .55, color.getZ(i) * .55)
+        } else {
+          position.setX(i, position.getX(i) + .03 * arm)
+          position.setY(i, position.getY(i) - (across < 0 ? .066 : .046) * arm)
+        }
+      }
+    }
     if (level === 2 && !forest) {
       // The far loft skips the widest ring. Lower the next one at the
       // sides, keeping the wrists clear by following the pelvis weight.

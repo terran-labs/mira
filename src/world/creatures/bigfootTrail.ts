@@ -399,9 +399,8 @@ function* chooseWalk(ctx: Habitat, water: number) {
   yield* prepareReturns(group, 0)
   yield
   const plan = { groups: [group] }
-  // A fresh link opens before he turns into the low boughs, with time
-  // for a slower phone to lift the cover. The walk still follows dusk.
-  const visitHour = 17.1
+  // A fresh visit catches the afternoon light on his face. The walk still follows dusk.
+  const visitHour = 15
   const dusk = 17.65 + .8 * seed / 4294967296
   // At local dusk the walker enters the meadow at full pace.
   const crossing = 6 + out.pre + out.ramp/2 + (length/2 - half)/out.speed
