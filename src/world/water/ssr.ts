@@ -118,7 +118,9 @@ export function traceReflection(origin: N, dir: N, surfaceY: N, colour: N, depth
           far.assign(there)
           Break()
         })
-        previous.assign(there)
+        // Something in front of the ray by more than that short way, such as a crown before a slope:
+        // leave `previous` where it was, so the step's own test keeps its whole slack and finds it.
+        If(last.x.lessThan(0), () => { previous.assign(there) })
       })
     })
     last.assign(lookAt(t))
