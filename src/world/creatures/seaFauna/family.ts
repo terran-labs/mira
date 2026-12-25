@@ -231,19 +231,21 @@ export function mountSeaFamily<P>(
     retire(group)
     palette.dispose()
   }
-  let cast: SeaCast<P>
+  let made: SeaCast<P> | undefined
   try {
-    cast = build({ game, group, coat, mobile, data, fields }, plan)
+    made = build({ game, group, coat, mobile, data, fields }, plan)
+    batch.build(group, palette.fur, palette.polished, !mobile)
+    // Only a near coat casts a shadow: nothing here is culled by the view, so every mesh that
+    // casts is drawn again in each shadow cascade (a close pod came to 45 draws, two thirds of
+    // them shadows of things too small or too far to shade anything). Local, until #886.
+    for (const child of group.children) if (child.name !== 'Wildlife warm-up' && !child.name.endsWith(', near coat')) child.castShadow = false
+    made.built?.()
   } catch (error) {
+    made?.dispose()
     putAway()
     throw error
   }
-  batch.build(group, palette.fur, palette.polished, !mobile)
-  // Only a near coat casts a shadow: nothing here is culled by the view, so every mesh that
-  // casts is drawn again in each shadow cascade (a close pod came to 45 draws, two thirds of
-  // them shadows of things too small or too far to shade anything). Local, until #886.
-  for (const child of group.children) if (child.name !== 'Wildlife warm-up' && !child.name.endsWith(', near coat')) child.castShadow = false
-  cast.built?.()
+  const cast: SeaCast<P> = made
   markStaticCurveTree(group)
 
   let disposed = false
