@@ -6,7 +6,7 @@
  *   and lifts one arm now and then while at home. When somebody crowds it, it walks calmly
  *   back and folds itself into the den, and comes out again once it has room.
  * - Garden eels: a colony standing in the sand, all facing the same current. Each sinks into
- *   its burrow as something passes and rises again behind it, so a turtle gliding over the
+ *   its burrow as something passes and rises again behind it, so a vehicle passing over the
  *   colony draws a slow dip across it.
  *
  * The world seed sets the homes and the outings. Each pose
@@ -18,6 +18,7 @@
  */
 import * as THREE from 'three/webgpu'
 import { Fn, attribute, cameraViewMatrix, cos, float, normalize, sin, vec3, vec4 } from 'three/tsl'
+import { perlin } from '../../terrain/noise'
 import { wrapCoord } from '../../../../shared/wrap'
 import type { TropicSeaPlan } from './world'
 import type { WorldPerson } from '../../people'
@@ -27,7 +28,7 @@ import { crowding } from '../swim/behave'
 import { draw, type Dweller } from '../swim/plan'
 import { dwellerPose, newSwimPose, type SwimBody, type SwimPose } from '../swim/pose'
 import { FaunaBatch } from '../worldFauna/batch'
-import { Sculpt, color, scenery, type Coat } from '../worldFauna/sculpt'
+import { Sculpt, color, mix, scenery, type Coat } from '../worldFauna/sculpt'
 import { gardenEelCoat, gardenEelGeometry } from './models/gardenEel'
 import { OCTOPUS_ARM, octopusJoints, octopusSkin, type OctopusJoints } from './models/octopus'
 import { placeRoot } from './rigs'
@@ -52,13 +53,11 @@ const CROWD_NEAR = 2.5, CROWD_FAR = 6.5
 const CROWD_EASE = 2.2
 
 /** An eel is fully down when something is this close, and fully up beyond the second distance. */
-const EEL_DOWN = 2.2, EEL_UP = 6.5
+const EEL_DOWN = 1, EEL_UP = 3.2, EEL_NOTICE = 7
 /** Radius of a colony, metres, and an eel's height out of the sand. */
 const COLONY_RADIUS = 3.6, EEL_HEIGHT = 0.4
 /** Extra half-angle of the bow at full extension, radians. */
 const EEL_STOOP = 0.5
-
-const COBBLE = color(0x8a8072), COBBLE_PALE = color(0xa69d8c)
 
 // ---------------------------------------------------------------------------------------
 // Garden eels
@@ -138,19 +137,23 @@ export function colonyEels(seed: number): Eel[] {
   return eels
 }
 
-/**
- * How far out of the sand an eel at (x, y, z) stands, 0 to 1, given what is near it. Stateless:
- * an eel is down while something is close and up again as soon as it has gone by.
- */
-export function eelExposure(x: number, y: number, z: number, bodies: readonly SwimBody[]): number {
-  let out = 1
+/** A passing hull lowers only the eels beneath it. Further out they lean
+ * into the sight of it, then go back to facing the current. Blend the
+ * sideways pulls so exchanging the nearest two visitors never flips a head. */
+export function eelResponse(x: number, y: number, z: number, yaw: number, bodies: readonly SwimBody[]) {
+  let up = 1, pull = 0, weight = 0
   for (const body of bodies) {
-    const dx = x - body.x, dy = y - body.y, dz = z - body.z
-    const d = Math.sqrt(dx * dx + dy * dy + dz * dz) - body.radius
-    const e = smooth((d - EEL_DOWN) / (EEL_UP - EEL_DOWN))
-    if (e < out) out = e
+    const dx = body.x - x, dy = body.y - y, dz = body.z - z
+    const d = Math.sqrt(dx*dx + dy*dy + dz*dz) - body.radius
+    if (d >= EEL_NOTICE) continue
+    up = Math.min(up, smooth((d - EEL_DOWN) / (EEL_UP - EEL_DOWN)))
+    const t = smooth((d - EEL_UP) / (EEL_NOTICE - EEL_UP))
+    const interest = 4*t*(1-t)
+    const side = -Math.sin(yaw)*dx - Math.cos(yaw)*dz
+    pull += interest * side / Math.max(.1, Math.sqrt(dx*dx + dz*dz))
+    weight += interest
   }
-  return out
+  return { up, yaw: yaw + (25*Math.PI/180) * pull / Math.max(1, weight) }
 }
 
 // ---------------------------------------------------------------------------------------
@@ -200,18 +203,7 @@ export class ReefDwellers {
       den.name = `Octopus den ${i}`
       den.visible = false
       group.add(den)
-      const stones = new Sculpt(coat, den, 'Den cobbles')
-      // A horseshoe of rounded cobbles, open toward +X, with a small one on top at the back.
-      const ring: [number, number, number, number][] = [
-        [-0.3, 0.02, 0.17, 0.2], [-0.12, -0.3, 0.19, 1.1], [-0.14, 0.3, 0.16, -0.9],
-        [0.18, -0.33, 0.13, 0.4], [0.2, 0.31, 0.14, -0.3], [-0.33, 0.24, 0.12, 0.7], [-0.31, -0.2, 0.11, -0.5],
-      ]
-      // Low and small beside the animal: the first frames had seven balls that hid it.
-      ring.forEach(([x, z, r, tilt], k) => stones.oval(
-        [x * 0.9, r * COBBLE_SIZE * 0.3, z * 0.9],
-        [r * COBBLE_SIZE, r * COBBLE_SIZE * 0.45, r * COBBLE_SIZE * 0.8],
-        k % 2 ? COBBLE : COBBLE_PALE, tilt * 0.2, 9))
-      stones.finish()
+      octopusDen(coat, den)
 
       const root = new THREE.Group()
       root.name = `Day octopus ${i}`
@@ -371,11 +363,9 @@ export class ReefDwellers {
         const y = eel.y
         const phase = TAU * eel.phase
         // Feeding, an eel sways and reaches up and down a little on its own time.
-        const up = eelExposure(x, y, z, bodies)
+        const facing = current + .1 * Math.sin(t * .45 + phase * 3)
+        const { up, yaw } = eelResponse(x, y, z, facing, bodies)
         const out = up * (0.84 + 0.16 * Math.sin(t * 0.6 + phase))
-        // Every head into the one current, with only a little looking about: a colony reads as
-        // animals when they all face the same way.
-        const yaw = current + 0.1 * Math.sin(t * 0.45 + phase * 3)
         const k = level.count++ * 4
         // The mouth of the burrow sits just under the sand so no foot of the body shows floating.
         at[k] = x; at[k + 1] = y - 0.03; at[k + 2] = z; at[k + 3] = eel.scale
@@ -412,7 +402,7 @@ export class ReefDwellers {
     }
     for (let i = 0; i < this.colonies.length; i++) {
       const d = plans.eels.dwellers[i]
-      for (const e of this.colonies[i]) visit(d.x + e.dx, e.y, d.z + e.dz, .05, 1, 'garden-eels', 'spotted garden eels', true, EEL_UP)
+      for (const e of this.colonies[i]) visit(d.x + e.dx, e.y, d.z + e.dz, .05, 1, 'garden-eels', 'spotted garden eels', true, EEL_NOTICE)
     }
   }
 
@@ -553,5 +543,30 @@ const bed: BedPlane = { y: 0, sx: 0, sz: 0 }
 const ARM_SPAN = 0.4
 const UP = new THREE.Vector3(0, 1, 0), leanUp = new THREE.Vector3(), lean = new THREE.Quaternion()
 
-/** Den cobbles against their first size. */
-const COBBLE_SIZE = 0.6
+/** Seven water-worn cobbles, open toward +X. Sample the same weathering
+ * on every level before the loft joins the seams and makes its normals. */
+export function octopusDen(coat: Coat, den: THREE.Group) {
+  const stones = new Sculpt(coat, den, 'Den cobbles')
+  const dark = color(0x786b60), pale = color(0xc1b9a2)
+  const ring = [
+    [-.3, .02, .17, .2], [-.12, -.3, .19, 1.1], [-.14, .3, .16, -.9],
+    [.18, -.33, .13, .4], [.2, .31, .14, -.3], [-.33, .24, .12, .7], [-.31, -.2, .11, -.5],
+  ]
+  ring.forEach(([x, z, radius, tilt], i) => {
+    const r = .6 * radius, seed = 1065 + i * 17
+    const rows = Array.from({ length: 15 }, (_, j) => {
+      const angle = Math.PI * j / 14, width = Math.sin(angle)
+      return [-Math.cos(angle), 0, 0, width, width]
+    })
+    stones.loft(rows, p => {
+      const u = p.x + .45*p.y, v = p.z - .7*p.y
+      const lump = perlin(1.1*u, 1.1*v, seed), grain = perlin(4*u, 4*v, seed+1)
+      const shade = .46 + .17*tilt + .27*lump + .14*grain
+      const size = r * (1 + .14*lump + .036*grain)
+      const height = p.y * (.46 + .055*tilt) + .09*tilt*p.x
+      p.set(.9*x + size*p.x, .27*r + size*height, .9*z + size*(.8*p.z + .13*tilt*p.x))
+      return mix(dark, pale, shade).multiplyScalar(.77 + .23*smooth(height*2 + .5))
+    }, { nearRings: coat.mobile ? 34 : 28, rings: 20, steps: 1, fixedUp: [0,1,0] })
+  })
+  stones.finish()
+}

@@ -8,7 +8,7 @@ import { currentTerrainSettings, worldSeaKind } from '../../src/world/terrain/se
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { forEachWildlife, wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
 import { dwellerPose, newSwimPose } from '../../src/world/creatures/swim/pose'
-import { colonyEels, eelExposure, poseOctopus } from '../../src/world/creatures/seaFauna/dwellers'
+import { colonyEels, eelResponse, poseOctopus } from '../../src/world/creatures/seaFauna/dwellers'
 import { OCTOPUS_ARM, octopusJoints } from '../../src/world/creatures/seaFauna/models/octopus'
 import { createTropicSea } from '../../src/world/creatures/seaFauna'
 import { reef } from '../../src/world/creatures/seaFauna/reef'
@@ -119,17 +119,27 @@ describe('the reef animals', () => {
 
   it('a garden eel is down while something is beside it and up again once it has passed', () => {
     const hull = [{ x: 0, y: 0, z: 0, radius: 1.5 }]
-    expect(eelExposure(2, 0, 0, hull)).toBe(0)
-    expect(eelExposure(30, 0, 0, hull)).toBe(1)
-    expect(eelExposure(30, 0, 0, [])).toBe(1)
+    expect(eelResponse(2, 0, 0, 0, hull).up).toBe(0)
+    expect(eelResponse(30, 0, 0, 0, hull)).toEqual({ up: 1, yaw: 0 })
+    expect(eelResponse(30, 0, 0, 0, [])).toEqual({ up: 1, yaw: 0 })
     let last = 0
-    for (let x = 2; x < 12; x += 0.25) {
-      const e = eelExposure(x, 0, 0, hull)
-      expect(e).toBeGreaterThanOrEqual(last)
-      // A calm rise: no step in it.
-      expect(e - last).toBeLessThan(0.12)
-      last = e
+    for (let x = 2; x < 12; x += .1) {
+      const { up } = eelResponse(x, 0, 0, 0, hull)
+      expect(up).toBeGreaterThanOrEqual(last)
+      expect(up - last).toBeLessThan(.12)
+      last = up
     }
+  })
+
+  it('keeps feeding and looks toward a passing buggy without snapping between visitors', () => {
+    const side = { x: 0, y: 0, z: -6, radius: 1.5 }
+    const response = eelResponse(0, 0, 0, 0, [side])
+    expect(response.up).toBe(1)
+    expect(response.yaw).toBeGreaterThan(0)
+    const other = { ...side, z: 6 }
+    const look = (z: number) => eelResponse(0, 0, z, 0, [side, other]).yaw
+    expect(look(0)).toBeCloseTo(0)
+    expect(Math.abs(look(-.001) - look(.001))).toBeLessThan(.01)
   })
 
   it('finds each animal beyond drawing range, follows the octopus and holds its place on pause', () => {
@@ -170,8 +180,19 @@ describe('the reef animals', () => {
       expect(scene.getObjectByName('Day octopus 0')?.visible).toBe(true)
       expect(places()['day-octopus'][0]).toEqual(moved['day-octopus'][0])
       const cost = family.triangles()
-      const limits = [10000 + 1200, 4000 + 500, 1000 + 250]
-      for (let i = 0; i < 3; i++) expect(cost[i]).toBeLessThanOrEqual(2 * limits[i])
+      // The den has seven weathered stones. Count their geometry separately
+      // so a change to the shore cannot spend the octopus's allowance.
+      for (const [i, level] of ['near', 'middle', 'far'].entries()) {
+        let stones = 0
+        scene.traverse(node => {
+          if (node instanceof THREE.SkinnedMesh && node.name.startsWith('Octopus den ') && node.name.endsWith(level + ' coat')) {
+            stones += node.geometry.index!.count / 3
+          }
+        })
+        expect(stones).toBeGreaterThan(0)
+        expect(stones).toBeLessThanOrEqual(2 * [6000, 2500, 800][i])
+        expect(cost[i] - stones).toBeLessThanOrEqual(2 * [10000, 4000, 1000][i])
+      }
     } finally {
       family.dispose()
     }
