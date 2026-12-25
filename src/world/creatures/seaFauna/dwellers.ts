@@ -197,7 +197,7 @@ export function pufferSpot(seed: number, t: number, out: PufferSpot): PufferSpot
     out.x = sp0.x * r; out.z = sp0.z * r
     // It settles onto the sand, works, and eases off it at the hub.
     out.working = smooth(w / 0.12) * smooth((1 - w) / 0.12)
-    out.y = 0.125 - 0.059 * out.working
+    out.y = 0.125 - 0.073 * out.working
   } else {
     spoke(seed, k + 1, sp1)
     const w = smooth((u - 0.7) / 0.3)

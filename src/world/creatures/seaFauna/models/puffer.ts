@@ -33,8 +33,11 @@ const pupil = color(0x0d1926), lid = color(0xa68156), gold = color(0xf7d57c), wh
 const fan: Paint = (_p, top, side, t) => mix(honey, ivory,
   .18 + .44*smooth(t,.35,.96) + .25*Math.cos(14*top)*Math.abs(side))
 
-const spots: Paint = (p, top, side, t) => {
+// Shape each section before the loft binds the skin and computes its normals.
+// The upper half keeps its eye sockets. The keel lifts clear of the tail and lips.
+const shapeAndPaint: Paint = (p, top, side, t) => {
   if (p.x < -.088) return fan(p,top,side,1-t*4)
+  if (p.y < 0) p.y *= 1 - .4*smooth(p.x,-.089,-.056)*(1-smooth(p.x,.072,.09))
   const base = white.clone()
 
   // The last ring closes the two lips on a narrow, dark seam.
@@ -47,27 +50,30 @@ const spots: Paint = (p, top, side, t) => {
   return base
 }
 
-// A narrow ridge on either face keeps the fins visible even when viewed
-// edge on. The roots bend with the same patch of skin as the full fins.
-function distantFins(hold: Hold) {
+// The two faces meet along the rim. Light rays cross the darker membrane
+// from a common root buried in the same bending skin as the tail stock.
+function medianFins(hold: Hold, steps: number) {
   const positions: number[] = [], colors: number[] = [], indices: number[] = []
   const slots: number[] = [], weights: number[] = [], shares: Shares = new Map()
-  for (const s of sides) {
+  const vertex = (p: THREE.Vector3, shade: THREE.Color) => {
+    p.toArray(positions, positions.length)
+    shade.toArray(colors, colors.length)
+    shares.clear()
+    hold.weigh(p, 1, shares)
+    grip(shares, hold.bones, slots, weights)
+  }
+  for (const s of sides) for (const face of sides) {
     const start = positions.length / 3
-    for (const [x,y,z] of [
-      [-.045,.021,0],[-.054,.044,0],[-.064,.051,0],[-.076,.049,0],[-.079,.042,0],[-.065,.016,0],
-      [-.062,.036,s*.003],[-.062,.036,-s*.003],
-    ]) {
-      const p = new THREE.Vector3(x,.007+s*y,z)
-      p.toArray(positions,positions.length)
-      fan(p,0,0,smooth(y,.025,.056)).multiplyScalar(1.34).toArray(colors,colors.length)
-      shares.clear()
-      hold.weigh(p,1,shares)
-      grip(shares,hold.bones,slots,weights)
-    }
-    for (let i=0;i<6;i++) {
-      const a = start+i, b = start+(i+1)%6
-      indices.push(a,b,start+6,b,a,start+7)
+    vertex(new THREE.Vector3(-.059, .007+s*.009, face*.0015), honey)
+    for (let i = 0; i <= steps; i++) {
+      const angle = 3.32*i/steps
+      const x = -.063 + .018*Math.cos(angle) - .006*Math.sin(angle)
+      const y = .007 + s*(.015 + .033*Math.sin(angle))
+      vertex(new THREE.Vector3(x, y, 0), mix(honey, ivory, i%2 ? .16 : .92))
+      if (!i) continue
+      const k = start + i
+      if (s === face) indices.push(start, k, k+1)
+      else indices.push(start, k+1, k)
     }
   }
   const g = new THREE.BufferGeometry()
@@ -102,20 +108,15 @@ export function pufferSkin(ctx: Coat, j: PufferJoints) {
   body.loft([
     [-.154,.007,0,.002,.0006],[-.151,.007,0,.016,.0015],[-.144,.007,0,.026,.002],
     [-.134,.007,0,.030,.003],[-.121,.007,0,.026,.004],[-.098,.007,0,.013,.005],[-.085,.007,0,.011,.009],
-    [-.069,.008,0,.021,.018],[-.052,.006,0,.035,.031],[-.031,.003,0,.048,.044],
-    [-.008,.001,0,.057,.053],[.017,0,0,.060,.056],[.039,0,0,.056,.052],
-    [.056,.001,0,.047,.044],[.071,.002,0,.035,.034],[.082,.003,0,.022,.026],
+    [-.069,.008,0,.021,.018],[-.052,.006,0,.035,.031],[-.042,.0045,0,.0418,.038],
+    [-.031,.003,0,.048,.044],[-.019,.0018,0,.0535,.0495],[-.008,.001,0,.057,.053],
+    [.004,0,0,.0593,.055],[.017,0,0,.060,.056],[.028,0,0,.059,.055],
+    [.039,0,0,.056,.052],[.048,.0004,0,.052,.0485],[.056,.001,0,.047,.044],
+    [.064,.0015,0,.0412,.039],[.071,.002,0,.035,.034],[.082,.003,0,.022,.026],
     [.090,.005,0,.013,.018],[.095,.005,0,.006,.012],
     [.0974,.005,0,.003,.0105],[.098,.005,0,.0009,.009],
-  ], spots, { rings: 26, nearRings: ctx.mobile ? 24 : 34, steps: 1, fixedUp: [0,1,0] })
-  const ridges = new Sculpt(ctx, j.body, 'Dorsal and anal fins', false, hold)
-  for (const s of sides) {
-    ridges.loft([[-.055,.007+s*.018,0,.011,.004],[-.06,.007+s*.034,0,.011,.003],
-      [-.065,.007+s*.042,0,.012,.0025],[-.068,.007+s*.048,0,.008,.002],[-.069,.007+s*.051,0,.001]],
-    fan, { rings: 8, nearRings: ctx.mobile ? 7 : 8, steps: 1, near: true })
-  }
-  ridges.finish()
-  ctx.batch.add(j.body, false, [undefined,undefined,ctx.batch.worn ? undefined : distantFins(hold)], {
+  ], shapeAndPaint, { rings: 22, nearRings: ctx.mobile ? 18 : 26, steps: 1, fixedUp: [0,1,0] })
+  if (!ctx.batch.worn) ctx.batch.add(j.body, false, [ctx.mobile ? 18 : 28, 16, 6].map(n => medianFins(hold, n)), {
     root, bones: hold.bones, frame: restOf(j.body,root), rests: hold.bones.map(b => restOf(b,root)),
   })
   function pectoral({ base, upper, lower }: PufferJoints['finL'], s: number) {
