@@ -60,7 +60,9 @@ it.each([526290, 373048, 4242])('Glacial seed %i has no warm-water animals even 
   const tropic = planTropicSea(data, sea)
   for (const group of [tropic.eels, tropic.octopuses, tropic.puffers]) expect(group.dwellers).toEqual([])
   const bed = buildSeabedLifeLayout(data, sea.sea, 1, false, true)
-  expect(bed.fish).toEqual([])
+  // The seals' silver shoals stay. The Tropic palette includes red and gold fish.
+  expect(bed.fish.length).toBeGreaterThan(0)
+  expect(bed.fish.every(f => f.b > f.r && f.g > f.r)).toBe(true)
   const rocks = worldReefLayout(data, sea.sea).instances
   const kinds = new Set<number>()
   for (let i = 5; i < rocks.length; i += BENTHIC_STRIDE) kinds.add(rocks[i])
@@ -103,6 +105,7 @@ it.each(['archipelago', 'alpine'])('%s keeps swimmers and Search drops their hom
       fauna.update(1, [])
       expect(fauna.jellies.geometry.instanceCount).toBe(0)
       expect(fauna.mantas.geometry.instanceCount).toBe(0)
+      expect(surveyDeepSea(1)).toBe(true)
       expect(search()).toEqual([])
     }
   } finally {
