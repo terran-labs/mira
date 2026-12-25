@@ -80,10 +80,10 @@ export interface Whereabouts {
 export const MEET = {
   goat: { family: 'alpine-valley-fauna', planet: 'alpine', seed: 894493, tall: 'rig', watches: true },
   deer: { family: 'alpine-valley-fauna', planet: 'alpine', seed: canonicalSeed('alpine'), tall: 'rig', watches: true },
-  cottontail: { family: 'alpine-valley-fauna', planet: 'alpine', seed: canonicalSeed('alpine'), tall: .268, watches: true },
-  chipmunk: { family: 'alpine-valley-fauna', planet: 'alpine', seed: canonicalSeed('alpine'), tall: .117, watches: true },
+  cottontail: { family: 'alpine-valley-fauna', planet: 'alpine', seed: canonicalSeed('alpine'), tall: .268, watches: true, waits: 'The cottontail is about to stop' },
+  chipmunk: { family: 'alpine-valley-fauna', planet: 'alpine', seed: canonicalSeed('alpine'), tall: .117, watches: true, waits: 'The chipmunk is about to stop' },
   // 0.45 m calm on the bank, sole to crown without ears or paddle (its builder, 24 December 2026; drawn at scale 1).
-  beaver: { family: 'alpine-valley-fauna', planet: 'alpine', seed: canonicalSeed('alpine'), tall: .45, watches: true },
+  beaver: { family: 'alpine-valley-fauna', planet: 'alpine', seed: canonicalSeed('alpine'), tall: .45, watches: true, waits: 'The beaver is about to stop' },
   otter: { family: 'alpine-valley-fauna', planet: 'alpine', seed: canonicalSeed('alpine'), afloat: true },
   'pond-turtle': { family: 'alpine-valley-fauna', planet: 'alpine', seed: canonicalSeed('alpine'), afloat: true },
   loon: { family: 'alpine-valley-fauna', planet: 'alpine', seed: canonicalSeed('alpine'), afloat: true },
@@ -110,7 +110,7 @@ export const MEET = {
   // Every other height here is the desert animals' builder's measure of the drawn animal standing calm, sole to crown without
   // ears, crests or tails, the median of 15 samples (laboratory base f2dbffd95, 24 December 2026). The seal's is its back and
   // the tortoise's its shell, the tallest of each. 'rig' is a family that reads the height from its skeleton (`planWhereabouts`).
-  'burrowing-owl': { family: 'drylands-cast', planet: 'badlands', seed: canonicalSeed('badlands'), tall: .246, watches: true },
+  'burrowing-owl': { family: 'drylands-cast', planet: 'badlands', seed: canonicalSeed('badlands'), tall: .246, watches: true, waits: 'The owl is coming in to land' },
   'fennec-fox': { family: 'drylands-cast', planet: 'desert', seed: canonicalSeed('desert'), tall: .248, watches: false },
   jerboa: { family: 'drylands-cast', planet: 'desert', seed: canonicalSeed('desert'), tall: .115, watches: false },
   capybara: { family: 'mire-cast', planet: 'swamp', seed: canonicalSeed('swamp'), tall: .737, watches: false },
@@ -139,6 +139,8 @@ export const MEET = {
    * 24 December 2026). Every animal of the land says true or false.
    */
   watches?: boolean
+  /** What the arrival's status line says while a link waits for this animal's moment (`Whereabouts.moment`). */
+  waits?: string
 }>
 export type MeetAnimal = keyof typeof MEET
 
@@ -154,6 +156,8 @@ export const meetTall = (animal: string): number | undefined => {
 }
 /** Whether an animal of the table watches a vehicle that stands beside it (`Whereabouts.watches`). */
 export const meetWatches = (animal: string): boolean => (MEET as Record<string, { watches?: boolean }>)[animal]?.watches === true
+/** What the arrival says while it waits for an animal of the table, where that has a moment to wait for. */
+export const meetWaits = (animal: string): string | undefined => (MEET as Record<string, { waits?: string }>)[animal]?.waits
 export const MEET_ANIMALS = Object.keys(MEET) as MeetAnimal[]
 /** The vehicle a link is given when it names an animal of the water and no vehicle of its own. */
 export const MEET_BOAT = 'hovercraft'
@@ -197,12 +201,15 @@ export function planWhereabouts(plan: CreaturePlan | undefined, group: number, i
   return { x: pose.x, y: pose.y, z: pose.z, hx: pose.hx, hz: pose.hz, herd, ...(tall ? { tall } : {}) }
 }
 
-/** The longest an arrival stays covered for an animal's moment, seconds (`Whereabouts.moment`). */
-export const MEET_MOMENT_MOST = 16
+/**
+ * The longest an arrival stays covered for an animal's moment, seconds, from when the world is ready (`Whereabouts.moment`). Where no
+ * good moment falls inside, it opens at the best there is: a longer wait reads as a broken link (the lane lead, 24 December 2026).
+ */
+export const MEET_MOMENT_MOST = 6
 /** How long a small animal is to stay where it stands when it is first seen, at the least, and to have stood there, seconds. */
 const MOMENT_STAYS = 2.5, MOMENT_SETTLED = .5
-/** How far round it the plant cover is asked, metres; a later moment has to be barer by this much; sitting up counts for as much as this. */
-const MOMENT_ROUND = .45, MOMENT_BARER = .06, MOMENT_SITS = .1
+/** How far round it the plant cover is asked, metres; a later moment has to be barer by this much, and by this much more a second; sitting up counts for as much as this. */
+const MOMENT_ROUND = .45, MOMENT_BARER = .06, MOMENT_WAIT = .01, MOMENT_SITS = .1
 
 /**
  * Seconds from `t` until a small walking animal stands where it is seen best: settled, for a while yet, with the least plant cover
@@ -220,7 +227,7 @@ export function planMoment(plan: CreaturePlan, group: number, index: number, t: 
     if (pose.moving || pose.since < MOMENT_SETTLED || pose.until < MOMENT_STAYS || !Number.isFinite(pose.x + pose.z)) continue
     let thick = cover?.(pose.x, pose.z) ?? 0
     for (let i = 0; i < 6 && cover; i++) thick = Math.max(thick, cover(pose.x + MOMENT_ROUND * Math.cos(i * Math.PI / 3), pose.z + MOMENT_ROUND * Math.sin(i * Math.PI / 3)))
-    const cost = thick - MOMENT_SITS * Math.max(pose.graze, pose.drink)
+    const cost = thick + MOMENT_WAIT * wait - MOMENT_SITS * Math.max(pose.graze, pose.drink)
     if (cost < least - MOMENT_BARER) { least = cost; best = wait }
   }
   return best

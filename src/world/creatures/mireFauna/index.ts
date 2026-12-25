@@ -1,4 +1,4 @@
-import { Group, type Mesh } from 'three/webgpu'
+import { Group, Vector3, type Mesh } from 'three/webgpu'
 import { faunaDetail, faunaRange, faunaShield, faunaShieldBounce } from '../../../../shared/faunaParams'
 import { nearestImage } from '../../../../shared/wrap'
 import { resolvedQualityProfile } from '../../../core/quality'

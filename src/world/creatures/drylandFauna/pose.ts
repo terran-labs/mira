@@ -115,12 +115,12 @@ function town(site: DrylandPlan, role: Role, t: number, now: Moment, out: Frame)
   p.yip = interval(t,23.5+d*.22,24.35+d*.22,.425)
 }
 
-/** The owl's half round, seconds: down on a mound at the first, off it again at the second of the next, and a rest is met with this much left. */
-const OWL_ROUND = 16, OWL_DOWN = 9.1, OWL_UP = 5.7, OWL_STAYS = 11
-/** Seconds from the room's clock until the owl has just come down on a mound, or 0 while she sits there for long enough yet. */
-export function owlRest(site: Pick<DrylandPlan, 'phase'>, seconds: number): number {
-  const leg = (((seconds % CYCLE)+CYCLE*(1+site.phase))%CYCLE)%OWL_ROUND
-  return leg >= OWL_DOWN && leg <= OWL_ROUND+OWL_UP-OWL_STAYS ? 0 : (OWL_DOWN-leg+OWL_ROUND)%OWL_ROUND
+/** The owl's half round, seconds: down on a mound at the first, and off it again at the second of the next. */
+const OWL_ROUND = 16, OWL_DOWN = 9.1, OWL_UP = 5.7
+/** Seconds from the room's clock until the owl has just come down on a mound where that is no more than `most` off, else 0: she sits, and for the longest while there is within that time. */
+export function owlRest(site: Pick<DrylandPlan, 'phase'>, seconds: number, most: number): number {
+  const wait = OWL_DOWN-(((seconds % CYCLE)+CYCLE*(1+site.phase))%CYCLE)%OWL_ROUND
+  return wait > 0 && wait <= Math.max(most, OWL_DOWN-OWL_UP) ? wait : 0
 }
 
 /** No integration or previous frame. Vehicle positions affect attention only. */

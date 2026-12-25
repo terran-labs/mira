@@ -61,7 +61,7 @@ import { mountWhaleSharks } from './world/water/whaleSharks/mount'
 import { setVehicleDeflector, setWorldPeople, setWorldVehicles, worldPeople, type WorldPerson } from './world/people'
 import { setActiveShots } from './world/disturbance'
 import { setCreatureRoom } from './world/creatures/events'
-import { MEET_BOAT } from './world/creatures/meet'
+import { MEET_BOAT, meetWaits } from './world/creatures/meet'
 import { readLinkStart } from './world/linkStart'
 import { canEditWorld, hostControls } from './ui/worldPermissions'
 import type { TerrainData } from './world/terrain/generate'
@@ -148,13 +148,15 @@ async function main(): Promise<void> {
   }
   // The world is ready and still covered: wait for the animal to come down on its mound or to stand in short grass (`Terrain.meetMoment`),
   // then stand the lens for where it is. Its own round and the clock are left alone.
-  const linkMoment = async () => {
+  const linkMoment = async (say: (words: string) => void) => {
     const start = linkTaken, subject = linkSubject
     if (!start?.pose || !subject || !linkHold?.posed) return
     const wait = terrain.meetMoment?.(subject.name, subject.nth)
     if (wait === undefined) return
     if (wait > 0) {
       console.info(`[meet] the ${subject.name} is best seen in ${wait.toFixed(1)} s: the arrival waits for it`)
+      const why = wait > 1 ? meetWaits(subject.name) : undefined
+      if (why) say(why)
       await new Promise<void>(resolve => setTimeout(resolve, wait * 1000))
     }
     const again = terrain.meetLens?.(subject.name, subject.nth, { position: start.position, look: start.look ?? start.heading, arm: start.arm ?? 0 }, game.camera.aspect)
@@ -979,11 +981,11 @@ async function main(): Promise<void> {
     sessionResume?.retire()
     void materialize.begin(slot.current, worldEntryMaterializeOptions())
   }
-  shell.arrivalMoment = async () => {
+  shell.arrivalMoment = async say => {
     if (!linkStart.asks || preparedArrival) return
     // A visit alone is placed only now; one in a room already was, and this does nothing.
     sessionNetwork?.finishArrivalPlacement()
-    await linkMoment()
+    await linkMoment(say)
   }
   shell.onWorldArrival = (lead?: number) => materialize.revealArrival(slot.current, lead)
   shell.onCancelWorldArrival = () => { materialize.cancel(slot.current); ufoSession?.cancel() }

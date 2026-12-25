@@ -26,7 +26,7 @@ import type { DrylandModel } from './models/types'
 import { buildMounds, moundGround } from './mounds'
 import { CLEARING, matchesDrylands, planDrylands, type DrylandPlan } from './plan'
 import { drylandPose, owlRest, newFrame, SAND, TOWN, type Frame, type Moment, type Role } from './pose'
-import { poseWhereabouts, type Whereabouts } from '../meet'
+import { MEET_MOMENT_MOST, poseWhereabouts, type Whereabouts } from '../meet'
 
 const watch = defineParam({
   id: 'fauna.drylands.watch', label: 'Drylands curiosity distance (m)', group: 'World: Animals',
@@ -221,7 +221,7 @@ function create(ctx: WorldFaunaContext): DrylandsHandle {
     if (!role || !animals.some(a => a.role === role)) return undefined
     drylandPose(site,role,{ ...moment, seconds: t, hour: hourWhere(site.x,moment.size,t), visitors: [] },asked)
     const at = poseWhereabouts({ x: asked.x, y: asked.y, z: asked.z, hx: Math.cos(asked.yaw), hz: -Math.sin(asked.yaw) })
-    return at && { ...at, home: { x: site.x, z: site.z, r: CLEARING }, ...(role === 'owl' ? { moment: () => owlRest(site,t) } : {}) }
+    return at && { ...at, home: { x: site.x, z: site.z, r: CLEARING }, ...(role === 'owl' ? { moment: () => owlRest(site,t,MEET_MOMENT_MOST) } : {}) }
   }
   const handle = { site, animals, update, dispose, whereabouts }
   top.userData.fauna = handle

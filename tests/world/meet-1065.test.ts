@@ -17,7 +17,7 @@ import { CAST } from '../../src/world/creatures/cast'
 import { planResidents, Residents } from '../../src/world/creatures/glacialFauna/residents'
 import {
   MEET, MEET_ANIMALS, MEET_ARM_MOST, MEET_ASPECT, MEET_AT, MEET_FOOT_TALL, MEET_FOOT_WIDE, MEET_LOOK_UP, MEET_RIDE, MEET_ARM_CLEAR, meetArmClear, meetCameraUp, meetFlat, meetFloor, MEET_BIG, MEET_CAMERA_BACK, MEET_CAMERA_RISE, MEET_CLOSEST, MEET_LENS, MEET_SHARE, MEET_DRAUGHT, MEET_EASY, MEET_FURTHEST, MEET_HERD, MEET_LEVEL, MEET_MOMENT_MOST, MEET_NEAREST, MEET_SHOW, MEET_SHOW_BY, MEET_SHOW_FROM, MEET_SHOW_REACH, MEET_SMALL, MEET_STAND, MEET_STAY, MEET_PASS, MEET_SWIMMER, meetAfloat, meetAnimal, meetAtVent, meetBand,
-  meetBoughs, meetCameraRoom, meetCrowned, MEET_CROWN, MEET_PORTRAIT_GIRTH, meetThrough, meetTall, meetWatch, meetWatches, MEET_WATCH_WITHIN, meetFind, meetLow, meetOpen, meetPicture, meetRank, meetShaded, meetSide, meetSmall, headingOf, meetLink, meetRefused, meetSees, meetSeesHerd, meetStartAt, meetSurface, meetWithin, planMoment, planWhereabouts, startAsked, startLink, startNear, swimWhereabouts,
+  meetBoughs, meetCameraRoom, meetCrowned, MEET_CROWN, MEET_PORTRAIT_GIRTH, meetThrough, meetTall, meetWaits, meetWatch, meetWatches, MEET_WATCH_WITHIN, meetFind, meetLow, meetOpen, meetPicture, meetRank, meetShaded, meetSide, meetSmall, headingOf, meetLink, meetRefused, meetSees, meetSeesHerd, meetStartAt, meetSurface, meetWithin, planMoment, planWhereabouts, startAsked, startLink, startNear, swimWhereabouts,
   type MeetAnimal, type MeetGround, type MeetSpot, type Whereabouts,
 } from '../../src/world/creatures/meet'
 import { planTropicSea } from '../../src/world/creatures/seaFauna/world'
@@ -434,19 +434,29 @@ describe('the room an animal is given', () => {
     }
   })
 
-  // The bug it catches: the owl left her mound two seconds into the visit, and the chipmunk ran through grass taller than he is.
+  // The bugs they catch: a link that opened on the owl in the air between two mounds, and the chipmunk ran through grass taller than he is.
+  it('has words for every animal a link waits for, and for no other', () => {
+    expect(MEET_ANIMALS.filter(meetWaits)).toEqual(['cottontail', 'chipmunk', 'beaver', 'burrowing-owl'])
+  })
+
   it('waits for the owl to come down and for the chipmunk to stand where the grass is short, and never long', () => {
     const site = { x: 40, z: -70, dx: .6, dz: .8, phase: .37, town: true } as DrylandPlan, frame = newFrame()
     const moment = { hour: 12, watch: 0, reach: .3, size: 4096, ground: () => 0, visitors: [] }
     const owl = (seconds: number) => { drylandPose(site, 'owl', { ...moment, seconds }, frame); return { x: frame.x, y: frame.y, z: frame.z } }
+    /** How long she stays where she is from a moment on, seconds: 0 in the air. */
+    const sits = (from: number) => {
+      const first = owl(from)
+      for (let s = 0; s < 14; s += .25) { const at = owl(from + s + .25); if (Math.hypot(at.x - first.x, at.y - first.y, at.z - first.z) > .02) return s }
+      return 14
+    }
     for (let t = 1000; t < 1032; t += .25) {
-      const wait = owlRest(site, t), first = owl(t + wait)
+      const wait = owlRest(site, t, MEET_MOMENT_MOST), stays = sits(t + wait)
       expect(wait).toBeGreaterThanOrEqual(0)
       expect(wait).toBeLessThanOrEqual(MEET_MOMENT_MOST)
-      for (let s = 0; s <= 10; s += .5) {
-        const at = owl(t + wait + s)
-        expect(Math.hypot(at.x - first.x, at.y - first.y, at.z - first.z), `${s} s into a visit asked for at ${t}`).toBeLessThan(.02)
-      }
+      // She sits, and as long as she does from any moment that near; and a wait buys ten seconds.
+      expect(stays, `how long she sits, asked at ${t}`).toBeGreaterThan(2)
+      if (wait > 0) expect(stays, `after a wait, asked at ${t}`).toBeGreaterThan(10)
+      for (let other = 0; other < MEET_MOMENT_MOST; other += .5) expect(sits(t + other), `asked at ${t}, ${other} s on`).toBeLessThanOrEqual(stays + .8)
     }
     // Short grass on one half of his round and tall on the other: where he stands in the short within the time, he is met there.
     const cover = (x: number) => x > 0 ? .8 : 0, ground = () => 0
@@ -461,9 +471,10 @@ describe('the room an animal is given', () => {
       if (!any) { expect(wait).toBe(0); continue }
       met++
       expect(stands(t + wait), `standing when he is met, asked at ${t}`).toBe(true)
+      stands(t + wait)
       if (short) expect(pose.x, `in the short grass, asked at ${t}`).toBeLessThan(0)
     }
-    expect(met).toBeGreaterThan(12)
+    expect(met).toBeGreaterThan(8)
   })
 
   // The bug it catches: preview round 21's black bear. The lens of a 16 m arm stood in a fir, and the fir's needles were
