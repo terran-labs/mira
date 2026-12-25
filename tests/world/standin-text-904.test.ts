@@ -1,0 +1,83 @@
+/**
+ * Experiment for #904, not for merging: the ground's text as a stand-in renderer writes it, to lay beside the
+ * text the game itself wrote. OUT=<folder> FEATURES=<json list of the real device's features>.
+ */
+import { afterAll, expect, it } from 'vitest'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import * as T from 'three/webgpu'
+import { texture } from 'three/tsl'
+import { params } from '../../shared/params'
+import { canonicalSeed } from '../../shared/publicWorldIdentity'
+import { presetFor, qualityLevel, qualityProfile, type QualityLevel } from '../../src/core/quality'
+import { BASELINE_SAMPLED_TEXTURES, noteGrantedSampledTextures } from '../../src/core/textureBudget'
+import { ClipmapField } from '../../src/world/terrain/clipmapField'
+import { type GroundNode, createTerrainMaterial, inlandWaterFor } from '../../src/world/terrain/material'
+import { createEnvironment } from '../../src/world/Environment'
+import { PLANETS } from '../../src/world/planetRecipes'
+import { applyPlanet } from '../../src/world/planets'
+import { type TerrainData, generateTerrain } from '../../src/world/terrain/generate'
+import { KIND_VOLCANIC, currentTerrainSettings, worldSeaKind } from '../../src/world/terrain/settings'
+import { alpineLandscapeEnabled, alpineValleyActive } from '../../src/world/terrain/alpineValley'
+import { terrainSnowHeight } from '../../src/world/terrain/alpineIce'
+import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
+import type { Game } from '../../src/core/Game'
+import type { Terrain } from '../../src/world/Terrain'
+
+const SEED: Record<string, number> = { alpine: 349433, archipelago: 751482 }
+const saved = params.snapshot('all')
+afterAll(() => { params.applySnapshot(saved) })
+noteGrantedSampledTextures({ backend: { isWebGPUBackend: true, device: { limits: { maxSampledTexturesPerShaderStage: BASELINE_SAMPLED_TEXTURES } } } })
+
+type Ground = ReturnType<typeof createTerrainMaterial>
+const ids = PLANETS.map((p) => p.id)
+const worlds = new Map<string, TerrainData>()
+const enter = (id: string): TerrainData => {
+  applyPlanet(id, SEED[id] ?? canonicalSeed(id), { source: 'preset', resetWorld: true, fresh: id === 'alpine' })
+  snapSeaLevel()
+  if (!worlds.has(id)) worlds.set(id, generateTerrain(SEED[id] ?? canonicalSeed(id), currentTerrainSettings()))
+  return worlds.get(id)!
+}
+/** Put a ground on a planet as ProceduralTerrain.lightLake does after a flight. */
+const land = (g: Ground, id: string): void => {
+  const data = enter(id), s = data.settings, lake = data.lava.lake, hot = s.kind === KIND_VOLCANIC, lavaSea = worldSeaKind.value === 0
+  g.setLook(s.look, lavaSea, hot && !!lake, terrainSnowHeight(data), alpineValleyActive(data), alpineLandscapeEnabled(data), s.alpineRelief)
+  g.setInlandWater(inlandWaterFor(data, seaLevel(), worldSeaKind.value), data)
+  if (lavaSea || (hot && lake)) g.setLavaBanks()
+}
+const coverage = new T.DataTexture(new Uint8Array(4), 1, 1)
+const make = (): Ground => {
+  const g = createTerrainMaterial(new ClipmapField().nodes())
+  g.setCoverShade((at: GroundNode, col: GroundNode): GroundNode => col.mul(texture(coverage, at.xz).r))
+  return g
+}
+
+it('writes the ground of Alpine and Tropic at a phone level 2', () => {
+  const out = process.env.OUT!; mkdirSync(out, { recursive: true })
+  const features: string[] = process.env.FEATURES ? JSON.parse(readFileSync(process.env.FEATURES, 'utf8')) : ['shader-f16', 'float32-filterable', 'subgroups', 'clip-distances']
+  params.set(qualityProfile.def.id, 1); params.set(qualityLevel.def.id, 2)
+  for (const [id, v] of Object.entries(presetFor(2))) params.set(id, v)
+  for (const id of ['alpine', 'archipelago']) for (const round of [0, 1]) {
+    const start = performance.now()
+    enter(id)
+    const scene = new T.Scene(), camera = new T.PerspectiveCamera()
+    const env = createEnvironment({ scene, camera, renderer: {}, worldDrawDue: () => false } as unknown as Game, { size: 2048, heightAt: () => 0 } as unknown as Terrain)
+    const geo = new T.PlaneGeometry(4, 4, 2, 2), n = geo.getAttribute('position').count
+    geo.setAttribute('volcanic', new T.BufferAttribute(new Float32Array(n), 1))
+    geo.setAttribute('road', new T.BufferAttribute(new Float32Array(n), 1))
+    const renderer = new T.WebGPURenderer({ canvas: {} as HTMLCanvasElement })
+    Object.assign(renderer, { _bindings: undefined, hasFeature: (name: string) => features.includes(name), hasCompatibility: () => false })
+    Object.assign(renderer.backend, { renderer })
+    renderer.shadowMap.enabled = true
+    const g = make(); land(g, id)
+    const mesh = new T.Mesh(geo, g.material); mesh.receiveShadow = true; scene.add(mesh)
+    const b = new T.WGSLNodeBuilder(mesh, renderer) as unknown as { scene: T.Scene; camera: T.Camera; lightsNode: unknown; build(): void; vertexShader: string; fragmentShader: string }
+    b.scene = scene; b.camera = camera
+    b.lightsNode = new T.LightsNode().setLights(scene.children.filter((o) => (o as T.Light).isLight) as T.Light[])
+    const ready = performance.now()
+    b.build()
+    console.log('STANDIN', id, round, 'set up', Math.round(ready - start), 'ms, text', Math.round(performance.now() - ready), 'ms,', b.vertexShader.length, b.fragmentShader.length)
+    writeFileSync(`${out}/standin-${id}-${round}.vert.wgsl`, b.vertexShader); writeFileSync(`${out}/standin-${id}-${round}.frag.wgsl`, b.fragmentShader)
+    expect(b.fragmentShader).toContain('enable f16')
+    g.dispose(); geo.dispose(); env.dispose?.()
+  }
+}, 120000)
