@@ -46,7 +46,6 @@ import { type RiverDrop, lavaSurfaceAt, riverGrown, riverHalfAt, riverSpeed } fr
 import { type CavernPlacement, isSpringOutlet } from './caves/cavernShape'
 import { springPoolBed, springPoolShare } from './caves/springCaves'
 import { nearCavern } from './caves/cavernLayout'
-import { type Reading, noiseInTurn } from './caves/noiseInTurn'
 import { waterRiverMaxSpeed, waterSeaFrozen } from '../water/params'
 import { hasMountainLakeWater } from './worldTraits'
 import { waterUnderwater } from '../water/underwater'
@@ -422,15 +421,6 @@ interface PendingWaterRiver {
   halfWidths?: ContainedHalfWidth[]
 }
 
-const levelNoise = (scale: number, salt: number): Reading => ({ scale: [scale, 0, scale], plus: [0, salt, 0] })
-/** A frozen pool's marks: a slight bend in every crack, how three sets of them wander and where each stops, then bubbles and the strings they rise in. */
-const ICE_NOISE: readonly Reading[] = [
-  levelNoise(1.3, 3.1),
-  levelNoise(0.09, 21.3), levelNoise(0.09, 27.9), levelNoise(0.09, 33.1),
-  levelNoise(0.13, 26), levelNoise(0.13, 32.6), levelNoise(0.13, 37.8),
-  levelNoise(7.5, 33.3), levelNoise(0.31, 35.1),
-]
-
 /** Keep frozen reaches on the same surveyed mesh and collider. Only
  * river ice needs the bank fade, never the ocean or still lake material. */
 function frozenRiverMaterial(): THREE.MeshStandardNodeMaterial {
@@ -454,20 +444,19 @@ function frozenRiverMaterial(): THREE.MeshStandardNodeMaterial {
   const bare = Fn(() => {
     const out = open.toVar()
     If(inCave, () => {
-      const p = positionWorld.xz.toVar()
-      const [bend, warpA, warpB, warpC, stopA, stopB, stopC, bubbles, strings] = noiseInTurn(positionWorld, ICE_NOISE)
+      const p = positionWorld.xz.toVar(), at = (scale: number, salt: number) => fastNoise3(vec3(p.x.mul(scale), float(salt), p.y.mul(scale)))
       // Lake ice breaks in long, nearly straight lines that cross and stop. Under each a pale sheet of
       // broken ice hangs down one side. No line is drawn finer than a pixel.
-      const pixel = positionWorld.sub(cameraPosition).length().mul(0.0016).toVar(), jag = bend.mul(0.05).toVar()
-      const crack = (dx: number, dz: number, apart: number, warp: THREE.Node<'float'>, stop: THREE.Node<'float'>) => {
-        const across = p.x.mul(dx).add(p.y.mul(dz)).div(apart).add(warp.mul(0.8)).add(jag.div(apart))
+      const pixel = positionWorld.sub(cameraPosition).length().mul(0.0016).toVar(), jag = at(1.3, 3.1).mul(0.05).toVar()
+      const crack = (dx: number, dz: number, apart: number, salt: number) => {
+        const across = p.x.mul(dx).add(p.y.mul(dz)).div(apart).add(at(0.09, salt).mul(0.8)).add(jag.div(apart))
         const off = fract(across).sub(0.5).mul(apart).toVar(), wide = float(0.012).max(pixel)
         const line = float(1).sub(smoothstep(0, wide, off.abs())).mul(float(0.02).div(wide).min(1))
         const sheet = float(1).sub(smoothstep(0, 0.34, off)).mul(smoothstep(-0.02, 0.02, off)).mul(0.22)
-        return line.max(sheet).mul(smoothstep(0.02, 0.3, stop))
+        return line.max(sheet).mul(smoothstep(0.02, 0.3, at(0.13, salt + 4.7)))
       }
-      const veins = crack(0.94, 0.34, 5.3, warpA, stopA).max(crack(-0.42, 0.91, 7.1, warpB, stopB)).max(crack(0.17, 0.985, 3.7, warpC, stopC).mul(0.6)).toVar()
-      const air = smoothstep(0.42, 0.7, bubbles).mul(smoothstep(0.05, 0.4, strings)).mul(float(1).sub(smoothstep(0.013, 0.038, pixel))).mul(0.35)
+      const veins = crack(0.94, 0.34, 5.3, 21.3).max(crack(-0.42, 0.91, 7.1, 27.9)).max(crack(0.17, 0.985, 3.7, 33.1).mul(0.6)).toVar()
+      const air = smoothstep(0.42, 0.7, at(7.5, 33.3)).mul(smoothstep(0.05, 0.4, at(0.31, 35.1))).mul(float(1).sub(smoothstep(0.013, 0.038, pixel))).mul(0.35)
       const clear = mix(vec3(0.34, 0.5, 0.55), vec3(0.03, 0.105, 0.15), smoothstep(0.05, 1.3, depth))
       out.assign(vec4(mix(clear, vec3(0.62, 0.74, 0.8), veins.max(air)), veins.max(air).mul(0.4).add(0.07)))
     })

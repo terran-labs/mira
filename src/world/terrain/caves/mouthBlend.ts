@@ -19,7 +19,7 @@
  */
 import { Color, Vector3, Vector4 } from 'three/webgpu'
 import { Fn, If, float, max, mix, mx_noise_float, renderGroup, smoothstep, uniform, vec3, vec4 } from 'three/tsl'
-import { type Reading, noiseInTurn } from './noiseInTurn'
+import { fastNoise3 } from '../../../core/shaderF16'
 import { THRESHOLD_OUTSIDE, caveMouthBare, caveMouthBreakup, caveMouthStain, caveMouthStone } from './skyAccessParams'
 
 type N = any // TSL node
@@ -64,12 +64,6 @@ export function setMouthStoneProfile(strength: number, frost: number): void {
   source.base.setRGB(0.32 + (0.39 - 0.32) * f, 0.286 + (0.46 - 0.286) * f, 0.24 + (0.51 - 0.24) * f)
 }
 
-/** The break-up of the mouth's edges, large and small, and the damp runs down its face. */
-const MOUTH_NOISE: readonly Reading[] = [
-  { scale: [0.37, 0.37, 0.37] },
-  { scale: [1.9, 1.9, 1.9], plus: [17, 17, 17] },
-  { scale: [2.3, 0.09, 2.3] },
-]
 /**
  * The mouth's weights at a world point, from the signed distance to the threshold:
  * (bare earth 0 to 1, cave stone 0 to 1, damp runs 0 to 1, the break-up noise -1 to 1).
@@ -81,13 +75,12 @@ export const mouthBlendAt = (p: N, threshold: N): N => Fn(() => {
   If(t.greaterThan(-THRESHOLD_OUTSIDE + 0.05), () => {
     // Nothing at the field's far edge, whatever the settings: the blend ends by fading, never at a line.
     const near = smoothstep(-THRESHOLD_OUTSIDE, -THRESHOLD_OUTSIDE + 2, t)
-    const [large, small, run] = noiseInTurn(p, MOUTH_NOISE, mx_noise_float)
-    const n: N = large.mul(0.7).add(small.mul(0.3)).toVar()
+    const n: N = mx_noise_float(p.mul(0.37)).mul(0.7).add(mx_noise_float(p.mul(1.9).add(17)).mul(0.3)).toVar()
     const w = t.add(n.mul(mouthU.z)).toVar()
     const bare = smoothstep(mouthU.x.negate(), -0.5, w).mul(near)
     const stone = smoothstep(mouthU.y.negate(), 0.75, w).mul(near)
     // Damp runs: narrow across the face and long down it, under the brow and for the first metres in.
-    const runs: N = smoothstep(0.05, 0.6, run)
+    const runs: N = smoothstep(0.05, 0.6, mx_noise_float(vec3(p.x.mul(2.3), p.y.mul(0.09), p.z.mul(2.3))))
     const brow = smoothstep(-2, 0.5, t).mul(float(1).sub(smoothstep(5, 11, t)))
     out.assign(vec4(bare, stone, runs.mul(brow).mul(mouthU.w), n))
   })
@@ -198,19 +191,6 @@ export function setSpringMarks(look: number): void {
   marks.more.set(m.spread, m.grit, m.gloss, m.rime ?? 0)
 }
 
-const SWAY = 0.45
-const SPRING_NOISE: readonly Reading[] = [
-  // A slow sway, which the water below follows.
-  { scale: [0.31, 0.19, 0.31] },
-  // Where on the face water comes out at all: groups two to four metres wide.
-  { scale: [0.27, 0.02, 0.27], sway: [0.4 * SWAY, 0] },
-  // The threads in a group, two sizes, each long and straight. Their edges are ragged with the stone's grain.
-  { scale: [1.5, 0.045, 1.5], sway: [SWAY, -SWAY] },
-  { scale: [5.2, 0.16, 5.2], sway: [1.6 * SWAY, 0] },
-  { scale: [7.3, 3.1, 7.3] },
-  // The dry crust between them.
-  { scale: [1.9, 0.3, 1.9], plus: [31, 31, 31] },
-]
 /**
  * Those marks laid on the rock's finished colour: (colour, how wet). The water seeps out over the brow and
  * runs down for years. Threads of it a hand's width across hang straight down in groups, and thin out
@@ -221,13 +201,20 @@ export const springMarksAt = (stone: N, p: N, threshold: N, own: N, steep: N): N
   const rock: N = vec3(stone).toVar(), out: N = vec4(rock, 0).toVar()
   const t = float(threshold).toVar(), on: N = float(own).mul(steep).toVar()
   If(on.greaterThan(0.01).and(t.greaterThan(-THRESHOLD_OUTSIDE + 0.05)), () => {
-    const [, group, broad, fine, grit, crust] = noiseInTurn(p, SPRING_NOISE)
+    const sway = fastNoise3(p.mul(vec3(0.31, 0.19, 0.31))).mul(0.45).toVar()
+    // Where on the face water comes out at all: groups two to four metres wide.
+    const group = fastNoise3(vec3(p.x.mul(0.27).add(sway.mul(0.4)), p.y.mul(0.02), p.z.mul(0.27)))
+    // The threads in a group, two sizes, each long and straight. Their edges are ragged with the stone's grain.
+    const broad = fastNoise3(vec3(p.x.mul(1.5).add(sway), p.y.mul(0.045), p.z.mul(1.5).sub(sway))).toVar()
+    const fine = fastNoise3(vec3(p.x.mul(5.2).add(sway.mul(1.6)), p.y.mul(0.16), p.z.mul(5.2))).toVar()
+    const grit = fastNoise3(p.mul(vec3(7.3, 3.1, 7.3))).toVar()
     // Densest at the door. Upward only the strongest groups are left, and they thin out, never end at a line.
     const high = float(1).sub(smoothstep(-THRESHOLD_OUTSIDE, -1.5, t))
     const run = group.mul(0.75).add(broad.mul(0.5)).add(fine.mul(0.34)).add(grit.mul(0.12)).sub(high.mul(0.62)).add(moreU.x).toVar()
     const there = float(1).sub(smoothstep(7, THRESHOLD_OUTSIDE, t)).mul(smoothstep(-THRESHOLD_OUTSIDE, -THRESHOLD_OUTSIDE + 3, t)).mul(on).toVar()
     const film = smoothstep(0.1, 0.62, run)
     const streak = smoothstep(-0.1, 0.16, run).mul(float(1).sub(smoothstep(0.16, 0.5, run))).mul(smoothstep(-0.25, 0.3, broad.sub(fine.mul(0.4))))
+    const crust = fastNoise3(p.mul(vec3(1.9, 0.3, 1.9)).add(31)).toVar()
     const dry = smoothstep(0.12, 0.5, crust.add(grit.mul(0.2))).mul(smoothstep(-0.34, -0.04, run)).mul(float(1).sub(smoothstep(0.02, 0.3, run)))
     // Worn stone close up: pits and a rough skin, where the world's own rock is smooth at this distance.
     rock.mulAssign(float(1).add(grit.mul(0.55).add(fine.mul(crust).mul(0.9)).mul(moreU.y).mul(there)))
