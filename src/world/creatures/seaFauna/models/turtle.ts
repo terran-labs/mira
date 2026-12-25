@@ -18,7 +18,7 @@ export function turtleJoints(root: THREE.Group, scale = 1) {
   const eyes = sides.map(side => {
     const frame = joint(body.spine[0], side < 0 ? 'Eye' : 'Far eye', .647 - body.stations[0], .004, side * .065)
     // Local +Z points out through the cheek, a little forward and up.
-    frame.rotation.set(-.14, side > 0 ? .26 : Math.PI - .26, 0, 'YXZ')
+    frame.rotation.set(-.14, side > 0 ? .34 : Math.PI - .34, 0, 'YXZ')
     return { frame, iris: joint(frame, 'Iris') }
   })
   const aim = new THREE.Vector3()
@@ -239,18 +239,18 @@ export function turtleSkin(ctx: Coat, j: TurtleJoints) {
   nostrils.finish()
   for (const { iris } of j.eyes) {
     const globe = new Sculpt(ctx, iris, 'Turtle eye', true, fixed(j.root,iris))
-    // Turn the pupil with the amber globe on one curve. A second oval
-    // poked through the rim when a visitor moved past the shoulder.
+    // A broad iris and a shallow cap leave a sliver of amber visible
+    // even as the pupil turns away from a visitor beside the shoulder.
     const irisColour = color(0x94602c), pupil = color(0x09161b)
     globe.loft([
       [0,0,-.023,0], [0,0,-.013,.019,.0198], [0,0,0,.023,.024],
-      [0,0,.009,.0212,.0221], [0,0,.016,.0165,.0172],
-      [0,0,.0195,.0122,.0127], [0,0,.0208,.0098,.0102],
-      [0,0,.0225,.0048,.005], [0,0,.023,0],
-    ], p => p.z > .02 ? pupil : irisColour, {
-      axis:[1,0,0], steps:1, rings:14, nearRings:ctx.mobile ? 12 : 16, grain:0,
+      [0,0,.009,.0218,.0227], [0,0,.016,.018,.019],
+      [0,0,.019,.0122,.0127], [0,0,.0197,.0098,.0102],
+      [0,0,.0207,.0048,.005], [0,0,.021,0],
+    ], p => p.z > .0194 ? pupil : irisColour, {
+      axis:[1,0,0], steps:1, rings:14, nearRings:20, grain:0,
     })
-    globe.oval([-.005,.005,.022],[.0027,.0027,.0015],0xdcefee,0,6,true)
+    globe.oval([-.005,.005,.0203],[.0027,.0027,.0015],0xdcefee,0,6,true)
     globe.finish()
   }
   const carapace = shell.finish(false,(geometry,level)=>{
