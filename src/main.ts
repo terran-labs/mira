@@ -1144,6 +1144,8 @@ async function main(): Promise<void> {
     if (entry) { entry.id = id; entry.x = p.x; entry.y = p.y; entry.z = p.z; entry.vx = vel.x; entry.vy = vel.y; entry.vz = vel.z; entry.radius = radius; entry.beam = beam; entry.long = long; entry.under = under; entry.top = top; entry.heading = heading }
     else landVehicles[idx] = { id, x: p.x, y: p.y, z: p.z, vx: vel.x, vy: vel.y, vz: vel.z, radius, beam, long, under, top, heading }
     landVehicles[idx].vehicle = v.kind
+    landVehicles[idx].nose = stand?.nose
+    landVehicles[idx].tail = stand?.tail
     landVehicles[idx].driving = Math.abs(v.input.x) > .03 || Math.abs(v.input.y) > .03
     landVehicles[idx].chassis = v.zorb.active ? undefined : v.body
   }

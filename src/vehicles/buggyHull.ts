@@ -9,18 +9,21 @@ export const BUGGY_HULL = [
 
 // Rapier builds both pieces from these same single precision points.
 // On the stock Buggy they extend past all four wheels and the skid.
-function extent(axis: number): number {
+function extent(axis: number, sign: number): number {
   let reach = 0
-  for (let i = axis; i < BUGGY_HULL.length; i += 3) reach = Math.max(reach, Math.abs(BUGGY_HULL[i]))
+  for (let i = axis; i < BUGGY_HULL.length; i += 3) reach = Math.max(reach, sign * BUGGY_HULL[i])
   return Math.fround(reach)
 }
-export const BUGGY_BEAM = extent(0)
-export const BUGGY_LONG = extent(2)
+const BUGGY_BEAM = Math.max(extent(0, 1), extent(0, -1))
+const BUGGY_NOSE = extent(2, -1)
+const BUGGY_TAIL = extent(2, 1)
 
 /** Animal shields already allow for the stock Buggy, which counted as a 1.5 m circle.
- * Subtract its projection in the same direction. For a circular estimate use the
- * average absolute sine and cosine over a turn. */
+ * Subtract its projection in the same direction. Its tail reaches further than
+ * its nose. Without a direction use the average projection over a turn. */
 export const BUGGY_REACH = 1.5
-export function vehicleReach(beam: number, long: number, side = 2 / Math.PI, along = 2 / Math.PI): number {
-  return Math.max(1.25, BUGGY_REACH + (beam - BUGGY_BEAM) * side + (long - BUGGY_LONG) * along)
+export function vehicleReach(beam: number, nose: number, tail: number, side = 2 / Math.PI, forward?: number): number {
+  const extra = forward === undefined ? (nose - BUGGY_NOSE + tail - BUGGY_TAIL) / Math.PI
+    : forward >= 0 ? (nose - BUGGY_NOSE) * forward : (tail - BUGGY_TAIL) * -forward
+  return Math.max(1.25, BUGGY_REACH + (beam - BUGGY_BEAM) * side + extra)
 }

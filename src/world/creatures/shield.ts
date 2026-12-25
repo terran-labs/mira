@@ -119,11 +119,11 @@ const clamp = (v: number, lo: number, hi: number): number => v < lo ? lo : v > h
 
 // The vehicle faces -Z at zero heading. Project the direction to the animal
 // onto its side and length, using the same axes at the swept point.
-function reachAt(x: number, z: number, beam: number, long: number, fallback: number): number {
+function reachAt(x: number, z: number, beam: number, nose: number, tail: number, fallback: number): number {
   const square = x * x + z * z
   if (!beam || !square) return fallback
   const inv = 1 / Math.sqrt(square)
-  return vehicleReach(beam, long, Math.abs(x) * inv, Math.abs(z) * inv)
+  return vehicleReach(beam, nose, tail, Math.abs(x) * inv, z * inv)
 }
 
 /**
@@ -177,14 +177,15 @@ export function stepCreatureShield(
     if (!onHull && distSq > limit * limit) continue
     const c = box ? Math.cos(v.heading!) : 1, s = box ? Math.sin(v.heading!) : 0
     const x = dx * c - dz * s, z = dx * s + dz * c
-    const reach = reachAt(x, z, beam, long, vRad)
+    const nose = v.nose ?? long, tail = v.tail ?? long
+    const reach = reachAt(x, z, beam, nose, tail, vRad)
     let contact = distSq <= (actor.radius + reach) ** 2
     if (!contact && sweep > 0) {
       const toward = -(dx * vx + dz * vz)
       if (toward > 0) {
         const t = Math.min(sweep, toward / (vx * vx + vz * vz))
         const sx = x + t * (vx * c - vz * s), sz = z + t * (vx * s + vz * c)
-        contact = sx * sx + sz * sz <= (actor.radius + reachAt(sx, sz, beam, long, vRad)) ** 2
+        contact = sx * sx + sz * sz <= (actor.radius + reachAt(sx, sz, beam, nose, tail, vRad)) ** 2
       }
     }
     if (!contact && !onHull) continue
