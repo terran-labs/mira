@@ -712,8 +712,13 @@ bundle and a bitmap is a separate request and megabytes on a phone. What the bui
   finish; the game's own code stays one file because its circular imports ran in the wrong
   order when split.
 - **Few binary assets in ordinary play.** Today's exceptions are Omega's five model files in
-  section 6 and two Alpine texture packs (#762), 1.26 MiB for desktops and 477 KiB for phones. The
-  About images load only after a deliberate About entry.
+  section 6 and the biome ground packs (#762, #926): a world with a pack fetches one file on
+  entry, at most 600 KiB on phones and 1.5 MiB on desktops, the lobby fetches none, and one pack
+  is in graphics memory at a time. It is fetched from the tap on, alongside the ground's
+  build, with its unpacker beside it; a page that goes straight into the world its address or its
+  saved session names asks for both at the start, at low priority. Once the world is built and the
+  room has answered, the cover waits at most 1 s more for it (`ENTRY_WAIT_MS`, `pbrTerrainPacks.ts`),
+  and a later one is left out of the visit, so the ground's shader is never built again in view. The About images load only after a deliberate About entry.
 
 No byte or first-frame budget is set beyond these. `tools/startup-profile.mjs` measures where
 the time to the first frame goes (cold runs, empty cache, optional CPU and network throttling):
@@ -749,7 +754,8 @@ The method that produced section 1 and 2, and the one a new measurement is compa
 - **The rig.** `tools/device-bench.mjs` holds fixed everything that can be held fixed: a named
   scene (planet, seed, stopped sun clock), a cast with bots absent or parked with their brains
   removed, the governor off and each level set directly, the player teleported to a fixed pad
-  (or to the place a scene names) and driven by a scripted input plan keyed on the physics step. Targets: desktop Chrome,
+  (or to the place a scene names) and driven by a scripted input plan keyed on the physics step,
+  or the camera held still at a view the scene names. Targets: desktop Chrome,
   Android Chrome over the DevTools socket, and the Mira app.
 - **Matched thermal state.** Numbers are taken at the sustained clocks after a minute of play.
   Comparisons across loads run as arms in ABBA order; within a load a feature is toggled base,
@@ -800,14 +806,18 @@ Enforced today, so a change need not re-prove it:
   is the one place the numbers live, and the table is copied from it. The two totals were raised
   from 21.0 MiB raw and 8.2 MiB gzip to 23.5 and 10.5 on 20 December 2026 for the terrain texture
   packs and their decoder (`f05390542`, #762), and the owner set the gzip total to a round 10 MiB
-  on 24 December 2026 (#1000, `ops/DECISIONS.md`). Welcome/About stills stay lightweight WebP files loaded only
+  on 24 December 2026 (#1000, `ops/DECISIONS.md`).
+  Both count everything except the biome ground packs, whose total is printed and not capped, because
+  the owner answered on 23 December 2026 (#926) that the cap could go if each world's pack loads on
+  entry and stays lean, so each download has its own limit.
+  Welcome/About stills stay lightweight WebP files loaded only
   after deliberate entry, and external reference meshes stay outside git in `/tmp/`.
 
 <!-- generated:buildSize (from LIMITS in tools/build-size-check.mjs; do not edit, run: node tools/living-docs.mjs sync) -->
 | In deployed `dist/` (excluding `.map` and frozen `v/`) | Limit | In `tools/build-size-check.mjs` |
 |---|---|---|
-| Everything deployed, raw | `<= 23.5 MiB` | `LIMITS.maxTotalRawBytes` |
-| Everything deployed, gzip | `<= 10 MiB` | `LIMITS.maxTotalGzipBytes` |
+| Everything deployed except biome ground packs, raw | `<= 23.5 MiB` | `LIMITS.maxTotalRawBytes` |
+| Everything deployed except biome ground packs, gzip | `<= 10 MiB` | `LIMITS.maxTotalGzipBytes` |
 | Video and animation binaries (`.mp4`, `.mov`, `.webm`, `.avi`, `.gif`) | `0` | `VIDEO_RE` |
 | Any other GLB, or one that is uncompressed, Draco or textured | `0` | `inspectVehicleGlb` |
 | A model file that no deployed script names, or that an HTML page names | `0` | `MODEL_LOADERS`, #1025 |
@@ -815,9 +825,8 @@ Enforced today, so a change need not re-prove it:
 | Any other image | `<= 250 KiB` | `LIMITS.maxImageBytes` |
 | One vehicle GLB under `assets/vehicles/` | `<= 250 KiB` | `LIMITS.maxVehicleGlbBytes` |
 | All vehicle GLBs together | `<= 1.2 MiB` | `LIMITS.maxTotalVehicleGlbBytes` |
-| One mobile (512 px) terrain KTX2 pack | `<= 600 KiB` | `LIMITS.maxTerrainKtx2MobileBytes` |
-| One desktop (1024 px) terrain KTX2 pack | `<= 1.5 MiB` | `LIMITS.maxTerrainKtx2DesktopBytes` |
-| All terrain KTX2 packs together | `<= 2.5 MiB` | `LIMITS.maxTotalTerrainKtx2Bytes` |
+| One mobile (512 px) terrain KTX2 pack (one world entry) | `<= 600 KiB` | `LIMITS.maxTerrainKtx2MobileBytes` |
+| One desktop (1024 px) terrain KTX2 pack (one world entry) | `<= 1.5 MiB` | `LIMITS.maxTerrainKtx2DesktopBytes` |
 <!-- /generated:buildSize -->
 
 Done, for a change that adds, moves or removes cost (each from a rule above or in `AGENTS.md`):

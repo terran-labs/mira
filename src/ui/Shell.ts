@@ -2168,6 +2168,9 @@ export class Shell implements System {
     // bottom-centre stack (bottom-stack.css).
     ;(this.bottomStack?.isConnected ? this.bottomStack : this.element).append(progress)
     try {
+      // Before any shader is built, because the ground's own files decide its shader.
+      await this.ground?.entryGround?.()
+      recordEntryStep('ground files')
       await this.game.precompile(label => {
         if (progress.textContent !== label) progress.textContent = label
       })
@@ -2191,6 +2194,7 @@ export class Shell implements System {
       if (ground) ground.staged = true
       entering = changeWorld?.() !== false
       if (!entering) return
+      this.ground?.beginEntry?.()
       await this.waitForEntryWorld(switchingRoom)
       await this.warmEntryGraphics()
       prepared = true
@@ -5128,7 +5132,11 @@ export class Shell implements System {
     const targetSeed = exactSeed ?? world.seed
     if (typeof targetSeed !== 'number' || !Number.isFinite(targetSeed)) return
     const targetId = galaxyId.split('~')[0]
-    if (targetId === currentPlanet().id && targetSeed === worldSeed.value && !sierra) return
+    if (targetId === currentPlanet().id && targetSeed === worldSeed.value && !sierra) {
+      // Already built behind the lobby: only its own files are still to come.
+      this.ground?.beginEntry?.()
+      return
+    }
     const recipe = planetById(targetId)
     if (!recipe) return
     const leavingAlpine = hasAlpineWorldSettings()
@@ -5140,6 +5148,7 @@ export class Shell implements System {
         target[field] = typeof value === 'number' ? value : param.def.default
       }
     }
+    this.ground?.beginEntry?.(target as TerrainSettings)
     void prepare.call(this.ground, targetSeed, target as TerrainSettings)
   }
 

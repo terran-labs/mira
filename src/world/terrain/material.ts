@@ -42,13 +42,17 @@ import { ascentGranite, ascentGraniteColour, ascentRoadWeather, ascentSnow } fro
 import { graniteFace, graniteGrain, sierraJointInputs, sierraLandColour, sierraShelfSnow, sierraStone } from './graniteRock'
 import {
   ensureTerrainPbrPackLoaded, onPbrRocksReady, onTerrainPbrStateChange, pbrAlpineSurface, pbrPackVersion, pbrRocksActive,
+  setResidentTerrainPbrPack, terrainPbrPackNode, terrainPbrPackReady,
   type PbrAlpineSurfaceResult,
 } from './pbrTerrainPacks'
+import { TERRAIN_PBR_PACKS, TERRAIN_PBR_PACK_IDS, terrainPbrPackFor, type TerrainPbrPackId } from './pbrTerrainPackRegistry'
+import { pbrLayeredGroundSurface, type LayeredGroundZones } from './pbrLayeredGround'
+import { MIRE_MUD_DROWNED, mireGroundZones } from './mireZones'
 import { zoneGroundColour, zoneIceLine, zoneLedgeSnow, zoneSnow, zoneSnowOn, zoneTalus, zoneTalusAmount, zoneSnowAspect, zoneSnowColour, zoneSnowHold, zoneSnowLine, zoneSnowSoftness, zoneTint, zoneWeights, zoneWindScour } from './elevationZonesShader'
 import { defineParam, params } from '../../../shared/params'
 import { alpineGranite, alpineRoadLook, terrainCliffGeology, terrainMacroNormalsAA, terrainMarsRealism, terrainWetShores } from '../../../shared/previewParams'
 import {
-  LOOK_MARS, MARS_BASALT_ROUGHNESS, MARS_COLORS, MARS_CROSS, MARS_DUST_ROUGHNESS, MARS_FINE_AMP, MARS_FINE_FREQ,
+  LOOK_MARS, MARS_BASALT_ROUGHNESS, MARS_BEDS, MARS_COLORS, MARS_CROSS, MARS_DUST_ROUGHNESS, MARS_FINE_AMP, MARS_FINE_FREQ,
   MARS_FINE_REACH, MARS_MEGA_AMP, MARS_MEGA_FREQ, MARS_MEGA_REACH, MARS_RIPPLE_SLOPE_HI, MARS_RIPPLE_SLOPE_LO,
   MARS_ROUGHNESS_MAX, MARS_ROUGHNESS_MIN, MARS_SAND_ROUGHNESS, MARS_WIND, marsRealismActive,
 } from './marsRegolith'
@@ -71,6 +75,10 @@ import { SNOW_SHARE, SNOW_TINT, WET_FEATHER, WET_FULL_SHARE, WET_GAIN, WET_POWER
 import { waterSeaFrozen } from '../water/params'
 import { useAdaptiveRoughEnvironment } from './vegBlend'
 import { qualityLevel, qualityProfile, resolvedQualityProfile } from '../../core/quality'
+import { lavaPackFits } from '../../core/textureBudget'
+
+/** The ground maps a pack can name (`LayeredGroundLook.zones`). */
+const LAYERED_ZONES: Readonly<Record<'mire', LayeredGroundZones>> = { mire: { at: mireGroundZones, drowned: MIRE_MUD_DROWNED } }
 
 const R = { group: 'Terrain', scope: 'client', default: 1, min: 0, max: 1, step: 0.01 } as const
 /** Centimetre to decimetre grain in the normal near the camera, gone by 60 m; ripples on sand. */
@@ -2338,6 +2346,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   let biomeSierra = false
   let biomeGranitic = false
   let biomePbrRocks = pbrRocksActive('alpine')
+  // The entered world's ground pack (#926, pbrTerrainPackRegistry.ts), and that pack again when its
+  // four layers are laid over the generated ground and the pack is on (null: generated ground only).
+  let worldPack: TerrainPbrPackId | null = null
+  let biomeLayeredPack: TerrainPbrPackId | null = null
+  const layeredPackOf = (pack: TerrainPbrPackId | null) =>
+    pack && TERRAIN_PBR_PACKS[pack].ground.kind === 'layered' && pbrRocksActive(pack) ? pack : null
   let curAscentGranite: GroundNode | null = null
   let curPbrAlpine: PbrAlpineSurfaceResult | null = null
   // Sierra granite's stains, joints and ledges (#762): colour multiplier xyz, relief metres w.
@@ -2584,7 +2598,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         return c
       })()
     }
-    if (shadeCover && !glacial) col = shadeCover(p, col)
+    // On a layered pack the shade goes over the finished layers in rebuild(), so photographs darken under plants too.
+    if (shadeCover && !glacial && !biomeLayeredPack) col = shadeCover(p, col)
     // Multiply by mixed tint so col (wildflowers Fn + coverShade puddle lookup) evaluates strictly once.
     if (withSnow) {
       const snowShadowTint = ascentStone ? vec3(0.69, 0.86, 1.20) : vec3(0.76, 0.89, 1.16)
@@ -3603,11 +3618,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     biomeSnow, biomeLava, biomeSeam, biomeAlpine, biomeAscent, biomeSierra, biomeGranitic, biomePbrRocks && biomeGranitic,
     biomeRouteLook, biomeSparkle, biomeMars, biomeTrack, biomeAccent, biomeVolcanicBands, biomeWetShore,
     biomeKalraith, biomeBadlands, biomeGlacial, biomeGranitic && resolvedQualityProfile() === 'mobile',
+    biomeLayeredPack ? 1 + TERRAIN_PBR_PACK_IDS.indexOf(biomeLayeredPack) : 0,
   ]
   const surfaceKey = () => switches().map(Number).join('')
   /** Have three look at the material again, under the key of what it is built from now. */
   const redraw = () => {
-    programKey = `terrain:${surfaceKey()}${clipmap?.hasMicro?.() ? ':micro' : ''}${biomeGranitic && biomePbrRocks ? `:pbr${pbrPackVersion('alpine')}` : ''}`
+    programKey = `terrain:${surfaceKey()}${clipmap?.hasMicro?.() ? ':micro' : ''}${biomeGranitic && biomePbrRocks ? `:pbr${pbrPackVersion('alpine')}` : ''}${biomeLayeredPack ? `:${biomeLayeredPack}${pbrPackVersion(biomeLayeredPack)}` : ''}`
     material.needsUpdate = true
   }
   const snapshot = () => ({
@@ -3770,6 +3786,40 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         material.roughnessNode = mix(float(material.roughnessNode as GroundNode), rock.roughness, amount)
         material.normalNode = shadedNormal = mix(vec3(shadedNormal), rock.normal, amount).normalize()
       }
+      if (biomeLayeredPack) {
+        // The world's ground pack laid over the generated ground (#926, pbrLayeredGround.ts), off roads and pads.
+        const ground = TERRAIN_PBR_PACKS[biomeLayeredPack].ground
+        if (ground.kind === 'layered') {
+          // The bed this point lies in, counted as the lines drawn on this cliff are: Mars paints its own strata,
+          // every other world has makeGeologyNodes's beds.
+          const bedHeight = (biomeMars
+            ? p.y.mul(MARS_BEDS.perMetre).add(big.mul(MARS_BEDS.big)).add(mid.mul(MARS_BEDS.mid))
+            : p.y.add(terrainMidSlow.z).add(big.mul(BED_WAVE.big)).add(mid.mul(BED_WAVE.mid)).div(geologyRock.x)).toVar()
+          const uneven = biomeMars ? MARS_BEDS.uneven : BED_UNEVEN
+          const fadeMetres = max(float(0.03), smoothFootprint().mul(2.6))
+          const laid = pbrLayeredGroundSurface(terrainPbrPackNode(biomeLayeredPack), ground.look, {
+            p, pN, dpx: pDx, dpy: pDy, normal: surfaceNormal, aboveWater: aboveSea, big, mid, fine,
+            bed: bedHeight.add(sin(bedHeight.mul(uneven.k).add(uneven.p)).mul(uneven.a)),
+            // A few centimetres either side of a bed's edge, two pixels at least, a quarter of the bed at most.
+            bedFade: min(biomeMars ? fadeMetres.mul(MARS_BEDS.perMetre) : fadeMetres.div(geologyRock.x), 0.25),
+            // Frost and snow lie over the pack as the generated ground painted them.
+            natural: natural.mul(terrainPbrPackReady(biomeLayeredPack)).mul(biomeSnow ? float(1).sub(base.snow) : float(1)),
+            // Nothing is wet beside lava or a frozen sea.
+            wet: biomeWetShore ? shoreWet : float(0),
+            // The normals pass needs neither of these.
+            generated: skipInNormalsPrePass(material.colorNode as GroundNode, vec3(0.5)),
+            generatedRoughness: skipInNormalsPrePass(material.roughnessNode as GroundNode, float(1)),
+            rich: rich && !leanMobile,
+            zones: ground.look.zones && LAYERED_ZONES[ground.look.zones],
+          })
+          const nW = vec3(surfaceNormal).normalize()
+          const lean = vec3(laid.normalDelta).mul(laid.weight)
+          const tangent = lean.sub(nW.mul(nW.dot(lean)))
+          material.colorNode = coverShade ? coverShade(p, laid.colour) : laid.colour
+          material.roughnessNode = laid.roughness
+          material.normalNode = shadedNormal = vec3(shadedNormal).add(cameraViewMatrix.mul(vec4(tangent, 0)).xyz.mul(0.55)).normalize()
+        }
+      }
       applyBank()
       surfaces.set(key, snapshot())
     }
@@ -3781,6 +3831,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   }
   const stopPbrReady = onPbrRocksReady((packId) => {
     if (packId === 'alpine' && biomeGranitic && biomePbrRocks) redraw()
+    if (packId === biomeLayeredPack) redraw()
   })
   const stopPbrState = onTerrainPbrStateChange(() => {
     const nextPbr = pbrRocksActive('alpine')
@@ -3790,6 +3841,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         if (nextPbr) void ensureTerrainPbrPackLoaded('alpine')
         rebuild()
       }
+    }
+    const nextLayered = layeredPackOf(worldPack)
+    if (nextLayered !== biomeLayeredPack) {
+      biomeLayeredPack = nextLayered
+      if (nextLayered) void ensureTerrainPbrPackLoaded(nextLayered)
+      rebuild()
     }
   })
   const stopMaterialSettings = params.onChange((id) => {
@@ -3995,6 +4052,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const nextAlpine = look === LOOK_ALPINE
       const nextAscent = nextAlpine && ascent
       const nextGranitic = ascent && relief === 4
+      // World entry names the world's ground pack; every other pack leaves graphics memory (#926).
+      const ownPack = terrainPbrPackFor({ look, ascent, relief })
+      // The lava field is an array texture too, read by every lava world and always by Kalraith's look.
+      const noRoom = (nextLava || Math.round(look) === LOOK_KALRAITH) && !lavaPackFits()
+      worldPack = noRoom ? null : ownPack
+      setResidentTerrainPbrPack(worldPack, noRoom ? ownPack : null)
+      const nextLayered = layeredPackOf(worldPack)
       const nextSierra = nextGranitic || (ascent && relief === 3)
       const nextRouteLook = hasRoutePalette
       const nextSparkle = c.sparkle > 0
@@ -4017,6 +4081,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       biomeAscent = nextAscent
       biomeSierra = nextSierra
       biomeGranitic = nextGranitic
+      biomeLayeredPack = nextLayered
       biomeRouteLook = nextRouteLook
       biomeSparkle = nextSparkle
       biomeMars = nextMars
@@ -4280,6 +4345,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       banks = true
       if (!biomeLava) return
       surfaces.clear()
+      // As in setCoverShade: a colour-only rebuild would drop the world's ground pack (#926).
+      if (biomeLayeredPack) { rebuild(); return }
       const effectiveGeo = geologyOn && !(biomeGranitic && biomePbrRocks)
       material.colorNode = buildColour(effectiveGeo)
       material.roughnessNode = buildRoughness(shadedNormal, effectiveGeo)
@@ -4290,9 +4357,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     setCoverShade(fn) {
       coverShade = fn
       surfaces.clear()
-      // A colour-only rebuild would drop the shared granite over the
-      // finished hillside while leaving its normals on the old graph.
-      if (biomeGranitic) { rebuild(); return }
+      // A colour-only rebuild would drop the shared granite, or the world's ground pack (#926),
+      // over the finished hillside while leaving its normals on the old graph.
+      if (biomeGranitic || biomeLayeredPack) { rebuild(); return }
       const effectiveGeo = geologyOn && !(biomeGranitic && biomePbrRocks)
       material.colorNode = buildColour(effectiveGeo)
       material.roughnessNode = buildRoughness(shadedNormal, effectiveGeo)
