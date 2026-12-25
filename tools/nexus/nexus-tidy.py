@@ -108,8 +108,8 @@ def filled(text):
 
 def texts_of(command):
     """The command and every file of our home folder that it names, and that those name, without quotes. None in the list for one
-    that cannot be read, which may say anything."""
-    texts, todo, seen = [], [command], set()
+    that cannot be read, which may say anything. And which of them lie right in the queue's folder."""
+    texts, todo, seen, opened = [], [command], set(), set()
     while todo:
         text = re.sub(r'\\\n|["\'`]', '', todo.pop())
         texts.append(text)
@@ -134,9 +134,11 @@ def texts_of(command):
                     if f.stat().st_size > 1 << 22 or len(seen) > 500:
                         raise OSError
                     todo.append(f.read_text(errors='replace'))
+                    if f.parent == Path(os.path.realpath(ROOT)):
+                        opened.add(f.name)
                 except OSError:
                     texts.append(None)
-    return texts
+    return texts, opened
 
 
 def beginnings(text):
@@ -152,8 +154,8 @@ def beginnings(text):
 
 
 def jobs():
-    """(id, its own folder, how the names begin that it may read, all it says, whether some of that cannot be read) of every waiting and
-    running job."""
+    """(id, its own folder, how the names begin that it may read, all it says, whether some of that cannot be read, which scripts of the queue's
+    folder are part of it) of every waiting and running job."""
     said = []
     for folder in ('waiting', 'running', 'waiting'):  # once more: one that ran and waits again
         for f in (ROOT / folder).glob('*.json'):
@@ -161,19 +163,19 @@ def jobs():
                 key = f.name, f.stat().st_mtime
                 if key not in read:
                     args = [str(a) for a in json.loads(f.read_text()).get('args', [])]
-                    texts = texts_of('\n'.join(args))
-                    read[key] = f.stem, (args + ['', ''])[1], set().union(*map(beginnings, texts)), '\n'.join(filter(None, texts)), None in texts
+                    texts, opened = texts_of('\n'.join(args))
+                    read[key] = f.stem, (args + ['', ''])[1], set().union(*map(beginnings, texts)), '\n'.join(filter(None, texts)), None in texts, opened
                 said.append(read[key])
             except FileNotFoundError:
                 continue  # it went on to the next folder: a job that has just started is read there, one that ended has no more to say
             except ValueError:
-                said.append((f.stem, '', {''}, '', True))
+                said.append((f.stem, '', {''}, '', True, set()))
     return said
 
 
 def who_needs(name):
     """The job that may read this folder, or None. The name alone is enough: a script of the commit may put the path before it."""
-    return next((jid for jid, own, begin, text, _ in jobs() if name == own or name in text or name.startswith(tuple(begin))), None)
+    return next((jid for jid, own, begin, text, _, _ in jobs() if name == own or name in text or name.startswith(tuple(begin))), None)
 
 
 asked = {}
@@ -325,7 +327,7 @@ def of_builds(text):
 def who_builds(name):
     """The job that names this build, or None: by the whole commit, its first nine letters or fewer, or all of the folder. An unreadable one may
     name any."""
-    return next((jid for jid, _, _, text, unsure in jobs() if unsure or name in text or of_builds(text)[0] or name.startswith(of_builds(text)[1])), None)
+    return next((jid for jid, _, _, text, unsure, _ in jobs() if unsure or name in text or of_builds(text)[0] or name.startswith(of_builds(text)[1])), None)
 
 
 def tidy_builds(going, look):
@@ -412,14 +414,14 @@ def records():
 def needed():
     """The results that waiting and running jobs need, and a job that may need any of them, or None. What a job names itself counts always. One that
     was added before the queue asked for the needs may need any when it speaks of the queue's folder and not only of results that it names in full."""
-    older = {name: (text, unsure) for name, _, _, text, unsure in jobs()}
+    older = {name: said for name, _, _, *said in jobs()}
     ids, any_of_them = set(), None
     for name, job in records():
-        text, unsure = older.get(name, ('', True))
+        text, unsure, opened = older.get(name, ('', True, set()))
         ids |= set(re.findall(nexus_keep.RESULT, text))
         if job and 'needs' in job:
             ids |= set(job['needs'])
-        elif unsure or nexus_keep.may_read_any(text):
+        elif unsure or nexus_keep.may_read_any(text, opened):
             any_of_them = name
     return ids, any_of_them
 
@@ -627,7 +629,7 @@ def main():
             kept[why] = kept.get(why, 0) + 1
         else:
             gone, freed = gone + 1, freed + size
-    for jid in [j for j, _, begin, _, _ in jobs() if '' in begin][:3] if old else []:
+    for jid in [j for j, _, begin, *_ in jobs() if '' in begin][:3] if old else []:
         print(f'{jid} may read any folder, so none goes before it has ended')
     if not look:
         note.write_text(json.dumps(now))

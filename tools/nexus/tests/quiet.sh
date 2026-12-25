@@ -1,5 +1,6 @@
+: "${TOP:?run it with all.sh}" "${NEW:?run it with all.sh}"  # without them it would write at the root of the disk, and its git commands would reach the clone
 # There are no quiet times: the command is refused and a leftover window changes nothing. A release's suite still cuts a cost run off.
-H=$(mktemp -d $TOP/quiet.XXXX); export HOME=$H PATH=$H/bin:$PATH; mkdir -p $H/bin $H/mira-runner $H/mira-queue/waiting
+H=$(mktemp -d "$TOP/quiet.XXXX") || exit 1; export HOME=$H PATH=$H/bin:$PATH; mkdir -p $H/bin $H/mira-runner $H/mira-queue/waiting
 printf '#!/bin/bash\nprintf "a\\nb\\n6 3 92 1 1 1\\n10 5 85 1 1 1\\n"\n' > $H/bin/iostat; chmod +x $H/bin/iostat
 for s in suite capture run rest; do printf '#!/bin/bash\nsleep 2; echo "NEXUS CAPTURE DONE x rc=0 wall=1s"\n' > $H/mira-runner/nexus-$s.sh; done
 printf '#!/bin/bash\nsleep 14; echo "NEXUS COST rc=0 out=/none"\n' > $H/mira-runner/nexus-cost.sh

@@ -1,7 +1,8 @@
-H=$(mktemp -d $TOP/v2.XXXX); export HOME=$H
+: "${TOP:?run it with all.sh}" "${NEW:?run it with all.sh}"  # without them it would write at the root of the disk, and its git commands would reach the clone
+H=$(mktemp -d "$TOP/v2.XXXX") || exit 1; export HOME=$H
 mkdir -p $H/mira-runner $H/mira-queue/waiting
 for s in suite capture run cost rest; do printf '#!/bin/bash\nsleep ${T:-1}; echo "NEXUS CAPTURE DONE $*" | cut -c1-80\n' > $H/mira-runner/nexus-$s.sh; done
-git init -q $H/mira; cd $H/mira; g() { git -c user.name=t -c user.email=t@t "$@"; }
+git init -q $H/mira; cd $H/mira || exit 1; g() { git -c user.name=t -c user.email=t@t "$@"; }
 c() { g commit -q --allow-empty -m "$1"; git rev-parse HEAD; }
 A=$(c a); git update-ref refs/remotes/origin/feat/900-look $A; B=$(c b); git update-ref refs/remotes/origin/fix/829-ice $B; C=$(c c); git update-ref refs/remotes/origin/release/beta-3528 $C
 D=$(c d)

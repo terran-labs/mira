@@ -1,5 +1,6 @@
+: "${TOP:?run it with all.sh}" "${NEW:?run it with all.sh}"  # without them it would write at the root of the disk, and its git commands would reach the clone
 # uses the real clone and Node read only, and a queue folder of its own
-REAL=$HOME; H=$(mktemp -d $TOP/ref.XXXX); mkdir -p $H/mira-queue; ln -s $REAL/mira $H/mira; ln -s $REAL/toolchains $H/toolchains; export HOME=$H; C=031574f57
+REAL=$HOME; H=$(mktemp -d "$TOP/ref.XXXX") || exit 1; mkdir -p $H/mira-queue; ln -s $REAL/mira $H/mira; ln -s $REAL/toolchains $H/toolchains; export HOME=$H; C=031574f57
 echo 'const a = 1; console.log(a)' > $H/good.mjs; echo 'const a = ;' > $H/bad.mjs
 python3 -I $NEW add suite $C extra; echo "suite with extra: rc=$?"
 python3 -I $NEW add suite $C; echo "suite: rc=$?"
