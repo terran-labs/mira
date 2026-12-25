@@ -7,6 +7,7 @@ import type { CreatureRig } from '../rig'
 import { placeOf } from '../chain'
 import { Sculpt, sides, color, mix, smooth, type Coat, type Paint, type Socket } from '../worldFauna/sculpt'
 import { strand, fixed, type Hold } from '../worldFauna/skin'
+import { shapeLids } from './yetiLids'
 import { yetiSkeleton, type YetiSkeleton } from './yetiSkeleton'
 import { makePack, type YetiPack } from './yetiPack'
 import { combYeti } from './yetiFur'
@@ -297,61 +298,40 @@ function face(ctx: Coat, b: YetiSkeleton, back: Hold, look: Palette, build: Buil
     },
   }
   const atJaw = at(jaw, root)
-  skin.over(smile).loft([[.154, .161, 0, .074, .118], [.171, .124, 0, .115, .222], [.173, .061, 0, .119, .284],
+  const eyes = { ...smile, bones: [...smile.bones, lids, gaze] }
+  const cheeks = new Sculpt(ctx, skull, 'Cheeks and lids', false, eyes)
+  cheeks.loft([[.154, .161, 0, .074, .118], [.171, .124, 0, .115, .222], [.173, .061, 0, .119, .284],
     [.17, -.022, 0, .111, .317], [.174, -.086, 0, .123, .32], [.184, -.14, 0, .14, .292],
     [.183, -.192, 0, .128, .253], [.178, -.223, 0, .104, .19], [.17, -.229, 0, .083, .149], [.154, -.233, 0, .065, .08]],
   (p, h, f) => mix(look.face, look.faceLight, smooth(h, -.08, .87)*(.42+.5*(1-smooth(p.y, -.18, .03))+.12*Math.abs(f))),
-  { rings: 16, nearRings: ctx.mobile ? 26 : 32, steps: 2 })
+  { rings: 16, nearRings: ctx.mobile ? 29 : 44, steps: ctx.mobile ? 3 : 2 })
+  cheeks.finish(true, (g, level) => {
+    if (level === 0) shapeLids(g, b, eyes.bones, look.face, look.faceLight)
+  })
   skin.tube([[.297, -.126, -.135, .003], [.31, -.149, -.096, .008], [.317, -.163, -.05, .009],
     [.319, -.167, 0, .009], [.317, -.163, .05, .009], [.31, -.149, .096, .008], [.297, -.126, .135, .003]], 0x341e1c, 8, 2)
   wet.oval([.313, -.093, 0], [.029, .028, .058], 0x322322, 0, 10)
   const ruff = new Sculpt(ctx, skull, 'Hood', false, back)
   const hood = mix(frost, look.fur, .22)
-  const lid = new Sculpt(ctx, lids, 'Eyelids', false, fixed(root, lids))
-  const lidSkin = mix(look.face, look.faceLight, .55)
   for (const s of sides) {
     const z = s*.143, lift = e-.079
     ruff.loft([[.222, .112+lift, 0, .075, .045], [.24, .13+lift, s*.093, .083, .053],
       [.214, .115+lift, s*.196, .092, .062], [.153, .057, s*.283, .085, .066], [.079, -.06, s*.327, .04, .04]],
     (p, h) => mix(hood, look.under, .57*(1-smooth(p.y, .031, .13))), { rings: 9, nearRings: ctx.mobile ? 12 : 16, steps: 2, axis:[1, 0, 0] })
-    // The socket is almost entirely under the eye. Spend the phone's
-    // triangles on the curved leading edge instead of its hidden surface.
-    skin.over(smile).oval([.205, -.028, z], [.068, e*1.23, e*1.29], mix(look.faceLight, look.pale, .32), 0, ctx.mobile ? 9 : 12)
     glass.loft([[-.061, 0, z, .38*e], [-.034, 0, z, .9*e], [-.005, 0, z, e, e*1.03],
       [.019, 0, z, .92*e], [.034, 0, z, .76*e], [.041, 0, z, .64*e], [.049, 0, z, .14*e]],
     (p, h, f, t) => {
       const ring = smooth(t, .26, .56) * (1 - smooth(t, .7, .86))
       const shade = mix(pupil, iris, ring * (.7 - .28 * h))
       // The pale upper sky reflected across the cornea, under the sun glint.
+      if (ctx.mobile && t > .8 && Math.hypot(p.y / e - .55, (p.z-z) / e - .29) < .165) return sky
       const light = Math.hypot((p.y / e - .31), ((p.z - z) / e - .23))
       return mix(shade, sky, smooth(t, .78, .91) * (1 - smooth(light, .035, .18)))
     },
     { rings: 17, nearRings: 22, steps: 2 })
-    // Loft across the eye. One continuous row now forms the leading edge,
-    // so the iris never cuts a ragged outline through a closing lid. The
-    // other rows sweep concentric arcs around the cornea and tuck back
-    // into the socket beyond the corners.
-    const columns = ctx.mobile ? 8 : 10
-    const cuts = Array.from({ length: columns + 1 }, (_, i) => (2*i/columns - 1) * 1.28)
-    lid.loft(cuts.map(f => [0, 0, z + e*f, .002, e]), (p, h, flank) => {
-      const f = (p.z-z)/e
-      const row = Math.round(Math.atan2(flank, h) * columns / (2*Math.PI))
-      const edge = columns/2 - 2
-      const arc = Math.max(-1, Math.min(1, row / edge))
-      const dip = (.18*f*f - .115) * (1 - Math.abs(arc))
-      const angle = b.lidArc * .5 * (arc * (1.055 - .29*f*f) + dip)
-      const inset = Math.max(0, Math.abs(row) - edge)
-      const radius = Math.sqrt(b.radius*b.radius - (p.z-z)**2)
-        - .055*smooth(Math.abs(f), .99, 1.28) - inset*.021
-      p.x = radius * Math.cos(angle)
-      p.y = radius * Math.sin(angle)
-      if (row === 0) return mix(lidSkin, look.face, .46)
-      return row === -edge ? mix(lidSkin, look.face, .58) : lidSkin
-    }, { nearRings: ctx.mobile ? 11 : 10, steps: 1, fixedUp:[1, 0, 0], near:'only' })
     wet.oval([.337, -.101, s*.027], [.006, .008, .011], 0x100d0d, 0, 6, true)
   }
   ruff.finish(true, fringe)
-  lid.finish(true)
   skin.finish(true)
   wet.finish(true)
   glass.finish(true, (surface, level) => {

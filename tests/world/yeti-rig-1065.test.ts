@@ -113,21 +113,24 @@ describe('Yeti skin', () => {
     }
   })
 
-  it('keeps a dark pupil and a catchlight in both eyes when the coat takes over', () => {
-    const { y, meshes, dispose } = model()
-    const { skeleton, geometry } = meshes.find(m => m.name.endsWith('middle coat'))!
-    const gaze = skeleton.bones.findIndex(bone => bone.id === y.bones.gaze.id)
-    const { skinIndex, skinWeight, position, color } = geometry.attributes
-    const dark = new Set<number>(), light = new Set<number>()
-    for (let i = 0; i < position.count; i++) {
-      if (skinIndex.getX(i) !== gaze || !skinWeight.getX(i)) continue
-      const eye = Math.sign(position.getZ(i))
-      if (color.getX(i) < .02 && color.getZ(i) < .02) dark.add(eye)
-      if (color.getX(i) > .5 && color.getZ(i) > .5) light.add(eye)
-    }
-    expect(dark.size).toBe(2)
-    expect(light.size).toBe(2)
-    dispose()
+  it.each([false, true])('keeps the pupils and catchlights at the coat switch (phone %s)', mobile => {
+    const { y, meshes, dispose } = model(mobile)
+    try {
+      for (const name of ['near eyes and nose', 'middle coat']) {
+        const { skeleton, geometry } = meshes.find(m => m.name.endsWith(name))!
+        const gaze = skeleton.bones.indexOf(y.bones.gaze)
+        const { skinIndex, skinWeight, position, color } = geometry.attributes
+        const dark = new Set<number>(), light = new Set<number>()
+        for (let i = 0; i < position.count; i++) {
+          if (skinIndex.getX(i) !== gaze || !skinWeight.getX(i)) continue
+          const eye = Math.sign(position.getZ(i))
+          if (color.getX(i) < .02 && color.getZ(i) < .02) dark.add(eye)
+          if (color.getX(i) > .5 && color.getZ(i) > .5) light.add(eye)
+        }
+        expect(dark.size, name).toBe(2)
+        expect(light.size, name).toBe(2)
+      }
+    } finally { dispose() }
   })
 
   it('looks with its eyes before its head and keeps the same shoulder on a pass behind', () => {

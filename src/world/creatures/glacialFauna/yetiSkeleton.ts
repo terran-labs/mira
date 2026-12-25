@@ -22,7 +22,7 @@ export function yetiSkeleton(root: THREE.Group, legs: readonly LegSpec[], hip: n
   // The eye grows wider in the young but its forward projection is the same.
   // Turn the lid about the centre of the corneal arc so it sweeps the surface.
   const eye = .079 * Math.sqrt(build.eye), radius = eye * eye / .034
-  const lidArc = 2 * Math.asin(eye / radius)
+  const lidArc = 1.46 * Math.asin(eye / radius)
   const lids = joint(skull, 'Upper lids', .303 - radius, -.028)
   const gaze = joint(skull, 'Gaze', .25, -.028)
   const seat = joint(chest, 'Pack seat')
