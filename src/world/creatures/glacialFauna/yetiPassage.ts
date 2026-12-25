@@ -4,6 +4,7 @@ import { LEVIATHAN_ENVELOPE } from '../../architecture/grammar'
 import { chassisGap } from '../../terrain/sceneryContact'
 import { legOn, type CreatureMember, type CreaturePath } from '../plan'
 import { pathSeat, settlePose, walkPose } from '../pose'
+import { SHIELD_BOUNCE_COOLDOWN, type ShieldBounce } from '../shield'
 import type { Resident } from './residents'
 import type { YetiGathering } from './yetiLife'
 
@@ -96,6 +97,22 @@ function bendPose(p: Step, one: Resident) {
 }
 
 const MOUTH = 4, BACK = 8.6, TYRES = .4
+
+// At the hearth an ordinary parking bounce can send a buggy into the next
+// walker before any shield can fire again. Spend at most half the tyre
+// allowance during that interval and keep the wheels on the ground.
+export function cushionCampBounce(bounce: ShieldBounce, touching: readonly WorldPerson[]) {
+  if (bounce.comical) return
+  for (const car of touching) {
+    if (car.id !== bounce.vehicleId || !car.chassis) continue
+    const speed = TYRES / (2 * SHIELD_BOUNCE_COOLDOWN)
+    bounce.vx = bounce.hitX * speed
+    bounce.vz = bounce.hitZ * speed
+    bounce.vy = car.vy ?? 0
+    return
+  }
+}
+
 // Only the seats at the mouth have a second place to sit around a parked car.
 function inMouth(across: number, along: number, height: number) {
   return Math.abs(across) < 2.5 && along >= -BACK && along <= -MOUTH && Math.abs(height) <= 4

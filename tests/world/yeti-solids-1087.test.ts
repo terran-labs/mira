@@ -1,12 +1,13 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import { Vector3 } from 'three/webgpu'
 import { Input } from '../../src/core/Input'
-import { initPhysics, RAPIER } from '../../src/core/physics'
+import { FIXED_DT, initPhysics, RAPIER } from '../../src/core/physics'
 import { createVehicle } from '../../src/vehicles'
 import { LEVIATHAN_ENVELOPE } from '../../src/world/architecture/grammar'
 import type { YetiGathering } from '../../src/world/creatures/glacialFauna/yetiLife'
 import { campSolids } from '../../src/world/yetiCamp/solids'
-import { campContact } from '../../src/world/creatures/glacialFauna/yetiPassage'
+import { campContact, cushionCampBounce } from '../../src/world/creatures/glacialFauna/yetiPassage'
+import { createCreatureShieldState, createShieldBounce, SHIELD_BOUNCE_COOLDOWN, stepCreatureShield } from '../../src/world/creatures/shield'
 import { harness } from '../vehicles2/harness'
 
 beforeAll(initPhysics)
@@ -53,6 +54,34 @@ describe('A solid Yeti camp', () => {
       car.vz = 0
       expect(hits(.98)).toBe(true)
     } finally { world.free() }
+  })
+
+  it('keeps a braking buggy clear of the next sitter after a child deflects it', () => {
+    // Public camp at dusk. The buggy backed towards the shelter while
+    // the child was walking in. The first rebound reached the adult opposite.
+    const h = harness()
+    const input = new Input(new EventTarget() as unknown as Window)
+    Object.assign(h.game, { input, time: 0 })
+    const buggy = createVehicle(h.game, h.terrain, 'buggy', new Vector3(0, 1.3, -.81), Math.PI, 0, false)
+    buggy.isLocal = true
+    try {
+      input.state.brakes = true
+      h.step(buggy, 60)
+      const car = { id: 1, ...buggy.body.translation(), chassis: buggy.body, radius: 2.8, vx: 0, vz: -2.6 }
+      const child = { x: -1.82, y: car.y, z: -2.94, radius: .4, naturalEscape: false }
+      const adult = { x: 2.69, y: 0, z: -2.69 }
+      const bounce = createShieldBounce()
+      expect(stepCreatureShield(createCreatureShieldState(), child, [car], 1, 1, bounce)).toBe(true)
+      cushionCampBounce(bounce, [car])
+      const { vx, vy, vz } = bounce
+      expect(vx * bounce.hitX + vz * bounce.hitZ).toBeGreaterThan(0)
+      buggy.body.setLinvel({ x: vx, y: vy, z: vz }, true)
+      for (let t = 0; t < SHIELD_BOUNCE_COOLDOWN; t += FIXED_DT) {
+        h.step(buggy)
+        Object.assign(car, buggy.body.translation())
+        expect(campContact(car, adult, .6, 2, site, 1000)).toBe(false)
+      }
+    } finally { buggy.dispose(); h.world.free() }
   })
 
   it('lets the buggy cross the hearth and enter the arch, but stops it at the back', () => {
