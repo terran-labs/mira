@@ -88,8 +88,21 @@ it.each(['buried', 'sheltered'])('restores a %s buggy at its saved map position 
     const after = vehicle.body.translation()
     expect(after.y).toBeGreaterThan(sampler.heightAt(after.x, after.z))
     expect(outcroppings.buriedTop(after.x, after.y, after.z)).toBe(-Infinity)
+    // Park before the rock exists. Run the real rebuild through its first
+    // yield (colliders and listeners), without constructing the renderer.
+    sampler.data = { ...data, settings: { ...data.settings, marsButtes: 0 } }
+    outcroppings.rebuild()
+    expect(outcroppings.active).toBe(false)
+    const noop = () => {}
+    const rebuild = Object.assign(Object.create(ProceduralTerrain.prototype), {
+      game: h.game, seed: 4, data: sampler.data, sampler, outcroppings, version: 0,
+      prepared: new Map(), generate: () => data, lastGenerateMs: 0, listeners: new Set(),
+      look: { setSummit: noop, setZoneTop: noop, setRoads: noop },
+      lightLake: noop, syncFireHistory: noop, syncIce: noop,
+    })
     vehicle.teleport(new THREE.Vector3(x, y, z))
-    seatAfterRebuild(vehicle, terrain, false, 0)
+    rebuild.onRegenerate(() => seatAfterRebuild(vehicle, terrain, false, 0))
+    rebuild.rebuildSteps(0).next()
     expect(vehicle.body.translation().y).toBeCloseTo(at.y, 3)
   } finally {
     session.dispose()

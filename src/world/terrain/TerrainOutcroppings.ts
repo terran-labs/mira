@@ -18,13 +18,14 @@ import RAPIER from '@dimforge/rapier3d-compat'
 import type { System } from '../../core/Game'
 import { effectiveFarObjectCap } from '../../core/captureLimits'
 import { resolvedQualityProfile } from '../../core/quality'
+import { runSliced } from '../../core/sliced'
 import { retire } from '../../core/retire'
 import { nearestImage } from '../../../shared/wrap'
 import { horizonState, markStaticCurveTree, overHorizon } from '../curve'
 import { freezeMatrix } from '../staticMatrix'
 import type { TerrainStaticObstacle } from '../Terrain'
 import type { TerrainData } from './generate'
-import type { HeightSampler } from './sampler'
+import { HeightSampler } from './sampler'
 import { composeBands } from './alpineCliffs/bands'
 import { ShoreBoulders, type GraniteInstance } from './ShoreBoulders'
 import { graniteSurface, graniteCollider } from './graniteBoulders/collision'
@@ -34,6 +35,11 @@ import { CliffView } from './alpineCliffs/lod'
 
 export type OutcropArchetype = 0 | 1 | 2 | 3
 export const OUTCROP_ARCHETYPES = 4
+
+export interface PreparedSites {
+  items: TerrainOutcropping[]
+  levels: THREE.BufferGeometry[][]
+}
 
 export interface TerrainOutcropping {
   x: number
@@ -280,7 +286,26 @@ export class TerrainOutcroppings implements System {
     return assets
   }
 
-  rebuild(): void {
+  /** Use the incoming heights during descent. Keep the current world's
+   * drawing and collision intact until all levels are ready to swap. */
+  async prepareSites(data: TerrainData): Promise<PreparedSites | undefined> {
+    const recipe = this.recipes.find(r => r.matches(data))
+    const bake = recipe?.buttresses === 'single' ? recipe.buildSite : undefined
+    if (!recipe || !bake) return
+    const sampler = new HeightSampler(data)
+    const items = recipe.plant(data, sampler)
+    const levels: THREE.BufferGeometry[][] = [[], [], [], []]
+    function* steps(build: NonNullable<OutcropRecipe['buildSite']>) {
+      for (const lod of [0, 1, 2, 3] as const) for (const site of items) {
+        levels[lod].push(build(site, sampler, lod))
+        yield
+      }
+    }
+    await runSliced(steps(bake), 5)
+    return { items, levels }
+  }
+
+  rebuild(prepared?: PreparedSites): void {
     this.clear()
     const data = this.sampler.data
     this.size = data.size
@@ -288,7 +313,7 @@ export class TerrainOutcroppings implements System {
     this.activeRecipe = recipe
     if (!recipe) return
 
-    const anchors = recipe.plant(data, this.sampler)
+    const anchors = prepared?.items ?? recipe.plant(data, this.sampler)
     const procedural = usesButtresses(recipe)
     const bands = recipe.buttresses === 'bands'
     const items = bands ? composeBands(this.sampler, anchors) : anchors
@@ -301,7 +326,8 @@ export class TerrainOutcroppings implements System {
     matBundle.bakeContacts?.(this.sampler, items, geometries[0])
     if (procedural) this.cliffView = new CliffView()
     const bake = recipe.buttresses === 'single' ? recipe.buildSite : undefined
-    const near = bake && items.map(it => bake(it, this.sampler, 0))
+    const shells = bake && ((lod: OutcropArchetype) => prepared?.levels[lod] ?? items.map(it => bake(it, this.sampler, lod)))
+    const near = shells?.(0)
 
     const buckets: [TerrainOutcropping[], TerrainOutcropping[], TerrainOutcropping[], TerrainOutcropping[]] = [[], [], [], []]
     for (let i = 0; i < items.length; i++) {
@@ -340,8 +366,8 @@ export class TerrainOutcroppings implements System {
       const geo = geometries[arch]
       // Alpine retains the source buckets for diagnostics, but any visible
       // site may be compacted into any of the four distance batches.
-      const mesh = bake && near
-        ? new OutcropBatch(items, arch === 0 ? near : items.map(it => bake(it, this.sampler, arch as OutcropArchetype)), matBundle.material)
+      const mesh = shells && near
+        ? new OutcropBatch(items, arch === 0 ? near : shells(arch as OutcropArchetype), matBundle.material)
         : new THREE.InstancedMesh(geo, matBundle.material, procedural ? items.length : list.length)
       mesh.name = `${recipe.meshPrefix}-${arch}`
       // Uniform shadow flags across all archetypes: strictly 1 WebGPU pipeline on mobile.

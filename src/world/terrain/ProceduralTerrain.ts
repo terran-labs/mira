@@ -94,9 +94,9 @@ import { createStarBlooms } from './starBloom/StarBlooms'
 import { MireFlora } from './mireFlora/MireFlora'
 import { BiomeFloraSystem } from './biomeFlora/BiomeFloraSystem'
 import { MarsRocks } from './MarsRocks'
-import { TerrainOutcroppings } from './TerrainOutcroppings'
+import { type PreparedSites, TerrainOutcroppings } from './TerrainOutcroppings'
 import { DEFAULT_OUTCROP_RECIPES } from './outcropRecipes'
-import { refreshMarsGround } from './marsButtes'
+import { MARS_OUTCROP_RECIPE, refreshMarsGround } from './marsButtes'
 import { GlacialFlora } from './glacialFlora/GlacialFlora'
 import { MarsPebbles } from './MarsPebbles'
 import { Trees } from './trees'
@@ -1074,7 +1074,7 @@ export class ProceduralTerrain implements Terrain {
   whenReady(): Promise<void> { return this.built }
 
   /** Worlds generated off the main thread, by seed and settings, and the requests in flight. */
-  private readonly prepared = new Map<string, TerrainResult & { rtinFinest: number }>()
+  private readonly prepared = new Map<string, TerrainResult & { rtinFinest: number; sites?: PreparedSites }>()
   private readonly preparing = new Map<string, Promise<void>>()
   private worker: Worker | null | undefined
   /** The terrain worker, made on first use; null where workers cannot run or this one broke. */
@@ -1109,17 +1109,17 @@ export class ProceduralTerrain implements Terrain {
       const rtinLevels = rtinOn.value > 0.5 ? levelsDownTo(rtinFinest) : undefined
       // Any failure leaves the world to be generated on the main thread (rebuildSteps); a worker
       // that could not run or went silent is not used again.
-      const job = requestTerrain(worker, key, seed, settings, undefined, rtinLevels).then(result => {
-        this.preparing.delete(key)
+      const job = requestTerrain(worker, key, seed, settings, undefined, rtinLevels).then(async result => {
         if ('data' in result) {
+          const sites = MARS_OUTCROP_RECIPE.matches(result.data) ? await this.outcroppings.prepareSites(result.data) : undefined
           // Two worlds at most: the one being entered and perhaps the room's own.
           if (this.prepared.size >= 2) this.prepared.delete(this.prepared.keys().next().value!)
-          this.prepared.set(key, { ...result, rtinFinest })
+          this.prepared.set(key, { ...result, rtinFinest, sites })
         } else if ('broken' in result) {
           console.warn('Terrain worker unavailable; generating on the main thread.', result.broken)
           if (this.worker === worker) { worker.terminate(); this.worker = null }
         } else console.warn('Terrain worker failed; generating on the main thread.', result.failed)
-      })
+      }).finally(() => this.preparing.delete(key))
       this.preparing.set(key, job)
       return job
     } finally {
@@ -1294,6 +1294,9 @@ export class ProceduralTerrain implements Terrain {
       longFrames.end('terrain.collider.replace', colliderStart)
     }
     stage('collider')
+    // A same-world reseat must see the incoming rock, even if buttes were just switched off.
+    const replaceButtes = MARS_OUTCROP_RECIPE.matches(this.data) || MARS_OUTCROP_RECIPE.matches(old)
+    if (replaceButtes) this.outcroppings.rebuild(ready?.sites)
     this.version++
     console.info(`terrain regenerated: seed ${this.seed}, ${this.lastGenerateMs.toFixed(0)} ms${ready ? ' off the main thread' : ''}`)
     const listenersStart = longFrames.start()
@@ -1387,7 +1390,7 @@ export class ProceduralTerrain implements Terrain {
       this.starBlooms = undefined
       this.biomeFlora.rebuild()
       this.marsRocks.rebuild()
-      this.outcroppings.rebuild()
+      if (!replaceButtes) this.outcroppings.rebuild()
       this.refreshMarsGround()
       this.lakeFloor.rebuild()
       this.glacialFlora.rebuild()
