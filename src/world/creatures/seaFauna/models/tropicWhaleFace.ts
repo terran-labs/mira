@@ -61,7 +61,7 @@ function globe(n: number, phase: number, near: boolean) {
       const iris = mix(umber, honey, gold).lerp(pupil, smooth(angle, .45, .525))
       const white = mix(sclera, ink, .31 + .69 * smooth(angle, .67, .99))
       const shade = angle < .28 ? pupil.clone() : iris.lerp(white, smooth(angle, .56, .705))
-      if (near) shade.lerp(wet, 1 - smooth(Math.hypot(x + .041, y - .054), .009, .026))
+      if (near || n > 7) shade.lerp(wet, 1 - smooth(Math.hypot(x + .041, y - .054), .009, near ? .026 : .042))
       lens.point(x, y, radius * cos(angle), shade)
     })
   }
@@ -97,7 +97,7 @@ export function whaleFace(ctx: Coat, root: THREE.Group, skull: THREE.Group, skul
     const nostril = joint(skull, 'Blowhole', x - skullX, y + height - .013, side * .239)
     nostril.rotation.set(-PI / 2 + side * .093, 0, side * .21)
     batch.add(iris, true, batch.worn ? [] : [
-      globe(mobile ? 36 : 64, phase, true), globe(12, phase, false), globe(7, phase, false),
+      globe(mobile ? 36 : 64, phase, true), globe(20, phase, false), globe(7, phase, false),
     ])
     batch.add(nostril, false, batch.worn ? [] : [vent(mobile ? 16 : 28), vent(10)])
     return { side, frame, iris, nostril }
@@ -136,7 +136,7 @@ export function whaleFace(ctx: Coat, root: THREE.Group, skull: THREE.Group, skul
     }
     // One symmetric joint draws both slits shut, carrying the skin forward
     // over the corneas. The unweighted cheek and the skull stay where they are.
-    lids.position.y = eye.y + .119 * follow / Math.max(1, attention) * (1 - blink)
+    lids.position.y = eye.y + .066 * follow / Math.max(1, attention) * (1 - blink)
     lids.scale.set(1, 1 - .64 * blink, 1 + .006 * blink)
   }
 }
