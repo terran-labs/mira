@@ -1456,6 +1456,24 @@ it('asks for what nobody sees yet a little in each draw of a held crossing, and 
   } finally { clock.mockRestore() }
 })
 
+it('asks first for what takes longest to build, whoever names it and wherever the camera looks', async () => {
+  // The open leads' water is the largest shader on Ice, and out of sight at most arrivals (#1019). Asked for after
+  // the rest of the world it is ready after the rest, and a driver who has reached a lead by then sees it come in late.
+  const scene = new Scene(), [near, water, far] = Array.from({ length: 3 }, () => new Mesh(new BoxGeometry(), new MeshBasicMaterial()))
+  for (const mesh of [near, water, far]) mesh.visible = false
+  scene.add(near, water, far)
+  const asked: object[] = []
+  const backend = { device: {}, createRenderPipeline() {}, draw({ object }: { object: object }) { expect([near, water, far]).not.toContain(object) } }
+  const renderer = asRenderer(scene, backend, object => { asked.push(object) })
+  const systems: System[] = [{ precompileMeshes: () => [near] }, { precompileLongestMeshes: () => [water], precompileMeshes: () => [far] }]
+  const { arch, frame } = heldCrossing({ scene, backend, renderer, terrain: { ready: true }, systems })
+  for (let i = 0; i < 20 && !asked.length; i++) await frame()
+  expect(asked).toEqual([water])
+  for (let i = 0; i < 20 && !arch.farDrawn; i++) await frame()
+  expect(arch.farDrawn).toBe(true)
+  expect(asked).toEqual([water, near, far])
+})
+
 /** Three's own path for an object: made ready, then drawn. Whatever replaces `renderObject` for a draw is met by every object. */
 function asRenderer(scene: Scene, backend: { draw(drawn: { object: object }): void }, makeReady: (object: object) => void) {
   return {

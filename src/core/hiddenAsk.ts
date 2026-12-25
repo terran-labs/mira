@@ -23,9 +23,10 @@ interface AskedRenderer {
  * draw is given a time: it goes on to the next system, and to the next object, only while some of that is left. What
  * cannot be divided is one system's preparation, after which that draw asks for nothing more, and one object.
  *
- * It covers what an entry's own draw covers: `prepareCoveredDraw` and `precompileMeshes`. What an entry does besides
- * is not asked here: `precompileFirstMeshes`, `warmCovered`, `warmCpuDuringBatch`. Nor is what a system does not have
- * yet when its turn comes, as Fire's plants while their module is still loading.
+ * It covers what an entry's own draws cover: `precompileLongestMeshes` first and by themselves, for their shaders take
+ * longest, then `prepareCoveredDraw` and `precompileMeshes`. What an entry does besides is not asked here:
+ * `precompileFirstMeshes`, `warmCovered`, `warmCpuDuringBatch`. Nor is what a system does not have yet when its turn
+ * comes, as Fire's plants while their module is still loading.
  */
 export class HiddenAsk {
   /** Draws that asked for something, and the longest time one of them took for it, ms. For the tools. */
@@ -41,6 +42,7 @@ export class HiddenAsk {
     // An entry's order. The water goes first: it puts out the far half of all that hangs from something hidden, and the
     // owners of those are shown after.
     this.left = [...named.filter(system => system.discoverCoveredHelpers), ...named.filter(system => !system.discoverCoveredHelpers)]
+    for (const system of systems) this.take(() => system.precompileLongestMeshes?.())
   }
 
   /**
@@ -89,9 +91,15 @@ export class HiddenAsk {
 
   /** One system's turn, in an entry's own order: what it prepares for a covered draw it then sets right for this one. */
   private prepare(system: System): void {
-    try {
+    this.take(() => {
       if (system.prepareCoveredDraw) { system.prepareCoveredDraw(); system.prepareWorldDraw?.() }
-      for (const mesh of system.precompileMeshes?.() ?? []) this.turn.push(mesh)
+      return system.precompileMeshes?.()
+    })
+  }
+
+  private take(named: () => Iterable<THREE.Object3D> | undefined): void {
+    try {
+      for (const mesh of named() ?? []) this.turn.push(mesh)
     } catch (error) {
       // It is built when it is first seen, as it would have been without this. The crossing goes on.
       console.warn('World preparation behind the picture failed', error)
