@@ -1268,13 +1268,13 @@ export const weatherSystemSpeed = defineParam<number>({
 })
 /**
  * How often the picture of weather that travels (#954, src/world/weather/weatherPass.ts) is drawn: this many times for each cell
- * of the map its systems cross, 8 m on a planet of the usual size. At 64 it is every step they take. With fewer, the clouds, their
- * shade and the air's shafts hold the last one for up to that much longer. Each player's own, for it is how the sky is drawn and
+ * of the map its systems cross, 8 m on a planet of the usual size. At 64 it is every step they take. At 16 the clouds, their
+ * shade and the air's shafts hold the last one for up to four times as long. Each player's own, for it is how the sky is drawn and
  * not what the weather is: mist, rain and wet ground do not come from the picture.
  */
 export const weatherPictureSteps = defineParam<number>({
   id: 'weather.pictureSteps', label: 'Travelling weather drawn (times a cell, preview)', group: 'Weather', scope: 'client',
-  default: 64, min: 4, max: 64, step: 4, choices: [4, 8, 16, 64],
+  default: 64, min: 16, max: 64, step: 48, choices: [16, 64],
 })
 /**
  * While systems travel: seconds for the ground to take up most of the rain that falls on it, and to dry of it.
@@ -1293,22 +1293,25 @@ export const weatherDrying = defineParam<number>({
  * its own. Over 0 rain and snow answer to the cloud over the place (weatherState.ts FALL_COVER) and no longer to the
  * planet's cover, so a fair world has weather on its peaks and none on its flats. It goes with the planet's own low
  * cloud (cloudLook.ts liftShare): Mars and the moon get none, the desert about half. 0 is the sky and the rain as they were.
+ * Hidden until snow may fall from inside a cap: a build without that rule must never show one (#954).
  */
 export const weatherCapCloud = defineParam<number>({
-  id: 'weather.capCloud', label: 'Cap cloud on high ground (cover, preview)', group: 'Weather', scope: 'world',
-  default: 0, min: 0, max: 0.6, step: 0.05,
+  id: 'weather.capCloud', label: 'Cap cloud on high ground (cover, host only, preview)', group: 'Weather', scope: 'world',
+  default: 0, min: 0, max: 0.6, step: 0.05, hidden: true,
 })
 /**
  * Storm cloud (#954): while weather systems travel, how much of such a cap a low, a front or a storm cell carries with it, so
- * that its passing is seen and it rains under it on low ground too. Read only with weather.capCloud and weather.systemSpeed over 0.
+ * that its passing is seen and it rains under it on low ground too. Read only with weather.capCloud and weather.systemSpeed over 0,
+ * and hidden with them.
  */
 export const weatherStormCloud = defineParam<number>({
-  id: 'weather.stormCloud', label: 'Passing storms bring cloud (share of a cap, preview)', group: 'Weather', scope: 'world',
-  default: 0, min: 0, max: 1, step: 0.05,
+  id: 'weather.stormCloud', label: 'Passing storms bring cloud (share of a cap, host only, preview)', group: 'Weather', scope: 'world',
+  default: 0, min: 0, max: 1, step: 0.05, hidden: true,
 })
 /** The host's alone (shared/chat.ts): changing one lays the weather out again for everyone in the room. */
 export const WEATHER_HOST_ONLY_PARAM_IDS: readonly string[] = [
   weatherShared.def.id, weatherWindTerrain.def.id, weatherSystemSpeed.def.id, weatherWetting.def.id, weatherDrying.def.id,
+  weatherCapCloud.def.id, weatherStormCloud.def.id,
 ]
 
 /**

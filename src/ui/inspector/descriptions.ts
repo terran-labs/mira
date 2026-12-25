@@ -77,7 +77,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   'sky.shaftSkyFloorLow': 'The same at dawn and dusk, when one mountain can shade the whole sky. Higher keeps the dusk sky lit; lower brings back a deep dark wedge over the peak.',
   'sky.shaftCloudShade': 'How much of the sunlight a cloud takes from the air in its shadow. Lower keeps the sky behind cloud brighter; higher makes deeper shadow shafts under cloud.',
   'weather.cloudCoverage': 'How much of the sky the clouds fill.',
-  'weather.pictureSteps': 'How often this device draws weather that travels. Fewer is cheaper, and clouds and their shade then move in longer steps. Rain, mist and wet ground are the same either way.',
+  'weather.pictureSteps': 'How often this device draws weather that travels. 16 is cheaper than 64, and clouds and their shade then move in longer steps. Rain, mist and wet ground are the same either way.',
   'weather.capCloud': 'How much cloud gathers where high ground lifts the air, so peaks wear a cap. Above 0, rain and snow fall only from cloud overhead. It goes with the planet\'s own low cloud: Mars and the moon get none, the desert about half.',
   'weather.stormCloud': 'How much cloud a passing storm or front brings with it, as a share of the cap cloud on high ground. It needs cap cloud on and weather that travels.',
   'weather.fogDensity': 'How quickly the distance fades into the air.',
@@ -150,6 +150,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   'post.cloudLimbRing': 'From high up and from orbit: how much of the low cloud stands round the planet\'s edge as a ring. 0 fades it out at the edge; 1 keeps the whole ring, the look from 10 December.',
   'post.cloudStarlight': 'Soft cool blue-silver indirect starlight on clouds on a planet\'s dark side, from ground level and orbit. 0 turns starlight fill off; 1 is the calibrated default.',
   'weather.orographic': 'Coarse planet-scale terrain weather: moisture builds lower, denser cloud banks on windward mountain slopes and clears dry rain shadows in leeward valleys. 0 turns terrain modulation off.',
+  'weather.windTerrain': 'Which way mountain cloud and valley fog face. 1 follows this world\'s own wind: cloud gathers on the slopes it blows against, the far side dries, and a valley open to it holds less fog. 0 is the same fixed direction on every world. Only the host can change it.',
   // The planet seen from high up (issue 607).
   'terrain.limbEase': 'How much the land near the planet\'s edge is rounded off when you see the whole planet from high up, so the outline is smooth instead of a ring of crags. 0 off, 1 full. Nothing changes near the ground or in physics.',
   'terrain.limbEaseStart': 'How far in from the planet\'s edge, in degrees round the planet, the rounding begins. Larger rounds more of the land you see at an angle; smaller keeps more of it but leaves more crags on the outline.',

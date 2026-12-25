@@ -107,7 +107,8 @@ export function createWeatherPass(cells: number): WeatherPass {
     _rendererState = RendererUtils.resetRendererState(renderer, _rendererState as never)
     try {
       if (mrt) renderer.setMRT(null)
-      // The target is cleared first, though every pixel is written: a phone that is not told so loads the old picture into its tiles.
+      // The target is cleared first, though every pixel is written, so that nothing of the old picture is asked for. It is
+      // no saving: a Pixel 11 Pro took as long without it (24 December 2026).
       renderer.setRenderTarget(target)
       quad.render(renderer)
       renderer.setRenderTarget(null)

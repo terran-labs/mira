@@ -368,7 +368,7 @@ describe('the map in play while they travel', () => {
   it('moves the sky and nothing else, through a slow frame too, and a newcomer sees the same sky, mist and wet ground', () => {
     room.now = T0; set(weatherSynoptic, 1); set(postCloudFogBridge, 1); set(weatherSystemSpeed, 4)
     // One who draws it seldom stands in the same weather as one who draws every step.
-    set(weatherPictureSteps, 4)
+    set(weatherPictureSteps, 16)
     const a = enter(), { version, layout, texture: drawn } = a.wm, before = sky(a.wm.moving!.fields, a.wm.moving!.carry, 5)
     a.play(10); a.frame(1); a.play(13)
     expect([a.wm.version, a.wm.layout]).toEqual([version, layout])

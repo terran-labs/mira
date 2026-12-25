@@ -7,7 +7,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { type Peer, Room } from '../../server/room'
 import { params } from '../../shared/params'
-import { weatherDrying, weatherShared, weatherSystemSpeed, weatherWetting, weatherWindTerrain } from '../../shared/previewParams'
+import { weatherCapCloud, weatherDrying, weatherShared, weatherStormCloud, weatherSystemSpeed, weatherWetting, weatherWindTerrain } from '../../shared/previewParams'
 import { PROTOCOL_VERSION, type ServerMessage } from '../../shared/protocol'
 import { ParamPanel } from '../../src/ui/ParamPanel'
 import { applyPlanet, applyWorldLink } from '../../src/world/planets'
@@ -29,7 +29,7 @@ class FakePeer implements Peer {
   close(): void {}
 }
 
-const UNFINISHED = [weatherShared, weatherSystemSpeed, weatherWetting, weatherDrying]
+const UNFINISHED = [weatherShared, weatherSystemSpeed, weatherWetting, weatherDrying, weatherCapCloud, weatherStormCloud]
 const HOSTS = [...UNFINISHED, weatherWindTerrain]
 
 afterEach(() => { vi.unstubAllGlobals(); applyPlanet('volcanic', 1, { resetWorld: true }) })
