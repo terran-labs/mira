@@ -207,7 +207,12 @@ export function lids(ctx: Coat, body: Sculpt, b: ValleyBones, openings: ReturnTy
     eyes.position.x += .49 * r * blink
     eyes.position.y -= 1.01 * r * blink
     eyes.scale.set(1, 1 - .98 * blink, 1 + .178 * blink)
-    gaze.position.z = -.16 * r * lead * (1 - blink)
+    // The globe withdraws behind the closing lid. Both eyes are in
+    // the same frame, so change their separation symmetrically.
+    const close = smooth(blink,.55,1)
+    gaze.position.x = -.46*r*close
+    gaze.position.z = -.16*r*lead*(1-blink)
+    gaze.scale.z = 1 - .82*r*close/openings[0].width
   }
 }
 

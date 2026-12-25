@@ -121,6 +121,7 @@ for (const kind of ['adult','cub'] as const) {
     stride(model.rig,bearLegs,seed,soles,carry)
     const snapshot = matrices(), point = new THREE.Vector3()
     const usual = model.nose.getWorldPosition(point).y
+    const support = soles[1].getWorldPosition(new THREE.Vector3())
     for (const side of [-1,1]) {
       model.pose({ ...rest, stand:1,sniff:1,yaw:side*.85,scratch:side })
       bounds()
@@ -129,7 +130,6 @@ for (const kind of ['adult','cub'] as const) {
     }
     // She draws one forepaw to her mouth. Sliding the loaded paw
     // forward to meet a seated body would drag it across the ground.
-    const support = soles[1].getWorldPosition(new THREE.Vector3())
     for (const progress of [0,.25,.5,.75,1,.5,0]) {
       model.pose({ ...rest, sit:1, gather:progress, chew:progress })
       expect(soles[1].getWorldPosition(point).distanceTo(support)).toBeLessThan(1e-6)
