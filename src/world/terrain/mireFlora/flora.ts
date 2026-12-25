@@ -1,6 +1,6 @@
 import * as T from 'three/webgpu'
 import { rng } from '../noise'
-import { middleCrownPetal } from './crownPetals'
+import { crownPetal, farCrownBud } from './crownPetals'
 
 export const species = ['spire', 'crown', 'lantern', 'lotus', 'pad'] as const
 export type Kind = typeof species[number]
@@ -92,9 +92,10 @@ export function grow(kind: Kind, tier: Tier, seed: number) {
         // Both sides share the same vertices at distance. Use their mean tint.
         const relief = tier === 2 ? 0 : flesh
         const edge = abs(s), keel = Math.exp(-s * s * 26)
-        const w = width * (.17 * (1 - t) + hump ** (tall ? .57 : .42) * (.48 + .95 * t) * (tier === 2 ? 1.045 : 1))
+        const w = width * (.17 * (1 - t) + hump ** (tall ? .57 : .42) * (.48 + .95 * t) * (tall && tier === 2 ? 1.045 : 1))
         const scallop = sin(tau * 4 * t + i) * edge ** 4
-        const thickness = w * (.29 * flesh + .39 * edge ** 2 + .075 * keel + (tall ? .08 : .18) * scallop + .2 * s)
+        const farCrown = !tall && tier === 2
+        const thickness = w * ((farCrown ? .33 : .29) * flesh + .39 * edge ** 2 + .075 * keel + (tall ? .08 : .18) * scallop + .2 * s)
         const angle = a + (tall ? .81 : .22) * t ** 1.4
         const r = .14 + reach * (t + .12 * hump) - thickness * (.36 + .58 * t)
         const y = lift * t + bend * sin(t * tau) + (tall ? .49 : .24) * t ** 7 + thickness * .82
@@ -103,16 +104,17 @@ export function grow(kind: Kind, tier: Tier, seed: number) {
           .lerp(color(plum ? 0x913567 : 0x08866d), hump * .73 + .23 * t)
           .lerp(color(plum ? 0xff85bd : 0x72edbc), t ** 5 * .74 + .24 * edge ** 5)
         return {
-          p, tint: tint.multiplyScalar(.62 + .34 * t + .19 * relief + .13 * cos(PI * s * 3)),
+          p, tint: tint.multiplyScalar((farCrown ? .67 : .62) + .34 * t + .19 * relief + .13 * cos(PI * s * 3)),
           light: color(plum ? 0xff439e : 0x11f6d4, .24 * keel * hump + .41 * t ** 7 + .1 * edge ** 6),
           vein: .38 + .56 * t, uv: [s * .5 + .5, .76 * t],
         }
       }
-      if (!tall && tier === 1) middleCrownPetal(petal, { pos, pigment, glow, tissue, index })
+      if (!tall && tier > 0) crownPetal(tier === 2, petal, { pos, pigment, glow, tissue, index })
       else patch(pick(16, 8, 2), tier === 0 ? 12 : 6, petal, 'tip')
     }
     // The nectar well and a ring of golden dewdrops.
-    patch(pick(32, 16, 8), pick(8, 5, 3), (u, t) => ({
+    if (!tall && tier === 2) patch(12, 4, farCrownBud(axis(1)), 'both')
+    else patch(pick(32, 16, 8), pick(8, 5, 3), (u, t) => ({
       p: polar(u * tau, (.52 + .14 * cos(tau * u * 7)) * sin(t * PI), t * 3.05).add(axis(1)),
       tint: color(0xcc466d), light: color(0xff9644, .7 + t), vein: .84,
     }), 'both')

@@ -34,6 +34,8 @@ function silhouette(g: BufferGeometry, angle: number) {
 }
 
 type Leaf = (g: BufferGeometry, a: number, b: number, c: number) => boolean
+type Switch = 'near to middle' | 'middle to far' | 'both'
+type Canopy = { leaf: Leaf, area: Switch, tint: Switch }
 const tropicLeaf: Leaf = (g, i) => g.attributes.uv.getY(i) < .5
 const crownPetal: Leaf = ({ attributes: { tissue } }, a, b, c) => {
   // The vein grows along a petal. The nectar well has a constant vein.
@@ -59,7 +61,7 @@ function crownTint(g: BufferGeometry, leaf: Leaf) {
   return new Color(sum.x / area, sum.y / area, sum.z / area).convertLinearToSRGB().toArray()
 }
 
-function checkTransitions(kind: string, levels: BufferGeometry[], leaf?: Leaf, firstCanopyCheck = 1) {
+function checkTransitions(kind: string, levels: BufferGeometry[], canopy?: Canopy) {
   try {
     for (let i = 1; i < levels.length; i++) {
       let shared = 0, total = 0, previous = 0
@@ -72,12 +74,15 @@ function checkTransitions(kind: string, levels: BufferGeometry[], leaf?: Leaf, f
       }
       // Leave two points below the 92 percent design target for sampling at the edges.
       expect(shared / (total - shared), `${kind} from level ${i - 1} to ${i}`).toBeGreaterThanOrEqual(.9)
-      if (leaf && i >= firstCanopyCheck) {
+      const change = i === 1 ? 'near to middle' : 'middle to far'
+      if (canopy && (canopy.area === 'both' || canopy.area === change)) {
         const ratio = (total - previous) / previous
-        expect(Math.abs(ratio - 1), `${kind} change in covered area`).toBeLessThanOrEqual(.05)
-        const before = crownTint(levels[i - 1], leaf), after = crownTint(levels[i], leaf)
+        expect(Math.abs(ratio - 1), `${kind} ${change} area`).toBeLessThanOrEqual(.05)
+      }
+      if (canopy && (canopy.tint === 'both' || canopy.tint === change)) {
+        const before = crownTint(levels[i - 1], canopy.leaf), after = crownTint(levels[i], canopy.leaf)
         for (const [channel, value] of before.entries())
-          expect(Math.abs(value - after[channel]), `${kind} change in leaf colour`).toBeLessThan(.08)
+          expect(Math.abs(value - after[channel]), `${kind} ${change} leaf colour`).toBeLessThan(.08)
       }
     }
   } finally {
@@ -104,7 +109,8 @@ function starBloom(level: 'mid' | 'far', phase: number) {
 }
 
 it('keeps the same plant in view as the player approaches', () => {
-  for (const kind of [0, 1]) checkTransitions(species[kind], [grow(kind, 0), grow(kind, 1), grow(kind, 2)], tropicLeaf, 2)
+  for (const kind of [0, 1]) checkTransitions(species[kind], [grow(kind, 0), grow(kind, 1), grow(kind, 2)],
+    { leaf: tropicLeaf, area: 'middle to far', tint: 'middle to far' })
   checkTransitions('cascade fern', [buildFernGeometry(true), buildFernGeometry(false)])
   // Both groves use seed 802. Fire bakes the three taller species from their near meshes.
   for (const kind of firePlants) {
@@ -114,7 +120,7 @@ it('keeps the same plant in view as the player approaches', () => {
   }
   for (const kind of mirePlants) {
     const levels = [mire(kind, 0, 802), mire(kind, 1, 802), mire(kind, 2, 802)]
-    checkTransitions(kind, levels, kind === 'crown' ? crownPetal : undefined)
+    checkTransitions(kind, levels, kind === 'crown' ? { leaf: crownPetal, area: 'both', tint: 'both' } : undefined)
   }
   for (const [pose, phase] of [['bud', -Math.PI / 2], ['opening', 0], ['open', Math.PI / 2]] as const) {
     checkTransitions('star-bloom ' + pose, [starBloom('mid', phase), starBloom('far', phase)])
