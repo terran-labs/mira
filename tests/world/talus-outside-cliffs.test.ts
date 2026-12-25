@@ -132,8 +132,9 @@ for (const [run, seeds] of [[true, [894493, 373048]], [LONG_SWEEPS, [4, 7, 12345
 
 // In a world of the first Alpine revision the lone rocks became knobs (#1033), which take no boulders from
 // the walls' supply. Only 24 outcrops get any, so a turn given up there went to a later cliff. What a player
-// would hit: a pile of boulders where they had parked on open ground, after the update (#1169).
-it.each([373048, 853714, 349433, 4242])('gives a first-revision world no boulder it did not have, seed %i', seed => {
+// would hit: a pile of boulders where they had parked on open ground, after the update (#1169). With the
+// turns given up, seed 349433 grew 30 solid ones and 4242 grew 10; the other four seeds tried grew none.
+it.each([349433, 4242])('gives a first-revision world no boulder it did not have, seed %i', seed => {
   applyPlanet('alpine', seed, { nameSeed: 1, fresh: true })
   const data = generateTerrain(seed, { ...currentTerrainSettings(), alpineRevision: 1 })
   const sampler = new HeightSampler(data)
