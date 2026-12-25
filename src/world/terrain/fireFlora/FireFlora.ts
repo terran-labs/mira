@@ -177,7 +177,7 @@ export function createFireFlora(
     { near: { value: 0 }, band: { value: 1 }, worldSize: { value: size }, far },
     mobile ? 2 : 3,
     lodDitherKeep(attribute<'float'>('lodFade', 'float')),
-    surface.flatEmbers,
+    surface.flatLight,
   )
   prepare(farMaterial)
   const impostors = new T.Mesh(farGeometry, farMaterial)

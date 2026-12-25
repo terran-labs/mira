@@ -141,7 +141,7 @@ describe('Fire vegetation (#802)', () => {
   // A plant that binds a ninth vertex buffer, or whose shader does not build, is not drawn at all.
   it.each([false, true])('draws a plant and its impostor part way through a hand-over, phone %s', (phone) => {
     const map = new DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1)
-    const { material } = fireSurface(map, phone, new Vector3(0, 1, 0))
+    const { material, flatLight } = fireSurface(map, phone, new Vector3(0, 1, 0))
     for (const kind of species) {
       const { mesh } = lodLevelMesh(grow(kind, 1, 802), material, 1, kind, { tinted: false })
       mesh.count = 1
@@ -151,7 +151,7 @@ describe('Fire vegetation (#802)', () => {
     const far = lodLevelMesh(impostorGeometry(1), material, 1, 'far', { tinted: false }).mesh.geometry
     const uniforms = { near: { value: 0 }, band: { value: 1 }, worldSize: { value: 0 }, far: { value: 900 } }
     const keep = lodDitherKeep(attribute<'float'>('lodFade', 'float'))
-    expect(validateShaderMesh(new Mesh(far, impostorMaterial(baked as unknown as ImpostorAtlas, uniforms, phone ? 2 : 3, keep)))).toEqual([])
+    expect(validateShaderMesh(new Mesh(far, impostorMaterial(baked as unknown as ImpostorAtlas, uniforms, phone ? 2 : 3, keep, flatLight)))).toEqual([])
   })
   // The plants are baked again for each world and each change of quality profile. A scratch or a depth buffer kept
   // from one bake is memory a phone never gets back; a part of the atlas left out is a plant that vanishes far away.

@@ -19,7 +19,7 @@ import {
   length, log2, varyingProperty, round, positionPrevious, ivec2, textureLoad, output,
 } from 'three/tsl'
 import { CONIFER_ALPHA_CUTOFF, sprayUV } from './coniferAtlas'
-import { LEAF_TINT, useSubsurfaceLighting } from '../surfaceLook'
+import { LEAF_TINT, useLeafLighting, useSubsurfaceLighting } from '../surfaceLook'
 
 export const IMPOSTOR_GRID = 8
 /**
@@ -422,11 +422,12 @@ const octDecode = (Fn as any)(([e]: [any]) => {
  * trees.coniferImpostorViews in the quality table).
  * `keep` is true where the impostor may draw a pixel and false where its mesh has it, for a forest
  * that hands over on a clock (`lod/lodFadeNode.ts`) and not over the `near` band.
- * `glow` turns the baked lights into the light they give, for an atlas baked with them: no read
- * beyond the normal's own.
+ * `own` is the light a plant gives and lets through by its own rule, from its baked lights, its colour and its
+ * share of leaf. It stands in for the needles' light, so the picture answers the sun as its mesh does. No read
+ * beyond the two pictures' own.
  */
 export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniforms, views: 2 | 3 = 3, keep?: THREE.Node<'bool'>,
-  glow?: (lights: THREE.Node<'float'>) => THREE.Node<'vec3'>): THREE.MeshStandardNodeMaterial {
+  own?: (lights: THREE.Node<'float'>, colour: THREE.Node<'vec3'>, leaf: THREE.Node<'float'>) => THREE.Node<'vec3'>): THREE.MeshStandardNodeMaterial {
   const n = IMPOSTOR_GRID
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.82, metalness: 0, side: THREE.DoubleSide })
   material.name = 'Conifer impostors'
@@ -574,7 +575,9 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
     const world = vec3(c.mul(local.x).add(s.mul(local.z)), local.y, s.mul(local.x).negate().add(c.mul(local.z)))
     return normalize(cameraViewMatrix.mul(vec4(normalize(world), 0)).xyz)
   })()
-  if (glow) material.emissiveNode = glow(normalTex.a)
-  useSubsurfaceLighting(material, normalTex.z, LEAF_TINT, false, 'needles')
+  if (own) {
+    material.emissiveNode = own(normalTex.a, albedo, normalTex.z)
+    useLeafLighting(material, normalTex.z)
+  } else useSubsurfaceLighting(material, normalTex.z, LEAF_TINT, false, 'needles')
   return material
 }

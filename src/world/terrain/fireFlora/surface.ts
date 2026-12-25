@@ -16,6 +16,7 @@ import {
   vec3,
 } from 'three/tsl'
 import { lodDitherKeep } from '../../lod/lodFadeNode'
+import { useLeafLighting } from '../surfaceLook'
 
 export function random(seed: number) {
   return () => ((seed = (Math.imul(1664525, seed) + 1013904223) | 0) >>> 0) / 4294967296
@@ -225,10 +226,7 @@ export function fireSurface(map: T.Texture, mobile: boolean, sun: T.Vector3) {
     .add(rim.mul(0.14))
     .add(0.035)
     .mul(smoothstep(-0.06, 0, toSun.y))
-  const scatter = tex.rgb
-    .mul(vec3(1, 0.57, 0.19))
-    .mul(leaf)
-    .mul(light)
+  const scatter = (colour: T.Node<'vec3'>, leafy: T.Node<'float'>) => colour.mul(vec3(1, 0.57, 0.19)).mul(leafy).mul(light)
   // Warmth above zero burns and pulses, day and night.
   const heat = warmth
     .max(0)
@@ -248,7 +246,8 @@ export function fireSurface(map: T.Texture, mobile: boolean, sun: T.Vector3) {
     .mul(tips.mul(tips).add(tex.r.mul(share)))
     .mul(dusk)
     .mul(EMBER)
-  material.emissiveNode = scatter.add(FIRE_LIGHT.mul(heat.add(points)))
+  material.emissiveNode = scatter(tex.rgb, leaf).add(FIRE_LIGHT.mul(heat.add(points)))
+  useLeafLighting(material, leaf)
   material.maskNode = lodDitherKeep(attribute<'float'>('lodFade', 'float'))
   // A leaf's own normal, on both of its sides, as the flat picture has it. Left alone, three.js turns the
   // normal round on the back of a leaf, and that side then takes the orange light off the ground: on
@@ -258,5 +257,7 @@ export function fireSurface(map: T.Texture, mobile: boolean, sun: T.Vector3) {
   // points above give where the shape gives way to the picture: at 32 m on a phone and three times as far on
   // desktop, where the points have already faded. A picture holds a little under half of the branch ends' area.
   const flatEmbers = (lights: T.Node<'float'>) => FIRE_LIGHT.mul(lights.mul(dusk).mul(mobile ? 0.5 : 0.32))
-  return { material, clock, dusk, flatEmbers }
+  /** The flat picture's own light: its embers, and daylight coming through its leaves as through the shapes'. */
+  const flatLight = (lights: T.Node<'float'>, colour: T.Node<'vec3'>, leafy: T.Node<'float'>) => scatter(colour, leafy).add(flatEmbers(lights))
+  return { material, clock, dusk, flatLight }
 }
