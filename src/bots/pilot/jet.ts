@@ -28,7 +28,7 @@ import { FIXED_DT } from '../../core/physics'
 import type { Terrain } from '../../world/Terrain'
 import { atmosphereValue } from '../../world/weather/params'
 import { jetCruiseSpeed, jetTerrainClearance, jetTowClearance } from '../params'
-import type { DriveGoal, NavProfile, Pilot, PilotStatus } from './types'
+import type { DriveGoal, NavProfile, Pilot, PilotStatus, StandingThing } from './types'
 
 /** Tuning, shared by every jet pilot. Values a lead might put on sliders. */
 export const jetPilotTuning = {
@@ -136,6 +136,8 @@ function headingError(fx: number, fz: number, dx: number, dz: number): number {
   return Math.atan2(fx * dz - fz * dx, fx * dx + fz * dz)
 }
 
+const NOTHING_STANDING: readonly StandingThing[] = []
+
 export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
   const profile: NavProfile = {
     maxGrade: Infinity, liquid: 'ignored', flies: true, roadCost: 1, cruiseAltitude: jetPilotTuning.cruiseAltitude,
@@ -181,6 +183,8 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     const liq = terrain.liquidKindAt && !terrain.liquidKindAt(x, z) ? undefined : terrain.liquidHeightAt?.(x, z)
     return liq !== undefined && Number.isFinite(liq) && liq > ground ? liq : ground
   }
+  /** What stands on the ground near the way (`DriveGoal.standing`), read by the look ahead only. */
+  let standing: readonly StandingThing[] = NOTHING_STANDING
   // Still-surface lookup for high-altitude terrain clearance lookahead: skips 10-sine ocean wave math 30x/step.
   const stillSurface = (x: number, z: number) => {
     const rawGround = terrain.heightAt(x, z)
@@ -188,7 +192,14 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     const liq = terrain.liquidKindAt && !terrain.liquidKindAt(x, z)
       ? undefined
       : (terrain.liquidLevelAt?.(x, z) ?? terrain.liquidHeightAt?.(x, z))
-    return liq !== undefined && Number.isFinite(liq) && liq > ground ? liq : ground
+    let top = liq !== undefined && Number.isFinite(liq) && liq > ground ? liq : ground
+    for (let i = 0; i < standing.length; i++) {
+      const o = standing[i]
+      if (o.topY <= top) continue
+      const dx = x - o.x, dz = z - o.z
+      if (dx * dx + dz * dz < o.r * o.r) top = o.topY
+    }
+    return top
   }
 
   /**
@@ -258,6 +269,7 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     }
     if (!(cachedMass > 0)) cachedMass = body.mass()
 
+    standing = goal.standing ?? NOTHING_STANDING
     const groundHere = surface(pos.x, pos.z)
     const height = pos.y - groundHere
     status.airborne = height > gearHeight + .4
