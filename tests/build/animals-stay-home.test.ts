@@ -102,10 +102,10 @@ function holds<T>(planet: string, seed: number, recipe: HomeRecipe<T>, places: (
 
 /** A tower set down right on a home: build mode is told somebody lives there, and they move clear of it. */
 function tower<T>(planet: string, seed: number, recipe: HomeRecipe<T>, places: (home: T) => Spot[]) {
-  const plain = world(planet, seed), { plan } = homeOf(plain, recipe), { size } = plain.data
+  const plain = world(planet, seed), living = homeOf(plain, recipe), { plan } = living, { size } = plain.data
   for (const { x, z } of places(plan!)) {
     const piece = { x: wrapCoord(x, size), z: wrapCoord(z, size), x2: wrapCoord(x, size), z2: wrapCoord(z, size), r: 8 }
-    homeOf(plain, recipe)
+    expect(staysHome(plain, recipe, living)).toBe(true)
     expect(makesRoom(plain.data, piece), 'somebody lives here').toBe(true)
     const now = world(planet, seed, { scatterKeepOut: [piece] }), moved = homeOf(now, recipe)
     expect(moved.asMade).toBe(false)
