@@ -614,7 +614,8 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     if (b.yeti && gathering && (b.pose.x - gathering.hearth.x) ** 2 + (b.pose.z - gathering.hearth.z) ** 2 < 36) {
       const { species, scale } = b.member.spec
       touching.length = 0
-      for (const car of vehicles) if (campContact(car, b.pose, species.radius * scale, wrapSize)) touching.push(car)
+      const height = b.shield.offsetY + b.shield.ry
+      for (const car of vehicles) if (campContact(car, b.pose, species.radius * scale, height, gathering, wrapSize)) touching.push(car)
       vehicles = touching
     }
     if (stepCreatureShield(b.shieldState, shieldActor, vehicles, now, faunaShieldBounce.value, bounce, fallbackSpeed, cooldowns, wrapSize)) {

@@ -30,21 +30,32 @@ function step(site: YetiGathering, member: CreatureMember, index: number) {
   return { leg, seat, rear: along < 0, time: 0, duration: leg.pre + leg.move + leg.post }
 }
 
+// Only the seats at the mouth have a second place to sit around a parked car.
+function inMouth(across: number, along: number, height: number) {
+  return Math.abs(across) < 2.5 && along >= -8.6 && along <= -4 && Math.abs(height) <= 4
+}
+
 // The vehicle circle reaches sideways as far as the bumper reaches forwards.
 // In the aisle that makes both rows bounce a car with open ground on either side.
 // Probe the hull in the vehicle's tile at the height where it meets the walker.
 const probe = { x: 0, y: 0, z: 0 }
-export function campContact(car: WorldPerson, pose: { x: number; y: number; z: number }, radius: number, size: number) {
+export function campContact(car: WorldPerson, pose: { x: number; y: number; z: number }, radius: number,
+  height: number, site: YetiGathering, size: number) {
   if (!car.chassis) return true
   const dx = size > 0 ? wrapDelta(car.x, pose.x, size) : pose.x - car.x
   const dz = size > 0 ? wrapDelta(car.z, pose.z, size) : pose.z - car.z
   if (dx * dx + dz * dz > (radius + 8) ** 2) return false
-  // A family arriving around a parked car must make room, not kick it into the wall.
-  if ((car.vx ?? 0) ** 2 + (car.vz ?? 0) ** 2 < .01) return false
+  if ((car.vx ?? 0) ** 2 + (car.vz ?? 0) ** 2 < .01) {
+    const { hearth: h, approach: a } = site
+    const x = wrapDelta(h.x, car.x, size), z = wrapDelta(h.z, car.z, size)
+    if (inMouth(x * a.z - z * a.x, x * a.x + z * a.z, car.y - h.y)) return false
+  }
   probe.x = car.x + dx
   probe.z = car.z + dz
-  probe.y = Math.max(pose.y, Math.min(pose.y + radius, car.y))
-  return chassisGap(car.chassis, probe) < radius + .16
+  // A lifted chassis can clear a child's hips but still hit its head.
+  probe.y = Math.max(pose.y, Math.min(pose.y + height, car.y))
+  // The outer shoulders of the Behemoth's tyres extend .39 m past its hull.
+  return chassisGap(car.chassis, probe) < radius + .4
 }
 
 const RISE = 1.6
@@ -69,7 +80,7 @@ export function campPassage(site: YetiGathering, family: readonly Resident[], si
         if (Math.abs(car.y - h.y) > 4 || v < -8.6 || u < -6.6 || u > 4) continue
         // A long chassis parked nose in already occupies the rear seats.
         // Settle beside it until the driver asks for the rest of the aisle.
-        if (Math.abs(u) < 2.5 && v <= -4) occupied = true
+        if (inMouth(u, v, car.y - h.y)) occupied = true
         const pullingOut = car.driving || (car.vx ?? 0) * a.x + (car.vz ?? 0) * a.z >= .3
         if ((held && v < 7) || (v <= -2 && pullingOut)) open = true
       }

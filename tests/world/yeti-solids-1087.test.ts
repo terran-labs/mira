@@ -27,11 +27,28 @@ describe('A solid Yeti camp', () => {
       const car = { id: 1, ...body.translation(), chassis: body, radius: 2.8, vz: .4 }
       const beside = { x: 3.48, y: 1, z: 499 }
       const ahead = { x: .98, y: 1, z: -498 }
-      expect(campContact(car, beside, .6, 1000)).toBe(false)
-      expect(campContact(car, ahead, .6, 1000)).toBe(true)
+      const acrossSeam = { ...site, hearth: { x: 0, y: 0, z: -495 } }
+      expect(campContact(car, beside, .6, 2, acrossSeam, 1000)).toBe(false)
+      expect(campContact(car, ahead, .6, 2, acrossSeam, 1000)).toBe(true)
       car.vz = 0
-      expect(campContact(car, ahead, .6, 1000)).toBe(false)
-      expect(campContact({ ...car, chassis: undefined }, ahead, .6, 1000)).toBe(true)
+      expect(campContact(car, ahead, .6, 2, acrossSeam, 1000)).toBe(false)
+      expect(campContact({ ...car, chassis: undefined }, ahead, .6, 2, acrossSeam, 1000)).toBe(true)
+    } finally { world.free() }
+  })
+
+  it('protects a child under a lifted chassis, beside its tyres and at seats without a spare place', () => {
+    const { world } = harness(0, false)
+    try {
+      const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(0, 1.42, -2))
+      world.createCollider(RAPIER.ColliderDesc.cuboid(1.4, .5, 3.2), body)
+      world.step()
+      const car = { id: 1, ...body.translation(), chassis: body, radius: 2.8, vz: .4 }
+      const hits = (x: number) => campContact(car, { x, y: 0, z: -2 }, .7 * .44, 1.1, site, 1000)
+      expect(hits(.98)).toBe(true)
+      expect(hits(2)).toBe(true)
+      expect(hits(3.48)).toBe(false)
+      car.vz = 0
+      expect(hits(.98)).toBe(true)
     } finally { world.free() }
   })
 
