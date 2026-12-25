@@ -6,7 +6,7 @@ const rust = color(0xc04e2a), quill = color(0x33262a)
 
 export const redTailedHawk = bird({
   name: 'Red-tailed hawk', length: .52, span: 1.25,
-  bill: .1, hook: .027, iris: 0x8e4c2a, cere: 0xf6ba38, leg: 0xeaa637, throat: .021,
+  bill: .072, hook: .027, iris: 0x8e4c2a, cere: 0xf6ba38, leg: 0xeaa637, throat: .021,
   breast: (p, top, side) => {
     const band = 1 - smooth(Math.abs(p.x + .008), .038, .09)
     const streak = .86 + .14 * Math.cos(side * 17 + 28 * p.x)

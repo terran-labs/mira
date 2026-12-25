@@ -7,11 +7,20 @@ import { foldedWings, tail, wing } from './wings'
 const upright = .86
 const hipX = -.067, hipY = -.048, ankleX = .016, ankleY = -.17
 const toeDepth = .014
+type AlpinePlumage = Plumage & { booted?: boolean }
 
-function leg(ctx: Coat, body: Group, side: number, plum: Plumage) {
+function leg(ctx: Coat, body: Group, side: number, plum: AlpinePlumage) {
   const shin = joint(body, 'Leg', hipX, hipY, side * .045)
   const foot = joint(shin, 'Foot', ankleX, ankleY)
   part(ctx, shin, 'Feathered hock', (s, tier) => {
+    if (plum.booted) {
+      // The golden eagle carries feathers right to the toes.
+      const boot = [[0, .045, 0, .046], [-.023, -.029, 0, .042],
+        [-.018, -.086, 0, .029], [.008, -.147, 0, .021], [ankleX, ankleY, 0, .014]]
+      s.loft(tier === 2 ? [boot[0], boot[4]] : boot, plum.breast,
+        { rings: [7, 5, 3][tier], steps: tier ? 1 : 2 })
+      return
+    }
     if (tier === 2) {
       s.tube([[0, 0, 0, .023], [ankleX, ankleY, 0, .011]], plum.leg, 3, 1)
       return
@@ -46,14 +55,14 @@ function leg(ctx: Coat, body: Group, side: number, plum: Plumage) {
   }
 }
 
-export function bird(plum: Plumage): BirdBuilder {
+export function bird(plum: AlpinePlumage): BirdBuilder {
   return (ctx, root) => {
     const body = joint(root, plum.name)
     body.scale.setScalar(plum.length)
     part(ctx, body, 'Mantle and breast', (s, tier) => {
       // End the mantle at the tail hinge. A longer rump hangs below the raised fan.
       const rump = plum.train + plum.neck - .595
-      const profile = [[rump - .028, .011, 0, .024, .034], [rump * .7 - .04, .005, 0, .056, .068],
+      const profile = [[rump - .016, .02, 0, .018, .032], [rump * .68 - .038, .013, 0, .049, .064],
         [-.1, 0, 0, .079, .088], [0, 0, 0, .097, .096],
         [.097, .002, 0, .096, .091], [.16, .011, 0, .073, .072], [.205, .025, 0, .041, .041]]
       s.loft(tier === 2 ? [profile[0], profile[2], profile[4], profile[6]] : profile,
@@ -72,20 +81,28 @@ export function bird(plum: Plumage): BirdBuilder {
           [throat, -.012, z * .7, .022, .014]], plum.nape, { rings: 5, steps: 1 })
       }
     })
-    const bill = .4 - .242
-    const base = bill - plum.bill
+    const hooked = plum.hook > .01
+    const base = hooked ? .054 : .03
+    const bill = base + plum.bill
     const jaw = joint(head, 'Mandible', base, -.014)
     const beakTip = joint(head, 'Bill tip', bill, -.012 - plum.hook)
     part(ctx, head, 'Crown and cheeks', (s, tier) => {
-      const profile = [[-.074, 0, 0, .022], [-.049, .009, 0, .058, .054],
+      const profile = [[-.079, -.024, 0, .007], [-.065, -.007, 0, .046, .044], [-.044, .003, 0, .061, .057],
         [-.012, .01, 0, .07, .065], [.025, .008, 0, .066, .059],
         [base + .014, 0, 0, .048, .041], [base + .03, -.007, 0, .026, .018]]
-      s.loft(tier === 2 ? [profile[0], profile[2], profile[5]] : profile,
+      s.loft(tier === 2 ? [profile[1], profile[3], profile[6]] : profile,
         plum.face, { rings: [14, 8, 4][tier], steps: tier ? 1 : 2 })
+      if (hooked && tier < 2) for (const side of sides) {
+        // A level ledge above the eye with both ends fading into the cheek.
+        s.loft([[-.007, .032, side * .05, .005], [.018, .036, side * .056, .009],
+          [.037, .036, side * .054, .009], [.058, .031, side * .04, .004]],
+        (v, _top, _edge, t) => plum.face(v, .55, side, t), { rings: tier ? 4 : 6, steps: 1 })
+      }
     })
     part(ctx, head, 'Eyes and upper bill', (s, tier) => {
-      const profile = [[base, -.001, 0, .031, .033], [base + plum.bill * .35, .003, 0, .025 + plum.neck * .18, .023],
-        [bill - .016, -.001, 0, .015 + plum.neck * .14, .013], [bill, -.012 - plum.hook, 0, .0015, .0015]]
+      const profile = [[base, 0, 0, .034, .034], [base + plum.bill * .4, .004, 0, .031, .026],
+        [bill - (hooked ? .01 : .016), hooked ? -.01 : -.001, 0, hooked ? .017 : .021, .015],
+        [bill, -.012 - plum.hook, 0, .0015, .0015]]
       s.loft(tier === 2 ? [profile[0], profile[1], profile[3]] : profile,
         (_, top, _side, t) => mix(color(t < .31 ? plum.cere : 0x171622), color(0xb2bfca), .13 * Math.max(top, 0)),
         { rings: [9, 5, 3][tier], steps: tier ? 1 : 2 })
@@ -99,8 +116,8 @@ export function bird(plum: Plumage): BirdBuilder {
       }
     }, true)
     part(ctx, jaw, 'Lower bill', (s, tier) => {
-      s.loft([[0, 0, 0, .016, .03], [plum.bill * .44, -.006, 0, .009, .02],
-        [plum.bill - .013, -.004, 0, .002]], 0x292732, { rings: tier ? 5 : 8, steps: tier ? 1 : 2 })
+      s.loft([[0, 0, 0, .021, .03], [plum.bill * .44, -.008, 0, .014, .021],
+        [plum.bill - .013, -.006, 0, .003]], 0x292732, { rings: tier ? 5 : 8, steps: tier ? 1 : 2 })
     }, true, 2)
     const wings = sides.map(side => wing(ctx, body, side, plum))
     const folded = foldedWings(ctx, body, plum)

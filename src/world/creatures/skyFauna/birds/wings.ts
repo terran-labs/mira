@@ -195,20 +195,20 @@ export function foldedWings(ctx: Coat, body: Group, plum: Plumage) {
     for (const side of [-1, 1]) {
       // [x, y, z, half height, half thickness]: shoulder, coverts, secondaries, then the primaries' bundle.
       const all = [
-        [.14, .045, .072, .022, .014], [.09, .03, .086, .052, .02], [0, .024, .09, .064, .021],
-        [-.1, .022, .084, .058, .018], [-.2, .018, .062, .052, .019], [-.3, .018, .033, .046, .016],
+        [.134, .039, .067, .029, .013], [.081, .03, .083, .051, .019], [0, .024, .089, .063, .021],
+        [-.1, .022, .081, .059, .02], [-.2, .02, .063, .051, .018], [-.3, .023, .045, .04, .012],
         [(tip - .3) / 2, .027 + side * .002, .018, .029, .009], [tip, .044 + side * .001, .01, .003, .002],
       ]
       const pick = tier === 2 ? [0, 3, 7] : tier === 1 ? [0, 2, 4, 5, 7] : [0, 1, 2, 3, 4, 5, 6, 7]
       const sections = pick.map(i => [all[i][0], all[i][1], side * all[i][2], all[i][3], all[i][4]])
       // A loft has open ends: close the shoulder on a point tucked against the body where it shows.
-      if (tier < 2) sections.unshift([.158, .047, side * .066, .004, .003])
+      if (tier < 2) sections.unshift([.151, .039, side * .052, .006, .004])
       // The section leans in at the top to lie on the curve of the back.
       s.loft(sections, (_p, top, _edge, along) => {
         const station = .08 + .9 * along
         // The upper edge is the wing's leading edge, the coverts; the lower its flight feathers.
         return plum.wing(station, .5 - .45 * top, 1).multiplyScalar(.9 + .1 * Math.cos(along * 40 + top * 3))
-      }, { axis: [0, side * .3, 1], rings: tier === 2 ? 3 : tier ? 4 : 8, steps: 1, grain: 1.1 })
+      }, { axis: [0, side * .3, 1], rings: tier === 2 ? 3 : tier ? 4 : 7, steps: tier ? 1 : 2, grain: 1.1 })
     }
   })
   return (p: BirdPose) => {

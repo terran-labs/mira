@@ -7,7 +7,7 @@ const bars = (v: number) => smooth(Math.cos(v), -.35, .66)
 
 export const peregrine = bird({
   name: 'Peregrine', span: 1.05, length: .42,
-  bill: .098, hook: .026, iris: 0xe9af3d, cere: 0xffc739, leg: 0xfeb830, throat: .012,
+  bill: .064, hook: .026, iris: 0xe9af3d, cere: 0xffc739, leg: 0xfeb830, throat: .012,
   breast: (p, top, side) => {
     const bar = bars(p.x * 70 + side * side * 3) * (1 - smooth(p.x, .055, .14))
     const breast = mix(throat, smoke, bar * .76)
