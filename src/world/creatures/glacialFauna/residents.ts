@@ -150,6 +150,7 @@ export class Residents {
     one.activity = creaturePose(plan, group, index, shown, ground, pose)
     const byFire = one.kind === 'yeti' && atFire(this.plans.gathering, index, pose.x, pose.z)
     if (byFire && !one.member.legs.length) {
+      one.activity = 'rest'
       pose.since = pose.until = 60
       pose.rest = 1
       pose.graze = pose.look = 0
@@ -157,8 +158,23 @@ export class Residents {
     one.visiting = -1; one.play = 0
     if (!frozen) followCreatureTrip(plan, planKey, group, index, shown, one)
     const agreeing = creatureRoom(), herd = plan.groups[group], standing = this.standing
+    // Returning to a seat starts another rest. The timetable may already
+    // be minutes into it. Use room time so a paused redraw sees the same sit.
+    const returned = one.trip?.end ?? one.tripEnd
+    if (one.kind === 'yeti' && returned !== undefined && shown >= returned && shown - returned < pose.since) {
+      pose.since = shown - returned
+      pose[one.activity] *= Math.min(1, pose.since / 1.6)
+    }
     if (one.trip) {
+      const { start, out } = one.trip
+      const seated = pose[one.activity]
       one.visiting = visitPose(herd, one.trip, shown, ground, pose)
+      // A seated elder rises while drawing in its feet. visitPose clears
+      // the stop action at once, before the first step has even started.
+      const rise = out.pre + .25 * out.ramp
+      if (one.kind === 'yeti' && shown >= start && shown - start < rise) {
+        pose[one.activity] = seated * (1 - (shown - start) / rise)
+      }
       if (one.visiting >= 0) one.play = visitPlay(one.trip, shown)
       if (!frozen && shown >= one.trip.end) { one.tripEnd = one.trip.end; one.trip = undefined }
     // A child learning the sign stays by the elder when a visitor parks
