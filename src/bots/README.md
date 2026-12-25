@@ -19,6 +19,11 @@ them straight back, with the wings or hover mode as the player left them. It wri
 see an ordinary player. It is idle in the lobby, in menus and in a hidden tab. The bot
 manager owns it (`bots.daydream`), so the composition root needs no wiring.
 
+It does not begin by itself beside an animal that notices visitors, such as the Yetis at their
+fire: the seconds start again for as long as the vehicle stays within the distance that animal
+notices one from (`wildlifeCompanyAt` in `src/world/wildlifeRegistry.ts`, which says how a new
+family joins). Daydream from Pause starts there all the same, and one under way passes animals.
+
 - `?daydream=5` sets the idle time from the URL, for a quick look or an automated check.
 - A `mira:daydream` event on `window` (`detail.active`) announces each change. The chase
   camera listens and runs `core/CameraDirector.ts`: chase, orbit, fly-by, crane and low
