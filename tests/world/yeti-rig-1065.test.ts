@@ -8,7 +8,7 @@ import { joint, materials, randomStream } from '../../src/world/creatures/worldF
 import { turnOnSpot } from '../../src/world/creatures/plan'
 import { newCreaturePose, settlePose, standPose, walkPose } from '../../src/world/creatures/pose'
 import { applyCreaturePose, applyCreatureLegs, trunkHeight } from '../../src/world/creatures/rig'
-import { carryPose, ride } from '../../src/world/creatures/glacialFauna/yetiCarry'
+import { carryPose, ride, transferTime } from '../../src/world/creatures/glacialFauna/yetiCarry'
 import { campHands, foldKnees, palmPad, restHands } from '../../src/world/creatures/glacialFauna/yetiHands'
 import { cueFor, newYetiCue } from '../../src/world/creatures/glacialFauna/yetiLife'
 import { followGaze } from '../../src/world/creatures/gaze'
@@ -397,6 +397,37 @@ describe('Yeti skin', () => {
     dispose()
   })
 
+  it('turns gently away from the sling when a passing car interrupts a short stop', () => {
+    const { y, member, dispose } = model(false, 1, family.findIndex(f => 'carries' in f && f.carries))
+    const c = newCreaturePose(2), look = yetiLookAtRest()
+    const previous = new THREE.Quaternion(), current = new THREE.Quaternion()
+    try {
+      standPose(member, member, () => 0, c)
+      c.since = 3
+      c.until = 18
+      settlePose(member, () => 0, c)
+      for (let frame = 0; frame <= 60; frame++) {
+        // The trip is booked before the first foot moves.
+        if (frame === 2) {
+          c.moving = true
+          c.since = c.until = 0
+        }
+        carryPose(look, c, frame > 0, 1 / 60)
+        y.animate(3 + frame / 60, look)
+        y.bones.skull.getWorldQuaternion(current)
+        if (frame === 0) {
+          expect(look.glance).toBeGreaterThan(0)
+          expect(Math.abs(look.rock!)).toBeGreaterThan(0)
+        } else {
+          expect(current.angleTo(previous)).toBeLessThan(THREE.MathUtils.degToRad(4))
+        }
+        previous.copy(current)
+      }
+      expect(look.glance).toBe(0)
+      expect(look.rock).toBe(0)
+    } finally { dispose() }
+  })
+
   it.each([0, -.29, .29])('supports the baby in both directions on a cross slope of %s', slope => {
     const adult = model(false, 1, family.findIndex(f => 'carries' in f && f.carries))
     const small = model(false, 1, family.length - 1)
@@ -410,7 +441,7 @@ describe('Yeti skin', () => {
       const t = 7.5 + i / 60
       standPose(member, member, ground, c)
       c.since = 2 + i / 60
-      c.until = 18 - i / 60
+      c.until = 58 - i / 60
       c.look = 1
       const level = Math.floor(i / 20) % 3
       y.bones.root.userData.level = small.y.bones.root.userData.level = level
@@ -427,7 +458,7 @@ describe('Yeti skin', () => {
       if (!(missed < .004)) throw Error(`Lost contact by ${missed} metres at frame ${i}`)
       // Through the wobble and the shared glance a change of detail must
       // neither shift the feet nor separate the small hand from the fur.
-      const time = Math.min(c.since, c.until)
+      const time = transferTime(c)
       if (time >= 6.5 && time <= 7.6) {
         const arm = y.bones.arms[1], little = small.y.bones.arms[1]
         const forearm = new THREE.Line3(arm.foot.getWorldPosition(new THREE.Vector3()), arm.lower.getWorldPosition(new THREE.Vector3()))
@@ -470,8 +501,10 @@ describe('Yeti skin', () => {
       })
     }
     let last = sample(0)
-    for (let i = 1; i <= 960; i++) {
+    let plantedFrames = 0
+    for (let i = 1; i <= 56 * 60; i++) {
       const next = sample(i)
+      if (look.down === 1) plantedFrames++
       // A pole reversal swung an elbow across most of a metre in a single frame.
       next.forEach((p, k) => {
         const step = p.distanceTo(last[k])
@@ -483,6 +516,7 @@ describe('Yeti skin', () => {
       }
       last = next
     }
+    expect(plantedFrames).toBeGreaterThanOrEqual(10 * 60)
     adult.dispose()
     small.dispose()
   })

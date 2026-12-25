@@ -25,8 +25,7 @@ import type { RAPIER } from '../../core/physics'
 import { scenerySpringPhysics, terrainClipmap } from '../../../shared/previewParams'
 import { createClipmap } from './clipmap'
 import { ClipmapField } from './clipmapField'
-import { MORPH_START } from './clipmapGrid'
-import { MICRO_FADE_START } from './clipmapMicro'
+import { updateGroundPatch } from './groundPatch'
 import { curveParam, syncCurveObject, updateCurve } from '../curve'
 import { AlienSkyMesh } from '../sky/AlienSkyMesh'
 import { geographyOf, type GeographyPlace } from '../guide/geography'
@@ -114,6 +113,7 @@ import { MoonMarker } from './MoonMarker'
 import { TerrainOutcroppings } from './TerrainOutcroppings'
 import { DEFAULT_OUTCROP_RECIPES } from './outcropRecipes'
 import { GlacialFlora } from './glacialFlora/GlacialFlora'
+import { glacialFootprint } from './glacialFlora/plantFootprints'
 import { MarsPebbles } from './MarsPebbles'
 import { Trees, forEachTreeSolidNear, type TreeSolid } from './trees'
 import type { createFireFlora } from './fireFlora/FireFlora'
@@ -323,18 +323,20 @@ export class ProceduralTerrain implements Terrain {
   private faunaClear?: (x: number, z: number, radius: number) => boolean
 
   /** What the animals living here planned their rounds from. Their ground keeps following the world. */
-  private faunaPlan: { ground: NotingSampler; data: TerrainData; trees: ArrayLike<number>; rocks: number[]; habitat: unknown } | null = null
+  private faunaPlan: { ground: NotingSampler; data: TerrainData; trees: ArrayLike<number>; rocks: number[]; plants: number[]; habitat: unknown } | null = null
 
   /** `changed`: where a reshape moved the ground (null: another world). Animals whose own country is as they planned it live on (#542). */
   private refreshFauna(changed: GroundTiles | null = null): void {
     const data = this.data, trees = plannedTrees(data), habitat = this.lakeFloor?.habitat()
     const rocks = [this.marsRocks, this.outcroppings, this.lakeFloor].flatMap(s => s ? [...s.obstacles()].flatMap(o => [o.x, o.radius, o.z]) : [])
+    const footprints = this.glacialFlora.plan.map(glacialFootprint), plants = footprints.flatMap(p => [p.x, p.reach, p.z, p.trunkRadius])
     const plan = this.faunaPlan
     if (changed && this.fauna && plan && sameValue(plan.data.lava, data.lava, true) && sameValue(plan.data.caves, data.caves, true)
       && sameValue(plan.habitat, habitat) && !changed.meets(plan.ground.asked)
       && !movedThings(plan.trees, trees, TREE_STRIDE, data.size).meets(plan.ground.asked)
-      && !movedThings(plan.rocks, rocks, 3, data.size).meets(plan.ground.asked)) {
-      this.faunaPlan = { ground: plan.ground, data, trees, rocks, habitat }
+      && !movedThings(plan.rocks, rocks, 3, data.size).meets(plan.ground.asked)
+      && !movedThings(plan.plants, plants, 4, data.size).meets(plan.ground.asked)) {
+      this.faunaPlan = { ground: plan.ground, data, trees, rocks, plants, habitat }
       return
     }
     this.fauna?.dispose()
@@ -357,37 +359,14 @@ export class ProceduralTerrain implements Terrain {
       liquidHeightAt: (x, z) => { ground.note(x, z); return this.liquidHeightAt(x, z) },
       clear: (x, z, r) => { ground.note(x, z); return clear(x, z, r) },
       lakeHabitat: habitat,
+      plants: footprints,
       drawnGround: {
         heightAt: (x, z) => this.renderHeightAt(x, z),
-        patchAt: (x, z, radius, out) => {
-          const field = this.clip?.field
-          out.morph = 0
-          out.relief = field?.microGain.value ?? 0
-          out.spacing = this.data.cell
-          if (!field) return
-          const eye = field.eye.value
-          const d = Math.max(Math.abs(x - eye.x), Math.abs(z - eye.y))
-          let step = field.finest.value
-          // The relief fades before vertices start moving. A zero spacing
-          // means the patch straddles that transition and must track the eye.
-          const band = field.morphBand.value
-          while (step > 0 && step <= field.maxMorphStep.value) {
-            const fade = step === field.finest.value && field.microGain.value > 0 ? MORPH_START - MICRO_FADE_START : 0
-            const near = (d - radius) / step, far = (d + radius) / step
-            if (far < band.x - fade - 2) break
-            if (near <= band.y + 3) {
-              out.spacing = 0
-              out.morph = smoothstep(band.x - 2, band.x - 1, far) * smoothstep(band.y + 3, band.y + 2, near)
-              return
-            }
-            step *= 2
-          }
-          out.spacing = step
-        },
+        patchAt: (x, z, radius, out) => updateGroundPatch(this.clip?.field, this.data.cell, x, z, radius, out),
       },
     })
     ground.settle()
-    this.faunaPlan = { ground, data, trees, rocks, habitat }
+    this.faunaPlan = { ground, data, trees, rocks, plants, habitat }
     // The animals' own share of opening a world (#1113), in `miraStartup.phases` and as `mira:world animals`.
     if (!changed) recordStartupPhase('world animals', started, `look ${Math.round(data.settings.look)}`)
   }
