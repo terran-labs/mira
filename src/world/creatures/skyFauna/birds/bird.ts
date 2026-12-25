@@ -15,7 +15,8 @@ const black = color(0x100f16)
 function face(ctx: Coat, head: Group, root: Group, plum: Plumage) {
   const bill = plum.tip ?? .158, base = bill - plum.bill, point = -.012 - plum.hook
   const [eyeX,eyeY,eyeZ] = plum.eye ?? [.023,.018,.058]
-  const jaw = joint(head, 'Mandible', base, -.014)
+  const depth = plum.billDepth ?? 1
+  const jaw = joint(head, 'Mandible', base, -.014*Math.min(1,depth))
   const beakTip = joint(head, 'Bill tip', bill, point)
   const lids = joint(head, 'Upper lids', eyeX, eyeY+.018)
   const bone = fixed(root,head)
@@ -23,26 +24,37 @@ function face(ctx: Coat, head: Group, root: Group, plum: Plumage) {
     const rows = [[base-.006,-.002,0,.026,.032],[base+.012,.001,0,.028,.034],
       [base+plum.bill*.45,.004,0,.024,.025],[bill-.017,.001,0,.019,.018],
       [bill-.005,point*.38,0,.013,.011],[bill,point,0,.001,.001]]
-    if (plum.billDepth) {
-      for (const row of rows) row[3] *= plum.billDepth
+    for (const row of rows) {
+      row[3] *= depth
+      row[4] *= Math.min(1,depth)
     }
     s.loft(tier === 2 ? [rows[0],rows[5]] : tier ? [rows[0],rows[2],rows[4],rows[5]] : rows,
       (_,top,_side,t) => mix(color(t < .33 ? plum.cere : 0x23232b),color(0xb2bfca),.15*Math.max(top,0)),
       { rings: [9,6,3][tier], steps: 1 })
     if (tier) return
     for (const side of sides) {
-      s.oval([base+.016,.011,side*.028],[.005,.0025,.003],0x2d2022,.12,4)
+      if (plum.beard) {
+        // Short bristles follow the arch over the nostrils.
+        for (let i = 0; i < 4; i++) {
+          const y = .036-.006*i, z = side*(.005+.009*i)
+          s.loft([[.047,y+.003,z,.009,.009],[.069,y,z,.006,.006],
+            [.094-.004*i,y-.009,z*.88,.001,.001]],0x20222c,{ rings: 4, steps: 1 })
+        }
+      } else {
+        s.oval([base+.016,.011*depth,side*.028*depth],[.005,.0025,.003],0x2d2022,.12,4)
+      }
       if (plum.gape !== undefined) {
         // The cheek is convex. Follow it around to the cere so the middle
         // of the gold line cannot disappear into the face.
         s.tube([[eyeX,-.01,side*.054,.0006],[eyeX+.007,-.011,side*.052,.0012],
           [base,-.0115,side*.046,.0014],[base+.009,-.011,side*.036,.0015],
-          [base+.014,-.01,side*.026,.0014]],plum.gape,5,1)
+          [base+.014,-.01,side*.026*depth,.0014]],plum.gape,5,1)
       }
     }
   }, true)
   part(ctx, jaw, 'Lower bill', fixed(root,jaw), (s,tier) => {
-    s.loft([[0,0,0,.015,.03],[plum.bill*.46,-.005,0,.009,.021],
+    const scale = Math.min(1,depth)
+    s.loft([[0,0,0,.015*scale,.03*scale],[plum.bill*.46,-.005,0,.009*scale,.021*scale],
       [plum.bill-.013,-.005,0,.003,.006]],0x302c31,{ rings: tier ? 5 : 8, steps: 1 })
   }, true, 2)
   const eyes = joint(head, 'Orbits', eyeX, eyeY)
@@ -114,6 +126,11 @@ function skin(ctx: Coat, body: Group, plum: Plumage, back: Hold,
       const throat = smooth(v.x,.105,.181), crown = smooth(v.x,x-.073,x-.016)
       const down = (1-smooth(h,-.87,-.12))*throat*(1-crown)
       v.y -= plum.throat*down
+      if (!plum.hackles) {
+        const neck = smooth(v.x,.116,.165) * (1 - smooth(v.x,x-.07,x-.026))
+        v.y -= .014*h*neck
+        v.z -= .009*f*neck
+      }
       // Round the keel without moving the sockets or their seams.
       v.y -= .017*(1-smooth(h,-.82,-.16))*smooth(v.x,-.09,.08)*(1-smooth(v.x,.084,.168))
       // The scapular feathers overlap the folded secondaries. Give the
@@ -149,6 +166,15 @@ function skin(ctx: Coat, body: Group, plum: Plumage, back: Hold,
           [x-.025,.042+.061*h,.059*f,.002,.009]],
         (p,top,edge,u) => plum.nape(p,h,f,.28+.64*u).multiplyScalar(1-.27*Math.abs(edge)),
         { rings: 4, steps: 1, axis: [0,-f,h] })
+      }
+    }
+    if (!plum.boots && !tier) {
+      // A soft edge of flank plumage falls over the feathered thigh.
+      for (const side of sides) {
+        s.loft([[-.096,-.086,.06*side,.003,.004],[-.051,-.081,.071*side,.023,.016],
+          [.011,-.074,.075*side,.036,.02],[.08,-.052,.059*side,.034,.019]],
+        (v,h,f,t) => plum.breast(v,-.55+.19*h,side*.52,t).multiplyScalar(.79+.21*t),
+        { rings: 7, steps: 1, fixedUp: [0,1,0] })
       }
     }
     if (plum.beard && !tier) {

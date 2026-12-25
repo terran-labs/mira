@@ -8,7 +8,7 @@ const bars = (v: number) => smooth(Math.cos(v), -.35, .66)
 
 export const peregrine = bird({
   name: 'Peregrine', span: 1.05, length: .42,
-  bill: .057, tip: .109, eye: [.03,.012,.051], hook: .011, iris: 0xd19d3e,
+  bill: .044, tip: .099, billDepth: .75, eye: [.03,.012,.051], hook: .007, iris: 0xd19d3e,
   cere: 0xe8ad38, gape: 0xb58b37, leg: 0xf5b63c, throat: .012,
   cant: .048, sweep: 1.17, wristLag: .16,
   breast: (p, top, side) => {
@@ -19,7 +19,7 @@ export const peregrine = bird({
   nape: (_, top) => mix(throat, navy, smooth(top, -.32, .14)),
   face: (p, top) => {
     // The moustache curves back into the cream cheek below the eye.
-    const stripe = 1 - smooth(Math.abs(p.x - .027 - p.y*.3),.012,.029)
+    const stripe = 1 - smooth(Math.abs(p.x - .027 - p.y*.3),.016,.034)
     return mix(throat, navy, Math.max(stripe,smooth(top,-.17,.08),1-smooth(p.x,-.052,-.025)))
   },
   tail: (p, top) => mix(mix(throat, slate, top + .72), navy, .77 * bars(p.x * 69)),

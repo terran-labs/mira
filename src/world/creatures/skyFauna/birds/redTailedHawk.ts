@@ -7,7 +7,7 @@ const rust = color(0xc55731), quill = color(0x33262a), peach = color(0xf4bd8b)
 
 export const redTailedHawk = bird({
   name: 'Red-tailed hawk', length: .52, span: 1.25,
-  bill: .062, tip: .114, eye: [.034,.014,.049], hook: .012, iris: 0x946335,
+  bill: .046, tip: .103, billDepth: .78, eye: [.034,.014,.049], hook: .008, iris: 0x946335,
   cere: 0xd89e33, gape: 0xb38741, leg: 0xeaaa3b, throat: .021,
   cant: .065, sweep: .78, wristLag: .23,
   breast: (p, top, side) => {

@@ -12,7 +12,7 @@ const mantle: Paint = (p, top, flank) => {
 
 export const raven = bird({
   name: 'Raven', length: .62, span: 1.2,
-  bill: .123, tip: .158, billDepth: 1.24, eye: [.022,.014,.054], hook: .001,
+  bill: .107, tip: .142, billDepth: 1.24, eye: [.022,.014,.054], hook: .001,
   iris: 0x624e41, cere: 0x222532, leg: 0x383747, throat: .062, beard: true,
   cant: .21, sweep: .91, wristLag: .38,
   breast: mantle, nape: mantle, face: mantle,
