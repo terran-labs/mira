@@ -19,7 +19,9 @@
  *                       "#1051", "card ...", "answered ..." or "not work ..."; the page prints each key.
  *                       For a Nexus job that hid a failure the key is the job, and the answer is
  *                       "proof ...", "passed ...", "dropped ...", "no fault ..." or, for a true fault,
- *                       "real ...": that one stays red, whatever passes, until somebody answers again
+ *                       "real ...": that one stays red, whatever passes, until somebody answers again.
+ *                       "passed" names where: "passed at <commit> ..." or "passed <Nexus job> ...", and holds
+ *                       for the branches that have that commit. Older answers to the same job are kept
  *     --host-state <folder>   Vorteo's state, default $PASEO_HOME or ~/.local/share/vorteo-host/state/host
  *
  * It reads: unmerged remote branches (tools/unshipped-report.mjs), accepted tips (tools/accepted.mjs),
@@ -49,7 +51,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { carries, parseLeftBehind, readAccepted } from './accepted.mjs'
 import { asksFrom, judgeAsks, parseAnswer, quotedOn, standingOf } from './lib/ledger-asks.mjs'
-import { readHidden, rememberHidden } from './lib/hidden-failures.mjs'
+import { answerOf, readHidden, rememberHidden } from './lib/hidden-failures.mjs'
 import { age, backlogText, DEFAULTS, diskKey, firstLine, issuesIn, judge, labelsFor, nudgesFor, olderText, parkedLines, shutText, triage, when } from './lib/ledger-judge.mjs'
 import { page } from './lib/ledger-page.mjs'
 import { placeOf, placesToSkip } from './lib/lost-work.mjs'
@@ -379,8 +381,13 @@ async function main(argv) {
     const key = value('--answer'), text = argv[argv.indexOf('--answer') + 2]
     const good = /^[0-9a-f]{8}:\d+$/.test(key ?? '') ? parseAnswer(text) : /^\d{4}-\d{6}-[a-z]+-[0-9a-f]{9}(~\d+)?$/.test(key ?? '') && /^(proof|passed|dropped|no fault|real)[\s:]+\S/.test(text ?? '')
     if (!good) { console.error('usage: --answer <key from the page> "#1051" | "card ..." | "answered ..." | "not work ..."\n       --answer <Nexus job> "proof ..." | "passed ..." | "dropped ..." | "no fault ..." | "real ..."'); return 2 }
-    writeWhole(answersFile, JSON.stringify({ ...answers, [key]: text }, null, 1))
-    console.log(`Recorded for ${key}: ${text}`)
+    const job = !/^[0-9a-f]{8}:/.test(key), said = text.replace(/\s+/g, ' ').trim(), [cure] = answerOf(said).cures
+    if (job && /^passed\b/.test(said)) {
+      try { await run('git', ['cat-file', '-e', `${cure ?? ''}^{commit}`], { cwd: root }) } catch { console.error(`Not recorded: "passed" has to name the commit it passed on, as "passed at <commit> ..." or "passed <Nexus job> ..."${cure ? `, and this checkout has no commit ${cure}. Fetch it first` : ''}.`); return 2 }
+    }
+    // An answer never wipes out the one before: a fault once called real stays that for a branch without the cure.
+    writeWhole(answersFile, JSON.stringify({ ...answers, [key]: job && answers[key] ? `${said}\n${answers[key]}` : said }, null, 1))
+    console.log(`Recorded for ${key}: ${said}`)
     return 0
   }
   if (flag('--triage')) {

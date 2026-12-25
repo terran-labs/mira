@@ -17,6 +17,18 @@ const json = (file) => (existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')
 const at = (iso) => (typeof iso === 'number' ? iso : Date.parse(iso ?? '') || null)
 
 /**
+ * What somebody wrote about one job: a line for each answer, the newest first. "passed" and "dropped" speak for one
+ * line of work, and every other answer for the failure itself. A pass counts where its commit is, named as
+ * "passed at <commit>" or by the Nexus job, whose id ends in it: a branch cut from the failing commit has no part in
+ * another branch's cure. Passes from before the last "real" cured nothing.
+ */
+export function answerOf(text) {
+  const lines = (text ?? '').split('\n').filter(Boolean), [last = ''] = lines, end = lines.findIndex((l) => !/^passed\b/.test(l))
+  const cures = lines.slice(0, end < 0 ? lines.length : end).map((l) => /^passed[\s:]+(?:at\s+)?(?:\d{4}-\d{6}-[a-z]+-)?([0-9a-f]{7,40})\b/.exec(l)?.[1]).filter(Boolean)
+  return { last, cures, real: lines.some((l) => /^real\b/.test(l)), bound: /^(?:passed|dropped)\b/.test(last) }
+}
+
+/**
  * Each hidden failure among `jobs` comes back as 'meant' (its own words say so), 'passed' (a later pass
  * covers every failed file), 'settled' (somebody wrote down what it was) or 'open'. What a job proves is
  * `passedTests`, which tools/nexus-collector.mjs takes from its log. Its name and its command prove
@@ -26,20 +38,22 @@ const at = (iso) => (typeof iso === 'number' ? iso : Date.parse(iso ?? '') || nu
  * record knows files and not tests (#925, 24 December 2026).
  * @param settled what somebody recorded, by job. "real ..." overrules words that called it deliberate, and every pass
  * @param proves (failed, pass) whether that pass was made on a commit that speaks for the failed one
+ * @param holds whether a commit named as the cure is in the work asked about; the page asks about none and takes the word
  */
-export function hiddenFailures(jobs, { settled = {}, proves }) {
+export function hiddenFailures(jobs, { settled = {}, proves, holds = () => true }) {
   const full = (files) => files?.length > 0 && files.every((f) => /\.test\.\w+$/.test(f))
   const covers = (passed, files) => passed.includes('*') || (files.length > 0 && files.every((f) => passed.includes(f)))
   const passes = jobs.filter((j) => j.state === 'passed' && j.passedTests?.length)
   return jobs.filter((j) => j.state === 'failed' && j.rc === 0).map((j) => {
     // No list means nobody knows which files failed: then all the command names must pass, or everything.
-    const files = j.failedTests?.length ? j.failedTests : full(j.tests) ? j.tests : [], said = settled[j.job], real = /^real\b/.test(said ?? ''), check = j.failedChecks?.length > 0
+    const files = j.failedTests?.length ? j.failedTests : full(j.tests) ? j.tests : [], { last: said, cures, real, bound } = answerOf(settled[j.job]), check = j.failedChecks?.length > 0
     // Every pass that proves it, not only the first: `accept` asks later which of them is inside one tip.
     const by = check ? [] : passes.filter((p) => p.endedAt > j.endedAt && covers(p.passedTests, files) && proves(j, p)).map((p) => p.job)
-    const verdict = said && !real ? 'settled' : j.meantToFail && !said && !check ? 'meant' : by.length && !real ? 'passed' : 'open'
+    const answered = said && !/^real\b/.test(said) && (!bound || cures.some(holds) || holds(null))
+    const verdict = answered ? 'settled' : j.meantToFail && !said && !check ? 'meant' : by.length && !real ? 'passed' : 'open'
     // Words that may excuse it, and nobody's answer yet. The page shows it in amber; it is still open, and `accept` refuses it.
     // A WANT_FAIL mark the collector did not take is not such a word: something beside the proof failed too.
-    return { ...j, files, by, verdict, real, maybe: verdict === 'open' && !said && !check && Boolean(j.mayBeMeant) && !/WANT_FAIL/.test(j.mayBeMeant) }
+    return { ...j, files, by, verdict, real, bound, cures, maybe: verdict === 'open' && !said && !check && Boolean(j.mayBeMeant) && !/WANT_FAIL/.test(j.mayBeMeant) }
   })
 }
 
@@ -47,9 +61,10 @@ export function hiddenFailures(jobs, { settled = {}, proves }) {
  * The commit graph, read once: asking git about each pair of commits took minutes. It is the whole graph.
  * When it stopped at origin/main, every production release brought back failures that had been cleared: their
  * commits were on main by then, and nothing could be seen to contain them.
- * contains(b, a): b holds a. here(c): this checkout has c. released(c): c is on main or on a train,
- * the ground under many branches and no one branch's own work. branchOf(c, issue): the work branch on
- * origin that holds c, by its tip if one does, else the one for that issue, else the only one.
+ * contains(b, a): b holds a. here(c): this checkout has c. full(c): the whole name of a short one it was given.
+ * released(c): c is on main or on a train, the ground under many branches and no one branch's own work. branchOf(c,
+ * issue): the work branch on origin that holds c, by its tip if one does, else the one for that issue, else the
+ * only one.
  * ranOn(c, name): a run on c was a run of that branch: c is its tip, or no other branch holds c. ground(c): c was
  * made on main or on a train itself. The work that shipped came in beside that line, by a merge.
  */
@@ -82,7 +97,7 @@ export function commitGraph(root, commits) {
   }
   const ranOn = (commit, branch) => { const on = holding(commit); return on.some(([sha, name]) => name === branch && (sha === commit || on.length === 1)) }
   const line = new Set(git(['rev-list', '--first-parent', 'origin/main', ...trains.map(([sha]) => sha)]).split('\n'))
-  return { contains, here: (c) => present.has(c), released, branchOf, ranOn, ground: (c) => line.has(c) }
+  return { contains, here: (c) => present.has(c), full: (c) => here.find((x) => c && x.startsWith(c)), released, branchOf, ranOn, ground: (c) => line.has(c) }
 }
 
 /**
@@ -96,7 +111,7 @@ export function readHidden(root, folder, { within = null } = {}) {
   const usable = record?.version === 1 && record.fields >= FIELDS, now = usable ? record.rows : []
   const seen = new Set(now.map((j) => j.job))
   const jobs = [...now, ...[...(kept?.rows ?? []), ...(kept?.passes ?? [])].filter((j) => !seen.has(j.job))].map((j) => ({ ...j, endedAt: at(j.endedAt) }))
-  const graph = commitGraph(root, [within, ...jobs.map((j) => j.tip)])
+  const graph = commitGraph(root, [within, ...jobs.map((j) => j.tip), ...jobs.flatMap((j) => answerOf(settled[j.job]).cures)])
   // A name found once is kept: after the branch has moved, its old commit is on no branch at all. But a run
   // on a beta's own commit, such as a "before" run, is a run of no work branch, whatever it was called.
   const names = new Map(Object.entries(kept?.branches ?? {})), found = new Map()
@@ -111,25 +126,26 @@ export function readHidden(root, folder, { within = null } = {}) {
     const name = branch(failed)
     return Boolean(name) && ((names.get(pass.job) === name && !graph.ground(pass.tip)) || named(pass) === name || graph.ranOn(pass.tip, name)) && graph.here(pass.tip) && !graph.contains(failed.tip, pass.tip)
   }
-  const rows = hiddenFailures(jobs, { settled, proves }).map((j) => ({ ...j, branch: branch(j) }))
+  const rows = hiddenFailures(jobs, { settled, proves, holds: (cure) => !within || graph.contains(within, graph.full(cure)) }).map((j) => ({ ...j, branch: branch(j) }))
   return { readAt: usable ? at(record.goodAt) : null, graph, rows, keep: worthKeeping(jobs, rows, graph) }
 }
 
 /**
  * The queue's record goes back 48 hours, and a failure stays one for longer. One that a pass has cleared is
  * kept as well, with that pass, until it is on a train or KEEP_MS old: a branch cut from the failing commit
- * may be offered later, without the fix. And every branch name found is kept, the passes' names too, or a
- * failure cleared by a run of its branch would come back once that branch moved.
+ * may be offered later, without the fix. So is one that somebody's word cleared for one line of work only. And
+ * every branch name found is kept, the passes' names too, or a failure cleared by a run of its branch would come
+ * back once that branch moved.
  */
 function worthKeeping(jobs, rows, graph) {
-  const kept = rows.filter((h) => h.verdict === 'open' || (h.verdict === 'passed' && !graph.released(h.tip) && Date.now() - h.endedAt < KEEP_MS))
+  const kept = rows.filter((h) => h.verdict === 'open' || ((h.verdict === 'passed' || h.bound) && !graph.released(h.tip) && Date.now() - h.endedAt < KEEP_MS))
   const branches = Object.fromEntries(rows.filter((h) => h.branch).map((h) => [h.job, h.branch])), byJob = new Map(jobs.map((j) => [j.job, j])), passes = new Map()
   for (const h of kept) for (const job of h.by) {
     const { tip, issue, state, endedAt, passedTests } = byJob.get(job)
     passes.set(job, { job, tip, issue, state, endedAt, passedTests })
     if (h.branch && !graph.contains(tip, h.tip)) branches[job] = h.branch
   }
-  return { version: 1, branches, rows: kept.map(({ tail, files, by, verdict, real, maybe, ...h }) => h), passes: [...passes.values()] }
+  return { version: 1, branches, rows: kept.map(({ tail, files, by, verdict, real, bound, cures, maybe, ...h }) => h), passes: [...passes.values()] }
 }
 
 /** Written whole beside the page, by the page alone: `accept` only reads it. */

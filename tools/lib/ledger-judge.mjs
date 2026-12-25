@@ -134,10 +134,13 @@ export function parkedLines(comments) {
     [...c.body.matchAll(/^\s*(?:[-*]\s+)?Parked:\s*`?([0-9a-f]{7,40})`?\s+on\s+`?([^\s`]+)`?\s+\((.+)\)\.?\s*$/gm)].map((m) => ({ tip: m[1], branch: m[2], why: m[3], by: c.by, at: c.at })))
 }
 
-/** Whether a Parked line names this failure: the Nexus job, or every file that failed. Words that only describe it are for people. */
-function namesFault(why, { job, files }) {
-  const words = new Set(why.split(/[^\w.~-]+/).map((w) => w.replace(/\.+$/, '')))
-  return words.has(job) || (files.length > 0 && files.every((f) => words.has(f.split('/').at(-1))))
+/**
+ * Whether a Parked line names this failure: the Nexus job, or every test file that failed. Words that only describe it are
+ * for people. A line older than the failure cannot mean it, whatever files it names, and a word such as "typecheck" is no name.
+ */
+function namesFault({ why, at }, { job, files, endedAt }) {
+  const words = why.split(/[^\w./~-]+/).map((w) => w.replace(/\.+$/, ''))
+  return words.includes(job) || (at > endedAt && files.length > 0 && files.every((f) => /\.test\.\w+$/.test(f) && words.some((w) => w && `/${f}`.endsWith(`/${w}`))))
 }
 
 /**
@@ -296,7 +299,7 @@ export function judge(record, overrides = {}) {
     const { branch, issue } = h, on = record.branches?.find((b) => b.branch === `origin/${branch}`), tip = h.tip?.slice(0, 9) ?? null
     // A true fault that is written down with what is left is not lost, so it stops nothing (the coordinator, 24 December 2026).
     // `accept` refuses its branch all the same. The line speaks for one tip: a new commit ends it, and so does time.
-    const line = h.real && on?.labels.includes('built-unshipped') && on.parked && now - on.parked.at <= options.parkedMs ? on.parked : null, noted = Boolean(line && namesFault(line.why, h))
+    const line = h.real && on?.labels.includes('built-unshipped') && !record.accepted?.some((a) => a.branch === branch) && on.parked && now - on.parked.at <= options.parkedMs ? on.parked : null, noted = Boolean(line && namesFault(line, h))
     add({ known: noted, key: `hidden:${h.job}`, issue, title: on?.title ?? record.branches?.find((b) => issue && b.issue === issue)?.title ?? '', branch, tip, at: h.endedAt, since: h.endedAt, level: h.maybe || noted ? 'watch' : 'red', who: attention({ issue, branch }, h.endedAt).who,
       reasons: [{ kind: 'hidden-failure', text: noted ? `Known fault, parked: ${line.why}` : h.maybe ? `Unmarked failure, may be deliberate${h.files.length ? `: ${h.files.join(', ')}` : ''}.` : h.failedChecks?.length ? `Reported pass, a check failed, and nobody has said it is fixed: ${h.failedChecks.join('; ')}.` : h.real ? `Reported pass, test failed, somebody called it real, and nobody has said it is fixed${h.files.length ? `: ${h.files.join(', ')}` : ''}.` : `Reported pass, test failed, no later pass${h.files.length ? `: ${h.files.join(', ')}` : h.failedFiles ? `: ${h.failedFiles} files, their names cut off` : ''}.` }],
       notes: [`Nexus job ${h.job}${h.name ? ` (${h.name})` : ''}: ${h.text}`, h.real && !noted && `It counts until it is cured, or parked as a known fault: a Parked line for the branch's current tip that names ${h.job} inside its brackets, on an issue labelled built-unshipped.`,
@@ -304,7 +307,7 @@ export function judge(record, overrides = {}) {
         on && on.sha !== h.tip && !h.by.length && `The branch has moved on to ${on.tip}, and no pass of these files is on record there.`,
         h.mayBeMeant && !h.maybe && /WANT_FAIL/.test(h.mayBeMeant) ? `Its author marked a test that must fail: "${h.mayBeMeant}". The mark was not taken, because it does not stand right behind one failed test with nothing else failing beside it.` : h.mayBeMeant && !h.real && `It may have been meant to fail: "${h.mayBeMeant}". That is for a person to say, and until then the branch cannot be accepted. A job that marks its proof is never asked about: put "; echo WANT_FAIL=$?" right after the test that must fail.`,
         h.tests === null && 'It ran a script, which may have tested another commit than its own.'].filter(Boolean),
-      next: `${h.real && h.by.length ? 'See whether the test that failed is still there and passes.' : `Run ${h.files.length > 1 ? 'them' : 'it'} again on the branch's tip.`} ${h.failedChecks?.length || h.real ? `No test run can clear this one. When it has passed, or if it was no fault: node tools/lost-work-ledger.mjs --answer ${h.job} "passed ..."` : `If it was no fault: node tools/lost-work-ledger.mjs --answer ${h.job} "proof ..."${h.maybe ? ', and if it was one: "real ..."' : ''}`}` })
+      next: `${h.real && h.by.length ? 'See whether the test that failed is still there and passes.' : `Run ${h.files.length > 1 ? 'them' : 'it'} again on the branch's tip.`} ${h.failedChecks?.length || h.real ? `No test run can clear this one. When it has passed: node tools/lost-work-ledger.mjs --answer ${h.job} "passed at <commit> ...", and if it was no fault: "no fault ..."` : `If it was no fault: node tools/lost-work-ledger.mjs --answer ${h.job} "proof ..."${h.maybe ? ', and if it was one: "real ..."' : ''}`}` })
   }
 
   const order = { red: 0, older: 1, watch: 2, owner: 3, ok: 4, parked: 5, done: 6 }

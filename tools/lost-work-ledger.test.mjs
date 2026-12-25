@@ -238,10 +238,12 @@ test('red: a job that reported a pass while a test failed, until a later pass of
   assert.match(stays.notes.join(' '), /Job later passed the same file later. That does not clear it/)
   assert.equal(verdict([failed, pass()], { settled: { [failed.job]: 'passed: the test is back and passes' } }), 'settled')
   // Bug: a true fault, written on its issue with what is left, stopped the whole lane for days (the coordinator, 24 December 2026).
-  const parked = (why, over = {}, label = 'built-unshipped') => judge(record({ hidden: hiddenFailures([here, pass()], { proves: () => true, settled: { [failed.job]: 'real: not cured' } }), threads: [thread()],
+  const parked = (why, over = {}, label = 'built-unshipped', fault = here) => judge(record({ hidden: hiddenFailures([fault, pass()], { proves: () => true, settled: { [failed.job]: 'real: not cured' } }), threads: [thread()],
     branches: [branch({ branch: 'origin/feat/1004-daylight', sha: failed.tip, tip: 'ccccccccc', issue: 1004, labels: [label], parked: { tip: 'ccccccccc', why, by: 'freed', at: NOW - H, ...over } })] })), told = (v) => [v.stopped, v.rows.find((r) => r.key.startsWith('hidden:')).level, v.headline]
   for (const why of [`held until ${failed.job} is cured`, `left: ${FILE}, then a drive.`]) assert.deepEqual(told(parked(why)), [false, 'watch', 'New work may start. 1 known fault parked'], why)
-  assert.deepEqual([parked('held until the light is right'), parked(`not ${failed.job}~2`), parked(failed.job, { at: NOW - 15 * 24 * H }), parked(failed.job, {}, 'needs-owner')].map((v) => told(v)[1]), ['red', 'red', 'red', 'red'])
+  assert.deepEqual([parked('held until the light is right'), parked(`not ${failed.job}~2`), parked(failed.job, { at: NOW - 15 * 24 * H }), parked(failed.job, {}, 'needs-owner'),
+    // Written before that test failed, so it means another fault; and a word anybody may write.
+    parked(`left: ${FILE}`, { at: NOW - 9 * H }), parked('left: typecheck, then review', {}, 'built-unshipped', { ...here, failedTests: ['typecheck'] })].map((v) => told(v)[1]), Array(6).fill('red'))
   // Bug: a mark the collector had refused, because something beside the proof failed too, was amber.
   const refused = shown([{ ...here, mayBeMeant: 'echo WANT_FAIL=$?' }]), note = refused.rows.find((r) => r.key.startsWith('hidden:')).notes.join(' ')
   assert.equal(refused.stopped, true); assert.match(note, /The mark was not taken/); assert.doesNotMatch(note, /may have been meant/)
@@ -588,6 +590,16 @@ describe('whole runs on a small fake record', { concurrency: true }, () => {
     writeFileSync(join(out, 'nexus-collector.json'), JSON.stringify({ version: 1, fields: 2, goodAt: new Date().toISOString(), ok: true, rows: [pass(job.tip)] })); assert.equal(await hidden(), 1)
     assert.equal(data().nexusAt, null)
     assert.equal((await ledger('--answer', job.job, 'whatever')).status, 2)
+    // A cure is one of a commit. It holds for the branch that has it, and one cut from the failing commit is still refused
+    // after the queue has forgotten the job, also when its file passes without the test that failed.
+    const cure = git('commit-tree', `${job.tip}^{tree}`, '-p', job.tip, '-m', 'the cure'), other = git('commit-tree', `${job.tip}^{tree}`, '-p', job.tip, '-m', 'the cure on another branch'), says = async (text) => (await ledger('--answer', job.job, text)).status
+    collected(job, pass(cut)); assert.equal(await says('real: the light is wrong'), 0); assert.equal(await hidden(), 1)
+    assert.deepEqual([await says('passed: looks fine'), await says('passed at 0123456789: looks fine'), await says(`passed at ${cure}: the light is right`)], [2, 2, 0])
+    assert.equal(await hidden(), 0); collected(pass(cut)); assert.equal(await hidden(), 0)
+    assert.deepEqual([asked(null), asked(cure), asked(cut), asked(other)], [['settled'], ['settled'], ['open'], ['open']])
+    // A second cure does not take the first one back.
+    assert.equal(await says(`passed at ${other.slice(0, 9)}: here too`), 0); assert.deepEqual([asked(cure), asked(cut), asked(other)], [['settled'], ['open'], ['settled']])
+    assert.equal(await says('real: it is dark again'), 0); assert.deepEqual([asked(null), asked(cure)], [['open'], ['open']])
     assert.equal((await ledger('--answer', job.job, 'no fault: a check of the older base')).status, 0)
     assert.equal(await hidden(), 0)
   }))

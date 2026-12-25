@@ -173,8 +173,8 @@ describe('the real tools on a small train', { concurrency: true }, () => {
   }))
 
   // Bug: #1004's job said passed while a test in it failed. Neither its branch nor one that contains it is accepted by accident.
-  test('a branch with a hidden test failure is not accepted, nor one Nexus cannot speak for, nor a commit origin does not have', inFolder(async ({ beta, git, commit, accepted, nexus }) => {
-    git('checkout', '-q', '-b', 'feat/1004-daylight', beta); const failed = commit('daylight'), fixed = commit('fixed'); git('checkout', '-q', '-b', 'feat/1002-sliders', failed); commit('sliders')
+  test('a branch with a hidden test failure is not accepted, nor one Nexus cannot speak for, nor a commit origin does not have', inFolder(async ({ repo, beta, git, commit, accepted, nexus }) => {
+    git('checkout', '-q', '-b', 'feat/1004-daylight', beta); const failed = commit('daylight'), fixed = commit('fixed'); git('checkout', '-q', '-b', 'feat/1002-sliders', failed); const sliders = commit('sliders')
     git('checkout', '-q', '-b', 'fix/7-other', beta); const other = commit('other')
     git('push', '-q', 'origin', 'feat/1004-daylight', 'feat/1002-sliders', 'fix/7-other')
     const FILE = 'tests/sky/daylight.test.ts', minutes = (n) => new Date(Date.now() - n * 60_000).toISOString()
@@ -184,6 +184,12 @@ describe('the real tools on a small train', { concurrency: true }, () => {
     nexus([{ ...job, mayBeMeant: 'without the fix' }]); await refused('feat/1004-daylight') // words that may excuse it do not
     nexus([job])
     for (const name of ['feat/1004-daylight', 'feat/1002-sliders']) assert.match(await refused(name), /reported a pass, a test failed[\s\S]*--answer 1224-093409-run-3c2d797ad[\s\S]*Nothing was accepted/)
+    // Bug: a cure somebody wrote down for one branch let another one with the same fault through, whose file passed without the test.
+    const says = (answers) => writeFileSync(join(repo, '.runtime/ledger/answers.json'), JSON.stringify(answers))
+    says({ [job.job]: `passed at ${fixed.slice(0, 9)}: the light is right\nreal: it is dark` }); nexus([job, pass(sliders)])
+    assert.match(await refused('feat/1002-sliders'), /does not hold the commit where somebody saw it pass/)
+    assert.equal((await accepted('accept', 'feat/1004-daylight')).status, 0)
+    says({})
     // The pass must be inside what is accepted: the fixed tip has it, the older commit and the branch cut before the fix do not.
     nexus([job, pass(fixed)])
     await refused('feat/1002-sliders'); await refused('feat/1004-daylight', failed)
