@@ -2,8 +2,10 @@
 # room.sh <nexus-queue.py>: a capture starts only when the room server answers that the dev server starts beside itself. One that
 # is late is waited for, one that is silent gets a second start, and after two silences the job ends at once and says why.
 # On 24 December 2026 a capture waited 150 seconds for a page that had no room. In a throwaway home folder.
-NEW="$1"; HERE="$(cd "$(dirname "$NEW")" && pwd)"; H="$(cd "$(mktemp -d)" && pwd -P)"; export HOME="$H" NEXUS_NIGHT=off; unset NEXUS_KEEP NEXUS_FAST NEXUS_QUEUE_JOB MIRA_NO_ROOM_SERVER
+NEW="$1"; HERE="$(cd "$(dirname "$NEW")" && pwd)"; H="$(cd "$(mktemp -d)" && pwd -P)"; REAL_HOME="$HOME"; export HOME="$H" NEXUS_NIGHT=off; unset NEXUS_KEEP NEXUS_FAST NEXUS_QUEUE_JOB MIRA_NO_ROOM_SERVER
 mkdir -p "$H/toolchains/ffmpeg/bin" "$H/mira-runner"; cp "$HERE"/*.sh "$HERE"/*.py "$H/mira-runner/"
+ln -s "$(command -v node)" "$H/toolchains/ffmpeg/bin/node"  # the scripts look for programs in this home folder only
+printf '#!/bin/bash\nprintf "a\\nb\\n6 3 92 1 1 1\\n10 5 85 1 1 1\\n"\n' > "$H/toolchains/ffmpeg/bin/iostat"; chmod +x "$H/toolchains/ffmpeg/bin/iostat"
 G() { git -C "$H/mira" -c user.name=t -c user.email=t@t "$@"; }
 git init -q "$H/mira"; echo '{}' > "$H/mira/package-lock.json"; echo "spawn('npx', ['tsx', 'server/dev.ts'])" > "$H/mira/vite.config.ts"; printf 'node_modules\n' > "$H/mira/.gitignore"
 G add -A; G commit -qm room; ROOM=$(G rev-parse HEAD); echo 'no room here' > "$H/mira/vite.config.ts"; G add -A; G commit -qm none; NONE=$(G rev-parse HEAD)
@@ -37,4 +39,5 @@ is 'soon' "$([ "$TOOK" -lt 25 ] && echo yes || echo "$TOOK s")" yes
 is 'a commit without a room server is not held up' "$(cat "$H/none.got")" '1 went 1'
 is 'nor a server of the job itself' "$(cat "$H/own.got")" '1 went 1'
 sleep 1; left=0; for p in $(cat "$H/pids"); do kill -0 "$p" 2>/dev/null && left=$((left + 1)); done; is 'every server is stopped' "$left" 0
-echo "ROOM $((n - bad))/$n"; [ "$bad" = 0 ]
+export HOME="$REAL_HOME"
+if [ "$bad" = 0 ]; then rm -rf "$H"; echo "ROOM TEST PASS $n/$n"; else echo "ROOM TEST FAIL $((n - bad))/$n; scratch $H"; exit 1; fi

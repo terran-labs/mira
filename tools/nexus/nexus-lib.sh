@@ -131,7 +131,11 @@ make_tree() {
     short=tree  # it will hold other commits as well
   fi
   WT="$(mktemp -d "$TREES/$short-$$-XXXX")" || die "no folder for a worktree"  # a kept one outlives its job, whose number macOS gives out again
-  git -C "$HOME/mira" worktree add -q --detach "$WT" "$SHA" || die "no worktree for ${SHA:0:9}"
+  # Git first reads its notes on every other worktree, and gives up on one that another job is writing at that moment.
+  local try; for try in 1 2 3; do
+    git -C "$HOME/mira" worktree add -q --detach "$WT" "$SHA" && break
+    [ "$try" -lt 3 ] || die "no worktree for ${SHA:0:9}"; sleep 1
+  done
   # One install per lockfile, then a copy-on-write clone, so two jobs never write to one folder.
   lock="$(shasum -a 256 "$WT/package-lock.json" | cut -c1-16)"; store="$HOME/mira-nm/$lock"
   if [ ! -d "$store" ]; then
