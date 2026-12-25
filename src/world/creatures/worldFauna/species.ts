@@ -151,6 +151,8 @@ export const SIERRA_DEER_FAMILY = {
   ],
   stops: 5,
   drinks: true,
+  // At a tight grazing stop the buck may be standing in the fawn's way.
+  flexibleLag: true,
   shallows: .91,
   linger: [16, 32],
   cell: .5,
