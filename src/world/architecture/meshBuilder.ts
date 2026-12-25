@@ -22,7 +22,7 @@ import { deckSideCount, resolveRoads, roomRoofFlank, type ResolvedRoad } from '.
 import { avenueNormalSampler, terrainAvenueSurface } from './avenueSurface'
 import { SupportClearance } from './supportClearance'
 import { emitShard } from './shardMesh'
-import { VOLCANIC_GLASS_BODY, VOLCANIC_GLASS_SURFACE } from './volcanicGlass'
+import { VOLCANIC_GLASS_BODY, VOLCANIC_GLASS_SURFACE, VOLCANIC_GLASS_TINT } from './volcanicGlass'
 import {
   RAMP_APPROACH,
   LEVIATHAN_MIN_CEILING,
@@ -2185,7 +2185,7 @@ export function buildMergedSolidBuffer(built: BuiltSpaceBase): THREE.BufferGeome
       finishes.fill(SPACE_BASE_FINISH.volcanicGlass, vCursor + start, vCursor + end)
       for (let v = vCursor + start; v < vCursor + end; v++) {
         surfaces.set(VOLCANIC_GLASS_SURFACE, v * 4)
-        for (let c = 0; c < 3; c++) colors[v * 3 + c] *= VOLCANIC_GLASS_BODY
+        for (let c = 0; c < 3; c++) colors[v * 3 + c] = VOLCANIC_GLASS_TINT ? VOLCANIC_GLASS_TINT[c] : colors[v * 3 + c] * VOLCANIC_GLASS_BODY
       }
     }
     for (let k = 0; k < d.indices.length; k++) {

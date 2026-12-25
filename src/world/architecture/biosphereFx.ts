@@ -40,7 +40,7 @@ import { resolvedQualityProfile } from '../../core/quality'
 import { useAdaptiveRoughEnvironment } from '../terrain/vegBlend'
 import { SPACE_BASE_FINISH } from './meshBuilder'
 import { spaceBaseFinish } from './spaceBaseFinish'
-import { volcanicGlassNormal } from './volcanicGlass'
+import { VOLCANIC_GLASS_SCARRED, volcanicGlassNormal } from './volcanicGlass'
 import { WINDOW_WARMTH, nightGlassWarmth, nightSolidGlow } from './baseNight'
 
 const _sampleFloatUniform = () => uniform(0)
@@ -83,9 +83,10 @@ export function createSpaceBaseSolidMaterial(
   const gain = emissiveScale ?? float(1.0)
   mat.colorNode = skipInNormalsPrePass(weathered, vec3(0.5))
   const roughness = surfAttr.x.sub(concrete.select(0.07, 0.0)).add(finish.y)
-  mat.roughnessNode = skipInNormalsPrePass(clamp(roughness, glass.select(0.1, 0.24), 0.96), float(0.5))
+  mat.roughnessNode = skipInNormalsPrePass(clamp(roughness, 0.24, 0.96), float(0.5))
   mat.metalnessNode = skipInNormalsPrePass(clamp(surfAttr.y, 0.0, 0.92), float(0.0))
-  mat.normalNode = skipInNormalsPrePass(volcanicGlassNormal(glass), normalView)
+  // A phone keeps the flat faces: the scars are a fine thing on a big screen and cost every fragment two derivatives.
+  if (VOLCANIC_GLASS_SCARRED && resolvedQualityProfile() !== 'mobile') mat.normalNode = skipInNormalsPrePass(volcanicGlassNormal(glass), normalView)
   const own = baseCol.mul(surfAttr.z).mul(pulse).mul(gain)
   // After dusk: landing lights along the glow inlays and the beacon (baseNight.ts). Nothing by day.
   mat.emissiveNode = skipInNormalsPrePass(night ? own.add(nightSolidGlow(clock, night, baseCol, surfAttr.z)) : own, vec3(0.0))

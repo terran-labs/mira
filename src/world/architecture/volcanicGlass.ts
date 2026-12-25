@@ -1,47 +1,59 @@
 /**
  * The finish of a blade of volcanic glass (#542): the Shard Crown's nine.
  *
- * They wore the satin trim of the railings, weathering and all, and read as dark planks. Obsidian is
- * nearly black and has no grain, so all there is to see of it is what it reflects. Where it breaks, the
- * break spreads like a wave and freezes: rings round the point it started from. Those rings are bent
- * into the normal here, so the sky slides across them as you drive past.
+ * They wore the satin trim of the railings, weathering and all, and read as dark planks. Obsidian is nearly black and has
+ * no grain, so all there is to see of it is what it reflects. Struck, it breaks in flakes, and each leaves a shallow bowl
+ * with ripples round the point of the blow. Where two bowls meet there is a ridge. That is what is bent into the normal
+ * here: every scar holds its own patch of sky, and hands it to the next as you drive past.
  *
- * Rings round one point at the middle of the crown are circles on every flat face, each round its own
- * centre, so no blade needs data of its own. No texture, material, draw or vertex is added: a fragment
- * that is not glass pays one comparison.
+ * The scars lie in the base's own space, so a blade needs no data for them and wears the same ones at every level of detail.
+ * No texture, material, draw or vertex is added. A fragment that is not glass pays a comparison and two derivatives.
  */
-import { Fn, If, cos, float, modelViewMatrix, normalView, positionLocal, sin, smoothstep, vec3, vec4 } from 'three/tsl'
+import { Fn, If, float, fract, max, modelViewMatrix, normalView, positionLocal, sin, smoothstep, vec3, vec4 } from 'three/tsl'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
 
-/** [roughness, metalness, emissive, pulse] of the blades. The trim they wore has 0.57 and 0.28. */
-export const VOLCANIC_GLASS_SURFACE: readonly [number, number, number, number] = [0.17, 0, 0, 0]
-/** Share of the trim's own colour left in the body of the glass. */
+/** Throwaway: which look to show. */
+const LOOK = Number(new URLSearchParams(globalThis.location?.search ?? '').get('glass') ?? 2)
+/** A highlight must be wider than a scar tips the face, or it goes on and off from ripple to ripple. */
+export const VOLCANIC_GLASS_SURFACE: readonly [number, number, number, number] = LOOK === 1 ? [0.24, 0, 0, 0] : LOOK === 3 ? [0.29, 0.92, 0, 0] : [0.24, 0.92, 0, 0]
+/** What it reflects, seen straight on, linear. */
+export const VOLCANIC_GLASS_TINT: readonly [number, number, number] | null = LOOK === 1 ? null : LOOK === 3 ? [0.2, 0.185, 0.225] : [0.125, 0.115, 0.145]
 export const VOLCANIC_GLASS_BODY = 0.6
+export const VOLCANIC_GLASS_SCARRED = LOOK !== 4
 
-/** Where the rings spread from, base frame: over the middle of the crown, above its gallery, m. */
-const STRUCK = [0, 16, 0] as const
-/** [m from ring to ring, how far it tips the face], the broad swell and the fine ripple on it. */
-const SWELL = [6.4, 0.075] as const, RIPPLE = [1.35, 0.028] as const
+/** Metres from one blow to the next, across and up a blade. */
+const APART = [6.5, 11, 6.5] as const
+/** How hard a bowl curves, 1/m, and its ripples: [m from one to the next, how far it tips the face]. */
+const BOWL = LOOK === 3 ? 1 / 32 : 1 / 52, RIPPLE = [1.5, 0.022] as const
 
-/** The view space normal, rippled where `glass` (a bool node) is true. */
+/** The view space normal, scarred where `glass` (a bool node) is true. */
 export const volcanicGlassNormal = (glass: N): N => Fn(() => {
   const p = positionLocal
   // Read outside the branch: a derivative inside one is undefined.
-  const span = p.dFdx().length().max(p.dFdy().length()).toVar()
+  const span = max(p.dFdx().length(), p.dFdy().length()).toVar()
   const n = (normalView as N).toVar()
   If(glass, () => {
-    const from = p.sub(vec3(...STRUCK)).toVar(), far = from.length().max(0.001).toVar()
-    // Rings that wander a little, so nine blades of one size do not show the same circles.
-    const wander = sin(p.y.mul(0.31).add(p.x.mul(0.23))).mul(1.9).add(sin(p.z.mul(0.27).sub(p.y.mul(0.17))).mul(1.4))
-    const wave = ([every, tip]: readonly [number, number]): N => {
-      // Gone before it is finer than the screen can show.
-      const seen = float(1).sub(smoothstep(0.18, 0.48, span.div(every)))
-      return cos(far.add(wander).mul(Math.PI * 2 / every)).mul(tip).mul(seen)
+    const at = p.div(vec3(...APART)).toVar(), low = at.floor().toVar()
+    // The nearest blow, how hard it was, and how much farther off the next one is.
+    const from = vec4(0, 0, 0, 1e4).toVar(), next = float(1e4).toVar()
+    for (let i = 0; i < 8; i++) {
+      const cell = low.add(vec3(i & 1, i >> 1 & 1, i >> 2))
+      const luck = fract(sin(vec3(cell.dot(vec3(127.1, 311.7, 74.7)), cell.dot(vec3(269.5, 183.3, 246.1)), cell.dot(vec3(113.5, 271.9, 124.6)))).mul(43758.5453)).toVar()
+      const off = at.sub(cell).add(luck.sub(0.5).mul(0.6)).mul(vec3(...APART)).toVar(), far = off.length().toVar()
+      If(far.lessThan(from.w), () => {
+        next.assign(from.w)
+        from.assign(vec4(off, far))
+      }).Else(() => { next.assign(next.min(far)) })
     }
-    const bent = from.div(far).mul(wave(SWELL).add(wave(RIPPLE)))
-    n.assign(n.sub(modelViewMatrix.mul(vec4(bent, 0)).xyz).normalize())
+    const [every, tip] = RIPPLE, across = fract(from.w.div(every)).toVar(), pixels = span.div(every)
+    // A ripple is a small bowl of its own, and its rim is never sharper than the screen can show.
+    const rim = pixels.mul(2.5).clamp(0.1, 0.5)
+    const ripple = across.mul(2).sub(1).mul(smoothstep(0, rim, across)).mul(smoothstep(0, rim, float(1).sub(across))).mul(tip).mul(float(1).sub(smoothstep(0.02, 0.07, pixels)))
+    const ridge = smoothstep(0, span.mul(2.5).max(0.05), next.sub(from.w)), seen = float(1).sub(smoothstep(0.06, 0.2, span.div(APART[0])))
+    const slope = from.w.mul(BOWL).add(ripple).mul(ridge).mul(seen)
+    n.assign(n.sub(modelViewMatrix.mul(vec4(from.xyz.div(from.w.max(0.001)).mul(slope), 0)).xyz).normalize())
   })
   return n
 })()
