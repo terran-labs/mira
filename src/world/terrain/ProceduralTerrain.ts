@@ -695,10 +695,11 @@ export class ProceduralTerrain implements Terrain {
     this.arches = game.add(new NaturalArches(game.scene, game.world, this.sampler, game.camera, this.look), 'Natural arches')
     this.caverns = new Caverns(game.scene, game.world, this.sampler, game.camera, this.look, this.caveRock, Boolean(game.camera), true, () => this.clip?.look.material ?? null, true)
     // Under the cover of an entry (the shell holds `staged` from before the world changes until
-    // the entry warm-up returns) the distant caverns wait for that warm-up, which builds them one a
-    // turn while the pipelines compile. Left to the game's next update() they were all built in one
-    // frame in front of it: 245 ms on a Pixel 11 Pro (#904).
-    this.caverns.holdFarFlush = () => this.staged || this.building !== 0
+    // the entry warm-up returns) the distant caverns wait for that warm-up, which builds them in
+    // pieces while the pipelines compile. Left to the game's next update() they were all built in one
+    // frame in front of it: 245 ms on a Pixel 11 Pro (#904). A first visit has them to build from the
+    // tap, through a dive or a direct entry that sets no `staged`: there the undrawn world says so (#904).
+    this.caverns.holdFarFlush = () => this.staged || this.building !== 0 || (game as { coveredIdle?: boolean }).coveredIdle === true
     yield* this.caverns.rebuildSteps()
     game.add(this.caverns, 'Caverns')
     yield
