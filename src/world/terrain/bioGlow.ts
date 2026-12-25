@@ -545,6 +545,8 @@ export interface MineralInputs {
   organ: N
   /** 0 a crystal, 1 a hydrothermal chimney. */
   vent: N
+  /** Heat and its pulse advance together only on game ticks. */
+  chimneyTime: N
   /** The surface's normal against the line of sight: 1 looking straight into it. */
   facing: N
 }
@@ -565,7 +567,8 @@ export function mineralGlow(o: MineralInputs): N {
     If(m.greaterThan(0.001), () => {
       const organ = o.organ.toVar()
       const lag0 = o.along.mul(3).toVar()
-      const rise = bioSwellEvalFn(organ, lag0, time, bioPulseNode).toVar()
+      const clock = o.vent.lessThan(0.5).select(time, o.chimneyTime)
+      const rise = bioSwellEvalFn(organ, lag0, clock, bioPulseNode).toVar()
       const glowLevel = float(0).toVar()
       If(o.vent.lessThan(0.5), () => {
         // Thin sheets where the noise crosses zero, a quarter of a metre in, plus a deeper sheet on desktop.
@@ -594,7 +597,7 @@ export function mineralGlow(o: MineralInputs): N {
           glowLevel.assign(seam.mul(0.75).add(core.mul(0.2)).mul(charge).add(deepTerm).add(0.03))
         }
       }).Else(() => {
-        const heatAt = vec3(o.world.x.mul(0.8), o.world.y.mul(0.6).sub(time.mul(0.3)), o.world.z.mul(0.8))
+        const heatAt = vec3(o.world.x.mul(0.8), o.world.y.mul(0.6).sub(o.chimneyTime.mul(0.3)), o.world.z.mul(0.8))
         const heat = unit(mx_noise_float(heatAt)).toVar()
         const hot = still(heat.mul(heat), 0.3).toVar()
         const throat = hermite(m, 0.8, 1 / 0.15).toVar()

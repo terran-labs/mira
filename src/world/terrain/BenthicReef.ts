@@ -647,13 +647,13 @@ export function createOpaqueStoneMaterial(opts: {
   cobbleVariety?: number
   /** The material's name (one shader for all of them, labelled by whichever compiles it first). */
   name?: string
-} = {}): THREE.MeshStandardNodeMaterial {
+} = {}, mode = new THREE.Vector4()): THREE.MeshStandardNodeMaterial {
   const mat = new THREE.MeshStandardNodeMaterial({ vertexColors: false, roughness: 0.88, metalness: 0.03 })
   mat.name = opts.name ?? 'benthic-stone'
   mat.userData.leanFog = 'underwater'
   useAdaptiveRoughEnvironment(mat, 0.84)
   const stoneU = uniform(new THREE.Vector4(opts.scale ?? 1, opts.relief ?? 1, opts.bedding ?? 1, opts.silt ?? 1))
-  const modeU = uniform(new THREE.Vector4(opts.isPolyp ?? 0, opts.roughBias ?? 0, opts.cobbleVariety ?? 0, 0))
+  const modeU = uniform(mode.set(opts.isPolyp ?? 0, opts.roughBias ?? 0, opts.cobbleVariety ?? 0, 0))
   const isPolyp = modeU.x.greaterThan(0.5)
   const roughBias = modeU.y
   const cobbleVar = modeU.z
@@ -735,7 +735,7 @@ export function createOpaqueStoneMaterial(opts: {
       }).Else(() => {
         out.assign(mineralGlow({
           color: tint.mul(1.1), mask: glow, world: positionWorld, sight,
-          along: bio.x, organ: bio.z.add(colony), vent: bio.w, facing,
+          along: bio.x, organ: bio.z.add(colony), vent: bio.w, facing, chimneyTime: modeU.w,
         }))
       })
     }).ElseIf(glow.lessThan(0), () => {
@@ -765,7 +765,9 @@ export class BenthicReef implements System {
   private readonly group = new THREE.Group()
   // Rock, mineral, polyp reef formations, seabed cobbles, and hydrothermal chimneys share one
   // unified opaque shader (`createOpaqueStoneMaterial`), saving ~280 KB of fragment shaders and pipelines.
-  private readonly rockMaterial = createOpaqueStoneMaterial({ isPolyp: 0 })
+  // The spare fourth component holds seconds of play for the heat behind the cracks.
+  private readonly rockMode = new THREE.Vector4()
+  private readonly rockMaterial = createOpaqueStoneMaterial({ isPolyp: 0 }, this.rockMode)
   // Every formation is a closed solid wound outward, so one side is all that is ever seen.
   private readonly polypMaterial = createOpaqueStoneMaterial({ isPolyp: 1, name: 'benthic-polyp' })
   /**
@@ -1568,8 +1570,9 @@ export class BenthicReef implements System {
     seaWake.impulse(point.x, point.y, point.z, dir.x, dir.z, strength)
   }
 
-  update(): void {
+  update(dt = 0): void {
     if (this.disposed) return
+    if (dt > 0) this.rockMode.w += dt
     const qLevel = Math.max(0, Math.min(5, Math.round(qualityLevel.value)))
     const sea = seaLevel()
     const kind = worldSeaKind.value as number

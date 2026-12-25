@@ -149,12 +149,13 @@ describe('deep-seafloor benthic rock spires and coral formations', () => {
     camera.position.set(sp.center.x, -4, sp.center.z + distFromCenter)
     camera.lookAt(sp.center.x, -4, sp.center.z)
     params.set(waterClarity.def.id, 20)
-    mobileReef.update()
+    mobileReef.update(.025)
     expect(patch.visible).toBe(true)
 
     // Rotating 180 degrees away underwater culls the patch behind the camera.
     camera.lookAt(sp.center.x, -4, sp.center.z + distFromCenter + 100)
     mobileReef.update()
+    expect(mobileReef['rockMode'].w, 'Chimney heat advanced during a paused redraw').toBe(.025)
     expect(patch.visible).toBe(false)
 
     // Beer-Lambert underwater cap: beyond mobile cap (max(70, clarity*3.4)) culls even in front.
