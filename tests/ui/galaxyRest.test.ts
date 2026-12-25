@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { LOBBY_FOLLOW_RATE, pitchHome, planeShown, REST, REST_LOW, restStep, SWING, swingStep } from '../../src/ui/galaxy/Galaxy'
-import { pitchReturn, seatGlideStep, seatTurn, selectSeatAngle, selectSeatEase, selectSeatSpeed } from '../../src/ui/galaxy/cameraRest'
+import { pitchReturn, seatGlideStep, seatOtherTurn, seatTurn, selectSeatAngle, selectSeatEase, selectSeatSpeed } from '../../src/ui/galaxy/cameraRest'
 
 /** Leave a tilt alone for `seconds` at `fps`, counting idle time from `idle`. */
 function leave(pitch: number, seconds: number, fps: number, idle = 0): number {
@@ -126,6 +126,11 @@ describe("the slow turn to an open world's seat (#1030)", () => {
         expect(Math.abs(Math.abs(wrap(bearing - turn)) - seat)).toBeLessThan(1e-9)
         // No way to either seat is shorter.
         expect(Math.abs(turn)).toBeLessThanOrEqual(Math.min(Math.abs(wrap(bearing - seat)), Math.abs(wrap(bearing + seat))) + 1e-12)
+        // The other turn ends at the other seat, on the far side of the Sun line from the first, and is never the shorter one.
+        const other = seatOtherTurn(bearing, seat)
+        expect(Math.abs(Math.abs(wrap(bearing - other)) - seat)).toBeLessThan(1e-9)
+        expect(Math.abs(wrap(wrap(bearing - other) + wrap(bearing - turn)))).toBeLessThan(1e-9)
+        expect(Math.abs(other)).toBeGreaterThanOrEqual(Math.abs(turn) - 1e-12)
       }
     }
   })

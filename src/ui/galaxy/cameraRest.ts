@@ -77,6 +77,16 @@ export const selectYawMax = defineParam({ ...P, id: 'lobby.select.yawMax', lobby
 export const selectSeatAngle = defineParam({ ...P, id: 'lobby.select.seatAngle', lobbyGroup: 'Camera', label: 'Selected world: its seat, round from straight in front of the Sun (rad)', default: 0.75, min: 0.3, max: 1.3, step: 0.05 })
 /** The turn's top speed, as a share of the worlds' own turn round the Sun. 0 leaves the world where it stands. */
 export const selectSeatSpeed = defineParam({ ...P, id: 'lobby.select.seatSpeed', lobbyGroup: 'Camera', label: 'Selected world: speed of the turn to its seat (share of the orbits\' own; 0 off)', default: 1, min: 0, max: 1, step: 0.05 })
+/**
+ * The other seat (#1030). The seats mirror each other but the worlds beside them do not, so a
+ * world's lap can be crowded at one seat and clear at the other, the same way at every moment of
+ * the lap. Counted on 24 December 2026 by the lobby's own heading rule, as openings with no clear
+ * heading: on a 390 by 844 phone 108 of 1344 at the nearer seat alone and none with this, and with
+ * a seventh world 132 of 1536 and none. When nothing is clear within lobby.select.yawMax of the
+ * nearer seat the heading choice looks round the other one and takes it if it clears: a longer
+ * turn, up to half a lap, at the same slow pace. 0 keeps to the nearer seat.
+ */
+export const selectSeatOther = defineParam({ ...P, id: 'lobby.select.seatOther', lobbyGroup: 'Camera', label: 'Selected world: take its other seat when the nearer one is crowded (0 off)', default: 1, min: 0, max: 1, step: 1 })
 /** Seconds the turn takes to gather its top speed, and as gently to stop. */
 export const selectSeatEase = defineParam({ ...P, id: 'lobby.select.seatEase', lobbyGroup: 'Camera', label: 'Selected world: seconds for the turn to its seat to gather speed', default: 6, min: 1, max: 20, step: 0.5 })
 
@@ -89,6 +99,12 @@ export function seatTurn(bearing: number, seat: number): number {
   const wrap = (angle: number) => Math.atan2(Math.sin(angle), Math.cos(angle))
   const right = wrap(bearing - seat), left = wrap(bearing + seat)
   return Math.abs(right) <= Math.abs(left) ? right : left
+}
+/** The turn to the other seat, the one seatTurn does not take, the shorter way round to it. */
+export function seatOtherTurn(bearing: number, seat: number): number {
+  const wrap = (angle: number) => Math.atan2(Math.sin(angle), Math.cos(angle))
+  const right = wrap(bearing - seat), left = wrap(bearing + seat)
+  return Math.abs(right) <= Math.abs(left) ? left : right
 }
 
 /**

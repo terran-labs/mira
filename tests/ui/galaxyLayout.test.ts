@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { LOBBY_MARK_PLANE_APPROACH, lobbyMarkPlaneHeight, planeDissolveAtHeight, poseView } from '../../src/ui/brand/wordmarkScene'
 import { params } from '../../shared/params'
-import { detailsPanShare, lobbyDetailsBalancePan, lobbyDetailsPan, lobbyDetailsWordmarkY, lobbyZoom, lobbyZoomPortrait, selectSeatAngle, selectSeatSpeed, selectYawMax } from '../../src/ui/galaxy/cameraRest'
+import { detailsPanShare, lobbyDetailsBalancePan, lobbyDetailsPan, lobbyDetailsWordmarkY, lobbyZoom, lobbyZoomPortrait, selectSeatAngle, selectSeatOther, selectSeatSpeed, selectYawMax } from '../../src/ui/galaxy/cameraRest'
 import { orbitGapTaper, orbitInnerRadius, orbitMinGap, orbitOuterTightness, ringGap, ringInnerRadius, ringMoonRoom, ringTaper, ringTilt } from '../../src/ui/galaxy/orbitSpacing'
 import { LOBBY_ORBIT_PERIOD } from '../../src/ui/galaxy/motionStudy'
 import { arrivalPose, balanceLobbyMoonLanes, bodyOf, Galaxy, LOBBY_FOLLOW_RATE, lobbyBannerFit, lobbyDrawnPositions, lobbyOrbitTransform, chooseLobbyOverviewPose, compactLandscapeSky, compressLobbyOrbitPoint, chooseFollowHeading, fitDistance, followHeadingSearch, GALAXY_MAX, LOBBY_FOLLOW_MAX_PITCH, LOBBY_PAIR_MIN_GAP, lobbyLapPairGap, LobbyOrbitMotion, LobbyOverviewOffsets, lobbyBannerFrame, lobbyOrbitExtent, lobbyOrbitWidthCompression, openingDistance, orbitalPaths, orbitLayout, orbitShape, overviewProjection, pickLobbyTarget, portraitLobbyArrival, selectedWorldPose, separateLobbyDiscs, shortLandscapeOrbitView, worldRadius, type OrbitBody, type OrbitPlace } from '../../src/ui/galaxy/Galaxy'
@@ -1159,7 +1159,7 @@ describe('galaxy layout', () => {
     while (t < 40_000 && (g['followPending'] || g['returnTo'])) step()
     // No input was given: the choice is made, never cancelled by the eases' own time.
     expect(g['followPending'], 'still pending').toBe(false)
-    const choice = g['followChoice'] as { turn: number } | null
+    const choice = g['followChoice'] as { turn: number; other?: boolean } | null
     expect(choice, 'cancelled without input').not.toBeNull()
     // The slow turn runs on after the choice, and ends.
     while (t < 300_000 && g['seatGlide']) step()
@@ -1168,9 +1168,11 @@ describe('galaxy layout', () => {
     // themselves go round (the registry's share of their pace).
     expect(fastest).toBeLessThanOrEqual(pace + 1e-6)
     // It took the shorter way: never more than the farther of the two seats is from a world behind
-    // or in front of the Sun, with the heading choice's own small turn.
+    // or in front of the Sun, with the heading choice's own small turn. To the other seat, taken
+    // only when the nearer one is crowded, the shorter way is at most half a turn.
     const seat = selectSeatAngle.value
-    expect(Math.abs(beyond())).toBeLessThanOrEqual(Math.max(seat, Math.PI - seat) + selectYawMax.value + paceSwing() + 1e-6)
+    const farthest = choice?.other ? Math.PI : Math.max(seat, Math.PI - seat)
+    expect(Math.abs(beyond())).toBeLessThanOrEqual(farthest + selectYawMax.value + paceSwing() + 1e-6)
     // The open world stands at a seat, off it by no more than the heading choice may turn.
     expect(offSeat(g, c.id)).toBeLessThanOrEqual(selectYawMax.value + paceSwing() + 1e-6)
     // And the view holds it while the worlds circle.
@@ -1200,6 +1202,44 @@ describe('galaxy layout', () => {
       expect(offSeat(g, body.id), `${at}: off its seat`).toBeLessThanOrEqual(selectYawMax.value + swing + 1e-6)
     }
     expect(seated).toBeGreaterThan(0)
+  })
+
+  // #1030: the seats mirror each other but the worlds beside them do not, so a world can be crowded
+  // at one seat through its whole lap and clear at the other. The longer turn to the other seat is
+  // for that case only. A player must never be turned the long way round for nothing: not when the
+  // nearer seat was clear, and not to a seat that is crowded too.
+  it('takes the other seat only when nothing is clear round the nearer one, and only if the other clears', () => {
+    const ms = 50, clear = (choice: { rule: string } | null) => choice?.rule === 'clear' || choice?.rule === 'all-clear'
+    const settle = (tap: typeof tropicTap) => {
+      const rig = followRig(tap)
+      rig.g['pointers'].clear()
+      for (let t = 0; t < 60_000 && (rig.g['followPending'] || rig.g['returnTo']); t += ms) rig.frame(ms)
+      expect(rig.g['followPending'], `${tap.id}: still pending`).toBe(false)
+      const choice = rig.g['followChoice'] as { rule: string; turn: number; other?: boolean } | null
+      // Where the choice sends the view, as its heading beyond the formation's turn.
+      return { choice, heading: (rig.g['followFrom'] as number) + (choice?.turn ?? 0) }
+    }
+    const original = selectSeatOther.value
+    try {
+      for (const body of followBodies()) for (const k of [0, 1]) for (const h of [0, 1, 2]) {
+        const tap = { ...tropicTap, id: body.id, clock: tropicTap.clock + k * LOBBY_ORBIT_PERIOD / 2 + 7 * h, yaw: tropicTap.yaw + h * 2 * Math.PI / 3 }
+        const at = `${body.id} moment ${k} heading ${h}`
+        params.set(selectSeatOther.def.id, 0)
+        const nearer = settle(tap)
+        params.set(selectSeatOther.def.id, 1)
+        const either = settle(tap)
+        if (either.choice?.other) {
+          expect(clear(nearer.choice), `${at}: left a clear nearer seat`).toBe(false)
+          expect(clear(either.choice), `${at}: took a crowded other seat`).toBe(true)
+        } else {
+          // Nothing changed for this opening: the same heading as with the rule off.
+          expect(either.choice?.rule, `${at}: rule`).toBe(nearer.choice?.rule)
+          expect(either.heading, `${at}: heading`).toBeCloseTo(nearer.heading, 9)
+        }
+      }
+    } finally {
+      params.set(selectSeatOther.def.id, original)
+    }
   })
 
   // #1030: the wordmark, the Sun and the card stood on a figure read from where the worlds were each

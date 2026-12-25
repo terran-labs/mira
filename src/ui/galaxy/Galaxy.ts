@@ -39,7 +39,7 @@ function noteWordmarkFallback(reason: string): void { if (!startupTiming.wordmar
 import { GLOW_GLSL, glowColour, GlowState, glowTarget, hoverGlowIntensity, hoverGlowSpeed } from './hoverGlow'
 import { insideDisc, type LabelPlace, type ScreenBox, type ScreenDisc } from './labels'
 import { IdlePulse, idleAfter, idlePeak } from './idlePulse'
-import { cameraEaseTime, lobbyDetailsBalancePan, lobbyDetailsPan, lobbyDetailsWordmarkY, lobbyZoom, lobbyZoomPortrait, nightSide, portraitSqueeze, seatGlideStep, seatTurn, selectFraming, selectPitch, selectSeatAngle, selectSeatEase, selectSeatSpeed, selectYawMax, selectZoom, returnDelay, returnOmega, returnTime, pitchReturn } from './cameraRest'
+import { cameraEaseTime, lobbyDetailsBalancePan, lobbyDetailsPan, lobbyDetailsWordmarkY, lobbyZoom, lobbyZoomPortrait, nightSide, portraitSqueeze, seatGlideStep, seatOtherTurn, seatTurn, selectFraming, selectPitch, selectSeatAngle, selectSeatEase, selectSeatOther, selectSeatSpeed, selectYawMax, selectZoom, returnDelay, returnOmega, returnTime, pitchReturn } from './cameraRest'
 import { c2Omega, c2Redirect, c2Rest, c2Settled, c2SpringStep, type C2State } from './cameraEase'
 import { orbitGapTaper, orbitInnerRadius, orbitLineOpacity, orbitMinGap, orbitOuterTightness, ringGap, ringInnerRadius, ringMoonRoom, ringTaper, ringTilt, ROOM_GLOBE_SHARE, ROOM_ORBIT_PHASES } from './orbitSpacing'
 import { PresentClock } from './presentClock'
@@ -1669,6 +1669,8 @@ export interface FollowChoice extends FollowScore {
   pitch: number
   /** Which rule chose it: every planet clear of the Sun, the selected world's requirements only, or the least bad. */
   rule: 'all-clear' | 'clear' | 'least-bad'
+  /** Chosen round the other seat (followSeatSearch): `turn` is then from that seat's heading. */
+  other?: boolean
 }
 
 /**
@@ -1785,6 +1787,19 @@ export function* followHeadingSearch(input: FollowHeadingInput): Generator<undef
  * clear in the new layout, else the full search, with the same limits and the turn already spent since
  * the tap (`turned`), so the budget is the original one.
  */
+/**
+ * The heading choice for a seated view (#1030): round the nearer seat, which `input.pose.yaw` faces,
+ * and only when nothing is clear there, round the other one, which `otherYaw` faces. The other
+ * seat is taken only if it clears; otherwise the nearer seat's least bad heading stands, so the
+ * longer turn is never made for nothing. Without `otherYaw` it is followHeadingSearch.
+ */
+export function* followSeatSearch(input: FollowHeadingInput, otherYaw?: number): Generator<undefined, FollowChoice> {
+  const near = yield* followHeadingSearch(input)
+  if (otherYaw === undefined || near.rule !== 'least-bad') return near
+  const far = yield* followHeadingSearch({ ...input, pose: { ...input.pose, yaw: otherYaw } })
+  return far.rule === 'least-bad' || !far.selectedShown ? near : { ...far, other: true }
+}
+
 export function* followRecheckSearch(input: FollowHeadingInput): Generator<undefined, FollowChoice> {
   const current = yield* followHeadingSearch({ ...input, yawMax: 0, pitchMax: input.pose.pitch })
   if (current.selectedShown && current.hard >= 0) return current
@@ -5073,9 +5088,12 @@ export class Galaxy {
   /**
    * The headings the open card's view passes through, each as the view's turn beyond the
    * formation's (yaw + LOBBY_FOLLOW_RATE x clock): where it stood at the selection, where a turn
-   * still braking from a world before carries it, and the seat. Set by frameSelection.
+   * still braking from a world before carries it, the seat, and the other seat when the heading
+   * choice may take that one (lobby.select.seatOther). Which seat it takes is known only once the
+   * choice is made, after the card has settled, so the held centring covers both from the start
+   * and nothing moves when it is. Set by frameSelection.
    */
-  private seatSweep: { from: number; via: number; to: number } | null = null
+  private seatSweep: { from: number; via: number; to: number; other?: number } | null = null
   private seatReachHeld?: { key: string; above: [number, number][]; below: [number, number][] }
   private seatExtentHeld?: { key: string; extent: [number, number, number] }
   /**
@@ -5106,12 +5124,13 @@ export class Galaxy {
     const pose = this.selectionPose, sweep = this.seatSweep
     if (!pose || !sweep || !this.seatHolds) return undefined
     const width = this.hostWidth, height = this.hostHeight, slack = selectYawMax.value
-    const key = this.seatHeldKey(pose, [sweep.from, sweep.via, sweep.to, slack])
+    const far = sweep.other ?? sweep.to
+    const key = this.seatHeldKey(pose, [sweep.from, sweep.via, sweep.to, far, slack])
     let reach = this.seatReachHeld
     if (reach?.key !== key) {
       const paths = orbitalPaths(this.options.worlds.map(bodyOf), false, 'lobby-display')
       const moons = paths.map(path => path.parent !== undefined)
-      const low = Math.min(sweep.from, sweep.via, sweep.to - slack), high = Math.max(sweep.from, sweep.via, sweep.to + slack)
+      const low = Math.min(sweep.from, sweep.via, sweep.to - slack, far - slack), high = Math.max(sweep.from, sweep.via, sweep.to + slack, far + slack)
       const steps = Math.max(1, Math.ceil((high - low) / SEAT_REACH_STEP))
       // Each disc as its centre's height under the Sun and its limb, px at a frame scale of 1.
       const discs: [number, number][] = []
@@ -5815,22 +5834,24 @@ export class Galaxy {
     glide.remaining = Math.sign(glide.speed) * glide.speed * glide.speed / (2 * rate / Math.max(0.1, selectSeatEase.value))
   }
   /**
-   * The turn of the view, rad, that would stand the open world at its nearer seat now (seatTurn):
-   * from its bearing round the Sun as the camera sees it. 0 with the seat off (lobby.select.seatSpeed).
+   * The turn of the view, rad, that would stand the open world at its nearer seat now (seatTurn),
+   * or at its other one (seatOtherTurn): from its bearing round the Sun as the camera sees it. 0
+   * with the seat off (lobby.select.seatSpeed).
    */
-  private seatTurnNow(index: number): number {
+  private seatTurnNow(index: number, other = false): number {
     if (!(selectSeatSpeed.value > 0)) return 0
     const places = orbitLayout(this.options.worlds.map(bodyOf), this.orbitClock, false, 'lobby-display')
     // A moon is seated by its planet, so the seat does not swing with the moon's own month.
     const place = places[places[index]?.parent ?? index]
     if (!place) return 0
-    return seatTurn(Math.atan2(place.position[0], place.position[2]) - this.yaw, selectSeatAngle.value)
+    return (other ? seatOtherTurn : seatTurn)(Math.atan2(place.position[0], place.position[2]) - this.yaw, selectSeatAngle.value)
   }
   /** The headings a card opened now will pass through (seatSweep), for the centring that holds still (seatedReach). */
-  private seatSweepNow(index: number): { from: number; via: number; to: number } | null {
+  private seatSweepNow(index: number): { from: number; via: number; to: number; other?: number } | null {
     if (!(selectSeatSpeed.value > 0)) return null
     const heading = this.yaw + LOBBY_FOLLOW_RATE * this.orbitClock
-    return { from: heading, via: heading + (this.seatGlide?.remaining ?? 0), to: heading + this.seatTurnNow(index) }
+    return { from: heading, via: heading + (this.seatGlide?.remaining ?? 0), to: heading + this.seatTurnNow(index),
+      other: selectSeatOther.value > 0 ? heading + this.seatTurnNow(index, true) : undefined }
   }
   /**
    * The seat this card's heading choice is centred on, and the heading the choice in flight starts
@@ -5840,6 +5861,8 @@ export class Galaxy {
    */
   private followSeat = 0
   private followFrom = 0
+  /** The other seat's heading for the choice in flight, the same measure; undefined when it is not tried. */
+  private followOther: number | undefined = undefined
   /**
    * A rotation with a settled automatic choice (#747): the chosen pose was judged in the other layout. Check it
    * once in the new one and choose again, from the tap's own budget, only if it fails there. Never after manual
@@ -5902,13 +5925,19 @@ export class Galaxy {
       const ahead = !seated ? 0 : this.followRecheck ? this.seatGlide?.remaining ?? 0 : this.seatTurnNow(index)
       this.followFrom = this.yaw + ahead + LOBBY_FOLLOW_RATE * this.orbitClock
       if (!this.followRecheck) this.followSeat = this.followFrom
-      this.followSearch = (this.followRecheck ? followRecheckSearch : followHeadingSearch)({
+      // The first choice for a card may look round the other seat too (followSeatSearch). A choice
+      // made again after a rotation keeps the seat already taken.
+      const otherAhead = seated && !this.followRecheck && selectSeatOther.value > 0 ? this.seatTurnNow(index, true) : undefined
+      this.followOther = otherAhead === undefined ? undefined : this.yaw + otherAhead + LOBBY_FOLLOW_RATE * this.orbitClock
+      const input: FollowHeadingInput = {
         bodies: this.options.worlds.map(bodyOf), index, clock: this.orbitClock,
         pose: { yaw: this.yaw + ahead, pitch: this.pitch, distance: this.distance }, yawMax: selectYawMax.value,
         turned: seated ? this.followFrom - this.followSeat : this.followTurned,
         pitchMax: atDefault ? LOBBY_FOLLOW_MAX_PITCH : this.pitch, width: this.hostWidth, height: this.hostHeight,
         framing: fit.framing, compression: fit.compression, squeezeWidth: this.drawnSqueezeWidth, landscape, cardTop, bannerFit,
-      })
+      }
+      this.followSearch = this.followRecheck ? followRecheckSearch(input)
+        : followSeatSearch(input, otherAhead === undefined ? undefined : this.yaw + otherAhead)
     }
     const started = performance.now()
     const budget = Math.min(FOLLOW_SEARCH_MAX_MS, Math.max(FOLLOW_SEARCH_MS, elapsed * 1000 * FOLLOW_SEARCH_SHARE))
@@ -5926,6 +5955,8 @@ export class Galaxy {
       this.followSelected = choice.selectedShown
       if (seated) {
         if (!choice.selectedShown) return
+        // Chosen round the other seat: that seat is now this card's, and the turn is counted from it.
+        if (choice.other && this.followOther !== undefined) this.followFrom = this.followSeat = this.followOther
         // The heading chosen stands `choice.turn` from the one the search started from. The view
         // has turned with the formation meanwhile, so the way there is read from where it is now,
         // and the turn is the slow one: it keeps whatever speed a turn before it still had.
