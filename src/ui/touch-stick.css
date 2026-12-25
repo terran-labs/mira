@@ -349,6 +349,8 @@ html[data-glass-material="flat"] .touch-controls .touch-actions button.is-cued {
    show exactly while someone drives, and on a phone they sit where the steering thumb works.
    - Their body never takes a steering drag: it lets touches through to the game view, and only
      their buttons take taps (TouchControls.role also lets a drag that starts on a button steer).
+     That goes for a button inside a notice and for one that stands in the strip itself, as the
+     build notice and the microphone button do: a tap on "Mic on" once went through it.
    - They draw above the stick: its ring passes under a notice, never through it, and the
      first-run stick hint steps aside while one shows.
    Every rule starts with `html` to outrank glass.css, which places them and loads later.
@@ -356,5 +358,6 @@ html[data-glass-material="flat"] .touch-controls .touch-actions button.is-cued {
    not cancelled by the browser before the stick can take it. */
 html .mira-shell.exploration-ui.has-touch > .drive-notices { z-index: 21; }
 html .mira-shell.exploration-ui.has-touch > .drive-notices > * { pointer-events: none; }
+html .mira-shell.exploration-ui.has-touch > .drive-notices > :is(button, a, input, select, [role="button"]),
 html .mira-shell.exploration-ui.has-touch > .drive-notices > * :is(button, a, input, select, [role="button"]) { pointer-events: auto; touch-action: none; }
 html:root .mira-shell.has-touch.has-bottom-notice ~ .touch-controls .touch-stick-hint { opacity: 0; visibility: hidden; }

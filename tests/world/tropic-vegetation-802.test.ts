@@ -33,6 +33,7 @@ import { grow, species } from '../../src/world/terrain/tropicFlora/tropicSpecies
 import { TROPIC_UNIFORMS } from '../../src/world/terrain/tropicFlora/tropicMaterial'
 import { placeSurfBreaks } from '../../shared/water/surfBreaks'
 import { TropicFlora } from '../../src/world/terrain/tropicFlora/TropicFlora'
+import { spaceBaseBlocker } from './spaceBaseBlocker'
 
 const savedParams = params.snapshot('all')
 afterEach(() => {
@@ -77,6 +78,40 @@ describe('Tropic procedural vegetation (#802)', () => {
         previous = tris
         g.dispose()
       })
+    })
+  })
+
+  it('points every tube normal out of its tube, so stems, veins and stamens are lit and hazed from the side they face (#1013)', () => {
+    species.forEach((name, kind) => {
+      for (const lod of [0, 1, 2]) {
+        const g = grow(kind, lod)
+        const pos = g.getAttribute('position'), normal = g.getAttribute('normal')
+        const at = (i: number) => new THREE.Vector3().fromBufferAttribute(pos, i)
+        let out = 0, inward = 0, closed = -1
+        // Every tube the builder makes, whatever its tile: trunks, roots and boughs, the fern's
+        // croziers, the lily's veins and rim, the lotus's stamens. A tube is rings of up to 17
+        // vertices, each a true circle round its centre and closed by a copy of its first vertex.
+        // The circle test drops two fronds that merely start at the same point.
+        for (let i = 3; i < pos.count; i++) {
+          let start = -1
+          for (let back = 3; back <= 17 && i - back > closed; back++)
+            if (at(i).distanceTo(at(i - back)) < 1e-6) { start = i - back; break }
+          if (start < 0) continue
+          const ring = Array.from({ length: i - start }, (_, k) => start + k)
+          const centre = ring.reduce((sum, k) => sum.add(at(k)), new THREE.Vector3()).divideScalar(ring.length)
+          const spokes = ring.map((k) => at(k).distanceTo(centre)), widest = Math.max(...spokes)
+          if (widest < 1e-4 || widest - Math.min(...spokes) > 1e-4 * widest) continue
+          closed = i
+          for (const k of ring) {
+            if (at(k).sub(centre).dot(new THREE.Vector3().fromBufferAttribute(normal, k)) > 0) out++
+            else inward++
+          }
+        }
+        expect(inward, `${name} level ${lod}`).toBe(0)
+        // Every plant has tubes at every level, so a plant that passes on nothing fails here.
+        expect(out, `${name} level ${lod}`).toBeGreaterThan(0)
+        g.dispose()
+      }
     })
   })
 
@@ -128,6 +163,9 @@ describe('Tropic procedural vegetation (#802)', () => {
     const breaks = placeSurfBreaks(data, 0)
     expect(TROPIC_SPAWN_CLEAR).toBeGreaterThanOrEqual(26)
     expect(TROPIC_ROAD_CLEAR).toBeGreaterThanOrEqual(14)
+    // Plants grow between a base's structures (#542), never in one, on its roads or where a ramp ends.
+    const blocked = spaceBaseBlocker(data.spaceBases, d => wrapDelta(0, d, data.size))
+    const offBase = (x: number, z: number, margin: number) => !blocked(x, z, margin)
     // Verify exclusion invariants for every canopy tree
     const crabs = buildSpaceCrabColonies(data, 0, 1)
     for (const t of layout.canopy) {
@@ -138,12 +176,7 @@ describe('Tropic procedural vegetation (#802)', () => {
         const d = Math.hypot(wrapDelta(t.x, sp.x, data.size), wrapDelta(t.z, sp.z, data.size))
         expect(d).toBeGreaterThanOrEqual(TROPIC_SPAWN_CLEAR)
       }
-      for (const sb of data.spaceBases ?? []) {
-        const d = Math.hypot(wrapDelta(t.x, sb.x, data.size), wrapDelta(t.z, sb.z, data.size))
-        expect(d).toBeGreaterThanOrEqual(
-          Math.max(sb.footprintRadius, sb.gradeRadius ?? 0) + TROPIC_SPACEBASE_MARGIN - 0.5,
-        )
-      }
+      expect(offBase(t.x, t.z, TROPIC_SPACEBASE_MARGIN - 0.5)).toBe(true)
       for (const cs of crabs.seeds) {
         const d = Math.hypot(wrapDelta(t.x, cs.homeX, data.size), wrapDelta(t.z, cs.homeZ, data.size))
         expect(d).toBeGreaterThanOrEqual(TROPIC_CRAB_CLEAR - 0.5)
@@ -169,12 +202,7 @@ describe('Tropic procedural vegetation (#802)', () => {
         expect(
           Math.hypot(wrapDelta(l.x, sb.cx, data.size), wrapDelta(l.z, sb.cz, data.size)),
         ).toBeGreaterThanOrEqual(Math.max(sb.rx, sb.rz) + 16)
-      for (const base of data.spaceBases ?? [])
-        expect(
-          Math.hypot(wrapDelta(l.x, base.x, data.size), wrapDelta(l.z, base.z, data.size)),
-        ).toBeGreaterThanOrEqual(
-          Math.max(base.gradeRadius ?? 0, base.footprintRadius) + TROPIC_SPACEBASE_MARGIN + l.radius,
-        )
+      expect(offBase(l.x, l.z, TROPIC_SPACEBASE_MARGIN + l.radius - 1e-3)).toBe(true)
       expect(depth).toBeLessThanOrEqual(4.2)
       for (const sp of data.layout.spawns) {
         const d = Math.hypot(wrapDelta(l.x, sp.x, data.size), wrapDelta(l.z, sp.z, data.size))

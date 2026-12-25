@@ -29,6 +29,18 @@ afterEach(() => {
 const line = (from: number, text: string) => channel.receive({ type: 'chat', from, text, t: 0 })
 
 describe('chat channel', () => {
+  // Player ids start at 1 in every room, so a kept mute lands on whoever has that number next (#985).
+  it('starts a new room with an empty log and nobody muted, and tells its listeners', () => {
+    line(2, 'from the last world')
+    channel.mute(2)
+    const changed = vi.fn()
+    channel.onChange(changed)
+    channel.newRoom()
+    expect(changed).toHaveBeenCalledTimes(1)
+    line(2, 'from a stranger')
+    expect(channel.visible().map((l) => l.text)).toEqual(['from a stranger'])
+  })
+
   it('a muted player\'s lines are not shown, before or after the mute', () => {
     const shown: string[] = []
     channel.onShow((l) => shown.push(l.text))

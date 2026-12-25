@@ -116,3 +116,19 @@ describe('where the help stands (#972)', () => {
 
   it('on a phone it stands under the gear drum', () => expect(help(true).place()).toBe('drum'))
 })
+
+// Bug caught: a place picked in the World search closed a laptop's panels under the mouse, because it has a touchscreen.
+describe('a place picked in the search (#972)', () => {
+  const closes = (touch: { layout: boolean; inUse: boolean }) => {
+    const returnToDriving = vi.fn(), field = { value: '', blur() {} }
+    const shell = Object.assign(Object.create(Shell.prototype), { touch, returnToDriving, audio: { cue() {} }, inspector: { open: true, element: { querySelector: () => field } } })
+    ;(shell as { guidePicked(pinned: boolean): void }).guidePicked(true)
+    return returnToDriving.mock.calls.length > 0
+  }
+
+  it('leaves the panels open for the mouse, and gives a finger the view', () => {
+    expect(closes({ layout: false, inUse: false })).toBe(false)
+    expect(closes({ layout: false, inUse: true })).toBe(true)
+    expect(closes({ layout: true, inUse: true })).toBe(true)
+  })
+})
