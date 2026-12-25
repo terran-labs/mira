@@ -109,6 +109,8 @@ describe('Yeti skin', () => {
       const nearLimit = (mobile ? [5000, 9000, 12500] : [12000, 24000, 35000])[i % 3]
       const totals = batch.triangles.map((n, l) => n + (y.pack?.triangles[l] ?? 0))
       expect(totals[0]).toBeLessThanOrEqual(nearLimit)
+      // The NPC lead approved 4,000 phone and 6,000 desktop triangles for
+      // the middle coat, including the sling, on 25 December 2026 (#1012).
       expect(totals[1]).toBeLessThanOrEqual(mobile ? 4000 : 6000)
       expect(totals[2]).toBeLessThanOrEqual(1300)
       expect(Boolean(y.pack)).toBe(Boolean(YETI_FAMILY[i]?.carries))

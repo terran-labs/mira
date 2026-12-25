@@ -149,6 +149,10 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
   const saddle = (p: THREE.Vector3) => brow ? 0 : smooth(-p.x / girth, .08, .32)
     * (1 - smooth(Math.abs(p.z) / girth, .39, .57))
     * (1 - smooth(p.y, shoulder - .28, shoulder + .075)) * smooth(p.y, fit.seat - .06, fit.seat + .05)
+  // The shoulder rolls out of the mantle into a short run of darker
+  // locks on the outside of the arm, ending just above the elbow.
+  const upperArm = (p: THREE.Vector3) => brow ? 0 : smooth(Math.abs(p.z) / girth, .54, .74)
+    * (1 - smooth(Math.abs((shoulder - p.y) / fit.arm - .35), .19, .38))
   // The short upturned ends at the crown break the line against the sky.
   // Only grow them on the upward facing part of the hood.
   const crest = (p: THREE.Vector3, n: THREE.Vector3) => brow ? 0 :
@@ -169,7 +173,7 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
         const seat = smooth(-p.x, .12, .24) * (1 - smooth(Math.abs(p.y - fit.seat - .105), .06, .2))
         const neck = 1 - smooth(Math.abs(p.y - shoulder - .15), .08, .33)
         const clumps = .68 + 1.33 * outer + 1.32 * mantle(p) + .82 * forearm(p, n) +
-          .55 * leg(p) + 5.4 * seat + .53 * ridge + .68 * neck + 2.95 * saddle(p) + 2.2 * crest(p, n)
+          .55 * leg(p) + 5.4 * seat + .53 * ridge + .68 * neck + 2.95 * saddle(p) + 2.2 * crest(p, n) + 1.7 * upperArm(p)
         return density > .08 ? density * clumps : 0
       }
       if (fit.forest) {
@@ -244,7 +248,7 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
         len *= (brow ? 1.05 : 1.5) + .22 * edge + .38 * elbow + .22 * hem
         // Each root begins in the shadow of the row above. The same
         // variation continues on both points of a lock, across the part.
-        hair.root *= 1 - back * (.21 + .21 * edge)
+        hair.root *= 1 - (back + .8 * upperArm(p)) * (.21 + .21 * edge)
         len *= 1 - .24 * back
         hair.shade.multiplyScalar(.88 + .14 * edge)
         const tuft = crest(p, n)
@@ -330,9 +334,12 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
           // but their lengths vary, especially along the outside edge.
           const fan = 1 - smooth(gap, .065, .19)
           const side = Math.tanh(6 * p.z)
-          const drop = Math.max(0, gap + .009 * curl - .003)
-          const fringe = hair.level === 1 ? .038 * (.95 + .54 * curl) : 0
+          const drop = Math.max(0, gap + .009 * curl - (hair.level === 1 ? .01 : .003))
+          // Spread the ends over the snow. A long tuft on a downward
+          // facing patch would otherwise point below the fringe.
+          const fringe = hair.level === 1 ? .034 * (.94 + .16 * curl) : 0
           const out = .047 + .018 * variation + .019 * curl + fringe
+          if (hair.level === 1) hair.lift *= 1 - .82 * smooth(-n.y, .12, .75)
           along.set(-out * (1 - .44 * Math.abs(side)), -drop, side * out)
           const run = along.length()
           along.normalize()
