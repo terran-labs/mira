@@ -92,7 +92,8 @@ describe('materialization scan (#1285)', () => {
         for (const [lang, Builder] of [['wgsl', T.WGSLNodeBuilder], ['glsl', T.GLSLNodeBuilder]] as const) {
           const {vertex, fragment} = buildStages(mesh, Builder)
           expect(shaderScopeErrors(vertex, fragment, lang), name).toEqual([])
-          expect(fragment).not.toMatch(/\bsampler(?:2D|Cube)?\b/)
+          // GLSL always declares default sampler precision. Only bindings consume slots.
+          expect(fragment).not.toMatch(/\buniform\s+(?:(?:lowp|mediump|highp)\s+)?[iu]?sampler\w*|:\s*(?:sampler|texture_)\w*/)
         }
       }
       expect(seen.size).toBe(3)

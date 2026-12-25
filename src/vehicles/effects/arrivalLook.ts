@@ -382,7 +382,7 @@ function beamMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
   const live = float(1).sub(u.release)
   const flash = u.release.greaterThan(0).select(live.mul(1.6), 0)
   const gain = vec4(
-    live.mul(u.column).mul(u.progress.mul(.6).add(.15).add(flash)),
+    u.column.mul(live).mul(u.progress.mul(.6).add(.15).add(flash)),
     daylight().mul(u.far),
     u.strength.mul(hotExposureNode()).mul(float(1).add(luminousEnergyNode().mul(.25)))
       .mul(float(1).add(daylight().mul(sharedColumnDayGain.sub(1)))),
