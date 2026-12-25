@@ -7,16 +7,23 @@ export const BUGGY_HULL = [
   0, 0.172, -1.872, -1.274, 0.172, -1.688, -1.079, 0.172, -0.046,
 ]
 
-// Rapier builds both pieces from these same single precision points.
-// On the stock Buggy they extend past all four wheels and the skid.
+// The skid wraps around the lower hull. Its raised lip is the frontmost
+// point on the stock Buggy. The shell is widest and reaches furthest aft.
+export const SKID_ROCKER = .025
+export const SKID_LIP = .008
 function extent(axis: number, sign: number): number {
   let reach = 0
   for (let i = axis; i < BUGGY_HULL.length; i += 3) reach = Math.max(reach, sign * BUGGY_HULL[i])
-  return Math.fround(reach)
+  return reach
 }
-const BUGGY_BEAM = Math.max(extent(0, 1), extent(0, -1))
-const BUGGY_NOSE = extent(2, -1)
-const BUGGY_TAIL = extent(2, 1)
+// Match the single precision points used by Rapier.
+const BUGGY_BEAM = Math.fround(Math.max(extent(0, 1), extent(0, -1)))
+const BUGGY_NOSE = Math.fround(extent(2, -1) + SKID_ROCKER + SKID_LIP)
+const BUGGY_TAIL = Math.fround(extent(2, 1))
+
+export function extendsBeyondBuggy(beam: number, nose: number, tail: number): boolean {
+  return beam > BUGGY_BEAM || nose > BUGGY_NOSE || tail > BUGGY_TAIL
+}
 
 /** Animal shields already allow for the stock Buggy, which counted as a 1.5 m circle.
  * Subtract its projection in the same direction. Its tail reaches further than

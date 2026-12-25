@@ -18,7 +18,8 @@
  * - Rapid fade back to completely invisible immediately after the impact-localized pulse.
  */
 import type { WorldPerson } from '../people'
-import { BUGGY_REACH, vehicleReach } from '../../vehicles/buggyHull'
+import { FIXED_DT } from '../../core/physics'
+import { BUGGY_REACH, extendsBeyondBuggy, vehicleReach } from '../../vehicles/buggyHull'
 import { wrapDelta } from '../../../shared/wrap'
 
 /** Horizontal speed (m/s) above which an impact is classified as an active bouncy repulsion. */
@@ -171,13 +172,15 @@ export function stepCreatureShield(
     const vx = hasVel ? (v.vx as number) : 0
     const vy = Number.isFinite(v.vy) ? (v.vy as number) : 0
     const vz = hasVel ? (v.vz as number) : 0
-    const sweep = actor.sweepSeconds ?? 0
+    const nose = v.nose ?? long, tail = v.tail ?? long
+    // A wide bow can travel half a metre between checks at 25 m/s. Keep the
+    // existing timing inside the stock footprint and look one step ahead outside it.
+    const sweep = actor.sweepSeconds ?? (box && extendsBeyondBuggy(beam, nose, tail) ? FIXED_DT : 0)
     // Reject distant pairs before paying for the rotation.
     const limit = actor.radius + vRad + beam + long + sweep * (Math.abs(vx) + Math.abs(vz))
     if (!onHull && distSq > limit * limit) continue
     const c = box ? Math.cos(v.heading!) : 1, s = box ? Math.sin(v.heading!) : 0
     const x = dx * c - dz * s, z = dx * s + dz * c
-    const nose = v.nose ?? long, tail = v.tail ?? long
     const reach = reachAt(x, z, beam, nose, tail, vRad)
     let contact = distSq <= (actor.radius + reach) ** 2
     if (!contact && sweep > 0) {

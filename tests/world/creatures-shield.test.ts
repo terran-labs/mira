@@ -62,15 +62,19 @@ it('stays completely invisible before physical contact and scales repulsion smoo
 it('catches a long nose before it enters the animal and lets a clear flank pass', () => {
   const actor: ShieldActor = { x: 0, y: 0, z: 0, radius: .6, naturalEscape: false }
   const truck: WorldPerson = { id: 1, x: 0, y: 0, z: 3.7, radius: 1.5, beam: 1.3, long: 4, heading: 0, vx: 0, vz: -15 }
-  const hit = (v: WorldPerson, sweepSeconds = 0) =>
+  const hit = (v: WorldPerson, sweepSeconds?: number) =>
     stepCreatureShield(createCreatureShieldState(), { ...actor, sweepSeconds }, [v], 0, 1, createShieldBounce())
 
   expect(hit(truck)).toBe(true)
   expect(hit({ ...truck, heading: Math.PI / 2 })).toBe(false)
   expect(hit({ ...truck, x: 3.7, z: 0, vx: -15, vz: 0, heading: Math.PI / 2 })).toBe(true)
   expect(hit({ ...truck, x: 1.8, z: 3.8 })).toBe(false) // just clear of the corner
-  expect(hit({ ...truck, z: 4.1 })).toBe(false)
-  expect(hit({ ...truck, z: 4.1 }, .02)).toBe(true)
+  expect(hit({ ...truck, z: 4.1 }, 0)).toBe(false)
+  expect(hit({ ...truck, z: 4.1 })).toBe(true)
+  // A broad, short bow can reach the animal in one step too.
+  const bow = { ...truck, beam: 1.4, nose: 2.03, tail: 2, long: 2.03, z: 2.5, vz: -25 }
+  expect(hit(bow)).toBe(true)
+  expect(hit({ ...bow, vz: 25 })).toBe(false)
   expect(hit({ ...truck, z: 4.1, vz: 15 }, .02)).toBe(false)
   expect(hit({ ...truck, x: 2.7, z: 4.1 }, .1)).toBe(false)
   // Turning a vehicle with a short nose and a long tail must swap which end touches.
