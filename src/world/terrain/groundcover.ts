@@ -3808,7 +3808,9 @@ export class GroundCover implements System {
               if (spec.forestFloor === 'litter') {
                 if (shore.gravel > 0.3) return 0
                 // Shed needles, twigs and cones under the crowns, thickest by the trunks.
-                const under = smoothstep(0.32, 0.72, floor.shelter) * (0.55 + 0.45 * floor.root) * floor.soil
+                const shade = smoothstep(0.32, 0.72, floor.shelter) * (0.55 + 0.45 * floor.root)
+                const skirt = floor.grove > 0.02 ? 0 : forestFloor?.pineLitter(x, z) ?? 0
+                const under = Math.max(shade, skirt) * floor.soil
                 if (unit(hash, 22) >= Math.min(0.8, 0.78 * under * underAmount)) return 0
                 plant.scale = 0.8 + 0.6 * unit(hash, 2)
                 setTint(plant, floor.dry > 0.5 ? 0xf0e6d6 : 0xdcd4c8, 0.16, hash)
