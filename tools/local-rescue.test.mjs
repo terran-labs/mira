@@ -62,7 +62,7 @@ test('a file goes to the private folder only when a search can see what is in it
 // Bug: made-up words from a public test kept four branches on one disk; or a real key passes, because its file is a familiar one.
 test('what looks like a secret passes only when origin has that very value in that file, or by one name in one file', () => {
   const say = (name, value) => `const ${name} = "${value}"\n`, words = 'made-up-' + 'words-for-a-test', other = 'quite-' + 'another-value', long = 'aB3'.repeat(11)
-  const block = `-----BEGIN ${'PRIVATE'} KEY-----\n`, onMain = `${say('TOKEN', words)}API_TOKEN=${long}one\n${block}${say('TOKEN', `${words}'s one`)}`, path = 'tests/net/a.test.ts', no = (text, at = path) => harmless(at, text, onMain)
+  const block = `-----BEGIN ${'PRIVATE'} KEY-----\n`, single = (end) => `const TOKEN = '${words}"${end}'\n`, onMain = `${say('TOKEN', words)}API_TOKEN=${long}one\n${block}${say('TOKEN', `${words}'s one`)}${single('one')}`, path = 'tests/net/a.test.ts', no = (text, at = path) => harmless(at, text, onMain)
   assert.equal(no(`// edited\n${say('TOKEN', words)}`)?.length, 1)
   assert.equal(no(say('TOKEN', other)), null, 'a changed value')
   assert.equal(no(say('TOKEN', words) + say('TOKEN', other)), null, 'a new value beside a known one')
@@ -70,6 +70,8 @@ test('what looks like a secret passes only when origin has that very value in th
   assert.equal(no(`API_TOKEN=${long}two\n`), null, 'a value that only begins like a known one')
   assert.equal(no(say('TOKEN', `${words}'s one`))?.length, 1)
   assert.equal(no(say('TOKEN', `${words}'s two`)), null, 'a value that differs only after an apostrophe')
+  assert.equal(no(single('one'))?.length, 1)
+  assert.equal(no(single('two')), null, 'or only after a double quote')
   assert.equal(no(`${say('TOKEN', words)}${block}`), null, 'a key in a block, of which only the first line is known')
   assert.equal(harmless(path, say('TOKEN', words), ''), null, 'a file that origin does not have')
   const count = (name, value) => `{ "${name}": ${value}, "x": 1 }`, stats = 'dashboard/stats.json', presence = 'src/ui/galaxy/presence.ts', option = (name, value) => `fetch(url, { ${name}: '${value}' })`
@@ -630,13 +632,14 @@ test('a backup of the commits alone sends no file, and leaves the record as it w
 // and would have gone to Nexus (the coordinator, 24 December 2026). A file nobody may read shows an attempt.
 test('a place that may not be opened is counted and nothing else', () => {
   const { at, nexus, git, write, tool } = setUp('closed')
-  const shut = join(at, 'shut'), like = join(at, 'shut-not')
-  for (const w of [shut, like]) git('worktree', 'add', '-q', '--detach', w)
+  const shut = join(at, 'shut'), like = join(at, 'shut-not'), inner = join(at, 'repo', '.runtime-9', 'inner')
+  for (const w of [shut, like, inner]) git('worktree', 'add', '-q', '--detach', w)
   write('.runtime/notes/private.md', `see ${FAKE_TOKEN}\n`); write('.runtime/.env', 'K=1\n'); write('src/open.ts', 'x\n')
   write('new.ts', 'x\n', shut); write('src/a.ts', 'edited\n', shut); write('new.ts', 'x\n', like); write('.runtime/notes.md', 'x\n', like)
   // Bug: two scripts in a folder named .runtime-1097 went to Nexus, because only .runtime itself was closed.
   write('.runtime-7/look.mjs', 'x\n', like); write('tools/.runtime_old/deep/look.mjs', 'x\n', like); write('src/a.runtime/open.ts', 'x\n', like)
-  const closed = [join(at, 'repo', '.runtime/notes/private.md'), join(at, 'repo', '.runtime/.env'), join(shut, 'new.ts'), join(like, '.runtime/notes.md'), join(like, '.runtime-7/look.mjs'), join(like, 'tools/.runtime_old/deep/look.mjs')]
+  write('look.mjs', 'x\n', inner) // a worktree that lies in such a folder itself
+  const closed = [join(at, 'repo', '.runtime/notes/private.md'), join(at, 'repo', '.runtime/.env'), join(shut, 'new.ts'), join(like, '.runtime/notes.md'), join(like, '.runtime-7/look.mjs'), join(like, 'tools/.runtime_old/deep/look.mjs'), join(inner, 'look.mjs')]
   for (const f of closed) chmodSync(f, 0o000)
 
   // Bug: a listed path in the wrong case is there for a disk that ignores case, but it closed nothing. The
@@ -651,12 +654,12 @@ test('a place that may not be opened is counted and nothing else', () => {
   assert.equal(r.status, 1)
   assert.match(r.stderr, /NOT SAVED {2}2 files, 1 MB, in .*repo\/\.runtime: skipped by rule and never opened/)
   assert.match(r.stderr, /NOT SAVED {2}1 files, 1 MB, in .*\/shut-not\/\.runtime: skipped by rule and never opened/)
-  for (const place of ['.runtime-7', 'tools/.runtime_old']) assert.ok(r.stderr.includes(`NOT SAVED  1 files, 1 MB, in ${like}/${place}: skipped by rule and never opened`), place)
+  for (const place of [join(like, '.runtime-7'), join(like, 'tools/.runtime_old'), dirname(inner)]) assert.ok(r.stderr.includes(`NOT SAVED  1 files, 1 MB, in ${place}: skipped by rule and never opened`), place)
   assert.match(r.stderr, /NOT SAVED {2}2 files, 1 MB, in .*\/shut: skipped by rule and never opened/)
   for (const x of r.record.rows) assert.deepEqual([x.skipped.unreadable, x.skipped.secretLike], [[], []], x.path)
   assert.ok(!(r.stdout + r.stderr + JSON.stringify(r.record)).match(/private\.md|notes\.md|look\.mjs/))
   assert.deepEqual([row(shut).closed, row(shut).copiedAt, row(like).closed], [true, null, false])
-  assert.deepEqual([r.record.closed.places, r.record.closed.commits, r.record.closed.files], [2, 0, 2])
+  assert.deepEqual([r.record.closed.places, r.record.closed.commits, r.record.closed.files], [2, 0, 3])
   // Bug: a worktree with nothing but closed files had no date, so work of today counted as old.
   const [{ newestEdit, files }] = Object.values(row(shut).skipped.places)
   assert.ok(files === 2 && Date.now() - Date.parse(newestEdit) < 600_000)
@@ -679,15 +682,18 @@ test('commits of a closed worktree, and all that stands on them, are counted and
   git('worktree', 'add', '-q', onTop, 'fix/71-carries'); write('one.ts', 'edited\n', onTop)
   git('worktree', 'add', '-q', '-b', 'fix/73-theirs', named, first)
   git('checkout', '-q', '-b', 'fix/72-open'); const open = commit('src/b.ts', 'x\n'); git('checkout', '-q', 'main')
+  // On no list, but it lies in a private folder.
+  const inner = join(at, '.runtime-9', 'inner'), inInner = (...a) => execFileSync('git', ['-C', inner, ...a], { env })
+  git('worktree', 'add', '-q', '--detach', inner); write('three.ts', 'three\n', inner); inInner('add', '-A'); inInner('commit', '-qm', 'three')
   hide(here, git('rev-parse', `${first}:one.ts`))
   const before = remote(), sent = () => (existsSync(join(nexus, 'mira-rescue')) ? readdirSync(join(nexus, 'mira-rescue'), { recursive: true }).filter((f) => /\.(bundle|tgz)$/.test(f)) : [])
 
   writeFileSync(list, `${shut}\n${named}\n`)
   const good = tool(), seen = ({ record }) => record.rows.map((r) => [r.path && dirname(r.path) === at ? r.path.slice(at.length + 1) : null, r.branch ?? r.ref, r.closed, r.unpushed, r.push]).sort()
   assert.deepEqual([good.status, good.record.ok, good.stderr], [0, true, ''])
-  assert.deepEqual(seen(good), [[null, 'refs/tags/carries-too', true, 3, 'held'], [null, 'fix/70-middle', true, 1, 'held'], [null, 'fix/72-open', false, 1, 'ready'], ['on-top', 'fix/71-carries', true, 3, 'held'], ['shut', null, true, 2, 'held'], ['shut-branch', null, true, 1, 'held']].sort())
-  assert.deepEqual(good.record.closed, { places: 2, worktrees: 2, commits: 4, files: 1, bytes: 7, copies: 0, withCopies: 0, without: 2, fileCopies: 0 })
-  for (const r of good.record.rows.filter((r) => r.closed)) assert.deepEqual([r.pushCommand, r.lastCommitAt, r.heldBecause], [null, null, [shut, named].includes(r.path) ? null : 'it stands on commits of a closed place or on copies of them, so its own are only counted too'])
+  assert.deepEqual(seen(good), [[null, 'refs/tags/carries-too', true, 3, 'held'], [null, 'fix/70-middle', true, 1, 'held'], [null, 'fix/72-open', false, 1, 'ready'], ['on-top', 'fix/71-carries', true, 3, 'held'], ['shut', null, true, 2, 'held'], ['shut-branch', null, true, 1, 'held'], [null, null, true, 1, 'held']].sort())
+  assert.deepEqual(good.record.closed, { places: 2, worktrees: 3, commits: 5, files: 1, bytes: 7, copies: 0, withCopies: 0, without: 2, fileCopies: 0 })
+  for (const r of good.record.rows.filter((r) => r.closed)) assert.deepEqual([r.pushCommand, r.lastCommitAt, r.heldBecause], [null, null, [shut, named, inner].includes(r.path) ? null : 'it stands on commits of a closed place or on copies of them, so its own are only counted too'])
 
   // Without a good list nobody knows what is closed, so nothing is read or sent and the last good list stays.
   for (const text of ['\n', `${shut}-typo\n`, 'shut\n']) { writeFileSync(list, text); assert.throws(() => placesToSkip(list), /nothing was read or sent/, text) }
@@ -703,19 +709,19 @@ test('commits of a closed worktree, and all that stands on them, are counted and
   const saved = tool('--backup')
   assert.equal(saved.status, 1)
   assert.doesNotMatch(saved.stderr, /PROBLEM/)
-  for (const line of [/the 2 commits of .*\/shut: a closed place/, /the 3 commits of .*\/on-top: it stands on commits of a closed place/, /the 1 commits of fix\/70-middle: it stands/, /the 3 commits of refs\/tags\/carries-too: it stands/, /1 files, 1 MB, in .*\/on-top: skipped by rule/]) assert.match(saved.stderr, line)
+  for (const line of [/the 2 commits of .*\/shut: a closed place/, /the 3 commits of .*\/on-top: it stands on commits of a closed place/, /the 1 commits of fix\/70-middle: it stands/, /the 1 commits of .*\/\.runtime-9\/inner: a closed place/, /the 3 commits of refs\/tags\/carries-too: it stands/, /1 files, 1 MB, in .*\/on-top: skipped by rule/]) assert.match(saved.stderr, line)
   assert.deepEqual(sent().map((f) => f.slice(-16)), [`${open.slice(0, 9)}.bundle`])
   tool('--push', '--all', '--only', 'fix/71-carries')
   assert.deepEqual(remote(), before)
   tool('--push', '--all')
   assert.deepEqual(remote(), { ...before, 'fix/72-open': open })
-  assert.ok(![good, saved].some((r) => (r.stdout + r.stderr + JSON.stringify(r.record)).match(new RegExp(`one\\.ts|two\\.ts|73-theirs|${FAKE_TOKEN}`))))
+  assert.ok(![good, saved].some((r) => (r.stdout + r.stderr + JSON.stringify(r.record)).match(new RegExp(`one\\.ts|two\\.ts|three\\.ts|73-theirs|${FAKE_TOKEN}`))))
 
   // Bug: a closed worktree that lost its .git was no worktree any more, and its commits were open.
   rmSync(join(shut, '.git'))
   writeFileSync(list, `${shut}\n`)
   const lost = tool()
-  assert.deepEqual([lost.status, lost.record.notWorktrees, lost.record.closed.commits], [0, [shut], 4])
+  assert.deepEqual([lost.status, lost.record.notWorktrees, lost.record.closed.commits], [0, [shut], 5])
 })
 
 // Bug: a commit of a closed worktree went out under another id, from a cherry-pick, a squash, a stash entry or as

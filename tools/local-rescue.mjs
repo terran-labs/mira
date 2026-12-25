@@ -50,13 +50,13 @@
 // each path in local-rescue-skip.txt beside the record, one on a line. A repository inside such a place
 // counts as one file. `git status` may still read a tracked file there whose date has changed; that stays on
 // this Mac, and no name from there is shown.
-// A worktree on that list is closed with every unpushed commit its reflog says it stood on, and with every
-// stash entry made on a commit it stood on: they are counted, and never searched, bundled or pushed. So is
-// every branch, worktree, stash entry or tag that stands on one of them or on a copy of one, with all its
-// commits and files. Such a row is `closed` in the record. A copy is a commit with the same patch id as one
-// of all these, or with a file just as one of them left it and origin never had it. The ids are made by git
-// alone and stay in memory. A backup also leaves out an uncommitted file that is such a copy. What this
-// cannot recognise, the output says each time.
+// A worktree on that list or inside a .runtime folder is closed with every unpushed commit its reflog says
+// it stood on, and with every stash entry made on a commit it stood on: they are counted, and never
+// searched, bundled or pushed. So is every branch, worktree, stash entry or tag that stands on one of them
+// or on a copy of one, with all its commits and files. Such a row is `closed` in the record. A copy is a
+// commit with the same patch id as one of all these, or with a file just as one of them left it and origin
+// never had it. The ids are made by git alone and stay in memory. A backup also leaves out an uncommitted
+// file that is such a copy. What this cannot recognise, the output says each time.
 // The list is private like the record. When it is missing or wrong, or the copies cannot be looked for, this
 // tool searches and sends nothing, in every mode, keeps the last good record and ends 1.
 import { spawn } from 'node:child_process'
@@ -89,7 +89,7 @@ const BUILD = new Set(['node_modules', 'dist', '.wrangler', '__pycache__', '.DS_
 const isJunk = (path) => /\.(js|mjs|css)\.map$/.test(path) || path.split('/').some((part, i, all) => BUILD.has(part) || (i < all.length - 1 && /^dist[-_.]|^\.[\w.-]*cache$/i.test(part)))
 
 /** A path up to the first name in it that starts with .runtime: private working files, which this tool never opens. */
-const PRIVATE = /^(?:[^/]+\/)*?\.runtime[^/]*/i
+const PRIVATE = /^\/?(?:[^/]+\/)*?\.runtime[^/]*/i
 /** The folder of browser test output that a new file lies in, or null. A script, a note or a patch there is somebody's work, so it is kept like any other file. */
 const testOutput = (path) => (/\.([cm]?[jt]s|[jt]sx|py|sh|md|patch|diff)$/i.test(path) ? null : /^(?:.*?\/)?output\/playwright(?=\/)/.exec(path)?.[0] ?? null)
 
@@ -544,7 +544,7 @@ async function survey(main, only, index, save, places) {
   // every tip that stands on one, with all its unpushed commits. A worktree that lost its .git is in no list
   // below, but git still knows where it stood.
   const real = (path) => (existsSync(path) ? realpathSync.native(path) : path), tips = [...heads.values(), ...loose, ...others.values()], shut = new Map(), never = new Set()
-  const theirs = all.filter((w) => placeOf(real(w.path), places)), folders = gitFolders(main), stood = new Set(theirs.map((w) => heads.get(w.branch) ?? w.head).filter(Boolean))
+  const theirs = all.filter((w) => placeOf(real(w.path), places) || PRIVATE.test(real(w.path))), folders = gitFolders(main), stood = new Set(theirs.map((w) => heads.get(w.branch) ?? w.head).filter(Boolean))
   const graph = new Map(), shutAll = () => {
     for (const tip of new Set([...tips, ...stood])) {
       const reached = unpushedFrom(tip, graph)
@@ -579,7 +579,7 @@ async function survey(main, only, index, save, places) {
   const second = shutAll(), open = new Set(tips.filter((t) => !shut.has(t)).flatMap((t) => [...unpushedFrom(t, commits)]))
   for (const c of commits.keys()) if (!open.has(c)) commits.delete(c)
   const stands = (w) => shut.has(heads.get(w.branch) ?? w.head) // an edited file there is a closed one with a change in it
-  const closed = [join(real(main), '.runtime'), ...places, ...worktrees.filter((w) => stands(w) && !theirs.includes(w)).map((w) => real(w.path))]
+  const closed = [...new Set([join(real(main), '.runtime'), ...worktrees.map((w) => PRIVATE.exec(real(w.path))?.[0]).filter(Boolean), ...places, ...worktrees.filter((w) => stands(w) && !theirs.includes(w)).map((w) => real(w.path))])]
   const messages = await log('--format=%x01%H%n%B'), telling = new Set(messages.split('\x01').filter(holdsSecret).map((m) => m.split('\n')[0]))
   const blobs = [...new Set([...commits.values()].flatMap((c) => c.adds.filter((a) => !a.repository).map((a) => a.blob)))]
   const sizes = new Map((await git(main, ['cat-file', '--batch-check=%(objectname) %(objectsize)'], { input: blobs.join('\n') + '\n' })).split('\n').filter((l) => /^\w+ \d+$/.test(l)).map((l) => l.split(' ')).map(([b, n]) => [b, Number(n)]))
