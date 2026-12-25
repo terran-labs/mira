@@ -61,7 +61,7 @@ for (const [name, make] of Object.entries({ raven, goldenEagle, peregrine, redTa
           top.updateMatrixWorld(true)
           for (const tier of [0, 1, 2]) {
             const box = new T.Box3()
-            const crown = new T.Box3(), hands = new T.Box3(), trunk = new T.Box3(), shins = new T.Box3()
+            const crown = new T.Box3(), hands = new T.Box3(), trunk = new T.Box3(), shins = new T.Box3(), tail = new T.Box3()
             // A shut wing is its folded form: the open sheets have shrunk into it by then.
             const shut = pose.spread === 0 || pose.tuck === 1
             for (const mesh of meshes.slice(tier ? tier + 1 : 0, tier + 2)) {
@@ -76,6 +76,7 @@ for (const [name, make] of Object.entries({ raven, goldenEagle, peregrine, redTa
                 if (part === (shut ? 'Folded wings' : 'Primaries')) hands.expandByPoint(v)
                 if (part === 'Mantle and breast') trunk.expandByPoint(v)
                 if (part === 'Feathered hock') shins.expandByPoint(v)
+                if (part === 'Tail feathers') tail.expandByPoint(v)
               }
             }
             const size = box.getSize(v).divideScalar(bird.length)
@@ -88,6 +89,8 @@ for (const [name, make] of Object.entries({ raven, goldenEagle, peregrine, redTa
               if (pose.level === 0) {
                 // The crown rises above the trunk even when the hooked bill points down.
                 expect(crown.getCenter(new T.Vector3()).y, label).toBeGreaterThan(trunk.max.y)
+                // A hanging wing makes a second tail below the fan.
+                expect(hands.min.y, label).toBeGreaterThan(tail.min.y - .02 * bird.length)
                 expect(shins.min.y, label).toBeLessThan(trunk.min.y)
                 expect(Math.abs(shins.min.y - bird.perch.y), label).toBeLessThan(.04 * bird.length)
               } else {

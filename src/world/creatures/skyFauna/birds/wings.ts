@@ -142,7 +142,11 @@ export function wing(ctx: Coat, body: Group, side: number, plum: Plumage) {
     const forward = fold * 1.53 + m * .6
     const sweep = fold * 1.78 + m * .93
     const rest = fold * (1 - p.level)
-    arm.position.y = .045 + .024 * fold
+    // Once the closed form covers the flank, keep the three small remnants
+    // of the flight feathers inside it, including their pivots.
+    const inset = 1 - .8 * smooth(fold, FOLD_FORM_WHOLE, 1)
+    arm.position.set(leading * inset, (.045 + .024 * fold) * inset, side * .068 * inset)
+    arm.scale.setScalar(inset)
     wrist.position.z = span * (.30 - .092 * fold)
     arm.rotation.set(-side * (p.dihedral * open + stroke * .83), -side * back, 0, 'XYZ')
     elbow.rotation.set(side * stroke * .13, side * (forward + back), 0, 'YXZ')
@@ -192,8 +196,8 @@ export function foldedWings(ctx: Coat, body: Group, plum: Plumage) {
       // [x, y, z, half height, half thickness]: shoulder, coverts, secondaries, then the primaries' bundle.
       const all = [
         [.14, .045, .072, .022, .014], [.09, .03, .086, .052, .02], [0, .024, .09, .064, .021],
-        [-.1, .022, .084, .058, .018], [-.2, .026, .068, .044, .014], [-.3, .034, .045, .03, .009],
-        [(tip - .3) / 2, .04 + side * .003, .026, .016, .005], [tip, .044 + side * .004, .012, .003, .002],
+        [-.1, .022, .084, .058, .018], [-.2, .018, .062, .052, .019], [-.3, .018, .033, .046, .016],
+        [(tip - .3) / 2, .027 + side * .002, .018, .029, .009], [tip, .044 + side * .001, .01, .003, .002],
       ]
       const pick = tier === 2 ? [0, 3, 7] : tier === 1 ? [0, 2, 4, 5, 7] : [0, 1, 2, 3, 4, 5, 6, 7]
       const sections = pick.map(i => [all[i][0], all[i][1], side * all[i][2], all[i][3], all[i][4]])

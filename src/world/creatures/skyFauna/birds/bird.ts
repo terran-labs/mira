@@ -51,7 +51,9 @@ export function bird(plum: Plumage): BirdBuilder {
     const body = joint(root, plum.name)
     body.scale.setScalar(plum.length)
     part(ctx, body, 'Mantle and breast', (s, tier) => {
-      const profile = [[-.29, .005, 0, .013, .031], [-.2, .005, 0, .053, .068],
+      // End the mantle at the tail hinge. A longer rump hangs below the raised fan.
+      const rump = plum.train + plum.neck - .595
+      const profile = [[rump - .028, .011, 0, .024, .034], [rump * .7 - .04, .005, 0, .056, .068],
         [-.1, 0, 0, .079, .088], [0, 0, 0, .097, .096],
         [.097, .002, 0, .096, .091], [.16, .011, 0, .073, .072], [.205, .025, 0, .041, .041]]
       s.loft(tier === 2 ? [profile[0], profile[2], profile[4], profile[6]] : profile,
