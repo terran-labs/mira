@@ -28,7 +28,7 @@ export function wing(body: Group, side: number, plum: Plumage) {
     root: body.parent!, bones: [coverts, inner, hand],
     weigh(p, amount, shares) {
       const u = (side * p.z - shoulder) / reach
-      const forearm = smooth(u, .11, .33)
+      const forearm = smooth(u, .055, .21)
       const fingers = smooth(u, .36, .72)
       shares.set(coverts, amount * (1 - forearm))
       shares.set(inner, amount * forearm * (1 - fingers))
@@ -46,25 +46,25 @@ export function wing(body: Group, side: number, plum: Plumage) {
     // the tail, with the two outermost primaries crossing at the rump.
     const settle = pack * (1 - p.level)
     const back = 1.46 * pack + .49 * bend + .12 * brake
-    const forward = 1.85 * pack - .45 * bend - .21 * brake
-    const sweep = 1.9 * pack + .76 * bend - .09 * brake
+    const forward = 1.89 * pack - .45 * bend - .21 * brake
+    const sweep = 1.88 * pack + .76 * bend - .09 * brake
     const length = 1 + pack * (.562 / reach - 1)
-    arm.position.set(.04 * pack, height - .014 * pack, side * (shoulder + .039 * pack))
+    arm.position.set(.03 * pack, height - .014 * pack, side * (shoulder + .039 * pack))
     arm.rotation.set(-side * lift, -side * back, 0, 'XYZ')
     elbow.position.z = span * elbowAt * length
-    elbow.rotation.set(side * (.14 * stroke - .205 * settle), side * (back - forward), 0, 'YXZ')
+    elbow.rotation.set(side * (.14 * stroke - .125 * settle), side * (back - forward), 0, 'YXZ')
     wrist.position.z = span * (wristAt - elbowAt) * length
-    wrist.rotation.set(side * (.29 * stroke - .08 * open * ripple + .2 * brake - .19 * settle), side * (forward - sweep), 0, 'YXZ')
+    wrist.rotation.set(side * (.29 * stroke - .08 * open * ripple + .2 * brake - .249 * settle), side * (forward - sweep), 0, 'YXZ')
     // Turn the leading edge down. A positive twist exposes the underside
     // when the wing is shut and points the trailing feathers at the breast.
-    const twist = -1.4 * pack
+    const twist = -1.31 * pack
     // The small shoulder turns through only part of the wrist's arc.
     coverts.rotation.z = -.74 * pack
     inner.rotation.z = twist + .08 * stroke
     hand.rotation.z = twist + .18 * stroke + .19 * brake
-    coverts.scale.set(1 - .66 * pack, .9 + .1 * open - .31 * pack, length)
-    inner.scale.set(1 - .52 * pack, 1 - .37 * pack, length)
-    hand.scale.set(1 - .8 * pack - .2 * bend, 1 - .85 * pack, length)
+    coverts.scale.set(1 - .77 * pack, .9 + .1 * open - .31 * pack, length)
+    inner.scale.set(1 - .585 * pack, 1 - .37 * pack, length)
+    hand.scale.set(1 - .896 * pack - .2 * bend, 1 - .85 * pack, length)
   }
 
   function draw(s: Sculpt, tier: Tier) {

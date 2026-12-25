@@ -24,9 +24,14 @@ export const goldenEagle = bird({
   tips: [[.215, .913, .089], [.146, .974, .103], [.064, 1, .106],
     [-.022, .992, .095], [-.109, .964, .076], [-.19, .908, .055]],
   wing: (z, chord, top) => {
-    const shoulder = mix(umber, mantle, .65 + .23 * Math.cos(chord * 18 - z * 4))
-    const coverts = mix(shoulder, sun, .23 * smooth(top, 0, 1) * (1 - z))
-    const upper = mix(coverts, shaft, smooth(chord, .58, .98) + smooth(z, .56, .94))
+    // The three rows bow around the shafts. Let the colour of each
+    // overlapping edge dissolve into the plain shoulder.
+    const rows = smooth(z,.045,.21) * (1 - smooth(z,.51,.76))
+    const curl = .033*Math.cos(65*z + 7*chord)
+    const edge = .5 - .5*Math.cos(6*Math.PI*(chord + curl))
+    const shoulder = mix(umber, mantle, .62 + rows * (.66*edge - .32))
+    const coverts = mix(shoulder, sun, smooth(top,0,1) * (.17*(1-z) + rows*(.16*edge-.065)))
+    const upper = mix(coverts, shaft, smooth(chord,.62,.98) + smooth(z,.56,.94))
     const base = smooth(chord, .23, .48) * (1 - smooth(z, .57, .86))
     const bars = .6 + .31 * Math.cos(36 * chord + 6 * z)
     return mix(upper, mix(mantle, ash, base * bars), smooth(-top, .02, .48))
