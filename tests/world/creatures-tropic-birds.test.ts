@@ -11,7 +11,7 @@ import { meetReply, type MeetGround } from '../../src/world/creatures/meet'
 import { TROPIC_SHORE_BIRDS } from '../../src/world/creatures/tropicBirds'
 import { receiveCreatureEvent, resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
 import { flight, flockHeights, flockSize, flockSweep, lingers, weave, type Look } from '../../src/world/creatures/tropicBirds/flight'
-import { createLooks, rests } from '../../src/world/creatures/tropicBirds/look'
+import { createLooks, rests, steep } from '../../src/world/creatures/tropicBirds/look'
 import { beside, notices } from '../../src/world/creatures/tropicBirds/motion'
 import { circuit, couples, crownTop, findShore } from '../../src/world/creatures/tropicBirds/shore'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
@@ -397,6 +397,7 @@ it('sends a tern to look at a parked driver, the same bird for everybody, and ho
       expect(Math.hypot(f.x - last.x, f.y - last.y, f.z - last.z)).toBeLessThan(.3)
       expect(Math.cos(f.heading - last.heading)).toBeGreaterThan(Math.cos(.12))
       expect(Math.abs(f.attention - last.attention)).toBeLessThan(.02)
+      expect(Math.abs(f.y - last.y) * 60).toBeLessThan(steep + .5)
       Object.assign(last, f)
       expect(canopy.every(c => wrapDistance(c.x, c.z, shore.sky.x + f.x, shore.sky.z + f.z, size) > c.scale * 7.7
         || c.y + c.scale * crownTop[c.kind] < shore.sky.y + f.y)).toBe(true)

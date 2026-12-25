@@ -46,7 +46,7 @@ const strand = 140
 export const crownTop = { sunscroll: 15.5, 'cathedral-fig': 10.5 } as const
 /** How far its boughs reach. */
 const boughs = 7.7
-/** Over the ground, metres: up here only the trees still count. */
+/** Over the ground, metres: up here only the trees and the buildings still count. */
 const aloft = 13
 
 type Air = (x: number, z: number, r: number, y?: number) => boolean
@@ -73,15 +73,15 @@ export function* findShore(
   // at the ends of the fig's boughs and the full spread of the ferns.
   const flora = plantedTropicFlora(data, sea)
   // What stands up into the air. A visitor is parked on a landing pad, and that is where a tern comes to look.
-  const tall = new SceneryOccupancy(size)
+  // A building counts at every height, for it may have a tower.
+  const tall = new SceneryOccupancy(size), low = new SceneryOccupancy(size)
   const stands = (x: number, z: number, radius: number, category: string) => tall.register({ x, z, radius, clearance: 0, category })
   if (data.monument) stands(data.monument.x, data.monument.z, data.monument.radius, 'monument')
   for (const a of data.arches ?? []) stands(a.x, a.z, a.halfSpan + 2 * a.pierRadius, 'arch')
   for (const a of data.architectures ?? []) stands(a.x, a.z, a.radius * a.scale, 'architecture')
   for (const base of data.spaceBases ?? []) for (const s of spaceBaseSolids(base)) stands(s.x, s.z, s.r, 'spaceBase')
   const reserve = (x: number, z: number, radius: number) => {
-    structures.register({ x, z, radius, clearance: 0, category: 'plant' })
-    stands(x, z, radius, 'plant')
+    for (const index of [structures, low]) index.register({ x, z, radius, clearance: 0, category: 'plant' })
   }
   // The trees have a height of their own, for a tern may fly over them.
   const canopy = flora?.canopy ?? [], crowns = new SceneryOccupancy(size)
@@ -102,9 +102,9 @@ export function* findShore(
   const open = (x: number, z: number, r: number) =>
     !structures.overlaps(x, z, r) && plants.circle(x, z, r) && (ctx.clear?.(x, z, r) ?? true)
   const clear = (x: number, z: number, r: number) =>
-    !tall.overlaps(x, z, r) && plants.circle(x, z, r) && (ctx.clear?.(x, z, r) ?? true)
+    !low.overlaps(x, z, r) && plants.circle(x, z, r) && (ctx.clear?.(x, z, r) ?? true)
   const air: Air = (x, z, r, y = -Infinity) =>
-    (y >= Math.max(sea, height(x, z)) + aloft || clear(x, z, r)) && crown(x, z, r) <= y
+    !tall.overlaps(x, z, r) && (y >= Math.max(sea, height(x, z)) + aloft || clear(x, z, r)) && crown(x, z, r) <= y
   yield
   const high = sea + WAVE_MAX_AMPLITUDE
   const height = (x: number, z: number) => sampler.heightAt(x, z)
@@ -199,7 +199,7 @@ export function* findShore(
       }
       // Straight ahead before aside, and sea before sand.
       let cost = Math.abs(off) + Math.abs(d - 36) / 9 + 2 * land / 9
-      if (cost >= least || !clear(x, z, flockSweep + 1)) continue
+      if (cost >= least || tall.overlaps(x, z, flockSweep + 1) || !clear(x, z, flockSweep + 1)) continue
       // The lowest of them passes a metre and a half over the leaves. Not so high that a phone held upright loses
       // the highest over its upper edge: about 31 degrees up from a camera 9 m behind the car.
       const y = Math.max(top, from - 3, crown(x, z, flockSweep + 1) + 1.5 - flockHeights[0])

@@ -11,6 +11,8 @@ const plan = CREATURE_PLANS.tropicTerns
 export const waits = 3, rests = 240
 /** From further off than this the terns do not come, metres. */
 const notice = 85
+/** No tern climbs or sinks faster than this on its way, metres a second. Steeper, it would come down on its nose. */
+export const steep = 6
 
 /** White terns come and hover before a person's face to look at them. The driver who stopped asks for it, the room
  * agrees it, and every client plays the same flight. */
@@ -37,7 +39,7 @@ export function createLooks(size: number, heightAt: (x: number, z: number) => nu
     for (const bird of trip.birds) for (let t = trip.start; t < trip.end; t += .4) {
       const p = trip.at(bird, t, probe), x = shore.sky.x + p.x, z = shore.sky.z + p.z, y = shore.sky.y + p.y
       const speed = Math.hypot(p.vx, p.vz), under = Math.max(shore.sea, heightAt(x, z))
-      if (speed > 14 || (speed < .8 && t < trip.start + (trip.end - trip.start - lingers) / 2 - .2)) return false
+      if (speed > 14 || Math.abs(p.vy) > steep || (speed < .8 && t < trip.start + (trip.end - trip.start - lingers) / 2 - .2)) return false
       if (y < under + 2.6 || (open && !open(x, z, 1, y))) return false
       if (Math.hypot(wrapDelta(x, guest.x, size), y - guest.y, wrapDelta(z, guest.z, size)) < 2.8) return false
     }

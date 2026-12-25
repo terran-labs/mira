@@ -117,31 +117,34 @@ export function lookFrom(
     if (d < least) { least = d; lead = i }
   }
   const birds = Math.imul(Math.floor(start * 2), 0x9e3779b1) >>> 31 ? [lead, lead + 1] : [lead]
-  // How much higher a way must go to pass two metres over the trees below it. Asked of the shared record alone, not
-  // of the visitor's own pose, so that every player gets the same number.
+  // How much higher a way must go to pass a metre over the trees below it, the room the look asks for as well. Not
+  // near its ends, where a climb hardly raises it. Asked of the shared record alone, not of the visitor's own pose,
+  // so that every player gets the same number.
   const perch = flight(), probe = flight()
   perch.x = x; perch.z = z; perch.y = ground + hoverHeight - shore.sky.y
   const lift = (from: Flight, to: Flight) => {
     const way = path(from, to, travel)
     let most = 0
-    if (crown) for (let k = 1; k < 24; k++) {
-      const u = k / 24
+    if (crown) for (let k = 10; k <= 38; k++) {
+      const u = k / 48
       way.at(u * travel, probe)
-      const under = crown(shore.sky.x + probe.x, shore.sky.z + probe.z, 3) + 2 - shore.sky.y - probe.y
+      const under = crown(shore.sky.x + probe.x, shore.sky.z + probe.z, 1) + 1 - shore.sky.y - probe.y
       if (under > 0) most = Math.max(most, under / (64 * (u * (1 - u)) ** 3))
     }
     return Math.min(climb, most)
   }
+  // It arrives still drifting toward the visitor, and that runs out in the first second. The drift belongs to the
+  // last seconds alone: over a long way it would bend the whole of it, metres aside from the trees asked about.
+  const toward = flight()
+  toward.vx = inward * fx; toward.vz = inward * fz
+  toward.ax = -4 * inward * fx; toward.az = -4 * inward * fz
+  const drifts = path(flight(), toward, comes[0]), extra = flight()
   const tours = birds.map((bird, n) => {
     // The mate hangs back over the first one's shoulder.
-    const stop = flight()
-    stop.x = x - .9 * n * fx; stop.z = z - .9 * n * fz; stop.y = ground + hoverHeight + .8 * n - shore.sky.y
-    const still = { ...stop }
-    // It arrives still drifting toward the visitor, and that runs out in the first second.
-    stop.vx = inward * fx; stop.vz = inward * fz
-    stop.ax = -4 * inward * fx; stop.az = -4 * inward * fz
+    const still = flight()
+    still.x = x - .9 * n * fx; still.z = z - .9 * n * fz; still.y = ground + hoverHeight + .8 * n - shore.sky.y
     const leaves = weave(bird, start, flight()), returns = weave(bird, end, flight())
-    return { still, down: path(leaves, stop, travel, lift(leaves, perch)), home: path(still, returns, travel, lift(perch, returns)) }
+    return { still, down: path(leaves, still, travel, lift(leaves, perch)), home: path(still, returns, travel, lift(perch, returns)) }
   })
   return {
     start, end, who, birds,
@@ -149,6 +152,10 @@ export function lookFrom(
       const { still, down, home } = tours[Math.max(0, birds.indexOf(bird))], s = t - start
       if (s < travel) {
         down.at(s, out)
+        if (s > travel - comes[0]) {
+          drifts.at(s - travel + comes[0], extra)
+          for (const k of ['x', 'z', 'vx', 'vz', 'ax', 'az'] as const) out[k] += extra[k]
+        }
         out.heading = Math.atan2(out.vz, out.vx)
         out.attention = ease(s, travel - 2.5, travel)
       } else if (s < travel + lingers) {
