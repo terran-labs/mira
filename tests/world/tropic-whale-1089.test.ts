@@ -23,6 +23,18 @@ function checkShell(g: THREE.BufferGeometry) {
     if (!edges.has((edge % n) * n + Math.floor(edge / n))) throw Error('Open swimming skin')
   }
   expect(n - edges.size / 2 + index.length / 3).toBe(2)
+  // The bend check compares with the rest shape. It cannot see a fold
+  // that already exists at rest, such as the crease above the eye.
+  const brow = new THREE.Triangle(), normal = new THREE.Vector3()
+  for (let i = 0; i < index.length; i += 3) {
+    const { a, b, c } = brow
+    a.fromBufferAttribute(g.attributes.position, index[i])
+    if (a.x < 7 || a.x > 11.5 || a.y < .25) continue
+    b.fromBufferAttribute(g.attributes.position, index[i + 1])
+    c.fromBufferAttribute(g.attributes.position, index[i + 2])
+    brow.getNormal(normal)
+    if (normal.y * a.y + normal.z * a.z <= 0) throw Error('Inward face on the brow')
+  }
 }
 
 class Sample extends FaunaBatch {

@@ -28,7 +28,7 @@ function mouth(x: number) {
 // Place samples on both rolls of the lip and against the cornea. Each row
 // continues across the cheek, then fans back out onto the ordinary flank.
 export function latitude(angle: number, around: number, x: number, y: number, height: number) {
-  if (x < 7.34 || around < 20) return angle
+  if (x < 5.7 || around < 20) return angle
   const sign = angle > PI ? -1 : 1
   const step = 2 * PI / around
   const theta = sign > 0 ? angle : 2 * PI - angle
@@ -52,19 +52,22 @@ export function latitude(angle: number, around: number, x: number, y: number, he
   else if (d > tight) target = lerp(jaw + edge, (row + throat) * step, (d - tight) / (throat - tight))
 
   const dx = x - eye.x
-  if (d < -tight && abs(dx) < 1.16) {
+  // Spread the rows over the whole nape. Pulling them into the socket
+  // over a single middle span turned the triangles above the eye inside out.
+  const spanToEye = dx < 0 ? eye.x - 5.7 : 2.85
+  if (d < -tight && abs(dx) < spanToEye) {
     const arc = opening(dx)
     const lo = -eye.lower * arc, hi = eye.upper * arc
     const lids = near ? [
       -.23, lo - .064, lo - .032, lo - .009, lo + .012, 0,
       hi - .012, hi + .009, hi + .035, hi + .068, hi + .137, .375,
-    ] : [lo - .059, lo + .016, 0, hi - .016, hi + .059, .368]
+    ] : [lo - .059, lo + .016, 0, hi - .016, hi + .059, .65]
     const last = row - tight - lids.length
     const socket = index < last ? latitudeOf(eye.y + lids[lids.length - 1]) * index / last
       : latitudeOf(eye.y + lids[-d - tight - 1])
-    target = lerp(target, socket, 1 - smooth(abs(dx), .34, 1.16))
+    target = lerp(target, socket, 1 - smooth(abs(dx), .34, spanToEye))
   }
-  let placed = lerp(theta, target, smooth(x, 8.05, 9.14))
+  let placed = lerp(theta, target, smooth(x, d < -tight ? 5.7 : 8.05, 9.14))
   // Behind the mouth the middle skin has just one row between the lip
   // and the first pleat. Take it across the cheek like the near skin's
   // intervening row, then bring it in for the roll of the lower lip.

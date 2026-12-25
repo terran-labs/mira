@@ -75,7 +75,8 @@ function headSurface(profile: Parameters<typeof swimBody>[2]) {
   const end = profile.findIndex(row => row[0] === 11.04)
   return (p: THREE.Vector3, top: number, side: number, level: number) => {
     if (p.x > profile[start][0] && p.x < profile[end][0]) {
-      const spread = smooth(top, .1, .52) + smooth(-top, .39, .76)
+      // Slide the upper rows only a little. They already turn across the brow.
+      const spread = .26 * smooth(top, .18, .94) + smooth(-top, .39, .76)
       if (spread > 0) {
         let i = start
         while (profile[i + 1][0] < p.x) i++
