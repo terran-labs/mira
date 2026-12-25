@@ -637,6 +637,25 @@ export function sampleSegment(knots: readonly Knot[], i: number, t: number, out:
   return out
 }
 
+/** The planner only needs positions. Compute both end tangents just
+ * once for the entire stretch, and keep the same cubic as sampleSegment. */
+function stretch(knots: readonly Knot[], i: number, out: FlightSample) {
+  const a = knots[i], b = knots[i + 1], h = b.t - a.t
+  const x0 = tangent(knots, i, 'x') * h, x1 = tangent(knots, i + 1, 'x') * h
+  const y0 = tangent(knots, i, 'y') * h, y1 = tangent(knots, i + 1, 'y') * h
+  const z0 = tangent(knots, i, 'z') * h, z1 = tangent(knots, i + 1, 'z') * h
+  return (j: number, n: number) => {
+    const t = a.t + h * j / n
+    const s = h > 0 ? Math.min(1, Math.max(0, (t - a.t) / h)) : 0
+    const s2 = s * s, s3 = s2 * s
+    const h00 = 2 * s3 - 3 * s2 + 1, h10 = s3 - 2 * s2 + s, h01 = -2 * s3 + 3 * s2, h11 = s3 - s2
+    out.x = h00 * a.x + h10 * x0 + h01 * b.x + h11 * x1
+    out.y = h00 * a.y + h10 * y0 + h01 * b.y + h11 * y1
+    out.z = h00 * a.z + h10 * z0 + h01 * b.z + h11 * z1
+    return out
+  }
+}
+
 /** Clear air a bird must have under it at (x, z): the cruise clearance, tapering to nothing at its perches. */
 export function requiredClearance(canopy: number, perches: readonly Perch[], x: number, z: number): number {
   let near = Infinity
@@ -664,17 +683,24 @@ function clearGround(world: FlightWorld, c: Circuit, passes: number, spacing = 0
   const fixed = (k: Knot) => k.mode === MODE_PERCH
   // Per look: clear air over what is needed (negative when short), NaN at a bird on its perch; and what was needed.
   const air = new Float64Array(MAX_LOOKS + 1), room = new Float64Array(MAX_LOOKS + 1)
+  const previous = new Float64Array(c.knots.length)
   for (let pass = 0; pass < passes; pass++) {
     let moved = false
     const raise = new Float64Array(c.knots.length)
     for (let i = 0; i < c.knots.length - 1; i++) {
       const a = c.knots[i], b = c.knots[i + 1]
+      // A raise only changes the segments whose endpoints or tangents
+      // use that height. Always check the two ends of a wrapping circuit.
+      if (pass && i > 0 && i + 2 < c.knots.length &&
+          previous[i - 1] === c.knots[i - 1].y && previous[i] === a.y &&
+          previous[i + 1] === b.y && previous[i + 2] === c.knots[i + 2].y) continue
+      const point = stretch(c.knots, i, scratch)
       let short = 0, where = .5, n = 16
       if (spacing > 0) {
         // The way across, measured on the curve's sixteen points: a circling stretch is longer than its chord.
         let len = 0, px = a.x, pz = a.z
         for (let j = 1; j <= 16; j++) {
-          const p = sampleSegment(c.knots, i, a.t + (b.t - a.t) * j / 16, scratch)
+          const p = point(j, 16)
           len += Math.sqrt((p.x - px) ** 2 + (p.z - pz) ** 2)
           px = p.x; pz = p.z
         }
@@ -683,7 +709,7 @@ function clearGround(world: FlightWorld, c: Circuit, passes: number, spacing = 0
       for (let j = 0; j <= n; j++) {
         // A bird on its perch is where it should be: no raise of its neighbour can clear that sample.
         if ((j === 0 && fixed(a)) || (j === n && fixed(b))) { air[j] = NaN; continue }
-        const p = sampleSegment(c.knots, i, a.t + (b.t - a.t) * j / n, scratch)
+        const p = point(j, n)
         // The margin fades out with the clearance: a bird sitting on its perch has none and wants none.
         // A fixed margin there read as a shortfall no raise could cure, and lifted the next knot every pass.
         const need = requiredClearance(world.canopy, c.used, p.x, p.z)
@@ -710,7 +736,10 @@ function clearGround(world: FlightWorld, c: Circuit, passes: number, spacing = 0
       if (!fixed(a) && !(nearB && !nearA) && short + 1 > raise[i]) raise[i] = short + 1
       if (!fixed(b) && !(nearA && !nearB) && short + 1 > raise[i + 1]) raise[i + 1] = short + 1
     }
-    for (let i = 0; i < raise.length; i++) if (raise[i] > 0) { c.knots[i].y += raise[i]; moved = true }
+    for (let i = 0; i < raise.length; i++) {
+      previous[i] = c.knots[i].y
+      if (raise[i] > 0) { c.knots[i].y += raise[i]; moved = true }
+    }
     level(c)
     if (!moved) break
   }
