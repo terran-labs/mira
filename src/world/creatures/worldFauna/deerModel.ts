@@ -177,13 +177,13 @@ function coatDetail(seed: number, fawn: boolean, mobile: boolean, skin: Hold) {
     // Two broken rows rise over the shoulder. Place them once in the rest
     // pose so the same freckles follow the skin on both graphics profiles.
     for (const sign of sides) {
-      for (let i = 0; i < 17; i++) {
-        const x = -.422 + .043*i + (placement()-.5)*.022
-        const back = .974 + .026*(1-smooth(x,-.31,-.08)) + .063*smooth(x,.04,.27)
-        spots.push(V(x,back - (i%2)*.067 + (placement()-.5)*.035,sign))
+      for (let i = 0; i < 19; i++) {
+        const x = -.448 + .039*i + (placement()-.5)*.019
+        const back = 1.014 + .021*smooth(x,-.06,.24)
+        spots.push(V(x,back - (i%2)*.079 + (placement()-.5)*.034,sign))
       }
-      for (let i = 0; i < 8; i++) {
-        const x = -.421 + .086*(i+placement()), y = .791 + .061*placement()
+      for (let i = 0; i < 10; i++) {
+        const x = -.445 + .071*(i+placement()), y = .792 + .079*placement()
         if (spots.every(p => p.z !== sign || Math.hypot(p.x-x,p.y-y) > .054)) spots.push(V(x,y,sign))
       }
     }
@@ -203,11 +203,11 @@ function coatDetail(seed: number, fawn: boolean, mobile: boolean, skin: Hold) {
       if (index % 8 === 0) yield
       let nearest = -1, best = (level ? .08 : .044)**2
       for (let i = 0; i < position.count; i++) {
-        if (position.getZ(i)*spot.z < .072) continue
+        if (position.getZ(i)*spot.z < .061) continue
         const d = (position.getX(i)-spot.x)**2 + (position.getY(i)-spot.y)**2
         if (d < best) { nearest = i; best = d }
       }
-      const radius = .020 + .006*random()
+      const radius = .022 + .006*random()
       if (nearest >= 0) centres.set(nearest,Math.max(radius,centres.get(nearest) ?? 0))
     }
     // At distance the pattern fades into the colour of the flanks.
@@ -241,17 +241,38 @@ function coatDetail(seed: number, fawn: boolean, mobile: boolean, skin: Hold) {
       return k
     }
     const flank: number[] = []
+    const centre = V(0,0), toNext = V(0,0), toPrev = V(0,0)
     if (fawn) for (let k = 0; k < tri.length; k += 3) {
       flank.length = 0
+      let arc = -1
       for (let a = 0; a < 3; a++) {
         const i = tri[k+a]
         if (centres.has(i)) {
-          const next = edge(i,tri[k+(a+1)%3]), prev = edge(i,tri[k+(a+2)%3])
-          faces.push(i,next,prev)
-          flank.push(prev,next)
+          const j = tri[k+(a+1)%3], l = tri[k+(a+2)%3]
+          const next = edge(i,j), prev = edge(i,l)
+          // A broad corner leaves a flat side on a freckle. Carry its rim
+          // round the angle bisector, inside the space left by its neighbours.
+          centre.fromBufferAttribute(position,i)
+          toNext.fromBufferAttribute(position,j).sub(centre)
+          toPrev.fromBufferAttribute(position,l).sub(centre)
+          const t = points[next-position.count][2], u = points[prev-position.count][2]
+          const chord = toNext.multiplyScalar(t).addScaledVector(toPrev,u).length()
+          const reach = Math.min(centres.get(i)!/chord, .96/(t+u), .51/Math.max(t,u))
+          if (arc < 0 && reach > .64) {
+            arc = flank.length+1
+            const v = position.count + points.length
+            points.push([i,j,t*reach,l,u*reach])
+            faces.push(i,next,v,i,v,prev)
+            flank.push(prev,v,next)
+          } else {
+            faces.push(i,next,prev)
+            flank.push(prev,next)
+          }
         } else flank.push(i)
       }
-      for (let a = 1; a+1 < flank.length; a++) faces.push(flank[0],flank[a],flank[a+1])
+      // The rim midpoint can see the entire unpainted part of this face.
+      const start = Math.max(arc,0), n = flank.length
+      for (let a = 1; a+1 < n; a++) faces.push(flank[start],flank[(start+a)%n],flank[(start+a+1)%n])
     }
 
     yield
@@ -265,11 +286,11 @@ function coatDetail(seed: number, fawn: boolean, mobile: boolean, skin: Hold) {
     }
     const {position: pos, normal: normals, color: tint, uv: coords, skinIndex: slots, skinWeight: weights} = attrs
     for (let k = 0; k < points.length; k++) {
-      const [i,j,t] = points[k], v = position.count+k
+      const [i,j,t,l=i,u=0] = points[k], v = position.count+k
       for (const attr of [pos,normals,tint,coords]) for (let c = 0; c < attr.itemSize; c++) {
-        attr.setComponent(v,c,attr.getComponent(i,c)*(1-t)+attr.getComponent(j,c)*t)
+        attr.setComponent(v,c,attr.getComponent(i,c)*(1-t-u)+attr.getComponent(j,c)*t+attr.getComponent(l,c)*u)
       }
-      growFrom(slots,weights,[i,j,i],[1-t,t,0],v,1)
+      growFrom(slots,weights,[i,j,l],[1-t-u,t,u],v,1)
     }
     for (const i of centres.keys()) tint.setXYZ(i,ivory.r,ivory.g,ivory.b)
     if (!hairs) {
@@ -343,22 +364,26 @@ function* hide(ctx: Coat, root: THREE.Group, b: DeerSkeleton, legs: readonly Leg
       way: V(fore ? .16 : 0, -.79, .61*s), along: fore ? .139 : .152, across: .115 }
   })
   const trunk = [
-    [-.553,.864,0,.04,.044],[-.533,.871,0,.111,.108],[-.481,.865,0,.161,.147],
-    [-.386,.846,0,.196,.184],[-.298,.857,0,.182,.173],[-.191,.862,0,.156,.146],
-    [-.095,.837,0,.181,.161],[.025,.814,0,.222,.186],[.137,.821,0,.266,.201],
-    [.224,.843,0,.292,.202],[.285,.855,0,.29,.192],[.337,.879,0,.266,.185],
-    [.382,.921,0,.264,.168],[.422,.989,0,.271,.153],[.462,1.071,0,.251,.136],
+    [-.553,.864,0,.04,.044],[-.533,.871,0,.120,.108],[-.481,.868,0,.181,.147],
+    [-.386,.863,0,.210,.184],[-.298,.865,0,.211,.173],[-.191,.862,0,.215,.165],
+    [-.095,.849,0,.232,.177],[.025,.837,0,.255,.191],[.137,.830,0,.276,.201],
+    [.224,.843,0,.284,.202],[.285,.855,0,.291,.192],[.337,.879,0,.293,.185],
+    [.382,.921,0,.289,.168],[.422,.989,0,.276,.153],[.462,1.071,0,.251,.136],
     [.503,1.155,0,.207,.112],[.545,1.232,0,.158,.094],[.583,1.291,0,.128,.09],
   ].map(([x,y,z,h,w]) => {
     // A narrower brisket and a long, fine throat leave the doe's lower jaw
     // clear of her neck, even with the muzzle folded down to the grass.
     const throat = smooth(x,.24,.49) * (1 - smooth(x,.52,.624))
     const rib = 1 - smooth(x,.20,.46)
-    const depth = buck ? 1 : 1 - .22*throat - .105*rib
-    const width = buck ? 1 : 1 - .215*throat - .093*rib
-    const rump = fawn ? .034*(1-smooth(x,-.31,.04)) : 0
+    // Carry a nearly level back across the loin. Most of the buck's extra
+    // depth lies below it, between the forelegs, widening into the neck.
+    const shoulders = smooth(x,-.28,.17) * rib
+    const depth = buck ? 1 + .095*shoulders + .151*throat : 1 - .22*throat - .105*rib
+    const width = buck ? 1 + .143*shoulders + .24*throat : 1 - .215*throat - .093*rib
+    const rump = fawn ? .014*(1-smooth(x,-.31,.14)) : 0
     const belly = fawn ? .08*rib : 0
-    return [x,y + rump + h*(1-depth+belly)*.56,z,h*bulk*(depth-belly),w*bulk*(width-belly)]
+    const centre = buck ? y - .016*shoulders : y + rump + h*(1-depth+belly)*.66
+    return [x,centre,z,h*bulk*(depth-belly),w*bulk*(width-belly)]
   })
   const skull = [
     [-.046,-.022,.126,.104], [.001,-.014,.139,.112], [.047,-.018,.128,.108],
@@ -366,7 +391,9 @@ function* hide(ctx: Coat, root: THREE.Group, b: DeerSkeleton, legs: readonly Leg
     [.215,-.087,.051,.054],[.253,-.094,.044,.052],[.275,-.111,.026,.039],
   ].map(([x,y,h,w]) => {
     const dome = fawn ? .011*(1-smooth(x,.04,.142)) : 0
-    return [pollX+muzzleX(x,fawn),pollY+y+dome,0,h+dome,w]
+    // A broad brow and a stronger bridge, tapering back to the same wet nose.
+    const bridge = buck ? 1 - smooth(x,.153,.264) : 0
+    return [pollX+muzzleX(x,fawn),pollY+y+dome+.006*bridge,0,h+dome+.014*bridge,w*(1+.11*bridge)]
   })
   body.loft([...trunk,...skull], (p,h,f) => {
     // Carry the cheek up to the orbit and let it turn with the eye
