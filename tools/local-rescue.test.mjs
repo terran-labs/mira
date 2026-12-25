@@ -662,6 +662,9 @@ test('a saved and quiet worktree rests between readings, and one that needs a lo
   shows(look(), 2, false, 'the tar is gone and the file could not be sent again')
   chmodSync(join(quiet, 'a.ts'), 0o600)
   shows(look('--backup', '--files'), 2, true)
+  look(); rmSync(join(nexus, 'mira-rescue'), { recursive: true }); tool('--backup', '--files', '--only', shut)
+  shows(look(), 2, false, 'a backup of another worktree found the tar gone, and this one still rests')
+  shows(look('--backup', '--files'), 2, true)
 
   look(); put('c.ts')
   shows(look(), 2, true)
@@ -682,6 +685,35 @@ test('a saved and quiet worktree rests between readings, and one that needs a lo
   on(shut, 'checkout', '-q', '--detach', on(quiet, 'rev-parse', 'HEAD'))
   const { row } = look()
   assert.deepEqual([row.closed, Object.keys(row.skipped.places)], [true, [quiet]], 'a closed worktree stands on its commit now')
+})
+
+// Bug: a tar or bundle that was gone from Nexus stayed in the index when it could not be sent again, so the next
+// listing called the work saved (the reviewer, 24 December 2026).
+test('what is gone from Nexus is not called saved, also when it cannot be sent again', () => {
+  const { repo, nexus, bin, git, commit, write, tool } = setUp('gone'), there = join(nexus, 'mira-rescue'), day = new Date().toLocaleDateString('sv')
+  git('checkout', '-q', '-b', 'fix/80-gone'); commit('src/b.ts', 'two\n'); write('new.ts', 'x\n')
+  let said
+  const saved = (...args) => { said = tool(...args); const row = said.record.rows.find((x) => x.branch === 'fix/80-gone'); return [!!row.bundledAt, !!row.copiedAt] }
+  assert.deepEqual([saved('--backup'), saved()], [[true, true], [true, true]])
+
+  rmSync(there, { recursive: true }); mkdirSync(there); writeFileSync(join(there, day), 'no folder can be made here')
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\ncase "$*" in *--filter=object:type=blob*) exit 3 ;; esac\nexec "${execFileSync('which', ['git'], { encoding: 'utf8' }).trim()}" "$@"\n`, { mode: 0o700 })
+  assert.deepEqual(saved('--backup'), [false, false], 'git failed before the first file')
+  assert.match(said.stderr, /the files were not all saved/)
+  assert.match(said.stdout, /gone from Nexus since an earlier backup: 1 files and 1 bundles/)
+  rmSync(join(bin, 'git'))
+  assert.deepEqual([saved(), saved('--backup'), saved()], [[false, false], [false, false], [false, false]], 'nothing could be sent')
+  rmSync(join(there, day)); chmodSync(join(repo, 'new.ts'), 0o000)
+  assert.deepEqual([saved('--backup'), saved()], [[true, false], [true, false]], 'the file could not be read')
+  chmodSync(join(repo, 'new.ts'), 0o600)
+  assert.deepEqual([saved('--backup'), saved()], [[true, true], [true, true]])
+
+  const tars = () => readdirSync(there, { recursive: true }).filter((f) => f.endsWith('.tgz')), first = tars()
+  write('later.ts', 'y\n'); saved('--backup')
+  assert.equal(tars().length, first.length + 1)
+  for (const f of first) rmSync(join(there, f))
+  rmSync(join(repo, 'new.ts'))
+  assert.deepEqual([saved('--backup'), saved()], [[true, true], [true, true]], 'all that is still here is held, so it is saved')
 })
 
 // Bug: private notes in the main checkout, and worktrees nobody may look into, were opened to be searched
@@ -747,6 +779,8 @@ test('commits of a closed worktree, and all that stands on them, are counted and
   git('branch', 'fix/74-scratched', execFileSync('git', ['-C', inner, 'rev-parse', 'HEAD'], { env, encoding: 'utf8' }).trim())
   // One that a listed worktree stood on as well, some time ago, is closed for that reason.
   inInner('checkout', '-q', '--detach', 'main'); write('four.ts', 'four\n', inner); inInner('add', '-A'); inInner('commit', '-qm', 'four'); inInner('branch', 'fix/75-both')
+  const bare = git('commit-tree', 'main^{tree}', '-p', 'main', '-m', 'nothing')
+  for (const [name, from] of [['fix/76-rebased', 'fix/74-scratched'], ['fix/77-theirs', first]]) git('branch', name, git('commit-tree', `${from}^{tree}`, '-p', bare, '-m', 'the same change'))
   inShut('checkout', '-q', '--detach', 'fix/75-both'); inShut('checkout', '-q', '--detach', second)
   hide(here, git('rev-parse', `${first}:one.ts`))
   const before = remote(), sent = () => (existsSync(join(nexus, 'mira-rescue')) ? readdirSync(join(nexus, 'mira-rescue'), { recursive: true }).filter((f) => /\.(bundle|tgz)$/.test(f)) : [])
@@ -754,9 +788,9 @@ test('commits of a closed worktree, and all that stands on them, are counted and
   writeFileSync(list, `${shut}\n${named}\n`)
   const good = tool(), seen = ({ record }) => record.rows.map((r) => [r.path && dirname(r.path) === at ? r.path.slice(at.length + 1) : null, r.branch ?? r.ref, r.closed, r.unpushed, r.push]).sort()
   assert.deepEqual([good.status, good.record.ok, good.stderr], [0, true, ''])
-  assert.deepEqual(seen(good), [[null, 'refs/tags/carries-too', true, 3, 'held'], [null, 'fix/74-scratched', true, 1, 'held'], [null, 'fix/75-both', true, 1, 'held'], [null, 'fix/70-middle', true, 1, 'held'], [null, 'fix/72-open', false, 1, 'ready'], ['on-top', 'fix/71-carries', true, 3, 'held'], ['shut', null, true, 2, 'held'], ['shut-branch', null, true, 1, 'held'], [null, null, true, 1, 'held']].sort())
-  assert.deepEqual(good.record.closed, { places: 2, worktrees: 3, commits: 6, files: 1, bytes: 7, copies: 0, withCopies: 0, without: 2, scratched: ['fix/74-scratched'], fileCopies: 0 })
-  assert.match(good.stdout, /1 work branches are closed only because a worktree in a \.runtime folder stood on them, so nobody saves them: fix\/74-scratched\n/)
+  assert.deepEqual(seen(good), [[null, 'refs/tags/carries-too', true, 3, 'held'], [null, 'fix/74-scratched', true, 1, 'held'], [null, 'fix/75-both', true, 1, 'held'], [null, 'fix/76-rebased', true, 2, 'held'], [null, 'fix/77-theirs', true, 2, 'held'], [null, 'fix/70-middle', true, 1, 'held'], [null, 'fix/72-open', false, 1, 'ready'], ['on-top', 'fix/71-carries', true, 3, 'held'], ['shut', null, true, 2, 'held'], ['shut-branch', null, true, 1, 'held'], [null, null, true, 1, 'held']].sort())
+  assert.deepEqual(good.record.closed, { places: 2, worktrees: 3, commits: 6, files: 1, bytes: 7, copies: 2, withCopies: 3, without: 2, scratched: ['fix/74-scratched', 'fix/76-rebased'], fileCopies: 0 })
+  assert.match(good.stdout, /2 work branches are closed only because a worktree in a \.runtime folder stood on them, so nobody saves them: fix\/74-scratched, fix\/76-rebased\n/)
   for (const r of good.record.rows.filter((r) => r.closed)) assert.deepEqual([r.pushCommand, r.lastCommitAt, r.heldBecause], [null, null, [shut, named, inner].includes(r.path) ? null : 'it stands on commits of a closed place or on copies of them, so its own are only counted too'])
 
   // Without a good list nobody knows what is closed, so nothing is read or sent and the last good list stays.
@@ -815,6 +849,7 @@ test('copies of closed commits are found by ids alone and stay here, and what on
   const onTop = [branch('fix/87-on-top', { 'src/long.ts': text({ 2: 'shut', 17: 'on top' }) }, closed[0]), (write('src/own.ts', 'on top of theirs\n'), git('add', '-A'), git('commit', '-qm', 'own'), git('rev-parse', 'HEAD'))]
   for (const name of ['fix/83-changed', 'fix/82-squashed']) git('merge', '-q', '-m', 'taken in', name) // one that may go, and one with a copy in it
   branch('fix/88-top-picked', { 'src/long.ts': text({ 17: 'on top' }) }); branch('fix/89-top-squashed', { 'src/on.ts': 'mine\n', 'src/taken.ts': 'on top of theirs\n' })
+  branch('fix/90-popped', { 'src/a.ts': 'theirs\n' }) // from the stash entry of the closed worktree
   git('checkout', '-q', 'main'); write('renamed.ts', 'as they wrote it\n', like); write('mine.ts', 'my own\n', like)
   const patches = [...closed, ...onTop].map((c) => execFileSync('sh', ['-c', `git diff-tree -p --full-index ${c} | git patch-id --stable`], { cwd: here.repo, env, encoding: 'utf8' }).split(' ')[0]), whole = inShut('rev-parse', 'HEAD:src/whole.ts')
   assert.ok(patches.every((p) => /^\w{40}$/.test(p)))
@@ -823,9 +858,9 @@ test('copies of closed commits are found by ids alone and stay here, and what on
 
   const before = remote(), good = tool(), shown = (r) => Object.fromEntries(r.record.rows.map((x) => [x.branch ?? x.ref ?? x.path.slice(at.length + 1), x.closed ? x.unpushed : 'open']))
   assert.deepEqual([good.status, good.stderr], [0, ''])
-  assert.deepEqual(shown(good), { shut: 4, like: 'open', 'stash@{0}': 'open', 'stash@{1}': 2, 'fix/80-picked': 2, 'fix/81-on-it': 3, 'fix/82-squashed': 1, 'fix/83-changed': 'open', 'fix/84-same-picture': 'open', 'fix/85-old-version': 'open', 'fix/86-left': 1, 'fix/87-on-top': 7, 'fix/88-top-picked': 1, 'fix/89-top-squashed': 1 })
-  assert.deepEqual(good.record.closed, { places: 2, worktrees: 2, commits: 11, files: 0, bytes: 0, copies: 4, withCopies: 6, without: 4, scratched: [], fileCopies: 0 })
-  assert.match(good.stdout, /^ {2}closed places: 2, with 2 worktrees, 11 commits and 0 files, .*\n {2}copies elsewhere: 4 commits, which keep 6 here, and 0 uncommitted files\n/m)
+  assert.deepEqual(shown(good), { shut: 4, like: 'open', 'stash@{0}': 'open', 'stash@{1}': 2, 'fix/80-picked': 2, 'fix/81-on-it': 3, 'fix/82-squashed': 1, 'fix/83-changed': 'open', 'fix/84-same-picture': 'open', 'fix/85-old-version': 'open', 'fix/86-left': 1, 'fix/87-on-top': 7, 'fix/88-top-picked': 1, 'fix/89-top-squashed': 1, 'fix/90-popped': 1 })
+  assert.deepEqual(good.record.closed, { places: 2, worktrees: 2, commits: 11, files: 0, bytes: 0, copies: 5, withCopies: 7, without: 4, scratched: [], fileCopies: 0 })
+  assert.match(good.stdout, /^ {2}closed places: 2, with 2 worktrees, 11 commits and 0 files, .*\n {2}copies elsewhere: 5 commits, which keep 7 here, and 0 uncommitted files\n/m)
   assert.match(good.stdout, /not recognised: a copy that was changed in every file it took/)
 
   // Bug: a comparison that failed read as "no copies".
