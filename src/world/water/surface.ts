@@ -736,7 +736,7 @@ fn waterRoughnessF16(
  * fewer uniform buffers per stage than the sea (WebGPU allows 12). Chop, ripples and every optic
  * stay. Off (every other caller): the graph is exactly as before.
  *
- * `least` (#1019): metres of water that whatever lies behind a pixel is taken to be under at the least, seen from
+ * `least` (#1019): metres of water that whatever lies behind a pixel is taken to be hidden by at the least, seen from
  * above where the frame copy is read. A lead's water passes its shelf's (seaIce.ts leadShelfDepth).
  */
 export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, calmLake = false, still = false, least?: THREE.Node<'float'>): WaterSurface {
@@ -2041,7 +2041,9 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
   const behind = (distance: N): N => least ? distance.max(sightPath(least, grazingHere)) : distance
   refractThrough(material, { x: sx.add(undersideRipple.x), z: sz.add(undersideRipple.y) }, depth, {
     opacity: distance => callWaterOpacity(float(0), foamOpacity, sheet(behind(distance)), extinction, opticalGrazing),
-    absorb: distance => absorbExtra(sheet(behind(distance))),
+    // What `least` hides it hides evenly: the light loses its colours to the water it really came through. By the
+    // taken depth a pale shelf went through a glowing violet blue before it was gone.
+    absorb: distance => absorbExtra(sheet(distance)),
     coverage: max(shoreClear, foamOpacity).mul(riverFade).mul(inAirSurface),
     // Keep the bed's shore coverage over a hull just under the surface.
     // Receiver distance still drives the light transmitted through it.

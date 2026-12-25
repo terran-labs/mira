@@ -334,7 +334,7 @@ export const seaLeadEdgeHere = (): THREE.Node<'float'> => leadEdge(positionWorld
 /**
  * Metres of water the shelf is taken to lie under: this times the square of the metres inside the lead's edge.
  * By its true depth the water was clear for eight metres, and the side of a crack looked like more snow to drive
- * on (#1019). The shelf is as bright as the snow, so a little of it shows far: the ice stays plain for the first
+ * on (#1019). Ice in the sun is bright, so a little of it shows far: the ice stays plain for the first
  * metre or two and is gone by about the third.
  */
 export const LEAD_LIP = 1.7
@@ -370,7 +370,8 @@ export const LEAD_SHELF_MESH = 'leadShelf'
 /**
  * The ice at a lead's edge (#892): the wall and, beneath the water, the shelf that slopes away from it.
  *  - wall: blue ice in the face, deepening under the sea, paling to a snow lip at the top;
- *  - shelf: rotten ice, pale blue-green near the surface, going dark as it drops away.
+ *  - shelf: the wall's ice carried on under the water, a shade deeper, going dark as it drops away. Paler than
+ *    the wall it reads as a second bank of snow: it lies flat in the sun, and the wall stands (#1019).
  * One material for both, so a phone compiles one shader for them (#1019). The shelf used to wear the ice sheet's
  * whole look under a mask, which cost it two seconds. Built with the sea's covered preparation.
  */
@@ -379,10 +380,11 @@ export function createLeadEdgeMaterial(): THREE.MeshStandardNodeMaterial {
   material.name = 'sea-lead-edge'
   const shelf = uniform(0).onObjectUpdate(({ object }) => object?.userData[LEAD_SHELF_MESH] ? 1 : 0)
   const h = positionWorld.y.sub(leadSea)
-  const face = mix(color(0x1f5c86), color(SEA_ICE.scour), smoothstep(-0.6, 0.05, h))
+  const deep = color(0x1f5c86), blue = color(SEA_ICE.scour)
+  const face = mix(deep, blue, smoothstep(-0.6, 0.05, h))
   const snow = smoothstep(0.12, 0.24, h)
   const wall = mix(face, color(SEA_ICE.floe).mul(1.08), snow)
-  const sunk = mix(vec3(0.5, 0.72, 0.78), vec3(0.06, 0.16, 0.22), smoothstep(0, 2.6, h.negate()))
+  const sunk = mix(mix(deep, blue, 0.6), vec3(0.06, 0.16, 0.22), smoothstep(0, 2.6, h.negate()))
   material.colorNode = mix(wall, sunk, shelf)
   material.roughnessNode = mix(mix(float(0.18), float(0.6), snow), float(0.3), shelf)
   return material
