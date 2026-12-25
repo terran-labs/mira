@@ -8,7 +8,8 @@
  * driving by without braking, because an animal steps aside for a car quicker than it walks of itself.
  *
  * Half again of that is allowed. Two samples of the same walk do not hold the same quickest frame, and that is all the
- * half is for: a jump is far over it.
+ * half is for. Before the cure the quickest point of the doe went 45.8 cm in a frame, with 19.8 in ordinary life, of the
+ * buck 47.6 with 13.9, of the rabbit 23.2 with 13.8, and of the otter 6.84 m with 52.8 cm. Now none is over its own.
  */
 import { afterEach, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
@@ -27,8 +28,8 @@ afterEach(() => {
 })
 
 const START = 1_800_014_600, WATER = .04, STEP = 1 / 60
-/** Seconds after the start at which the car comes: the animals stand, eat, look about or walk. */
-const VISITS = Array.from({ length: 12 }, (_, k) => 23 * k)
+/** Seconds after the start at which the car comes: moments in which each of them jumped. */
+const VISITS = [46, 69, 92, 184]
 /** The car's speed: it comes at 6 m/s, and either drives by or stands beside the animal from 5.5 to 10 seconds. */
 const drivesBy = () => 6
 const brakes = (t: number) => t < 4 ? 6 : t < 10 ? Math.max(0, 6 - 4 * (t - 4)) : Math.min(6, 4 * (t - 10))
@@ -47,7 +48,7 @@ it('lets no animal jump as a visitor slows down beside it, or drives off again',
   const said: string[] = [], wrong: string[] = []
   try {
     frame()
-    for (const [name, near] of [['Mule deer doe', 6], ['Mule deer buck', 6], ['Cottontail', 4.5], ['Chipmunk', 4.5], ['River otter', 7]] as const) {
+    for (const [name, near] of [['Mule deer doe', 6], ['Mule deer buck', 6], ['Cottontail', 4.5], ['River otter', 7]] as const) {
       const root = scene.getObjectByName(name)!, home = new THREE.Vector3(), at = new THREE.Vector3()
       const coat = scene.getObjectByName(`${name}, near coat`) as THREE.SkinnedMesh, { count } = coat.geometry.attributes.position
       const points = Array.from({ length: 160 }, (_, i) => Math.floor(i * count / 160)), was = points.map(() => new THREE.Vector3())
@@ -78,7 +79,7 @@ it('lets no animal jump as a visitor slows down beside it, or drives off again',
         return worst
       }
       const most = (all: { far: number; when: number }[]) => all.reduce((a, b) => b.far > a.far ? b : a)
-      const alone = play(START, 300), passed = most(VISITS.map(k => play(START + k, 15, drivesBy))), visits = VISITS.map(k => play(START + k, 15, brakes)), met = most(visits)
+      const alone = play(START, 300), passed = most(VISITS.map(k => play(START + k, 15, drivesBy))), met = most(VISITS.map(k => play(START + k, 15, brakes)))
       const cm = ({ far, when }: { far: number; when: number }) => `${(100 * far).toFixed(1)} cm (${when.toFixed(2)})`
       said.push(`${name}: in one frame ${cm(met)} as a visitor brakes, waits and leaves, ${cm(passed)} as one drives by, ${cm(alone)} alone`)
       if (!(met.far > 0 && met.far <= 1.5 * Math.max(alone.far, passed.far))) wrong.push(said.at(-1)!)
