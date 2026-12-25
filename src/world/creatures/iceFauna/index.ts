@@ -42,7 +42,7 @@ import { iceSkin } from './skin'
 import { LEAD_FILES, crossingPenguinAt, planLeadCrossings, type LeadCrossing } from './leadPenguins'
 import { leadDepthAt, narwhalAt, planNarwhals, type NarwhalPod } from './narwhals'
 import { currentSeaLeads, seaLeadRevision } from '../../terrain/seaIce'
-import { leadEdgeAt, type LeadPlan } from '../../terrain/seaLeads'
+import { leadEdgeAt, nearestLead, type LeadPlan } from '../../terrain/seaLeads'
 import { seaLevel } from '../../seaLevel'
 import { buildFox, buildNarwhal, buildPenguin, buildSeal, type FoxPose, type IceModel, type PenguinPose, type SealPose, type WhalePose } from './models'
 import { FOXES, PENGUIN_FILES, PENGUIN_FILE_MOST, SEALS, planIce, type IcePlan, type IceWorld } from './plan'
@@ -150,13 +150,14 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
   // the skin palette's polished material for eyes, so the family adds exactly one material (the
   // skin) to what the land animals use; both are built here, under the loading cover.
   const skin = iceSkin(mobile)
-  const fur = materials(mobile)
+  const fur = materials(mobile, true)
   const smoothBatch = new FaunaBatch(), furBatch = new FaunaBatch()
   const random = randomStream(data.seed ^ 0x1ce)
   const smooth: Coat = { mobile, batch: smoothBatch, palette: skin, random }
   const furred: Coat = { mobile, batch: furBatch, palette: fur, random }
-  const make = <P>(build: (c: Coat, s: number) => { model: IceModel<P>; root: THREE.Group }, scale: number, name: string, pose: P, coat: Coat = smooth): Animal<P> => {
-    const { model, root } = build(coat, scale)
+  // `shared` for a colony of one shape at several sizes. A fox's fur is its own, and a seal reads its own hide to lie on the ice.
+  const make = <P>(build: (c: Coat, s: number) => { model: IceModel<P>; root: THREE.Group }, scale: number, name: string, pose: P, shared = false, coat: Coat = smooth): Animal<P> => {
+    const { model, root } = shared ? smoothBatch.alike(build, () => build(coat, scale)) : build(coat, scale)
     const holder = new THREE.Group()
     holder.name = name
     holder.visible = false
@@ -167,18 +168,21 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
   // Built once for the most the plan can hold, so a replanned world never builds in view.
   // Built for the most a crossing can hold, so leads planned anew never build in view.
   const crossers: Animal<PenguinPose>[][] = Array.from({ length: LEAD_FILES }, (_, i) =>
-    Array.from({ length: 8 }, (_, k) => make(buildPenguin, crossings[i]?.members[k]?.scale ?? 1, `Lead penguin ${i}.${k}`, newPenguinPose())))
+    Array.from({ length: 8 }, (_, k) => make(buildPenguin, crossings[i]?.members[k]?.scale ?? 1, `Lead penguin ${i}.${k}`, newPenguinPose(), true)))
   // The narwhal pod: three adults and a calf, on the ice skin.
-  const narwhals: Animal<WhalePose>[] = [0, 1, 2, 3].map(m => make(buildNarwhal, pod?.members[m]?.scale ?? (m === 3 ? 0.55 : 1), `Narwhal ${m}`, newWhalePose()))
+  const narwhals: Animal<WhalePose>[] = [0, 1, 2, 3].map(m => make(buildNarwhal, pod?.members[m]?.scale ?? (m === 3 ? 0.55 : 1), `Narwhal ${m}`, newWhalePose(), true))
   // The slope files, seals and foxes likewise: a lead that opens or closes, or a settled sea, can
   // replan more of them than the first plan held (#1019). Sizes come from the first plan where it
   // has the animal; a later plan's own sizes do not rebuild anything. The budget test counts the maximum.
   const penguins: Animal<PenguinPose>[][] = Array.from({ length: PENGUIN_FILES }, (_, i) =>
-    Array.from({ length: PENGUIN_FILE_MOST }, (_, k) => make(buildPenguin, plan.files[i]?.members[k]?.scale ?? 1, `Penguin ${i}.${k}`, newPenguinPose())))
+    Array.from({ length: PENGUIN_FILE_MOST }, (_, k) => make(buildPenguin, plan.files[i]?.members[k]?.scale ?? 1, `Penguin ${i}.${k}`, newPenguinPose(), true)))
   const seals = Array.from({ length: SEALS }, (_, i) => make(buildSeal, plan.seals[i]?.scale ?? 1, `Weddell seal ${i}`, newSealPose()))
-  const foxes = Array.from({ length: FOXES }, (_, i) => [0, 1].map(w => make(buildFox, plan.foxes[i]?.scales[w] ?? 1, `Arctic fox ${i}.${w}`, newFoxPose(), furred))).flat()
-  smoothBatch.build(group, skin.fur, skin.polished, !mobile)
-  furBatch.build(group, fur.fur, skin.polished, !mobile)
+  for (const seal of seals) seal.root.userData.bellyShade = true
+  const foxes = Array.from({ length: FOXES }, (_, i) => [0, 1].map(w => make(buildFox, plan.foxes[i]?.scales[w] ?? 1, `Arctic fox ${i}.${w}`, newFoxPose(), false, furred))).flat()
+  for (const { root } of foxes) root.userData.onLegs = true
+  const footing = (x: number, z: number) => world.ground(x, z) // read late: the ice is planned anew with the sea
+  smoothBatch.build(group, skin.fur, skin.polished, !mobile, footing)
+  furBatch.build(group, fur.fur, skin.polished, !mobile, footing)
   // The pod swims under the ice, where the sun's shadows never fall: none of it is drawn into them (#1019).
   for (const part of group.children) if (part.name.startsWith('Narwhal')) part.castShadow = false
   markStaticCurveTree(group)
@@ -228,10 +232,13 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
 
   const eye = new THREE.Vector3()
   let shown = Number.NaN
+  /** The plan every animal was last placed by, or none while they are switched off. */
+  let placedPlan: IcePlan | undefined
   let last = Number.NaN
 
   const hide = (a: Animal<unknown>): void => { a.root.visible = false; releaseField(a); forget(a.notice) }
   const hideAll = (): void => {
+    placedPlan = undefined
     for (const file of [...penguins, ...crossers]) for (const a of file) hide(a)
     for (const a of narwhals) hide(a)
     for (const a of seals) hide(a)
@@ -252,6 +259,7 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
   }
   /** Who the pod is looking at this frame, on the pod's own image of the world. */
   const lookAt = { x: 0, z: 0 }
+  const airHole = { x: 0, z: 0, hx: 0, hz: 0, edge: 0, open: 0 }
   /** Deep enough for a narwhal to come over to. */
   const deepWater = (x: number, z: number): boolean => leadsNow !== null && leadDepthAt(leadsNow, world, x, z, data.cell) > 3.5
   /** Head yaw that turns an animal at `yaw` toward (tx, tz), within its neck's reach. */
@@ -282,10 +290,8 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
     a.root.userData.level = d2 > (levels[1] * reach) ** 2 ? 2 : d2 > (levels[0] * reach) ** 2 ? 1 : 0
     const stand = a.model.stand * a.root.children[0].scale.x
     a.root.position.set(a.x, b.y + stand, a.z)
-    a.root.rotation.set(0, 0, 0)
-    a.root.rotateY(b.yaw)
-    a.root.rotateZ(b.pitch)
-    a.root.rotateX(b.roll)
+    // Keep the heading in rotation.y for the ground shade, even halfway through a roll.
+    a.root.rotation.set(b.roll, b.yaw, b.pitch, 'YZX')
     return true
   }
 
@@ -392,6 +398,12 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
           for (const file of penguins) for (const pg of file) {
             if (pg.body.act === 'slide' && (pg.x - a.x) ** 2 + (pg.z - a.z) ** 2 < 400) { tx = pg.x; tz = pg.z }
           }
+          // During the stretch, look towards open water if no visitor or passing bird has caught the eye.
+          if (!Number.isFinite(tx) && a.body.act === 'arch' && leadsNow && nearestLead(leadsNow, a.x, a.z, 20, airHole)
+            && leadDepthAt(leadsNow, world, airHole.x, airHole.z, data.cell) > 0) {
+            tx = airHole.x
+            tz = airHole.z
+          }
         }
       }
       glance(a.notice, Number.isFinite(tx) ? lookYaw(a, tx, tz, 0.9) : undefined, dt)
@@ -417,17 +429,41 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
       if (!paused) syncField(a, FOX_FIELD, a.body.y + 0.3, dt, last, vehicles, true)
       a.model.pose(a.pose, shown)
     }
+    placedPlan = p
     smoothBatch.sync(); furBatch.sync()
   }
 
-  // Bots and gear keep clear of each animal where it was last drawn.
-  // Whoever waits near enough for one to look at them is in its company, and Daydream leaves them there (#1194).
+  // Search and the arrow need every member of the plan, even beyond the
+  // horizon. The update already places them before culling. Only a query
+  // before the first frame of a new plan needs to read the routes here.
   const unregisterWildlife = registerWildlifeSource(visit => {
     if (!(faunaRange.value > 0)) return
-    for (const file of [...penguins, ...crossers]) for (const a of file) if (a.root.visible) visit(a.x, a.body.y, a.z, 0.3, 2.5, 'penguins', 'penguins', true, CURIOUS_RANGE)
-    for (const a of seals) if (a.root.visible) visit(a.x, a.body.y, a.z, 1.4, 4, 'weddell-seals', 'a Weddell seal', true, CURIOUS_RANGE)
-    for (const a of foxes) if (a.root.visible) visit(a.x, a.body.y, a.z, 0.45, 3, 'arctic-foxes', 'an arctic fox', true, CURIOUS_RANGE)
-    for (const a of narwhals) if (a.root.visible) visit(a.x, a.body.y, a.z, 2.1, 5, 'narwhals', 'a narwhal', true, CURIOUS_RANGE)
+    const p = current(), ready = placedPlan === p, t = Number.isFinite(shown) ? shown : dayNow()
+    for (let f = 0; f < p.files.length; f++) for (let m = 0; m < p.files[f].members.length; m++) {
+      const a = penguins[f][m]
+      if (!ready) penguinAt(p.files[f], m, world, t, a.body, a.pose)
+      visit(a.body.x, a.body.y, a.body.z, 0.3, 2.5, 'penguins', 'penguins', true, CURIOUS_RANGE)
+    }
+    for (let f = 0; f < crossings.length; f++) for (let m = 0; m < crossings[f].members.length; m++) {
+      const a = crossers[f][m]
+      if (!ready) crossingPenguinAt(crossings[f], m, world, t, a.body, a.pose)
+      visit(a.body.x, a.body.y, a.body.z, 0.3, 2.5, 'penguins', 'penguins', true, CURIOUS_RANGE)
+    }
+    for (let i = 0; i < p.seals.length; i++) {
+      const a = seals[i]
+      if (!ready) sealAt(p.seals[i], i, world, t, a.body, a.pose)
+      visit(a.body.x, a.body.y, a.body.z, 1.4, 4, 'weddell-seals', 'a Weddell seal', true, CURIOUS_RANGE)
+    }
+    for (let i = 0; i < p.foxes.length * 2; i++) {
+      const a = foxes[i], round = p.foxes[i >> 1]
+      if (!ready) foxAt(round, p.files[round.file], (i & 1) as 0 | 1, world, t, a.body, a.pose)
+      visit(a.body.x, a.body.y, a.body.z, 0.45, 3, 'arctic-foxes', 'an arctic fox', true, CURIOUS_RANGE)
+    }
+    if (pod && leadsNow) for (let m = 0; m < pod.members.length; m++) {
+      const a = narwhals[m]
+      if (!ready) narwhalAt(pod, m, leadsNow, world, data.cell, t, a.body, a.pose)
+      visit(a.body.x, a.body.y, a.body.z, 2.1, 5, 'narwhals', 'a narwhal', true, CURIOUS_RANGE)
+    }
   })
   // The seals on the minimap, where they were last drawn or, out of range, where the plan has them.
   const mark: WildlifeMark = { x: 0, z: 0, heading: 0, kind: 'seal', groupId: 0x1ce }
@@ -447,7 +483,11 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
     update,
     plan: current,
     triangles: () => smoothBatch.triangles.map((t, i) => t + furBatch.triangles[i]),
-    animals: () => [...penguins.flat(), ...crossers.flat(), ...narwhals, ...seals, ...foxes].map(a => ({ name: a.root.name, act: a.body.act, x: a.x, y: a.body.y, z: a.z, shown: a.root.visible })),
+    // The stand needs a separate name for sleep. In the world both sitting and sleeping are rest.
+    animals: () => [...penguins.flat(), ...crossers.flat(), ...narwhals, ...seals, ...foxes].map(a => ({
+      name: a.root.name, act: 'curl' in a.pose && a.pose.curl > 0.95 ? 'curl' : a.body.act,
+      x: a.x, y: a.body.y, z: a.z, shown: a.root.visible,
+    })),
     dispose(): void {
       if (active === handle) active = null
       disposed = true

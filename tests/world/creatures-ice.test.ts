@@ -11,14 +11,20 @@ import * as THREE from 'three/webgpu'
 import type { Game } from '../../src/core/Game'
 import { applyPlanet } from '../../src/world/planets'
 import { params, worldLavaAltitude } from '../../shared/params'
+import { faunaRange } from '../../shared/faunaParams'
 import { seaLevel, setSeaClock, snapSeaLevel } from '../../src/world/seaLevel'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { setDayClock } from '../../src/world/sky/dayCycle'
-import { wildlifeCompanyAt, wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
+import { forEachWildlife, wildlifeCompanyAt, wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
 import { ICE_FAMILY, createIceFauna, iceWorldOf, isGlacial } from '../../src/world/creatures/iceFauna'
-import { buildPenguin } from '../../src/world/creatures/iceFauna/models'
-import { FOXES, PENGUIN_FILES, PENGUIN_FILE_MOST, SEALS, planIce, type IcePlan, type IceWorld } from '../../src/world/creatures/iceFauna/plan'
+import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
+import { materials } from '../../src/world/creatures/worldFauna/sculpt'
+import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
+import { buildPenguin, buildSeal, type IceBuilder } from '../../src/world/creatures/iceFauna/models'
+import { iceSkin } from '../../src/world/creatures/iceFauna/skin'
+import { crossingPenguinAt, type LeadCrossing } from '../../src/world/creatures/iceFauna/leadPenguins'
+import { FOXES, PENGUIN_FILES, PENGUIN_FILE_MOST, PENGUIN_WALK, SEALS, planIce, type IcePlan, type IceWorld } from '../../src/world/creatures/iceFauna/plan'
 import { foxAt, newBody, newFoxPose, newPenguinPose, newSealPose, penguinAt, sealAt, type IceBody } from '../../src/world/creatures/iceFauna/pose'
 import { sharedTerrain } from './sharedTerrain'
 
@@ -64,7 +70,178 @@ function everyone(plan: IcePlan, world: IceWorld, t: number): [IceBody, object][
   return out
 }
 
+// Replay the biggest change at 60 Hz. A real movement divides into small
+// steps, while a cut still travels the whole distance inside one of them.
+function continuous<T>(name: string, start: number, end: number, at: (t: number) => T, distance: (a: T, b: T) => number) {
+  function peak(from: number, steps: number, hz: number) {
+    let last = at(from), step = 0, time = from
+    for (let i = 1; i <= steps; i++) {
+      const now = at(from + i / hz), d = distance(last, now)
+      if (d > step) { step = d; time = from + (i - 1) / hz }
+      last = now
+    }
+    return { step, time }
+  }
+  const frame = peak(start, Math.ceil((end - start) * 60), 60)
+  const part = peak(frame.time, 16, 960)
+  expect.soft(part.step / frame.step, name + ' at ' + frame.time).toBeLessThan(.5)
+}
+
+function animal<P>(build: IceBuilder<P>, pose: P) {
+  const top = new THREE.Group(), batch = new FaunaBatch(), palette = materials(false)
+  const { root, model } = build({ random: () => .5, mobile: false, batch, palette })
+  const body = newBody(), head = model.nose.parent!
+  top.add(root)
+  batch.build(top, palette.fur, palette.polished, false)
+  batch.sync()
+  function show(t: number) {
+    root.position.set(body.x, body.y + model.stand, body.z)
+    root.rotation.set(body.roll, body.yaw, body.pitch, 'YZX')
+    model.pose(pose, t)
+    root.updateMatrixWorld(true)
+    return head.getWorldQuaternion(new THREE.Quaternion())
+  }
+  return { top, root, body, pose, show, dispose() { batch.dispose(); palette.dispose() } }
+}
+
+const angle = (a: THREE.Quaternion, b: THREE.Quaternion) => a.angleTo(b)
+const flat: IceWorld = { seed: 1, size: 2048, ground: () => 0, ice: 0 }
+
+function crossing(members: LeadCrossing['members']): LeadCrossing {
+  return {
+    members, mx: 0, mz: 0, nx: 1, nz: 0, ux: 0, uz: 1, r: 12, sea: 0,
+    walk: 48, dither: 10, cascade: 32, walkOff: 48, mill: 22, half: 160, offset: 0,
+  }
+}
+
+it('a penguin keeps looking over the edge as it leans into a slide or a dive', () => {
+  const bird = animal(buildPenguin, newPenguinPose()), { body, pose, show } = bird
+  const file = iceOf(373048).plan.files[0], lead = crossing(file.members)
+  for (const m of [0, 1]) {
+    const delay = file.members[m].follow
+    const slide = file.walkUp + file.dither - file.offset
+    continuous('slide', slide - .5, slide + delay + 1, t => {
+      penguinAt(file, m, flat, t, body, pose)
+      return show(t)
+    }, angle)
+    const dive = lead.walk + lead.dither
+    continuous('dive', dive - .5, dive + delay + 1, t => {
+      crossingPenguinAt(lead, m, flat, t, body, pose)
+      return show(t)
+    }, angle)
+  }
+  bird.dispose()
+})
+
+it('a penguin folds its flippers and finishes its step without a jump at the ice edge', () => {
+  const bird = animal(buildPenguin, newPenguinPose()), { root, body, pose, show } = bird
+  const file = iceOf(373048).plan.files[0], lead = crossing(file.members), member = file.members[1]
+  const blade = root.getObjectByName('flipperR')!.getObjectByName('blade')!
+  const foot = root.getObjectByName('footR')!
+  // Follow the blade tip and the toe relative to the bird, so travel cannot hide a cut.
+  function sample(t: number, water: boolean) {
+    if (water) crossingPenguinAt(lead, 1, flat, t, body, pose)
+    else penguinAt(file, 1, flat, t, body, pose)
+    show(t)
+    return {
+      tip: root.worldToLocal(blade.localToWorld(new THREE.Vector3(-.065, -.02, .10))),
+      toe: root.worldToLocal(foot.localToWorld(new THREE.Vector3(.13, -.068, 0))),
+    }
+  }
+  const huddle = (file.up.length - member.back + member.gap) / PENGUIN_WALK - file.offset
+  const slide = file.walkUp + file.dither - file.offset
+  const wait = slide + file.cascade
+  const dive = lead.walk + lead.dither
+  for (const [name, start, end, water] of [
+    ['huddle', huddle - .3, huddle + 2.3, false],
+    ['slide', slide + member.follow - .3, slide + member.follow + .8, false],
+    ['shake', wait - .3, wait + member.gap / PENGUIN_WALK + .3, false],
+    ['queue', 0, dive, true],
+    ['crossing', dive, dive + lead.cascade + .5, true],
+  ] as const) {
+    continuous(name, start, end, t => sample(t, water),
+      (a, b) => Math.max(a.tip.distanceTo(b.tip), a.toe.distanceTo(b.toe)))
+  }
+  bird.dispose()
+})
+
+it('the bank does not tip the penguin’s face, leave a foot hanging or push the bird over backwards', () => {
+  const bird = animal(buildPenguin, newPenguinPose())
+  const trunk = bird.root.getObjectByName('body')!, up = new THREE.Vector3(0, 1, 0)
+  const file = iceOf(373048).plan.files[0], first = file.members[0]
+  const skin = bird.top.children.find((o): o is THREE.SkinnedMesh => o instanceof THREE.SkinnedMesh && o.visible && o.name.endsWith(' coat'))!
+  const { skinIndex } = skin.geometry.attributes, p = new THREE.Vector3()
+  const plant = (t: number, world: IceWorld) => {
+    penguinAt(file, 0, world, t, bird.body, bird.pose)
+    return bird.show(t)
+  }
+  // At the change of feet both soles are down. Also check the deliberate tilt while peering.
+  const step = (first.gap + 10 * .16 * first.scale) / PENGUIN_WALK - file.offset
+  const glide = file.walkUp + file.dither + first.follow + 1.25 - file.offset
+  for (const t of [step, file.walkUp + 3 - file.offset, glide]) {
+    const level = plant(t, flat)
+    for (const [sx, sz] of [[.17,0],[-.17,0],[0,.17],[0,-.17],[.55,0],[0,-.55]]) {
+      const ground = (x: number, z: number) => sx * x + sz * z
+      const tilt = plant(t, { ...flat, ground }).angleTo(level)
+      // On a steep descent the raised bill can reach the neck's stop.
+      if (t !== glide || Math.hypot(sx, sz) <= .17) expect.soft(tilt).toBeLessThan(Math.PI / 180)
+      const spine = up.clone().transformDirection(trunk.matrixWorld)
+      if (t === glide) {
+        // With the bib down, the spine runs along the slope.
+        const normal = new THREE.Vector3(-sx, 1, -sz).normalize()
+        expect.soft(Math.abs(spine.dot(normal))).toBeLessThan(Math.sin(Math.PI / 180))
+      }
+      if (t !== step) continue
+      expect.soft(spine.angleTo(up)).toBeLessThan(11 * Math.PI / 180)
+      expect.soft(spine.x * sx + spine.z * sz).toBeGreaterThan(0)
+      const at = skinPlacer(skin, new THREE.Matrix4())
+      for (const foot of ['footL', 'footR']) {
+        let low = Infinity
+        for (let i = 0; i < skinIndex.count; i++) {
+          if (skin.skeleton.bones[skinIndex.getX(i)].name !== foot) continue
+          at(i, p)
+          low = Math.min(low, p.y - ground(p.x, p.z))
+        }
+        expect.soft(Math.abs(low), foot).toBeLessThan(.01)
+      }
+    }
+  }
+  bird.dispose()
+})
+
+it('a seal settles its chin between hitches and opens its eyes without a cut', () => {
+  const seal = animal(buildSeal, newSealPose()), eyes = seal.root.getObjectByName('eyes')!
+  const member = iceOf(373048).plan.seals[0]
+  const face = (t: number) => {
+    sealAt(member, 0, flat, t, seal.body, seal.pose)
+    return seal.show(t)
+  }
+  const start = -member.offset
+  continuous('gather and rest', start, start + 7, face, angle)
+  continuous('restart and settle', start + 7, start + 14.5, face, angle)
+  continuous('doze', start + 13, start + 14 + .15 * (member.period - 14), t => {
+    face(t)
+    return eyes.scale.y
+  }, (a,b) => Math.abs(a-b))
+  seal.dispose()
+})
+
 describe('the Glacial cast belongs on Glacial', () => {
+  it('keeps the whole penguin file off a resident’s home between stops', () => {
+    const { world, plan } = iceOf(373048)
+    const file = plan.files[0]
+    for (const route of [file.up, file.slide, file.back]) {
+      const mid = 3 * Math.floor(route.pts.length / 6)
+      const x = route.pts[mid], z = route.pts[mid + 2]
+      const clear = (px: number, pz: number, r: number) => Math.hypot(px - x, pz - z) >= 2 + r
+      const replanned = planIce({ ...world, clear })
+      expect(replanned.files.length).toBeGreaterThan(0)
+      for (const f of replanned.files) for (const { pts } of [f.up, f.slide, f.back]) {
+        for (let i = 0; i < pts.length; i += 3) expect(clear(pts[i], pts[i + 2], .3)).toBe(true)
+      }
+    }
+  })
+
   it.each(['volcanic', 'archipelago', 'alpine', 'moon'] as const)('%s does not mount it', planet => {
     applyPlanet(planet, 373048)
     const data = sharedTerrain(373048, currentTerrainSettings())
@@ -175,20 +352,41 @@ describe('everyone agrees', () => {
 })
 
 describe('the mounted family', () => {
+  it.each([false, true])('headlights keep a penguin’s black hood and pupils dark from the first frame (mobile %s)', mobile => {
+    const batch = new FaunaBatch(), top = new THREE.Group(), palette = iceSkin(mobile)
+    try {
+      const { root } = buildPenguin({ random: () => .5, mobile, palette, batch })
+      top.add(root)
+      batch.build(top, palette.fur, palette.polished, false)
+      // The headlight shader reads this mark at warmup. Cloning a material can lose it.
+      const warm = new Set(Array.from(batch.warmMeshes(new THREE.PerspectiveCamera()), mesh => mesh.material))
+      for (const material of [palette.fur, palette.polished]) {
+        expect(warm.has(material), material.name).toBe(true)
+        expect(material).toHaveProperty('lampsAsPainted', true)
+      }
+    } finally { batch.dispose(); palette.dispose() }
+  })
+
   it('a penguin on its belly lies on the ice, as one on its feet stands on it', () => {
     // The bug: a sliding penguin hovered 16 cm up, since it tips over about its middle.
-    const parts: { anchor: THREE.Object3D; near: THREE.BufferGeometry }[] = []
-    const batch = { add: (anchor: THREE.Object3D, _: boolean, [near]: THREE.BufferGeometry[]) => { parts.push({ anchor, near }) } }
-    const { root, model } = buildPenguin({ random: () => 0.5, mobile: false, palette: {}, batch } as unknown as Parameters<typeof buildPenguin>[0], 1)
-    const v = new THREE.Vector3()
+    const batch = new FaunaBatch(), top = new THREE.Group(), palette = materials(false)
+    const { root, model } = buildPenguin({ random: () => 0.5, mobile: false, palette, batch })
+    top.add(root)
+    batch.build(top, palette.fur, palette.polished, false)
+    batch.sync()
+    const skin = top.children.find((node): node is THREE.SkinnedMesh =>
+      node.visible && node instanceof THREE.SkinnedMesh && node.material === palette.fur)!
+    const v = new THREE.Vector3(), worldFrame = new THREE.Matrix4()
     for (const prone of [0, 0.5, 1]) {
       model.pose({ ...newPenguinPose(), prone, headPitch: -0.35 * prone }, 0)
       root.updateMatrixWorld(true)
       let lowest = Infinity
-      for (const { anchor, near } of parts) for (let i = 0; i < near.getAttribute('position').count; i++)
-        lowest = Math.min(lowest, v.fromBufferAttribute(near.getAttribute('position'), i).applyMatrix4(anchor.matrixWorld).y + model.stand)
+      const at = skinPlacer(skin, worldFrame)
+      for (let i = 0; i < skin.geometry.attributes.position.count; i++) lowest = Math.min(lowest, at(i, v).y + model.stand)
       expect(Math.abs(lowest), `prone ${prone}`).toBeLessThan(0.03)
     }
+    batch.dispose()
+    palette.dispose()
   })
 
   it('has a body for every animal a replanned world can hold, and takes its warm-up with it on dispose', () => {
@@ -276,6 +474,28 @@ describe('the mounted family', () => {
       const held = snapshot()
       for (let i = 0; i < 20; i++) { seconds += 0.1; now += 0.1; fauna.update(seconds) }
       expect(snapshot()).toEqual(held)
+      // Search must find the same animals when every mesh is culled.
+      // Count the plan, excluding unused slots reserved for a bigger file.
+      camera.position.y = 10000
+      fauna.update(seconds)
+      expect(fauna.animals().some(a => a.shown)).toBe(false)
+      const found: Record<string, number> = {}
+      forEachWildlife((x, y, z, _radius, _buffer, id) => {
+        expect(Number.isFinite(x + y + z)).toBe(true)
+        if (id) found[id] = (found[id] ?? 0) + 1
+      })
+      expect(found.penguins).toBe(plan.files.reduce((n, f) => n + f.members.length, 0))
+      expect(found['weddell-seals']).toBe(plan.seals.length)
+      expect(found['arctic-foxes']).toBe(2 * plan.foxes.length)
+      expect(found.narwhals).toBeUndefined()
+      const reach = faunaRange.value
+      try {
+        params.set(faunaRange.def.id, 0)
+        fauna.update(seconds)
+        const hidden: string[] = []
+        forEachWildlife((_x, _y, _z, _radius, _buffer, id) => { if (id && found[id]) hidden.push(id) })
+        expect(hidden).toEqual([])
+      } finally { params.set(faunaRange.def.id, reach) }
       // Budgets for the whole family at each level, from each model's own limit (creatures-model-ice):
       // 43 penguins (27 on the slopes at most, 2 lead files of 8), 4 narwhals, 4 seals, 2 foxes.
       const PENGUIN = [2500, 1000, 300], NARWHAL = [9000, 4000, 1200], SEAL = [8000, 3500, 1200], FOX = [6000, 2500, 400]

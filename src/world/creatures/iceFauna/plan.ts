@@ -195,13 +195,43 @@ export function routeAt(route: IceRoute, s: number, out: { x: number; y: number;
   if (l > 1e-6) { out.hx = dx / l; out.hz = dz / l } else { out.hx = 1; out.hz = 0 }
 }
 
-/** On the flat frozen sea: not land above it, and not an open lead below it (#892). */
 /** True when a route stays out of the water: every sample on the ice or the land, none in a lead. */
 function dryRoute(world: IceWorld, route: IceRoute): boolean {
   for (let i = 1; i < route.pts.length; i += 3) if (route.pts[i] < world.ice - 0.05) return false
   return true
 }
 
+/** True when a route keeps `room` metres from everything built, grown or lived on, half a sample either way included. */
+function routeClear({ clear }: IceWorld, { pts }: IceRoute, room: number): boolean {
+  if (clear) for (let i = 0; i < pts.length; i += 3) if (!clear(pts[i], pts[i + 2], room + ROUTE_STEP / 2)) return false
+  return true
+}
+
+/** Check between the stops too. The birds fan out at the brow, keep
+ * separate slide lanes and file back in over the first four metres. */
+function fileClear(world: IceWorld, up: IceRoute, slide: IceRoute, back: IceRoute, members: PenguinMember[]): boolean {
+  const { clear } = world
+  if (!clear) return true
+  const gap = members[members.length - 1].gap
+  const spread = Math.max(...members.map(m => Math.abs(m.across)))
+  // Half a sample on each side closes the gaps between successive checks.
+  const room = .3 + ROUTE_STEP / 2
+  const lane = .6 * spread, stop = Math.hypot(.6 * gap, lane)
+  if (!clear(up.pts[0], up.pts[2], gap + room)) return false
+  for (const route of [up, slide, back]) {
+    const pts = route.pts
+    for (let i = 0; i < pts.length; i += 3) {
+      const along = i * route.length / (pts.length - 3)
+      let width = route === slide ? lane : 0
+      if (route === up && route.length - along <= 3) width = spread + .12
+      if (route === back && along <= 4 + ROUTE_STEP) width = stop
+      if (!clear(pts[i], pts[i + 2], width + room)) return false
+    }
+  }
+  return true
+}
+
+/** On the flat frozen sea: not land above it, and not an open lead below it (#892). */
 const flatIce = (world: IceWorld, x: number, z: number): boolean => {
   const g = world.ground(x, z)
   return g <= world.ice + 0.05 && g >= world.ice - 0.05 && (!world.clear || world.clear(x, z, 1.5))
@@ -270,6 +300,7 @@ function planFile(world: IceWorld, index: number, taken: [number, number][]): Pe
         back, across, follow, phase: 100 * unit(hash2(m, 10, seed)),
       })
     }
+    if (!fileClear(world, up, slide, back, members)) continue
     const lastGap = members[count - 1].gap
     const walkUp = (up.length + lastGap) / PENGUIN_WALK
     const dither = 9 + 14 * unit(hash2(attempt, 11, seed))
@@ -354,7 +385,8 @@ function planFoxes(world: IceWorld, files: readonly PenguinFile[], index: number
     }
     if (!ok) continue
     const route = straightRoute(world, stops)
-    if (!dryRoute(world, route)) continue
+    // Nor over anybody else's ground on the way from one stop to the next.
+    if (!dryRoute(world, route) || !routeClear(world, route, .6)) continue
     const at: number[] = []
     let s = 0
     for (let i = 0; i < stops.length - 1; i++) {

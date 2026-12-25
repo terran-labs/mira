@@ -4,7 +4,15 @@
  */
 import { afterEach, expect, it } from 'vitest'
 import { wrapDelta } from '../../shared/wrap'
+import { besideResidents } from '../../src/world/creatures/cast'
 import { leadsMoveBears } from '../../src/world/creatures/glacialFauna/habitat'
+import type { GlacialResidentsHandle } from '../../src/world/creatures/glacialFauna'
+import { iceWorldOf } from '../../src/world/creatures/iceFauna'
+import { crossingPenguinAt, planLeadCrossings } from '../../src/world/creatures/iceFauna/leadPenguins'
+import { narwhalAt, planNarwhals } from '../../src/world/creatures/iceFauna/narwhals'
+import { planIce } from '../../src/world/creatures/iceFauna/plan'
+import { foxAt, newBody, newFoxPose, newPenguinPose, newSealPose, newWhalePose, penguinAt, sealAt } from '../../src/world/creatures/iceFauna/pose'
+import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { planResidents } from '../../src/world/creatures/glacialFauna/residents'
 import { meetFind, planWay, planWhereabouts, type MeetGround } from '../../src/world/creatures/meet'
 import { applyPlanet } from '../../src/world/planets'
@@ -87,14 +95,54 @@ it('puts no camp, bear, plant or start of a visit over a crack or a pool, on for
   expect(Math.min(camps, bears, starts), 'somebody lives there to be checked').toBeGreaterThan(20)
 }, 240_000)
 
+it('keeps the penguins, seals and foxes on solid ice and off the bears\' and the Yetis\' ground, and the narwhals in open water, on forty frozen seas', () => {
+  const lives = { files: 0, foxes: 0, seals: 0, crossings: 0, pods: 0 }, wrong: string[] = []
+  for (let seed = 1; seed <= 40; seed++) {
+    const { data, sampler, leads, plants } = world(seed)
+    const plans = planResidents(data, sampler, 1, undefined, undefined, plants, leads), homes = [plans.yeti, ...plans.bears]
+    const { clear } = besideResidents({ data } as WorldFaunaContext, { plans } as GlacialResidentsHandle)
+    const ice = iceWorldOf(data, sampler, seaLevel(), clear, leads), plan = planIce(ice), body = newBody(), said = new Set<string>()
+    const say = (what: string, how: string) => { if (!said.has(what + how)) { said.add(what + how); wrong.push(`seed ${seed}: ${what} ${how} at ${body.x.toFixed(1)}, ${body.z.toFixed(1)} (${body.act})`) } }
+    const off = (what: string) => {
+      for (const home of homes) if (home && Math.hypot(wrapDelta(body.x, home.x, data.size), wrapDelta(body.z, home.z, data.size)) < home.spec.home.radius) say(what, 'on the residents\' ground')
+    }
+    const walks = (what: string) => { off(what); if (leadEdgeAt(leads, body.x, body.z) < 0) say(what, 'over open water') }
+    lives.files += plan.files.length; lives.foxes += plan.foxes.length; lives.seals += plan.seals.length
+    for (const file of plan.files) for (let m = 0; m < file.members.length; m++) for (let t = 0; t < file.period; t += .5) {
+      penguinAt(file, m, ice, t, body, newPenguinPose()); walks('a penguin')
+    }
+    for (const round of plan.foxes) for (const which of [0, 1] as const) for (let t = 0; t < plan.files[round.file].period; t += .5) {
+      foxAt(round, plan.files[round.file], which, ice, t, body, newFoxPose()); walks('a fox')
+    }
+    for (const [i, seal] of plan.seals.entries()) for (let t = 0; t < seal.period; t += .5) { sealAt(seal, i, ice, t, body, newSealPose()); walks('a seal') }
+    const crossings = planLeadCrossings(ice, leads)
+    lives.crossings += crossings.length
+    for (const cr of crossings) for (let m = 0; m < cr.members.length; m++) for (let t = 0; t < 2 * cr.half; t += .5) {
+      crossingPenguinAt(cr, m, ice, t, body, newPenguinPose()); off('a crossing penguin')
+      if (body.act !== 'enter' && body.act !== 'swim' && body.act !== 'porpoise' && body.act !== 'exit' && leadEdgeAt(leads, body.x, body.z) < -1) say('a crossing penguin', 'stands on the water')
+    }
+    const pod = planNarwhals(ice, leads, data.cell)
+    if (!pod) continue
+    lives.pods++
+    for (let m = 0; m < pod.members.length; m++) for (let t = 0; t < pod.period; t += .5) {
+      narwhalAt(pod, m, leads, ice, data.cell, t, body, newWhalePose())
+      if (!(leadEdgeAt(leads, body.x, body.z) < 0)) say('a narwhal', 'under closed ice')
+      if (!(body.y < pod.sea)) say('a narwhal', 'above the water')
+    }
+  }
+  console.info('ice animals on forty seas', JSON.stringify(lives))
+  expect(wrong).toEqual([])
+  expect(Math.min(...Object.values(lives)), 'every kind lives somewhere to be checked').toBeGreaterThan(5)
+}, 240_000)
+
 it('walks the bears round a crack that opens on their way, the same for whoever comes later', () => {
   const { data, sampler, plants } = world(1), solid = emptyLeadPlan(data.size, seaLevel(), 10)
   const before = planResidents(data, sampler, 1, undefined, undefined, plants, solid), hole = before.holes.find(Boolean)!
   expect(hole, 'a bear fishes on the sea ice').toBeDefined()
-  // Open the ice exactly where they fish.
-  const opened = leadPlanOf([hole.x, hole.z, hole.x, hole.z, 6], 10, data.size, seaLevel())
+  // Open the ice exactly where they fish, wide enough that who stayed would stand in the water.
+  const opened = leadPlanOf([hole.x, hole.z, hole.x, hole.z, 14], 10, data.size, seaLevel())
   expect(leadsMoveBears(before.shores, solid, opened)).toBe(true)
-  expect(leadsMoveBears(before.shores, opened, leadPlanOf([hole.x, hole.z, hole.x, hole.z, 6], 10, data.size, seaLevel()))).toBe(false)
+  expect(leadsMoveBears(before.shores, opened, leadPlanOf([hole.x, hole.z, hole.x, hole.z, 14], 10, data.size, seaLevel()))).toBe(false)
   const after = planResidents(data, sampler, 1, undefined, undefined, plants, opened)
   let walked = 0
   for (const group of after.bearPlan.groups) for (const { spec, legs } of group.members) for (const { path } of legs) {
@@ -106,6 +154,6 @@ it('walks the bears round a crack that opens on their way, the same for whoever 
   // A crack no bear could reach makes nobody plan again.
   const far = { x: hole.x + data.size / 2, z: hole.z + data.size / 2 }
   if (before.shores.every(s => Math.hypot(wrapDelta(s.x, far.x, data.size), wrapDelta(s.z, far.z, data.size)) > 120)) {
-    expect(leadsMoveBears(before.shores, solid, leadPlanOf([far.x, far.z, far.x, far.z, 6], 10, data.size, seaLevel()))).toBe(false)
+    expect(leadsMoveBears(before.shores, solid, leadPlanOf([far.x, far.z, far.x, far.z, 14], 10, data.size, seaLevel()))).toBe(false)
   }
 })

@@ -61,7 +61,7 @@ export function hasCast(data: Pick<TerrainData, 'settings'>, cast: readonly Cast
 }
 
 /** The world as the families after the Yeti and the bears are given it: the ground those two live on, camp and all, is taken. */
-function besideResidents(ctx: WorldFaunaContext, { plans }: GlacialResidentsHandle): WorldFaunaContext {
+export function besideResidents(ctx: WorldFaunaContext, { plans }: GlacialResidentsHandle): WorldFaunaContext {
   const homes = [plans.yeti, ...plans.bears], { size } = ctx.data
   return {
     ...ctx,

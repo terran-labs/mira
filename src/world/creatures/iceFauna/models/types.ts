@@ -12,6 +12,9 @@ export interface IceHeadPose {
 }
 
 export interface PenguinPose extends IceHeadPose {
+  /** Only the part of the root rotation due to the ice underfoot. */
+  bankPitch?: number
+  bankRoll?: number
   /** 0 upright standing/waddling .. 1 body horizontal (tobogganing on the belly, or swimming). */
   prone: number
   /** Walk phase radians; the body rocks side to side with it (the waddle). Ignored above prone 0.5. */
@@ -98,6 +101,8 @@ export interface FoxPose extends IceHeadPose {
   ears: number
   /** 0 .. 1 the playful "bow": forequarters down, hindquarters and tail up. */
   playBow: number
+  /** Powder left on the nose as the fox shakes itself out of a snow dive. */
+  snow?: number
 }
 
 export interface IceModel<P> {
