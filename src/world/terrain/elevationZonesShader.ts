@@ -211,6 +211,9 @@ export const zoneTint = defineParam({
   ...G, id: 'zones.tint', label: 'Mountain band colours on gentle ground', default: 0.8, min: 0, max: 1, step: 0.05,
 })
 
+/** The high meadows' own turf, wet and dry (linear). Ledge tufts (#820) use it too, so one world has one green. */
+export const HIGH_TURF = { olive: [0.1, 0.13, 0.055], straw: [0.23, 0.22, 0.105] } as const
+
 /**
  * The colour of gentle ground by band, from zoneWeights: shaded forest floor in the valley and montane forest,
  * dry parkland grass and heather in the subalpine, grey-brown talus and lichen above the tree limit. Broken by the
@@ -231,7 +234,7 @@ export function zoneGroundColour(weights: GroundNode, normal: GroundNode, cavity
     // Lifted about 1.5x and moved from brown toward olive (green about equal to red) on 19 December: the gaps between
     // the lake lane's turf patches rendered as dark brown soil (#312b17); the target as rendered is a straw-olive
     // mosaic around #4e4a26, dry sedge #57522b to green sedge #444a26.
-    const olive = vec3(0.1, 0.13, 0.055), straw = vec3(0.23, 0.22, 0.105)
+    const olive = vec3(...HIGH_TURF.olive), straw = vec3(...HIGH_TURF.straw)
     const rust = vec3(0.15, 0.1, 0.05), russet = vec3(0.13, 0.085, 0.05)
     const sunny = max(float(0), up.z), shaded = max(float(0), up.z.negate())
     const wet = smoothstep(0.0, 0.25, float(cavity)).mul(0.6).add(shaded.mul(0.35))

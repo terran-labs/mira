@@ -10,7 +10,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { BENCH_PATCHES, findBenchPatches } from '../../src/world/terrain/alpineGeo/benchPatches'
-import { ROAD_ENVELOPE, type ShelfGrid } from '../../src/world/terrain/alpineGeo/shelves'
+import { ROAD_ENVELOPE, stepGrade, type ShelfGrid } from '../../src/world/terrain/alpineGeo/shelves'
 import { applyPlanet } from '../../src/world/planets'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { generateTerrain } from '../../src/world/terrain/generate'
@@ -91,6 +91,40 @@ describe('bench patches (#820)', () => {
     for (let j = 0; j < RES; j++) for (let i = 100; i < 120; i++) blocked[j * RES + i] = 1
     const { patches } = findBenchPatches(grid, { pad, blocked })
     expect(patches.map(p => Math.round(p.y))).toEqual([24])
+  })
+
+  it('links no treads across a road', () => {
+    const grid = staircase(0.2)
+    // A road down the ramp between the treads: a herd may not wander over it.
+    const blocked = new Uint8Array(RES * RES)
+    for (let j = 0; j < RES; j++) for (let i = 86; i < 88; i++) blocked[j * RES + i] = 1
+    const { patches, links } = findBenchPatches(grid, { pad, blocked })
+    expect(patches).toHaveLength(2)
+    expect(links).toHaveLength(0)
+  })
+
+  it('does not drive over the ridge between a cell\'s two triangles', () => {
+    // Both ends of the step lie at 0, and the split between the two triangles stands 4 m above them.
+    const at = (i: number, j: number) => (i === 0 && j === 1) || (i === 1 && j === 0) ? 4 : 0
+    expect(stepGrade(at, 0, 0, 1, 1, 4)).toBeGreaterThan(BENCH_PATCHES.climb)
+    // The other diagonal runs along the split itself.
+    const other = (i: number, j: number) => (i === 0 && j === 0) || (i === 1 && j === 1) ? 4 : 0
+    expect(stepGrade(other, 1, 0, -1, 1, 4)).toBe(0)
+  })
+
+  it('finds the same standing spots when a tread lies across the world\'s edge', () => {
+    // The staircase turned round the world so its upper tread straddles the seam.
+    const grid = staircase(0.2), m = RES - 1, shift = m - 110
+    const heights = new Float32Array(RES * RES)
+    for (let j = 0; j < RES; j++) for (let i = 0; i < RES; i++) heights[j * RES + i] = grid.heights[j * RES + (((i - shift) % m) + m) % m]
+    const widest = (list: ReturnType<typeof findBenchPatches>) => list.patches.map(p => [Math.round(p.y), Math.round(p.minWidth)]).sort()
+    const plain = findBenchPatches(grid, { pad }), turned = findBenchPatches({ ...grid, heights }, { pad: { x: xOf((10 + shift) % m), z: 0 } })
+    expect(widest(turned)).toEqual(widest(plain))
+    // Each spot keeps within a herd's reach of the ramp's foot, measured the short way round.
+    for (const l of turned.links) for (const [id, x] of [[l.a, l.ax], [l.b, l.bx]]) {
+      const off = Math.abs(turned.patches[id].x - x)
+      expect(Math.min(off, SIZE - off)).toBeLessThanOrEqual(BENCH_PATCHES.herdReach)
+    }
   })
 
   it('puts every standing spot on a real Alpine world on level open ground above the meadow', () => {

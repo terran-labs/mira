@@ -14,7 +14,8 @@
  * A pure function of the heights and the pad: never of graphics settings. Lengths in metres, grades as
  * rise over run. The 4 m grid carries nothing narrower than two cells, so neither does this.
  */
-import type { ShelfGrid } from './shelves'
+import { wrapDelta } from '../../../../shared/wrap'
+import { stepGrade, type ShelfGrid } from './shelves'
 
 export interface BenchPatch {
   /** Standing spot (world metres) and its ground height. */
@@ -128,12 +129,12 @@ export function findBenchPatches(grid: ShelfGrid, options: BenchPatchOptions, tu
     let a = 0, b = 0
     driven[pj * m + pi] = 1; q[b++] = pj * m + pi
     while (a < b) {
-      const k = q[a++], i = k % m, j = (k - i) / m, y = at(i, j)
+      const k = q[a++], i = k % m, j = (k - i) / m
       for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
         if (!di && !dj) continue
         const ii = wrap(i + di), jj = wrap(j + dj), r = jj * m + ii
         if (driven[r] || slope[r] > T.climb || !dry(r)) continue
-        if (Math.abs(at(ii, jj) - y) / (c * Math.hypot(di, dj)) > T.climb) continue
+        if (stepGrade(at, i, j, di, dj, c) > T.climb) continue
         driven[r] = 1; q[b++] = r
       }
     }
@@ -210,12 +211,12 @@ export function findBenchPatches(grid: ShelfGrid, options: BenchPatchOptions, tu
   const yOf = (k: number) => h[Math.floor(k / m) * n + (k % m)]
   const meanY = kept.map(list => list.reduce((s, k) => s + yOf(k), 0) / list.length)
   while (a < b) {
-    const k = q[a++], i = k % m, j = (k - i) / m, y = at(i, j)
+    const k = q[a++], i = k % m, j = (k - i) / m
     for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
       if (!di && !dj) continue
       const ii = wrap(i + di), jj = wrap(j + dj), r = jj * m + ii, step = c * Math.hypot(di, dj)
-      const grade = Math.max(slope[r], Math.abs(at(ii, jj) - y) / step)
-      if (grade > T.goatWalk || !dry(r)) continue
+      const grade = Math.max(slope[r], stepGrade(at, i, j, di, dj, c))
+      if (grade > T.goatWalk || !open(r) || !dry(r)) continue
       if (from[r] >= 0 && from[r] !== from[k]) {
         // Two fronts meet: a corridor from from[k] to from[r].
         const p = from[k], s = from[r]
@@ -257,7 +258,7 @@ export function findBenchPatches(grid: ShelfGrid, options: BenchPatchOptions, tu
         if (widthAt(k) < T.minWidth) continue
         const p = world(k)
         for (let e = 0; e < f.length; e += 2) {
-          if (Math.hypot(p.x - f[e], p.z - f[e + 1]) > T.herdReach) continue
+          if (Math.hypot(wrapDelta(p.x, f[e], grid.size), wrapDelta(p.z, f[e + 1], grid.size)) > T.herdReach) continue
           if (near < 0 || widthAt(k) > widthAt(near)) near = k
           break
         }

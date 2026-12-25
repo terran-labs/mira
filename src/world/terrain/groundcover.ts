@@ -2138,13 +2138,14 @@ class Layer {
     if (this.bench && !this.spec.motes) {
       // Benches (#820): the shader paints soil, grit and slab on a tread with grass in tufts, and
       // talus and broken rock either side of its edge. Cover grows in the same clumps, thicker
-      // toward the tread's middle, and none over the lip or the talus.
-      const { edge } = benchEdgeAt(this.bench, worldSize, wx, wz)
+      // toward the tread's middle, and none over the lip or the talus. A goat ledge is bare rock and
+      // gravel: a few tufts, only where soil gathers against its wall.
+      const { edge, across } = benchEdgeAt(this.bench, worldSize, wx, wz)
       if (edge < 3.5) {
         if (edge > -0.8) return false
         const depth = Math.min(1, -edge / 4)
         const clump = unit(hash2(Math.floor(wx * 0.7), Math.floor(wz * 0.7), this.seed + 820), 3)
-        if (clump > 0.12 + depth * 0.4) return false
+        if (clump > (across < 0 ? 0.12 + depth * 0.4 : Math.max(0, across - 0.6) * 0.9)) return false
       }
     }
     if (!this.spec.motes && (this.forestOcc.overlaps(wx, wz, SceneryCatalog.grass.radius)
@@ -2894,6 +2895,7 @@ export class GroundCover implements System {
   private plantedRoad = Number.NaN
   private plantedFlowers = Number.NaN
   private plantedNight = Number.NaN
+  private plantedBench = Number.NaN
   private plantedSeed = Number.NaN
   private plantedGlades = Number.NaN
   private plantedWildflowers = Number.NaN
@@ -4049,6 +4051,7 @@ export class GroundCover implements System {
     this.plantedRoad = terrainRoadStyle.value
     this.plantedFlowers = terrainFlowers.value
     this.plantedNight = terrainNightLife.value
+    this.plantedBench = terrainBenchGround.value
     this.plantedSeed = terrainFloraSeed.value
     this.plantedGlades = fireflyGlades.value
     this.plantedWildflowers = wildflowers.value
@@ -4130,6 +4133,7 @@ export class GroundCover implements System {
       || terrainRoadStyle.value !== this.plantedRoad
       || terrainFlowers.value !== this.plantedFlowers
       || terrainNightLife.value !== this.plantedNight
+      || terrainBenchGround.value !== this.plantedBench
       || terrainFloraSeed.value !== this.plantedSeed
       || fireflyGlades.value !== this.plantedGlades
       || wildflowers.value !== this.plantedWildflowers

@@ -3,15 +3,16 @@
  *
  * What must stay true: a world with no shelves or ledges bakes nothing, so the ground shader keeps
  * its mask off and an old link draws exactly as before; and the mask sits on the carved bench,
- * with the riser on the uphill side, not shifted by a cell or mirrored.
+ * with the riser on the uphill side, not shifted by a cell or mirrored; and a ledge knows its wall from
+ * its open edge whichever way its path runs, so tufts never grow along the drop.
  */
 import { describe, expect, it } from 'vitest'
-import { BENCH_RANGE, bakeBenchGround } from '../../src/world/terrain/alpineGeo/benchGround'
+import { BENCH_RANGE, bakeBenchGround, benchEdgeAt } from '../../src/world/terrain/alpineGeo/benchGround'
 import type { GraniteShelf } from '../../src/world/terrain/alpineGeo/shelves'
 
 const RES = 129, CELL = 4, SIZE = (RES - 1) * CELL, HALF = SIZE / 2
 /** A slope rising toward +z (1 m per metre), with a level bench at z = 0 cut 6 m either side. */
-function grid(withBench: boolean) {
+function grid(withBench: boolean, turned = false) {
   const heights = new Float32Array(RES * RES)
   for (let j = 0; j < RES; j++) {
     for (let i = 0; i < RES; i++) {
@@ -19,7 +20,8 @@ function grid(withBench: boolean) {
       heights[j * RES + i] = withBench && Math.abs(z) <= 6 ? 50 : 50 + z
     }
   }
-  const path = new Float32Array([-40, 0, 50, 6, 0, 0, 50, 6, 40, 0, 50, 6])
+  const s = turned ? -1 : 1
+  const path = new Float32Array([-40 * s, 0, 50, 6, 0, 0, 50, 6, 40 * s, 0, 50, 6])
   const ledge: GraniteShelf = { x: 0, z: 0, y: 50, length: 80, width: 12, approachWidth: 0, path, approachStart: 3 }
   return { size: SIZE, resolution: RES, cell: CELL, heights, goatLedges: withBench ? [ledge] : [], graniteShelves: [] }
 }
@@ -43,5 +45,17 @@ describe('bench ground (#820)', () => {
     expect(baked.data[4 * downhill + 2]).toBe(0)
     // Out of reach: the far end of the range.
     expect(baked.data[4 * far]).toBe(255)
+  })
+  it('a ledge runs from 0 at its open edge to 1 at its wall, whichever way its path runs; a shelf does not', () => {
+    for (const turned of [false, true]) {
+      const g = grid(true, turned), baked = bakeBenchGround(g)!
+      const across = (z: number) => benchEdgeAt(baked, SIZE, 10, z).across
+      expect(across(-4)).toBeLessThan(0.3)
+      expect(across(0)).toBeCloseTo(0.5, 1)
+      expect(across(4)).toBeGreaterThan(0.7)
+      expect(across(60)).toBe(-1)
+      const shelf = bakeBenchGround({ ...g, graniteShelves: g.goatLedges, goatLedges: [] })!
+      expect(benchEdgeAt(shelf, SIZE, 10, 0).across).toBe(-1)
+    }
   })
 })

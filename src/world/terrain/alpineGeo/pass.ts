@@ -80,8 +80,8 @@ function carveShelves(data: TerrainData): void {
   const { shelves, clear, claimed } = carveGraniteShelves(data, { seed: data.seed, keep, prepare, pads, timings: data.timings })
   // Goat ledges on the steep rock above (prototype), after the shelves: no vehicle approach (no
   // ramp a vehicle climbs reaches rock that steep), and never lowering or filling a shelf's floor
-  // (the shared claims).
-  const ledges = carveGraniteShelves(data, { seed: data.seed, keep, prepare, pads, claimed, label: 'goatLedges', approach: false, timings: data.timings }, GOAT_LEDGES)
+  // (the shared claims), nor cutting the ground that joins a shelf to a pad.
+  const ledges = carveGraniteShelves(data, { seed: data.seed, keep, prepare, pads, claimed, keepJoined: shelves, label: 'goatLedges', approach: false, timings: data.timings }, GOAT_LEDGES)
   for (let k = 0; k < clear.length; k++) if (ledges.clear[k]) clear[k] = 1
   data.graniteShelves = shelves
   data.goatLedges = ledges.shelves

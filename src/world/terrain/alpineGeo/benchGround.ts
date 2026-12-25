@@ -2,7 +2,7 @@
  * The ground of granite shelves and goat ledges (#820), baked once per world for the terrain
  * shader. The heightfield is 4 m a cell, so a bench's tread, lip and soil margin cannot be
  * carried by the mesh, and a colour rule read from the mesh normal follows its triangles. This
- * bake gives the shader three fields that do not depend on the mesh at all. The shader reads them
+ * bake gives the shader fields that do not depend on the mesh at all. The shader reads them
  * per vertex and interpolates (no extra fragment texture: #772), which a distance field survives:
  *
  * - R: signed distance from the edge of a bench's level tread, in metres, from the carved
@@ -15,8 +15,10 @@
  * - B: 1 on the uphill (riser) side of a bench, where the ground stands more than 1.5 m above the
  *   floor, 0 on the downhill (lip) side, a shelf's rim (at most rimHeight, 1.2 m) included. It
  *   changes inside the tread, where the shader does not read it, so filtering never shows.
+ * - A: 0 for a shelf. For a goat ledge, how far across it: LEDGE_LIP at the open edge to 255 at the
+ *   wall. Soil gathers against the wall, so the tufts grow there and the goats' line runs outside them.
  *
- * One texel per heightfield cell, wrapping like the world. RGBA8 (A unused): 1 MB for a 2048 m world.
+ * One texel per heightfield cell, wrapping like the world. RGBA8: 1 MB for a 2048 m world.
  * Only worlds with shelves (alpineShelves, link version 2) build it; every other world keeps
  * the shader's mask off and draws exactly as before.
  */
@@ -24,6 +26,8 @@ import type { GraniteShelf } from './shelves'
 
 /** Metres either side of the tread edge that R can represent. */
 export const BENCH_RANGE = 8
+/** A channel at a ledge's open edge; its wall is 255 and a shelf is 0. */
+export const LEDGE_LIP = 64
 /** How far from a gentle cell the steep rock that makes it a crest may be (m). */
 const CREST_REACH = 8
 /** Gradient (rise over run) below which a cell is gentle enough to grow a meadow. */
@@ -59,16 +63,31 @@ export function bakeBenchGround(grid: BenchGrid): BenchGround | null {
 }
 
 function bake(grid: BenchGrid): BenchGround | null {
+  const shelfCount = grid.graniteShelves?.length ?? 0
   const benches = [...(grid.graniteShelves ?? []), ...(grid.goatLedges ?? [])]
   if (benches.length === 0) return null
   const span = grid.resolution - 1
   const n = span, cell = grid.cell, size = grid.size, half = size / 2
   const signed = new Float32Array(n * n).fill(BENCH_RANGE)
   const floor = new Float32Array(n * n).fill(NaN)
+  const across = new Uint8Array(n * n)
   const wrap = (v: number) => ((v % n) + n) % n
+  const h = grid.heights, res = grid.resolution
+  const height = (i: number, j: number) => h[wrap(j) * res + wrap(i)]
+  const groundAt = (x: number, z: number) => height(Math.round((x + half) / cell), Math.round((z + half) / cell))
 
-  for (const b of benches) {
+  for (const [index, b] of benches.entries()) {
     const p = b.path, count = p.length / 4
+    // Which side of the path the wall stands on: the higher ground 6 m past the edges, over the whole ledge.
+    const ledge = index >= shelfCount
+    let wall = 0, tx = 1, tz = 0
+    for (let k = 0; ledge && k + 1 < count; k++) {
+      const dx = p[4 * k + 4] - p[4 * k], dz = p[4 * k + 5] - p[4 * k + 1], len = Math.hypot(dx, dz)
+      if (len === 0) continue
+      const out = (p[4 * k + 3] + 6) / len, x = p[4 * k], z = p[4 * k + 1]
+      wall += groundAt(x - dz * out, z + dx * out) - groundAt(x + dz * out, z - dx * out)
+    }
+    const side = wall < 0 ? -1 : 1
     for (let k = 0; k < count; k++) {
       // Each point, and the segment to the next, as a capsule of varying half width.
       const ax = p[4 * k], az = p[4 * k + 1], af = p[4 * k + 2], ah = p[4 * k + 3]
@@ -79,23 +98,27 @@ function bake(grid: BenchGrid): BenchGround | null {
       const i0 = Math.floor((Math.min(ax, bx) - reach + half) / cell), i1 = Math.ceil((Math.max(ax, bx) + reach + half) / cell)
       const j0 = Math.floor((Math.min(az, bz) - reach + half) / cell), j1 = Math.ceil((Math.max(az, bz) + reach + half) / cell)
       const ex = bx - ax, ez = bz - az, len2 = ex * ex + ez * ez
+      if (len2 > 0) { tx = ex / Math.sqrt(len2); tz = ez / Math.sqrt(len2) }
       for (let j = j0; j <= j1; j++) {
         const z = j * cell - half
         for (let i = i0; i <= i1; i++) {
           const x = i * cell - half
           const t = len2 > 0 ? Math.min(1, Math.max(0, ((x - ax) * ex + (z - az) * ez) / len2)) : 0
           const dx = x - (ax + ex * t), dz = z - (az + ez * t)
-          const d = Math.sqrt(dx * dx + dz * dz) - (ah + (bh - ah) * t)
+          const wide = ah + (bh - ah) * t
+          const d = Math.sqrt(dx * dx + dz * dz) - wide
           const at = wrap(j) * n + wrap(i)
-          if (d < signed[at]) { signed[at] = d; floor[at] = af + (bf - af) * t }
+          if (d < signed[at]) {
+            signed[at] = d; floor[at] = af + (bf - af) * t
+            const to = Math.min(1, Math.max(-1, side * (dz * tx - dx * tz) / Math.max(wide, 0.01)))
+            across[at] = ledge ? Math.round(LEDGE_LIP + (255 - LEDGE_LIP) * (to + 1) / 2) : 0
+          }
         }
       }
     }
   }
 
   // Gradient per cell, then the steepest gradient within CREST_REACH of each gentle cell.
-  const h = grid.heights, res = grid.resolution
-  const height = (i: number, j: number) => h[wrap(j) * res + wrap(i)]
   const grad = new Float32Array(n * n)
   for (let j = 0; j < n; j++) {
     for (let i = 0; i < n; i++) {
@@ -111,6 +134,7 @@ function bake(grid: BenchGrid): BenchGround | null {
       const at = j * n + i
       const s = signed[at]
       data[4 * at] = Math.round(Math.min(1, Math.max(0, (s + BENCH_RANGE) / (2 * BENCH_RANGE))) * 255)
+      data[4 * at + 3] = across[at]
       if (floor[at] === floor[at] && height(i, j) > floor[at] + 1.5) data[4 * at + 2] = 255
       if (grad[at] >= CREST_GENTLE || s < BENCH_RANGE * 0.5) continue
       let steep = 0
@@ -130,9 +154,10 @@ function bake(grid: BenchGrid): BenchGround | null {
 
 /**
  * Metres from the nearest tread edge at (x, z), bilinear like the shader's read (negative on a
- * tread), and whether it is the riser side. For CPU placement: ground cover thins with it.
+ * tread), whether it is the riser side, and how far across a goat ledge it is: 0 at the lip to 1 at the
+ * wall, -1 on a shelf or away from any bench. For CPU placement: ground cover thins with it.
  */
-export function benchEdgeAt(bench: BenchGround, size: number, x: number, z: number): { edge: number; riser: boolean } {
+export function benchEdgeAt(bench: BenchGround, size: number, x: number, z: number): { edge: number; riser: boolean; across: number } {
   const n = bench.n, cell = size / n, d = bench.data
   const fx = (x + size / 2) / cell, fz = (z + size / 2) / cell
   const i = Math.floor(fx), j = Math.floor(fz), u = fx - i, v = fz - j
@@ -141,5 +166,6 @@ export function benchEdgeAt(bench: BenchGround, size: number, x: number, z: numb
   const k00 = at(i, j), k10 = at(i + 1, j), k01 = at(i, j + 1), k11 = at(i + 1, j + 1)
   const edge = (r(k00) * (1 - u) + r(k10) * u) * (1 - v) + (r(k01) * (1 - u) + r(k11) * u) * v
   const riser = ((d[k00 + 2] * (1 - u) + d[k10 + 2] * u) * (1 - v) + (d[k01 + 2] * (1 - u) + d[k11 + 2] * u) * v) > 127
-  return { edge, riser }
+  const near = d[at(Math.round(fx), Math.round(fz)) + 3]
+  return { edge, riser, across: near < LEDGE_LIP ? -1 : (near - LEDGE_LIP) / (255 - LEDGE_LIP) }
 }

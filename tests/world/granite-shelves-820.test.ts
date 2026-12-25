@@ -64,6 +64,7 @@ function joined(d: TerrainData, startX: number, startZ: number): Uint8Array {
   const seen = new Uint8Array(m * m), queue = new Int32Array(m * m)
   let head = 0, tail = 0
   const start = cellOf(d, startX, startZ)
+  const ground = new HeightSampler(d)
   seen[start] = 1; queue[tail++] = start
   while (head < tail) {
     const k = queue[head++], i = k % m, j = (k - i) / m, y = at(i, j)
@@ -71,6 +72,11 @@ function joined(d: TerrainData, startX: number, startZ: number): Uint8Array {
       if (!di && !dj) continue
       const q = ((j + dj + m) % m) * m + (i + di + m) % m
       if (seen[q] || Math.abs(at(i + di, j + dj) - y) / (c * Math.hypot(di, dj)) > TESTED_CLIMB) continue
+      // A diagonal step may cross the ridge between a cell's two triangles: ask the ground itself, halfway.
+      if (di && dj) {
+        const half = ground.heightAt((i + di / 2) * c - d.size / 2, (j + dj / 2) * c - d.size / 2), run = c * Math.SQRT1_2
+        if (Math.max(Math.abs(half - y), Math.abs(at(i + di, j + dj) - half)) / run > TESTED_CLIMB) continue
+      }
       // The cell itself must be ground a vehicle can hold (its slope across 8 m within the climb).
       const ii = i + di, jj = j + dj
       if (Math.hypot(at(ii + 1, jj) - at(ii - 1, jj), at(ii, jj + 1) - at(ii, jj - 1)) / (2 * c) > TESTED_CLIMB) continue
