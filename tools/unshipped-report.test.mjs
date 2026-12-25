@@ -33,6 +33,8 @@ test('a branch named without a number finds its issue in the map; numbered names
   assert.equal(issueOf('origin/fix/642-omega-steep-drive'), 642)
   assert.equal(issueOf('origin/pico/brake-steer-550'), 550)
   assert.equal(issueOf('origin/perf/wave-819'), null)
+  assert.equal(issueOf('origin/preview/1224-everything-3'), null)
+  assert.equal(issueOf('origin/preview/1065-light-on-44'), 1065)
   assert.equal(issueOf('origin/fix/water-unified-air'), 631)
   assert.equal(issueOf('origin/some/unnamed-branch'), null)
 })
@@ -131,25 +133,38 @@ test('work merged for the next beta is accounted for but not called live', () =>
     const bin = join(dir, 'bin'), repo = join(dir, 'repo')
     mkdirSync(bin); mkdirSync(join(repo, 'release-notes'), { recursive: true })
     const issue = (number) => ({ number, state: 'OPEN', title: '', labels: [{ name: 'graphics' }] })
-    writeFileSync(join(bin, 'gh'), `#!/bin/sh\necho '${JSON.stringify([11, 12, 13, 14].map(issue))}'\n`, { mode: 0o755 })
+    writeFileSync(join(bin, 'gh'), `#!/bin/sh\necho '${JSON.stringify([11, 12, 13, 14, 15, 16, 17].map(issue))}'\n`, { mode: 0o755 })
     const env = { ...process.env, PATH: bin + delimiter + process.env.PATH, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1',
       GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.test', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.test' }
     const git = (...args) => execFileSync('git', args, { cwd: repo, env, encoding: 'utf8' }).trim()
     const commit = (file, text) => { writeFileSync(join(repo, file), text); git('add', '-A'); git('commit', '-qm', file); return git('rev-parse', 'HEAD') }
     const remote = (branch, at) => git('update-ref', `refs/remotes/origin/${branch}`, at)
     git('init', '-q')
-    remote('main', commit('game', 'base'))
+    const base = commit('game', 'base'); remote('main', base)
+    const picked = commit('picked', 'first piece'); remote('fix/15-picked', picked)
+    remote('fix/17-half', commit('half', 'second piece, never taken'))
+    git('checkout', '-q', '--detach', base)
+    const undone = commit('undone', 'taken out again'); git('revert', '--no-edit', undone)
+    git('cherry-pick', picked)
     const shipped = commit('live', 'in the beta'); remote('fix/11-live', shipped)
     const recorded = commit('release-notes/betas.tsv', `v26.12.2308\ttag\t${shipped}\t2026-12-23 14:07 PST\n`)
     remote('release/beta-3526', recorded); remote('feat/12-just-cut', recorded)
     const next = commit('next', 'merged for the next beta'); remote('fix/13-next', next); remote('release/beta-3527', next)
     remote('fix/14-unmerged', commit('later', 'on no release branch'))
+    git('checkout', '-q', '--detach', next); git('cherry-pick', undone); remote('fix/16-put-back', git('rev-parse', 'HEAD'))
     const rows = JSON.parse(execFileSync(process.execPath, [fileURLToPath(new URL('./unshipped-report.mjs', import.meta.url)), '--all', '--json'], { cwd: repo, env, encoding: 'utf8' }))
     const state = (branch) => { const { state, tracked } = rows.find((r) => r.branch === `origin/${branch}`); return { state, tracked } }
     assert.deepEqual(state('fix/11-live'), { state: 'ON BETA v26.12.2308', tracked: true })
     assert.deepEqual(state('feat/12-just-cut'), { state: 'ON BETA v26.12.2308', tracked: true })
     assert.deepEqual(state('fix/13-next'), { state: 'ON release/beta-3527, NOT LIVE YET', tracked: true })
     assert.deepEqual(state('fix/14-unmerged'), { state: 'OPEN, NO STATE LABEL', tracked: false })
+    // Work counts as taken by its patch, under any id, but only when all of it was, and not when it was
+    // taken out again before the branch put it back.
+    assert.deepEqual(state('fix/15-picked'), { state: 'ON BETA v26.12.2308', tracked: true })
+    for (const [branch, ahead] of [['fix/14-unmerged', 1], ['fix/16-put-back', 1], ['fix/17-half', 2]]) {
+      assert.deepEqual(state(branch), { state: 'OPEN, NO STATE LABEL', tracked: false })
+      assert.equal(rows.find((r) => r.branch === `origin/${branch}`).ahead, ahead, branch)
+    }
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
