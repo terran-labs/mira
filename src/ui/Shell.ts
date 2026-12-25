@@ -1282,6 +1282,7 @@ export class Shell implements System {
     const entryRoom = roomFromQuery(new URL(location.href).searchParams)
     this.roomInput.value = isDefaultRoom(entryRoom) ? '' : entryRoom
     this.roomInput.addEventListener('input', () => this.updateRoomLabels(), { signal }); this.updateRoomLabels()
+    this.roomInput.addEventListener('change', () => this.onRoomNamed?.(this.room), { signal })
     for (const button of this.element.querySelectorAll<HTMLButtonElement>('[data-goto]')) button.addEventListener('click', () => this.showPanel(button.dataset.goto!), { signal })
     this.overlay.addEventListener('click', event => {
       const target = event.target as Element
@@ -1900,6 +1901,8 @@ export class Shell implements System {
    * `own`: a saved world, which no public room replaces.
    */
   chooseFirstWorld?: (apply: () => void, own?: boolean) => void
+  /** The player named another room in the lobby, or cleared it. */
+  onRoomNamed?: (room: string) => void
   /** The galaxy world already applied for a waiting tap. */
   private chosenWorld?: string
 

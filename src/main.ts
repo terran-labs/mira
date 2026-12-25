@@ -82,6 +82,7 @@ import { createEnvironment } from './world/Environment'
 import { PostChain } from './fx/post/PostChain'
 import { type createTerrain, terrainSteps } from './world'
 import { FirstWorld } from './world/terrain/firstWorld'
+import { FirstVisit } from './core/firstVisit'
 import * as planets from './world/planets'
 import { WaterEffects } from './world/water/WaterEffects'
 import { ThermalPlumes } from './world/weather/ThermalPlumes'
@@ -151,8 +152,10 @@ async function main(): Promise<void> {
       return
     }
   }
-  const { saved, freshAlpineSelection } = applyStartWorld(query, reloaded && !localView && !query.has('forge') ? sessionStore() : null,
+  const { saved, source, freshAlpineSelection } = applyStartWorld(query, reloaded && !localView && !query.has('forge') ? sessionStore() : null,
     navigator.webdriver ? () => 1 : randomSeed, publicWorld, Boolean(publicWorldClaim(room)))
+  // A plain first visit enters a planet's public world: build that one, not the random draw (#866).
+  let firstVisit = source === 'fresh' && !query.has('forge') && isDefaultRoom(roomFromQuery(query)) ? new FirstVisit(query) : undefined
   // The world to open is known: have the terrain worker generate its ground while the renderer and
   // physics start, and build the rest behind the lobby a piece at a time (#866).
   const firstWorld = new FirstWorld()
@@ -255,6 +258,7 @@ async function main(): Promise<void> {
    * (core/publicWorlds.ts); any other keeps the settings in hand. Done again, it changes nothing.
    */
   const settleEntryWorld = (asked: string, timeOfDay?: number) => {
+    if (!shell.enteringSavedWorld) firstVisit?.enter(asked)
     const target = joinRoom(asked, currentPlanet().id)
     const created = createdPublicRoom(target.room)
     let appliedPreset = false
@@ -277,6 +281,7 @@ async function main(): Promise<void> {
     }
     return { target, appliedPreset }
   }
+  shell.onRoomNamed = room => firstVisit?.nameRoom(room)
   // An entry asked for before the first world is ready makes the world it is for the first one.
   shell.chooseFirstWorld = (apply, own) => firstWorld.choose(() => {
     apply()
@@ -754,6 +759,7 @@ async function main(): Promise<void> {
     const freshTime = !(entry?.automatic && saved) && !claiming && !sierraHour
       && !query.has('world') && !query.has('time') && !query.has('autoplay') ? entry?.timeOfDay : undefined
     const { target, appliedPreset } = settleEntryWorld(asked, freshTime)
+    firstVisit = undefined
     joinedRoom = target.room
     if (!appliedPreset && freshTime !== undefined && Number.isFinite(freshTime)) {
       params.set('sun.timeOfDay', wrapHour(freshTime), 'preset')
