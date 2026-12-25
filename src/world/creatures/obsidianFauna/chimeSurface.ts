@@ -3,6 +3,7 @@
 import * as THREE from 'three/webgpu'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { scenery, smooth } from '../worldFauna/sculpt'
+import { useAnimalLight } from '../worldFauna/coatLight'
 
 const size = 512
 const tau = 2 * Math.PI
@@ -103,6 +104,8 @@ export function chimeSurface(mobile: boolean) {
   const polished = scenery(new THREE.MeshStandardNodeMaterial({
     ...base, name: 'Blown glass and crest', roughness: .23, transparent: true,
   }), mobile)
+  useAnimalLight(fur)
+  useAnimalLight(polished)
   const palette = { fur, polished, dispose() { fur.dispose(); polished.dispose() } }
   return {
     palette,

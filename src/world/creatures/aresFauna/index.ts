@@ -268,8 +268,17 @@ export function createAresFauna(ctx: WorldFaunaContext): AresFaunaHandle {
     if (!frozen) last = seconds
     const reach = faunaRange.value
     const inReach = reach > 0 && dist2W(eye.x, eye.z, site.x, site.z) < (reachOut + range * reach) ** 2
+    // Arriving counts as a jump of the clock: nothing eases over from the last visit.
+    let snapped = inReach && !top.visible
     top.visible = inReach
+    // The clock goes on with nobody near: whoever pauses and flies up sees them where they are now.
+    if (!frozen) {
+      const room = dayNow()
+      if (!initialized || !(Math.abs(room - shown) < 20) || !(dt > 0 && dt < .6)) { shown = room; snapped = true }
+      else shown += dt * (1 + Math.max(-.5, Math.min(.5, (room - shown - dt) * .5)))
+    }
     if (!inReach) {
+      for (const animal of tumblers) animal.eased = false
       if (!frozen) for (const one of guarded) hideShield(one.shield)
       return
     }
@@ -281,12 +290,6 @@ export function createAresFauna(ctx: WorldFaunaContext): AresFaunaHandle {
         top.updateMatrix()
         top.updateMatrixWorld(true)
       }
-    }
-    let snapped = false
-    if (!frozen) {
-      const room = dayNow()
-      if (!initialized || !(Math.abs(room - shown) < 20) || !(dt > 0 && dt < .6)) { shown = room; snapped = true }
-      else shown += dt * (1 + Math.max(-.5, Math.min(.5, (room - shown - dt) * .5)))
     }
     const hour = hourWhere(site.x, wrapSize, shown)
     // Offline, in the lab and in tests there is nobody but the camera.
