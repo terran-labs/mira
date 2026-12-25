@@ -77,12 +77,13 @@ describe('the lobby a plain ?meet= link opens', () => {
     }
   })
 
-  it('waits for the finger that ended the opening to lift', () => {
+  it('waits for the finger that ended the opening to lift, and opens right after chrome once banner-ready (#1273)', () => {
     vi.stubGlobal('document', { documentElement: { dataset: { boot: 'done' } } })
     const ready = Object.getOwnPropertyDescriptor(Galaxy.prototype, 'awaitsChoice')!.get!
-    const still = { controllable: true, opening: null, returnTo: null, drag: null, pointers: new Map() }
+    const still = { controllable: true, opening: null, openingBannerReady: false, returnTo: null, drag: null, pointers: new Map() }
     expect(ready.call(still)).toBe(true)
-    for (const busy of [{ opening: { start: 0 } }, { drag: { id: 1 } }, { pointers: new Map([[1, {}]]) }, { returnTo: {} }, { controllable: false }]) {
+    expect(ready.call({ ...still, opening: { start: 0 }, openingBannerReady: true })).toBe(true)
+    for (const busy of [{ opening: { start: 0 } }, { opening: { start: 0 }, openingBannerReady: false }, { drag: { id: 1 } }, { pointers: new Map([[1, {}]]) }, { returnTo: {} }, { controllable: false }]) {
       expect(ready.call({ ...still, ...busy }), Object.keys(busy)[0]).toBe(false)
     }
   })

@@ -3254,7 +3254,7 @@ export class Galaxy {
    * during a flight, the opening or another return: those write the view themselves.
    */
   private easeTo(to: { yaw: number; pitch: number; distance: number }): void {
-    if (this.chosen >= 0 || this.flight || this.opening !== null || (this.returnTo && !this.returnTo.framing)) return
+    if (this.chosen >= 0 || this.flight || (this.opening !== null && !this.openingBannerReady) || (this.returnTo && !this.returnTo.framing)) return
     // The tap that selected a world is still down: an ease begun now would end at once (stepReturn
     // yields to a held pointer). Start it when the pointer lifts; a drag from that press wins instead.
     if (!this.reduced?.matches && (this.drag || this.pointers.size > 0)) { this.pendingEase = to; this.wake = 2; return }
@@ -3341,6 +3341,7 @@ export class Galaxy {
   }
   restoreOverviewPose(pose: OverviewPose): void {
     this.opening = null
+    this.openingBannerReady = false
     this.chrome(null)
     this.returnTo = null
     this.returning = null
@@ -3641,7 +3642,7 @@ export class Galaxy {
         // skip immediately. Pointer picking still needs a drawn frame.
         if (this.opening.start === null && !(event instanceof KeyboardEvent && event.key === 'Enter')) return
         if (event instanceof PointerEvent) this.skipped = { pointer: event.pointerId, screen: this.screen, sun: this.sunScreen }
-        clearOpeningCue(); this.opening = null; this.chrome(null); this.wake = 2
+        clearOpeningCue(); this.opening = null; this.openingBannerReady = false; this.chrome(null); this.wake = 2
       }, { capture: true, passive: true, signal })
       canvas.addEventListener('webglcontextlost', event => {
         if (this.canvas !== canvas || this.gl !== gl) return
@@ -3764,7 +3765,7 @@ export class Galaxy {
     this.glass?.dispose(); this.glass = undefined
     this.twinRenderer?.dispose(); this.twinRenderer = undefined
     this.clearTwinLayout()
-    this.markStart = null; this.markRig.pose = null; this.leaving = null
+    this.markStart = null; this.markRig.pose = null; this.leaving = null; this.openingBannerReady = false
     clearTimeout(this.chromeTimer); this.chromeTimer = undefined
     // An opening cut short here must not leave the lobby's controls held back.
     if (this.opening) { clearOpeningCue(); this.opening = null; this.chrome(null) }
@@ -4305,7 +4306,7 @@ export class Galaxy {
     const bannerTop = this.options.bannerTop?.()
     const landscapeSky = this.options.landscapeSky?.()
     const compactLandscape = landscapeSky !== undefined
-    const landscapeOverview = compactLandscape && !behindVeil && !this.opening && !this.editing &&
+    const landscapeOverview = compactLandscape && !behindVeil && (!this.opening || this.openingBannerReady) && !this.editing &&
       this.chosen < 0 && !this.flight && !this.diving
     const lensGoal = landscapeOverview ? 1 : 0
     const frameOmega = c2Omega(cameraEaseTime.value)
@@ -4332,7 +4333,7 @@ export class Galaxy {
       ? shortLandscapeOrbitView({ yaw: this.yaw, pitch: this.pitch, reach: this.reach, target: this.target }, this.landscapeLens)
       : liveView
     const fitBottom = compactLandscape ? this.hostHeight - 16 : bannerTop
-    const fitOverview = !behindVeil && !this.opening && !this.editing && this.chosen < 0 && !this.flight && !this.diving
+    const fitOverview = !behindVeil && (!this.opening || this.openingBannerReady) && !this.editing && this.chosen < 0 && !this.flight && !this.diving
     const fitBanner = fitOverview && fitBottom !== undefined && (compactLandscape || this.hostWidth <= 650 && this.hostHeight > this.hostWidth)
     // The rail hides the notice. Keep its sky reservation through both states.
     const fitTop = landscapeSky?.top ?? usableTop
@@ -4463,9 +4464,9 @@ export class Galaxy {
     const horizontalCompression = orbitTransform.horizontal, orbitAxisX = orbitTransform.axisX, orbitAxis = orbitTransform.axis
     // The continuous opening (opening.ts): held at the point of light while loading, then by the clock.
     // The lowest graphics level holds the lobby still, as reduced motion does: no opening there.
-    if (still && this.opening && this.openingAt === null) { this.opening = null; this.chrome(null) }
+    if (still && this.opening && this.openingAt === null) { this.opening = null; this.openingBannerReady = false; this.chrome(null) }
     // The planet glow: none while the opening plays or behind a panel; the chosen world keeps its own.
-    const lobby = this.opening === null && this.backdrop >= 1 && hoverGlowIntensity.value > 0
+    const lobby = (this.opening === null || this.openingBannerReady) && this.backdrop >= 1 && hoverGlowIntensity.value > 0
     const selected = this.selectedBiome
     const glowChanging = this.glow.step(lobby ? glowTarget({
       pressed: selected, hovered: this.pointed, focused: this.focusId,
@@ -4541,7 +4542,7 @@ export class Galaxy {
     const avoid = false
     const captureSeek = this.clockHold && this.overviewClock !== time
     this.overviewClock = time
-    const dock = this.hostWidth > 650 && this.controllable && !behindVeil && !this.opening && !this.editing
+    const dock = this.hostWidth > 650 && this.controllable && !behindVeil && (!this.opening || this.openingBannerReady) && !this.editing
       ? this.options.overviewDock?.() : undefined
     if (avoid || dock || this.overviewOffsets.active) {
       const wordmark = this.markShown > 0 ? this.wordmarkScreenBox() : null
@@ -4920,10 +4921,12 @@ export class Galaxy {
   private returning: number | null = null
   /** The continuous opening, while it plays: started when loading ends (null until then). */
   private opening: { start: number | null; mode: OpeningMode } | null = null
+  /** True once the active opening reaches BANNER_FROM (right after chrome) so a banner can open while planets finish slowing (#1273). */
+  private openingBannerReady = false
   /** For screenshots only: holds the opening at this many seconds in. */
   openingAt: number | null = null
   /** Plays the opening again now (for screenshots and checks). */
-  replayOpening(mode: number): void { if (mode > 0 && !this.reduced.matches) { clearOpeningCue(); this.opening = { start: performance.now(), mode: mode as OpeningMode }; this.wake = 2 } }
+  replayOpening(mode: number): void { if (mode > 0 && !this.reduced.matches) { clearOpeningCue(); this.opening = { start: performance.now(), mode: mode as OpeningMode }; this.openingBannerReady = false; this.wake = 2 } }
   /**
    * Holds the lobby's own controls (the hint, the links, the preview menu) while the opening
    * plays and fades them in as it settles: index.html's html[data-opening] rules. A skip
@@ -4939,6 +4942,7 @@ export class Galaxy {
   private stepOpening(places: readonly { orbit: number }[]): OpeningState {
     const o = this.opening
     if (!o) {
+      this.openingBannerReady = false
       if (openingCue.firstFrame && !veiled()) clearOpeningCue()
       return SETTLED
     }
@@ -4952,12 +4956,14 @@ export class Galaxy {
     const state = openingState(at, o.mode, places.length)
     if (state.done) {
       this.opening = null
+      this.openingBannerReady = false
       // The lobby's idle time (the resting tilt's delay) counts from here, not from the load.
       this.handled = performance.now()
       // Let the controls' fade in finish, then drop the attribute.
       this.chromeTimer = setTimeout(() => this.chrome(null), 600)
       return SETTLED
     }
+    this.openingBannerReady = state.banner
     if (state.chrome > 0) { if (document.documentElement.dataset.opening !== 'settling') this.chrome('settling') }
     else this.chrome('playing')
     return state
@@ -5426,7 +5432,7 @@ export class Galaxy {
     if (!this.gl) { this.options.onArrive(id); return }
     this.chosen = index; this.arriving = 0; this.arrived = false; this.settleTilt()
     // The name goes the way it came, from this instant: see leavingMark.
-    clearOpeningCue(); this.leaving ??= this.present.now; this.returning = null; this.opening = null; this.chrome(null)
+    clearOpeningCue(); this.leaving ??= this.present.now; this.returning = null; this.opening = null; this.openingBannerReady = false; this.chrome(null)
     // Settle on the lit side, a quarter turn off the sun, on whichever side the view is now.
     const at = this.places()[index].position, sun = Math.atan2(-at[0], -at[2])
     const settle = approach(sun, this.spin(index, at), this.yaw); this.facing = settle.facing; this.facingSide = settle.side
@@ -5438,10 +5444,10 @@ export class Galaxy {
   private focusIndex = -1
   /** The view controls are active only on the unobstructed galaxy. */
   private get controllable(): boolean { return this.active && this.backdrop === 1 && !this.flight && this.chosen < 0 }
-  /** The lobby stands complete, in view and still: its opening is over and it waits for the visitor to choose. */
+  /** The lobby is ready for choice or an automatic link card: opening is over or past chrome (#1273). */
   get awaitsChoice(): boolean {
     // A press ends the opening on its way down: until it lifts, the visitor is choosing.
-    return this.controllable && this.opening === null && !this.returnTo && !this.drag && !this.pointers.size && !veiled()
+    return this.controllable && (this.opening === null || this.openingBannerReady) && !this.returnTo && !this.drag && !this.pointers.size && !veiled()
   }
   private orbit(x: number, y: number, zoom: number): void { this.overviewInput = this.handled = performance.now(); this.cancelFollowSearch(); this.selectionManual = true
     // Keys and sticks move the aim; the view eases after it as it does after a finger.
