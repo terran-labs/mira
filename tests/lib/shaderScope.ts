@@ -76,6 +76,12 @@ export function buildStages(mesh: T.Mesh, Builder: typeof T.WGSLNodeBuilder | ty
   } finally { scene.remove(top) }
 }
 
+/** Shader source with three's running object ids, which differ between any two builds, numbered by first use, so that two builds can be compared. */
+export function steadyNames(source: string): string {
+  const seen = new Map<string, string>()
+  return source.replace(/\b([A-Za-z]\w*?_)(\d+)\b/g, (whole, stem) => { if (!seen.has(whole)) seen.set(whole, `${stem}#${seen.size}`); return seen.get(whole)! })
+}
+
 /** Strip WGSL `//` line comments and nested `/* ... *\/` block comments cleanly. */
 export function stripWgslComments(src: string): string {
   let out = '', i = 0, depth = 0
