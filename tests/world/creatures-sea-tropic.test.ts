@@ -34,7 +34,7 @@ function worldFor(planet: string, seed: number) {
   return { data: sharedTerrain(seed, currentTerrainSettings()), sea: { sea: seaLevel(), seaKind: worldSeaKind.value, frozen: seaFrozen() } }
 }
 afterEach(() => {
-  setWorldVehicles([])
+  setWorldVehicles(() => [])
   setDayClock(() => Date.now() / 1000)
   applyPlanet('volcanic', 1)
   snapSeaLevel()
