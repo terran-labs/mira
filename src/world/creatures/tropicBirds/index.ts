@@ -6,6 +6,7 @@ import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
 import { markStaticCurveTree } from '../../curve'
 import { worldPeople, worldVehicles } from '../../people'
+import { seaLevel } from '../../seaLevel'
 import { dayNow } from '../../sky/dayCycle'
 import { seaFrozen } from '../../terrain/seaIce'
 import { worldSeaKind } from '../../terrain/settings'
@@ -23,11 +24,16 @@ function create(ctx: WorldFaunaContext) {
   const { scene, camera } = game, { size } = data
   const mobile = resolvedQualityProfile() === 'mobile'
   let disposed = false
-  let sea = NaN, shore: Shore | undefined
+  // Build the first plant map and beach under the loading cover. Keep them
+  // through a glide, but never show a bird on a beach still under water.
+  let sea = worldLavaAltitude.value
+  let shore = findShore(ctx, sea)
   function plan() {
     if (disposed || worldSeaKind.value !== 1 || seaFrozen()) return
-    if (sea !== worldLavaAltitude.value) {
-      sea = worldLavaAltitude.value
+    const target = worldLavaAltitude.value
+    if (seaLevel() !== target) return
+    if (sea !== target) {
+      sea = target
       shore = findShore(ctx, sea)
     }
     return shore

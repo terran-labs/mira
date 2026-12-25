@@ -12,7 +12,7 @@ import { beside, notices } from '../../src/world/creatures/tropicBirds/motion'
 import { circuit, findShore } from '../../src/world/creatures/tropicBirds/shore'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { applyPlanet } from '../../src/world/planets'
-import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
+import { seaLevel, setSeaClock, snapSeaLevel } from '../../src/world/seaLevel'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { sunWhere } from '../../src/world/sky/sunWhere'
 import { fernSites } from '../../src/world/terrain/ArchipelagoFerns'
@@ -92,7 +92,11 @@ it('finds each bird before drawing, even across the seam, and holds the flying b
   const game = { camera: new PerspectiveCamera(70, 1), scene: new Scene(), isPaused: false }
   const sources = wildlifeSourceCount(), startSea = worldLavaAltitude.value
   // Simulate an island whose only clearing is at the original waterline.
-  const clear = (x: number, z: number, r: number) => worldLavaAltitude.value === startSea && ctx.clear(x, z, r)
+  let probes = 0
+  const clear = (x: number, z: number, r: number) => {
+    probes++
+    return worldLavaAltitude.value === startSea && ctx.clear(x, z, r)
+  }
   const birds = TROPIC_SHORE_BIRDS.create({ ...ctx, clear, game } as unknown as WorldFaunaContext)
   function list() {
     const entries: { id: string; x: number; z: number; range: number }[] = []
@@ -134,17 +138,36 @@ it('finds each bird before drawing, even across the seam, and holds the flying b
     expect(list()).toEqual(live)
     expect(birds.roots.map(r => r.position)).toEqual(drawn)
 
-    params.set(worldLavaAltitude.def.id, startSea + 5)
-    birds.update(4)
+    // Slider steps must not search the island on every client while the sea moves.
+    let glide = 0
+    setSeaClock(() => glide)
+    const original = probes
+    for (const rise of [2, 5]) {
+      params.set(worldLavaAltitude.def.id, startSea + rise)
+      glide += .2
+      birds.update(4 + glide)
+      expect(list()).toEqual([])
+      expect(birds.whereabouts('booby', now)).toBeUndefined()
+      expect(birds.roots.some(r => r.visible)).toBe(false)
+      expect(probes).toBe(original)
+    }
+    snapSeaLevel()
+    birds.update(4.5)
+    expect(probes).toBeGreaterThan(original)
+    const flooded = probes
     expect(list()).toEqual([])
     expect(birds.roots.some(r => r.visible)).toBe(false)
     expect(birds.whereabouts('booby', now)).toBeUndefined()
+    expect(probes).toBe(flooded)
     params.set(worldLavaAltitude.def.id, startSea)
+    snapSeaLevel()
     birds.update(5)
     expect(list()).toEqual(live)
     expect(first.visible).toBe(true)
   } finally {
     params.set(worldLavaAltitude.def.id, startSea)
+    snapSeaLevel()
+    setSeaClock()
     birds.dispose()
     updateCurve(new Vector3(), size)
   }
