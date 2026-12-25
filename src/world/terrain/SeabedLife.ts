@@ -51,7 +51,7 @@ import { sierraBasinFrame } from './glacialBasinFrame'
 import { lavaSurfaceAt } from './lava'
 import { alpineIceLine } from './alpineIce'
 import { springCavePoolSurfaceAt } from './springCaveLayout'
-import { inlandBodyClaims, waterBodiesForData } from '../water/waterProperties'
+import { hasMildOcean, inlandBodyClaims, waterBodiesForData } from '../water/waterProperties'
 import { buildSunkenLayout } from './sunkenStructures'
 import { nearCavern } from './caves/cavernLayout'
 import { hasMarineEcosystem, isFreshwaterWorld } from './worldTraits'
@@ -1052,8 +1052,8 @@ export function buildSeabedLifeLayout(
         })
       }
     }
-  } else {
-    // Marine worlds: prioritize shallow-to-mid coastal lagoons (depth 2.4..14 m), then fill out to 26 m.
+  } else if (hasMildOcean(data, sea)) {
+    // Warm and temperate seas: prioritize coastal lagoons (depth 2.4..14 m), then fill out to 26 m.
     const shoals: { x: number; y: number; z: number; depth: number; r: number }[] = []
     const minDistSq = 85 * 85
     for (const [dMin, dMax] of [[2.4, 14], [14, 26]] as const) {
