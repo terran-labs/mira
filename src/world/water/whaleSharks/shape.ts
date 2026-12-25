@@ -14,27 +14,39 @@
  * Each vertex carries `sharkSurf` (along 0 nose..1 tail fork, around 0..1 from the top round
  * the right side, part, span):
  *   part 0 body, 1 fin, 2 tail; span is how far out along a fin (0 at its root, 1 at its tip).
- * The vertex shader bends the body along `along`; the fragment shader paints the spots on
- * (along, around) and lights them as the glow.
+ * Negative span gives the depth of the mouth and gill creases. Skinning moves the vertices
+ * and normals together. The spot pattern stays in the bind frame.
  */
 import * as THREE from 'three/webgpu'
+import { weightShark } from './rig'
 
 export interface SharkLod {
   /** Rings along the body and segments round it. */
-  rings: number
+  rings: readonly number[]
   segments: number
-  /** Segments along a fin and across it; 0 draws no fins (the far shape keeps only the tail). */
+  /** Segments along a fin and across it; 0 keeps the outline alone. */
   finAlong: number
   finAcross: number
 }
 
+// Tight loops turn the lips inward. Between the cheek and the shoulder,
+// alternate ridges and troughs follow the five gill slits.
+const NEAR = [
+  0, .0018, .004, .008, .014, .022, .032, .045, .057, .068, .078, .088, .101, .118, .137, .157,
+  .165, .173, .181, .189, .197, .205, .213, .221, .229, .237, .245, .255, .27, .286, .301,
+  .32, .34, .362, .385, .409, .432, .46, .487, .514, .54, .567, .596, .626, .657, .687,
+  .716, .745, .773, .8, .824, .848, .869, .891, .913, .935, .954, .972, .985, .995, 1,
+]
+const MIDDLE = [0, .014, .045, .085, .14, .204, .27, .36, .46, .55, .65, .74, .82, .89, .946, 1]
+const FAR = [0, .055, .265, .54, .828, 1]
+
 /** Discrete levels of detail: near, mid, far. Triangle counts are held by a test. */
 export const SHARK_LODS: readonly SharkLod[] = [
-  { rings: 36, segments: 22, finAlong: 8, finAcross: 5 },
-  { rings: 16, segments: 12, finAlong: 4, finAcross: 2 },
-  { rings: 7, segments: 6, finAlong: 0, finAcross: 0 },
+  { rings: NEAR, segments: 32, finAlong: 10, finAcross: 8 },
+  { rings: MIDDLE, segments: 12, finAlong: 4, finAcross: 2 },
+  { rings: FAR, segments: 6, finAlong: 0, finAcross: 0 },
 ]
-export const SHARK_LOD_TRIANGLE_BUDGET = [2600, 700, 140] as const
+export const SHARK_LOD_TRIANGLE_BUDGET = [6000, 576, 92] as const
 
 /** Body half-width and half-height (fractions of length) at `a` along it, 0 nose to 1 tail fork. */
 export function bodySection(a: number, build = 0): { w: number; h: number; lift: number } {
@@ -99,11 +111,10 @@ const chordAt = (j: number, n: number): number => 0.5 - 0.5 * Math.cos(Math.PI *
 function addBody(b: Builder, lod: SharkLod, build: number): void {
   const { rings, segments } = lod
   const base = b.pos.length / 3
-  // Rings spaced closer at the nose and tail where the shape turns fastest.
-  for (let i = 0; i <= rings; i++) {
-    const t = i / rings
-    const a = 0.5 - 0.5 * Math.cos(Math.PI * t)
-    const s = bodySection(a, build)
+  for (const a of rings) {
+    // End in a wide oval rim, not a pole. Pull the mouth corners back.
+    const muzzle = 1 - smooth01(a / .066)
+    const s = bodySection(a + .014 * muzzle, build)
     for (let j = 0; j <= segments; j++) {
       const around = j / segments
       const th = around * Math.PI * 2
@@ -115,21 +126,38 @@ function addBody(b: Builder, lod: SharkLod, build: number): void {
       const flatHead = build === 2 ? 0.36 : build === 1 ? 0.2 : 0.25
       const flat = 1 - flatHead * (1 - smooth01(a / (build === 2 ? 0.24 : 0.2))) * Math.abs(sy)
       let y = sy * s.h * ridge * flat + s.lift
-      const x = sx * s.w * ridge
-      // The wide terminal mouth: a shallow crease across the lower front.
-      if (a < 0.06 && sy < 0) y += 0.006 * (1 - a / 0.06) * Math.exp(-(((sy + 0.35) / 0.18) ** 2))
-      b.pos.push(x, y, 0.5 - a)
-      b.surf.push(a, around, 0, 0)
+      y = y * (1 - .86 * Math.exp(-a / .006)) - .005 * muzzle
+      const gill = a < .165 || a > .245 ? 0 : Math.sin((a - .165) * Math.PI / .016) ** 2
+        * smooth01((.77 - Math.abs(sy)) / .53)
+      const x = sx * (s.w * ridge - .0036 * gill)
+      const sweep = .018 * muzzle * sx * sx + .008 * sy * sy * bump(a, .205, .055)
+      b.pos.push(x, y, .5 - a - sweep)
+      b.surf.push(a, around, 0, -.55 * gill)
     }
   }
-  for (let i = 0; i < rings; i++) {
+  for (let i = 0; i < rings.length - 1; i++) {
     for (let j = 0; j < segments; j++) {
       const p = base + i * (segments + 1) + j
       const q = p + segments + 1
       b.idx.push(p, q, p + 1, p + 1, q, q + 1)
     }
   }
-  // Weld the seam (around 0 and 1) for smooth normals: the normals pass averages duplicates below.
+  // Roll the lip back into the mouth. A dark hollow remains between
+  // the two edges when the jaw drops, even on the smallest shape.
+  let rim = base
+  if (lod.rings === NEAR) {
+    rim = b.pos.length / 3
+    for (let j = 0; j <= segments; j++) {
+      const p = (base + j) * 3
+      b.pos.push(b.pos[p] * .89, b.pos[p + 1], b.pos[p + 2] - .012)
+      b.surf.push(.012, j / segments, 0, -1)
+      if (j < segments) b.idx.push(rim + j, base + j, base + j + 1, rim + j, base + j + 1, rim + j + 1)
+    }
+  }
+  const palate = b.pos.length / 3
+  b.pos.push(0, -.004, .432)
+  b.surf.push(.068, .5, 0, -1)
+  for (let j = 0; j < segments; j++) b.idx.push(palate, rim + j, rim + j + 1)
 }
 
 /**
@@ -142,8 +170,20 @@ function addFin(
   span: number, sweep: number, thick: number, part: number, build: number, curve = 0,
 ): void {
   const nA = lod.finAlong, nC = lod.finAcross
-  if (!nA) return
   const base = b.pos.length / 3
+  if (!nA) {
+    // Three triangles keep both roots, the swept leading edge and
+    // the full span, including on the small rear fins.
+    for (const [u, v] of [[0, 0], [.55, 0], [1, .5], [.55, 1], [0, 1]]) {
+      const a = rootA0 + (rootA1 - rootA0) * (.5 + (v - .5) * (1 - .82 * u)) + sweep * u * u
+      const s = bodySection(a, build), th = rootAround * Math.PI * 2
+      b.pos.push(-Math.sin(th) * s.w * .92 + dir[0] * span * u,
+        Math.cos(th) * s.h * .92 + s.lift + dir[1] * span * u + curve * u * u, .5 - a)
+      b.surf.push(a, rootAround, part, u)
+    }
+    b.idx.push(base, base + 1, base + 4, base + 4, base + 1, base + 3, base + 1, base + 2, base + 3)
+    return
+  }
   // Two faces sharing the edge: offset each side by the section thickness.
   for (const face of [1, -1]) {
     for (let i = 0; i <= nA; i++) {
@@ -259,6 +299,7 @@ export function buildSharkGeometry(lodIndex: number, build = 0): THREE.BufferGeo
   geo.setAttribute('position', new THREE.Float32BufferAttribute(b.pos, 3))
   geo.setAttribute('sharkSurf', new THREE.Float32BufferAttribute(b.surf, 4))
   geo.setIndex(b.idx)
+  weightShark(geo)
   weldNormals(geo)
   geo.computeBoundingSphere()
   return geo

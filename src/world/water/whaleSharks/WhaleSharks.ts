@@ -38,9 +38,11 @@ import { bodySplash } from '../splash'
 import { WhaleSharkBodies, whaleSharkOf } from './bodies'
 import { emptyPlan, safeAt, type WhaleSharkPlan } from './plan'
 import {
-  WhaleSharkClock, activeCurious, anchorOf, bodyPointOf, curiousPick, familyPositions, newPose, whaleSharkPose,
+  WhaleSharkClock, activeCurious, anchorOf, bodyPointOf, curiousPick, cycleTime, familyPositions, newPose, whaleSharkPose,
   type WhaleSharkInterest, type WhaleSharkPose,
 } from './pose'
+import { InstanceSkin } from '../../creatures/instanceSkin'
+import { SharkRig } from './rig'
 import { SHARK_LODS, buildSharkGeometry } from './shape'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -48,8 +50,10 @@ type N = any
 
 /** Spray mass of a 14 m shark, in the spray's own units (a buggy is 30): the spray caps what it throws. */
 const SPRAY_MASS = 400
-/** Most sharks drawn in any one level of detail. */
-const CAPACITY = 64
+/** The plan caps families at twelve, each with up to four adults and three young.
+ * All can descend into the middle batch together as the camera pulls back. */
+const CAPACITY = 12 * 7
+const NEAREST = 3
 /** Opaque bodies draw in the ordinary opaque pass; the bubbles sort against the water. */
 const BUBBLE_RENDER_ORDER = 2
 const BUBBLES_PER_RING = 18
@@ -105,12 +109,31 @@ interface Drawn {
   dist: number
 }
 
+interface Visible extends Drawn {
+  pose: WhaleSharkPose
+  ahead: number
+  feed: number
+}
+
+interface Instances {
+  at: THREE.InstancedBufferAttribute
+  movement: THREE.InstancedInterleavedBuffer
+}
+
 export class WhaleSharks {
   readonly meshes: THREE.Mesh[] = []
   readonly bubbles: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.MeshBasicNodeMaterial>
   readonly clock = new WhaleSharkClock()
   private readonly lods: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.MeshStandardNodeMaterial>[] = []
-  private readonly buf: { at: Float32Array; pose: Float32Array; swim: Float32Array; glow: Float32Array }[] = []
+  private readonly buf: Instances[] = []
+  private readonly rig = new SharkRig()
+  private readonly skin = new InstanceSkin(this.rig.root, this.rig.bones, CAPACITY)
+  private readonly angles = new THREE.Euler(0, 0, 0, 'YXZ')
+  private readonly frame = new THREE.Matrix4()
+  private readonly size = new THREE.Vector3()
+  private readonly pool: Visible[] = Array.from({ length: CAPACITY }, () =>
+    ({ fi: 0, mi: 0, dist: 0, ahead: 0, feed: 0, pose: newPose() }))
+  private readonly visible: Visible[] = []
   private readonly bubbleBuf: Float32Array
   private readonly bodies: WhaleSharkBodies | null
   private readonly pose = newPose()
@@ -134,10 +157,14 @@ export class WhaleSharks {
   constructor(private readonly scene: THREE.Scene, private readonly hooks: WhaleSharkHooks, world: RAPIER.World | null) {
     const material = this.material()
     for (let l = 0; l < SHARK_LODS.length; l++) {
-      const at = new Float32Array(CAPACITY * 4), pose = new Float32Array(CAPACITY * 4)
-      const swim = new Float32Array(CAPACITY * 4), glow = new Float32Array(CAPACITY * 4)
-      this.buf.push({ at, pose, swim, glow })
-      const mesh = batch(buildSharkGeometry(l, this.build), { at, pose, swim, glow }, material, `whale-sharks-lod${l}`)
+      // Five geometry buffers and two instance buffers. Pose and glow share
+      // a stride so the skin fits the eight vertex buffers available on phones.
+      const at = new THREE.InstancedBufferAttribute(new Float32Array(CAPACITY * 4), 4).setUsage(THREE.StreamDrawUsage)
+      const movement = new THREE.InstancedInterleavedBuffer(new Float32Array(CAPACITY * 8), 8, 1)
+      movement.setUsage(THREE.StreamDrawUsage)
+      this.buf.push({ at, movement })
+      const mesh = batch(buildSharkGeometry(l, this.build), { at, movement }, material, `whale-sharks-lod${l}`)
+      this.skin.attach(mesh)
       this.lods.push(mesh)
       this.meshes.push(mesh)
       scene.add(mesh)
@@ -155,11 +182,9 @@ export class WhaleSharks {
     mat.name = 'whale-sharks'
     mat.userData.leanFog = 'underwater'
     const at: N = attribute('sharkAt', 'vec4') // x y z length
-    const pose: N = attribute('sharkPose', 'vec4') // yaw pitch bank tail
-    const swim: N = attribute('sharkSwim', 'vec4') // speed 0..1, turn, gaze, spot seed 0..1
-    const glow: N = attribute('sharkGlow', 'vec4') // glow seed 0..1, hook flare, stroke size, activity 0..1.5
+    const pose: N = attribute('sharkPose', 'vec4') // yaw pitch bank and global palette row
+    const glow: N = attribute('sharkGlow', 'vec4') // spot and glow seeds, hook flare, activity
     const surf: N = attribute('sharkSurf', 'vec4') // along, around, part, span
-    const a: N = surf.x
     // Body frame, the same as pose.ts anchorOf and bodies.ts rotationOf.
     const cy = cos(pose.x), sy = sin(pose.x), cp = cos(pose.y), sp = sin(pose.y), cb = cos(pose.z), sb = sin(pose.z)
     const fwd: N = vec3(sy.mul(cp), sp, cy.mul(cp)).toVar()
@@ -167,29 +192,15 @@ export class WhaleSharks {
     const u0: N = vec3(sy.negate().mul(sp), cp, cy.negate().mul(sp))
     const xb: N = x0.mul(cb).add(u0.mul(sb)).toVar()
     const ub: N = u0.mul(cb).sub(x0.mul(sb)).toVar()
-    // The swimming wave: a slow beat travelling head to tail, growing toward the tail, larger
-    // the faster the shark swims; the body curves into a turn; the head turns toward a gaze.
-    const envelope = smoothstep(0.22, 1.0, a).mul(smoothstep(0.22, 1.0, a))
-    // Its own stroke size (glow.z), wider the faster it swims.
-    const stroke = float(0.05).add(swim.x.mul(0.035)).mul(glow.z)
-    const wave = sin(pose.w.sub(a.mul(5.0))).mul(envelope).mul(stroke)
-    const curve = swim.y.mul(0.6).mul(a.sub(0.3).mul(a.sub(0.3))).mul(smoothstep(0.3, 0.6, a).add(0.2))
-    const gaze = swim.z.mul(0.09).mul(smoothstep(0.26, 0.0, a))
-    // Pectorals lift and settle slowly; fins trail the wave a little.
-    const finPart = smoothstep(0.5, 1.5, surf.z).mul(float(1).sub(smoothstep(1.5, 2.5, surf.z)))
-    const finLift = sin(pose.w.mul(0.5).add(1.3)).mul(0.012).mul(surf.w).mul(finPart)
-    const lx = positionLocal.x.add(wave).add(curve).add(gaze)
-    const ly = positionLocal.y.add(finLift)
-    const lz = positionLocal.z
-    const len: N = at.w
-    mat.positionNode = vec3(at.x, at.y, at.z).add(xb.mul(lx.mul(len))).add(ub.mul(ly.mul(len))).add(fwd.mul(lz.mul(len)))
-    const n: N = attribute('normal', 'vec3')
+    const { position: p, normal: n } = this.skin.nodes(pose.w)
+    const local = xb.mul(p.x).add(ub.mul(p.y)).add(fwd.mul(p.z))
+    mat.positionNode = at.xyz.add(local.mul(at.w))
     mat.normalNode = normalize(cameraViewMatrix.mul(vec4(xb.mul(n.x).add(ub.mul(n.y)).add(fwd.mul(n.z)), 0)).xyz.toVarying('vSharkNormal'))
 
     // Fragment: countershading, the spot pattern, and the spots as the glow.
     const sv: N = surf.toVarying('vSharkSurf')
     // Spot seed, glow seed, hook flare, and young (from length: the young are under 9 m).
-    const seeds: N = vec4(swim.w, glow.x, glow.y, smoothstep(10, 8, at.w)).toVarying('vSharkSeeds')
+    const seeds: N = vec4(glow.x, glow.y, glow.z, smoothstep(10, 8, at.w)).toVarying('vSharkSeeds')
     const activity: N = glow.w.toVarying('vSharkActivity')
     const along: N = sv.x, around: N = sv.y
     const top: N = cos(around.mul(Math.PI * 2)) // 1 on the back, -1 on the belly
@@ -217,7 +228,8 @@ export class WhaleSharks {
     const skin: N = smoothstep(-0.5, -0.1, top).mul(float(1).sub(finTop.mul(0.4)))
     // Fins carry fainter spots and no bars.
     const mark: N = max(spot.mul(mix(float(1), float(0.45), finTop.max(smoothstep(0.5, 1.0, sv.z)))), bar.mul(0.55)).mul(skin)
-    mat.colorNode = mix(base, vec3(0.86, 0.9, 0.93), mark.mul(0.85))
+    const crease = max(0, sv.w.negate())
+    mat.colorNode = mix(mix(base, vec3(0.86, 0.9, 0.93), mark.mul(0.85)), vec3(.014, .019, .03), crease)
     // Glow: a calm rest, an occasional slow swell travelling nose to tail (each animal its own
     // rhythm, #188), a single ripple outward from a hook. Brighter at night.
     // The light lives: a slow breathing swell of its own (#188), a little brighter the busier the
@@ -233,7 +245,7 @@ export class WhaleSharks {
     const ripple = seeds.z.mul(smoothstep(0.6, 1, sin(along.mul(18).sub(time.mul(2.2))).mul(0.5).add(0.5)))
     const youngSoft = mix(float(1), float(0.7), seeds.w)
     const dayDim = mix(float(0.18), float(1), nightVisNode)
-    mat.emissiveNode = this.hueU.mul(mark).mul(level.add(ripple)).mul(this.glowU).mul(nightBloomNode).mul(dayDim).mul(youngSoft).mul(0.9)
+    mat.emissiveNode = this.hueU.mul(mark).mul(float(1).sub(crease)).mul(level.add(ripple)).mul(this.glowU).mul(nightBloomNode).mul(dayDim).mul(youngSoft).mul(0.9)
     applyCurve(mat)
     return mat
   }
@@ -321,22 +333,47 @@ export class WhaleSharks {
    * the glow of planet `look`'s sea. Nothing else is drawn until `update` is called again.
    */
   stage(animals: readonly { x: number; y: number; z: number; length: number; yaw: number; tail: number; speed?: number; activity?: number; spotSeed: number; glowSeed: number }[], look = 3): void {
-    const b = this.buf[0]
     const hue = seaTint(look)
     this.hueU.value.set(hue[0], hue[1], hue[2])
     animals.forEach((a, k) => {
-      b.at.set([a.x, a.y, a.z, a.length], k * 4)
-      b.pose.set([a.yaw, 0, 0, a.tail], k * 4)
-      b.swim.set([a.speed ?? 0.5, 0, 0, unit01(a.spotSeed)], k * 4)
-      b.glow.set([unit01(a.glowSeed), 0, 1, a.activity ?? 0.2], k * 4)
+      this.rig.pose(a.tail, a.speed ?? .5, 1, 0, 0, 0, 0)
+      this.write(0, k, k, 'stage:' + k, a.x, a.y, a.z, a.length, a.yaw, 0, 0,
+        a.spotSeed, a.glowSeed, 0, a.activity ?? .2)
     })
-    for (let l = 0; l < this.lods.length; l++) this.lods[l].geometry.instanceCount = l === 0 ? animals.length : 0
-    const g = this.lods[0].geometry
-    for (const name of ['sharkAt', 'sharkPose', 'sharkSwim', 'sharkGlow']) {
-      const attr = g.getAttribute(name) as THREE.InstancedBufferAttribute
-      attr.clearUpdateRanges(); attr.addUpdateRange(0, animals.length * 4); attr.needsUpdate = true
-    }
+    this.upload([animals.length, 0, 0])
     this.bubbles.geometry.instanceCount = 0
+  }
+
+  /** Each batch has its own instance index k. The palette row is unique
+   * across batches, and the stable ID stays with the shark across a sort. */
+  private write(level: number, k: number, row: number, id: number | string,
+    x: number, y: number, z: number, length: number, yaw: number, pitch: number, bank: number,
+    spots: number, glow: number, flare: number, activity: number): void {
+    const { at, movement } = this.buf[level]
+    at.setXYZW(k, x, y, z, length)
+    const v = movement.array, i = k * movement.stride
+    v[i] = yaw; v[i + 1] = pitch; v[i + 2] = bank; v[i + 3] = row
+    v[i + 4] = unit01(spots); v[i + 5] = unit01(glow); v[i + 6] = flare; v[i + 7] = activity
+    // Also supply the shader's body frame to the laboratory bone overlay.
+    this.frame.makeRotationFromEuler(this.angles.set(-pitch, yaw, bank))
+      .scale(this.size.setScalar(length)).setPosition(x, y, z)
+    this.skin.write(row, id, this.frame)
+  }
+
+  private upload(counts: number[]): void {
+    this.skin.upload()
+    for (let l = 0; l < this.lods.length; l++) {
+      const n = counts[l]
+      this.lods[l].geometry.instanceCount = n
+      if (!n) continue
+      const { at, movement } = this.buf[l]
+      at.clearUpdateRanges()
+      at.addUpdateRange(0, n * at.itemSize)
+      at.needsUpdate = true
+      movement.clearUpdateRanges()
+      movement.addUpdateRange(0, n * movement.stride)
+      movement.needsUpdate = true
+    }
   }
 
   /** The room time physics is at: what the cord's shark anchor is evaluated at. */
@@ -376,49 +413,59 @@ export class WhaleSharks {
     }).sort((p, q) => p.d - q.d || p.fi - q.fi).slice(0, families)
     const counts = [0, 0, 0]
     const people = this.hooks.people()
+    const visible = this.visible
+    visible.length = 0
     for (const { fi } of order) {
       const interest = this.curiousFor(plan, fi, t, dt, people)
       const fam = plan.families[fi]
+      const start = visible.length
+      const tau = cycleTime(plan, fam, t)
+      const leg = fam.legs.find(l => l.mood === 'gathering' && tau >= l.start && tau < l.start + l.duration)
+      const feeding = leg ? THREE.MathUtils.smoothstep(Math.min(tau - leg.start, leg.start + leg.duration - tau), 0, 3) : 0
       for (let mi = 0; mi < fam.members.length; mi++) {
-        const m = fam.members[mi]
-        const p = whaleSharkPose(plan, fi, mi, t, this.pose, interest)
+        const entry = this.pool[visible.length]
+        const p = whaleSharkPose(plan, fi, mi, t, entry.pose, interest)
         const dx = wrapDelta(eye.x, p.x, plan.size), dy = p.y - eye.y, dz = wrapDelta(eye.z, p.z, plan.size)
         const dist = Math.hypot(dx, dy, dz)
         if (dist > far) continue
-        const lod = dist < near ? 0 : dist < mid ? 1 : 2
-        const k = counts[lod]
-        if (k >= CAPACITY) continue
-        counts[lod]++
-        const b = this.buf[lod]
-        // Drawn at the eye's image of the shark, so it shows across the world's seam.
-        b.at.set([eye.x + dx, p.y, eye.z + dz, m.length], k * 4)
-        b.pose.set([p.yaw, p.pitch, p.bank, p.tail], k * 4)
-        // Gaze toward a player close by: drawn only, never steering the body.
-        let gaze = 0
-        if (dist < GAZE_REACH) {
-          const side = Math.sin(p.yaw) * -dz + Math.cos(p.yaw) * dx
-          gaze = Math.max(-1, Math.min(1, -side / Math.max(4, dist))) * (1 - dist / GAZE_REACH)
-        }
-        b.swim.set([Math.min(1, p.speed / Math.max(1, plan.cruise)), Math.max(-1, Math.min(1, p.turn)), gaze, unit01(m.spotSeed)], k * 4)
-        const since = t - (this.hooked.get(`${fi}:${mi}`) ?? -Infinity)
-        const flare = since >= 0 && since < 5 ? Math.sin(Math.PI * since / 5) : 0
-        // How busy it is: speed against cruise, turning, climbing or diving hard, a fresh hook.
-        const activity = Math.min(1.5, 0.35 * Math.min(2, p.speed / Math.max(1, plan.cruise)) + 1.2 * Math.min(1, Math.abs(p.turn)) + Math.min(1, Math.abs(p.vy) / 6) + flare)
-        b.glow.set([unit01(m.glowSeed), flare, m.stroke ?? 1, activity], k * 4)
+        entry.fi = fi
+        entry.mi = mi
+        entry.dist = dist
+        entry.feed = p.mood === 'gathering' ? feeding : 0
+        visible.push(entry)
         this.breachSplash(plan, fi, mi, p, t)
+      }
+      // One look ahead per visible family, without advancing its clock.
+      // Tip the breast fins into the next bend before the body banks.
+      if (visible.length > start) {
+        const next = familyPositions(plan, fi, t + 2, interest)
+        for (let i = start; i < visible.length; i++) {
+          const entry = visible[i], p = entry.pose, q = next[entry.mi]
+          const dx = wrapDelta(p.x, q.x, plan.size), dz = wrapDelta(p.z, q.z, plan.size)
+          const across = dx * Math.cos(p.yaw) - dz * Math.sin(p.yaw)
+          entry.ahead = THREE.MathUtils.clamp(3 * across / Math.max(3, Math.hypot(dx, dz)), -1, 1)
+        }
       }
       this.bubbleRings(plan, fi, t, eye)
     }
-    for (let l = 0; l < this.lods.length; l++) {
-      const g = this.lods[l].geometry
-      g.instanceCount = counts[l]
-      for (const name of ['sharkAt', 'sharkPose', 'sharkSwim', 'sharkGlow']) {
-        const attr = g.getAttribute(name) as THREE.InstancedBufferAttribute
-        attr.clearUpdateRanges()
-        attr.addUpdateRange(0, counts[l] * 4)
-        attr.needsUpdate = true
-      }
+    // The closest members can belong to different families.
+    visible.sort((a, b) => a.dist - b.dist || a.fi - b.fi || a.mi - b.mi)
+    for (let row = 0; row < visible.length; row++) {
+      const { fi, mi, pose: p, dist, ahead, feed } = visible[row]
+      const m = plan.families[fi].members[mi]
+      const level = dist < near && row < NEAREST ? 0 : dist < Math.max(mid, near) ? 1 : 2
+      const dx = wrapDelta(eye.x, p.x, plan.size), dz = wrapDelta(eye.z, p.z, plan.size)
+      const side = Math.cos(p.yaw) * dx - Math.sin(p.yaw) * dz
+      const gaze = THREE.MathUtils.clamp(-side / Math.max(4, dist), -1, 1) * Math.max(0, 1 - dist / GAZE_REACH)
+      const speed = p.speed / Math.max(1, plan.cruise)
+      this.rig.pose(p.tail, Math.min(1, speed), m.stroke, THREE.MathUtils.clamp(p.turn, -1, 1), ahead, gaze, feed)
+      const since = t - (this.hooked.get(`${fi}:${mi}`) ?? -Infinity)
+      const flare = since >= 0 && since < 5 ? Math.sin(Math.PI * since / 5) : 0
+      const activity = Math.min(1.5, .35 * Math.min(2, speed) + 1.2 * Math.min(1, Math.abs(p.turn)) + Math.min(1, Math.abs(p.vy) / 6) + flare)
+      this.write(level, counts[level]++, row, sharkKey(fi, mi), eye.x + dx, p.y, eye.z + dz, m.length,
+        p.yaw, p.pitch, p.bank, m.spotSeed, m.glowSeed, flare, activity)
     }
+    this.upload(counts)
   }
 
   /**
@@ -474,10 +521,7 @@ export class WhaleSharks {
     for (let l = 0; l < this.lods.length; l++) {
       const g = this.lods[l].geometry
       const base = buildSharkGeometry(l, build)
-      g.setAttribute('position', base.getAttribute('position'))
-      g.setAttribute('normal', base.getAttribute('normal'))
-      g.setAttribute('sharkSurf', base.getAttribute('sharkSurf'))
-      g.setIndex(base.getIndex())
+      bindShape(g, base)
     }
   }
 
@@ -594,26 +638,30 @@ export class WhaleSharks {
     }
     this.lods[0]?.material.dispose()
     ;(this.bubbles.material as THREE.Material).dispose()
+    this.skin.dispose()
     this.bodies?.dispose()
   }
 }
 
 const unit01 = (h: number): number => ((h >>> 0) % 100003) / 100003
 
+function bindShape(g: THREE.InstancedBufferGeometry, base: THREE.BufferGeometry) {
+  for (const name of ['position', 'normal', 'sharkSurf', 'skinIndex', 'skinWeight']) {
+    g.setAttribute(name, base.getAttribute(name))
+  }
+  g.setIndex(base.getIndex())
+}
+
 function batch(
   base: THREE.BufferGeometry,
-  b: { at: Float32Array; pose: Float32Array; swim: Float32Array; glow: Float32Array },
+  b: Instances,
   material: THREE.MeshStandardNodeMaterial, name: string,
 ): THREE.Mesh<THREE.InstancedBufferGeometry, THREE.MeshStandardNodeMaterial> {
   const g = new THREE.InstancedBufferGeometry()
-  g.setAttribute('position', base.getAttribute('position'))
-  g.setAttribute('normal', base.getAttribute('normal'))
-  g.setAttribute('sharkSurf', base.getAttribute('sharkSurf'))
-  g.setIndex(base.getIndex())
-  g.setAttribute('sharkAt', new THREE.InstancedBufferAttribute(b.at, 4).setUsage(THREE.StreamDrawUsage))
-  g.setAttribute('sharkPose', new THREE.InstancedBufferAttribute(b.pose, 4).setUsage(THREE.StreamDrawUsage))
-  g.setAttribute('sharkSwim', new THREE.InstancedBufferAttribute(b.swim, 4).setUsage(THREE.StreamDrawUsage))
-  g.setAttribute('sharkGlow', new THREE.InstancedBufferAttribute(b.glow, 4).setUsage(THREE.StreamDrawUsage))
+  bindShape(g, base)
+  g.setAttribute('sharkAt', b.at)
+  g.setAttribute('sharkPose', new THREE.InterleavedBufferAttribute(b.movement, 4, 0))
+  g.setAttribute('sharkGlow', new THREE.InterleavedBufferAttribute(b.movement, 4, 4))
   g.instanceCount = 0
   const mesh = new THREE.Mesh(g, material)
   mesh.name = name
