@@ -116,6 +116,8 @@ async function main(): Promise<void> {
   const linkStart = readLinkStart(query, undefined, reloaded)
   let linkHold: LinkCameraHold | undefined, linkFollows: string | undefined
   const arrivalStart = (others: readonly { x: number; y: number; z: number }[], again = false) => {
+    // Nobody is moved once they can see the world.
+    if (again && game.worldInView) return undefined
     const room = hostControls()
     const start = linkStart[again ? 'again' : 'take']({
       terrain,
