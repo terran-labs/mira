@@ -269,6 +269,28 @@ describe('a link to an animal', () => {
     } finally { fauna?.dispose() }
   }, 60_000)
 
+  // A pod breathes a few seconds in every minute, each time further on: a lens that went with the plan would leave for the next place.
+  it('waits from the shore for one that comes up in the water, with a lens over the water that stays where it comes up', () => {
+    // Open water up to 12.5 m from where it comes up, and ice from there on.
+    const lead: MeetGround = { ...FLAT, heightAt: (_x, z) => z > 12.5 ? .1 : -6, liquidHeightAt: (_x, z) => z > 12.5 ? -Infinity : 0 }
+    const every = 50, blow = (t: number) => Math.ceil((t - T) / every) * every + T
+    const whale = (t: number) => ({ ...hare, tall: 1.8, long: 4.2, keep: 10, x: (blow(t) - T) * 1.5, shows: blow(t) })
+    for (const aspect of [1.6, 390 / 844]) for (const ahead of [5, 30, 49]) {
+      const now = T + every - ahead, met = whale(now + MEET_LATER), start = meetReply('hare', whale, now, lead, aspect), pose = start?.position && start.pose, say = `${aspect.toFixed(1)}, up in ${ahead} s`
+      expect(start?.position, say).toBeDefined()
+      expect(start!.position!.z, `${say}: parked in the water`).toBeGreaterThan(12.5)
+      expect(pose, `${say}: no lens`).toBeDefined()
+      expect(pose!.z, `${say}: the lens is not over the water`).toBeLessThan(12.5)
+      expect(pose!.y, `${say}: the lens is in the water`).toBeGreaterThan(1)
+      expect(start!.position && start!.follow, `${say}: the lens goes with a plan`).toBeUndefined()
+      const { at, up, ahead: before } = meetThrough(pose!, met.x, 0, 0, aspect)
+      expect(before > 0 && at > .2 && at < .8 && up > .2 && up < .7, `${say}: it comes up out of the picture`).toBe(true)
+    }
+    // Anybody else is still met from dry ground only.
+    const dry = meetReply('hare', () => ({ ...hare, tall: 1.8, keep: 10 }), T, lead, 1.6)
+    expect(dry?.position && dry.pose).toBeUndefined()
+  })
+
   it('gives no lens to a start so far off that the hold would let it go at once', () => {
     // Too steep to park on all round the animal, out to past where the hold keeps a lens.
     const start = meetFind(hare, { ...FLAT, upAt: (x, z) => Math.hypot(x, z) < LINK_POSE_FAR + 4 ? .5 : 1 })
