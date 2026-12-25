@@ -63,8 +63,9 @@ export const skyNightAuroraSurge = defineParam({
 /**
  * How busy a Meteor Shower night gets at its height; 1 is an ordinary night. Above 1 the shower's own
  * lanes open as well (skyMath.ts, meteorLaneChance): at 4, about five meteors a minute in view with
- * the camera tipped a little up, against one every two or three minutes on an ordinary night (owner,
- * 24 December 2026, #808). Each one keeps its ordinary faint, fading look (#199).
+ * the camera tipped a little up, against one every two or three minutes on an ordinary night. The
+ * owner asked for busier showers and unchanged other nights (24 December 2026, #808); the rate is our
+ * default. Each one keeps its ordinary faint, fading look (#199).
  */
 export const skyNightMeteorBurst = defineParam({
   id: 'sky.nightMeteorBurst',
