@@ -3763,8 +3763,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         // The world's ground pack laid over the generated ground (#926, pbrLayeredGround.ts), off roads and pads.
         const ground = TERRAIN_PBR_PACKS[biomeLayeredPack].ground
         if (ground.kind === 'layered') {
+          // The bed this point lies in, counted exactly as makeGeologyNodes counts it.
+          const bedHeight = ground.look.bedShift
+            ? p.y.add(terrainMidSlow.z).add(big.mul(BED_WAVE.big)).add(mid.mul(BED_WAVE.mid)).div(geologyRock.x).toVar() : null
           const laid = pbrLayeredGroundSurface(terrainPbrPackNode(biomeLayeredPack), ground.look, {
             p, pN, dpx: pDx, dpy: pDy, normal: surfaceNormal, aboveWater: aboveSea, big, mid, fine,
+            bed: bedHeight?.add(sin(bedHeight.mul(BED_UNEVEN.k).add(BED_UNEVEN.p)).mul(BED_UNEVEN.a)).floor(),
             // Frost and snow lie over the pack as the generated ground painted them.
             natural: natural.mul(terrainPbrPackReady(biomeLayeredPack)).mul(biomeSnow ? float(1).sub(base.snow) : float(1)), wet: shoreWet,
             generated: material.colorNode as GroundNode, rich: rich && !leanMobile,

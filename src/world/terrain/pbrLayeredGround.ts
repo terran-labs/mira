@@ -56,6 +56,8 @@ export interface LayeredGroundInputs {
   big: GroundNode
   mid: GroundNode
   fine: GroundNode
+  /** Number of the rock bed here, a whole number that changes at the generated cliff's bed lines (cliffGeology.ts). */
+  bed?: GroundNode
   /** 1 where the pack may show, 0 on roads and pads and until the pack is resident. */
   natural: GroundNode
   /** Wet shore amount 0..1. */
@@ -84,7 +86,7 @@ const FACES = ['x', 'y', 'z'] as const
 type Face = typeof FACES[number]
 
 export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroundLook, input: LayeredGroundInputs): LayeredGroundResult {
-  const { p, pN, dpx, dpy, normal, aboveWater, big, mid, fine, natural, wet, generated, rich, zones } = input
+  const { p, pN, dpx, dpy, normal, aboveWater, big, mid, fine, bed, natural, wet, generated, rich, zones } = input
   const up = vec3(normal).normalize().toVar()
   const slope = float(1).sub(up.y).toVar()
   const h = float(aboveWater).toVar()
@@ -104,14 +106,19 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
 
   // No visible repeat: a broad tile is drawn from two shifted copies, and the pair in use changes
   // every few metres with the shared fields. Between changes one copy is read, not two.
-  const vary = float(big).mul(4).add(float(mid).mul(3)).toVar()
-  const cell = vary.floor().toVar()
-  const between = vary.fract().toVar()
   const shiftOf = (i: GroundNode) => vec2(sin(i.mul(3).add(1)), sin(i.mul(7).add(2))).mul(0.5)
-  const shiftA = shiftOf(cell).toVar()
-  const shiftB = shiftOf(cell.add(1)).toVar()
+  const shiftsBy = (field: GroundNode, group?: GroundNode) => {
+    const vary = field.toVar()
+    const cell = (group ? vary.floor().add(group) : vary.floor()).toVar()
+    return { between: vary.fract().toVar(), shiftA: shiftOf(cell).toVar(), shiftB: shiftOf(cell.add(1)).toVar() }
+  }
+  const shifts = shiftsBy(float(big).mul(4).add(float(mid).mul(3)))
+  // A tall wall shows a small tile many times over, and those fields give it only two or three shifts, so
+  // the copies line up into stripes. There every rock bed starts elsewhere, and the pair changes sooner
+  // along it. The seam between two beds falls on the generated bed line. No tap is added.
+  const wallShifts = look.bedShift && bed ? shiftsBy(float(big).mul(4).add(float(mid).mul(9)), float(bed).mul(5)) : shifts
   /** `read` at one or both shifts. `lead` lets the stronger grain of the two cross first, so the join follows the surface. */
-  const varied = (read: (shift: GroundNode) => GroundNode, lead: (a: GroundNode, b: GroundNode) => GroundNode) => {
+  const varied = (read: (shift: GroundNode) => GroundNode, lead: (a: GroundNode, b: GroundNode) => GroundNode, { between, shiftA, shiftB } = shifts) => {
     const out = vec4(0).toVar()
     If(between.lessThan(0.13), () => {
       out.assign(read(shiftA))
@@ -141,7 +148,9 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
   const wetK = (zone ? max(float(wet), zone.z) : float(wet)).clamp(0, 1).toVar()
   /** How much of the photographs shows: all of it, unless the biome's bed is drowned in silt. */
   const clear = zones ? smoothstep(-zones.drowned, 0, h).toVar() : null
-  const weight = float(natural).clamp(0, 1).toVar()
+  /** A mapped shore left to the generated ground: photographs lie on ground cover and wall rock only. */
+  const ownShore = zone && look.generatedShore ? max(wall, zone.w) : null
+  const weight = float(ownShore ? float(natural).mul(ownShore) : natural).clamp(0, 1).toVar()
   // The generated colour is a large graph: evaluate it once, however many roles read it.
   const gen = vec3(generated).toVar()
 
@@ -173,7 +182,7 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
       out.assign(varied(broad, brighterFirst).xyz)
       If(closeFade.greaterThan(0.01), () => { out.assign(together(out, close(), closeFade)) })
     } else {
-      If(closeFade.lessThan(0.99), () => { out.assign(broad(shiftA).xyz) })
+      If(closeFade.lessThan(0.99), () => { out.assign(broad(shifts.shiftA).xyz) })
       If(closeFade.greaterThan(0.01), () => { out.assign(mix(out, close(), closeFade)) })
     }
     return out
@@ -218,7 +227,7 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
   const wallShift = vec2(warp.x, warp.y).mul(0.05)
   const onWall = (read: (uv: GroundNode, dx: GroundNode, dy: GroundNode, face: Face) => GroundNode) =>
     (shift: GroundNode) => onFaces(wallScale, wallShift.add(shift), read)
-  const wallContrast = () => varied(onWall((uv, dx, dy) => contrast(PACK_ROLE_WALL, uv, dx, dy)), brighterFirst).xyz
+  const wallContrast = () => varied(onWall((uv, dx, dy) => contrast(PACK_ROLE_WALL, uv, dx, dy)), brighterFirst, wallShifts).xyz
   const wallRelief = () => {
     const out = varied(onWall((uv, dx, dy, face) => {
       const nr = reliefAt(PACK_ROLE_WALL, uv, dx, dy).toVar()
@@ -226,7 +235,7 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
       const tx = nr.x.mul(2).sub(1), ty = nr.y.mul(2).sub(1)
       const tilt = face === 'x' ? vec3(0, ty, tx) : face === 'z' ? vec3(tx, ty, 0) : vec3(tx, 0, ty.negate())
       return vec4(tilt, nr.z)
-    }), evenly)
+    }), evenly, wallShifts)
     return vec4(out.xyz.mul(look.relief[PACK_ROLE_WALL]), out.w)
   }
 
@@ -245,11 +254,11 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
     const out = vec3(gen).toVar()
     If(weight.greaterThan(0.002), () => {
       const laid = dress(PACK_ROLE_COVER, planar(PACK_ROLE_COVER)).toVar()
-      If(shore.greaterThan(0.002), () => {
+      if (!ownShore) If(shore.greaterThan(0.002), () => {
         const detail = planar(PACK_ROLE_SHORE)
         laid.assign(mix(laid, dress(PACK_ROLE_SHORE, detail), edge(shore, detail)))
       })
-      If(loose.greaterThan(0.002), () => {
+      if (!ownShore) If(loose.greaterThan(0.002), () => {
         const detail = planar(PACK_ROLE_LOOSE)
         laid.assign(mix(laid, dress(PACK_ROLE_LOOSE, detail), edge(loose, detail)))
       })
@@ -272,8 +281,8 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
         const n = vec4(next).toVar()
         laid.assign(mix(laid, vec4(n.xyz.mul(fade), n.w), smoothstep(0.2, 0.8, mask)))
       }
-      If(shore.greaterThan(0.002), () => { over(planarRelief(PACK_ROLE_SHORE), detailFade, shore) })
-      If(loose.greaterThan(0.002), () => { over(planarRelief(PACK_ROLE_LOOSE), normalFade, loose) })
+      if (!ownShore) If(shore.greaterThan(0.002), () => { over(planarRelief(PACK_ROLE_SHORE), detailFade, shore) })
+      if (!ownShore) If(loose.greaterThan(0.002), () => { over(planarRelief(PACK_ROLE_LOOSE), normalFade, loose) })
       If(wall.greaterThan(0.002), () => { over(wallRelief(), normalFade, wall) })
       // A wet shore is smoother, but never glassy: the material's own wet sheen still applies on top.
       out.assign(vec4(clear ? laid.xyz.mul(clear) : laid.xyz, mix(laid.w, laid.w.mul(0.72), wetK).clamp(0.3, 0.98)))

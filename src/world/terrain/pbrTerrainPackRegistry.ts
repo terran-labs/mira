@@ -60,6 +60,8 @@ export interface LayeredGroundLook {
   readonly relief: PerRole<number>
   /** Tile size of wall rock, then the broad and the close tile of each flat role. */
   readonly tile: readonly [number, readonly [number, number], readonly [number, number], readonly [number, number]]
+  /** Every rock bed starts elsewhere in the wall's photograph: for a small tile on tall cliffs, whose copies would line up. */
+  readonly bedShift?: true
   /** Height over the water where shore sand gives way to ground cover: fully sand below [0], none above [1]. */
   readonly shoreTop: readonly [number, number]
   /** Slope (1 - up.y) where wall rock takes over: none below [0], full above [1]. */
@@ -77,6 +79,8 @@ export interface LayeredGroundLook {
    * shoreTop, looseSlope and tideRock are not read.
    */
   readonly zones?: 'mire'
+  /** With zones: loose rock and shore keep the generated ground, and their two layers are not read. */
+  readonly generatedShore?: true
 }
 
 export type TerrainPackGround =
@@ -154,6 +158,8 @@ export const TERRAIN_PBR_PACKS: Readonly<Record<TerrainPbrPackId, TerrainPbrPack
         wetDarken: 0.55,
         // Crust on the loose layer, wet mud on the shore layer, turf on the cover layer (mireZones.ts).
         zones: 'mire',
+        // The cracked crust read as a dry lake bed; #919 gives this shore a generated mud of its own.
+        generatedShore: true,
       },
     },
   },
@@ -197,6 +203,7 @@ export const TERRAIN_PBR_PACKS: Readonly<Record<TerrainPbrPackId, TerrainPbrPack
         hue: [0.05, 0.5, 0.5, 0.5],
         relief: [1.4, 1.4, 1.3, 1.2],
         tile: [2.6, [6, 2], [5.5, 1.6], [5.5, 1.6]],
+        bedShift: true,
         shoreTop: [1.5, 4],
         wallSlope: [0.16, 0.3],
         looseSlope: [0.07, 0.17],
