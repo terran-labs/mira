@@ -709,7 +709,6 @@ export class ProceduralTerrain implements Terrain {
     })
   }
 
-  /** A preset or a late-join snapshot sets several values at once: regenerate once. */
   private static readonly isSkyMesh = (o: unknown) => o instanceof AlienSkyMesh
 
   private syncSceneCurve(): void {
