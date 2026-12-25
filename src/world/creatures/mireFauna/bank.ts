@@ -1,6 +1,6 @@
 import { Vector3 } from 'three/webgpu'
 import { worldLavaAltitude } from '../../../../shared/params'
-import { wrapDelta } from '../../../../shared/wrap'
+import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
 import { buildGrottoLayout, worldGrottoDensity, worldGrottoSeed, worldGrottos } from '../../terrain/Grottos'
 import { lavaSurfaceAt } from '../../terrain/lava'
 import { mireSites, type Site } from '../../terrain/mireFlora/grove'
@@ -22,8 +22,16 @@ export interface FrogPlant extends Site {
   yaw: number
   y: number
 }
+/** Level open ground in the first view of the start, where the mother and her calf graze (#863). */
+export interface Lawn extends Site {
+  /** Unit vector from the start to here. They walk and lie across it, side on to an arriving player. */
+  dx: number
+  dz: number
+}
 export interface MirePlan {
   bank: Bank
+  /** Absent where no lawn lies in the first view, or nobody asks for one: the three are then all at the bank. */
+  lawn?: Lawn
   water: number
   frogs: FrogPlant[]
   offset: number
@@ -37,16 +45,45 @@ export function bankPoint(bank: Bank, u: number, v: number, out: Site) {
 export const lane = (i: number) => (i - 1) * 1.65
 export const edge = (i: number) => i ? 4.6 : -3.9
 
-/** The largest capybara from nose to rump, metres (models/capybara.ts, the mother's scale). */
+/** The largest capybara from nose to rump, metres (models/capybara.ts). */
 export const CAPYBARA_SIZE = 1.3
-/** How far from its bank's middle point anybody of the family goes, metres: the far pool, the grazing and the herons' wading. */
-const BANK_ROOM = 7
-/** How far from the start a shore point is still offered to the first view, metres (#863). */
-const FIRST_SHORE = 60
-/** How many banks in the first view are measured in earnest before the family goes where it always went. */
-const FIRST_TRIES = 30
+/** Half the way the two walk across their lawn, and how far the calf keeps on the near side of its mother and behind her, metres. */
+export const LAWN_WALK = 2
+export const CALF_ASIDE = 1.45
+export const CALF_BEHIND = .55
+/** How far from the lawn's middle any part of either gets, metres. */
+const LAWN_ROOM = 4
 
-type Free = (x: number, z: number, r: number) => boolean
+/** A point `along` the walk and `beyond` the lawn's middle, seen from the start. */
+export function lawnPoint(lawn: Lawn, along: number, beyond: number, out: Site) {
+  out.x = lawn.x - lawn.dz * along + lawn.dx * beyond
+  out.z = lawn.z + lawn.dx * along + lawn.dz * beyond
+}
+
+/**
+ * The lawn in the first view (#863). No Mire start has water in sight: each stands on a plateau 14 m over the sea, and the nearest
+ * bank is 80 m to 360 m off. Capybaras graze well away from the water, so the mother and her calf come up to where a player
+ * arrives. The third stays at the bank with the herons.
+ */
+function firstLawn({ data, sampler, clear, arrival }: WorldFaunaContext, water: number): Lawn | undefined {
+  const ground = (x: number, z: number) => sampler.heightAt(x,z), home = (v: number) => wrapCoord(v,data.size)
+  const point = { x:0, z:0 }
+  return arrival?.settle('capybaras', { size:CAPYBARA_SIZE, room:LAWN_ROOM, drawn:75, tries:30 }, ({ x, z, dx, dz }) => {
+    const lawn: Lawn = { x, z, dx, dz }
+    // All the ground they walk and lie on: dry, free, gentle, and too even for a paw to hang over a dip.
+    for (let along=-3.5; along<=3.5; along+=.5) for (let beyond=-2.5; beyond<=1; beyond+=.5) {
+      lawnPoint(lawn,along,beyond,point)
+      const px = point.x, pz = point.z, h = ground(px,pz)
+      if (h < water+1 || !(lavaSurfaceAt(data.lava,home(px),home(pz),-Infinity) < h)) return
+      if (!arrival.open(px,pz,.6) || (clear && !clear(px,pz,.6))) return
+      for (const [ax,az] of [[.5,0],[0,.5]]) {
+        const a = ground(px-ax,pz-az), b = ground(px+ax,pz+az)
+        if (Math.abs(b-a) > .14 || Math.abs(a+b-2*h) > .03) return
+      }
+    }
+    return lawn
+  })
+}
 
 // Use the terrain's planting pass once, before any view-dependent culling.
 // The sites come from one stream of random numbers, so a single plant judged by
@@ -74,7 +111,7 @@ export function planMire(ctx: WorldFaunaContext): MirePlan | undefined {
   for (const p of [start, ...data.layout.spawns]) reserved.register({ ...p, category:'pad', radius:42, clearance:0 })
   for (const p of grottos) reserved.register({ x:p.x, z:p.z, category:'grotto', radius:28, clearance:0 })
   for (const p of plants) reserved.register({ x:p.x, z:p.z, category:'flora', radius:(p.floating ? 1.6 : 2.7)*p.scale, clearance:0 })
-  const free: Free = (x,z,r) =>
+  const free = (x: number, z: number, r: number) =>
     !reserved.overlaps(x,z,r) && (!clear || clear(x,z,r)) && lavaSurfaceAt(data.lava,x,z,-Infinity) < ground(x,z)
 
   const point = { x:0, z:0 }
@@ -94,7 +131,7 @@ export function planMire(ctx: WorldFaunaContext): MirePlan | undefined {
     }
     return hi
   }
-  function fits(b: Bank, free: Free) {
+  function fits(b: Bank) {
     for (let i=0; i<3; i++) {
       const u = contour(b,lane(i),i === 2 ? .32 : .48)
       if (!Number.isFinite(u)) return false
@@ -129,77 +166,31 @@ export function planMire(ctx: WorldFaunaContext): MirePlan | undefined {
     return true
   }
 
-  // Look along grid edges that cross the sea. Start on a different row per seed.
+  let best: Bank | undefined, score = Infinity
+  // Look along grid edges that cross the sea. Start on a different row
+  // per seed, then prefer an accessible patch near the arrival pad.
   const {resolution:n, heights, cell} = data
   const stride = Math.max(1,Math.floor(4/cell))
   const first = hash2(1,2,seed) % (n-1)
-  function shore(each: (x: number, z: number) => void) {
-    for (let j=0; j<n-1; j+=stride) {
-      const iz = (first+j) % (n-1)
-      for (let ix=1; ix<n-stride; ix+=stride) {
-        const k = iz*n+ix
-        const h = heights[k]-water
-        const alongX = h*(heights[k+stride]-water) <= 0
-        if (!alongX && (iz+stride>=n || h*(heights[k+stride*n]-water)>0)) continue
-        const delta = heights[k+(alongX ? stride : stride*n)]-heights[k]
-        if (!delta) continue
-        each(ix*cell-size*.5 - (alongX ? h*cell*stride/delta : 0), iz*cell-size*.5 - (alongX ? 0 : h*cell*stride/delta))
-      }
-    }
-  }
-  /** The bank at a shore point, where the whole family can live on it. */
-  function bankAt(x: number, z: number, free: Free): Bank | undefined {
-    if (!free(x,z,3)) return
-    const dx = ground(x+2,z)-ground(x-2,z), dz = ground(x,z+2)-ground(x,z-2)
-    const norm = Math.sqrt(dx*dx+dz*dz)
-    if (norm < .18 || norm > 1.44) return
-    const bank: Bank = { x,z,dx:dx/norm,dz:dz/norm,pools:[],wades:[] }
-    return fits(bank,free) ? bank : undefined
-  }
-
-  // In the first view when a bank lies there (#863): the same family, on the shore the player first looks at. There the
-  // pad keeps its own level ground, the roads and the way ahead (arrival.open), in place of the wide ring the family
-  // otherwise leaves round every pad.
-  let best: Bank | undefined
-  const { arrival } = ctx
-  if (arrival && !arrival.taken) {
-    const spots: (Site & { cost: number })[] = []
-    shore((x,z) => {
-      const dx = wrapDelta(arrival.x,x,size), dz = wrapDelta(arrival.z,z,size), away = Math.sqrt(dx*dx+dz*dz)
-      const side = dz*arrival.hx-dx*arrival.hz
-      // Nearest and straightest ahead first, as the place itself orders open ground.
-      if (dx*arrival.hx+dz*arrival.hz > 0 && away > 1 && away < FIRST_SHORE) spots.push({ x, z, cost:away+30*(side<0 ? -side : side)/away })
-    })
-    if (spots.length) {
-      spots.sort((a,b) => a.cost-b.cost || a.x-b.x || a.z-b.z)
-      const grown: { x: number; z: number; r: number }[] = []
-      const keep = (p: Site, r: number) => {
-        const dx = wrapDelta(arrival.x,p.x,size), dz = wrapDelta(arrival.z,p.z,size), reach = FIRST_SHORE+BANK_ROOM+r
-        if (dx*dx+dz*dz < reach*reach) grown.push({ x:p.x, z:p.z, r })
-      }
-      for (const p of grottos) keep(p,28)
-      for (const p of plants) keep(p,(p.floating ? 1.6 : 2.7)*p.scale)
-      const open: Free = (x,z,r) => {
-        if (!arrival.open(x,z,r) || (clear && !clear(x,z,r)) || !(lavaSurfaceAt(data.lava,x,z,-Infinity) < ground(x,z))) return false
-        for (const g of grown) {
-          const dx = wrapDelta(g.x,x,size), dz = wrapDelta(g.z,z,size), reach = g.r+r
-          if (dx*dx+dz*dz < reach*reach) return false
-        }
-        return true
-      }
-      best = arrival.settle('capybaras', { size:CAPYBARA_SIZE, room:BANK_ROOM, drawn:75, tries:FIRST_TRIES },
-        place => bankAt(place.x,place.z,open), spots)
-    }
-  }
-  // Otherwise prefer an accessible patch near the arrival pad.
-  if (!best) {
-    let score = Infinity
-    shore((x,z) => {
+  for (let j=0; j<n-1; j+=stride) {
+    const iz = (first+j) % (n-1)
+    for (let ix=1; ix<n-stride; ix+=stride) {
+      const k = iz*n+ix
+      const h = heights[k]-water
+      const alongX = h*(heights[k+stride]-water) <= 0
+      if (!alongX && (iz+stride>=n || h*(heights[k+stride*n]-water)>0)) continue
+      const delta = heights[k+(alongX ? stride : stride*n)]-heights[k]
+      if (!delta) continue
+      const x = ix*cell-size*.5 - (alongX ? h*cell*stride/delta : 0)
+      const z = iz*cell-size*.5 - (alongX ? 0 : h*cell*stride/delta)
       const distance = wrapDelta(start.x,x,size)**2 + wrapDelta(start.z,z,size)**2
-      if (distance >= score) return
-      const bank = bankAt(x,z,free)
-      if (bank) { best=bank; score=distance }
-    })
+      if (distance >= score || !free(x,z,3)) continue
+      const dx = ground(x+2,z)-ground(x-2,z), dz = ground(x,z+2)-ground(x,z-2)
+      const norm = Math.sqrt(dx*dx+dz*dz)
+      if (norm < .18 || norm > 1.44) continue
+      const bank: Bank = { x,z,dx:dx/norm,dz:dz/norm,pools:[],wades:[] }
+      if (fits(bank)) { best=bank; score=distance }
+    }
   }
   if (!best) return
   const bank = best
@@ -213,5 +204,8 @@ export function planMire(ctx: WorldFaunaContext): MirePlan | undefined {
     // On the bank's side of the world's seam: the family is moved to the viewer as one piece.
     if (p) frogs.push({ ...p, kind, x: bank.x+wrapDelta(bank.x,p.x,size), z: bank.z+wrapDelta(bank.z,p.z,size) })
   }
-  return { bank, water, frogs, offset: hash2(863,8,seed) % 120 }
+  const lawn = firstLawn(ctx,water)
+  // On the bank's side of the seam, like the frogs.
+  if (lawn) { lawn.x = bank.x+wrapDelta(bank.x,lawn.x,size); lawn.z = bank.z+wrapDelta(bank.z,lawn.z,size) }
+  return { bank, ...(lawn ? { lawn } : {}), water, frogs, offset: hash2(863,8,seed) % 120 }
 }

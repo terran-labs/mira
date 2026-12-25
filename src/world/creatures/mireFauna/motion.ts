@@ -6,7 +6,7 @@ import { currentDeclination } from '../../sky/dayCycle'
 import { hourWhere } from '../../sky/hourWhere'
 import { sunDirection } from '../../sky/skyMath'
 import { sunTilt } from '../../sky/skyParams'
-import { bankPoint, edge, lane, type FrogPlant, type MirePlan } from './bank'
+import { bankPoint, CALF_ASIDE, CALF_BEHIND, edge, lane, LAWN_WALK, lawnPoint, type FrogPlant, type Lawn, type MirePlan } from './bank'
 import {
   buildCapybara, buildTreeFrog, greatBlueHeron,
   type CapybaraPose, type HeronPose, type TreeFrogPose,
@@ -60,6 +60,36 @@ function glance(root: Group, frame: Moment, phase: number) {
   return side/Math.max(1,weight) * (.15+.53*bout(mod(frame.now+phase,8),0,5,1.4))
 }
 
+/**
+ * The mother's or the calf's round on their lawn in the first view (#863), the same two minutes as at the bank: graze, stroll four
+ * metres across the view, graze, lie down, get up and stroll back. The calf does as she does two seconds later.
+ */
+function grazing(root: Group, model: ReturnType<typeof buildCapybara>['model'], scale: number, lawn: Lawn, i: number) {
+  const calf = i === 2, base = Math.atan2(-lawn.dx,-lawn.dz)
+  const p: CapybaraPose = { stride:0,gait:0,loaf:0,float:0,side:0,blink:0,headYaw:0,headPitch:0 }
+  // Yaw first, then the lie of the ground: a level body on a slope has two paws in the air.
+  root.rotation.order = 'YZX'
+  const fore = .36*scale, wide = .15*scale
+  return (frame: Moment) => {
+    const t = mod(frame.t-(calf ? 1.9 : 0),ROUND)
+    const out = rise(t,28,42), home = rise(t,92,106), turn = rise(t,84,91)+rise(t,112,119)
+    lawnPoint(lawn,2*LAWN_WALK*(out-home)-LAWN_WALK-(calf ? CALF_BEHIND : 0),calf ? -CALF_ASIDE : 0,root.position)
+    const {x,z} = root.position, yaw = base+Math.PI*turn, fx = Math.cos(yaw), fz = -Math.sin(yaw)
+    const ahead = frame.ground(x+fx*fore,z+fz*fore), behind = frame.ground(x-fx*fore,z-fz*fore)
+    const right = frame.ground(x-fz*wide,z+fx*wide), left = frame.ground(x+fz*wide,z-fx*wide)
+    root.rotation.set(Math.atan((left-right)/(2*wide)),yaw,Math.atan((ahead-behind)/(2*fore)))
+    root.position.y = (ahead+behind+left+right)/4+model.stand*scale
+    const graze = bout(t,2,27,3)+bout(t,44,58,2.5)
+    p.loaf = bout(t,60,82,2.5)
+    p.gait = bout(t,28,42,1.5)+bout(t,92,106,1.5)+.45*(bout(t,84,91,1.5)+bout(t,112,119,1.5))
+    p.stride = (out+home)*2*LAWN_WALK*8/scale+turn*9+i
+    p.headPitch = (.27+.105*Math.sin(1.7*t))*graze-.06*p.loaf
+    p.headYaw = .11*Math.sin(frame.now*.46+2*i)+.065*graze*Math.sin(t*5)+glance(root,frame,1.7*i)
+    p.blink = blink(frame.now+i*2)
+    model.pose(p,frame.now)
+  }
+}
+
 export function capybara(ctx: Coat, plan: MirePlan, i: number) {
   const scale = [1,1.06,.72][i]
   const {root,model} = buildCapybara(ctx,scale)
@@ -92,7 +122,8 @@ export function capybara(ctx: Coat, plan: MirePlan, i: number) {
     p.blink = blink(frame.now+i*2)
     model.pose(p,frame.now)
   }
-  return {root,pose,model}
+  // The heron's host, the second of them, never leaves the bank.
+  return {root,pose:plan.lawn && i!==1 ? grazing(root,model,scale,plan.lawn,i) : pose,model}
 }
 
 export function heron(ctx: Coat, plan: MirePlan, i: number, host: ReturnType<typeof capybara>) {

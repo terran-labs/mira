@@ -3,6 +3,7 @@ import * as T from 'three/webgpu'
 import { params } from '../../shared/params'
 import type { Game, System } from '../../src/core/Game'
 import { qualityLevel, qualityProfile } from '../../src/core/quality'
+import { Arrival } from '../../src/world/creatures/arrival'
 import { MIRE_CAST, type MireFamily } from '../../src/world/creatures/mireFauna'
 import { planMire } from '../../src/world/creatures/mireFauna/bank'
 import { ROUND } from '../../src/world/creatures/mireFauna/motion'
@@ -147,4 +148,41 @@ it.each([13,16])('seats every frog on a plant that grows, on its own side of the
     expect(grown.has(p.kind+wrapCoord(p.x,data.size).toFixed(3)+','+wrapCoord(p.z,data.size).toFixed(3)),p.kind).toBe(true)
     expect(Math.max(Math.abs(p.x-bank.x),Math.abs(p.z-bank.z))).toBeLessThanOrEqual(data.size/2)
   }
+})
+
+// In sight of the start (#863) the mother and calf are on open ground, where a wrong step shows: a paw over or under the turf, the
+// calf walking through its mother, or a jump where the round starts again.
+it.each([373048,7])('grazes the mother and calf on even ground near the start, the third still at the bank, seed %i',seed => {
+  params.set(worldSeaKind.def.id,1)
+  const sampler = new HeightSampler(sharedTerrain(seed,settings)), {data} = sampler, scene = new T.Scene(), camera = new T.PerspectiveCamera()
+  let now = 1800000000
+  setDayClock(() => now)
+  const arrival = new Arrival(data,sampler)
+  const family = MIRE_CAST.create({sampler,data,arrival,game:{scene,camera,isPaused:false} as unknown as Game,liquidHeightAt:() => 0})
+  try {
+    const {bank,lawn} = family.plan!, [mother,host,calf] = family.roots
+    expect(lawn,'a lawn in the first view').toBeDefined()
+    expect(arrival.taken?.family).toBe('capybaras')
+    const pair = [mother,calf], last = pair.map(() => new T.Vector3()), turn = pair.map(() => new T.Quaternion()), paw = new T.Vector3()
+    for (let j=0;j<=ROUND*8;j++) {
+      now = 1800000000+j/8
+      camera.position.copy(mother.position)
+      family.update(j/8+1)
+      scene.updateMatrixWorld(true)
+      pair.forEach((root,i) => {
+        const scale = i ? .72 : 1
+        for (const fore of [-.35,.35]) for (const side of [-.13,.13]) {
+          // The model stands .396 m over its soles.
+          paw.set(fore*scale,-.396*scale,side*scale).applyQuaternion(root.quaternion).add(root.position)
+          expect(Math.abs(paw.y-sampler.heightAt(paw.x,paw.z)),root.name+' paw at '+j/8).toBeLessThan(.03)
+        }
+        if (j && (last[i].distanceTo(root.position) > .1 || turn[i].angleTo(root.quaternion) > .2)) throw Error(root.name+' jumped at '+j/8)
+        last[i].copy(root.position)
+        turn[i].copy(root.quaternion)
+      })
+      // Half of each body's length: they can turn on the spot side by side.
+      expect(Math.hypot(mother.position.x-calf.position.x,mother.position.z-calf.position.z)).toBeGreaterThan(1.25)
+      expect(Math.hypot(host.position.x-bank.x,host.position.z-bank.z)).toBeLessThan(8)
+    }
+  } finally { family.dispose() }
 })

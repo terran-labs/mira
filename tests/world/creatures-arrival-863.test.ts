@@ -56,7 +56,7 @@ function near(ctx: WorldFaunaContext, x: number, z: number, reach: number): Map<
   return found
 }
 
-describe.each(['alpine', 'ice', 'volcanic', 'ares', 'desert', 'badlands', 'obsidian'])('the first animal on %s', id => {
+describe.each(['alpine', 'ice', 'volcanic', 'ares', 'desert', 'badlands', 'obsidian', 'swamp'])('the first animal on %s', id => {
   it('is in sight at every moment, off the pad, the roads and the way ahead, and in one place for a desktop and a phone', () => {
     let clock = 1_800_000_000
     const seed = id === 'desert' ? DESERT_WITH_ROOM : SEED
