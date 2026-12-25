@@ -156,7 +156,7 @@ export function* findShore(
     return pairs
   }
 
-  /** Where the flock weaves: low ground or water in the first view from the arrival, free of trees. */
+  /** Where the flock weaves: low ground or water in the first view from the arrival, free of all that stands up. Over a yard, a pad or a road it may. */
   function* airspace(lagoon: Shore['lagoon']) {
     const view = materializationPointOf(sampler).heading, from = height(start.x, start.z)
     let best: Shore['sky'] | undefined, least = Infinity
@@ -172,7 +172,7 @@ export function* findShore(
       }
       // Sea before sand, and never over a hill that would carry them out of sight.
       const cost = Math.abs(off) + Math.abs(d - 36) / 9 + 2 * land / 9 + Math.max(0, top - from - 3)
-      if (cost >= least || !open(x, z, flockSweep + 1)) continue
+      if (cost >= least || !air(x, z, flockSweep + 1)) continue
       least = cost
       best = { x: wrapCoord(x, size), y: Math.max(top, from - 3), z: wrapCoord(z, size) }
     }
