@@ -957,6 +957,11 @@ export class ChaseCamera implements System {
   private linkArm: number | null = null
   /** True from letting that arm go until the camera is back at the player's distance: that way is taken slowly. */
   private linkArmEasing = false
+  /**
+   * A link's first picture (#1065): the line it was planned along, as this camera's own yaw and pitch, kept
+   * every frame until the player looks or zooms or the link lets go (`holdLine`).
+   */
+  private linkLine: { yaw: number; pitch: number } | null = null
   private speed = 0
   private elapsed = 0
   private lastManual = -Infinity
@@ -1134,21 +1139,49 @@ export class ChaseCamera implements System {
    * pointer and by the wheel; nothing is saved, and the player's distance is as they left it.
    */
   holdArm(arm: number | undefined): void {
-    if (arm === undefined || !Number.isFinite(arm) || !(arm > 0)) { this.releaseArm(); return }
+    if (arm === undefined || !Number.isFinite(arm) || !(arm > 0)) {
+      if (this.linkArm !== null) { this.linkArm = null; this.linkArmEasing = true }
+      return
+    }
     this.linkArm = clamp(arm, 4, 32)
     this.linkArmEasing = false
     if (Number.isFinite(this.offset)) this.distance = Math.max(0, this.linkArm - this.offset)
   }
 
-  /** Let a held arm go: the camera eases back to the player's own distance. */
+  /**
+   * Hold the view along a heading (as `snapAlong`), tipped down by `tip` radians or up by a negative
+   * one, every frame until it is let go: for a link's start, whose first picture was planned along
+   * that line (#1065). The chase camera follows the way a vehicle travels, and a vehicle slides a
+   * little as it lands; unheld, that turned the view and put the animal at the edge of the picture
+   * (preview round 19, 24 December 2026). Let go with the arm, by `releaseArm`, the pointer and the wheel.
+   */
+  holdLine(heading: number, tip = 0): void {
+    if (!Number.isFinite(heading)) return
+    // Pitch is positive looking up: tipped down is negative.
+    this.linkLine = { yaw: heading, pitch: clamp(Number.isFinite(tip) ? -tip : 0, -Math.PI * 0.4, Math.PI * 0.4) }
+    this.keepLinkLine()
+  }
+
+  /** The held line, put over whatever the camera made of the frame. */
+  private keepLinkLine(): void {
+    const line = this.linkLine
+    if (!line) return
+    this.yaw = this.shownYaw = this.lastAheadYaw = line.yaw
+    this.pitch = this.shownPitch = this.lastAheadPitch = line.pitch
+    this.turn[0] = this.turn[1] = 0
+    this.yawRate = 0; this.pitchRate = 0
+  }
+
+  /** Let a link's picture go: the view follows the vehicle again, and the camera eases back to the player's distance. */
   releaseArm(): void {
+    this.linkLine = null
     if (this.linkArm === null) return
     this.linkArm = null
     this.linkArmEasing = true
   }
 
-  /** True while a link's arm is held. */
-  get armHeld(): boolean { return this.linkArm !== null }
+  /** True while a link's picture is held: its arm or its line. */
+  get armHeld(): boolean { return this.linkArm !== null || this.linkLine !== null }
 
   /** Turn the view by pointer travel in CSS px, at the mouse sensitivity; auto-follow resumes after camera.autoDelay. */
   look(dx: number, dy: number): void {
@@ -1800,6 +1833,8 @@ export class ChaseCamera implements System {
       this.narrowHoldTime = 0; this.turn[0] = this.turn[1] = 0
       this.yawRate = 0; this.pitchRate = 0; this.armRate[0] = 0
     } else if (!this.steady.equals(this.velocity)) this.steady.lerp(this.velocity, ease(dt, 5))
+    // A link's line outlasts the placement, which has just put the view behind the nose (#1065).
+    this.keepLinkLine()
     this.previousTarget = target; this.previousPosition.copy(target.position)
     const speed = this.velocity.length(), mode = normalizeCameraMode(camMode.value), first = mode === CAMERA_MODE.ride || this.scopeHeld
     camera.userData.firstPerson = first
@@ -1933,6 +1968,8 @@ export class ChaseCamera implements System {
         if (Math.abs(this.turn[1]) < 1e-4) this.turn[1] = 0
       }
     } else this.turn[0] = this.turn[1] = 0
+    // And it outlasts the follow above: a vehicle that slides as it lands does not turn a link's picture.
+    this.keepLinkLine()
     const wantedRoll = camGyro.value && (flight || first) ? this.euler.setFromQuaternion(target.quaternion, 'YXZ').z : 0
     const rate = first ? camRideRotation.value : THREE.MathUtils.lerp(camRotationClose.value, camRotationFar.value, clamp(distance * 0.04, 0, 1))
     if (reset || vehicle?.camSmooth === false) {

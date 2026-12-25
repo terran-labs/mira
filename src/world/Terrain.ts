@@ -48,7 +48,10 @@ export interface MeetStart extends SpawnPoint {
   animal: { x: number; y: number; z: number }
   /** The line the chase camera is given at this start, a heading: the nose is turned off it toward the animal (creatures/meet.ts). */
   look?: number
-  /** How far that line is tipped down, radians, where the start looks down on something flat. Level when absent. */
+  /**
+   * How far that line is tipped, radians: down where the start looks down on something flat, and up (negative),
+   * from lower on the camera's arm, where an animal near the camera would stand under the map. Level when absent.
+   */
   tip?: number
   /** How far behind the vehicle the camera stands for the first picture, metres, where the start was planned on an arm (creatures/meet.ts, `MEET_ARM_MOST`). */
   arm?: number
