@@ -2302,7 +2302,7 @@ export class ProceduralTerrain implements Terrain {
       ? `in the picture ${Math.round(spot.at * 100)}% across from the left and ${Math.round(spot.share * 100)}% of its height${
         spot.arm > MEET_CAMERA_BACK + .01 ? `, the camera ${spot.arm.toFixed(0)} m behind the vehicle until it is driven` : ''}` : undefined
     const note = said && picture ? `${picture}; ${said}` : picture ?? said
-    return { position: new THREE.Vector3(spot.x, spot.y, spot.z), heading: spot.heading, look: spot.look, arm: spot.arm, animal: at, note }
+    return { position: new THREE.Vector3(spot.x, spot.y, spot.z), heading: spot.heading, look: spot.look, arm: spot.arm, tip: spot.tip, animal: at, note }
   }
 
   /**

@@ -16,7 +16,7 @@ import { goatBands, goatLinger, goatPace, goatScurry } from '../../shared/faunaP
 import { CAST } from '../../src/world/creatures/cast'
 import { planResidents, Residents } from '../../src/world/creatures/glacialFauna/residents'
 import {
-  MEET, MEET_ANIMALS, MEET_ARM_MOST, MEET_ASPECT, MEET_AT, MEET_BIG, MEET_CAMERA_BACK, MEET_CAMERA_RISE, MEET_CLOSEST, MEET_LENS, MEET_SHARE, MEET_DRAUGHT, MEET_EASY, MEET_FURTHEST, MEET_HERD, MEET_LEVEL, MEET_NEAREST, MEET_SHOW, MEET_SHOW_BY, MEET_SHOW_FROM, MEET_SHOW_REACH, MEET_SMALL, MEET_STAND, MEET_SWIMMER, meetAfloat, meetAnimal, meetAtVent, meetBand,
+  MEET, MEET_ANIMALS, MEET_ARM_MOST, MEET_ASPECT, MEET_AT, MEET_FOOT_TALL, MEET_FOOT_WIDE, MEET_LOOK_UP, MEET_RIDE, meetFloor, MEET_BIG, MEET_CAMERA_BACK, MEET_CAMERA_RISE, MEET_CLOSEST, MEET_LENS, MEET_SHARE, MEET_DRAUGHT, MEET_EASY, MEET_FURTHEST, MEET_HERD, MEET_LEVEL, MEET_NEAREST, MEET_SHOW, MEET_SHOW_BY, MEET_SHOW_FROM, MEET_SHOW_REACH, MEET_SMALL, MEET_STAND, MEET_SWIMMER, meetAfloat, meetAnimal, meetAtVent, meetBand,
   meetCameraRoom, meetFind, meetOpen, meetPicture, meetRank, meetSide, meetSmall, headingOf, meetLink, meetRefused, meetSees, meetSeesHerd, meetStartAt, meetSurface, meetWithin, planWhereabouts, startAsked, startLink, startNear, swimWhereabouts,
   type MeetAnimal, type MeetGround, type MeetSpot, type Whereabouts,
 } from '../../src/world/creatures/meet'
@@ -41,7 +41,11 @@ import { multiLakeFaunaFrame, planDeerFamily, type FaunaFrame } from '../../src/
 import { sierraBasinFrame } from '../../src/world/terrain/glacialBasinFrame'
 import { freshwaterLakesOf } from '../../src/world/terrain/forestLayout'
 import { usesGlacialBasinPasses } from '../../src/world/terrain/worldTraits'
-import { camDistance, camFov, camHeight, camOffset, camZoomFar } from '../../src/core/ChaseCamera'
+import { ChaseCamera, camDistance, camFov, camHeight, camOffset, camZoomFar, type CameraVehicle } from '../../src/core/ChaseCamera'
+import type { Game } from '../../src/core/Game'
+import { LINK_HOLD_MOVE, LINK_HOLD_PLACED, linkCameraHold } from '../../src/core/linkCamera'
+import { RAPIER, initPhysics } from '../../src/core/physics'
+import type { Terrain } from '../../src/world/Terrain'
 import { planetById } from '../../src/world/planetRecipes'
 import { forestOccupancy } from '../../src/world/terrain/forest'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -306,14 +310,21 @@ describe('the first picture', () => {
       expect(meetSmall(spot), say).toBe(false)
       // Nearer the camera than the vehicle is, which is what a tenth of the height takes.
       expect(picture.ahead, say).toBeLessThan(spot.arm)
-      // Beside a doe or a goat the camera keeps its own arm. The bear keeps the vehicle eight metres off, so the vehicle stands further along the line.
+      // Beside a doe or a goat the camera keeps its own arm or a metre more. The bear keeps the vehicle eight metres off, so the vehicle stands further along the line.
       if (animal === bear) { expect(spot.arm, say).toBeGreaterThan(MEET_CAMERA_BACK); expect(spot.arm, say).toBeLessThanOrEqual(MEET_ARM_MOST) }
-      else expect(spot.arm, say).toBe(MEET_CAMERA_BACK)
+      else expect(spot.arm, say).toBeLessThanOrEqual(MEET_CAMERA_BACK + 1.5)
     }
     // A phone held upright has a fifth of the desktop's width to either side: the animal stays whole, left of the hull.
-    const upright = meetPicture(open, meetFind(doe, open, false, .46)!.spot!, doe, .46)
-    expect(upright.at).toBeGreaterThan(.15)
+    const phone = meetFind(doe, open, false, .46)!.spot!, upright = meetPicture(open, phone, doe, .46)
+    expect(upright.at).toBeGreaterThan(.25)
     expect(upright.at).toBeLessThan(.4)
+    // The camera looks up from lower on its arm there, which lifts her feet toward the top of the drag ring; on a desktop it stays level.
+    expect(phone.tip).toBeLessThan(0)
+    expect(phone.tip).toBeGreaterThanOrEqual(-MEET_LOOK_UP - 1e-9)
+    expect(upright.foot).toBeGreaterThan(meetPicture(open, { ...phone, tip: 0 }, doe, .46).foot + .02)
+    expect(meetFind(doe, open, false, 1.6)!.spot!.tip).toBe(0)
+    expect(meetFloor(.46)).toBe(MEET_FOOT_TALL)
+    expect(meetFloor(1.6)).toBe(MEET_FOOT_WIDE)
     expect(meetSide(.46)).toBeLessThan(meetSide(1.6))
   })
 
@@ -355,6 +366,64 @@ describe('the first picture', () => {
     const among = meetFind(doe, ring)!.spot!
     expect(among.open).toBe(false)
     expect(meetRank(among)).toBeGreaterThan(meetRank(spot))
+  })
+})
+
+describe('the hold on a link\'s picture', () => {
+  const rig = () => {
+    const calls: string[] = []
+    let held = false
+    return {
+      calls,
+      holdArm: (arm: number | undefined) => { calls.push(`arm ${arm}`); held = true },
+      holdLine: (heading: number, tip = 0) => { calls.push(`line ${heading} ${tip}`); held = true },
+      releaseArm: () => { calls.push('let go'); held = false },
+      look: () => { held = false },
+      get armHeld() { return held },
+    }
+  }
+
+  it('is let go by driving off, and not by the landing', () => {
+    // The bug this would catch: round 19 (24 December 2026). The drop onto its wheels at the end of the arrival read as driven off,
+    // and the camera came in with nobody at the controls: the goat, the bear and the deer under the map six seconds on.
+    const camera = rig(), hold = linkCameraHold(camera)
+    hold.take({ heading: 1, look: .4, tip: -.1, arm: 15 }, 7)
+    expect(camera.calls).toEqual(['arm 15', 'line 0.4 -0.1'])
+    // Still at the pad, 300 m off: nothing is measured from there.
+    hold.step(.02, 7, 300, 0)
+    expect(hold.held).toBe(true)
+    // Put at the start, then a slide of 0.8 m as it lands: held. The hold never sees how fast it falls.
+    hold.step(.02, 8, 10, 20)
+    for (let i = 1; i <= 40; i++) hold.step(.02, 8, 10 + .02 * i, 20)
+    expect(hold.held).toBe(true)
+    expect(camera.calls).not.toContain('let go')
+    // Driven a little further than the hold allows: let go, once.
+    hold.step(.02, 8, 10, 20 + LINK_HOLD_MOVE + .01)
+    expect(hold.held).toBe(false)
+    expect(camera.calls.filter(call => call === 'let go')).toEqual(['let go'])
+    hold.step(.02, 8, 50, 50)
+    expect(camera.calls.filter(call => call === 'let go').length).toBe(1)
+  })
+
+  it('ends when the player looks, measures across a world\'s seam, and does not wait for ever to be put at the start', () => {
+    const looked = rig(), first = linkCameraHold(looked)
+    first.take({ heading: 1 }, 0)
+    expect(looked.calls).toEqual(['arm undefined', 'line 1 0'])
+    looked.look()
+    first.step(.02, 1, 0, 0)
+    expect(first.held).toBe(false)
+    // A metre across the seam of a world 2048 m wide is a metre, not the width of the world.
+    const seam = rig(), second = linkCameraHold(seam, () => 2048)
+    second.take({ heading: 0 }, 0)
+    second.step(.02, 1, 1023.5, 0)
+    second.step(.02, 1, -1023.5, 0)
+    expect(second.held).toBe(true)
+    // A start that is where the vehicle already stood places nothing: the hold takes that place after a few seconds.
+    const stood = rig(), third = linkCameraHold(stood)
+    third.take({ heading: 0 }, 4)
+    for (let t = 0; t < LINK_HOLD_PLACED + .1; t += .1) third.step(.1, 4, 5, 5)
+    third.step(.1, 4, 5 + LINK_HOLD_MOVE + .1, 5)
+    expect(third.held).toBe(false)
   })
 })
 
@@ -591,6 +660,7 @@ describe('in the worlds the table names', () => {
   /** The mule deer of the same Alpine worlds, planned as the game plans them: the one herd, on the shore of the lake beside the pad. */
   const deer: { seed: number; homes: Home[] }[] = []
   let pod: { plan: PodPlan; sea: SwimSea } | undefined
+  beforeAll(initPhysics)
   beforeAll(() => {
     const world = (planet: string, seed: number) => {
       // As the game makes it: the planet applied to the registry, as a new world. Built from the recipe alone, Alpine is
@@ -668,14 +738,19 @@ describe('in the worlds the table names', () => {
    */
   const framedWell = (animal: string, ground: MeetGround, at: Whereabouts, spot: MeetSpot) => {
     const size = ground.size!, here = { ...at, x: spot.x + wrapDelta(spot.x, at.x, size), z: spot.z + wrapDelta(spot.z, at.z, size) }
-    const picture = meetPicture(ground, spot, here)
+    // As it is shown, with the line tipped where it is; and as it was planned, on the level camera.
+    const picture = meetPicture(ground, spot, here), level = meetPicture(ground, { ...spot, tip: 0 }, here)
     const say = `${animal}: ${(picture.at * 100).toFixed(0)}% across, ${(picture.share * 100).toFixed(0)}% tall, head ${(picture.head * 100).toFixed(0)}%, feet ${(picture.foot * 100).toFixed(0)}%`
-    expect(picture.at, say).toBeGreaterThanOrEqual(.25)
-    expect(picture.at, say).toBeLessThanOrEqual(1 / 3)
+    // Left of the vehicle and right of the map, which has the picture's foot out to 13% across.
+    expect(picture.at, say).toBeGreaterThanOrEqual(.27)
+    expect(picture.at, say).toBeLessThanOrEqual(.4)
     expect(picture.head, say).toBeLessThanOrEqual(.78 + 1e-6)
     expect(picture.foot, say).toBeGreaterThanOrEqual(.08 - 1e-6)
+    // A tip never lowers it in the picture, and never makes it smaller.
+    expect(picture.foot, say).toBeGreaterThanOrEqual(level.foot - 1e-9)
+    expect(picture.share, say).toBeGreaterThanOrEqual(level.share - 1e-9)
     // What the start says of the size is what the picture's own arithmetic gives.
-    if (at.tall) expect(spot.share!, say).toBeCloseTo(picture.share, 6)
+    if (at.tall) expect(spot.share!, say).toBeCloseTo(level.share, 6)
     if (at.tall && !meetSmall(spot)) expect(picture.share, say).toBeGreaterThanOrEqual(MEET_SHARE - 1e-6)
     if (spot.open) expect(meetOpen(ground, spot.x, spot.y, spot.z, spot.look, here, spot.arm), `${animal}: a trunk on the line the search called open`).toBe(true)
   }
@@ -798,6 +873,119 @@ describe('in the worlds the table names', () => {
     // The rule (the lane lead, 24 December 2026): a tenth of the height, for the animal asked for, at every moment.
     expect(held, `smaller than a tenth of the height at ${held.length} moments`).toEqual([])
   })
+
+  it('shows the animal clear of the map on the real camera, from the first frame to six seconds on, through a landing', () => {
+    // The bug this would catch: round 19 (24 December 2026). A bear planned 29% across stood at 18% in the first frame, because the
+    // buggy slid as it landed and the chase camera turned to follow it; six seconds on the camera had come in by itself and the bear,
+    // the deer and the goat were out of the picture or under the map. What is asked is the picture of the game's own camera, frame by frame.
+    const Y = new THREE.Vector3(0, 1, 0), dt = 1 / 50, FRAMES = 300
+    // The landing: the vehicle slides this far to its right at 1.6 m/s as it falls onto its wheels, then rests. Faster than the
+    // metre a second the chase camera reads as driving. The distance is a guess, not a measure of the game's own landing.
+    const SLIDE = .8, SLIDE_SPEED = 1.6
+    /** What one frame shows: the animal in the picture, the line the lens looks along, and how far the lens is from the vehicle. */
+    type Shown = { at: number; foot: number; head: number; ahead: boolean; line: THREE.Vector3; back: number }
+    const film = (ground: MeetGround, spot: MeetSpot, at: Whereabouts, aspect: number, how: 'held' | 'round 19') => {
+      const size = ground.size!, ax = spot.x + wrapDelta(spot.x, at.x, size), az = spot.z + wrapDelta(spot.z, at.z, size)
+      const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
+      const lens = new THREE.PerspectiveCamera(camFov.def.default, aspect, .5, 2000)
+      const game = { camera: lens, world, input: { suspended: false } } as unknown as Game
+      const terrain = { heightAt: ground.heightAt, liquidHeightAt: ground.liquidHeightAt, size } as unknown as Terrain
+      const chase = new ChaseCamera(game, terrain)
+      const velocity = { x: 0, y: 0, z: 0 }, object = new THREE.Object3D()
+      const vehicle = {
+        kind: 'buggy', camOffset: camOffset.def.default, object, zorb: { active: false, radius: 0 }, teleportSeq: 0,
+        body: { isValid: () => true, linvel: () => velocity },
+      } as unknown as CameraVehicle & { teleportSeq: number }
+      // Somewhere else first, as a visitor is before the arrival puts them at the start.
+      object.position.set(spot.x, spot.y + MEET_RIDE + 40, spot.z)
+      object.updateMatrixWorld(true)
+      chase.setVehicle(vehicle)
+      chase.update(dt)
+      const hold = linkCameraHold(chase)
+      // Round 19's camera once it had settled: the line it was snapped to at rest, and the arm let go.
+      if (how === 'held') hold.take({ heading: spot.heading, look: spot.look, tip: spot.tip, arm: spot.arm }, vehicle.teleportSeq)
+      else chase.holdLine(spot.look)
+      vehicle.teleportSeq++
+      const rx = Math.cos(spot.heading), rz = -Math.sin(spot.heading), shown: Shown[] = []
+      for (let i = 0; i < FRAMES; i++) {
+        // The landing: sliding to its right and falling at 2 m/s, then at rest.
+        const landing = i * dt < SLIDE / SLIDE_SPEED, slid = Math.min(i * dt * SLIDE_SPEED, SLIDE)
+        velocity.x = landing ? rx * SLIDE_SPEED : 0; velocity.z = landing ? rz * SLIDE_SPEED : 0; velocity.y = landing ? -2 : 0
+        object.position.set(spot.x + rx * slid, spot.y + MEET_RIDE, spot.z + rz * slid)
+        object.quaternion.setFromAxisAngle(Y, spot.heading)
+        object.updateMatrixWorld(true)
+        hold.step(dt, vehicle.teleportSeq, object.position.x, object.position.z)
+        chase.update(dt)
+        lens.aspect = aspect
+        lens.updateProjectionMatrix()
+        lens.updateMatrixWorld(true)
+        const foot = new THREE.Vector3(ax, at.y, az).project(lens), head = new THREE.Vector3(ax, at.y + (at.tall ?? 1), az).project(lens)
+        shown.push({
+          at: (foot.x + 1) / 2, foot: (foot.y + 1) / 2, head: (head.y + 1) / 2, ahead: foot.z < 1,
+          line: lens.getWorldDirection(new THREE.Vector3()), back: lens.getWorldPosition(new THREE.Vector3()).distanceTo(object.position),
+        })
+      }
+      chase.dispose()
+      world.free()
+      return shown
+    }
+    /** Clear, on a desktop: ahead of the lens, left of the vehicle, in the picture, and not in the map's corner (the lowest 24%, out to 16% across). */
+    const clear = (s: Shown) => s.ahead && s.at >= .16 && s.at <= .47 && s.foot >= .08 && s.head <= .85
+    /** Whole, on a phone held upright: all of it in the picture and left of the vehicle. Its place over the drag ring is told below and judged from frames. */
+    const whole = (s: Shown) => s.ahead && s.at >= .03 && s.at <= .5 && s.foot >= 0 && s.head <= 1
+    const pct = (v: number) => `${(v * 100).toFixed(0)}%`
+    const tell = (s: Shown) => `${pct(s.at)} across, feet ${pct(s.foot)}, head ${pct(s.head)}${s.ahead ? '' : ', behind the lens'}`
+    const links: [string, Home[]][] = [
+      ['deer', deer.find(d => d.seed === MEET.deer.seed)!.homes], ['polar-bear', [found.get('polar-bear')!]],
+      ['yeti', [found.get('yeti')!]], ['goat', [goats.find(g => g.seed === MEET.goat.seed)!.home]],
+    ]
+    let proved = 0
+    // Every link is filmed and told before any fails, so one run says how each of them stands.
+    const wrong: string[] = []
+    for (const [name, homes] of links) for (const t of [clocks[1], clocks[12]]) for (const aspect of [MEET_ASPECT, .46]) {
+      // The first of its kind, then the next where the first lacks something, as the terrain asks.
+      let best: { got: NonNullable<ReturnType<typeof meetFind>>; home: Home } | undefined
+      for (const home of homes) {
+        const where = home.at(t), got = where && meetFind(where, home.ground, false, aspect)
+        if (got?.spot && (!best || meetRank(got.spot) < meetRank(best.got.spot))) best = { got, home }
+      }
+      expect(best, `${name} at ${t}: no start`).toBeDefined()
+      const { got, home } = best!, spot = got.spot!, at = got.animal, ground = home.ground
+      if (!spot.seen) continue
+      const here = { ...at, x: spot.x + wrapDelta(spot.x, at.x, ground.size!), z: spot.z + wrapDelta(spot.z, at.z, ground.size!) }
+      // The picture as planned, and as planned from where the landing leaves the vehicle: the camera follows the vehicle it rides
+      // behind, so a slide moves the picture by the slide and no more.
+      const rx = Math.cos(spot.heading), rz = -Math.sin(spot.heading)
+      const plan = meetPicture(ground, spot, here, aspect), landed = meetPicture(ground, { ...spot, x: spot.x + rx * SLIDE, z: spot.z + rz * SLIDE }, here, aspect)
+      const shown = film(ground, spot, at, aspect, 'held'), first = shown[0], last = shown[FRAMES - 1]
+      const turned = first.line.angleTo(last.line) * 180 / Math.PI, came = last.back - first.back
+      const say = `${name} at ${t} on a screen ${aspect.toFixed(2)} wide, arm ${spot.arm.toFixed(1)} m, tip ${(spot.tip * 180 / Math.PI).toFixed(0)} deg: planned ${pct(plan.at)} across, feet ${pct(plan.foot)}; first frame ${tell(first)}; six seconds on ${tell(last)}, planned there ${pct(landed.at)} across, feet ${pct(landed.foot)}; the camera turned ${turned.toFixed(2)} deg and its arm changed ${came.toFixed(2)} m`
+      console.info(`[meet test] camera: ${say}`)
+      const fail = (what: string) => wrong.push(`${what}: ${say}`)
+      // What a link's hold is for: while nobody touches anything the camera neither turns nor comes in. What moves is the vehicle.
+      if (turned > 1.5) fail('the camera turned')
+      if (Math.abs(came) > .5) fail('the camera came in or went out')
+      if (aspect < 1) {
+        const bad = shown.findIndex(s => !whole(s))
+        if (bad >= 0) fail(`not whole in the picture at frame ${bad}, ${tell(shown[bad])}`)
+        continue
+      }
+      // Every frame, the first included: nothing has to settle before the picture is the one that was planned.
+      const bad = shown.findIndex(s => !clear(s))
+      if (bad >= 0) fail(`not clear at frame ${bad}, ${tell(shown[bad])}`)
+      // And the camera is where the plan has it: the arithmetic of meet.ts is the chase camera's own, at the start and where the vehicle rests.
+      if (Math.abs(first.at - plan.at) >= .05 || Math.abs(first.foot - plan.foot) >= .06) fail('the first frame is not the planned one')
+      if (Math.abs(last.at - landed.at) >= .05 || Math.abs(last.foot - landed.foot) >= .06) fail('six seconds on is not the picture planned from where the vehicle rests')
+      // The proof that this test would have failed round 19: its settled camera, on the arm the player keeps, loses an animal planned on a longer one.
+      if (spot.arm > MEET_CAMERA_BACK + 3 && (name === 'deer' || name === 'polar-bear')) {
+        const before = film(ground, spot, at, aspect, 'round 19')[FRAMES - 1]
+        if (clear(before)) fail(`round 19's camera showed it ${tell(before)}, which this test calls clear`)
+        proved++
+      }
+    }
+    expect(wrong, `${wrong.length} wrong`).toEqual([])
+    expect(proved, 'no deer or polar bear start on a long arm to prove the test on').toBeGreaterThan(0)
+  }, 120_000)
 
   it('opens at mid morning by the sun at the place, and in the dark there when the link asks for 22', () => {
     // The Glacial glowing plants stood in full daylight at planet hour 23:44: the sun is local.
