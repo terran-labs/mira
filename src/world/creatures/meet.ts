@@ -868,19 +868,17 @@ const SEAT_REACH = LINK_POSE_FAR - 3, SEAT_FAR = 130
 /** The room kept from the places a first visitor may have been given meanwhile, on whichever screen, metres. */
 const FIRST_ROOM = APART + 1
 /**
- * The places of the ground that belong to one number, near a point: the ground of every world is laid out in one pattern of places
- * `PLACE` apart, a triangle to its neighbours, and each number has every twelfth. So two visitors never have one place, though neither
- * has heard of the other, they asked at different moments, their screens differ, or the animal walked on between.
+ * The places of the ground near a point, each with the number it belongs to: the ground of every world is laid out in one pattern of
+ * places `PLACE` apart, a triangle to its neighbours, and each number has every twelfth. So two visitors never have one place, though
+ * neither has heard of the other, they asked at different moments, their screens differ, or the animal walked on between.
  */
-export function ownPlaces(slot: number, at: { x: number; z: number }, reach: number, size?: number): { x: number; z: number }[] {
-  const high = PLACE * Math.sqrt(3) / 2, out: { x: number; z: number }[] = []
+function groundPlaces(at: { x: number; z: number }, reach: number, size?: number): { x: number; z: number; number: number }[] {
+  const high = PLACE * Math.sqrt(3) / 2, out: { x: number; z: number; number: number }[] = []
   // On a world that repeats a whole number of patterns goes round, so that it meets itself at the seam.
   const dx = size ? size / (Math.max(1, Math.floor(size / PLACE / 6)) * 6) : PLACE, dz = size ? size / (Math.max(1, Math.floor(size / high / 4)) * 4) : high
-  const mine = numberOf(slot)
   for (let j = Math.ceil((at.z - reach) / dz); j * dz <= at.z + reach; j++) for (let i = Math.ceil((at.x - reach) / dx - j / 2); (i + j / 2) * dx <= at.x + reach; i++) {
-    if (mod(i, 2) * 6 + mod(j - i, 6) !== mine) continue
-    const x = (i + j / 2) * dx, z = j * dz
-    if (Math.hypot(x - at.x, z - at.z) <= reach) out.push(size ? { x: wrapCoord(x, size), z: wrapCoord(z, size) } : { x, z })
+    const x = (i + j / 2) * dx, z = j * dz, number = mod(i, 2) * 6 + mod(j - i, 6)
+    if (Math.hypot(x - at.x, z - at.z) <= reach) out.push(size ? { x: wrapCoord(x, size), z: wrapCoord(z, size), number } : { x, z, number })
   }
   return out
 }
@@ -905,8 +903,9 @@ interface SeatAsk {
 }
 /**
  * Where one visitor's vehicle stands for a picture that is chosen. The first in a room, with nobody heard from, has the best place
- * itself. Everybody else has the nearest of their own (`ownPlaces`), clear of that one, out of the pictures of others and of their own;
- * never before the animal in somebody's picture nor within `CROWD_LENS` of a lens: further back is better than in the way. One who has a
+ * itself. Everybody else has the nearest of their own (`groundPlaces`), clear of that one, out of the pictures of others and of their own;
+ * never before the animal in somebody's picture nor within `CROWD_LENS` of a lens: further back is better than in the way. On steep ground
+ * a number may have none near: it takes a spare place of another's, as everybody else reckons it will (`seats`). One who has a
  * place already keeps it while it is clear of plants, people and the animals.
  */
 function ownSeat({ slot, mine, spot, met, away, its, cars, crowd, aspect, ground, first }: SeatAsk): { spot: MeetSpot; how: string; beside: { x: number; z: number }[] } | undefined {
@@ -929,7 +928,9 @@ function ownSeat({ slot, mine, spot, met, away, its, cars, crowd, aspect, ground
   const pictured = (car: Place): MeetSpot => {
     if (pose && hidden(car) && off(pose, car) <= SEAT_REACH) return put(car, pose)
     const bare = put(car, undefined), own = watch(ground, bare, met, aspect, crowd)
-    return own && off(own.pose, car) <= SEAT_REACH ? { ...bare, pose: own.pose } : bare
+    if (own && off(own.pose, car) <= SEAT_REACH) return { ...bare, pose: own.pose }
+    // Its own vehicle behind the animal, small, is still a picture of the animal.
+    return pose && off(pose, car) <= SEAT_REACH && bars(pose, car, aspect, off(pose, met), size) < 2 ? put(car, pose) : bare
   }
   const taken = (car: { x: number; z: number }, room: number) => cars.some(one => off(one, car) < room)
   // What a first visitor sees and where they stand, on a wide screen and on a phone: many who came later have that lens too.
@@ -939,10 +940,10 @@ function ownSeat({ slot, mine, spot, met, away, its, cars, crowd, aspect, ground
     return { firsts: firsts.map(({ one }) => one), lenses: [...firsts.flatMap(({ one, shape }) => one.pose ? [{ pose: one.pose, aspect: shape }] : []), ...crowd?.lenses ?? []].map(one => ({ ...one, back: off(one.pose, met) })) }
   })()
   /** What a place gives up: Infinity where a vehicle may not stand at all. The less the better, and among equals the nearest. */
-  const cost = (car: Place, counted = false): number => {
-    const { firsts, lenses } = known()
-    if (taken(car, APART) || firsts.some(one => off(one, car) < FIRST_ROOM)) return Infinity
-    const lens = pose ? off(pose, car) : off(car, met)
+  const cost = (car: Place, counted = false, unheard = false): number => {
+    const { firsts, lenses: all } = known(), lenses = unheard ? all.slice(0, firsts.filter(one => one.pose).length) : all, pose = unheard ? undefined : spot.pose
+    if (!unheard && taken(car, APART) || firsts.some(one => off(one, car) < FIRST_ROOM)) return Infinity
+    const lens = off(pose ?? firsts[0]?.pose ?? met, car)
     let price = 0
     // Round one that answers only near the places are counted off (`hearingPlaces`): the ground's own begin beyond them.
     if (off(car, met) < (met.within === undefined || counted ? away : met.within + PLACE)) return Infinity
@@ -957,21 +958,40 @@ function ownSeat({ slot, mine, spot, met, away, its, cars, crowd, aspect, ground
     if (pose && lens > SEAT_REACH) price += 2000
     return price + lens
   }
-  /** The visitor's own places, the best first. */
-  const own = (reach: number): Place[] => {
-    const around = pose ?? spot
-    return ownPlaces(slot, around, reach, size).map(p => ({ ...p, y: stands(p, MEET_BERTH) })).filter(p => Number.isFinite(p.y)).map(car => ({ car, price: cost(car) }))
-      .filter(one => one.price < Infinity).sort((a, b) => a.price - b.price).map(({ car }) => car)
+  /** The places near, with what each costs before anybody is heard from: the same for all who ask, whatever their screen. */
+  const around = (reach: number) => groundPlaces(known().firsts[0]?.pose ?? spot, reach, size).map(p => ({ ...p, y: stands(p, MEET_BERTH) })).filter(p => Number.isFinite(p.y))
+  type Seat = ReturnType<typeof around>[number]
+  /** Which place each number takes when nobody is heard from: the best of its own, or a spare one of the number before it, and so on. */
+  const seats = (places: readonly Seat[]): (Seat | undefined)[] => {
+    const { firsts } = known(), poses = firsts.flatMap(one => one.pose ?? []), seat: (Seat | undefined)[] = [], used = new Set<Seat>()
+    const priced = places.map(at => ({ at, price: poses.some(one => off(one, at) > SEAT_REACH) ? Infinity : cost(at, false, true) })).filter(one => one.price < Infinity).sort((a, b) => a.price - b.price)
+    for (let back = 0; back < SEATS; back++) for (let number = 1; number < SEATS; number++) {
+      const one = seat[number] ? undefined : priced.find(({ at }) => at.number === mod(number - back, SEATS) && !used.has(at))?.at
+      if (one) { seat[number] = one; used.add(one) }
+    }
+    return seat
   }
-  const beside = (but: { x: number; z: number }) => own(SEAT_REACH).filter(p => off(p, but) >= APART).slice(0, 6).map(({ x, z }) => ({ x, z }))
+  let reckoned: { places: Seat[]; table: (Seat | undefined)[]; used: Set<string> } | undefined
+  const placeOf = (at: { x: number; z: number }) => `${at.x} ${at.z}`, me = numberOf(slot)
+  const reckon = () => reckoned ??= (() => {
+    const places = around(SEAT_REACH), table = seats(places)
+    return { places, table, used: new Set(table.flatMap((at, number) => at && number !== me ? [placeOf(at)] : [])) }
+  })()
+  /** The visitor's places from which a picture can be had, the best first: theirs, then what others leave. With `far`, their own further off. */
+  const own = (far?: true): Place[] => {
+    const { places, table, used } = reckon()
+    return (far ? around(SEAT_FAR).filter(at => at.number === me) : places).filter(at => !used.has(placeOf(at))).map(at => ({ at, back: at === table[me] ? -1 : mod(me - at.number, SEATS), price: cost(at) }))
+      .filter(one => one.price < (far ? Infinity : 2000)).sort((a, b) => a.back - b.back || a.price - b.price).map(({ at: { x, y, z } }) => ({ x, y, z }))
+  }
+  const beside = (but: { x: number; z: number }) => own().filter(p => off(p, but) >= APART).slice(0, 6).map(({ x, z }) => ({ x, z }))
   if (mine) {
     // Off everybody as they stand and walk while it is looked at. Where they go a minute from now is no reason to move anybody.
     const y = footing(ground, mine.x, mine.z, EASY, MEET_BERTH), stays = Number.isFinite(y) && !taken(mine, APART - .5) && off(mine, met) <= SEAT_REACH && [...family, ...met.looks ?? []].every(one => off(one, mine) >= WAY_ROOM)
     if (stays) return { spot: pictured({ x: near(mine.x), y, z: near(mine.z) }), how: ', where they stood', beside: beside(mine) }
   }
   if (numberOf(slot) === 0 && !heard) return { spot, how: '', beside: beside(spot) }
-  const places = [...met.within === undefined ? [] : hearingPlaces(met, met.within, away, ground, known().firsts, stands).filter((_, i) => numberOf(slot) === (i + 1) % SEATS).filter(car => cost(car, true) < 1000), ...own(SEAT_REACH)]
-  const place = places[0] ?? own(SEAT_FAR)[0]
+  const places = [...met.within === undefined ? [] : hearingPlaces(met, met.within, away, ground, known().firsts, stands).filter((_, i) => numberOf(slot) === (i + 1) % SEATS).filter(car => cost(car, true) < 1000), ...own()]
+  const place = places[0] ?? own(true)[0]
   return place && { spot: pictured(place), how: ', at their own place', beside: places.slice(1, 7).map(({ x, z }) => ({ x, z })) }
 }
 /**

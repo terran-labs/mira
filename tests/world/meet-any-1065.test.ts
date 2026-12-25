@@ -423,6 +423,9 @@ describe('a link to an animal', () => {
               })
               const slots = Array.from({ length: 12 }, (_, slot) => slot), cars = slots.map(slot => start(slot, []))
               apart(cars, 'nobody heard from')
+              // Nor is the animal's picture the price of it.
+              const blind = cars[0]?.pose ? cars.filter(car => car && !car.pose).length : 0
+              if (blind > 2) wrong.push(`${say}: ${blind} of 12 without the picture the first one has`)
               const there = (but: number) => cars.filter((car, other): car is NonNullable<typeof car> => !!car && other !== but)
               // Eleven seconds on every cover lifts in one instant, with word of where everybody is.
               const again = slots.map(slot => start(slot, there(slot), cars[slot], 11))
