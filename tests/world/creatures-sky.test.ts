@@ -4,7 +4,8 @@
  * in the air, sitting beside its perch, or in a different place on another player's screen.
  */
 import { describe, expect, it } from 'vitest'
-import { SIERRA_WORLDS, WATER, sierraWorld } from './sierraWorlds'
+import { SIERRA_WORLDS, sierraWorld } from './sierraWorlds'
+import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { ALPINE_CANOPY, ALPINE_SKY_CAST, ALPINE_SKY_MEET, birdPoseFrom, planAlpineSky } from '../../src/world/creatures/skyFauna/alpineSky'
 import { birdWhereabouts, nextSeat } from '../../src/world/creatures/flight/seat'
 import { MEET, MEET_LATER, MEET_SHOW_BY } from '../../src/world/creatures/meet'
@@ -14,8 +15,10 @@ import { CAST, hasCast } from '../../src/world/creatures/cast'
 
 function skyWorld(seed: number, revision: number) {
   const w = sierraWorld(seed, revision)
-  const world: FlightWorld = { seed, canopy: ALPINE_CANOPY, ground: w.ground, water: () => WATER, clear: w.world.clear }
-  return { ...w, flight: world, home: w.frame.lake.centre }
+  // The birds leave the primary lake. Check the surface under each bird along its route.
+  const waterAt = (x: number, z: number) => w.basin ? w.water : lavaSurfaceAt(w.terrain.lava, x, z, -Infinity)
+  const world: FlightWorld = { seed, canopy: ALPINE_CANOPY, ground: w.ground, water: waterAt, clear: w.world.clear }
+  return { ...w, flight: world, waterAt, home: w.frame.lake.centre }
 }
 
 /**
@@ -57,7 +60,7 @@ describe('creatures-sky', () => {
   })
 
   it.each(FLIGHT_WORLDS)('flies every bird clear of ground and canopy over Sierra seed %i, revision %i', (seed, revision) => {
-    const { flight, home, ground } = skyWorld(seed, revision)
+    const { flight, home, ground, waterAt } = skyWorld(seed, revision)
     const plan = planAlpineSky(flight, home)
     expect(plan.paths).toHaveLength(ALPINE_SKY_CAST.length)
     expect(plan.thermals.length).toBeGreaterThan(0)
@@ -73,7 +76,7 @@ describe('creatures-sky', () => {
       for (let t = step; t <= path.period; t += step) {
         flightPose(path, t - path.phase, pose)
         for (const v of [pose.x, pose.y, pose.z, pose.yaw, pose.pitch, pose.roll, pose.speed]) expect(Number.isFinite(v), `${name} finite at ${t}`).toBe(true)
-        const surface = Math.max(ground(pose.x, pose.z), WATER)
+        const surface = Math.max(ground(pose.x, pose.z), waterAt(pose.x, pose.z))
         const need = requiredClearance(plan.canopy, path.perches, pose.x, pose.z)
         expect(pose.y - surface, `${name} clearance at ${t.toFixed(1)} s`).toBeGreaterThanOrEqual(need - .05)
         // It never jumps: no frame moves it further than a fast dive could.
@@ -107,7 +110,7 @@ describe('creatures-sky', () => {
     })
   })
 
-  it.each(SIERRA_WORLDS.filter((_, i) => i % 2 === 1))('gives two clients the same birds in the same places, seed %i revision %i', (seed, revision) => {
+  it.each(SIERRA_WORLDS.filter(([, revision]) => revision === 2))('gives two clients the same birds in the same places, seed %i revision %i', (seed, revision) => {
     const a = skyWorld(seed, revision), b = skyWorld(seed, revision)
     const one = planAlpineSky(a.flight, a.home), two = planAlpineSky(b.flight, b.home)
     const p = newFlightPose(), q = newFlightPose()

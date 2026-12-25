@@ -7,13 +7,13 @@ import { expect, it } from 'vitest'
 import { planCreatures } from '../../src/world/creatures/plan'
 import { creaturePose, newCreaturePose } from '../../src/world/creatures/pose'
 import { SIERRA_DEER_FAMILY, homeIn, identityFaunaFrame } from '../../src/world/creatures/worldFauna/species'
-import { SIERRA_WORLDS, WATER, sierraWorld } from './sierraWorlds'
+import { SIERRA_WORLDS, sierraWorld } from './sierraWorlds'
 
 // A family can appear to drink from dry grass, stand in the lake or jump between disconnected paths.
 it.each(SIERRA_WORLDS)('drinks over water on planted hooves, Sierra seed %i, revision %i', (seed, revision) => {
-  const { ground, frame, pad, trees, inRock } = sierraWorld(seed, revision)
+  const { ground, frame, pad, trees, inRock, water } = sierraWorld(seed, revision)
   const world = {
-    seed, ground, water: WATER,
+    seed, ground, water,
     clear: (x: number, z: number, r: number) => Math.hypot(x - pad.x, z - pad.z) > pad.radius + r
       && !trees.overlaps(x, z, r) && !inRock(x, z, r + .45),
   }
@@ -52,19 +52,19 @@ it.each(SIERRA_WORLDS)('drinks over water on planted hooves, Sierra seed %i, rev
       const { rig, animate } = muleDeer({ batch, mobile: true, palette, random: randomStream(member.seed) },
         root, kind, member.spec.species.legs, trunkHeight(member), ground)
       applyCreaturePose(rig, member, pose)
-      animate(time, { feed: pose.drink, drink: pose.drink, waterY: WATER, alert: 0, turn: 0, pace: 0, stride: 0, rest: 0 })
+      animate(time, { feed: pose.drink, drink: pose.drink, waterY: water, alert: 0, turn: 0, pace: 0, stride: 0, rest: 0 })
       applyCreatureLegs(rig, member, pose)
       const lip = root.getObjectByName('Poll')!.localToWorld(new THREE.Vector3(i === 1 ? .245 : .28, -.13, 0))
-      const depth = WATER - ground(lip.x, lip.z)
+      const depth = water - ground(lip.x, lip.z)
       expect(depth, kind + ' water under muzzle').toBeGreaterThan(0)
       if (!i) {
         expect(depth).toBeGreaterThanOrEqual(.05)
         expect(depth).toBeLessThanOrEqual(.4)
       }
-      expect(Math.abs(lip.y - WATER), kind + ' lip at surface').toBeLessThan(.005)
+      expect(Math.abs(lip.y - water), kind + ' lip at surface').toBeLessThan(.005)
       for (const [j, leg] of rig.legs.entries()) {
         const p = leg.foot.getWorldPosition(new THREE.Vector3()), foot = pose.feet[j]
-        expect(p.y, kind + ' dry sole').toBeGreaterThan(WATER)
+        expect(p.y, kind + ' dry sole').toBeGreaterThan(water)
         expect(Math.hypot(p.x - foot.x, p.z - foot.z), kind + ' planted hoof').toBeLessThan(1e-6)
         // A rigid sole may rest on the high edge of a rise.
         const clearance = p.y - ground(p.x, p.z)

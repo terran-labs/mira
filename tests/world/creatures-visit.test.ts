@@ -8,7 +8,6 @@ import { SIERRA_WORLDS, sierraWorld } from './sierraWorlds'
 // A visit is a walk off the shared round and back. What a player would see as a bug: a hoof that
 // skates, a body that jumps when the visit begins or ends, an animal that walks into the person
 // or the lake, or one that does not end up exactly where the rest of the room expects it.
-// Every seed at revision 0 and 1, among the trees and rocks of each (sierraWorlds.ts).
 it.each(SIERRA_WORLDS)('lets the fawn visit a patient person and return to its place, seed %i, revision %i', (seed, revision) => {
   const { ground, frame, pad, trees, world } = sierraWorld(seed, revision)
   const plan = planCreatures(world, [homeIn(frame, SIERRA_DEER_FAMILY)])
@@ -29,7 +28,7 @@ it.each(SIERRA_WORLDS)('lets the fawn visit a patient person and return to its p
     const alert = visitPose(herd, visit, t, ground, pose)
     if (alert === 1) looked = true
     if (!Number.isFinite(pose.x + pose.y + pose.z + pose.yaw + pose.pitch + pose.roll)) throw Error(`Non-finite body, ${label}`)
-    if (!(ground(pose.x, pose.z) > 0)) throw Error(`In the lake, ${label}`)
+    if (!(ground(pose.x, pose.z) > world.water)) throw Error(`In the lake, ${label}`)
     if (Math.hypot(pose.x - pad.x, pose.z - pad.z) < pad.radius) throw Error(`On the pad, ${label}`)
     nearest = Math.min(nearest, Math.hypot(pose.x - px, pose.z - pz))
     if (frame) {

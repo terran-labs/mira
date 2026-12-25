@@ -2,20 +2,19 @@ import { expect, it } from 'vitest'
 import { CREATURE_ACTIVITIES, bodiesOverlap, planCreatures } from '../../src/world/creatures/plan'
 import { REACH, legReach, creatureHip, creaturePose, newCreaturePose } from '../../src/world/creatures/pose'
 import { SIERRA_DEER_FAMILY, homeIn } from '../../src/world/creatures/worldFauna/species'
-import { SIERRA_WORLDS, WATER, sierraWorld } from './sierraWorlds'
+import { SIERRA_WORLDS, sierraWorld } from './sierraWorlds'
 
 // What a player would see as a bug: a deer that never leaves its spot, a hoof that skates or
 // hangs off a leg that cannot reach it, a body that jumps, an animal in the lake, or two
 // players looking at the same deer in different places.
-// Every seed at revision 0 (today's basin) and revision 1 (the basin frame turns and moves it).
 it.each(SIERRA_WORLDS)('walks the deer family over Sierra seed %i, revision %i, on planted hooves', (seed, revision) => {
-  const { ground, frame, pad, trees, rocks, inRock } = sierraWorld(seed, revision)
+  const { ground, frame, pad, trees, rocks, inRock, water } = sierraWorld(seed, revision)
   // Every collider the terrain reports near the deer: trunks, solid erratics and shore boulders.
   expect(rocks.length, 'solid rocks to route round').toBeGreaterThan(0)
   const family = homeIn(frame, SIERRA_DEER_FAMILY)
   // Deer keep a hand's breadth further off rocks than the game's own disc test asks.
   const world = {
-    seed, ground, water: WATER,
+    seed, ground, water,
     clear: (x: number, z: number, r: number) => Math.hypot(x - pad.x, z - pad.z) > pad.radius + r && !trees.overlaps(x, z, r) && !inRock(x, z, r + .45),
   }
   const plan = planCreatures(world, [family])
@@ -49,7 +48,7 @@ it.each(SIERRA_WORLDS)('walks the deer family over Sierra seed %i, revision %i, 
       const activity = creaturePose(plan, 0, m, t, ground, pose)
       expect(CREATURE_ACTIVITIES).toContain(activity)
       if (!Number.isFinite(pose.x + pose.y + pose.z + pose.yaw + pose.pitch + pose.roll)) throw Error(`Non-finite body, ${label}`)
-      if (!(ground(pose.x, pose.z) > WATER)) throw Error(`Body over water, ${label}`)
+      if (!(ground(pose.x, pose.z) > water)) throw Error(`Body over water, ${label}`)
       if (Math.hypot(pose.x - pad.x, pose.z - pad.z) < pad.radius) throw Error(`On the arrival pad, ${label}`)
       if (trees.overlaps(pose.x, pose.z, .2 * scale)) throw Error(`Walking through a tree, ${label}`)
       if (inRock(pose.x, pose.z, .2 * scale)) throw Error(`Walking through a rock, ${label}`)
@@ -70,7 +69,7 @@ it.each(SIERRA_WORLDS)('walks the deer family over Sierra seed %i, revision %i, 
         const leg = legs[i], prior = old.feet[i]
         if (!Number.isFinite(foot.x + foot.y + foot.z)) throw Error(`Non-finite hoof, ${label}`)
         if (foot.y < ground(foot.x, foot.z) - 1e-6) throw Error(`Hoof under the ground, ${label}, leg ${i}`)
-        if (foot.stance && !(ground(foot.x, foot.z) > WATER)) throw Error(`Hoof in the lake, ${label}, leg ${i}`)
+        if (foot.stance && !(ground(foot.x, foot.z) > water)) throw Error(`Hoof in the lake, ${label}, leg ${i}`)
         if (frame && foot.stance && prior.stance) {
           const slid = Math.hypot(foot.x - prior.x, foot.z - prior.z)
           // A planted hoof is the same point or, across one whole swing between frames, a new footfall.
