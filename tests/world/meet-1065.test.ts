@@ -16,7 +16,7 @@ import { goatBands, goatLinger, goatPace, goatScurry } from '../../shared/faunaP
 import { CAST } from '../../src/world/creatures/cast'
 import { planResidents, Residents } from '../../src/world/creatures/glacialFauna/residents'
 import {
-  MEET, MEET_ANIMALS, MEET_ARM_MOST, MEET_ASPECT, MEET_AT, MEET_FOOT_TALL, MEET_FOOT_WIDE, MEET_LOOK_UP, MEET_RIDE, meetFloor, MEET_BIG, MEET_CAMERA_BACK, MEET_CAMERA_RISE, MEET_CLOSEST, MEET_LENS, MEET_SHARE, MEET_DRAUGHT, MEET_EASY, MEET_FURTHEST, MEET_HERD, MEET_LEVEL, MEET_NEAREST, MEET_SHOW, MEET_SHOW_BY, MEET_SHOW_FROM, MEET_SHOW_REACH, MEET_SMALL, MEET_STAND, MEET_SWIMMER, meetAfloat, meetAnimal, meetAtVent, meetBand,
+  MEET, MEET_ANIMALS, MEET_ARM_MOST, MEET_ASPECT, MEET_AT, MEET_FOOT_TALL, MEET_FOOT_WIDE, MEET_LOOK_UP, MEET_RIDE, MEET_ARM_CLEAR, meetArmClear, meetCameraUp, meetFloor, MEET_BIG, MEET_CAMERA_BACK, MEET_CAMERA_RISE, MEET_CLOSEST, MEET_LENS, MEET_SHARE, MEET_DRAUGHT, MEET_EASY, MEET_FURTHEST, MEET_HERD, MEET_LEVEL, MEET_NEAREST, MEET_SHOW, MEET_SHOW_BY, MEET_SHOW_FROM, MEET_SHOW_REACH, MEET_SMALL, MEET_STAND, MEET_SWIMMER, meetAfloat, meetAnimal, meetAtVent, meetBand,
   meetCameraRoom, meetFind, meetOpen, meetPicture, meetRank, meetSide, meetSmall, headingOf, meetLink, meetRefused, meetSees, meetSeesHerd, meetStartAt, meetSurface, meetWithin, planWhereabouts, startAsked, startLink, startNear, swimWhereabouts,
   type MeetAnimal, type MeetGround, type MeetSpot, type Whereabouts,
 } from '../../src/world/creatures/meet'
@@ -41,7 +41,7 @@ import { multiLakeFaunaFrame, planDeerFamily, type FaunaFrame } from '../../src/
 import { sierraBasinFrame } from '../../src/world/terrain/glacialBasinFrame'
 import { freshwaterLakesOf } from '../../src/world/terrain/forestLayout'
 import { usesGlacialBasinPasses } from '../../src/world/terrain/worldTraits'
-import { ChaseCamera, camDistance, camFov, camHeight, camOffset, camZoomFar, type CameraVehicle } from '../../src/core/ChaseCamera'
+import { ChaseCamera, camClearance, camDistance, camFov, camHeight, camOffset, camZoomFar, type CameraVehicle } from '../../src/core/ChaseCamera'
 import type { Game } from '../../src/core/Game'
 import { LINK_HOLD_MOVE, LINK_HOLD_PLACED, linkCameraHold } from '../../src/core/linkCamera'
 import { RAPIER, initPhysics } from '../../src/core/physics'
@@ -288,6 +288,9 @@ describe('the first picture', () => {
     // The longest arm a start asks for is one the player can zoom to, and the camera rises along it as theirs does.
     expect(MEET_ARM_MOST).toBeLessThanOrEqual(camZoomFar.def.default + camOffset.def.default)
     expect(MEET_CAMERA_RISE).toBe(camHeight.def.default)
+    // More air under the arm than the camera itself asks for, so it is never planned where it would lift or draw in.
+    expect(MEET_ARM_CLEAR).toBeGreaterThan(camClearance.def.default)
+    expect(MEET_ARM_CLEAR).toBeLessThanOrEqual(camClearance.def.default + .3)
   })
 
   it('puts an animal that says how tall it is a quarter to a third across and a tenth of the height, on a desktop and a phone', () => {
@@ -467,6 +470,18 @@ describe('the view', () => {
     // the deer link showed the buggy side on, the camera pushed round by the trunks behind it.
     const open: MeetGround = { ...plain, heightAt: () => 0, liquidHeightAt: () => -Infinity, clear: undefined }
     expect(meetCameraRoom(open, 0, 0, 0, 0)).toBe(true)
+    // The chase camera's own rule: 1.2 m of air under its arm past the first fifth, and under and round its lens. Heading 0 faces -Z, so the lens is at +Z.
+    expect(meetArmClear(open, 0, 0, 0, 0)).toBe(true)
+    // A rise of one metre under the lens, which stands two metres up: the camera would lift itself over it.
+    expect(meetArmClear({ ...open, heightAt: (_x, z) => z > 8 ? 1 : 0 }, 0, 0, 0, 0)).toBe(false)
+    expect(meetArmClear({ ...open, heightAt: (_x, z) => z > 8 ? .5 : 0 }, 0, 0, 0, 0)).toBe(true)
+    // Ground beside the lens that is not under its line: the camera looks a ring round it.
+    expect(meetArmClear({ ...open, heightAt: (x, z) => x > .9 && z > 8.5 ? 1.5 : 0 }, 0, 0, 0, 0)).toBe(false)
+    // The vehicle's own ground under the first fifth of the arm is not in the way, as it is not for the camera.
+    expect(meetArmClear({ ...open, heightAt: (_x, z) => z > .2 && z < 1.4 ? 1.2 : 0 }, 0, 0, 0, 0)).toBe(true)
+    // Looking up from lower on the arm brings the lens down toward the ground: no further than leaves it that room.
+    expect(meetArmClear(open, 0, 0, 0, 0, MEET_CAMERA_BACK, -4 * Math.PI / 180)).toBe(true)
+    expect(meetArmClear(open, 0, 0, 0, 0, MEET_CAMERA_BACK, -6 * Math.PI / 180)).toBe(false)
     // Heading 0 faces -Z, so the camera is toward +Z. A bank four metres high from five metres back.
     expect(meetCameraRoom({ ...open, heightAt: (_x, z) => z > 5 ? 4 : 0 }, 0, 0, 0, 0)).toBe(false)
     expect(meetCameraRoom({ ...open, heightAt: (_x, z) => z < -5 ? 4 : 0 }, 0, 0, 0, 0), 'a bank ahead is no matter').toBe(true)
@@ -878,9 +893,9 @@ describe('in the worlds the table names', () => {
     const Y = new THREE.Vector3(0, 1, 0), dt = 1 / 50, FRAMES = 300
     // The landing: the vehicle slides this far to its right at 1.6 m/s as it falls onto its wheels, then rests. Faster than the
     // metre a second the chase camera reads as driving. The distance is a guess, not a measure of the game's own landing.
-    const SLIDE = .8, SLIDE_SPEED = 1.6
+    const SLIDE = .5, SLIDE_SPEED = 1.6
     /** What one frame shows: the animal in the picture, the line the lens looks along, and how far the lens is from the vehicle. */
-    type Shown = { at: number; foot: number; head: number; ahead: boolean; line: THREE.Vector3; back: number }
+    type Shown = { at: number; foot: number; head: number; ahead: boolean; line: THREE.Vector3; back: number; high: number }
     const film = (ground: MeetGround, spot: MeetSpot, at: Whereabouts, aspect: number, how: 'held' | 'round 19') => {
       const size = ground.size!, ax = spot.x + wrapDelta(spot.x, at.x, size), az = spot.z + wrapDelta(spot.z, at.z, size)
       const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
@@ -920,6 +935,7 @@ describe('in the worlds the table names', () => {
         shown.push({
           at: (foot.x + 1) / 2, foot: (foot.y + 1) / 2, head: (head.y + 1) / 2, ahead: foot.z < 1,
           line: lens.getWorldDirection(new THREE.Vector3()), back: lens.getWorldPosition(new THREE.Vector3()).distanceTo(object.position),
+          high: lens.getWorldPosition(new THREE.Vector3()).y - object.position.y,
         })
       }
       chase.dispose()
@@ -956,12 +972,16 @@ describe('in the worlds the table names', () => {
       const plan = meetPicture(ground, spot, here, aspect), landed = meetPicture(ground, { ...spot, x: spot.x + rx * SLIDE, z: spot.z + rz * SLIDE }, here, aspect)
       const shown = film(ground, spot, at, aspect, 'held'), first = shown[0], last = shown[FRAMES - 1]
       const turned = first.line.angleTo(last.line) * 180 / Math.PI, came = last.back - first.back
-      const say = `${name} at ${t} on a screen ${aspect.toFixed(2)} wide, arm ${spot.arm.toFixed(1)} m, tip ${(spot.tip * 180 / Math.PI).toFixed(0)} deg: planned ${pct(plan.at)} across, feet ${pct(plan.foot)}; first frame ${tell(first)}; six seconds on ${tell(last)}, planned there ${pct(landed.at)} across, feet ${pct(landed.foot)}; the camera turned ${turned.toFixed(2)} deg and its arm changed ${came.toFixed(2)} m`
+      // Where the plan has the lens from the vehicle: over it by the camera's lift and behind it by the arm, tipped as the line is.
+      const lift = meetCameraUp(spot.arm) - MEET_RIDE, lifted = first.high - (lift * Math.cos(spot.tip) + spot.arm * Math.sin(spot.tip)), drawn = Math.hypot(spot.arm, lift) - first.back
+      const say = `${name} at ${t} on a screen ${aspect.toFixed(2)} wide, arm ${spot.arm.toFixed(1)} m, tip ${(spot.tip * 180 / Math.PI).toFixed(0)} deg: planned ${pct(plan.at)} across, feet ${pct(plan.foot)}; first frame ${tell(first)}; six seconds on ${tell(last)}, planned there ${pct(landed.at)} across, feet ${pct(landed.foot)}; the camera turned ${turned.toFixed(2)} deg and its arm changed ${came.toFixed(2)} m; in the first frame the ground had lifted the lens ${lifted.toFixed(2)} m and drawn it in ${drawn.toFixed(2)} m`
       console.info(`[meet test] camera: ${say}`)
       const fail = (what: string) => wrong.push(`${what}: ${say}`)
       // What a link's hold is for: while nobody touches anything the camera neither turns nor comes in. What moves is the vehicle.
       if (turned > 1.5) fail('the camera turned')
       if (Math.abs(came) > .5) fail('the camera came in or went out')
+      // And the ground leaves it where the plan has it: a start is not planned where the camera lifts over a bank or draws in from one.
+      if (!meetArmClear(ground, spot.x, spot.y, spot.z, spot.look, spot.arm, spot.tip)) fail('the plan itself has ground under the camera\'s arm')
       if (aspect < 1) {
         const bad = shown.findIndex(s => !whole(s))
         if (bad >= 0) fail(`not whole in the picture at frame ${bad}, ${tell(shown[bad])}`)

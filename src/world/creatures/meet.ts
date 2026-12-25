@@ -512,7 +512,7 @@ export function meetTip(ground: MeetGround, spot: { x: number; y: number; z: num
     if (t < 0) {
       const eye = meetEye(ground, spot.x, spot.y, spot.z, spot.look, spot.arm, t)
       const under = Math.max(ground.heightAt(eye.x, eye.z), ground.liquidHeightAt(eye.x, eye.z))
-      if (!(eye.y >= under + MEET_EYE_LEAST) || picture.head > PICTURE_HEAD || !meetSees(ground, spot.x, spot.y, spot.z, spot.look, animal, false, spot.arm, t)) break
+      if (!(eye.y >= under + MEET_EYE_LEAST) || !meetArmClear(ground, spot.x, spot.y, spot.z, spot.look, spot.arm, t) || picture.head > PICTURE_HEAD || !meetSees(ground, spot.x, spot.y, spot.z, spot.look, animal, false, spot.arm, t)) break
     }
     tip = t
     if (picture.foot >= floor) break
@@ -544,22 +544,53 @@ export function meetSeesHerd(ground: MeetGround, x: number, y: number, z: number
 }
 
 /**
+ * What the chase camera asks of the ground under its arm (core/ChaseCamera.ts, `armLift`, `constrainCamera` and the ring round
+ * its lens): `MEET_ARM_CLEAR` metres of air under every point of the line from the point it turns about to the lens, past the
+ * first `MEET_ARM_FROM` of it, and under the lens and `MEET_LENS_RING` metres round it. Where the ground has less, the camera
+ * lifts itself over it, and where that is not enough it draws in: on a goat's mountain a 13 m arm came in two metres and the
+ * goat, planned 29% across with its feet at 20%, stood 16% across with its feet at the picture's foot (the film of the camera,
+ * 24 December 2026). The camera's own clearance is 1.2 m; a tenth more here, so a start is never planned at its edge.
+ */
+export const MEET_ARM_CLEAR = 1.3, MEET_ARM_FROM = .2, MEET_LENS_RING = 1.2
+
+/**
+ * Whether the chase camera of a vehicle started at (x, y, z) stands where the plan has it when it looks along `heading` on an
+ * arm that long, tipped by `tip`: the ground and the water leave its arm and its lens the room the camera asks for, so it
+ * neither lifts nor draws in by itself, and the first picture is the planned one.
+ */
+export function meetArmClear(ground: MeetGround, x: number, y: number, z: number, heading: number, arm: number = MEET_CAMERA_BACK, tip = 0): boolean {
+  const lift = meetCameraUp(arm) - MEET_RIDE, bx = Math.sin(heading), bz = Math.cos(heading), size = ground.size
+  // The point the camera turns about, over the vehicle, and the lens at the end of its arm: as `meetEye` has them.
+  const pb = -lift * Math.sin(tip), py = y + MEET_RIDE + lift * Math.cos(tip), lb = pb + arm * Math.cos(tip), ly = py + arm * Math.sin(tip)
+  const over = (px: number, pz: number) => {
+    const wx = size ? wrapCoord(px, size) : px, wz = size ? wrapCoord(pz, size) : pz
+    return Math.max(ground.heightAt(wx, wz), ground.liquidHeightAt(wx, wz))
+  }
+  const steps = Math.max(4, Math.ceil(arm * 2))
+  for (let i = Math.floor(steps * MEET_ARM_FROM); i <= steps; i++) {
+    const k = i / steps, back = pb + (lb - pb) * k
+    if (!(over(x + bx * back, z + bz * back) <= py + (ly - py) * k - MEET_ARM_CLEAR)) return false
+  }
+  const cx = x + bx * lb, cz = z + bz * lb
+  for (let a = 0; a < 6; a++) if (!(over(cx + Math.cos(a * Math.PI / 3) * MEET_LENS_RING, cz + Math.sin(a * Math.PI / 3) * MEET_LENS_RING) <= ly - MEET_ARM_CLEAR)) return false
+  return true
+}
+
+/**
  * Whether the chase camera has room behind a vehicle started at (x, y, z) when it looks along `heading`: the
- * ground does not rise into the line from the roof to the camera, and no trunk or rock stands
+ * ground leaves its arm alone (`meetArmClear`), and no trunk or rock stands
  * within `MEET_CAMERA_SIDE` of it. Against a bank the camera rides up and looks over the car
  * (the Yeti link, 24 December 2026: the family in the picture and no buggy); among trunks it
  * swings round to the side (the deer link the same day: the buggy side on, the deer at the edge).
  */
 export function meetCameraRoom(ground: MeetGround, x: number, y: number, z: number, heading: number, arm: number = MEET_CAMERA_BACK): boolean {
+  if (!meetArmClear(ground, x, y, z, heading, arm)) return false
   const bx = Math.sin(heading), bz = Math.cos(heading), size = ground.size
   // The whole of the arm: ten metres for the camera's own, and as far as a longer one reaches.
-  const reach = Math.max(MEET_CAMERA_CLEAR, Math.ceil(arm + .75)), up = meetCameraUp(arm)
-  for (let back = 1; back <= reach; back++) {
+  const reach = Math.max(MEET_CAMERA_CLEAR, Math.ceil(arm + .75))
+  for (let back = 2; back <= reach; back++) {
     const px = size ? wrapCoord(x + bx * back, size) : x + bx * back, pz = size ? wrapCoord(z + bz * back, size) : z + bz * back
-    const under = Math.max(ground.heightAt(px, pz), ground.liquidHeightAt(px, pz))
-    // Half a metre at the tail, and at the camera a metre under it.
-    if (!(under <= y + .5 + (up - 1.5) * back / arm)) return false
-    if (back >= 2 && ground.clear?.(px, pz, MEET_CAMERA_SIDE) === false) return false
+    if (ground.clear?.(px, pz, MEET_CAMERA_SIDE) === false) return false
   }
   return true
 }
