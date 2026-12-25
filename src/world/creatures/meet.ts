@@ -77,6 +77,8 @@ export interface Whereabouts extends Place {
   hx: number; hz: number
   /** The nearest a start may be, metres. */
   keep?: number
+  /** The way it is seen best from, where that is not straight before its face: with what it tends beside it. A unit vector over the ground. */
+  best?: { hx: number; hz: number }
   /** The furthest a visitor may park for it to answer them, metres: a start within that goes before any other. */
   within?: number
   /** How tall it stands, metres. */
@@ -323,24 +325,27 @@ const SMALL_SHARE = .15, SMALL_BACK = .3, SMALL_UP = 1.5, SMALL_LOW = .15, SMALL
 /**
  * What it costs a lens to see an animal from the dark side; for each radian it is off the way the face looks, up to `FACED`, where the
  * face still shows; and for each radian past that. So the lit side of a face goes before the shaded one, and any view of the face before
- * the back: a phone's visitor met three tortoises from behind, in the sun (25 December 2026).
+ * the back: a phone's visitor met three tortoises from behind, in the sun (25 December 2026). `ASIDE` is for each radian it is off
+ * the way an animal says it is seen best from: enough to choose among views of the face, and never the back.
  */
-const SHADE = 2, FACE = .6, FACED = Math.PI / 3, TURNED = 4
+const SHADE = 2, ASIDE = .8, FACE = .6, FACED = Math.PI / 3, TURNED = 4
 const offCost = (off: number): number => off * FACE + Math.max(0, off - FACED) * (TURNED - FACE)
 /**
  * What a view of the animal's face from that side of it costs, by the worst of the ways it faces while it may be looked at: a tortoise
  * that turns round between two walks is seen from its side, not from behind until it has turned. `less` is taken off every angle.
  */
 const faceCost = (way: number, animal: Whereabouts, less = 0): number => offCost(Math.max(0, worstOff(way, animal) - less))
+const angleTo = (way: number, { hx, hz }: { hx: number; hz: number }): number =>
+  Math.acos(Math.max(-1, Math.min(1, (Math.sin(way) * hx + Math.cos(way) * hz) / (Math.hypot(hx, hz) || 1))))
 /** How far off the way its face looks that side of it is, radians, at the worst while it may be looked at. */
 function worstOff(way: number, animal: Whereabouts): number {
-  const x = Math.sin(way), z = Math.cos(way), faces = animal.looks?.length ? animal.looks : [animal]
+  const faces = animal.looks?.length ? animal.looks : [animal]
   let off = 0
-  for (const { hx, hz } of faces) off = Math.max(off, Math.acos(Math.max(-1, Math.min(1, (x * hx + z * hz) / (Math.hypot(hx, hz) || 1)))))
+  for (const face of faces) off = Math.max(off, angleTo(way, face))
   return off
 }
 const viewCost = (way: number, animal: Whereabouts, sun?: { x: number; z: number }): number =>
-  faceCost(way, animal) + (sun ? (1 - (Math.sin(way) * sun.x + Math.cos(way) * sun.z)) / 2 * SHADE : 0)
+  faceCost(way, animal) + (animal.best ? ASIDE * angleTo(way, animal.best) : 0) + (sun ? (1 - (Math.sin(way) * sun.x + Math.cos(way) * sun.z)) / 2 * SHADE : 0)
 /** What the side away from the vehicle's own camera costs a lens, whose view goes back there past the vehicle. */
 const FAR_SIDE = .4
 /** How far from an animal so tall its lens stands for a share of the picture, metres. */
