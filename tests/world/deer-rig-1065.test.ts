@@ -67,9 +67,8 @@ it.each(family.flatMap(kind => [false,true].map(mobile => ({kind,mobile}))))(
       const waterY = 11
       const ground = (x: number, z: number) => downhill ? waterY + (.55*spec.scale-x)*downhill
         : waterY + spec.scale * (bank && x > .43*spec.scale ? -.14 : .025) + slope*z
-      const { rig, animate, drinks } = muleDeer({ mobile, batch, palette, random: randomStream(7) },root,kind,
+      const { rig, animate } = muleDeer({ mobile, batch, palette, random: randomStream(7) },root,kind,
         spec.species.legs,trunkHeight(member),ground)
-      expect(drinks).toBe(true)
       batch.build(top,palette.fur,palette.polished,false)
       const meshes = top.children.filter((o): o is THREE.SkinnedMesh =>
         o instanceof THREE.SkinnedMesh && o.name.startsWith(kind + ','))

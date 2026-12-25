@@ -1374,6 +1374,8 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
     const deer = herd[i]
     savedPos.copy(deer.root.position)
     creaturePose(plan, 0, i, 0, flatGround, deer.pose)
+    // Keep the level survey out of the hoof cache used on the real bank.
+    deer.rig.tread = flatGround
     applyCreaturePose(deer.rig, deer.member, deer.pose)
     const still = { feed: 0, alert: 0, turn: 0, rest: 0, pace: 0, stride: 0, play: 0 }
     const samples: [Partial<DeerLook>, number?][] = [
@@ -1388,6 +1390,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       applyCreatureLegs(deer.rig, deer.member, deer.pose)
       fitting = undefined
     }))
+    deer.rig.tread = deerGround
     deer.root.position.copy(savedPos)
     yield
   }
