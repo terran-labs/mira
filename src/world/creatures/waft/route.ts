@@ -83,7 +83,7 @@ export function planGarden(seed: number, look: number, sites: readonly GrottoSit
     look: 0, turn: 0, descent: 0, dripAge: 0, dripSide: 0, approach: 0, turnLag: 0, greeting: 0,
   }))
 
-  // Slow to a shared pause, then pass hem to hem. Sample the same
+  // Slow to a shared pause, then pass side by side. Sample the same
   // turn half a second earlier for the drag on the trailing edge.
   function progress(distance: number) {
     const offset = distance / length - .5
@@ -165,14 +165,13 @@ export function planGarden(seed: number, look: number, sites: readonly GrottoSit
     // lanes intact in between, where there is room to rise instead.
     const freedom = smoothstep(elapsed, 0, 2) * (1 - smoothstep(elapsed, linger - 2, linger))
     const shift = freedom * (workTurn[stop] + aside / Math.max(1, total))
-    // Turn side by side first. Their eyes meet before the petals do
-    // and stay turned as the two bells drift apart.
+    // Their eyes meet before the pause and stay turned as they part.
     let yaw = heading + shift * (1 - cross) + cross * Math.PI / 2
     withdraw *= freedom / Math.max(1, total)
     back += .14 * withdraw
-    // While passing, let the pair give way together. The separation
-    // follows the rolled edge at the widest point of the petal.
-    const lane = sign * HEM_RADIUS * cross
+    // Each yields a little beyond the rim, leaving a hand's breadth
+    // between the petals even as they trail through the turn.
+    const lane = sign * (HEM_RADIUS + .12) * cross
     let px = seat.x - back * sin(heading + shift) - lane * hx
     let pz = seat.z - back * cos(heading + shift) - lane * hz
     let glance = 0

@@ -12,6 +12,7 @@ import { createWaftStudy } from '../../src/world/creatures/waft'
 import { createBody } from '../../src/world/creatures/waft/body'
 import { domeHeight } from '../../src/world/creatures/waft/cap'
 import { planGarden } from '../../src/world/creatures/waft/route'
+import { HEM_RADIUS } from '../../src/world/creatures/waft/rig'
 import { createGardener } from '../../src/world/creatures/waft/garden'
 import * as sky from '../../src/world/sky/dayCycle'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
@@ -205,7 +206,7 @@ it('waits for the room, then a late joiner sees the same welcome with the driver
   } finally { resetCreatureEvents(); setCreatureRoom(undefined) }
 })
 
-it('meets at the hems, then exchanges caps without the bells passing through one another', () => {
+it('keeps daylight between the hems while exchanging caps', () => {
   const route = planGarden(42, LOOK_MIRE, sites, () => .2, () => -.2)!
   const start = -route.group.phase
   const meet = start + route.meeting
@@ -217,8 +218,7 @@ it('meets at the hems, then exchanges caps without the bells passing through one
   }
   for (let t = start; t < start + route.group.cycle; t += .1) {
     const [a, b] = route.pairAt(t, [], 1024)
-    // The two faces must never overlap, even as the hems brush.
-    expect(a.position.distanceTo(b.position)).toBeGreaterThan(1.2)
+    expect(a.position.distanceTo(b.position)).toBeGreaterThan(2 * HEM_RADIUS)
   }
   const poses = route.pairAt(meet, [], 1024)
   const towards = poses[1].position.clone().sub(poses[0].position).normalize()
@@ -240,7 +240,8 @@ it('meets at the hems, then exchanges caps without the bells passing through one
       body.dispose()
       return edge.add(pose.position)
     })
-    expect(rims[0].distanceTo(rims[1])).toBeLessThan(.005)
+    // An unsigned distance would also pass if the two rims crossed.
+    expect(rims[1].sub(rims[0]).dot(towards)).toBeGreaterThan(0)
   }
 })
 

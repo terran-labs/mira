@@ -10,7 +10,7 @@ const V = Vector3
 const workingBend = [.12, .56, .48, -1.45, -3.2, .71, .5, 0]
 export const SIDES = [-1, 1] as const
 export const SLEEVE_SCALE = .8
-/** Radius at the two sides of the rolled hem where gardeners greet. */
+/** Radius at the two sides of the rolled hem where gardeners pass. */
 export const HEM_RADIUS = .841
 export const EYE_HEIGHT = .875, EYE_DEPTH = .307
 export const REST_HEIGHT = 1.45, WORK_HEIGHT = .73
@@ -46,7 +46,7 @@ export interface Task {
   approach?: number
   turnLag?: number
   greeting?: number
-  /** One open palm for a visitor. Independent of meeting hem to hem. */
+  /** One open palm for a visitor. Independent of passing the other gardener. */
   wave?: number
   /** Fold the arms clear of a vehicle without changing the round or the glow. */
   waiting?: number
