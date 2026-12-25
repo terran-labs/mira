@@ -16,7 +16,7 @@ import { goatBands, goatLinger, goatPace, goatScurry } from '../../shared/faunaP
 import { CAST } from '../../src/world/creatures/cast'
 import { planResidents, Residents } from '../../src/world/creatures/glacialFauna/residents'
 import {
-  MEET, MEET_ANIMALS, MEET_ARM_MOST, MEET_ASPECT, MEET_AT, MEET_FOOT_TALL, MEET_FOOT_WIDE, MEET_LOOK_UP, MEET_RIDE, MEET_ARM_CLEAR, meetArmClear, meetCameraUp, meetFlat, meetFloor, MEET_BIG, MEET_CAMERA_BACK, MEET_CAMERA_RISE, MEET_CLOSEST, MEET_LENS, MEET_SHARE, MEET_DRAUGHT, MEET_EASY, MEET_FURTHEST, MEET_HERD, MEET_LEVEL, MEET_NEAREST, MEET_SHOW, MEET_SHOW_BY, MEET_SHOW_FROM, MEET_SHOW_REACH, MEET_SMALL, MEET_STAND, MEET_SWIMMER, meetAfloat, meetAnimal, meetAtVent, meetBand,
+  MEET, MEET_ANIMALS, MEET_ARM_MOST, MEET_ASPECT, MEET_AT, MEET_FOOT_TALL, MEET_FOOT_WIDE, MEET_LOOK_UP, MEET_RIDE, MEET_ARM_CLEAR, meetArmClear, meetCameraUp, meetFlat, meetFloor, MEET_BIG, MEET_CAMERA_BACK, MEET_CAMERA_RISE, MEET_CLOSEST, MEET_LENS, MEET_SHARE, MEET_DRAUGHT, MEET_EASY, MEET_FURTHEST, MEET_HERD, MEET_LEVEL, MEET_NEAREST, MEET_SHOW, MEET_SHOW_BY, MEET_SHOW_FROM, MEET_SHOW_REACH, MEET_SMALL, MEET_STAND, MEET_STAY, MEET_PASS, MEET_SWIMMER, meetAfloat, meetAnimal, meetAtVent, meetBand,
   meetCameraRoom, meetFind, meetLow, meetOpen, meetPicture, meetRank, meetShaded, meetSide, meetSmall, headingOf, meetLink, meetRefused, meetSees, meetSeesHerd, meetStartAt, meetSurface, meetWithin, planWhereabouts, startAsked, startLink, startNear, swimWhereabouts,
   type MeetAnimal, type MeetGround, type MeetSpot, type Whereabouts,
 } from '../../src/world/creatures/meet'
@@ -272,6 +272,39 @@ describe('the room an animal is given', () => {
     // And she is in the picture from the first frame, where she is now, as well as where she will be.
     expect(meetSees(open, spot.x, spot.y, spot.z, spot.look, { x: 0, y: 0, z: 0 }, true)).toBe(true)
     showsIt(found.animal, spot)
+  })
+
+  // The bug it catches: preview round 20's polar bear, 9 m off in the first frame of `?meet=polar-bear`, had walked to
+  // 14 m and out of the picture six seconds on. The start looked ahead to the uncover and no further.
+  it('meets a walking animal from where it is still in the picture seconds into the visit, and not on its way there', () => {
+    // A doe walking east at 1.2 m/s: where she is when the cover lifts, and where she has walked to `MEET_STAY` seconds after.
+    const on = 12 + 1.2 * MEET_STAY
+    const doe = { x: 0, y: 0, z: 0, hx: 1, hz: 0, tall: 1.07, later: { x: 12, y: 0, z: 0 }, after: { x: on, y: 0, z: 0 } }
+    for (const aspect of [MEET_ASPECT, .46]) {
+      const found = meetFind(doe, open, false, aspect)!, spot = found.spot!
+      expect(spot.by).toBe('near')
+      // In the first picture she is before the lens where the plan puts her, as for one that stands.
+      expect(meetPicture(open, spot, found.animal, aspect).ahead).toBeGreaterThan(1)
+      if (aspect > 1) showsIt(found.animal, spot)
+      // On a desktop there is such a place on open ground. A phone's picture is some six metres wide where she stands and
+      // she walks eight: there the start says when she will leave it, and is never wrong when it says she stays.
+      if (aspect > 1) expect(spot.leaves).toBeUndefined()
+      if (!spot.leaves) {
+        // Where she has walked to is before the lens and between the picture's edges.
+        const then = meetPicture(open, spot, { x: on, y: 0, z: 0, tall: doe.tall }, aspect)
+        expect(then.ahead).toBeGreaterThan(1)
+        expect(then.at).toBeGreaterThan(aspect > 1 ? .1 - 1e-9 : .06 - 1e-9)
+        expect(then.at).toBeLessThan(aspect > 1 ? .72 + 1e-9 : .94 + 1e-9)
+      }
+      // And she never walks into the vehicle on the way.
+      const along = Math.min(on, Math.max(12, spot.x))
+      expect(Math.hypot(spot.x - along, spot.z)).toBeGreaterThanOrEqual(Math.min(MEET_PASS, spot.distance) - .02)
+    }
+    // One that stands where it is, asked the same way, is met exactly as before.
+    const still = { ...doe, later: undefined, after: { x: .3, y: 0, z: 0 } }
+    const plain = meetFind({ ...still, after: undefined }, open)!.spot!, same = meetFind(still, open)!.spot!
+    expect(same.look).toBe(plain.look)
+    expect(same.x).toBe(plain.x)
   })
 
   it('wants a bench under 12 degrees beside the animal, then ground under 20 beside it, and 25 only when there is no bench', () => {

@@ -41,6 +41,11 @@ export interface Whereabouts {
    * it: the start is chosen beside that place, and out of the way between here and there.
    */
   later?: { x: number; y: number; z: number }
+  /**
+   * Where it will be `MEET_STAY` seconds after that, when it is walking: six seconds into the visit
+   * and a little more. A start is chosen so it is still in the picture there, and out of its way.
+   */
+  after?: { x: number; y: number; z: number }
   /** What the place is, when it is not simply where the animal stands now: for the console line. */
   note?: string
   /**
@@ -206,6 +211,8 @@ export interface MeetSpot {
   seen: boolean
   /** True when the animal stands in the shadow of the ground or of a tree (`meetShaded`). Left out where the world does not say where the sun is, or it is down. */
   shaded?: boolean
+  /** True when it is walking and no place of the search kept it in the picture for the visit's first seconds (`Whereabouts.after`). */
+  leaves?: boolean
   /**
    * On a screen held upright, for an animal that says how tall it is and is in view: true when its feet show under the top of
    * the drag ring however the line is tipped (`meetFloor`), false when they stand over it. Left out on a screen wider than tall.
@@ -287,6 +294,23 @@ export const MEET_FURTHEST = 130
  * chose a place 14 m from a goat that stood 4.5 m behind the vehicle when the cover lifted.
  */
 export const MEET_LATER = 10
+/**
+ * Seconds after that for which a walking animal is to stay in the picture: six, which is when a
+ * first picture is judged a second time, and one more for the arrival's own time. A polar bear met
+ * 9 m off in the first frame had walked to 14 m and out of the picture six seconds on (preview
+ * round 20, 24 December 2026): the start looked as far ahead as the uncover and no further. Where
+ * it may have walked to is wider than where it is first put: anywhere across the picture between
+ * its left edge and the panel on a desktop's right, and not behind the vehicle (`STAYS_HULL`).
+ */
+export const MEET_STAY = 7
+const STAYS_WIDE = [.1, .72] as const, STAYS_TALL = [.06, .94] as const, STAYS_HULL = .06
+/**
+ * How near a walking animal may pass the standing vehicle in those seconds, metres between their middles. Its family's
+ * distance is how near a vehicle comes to it; where it walks by itself afterwards is its own, short of through the hull.
+ */
+export const MEET_PASS = 4
+/** What a place costs that the animal walks out of the picture from: as much as one with a trunk before it. */
+const GONE = 6
 /**
  * The first picture (the lane lead, 24 December 2026, after the first frame of every link in
  * preview round 15: a deer 19 m off behind a bank, bears half behind the buggy's shoulder).
@@ -832,6 +856,8 @@ export interface MeetFound {
  *
  * An animal that is walking is met where it will be ten seconds on (`Whereabouts.later`), when
  * the arrival's cover lifts, from a place it does not pass within its own distance of on the way.
+ * Where its family says where it goes next (`Whereabouts.after`), a place it stays in the picture
+ * from for those seconds is taken before one it walks out of, and none it walks into.
  *
  * An animal of the water is met on the water by a vehicle that `floats`. One that does not
  * float, or finds no open water within 60 m (a narwhal under the sea ice), is offered dry
@@ -937,6 +963,8 @@ export function meetRank(spot: MeetSpot | undefined): number {
   if (!spot) return 99
   return (spot.by === 'near' ? 0 : spot.by === 'easy' ? 4 : spot.by === 'wide' ? 8 : spot.by === 'flattest' ? 12 : 16)
     + (meetSmall(spot) ? spot.low === false ? 5 : 6 : 0) + (spot.low ? 10 : 0) + (spot.seen ? 0 : 2) + (spot.open ? 0 : 1) + (spot.shaded ? 1 : 0)
+    // One that walks out of the picture is behind one on a bank that stays in it, and before one too small to see.
+    + (spot.leaves ? 4.5 : 0)
 }
 
 /** The start alone: see `meetFind`. */
@@ -966,6 +994,12 @@ function search(animal: Whereabouts, was: { x: number; y: number; z: number } | 
   // Where it comes from, from where it will be: the way it walks meanwhile.
   const wx = was ? (size ? wrapCoord(was.x - animal.x, size) : was.x - animal.x) : 0, wz = was ? (size ? wrapCoord(was.z - animal.z, size) : was.z - animal.z) : 0
   const walked = wx * wx + wz * wz
+  // And where it goes in the visit's first seconds, from where it will be: the way it walks while it is watched.
+  const then = animal.after
+  const tx = then ? (size ? wrapCoord(then.x - animal.x, size) : then.x - animal.x) : 0, tz = then ? (size ? wrapCoord(then.z - animal.z, size) : then.z - animal.z) : 0
+  const going = tx * tx + tz * tz, stays = aspect < 1 ? STAYS_TALL : STAYS_WIDE
+  // Where that is, for the picture: one that only shifts its feet is not asked about.
+  const there = then && going > 1 ? { x: size ? wrapCoord(then.x, size) : then.x, y: then.y, z: size ? wrapCoord(then.z, size) : then.z } : undefined
   const sun = ground.sunAt?.(animal.x, animal.z)
   // The picture's metres are drawn ones: on the ground they are this much shorter (`meetFlat`).
   const flat = meetFlat(ground, animal.y)
@@ -1003,7 +1037,12 @@ function search(animal: Whereabouts, was: { x: number; y: number; z: number } | 
         // The angle, from the start, between where it is and where it will be: small is a walk towards or away, in the picture all the way.
         apart = Math.abs(Math.atan2(-ox * (wz - oz) + oz * (wx - ox), -ox * (wx - ox) - oz * (wz - oz)))
       }
-      let alone = 0, hidden = 0
+      // Nor on the way it goes on: it is not to walk into the vehicle while it is watched.
+      if (there) {
+        const k = Math.min(1, Math.max(0, (ox * tx + oz * tz) / going))
+        if (Math.hypot(ox - tx * k, oz - tz * k) < Math.min(MEET_PASS, keep, radius * flat) - .01) { refuse(tally, 'in its way'); continue }
+      }
+      let alone = 0, hidden = 0, gone = 0
       if (inView) {
         // Room behind for the chase camera, or the animal is out of the picture however well the place sees it.
         if (!meetCameraRoom(ground, x, y, z, look, arm)) { refuse(tally, 'no room for the camera'); continue }
@@ -1021,6 +1060,13 @@ function search(animal: Whereabouts, was: { x: number; y: number; z: number } | 
             lens = dx * dx + dz * dz < LENS_ROOM * LENS_ROOM
           }
           if (lens) { refuse(tally, 'another of its herd'); continue }
+          // One that walks is still in the picture where it will be a few seconds into the visit: before the lens, between
+          // the picture's edges, in sight, and not behind the vehicle.
+          if (there) {
+            const shows = meetPicture(ground, { x, y, z, look, arm }, there, aspect)
+            if (!(shows.ahead > 1 && shows.at >= stays[0] && shows.at <= stays[1]) || (shows.ahead > arm && Math.abs(shows.at - .5) < STAYS_HULL)
+              || !meetSees(ground, x, y, z, look, there, true, arm)) gone = GONE
+          }
           // On a phone held upright: its feet over the drag ring, with the line tipped as far as it may be from there.
           if (whole && meetLow(ground, { x, y, z, look, arm, seen: true }, animal, aspect)) { refuse(tally, 'its feet under the controls'); continue }
           if (!meetSeesHerd(ground, x, y, z, look, animal, arm)) alone = ALONE
@@ -1038,13 +1084,13 @@ function search(animal: Whereabouts, was: { x: number; y: number; z: number } | 
       const off = want !== undefined ? Math.abs(ahead - want) * .3 : Math.abs(radius - first.apart) * .15
       const cost = anyFooting
         // Flat first, then near: ten degrees flatter is worth about sixty metres further off.
-        ? (1 - ground.upAt(x, z)) * 200 + radius * .2 + Math.abs(turn) * .5 + alone + hidden + dark
-        : level + about + dark + off + apart * 2 + alone + hidden + (arm - MEET_CAMERA_BACK) * ARM_COST
+        ? (1 - ground.upAt(x, z)) * 200 + radius * .2 + Math.abs(turn) * .5 + alone + hidden + dark + gone
+        : level + about + dark + off + apart * 2 + alone + hidden + gone + (arm - MEET_CAMERA_BACK) * ARM_COST
       if (cost >= least) continue
       least = cost
       // Both headings are taken from the way out, which holds across the world's seam too.
       best = { x, y, z, heading: look + nose, look, arm, tip: 0, at: across, distance: radius * flat, by, seen: inView, open: hidden === 0,
-        ...(animal.tall ? { share: animal.tall / (2 * ahead * MEET_LENS) } : {}) }
+        ...(animal.tall ? { share: animal.tall / (2 * ahead * MEET_LENS) } : {}), ...(gone ? { leaves: true } : {}) }
     }
   }
   return best
