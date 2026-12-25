@@ -94,6 +94,10 @@ export function yetiMotion(rig: CreatureRig, b: YetiSkeleton, build: BipedBuild)
       -.069*pace-.37*fold-.105*sit-.24*huddle-.08*build.stoop+.019*breath-.09*bounce-.19*press-.34*lowerChild - (cue?.lean ?? 0),
       .052*sway+.27*press+.25*lowerChild + (cue?.sway ?? 0))
     b.chest.position.set(0, (.34 + .011 * breath) * build.tall, 0)
+    if (!forest) {
+      b.lumbar.position.set(0, .23 * build.tall, 0)
+      b.ribs.position.set(0, .32 * build.tall, 0)
+    }
     if (sit && !forest) {
       // Roll onto the tailbone as the feet come forward. The lower spine
       // leans back, the ribs turn over it. Keep the breastbone where it
@@ -103,6 +107,12 @@ export function yetiMotion(rig: CreatureRig, b: YetiSkeleton, build: BipedBuild)
       b.pelvis.rotateZ(.12 * tuck)
       b.lumbar.rotateZ(.01 * tuck)
       b.ribs.rotateZ(-.245 * tuck)
+      // Draw the soft abdomen up as each knee passes it. Offset the
+      // ribs in waist space so that only the lap follows this lift.
+      const lap = smooth(sit, .39, .69) * (1 - .55 * smooth(sit, .79, 1))
+      at.set(0, .29 * build.tall * lap, 0)
+      b.lumbar.position.add(at)
+      b.ribs.position.sub(at.applyQuaternion(frame.copy(b.lumbar.quaternion).invert()))
       placeOf(b.ribs, b.trunk, at, frame)
       frame.invert()
       b.chest.position.subVectors(chest, at).applyQuaternion(frame)

@@ -166,13 +166,16 @@ function sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: BipedPalette, build: B
       // The soft belly spans the bend in the spine. Carry its front straight
       // from pelvis to breastbone so the rib hinge never folds the coat.
       const trunk = amount * (1 - hip - shoulder)
-      const belly = build.forest ? 0 : smooth(p.x / g, .02, .35) * (1 - smooth(p.y, y(1.73), y(2)))
-      if (belly) {
-        const upper = smooth(p.y, y(1.04), y(1.88))
-        shares.set(b.pelvis, trunk * belly * (1 - upper))
-        shares.set(b.chest, trunk * belly * upper)
-      }
+      const belly = build.forest ? 0 : smooth(p.x / g, -.01, .205) * (1 - smooth(p.y, y(1.73), y(2)))
       back.weigh(p, trunk * (1 - belly), shares)
+      if (!build.forest) {
+        // The waist lifts the belly clear of a folded thigh. Let the
+        // coat behind it stay on the pelvis while that joint rises.
+        const upper = smooth(p.y, y(1.22), y(1.92))
+        shares.set(b.pelvis, (shares.get(b.pelvis) ?? 0) + (shares.get(b.lumbar) ?? 0))
+        shares.set(b.lumbar, trunk * belly * (1 - upper))
+        if (belly) shares.set(b.chest, (shares.get(b.chest) ?? 0) + trunk * belly * upper)
+      }
     },
   }
   const skin = new Sculpt(ctx, root, 'Yeti skin', false, flank)

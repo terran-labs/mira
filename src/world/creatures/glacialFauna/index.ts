@@ -54,7 +54,7 @@ import { iceOrLand } from './habitat'
 import { bearLookAtRest, polarBear, type BearLook } from './polarBear'
 import { planResidents, Residents, type Resident, type ResidentPlans } from './residents'
 import { yeti, yetiLookAtRest, type Yeti, type YetiLook } from './yeti'
-import { carryPose, ride } from './yetiCarry'
+import { carryPose, ride, transferTime } from './yetiCarry'
 import { coatSlots, yetiCoats } from './yetiCoats'
 import { campHands, foldKnees, restHands } from './yetiHands'
 import { atFire, cueFor, newYetiCue, type YetiContext } from './yetiLife'
@@ -389,11 +389,12 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     }
     if (look.cue) {
       context.carrying = y.carries && down < 1
-      const ready = y.carries ? 8 : 1.6
+      const time = y.carries ? transferTime(pose) : Math.min(pose.since, pose.until)
+      const ready = y.carries ? 9.34 : 1.6
       // A detour can be booked while both hands are still at the fire.
       // Ease the whole gesture from its current weight, including the lean
       // and gaze, so a change of plan also works halfway through the rise.
-      const settled = seated && !one.trip && one.visiting < 0 ? smooth(Math.min(pose.since, pose.until), ready, ready + 2.8)
+      const settled = seated && !one.trip && one.visiting < 0 ? smooth(time, ready, ready + 2.8)
         * (1 - look.wave) * (1 - warmth) * (1 - look.huddle) : 0
       const weight = b.campWeight ?? settled
       const step = dt / .75

@@ -8,7 +8,7 @@ import { joint, materials, randomStream } from '../../src/world/creatures/worldF
 import { turnOnSpot } from '../../src/world/creatures/plan'
 import { newCreaturePose, settlePose, standPose, walkPose } from '../../src/world/creatures/pose'
 import { applyCreaturePose, applyCreatureLegs, trunkHeight } from '../../src/world/creatures/rig'
-import { carryPose, ride } from '../../src/world/creatures/glacialFauna/yetiCarry'
+import { carryPose, ride, transferTime } from '../../src/world/creatures/glacialFauna/yetiCarry'
 import { campHands, foldKnees, palmPad, restHands } from '../../src/world/creatures/glacialFauna/yetiHands'
 import { cueFor, newYetiCue } from '../../src/world/creatures/glacialFauna/yetiLife'
 import { followGaze } from '../../src/world/creatures/gaze'
@@ -410,7 +410,7 @@ describe('Yeti skin', () => {
       const t = 7.5 + i / 60
       standPose(member, member, ground, c)
       c.since = 2 + i / 60
-      c.until = 18 - i / 60
+      c.until = 42 - i / 60
       c.look = 1
       const level = Math.floor(i / 20) % 3
       y.bones.root.userData.level = small.y.bones.root.userData.level = level
@@ -427,7 +427,7 @@ describe('Yeti skin', () => {
       if (!(missed < .004)) throw Error(`Lost contact by ${missed} metres at frame ${i}`)
       // Through the wobble and the shared glance a change of detail must
       // neither shift the feet nor separate the small hand from the fur.
-      const time = Math.min(c.since, c.until)
+      const time = transferTime(c)
       if (time >= 6.5 && time <= 7.6) {
         const arm = y.bones.arms[1], little = small.y.bones.arms[1]
         const forearm = new THREE.Line3(arm.foot.getWorldPosition(new THREE.Vector3()), arm.lower.getWorldPosition(new THREE.Vector3()))
@@ -470,7 +470,7 @@ describe('Yeti skin', () => {
       })
     }
     let last = sample(0)
-    for (let i = 1; i <= 960; i++) {
+    for (let i = 1; i <= 40 * 60; i++) {
       const next = sample(i)
       // A pole reversal swung an elbow across most of a metre in a single frame.
       next.forEach((p, k) => {
