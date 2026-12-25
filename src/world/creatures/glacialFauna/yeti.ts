@@ -299,7 +299,7 @@ function face(ctx: Coat, b: YetiSkeleton, back: Hold, look: BipedPalette, build:
   const glass = new Sculpt(ctx, gaze, 'Eyes', true, fixed(root, gaze))
   const forest = build.forest
   const e = b.eye
-  const iris = color(look === LOOKS[1] ? 0x50869d : 0x995528), pupil = color(0x120f15), sky = color(0xe2f3ff)
+  const iris = color(look === LOOKS[1] ? 0x50869d : forest ? 0x995528 : 0x77572a), pupil = color(0x120f15), sky = color(0xe2f3ff)
   // Flat bridge, broad cheeks. Jaw shares rise towards the outer cheek, so the
   // mouth corners and the flesh under the eyes lift together when a visitor stops.
   const smile: Hold = {

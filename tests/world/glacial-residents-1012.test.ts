@@ -17,6 +17,7 @@ import { gatheringAt } from '../../src/world/creatures/glacialFauna/yetiLife'
 import { campRound } from '../../src/world/creatures/glacialFauna/yetiRound'
 import { bodiesOverlap } from '../../src/world/creatures/plan'
 import { creaturePose, newCreaturePose } from '../../src/world/creatures/pose'
+import { planStepAside } from '../../src/world/creatures/visit'
 import type { WorldPerson } from '../../src/world/people'
 import { hourWhere } from '../../src/world/sky/hourWhere'
 import { sunDayLength, sunTimeOfDay } from '../../src/world/sky/skyParams'
@@ -296,6 +297,60 @@ describe('Glacial residents (#1012)', () => {
     expect([...near('Medium')]).toEqual([family[0], family[2]])
     for (let i = 0; i < 60; i++) { family[1].pose.z += .04; near('Medium') }
     expect([...near('Medium')]).toEqual([family[1]])
+  })
+
+  it('keeps the hands and head continuous when a detour is booked or a driver parks', () => {
+    const { gathering, campRest, yeti } = plans
+    if (!gathering || !campRest || !yeti) throw Error('The Glacial family has no route to camp')
+    const { group } = yeti, { hearth, seats } = gathering
+    const start = group.cycle + (campRest.arrive + campRest.leave) / 2 - group.phase
+    let clock = start
+    const camera = new THREE.PerspectiveCamera()
+    camera.position.set(hearth.x, hearth.y + 2, hearth.z)
+    const game = { camera, scene: new THREE.Scene(), isPaused: false, add() {}, remove() {} }
+    let family: ReturnType<typeof createGlacialResidents> | undefined
+    setDayClock(() => clock)
+    try {
+      family = createGlacialResidents({ game: game as unknown as Parameters<typeof createGlacialResidents>[0]['game'],
+        data, sampler, liquidHeightAt: () => 0 })
+      const old = family.residents.yeti.at(-1)!
+      const hand = family.group.getObjectByName('Old Yeti')!.getObjectByName('Left fingers')!
+      const young = family.group.children.filter(body => /Young Yeti|Yeti child/.test(body.name)).map(body => {
+        const head = body.getObjectByName('Skull')!
+        return { head, facing: head.getWorldQuaternion(new THREE.Quaternion()) }
+      })
+      expect(young.length).toBeGreaterThan(0)
+      const p = new THREE.Vector3(), q = new THREE.Quaternion()
+      const last = hand.getWorldPosition(p.clone())
+      // Book and withdraw a real detour before the first foot moves. The
+      // palms should lower from the fire and return without a single cut.
+      const seat = seats[old.index]
+      for (let i = 0; !old.trip && i < 12; i++) {
+        const angle = i * Math.PI / 6
+        old.trip = planStepAside(old.plan.groups[old.group], old.index, seat, start + .5,
+          seat.x + 5 * Math.cos(angle), seat.z + 5 * Math.sin(angle), 60)
+      }
+      expect(old.trip).toBeDefined()
+      let handStep = 0, headStep = 0
+      for (let frame = 1; frame <= 300; frame++) {
+        if (frame === 16) old.trip = undefined
+        clock = start + frame / 60
+        family.update(frame / 60)
+        hand.getWorldPosition(p)
+        handStep = Math.max(handStep, p.distanceTo(last))
+        last.copy(p)
+        for (const { head, facing } of young) {
+          head.getWorldQuaternion(q)
+          headStep = Math.max(headStep, q.angleTo(facing))
+          facing.copy(q)
+        }
+      }
+      expect.soft(handStep).toBeLessThan(.05)
+      expect.soft(headStep).toBeLessThan(.08)
+    } finally {
+      family?.dispose()
+      setDayClock(roomSeconds)
+    }
   })
 
   it('plans the same residents twice', () => {
