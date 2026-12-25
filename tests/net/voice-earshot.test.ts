@@ -160,11 +160,15 @@ describe('voice earshot', () => {
     f.send(b, { type: 'voice-range', m: RANGE })
     f.place(a, 0); f.place(b, INSIDE)
     await f.settle([a, b])
-    f.place(b, BEYOND) // through a portal, and back
-    await f.settle([a, b])
-    f.place(b, INSIDE)
-    await f.settle([a, b])
-    expect(b.hears).toEqual([a.id])
+    // Through a portal and back, twice: the first trip must not count towards the second.
+    for (let trip = 0; trip < 2; trip++) {
+      f.place(b, BEYOND)
+      await f.settle([a, b])
+      f.place(b, INSIDE)
+      await f.settle([a, b])
+      expect(b.hears).toEqual([a.id])
+      f.pass(VOICE_EARSHOT_LINGER_MS)
+    }
     expect(b.all('voice-drop')).toHaveLength(0)
   })
 
