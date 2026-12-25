@@ -250,6 +250,7 @@ export class ProceduralTerrain implements Terrain {
     look.setSummit(this.summitHeight())
     look.setZoneTop(alpineRevision(this.data.settings) >= 1 ? zoneTop(this.data) : 0)
     look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
+    look.setBenchGround(this.data)
     this.syncFireHistory()
     if (this.look.coverShade) look.setCoverShade(this.look.coverShade)
     look.setDetail(this.detail)
@@ -433,6 +434,7 @@ export class ProceduralTerrain implements Terrain {
     this.look.setZoneTop(alpineRevision(this.data.settings) >= 1 ? zoneTop(this.data) : 0)
     this.lightLake()
     this.look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
+    this.look.setBenchGround(this.data)
     this.syncFireHistory()
     this.meshes = this.makeMeshes(true)
     game.scene.add(this.meshes.group)
@@ -1303,6 +1305,7 @@ export class ProceduralTerrain implements Terrain {
     this.look.setZoneTop(alpineRevision(this.data.settings) >= 1 ? zoneTop(this.data) : 0)
     this.lightLake()
     this.look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
+    this.look.setBenchGround(this.data)
     this.syncFireHistory()
     if (this.clip) {
       const nextMask = realHoleState(this.data) ? this.clip.holeMask : null
@@ -1339,6 +1342,7 @@ export class ProceduralTerrain implements Terrain {
       this.clip?.look.setSummit(this.summitHeight())
       this.clip?.look.setZoneTop(alpineRevision(this.data.settings) >= 1 ? zoneTop(this.data) : 0)
       this.clip?.look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
+      this.clip?.look.setBenchGround(this.data)
       for (const _ of this.meshes.updateSteps(this.data)) { yield; if (superseded()) return }
     } else {
       const spanStart = longFrames.start()
