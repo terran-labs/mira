@@ -2929,17 +2929,17 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         const benchV = vec3(benchNode.sample(vec2(p.x, p.z).add(uBenchOffset).mul(uBenchInv)).level(float(0)).xyz).toVarying()
         If(uBenchHas.mul(uBenchOn).mul(benchNatural).greaterThan(0.002), () => {
           const bench = vec3(benchV).toVar()
-          const amount = uBenchOn.mul(benchNatural).toVar()
-          // Snow already painted on this ground (the zoned snow, or the shelf snow where zones are off).
-          // A snowed tread reads as snow with rock breaking through, like the rest of the mountain, never
-          // soil and tufts painted over it (goats builder, 24 December: brown blobs on shelves above the
-          // snow line).
+          // This stage paints after the snow, so it steps back wherever snow lies (the zoned snow, or the
+          // shelf snow where zones are off). The snow already leaves rock showing on steep edges, with the
+          // mountain's own texture. Painting shelf rock through it was tried twice on 24 December and read
+          // as a grey wash, then as flat grey puddles (seed 349433 at 52, -364 and -440, 697).
           const zoneSnowAt = zoneSnowCover ? vec4(zoneSnowCover).x.mul(zSnowOn) : float(0)
           const snowHere = (shelfSnow ? max(zoneSnowAt, shelfSnow) : zoneSnowAt).clamp(0, 1)
-          const bare = float(1).sub(smoothstep(0.15, 0.6, snowHere)).toVar()
+          const bare = float(1).sub(smoothstep(0.15, 0.6, snowHere))
+          const amount = uBenchOn.mul(benchNatural).mul(bare).toVar()
           // Metres from the edge of the level tread: negative on it, positive beyond.
           const edge = bench.x.mul(2 * BENCH_RANGE).sub(BENCH_RANGE).toVar()
-          If(edge.lessThan(BENCH_RANGE - 1).or(bench.y.greaterThan(0.004)), () => {
+          If(amount.greaterThan(0.002).and(edge.lessThan(BENCH_RANGE - 1).or(bench.y.greaterThan(0.004))), () => {
             const n1 = mx_noise_float(pN.mul(0.6)).toVar()
             const n2 = mx_noise_float(pN.mul(2.3).add(5.1)).toVar()
             const e = edge.add(n1.mul(1.3)).add(n2.mul(0.35)).toVar()
@@ -2974,12 +2974,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             const slabBreak = smoothstep(-0.35, 0.15, float(fine).add(n2.mul(0.3)))
             const slab = smoothstep(0.26, 0.42, slabField).mul(slabBreak)
             ground.assign(mix(ground, granite, slab))
-            out.assign(mix(out, ground, tread.mul(amount).mul(bare)))
-            // Through snow rock shows in hard-edged pieces or not at all. These masks are soft, for bare ground;
-            // blended over snow at part strength they were a grey stain on it, not stone (seed 349433 at 52, -364).
-            const pieces = (mask: GroundNode) => smoothstep(0.62, 0.72, float(mask).add(n2.mul(0.22)).add(float(fine).mul(0.12)))
-            const snowed = float(1).sub(bare).toVar()
-            out.assign(mix(out, granite, pieces(slab.mul(tread)).mul(amount).mul(snowed)))
+            out.assign(mix(out, ground, tread.mul(amount)))
             // Beyond the edge: talus heaped at the foot of the riser, broken rock and grit over the lip,
             // a little darker where it turns down into shade.
             const band = smoothstep(-0.4, 0.4, e).mul(float(1).sub(smoothstep(1.2, 3.6, e.add(n2.mul(0.8))))).toVar()
@@ -2988,13 +2983,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             // metres down the face (round 5).
             const lipBand = smoothstep(-0.4, 0.4, e).mul(float(1).sub(smoothstep(0.4, 1.8, e.add(n2.mul(0.5)))))
             const lip = lipBand.mul(float(1).sub(riser)).mul(smoothstep(-0.3, 0.3, n1.add(0.35)))
-            out.assign(mix(out, scree, talus.mul(amount).mul(bare)))
-            // The lip's broken rock stands out of the snow in pieces: an edge still reads from the tread.
-            out.assign(mix(out, mix(scree, granite, smoothstep(0, 0.4, n2)).mul(0.8), mix(pieces(lip), lip.mul(0.75), bare).mul(amount)))
+            out.assign(mix(out, scree, talus.mul(amount)))
+            out.assign(mix(out, mix(scree, granite, smoothstep(0, 0.4, n2)).mul(0.8), lip.mul(amount).mul(0.75)))
             // Bare crests: gentle ground ringed by steep rock keeps its granite, with grit in the hollows.
             const crest = smoothstep(0.1, 0.9, bench.y.add(n1.mul(0.35)).add(n2.mul(0.1))).mul(float(1).sub(tread))
-            // Crests are scoured: where the crest is strongest its granite stands out of the snow.
-            out.assign(mix(out, mix(granite, scree, smoothstep(0.1, 0.5, n2).mul(0.35)), mix(pieces(crest), crest, bare).mul(amount)))
+            out.assign(mix(out, mix(granite, scree, smoothstep(0.1, 0.5, n2).mul(0.35)), crest.mul(amount)))
           })
         })
       }
