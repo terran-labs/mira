@@ -135,7 +135,6 @@ export function chimeSurface(mobile: boolean) {
   const lip = smoothstep(.56,.79,uv().x).mul(smoothstep(.496,.51,uv().y))
     .mul(smoothstep(.74,.759,uv().y).oneMinus()).mul(far)
   const trace = sample(glow).rgb.max(vec3(1,.08,.38).mul(lip))
-  const emission = skipInNormalsPrePass(trace.mul(power), vec3(0))
   const base = { vertexColors: true, map, emissiveMap: glow }
   const fur = scenery(new THREE.MeshStandardNodeMaterial({
     ...base, name: 'Ash and scales', roughness: .61, bumpMap: mobile ? null : map, bumpScale: .00043,
@@ -148,6 +147,10 @@ export function chimeSurface(mobile: boolean) {
   // shades the skin and supplies its only night minimum.
   const light = new THREE.Vector2()
   const night = uniform(light).setGroup(renderGroup).onRenderUpdate(() => light.set(skyAccessLight.night, dimLight.reference))
+  // Only the two white pinpoints in the plain strip catch the night sky.
+  // The iris and the glass beads share that strip but stay dark.
+  const glint = smoothstep(.96,.975,uv().y).mul(smoothstep(.75,.86,vertexColor().g)).mul(night.x)
+  const emission = skipInNormalsPrePass(trace.mul(power).add(vec3(.32,.29,.25).mul(glint)), vec3(0))
   const limbs = smoothstep(.75, .763, uv().y).mul(smoothstep(.863, .875, uv().y).oneMinus())
   // Use the brightest point of the scale strip (.84 + .095) for
   // the whole pattern. Dark grooves keep their contrast on phones.
@@ -161,9 +164,16 @@ export function chimeSurface(mobile: boolean) {
   return {
     palette,
     response: response.value,
-    breath(breast: number, throat: number, bell: number, level: number) {
+    breath({ x: breast, y: throat, z: bell, w: breath }: THREE.Vector4, level: number) {
       far.value = level === 2 ? 1 : 0
-      response.value.set(.92*breast, 1.12*throat, 1.48*bell)
+      // The sleeping light follows the same breath as the keel. Each
+      // channel rises from its ember to the original peak of the note.
+      const ember = skyAccessLight.night * (.1 + .025*breath)
+      response.value.set(
+        .92 * (breast + (1-breast)*.34*ember),
+        1.12 * (throat + (1-throat)*.65*ember),
+        1.48 * (bell + (1-bell)*ember),
+      )
     },
     dispose() {
       deferTextureDispose(map)
