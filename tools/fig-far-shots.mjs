@@ -4,7 +4,10 @@
  * distance where the look changes is on film, and a close frame of bark. A capture for review,
  * not a check.
  *
- *   tools/heavy.sh node tools/fig-far-shots.mjs /tmp/out [--desktop|--phone] [--tag=name] [--seed=751482] [--sunY=0.116]
+ *   node tools/fig-far-shots.mjs /tmp/out [--desktop|--phone] [--tag=name] [--seed=751482] [--sunY=0.116] [--probe] [--lagoon]
+ *
+ * --lagoon films the nearest Tidewheel Lily Pad and Moonfire Lotus instead: each from 2.6 plant
+ * sizes away against the light and with it, and from 75 m through a long lens.
  *
  * Serves the checkout it is run from (the dev server) and stops it when done, so the same file
  * run from two worktrees gives a before and an after. Writes report-<tag>.json beside the PNGs:
@@ -154,6 +157,36 @@ try {
       const row = { file, tag, size, profile, name, hour: +hour.toFixed(2), eye, ...extra, ...facts, errors: errors.splice(0) }
       report.push(row)
       console.log(JSON.stringify({ file, sunY: row.sunY, level: row.level, flora: row.flora, nearest: row.figs.slice(0, 4) }))
+    }
+    // The lily and the lotus (--lagoon): the nearest of each to the owner's spot. The buggy waits
+    // 40 m to the side, out of every frame; the flora and the water are drawn round the camera.
+    if (flags.includes('--lagoon')) {
+      for (const kind of ['tidewheel', 'moonfire']) {
+        const site = await page.evaluate(async ({ kind, PLAYER }) => {
+          const { terrain, player, game } = window.mira, V = game.camera.position.constructor
+          const sea = (await import('/src/world/seaLevel.ts')).seaLevel()
+          const sites = terrain.tropicFlora.getLayout().lagoon.filter(site => site.kind === kind)
+          sites.sort((a, b) => Math.hypot(a.x - PLAYER.x, a.z - PLAYER.z) - Math.hypot(b.x - PLAYER.x, b.z - PLAYER.z))
+          const site = sites[0]
+          if (!site) return null
+          player.teleport(new V(site.x, Math.max(sea, terrain.heightAt(site.x, site.z + 40)) + 1.2, site.z + 40), Math.PI / 2)
+          game.input.external.brakes = true
+          return { x: site.x, z: site.z, scale: site.scale, sea, planted: sites.length }
+        }, { kind, PLAYER })
+        if (!site) { console.log(`${size}: no ${kind} is planted on this world`); continue }
+        // side 1 looks along -X as the owner did, against the afternoon light; side -1 looks with it.
+        for (const [name, side, away, up, fov] of [['near-against-light', 1, 2.6 * site.scale, 1.1 * site.scale, 45], ['near-with-light', -1, 2.6 * site.scale, 1.1 * site.scale, 45], ['far', 1, 75, 9, 6]]) {
+          const eye = { x: site.x + side * away, y: site.sea + up, z: site.z + 0.2 }
+          await page.evaluate(({ eye, site, fov }) => {
+            const V = window.mira.game.camera.position.constructor
+            window.mira.camera.setCinematicPose(new V(eye.x, eye.y, eye.z), new V(site.x, site.sea + 0.3 * site.scale, site.z), fov)
+          }, { eye, site, fov })
+          await ticks(page, 300)
+          await shot(`${kind}-${name}`, eye, { site, fov })
+        }
+      }
+      await page.close()
+      continue
     }
     // Park the buggy where the owner's was. The entry sequence can seat the vehicle on its pad
     // after an early teleport (the first runs filmed an empty clearing), so place it again here

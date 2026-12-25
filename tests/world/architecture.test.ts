@@ -117,10 +117,11 @@ describe('procedural secondary monolith architecture and ramps', () => {
       expect(archs.some(x => x.kind === 'launch-ramp'), `${planet.id} has launch-ramp`).toBe(true)
 
       if (planet.id === 'volcanic' || planet.id === 'alpine') {
-        // Measured with caves off on both sides: caves deliberately keep clear of structures, so one
-        // placed beside a site moves when the site is absent (#705 phase 4: a Volcanic 17 burrow).
+        // Measured with caves and the space base off on both sides: both deliberately keep clear of
+        // structures, so one placed beside a site moves when the site is absent (#705 phase 4: a
+        // Volcanic 17 burrow).
         // What this holds is that the architecture pass itself touches nothing outside its footprints.
-        const noCaves = { ...settings, caves: 0 }
+        const noCaves = { ...settings, caves: 0, spaceBases: 0 }
         const withArch = generateTerrain(17, noCaves)
         const without = generateTerrain(17, noCaves, {
           passes: defaultPasses().filter(p => p.name !== 'architecture'),

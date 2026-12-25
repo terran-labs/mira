@@ -7,7 +7,7 @@
  *    hero domes + companions), and lush biosphere interiors (terraces, ferns, succulents, blossoms,
  *    swirling interior atmosphere mist, fluttering butterflies);
  *  - Omega Leviathan clearance & ramp/skybridge slope invariants across seeds;
- *  - live world placement (`world.spaceBases`, default 0 / betaDefault 1): host == guest exact
+ *  - live world placement (`world.spaceBases`): host == guest exact
  *    determinism, zero overlap with spawns/water/roads/monuments, smooth terrain plinth seating;
  *  - live `SpaceBaseSystem`: <= 4 draw calls per station, `precompileMeshes()` warm-up coverage,
  *    zero DynamicDrawUsage, `WATER_RENDER_ORDER` registration, Rapier drivable deck/dome collision;
@@ -227,15 +227,14 @@ describe('procedural sci-fi space bases & biosphere domes (#542)', () => {
     }
   })
 
-  it('registers world.spaceBases as world-scoped and off by default on both production and beta (#665)', () => {
+  it('registers world.spaceBases as world-scoped, so host and guest build the same bases', () => {
     expect(worldSpaceBases.def.id).toBe('world.spaceBases')
     expect(worldSpaceBases.def.scope).toBe('world')
-    expect(worldSpaceBases.def.default).toBe(0)
     expect(params.get('world.spaceBases')).toBe(worldSpaceBases)
   })
 
-  it('leaves production terrain untouched at spaceBases=0 and places deterministic clear stations at spaceBases=1', () => {
-    // 1. Production (spaceBases: 0): zero stations and exact checksum parity without spaceBasesPass.
+  it('leaves the terrain untouched at spaceBases=0 and places deterministic clear stations at spaceBases=1', () => {
+    // 1. Off (spaceBases: 0): zero stations and exact checksum parity without spaceBasesPass.
     applyPlanet('swamp', 17)
     const prodSettings = { ...currentTerrainSettings(), spaceBases: 0 }
     const prodData = generateTerrain(17, prodSettings)
@@ -245,7 +244,7 @@ describe('procedural sci-fi space bases & biosphere domes (#542)', () => {
     expect(prodData.spaceBases ?? []).toEqual([])
     expect(terrainChecksum(prodData)).toBe(terrainChecksum(withoutPass))
 
-    // 2. Beta (spaceBases: 1): deterministic host == guest across diverse biomes, clear of spawns/water/monument.
+    // 2. Overlooks (spaceBases: 1): deterministic host == guest across diverse biomes, clear of spawns/water/monument.
     // A site whose ramps could not be reached without cliffs is refused (#542 site grading), so a
     // steep world may place none (alpine 23 has one candidate, and it is refused); together the
     // five place at least one a world.
