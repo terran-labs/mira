@@ -6,8 +6,15 @@
  * mesa ledge at y = 100.7 m whose straight-line approach ran into a sheer 100 m vertical cliff
  * wall at 25 to 36 m and plunged 77 m down to the valley floor right beside the shelf. Similar
  * cliff ledges sat just beyond 24 m on Volcanic, Badlands, and Alpine mouths.
+ *
+ * Every mouth is read on the surface that carries a car: the terrain's collider and the cave's own,
+ * whichever is higher (#1009). A cave's pit is cut wider than its mouth and the cave draws the hill
+ * back over it, so the bare height field shows banks out there that no car can touch.
  */
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups, initPhysics } from '../../src/core/physics'
+import { createTerrainCollider } from '../../src/world/terrain/collider'
+import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
 import { params } from '../../shared/params'
 import { terrainCaves } from '../../shared/previewParams'
 import { wrapDelta } from '../../shared/wrap'
@@ -22,6 +29,8 @@ import { isCoastalGrotto, isSubmergedCavern } from '../../src/world/terrain/cave
 import {
   APPROACH_CLIFF_REACH, MAX_APPROACH_GRADE, MAX_APPROACH_STEP_SLOPE, approachDrivable, reachableFloor,
 } from '../../src/world/terrain/caves/mouthApproach'
+
+beforeAll(initPhysics)
 
 afterEach(() => {
   applyPlanet('volcanic', 1, { nameSeed: 0 })
@@ -112,6 +121,16 @@ describe('cavern mouth approach stays free of cliff drops and blocking walls out
       for (let i = 0; i < (data.caverns ?? []).length; i++) {
         const c = data.caverns![i]
         if (isSubmergedCavern(c) || isCoastalGrotto(c) || isSpringOutlet(c)) continue
+        const physics = new RAPIER.World({ x: 0, y: 0, z: 0 })
+        createTerrainCollider(physics, data, c.centreX, c.centreZ)
+        const { collider } = buildCavernVolume(data, c, 1)
+        physics.createCollider(RAPIER.ColliderDesc.trimesh(collider.vertices, collider.indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
+          .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)).setTranslation(c.centreX, 0, c.centreZ))
+        physics.step()
+        const carriedAt = (x: number, z: number, from: number) => {
+          const hit = physics.castRay(new RAPIER.Ray({ x, y: from, z }, { x: 0, y: -1, z: 0 }), 600, true)
+          return hit ? from - hit.timeOfImpact : ground.heightAt(x, z)
+        }
         for (const exit of c.through ? [false, true] : [false]) {
           checkedMouths++
           let mx: number, mz: number, my: number, dx: number, dz: number
@@ -129,7 +148,7 @@ describe('cavern mouth approach stays free of cliff drops and blocking walls out
           for (let a = 2; a <= APPROACH_CLIFF_REACH; a += 2) {
             for (const k of [-1, 0, 1] as const) {
               const lat = k * 2
-              const h = ground.heightAt(mx - dx * a - dz * lat, mz - dz * a + dx * lat)
+              const h = carriedAt(mx - dx * a - dz * lat, mz - dz * a + dx * lat, my + 200)
               if (a >= 6 && my - h > MAX_APPROACH_GRADE * a + 1.0) {
                 faults.push(`${tag} a=${a}m k=${k}: cliff drop ${(my - h).toFixed(1)}m`)
               }
@@ -151,6 +170,7 @@ describe('cavern mouth approach stays free of cliff drops and blocking walls out
             }
           }
         }
+        physics.free()
       }
     }
 

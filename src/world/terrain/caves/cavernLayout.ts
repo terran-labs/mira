@@ -654,6 +654,46 @@ export function findMountainTunnels(data: TerrainData, existing: readonly Cavern
   return placed
 }
 
+/**
+ * Hill standing more than this over the floor, this far past the end of a mouth's open cut (m), is a
+ * wall to a car inside: the climb cavern-approach-cliff-720 refuses, 1.55 m a metre, over 2 m.
+ */
+const LIP_HELD = 3.1, LIP_LOOK = 3
+/** The bank it is eased to: from this far past the cut's end (m), steepening over about this far, to this rise over run. */
+const LIP_START = 2.5, LIP_TOE = 4, LIP_GRADE = 0.3
+
+/**
+ * Ease the hill in front of a mouth where its open cut would end at a wall (#1009). A mouth is placed
+ * on the ground at its own spot, and its floor is then cut level out to the end of the apron. Where the
+ * hill in front climbs away, the cut ends below it: 3.4 m up in 2 m on Desert 2, which a car dropped
+ * down on the way in and four vehicles of five could not climb back out over. Runs before the carve,
+ * so the hill drawn over the pit is the eased one. Only ever lowers, and leaves roads alone.
+ */
+function easeLips(data: TerrainData, s: HeightSampler, c: CavernPlacement): void {
+  const n = data.resolution, cell = data.cell, half = data.size / 2
+  const w = { x: 0, z: 0 }, local = { s: 0, t: 0 }
+  for (const exit of c.through ? [false, true] : [false]) {
+    const floor = exit ? c.exitY ?? c.y : c.y
+    const end = (exit ? c.exitApron ?? c.apron : c.apron) + c.tunnelHalf
+    let lip = 0
+    for (const t of [-2, 0, 2]) {
+      toWorld(c, exit ? c.length + end + LIP_LOOK : -end - LIP_LOOK, t, w)
+      lip = Math.max(lip, s.heightAt(w.x, w.z) - floor)
+    }
+    if (lip <= LIP_HELD) continue
+    for (let iz = Math.max(0, Math.floor((w.z - 32 + half) / cell)); iz <= Math.min(n - 1, (w.z + 32 + half) / cell); iz++) {
+      for (let ix = Math.max(0, Math.floor((w.x - 32 + half) / cell)); ix <= Math.min(n - 1, (w.x + 32 + half) / cell); ix++) {
+        toLocal(c, -half + ix * cell, -half + iz * cell, local)
+        const out = (exit ? local.s - c.length : -local.s) - end, i = iz * n + ix
+        const run = Math.max(0, out - LIP_START), bank = floor + LIP_GRADE * run * run / (run + LIP_TOE)
+        if (out < -cell || data.heights[i] <= bank) continue
+        const lane = smoothstep(c.tunnelHalf + 2 * cell, c.tunnelHalf, Math.abs(local.t)) * smoothstep(30, 20, out)
+        data.heights[i] -= (data.heights[i] - bank) * lane * smoothstep(10, 16, data.roadDist[i])
+      }
+    }
+  }
+}
+
 /** Keep the ground under the cavern, then cut the cavern's floor and the ring round it. */
 export function carveCavern(data: TerrainData, c: CavernPlacement): void {
   const n = data.resolution, cell = data.cell, half = data.size / 2
@@ -726,6 +766,7 @@ export const cavernPass: TerrainPass = {
         attachCavernBranches(data, sampler, site, placed)
         const cavern = extendCavernDescent(data, sampler, site, placed)
         attachCavernNetworkEnhancements(data, sampler, cavern, placed)
+        easeLips(data, sampler, cavern)
         carveCavern(data, cavern)
         placed.push(cavern)
       }
@@ -733,6 +774,7 @@ export const cavernPass: TerrainPass = {
       for (const t of tunnels) {
         attachCavernBranches(data, sampler, t, placed)
         attachCavernNetworkEnhancements(data, sampler, t, placed)
+        easeLips(data, sampler, t)
         carveCavern(data, t)
         placed.push(t)
       }
@@ -740,6 +782,7 @@ export const cavernPass: TerrainPass = {
       for (const vc of volcanoChambers) {
         attachCavernBranches(data, sampler, vc, placed)
         attachCavernNetworkEnhancements(data, sampler, vc, placed)
+        easeLips(data, sampler, vc)
         carveCavern(data, vc)
         placed.push(vc)
       }
@@ -747,6 +790,7 @@ export const cavernPass: TerrainPass = {
     if (BURROW_LOOKS.includes(data.settings.look)) {
       const burrows = findHillsideBurrows(data, placed)
       for (const b of burrows) {
+        easeLips(data, sampler, b)
         carveCavern(data, b)
         placed.push(b)
       }
