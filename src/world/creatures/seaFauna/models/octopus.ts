@@ -1,4 +1,7 @@
 import * as THREE from 'three/webgpu'
+import { perlin } from '../../../terrain/noise'
+import { LOOK_NAMES, paletteFor } from '../../../terrain/palettes'
+import { reefPaletteFor } from '../../../terrain/reefShapes'
 import { Sculpt, color, joint, mix, sides, smooth, type Coat, type Paint } from '../../worldFauna/sculpt'
 import { fixed, grip, restOf, strand, type Shares } from '../../worldFauna/skin'
 
@@ -7,10 +10,15 @@ const links = ['a','b','c','d','e'] as const
 const stations = [0,.118,.214,.290,.351,.400]
 const radii = [.044,.033,.024,.0165,.0095,.0026]
 const sector = Math.PI / 4
-export const OCTOPUS_ARM = { drop: .03, length: stations.slice(1).map((s, i) => s - stations[i]), radius: radii.slice(1) } as const
 type Link = typeof links[number]
 type Arm = `arm${0|1|2|3|4|5|6|7}${Link}`
 const arm = (k: number, part: Link) => `arm${k}${part}` as Arm
+export const OCTOPUS_ARM = {
+  drop: .03,
+  length: stations.slice(1).map((s, i) => s - stations[i]),
+  radius: radii.slice(1),
+  joints: Array.from({ length: 8 }, (_, k) => links.map(link => arm(k,link))),
+} as const
 
 export function octopusJoints(root: THREE.Group, scale = 1) {
   root.scale.setScalar(scale)
@@ -28,26 +36,31 @@ export function octopusJoints(root: THREE.Group, scale = 1) {
       arms[arm(k,link)] = part
     }
   }
-  return { head, mantle, ...arms }
+  const gaze = joint(head, 'gaze', .009, .054)
+  return { head, mantle, gaze, ...arms }
 }
 
 export type OctopusJoints = ReturnType<typeof octopusJoints>
 export type OctopusSkin = ReturnType<typeof octopusSkin>
 
-const copper = color(0xcd6540), wine = color(0x712733), pale = color(0xffdfac)
-const sand = color(0xe1c28f), rock = color(0x805440), pearl = color(0xffefda)
+const tropic = LOOK_NAMES.indexOf('archipelago')
+const floor = paletteFor(tropic), coral = reefPaletteFor(tropic).table
+const wine = new THREE.Color(...coral[0]), copper = mix(wine, new THREE.Color(...coral[1]), .56)
+const sand = color(floor.shore), rock = color(floor.rockDark), pearl = color(0xffefda)
+const pale = mix(new THREE.Color(...coral[2]), sand, .48)
 const ink = color(0x201325), iris = color(0xf9b342), rim = color(0xbb704f)
 
-// The patches stay in the skin's rest coordinates as it stretches. Both coats
-// have identical vertices, including the cups and each fold between the arms.
+// The long axis runs up the hood. Warp the smaller flecks across it so the
+// same soft spots wrap around both sides, even where the skin folds.
 function dapple(p: THREE.Vector3, coat: number) {
   const { x, y, z } = p
-  const ripple = Math.sin(43*x + 25*z) * Math.cos(58*z - 33*y)
-  const fleck = Math.sin(184*x + 70*y) * Math.cos(161*z - 92*y)
-  const patch = ripple + .42*Math.sin(85*z - 74*x + 57*y) + .39*fleck
-  const base = coat ? mix(rock, sand, smooth(patch, -.88, .32))
-    : mix(wine, copper, smooth(patch, -.75, .37))
-  return base.lerp(pale, .78*smooth(patch + .38*fleck, .44, 1.4))
+  const along = 9*x - 5*y, across = 17*z + 6*y
+  const tide = perlin(along, across, 83)
+  const spots = perlin(25*x + 8*z + .48*tide, 29*z - 19*y, 211)
+  const patch = .72*tide + .46*spots + .33*perlin(15*y + 4*z, 14*x - 9*z, 51)
+  const base = coat ? mix(rock, sand, smooth(patch, -.61, .55))
+    : mix(wine, copper, smooth(patch, -.5, .21))
+  return base.lerp(coat ? pearl : pale, .86*smooth(patch + .19*spots, .24, .81))
 }
 
 function radius(distance: number) {
@@ -108,7 +121,12 @@ function crown(j: OctopusJoints, coat: number, level: number, mobile: boolean) {
       const a = Math.PI * (i/half - .5), top = Math.cos(a), side = Math.sin(a)
       const r = radius(d)
       const p = point(d, r*top*(top < 0 ? .87 : 1), r*side*(base ? 1.12 : 1))
-      const shade = dapple(p, coat).lerp(pearl, .86*smooth(-top,.06,.83))
+      // Centre each saddle on a joint sampled at every detail level.
+      const offset = .006*Math.sin(3*k + 17*d + side)
+      const gap = Math.min(Math.abs(d - stations[1]), Math.abs(d - stations[2]),
+        Math.abs(d - stations[3]), Math.abs(d - stations[4]))
+      const band = (1 - smooth(gap, .003, .026 + offset)) * (.54 + .15*Math.sin(9*k + 61*d + side))
+      const shade = dapple(p, coat).lerp(pale, band).lerp(pearl, .86*smooth(-top,.06,.83))
       return onArm(p, shade)
     })
     let prev = ring(.055)
@@ -206,7 +224,7 @@ export function octopusSkin(ctx: Coat, j: OctopusJoints, coat: 0 | 1) {
   })
 
   const brow = new Sculpt(ctx, j.head, 'Brows and funnel', false, fixed(root,j.head))
-  const eyes = coat ? undefined : new Sculpt(ctx, j.head, 'Octopus eyes', true)
+  const eyes = coat ? undefined : new Sculpt(ctx, j.gaze, 'Octopus eyes', true)
   const skin: Paint = p => dapple(p, coat)
   brow.loft([[-.079,.038,.045,.014],[-.057,.021,.075,.020],[-.031,.012,.09,.015],
     [-.013,.009,.093,.011],[-.005,.009,.094,.013],[-.004,.009,.094,.008]],
@@ -223,11 +241,11 @@ export function octopusSkin(ctx: Coat, j: OctopusJoints, coat: 0 | 1) {
     brow.loft([[-.015,.055,s*.092,.004],[-.006,.071,s*.093,.007],
       [.011,.075,s*.094,.008],[.029,.068,s*.091,.007],[.037,.052,s*.086,.003]],
     (p,top) => mix(skin(p,top,0,0), wine, .48*smooth(-top,0,1)), { rings: 8, steps: 2, near: true })
-    eyes?.loft([[-.016,.054,s*.090,.003],[-.009,.054,s*.093,.014,.01],
-      [.008,.054,s*.094,.021,.016],[.025,.054,s*.092,.015,.013],[.035,.054,s*.088,.003]],
+    eyes?.loft([[-.025,0,s*.090,.003],[-.018,0,s*.093,.014,.01],
+      [-.001,0,s*.094,.021,.016],[.016,0,s*.092,.015,.013],[.026,0,s*.088,.003]],
     (_p,top) => mix(iris, wine, smooth(Math.abs(top),.42,.93)), { rings: 14, steps: 2 })
-    eyes?.loft([[-.011,.054,s*.099,.001],[0,.054,s*.104,.0045,.006],
-      [.011,.054,s*.106,.005,.006],[.024,.054,s*.101,.004,.005],[.03,.054,s*.096,.001]],
+    eyes?.loft([[-.020,0,s*.099,.001],[-.009,0,s*.104,.0045,.006],
+      [.002,0,s*.106,.005,.006],[.015,0,s*.101,.004,.005],[.021,0,s*.096,.001]],
     ink, { rings: 8, steps: 1, near: true })
   }
   return { body, brow: brow.finish(), ...(eyes && { eyes: eyes.finish() }) }
