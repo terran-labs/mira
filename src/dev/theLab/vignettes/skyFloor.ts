@@ -27,7 +27,7 @@ export default {
     }, null)
     free(() => sharks.dispose())
     return seconds => {
-      floor.update(camera.position)
+      floor.update(camera.position, SEA)
       sharks.stage([{ x: -5.5, y: 9.6, z: 3, length: 13, yaw: Math.PI * .62, tail: seconds * .88, speed: .6, activity: .5, spotSeed: 717, glowSeed: 4171 }], 3)
     }
   },

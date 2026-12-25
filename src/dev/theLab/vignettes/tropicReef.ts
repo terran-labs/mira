@@ -1,5 +1,6 @@
 /** The lagoon floor (#1065, #1089): an octopus out from its den, garden eels up, a pufferfish at its circle. */
 import * as THREE from 'three/webgpu'
+import { drain } from '../../../core/sliced'
 import { createOpaqueStoneMaterial, solidGeometry } from '../../../world/terrain/BenthicReef'
 import { REEF_KIND, buildReefShape } from '../../../world/terrain/reefShapes'
 import { ReefDwellers } from '../../../world/creatures/seaFauna/dwellers'
@@ -37,7 +38,7 @@ export default {
     const group = new THREE.Group(), palette = seaSkin(mobile), batch = new FaunaBatch()
     const coat = { mobile, batch, palette, random: randomStream(1065) }
     const reef = new ReefDwellers(group, coat, mobile)
-    const circles = sandCircles({ group, coat, mobile } as SeaStage)
+    const circles = drain(sandCircles({ group, coat, mobile } as SeaStage))
     batch.build(group, palette.fur, palette.polished, !mobile)
     reef.built()
     const stone = createOpaqueStoneMaterial({ isPolyp: 1, roughBias: .25, name: 'benthic-polyp' })
