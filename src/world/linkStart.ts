@@ -55,6 +55,8 @@ export interface LinkWorld {
   planet?: string
   /** The people who stand somewhere already, as far as they have been heard from: the start and its lens keep clear of them. */
   others?: readonly { x: number; y: number; z: number }[]
+  /** Where the visitor's vehicle stands now, when the start is asked for again: it stays while that place is clear. */
+  mine?: { x: number; z: number }
   /** The cover is about to lift: the last time a start is asked for, with every plant of the world in its place. */
   lifting?: boolean
 }
@@ -130,8 +132,8 @@ export function readLinkStart(query: URLSearchParams, log: (line: string) => voi
       used = true
       return start as MeetStart
     },
-    again({ terrain, aspect, others, lifting, slot }) {
-      const start = used && animal !== undefined ? terrain.meetStart?.(animal, aspect, others, slot) : undefined
+    again({ terrain, aspect, others, lifting, slot, mine }) {
+      const start = used && animal !== undefined ? terrain.meetStart?.(animal, aspect, others, slot, mine) : undefined
       if (!start) return undefined
       if (!start.position && lifting) { log('[meet] the cover lifts, and nowhere beside it is clear of everything; staying at the start chosen before'); return undefined }
       if (!start.position) { log('[meet] somebody is there already, and there is no room for one more; starting at the pad'); return null }

@@ -132,6 +132,7 @@ async function main(): Promise<void> {
       opens: (!room || room.connected === false || room.isHost) && canEditWorld(),
       setHour: hour => params.set('sun.timeOfDay', hour),
       slot: sessionNetwork?.slot,
+      ...(again ? { mine: slot.current.body.translation() } : {}),
       aspect: game.camera.aspect,
       planet: currentPlanet().id,
       others,
