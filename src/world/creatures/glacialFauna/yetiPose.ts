@@ -37,6 +37,7 @@ function sitDown(pose: CreaturePose, scale: number, tall: number, sit: number, g
 export function yetiMotion(rig: CreatureRig, b: YetiSkeleton, build: BipedBuild) {
   const forest = build.forest
   const angles = new THREE.Euler(), wanted = new THREE.Quaternion(), frame = new THREE.Quaternion()
+  const chest = new THREE.Vector3(), chestTurn = new THREE.Quaternion()
   const mouth = new THREE.Vector3(.332, -.143, 0), at = new THREE.Vector3()
   function posture(pose: CreaturePose, member: CreatureMember, v: YetiLook, ground?: CreatureGround) {
     rig.tread = ground
@@ -92,7 +93,31 @@ export function yetiMotion(rig: CreatureRig, b: YetiSkeleton, build: BipedBuild)
     b.spine.spread(-.28*lowerChild-.14*twist+(forest ? .39 : .17)*look('chest', .33)+.48*play*sin(t*1.25),
       -.069*pace-.37*fold-.105*sit-.24*huddle-.08*build.stoop+.019*breath-.09*bounce-.19*press-.34*lowerChild - (cue?.lean ?? 0),
       .052*sway+.27*press+.25*lowerChild + (cue?.sway ?? 0))
-    b.chest.position.y = (.34 + .011 * breath) * build.tall
+    b.chest.position.set(0, (.34 + .011 * breath) * build.tall, 0)
+    if (!forest) {
+      b.lumbar.position.set(0, .23 * build.tall, 0)
+      b.ribs.position.set(0, .32 * build.tall, 0)
+    }
+    if (sit && !forest) {
+      // Roll onto the tailbone as the feet come forward. The lower spine
+      // leans back, the ribs turn over it. Keep the breastbone where it
+      // was so the face, pack and reaching hands still meet their marks.
+      const tuck = smooth(sit, .12, .95)
+      placeOf(b.chest, b.trunk, chest, chestTurn)
+      b.pelvis.rotateZ(.12 * tuck)
+      b.lumbar.rotateZ(.01 * tuck)
+      b.ribs.rotateZ(-.245 * tuck)
+      // Draw the soft abdomen up as each knee passes it. Offset the
+      // ribs in waist space so that only the lap follows this lift.
+      const lap = smooth(sit, .39, .69) * (1 - .55 * smooth(sit, .79, 1))
+      at.set(0, .29 * build.tall * lap, 0)
+      b.lumbar.position.add(at)
+      b.ribs.position.sub(at.applyQuaternion(frame.copy(b.lumbar.quaternion).invert()))
+      placeOf(b.ribs, b.trunk, at, frame)
+      frame.invert()
+      b.chest.position.subVectors(chest, at).applyQuaternion(frame)
+      b.chest.quaternion.multiplyQuaternions(frame, chestTurn)
+    }
     const pitch = -.04-.35*press+.46*glance-.17*fold-.14*huddle-.036*build.stoop+.075*v.alert+.031*pace*sin(2*step)-.57*meet - (cue?.nod ?? 0)
     const roll = .28*v.tilt+.11*glance+.11*play*sin(2.1*t) + (cue?.tilt ?? 0)
     b.cervical.spread(.47*look('neck', .17), pitch-.12*huddle, -.05*sway+.3*roll)

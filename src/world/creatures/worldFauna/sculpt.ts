@@ -557,16 +557,27 @@ export class Sculpt {
 
 /** Leave out the points that no face uses: the skin a socket took away. Bones would move them in every frame, and nobody sees them. */
 function trim(geometry: THREE.BufferGeometry) {
-  const index = geometry.index!, count = geometry.attributes.position.count, to = new Int32Array(count).fill(-1)
+  const faces = geometry.index!.array, count = geometry.attributes.position.count, to = new Int32Array(count).fill(-1)
   let kept = 0
-  for (let i = 0; i < index.count; i++) to[index.getX(i)] = 0
+  for (let i = 0; i < faces.length; i++) to[faces[i]] = 0
   for (let i = 0; i < count; i++) if (!to[i]) to[i] = kept++
   if (kept === count) return geometry
+  // The points left out lie together, so what stays moves in a few long runs.
+  const runs: number[] = []
+  for (let i = 0; i < count; i++) if (to[i] >= 0) {
+    const first = i
+    while (i < count && to[i] >= 0) i++
+    runs.push(first, i)
+  }
   for (const [name, { array, itemSize }] of Object.entries(geometry.attributes)) {
-    for (let i = 0; i < count; i++) if (to[i] >= 0) for (let k = 0; k < itemSize; k++) array[to[i] * itemSize + k] = array[i * itemSize + k]
+    let end = 0
+    for (let r = 0; r < runs.length; r += 2) {
+      array.copyWithin(end * itemSize, runs[r] * itemSize, runs[r + 1] * itemSize)
+      end += runs[r + 1] - runs[r]
+    }
     geometry.setAttribute(name, new THREE.BufferAttribute(array.slice(0, kept * itemSize), itemSize))
   }
-  for (let i = 0; i < index.count; i++) index.setX(i, to[index.getX(i)])
+  for (let i = 0; i < faces.length; i++) faces[i] = to[faces[i]]
   return geometry
 }
 

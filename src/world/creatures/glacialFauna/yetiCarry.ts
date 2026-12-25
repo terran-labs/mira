@@ -17,19 +17,30 @@ const palm = new V(), fingers = new V(), pole = new V(), turn = new THREE.Quater
 const atWrist = new V(), axis = new V()
 const { lerp } = THREE.MathUtils
 
-// Seconds from the nearer end of the stop. Reading the same motion in
-// reverse gives the child an open hand to reach for before the next lift.
-const seconds = (p: CreaturePose) => Math.min(p.since, p.until)
+// Time spent between two marks, easing the change of speed over half a
+// second. The derivative goes from zero to one without a step at the mark.
+function between(t: number, start: number, end: number) {
+  const ramp = (x: number) => x < -.25 ? 0 : x > .25 ? x : (x + .25) ** 2
+  return ramp(t - start) - ramp(t - end)
+}
+
+/** Parent and child must use the same clock in either direction. Take time
+ * to reach round the sling, lower the child and finally draw the arm away
+ * before standing. The pause while the child holds the sleeve runs in real time. */
+export function transferTime(p: CreaturePose) {
+  const t = Math.min(p.since, p.until)
+  return t - .75 * between(t, 2.9, 7.7) - .55 * between(t, 7.7, 12.3) - .78 * between(t, 14, 21)
+}
 const liftLook = (down: number) => smooth(down, .36, .51) * (1 - smooth(down, .58, .75))
 const letGo = (time: number, rest: number) => time - .34 * rest
 const spread = .064
 
 export function carryPose(look: YetiLook, pose: CreaturePose, travelling: boolean) {
-  const time = pose.moving || travelling ? 0 : seconds(pose)
+  const time = pose.moving || travelling ? 0 : transferTime(pose)
   const down = smooth(time, 2, 8)
   const release = letGo(time, pose.rest)
   look.down = down
-  // The feet bear weight at 6.43 s. Uncurl the fingers before the palm
+  // The feet bear weight before the wobble. Uncurl the fingers before the palm
   // leaves the ribs, then keep the forearm still for the little hand.
   look.carry = smooth(down, .092, .237) * (1 - smooth(time, 6.84, 7.13))
   look.wave *= 1 - smooth(down, 0, .08) * (1 - smooth(release, 8.44, 9))
@@ -45,7 +56,7 @@ export function carryPose(look: YetiLook, pose: CreaturePose, travelling: boolea
 export function ride(adult: Yeti, c: CreaturePose, child: Yeti, member: CreatureMember, pose: CreaturePose,
   look: YetiLook, down: number, ground: CreatureGround, t: number, warmth = 0) {
   const b = adult.bones, small = child.bones, scale = b.root.scale.x, ratio = member.spec.scale / scale
-  const time = down ? seconds(c) : 0, release = letGo(time, c.rest)
+  const time = down ? transferTime(c) : 0, release = letGo(time, c.rest)
   const across = smooth(down, .32, .55), forward = smooth(down, .39, .59)
   const lower = smooth(down, .49, .83), stand = smooth(down, .3, .7)
   const lift = smooth(down, .24, .365) * (1 - smooth(down, .46, .64))
