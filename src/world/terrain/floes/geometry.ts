@@ -24,17 +24,87 @@ export interface FloeMeshData {
   /** Pattern seed carried by the slab and fraction of the outline (0 middle, 1 rim). */
   bands: Float32Array
   indices: Uint32Array
+  ranges: { start: number; count: number; radius: number }[]
 }
 
-/** Build one outline at one level of detail. */
-export function buildFloeGeometry(shape: number, lod: number): FloeMeshData {
+// A straight chord of length L misses the curved ice by about L² / (8R).
+// Allow for the diagonal as well as the radial step, with a little room for lean.
+const CAP_STEP = 5.2 // metres at a drawn planet radius of 770 m
+function capSteps(radius: number): number {
+  return radius <= 7.2 ? 1 : Math.ceil(radius / CAP_STEP)
+}
+
+/** Lay rings along the convex outline. Inner rings need fewer vertices than the outside.
+ * Split long sides as well as long spokes, including the last edge shared with the bevel.
+ * The shorter diagonal between two rows keeps a long skinny triangle off the driving plane. */
+function snowCap(pos: number[], band: number[], idx: number[], corners: number, n: number, steps: number) {
+  const perSide = n / corners
+  const length = (a: number, b: number) => Math.hypot(pos[a*3] - pos[b*3], pos[a*3+2] - pos[b*3+2])
+  function add(x: number, z: number, share: number) {
+    const v = pos.length / 3
+    pos.push(x,0,z)
+    band.push(band[0],share)
+    return v
+  }
+  function span(row: number[], a: number, b: number, shoulder?: number) {
+    const pieces = Math.ceil(length(a,b) * steps)
+    let prev = a
+    for (let i = 1; i <= pieces; i++) {
+      const t = i / pieces
+      const next = i === pieces ? b : add(
+        pos[a*3]*(1-t) + pos[b*3]*t, pos[a*3+2]*(1-t) + pos[b*3+2]*t,
+        band[a*2+1]*(1-t) + band[b*2+1]*t)
+      row.push(next)
+      if (shoulder !== undefined) idx.push(prev, next, shoulder)
+      prev = next
+    }
+  }
+  const point = (k: number) => 1 + k*perSide
+  let inner = Array<number>(corners).fill(0)
+  const rows = inner.map(() => [0])
+  for (let r = 1; r <= steps; r++) {
+    const outer = inner.map((_, k) => {
+      const v = point(k), t = r / steps
+      return r === steps ? v : add(pos[v*3]*t, pos[v*3+2]*t, band[v*2+1]*t)
+    })
+    for (let k = 0; k < corners; k++) {
+      const a = rows[k], b = [outer[k]]
+      if (r === steps) {
+        for (let j = 0; j < perSide; j++) {
+          const u = point(k)+j, v = u%n + 1
+          span(b, u, v, u+n)
+          idx.push(v, v+n, u+n)
+        }
+      } else span(b, outer[k], outer[(k+1)%corners])
+      let i = 0, j = 0
+      while (i+1 < a.length || j+1 < b.length) {
+        if (j+1 === b.length || (i+1 < a.length && length(a[i+1],b[j]) < length(a[i],b[j+1]))) {
+          idx.push(a[i],a[i+1],b[j])
+          i++
+        } else {
+          idx.push(a[i],b[j+1],b[j])
+          j++
+        }
+      }
+      rows[k] = b
+    }
+    inner = outer
+  }
+}
+
+// Each interval in the index buffer reuses the same walls. A draw can
+// switch caps under load without constructing or uploading a new mesh.
+export const CAP_RADII = [7.2, 10.4, 15.6, 20.8, 31.2, 41.6, 72.8]
+
+/** Build one outline at one level of detail, for one size or for an instanced draw. */
+export function buildFloeGeometry(shape: number, lod: number, radius: number | readonly number[] = 40): FloeMeshData {
   const level = Math.min(FLOE_LODS - 1, Math.max(0, lod | 0))
   const { stride, rings } = PROFILES[level]
   const poly = floeOutline(shape), corners = poly.length / 2
   const n = corners * 4 / stride, m = rings.length
   const count = 2 + n * m
-  const positions = new Float32Array(count * 3), bands = new Float32Array(count * 2)
-  bands[0] = shape
+  const pos = Array<number>(count * 3).fill(0), band = Array<number>(count * 2).fill(0)
+  band[0] = shape
 
   // A broken face holds its thickness for a stretch, then shears off abruptly. Two bites
   // through the lower layer expose hollows under the lip. Draw the whole sequence before
@@ -70,7 +140,9 @@ export function buildFloeGeometry(shape: number, lod: number): FloeMeshData {
       // (fraction of the outline, depth in metres). The sea cuts back under the snow.
       // The ledge below it projects again, then splits into partly submerged blocks.
       const section = [
-        [0.997 - 0.003 * chip, 0],
+        // Keep the chips inside the outline but beyond the driving surface,
+        // even at the largest radius (42 mm inset at 70 m).
+        [1 - 0.0003 * (1 + chip), 0],
         [1 - 0.033 * chip, 0.065 + 0.19 * lip],
         [0.997 - 0.039 * chip, 0.26 + 0.065 * ledge],
         [0.99 - 0.029 * cut, W - 0.17 + 0.07 * lip],
@@ -87,31 +159,38 @@ export function buildFloeGeometry(shape: number, lod: number): FloeMeshData {
         const x = poly[2 * k] * (1 - u) + poly[2 * next] * u
         const z = poly[2 * k + 1] * (1 - u) + poly[2 * next + 1] * u
         const v = 1 + r * n + i
-        positions[v * 3] = x * s
-        positions[v * 3 + 1] = -down
-        positions[v * 3 + 2] = z * s
-        bands[v * 2] = shape
-        bands[v * 2 + 1] = s
+        pos[v * 3] = x * s
+        pos[v * 3 + 1] = -down
+        pos[v * 3 + 2] = z * s
+        band[v * 2] = shape
+        band[v * 2 + 1] = s
       }
     }
   }
   const last = count - 1
-  positions[last * 3 + 1] = -T
-  bands[last * 2] = shape
-  const idx: number[] = []
-  // The outline runs counter-clockwise with x right and z up, which is clockwise seen from above
-  // (+y, z toward the viewer): so (centre, next, this) faces up.
-  for (let i = 0; i < n; i++) { const j = (i + 1) % n; idx.push(0, 1 + j, 1 + i) }
-  for (let r = 0; r + 1 < m; r++) for (let i = 0; i < n; i++) {
+  pos[last * 3 + 1] = -T
+  band[last * 2] = shape
+  const sides: number[] = []
+  for (let r = 1; r + 1 < m; r++) for (let i = 0; i < n; i++) {
     const j = (i + 1) % n
     const a = 1 + r * n + i, b = 1 + r * n + j, c = 1 + (r + 1) * n + i, d = 1 + (r + 1) * n + j
-    idx.push(a, b, c, b, d, c)
+    sides.push(a, b, c, b, d, c)
   }
-  for (let i = 0; i < n; i++) { const j = (i + 1) % n; idx.push(last, 1 + (m - 1) * n + i, 1 + (m - 1) * n + j) }
+  for (let i = 0; i < n; i++) { const j = (i + 1) % n; sides.push(last, 1 + (m - 1) * n + i, 1 + (m - 1) * n + j) }
+  const idx: number[] = []
+  const radii = level === 2 ? [Infinity] : typeof radius === 'number' ? [radius] : radius
+  const ranges = radii.map(r => {
+    const start = idx.length
+    snowCap(pos, band, idx, corners, n, level === 2 ? 1 : capSteps(r))
+    idx.push(...sides)
+    return { start, count: idx.length - start, radius: r }
+  })
+  const positions = Float32Array.from(pos), bands = Float32Array.from(band)
   const indices = Uint32Array.from(idx)
-  const normals = smoothNormals(positions, indices)
+  const normals = smoothNormals(positions, indices.subarray(0, ranges[0].count))
   // No side light across the flat cap, even when its rim meets a long far-build face.
-  for (let i = 1; i <= n; i++) {
+  for (let i = 0; i < pos.length/3; i++) {
+    if (pos[i*3+1] !== 0) continue
     normals[3 * i] = normals[3 * i + 2] = 0
     normals[3 * i + 1] = 1
   }
@@ -126,7 +205,7 @@ export function buildFloeGeometry(shape: number, lod: number): FloeMeshData {
     normals[v + 1] = y / length
     normals[v + 2] = z / length
   }
-  return { positions, normals, bands, indices }
+  return { positions, normals, bands, indices, ranges }
 }
 
 /** Area-weighted vertex normals: every vertex is shared, so the whole solid shades smooth. */

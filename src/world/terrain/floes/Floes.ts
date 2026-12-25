@@ -39,9 +39,9 @@ import { seaFloeMid, seaFloeNear, seaFloeSlick, seaFloeSlickAt, seaFloeSlickFrom
 import { wrapCoord } from '../../../../shared/wrap'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../../core/physics'
 import type { Vehicle } from '../../../vehicles/Vehicle'
-import { overHorizon } from '../../curve'
+import { curveFactor, overHorizon } from '../../curve'
 import { SEA_ICE_FRICTION } from '../seaIce'
-import { FLOE_LODS, buildFloeGeometry, floeSolid } from './geometry'
+import { CAP_RADII, FLOE_LODS, buildFloeGeometry, floeSolid, type FloeMeshData } from './geometry'
 import { floeMaterial } from './material'
 import { fromIce, iceMotion, newIceFrame, toIce, type IceFrame, type IcePlace, type IcePose, type Quat, type Vec3 } from './place'
 import { MAX_FLOES, emptyFloePlan, floePoseAt, floeSwellAt, type FloePlan, type FloePose } from './plan'
@@ -138,6 +138,8 @@ const _frame = newIceFrame()
 
 export class Floes {
   readonly meshes: THREE.InstancedMesh[] = []
+  private readonly caps: FloeMeshData['ranges'][] = []
+  private readonly widest = new Float32Array(FLOE_LODS * FLOE_SHAPES)
   /** Six numbers per floe (tilt.ts): heave, two slopes and their rates, under load alone. */
   state = new Float64Array(0)
   /** The same six with the swell added, worked out for a floe when it is asked about (rideAt). */
@@ -177,12 +179,14 @@ export class Floes {
   constructor(private readonly scene: THREE.Object3D, private readonly hooks: FloeHooks, private readonly world: RAPIER.World | null) {
     this.material = floeMaterial()
     for (let lod = 0; lod < FLOE_LODS; lod++) for (let shape = 0; shape < FLOE_SHAPES; shape++) {
-      const d = buildFloeGeometry(shape, lod)
+      const d = buildFloeGeometry(shape, lod, CAP_RADII)
+      this.caps.push(d.ranges)
       const g = new THREE.BufferGeometry()
       g.setAttribute('position', new THREE.BufferAttribute(d.positions, 3))
       g.setAttribute('normal', new THREE.BufferAttribute(d.normals, 3))
       g.setAttribute('floeBand', new THREE.BufferAttribute(d.bands, 2))
-      g.setIndex(new THREE.BufferAttribute(d.indices, 1))
+      g.setIndex(new THREE.Uint16BufferAttribute(d.indices, 1))
+      g.setDrawRange(0, d.ranges[0].count)
       const mesh = new THREE.InstancedMesh(g, this.material, MAX_FLOES)
       mesh.name = `ice-floes-lod${lod}-shape${shape}`
       mesh.count = 0
@@ -692,6 +696,7 @@ export class Floes {
     const t = this.now() + (Number.isNaN(this.clock) ? 0 : Math.min(this.stride, Math.max(0, this.hooks.roomTime() - this.heard)) - this.stride)
     const cam = this.hooks.view(_v)
     const near = seaFloeNear.value, mid = Math.max(near, seaFloeMid.value)
+    this.widest.fill(0)
     for (const mesh of this.meshes) mesh.count = 0
     for (let i = 0; i < plan.count; i++) {
       this.poseAt(i, t, _pose)
@@ -703,14 +708,24 @@ export class Floes {
       if (overHorizon(x, z, r, y + 2)) continue
       const d = Math.hypot(x - cam.x, y - cam.y, z - cam.z) - r
       const lod = d < near ? 0 : d < mid ? 1 : 2
-      const mesh = this.meshes[lod * FLOE_SHAPES + plan.shape[i]]
+      const group = lod * FLOE_SHAPES + plan.shape[i], mesh = this.meshes[group]
+      this.widest[group] = Math.max(this.widest[group], r)
       floeRotation(ride, i, _pose.yaw, _q)
       _m.compose(_p.set(x, y, z), _quat.set(_q.x, _q.y, _q.z, _q.w), _s.set(r, 1, r))
       mesh.setMatrixAt(mesh.count++, _m)
     }
-    for (const mesh of this.meshes) {
+    // The largest slab visible in a draw sets the spacing for all of it.
+    // Sag scales with radius squared and inversely with the radius of the planet.
+    const bend = Math.sqrt(770 * curveFactor())
+    for (let i = 0; i < this.meshes.length; i++) {
+      const mesh = this.meshes[i]
       mesh.visible = mesh.count > 0
-      if (mesh.count > 0) mesh.instanceMatrix.needsUpdate = true
+      if (!mesh.visible) continue
+      const ranges = this.caps[i], radius = this.widest[i] * bend
+      let k = 0
+      while (k+1 < ranges.length && radius > ranges[k].radius) k++
+      mesh.geometry.setDrawRange(ranges[k].start, ranges[k].count)
+      mesh.instanceMatrix.needsUpdate = true
     }
   }
 
