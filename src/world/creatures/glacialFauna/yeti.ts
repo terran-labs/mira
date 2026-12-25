@@ -311,6 +311,29 @@ function sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: BipedPalette, build: B
   }
   const groom = ctx.shorn ? undefined : combYeti(ctx, fit)
   skin.finish(true, (surface, level) => {
+    if (level && !forest) {
+      // The coarser lofts miss the round between the hip and the thigh.
+      // Move the outside of their existing rings, including the matching
+      // socket edges. The wrists pass here too, so follow the pelvis weight.
+      const { position, skinIndex, skinWeight } = surface.attributes
+      const pelvis = flank.bones.indexOf(b.pelvis)
+      for (let i = 0; i < position.count; i++) {
+        const h = position.getY(i)
+        if (h < y(.9) || h > y(1.4)) continue
+        if (skinIndex.getX(i) !== pelvis && !(skinIndex.getY(i) === pelvis && skinWeight.getY(i))) continue
+        const x = position.getX(i), z = position.getZ(i)
+        const outer = smooth(Math.abs(z) / g, .36, .5) * (1 - smooth(x / g, .02, .19))
+        if (!outer) continue
+        const high = smooth(h, y(1.14), y(1.28))
+        const rim = smooth(h, y(.97), y(1.075)) * (1 - high)
+        // Far skips the haunch entirely. Lower the flank into its place.
+        // In the middle mesh the turning thigh draws the front corner down.
+        const thigh = smooth(x / g, -.18, 0)
+        const lift = level === 2 ? -.208 * high : .064 * rim * (1 - thigh)
+        const width = level === 2 ? .12 + .035 * high : .096 - rim * (.096 + .12 * thigh)
+        position.setXYZ(i, x + .047 * rim * thigh * outer, h + build.tall * lift * outer, z * (1 + outer * width))
+      }
+    }
     pack?.fit(surface, level)
     groom?.(surface, level)
   })
