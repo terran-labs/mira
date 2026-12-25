@@ -226,6 +226,7 @@ function findBeaverLodge(
   land: (x: number, z: number) => number,
   basin: LakeBasinDescriptor,
   preferredSwim: { x: number; z: number } | undefined,
+  lake: number,
   clearOf?: (x: number, z: number, minGap: number) => boolean,
 ): LakeFloorBeaverLodge | undefined {
   const waterY = basin.waterY
@@ -318,11 +319,11 @@ function findBeaverLodge(
   if (!best && !preferredSwim && !basin.inlet) best = runSearch(SHALLOW_LODGE)
   // Keep lint happy on unused data param when custom basins are passed directly.
   void data
-  return best && lodgeOn(land, waterY, best.x, best.z, best.outX, best.outZ)
+  return best && lodgeOn(land, waterY, best.x, best.z, best.outX, best.outZ, lake)
 }
 
-/** A lodge and its dam at (lx, lz), facing the lake along `out`, at the heights the ground there gives it. */
-function lodgeOn(land: Land, waterY: number, lx: number, lz: number, outX: number, outZ: number): LakeFloorBeaverLodge {
+/** A lodge and its dam at (lx, lz) in one of the lakes, facing it along `out`, at the heights the ground there gives it. */
+function lodgeOn(land: Land, waterY: number, lx: number, lz: number, outX: number, outZ: number, lake: number | undefined): LakeFloorBeaverLodge {
   const ly = Math.max(waterY + 0.04, land(lx, lz))
   const sideX = -outZ, sideZ = outX
   const entX = lx + outX * (LODGE_RADIUS + 0.65)
@@ -358,6 +359,7 @@ function lodgeOn(land: Land, waterY: number, lx: number, lz: number, outX: numbe
       underwaterEntrance: { x: entX, y: entY, z: entZ },
       lodgeInterior: interior,
       surfaceExit: { x: exitX, y: waterY, z: exitZ },
+      lake,
     },
     waterY,
     domeHeight: 1.48,
@@ -424,13 +426,13 @@ function standingFloor(now: HeightSampler, laid: LakeFloorLayout): LakeFloorLayo
     const a = { ...start, y: start.y + riseStart }, b = { ...end, y: end.y + riseEnd }
     logs.push({
       ...log, start: a, end: b, length: Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z),
-      anchor: { start: a, end: b, radius: log.radius, ...(baskSpot ? { baskSpot, baskYaw } : {}) },
+      anchor: { start: a, end: b, radius: log.radius, lake: log.anchor.lake, ...(baskSpot ? { baskSpot, baskYaw } : {}) },
     })
   }
   for (const lodge of laid.lodges) {
     const { x, z } = lodge.anchor.lodgeCenter, { waterY, outX, outZ } = lodge
     if (roadCame(now, x, z, ROAD_FLAT_HALF + DAM_HALF) || !lodgeGround(land, waterY, x, z, outX, outZ, SHALLOW_LODGE)) continue
-    lodges.push(lodgeOn(land, waterY, x, z, outX, outZ))
+    lodges.push(lodgeOn(land, waterY, x, z, outX, outZ, lodge.anchor.lake))
   }
   for (const vent of laid.bubbles) {
     const bed = land(vent.x, vent.z), rise = bed - was(vent.x, vent.z)
@@ -440,10 +442,10 @@ function standingFloor(now: HeightSampler, laid: LakeFloorLayout): LakeFloorLayo
   return floorOf(laid.waterY, logs, lodges, bubbles)
 }
 
-/** A lake floor with what its animals live by. */
+/** A lake floor with what its animals live by. `beaverLodge` is the one in the animals' own lake. */
 function floorOf(waterY: number, logs: LakeFloorLog[], lodges: LakeFloorBeaverLodge[], bubbles: LakeBubbleVent[]): LakeFloorLayout {
   const beaverLodges: BeaverLodgeAnchor[] = lodges.map(l => l.anchor)
-  return { waterY, logs, lodges, bubbles, habitat: { waterY, beaverLodge: beaverLodges[0], beaverLodges, sunkenLogs: logs.map(l => l.anchor) } }
+  return { waterY, logs, lodges, bubbles, habitat: { waterY, beaverLodge: beaverLodges.find(l => !l.lake), beaverLodges, sunkenLogs: logs.map(l => l.anchor) } }
 }
 
 function layLakeFloor(data: TerrainData, sampler: HeightSampler, basins: readonly LakeBasinDescriptor[]): LakeFloorLayout {
@@ -491,7 +493,7 @@ function layLakeFloor(data: TerrainData, sampler: HeightSampler, basins: readonl
     // On multi-lake worlds, keep at most 2 lodges (primary lake + largest secondary lake) to stay <= 4 draws.
     const wantLodge = !isMultiLake || bi === 0 || (allLodges.length < 2 && basin.radius >= 60)
     const lodge = wantLodge
-      ? findBeaverLodge(data, land, basin, bi === 0 ? defaultSwim : undefined, isMultiLake ? farEnough : undefined)
+      ? findBeaverLodge(data, land, basin, bi === 0 ? defaultSwim : undefined, bi, isMultiLake ? farEnough : undefined)
       : undefined
     if (lodge) {
       allLodges.push(lodge)
@@ -522,6 +524,7 @@ function layLakeFloor(data: TerrainData, sampler: HeightSampler, basins: readonl
         start: { x: sx, y: sy, z: sz },
         end: { x: ex, y: ey, z: ez },
         radius,
+        lake: bi,
         ...(baskSpot ? { baskSpot, baskYaw } : {}),
       }
       const log: LakeFloorLog = { kind, start: anchor.start, end: anchor.end, radius, length, roll, tint, waterY, anchor }
@@ -532,7 +535,7 @@ function layLakeFloor(data: TerrainData, sampler: HeightSampler, basins: readonl
 
     const focus = basin.inlet ?? basin.nearFocus ?? basin.centre
 
-    // 2. Hero Otter Play Log (placed first so `sunkenLogs[0]` anchors `otterHome` with clear deep water).
+    // 2. Hero Otter Play Log (placed first, so the otters' home is the first log of their lake with clear deep water).
     let otterLogPlaced = isMultiLake && globalOtterPlaced
     const toCentreX = basin.centre.x - focus.x
     const toCentreZ = basin.centre.z - focus.z

@@ -440,7 +440,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   // belly-up back-floating on the surface, and curious underwater curves past diving vehicles.
   if (freshwater.otterHome) {
     const otterHome = freshwater.otterHome
-    const otterLog = freshwater.sunkenLogs[0]
+    const otterLog = freshwater.otterLog
     const otterSpecs = [
       ['River otter', 1.0, 0, 0x710a3],
       ['Young river otter', 0.84, 15.5, 0x710b9],

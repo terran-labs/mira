@@ -141,7 +141,8 @@ const stroke = (s: SculptStamp): Work => ({ x: s.x, z: s.z, reach: s.r, how: { s
 
 /**
  * Small work at the waterside, where one place depended on the last: the first shore logs buried, a road
- * laid across each lava river, and a hollow dug on the walk from the pad to the lake.
+ * laid across each lava river, a lava river of the player's own far from the others, and a hollow dug on
+ * the walk from the pad to the lake.
  */
 function waterside(d: TerrainData, all: Named): Work[] {
   const out = all['lake logs'].filter(l => (l as Spot & { kind?: string }).kind === 'halfSubmerged').slice(0, 3).map(l => stroke({ t: SCULPT.raise, x: l.x, z: l.z, r: 8, a: 5 }))
@@ -151,6 +152,13 @@ function waterside(d: TerrainData, all: Named): Work[] {
     const by = 12 / Math.hypot(b.x - a.x, b.z - a.z), across = [-3, -2, -1, 0, 1, 2, 3].flatMap(k => [a.x - (b.z - a.z) * by * k, a.z + (b.x - a.x) * by * k])
     out.push({ x: a.x, z: a.z, reach: 80, how: { paths: { v: 1, r: [across], s: [] } } })
   }
+  if (all['lava stones'].length) {
+    const hot = [...d.lava.pools, ...d.lava.rivers.flatMap(r => r.points)], held = structureHold(d), n = d.resolution
+    const spring = Array.from(d.heights.keys()).filter(i => i % 7 === 0 && d.heights[i] > 12 && d.roadDist[i] > 40)
+      .map(i => ({ x: (i % n) * d.cell - d.size / 2, z: Math.floor(i / n) * d.cell - d.size / 2 }))
+      .find(at => holdAt(d, held, at.x, at.z) === 0 && !hot.some(p => Math.hypot(wrapDelta(p.x, at.x, d.size), wrapDelta(p.z, at.z, d.size)) < 250))
+    if (spring) out.push({ ...spring, reach: 60, how: { paths: { v: 1, r: [], s: [[spring.x, spring.z]] } } })
+  }
   const lake = d.inlandLakes?.find(l => l.primary), pad = d.layout.spawns[0]
   if (lake) {
     const dx = wrapDelta(pad.x, lake.x, d.size), dz = wrapDelta(pad.z, lake.z, d.size), way = 1 - (lake.radius + 20) / Math.hypot(dx, dz)
@@ -158,6 +166,9 @@ function waterside(d: TerrainData, all: Named): Work[] {
   }
   return out
 }
+
+/** What the waterside case is there to watch: a world without them would pass by having nothing to turn over. */
+const WATCHED: Record<string, readonly string[]> = { alpine: ['lake logs', 'beaver lodges', 'cliffs', 'herd homes'], volcanic: ['lava stones'] }
 
 describe.each(PLANETS.map(p => p.id))('a stroke on %s', id => {
   // The world somebody starting one today gets: Alpine's lakes, cliffs and herds are in no older one.
@@ -171,16 +182,23 @@ describe.each(PLANETS.map(p => p.id))('a stroke on %s', id => {
   }
 
   it('turns over nothing further along a bank or a shore', () => {
-    const plain = world(), before = planted(plain), moved: string[] = []
-    for (const work of waterside(plain, before)) {
-      const after = planted(world(work.how))
+    const plain = world(), before = planted(plain), moved: string[] = [], works = waterside(plain, before)
+    for (const name of WATCHED[id] ?? []) expect(before[name].length, `${name} to watch`).toBeGreaterThan(0)
+    if (WATCHED[id]) expect(works.length, 'work at the waterside').toBeGreaterThanOrEqual(4)
+    let poured = 0
+    for (const work of works) {
+      const now = world(work.how), after = planted(now)
+      // A river changes its banks all the way down to its pool.
+      const own = now.lava.rivers.slice(plain.lava.rivers.length), at = [work, ...own.flatMap(r => [...r.points, r.pool])]
+      poured += own.length
       for (const name of ['lake logs', 'beaver lodges', 'lake bubbles', 'lava stones', 'herd homes']) {
         // The longest log there is may reach out of it. Nothing dug moves the herds' homes.
-        const why = differs(before[name], after[name], o => name === 'herd homes' || Math.hypot(wrapDelta(o.x, work.x, plain.size), wrapDelta(o.z, work.z, plain.size)) > work.reach + 14)
+        const why = differs(before[name], after[name], o => name === 'herd homes' || !at.some(p => Math.hypot(wrapDelta(o.x, p.x, plain.size), wrapDelta(o.z, p.z, plain.size)) <= work.reach + 14))
         if (why) moved.push(`${name} at ${work.x.toFixed(0)},${work.z.toFixed(0)}: ${why}`)
       }
     }
     expect(moved).toEqual([])
+    if (id === 'volcanic') expect(poured, 'a lava river of the player\'s own').toBe(1)
   }, 60_000)
 
   it('moves nothing planted beyond its reach, and leaves nothing hanging over the hole', () => {
