@@ -191,7 +191,8 @@ function growLeg(body: Sculpt, root: THREE.Group, b: Build, limb: ReturnType<typ
   // part of this same loft flares out into a long heel and a low, flat, weight-bearing pad.
   const dx = elbow.x - x, low = elbow.y - wrist.y
   const thick = b.leg * (fore ? 1 : 1.065)
-  const paw = b.paw, rear = fore ? .107 : .14, toe = .226 * paw
+  const paw = b.paw, wide = paw * (b.cub && fore ? 1.12 : 1)
+  const rear = fore ? .107 : .159, toe = .226 * paw
   const row = (offset: number, y: number, a: number, w: number, outside = 1) =>
     [x + dx * offset, y - (b.cub ? .066 * smooth(y, wrist.y, elbow.y) : 0), z * outside, a * thick, w * thick]
   const pad = (y: number, heel: number, front: number, width: number) =>
@@ -199,9 +200,9 @@ function growLeg(body: Sculpt, root: THREE.Group, b: Build, limb: ReturnType<typ
   // Grow the heel and both sides from the wrist. A sudden widening at the
   // ankle turned the fur upwards in a bright band, especially on the cubs.
   const instep = (y: number) => {
-    const spread = 1 - smooth(y, .065, wrist.y)
-    const heel = THREE.MathUtils.lerp(.11 * thick, rear * paw, spread)
-    const width = THREE.MathUtils.lerp(.112 * thick, .14 * paw, spread)
+    const spread = 1 - smooth(y, .082, wrist.y)
+    const heel = THREE.MathUtils.lerp(.11 * thick, rear * 1.04 * paw, spread)
+    const width = THREE.MathUtils.lerp(.112 * thick, .146 * wide, 1 - smooth(y, .065, wrist.y))
     const front = THREE.MathUtils.lerp(.11 * thick, toe, (1 - smooth(y, .049, wrist.y)) ** 1.5)
     return pad(y, heel, front, width)
   }
@@ -217,9 +218,9 @@ function growLeg(body: Sculpt, root: THREE.Group, b: Build, limb: ReturnType<typ
     row(.27, elbow.y - .65 * low, .12, .113), row(.13, elbow.y - .82 * low, .115, .112),
     row(.05, wrist.y + .031, .112, .111), row(.01, wrist.y, .11, .112),
     instep(wrist.y - .038), instep(ankle + .064), instep(ankle + .03), instep(ankle + .012),
-    instep(.082), instep(.065), instep(.049),
-    pad(.033, rear * .96 * paw, toe, .138 * paw),
-    pad(.015, rear * .83 * paw, toe * .96, .13 * paw), pad(.004, rear * .61 * paw, toe * .83, .108 * paw),
+    pad(.082, rear * 1.04 * paw, toe * .933, .144 * wide), pad(.065, rear * 1.027 * paw, toe * .978, .146 * wide),
+    pad(.049, rear * 1.01 * paw, toe, .146 * wide), pad(.033, rear * .96 * paw, toe, .144 * wide),
+    pad(.015, rear * .83 * paw, toe * .96, .133 * wide), pad(.004, rear * .61 * paw, toe * .83, .108 * wide),
   ], (p, h, f, t) => {
     // Four shallow valleys across a continuous pad. Five crowns on the
     // front arc share their normals and hair all the way to the sole.
@@ -231,7 +232,7 @@ function growLeg(body: Sculpt, root: THREE.Group, b: Build, limb: ReturnType<typ
       const rounding = .034 * (1 - smooth(p.y, .004, .042)) + .043 * smooth(p.y, .034, .108)
       const arc = .231 - .0023*digit*digit - .01*valley - rounding
       p.x = THREE.MathUtils.lerp(p.x, x + paw*arc, front)
-      p.z = THREE.MathUtils.lerp(p.z, z + Math.sign(f)*.023*digit*paw, front)
+      p.z = THREE.MathUtils.lerp(p.z, z + Math.sign(f)*.023*digit*wide, front)
     }
     const light = .39 + .39 * f * side + .15 * h
     const fur = mix(mix(b.shade, b.coat, light + .22), b.deep, .38 * (1 - light) + .32 * smooth(t, .84, 1))
@@ -242,7 +243,7 @@ function growLeg(body: Sculpt, root: THREE.Group, b: Build, limb: ReturnType<typ
   body.over(fixed(root, foot))
   for (let i = -2; i <= 2; i++) {
     const tip = x + (.226 - .0092 * i * i) * paw
-    const center = z + i * .045 * paw
+    const center = z + i * .045 * wide
     body.loft([[tip - .026, .05, center, .006], [tip + .005, .036, center, .0049],
       [tip + .013, .021, center, .0011]], 0x382e29, { rings: 5, steps: 1, near: 'only' })
   }
