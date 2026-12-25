@@ -34,7 +34,8 @@ export function yetiSkeleton(root: THREE.Group, legs: readonly LegSpec[], hip: n
     const upper = joint(root, side + 'thigh'), lower = joint(root, side + 'shin')
     const cannon = joint(root, side + 'heel'), foot = joint(root, side + 'sole')
     const toes = joint(foot, side + 'toes', .2, .04)
-    const limb = { upper, lower, cannon, foot, toes }
+    // How high an interrupted walk still holds this foot as the walker sits, 0 to 1.
+    const limb = { upper, lower, cannon, foot, toes, aloft: 0 }
     standLeg(limb, spec)
     pelvis.attach(upper)
     upper.attach(lower)
