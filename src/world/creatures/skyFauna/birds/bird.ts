@@ -7,6 +7,7 @@ import { foldedWings, tail, wing } from './wings'
 const upright = .86
 const hipX = -.067, hipY = -.048, ankleX = .016, ankleY = -.17
 const toeDepth = .014
+const compression = .28
 type AlpinePlumage = Plumage & { booted?: boolean }
 
 function leg(ctx: Coat, body: Group, side: number, plum: AlpinePlumage) {
@@ -48,7 +49,7 @@ function leg(ctx: Coat, body: Group, side: number, plum: AlpinePlumage) {
   }, false, 2)
   return (p: BirdPose, pitch: number) => {
     const step = side * Math.sin(p.stride) * p.legs
-    shin.scale.y = .68 + .32 * p.legs
+    shin.scale.y = .68 + .32 * p.legs - compression * (p.crouch ?? 0)
     shin.rotation.z = -pitch - (1 - p.legs) * 1.56 + .39 * step
     foot.rotation.z = -pitch - shin.rotation.z - Math.PI * (1 - p.legs)
     foot.scale.set(1 - .33 * p.grip, .5 + .5 * p.grip, 1)
@@ -129,6 +130,13 @@ export function bird(plum: AlpinePlumage): BirdBuilder {
       span: plum.span, length: plum.length, beakTip, perch,
       pose(p) {
         const pitch = upright * (1 - p.level)
+        // Lean about the hips, then take up the shortened shins in the
+        // body. At full grip both feet stay on the same spot on the rock.
+        const dx = Math.cos(upright) - Math.cos(pitch), dy = Math.sin(upright) - Math.sin(pitch)
+        body.position.set(
+          (hipX * dx - hipY * dy) * p.grip * plum.length,
+          ((hipX * dy + hipY * dx) * p.grip + ankleY * compression * (p.crouch ?? 0)) * plum.length, 0,
+        )
         body.rotation.z = pitch
         neck.rotation.set(0, -.28 * p.headYaw, .08 * (1 - p.level) - .22 * p.headPitch)
         neck.scale.x = 1 - .14 * (1 - p.level)

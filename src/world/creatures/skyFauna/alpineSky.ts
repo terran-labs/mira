@@ -35,7 +35,7 @@ import type { CastFamily, CastMember } from '../cast'
 import { planFlightSteps, type FlightPlan, type FlightSpec, type FlightWorld } from '../flight/plan'
 import { flightPose, newFlightPose, type FlightPose } from '../flight/pose'
 import { FaunaBatch } from '../worldFauna/batch'
-import { joint, materials, randomStream } from '../worldFauna/sculpt'
+import { joint, materials, randomStream, smooth } from '../worldFauna/sculpt'
 import { multiLakeFaunaFrame } from '../worldFauna/species'
 import type { WorldFaunaContext } from '../worldFauna'
 import { alpineAirSteps } from './ridge'
@@ -69,7 +69,11 @@ const RAVEN: FlightSpec = { style: 'raven', speed: 11, climb: 1, glide: 8, circl
 /** The cast, in plan order. A follower comes straight after the bird it flies beside. */
 export const ALPINE_SKY_CAST: readonly Kind[] = [
   { name: 'Golden eagle', build: goldenEagle, spec: EAGLE, beat: 2.2, scale: 1.3, dihedral: .1, interest: .49 },
-  { name: 'Golden eagle mate', build: goldenEagle, spec: { ...EAGLE, follows: { side: 11, below: 4, behind: 2.6, seat: { ahead: .25, side: 1.1, yaw: 0 } } }, beat: 2.3, scale: 1.2, dihedral: .1, interest: .36 },
+  // Keep the original sight line to the ground under the opening wing.
+  // The mate stands farther across the approach, clear of the first stroke.
+  { name: 'Golden eagle mate', build: goldenEagle, spec: { ...EAGLE, follows: {
+    side: 11, below: 4, behind: 2.6, seat: { ahead: .25, side: 1.1, yaw: 0 }, wingRoom: 2.25,
+  } }, beat: 2.3, scale: 1.2, dihedral: .1, interest: .36 },
   { name: 'Red-tailed hawk', build: redTailedHawk, spec: { style: 'hawk', speed: 12, climb: 1.3, glide: 10, circle: 30 }, beat: 3.2, scale: 1.3, dihedral: .06, interest: .58 },
   { name: 'Peregrine', build: peregrine, spec: { style: 'falcon', speed: 17, climb: 1.8, glide: 9, circle: 34 }, beat: 4.6, scale: 1.35, dihedral: .02, interest: .42 },
   { name: 'Raven', build: raven, spec: RAVEN, beat: 3.4, scale: 1.25, dihedral: .04, interest: 1 },
@@ -110,6 +114,31 @@ export function birdPoseFrom(flight: FlightPose, seconds: number, beat: number, 
   out.legs = flight.legs
   out.grip = flight.perched
   out.level = flight.level
+  out.crouch = 0
+  const { launch, landing } = flight
+  if (launch !== undefined && launch > -.65 && launch < 1.4) {
+    // Lean, load the legs and raise the wings. The push ends during the
+    // first downstroke. Keep that stroke high until the tips clear the rock.
+    const lift = smooth(launch, -.65, -.2)
+    const free = smooth(launch, .25, 1.4)
+    out.crouch = lift * (1 - smooth(launch, -.16, 0))
+    out.level += .56 * lift * (1 - free) * (1 - out.level)
+    out.tail += .4 * out.spread * (1 - free)
+    // Match the ordinary beat by easing the phase through the shorter arc.
+    const first = Math.max(0, launch + .055) * beat * 2 * Math.PI
+    const delta = (seconds + seed) * beat * 2 * Math.PI - Math.PI / 2 - first
+    const swing = Math.cos(first + free * Math.atan2(Math.sin(delta), Math.cos(delta)))
+    const power = .56 + .44 * free
+    out.flap = (1 - power + power * swing) * (1 - free * (1 - flight.flapping)) * out.spread
+    out.dihedral *= free
+  } else if (landing !== undefined && landing > -.65 && landing < .65) {
+    // Brake with raised wings, bend the legs on contact, then settle.
+    const brake = smooth(landing, -.65, -.06) * (1 - smooth(landing, .12, .6))
+    out.flap += (.78 - out.flap) * brake
+    out.level += .32 * (1 - out.level) * brake
+    out.tail += .58 * (1 - out.tail) * brake
+    out.crouch = .74 * smooth(landing, 0, .14) * (1 - smooth(landing, .14, .53))
+  }
   out.stride = 0
   out.beak = 0
   return out

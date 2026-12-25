@@ -34,6 +34,9 @@ export interface FlightPose {
   level: number
   /** 1 while sitting on a perch, falling to 0 as it leaves. */
   perched: number
+  /** Signed seconds from the push or the first contact, on the stretches adjoining a seat. */
+  launch?: number
+  landing?: number
   /** Index of the knot the bird last passed. */
   knot: number
 }
@@ -86,11 +89,15 @@ function within(path: FlightPath, t: number): number {
   return t < 0 ? t + path.period : t
 }
 
+function ease(fraction: number) {
+  const s = Math.min(1, Math.max(0, fraction))
+  return s * s * (3 - 2 * s)
+}
+
 /** The eased fraction of segment `i` at circuit time `t`. */
 function eased(knots: readonly Knot[], i: number, t: number): number {
   const a = knots[i], b = knots[i + 1], h = b.t - a.t
-  const s = h > 0 ? Math.min(1, Math.max(0, (t - a.t) / h)) : 0
-  return s * s * (3 - 2 * s)
+  return h > 0 ? ease((t - a.t) / h) : 0
 }
 
 // ------------------------------------------------------------------------------------------
@@ -370,5 +377,12 @@ export function flightPose(path: FlightPath, seconds: number, out: FlightPose): 
   if (b.mode === MODE_ROLL) roll += e * Math.PI * 2
   out.roll = roll
   out.perched = (a.mode === MODE_PERCH ? 1 - e : 0) + (b.mode === MODE_PERCH ? e : 0)
+  // Each rest is a pair of knots. Open on the rock before the second,
+  // and brake through the first, including when the circuit wraps.
+  const from = a.mode === MODE_PERCH, to = b.mode === MODE_PERCH
+  out.launch = from ? t - (to ? b.t : a.t) : undefined
+  out.landing = to ? t - (from ? a.t : b.t) : undefined
+  if (from && to) out.spread = Math.max(ease((t - b.t + .47) / .37), 1 - ease((t - a.t - .12) / .48))
+  else if (from || to) out.spread = 1
   return out
 }
