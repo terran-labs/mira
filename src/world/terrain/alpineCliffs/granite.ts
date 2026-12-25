@@ -50,6 +50,7 @@ export function createGranite(mobile: boolean): OutcropMaterialBundle {
   material.aoNode = skipInNormalsPrePass(mix(float(1), sample.w, cavityOn.mul(float(1).sub(wall))), float(1))
   material.colorNode = skipInNormalsPrePass(surface.colour, vec3(0.5))
   material.roughnessNode = skipInNormalsPrePass(surface.roughness, float(1))
+  material.userData.ownNightMinimum = true
   material.emissiveNode = skipInNormalsPrePass(outdoorMinimum(n).floor, vec3(0))
   material.normalNode = surface.normal
   applyCurve(material)

@@ -2,15 +2,18 @@ import { Fn, If, color, diffuseColor, dot, float, mix, positionView, positionVie
 import { fastFractalNoise3, fastNoise3 } from '../../../core/shaderF16'
 import { nightGroundLightU, openGroundMinimumRadiance } from '../caves/skyAccessNodes'
 import { CAVE_MIN_EDGE } from '../caves/skyAccessParams'
+import { dimReflectance } from '../../sky/dimLightNodes'
 import type { GroundNode } from '../material'
 
 /** The outdoor part of the ground's night minimum. Do not bind the cave
- * access field on exposed walls. Only add what the sky leaves unlit. */
+ * access field on exposed walls. Only add what the sky leaves unlit.
+ * A material that adds this itself sets `userData.ownNightMinimum`, or the sky light
+ * (terminatorNodes.ts) adds it a second time. */
 export function outdoorMinimum(viewNormal: GroundNode) {
   const form = viewNormal.dot(positionViewDirection).clamp(0, 1).mul(1 - CAVE_MIN_EDGE).add(CAVE_MIN_EDGE).toVar()
   const open = openGroundMinimumRadiance.mul(form).toVar()
   const weights = vec3(0.2126, 0.7152, 0.0722)
-  const already = dot(diffuseColor.rgb, weights).mul(nightGroundLightU)
+  const already = dimReflectance(diffuseColor.rgb).mul(nightGroundLightU)
   const openLum = dot(open, weights).max(1e-6)
   return { form, floor: open.mul(float(1).sub(already.div(openLum)).clamp(0, 1)) }
 }

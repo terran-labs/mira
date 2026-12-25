@@ -46,6 +46,7 @@ import { auroraConfluence, spaceWeather } from './sky/auroraConfluence'
 import { createNocturnalEffects, createNocturnalStage, evaluateNocturnalStage, followNocturnalStage, nocturnalNightIndex, type NocturnalStage } from './sky/nocturnalEvents'
 import { skyAtmoSunPath, skyAuroraActivity, skyAuroraConfluence, lobbyCelestial, skyIonosphereAurora, skyIonosphereBase, skyIonosphereTop, skyOrbitalTerminator, skyPlanetaryAtmo, skyStarlightBrightness, skyStarlightNight, skySunAureole, skySunGlow, skySunHalo, skySunLook, skySunRays, skySunSize, skyDuskSkyLift, skyTerminatorNight, skyTerminatorScale, skyTerminatorScaleFrom, skyTerminatorSoftness, skyTerminatorWarmth } from '../../shared/previewParams'
 import { skyAccessHere, skyAccessLight } from './terrain/caves/skyAccessNodes'
+import { dimAmount, dimLight, lightDimContrast } from './sky/dimLight'
 import { NIGHT_SKY_DIR_X, NIGHT_SKY_DIR_Y, NIGHT_SKY_DIR_Z, STARLIGHT_GROUND_SHARE, starlightAmbientFill, starlightGroundTint, starlightKeyColor, starlightKeyDirection } from './sky/starlightNight'
 // The owner's glow settings (#607), on their own line so the sky lane's import above stays its own.
 import { skyNightGlow, skyNightGlowHue, skyNightGlowPlanetshine, skyOrbitGlow } from '../../shared/previewParams'
@@ -69,7 +70,7 @@ import { type FogBanks, createFogBanks } from './weather/fogBanks'
 import { createFogCloudBridge } from './weather/fogBridge'
 import { type SkyShade, createSkyShade } from './weather/skyShade'
 import { type TerrainShade, createTerrainShade, landShadow, landSkylightHere, landSunlightHere } from './weather/terrainShade'
-import { applyBounce, lightSkyReflection, shadowSoftness, shadowStrength } from './lightRig'
+import { applyBounce, groundReference, lightSkyReflection, shadowSoftness, shadowStrength } from './lightRig'
 import { cascadeFar, cascadeNormalBias, casterHeight, lowSunShadow, shadowFloor, sunShadowFade } from './lowSunShadow'
 import { aerialDensityNow, aerialHeightNow, fogDir, fogLength, fogLighting, updateFogLighting, hazeNow, hazeTintAmount, hazeTintB, hazeTintG, hazeTintR, heightFog, weatherFog, type FogLayers } from './weather/fog'
 import { horizonHaze } from './weather/haze'
@@ -765,6 +766,7 @@ export function createEnvironment(
   const fogPlaceScale = fogScaleAt(positionWorld).toVar()
   /** Night level now (#715): 1 by day, sky.starlightBrightness at full night. */
   let nightLevelNow = 1
+  let dimLook = NaN
   const bankNightSide = new THREE.Vector3()
   const haze = heightFog(
     fogBaseCol.mul(fogPlaceScale),
@@ -1482,8 +1484,14 @@ export function createEnvironment(
     lightDirection.copy(sunDirection).multiplyScalar(moon > 0 ? -1 : 1)
     // The starlight key is sky light, darkened inside caves by their sky access; the sun is not (#715).
     skyAccessLight.keyIsSky = starlightOn && moon > 0 ? 1 : 0
-    // How much of the night is in: the open ground's night minimum fades in with it (#715).
-    skyAccessLight.night = night
+    // How far the light has gone: the open ground's night minimum (#715) and the dim-light rule (#1156)
+    // come in with it, before sunset. Tied to the night they came after it, and dusk was the darkest hour.
+    skyAccessLight.night = dimAmount(sun[1])
+    dimLight.exponent = skyAccessLight.night * Math.max(0, lightDimContrast.value)
+    if (lookIdx !== dimLook) {
+      dimLook = lookIdx
+      dimLight.reference = groundReference(lookIdx)
+    }
     if (moon <= 0) {
       if (!sunlightValid) {
         sanitizeRGB(sunlightColor(sun, sp, cachedSunlight), 1)

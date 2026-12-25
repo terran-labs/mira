@@ -1,0 +1,67 @@
+/**
+ * Dim light: one rule for how every natural surface shows the sky's light from sunset to dawn (#1156).
+ *
+ * The owner, 24 December 2026, of Alpine at sunset and twilight: broadleaf trees glowed green in front
+ * of conifers crushed to black, beside a cliff that stayed bright. All three stood in the same light.
+ * What split them was the display. At dusk everything outdoors sits in the toe of the tone curve and
+ * under the shoulder of the world's contrast grade, where a difference in paint is raised to about
+ * its square: on Alpine, surfaces reflecting 4% and 30% show about 3 to 1 at noon and 19 to 1 at sunset.
+ *
+ * So as the light goes, a surface's own colour is drawn toward the world's ground by a power. For a
+ * channel `c` and the ground's reflectance `ref`, the light it receives is multiplied by
+ * (ref / c) ^ exponent. Ground stays at the night level the owner chose (#715), pale leaves and rock
+ * come down, dark needles come up, and saturated leaves lose some colour, as they do to an eye in the
+ * dark. Hue and order are kept: what is paler by day is paler at night.
+ *
+ * It is on the sky's light and the sun's or the starlight key's only (terminatorNodes.ts), so headlights,
+ * lamps, lava and anything that glows still show true colours. By day the exponent is 0.
+ *
+ * Plain numbers here, shared by Environment.ts, the shader nodes and the tests.
+ */
+import { defineParam } from '../../../shared/params'
+import { luminance, smoothstep, type RGB } from './skyMath'
+
+export const lightDimContrast = defineParam({
+  id: 'light.dimContrast', label: 'Dusk and night: how far paint contrast is evened out', group: 'Light', scope: 'client',
+  default: 0.5, min: 0, max: 0.8, step: 0.05,
+})
+
+/** Sun heights (sine) between which the rule fades in: none above about 11.5 degrees, all of it just under the horizon. */
+export const DIM_FROM = 0.2
+export const DIM_FULL = -0.03
+/** The most and least any channel's light is multiplied by, so black paint does not turn grey nor snow go dull. */
+export const DIM_GAIN_MAX = 3
+export const DIM_GAIN_MIN = 0.5
+/** The least reflectance the rule reads, so pure black stays black. */
+export const DIM_LEAST = 1 / 256
+
+/** How much of the dim-light rule applies at a sun height: 0 by day, 1 from just after sunset through the night. */
+export function dimAmount(sunY: number): number {
+  return Number.isFinite(sunY) ? smoothstep(DIM_FROM, DIM_FULL, sunY) : 0
+}
+
+/** What a channel's light is multiplied by. */
+export function dimGain(channel: number, reference: number, exponent: number): number {
+  if (!(exponent > 0) || !(reference > 0) || !Number.isFinite(channel)) return 1
+  const g = Math.pow(reference / Math.max(channel, DIM_LEAST), exponent)
+  return Math.min(DIM_GAIN_MAX, Math.max(DIM_GAIN_MIN, g))
+}
+
+/** A linear colour as the dim light shows it. */
+export function dimAlbedo(c: Readonly<RGB>, reference: number, exponent: number): RGB {
+  return [c[0] * dimGain(c[0], reference, exponent), c[1] * dimGain(c[1], reference, exponent), c[2] * dimGain(c[2], reference, exponent)]
+}
+
+/**
+ * The share of a world's palette mean that its drawn ground reflects, cover, grain and hollows included.
+ * It sets the tone that holds still.
+ */
+export const DIM_GROUND_SHARE = 0.5
+
+/** The world's reference reflectance from its ground palette (linear colours). */
+export function dimReference(groundLight: Readonly<RGB>, groundDark: Readonly<RGB>): number {
+  return Math.max(0.01, DIM_GROUND_SHARE * 0.5 * (luminance(groundLight as RGB) + luminance(groundDark as RGB)))
+}
+
+/** Set once a frame by Environment.ts; read by dimLightNodes.ts. */
+export const dimLight = { exponent: 0, reference: 0.1 }

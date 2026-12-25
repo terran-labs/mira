@@ -70,6 +70,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   'light.rideLampNear': 'With the Ride camera fade: how far from the lamp its light reaches full strength. Larger pushes the lit ground further ahead of you.',
   'light.rideLampThrow': 'With the Ride camera throw: how much further out the beam lands than it does from Orbit.',
   'light.rideLampDim': 'With the Ride camera dim: how strong your own lamps are from the seat, against their usual strength.',
+  'light.dimContrast': 'How far dusk and night even out the difference between pale and dark surfaces. In dim light the screen exaggerates it, so pale leaves glow in front of black needles. Higher brings leaves, needles, rock and ground closer together; 0 turns it off. Daylight and headlights are untouched.',
   'light.nightGroundMinimum': 'The least brightness open ground ever shows on screen at night, so it never reads completely black. It is kept above the cave walls\' minimum, so caves always read darker than the night outside. Daylight is untouched.',
   'light.caveMinimum': 'The least brightness cave walls, roofs and floors ever show on screen, whatever the hour, night level, depth or rock colour, so the shape of a passage always reads. The owner asked that cave walls never go completely black. 0 turns it off.',
   'light.caveFillFollowsAccess': 'Whether the daytime light bounced in through a cave\'s mouth fades with depth like the rest of the sky\'s light. 1 darkens deep caves at noon too; 0 keeps deep cave floors readable by day.',

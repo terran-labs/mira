@@ -172,6 +172,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   const exteriorStoneFade = inside
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.92, metalness: 0 })
   material.name = 'cave-rock'
+  material.userData.ownNightMinimum = true
   if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'underwater'
   // A cave's walls span the air they are seen through: they keep the per-pixel air (#771).
   material.userData.airVolume = false

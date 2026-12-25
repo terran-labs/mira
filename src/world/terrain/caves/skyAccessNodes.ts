@@ -351,7 +351,7 @@ export const caveMinimumRadiance: N = uniform(minRadianceValue).setGroup(renderG
 })
 /**
  * The open ground's night minimum (#715, light.nightGroundMinimum) as radiance before exposure, the same
- * way: what shows as the setting on screen for ground seen edge-on, faded in with the night.
+ * way: what shows as the setting on screen for ground seen edge-on, faded in through dusk (dimLight.ts dimAmount, #1156).
  */
 const openMinValue = new Vector3()
 export const openGroundMinimumRadiance: N = uniform(openMinValue).setGroup(renderGroup).onRenderUpdate((frame) => {

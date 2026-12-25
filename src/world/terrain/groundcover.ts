@@ -2762,6 +2762,8 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
   // Share the terrain's outdoor night floor (#715, #814, #826) strictly on stone layers with zero
   // extra textures so cobbles never read darker than the ground beneath them at night while grass,
   // ferns, flowers, and bioluminescent cover keep their exact contrast and silhouette.
+  // Low cover decides its own minimum here (#1035); the sky light must not add a second one (#1156).
+  material.userData.ownNightMinimum = true
   material.emissiveNode = inputs.nightFloor
     ? vertEmissive.add(outdoorMinimum(normalView).floor.mul(inputs.nightFloor))
     : vertEmissive
