@@ -76,7 +76,7 @@ function fixture<T>(name: string, seed: number, build: (ctx: Coat, root: THREE.G
   const soles = bones.filter(b => b.parent?.name === 'Foot')
   expect(soles).toHaveLength(4)
   const matrices = () => bones.map(bone => bone.matrixWorld.toArray())
-  return { model, bounds, soles, matrices, dispose() {
+  return { model, meshes, bounds, soles, matrices, dispose() {
     batch.dispose()
     palette.dispose()
     expect(top.children).toEqual([root])
@@ -147,9 +147,24 @@ for (const kind of ['adult','cub'] as const) {
   })
 }
 
+// A rigid ear swivels like a paddle, even when the rest of the coat bends.
+function earTip(mesh: THREE.SkinnedMesh, ear: THREE.Group) {
+  const { bones } = mesh.skeleton
+  const { position } = mesh.geometry.attributes
+  let shared = false, tip = -1
+  for (let i = 0; i < position.count; i++) {
+    const slots = slotsOf(mesh,i,true)
+    if (!slots.some(k => bones[k].parent === ear)) continue
+    if (slots.some(k => bones[k] === ear.parent)) shared = true
+    if (tip < 0 || Math.abs(position.getZ(i)) > Math.abs(position.getZ(tip))) tip = i
+  }
+  expect(shared, mesh.name + ' ear blends into the head').toBe(true)
+  return tip
+}
+
 for (const kind of ['bull','cow','calf'] as const) {
   it.each(seeds)('Elk '+kind+' can graze, listen, call and bed down, seed %i', seed => {
-    const { model, bounds, soles, matrices, dispose } = fixture(kind,seed,(ctx,root) => elk(ctx,root,kind))
+    const { model, meshes, bounds, soles, matrices, dispose } = fixture(kind,seed,(ctx,root) => elk(ctx,root,kind))
     const scale = elkScale[kind]
     expect(model.rig.root.scale.x).toBe(scale)
     const rest = { graze:0, listen:0, bugle:0, lie:0, chew:0, yaw:0, blink:0 }
@@ -157,6 +172,28 @@ for (const kind of ['bull','cow','calf'] as const) {
     stride(model.rig,elkLegs,seed,soles,carry)
     const snapshot = matrices(), point = new THREE.Vector3()
     const usual = model.eyes.getWorldPosition(point).y/scale
+    if (seed === seeds[0]) {
+      for (const mesh of meshes.filter(m => m.name.endsWith(' coat'))) {
+        const tips = model.ears.map(ear => earTip(mesh,ear))
+        if (!mesh.name.includes('near')) continue
+        // In the skull's frame the tips keep travelling after the cups
+        // reverse. Sample a whole flick without fixing its speed or angle.
+        const head = model.ears[0].parent!
+        const trace = model.ears.map(() => ({ cup: [] as number[], tip: [] as number[] }))
+        for (let frame = 0; frame <= 180; frame++) {
+          model.pose({ ...rest, time:frame/60 })
+          model.rig.root.updateMatrixWorld(true)
+          const place = skinPlacer(mesh,head.matrixWorld.clone().invert())
+          model.ears.forEach((ear,i) => {
+            trace[i].cup.push(ear.rotation.z)
+            trace[i].tip.push(-place(tips[i],point).x)
+          })
+        }
+        for (const { cup, tip } of trace) {
+          expect(tip.indexOf(Math.max(...tip))).toBeGreaterThan(cup.indexOf(Math.max(...cup)))
+        }
+      }
+    }
     for (const yaw of [-.7,0,.7]) {
       model.pose({ ...rest,graze:1,yaw })
       bounds()
