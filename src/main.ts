@@ -17,7 +17,7 @@ import { PhysicsGate } from './core/physicsGate'
 import { initPhysics } from './core/physics'
 import { initializeFrozenResources } from './core/frozenResources'
 import { ResumeSession, RESUME_KEY } from './core/resume'
-import { applyStartWorld, type PublicWorldPreset } from './core/startWorld'
+import { applyStartWorld, refuseNewerLink, type PublicWorldPreset } from './core/startWorld'
 import { createWorldEntry, freshVehicle, seatAfterRebuild } from './core/worldEntry'
 import { applyPlanet, currentPlanet, currentWorldName, encodeWorld, freshAlpineWorldCode, randomSeed } from './world/planets'
 import { ALPINE_SIERRA_SETTINGS } from '../shared/alpineSierra'
@@ -123,6 +123,7 @@ async function main(): Promise<void> {
       opens: (!room || room.connected === false || room.isHost) && canEditWorld(),
       setHour: hour => params.set('sun.timeOfDay', hour),
       aspect: game.camera.aspect,
+      planet: currentPlanet().id,
     })
     if (!start) return undefined
     linkHold = linkCameraHold(camera, () => terrain.wrapSize ?? 0, {
@@ -144,6 +145,9 @@ async function main(): Promise<void> {
   // address now, before anything captures the URL, so no reload, saved session or shared link
   // carries it. Kept only for a deliberate playtest visit with an allowed shape and finish.
   const ufoVisit = takeUfoVisit(query)
+  // A link from a newer Mira than this one is set aside whole, room included, before anything reads
+  // the address: the player stays in the ordinary lobby with the notice (#1036, core/startWorld.ts).
+  refuseNewerLink(query)
   let ufoSession: ReturnType<typeof phoneHome.mount> | undefined
   /** The visit's craft is here: automatic idle cruising waits, so a hands-off visitor still watches it. */
   let ufoVisitHold = false
@@ -245,6 +249,9 @@ async function main(): Promise<void> {
   const lobby = createLobby(game, physics, query.get('name'))
   const { shell, audio } = lobby
   shell.hasWorldToResume = Boolean(saved)
+  shell.linkGuest = recipe => linkStart.says(recipe)
+  // A visit that goes straight into a world has no lobby to open the card in.
+  if (!saved && !localView && !showUpdates && !query.has('autoplay') && !query.has('forge')) shell.linkCard = linkStart.card
   const pause = new PauseState()
   let forgeCovered = false
   shell.onForgeCover = covered => {
@@ -880,6 +887,7 @@ async function main(): Promise<void> {
     // Who is in the room as names are shown: the Players & session rows, the match board and
     // toasts mark each bot with the bot icon in its colour (src/ui/playerMarks.ts).
     // The Players card also shows each vehicle, device and place, and the room's mute.
+    shell.guide.bots = visit => connection.eachBot(visit)
     shell.setPlayerRoster(() => [...connection.players.values()].map((p) => ({
       id: p.id, name: connection.displayName(p.id), bot: Boolean(p.bot),
       color: p.bot ? botColors(p.id - BOT_ID_BASE)[0] : p.colors[0],

@@ -1,5 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
+import { adaptiveTerrainDetail, params } from '../../shared/params'
+import { clipmapSpacing } from '../../shared/previewParams'
+import { createClipmap } from '../../src/world/terrain/clipmap'
+import { ClipmapField } from '../../src/world/terrain/clipmapField'
+import { updateGroundPatch } from '../../src/world/terrain/groundPatch'
+import type { TerrainData } from '../../src/world/terrain/generate'
+import { rtinDrawn } from '../../src/world/terrain/rtin/rtinParams'
 import { createCampFire } from '../../src/world/yetiCamp/fire'
 import { lampsAsPainted } from '../../src/vehicles/effects/lampDarkGround'
 import { waterSortOf } from '../../src/world/water/acrossSurface'
@@ -12,6 +19,97 @@ function meshes(root: THREE.Group) {
 }
 
 describe('Yeti hearth', () => {
+  it('tracks the moving snow on approach, then reuses the pool until the eye or the terrain moves', () => {
+    const n = 257, cell = 2
+    const data = { size: 512, resolution: n, cell,
+      heights: Float32Array.from({ length: n*n }, (_, i) => 18 + .04 * Math.sin(i % n) * Math.cos(Math.floor(i/n))),
+      roadDist: new Float32Array(n*n).fill(100), volcanic: new Float32Array(n*n) } as TerrainData
+    const previous = { spacing: clipmapSpacing.value, adaptive: adaptiveTerrainDetail.value, ready: rtinDrawn.ready }
+    const field = new ClipmapField(), material = new THREE.MeshBasicMaterial()
+    const clip = createClipmap(data, material, field)
+    let samples = 0
+    const fire = createCampFire({ ...options, surface: {
+      hearth: { x: 0, y: 18, z: 0 }, approach: { x: 0, z: 1 }, cell,
+      heightAt(x, z) { samples++; return clip.heightAt(x, z) },
+      patchAt: (x, z, radius, out) => updateGroundPatch(field, cell, x, z, radius, out),
+    } })
+    try {
+      params.set(adaptiveTerrainDetail.def.id, false)
+      params.set(clipmapSpacing.def.id, cell)
+      rtinDrawn.ready = false
+      const p = meshes(fire.root).find(m => m.geometry.hasAttribute('spill'))!.geometry.getAttribute('position')
+      const eye = new THREE.Vector3(0, 20, 0)
+      for (const d of [130, 90, 70, 54, 53, 35, 18, 3]) {
+        clip.updateLod(eye.setX(d))
+        fire.followSnow(0, 0)
+        const before = samples
+        fire.followSnow(0, 0)
+        expect(samples).toBe(before)
+        if (d === 54) {
+          field.morphBand.value.x -= .5
+          fire.followSnow(0, 0)
+          expect(samples).toBeGreaterThan(before)
+        }
+        let min = Infinity, max = -Infinity
+        for (let i = 0; i < p.count; i++) {
+          const gap = 18 + p.getY(i) - clip.heightAt(p.getX(i), p.getZ(i))
+          min = Math.min(min, gap)
+          max = Math.max(max, gap)
+        }
+        expect(min).toBeGreaterThan(0)
+        expect(max - min).toBeLessThan(.0001)
+        if (d <= 18) expect(max).toBeLessThan(.01)
+      }
+    } finally {
+      rtinDrawn.ready = previous.ready
+      params.set(clipmapSpacing.def.id, previous.spacing)
+      params.set(adaptiveTerrainDetail.def.id, previous.adaptive)
+      fire.dispose()
+      clip.dispose()
+      material.dispose()
+    }
+  })
+
+  it('keeps the light just above a folded snow surface as the terrain changes detail', () => {
+    const hearth = { x: 674.13, y: 18, z: 715.29 }, approach = { x: .6, z: .8 }
+    let spacing = 1, lift = 0
+    const heightAt = vi.fn((x: number, z: number) =>
+      hearth.y + lift - .08 * Math.abs(x + z - 1392) - .04 * Math.abs(x - 672))
+    const fire = createCampFire({ ...options, surface: {
+      hearth, approach, cell: 2, heightAt,
+      patchAt(_x, _z, _radius, out) {
+        const changed = !spacing || out.spacing !== spacing
+        out.spacing = spacing
+        return changed
+      },
+    } })
+    const pool = meshes(fire.root).find(m => m.geometry.hasAttribute('spill'))!
+    const p = pool.geometry.getAttribute('position'), index = pool.geometry.index!
+    // Check triangle interiors. A light mesh can clear every corner and
+    // still disappear into the snow where a ridge crosses a face.
+    for (spacing of [1, 0, 0, 2]) {
+      lift += .025
+      fire.followSnow(hearth.x, hearth.z)
+      expect(pool.geometry.getAttribute('position')).toBe(p)
+      let min = Infinity, max = -Infinity
+      for (let i = 0; i < index.count; i += 3) {
+        const centre = new THREE.Vector3()
+        for (let j = 0; j < 3; j++) centre.add(new THREE.Vector3().fromBufferAttribute(p, index.getX(i + j)))
+        const { x, y, z } = centre.divideScalar(3)
+        const snow = heightAt(hearth.x + .8 * x + .6 * z, hearth.z - .6 * x + .8 * z)
+        const gap = hearth.y + y - snow
+        min = Math.min(min, gap)
+        max = Math.max(max, gap)
+      }
+      expect(min).toBeGreaterThan(0)
+      expect(max).toBeLessThan(.01)
+    }
+    heightAt.mockClear()
+    fire.followSnow(hearth.x, hearth.z)
+    expect(heightAt).not.toHaveBeenCalled()
+    fire.dispose()
+  })
+
   it.each([false, true])('keeps a grounded fire through every approach without rebuilding in sight (mobile %s)', mobile => {
     const ground = vi.fn(options.ground)
     const fire = createCampFire({ ...options, mobile, ground })

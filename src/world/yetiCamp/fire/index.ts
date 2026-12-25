@@ -5,7 +5,7 @@ import { applyCurve } from '../../curve'
 import { rng } from '../../terrain/noise'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import { hearth, type Ground, type Detail } from './hearth'
-import { fireLight, snowPool } from './warmth'
+import { fireLight, snowPool, type SnowSurface } from './warmth'
 import { livePlume, plume } from './wisps'
 
 interface CampFireOptions {
@@ -14,6 +14,7 @@ interface CampFireOptions {
   ground: Ground
   /** Width of the wrapping world. Omit in a non-wrapping model scene. */
   worldSize?: number
+  surface?: SnowSurface
 }
 
 // Small blue jets in sheltered coals, a downwind honey fire, a tall pale spiral.
@@ -28,7 +29,7 @@ const looks = {
  * before their covered draw. Include the hidden levels below root in prewarm.
  * Commit the camp transform before update so its light follows the nearest copy.
  */
-export function createCampFire({ seed, mobile, ground, worldSize = 0 }: CampFireOptions) {
+export function createCampFire({ seed, mobile, ground, worldSize = 0, surface }: CampFireOptions) {
   const root = new THREE.Group()
   root.name = 'Yeti hearth'
   const light = fireLight(root, worldSize)
@@ -43,15 +44,15 @@ export function createCampFire({ seed, mobile, ground, worldSize = 0 }: CampFire
   // islands, with incandescent seams just beneath the flakes of ash.
   const uv = vec2(positionLocal.x.add(positionLocal.y.mul(.53)), positionLocal.z.sub(positionLocal.y.mul(.79)))
   // fireNoise returns one value. Leaving it untyped selects TSL's colour multiply.
-  const grain: THREE.Node<'float'> = fireNoise(uv.mul(34))
-  const fissure = grain.sub(.46).abs().mul(-13).add(1).clamp()
+  const grain: THREE.Node<'float'> = fireNoise(uv.mul(12))
+  const fissure = grain.sub(.46).abs().mul(-16).add(1).clamp()
   fuel.colorNode = vec3(grain.mul(.42).add(.79))
   const breath = sin(gas.clock.mul(3.9).add(coal.y)).mul(.22).add(.84)
   // A black crust between seams. The hottest parts of a split turn yellow.
   const hot = coal.x.mul(breath).mul(gas.look.w.mul(.65).add(1)).mul(fissure).clamp()
   fuel.emissiveNode = light.warmth.add(vec3(hot.mul(2.25), hot.mul(hot.mul(.99).add(.42)), hot.mul(.008)))
 
-  const pool = snowPool(ground, seed, light.tint)
+  const { mesh: pool, followSnow } = snowPool(ground, seed, light.tint, surface)
   pool.name = 'Hearth light on snow'
   root.add(pool)
   registerAcrossWater(pool, 'above')
@@ -95,5 +96,5 @@ export function createCampFire({ seed, mobile, ground, worldSize = 0 }: CampFire
     fuel.dispose()
     root.clear()
   }
-  return { root, warm: light.warm, update, dispose }
+  return { root, warm: light.warm, followSnow, update, dispose }
 }

@@ -26,7 +26,7 @@ const fireLook = defineParam({
 type Camp = Pick<WorldFaunaHandle, 'update' | 'dispose'>
 const empty: Camp = { update() {}, dispose() {} }
 
-export function createYetiCamp({ data, sampler, game }: WorldFaunaContext, family?: GlacialResidentsHandle): Camp {
+export function createYetiCamp({ data, sampler, game, drawnGround }: WorldFaunaContext, family?: GlacialResidentsHandle): Camp {
   const home = family?.plans.yeti
   const plan = family?.plans.gathering
   if (!family || !home || !plan) return empty
@@ -44,7 +44,8 @@ export function createYetiCamp({ data, sampler, game }: WorldFaunaContext, famil
   camp.name = 'Yeti camp'
   camp.rotation.y = Math.atan2(approach.x, approach.z)
   const objects = createCampObjects({ seed, mobile, ground, glyph: yetiGlyph })
-  const fire = createCampFire({ seed, mobile, ground, worldSize: size })
+  const fire = createCampFire({ seed, mobile, ground, worldSize: size,
+    surface: drawnGround && { ...drawnGround, hearth, approach, cell: data.cell } })
   camp.add(objects.root, fire.root)
   // The back wall sits nearly nine metres away, beyond the ring of seats.
   fire.warm(objects.root, 13)
@@ -97,6 +98,7 @@ export function createYetiCamp({ data, sampler, game }: WorldFaunaContext, famil
       return
     }
     camp.visible = true
+    fire.followSnow(x, z)
 
     // The distant ember remains visible beyond the family's animation range.
     // Its clock must keep running even when the resident poses are culled.

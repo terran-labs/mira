@@ -13,6 +13,7 @@ import { recipeIdForLook } from '../../shared/recipes'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { LINK_VERSION_KEY, currentLinkVersion, linkRowsFor, linkVersionValues, matchingLinkVersion, parseLinkVersion } from '../../shared/worldLinkVersion'
 import { params, type ParamSource, type ParamValue, worldNameSeed, worldSeed } from '../../shared/params'
+import { noteNewerWorld } from '../core/newerLink'
 import { randomNameSeed, seedName, worldName } from './worldName'
 import { wrapHour } from './sky/skyMath'
 import { ISLAND_SIZES, PLANETS, planetById, recipeKeys, type IslandSize, type PlanetRecipe } from './planetRecipes'
@@ -201,12 +202,30 @@ export function encodeWorld(): string {
   return changed.length ? `${base}~${changed.join(',')}` : base
 }
 
+/**
+ * True when a world link carries a version marker newer than this build's table (#1036): it was
+ * written by a Mira that knows versioned settings this one does not. A link names only what
+ * differs from a fresh world, so this build could not even tell which settings it is missing.
+ */
+export function worldLinkIsNewer(text: string): boolean {
+  const settings = WORLD_LINK_RE.exec(text.trim())?.[3]
+  if (!settings) return false
+  const marker = `${LINK_VERSION_KEY}=`
+  for (const pair of settings.split(',')) {
+    if (pair.startsWith(marker) && parseLinkVersion(pair.slice(marker.length)) > currentLinkVersion()) return true
+  }
+  return false
+}
+
 /** Apply a world link and return the world values it set (its own, the Sierra preset and its versioned settings) for use after session restore. */
 export function applyWorldLink(text: string, source: ParamSource = 'preset'): Record<string, ParamValue> | null {
   const m = WORLD_LINK_RE.exec(text.trim())
   if (!m) return null
   const recipe = planetById(m[1])
   if (!recipe) return null
+  // A link from a newer Mira is not opened on lowered ground (#1036): nothing is applied, and the
+  // update notice offers the reload.
+  if (worldLinkIsNewer(text)) { noteNewerWorld(); return null }
   applyPlanet(recipe.id, Number(m[2]), { source })
   const pairs: [string, ParamValue][] = []
   let alpineSierra = false

@@ -181,6 +181,8 @@ export interface CreatureWorld {
   water: number
   /** False where a trunk, boulder or built thing fills the disc. */
   clear?(x: number, z: number, radius: number): boolean
+  /** Final check of the swept body after turns and smoothing move the route off the grid. */
+  clearPath?(path: CreaturePath, radius: number): boolean
   /**
    * How thick or tall the plant cover is, 0 bare to 1 dense. Read only by groups that ask for
    * `sparse` stops. It must depend on the world alone, never on a player's graphics settings,
@@ -258,6 +260,7 @@ const unit = (a: number, b: number, seed: number) => hash2(a, b, seed) / 4294967
 export type CreatureGrid = Grid
 interface Grid {
   n: number; cell: number
+  clearPath?: CreatureWorld['clearPath']
   /**
    * World x and z of its corner. In an array of its own, not two numbers on the map: planning the bears
    * after the Yeti family left the family's map, now and then, with a bear shore's corner in place of its
@@ -345,7 +348,9 @@ export function buildGrid(world: CreatureWorld, spec: GroupSpec): Grid {
   chamfer(clearance, n, cell)
   chamfer(shore, n, cell)
   const corner = Float64Array.of(x0, z0)
-  return spec.contour ? { n, cell, corner, clearance, shore, height, contour: spec.contour, even: (path, half) => even(world, spec, path, half) } : { n, cell, corner, clearance, shore }
+  const grid: Grid = { n, cell, corner, clearance, shore }
+  if (world.clearPath) grid.clearPath = world.clearPath
+  return spec.contour ? { ...grid, height, contour: spec.contour, even: (path, half) => even(world, spec, path, half) } : grid
 }
 
 const cellX = (g: Grid, k: number) => g.corner[0] + (k % g.n + .5) * g.cell
@@ -470,6 +475,8 @@ function route(g: Grid, from: number, to: number, need: number, taut: boolean, {
   return points
 }
 
+const PATH_MARGIN = .1
+
 /**
  * Walk a polyline the way an animal would: start on the heading it already has, turn no
  * tighter than `turn`, and arrive exactly on the last point. Returns undefined when the
@@ -559,6 +566,7 @@ function pursue(g: Grid, points: number[], sx: number, sz: number, hx: number, h
   }
   // It sets off on exactly the heading it stood on, so standing and stepping off agree.
   path.hx[0] = startX; path.hz[0] = startZ
+  if (g.clearPath && !g.clearPath(path, need - PATH_MARGIN)) return
   return path
 }
 
@@ -676,7 +684,7 @@ export function sideTrip(group: CreatureGroup, index: number, x: number, z: numb
   const g = group.grid, member = group.members[index]
   if (!g) return
   const species = member.spec.species, scale = member.spec.scale
-  const need = species.radius * scale + .1
+  const need = species.radius * scale + PATH_MARGIN
   const from = cellAt(g, x, z), goal = cellAt(g, toX, toZ)
   if (from < 0 || goal < 0 || g.clearance[goal] < need) return
   const ds = Math.max(.03, .1 * scale * species.radius / .7), turn = species.turnRadius * scale
@@ -800,7 +808,7 @@ function spaceWalkers(built: CreatureMember[], s: number): boolean {
  */
 function bankWalks(world: CreatureWorld, spec: GroupSpec, g: Grid, seat: DrinkingPlace,
   member: CreatureMember, before: number, after: number): CreatureLeg[] | undefined {
-  const { species, scale } = member.spec, need = species.radius * scale + .1
+  const { species, scale } = member.spec, need = species.radius * scale + PATH_MARGIN
   const x = seat.x - seat.approach * seat.hx, z = seat.z - seat.approach * seat.hz
   const incoming = member.legs[before], outgoing = member.legs[after]
   const last = outgoing.path.n - 1
@@ -995,7 +1003,7 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
     const built: CreatureMember[] = []
     for (let m = 0; m < members.length && failed < 0; m++) {
       const member = members[m], species = member.species, scale = member.scale
-      const need = radii[m] + .1
+      const need = radii[m] + PATH_MARGIN
       const ds = Math.max(.03, .1 * scale * species.radius / .7)
       const own = subSeed(seed, 700 + m)
       const fores = species.legs.flatMap((leg, i) => leg.fore ? [i] : [])
