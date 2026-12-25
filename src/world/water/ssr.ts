@@ -11,11 +11,17 @@
  *
  * No extra render pass: it only reads the copies refraction already makes, on WebGPU at Medium
  * and above (refraction.ts). Twelve steps growing from 1.5 m to 600 m with a per-pixel jitter
- * so the steps never read as bands, then four halvings of the first bracket. A hit counts only if
- * the scene point lies just behind the ray (within a thickness that grows with distance), above
- * the water's own height, and no nearer the camera than this pixel of water (a hull or the near
- * bank must not smear across the reflection). Its weight fades at the screen's edges, where the
- * ray turns back toward the camera, and toward the end of the march.
+ * so the steps never read as bands. A hit counts only if the scene point lies just in front of the
+ * ray (within a thickness that grows with distance), above the water's own height, and no nearer
+ * the camera than this pixel of water (a hull or the near bank must not smear across the
+ * reflection). Its weight fades at the screen's edges, where the ray turns back toward the camera,
+ * and toward the end of the march.
+ *
+ * A step is several metres long where a low bank stands, and a rising ray could pass over the bank
+ * between two of them: with the jitter, one pixel found the bank and its neighbour the snow on top
+ * or the sky, strings of white dots beside low ice (#1235). So a step first looks where the ray
+ * comes to the depth of the thing it saw from the step before. That is the hit itself on a wall or a
+ * steep bank. Only what is found by a step's own length is closed in on by four halvings.
  */
 import {
   Break, If, Loop, cameraProjectionMatrix, cameraProjectionMatrixInverse, cameraWorldMatrix, float, fract, getScreenPosition,
@@ -41,6 +47,8 @@ const SSR_GROWTH = Math.pow(SSR_END / SSR_START, 1 / (SSR_STEPS - 1))
 const SSR_REFINE = 4
 /** Depth 1 is the far plane: the sky behind everything, never a hit. */
 const SKY_DEPTH = 1
+/** Share of a step the ray goes past the depth of the thing it saw, so that it is behind it and not level with it. */
+const SSR_PAST = 0.01
 /** Most a hit may lie in front of the ray, metres. */
 const SSR_MAX_THICKNESS = 60
 /**
@@ -62,47 +70,62 @@ export function traceReflection(origin: N, dir: N, surfaceY: N, colour: N, depth
   const ign = fract(float(52.9829189).mul(fract(dot(screenCoordinate.xy, vec2(0.06711056, 0.00583715)))))
   const jitter = ign.mul(0.3).add(0.85).toVar()
   const found = float(0).toVar()
-  const hitFade = float(1).toVar()
   const near = float(0).toVar()
   const far = float(0).toVar()
-  const sceneAt = (t: N) => {
+  const uvAt = (t: N) => getScreenPosition(origin.add(dir.mul(t)), cameraProjectionMatrix)
+  // The scene on the line of sight through the ray at t: how far in front of the ray it is (x, below
+  // zero while it is still beyond it), its view depth (y), its height over the water (z) and its
+  // distance from the camera (w). Nothing there, or off the screen: beyond the ray and under the water.
+  const lookAt = (t: N) => {
+    const seen = vec4(-1, 0, -1, 0).toVar()
     const point = origin.add(dir.mul(t)).toVar()
     const uv = getScreenPosition(point, cameraProjectionMatrix).toVar()
-    return { point, uv }
-  }
-  // Is the scene, along this sample's line of sight, just in front of the ray at t, by no more
-  // than `slack`? The slack is the step that reached t: a ray stepping 20 m at a time must not
-  // pass through a crown between two samples (the stipple of the first frames).
-  const hitAt = (t: N, slack: N) => {
-    const result = float(0).toVar()
-    const { point, uv } = sceneAt(t)
     If(point.z.lessThan(-0.1).and(uv.x.greaterThan(0)).and(uv.x.lessThan(1)).and(uv.y.greaterThan(0)).and(uv.y.lessThan(1)), () => {
       const sampled = depth.sample(uv).level(float(0)).r.toVar()
       If(sampled.lessThan(SKY_DEPTH), () => {
         const scene = getViewPosition(uv, sampled, cameraProjectionMatrixInverse).toVar()
-        const ahead = scene.z.sub(point.z)
-        // Capped: at the far steps an uncapped slack (some 300 m) let a ray grazing the horizon
-        // 'hit' any far pixel along its path, a hard-edged pale patch on the Archipelago sea.
-        const thickness = slack.mul(1.25).add(0.6).min(SSR_MAX_THICKNESS)
-        If(ahead.greaterThan(0).and(ahead.lessThan(thickness)).and(scene.z.lessThan(origin.z.add(0.5))), () => {
-          const worldY = cameraWorldMatrix.mul(vec4(scene, 1)).y
-          If(worldY.greaterThan(surfaceY.add(0.15)), () => {
-            result.assign(1)
-            hitFade.assign(float(1).sub(smoothstep(FADE_DISTANCE[0], FADE_DISTANCE[1], scene.length()))
-              .mul(float(1).sub(smoothstep(FADE_HEIGHT[0], FADE_HEIGHT[1], worldY.sub(surfaceY)))))
-          })
-        })
+        seen.assign(vec4(scene.z.sub(point.z), scene.z, cameraWorldMatrix.mul(vec4(scene, 1)).y.sub(surfaceY), scene.length()))
       })
     })
-    return result
+    return seen
   }
+  // Is what was seen just in front of the ray, by no more than `slack`? The slack is the step that
+  // reached it: a ray stepping 20 m at a time must not pass through a crown between two samples (the
+  // stipple of the first frames).
+  // Capped: at the far steps an uncapped slack (some 300 m) let a ray grazing the horizon
+  // 'hit' any far pixel along its path, a hard-edged pale patch on the Archipelago sea.
+  const isHit = (seen: N, slack: N) => seen.x.greaterThan(0)
+    .and(seen.x.lessThan(slack.mul(1.25).add(0.6).min(SSR_MAX_THICKNESS)))
+    .and(seen.y.lessThan(origin.z.add(0.5)))
+    .and(seen.z.greaterThan(0.15))
   // Loops, not unrolled steps: each step's projection and depth test is emitted once (the first,
   // unrolled version added 37 KB to the desktop water shader).
   const previous = float(0).toVar()
+  const last = vec4(-1, 0, -1, 0).toVar()
+  const hit = vec4(0).toVar()
   Loop(SSR_STEPS, ({ i }: { i: N }) => {
     const t = float(SSR_START).mul(pow(float(SSR_GROWTH), float(i))).mul(jitter).toVar()
-    If(hitAt(t, t.sub(previous)).greaterThan(0.5), () => {
+    // The thing seen from the step before, above the water and still ahead of the ray: does the ray come to it on this step?
+    If(last.x.lessThan(0).and(last.z.greaterThan(0)), () => {
+      const level = last.y.sub(origin.z).div(dir.z.min(-1e-4)).toVar()
+      If(level.greaterThan(previous).and(level.lessThan(t)), () => {
+        const past = t.sub(previous).mul(SSR_PAST).toVar()
+        const there = level.add(past).min(t).toVar()
+        last.assign(lookAt(there))
+        If(isHit(last, past), () => {
+          found.assign(1)
+          hit.assign(last)
+          near.assign(there)
+          far.assign(there)
+          Break()
+        })
+        previous.assign(there)
+      })
+    })
+    last.assign(lookAt(t))
+    If(isHit(last, t.sub(previous)), () => {
       found.assign(1)
+      hit.assign(last)
       near.assign(previous)
       far.assign(t)
       Break()
@@ -110,11 +133,16 @@ export function traceReflection(origin: N, dir: N, surfaceY: N, colour: N, depth
     previous.assign(t)
   })
   If(found.greaterThan(0.5), () => {
-    Loop(SSR_REFINE, () => {
-      const mid = near.add(far).mul(0.5).toVar()
-      If(hitAt(mid, far.sub(near)).greaterThan(0.5), () => { far.assign(mid) }).Else(() => { near.assign(mid) })
+    If(near.lessThan(far), () => {
+      Loop(SSR_REFINE, () => {
+        const mid = near.add(far).mul(0.5).toVar()
+        const seen = lookAt(mid)
+        If(isHit(seen, far.sub(near)), () => { far.assign(mid); hit.assign(seen) }).Else(() => { near.assign(mid) })
+      })
     })
-    const { uv } = sceneAt(far)
+    const hitFade = float(1).sub(smoothstep(FADE_DISTANCE[0], FADE_DISTANCE[1], hit.w))
+      .mul(float(1).sub(smoothstep(FADE_HEIGHT[0], FADE_HEIGHT[1], hit.z)))
+    const uv = uvAt(far).toVar()
     const edge = min(min(uv.x, uv.y), min(uv.x.oneMinus(), uv.y.oneMinus()))
     // A ray turning back toward the camera leaves the screen through what is in front of it.
     const away = smoothstep(0.05, -0.25, dir.z)
