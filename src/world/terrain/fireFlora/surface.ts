@@ -266,10 +266,10 @@ export function fireSurface(map: T.Texture, mobile: boolean, sun: T.Vector3) {
   // normal round on the back of a leaf, and that side then takes the orange light off the ground: on
   // phones, which have no bump, a green tree turned brown as it changed from the picture to its shape.
   material.normalNode = mobile ? normalViewGeometry : bumpMap(tex.g, float(0.42), normalViewGeometry)
-  // The flat picture's embers: the same branch ends, baked (bakedLights). As bright on the screen in all as the
-  // points above are where the shape gives way to the picture: at 32 m on a phone and three times as far on
-  // desktop, where the points have already faded.
-  const embers = dusk.mul(mobile ? 0.3 : 0.2)
+  // The flat picture's own light (bakedLights), as bright on the screen in all as the shape's where the shape gives
+  // way to the picture: at 32 m on a phone and three times as far on desktop, where an ember's points have already
+  // faded. Set from plants measured one by one at midnight, 15 on a phone page and 9 on desktop (issue 1015).
+  const embers = dusk.mul(mobile ? 0.4 : 0.26), flatBurn = burn.mul(0.75)
   /**
    * The flat picture's own light: its embers or its heat, and daylight coming through its leaves as through the
    * shapes'. `kind` is the plant's place in `species`. The conifer, the first, has embers; the others burn as
@@ -278,7 +278,7 @@ export function fireSurface(map: T.Texture, mobile: boolean, sun: T.Vector3) {
   const flatLight = (lights: T.Node<'float'>, colour: T.Node<'vec3'>, leafy: T.Node<'float'>, kind: T.Node<'float'>) => {
     // No lamp is written brighter than 0.83. The bound keeps an outline's last sliver, divided by next to nothing, finite.
     const hot = kind.greaterThan(0.5), shown = lights.clamp(0, 0.95), light = shown.div(shown.oneMinus())
-    return scatter(colour, leafy).add(FIRE_LIGHT.mul(light.mul(hot.select(burn.mul(HALF_BRIGHT.heat), embers.mul(HALF_BRIGHT.embers)))))
+    return scatter(colour, leafy).add(FIRE_LIGHT.mul(light.mul(hot.select(flatBurn.mul(HALF_BRIGHT.heat), embers.mul(HALF_BRIGHT.embers)))))
   }
   return { material, clock, dusk, leaf, flatLight }
 }
