@@ -14,7 +14,7 @@ export function turtleJoints(root: THREE.Group, scale = 1) {
   const body = swimSpine(root,[.55,.475,.395,0],3)
   const shell = body.spine[3]
   const fore = (s: number) => swimArm(shell,.295,-.054,s*.294,0,-.013,s*.252)
-  const hind = (s: number) => swimArm(shell,-.37,-.049,s*.203,-.09,0,s*.09)
+  const hind = (s: number) => swimArm(shell,-.37,-.049,s*.203,-.11,-.012,s*.115)
   const eyes = sides.map(side => {
     const frame = joint(body.spine[0], side < 0 ? 'Eye' : 'Far eye', .647 - body.stations[0], .004, side * .065)
     // Local +Z points out through the cheek, a little forward and up.
@@ -28,10 +28,11 @@ export function turtleJoints(root: THREE.Group, scale = 1) {
       let yaw = 0, pitch = 0
       if (visitor && weight > 0) {
         frame.worldToLocal(aim.copy(visitor)).normalize()
-        // Only the eye with a view of the visitor turns. The neck catches up later.
+        // Let the neck take the broad turn. Keep the pupil inside the
+        // amber ring even when the visitor passes the cheek.
         const interest = smooth(aim.z, 0, .48) * smooth(weight, 0, .38)
-        yaw = THREE.MathUtils.clamp(Math.atan2(aim.x, aim.z), -.37, .37) * interest
-        pitch = THREE.MathUtils.clamp(Math.asin(aim.y), -.23, .28) * interest
+        yaw = THREE.MathUtils.clamp(Math.atan2(aim.x, aim.z), -.14, .14) * interest
+        pitch = THREE.MathUtils.clamp(Math.asin(aim.y), -.11, .13) * interest
       }
       iris.rotation.set(-pitch, yaw, 0, 'YXZ')
       iris.position.z = -.017 * blink
@@ -70,12 +71,13 @@ const crown = average(moss,headMean)
 const shellPaint: Paint = (p,top,side) => {
   if (top < -.15) return mix(straw,sand,Math.abs(side)**5)
   const flank = mix(olive,amber,.19+.42*side*side+.09*Math.cos(p.x*22))
-  return mix(flank,sand,.6*(1-smooth(top,.005,.26)))
+  // Retain a continuous pale rim after the small scutes have faded.
+  return mix(flank,sand,.74*(1-smooth(top,.055,.29)))
 }
 
 type Scalar = THREE.Node<'float'>
 
-// A millimetre dark line with a raised lip on either side. Five vertebral
+// One shallow seam shapes both the colour and the relief. Five vertebral
 // scutes, four costals per side and eleven little marginal plates per side.
 // x is distance from the tail, v follows the arc from the ridge to the rim.
 function scutes(x: Scalar, v: Scalar, seed: Scalar, pixel: Scalar) {
@@ -90,21 +92,25 @@ function scutes(x: Scalar, v: Scalar, seed: Scalar, pixel: Scalar) {
   const along = v.sub(margin.select(.466,central.select(0,.277))).toVar()
   const border = min(abs(edge),abs(rim))
   const gap = min(border,float(.5).sub(abs(fract(u).sub(.5))).div(columns)).toVar()
-  const fade = smoothstep(.003,.022,pixel).oneMinus().mul(smoothstep(.48,.535,v).oneMinus()).toVar()
-  const seam = smoothstep(.001,pixel.mul(.95).add(.003),gap).oneMinus()
+  const fade = smoothstep(.004,.031,pixel).oneMinus().mul(smoothstep(.48,.535,v).oneMinus()).toVar()
+  // As a seam shrinks below a pixel preserve its coverage, so the
+  // outer row does not turn into a black band at middle distance.
+  const seam = smoothstep(.001,pixel.mul(.8).add(.003),gap).oneMinus()
+    .mul(min(1,float(.006).div(pixel.add(.001))))
   const ridge = smoothstep(0,pixel.add(.005),gap).mul(smoothstep(.005,pixel.add(.012),gap).oneMinus())
   const delta = vec2(across,along)
   const radius = length(delta).toVar()
   const phase = floor(u).mul(1.79).add(seed.mul(.91)).add(columns)
   const angle = atan(along,across.add(.00001))
-  const rays = angle.mul(15).add(phase).add(radius.mul(37)).toVar()
+  const rays = angle.mul(11).add(phase).add(radius.mul(31)).toVar()
   const rayFade = smoothstep(pixel.mul(4),pixel.mul(11).add(.0001),radius)
-  const gold = sin(rays).mul(.24).add(cos(rays.mul(2).add(phase)).mul(.1)).mul(rayFade)
+  const gold = sin(rays).mul(.15).add(cos(rays.mul(2).add(phase)).mul(.06)).mul(rayFade)
   const sun = gold.add(.44).add(sin(phase).mul(.17))
   const plate = blend(vec3(.46,.44,.58),vec3(1.72,1.33,.8),sun)
-  const tint = blend(plate,vec3(.13,.115,.10),seam)
+  const edgeLight = smoothstep(.422,.492,v)
+  const tint = blend(blend(plate,vec3(.19,.16,.14),seam),vec3(1.15,.93,.65),edgeLight)
   const mean = blend(vec3(...shellMean),vec3(...rimMean),smoothstep(.34,.44,v))
-  return vec4(blend(vec3(1),tint.div(mean),fade),ridge.mul(fade).mul(.00086))
+  return vec4(blend(vec3(1),tint.div(mean),fade),ridge.mul(fade).mul(.00057))
 }
 
 // Stagger the scales in rows. Bigger cells wrap the leading edge of the
@@ -201,8 +207,9 @@ export function turtleSkin(ctx: Coat, j: TurtleJoints) {
     ...(s < 0 ? j.hindL : j.hindR), angle:s*Math.PI/2, from:3, to:5, spread:.42,
     sections:[
       [-.35,-.048,s*.16,.09,.033],[-.376,-.048,s*.217,.092,.037],
-      [-.41,-.053,s*.255,.087,.034],[-.476,-.062,s*.316,.084,.027],
-      [-.552,-.071,s*.357,.063,.016],[-.6,-.074,s*.375,0,0],
+      [-.424,-.058,s*.278,.107,.037],[-.49,-.07,s*.348,.12,.032],
+      [-.567,-.085,s*.414,.108,.023],[-.629,-.096,s*.452,.068,.015],
+      [-.671,-.098,s*.467,0,0],
     ],
     paint:paddle(hindMean),
   })
@@ -233,8 +240,8 @@ export function turtleSkin(ctx: Coat, j: TurtleJoints) {
   for (const { iris } of j.eyes) {
     const globe = new Sculpt(ctx, iris, 'Turtle eye', true, fixed(j.root,iris))
     globe.oval([0,0,0],[.024,.023,.023],0x94602c,0,11)
-    globe.oval([0,0,.015],[.016,.016,.0095],0x09161b,0,9)
-    globe.oval([-.006,.006,.023],[.0027,.0027,.0015],0xdcefee,0,6,true)
+    globe.oval([0,0,.014],[.0135,.0135,.0104],0x09161b,0,9)
+    globe.oval([-.005,.005,.022],[.0027,.0027,.0015],0xdcefee,0,6,true)
     globe.finish()
   }
   const carapace = shell.finish(false,(geometry,level)=>{

@@ -88,8 +88,9 @@ export function poseTurtle(root: THREE.Object3D, j: TurtleJoints, pose: SwimPose
     const across = dx * Math.sin(pose.yaw) + dz * Math.cos(pose.yaw)
     const distance = Math.hypot(dx, dz)
     // A guest crossing directly behind the shell never flips the neck.
-    const follow = weight * weight * (3 - 2 * weight)
-    turn = -.5 * follow * across / Math.max(.3, distance)
+    const ease = clamp01(weight / .68)
+    const follow = ease * ease * (3 - 2 * ease)
+    turn = -.49 * follow * across / Math.max(.3, distance)
     tilt = .28 * follow * Math.atan2(visitor.y - pose.y, Math.max(.3, distance)) * (1 - pose.breath)
   }
   placeRoot(root, pose, x, z, (pose.pitch * 0.8 + TURTLE_BREATH_TILT * pose.breath) * (1 - pose.rest),
@@ -98,27 +99,41 @@ export function poseTurtle(root: THREE.Object3D, j: TurtleJoints, pose: SwimPose
   const rate = member.beat * 0.27
   const w = strokePhase(t, rate, member.sway)
   const glide = 0.5 + 0.5 * Math.sin(TAU * (member.sway * 3 + rate * 0.21 * t))
-  // Settled on the bed, the flippers are still and laid back along the shell.
-  const a = clamp01(0.25 + pose.speed / 1.1) * (0.3 + 0.7 * glide) * (1 - 0.6 * pose.breath) * (1 - pose.rest)
-  const flap = 0.85 * a * Math.sin(w), sweep = 0.5 * a * Math.cos(w), trail = 0.45 * a * Math.sin(w - 0.9)
+  // Fold early in the descent. The plan already moves the body down
+  // to the shelf, or leaves it just under the surface to drift.
+  const settling = clamp01(pose.rest / .4)
+  const rest = settling * settling * (3 - 2 * settling)
+  const a = clamp01(.25 + pose.speed / 1.1) * (.3 + .7 * glide) * (1 - .6 * pose.breath) * (1 - rest)
+  const slow = strokePhase(t, .11, member.sway)
+  const correct = .065 * rest * Math.max(0, Math.cos(slow)) ** 4
+  const flap = .85 * a * Math.sin(w) + correct
+  const sweep = .5 * a * Math.cos(w) - .7 * correct
+  const trail = .45 * a * Math.sin(w - .9)
   // The left blade runs to -Z: its tip goes down on a negative roll, back on a positive yaw.
-  const fold = 0.55 * (pose.rest - 0.7 * pose.afloat)
+  const fold = .68 * rest - .045 * pose.afloat
   j.foreL.arm.rotation.set(-flap, sweep + 0.12 + fold, 0)
   j.foreR.arm.rotation.set(flap, -sweep - 0.12 - fold, 0)
   // The elbow finishes the sweep after the shoulder. Turn the leading
   // edge up on the return, then flatten the blade for the glide.
-  const elbow = (.28 + .18 * Math.cos(w - .8)) * a + .46 * pose.rest
+  const elbow = (.28 + .18 * Math.cos(w - .8)) * a + .34 * rest
   const feather = .74 * a * Math.max(0, -Math.cos(w - .45)) ** 2
   j.foreL.tip.rotation.set(-trail, elbow, feather)
   j.foreR.tip.rotation.set(trail, -elbow, feather)
-  const rudder = pose.roll * 0.6
-  j.hindL.arm.rotation.set(-0.1 - 0.12 * a * Math.sin(w + 1.2), rudder, 0)
-  j.hindR.arm.rotation.set(0.1 + 0.12 * a * Math.sin(w + 1.2), rudder, 0)
-  j.hindL.tip.rotation.x = -.08*a*Math.sin(w+.6)
-  j.hindR.tip.rotation.x = .08*a*Math.sin(w+.6)
+  // Trail both hind paddles in the slipstream. A bank fans them out
+  // and presents the broad face of the inside blade to the water.
+  const bank = pose.roll * (1 - rest)
+  const spread = 1 - Math.exp(-10 * Math.abs(bank))
+  const tuck = .29 + .1 * rest - .52 * spread
+  const rudder = .26 * bank
+  const featherHind = .12 + .11 * a * Math.sin(w + 1.2)
+  j.hindL.arm.rotation.set(-featherHind, tuck + rudder, .51 * bank)
+  j.hindR.arm.rotation.set(featherHind, -tuck + rudder, -.51 * bank)
+  const paddle = .08 * a * Math.sin(w + .6)
+  j.hindL.tip.rotation.set(-paddle, -.09 * spread, .48 * bank)
+  j.hindR.tip.rotation.set(paddle, .09 * spread, -.48 * bank)
   // A bout of breaths: the head comes up, dips, and comes up again while the body stays at the top.
   const lift = pose.breath * (0.6 + 0.4 * Math.sin(1.9 * t + member.sway * TAU))
-  const sway = .05*Math.sin(w*.5)*(1-pose.rest)
+  const sway = .05 * Math.sin(strokePhase(t, rate * .5, member.sway * .5)) * (1 - rest)
   j.spine[2].rotation.set(0, turn*.24, .31*lift + sway + .24*tilt)
   j.spine[1].rotation.set(0, turn*.37, .29*lift + .37*tilt)
   j.spine[0].rotation.set(0, turn*.39, .25*lift - .6*sway + .39*tilt)
