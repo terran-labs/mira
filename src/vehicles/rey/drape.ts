@@ -195,7 +195,7 @@ export class ReyDrape {
     this.tow = source.tow
   }
 
-  update(p: ReyPoseInput, gather = 0, _tailDeflection = 0, follow?: ReyStopMotion, seated = 0): void {
+  update(p: ReyPoseInput, gather = 0, flight = 0, follow?: ReyStopMotion, seated = 0): void {
     const dt = bounded(p.dt, 0, 0.1)
     const forward = bounded(p.forwardSpeed, -20, 60)
     const speed = bounded(p.speed, 0, 60)
@@ -233,7 +233,7 @@ export class ReyDrape {
     this.rig.chest.getWorldQuaternion(this.orientation).invert()
     this.gravity.set(0, -1, 0).applyQuaternion(this.orientation)
     const safeGather = bounded(gather, 0, 1)
-    this.writeCape(speed, safeGather, follow)
+    this.writeCape(speed, safeGather, follow, flight)
     if (seated) this.poolHem(seated)
     this.writeTail()
     this.position.needsUpdate = true
@@ -253,7 +253,7 @@ export class ReyDrape {
     }
   }
 
-  private writeCape(speed: number, gather: number, follow?: ReyStopMotion): void {
+  private writeCape(speed: number, gather: number, follow: ReyStopMotion | undefined, flight: number): void {
     const { width, shoulder, drop, sleeveRadius } = this.detail
     upperSleeve(this.leftSleeve, this.rig.leftArm)
     upperSleeve(this.rightSleeve, this.rig.rightArm)
@@ -341,11 +341,13 @@ export class ReyDrape {
         // A wave travels from shoulder to hem. Keep the middle behind the
         // tail, let the loose corners fan out and curl around the thighs.
         const carry = follow?.sample(.04 + t * .12) ?? 0
-        const sweep = carry * (follow?.forward ?? 0)
+        // Air opens the lower panel on the drop. Let the binding overtake
+        // the thighs once after contact without moving the pinned shoulders.
+        const sweep = carry * (follow?.forward ?? 0) - flight * .91
         const angle = pitch - sweep * wrapForward * t
         const fall = sweep ? Math.cos(angle) : baseFall
         const trail = sweep ? Math.sin(angle) : baseTrail
-        const flare = carry * (.14 * u + .18 * (follow?.across ?? 0))
+        const flare = carry * (.14 * u + .18 * (follow?.across ?? 0)) + Math.abs(flight) * .253 * u
         this.write(index, this.torsoMatrix,
           shoulderX + (drift + .028 - edgeTuck + .36 * wave * edge + flare) * t * t + u * widthChange,
           shoulderY - length * fall + fold * (.55 * slack + trail * t) + (belly + wave) * trail - .060 * t * t * trail + hemCurl,

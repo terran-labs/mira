@@ -81,7 +81,7 @@ export class ReyTail {
     }
   }
 
-  update(p: ReyPoseInput, deflection = 0, climbing = false, follow?: ReyStopMotion, coil = 0) {
+  update(p: ReyPoseInput, deflection = 0, climbing = false, follow?: ReyStopMotion, coil = 0, flight = 0) {
     const dt = clamp(p.dt || 0, 0, .1), speed = clamp(p.speed || 0, 0, 30)
     const board = clamp(p.boardBlend || 0, 0, 1), glide = clamp(p.glideBlend || 0, 0, 1)
     const steer = clamp(p.steer || 0, -1, 1), fall = clamp(-(p.verticalSpeed || 0) / 9, 0, 1)
@@ -110,7 +110,7 @@ export class ReyTail {
       // forward. Rotating the links preserves their lengths and the floor solve.
       const carry = follow?.sample(.07 + u * .20) ?? 0
       const outside = follow ? follow.side * follow.forward + follow.across : 0
-      bone.rotation.set(lift + carry * (follow?.forward ?? 0) * (.045 + .32 * u),
+      bone.rotation.set(lift - flight * (.21 - .11 * u) + carry * (follow?.forward ?? 0) * (.045 + .32 * u),
         sway * u + carry * outside * .11,
         sway * (1 - u) + carry * outside * .21 * (1 - u) + (i === 0 ? deflection : 0))
       bone.updateMatrix()

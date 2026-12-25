@@ -152,7 +152,7 @@ export class ReyRig extends ReySkeleton {
   }
 
   /** Transfers pose the joints directly while vehicle physics stays in the active slot. */
-  syncPose(dt: number, gather = 0, tailDeflection = 0, seated = 0, coil = 0): void {
+  syncPose(dt: number, gather = 0, tailDeflection = 0, seated = 0, coil = 0, flight = 0): void {
     const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
     const safeGather = Number.isFinite(gather) ? Math.max(0, Math.min(1, gather)) : 0
     const safeTail = Number.isFinite(tailDeflection) ? Math.max(-1.5, Math.min(1.5, tailDeflection)) : 0
@@ -162,8 +162,8 @@ export class ReyRig extends ReySkeleton {
     this.transferTail = safeTail
     this.transferPose.dt = safeDt
     this.transferPose.reset = safeDt === 0
-    this.tail.update(this.transferPose, safeTail, true, undefined, coil)
-    drape?.update(this.transferPose, safeGather, 0, undefined, seated)
+    this.tail.update(this.transferPose, safeTail, true, undefined, coil, flight)
+    drape?.update(this.transferPose, safeGather, flight, undefined, seated)
   }
 
   get triangles(): number {

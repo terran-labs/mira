@@ -81,7 +81,7 @@ export class BuggyClimb {
     const left = side < 0
     const leg = left ? rig.leftLeg : rig.rightLeg
     const plant = left ? smoothstep(t, .114, .278) : 0
-    const swing = left ? smoothstep(t, .528, .789) : smoothstep(t, .278, .555)
+    const swing = left ? smoothstep(t, .495, .80) : smoothstep(t, .25, .613)
     const land = left ? smoothstep(t, .733, .915) : smoothstep(t, .535, .787)
     target.set(left ? -1.11 : -1.12, ground[left ? 0 : 1], left ? -.155 : .16)
     rotation.setFromEuler(turn.set(0, left ? -1.56 : -1.38, 0))
@@ -91,10 +91,10 @@ export class BuggyClimb {
     // Lift before swinging across the wall, clearing it with the sole and the heel.
     const high = left ? .868 : .873
     const clear = left ? -.191 : -.299
-    const delay = smoothstep(swing, .44, 1)
+    const delay = smoothstep(swing, left ? .275 : .19, 1)
     target.x = lerp(target.x, left ? -.189 : -.235, delay)
     target.y = lerp(target.y, high, Math.min(1, swing / .88)) + Math.sin(swing * Math.PI) * .067
-    target.z = lerp(target.z, clear, swing) + (left ? -.14 : .285) * Math.sin(Math.PI * swing)
+    target.z = lerp(target.z, clear, swing) + (left ? -.112 : .339) * Math.sin(Math.PI * swing)
     target.lerp(offset.set(.13 * side, entry.seat.position.y + .004, -.474), land)
     rotation.slerp(offsetRotation.setFromEuler(turn.set(-.28, -.43, 0, 'YXZ')), swing)
     rotation.slerp(offsetRotation.setFromEuler(turn.set(1.23, -side * .13, 0, 'YXZ')), land)
@@ -105,8 +105,8 @@ export class BuggyClimb {
     // goes parallel to the shin twice, snapping the knee over between frames.
     pole.set(side * (.12 + .81 * out), .1 * out, -1 + .66 * out)
     const up = left ? swing : smoothstep(t, .273, .51)
-    pole.lerp(offset.set(side * .56, 1, -.23), up)
-    pole.lerp(offset.set(side * .57, .72, .616), smoothstep(t, .657, .864))
+    pole.lerp(offset.set(side * (left ? .48 : .83), .72, -.09), up)
+    pole.lerp(offset.set(side * .57, .72, .616), smoothstep(t, left ? .625 : .723, .873))
       .applyAxisAngle(xAxis, -rig.pelvis.rotation.x)
     this.ik.solve(leg.hip, leg.knee, target, pole, leg.ankle.position.length())
     leg.ankle.quaternion.copy(leg.knee.getWorldQuaternion(worldQ).invert())
@@ -118,7 +118,7 @@ export class BuggyClimb {
     const left = side < 0
     const arm = left ? rig.leftArm : rig.rightArm
     const grip = left ? entry.leftHand : entry.rightHand
-    const reach = smoothstep(t, 0, left ? .079 : .108)
+    const reach = smoothstep(t, 0, left ? .165 : .195)
     const release = smoothstep(t, left ? .478 : .595, left ? .68 : .764)
     const drive = smoothstep(t, left ? .705 : .726, left ? .927 : .947)
     const front = this.palms[left ? 0 : 1]
@@ -134,7 +134,7 @@ export class BuggyClimb {
     target.lerp(front.wrist, drive)
     target.y += .014 * Math.sin(Math.PI * drive)
     rig.object.parent!.localToWorld(target)
-    pole.set(side * .7, -.32, .98).lerp(offset.set(-side * .24, -1, .05)
+    pole.set(side * (.7 + .29 * (1 - smoothstep(t, .38, .49))), -.32, .98).lerp(offset.set(-side * .24, -1, .05)
       .applyAxisAngle(xAxis, -rig.pelvis.rotation.x - rig.torso.rotation.x), release)
     this.ik.solve(arm.shoulder, arm.elbow, target, pole, arm.wrist.position.length())
     arm.wrist.quaternion.copy(arm.elbow.getWorldQuaternion(worldQ).invert())
