@@ -7,7 +7,7 @@
  */
 import * as THREE from 'three/webgpu'
 import { sunNightSkyFill } from '../../../../shared/params'
-import { lightTwilightReadability, skyFillSaturation, skyIonosphereAurora, skyStarlightBrightness } from '../../../../shared/previewParams'
+import { lightTwilightReadability, skyFillSaturation, skyIonosphereAurora, skyPlanetaryAtmo, skyStarlightBrightness } from '../../../../shared/previewParams'
 import { cloudPalette, strataFor } from '../../../fx/post/cloudLook'
 import { applyBounce, groundReference, lightSkyReflection } from '../../../world/lightRig'
 import { AlienSkyMesh } from '../../../world/sky/AlienSkyMesh'
@@ -43,10 +43,12 @@ function lightSet(sky: AlienSkyMesh, reflections: SkyEnvironmentMap, held: THREE
   sky.celestialEnabled.value = 0
   sky.aurora.gate.value = 0
   // The ionosphere's aurora is flown through, and needs the whole planet's air. A picture from the ground has the dome's.
-  const shell = skyIonosphereAurora.value
-  skyIonosphereAurora.value = 0
+  // The same goes for its air: a phone's sky leaves the dome's own out unless that is asked for.
+  const shell = skyIonosphereAurora.value, planetary = skyPlanetaryAtmo.value
+  skyIonosphereAurora.value = skyPlanetaryAtmo.value = 0
   sky.syncShaderFeatures()
   skyIonosphereAurora.value = shell
+  skyPlanetaryAtmo.value = planetary
 
   sky.sunDirection.value.set(...sun)
   sky.sunE.value = sunE(sun[1])
