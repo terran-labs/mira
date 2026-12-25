@@ -18,12 +18,13 @@
  * - Rapid fade back to completely invisible immediately after the impact-localized pulse.
  */
 import type { WorldPerson } from '../people'
+import { BUGGY_REACH, vehicleReach } from '../../vehicles/buggyHull'
 import { wrapDelta } from '../../../shared/wrap'
 
 /** Horizontal speed (m/s) above which an impact is classified as an active bouncy repulsion. */
 export const SHIELD_FAST_SPEED = 4.0
-/** Fallback horizontal clearance radius (m) matching a standard buggy's physical half-extents. */
-export const SHIELD_DEFAULT_VEHICLE_RADIUS = 1.5
+/** Fallback for a visitor without a vehicle footprint or radius. */
+export const SHIELD_DEFAULT_VEHICLE_RADIUS = BUGGY_REACH
 /** Minimum seconds between consecutive deflections of the same vehicle across adjacent animals. */
 export const SHIELD_BOUNCE_COOLDOWN = 0.35
 /** Brief peak pulse hold (s) before rapid fade back to completely invisible. */
@@ -42,6 +43,8 @@ export interface ShieldActor {
   z: number
   /** Tight horizontal contact radius (m), just beyond the animal's physical silhouette. */
   radius: number
+  /** Also test the incoming vehicle's path to the next contact check, in seconds. */
+  sweepSeconds?: number
   /**
    * True when the animal is currently protected by its own natural defensive state
    * (for example, a burrowed crab or a swimming beaver already safely underwater).
@@ -114,11 +117,20 @@ export function createShieldBounce(): ShieldBounce {
 
 const clamp = (v: number, lo: number, hi: number): number => v < lo ? lo : v > hi ? hi : v
 
+// The vehicle faces -Z at zero heading. Project the direction to the animal
+// onto its side and length, using the same axes at the swept point.
+function reachAt(x: number, z: number, beam: number, long: number, fallback: number): number {
+  const square = x * x + z * z
+  if (!beam || !square) return fallback
+  const inv = 1 / Math.sqrt(square)
+  return vehicleReach(beam, long, Math.abs(x) * inv, Math.abs(z) * inv)
+}
+
 /**
  * Check all nearby vehicles against one animal's tight physical Zorb shell.
  *
- * Contact uses the two radii, except for slow vehicles already checked against their
- * hull in the camp. When physical contact occurs, scales repulsion
+ * Slow vehicles in camp have already been checked against their hull.
+ * When physical contact occurs, scales repulsion
  * smoothly with incoming closing speed (kinetic danger) and writes the bounded rebound into `out`.
  */
 export function stepCreatureShield(
@@ -151,20 +163,35 @@ export function stepCreatureShield(
     const vRad = Number.isFinite(v.radius) && (v.radius as number) > 0.4
       ? (v.radius as number)
       : SHIELD_DEFAULT_VEHICLE_RADIUS
-    const contactReach = actor.radius + vRad
-
+    const box = !!(v.beam && v.beam > 0 && v.long && v.long > 0 &&
+      Number.isFinite(v.beam + v.long) && Number.isFinite(v.heading))
+    const beam = box ? v.beam! : 0, long = box ? v.long! : 0
     const onHull = hullCooldown !== undefined && !!v.chassis
-    const beyondCircle = distSq > contactReach * contactReach
-    if (beyondCircle && !onHull) continue
-
     const hasVel = Number.isFinite(v.vx) && Number.isFinite(v.vz)
     const vx = hasVel ? (v.vx as number) : 0
     const vy = Number.isFinite(v.vy) ? (v.vy as number) : 0
     const vz = hasVel ? (v.vz as number) : 0
+    const sweep = actor.sweepSeconds ?? 0
+    // Reject distant pairs before paying for the rotation.
+    const limit = actor.radius + vRad + beam + long + sweep * (Math.abs(vx) + Math.abs(vz))
+    if (!onHull && distSq > limit * limit) continue
+    const c = box ? Math.cos(v.heading!) : 1, s = box ? Math.sin(v.heading!) : 0
+    const x = dx * c - dz * s, z = dx * s + dz * c
+    const reach = reachAt(x, z, beam, long, vRad)
+    let contact = distSq <= (actor.radius + reach) ** 2
+    if (!contact && sweep > 0) {
+      const toward = -(dx * vx + dz * vz)
+      if (toward > 0) {
+        const t = Math.min(sweep, toward / (vx * vx + vz * vz))
+        const sx = x + t * (vx * c - vz * s), sz = z + t * (vx * s + vz * c)
+        contact = sx * sx + sz * sz <= (actor.radius + reachAt(sx, sz, beam, long, vRad)) ** 2
+      }
+    }
+    if (!contact && !onHull) continue
     const velSpeed = Math.hypot(vx, vz)
     const speed = hasVel ? velSpeed : (fallbackSpeed?.(v.id) ?? 0)
     const cushion = onHull && speed < SHIELD_FAST_SPEED
-    if (beyondCircle && !cushion) continue
+    if (!contact && !cushion) continue
 
     const dist = Math.sqrt(distSq)
     // Outward unit horizontal normal from animal toward vehicle.
@@ -182,10 +209,8 @@ export function stepCreatureShield(
     const closing = hasVel ? -(nx * vx + nz * vz) : speed
 
     // Only repel if moving into the shell or already physically overlapping inside the core.
-    const innerOverlap = actor.radius + vRad * 0.72
     // A walker can close the gap to a braked vehicle even with no input.
-    // On a long hull the centre distance need never reach the inner circle.
-    if (closing <= 0.08 && dist > innerOverlap && !(cushion && speed <= .08)) continue
+    if (closing <= 0.08 && dist > actor.radius + reach * .72 && !(cushion && speed <= .08)) continue
 
     const last = cooldowns.get(v.id) ?? -Infinity
     if (now - last < (cushion ? hullCooldown : SHIELD_BOUNCE_COOLDOWN)) continue

@@ -21,8 +21,7 @@ export interface WorldPerson {
   chassis?: import('@dimforge/rapier3d-compat').RigidBody
   /** Radius of its solid hull seen from above (`Vehicle.hullPlanRadius`), or of an open Zorb round it (m). */
   hull?: number
-  /** Half its width where it stands (m), over the outside of its wheels or track pods, or of its hull where it has none (`Vehicle.standingPlan`): what
-   * an animal beside it has to be clear of. `radius` is only roughly that. 0 for one in an open Zorb, which is all ball. */
+  /** Half its width over the hull, wheels and track pods (m). Zero in a Zorb, where only the ball counts. */
   beam?: number
   /** And half its length (m), by whichever end is further from its middle, of its wheels or its hull. 0 for one in an open Zorb. */
   long?: number

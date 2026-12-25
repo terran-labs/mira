@@ -29,6 +29,7 @@ import { DEFAULT_TRIM } from '../../shared/protocol'
 import * as THREE from 'three/webgpu'
 import { VehicleSurfaceResponse, vehicleWetBounce } from './wetBounce'
 import { localBox } from '../world/water/vehicleWaterFx'
+import { vehicleReach } from './buggyHull'
 import type { Game, System } from '../core/Game'
 import { type InputState, emptyInput } from '../core/Input'
 import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups } from '../core/physics'
@@ -246,23 +247,28 @@ export abstract class Vehicle implements System {
     this.planReach.beam = halfBeam > 0 ? Math.max(-x0, x1) : 0; this.planReach.long = halfLength > 0 ? Math.max(-z0, z1) : 0; this.planReach.top = top
     this.planRadius = halfBeam > 0 && halfLength > 0 ? Math.sqrt(4 * halfBeam * halfLength / Math.PI) : 0
     this.planColliders = n
+    this.standKey = NaN
     return this.planRadius
   }
-  private readonly stand = { beam: 0, long: 0, top: 0 }
+  private readonly stand = { beam: 0, long: 0, top: 0, radius: 0 }
+  private standKey = NaN
+  /** Only a change to the wheel footprint invalidates the plan. Suspension travel leaves it alone. */
+  protected get wheelPlanKey(): number { return 0 }
   /**
-   * Half its width and half its length where it stands, metres, for whoever has to keep clear of it (#820): its width over the outside of
-   * every wheel or track pod it reports (getWaterWheels), which is wider than its hull, or of the hull where it has none; its length from
-   * its middle to whichever is furthest of those and either end of its hull. `top` is how far its hull reaches over its middle.
+   * Extents from the body centre in metres, including the hull, tyres and track pods.
+   * Measure once per build and again if the solid parts or tyre size change.
    */
-  standingPlan(): { readonly beam: number; readonly long: number; readonly top: number } {
-    const { stand } = this, wheels = this.getWaterWheels()
+  standingPlan(): Readonly<typeof this.stand> {
     this.hullPlanRadius()
-    stand.beam = 0; stand.long = this.planReach.long; stand.top = this.planReach.top
-    for (const wheel of wheels) {
+    const { stand, wheelPlanKey } = this
+    if (this.standKey === wheelPlanKey) return stand
+    this.standKey = wheelPlanKey
+    stand.beam = this.planReach.beam; stand.long = this.planReach.long; stand.top = this.planReach.top
+    for (const wheel of this.getWaterWheels()) {
       stand.beam = Math.max(stand.beam, Math.abs(wheel.x) + wheel.width / 2)
       stand.long = Math.max(stand.long, Math.abs(wheel.z) + (wheel.length ? wheel.length / 2 : wheel.radius))
     }
-    if (!wheels.length) stand.beam = this.planReach.beam
+    stand.radius = vehicleReach(stand.beam, stand.long)
     return stand
   }
   /** The drawn vehicle. Water sorts its transparent parts each frame (WaterEffects, acrossSurface.ts), so it is marked as sorted (#736). */

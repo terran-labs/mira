@@ -223,6 +223,7 @@ export class Rey extends Vehicle {
     return this.boardActive ? 'cushion' : null
   }
 
+  protected override get wheelPlanKey(): number { return this.boardActive ? 1 : 0 }
   override getWaterWheels(): readonly WaterWheel[] {
     return this.waterWheels
   }

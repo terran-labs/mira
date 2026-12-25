@@ -505,6 +505,7 @@ export class Cyber extends Vehicle {
   }
 
   protected override get ownsQE(): boolean { return this.hasThrusters || this.config === CYBER_CONFIG.tracks }
+  protected override get wheelPlanKey(): number { return this.tyre }
   /** True on Cyber Tracks: Q or E held on the ground turns all four tracks together (crab walk). */
   get hasCrabToggle(): boolean { return this.config === CYBER_CONFIG.tracks }
   /** Active 4-track diagonal crab walk state on Cyber Tracks. */
