@@ -6,8 +6,14 @@
  *
  * The camp publishes its gathering each shown frame and nothing when it is hidden, paused or
  * gone; `yetiSongListener` turns that into the circle on the song stage.
+ *
+ * Importing this file joins the two, once, when the code loads. It makes no sound and needs none:
+ * a muted player's family sings, rests and talks on the same clock as everybody else's.
  */
 import { atFire, type YetiGathering } from '../../world/creatures/glacialFauna/yetiLife'
+import { onYetiGathering } from '../../world/yetiCamp/gathering'
+import { setYetiSpeechWindow } from '../../world/yetiCamp/language/timing'
+import { yetiSongRest } from './rest'
 import { songStage, type SongCircle, type SongSinger } from './stage'
 import { YETI } from './people'
 
@@ -64,3 +70,7 @@ export function yetiSongListener(): (now: YetiGatheringNow | undefined) => void 
     if (songStage.circles !== circles) songStage.setCircles(circles)
   }
 }
+
+onYetiGathering(yetiSongListener())
+// Small talk waits for the rest at the end of a verse, so no mouth speaks and sings at once.
+setYetiSpeechWindow(yetiSongRest)
