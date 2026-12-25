@@ -2,6 +2,8 @@
 
 Frame cost is reported for reference. Releases proceed regardless of the result or whether a measurement is available.
 
+The production tier (`ops/RELEASE.md`) runs `tools/quality-frame-cost.mjs` once and splits what it says (the owner, 24 December 2026, #1103). Its error verdict is a required check: an uncaught page error or a WebGL error at any of the six levels fails the tier, because nothing else there draws Low or Ultra. Its timings, the single-snapshot table below, are a report after the receipt and never fail anything. A measured table is saved beside the receipt as `../Syn3h-stable/tiers/<id>.json.frame-cost.md`, ready for `set-performance` below. A table taken while the one-minute load was above the machine's core count is reported as unmeasured, with both load readings, and no table is saved; the error verdict of that run stands. The production checks run on the M5 (`ops/RELEASE.md`), so the table is measured there. It names its CPU: compare it only with tables from the same machine, never with older ones taken on the release Mac.
+
 ## Paired release baseline (against the previous version)
 
 Single runs taken hours apart on a shared machine reflect load swings more than code changes. Measure each frozen beta or release paired and alternated (AB, BA, AB) against the preceding frozen snapshot, reporting medians with the `min..max` spread:
