@@ -33,42 +33,6 @@ export const LATE_MIN_MS = 800
 export const earliestLift = (lateAt: unknown): number => (typeof lateAt === 'number' && Number.isFinite(lateAt) ? lateAt + LATE_MIN_MS : 0)
 /** However slow the device, the veil never stays longer than this. */
 const LIMIT_MS = 45000
-/** How long a lobby that could be shown waits for the engine (physics and renderer) to arrive. */
-export const ENGINE_WAIT_MS = 1500
-
-/**
- * When a lobby that is ready may be shown (#866). Its first world is still to be built, and part of
- * that is one stretch of main thread work during which the lobby would stand still in full view. So
- * the veil, whose motion runs on the compositor, stays up until that world is built.
- *
- * Only while the build is under way or about to be. An engine that has not arrived within
- * ENGINE_WAIT_MS is still downloading, and a slow connection must not hide a lobby that can be used
- * meanwhile: the veil lifts and the player has the lobby, as before.
- */
-export class FirstWorldWait {
-  private state: 'none' | 'expected' | 'building' | 'built' = 'none'
-  private go: (() => void) | undefined
-  private timer: ReturnType<typeof setTimeout> | undefined
-  /** A first world will be built on this page. */
-  expect(): void { if (this.state === 'none') this.state = 'expected' }
-  /** Physics and the renderer are here: the build is next. */
-  engineReady(): void { if (this.state === 'expected') this.state = 'building' }
-  /** The first world is built, or is no longer waited for. */
-  built(): void { this.state = 'built'; this.release() }
-  /** The lobby could be shown: runs `go` now, or as soon as it need not wait. Only one `go` waits. */
-  whenClear(go: () => void): void {
-    if (this.state === 'none' || this.state === 'built') { go(); return }
-    this.go = go
-    clearTimeout(this.timer)
-    this.timer = setTimeout(() => { if (this.state === 'expected') this.release() }, ENGINE_WAIT_MS)
-  }
-  private release(): void {
-    clearTimeout(this.timer)
-    const go = this.go
-    this.go = undefined
-    go?.()
-  }
-}
 
 /**
  * The loading veil's logic. The veil itself, its mark and the easing of its progress are in
@@ -102,8 +66,6 @@ export class LoadingScreen {
   private phase: string | undefined
   private label = ''
   private done = false
-  /** The first world being built behind the veil (main.ts reports it). */
-  readonly firstWorld = new FirstWorldWait()
   private limit: ReturnType<typeof setTimeout>
   private settleFrame = 0
   private readonly phaseEl: HTMLParagraphElement
@@ -118,15 +80,14 @@ export class LoadingScreen {
     document.body.append(this.element)
     this.announce('Loading Mira')
     window.addEventListener('mira:loading', event => this.update((event as CustomEvent<LoadingDetail>).detail), { signal: this.abort.signal })
-    const timeUp = () => { this.finish(); this.firstWorld.built() }
-    this.limit = setTimeout(timeUp, LIMIT_MS)
+    this.limit = setTimeout(() => this.finish(), LIMIT_MS)
     // The physics engine's download is being retried, or waits for Try again (physicsWasm.ts):
     // the veil carries that message, so its time limit waits, and starts afresh once the engine
     // has arrived and the rest of loading resumes.
     window.addEventListener('mira:physics-retry', event => {
       if (this.done) return
       clearTimeout(this.limit)
-      if ((event as CustomEvent<{ state?: string }>).detail?.state === 'clear') this.limit = setTimeout(timeUp, LIMIT_MS)
+      if ((event as CustomEvent<{ state?: string }>).detail?.state === 'clear') this.limit = setTimeout(() => this.finish(), LIMIT_MS)
     }, { signal: this.abort.signal })
     // A startup failure must be seen, never hidden behind the veil: lift at once on a script
     // error, a rejected promise, or the moment the page's failure message is shown.
@@ -169,14 +130,10 @@ export class LoadingScreen {
     this.phaseEl.textContent = text
   }
   /**
-   * The lobby is here. Once the first world is built too (FirstWorldWait), let the light finish its
-   * lap, then lift. `hold`, if given, may keep the veil up after loading (src/ui/TapToBegin.ts): it is
-   * handed the function that lifts it.
+   * Everything is here. Let the light finish its lap, then lift. `hold`, if given, may keep
+   * the veil up after loading (src/ui/TapToBegin.ts): it is handed the function that lifts it.
    */
   finish(hold?: VeilHold): void {
-    this.firstWorld.whenClear(() => this.complete(hold))
-  }
-  private complete(hold?: VeilHold): void {
     if (this.done) return
     this.done = true
     meter()?.set(1)

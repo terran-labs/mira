@@ -70,10 +70,10 @@ import { ParamPanel } from './ui/ParamPanel'
 import { LobbyAddress } from './ui/LobbyAddress'
 import { DEFAULT_ROOM, isDefaultRoom, roomFromQuery } from './core/roomAddress'
 import { botIdentity, generateName } from './ui/data/names'
-import { bootLoading } from './ui/LoadingScreen'
 import { attachGameShell, createLobby } from './ui/Shell'
 import { readVehicleChoice, tintFor } from './ui/VehicleChoice'
 import { type VehicleKind, createVehicle } from './vehicles'
+import { buggyTemplateSteps } from './vehicles/skins/MiraBuggySkin'
 import { PlayerSlot } from './vehicles/PlayerSlot'
 import { capturePlayerSwap, createVehicleSwapper } from './vehicles/swap'
 import { Materialize, worldEntryMaterializeOptions } from './vehicles/effects/Materialize'
@@ -81,8 +81,9 @@ import { onZorbPulse, warmZorbShields } from './vehicles/zorb'
 import type { Vehicle } from './vehicles/Vehicle'
 import { createEnvironment } from './world/Environment'
 import { PostChain } from './fx/post/PostChain'
-import { createTerrain } from './world'
-import { settleBootTerrain, startBootTerrain } from './world/terrain/bootTerrain'
+import { type createTerrain, terrainSteps } from './world'
+import { FirstWorld } from './world/terrain/firstWorld'
+import { FirstVisit } from './core/firstVisit'
 import * as planets from './world/planets'
 import { WaterEffects } from './world/water/WaterEffects'
 import { ThermalPlumes } from './world/weather/ThermalPlumes'
@@ -152,11 +153,13 @@ async function main(): Promise<void> {
       return
     }
   }
-  const { saved, freshAlpineSelection } = applyStartWorld(query, reloaded && !localView && !query.has('forge') ? sessionStore() : null,
+  const { saved, source, freshAlpineSelection } = applyStartWorld(query, reloaded && !localView && !query.has('forge') ? sessionStore() : null,
     navigator.webdriver ? () => 1 : randomSeed, publicWorld, Boolean(publicWorldClaim(room)))
+  // A plain first visit enters a planet's public world: build that one, not the random draw (#866).
+  let firstVisit = source === 'fresh' && !query.has('forge') && isDefaultRoom(roomFromQuery(query)) ? new FirstVisit(query) : undefined
   // The world to open is known: have the terrain worker generate its ground while the renderer and
-  // physics start (#866). The terrain generates it itself if this does not deliver.
-  const bootTerrain = startBootTerrain(worldSeed.value)
+  // physics start, and build the rest behind the lobby a piece at a time (#866).
+  const firstWorld = new FirstWorld()
   // Keep the original entry/resume URL until all startup consumers have read it.
   // Record an invite/room-link arrival before LobbyAddress cleans ?room=lobby from the bar (#252).
   if (!reloaded) recordRoomEntry(location.search)
@@ -214,9 +217,7 @@ async function main(): Promise<void> {
   // and reads the material when it is built.
   const mode = query.get('glass')
   const stopMaterial = restoreGlassMaterial(mode === 'inline' || mode === 'target', flashSwitches.uiFlat)
-  // The veil stays up while the first world is built, so the lobby is not seen standing still (#866).
-  bootLoading?.firstWorld.expect()
-  const lobby = createLobby(game, physics, query.get('name'))
+  const lobby = createLobby(game, physics, query.get('name'), () => firstWorld.hurry())
   const { shell, audio } = lobby
   shell.hasWorldToResume = Boolean(saved)
   const pause = new PauseState()
@@ -233,6 +234,60 @@ async function main(): Promise<void> {
   }
   // What exists in the lobby, for checks; replaced by the full set once the world is built.
   Object.assign(window, { mira: { planets, game, params, shell, audio, physics } })
+
+  /** The room an entry made now asks for. */
+  const entryRoom = (joined = false): { asked: string; newParallelAlpine: boolean } => {
+    let asked = shell.room || roomFromQuery(query)
+    // A saved world is the player's own: it opens in a parallel universe of itself (net/parallel.ts),
+    // never a planet's public room, whose canonical world would replace it.
+    if (!joined && isDefaultRoom(asked) && shell.enteringSavedWorld) asked = parallelRoomName()
+    // So does a link that names its world by seed with no room (a link shared before planets had
+    // public worlds): it still shows the world it names.
+    const seeded = !joined && isDefaultRoom(asked) && namesItsOwnWorld(query, worldSeed.value)
+    // Adding a parallel room turns a planet selection into a return link. Give it the
+    // actual version before a vehicle reload can reopen it, even on the canonical seed.
+    const newParallelAlpine = !joined && !saved && isDefaultRoom(asked) && !query.has('room') && !query.has('world')
+      && currentPlanet().id === 'alpine'
+      && ((seeded && freshAlpineSelection)
+        || (!query.has('planet') && !query.has('seed') && worldSeed.value !== canonicalSeed('alpine')))
+      && params.get('terrain.alpineRelief')?.value === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief']
+    if (seeded || newParallelAlpine) asked = parallelRoomName()
+    return { asked, newParallelAlpine }
+  }
+  /**
+   * The world an entry into that room starts from: a planet's public room is its canonical world
+   * (core/publicWorlds.ts); any other keeps the settings in hand. Done again, it changes nothing.
+   */
+  const settleEntryWorld = (asked: string, timeOfDay?: number) => {
+    if (!shell.enteringSavedWorld) firstVisit?.enter(asked)
+    const target = joinRoom(asked, currentPlanet().id)
+    const created = createdPublicRoom(target.room)
+    let appliedPreset = false
+    if (target.recipe && !created) {
+      const seed = canonicalSeed(target.recipe), nameSeed = canonicalNameSeed(target.recipe)
+      if (currentPlanet().id !== target.recipe || worldSeed.value !== seed || worldNameSeed.value !== nameSeed) {
+        applyPlanet(target.recipe, seed, {
+          nameSeed, source: 'preset',
+          resetWorld: !query.has('world'),
+          ...(timeOfDay !== undefined ? { timeOfDay } : {}),
+        })
+        appliedPreset = true
+      }
+    }
+    // Only a fresh galaxy drop opts in. Old saves omit the original off value,
+    // and a room that is already occupied supplies its own terrain on welcome.
+    if (target.recipe && !created && !saved && !shell.enteringSavedWorld && !query.has('world')
+        && !query.has('world.spaceBases') && !worldArrivalCourt.value && !worldSpaceBases.value) {
+      params.set(worldSpaceBases.def.id, 2, 'preset')
+    }
+    return { target, appliedPreset }
+  }
+  shell.onRoomNamed = room => firstVisit?.nameRoom(room)
+  // An entry asked for before the first world is ready makes the world it is for the first one.
+  shell.chooseFirstWorld = (apply, own) => firstWorld.choose(() => {
+    apply()
+    if (!own) settleEntryWorld(entryRoom().asked)
+  })
 
   let glass: import('./fx/post/GlassPost').GlassPost | undefined
   let post: PostChain | undefined
@@ -319,7 +374,6 @@ async function main(): Promise<void> {
   let camera!: ChaseCamera
   try {
     await game.init(() => physics.ready)
-    bootLoading?.firstWorld.engineReady()
     {
       const onLost = game.renderer.onDeviceLost
       game.renderer.onDeviceLost = (info) => {
@@ -333,11 +387,15 @@ async function main(): Promise<void> {
       ? loadGlass().catch(error => { console.warn('Glass shader unavailable, using CSS', error) })
       : null
 
-    terrain = createTerrain(game, worldSeed.value, await settleBootTerrain(bootTerrain))
+    // A reload into a saved world and ?autoplay=1 enter as soon as they can: nobody uses the lobby.
+    if (saved || query.has('autoplay')) firstWorld.hurry()
+    terrain = await firstWorld.build(game, terrainSteps)
+    await firstWorld.gap()
     // Graphics levels thin out distant terrain on weaker devices.
     game.quality.attachTerrain(terrain)
     environment = game.add(createEnvironment(game, terrain, active => shell.setVisualResuming(active), { deferFogMap: true }), 'Environment and sky')
     game.add({ dispose: stopMaterial }, 'Interface material preference')
+    await firstWorld.gap()
     post = new PostChain(game, environment)
     if (glassPromise) {
       await glassPromise
@@ -349,12 +407,14 @@ async function main(): Promise<void> {
     if (driveGlassActive() && glass && !post.glassPrepared) post.attachGlass(glass)
     // ?post=off (core/flashSwitches.ts): the scene straight to the canvas, no post chain.
     game.setPostChain(flashSwitches.post === 'off' ? null : post)
+    await firstWorld.gap()
 
     const spawn = terrain.materializationPoint?.() ?? terrain.spawnPoint(0)
     // An explicit vehicle wins, then a matching resume or the saved vehicle preference.
     const choice = readVehicleChoice()
     const kind = resolveInitialVehicleKind(query.get('vehicle'), saved?.kind ?? choice.vehicleKind)
     const initialConfig = resolveVehicleConfig(kind, choice.vehicleConfigs?.[kind] ?? 0)
+    if (kind === 'buggy' || kind === 'buggy-syn3h') await firstWorld.pieces(buggyTemplateSteps())
     player = createVehicle(game, terrain, kind, spawn.position, spawn.heading, initialConfig)
     player.isLocal = true
     const tint = tintFor(choice, player.kind)
@@ -483,6 +543,7 @@ async function main(): Promise<void> {
     }
     out.push(entry)
   }
+  await firstWorld.gap()
   game.add(new SpaceCrabs(game, terrain, {
     fillVehicles: (out) => {
       pushCrabVehicle(out, slot.current)
@@ -497,6 +558,7 @@ async function main(): Promise<void> {
     lasers: () => sessionNetwork?.lasers,
     roomTime: () => crabRoomClock?.(),
   }), 'Beach space crabs')
+  await firstWorld.gap()
   const glassDiagnostics = () => {
     if (glassStyle.value === 0 && !liquidEligible()) return 'Glass: ' + liquidQualityHint
     // Flat is drawn by the shader in play on Android WebGPU (glassMaterial.ts), by CSS everywhere else.
@@ -659,21 +721,7 @@ async function main(): Promise<void> {
     // Launch analytics: how this page ran, measured from the first entry into a world.
     if (!perfFrom) { perfFrom = { at: performance.now(), level: levelNumber(qualityLevel.value) }; installPerfReporting(() => perfFacts(game, perfFrom!.level, (performance.now() - perfFrom!.at) / 1000), () => (performance.now() - perfFrom!.at) / 1000) }
     // Also restore after returning from an already joined galaxy menu.
-    let asked = shell.room || roomFromQuery(query)
-    // A saved world is the player's own: it opens in a parallel universe of itself (net/parallel.ts),
-    // never a planet's public room, whose canonical world would replace it.
-    if (!joined && isDefaultRoom(asked) && shell.enteringSavedWorld) asked = parallelRoomName()
-    // So does a link that names its world by seed with no room (a link shared before planets had
-    // public worlds): it still shows the world it names.
-    const seeded = !joined && isDefaultRoom(asked) && namesItsOwnWorld(query, worldSeed.value)
-    // Adding a parallel room turns a planet selection into a return link. Give it the
-    // actual version before a vehicle reload can reopen it, even on the canonical seed.
-    const newParallelAlpine = !joined && !saved && isDefaultRoom(asked) && !query.has('room') && !query.has('world')
-      && currentPlanet().id === 'alpine'
-      && ((seeded && freshAlpineSelection)
-        || (!query.has('planet') && !query.has('seed') && worldSeed.value !== canonicalSeed('alpine')))
-      && params.get('terrain.alpineRelief')?.value === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief']
-    if (seeded || newParallelAlpine) asked = parallelRoomName()
+    const { asked, newParallelAlpine } = entryRoom(joined)
     const proposeAlpineCreation = !joined && !saved && !shell.enteringSavedWorld
       && proposesNamedAlpine(asked, currentPlanet().id, freshAlpineSelection || shell.selectedFreshAlpine)
     const playRoom = joinedRoom ?? asked
@@ -713,26 +761,9 @@ async function main(): Promise<void> {
       && params.get('terrain.alpineRelief')?.value === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief']
     const freshTime = !(entry?.automatic && saved) && !claiming && !sierraHour
       && !query.has('world') && !query.has('time') && !query.has('autoplay') ? entry?.timeOfDay : undefined
-    const target = joinRoom(asked, currentPlanet().id)
+    const { target, appliedPreset } = settleEntryWorld(asked, freshTime)
+    firstVisit = undefined
     joinedRoom = target.room
-    let appliedPreset = false
-    if (target.recipe && !createdPublicRoom(target.room)) {
-      const seed = canonicalSeed(target.recipe), nameSeed = canonicalNameSeed(target.recipe)
-      if (currentPlanet().id !== target.recipe || worldSeed.value !== seed || worldNameSeed.value !== nameSeed) {
-        applyPlanet(target.recipe, seed, {
-          nameSeed, source: 'preset',
-          resetWorld: !query.has('world'),
-          ...(freshTime !== undefined ? { timeOfDay: freshTime } : {}),
-        })
-        appliedPreset = true
-      }
-    }
-    // Only a fresh galaxy drop opts in. Old saves omit the original off value,
-    // and a room that is already occupied supplies its own terrain on welcome.
-    if (target.recipe && !created && !saved && !shell.enteringSavedWorld && !query.has('world')
-        && !query.has('world.spaceBases') && !worldArrivalCourt.value && !worldSpaceBases.value) {
-      params.set(worldSpaceBases.def.id, 2, 'preset')
-    }
     if (!appliedPreset && freshTime !== undefined && Number.isFinite(freshTime)) {
       params.set('sun.timeOfDay', wrapHour(freshTime), 'preset')
     }
@@ -1146,8 +1177,6 @@ async function main(): Promise<void> {
   shell.setLobbyAddress(lobbyAddress)
   if (localView && !forgeVisit) shell.restoreLocalReloadView(localView)
   game.start()
-  // After the game's own first frame, which is long too.
-  requestAnimationFrame(() => setTimeout(() => bootLoading?.firstWorld.built()))
   if (showUpdates && !forgeVisit) openUpdatesWhenReady(shell)
 }
 

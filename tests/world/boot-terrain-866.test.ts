@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { settleBootTerrain, startBootTerrain, terrainKey } from '../../src/world/terrain/bootTerrain'
+import { startBootTerrain, terrainKey } from '../../src/world/terrain/bootTerrain'
 import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { WORKER_TIMEOUT_MS } from '../../src/world/terrain/terrainWorkerClient'
@@ -43,9 +43,9 @@ const world = (key: string) => ({ key, data: { heights: new Float32Array(4) }, s
 async function bootThatTimesOut(seed: number, timeoutMs: number) {
   const boot = startBootTerrain(seed, timeoutMs)!
   const worker = FakeWorker.made[FakeWorker.made.length - 1]
-  const settled = settleBootTerrain(boot)
   await vi.advanceTimersByTimeAsync(timeoutMs + 1)
-  return { worker, ground: (await settled)! }
+  const result = await boot.result
+  return { worker, ground: { worker: boot.worker, result } }
 }
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); FakeWorker.made.length = 0 })
@@ -147,11 +147,10 @@ describe('the first world from the terrain worker (#866)', () => {
     const boot = startBootTerrain(7, 50)!
     const worker = FakeWorker.made[0]
     worker.fail()
-    const ground = (await settleBootTerrain(boot))!
-    expect(ground.result).toBeNull()
-    expect(ground.worker).toBeNull()
+    expect(await boot.result).toBeNull()
+    expect(boot.worker).toBeNull()
     expect(worker.terminated).toBe(true)
-    const { terrain } = terrainWith(ground.worker)
+    const { terrain } = terrainWith(boot.worker)
     await terrain.prepare(11, settings())
     expect(FakeWorker.made).toHaveLength(1)
   })

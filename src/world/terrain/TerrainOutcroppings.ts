@@ -29,6 +29,7 @@ import { composeBands } from './alpineCliffs/bands'
 import { ShoreBoulders, type GraniteInstance } from './ShoreBoulders'
 import { graniteSurface, graniteCollider } from './graniteBoulders/collision'
 import { outsideCliffs, plantTalus } from './graniteBoulders/talus'
+import { drain, type SliceStep } from '../../core/sliced'
 import { CliffView } from './alpineCliffs/lod'
 
 export type OutcropArchetype = 0 | 1 | 2 | 3
@@ -62,7 +63,7 @@ export interface OutcropMaterialBundle {
   material: THREE.MeshStandardNodeMaterial
   /** Optional hook called on rebuild to refresh biome uniforms (e.g., snowLine, zoneTop). */
   syncTerrain?(data: TerrainData): void
-  bakeContacts?(sampler: HeightSampler, items: TerrainOutcropping[], shell: THREE.BufferGeometry): void
+  bakeContacts?(sampler: HeightSampler, items: TerrainOutcropping[], shell: THREE.BufferGeometry): Generator<SliceStep, void>
   /** Optional hook for binding a biome KTX2 PBR texture array. */
   setPbrRockArray?(tex: THREE.Texture | null): void
 }
@@ -72,7 +73,7 @@ export interface OutcropRecipe {
   readonly groupName: string
   readonly meshPrefix: string
   matches(data: TerrainData): boolean
-  plant(data: TerrainData, sampler: HeightSampler): TerrainOutcropping[]
+  plant(data: TerrainData, sampler: HeightSampler): Generator<SliceStep, TerrainOutcropping[]>
   buildGeometry(archetype: OutcropArchetype, mobile: boolean): THREE.BufferGeometry
   createMaterial(mobile: boolean): OutcropMaterialBundle
 }
@@ -190,11 +191,13 @@ export class TerrainOutcroppings implements System {
     private readonly camera: THREE.Camera,
     private readonly recipes: readonly OutcropRecipe[],
     private readonly streamColliders = false,
+    /** The caller runs `rebuildSteps()` itself, a piece at a time. */
+    deferBuild = false,
   ) {
     this.group.name = 'terrain-outcroppings'
     freezeMatrix(this.group)
     this.scene.add(this.group)
-    this.rebuild()
+    if (!deferBuild) this.rebuild()
   }
 
   get active(): boolean {
@@ -245,6 +248,10 @@ export class TerrainOutcroppings implements System {
   }
 
   rebuild(): void {
+    drain(this.rebuildSteps())
+  }
+
+  *rebuildSteps(): Generator<SliceStep, void> {
     this.clear()
     const data = this.sampler.data
     this.size = data.size
@@ -252,16 +259,20 @@ export class TerrainOutcroppings implements System {
     this.activeRecipe = recipe
     if (!recipe) return
 
-    const anchors = recipe.plant(data, this.sampler)
+    const anchors = yield* recipe.plant(data, this.sampler)
+    yield
     const procedural = usesButtresses(recipe)
     const items = procedural ? composeBands(this.sampler, anchors) : anchors
+    yield
     this.lastActive = items.length > 0
     if (!items.length) return
 
     this.group.name = recipe.groupName
     const { geometries, matBundle } = this.ensureRecipeAssets(recipe)
     matBundle.syncTerrain?.(data)
-    matBundle.bakeContacts?.(this.sampler, items, geometries[0])
+    yield
+    if (matBundle.bakeContacts) yield* matBundle.bakeContacts(this.sampler, items, geometries[0])
+    yield
     if (procedural) this.cliffView = new CliffView()
 
     const buckets: [TerrainOutcropping[], TerrainOutcropping[], TerrainOutcropping[], TerrainOutcropping[]] = [[], [], [], []]
@@ -279,12 +290,15 @@ export class TerrainOutcroppings implements System {
 
     if (procedural) {
       // Planted, then cleared of stones buried in any cliff (#821); survivors keep their poses.
-      const debris = outsideCliffs(plantTalus(data, this.sampler, items), items, geometries[0], data.size)
+      const fans = plantTalus(data, this.sampler, items)
+      yield
+      const debris = outsideCliffs(fans, items, geometries[0], data.size)
+      yield
       this.talusStones = debris
       if (debris.length) {
         this.talus ??= new ShoreBoulders(this.scene, true)
         this.talus.group.name = 'granite-talus'
-        this.talus.rebuild(debris, data.size, this.sampler)
+        yield* this.talus.rebuildSteps(debris, data.size, this.sampler)
         for (const stone of debris) {
           if (!stone.solid) continue
           this.addSolidCollider(stone, this.talus.colliderShape(stone.form))
