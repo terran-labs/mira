@@ -473,6 +473,15 @@ function beaverBody(ctx: Coat, root: THREE.Group, legs: readonly LegSpec[], hipH
     return mix(mix(guard,winter,.63*bib),muzzleFur,.68*smooth(p.x,.314,.429))
   }
   const skin = new Sculpt(ctx,root,'Beaver',false,hide(b))
+  const palms: THREE.Group[] = []
+  for (const { socket, spec } of b.legs) {
+    if (spec.fore) continue
+    socket.at.x += .027
+    socket.at.y = spec.hipY
+    socket.along = .119
+    socket.across = .088
+    socket.way.set(.11,-.69,.72*Math.sign(spec.hipZ))
+  }
   const holes = sockets(b)
   skin.loft([[-.416,.198,0,.037,.049],[-.382,.222,0,.113,.125],
     [-.318,.244,0,.166,.179],[-.216,.255,0,.197,.207],[-.119,.252,0,.198,.203],
@@ -485,11 +494,16 @@ function beaverBody(ctx: Coat, root: THREE.Group, legs: readonly LegSpec[], hipH
   for (const leg of b.legs) {
     const {fore,footX:x,footZ:z} = leg.spec
     const coat: Paint = (p,h,f,t) => mix(seal,hand,smooth(t,.39,.76))
-    if (fore) paw(skin,b,leg,coat,.057,.031,.045,.023,13)
-    else paw(skin,b,leg,coat,.099,.043,.144,.059,14)
+    // The ground rig aims a carried foot toe down. For grooming, turn
+    // the palm and its fingers back towards the muzzle at the wrist.
+    const pad = fore && !swimming ? joint(leg.foot,'Palm',0,leg.spec.ankle) : leg.foot
+    if (fore) {
+      palms.push(pad)
+      paw(skin,b,{ ...leg, foot:pad },coat,.057,.031,.045,.023,13)
+    } else paw(skin,b,leg,coat,.099,.043,.144,.059,14,'tucked')
     // The web holds the rear toes together almost to the tips. The
     // fingers split nearer the palm, with the middle one reaching first.
-    skin.over(fixed(root,leg.foot))
+    skin.over(fixed(root,pad))
     for (let i=-2;i<=2;i++) {
       const inset = Math.abs(i)
       const digits = fore ? [[x+.022,.01,z+i*.007,.0056],[x+.043,.006,z+i*.008,.005],
@@ -505,15 +519,16 @@ function beaverBody(ctx: Coat, root: THREE.Group, legs: readonly LegSpec[], hipH
     (p,h,f,t) => mix(dark,seal,.26+.74*smooth(t,.46,.94)),{rings:10,steps:2})
     skin.over(fixed(root,b.head)).oval([.386,.295,s*.052],[.058,.05,.048],muzzleFur,-.23,13,true)
   }
-  muzzle(ctx,skin,b,holes.eyes,seal,.04,winter,.111)
+  muzzle(ctx,skin,b,holes.eyes,seal,.04,winter,.111, p =>
+    mix(seal,muzzleFur,.16*smooth(p.y,.352,.376)))
   // The broad end is nearly flat. A crosshatch follows it as it bends.
   const paddle = color(0x302622)
-  skin.over(tailSkin(b)).limb(holes.tail,[[-.397,.184,0,.057,.081],
-    [-.429,.138,0,.05,.071],[-.464,.088,0,.034,.068],[-.528,.039,0,.024,.082],
+  skin.over(tailSkin(b)).limb(holes.tail,[[-.388,.191,0,.048,.075],
+    [-.413,.161,0,.043,.073],[-.444,.115,0,.036,.067],[-.477,.074,0,.03,.071],[-.528,.039,0,.024,.082],
     [-.593,.028,0,.024,.095],[-.654,.024,0,.02,.083],[-.694,.022,0,.014,.059],
     [-.716,.021,0,.006,.018]],(p,h,f,t) => {
-      const scales = Math.sin((p.x+p.z)*145)*Math.sin((p.x-p.z)*145)
-      return mix(paddle,seal,.76*(1-smooth(t,.03,.35))+.18+.14*scales)
+      const scales = Math.sin((p.x+p.z)*91)*Math.sin((p.x-p.z)*91)
+      return mix(paddle,seal,.73*(1-smooth(t,.03,.39))+.25+.24*scales)
     },{rings:13,nearRings:21,steps:3,axis:[0,0,1],grain:2})
   skin.finish(true,groom(ctx,{
     hairs:swimming ? [1110,330,40,0] : [2280,740,153,0],length:swimming ? .011 : .022,root:.85,tip:1.26,
@@ -532,7 +547,7 @@ function beaverBody(ctx: Coat, root: THREE.Group, legs: readonly LegSpec[], hipH
     willow(twig)
     twig.finish()
   }
-  return b
+  return { ...b, palms }
 }
 
 /** Front paws folded below the chin. The web opens on the power stroke,
@@ -558,8 +573,10 @@ export function beaver(ctx: Coat, root: THREE.Group) {
     b.pelvis.rotation.y = .06*swim*Math.sin(phase)
     b.loin.rotation.y = -.045*swim*Math.sin(phase-.47)
     b.chest.rotation.y = .16*steer
-    b.neck.spread(.43*steer,.115*curiosity)
-    b.head.rotation.set(0,.41*steer,-.018+.16*curiosity+.016*Math.sin(phase))
+    // Lift the jaw clear of the ordinary bow ripple. The waterline frame
+    // still carries the head and the willow under on the way into the lodge.
+    b.neck.spread(.43*steer,.12+.065*curiosity)
+    b.head.rotation.set(0,.41*steer,.045+.074*curiosity+.016*Math.sin(phase))
     senses(b,t,.54*Math.sin(t*13),0,turn)
     for (const leg of b.legs) {
       const s = Math.sign(leg.spec.hipZ)
@@ -571,9 +588,10 @@ export function beaver(ctx: Coat, root: THREE.Group) {
         const kick = phase+s*.39
         const back = .5-.5*Math.cos(kick)
         const open = swim*smooth(Math.sin(kick),-.58,.86)
-        goal.at.set(-.18-.133*back*swim,.036+.034*back,s*(.128+.074*open))
+        goal.at.set(-.174-.166*back*swim,.034+.036*back,s*(.133+.078*open))
         goal.pole.set(.63,-.23,.62*s)
-        angle.set(s*(.88-.63*open),-.31*s,-1.37-.78*back,'ZXY')
+        // Press back with the broad web. Bring it forward flat under the body.
+        angle.set(s*(.10+.17*open),s*(.17-.42*open),-2.69+.98*open-.32*back,'ZXY')
       }
       goal.turn.setFromEuler(angle)
       solveLimb(leg,root,leg.spec,goal)
@@ -755,15 +773,17 @@ export function bankBeaver(ctx: Coat, root: THREE.Group, legs: readonly LegSpec[
   const [base,heel,tip] = b.tail
   const [[x,y],[u,v]] = b.build.tail
   const length = Math.hypot(x-u,y-v), fall = Math.atan2(y-v,x-u)
-  let wash = 0
+  let wash = 0, stroke = 0, rise = 0
   return {
     rig: b.rig,
     posture(pose,member,look) {
       waddle(pose,.07,look.pace)
       const phase = pose.since * 8
       wash = look.rest*smooth(Math.sin(pose.since*2.6),-.94,-.15)
-      const stroke = wash*Math.sin(phase)
-      sitUp(pose,member,.69*look.rest,look.rest,[.274+.026*stroke,.205+.032*wash*Math.cos(phase)],.86,.29*stroke)
+      stroke = wash*Math.sin(phase)
+      const before = pose.y
+      sitUp(pose,member,.69*look.rest,look.rest,[.257+.012*wash,.043+.012*wash*Math.cos(phase)],.72,.34*stroke)
+      rise = (pose.y-before)/member.spec.scale
     },
     animate(t,look) {
       const { feed, alert, turn, rest, pace, stride, gaze } = look
@@ -778,11 +798,17 @@ export function bankBeaver(ctx: Coat, root: THREE.Group, legs: readonly LegSpec[
         -.045+.022*Math.sin(2*t)+.17*alert-.45*rest-.42*dip-.09*wash,'YZX')
       senses(b,t,Math.sin(t*12),(.5+.5*Math.sin(t*15))*(dip+.5*wash),gaze?.eyes ?? turn)
       b.ears.forEach((ear,i) => { ear.rotation.z = .21*Math.max(0,Math.sin(2.3*t+i))**12 })
-      // Lay the paddle flat beyond the bend, even as its root descends.
+      b.palms.forEach((palm,i) => {
+        const side = Math.sign(b.legs[i].spec.hipZ)
+        palm.rotation.set(0,side*.69*rest,rest*(1.94+.25*side*stroke),'ZYX')
+      })
+      // sitUp lifts the root. Measure the heel above the original ground
+      // and leave room for the edge pointing down when the paddle rolls.
       placeOf(base,root,at)
-      const slope = Math.asin(THREE.MathUtils.clamp((at.y-v-.015*pace)/length,-1,1))-fall
+      const bank = .17*(1-rest)*(1-pace)
+      const slope = Math.asin(THREE.MathUtils.clamp((at.y+rise-v-.015*pace-.019*bank)/length,-1,1))-fall
       base.rotation.set(0,.13*sway+.038*Math.sin(t*.7),slope-b.rig.trunk.rotation.z)
-      heel.rotation.z = -slope
+      heel.rotation.set(bank,0,-slope,'ZXY')
       tip.rotation.y = .06*pace*Math.sin(tau*(stride-.14))
     },
   }
