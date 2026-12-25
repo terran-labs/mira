@@ -4,6 +4,7 @@
 # queue as a job ahead of it. In a throwaway home folder.
 NEW="$1"; SRC="$(cd "$(dirname "$1")" && pwd)"; H="$(mktemp -d)"; REAL_HOME="$HOME"
 export NEXUS_FAST_SLOTS=0  # the fast lane has its own test
+export NEXUS_NIGHT=off  # the night has its own test (night.sh)
 export HOME="$H" PATH="$H/bin:$PATH" NEXUS_LOAD_FOR_TEST=5; unset NEXUS_QUEUE_JOB NEXUS_INNER NEXUS_NESTED
 mkdir -p "$H/bin" "$H/mira-runner" "$H/mira-queue/waiting" "$H/mira-locks/suite" "$H/mira-locks/run" "$H/elsewhere"
 printf '#!/bin/bash\nprintf "a\\nb\\n6 3 92 1 1 1\\n10 5 85 1 1 1\\n"\n' > "$H/bin/iostat"; chmod +x "$H/bin/iostat"

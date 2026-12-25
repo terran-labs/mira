@@ -5,6 +5,7 @@
 # could start. In a throwaway home folder with stand-in scripts.
 NEW="$1"; H="$(mktemp -d)"; REAL_HOME="$HOME"
 export NEXUS_FAST_SLOTS=0  # the fast lane has its own test
+export NEXUS_NIGHT=off  # the night has its own test (night.sh)
 export HOME="$H" PATH="$H/bin:$PATH"; mkdir -p "$H/bin" "$H/mira-runner" "$H/mira-queue/waiting"
 printf '#!/bin/bash\nprintf "a\\nb\\n6 3 92 1 1 1\\n10 5 85 1 1 1\\n"\n' > "$H/bin/iostat"; chmod +x "$H/bin/iostat"
 for s in suite capture run rest; do printf '#!/bin/bash\nsleep 4; echo "NEXUS CAPTURE DONE x rc=0 wall=4s"\n' > "$H/mira-runner/nexus-$s.sh"; done

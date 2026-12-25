@@ -8,6 +8,7 @@
 NEW="$1"; H="$(mktemp -d)"; REAL_HOME="$HOME"
 export HOME="$H" PATH="$H/bin:$PATH" NEXUS_FAST_SLOTS=1 NEXUS_FAST_LIMIT_S=8; mkdir -p "$H/bin" "$H/mira-runner" "$H/mira-queue/waiting"
 unset NEXUS_BUSY_LIMIT NEXUS_LOAD_LIMIT
+export NEXUS_NIGHT=off  # the night has its own test (night.sh)
 printf '#!/bin/bash\nprintf "a\\nb\\n6 3 92 1 1 1\\n10 5 %%s 1 1 1\\n" "$(cat "%s/idle")"\n' "$H" > "$H/bin/iostat"; chmod +x "$H/bin/iostat"
 for s in capture run; do printf '#!/bin/bash\necho "workers fast=${NEXUS_FAST:-no}"; sleep "${@: -1}"; echo "NEXUS CAPTURE DONE x rc=0 wall=1s"\n' > "$H/mira-runner/nexus-$s.sh"; done
 printf '#!/bin/bash\necho "[alone 00:00:00] nothing else of ours is running, load 5.0"; sleep 5; echo "NEXUS COST rc=0 out=/none"\n' > "$H/mira-runner/nexus-cost.sh"

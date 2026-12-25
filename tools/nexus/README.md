@@ -23,9 +23,11 @@ AGENTS.md and ops/PROTOCOL.md section 4.
 | `add --base ...` | An older commit on purpose, the "before" of a comparison: never skipped as stale |
 | `add --here capture ...` | Keeps a capture on Nexus; otherwise the M5 may make it |
 | `add --away capture ...` | Only the M5 may make it, and it waits for that however long it takes. For WebKit, which crashes on Nexus, and for a page Nexus cannot reach |
+| `add --night ...` | A long measurement: held until midnight. A cost run, a long film and a long sweep wait so without being told (see "The night") |
 | `list` | Every job in the order it will start, its state and its last line |
 | `wait <id>...` | Returns when that job is done, with its last lines. With several ids, when the first of them is done, and it names those still to come |
-| `drop <id> [why]` | Withdraws a job that has not started. Its result says `NEXUS DROPPED` and why |
+| `drop [--by <thread id>] <id> [why]` | Withdraws a job that has not started. Its result says `NEXUS DROPPED` and why. With `--by` the thread that waited for it hears who did |
+| `ended [--since <n>]` | The jobs that ended since a cursor, one JSON object a line, for the program that tells their threads (see "Which jobs ended") |
 | `next <id>` | Puts a waiting job right behind the release's |
 | `first <id>` | Puts it with the release's. Only for a job added with `--by` a thread on the list `operator` |
 | `release <id>` | The release operator names the suite a release needs: it waits at the gate 15 minutes at most |
@@ -256,15 +258,40 @@ on that Mac, reach the keychain or the clipboard, signal somebody else's process
 takes too long there comes back to its place in the line and runs here. Its result says `made on the M5 and not on
 Nexus`, with the time and the memory it took. Held by `tests/short.sh`.
 
+## The night: when long measurements run
+
+The owner, 24 December 2026: "Long measurements wait for the night". The queue holds them, so nobody has to remember.
+They start between midnight and 7:00 AM (America/Los_Angeles), and only when their limit ends before 7:00.
+
+| Waits for midnight | Runs by day |
+|---|---|
+| Any `add cost` | A release operator's job, whatever it is |
+| A film with a `--limit` above 1200 | A film of 20 minutes or less |
+| A capture or a run with a `--limit` above 1200 whose name or command says sweep, cost, bench, perf, fps or frame time | The same with a `--limit` of 1200 or less, which is then stopped there |
+| Anything added with `--night` | Everything else, however long: 201 of the 366 captures that asked for more than 20 minutes that day took less |
+
+`add` says when a job is held, and `list` shows it as `waits for midnight`. No mark lifts it, and another Mac does not get
+it by day either. At night these jobs go right behind a release. A branch that moves on before midnight makes the job
+stale like any other: add it again, or add it with `--base`. Nothing else is held at night. Held by `tests/night.sh`.
+
+## Which jobs ended
+
+`ended --since <n>` prints one JSON object for each job that ended after that cursor, oldest first, 200 at most, and last
+`{"cursor": <n>}` for the next call. Without `--since` it prints only the cursor of now. Each line has the id, the thread
+that queued the job (`by`), the exit code or the word for how it ended (`rc`), its last word (`line`), the files with its
+log and result, and `ended_by` when another thread replaced or withdrew it. `doubt` is the first line that says something
+failed in a job that ended 0, by the rule of `tools/nexus-collector.mjs`, from the whole log and from the `.log` and
+`.txt` files a run kept. The lines stand in `~/mira-queue/ended.jsonl`, which only grows, about 1 MB a day: do not trim it,
+the cursor is a place in it. Held by `tests/ended.sh`.
+
 ## No quiet times
 
-There are no clock-based quiet windows, here or on any machine. On 24 December 2026 a window
+By day no clock holds anything but the long measurements above, and at night none holds anything at all. On 24 December 2026 a window
 set from 2:00 AM to 6:00 AM held 17 ordinary jobs, about 18 minutes of work, on 32 cores at a
 load of 17, while builders waited. The owner: "Who set that quiet time? Why was there a quiet
 time? Why would there ever be a quiet time?"
 
-A cost run keeps its place in the queue's order like any other job, with release work still
-ahead of it. When its turn comes the worker starts nothing else, lets running jobs finish, runs
+At night a cost run goes ahead of ordinary jobs, with release work still ahead of it. When its turn comes the worker starts nothing else, lets running jobs finish, runs
 that one cost run alone and then goes on with the queue. Release work that arrives cuts a cost
 run off and puts it back in line.
 

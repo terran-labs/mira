@@ -9,6 +9,7 @@
 # once have taken the whole home folder, on a Mac that is not ours. Short runs there have a test of their own, short.sh.
 NEW="$1"; HERE="$(cd "$(dirname "$NEW")" && pwd)"; REAL_HOME="$HOME"; N="$(mktemp -d)"; M="$(mktemp -d)"; B="$(mktemp -d)"
 unset NEXUS_BUSY_LIMIT NEXUS_LOAD_LIMIT NEXUS_QUEUE_JOB
+export NEXUS_NIGHT=off  # the night has its own test (night.sh)
 export NEXUS_FAST_SLOTS=0 NEXUS_LOAD_FOR_TEST=5 NEXUS_AWAY_LOAD_FOR_TEST="$B/load" NEXUS_SILENT_S=12 NEXUS_AWAY_UPLOAD_S=8 NEXUS_AWAY_LOOK_S=1 NEXUS_AWAY_EMPTY_S=1 NEXUS_AWAY_USUAL_S=3.8 NEXUS_AWAY_REST_S=6 PATH="$B:$PATH"
 printf '#!/bin/bash\nwhile [ "$1" = -o ]; do shift 2; done; shift\n[ ! -e "%s/cut" ] || exit 255\ncase "$*" in *"/pictures -xf -") if rm "%s/drop" 2>/dev/null; then head -c 1048576 > /dev/null; exit 255; elif [ -e "%s/slow" ]; then head -c 1048576 > /dev/null; exec sleep 60; fi ;; *" returned "*" again "*) ;; *" returned "*) [ ! -e "%s/full" ] || { echo "No space left"; exit 1; } ;; esac\ncd "%s" && HOME="%s" exec bash -c "$*"\n' "$B" "$B" "$B" "$B" "$N" "$N" > "$B/ssh"
 printf '#!/bin/bash\nfor i in 1 2 3; do echo "CPU usage: 1.0%% user, 1.0%% sys, $(cat "%s/idle")%% idle"; done; sleep 0.3\n' "$B" > "$B/top"
