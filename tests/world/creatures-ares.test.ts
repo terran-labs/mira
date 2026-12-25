@@ -245,7 +245,8 @@ describe.each(SEEDS)('the Ares residents drawn on seed %i', seed => {
 
 // The home in the first view (#863) lies between the pad, the roads and the way a vehicle drives off. The tumblers kept to their
 // 17 m, but the skimmers circle the tumblers' line and not the middle, so they reached 28 m: at two of these starts they flew
-// over a road's verge. Two hours of each, because their circles and the round never line up twice.
+// over a road's verge. A choice that read the distance to the road at the middle of the home alone took seven more such places: the
+// world knows that distance only beside a road. Two hours of each, because their circles and the round never line up twice.
 it('keeps every animal of the home in the first view off the pads, the verges and the way ahead, wing tips included', () => {
   const faults: string[] = []
   let homes = 0
@@ -264,13 +265,13 @@ it('keeps every animal of the home in the first view off the pads, the verges an
       return (at(i, j) * (1 - a) + at(i + 1, j) * a) * (1 - b) + (at(i, j + 1) * (1 - a) + at(i + 1, j + 1) * a) * b
     }
     const pads = [arrival, ...data.layout.spawns], tumbler = newTumblerState(), skimmer = newSkimmerState()
-    const least = { road: Infinity, pad: Infinity, path: Infinity }
+    const least = { verge: Infinity, pad: Infinity, 'first path': Infinity }
     // Half a wing span, and a tumbler from its middle to its nose, metres.
     const look = (x: number, z: number, body: number) => {
-      least.road = Math.min(least.road, roadAt(x, z) - body - ROAD_FLAT_HALF)
+      least.verge = Math.min(least.verge, roadAt(x, z) - body - ROAD_FLAT_HALF)
       for (const pad of pads) least.pad = Math.min(least.pad, Math.hypot(wrapDelta(pad.x, x, size), wrapDelta(pad.z, z, size)) - body - SPAWN_FLAT_RADIUS)
       const dx = wrapDelta(arrival.x, x, size), dz = wrapDelta(arrival.z, z, size)
-      if (dx * arrival.hx + dz * arrival.hz > 0) least.path = Math.min(least.path, Math.abs(dz * arrival.hx - dx * arrival.hz) - body - 4)
+      if (dx * arrival.hx + dz * arrival.hz > 0) least['first path'] = Math.min(least['first path'], Math.abs(dz * arrival.hx - dx * arrival.hz) - body - 4)
     }
     for (let t = START; t < START + 7200; t += .5) {
       for (let i = 0; i < TUMBLERS; i++) { tumblerPose(plan, i, t, ground, tumbler); look(tumbler.x, tumbler.z, .65) }

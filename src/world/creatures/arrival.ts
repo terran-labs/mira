@@ -18,7 +18,7 @@
 import { wrapDelta } from '../../../shared/wrap'
 import { curveParam, planetRadius } from '../curve'
 import type { TerrainData } from '../terrain/generate'
-import { SPAWN_FLAT_RADIUS } from '../terrain/generate'
+import { ROAD_DIST_CAP, SPAWN_FLAT_RADIUS } from '../terrain/generate'
 import { hash2, subSeed } from '../terrain/noise'
 import { ROAD_FLAT_HALF } from '../terrain/roadConstants'
 import { structuralOccupancy } from '../terrain/sceneryOccupancy'
@@ -58,6 +58,8 @@ const MADE_OUT = 30
 const FURTHEST = 80, SMALL_SPAN = 14
 /** Half the width of the strip ahead of the vehicle that stays empty, and how far ahead it runs, metres. */
 const PATH = 4, PATH_LONG = 110
+/** How far round a point its nearest road is looked for, metres (`room`). */
+const ROAD_LOOK = 44
 /** Metres between two looks at the ground along a line of sight. */
 const LOOK = 2
 /** The bearings tried, as the tangent of half the angle off straight ahead: up to 44 degrees to either side. */
@@ -110,7 +112,8 @@ export class Arrival {
 
   /**
    * How far a disc round a point may reach before it meets the level ground of any pad, a road's verge or the way a vehicle first
-   * drives, metres; below 0 inside one. For a family whose flyers range further than its own ground.
+   * drives, metres; below 0 inside one. For a family whose flyers range further than its own ground. It looks for roads `ROAD_LOOK`
+   * round the point and says no more than that allows.
    */
   room(x: number, z: number): number {
     const { data } = this, { size, cell, resolution: n, roadDist } = data, { side } = this.from(x, z)
@@ -119,10 +122,17 @@ export class Arrival {
       const dx = wrapDelta(pad.x, x, size), dz = wrapDelta(pad.z, z, size), to = Math.sqrt(dx * dx + dz * dz) - SPAWN_FLAT_RADIUS
       if (to < room) room = to
     }
-    // Between four samples of the distance to the nearest road, and half a metre for what lies between them.
-    const u = (wrapDelta(0, x, size) + size / 2) / cell, v = (wrapDelta(0, z, size) + size / 2) / cell
-    const i = Math.min(n - 2, Math.floor(u)), j = Math.min(n - 2, Math.floor(v)), a = u - i, b = v - j, k = j * n + i
-    const road = (roadDist[k] * (1 - a) + roadDist[k + 1] * a) * (1 - b) + (roadDist[k + n] * (1 - a) + roadDist[k + n + 1] * a) * b
+    // The world knows how far a road is only beside it (roads.ts) and says `ROAD_DIST_CAP` everywhere else, 30 m from one too. So the
+    // way to the road is the shortest over the samples round here of the way to the sample and its own distance. Half a metre for
+    // what lies between two samples.
+    const wrap = n - 1, u = Math.round((wrapDelta(0, x, size) + size / 2) / cell), v = Math.round((wrapDelta(0, z, size) + size / 2) / cell)
+    let road = ROAD_LOOK
+    for (let j = v - Math.ceil(ROAD_LOOK / cell); j <= v + ROAD_LOOK / cell; j++) for (let i = u - Math.ceil(ROAD_LOOK / cell); i <= u + ROAD_LOOK / cell; i++) {
+      const own = roadDist[((j % wrap) + wrap) % wrap * n + ((i % wrap) + wrap) % wrap]
+      if (own >= ROAD_DIST_CAP) continue
+      const dx = wrapDelta(x, i * cell - size / 2, size), dz = wrapDelta(z, j * cell - size / 2, size), way = Math.sqrt(dx * dx + dz * dz) + own
+      if (way < road) road = way
+    }
     return Math.min(room, road - ROAD_FLAT_HALF - .5)
   }
 
