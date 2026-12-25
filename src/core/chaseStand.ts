@@ -3,9 +3,13 @@
  *
  * The camera (ChaseCamera.ts), the buggy (MiraBuggy.ts, Vehicle.ts) and the animals that are to be seen from the start
  * (world/creatures/arrival.ts) read these same numbers, so a change to the camera moves the view that homes are chosen for. It
- * moves those homes with it, in worlds people already know too. The parts are here and not in the camera's own file so that
- * planning a world does not load the camera, the vehicles and the physics. tests/world/creatures-arrival-863.test.ts holds the
- * sum against the camera itself.
+ * moves those homes with it, in worlds people already know too.
+ *
+ * These are the defaults and nothing else. A player's own camera settings and the vehicle they drive must never come in here, or
+ * two friends in one room would find the animals in two places.
+ *
+ * The parts are here and not in the camera's own file so that planning a world does not load the camera, the vehicles and the
+ * physics. tests/world/creatures-arrival-863.test.ts holds the sum against the camera itself, and one home for every player.
  */
 
 /** Defaults of the camera's settings: how far off it orbits, how far it keeps from the vehicle, metres, and its rise against both. */

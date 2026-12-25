@@ -13,10 +13,11 @@ import { besideResidents, createCast, type CastFamily } from '../../src/world/cr
 import { planDrylands } from '../../src/world/creatures/drylandFauna/plan'
 import type { GlacialResidentsHandle } from '../../src/world/creatures/glacialFauna'
 import { planResidents } from '../../src/world/creatures/glacialFauna/residents'
-import { iceWorldOf } from '../../src/world/creatures/iceFauna'
+import { ICE_FAMILY, iceWorldOf } from '../../src/world/creatures/iceFauna'
 import { planLeadCrossings } from '../../src/world/creatures/iceFauna/leadPenguins'
 import { planIce } from '../../src/world/creatures/iceFauna/plan'
 import { newBody, newPenguinPose, penguinAt } from '../../src/world/creatures/iceFauna/pose'
+import { VOLCANIC_CAST } from '../../src/world/creatures/volcanicFauna'
 import { plantsLeaveBareForTortoises } from '../../src/world/creatures/volcanicFauna/leaveBare'
 import { planVolcanic } from '../../src/world/creatures/volcanicFauna/plan'
 import { newFamilyPose, volcanicPose } from '../../src/world/creatures/volcanicFauna/pose'
@@ -89,6 +90,28 @@ it('looks from where the chase camera rests behind a parked buggy', () => {
   expect(camera.position.y).toBeCloseTo(CHASE_STAND.up, 2)
   expect(Math.hypot(camera.position.x, camera.position.z)).toBeCloseTo(CHASE_STAND.behind, 2)
 })
+
+// The rule knows the camera's defaults behind a buggy, never a player's own: or two friends in one room would meet the animals in two places.
+it.each([['volcanic', 982014, VOLCANIC_CAST], ['ice', 526290, ICE_FAMILY]] as const)('%s %i has one home for a player in a buggy and a friend in a jet who changed every camera setting', (id, seed, family) => {
+  const home = (jet: boolean) => {
+    const ctx = world(id, seed), { camera } = ctx.game
+    if (jet) {
+      Object.assign(ctx.game, { player: { kind: 'jet', camOffset: 9, object: camera } })
+      camera.position.add(new THREE.Vector3(40, 30, -25))
+      camera.updateMatrixWorld()
+    }
+    const cast = createCast(ctx, [family])!, { taken } = cast.arrival
+    cast.dispose()
+    return taken
+  }
+  const settings = params.all().filter(p => p.def.id.startsWith('camera.')), before = settings.map(p => p.value), buggy = home(false)
+  try {
+    for (const { def } of settings) params.set(def.id, typeof def.default === 'number' ? (def.default === def.max ? def.min : def.max) ?? def.default : !def.default)
+    expect(params.get('camera.distance')?.value).not.toBe(params.get('camera.distance')?.def.default)
+    expect(buggy).toBeDefined()
+    expect(home(true)).toEqual(buggy)
+  } finally { settings.forEach((p, i) => params.set(p.def.id, before[i])) }
+}, 120_000)
 
 // Nobody finds room ahead of these starts. In the Desert it is all sand of 28 to 67 in 100. There somebody lives a short drive away.
 describe.each([['volcanic', 41], ['volcanic', 7], ['volcanic', 1009], ['desert', 90210], ['desert', 13], ['desert', 1009]] as const)('a start on %s, seed %i', (id, seed) => {
