@@ -48,12 +48,12 @@ const MIN_ENTER_DOT = 0.08
 const CRAWL_RIM_SPEED = 5.2
 /** Maximum penetration depth clamped per step for normal spring force (prevents crash launches). */
 const MAX_SPRING_DEPTH = 0.35
-/** Symplectic-Euler critically damped parameters: alpha <= 0.28, beta = 0.72 -> double root ~0.5. */
-const BASE_ALPHA = 0.22
+/** Symplectic-Euler critically damped parameters: alpha <= 0.28, beta = 0.74 -> double root ~0.5. */
+const BASE_ALPHA = 0.25
 const MAX_ALPHA = 0.28
-const BASE_BETA = 0.72
-/** Maximum wheel motor pull multiple for omni-angle tread traction. */
-const OMNI_MOTOR_PULL = DEFAULT_MOTOR.pull
+const BASE_BETA = 0.74
+/** Low-gear crawler hub-motor pull multiple for omni-angle tread traction (strictly capped by Coulomb grip mu * fNormal). */
+const OMNI_MOTOR_PULL = DEFAULT_MOTOR.pull * 2.2
 
 /** Live geometry of one wheel in chassis local frame (+X right, +Y up, -Z forward). */
 export interface OmniTireWheel {
@@ -172,17 +172,41 @@ const cILry = new Float64Array(MAX_CONTACTS)
 const cILrz = new Float64Array(MAX_CONTACTS)
 const cNormalForce = new Float64Array(MAX_CONTACTS)
 const cMEff = new Float64Array(MAX_CONTACTS)
-const wNormalSum = new Float64Array(16)
+const cDriveDx = new Float64Array(MAX_CONTACTS)
+const cDriveDy = new Float64Array(MAX_CONTACTS)
+const cDriveDz = new Float64Array(MAX_CONTACTS)
+const cHasDrive = new Uint8Array(MAX_CONTACTS)
+const wDriveNormalSum = new Float64Array(16)
 const wActiveFlag = new Uint8Array(16)
 
 // Scratch objects reused per probe (never exported).
 const RAY_ORIGIN = { x: 0, y: 0, z: 0 }
 const RAY_DIR = { x: 0, y: 0, z: 0 }
 const CYL_DIMS = { coreHalfHeight: 0, coreRadius: 0, bevel: 0 }
-// Up to 6 target endpoints per wheel in world space.
-const tX = new Float64Array(6)
-const tY = new Float64Array(6)
-const tZ = new Float64Array(6)
+// Up to 7 target endpoints per wheel in world space (probes 0..5 + dynamic slope-normal support probe).
+const tX = new Float64Array(7)
+const tY = new Float64Array(7)
+const tZ = new Float64Array(7)
+
+/** Exact supporting point on a RoundCylinder(cH, cR, b) furthest along unit direction (dx, dy, dz). */
+function roundCylinderSupport(
+  hx: number, hy: number, hz: number,
+  ax: number, ay: number, az: number,
+  cH: number, cR: number, b: number,
+  dx: number, dy: number, dz: number,
+  idx: number,
+): void {
+  const dA = dx * ax + dy * ay + dz * az
+  const dPx = dx - dA * ax
+  const dPy = dy - dA * ay
+  const dPz = dz - dA * az
+  const dPLen = Math.hypot(dPx, dPy, dPz)
+  const aSign = dA >= 0 ? 1 : -1
+  const invDP = dPLen > 1e-4 ? cR / dPLen : 0
+  tX[idx] = hx + aSign * cH * ax + dPx * invDP + b * dx
+  tY[idx] = hy + aSign * cH * ay + dPy * invDP + b * dy
+  tZ[idx] = hz + aSign * cH * az + dPz * invDP + b * dz
+}
 
 /**
  * Resolve omni-angle tire-to-terrain collision and spinning-tread rotational torque for one step.
@@ -213,7 +237,7 @@ export function solveOmniTireContacts(ctx: OmniTireContext, out: OmniTireResult)
   const uprightMode = r11 > 0.55
   let count = 0
   for (let i = 0; i < wheelCount; i++) {
-    wNormalSum[i] = 0
+    wDriveNormalSum[i] = 0
     wActiveFlag[i] = 0
   }
 
@@ -325,34 +349,21 @@ export function solveOmniTireContacts(ctx: OmniTireContext, out: OmniTireResult)
     // Automatically tracks the lowest beveled shoulder edge at any roll, pitch, or steer angle,
     // as well as the top tread crown when inverted 180 deg.
     if (!w.groundedBySuspension || !uprightMode) {
-      const dA = -ay
-      const dPx = -dA * ax
-      const dPy = -1 - dA * ay
-      const dPz = -dA * az
-      const dPLen = Math.hypot(dPx, dPy, dPz)
-      const aSign = dA >= 0 ? 1 : -1
-      const invDP = dPLen > 1e-4 ? cR / dPLen : 0
-      const lxLow = hx + aSign * cH * ax + dPx * invDP
-      const lyLow = hy + aSign * cH * ay + dPy * invDP - b
-      const lzLow = hz + aSign * cH * az + dPz * invDP
-      // Skip only if essentially coincident with an already-queued probe to avoid double-counting.
+      roundCylinderSupport(hx, hy, hz, ax, ay, az, cH, cR, b, 0, -1, 0, probeCount)
+      const lxLow = tX[probeCount], lyLow = tY[probeCount], lzLow = tZ[probeCount]
       const dupSq = (radius * 0.14) * (radius * 0.14)
       let dup = false
       for (let k = 0; k < probeCount; k++) {
         const dx = lxLow - tX[k], dy = lyLow - tY[k], dz = lzLow - tZ[k]
         if (dx * dx + dy * dy + dz * dz < dupSq) { dup = true; break }
       }
-      if (!dup) {
-        tX[probeCount] = lxLow
-        tY[probeCount] = lyLow
-        tZ[probeCount] = lzLow
-        probeCount++
-      }
+      if (!dup) probeCount++
     }
 
     const maxRadSq = (radius + 0.12) * (radius + 0.12)
     const minAx = -(hw + 0.55)
     const maxAx = hw + 0.08
+    let addedSlopeSupport = false
     for (let k = 0; k < probeCount && count < MAX_CONTACTS; k++) {
       const dx = tX[k] - ix, dy = tY[k] - iy, dz = tZ[k] - iz
       const len = Math.hypot(dx, dy, dz)
@@ -388,6 +399,22 @@ export function solveOmniTireContacts(ctx: OmniTireContext, out: OmniTireResult)
       cRadius[count] = radius
       wActiveFlag[i] = 1
       count++
+
+      // If this contact is on a tilted slope or cliff face (`ny < 0.985`), queue the exact
+      // analytical RoundCylinder support point along `-normal` so tilted surfaces never slip
+      // into the gap between discrete shoulder probes.
+      if (!addedSlopeSupport && !ctx.botDriven && ny < 0.985 && probeCount < 7) {
+        addedSlopeSupport = true
+        roundCylinderSupport(hx, hy, hz, ax, ay, az, cH, cR, b, -nx, -ny, -nz, probeCount)
+        const sx0 = tX[probeCount], sy0 = tY[probeCount], sz0 = tZ[probeCount]
+        const dupSq = (radius * 0.14) * (radius * 0.14)
+        let dup = false
+        for (let m = 0; m < probeCount; m++) {
+          const ddx = sx0 - tX[m], ddy = sy0 - tY[m], ddz = sz0 - tZ[m]
+          if (ddx * ddx + ddy * ddy + ddz * ddz < dupSq) { dup = true; break }
+        }
+        if (!dup) probeCount++
+      }
     }
   }
 
@@ -420,7 +447,10 @@ export function solveOmniTireContacts(ctx: OmniTireContext, out: OmniTireResult)
   const gRef = Math.max(2.5, Number.isFinite(ctx.gravity) ? ctx.gravity : 9.81)
   const weightCap = mass * gRef * 4
 
-  // Pass 3: Solve coupled normal support forces and accumulate per-wheel normal load.
+  // Pass 3: Solve coupled normal support forces and precompute per-contact tread drive direction
+  // so 100% of each wheel's motor pull allocates across contacts with real tread radius arm.
+  const torqueGain = Math.max(0, Math.min(2.5, Number.isFinite(vehicleOmniTireTorque.value) ? vehicleOmniTireTorque.value : 1))
+  const throttleCmd = !ctx.brakes && !ctx.inLiquid && torqueGain > 0 && Math.abs(ctx.throttle) > 0.05 ? ctx.throttle : 0
   let maxDepth = 0
   for (let c = 0; c < count; c++) {
     const nx = cNx[c], ny = cNy[c], nz = cNz[c]
@@ -447,12 +477,33 @@ export function solveOmniTireContacts(ctx: OmniTireContext, out: OmniTireResult)
     const maxN = mEff * (MAX_ALPHA * MAX_SPRING_DEPTH / (dt * dt) + 0.85 * Math.max(0, -vN) / dt) + weightCap
     const fNormal = rawN > 0 ? (rawN < maxN ? rawN : maxN) : 0
     cNormalForce[c] = fNormal
-    wNormalSum[cWheel[c]] += fNormal
+    cHasDrive[c] = 0
+
+    if (fNormal > 0 && throttleCmd !== 0) {
+      // Spinning tread velocity at contact P: `tSpin = spinAxis x (P - H)`, projected onto terrain plane.
+      const ux = cPx[c] - cHx[c], uy = cPy[c] - cHy[c], uz = cPz[c] - cHz[c]
+      const sax = cSax[c], say = cSay[c], saz = cSaz[c]
+      const tsx = say * uz - saz * uy
+      const tsy = saz * ux - sax * uz
+      const tsz = sax * uy - say * ux
+      const tsDotN = tsx * nx + tsy * ny + tsz * nz
+      const tpx = tsx - tsDotN * nx
+      const tpy = tsy - tsDotN * ny
+      const tpz = tsz - tsDotN * nz
+      const tpLen = Math.hypot(tpx, tpy, tpz)
+      if (tpLen > cRadius[c] * 0.08) {
+        const signT = throttleCmd > 0 ? -1 : 1
+        const invTp = signT / tpLen
+        cDriveDx[c] = tpx * invTp
+        cDriveDy[c] = tpy * invTp
+        cDriveDz[c] = tpz * invTp
+        cHasDrive[c] = 1
+        wDriveNormalSum[cWheel[c]] += fNormal
+      }
+    }
   }
 
   // Pass 4: Apply normal forces + passive Coulomb friction + active spinning-tread traction (`r x F`).
-  const torqueGain = Math.max(0, Math.min(2.5, Number.isFinite(vehicleOmniTireTorque.value) ? vehicleOmniTireTorque.value : 1))
-  const throttleCmd = !ctx.brakes && !ctx.inLiquid && torqueGain > 0 && Math.abs(ctx.throttle) > 0.05 ? ctx.throttle : 0
   const share = mass / wheelCount
   const wheelMotorBudget = Math.abs(throttleCmd) * OMNI_MOTOR_PULL * share * gRef * torqueGain
   const baseGrip = Math.max(0, Number.isFinite(ctx.grip) ? ctx.grip : 1)
@@ -484,56 +535,34 @@ export function solveOmniTireContacts(ctx: OmniTireContext, out: OmniTireResult)
       const mTang = cMEff[c] * 0.72
 
       if (fCap > 1e-6) {
-        let appliedDrive = false
-        if (throttleCmd !== 0) {
-          // Spinning tread velocity at contact P: `tSpin = spinAxis x (P - H)`, projected onto terrain plane.
-          const ux = cPx[c] - cHx[c], uy = cPy[c] - cHy[c], uz = cPz[c] - cHz[c]
-          const sax = cSax[c], say = cSay[c], saz = cSaz[c]
-          const tsx = say * uz - saz * uy
-          const tsy = saz * ux - sax * uz
-          const tsz = sax * uy - say * ux
-          const tsDotN = tsx * nx + tsy * ny + tsz * nz
-          const tpx = tsx - tsDotN * nx
-          const tpy = tsy - tsDotN * ny
-          const tpz = tsz - tsDotN * nz
-          const tpLen = Math.hypot(tpx, tpy, tpz)
+        if (cHasDrive[c]) {
+          const dx = cDriveDx[c], dy = cDriveDy[c], dz = cDriveDz[c]
+          const vAlong = vtx * dx + vty * dy + vtz * dz
+          const slipScale = Math.max(0, Math.min(1, (CRAWL_RIM_SPEED - vAlong) / CRAWL_RIM_SPEED))
+          const wSum = wDriveNormalSum[cWheel[c]]
+          const loadShare = wSum > 1e-6 ? fN / wSum : 1
+          const fDrive = Math.min(wheelMotorBudget * loadShare * slipScale, fCap)
 
-          if (tpLen > cRadius[c] * 0.08) {
-            appliedDrive = true
-            // Ground pushes opposite to tread motion: `-sign(throttle) * normalize(tPlane)`.
-            const signT = throttleCmd > 0 ? -1 : 1
-            const invTp = signT / tpLen
-            const dx = tpx * invTp, dy = tpy * invTp, dz = tpz * invTp
-
-            const vAlong = vtx * dx + vty * dy + vtz * dz
-            const slipScale = Math.max(0, Math.min(1, (CRAWL_RIM_SPEED - vAlong) / CRAWL_RIM_SPEED))
-            const wSum = wNormalSum[cWheel[c]]
-            const loadShare = wSum > 1e-6 ? fN / wSum : 1
-            const fDrive = Math.min(wheelMotorBudget * loadShare * slipScale, fCap)
-
-            // Lateral resistance perpendicular to drive direction prevents skating while climbing.
-            const vpx = vtx - vAlong * dx
-            const vpy = vty - vAlong * dy
-            const vpz = vtz - vAlong * dz
-            const kPerp = (0.45 / dt) * mTang
-            let lfx = -vpx * kPerp
-            let lfy = -vpy * kPerp
-            let lfz = -vpz * kPerp
-            const maxPerp = Math.sqrt(Math.max(0, fCap * fCap - fDrive * fDrive))
-            const perpMag = Math.hypot(lfx, lfy, lfz)
-            if (perpMag > maxPerp && perpMag > 1e-8) {
-              const s = maxPerp / perpMag
-              lfx *= s; lfy *= s; lfz *= s
-            }
-
-            cfx += dx * fDrive + lfx
-            cfy += dy * fDrive + lfy
-            cfz += dz * fDrive + lfz
-            drivenBite += fDrive
+          // Lateral resistance perpendicular to drive direction prevents skating while climbing.
+          const vpx = vtx - vAlong * dx
+          const vpy = vty - vAlong * dy
+          const vpz = vtz - vAlong * dz
+          const kPerp = (0.45 / dt) * mTang
+          let lfx = -vpx * kPerp
+          let lfy = -vpy * kPerp
+          let lfz = -vpz * kPerp
+          const maxPerp = Math.sqrt(Math.max(0, fCap * fCap - fDrive * fDrive))
+          const perpMag = Math.hypot(lfx, lfy, lfz)
+          if (perpMag > maxPerp && perpMag > 1e-8) {
+            const s = maxPerp / perpMag
+            lfx *= s; lfy *= s; lfz *= s
           }
-        }
 
-        if (!appliedDrive) {
+          cfx += dx * fDrive + lfx
+          cfy += dy * fDrive + lfy
+          cfz += dz * fDrive + lfz
+          drivenBite += fDrive
+        } else {
           // Passive static/sliding sidewall friction opposing contact-plane slip.
           const kFric = (0.55 / dt) * mTang
           let ftx = -vtx * kFric
