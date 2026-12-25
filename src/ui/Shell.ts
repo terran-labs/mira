@@ -34,7 +34,7 @@ import { altitudeAboveSea } from './altitude'
 import { speedUnit, speedValue } from './units'
 import type { PerformanceSource } from '../core/performance'
 import { SavedWorldStore, SAVED_WORLDS_KEY, savedName, savedWorldIsNewer, savedWorldPlan, worldIdentity, type SavedWorld } from './galaxy/savedWorlds'
-import { noteNewerWorld } from '../core/newerLink'
+import { forgetNewerWorld, noteNewerWorld } from '../core/newerLink'
 import { SavedMoons } from './galaxy/SavedMoons'
 import type { Game, System } from '../core/Game'
 import type { NetClient } from '../net'
@@ -1909,7 +1909,7 @@ export class Shell implements System {
     this.syncWorldBiome(galaxyId.split('~')[0])
     const timeOfDay = automatic || this.invited ? undefined : (capturedTime ?? this.lobbySolarHour(currentPlanet().id))
     this.unlockAudio()
-    const join = () => { this.begin(); this.onPlay?.({ timeOfDay, automatic }) }
+    const join = () => { this.begin(automatic); this.onPlay?.({ timeOfDay, automatic }) }
     if (descend && this.galaxy?.live && this.menuVisible && !matchMedia('(prefers-reduced-motion: reduce)').matches) { void this.descent(galaxyId, join); return }
     const releaseAudio = this.audio.holdLoadingAudio()
     try {
@@ -1923,8 +1923,11 @@ export class Shell implements System {
     void this.audio.unlock().catch(() => this.toast('Audio is unavailable. You can still play.'))
   }
   /** The session starts: the name is kept and the choices that cannot change in play are fixed. */
-  private begin(): void {
+  private begin(automatic = false): void {
     longFrames.event('Join world')
+    // A world the player chose replaces the link that could not be opened (#1036). One the tab resumed
+    // by itself does not: Reload still takes them to what they asked for.
+    if (!automatic) forgetNewerWorld()
     // Play has begun: from here the cursor request made at the entering gesture (if any) is
     // judged like any other.
     this.enteringByGesture = false

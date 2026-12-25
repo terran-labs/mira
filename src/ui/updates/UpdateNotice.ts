@@ -36,18 +36,16 @@ export class UpdateNotice {
     this.labelEl = this.banner.querySelector<HTMLElement>('.update-banner-label')!
     this.versionEl = this.banner.querySelector<HTMLElement>('.update-banner-version')!
     this.summaryEl = this.banner.querySelector<HTMLElement>('.update-banner-summary')!
-    // A refused link is reloaded at the address it arrived on: the lobby has since cleared the
-    // bar's query, and a reload of the bare address would lose the world the player asked for (#1036).
-    const again = () => {
-      const href = this.refused ? newerLinkHref() : null
-      if (href && href !== location.href) location.assign(href)
-      else reload()
-    }
     const update = () => {
-      // A reload for a refused world goes back to that world. It does not open Updates over it:
-      // the player asked for a world, not for the news.
-      if (!this.version || this.refused) again()
-      else reloadForUpdate(again)
+      // A refused link is reloaded at the address it arrived on: the lobby has since cleared the
+      // bar's query, and a reload of the bare address would lose the world the player asked for
+      // (#1036). That holds whatever the notice says by now: the version that can open the link is
+      // often found only after the refusal, by a later check or by the room server.
+      const href = newerLinkHref()
+      if (href && href !== location.href) location.assign(href)
+      // Updates does not open over a refused world: the player asked for a world, not for the news.
+      else if (!this.version || this.refused) reload()
+      else reloadForUpdate(reload)
     }
     this.reloadEl = this.banner.querySelector<HTMLElement>('.update-reload')!
     this.reloadEl.addEventListener('click', update, { signal })
@@ -77,8 +75,10 @@ export class UpdateNotice {
     // and the same refusal (a link from the beta opened on production, before that version is out).
     const newerWorld = () => {
       try { sessionStorage.removeItem(DISMISSED) } catch { /* Nothing was stored. */ }
-      void liveVersion().then(live => {
+      void liveVersion().then(found => {
         if (signal.aborted) return
+        // This check can fail on a weak connection after another has already found the version.
+        const live = found ?? this.version
         const running = runningVersion()
         const reload = !!live && !pinnedVersion() && (!running || isNewer(live, running))
         this.refused = { version: reload ? live! : '', reload }

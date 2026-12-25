@@ -34,7 +34,7 @@ export function newerLinkHref(): string | null {
   return linkHref
 }
 
-/** Tests start clean. */
+/** The player has chosen another world, so Reload must no longer take them to the refused link. */
 export function forgetNewerWorld(): void {
   seen = false
   linkHref = null
