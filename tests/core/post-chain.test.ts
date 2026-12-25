@@ -12,6 +12,7 @@ import * as P from '../../src/fx/post/params'
 import { drawFrame, type PostChain } from '../../src/core/renderOptions'
 import type { Game } from '../../src/core/Game'
 import type { Terrain } from '../../src/world/Terrain'
+import { liveGrade, liveTone } from '../../src/world/terrain/caves/skyAccessParams'
 import { Underwater } from '../../src/world/water/underwater'
 
 describe('post chain hook', () => {
@@ -235,6 +236,34 @@ describe('covered post graphs', () => {
       params.set(P.postOn.def.id, saved[0])
       params.set(P.postTemporal.def.id, saved[1])
       params.set(P.postAAMode.def.id, saved[2])
+    }
+  })
+
+  it('tells the night minimum which tone curve is on screen, through a drop to Minimal and back (#1156)', () => {
+    const renderer = new THREE.WebGPURenderer({ canvas: { width: 640, height: 360 } as HTMLCanvasElement })
+    Object.assign(renderer, { _nodes: { nodeFrame: new THREE.NodeFrame() }, getContext: () => null })
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
+    let postTier: 'base' | 'off' = 'base'
+    const chain = new LivePostChain({ quality: { get postTier() { return postTier } } }, { sunDirection: new THREE.Vector3(0, 1, 0) })
+    const pipeline = vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
+    const saved = P.postOn.value
+    try {
+      params.set(P.postOn.def.id, true)
+      chain.render(renderer, scene, camera)
+      expect(liveTone.map).toBe(Number(P.postToneMap.value))
+      const graded = { ...liveGrade }
+      postTier = 'off'
+      chain.render(renderer, scene, camera)
+      expect(liveTone.map).toBe(0)
+      expect(liveGrade).toEqual({ gain: 1, lift: 0, contrast: 0 })
+      postTier = 'base'
+      chain.render(renderer, scene, camera)
+      expect(liveTone.map).toBe(Number(P.postToneMap.value))
+      expect(liveGrade).toEqual(graded)
+    } finally {
+      chain.dispose()
+      pipeline.mockRestore()
+      params.set(P.postOn.def.id, saved)
     }
   })
 

@@ -1,4 +1,5 @@
 import { Fn, If, cameraPosition, color, dot, float, floor, fract, hash, max, min, mix, mx_noise_float, select, sin, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
+import { HIGH_ROCK, SIERRA_ROCK } from './rockCover'
 import type { GroundNode } from './material'
 
 /** Two crystal sizes in rock space. Band-limit each independently, so angled
@@ -78,12 +79,12 @@ export function sierraStone(
     const tile = float(inverseTile)
     const map = vec2(p.x, p.z).mul(tile).toVar()
     const seam = vec2(0.5).sub(map.add(0.5).fract().sub(0.5).abs())
-    const inside = smoothstep(0, tile.mul(38), min(seam.x, seam.y))
+    const inside = smoothstep(0, tile.mul(SIERRA_ROCK.seam), min(seam.x, seam.y))
     const slow = float(broad).mul(inside).toVar()
     const flecks = float(mid).mul(inside).toVar()
-    const exposedSlope = granitic ? smoothstep(0.05, 0.17, slope)
-      : smoothstep(0.029, 0.29, float(slope).add(slow.mul(0.07).add(flecks.mul(0.055))
-        .mul(smoothstep(0.018, 0.12, float(slope)))))
+    const exposedSlope = granitic ? smoothstep(SIERRA_ROCK.graniteLo, SIERRA_ROCK.graniteHi, slope)
+      : smoothstep(SIERRA_ROCK.lo, SIERRA_ROCK.hi, float(slope).add(slow.mul(SIERRA_ROCK.broad).add(flecks.mul(SIERRA_ROCK.mid))
+        .mul(smoothstep(SIERRA_ROCK.slopeLo, SIERRA_ROCK.slopeHi, float(slope)))))
     const exposure = exposedSlope.mul(float(backdrop)).toVar()
     If(exposure.greaterThan(0.001), () => {
       if (projected) {
@@ -759,9 +760,9 @@ export function sierraLandColour(
   // and talus. A saved world without zones keeps its band.
   const on = float(zoned ?? 0)
   const top = mix(float(summit), float(zoneTop ?? summit), on)
-  const alpine = smoothstep(top.mul(0.43), top.mul(0.69), y.add(float(broad).mul(36)))
-    .mul(mix(float(1), smoothstep(0.06, 0.16, slope), on))
-  const rock = max(float(stone.w), alpine.mul(0.79)).toVar()
+  const alpine = smoothstep(top.mul(HIGH_ROCK.lo), top.mul(HIGH_ROCK.hi), y.add(float(broad).mul(HIGH_ROCK.wander)))
+    .mul(mix(float(1), smoothstep(HIGH_ROCK.slopeLo, HIGH_ROCK.slopeHi, slope), on))
+  const rock = max(float(stone.w), alpine.mul(SIERRA_ROCK.high)).toVar()
   const talus = smoothstep(0.055, 0.25, slope).mul(float(1).sub(smoothstep(0.30, 0.53, slope)))
     .mul(granitic ? max(float(0.46), hollow.mul(0.68)) : chips)
   const scree = mix(color(0x776f61), dryGranite, granitic ? float(0.48) : float(0.39).add(chips.mul(0.44)))
@@ -769,8 +770,8 @@ export function sierraLandColour(
   // #762 lake lane: turf, not grey scree, on the grassy slopes above the lake bank.
   const hillside = granitic ? sierraTurfedSlope(screeHill, meadow, slope, rock, alpine) : screeHill
   // The glacial basin has a physical water surface at world y=0.
-  const bank = float(1).sub(granitic ? smoothstep(0.08, 2.75, y.add(float(mid).mul(0.53)))
-    : smoothstep(0.25, 2.45, y.add(float(mid).mul(1.9))))
+  const bank = float(1).sub(granitic ? smoothstep(SIERRA_ROCK.bankLo, SIERRA_ROCK.bankHi, y.add(float(mid).mul(SIERRA_ROCK.bankMid)))
+    : smoothstep(SIERRA_ROCK.shoreLo, SIERRA_ROCK.shoreHi, y.add(float(mid).mul(SIERRA_ROCK.shoreMid))))
   const wet = float(1).sub(smoothstep(-0.32, 0.90, y.add(float(mid).mul(granitic ? 0.17 : 0.48))))
   // Pale exposed silt belongs to the narrow capillary band above the lake.
   // Recesses stay damp and the rest of the bank resolves as muted mineral soil.
