@@ -381,6 +381,12 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'arch.farPixels': [512, 512, 512, 512, 512, 512],
   // How the painted far view is painted: through four samples a pixel (6 MB held while painting, then freed).
   'arch.farPaint': [1, 1, 1, 1, 1, 1],
+  // Cave glow worms (issue 1003, src/world/terrain/caves/glowWorms/): the share of a colony's lights
+  // drawn, the share of their silk drawn, and whether still water reflects them.
+  // Counts and visibility only: a change of level builds nothing.
+  'gfx.glowWormShare': [0.25, 0.35, 0.6, 0.8, D, D],
+  'gfx.glowWormSilk': [0, 0, 0.6, D, D, D],
+  'gfx.glowWormMirror': [0, 0, D, D, D, D],
 }
 export const PRESET_IDS: readonly string[] = Object.freeze(Object.keys(PRESET_TABLE))
 /**
@@ -390,6 +396,10 @@ export const PRESET_IDS: readonly string[] = Object.freeze(Object.keys(PRESET_TA
  * and introduces volumetric raymarched clouds at Cinematic and Ultra.
  */
 const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
+  // A phone keeps its glow worms at every level: a thinner sky, reflected in water from Medium
+  // as on a desktop (half the picture is in the water), with less silk.
+  'gfx.glowWormShare': [0.2, 0.3, 0.45, 0.6, 0.8, D],
+  'gfx.glowWormSilk': [0, 0, 0.6, 0.6, 0.8, D],
   // The full arrival cost a phone at High 2.2 ms a frame under 4x CPU throttling; its light on the
   // ground is one added quad, so a phone's arrival no longer stands in an unlit patch (#1029).
   'materialize.detail': [0, 1, 1, 1, 1, 1],

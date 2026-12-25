@@ -4,13 +4,16 @@
  * A page that opens straight into a world generates its ground in the constructor; one that comes
  * from another world rebuilds it, on the main thread or from the worker's heights. The first load
  * once looked for the arch before the cave openings were cut and a rebuild looked after, so two
- * players in one world could have driven at arches in two places. All three ways go through the
+ * players in one world could have driven at arches in two places. The first world is now built behind
+ * the lobby a piece at a time, from a worker's heights or its own (#866). Every way goes through the
  * terrain's own code here, on every public world as it is played.
  */
 import * as THREE from 'three/webgpu'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { params, worldLavaAltitude } from '../../shared/params'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
+import type { Game } from '../../src/core/Game'
+import { emptyInput } from '../../src/core/Input'
 import { createWorld, initPhysics, RAPIER } from '../../src/core/physics'
 import { archWorldSea, archWorldSettings, asPlayed } from '../../src/world/arch/archGround'
 import { archGroundOf, archSite } from '../../src/world/arch/archLayout'
@@ -19,6 +22,7 @@ import { worldArch } from '../../src/world/arch/params'
 import { LOBBY_ORBIT_HIDDEN, PLANETS } from '../../src/world/planetRecipes'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
+import { type BootGround, terrainKey } from '../../src/world/terrain/bootTerrain'
 import { applyRealHoleOpenings, serializeRealHoleState } from '../../src/world/terrain/caves/realHoles'
 import type { TerrainData } from '../../src/world/terrain/generate'
 import { LeadKeeper } from '../../src/world/terrain/leadKeeper'
@@ -32,6 +36,7 @@ import { sharedTerrain } from './sharedTerrain'
 type Ground = Pick<ProceduralTerrain, 'worldArchSite'> & {
   data: TerrainData; prepared: Map<string, unknown>; seed: number; sampler: HeightSampler; trees: Pick<Trees, 'rebuildSteps' | 'syncColliders'>; game: { world: RAPIER.World }
   settleGround(): void; rebuildSteps(token: number): Generator<unknown>
+  buildSteps(boot?: BootGround): Generator<unknown>; generate(): TerrainData; unsubscribe(): void; dispose(): void
   reseatWorldArch(): void; regenerate(): void; offerWorldArch: ProceduralTerrain['offerWorldArch']; readonly worldArchAsOffered: boolean
 }
 
@@ -51,6 +56,11 @@ function ground(seed: number, fresh: () => TerrainData): Ground {
     trees: { *rebuildSteps() {} }, spaceBases: { rebuild() {} }, colliderX: 0, colliderZ: 0, ice: null, iceKey: '', iceTop: -Infinity, restSurface: 0, restGround: 0,
     bodies: { sea: { kind: 'sea', liquid: 'water', frozen: false }, inland: { kind: 'inland', liquid: 'water', frozen: false } },
   }) as Ground
+}
+
+/** The first world as the lobby builds it, before its first piece. */
+function firstWorld(game: object, seed: number, fresh: () => TerrainData): Ground {
+  return Object.assign(new ProceduralTerrain(game as Game, seed, undefined, true) as unknown as Ground, { generate: fresh })
 }
 
 describe('world arch ground (#993)', () => {
@@ -80,6 +90,17 @@ describe('world arch ground (#993)', () => {
     page.rebuildSteps(0).next()
     expect(page.prepared.size).toBe(0)
     expect(page.worldArchSite()).toEqual(first)
+
+    // So does the first world behind the lobby, from the worker asked at the start of the page or without one.
+    const boot = fresh(), cut = applyRealHoleOpenings(boot)
+    const asked: BootGround = { key: terrainKey(seed, settings), worker: undefined, result: { data: boot, seam: 0, ms: 1, ...(cut ? { realHoles: serializeRealHoleState(cut) } : {}) } }
+    for (const from of [asked, undefined]) {
+      const lobby = firstWorld({ time: 0 }, seed, fresh)
+      lobby.buildSteps(from).next()
+      lobby.unsubscribe()
+      expect(lobby.data === boot, 'the worker\'s ground is the one taken').toBe(from === asked)
+      expect(lobby.worldArchSite()).toEqual(first)
+    }
 
     // And takes the place the far view's worker found, which is that same one: the far view's own
     // steps to it, by the settings and the sea that world's recipe names.
@@ -205,4 +226,39 @@ describe('world arch ground (#993)', () => {
     // The world is built again only for an arch that moves.
     expect(rebuilds).toBe(JSON.stringify(before) === JSON.stringify(later.worldArchSite()) ? 0 : 1)
   }, 60_000)
+
+  /**
+   * The first world goes up a piece at a time behind a lobby in use, and nothing hears the sea move until it
+   * stands. A sea raised meanwhile left the arch where a player who joins later does not find it. The one test
+   * here that builds a whole world: the fault lies between the first piece and the last.
+   */
+  it('ice: the sea is raised while the first world goes up, and the arch is looked at once more when it stands', async () => {
+    const seed = canonicalSeed('ice')
+    applyPlanet('ice', seed, { source: 'preset', fresh: true })
+    params.set('world.spaceBases', 0, 'preset')
+    params.set(worldArch.def.id, true, 'preset')
+    snapSeaLevel()
+    const fresh = () => structuredClone(sharedTerrain(seed, currentTerrainSettings(), { sealed: true }))
+    const page = firstWorld({
+      scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(60, 1, 0.1, 20000), world: createWorld(9.81), canvas: {}, input: { state: emptyInput() },
+      renderer: { toneMappingExposure: 1, backend: {} }, time: 0, tick: 0, coveredIdle: false, worldDrawDue: () => false,
+      add: (system: unknown) => system, remove: (system: { dispose?(): void }) => system.dispose?.(),
+    }, seed, fresh)
+    let rebuilds = 0
+    page.regenerate = () => { rebuilds++ }
+    const pieces = page.buildSteps()
+    pieces.next()
+    const before = page.worldArchSite()
+
+    params.set(worldLavaAltitude.def.id, 15, 'preset')
+    snapSeaLevel()
+    while (!pieces.next().done) { /* The rest of the world. */ }
+    await Promise.resolve()
+
+    const later = ground(seed, fresh)
+    later.settleGround()
+    expect(later.worldArchSite()).not.toEqual(before)
+    expect(rebuilds).toBe(1)
+    page.dispose()
+  }, 120_000)
 })

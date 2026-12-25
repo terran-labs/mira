@@ -63,7 +63,7 @@ describe('a staged terrain rebuild', () => {
   function page(over: object) {
     const settings = currentTerrainSettings(), fresh = () => structuredClone(sharedTerrain(7, settings, { sealed: true }))
     const quiet = new Proxy({}, { get: () => () => {} }), data = fresh(), noStone: TerrainStaticObstacle[] = []
-    const names = ['look', 'volcanics', 'monument', 'spaceBases', 'spawnPad', 'benthic', 'seabed', 'sunken', 'caves', 'arches', 'caverns', 'rtin',
+    const names = ['look', 'volcanics', 'monument', 'spaceBases', 'spawnPad', 'benthic', 'seabed', 'sunken', 'caves', 'arches', 'caverns', 'glowWorms', 'rtin',
       'cascadeFerns', 'tropicFlora', 'grottos', 'mireFlora', 'biomeFlora', 'marsRocks', 'outcroppings', 'lakeFloor', 'glacialFlora', 'marsPebbles', 'cover']
     return Object.assign(Object.create(ProceduralTerrain.prototype), {
       ...Object.fromEntries(names.map(name => [name, quiet])),

@@ -1,22 +1,29 @@
 /**
  * World arch (#993): `?arch=1`. What must stay true: a link that opens its own world has the arch in
- * the first ground built, a shared world and somebody else's room are left exactly as they are, the
+ * the first ground built, also when somebody asks to enter before that ground is there, a shared world
+ * and somebody else's room are left exactly as they are, the
  * console says when the link did nothing, and the cover of an entry lifts on a whole picture in the
  * ring, or lifts all the same when that picture does not come.
  */
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PerspectiveCamera, Vector3, WebGPUCoordinateSystem, type WebGPURenderer } from 'three/webgpu'
 import { params, worldSeed } from '../../shared/params'
 import { PROTOCOL_VERSION, type ServerMessage } from '../../shared/protocol'
 import { type Peer, Room } from '../../server/room'
-import { joinRoom } from '../../src/core/publicWorlds'
-import { roomFromQuery } from '../../src/core/roomAddress'
+import type { Game } from '../../src/core/Game'
+import { EntryWorld } from '../../src/core/entryWorld'
+import { FirstVisit } from '../../src/core/firstVisit'
+import { canonicalNameSeed, canonicalSeed, joinRoom } from '../../src/core/publicWorlds'
+import { DEFAULT_ROOM, isDefaultRoom, roomFromQuery } from '../../src/core/roomAddress'
+import { applyStartWorld } from '../../src/core/startWorld'
 import { applyRoomWorld } from '../../src/net/params'
 import { ArchLink } from '../../src/world/arch/archLink'
 import { archFacePose, FAR_VIEW_LIVE, type PortalPose } from '../../src/world/arch/contract'
 import { FarView } from '../../src/world/arch/FarView'
 import { worldArch } from '../../src/world/arch/params'
 import { WorldArch } from '../../src/world/arch/WorldArch'
+import { applyPlanet, currentPlanet } from '../../src/world/planets'
+import { FirstWorld } from '../../src/world/terrain/firstWorld'
 
 /** One client's connection, keeping what the room says to it. */
 class FakePeer implements Peer {
@@ -134,6 +141,88 @@ describe('a link that asks for the world arch', () => {
     off()
     expect(changed).toEqual([])
     expect(said).toEqual([])
+  })
+})
+
+/**
+ * The first world goes up while the lobby is in use, and a tap before it stands makes it the world that tap
+ * is for (#866). The link has to say then what it says at the entry: said late, the world is built once
+ * without the arch and once with it, and the player waits for both.
+ */
+describe('somebody who asks to enter before the first world stands', () => {
+  const reset = () => { for (const p of params.all()) params.set(p.def.id, p.def.default) }
+  beforeEach(reset)
+  afterEach(reset)
+
+  /** The lobby as main.ts wires it. */
+  function lobby(address: string) {
+    const query = new URLSearchParams(address), asked = roomFromQuery(query)
+    const { source, freshAlpineSelection } = applyStartWorld(query, null, () => 4242)
+    const link = new ArchLink(query.get('arch') === '1', () => {})
+    link.start(query, currentPlanet().id, false)
+    const firstVisit = source === 'fresh' && isDefaultRoom(asked) ? new FirstVisit() : undefined
+    const first = new FirstWorld(), shell = { room: isDefaultRoom(asked) ? DEFAULT_ROOM : asked, enteringSavedWorld: false }
+    const entry = new EntryWorld({ query, saved: false, freshAlpineSelection, shell, firstVisit })
+    const own = () => entry.settle(entry.room().asked).target.recipe === null
+    return {
+      room(name: string) { shell.room = name; entry.firstVisit?.nameRoom(name) },
+      tap(card: () => void = () => {}) { first.choose(() => { card(); link.choose(own()) }) },
+      /** What the world is built with, once for every time it is built. */
+      async build() {
+        const built: boolean[] = []
+        await first.build({} as Game, function* () { built.push(worldArch.value as boolean) })
+        return built
+      },
+      enter(card: () => void = () => {}) { card(); link.join(own()) },
+    }
+  }
+  const ice = () => { applyPlanet('ice', canonicalSeed('ice'), { nameSeed: canonicalNameSeed('ice') }) }
+
+  it.each<[string, string, string | null, (() => void) | undefined, boolean]>([
+    ['a room named in the lobby', 'arch=1', 'our-own', undefined, true],
+    ['a link to a room', 'room=our-own&arch=1', null, undefined, true],
+    ['a link with a seed', `seed=${SEED}&arch=1`, null, undefined, true],
+    ['a link with a seed, and then a planet picked', `seed=${SEED}&arch=1`, null, ice, false],
+    ['a planet\'s shared world', 'arch=1', null, undefined, false],
+    ['a room named in the lobby, with no such link', '', 'our-own', undefined, false],
+  ])('%s: the world is built once, as it is entered', async (_name, address, room, card, arch) => {
+    const page = lobby(address)
+    if (room) page.room(room)
+    page.tap(card)
+    expect(await page.build()).toEqual([arch])
+    const changed: string[] = [], stop = params.onChange(id => { changed.push(id) })
+    page.enter(card)
+    stop()
+    expect(changed).not.toContain(worldArch.def.id)
+    expect(worldArch.value).toBe(arch)
+  })
+
+  it('has the arch again after a planet picked and thought better of', async () => {
+    const page = lobby(`seed=${SEED}&arch=1`)
+    page.tap(ice)
+    page.tap()
+    expect(await page.build()).toEqual([true])
+    page.enter()
+    expect(worldArch.value).toBe(true)
+  })
+
+  it('does not raise it again over a hand that turned it off', async () => {
+    const page = lobby(`seed=${SEED}&arch=1`)
+    params.set(worldArch.def.id, false)
+    page.tap()
+    expect(await page.build()).toEqual([false])
+    page.enter()
+    expect(worldArch.value).toBe(false)
+  })
+
+  it.each([['named after all', `seed=${SEED}&arch=1`, null, 'our-own', true], ['cleared again', 'arch=1', 'our-own', '', false]])('goes by the entry when the room is %s', async (_name, address, before, after, arch) => {
+    const page = lobby(address as string)
+    if (before) page.room(before as string)
+    page.tap(before ? undefined : ice)
+    await page.build()
+    page.room(after as string)
+    page.enter()
+    expect(worldArch.value).toBe(arch)
   })
 })
 

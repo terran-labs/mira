@@ -92,12 +92,16 @@ export const SCENES = {
   // toggles (bots, audio) and read across-load figures as approximate.
   'alpine-bots': { planet: 'alpine', seed: 4, motion: 'drive', bots: 4, live: true, heading: 0, timeOfDay: 16.5, note: 'Alpine seed 4, the drive scene with four live bots driving themselves (not deterministic).' },
   // A scene may name a shared world (`world`, in place of planet and seed) and a place to park
-  // (`place`: x and z in metres) in place of the first pad. #1044: the redwood crowns' cards
+  // (`place`: x and z in metres, and y where the ground is not what to stand on, as in a cave) in place of the first pad. #1044: the redwood crowns' cards
   // cover about twice the screen they did, so this one fills a phone's screen with the grove.
   'alpine-grove': { planet: 'alpine', seed: 894493, world: 'alpine.894493~terrain.alpineRevision=2', place: [457.5, -309.75], motion: 'parked', bots: 0, heading: 0, timeOfDay: 10.5, note: 'Alpine 894493, parked beside the hollow stump inside a redwood grove, looking up the trunks: the cost of crowns and ferns filling the screen.' },
   // The yardstick for the grove: the same world's densest fir and hemlock wood as v26.12.2408 plants it,
   // found from the planted trees (46 within 80 m ahead). Read it on a build from before #1044.
   'alpine-firwood': { planet: 'alpine', seed: 894493, world: 'alpine.894493~terrain.alpineRevision=2', place: [-540, -100], motion: 'parked', bots: 0, heading: Math.PI, timeOfDay: 10.5, note: 'Alpine 894493, parked in the densest fir and hemlock wood, trees across the frame: what a forest already costs.' },
+  // Cave glow worms (#1003), from the spots a chase camera sees the most of them: a dry chamber with 3,671
+  // lights, and a flooded sea cave with 1,174 and their reflections. Toggle glowWorms and glowSilk.
+  'glow-worm-chamber': { planet: 'alpine', seed: 4, place: [738.6, 652.7, 60.7], motion: 'parked', bots: 0, heading: 1.963, timeOfDay: 23.7, note: 'Alpine seed 4, parked under the largest glow worm colony, no water.' },
+  'glow-worm-sea-cave': { planet: 'archipelago', seed: 8526, vehicle: 'hovercraft', place: [455.7, 750.6, 1], motion: 'parked', bots: 0, heading: 5.105, timeOfDay: 23.7, note: 'Archipelago seed 8526, afloat in a sea cave under glow worms and over their reflections.' },
   'archipelago-drive': { planet: 'archipelago', seed: 1, motion: 'drive', bots: 0, heading: 0, timeOfDay: 16.5, note: 'Archipelago seed 1: the drive scene over a water-heavy planet.' },
   'volcanic-drive': { planet: 'volcanic', seed: 1, motion: 'drive', bots: 0, heading: 0, timeOfDay: 16.5, note: 'Volcanic seed 1: lava, glow and particles.' },
 }
@@ -134,11 +138,12 @@ export const FEATURES = {
   fogBanks: param('gfx.fogBanks', 0), headlightCones: param('light.headlightCones', 0), groundPools: param('light.groundPools', 0), skyReflection: param('light.skyReflection', 0),
   waterDetail: param('water.detail', false), waterRipples: param('water.ripples', false), caustics: param('water.caustics', 0), seabedLife: param('water.seabedLife', 0),
   terrainDetailNormal: param('terrain.detailNormal', 0), groundCover: param('cover.density', 0), vehicleShading: param('gfx.vehicleShading', 0), tyreMarks: param('gfx.tyreMarks.strength', 0),
+  glowWorms: param('caves.glowWorms', false), glowSilk: param('gfx.glowWormSilk', 0),
   // Promotions: a higher level's setting turned on at this level. Here "off" is the promoted state.
   '+temporal': param('post.temporal', true), '+shadows2': param('gfx.shadowQuality', 2), '+shading3': param('gfx.vehicleShading', 3),
   '+ao': promote('post.ao'), '+contact': promote('post.contact'), '+groundPools': promote('light.groundPools'), '+bloom': promote('post.bloom'),
   '+heat': promote('post.heat'), '+clouds': promote('post.clouds'), '+flare': promote('post.flare'), '+motionBlur': promote('post.motionBlur'),
-  '+cover0.8': param('cover.density', 0.8), '+seabed0.75': param('water.seabedLife', 0.75),
+  '+glowSilk0.4': param('gfx.glowWormSilk', 0.4), '+cover0.8': param('cover.density', 0.8), '+seabed0.75': param('water.seabedLife', 0.75),
   // Modern AA, TAAU, sharpening, and volumetric cloud presets (within-load paired A/B toggles).
   '+msaa': multi([['post.taauPreset', false], ['post.aaMode', 0], ['post.taauScale', 1], ['post.sharpen', 0], ['post.cloudScale', 0.5], ['post.cloudSteps', 24]]),
   '+taau100': multi([['post.aaMode', 3], ['post.taauScale', 1], ['post.sharpen', 0]]),
@@ -592,7 +597,7 @@ export function sceneURL(arm, scene, round, now = Date.now()) {
   const set = (k, v) => { if (!u.searchParams.has(k)) u.searchParams.set(k, String(v)) }
   if (scene.world) set('world', scene.world)
   else { set('planet', scene.planet); set('seed', scene.seed) }
-  set('autoplay', '1'); set('vehicle', 'buggy'); set('daydream', '0')
+  set('autoplay', '1'); set('vehicle', scene.vehicle ?? 'buggy'); set('daydream', '0')
   u.searchParams.set('room', `bench-${arm.name}-${round}-${now.toString(36)}`)
   return u.href
 }
@@ -761,7 +766,7 @@ async function rigBlock(scene) {
   const { settle, steps, weave, period } = scene.steps
   const pad = S.terrain.spawnPoint(0).position.clone()
   if (scene.place) pad.set(scene.place[0], 0, scene.place[1])
-  S.player.teleport(pad.clone().setY(S.terrain.heightAt(pad.x, pad.z) + 1), scene.heading)
+  S.player.teleport(pad.clone().setY(scene.place?.[2] ?? S.terrain.heightAt(pad.x, pad.z) + 1), scene.heading)
   d.plan = scene.motion === 'drive'
     ? k => k < settle ? [0, 0] : [weave * Math.sin(2 * Math.PI * (k - settle) / period), 1]
     : () => [0, 0]

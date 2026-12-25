@@ -20,6 +20,8 @@ import { worldArch } from './params'
 export class ArchLink {
   /** This link turned the setting on. */
   private raised = false
+  /** What an early tap set, until the entry itself: a guess, and nobody's choice. */
+  private guess: boolean | null = null
 
   constructor(private asked: boolean, private readonly say: (line: string) => void = line => console.info(line)) {}
 
@@ -32,17 +34,30 @@ export class ArchLink {
     if (joinRoom(room, recipe).recipe === null || (isDefaultRoom(room) && namesItsOwnWorld(query, worldSeed.value))) this.raise()
   }
 
+  /**
+   * Somebody asked to enter while the first world is still going up, and that world is now made the one
+   * they asked for (firstWorld.ts). The arch is set as `join` will set it at the entry, or the world would
+   * be built once without it and once with it. Asked again for every tap, each time from the settings the
+   * page opened with, so it decides nothing for good.
+   */
+  choose(own: boolean): void {
+    this.guess = null
+    if (!this.asked || own === this.raised || worldArch.value === own) return
+    this.guess = own
+    params.set(worldArch.def.id, own, 'preset')
+  }
+
   /** The room to join is settled, and its hello not sent. `own`: it is not a planet's shared world. */
   join(own: boolean): void {
     if (!this.asked) return
     if (own) {
-      if (!this.raised) this.raise()
+      if (!this.raised || this.guess === false) this.raise()
       // Turned off by hand in the lobby.
       else if (!worldArch.value) this.asked = false
       return
     }
     // The player chose a shared world in the lobby after all. It must not be opened with an arch for everyone.
-    if (this.raised && worldArch.value) params.set(worldArch.def.id, false, 'preset')
+    if ((this.raised || this.guess) && worldArch.value) params.set(worldArch.def.id, false, 'preset')
     this.nothing('a planet\'s shared world is the same for everyone. Add a seed or a room name to the link to open one of your own.')
   }
 
