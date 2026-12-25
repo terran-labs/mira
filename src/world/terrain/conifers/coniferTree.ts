@@ -531,7 +531,8 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel, deep = true
       const t = (i + lerp(0.4, 1, random())) / 5
       const from = t < 0.5 ? add(root, sub(elbow, root), t * 2) : add(elbow, sub(tip, elbow), t * 2 - 1)
       const azimuth = b.azimuth + (random() - 0.5) * 0.9
-      const size = lerp(0.72, 1.24, random()) * lerp(1, 0.64, smooth(0.74, 1, b.t))
+      // Taller shoots at the leader align the 80 pixel bake with the bark repeat, striping the trunk.
+      const size = lerp(0.72, 1.24, random()) * lerp(1, 0.243, smooth(0.77, 1, b.t))
       for (const hand of [-1, 1]) {
         const angle = azimuth + hand * lerp(0.25, 1.55, random())
         const dir = norm(v3(Math.cos(angle), lerp(-0.25, 1.15, random()) + b.t * 0.55, Math.sin(angle)))
