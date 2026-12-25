@@ -9,6 +9,8 @@ import { color, joint, mix, randomStream, smooth, type Coat, type Paint } from '
 import { strokePhase, swimArm, swimBody, swimSpine, swimWave, type Fin } from '../swimBody'
 import { blinkWeight, contour, eye, latitude, skin } from './tropicWhaleSkin'
 import { whaleFace } from './tropicWhaleFace'
+import { whaleLight, type WhaleAge } from './tropicWhaleLight'
+import { liquidDaylight } from '../../../water/daylight'
 
 const ADULT = 28, CROWN = 9.83
 // Spread the bend over a long nape. The first link and the skull stay
@@ -96,10 +98,10 @@ function headSurface(profile: Parameters<typeof swimBody>[2]) {
   }
 }
 
-export function buildTropicWhale(ctx: Coat, seed = 1089) {
+export function buildTropicWhale(ctx: Coat, seed = 1089, age: WhaleAge = 'adult') {
   const root = new THREE.Group()
   root.name = 'Tropic whale'
-  const length = tropicWhaleLength.value
+  const length = tropicWhaleLength.value * (age === 'calf' ? .25 : 1)
   root.scale.setScalar(length / ADULT)
   const random = randomStream(seed)
   const brow = (random() - .5) * .42
@@ -147,10 +149,12 @@ export function buildTropicWhale(ctx: Coat, seed = 1089) {
 
   const forehead = profile.find(row => row[0] === CROWN)!
   const look = whaleFace(ctx, root, body.spine[0], body.stations[0], forehead, offset, blink)
+  const light = whaleLight(ctx.palette.fur, seed, age)
 
   return {
     root, length,
-    pose(seconds: number, visitor?: THREE.Vector3, rise = 0) {
+    pose(seconds: number, visitor?: THREE.Vector3, rise = 0, daylight = liquidDaylight.value) {
+      light(seconds, daylight)
       const up = smooth(rise, 0, 1)
       const beat = strokePhase(seconds, 1 / 7.2, offset)
       const cycle = strokePhase(seconds, 1 / 21.6, offset)

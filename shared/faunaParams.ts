@@ -115,3 +115,9 @@ export const goatsDrawn = defineParam<number>({
 export const tropicWhaleLength = defineParam<number>({
   ...W, id: 'water.tropicWhaleLength', label: 'Tropic whale adult length (m)', default: 28, min: 16, max: 44, step: 0.5,
 })
+export const tropicWhaleGlow = defineParam<number>({
+  ...C, id: 'water.tropicWhaleGlow', label: 'Tropic whale night light', default: 1, min: 0, max: 3, step: 0.05,
+})
+export const tropicWhaleGlowBreath = defineParam<number>({
+  ...C, id: 'water.tropicWhaleGlowBreath', label: 'Tropic whale light pulse depth', default: 0.3, min: 0, max: 0.6, step: 0.05,
+})
