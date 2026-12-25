@@ -4,6 +4,7 @@ import { params } from '../../shared/params'
 import { wrapDelta } from '../../shared/wrap'
 import type { Game } from '../../src/core/Game'
 import { qualityProfile } from '../../src/core/quality'
+import { Arrival } from '../../src/world/creatures/arrival'
 import { DRYLANDS_CAST } from '../../src/world/creatures/drylandFauna'
 import { CYCLE, drylandPose, newFrame, SAND, TOWN, type Moment } from '../../src/world/creatures/drylandFauna/pose'
 import { planDrylands } from '../../src/world/creatures/drylandFauna/plan'
@@ -79,7 +80,9 @@ for (const biome of ['desert','badlands']) describe.each([373048,1,4242,90210])(
     const data = sharedTerrain(seed,settingsForRecipe(recipe))
     const sampler = new HeightSampler(data)
     const ground = (x: number,z: number) => sampler.heightAt(x,z)
-    const plan = () => planDrylands({ data,sampler },0)
+    // As the game asks. Without a first view they may live round one pad only, and a base beside that pad leaves them no room.
+    const arrival = () => new Arrival(data,sampler)
+    const plan = () => planDrylands({ data,sampler,arrival: arrival() },0)
 
     it('keeps a whole round continuous on dry ground outside the road, pad and base grades', () => {
       const site = plan()!, again = plan()!
@@ -131,7 +134,7 @@ for (const biome of ['desert','badlands']) describe.each([373048,1,4242,90210])(
         camera.position.set(profile*123,profile*4,profile*84)
         const systems = new Set<{ precompileMeshes(): Iterable<T.Mesh> }>()
         const game = { scene, camera, isPaused: false, add: systems.add.bind(systems), remove: systems.delete.bind(systems) }
-        const handle = DRYLANDS_CAST.create({ data,sampler,game: game as unknown as Game,liquidHeightAt: () => 0 })
+        const handle = DRYLANDS_CAST.create({ data,sampler,arrival: arrival(),game: game as unknown as Game,liquidHeightAt: () => 0 })
         function bones() {
           const matrices: number[] = []
           for (const a of handle.animals) a.root.traverse(o => {

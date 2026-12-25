@@ -8,6 +8,7 @@ import { COVER_LEVELS, GroundCover, MergedCover } from '../../src/world/terrain/
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { defaultTerrainSettings } from '../../src/world/terrain/settings'
+import { openPad } from './openPad'
 
 interface BatchView { shown: boolean; drawn: number; room: number; originArr: Float32Array; paramArr: Float32Array; tintArr: Float32Array; groundArr: Float32Array; mesh: THREE.Mesh }
 interface LayerView { kind: string; allBatches: BatchView[]; visible: boolean }
@@ -17,7 +18,7 @@ const settings = defaultTerrainSettings()
 settings.look = 1
 const data = generateTerrain(7, settings)
 const sampler = new HeightSampler(data)
-const pad = data.layout.spawns[0]
+const pad = openPad(data)
 
 function coverAt(merge: boolean) {
   const camera = new THREE.PerspectiveCamera()
