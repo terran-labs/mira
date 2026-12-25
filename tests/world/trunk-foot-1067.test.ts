@@ -15,7 +15,7 @@ import { coniferMaterial, trunkFoot } from '../../src/world/terrain/conifers/con
 import { SPECIES } from '../../src/world/terrain/forest'
 import { ConiferForest, CONIFER_VARIANTS } from '../../src/world/terrain/conifers/coniferForest'
 import { createTerrainMaterial, type FootLayers, type TerrainMaterial } from '../../src/world/terrain/material'
-import { createGlacialFloraMaterial } from '../../src/world/terrain/glacialFlora/glacialMaterial'
+import { createGlacialFloraMaterial, glacialFoot } from '../../src/world/terrain/glacialFlora/glacialMaterial'
 import { glacialAtlasLevels } from '../../src/world/terrain/glacialFlora/glacialAtlasPaint'
 import { buildGlacialVariants } from '../../src/world/terrain/glacialFlora/glacialSpecies'
 import { surface as mireSurface } from '../../src/world/terrain/mireFlora/surface'
@@ -105,8 +105,11 @@ describe('trunks rooted in the ground (#1067)', () => {
     for (const [geometry, ring] of [[tree.hero, 36], [tree.mid, 16]] as const) {
       const at = geometry.getAttribute('position')
       for (let i = 0; i < ring; i++) {
-        expect(at.getY(ring + i)).toBeLessThan(0.35)
-        expect((0.35 - at.getY(i)) / Math.hypot(at.getX(i), at.getZ(i))).toBeGreaterThan(Math.tan(Math.PI / 6))
+        // The flare runs into ground that falls away from it by 25 degrees, and its end is hidden on the steepest an
+        // ice tree stands on (glacialPlacement.ts: the ground's normal is 0.72 upright or more).
+        const [toe, end] = [ring + i, i].map((j) => (0.35 - at.getY(j)) / Math.hypot(at.getX(j), at.getZ(j)))
+        expect(toe).toBeGreaterThan(Math.tan((25 * Math.PI) / 180))
+        expect(end).toBeGreaterThan(Math.tan(Math.acos(0.72)))
       }
     }
   })
@@ -184,7 +187,7 @@ describe('trunks rooted in the ground (#1067)', () => {
     mire: { make: () => mireSurface(atlas()).material, glows: true },
     glacial: { make: () => {
       const { material } = createGlacialFloraMaterial(atlas())
-      rootInGround(material, { layers: layerSets.glacial, wood: float(1).sub(attribute('tissue', 'vec4').z.max(0)) })
+      rootInGround(material, glacialFoot())
       return material
     }, glows: true },
     'star bloom': { make: () => bloomSurface(atlas()).material, instanced: { bloomPose: 4 }, glows: true },

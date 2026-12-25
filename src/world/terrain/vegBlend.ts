@@ -912,6 +912,8 @@ export interface FootOptions {
    * in the shape's own frame). Wood further out is a bough passing over the ground and keeps its bark.
    */
   trunk?: N
+  /** For plants of several kinds in one material: true at a vertex whose kind takes its foot from the ground. The others keep their own colour and light down to the root. */
+  takes?: N
 }
 
 /**
@@ -952,9 +954,9 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
   const from = footGround
   const m = material as N
   if (!from || m.rootedIn) return
-  const { layers, reach = 1, wood, trunk } = options
+  const { layers, reach = 1, wood, trunk, takes } = options
   // An own property, so two materials that differ only here never share a compiled shader.
-  m.rootedIn = `${Object.keys(layers).sort().join('+')}:${reach}:${trunk ? 'trunk' : ''}`
+  m.rootedIn = `${Object.keys(layers).sort().join('+')}:${reach}:${trunk ? 'trunk' : ''}:${takes ? 'some' : ''}`
   /** The ground's colour, and 1 where a vertex found it (0 elsewhere), the colour weighted by it. */
   const seen: N = varyingProperty('vec4', 'vFootGround')
   /** How far up the climb a point is: 0 on the ground, 1 where the bark is whole. A `BarkMaterial` has room for it. */
@@ -973,7 +975,8 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
     // Up the crown the shape's own height will do: it only says the bark there is far above the ground.
     up.assign(positionGeometry.y.max(climb.mul(2)).div(climb))
     // A crown's vertices stop here: nothing far up the shape can touch the ground.
-    If(footU.x.greaterThan(0.5).and(positionGeometry.y.lessThan(footU.y.mul(4).add(1.5))), () => {
+    const near = footU.x.greaterThan(0.5).and(positionGeometry.y.lessThan(footU.y.mul(4).add(1.5)))
+    If(takes ? near.and(takes) : near, () => {
       const ground = from.reader.read(at.xz)
       // With no atlas to read, the ground is taken to pass through the plant's own foot.
       const floor = mix(at.y.sub(positionGeometry.y), ground.height, from.reader.on).toVar()

@@ -1,5 +1,4 @@
 import * as THREE from 'three/webgpu'
-import { attribute, float } from 'three/tsl'
 import { glacialGroves } from '../../../../shared/previewParams'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import type { System } from '../../../core/Game'
@@ -21,7 +20,7 @@ import { glacialGroundColour, type RGB } from '../glacialGround'
 import type { HeightSampler } from '../sampler'
 import { rootInGround, usePlantIrradiance } from '../vegBlend'
 import { createGlacialFloraAtlas, type GlacialAtlasResult } from './glacialAtlas'
-import { applyGlacialLight, createGlacialFloraMaterial } from './glacialMaterial'
+import { applyGlacialLight, createGlacialFloraMaterial, glacialFoot } from './glacialMaterial'
 import { isGlacialWorld, planGlacialFlora, type PlacedGlacialPlant } from './glacialPlacement'
 import { BRISTLECONE_TRUNK } from './plantFootprints'
 import { species, buildGlacialVariants, type BuiltGlacialVariant } from './glacialSpecies'
@@ -341,7 +340,7 @@ export class GlacialFlora implements System {
       const mat = this.skin.material
       if (resolvedQualityProfile() === 'mobile') mat.userData.leanFog = 'fx'
       usePlantIrradiance(mat)
-      rootInGround(mat, { layers: { glacial: true }, wood: float(1).sub(attribute('tissue', 'vec4').z.max(0)) })
+      rootInGround(mat, glacialFoot())
       Object.assign(mat, { stationaryPositionHistory: stationaryHistory() })
       applyCurve(mat, 'instance')
     }

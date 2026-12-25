@@ -21,7 +21,8 @@ import {
 } from 'three/tsl'
 import { defineParam } from '../../../../shared/params'
 import { NightBarkLighting, barkGroundShare } from '../barkGround'
-import { CLUSTERS, CORE_BASE, CORE_SPAN } from './glacialSpecies'
+import type { FootOptions } from '../vegBlend'
+import { CLUSTERS, CORE_BASE, CORE_SPAN, species } from './glacialSpecies'
 
 /*
  * A Glacial plant's light (#1056). The owner, 24 December 2026, over the glacier at night: "There
@@ -341,6 +342,17 @@ export function createGlacialFloraMaterial(atlas: T.Texture) {
   material.setupLightingModel = () => new NightBarkLighting(mix(float(CROWN_SHADE), float(1), s.bark).mul(dusk).mul(close), s.bark, look.ribs)
   return { material, seconds, dusk, tune }
 }
+
+/**
+ * How these plants take the shared foot (vegBlend.ts, `rootInGround`): the flowers do. The ice tree and the chimes have
+ * their ground's tone in their bark already (`glacialGroundBlend`), and with the foot's colour on top each stood on a
+ * stripe by day and in a pale band at night.
+ */
+export const glacialFoot = (): FootOptions => ({
+  layers: { glacial: true },
+  wood: float(1).sub(attribute('tissue', 'vec4').z.max(0)),
+  takes: attribute('pigment', 'vec4').w.floor().equal(species.indexOf('sunrose')),
+})
 
 /** Set the material's light uniforms from the registry. Cheap enough to call every frame. */
 export function applyGlacialLight(skin: Pick<ReturnType<typeof createGlacialFloraMaterial>, 'tune'>): void {
