@@ -7,11 +7,12 @@ import { afterAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { roomSeconds } from '../../src/core/clock'
 import { LINK_POSE_CLEAR, LINK_POSE_FAR, LINK_POSE_HULL } from '../../src/core/linkCamera'
-import { MEET, MEET_ANIMALS, MEET_LATER, MEET_LENS, MEET_SMALL, MEET_STAY, meetFind, memberOf, meetReply, meetThrough, planWhereabouts, type MeetGround } from '../../src/world/creatures/meet'
+import { CROWD_LENS, MEET, MEET_ANIMALS, MEET_LATER, MEET_LENS, MEET_SMALL, MEET_STAY, meetFind, memberOf, meetReply, meetThrough, planWhereabouts, type MeetGround } from '../../src/world/creatures/meet'
 import { createCast } from '../../src/world/creatures/cast'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { lobbyOrbitPlanets } from '../../src/world/planetRecipes'
 import { applyPlanet } from '../../src/world/planets'
+import type { MeetPose } from '../../src/world/Terrain'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { sunWhere } from '../../src/world/sky/sunWhere'
@@ -256,6 +257,28 @@ describe('a link to an animal', () => {
       } finally { fauna?.dispose() }
     }
   }, 120_000)
+
+  // A link is shared. The second to open it had the first one's vehicle, and the beam it arrives in, before the lens (25 December 2026).
+  it('gives the second and the third to open a link a place and a picture clear of the others, on phones and desktops', () => {
+    for (const walks of [false, true]) for (const [first, second, third] of [[1.6, 390 / 844, 1.6], [390 / 844, 1.6, 390 / 844], [1.6, 1.6, 1.6], [390 / 844, 390 / 844, 390 / 844]]) {
+      const ask = (t: number) => ({ ...hare, tall: 1.8, keep: 8, x: walks ? .95 * (t - T) : 0 }), cars: { x: number; y: number; z: number }[] = [], theirs: { pose: MeetPose; aspect: number }[] = []
+      for (const [i, aspect] of [first, second, third].entries()) {
+        const start = meetReply('yeti', ask, T, FLAT, aspect, cars), pose = start?.position && start.pose, say = `${walks ? 'walking' : 'standing'}, ${[first, second, third].map(a => a.toFixed(1)).join(' ')}, visitor ${i + 1}`
+        expect(pose, `${say}: no lens`).toBeDefined()
+        const { x, y, z } = start!.position!, shows = (lens: MeetPose, at: { x: number; y: number; z: number }, shape: number) => { const s = meetThrough(lens, at.x, at.y + 1, at.z, shape); return s.ahead > .1 && s.at > 0 && s.at < 1 }
+        for (const car of cars) {
+          expect(Math.hypot(car.x - x, car.z - z), `${say}: put at another's vehicle`).toBeGreaterThanOrEqual(7)
+          expect(Math.hypot(car.x - pose!.x, car.z - pose!.z), `${say}: the lens is at another's vehicle`).toBeGreaterThanOrEqual(CROWD_LENS)
+          // For the second one it is nowhere in the picture of an animal that stands. A third may see one behind the animal, never before it.
+          const nearer = Math.hypot(car.x - pose!.x, car.z - pose!.z) < Math.hypot(start!.animal.x - pose!.x, start!.animal.z - pose!.z)
+          expect(shows(pose!, car, aspect) && (nearer || i === 1 && !walks), `${say}: another's vehicle is in the picture`).toBe(false)
+        }
+        // Nor does it come down in the picture of somebody who is looking already.
+        for (const one of theirs) expect(shows(one.pose, { x, y, z }, one.aspect) && Math.hypot(one.pose.x - x, one.pose.z - z) < Math.hypot(one.pose.x - start!.animal.x, one.pose.z - start!.animal.z), `${say}: put before another's animal`).toBe(false)
+        cars.push({ x, y, z }); theirs.push({ pose: pose!, aspect })
+      }
+    }
+  })
 
   it('gives no lens to a start so far off that the hold would let it go at once', () => {
     // Too steep to park on all round the animal, out to past where the hold keeps a lens.

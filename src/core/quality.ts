@@ -197,6 +197,10 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'water.whaleSharkMid': [90, 90, 120, 160, 160, 160],
   'water.whaleSharkFar': [220, 220, 260, 320, 320, 320],
   'water.whaleSharkBubbles': [0, 0, 0.34, 1, 1, 1],
+  // The whales' sky floor (issue 1089, src/world/seabed/skyFloor/): none at Minimal; the horizon
+  // ring alone at Low, the whole coral chart from Medium. Three opaque instanced draws at most.
+  'water.skyFloor': [0, 1, 1, 1, 1, 1],
+  'water.skyFloorDetail': [0, 0, 1, 1, 1, 1],
   // The Mire's night glow under water (issue 402): fog-node work only while the lens is in the
   // Mire's water after dark. The two levels with the least to spare keep the dark water.
   'water.mireNightGlow': [0, 0, D, D, D, D],
@@ -391,6 +395,8 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'water.whaleSharkMid': [90, 90, 90, 120, 160, 160],
   'water.whaleSharkFar': [220, 220, 220, 260, 320, 320],
   'water.whaleSharkBubbles': [0, 0, 0, 0.34, 1, 1],
+  'water.skyFloor': [0, 0, 1, 1, 1, 1],
+  'water.skyFloorDetail': [0, 0, 0, 1, 1, 1],
   // Phone Cinematic takes phone High's grid spacing (#1047, owner 24 December 2026): the finer grid cost
   // a Pixel 11 Pro about 3.2 ms a frame, and a drive on High's terrain values showed no pop.
   'terrain.clipmapSpacing': [4, 4, 2, 2, 2, 0.5],
