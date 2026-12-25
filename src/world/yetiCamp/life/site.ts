@@ -58,14 +58,23 @@ function apron(world: CreatureWorld, x: number, z: number): boolean {
   for (let i = -9; i <= 9; i++) for (let j = -9; j <= 9; j++) {
     if (i * i + j * j <= FOOTPRINT * FOOTPRINT && !gentle(world, x + i, z + j)) return false
   }
-  // Keep a drive around the camp. The five metres already reserved beyond
-  // the furniture must also be passable, or a tent could close a narrow pass.
+  // A single cliff leaves a way around the opposite side (including at the
+  // public camp). Two separate cliffs can split that way into dead ends.
+  // Mark the impassable sectors of the five metres reserved for driving.
   const edge = FOOTPRINT + BUFFER
+  let blocked = 0
   for (let i = -14; i <= 14; i++) for (let j = -14; j <= 14; j++) {
     const d2 = i * i + j * j
-    if (d2 > FOOTPRINT * FOOTPRINT && d2 <= edge * edge && !gentle(world, x + i, z + j, DRIVE_SLOPE)) return false
+    if (d2 > FOOTPRINT * FOOTPRINT && d2 <= edge * edge && !gentle(world, x + i, z + j, DRIVE_SLOPE)) {
+      blocked |= 1 << (Math.round(Math.atan2(j, i) * 16 / Math.PI) & 31)
+    }
   }
-  return true
+  if (!blocked) return true
+  // A single sector is about 2.35 m wide, too narrow to be a second road.
+  const next = (mask: number) => (mask << 1) | (mask >>> 31)
+  const open = ~(blocked | next(blocked))
+  const starts = open & ~next(open)
+  return starts !== 0 && (starts & (starts - 1)) === 0
 }
 
 /** The driver can stop 8 to 12 m out and look back from another 10 m behind the vehicle.

@@ -269,6 +269,59 @@ describe('Glacial residents (#1012)', () => {
     }
   })
 
+  it('opens the same aisle for a driver leaving the shelter and a guest observing a slow departure', () => {
+    const { gathering, yeti, syncCamp } = plans
+    if (!yeti || !gathering || !syncCamp) throw Error('Missing family')
+    const { hearth: h, approach: a, seats } = gathering
+    const day = sunDayLength.value, hour = sunTimeOfDay.value
+    const run = (driving: boolean) => {
+      const family = new Residents(plans, sampler, data.size)
+      const car = { id: 3, x: h.x - 6*a.x + data.size, y: h.y + 1, z: h.z - 6*a.z, driving: false, vx: 0, vz: 0 }
+      const cars = [car]
+      let time = BASE
+      function advance(seconds: number) {
+        for (let i = 0; i < seconds * 50; i++) {
+          time += .02
+          family.watch(cars, time, .02)
+          for (const one of family.yeti) {
+            const { x, z } = one.pose
+            family.advance(one, time, time, [], cars)
+            if (time > BASE + .03 && Math.hypot(one.pose.x - x, one.pose.z - z) > .06) throw Error('Jump while making room')
+          }
+        }
+      }
+      const seated = () => family.yeti.every(({ pose: p, index }) => p.rest === 1 && apart(p.x, p.z, seats[index].x, seats[index].z) < .01)
+      advance(2)
+      expect(seated()).toBe(true)
+      if (driving) car.driving = true
+      else { car.vx = .31*a.x; car.vz = .31*a.z }
+      advance(1)
+      expect(family.yeti[0].pose.rest).toBeLessThan(1)
+      car.driving = false
+      car.vx = car.vz = 0
+      advance(12)
+      const positions = family.yeti.map(({ pose: p }) => [p.x, p.z])
+      for (const [x, z] of positions) expect(Math.abs((x - h.x)*a.z - (z - h.z)*a.x)).toBeGreaterThan(3.4)
+      advance(4)
+      expect(family.yeti.map(({ pose: p }) => [p.x, p.z])).toEqual(positions)
+      car.x += 16*a.x; car.z += 16*a.z
+      advance(12)
+      expect(seated()).toBe(true)
+      family.dispose()
+      return positions
+    }
+    try {
+      sunDayLength.value = 0
+      sunTimeOfDay.value = (19 - (hourWhere(yeti.x, data.size, BASE) - hour) + 24) % 24
+      syncCamp()
+      expect(run(true)).toEqual(run(false))
+    } finally {
+      sunDayLength.value = day
+      sunTimeOfDay.value = hour
+      syncCamp()
+    }
+  })
+
   it('locates the elder for a daylight link before the first frame after a stopped night', () => {
     const { yeti, gathering } = plans
     if (!yeti || !gathering) throw Error('The Glacial family has no route to camp')

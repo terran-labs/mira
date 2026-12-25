@@ -35,6 +35,8 @@ describe('Glacial camp (#1087)', () => {
     const pass = { ...flat, ground: (x: number) => 10 + Math.max(0, Math.abs(x) - 10) }
     expect(nearbySites(seed, home, pass, dry).next().done).toBe(true)
     expect(gatheringAt(seed, home, pass, dry)).toBeUndefined()
+    const ledge = { ...flat, ground: (x: number) => 10 + Math.max(0, x - 10) }
+    expect(gatheringAt(seed, home, ledge, dry)).toBeDefined()
   })
 
   it('leaves the family apart and active when the only clearing crosses its old walk', () => {

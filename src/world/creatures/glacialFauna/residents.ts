@@ -27,6 +27,7 @@ import type { HeightSampler } from '../../terrain/sampler'
 import { bearGroup, BEAR_FAMILIES } from './bearFamily'
 import { BEAR_FROM_YETI, RESIDENT_PAD_CLEAR, bearHomes, fishingHole, iceOrLand, reachable, surveyResidents, yetiHome, type ResidentHome } from './habitat'
 import { campRound, localRound } from './yetiRound'
+import { campPassage } from './yetiPassage'
 import { atFire, gatheringSites, nearbySites, type YetiGathering } from './yetiLife'
 import { yetiGroup } from './yetiSpecies'
 import { campClearing } from '../../yetiCamp/life/site'
@@ -154,6 +155,7 @@ export class Residents {
   readonly yeti: Resident[] = []
   readonly bears: Resident[] = []
   private readonly calm = new Map<number, Calm>()
+  private readonly passage?: ReturnType<typeof campPassage>
   private readonly standing = { x: 0, z: 0, hx: 1, hz: 0 }
 
   constructor(readonly plans: ResidentPlans, sampler: HeightSampler, private readonly wrapSize = 0) {
@@ -171,6 +173,7 @@ export class Residents {
     }
     // The child who walks fourth in the file is the curious one; among the bears, the first cub.
     add('yeti', plans.yetiPlan, CREATURE_PLANS.glacialYeti, 0, land, 3)
+    if (plans.gathering) this.passage = campPassage(plans.gathering, this.yeti, wrapSize)
     for (let g = 0; g < plans.bearPlan.groups.length; g++) add('bear', plans.bearPlan, CREATURE_PLANS.glacialBears, g, ice, g === 0 ? 1 : -1)
     if (plans.yetiPlan.groups[0].members.length > YETI_WALKERS || plans.bearPlan.groups.some((group, g) => group.members.length > (BEAR_GROUPS[g] ?? 0))) {
       throw new Error('Glacial residents outnumber their room record shape')
@@ -187,6 +190,7 @@ export class Residents {
 
   /** Note where every vehicle is this frame. `now` is any clock in seconds that only moves forward. */
   watch(vehicles: readonly WorldPerson[], now: number, dt: number): void {
+    this.passage?.watch(vehicles, dt)
     for (const person of vehicles) {
       if (!Number.isFinite(person.x + person.z)) continue
       const was = this.calm.get(person.id)
@@ -224,6 +228,7 @@ export class Residents {
       pose.since = shown - returned
       pose[one.activity] *= Math.min(1, pose.since / 1.6)
     }
+    if (byFire && !one.trip && !pose.moving && this.passage?.yieldSeat(one, frozen)) return
     if (one.trip) {
       const { start, out } = one.trip
       const seated = pose[one.activity]

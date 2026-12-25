@@ -3,6 +3,7 @@ import { residentsOn } from '../../../shared/faunaParams'
 import { nearestImage } from '../../../shared/wrap'
 import { GROUP_ALL, GROUP_TERRAIN, groups, RAPIER } from '../../core/physics'
 import type { YetiGathering } from '../creatures/glacialFauna/yetiLife'
+import type { TerrainStaticObstacle } from '../Terrain'
 import { rackEnds, rackX, railX, railZ, shelterBack, shelterFront, sleds, stakes, stoneX, stoneZ } from './layout'
 
 /** Local +Z points out of the arch toward the visitor. The planner reserves
@@ -10,6 +11,7 @@ import { rackEnds, rackX, railX, railZ, shelterBack, shelterFront, sleds, stakes
 export function campSolids(world: RAPIER.World, site: YetiGathering, size: number, ground: (x: number, z: number) => number) {
   const { hearth, approach } = site
   const yaw = Math.atan2(approach.x, approach.z)
+  const obstacles: TerrainStaticObstacle[] = []
   const pieces: { dx: number; dz: number; at: Vector3; collider: RAPIER.Collider; enabled: boolean }[] = []
   function add(shape: RAPIER.ColliderDesc, x: number, y: number, z: number, angle = 0, pitch = 0, roll = 0) {
     const dx = x * approach.z + z * approach.x, dz = z * approach.z - x * approach.x
@@ -19,6 +21,17 @@ export function campSolids(world: RAPIER.World, site: YetiGathering, size: numbe
     const collider = world.createCollider(shape.setTranslation(at.x, at.y, at.z).setRotation(turn)
       .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)).setFriction(.55).setEnabled(false))
     pieces.push({ dx, dz, at, collider, enabled: false })
+    // Steering uses circles in the original tile. The physics copy moves at the seam.
+    const hull = shape.shape
+    if (hull instanceof RAPIER.Cuboid) {
+      const { x, y, z } = hull.halfExtents
+      const radius = Math.hypot(x, z) + y * (Math.abs(Math.sin(roll)) + Math.abs(Math.sin(pitch)))
+      obstacles.push({ x: at.x, z: at.z, radius, topY: at.y + y + x * Math.abs(Math.sin(roll)) + z * Math.abs(Math.sin(pitch)) })
+    } else if (hull instanceof RAPIER.Cylinder || hull instanceof RAPIER.RoundCylinder) {
+      const rim = hull instanceof RAPIER.RoundCylinder ? hull.borderRadius : 0
+      const radius = hull.radius + rim + hull.halfHeight * Math.abs(Math.sin(roll))
+      obstacles.push({ x: at.x, z: at.z, radius, topY: at.y + hull.halfHeight + rim })
+    }
   }
   const box = RAPIER.ColliderDesc.cuboid
   const mid = (shelterFront + shelterBack) / 2, half = (shelterFront - shelterBack) / 2
@@ -53,7 +66,8 @@ export function campSolids(world: RAPIER.World, site: YetiGathering, size: numbe
   // the colliders. Compose each hull part from the body's current transform.
   function overlaps(piece: RAPIER.Collider, onlyNew: boolean) {
     for (const body of arriving) {
-      if (onlyNew && nearby.includes(body)) continue
+      const present = nearby.includes(body)
+      if (onlyNew && present) continue
       body.translation(position)
       body.rotation(rotation)
       for (let i = 0; i < body.numColliders(); i++) {
@@ -63,7 +77,11 @@ export function campSolids(world: RAPIER.World, site: YetiGathering, size: numbe
         hull.rotationWrtParent(turn)
         at.applyQuaternion(rotation).add(position)
         turn.premultiply(rotation)
-        if (piece.intersectsShape(hull.shape, at, turn)) return true
+        // A tyre resting on the roof or a nose against a wall needs its
+        // support. Let physics resolve shallow contact on arrival. Once a
+        // piece is deferred, wait for the whole vehicle to leave it.
+        const contact = piece.contactShape(hull.shape, at, turn, 0)
+        if (contact && contact.distance < (present ? 0 : -.05)) return true
       }
     }
     return false
@@ -118,6 +136,7 @@ export function campSolids(world: RAPIER.World, site: YetiGathering, size: numbe
     arriving = previous
   }
   return {
+    get obstacles() { return residentsOn.value > 0 ? obstacles : undefined },
     syncColliders,
     dispose() {
       for (const { collider } of pieces) if (collider.isValid()) world.removeCollider(collider, true)

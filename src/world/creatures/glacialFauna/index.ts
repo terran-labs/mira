@@ -95,6 +95,7 @@ interface Body {
 }
 
 export interface GlacialResidentsHandle extends WorldFaunaHandle {
+  campObstacles?: () => readonly import('../../Terrain').TerrainStaticObstacle[] | undefined
   /** The plans and every resident's live pose, for tools, the lab and tests. */
   residents: Residents
   plans: ResidentPlans
@@ -840,7 +841,10 @@ export const GLACIAL_RESIDENTS_RECIPE: WorldFaunaRecipe = {
     // A drawing stand has no physics world. In play, build once under cover.
     const solids = ctx.game.world && campSolids(ctx.game.world, family.plans.gathering, ctx.data.size,
       (x, z) => ctx.sampler.heightAt(x, z))
-    if (solids) family.syncColliders = solids.syncColliders
+    if (solids) {
+      family.syncColliders = solids.syncColliders
+      family.campObstacles = () => solids.obstacles
+    }
     // Keep the original handle and its live getters. The family poses before
     // the camp reads its mouths, and gets its materials back before disposal.
     const { update, dispose } = family

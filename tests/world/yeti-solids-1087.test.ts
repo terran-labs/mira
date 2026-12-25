@@ -63,6 +63,27 @@ describe('A solid Yeti camp', () => {
     } finally { camp.dispose(); world.free() }
   })
 
+  it('keeps the wall under a bumper resting against it and tells bots about the same obstacles', () => {
+    const { world } = harness(0, false)
+    const camp = campSolids(world, site, 1000, flat)
+    try {
+      const car = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(0, 1, -7.59))
+      world.createCollider(RAPIER.ColliderDesc.cuboid(.55, .55, .9), car)
+      camp.syncColliders(car, [])
+      const back = camp.obstacles?.find(o => o.x === 0 && o.z < -8)
+      expect(back?.radius).toBeGreaterThan(2)
+      world.forEachCollider(c => {
+        if (!c.parent()) {
+          expect(c.isEnabled()).toBe(true)
+          const p = c.translation()
+          expect(camp.obstacles?.some(o => Math.hypot(o.x - p.x, o.z - p.z) < .001 && o.radius > 0)).toBe(true)
+        }
+      })
+      world.step()
+      expect(car.translation().z).toBeGreaterThanOrEqual(-7.591)
+    } finally { camp.dispose(); world.free() }
+  })
+
   it('defers only occupied pieces on reload, then keeps them solid across the seam for both drivers', () => {
     const { world } = harness(0, false)
     const camp = campSolids(world, { ...site, hearth: { x: 499, y: 0, z: 0 } }, 1000, flat)
