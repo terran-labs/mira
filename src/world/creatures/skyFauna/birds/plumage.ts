@@ -67,14 +67,15 @@ export function covertRows(z: number, chord: number) {
  * sections by silhouette at each distance, then bind all three versions
  * to the same skeleton. The hold works in units of one bird length. */
 export function part(ctx: Coat, pivot: T.Group, name: string, hold: Hold,
-  draw: (s: Sculpt, tier: Tier) => void, glossy = false, levels = 3) {
+  draw: (s: Sculpt, tier: Tier) => void, glossy = false, levels = 3,
+  groom?: (geometry: T.BufferGeometry, tier: Tier) => void) {
   const { root, bones } = hold
   const frame = restOf(pivot, root)
   const local = { ...ctx, batch: undefined, mobile: false }
   const geometry = (tier: Tier) => {
     const s = new Sculpt(local, pivot, name, glossy)
     draw(s, tier)
-    const mesh = s.finish(true) as T.Mesh
+    const mesh = s.finish(true, groom && (geometry => groom(geometry, tier))) as T.Mesh
     pivot.remove(mesh)
     const g = mesh.geometry
     const p = new T.Vector3(), shares: Shares = new Map()
