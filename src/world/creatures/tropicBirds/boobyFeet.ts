@@ -47,9 +47,10 @@ export function boobyFoot(ctx: Coat, body: Group, side: number) {
   const web = joint(foot,'Web',.013,-.005)
   const ankle = strand(root,upper,[{ bone: lower, at: V(-.03,.105,z), way: V(0,-1), soft: .028 }])
   part(ctx,upper,'Leg feathers',ankle,(s,tier) => {
-    s.loft(sections(tier,[[0,0,0,.052,.04],[0,-.052,0,.047,.035],
-      [0,-.092,0,.034,.027],[0,-.123,0,.02,.018],[0,-.133,0,.014,.014]],[2],[2]),
-    (_,top,f,u) => mix(color(0xfff9eb),color(0xc5d8df),.31+.4*u-.25*top),
+    s.loft(sections(tier,[[0,0,0,.052,.04],[0,-.032,0,.047,.036],
+      [0,-.061,0,.036,.03],[0,-.084,0,.028,.023],[0,-.108,0,.019,.017],
+      [0,-.121,0,.0155,.015],[0,-.131,0,.011,.011]],[2,4,5],[3,5]),
+    (_,top,f,u) => mix(mix(color(0xfff9eb),color(0xc5d8df),.31+.4*u-.25*top),blue,smooth(u,.72,.99)),
     { rings: [10,6,4][tier], steps: tier ? 1 : 2 })
   })
   part(ctx,lower,'Blue shank',fixed(root,lower),(s,tier) => {

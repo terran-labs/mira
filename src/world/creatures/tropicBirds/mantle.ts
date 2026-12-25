@@ -1,13 +1,14 @@
 import type { Color, Group } from 'three/webgpu'
-import { part, type Plumage } from '../skyFauna/birds/plumage'
+import { part, type Plumage, type Tier } from '../skyFauna/birds/plumage'
 import type { BirdPose } from '../skyFauna/birds/types'
 import { wing } from '../skyFauna/birds/wings'
-import { joint, sides, smooth, type Coat } from '../worldFauna/sculpt'
+import { joint, sides, smooth, type Coat, type Sculpt, type Socket } from '../worldFauna/sculpt'
 import { fixed, type Hold } from '../worldFauna/skin'
 import { sections } from './sections'
 
 interface Coverts {
   extraReach: number
+  breast: (s: Sculpt, tier: Tier, sockets: Socket[]) => void
   feather: (height: number, row: number, along: number) => Color
 }
 
@@ -22,16 +23,7 @@ export function mantle(ctx: Coat, body: Group, spine: Hold, plum: Plumage, cover
     },
   }
   part(ctx,body,'Breast and wings',skin,(s,tier) => {
-    s.loft(sections(tier,[
-      [-.292,.017,0,.009,.017],[-.244,.014,0,.035,.042],[-.206,.013,0,.048,.056],
-      [-.164,.011,0,.06,.068],[-.123,.008,0,.071,.075],
-      [-.087,.004,0,.078,.081],[-.043,-.002,0,.087,.088],[.005,-.005,0,.094,.094],
-      [.071,-.004,0,.097,.095],[.103,-.001,0,.094,.092],[.125,.003,0,.089,.086],
-      [.143,.008,0,.084,.081],[.159,.014,0,.079,.075],
-      [.182,.022,0,.074,.071],[.204,.03,0,.073,.071],
-      [.221,.035,0,.075,.072],[.236,.039,0,.074,.071],[.252,.04,0,.049,.045],
-    ],[2,4,5,6,7,8,10,12,13,15],[5,8,10,13,15]),plum.breast,
-    { rings: [22,10,4][tier], steps: 1, fixedUp: [0,1,0], sockets: wings.map(w => w.socket) })
+    cover.breast(s,tier,wings.map(w => w.socket))
     for (const w of wings) w.draw(s,tier)
   })
 
@@ -57,8 +49,12 @@ export function mantle(ctx: Coat, body: Group, spine: Hold, plum: Plumage, cover
   part(ctx,stack,'Long coverts',fixed(spine.root,stack),(s,tier) => {
     for (const side of sides) for (let i = 0; i < 4; i++) {
       const row = (i-1.5)/1.5
+      // On the brown wing bring the roots together in one arc over the
+      // leading edge, before the four tips divide above the tail.
+      const bib = 1-cover.extraReach
       const section = (x: number, y: number, z: number, width: number, depth: number) =>
-        [x-.097,y+row*width,side*(z-.42*depth*row*row),.46*width,depth]
+        [x-.097-.022*bib*row*row*smooth(x,-.03,.09),y+row*width,
+          side*(z-.42*depth*row*row+.02*bib*smooth(x,-.086,.055)),.46*width,depth]
       s.loft(sections(tier,[section(-.498-.019*i,.018,.021,.002,.002),
         section(-.417,.011,.051,.019,.013),section(-.327,.003,.078,.029,.018),
         section(-.229,.002,.094,.042,.021),section(-.143,.008,.104,.05,.022),

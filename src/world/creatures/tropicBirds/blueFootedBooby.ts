@@ -7,6 +7,7 @@ import { color, joint, mix, sides, smooth, type Coat, type Paint } from '../worl
 import { fixed, strand } from '../worldFauna/skin'
 import { answerDelay, boobyFoot, display, strideLength, weightShift } from './boobyFeet'
 import { mantle } from './mantle'
+import { sections } from './sections'
 
 const V = (x: number, y: number, z = 0) => new Vector3(x,y,z)
 const ivory = color(0xfffaef), pearl = color(0xd6e2ea)
@@ -27,10 +28,8 @@ const plum: Plumage = {
   bill: .157, tip: .212, hook: 0, iris: 0xf5d86a, cere: 0x6684a4, leg: 0x13c6e7,
   neck: .05, throat: 0, wristLead: .9, wristLag: .28,
   breast(p,h) {
-    const keel = smooth(p.x,-.22,-.05)*(1-smooth(p.x,.125,.24))
-    p.y -= .049*keel*(1-smooth(h,-1,.12))
-    const bib = smooth(h,.04,.68)*(1-smooth(p.x,.058,.153))*smooth(p.x,-.245,-.18)
-    return mix(mix(pearl,ivory,.72+.22*h),cocoa,bib)
+    const bib = smooth(h,.04,.68)*(1-smooth(p.x,.036,.086))*smooth(p.x,-.245,-.18)
+    return mix(mix(pearl,ivory,.76+.22*h),cocoa,bib)
   },
   nape: streaks, face: streaks,
   tail: (_,h,f) => mix(mix(umber,cocoa,.65+.31*h),ivory,.93*smooth(Math.abs(f),.53,.96)),
@@ -49,6 +48,8 @@ const plum: Plumage = {
 export interface BoobyPose {
   /** Elapsed seconds on the pair's common clock. Omit between displays. */
   display?: number
+  /** Strength changes the size of the gesture, never its clock. */
+  strength?: number
   answer?: boolean
   /** Walk strength and phase, in radians for a full left and right step. */
   walk?: number
@@ -59,7 +60,9 @@ export interface BoobyPose {
   sleep?: number
 }
 
-function neckAndFace(ctx: Coat, body: Group) {
+type Sex = 'male' | 'female'
+
+function neckAndFace(ctx: Coat, body: Group, sex: Sex) {
   const frame = body.parent!
   const chest = joint(body,'Breast',.108,.015)
   const nape = joint(chest,'Neck',.023,.101)
@@ -68,19 +71,11 @@ function neckAndFace(ctx: Coat, body: Group) {
   const neck = new Chain([chest,nape,atlas],head,[.55,.83,1.1],[.26,.38,.36])
   const up = V(0,1)
   const coat = strand(frame,body,[
-    { bone: chest, at: V(.108,height+.04), way: up, soft: .065 },
+    { bone: chest, at: V(.139,height+.057), way: V(.75,1), soft: .052 },
     { bone: nape, at: V(.131,height+.119), way: up, soft: .058 },
     { bone: atlas, at: V(.107,height+.212), way: up, soft: .064 },
     { bone: head, at: V(.103,height+.278), way: up, soft: .036 },
   ])
-  part(ctx,body,'White bib and streaked nape',coat,s => {
-    s.loft([[.091,-.082,0,.072,.071],[.111,-.049,0,.101,.084],[.119,.006,0,.111,.088],
-      [.13,.047,0,.095,.082],[.139,.085,0,.076,.071],[.141,.122,0,.063,.062],
-      [.13,.171,0,.056,.057],[.115,.207,0,.054,.055],[.102,.244,0,.059,.056],
-      [.097,.277,0,.062,.058],[.103,.304,0,.048,.044]],
-    (p,h,f,t) => mix(ivory,plum.nape(p,h,f,t),smooth(t,.23,.68)*(1-smooth(h,-.36,.79))),
-    { fixedUp: [1,0,0], rings: 44, steps: 2 })
-  },false,1)
   const skull = fixed(frame,head)
   part(ctx,head,'Crown and cheeks',skull,s => {
     s.loft([[-.077,0,0,.016,.013],[-.066,.006,0,.043,.041],[-.04,.008,0,.061,.055],
@@ -103,7 +98,8 @@ function neckAndFace(ctx: Coat, body: Group) {
       (_,h) => mix(dark,bill,.52+.4*h),{ rings: 9, steps: 2 })
       s.oval([.025,.009,side*.057],[.0125,.012,.006],0x202129,0,10)
       s.oval([.026,.009,side*.058],[.0108,.0105,.006],plum.iris,0,9)
-      s.oval([.028,.009,side*.061],[.0078,.008,.0045],0x111321,0,8)
+      const pupil = sex === 'male' ? .0044 : .0086
+      s.oval([.027,.009,side*.061],[pupil,pupil,.0045],0x111321,0,9)
       s.oval([.03,.012,side*.065],[.0017,.0017,.0012],0xfffaed,0,5)
     }
   },true,1)
@@ -114,26 +110,56 @@ function neckAndFace(ctx: Coat, body: Group) {
   },true,1)
   part(ctx,lids,'Blink',fixed(frame,lids),s => {
     for (const side of sides) {
-      s.loft([[0,0,.055*side,.011,.005],[0,-.011,.064*side,.015,.005],
-        [0,-.022,.062*side,.013,.006],[0,-.027,.053*side,.01,.004]],
-      bill,{ rings: 8, steps: 1, fixedUp: [1,0,0] })
+      s.loft([[0,.005,.055*side,.012,.005],[0,-.006,.064*side,.016,.006],
+        [0,-.013,.065*side,.017,.006],[0,-.014,.065*side,.017,.006],
+        [0,-.021,.063*side,.015,.006],[0,-.029,.053*side,.01,.004]],
+      (_,h,f,t) => t>.39 && t<.61 ? dark : mix(pearl,bill,.68),
+      { rings: 10, steps: 1, fixedUp: [1,0,0] })
     }
   },false,1)
-  return { neck, head, jaw, lids, beakTip }
+  return { neck, head, jaw, lids, beakTip, coat }
 }
 
-export function blueFootedBooby(ctx: Coat, root: Group) {
+export function blueFootedBooby(ctx: Coat, root: Group, sex: Sex = 'male') {
   const offset = ctx.random()*Math.PI*2
   const frame = joint(root,plum.name)
   frame.scale.setScalar(plum.length)
   const body = joint(frame,'Mantle',0,height)
-  const wings = mantle(ctx,body,fixed(frame,body),plum,{
+  const { neck, head, jaw, lids, beakTip, coat } = neckAndFace(ctx,body,sex)
+  const wings = mantle(ctx,body,coat,plum,{
     extraReach: 0,
+    breast(s,tier,sockets) {
+      // Each ring runs from back to belly, then nape to throat. Its two
+      // ends follow different curves as the breast rolls up into the neck.
+      const rings = sections(tier,[
+        [-.292,.026,-.292,.008,.017],[-.244,.049,-.244,-.021,.042],
+        [-.206,.061,-.206,-.037,.056],[-.164,.071,-.164,-.062,.068],
+        [-.123,.079,-.123,-.09,.075],[-.087,.082,-.087,-.115,.081],
+        [-.043,.085,-.043,-.135,.088],[.005,.089,.005,-.146,.094],
+        [.036,.092,.052,-.149,.097],[.052,.098,.098,-.143,.097],
+        [.064,.108,.141,-.129,.095],[.071,.123,.174,-.107,.09],
+        [.076,.14,.199,-.079,.086],[.076,.158,.217,-.043,.082],
+        [.073,.175,.224,-.006,.079],[.065,.194,.224,.029,.073],
+        [.056,.214,.215,.066,.068],[.048,.233,.203,.105,.063],
+        [.042,.251,.186,.146,.059],[.038,.27,.168,.19,.057],
+        [.039,.288,.159,.23,.056],[.051,.304,.158,.271,.052],
+        [.081,.315,.145,.307,.038],
+      ],[2,4,5,6,7,8,10,12,14,16,18,19,20,21],[4,6,7,9,12,15,17,19,21])
+      const profile = rings.map(([x,y,b,h,width],i) => [i,0,0,.01,width])
+      s.loft(profile,(p,h,f,t) => {
+        const [u,v,x,y] = rings[Math.round(p.x)]
+        const k = .5+.5*h
+        p.x = x+(u-x)*k
+        p.y = y+(v-y)*k
+        const bib = plum.breast(p,h,f,t)
+        const neck = smooth(p.y,.087,.257)
+        return mix(bib,streaks(p,h,f,neck),neck*smooth(h,-.73,.55))
+      },{ rings: [44,12,8][tier], steps: 1, fixedUp: [0,1,0], sockets })
+    },
     feather: (h,row,t) => mix(mix(umber,cocoa,.25+.69*t),biscuit,
       smooth(t,.55,.94)*(.16+.14*h+.07*row)).multiplyScalar(1-.28*h*h),
   })
   const steer = tail(ctx,body,plum)
-  const { neck, head, jaw, lids, beakTip } = neckAndFace(ctx,body)
   const [left,right] = sides.map(side => boobyFoot(ctx,body,side))
   const wanted = new Quaternion(), inverse = new Quaternion(), angles = new Euler(), origin = V(0,0)
   const pose: BirdPose = {
@@ -146,6 +172,13 @@ export function blueFootedBooby(ctx: Coat, root: Group) {
       const sleep = p.sleep ?? 0
       const second = (p.display ?? -1) - (p.answer ? answerDelay : 0)
       const dance = display(second)
+      const strength = (p.strength ?? 1)*(1-sleep)
+      dance.left *= strength
+      dance.right *= strength
+      dance.balance *= strength
+      dance.parade *= strength
+      dance.point *= strength
+      dance.wings *= strength
       const walk = (p.walk ?? 0)*(1-sleep), stride = p.stride ?? 0
       const high = dance.left+dance.right, stretch = dance.point
       const shift = dance.balance - .63*walk*Math.sin(stride-.31)
@@ -164,8 +197,8 @@ export function blueFootedBooby(ctx: Coat, root: Group) {
       steer(pose,.025*high,0)
       const gaze = (p.look ?? 0)*(1-stretch)*(1-sleep)
       const bow = .22*high+.38*walk
-      neck.spread(-.32*gaze-.75*sleep,.16+.27*stretch-bow+.55*sleep,.34*sleep-.061*shift)
-      const pitch = -.12-.31*high-.18*walk+1.53*stretch-.88*sleep
+      neck.spread(-.32*gaze-.75*sleep,.16+.27*stretch-bow+.72*sleep,.35*sleep-.061*shift)
+      const pitch = -.12-.31*high-.18*walk+1.53*stretch-1.04*sleep
       wanted.setFromEuler(angles.set(.073*gaze,-gaze-2.91*sleep,pitch,'YZX'))
       wanted.premultiply(inverse.copy(body.quaternion).invert())
       carryHead(neck,head,origin,wanted,2.27)
