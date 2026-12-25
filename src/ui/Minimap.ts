@@ -4,6 +4,7 @@ import type { Terrain, TerrainLandmark } from '../world/Terrain'
 import type { MapSurface } from '../world/terrain/mapColours'
 import { params } from '../../shared/params'
 import { activeWhaleSharks } from '../world/water/whaleSharks/active'
+import { murmurMarkPath } from '../world/murmur/mark'
 import type { WildlifeMarkKind } from '../world/wildlifeMarks'
 import {
   mapBots, mapCutaway, mapFlares, mapGuide, mapHill, mapNorth, mapPlayers, mapPole, mapRim, mapRing, mapSelf, mapUnderground,
@@ -483,6 +484,8 @@ export class Minimap {
   // A capybara standing, seen from the side: blunt square muzzle, small ear, barrel body, short legs (#863).
   private readonly capybara = typeof Path2D === 'undefined' ? null : new Path2D(
     'M-7.6 -.6 Q-7 -3.2 -3 -3.4 L3 -3.6 L3.6 -4.8 L4.8 -4.6 L5 -3.6 Q7.8 -3.4 8.2 -1.6 L8.2 .4 Q7 1.6 5 1.6 L4.6 5 L3 5 L2.8 2.6 L-3.2 2.8 L-3.4 5 L-5 5 L-5.4 2.6 Q-7.8 2 -7.6 -.6Z')
+  // The Murmur (#1094): one spiral of dots for the whole flock. Drawn by `murmurMarkPath` in world/murmur/mark.ts.
+  private readonly murmur = typeof Path2D === 'undefined' ? null : new Path2D(murmurMarkPath())
   // Yeti (#1012): a tall shaggy head, a tuft on the crown and at each cheek, round a bare face.
   private readonly yetiHead = typeof Path2D === 'undefined' ? null : new Path2D(
     'M0 -8.2 Q1.2 -6.9 2.6 -6.6 Q5.6 -5.6 5.9 -2.2 Q7.6 -.4 6.2 1.6 Q6.6 4.2 4.2 5.4 Q2.4 7.4 0 7.0 ' +
@@ -1443,6 +1446,19 @@ export class Minimap {
         ctx.fill(this.yetiHead)
         ctx.fillStyle = '#56657a'
         ctx.fill(this.yetiFace)
+      }
+      ctx.restore()
+      return
+    }
+    if (kind === 'murmur') {
+      if (this.murmur) {
+        const scale = .95 * m
+        ctx.scale(scale, scale)
+        ctx.strokeStyle = 'rgba(24, 14, 7, .88)'
+        ctx.lineWidth = 2.2
+        ctx.stroke(this.murmur)
+        ctx.fillStyle = '#ffe9c8'
+        ctx.fill(this.murmur)
       }
       ctx.restore()
       return

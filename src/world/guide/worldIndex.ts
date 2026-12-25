@@ -53,6 +53,8 @@ export const FIND_CHIPS: readonly { id: string; label: string; groups: readonly 
 export const HERD = 36
 /** The nearest few of a kind, so a beach of crabs does not bury everything else. */
 export const HERDS_EACH = 3
+/** Metres from an animal that count as having reached it, or from the middle of anything bigger than that. */
+const REACHED = 11
 
 /** What every animal answers to besides its own name. */
 const CREATURE_WORDS = 'creature animal wildlife fauna critter beast being living life mob npc character resident friend'
@@ -63,6 +65,7 @@ const ALSO: readonly (readonly [RegExp, string])[] = [
   [/\bbear/, 'cub ursine'], [/\bpolar bear/, 'ice white'],
   [/\bseal/, 'sealion pinniped pup'], [/\bwalrus/, 'seal tusk pinniped'], [/\bpenguin/, 'bird waddle colony'],
   [/\borca/, 'killer whale dolphin pod'], [/\bnarwhal/, 'whale unicorn tusk pod'], [/\bdolphin/, 'porpoise pod'],
+  [/\bmurmur/, 'the flock birds bird swarm murmuration starling'],
   [/\bwhale shark/, 'fish'], [/\bmanta/, 'ray stingray'], [/\bjelly(fish)?/, 'jellyfish jellies glowing'],
   [/\boctopus/, 'squid tentacle cephalopod'], [/\bpuffer(fish)?/, 'fish blowfish'],
   [/\bcrab/, 'crustacean shell'], [/\b(turtle|tortoise)/, 'turtle tortoise shell reptile'],
@@ -84,9 +87,9 @@ export function creatureName(label: string): string {
 }
 
 export function creatureFinds(sources: readonly WildlifeSource[], from: { x: number; z: number }, size: number): WorldFind[] {
-  interface Herd { live: string; name: string; x: number; y: number; z: number; d: number }
+  interface Herd { live: string; name: string; x: number; y: number; z: number; d: number; reach: number }
   const kinds = new Map<string, Herd[]>()
-  for (const source of sources) source((x, y, z, _radius, _buffer, id, label) => {
+  for (const source of sources) source((x, y, z, radius, _buffer, id, label) => {
     const name = creatureName(label ?? id ?? '')
     if (!name || !Number.isFinite(x + y + z)) return
     const d = wrapDistance(from.x, from.z, x, z, size)
@@ -94,7 +97,7 @@ export function creatureFinds(sources: readonly WildlifeSource[], from: { x: num
     if (!herds) kinds.set(name, herds = [])
     // A herd stands where its nearest animal does, so the marker is always on one.
     const near = herds.find(h => wrapDistance(h.x, h.z, x, z, size) < HERD)
-    if (!near) herds.push({ live: id ?? label!, name, x, y, z, d })
+    if (!near) herds.push({ live: id ?? label!, name, x, y, z, d, reach: Math.max(REACHED, radius || 0) })
     else if (d < near.d) { near.live = id ?? label!; near.x = x; near.y = y; near.z = z; near.d = d }
   })
   const out: WorldFind[] = []
@@ -103,7 +106,7 @@ export function creatureFinds(sources: readonly WildlifeSource[], from: { x: num
     const also = ALSO.filter(([test]) => test.test(lower)).map(([, words]) => words).join(' ')
     herds.sort((a, b) => a.d - b.d).slice(0, HERDS_EACH).forEach((h, i) => out.push({
       id: `creature:${lower}:${i}`, name, kind: 'Creature', group: 'creature', words: `${CREATURE_WORDS} ${also}`,
-      x: h.x, y: h.y, z: h.z, radius: 11, live: h.live,
+      x: h.x, y: h.y, z: h.z, radius: h.reach, live: h.live,
     }))
   }
   return out

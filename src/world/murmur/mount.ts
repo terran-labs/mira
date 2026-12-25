@@ -11,13 +11,16 @@
 import * as THREE from 'three/webgpu'
 import { worldLavaAltitude } from '../../../shared/params'
 import { isBotId } from '../../../shared/protocol'
-import { nearestImage } from '../../../shared/wrap'
+import { nearestImage, wrapCoord } from '../../../shared/wrap'
 import type { Game, System } from '../../core/Game'
 import type { TerrainData } from '../terrain/generate'
 import { LOOK_MARS } from '../terrain/marsRegolith'
 import { rng } from '../terrain/noise'
 import { hasMarsOceans } from '../terrain/settings'
 import { waterTime } from '../water/seaWaves'
+import { registerWildlifeMarkSource, type WildlifeMark } from '../wildlifeMarks'
+import { setActiveMurmur, type MurmurPlace } from './active'
+import { murmurPlace } from './mark'
 import { Murmur } from './Murmur'
 import type { MurmurFrame, MurmurHome, MurmurPerson } from './score'
 import { sampleVehicleShape, type MurmurShape } from './shape'
@@ -182,6 +185,23 @@ export function mountMurmur(game: Game, hooks: MurmurGameHooks): System & { murm
   })
   murmur.mesh.visible = false
 
+  // One place for the map and Search, and none while the flock is not drawn.
+  const at = { x: 0, y: 0, z: 0 }
+  const mark: WildlifeMark = { x: 0, z: 0, kind: 'murmur' }
+  const place: MurmurPlace = () => {
+    if (!world || !murmur.mesh.visible) return null
+    murmurPlace(murmur.frame, at)
+    // The frame is on the copy of the world nearest the flock's home, which may lie past the world's edge.
+    at.x = wrapCoord(at.x, world.size); at.z = wrapCoord(at.z, world.size)
+    return at
+  }
+  setActiveMurmur(place)
+  const unregisterMark = registerWildlifeMarkSource(emit => {
+    if (!place()) return
+    mark.x = at.x; mark.z = at.z
+    emit(mark)
+  })
+
   return {
     murmur,
     // The player's own drawing is sampled under the covered entry, never in the first frames of play.
@@ -198,6 +218,6 @@ export function mountMurmur(game: Game, hooks: MurmurGameHooks): System & { murm
       since = dt
       murmur.update()
     },
-    dispose: () => murmur.dispose(),
+    dispose: () => { unregisterMark(); setActiveMurmur(null); murmur.dispose() },
   }
 }
