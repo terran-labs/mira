@@ -471,9 +471,11 @@ def reads(job):
         text, deep, folder = todo.pop(0)
         texts.append(text)
         bare = re.sub(r'["\'`]', '', text)  # "$HOME"/lists/a.sh is the same file
-        if folder:  # a script that looks beside itself
+        if folder:  # a script that names its own folder
             bare = re.sub(r'(?:\$\()?dirname (?:-- )?\$(?:0|\{0\}|BASH_SOURCE|\{BASH_SOURCE(?:\[0\])?\})\)?|\$\{0%/\*\}', lambda _: folder, bare)
-        beside = [re.sub(r'^(~|\$HOME|\$\{HOME\})', lambda _: str(HOME), f).rstrip('/') for f in re.findall(r'\bcd\s+((?:(?:~|\$HOME|\$\{HOME\})(?![\w-])|/)[\w./-]*)', bare)]
+        bare = re.sub(r'\$\(cd (\S+) && pwd(?: -P)?\)', r'\1', bare)
+        # A script that imports './any.mjs' means the one beside it, so its own folder always counts.
+        beside = [folder] * bool(folder) + [re.sub(r'^(~|\$HOME|\$\{HOME\})', lambda _: str(HOME), f).rstrip('/') for f in re.findall(r'\b(?:cd|pushd)\s+((?:(?:~|\$HOME|\$\{HOME\})(?![\w-])|/)[\w./-]*)', bare)]
         names = re.findall(r'(?:~|\$HOME|\$\{HOME\})?[\w./-]+\.(?:sh|[mc]?js|m?ts|py|jsonl?|txt|list|[ct]sv)\b', bare) if deep < FOLLOWS else []
         for name in dict.fromkeys(n for name in names for n in [name, *(f'{f}/{name}' for f in beside if name[0] not in '~$/')]):
             path = re.sub(r'^(~|\$HOME|\$\{HOME\})(?=/)', str(HOME), name)
