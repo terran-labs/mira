@@ -27,8 +27,8 @@ export function whaleSeat(site: WhaleSite, size: number, sea: number, t: number)
   const light = new WhaleSky().at(site, size, t), night = light.dark >= .63
   const clock = watchClock(t + site.bearing * 13), who = night && (clock < FIRST[0] || clock >= FIRST[1]) ? 1 : 0
   const own = (clock + 43 * who) % 108
-  // Through a night's watch she stands still, at the place the whole circle's motion has at its 37th second.
-  const at = night ? t + 37 - own + (own >= WATCH_END ? 108 : 0) : t
+  // Through a night's watch she stands still, until its 74th second, at the place the whole circle's motion has at its 37th.
+  const at = night ? t + 37 - own : t
   const arc = site.bearing + who * Math.PI + at * 2 * Math.PI / 380
   const orbit = WHALE_ORBIT * site.scale, inward = orbit - Math.min(FURTHEST, AWAY * site.scale)
   const her = { x: site.x + orbit * Math.cos(arc), z: site.z + orbit * Math.sin(arc) }

@@ -7,7 +7,7 @@ import * as THREE from 'three/webgpu'
 import { meetReply, meetThrough, MEET_LATER, type MeetGround } from '../../src/world/creatures/meet'
 import { whaleSeat } from '../../src/world/creatures/seaFauna/whaleSeat'
 import { WHALE_DEPTH, type WhaleSite } from '../../src/world/creatures/seaFauna/whaleSite'
-import { WhaleSky, WhaleWatch, watchClock } from '../../src/world/creatures/seaFauna/whaleWatch'
+import { WHALE_NOTICE, WhaleSky, WhaleWatch, watchClock } from '../../src/world/creatures/seaFauna/whaleWatch'
 import { WhaleVisitor } from '../../src/world/creatures/seaFauna/whaleVisitor'
 import { hourWhere } from '../../src/world/sky/hourWhere'
 import { sunDayLength, sunTimeOfDay } from '../../src/world/sky/skyParams'
@@ -44,7 +44,9 @@ function live(home: WhaleSite, who: number, from: number, hull: { x: number; z: 
 it('has a great whale up before its visitor in seconds at night, in the picture of a phone and a desktop, at any moment of the watch', () => {
   // Each moment of her 108 seconds, for the smallest family and the largest, one of them across the seam of the world.
   for (const home of [site(.75), site(1), site(1, 1023)]) at(23, home, () => {
-    for (let c = 0; c < 108; c += 6) for (const aspect of SCREENS) {
+    // With the second in which one of them has sunk and has not swum on yet (her watch ends a second before she travels).
+    const last = (73.5 - watchClock(T + home.bearing * 13) + 108) % 108
+    for (const c of [...Array.from({ length: 18 }, (_, i) => i * 6), last]) for (const aspect of SCREENS) {
       const now = T + c, start = linkTo(home, now, aspect), say = `scale ${home.scale}, ${c} s, ${aspect.toFixed(1)}`
       expect(start?.position && start.pose, `${say}: no start`).toBeDefined()
       const { x, z } = start!.position!, pose = (start as { pose: Parameters<typeof meetThrough>[0] }).pose
@@ -52,6 +54,8 @@ it('has a great whale up before its visitor in seconds at night, in the picture 
       const eyes = live(home, whaleSeat(home, SIZE, 0, now).who, now, { x, z }, 20, true), first = eyes.findIndex(eye => eye.y > .3)
       expect(first, `${say}: nobody comes up`).toBeGreaterThanOrEqual(0)
       expect(first, `${say}: a long wait at an empty sea`).toBeLessThan(100)
+      // Beside her, where she notices somebody: once the hull was laid a quarter of the circle away, and only the picture was right.
+      expect(wrapDistance(x, z, eyes[first].x, eyes[first].z, SIZE), `${say}: the hull is not beside her`).toBeLessThan(WHALE_NOTICE - 9)
       for (const eye of eyes.slice(first, first + 60).filter(one => one.y > .3)) {
         const shown = meetThrough(pose, eye.x, eye.y, eye.z, aspect, SIZE)
         expect(shown.ahead > 5 && shown.at > .15 && shown.at < .85 && shown.up > .335 && shown.up < .7, `${say}: she is out of the picture`).toBe(true)
