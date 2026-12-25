@@ -69,6 +69,16 @@ describe('Glacial camp (#1087)', () => {
     expect(fits(23, 7)).toBe(true)
   })
 
+  it('can settle beyond a blocked walking range without sending the family across it', () => {
+    const clearing = { ...flat, clear: (x: number, z: number, r = 0) => Math.hypot(x, z) > YETI_HOME_RADIUS + r }
+    expect(nearbySites(seed, home, clearing, dry).next().done).toBe(true)
+    const choice = nearbySites(seed, home, clearing, dry, 'outer').next().value!
+    expect(choice.clearRound).toBe(false)
+    for (const p of [choice.site.hearth, choice.site.parking, ...choice.site.seats]) {
+      expect(clearing.clear(p.x, p.z)).toBe(true)
+    }
+  })
+
   it('rejects steep, wet or blocked ground even when the family stays by the fire', () => {
     for (const world of [{ ...flat, ground: () => -1 }, { ...flat, ground: (x: number) => 30 + x / 4 },
       { ...flat, clear: () => false }]) {

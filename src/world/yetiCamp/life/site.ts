@@ -206,18 +206,25 @@ export function gatheringAt(seed: number, home: ResidentHome | undefined, survey
 /** Only after the old search and both walks fail. The nearest stop need
  * not face a clearing, and the clearing can lie between the old bearings.
  * Work outwards in the home, keeping the same slope and parking tests. */
-export function* nearbySites(seed: number, home: ResidentHome, survey: CreatureWorld, data: Waters) {
+export function* nearbySites(seed: number, home: ResidentHome, survey: CreatureWorld, data: Waters,
+  band: 'home' | 'outer' = 'home') {
   const clear = survey.clear
   if (!clear || !home.group.stops.length) return
   const world: CreatureWorld = { ...survey, clear: (x, z, r) => clear(x, z, r) && dry(data, x, z, r) }
-  const limit = Math.min(YETI_HOME_RADIUS, home.spec.home.radius) - FOOTPRINT
+  const inner = Math.min(YETI_HOME_RADIUS, home.spec.home.radius) - FOOTPRINT
+  // Beyond the walking grid only a local family can settle. Search one
+  // more home radius at a coarser spacing, only after the first pass fails.
+  const outer = band === 'outer'
+  const step = outer ? 4 : 2
+  const limit = outer ? inner + YETI_HOME_RADIUS : inner
   const phase = 60 * hash2(1087, 1, seed) / 4294967296
   const diagonal = Math.SQRT1_2
   const turns = [[1, 0], [diagonal, diagonal], [diagonal, -diagonal], [0, 1], [0, -1],
     [-diagonal, diagonal], [-diagonal, -diagonal], [-1, 0]]
-  for (let r = 0; r <= limit; r += 2) for (let u = -r; u <= r; u += 2) {
-    for (let v = -r; v <= r; v += Math.abs(u) === r ? 2 : 2 * r) {
-      if (u*u + v*v > limit*limit) continue
+  for (let r = 0; r <= limit; r += step) for (let u = -r; u <= r; u += step) {
+    for (let v = -r; v <= r; v += Math.abs(u) === r ? step : 2 * r) {
+      const d2 = u*u + v*v
+      if (d2 > limit*limit || (outer && d2 <= inner*inner)) continue
       const x = home.x + u, z = home.z + v
       if (!apron(world, x, z)) continue
       let distance = Infinity, stop = 0, ax = 0, az = 1
@@ -236,7 +243,7 @@ export function* nearbySites(seed: number, home: ResidentHome, survey: CreatureW
         if (!seats) continue
         const site: YetiGathering = { seed, phase, stop, seats, approach: { x: fx, z: fz },
           hearth: { x, y: world.ground(x, z), z }, parking: { x: x + PARK * fx, z: z + PARK * fz } }
-        yield { site, clearRound: offRound(home, x, z, fx, fz) }
+        yield { site, clearRound: !outer && offRound(home, x, z, fx, fz) }
       }
     }
   }
