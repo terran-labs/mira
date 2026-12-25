@@ -7,6 +7,7 @@ import { HeadlightSpot } from '../../src/vehicles/effects/headlightSpot'
 import { LAMP_DARK_GAIN_MAX } from '../../src/vehicles/effects/lampDarkGround'
 import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 import { trackedAcrossWater } from '../../src/world/water/acrossSurface'
+import { forEachWildlifeNear, wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
 import { createWaftStudy } from '../../src/world/creatures/waft'
 import { createBody } from '../../src/world/creatures/waft/body'
 import { domeHeight } from '../../src/world/creatures/waft/cap'
@@ -255,6 +256,49 @@ it('chooses the garden at the base entrance when the old pad is on the other sid
   } as unknown as WorldFaunaContext
   const resident = createGardener(ctx)
   try { expect('route' in resident && resident.route?.site).toBe(sites[0]) } finally { resident.dispose() }
+})
+
+it('keeps the live pair on the wildlife list across the seam while out of sight and removes both on disposal', () => {
+  const before = wildlifeSourceCount()
+  const data = { seed: 42, size: 1024, settings: { look: LOOK_MIRE }, roads: [],
+    layout: { spawns: [{ x: 0, z: 0 }], volcano: { x: 0, z: 400 } } }
+  const game = { scene: new Scene(), camera: new PerspectiveCamera(), isPaused: false, add() {}, remove() {} }
+  game.camera.position.z = 400
+  let layout = sites
+  const ctx = { data, game, sampler: { data, heightAt: () => .2 }, liquidHeightAt: () => -.2,
+    garden: { layout: () => layout, tend() {}, lantern() {} },
+  } as unknown as WorldFaunaContext
+  const resident = createGardener(ctx)
+  const clock = vi.spyOn(sky, 'dayNow')
+  function nearby() {
+    const seen: Vector3[] = []
+    forEachWildlifeNear(data.size, 0, 12, (x, y, z, radius, buffer, id, label) => {
+      if (id !== 'waft') return
+      expect(radius).toBeGreaterThan(0)
+      expect(buffer).toBeGreaterThan(radius)
+      expect(label).toBeTruthy()
+      seen.push(new Vector3(x, y, z))
+    }, data.size)
+    return seen
+  }
+  try {
+    const route = planGarden(data.seed, LOOK_MIRE, sites, () => .2, () => -.2)!
+    for (const t of [4, route.meeting, 4 + route.group.cycle / 2]) {
+      const time = t - route.group.phase
+      clock.mockReturnValue(time)
+      resident.update(t)
+      const positions = route.pairAt(time, [], data.size).map(p => p.position.clone())
+      expect(nearby()).toEqual(positions)
+      expect(nearby()).toEqual(positions)
+    }
+    layout = []
+    resident.update(100)
+    expect(nearby()).toEqual([])
+  } finally {
+    clock.mockRestore()
+    resident.dispose()
+  }
+  expect(wildlifeSourceCount()).toBe(before)
 })
 
 it('holds the pose and light through a pause, then removes the gardener with the world', () => {

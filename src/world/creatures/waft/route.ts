@@ -245,5 +245,5 @@ export function planGarden(seed: number, look: number, sites: readonly GrottoSit
   function at(t: number, visitors: readonly WorldPerson[], size: number) {
     return pairAt(t, visitors, size)[0]
   }
-  return { site, plants, caps, eye, entry, group, at, pairAt, welcome, meeting: linger + legs[0].move / 2 }
+  return { site, plants, caps, eye, entry, group, at, pairAt, welcome, radius: species.radius, meeting: linger + legs[0].move / 2 }
 }

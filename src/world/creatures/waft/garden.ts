@@ -1,7 +1,8 @@
 import { AdditiveBlending, Mesh, MeshBasicNodeMaterial, Vector3 } from 'three/webgpu'
 import { uniform, vertexColor } from 'three/tsl'
+import type { CreatureEvent } from '../../../../shared/creatureEvents'
 import { faunaDetail, faunaRange } from '../../../../shared/faunaParams'
-import { nearestImage } from '../../../../shared/wrap'
+import { nearestImage, wrapDistance } from '../../../../shared/wrap'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
 import { applyCurve, markStaticCurveTree } from '../../curve'
@@ -9,6 +10,7 @@ import { worldVehicles } from '../../people'
 import { dayNow } from '../../sky/dayCycle'
 import { materializationPointOf } from '../../terrain/spawn'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
+import { registerWildlifeSource } from '../../wildlifeRegistry'
 import { shadeGeometry } from '../groundShade'
 import type { WorldFaunaContext } from '../worldFauna'
 import { createBody } from './body'
@@ -53,7 +55,8 @@ export function createGardener(ctx: WorldFaunaContext) {
     scene.add(body.root, pool)
     return { body, pool, strength, point: new Vector3(), patch: new Vector3(), light: 0 }
   })
-  let last = NaN, held = 0, pending = true
+  let last = NaN, held = 0, pending = true, located = false
+  let visit: CreatureEvent | undefined
   const warm = () => residents.flatMap(({ body, pool }) => [body.inner, body.mantle, pool])
   const warming = { precompileMeshes: warm, precompileQualityMeshes: warm, dispose() {} }
   game.add(warming, 'Waft warm-up')
@@ -63,6 +66,8 @@ export function createGardener(ctx: WorldFaunaContext) {
       sites = garden!.layout()
       route = plan()
       garden!.tend(route?.plants ?? [])
+      visit = undefined
+      located = false
       pending = true
     }
     // Track the room even out of view. A free camera can arrive while
@@ -70,6 +75,7 @@ export function createGardener(ctx: WorldFaunaContext) {
     if (!Number.isFinite(last) || (!game.isPaused && last !== seconds)) {
       last = seconds
       held = dayNow()
+      located = false
       pending = true
     }
     const eye = camera.position
@@ -77,10 +83,9 @@ export function createGardener(ctx: WorldFaunaContext) {
     const near = route && range > 0 && Math.hypot(nearestImage(route.site.x, eye.x, data.size) - eye.x,
       nearestImage(route.site.z, eye.z, data.size) - eye.z) < 130 * range
     const visitors = near && pending && route ? worldVehicles() : undefined
-    const poses = visitors && route
-      ? route.pairAt(held, visitors, data.size, route.welcome(held, visitors, data.size))
-      : undefined
-    if (poses) pending = false
+    if (visitors && route) visit = route.welcome(held, visitors, data.size)
+    const poses = visitors && route ? route.pairAt(held, visitors, data.size, visit) : undefined
+    if (poses) { pending = false; located = true }
     for (const [i, resident] of residents.entries()) {
       const { body, point, pool, strength, patch } = resident
       const { root, task, inner, mantle } = body
@@ -127,7 +132,24 @@ export function createGardener(ctx: WorldFaunaContext) {
         resident.light, i)
     }
   }
+  update(0)
+  // A bot can reach the garden while the camera is across the world.
+  // Sample the round once for nearby queries without posing either skin
+  // or letting a query propose a visit on a driver's behalf.
+  const unregister = registerWildlifeSource((emit, x, z, range, wrap) => {
+    if (!route || !(faunaRange.value > 0)) return
+    // Allow for the stand, the drift beyond its caps and the wildlife buffer.
+    if (x != null && z != null && range != null &&
+      wrapDistance(x, z, route.site.x, route.site.z, wrap ?? 0) > range + 24) return
+    if (!located) {
+      const poses = route.pairAt(held, worldVehicles(), data.size, visit)
+      for (let i = 0; i < residents.length; i++) residents[i].point.copy(poses[i].position)
+      located = true
+    }
+    for (const { point } of residents) emit(point.x, point.y, point.z, route.radius, undefined, 'waft', 'Waft gardeners', true)
+  })
   function dispose() {
+    unregister()
     garden!.tend([])
     game.remove(warming)
     for (const [i, { body, pool }] of residents.entries()) {
@@ -140,6 +162,5 @@ export function createGardener(ctx: WorldFaunaContext) {
     }
     geometry.dispose()
   }
-  update(0)
   return { update, dispose, root: first.root, get route() { return route } }
 }
