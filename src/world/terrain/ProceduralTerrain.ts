@@ -669,6 +669,7 @@ export class ProceduralTerrain implements Terrain {
       () => this.grottos.footprints,
       coverMergeSupported(game.renderer),
     ), 'Ground cover')
+    this.cover.replantComing = () => this.owed !== undefined
     // The cover thins under drawn snow (#807), read with the noise backend surfaceAt uses.
     this.cover.snowF16 = () => {
       const r = game.renderer as unknown as { backend?: { isWebGPUBackend?: boolean }; hasFeature?: (name: string) => boolean }
