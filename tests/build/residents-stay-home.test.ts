@@ -10,7 +10,7 @@
 import { expect, it } from 'vitest'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
-import { SCULPT } from '../../src/world/terrain/sculpt'
+import { MIN_POND, SCULPT, pondRefusal } from '../../src/world/terrain/sculpt'
 import { planResidents } from '../../src/world/creatures/glacialFauna/residents'
 import { generateTerrain, type GenerateOptions } from '../../src/world/terrain/generate'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
@@ -47,9 +47,11 @@ it('walks the Yeti family round a pond poured on their path', () => {
   expect(yeti, 'a Yeti family to watch').toBeDefined()
   const apart = (a: { x: number; z: number }, x: number, z: number) => Math.hypot(wrapDelta(a.x, x, size), wrapDelta(a.z, z, size))
   const steps = (home: typeof yeti) => home!.group.members.flatMap(m => m.legs.flatMap(({ path }) => Array.from({ length: path.n }, (_, i) => ({ x: path.x[i], z: path.z[i] }))))
-  // On the step of their round furthest from home.
-  const at = steps(yeti).sort((a, b) => apart(yeti!, b.x, b.z) - apart(yeti!, a.x, a.z))[0]
-  const wet = world({ sculpt: [{ t: SCULPT.carve, x: at.x, z: at.z, r: 24, a: 5 }, { t: SCULPT.pond, x: at.x, z: at.z, r: 16, a: 0 }] })
+  // On the step of their round furthest from home whose ground takes a pond at all.
+  const round = steps(yeti).sort((a, b) => apart(yeti!, b.x, b.z) - apart(yeti!, a.x, a.z))
+  const spot = round.find(p => !pondRefusal(plain, p.x, p.z, MIN_POND))
+  expect(spot, 'ground on their round that takes a pond').toBeDefined()
+  const wet = world({ sculpt: [{ t: SCULPT.pond, x: spot!.x, z: spot!.z, r: MIN_POND, a: 0 }] })
   const [pond] = wet.lava.pools.filter(p => p.player)
   expect(pond, 'the pond was poured').toBeDefined()
   expect(steps(yeti).some(p => apart(pond, p.x, p.z) < pond.radius), 'it lies on their old round').toBe(true)

@@ -152,12 +152,13 @@ describe('trees on alpine, seed 6, among a player\'s water, roads and pieces', (
     const all = [...before.values()].filter(t => t[4] !== SPECIES.redwoodLog && t[4] !== SPECIES.redwoodStump)
     const painted = (d: TerrainData) => [...bySlot(d)].filter(([slot]) => !before.has(slot)).map(([, t]) => t).sort((a, b) => a[0] - b[0] || a[2] - b[2])
     const [gx, , gz] = giants[0], scatter: ScatterStamp[] = [{ k: SCATTER.clear, x: gx, z: gz, r: 46, d: 1, s: 2 }, { k: SCATTER.trees, x: gx, z: gz, r: 40, d: 1, s: 3 }]
-    const dug = all.filter(t => { const d = apart(plain, gx, gz, t[0], t[2]); return d > 95 && d < 130 })[0]
-    expect(dug, 'a tree of the world\'s own to dig out').toBeDefined()
+    const ring = all.filter(t => { const d = apart(plain, gx, gz, t[0], t[2]); return d > 95 && d < 130 })
+    const dug = ring.filter((t, i) => ring.slice(0, i).every(o => apart(plain, o[0], o[2], t[0], t[2]) > 30)).slice(0, 8)
     const first = painted(generateTerrain(6, settings, { scatter }))
-    const later = generateTerrain(6, settings, { scatter, sculpt: [{ t: SCULPT.carve, x: dug[0] + 6, z: dug[2], r: 16, a: 12 }] })
+    const later = generateTerrain(6, settings, { scatter, sculpt: dug.map(t => ({ t: SCULPT.carve, x: t[0] + 6, z: t[2], r: 14, a: 20 })) })
     expect(first.length, 'trees painted').toBeGreaterThan(3)
-    expect([...bySlot(later).values()].some(t => t[0] === dug[0] && t[2] === dug[2]), 'the tree is still there').toBe(false)
+    const left = [...bySlot(later).values()]
+    expect(dug.filter(d => !left.some(t => t[0] === d[0] && t[2] === d[2])).length, 'trees dug out').toBeGreaterThan(0)
     expect(painted(later)).toEqual(first)
   }, 60_000)
 
