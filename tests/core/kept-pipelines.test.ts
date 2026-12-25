@@ -12,6 +12,9 @@ import { KeptPipelines, type KeptWorker } from '../../src/core/keptPipelines'
 import { installRenderPipelineCache } from '../../src/core/renderPipelineCache'
 import { installShaderModuleCache } from '../../src/core/shaderModuleCache'
 
+/** Real time, for the worker's unpacking and hashing, which the faked clock does not move. */
+const realTimeout = setTimeout, real = (ms: number) => new Promise<void>(done => { realTimeout(done, ms) })
+
 type Table = Map<string, unknown>
 const backend = (table: Table): KeptBackend => ({
   keys: async () => [...table.keys()],
@@ -52,8 +55,14 @@ function visit(connect: () => Promise<KeptBackend>, build = 'build-1') {
       fragment: { ...gpu.get(fs).module!, targets: [{ format: 'rgba16float' }] }, primitive: { topology: 'triangle-list', stripIndexFormat: undefined },
     } as never)
   }
-  /** Let the worker and the page finish everything they have to do. */
-  const settle = async () => { for (let i = 0; i < 12; i++) { await work; await vi.advanceTimersByTimeAsync(1000) } }
+  /** Let the worker and the page finish everything they have to do. The worker may be waiting for the page's next frame. */
+  const settle = async () => {
+    for (let i = 0, quiet = 0; i < 600 && quiet < 12; i++) {
+      const done = await Promise.race([work.then(() => true), real(1).then(() => false)])
+      quiet = done ? quiet + 1 : 0
+      await vi.advanceTimersByTimeAsync(done ? 1000 : 50)
+    }
+  }
   return { native, kept, ask, settle }
 }
 type Visit = ReturnType<typeof visit>
@@ -116,6 +125,7 @@ describe('a second visit', () => {
     const report = v.kept.tap('2-0', 'alpine', '7')
     const seen: number[] = []
     for (let i = 0; i < 40; i++) {
+      await real(2)
       await vi.advanceTimersByTimeAsync(frames[i] ?? 16)
       const due = next; next = []
       for (const fn of due) fn()
