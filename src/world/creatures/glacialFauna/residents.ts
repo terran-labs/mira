@@ -158,9 +158,10 @@ export class Residents {
     one.visiting = -1; one.play = 0
     if (!frozen) followCreatureTrip(plan, planKey, group, index, shown, one)
     const agreeing = creatureRoom(), herd = plan.groups[group], standing = this.standing
-    // Returning to a seat starts another rest. The timetable may already
-    // be minutes into it. Use room time so a paused redraw sees the same sit.
-    const returned = one.trip?.end ?? one.tripEnd
+    // A resident starts sitting down on return, even if its scheduled rest
+    // began minutes ago. Booking another trip must not erase that return
+    // while the resident is still settling into its seat.
+    const returned = one.trip && shown >= one.trip.end ? one.trip.end : one.tripEnd
     if (returned !== undefined && shown >= returned && shown - returned < pose.since) {
       pose.since = shown - returned
       pose[one.activity] *= Math.min(1, pose.since / 1.6)
