@@ -45,7 +45,7 @@ const sample = page => page.evaluate(() => {
   return {
     room: net?.clock?.now?.() ?? Date.now() / 1000, busy: s.ufo.busy, available: s.ufo.available,
     craft: craft?.parent ? [craft.position.x, craft.position.y, craft.position.z] : null,
-    light: Boolean(light?.visible), player: [p.x, p.y, p.z],
+    light: Boolean(light?.visible), player: [p.x, p.y, p.z], wrap: s.terrain.wrapSize || 0,
     // Where the light falls on this screen, -1 to 1 each way, so a frame can be read against it.
     lightAt: light?.visible ? (v => [+v.x.toFixed(2), +v.y.toFixed(2), v.z < 1])(light.getWorldPosition(p.clone()).project(s.game.camera)) : null,
   }
@@ -73,7 +73,7 @@ try {
       }
       return true
     }
-    for (const range of [900, 700, 1100, 550]) for (let k = 0; k < 32; k++) {
+    for (const range of [650, 750, 550, 850]) for (let k = 0; k < 32; k++) {
       const a = k * Math.PI / 16, bx = x + range * Math.cos(a), bz = z + range * Math.sin(a), h = s.terrain.heightAt(bx, bz)
       if (!(h > sea + 6) || !clear(bx, bz, h)) continue
       s.player.teleport({ x: bx, y: h + 2, z: bz }, Math.atan2(x - bx, z - bz))
@@ -111,17 +111,22 @@ try {
   console.log('CALLED', called)
   const trace = []
   const started = Date.now()
-  let seenBoth = 0, worst = 0, lights = 0, compared = 0
+  let seenBoth = 0, worst = 0, lights = 0, compared = 0, apart = 0, oneOff = 0
+  // Each page draws the copy of the craft nearest its own camera, so in a world that wraps the two
+  // may hold copies one world apart: the same craft. Compare them a world apart or not.
+  const along = (d, wrap) => wrap > 0 ? d - Math.round(d / wrap) * wrap : d
   while (Date.now() - started < 60000) {
     const [sa, sb] = await Promise.all(pages.map(sample))
     trace.push({ ms: Date.now() - started, a: sa, b: sb })
     if (sa.craft && sb.craft) {
       seenBoth++
       // The two samples are taken a few milliseconds of room time apart; a craft at 40 m/s moves a metre or two in that.
-      const gap = Math.hypot(sa.craft[0] - sb.craft[0], sa.craft[1] - sb.craft[1], sa.craft[2] - sb.craft[2])
+      const gap = Math.hypot(along(sa.craft[0] - sb.craft[0], sa.wrap), sa.craft[1] - sb.craft[1], along(sa.craft[2] - sb.craft[2], sa.wrap))
       const slack = 3 + Math.abs(sa.room - sb.room) * 60
       compared++
-      if (gap > slack) worst = Math.max(worst, gap)
+      // An onlooker's craft waits unseen over the visited player for the frame before it takes up
+      // the flight, so one sample apart is counted and reported; two running is a craft in two places.
+      if (gap > slack) { if (++apart > 1) worst = Math.max(worst, gap); else oneOff++ } else apart = 0
     }
     if (sb.light) lights++
     if (trace.length % 8 === 0) for (const [i, page] of pages.entries()) await page.screenshot({ path: join(out, `${i ? 'bob' : 'alice'}-${String(trace.length).padStart(3, '0')}.png`) })
@@ -134,7 +139,7 @@ try {
   console.log('BUILT IN PLAY', JSON.stringify({ alice: built[0].length, bob: built[1].length, alice_what: [...new Set(built[0])], bob_what: [...new Set(built[1])] }))
   const onScreen = trace.filter(t => t.b.lightAt && t.b.lightAt[2] && Math.abs(t.b.lightAt[0]) < 1 && Math.abs(t.b.lightAt[1]) < 1)
   console.log('LIGHT ON SCREEN', JSON.stringify({ samples: onScreen.length, first: onScreen[0]?.b.lightAt ?? null, middle: onScreen[onScreen.length >> 1]?.b.lightAt ?? null }))
-  console.log('RESULT', JSON.stringify({ called, samples: trace.length, seenBoth, compared, worstGapMetres: +worst.toFixed(2), bobBusy: busyOnBob, bobLightSamples: lights, errors }))
+  console.log('RESULT', JSON.stringify({ called, samples: trace.length, seenBoth, compared, worstGapMetres: +worst.toFixed(2), singleSamplesApart: oneOff, bobBusy: busyOnBob, bobLightSamples: lights, errors }))
   failed = !called || seenBoth < 20 || worst > 0 || !busyOnBob || errors.length > 0 || (far && lights < 5)
 } catch (e) {
   console.log('ERROR', e?.stack ?? String(e)); failed = true

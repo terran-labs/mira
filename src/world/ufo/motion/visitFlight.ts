@@ -286,6 +286,18 @@ export function visitPresence(presence: number, distance: number, reach: number,
   return presence * visitEase((limit - distance) / 36)
 }
 
+/**
+ * How bright the distant light is (#1006): what distance hides of the hull, the light shows. In a
+ * world that wraps, a viewer is shown the nearest copy of the craft, and half a world away that
+ * copy changes sides; the light is out before then, so nothing jumps across the sky.
+ */
+export function visitFarLight(whole: number, presence: number, dx: number, dz: number, wrapSize?: number): number {
+  const level = Math.max(0, whole - presence)
+  if (!(wrapSize && wrapSize > 0)) return Number.isFinite(level) ? level : 0
+  const seam = wrapSize / 2 - Math.max(Math.abs(dx), Math.abs(dz))
+  return Number.isFinite(level + seam) ? level * visitEase((seam - 40) / 120) : 0
+}
+
 /** Setpoint stays inside the certified greeting footprint, even after sustained driving. */
 export function visitFollowTarget(displacement: number): number {
   if (!Number.isFinite(displacement)) return 0

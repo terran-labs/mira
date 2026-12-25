@@ -17,7 +17,7 @@ import {
 } from '../../shared/ufoVisits'
 import { OPAL_FINISHES, OPAL_SHAPES } from '../../src/world/ufo/motion/opalVisitSwitch'
 import { createOpalVisit, type VisitDraft } from '../../src/world/ufo/motion/opalVisit'
-import { planVisitFlight, sampleVisitFlight, visitFlightOf, visitPlanOf } from '../../src/world/ufo/motion/visitFlight'
+import { planVisitFlight, sampleVisitFlight, visitFarLight, visitFlightOf, visitPlanOf } from '../../src/world/ufo/motion/visitFlight'
 import { createPhoneHome, type VisitSync } from '../../src/world/ufo/phoneHome'
 import { liveUfoVisit, proposeUfoVisit, receiveUfoVisit, resetUfoVisits, setUfoRoom, wiredUfoVisit } from '../../src/world/ufo/visitRoom'
 import type { Craft } from '../../src/world/ufo/craft'
@@ -94,6 +94,19 @@ describe('one record, every screen', () => {
     expect(decodeUfoVisit(JSON.parse(JSON.stringify(encodeUfoVisit(place))))).toEqual(place)
     expect(decodeUfoVisit([...wire, 2])).toBeNull()
     expect(decodeUfoVisit([...wire, 1, 0])).toBeNull()
+  })
+
+  it('puts the distant light out before the far side of a wrapped world, where the nearest craft changes sides', () => {
+    const size = 2048
+    // Beyond the hull's reach the light is lit; at the seam, on either axis, it is out on both sides of it.
+    expect(visitFarLight(1, 0, 600, 0, size)).toBeGreaterThan(0.9)
+    for (const d of [size / 2 - 1, size / 2, size / 2 + 1]) {
+      expect(visitFarLight(1, 0, d, 10, size)).toBe(0)
+      expect(visitFarLight(1, 0, 10, -d, size)).toBe(0)
+    }
+    // A world that does not wrap has no seam.
+    expect(visitFarLight(1, 0, 5000, 0, 0)).toBe(1)
+    expect(visitFarLight(1, 1, 100, 0, size)).toBe(0)
   })
 
   it('flies a visit to a place as drawn, wherever the player who proposed it drives', () => {

@@ -21,7 +21,7 @@ import { headingOf, noseForward } from './forward'
 import { terrainCeiling, visitImage, visitObstacles, type VisitTerrain } from './visitClearance'
 import {
   continueVisitFlight, planVisitFlight, sampleVisitFlight, visitEase, visitFollowTarget, visitPresence,
-  type OpalVisitPlan,
+  type OpalVisitPlan, visitFarLight,
 } from './visitFlight'
 import type { OpalVisitChoice } from './opalVisitSwitch'
 import { UFO_VISIT_LEAD, visitEnd, type UfoVisit, type VisitFlight } from '../../../../shared/ufoVisits'
@@ -526,7 +526,7 @@ export function createOpalVisit(o: OpalVisitOptions): System {
       const presence = visitPresence(sample.presence * fade, Math.hypot(x - eye.x, z - eye.z), sample.reach, o.terrain.wrapSize)
       // What distance hides of the hull, the far light shows: one fades as the other comes.
       const whole = visitEase(sample.presence * fade)
-      o.far?.(x, sample.y, z, Math.max(0, whole - presence), eye)
+      o.far?.(x, sample.y, z, visitFarLight(whole, presence, x - eye.x, z - eye.z, o.terrain.wrapSize), eye)
       craft.object.position.set(x, sample.y, z)
       if (yaw === undefined) yaw = sample.yaw
       const difference = sample.yaw - yaw
