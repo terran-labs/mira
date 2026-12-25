@@ -193,12 +193,16 @@ export function knobbed<T>(m: Arithmetic<T>, body: T, cell: T, share: T): T {
 }
 /**
  * How post.cloudKnobHold ties the knobs to a cloud. Loose bits came from places just short of being cloud: a knob there
- * stands alone in clear air. A place's nearest billow is told from what the march has read: over a ball the cloud falls by
- * about `ball` from its middle, where the crease is 0, to its rim. So body + crease * ball is what the billow holds at its
- * middle, wherever in it the place lies. One whose middle is no cloud has no knobs, and they are whole on one whose middle
- * is `over` past what cloud needs. A small puff stays a smooth puff, and a knob roughens a cloud but never makes one.
+ * stands alone in clear air. A place's nearest billow is told from what the march has read: the cloud falls from its
+ * middle, where the crease is 0, to its rim, and body + crease * ball guesses what the middle holds, wherever in it the
+ * place lies. One whose middle is no cloud has no knobs, and they are whole on one whose middle is `over` past what cloud
+ * needs. So a small puff stays a smooth puff, and more than half of the knobs that stood alone are gone.
+ *
+ * Both are chosen by counting, on one 512 m tile at five covers, the bits that would show apart from any cloud: 92 on shape
+ * 2's smooth cloud, 128 with every knob, 108 with these, which leave nine tenths of the knobs' work. Fewer bits cost
+ * knobs at an even rate: 103 at 0.1 over 0.08, for eight tenths. The 92 are the cloud's own, and today's cloud has 93.
  */
-export const KNOB_HOLD = { ball: 0.35, over: 0.08 } as const
+export const KNOB_HOLD = { ball: 0.15, over: 0.08 } as const
 /** The share of the knobs the outline takes, 1 with `hold` at 0. The hollows between them are shaded whole either way. */
 export function knobsKept<T>(m: Arithmetic<T>, body: T, crease: T, need: T, hold: T): T {
   const proud = m.sub(m.add(body, m.mul(crease, m.of(KNOB_HOLD.ball))), need)
