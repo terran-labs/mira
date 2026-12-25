@@ -33,6 +33,10 @@ RESULTS, LIST, LOCK = ROOT / 'results', ROOT / 'keep.jsonl', ROOT / 'keep.lock'
 THIN = '.no-pictures.tar.gz'  # what an archive without its pictures is called, so that no old command unpacks it and finds none to compare
 FOLDERS = ('bundles', 'mira-builds')
 RESULT = r'\d{4}-\d{6}-[a-z]+-[0-9a-z~]+'  # the id of a job, and so the name of its result
+SCRIPT = r'[\w-][\w.-]*\.(?:sh|[mc]?js|m?ts|py)'  # one that a lane has put right into the queue's folder
+# What a job may say of the queue's folder without a reach for old results: one of them in full, a script there, which is read for what it says
+# itself, and what the release tool writes there.
+IN_FULL = re.compile(r'mira-queue/+(?:results/+' + RESULT + '|' + SCRIPT + r'|suites/+[\w.-]+)(?![\w~*?$\[{])')
 
 
 @contextmanager
@@ -66,8 +70,9 @@ def kept():
 
 
 def may_read_any(text):
-    """Whether a text may reach a result that it does not name in full: `results/$i.tgz`, `results/*`, `cd ~/mira-queue`, `nexus-queue.py ended`."""
-    return bool(re.search(r'mira-queue|nexus-(?:queue|result)\.py', re.sub(r'mira-queue/+results/+' + RESULT + r'(?![0-9a-z~*?$\[{])', '', text)))
+    """Whether a text may reach a result that it does not name in full: `results/$i.tgz`, `results/*`, `cd ~/mira-queue`, `nexus-queue.py ended`. A test
+    of the runner, which starts the one of its own checkout, may not."""
+    return bool(re.search(r'mira-queue|(?<!tools/nexus/)nexus-(?:queue|result)\.py', IN_FULL.sub('', text)))
 
 
 def place(name):
