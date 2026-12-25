@@ -1,10 +1,17 @@
 import { Quaternion, Vector3, type Group } from 'three/webgpu'
 import { placeOf } from '../../chain'
-import { solveLimb, type LimbSpec } from '../../rig'
-import { joint, smooth } from '../../worldFauna/sculpt'
+import { solveLimb, TREAD_LIMIT, type LimbSpec } from '../../rig'
+import { joint, smooth, type Ground } from '../../worldFauna/sculpt'
 
 export const point = (x = 0, y = 0, z = 0) => new Vector3(x,y,z)
 export const unit = (v = 0) => Math.min(1,Math.max(0,v))
+
+/** A bank sampled in the animal's frame, with the same tilt limit as a walking sole. */
+export function bankNormal(ground: Ground, x: number, z: number, reach: number, out: Vector3) {
+  const dx = ground(x-reach,z)-ground(x+reach,z)
+  const dz = ground(x,z-reach)-ground(x,z+reach)
+  return out.set(dx,Math.max(2*reach,Math.hypot(dx,dz)/Math.tan(TREAD_LIMIT)),dz).normalize()
+}
 
 /** Feet are given in root space. A moving shoulder cannot pull a hand off its leaf. */
 export function limb(root: Group, parent: Group, name: string, hip: Vector3, pad: Vector3,

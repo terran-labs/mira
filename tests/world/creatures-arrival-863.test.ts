@@ -69,7 +69,7 @@ describe.each([['volcanic', 373048], ['volcanic', 77], ['volcanic', 894493], ['d
   }, 60_000)
 })
 
-describe.each(['desert', 'badlands'])('the first animal on %s', id => {
+describe.each(['desert', 'badlands', 'swamp'])('the first animal on %s', id => {
   it('is in sight at every moment, off the pad, the roads and the way ahead, and in one place for a desktop and a phone', () => {
     let clock = 1_800_000_000
     const seed = id === 'desert' ? DESERT_WITH_ROOM : SEED

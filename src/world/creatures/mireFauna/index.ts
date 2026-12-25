@@ -1,6 +1,6 @@
 import { Group, type Mesh } from 'three/webgpu'
 import { faunaDetail, faunaRange, faunaShield, faunaShieldBounce } from '../../../../shared/faunaParams'
-import { nearestImage } from '../../../../shared/wrap'
+import { nearestImage, wrapDelta } from '../../../../shared/wrap'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
 import { markStaticCurveTree } from '../../curve'
@@ -21,7 +21,7 @@ import type { WorldFaunaContext } from '../worldFauna'
 import { FaunaBatch, shieldBetween } from '../worldFauna/batch'
 import { materials, randomStream } from '../worldFauna/sculpt'
 import { frogSkin } from './skin'
-import { planMire, type MirePlan } from './bank'
+import { CAPYBARA_SIZE, planMire, type MirePlan } from './bank'
 import { capybara, chorus, frog, heron, ROUND, type Moment } from './motion'
 
 export interface MireFamily {
@@ -141,7 +141,10 @@ function create(ctx: WorldFaunaContext): MireFamily {
     }
   }
 
-  const bank = plan.bank
+  const {bank} = plan, first = plan.lawn ?? plan.rise
+  // The family is moved to the viewer as one piece, by whichever of its two grounds is the nearer: the other is then either near
+  // it as well or out of sight.
+  const off = (p: {x: number; z: number}, eye: {x: number; z: number}) => wrapDelta(p.x,eye.x,data.size)**2+wrapDelta(p.z,eye.z,data.size)**2
   const drawOrder = residents.slice()
   const nearest = (a: typeof residents[number], b: typeof residents[number]) => a.distance-b.distance
   function update(seconds: number) {
@@ -156,6 +159,7 @@ function create(ctx: WorldFaunaContext): MireFamily {
       frame.now = dayNow()
       frame.t = ((frame.now+plan!.offset)%ROUND+ROUND)%ROUND
       frame.night = chorus(frame.now,plan!.bank.x,data.size)
+      frame.surface = ctx.liquidHeightAt
       frame.visitors = worldPeople()
       // Leave the plan and registry in canonical coordinates. Only the
       // batch parent moves to the camera's nearest image of the bank.
@@ -171,7 +175,8 @@ function create(ctx: WorldFaunaContext): MireFamily {
     }
     const reach = faunaRange.value
     top.visible = reach>0 && worldSeaKind.value===1
-    top.position.set(nearestImage(bank.x,eye.x,data.size)-bank.x,0,nearestImage(bank.z,eye.z,data.size)-bank.z)
+    const by = first && off(first,eye) < off(bank,eye) ? first : bank
+    top.position.set(nearestImage(by.x,eye.x,data.size)-by.x,0,nearestImage(by.z,eye.z,data.size)-by.z)
     let visible = 0
     for (const a of residents) {
       const p = a.root.position
@@ -232,4 +237,6 @@ export const MIRE_CAST = {
   id:'mire-cast',
   matches:(data: Pick<TerrainData,'settings'>) => Math.round(data.settings.look)===LOOK_MIRE && !data.settings.dry,
   create,
+  // Two of the capybaras graze in sight of the start, or a heron stands there (#863).
+  arrival:CAPYBARA_SIZE,
 } as const

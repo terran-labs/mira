@@ -1,6 +1,6 @@
 import { Vector3 } from 'three/webgpu'
 import { worldLavaAltitude } from '../../../../shared/params'
-import { wrapDelta } from '../../../../shared/wrap'
+import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
 import { buildGrottoLayout, worldGrottoDensity, worldGrottoSeed, worldGrottos } from '../../terrain/Grottos'
 import { lavaSurfaceAt } from '../../terrain/lava'
 import { mireSites, type Site } from '../../terrain/mireFlora/grove'
@@ -22,8 +22,21 @@ export interface FrogPlant extends Site {
   yaw: number
   y: number
 }
+/** Level open ground in the first view of the start, where the mother and her calf graze (#863). */
+export interface Lawn extends Site {
+  /** Unit vector from the start to here. They walk and lie across it, side on to an arriving player. */
+  dx: number
+  dz: number
+}
 export interface MirePlan {
   bank: Bank
+  /** Absent where no lawn lies in the first view, or nobody asks for one: the three are then all at the bank. */
+  lawn?: Lawn
+  /**
+   * Where no lawn lies in the first view but a rise does: the wading heron's ground, in place of its stretch of the bank. Only the
+   * direction uphill and `wades[1]` mean anything on it.
+   */
+  rise?: Bank
   water: number
   frogs: FrogPlant[]
   offset: number
@@ -38,6 +51,76 @@ export function bankPoint(bank: Bank, u: number, v: number, out: Site) {
 const AROUND = [[1,0],[.707,.707],[0,1],[-.707,.707],[-1,0],[-.707,-.707],[0,-1],[.707,-.707]] as const
 export const lane = (i: number) => (i - 1) * 1.65
 export const edge = (i: number) => i ? 4.6 : -3.9
+
+/** The largest capybara from nose to rump, metres (models/capybara.ts). */
+export const CAPYBARA_SIZE = 1.3
+/** Half the way the two walk across their lawn, and how far the calf keeps on the near side of its mother and behind her, metres. */
+export const LAWN_WALK = 2
+export const CALF_ASIDE = 1.45
+export const CALF_BEHIND = .55
+/** How far from the lawn's middle any part of either gets, metres. */
+const LAWN_ROOM = 4
+
+/** A point `along` the walk and `beyond` the lawn's middle, seen from the start. */
+export function lawnPoint(lawn: Lawn, along: number, beyond: number, out: Site) {
+  out.x = lawn.x - lawn.dz * along + lawn.dx * beyond
+  out.z = lawn.z + lawn.dx * along + lawn.dz * beyond
+}
+
+/**
+ * The lawn in the first view (#863). No Mire start has water in sight: each stands on a plateau 14 m over the sea, and the nearest
+ * bank is 80 m to 360 m off. Capybaras graze well away from the water, so the mother and her calf come up to where a player
+ * arrives. The third stays at the bank with the herons.
+ */
+function firstLawn({ data, sampler, clear, arrival }: WorldFaunaContext, water: number): Lawn | undefined {
+  const ground = (x: number, z: number) => sampler.heightAt(x,z), home = (v: number) => wrapCoord(v,data.size)
+  const point = { x:0, z:0 }
+  return arrival?.settle('capybaras', { size:CAPYBARA_SIZE, room:LAWN_ROOM, drawn:75, tries:30 }, ({ x, z, dx, dz }) => {
+    const lawn: Lawn = { x, z, dx, dz }
+    // All the ground they walk and lie on: dry, free, gentle, and too even for a paw to hang over a dip.
+    for (let along=-3.5; along<=3.5; along+=.5) for (let beyond=-2.5; beyond<=1; beyond+=.5) {
+      lawnPoint(lawn,along,beyond,point)
+      const px = point.x, pz = point.z, h = ground(px,pz)
+      if (h < water+1 || !(lavaSurfaceAt(data.lava,home(px),home(pz),-Infinity) < h)) return
+      if (!arrival.open(px,pz,.6) || (clear && !clear(px,pz,.6))) return
+      for (const [ax,az] of [[.5,0],[0,.5]]) {
+        const a = ground(px-ax,pz-az), b = ground(px+ax,pz+az)
+        if (Math.abs(b-a) > .14 || Math.abs(a+b-2*h) > .03) return
+      }
+    }
+    return lawn
+  })
+}
+
+/** A great blue heron as it stands, metres (models/heron.ts), and how far from the middle of its ground any part of it gets. */
+const HERON_SIZE = 1.04
+const RISE_ROOM = 2
+
+/**
+ * The rise in the first view, for a start with no lawn (#863): great blue herons hunt voles in open grass well away from water. Like
+ * the shallows of the bank it is walked level, along the slope, so a hillside too steep for a capybara to lie on will do.
+ */
+function firstRise({ data, sampler, clear, arrival }: WorldFaunaContext, water: number): Bank | undefined {
+  const ground = (x: number, z: number) => sampler.heightAt(x,z), home = (v: number) => wrapCoord(v,data.size)
+  const point = { x:0, z:0 }
+  return arrival?.settle('great blue heron', { size:HERON_SIZE, room:RISE_ROOM, drawn:75, tries:30 }, ({ x, z }) => {
+    const dx = ground(x+1,z)-ground(x-1,z), dz = ground(x,z+1)-ground(x,z-1), norm = Math.sqrt(dx*dx+dz*dz)
+    if (norm < .02) return
+    const ux = dx/norm, uz = dz/norm
+    // Its walk lies `edge(1)` along a bank from the bank's middle, so the middle is put that far off.
+    const rise: Bank = { x:x+uz*edge(1), z:z-ux*edge(1), dx:ux, dz:uz, pools:[], wades:[0,0] }
+    // Dry and free all along its walk. Across the slope no more than a foot can take up, along it no step.
+    for (let v=-1.5; v<=1.5; v+=.5) for (let u=-.5; u<=.5; u+=.5) {
+      bankPoint(rise,u,edge(1)+v,point)
+      const px = point.x, pz = point.z, h = ground(px,pz)
+      if (h < water+1 || !(lavaSurfaceAt(data.lava,home(px),home(pz),-Infinity) < h)) return
+      if (!arrival.open(px,pz,.5) || (clear && !clear(px,pz,.5))) return
+      if (Math.abs(ground(px+ux*.5,pz+uz*.5)-ground(px-ux*.5,pz-uz*.5)) > .26) return
+      if (Math.abs(ground(px-uz*.25,pz+ux*.25)-ground(px+uz*.25,pz-ux*.25)) > .05) return
+    }
+    return rise
+  })
+}
 
 // Use the terrain's planting pass once, before any view-dependent culling.
 // The sites come from one stream of random numbers, so a single plant judged by
@@ -167,5 +250,9 @@ export function planMire(ctx: WorldFaunaContext): MirePlan | undefined {
     // On the bank's side of the world's seam: the family is moved to the viewer as one piece.
     if (p) frogs.push({ ...p, kind, x: bank.x+wrapDelta(bank.x,p.x,size), z: bank.z+wrapDelta(bank.z,p.z,size) })
   }
-  return { bank, water, frogs, offset: hash2(863,8,seed) % 120 }
+  const lawn = firstLawn(ctx,water)
+  const rise = lawn ? undefined : firstRise(ctx,water)
+  // On the bank's side of the seam, like the frogs.
+  for (const p of [lawn,rise]) if (p) { p.x = bank.x+wrapDelta(bank.x,p.x,size); p.z = bank.z+wrapDelta(bank.z,p.z,size) }
+  return { bank, ...(lawn ? { lawn } : {}), ...(rise ? { rise } : {}), water, frogs, offset: hash2(863,8,seed) % 120 }
 }
