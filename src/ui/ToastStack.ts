@@ -30,7 +30,7 @@ interface ToastEntry {
   leaving: boolean
 }
 
-const DEFAULT_DURATION_MS = 4500
+export const DEFAULT_DURATION_MS = 4500
 const KEYED_DEFAULT_DURATION_MS = 2800
 const LEAVE_FADE_MS = 320
 const MAX_VISIBLE_TOASTS = 3

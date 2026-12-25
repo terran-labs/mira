@@ -155,7 +155,7 @@ import { clearMushroomTrips } from '../world/terrain/sanctuaryVisit'
 import { arrivalLeadDue, materializeArrivalLead } from '../vehicles/effects/materializeParams'
 import { headlightsEnabled } from '../vehicles/effects/headlights'
 import { carryOverVehicleConfig } from './vehicleLoadoutCarryover'
-import { ToastStack, cameraModeToastText, headlightsToastText, vehicleSwitchToastText, type ToastOptions } from './ToastStack'
+import { DEFAULT_DURATION_MS, ToastStack, cameraModeToastText, headlightsToastText, vehicleSwitchToastText, type ToastOptions } from './ToastStack'
 import './shell.css'
 import './exploration.css'
 import './theme-halo.css'
@@ -701,7 +701,7 @@ export class Shell implements System {
     })
     // The lobby's Multiplayer panel, which drew this board, is gone (the in-play board is the
     // Players card's). The board stays, detached, for its join and leave messages.
-    this.board = new Scoreboard(document.createElement('div'), text => {this.firstLook.tell([text]);if(/joined/i.test(text))audio.cue('join');else if(/left/i.test(text))audio.cue('leave');else if(/tagged| is it/i.test(text))audio.cue('tag')})
+    this.board = new Scoreboard(document.createElement('div'), text => {this.firstLook.tell([text],DEFAULT_DURATION_MS/1000);if(/joined/i.test(text))audio.cue('join');else if(/left/i.test(text))audio.cue('leave');else if(/tagged| is it/i.test(text))audio.cue('tag')})
     this.hudBoard = new Scoreboard(this.element.querySelector('.hud-scoreboard')!, () => {}, {
       pick: (id, button, keyboard) => this.playerPanel.pick(id, button, keyboard),
       hoverRow: (id, button) => this.playerPanel.hoverRow(id, button),
