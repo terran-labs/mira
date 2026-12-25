@@ -242,6 +242,8 @@ export interface WorldFaunaContext {
   sampler: HeightSampler
   liquidHeightAt: Ground
   clear?: (x: number, z: number, radius: number) => boolean
+  /** `clear`, and off the whole of every cliff rather than the circle in its middle that bots steer round (terrain/openGround.ts): for animals that live among them. */
+  open?: (x: number, z: number, radius: number) => boolean
   /** Optional beaver lodge, dam, and sunken-log anchors placed by lake-floor scenery. */
   lakeHabitat?: FreshwaterHabitatAnchors
   /** The first view of the world, for a family that could live in it (#863). `createCast` sets it. */
