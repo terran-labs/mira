@@ -1268,6 +1268,32 @@ export const terrainCliffGeology = defineParam<number>({
   id: 'terrain.cliffGeology', label: 'Cliff geology: beds, partings and ledges (preview)',
   group: 'Terrain', scope: 'client', default: 1, min: 0, max: 1, step: 1,
 })
+/**
+ * Bed breakup (issue 898, src/world/terrain/bedBreakup.ts): the rock's beds stop running level
+ * from one end of a cliff to the other. Fault blocks drop and tilt them, the stack dips, and
+ * joints cut the near beds. 1 does it on the worlds looked at and signed off (BED_LOOKS), 2 on
+ * every world, to look at one that is not yet. 0 is the ground with whole beds, exactly: the
+ * breakup is compiled out. A level can hold it at 0 (PRESET_TABLE, src/core/quality.ts): a phone does
+ * below Cinematic. It changes only the picture, so it is each player's own.
+ * Switching it by hand builds the ground's surface once. A level that drops it in play only sets
+ * uniforms, and so do the three multipliers.
+ */
+export const terrainBedBreakup = defineParam<number>({
+  id: 'terrain.bedBreakup', label: 'Rock beds: fault blocks, dip and joints (0 off, 1 signed-off worlds, 2 every world)',
+  group: 'Terrain', scope: 'client', default: 1, min: 0, max: 2, step: 1,
+})
+export const terrainBedDip = defineParam<number>({
+  id: 'terrain.bedDip', label: 'Rock beds: dip, times the planet\'s own',
+  group: 'Terrain', scope: 'client', default: 1, min: 0, max: 3, step: 0.05,
+})
+export const terrainBedThrow = defineParam<number>({
+  id: 'terrain.bedThrow', label: 'Rock beds: fault throw, times the planet\'s own',
+  group: 'Terrain', scope: 'client', default: 1, min: 0, max: 3, step: 0.05,
+})
+export const terrainBedJoints = defineParam<number>({
+  id: 'terrain.bedJoints', label: 'Rock beds: joint darkness, times the planet\'s own',
+  group: 'Terrain', scope: 'client', default: 1, min: 0, max: 2, step: 0.05,
+})
 export const terrainMacroNormalsAA = defineParam<number>({
   id: 'terrain.macroNormalsAA', label: 'Far rock relief and steady highlights (preview)',
   group: 'Terrain', scope: 'client', default: 1, min: 0, max: 1, step: 1,

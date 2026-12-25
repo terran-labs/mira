@@ -8,6 +8,9 @@
  * Every ordered pair of planets is flown, there and back, on a phone's level 2 and a desktop's level 3. Where a fresh
  * ground has another shader the key must change; where it has the same one the key must not, or the same shader is built
  * twice. The key must also depend only on the planet, not on the one before it.
+ *
+ * The same holds for a switch thrown on one planet. The broken beds (#898) are the case tried: thrown by hand they are
+ * another shader, but a phone's level that drops them in play may only set uniforms.
  */
 import { afterAll, describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
@@ -15,6 +18,7 @@ import { texture } from 'three/tsl'
 import { params } from '../../shared/params'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { presetFor, qualityLevel, qualityProfile, type QualityLevel } from '../../src/core/quality'
+import { terrainBedBreakup } from '../../shared/previewParams'
 import { BASELINE_SAMPLED_TEXTURES, noteGrantedSampledTextures } from '../../src/core/textureBudget'
 import { ClipmapField } from '../../src/world/terrain/clipmapField'
 import { type GroundNode, createTerrainMaterial, inlandWaterFor } from '../../src/world/terrain/material'
@@ -61,11 +65,15 @@ const canon = (s: string): string => {
   return s.replace(/\bfn\d+\b/g, (m) => { if (!seen.has(m)) seen.set(m, `F${seen.size}`); return seen.get(m)! })
 }
 
+const setLevel = (prof: 1 | 2, level: QualityLevel): void => {
+  params.set(qualityProfile.def.id, prof); params.set(qualityLevel.def.id, level)
+  for (const [id, v] of Object.entries(presetFor(level))) params.set(id, v)
+}
+const key = (g: Ground): string => g.material.customProgramCacheKey()
+
 describe('the ground after a flight (#1221)', () => {
-  it.each([['phone', 1, 2], ['desktop', 2, 3]] as [string, 1 | 2, QualityLevel][])('is drawn with the new planet\'s shader: %s', (_size, prof, level) => {
-    params.set(qualityProfile.def.id, prof); params.set(qualityLevel.def.id, level)
-    for (const [id, v] of Object.entries(presetFor(level))) params.set(id, v)
-    enter(ids[0])
+  /** Run with a reader of a ground's fragment shader. */
+  const withText = (run: (text: (g: Ground) => string) => void): void => {
     const scene = new T.Scene(), camera = new T.PerspectiveCamera()
     const env = createEnvironment({ scene, camera, renderer: {}, worldDrawDue: () => false } as unknown as Game, { size: 2048, heightAt: () => 0 } as unknown as Terrain)
     const geo = new T.PlaneGeometry(4, 4, 2, 2), n = geo.getAttribute('position').count
@@ -84,8 +92,13 @@ describe('the ground after a flight (#1221)', () => {
         return canon(b.fragmentShader)
       } finally { scene.remove(mesh) }
     }
-    const key = (g: Ground): string => g.material.customProgramCacheKey()
-    try {
+    try { run(text) } finally { geo.dispose(); env.dispose?.() }
+  }
+
+  it.each([['phone', 1, 2], ['desktop', 2, 3]] as [string, 1 | 2, QualityLevel][])('is drawn with the new planet\'s shader: %s', (_size, prof, level) => {
+    setLevel(prof, level)
+    enter(ids[0])
+    withText((text) => {
       const fresh = new Map(ids.map((id) => {
         const g = make()
         try { land(g, id); return [id, { text: text(g), key: key(g) }] } finally { g.dispose() }
@@ -108,6 +121,34 @@ describe('the ground after a flight (#1221)', () => {
         } finally { g.dispose() }
       }
       expect({ keepsOldShader, buildsTwice, dependsOnLast }).toEqual({ keepsOldShader: [], buildsTwice: [], dependsOnLast: [] })
-    } finally { geo.dispose(); env.dispose?.() }
+    })
+  })
+
+  // Fire breaks its beds at 1. The Moon has none, and breaks into blocks at 2 only. Mars is left alone at both.
+  it.each(['volcanic', 'moon', 'ares'])('has a key of its own for each shader the bed breakup makes, and no other: %s', (id) => {
+    setLevel(2, 3)
+    enter(id)
+    withText((text) => {
+      const g = make()
+      try {
+        land(g, id)
+        const built = [0, 1, 2].map((on) => { params.set(terrainBedBreakup.def.id, on); return { text: text(g), key: key(g) } })
+        for (const [a, b] of [[0, 1], [1, 2], [0, 2]]) expect(built[a].key === built[b].key, `${a} and ${b}`).toBe(built[a].text === built[b].text)
+        expect(new Set(built.map((b) => b.text)).size).toBe(id === 'ares' ? 1 : 2)
+      } finally { g.dispose() }
+    })
+  })
+
+  it('keeps its key when a phone drops to a level without broken beds', () => {
+    setLevel(1, 4)
+    enter('volcanic')
+    const g = make()
+    try {
+      land(g, 'volcanic')
+      const built = key(g), version = g.material.version
+      setLevel(1, 3)
+      expect(terrainBedBreakup.value, 'High leaves the beds whole').toBe(0)
+      expect([key(g), g.material.version]).toEqual([built, version])
+    } finally { g.dispose() }
   })
 })
