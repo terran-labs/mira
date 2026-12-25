@@ -55,7 +55,7 @@ describe('Groves: plants gather with open ground between (#1056)', () => {
     params.set(glacialGroves.def.id, glacialGroves.def.default)
   })
 
-  it('hands the animals the plants that will stand, when the layout changes in the lobby or behind the entry cover', async () => {
+  it('keeps the plants where they stand until a change of layout is covered, then hands the animals the new ones', async () => {
     const { sampler } = glacialWorld(OWNER_SEED)
     const classes = new Set(['is-galaxy'])
     let covered = false
@@ -69,6 +69,9 @@ describe('Groves: plants gather with open ground between (#1056)', () => {
       const groves = flora.plan
       expect(flora.plan).toBe(groves)
       params.set(glacialGroves.def.id, 0)
+      flora.update()
+      expect(flora.plan).toBe(groves)
+      expect(flora.relayout()).toBe(true)
       const scatter = flora.plan
       expect(scatter).not.toBe(groves)
       expect(scatter).not.toEqual(groves)
@@ -76,7 +79,11 @@ describe('Groves: plants gather with open ground between (#1056)', () => {
       // The room's setting arrives while the plants are being built behind the cover.
       covered = true
       let waits = 0
-      await flora.warmCpuDuringBatch(async () => { if (++waits === 2) params.set(glacialGroves.def.id, 1) })
+      await flora.warmCpuDuringBatch(async () => {
+        if (++waits !== 2) return
+        params.set(glacialGroves.def.id, 1)
+        flora.relayout()
+      })
       expect(waits).toBeGreaterThanOrEqual(2)
       expect(flora.active).toBe(true)
       expect(flora.placements).toBe(flora.plan)

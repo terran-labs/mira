@@ -21,7 +21,7 @@ import { buildWaterLevelMapSteps, clearWaterLevelMap, type InlandBounds } from '
 import { recordInitialTerrainGeneration, recordStartupPhase } from '../../core/diagnostics'
 import type { Game, System } from '../../core/Game'
 import type { RAPIER } from '../../core/physics'
-import { scenerySpringPhysics, terrainClipmap } from '../../../shared/previewParams'
+import { glacialGroves, scenerySpringPhysics, terrainClipmap } from '../../../shared/previewParams'
 import { createClipmap } from './clipmap'
 import { ClipmapField } from './clipmapField'
 import { updateGroundPatch } from './groundPatch'
@@ -296,13 +296,9 @@ export class ProceduralTerrain implements Terrain {
     this.cameraLed = true
     this.followCamera()
     this.volcanics.afterCamera()
-    // The layout switch moves plants on the same ground: the animals plan round the new ones.
-    if (this.fauna && this.faunaPlants !== this.glacialFlora.plan) this.refreshFauna()
     this.fauna?.update(this.game.time)
   }
   private fauna?: CastHandle
-  /** The Glacial plants the animals were planned round. */
-  private faunaPlants?: GlacialFlora['plan']
   /** False where a trunk or a rock fills the disc: what the animals plan round, kept for a visit that starts beside one. */
   private faunaClear?: (x: number, z: number, radius: number) => boolean
 
@@ -361,7 +357,6 @@ export class ProceduralTerrain implements Terrain {
       rocks.register({ x: o.x, z: o.z, radius: o.radius, clearance: 0, category: 'rock' })
     }
     this.faunaClear = (x, z, r) => !forest.overlaps(x, z, r) && !rocks.overlaps(x, z, r)
-    this.faunaPlants = this.glacialFlora.plan
     this.fauna = createCast({
       data: this.data,
       game: this.game,
@@ -371,7 +366,7 @@ export class ProceduralTerrain implements Terrain {
       lakeHabitat: this.lakeFloor?.habitat(),
       grove: { waterAt: this.plantWaterAt, grottos: this.grottos.layout() },
       garden: this.grottos,
-      plants: this.data.settings.look === 0 ? this.firePlants() : this.faunaPlants.map(glacialFootprint),
+      plants: this.data.settings.look === 0 ? this.firePlants() : this.glacialFlora.plan.map(glacialFootprint),
       leads: this.leads.plan,
       look: this.look,
       drawnGround: {
@@ -734,6 +729,14 @@ export class ProceduralTerrain implements Terrain {
       if (id === terrainClipmap.def.id) {
         const apply = () => { if (!this.disposed && !!this.clip !== !!terrainClipmap.value) this.replaceMeshes() }
         if (game.quality) game.quality.preparePostChange('Applying terrain detail', apply)
+        else apply()
+        return
+      }
+      // The layout switch moves the Glacial plants on the same ground, and the animals plan round them: both behind the veil in play.
+      if (id === glacialGroves.def.id) {
+        if (!this.glacialFlora.layoutChanged) return
+        const apply = () => { if (!this.disposed && this.glacialFlora.relayout()) this.refreshFauna() }
+        if (game.quality) game.quality.preparePostChange('Moving the Glacial plants', apply)
         else apply()
         return
       }
