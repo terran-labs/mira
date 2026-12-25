@@ -25,7 +25,7 @@ import { freezeMatrix } from '../staticMatrix'
 import type { TerrainStaticObstacle } from '../Terrain'
 import type { TerrainData } from './generate'
 import { sameValue, type GroundTiles } from './groundTiles'
-import { someOf } from './madeGround'
+import { asLaid, someOf } from './madeGround'
 import type { HeightSampler } from './sampler'
 import { snowKey } from './snowKey'
 import { MAX_PIECES, composeBands } from './alpineCliffs/bands'
@@ -275,9 +275,12 @@ export class TerrainOutcroppings implements System {
     return assets
   }
 
-  /** The variant shell, built the first time a world has a piece that needs it. */
+  /**
+   * The variant shell, built the first time a world was made with a piece that needs it. A road may since have
+   * taken the last one: its scree still lies there, and the walls are still told apart from it (#542).
+   */
   private variantShells(recipe: OutcropRecipe, assets: RecipeAssets, items: readonly TerrainOutcropping[]): THREE.BufferGeometry[] | null {
-    if (!recipe.buildVariantGeometry || !items.some(it => it.variant)) return null
+    if (!recipe.buildVariantGeometry || !asLaid(items).some(it => it.variant)) return null
     const mobile = resolvedQualityProfile() === 'mobile'
     return assets.variants ??= [0, 1, 2, 3].map(lod => recipe.buildVariantGeometry!(lod as OutcropArchetype, mobile))
   }
