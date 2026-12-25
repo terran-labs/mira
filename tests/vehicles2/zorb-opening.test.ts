@@ -238,6 +238,46 @@ for (const lively of [false, true]) describe(`constant Zorb opening${lively ? ',
       }
     } finally { v.dispose(); h.world.free() }
   })
+  it('eases only between rock on opposite sides, never off one wall or a wall and the ground (#1176)', () => {
+    params.set('zorb.morph', 1)
+    const h = harness(), v = createVehicle(h.game, h.terrain, 'buggy', new Vector3(0, 2, 0))
+    try {
+      v.isLocal = false; h.step(v, 100); v.input.zorb = true; h.step(v, 40)
+      wall(h, 6, -1)
+      const press = () => { h.step(v); const c = v.zorb.centre(new Vector3()), p = v.body.translation()
+        // Held 0.2 m into the wall and 0.1 m into the ground, whatever the solver does about it.
+        v.body.setTranslation({ x: p.x + 6 - v.zorb.target + 0.2 - c.x, y: p.y + v.zorb.target - 0.1 - c.y, z: p.z }, true); v.body.setLinvel({ x: 0, y: 0, z: 0 }, true) }
+      for (let i = 0; i < 100; i++) { press(); expect(v.zorb.radius).toBe(v.zorb.target) }
+      expect(v.zorb.guarding).toBe(true)
+      wall(h, -3, 1)
+      for (let i = 0; i < 100; i++) press()
+      expect(v.zorb.radius, 'a second wall opposite the first').toBeLessThan(v.zorb.target)
+    } finally { v.dispose(); h.world.free() }
+  })
+  it('a press of Space opens a pinned ball again, once, and is a hop everywhere else (#1176)', () => {
+    params.set('zorb.morph', 1)
+    const h = harness(), v = createVehicle(h.game, h.terrain, 'buggy', new Vector3(0, 2, 0)), sizes: number[] = []
+    const run = (steps: number) => { sizes.length = 0; for (let i = 0; i < steps; i++) { h.step(v); sizes.push(v.zorb.radius) } }
+    let walls: RAPIER.Collider[] = []
+    try {
+      v.isLocal = false; h.step(v, 100); v.input.zorb = true
+      walls = [-1, 1].map(side => wall(h, side * 4, -side)); run(500)
+      expect(v.zorb.eased).toBe(true); expect(v.zorb.pinned, 'it fits at this size').toBe(false)
+      v.input.special = !v.input.special; run(150)
+      expect(v.zorb.hops, 'there Space hops').toBe(1); expect(Math.max(...sizes)).toBeLessThan(4.1)
+      for (const w of walls) h.world.removeCollider(w, true)
+      // Narrower than the ball that just holds the hull.
+      walls = [-1, 1].map(side => wall(h, side * 2.3, -side)); run(500)
+      expect(v.zorb.pinned).toBe(true)
+      const least = v.zorb.radius; run(300)
+      expect(Math.max(...sizes), 'nothing opens it but a press').toBe(least)
+      v.input.special = !v.input.special; run(500)
+      expect(sizes.findIndex(r => r === v.zorb.target) * FIXED_DT, 'full size, at the rate of any opening').toBeLessThan(Number(params.get('zorb.morphTime')!.value) + 0.1)
+      expect(Math.max(...sizes)).toBe(v.zorb.target)
+      expect(v.zorb.pinned, 'still wedged, it eased again').toBe(true); expect(v.zorb.hops, 'that press was no hop').toBe(1)
+      run(300); expect(Math.max(...sizes), 'Space left down does not repeat it').toBe(least)
+    } finally { v.dispose(); h.world.free() }
+  })
   it("another player's copy of a wedged ball comes to the same size (#1176)", () => {
     params.set('zorb.morph', 1)
     const h = harness(), own = createVehicle(h.game, h.terrain, 'buggy', new Vector3(0, 2, 0))

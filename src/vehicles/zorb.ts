@@ -454,6 +454,8 @@ export class ZorbBall {
   guarding = false
   /** The open ball stands under full size, because the rock leaves no room for more (see `fitRock`). */
   eased = false
+  /** As small as its hull allows, and still held between rock on opposite sides: the next press of Space opens it again. */
+  pinned = false
   /** Seconds the open ball has overlapped rock, and has been clear of it, without a break. */
   private wedgedFor = 0
   private clearFor = 0
@@ -680,18 +682,20 @@ export class ZorbBall {
   /**
    * Once per step while the guard watches an open ball. A ball left at full size in a gap too small for it
    * is pushed for ever: it shakes, or creeps on into the rock (#1176). The opening keeps its size, its rate
-   * and its push, which free a jammed vehicle. A ball still wedged `FIT_WAIT` later eases down to the room
-   * there is, never smaller than its hull, and grows back when there is more. The size follows from the pose
-   * and the rock alone, so another player's copy of the ball comes to the same one by itself.
+   * and its push, which free a jammed vehicle. A ball still overlapping `FIT_WAIT` later, with rock on opposite
+   * sides nearer each other than the ball is wide, eases down to the room there is, never smaller than its
+   * hull, and grows back when there is more. The size follows from the pose and the rock alone, so another
+   * player's copy of the ball comes to the same one by itself.
    */
   private fitRock(dt: number, terrain?: ZorbLiquidTerrain): void {
     // The classic opening has no morph: its size says when it is over.
+    this.pinned = false
     if (!this.guarding || this.morphDir !== 0 || (!this.eased && this.radius !== this.target)) { this.wedgedFor = this.clearFor = 0; return }
     const centre = this.centre(this.guardTo)
     if (!this.isClear(centre, this.radius)) {
       this.clearFor = 0
       this.wedgedFor += dt
-      if (this.wedgedFor >= FIT_WAIT || this.eased) this.ease(centre, dt)
+      if ((this.wedgedFor >= FIT_WAIT || this.eased) && this.gapAcross(centre) < 2 * this.target) this.ease(centre, dt)
       return
     }
     this.wedgedFor = 0
@@ -702,8 +706,43 @@ export class ZorbBall {
 
   private ease(centre: THREE.Vector3, dt: number): void {
     if (!this.eased) { this.eased = true; this.hullRadius = this.hullReach(centre) }
-    this.radius = Math.min(this.radius, Math.max(MIN_RADIUS, this.hullRadius, this.radius - FIT_SPEED * dt))
+    const least = Math.max(MIN_RADIUS, this.hullRadius)
+    this.pinned = this.radius <= least
+    this.radius = Math.min(this.radius, Math.max(least, this.radius - FIT_SPEED * dt))
     this.collider!.setRadius(this.radius)
+  }
+
+  /**
+   * How far apart the rock on opposite sides of an overlapping ball stands, or Infinity when it is on one side
+   * only: a floor, a wall or both, which the solver frees it from. The ball is moved out of the deepest rock
+   * it meets; if it then meets rock that pushes it back the other way, that overlap is what the gap lacks.
+   */
+  private gapAcross(centre: THREE.Vector3): number {
+    const at = this.guardAt.copy(centre), out = this.guardNext, sides: THREE.Vector3[] = []
+    for (let round = 0; round <= FACE_ROUNDS; round++) {
+      let deepest = -FACE_CLEAR
+      this.world.intersectionsWithShape(at, ZERO_ROTATION, this.openingProbe, collider => {
+        const contact = collider.contactShape(this.openingProbe, at, ZERO_ROTATION, 0)
+        if (contact && contact.distance < deepest) { deepest = contact.distance; out.copy(contact.normal1 as THREE.Vector3) }
+        return true
+      }, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, CARRY_GROUPS, undefined, this.body)
+      if (deepest === -FACE_CLEAR) return Infinity
+      for (const side of sides) if (side.dot(out) < 0) return 2 * this.openingProbe.radius + deepest
+      sides.push(out.clone()); at.addScaledVector(out, -deepest)
+    }
+    return Infinity
+  }
+
+  /**
+   * Space in a pinned ball: it opens once more to full size, with the full push that frees a jammed vehicle, and
+   * eases again if it stays wedged. A hop could not move it. Only a press asks for this, never the ball itself.
+   */
+  private reopen(): void {
+    this.eased = this.pinned = false
+    this.wedgedFor = this.clearFor = 0
+    // A new opening from the size it has, not a live change of the size setting (see `beginMorph`).
+    this.morphS = 0
+    this.hopCooldown = zorbHopCooldown.value
   }
 
   /** Grow only into room for `FIT_ROOM` more. What the ball rests on is no obstacle: the test ball stands on it, as a growing ball does. */
@@ -899,7 +938,7 @@ export class ZorbBall {
       this.carried = false
       return
     }
-    if (!on) { this.releaseOpeningCarry(); this.eased = false }
+    if (!on) { this.releaseOpeningCarry(); this.eased = this.pinned = false }
     this.on = on
     const fast = zorbMorph.value > 0
     // Keep an opening's law and duration through a live settings change. Sampling a
@@ -1102,6 +1141,7 @@ export class ZorbBall {
   /** Returns whether it hopped. */
   private tryHop(): boolean {
     if (this.hopCooldown > 0 || (this.radius < this.target * 0.5 && !this.eased)) return false
+    if (this.pinned) { this.reopen(); return true }
     if (!zorbAirHops.value && this.airborne()) return false
     this.hopCooldown = zorbHopCooldown.value
     this.hopPending = true
@@ -1444,7 +1484,7 @@ export class ZorbBall {
     }
     this.radius = 0
     this.guarding = false
-    this.eased = false
+    this.eased = this.pinned = false
     this.wedgedFor = this.clearFor = 0
     this.on = false
     this.hasVelocity = false
