@@ -1049,6 +1049,8 @@ export class ProceduralTerrain implements Terrain {
   }
   /** Keep the ice with the heightfield's window and the sea level, or remove it. */
   private syncIce(): void {
+    // The next world's sea on this one's ground (#993): leads for a world that never exists, planned in the crossing's own frame.
+    if (this.awaitsGround) return
     const frozen = seaFrozen() && this.data.settings.dry <= 0 && (worldSeaKind.value as number) === 1
     this.syncLeads(frozen)
     const sea = frozen ? seaLevel() : NaN
@@ -1552,6 +1554,8 @@ export class ProceduralTerrain implements Terrain {
     }
     stage(ready ? 'adopt worker heights' : 'generate')
     const forest = this.trees.rebuildSteps()
+    // Before the ice, whose leads are planned for one version of the ground: after it they were all planned again in the next step.
+    this.version++
     const colliderStart = longFrames.start()
     try {
       this.unseen?.sleepAll()
@@ -1569,7 +1573,6 @@ export class ProceduralTerrain implements Terrain {
       longFrames.end('terrain.collider.replace', colliderStart)
     }
     stage('collider')
-    this.version++
     console.info(`terrain regenerated: seed ${this.seed}, ${this.lastGenerateMs.toFixed(0)} ms${ready ? ' off the main thread' : ''}`)
     const listenersStart = longFrames.start()
     try {

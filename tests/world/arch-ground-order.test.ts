@@ -32,6 +32,7 @@ import { sharedTerrain } from './sharedTerrain'
 type Ground = Pick<ProceduralTerrain, 'worldArchSite'> & {
   data: TerrainData; prepared: Map<string, unknown>; seed: number; sampler: HeightSampler; trees: Pick<Trees, 'rebuildSteps' | 'syncColliders'>; game: { world: RAPIER.World }
   settleGround(): void; rebuildSteps(token: number): Generator<unknown>
+  leads: LeadKeeper; pending: boolean; building: number; spreadsSlowWork: boolean; syncIce(): void
   reseatWorldArch(): Promise<void>; regenerate(): void; offerWorldArch: ProceduralTerrain['offerWorldArch']; readonly worldArchAsOffered: boolean
 }
 
@@ -134,6 +135,41 @@ describe('world arch ground (#993)', () => {
     expect(page.worldArchAsOffered, 'another seed').toBe(false)
     expect(taken(), 'another seed').toBe(false)
     expect(page.worldArchAsOffered, 'another seed').toBe(false)
+  }, 60_000)
+
+  /**
+   * The settings of the world ahead are in force a moment before its ground (#993), and planning the open water in its ice
+   * takes tens of milliseconds. It was planned for the ground being left, for the new one, and in the next step for the new
+   * one again: three stops in the picture of a crossing to Ice where there need be one.
+   */
+  it('ice: a crossing plans its open water once, for the ground it comes to', () => {
+    const seed = canonicalSeed('ice')
+    applyPlanet('ice', seed, { source: 'preset', fresh: true })
+    params.set('world.seaFrozen', false, 'preset')
+    snapSeaLevel()
+    const page = ground(seed + 1, () => structuredClone(sharedTerrain(seed + 1, currentTerrainSettings(), { sealed: true })))
+    page.syncIce()
+    expect(page.leads.plan.count).toBe(0)
+    const plans: number[] = [], { sync } = page.leads
+    page.leads.sync = function (this: LeadKeeper, ...args) { const anew = sync.apply(this, args); if (anew) plans.push(args[0].seed); return anew }
+
+    page.spreadsSlowWork = true
+    page.pending = true
+    params.set('world.seaFrozen', true, 'preset')
+    snapSeaLevel()
+    page.syncIce()
+    page.pending = false
+    page.building = 1
+    page.syncIce()
+    expect(plans).toEqual([])
+
+    const settings = currentTerrainSettings(), { key } = ProceduralTerrain as unknown as { key(seed: number, s: typeof settings): string }
+    page.seed = seed
+    page.prepared.set(key(seed, settings), { data: structuredClone(sharedTerrain(seed, settings, { sealed: true })), seam: 0, ms: 1 })
+    page.rebuildSteps(1).next()
+    page.syncIce()
+    expect(plans).toEqual([page.data.seed])
+    expect(page.leads.plan.count).toBeGreaterThan(0)
   }, 60_000)
 
   /**
