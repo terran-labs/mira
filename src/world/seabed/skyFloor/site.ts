@@ -56,12 +56,16 @@ const CROWD_WEIGHT = 400
 const RING_POINTS = 12
 /**
  * How far from the solar equator the floor should lie, as a share of the way to the world's
- * highest latitude (skyMath.ts, solarCoordinates): 0.5 is 15 degrees at the default tilt. On the
- * equator every world passes straight overhead and straight underfoot, so its stone would run
- * through the middle of the floor at noon and race half way round the ring at midnight. A cost of
- * this many metres for falling wholly short, not a bar.
+ * highest latitude (skyMath.ts, solarCoordinates): 0.95 is 28 degrees at the default tilt. Where a
+ * world passes straight overhead its stone whips round the centre stone, and where it passes
+ * straight underfoot its stone races half way round the ring. The planet's axis leans 22
+ * degrees (Galaxy.ts, TILT) and the orbits lean a little more, so that happens well away from the
+ * equator too. Over 24 hours of the room clock (measured every 3 degrees, 25 December 2026) the
+ * fastest stone ran at up to 36 m/s within 21 degrees of the equator. From 24 to 30 degrees it ran at
+ * 2.6 down to 1.8 m/s in the south, and at 10.7 down to 3.6 m/s in the north.
+ * A cost of this many metres for lying on the equator, falling to none at the share, not a bar.
  */
-const LATITUDE_SHARE = 0.5, LATITUDE_WEIGHT = 4000
+const LATITUDE_SHARE = 0.95, LATITUDE_WEIGHT = 4000
 /** 0 where the floor may lie, 1 on the solar equator. */
 const equatorial = (z: number, size: number): number =>
   Math.max(0, 1 - Math.abs(Math.sin(2 * Math.PI * Math.round(sunSpatialScale.value) * z / size)) / LATITUDE_SHARE)
