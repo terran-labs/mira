@@ -39,6 +39,7 @@ export const MEET = {
   'polar-bear': { planet: 'ice', lives: 'Polar bears live' },
   tortoise: { planet: 'volcanic', lives: 'Tortoises live' },
   capybara: { planet: 'swamp', lives: 'Capybaras live' },
+  waft: { planet: 'swamp', lives: 'Two Wafts tend their garden' },
 } as const satisfies Record<string, MeetEntry>
 export type MeetAnimal = keyof typeof MEET
 export const MEET_ANIMALS = Object.keys(MEET) as MeetAnimal[]
@@ -47,6 +48,15 @@ export const MEET_ANIMALS = Object.keys(MEET) as MeetAnimal[]
 export function meetAnimal(raw: string | null | undefined): MeetAnimal | undefined {
   const name = raw?.trim().toLowerCase().replace(/[\s_]+/g, '-') ?? ''
   return MEET_ANIMALS.find(animal => animal === name)
+}
+
+/** The name another of an animal's family answers `whereabouts` by: 1 the first its `herd` lists, 2 the next. No link names one. */
+const neighbourName = (animal: string, which: number): string => `${animal}:${which}`
+/** Which of `animal`'s family a name asks for: 0 the one a link names, 1 and up its neighbours. Undefined for any other animal. */
+export function memberOf(name: string, animal: string): number | undefined {
+  if (name === animal) return 0
+  const which = name.startsWith(animal + ':') ? Number(name.slice(animal.length + 1)) : 0
+  return Number.isInteger(which) && which > 0 ? which : undefined
 }
 
 type Place = { x: number; y: number; z: number }
@@ -68,8 +78,10 @@ export interface Whereabouts extends Place {
   keep?: number
   /** How tall it stands, metres. */
   tall?: number
-  /** Where the others of its family are: no start is put within `MEET_HERD` of one. */
+  /** Where the others of its family are, in the order they answer in (`memberOf`): no start is put within `MEET_HERD` of one. */
   herd?: readonly { x: number; z: number }[]
+  /** Where it stands and the way it faces at each of `LOOKS`, while a visitor may be looking (`meetReply` asks). */
+  looks?: readonly { x: number; z: number; hx: number; hz: number }[]
   /** Its family's own ground, worked out only when a start is looked for. */
   about?(): MeetAbout
 }
@@ -83,6 +95,8 @@ export interface MeetAbout {
   /** Where the family walks in the next while (`planWay`): no start is put on it. */
   way: readonly { x: number; z: number }[]
   camp?: MeetCamp
+  /** A place chosen for looking at it: where the vehicle is put, where the lens stands and what it looks at. */
+  view?: { entry: { x: number; z: number }; eye: Place; aim: Place }
 }
 
 /** Where a member of a walking plan is at room time `t`, how tall it is and where the rest of its group are. */
@@ -157,10 +171,15 @@ export const MEET_BIG = 8, MEET_HERD = 5
 /** How near the way a family walks a start may be, metres: the room its camp gives a parked vehicle. */
 export const WAY_ROOM = 3.3
 /**
- * Seconds between the moment a start is chosen and the moment its visitor first sees the world, which is covered for that long;
- * and the seconds after that for which one that walks is to stay in the picture.
+ * The most seconds between the moment a start is chosen and the moment its visitor first sees the world, on a slow device; and the
+ * seconds after that for which one that walks is to stay in the picture. A quick one sees it at once.
  */
 export const MEET_LATER = 10, MEET_STAY = 7
+/**
+ * When it is asked where the animal stands and which way it faces, seconds after a start is chosen: from the earliest look to the end
+ * of the latest, and every second, since one that turns round does it in three or four and shows one side its back on the way.
+ */
+const LOOKS = Array.from({ length: MEET_LATER + MEET_STAY + 1 }, (_, second) => second)
 /** The chase camera: how far behind the vehicle, how far over the ground there, and the tangent of half its angle top to bottom (camera.fov, 80 degrees). */
 export const MEET_CAMERA_BACK = 9.25, MEET_CAMERA_UP = 2, MEET_LENS = Math.tan(40 * Math.PI / 180)
 /** How high an animal's back is taken to be for a camera behind the vehicle, metres. */
@@ -255,6 +274,36 @@ export function meetCamp(camp: MeetCamp, ground: MeetGround, aspect: number = ME
   return undefined
 }
 
+/** Half a gardener's width, metres; how far up the picture the middle of such a view stands; and the half width its way in was tried for. */
+const VIEW_GIRTH = .9, VIEW_UP = .53, VIEW_ROOM = 1.6
+/**
+ * The start for a family that has a place of its own to be looked at from: the vehicle where the way in begins, its nose to them, and a
+ * lens where that way ends. The lens stands as far back along it as holds all of `bodies` in the picture, which on a narrow screen
+ * is further, and never moves. Undefined where the ground does not leave room for it.
+ */
+export function meetView(view: NonNullable<MeetAbout['view']>, bodies: readonly { x: number; z: number }[], ground: MeetGround, aspect: number = MEET_ASPECT): MeetSpot | undefined {
+  const { entry, eye, aim } = view, size = ground.size, near = (d: number) => size ? wrapCoord(d, size) : d
+  const x = near(entry.x), z = near(entry.z), y = footing(ground, x, z, EASY, VIEW_ROOM)
+  if (!Number.isFinite(y)) return undefined
+  const dx = near(x - eye.x), dz = near(z - eye.z), room = Math.hypot(dx, dz) - HULL - HULL_ROOM / 2, high = eye.y - ground.heightAt(near(eye.x), near(eye.z))
+  const turned = aspect < 1 ? 0 : Math.atan((.5 - LENS_AT) * 2 * MEET_LENS * aspect), spot = { x, y, z }
+  let pose: MeetPose | undefined
+  for (let back = 0; back <= room; back += .5) {
+    const k = back / Math.hypot(dx, dz), lx = near(eye.x + dx * k), lz = near(eye.z + dz * k), ly = ground.heightAt(lx, lz) + high
+    if (!Number.isFinite(ly) || ground.liquidHeightAt(lx, lz) > ly - high || ground.clear?.(lx, lz, NEAR * 5) === false || !sight(ground, { x: lx, y: ly, z: lz }, aim, 0)) continue
+    const ox = near(lx - aim.x), oz = near(lz - aim.z), pitch = Math.atan2(aim.y - ly, Math.hypot(ox, oz) * Math.cos(turned)) - Math.atan((VIEW_UP - .5) * 2 * MEET_LENS)
+    const tried: MeetPose = { x: lx, y: ly, z: lz, yaw: Math.atan2(ox, oz) - turned, pitch, near: NEAR, still: 1 }
+    if (showsHull(tried, spot, aspect, size)) continue
+    pose = tried
+    if (bodies.every(body => {
+      const { at, ahead } = meetThrough(tried, body.x, aim.y, body.z, aspect, size), half = VIEW_GIRTH / (2 * ahead * MEET_LENS * aspect)
+      return ahead > 1 && at - half > .02 && at + half < .98
+    })) break
+  }
+  const heading = Math.atan2(near(x - aim.x), near(z - aim.z))
+  return pose && { ...spot, heading, look: heading, distance: Math.hypot(near(aim.x - x), near(aim.z - z)), seen: true, pose }
+}
+
 /** How far round from the way to the vehicle the lens is tried, as the animal sees it, radians: never more than 60 degrees, so its face is to the lens. */
 const SWINGS = [30, 40, 22, 48].map(degrees => degrees * Math.PI / 180)
 /** The shares of the picture's height it stands, the wanted one first; and where it shows on a wide screen, whose right the panel covers. */
@@ -268,6 +317,29 @@ const LENS_CLEAR = 3.5
  */
 export const MEET_SMALL = .65
 const SMALL_SHARE = .15, SMALL_BACK = .3, SMALL_UP = 1.5, SMALL_LOW = .15, SMALL_CLEAR = .45, SMALL_GIRTH = .3
+/**
+ * What it costs a lens to see an animal from the dark side; for each radian it is off the way the face looks, up to `FACED`, where the
+ * face still shows; and for each radian past that. So the lit side of a face goes before the shaded one, and any view of the face before
+ * the back: a phone's visitor met three tortoises from behind, in the sun (25 December 2026).
+ */
+const SHADE = 2, FACE = .6, FACED = Math.PI / 3, TURNED = 4
+const offCost = (off: number): number => off * FACE + Math.max(0, off - FACED) * (TURNED - FACE)
+/**
+ * What a view of the animal's face from that side of it costs, by the worst of the ways it faces while it may be looked at: a tortoise
+ * that turns round between two walks is seen from its side, not from behind until it has turned. `less` is taken off every angle.
+ */
+const faceCost = (way: number, animal: Whereabouts, less = 0): number => offCost(Math.max(0, worstOff(way, animal) - less))
+/** How far off the way its face looks that side of it is, radians, at the worst while it may be looked at. */
+function worstOff(way: number, animal: Whereabouts): number {
+  const x = Math.sin(way), z = Math.cos(way), faces = animal.looks?.length ? animal.looks : [animal]
+  let off = 0
+  for (const { hx, hz } of faces) off = Math.max(off, Math.acos(Math.max(-1, Math.min(1, (x * hx + z * hz) / (Math.hypot(hx, hz) || 1)))))
+  return off
+}
+const viewCost = (way: number, animal: Whereabouts, sun?: { x: number; z: number }): number =>
+  faceCost(way, animal) + (sun ? (1 - (Math.sin(way) * sun.x + Math.cos(way) * sun.z)) / 2 * SHADE : 0)
+/** What the side away from the vehicle's own camera costs a lens, whose view goes back there past the vehicle. */
+const FAR_SIDE = .4
 /** How far from an animal so tall its lens stands for a share of the picture, metres. */
 const lensBack = (tall: number, share: number) => Math.max(SMALL_BACK, tall / (2 * MEET_LENS * share))
 const sharesOf = (tall: number): readonly number[] => tall < MEET_SMALL ? [SMALL_SHARE] : SHARES
@@ -288,42 +360,43 @@ function lowSight(ground: MeetGround, eye: Place, to: Place, up: number, tall: n
 
 /**
  * The lens for an animal that watches the vehicle: on the vehicle's side of it, nearer than the vehicle, which is out of the
- * picture. From behind the vehicle's shoulder one that turns its head to the driver shows the picture its neck. The side nearer
- * the vehicle's own camera is tried first, since the view eases back there. Undefined where neither side has room.
+ * picture. From behind the vehicle's shoulder one that turns its head to the driver shows the picture its neck. The side that shows
+ * its face, and that in the light, is tried first (`viewCost`), and else the one nearer the vehicle's own camera, since the view
+ * eases back there. Undefined where neither side has room.
  */
-export function meetWatch(ground: MeetGround, spot: Place & { look: number }, animal: Whereabouts, aspect: number = MEET_ASPECT, after?: Place): MeetPose | undefined {
+export function meetWatch(ground: MeetGround, spot: Place & { look: number }, animal: Whereabouts, aspect: number = MEET_ASPECT): MeetPose | undefined {
   const tall = animal.tall
   if (!tall) return undefined
   const size = ground.size, near = (d: number) => size ? wrapCoord(d, size) : d
   const cx = near(spot.x - animal.x), cz = near(spot.z - animal.z), car = Math.atan2(cx, cz), off = Math.hypot(cx, cz)
   const ex = cx + Math.sin(spot.look) * MEET_CAMERA_BACK, ez = cz + Math.cos(spot.look) * MEET_CAMERA_BACK
-  const turned = aspect < 1 ? 0 : Math.atan((.5 - LENS_AT) * 2 * MEET_LENS * aspect), small = tall < MEET_SMALL
-  // Where it goes in the visit's first seconds, and the lens with it.
-  const mx = after ? near(after.x - animal.x) : 0, mz = after ? near(after.z - animal.z) : 0
+  const turned = aspect < 1 ? 0 : Math.atan((.5 - LENS_AT) * 2 * MEET_LENS * aspect), small = tall < MEET_SMALL, sun = ground.sunAt?.(animal.x, animal.z)
+  // How far from there it stands whenever it may be looked at, and the lens with it: before it has come there, and as it walks on.
+  const moves = [{ x: 0, z: 0 }, ...(animal.looks ?? []).map(one => ({ x: near(one.x - animal.x), z: near(one.z - animal.z) }))]
   for (const share of sharesOf(tall)) {
     const back = lensBack(tall, share)
     if (back * Math.cos(SWINGS[0]) > off - HULL_ROOM) continue
     for (const swing of SWINGS) {
-      const sides = [car + swing, car - swing].map(way => ({ way, to: Math.hypot(Math.sin(way) * back - ex, Math.cos(way) * back - ez) })).sort((a, b) => a.to - b.to)
-      for (const { way } of sides) {
+      const [beside, across] = [car + swing, car - swing].sort((a, b) => Math.hypot(Math.sin(a) * back - ex, Math.cos(a) * back - ez) - Math.hypot(Math.sin(b) * back - ex, Math.cos(b) * back - ez))
+      for (const way of viewCost(across, animal, sun) + FAR_SIDE < viewCost(beside, animal, sun) ? [across, beside] : [beside, across]) {
         const ox = Math.sin(way) * back, oz = Math.cos(way) * back, x = near(animal.x + ox), z = near(animal.z + oz), under = ground.heightAt(x, z)
         if (!Number.isFinite(under) || ground.liquidHeightAt(x, z) > under || ground.lavaAt(x, z) || ground.clear?.(x, z, small ? SMALL_CLEAR : LENS_CLEAR) === false) continue
         const up = small ? Math.max(tall * SMALL_UP, Math.min(SMALL_LOW, back * .6)) : Math.max(1.1, tall * .85), eye = { x, y: Math.max(animal.y, under) + up, z }
         if (!(small ? lowSight(ground, eye, animal, up, tall) : sight(ground, eye, animal, .25, .45))) continue
-        // Nor another of its family at the lens or before it, nor the vehicle, now or when the animal has walked on and the lens with it.
+        // Nor another of its family at the lens or before it, nor the vehicle, wherever the lens goes with the animal.
         let blocked = false
         for (const one of animal.herd ?? []) {
           const hx = near(one.x - animal.x), hz = near(one.z - animal.z), k = Math.min(1, Math.max(0, (hx * ox + hz * oz) / (back * back)))
           if (k > .3 && Math.hypot(hx - ox * k, hz - oz * k) < (small ? .5 : 1.5)) blocked = true
         }
-        for (const step of [0, .5, 1]) if (Math.hypot(ox + mx * step - cx, oz + mz * step - cz) < HULL + HULL_ROOM / 2) blocked = true
+        if (moves.some(by => Math.hypot(ox + by.x - cx, oz + by.z - cz) < HULL + HULL_ROOM / 2)) blocked = true
         if (blocked) continue
         const pitch = Math.atan2(animal.y - eye.y, back * Math.cos(turned)) - Math.atan((footOf(aspect) - .5) * 2 * MEET_LENS)
         // The ground at the bottom of a low lens's picture may be nearer than the near plane: it stops short of it, so the ground is
         // never cut, nor when the lens goes with the animal and comes as near the ground as it may.
         const low = Math.atan(MEET_LENS), foot = LINK_POSE_CLEAR * Math.cos(low) / Math.sin(Math.max(.05, low - pitch))
         const pose: MeetPose = { ...eye, yaw: Math.atan2(ox, oz) - turned, pitch, near: small ? Math.min(NEAR, foot * .8) : NEAR, still: Math.max(1, Math.min(1.25, off / (back * Math.cos(swing)))) }
-        if (!showsHull(pose, spot, aspect, size)) return pose
+        if (!moves.some(by => showsHull({ ...pose, x: pose.x + by.x, z: pose.z + by.z }, spot, aspect, size))) return pose
       }
     }
   }
@@ -351,17 +424,17 @@ const asideAt = (distance: number, aspect: number): number => {
 }
 /** The distances a start is looked for at past the nearest, metres, and the places round the animal at each. */
 const PAST = [0, 1, 2, 3, 5] as const, WIDE = [16, 19, 22, 26, 30, 36, 44, 52, 60, 75, 90, 110, 130] as const, AROUND = 24
-/** What a place costs with the camera on the animal's dark side; for each radian its line is off the animal's face; with something before it. */
-const SHADE = 2, FACE = .6, HIDDEN = 6
+/** What a place costs with something before the animal. */
+const HIDDEN = 6
 
 /**
  * A place to start a visit beside the animal. Beside it on a bench with a lens on the vehicle's side of it (`meetWatch`), then on
  * easier ground, then further off with the chase camera's own picture, and last where the ground may hide it. An animal that
- * walks is met where it will be when it is first seen, which is the place given, and stays in the picture to where it goes `after`.
+ * walks is met at the place given, where a slow visitor first sees it, and the picture is to hold wherever it stands in `looks`.
  * Lava, water, a trunk or a rock, the family, its camp and the way it walks are refused by all of them. Undefined when nothing
  * within 130 m will do.
  */
-export function meetFind(animal: Whereabouts, ground: MeetGround, aspect: number = MEET_ASPECT, after?: Place, about?: MeetAbout): MeetSpot | undefined {
+export function meetFind(animal: Whereabouts, ground: MeetGround, aspect: number = MEET_ASPECT, about?: MeetAbout): MeetSpot | undefined {
   if (!Number.isFinite(animal.x + animal.y + animal.z)) return undefined
   const size = ground.size, near = (d: number) => size ? wrapCoord(d, size) : d
   const at: Whereabouts = { ...animal, x: near(animal.x), z: near(animal.z) }, { way: walked = [], camp } = about ?? {}
@@ -372,7 +445,9 @@ export function meetFind(animal: Whereabouts, ground: MeetGround, aspect: number
     for (const distance of distances) for (let k = 0; k < AROUND; k++) {
       // Round the animal from straight before its face, a step to one side, a step to the other.
       const turn = (k + 1 >> 1) * (k & 1 ? 1 : -1) * Math.PI * 2 / AROUND, way = facing + turn, sx = Math.sin(way), sz = Math.cos(way)
-      const lit = sun ? (1 - (sx * sun.x + sz * sun.z)) / 2 * SHADE : 0, base = Math.abs(turn) * FACE + lit + (distance - distances[0]) * .15
+      // With a lens of its own it is the lens that sees the animal, and that stands no further round it than its widest swing.
+      const lit = sun ? (1 - (sx * sun.x + sz * sun.z)) / 2 * SHADE : 0, seenFrom = lens ? faceCost(way, at, Math.max(...SWINGS)) : Math.abs(turn) * FACE + lit
+      const base = seenFrom + (distance - distances[0]) * .15
       if (base >= cost) continue
       const x = near(at.x + sx * distance), z = near(at.z + sz * distance), y = footing(ground, x, z, bench, 4)
       if (!Number.isFinite(y)) continue
@@ -386,8 +461,9 @@ export function meetFind(animal: Whereabouts, ground: MeetGround, aspect: number
       const spot: MeetSpot = { x, y, z, heading, look: line, distance, seen }
       let more = 0
       if (lens) {
-        spot.pose = meetWatch(ground, spot, at, aspect, after)
+        spot.pose = meetWatch(ground, spot, at, aspect)
         if (!spot.pose) continue
+        more = viewCost(Math.atan2(near(spot.pose.x - at.x), near(spot.pose.z - at.z)), at, sun) - seenFrom
       } else if (seen) {
         const eye = { x: x + Math.sin(line) * MEET_CAMERA_BACK, y: y + MEET_CAMERA_UP, z: z + Math.cos(line) * MEET_CAMERA_BACK }
         if (!sight(ground, eye, at, MEET_BACK)) continue
@@ -424,14 +500,20 @@ function besideStart(spot: MeetSpot, from: Place, room: number, ground: MeetGrou
   return out
 }
 
+/** A lens further off an animal's face than this, radians, shows its back; and a neighbour this near, metres, may be the one it goes round. */
+const BACK = 100 * Math.PI / 180, NEIGHBOUR = 3
 /** What a world answers a link with: a start, or only where the animal is when nowhere near it will do. */
 export type MeetReply = MeetStart | (MeetAnswer & { position?: undefined })
 
 /**
  * The start for a link, at room time `now`. `ask` is the family's own answer to where the animal is at a time, undefined where
- * none lives. A family at its fire is met as a family; else the one asked for, where it will be as the arrival's cover lifts.
+ * none lives. A family at its fire is met as a family, and one with a place to be looked at from is met there; else the one asked
+ * for, where it will be as the arrival's cover lifts.
+ *
+ * One of a herd may have a neighbour standing before its face, and the lens, which looks through nobody, shows its back (nine of 64
+ * capybara starts, 25 December 2026). Then the neighbour is met, if its own face is free, and else the one asked for all the same.
  */
-export function meetReply(animal: string, ask: (t: number) => Whereabouts | undefined, now: number, ground: MeetGround, aspect?: number): MeetReply | undefined {
+export function meetReply(animal: string, ask: (t: number, name?: string) => Whereabouts | undefined, now: number, ground: MeetGround, aspect?: number): MeetReply | undefined {
   const here = ask(now)
   if (!here) return undefined
   const about = here.about?.(), camp = about?.camp, home = about?.home ?? here.x, hour = about?.hour
@@ -441,7 +523,26 @@ export function meetReply(animal: string, ask: (t: number) => Whereabouts | unde
   })
   const fire = camp?.seated ? meetCamp(camp, ground, aspect) : undefined
   if (camp && fire) return reply(camp.hearth, fire, 'the family at its fire')
-  const met = ask(now + MEET_LATER) ?? here, spot = meetFind(met, ground, aspect, ask(now + MEET_LATER + MEET_STAY), about)
+  const first = ask(now + MEET_LATER) ?? here
+  // Two who tend one place are seen together from where the way to it begins, so neither is met in the other's stead.
+  if (about?.view) {
+    const looks = LOOKS.map(later => ask(now + later) ?? first), best = meetView(about.view, looks.flatMap(at => [at, ...at.herd ?? []]), ground, aspect)
+    if (best) return reply(about.view.aim, best, 'where it is seen best from')
+  }
+  const near = (d: number) => ground.size ? wrapCoord(d, ground.size) : d
+  const find = (name: string, met: Whereabouts) => {
+    const at = { ...met, looks: LOOKS.map(later => ask(now + later, name) ?? met) }, spot = meetFind(at, ground, aspect, about)
+    return { name, met, spot, off: spot?.pose ? worstOff(Math.atan2(near(spot.pose.x - near(at.x)), near(spot.pose.z - near(at.z))), at) : Infinity }
+  }
+  let best = find(animal, first)
+  if (best.spot?.pose && best.off > BACK) for (const [i, one] of (first.herd ?? []).entries()) {
+    if (Math.hypot(near(one.x - first.x), near(one.z - first.z)) > NEIGHBOUR) continue
+    const name = neighbourName(animal, i + 1), met = ask(now + MEET_LATER, name)
+    // A calf beside a grown one is met by the grown one's lens, not by the one close to the ground.
+    const tried = met && find(name, first.tall && first.tall >= MEET_SMALL ? { ...met, tall: Math.max(MEET_SMALL, met.tall ?? 0) } : met)
+    if (tried?.spot && tried.off <= BACK && tried.off < best.off) best = tried
+  }
+  const { met, spot } = best
   if (!spot) return { animal: { x: here.x, y: here.y, z: here.z }, home, hour }
-  return reply(met, spot, `${spot.distance.toFixed(0)} m from it${spot.pose ? '' : spot.seen ? ', from behind the vehicle' : ', where the ground may hide it'}`, animal)
+  return reply(met, spot, `${spot.distance.toFixed(0)} m from it${spot.pose ? '' : spot.seen ? ', from behind the vehicle' : ', where the ground may hide it'}${best.name === animal ? '' : ', met in place of its neighbour'}`, best.name)
 }
