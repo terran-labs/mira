@@ -11,6 +11,7 @@ import * as THREE from 'three/webgpu'
 import type { Game } from '../../src/core/Game'
 import { applyPlanet } from '../../src/world/planets'
 import { params, worldLavaAltitude } from '../../shared/params'
+import { wrapDistance } from '../../shared/wrap'
 import { faunaRange } from '../../shared/faunaParams'
 import { seaLevel, setSeaClock, snapSeaLevel } from '../../src/world/seaLevel'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -469,6 +470,13 @@ describe('the mounted family', () => {
       const shown = fauna.animals().filter(animal => animal.shown)
       expect(shown.length).toBeGreaterThan(0)
       for (const animal of shown) expect(wildlifeCompanyAt(animal.x + 10, animal.z, data.size), animal.name).toBe(true)
+      // Whoever is asked where one is gets the place it is drawn at, not another animal's.
+      for (const [animal, name] of [['penguin', 'Penguin 0.0'], ['seal', 'Weddell seal 0'], ['arctic-fox', 'Arctic fox 0.0']]) {
+        const drawn = fauna.animals().find(a => a.name === name)!, at = fauna.whereabouts(animal, now)!
+        expect(wrapDistance(at.x, at.z, drawn.x, drawn.z, data.size), animal).toBeLessThan(.2)
+        expect(Math.hypot(at.hx, at.hz), animal).toBeCloseTo(1, 5)
+      }
+      for (const nobody of ['narwhal', 'yeti']) expect(fauna.whereabouts(nobody, now), `no ${nobody} here`).toBeUndefined()
       const snapshot = (): number[] => { const all: number[] = []; scene.updateMatrixWorld(true); scene.traverse(o => all.push(...o.matrixWorld.elements)); return all }
       state.isPaused = true
       const held = snapshot()

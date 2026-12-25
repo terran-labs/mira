@@ -61,8 +61,17 @@ describe('the narwhal pod lives in water that fits it', () => {
       fauna.update(1)
       expect(fauna.animals().some(a => a.shown)).toBe(false)
       expect(count()).toBe(4)
+      // The pod is met where it shows itself, never three metres down or under the ice: at a breath, or at the crossing of tusks.
+      const meeting = fauna.nextNarwhalMeeting(BASE)!
+      for (const t of [BASE, BASE + 100, BASE + 731, meeting.t - 30]) {
+        const at = fauna.whereabouts('narwhal', t)!
+        expect(leadEdgeAt(leads, at.x, at.z), `at ${t - BASE}`).toBeLessThan(0)
+        expect(at.y, `at ${t - BASE}`).toBeGreaterThan(leads.sea - 1)
+      }
+      expect(fauna.whereabouts('narwhal', meeting.t - 30)).toMatchObject({ x: meeting.x, z: meeting.z })
       setSeaLeads(false, () => Infinity, null)
       expect(count()).toBe(0)
+      expect(fauna.whereabouts('narwhal', BASE)).toBeUndefined()
     } finally {
       fauna.dispose()
       setSeaLeads(false, () => Infinity, null)
