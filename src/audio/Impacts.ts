@@ -422,6 +422,8 @@ export class CrashWatcher {
   private lvz = 0
   private clock = 0
   private quietUntil = -Infinity
+  /** Whether the last blow took speed off, as running into something does, rather than put it on, as a hop or a flip does. */
+  slowed = false
   private readonly thresholdSq: number
   constructor(private readonly threshold = 3.5, private readonly gap = 0.18) {
     this.thresholdSq = threshold * threshold
@@ -446,6 +448,7 @@ export class CrashWatcher {
     const lost = Math.sqrt(lostSq)
     if (lost < this.threshold) return 0
     this.quietUntil = time + this.gap
+    this.slowed = v.x * v.x + v.y * v.y + v.z * v.z < vx * vx + vy * vy + vz * vz
     return lost
   }
 }

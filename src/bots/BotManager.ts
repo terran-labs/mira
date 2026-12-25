@@ -299,7 +299,6 @@ export class BotManager implements System {
     return { reason: 'quality', limit: wanted }
   }
   drawReliefFleet(allLooks: boolean, draw: (roots: readonly Object3D[]) => void): void { this.covered.drawReliefFleet(allLooks, draw) }
-  drawClimbFleet(draw: () => void): void { this.covered.drawClimbFleet(draw) }
 
   warmCovered(warm: CoveredWarm): Promise<void> { return this.covered.warm(warm) }
   warmEntryFleet(warm: CoveredWarm): Promise<void> { return this.covered.warmEntryFleet(warm) }
@@ -836,6 +835,7 @@ export class BotManager implements System {
         vehicleClearRadius: floats ? 9.5 : 8.5,
         wrapSize: wrap,
         slot: index,
+        places: this.terrain.arrivalPlaces?.(),
       })
       if (resolved) {
         return {

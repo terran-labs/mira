@@ -423,8 +423,15 @@ try {
   // What the vehicle is doing as the drive starts and each second of it, so a failure says
   // whether it was held in its arrival, airborne, in liquid, braking or not getting throttle.
   const driveState = () => a.evaluate(() => {
-    const s = window.mira, v = s.player, p = v.body.translation(), l = v.body.linvel()
+    const s = window.mira, v = s.player, p = v.body.translation(), l = v.body.linvel(), q = v.body.rotation(), n = window.miraNet
+    // Whoever stands within 12 m, as she faces: metres ahead of her, to her right and above (#1197).
+    const fx = -2 * (q.x * q.z + q.w * q.y), fz = 2 * (q.x * q.x + q.y * q.y) - 1
+    const others = [...[...n.remotes].map(([id, r]) => [`player ${id}`, r.vehicle]), ...(n.bots?.vehicles ?? []).map((b) => [b.id, b]),
+      ...[...(n.bots?.leaving?.keys() ?? [])].map((b) => [`${b.id}, leaving`, b])]
+    const near = others.filter(([, o]) => o?.body?.isValid()).map(([who, o]) => { const t = o.body.translation(), x = t.x - p.x, z = t.z - p.z; return [who, x * fx + z * fz, z * fx - x * fz, t.y - p.y] })
+      .filter(([, ahead, right]) => Math.hypot(ahead, right) < 12).map(([who, ...at]) => `${who} at ${at.map((m) => m.toFixed(1)).join(', ')}`)
     return {
+      at: +s.game.time.toFixed(2), near,
       held: s.materialize?.isHeld?.(v) ?? null, arriving: s.materialize?.isMaterializing?.(v) ?? null,
       wheels: v.wheelsGrounded, speed: +Math.hypot(l.x, l.z).toFixed(1), vy: +l.y.toFixed(1),
       throttle: v.input.y, brakes: v.input.brakes, special: v.input.special,
@@ -439,7 +446,7 @@ try {
   const drivable = await a.waitForFunction(() => { const v = window.mira.player; return !window.mira.materialize?.isMaterializing?.(v) && v.wheelsGrounded > 0 }, null, { timeout: 20000 }).then(() => true, () => false)
   const driveStart = { drivable, waitedForDrivableMs: Date.now() - drivableT0, ...(await driveState()), world: await a.evaluate(() => ({ planet: mira.planets.currentPlanet().id, seed: mira.params.get('world.seed').value, spawn: mira.player.spawnSlot })) }
   // Where Alice is before the first key press, and how often it was rammed: it should still be on its pad.
-  console.log(`ALICE BEFORE FIRST KEY ${JSON.stringify({ position: await realA(), speed: driveStart.speed, inLiquid: driveStart.inLiquid, rams: await a.evaluate(() => window.miraNet.stats.rams), pageAgeS: await a.evaluate(() => Math.round(performance.now() / 1000)), worldSize })}`)
+  console.log(`ALICE BEFORE FIRST KEY ${JSON.stringify({ position: await realA(), speed: driveStart.speed, inLiquid: driveStart.inLiquid, rams: await a.evaluate(() => window.miraNet.stats.rams), near: driveStart.near, pageAgeS: await a.evaluate(() => Math.round(performance.now() / 1000)), worldSize })}`)
   const drivePerSecond = []
   await a.bringToFront()
   await a.keyboard.down('KeyW')
@@ -461,6 +468,10 @@ try {
   // of sleeping a fixed time: up to 10 s for the 3 m that 3 s of throttle exceeds tenfold.
   const truth = await realA()
   check('A itself drives', d2(realBefore, truth) > 10, { before: realBefore, after: truth, moved: +d2(realBefore, truth).toFixed(2), start: driveStart, perSecond: drivePerSecond })
+  // Free, she covers 3.4 to 4.9 m in the first second. With another vehicle against her it was 0.8 m on two wheels, and every
+  // other step passed (#1197). Timed by the game's own clock, which a loaded machine slows along with her.
+  const first = drivePerSecond[0], firstSecond = Math.min(1, first.at - driveStart.at)
+  check('A pulls away at once, with nobody against her', first.moved > 2 * firstSecond * firstSecond, { moved: first.moved, inSeconds: +firstSecond.toFixed(2), wheels: first.wheels, nearAtStart: driveStart.near, nearAfter: first.near })
   let after = await remoteOfA()
   for (let i = 0; i < 50 && !(d2(before, after) > 3 && d2(after, truth) < 2); i++) { await wait(200); after = await remoteOfA() }
   check('A moves on B', d2(before, after) > 3, { before, after, moved: +d2(before, after).toFixed(2) })
@@ -536,6 +547,13 @@ try {
     window.mira.player.teleport(s.position, 0)
     return { x: s.position.x, z: s.position.z }
   })
+  // The hunter goes first, and the victim only once its page has seen the hunter arrive. Placed together, the
+  // hunter's jump back to the pad crosses the victim on the victim's page: that counts as the ram, "it" passes
+  // before a key is pressed, and the hunter never hears one (3 of 6 recorded openings, 25 December 2026).
+  await V.waitForFunction(({ peer, target }) => {
+    const p = window.miraNet.remotes.get(peer)?.vehicle.body.translation()
+    return !!p && Math.hypot(p.x - target.x, p.z - target.z) < 1
+  }, { peer: idH, target: hunterStart }, { timeout: 20000 })
   const victimStart = await V.evaluate(() => {
     const s = window.mira.terrain.spawnPoint(0)
     s.position.z -= 7
@@ -627,22 +645,34 @@ try {
   await b.waitForFunction((id) => window.miraNet.players.get(id)?.colors[0] === '#ff2200', idA, { timeout: 5000 }).catch(() => {})
   const infoA = await b.evaluate((id) => window.miraNet.players.get(id), idA)
   check('vehicle kind and colours reach B', infoA?.kind === 'buggy-syn3h' && infoA.colors[0] === '#ff2200' && infoA.colors[1] === '#00ffcc', infoA)
-  // Put B behind A, looking at it, so A's tag is on B's screen. 24 m back: at 14 the tag stood
+  // Put B in front of A, looking back at it, so A's tag is on B's screen. 24 m off: at 14 the tag stood
   // up by the heading line and the gear's explanation, which labels keep clear of by design
   // (the left column's hard areas), and hid or showed depending on where the camera settled.
+  // In front is the way the landing faces, which is chosen for its open ground, and B shoots from here
+  // again in the bot step. A fixed 24 m along +z put B against a ramp of the base on Kalraith, and every
+  // shot at the bot struck the ramp (25 December 2026).
   await a.evaluate(() => { const s = window.mira.terrain.spawnPoint(0); window.mira.player.teleport(s.position, 0) })
-  await b.evaluate(() => {
+  const parkedB = await b.evaluate(() => {
     const s = window.mira.terrain.spawnPoint(0)
-    s.position.z += 24
+    s.position.x -= 24 * Math.sin(s.heading)
+    s.position.z -= 24 * Math.cos(s.heading)
     s.position.y = window.mira.terrain.heightAt(s.position.x, s.position.z) + 1.5
-    window.mira.player.teleport(s.position, 0)
+    window.mira.player.teleport(s.position, s.heading + Math.PI)
     window.mira.camera?.clearCinematicPose?.(0)
+    return { x: s.position.x, y: s.position.y, z: s.position.z }
   })
   const tagged = await settle(() => b.evaluate(() => [...document.querySelectorAll('.mira-nametags div')].map((d) => ({ text: d.textContent, display: d.style.display, opacity: d.style.opacity }))),
     (tags) => tags.some((t) => t.text.startsWith('Alice') && t.display === 'block' && Number(t.opacity) > 0.5))
   const tag = tagged.value
   check('B shows a name tag for A', tag.some((t) => t.text.startsWith('Alice') && t.display === 'block' && Number(t.opacity) > 0.5), { tag, waitedMs: tagged.waitedMs })
   await b.screenshot({ path: shot })
+  // Dropped from 1.5 m, B must come to rest level and where it was put. Something it was dropped against
+  // pushes it aside and then stands in its line of fire: say so here, not as a shot that missed.
+  const rest = (await settle(() => b.evaluate((put) => {
+    const { body } = window.mira.player, p = body.translation(), q = body.rotation(), v = body.linvel()
+    return { put, at: p, moved: +Math.hypot(p.x - put.x, p.z - put.z).toFixed(2), fell: +(put.y - p.y).toFixed(2), up: +(1 - 2 * (q.x * q.x + q.z * q.z)).toFixed(3), speed: +Math.hypot(v.x, v.y, v.z).toFixed(2) }
+  }, parkedB), (r) => r.fell > 0.3 && r.speed < 0.1)).value
+  check('B stands level where it was put, on open ground', rest.fell > 0.3 && rest.speed < 0.1 && rest.moved < 0.4 && rest.up > 0.95, rest)
   })
 
   // 8. Hidden tab heartbeat.
@@ -676,7 +706,10 @@ try {
   await a.evaluate(() => {
     const s = window.mira
     const p = s.terrain.spawnPoint(0)
-    p.position.x += 20
+    // To the side of the landing: B stands in front of it (step 7) and shoots at the bot on it, so A,
+    // a quarter turn away whichever way the landing faces, is never in the line.
+    p.position.x += 20 * Math.cos(p.heading)
+    p.position.z -= 20 * Math.sin(p.heading)
     p.position.y = s.terrain.heightAt(p.position.x, p.position.z) + 1.5
     s.player.teleport(p.position, 0)
     s.params.set('bots.canDrive', false); s.params.set('bots.tagBeams', false); s.params.set('bots.gameGear', false)

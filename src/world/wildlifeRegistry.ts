@@ -28,16 +28,22 @@ export type WildlifeVisitor = (
   y: number,
   z: number,
   radius: number,
-  buffer?: number,
-  id?: string,
-  label?: string,
-  admirable?: boolean,
+  buffer: number | undefined,
+  id: string | undefined,
+  label: string | undefined,
+  admirable: boolean | undefined,
+  notices: number,
 ) => void
 
 /**
  * A fauna source invokes `visit(x, y, z, radius, ...)` for each live animal.
+ *
+ * `notices` is how near a waiting visitor has to be for this animal to take notice of them, metres:
+ * the same number its own code greets, looks or walks over by. A family that notices visitors is then
+ * company for whoever stopped beside it (`wildlifeCompanyAt`, #1194). One that takes no notice of
+ * anybody, or hides from them as the beach crabs do, says 0. Every family has to say one or the other.
  * Simple sources may ignore the optional spatial hint arguments (`refX`, `refZ`, `queryRadius`,
- * `wrapSize`) and pass just `(x, y, z, radius)`.
+ * `wrapSize`).
  */
 export type WildlifeSource = (
   visit: WildlifeVisitor,
@@ -86,7 +92,7 @@ let nearRadius = 0
 let nearWrap: number | undefined
 let nearVisitor: WildlifeVisitor | null = null
 
-const filterNear: WildlifeVisitor = (x, y, z, radius, buffer, id, label, admirable) => {
+const filterNear: WildlifeVisitor = (x, y, z, radius, buffer, id, label, admirable, notices) => {
   if (!nearVisitor) return
   const wx = nearWrap ? nearestImage(x, nearRefX, nearWrap) : x
   const wz = nearWrap ? nearestImage(z, nearRefZ, nearWrap) : z
@@ -95,7 +101,7 @@ const filterNear: WildlifeVisitor = (x, y, z, radius, buffer, id, label, admirab
   const dx = wx - nearRefX
   const dz = wz - nearRefZ
   if (dx * dx + dz * dz <= maxR * maxR) {
-    nearVisitor(x, y, z, radius, buf, id, label, admirable)
+    nearVisitor(x, y, z, radius, buf, id, label, admirable, notices)
   }
 }
 
@@ -121,6 +127,22 @@ export function forEachWildlifeNear(
   } finally {
     nearRefX = prevX; nearRefZ = prevZ; nearRadius = prevR; nearWrap = prevW; nearVisitor = prevV
   }
+}
+
+/**
+ * Whether anybody who notices visitors has (x, z) within the distance they notice one from, across
+ * the seam of a wrapping world too. It asks every animal where it is now, so a camp its family has
+ * left is not company. For a question asked now and then (Daydream, once per idle limit), not per frame.
+ */
+export function wildlifeCompanyAt(x: number, z: number, wrapSize?: number): boolean {
+  let company = false
+  forEachWildlife((ax, _y, az, _radius, _buffer, _id, _label, _admirable, notices) => {
+    if (company || !notices) return
+    const dx = (wrapSize ? nearestImage(ax, x, wrapSize) : ax) - x
+    const dz = (wrapSize ? nearestImage(az, z, wrapSize) : az) - z
+    company = dx * dx + dz * dz < notices * notices
+  })
+  return company
 }
 
 // Reusable scratch state for zero-allocation line-of-fire wildlife checks.
