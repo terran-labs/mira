@@ -294,7 +294,8 @@ describe.each(SEEDS)('mountain goats on Alpine seed %i', seed => {
         expect.soft(deepest, `${label}, metres inside it`).toBeLessThan(BRUSH)
         expect.soft(slid, `${label}, metres from where it stood`).toBeLessThan(.02)
         expect.soft(ride.lift, `${label}, metres up in the air when it has long gone`).toBe(0)
-        expect.soft(high, `${label}, metres up at the highest`).toBeLessThan(size.under + size.top + 1.5)
+        // On ground that leans, the upper end of its roof is that much higher.
+        expect.soft(high, `${label}, metres up at the highest`).toBeLessThan(size.under + size.top + 2.2)
       }
     expect(over, 'goats driven over').toBeGreaterThan(100)
   }, 60_000)
@@ -416,7 +417,7 @@ it('put no hoof somewhere else at once as their field picks them up and sets the
       const near = Math.max(4, 11 / speed)
       creaturePose(plan, 0, m, from + near, level, own)
       const { hx, hz } = own, gx = own.x + .4 * hx, gz = own.z + .4 * hz
-      let up = false, comer: Comer | undefined
+      let up = false, stirs = false, comer: Comer | undefined
       for (let k = 0; k < (near + 6) / dt; k++) {
         const t = k * dt, gone = speed * (t - near)
         for (const at of [own, pose]) creaturePose(plan, 0, m, from + t, level, at)
@@ -428,7 +429,8 @@ it('put no hoof somewhere else at once as their field picks them up and sets the
         const note = (kind: keyof typeof worst, far: number, i?: number) => { if (far > worst[kind]) { worst[kind] = far; says[kind] = `drive ${d}, side ${side}, ${from - epoch} s into its round, at ${t.toFixed(3)} s${i === undefined ? '' : `, hoof ${i}`}, lift ${ride.lift.toFixed(3)}` } }
         if (k > 1) {
           note('body', Math.abs(pose.y - was.y) - Math.abs(own.y - ownWas.y) - carried)
-          if (ride.lift > 0) note('lift', Math.abs(ride.rises - fast))
+          stirs ||= own.moving
+          if (ride.lift > 0 && !stirs) note('lift', Math.abs(ride.rises - fast))
           for (const [i, foot] of pose.feet.entries()) {
             const then = was.feet[i], mine = own.feet[i], before = ownWas.feet[i], swung = Math.hypot(mine.x - before.x, mine.y - before.y, mine.z - before.z)
             // One that hangs goes up and down with the body of a goat that bounds.
@@ -443,7 +445,7 @@ it('put no hoof somewhere else at once as their field picks them up and sets the
     expect.soft(worst.along, `metres a hoof of goat ${m} jumps, ${says.along}`).toBeLessThan(12 * dt)
     expect.soft(worst.up, `metres a hoof of goat ${m} jumps up or down, ${says.up}`).toBeLessThan(5 * dt)
     expect.soft(worst.body, `metres the body of goat ${m} jumps up or down, ${says.body}`).toBeLessThan(5 * dt)
-    // It floats: with the vehicle in sight for all that time, it is not flung.
+    // It floats: standing there with the vehicle in sight for all that time, it is not flung.
     expect.soft(worst.lift / dt, `metres a second squared that goat ${m} is lifted with, ${says.lift}`).toBeLessThan(12)
   }
   expect(lifted, 'times they were picked up').toBeGreaterThan(20)

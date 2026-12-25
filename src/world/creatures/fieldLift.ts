@@ -54,8 +54,8 @@ export function comerOf(v: WorldPerson, was: Comer | undefined, dt: number): Com
 export const BODY = { ahead: .84, behind: .65, side: .28, high: 1.2 } as const
 /** The room it keeps from a vehicle's sides, metres, and how much more for every metre that still has to come, for it may steer, up to so much. */
 const ROOM = .25, DOUBT = .03, DOUBTS = .5
-/** How far over the roof its hooves are held, metres. */
-export const OVER = .35
+/** How far over the roof its hooves are held, metres: a vehicle may ride over ground some of that higher than the goat's own. */
+const OVER = .45
 /** Further than this over the ground a vehicle is in the air, metres. Nearer, it may only be on its way over a dip or an edge. */
 const FLIES = .9
 /** How closely it looks ahead, seconds. */
