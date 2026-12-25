@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { attribute, normalViewGeometry } from 'three/tsl'
-import { DataTexture, Mesh, Scene, Vector3, type WebGPURenderer } from 'three/webgpu'
+import { BoxGeometry, Color, DataTexture, Mesh, type OrthographicCamera, type PlaneGeometry, type RenderTarget, Scene, Vector3, type WebGPURenderer } from 'three/webgpu'
 import { params } from '../../shared/params'
 import { lavaBankMargin, lavaBankStyle } from '../../shared/previewParams'
 import { wrapDelta, wrapDistance } from '../../shared/wrap'
@@ -19,7 +19,7 @@ import { grow, species } from '../../src/world/terrain/fireFlora/plants'
 import { fireFootprint } from '../../src/world/terrain/fireFlora/plantFootprints'
 import { fireLevels } from '../../src/world/terrain/fireFlora/mips'
 import { fireSurface, tile } from '../../src/world/terrain/fireFlora/surface'
-import { impostorGeometry, impostorMaterial, type ImpostorAtlas } from '../../src/world/terrain/conifers/coniferImpostor'
+import { bakeImpostors, impostorGeometry, impostorMaterial, type ImpostorAtlas } from '../../src/world/terrain/conifers/coniferImpostor'
 import { lodDitherKeep } from '../../src/world/lod/lodFadeNode'
 import { lodLevelMesh } from '../../src/world/lod/lodInstances'
 import { validateShaderMesh } from '../lib/shaderScope'
@@ -170,16 +170,61 @@ describe('Fire vegetation (#802)', () => {
   // A plant that binds a ninth vertex buffer, or whose shader does not build, is not drawn at all.
   it.each([false, true])('draws a plant and its impostor part way through a hand-over, phone %s', (phone) => {
     const map = new DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1)
-    const { material } = fireSurface(map, phone, new Vector3(0, 1, 0))
+    const { material, flatLight } = fireSurface(map, phone, new Vector3(0, 1, 0))
     for (const kind of species) {
       const { mesh } = lodLevelMesh(grow(kind, 1, 802), material, 1, kind, { tinted: false })
       mesh.count = 1
       expect(validateShaderMesh(mesh), kind).toEqual([])
     }
-    const baked = { color: map, normal: map, variants: [{ radius: 1, centerY: 1, col: 0, row: 0 }], cols: 1, rows: 1, frame: 48 }
+    const baked = { color: map, normal: map, variants: [{ radius: 1, centerY: 1, col: 0, row: 0 }], cols: 1, rows: 1, frame: 48, soft: true }
     const far = lodLevelMesh(impostorGeometry(1), material, 1, 'far', { tinted: false }).mesh.geometry
     const uniforms = { near: { value: 0 }, band: { value: 1 }, worldSize: { value: 0 }, far: { value: 900 } }
     const keep = lodDitherKeep(attribute<'float'>('lodFade', 'float'))
-    expect(validateShaderMesh(new Mesh(far, impostorMaterial(baked as unknown as ImpostorAtlas, uniforms, phone ? 2 : 3, keep)))).toEqual([])
+    expect(validateShaderMesh(new Mesh(far, impostorMaterial(baked as unknown as ImpostorAtlas, uniforms, phone ? 2 : 3, keep, flatLight)))).toEqual([])
+  })
+  // The plants are baked again for each world and each change of quality profile. A scratch or a depth buffer kept
+  // from one bake is memory a phone never gets back; a part of the atlas left out is a plant that vanishes far away.
+  it('fills the far pictures at every bake, and keeps only the pictures', () => {
+    const map = new DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1)
+    const live = new Set<RenderTarget>(), filled = new Map<RenderTarget, number>()
+    let target: RenderTarget | null = null, failAfter = Infinity
+    const mips = new Map<RenderTarget, number>()
+    const renderer = {
+      autoClear: true, getRenderTarget: () => null, getClearColor: (c: Color) => c, getClearAlpha: () => 1, setClearColor() {},
+      setRenderTarget(next: RenderTarget | null) {
+        target = next
+        if (!next || filled.has(next)) return
+        live.add(next); filled.set(next, 0)
+        next.addEventListener('dispose', () => live.delete(next))
+      },
+      render(scene: Scene, camera: OrthographicCamera) {
+        expect(live.has(target!), 'drawn into a target already given back').toBe(true)
+        if (!failAfter--) throw new Error('the device is gone')
+        if (target!.texture.generateMipmaps && target!.texture.mipmapsAutoUpdate) mips.set(target!, (mips.get(target!) ?? 0) + 1)
+        const quad = scene.children[0] as Mesh<PlaneGeometry>
+        // The atlas is filled by plain quads; the plants themselves are drawn into the scratch.
+        if (scene.children.length === 1 && camera.right - camera.left === target!.width) filled.set(target!, filled.get(target!)! + quad.geometry.parameters.width * quad.geometry.parameters.height)
+      },
+    }
+    for (let world = 0; world < 2; world++) {
+      const plants = [1, 2, 3].map((h) => new BoxGeometry(1, h, 1))
+      const baked = bakeImpostors(renderer as unknown as WebGPURenderer, plants, map, 48, undefined, undefined, [1, 1, 1])
+      expect([...live].map((t) => t.texture)).toEqual([baked.color, baked.normal])
+      for (const t of live) {
+        expect(t.depthBuffer).toBe(false)
+        expect(filled.get(t)).toBe(t.width * t.height)
+        expect(mips.get(t), 'mips made once, from the whole picture').toBe(1)
+      }
+      expect(renderer.autoClear).toBe(true)
+      baked.dispose()
+      expect(live.size).toBe(0)
+    }
+    // A bake that fails gives the screen back: the game would go on drawing into a scratch nobody sees.
+    const plants = [1, 2, 3].map((h) => new BoxGeometry(1, h, 1))
+    for (const fill of [[1, 1, 1], undefined]) for (failAfter of [1, 2]) {
+      if (!fill && failAfter === 2) continue
+      expect(() => bakeImpostors(renderer as unknown as WebGPURenderer, plants, map, 48, undefined, undefined, fill)).toThrow('the device is gone')
+      expect([target, renderer.autoClear, live.size]).toEqual([null, true, 0])
+    }
   })
 })

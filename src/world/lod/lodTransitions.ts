@@ -36,6 +36,16 @@ export const lodHysteresis = defineParam({
 })
 
 /**
+ * Texels across the baked picture of each tall plant. A phone changes to it at 32 m, where it stands about
+ * 210 pixels tall. Read when the plants are baked: with the world, and when the quality profile changes.
+ * Here and not with the plants, whose code loads after the saved settings have been read.
+ */
+export const fireFarDots = defineParam({
+  id: 'fire.farDots', label: "Detail of Fire's distant plants, dots across", group: 'Graphics', scope: 'client',
+  default: 80, min: 48, max: 80, step: 32, choices: [48, 80], deferred: true,
+})
+
+/**
  * Whether kinds that are solid today hand over through a screen mask. The mask discards pixels, and
  * on a phone that gives up some of the hidden surface removal its GPU does for free. The cost is
  * not measured yet, so phones leave it off (docs/PERFORMANCE-STANDARDS.md, section 4). Kinds with

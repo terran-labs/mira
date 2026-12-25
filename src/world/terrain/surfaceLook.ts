@@ -107,6 +107,36 @@ export const wetShoresSetting = (): number => terrainWetShores.value
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type DirectInput = any
 
+/**
+ * One light on a leaf that wears its crown's normal on both sides. Turned to the sky and seen against a low light,
+ * the whole crown is one mirror at a grazing angle and goes white, so only this light's highlight is filtered. The
+ * atlas and vertex shading keep the tips brighter than the dense core, even on baked trees.
+ */
+function lightLeaf(physical: (input: DirectInput) => void, input: DirectInput, weight: N): void {
+  const { lightDirection, reflectedLight } = input
+  const highlight = vec3(0).toVar()
+  physical({ ...input, reflectedLight: { ...reflectedLight, directSpecular: highlight } })
+  const behind = lightDirection.dot(positionViewDirection).mul(-2).clamp()
+  const backlit = behind.mul(weight.mul(2).clamp())
+  const filtered = highlight.min(0.6).mul(diffuseColor.rgb).mul(vec3(3.3, 1.4, 0.2))
+  reflectedLight.directSpecular.addAssign(mix(highlight, filtered, backlit))
+}
+
+/** The standard lighting with only that filter, for a plant that lets daylight through by a rule of its own. */
+class LeafLighting extends THREE.PhysicalLightingModel {
+  constructor(private readonly weight: N) { super() }
+
+  override direct(input: DirectInput, builder: THREE.NodeBuilder): void {
+    lightLeaf((leaf) => super.direct(leaf, builder), input, this.weight)
+  }
+}
+
+export function useLeafLighting(material: THREE.MeshStandardNodeMaterial, weight: N): void {
+  material.setupLightingModel = () => new LeafLighting(weight)
+  // As under three's own model a face turned from a light gets none of it: no shadow is looked up there (terminatorNodes.ts).
+  ;(material as unknown as { __miraSubsurface?: { grazing: boolean; active: N } }).__miraSubsurface = { grazing: false, active: float(0) }
+}
+
 /** The standard lighting plus the look above. `weight` is the surface's share as a node. */
 export class SubsurfaceLighting extends THREE.PhysicalLightingModel {
   constructor(
@@ -119,16 +149,7 @@ export class SubsurfaceLighting extends THREE.PhysicalLightingModel {
   override direct(input: DirectInput, builder: THREE.NodeBuilder): void {
     const { lightDirection, lightColor, reflectedLight } = input
     if (this.highlights === 'needles') {
-      // Both sides of a spray keep the crown normal, so direct specular
-      // reflection at grazing angles can turn a backlit crown white.
-      // Filter only this light's highlight. The atlas and vertex shading
-      // keep the tips brighter than the dense core, even on baked trees.
-      const highlight = vec3(0).toVar()
-      super.direct({ ...input, reflectedLight: { ...reflectedLight, directSpecular: highlight } }, builder)
-      const behind = lightDirection.dot(positionViewDirection).mul(-2).clamp()
-      const backlit = behind.mul(this.weight.mul(2).clamp())
-      const filtered = highlight.min(0.6).mul(diffuseColor.rgb).mul(vec3(3.3, 1.4, 0.2))
-      reflectedLight.directSpecular.addAssign(mix(highlight, filtered, backlit))
+      lightLeaf((leaf) => super.direct(leaf, builder), input, this.weight)
     } else {
       super.direct(input, builder)
     }
