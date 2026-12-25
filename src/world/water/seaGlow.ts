@@ -2,13 +2,16 @@
  * Glowing wake (#958): the light a living salt sea gives off where it is disturbed, on the nights
  * `seaGlowOccurrence` picks.
  *
- *   glow = gate * colour * patch * leaving * e * folds,   e = E / (E + knee),   E = ripple energy + b * foam^2
+ *   glow = gate * colour * patch * leaving * shore * e * light,   e = E / (E + knee),   E = ripple energy + b * foam^2
  *
  * The first pictures (25 December 2026) were flat paint: the light met a cap over the whole wake, so
  * it had no inside, and it read the slope alone, so level water was a dark hole. Now it has no cap to
- * meet, only a curve, and `folds` gives it an inside: two noises, the finer carried by the broader,
- * both leaning with the wave and slowly turning over. The folds ease off with distance, where the
- * wave's own shape carries the light. `leaving` is the share the surface lets out at this angle.
+ * meet, only a curve, and three sizes of noise give it an inside, leaning with the wave and slowly
+ * turning over. The second pictures had rings and satin folds in it: the broad noise pushed the fine
+ * one so hard that it folded over itself. So the push is slight, and the finest noise breaks up what is
+ * near the eye. Each size eases off with distance, where the wave's own shape carries the light.
+ * `leaving` is the share the surface lets out at this angle. `shore` dims it to nothing where the water
+ * runs out, so the light never ends on the straight edges of the beach's own mesh.
  *
  * Both sea shaders (surface.ts, mobileSea.ts) already hold the two inputs: the simulated ripple
  * field and the shore foam. So the light costs no pass, texture or texture read, and it
@@ -44,8 +47,12 @@ export const SEA_GLOW_CORE: readonly [number, number, number] = [0.42, 0.82, 0.9
 export const SEA_GLOW_LEVEL = 0.42
 /** The ripple energy that gives half the light, and the energy of solid foam. */
 export const SEA_GLOW_KNEE = 0.4, SEA_GLOW_FOAM_ENERGY = 2.5
-/** Folds per metre, broad and fine, and the distances over which each eases off. */
-const BROAD = 1, FINE = 3.2, BROAD_NEAR = 12, BROAD_FAR = 55, FINE_NEAR = 8, FINE_FAR = 32
+/** The three noises: how many to a metre, and the distances over which each eases off. */
+const BROAD = 0.9, BROAD_NEAR = 12, BROAD_FAR = 55, FINE = 3.7, FINE_NEAR = 9, FINE_FAR = 34, GRIT = 8.7, GRIT_NEAR = 5, GRIT_FAR = 18
+/** How far each noise pushes the next finer one, in its own cells. Near 1 it folds over itself and draws rings. */
+const PUSH = 0.35
+/** Metres of water at which the light is whole. */
+const SHORE_DEPTH = 0.3
 /** Look 1: sparks per metre in each of two sizes, and the distance over which they give way to smooth light. */
 const SPARKS: readonly (readonly [perMetre: number, gain: number])[] = [[7, 1.3], [15, 0.9]], SPARKS_NEAR = 8, SPARKS_FAR = 26
 
@@ -116,6 +123,8 @@ export interface SeaGlowInputs {
   sea: N
   /** Distance from the camera, metres. */
   dist: N
+  /** Metres of water under the surface here. */
+  depth: N
   /** Height of the unit vector from here to the eye: how squarely the surface is looked at. */
   up: N
   /** The sea shader's own noise, -1..1, so the glow brings no second copy of one. */
@@ -139,20 +148,25 @@ export function seaGlowLight(o: SeaGlowInputs): N {
       const patch = smoothstep(-0.45, 0.55, a.mul(b)).mul(1 - SEA_GLOW_PATCH_FLOOR).add(SEA_GLOW_PATCH_FLOOR)
       const graze = float(1).sub(o.up.abs()).toVar(), graze2 = graze.mul(graze).toVar()
       const leaving = float(1).sub(graze2.mul(graze2).mul(graze))
-      // The folds. Both noises lean by the wave's energy, so they are drawn out where it runs.
-      const lean = vec2(0.7, -0.7).mul(energy.sqrt()).toVar()
-      const ease = float(1).sub(smoothstep(BROAD_NEAR, BROAD_FAR, o.dist).mul(0.8)).toVar()
-      const broad = o.noise(vec3(o.xz.mul(BROAD).add(lean), time.mul(0.3))).mul(ease).toVar()
-      const fine = o.noise(vec3(o.xz.mul(FINE).add(vec2(1.2, -1.2).mul(broad)).add(lean), time.mul(0.55)))
-        .mul(ease).mul(float(1).sub(smoothstep(FINE_NEAR, FINE_FAR, o.dist)))
-      const fold = broad.mul(0.44).add(fine.mul(0.48)).add(0.48).clamp(0, 1).toVar()
-      // Look 0, milk: the folds as they are, filling in where the water is stirred hardest.
-      const light = fold.mul(mix(fold, float(1), e.mul(0.25))).mul(1.35).toVar()
-      const heart = float(0).toVar()
+      // Three noises, each pushed a little by the one before. They lean by the wave's energy, so they
+      // are drawn out where it runs.
+      const lean = vec2(1, -1), run = energy.sqrt().mul(0.35).toVar()
+      const broad = o.noise(vec3(o.xz.mul(BROAD).add(lean.mul(run)), time.mul(0.3)))
+        .mul(float(1).sub(smoothstep(BROAD_NEAR, BROAD_FAR, o.dist).mul(0.8))).toVar()
+      const fine = o.noise(vec3(o.xz.mul(FINE).add(lean.mul(broad.mul(PUSH).add(run))), time.mul(0.55)))
+        .mul(float(1).sub(smoothstep(FINE_NEAR, FINE_FAR, o.dist))).toVar()
+      const grit = float(0).toVar()
+      If(o.dist.lessThan(GRIT_FAR), () => {
+        grit.assign(o.noise(vec3(o.xz.mul(GRIT).sub(lean.mul(fine.mul(PUSH))), time.mul(0.8))).mul(float(1).sub(smoothstep(GRIT_NEAR, GRIT_FAR, o.dist))))
+      })
+      const cloud = broad.mul(0.34).add(fine.mul(0.2)).add(grit.mul(0.12)).add(0.55).clamp(0, 1).toVar()
+      // Look 0, milk: soft lit clouds inside the water, a little pale where they are thickest.
+      const light = cloud.mul(cloud.mul(0.6).add(0.4)).mul(1.25).toVar()
+      const heart = smoothstep(0.55, 1.05, cloud.mul(e)).toVar()
       // Look 1, sparks: more and more of the cells hold one as the water is stirred, each on its own
       // slow flicker and a few of them fierce. Where a spark is smaller than a pixel it is even light.
       If(u.night.z.greaterThan(0.5), () => {
-        const dense = fold.mul(e).toVar()
+        const dense = cloud.mul(e).toVar()
         const near = float(1).sub(smoothstep(SPARKS_NEAR, SPARKS_FAR, o.dist)).toVar()
         const sparks = float(0).toVar()
         If(near.greaterThan(0), () => {
@@ -175,14 +189,15 @@ export function seaGlowLight(o: SeaGlowInputs): N {
         light.assign(dense.mul(0.22).add(mix(dense.mul(0.3), sparks.mul(2), near)).div(e))
         heart.assign(smoothstep(0.7, 2, sparks.mul(near)))
       })
-      // Look 2, cold fire: only the brightest folds, going pale at the heart, over dim water.
+      // Look 2, cold fire: torn like foam. Bright tatters going pale at the heart, over dim water.
       If(u.night.w.greaterThan(0.5), () => {
-        const flame = fold.mul(fold).mul(fold).toVar()
-        light.assign(flame.mul(2).add(0.1))
-        heart.assign(smoothstep(0.2, 0.7, flame.mul(e)))
+        const torn = smoothstep(0.45, 1.05, broad.mul(0.3).add(fine.mul(0.36)).add(grit.mul(0.24)).add(e.mul(0.12)).add(0.5)).toVar()
+        const flame = torn.mul(torn).toVar()
+        light.assign(flame.mul(1.7).add(cloud.mul(cloud).mul(0.3)))
+        heart.assign(smoothstep(0.25, 0.8, flame.mul(e)))
       })
       const colour = mix(vec3(...SEA_GLOW_COLOUR), vec3(...SEA_GLOW_CORE), heart)
-      out.assign(colour.mul(light.mul(e).mul(leaving).mul(patch).mul(u.gate).mul(SEA_GLOW_LEVEL)))
+      out.assign(colour.mul(light.mul(e).mul(leaving).mul(patch).mul(smoothstep(0, SHORE_DEPTH, o.depth)).mul(u.gate).mul(SEA_GLOW_LEVEL)))
     })
   })
   return out

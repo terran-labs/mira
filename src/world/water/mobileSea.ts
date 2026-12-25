@@ -820,7 +820,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
     })
     // Glowing wake (#958, seaGlow.ts): the sea's own light, so outside the cave's sky shade. Written
     // once for both faces: a second copy takes this shader past its size limit.
-    const seaGlow = seaGlowLight({ xz: p.xz, energy: ripple.z, foam: glowFoam, sea: waterModeU.x, dist, up: viewDir.y, noise: waterNoise3DFn })
+    const seaGlow = seaGlowLight({ xz: p.xz, energy: ripple.z, foam: glowFoam, sea: waterModeU.x, dist, depth, up: viewDir.y, noise: waterNoise3DFn })
     return vec4(out.rgb.add(seaGlow), out.a)
   })().toVar('mobileSeaResult')
 

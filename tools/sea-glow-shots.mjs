@@ -12,7 +12,8 @@
  *
  *   play    the game's own camera behind the craft, which is what a player sees
  *   shore   low over the water ahead of the craft, looking back along its wake at the breaking shore
- *   hill    from 26 m up on the land side: the glowing shoreline as an invitation
+ *   hill    from 26 m up on the land side: the glowing shoreline as an invitation. On a phone from 12 m
+ *           up and nearer, because its ripples, and so a wake's light, reach 32 m from the camera
  *
  * Measured, not judged: how much light each look adds to the picture over the dark sea, 0 to 255, over
  * the pixels it lights at all, and how many those are.
@@ -40,7 +41,7 @@ await mkdir(out, { recursive: true })
 setTimeout(() => { console.log('sea-glow-shots: deadline reached, giving up'); process.exit(2) }, 25 * 60 * 1000).unref()
 
 /** In the page: finds the shore and the hours, and leaves window.__sea to be called for each take. */
-async function prepare({ MARK, LAUNCH }) {
+async function prepare({ MARK, LAUNCH, phone }) {
   const s = window.mira, g = s.game, t = s.terrain, V = g.camera.position.constructor
   const pause = (ms) => new Promise((ok) => setTimeout(ok, ms))
   const built = async () => { for (let i = 0; i < 1500 && ((g.performance.pipelinesFresh ?? 0) > 0 || (t.preparing?.size ?? 0) > 0 || t.ready === false); i++) await pause(15) }
@@ -139,7 +140,7 @@ async function prepare({ MARK, LAUNCH }) {
       const views = {
         play: null,
         shore: [place(MARK + 15, 6, level + 2.6), place(MARK - 4, -3, level + 0.3), 55],
-        hill: [place(MARK - 34, -30, level + 26), place(MARK + 6, 2, level), 55],
+        hill: phone ? [place(MARK - 15, -12, level + 12), place(MARK - 3, 1, level), 55] : [place(MARK - 34, -30, level + 26), place(MARK + 6, 2, level), 55],
       }
       const files = [], rows = {}
       for (const [view, pose] of Object.entries(views)) {
@@ -203,7 +204,7 @@ try {
       })
       await page.waitForFunction(() => window.mira.player.object.userData.materializing !== true && window.mira.terrain.ready !== false, null, { timeout: 120000 })
       await page.evaluate((ratio) => window.mira.game.renderer.setPixelRatio(ratio), phone ? 2 : 1)
-      Object.assign(row, await page.evaluate(prepare, { MARK, LAUNCH }))
+      Object.assign(row, await page.evaluate(prepare, { MARK, LAUNCH, phone }))
       if (!(row.hours.night.sun < -0.2)) row.errors.push(`no night found: ${JSON.stringify(row.hours)}`)
       for (const time of times) {
         const { files, ...take } = await page.evaluate(({ hour, looks }) => window.__sea.take(hour, looks), { hour: row.hours[time].hour, looks })

@@ -1,6 +1,6 @@
 import { waterWakeLook } from '../../../shared/previewParams'
 import * as T from 'three/webgpu'
-import { Break, Fn, If, Loop, abs, float, max, renderGroup, texture, uniform, uniformArray, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { Break, Fn, If, Loop, abs, float, max, renderGroup, smoothstep, texture, uniform, uniformArray, uv, vec2, vec3, vec4 } from 'three/tsl'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const vec2Hermite0 = (x: any, invSpan: number): any => {
@@ -187,7 +187,8 @@ export class Ripples {
    * xy is the slope the light takes, thinned behind a hull by water.wakeLook. z is the wave's energy
    * from the same four taps, hull forcing included, whatever the wake look: what the glowing wake reads
    * (seaGlow.ts, #958). It is slope and height together, because a passing wave trades one for the
-   * other: by slope alone every crest and trough was a dark hole in the light.
+   * other: by slope alone every crest and trough was a dark hole in the light. It fades out in a wide
+   * round, not at the window's own thin square edge, where a wake lit up as a box with a bright rim.
    */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   rippleSlope(worldXZ:any):any {
@@ -217,7 +218,7 @@ export class Ripples {
           const gradR=vec2(dX.x,dZ.x), gradB=vec2(dX.y,dZ.y)
           const grad=this.wakeSheen.equal(1).select(gradR,gradB.add(gradR.sub(gradB).mul(this.wakeSheen)))
           const whole=vec3(gradR.mul(scale),sR.x.add(sL.x).add(sU.x).add(sD.x).mul(edge).mul(RIPPLE_ENERGY_LIFT/4))
-          s.assign(vec3(grad.mul(scale),whole.dot(whole)))
+          s.assign(vec3(grad.mul(scale),whole.dot(whole).mul(float(1).sub(smoothstep(.55,.95,local.length().mul(this.invExtent).mul(2))))))
         })
       })
       return s
