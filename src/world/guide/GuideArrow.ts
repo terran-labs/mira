@@ -88,9 +88,9 @@ function buildMaterial() {
   // Lit from above in its own colour, deep underneath, so its shape holds at noon and at night;
   // a pale rim draws the outline against snow and sky.
   const lit = normalView.y.mul(0.5).add(0.5), facing = normalView.dot(positionViewDirection).abs()
-  const body = tint.mul(mix(float(0.22), float(1.5), lit.mul(lit))).add(tint.mul(facing.mul(0.25)))
-  const rim = float(1).sub(attribute('ridge', 'float')).pow(7)
-  m.colorNode = mix(body, vec3(1.7, 1.55, 1.25), rim.mul(0.85)).mul(scale)
+  const body = tint.mul(mix(float(0.45), float(3.2), lit.mul(lit))).add(tint.mul(facing.mul(0.5)))
+  const rim = float(1).sub(attribute('ridge', 'float')).pow(11)
+  m.colorNode = mix(body, vec3(3.4, 3, 2.2), rim.mul(0.9)).mul(scale)
   m.opacityNode = fade
   return { material: m, tint, scale, fade }
 }
