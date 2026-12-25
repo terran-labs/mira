@@ -644,9 +644,18 @@ export function poseOctopus(root: THREE.Object3D, joints: OctopusJoints, pose: S
       yaw = lerp(yaw, base*trail[i] + .06*ripple, jet)
       pitch = lerp(pitch, stream[i] - pair*fan[i] + tilt*Math.cos(yaw) + .06*ripple, jet)
       roll = lerp(roll, -side*.26, jet)
+      if (pair === 1 && i >= 3) {
+        // Where the sand stops a downward curl, sweep the tip sideways
+        // through the turn. Counter-roll keeps the suckers on the same
+        // face. Beyond the sweep this is the original folded orientation.
+        const down = pitch + Math.PI/2
+        const sweep = side * Math.PI * smooth(.5 - down/1.6)
+        yaw += sweep
+        roll -= sweep
+        pitch = Math.abs(down) - Math.PI/2
+      }
       if (Math.sin(pitch) < minimum) {
-        // A tip already curled past vertical must bend back towards its own side.
-        pitch = pitch > Math.PI/2 ? Math.PI - floor : pitch < -Math.PI/2 ? -Math.PI - floor : floor
+        pitch = pitch > Math.PI/2 ? Math.PI - floor : floor
       }
       segment.setFromEuler(turn.set(roll,-yaw,pitch,'YZX'))
       part.quaternion.copy(previous).invert().multiply(segment)

@@ -170,6 +170,28 @@ describe('everything stays in the water it was given', () => {
     expect(highestFoot).toBeLessThan(.02)
   })
 
+  it('curls its arms along the sand without flipping a link as it leaves the den', () => {
+    const root = new THREE.Group(), joints = octopusJoints(root), pose = newSwimPose()
+    const d = { x: 0, z: 0, y: -4, scale: .9, seed: 3.1 } as Parameters<typeof poseOctopus>[3]
+    const bed = { y: d.y, sx: 0, sz: 0 }
+    const last = OCTOPUS_ARM.joints.map(arm => arm.map(() => new THREE.Vector3()))
+    const tip = new THREE.Vector3()
+    let longest = 0
+    for (let frame = 0; frame <= 4 * 60; frame++) {
+      const u = frame / (4 * 60)
+      poseOctopus(root, joints, pose, d, 1006 + frame / 60, 0, 0, 1 - u*u*(3 - 2*u), bed)
+      root.updateMatrixWorld(true)
+      for (const [k, arm] of OCTOPUS_ARM.joints.entries()) for (const [i, name] of arm.entries()) {
+        const length = OCTOPUS_ARM.length[i]
+        tip.set(length, 0, 0).applyMatrix4(joints[name].matrixWorld)
+        if (frame) longest = Math.max(longest, tip.distanceTo(last[k][i]) / (length * root.scale.x))
+        last[k][i].copy(tip)
+      }
+    }
+    // The old floor clamp flipped an arm end across nearly two link lengths in a frame.
+    expect(longest).toBeLessThan(1)
+  })
+
   it.each(SEEDS)('seed %i: the octopus, the eels and the pufferfish live on the bed of the open sea', seed => {
     const plan = lagoon(seed), sea = plan.bed
     expect(plan.octopuses.dwellers.length).toBeGreaterThan(0)
