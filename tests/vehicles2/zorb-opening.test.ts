@@ -249,7 +249,7 @@ for (const lively of [false, true]) describe(`constant Zorb opening${lively ? ',
       for (let i = 0; i < 500; i++) {
         h.step(own)
         copy.body.setTranslation(own.body.translation(), true); copy.body.setRotation(own.body.rotation(), true); copy.body.setLinvel({ x: 0, y: 0, z: 0 }, true)
-        copy.fixedUpdate(FIXED_DT)
+        copy.fixedUpdate(FIXED_DT); far.world.step()
       }
       expect(own.zorb.radius).toBeLessThan(own.zorb.target)
       expect(copy.zorb.radius).toBeCloseTo(own.zorb.radius, 1)
