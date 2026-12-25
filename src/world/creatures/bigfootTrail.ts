@@ -1,6 +1,7 @@
 /** A crossing a driver can actually see. Choose an existing tree at the
  * edge of a clearing. The walker passes behind it, never through it. */
 import { wrapCoord, wrapDelta } from '../../../shared/wrap'
+import { GOAT_ASIDE_WALK, toQuarters } from '../../../shared/creatureEvents'
 import { cyclePhaseFromSolarHour, effectiveDayLength } from '../sky/dayCycle'
 import { hourWhere } from '../sky/hourWhere'
 import { sunDayEpoch, sunTimeOfDay } from '../sky/skyParams'
@@ -12,6 +13,7 @@ import { ROAD_FLAT_HALF } from '../terrain/roadConstants'
 import { SceneryOccupancy, type Footprint } from '../terrain/sceneryOccupancy'
 import { at, type Habitat, type Point, type Site } from './alpineBig/habitat'
 import { bigfootSpecies, bigfootWalk } from './bigfoot'
+import { creatureOrigin, planAside } from './makeWay'
 import { buildGrid, turnOnSpot, type CreatureGroup, type CreatureWorld } from './plan'
 
 const slope = .29
@@ -120,8 +122,43 @@ export function forestEdge(ctx: Habitat, report?: { tried: number }) {
       const from = at(axis, along * (1 - projection), -depth)
       const line = { ...from, dx, dz }
       if (!clearing(world, line, length, parking)) continue
-      return { tree, line, parking, world, from, to: at(line, length), slope, length, cover: [a, b] }
+      // Where the slope allows, take one more step into the wood. Keep
+      // the same two sightlines while bringing the next tree within reach
+      // of a single ordinary trip. Recheck every footfall on the new line.
+      const end = at(line, length)
+      const ray = Math.hypot(end.x-parking.x, end.z-parking.z)
+      const stride = bigfootSpecies().walk.stride
+      const x1 = end.x + stride*(end.x-parking.x)/ray, z1 = end.z + stride*(end.z-parking.z)/ray
+      const farther = Math.hypot(x1-from.x,z1-from.z)
+      const path = { ...from, dx: (x1-from.x)/farther, dz: (z1-from.z)/farther }
+      const extra = clearing(world, path, farther, parking)
+      const to = extra ? { x: x1, z: z1 } : end
+      const grove = forest.candidates(to.x, to.z).filter(t => t !== b && Math.hypot(t.x-to.x, t.z-to.z) < GOAT_ASIDE_WALK)
+      return { tree, line: extra ? path : line, parking, world, from, to, slope,
+        length: extra ? farther : length, cover: [a, b], grove }
     }
+  }
+}
+
+// Find the next trunk from the driver's new viewpoint. Test the way there
+// and back on the same grid and quarter metres the room will use.
+function continuation(group: CreatureGroup, edge: NonNullable<ReturnType<typeof forestEdge>>) {
+  const { parking, to, cover, grove } = edge
+  const last = cover[1], d = Math.hypot(last.x-parking.x, last.z-parking.z)
+  const f = (last.radius + 2) / d
+  const eyeX = last.x + (parking.x-last.x)*f, eyeZ = last.z + (parking.z-last.z)*f
+  const leg = group.members[0].legs[0]
+  const start = leg.start + leg.pre + leg.move + leg.post + 3 - group.phase
+  const origin = creatureOrigin(group, 0, undefined, start)
+  for (const trunk of grove) {
+    const dx = trunk.x-eyeX, dz = trunk.z-eyeZ, depth = Math.hypot(dx,dz)
+    if (depth < 5 || dx*(to.x-last.x) + dz*(to.z-last.z) < 0) continue
+    const offset = (trunk.radius + 1.8) / depth
+    const x = toQuarters(trunk.x + offset*dx), z = toQuarters(trunk.z + offset*dz)
+    const distance = Math.hypot(x-toQuarters(to.x), z-toQuarters(to.z)) / 4
+    if (distance < 3 || distance > GOAT_ASIDE_WALK) continue
+    const trip = planAside(group, 0, origin, start, x/4, z/4, { until: start + 24 })
+    if (trip) return { x: x/4, z: z/4, trunk }
   }
 }
 
@@ -148,7 +185,7 @@ export function planBigfoot(ctx: Habitat) {
   // The crossing is a measured straight line. A visit or a detour still
   // has to find a way round every trunk using the herd planner.
   group.grid = buildGrid(world, {
-    id: group.id, home: { ...at(line, length/2), radius: length/2 + 10 }, members: [spec],
+    id: group.id, home: { ...at(line, length/2), radius: length/2 + GOAT_ASIDE_WALK + 2 }, members: [spec],
     drinks: false, stops: 1, cell: .625, maxSlope: slope, reach: length, linger: [30, 60],
   })
   const plan = { groups: [group] }
@@ -175,7 +212,7 @@ export function planBigfoot(ctx: Habitat) {
     group.phase = crossing - epoch % cycle - when
   }
   sync()
-  return { ...edge, plan, member, group, sync, crossing, dusk }
+  return { ...edge, plan, member, group, sync, crossing, dusk, beyond: continuation(group, edge) }
 }
 
 export type BigfootTrail = NonNullable<ReturnType<typeof planBigfoot>>

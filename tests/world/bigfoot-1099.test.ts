@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { bigfootSpecies, createBigfoot } from '../../src/world/creatures/bigfoot'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
+import { decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
+import { receiveCreatureEvent, resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
 import { roomSeconds } from '../../src/core/clock'
 import type { Game } from '../../src/core/Game'
 import { BIGFOOT_CAST, createForestWalker } from '../../src/world/creatures/bigfootAlpine'
@@ -74,6 +76,44 @@ describe('Alpine tree line', () => {
       expect(walker.look.glance).toBeGreaterThan(0)
     }
     console.info('Alpine crossing', { seed: data.seed, tree, parking, start, dusk })
+  })
+
+  it('walks on when a driver follows the glimpse and takes the same path in the room', () => {
+    const { trail, data } = edge()
+    const { group, member, world, parking, to, cover } = trail
+    const leg = member.legs[0], trunk = cover[1]
+    const start = leg.start + leg.pre + leg.move + leg.post + 3 - group.phase + group.cycle
+    const dx = trunk.x - parking.x, dz = trunk.z - parking.z, d = Math.hypot(dx, dz)
+    const car = { ...parking, id: 2, vx: 2*dx/d, vz: 2*dz/d, y: world.ground(parking.x, parking.z) }
+    const walk = bigfootWalker(trail, data.size)
+    const echo = bigfootWalker(trail, data.size)
+    const events: CreatureEvent[] = []
+    setCreatureRoom({ active: () => true, speaksFor: id => id === car.id, send: e => events.push(e) })
+    try {
+      const dt = .05
+      let x = to.x, z = to.z
+      for (let i = 0; i*dt < (d - trunk.radius - 2)/2; ++i) {
+        car.x = parking.x + car.vx*i*dt
+        car.z = parking.z + car.vz*i*dt
+        car.y = world.ground(car.x, car.z)
+        walk.advance(start + i*dt, [car], [car])
+        const p = walk.pose
+        if (Math.hypot(p.x-x, p.z-z) > member.spec.species.walk.speed*dt + .001) throw Error('Broke stride')
+        if (!world.clear?.(p.x,p.z,member.spec.species.radius)) throw Error('Walked through a tree')
+        x = p.x
+        z = p.z
+        // The driver follows the local fallback. Only the observer sees the room echo.
+        const sent = events.shift()
+        if (sent) receiveCreatureEvent(decodeCreatureEvent(encodeCreatureEvent(sent))!)
+        echo.advance(start + i*dt, [], [])
+        expect(Math.hypot(echo.pose.x-x, echo.pose.z-z)).toBeLessThan(.001)
+      }
+      expect(walk.state.trip?.gaze).toBe(false)
+      expect(Math.hypot(x-to.x, z-to.z)).toBeGreaterThan(2 * member.spec.species.radius)
+    } finally {
+      setCreatureRoom(undefined)
+      resetCreatureEvents()
+    }
   })
 
   it('makes room for a crossing vehicle at walking speed and shortens the distance on later visits', () => {

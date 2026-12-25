@@ -1,7 +1,7 @@
 /** The forest walk and any short trips agreed by the room. */
 import {
   CREATURE_ASIDE, CREATURE_EVENT_LEAD, CREATURE_PLANS, CREATURE_VISIT, VISIT_FAR, VISIT_KEEPS, VISIT_NEAR,
-  creatureTripFits, toQuarters, type CreatureEvent,
+  GOAT_AHEAD_MAX, GOAT_ASIDE_MAX, creatureTripFits, toQuarters, type CreatureEvent,
 } from '../../../shared/creatureEvents'
 import { wrapDelta } from '../../../shared/wrap'
 import type { WorldPerson } from '../people'
@@ -33,12 +33,40 @@ export function bigfootWalker(trail: BigfootTrail, size: number) {
   const parked: Parked[] = []
   let nextCheck = -Infinity, last = NaN
 
+  function detour(origin: ReturnType<typeof creatureOrigin>, start: number, until: number, who: number, tx: number, tz: number) {
+    const { seat } = origin
+    const x = toQuarters(tx), z = toQuarters(tz)
+    const trip = planAside(group, 0, origin, start, x/4, z/4, { until })
+    if (!trip) return
+    const record: CreatureEvent = {
+      plan: key, group: 0, member: 0, kind: CREATURE_ASIDE, who, start, end: trip.end, x, z,
+      from: [toQuarters(seat.x), toQuarters(seat.z)], after: 0,
+    }
+    const agreed = creatureTrip(plan, record)
+    if (!agreed || !creatureTripFits(record)) return
+    creatureRoom()?.send(record)
+    return agreed
+  }
+
   // A passing car and a walker already on the same line. Project the
   // closest approach before deciding to leave the path. Start the turn
   // from a planted foot and take the room's ordinary walking detour.
   function passingCar(v: WorldPerson, dx: number, dz: number, t: number, start: number) {
     const vx = v.vx ?? 0, vz = v.vz ?? 0, speed = Math.hypot(vx, vz)
     if (speed < .5 || state.trip) return
+    // Drivers aim for the last visible trunk. The resting place is several
+    // metres behind it, too far for a collision prediction to notice.
+    if (trail.beyond && !pose.moving && Math.hypot(pose.x - trail.to.x, pose.z - trail.to.z) < .1) {
+      const trunk = trail.cover[1]
+      const x = trunk.x - pose.x - dx, z = trunk.z - pose.z - dz
+      const ahead = (x*vx + z*vz) / speed
+      if (ahead > 0 && ahead < GOAT_ASIDE_MAX + speed*GOAT_AHEAD_MAX &&
+          Math.abs(x*vz - z*vx) / speed < trunk.radius + (v.hull ?? v.radius ?? 2)) {
+        const origin = creatureOrigin(group, 0, undefined, start)
+        const trip = detour(origin, start, t + ahead/speed + 18, v.id, trail.beyond.x, trail.beyond.z)
+        if (trip) return trip
+      }
+    }
     const ux = vx - pose.speed*pose.hx, uz = vz - pose.speed*pose.hz
     const when = -(dx*ux + dz*uz) / (ux*ux + uz*uz)
     const room = (v.hull ?? v.radius ?? 2) + member.spec.species.radius + .75
@@ -50,17 +78,8 @@ export function bigfootWalker(trail: BigfootTrail, size: number) {
       undefined, e => creatureRoom()?.send(e))
     for (const sign of [1, -1]) {
       const step = (side < 0 ? -1 : 1) * sign * (room + .4) - side
-      const x = toQuarters(seat.x - step*vz/speed), z = toQuarters(seat.z + step*vx/speed)
-      const trip = planAside(group, 0, origin, start, x/4, z/4, { until })
-      if (!trip) continue
-      const record: CreatureEvent = {
-        plan: key, group: 0, member: 0, kind: CREATURE_ASIDE, who: v.id, start, end: trip.end, x, z,
-        from: [toQuarters(seat.x), toQuarters(seat.z)], after: 0,
-      }
-      const agreed = creatureTrip(plan, record)
-      if (!agreed || !creatureTripFits(record)) continue
-      creatureRoom()?.send(record)
-      return agreed
+      const trip = detour(origin, start, until, v.id, seat.x - step*vz/speed, seat.z + step*vx/speed)
+      if (trip) return trip
     }
   }
 
