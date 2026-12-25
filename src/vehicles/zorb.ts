@@ -202,8 +202,10 @@ const MORPH_MIN_SHARE = 0.3
 const CARRY_REST = 0.3
 /** Steepest support (its normal's vertical part) the fast morph's carry divides by. */
 const CARRY_MIN_UP = 0.5
-/** Overlap an opening ball may be left with and still count as clear, metres: the solver's ordinary contact give. */
+/** Overlap the probe may be left with and still count as clear, metres: the solver's ordinary contact give. */
 const PINCH_GIVE = 0.02
+/** The probe is this much larger than the ball, metres. Held touching both walls of a gap, friction wedged it there for good. */
+const PINCH_CLEAR = 0.04
 /** The way clear may be this many times the step's growth, and this much longer, metres: a steep notch asks for three. */
 const PINCH_REACH = 4
 const PINCH_SLACK = 0.1
@@ -568,7 +570,7 @@ export class ZorbBall {
    * It opens at its own rate and pushes the vehicle aside (the owner, 8 December 2026, #425), so one
    * wall, a slope or a notch open to the sky never holds it. Between faces that leave no way clear it
    * used to reach full size anyway, and the solver then squeezed it out through the rock. There it
-   * keeps the largest size that fits, asks again every step, and grows on once it has rolled into room.
+   * keeps the largest size that fits with a little to spare, asks again every step, and grows on once it has rolled into room.
    */
   private unpinched(wanted: number): number {
     const from = this.radius
@@ -591,9 +593,9 @@ export class ZorbBall {
    */
   private hasRoom(r: number, from: number): boolean {
     const centre = this.centre(this.openingCentre), shift = this.openingShift.set(0, 0, 0), v = this.body.linvel()
-    const reach = PINCH_REACH * (r - from) + PINCH_SLACK + Math.hypot(v.x, v.y, v.z) * FIXED_DT
+    const reach = PINCH_REACH * (r + PINCH_CLEAR - from) + PINCH_SLACK + Math.hypot(v.x, v.y, v.z) * FIXED_DT
     const x = centre.x, y = centre.y, z = centre.z
-    this.openingProbe.radius = Math.max(MIN_RADIUS, r)
+    this.openingProbe.radius = Math.max(MIN_RADIUS, r) + PINCH_CLEAR
     for (let round = 0; round < PINCH_ROUNDS; round++) {
       centre.set(x + shift.x, y + shift.y, z + shift.z)
       const bx = shift.x, by = shift.y, bz = shift.z
