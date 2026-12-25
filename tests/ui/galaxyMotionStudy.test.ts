@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { LobbyOrbitMotion, orbitalPaths, planetSolarHour } from '../../src/ui/galaxy/Galaxy'
 import {
-  getMotionStudy, lobbySpinSetting, lobbyWhimsySpinPeriod, LOBBY_MOON_PERIOD, motionArc, MotionStudyAngles,
+  getMotionStudy, LANDING_LATEST, LandingTurn, lobbySpinSetting, lobbyWhimsySpinPeriod, LOBBY_MOON_PERIOD, motionArc, MotionStudyAngles,
   resetMotionStudy, setMotionStudyAxis, subscribeMotionStudy,
   type MotionStudySetting,
 } from '../../src/ui/galaxy/motionStudy'
@@ -100,6 +100,32 @@ describe('development lobby motion comparison', () => {
     expect(display.sample('fire', whimsy, 0.3, 0.7, 0.2, 0, 0)).toBe(0.3)
     for (const position of [[2, 0.2, 1], [-4, 0.4, 2]] as const) {
       expect(planetSolarHour(position, spinForSolarHour(position, 16))).toBeCloseTo(16)
+    }
+  })
+
+  // Bugs: a resumed world's dive ends over an hour the player does not land in, because its pad is only
+  // known once its map is painted; or the globe jumps on screen when that happens.
+  it('ends a dive over the landing hour with no step, whenever that hour becomes known', () => {
+    const steps = 240, spin = 0.0007, baseline = 4
+    const ease = (p: number) => { const x = Math.min(1, p / 0.75); return 1 - x * x * x * (x * (x * 6 - 15) + 10) }
+    for (const goal of [0.1, 2, 3.9, 6]) for (const known of [0, 0.1, 0.2, 0.3, 0.37]) {
+      expect(ease(known)).toBeGreaterThanOrEqual(LANDING_LATEST)
+      let turn: LandingTurn | null = null, shown: number | undefined, travelled = 0
+      for (let i = 0; i <= steps; i++) {
+        const p = i / steps, weight = ease(p), free = 1.3 + spin * i
+        const before = baseline + motionArc(baseline, free) * weight
+        if (!turn && p >= known) turn = new LandingTurn(goal, before, free, weight)
+        const angle = turn ? turn.angle(free, weight) : before
+        if (shown !== undefined) {
+          const step = motionArc(shown, angle)
+          // The ease's own steepest step over half a turn, quicker by the share of it already spent.
+          expect(Math.abs(step)).toBeLessThan(Math.PI * 2.5 / steps / LANDING_LATEST + spin)
+          travelled += step
+        }
+        shown = angle
+      }
+      expect(motionArc(shown!, goal)).toBeCloseTo(0, 9)
+      if (known === 0) expect(Math.abs(travelled)).toBeLessThanOrEqual(Math.PI + spin * steps)
     }
   })
 
