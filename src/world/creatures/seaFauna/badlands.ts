@@ -17,7 +17,7 @@ import { newSwimPose, nightShare, schoolCentreAt, schoolFishPose, type SwimPose 
 import { createSandRays, createSilverSchools } from './desert'
 import { swimWhereabouts } from '../meet'
 import { fromEye2, levelAt, mountSeaFamily, nearX, nearZ, type SeaCast, type SeaFamilyContext, type SeaFamilyHandle, type SeaFrame, type SeaStage } from './family'
-import { shellDrifterJoints, shellDrifterSkin, type ShellDrifterJoints } from './models'
+import { flexDrifter, shellDrifterJoints, shellDrifterSkin, type ShellDrifterJoints } from './models'
 import { placeRoot } from './rigs'
 import { DRIFTER_UNDER, SHELL_DRIFTERS, isBadlandsSea, planBadlandsSea, type BadlandsSeaPlan } from './worlds'
 
@@ -50,9 +50,7 @@ export function poseDrifter(root: THREE.Object3D, j: ShellDrifterJoints, pose: S
   root.rotation.y += Math.PI
   root.position.y += 0.03 * Math.sin(w - 1.2)
   root.scale.setScalar(scale)
-  j.hood.rotation.z = 0.1 * puff
-  j.tentacles.rotation.set(0.08 * Math.sin(w * 0.7), 0.1 * Math.sin(w * 0.9 + 1), -0.25 * puff + 0.12 * Math.sin(w * 0.5))
-  j.tentacles.scale.setScalar(1 - 0.12 * puff)
+  flexDrifter(j, w, puff)
 }
 
 const centre = { x: 0, z: 0 }

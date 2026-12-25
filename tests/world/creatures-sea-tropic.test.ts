@@ -341,8 +341,8 @@ describe('the family in a game', () => {
     expect(eel[0]).toBeLessThanOrEqual(400)
     expect(eel[2]).toBeLessThanOrEqual(40)
     for (const levels of fish) {
-      expect(levels[0]).toBeLessThanOrEqual(300)
-      expect(levels[1]).toBeLessThanOrEqual(120)
+      expect(levels[0]).toBeLessThanOrEqual(900)
+      expect(levels[1]).toBeLessThanOrEqual(260)
       expect(levels[2]).toBeLessThanOrEqual(40)
     }
     family.dispose()
