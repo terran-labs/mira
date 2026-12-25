@@ -18,6 +18,7 @@ import { materializationPointOf } from '../terrain/spawn'
 import type { WorldFaunaContext } from './worldFauna'
 import { bigfootSpecies } from './bigfoot'
 import { creatureOrigin, planAside } from './makeWay'
+import type { Whereabouts } from './meet'
 import { buildGridSteps, legOn, prepareReturns, turnOnSpot, type CreatureGroup, type CreatureWorld } from './plan'
 
 interface Point { x: number; z: number }
@@ -87,6 +88,44 @@ interface Meadow {
   views: number[]; cover: Footprint[]; grove: Footprint[]
 }
 
+function crownRadius(kind: number, scale: number) {
+  return scale * (kind === SPECIES.bush ? SIERRA_WILLOW_RADIUS : kind >= SPECIES.alpineFir ? ALPINE_CROWN_RADIUS : 3.3)
+}
+
+// Check the gap between the boughs as the lens follows the walker. Only
+// collect nearby crowns once, when the link actually asks for a lens.
+export function forestView({ trees, size }: Habitat['data'], at: Point): Whereabouts['lensCost'] {
+  let crowns: { x: number; z: number; radius: number }[] | undefined
+  return (angle, back, looks) => {
+    if (!looks.length) return 0
+    if (!crowns) {
+      crowns = []
+      for (let i = 0; i < trees.length; i += TREE_STRIDE) {
+        const x = trees[i], z = trees[i + 2], radius = crownRadius(trees[i + 4], trees[i + 3])
+        if (wrapDelta(at.x, x, size)**2 + wrapDelta(at.z, z, size)**2 <= (30 + radius)**2)
+          crowns.push({ x, z, radius })
+      }
+    }
+    const ux = Math.sin(angle), uz = Math.cos(angle)
+    let blocked = 0
+    // The first few seconds are under cover. A fast phone can see his
+    // face before he turns to set off, a slower one sees the next steps.
+    const opening = Math.min(4, looks.length - 1)
+    for (let i = opening; i < looks.length; i += 3) {
+      const p = looks[i]
+      for (const tree of crowns) {
+        const x = wrapDelta(p.x, tree.x, size), z = wrapDelta(p.z, tree.z, size)
+        const along = Math.min(back, x*ux + z*uz)
+        if (along <= 0) continue
+        const gap = Math.hypot(x - along*ux, z - along*uz)
+        blocked = Math.max(blocked, 1 - gap / (tree.radius + .6))
+      }
+    }
+    const first = looks[opening]
+    return 10 * blocked + 3 * Math.max(0, 1 - ux*first.hx - uz*first.hz)
+  }
+}
+
 function* forestEdge(ctx: Habitat, water: number): Generator<void, Meadow | undefined> {
   let half: number
   const { trees, size } = ctx.data
@@ -101,7 +140,7 @@ function* forestEdge(ctx: Habitat, water: number): Generator<void, Meadow | unde
     if (i % (TREE_STRIDE*16) === 0) yield
     const kind = trees[i + 4], scale = trees[i + 3]
     const x = pad.x + wrapDelta(pad.x, trees[i], size), z = pad.z + wrapDelta(pad.z, trees[i + 2], size)
-    const radius = scale * (kind === SPECIES.bush ? SIERRA_WILLOW_RADIUS : kind >= SPECIES.alpineFir ? ALPINE_CROWN_RADIUS : 3.3)
+    const radius = crownRadius(kind, scale)
     canopy.register({ x, z, radius, clearance: 0, category: 'crown' })
     if (kind !== SPECIES.alpineFir && kind !== SPECIES.alpineHemlock && kind !== SPECIES.conifer &&
         kind !== SPECIES.alpinePine && kind !== SPECIES.alpineKrum) continue
@@ -360,6 +399,9 @@ function* chooseWalk(ctx: Habitat, water: number) {
   yield* prepareReturns(group, 0)
   yield
   const plan = { groups: [group] }
+  // A fresh link opens before he turns into the low boughs, with time
+  // for a slower phone to lift the cover. The walk still follows dusk.
+  const visitHour = 17.1
   const dusk = 17.65 + .8 * seed / 4294967296
   // At local dusk the walker enters the meadow at full pace.
   const crossing = 6 + out.pre + out.ramp/2 + (length/2 - half)/out.speed
@@ -389,7 +431,7 @@ function* chooseWalk(ctx: Habitat, water: number) {
   yield
   planAside(group, 0, creatureOrigin(group, 0, undefined, middle), middle, aside.x, aside.z, { until: middle + 6 })
   yield
-  return { ...edge, length, plan, member, group, sync, crossing, dusk, beyond: yield* continuation(group, edge) }
+  return { ...edge, length, plan, member, group, sync, crossing, dusk, visitHour, beyond: yield* continuation(group, edge) }
 }
 
 /** The sampler changes worlds before the old cast is disposed. Leave the

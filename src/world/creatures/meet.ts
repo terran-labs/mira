@@ -91,7 +91,9 @@ export interface Whereabouts extends Place {
   /** The nearest a start may be, metres. */
   keep?: number
   /** Horizontal distance to the lens in metres, independent of the space the vehicle needs. */
-  lensDistance?: number
+  lensDistance?: number | ((aspect: number) => number)
+  /** Extra cost for an otherwise safe view, such as low branches along the subject's way. */
+  lensCost?(angle: number, back: number, looks: NonNullable<Whereabouts['looks']>): number
   /** Signed angles from its face towards its work, in order of preference, in radians. */
   aside?: readonly number[]
   /** The way it is seen best from, where that is not straight before its face: with what it tends beside it. A unit vector over the ground. */
@@ -442,7 +444,7 @@ const COMPANY_STEPS = [1, 1.3, 1.65, 2.05, 2.5] as const
 /** How far from an animal its lens stands, metres, the wanted distance first: for its share of the picture, with all its length in it. */
 function lensBacks({ tall = 0, long = 0, keep, lensDistance, company }: Whereabouts, aspect: number): readonly number[] {
   const small = tall < MEET_SMALL, whole = long / (2 * MEET_LENS * aspect * WIDEST), nearest = Math.max(whole, small || keep !== undefined ? MEET_NEAREST : 0)
-  if (lensDistance !== undefined) return [Math.max(nearest, lensDistance)]
+  if (lensDistance !== undefined) return [Math.max(nearest, typeof lensDistance === 'number' ? lensDistance : lensDistance(aspect))]
   const backs = small ? SMALL_STEPS.map(step => nearest * step) : SHARES.map(share => Math.max(nearest, tall / (2 * MEET_LENS * share)))
   if (company) return COMPANY_STEPS.map(step => backs[0] * step).filter((back, i) => i === 0 || tall / (2 * MEET_LENS * back) >= MEET_LEAST)
   return backs.filter((back, i) => i === 0 || back !== backs[i - 1] && (!small || tall / (2 * MEET_LENS * back) >= MEET_LEAST))
@@ -550,6 +552,10 @@ function watch(ground: MeetGround, spot: Place & { look: number }, animal: Where
           let worst = Math.hypot(ox - cx, oz - cz) < CROWD_LENS ? OWN_NEAR / IN_MINE : 0
           for (const car of crowd.cars) for (const by of worst < 2 ? passes : []) worst = Math.max(worst, bars(flat, car, aspect, back, size, by))
           price = worst > 1 ? Infinity : worst * IN_MINE
+          if (price >= (least?.price ?? limit)) continue
+        }
+        if (animal.lensCost) {
+          price += animal.lensCost(way, back, animal.looks ?? [animal])
           if (price >= (least?.price ?? limit)) continue
         }
         const under = ground.heightAt(x, z)

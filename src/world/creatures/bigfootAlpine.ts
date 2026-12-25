@@ -12,7 +12,7 @@ import { freezeMatrix } from '../staticMatrix'
 import { hasAlpineFaunaHabitat } from '../terrain/worldTraits'
 import { bigfoot, bigfootMaterials, bigfootSpecies } from './bigfoot'
 import { guardWalker } from './bigfootShield'
-import { bigfootPlacement, bigfootSeed, bigfootSliceMs, type BigfootTrail } from './bigfootTrail'
+import { bigfootPlacement, bigfootSeed, bigfootSliceMs, forestView, type BigfootTrail } from './bigfootTrail'
 import { bigfootWalker } from './bigfootWalker'
 import { planWay, planWhereabouts, type Whereabouts } from './meet'
 import { creaturePose } from './pose'
@@ -80,10 +80,13 @@ export function createForestWalker(ctx: WorldFaunaContext) {
     // A fresh room can change the hour between the link's first and
     // second questions. Open in the last daylight before the usual crossing.
     trail.sync()
-    const { plan, world, line } = trail
+    const { plan, world, line, visitHour } = trail
     const at = planWhereabouts(plan, 0, 0, t, world.ground)
     if (!at) return
-    return { ...at, keep: 25, about: () => ({ home: line.x, hour: 17.1, way: planWay(plan, 0, t, world.ground) }) }
+    return {
+      ...at, keep: 25, lensDistance: aspect => aspect < 1 ? 7.55 : 5.4, lensCost: forestView(data, at),
+      about: () => ({ home: line.x, hour: visitHour, way: planWay(plan, 0, t, world.ground) }),
+    }
   }
 
   function update(seconds: number) {
