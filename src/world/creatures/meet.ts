@@ -85,8 +85,9 @@ export const MEET = {
   'cinder-moth': { family: 'volcanic-cast', planet: 'volcanic', seed: canonicalSeed('volcanic') },
   emberling: { family: 'obsidian-cast', planet: 'obsidian', seed: canonicalSeed('obsidian') },
   glasswing: { family: 'obsidian-cast', planet: 'obsidian', seed: canonicalSeed('obsidian') },
-  'prairie-dog': { family: 'drylands-cast', planet: 'desert', seed: canonicalSeed('desert') },
-  'burrowing-owl': { family: 'drylands-cast', planet: 'desert', seed: canonicalSeed('desert') },
+  // The burrow town is dug on the Badlands only (drylandFauna/plan.ts); the desert has the fox and the jerboa.
+  'prairie-dog': { family: 'drylands-cast', planet: 'badlands', seed: canonicalSeed('badlands') },
+  'burrowing-owl': { family: 'drylands-cast', planet: 'badlands', seed: canonicalSeed('badlands') },
   'fennec-fox': { family: 'drylands-cast', planet: 'desert', seed: canonicalSeed('desert') },
   jerboa: { family: 'drylands-cast', planet: 'desert', seed: canonicalSeed('desert') },
   capybara: { family: 'mire-cast', planet: 'swamp', seed: canonicalSeed('swamp') },
@@ -203,7 +204,17 @@ export interface MeetSpot {
   by: MeetSearch
   /** False when no place in reach had the animal in view, and this is the best of those that did not. */
   seen: boolean
+  /** True when the animal stands in the shadow of the ground or of a tree (`meetShaded`). Left out where the world does not say where the sun is, or it is down. */
+  shaded?: boolean
+  /**
+   * On a screen held upright, for an animal that says how tall it is and is in view: true when its feet show under the top of
+   * the drag ring however the line is tipped (`meetFloor`), false when they stand over it. Left out on a screen wider than tall.
+   */
+  low?: boolean
 }
+
+/** Toward the sun along the ground from a place, a unit vector, and how steeply it stands: its height over its distance along the ground. */
+export interface MeetSun { x: number; z: number; rise: number }
 
 /** What the search asks of a world. Nothing is kept: every answer is the terrain's own. */
 export interface MeetGround {
@@ -217,11 +228,34 @@ export interface MeetGround {
   clear?(x: number, z: number, radius: number): boolean
   /** The width of a world that repeats. Every place is brought inside it, and no start is outside it. */
   size?: number
+  /** Which way the sun is from that place now. Undefined when it is down, or too near overhead to light one flank more than the other. */
+  sunAt?(x: number, z: number): MeetSun | undefined
+  /**
+   * The radius the planet is drawn at, metres, where it is drawn round and the chase camera keeps its true distance on it
+   * (`meetFlat`). Left out for a flat world.
+   */
+  curve?: number
+}
+
+/**
+ * How many metres of the world's own ground one metre of the picture is, at that height: 1 on a flat world, and less the
+ * higher the place on a round one.
+ *
+ * The game draws its flat, wrapping world as a planet (world/curve.ts): a point `h` metres up and `d` along the ground from
+ * the camera is drawn (R + h) / R times as far off as the ground says. So that a vehicle still shows at its true distance, the
+ * chase camera stands nearer in the world's own metres by the inverse (ChaseCamera `placeCurvedCamera`). At sea level neither
+ * is felt. On a goat's mountain, 138 m up a planet drawn 770 m in radius, the factor is 0.85: a 13 m arm stood 11 m behind
+ * the vehicle, and a goat planned 29% across the picture showed 16% across with its feet at the picture's foot (the film of
+ * the camera, 24 December 2026). A picture is planned in the metres that are drawn, and set out on the ground in the world's.
+ */
+export const meetFlat = (ground: Pick<MeetGround, 'curve'>, y: number): number => {
+  const radius = ground.curve
+  return radius !== undefined && Number.isFinite(radius) && radius > 0 && radius + y > 0 ? radius / (radius + y) : 1
 }
 
 /** Why a place is not fit to start on. */
 export type MeetRule = 'outside the world' | 'no ground' | 'lava' | 'a rock or a tree' | 'water' | 'no open water' | 'too steep' | 'a ledge'
-  | 'another of its herd' | 'out of sight' | 'in its way' | 'no room for the camera' | 'out of the picture'
+  | 'another of its herd' | 'out of sight' | 'in its way' | 'no room for the camera' | 'out of the picture' | 'its feet under the controls'
 /** Places turned down, counted by the rule that did it. */
 export type MeetTally = Partial<Record<MeetRule, number>>
 
@@ -307,13 +341,29 @@ export const MEET_AT = .29, MEET_SHARE = .1
 /**
  * How high in the picture an animal's feet stand at the least, as a share of its height from the
  * bottom: on a screen wider than tall, over the map; on a phone held upright, over the drag ring,
- * its hint and the map, which have the lower left to a third of the height. An animal near the
- * camera stands low in a level picture, since the camera is above it. So the camera is tipped up
- * to look from lower on its arm (`meetTip`), by no more than `MEET_LOOK_UP`, and never with its
- * lens nearer the ground than `MEET_EYE_LEAST` metres.
+ * its hint and the map, which have the lower left to a third of the height (the ring's top is 33%
+ * up a picture 780 by 1688; half a hundredth more here, which on level ground leaves a polar bear
+ * a whole place: the lane lead, 24 December 2026). An animal near the camera stands low in a
+ * level picture, since the camera is above it. So the camera is tipped up to look from lower on
+ * its arm (`meetTip`), by no more than `MEET_LOOK_UP`, and never with its lens nearer the ground
+ * than `MEET_EYE_LEAST` metres.
  */
-export const MEET_FOOT_WIDE = .2, MEET_FOOT_TALL = .36, MEET_LOOK_UP = 12 * Math.PI / 180, MEET_EYE_LEAST = 1.2
+export const MEET_FOOT_WIDE = .2, MEET_FOOT_TALL = .335, MEET_LOOK_UP = 12 * Math.PI / 180, MEET_EYE_LEAST = 1.2
 export const meetFloor = (aspect: number = MEET_ASPECT): number => aspect < 1 ? MEET_FOOT_TALL : MEET_FOOT_WIDE
+/**
+ * On a phone held upright the tip alone does not lift a near animal's feet over the ring: the
+ * vehicle is kept its family's distance off, further along the line, so the arm is long and its
+ * lens high. On level ground a doe a tenth of the height has her feet 32% up with the line tipped
+ * all it may be, a hair under the ring's top; at 9% of the height they are 33.7% up, and where she
+ * stands a metre over the vehicle's ground she is whole at a tenth with no tip at all. So a phone
+ * tries these distances in turn, as shares of the one that makes the animal a tenth, and takes the
+ * first that has a place showing it whole: a tenth, a ninth, then smaller down to a sixteenth. "A
+ * smaller whole animal beats a cropped one" (the lane lead, 24 December 2026). One too big to have
+ * a vehicle before it inside the longest arm (a Yeti, which keeps it eight metres off) is whole
+ * beyond the vehicle, left of its hull. Where none has, the search goes on as it does on a
+ * desktop, and the start says its feet are low (`MeetSpot.low`).
+ */
+const WHOLE = [1, .9, 1.12, 1.25, 1.4, 1.6] as const
 /**
  * The camera's height above the surface a vehicle starts on, metres: the vehicle's own ride
  * height and the camera's lift over it (the Yeti link's trace in round 15: the family 18 m ahead
@@ -373,8 +423,11 @@ const PICTURE_HEAD = .78, PICTURE_FOOT = .08
  */
 const SIGHT_GIRTH = .3, SIGHT_FROM = 2, SIGHT_SHORT = 1.5, HIDDEN = 6
 
-/** A place in the picture's depth: the animal this far ahead of the camera, the vehicle this far from the animal. */
-interface Ring { ahead: number; apart: number; arm: number }
+/**
+ * A place in the picture's depth: the animal this far ahead of the camera, the vehicle this far from the animal. With `side`,
+ * the animal that far left of the camera's line and not where the search as a whole puts it (`beyondHull`).
+ */
+interface Ring { ahead: number; apart: number; arm: number; side?: number }
 
 /** How far the vehicle is from an animal that stands `ahead` of the camera and `ahead * side` left of its line, on an arm that long. */
 const apartAt = (ahead: number, side: number, arm: number = MEET_CAMERA_BACK): number => Math.hypot(arm - ahead, ahead * side)
@@ -392,6 +445,15 @@ function armsFor(ahead: number, side: number, least: number): number[] {
   }
   for (const arm of ARMS) if (arm > (arms[0] ?? 0) + .5 && apartAt(ahead, side, arm) >= least) arms.push(arm)
   return arms
+}
+/**
+ * An animal met in the foreground of a narrow screen comes in toward the camera's line, since no hull is before it
+ * (`meetSide`). One beyond the vehicle has the hull to clear all the same: the phone Yeti of round 19 stood 29% across and
+ * 22 m off, behind the left rear wheel. So a place that has the animal further from the camera than the vehicle is put
+ * `hull` left of the line, as an animal that does not say how tall it is always was. On a desktop the two are one number.
+ */
+function beyondHull(rings: readonly Ring[], fore: number, hull: number): Ring[] {
+  return rings.map(ring => hull !== fore && ring.ahead > ring.arm ? { ...ring, side: hull, apart: apartAt(ring.ahead, hull, ring.arm) } : ring)
 }
 /**
  * The places in the picture's depth that put the vehicle `apart` metres from the animal: one ahead
@@ -419,6 +481,18 @@ export const MEET_CAMERA_CLEAR = 10, MEET_CAMERA_SIDE = 1.5
 const HERD_LEFT = 40 * Math.PI / 180, HERD_RIGHT = 15 * Math.PI / 180, HERD_FAR = 45
 /** What a start with none of the herd in view costs beside one that has one: a third of the way round the animal. */
 const ALONE = 3
+/**
+ * What the camera's place round the animal costs (the lane lead, 24 December 2026, from preview
+ * round 19's deer, met looking into the sun at its dark side and its tail): the lit flank first,
+ * its side or three quarter front before its back, and its face toward the camera between two
+ * places otherwise equal. `SHADE` for a camera that looks straight into the sun at the animal's
+ * dark side, nothing for one with the sun behind it; `FACE` for each radian round from straight
+ * ahead of it, so side on costs half a metre of arm; and `BACK` more for each radian past
+ * `BEHIND`, where the picture is of its tail.
+ */
+const SHADE = 2, FACE = .3, BEHIND = 100 * Math.PI / 180, BACK = 3
+/** How far toward the sun the ground is asked whether it shades an animal, metres; how far a trunk is, and how near the line it stands. */
+const SHADE_FAR = 240, SHADE_TREE = 14, SHADE_GIRTH = 1.5
 
 interface Eye { x: number; y: number; z: number }
 
@@ -426,14 +500,18 @@ interface Eye { x: number; y: number; z: number }
  * Where the chase camera of a vehicle started at (x, y, z) sits when it looks along `heading` on an
  * arm that long. The camera turns about a point over the vehicle (its lift), so a line tipped down
  * by `tip` radians raises the lens on its arm and brings it forward a little, and one tipped up (a
- * negative tip) lowers it and stands it back.
+ * negative tip) lowers it and stands it back. On a round planet the arm is shorter along the
+ * ground by `meetFlat` at the lens's height, and the lens a hair higher, as the camera has them.
  */
 function meetEye(ground: MeetGround, x: number, y: number, z: number, heading: number, arm: number = MEET_CAMERA_BACK, tip = 0): Eye {
   const lift = meetCameraUp(arm) - MEET_RIDE, back = arm * Math.cos(tip) - lift * Math.sin(tip)
+  const level = y + MEET_RIDE + lift * Math.cos(tip) + arm * Math.sin(tip), flat = meetFlat(ground, level)
   // Behind the vehicle on its own line: forward along a heading is (-sin, -cos).
-  const cx = x + Math.sin(heading) * back, cz = z + Math.cos(heading) * back
+  const cx = x + Math.sin(heading) * back * flat, cz = z + Math.cos(heading) * back * flat
   const under = ground.heightAt(cx, cz)
-  return { x: cx, y: Math.max(y + MEET_RIDE + lift * Math.cos(tip) + arm * Math.sin(tip), Number.isFinite(under) ? under + 1 : -Infinity), z: cz }
+  // The far end of a straight arm stands a little over the round ground it started level with.
+  const high = flat < 1 ? Math.hypot(ground.curve! + level, back) - ground.curve! : level
+  return { x: cx, y: Math.max(high, Number.isFinite(under) ? under + 1 : -Infinity), z: cz }
 }
 
 /** Whether the ground leaves the line from the eye to a point open; with `solids`, whether every trunk and rock does. */
@@ -475,6 +553,21 @@ export function meetOpen(ground: MeetGround, x: number, y: number, z: number, he
 }
 
 /**
+ * Whether an animal stands in shadow: the ground rises over the line from the middle of it to
+ * the sun within 240 m, or a trunk or a rock stands within a metre and a half of that line in
+ * the first 14 m. A tree is taken for tall enough to shade what stands that near it.
+ */
+export function meetShaded(ground: MeetGround, animal: { x: number; y: number; z: number; tall?: number }, sun: MeetSun): boolean {
+  const size = ground.size, y = animal.y + (animal.tall ?? MEET_BACK) / 2
+  for (let d = 2; d <= SHADE_FAR; d += d < 30 ? 2 : 6) {
+    const x = size ? wrapCoord(animal.x + sun.x * d, size) : animal.x + sun.x * d, z = size ? wrapCoord(animal.z + sun.z * d, size) : animal.z + sun.z * d
+    if (ground.heightAt(x, z) > y + sun.rise * d) return true
+    if (d <= SHADE_TREE && ground.clear?.(x, z, SHADE_GIRTH) === false) return true
+  }
+  return false
+}
+
+/**
  * Where an animal shows in the first picture of a start: its share of the width from the left
  * (`at`), the shares of the height from the bottom its head and its feet reach, the share of the
  * height it stands, and how far ahead of the camera it is, metres. For a screen `aspect` wide for its height.
@@ -483,8 +576,9 @@ export function meetPicture(ground: MeetGround, spot: { x: number; y: number; z:
   animal: { x: number; y: number; z: number; tall?: number }, aspect: number = MEET_ASPECT): { at: number; head: number; foot: number; share: number; ahead: number } {
   const tip = spot.tip ?? 0, eye = meetEye(ground, spot.x, spot.y, spot.z, spot.look, spot.arm, tip), size = ground.size
   const dx = size ? wrapCoord(animal.x - eye.x, size) : animal.x - eye.x, dz = size ? wrapCoord(animal.z - eye.z, size) : animal.z - eye.z
-  // Forward along the camera's line is (-sin, -cos), and its right (cos, -sin).
-  const along = -Math.sin(spot.look) * dx - Math.cos(spot.look) * dz, across = Math.cos(spot.look) * dx - Math.sin(spot.look) * dz
+  // Forward along the camera's line is (-sin, -cos), and its right (cos, -sin). As far off as it is drawn, which on a round planet is further than the ground says.
+  const drawn = 1 / meetFlat(ground, animal.y)
+  const along = (-Math.sin(spot.look) * dx - Math.cos(spot.look) * dz) * drawn, across = (Math.cos(spot.look) * dx - Math.sin(spot.look) * dz) * drawn
   const tall = animal.tall ?? MEET_BACK, c = Math.cos(tip), s = Math.sin(tip)
   // A point so far over the animal's feet, in the tipped camera's own frame: how far ahead of the lens, and its share of the height.
   const seen = (over: number) => {
@@ -512,12 +606,54 @@ export function meetTip(ground: MeetGround, spot: { x: number; y: number; z: num
     if (t < 0) {
       const eye = meetEye(ground, spot.x, spot.y, spot.z, spot.look, spot.arm, t)
       const under = Math.max(ground.heightAt(eye.x, eye.z), ground.liquidHeightAt(eye.x, eye.z))
-      if (!(eye.y >= under + MEET_EYE_LEAST) || picture.head > PICTURE_HEAD || !meetSees(ground, spot.x, spot.y, spot.z, spot.look, animal, false, spot.arm, t)) break
+      if (!(eye.y >= under + MEET_EYE_LEAST) || !meetArmClear(ground, spot.x, spot.y, spot.z, spot.look, spot.arm, t) || picture.head > PICTURE_HEAD || !meetSees(ground, spot.x, spot.y, spot.z, spot.look, animal, false, spot.arm, t)) break
     }
     tip = t
     if (picture.foot >= floor) break
   }
   return tip
+}
+
+/**
+ * Whether an animal that says how tall it is shows its feet under what covers the foot of the picture (`meetFloor`) from a
+ * start, however its line is tipped. With `tip`, for the line tipped so far and no further.
+ */
+export function meetLow(ground: MeetGround, spot: { x: number; y: number; z: number; look: number; arm: number; seen: boolean },
+  animal: { x: number; y: number; z: number; tall?: number }, aspect: number = MEET_ASPECT, tip: number = meetTip(ground, spot, animal, aspect)): boolean {
+  return animal.tall !== undefined && meetPicture(ground, { ...spot, tip }, animal, aspect).foot < meetFloor(aspect) - 1e-9
+}
+
+/**
+ * What the chase camera asks of the ground under an arm that is tipped (core/ChaseCamera.ts, `armLift`, `constrainCamera` and
+ * the ring round its lens): `MEET_ARM_CLEAR` metres of air under every point of the line from the point it turns about to the
+ * lens, past the first `MEET_ARM_FROM` of it, and under the lens and `MEET_LENS_RING` metres round it. A line tipped up from
+ * lower brings the whole arm down toward the ground, not only its lens: a goat's line tipped 11 degrees on a 15 m arm passed
+ * the test at the lens, and the camera lifted itself 1.25 m and came in 3 m in the first frame (the film of the camera, 24
+ * December 2026). The camera's own clearance is 1.2 m; a tenth more here, so the line is never tipped to its edge.
+ */
+export const MEET_ARM_CLEAR = 1.3, MEET_ARM_FROM = .2, MEET_LENS_RING = 1.2
+
+/**
+ * Whether the ground and the water leave the chase camera's arm that room, for a vehicle started at (x, y, z) whose camera
+ * looks along `heading` on an arm that long, tipped by `tip`: so it neither lifts nor draws in by itself.
+ */
+export function meetArmClear(ground: MeetGround, x: number, y: number, z: number, heading: number, arm: number = MEET_CAMERA_BACK, tip = 0): boolean {
+  const lift = meetCameraUp(arm) - MEET_RIDE, bx = Math.sin(heading), bz = Math.cos(heading), size = ground.size
+  // The point the camera turns about, over the vehicle, and the lens at the end of its arm: as `meetEye` has them.
+  const py = y + MEET_RIDE + lift * Math.cos(tip), ly = py + arm * Math.sin(tip), flat = meetFlat(ground, ly)
+  const pb = -lift * Math.sin(tip) * flat, lb = pb + arm * Math.cos(tip) * flat
+  const over = (px: number, pz: number) => {
+    const wx = size ? wrapCoord(px, size) : px, wz = size ? wrapCoord(pz, size) : pz
+    return Math.max(ground.heightAt(wx, wz), ground.liquidHeightAt(wx, wz))
+  }
+  const steps = Math.max(4, Math.ceil(arm * 2))
+  for (let i = Math.floor(steps * MEET_ARM_FROM); i <= steps; i++) {
+    const k = i / steps, back = pb + (lb - pb) * k
+    if (!(over(x + bx * back, z + bz * back) <= py + (ly - py) * k - MEET_ARM_CLEAR)) return false
+  }
+  const cx = x + bx * lb, cz = z + bz * lb
+  for (let a = 0; a < 6; a++) if (!(over(cx + Math.cos(a * Math.PI / 3) * MEET_LENS_RING, cz + Math.sin(a * Math.PI / 3) * MEET_LENS_RING) <= ly - MEET_ARM_CLEAR)) return false
+  return true
 }
 
 /**
@@ -553,12 +689,12 @@ export function meetSeesHerd(ground: MeetGround, x: number, y: number, z: number
 export function meetCameraRoom(ground: MeetGround, x: number, y: number, z: number, heading: number, arm: number = MEET_CAMERA_BACK): boolean {
   const bx = Math.sin(heading), bz = Math.cos(heading), size = ground.size
   // The whole of the arm: ten metres for the camera's own, and as far as a longer one reaches.
-  const reach = Math.max(MEET_CAMERA_CLEAR, Math.ceil(arm + .75)), up = meetCameraUp(arm)
+  const up = meetCameraUp(arm), length = arm * meetFlat(ground, y + up), reach = Math.max(MEET_CAMERA_CLEAR, Math.ceil(length + .75))
   for (let back = 1; back <= reach; back++) {
     const px = size ? wrapCoord(x + bx * back, size) : x + bx * back, pz = size ? wrapCoord(z + bz * back, size) : z + bz * back
     const under = Math.max(ground.heightAt(px, pz), ground.liquidHeightAt(px, pz))
     // Half a metre at the tail, and at the camera a metre under it.
-    if (!(under <= y + .5 + (up - 1.5) * back / arm)) return false
+    if (!(under <= y + .5 + (up - 1.5) * back / length)) return false
     if (back >= 2 && ground.clear?.(px, pz, MEET_CAMERA_SIDE) === false) return false
   }
   return true
@@ -663,6 +799,10 @@ export interface MeetFound {
 /**
  * A place to start a visit beside the animal, with the animal plain in the first picture.
  *
+ * In which metres each number lives: the picture's (how far `ahead` of the lens, the arm, a ring's `apart`, a share of the
+ * height) are metres as the round planet draws them; the ground's (x, z, a family's `keep`, a herd's spacing, `MeetSpot.distance`)
+ * are the world's own. `meetFlat` turns one into the other, and at the sea they are the same.
+ *
  * The picture comes first (`MEET_AT`). Every place tried is a camera, a vehicle 9.25 m ahead of it
  * in the middle of the picture and the animal `MEET_AT` of the way across from the left. An animal
  * that says how tall it is (`Whereabouts.tall`) is put as far from the camera as makes it a tenth
@@ -697,10 +837,14 @@ export interface MeetFound {
  * float, or finds no open water within 60 m (a narwhal under the sea ice), is offered dry
  * ground or ice by the same three searches. Of the places a start may be, the one most nearly
  * level with the animal or a little above it wins, so a goat on a ledge is met from the ledge's
- * own bench and not from the foot of its cliff; then one the camera sees its face from.
+ * own bench and not from the foot of its cliff; then one on its sunny side (`MeetGround.sunAt`),
+ * then one the camera sees its face or its flank from and not its tail.
  *
  * `aspect` is the screen's width over its height: where the animal is put across the picture
- * holds for a phone as for a desktop. Undefined only when the animal's place is not a finite one.
+ * holds for a phone as for a desktop. On a phone held upright the lowest third of the picture is
+ * the drag ring and the buttons, so before any of the five an animal that says how tall it is is
+ * looked for whole, its feet over the ring, a little further from the camera where it must be
+ * (`WHOLE`). Undefined only when the animal's place is not a finite one.
  */
 export function meetFind(animal: Whereabouts, ground: MeetGround, floats = false, aspect: number = MEET_ASPECT): MeetFound | undefined {
   const now = meetWithin(animal, ground.size)
@@ -710,8 +854,10 @@ export function meetFind(animal: Whereabouts, ground: MeetGround, floats = false
   const at = next ?? now, from0 = next ? { x: now.x, y: now.y, z: now.z } : undefined
   const wanted: MeetTally = {}, last: MeetTally = {}
   const onWater = at.afloat === true && floats
-  const side = meetSide(aspect, meetFramed(at)), [from, to] = meetBand(at), band = to - from
-  const near: Ring[] = [], framed: Ring[] = []
+  // Its family's distances are the world's own metres; the picture's rings are drawn ones.
+  const flat = meetFlat(ground, at.y), [nearest, furthest] = meetBand(at)
+  const side = meetSide(aspect, meetFramed(at)), hull = meetSide(aspect), from = nearest / flat, to = furthest / flat, band = to - from
+  let near: Ring[] = [], framed: Ring[] = []
   // As far from the camera as makes it a tenth of the picture's height: the size every place is weighed against.
   const want = meetFramed(at) ? Math.max(MEET_AHEAD_LEAST, at.tall! / (2 * MEET_LENS * MEET_SHARE)) : undefined
   if (want !== undefined) {
@@ -733,11 +879,28 @@ export function meetFind(animal: Whereabouts, ground: MeetGround, floats = false
     // The middle of the wanted band first; the wider rings never nearer than the band.
     for (const apart of [from + band / 2, from + band / 4, from + band * 3 / 4, from, to]) near.push(...ringsAt(apart, side))
   }
-  const wide = WIDE.filter(radius => radius > to).flatMap(radius => ringsAt(radius, side)), far = FAR.flatMap(radius => ringsAt(radius, side))
+  // Beyond the vehicle, clear of its hull; and then no nearer the animal than its family asks.
+  const clear = (rings: readonly Ring[]) => beyondHull(rings, side, hull)
+  framed = clear(framed)
+  near = clear(near)
+  const wide = clear(WIDE.filter(radius => radius > to).flatMap(radius => ringsAt(radius, side))), far = clear(FAR.flatMap(radius => ringsAt(radius, side)))
   const all = [...framed, ...near, ...wide, ...far]
-  const look = (rings: readonly Ring[], by: MeetSearch, afloat: boolean, tally: MeetTally | undefined, inView = true) =>
-    rings.length ? search(at, from0, from, ground, rings, by, afloat, tally, side, aspect, by === 'near' || by === 'easy' ? want : undefined, inView) : undefined
+  const look = (rings: readonly Ring[], by: MeetSearch, afloat: boolean, tally: MeetTally | undefined, inView = true, whole = false) =>
+    rings.length ? search(at, from0, nearest, ground, rings, by, afloat, tally, side, aspect, by === 'near' || by === 'easy' ? want : undefined, inView, whole) : undefined
+  // A phone held upright: the largest picture that has its feet over the drag ring, on a bench and then on a bank (`WHOLE`).
+  const upright = (): MeetSpot | undefined => {
+    if (want === undefined || !(aspect < 1) || onWater) return undefined
+    for (const share of WHOLE) {
+      const ahead = want * share
+      if (ahead < MEET_AHEAD_LEAST) continue
+      const rings = clear(armsFor(ahead, side, from).map(arm => ({ ahead, apart: apartAt(ahead, side, arm), arm })))
+      const got = look(rings, 'near', false, wanted, true, true) ?? look(rings, 'easy', false, wanted, true, true)
+      if (got) return got
+    }
+    return undefined
+  }
   const spot = (onWater ? look(near, 'near', true, wanted) ?? look(wide, 'wide', true, wanted) : undefined)
+    ?? upright()
     // A tenth of the height first, on a bench and then on a bank a vehicle holds on, before any smaller picture.
     ?? look(framed, 'near', false, onWater ? undefined : wanted)
     ?? look(framed, 'easy', false, onWater ? undefined : wanted)
@@ -752,6 +915,10 @@ export function meetFind(animal: Whereabouts, ground: MeetGround, floats = false
     ?? look(all, 'steepest', false, undefined, false)
   // The line is tipped last, for the place that was chosen: it moves nothing but the lens on its arm.
   if (spot) spot.tip = meetTip(ground, spot, at, aspect)
+  if (spot && aspect < 1 && meetFramed(at) && spot.seen) spot.low = meetLow(ground, spot, at, aspect, spot.tip)
+  // Where it stands is its own affair: a start only says whether that is in the sun, for choosing between two of its kind.
+  const sun = spot && !at.afloat ? ground.sunAt?.(at.x, at.z) : undefined
+  if (spot && sun) spot.shaded = meetShaded(ground, at, sun)
   return { animal: at, spot, refused: spot ? spot.by === 'near' && !meetSmall(spot) ? {} : wanted : last }
 }
 
@@ -760,14 +927,16 @@ export const meetSmall = (spot: Pick<MeetSpot, 'share'>): boolean => spot.share 
 
 /**
  * How good a start is, for choosing between two animals of a kind: 0 for one found by the first
- * search with the animal in view, a tenth of the height and nothing before it, and more for each
- * thing it lacks. A small picture is worse than a bank: `?meet=deer` asks for a deer, not for a
- * certain one, and the next of the herd may stand where it can be shown.
+ * search with the animal in view, a tenth of the height, in the sun and nothing before it, and
+ * more for each thing it lacks. A small picture is worse than a bank: `?meet=deer` asks for a deer, not for a
+ * certain one, and the next of the herd may stand where it can be shown. On a phone held upright one with
+ * its feet under the drag ring is worse than any that is whole, and a whole one a little smaller than a
+ * tenth is worse than a tenth on a bank by one.
  */
 export function meetRank(spot: MeetSpot | undefined): number {
   if (!spot) return 99
   return (spot.by === 'near' ? 0 : spot.by === 'easy' ? 4 : spot.by === 'wide' ? 8 : spot.by === 'flattest' ? 12 : 16)
-    + (meetSmall(spot) ? 6 : 0) + (spot.seen ? 0 : 2) + (spot.open ? 0 : 1)
+    + (meetSmall(spot) ? spot.low === false ? 5 : 6 : 0) + (spot.low ? 10 : 0) + (spot.seen ? 0 : 2) + (spot.open ? 0 : 1) + (spot.shaded ? 1 : 0)
 }
 
 /** The start alone: see `meetFind`. */
@@ -787,22 +956,27 @@ export function meetRefused(refused: MeetTally): string {
 }
 
 function search(animal: Whereabouts, was: { x: number; y: number; z: number } | undefined, keep: number, ground: MeetGround, rings: readonly Ring[],
-  by: MeetSearch, onWater: boolean, tally: MeetTally | undefined, side: number, aspect: number, want: number | undefined, inView = true): MeetSpot | undefined {
+  by: MeetSearch, onWater: boolean, tally: MeetTally | undefined, side: number, aspect: number, want: number | undefined, inView = true,
+  whole = false): MeetSpot | undefined {
   const facing = Math.atan2(animal.hz, animal.hx), size = ground.size
   const footing = by === 'flattest' ? MEET_LEVEL : by === 'steepest' ? MEET_STAND : undefined, anyFooting = footing !== undefined
   const herd = animal.herd ?? [], first = rings[0], bench = by === 'near' ? MEET_BENCH : MEET_EASY
-  const aside = Math.atan(side), across = .5 - side / (2 * MEET_LENS * aspect)
   // As near to the others of its herd as to the one asked for, and no nearer than five metres where that one is met from further.
   const crowd = Math.min(MEET_HERD, keep)
   // Where it comes from, from where it will be: the way it walks meanwhile.
   const wx = was ? (size ? wrapCoord(was.x - animal.x, size) : was.x - animal.x) : 0, wz = was ? (size ? wrapCoord(was.z - animal.z, size) : was.z - animal.z) : 0
   const walked = wx * wx + wz * wz
+  const sun = ground.sunAt?.(animal.x, animal.z)
+  // The picture's metres are drawn ones: on the ground they are this much shorter (`meetFlat`).
+  const flat = meetFlat(ground, animal.y)
   let best: MeetSpot | undefined, least = Infinity
-  for (const { ahead, apart: radius, arm } of rings) {
+  for (const { ahead, apart: radius, arm, side: own } of rings) {
     // The far rings are long: twice the places round them, so a bench is not stepped over.
     const around = radius > 60 ? AROUND * 2 : AROUND
+    // How far left of the camera's line the animal is put, and where that is across the picture.
+    const left = own ?? side, aside = Math.atan(left), across = .5 - left / (2 * MEET_LENS * aspect)
     // The vehicle from the animal, along the camera's line and to its right; and the nose, turned toward the animal.
-    const along = arm - ahead, right = ahead * side, round = Math.atan2(right, -along)
+    const along = arm - ahead, right = ahead * left, round = Math.atan2(right, -along)
     const beside = Math.min(NOSE_MOST, round * NOSE_SHARE), nose = arm > MEET_CAMERA_BACK ? Math.max(beside, round - NOSE_ABREAST) : beside
     for (let k = 0; k < around; k++) {
       // The camera fans out from straight ahead of the animal: 0, one step to one side, one to the other, two...
@@ -810,7 +984,7 @@ function search(animal: Whereabouts, was: { x: number; y: number; z: number } | 
       // The camera's line that has the animal `ahead` along it and `ahead * side` to its left, from that side of it.
       const look = Math.PI / 2 - aside - (facing + turn)
       const fx = -Math.sin(look), fz = -Math.cos(look), rx = Math.cos(look), rz = -Math.sin(look)
-      const ox = along * fx + right * rx, oz = along * fz + right * rz
+      const ox = (along * fx + right * rx) * flat, oz = (along * fz + right * rz) * flat
       const x = size ? wrapCoord(animal.x + ox, size) : animal.x + ox, z = size ? wrapCoord(animal.z + oz, size) : animal.z + oz
       const y = meetSurface(ground, x, z, onWater, tally, footing, bench)
       if (!Number.isFinite(y)) continue
@@ -825,7 +999,7 @@ function search(animal: Whereabouts, was: { x: number; y: number; z: number } | 
       let apart = 0
       if (walked > .01) {
         const k = Math.min(1, Math.max(0, (ox * wx + oz * wz) / walked))
-        if (Math.hypot(ox - wx * k, oz - wz * k) < Math.min(keep, radius) - .01) { refuse(tally, 'in its way'); continue }
+        if (Math.hypot(ox - wx * k, oz - wz * k) < Math.min(keep, radius * flat) - .01) { refuse(tally, 'in its way'); continue }
         // The angle, from the start, between where it is and where it will be: small is a walk towards or away, in the picture all the way.
         apart = Math.abs(Math.atan2(-ox * (wz - oz) + oz * (wx - ox), -ox * (wx - ox) - oz * (wz - oz)))
       }
@@ -847,22 +1021,29 @@ function search(animal: Whereabouts, was: { x: number; y: number; z: number } | 
             lens = dx * dx + dz * dz < LENS_ROOM * LENS_ROOM
           }
           if (lens) { refuse(tally, 'another of its herd'); continue }
+          // On a phone held upright: its feet over the drag ring, with the line tipped as far as it may be from there.
+          if (whole && meetLow(ground, { x, y, z, look, arm, seen: true }, animal, aspect)) { refuse(tally, 'its feet under the controls'); continue }
           if (!meetSeesHerd(ground, x, y, z, look, animal, arm)) alone = ALONE
           if (!meetOpen(ground, x, y, z, look, animal, arm)) hidden = HIDDEN
         }
       }
+      // From the animal to the lens along the ground is `right` along the camera's right less `ahead` along its line: the flank
+      // the picture shows is the lit one when that is toward the sun.
+      const dark = sun ? (1 - ((right * rx - ahead * fx) * sun.x + (right * rz - ahead * fz) * sun.z) / Math.hypot(ahead, right)) / 2 * SHADE : 0
+      // Its face, its side, and only then its tail.
+      const about = Math.abs(turn) * FACE + Math.max(0, Math.abs(turn) - BEHIND) * BACK
       // Level with the animal or a little above it is best; looking up at it from below is worst.
       const rise = y - animal.y, level = onWater ? 0 : rise < 0 ? -rise * 1.5 : Math.max(0, rise - 3)
       // The size it was wanted at, for one met for the picture; else the middle of its band.
       const off = want !== undefined ? Math.abs(ahead - want) * .3 : Math.abs(radius - first.apart) * .15
       const cost = anyFooting
         // Flat first, then near: ten degrees flatter is worth about sixty metres further off.
-        ? (1 - ground.upAt(x, z)) * 200 + radius * .2 + Math.abs(turn) * .5 + alone + hidden
-        : level + Math.abs(turn) * 1.5 + off + apart * 2 + alone + hidden + (arm - MEET_CAMERA_BACK) * ARM_COST
+        ? (1 - ground.upAt(x, z)) * 200 + radius * .2 + Math.abs(turn) * .5 + alone + hidden + dark
+        : level + about + dark + off + apart * 2 + alone + hidden + (arm - MEET_CAMERA_BACK) * ARM_COST
       if (cost >= least) continue
       least = cost
       // Both headings are taken from the way out, which holds across the world's seam too.
-      best = { x, y, z, heading: look + nose, look, arm, tip: 0, at: across, distance: radius, by, seen: inView, open: hidden === 0,
+      best = { x, y, z, heading: look + nose, look, arm, tip: 0, at: across, distance: radius * flat, by, seen: inView, open: hidden === 0,
         ...(animal.tall ? { share: animal.tall / (2 * ahead * MEET_LENS) } : {}) }
     }
   }

@@ -19,10 +19,10 @@ import { buildWaterLevelMapSteps, clearWaterLevelMap, type InlandBounds } from '
 import { recordInitialTerrainGeneration } from '../../core/diagnostics'
 import type { Game, System } from '../../core/Game'
 import type { RAPIER } from '../../core/physics'
-import { scenerySpringPhysics, terrainClipmap } from '../../../shared/previewParams'
+import { rigidCurve, scenerySpringPhysics, terrainClipmap } from '../../../shared/previewParams'
 import { createClipmap } from './clipmap'
 import { ClipmapField } from './clipmapField'
-import { curveParam, syncCurveObject, updateCurve } from '../curve'
+import { curveParam, curveRadius, syncCurveObject, updateCurve } from '../curve'
 import { AlienSkyMesh } from '../sky/AlienSkyMesh'
 import type { FloraPick, SpawnPoint, Terrain, TerrainLandmark, TerrainRenderQuality, TerrainRoadPath, TerrainStaticObstacle, TerrainSummit, TerrainVent } from '../Terrain'
 import { LANDMARK_DEFAULT_COLORS } from '../../../shared/mapParams'
@@ -131,6 +131,7 @@ import { createCast, hasCast, type CastHandle } from '../creatures/cast'
 import { MEET_CAMERA_BACK, MEET_LATER, meetAtVent, meetBand, meetFind, meetFramed, meetRank, meetRefused, meetSmall, startNear, type MeetFound, type MeetGround } from '../creatures/meet'
 import type { MeetRefusal, MeetStart, StartPlace } from '../Terrain'
 import { dayNow } from '../sky/dayCycle'
+import { sunWhere } from '../sky/sunWhere'
 import { hasGlacialBasin } from './worldTraits'
 import { TREE_STRIDE, plannedTrees } from './forest'
 import { openGround } from './openGround'
@@ -2382,11 +2383,15 @@ export class ProceduralTerrain implements Terrain {
     const why = meetRefused(found.refused)
     if (!spot) return { animal: at, refused: why || 'no place was tried' }
     const [from, to] = meetBand(at)
-    const far = spot.by === 'near' ? meetSmall(spot) ? `no place beside it shows it a tenth of the height${why ? `: ${why}` : ''}` : undefined
+    const far = spot.by === 'near' ? meetSmall(spot)
+      ? spot.low === false ? 'met a little further off, so its feet stand over the drag ring' : `no place beside it shows it a tenth of the height${why ? `: ${why}` : ''}` : undefined
       : `${spot.by === 'easy' ? 'no bench under 12 degrees beside it, so ground under 20' : spot.by === 'wide' ? `nothing fit ${from} to ${to} m off` : spot.by === 'flattest' ? 'no bench within 60 m, so the flattest ground in reach'
         : 'nothing within 130 m that a braked vehicle holds on, so the least steep footing: it may roll'}${why ? `: ${why}` : ''}`
     const sight = !spot.seen ? 'no place in reach has it in view, so the ground may hide it' : spot.open ? undefined : 'a trunk or a rock may stand before it'
-    const searched = far && sight ? `${far}; ${sight}` : far ?? sight
+    const shade = spot.shaded ? 'it stands in shade' : undefined, feet = spot.low ? 'its feet show under the drag ring' : undefined
+    const lit = shade && feet ? `${shade}; ${feet}` : shade ?? feet
+    const hid = sight && lit ? `${sight}; ${lit}` : sight ?? lit
+    const searched = far && hid ? `${far}; ${hid}` : far ?? hid
     // What the place is, when the family said (the narwhals' next surfacing), before how it was found.
     const said = at.note && searched ? `${at.note}; ${searched}` : at.note ?? searched
     // What the first picture should show, for whoever judges it: how far across, and how tall.
@@ -2426,6 +2431,10 @@ export class ProceduralTerrain implements Terrain {
       upAt: (x, z) => this.normalAt(x, z, up).y,
       clear: this.startClear,
       size: this.wrapSize,
+      // By the sun over the place at this moment of the room's clock: a link that sets the hour asks again once it has.
+      sunAt: (x, z) => sunWhere(x, z, this.wrapSize),
+      // As the chase camera asks (ChaseCamera `armRadius`): the planet it keeps its true distance on, where that is on.
+      curve: rigidCurve.value ? curveRadius(this.size, curveParam.value) : undefined,
     }
   }
 
