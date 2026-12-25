@@ -19,7 +19,7 @@ const profile = [
   [1.08,.047,.114,.135],[1.134,.04,.084,.107],[1.182,.04,.042,.063],
 ]
 
-const dapple: Paint = p => {
+const hideColour: Paint = p => {
   const {x,y,z} = p
   // A wide, nearly level belly pressed out at the sides under its own weight.
   const weight = smooth(x,-1,-.54)*(1-smooth(x,.36,.69))*smooth(-y,.06,.27)
@@ -31,16 +31,12 @@ const dapple: Paint = p => {
   const brow = smooth(y,.01,.19)*Math.exp(-(((x-.805)/.078)**2))
   p.y += .033*fold + .017*brow
   p.z *= 1 + .052*brow
-  // Break up the edges of the saddle with light flecks on the back and dark ones on the pale underside.
-  const a = 34*x+9*z+Math.sin(15*y+7*x), b = 32*y-24*z+Math.cos(16*x+9*z)
-  const freckle = Math.sin(a)*Math.cos(b) + .34*Math.sin(1.7*b-.57*a)
   const belly = smooth(-y,-.02,.27)
   const coat = mix(grey,slate,smooth(y,-.04,.25))
-  const marks = smooth(freckle,.36,.79)*(1-smooth(x,.57,.86))
   const cheek = smooth(x,.77,1.14)*(1-smooth(y,.004,.18))
   const orbit = Math.exp(-(((x-1.024)/.068)**2 + ((y-.085)/.055)**2))
   const base = mix(coat,silver,.92*belly + cheek*.71)
-  return mix(base,mix(silver,slate,belly),marks*(.26+.41*belly)).multiplyScalar(1-.44*fold-.34*orbit)
+  return base.multiplyScalar(1-.44*fold-.34*orbit)
 }
 
 /** Each cross section bends as a whole. Keep its outline and the shares at its centre,
@@ -57,7 +53,7 @@ function support(root: Group, skin: Hold) {
     const weights = axes.map(a => shares.get(a.bone) ?? 0)
     const points = Array.from({length:16}, (_,i) => {
       const p = new V(x,y+h*Math.cos(i*Math.PI/8),w*Math.sin(i*Math.PI/8))
-      dapple(p,0,0,0)
+      hideColour(p,0,0,0)
       return p
     })
     return { weights, points }
@@ -110,8 +106,9 @@ export const buildSeal: IceBuilder<SealPose> = (ctx, scale = 1) => {
     return { s,fore,wrist,hind,elbow,ankle }
   })
   const skin = new Sculpt(ctx,chest,'Silver dapple',false,hide)
-  skin.loft(profile.map(([x,y,h,w]) => [x,y,0,h,w]),dapple,{
-    rings:28,nearRings:ctx.mobile ? 26 : 32,steps:3,grain:.09,fixedUp:[0,1,0],sockets:fins.flatMap(f => [f.elbow,f.ankle]),
+  // Spend the old longitudinal samples on a rounder cross section.
+  skin.loft(profile.map(([x,y,h,w]) => [x,y,0,h,w]),hideColour,{
+    rings:28,nearRings:46,steps:2,grain:.09,fixedUp:[0,1,0],sockets:fins.flatMap(f => [f.elbow,f.ankle]),
   })
   for (const {s,fore,wrist,hind,elbow,ankle} of fins) {
     skin.over(strand(root,hide,[
@@ -146,8 +143,6 @@ export const buildSeal: IceBuilder<SealPose> = (ctx, scale = 1) => {
     skin.loft([[1.033,-.009,s*.15,.002],[1.074,-.031,s*.122,.004],
       [1.12,-.046,s*.10,.005],[1.17,-.049,s*.058,.005],[1.179,-.047,0,.004]],
     velvet,{rings:5,steps:2,near:true})
-    skin.loft([[.968,.091,s*.18,.003],[1.003,.121,s*.177,.008],[1.029,.13,s*.16,.009],
-      [1.053,.119,s*.148,.007],[1.068,.096,s*.144,.002]],grey,{rings:5,steps:2,near:'only'})
     for (let i=-1;i<=1;i++) {
       skin.tube([[1.14,.004+i*.019,s*.117,.0026],[1.179,-.004+i*.025,s*.17,.0019],
         [1.166,-.03+i*.036,s*.241,.0006]],silver,5,2)
@@ -157,7 +152,10 @@ export const buildSeal: IceBuilder<SealPose> = (ctx, scale = 1) => {
   skin.over(fixed(root,jaw)).loft([[.945,-.046,0,.069,.122],[1.021,-.07,0,.061,.136],
     [1.103,-.073,0,.042,.112],[1.169,-.056,0,.014,.056]],
   (_,top) => mix(mix(grey,silver,.56),lip,smooth(top,.48,.86)),{rings:14,steps:3,grain:.08})
-  skin.finish()
+  skin.finish(false,({attributes:{position,uv}}) => {
+    // Rest coordinates travel with the hide. Reserve negative V for seals.
+    for (let i=0;i<uv.count;i++) uv.setXY(i,position.getX(i),position.getY(i)-2)
+  })
 
   return { root, model: {
     length: 2.8, stand: STAND, nose, halfExtents: new V(1.65,.46,.63),

@@ -1,14 +1,29 @@
-import { Fn, If, cos, fwidth, materialColor, max, sin, smoothstep, uv, vec3, vec4 } from 'three/tsl'
+import { Fn, If, abs, cos, fwidth, materialColor, max, positionGeometry, sin, smoothstep, uv, vec3, vec4 } from 'three/tsl'
 import { blotches } from '../../swim/mantle'
 
-// The pod shares one draw with seals and penguins. Only its near and
-// middle skins carry negative U. Take derivatives before diverging, then
-// leave the plain coat and the far skin at their vertex colours.
-export const narwhalColour = Fn(() => {
+// The pod, seals and penguins share one coat. The pod marks negative U,
+// seals mark negative V. Compute all screen footprints before branching.
+export const iceColour = Fn(() => {
   const result = vec4(materialColor.rgb,1).toVar()
   const st = uv()
   const width = fwidth(st).toVar()
   const pixel = max(width.x,width.y).toVar()
+  const z = positionGeometry.z
+  const sealPixel = max(pixel,fwidth(z)).toVar()
+  If(st.y.lessThan(-1.4).and(sealPixel.lessThan(.055)),()=>{
+    // Warp the two axes in rest space. Small flecks break the edges of
+    // the larger pale islands, most densely on the seal's sides.
+    const x = st.x, y = st.y.add(2).toVar()
+    const a = x.mul(32).add(z.mul(9)).add(sin(y.mul(16).add(x.mul(8)))).toVar()
+    const b = y.mul(37).sub(z.mul(28)).add(cos(x.mul(16).add(z.mul(9)))).toVar()
+    const freckle = sin(a).mul(cos(b)).add(sin(b.mul(1.73).sub(a.mul(.57))).mul(.34))
+    const flank = smoothstep(.12,.39,abs(z)).mul(smoothstep(.08,.34,abs(y)).oneMinus())
+    const islands = smoothstep(.37,.96,freckle.add(flank.mul(.3)))
+    const saddle = smoothstep(-.23,.04,y).mul(smoothstep(.56,.88,x).oneMinus())
+    const fade = smoothstep(.014,.055,sealPixel).oneMinus()
+    const gain = islands.mul(saddle).mul(fade).mul(.92).toVar()
+    result.mulAssign(vec4(vec3(1.12,1,.82).mul(gain).add(1),1))
+  })
   If(st.x.lessThan(-2).and(pixel.lessThan(.089)),()=>{
     const u = st.x.add(5).toVar(), v = st.y
     const density = smoothstep(-.3,.45,v).toVar()
