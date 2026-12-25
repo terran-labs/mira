@@ -70,6 +70,8 @@ export interface Whereabouts extends Place {
   tall?: number
   /** Where the others of its family are: no start is put within `MEET_HERD` of one. */
   herd?: readonly { x: number; z: number }[]
+  /** The ways it faces while a visitor may be looking, where that is more than the one above (`meetReply` asks). */
+  faces?: readonly { hx: number; hz: number }[]
   /** Its family's own ground, worked out only when a start is looked for. */
   about?(): MeetAbout
 }
@@ -157,10 +159,12 @@ export const MEET_BIG = 8, MEET_HERD = 5
 /** How near the way a family walks a start may be, metres: the room its camp gives a parked vehicle. */
 export const WAY_ROOM = 3.3
 /**
- * Seconds between the moment a start is chosen and the moment its visitor first sees the world, which is covered for that long;
- * and the seconds after that for which one that walks is to stay in the picture.
+ * The most seconds between the moment a start is chosen and the moment its visitor first sees the world, on a slow device; and the
+ * seconds after that for which one that walks is to stay in the picture. A quick one sees it at once.
  */
 export const MEET_LATER = 10, MEET_STAY = 7
+/** When it is asked which way the animal faces, seconds after a start is chosen: from the earliest look to the end of the latest. */
+const LOOKS = [0, 3, 6, MEET_LATER, 13, MEET_LATER + MEET_STAY] as const
 /** The chase camera: how far behind the vehicle, how far over the ground there, and the tangent of half its angle top to bottom (camera.fov, 80 degrees). */
 export const MEET_CAMERA_BACK = 9.25, MEET_CAMERA_UP = 2, MEET_LENS = Math.tan(40 * Math.PI / 180)
 /** How high an animal's back is taken to be for a camera behind the vehicle, metres. */
@@ -275,10 +279,18 @@ const SMALL_SHARE = .15, SMALL_BACK = .3, SMALL_UP = 1.5, SMALL_LOW = .15, SMALL
  */
 const SHADE = 2, FACE = .6, FACED = Math.PI / 3, TURNED = 4
 const offCost = (off: number): number => off * FACE + Math.max(0, off - FACED) * (TURNED - FACE)
-const viewCost = (way: number, animal: Whereabouts, sun?: { x: number; z: number }): number => {
-  const x = Math.sin(way), z = Math.cos(way), long = Math.hypot(animal.hx, animal.hz) || 1
-  return offCost(Math.acos(Math.max(-1, Math.min(1, (x * animal.hx + z * animal.hz) / long)))) + (sun ? (1 - (x * sun.x + z * sun.z)) / 2 * SHADE : 0)
+/**
+ * What a view of the animal's face from that side of it costs, by the worst of the ways it faces while it may be looked at: a tortoise
+ * that turns round between two walks is seen from its side, not from behind until it has turned. `less` is taken off every angle.
+ */
+const faceCost = (way: number, animal: Whereabouts, less = 0): number => {
+  const x = Math.sin(way), z = Math.cos(way), faces = animal.faces?.length ? animal.faces : [animal]
+  let off = 0
+  for (const { hx, hz } of faces) off = Math.max(off, Math.acos(Math.max(-1, Math.min(1, (x * hx + z * hz) / (Math.hypot(hx, hz) || 1)))))
+  return offCost(Math.max(0, off - less))
 }
+const viewCost = (way: number, animal: Whereabouts, sun?: { x: number; z: number }): number =>
+  faceCost(way, animal) + (sun ? (1 - (Math.sin(way) * sun.x + Math.cos(way) * sun.z)) / 2 * SHADE : 0)
 /** What the side away from the vehicle's own camera costs a lens, whose view goes back there past the vehicle. */
 const FAR_SIDE = .4
 /** How far from an animal so tall its lens stands for a share of the picture, metres. */
@@ -387,7 +399,7 @@ export function meetFind(animal: Whereabouts, ground: MeetGround, aspect: number
       // Round the animal from straight before its face, a step to one side, a step to the other.
       const turn = (k + 1 >> 1) * (k & 1 ? 1 : -1) * Math.PI * 2 / AROUND, way = facing + turn, sx = Math.sin(way), sz = Math.cos(way)
       // With a lens of its own it is the lens that sees the animal, and that stands no further round it than its widest swing.
-      const lit = sun ? (1 - (sx * sun.x + sz * sun.z)) / 2 * SHADE : 0, seenFrom = lens ? offCost(Math.max(0, Math.abs(turn) - Math.max(...SWINGS))) : Math.abs(turn) * FACE + lit
+      const lit = sun ? (1 - (sx * sun.x + sz * sun.z)) / 2 * SHADE : 0, seenFrom = lens ? faceCost(way, at, Math.max(...SWINGS)) : Math.abs(turn) * FACE + lit
       const base = seenFrom + (distance - distances[0]) * .15
       if (base >= cost) continue
       const x = near(at.x + sx * distance), z = near(at.z + sz * distance), y = footing(ground, x, z, bench, 4)
@@ -458,7 +470,8 @@ export function meetReply(animal: string, ask: (t: number) => Whereabouts | unde
   })
   const fire = camp?.seated ? meetCamp(camp, ground, aspect) : undefined
   if (camp && fire) return reply(camp.hearth, fire, 'the family at its fire')
-  const met = ask(now + MEET_LATER) ?? here, spot = meetFind(met, ground, aspect, ask(now + MEET_LATER + MEET_STAY), about)
+  const met = ask(now + MEET_LATER) ?? here, faces = LOOKS.map(later => ask(now + later) ?? met)
+  const spot = meetFind({ ...met, faces }, ground, aspect, ask(now + MEET_LATER + MEET_STAY), about)
   if (!spot) return { animal: { x: here.x, y: here.y, z: here.z }, home, hour }
   return reply(met, spot, `${spot.distance.toFixed(0)} m from it${spot.pose ? '' : spot.seen ? ', from behind the vehicle' : ', where the ground may hide it'}`, animal)
 }

@@ -7,7 +7,7 @@ import { afterAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { roomSeconds } from '../../src/core/clock'
 import { LINK_POSE_CLEAR, LINK_POSE_FAR } from '../../src/core/linkCamera'
-import { MEET, MEET_ANIMALS, MEET_LATER, MEET_LENS, MEET_SMALL, meetFind, meetReply, meetThrough, planWhereabouts, type MeetGround } from '../../src/world/creatures/meet'
+import { MEET, MEET_ANIMALS, MEET_LATER, MEET_LENS, MEET_SMALL, MEET_STAY, meetFind, meetReply, meetThrough, planWhereabouts, type MeetGround } from '../../src/world/creatures/meet'
 import { createCast } from '../../src/world/creatures/cast'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { lobbyOrbitPlanets } from '../../src/world/planetRecipes'
@@ -168,6 +168,17 @@ describe('a link to an animal', () => {
       const say = `${tall} m, ${aspect.toFixed(1)}, sun ${k * 15} degrees round from its face`, off = Math.acos(pose.z / away) * 180 / Math.PI
       expect(off, say).toBeLessThan(75)
       if (Math.min(k, 24 - k) <= 8) expect((pose.x * sun.x + pose.z * sun.z) / away, `${say}: from the dark side`).toBeGreaterThan(0)
+    }
+  })
+
+  // A quick visitor saw a tortoise from behind until it had turned round, because the start was chosen for ten seconds later (25 December 2026).
+  it('never shows only the back of an animal that turns round while it may be looked at, however soon its visitor is in', () => {
+    for (const aspect of [1.6, 390 / 844]) for (let turnsAt = 1; turnsAt < MEET_LATER + MEET_STAY; turnsAt++) {
+      const ask = (t: number) => ({ ...hare, tall: 1.1, hz: t - T < turnsAt ? 1 : -1 })
+      const pose = meetReply('hare', ask, T, FLAT, aspect)?.pose, say = `${aspect.toFixed(1)}, turns after ${turnsAt} s`
+      expect(pose, say).toBeDefined()
+      const off = Math.acos(pose!.z / Math.hypot(pose!.x, pose!.z)) * 180 / Math.PI
+      expect(Math.max(off, 180 - off), say).toBeLessThan(110)
     }
   })
 
