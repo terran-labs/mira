@@ -59,7 +59,7 @@ import {
 import { registerPrePassSkip } from '../../core/prePassSkip'
 import { qualityBudget, qualityLevel, qualityProfile, resolvedQualityProfile } from '../../core/quality'
 import { fastFractalNoise3, fastNoise3 } from '../../core/shaderF16'
-import { glowShare, showsSky } from '../../fx/post/glowMark'
+import { glowShare, opens, showsSky } from '../../fx/post/glowMark'
 import type { Grade } from '../../fx/post/looks'
 import { rigidCurve } from '../../../shared/previewParams'
 import { orthonormalPortalFrame } from '../../gear/portal/portalMath'
@@ -629,6 +629,7 @@ export class FarView {
     this.graded = options.graded !== false
     this.useWorker = options.worker !== false && typeof Worker !== 'undefined'
     this.holdGround = options.holdGround === true
+    opens(this, true)
     if (options.glow !== undefined) this.glow.set(options.glow)
     this.tier = this.tierOf()
 
@@ -1304,7 +1305,7 @@ export class FarView {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
-    showsSky(this, false)
+    opens(this, false)
     this.apertureMesh.removeFromParent()
     this.worker?.terminate()
     this.worker = null

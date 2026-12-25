@@ -5,7 +5,7 @@
  * destination's own ground, and a phone never gets a tier that redraws every frame.
  */
 import { describe, expect, it, vi } from 'vitest'
-import { DataUtils, GLSLNodeBuilder, HalfFloatType, Matrix4, Mesh, MeshBasicMaterial, PerspectiveCamera, PlaneGeometry, RenderTarget, Scene, Vector3, Vector4, WGSLNodeBuilder, WebGPUCoordinateSystem, WebGPURenderer, type Material } from 'three/webgpu'
+import { DataUtils, DirectionalLight, GLSLNodeBuilder, HalfFloatType, Matrix4, Mesh, MeshBasicMaterial, NodeFrame, PerspectiveCamera, PlaneGeometry, RenderPipeline, RenderTarget, Scene, Vector3, Vector4, WGSLNodeBuilder, WebGPUCoordinateSystem, WebGPURenderer, type Material } from 'three/webgpu'
 import { mrt, output, uniform, velocity } from 'three/tsl'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { curveOffsetAt, updateCurve } from '../../src/world/curve'
@@ -20,6 +20,7 @@ import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import '../../src/world/water/params'
 import { presetCell } from '../../src/core/quality'
 import { glowMarked, markGlow } from '../../src/fx/post/glowMark'
+import { PostChain } from '../../src/fx/post/PostChain'
 import { archWorldSettings, asPlayed } from '../../src/world/arch/archGround'
 import { ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH, ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, ARCH_RING_CENTRE_Y, ARCH_RING_RADIUS, FAR_VIEW_LIVE, FAR_VIEW_PAINTED, archOpeningOutlineBottom, archOpeningOutlineTop, type PortalPose } from '../../src/world/arch/contract'
 import { MARK_STONE, buildArchShape } from '../../src/world/arch/archShapes'
@@ -735,6 +736,30 @@ describe('world arch opening and tiers', () => {
     expect(marked(true)).toBe(1)
     view.dispose()
     expect(marked(true)).toBe(0)
+  })
+
+  it('puts its read in the glow\'s shader as it is made and leaves it there when it goes: else every player pays for an arch they do not have, or taking one away stops the drive for a build', () => {
+    const renderer = new WebGPURenderer({ canvas: { width: 640, height: 360 } as HTMLCanvasElement })
+    Object.assign(renderer, { _nodes: { nodeFrame: new NodeFrame() }, getContext: () => null })
+    const draw = vi.spyOn(RenderPipeline.prototype, 'render').mockImplementation(() => {}), scene = new Scene(), camera = new PerspectiveCamera(), was = params.get('post.bloom')!.value
+    params.set('post.bloom', 0.2)
+    const chain = new PostChain({ quality: { postTier: 'lite', getQualityState: () => ({ level: 3 }) } }, { sunDirection: new DirectionalLight().position })
+    const reads = (): boolean => { chain.render(renderer, scene, camera); return chain['liveSpec'].glowMarks }
+    try {
+      expect(reads()).toBe(false)
+      const view = new FarView({ renderer: stubRenderer(), tier: () => FAR_VIEW_LIVE, worker: false, holdGround: true })
+      // The cover its own materials wait for finds the new glow to build as well.
+      expect(chain.needsLiveBuild()).toBe(true)
+      expect(reads()).toBe(true)
+      const { builds } = chain
+      view.dispose()
+      expect(reads()).toBe(true)
+      expect(chain.builds).toBe(builds)
+    } finally {
+      chain.dispose()
+      draw.mockRestore()
+      params.set('post.bloom', was)
+    }
   })
 
   it('paints once on every phone level: a phone never redraws another world each frame', () => {
