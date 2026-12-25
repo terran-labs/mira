@@ -3,7 +3,7 @@
  *
  * `lodTransitions.ts` says which level each object has. This puts the object in that level's
  * mesh and, while it changes, in the mesh it is leaving as well, each carrying the share of
- * the pixels it keeps in the `lodFade` attribute. The kind's material multiplies its opacity by
+ * the pixels it keeps in the `lodFade` attribute. The kind's material takes as its `maskNode`
  * `lodDitherKeep(attribute('lodFade'))` (`lodFadeNode.ts`). A solid kind whose mask is off
  * (`solidMask`) has no `lodFade` at all, and its objects are drawn at one level only.
  */
