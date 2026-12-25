@@ -57,6 +57,23 @@ export const MAX_TROPIC_CANOPY = 1100
 export const MAX_TROPIC_COVES = 44
 export const MAX_TROPIC_LAGOON = 420
 
+const settled = new WeakMap<TerrainData, { sea: number; layout: TropicFloraLayout }>()
+
+/** Shore birds may read the planted sites without starting a layout scan. */
+export function plantedTropicFlora(data: TerrainData, sea: number): Readonly<TropicFloraLayout> | undefined {
+  const known = settled.get(data)
+  return known?.sea === sea ? known.layout : undefined
+}
+
+/** Retain only the latest waterline for each terrain. */
+export function tropicFloraAt(data: TerrainData, sea: number): Readonly<TropicFloraLayout> {
+  const known = plantedTropicFlora(data, sea)
+  if (known) return known
+  const layout = buildTropicFloraLayout(data, sea, 1, false)
+  settled.set(data, { sea, layout })
+  return layout
+}
+
 /**
  * Compute deterministic Tropic land groves and sheltered lagoon lotus/lily pad gardens.
  * Returns empty immediately on non-Tropic or dry worlds.

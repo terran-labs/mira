@@ -5,6 +5,7 @@
  */
 import { afterAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
+import type { System } from '../../src/core/Game'
 import { roomSeconds } from '../../src/core/clock'
 import { LINK_POSE_CLEAR, LINK_POSE_FAR, LINK_POSE_HULL } from '../../src/core/linkCamera'
 import { MEET, MEET_ANIMALS, MEET_LATER, MEET_LEAST, MEET_LENS, MEET_NEAREST, MEET_SMALL, MEET_STAY, meetFind, memberOf, meetReply, meetThrough, planWhereabouts, type MeetGround } from '../../src/world/creatures/meet'
@@ -12,7 +13,7 @@ import { createCast } from '../../src/world/creatures/cast'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { lobbyOrbitPlanets } from '../../src/world/planetRecipes'
 import { applyPlanet } from '../../src/world/planets'
-import { snapSeaLevel } from '../../src/world/seaLevel'
+import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { sunWhere } from '../../src/world/sky/sunWhere'
 import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
@@ -22,6 +23,7 @@ import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { VISIT_FAR, VISIT_NEAR } from '../../shared/creatureEvents'
+import { tropicFloraAt } from '../../src/world/terrain/tropicFlora/tropicLayout'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { params, worldLavaAltitude } from '../../shared/params'
 import { cleanRecipeId, type RecipeId } from '../../shared/recipes'
@@ -49,21 +51,27 @@ function worldOf(planet: RecipeId) {
   const sea = worldLavaAltitude.value, ice = params.get('world.seaFrozen')?.value === true ? sea : -Infinity
   // The Chime's glass plates are solid too, as the game's start has them (ProceduralTerrain meetClear).
   const plates = chimeObstacles(data, 'steer'), clear = (x: number, z: number, r: number) => !trees.overlaps(x, z, r) && plates.every(p => wrapDistance(x, z, p.x, p.z, data.size) >= r + p.radius), liquidHeightAt = (x: number, z: number) => lavaSurfaceAt(data.lava, x, z, ice === sea ? -Infinity : sea)
-  const game = { camera: new THREE.PerspectiveCamera(), scene: new THREE.Scene(), isPaused: false, add() {}, remove() {} }
+  const systems: System[] = []
+  const game = { camera: new THREE.PerspectiveCamera(), scene: new THREE.Scene(), isPaused: false, add(system: System) { systems.push(system); return system }, remove() {} }
   const fauna = createCast({ game, data, sampler, liquidHeightAt, clear } as unknown as WorldFaunaContext)
   const ground: MeetGround = {
     heightAt: (x, z) => Math.max(sampler.heightAt(x, z), ice), liquidHeightAt, lavaAt: () => false,
     upAt: (x, z) => sampler.heightAt(x, z) < ice ? 1 : sampler.normalAt(x, z, up).y, clear, size: data.size, sunAt: (x, z) => sunWhere(x, z, data.size),
   }
-  return { fauna, ground, size: data.size }
+  async function warm() {
+    if (planet === 'archipelago') tropicFloraAt(data, seaLevel())
+    for (const system of systems) await system.warmCpuDuringBatch?.(async () => {})
+  }
+  return { fauna, ground, size: data.size, warm }
 }
 
 // #1194: whoever stops beside an animal that notices them is left parked there, and Daydream does not drive them off.
-it('keeps a vehicle company beside every animal that notices one, on each world, and nowhere else', () => {
+it('keeps a vehicle company beside every animal that notices one, on each world, and nowhere else', async () => {
   const quiet = new Set(['cinder-moth'])
-  for (const planet of ['alpine', 'ice', 'volcanic', 'desert', 'badlands', 'swamp'] as const) {
-    const { fauna, ground, size } = worldOf(planet)
+  for (const planet of ['alpine', 'ice', 'volcanic', 'desert', 'badlands', 'swamp', 'archipelago'] as const) {
+    const { fauna, ground, size, warm } = worldOf(planet)
     try {
+      await warm()
       fauna!.update(1)
       const all: { x: number; z: number; id: string; notices: number }[] = []
       forEachWildlife((x, _y, z, _radius, _buffer, id, _label, _admirable, notices) => { all.push({ x, z, id: id!, notices }) })
