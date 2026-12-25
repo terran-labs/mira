@@ -14,7 +14,7 @@ import { currentTerrainSettings } from '../../src/world/terrain/settings'
 
 const handed = vi.hoisted(() => [] as unknown[])
 vi.mock('../../src/world/creatures/cast', async original => ({
-  ...await original<typeof import('../../src/world/creatures/cast')>(), createCast: (ctx: unknown) => { handed.push(ctx) },
+  ...await original<typeof import('../../src/world/creatures/cast')>(), castSteps: function* (ctx: unknown) { handed.push(ctx) },
 }))
 
 it("the ground Fire's herds plan on refuses the Chime's plates and her paths", () => {
@@ -24,7 +24,7 @@ it("the ground Fire's herds plan on refuses the Chime's plates and her paths", (
   expect(plates.length, 'plates on the public world').toBeGreaterThan(0)
   expect(paths.length, 'paths on the public world').toBe(2)
   const terrain = Object.assign(Object.create(ProceduralTerrain.prototype), {
-    data, sampler: new HeightSampler(data), marsRocks: { obstacles: () => [] }, grottos: { layout: () => [] }, firePlants: () => [],
+    data, sampler: new HeightSampler(data), marsRocks: { obstacles: () => [] }, grottos: { layout: () => [] }, leads: { plan: null }, firePlants: function* () { return [] },
   }) as { refreshFauna(): void; faunaClear(x: number, z: number, r: number): boolean }
   terrain.refreshFauna()
   const { clear } = handed[0] as WorldFaunaContext
