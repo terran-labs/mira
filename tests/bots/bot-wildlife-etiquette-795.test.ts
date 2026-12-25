@@ -50,7 +50,7 @@ function registerAnimals(animals: readonly MockAnimal[]): () => void {
   return registerWildlifeSource((visit) => {
     for (let i = 0; i < animals.length; i++) {
       const a = animals[i]
-      visit(a.x, a.y, a.z, a.radius, a.buffer, a.id, a.label, a.admirable)
+      visit(a.x, a.y, a.z, a.radius, a.buffer, a.id, a.label, a.admirable, 0)
     }
   })
 }
@@ -87,7 +87,7 @@ describe('bot wildlife etiquette and peaceful admiration (#795)', () => {
   it('supports minimal 4-arg wildlife sources, spatial wrap queries, and gear clearance checks', () => {
     // Minimal 4-arg future fauna source (e.g. river otter or deer) needs only (x, y, z, radius).
     const unsub = registerWildlifeSource((visit) => {
-      visit(-508, 0, 0, 0.86)
+      visit(-508, 0, 0, 0.86, undefined, undefined, undefined, undefined, 0)
     })
     expect(wildlifeSourceCount()).toBe(1)
 
