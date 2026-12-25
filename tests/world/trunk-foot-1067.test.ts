@@ -225,7 +225,12 @@ describe('trunks rooted in the ground (#1067)', () => {
     const standing = () => vec3(diffuseColor.rgb).mul(dimGainHere(N)).mul(nightFaceLight(up).add(dimMinimumLight(material, null).mul(1 / Math.PI)).add(reflection))
     const base = THREE.NodeMaterial.prototype as unknown as { setupLighting: () => unknown; setupDiffuseColor: () => void }
     let bark = 0
-    const lit = vi.spyOn(base, 'setupLighting').mockImplementation(standing)
+    const lit = vi.spyOn(base, 'setupLighting').mockImplementation(() => {
+      if (!(material instanceof BarkMaterial)) return standing()
+      const directDiffuse = standing().toVar(), indirectDiffuse = vec3(0).toVar()
+      fillBarkToGround({ material, context: { reflectedLight: { directDiffuse, indirectDiffuse } } } as unknown as THREE.NodeBuilder, float(1), barkForm)
+      return directDiffuse.add(indirectDiffuse)
+    })
     const painted = vi.spyOn(base, 'setupDiffuseColor').mockImplementation(() => { diffuseColor.assign(vec4(bark, bark, bark, 1)) })
     try {
       const pixel = (): Known => new Map<unknown, number[]>([['DiffuseColor', [...soil.toArray(), 1]], ['vFootGround', [...soil.toArray(), 1]], ['vFootUp', [0]], ['vBarkPlace', [0, 1, 0]],
@@ -236,10 +241,7 @@ describe('trunks rooted in the ground (#1067)', () => {
       for (bark of [0.01, 0.4]) {
         const foot = bright(runShader(() => {
           m.setupDiffuseColor(N)
-          if (!(material instanceof BarkMaterial)) return m.setupLighting(N)
-          const directDiffuse = standing().toVar(), indirectDiffuse = vec3(0).toVar()
-          fillBarkToGround({ context: { reflectedLight: { directDiffuse, indirectDiffuse } } } as unknown as THREE.NodeBuilder, float(1), barkForm)
-          return directDiffuse.add(indirectDiffuse)
+          return m.setupLighting(N)
         }, pixel()))
         console.info(`night, ${name}, bark ${bark}: foot is ${(foot / ground).toFixed(3)} of its ground`)
         expect(foot / ground, `bark ${bark}`).toBeGreaterThan(0.85)
