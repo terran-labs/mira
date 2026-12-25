@@ -14,14 +14,16 @@ const ALONE = .995, PULLS = .005
 const TURNS = 2 * Math.PI / 180, SHIFTS = .0005
 /** One hard part begins where another ends if it is no further off than this share of the other's length. */
 const MEETS = .35
+/** A bone is drawn to the middle of the points this near its farthest one, as a share of its length: the farthest itself is on the hide. */
+const ROUND_ITS_END = .25
 
 /** Drawn in one mesh with an animal and no part of it: what a ray throws up, a chipmunk eats and a fox has on its nose. */
 const NOT_ITS_OWN = new Set(['Sand grains', 'Seed', 'snow'])
 
 /** A point that goes with a bone, where it is in that bone's own frame. */
 interface Held { bone: THREE.Object3D; at: THREE.Vector3 }
-/** What one bone carries: how many points go with it more than with any other, their middle, the farthest of them and the box they fill. */
-interface Load { points: number; middle: THREE.Vector3; tip: THREE.Vector3; box: THREE.Box3 }
+/** What one bone carries: how many points go with it more than with any other, their middle, their far end and the box they fill. */
+interface Load { points: number; middle: THREE.Vector3; tip: THREE.Vector3; box: THREE.Box3; all: number[] }
 /** One bone or joint as it is drawn: where it sits, what it hangs from, and its far end if nothing hangs from it. */
 interface Piece { node: THREE.Object3D; seat?: Held; up?: Piece; tip?: Held }
 
@@ -99,6 +101,7 @@ export class Anatomy {
   private assemble(drawn: THREE.Mesh[]): void {
     const loads = new Map<THREE.Object3D, Load>(), shared = new Map<THREE.Object3D, Map<THREE.Object3D, number>>()
     for (const mesh of drawn) if ((mesh as THREE.SkinnedMesh).isSkinnedMesh || !bent(mesh) && !laidAnew(mesh)) weigh(mesh, loads, shared)
+    for (const load of loads.values()) comeIn(load)
     // A hard part that never moves against a bone of the skin belongs to that bone.
     const stiff = new Map([...shared.keys()].map(bone => [this.jointOf(bone), bone]))
     const parts = new Map<THREE.Object3D, { of: THREE.Object3D; load: Load }[]>([...shared.keys()].map(bone => [bone, []]))
@@ -170,6 +173,15 @@ function middle(carried: readonly { of: THREE.Object3D; load: Load }[]): Held {
   return { bone, at: bone.worldToLocal(at.divideScalar(points)) }
 }
 
+/** Bring a far end in from the hide to the middle of what lies round it, and let go of the points. */
+function comeIn(load: Load): void {
+  const { tip, all } = load, near = (ROUND_ITS_END * tip.length()) ** 2, middle = new THREE.Vector3()
+  let points = 0
+  for (let i = 0; i < all.length; i += 3) if (point.fromArray(all, i).distanceToSquared(tip) <= near) { middle.add(point); points++ }
+  tip.copy(middle.divideScalar(points))
+  all.length = 0
+}
+
 /** Add what a mesh's points hang from: `loads` by the bone each goes with most, `shared` for every two bones that pull one point. */
 function weigh(mesh: THREE.Mesh, loads: Map<THREE.Object3D, Load>, shared: Map<THREE.Object3D, Map<THREE.Object3D, number>>): void {
   const { position, skinIndex, skinWeight } = mesh.geometry.attributes as Record<string, THREE.BufferAttribute>
@@ -194,9 +206,10 @@ function weigh(mesh: THREE.Mesh, loads: Map<THREE.Object3D, Load>, shared: Map<T
     }
     if (NOT_ITS_OWN.has(bone.name)) continue
     let load = loads.get(bone)
-    if (!load) loads.set(bone, load = { points: 0, middle: new THREE.Vector3(), tip: new THREE.Vector3(), box: new THREE.Box3() })
+    if (!load) loads.set(bone, load = { points: 0, middle: new THREE.Vector3(), tip: new THREE.Vector3(), box: new THREE.Box3(), all: [] })
     load.middle.multiplyScalar(load.points).add(point).divideScalar(++load.points)
     if (point.lengthSq() > load.tip.lengthSq()) load.tip.copy(point)
     load.box.expandByPoint(point)
+    load.all.push(point.x, point.y, point.z)
   }
 }
