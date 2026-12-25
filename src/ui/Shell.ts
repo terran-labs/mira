@@ -34,7 +34,8 @@ import { HeightAboveGround } from './heightAboveGround'
 import { altitudeAboveSea } from './altitude'
 import { distanceText, speedUnit, speedValue } from './units'
 import type { PerformanceSource } from '../core/performance'
-import { SavedWorldStore, SAVED_WORLDS_KEY, savedName, savedWorldPlan, worldIdentity, type SavedWorld } from './galaxy/savedWorlds'
+import { SavedWorldStore, SAVED_WORLDS_KEY, savedName, savedWorldIsNewer, savedWorldPlan, worldIdentity, type SavedWorld } from './galaxy/savedWorlds'
+import { forgetNewerWorld, noteNewerWorld } from '../core/newerLink'
 import { SavedMoons } from './galaxy/SavedMoons'
 import type { Game, System } from '../core/Game'
 import type { NetClient } from '../net'
@@ -56,9 +57,10 @@ import { activePlayersLabel, populationLabel, PresenceFeed, type Populations } f
 import { BiomeBanner } from './galaxy/BiomeBanner'
 import { mountLobbyTotals } from './galaxy/LobbyTotals'
 import type { LobbyPopulationSnapshot } from '../../shared/lobbyPopulation'
-import { createdPublicRoom, exactPublicRoom, publicRoomAddress, publicRoomId, type PublicRoomRow } from '../../shared/publicRooms'
-import { cleanRecipeId, type RecipeId } from '../../shared/recipes'
+import { createdPublicRoom, exactPublicBase, exactPublicRoom, publicRoomAddress, publicRoomId, type PublicRoomRow } from '../../shared/publicRooms'
+import { BIOME_CHOICE_NAMES, RECIPE_IDS, cleanRecipeId, type RecipeId } from '../../shared/recipes'
 import { lookupPublicWorld, PublicWorldError } from '../net/publicWorlds'
+import { linkedPublicSlot } from './galaxy/publicDirectory'
 import { proposeNewWorld, type ClaimedPublicWorld, type createNewWorldForMe, type NewWorldProposal } from './galaxy/newWorldForMe'
 import { publicPlanetIdentity } from '../../shared/publicPlanetNames'
 import { nextTwinControl, twinWorldCode, type TwinAction } from './galaxy/twinActions'
@@ -332,6 +334,8 @@ export const PLAY_ICON = 'M9 6.4v11.2l8.6-5.6Z'
 export const LEAVE_WORLD_ICON = 'M9.52 16.57a3 3 0 1 0 6 0a3 3 0 1 0 -6 0M9.53 16.31C7.46 13.84 9.56 10.28 16.54 4.43M12.54 4.43L16.54 4.43L15.84 8.37'
 /** How long PAUSED and its resume line stay before fading, with nothing moving (ms). */
 const PAUSE_WHISPER_MS = 2500
+/** How long going back to a player-made planet waits to hear whether it still exists (goBack). */
+const RETURN_ANSWER_MS = 1500
 /** Pause actions use the same line icons as the rail. */
 const WELCOME_ICON = 'M12 20.2a8.2 8.2 0 1 0 0-16.4 8.2 8.2 0 0 0 0 16.4ZM12 11v5.2M12 7.9v.1'
 const DAYDREAM_ICON = 'M19.5 14.5A7.5 7.5 0 0 1 9.5 4.5a7.5 7.5 0 1 0 10 10ZM17 4.2v3.6M15.2 6h3.6'
@@ -465,7 +469,7 @@ export class Shell implements System {
   setLobbyAddress(address: LobbyAddress): void {
     this.lobbyAddress = address
     if (!this.menuVisible) address.showPlay(this.room)
-    else if (!this.creationOpen || !address.playURL().searchParams.has('forge')) address.showLobby()
+    else if (!this.creationOpen || !address.playURL().searchParams.has('forge')) address.arriveInLobby()
     this.updateInvite()
   }
   private readonly previousSuspended: boolean
@@ -1953,7 +1957,7 @@ export class Shell implements System {
     if (this.started) {
       if (this.returnIsGone) { this.tapWorld(currentPlanet().id); return }
       if (this.leftWorld && descend && this.galaxy?.live && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
-        void this.descent(galaxyId)
+        this.goBack(() => void this.descent(galaxyId))
       } else this.closeMenu()
       return
     }
@@ -1963,7 +1967,7 @@ export class Shell implements System {
     this.syncWorldBiome(galaxyId.split('~')[0])
     const timeOfDay = automatic || this.invited ? undefined : (capturedTime ?? this.lobbySolarHour(currentPlanet().id))
     this.unlockAudio()
-    const join = () => { this.begin(); this.onPlay?.({ timeOfDay, automatic }) }
+    const join = () => { this.begin(automatic); this.onPlay?.({ timeOfDay, automatic }) }
     if (descend && this.galaxy?.live && this.menuVisible && !matchMedia('(prefers-reduced-motion: reduce)').matches) { void this.descent(galaxyId, join); return }
     const releaseAudio = this.audio.holdLoadingAudio()
     try {
@@ -1977,8 +1981,11 @@ export class Shell implements System {
     void this.audio.unlock().catch(() => this.toast('Audio is unavailable. You can still play.'))
   }
   /** The session starts: the name is kept and the choices that cannot change in play are fixed. */
-  private begin(): void {
+  private begin(automatic = false): void {
     longFrames.event('Join world')
+    // A world the player chose replaces the link that could not be opened (#1036). One the tab resumed
+    // by itself does not: Reload still takes them to what they asked for.
+    if (!automatic) forgetNewerWorld()
     // Play has begun: from here the cursor request made at the entering gesture (if any) is
     // judged like any other.
     this.enteringByGesture = false
@@ -2060,6 +2067,25 @@ export class Shell implements System {
   private get returnIsGone(): boolean {
     return this.leftWorld && this.retiredRoom !== undefined && this.sessionNet()?.room === this.retiredRoom
       && this.canSwitchPublicPlanet(currentPlanet().id)
+  }
+  private askingReturn = false
+  /**
+   * Go back to the world this player left. The others may have left a player-made planet since, which retires it
+   * too (#1131), so ask the room service first. With no answer in time, go back anyway.
+   */
+  private goBack(enter: () => void): void {
+    const room = this.sessionNet()?.room
+    if (!room || !createdPublicRoom(room) || !this.canSwitchPublicPlanet(currentPlanet().id)) { enter(); return }
+    if (this.askingReturn) return
+    this.askingReturn = true
+    void lookupPublicWorld(room, AbortSignal.timeout(RETURN_ANSWER_MS)).catch((error: unknown) => {
+      if (error instanceof PublicWorldError && error.code === 'unavailable') this.retiredRoom = room
+    }).then(() => {
+      this.askingReturn = false
+      // The player chose another world while waiting.
+      if (!this.leftWorld || this.transitioning || this.sessionNet()?.room !== room) return
+      if (this.returnIsGone) this.tapWorld(currentPlanet().id); else enter()
+    })
   }
   /** True while a descent into a world or an ascent out of one is running. */
   get transitioning(): boolean { return this.dropping || this.savedEntering }
@@ -2481,7 +2507,7 @@ export class Shell implements System {
     if (!this.started || this.dropping) return
     this.lobbySpotlight?.close(false)
     if (this.returnIsGone) { this.tapWorld(currentPlanet().id); return }
-    if (this.leftWorld) { void this.enterWithoutFlight(undefined, false, { arrivalCue: false }); return }
+    if (this.leftWorld) { this.goBack(() => void this.enterWithoutFlight(undefined, false, { arrivalCue: false })); return }
     recordInvitedPlay()
     // A welcome may have replaced the proposed recipe. Only replace the previous
     // vehicle reload intent once we actually enter the new private Alpine world.
@@ -3698,6 +3724,8 @@ export class Shell implements System {
       // Read again: another tab may have deleted or changed the record after rendering it.
       const latest = this.savedWorlds.read().entries.find(saved => saved.id === entry.id)
       if (!latest) { this.say('That saved world is no longer available.'); this.refreshSavedWorlds(); return }
+      // Saved by a newer Mira (#1036): not opened on lowered ground. The update notice offers the reload.
+      if (savedWorldIsNewer(latest)) { noteNewerWorld(); return }
       const plan = savedWorldPlan(latest, params.all().map(p => p.def))
       const allowed = () => worldIdentity(plan) === worldIdentity(params.snapshot('world')) || (canEditWorld() && !(this.invited && !this.started))
       if (!allowed()) { this.say('This room controls its world settings. The saved world was not applied.'); return }
@@ -3792,7 +3820,8 @@ export class Shell implements System {
     })
   }
 
-  private async enterPublicInstance(row: Pick<PublicRoomRow, 'room' | 'recipeId' | 'slot' | 'joinable'>): Promise<boolean> {
+  /** Into the room of `row`. `anySeat`: into the planet's own public world, whichever of its rooms the server has a seat in, so a full first room is no closed door. */
+  private async enterPublicInstance(row: Pick<PublicRoomRow, 'room' | 'recipeId' | 'slot' | 'joinable'>, anySeat = false): Promise<boolean> {
     const selected = this.selectedBiome
     if (selected?.recipe !== row.recipeId || !this.biomeBanner?.open || !this.publicDirectoryVisible() || this.biomeEntryPending) return false
     const address = publicRoomAddress(row.room)
@@ -3805,9 +3834,12 @@ export class Shell implements System {
     }
     const { recipeId } = row
     if (this.deferEntry?.(() => {
-      if (this.selectedBiome === selected) void this.enterPublicInstance(row)
+      if (this.selectedBiome === selected) void this.enterPublicInstance(row, anySeat)
     })) return true
-    if (this.started && this.sessionNet()?.actualRoomName === row.room) {
+    const net = this.started ? this.sessionNet() : undefined, here = net?.actualRoomName
+    const inOwn = anySeat && currentPlanet().id === recipeId &&
+      (net?.room === row.room || !!here && !createdPublicRoom(here) && exactPublicBase(publicRoomAddress(here) ?? '') === row.room)
+    if (here === row.room || inOwn) {
       this.biomeBanner.close(false); this.closeMenu(); return true
     }
     let preset = { seed: canonicalSeed(recipeId), nameSeed: canonicalNameSeed(recipeId) }
@@ -3830,7 +3862,7 @@ export class Shell implements System {
     if (this.started) {
       this.biomeBanner.close(false)
       void this.enterWithoutFlight(() => {
-        if (!this.onSwitchPublicWorld?.(recipeId, timeOfDay, address, created ? preset : undefined)) {
+        if (!this.onSwitchPublicWorld?.(recipeId, timeOfDay, anySeat ? undefined : address, created ? preset : undefined)) {
           this.say('This session cannot switch public planets.'); return false
         }
         this.galaxy?.setSurfaceWorld(recipeId)
@@ -3839,7 +3871,7 @@ export class Shell implements System {
       return true
     }
     this.biomeBanner.close(false)
-    this.roomInput.value = address
+    this.roomInput.value = anySeat ? row.room : address
     applyPlanet(recipeId, preset.seed, { nameSeed: preset.nameSeed, timeOfDay, source: 'preset' })
     this.play(false, false, timeOfDay, recipeId)
     return true
@@ -3907,6 +3939,22 @@ export class Shell implements System {
       id: world.id, recipe: world.recipe ?? world.id, name: planetLabelText(world).name, opener,
       enter: () => { this.tapWorld(world.id) },
     })
+  }
+
+  /** What a visitor's link says about a planet, for its card (`?meet=`, world/linkStart.ts). Set by main.ts; absent, nothing is said. */
+  linkGuest?: (recipe: RecipeId) => string | undefined
+  /** The planet of such a link: its card opens by itself, once, when the lobby stands complete. Never over anything the visitor has opened. */
+  linkCard?: RecipeId
+  /** Asked by `lobbyUpdate`, the only tick a lobby over an unentered world has, and by `update` in a lobby without the galaxy. */
+  private openLinkCard(): void {
+    const recipe = this.linkCard
+    if (!recipe) return
+    if (this.started || this.selectedBiome || this.planetCardEntry || this.lobbySettings.isOpen || this.inviteOpen || this.creationOpen ||
+      this.lobbySpotlight.open || this.twinChooser?.open || this.lobbySheets.some(sheet => sheet.isOpen)) { this.linkCard = undefined; return }
+    if (!this.publicDirectoryVisible() || this.galaxy && !this.galaxy.awaitsChoice) return
+    this.linkCard = undefined
+    const world = this.galaxyWorlds.find(world => world.id === recipe)
+    if (world) this.activateGalaxyWorld(world, undefined, true)
   }
 
   private trackBiomeSelection(): void {
@@ -4307,6 +4355,12 @@ export class Shell implements System {
       // The drawn logo's height, from the box its last frame projected (Distance included); none while hidden.
       markHeight: () => this.galaxy?.markShown ? this.galaxy.wordmarkScreenBox()?.height : undefined,
       name: row => this.publicPlanetName(row),
+      guest: recipe => this.linkGuest?.(recipe),
+      meetName: (recipe, rows) => {
+        const base = publicRoomFor(recipe), slot = linkedPublicSlot(base, rows)
+        return this.publicPlanetName({ room: publicRoomId(base, slot), recipeId: recipe, slot, joinable: true, players: 0, active: 0, held: 0, capacity: 0 })
+      },
+      meet: recipe => { if (!this.openingPublicWorld) void this.enterPublicInstance({ room: publicRoomFor(recipe), recipeId: recipe, slot: 1, joinable: true }, true) },
       enter: row => { if (!this.openingPublicWorld) void this.enterPublicInstance(row) },
       newWorld: recipe => {
         const selected = this.selectedBiome
@@ -4377,7 +4431,8 @@ export class Shell implements System {
       const enter = document.createElement('button')
       enter.type = 'button'
       enter.className = 'galaxy-linked-entry'
-      enter.textContent = `Enter ${currentPlanet().label}`
+      // Name the world the player will be in, with its region for a merged world (#1093).
+      enter.textContent = `Enter ${BIOME_CHOICE_NAMES[RECIPE_IDS.indexOf(current as RecipeId)] ?? currentPlanet().label}`
       enter.addEventListener('click', () => this.play(), { signal: this.abort.signal })
       nav.append(enter)
       nav.hidden = false
@@ -5330,6 +5385,8 @@ export class Shell implements System {
   private readonly jetIntro = new FirstUse()
   /** What floats a sunk vehicle out (PlayHints.sunk); set every frame by the bridge. */
   private sunk: 'zorb' | 'wings' | null = null
+  /** Driven and going nowhere (PlayHints.wedged); set every frame by the bridge. */
+  private wedged = false
   /** Until when the lift-off prompt shows (performance.now ms); 0 when not. */
   private liftOffUntil = 0
   /** The vehicle being driven, for the accessory controls; set every frame by the bridge. */
@@ -5626,17 +5683,21 @@ export class Shell implements System {
   }
   /** What floats a sunk vehicle out, or null: PlayHints.sunk, every frame. */
   setSunk(sunk: 'zorb' | 'wings' | null): void { this.sunk = sunk }
+  /** Driven and going nowhere: PlayHints.wedged, every frame. */
+  setWedged(wedged: boolean): void { this.wedged = wedged }
+  /** The Grapple cord is on something, so holding still under power is towing. */
+  get towing(): boolean { return this.helpStateCache.grappleAttached }
   /**
    * Every frame: the contextual help's rows for what is driven and what is happening, placed
    * under the column (desktop, cursor free) or under the gear drum (cursor captured, and touch).
    */
   private readonly helpStateCache: {
     init: boolean; kind: string | null; touch: boolean; locked: boolean; zorbed: boolean; flight: boolean;
-    nearPad: boolean; grappleAttached: boolean; tipsDisabled: boolean; canFlip: boolean; sunk: 'zorb' | 'wings' | null; liftOff: boolean; toFly: boolean; jetIntro: boolean
+    nearPad: boolean; grappleAttached: boolean; tipsDisabled: boolean; canFlip: boolean; sunk: 'zorb' | 'wings' | null; wedged: boolean; liftOff: boolean; toFly: boolean; jetIntro: boolean
     subMode: 'dive' | 'sub' | null
   } = {
     init: false, kind: null, touch: false, locked: false, zorbed: false, flight: false,
-    nearPad: false, grappleAttached: false, tipsDisabled: false, canFlip: false, sunk: null, liftOff: false, toFly: false, jetIntro: false,
+    nearPad: false, grappleAttached: false, tipsDisabled: false, canFlip: false, sunk: null, wedged: false, liftOff: false, toFly: false, jetIntro: false,
     subMode: null,
   }
   private learnedCount = 0
@@ -5670,6 +5731,7 @@ export class Shell implements System {
     } else this.pilotingHints.suspend()
     const performed = this.pilotingHints.performed
     const sunk = subMode === 'sub' ? null : this.sunk
+    const wedged = this.wedged
     const liftOff = this.liftOffUntil > 0
     const toFly = this.telemetry.speed < 8 && this.telemetry.altitude < 12
     const jetIntro = jetTouch && this.jetIntro.pending(dt, !this.inspector.open)
@@ -5677,11 +5739,11 @@ export class Shell implements System {
     if (
       !c.init || this.learnedCount !== performed.size || c.kind !== kind || c.touch !== touch || c.locked !== locked || c.zorbed !== zorbed ||
       c.flight !== flight || c.nearPad !== nearPad || c.grappleAttached !== grappleAttached || c.tipsDisabled !== tipsDisabled || c.canFlip !== canFlip ||
-      c.sunk !== sunk || c.liftOff !== liftOff || c.toFly !== toFly || c.jetIntro !== jetIntro || c.subMode !== subMode
+      c.sunk !== sunk || c.wedged !== wedged || c.liftOff !== liftOff || c.toFly !== toFly || c.jetIntro !== jetIntro || c.subMode !== subMode
     ) {
       c.init = true; c.kind = kind; c.touch = touch; c.locked = locked; c.zorbed = zorbed
       c.flight = flight; c.nearPad = nearPad; c.grappleAttached = grappleAttached; c.tipsDisabled = tipsDisabled; c.canFlip = canFlip
-      c.sunk = sunk; c.liftOff = liftOff; c.toFly = toFly; c.jetIntro = jetIntro
+      c.sunk = sunk; c.wedged = wedged; c.liftOff = liftOff; c.toFly = toFly; c.jetIntro = jetIntro
       c.subMode = subMode
       this.learnedCount = performed.size
       this.cachedHelpEntries = helpEntries({ ...c, performed })
@@ -5993,12 +6055,14 @@ export class Shell implements System {
   lobbyUpdate(): void {
     if (this.biomeBanner?.open && !this.publicDirectoryVisible()) this.biomeBanner.close(false)
     if (!this.menuVisible) return
+    if (this.linkCard) this.openLinkCard()
     this.lobbySettings.update()
     this.mobileNudge.sync()
   }
 
   update(dt = 0): void {
     if (this.biomeBanner?.open && !this.publicDirectoryVisible()) this.biomeBanner.close(false)
+    if (this.linkCard) this.openLinkCard()
     if (this.twins) { this.syncTwinLobby(); this.updateTwinController() }
     if (this.tintTransition.update(dt)) {
       this.onTint?.(this.tintTransition.current.body, this.tintTransition.current.accent, false, this.trimColor)
@@ -6356,7 +6420,7 @@ export function attachGameShell(game: Game, player: Vehicle, terrain: Terrain, s
   const audioMotion = { speed: 0, throttle: 0, airborne: false }
   const hintInput = {
     kind: activePlayer.kind, touch: false, altitude: 0, speed: 0, steer: 0, pitch: 0, throttle: 0,
-    hoverMode: true, canLiftOut: false, zorbed: false, zorbAvailable: true,
+    hoverMode: true, canLiftOut: false, zorbed: false, zorbAvailable: true, x: 0, z: 0, drives: false,
   }
   const tipInput: Omit<TipInput, 'touch' | 'tagAllowed'> = {
     kind: activePlayer.kind, x: 0, y: 0, z: 0, brakes: false, special: false, fire: false, zorbed: false,
@@ -6391,10 +6455,13 @@ export function attachGameShell(game: Game, player: Vehicle, terrain: Terrain, s
       hintInput.speed = speed; hintInput.steer = input.x; hintInput.pitch = input.y; hintInput.throttle = input.z
       hintInput.hoverMode = !input.special; hintInput.canLiftOut = activePlayer.canLiftOut
       hintInput.zorbed = activePlayer.zorbed; hintInput.zorbAvailable = zorbSpeed.value > 0
+      hintInput.x = p.x; hintInput.z = p.z
+      hintInput.drives = !input.brakes && !shell.towing && !activePlayer.object.userData.autopilot && !activePlayer.body.isKinematic()
       hint = hints.update(dt, hintInput)
     }
     if (hint) shell.showHint(hint)
     shell.setSunk(hints.sunk)
+    shell.setWedged(hints.wedged)
     shell.cueZorb(hints.zorbCue)
     tipInput.kind = activePlayer.kind; tipInput.x = input.x; tipInput.y = input.y; tipInput.z = input.z
     tipInput.brakes = input.brakes; tipInput.special = input.special; tipInput.fire = input.fire; tipInput.zorbed = activePlayer.zorbed

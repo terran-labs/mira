@@ -1,3 +1,4 @@
+import { CatmullRomCurve3 } from 'three/webgpu'
 import { ash, bark, type Camp, cord, cos, fleece, path, PI, sin, V } from './surface'
 
 export type VisitorGlyph = (meaning: 'visitor', seed: number) => readonly (readonly (readonly [number, number])[])[]
@@ -21,7 +22,11 @@ export function visitorSign(c: Camp, lines: ReturnType<VisitorGlyph>) {
   c.rod(path(c.steps(3, 6, 8, 12), t => sign(t, 0)), .024, ash)
   for (const [i, line] of lines.entries()) {
     if (line.length < 2) continue
-    c.rod(line.map(([x, y]) => sign(x, .064 + .88 * y, .018)), i < 2 ? .043 : .026, bark)
+    const stitches = line.map(([x, y]) => sign(x, .064 + .88 * y, .018))
+    // Pass through the shared sun points. Leave the horizon and track straight.
+    const arc = i === 0 && c.detail && stitches.length > 2
+    c.rod(arc ? new CatmullRomCurve3(stitches).getPoints((stitches.length - 1) * 3) : stitches,
+      i < 2 ? .043 : .026, bark)
   }
   if (c.detail === 2) for (let i = 0; i <= 12; i++) {
     const p = sign(i / 12, 0)

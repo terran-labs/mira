@@ -77,16 +77,41 @@ export function restOf(node: THREE.Object3D, root: THREE.Object3D): THREE.Matrix
   return rest
 }
 
+// Asked for every point of every skin and every hair (#1113), so the four largest are kept in place, without lists.
+const largest = [0, 0, 0, 0], holder: (THREE.Object3D | undefined)[] = [undefined, undefined, undefined, undefined]
+let held = 0
+
+/** Keep a share if it is among the four largest so far. Of two equal ones the first stays ahead. Returns its place, or 4. */
+function keep(share: number): number {
+  let k = held
+  while (k > 0 && share > largest[k - 1]) k--
+  if (k === 4) return 4
+  if (held < 4) held++
+  for (let j = held - 1; j > k; j--) largest[j] = largest[j - 1]
+  largest[k] = share
+  return k
+}
+
+function hold(share: number, bone: THREE.Object3D): void {
+  const k = keep(share)
+  if (k === 4) return
+  for (let j = held - 1; j > k; j--) holder[j] = holder[j - 1]
+  holder[k] = bone
+}
+
 /** The four largest shares, made to add up to one: slots into `bones`, then weights. */
 export function grip(shares: Shares, bones: readonly THREE.Object3D[], slots: number[], weights: number[]): void {
-  const most = [...shares].sort((a, b) => b[1] - a[1]).slice(0, 4)
+  held = 0
+  shares.forEach(hold)
   let sum = 0
-  for (const [, share] of most) sum += share
+  for (let k = 0; k < held; k++) sum += largest[k]
   for (let k = 0; k < 4; k++) {
-    slots.push(k < most.length ? bones.indexOf(most[k][0]) : 0)
-    weights.push(k < most.length ? most[k][1] / sum : 0)
+    slots.push(k < held ? bones.indexOf(holder[k]!) : 0)
+    weights.push(k < held ? largest[k] / sum : 0)
   }
 }
+
+const mixedSlot = new Array<number>(12).fill(0), mixedShare = new Array<number>(12).fill(0), slotOf = [0, 0, 0, 0]
 
 /**
  * Give vertices `start` to `start + count` the skin's own hold at a point inside one of its triangles, so a
@@ -94,17 +119,27 @@ export function grip(shares: Shares, bones: readonly THREE.Object3D[], slots: nu
  */
 export function growFrom(slots: THREE.BufferAttribute, weights: THREE.BufferAttribute, corners: readonly number[],
   by: readonly number[], start: number, count: number): void {
-  const mixed = new Map<number, number>()
+  const slot = slots.array, weight = weights.array
+  let bones = 0
   for (let c = 0; c < 3; c++) for (let k = 0; k < 4; k++) {
-    const share = weights.getComponent(corners[c], k) * by[c]
-    if (share) mixed.set(slots.getComponent(corners[c], k), (mixed.get(slots.getComponent(corners[c], k)) ?? 0) + share)
+    const at = corners[c] * 4 + k, share = weight[at] * by[c]
+    if (!share) continue
+    let b = 0
+    while (b < bones && mixedSlot[b] !== slot[at]) b++
+    if (b === bones) { mixedSlot[bones] = slot[at]; mixedShare[bones++] = share } else mixedShare[b] += share
   }
-  const most = [...mixed].sort((a, b) => b[1] - a[1]).slice(0, 4)
+  held = 0
+  for (let b = 0; b < bones; b++) {
+    const k = keep(mixedShare[b])
+    if (k === 4) continue
+    for (let j = held - 1; j > k; j--) slotOf[j] = slotOf[j - 1]
+    slotOf[k] = mixedSlot[b]
+  }
   let sum = 0
-  for (const [, share] of most) sum += share
+  for (let k = 0; k < held; k++) sum += largest[k]
   for (let i = start; i < start + count; i++) for (let k = 0; k < 4; k++) {
-    slots.setComponent(i, k, k < most.length ? most[k][0] : 0)
-    weights.setComponent(i, k, k < most.length ? most[k][1] / sum : 0)
+    slot[i * 4 + k] = k < held ? slotOf[k] : 0
+    weight[i * 4 + k] = k < held ? largest[k] / sum : 0
   }
 }
 

@@ -33,6 +33,11 @@ interface LoftOptions {
   rings?: number
   /** Sides at the near level only, where a large round part shows its outline; the other levels keep `rings`. */
   nearRings?: number
+  /**
+   * Sides at the far level only, for a head that still shows its outline there. They stand half a side round, so that it has
+   * a forehead and a chin where the plain far section comes to an edge.
+   */
+  farRings?: number
   steps?: number
   coat?: number
   grain?: number
@@ -267,13 +272,14 @@ export class Sculpt {
     this.b = this.builds[0]
   }
 
-  private loftAt(level: number, points: number[][], paint: THREE.ColorRepresentation | Paint, { rings = 12, nearRings = rings, steps = 2, coat: fur = 0, grain = 1, axis, direction = -1, near = false, shag = 0, shagDensity = 300, shagWidth = 1, sockets, fixedUp }: LoftOptions, from?: Socket) {
+  private loftAt(level: number, points: number[][], paint: THREE.ColorRepresentation | Paint, { rings = 12, nearRings = rings, farRings, steps = 2, coat: fur = 0, grain = 1, axis, direction = -1, near = false, shag = 0, shagDensity = 300, shagWidth = 1, sockets, fixedUp }: LoftOptions, from?: Socket) {
     const mid = level === 1, far = level === 2
     this.b = this.builds[level]
     // From a distance whiskers, lashes and toes are below a pixel: leave them out.
     const widest = Math.max(...points.map(p => Math.max(p[3], p[4] ?? p[3])))
     if ((far && (near || widest < .011)) || (mid && (near === 'only' || widest < .0035))) return
-    const count = far ? Math.max(4, Math.round(rings * .34)) : mid ? Math.max(5, Math.round(rings * .6))
+    const turn = far && farRings ? .5 : 0
+    const count = far ? farRings ?? Math.max(4, Math.round(rings * .34)) : mid ? Math.max(5, Math.round(rings * .6))
       : this.mobile ? Math.max(5, Math.round(nearRings * .7)) : nearRings
     const subdivisions = far ? 1 : mid ? Math.max(1, Math.floor(steps * .5)) : this.mobile ? Math.max(1, Math.floor(steps * .68)) : steps
     const coat = level ? 0 : fur
@@ -316,7 +322,7 @@ export class Sculpt {
       const along = i * invRows
       const u = travel * grain * 3
       for (let k = 0; k <= count; k++) {
-        const angle = tau * k * invCount
+        const angle = tau * (k + turn) * invCount
         const top = Math.cos(angle), flank = Math.sin(angle)
         sPt.copy(center).addScaledVector(sUp, rh * top).addScaledVector(sSide, rw * flank)
         const shade = shadeAt(sPt, top, flank, along)
@@ -557,16 +563,27 @@ export class Sculpt {
 
 /** Leave out the points that no face uses: the skin a socket took away. Bones would move them in every frame, and nobody sees them. */
 function trim(geometry: THREE.BufferGeometry) {
-  const index = geometry.index!, count = geometry.attributes.position.count, to = new Int32Array(count).fill(-1)
+  const faces = geometry.index!.array, count = geometry.attributes.position.count, to = new Int32Array(count).fill(-1)
   let kept = 0
-  for (let i = 0; i < index.count; i++) to[index.getX(i)] = 0
+  for (let i = 0; i < faces.length; i++) to[faces[i]] = 0
   for (let i = 0; i < count; i++) if (!to[i]) to[i] = kept++
   if (kept === count) return geometry
+  // The points left out lie together, so what stays moves in a few long runs.
+  const runs: number[] = []
+  for (let i = 0; i < count; i++) if (to[i] >= 0) {
+    const first = i
+    while (i < count && to[i] >= 0) i++
+    runs.push(first, i)
+  }
   for (const [name, { array, itemSize }] of Object.entries(geometry.attributes)) {
-    for (let i = 0; i < count; i++) if (to[i] >= 0) for (let k = 0; k < itemSize; k++) array[to[i] * itemSize + k] = array[i * itemSize + k]
+    let end = 0
+    for (let r = 0; r < runs.length; r += 2) {
+      array.copyWithin(end * itemSize, runs[r] * itemSize, runs[r + 1] * itemSize)
+      end += runs[r + 1] - runs[r]
+    }
     geometry.setAttribute(name, new THREE.BufferAttribute(array.slice(0, kept * itemSize), itemSize))
   }
-  for (let i = 0; i < index.count; i++) index.setX(i, to[index.getX(i)])
+  for (let i = 0; i < faces.length; i++) faces[i] = to[faces[i]]
   return geometry
 }
 

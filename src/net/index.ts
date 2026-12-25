@@ -347,6 +347,8 @@ const SHOVE_REACH = 15
 const RAM_REPEAT = 0.5
 /** Heartbeat interval for a hidden tab, ms. Browsers allow about one timer a second there. */
 const HEARTBEAT_MS = 1000
+/** How long a new arrival waits to hear where the others stand, and the most one frame can count towards it (padWaitOver). */
+const PAD_WAIT_MS = 250, PAD_WAIT_STEP_MS = 50
 /** A gap this long since our last frame means our main thread, not the network, was slow. */
 const LOCAL_STALL_MS = 250
 
@@ -526,7 +528,9 @@ export class NetClient implements System {
     expected: Set<number>
     seen: Set<number>
     occupants: MaterializationOccupant[]
-    deadline: number
+    /** Milliseconds waited so far, and when that was last counted (padWaitOver). */
+    waited: number
+    counted: number
   } | null = null
   /**
    * World settings changed here while the connection was down, newest value each: the socket
@@ -1556,7 +1560,7 @@ export class NetClient implements System {
       this.placeArrivalAfterWelcome()
     }
     if (this.pendingPadStack) {
-      if (performance.now() >= this.pendingPadStack.deadline) {
+      if (this.padWaitOver()) {
         this.finishPadStack()
       } else {
         this.ctx.player.body.setLinvel({ x: 0, y: 0, z: 0 }, true)
@@ -1575,7 +1579,7 @@ export class NetClient implements System {
   }
 
   update(dt: number): void {
-    if (this.pendingPadStack && performance.now() >= this.pendingPadStack.deadline) this.finishPadStack()
+    if (this.pendingPadStack && this.padWaitOver()) this.finishPadStack()
     this.arrivals?.update()
     this.raceBridge.update()
     // Exit world opens the lobby over a still running game: let go of everything on the way out.
@@ -2886,7 +2890,8 @@ export class NetClient implements System {
   private sendHeartbeat(): void {
     if (!this.connected || this.arrivalSpawnNeeded) return
     if (this.pendingPadStack) {
-      if (performance.now() < this.pendingPadStack.deadline) return
+      // A hidden page draws no frames, so nothing blocks it: one heartbeat, a second apart, is the whole wait.
+      if (performance.now() - this.pendingPadStack.counted < PAD_WAIT_MS) return
       this.finishPadStack()
       return
     }
@@ -2959,8 +2964,9 @@ export class NetClient implements System {
     const pad = this.askedStart() ?? this.ctx.terrain.materializationPoint?.() ?? this.ctx.terrain.spawnPoint(0)
     const occupants: MaterializationOccupant[] = []
     for (const [id, r] of this.remotes) {
-      if (!this.shown(id)) continue
-      const p = r.vehicle.body.translation()
+      // Someone we do not draw yet stands there all the same. Left out, a newcomer landed on top of them (#1197).
+      const heard = this.shown(id) ? undefined : r.buffer.newest?.p
+      const p = heard ? { x: heard[0], y: heard[1], z: heard[2] } : r.vehicle.body.translation()
       if (!Number.isFinite(p.x) || !Number.isFinite(p.y) || !Number.isFinite(p.z)) continue
       occupants.push({ x: p.x, y: p.y, z: p.z, human: !isBotId(id) })
     }
@@ -2982,9 +2988,22 @@ export class NetClient implements System {
         expected,
         seen: new Set(),
         occupants,
-        deadline: performance.now() + 250,
+        waited: 0,
+        counted: performance.now(),
       }
     } else this.ctx.audio?.play('materialize', placed)
+  }
+
+  /**
+   * Whether an arrival has waited long enough to hear where the others stand. A new page is often blocked for longer than the
+   * whole wait while it makes the world, with their news queued behind it. That time counts for little: by the clock alone the
+   * wait was over before the first of it was read, and the newcomer landed on the player already there (#1197).
+   */
+  private padWaitOver(): boolean {
+    const p = this.pendingPadStack!, now = performance.now()
+    p.waited += Math.min(now - p.counted, PAD_WAIT_STEP_MS)
+    p.counted = now
+    return p.waited >= PAD_WAIT_MS
   }
 
   private finishPadStack(): void {
@@ -3035,7 +3054,7 @@ export class NetClient implements System {
           this.pendingPadStack.occupants.push({ x: s.p[0], y: s.p[1], z: s.p[2], human: !s.bot })
         }
       }
-      if (this.pendingPadStack.seen.size >= this.pendingPadStack.expected.size || performance.now() >= this.pendingPadStack.deadline) {
+      if (this.pendingPadStack.seen.size >= this.pendingPadStack.expected.size || this.padWaitOver()) {
         this.finishPadStack()
       }
     }
@@ -3637,7 +3656,7 @@ export class NetClient implements System {
 
   private onDisconnect(retrying = true): void {
     this.leaveVoiceRoom()
-    this.chat?.clearPendingEcho()
+    if (retrying) this.chat?.connectionLost(); else this.chat?.clearPendingEcho()
     this.pendingPadStack = null
     if (this.welcomed && retrying) this.sessionDrops++
     this.hostThroughDrop = retrying && this.wasHost
