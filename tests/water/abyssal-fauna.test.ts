@@ -220,9 +220,11 @@ it('surveys the whole world for Search without changing what is drawn, and forge
   expect([field.jellyCount, field.mantaCount]).toEqual(drawn)
   const count = (share: number) => { const n = { manta: 0, jelly: 0 }; field.visitHomes(share, (kind, x, y, z) => { expect(Number.isFinite(x + y + z)).toBe(true); n[kind]++ }); return n }
   // One jellyfish stands for its swarm, so there are at most as many finds as animals.
-  const all = everyCell(deep)
-  expect(count(2).manta).toBe(all.mantas.length)
-  expect(count(2).jelly).toBeGreaterThan(0); expect(count(2).jelly).toBeLessThanOrEqual(all.jellies.length)
+  let mantas = 0, jellies = 0
+  for (let j = 0; j < SIZE / CELL; j++) for (let i = 0; i < SIZE / CELL; i++) { const c = field.cellAt(i, j); mantas += c.mantas.length; jellies += c.jellies.length }
+  expect(mantas).toBeGreaterThan(0)
+  expect(count(2).manta, 'found where they are drawn').toBe(mantas)
+  expect(count(2).jelly).toBeGreaterThan(0); expect(count(2).jelly).toBeLessThanOrEqual(jellies)
   expect(count(0)).toEqual({ manta: 0, jelly: 0 })
   field.clear()
   expect(count(2)).toEqual({ manta: 0, jelly: 0 })

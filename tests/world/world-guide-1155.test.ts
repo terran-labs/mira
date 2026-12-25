@@ -3,7 +3,7 @@
  * to the wrong place, told of something meant to stay hidden, or stuck with a marker.
  */
 import { describe, expect, it } from 'vitest'
-import { wrapDistance } from '../../shared/wrap'
+import { wrapCoord, wrapDistance } from '../../shared/wrap'
 import { geographyOf, type GeographyPlace } from '../../src/world/guide/geography'
 import { LOST_AFTER, Waypoint, followFind, type CreatureTracker } from '../../src/world/guide/waypoint'
 import {
@@ -75,7 +75,7 @@ describe('what Search finds', () => {
     expect(['surface', 'way out', 'exit'].map(asksWayOut)).toEqual([true, true, true]); expect(['whale', 'cave', 'w'].map(asksWayOut)).toEqual([false, false, false])
     expect(wayOut(flat({ isInsideEnclosureAt: () => true }), [mouth], { x: -1000, y: 0, z: 0 })).toMatchObject({ x: 1000, y: 12, group: 'exit' })
     // At sea against the seam: the nearest shore is on the other side of it.
-    const sea = flat({ heightAt: x => x < -960 && x > -1024 ? 8 : -20, liquidLevelAt: () => 0 })
+    const sea = flat({ heightAt: x => wrapCoord(x, SIZE) < -960 ? 8 : -20, liquidLevelAt: () => 0 })
     const shore = wayOut(sea, [], { x: 1000, y: 0, z: 0 })!
     expect(shore.name).toBe('Nearest shore')
     expect(shore.x).toBeLessThan(-960); expect(shore.x).toBeGreaterThanOrEqual(-SIZE / 2)
