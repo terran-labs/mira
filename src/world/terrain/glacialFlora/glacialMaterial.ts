@@ -48,15 +48,6 @@ export const glacialGroundBlend = defineParam<number>({
   id: 'flora.glacialGroundBlend', label: 'Glacial bark takes the colour of its ground', group: 'Graphics', scope: 'client',
   default: 0.85, min: 0, max: 1, step: 0.05,
 })
-/**
- * How far needles, icicles and petals come up to what their ground shows at night. The bark does all
- * the way (barkGround.ts, `fillBarkToGround`); without it a crown is a black shape on the night sky.
- * Nothing is added by day, or where a needle shows as much already.
- */
-export const glacialNeedleFill = defineParam<number>({
-  id: 'flora.glacialNeedleFill', label: "Glacial needles come up to their ground's light at night", group: 'Graphics', scope: 'client',
-  default: 1, min: 0, max: 2, step: 0.05,
-})
 /** How far the body's colour is drawn to the ice's own pale frost at night. */
 export const glacialBodyTone = defineParam<number>({
   id: 'flora.glacialBodyTone', label: 'Glacial plant body drawn to the ice tone at night', group: 'Graphics', scope: 'client',
@@ -86,6 +77,8 @@ const NEEDLE_FROST: [number, number, number] = [0.38, 0.8, 0.92]
 /** A trunk's far side is lit at night (barkGround.ts) only beside it: gone between these distances, where a stand reads as one dark shape with small lights in it. */
 const BARK_SHADE_NEAR = 15
 const BARK_SHADE_FAR = 35
+/** What needles, icicles and petals take of the light a trunk's far side is given there: a form on the night sky, and still darker than the trunk. At a quarter they are flat. */
+const CROWN_SHADE = 0.12
 /** How much rougher a needle is at full night. Smooth ice mirrored the low moon in hard white flashes that bloomed; now it catches it softly. */
 const NEEDLE_NIGHT = 0.45
 /** A flower's or a bell's share of its ground's colour at the foot, gone this many metres up. */
@@ -264,7 +257,7 @@ function veins(s: Surface, far: N, own: N, seconds: N, dusk: N): N {
 /**
  * The plant's own colour and its light: a body lit only by the scene, and the two small lights.
  * `tune` is x the lights' brightness, y how far the body is drawn to the ice's tone at night, z
- * how far it takes its ground's colour, w how far its needles come up to their ground's light.
+ * how far it takes its ground's colour.
  */
 function plantLook(s: Surface, far: N, own: N, seconds: N, dusk: N, tune: N) {
   // By day the body is its pigment, as it shipped. That pigment is close to black, because the
@@ -324,8 +317,8 @@ function plantLook(s: Surface, far: N, own: N, seconds: N, dusk: N, tune: N) {
 export function createGlacialFloraMaterial(atlas: T.Texture) {
   const seconds = uniform(0),
     dusk = uniform(0)
-  /** x: the small lights' brightness. y: how far the body is drawn to the ice's tone at night. z: how far it takes its ground's colour. w: how far its needles come up to their ground's light. */
-  const tune = uniform(new T.Vector4(1, 1, 0.85, 1))
+  /** x: the small lights' brightness. y: how far the body is drawn to the ice's tone at night. z: how far it takes its ground's colour. */
+  const tune = uniform(new T.Vector3(1, 1, 0.85))
   const material = new T.MeshStandardNodeMaterial({ side: T.DoubleSide })
   material.userData.foliage = true
   const s = surface(atlas)
@@ -345,11 +338,11 @@ export function createGlacialFloraMaterial(atlas: T.Texture) {
   const look = plantLook(s, far, own, seconds, dusk, tune)
   material.colorNode = look.color
   material.emissiveNode = look.emissive
-  material.setupLightingModel = () => new NightBarkLighting(s.bark.mul(dusk).mul(close), mix(tune.w, float(1), s.bark), look.ribs)
+  material.setupLightingModel = () => new NightBarkLighting(mix(float(CROWN_SHADE), float(1), s.bark).mul(dusk).mul(close), s.bark, look.ribs)
   return { material, seconds, dusk, tune }
 }
 
 /** Set the material's light uniforms from the registry. Cheap enough to call every frame. */
 export function applyGlacialLight(skin: Pick<ReturnType<typeof createGlacialFloraMaterial>, 'tune'>): void {
-  skin.tune.value.set(glacialLightGain.value, glacialBodyTone.value, glacialGroundBlend.value, glacialNeedleFill.value)
+  skin.tune.value.set(glacialLightGain.value, glacialBodyTone.value, glacialGroundBlend.value)
 }
