@@ -189,7 +189,9 @@ export function greatBlueHeron(ctx: Coat,root: Group): HeronModel {
       }
       settle(body,legs)
       for (const {arm,coverts,elbow,hand,s} of wings) {
-        const brace = s>0 ? dip : 0
+        // The right wing catches the dip first. The left joins it and
+        // folds back a little sooner as the rider finds its balance.
+        const brace = s>0 ? smooth(dip,0,.86) : smooth(dip,.14,1)
         const spread = open+.47*brace, fold = 1-spread
         const beat = MathUtils.clamp(p.flap,-1,1)*open+.39*brace
         const flex = unit(p.flex)*spread

@@ -69,11 +69,13 @@ export const buildCapybara: MireBuilder<CapybaraModel> = (ctx, scale = 1) => {
   const coat = mix(straw,umber,.22*ctx.random())
   const hair = new Sculpt(ctx,root,'Russet guard coat',false,pelt)
   hair.loft([
-    [-.549,-.071,0,.036,.049],[-.53,-.04,0,.106,.131],[-.472,.002,0,.205,.201],
-    [-.384,.038,0,.254,.228],[-.288,.027,0,.265,.243],[-.202,.008,0,.251,.245],
+    [-.549,-.071,0,.036,.049],[-.53,-.036,0,.11,.131],[-.472,.007,0,.21,.201],
+    [-.428,.027,0,.239,.217],[-.384,.037,0,.254,.228],[-.336,.038,0,.262,.237],
+    [-.288,.027,0,.265,.243],[-.202,.008,0,.251,.245],
     [-.105,.004,0,.245,.243],[.005,.003,0,.238,.238],[.113,.009,0,.226,.219],
     [.217,.024,0,.215,.204],[.297,.056,0,.194,.181],[.359,.085,0,.178,.162],
-    [.421,.111,0,.17,.161],[.493,.12,0,.164,.158],[.553,.112,0,.152,.15],
+    [.421,.111,0,.17,.161],[.458,.118,0,.17,.16],[.493,.121,0,.165,.158],
+    [.524,.118,0,.161,.155],[.553,.113,0,.156,.15],
     [.617,.103,0,.143,.132],[.66,.104,0,.13,.114],[.681,.106,0,.109,.092],[.689,.107,0,.076,.067],
   ],(p,h,f) => {
     // Flatten the end and sides of the muzzle. Leave the cheek full behind it.
@@ -106,20 +108,21 @@ export const buildCapybara: MireBuilder<CapybaraModel> = (ctx, scale = 1) => {
       return mix(coat,coffee,.16+.69*smooth(t,.33,.93))
     },{rings:9,nearRings:12,steps:2,fixedUp:[1,0,0],grain:2})
     hair.over(fixed(root,foot))
-    // Spread a continuous tawny web behind the darker ends of the toes.
+    // Use the samples saved on the web and short toes for the longer
+    // curves of the rump and crown. Keep every toe and its contact point.
     const digits = fore ? 4 : 3
     hair.loft([[pad.x+.017,-.389,z,.009,.037],[pad.x+.062,-.399,z,.008,.013*digits],
-      [pad.x+.082,-.403,z,.004,.012*digits]],umber,{rings:8,steps:1,near:true})
+      [pad.x+.082,-.403,z,.004,.012*digits]],umber,{rings:6,steps:1,near:true})
     for (let i=0;i<digits;i++) {
       const j=i-(digits-1)*.5, end=pad.x+.11-.011*Math.abs(j)
       hair.loft([[pad.x+.031,-.39,z+.015*j,.016,.019],[end-.022,-.397,z+.023*j,.014,.013],
         [end,-.406,z+.027*j,.005,.008]],(_p,h,f,t)=>mix(umber,dark,.36+.64*t),
-      {rings:6,steps:2,near:true,fixedUp:[0,1,0]})
+      {rings:6,steps:1,near:true,fixedUp:[0,1,0]})
     }
   }
   hair.finish(false,groom({...ctx,random:bristles},{
-    hairs:[2850,514,135,0],length:.031,root:1.02,tip:1.21,
-    thick(p) { return smooth(p.y,-.37,-.289)*(1-smooth(p.x,.355,.61))*(1+1.8*smooth(-p.y,.096,.265)) },
+    hairs:[2810,396,135,0],length:.031,root:1.02,tip:1.21,
+    thick(p) { return smooth(p.y,-.37,-.289)*(1-smooth(p.x,.355,.61))*(1+(ctx.mobile ? .75 : 1.65)*smooth(-p.y,.096,.265)) },
     lie(p,n,random,along,hair) {
       const side = Math.tanh(20*p.z)
       const crest = smooth(p.y,.084,.23)
