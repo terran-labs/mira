@@ -8,7 +8,7 @@ import { designedArrival, materializationPointOf } from '../../terrain/spawn'
 import { plantedTropicFlora } from '../../terrain/tropicFlora/tropicLayout'
 import { plantClearance } from '../plantClearance'
 import type { WorldFaunaContext } from '../worldFauna'
-import { flockSweep } from './flight'
+import { flockHeights, flockSweep } from './flight'
 
 export interface SandSeat {
   x: number
@@ -26,7 +26,7 @@ export interface Shore {
   park: { x: number; z: number }
   perch: SandSeat
   lagoon: { x: number; z: number }
-  /** The middle of the flock over the beach. `y` is the ground or the water it flies over. */
+  /** The middle of the flock over the beach. `y` is the ground or the water it flies over, or higher where trees stand. */
   sky: { x: number; y: number; z: number }
   sea: number
 }
@@ -42,8 +42,17 @@ const bare = 1.8
 /** How far from the arrival bare sand is looked for before any dry, level ground will do, metres. */
 const strand = 140
 
-const around = new WeakMap<Shore, (x: number, z: number, r: number) => boolean>()
-/** Whether the air over a circle is free of trees, plants and buildings. Over a landing pad or a road it is, though nobody may nest there. */
+/** The top of the highest leaf of a tree of scale 1 over its foot, metres (terrain/tropicFlora/tropicSpecies.ts). */
+export const crownTop = { sunscroll: 15.5, 'cathedral-fig': 10.5 } as const
+/** How far its boughs reach. */
+const boughs = 7.7
+/** Over the ground, metres: up here only the trees still count. */
+const aloft = 13
+
+type Air = (x: number, z: number, r: number, y?: number) => boolean
+const around = new WeakMap<Shore, Air>()
+/** Whether the air over a circle is free of trees, plants and buildings, from the ground up or at the height `y`.
+ * Over a landing pad or a road it is, though nobody may nest there. */
 export const openAround = (shore: Shore) => around.get(shore)
 
 /** Search outwards from the landing area. All players use the settled sea and
@@ -71,14 +80,28 @@ export function* findShore(
     structures.register({ x, z, radius, clearance: 0, category: 'plant' })
     stands(x, z, radius, 'plant')
   }
-  for (const site of flora?.canopy ?? []) reserve(site.x, site.z, 7.7 * site.scale)
+  // The trees have a height of their own, for a tern may fly over them.
+  const canopy = flora?.canopy ?? [], crowns = new SceneryOccupancy(size)
+  for (const { x, z, scale } of canopy) for (const index of [structures, crowns]) {
+    index.register({ x, z, radius: boughs * scale, clearance: 0, category: 'plant' })
+  }
+  /** The top of the highest tree over a circle. */
+  function crown(x: number, z: number, r: number) {
+    let top = -Infinity
+    if (crowns.overlaps(x, z, r)) for (const s of canopy) {
+      if (wrapDistance(s.x, s.z, x, z, size) < r + boughs * s.scale) top = Math.max(top, s.y + crownTop[s.kind] * s.scale)
+    }
+    return top
+  }
   for (const site of flora?.lagoon ?? []) reserve(site.x, site.z, site.radius)
   for (const grove of fernSites(sampler)) for (const f of grove) reserve(f.x, f.z, 2.7 * f.scale)
   const plants = plantClearance(size, ctx.plants ?? [], 'reach')
   const open = (x: number, z: number, r: number) =>
     !structures.overlaps(x, z, r) && plants.circle(x, z, r) && (ctx.clear?.(x, z, r) ?? true)
-  const air = (x: number, z: number, r: number) =>
+  const clear = (x: number, z: number, r: number) =>
     !tall.overlaps(x, z, r) && plants.circle(x, z, r) && (ctx.clear?.(x, z, r) ?? true)
+  const air: Air = (x, z, r, y = -Infinity) =>
+    (y >= Math.max(sea, height(x, z)) + aloft || clear(x, z, r)) && crown(x, z, r) <= y
   yield
   const high = sea + WAVE_MAX_AMPLITUDE
   const height = (x: number, z: number) => sampler.heightAt(x, z)
@@ -156,7 +179,8 @@ export function* findShore(
     return pairs
   }
 
-  /** Where the flock weaves: low ground or water in the first view from the arrival, free of all that stands up. Over a yard, a pad or a road it may. */
+  /** Where the flock weaves: in the first view from the arrival, clear of all that stands up. Over a yard, a pad or a
+   * road it may, and over trees, as high as they ask. */
   function* airspace(lagoon: Shore['lagoon']) {
     const view = materializationPointOf(sampler).heading, from = height(start.x, start.z)
     let best: Shore['sky'] | undefined, least = Infinity
@@ -170,11 +194,16 @@ export function* findShore(
         top = Math.max(top, y)
         land += +(y >= sea)
       }
-      // Sea before sand, and never over a hill that would carry them out of sight.
-      const cost = Math.abs(off) + Math.abs(d - 36) / 9 + 2 * land / 9 + Math.max(0, top - from - 3)
-      if (cost >= least || !air(x, z, flockSweep + 1)) continue
+      // Straight ahead before aside, and sea before sand.
+      let cost = Math.abs(off) + Math.abs(d - 36) / 9 + 2 * land / 9
+      if (cost >= least || !clear(x, z, flockSweep + 1)) continue
+      // The lowest of them passes a metre and a half over the leaves. Not so high that a phone held upright loses
+      // the highest over its upper edge: about 31 degrees up from a camera 9 m behind the car.
+      const y = Math.max(top, from - 3, crown(x, z, flockSweep + 1) + 1.5 - flockHeights[0])
+      cost += Math.max(0, y - top) / 9 + Math.max(0, y + flockHeights[1] - from - .6 * (d + 9))
+      if (cost >= least) continue
       least = cost
-      best = { x: wrapCoord(x, size), y: Math.max(top, from - 3), z: wrapCoord(z, size) }
+      best = { x: wrapCoord(x, size), y, z: wrapCoord(z, size) }
     }
     return best ?? { ...lagoon, y: sea }
   }

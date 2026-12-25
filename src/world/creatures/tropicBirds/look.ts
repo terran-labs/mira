@@ -38,7 +38,7 @@ export function createLooks(size: number, heightAt: (x: number, z: number) => nu
       const p = trip.at(bird, t, probe), x = shore.sky.x + p.x, z = shore.sky.z + p.z, y = shore.sky.y + p.y
       const speed = Math.hypot(p.vx, p.vz), under = Math.max(shore.sea, heightAt(x, z))
       if (speed > 14 || (speed < .8 && t < trip.start + (trip.end - trip.start - lingers) / 2 - .2)) return false
-      if (y < under + 2.6 || (y < under + 13 && open && !open(x, z, 1))) return false
+      if (y < under + 2.6 || (open && !open(x, z, 1, y))) return false
       if (Math.hypot(wrapDelta(x, guest.x, size), y - guest.y, wrapDelta(z, guest.z, size)) < 2.8) return false
     }
     return true

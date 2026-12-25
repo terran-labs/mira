@@ -25,6 +25,8 @@ export const flight = (): Flight => ({ x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, ax
 export const flockSize = 8
 /** No tern of the flock leaves this circle, metres. */
 export const flockSweep = 12
+/** The lowest and the highest any of them flies over the flock's place, metres. */
+export const flockHeights = [6.5, 14.7] as const
 
 /** Radius in metres and seconds a round. */
 const rounds = [[9, 9], [3, 6.5]] as const

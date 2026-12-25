@@ -10,10 +10,10 @@ import { updateCurve } from '../../src/world/curve'
 import { meetReply, type MeetGround } from '../../src/world/creatures/meet'
 import { TROPIC_SHORE_BIRDS } from '../../src/world/creatures/tropicBirds'
 import { receiveCreatureEvent, resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
-import { flight, flockSize, flockSweep, lingers, weave, type Look } from '../../src/world/creatures/tropicBirds/flight'
+import { flight, flockHeights, flockSize, flockSweep, lingers, weave, type Look } from '../../src/world/creatures/tropicBirds/flight'
 import { createLooks, rests } from '../../src/world/creatures/tropicBirds/look'
 import { beside, notices } from '../../src/world/creatures/tropicBirds/motion'
-import { circuit, couples, findShore } from '../../src/world/creatures/tropicBirds/shore'
+import { circuit, couples, crownTop, findShore } from '../../src/world/creatures/tropicBirds/shore'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { applyPlanet } from '../../src/world/planets'
 import { seaLevel, setSeaClock, snapSeaLevel } from '../../src/world/seaLevel'
@@ -27,6 +27,7 @@ import { materializationPointOf } from '../../src/world/terrain/spawn'
 import { structuralOccupancy } from '../../src/world/terrain/sceneryOccupancy'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { plantedTropicFlora, tropicFloraAt } from '../../src/world/terrain/tropicFlora/tropicLayout'
+import { grow } from '../../src/world/terrain/tropicFlora/tropicSpecies'
 import { forEachWildlife, wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
 import { sharedTerrain } from './sharedTerrain'
 
@@ -93,8 +94,9 @@ it.each([publicSeed, 373048, 4242])('keeps the blue feet dry and in sight of a p
     for (const [b] of p.pairs.slice(0, i)) expect(wrapDistance(a.x, a.z, b.x, b.z, data.size)).toBeGreaterThan(1.9)
   })
   expect(structures.overlaps(p.lagoon.x, p.lagoon.z, circuit)).toBe(false)
-  // No tree and no hill where the flock weaves.
-  expect(canopy.every(s => wrapDistance(s.x, s.z, p.sky.x, p.sky.z, data.size) >= flockSweep + s.scale * 4.6)).toBe(true)
+  // No tree and no hill where the flock weaves, or it flies over their tops.
+  expect(canopy.every(s => wrapDistance(s.x, s.z, p.sky.x, p.sky.z, data.size) >= flockSweep + s.scale * 7.7
+    || s.y + s.scale * crownTop[s.kind] < p.sky.y + flockHeights[0] - 1)).toBe(true)
   for (let i = 0; i < 64; i++) for (const r of [4, 8, flockSweep]) {
     const a = i * Math.PI / 32
     expect(ground.heightAt(p.sky.x + r * Math.cos(a), p.sky.z + r * Math.sin(a))).toBeLessThan(p.sky.y + 5)
@@ -322,6 +324,15 @@ it('finds each bird before drawing, even across the seam, and holds the flying b
   expect(game.scene.children).toHaveLength(0)
 }, 30_000)
 
+it('knows how high the trees are that the terns fly over', () => {
+  for (const [kind, top] of [crownTop.sunscroll, crownTop['cathedral-fig']].entries()) {
+    const leaves = grow(kind, 0)
+    leaves.computeBoundingBox()
+    expect(leaves.boundingBox!.max.y).toBeLessThanOrEqual(top)
+    leaves.dispose()
+  }
+})
+
 it('weaves eight terns over the beach without a jump and without two of them meeting', () => {
   const now = Array.from({ length: flockSize }, flight), before = Array.from({ length: flockSize }, flight)
   let nearest = Infinity
@@ -329,6 +340,8 @@ it('weaves eight terns over the beach without a jump and without two of them mee
     now.forEach((f, i) => weave(i, day + k / 30, f))
     now.forEach((f, i) => {
       expect(Math.hypot(f.x, f.z)).toBeLessThanOrEqual(flockSweep + 1e-6)
+      expect(f.y).toBeGreaterThanOrEqual(flockHeights[0] - 1e-6)
+      expect(f.y).toBeLessThanOrEqual(flockHeights[1] + 1e-6)
       expect(f.y).toBeGreaterThan(6)
       expect(f.y).toBeLessThan(15)
       for (const g of now.slice(0, i)) nearest = Math.min(nearest, Math.hypot(f.x - g.x, f.y - g.y, f.z - g.z))
