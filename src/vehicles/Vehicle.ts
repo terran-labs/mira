@@ -1158,6 +1158,24 @@ export abstract class Vehicle implements System {
     return this.swapStillSteps >= 8 && this.wheelsGrounded > 0 && this.nearSwapRestPose(position, rotation)
   }
 
+  /**
+   * Whether any part of it was against something solid in the last physics step: the ground, a wall,
+   * another hull. Rapier lists contacts from 2 cm off, and still lists the one a hull has just
+   * bounced from. It walks every contact, so ask when something has happened, not on every step.
+   */
+  touchingSolid(): boolean {
+    const world = this.game.world, body = this.body
+    let touching = false
+    for (let i = 0; i < body.numColliders() && !touching; i++) {
+      const collider = body.collider(i)
+      world.contactPairsWith(collider, other => {
+        if (touching || other.parent()?.handle === body.handle) return
+        world.contactPair(collider, other, manifold => { if (manifold.numContacts() > 0) touching = true })
+      })
+    }
+    return touching
+  }
+
   private readonly zorbVelocity = new THREE.Vector3()
   private readonly zorbCentre = new THREE.Vector3()
 

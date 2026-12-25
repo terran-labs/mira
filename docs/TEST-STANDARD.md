@@ -1,0 +1,153 @@
+# Test Standard for Mira
+
+Companion to the testing principle in `AGENTS.md` ("test what must stay true, report what is
+tuned"). The principle says what a test is for. This document says how big the suite is, what
+runs at each release stage, which limits a run meets, and how those facts are kept true.
+
+Last reviewed: 2026-12-24. How this document is kept true is in section 6.
+
+This document states only what has been measured, what the code enforces, and what has been
+decided, and says which. Proposals and open questions are on issue `#1103` until they are settled.
+
+## 1. The rule for a new or changed test
+
+Four lines, carried in every builder's assignment since 24 December 2026 and approved by the
+owner that day, after the audit on `#1103` measured about 40 new test files a day:
+
+1. A fix adds a case to the existing test of that subject. It does not start a new file.
+2. A new test file opens by naming the fault a player would hit if it failed.
+3. A test asserts what the game does, never how the code is built. A test that reads source
+   text, or has to be edited whenever its subject is rebuilt, is pinning the build.
+4. A number in an assertion comes from the parameter registry (`shared/params.ts`), unless the
+   owner would call a change to that number a bug.
+
+One more, from a fault found on 24 December 2026: an assertion belongs in the test's own body.
+An assertion inside a function the test hands to the game can be caught by the game's own error
+handling, and then the test passes while its check fails. `tests/net/remote-arrival.test.ts` did
+exactly that: it expected two arguments where the game had passed three since trim was added,
+and stayed green.
+
+`node tools/test-audit-report.mjs change <base>` lists the tests a change adds or edits that
+deserve a second look under these lines. It reads git and the files, takes under a second, and
+is advice: it never fails anything.
+
+## 2. What the suite is
+
+Measured on 24 December 2026 at commit `fd438e6c7`, from the files and from the saved log of one
+full run on Nexus (source: the audit on `#1103`). These are measurements with a date, not
+budgets. Replace them only with a new measurement.
+
+| | Count |
+|---|---:|
+| Test files run by vitest (`tests/`) | 1,299 |
+| Tests those files run | 10,481 (10,479 passed, 2 skipped) |
+| Tests written as a call in source | 7,881 |
+| Tests made by loops and tables | 2,600, in 303 files |
+| Tool test files (`npm run test:tools`) | 55 node, 2 Python |
+| Test files created in the 30 days before | 971 of 1,356 |
+| Time inside test files, added across workers | 1,130 s on the quietest of four runs |
+| Files over ten seconds | 15, holding 317 s of that |
+
+Where the time goes, same run: `tests/world` 676 s, `tests/vehicles2` 152 s, `tests/water` 75 s,
+`tests/bots` 71 s, `tests/core` 58 s. `tests/ui` runs 1,752 tests in 12 s.
+
+Two kinds of test run in two places (`vite.config.ts`, `tools/run-tool-tests.mjs`): vitest runs
+everything under `tests/`; the tools' own tests use `node:test` and Python's `unittest` and run
+with `npm run test:tools`. The filming tools' tests run with `npm run test:cinema`, outside a
+release.
+
+## 3. What runs at each release stage
+
+`ops/RELEASE.md` sets the stages. The table is generated from `tools/release-tiers.mjs`,
+`ops/browser-core.json` and the scripts themselves, so a browser named here is one the script
+starts.
+
+<!-- generated:releaseChecks -->
+| Tier | Required check | Runs | Browsers it starts |
+|---|---|---|---|
+| Beta | `typecheck` | | none |
+| Beta | `unit-suite` | | none |
+| Beta | `tool-tests` | | none |
+| Production | `browser-core` | `tests/ui/galaxy.mjs` | Chrome |
+| Production | `browser-core` | `tests/ui/tap-to-begin.mjs` | Chrome and WebKit |
+| Production | `browser-core` | `tests/ui/touch-stick.mjs` | WebKit |
+| Production | `browser-core` | `tests/ui/play-controls-leave.mjs` | Chrome and WebKit |
+| Production | `browser-core` | `tests/ui/boot-veil.mjs` | Chrome and WebKit |
+| Production | `browser-core` | `tests/ui/cursor.mjs` | Chrome |
+| Production | `browser-core` | `tests/ui/gear-wired.mjs` | Chrome and WebKit |
+| Production | `browser-core` | `tests/ui/saved-worlds.mjs` | Chrome and WebKit |
+| Production | `browser-core` | `tests/ui/phone-panels.mjs` | WebKit |
+| Production | `browser-core` | `tests/ui/sidebar.mjs` | Chrome and WebKit |
+| Production | `gl-error-probe` | `tools/gl-error-probe.mjs` | Chrome |
+| Production | `quality-frame-cost` | `tools/quality-frame-cost.mjs` | Chrome |
+| Production | `vehicle-switch-cost` | `tools/vehicle-switch-cost.mjs` | Chrome |
+| Production | `latency-smoke` | `tools/net-smoke.mjs` | Chrome |
+| Production | `runtime-assets` | `tools/runtime-assets-check.mjs` | Chrome |
+| Production | `reconnect-check` | `tools/reconnect-check.mjs` | Chrome |
+<!-- /generated:releaseChecks -->
+
+What the code enforces about these (`tools/release-tiers.mjs`, read 24 December 2026):
+
+- The beta tier stops at the first failed check unless it is given `--keep-going`.
+- The ten `browser-core` checks run from source, on a dev server, in a checkout of the release's
+  commit. The six other production checks run on the frozen copy that ships.
+- The production tier writes its receipt once, after all seven required checks have passed. A
+  complete receipt for the same frozen copy and fingerprint is reused. `--only <check>` runs one
+  check and writes no receipt.
+- The receipt records the version, commit, fingerprint, time limit and each check's counted
+  result and duration. It does not record which browser builds ran.
+- The cave drive sweep runs after the receipt is written and is a report: it never changes the
+  verdict.
+
+Durations on the release Mac, from the eleven saved receipts of 30 November to 13 December 2026
+(median, with the range): the whole production tier 1,402 s (1,226 to 2,217); `browser-core`
+561 s (510 to 1,077); `quality-frame-cost` 390 s; `gl-error-probe` 165 s; `vehicle-switch-cost`
+158 s; `latency-smoke` 57 s; `runtime-assets` 40 s; `reconnect-check` 17 s.
+
+## 4. The limits a run meets
+
+Generated from `vite.config.ts` and `tools/release-tiers.mjs`.
+
+<!-- generated:testLimits -->
+| Limit | Seconds | In code |
+|---|---:|---|
+| One test | 60 | `testTimeout`, `vite.config.ts` |
+| One setup or teardown hook | 60 | `hookTimeout`, `vite.config.ts` |
+| Branch tier, whole job | 1800 | `TIER_TIMEOUT_DEFAULTS.branch` |
+| Beta tier, whole job | 3600 | `TIER_TIMEOUT_DEFAULTS.beta` |
+| Production tier, whole job | 7200 | `TIER_TIMEOUT_DEFAULTS.production` |
+| Shortest limit the production tier accepts | 5400 | `MIN_PRODUCTION_TIMEOUT_S` |
+| Cave drive report (a report, never a verdict) | 900 | `CAVE_REPORT_TIMEOUT_S` |
+<!-- /generated:testLimits -->
+
+A timeout is there to stop a hung test, not to time one (`vite.config.ts`): the 60 second test
+limit replaced vitest's 5 second default after world generation tests failed at a machine load of
+45 with nothing wrong. A tier's limit stops nothing itself: the tier sets `MIRA_HEAVY_TIMEOUT_S`
+for the heavy queue, which stops the whole job when it is reached. The limits of the queue and of
+the Nexus scripts are in those tools.
+
+## 5. What an audit must never weaken
+
+From `ops/PROTOCOL.md`, section 8: the invariants `AGENTS.md` names (no reset, vehicle water
+effects, channel parity, the fleet tire standard, water draw order, living documents, the build
+size gate, field switches), and the tests of tools that decide a release verdict.
+
+## 6. How this document is kept true
+
+- **Generated blocks.** Sections 3 and 4 are filled by `node tools/living-docs.mjs sync`.
+  `tools/living-docs.test.mjs` and `tools/release.sh` fail when a block is stale, so a change to
+  a limit, to the required checks or to `ops/browser-core.json` runs `sync` in the same change.
+- **Measured numbers.** Section 2 and the durations in section 3 carry their date and source.
+  The suite's counts change with almost every merge, so they are not generated here: a generated
+  count would go stale on every branch that adds a test. `node tools/test-audit-report.mjs
+  weekly <suite log>` prints the current counts and the week's change.
+- **The weekly report** runs on Tuesdays at 8:00 AM PST (the owner's approval of 24 December 2026)
+  and only measures; acting on it follows `ops/PROTOCOL.md`, section 8. Its suite log is the one for
+  the newest beta's commit: on Nexus, `~/mira-queue/suites/suite-<full commit>.json` holds the
+  result and `~/mira-logs/suite-<first nine of the commit>-<MMDD-HHMMSS>-vitest.log` the log (the
+  newest, if several). A missing log is reported as missing; the report never falls back to another
+  commit. Its measurements come from `tools/test-audit-report.mjs` (`weekly`, `growth`, `churn`,
+  `timings`), which reads git, the test files and saved suite logs and runs no test.
+- **Drift.** `node tools/living-docs.mjs report` lists the commits to the files this document
+  describes since it was last edited.
+- **Review line.** Change "Last reviewed" only after reading the whole document against the code.
