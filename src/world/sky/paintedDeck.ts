@@ -67,7 +67,7 @@ import { SKY_HAZE_TOP, hazeDirectionalColour, hazeTinted } from '../weather/haze
 import { nightClouds, sharedWeather } from '../weather/params'
 import { sharedTurn, sharedTurnKey } from '../weather/weatherStateNodes'
 import { neutralWeatherTexture } from '../weather/weatherMap'
-import { skyPaintedDeck, skyPaintedDeckSoftness } from './skyParams'
+import { skyPaintedDeck, skyPaintedDeckHeavy, skyPaintedDeckSoftness } from './skyParams'
 import { drawnSunHeight, placeLight, terminatorOn } from './terminatorNodes'
 
 type N = any
@@ -108,6 +108,24 @@ export const PAINTED_TAPS_2: readonly (readonly [number, number])[] = [[0.35, 0.
 export const PAINTED_TAPS_3: readonly (readonly [number, number])[] = [[0.14, 0.3], [0.4, 0.35], [0.7, 0.35]]
 /** The tap toward the sun: how many light steps away, and the stretch it stands for (the march's taps, as one). */
 export const PAINTED_SUN_TAP: readonly [number, number] = [0.9, 3]
+/**
+ * Heavy cloud. The march's column stops dead at its base and its top. Under scattered cloud next to nothing is dense
+ * enough there to be cut off. Under heavy cloud a good part is, and where a tap's column ended short of it the deck broke
+ * off along a hard, jagged line, in its opacity and, through the tap toward the sun, in its shade (the Mire, at cover 0.7).
+ * The march has the same end and hides it: it averages many steps. Two or three taps have to do that averaging themselves:
+ *  - a tap stands for a stretch of the column, so it thins out over half that stretch toward either end;
+ *  - and it is read softer, by these amounts on top of sky.paintedDeckSoftness: the noise turns over within the stretch.
+ * [the cover it starts at, the cover it is whole at], and the added softness of a tap and of a tap toward the sun.
+ */
+export const PAINTED_HEAVY_COVER: readonly [number, number] = [0.25, 0.6]
+export const PAINTED_HEAVY_SOFTNESS: readonly [number, number] = [0.16, 0.3]
+/** Half the stretch the tap toward the sun stands for, as a share of the column: its light steps are a quarter of the deck each. */
+const SUN_TAP_HALF = PAINTED_SUN_TAP[1] * 0.25 / 2
+/** How heavy a deck of this cover is, 0 to 1: 0 under scattered cloud, whose picture this leaves exactly as it was. */
+export function deckHeaviness(cover: number): number {
+  const t = Math.max(0, Math.min(1, (cover - PAINTED_HEAVY_COVER[0]) / (PAINTED_HEAVY_COVER[1] - PAINTED_HEAVY_COVER[0])))
+  return t * t * (3 - 2 * t)
+}
 
 // The march's f16 steps (cloudStrata.ts cloudAtlasColumnF16, cloudAtlasShapeF16, cloudAtlasDirectF16), word for
 // word under this module's names: they are module-private there. TODO(954): slice D's cloud shape work exports them;
@@ -529,6 +547,8 @@ export function createPaintedDeck(): PaintedDeck {
     if (atlas && shapeNode.value !== atlas.shape) shapeNode.value = atlas.shape
     return s
   }
+  const heaviness = (): number => clamp01(skyPaintedDeckHeavy.value) * deckHeaviness(p.cover ?? 0)
+  const paintedSoftness = (tap: 0 | 1): number => Math.max(0, Math.min(0.3, skyPaintedDeckSoftness.value)) + PAINTED_HEAVY_SOFTNESS[tap] * heaviness()
   const num = (read: () => number): N => uniform(0).setGroup(renderGroup).onRenderUpdate((frame: Frame) => { refresh(frame); return read() ?? 0 })
   const vec = (read: () => Vector3): N => uniform(new Vector3()).setGroup(renderGroup).onRenderUpdate((frame: Frame, self: { value: Vector3 }) => { refresh(frame); self.value.copy(read()) })
   const live = (read: () => number): N => uniform(0).setGroup(renderGroup).onRenderUpdate(read)
@@ -556,7 +576,7 @@ export function createPaintedDeck(): PaintedDeck {
   const octave = live(() => octaveShare(postCloudMultiScatter.value))
   const fromGround = live(() => Math.max(0, postCloudFromGround.value)), fromSpace = live(() => Math.max(0, postCloudFromSpace.value))
   const limbRing = live(() => clamp01(postCloudLimbRing.value))
-  const softness = live(() => Math.max(0, Math.min(0.3, skyPaintedDeckSoftness.value)))
+  const softness = num(() => paintedSoftness(0)), sunSoftness = num(() => paintedSoftness(1)), heavy = num(heaviness)
   // How far the billows have turned over. Asked for as each graph is built, not once with the sky: a guest's sky is
   // made before the room's weather.shared arrives. In a graph built with weather.shared on it is the room's turn, so two
   // players in one room see the same churn; built with it off, sharedTurn hands back this very product of the
@@ -592,9 +612,11 @@ export function createPaintedDeck(): PaintedDeck {
      * detail noise: writes density to `rho` and the height within the cloud to `within`.
      * `blur` softens the edge as the march does for a long step.
      * `known` is a weather read already taken for this column, used in place of one here.
+     * `half` is half the stretch of the column this read stands for: under heavy cloud it thins out over that much toward either end.
      * `depth`, when given, takes how far the shape stands over its edge (body less need): look 1's sun term.
      */
-    const sampleDeck = (point: N, blur: N | null, rho: N, within: N, known: N | null = null, depth: N | null = null) => {
+    const sampleDeck = (point: N, blur: N | null, half: N, rho: N, within: N, known: N | null = null, depth: N | null = null) => {
+      const ends = (w: N): N => mix(float(1), hermite(min(w, float(1).sub(w)), 0, float(1).div(half)), heavy)
       const radial = point.sub(centre).toVar()
       const invDist = float(1).toVar()
       const xz2 = float(0).toVar()
@@ -650,7 +672,7 @@ export function createPaintedDeck(): PaintedDeck {
           const dense = (paintedShapeF16({ shape, needIn: col.x, wIn: col.y, blur15: blur ? blur.mul(1.5) : float(0) }) as N).toVar()
           If(dense.greaterThan(0), () => {
             if (depth) depth.assign(shape.r.sub(float(1).sub(dot(shape.gba, OCTAVE_WEIGHTS)).mul(CREASE_CUT)).add(CREASE_CUT * 0.5).sub(col.x))
-            rho.assign(blur ? dense.mul(deckDensity).mul(col.z.min(1).mul(0.6).add(0.7)) : dense.mul(deckDensity))
+            rho.assign((blur ? dense.mul(deckDensity).mul(col.z.min(1).mul(0.6).add(0.7)) : dense.mul(deckDensity)).mul(ends(col.y)))
           })
         })
         return
@@ -690,7 +712,7 @@ export function createPaintedDeck(): PaintedDeck {
                 const edge = blur ? w.mul(0.03).add(0.025).add(blur.mul(1.5)) : w.mul(0.03).add(0.025)
                 const dense = smoothstep(need, need.add(edge), body)
                 if (depth) depth.assign(body.sub(need))
-                rho.assign(blur ? dense.mul(deckDensity).mul(hb.min(1).mul(0.6).add(0.7)) : dense.mul(deckDensity))
+                rho.assign((blur ? dense.mul(deckDensity).mul(hb.min(1).mul(0.6).add(0.7)) : dense.mul(deckDensity)).mul(ends(w)))
               })
             })
           })
@@ -814,7 +836,7 @@ export function createPaintedDeck(): PaintedDeck {
             const rho = float(0).toVar(), within = float(0).toVar()
             // Look 1 alone asks how deep in the billow its tap stands, and only where light is worked out.
             const depth: N | null = L && look === 1 ? float(0).toVar() : null
-            sampleDeck(point, softness, rho, within, oneRead ? refWeather : null, depth)
+            sampleDeck(point, softness, share.mul(0.5), rho, within, oneRead ? refWeather : null, depth)
             If(rho.greaterThan(0.001), () => {
               // How far the sight line runs through this tap's share of the column: longer at a slant.
               const upright = select(curved, abs(b.add(t)).div(radius.add(base)), abs(direction.y)).max(0.06)
@@ -835,7 +857,7 @@ export function createPaintedDeck(): PaintedDeck {
                 // three, a sharp one drew its edge across the cloud as a hard dark bite (look 3 at dusk on Alpine).
                 const sunTap = () => {
                   const rhoSun = float(0).toVar(), unused = float(0).toVar()
-                  sampleDeck(point.add(sunTapVec), softness, rhoSun, unused)
+                  sampleDeck(point.add(sunTapVec), sunSoftness, float(SUN_TAP_HALF), rhoSun, unused)
                   tau.assign(rhoSun.mul(PAINTED_SUN_TAP[1]).mul(lightK))
                 }
                 if (look === 3) sunTap()
