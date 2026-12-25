@@ -133,8 +133,11 @@ function raise(length: number, reach: number, stand: THREE.Vector3, fold: number
   leanTo(far, length, stand, fold)
 }
 
-/** The share of its two long bones' length at which a limb starts to lean its third: a knee or an elbow that is allowed to lock snaps as it opens again. */
-const SHY = .995
+/**
+ * How long a limb's two long bones may get before it leans its third: a knee or an elbow that is allowed to lock snaps as it
+ * opens again. A leg that walks and a limb that is told where to go have to agree on it, or a paw jumps as it leaves its stance.
+ */
+const shy = (spec: LimbSpec) => .995 * (spec.upper + spec.lower - 1e-4)
 
 /** Some direction square to `way`. */
 function square(way: THREE.Vector3, out: THREE.Vector3): THREE.Vector3 {
@@ -216,7 +219,7 @@ export function solveLimb(limb: Omit<LegJoints, 'cannon'> & { cannon?: THREE.Obj
       // It stands as it does in a stride for as long as the pad lies on something a foot can stand on, so a leg
       // goes from walking to this without a jump. On anything steeper, a wall or a flank, it stands off the pad.
       const over = THREE.MathUtils.smoothstep(Math.acos(Math.min(1, Math.max(-1, heel.y))), TREAD_LIMIT, 2.2 * TREAD_LIMIT)
-      raise(long, SHY * (spec.upper + spec.lower), shin.copy(UP).lerp(heel, over).normalize(), 0)
+      raise(long, shy(spec), shin.copy(UP).lerp(heel, over).normalize(), 0)
     }
     pole.copy(goal.pole)
     const d = bendTo(spec, pole)
@@ -268,12 +271,13 @@ function placeLeg(leg: LegJoints, spec: LegSpec, fold: number, up: THREE.Vector3
   if (span > 1e-6) line.multiplyScalar(1 / span)
   else line.copy(UP)
   const reach = spec.upper + spec.lower - 1e-4
-  if (alive) raise(spec.cannon, SHY * reach, UP, fold)
+  if (alive) raise(spec.cannon, shy(spec), UP, fold)
   else for (let lean = .3; ; lean += .175) if (leanTo(Math.min(1, lean), spec.cannon, UP, fold) <= reach || lean >= 1) break
-  // A knee bends square to its leg, in the plane of the animal's flank. Straight ahead would do for a leg that hangs, but
-  // one held out level would find its knee on the other side as it passes: a cub's hind leg as it comes down off its mother.
-  const side = spec.fore ? -1 : 1
-  bendTo(spec, alive ? pole.set(side * (hip.y - joint.y), side * (joint.x - hip.x), 0) : pole.set(side, 0, 0))
+  // The knee of a leg that hangs points straight ahead. One held out level would find it on the other side as it passes, as a
+  // cub's hind leg does while it comes down off its mother, so there the knee keeps square to the leg in the plane of the flank.
+  const side = spec.fore ? -1 : 1, long = joint.distanceTo(hip) || 1, down = (hip.y - joint.y) / long, ahead = (joint.x - hip.x) / long
+  const level = alive ? THREE.MathUtils.smoothstep(Math.abs(ahead), .5, .8) : 0
+  bendTo(spec, pole.set(side * (1 - level + level * down), side * level * ahead, 0))
   aim(leg.upper, hip, knee)
   aim(leg.lower, knee, joint)
   aim(leg.cannon, joint, ankle)
