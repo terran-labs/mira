@@ -147,9 +147,7 @@ export function chimeSurface(mobile: boolean) {
   // shades the skin and supplies its only night minimum.
   const light = new THREE.Vector2()
   const night = uniform(light).setGroup(renderGroup).onRenderUpdate(() => light.set(skyAccessLight.night, dimLight.reference))
-  // Only the two white pinpoints in the plain strip catch the night sky.
-  // The iris and the glass beads share that strip but stay dark.
-  const glint = smoothstep(.96,.975,uv().y).mul(smoothstep(.75,.86,vertexColor().g)).mul(night.x)
+  const glint = smoothstep(.981,.995,uv().y).mul(night.x)
   const emission = skipInNormalsPrePass(trace.mul(power).add(vec3(.32,.29,.25).mul(glint)), vec3(0))
   const limbs = smoothstep(.75, .763, uv().y).mul(smoothstep(.863, .875, uv().y).oneMinus())
   // Use the brightest point of the scale strip (.84 + .095) for

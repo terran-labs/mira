@@ -13,6 +13,7 @@ const link = (bone: THREE.Group, y: number, soft: number, up = false): Link =>
 function skull(ctx: Coat, { head, root, crest, f }: ChimeBones) {
   const shape = new Sculpt(ctx, head, 'Muzzle', false, fixed(root, head))
   const eyes = new Sculpt(ctx, head, 'Eyes', true, fixed(root, head))
+  const glint = new V(.083,.048,.157), radius = .008
   for (const s of [-1,1]) {
     // The iris wraps the pupil. The outer ring sinks into the socket and
     // the upper lid folds over it, leaving a sliver of amber below.
@@ -24,7 +25,7 @@ function skull(ctx: Coat, { head, root, crest, f }: ChimeBones) {
       if (t >= .75) return pupil
       return mix(limbus, iris, smooth(t,.25,.51) * (.82 - 6*(p.y-.026)))
     }, {axis:[0,1,0], rings:16, steps:1})
-    eyes.oval([.083,.048,s*.157],[.008,.008,.005],0xfff5eb,0,7)
+    eyes.oval([glint.x,glint.y,s*glint.z],[radius,radius,.005],0xfff5eb,0,7)
     for (const lid of [-1,1]) {
       const rim = Array.from({ length: 11 }, (_, i) => {
         const a = Math.PI*i/10, high = Math.sin(a), upper = lid > 0
@@ -40,7 +41,20 @@ function skull(ctx: Coat, { head, root, crest, f }: ChimeBones) {
       [.422,-.088,s*.029,.002],[.425,-.087,0,.001]],soot,6,1)
   }
   shape.finish(true, scales)
-  eyes.finish(true, plain)
+  eyes.finish(true, (g, level) => {
+    plain(g)
+    // The far mesh omits the white oval. Mark the same spot on the
+    // underlying iris in the unused top edge of the plain strip.
+    const { position, uv } = g.attributes
+    // Allow three millimetres for the five-sided iris at road distance.
+    const reach = level === 2 ? radius+.003 : radius+.00001
+    const p = new V()
+    for (let i = 0; i < position.count; i++) {
+      p.fromBufferAttribute(position,i)
+      p.z = Math.abs(p.z)
+      if (p.distanceTo(glint) <= reach) uv.setY(i,.995)
+    }
+  })
 
   // Roll the last rings back down the bore after lofting, so the tangent stays continuous at the rim.
   const seat = restOf(head, root)
