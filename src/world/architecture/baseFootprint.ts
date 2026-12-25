@@ -7,7 +7,7 @@
  * world-space discs: decks, domes, rooms, spires, the plinth, and each road as a string of discs
  * along its centreline. Everything between them is free for the planet to grow back into.
  *
- * Only scenery reads this. Passes that shape the heightfield (caves, cliffs, landforms) keep the
+ * Scenery and bots read this. Passes that shape the heightfield (caves, cliffs, landforms) keep the
  * full disc, so no terrain moves.
  */
 import type { ArchPrimitive } from './grammar'
@@ -30,6 +30,7 @@ function outerRadius(base: SpaceBasePlacement): number {
   return Math.max(base.gradeRadius ?? 0, base.footprintRadius, base.plinthRadius)
 }
 
+/** The radius a part stands on, or undefined for the roads, which are laid out along their lines below. */
 function solid(p: ArchPrimitive): number | undefined {
   switch (p.kind) {
     case 'deck':
@@ -44,7 +45,12 @@ function solid(p: ArchPrimitive): number | undefined {
     case 'room': return Math.hypot(p.length * 0.5, p.halfWidth + p.wallThickness)
     case 'arch': return p.halfSpan + p.thickness + Math.abs(p.sweep)
     case 'ogee-arch': return p.halfSpan + p.frameWidth + p.depth * 0.5
-    default: return undefined
+    case 'ramp':
+    case 'overpass':
+    case 'skybridge':
+    case 'avenue': return undefined
+    // A new kind of part does not compile until it is listed: unlisted, it would be open ground to bots.
+    default: { const unlisted: never = p; return unlisted }
   }
 }
 
