@@ -30,7 +30,6 @@ import type { HeightSampler } from '../../terrain/sampler'
 import type { LeadPlan } from '../../terrain/seaLeads'
 import type { WorldPlant } from '../plantClearance'
 import { sierraBasinFrame } from '../../terrain/glacialBasinFrame'
-import { alpineIceLine } from '../../terrain/alpineIce'
 import { alpineRevision } from '../../terrain/settings'
 import { hasAlpineFaunaHabitat, hasGlacialBasin, usesGlacialBasinPasses } from '../../terrain/worldTraits'
 import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
@@ -52,7 +51,7 @@ import { bankBeaver, beaver, chipmunk, cottontail, type SmallAnimal, type SmallL
 import { lookout, smallGroupsIn, swimHome, swimmingBeaverGroup } from './speciesSmall'
 import {
   evaluateBeaverLodgePose, evaluateDivingLoonPose, evaluatePondTurtlePose, evaluateRiverOtterPose,
-  newAquaticPose, freshwaterHabitatSteps,
+  newAquaticPose, resolveFreshwaterHabitat,
   type AquaticPose, type BeaverLodgeAnchor, type FreshwaterHabitatAnchors,
   type ResolvedFreshwaterHabitat, type SunkenLogAnchor, type Vec2XZ, type Vec3XYZ,
 } from './lakeHabitat'
@@ -269,12 +268,6 @@ export interface WorldFaunaContext {
   sampler: HeightSampler
   liquidHeightAt: Ground
   clear?: (x: number, z: number, radius: number) => boolean
-  /** `clear`, and outside the whole of every crag and fallen stone, not only its solid middle: where a bird can sit. */
-  bare?: (x: number, z: number, radius: number) => boolean
-  /** Where the ground is meadow: long grass a small bird would vanish in. */
-  grassy?: (x: number, z: number) => boolean
-  /** Surveyed waterline including ice. A flight must clear it even when waves are disabled. */
-  stillWater?: Ground
   /** Optional beaver lodge, dam, and sunken-log anchors placed by lake-floor scenery. */
   lakeHabitat?: FreshwaterHabitatAnchors
   /** The first view of the world, for a family that could live in it (#863). `createCast` sets it. */
@@ -317,8 +310,7 @@ export function createAlpineFauna(...args: AlpineFaunaArgs): WorldFaunaHandle {
 
 type AlpineFaunaArgs = [game: Game, ground: Ground, water?: Ground, glacialContacts?: boolean,
   clear?: (x: number, z: number, radius: number) => boolean, frame?: FaunaFrame,
-  cover?: (x: number, z: number) => number, lakeHabitat?: FreshwaterHabitatAnchors, wrapSize?: number,
-  bare?: WorldFaunaContext['bare'], grassy?: WorldFaunaContext['grassy'], iceLine?: number]
+  cover?: (x: number, z: number) => number, lakeHabitat?: FreshwaterHabitatAnchors, wrapSize?: number]
 
 /** `createAlpineFauna`, a piece at a time. Closed early, it takes back the animals it had made. */
 function* alpineFaunaSteps(...args: AlpineFaunaArgs): Generator<SliceStep, WorldFaunaHandle> {
@@ -335,8 +327,7 @@ function* alpineFaunaSteps(...args: AlpineFaunaArgs): Generator<SliceStep, World
 
 function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Ground, water?: Ground, glacialContacts = false,
   clear?: (x: number, z: number, radius: number) => boolean, frame: FaunaFrame = identityFaunaFrame(),
-  cover?: (x: number, z: number) => number, lakeHabitat?: FreshwaterHabitatAnchors, wrapSize = 0,
-  bare?: WorldFaunaContext['bare'], grassy?: WorldFaunaContext['grassy'], iceLine = Infinity): Generator<SliceStep, WorldFaunaHandle> {
+  cover?: (x: number, z: number) => number, lakeHabitat?: FreshwaterHabitatAnchors, wrapSize = 0): Generator<SliceStep, WorldFaunaHandle> {
   const { scene, camera } = game
   const land = ground
   const hasWrap = wrapSize > 0 && Number.isFinite(wrapSize)
@@ -472,10 +463,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
   /** The loon's last call slot considered (creatureSounds.ts); NaN until the first frame in view. */
   let loonSlot = Number.NaN
   const lane = swimHome(land, frame, lakeWaterY)
-  const freshwater = yield* freshwaterHabitatSteps(land, frame, lane, lakeHabitat, bare && grassy && lakeWaterY < iceLine ? {
-    seed, bare, grassy,
-    clear: (x,z,r) => distW(x,z,pad.x,pad.z) > pad.radius+r && (clear?.(x,z,r) ?? true),
-  } : undefined)
+  const freshwater = resolveFreshwaterHabitat(land, frame, lane, lakeHabitat)
   const surface: Ground = (x, z) => {
     const y = water?.(x, z)
     return y !== undefined && Number.isFinite(y) && y > lakeWaterY - 2 ? y : lakeWaterY
@@ -616,7 +604,6 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
         look.submerged = aPose.submerged
         look.rest = aPose.rest
         look.play = aPose.play
-        look.slideTime = aPose.slideTime
         look.curiosity = Math.max(curiosity, 0.85 * guest.share)
         look.turn = turn
         drive(shown + phaseOffset, look)
@@ -1470,7 +1457,6 @@ export const ALPINE_FAUNA_RECIPE: WorldFaunaRecipe = {
       basin ? worldFaunaCover(ctx.sampler) : undefined,
       ctx.lakeHabitat,
       ctx.data.size,
-      ctx.bare, ctx.grassy, alpineIceLine(ctx.data),
     )
   },
 }
