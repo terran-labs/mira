@@ -111,7 +111,7 @@ type Bones = ReturnType<typeof skeleton>
 
 /** The shoulder and haunch carry the adjacent flank, giving up their share
  * before the belly reaches either midline. The rim keeps these same weights. */
-function hide(b: Bones): Hold {
+function hide(b: Bones, haunch = 1): Hold {
   const { root, back, legs, build } = b
   const spine = strand(root, back[0], back.slice(1).map((bone, i) => {
     const [x, y] = build.spine[i + 1]
@@ -125,7 +125,7 @@ function hide(b: Bones): Hold {
       const { hipX, hipZ, hipY, upper, fore } = leg.spec
       const patch = Math.hypot((p.x - hipX) / (upper * (fore ? .8 : 1.32)), (p.y - hipY) / upper)
       const side = smooth(Math.abs(p.z / hipZ), .18, .97) * smooth(Math.abs(p.x / hipX), 0, .68)
-      const share = side * (1 - smooth(patch, .23, 1.18)) * (1 - smooth(p.y / hipY, .62, 1.34))
+      const share = (fore ? 1 : haunch) * side * (1 - smooth(patch, .23, 1.18)) * (1 - smooth(p.y / hipY, .62, 1.34))
       spine.weigh(p, amount * (1 - share), shares)
       if (share > 0) shares.set(leg.upper, amount * share)
     },
@@ -136,7 +136,7 @@ function hide(b: Bones): Hold {
  * the same vertical slice. Follow the stations round the fold. The sculpt
  * samples the paint and then the hold at each point on that ring. */
 function paw(skin: Sculpt, b: Bones, leg: Bones['legs'][number], coat: Paint,
-  thigh: number, shin: number, length: number, width: number, rings: number, shape: 'open' | 'compact' | 'tucked' = 'open') {
+  thigh: number, shin: number, length: number, width: number, rings: number, shape: 'open' | 'compact' | 'tucked' | 'hop' = 'open') {
   const { spec, upper, lower, cannon, foot, knee, ankle, socket } = leg
   const { hipX, hipY, hipZ, footX, footZ, fore } = spec
   const heel = spec.ankle
@@ -161,25 +161,51 @@ function paw(skin: Sculpt, b: Bones, leg: Bones['legs'][number], coat: Paint,
     [footX + length * .72, heel * .72, footZ, heel * .72, width * .94],
     [footX + length, heel * .45, footZ, heel * .24, width * .36],
   ]
-  if (shape === 'tucked') {
+  if (shape === 'tucked' || shape === 'hop') {
     // In a crouch the shin folds against the thigh. The skin spans that
     // fold, then turns back towards the heel as the leg opens.
     const dx = knee.x - hipX, dy = hipY - ankle.y
     const fold = (forward: number, drop: number, side: number, h: number, w: number) =>
       [hipX + dx*forward, hipY - dy*drop, hipZ + sign*thigh*side, thigh*h, thigh*w]
-    sections[0] = fold(.27, -.12, .21, 1.14, .62)
-    sections[1] = fold(.34, .19, .34, 1.11, .65)
-    sections[2] = fold(.41, .46, .42, 1, .61)
-    sections[3] = fold(.43, .67, .44, .89, .56)
-    sections[4] = fold(.36, .87, .41, .64, .49)
-    sections[5] = fold(.23, .98, .37, .44, .42)
-    sections[6] = row(ankle.clone().lerp(calf,.25), out*.48, shin*.77, shin*.91)
+    if (shape === 'hop') {
+      // Leave the flank outwards along the socket normal. The first
+      // ring fits inside the rim even on the kit's shallower haunch.
+      sections[0] = fold(.25,.32,.36,1,.64)
+      sections[1] = fold(.27,.48,.51,.99,.59)
+      sections[2] = fold(.29,.63,.57,.90,.54)
+      sections[3] = fold(.27,.76,.56,.77,.49)
+      sections[4] = fold(.20,.87,.50,.59,.43)
+      sections[5] = fold(.09,.95,.39,.42,.39)
+      sections[6] = fold(-.025,1.02,.29,.34,.35)
+      sections[7] = row(ankle.clone().lerp(V(footX,heel,footZ),.24), 0, shin*.71, shin*.77)
+    } else {
+      sections[0] = fold(.27, -.12, .21, 1.14, .62)
+      sections[1] = fold(.34, .19, .34, 1.11, .65)
+      sections[2] = fold(.41, .46, .42, 1, .61)
+      sections[3] = fold(.43, .67, .44, .89, .56)
+      sections[4] = fold(.36, .87, .41, .64, .49)
+      sections[5] = fold(.23, .98, .37, .44, .42)
+      sections[6] = row(ankle.clone().lerp(calf,.25), out*.48, shin*.77, shin*.91)
+    }
   }
   const order = shape === 'compact' ? [0,2,3,5,7,8,9,11,12] : sections.map((_,i) => i)
   let ring = 0
   const hold: Hold = {
-    root: b.root, bones: [upper, lower, cannon, foot],
+    root: b.root, bones: shape === 'hop' ? [b.pelvis, upper, lower, cannon, foot] : [upper, lower, cannon, foot],
     weigh(_p, amount, shares) {
+      if (shape === 'hop' && ring < 8) {
+        // A bounding rabbit folds its shin almost flat against the thigh.
+        // The loose skin above the knee stays with the rump as the knee
+        // rolls under it. The lower fold follows the hock out of the tuck.
+        const hock = smooth(ring, 2.4, 7.1)
+        const fold = smooth(ring, 1, 5)
+        const bend = (.16 + .48 * fold) * (1 - hock)
+        shares.set(b.pelvis, amount * (1 - hock - bend))
+        shares.set(upper, amount * bend * (1 - fold))
+        shares.set(lower, amount * bend * fold)
+        shares.set(cannon, amount * hock)
+        return
+      }
       const knee = smooth(ring, 1.45, 4.8), hock = smooth(ring, 5.7, 7.86), heel = smooth(ring, 8, 9.65)
       if (knee < 1) shares.set(upper, amount * (1 - knee))
       if (knee > hock) shares.set(lower, amount * (knee - hock))
@@ -294,13 +320,15 @@ export function cottontail(ctx: Coat, root: THREE.Group, kit: boolean, legs: rea
       socket.across = .024
     } else {
       socket.at.x += .26 * (knee.x - spec.hipX)
-      socket.at.y = spec.hipY
-      socket.way.set(.11, -.68, .73 * Math.sign(spec.hipZ))
-      socket.across = .04
+      socket.at.y = .80 * spec.hipY
+      socket.at.z = spec.hipZ * 1.36
+      socket.way.set(.06, -.74, .67 * Math.sign(spec.hipZ))
+      socket.along = .056
+      socket.across = .037
     }
   }
   const holes = sockets(b)
-  const skin = new Sculpt(ctx, root, 'Cottontail', false, hide(b))
+  const skin = new Sculpt(ctx, root, 'Cottontail', false, hide(b, .18))
   const ticked = color(kit ? 0x93735a : 0x836249)
   const rust = color(0xa65e36)
   const [snout] = b.build.nose, [earX,earY,earZ] = b.build.ears
@@ -334,10 +362,11 @@ export function cottontail(ctx: Coat, root: THREE.Group, kit: boolean, legs: rea
     // the underside, even when the top of a ring turns to face the ground.
     const fur: Paint = (p,_h,f,t) => {
       const h = (p.y - leg.spec.hipY) / (leg.spec.fore ? .085 : .096)
-      return mix(coat(p,h,f,t), ivory, .62*smooth(t,.22,1))
+      const down = leg.spec.fore ? h : h * smooth(t,.23,.75)
+      return mix(coat(p,down,f,t), ivory, .62*smooth(t,.31,1))
     }
     if (leg.spec.fore) paw(skin,b,leg,fur,.028,kit ? .019 : .016,.035,.015,10)
-    else paw(skin,b,leg,fur,.047,kit ? .021 : .019,kit ? .073 : .09,.018,12,'tucked')
+    else paw(skin,b,leg,fur,.047,kit ? .021 : .019,kit ? .073 : .09,.018,12,'hop')
   }
   // The tail runs backwards, so the positive side of a ring faces down.
   skin.over(tailSkin(b)).limb(holes.tail, [[-.004,.002,.021],[-.016,.006,.026],
