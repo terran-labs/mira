@@ -153,7 +153,7 @@ describe('covered liquid preparation', () => {
           ? ['waterfall-mist']
           : ['geyser-flame', 'geyser-smoke', '', '', 'lava-bank-embers', 'lava-bank-fumes'],
       )
-      expect([...volcanics.precompileQualityMeshes()]).toEqual(layers)
+      expect([...volcanics.precompileQualityMeshes()].slice(-layers.length)).toEqual(layers)
       expect([...volcanics.precompileFirstMeshes()]).toEqual(layers)
       for (const mesh of layers) {
         expect(scene.getObjectById(mesh.id)).toBe(mesh)

@@ -1,7 +1,8 @@
 // #1034: a graphics level step in play rebuilt every water surface in one frame, and the new meshes
 // built their shaders again: a phone froze for half a second. The bugs this catches: all the water
 // replaced in one frame, a mesh thrown away (its shader goes with it), water that ends up different
-// from the same level entered afresh, and ice that moves or is replaced under a vehicle standing on it.
+// from the same level entered afresh, ice that moves or is replaced under a vehicle standing on it, and a
+// lake out of sight while the settings veil prepares a level, whose shader is then built in play.
 import * as THREE from 'three/webgpu'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
@@ -102,6 +103,18 @@ describe('water across a graphics level step', () => {
         const fresh = lay(sampler)
         try { expect(difference(drawn(water, world, sampler), drawn(fresh.water, fresh.world, sampler))).toBeNull() } finally { fresh.free() }
       }
+    } finally { free() }
+  }, 60_000)
+
+  it('has the lakes out of sight prepared behind the cover', () => {
+    applyPlanet('alpine', 1)
+    setLevel(3)
+    const { water, free } = lay(new HeightSampler(generateTerrain(1, currentTerrainSettings())))
+    try {
+      setLevel(4)
+      const prepared = new Set(water.precompileQualityMeshes()), meshes = inside(water).meshes.map(m => m.mesh)
+      expect(meshes.some(mesh => !mesh.visible)).toBe(true)
+      expect(meshes.filter(mesh => !prepared.has(mesh))).toEqual([])
     } finally { free() }
   }, 60_000)
 

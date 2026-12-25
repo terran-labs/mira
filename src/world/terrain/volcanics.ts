@@ -754,7 +754,12 @@ export class Volcanics implements System {
 
   precompileQualityMeshes(): Iterable<THREE.Mesh> {
     this.prepareClimb()
-    return this.precompileMeshes()
+    return this.qualityMeshes()
+  }
+  /** The water itself too: a lake behind the camera or over the horizon is hidden (`place`), and would build its new shader in play. */
+  private *qualityMeshes(): Iterable<THREE.Mesh> {
+    for (const { mesh } of this.meshes) yield mesh
+    yield* this.precompileMeshes()
   }
   precompileFirstMeshes(): Iterable<THREE.Mesh> { return this.precompileMeshes() }
 
