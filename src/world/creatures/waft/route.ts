@@ -217,11 +217,16 @@ export function planGarden(seed: number, look: number, sites: readonly GrottoSit
     result.waiting = 0
     for (const v of visitors) {
       const radius = Math.max(v.hull ?? 0, v.radius ?? 1.5)
-      const gap = hypot(wrapDelta(px, v.x, size), wrapDelta(pz, v.z, size)) - radius
+      // Measure a pass from the undisturbed path. Measuring from the
+      // swaying rim itself makes the rise chase the turn. A parked car
+      // still needs clearance under the actual rim.
+      const speed = hypot(v.vx ?? 0, v.vz ?? 0)
+      const moving = smoothstep(speed, 0, drift.speed)
+      const gap = hypot(wrapDelta(lerp(px, x, moving), v.x, size), wrapDelta(lerp(pz, z, moving), v.z, size)) - radius
       if (gap > 3.5 + warning || v.y - radius > base + 2) continue
       const lift = v.y + radius + REST_HEIGHT - base
       if (lift <= 0) continue
-      const weight = yieldWeight(gap, 1.1, 3.5, hypot(v.vx ?? 0, v.vz ?? 0), Math.max(REST_HEIGHT, lift))
+      const weight = yieldWeight(gap, 1.1, 3.5, speed, REST_HEIGHT + lift)
       result.waiting = Math.max(result.waiting, weight * smoothstep(lift, 0, .55))
       position.y = Math.max(position.y, base + weight * lift)
     }
