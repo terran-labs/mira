@@ -1,5 +1,5 @@
 /**
- * What wheels and hulls stand on in one cave at full detail (#1130): its collider, cut into tiles.
+ * What wheels and hulls stand on in one cave (#1130), at full detail or coarse: its collider, cut into tiles.
  *
  * Rapier builds a triangle mesh in one call, 49 ms for the largest cave, so the cave is cut into tiles
  * of about a millisecond each and a few are made a frame. They are made switched off, and `show` switches
@@ -13,6 +13,8 @@ import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../../core/physics'
 
 /** Width (m) of a tile. */
 export const SURFACE_TILE = 16
+/** And of the coarse surface, which has a quarter of the triangles. */
+export const COARSE_TILE = 32
 /** Tiles made in one turn. */
 export const TILES_PER_TURN = 2
 /** Triangles sorted between two looks at the clock. */
@@ -57,12 +59,14 @@ export class CaveSurface {
   private readonly colliders: RAPIER.Collider[] = []
   private shown = false
 
-  constructor(private readonly world: RAPIER.World, mesh: SurfaceMesh, private x: number, private z: number) {
-    this.cutting = cutSurfaceSteps(mesh)
+  constructor(private readonly world: RAPIER.World, mesh: SurfaceMesh, private x: number, private z: number, size = SURFACE_TILE) {
+    this.cutting = cutSurfaceSteps(mesh, size)
   }
 
   /** True while it can be driven on. */
   get solid(): boolean { return this.shown }
+  /** True once every tile is made. */
+  get whole(): boolean { return !this.cutting && this.left.length === 0 }
   /** Colliders made so far, on or off. */
   get made(): number { return this.colliders.length }
 
@@ -77,7 +81,7 @@ export class CaveSurface {
       return false
     }
     for (let n = 0; n < TILES_PER_TURN && this.left.length; n++) this.make(this.left.pop()!)
-    return this.left.length === 0
+    return this.whole
   }
 
   private make(tile: SurfaceMesh): void {
