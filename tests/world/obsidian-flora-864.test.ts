@@ -38,7 +38,7 @@ const SEEDS = [373048, 1]
 /** Obsidian is a region of the Fire world (#1093); `obsidian` is a world saved with the old look. */
 type Planet = 'obsidian' | 'volcanic' | 'alpine'
 /** Fire worlds whose tortoises live where the glass would grow. */
-const HERD_ON_GLASS = [0]
+const HERD_ON_GLASS = [982014, 7]
 const WORLDS: [Planet, number][] = [['obsidian', 373048], ['obsidian', 1], ['volcanic', 373048], ['volcanic', 7]]
 function world(seed: number, share = 1, planet: Planet = 'obsidian') {
   applyPlanet(planet, seed)
