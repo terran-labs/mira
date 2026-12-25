@@ -1501,10 +1501,11 @@ async function runProductionTier(opts) {
   const promoting = Boolean(opts.requireReceipt) || process.env.MIRA_TIER_PROMOTING === '1'
   const sweepsRequired = process.env.MIRA_SWEEPS_REQUIRED === '1'
   const sweepsFile = opts.sweepsResult ? resolve(opts.sweepsResult) : receiptPath ? sweepsResultPath(dirname(receiptPath), commit) : ''
+  // A file that is there and cannot be read is an unreadable result, not a missing one.
+  const sweepsSaved = () => (sweepsFile && existsSync(sweepsFile) ? (readJson(sweepsFile) ?? {}) : null)
   const sweepsNow = (receiptEntry) => sweepsVerdict(currentSweeps({
     receiptEntry,
-    // A file that is there and cannot be read is an unreadable result, not a missing one.
-    fileResult: sweepsFile && existsSync(sweepsFile) ? (readJson(sweepsFile) ?? {}) : null,
+    fileResult: sweepsSaved(),
     commit, present: sweepsPresentAt(commit), path: sweepsFile || '<file>',
   }), { required: sweepsRequired, promoting })
 
@@ -1733,7 +1734,7 @@ async function runProductionTier(opts) {
     if (withReports) { savedReports.push({ ...timings, ...(kept ? { kept } : {}) }); frameCostTable = markdown && kept ? markdown + keptLine : markdown }
   }
   // The long sweeps ran, or did not, when the beta was cut. Their state is one report line here.
-  if (withReports) savedReports.push(readSweepsResult(sweepsFile ? readJson(sweepsFile) : null, { commit, present: sweepsPresentAt(commit), path: sweepsFile || '<file>' }))
+  if (withReports) savedReports.push(readSweepsResult(sweepsSaved(), { commit, present: sweepsPresentAt(commit), path: sweepsFile || '<file>' }))
   const code = await finishProductionTier({
     report,
     receiptPath: writeTo,
@@ -1822,7 +1823,8 @@ function sweepsPresentAt(commit) {
   const found = spawnSync('git', ['-C', REPO_ROOT, 'cat-file', '-e', `${commit}^{commit}`], { encoding: 'utf8', timeout: GIT_STEP_TIMEOUT_MS })
   if (found.status !== 0) return null
   const shown = spawnSync('git', ['-C', REPO_ROOT, 'show', `${commit}:package.json`], { encoding: 'utf8', timeout: GIT_STEP_TIMEOUT_MS })
-  return shown.status === 0 && hasSweepsScript(shown.stdout)
+  // A read that fails after the commit was found (a timeout, say) is also "cannot tell".
+  return shown.status === 0 ? hasSweepsScript(shown.stdout) : null
 }
 
 /**

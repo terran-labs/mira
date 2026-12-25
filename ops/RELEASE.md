@@ -38,7 +38,7 @@ shared heavy slots, not the unit suite, were what made releases slow.
   queuing them is a step, not a suggestion (the coordinator, 24 December 2026). After `BETA OK`
   the release operator queues them on Nexus for the beta's commit, in turn (never `first`, never
   on the Mac), under the operator's own thread id, with the line `release.sh --beta` prints:
-  `python3 ~/mira-runner/nexus-queue.py add --base --by <thread id> run <commit> long-sweeps --limit 2000
+  `python3 ~/mira-runner/nexus-queue.py add --base --by <thread id> run <commit> long-sweeps --limit 1200
   -- 'node tools/release-tiers.mjs sweeps --commit <commit> --result
   "$HOME/mira-queue/suites/sweeps-<commit>.json"'`. The operator sends the result line to the
   coordinator and puts the result file at `../Syn3h-stable/tiers/sweeps-<commit>.json` on the
@@ -55,10 +55,11 @@ shared heavy slots, not the unit suite, were what made releases slow.
   will be refused. The setting is off until the coordinator turns it on. The tier's own report line reads `NOTE` when
   they passed and `LOOK` when they failed or were never run. A commit from before the script
   existed says the sweeps are not present.
-  The thread id must stand on the queue's `operator` list. The queue holds a long measurement
-  until midnight (the owner's night rule) and does not hold an operator's job; this one asks for
-  2,000 s, so under any other id it waits for the night and a promotion on the day of its beta
-  shows `NOT PASSED ON THIS BUILD`.
+  The sweeps run in turn by day while they fit the queue's day limit of 1,200 s (the
+  coordinator, 24 December 2026). One run on Nexus took 94 s of wall time on 24 December 2026
+  (7 files, 77 tests, job `1224-192416-run-44f70d0dc`; the load was not read). Any measurement
+  that needs more than 1,200 s waits for the night under the owner's rule ("Long measurements
+  wait for the night"), and a promotion on the day of its beta then shows `LOOK` for it.
 - **Production:** seven checks, once, on the exact beta build: the saved core browser result for
   the build's commit, the nothing-built-in-play probe with the GL error probe on WebGL 2 (and a
   report of the same probe at Ultra with a second world, about three minutes), the frame cost tool's error verdict,

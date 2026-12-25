@@ -879,7 +879,9 @@ test('release.sh wires beta tier before Freeze, beta live summary before BETA OK
   assert.ok(!/CORE_LINE "\$CORE_RESULT".*\|\| fail/.test(release), 'a failed core browser run must not fail the beta')
   // The long sweeps: release.sh only prints the line to queue, after BETA OK, and says so when the
   // commit has no such script. It never runs them itself.
-  assert.ok(at('run $COMMIT_FULL long-sweeps --limit 2000') > at('echo "BETA OK:'))
+  // 1200 is the queue's day limit: a longer ask is held until midnight, and every promotion on
+  // the day of its beta then read NOT PASSED for sweeps that take a minute and a half.
+  assert.ok(at('run $COMMIT_FULL long-sweeps --limit 1200') > at('echo "BETA OK:'))
   // --by: the queue tells somebody. --base: the record commit moves the branch a minute after the
   // beta, and without it the next beta's sweeps make this job stale and it is skipped unrun.
   assert.match(release, /nexus-queue\.py add --base --by <your thread id> run \$COMMIT_FULL long-sweeps/)
