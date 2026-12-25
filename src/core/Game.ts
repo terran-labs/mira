@@ -1152,14 +1152,23 @@ export class Game {
   }
 
   /**
+   * True while nobody has entered a world and the galaxy owns the picture: in the lobby, and on the
+   * dive from the tap until the cloud covers the view (every entry joins right after that, Shell.descent).
+   * The world does not step then. It used to on the dive, 5 times a second, so its first tick fell in the
+   * dive's first frame: on a phone about a second of planting, cave building and physics (#904), often
+   * for a world the tap was about to replace.
+   */
+  private worldAsleep(): boolean {
+    return !!this.isPreEntry?.() && (this.holdDraws || (this.view() === 'covered' && !lobbyWorldPreload.value))
+  }
+
+  /**
    * Run lightweight audio and lobby-UI ticks (~15 Hz) while pre-entry defers world physics and
    * WebGPU draws (#505), keeping the adaptive lobby score scheduled well inside its 0.35 s
    * lookahead without running Rapier or scene rendering.
    */
   private stepLobbyTick(): void {
-    if (this.paused) return
-    const deferLobby = this.view() === 'covered' && !!this.isPreEntry?.() && !lobbyWorldPreload.value
-    if (!deferLobby) return
+    if (this.paused || !this.worldAsleep()) return
     // coveredTickSkipped() bypasses step() throughout pre-entry deferLobby, so clear the startup
     // load flag and hide the unseen world canvas here just as 3a858055b intended (#745).
     if (this.quality?.isLoading) this.quality.finishLobbyLoad?.()
@@ -1185,17 +1194,15 @@ export class Game {
   isPreEntry?: () => boolean
 
   private coveredTickSkipped(rafTime?: DOMHighResTimeStamp): boolean {
+    // Nobody sees or shares this world yet: no tick at all, so neither the lobby nor the dive stalls on one.
+    if (this.worldAsleep()) return true
     // The galaxy owns the moving picture throughout a held flight, even though its
-    // descent class normally means the world is visible. Cold startup must also wait
-    // unless world shader compilation is deferred to first world entry.
-    const deferLobby = this.view() === 'covered' && !!this.isPreEntry?.() && !lobbyWorldPreload.value
-    if (!this.holdDraws && !deferLobby && (this.view() !== 'covered' || this.startupFrames < 3 || this.quality.isLoading || this.startupWarm)) return false
+    // descent class normally means the world is visible.
+    if (!this.holdDraws && (this.view() !== 'covered' || this.startupFrames < 3 || this.quality.isLoading || this.startupWarm)) return false
     const now = rafTime !== undefined && Number.isFinite(rafTime) && rafTime > 0 ? rafTime : performance.now()
     const elapsed = Math.max(0, now - this.last)
-    // Before first world entry nobody sees or shares this world: while the galaxy lobby covers
-    // the screen, skip simulation ticks completely so Rapier WASM never stalls lobby drag frames.
-    // During held flights (`holdDraws` with `view === 'lobby'`), keep 5 Hz pacing.
-    if (this.isPreEntry?.()) return deferLobby ? true : elapsed < 200
+    // The lobby with its world preloading (gfx.lobbyWorldPreload), once that has settled.
+    if (this.isPreEntry?.()) return elapsed < 200
     return !coveredTickDue(elapsed, flashSwitches.frameCap30 ? 30 : frameCapMs())
   }
 
