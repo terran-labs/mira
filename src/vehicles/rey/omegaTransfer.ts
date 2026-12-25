@@ -173,8 +173,8 @@ export class OmegaTransfer {
     // Validate both foot positions now. Check rocker reach once an arriving truck has landed.
     if (!transfer.sampleGround(!entering)) return null
     if (!entering) scene.add(omega.object)
-    // The independent arrival cloud stays on the active slot. Keep the actual
-    // climber out of its scan so a second rider never appears beside the truck.
+    // Draw just one rider, independent of the active body during the hold.
+    // On entry the arriving truck still gets its scan before the climb.
     scene.add(rey.rig.object)
     rey.rig.boardAnchor.visible = false
     omega.craft.setTransferDriverHidden(true)

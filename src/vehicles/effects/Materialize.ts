@@ -75,6 +75,8 @@ export interface MaterializeOptions {
   stagedArrival?:boolean
   /** Player switch policy, sampled from the outgoing physics body at the choice. */
   swap?:'moving'|'resting'
+  /** A local animation can show the switch itself while the usual hold and release run. */
+  visuals?:boolean
   /** The network already played this arrival's cue. */
   silent?:boolean
   /** Seconds held in the air. Defaults to the 'Materialize hold' slider. */
@@ -107,6 +109,7 @@ interface Hold {
   /** Body type before the hold, put back on release. */
   type:RAPIER.RigidBodyType
   staged:boolean
+  visuals:boolean
   concealed:boolean
   holds:boolean
   point:T.Vector3
@@ -442,7 +445,7 @@ export class Materialize implements System {
       hold.holds=false
     }
     if(!hold){
-      hold={vehicle,staged:false,concealed:false,type:body.bodyType(),holds,point:new T.Vector3(),rotation:new T.Quaternion(),elapsed:0,seconds,done:[],owed:0,shown:0,linvel:new T.Vector3(),angvel:new T.Vector3(),look:null,silent:false,departing:false,wallStart:0,motion:new T.Vector3(),last:new T.Vector3(NaN,NaN,NaN)}
+      hold={vehicle,staged:false,visuals:true,concealed:false,type:body.bodyType(),holds,point:new T.Vector3(),rotation:new T.Quaternion(),elapsed:0,seconds,done:[],owed:0,shown:0,linvel:new T.Vector3(),angvel:new T.Vector3(),look:null,silent:false,departing:false,wallStart:0,motion:new T.Vector3(),last:new T.Vector3(NaN,NaN,NaN)}
       this.holds.push(hold)
     }
     hold.silent=options.silent??false
@@ -473,10 +476,17 @@ export class Materialize implements System {
       vehicle.object.userData.materializing=true
     }
     hold.staged=options.stagedArrival??false
+    hold.visuals=hold.staged||options.visuals!==false
+    if(!hold.visuals){
+      hold.look?.cancel()
+      hold.look=null
+      if(hold.concealed)vehicle.setHidden(VehicleHidden.conceal,false)
+      hold.concealed=false
+    }
     this.calm=reducedMotion()
     // For staged arrivals and two-pass stationary beam-downs (#538), conceal the opaque vehicle
     // mesh while the X-ray hologram beams in and holds suspended, revealing it as Pass 2 begins.
-    const twoPassConceal=hold.holds&&!moving&&!hold.staged&&Number(materializeScanIn.value)>0&&!this.calm
+    const twoPassConceal=hold.visuals&&hold.holds&&!moving&&!hold.staged&&Number(materializeScanIn.value)>0&&!this.calm
     if(hold.staged||twoPassConceal){
       vehicle.object.position.copy(hold.point)
       vehicle.object.quaternion.copy(hold.rotation)
@@ -506,7 +516,7 @@ export class Materialize implements System {
 
   private startLook(hold:Hold):void {
     const vehicle=hold.vehicle
-    hold.look??=this.looks.find(l=>!l.active)??null
+    if(hold.visuals)hold.look??=this.looks.find(l=>!l.active)??null
     if(hold.look){hold.look.centre.copy(hold.holds?hold.point:vehicle.object.position);hold.look.start(vehicle,this.calm,false,hold.concealed)}
     this.cue('materializeStart',hold)
   }
@@ -587,7 +597,7 @@ export class Materialize implements System {
       const arcs=Number(materializeArcs.value)
       const pad=this.terrain.materializationPoint?.().position
       for(const hold of this.holds){
-        if(hold.staged)continue
+        if(hold.staged||!hold.visuals)continue
         hold.shown+=dt
         const ramp=Math.min(1,hold.shown*INV_FADE_IN)
         hold.owed+=rate*dt*ramp
@@ -766,7 +776,7 @@ export class Materialize implements System {
     }
     hold.look?.[cue?'release':'cancel']()
     hold.look=null
-    if(cue){
+    if(cue&&hold.visuals){
       // The cloud lets go with the vehicle: a last puff thrown outward and upward.
       const n=Math.ceil(this.cloud.capacity*.35/Math.max(1,this.holds.length))
       const centre=hold.holds?hold.point:hold.vehicle.object.position
@@ -775,8 +785,8 @@ export class Materialize implements System {
       for(let i=0;i<n;i++)this.puff(centre,true)
       inherited.set(0,0,0)
       this.cloud.mesh.visible=true
-      this.cue('materializeRelease',hold)
     }
+    if(cue)this.cue('materializeRelease',hold)
     this.finish(hold,cue)
   }
 
