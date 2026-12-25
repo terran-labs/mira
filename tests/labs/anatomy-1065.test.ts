@@ -49,12 +49,14 @@ it('tells a skin over bones from hard parts on joints, from what a shader bends,
   expect(says(skin, hidden)).toBe('How it moves: skin over 2 bones.')
 })
 
-it.each(ANIMALS.filter(({ id }) => ['goat-nanny', 'basalt-tortoise', 'day-octopus', 'penguin'].includes(id)))('$name has all its bones in one piece, inside its picture, and goes on as it was', animal => {
+it.each(ANIMALS.filter(({ id }) => ['goat-nanny', 'emberling', 'day-octopus', 'penguin'].includes(id)))('$name has all its bones in one piece, inside its picture, and goes on as it was', animal => {
   const model = standAnimal(animal), anatomy = new Anatomy(model), root = model.object.getObjectByName(animal.body)!
   model.choices!().find(({ id }) => id === 'pose')!.set(model.choices!()[0].options[1].value)
   const poseOf = () => { const found: number[] = []; model.object.updateMatrixWorld(true); root.traverse(each => found.push(...each.position.toArray(), ...each.quaternion.toArray())); return found }
   const was = poseOf()
-  expect(anatomy.says).toMatch(animal.id === 'day-octopus' ? /hard parts on \d+ joints\.$/ : /skin over \d+ bones/)
+  // A skin is one where a point follows more than one bone.
+  const bends = anatomy.drawn().some(mesh => { const { skinWeight } = mesh.geometry.attributes; return Array.from({ length: skinWeight.count }, (_, i) => skinWeight.getX(i)).some(most => most < .9 && most > .1) })
+  expect(anatomy.says).toMatch(bends ? /skin over \d+ bones/ : /hard parts on \d+ joints\.$/)
   poseOf().forEach((now, i) => expect(now).toBeCloseTo(was[i], 3))
 
   const ends: THREE.Vector3[] = [], piece: number[] = [], room = model.frame!.clone().expandByScalar(.05)

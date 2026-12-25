@@ -110,15 +110,16 @@ export class Anatomy {
     const pieces = new Map<THREE.Object3D, Piece>([...parts.keys()].map(node => [node, { node }]))
     const over = (piece: Piece, above: Piece | undefined) => { while (above && above !== piece) above = above.up; return above === piece }
     for (const piece of pieces.values()) for (let node = piece.node.parent; node && !piece.up; node = node.parent) piece.up = pieces.get(node)
-    for (const piece of pieces.values()) if (!piece.up) {
-      // A leg that hangs from no bone of the back is joined to the one it shares its skin with.
+    const points = (piece: Piece) => parts.get(piece.node)!.reduce((sum, { load }) => sum + load.points, 0)
+    const loose = [...pieces.values()].filter(piece => !piece.up).sort((a, b) => points(b) - points(a)), [trunk] = loose
+    for (const piece of loose) {
+      // A leg that hangs from no bone of the back is joined to the one it shares its skin with, or else to the trunk.
       const [nearest] = [...shared.get(piece.node) ?? []].map(([bone, points]) => ({ to: pieces.get(bone), points }))
         .filter(({ to }) => to && !over(piece, to)).sort((a, b) => b.points - a.points)
-      piece.up = nearest?.to
-      const carried = parts.get(piece.node)!
-      // The trunk of an animal of hard parts sits where the trunk is. Its joint is at its feet.
-      if (!shared.has(piece.node) && carried.length) piece.seat = middle(carried)
+      piece.up = nearest?.to ?? (over(piece, trunk) ? undefined : trunk)
     }
+    // A hard trunk sits where the trunk is. Its joint is at the animal's feet.
+    if (trunk && !shared.has(trunk.node)) trunk.seat = middle(parts.get(trunk.node)!)
     const hung = new Set([...pieces.values()].map(piece => piece.up))
     for (const piece of pieces.values()) if (!hung.has(piece)) {
       let far = 0
