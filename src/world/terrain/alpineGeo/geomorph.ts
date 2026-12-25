@@ -283,6 +283,8 @@ export const GEOMORPH = {
   hornBeds: 0,
   /** Fall-line ribs and couloirs on the home peaks, from 0 (off) to 1. */
   hornRibs: 0,
+  /** Broken rock steps and talus below the couloirs, from 0 (off) to 1. */
+  hornFoot: 0,
   homeWall: 0,
   homeValley: 45,
   /**
@@ -343,6 +345,7 @@ export const GLACIATED = {
   hornCurve: 1.1,
   hornBeds: 1,
   hornRibs: 1,
+  hornFoot: 1,
   homeWall: 360,
   valeGrade: 0.05,
   peakSteep: 0.7,
@@ -1316,7 +1319,8 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
   const target = new Float64Array(fineCount)
   /** The glaciated range only: 1 on open ground, rising to 2 with how far up the rock of a peak a cell stands. */
   const zoneT = new Float32Array(T.glaciate ? fineCount : 0)
-  const ledges = T.glaciate && (T.hornBeds > 0 || T.hornRibs > 0 || (T.troughGrade > 0 && (T.troughLedge > 0 || T.troughSpur > 0 || T.troughReport)))
+  const ledges = T.glaciate && (T.hornBeds > 0 || T.hornRibs > 0 || T.hornFoot > 0
+    || (T.troughGrade > 0 && (T.troughLedge > 0 || T.troughSpur > 0 || T.troughReport)))
     ? troughLedges(fineN, cell, subSeed(options.seed, 10091), T, subSeed(options.seed, 8071))
     : null
   /** Cirques cut into the glaciated range, on the 8 m lattice: centre cell, floor height over the valley floor, radius (m). */

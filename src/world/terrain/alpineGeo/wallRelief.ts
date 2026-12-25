@@ -7,6 +7,7 @@ const BUGGY_GRADE = 0.24932800284318068
 interface WallTuning {
   hornBeds: number
   hornRibs: number
+  hornFoot: number
   summit: number
   bandHeight: number
   strataWarp: number
@@ -147,6 +148,7 @@ export function troughLedges(n: number, cell: number, seed: number, T: WallTunin
   const rim = new Float32Array(count)
   const horns = T.hornBeds > 0 ? new Float32Array(n * n) : null
   const ribs = T.hornRibs > 0 ? new Float32Array(n * n) : null
+  const aprons = T.hornFoot > 0 ? new Float32Array(n * n) : null
   const mouths: number[] = []
   let fans: Float32Array | undefined
   const span = n * 2
@@ -155,6 +157,7 @@ export function troughLedges(n: number, cell: number, seed: number, T: WallTunin
   const periods = Math.max(1, Math.round(size / 74))
   const shoulders = Math.max(1, Math.round(size / 86))
   const gullies = Math.max(1, Math.round(size / 43))
+  const rubble = Math.max(1, Math.round(size / 14))
   const panels = 2 * Math.max(1, Math.round(size / 56))
   // Resolve one riser and its softer apron over at least three cells.
   // At grade 1.6 this is 19.2 m of rise over 12 m of run, split into
@@ -171,7 +174,10 @@ export function troughLedges(n: number, cell: number, seed: number, T: WallTunin
     if (horns) horns[k] = Math.min(1, T.hornBeds) * smoothstep(0.2, 0.95, horn)
       * smoothstep(16, 42, face) * (1 - smoothstep(0.78, 0.96, inward))
       * (1 - smoothstep(0.81, 0.96, face / T.summit))
-    if (!ribs || inward <= 0.1 || inward >= 0.94 || horn <= 0.2) return
+    const hasRib = ribs && inward > 0.1 && inward < 0.94 && horn > 0.2
+    const height = face / T.summit
+    const foot = aprons && horn > 0.03 && inward < 0.64 && height < 0.64
+    if (!hasRib && !foot) return
 
     // The inward coordinate is the maximum of the overlapping stamps.
     // At their join the gradients can point up two different mountains.
@@ -183,17 +189,27 @@ export function troughLedges(n: number, cell: number, seed: number, T: WallTunin
     const g = dx * dx + dz * dz
     const join = Math.max(l + r, a + b) - 2 * inward
     const coherent = smoothstep(0.0025, 0.018, g) * (1 - smoothstep(0.015, 0.09, join))
-    if (coherent === 0) return
+    if (!foot && coherent === 0) return
 
     // Trace most of the way to mid-slope along the fall line. The
     // differences span four stations. Only the noise coordinates move:
     // the ground sample stays put. Neighbouring gullies converge uphill.
-    const length = Math.sqrt(g)
+    const length = Math.max(0.001, Math.sqrt(g))
     const trace = Math.max(-8, Math.min(8, (0.48 - inward) * 4 * 0.88 / length))
     const scale = trace / length
     const x = (i + dx * scale) / n, z = (j + dz * scale) / n
     const broad = pperlin(x * shoulders, z * shoulders, seed + 61, shoulders, shoulders)
     const cut = pperlin(x * gullies, z * gullies, seed + 62, gullies, gullies)
+    if (foot && aprons) {
+      // Widen the same drainage lines downhill. Where stamps overlap or
+      // the outline ends, a second, local source still breaks up the toe.
+      const raw = pperlin(i / n * periods, j / n * periods, seed + 63, periods, periods)
+      const mouth = smoothstep(-0.25, 0.32, -cut - 0.34 * broad - inward * 0.75)
+      const fan = Math.max(coherent * mouth, 0.88 * smoothstep(-0.08, 0.52, raw))
+      const taper = smoothstep(0.03, 0.65, horn) * (1 - smoothstep(0.3, 0.64, Math.max(inward, height)))
+      aprons[k] = taper * (1.5 + 8 * fan)
+    }
+    if (!hasRib || !ribs || coherent === 0) return
     const rib = smoothstep(-0.5, 0.5, broad + 0.25 * cut)
     const chute = smoothstep(0.05, 0.57, -cut - 0.34 * broad)
     const rise = 20 * rib - 8 - 7 * chute
@@ -202,7 +218,6 @@ export function troughLedges(n: number, cell: number, seed: number, T: WallTunin
     // couloirs. Fade it below the summit of its own horn, even on a low peak.
     const shoulder = smoothstep(6, 12, rise)
     const top = 0.78 + 0.16 * shoulder
-    const height = face / T.summit
     const envelope = smoothstep(0.2, 0.95, horn) * smoothstep(0.1, 0.4, inward)
       * smoothstep(0.1, 0.38, height) * (1 - smoothstep(top - 0.19, top, inward))
       * (1 - smoothstep(0.77, 0.94, height))
@@ -211,7 +226,7 @@ export function troughLedges(n: number, cell: number, seed: number, T: WallTunin
 
   // Use local height alone. Sampling the far end of a horizontal offset
   // on a tall face can pull the valley floor up through a whole buttress.
-  function hornCut(i: number, j: number, y: number, relief: Float64Array, strength: number, rib: number) {
+  function hornCut(i: number, j: number, y: number, relief: Float64Array, strength: number, rib: number, apron: number) {
     const row = j * span
     const left = row + (i + span - 1) % span, right = row + (i + 1) % span
     const up = ((j + span - 1) % span) * span + i, down = ((j + 1) % span) * span + i
@@ -222,11 +237,27 @@ export function troughLedges(n: number, cell: number, seed: number, T: WallTunin
     const steep = smoothstep(0.36, 0.8, Math.sqrt(least) / (2 * cell))
     if (!(steep > 0)) return 0
     const shift = steep * rib
-    if (!strength) return shift
+    const x = i * inv, z = j * inv
+    const rock = strength ? shift + strength * steep * bedStep(x, z, y + shift, dx, dz, g) : shift
+    if (!(apron > 0)) return rock
 
+    // Leave an uphill outlet. Cap the deposit against the original bank
+    // and add it after the beds so it can never lower an existing ledge.
+    const rise = Math.max(relief[left], relief[right], relief[up], relief[down]) - relief[row + i]
+    const room = Math.max(0, 0.85 * rise - Math.max(0, rock))
+    if (!room) return rock
+    // A broken step survives between the fans. Scatter its level by
+    // several metres so it cannot trace a continuous line round the hill.
+    const grain = pperlin(x * rubble, z * rubble, seed + 64, rubble, rubble)
+    const layer = (y + rock) / 11 + grain * 0.6
+    const ledge = 1 - smoothstep(0.03, 0.38, Math.abs(layer - Math.round(layer)))
+    const fill = apron + Math.min(1, apron / 1.5) * (1.8 * grain + 1.6 * ledge)
+    return rock + Math.min(1, T.hornFoot) * steep * Math.min(room, Math.max(0, fill))
+  }
+
+  function bedStep(x: number, z: number, y: number, dx: number, dz: number, g: number) {
     // Facets run up the slope. Bend their joints along the strike and let
     // the steeper axis decide which panel family catches the light.
-    const x = i * inv, z = j * inv
     const bend = pperlin(x * periods, z * periods, seed + 31, periods, periods)
     const fold = (panelOffset(x * panels + 0.45 * bend, panels, seed + 32) * dz * dz
       + panelOffset(z * panels - 0.45 * bend, panels, seed + 33) * dx * dx) / g
@@ -236,7 +267,7 @@ export function troughLedges(n: number, cell: number, seed: number, T: WallTunin
     // index so adjacent patches never meet at a height discontinuity.
     const sc = T.strataCells
     const dip = T.strataWarp * pperlin(x * sc, z * sc, bedSeed, sc, sc)
-    const phase = 2 * ((y + shift) / T.bandHeight + dip)
+    const phase = 2 * (y / T.bandHeight + dip)
     const layer = Math.round(phase), t = phase - layer
     const lens = pperlin(x * periods, z * periods, seed + 41 + layer, periods, periods)
     const width = 0.14 + 0.05 * bend
@@ -244,7 +275,7 @@ export function troughLedges(n: number, cell: number, seed: number, T: WallTunin
     const hard = smoothstep(-0.32, 0.14, lens) * (layer & 1 ? 0.6 : 1)
     const step = tread * (1 - smoothstep(width, 0.5, Math.abs(t))) * hard
     const delta = 0.5 * cell * fold - 0.42 * T.bandHeight * step
-    return shift + strength * steep * Math.max(-cell, Math.min(cell, delta))
+    return Math.max(-cell, Math.min(cell, delta))
   }
 
   function mark(k: number, i: number, j: number, high: number, dist: Float64Array) {
@@ -293,12 +324,13 @@ export function troughLedges(n: number, cell: number, seed: number, T: WallTunin
     const p = a + x, q = a + r, u = b + x, v = b + r
     const high = trough ? (walls[p] + walls[q] + walls[u] + walls[v]) * 0.25 : 0
     const k = j * span + i
-    if ((horns || ribs) && y > floor + 16) {
-      const strength = horns ? (horns[p] + horns[q] + horns[u] + horns[v]) * 0.25 : 0
-      const rib = ribs ? (ribs[p] + ribs[q] + ribs[u] + ribs[v]) * 0.25 : 0
-      if (strength > 0 || rib !== 0) {
+    if ((horns || ribs || aprons) && y > floor + (aprons ? 1 : 16)) {
+      const strength = horns && y > floor + 16 ? (horns[p] + horns[q] + horns[u] + horns[v]) * 0.25 : 0
+      const rib = ribs && y > floor + 16 ? (ribs[p] + ribs[q] + ribs[u] + ribs[v]) * 0.25 : 0
+      const apron = aprons ? (aprons[p] + aprons[q] + aprons[u] + aprons[v]) * 0.25 : 0
+      if (strength > 0 || rib !== 0 || apron > 0) {
         const foot = smoothstep(16, 36, y - floor)
-        const delta = hornCut(i, j, y, relief, strength * foot, rib * foot)
+        const delta = hornCut(i, j, y, relief, strength * foot, rib * foot, apron * smoothstep(1, 14, y - floor))
         audit?.record(i, j, y, y, y + delta, original, weight, strength, false, false, false)
         return y + delta
       }
