@@ -19,7 +19,7 @@ import { ObsidianFlora } from '../../src/world/terrain/obsidianFlora/ObsidianFlo
 import { emberSprouts } from '../../src/world/terrain/obsidianFlora/sprouts'
 import { growPlant } from '../../src/world/terrain/obsidianFlora/plants'
 import {
-  ARRIVAL_CLEAR, LANE_HALF, LANE_LENGTH, LAVA_CLEAR, MOSS_COVERS, OBSIDIAN_KINDS, OBSIDIAN_SHAPE, PAD_CLEAR_LOW, PAD_CLEAR_TALL,
+  ARRIVAL_CLEAR, LANE_HALF, LANE_LENGTH, LAVA_CLEAR, MOSS_COVERS, OBSIDIAN_KINDS, OBSIDIAN_SHAPE, PAD_CLEAR_LOW, PAD_CLEAR_TALL, SPOT_CLEAR,
   arrivalForward, obsidianPlantSites,
 } from '../../src/world/terrain/obsidianFlora/sites'
 import { obsidianCountry } from '../../src/world/terrain/regionalGeology'
@@ -127,6 +127,7 @@ describe.each(WORLDS)('%s, seed %i', (planet, seed) => {
     }
     const hit = { distance: 0, dirX: 0, dirZ: 0, surface: 0 }
     const wrong: string[] = [], parts = (data.spaceBases ?? []).flatMap(b => spaceBaseDiscs(b))
+    const spots = (data.spaceBases ?? []).flatMap(b => b.featured?.spots ?? [])
     for (const s of sites) {
       const low = s.kind === 'fern' || s.kind === 'moss', at = `${s.kind} ${s.x.toFixed(1)} ${s.z.toFixed(1)}`
       for (const pad of [start, ...data.layout.spawns]) {
@@ -140,6 +141,7 @@ describe.each(WORLDS)('%s, seed %i', (planet, seed) => {
       const iz = Math.min(data.resolution - 1, Math.round((s.z + data.size / 2) / data.cell))
       if (data.roadDist[iz * data.resolution + ix] < ROAD_FLAT_HALF + s.radius) wrong.push(`${at} road`)
       if (parts.some(d => wrapDistance(d.x, d.z, s.x, s.z, data.size) < d.r + s.radius)) wrong.push(`${at} base`)
+      if (spots.some(p => wrapDistance(p.x, p.z, s.x, s.z, data.size) < SPOT_CLEAR + s.radius)) wrong.push(`${at} where a friend is set down`)
       if (nearEnclosurePlan(data, s.x, s.z, s.radius)) wrong.push(`${at} cave`)
       if (bankAt(banks, s.x, s.z, LAVA_CLEAR + s.radius - 1e-3, hit)) wrong.push(`${at} lava`)
     }
@@ -186,9 +188,9 @@ describe.each(WORLDS)('%s, seed %i', (planet, seed) => {
       const seen = sites.filter(s => {
         const dx = wrapDelta(start.x, s.x, sampler.data.size), dz = wrapDelta(start.z, s.z, sampler.data.size)
         const along = dx * f.x + dz * f.z, side = (dx * f.z - dz * f.x) * hand
-        return along > 0 && along < 100 && side > 0 && side < 45
+        return along > 0 && along < 55 && side > 0 && side < 45
       })
-      for (const [kind, least] of [['spire', 1], ['globe', 3], ['reed', 1], ['fern', 1]] as const)
+      for (const [kind, least] of [['spire', 1], ['globe', 3], ['reed', 2], ['fern', 3]] as const)
         expect(seen.filter(s => s.kind === kind).length, `${kind} on side ${hand}`).toBeGreaterThanOrEqual(least)
     }
   })

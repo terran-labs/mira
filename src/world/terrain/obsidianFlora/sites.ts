@@ -63,6 +63,8 @@ export const PAD_CLEAR_TALL = 52, PAD_CLEAR_LOW = 34
  * None of these plants is solid, so they may stand near enough to fill the first view (#864).
  */
 export const ARRIVAL_CLEAR = 20
+/** Room round each place where a base's landing sets down whoever arrives next. */
+export const SPOT_CLEAR = 5.5
 /** The open lane ahead of the arrival: half its width and its length. */
 export const LANE_HALF = 12, LANE_LENGTH = 140
 /** Metres kept from the edge of a lava river, pool or lake. */
@@ -99,8 +101,10 @@ export function obsidianPlantSites(
   if (!(share > 0) || !hasGlassCountry(data)) return sites
   const look = Math.round(data.settings.look)
   const { size, layout, lava } = data
-  // The shared table reserves 80 m round a pad. These plants keep their own two distances instead.
-  const occupied = structuralOccupancy({ ...data, layout: { ...layout, spawns: [] } })
+  const start = materializationPointOf(sampler)
+  const atStart = (p: { x: number; z: number }) => wrapDelta(start.x, p.x, size) ** 2 + wrapDelta(start.z, p.z, size) ** 2 <= 1
+  // The shared table reserves 80 m round a pad, and 36 m round a base's landing. These plants keep their own distances instead.
+  const occupied = structuralOccupancy({ ...data, layout: { ...layout, spawns: [] }, spaceBases: [] })
   occupied.reserveInsets(data)
   const forest = forestOccupancy(data)
   const planted = new SceneryOccupancy(size)
@@ -108,8 +112,12 @@ export function obsidianPlantSites(
     occupied.register({ x: p.x, z: p.z, radius, category: 'Obsidian flora', clearance: 0 })
   for (const base of data.spaceBases ?? []) {
     // Only the ground the base stands on, as Fire's own plants keep it: worlds open at a base's landing now (#1119).
-    for (const d of spaceBaseDiscs(base)) reserve(d, d.r + 8)
-    if (base.featured) reserve(base.featured, 38)
+    for (const d of spaceBaseDiscs(base)) if (!atStart(d)) reserve(d, d.r + 8)
+    if (!base.featured) continue
+    // The landing the player arrives on is a pad like any other, so the garden begins at its edge (ARRIVAL_CLEAR).
+    // Beside it only the places for later arrivals stay open.
+    if (atStart(base.featured)) for (const spot of base.featured.spots) reserve(spot, SPOT_CLEAR)
+    else reserve(base.featured, 38)
   }
   for (const cave of data.caves ?? []) reserve(cave, cave.clearRadius + 4)
   for (const g of grottos) reserve(g, 28)
@@ -127,11 +135,8 @@ export function obsidianPlantSites(
     ].map(p => ({ x: p.x, z: p.z, radius: p.radius, surface: p.surface })),
   }
   const bank = { distance: 0, dirX: 0, dirZ: 0, surface: 0 }
-  const start = materializationPointOf(sampler)
   const ahead = arrivalForward(start.heading)
-  const pads = [{ x: start.x, z: start.z, arrival: true }, ...layout.spawns
-    .filter(p => wrapDelta(start.x, p.x, size) ** 2 + wrapDelta(start.z, p.z, size) ** 2 > 1)
-    .map(p => ({ x: p.x, z: p.z, arrival: false }))]
+  const pads = [{ x: start.x, z: start.z, arrival: true }, ...layout.spawns.filter(p => !atStart(p)).map(p => ({ x: p.x, z: p.z, arrival: false }))]
   // Every try has draws of its own, by the group it belongs to and its number there. A plant refused in one
   // place then changes no other group, and within its own only how soon the group is full.
   const stream = subSeed(data.seed, 86405)
@@ -298,8 +303,7 @@ export function obsidianPlantSites(
     return null
   }
   for (const hand of [1, -1]) {
-    // Close by where there is room. A base's landing takes the first forty metres (#1119).
-    const main = anchor('spire', 17, 80, 1, 1.14, hand, 6)
+    const main = anchor('spire', 17, 40, 1, 1.14, hand, 6)
     if (main) {
       // Behind the globes, away from the lane; if a road or a slope is in the way, further along.
       for (let i = 0, reeds = 0; i < 6 && reeds < 4; i++)
