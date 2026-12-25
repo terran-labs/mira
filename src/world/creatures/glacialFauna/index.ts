@@ -687,7 +687,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
       b.root.userData.shieldBounds = b.shield = fitted
     }
     // Nobody has looked at anything yet.
-    if (b.bear) b.bear.look.gaze = b.bear.look.gazeAt = undefined
+    if (b.bear) Object.assign(b.bear.look, { gaze: undefined, gazeAt: undefined })
   }
   if (rider) rider.shield = { offsetX: 0, offsetY: .32, rx: .45, ry: .5, rz: .42, radius: .45 }
   update(0)
