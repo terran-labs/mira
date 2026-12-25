@@ -631,9 +631,16 @@ function walkHooves(ride: BubbleRide, at: CreaturePose, goat: Rider, dt: number,
     let keeps = starts && hoof.free && hoof.step > 0
     if (apart && !hoof.free && hoof.step > 0 && hoof.step < 1 && !foot.stance) {
       hoof.step = Math.max(0, (foot.swing - hoof.late) / (1 - hoof.late)); hoof.free = true; hoof.offX = hoof.offZ = 0
-      const k = ease(hoof.step), [x, z] = wanted(i, until(hoof.step)), fx = delta(foot.x, hoof.px), fz = delta(foot.z, hoof.pz)
-      keeps = k > .02
-      if (keeps) { hoof.toX = foot.x + fx + (hoof.fromX * (1 - k) + x * k - fx) / k; hoof.toZ = foot.z + fz + (hoof.fromZ * (1 - k) + z * k - fz) / k }
+      const k = ease(hoof.step), [x, z] = wanted(i, until(hoof.step)), hereX = hoof.fromX * (1 - k) + x * k, hereZ = hoof.fromZ * (1 - k) + z * k
+      keeps = k > .5
+      if (keeps) {
+        const fx = delta(foot.x, hoof.px), fz = delta(foot.z, hoof.pz)
+        hoof.toX = foot.x + fx + (hereX - fx) / k; hoof.toZ = foot.z + fz + (hereZ - fz) / k
+      } else {
+        // So soon after it lifted that says little of where it was going. It goes on from where it is to where it is reckoned to land.
+        const [toX, toZ] = lands(i, hoof.step)
+        hoof.px = foot.x + (hereX - toX * k) / (1 - k); hoof.pz = foot.z + (hereZ - toZ * k) / (1 - k)
+      }
     }
     if (hoof.free) {
       if (keeps) { const [x, z] = lands(i, hoof.step); hoof.offX = delta(foot.x + x, hoof.toX); hoof.offZ = delta(foot.z + z, hoof.toZ) }
