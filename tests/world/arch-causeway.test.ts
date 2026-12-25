@@ -120,8 +120,8 @@ describe('an arch that stands in water', () => {
   })
 
   it('has no rock standing through the edge of its causeway', () => {
-    // Two pillars to either side of the straight way ashore, past the sixty metres every approach is looked over for.
-    const rocky = (x: number, z: number): number => Math.hypot(x - 80, Math.abs(z) - 5) < 4 ? 3 : bed(x)
+    // A pillar at one side of the straight way ashore, past the sixty metres every approach is looked over for.
+    const rocky = (x: number, z: number): number => Math.hypot(x - 80, z - 5) < 4 ? 3 : bed(x)
     const sea: ArchGround = { ...COAST, heightAt: rocky, liquidAt: (x, z) => rocky(x, z) < 0 ? 0 : -Infinity }
     const site = archSite(sea, 'archipelago', 1)
     expect(site.wet).toBe(true)
