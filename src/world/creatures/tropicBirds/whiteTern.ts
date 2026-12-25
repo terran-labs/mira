@@ -46,6 +46,7 @@ export interface TernPose extends BirdPose {
 
 function mantle(ctx: Coat, body: Group, spine: Hold) {
   const wings = sides.map(side => wing(body,side,plum))
+  const stack = joint(body,'Long coverts',.097,0)
   const skin: Hold = {
     root: spine.root, bones: [...spine.bones, ...wings.flatMap(w => w.hold.bones)],
     weigh(p, amount, shares) {
@@ -60,7 +61,8 @@ function mantle(ctx: Coat, body: Group, spine: Hold) {
       [-.087,.004,0,.078,.081],[-.043,-.002,0,.087,.088],[.005,-.005,0,.094,.094],
       [.071,-.004,0,.097,.095],[.103,-.001,0,.094,.092],[.125,.003,0,.089,.086],
       [.143,.008,0,.084,.081],[.159,.014,0,.079,.075],
-      [.19,.023,0,.071,.068],[.222,.032,0,.059,.057],[.25,.034,0,.037,.036],
+      [.182,.022,0,.074,.071],[.204,.03,0,.073,.071],
+      [.221,.035,0,.075,.072],[.236,.039,0,.074,.071],[.252,.04,0,.049,.045],
     ],plum.breast,{ rings: 22, steps: 1, fixedUp: [0,1,0], sockets: wings.map(w => w.socket) })
     for (const w of wings) w.draw(s,tier)
   },false,1)
@@ -82,22 +84,40 @@ function mantle(ctx: Coat, body: Group, spine: Hold) {
       },{ rings: 10, steps: 1, fixedUp: [0,1,0] })
     },false,1)
   }
+  // Four overlapping rows of long coverts slide out of the flanks over
+  // the packed secondaries. The actual wing still supplies the crossed tips.
+  part(ctx,stack,'Long coverts',fixed(spine.root,stack),s => {
+    for (const side of sides) for (let i = 0; i < 4; i++) {
+      const row = (i-1.5)/1.5
+      const section = (x: number, y: number, z: number, width: number, depth: number) =>
+        [x-.097,y+row*width,side*(z-.42*depth*row*row),.46*width,depth]
+      s.loft([section(-.498-.019*i,.018,.021,.002,.002),
+        section(-.417,.011,.051,.019,.013),section(-.327,.003,.078,.029,.018),
+        section(-.229,.002,.094,.042,.021),section(-.143,.008,.104,.05,.022),
+        section(-.056,.009,.106,.052,.021),section(.011,.014,.098,.047,.018),
+        section(.059,.023,.078,.036,.013),section(.092,.031,.051,.011,.004)],
+      (v,h,f,t) => mix(pearl,white,.47+.36*h+.1*row).multiplyScalar(.96+.04*t-.093*h*h),
+      { rings: 7, steps: 1, fixedUp: [0,1,0] })
+    }
+  },false,1)
   return (p: BirdPose, ripple: number, brake: number) => {
     const closed = smooth(1-p.spread,.52,1)*(1-brake)
+    stack.scale.set(.36+.64*closed,.53+.47*closed,.43+.57*closed)
     for (const [i,w] of wings.entries()) {
       w.move(p,ripple,brake)
       // The tern has a long, narrow hand. Leave the wrist outside the
       // rump, then let the two hands cross just past the fork of the tail.
       const [,inner,hand] = w.hold.bones
       const turn = sides[i]*closed
-      inner.parent!.rotation.y += .22*turn
-      inner.position.y = .021*closed
-      inner.scale.y *= 1 - .58*closed
-      inner.rotation.z += .22*closed
-      hand.parent!.rotation.y -= .28*turn
-      hand.parent!.rotation.x += .48*turn
+      inner.parent!.rotation.y += .135*turn
+      inner.position.y = .006*closed
+      inner.scale.y *= 1 - .73*closed
+      inner.scale.x *= 1 - .41*closed
+      inner.rotation.z += .13*closed
+      hand.parent!.rotation.y -= .186*turn
+      hand.parent!.rotation.x += .44*turn
       hand.scale.z *= 1 + .44*closed
-      hand.scale.x += .31*closed
+      hand.scale.x += .22*closed
     }
   }
 }
@@ -177,8 +197,8 @@ function leg(ctx: Coat, body: Group, side: number) {
   const goal = { at: V(0,-branch+.006,z), turn: new Quaternion(), pole: V(-1,0) }
   solveLimb(bones,frame,lengths,goal)
   part(ctx,upper,'Flank',fixed(frame,upper),s => {
-    s.loft([[0,0,0,.023,.02],[0,-.034,0,.021,.018],[0,-.054,0,.014,.012],
-      [0,-.064,0,.009,.008]],pearl,{ rings: 12, steps: 2 })
+    s.loft([[0,0,0,.023,.02],[0,-.034,0,.018,.016],[0,-.054,0,.009,.008],
+      [0,-.064,0,.007,.007]],pearl,{ rings: 9, steps: 2 })
   },false,1)
   part(ctx,lower,'Shank',fixed(frame,lower),s => {
     s.tube([[0,0,0,.008],[0,-.018,0,.007],[0,-.044,0,.0055],[0,-lengths.lower,0,.007]],
@@ -203,7 +223,7 @@ function leg(ctx: Coat, body: Group, side: number) {
     const reach = down*(1-p.grip)
     goal.at.set(-.116*tucked + .061*reach, .006-branch + .105*tucked - .016*reach, z*(1-.36*tucked))
     goal.turn.setFromAxisAngle(across,-3.05*tucked - .08*reach)
-    goal.pole.set(-down,tucked,0)
+    goal.pole.set(-down,tucked,-.57*side*p.grip)
     solveLimb(bones,frame,lengths,goal)
     toes.rotation.z = -.97*p.grip
     toes.scale.z = 1 - .36*p.grip
@@ -221,6 +241,7 @@ export function whiteTern(ctx: Coat, root: Group): BirdModel & { pose(p: TernPos
   const spine = strand(frame,body,[
     { bone: chest, at: V(.093,0), way: ahead, soft: .056 },
     { bone: nape, at: V(.17,.019), way: ahead, soft: .042 },
+    { bone: head, at: V(.206,.037), way: V(1,-.15), soft: .034 },
   ])
   const wings = mantle(ctx,body,spine)
   const steer = fork(ctx,body)
