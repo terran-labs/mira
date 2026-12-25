@@ -78,9 +78,8 @@ function countBuilds() {
 /** In the page, as the veil lifts: hides the interface from the pictures and notes the car on every frame, the animals on every sixth. */
 function watch() {
   const m = window.mira, t = m.terrain, fauna = t.fauna, animals = fauna?.residents?.all ?? [], drive = window.drive
-  // Bears and Yetis stand on the top of the sea ice; anywhere else the surface is the land or the liquid on it.
-  const ice = animals.find(one => one.ground)?.ground
-  drive.ground = (x, z) => ice ? ice(x, z) : Math.max(t.heightAt(x, z), t.liquidHeightAt?.(x, z) ?? -Infinity)
+  // The land, the ice on it, or the liquid on it: what a car stands on.
+  drive.ground = (x, z) => Math.max(t.heightAt(x, z), t.liquidHeightAt?.(x, z) ?? -Infinity)
   m.game.renderer.domElement.dataset.drive = '1'
   const css = document.createElement('style')
   css.textContent = 'body *{visibility:hidden!important}canvas[data-drive]{visibility:visible!important}'
