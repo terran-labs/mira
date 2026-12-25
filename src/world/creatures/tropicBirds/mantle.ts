@@ -1,4 +1,4 @@
-import type { Color, Group } from 'three/webgpu'
+import type { BufferGeometry, Color, Group } from 'three/webgpu'
 import { part, type Plumage, type Tier } from '../skyFauna/birds/plumage'
 import type { BirdPose } from '../skyFauna/birds/types'
 import { wing } from '../skyFauna/birds/wings'
@@ -13,6 +13,7 @@ interface Coverts {
   foldedShoulder: [number, number, number]
   breast: (s: Sculpt, tier: Tier, sockets: Socket[]) => void
   feather: (height: number, row: number, along: number) => Color
+  groom?: (geometry: BufferGeometry, tier: Tier) => void
 }
 
 export function mantle(ctx: Coat, body: Group, spine: Hold, plum: Plumage, cover: Coverts) {
@@ -37,7 +38,7 @@ export function mantle(ctx: Coat, body: Group, spine: Hold, plum: Plumage, cover
     cover.breast(s,tier,wings.map(w => w.socket))
     const detail = ctx.mobile && !tier ? 1 : tier
     for (const w of wings) w.draw(s,detail,tier === 2)
-  })
+  },false,3,cover.groom)
 
   // A narrow shoulder overlaps the innermost secondaries. The
   // whole patch follows the upper arm as it swings behind the back.
@@ -117,9 +118,12 @@ export function mantle(ctx: Coat, body: Group, spine: Hold, plum: Plumage, cover
       inner.scale.x *= 1 - .41*closed
       inner.rotation.z += .13*closed
       hand.parent!.rotation.y -= .186*turn
-      hand.parent!.rotation.x += .44*turn
+      // The booby's short hand rests on the tail. Lay the scapulars
+      // under the coverts so they do not bulge at the front of the fold.
+      shoulder.scale.x *= 1 - .36*bib*closed
+      hand.parent!.rotation.x += (.44+.12*bib)*turn
       hand.scale.z *= 1 + .44*cover.extraReach*closed
-      hand.scale.x += .22*closed
+      hand.scale.x += (.22-.08*bib)*closed
     }
   }
 }

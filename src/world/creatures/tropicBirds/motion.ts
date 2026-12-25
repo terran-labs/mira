@@ -77,7 +77,7 @@ export function tern(coat: Coat, flying: boolean) {
   root.userData.onLegs = !flying
   const model = whiteTern(coat, root)
   const p: TernPose = {
-    spread: +flying, level: +flying, legs: +!flying, grip: +!flying, tail: flying ? .8 : 0,
+    onSand: !flying, spread: +flying, level: +flying, legs: +!flying, grip: +!flying, tail: flying ? .8 : 0,
     flex: 0, tuck: 0, flap: 0, dihedral: .1, tailTwist: 0, tailPitch: 0,
     headYaw: 0, headPitch: 0, stride: 0, beak: 0,
   }

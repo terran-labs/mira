@@ -75,6 +75,9 @@ it.each([publicSeed, 373048, 4242])('keeps the blue feet dry and in sight of a p
     const x = wrapDelta(s.x, p.park.x, data.size), z = wrapDelta(s.z, p.park.z, data.size)
     expect(Math.hypot(x, z)).toBeLessThanOrEqual(25)
     expect(x * Math.cos(s.heading) + z * Math.sin(s.heading)).toBeGreaterThan(0)
+    const mate = s === p.pair[0] ? p.pair[1] : p.pair[0]
+    const dx = wrapDelta(s.x, mate.x, data.size), dz = wrapDelta(s.z, mate.z, data.size)
+    expect(dx * Math.cos(s.heading) + dz * Math.sin(s.heading)).toBeGreaterThan(0)
   }
   expect(structures.overlaps(p.lagoon.x, p.lagoon.z, circuit)).toBe(false)
   for (let i = 0; i < 64; i++) {
@@ -104,7 +107,8 @@ it('finds each bird before drawing, even across the seam, and holds the flying b
     probes++
     return worldLavaAltitude.value === startSea && ctx.clear(x, z, r)
   }
-  const birds = TROPIC_SHORE_BIRDS.create({ ...ctx, clear, game } as unknown as WorldFaunaContext)
+  const drawnGround = { heightAt: (x: number, z: number) => ctx.sampler.heightAt(x, z) + .012 }
+  const birds = TROPIC_SHORE_BIRDS.create({ ...ctx, clear, game, drawnGround } as unknown as WorldFaunaContext)
   function list() {
     const entries: { id: string; x: number; z: number; range: number }[] = []
     forEachWildlife((x, _y, z, _r, _b, id, _label, _show, range) => {
@@ -134,11 +138,13 @@ it('finds each bird before drawing, even across the seam, and holds the flying b
     birds.update(1)
     const first = birds.roots[0]
     expect(first.visible).toBe(true)
+    expect(first.position.y).toBeCloseTo(drawnGround.heightAt(first.position.x, first.position.z), 5)
     expect(first.position.distanceTo(camera.position)).toBeLessThan(25)
     const fly = birds.roots[3].position.clone()
     game.isPaused = true
     now += .5
     birds.update(2)
+    expect(first.position.y).toBeCloseTo(drawnGround.heightAt(first.position.x, first.position.z), 5)
     expect(birds.roots[3].position).toEqual(fly)
     expect(list()).toEqual(before)
     game.isPaused = false

@@ -150,7 +150,7 @@ export function blueFootedBooby(ctx: Coat, root: Group, sex: Sex = 'male') {
   const body = joint(frame,'Mantle',0,height)
   const { neck, head, jaw, lids, beakTip, coat } = neckAndFace(ctx,body,sex)
   const wings = mantle(ctx,body,coat,plum,{
-    extraReach: 0, brownShoulder: true, rootWeight: .52, foldedShoulder: [.01,-.012,.006],
+    extraReach: 0, brownShoulder: true, rootWeight: .52, foldedShoulder: [-.003,-.012,.006],
     breast(s,level,sockets) {
       // Each ring runs from back to belly, then nape to throat. Its two
       // ends follow different curves as the breast rolls up into the neck.
@@ -219,9 +219,11 @@ export function blueFootedBooby(ctx: Coat, root: Group, sex: Sex = 'male') {
       // them, and the heel of the free foot leads its folded web.
       left(dance.left,stride,walk)
       right(dance.right,stride,walk)
-      pose.spread = .108*dance.parade+.49*dance.wings
+      // Keep the tips over the tail through the high steps. Open both
+      // hands as the bill rises, when the weight is back on both feet.
+      pose.spread = .49*dance.wings
       pose.tail = .38+.16*dance.parade+.41*dance.wings
-      pose.tailPitch = .32-.61*dance.parade-.67*dance.wings
+      pose.tailPitch = .32-.67*dance.wings
       wings(pose,.14*breath,0)
       steer(pose,.025*high,0)
       const gaze = (p.look ?? 0)*(1-stretch)*(1-sleep)

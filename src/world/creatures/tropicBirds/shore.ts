@@ -96,10 +96,10 @@ export function* findShore(
       const park = parkingAt(i)
       if (!park || !parkingAt((i + 7) % 8) || !parkingAt((i + 1) % 8)) continue
       const a = home + i * turn / 8
-      const dx = -.68 * Math.sin(a), dz = .68 * Math.cos(a)
-      // Shoulder to shoulder. Both face the opening with a slight turn towards one another.
-      const first = seat(x - dx, z - dz, a + .19, 2)
-      const second = seat(x + dx, z + dz, a - .19, 2)
+      const dx = -.4 * Math.sin(a), dz = .4 * Math.cos(a)
+      // Each dancer faces halfway between the other bird and the open sand.
+      const first = seat(x - dx, z - dz, a + Math.PI / 4, 2)
+      const second = seat(x + dx, z + dz, a - Math.PI / 4, 2)
       if (first && second) return { pair: [first, second] as [SandSeat, SandSeat], park }
     }
   }

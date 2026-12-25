@@ -1,4 +1,4 @@
-import { Euler, Quaternion, Vector3, type Group } from 'three/webgpu'
+import { Euler, Quaternion, Vector3, type BufferGeometry, type Group } from 'three/webgpu'
 import { carryHead, Chain } from '../chain'
 import { solveLimb } from '../rig'
 import { part, type Plumage } from '../skyFauna/birds/plumage'
@@ -43,6 +43,8 @@ const plum: Plumage = {
 /** On a perch, sweep the bill through the coverts of the right wing. */
 export interface TernPose extends BirdPose {
   preen?: number
+  /** Spread the toes on sand instead of wrapping them around a twig. */
+  onSand?: boolean
 }
 
 function face(ctx: Coat, head: Group, frame: Group) {
@@ -99,40 +101,66 @@ function face(ctx: Coat, head: Group, frame: Group) {
   return { beakTip, jaw, lids }
 }
 
+// On six-sided sections the thin rim pulls the adjacent normals around
+// the edge. Blend along the feather bed without mixing its two faces.
+function smoothWing(geometry: BufferGeometry, tier: number) {
+  if (tier === 2) return
+  const { position, normal } = geometry.attributes
+  const index = geometry.index!.array
+  const a = new Vector3(), b = new Vector3(), sum = normal.array.slice()
+  for (let i=0;i<index.length;i+=3) for (let j=0;j<3;j++) {
+    const u = index[i+j], v = index[i+(j+1)%3]
+    a.fromBufferAttribute(normal,u)
+    b.fromBufferAttribute(normal,v)
+    if (a.y*b.y <= 0 || a.dot(b) <= 0) continue
+    for (let k=0;k<3;k++) {
+      sum[3*u+k] += b.getComponent(k)
+      sum[3*v+k] += a.getComponent(k)
+    }
+  }
+  for (let i=0;i<normal.count;i++) {
+    const blend = smooth(Math.abs(position.getZ(i)),.21,.42)
+    if (!blend) continue
+    a.fromArray(sum,3*i).normalize()
+    a.x *= .45
+    a.z *= .45
+    b.fromBufferAttribute(normal,i).lerp(a.normalize(),blend).normalize()
+    normal.setXYZ(i,b.x,b.y,b.z)
+  }
+}
+
 function fork(ctx: Coat, body: Group) {
   const fan = joint(body,'Tail fan',-.174,.014)
   const hold = strand(body.parent!,body,[{ bone: fan, at: V(-.205,.014), way: V(-1,0), soft: .05 }])
   // Twelve vanes. The middle pair end first, the outer pair form
   // two fine points even when the fan closes under the folded hands.
   part(ctx,fan,'Forked tail',hold,(s,tier) => {
-    if (tier === 2) {
-      // The two outer points keep the depth of the notch, even in silhouette.
+    if (tier) {
+      // A continuous half fan on either side. Sample the same shallow
+      // fourth-power notch as the twelve vanes, right out to each tip.
+      const far = tier === 2
       for (const side of sides) {
-        s.loft([[-.317,-.004,0,.005,.002],[.012,0,0,.014,.061]],(p,h,f,t) => {
-          const outer = .5 + side*f/Math.sqrt(3)
-          p.x += (1-t)*outer*plum.wedge
-          p.z = side*outer*plum.fan*(1-.82*t)
+        s.loft(sections(tier,[[-.317,0,0,.003,.002],[-.218,.006,0,.009,.02],
+          [.012,0,0,.014,.061]],[1],[]),(p,h,f,t) => {
+          const outer = .5 + side*f*(far ? 1/Math.sqrt(3) : .5)
+          p.x += (1-t)*outer**4*plum.wedge
+          p.y += (1-t)*(.008-.012*outer*outer)
+          p.z = side*outer*plum.fan*(t === .5 ? .78 : 1-.82*t)
           return plum.tail(p,h,f,t)
-        },{ rings: 3, steps: 1, fixedUp: [0,1,0] })
+        },{ rings: far ? 3 : 8, steps: 1, fixedUp: [0,1,0] })
       }
       return
     }
-    const count = tier ? 4 : ctx.mobile ? 8 : 12
+    const count = 12
     for (let i = 0; i < count; i++) {
       const half = (count-1)/2, f = (i-half)/half, z = f*plum.fan
       const end = -.317 + plum.wedge*f**4
       const y = .008 - .012*f*f
-      s.loft(sections(tier,[[end,y,z,.001,tier ? .082 : ctx.mobile ? .024 : .005],[end+.025,y,.96*z,.005,.026],
+      s.loft([[end,y,z,.001,.005],[end+.025,y,.96*z,.005,.026],
         [end*.74,y+.006,z*.78,.009,.035],[end*.36,y+.004,z*.47,.013,.026],
-        [.012,0,z*.18,.014,.016]],[2],[]),(v,h,edge,t) => {
-        // Broader groups overlap inward, without widening the outer fork.
-        const group = Math.abs(f) === 1 ? 1 : 0
-        if (tier || ctx.mobile) {
-          const width = (.035 + (tier ? .054 : .011))*(1-.62*t)
-          v.z = z*(1-.82*t) + edge*width*(1-group*.5) - group*f*width*.5
-        }
+        [.012,0,z*.18,.014,.016]],(v,h,edge,t) => {
         return plum.tail(v,h,edge,t).multiplyScalar(1.12-.22*edge*edge)
-      },{ rings: tier ? 4 : ctx.mobile ? 5 : 6, steps: 1 })
+      },{ rings: 6, steps: 1 })
     }
   })
   return (p: BirdPose, brake: number) => {
@@ -175,15 +203,18 @@ function leg(ctx: Coat, body: Group, side: number) {
         [x*.88,-.014,w,.0026],[x*.96,-.023,w,.0007]],[2],[]),plum.leg,ctx.mobile ? 3 : 5,1)
     }
   })
-  return (p: BirdPose) => {
+  return (p: TernPose) => {
     const down = smooth(p.legs,.08,.75), tucked = 1-down
     const reach = down*(1-p.grip)
     goal.at.set(-.116*tucked + .061*reach, .006-branch + .105*tucked - .016*reach, z*(1-.36*tucked))
     goal.turn.setFromAxisAngle(across,-3.05*tucked - .08*reach)
     goal.pole.set(-down,tucked,-.57*side*p.grip)
     solveLimb(bones,frame,lengths,goal)
-    toes.rotation.z = -.97*p.grip
-    toes.scale.z = 1 - .36*p.grip
+    // At rest the ankle is .006 lengths above the perch. On flat sand
+    // relax the hooked heel and bring the three claws level with it.
+    foot.scale.y = p.onSand ? .2 : 1
+    toes.rotation.z = p.onSand ? -.15 : -.97*p.grip
+    toes.scale.z = p.onSand ? 1 : 1 - .36*p.grip
   }
 }
 
@@ -207,6 +238,7 @@ export function whiteTern(ctx: Coat, root: Group): BirdModel & {
   ])
   const wings = mantle(ctx,body,spine,plum,{
     extraReach: 1, rootWeight: .8, foldedShoulder: [-.015,0,.014],
+    groom: ctx.mobile ? smoothWing : undefined,
     breast(s,level,sockets) {
       const tier = ctx.mobile && !level ? 1 : level
       s.loft(sections(tier,[

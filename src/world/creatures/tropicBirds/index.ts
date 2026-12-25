@@ -79,7 +79,7 @@ function create(ctx: WorldFaunaContext) {
   const residents = birds.map(b => {
     const bounds = batch.fitEllipsoid(b.root, b.fit, .025)!
     b.root.userData.shieldBounds = bounds
-    return { ...b, bounds, centre: new Vector3(), field: newShielded() }
+    return { ...b, bounds, centre: new Vector3(), field: newShielded(), standingY: 0 }
   })
   function* warm(): Iterable<Mesh> {
     if (disposed) return
@@ -102,6 +102,7 @@ function create(ctx: WorldFaunaContext) {
     if (!p) return
     for (const b of residents) {
       b.move(p, frame.t, size, frame.people)
+      b.standingY = b.root.position.y
       const { offsetX, offsetY } = b.bounds
       b.centre.set(offsetX, offsetY, 0).applyQuaternion(b.root.quaternion).add(b.root.position)
     }
@@ -173,8 +174,13 @@ function create(ctx: WorldFaunaContext) {
       at.z = nearestImage(at.z, eye.z, size)
       const d = at.distanceTo(eye)
       root.visible = d < reach * view.reach
+      // Keep the shared seats on the collider. Only the picture follows
+      // the finer sand triangles, always from the pose even while paused.
+      const sand = root.visible && root.userData.onLegs && ctx.drawnGround
+        ? ctx.drawnGround.heightAt(at.x, at.z) - sampler.heightAt(at.x, at.z) : 0
+      at.y = b.standingY + sand
       root.userData.level = d < model.near * scale ? 0 : d < model.mid * scale ? 1 : 2
-      fields.sync(b.field, b.bounds, nearestImage(centre.x, eye.x, size), centre.y,
+      fields.sync(b.field, b.bounds, nearestImage(centre.x, eye.x, size), centre.y + sand,
         nearestImage(centre.z, eye.z, size), root.rotation.y, frame, !root.visible)
     }
     batch.sync()
