@@ -44,7 +44,10 @@ export function sierraFern(far = false): THREE.BufferGeometry {
     b.blade(middle[0], middle[2])
     if (far) {
       // A strip with the outer edge above the inner one so the arch
-      // stays visible from the side. Keep the blade narrow on the bank.
+      // stays visible from the side. At three times the leaflet area and a
+      // third darker, a distant fern became a black clump in the meadow (#1007).
+      // Keep the area close (0.356 m² against 0.353 near) and the same
+      // area-weighted mean luminance (0.085 in both forms).
       const foot = 0.065 + 0.06 * r01(f + 3, 37)
       const edge = (t: number, width: number, lift: number) => {
         const offset = foot * (1 - t)
