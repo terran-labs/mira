@@ -6,6 +6,7 @@ import type { SpaceBasePlan } from './grammar'
 import { districtFootprintClear, planDistrictSite } from './siteFootprint'
 import { applySiteGrade, planSiteGrade } from './siteGrading'
 import type { TerrainData } from '../terrain/generate'
+import { lavaSurfaceAt } from '../terrain/lava'
 import { HeightSampler } from '../terrain/sampler'
 
 // Where a rigid apron cannot follow a hillside across its entire width, let the
@@ -18,6 +19,33 @@ function gradedCourt(core: SpaceBasePlan): SpaceBasePlan {
       ? { ...p, terrainSeated: false, groundEntry: true }
       : p),
   }
+}
+
+/**
+ * The dry ground wheels can reach from the original pad, by the grade and the footing the bots' route map accepts
+ * (src/bots/nav/grid.ts). That pad always has a way to the mountain. A base picked for its shelf alone stood on
+ * another isle or a high ledge in a third of worlds, and nobody could drive away from it (#1119).
+ */
+function groundFromPad({ size, cell, resolution: n, heights, lava, layout }: TerrainData, sea: number) {
+  const node = (x: number, z: number) => {
+    const i = Math.round((x + size / 2) / cell), j = Math.round((z + size / 2) / cell)
+    return i < 1 || j < 1 || i > n - 2 || j > n - 2 ? 0 : j * n + i
+  }
+  const dry = (k: number) =>
+    heights[k] > lavaSurfaceAt(lava, (k % n) * cell - size / 2, Math.floor(k / n) * cell - size / 2, sea) + 0.5
+  // The outermost nodes are closed, so the search never leaves the array.
+  const met = new Uint8Array(n * n)
+  for (let i = 0; i < n; i++) met[i] = met[n * (n - 1) + i] = met[i * n] = met[i * n + n - 1] = 2
+  const start = node(layout.spawns[0].x, layout.spawns[0].z), next = [start], climb = 0.45 * cell
+  met[start] = 1
+  for (let k = next.pop(); k !== undefined; k = next.pop()) {
+    for (const to of [k - 1, k + 1, k - n, k + n]) {
+      if (met[to] || Math.abs(heights[to] - heights[k]) > climb) continue
+      met[to] = dry(to) ? 1 : 2
+      if (met[to] === 1) next.push(to)
+    }
+  }
+  return (x: number, z: number) => met[node(x, z)] === 1
 }
 
 // Roads converge at the original pad. Search between them, preferring broad
@@ -68,9 +96,13 @@ export function fitFeaturedSite(
   }
   // A terrain-seated apron can straddle a heightfield edge. Refine the coarse search
   // by one cell around each Arrival Court candidate while retaining the same clearance checks.
-  const positions = function* () {
+  const positions = function* (): Generator<{ x: number; z: number; grade: boolean; reachable?: (x: number, z: number) => boolean }> {
     if (available) {
-      for (const p of worldShelves(sampler, clear).slice(0, 160)) yield { ...p, grade: arrival }
+      // Land beyond wheels' reach only when no joined shelf takes the base.
+      const shelves = worldShelves(sampler, clear), joined = groundFromPad(data, sea)
+      for (const p of shelves.filter(p => joined(p.x, p.z)).slice(0, 160)) yield { ...p, grade: arrival, reachable: joined }
+      if (compact) return
+      for (const p of shelves.filter(p => !joined(p.x, p.z)).slice(0, 160)) yield { ...p, grade: arrival, reachable: () => true }
       return
     }
     for (const p of candidates) yield { ...p, grade: false }
@@ -90,11 +122,11 @@ export function fitFeaturedSite(
       ...placed.plan,
       avenueTerrainGrid: { baseX: x + data.size / 2, baseZ: z + data.size / 2, yaw, cell: data.cell },
     }
-    return { data, sampler, core, plan, x, y, z, yaw, grade: placed.grade }
+    return { data, sampler, core, plan, x, y, z, yaw, grade: placed.grade, spots: placed.spots }
   }
   let compact: Parameters<typeof seat> | undefined
   let shelves = 0
-  for (const { x, z, grade } of positions()) {
+  for (const { x, z, grade, reachable } of positions()) {
     if (compact && shelves >= 16) break
     shelves++
     if (Math.max(Math.abs(x), Math.abs(z)) + 65 >= half || !clear(x, z)) continue
@@ -109,12 +141,12 @@ export function fitFeaturedSite(
       if (available && !planSiteGrade(sampler, core, x, z, y, yaw, plinth, clear)) continue
       if (available && !districtFootprintClear(core, 0, (u, v) =>
         clear(x + u * cos + v * sin, z - u * sin + v * cos))) continue
-      const placed = planDistrictSite(sampler, core, expand, x, z, y, yaw, plinth, clear, !!available)
+      const placed = planDistrictSite(sampler, core, expand, x, z, y, yaw, plinth, clear, reachable)
       if (placed && (!available || placed.grade.lanes.length)) return seat(core, placed, yaw)
       // A narrow island may fit the observatory and all of its entrances
       // without the outer district. Keep those roads on the same grade checks.
       if (available && !compact) {
-        const site = planDistrictSite(sampler, core, base => base, x, z, y, yaw, plinth, clear, true)
+        const site = planDistrictSite(sampler, core, base => base, x, z, y, yaw, plinth, clear, reachable)
         if (site?.grade.lanes.length) compact = [core, site, yaw]
       }
     }

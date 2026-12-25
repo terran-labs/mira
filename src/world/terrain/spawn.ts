@@ -1,26 +1,12 @@
 /** Vehicle arrival and safe placement around the materialization pad. */
 import { wrapDelta, wrapDistance } from '../../../shared/wrap'
 import { alpineAscentActive, sampleAlpineAscentRoute } from './alpineValley'
-import { SPAWN_FLAT_RADIUS } from './generate'
+import { arrivalSlots } from './arrivalSlots'
 import { seededBasin, sierraBasinFrame } from './glacialBasinFrame'
 import { hasGlacialLandform, usesGlacialBasinPasses } from './worldTraits'
 import type { HeightSampler } from './sampler'
 
 const SPACING = 7
-// Offset alternate rows by half a vehicle spacing. Use the centre first, then
-// fill outward so a small room stays together and every slot clears the bank.
-const arrivalSlots: { x: number; z: number }[] = []
-const usableRadius = SPAWN_FLAT_RADIUS - 6
-const usableRadiusSq = usableRadius * usableRadius
-const rowHeight = SPACING * Math.sqrt(3) / 2
-for (let row = -Math.floor(usableRadius / rowHeight); row <= Math.floor(usableRadius / rowHeight); row++) {
-  for (let col = -Math.ceil(usableRadius / SPACING); col <= Math.ceil(usableRadius / SPACING); col++) {
-    const x = (col + Math.abs(row % 2) / 2) * SPACING
-    const z = row * rowHeight
-    if (x * x + z * z <= usableRadiusSq) arrivalSlots.push({ x, z })
-  }
-}
-arrivalSlots.sort((a, b) => (a.x * a.x + a.z * a.z) - (b.x * b.x + b.z * b.z))
 /** Spawn this far above the ground so wheels settle instead of starting interpenetrated. */
 export const SPAWN_CLEARANCE = 2
 /** Vertical offset per stacked vehicle when spawning onto the designated materialization pad. */
@@ -323,25 +309,6 @@ function primaryLakeHeading(data: HeightSampler['data'], x: number, z: number): 
   return Math.atan2(-wrapDelta(x, lake.x, size), -wrapDelta(z, lake.z, size))
 }
 
-const slotNormal = { x: 0, y: 1, z: 0 }
-/**
- * The places round a base's approach where a vehicle can stand: the approach itself, then level ground beside
- * and behind it. Never ahead, where the ramp starts.
- */
-function approachSlots(sampler: HeightSampler, { x, z, heading }: { x: number; z: number; heading: number }): SpawnSpot[] {
-  const cos = Math.cos(heading), sin = Math.sin(heading), floor = sampler.heightAt(x, z)
-  const spots: SpawnSpot[] = []
-  for (const slot of arrivalSlots) {
-    if (slot.z < 0) continue
-    const sx = x + slot.x * cos + slot.z * sin, sz = z - slot.x * sin + slot.z * cos, y = sampler.heightAt(sx, sz)
-    const centre = slot.x === 0 && slot.z === 0
-    if (centre || (Math.abs(y - floor) < 1.5 && sampler.normalAt(sx, sz, slotNormal).y > 0.99)) {
-      spots.push({ x: sx, y: y + SPAWN_CLEARANCE, z: sz, heading })
-    }
-  }
-  return spots
-}
-
 /**
  * Where vehicle `index` stands when the arrival itself is taken: a crowded arrival, a stuck bot's way back, the hill
  * of a world without a volcano. A world entered at its base has these places there too. They used to stay at the old
@@ -351,8 +318,8 @@ export function spawnPointAt(sampler: HeightSampler, index: number): SpawnSpot {
   const i = Number.isFinite(index) ? Math.max(0, Math.floor(index)) : 0
   const approach = baseApproach(sampler)
   if (approach) {
-    const spots = approachSlots(sampler, approach)
-    return spots[i % spots.length]
+    const { x, z } = approach.spots[i % approach.spots.length]
+    return { x, y: sampler.heightAt(x, z) + SPAWN_CLEARANCE, z, heading: approach.heading }
   }
   const L = sampler.data.layout
   const pad = L.spawns[0]

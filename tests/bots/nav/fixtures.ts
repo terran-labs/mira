@@ -30,8 +30,15 @@ export function island(kind: string, seed: number): IslandTerrain {
   const data = generateTerrain(seed, currentTerrainSettings())
   const sea = worldLavaAltitude.value
   applyPlanet('volcanic', 1)
+  const t = terrainOf(data, sea)
+  cache.set(key, t)
+  return t
+}
+
+/** Generated land and its sea level as a Terrain. */
+export function terrainOf(data: TerrainData, sea: number): IslandTerrain {
   const s = new HeightSampler(data)
-  const t: IslandTerrain = {
+  return {
     data,
     size: data.size,
     heightAt: (x, z) => s.heightAt(x, z),
@@ -55,8 +62,6 @@ export function island(kind: string, seed: number): IslandTerrain {
     },
     dispose() {},
   }
-  cache.set(key, t)
-  return t
 }
 
 /**

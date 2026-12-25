@@ -1,3 +1,4 @@
+import { arrivalSlots } from '../terrain/arrivalSlots'
 import type { HeightSampler } from '../terrain/sampler'
 import { MAX_DRIVABLE_RAMP_TAN, type ArchPrimitive, type AvenueSpec, type SpaceBasePlan } from './grammar'
 import { gradeFitsFeatures, planSiteGrade, sampleSiteGrade, withLanding, type SiteGrade } from './siteGrading'
@@ -112,13 +113,70 @@ function avenueFitsTerrain(avenue: AvenueSpec, height: (x: number, z: number) =>
   return true
 }
 
+/** How far out from a ramp a landing may stand (m), nearest first. */
+const LANDING_SETBACKS = [12, 18, 24, 30, 36]
+/** Nothing of the base stands or hangs within this of a landing's middle (m): its disc and a truck beside it. */
+const LANDING_ROOM = 10
+/** Nearest anything over the driver's eye line stands in the view ahead (m), and half that view's width per metre. */
+const LANDING_VIEW = 14, VIEW_SPREAD = Math.tan(22 * Math.PI / 180), EYE_HEIGHT = 3
+/** Places a landing keeps for vehicles: the room round each (m), and how many it needs. */
+const SPOT_ROOM = 5.5, LANDING_SPOTS = 8
+
+type Landed = { grade: SiteGrade; spots: { x: number; z: number }[] }
+
+/**
+ * Choose where a driver arrives (#1104, #1119): on the lane of whichever ramp gives, nearest to it, open sky, a
+ * clear view ahead and level places for a full room. The first ramp used to be taken unseen, which set the
+ * Glacial arrival under its spiral's own ring road and the Desert one between a dome and a raised road.
+ */
+function planLanding(
+  sampler: HeightSampler, plan: SpaceBasePlan, site: SiteGrade, toWorld: (x: number, z: number) => [number, number],
+  groundFree: (x: number, z: number) => boolean, reachable: (x: number, z: number) => boolean,
+): Landed | null {
+  const standing: { x: number; z: number; top: number }[] = []
+  districtFootprintClear({ ...plan, primitives: plan.primitives.filter(p => p.kind !== 'avenue') }, 0, (lx, lz, y) => {
+    const [x, z] = toWorld(lx, lz)
+    standing.push({ x, z, top: y === undefined ? Infinity : site.y + y })
+    return true
+  })
+  for (const setback of LANDING_SETBACKS) for (const lane of site.lanes) {
+    const { dx, dz, length } = lane
+    if (!reachable(lane.x + dx * (length + 8), lane.z + dz * (length + 8))) continue
+    const grade = withLanding(sampler, site, lane, setback, groundFree)
+    if (!grade?.landing) continue
+    const { x, z, y } = grade.landing
+    if (standing.some(p => {
+      const u = p.x - x, v = p.z - z, d = Math.hypot(u, v), ahead = -(u * dx + v * dz)
+      return d < LANDING_ROOM ? p.top > y + 0.5
+        : d < LANDING_VIEW && p.top > y + EYE_HEIGHT && ahead > 0 && Math.abs(u * dz - v * dx) < ahead * VIEW_SPREAD
+    })) continue
+    const height = sampleSiteGrade(sampler, grade)
+    const spots = arrivalSlots
+      // Beside and behind the first arrival, never ahead of it, where the ramp starts.
+      .filter(slot => slot.z >= 0)
+      .map(slot => ({ x: x + slot.x * dz + slot.z * dx, z: z - slot.x * dx + slot.z * dz }))
+      .filter((spot, i) => i === 0 || (groundFree(spot.x, spot.z)
+        && !standing.some(p => p.top > y + 0.5 && Math.hypot(p.x - spot.x, p.z - spot.z) < SPOT_ROOM)
+        && standsLevel(height, spot, y)))
+    if (spots.length >= LANDING_SPOTS) return { grade, spots }
+  }
+  return null
+}
+
+/** Whether a vehicle set down here rests as it was placed, on ground about as high as the landing. */
+function standsLevel(height: (x: number, z: number) => number, { x, z }: { x: number; z: number }, landing: number): boolean {
+  const ground = [[0, 0], [3, 0], [-3, 0], [0, 3], [0, -3]].map(([u, v]) => height(x + u, z + v))
+  return Math.abs(ground[0] - landing) < 1.5 && Math.max(...ground) - Math.min(...ground) < 0.6
+}
+
 /** Fit one candidate on its actual terrain. The caller may try another pose without mutating the heightfield. */
 export function planDistrictSite(
   sampler: HeightSampler, core: SpaceBasePlan, expand: ExpandSpaceBase,
   cx: number, cz: number, targetY: number, yaw: number, plinthRadius: number,
   groundFree: (x: number, z: number) => boolean = () => true,
-  fitLanding = false,
-): { plan: SpaceBasePlan; grade: SiteGrade } | null {
+  /** Fit an arrival too, on a lane that ends on ground this accepts. */
+  reachable?: (x: number, z: number) => boolean,
+): { plan: SpaceBasePlan; grade: SiteGrade; spots?: Landed['spots'] } | null {
   const c = Math.cos(yaw), sn = Math.sin(yaw)
   const toWorld = (x: number, z: number): [number, number] => [cx + x * c + z * sn, cz - x * sn + z * c]
   const plan = expand(core, (x, z) => sampler.heightAt(...toWorld(x, z)) - targetY)
@@ -126,8 +184,10 @@ export function planDistrictSite(
   if (!districtFootprintClear(plan, core.primitives.length, (x, z) => groundFree(...toWorld(x, z)))) return null
   const site = planSiteGrade(sampler, plan, cx, cz, targetY, yaw, plinthRadius, groundFree)
   if (!site || !gradeFitsFeatures(site, groundFree)) return null
-  const grade = fitLanding ? withLanding(sampler, site, groundFree) : site
-  if (!grade) return null
+  const landed: Landed | { grade: SiteGrade; spots?: undefined } | null = reachable
+    ? planLanding(sampler, plan, site, toWorld, groundFree, reachable) : { grade: site }
+  if (!landed) return null
+  const { grade, spots } = landed
   const gradeHeight = sampleSiteGrade(sampler, grade)
   const localGrade = (x: number, z: number): number => gradeHeight(...toWorld(x, z)) - targetY
   if (plan.primitives.some(p => p.kind === 'avenue' && !avenueFitsTerrain(p, localGrade))) return null
@@ -145,5 +205,5 @@ export function planDistrictSite(
     // have to clear the actual heightfield, including each inherited ramp.
     return localGrade(x, z) <= y + (entry ? 0.35 : 0.08)
   }, true)
-  return roadClear ? { plan, grade } : null
+  return roadClear ? { plan, grade, spots } : null
 }

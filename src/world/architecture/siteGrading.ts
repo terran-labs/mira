@@ -53,7 +53,8 @@ interface Terrace { readonly x: number; readonly z: number; readonly r: number; 
 interface RampCut { readonly pts: readonly (readonly [number, number, number])[]; readonly halfWidth: number }
 
 export interface SiteGrade {
-  readonly landing?: { x: number; z: number; y: number; radius: number }
+  /** Where a driver arrives: a level disc on a lane, (dx, dz) pointing away from the ramp it faces. */
+  readonly landing?: { x: number; z: number; y: number; radius: number; dx: number; dz: number }
   readonly cx: number; readonly cz: number; readonly y: number
   readonly plinthRadius: number; readonly plinthTaper: number
   readonly lanes: readonly Lane[]
@@ -194,16 +195,15 @@ export function gradeFitsFeatures(g: SiteGrade, groundFree: (x: number, z: numbe
 // Include every vertex of each triangle under the disc, then blend into the
 // planned approach. Check the whole blend before writing any heights.
 const LANDING_BLEND = 10
-export function withLanding(s: HeightSampler, grade: SiteGrade, free: (x: number, z: number) => boolean): SiteGrade | null {
-  const lane = grade.lanes[0]
-  if (!lane) return null
-  const setback = 12
+/** Nearest a landing stands to its ramp (m). Level with the ramp's foot there, and with its lane further out. */
+const LANDING_SETBACK = 12
+export function withLanding(s: HeightSampler, grade: SiteGrade, lane: Lane, setback: number, free: (x: number, z: number) => boolean): SiteGrade | null {
   const x = lane.x + lane.dx * setback, z = lane.z + lane.dz * setback
-  const y = lane.toeY ?? grade.y
+  const y = laneHeight(lane, grade.y, setback > LANDING_SETBACK ? setback : 0)
   const { cell, size } = s.data
   const radius = PAD_DECK_RADIUS + cell * Math.SQRT2
   const reach = radius + LANDING_BLEND
-  const result = { ...grade, landing: { x, z, y, radius },
+  const result = { ...grade, landing: { x, z, y, radius, dx: lane.dx, dz: lane.dz },
     radius: Math.max(grade.radius, Math.hypot(x - grade.cx, z - grade.cz) + reach) }
   const first = (p: number) => Math.ceil((p - reach + size / 2) / cell) * cell - size / 2
   for (let u = first(x); u <= x + reach; u += cell) {
@@ -217,6 +217,12 @@ export function withLanding(s: HeightSampler, grade: SiteGrade, free: (x: number
     }
   }
   return result
+}
+
+/** Height of a lane's profile `u` metres out from its ramp. */
+function laneHeight(l: Lane, base: number, u: number): number {
+  const t = Math.max(0, Math.min(1, u / l.length))
+  return (l.toeY ?? base) + l.rise * t * t * (3 - 2 * t)
 }
 
 /** The strongest claim on the ground at (px, pz), d from the centre: the pad, a terrace or a lane. */
@@ -242,8 +248,7 @@ export function gradeAt(g: SiteGrade, px: number, pz: number, d = Math.hypot(px 
     // A lane's own core always wins: where a terrace's graded disc overlapped it, the flat disc
     // left a 1.5 m step across the rising lane (#542).
     if (lw > w || lw === 1) {
-      const t = Math.max(0, Math.min(1, u / l.length))
-      w = lw; target = (l.toeY ?? g.y) + l.rise * t * t * (3 - 2 * t)
+      w = lw; target = laneHeight(l, g.y, u)
       laneCore = lw === 1
     }
   }
