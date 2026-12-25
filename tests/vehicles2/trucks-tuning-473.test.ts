@@ -38,6 +38,7 @@ import { seaLevel } from '../../src/world/seaLevel'
 import { attachVehicleEffects } from '../../src/vehicles/effects'
 import { headlampOptics } from '../../shared/previewParams'
 import { postBloomThreshold } from '../../src/fx/post/params'
+import { skyExposure } from '../../src/world/sky/skyParams'
 import { makeBed } from '../vehicles/harness'
 import { resetParams } from '../vehicles/miraScenarios'
 
@@ -122,7 +123,8 @@ describe('high-speed e-brake drift stability across all vehicles (#473)', () => 
   ])('%s carves a controllable drift at 28 m/s without snapping into a 180-230° spinout', async (_name, build) => {
     const r = await runDrift(build, 28, 0.8)
     // No involuntary 180-230° spinout on release, and it stays on its wheels. How far it turns, how
-    // much it slips and how fast it leaves are tuning: the handling report carries them.
+    // much it slips and how fast it leaves are tuning, which runDrift still measures and returns. No
+    // report prints them yet: the handling report has a handbrake turn for the Buggy only (#1145).
     expect(r.endYaw).toBeLessThan(145)
     expect(r.minUp).toBeGreaterThan(0.95)
   })
@@ -191,8 +193,8 @@ describe('zero hexagon scale shader on Cyber and Omega (#450, #451)', () => {
 })
 
 describe('always-on HDR emissive bloom headlights and DRLs (#450, #451)', () => {
-  it('emits above the daylight HDR bloom threshold (exposed above post.bloomThreshold at 0.3 exposure) on Omega, Cyber, Hovercraft and Buggy, and lights the Jet ribbon by its daytime running light', async () => {
-    const DAY_EXPOSURE = 0.3
+  it('emits above the daylight HDR bloom threshold (exposed above post.bloomThreshold at the sky's default exposure) on Omega, Cyber, Hovercraft and Buggy, and lights the Jet ribbon by its daytime running light', async () => {
+    const DAY_EXPOSURE = skyExposure.def.default as number
     const BLOOM_THRESHOLD = postBloomThreshold.def.default as number
     headlightsEnabled.value = true
     headlightDrl.value = 1

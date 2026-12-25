@@ -106,7 +106,9 @@ describe('Wave 39B: gear pipeline merges & mobile headlamp-optics diet (#151, #4
     }
   })
 
-  it('compiles the headlamp housing for phones and for desktop, f16 and f32', () => {
+  // Full precision only: the shared test builder reports no half precision support, so the housing's
+  // own half precision function is compiled by no test yet (#1147).
+  it('compiles the headlamp housing for phones and for desktop at full precision', () => {
     params.set(qualityProfile.def.id, 2)
     const desktopBatch = new HeadlampBatch()
     params.set(qualityProfile.def.id, 1)

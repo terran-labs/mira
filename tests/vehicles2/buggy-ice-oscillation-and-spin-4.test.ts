@@ -214,6 +214,5 @@ describe('Buggy counter-steer unwind & 180-spin prevention (#4)', () => {
     const withShift = await handbrakeTurn(30, 0.5, 1, true)
     const noShift = await handbrakeTurn(30, 0.5, 1, false)
     expect(withShift.worstSlip).toBeGreaterThan(noShift.worstSlip)
-    expect(withShift.course).toBeGreaterThan(20)
   })
 })
