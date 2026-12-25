@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
 import { synthYetiVoice } from '../../src/audio/YetiVoice'
+import { YETI_FAMILY } from '../../src/world/creatures/glacialFauna/yetiSpecies'
 import { onYetiPhrase, type YetiPhrase } from '../../src/world/yetiSpeech'
 import {
   createYetiSpeechCue, createYetiSpeechEmitter, YETI_MEANINGS, yetiGlyph, yetiSpeechAt, yetiWord,
-  setYetiSpeechWindow, YETI_TRACT, YETI_VOWELS,
+  FIRST_END, setYetiSpeechWindow, YETI_TRACT, YETI_VOWELS,
 } from '../../src/world/yetiCamp/language'
 
 const seed = 526290
@@ -154,6 +155,11 @@ function graph(over: Partial<YetiPhrase> = {}) {
   const nodes: ReturnType<typeof make>[] = []
   function node() { const n = make(); nodes.push(n); return n }
   const throat = node(), air = node()
+  const pitch: { value: number; time: number }[] = []
+  throat.frequency.linearRampToValueAtTime = (value, time) => {
+    record(value, time)
+    pitch.push({ value, time: time - 1.2 })
+  }
   const context = Object.assign(new EventTarget(), {
     currentTime: 1, state: 'running', sampleRate: 8000, createGain: node, createBiquadFilter: node,
     createOscillator: () => throat, createBufferSource: () => air,
@@ -163,8 +169,25 @@ function graph(over: Partial<YetiPhrase> = {}) {
   })
   const stop = synthYetiVoice(context as unknown as BaseAudioContext, {} as AudioNode, { duration: 2 } as AudioBuffer,
     { ...at(at(0).untilCall), ...mouth, level: 1, size: 1, ...over }, 1.2, done)
-  return { context, done, stop, throat, air, schedule }
+  return { context, done, stop, throat, air, schedule, pitch }
 }
+
+it('opens the child’s jaw fully on the first vowel of the visitor word, after the rounded w', () => {
+  for (let t = 0; t < 120; t += .1) {
+    const cue = at(t)
+    if (cue.meaning !== 'visitor' || cue.kind !== 'reply' || cue.speaker < 0) continue
+    const start = t - cue.elapsed
+    const voice = graph({ ...cue, size: YETI_FAMILY[cue.speaker].spec.scale })
+    // The first syllable reaches its pitch accent when the vowel is fully open.
+    const first = voice.pitch.filter(p => p.time < cue.duration * FIRST_END)
+    const peak = first.reduce((a, b) => a.value > b.value ? a : b)
+    voice.stop()
+    expect(at(start + peak.time).voiceOpen).toBeCloseTo(1, 6)
+    expect(at(start + peak.time - .01).voiceOpen).toBeLessThan(1)
+    return
+  }
+  throw Error('The child never said the visitor word')
+})
 
 it('articulates distinct words even at identical timing and pitch, with a separate closed-mouth response', () => {
   const schedules = new Set<string>()

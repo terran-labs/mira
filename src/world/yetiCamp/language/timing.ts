@@ -1,5 +1,6 @@
+import { YETI_FAMILY } from '../../creatures/glacialFauna/yetiSpecies'
 import { hash2 } from '../../terrain/noise'
-import { YETI_MEANINGS, type YetiMeaning } from './words'
+import { YETI_MEANINGS, YETI_SPEECH, yetiWord, type YetiMeaning } from './words'
 
 export interface YetiSpeechCue {
   seed: number
@@ -46,9 +47,29 @@ export const LOOK_UP = .35, WATCH_BEFORE_REPLY = .33, WATCH_DURATION = 2.6
 export const SECOND_ONSET = .53
 export const FIRST_END = .49
 export const VOWEL_PEAK = .39
+const { speaker, onset, vowel } = YETI_SPEECH
+export const smallness = (size: number) => 1 - Math.max(speaker.minSize, Math.min(speaker.maxSize, size))
+
+/** Seconds from the start of one syllable. A long rounded w delays the
+ * open vowel in a child's short reply without moving the next syllable. */
+export function syllableTiming(letter: string, span: number, small: number,
+  out: { attack: number; open: number; peak: number }) {
+  out.attack = letter === 'w'
+    ? Math.min(span * onset.wAttack, onset.wSeconds + onset.wSmallSeconds * small)
+    : Math.min(span * onset.attack, letter === 'k' ? onset.kSeconds : onset.maxSeconds)
+  out.open = out.attack + Math.min(vowel.transitionSeconds, vowel.transition * span)
+  out.peak = Math.max(span * VOWEL_PEAK, out.open + vowel.swellSeconds)
+  return out
+}
+
+// Only the final vowel varies with the tribe. Cache the consonants for both syllables.
+const words = YETI_MEANINGS.map(meaning => yetiWord(meaning, 0))
+const jaw = { attack: 0, open: 0, peak: 0 }
 const ease = (x: number) => x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x)
-function opening(t: number) {
-  return ease((t - .13) / (VOWEL_PEAK - .13)) * ease((1 - t) / .35)
+function opening(t: number, letter: string, span: number, small: number) {
+  if (t <= .13 || t >= 1) return 0
+  const peak = syllableTiming(letter, span, small, jaw).peak / span
+  return ease((t - .13) / (peak - .13)) * ease((1 - t) / .35)
 }
 
 /** Read from room seconds plus the gathering's fixed phase. No local clock or accumulated time. */
@@ -78,7 +99,8 @@ export function yetiSpeechAt(seed: number, seconds: number, out: YetiSpeechCue):
   const shift = hash2(Math.floor(slot / count), 1, seed) % count
   out.seed = seed
   out.slot = slot
-  out.meaning = YETI_MEANINGS[((slot + shift) % count + count) % count]
+  const wordIndex = ((slot + shift) % count + count) % count
+  out.meaning = YETI_MEANINGS[wordIndex]
   out.untilCall = untilCall
   out.replyDelay = 1.35 + .55 * unit(slot, 3, seed)
   if (available < out.replyDelay - WATCH_BEFORE_REPLY + WATCH_DURATION) return out
@@ -98,7 +120,10 @@ export function yetiSpeechAt(seed: number, seconds: number, out: YetiSpeechCue):
   out.duration = duration
   if (!murmur) {
     const t = elapsed / duration
-    out.voiceOpen = opening(t / FIRST_END) + .8 * opening((t - SECOND_ONSET) / (1 - SECOND_ONSET))
+    const small = smallness(YETI_FAMILY[out.speaker].spec.scale)
+    const word = words[wordIndex]
+    out.voiceOpen = opening(t / FIRST_END, word[0], duration * FIRST_END, small)
+      + .8 * opening((t - SECOND_ONSET) / (1 - SECOND_ONSET), word[2], duration * (1 - SECOND_ONSET), small)
   }
   return out
 }
