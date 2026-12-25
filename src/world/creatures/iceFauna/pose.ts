@@ -128,12 +128,15 @@ function filePose(file: PenguinFile, m: number, world: IceWorld, t: number, body
   pose.flipperSpread = 0.15; pose.display = 0; pose.bill = 0
   pose.headYaw = 0; pose.headPitch = 0; pose.headRoll = 0
   const ground = (): void => { body.y = world.ground(body.x, body.z) }
+  const step = .16 * s
+  const walkingSpread = (stride: number) => .35 + .1 * Math.sin(stride * .5)
+  const peeringSpread = () => .4 + .25 * Math.max(0, Math.sin(t * 1.3 + member.phase))
   const waddle = (route: typeof file.up, dist: number, act: string): void => {
     routeAt(route, dist, at)
     body.x = at.x; body.z = at.z; ground(); body.yaw = yawOf(at.hx, at.hz)
     pose.gait = 1
-    pose.stride = dist / (0.16 * s) // about one short step every 16 cm
-    pose.flipperSpread = 0.35 + 0.1 * Math.sin(pose.stride * 0.5)
+    pose.stride = dist / step
+    pose.flipperSpread = walkingSpread(pose.stride)
     body.act = act
   }
   const go = u - walkUp - dither - member.follow
@@ -149,25 +152,29 @@ function filePose(file: PenguinFile, m: number, world: IceWorld, t: number, body
     body.yaw = huddleSpot(file, m, t, spotA) + 0.35 * Math.sin(t * 0.37 + member.phase)
     body.x = spotA.x; body.z = spotA.z; ground()
     peer(amount)
-    pose.flipperSpread = 0.4 + 0.25 * Math.max(0, Math.sin(t * 1.3 + member.phase))
-    pose.gait = .25 * Math.max(0, Math.sin(t * .8 + member.phase)) * ease(-go / .45)
-    pose.stride = t * 3
+    // Keep the beat of the arriving step as it shortens to a shuffle.
+    pose.stride = (u * PENGUIN_WALK - member.gap) / step
+    pose.flipperSpread = (1 - amount) * walkingSpread(pose.stride) + amount * peeringSpread()
+    pose.gait = 1 - amount + amount * .25 * Math.max(0, Math.sin(t * .8 + member.phase)) * ease(-go / .45)
     body.act = 'dither'
   }
   if (u < walkUp + dither) {
     // In file, the leader first; each stops at its own spot in the huddle behind the brow.
     const lead = u * PENGUIN_WALK - member.gap
     const huddleAt = file.up.length - member.back
-    if (lead < 0) {
-      // Still in line behind home, shuffling forward as the ones ahead set off.
-      body.yaw = queueSpot(file, -lead, spotA)
-      body.x = spotA.x; body.z = spotA.z; ground()
-      pose.gait = lead > -member.gap ? 1 : 0
-      pose.stride = lead / (0.16 * s)
-      body.act = 'wait'
+    if (lead < huddleAt) {
+      if (lead < 0) {
+        // Still in line behind home, shuffling forward as the ones ahead set off.
+        body.yaw = queueSpot(file, -lead, spotA)
+        body.x = spotA.x; body.z = spotA.z; ground()
+        pose.stride = lead / step
+        pose.flipperSpread = walkingSpread(pose.stride)
+        body.act = 'wait'
+      } else waddle(file.up, lead, 'file')
+      pose.gait = ease(u * PENGUIN_WALK / step)
+      pose.flipperSpread = .15 + (pose.flipperSpread - .15) * pose.gait
       return
     }
-    if (lead < huddleAt) { waddle(file.up, lead, 'file'); return }
     // The last step into the huddle: from the route onto its own spot.
     const k = ease((lead - huddleAt) / 1.2)
     routeAt(file.up, huddleAt, at)
@@ -176,8 +183,6 @@ function filePose(file: PenguinFile, m: number, world: IceWorld, t: number, body
     if (k < 1) {
       body.x = ax + (body.x - ax) * k; body.z = az + (body.z - az) * k; ground()
       body.yaw = turnTo(ay, body.yaw, k)
-      pose.gait = Math.max(pose.gait, 1 - k)
-      pose.stride = lead / (0.16 * s)
     }
     return
   }
@@ -210,7 +215,7 @@ function filePose(file: PenguinFile, m: number, world: IceWorld, t: number, body
     pose.kickPhase = t * 9 + member.phase
     pose.flap = pose.prone * 0.6 * pushing * Math.sin(t * 5 + member.phase)
     // Flippers held low along the flanks while sliding, out just enough to push.
-    pose.flipperSpread = 0.3 + 0.15 * pose.prone
+    pose.flipperSpread = .45 * tip - .1 * pop + (1 - tip) * peeringSpread()
     peer(1 - tip)
     pose.headPitch -= .35 * pose.prone // head up while sliding
     body.act = pose.prone > 0.5 ? 'slide' : pop > 0.5 ? 'wait' : 'dither'
@@ -228,7 +233,8 @@ function filePose(file: PenguinFile, m: number, world: IceWorld, t: number, body
     if (lead < 0) {
       body.x = spotA.x; body.z = spotA.z; ground()
       body.yaw = y0
-      pose.flipperSpread = 0.5 + 0.4 * Math.max(0, Math.sin(t * 7 + member.phase))
+      const shake = ease(Math.min(w, -lead / PENGUIN_WALK) / .25)
+      pose.flipperSpread = .35 + shake * (.15 + .4 * Math.max(0, Math.sin(t * 7 + member.phase)))
       body.act = 'wait'
       return
     }
@@ -238,7 +244,10 @@ function filePose(file: PenguinFile, m: number, world: IceWorld, t: number, body
     const keep = 1 - ease(dist / 4)
     body.x += offX * keep; body.z += offZ * keep; ground()
     body.yaw = turnTo(body.yaw, y0, keep)
-    if (lead >= end) { pose.gait = 0; body.act = 'wait' }
+    const last = ease((end - dist) / step)
+    pose.gait = ease(dist / step) * last
+    pose.flipperSpread = .15 + (pose.flipperSpread - .15) * last
+    if (lead >= end) body.act = 'wait'
     return
   }
   // Milling at home: small wanders round the spot, preening, the odd head-up call. It walks out of

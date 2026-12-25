@@ -133,7 +133,11 @@ export function crossingPenguinAt(cr: LeadCrossing, m: number, world: IceWorld, 
     at(from + (to - from) * k, p)
     body.x = p.x; body.z = p.z; body.y = world.ground(p.x, p.z)
     body.yaw = yawOf(nx * Math.sign(to - from), nz * Math.sign(to - from))
-    pose.gait = k < 1 ? 1 : 0; pose.stride = dist / (0.16 * member.scale); pose.flipperSpread = 0.35
+    // Finish the last step before changing from walking to shuffling in place.
+    const step = .16 * member.scale
+    pose.gait = ease(Math.min(dist, Math.abs(to - from) - dist) / step)
+    pose.stride = dist / step
+    pose.flipperSpread = .35
     body.act = act
   }
   const v = u - cr.walk - cr.dither, go = v - member.follow
@@ -143,7 +147,6 @@ export function crossingPenguinAt(cr: LeadCrossing, m: number, world: IceWorld, 
     const dist = u * PENGUIN_WALK - member.gap
     if (dist < HOME_BACK + member.gap - member.back - 0.6) {
       walkOn(-homeD, -queueD, Math.max(0, dist), dist <= 0 ? 'mill' : 'file')
-      if (dist <= 0) pose.gait = 0
       penguinBank(world, body, pose)
       return
     }
@@ -157,7 +160,7 @@ export function crossingPenguinAt(cr: LeadCrossing, m: number, world: IceWorld, 
     // Each bird keeps peering until its own takeoff.
     pose.headPitch = .5 * look + sway * (.15 * Math.sin(t * .6 + member.phase) - .1)
     pose.headYaw = peer * look
-    pose.flipperSpread = .55 + sway * (.25 * Math.max(0, Math.sin(t * 1.3 + member.phase)) - .15)
+    pose.flipperSpread = .35 + .2 * look + sway * (.25 * Math.max(0, Math.sin(t * 1.3 + member.phase)) - .15)
     pose.gait = .25 * sway * Math.max(0, Math.sin(t * .8 + member.phase))
     pose.stride = t * 3
     body.act = 'queue'
@@ -199,7 +202,8 @@ export function crossingPenguinAt(cr: LeadCrossing, m: number, world: IceWorld, 
       const swing = ease(Math.min(s, span - s) / .5)
       const depth = Math.min(1, under)
       body.pitch = .5 * Math.cos(Math.min(s, span) / hop * Math.PI) * swing * (depth + (1 - depth) * ease(leap / .25))
-      pose.prone = 1; pose.flap = Math.sin(t * 9 + member.phase); pose.flipperSpread = 0.45; pose.headPitch = -0.3
+      pose.prone = 1; pose.flap = swing * Math.sin(t * 9 + member.phase)
+      pose.flipperSpread = .6 - .15 * swing; pose.headPitch = -.3
       body.act = leap > 0.05 ? 'porpoise' : 'swim'
       return
     }
@@ -210,7 +214,7 @@ export function crossingPenguinAt(cr: LeadCrossing, m: number, world: IceWorld, 
     body.x = p.x; body.z = p.z
     body.y = swimY + (landY - swimY) * k + 0.45 * Math.sin(k * Math.PI)
     body.yaw = yawOf(nx, nz)
-    pose.prone = 1 - k; pose.flipperSpread = 0.6
+    pose.prone = 1 - k; pose.flipperSpread = .6 - .25 * k
     pose.headPitch = -.3 * (1 - k)
     penguinBank(world, body, pose, k)
     body.act = go - enter - swim < 0.8 ? 'exit' : 'mill'

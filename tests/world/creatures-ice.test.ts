@@ -106,13 +106,16 @@ function animal<P>(build: IceBuilder<P>, pose: P) {
 const angle = (a: THREE.Quaternion, b: THREE.Quaternion) => a.angleTo(b)
 const flat: IceWorld = { seed: 1, size: 2048, ground: () => 0, ice: 0 }
 
-it('a penguin keeps looking over the edge as it leans into a slide or a dive', () => {
-  const bird = animal(buildPenguin, newPenguinPose()), { body, pose, show } = bird
-  const file = iceOf(373048).plan.files[0]
-  const lead: LeadCrossing = {
-    members: file.members, mx: 0, mz: 0, nx: 1, nz: 0, ux: 0, uz: 1, r: 12, sea: 0,
+function crossing(members: LeadCrossing['members']): LeadCrossing {
+  return {
+    members, mx: 0, mz: 0, nx: 1, nz: 0, ux: 0, uz: 1, r: 12, sea: 0,
     walk: 48, dither: 10, cascade: 32, walkOff: 48, mill: 22, half: 160, offset: 0,
   }
+}
+
+it('a penguin keeps looking over the edge as it leans into a slide or a dive', () => {
+  const bird = animal(buildPenguin, newPenguinPose()), { body, pose, show } = bird
+  const file = iceOf(373048).plan.files[0], lead = crossing(file.members)
   for (const m of [0, 1]) {
     const delay = file.members[m].follow
     const slide = file.walkUp + file.dither - file.offset
@@ -125,6 +128,38 @@ it('a penguin keeps looking over the edge as it leans into a slide or a dive', (
       crossingPenguinAt(lead, m, flat, t, body, pose)
       return show(t)
     }, angle)
+  }
+  bird.dispose()
+})
+
+it('a penguin folds its flippers and finishes its step without a jump at the ice edge', () => {
+  const bird = animal(buildPenguin, newPenguinPose()), { root, body, pose, show } = bird
+  const file = iceOf(373048).plan.files[0], lead = crossing(file.members), member = file.members[1]
+  const blade = root.getObjectByName('flipperR')!.getObjectByName('blade')!
+  const foot = root.getObjectByName('footR')!
+  // Follow the blade tip and the toe relative to the bird, so travel cannot hide a cut.
+  function sample(t: number, water: boolean) {
+    if (water) crossingPenguinAt(lead, 1, flat, t, body, pose)
+    else penguinAt(file, 1, flat, t, body, pose)
+    show(t)
+    return {
+      tip: root.worldToLocal(blade.localToWorld(new THREE.Vector3(-.065, -.02, .10))),
+      toe: root.worldToLocal(foot.localToWorld(new THREE.Vector3(.13, -.068, 0))),
+    }
+  }
+  const huddle = (file.up.length - member.back + member.gap) / PENGUIN_WALK - file.offset
+  const slide = file.walkUp + file.dither - file.offset
+  const wait = slide + file.cascade
+  const dive = lead.walk + lead.dither
+  for (const [name, start, end, water] of [
+    ['huddle', huddle - .3, huddle + 2.3, false],
+    ['slide', slide + member.follow - .3, slide + member.follow + .8, false],
+    ['shake', wait - .3, wait + member.gap / PENGUIN_WALK + .3, false],
+    ['queue', 0, dive, true],
+    ['crossing', dive, dive + lead.cascade + .5, true],
+  ] as const) {
+    continuous(name, start, end, t => sample(t, water),
+      (a, b) => Math.max(a.tip.distanceTo(b.tip), a.toe.distanceTo(b.toe)))
   }
   bird.dispose()
 })
