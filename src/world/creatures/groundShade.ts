@@ -27,6 +27,24 @@ const LIFT = .012
 /** How dark the ground gets right under a body that lies on it. */
 const DARKEST = .42
 
+/**
+ * How much of its daylight colour painted shade keeps at this hour. It is painted, not lit: as bright at night as by day, it
+ * was lighter than the rock it lay on, and every hoof stood in a faint orange glow (25 December 2026).
+ */
+export const shadeKeeps = () => 1 - .95 * Math.max(0, Math.min(1, skyAccessLight.night || 0))
+
+/** What the shade under a hoof or a paw is drawn with, on a `shadeGeometry`. */
+export function footShade(mobile: boolean): THREE.MeshBasicNodeMaterial {
+  const material = scenery(new THREE.MeshBasicNodeMaterial({
+    name: 'Foot shade', vertexColors: true, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2,
+  }), mobile)
+  material.colorNode = vec3(uniform(shadeKeeps()).onFrameUpdate(shadeKeeps) as N)
+  return material
+}
+
+/** What shade is painted with, linear: a warm near black. */
+export const SHADE = [.037, .023, .013] as const
+
 /** A unit disc, dark in the middle and clear at its edge: by default the falloff a deer's hoof wants. */
 export function shadeGeometry(fall = (r: number) => .3*(1-r*r)**2) {
   const points: number[] = [], colors: number[] = [], indices: number[] = []
@@ -36,7 +54,7 @@ export function shadeGeometry(fall = (r: number) => .3*(1-r*r)**2) {
     for (let j = 0; j < segments; j++) {
       const a = j*Math.PI*2/segments
       points.push(r*Math.cos(a),0,r*Math.sin(a))
-      colors.push(.037,.023,.013,fall(r))
+      colors.push(...SHADE, fall(r))
       if (i) {
         const n = segments*i+j, next = segments*i+(j+1)%segments
         indices.push(n-segments,next,n,next,n-segments,next-segments)
@@ -134,8 +152,7 @@ export class GroundShade {
       name: 'Animal ground shade', transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2,
     }), mobile)
     const strength: N = uniform(faunaShade.value).onFrameUpdate(() => faunaShade.value)
-    // The shade is painted. Dim its colour with the snow at night, as for the polar bears.
-    const light: N = uniform(1).onFrameUpdate(() => 1 - .95 * skyAccessLight.night)
+    const light: N = uniform(shadeKeeps()).onFrameUpdate(shadeKeeps)
     const skin: N = vertexColor()
     material.colorNode = vec3(skin.rgb).mul(light)
     material.opacityNode = float(skin.a).mul(attribute('aShade', 'float') as N).mul(strength).min(1)

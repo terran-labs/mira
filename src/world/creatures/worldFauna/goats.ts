@@ -20,7 +20,6 @@ import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../../distu
 import { worldPeople, worldVehicles, type WorldPerson } from '../../people'
 import { dayNow } from '../../sky/dayCycle'
 import { freezeMatrix } from '../../staticMatrix'
-import { skyAccessLight } from '../../terrain/caves/skyAccessNodes'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
@@ -28,7 +27,7 @@ import { applyBubbleRide, FURTHEST, newBubbleRide, stepBubbleRide, turnRate, way
 import type { CastFamily, CastMember } from '../cast'
 import { creatureRoom, followCreatureTrip, planHold, proposeCreatureTrip, retellCreatureEvents, type CreatureTripState } from '../events'
 import { followGaze, type Gaze } from '../gaze'
-import { shadeGeometry } from '../groundShade'
+import { footShade, shadeGeometry } from '../groundShade'
 import { heedVehicle } from '../makeWay'
 import { planWay, planWhereabouts, type Whereabouts } from '../meet'
 import type { CreatureMember } from '../plan'
@@ -45,7 +44,7 @@ import type { DeerLook } from './deer'
 import { GOAT_MEMBERS, goatLedgesOf, planGoats, type GoatBands, type GoatTuning } from './goatHabitat'
 import { ALPINE_FAUNA_RECIPE, type WorldFaunaContext } from './index'
 import { mountainGoat } from './mountainGoat'
-import { joint, materials, randomStream, scenery, type Ground } from './sculpt'
+import { joint, materials, randomStream, type Ground } from './sculpt'
 
 // In GOAT_MEMBERS order: name, sculpt and sculpt seed.
 const GOATS = [
@@ -141,9 +140,7 @@ export function createMountainGoats(ctx: WorldFaunaContext): MountainGoatsHandle
   freezeMatrix(top)
   const palette = materials(mobile, true), batch = new FaunaBatch()
   const shade = shadeGeometry()
-  const shadeMaterial = scenery(new THREE.MeshBasicNodeMaterial({
-    vertexColors: true, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2,
-  }), mobile)
+  const shadeMaterial = footShade(mobile)
   // Built even in a world whose hills hold no band yet: a setting may ask for one in play, and
   // nothing may be sculpted or compiled then.
   const flock: Goat[] = GOAT_MEMBERS.map((spec, i) => {
@@ -328,8 +325,6 @@ export function createMountainGoats(ctx: WorldFaunaContext): MountainGoatsHandle
         shown = room
       } else shown += dt * (1 + Math.max(-.5, Math.min(.5, (room - shown - dt) * .5)))
     }
-    // The shade under a hoof is painted: it dims with the ground at night, as the shade under the body does, or it would glow there.
-    shadeMaterial.color.setScalar(1 - .95 * skyAccessLight.night)
     // Each is drawn whole at one of three levels by distance. Metres, before the quality level's scale. They live
     // high and are seen from the valley: further off than the deer, in the plain version.
     const reach = faunaRange.value, range = (mobile ? 130 : 220) * reach, near = (mobile ? 6 : 9) * reach, mid = (mobile ? 18 : 30) * reach

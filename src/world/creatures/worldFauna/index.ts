@@ -24,6 +24,7 @@ import type { TerrainData } from '../../terrain/generate'
 import type { TerrainMaterial } from '../../terrain/material'
 import type { HeightSampler } from '../../terrain/sampler'
 import type { WorldPlant } from '../plantClearance'
+import { footShade, shadeGeometry } from '../groundShade'
 import { sierraBasinFrame } from '../../terrain/glacialBasinFrame'
 import { alpineRevision } from '../../terrain/settings'
 import { hasAlpineFaunaHabitat, hasGlacialBasin, usesGlacialBasinPasses } from '../../terrain/worldTraits'
@@ -159,29 +160,6 @@ const SMALL = [
   [['Beaver on the bank','beaver',0x19f27,.59]],
 ] as const
 
-// A soft patch of shade that travels under a walking animal.
-function shadeGeometry() {
-  const points: number[] = [], colors: number[] = [], indices: number[] = []
-  const rings = 4, segments = 16
-  for (let i = 0; i <= rings; i++) {
-    const r = i/rings
-    for (let j = 0; j < segments; j++) {
-      const a = j*Math.PI*2/segments
-      points.push(r*Math.cos(a),0,r*Math.sin(a))
-      colors.push(.037,.023,.013,.3*(1-r*r)**2)
-      if (i) {
-        const n = segments*i+j, next = segments*i+(j+1)%segments
-        indices.push(n-segments,next,n,next,n-segments,next-segments)
-      }
-    }
-  }
-  const geometry = new THREE.BufferGeometry()
-  geometry.setAttribute('position',new THREE.Float32BufferAttribute(points,3))
-  geometry.setAttribute('color',new THREE.Float32BufferAttribute(colors,4))
-  geometry.setIndex(indices)
-  return geometry
-}
-
 /** How near a small animal of this group has to have a quiet visitor to walk over to them, metres: the cottontails, then the rest. */
 const smallFar = (group: number) => group === 0 ? 9.5 : 7.5
 
@@ -311,9 +289,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
     clear: (x,z,r) => distW(x,z,pad.x,pad.z) > pad.radius+r && (clear?.(x,z,r) ?? true),
   }, [homeIn(frame,SIERRA_DEER_FAMILY)])
   const shade = shadeGeometry()
-  const shadeMaterial = scenery(new THREE.MeshBasicNodeMaterial({
-    vertexColors:true, transparent:true, depthWrite:false, polygonOffset:true, polygonOffsetFactor:-2,
-  }),mobile)
+  const shadeMaterial = footShade(mobile)
   const herd: Deer[] = plan.groups[0].members.map((member,i) => {
     const [name,kind,salt] = DEER[i]
     const root = joint(group,name)
