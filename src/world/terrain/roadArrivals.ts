@@ -41,6 +41,7 @@ import { FOOT_RING, SEA_LEVEL, SPAWN_BLEND_RADIUS, type TerrainData } from './ge
 import { smoothstep } from './noise'
 import { sq } from './raster'
 import { MAX_GRADE, ROAD_FLAT_HALF, ROAD_SHOULDER, ROAD_WIDTH } from './roadConstants'
+import { RoadHeap } from './roadHeap'
 import { footRadius, profile, smoothPlan, type Road, type RoadPoint } from './roads'
 import type { HeightSampler } from './sampler'
 import { KIND_ALPINE, hasMarsOceans, isLandlocked } from './settings'
@@ -921,17 +922,14 @@ export function arrivingApproaches(
   const smoothGround = () => {
     if (smoothed) return
     smoothed = true
-    HS = new Float32Array(N); SGX = new Float32Array(N); SGZ = new Float32Array(N)
-    const row = new Float32Array(N)
-    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-      let sum = 0
-      for (let d = -3; d <= 3; d++) sum += H[j * n + (i + d < 0 ? 0 : i + d >= n ? n - 1 : i + d)]
-      row[j * n + i] = sum / 7
+    HS = H.slice(); SGX = new Float32Array(N); SGZ = new Float32Array(N)
+    // The outer three rows and columns stay as they are: no road comes within 50 m of the edge.
+    const row = H.slice()
+    for (let j = 0; j < n; j++) for (let i = 3, k = j * n + 3; i < n - 3; i++, k++) {
+      row[k] = (H[k - 3] + H[k - 2] + H[k - 1] + H[k] + H[k + 1] + H[k + 2] + H[k + 3]) / 7
     }
-    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-      let sum = 0
-      for (let d = -3; d <= 3; d++) sum += row[(j + d < 0 ? 0 : j + d >= n ? n - 1 : j + d) * n + i]
-      HS[j * n + i] = sum / 7
+    for (let j = 3; j < n - 3; j++) for (let i = 0, k = j * n; i < n; i++, k++) {
+      HS[k] = (row[k - 3 * n] + row[k - 2 * n] + row[k - n] + row[k] + row[k + n] + row[k + 2 * n] + row[k + 3 * n]) / 7
     }
     for (let j = 1; j < n - 1; j++) for (let i = 1; i < n - 1; i++) {
       const k = j * n + i
@@ -962,6 +960,8 @@ export function arrivingApproaches(
 
   // One search at a time: its cost and way back for every node it settled.
   let dist = new Float64Array(N), prev = new Int32Array(N)
+  /** The first and last lattice row the search came to: one direction's wedge is a part of the world. */
+  let rows = { first: 0, last: n - 1 }
   // A second search kept beside the first, for a loop between two directions.
   let distB = dist, prevB = prev
   /**
@@ -969,11 +969,13 @@ export function arrivingApproaches(
    * charge for running beside it), which is not worth a fresh search: the joins and loops that
    * care are tested against the laid roads directly.
    */
-  const kept = new Map<number, { dist: Float64Array<ArrayBuffer>; prev: Int32Array<ArrayBuffer> }>()
+  const kept = new Map<number, { dist: Float64Array<ArrayBuffer>; prev: Int32Array<ArrayBuffer>; rows: { first: number; last: number } }>()
   /** Gentle ground the last search settled, summed from the corner, so any window is four reads. */
   const gentleSum = new Int32Array((n + 1) * (n + 1))
   const sumGentle = () => {
     for (let j = 0; j < n; j++) {
+      // Nothing settled in this row: its sums are those of the row before.
+      if (j < rows.first || j > rows.last) { gentleSum.copyWithin((j + 1) * (n + 1), j * (n + 1), (j + 1) * (n + 1)); continue }
       let row = 0
       for (let i = 0; i < n; i++) {
         const k = j * n + i
@@ -995,36 +997,7 @@ export function arrivingApproaches(
   const stats = data.roadPlanStats!
   /** Why a direction's circuit was refused, where one was planned and then thrown out. */
   const circuitWhy: string[] = []
-  const heapKey = new Float64Array(N * 4), heapNode = new Int32Array(N * 4)
-  let heapSize = 0
-  const less = (a: number, b: number) => heapKey[a] < heapKey[b] || (heapKey[a] === heapKey[b] && heapNode[a] < heapNode[b])
-  const swap = (a: number, b: number) => {
-    const key = heapKey[a], node = heapNode[a]
-    heapKey[a] = heapKey[b]; heapNode[a] = heapNode[b]; heapKey[b] = key; heapNode[b] = node
-  }
-  const push = (key: number, node: number) => {
-    if (heapSize >= heapKey.length) return
-    let a = heapSize++
-    heapKey[a] = key; heapNode[a] = node
-    while (a > 0) { const p = (a - 1) >> 1; if (!less(a, p)) break; swap(a, p); a = p }
-  }
-  const pop = (): number => {
-    const node = heapNode[0]
-    heapSize--
-    if (heapSize > 0) {
-      heapKey[0] = heapKey[heapSize]; heapNode[0] = heapNode[heapSize]
-      let a = 0
-      for (;;) {
-        const l = 2 * a + 1, r = l + 1
-        let m = a
-        if (l < heapSize && less(l, m)) m = l
-        if (r < heapSize && less(r, m)) m = r
-        if (m === a) break
-        swap(a, m); a = m
-      }
-    }
-    return node
-  }
+  const heap = new RoadHeap(N * 4)
 
   interface Start { vertex: RoadPoint; node: number }
   const starts: (Start | null)[] = anchors.map((a, index) => {
@@ -1060,31 +1033,38 @@ export function arrivingApproaches(
     const key = gradeLimit === SEARCH_GRADE && limit === SEARCH_REACH ? index * 2 + (minDot === DOT_SEARCH ? 0 : 1) + (cutting ? 1000 : 0) : -1
     const h = cutting ? HS : H, gx = cutting ? SGX : GX, gz = cutting ? SGZ : GZ
     const had = kept.get(key)
-    if (had) { dist = had.dist; prev = had.prev; return }
+    if (had) { dist = had.dist; prev = had.prev; rows = had.rows; return }
     dist = new Float64Array(N)
     prev = new Int32Array(N)
-    if (key >= 0) kept.set(key, { dist, prev })
+    rows = { first: n - 1, last: 0 }
+    if (key >= 0) kept.set(key, { dist, prev, rows })
     dist.fill(Infinity)
     const began = performance.now()
     stats.searches++
-    heapSize = 0
+    heap.size = 0
     dist[start.node] = 0
     prev[start.node] = -1
-    push(0, start.node)
-    while (heapSize > 0) {
-      const key = heapKey[0], k = pop()
+    heap.push(0, start.node)
+    while (heap.size > 0) {
+      const key = heap.least, k = heap.pop()
       if (key > dist[k]) continue
       // A search with a limit is for a road no longer than it: nothing further out matters.
       if (key > limit) break
       stats.settled++
       const i = k % n, j = (k - i) / n
+      // (A step reaches one row further, and a point may be reached and not settled.)
+      if (j - 1 < rows.first) rows.first = j - 1
+      if (j + 1 > rows.last) rows.last = j + 1
       for (let d = 0; d < 8; d++) {
         const q = (j + DJ[d]) * n + i + DI[d]
         if (blocked[q]) continue
+        // Every charge below only adds to the step's length: no use reading ground for a point
+        // already reached for less than that.
+        const len = DLEN[d]
+        if (key + len >= dist[q]) continue
         const depth = cutting ? Math.abs(H[q] - HS[q]) : 0
         if (depth > CUT_DEPTH) continue
         if (UX[q] * a.dirX + UZ[q] * a.dirZ < minDot && sq(X(i + DI[d]) - start.vertex.x) + sq(X(j + DJ[d]) - start.vertex.z) > sq(60)) continue
-        const len = DLEN[d]
         const grade = Math.abs(h[q] - h[k]) / len
         if (grade > gradeLimit) continue
         // Slope across the direction of travel, from the ground's gradient at both ends.
@@ -1093,8 +1073,8 @@ export function arrivingApproaches(
         if (cross > crossLimit) continue
         // Beside another approach costs more, so roads do not run in pairs.
         const crowd = nearRoad[q] && !onRoad[q] ? 3 : 1
-        const cost = dist[k] + len * crowd * (1 + 8 * (grade > 0.07 ? grade - 0.07 : 0) + 2.5 * cross + 0.3 * depth)
-        if (cost < dist[q]) { dist[q] = cost; prev[q] = k; push(cost, q) }
+        const cost = key + len * crowd * (1 + 8 * (grade > 0.07 ? grade - 0.07 : 0) + 2.5 * cross + 0.3 * depth)
+        if (cost < dist[q]) { dist[q] = cost; prev[q] = k; heap.push(cost, q) }
       }
     }
     stats.searchMs += performance.now() - began
@@ -1243,7 +1223,7 @@ export function arrivingApproaches(
   /** The best few nodes by `score` (higher is better) among those the search settled. */
   const best = (score: (k: number) => number, count = 3): number[] => {
     const picks: { k: number; value: number }[] = []
-    for (let k = 0; k < N; k++) {
+    for (let k = rows.first * n; k < (rows.last + 1) * n; k++) {
       if (dist[k] === Infinity) continue
       const value = score(k)
       if (!(value > -Infinity)) continue
@@ -1360,10 +1340,11 @@ export function arrivingApproaches(
       return hemmed > 2 ? 0 : H[k] - around / 8
     }
     const picks = best(k => {
-      if (!outward(index, k) || !beyondFoot(k, 140) || nearRoad[k]) return -Infinity
+      // The cheapest test that turns most ground away comes first.
+      if (GX[k] * GX[k] + GZ[k] * GZ[k] > GENTLE * GENTLE || nearRoad[k]) return -Infinity
+      if (!outward(index, k) || !beyondFoot(k, 140)) return -Infinity
       const i = k % n, j = (k - i) / n
       if (i < reach || j < reach || i >= n - reach || j >= n - reach) return -Infinity
-      if (GX[k] * GX[k] + GZ[k] * GZ[k] > GENTLE * GENTLE) return -Infinity
       const prominence = prominenceAt(k), share = openShare(i, j)
       if (prominence < 5 && share < MEADOW_SHARE) return -Infinity
       // Further out is a better drive; a longer road costs a little.

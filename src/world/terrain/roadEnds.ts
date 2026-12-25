@@ -181,7 +181,8 @@ export function roofedGround(data: TerrainData): Float32Array | null {
  */
 export function pocketFlood(data: TerrainData, seaLevel: number | null) {
   const n = data.resolution, m = n - 1, h = data.heights, c = data.cell, half = data.size / 2
-  const wrap = (i: number) => ((i % m) + m) % m
+  // (No cell asked about is as much as a whole world off the grid.)
+  const wrap = (i: number) => (i < 0 ? i + m : i >= m ? i - m : i)
   // Read live from the grid (the ramp placer grades and restores it between floods), except
   // under a cavern's roof, where the ground is the hillside the cavern kept.
   const roofed = roofedGround(data)
@@ -190,8 +191,8 @@ export function pocketFlood(data: TerrainData, seaLevel: number | null) {
     : (i: number, j: number) => h[wrap(j) * n + wrap(i)]
   const wrapD = (d: number) => d - data.size * Math.round(d / data.size)
   const named = places(data)
-  const basins = named.filter(p => p.name === 'shore')
-  const basinSurface = new Map<Place, number>()
+  /** The bodies of liquid that state a surface: a shore without one has no depth to read. */
+  const basins: { x: number; z: number; radius: number; surface: number }[] = []
   {
     const { lake, pools, rivers } = data.lava
     const surfaces: { x: number; z: number; surface: number }[] = [...pools, ...(data.inlandLakes ?? [])]
@@ -199,9 +200,9 @@ export function pocketFlood(data: TerrainData, seaLevel: number | null) {
     for (const r of rivers) for (const p of [r.source, r.pool]) if (p) surfaces.push(p)
     const ascent = data.alpineAscent
     if (ascent) for (const p of [ascent.lake, ascent.frozenShore]) if (p) surfaces.push(p)
-    for (const b of basins) {
-      const s = surfaces.find(q => q.x === b.x && q.z === b.z)
-      if (s) basinSurface.set(b, s.surface)
+    for (const p of named) {
+      const s = p.name === 'shore' && surfaces.find(q => q.x === p.x && q.z === p.z)
+      if (s) basins.push({ x: p.x, z: p.z, radius: p.radius, surface: s.surface })
     }
   }
 
@@ -210,14 +211,18 @@ export function pocketFlood(data: TerrainData, seaLevel: number | null) {
     const y = at(i, j), x = wrap(i) * c - half, z = wrap(j) * c - half
     let depth = seaLevel !== null && y < seaLevel ? seaLevel - y : 0
     for (const b of basins) {
-      const surface = basinSurface.get(b)
-      if (surface === undefined || y >= surface) continue
+      const surface = b.surface
+      if (y >= surface) continue
       const dx = wrapD(x - b.x), dz = wrapD(z - b.z)
       if (dx * dx + dz * dz < b.radius * b.radius && surface - y > depth) depth = surface - y
     }
     return depth
   }
-  const slopeAt = (i: number, j: number) => Math.hypot(at(i + 1, j) - at(i - 1, j), at(i, j + 1) - at(i, j - 1)) / (2 * c)
+  // (Square roots, not Math.hypot: every engine rounds a square root alike, and it is far cheaper.)
+  const slopeAt = (i: number, j: number) => {
+    const dx = at(i + 1, j) - at(i - 1, j), dz = at(i, j + 1) - at(i, j - 1)
+    return Math.sqrt(dx * dx + dz * dz) / (2 * c)
+  }
 
   const seen = new Int32Array(m * m)
   const queue = new Int32Array(m * m)
@@ -253,7 +258,7 @@ export function pocketFlood(data: TerrainData, seaLevel: number | null) {
         if (!di && !dj) continue
         const ii = wrap(i + di), jj = wrap(j + dj), r = jj * m + ii
         if (seen[r] === stamp) continue
-        if (Math.abs(at(ii, jj) - y) / (c * Math.hypot(di, dj)) > climb) continue
+        if (Math.abs(at(ii, jj) - y) / (di && dj ? c * Math.SQRT2 : c) > climb) continue
         if (slopeAt(ii, jj) > climb || barred(ii, jj)) continue
         if (depthAt(ii, jj) > WADE) { reachedLiquid = true; continue }
         seen[r] = stamp; queue[qb++] = r

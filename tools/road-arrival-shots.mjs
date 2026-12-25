@@ -206,7 +206,7 @@ const pose = ({ name, pin, at, toward }) => {
     // A driver on the far side of the road it leaves, about to turn onto it.
     const p = inward(pts, false, 24)
     const l = Math.hypot(p.x - origin.x, p.z - origin.z) || 1, dx = (p.x - origin.x) / l, dz = (p.z - origin.z) / l
-    const ex = origin.x - dx * 26, ez = origin.z - dz * 26
+    const ex = origin.x - dx * 12, ez = origin.z - dz * 12
     return { ...set([ex, t.heightAt(ex, ez) + 2.4, ez], [origin.x + dx * 14, origin.y + 0.6, origin.z + dz * 14], 62), length: (pts.length - 1) * 4 }
   }
   // The whole road from the air: from over its middle, a little back toward the junction, so

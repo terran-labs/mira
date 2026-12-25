@@ -30,6 +30,7 @@ import {
   BENCH_BANK, BENCH_BATTER, DI, DJ, DLEN, LS, MAX_EARTHWORK, ROAD_CLEAR, ROUND_TIGHT, ROUND_WIDE,
   SEARCH_CROSS, SEARCH_GRADE, TAUT_SPAN,
 } from './roadArrivals'
+import { RoadHeap } from './roadHeap'
 import { profile, smoothPlan, type Road, type RoadPoint } from './roads'
 import type { HeightSampler } from './sampler'
 
@@ -144,9 +145,18 @@ export interface MonumentRoadPlanner {
   mouth: number
 }
 
+/** A lattice point `open` has not been asked about yet. */
+const UNASKED = 2
+/** How much further the search goes at a time while a site is still out of its reach, in cost. */
+const SETTLE_STEP = 64
+
 /**
- * Search the ground once from every road laid, then answer for any site whether a road within
- * the limits reaches it. `open` says where a road may go at all (off liquid, off the pads).
+ * Search the ground from every road laid, and answer for any site whether a road within the
+ * limits reaches it. `open` says where a road may go at all (off liquid, off the pads).
+ *
+ * One search serves every site, and it is run only as far as the sites asked about need: the
+ * nearest is often settled with half the world unread (#1009). The answers are those of a search
+ * run to its end, because the queue gives out costs in rising order.
  */
 export function monumentRoadPlanner(data: TerrainData, s: HeightSampler, open: (x: number, z: number) => boolean): MonumentRoadPlanner {
   const half = data.size / 2, wet = data.settings.dry === 0
@@ -169,7 +179,12 @@ export function monumentRoadPlanner(data: TerrainData, s: HeightSampler, open: (
     // The road stays on the monument's own tile, off the sea and off whatever `open` refuses.
     if (Math.abs(x) > half - 50 || Math.abs(z) > half - 50) blocked[k] = 1
     else if (wet && H[k] < 2.6) blocked[k] = 1
-    else if (!open(x, z)) blocked[k] = 1
+    else blocked[k] = UNASKED
+  }
+  /** Whether a lattice point is no ground for a road. `open` is asked once, and only of points a road could use. */
+  const shut = (k: number): boolean => {
+    if (blocked[k] === UNASKED) blocked[k] = open(X(k % n), X((k - (k % n)) / n)) ? 0 : 1
+    return blocked[k] === 1
   }
 
   // Every road laid is a place to start from, except at a turnout or a summit place: those are
@@ -181,19 +196,27 @@ export function monumentRoadPlanner(data: TerrainData, s: HeightSampler, open: (
   const source = new Int32Array(N).fill(-1), sourceD = new Float32Array(N).fill(Infinity)
   const starts: RoadPoint[] = []
   const places = [...(data.roadTurnouts ?? []), ...(data.roadSummit && !data.roadSummit.refused ? [data.roadSummit] : [])]
+  const atPlace = (p: RoadPoint) => places.some(t => sq(t.x - p.x) + sq(t.z - p.z) < sq(t.radius + reach + LS))
   const span = Math.ceil(ROAD_CLEAR / LS)
-  const band = sq(LS * 0.9)
+  const band = sq(LS * 0.9), clear = ROAD_CLEAR * ROAD_CLEAR
   for (const road of data.roads) for (const p of road.points) {
     const ci = Math.round((p.x + half) / LS), cj = Math.round((p.z + half) / LS)
-    const atPlace = places.some(t => sq(t.x - p.x) + sq(t.z - p.z) < sq(t.radius + reach + LS))
     for (let j = Math.max(1, cj - span); j <= Math.min(n - 2, cj + span); j++) {
-      for (let i = Math.max(1, ci - span); i <= Math.min(n - 2, ci + span); i++) {
+      // The row's stretch of the disc, found from its two ends inward.
+      const dz2 = sq(X(j) - p.z)
+      let a = Math.max(1, ci - span), b = Math.min(n - 2, ci + span)
+      while (a <= b && sq(X(a) - p.x) + dz2 > clear) a++
+      while (b > a && sq(X(b) - p.x) + dz2 > clear) b--
+      if (a <= b) near.fill(1, j * n + a, j * n + b + 1)
+    }
+    // The band is 7.2 m wide: never further than the next lattice point round the nearest one.
+    for (let j = Math.max(1, cj - 1); j <= Math.min(n - 2, cj + 1); j++) {
+      for (let i = Math.max(1, ci - 1); i <= Math.min(n - 2, ci + 1); i++) {
         const k = j * n + i
         const d = sq(X(i) - p.x) + sq(X(j) - p.z)
-        if (d <= ROAD_CLEAR * ROAD_CLEAR) near[k] = 1
         if (d > band) continue
         onRoad[k] = 1
-        if (blocked[k] || atPlace || d >= sourceD[k]) continue
+        if (d >= sourceD[k] || shut(k) || atPlace(p)) continue
         sourceD[k] = d
         if (source[k] < 0) { source[k] = starts.length; starts.push(p) } else starts[source[k]] = p
       }
@@ -202,54 +225,31 @@ export function monumentRoadPlanner(data: TerrainData, s: HeightSampler, open: (
 
   // One search from all of them at once: the cost of the cheapest road to every point of ground.
   const dist = new Float64Array(N).fill(Infinity), prev = new Int32Array(N).fill(-1)
-  const heapKey = new Float64Array(N * 4), heapNode = new Int32Array(N * 4)
-  let heapSize = 0
-  const less = (a: number, b: number) => heapKey[a] < heapKey[b] || (heapKey[a] === heapKey[b] && heapNode[a] < heapNode[b])
-  const swap = (a: number, b: number) => {
-    const key = heapKey[a], node = heapNode[a]
-    heapKey[a] = heapKey[b]; heapNode[a] = heapNode[b]; heapKey[b] = key; heapNode[b] = node
-  }
-  const push = (key: number, node: number) => {
-    if (heapSize >= heapKey.length) return
-    let a = heapSize++
-    heapKey[a] = key; heapNode[a] = node
-    while (a > 0) { const p = (a - 1) >> 1; if (!less(a, p)) break; swap(a, p); a = p }
-  }
-  const pop = (): number => {
-    const node = heapNode[0]
-    heapSize--
-    if (heapSize > 0) {
-      heapKey[0] = heapKey[heapSize]; heapNode[0] = heapNode[heapSize]
-      let a = 0
-      for (;;) {
-        const l = 2 * a + 1, r = l + 1
-        let m = a
-        if (l < heapSize && less(l, m)) m = l
-        if (r < heapSize && less(r, m)) m = r
-        if (m === a) break
-        swap(a, m); a = m
+  const heap = new RoadHeap(N * 4)
+  for (let k = 0; k < N; k++) if (source[k] >= 0) { dist[k] = 0; heap.push(0, k) }
+  /** Run the search on until every point that costs no more than `limit` is settled. */
+  const settle = (limit: number) => {
+    while (heap.size > 0 && heap.least <= limit) {
+      const key = heap.least, k = heap.pop()
+      if (key > dist[k]) continue
+      const i = k % n, j = (k - i) / n
+      for (let d = 0; d < 8; d++) {
+        const q = (j + DJ[d]) * n + i + DI[d]
+        // A road never crosses another on its way: it starts from the nearest one.
+        if (blocked[q] === 1 || onRoad[q]) continue
+        const len = DLEN[d]
+        // Every charge below only adds to the step's length: no use reading ground for a point
+        // already reached for less than that.
+        if (key + len >= dist[q]) continue
+        const grade = Math.abs(H[q] - H[k]) / len
+        if (grade > SEARCH_GRADE) continue
+        const ex = DI[d] * LS / len, ez = DJ[d] * LS / len
+        const cross = (Math.abs(GZ[k] * ex - GX[k] * ez) + Math.abs(GZ[q] * ex - GX[q] * ez)) / 2
+        if (cross > SEARCH_CROSS) continue
+        // Beside a road costs more, so the new road leaves the old one and does not run along it.
+        const cost = key + len * (near[q] ? 3 : 1) * (1 + 8 * (grade > 0.07 ? grade - 0.07 : 0) + 2.5 * cross)
+        if (cost < dist[q] && !shut(q)) { dist[q] = cost; prev[q] = k; heap.push(cost, q) }
       }
-    }
-    return node
-  }
-  for (let k = 0; k < N; k++) if (source[k] >= 0) { dist[k] = 0; push(0, k) }
-  while (heapSize > 0) {
-    const key = heapKey[0], k = pop()
-    if (key > dist[k]) continue
-    const i = k % n, j = (k - i) / n
-    for (let d = 0; d < 8; d++) {
-      const q = (j + DJ[d]) * n + i + DI[d]
-      // A road never crosses another on its way: it starts from the nearest one.
-      if (blocked[q] || onRoad[q]) continue
-      const len = DLEN[d]
-      const grade = Math.abs(H[q] - H[k]) / len
-      if (grade > SEARCH_GRADE) continue
-      const ex = DI[d] * LS / len, ez = DJ[d] * LS / len
-      const cross = (Math.abs(GZ[k] * ex - GX[k] * ez) + Math.abs(GZ[q] * ex - GX[q] * ez)) / 2
-      if (cross > SEARCH_CROSS) continue
-      // Beside a road costs more, so the new road leaves the old one and does not run along it.
-      const cost = dist[k] + len * (near[q] ? 3 : 1) * (1 + 8 * (grade > 0.07 ? grade - 0.07 : 0) + 2.5 * cross)
-      if (cost < dist[q]) { dist[q] = cost; prev[q] = k; push(cost, q) }
     }
   }
 
@@ -269,7 +269,7 @@ export function monumentRoadPlanner(data: TerrainData, s: HeightSampler, open: (
     for (let t = 1; t <= steps; t++) {
       const x = p.x + ex * step * t, z = p.z + ez * step * t
       const k = Math.round((z + half) / LS) * n + Math.round((x + half) / LS)
-      if (blocked[k] || near[k]) return false
+      if (near[k] || shut(k)) return false
       const here = groundAt(x, z)
       if (Math.abs(here - before) > SEARCH_GRADE * step) return false
       if (Math.abs(GZ[k] * ex - GX[k] * ez) > SEARCH_CROSS) return false
@@ -318,7 +318,7 @@ export function monumentRoadPlanner(data: TerrainData, s: HeightSampler, open: (
     smoothPlan(points, s, false, passes)
     for (let t = 2; t < points.length - 2; t++) {
       const k = Math.round((points[t].z + half) / LS) * n + Math.round((points[t].x + half) / LS)
-      if (blocked[k]) return refuse('the rounded line leaves open ground')
+      if (shut(k)) return refuse('the rounded line leaves open ground')
     }
     // The mouth: while the new road runs inside the reach of the road it leaves, it stands at
     // that road's own height (the ground on its centre line at the nearest point).
@@ -376,12 +376,19 @@ export function monumentRoadPlanner(data: TerrainData, s: HeightSampler, open: (
     // The lattice point the road comes in by: the cheapest settled one within two steps of the site.
     const ci = Math.round((site.x + half) / LS), cj = Math.round((site.z + half) / LS)
     let end = -1, least = Infinity
-    for (let j = cj - 2; j <= cj + 2; j++) for (let i = ci - 2; i <= ci + 2; i++) {
-      if (i < 1 || j < 1 || i >= n - 1 || j >= n - 1) continue
-      const k = j * n + i
-      if (dist[k] === Infinity || source[k] >= 0) continue
-      const cost = dist[k] + 3 * Math.sqrt(sq(X(i) - site.x) + sq(X(j) - site.z))
-      if (cost < least) { least = cost; end = k }
+    for (;;) {
+      for (let j = cj - 2; j <= cj + 2; j++) for (let i = ci - 2; i <= ci + 2; i++) {
+        if (i < 1 || j < 1 || i >= n - 1 || j >= n - 1) continue
+        const k = j * n + i
+        if (dist[k] === Infinity || source[k] >= 0) continue
+        const cost = dist[k] + 3 * Math.sqrt(sq(X(i) - site.x) + sq(X(j) - site.z))
+        if (cost < least) { least = cost; end = k }
+      }
+      // Done once nothing still in the queue could come in for as little.
+      if (heap.size === 0 || heap.least > least) break
+      end = -1
+      settle(Math.min(least, heap.least + SETTLE_STEP))
+      least = Infinity
     }
     if (end < 0) return refuse('no road within the grade and side slope limits reaches it')
     // From the old road's centre line, by the searched points, to the site's centre.
