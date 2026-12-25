@@ -119,10 +119,6 @@ const toggleRide = () => params.set(camMode.def.id, normalizeCameraMode(camMode.
 export const camOffset = number('offset', 'Vehicle clearance', 3, 0, 10)
 export const camFov = number('fov', 'Orbit FOV', 80, 40, 110, 1)
 export const camRideFov = number('rideFov', 'Ride FOV', 70, 10, 110, 0.01)
-/** How long before a crossing the view begins to ease into the seat, and how long it takes to ease back out (see ChaseCamera.approach). */
-export const camSeatEase = number('seatEase', 'Seat ease round a crossing (s)', 1.1, 0, 4, 0.05)
-/** Past this share of the way into the seat the vehicle is shown as the ride view shows it. */
-const SEAT_AS_RIDE = 0.9
 export const cockpitZoomDial = defineParam({ id: 'camera.cockpitZoomDial', label: 'Ride zoom dial', group: 'Camera', scope: 'client', default: true })
 const referenceTangent = Math.tan(35 * Math.PI / 180)
 export const opticalZoom = (fov: number) => referenceTangent / Math.tan(fov * Math.PI / 360)
@@ -1015,12 +1011,6 @@ export class ChaseCamera implements System {
   private readonly heldTurn = new THREE.Quaternion()
   private readonly carryTurn = new THREE.Quaternion()
   private readonly carryView = new THREE.Quaternion()
-  /** Seconds to the crossing ahead, or null (see `approach`); how far into the seat the view is, 0 to 1. */
-  private seatDue: number | null = null
-  private seatWeight = 0
-  private readonly seatAt = new THREE.Vector3()
-  /** The chase view's own pose under the seat ease, given back to it before it next updates. */
-  private readonly seatOwn = { position: new THREE.Vector3(), turn: new THREE.Quaternion(), fov: 0, near: 0, live: false }
   private hiddenTarget: THREE.Object3D | null = null
   private hiddenVersion = 0
   /**
@@ -1176,7 +1166,6 @@ export class ChaseCamera implements System {
       this.blend.from.applyMatrix4(turn); this.blend.turn.premultiply(rot)
       if (this.blend.own) { this.blend.own.position.applyMatrix4(turn); this.blend.own.turn.premultiply(rot) }
     }
-    if (this.seatOwn.live) { this.seatOwn.position.applyMatrix4(turn); this.seatOwn.turn.premultiply(rot) }
     const vehicle = this.vehicle?.object === this.target ? this.vehicle : null
     this.lastTeleportVehicle = vehicle
     this.lastTeleportSeq = vehicle?.teleportSeq ?? 0
@@ -1216,45 +1205,6 @@ export class ChaseCamera implements System {
     unplaceCurvedCamera(target.position, this.heldAt, this.armRadius())
     this.heldAt.sub(target.position).applyQuaternion(this.heldTurn)
     this.heldTurn.multiply(camera.quaternion)
-  }
-
-  /**
-   * Ease into the driver's seat ahead of a crossing, and back out after it (#1075, #993).
-   * `seconds` is the time until the vehicle passes through an opening on its present path
-   * (portalMath.predictCrossing), given afresh each frame, or null when no crossing is ahead. The
-   * view begins to move `camera.seatEase` seconds before the crossing, is in the seat as the
-   * vehicle goes through, and eases back to the chase view over the same time once this is null
-   * again. It never moves faster than that, so a crossing that appears late or is called off
-   * does not snap the view. Only the pose that is drawn is shaped: the chase view's own state
-   * carries on underneath, as under a cinematic blend. Nothing happens in ride, stationary or
-   * roam view, or while the view is held.
-   */
-  approach(seconds: number | null): void {
-    this.seatDue = seconds !== null && Number.isFinite(seconds) ? Math.max(0, seconds) : null
-  }
-
-  private easeToSeat(dt: number): void {
-    const own = this.seatOwn
-    own.live = false
-    if (this.held) return
-    const camera = this.game.camera, target = this.target
-    const vehicle = target && this.vehicle?.object === target ? this.vehicle : null
-    const lead = camSeatEase.value
-    const able = vehicle !== null && lead > 0 && !this.cinematic && !this.scopeHeld && normalizeCameraMode(camMode.value) === CAMERA_MODE.orbit
-    const wanted = able && this.seatDue !== null ? clamp(1 - this.seatDue / lead, 0, 1) : 0
-    if (!able) this.seatWeight = 0
-    else if (wanted > this.seatWeight) this.seatWeight = Math.min(wanted, this.seatWeight + 2 * dt / lead)
-    else this.seatWeight = Math.max(wanted, this.seatWeight - dt / lead)
-    if (!(this.seatWeight > 0) || !target || !vehicle) return
-    own.position.copy(camera.position); own.turn.copy(camera.quaternion); own.fov = camera.fov; own.near = camera.near; own.live = true
-    const w = this.seatWeight * this.seatWeight * (3 - 2 * this.seatWeight)
-    const ride = vehicle.ridePosition ?? vehicle.ridePos
-    if (ride) ride.getWorldPosition(this.seatAt)
-    else this.seatAt.set(0, camRideHeight.value, 0).applyQuaternion(target.quaternion).add(target.position)
-    camera.position.lerp(this.seatAt, w)
-    camera.fov = THREE.MathUtils.lerp(own.fov, camRideFov.value, w)
-    camera.near = THREE.MathUtils.lerp(own.near, 0.1, w)
-    camera.updateProjectionMatrix()
   }
 
   /** True while the lens has not yet come out past the plane its vehicle was carried out of. */
@@ -1947,7 +1897,6 @@ export class ChaseCamera implements System {
       this.linkPose.x += dx; this.linkPose.z += dz
       if (this.linkPose.own) { this.linkPose.own.position.x += dx; this.linkPose.own.position.z += dz }
     }
-    if (this.seatOwn.live) { this.seatOwn.position.x += dx; this.seatOwn.position.z += dz }
     this.director.shift(dx, dz)
     this.livePhoto.shift(dx, dz)
   }
@@ -1965,14 +1914,7 @@ export class ChaseCamera implements System {
       this.livePhoto.applyTo(camera, camClearance.value)
       return
     }
-    // Give the chase camera back its own last pose before it updates: from under the seat ease
-    // first, then from under a blend.
-    const seated = this.seatOwn
-    if (seated.live) {
-      camera.position.copy(seated.position); camera.quaternion.copy(seated.turn); camera.fov = seated.fov; camera.near = seated.near
-      seated.live = false
-      this.lastProjFov = NaN
-    }
+    // Give the chase camera back its own last pose before it updates.
     const stood = this.linkPose?.own
     // Another view was asked for: a link's picture is let go whole, its line with its lens. Kept, the line turned the driver's
     // eyes off to the side of what the vehicle faces, and at a standstill nothing turns them back.
@@ -2017,7 +1959,7 @@ export class ChaseCamera implements System {
       }
     }
     const blend = this.blend
-    if (!blend) { this.easeToSeat(safeDt); return }
+    if (!blend) return
     if (this.cinematic) { this.blend = null; return }
     if (blend.own) {
       blend.own.position.copy(camera.position)
@@ -2047,7 +1989,6 @@ export class ChaseCamera implements System {
     if (blend.low !== undefined || pose) { camera.near = Math.min(camera.near, pose?.near ?? LINK_POSE_NEAR); this.lastProjNear = Number.NaN }
     camera.fov = THREE.MathUtils.lerp(blend.fov, blend.own.fov, w); camera.updateProjectionMatrix()
     if (t >= 1) this.blend = null
-    this.easeToSeat(safeDt)
   }
   private follow(dt: number): void {
     this.pausedFramingActive = false
@@ -2582,7 +2523,7 @@ export class ChaseCamera implements System {
         }
       }
     }
-    if ((mode === CAMERA_MODE.ride || this.seatWeight > SEAT_AS_RIDE) && !this.scopeHeld && vehicle && !vehicle.object.userData.materializing) {
+    if (mode === CAMERA_MODE.ride && !this.scopeHeld && vehicle && !vehicle.object.userData.materializing) {
       const visibility = rideVehicleVisibility.value
       this.setRideHidden(visibility === 0 ? vehicle : undefined)
       this.rideLook?.apply(visibility)
