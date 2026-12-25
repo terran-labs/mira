@@ -1145,11 +1145,11 @@ export class ProceduralTerrain implements Terrain {
       const rtinLevels = rtinOn.value > 0.5 ? levelsDownTo(rtinFinest) : undefined
       // Any failure leaves the world to be generated on the main thread (rebuildSteps); a worker
       // that could not run or went silent is not used again.
-      const job = requestTerrain(worker, key, seed, settings, undefined, rtinLevels).then(async result => {
+      const job = requestTerrain(worker, key, seed, settings, undefined, rtinLevels).then(result => {
         if ('data' in result) {
           let sites: PreparedSites | undefined
           if (MARS_OUTCROP_RECIPE.matches(result.data)) {
-            try { sites = await this.outcroppings.prepareSites(result.data) }
+            try { sites = this.outcroppings.prepareSites(result.data) }
             catch (error) { console.warn('Mars rock preparation failed. Rebuilding with the terrain.', error) }
           }
           // Two worlds at most: the one being entered and perhaps the room's own.

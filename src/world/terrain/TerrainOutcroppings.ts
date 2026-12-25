@@ -18,7 +18,6 @@ import RAPIER from '@dimforge/rapier3d-compat'
 import type { System } from '../../core/Game'
 import { effectiveFarObjectCap } from '../../core/captureLimits'
 import { resolvedQualityProfile } from '../../core/quality'
-import { runSliced } from '../../core/sliced'
 import { retire } from '../../core/retire'
 import { nearestImage } from '../../../shared/wrap'
 import { horizonState, markStaticCurveTree, overHorizon } from '../curve'
@@ -300,20 +299,18 @@ export class TerrainOutcroppings implements System {
 
   /** Use the incoming heights during descent. Keep the current world's
    * drawing and collision intact until all levels are ready to swap. */
-  async prepareSites(data: TerrainData): Promise<PreparedSites | undefined> {
+  prepareSites(data: TerrainData): PreparedSites | undefined {
     const recipe = this.recipes.find(r => r.matches(data))
     const bake = recipe?.buttresses === 'single' ? recipe.buildSite : undefined
     if (!recipe || !bake) return
     const sampler = new HeightSampler(data)
     const items = recipe.plant(data, sampler)
     const levels: THREE.BufferGeometry[][] = [[], [], [], []]
-    function* steps(build: NonNullable<OutcropRecipe['buildSite']>) {
-      for (const lod of [0, 1, 2, 3] as const) for (const site of items) {
-        levels[lod].push(build(site, sampler, lod))
-        yield
-      }
+    // The renderer is held during descent. Waiting for animation frames
+    // here delays entry even though none of these levels can be drawn yet.
+    for (const lod of [0, 1, 2, 3] as const) {
+      for (const site of items) levels[lod].push(bake(site, sampler, lod))
     }
-    await runSliced(steps(bake), 5)
     return { items, levels }
   }
 
