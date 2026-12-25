@@ -2074,9 +2074,6 @@ export class Shell implements System {
     recordEntryStep('ground wait')
   }
 
-  /** When the player asked for the entry being made (performance.now()). */
-  private entryBegan?: number
-
   private async warmEntryGraphics() {
     const progress = document.createElement('div')
     progress.className = 'entry-warm-progress liquid-glass'
@@ -2087,7 +2084,7 @@ export class Shell implements System {
     ;(this.bottomStack?.isConnected ? this.bottomStack : this.element).append(progress)
     try {
       // Before any shader is built, because the ground's own files decide its shader.
-      await this.ground?.entryGround?.(this.entryBegan)
+      await this.ground?.entryGround?.()
       recordEntryStep('ground files')
       await this.game.precompile(label => {
         if (progress.textContent !== label) progress.textContent = label
@@ -2110,7 +2107,6 @@ export class Shell implements System {
     let prepared = false
     try {
       if (ground) ground.staged = true
-      this.entryBegan = performance.now()
       entering = changeWorld?.() !== false
       if (!entering) return
       this.ground?.beginEntry?.()
@@ -2177,7 +2173,6 @@ export class Shell implements System {
     // terrain worker preparation (when switching planets/seeds) with the galaxy dive.
     // Runs strictly after Play / planet tap, never in the idle lobby (#151).
     this.game.prefetchEntryFleet?.()
-    this.entryBegan = performance.now()
     this.prepareDescentTerrain(galaxyId, exactSeed, freshAlpine)
     const skipping = new AbortController()
     let covered = false, entering = false, landed = false, revealed = false

@@ -9,6 +9,7 @@
  * cache headers by tools/serve-stable.mjs. One browser profile, no request interception (that would
  * turn the browser's cache off):
  *
+ *   a link that opens the lobby with the first world chosen;
  *   one session: lobby, each of --worlds in turn, the first world again;
  *   then fresh pages: straight into --other, and straight into the first world;
  *   then each of --entries in a new profile: the lobby, and the dive into that world, over a line of
@@ -19,7 +20,8 @@
  *
  * Expected: the lobby asks for no pack, a world asks for its own pack and no other (none when it
  * has none), no return visit asks the server for one, and the ground a player sees when the cover
- * lifts does not change afterwards. Exits 1 when any of those is not so.
+ * lifts does not change afterwards. A line slower than 2 Mbit/s is let in without the photographs, at
+ * most a second after its world is ready (ENTRY_WAIT_MS, pbrTerrainPacks.ts). Exits 1 when any of those is not so.
  */
 import { writeFile } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
@@ -93,10 +95,13 @@ try {
     steps.push({ name, world, expected, pack: expected && stats ? { id: stats.packId, tier: stats.tier, ready: stats.ready && stats.packId === expected, bytes: stats.wireBytes, fetchMs: stats.fetchMs, transcodeMs: stats.transcodeMs } : null })
   }
 
-  await page.goto(`${base}?daydream=0`, { waitUntil: 'load', timeout: 120000 })
-  await until('the lobby', () => window.mira?.shell?.galaxy?.live && document.documentElement.dataset.boot !== 'loading', null, 180000)
-  await page.waitForTimeout(5000)
-  steps.push({ name: 'lobby', world: null, expected: null, pack: null })
+  for (const [name, address] of [['a link to the lobby with a world chosen', `?planet=${worlds[0]}&daydream=0`], ['lobby', '?daydream=0']]) {
+    step = name
+    await page.goto(base + address, { waitUntil: 'load', timeout: 120000 })
+    await until('the lobby', () => window.mira?.terrain && window.mira.shell?.galaxy?.live && document.documentElement.dataset.boot !== 'loading', null, 180000)
+    await page.waitForTimeout(5000)
+    steps.push({ name, world: null, expected: null, pack: null })
+  }
 
   const visits = [...worlds.map(world => ({ world, name: `${world}, first visit` })), { world: worlds[0], name: `${worlds[0]}, second visit` }]
   const straightIn = async (name, world) => {
@@ -169,14 +174,16 @@ try {
       await p.waitForFunction(id => window.mira.shell.playing && !window.mira.shell.dropping && window.mira.planets.currentPlanet().id === id, world, { timeout: 240000 })
       // Long enough for a late pack to land: the file at this speed, and ten seconds.
       await p.waitForTimeout(10000 + (mbit ? 1.4 * 8000 / mbit : 0))
-      const log = await p.evaluate(() => ({ ...window.__entryLog, stats: window.__miraPbrRocksStats ?? null }))
+      const log = await p.evaluate(() => ({ ...window.__entryLog, stats: window.__miraPbrRocksStats ?? null, waited: window.miraStartup?.entrySteps?.find(s => s.name === 'ground files')?.ms ?? null }))
       const asked = served.filter(r => r.step === name), after = log.changes.filter(t => log.lift === null || t > log.lift)
       const s = ms => `${(ms / 1000).toFixed(1)} s`
       dives.push({ name, ...log, asked })
-      console.log(`PACK ENTRY ${name}: ${asked.length} requests, cover lifted ${log.lift === null ? 'never' : s(log.lift)} after the tap, ${log.ready === null ? 'pack not shown on this visit' : `pack ready at ${s(log.ready)}`}, ground changed ${after.length} times in view${log.stats ? `; file ${s(log.stats.fetchMs)}, unpacking ${s(log.stats.transcodeMs)}` : ''}`)
+      console.log(`PACK ENTRY ${name}: ${asked.length} requests, cover lifted ${log.lift === null ? 'never' : s(log.lift)} after the tap, ${log.ready === null ? 'pack not shown on this visit' : `pack ready at ${s(log.ready)}`}, waited ${log.waited === null ? 'an unknown time' : s(log.waited)} for it with all else ready, ground changed ${after.length} times in view${log.stats ? `; file ${s(log.stats.fetchMs)}, unpacking ${s(log.stats.transcodeMs)}` : ''}`)
       if (asked.length !== 1) problems.push(`${name}: ${asked.length} pack requests, expected 1`)
       if (log.lift === null) problems.push(`${name}: the cover never lifted`)
       if (after.length) problems.push(`${name}: the ground changed ${after.length} times after the cover began to lift`)
+      // The limit is one second; the other is for a busy machine.
+      if (log.waited === null || log.waited > 2000) problems.push(`${name}: the cover waited ${log.waited === null ? 'an unknown time' : s(log.waited)} for the pack with all else ready, expected 1 s at most`)
       if (!(mbit < 2) && log.ready === null) problems.push(`${name}: the pack was not shown`)
     } catch (error) { problems.push(`${name}: ${String(error).split('\n')[0]}`) } finally { await fresh.close() }
   }

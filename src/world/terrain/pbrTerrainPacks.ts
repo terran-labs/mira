@@ -162,6 +162,9 @@ const pendingPackIds = new Set<TerrainPbrPackId>()
 const readyListeners = new Set<(packId: TerrainPbrPackId) => void>()
 const stateListeners = new Set<() => void>()
 let activeRenderer: THREE.WebGPURenderer | null = null
+let rendererAttached!: (renderer: THREE.WebGPURenderer) => void
+/** A pack's file may be fetched before there is a renderer to unpack it for. */
+const firstRenderer = new Promise<THREE.WebGPURenderer>(resolve => { rendererAttached = resolve })
 
 function runtimeFor(packId: TerrainPbrPackId): PackRuntime {
   let rt = runtimes.get(packId)
@@ -274,12 +277,13 @@ function dropPackFile(): void {
   coming = null
 }
 
-function packFile(packId: TerrainPbrPackId, tier: 'mobile' | 'desktop', renderer: THREE.WebGPURenderer): PackFile {
+function packFile(packId: TerrainPbrPackId, tier: 'mobile' | 'desktop', priority: RequestPriority = 'auto'): PackFile {
   if (coming?.packId === packId && coming.tier === tier) {
     if (!coming.late) return coming
   } else dropPackFile()
   const abort = new AbortController()
-  const file = import('./pbrTerrainPackLoad').then(m => m.fetchAndTranscodeTerrainPack(packId, tier, renderer, abort.signal))
+  const renderer = activeRenderer ?? firstRenderer
+  const file = import('./pbrTerrainPackLoad').then(m => m.fetchAndTranscodeTerrainPack(packId, tier, renderer, abort.signal, priority))
   // Whoever takes the file hears of a failure; one that nobody takes is not an error.
   file.catch(() => {})
   return (coming = { packId, tier, abort, file, late: false })
@@ -288,13 +292,14 @@ function packFile(packId: TerrainPbrPackId, tier: 'mobile' | 'desktop', renderer
 /**
  * A player is entering a world whose ground wears `packId` (null for none), and that world may still be
  * being built: fetch and unpack its file alongside. It stays out of graphics memory, and off the
- * ground of the world being left, until the new ground asks for it.
+ * ground of the world being left, until the new ground asks for it. A page that goes straight into its
+ * world asks at `low` priority, before the engine and the renderer have come.
  */
-export function fetchTerrainPbrPackAhead(packId: TerrainPbrPackId | null): void {
+export function fetchTerrainPbrPackAhead(packId: TerrainPbrPackId | null, priority: RequestPriority = 'auto'): void {
   if (coming && coming.packId !== packId) dropPackFile()
   if (!packId || !pbrRocksActive(packId)) return
   if (packId === residency.resident()) void openTerrainPbrPacks()
-  else if (activeRenderer) packFile(packId, packTier(), activeRenderer)
+  else if (typeof window !== 'undefined') packFile(packId, packTier(), priority)
 }
 
 /** A player is entering the world as it is now built: fetch its pack, if it is not here already. */
@@ -304,24 +309,27 @@ function openTerrainPbrPacks(): Promise<void> {
   return packId && pbrRocksActive(packId) ? ensureTerrainPbrPackLoaded(packId) : Promise.resolve()
 }
 
-/** The longest an entry waits for its ground, from the tap: the largest pack on a line of about 1 Mbit/s. */
-const ENTRY_WAIT_MS = 10_000
-/** After a long build, time for a file that has already come to be handed over. */
-const HAND_OVER_MS = 500
+/**
+ * The longest an entry waits for its ground's photographs once the world is built and the room has answered.
+ * The file has been on its way since the tap or the page's start, so on an ordinary line it is already here
+ * and nothing is waited for. On a slow one the player would rather drive on the generated ground now than
+ * look at a cover for seconds more: the photographs are there at the next entry.
+ */
+const ENTRY_WAIT_MS = 1000
 let lateFor: TerrainPbrPackId | null = null
 
 /**
  * Resolves when the entered world's ground is the one the player will see. The cover waits for it: a
  * pack that lands in play changes the ground in one step and builds the ground's shader again in view.
  * One that is later than the limit is left out of this visit, and the next entry asks for it again.
- * `began` is when the player asked to enter (performance.now()).
+ * Call it when nothing else is left to wait for: the limit runs from here.
  */
-export async function terrainPbrPackForEntry(began = performance.now()): Promise<void> {
+export async function terrainPbrPackForEntry(): Promise<void> {
   const loading = openTerrainPbrPacks()
   let timer: ReturnType<typeof setTimeout> | undefined
   const late = await Promise.race([
     loading.then(() => false),
-    new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(true), Math.max(HAND_OVER_MS, began + ENTRY_WAIT_MS - performance.now())) }),
+    new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(true), ENTRY_WAIT_MS) }),
   ])
   clearTimeout(timer)
   const packId = residency.resident()
@@ -347,7 +355,7 @@ setGroundReport(() => {
   const { stats } = runtimeFor(packId)
   if (flashSwitches.pbrRocks0 || terrainPbrRocks.value <= 0.5) return `generated; the ${packId} photographs are switched off; ${granted}`
   if (runtimeFor(packId).failed) return `generated; the ${packId} photographs failed to load (${stats?.error ?? 'no reason given'}); ${granted}`
-  if (lateFor === packId) return `generated for this visit; the ${packId} photographs took over ${ENTRY_WAIT_MS / 1000} s to arrive; ${granted}`
+  if (lateFor === packId) return `generated for this visit; the ${packId} photographs had not arrived ${ENTRY_WAIT_MS / 1000} s after the rest of the world; ${granted}`
   if (!stats?.ready) return `generated until the ${packId} photographs arrive; ${granted}`
   return `${packId} photographs, ${stats.tier} file, ${(stats.wireBytes / 1024).toFixed(0)} KiB; ${granted}`
 })
@@ -374,6 +382,7 @@ export function terrainPbrPackNode(packId: TerrainPbrPackId): GroundNode {
 export function attachTerrainPbrRenderer(renderer: THREE.WebGPURenderer | null | undefined): void {
   if (!renderer) return
   activeRenderer = renderer
+  rendererAttached(renderer)
   if (pendingPackIds.size === 0) return
   const queued = [...pendingPackIds]
   pendingPackIds.clear()
@@ -403,7 +412,6 @@ export function ensureTerrainPbrPackLoaded(packId: TerrainPbrPackId = 'alpine'):
   const ticket: PackLoadTicket<TerrainPbrPackId> | null = residency.begin(packId)
   if (!ticket) return Promise.resolve()
   rt.activeTier = tier
-  const renderer = activeRenderer
   const stats: TerrainPbrPackStats = {
     packId,
     tier,
@@ -429,7 +437,7 @@ export function ensureTerrainPbrPackLoaded(packId: TerrainPbrPackId = 'alpine'):
     stats: rt.stats,
   })
 
-  const own = packFile(packId, tier, renderer)
+  const own = packFile(packId, tier)
   const job = (async () => {
     try {
       const res = await own.file

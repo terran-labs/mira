@@ -12,7 +12,7 @@ import volcanic1kUrl from '../../assets/terrain/volcanic-1k.ktx2?url'
 import desert512Url from '../../assets/terrain/desert-512.ktx2?url'
 import desert1kUrl from '../../assets/terrain/desert-1k.ktx2?url'
 import type { TerrainPbrPackId } from './pbrTerrainPacks'
-import { getSharedKtx2Loader } from './sharedKtx2Loader'
+import { getSharedKtx2Loader, startSharedUnpacker } from './sharedKtx2Loader'
 
 export interface TerrainPbrPackUrls {
   readonly mobileUrl: string
@@ -61,25 +61,32 @@ export interface TranscodedTerrainPack {
   readonly totalMs: number
 }
 
-/** Fetch and Basis-transcode an 8-layer KTX2 PBR terrain pack for the active renderer. */
+/**
+ * Fetch and Basis-transcode an 8-layer KTX2 PBR terrain pack. The unpacker is fetched beside it, and
+ * neither waits for the renderer, which decides only what the file is unpacked to.
+ */
 export async function fetchAndTranscodeTerrainPack(
   packId: TerrainPbrPackId,
   tier: 'mobile' | 'desktop',
-  renderer: THREE.WebGPURenderer,
+  renderer: THREE.WebGPURenderer | Promise<THREE.WebGPURenderer>,
   signal?: AbortSignal,
+  priority: RequestPriority = 'auto',
 ): Promise<TranscodedTerrainPack> {
   const urls = TERRAIN_PBR_PACK_URLS[packId]
   const assetUrl = tier === 'mobile' ? urls.mobileUrl : urls.desktopUrl
   const fullUrl = new URL(assetUrl, window.location.origin).href
   const pathname = new URL(fullUrl).pathname
-  const loader = getSharedKtx2Loader(renderer)
+  startSharedUnpacker(priority)
 
   const tStart = performance.now()
-  const resp = await fetch(fullUrl, { signal })
+  const resp = await fetch(fullUrl, { signal, priority })
   if (!resp.ok) throw new Error(`KTX2 terrain pack ${pathname} returned ${resp.status}`)
   const buf = await resp.arrayBuffer()
   const wireBytes = buf.byteLength
   const tFetch = performance.now()
+  const loader = getSharedKtx2Loader(await renderer)
+  signal?.throwIfAborted()
+  const tUnpack = performance.now()
   const texture = await new Promise<THREE.CompressedArrayTexture>((resolve, reject) => {
     loader.parse(buf, (t) => resolve(t as THREE.CompressedArrayTexture), reject)
   })
@@ -98,7 +105,7 @@ export async function fetchAndTranscodeTerrainPack(
     url: pathname,
     wireBytes,
     fetchMs: +(tFetch - tStart).toFixed(2),
-    transcodeMs: +(tDone - tFetch).toFixed(2),
+    transcodeMs: +(tDone - tUnpack).toFixed(2),
     totalMs: +(tDone - tStart).toFixed(2),
   }
 }

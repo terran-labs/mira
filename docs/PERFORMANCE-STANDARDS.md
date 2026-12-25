@@ -644,9 +644,10 @@ bundle and a bitmap is a separate request and megabytes on a phone. What the bui
   section 6 and the biome ground packs (#762, #926): a world with a pack fetches one file on
   entry, at most 600 KiB on phones and 1.5 MiB on desktops, the lobby fetches none, and one pack
   is in graphics memory at a time. It is fetched from the tap on, alongside the ground's
-  build. The cover waits for what is left of it, up to 10 s from the tap (`ENTRY_WAIT_MS`,
-  `pbrTerrainPacks.ts`), and a later one is left out of the visit, so the ground's shader is never
-  built again in view. The About images load only after a deliberate About entry.
+  build, with its unpacker beside it; a page that goes straight into the world its address or its
+  saved session names asks for both at the start, at low priority. Once the world is built and the
+  room has answered, the cover waits at most 1 s more for it (`ENTRY_WAIT_MS`, `pbrTerrainPacks.ts`),
+  and a later one is left out of the visit, so the ground's shader is never built again in view. The About images load only after a deliberate About entry.
 
 No byte or first-frame budget is set beyond these. `tools/startup-profile.mjs` measures where
 the time to the first frame goes (cold runs, empty cache, optional CPU and network throttling):

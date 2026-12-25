@@ -233,8 +233,11 @@ export interface Terrain {
    * parameters), built or not: downloads kept out of the lobby start now, alongside the build.
    */
   beginEntry?(settings?: TerrainSettings): void
-  /** Resolves when nothing more will change the ground in view, for the entry's cover to wait on. `began`: when the player asked to enter. */
-  entryGround?(began?: number): Promise<void>
+  /**
+   * Resolves when nothing more will change the ground in view. The entry's cover asks last, once the
+   * world is built and the room has answered: a file still on its way gets a moment more, not a minute.
+   */
+  entryGround?(): Promise<void>
   /**
    * Road centrelines of the current world, identical on every client. The arrays are
    * replaced on regeneration, so read them again in an `onRegenerate` listener.

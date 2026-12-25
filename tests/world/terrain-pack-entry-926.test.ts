@@ -33,7 +33,7 @@ beforeEach(async () => {
   packs.holdTerrainPbrPacks()
   packs.setResidentTerrainPbrPack('volcanic')
 })
-afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 it('asks for the chosen world\'s file at the tap, before its ground is built, and only once', async () => {
   packs.fetchTerrainPbrPackAhead('tropic')
@@ -43,6 +43,19 @@ it('asks for the chosen world\'s file at the tap, before its ground is built, an
   await packs.terrainPbrPackForEntry()
   expect(asked.map(a => a.id)).toEqual(['tropic'])
   expect(packs.terrainPbrStats('tropic')?.ready).toBe(true)
+})
+
+it('starts on a page\'s own world before there is a renderer, and the built world takes that file', async () => {
+  vi.resetModules()
+  packs = await import('../../src/world/terrain/pbrTerrainPacks')
+  packs.fetchTerrainPbrPackAhead('desert', 'low')
+  await settled()
+  packs.attachTerrainPbrRenderer({} as THREE.WebGPURenderer)
+  packs.setResidentTerrainPbrPack('desert')
+  asked[0].arrive()
+  await packs.terrainPbrPackForEntry()
+  expect(asked.map(a => a.id)).toEqual(['desert'])
+  expect(packs.terrainPbrStats('desert')?.ready).toBe(true)
 })
 
 it('ends the first world\'s file when a second is chosen, and can ask for it again later', async () => {
@@ -71,15 +84,39 @@ it('asks again for a world chosen, changed for another, and chosen straight back
   expect(packs.terrainPbrStats('volcanic')?.ready).toBe(true)
 })
 
-it('leaves a file that is too late out of the visit, and the next entry asks again', async () => {
+/** Everything else is ready: the entry waits for its ground, whose file comes `ms` from now. */
+async function enterWithFileAfter(ms: number) {
   packs.fetchTerrainPbrPackAhead('volcanic')
   await settled()
-  await packs.terrainPbrPackForEntry(performance.now() - 60_000)
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   const seen = packs.pbrPackVersion('volcanic')
-  asked[0].arrive()
-  await new Promise(resolve => setTimeout(resolve, 20))
-  expect(packs.pbrPackVersion('volcanic')).toBe(seen)
+  let entered = false
+  void packs.terrainPbrPackForEntry().then(() => { entered = true })
+  setTimeout(() => asked[0].arrive(), ms)
+  return { seen, entered: () => entered }
+}
 
+it('waits for a file that comes half a second after everything else', async () => {
+  const entry = await enterWithFileAfter(500)
+  await vi.advanceTimersByTimeAsync(490)
+  expect(entry.entered()).toBe(false)
+  await vi.advanceTimersByTimeAsync(20)
+  expect(entry.entered()).toBe(true)
+  expect(packs.terrainPbrStats('volcanic')?.ready).toBe(true)
+  expect(packs.terrainPbrPackReady('volcanic').value).toBe(1)
+})
+
+it('lets the player in without a file that comes a second and a half after everything else, for the whole visit', async () => {
+  const entry = await enterWithFileAfter(1500)
+  await vi.advanceTimersByTimeAsync(1400)
+  expect(entry.entered()).toBe(true)
+  await vi.advanceTimersByTimeAsync(5000)
+  // The version decides the ground's shader, the other whether its photographs show.
+  expect(packs.pbrPackVersion('volcanic')).toBe(entry.seen)
+  expect(packs.terrainPbrPackReady('volcanic').value).toBe(0)
+  vi.useRealTimers()
+
+  // The next entry has them.
   packs.fetchTerrainPbrPackAhead('volcanic')
   await vi.waitFor(() => { expect(asked).toHaveLength(2) })
   asked[1].arrive()

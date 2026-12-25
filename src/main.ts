@@ -80,7 +80,7 @@ import { onZorbPulse, warmZorbShields } from './vehicles/zorb'
 import type { Vehicle } from './vehicles/Vehicle'
 import { createEnvironment } from './world/Environment'
 import { PostChain } from './fx/post/PostChain'
-import { createTerrain } from './world'
+import { beginWorldAtStart, createTerrain } from './world'
 import * as planets from './world/planets'
 import { holdTerrainPbrPacks } from './world/terrain/pbrTerrainPacks'
 import { WaterEffects } from './world/water/WaterEffects'
@@ -151,7 +151,7 @@ async function main(): Promise<void> {
       return
     }
   }
-  const { saved, freshAlpineSelection } = applyStartWorld(query, reloaded && !localView && !query.has('forge') ? sessionStore() : null,
+  const { saved, source: startSource, freshAlpineSelection } = applyStartWorld(query, reloaded && !localView && !query.has('forge') ? sessionStore() : null,
     navigator.webdriver ? () => 1 : randomSeed, publicWorld, Boolean(publicWorldClaim(room)))
   // Keep the original entry/resume URL until all startup consumers have read it.
   // Record an invite/room-link arrival before LobbyAddress cleans ?room=lobby from the bar (#252).
@@ -225,6 +225,9 @@ async function main(): Promise<void> {
   // has chosen the world built behind it yet: its ground pack waits for the entry (#926).
   const entersAtOnce = !forgeVisit && !localView && (Boolean(saved) || query.has('autoplay'))
   if (!entersAtOnce) holdTerrainPbrPacks()
+  // A world drawn at random is only a proposal, which the room may replace: it waits for its terrain.
+  const startsItsGround = entersAtOnce && startSource !== 'fresh'
+  if (startsItsGround) beginWorldAtStart()
   shell.onNewWorldForMe = createNewWorldForMe({ roomURL: room => universes.roomURL(room), navigate: navigateToUniverse, claim: createPublicWorld })
   if (lobbyTwinsEnabled()) {
     shell.onPrivateTwin = (recipe, world) => navigateToUniverse(privateTwinURL(recipe, world, room => universes.roomURL(room)))
@@ -330,6 +333,8 @@ async function main(): Promise<void> {
       ? loadGlass().catch(error => { console.warn('Glass shader unavailable, using CSS', error) })
       : null
 
+    // Again for a lava world, now that the device has said how many textures it gives.
+    if (startsItsGround) beginWorldAtStart()
     terrain = createTerrain(game, worldSeed.value)
     // Graphics levels thin out distant terrain on weaker devices.
     game.quality.attachTerrain(terrain)
