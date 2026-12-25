@@ -229,6 +229,8 @@ export interface Terrain {
   whenReady?(): Promise<void>
   /** A player is entering the world as it is now built: downloads kept out of the lobby may start. */
   beginEntry?(): void
+  /** Resolves when nothing more will change the ground in view, for the entry's cover to wait on. */
+  entryGround?(): Promise<void>
   /**
    * Road centrelines of the current world, identical on every client. The arrays are
    * replaced on regeneration, so read them again in an `onRegenerate` listener.

@@ -250,10 +250,37 @@ export function setResidentTerrainPbrPack(packId: TerrainPbrPackId | null, withh
  */
 export function holdTerrainPbrPacks(): void { residency.hold() }
 
-/** A player is entering the world as it is now built: fetch the pack it was kept waiting for. */
-export function openTerrainPbrPacks(): void {
+/** A player is entering the world as it is now built: fetch its pack, if it is not here already. */
+export function openTerrainPbrPacks(): Promise<void> {
   const packId = residency.open()
-  if (packId && pbrRocksActive(packId)) void ensureTerrainPbrPackLoaded(packId)
+  lateFor = null
+  return packId && pbrRocksActive(packId) ? ensureTerrainPbrPackLoaded(packId) : Promise.resolve()
+}
+
+/** The longest an entry's cover waits for its ground: the largest pack on a line of about 1 Mbit/s. */
+const ENTRY_WAIT_MS = 10_000
+let lateFor: TerrainPbrPackId | null = null
+
+/**
+ * Resolves when the entered world's ground is the one the player will see. The cover waits for it: a
+ * pack that lands in play changes the ground in one step and builds the ground's shader again in view.
+ * One that is later than the limit is left out of this visit, and the next entry asks for it again.
+ */
+export async function terrainPbrPackForEntry(): Promise<void> {
+  const loading = openTerrainPbrPacks()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = await Promise.race([
+    loading.then(() => false),
+    new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(true), ENTRY_WAIT_MS) }),
+  ])
+  clearTimeout(timer)
+  const packId = residency.resident()
+  if (!late || !packId) return
+  residency.hold()
+  const rt = runtimeFor(packId)
+  rt.activeLoad = null
+  rt.activeTier = null
+  lateFor = packId
 }
 
 let entered: { packId: TerrainPbrPackId | null; withheld: TerrainPbrPackId | null } | null = null
@@ -268,6 +295,7 @@ setGroundReport(() => {
   const { stats } = runtimeFor(packId)
   if (flashSwitches.pbrRocks0 || terrainPbrRocks.value <= 0.5) return `generated; the ${packId} photographs are switched off; ${granted}`
   if (runtimeFor(packId).failed) return `generated; the ${packId} photographs failed to load (${stats?.error ?? 'no reason given'}); ${granted}`
+  if (lateFor === packId) return `generated for this visit; the ${packId} photographs took over ${ENTRY_WAIT_MS / 1000} s to arrive; ${granted}`
   if (!stats?.ready) return `generated until the ${packId} photographs arrive; ${granted}`
   return `${packId} photographs, ${stats.tier} file, ${(stats.wireBytes / 1024).toFixed(0)} KiB; ${granted}`
 })

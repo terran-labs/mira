@@ -3,20 +3,23 @@
  * production build. Run by hand for a change to the packs or their caching; not a release gate.
  *
  *   node tools/ground-pack-network.mjs <snapshot> [--out=report.json]
- *     [--worlds=archipelago,badlands] [--other=alpine]
+ *     [--worlds=archipelago,badlands] [--other=alpine] [--entries=volcanic,volcanic@8,volcanic@0.5]
  *
  * <snapshot> is a frozen build (dist, server, shared, src, node_modules), served with the Worker's
  * cache headers by tools/serve-stable.mjs. One browser profile, no request interception (that would
  * turn the browser's cache off):
  *
  *   one session: lobby, each of --worlds in turn, the first world again;
- *   then fresh pages: straight into --other, and straight into the first world.
+ *   then fresh pages: straight into --other, and straight into the first world;
+ *   then each of --entries in a new profile: the lobby, and the dive into that world, over a line of
+ *   so many Mbit/s from the tap on (all there is, without a number).
  *
  * The session is a player's own: the public lobby, not a named room, which may refuse to change
  * worlds. A world the lobby still refuses is opened on a fresh page instead, and the log says so.
  *
  * Expected: the lobby asks for no pack, a world asks for its own pack and no other (none when it
- * has none), and no return visit asks the server for one. Exits 1 when any of those is not so.
+ * has none), no return visit asks the server for one, and the ground a player sees when the cover
+ * lifts does not change afterwards. Exits 1 when any of those is not so.
  */
 import { writeFile } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
@@ -26,11 +29,12 @@ const [dir, ...flags] = process.argv.slice(2)
 const flag = (name, fallback) => flags.find(f => f.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback
 if (!dir) { console.error('Usage: node tools/ground-pack-network.mjs <snapshot> [--out=report.json] [--worlds=a,b] [--other=c]'); process.exit(2) }
 const worlds = flag('worlds', 'archipelago,badlands').split(','), other = flag('other', 'alpine')
+const entries = flag('entries', '').split(',').filter(Boolean).map(e => { const [world, mbit] = e.split('@'); return { world, mbit: mbit ? Number(mbit) : null } })
 /** A fresh page's world code. A bare Alpine code is the landform from before the granite one, which has no pack. */
 const codeOf = world => `${world}.7${world === 'alpine' ? '~terrain.alpineRevision=2' : ''}`
 /** The pack each world owns, or null for a world on generated ground. Matches pbrTerrainPackRegistry.ts. */
 const PACK_OF = { archipelago: 'tropic', alpine: 'alpine', swamp: 'mire', ares: 'mars', volcanic: 'volcanic', desert: 'desert' }
-setTimeout(() => { console.log('ground-pack-network: deadline reached, giving up'); process.exit(2) }, 9 * 60 * 1000).unref()
+setTimeout(() => { console.log('ground-pack-network: deadline reached, giving up'); process.exit(2) }, 16 * 60 * 1000).unref()
 
 const app = await serveStable({ dir, port: 0 })
 const base = `http://127.0.0.1:${app.server.address().port}/`
@@ -131,7 +135,52 @@ try {
     await straightIn(name, world)
   }
 
-  const problems = []
+  const problems = [], dives = []
+  for (const { world, mbit } of entries) {
+    step = `${world}, one entry ${mbit ? `at ${mbit} Mbit/s` : 'at full speed'}`
+    const name = step, fresh = await browser.newContext({ viewport: { width: 1280, height: 720 } })
+    try {
+      const p = await fresh.newPage()
+      p.on('pageerror', e => { errors.push(e.message) })
+      await p.goto(`${base}?daydream=0`, { waitUntil: 'load', timeout: 120000 })
+      await p.waitForFunction(() => window.mira?.terrain && window.mira.shell.galaxy?.live && !window.mira.shell.galaxy.opening && document.documentElement.dataset.boot !== 'loading', null, { timeout: 180000 })
+      if (mbit) {
+        const line = await fresh.newCDPSession(p)
+        await line.send('Network.enable')
+        await line.send('Network.emulateNetworkConditions', { offline: false, latency: 40, downloadThroughput: mbit * 125000, uploadThroughput: mbit * 125000 })
+      }
+      // Every frame from the tap on: when the pack was ready, when the cover began to lift, and each change of the ground's pack.
+      await p.evaluate(() => {
+        const log = window.__entryLog = { tap: performance.now(), ready: null, lift: null, changes: [] }
+        let version = null
+        const look = () => {
+          const shell = window.mira.shell, state = window.__miraTerrainPbrState?.(), now = performance.now() - log.tap
+          if (log.ready === null && state?.stats?.ready) log.ready = now
+          if (log.lift === null && (shell.overlay.style.opacity === '0' || !shell.menuVisible)) log.lift = now
+          if (state && state.version !== version) { if (version !== null) log.changes.push(now); version = state.version }
+          requestAnimationFrame(look)
+        }
+        look()
+      })
+      for (let tap = 0, left = false; tap < 6 && !left; tap++) {
+        await p.evaluate(id => { window.mira.shell.tapWorld(id) }, world)
+        left = await p.waitForFunction(() => window.mira.shell.dropping || window.mira.shell.playing, null, { timeout: 5000 }).then(() => true, () => false)
+      }
+      await p.waitForFunction(id => window.mira.shell.playing && !window.mira.shell.dropping && window.mira.planets.currentPlanet().id === id, world, { timeout: 240000 })
+      // Long enough for a late pack to land: the file at this speed, and ten seconds.
+      await p.waitForTimeout(10000 + (mbit ? 1.4 * 8000 / mbit : 0))
+      const log = await p.evaluate(() => ({ ...window.__entryLog, stats: window.__miraPbrRocksStats ?? null }))
+      const asked = served.filter(r => r.step === name), after = log.changes.filter(t => log.lift === null || t > log.lift)
+      const s = ms => `${(ms / 1000).toFixed(1)} s`
+      dives.push({ name, ...log, asked })
+      console.log(`PACK ENTRY ${name}: ${asked.length} requests, cover lifted ${log.lift === null ? 'never' : s(log.lift)} after the tap, ${log.ready === null ? 'pack not shown on this visit' : `pack ready at ${s(log.ready)}`}, ground changed ${after.length} times in view${log.stats ? `; file ${s(log.stats.fetchMs)}, unpacking ${s(log.stats.transcodeMs)}` : ''}`)
+      if (asked.length !== 1) problems.push(`${name}: ${asked.length} pack requests, expected 1`)
+      if (log.lift === null) problems.push(`${name}: the cover never lifted`)
+      if (after.length) problems.push(`${name}: the ground changed ${after.length} times after the cover began to lift`)
+      if (!(mbit < 2) && log.ready === null) problems.push(`${name}: the pack was not shown`)
+    } catch (error) { problems.push(`${name}: ${String(error).split('\n')[0]}`) } finally { await fresh.close() }
+  }
+
   for (const s of steps) {
     const first = s.name.endsWith('first visit')
     s.served = served.filter(r => r.step === s.name).map(({ step: _, ...r }) => r)
@@ -145,9 +194,9 @@ try {
     console.log(`PACK NETWORK ${s.name}: ${s.served.length} requests reached the server, ${total} bytes${s.served.map(r => `, ${r.pathname} (${r.cacheControl})`).join('')}${s.browser.length ? `; browser saw ${s.browser.map(r => `${r.path.split('/').pop()} ${r.fromDiskCache || r.fromMemoryCache ? 'from its cache' : 'from the network'}`).join(', ')}` : ''}`)
   }
   if (errors.length) console.log(`page errors: ${errors.slice(0, 5).join(' | ')}`)
-  if (flag('out', null)) await writeFile(flag('out', ''), JSON.stringify({ worlds, steps, problems, errors }, null, 1))
+  if (flag('out', null)) await writeFile(flag('out', ''), JSON.stringify({ worlds, steps, dives, problems, errors }, null, 1))
   for (const p of problems) console.log(`PACK NETWORK problem: ${p}`)
-  console.log(`PACK NETWORK ${problems.length ? 'FAIL' : 'PASS'}: ${steps.length} steps, ${served.length} pack downloads in all`)
+  console.log(`PACK NETWORK ${problems.length ? 'FAIL' : 'PASS'}: ${steps.length + dives.length} steps, ${served.length} pack downloads in all`)
   process.exitCode = problems.length ? 1 : 0
 } finally {
   await browser.close()

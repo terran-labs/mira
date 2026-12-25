@@ -2072,8 +2072,6 @@ export class Shell implements System {
     recordEntryStep('required frame')
     while (this.ground?.ready === false) await this.ground.whenReady?.()
     recordEntryStep('ground wait')
-    // Only now is the ground the entered world's: any sooner fetches files for the one left behind.
-    this.ground?.beginEntry?.()
   }
 
   private async warmEntryGraphics() {
@@ -2085,6 +2083,10 @@ export class Shell implements System {
     // bottom-centre stack (bottom-stack.css).
     ;(this.bottomStack?.isConnected ? this.bottomStack : this.element).append(progress)
     try {
+      // Before any shader is built, because the ground's own files decide its shader. Not sooner than
+      // here: until the entered world is built, they would be the files of the one left behind.
+      await this.ground?.entryGround?.()
+      recordEntryStep('ground files')
       await this.game.precompile(label => {
         if (progress.textContent !== label) progress.textContent = label
       })

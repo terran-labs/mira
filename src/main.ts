@@ -82,6 +82,7 @@ import { createEnvironment } from './world/Environment'
 import { PostChain } from './fx/post/PostChain'
 import { createTerrain } from './world'
 import * as planets from './world/planets'
+import { holdTerrainPbrPacks } from './world/terrain/pbrTerrainPacks'
 import { WaterEffects } from './world/water/WaterEffects'
 import { ThermalPlumes } from './world/weather/ThermalPlumes'
 import { WeatherSystem, applyWeatherQuery, setWeatherClock } from './world/weather'
@@ -220,8 +221,10 @@ async function main(): Promise<void> {
     else if (!pause.paused && !document.hidden) game.resume(true)
   }
   const forgeVisit = query.has('forge') && shell.openForgeLink(lobbyAddress)
-  // A resumed game or ?autoplay=1 goes straight in; anything else waits in the lobby.
+  // A resumed game or ?autoplay=1 goes straight in; anything else waits in the lobby, where nobody
+  // has chosen the world built behind it yet: its ground pack waits for the entry (#926).
   const entersAtOnce = !forgeVisit && !localView && (Boolean(saved) || query.has('autoplay'))
+  if (!entersAtOnce) holdTerrainPbrPacks()
   shell.onNewWorldForMe = createNewWorldForMe({ roomURL: room => universes.roomURL(room), navigate: navigateToUniverse, claim: createPublicWorld })
   if (lobbyTwinsEnabled()) {
     shell.onPrivateTwin = (recipe, world) => navigateToUniverse(privateTwinURL(recipe, world, room => universes.roomURL(room)))
@@ -327,7 +330,7 @@ async function main(): Promise<void> {
       ? loadGlass().catch(error => { console.warn('Glass shader unavailable, using CSS', error) })
       : null
 
-    terrain = createTerrain(game, worldSeed.value, !entersAtOnce)
+    terrain = createTerrain(game, worldSeed.value)
     // Graphics levels thin out distant terrain on weaker devices.
     game.quality.attachTerrain(terrain)
     environment = game.add(createEnvironment(game, terrain, active => shell.setVisualResuming(active), { deferFogMap: true }), 'Environment and sky')

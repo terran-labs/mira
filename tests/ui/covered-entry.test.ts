@@ -1018,17 +1018,23 @@ it('kicks off prefetchEntryFleet when Play enters waitForEntryWorld', async () =
   await waiting
 })
 
-it('tells the ground it is being entered only once the entered world is built (#926)', async () => {
-  const { shell } = flight()
-  let built!: () => void
-  const ground = { ready: false, beginEntry: vi.fn(), whenReady: () => new Promise<void>(resolve => { built = () => { ground.ready = true; resolve() } }) }
-  Object.assign(shell, { sessionNet: () => null, ground })
-  const waiting = Shell.prototype['waitForEntryWorld'].call(shell)
-  await vi.runAllTimersAsync()
-  expect(ground.beginEntry).not.toHaveBeenCalled()
-  built()
-  await waiting
-  expect(ground.beginEntry).toHaveBeenCalledOnce()
+it('builds no shader and lifts no cover until the entered ground has its files (#926)', async () => {
+  let arrived!: () => void
+  const entryGround = vi.fn(() => new Promise<void>(resolve => { arrived = resolve }))
+  const precompile = vi.fn(async () => {})
+  const status = { setAttribute: vi.fn(), remove: vi.fn() }
+  vi.stubGlobal('document', { createElement: () => status })
+  const shell = Object.assign(Object.create(Shell.prototype), {
+    bottomStack: { isConnected: true, append: vi.fn() }, ground: { entryGround }, game: { precompile },
+  })
+  const warming = shell.warmEntryGraphics()
+  await Promise.resolve()
+  expect(entryGround).toHaveBeenCalledOnce()
+  expect(precompile).not.toHaveBeenCalled()
+  arrived()
+  await warming
+  expect(precompile).toHaveBeenCalledOnce()
+  expect(status.remove).toHaveBeenCalledOnce()
 })
 
 it('starts prefetchEntryFleet at descent start and hands straight to clearCinematicPose(0.9) without a 1.2 s settle stall (#151)', async () => {

@@ -29,9 +29,9 @@ export interface PackResidency<Id extends string, Tex> {
   held(): Id[]
   /** May `id` start a load? False for any pack but the entered world's. */
   admits(id: Id): boolean
-  /** The lobby is up. The world built behind it still names its pack, but nothing may load. */
+  /** Nothing may load until `open`, and a load on its way is discarded when it lands. The entered world still names its pack. */
   hold(): void
-  /** A player is entering the world as built. Returns the pack it was kept waiting for, or null. */
+  /** A player is entering the world as built: its pack may load. Returns that pack, or null. */
   open(): Id | null
   /** World entry: `id` is the entered world's pack (null for a world without one). Releases the rest. */
   enter(id: Id | null): void
@@ -79,11 +79,14 @@ export function createPackResidency<Id extends string, Tex>(host: PackResidencyH
     resident: () => resident,
     held: () => [...textures.keys()],
     admits: id => !held && (!entered || resident === id),
-    hold() { held = true },
+    hold() {
+      held = true
+      generation++
+      loading.clear()
+    },
     open() {
-      const waiting = held ? resident : null
       held = false
-      return waiting
+      return resident
     },
     enter(id) {
       entered = true

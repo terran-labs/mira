@@ -107,8 +107,18 @@ describe('ground pack residency (#926)', () => {
     expect(residency.open()).toBe('volcanic')
     expect(residency.admits('volcanic')).toBe(true)
     expect(residency.begin('volcanic')).not.toBeNull()
-    // Every later entry finds nothing waiting.
-    expect(residency.open()).toBeNull()
+  })
+
+  it('a pack too late for the entry never lands in play, and the next entry may ask again', () => {
+    const { residency, discarded } = rig()
+    residency.enter('volcanic')
+    const slow = residency.begin('volcanic')!
+    residency.hold()
+    expect(residency.settle(slow, { name: 'volcanic-late' })).toBe(false)
+    expect(discarded).toEqual(['volcanic-late'])
+
+    expect(residency.open()).toBe('volcanic')
+    expect(residency.settle(residency.begin('volcanic')!, { name: 'volcanic-1k' })).toBe(true)
   })
 
   it('a player who picks another world never waits for, or fetches, the one behind the lobby', () => {
