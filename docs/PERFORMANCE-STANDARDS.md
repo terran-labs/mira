@@ -125,6 +125,8 @@ Settings each level owns, chosen for what they cost ("default" is the parameter'
 | `water.seabedLife` | 0 | 0 | 0.45 | 0.75 | default | default |
 | `fauna.range` | 0.5 | 0.6 | 0.8 | 1 | 1 | 1.2 |
 | `fauna.detail` | 0 | 0 | 0 | 1 | 1 | 1 |
+| `fauna.residentNear` | 0 | 0 | 8 | 16 | 20 | 26 |
+| `fauna.residentMid` | 14 | 20 | 32 | 55 | 70 | 90 |
 | `water.mireNightGlow` | 0 | 0 | default | default | default | default |
 | `water.rippleSize` | 64 | 64 | 96 | 128 | 128 | 256 |
 | `water.riverStones` | 1 | 2 | default | default | default | default |
@@ -499,9 +501,13 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   checks: on WebGPU and WebGL 2 it counts every node graph built and every pipeline requested
   after entry, through play, a quality change down and back up, four bots arriving and a
   vehicle switch, and fails on any. The production tier then runs it once more at Ultra on WebGPU,
-  dropping the post effects and bringing them back as automatic quality does on a slow machine, then
-  going through the lobby into a second world and driving there, and
-  reports what was built without failing the release (`#915`, 23 December 2026; the second world `#1090`, 24 December 2026). With `gfx.lobbyVehiclePreload` enabled
+  dropping the post effects and bringing them back as automatic quality does on a slow machine, and
+  once more at High on a trip of its own: a hovercraft in Glacial, the lobby, down into Tropic and
+  30 seconds of driving there. Both report what was built without failing the release (`#915`,
+  23 December 2026; the second world `#1090`, 24 December 2026). The trip has a page of its
+  own because a second world at the end of the longer run found nothing on v26.12.2405, where
+  this one found 12 builds in one run and 15 in another (Nexus, headless Chrome, 24 December
+  2026). With `gfx.lobbyVehiclePreload` enabled
   on a driver with parallel pipeline compilation, the idle galaxy prepares the available
   player vehicles, bot reserve looks, Zorb shields and gear one cold mesh per available
   frame, then confirms the complete look.

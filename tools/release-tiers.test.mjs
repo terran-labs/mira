@@ -39,6 +39,7 @@ import {
   failureExcerpt,
   formatSummary,
   parseBrowserChecks,
+  describeSecondWorldProbe,
   describeUltraProbe,
   parseGlErrorProbe,
   parseNetSmoke,
@@ -188,18 +189,24 @@ test('parseGlErrorProbe requires both webgl and webgpu clean lines and marker', 
   assert.equal(parseGlErrorProbe(clean.replace('webgl: GL errors by phase {}', 'webgl: GL errors by phase {\n "play: err": {}\n}'), 0).ok, false)
 })
 
-test('describeUltraProbe names what Ultra built, and never reads an unfinished run as clean', () => {
-  const run = (built) => `webgpu: GL errors by phase {}\nwebgpu: built in play ${built}\nwebgpu: page errors 0 []`
-  assert.equal(describeUltraProbe(run('0 {}'), 0), 'Ultra, report only: 0 built in play')
+test('the extra probe runs name what they built, and never read an unfinished run as clean', () => {
+  const bare = (built) => `webgpu: GL errors by phase {}\nwebgpu: built in play ${built}\nwebgpu: page errors 0 []`
+  assert.equal(describeUltraProbe(bare('0 {}'), 0), 'Ultra, report only: 0 built in play')
   assert.equal(
-    describeUltraProbe(run('3 {"effects dropped":["graph a","pipeline a"],"effects back":["graph b"]}'), 1),
+    describeUltraProbe(bare('3 {"effects dropped":["graph a","pipeline a"],"effects back":["graph b"]}'), 1),
     'Ultra, report only: LOOK AT THIS: 3 built in play (effects dropped 2, effects back 1)',
   )
-  assert.match(describeUltraProbe('webgpu: 26 s dwell, 0 native builds []', 1), /did not finish \(exit 1\)/)
-  assert.match(describeUltraProbe(run('0 {}'), 1), /LOOK AT THIS: 0 built in play, but the probe failed/)
-  assert.match(describeUltraProbe(`webgpu: effects dropped did not happen (post effects are full, expected base)\n${run('0 {}')}`, 1), /LOOK AT THIS: effects dropped did not happen/)
-  assert.equal(describeUltraProbe(run('2 {"second world":["graph canopy","pipeline canopy"]}'), 1), 'Ultra, report only: LOOK AT THIS: 2 built in play (second world 2)')
-  assert.match(describeUltraProbe(`webgpu: second world did not happen (archipelago was not entered in 120 s)\n${run('0 {}')}`, 1), /LOOK AT THIS: second world did not happen/)
+  // On v26.12.2413 the Ultra run died after 0.8 s, and no line told anybody to read that.
+  assert.equal(describeUltraProbe('webgpu: 26 s dwell, 0 native builds []', 1), 'Ultra, report only: LOOK AT THIS: did not finish (exit 1)')
+  assert.match(describeUltraProbe(bare('0 {}'), 1), /LOOK AT THIS: 0 built in play, but the probe failed/)
+  assert.match(describeUltraProbe(`webgpu: effects dropped did not happen (post effects are full, expected base)\n${bare('0 {}')}`, 1), /LOOK AT THIS: effects dropped did not happen/)
+  const entered = 'entered: archipelago (look 3, seed 8526), hovercraft, throttle held 30 s, ended 178 m from the start'
+  const trip = (built) => `webgpu: second world ${entered}\n${bare(built)}`
+  assert.equal(describeSecondWorldProbe(trip('0 {}'), 0), `Second world, report only: 0 built in play; ${entered}`)
+  assert.equal(describeSecondWorldProbe(trip('2 {"second world":["graph canopy","pipeline canopy"]}'), 1), `Second world, report only: LOOK AT THIS: 2 built in play (second world 2); ${entered}`)
+  // Silence about the second world is not success.
+  assert.equal(describeSecondWorldProbe(bare('0 {}'), 0), 'Second world, report only: LOOK AT THIS: no word of the second world')
+  assert.match(describeSecondWorldProbe(`webgpu: second world did not happen (archipelago was not entered in 120 s)\n${bare('0 {}')}`, 1), /LOOK AT THIS: second world did not happen [^;]*$/)
 })
 
 test('parseQualityFrameCost requires 6 WebGPU + 6 WebGL 2 rows with finite metrics and rejects partial tables', () => {
@@ -467,6 +474,10 @@ test('a page or GL error at any level fails the frame cost check; its timings on
     // The fault (F4): a LOOK was only seen after the deploy. It is counted in one line under the summary.
     assert.ok(lines.includes('READ BEFORE PROMOTING: 1 report line says LOOK (frame-cost-timings).'), lines.join('\n'))
     assert.equal(lookLine(passing()), '')
+    const probe = (report) => lookLine({ checks: [{ name: 'gl-error-probe', ok: true, report }] })
+    assert.equal(probe('Ultra, report only: 0 built in play (150.0 s); Second world, report only: 0 built in play; entered: archipelago (90.0 s)'), '')
+    assert.match(probe('Ultra, report only: 0 built in play (150.0 s); Second world, report only: LOOK AT THIS: 12 built in play (90.0 s)'), /1 report line says LOOK \(gl-error-probe \(Second world\)\)/)
+    assert.match(probe(`${describeUltraProbe('', 1)} (0.8 s); ${describeSecondWorldProbe('', 1)} (0.8 s)`), /2 report lines say LOOK \(gl-error-probe \(Ultra\), gl-error-probe \(Second world\)\)/)
     // Inside a promotion the same count reads READ THIS: "before promoting" would be untrue there.
     assert.match(lookLine({ ...read(receipt), promoting: true }), /^READ THIS: 1 report line says LOOK/)
     assert.match(formatSummary({ ...read(receipt), fromReceipt: true }), /READ BEFORE PROMOTING: 1 report line says LOOK/)
@@ -932,6 +943,29 @@ test('release.sh wires beta tier before Freeze, beta live summary before BETA OK
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('release.sh refuses a promotion that asks for a dry run', () => {
+  // The fault (#1103): MIRA_SHIP_DRY=1 was ignored on --promote, so a rehearsal would have shipped to
+  // production. Only the part of release.sh that reads its arguments runs here.
+  const release = readFileSync(new URL('./release.sh', import.meta.url), 'utf8')
+  const start = release.indexOf('N="${1:-}"\n')
+  const end = release.indexOf('\nSTUB="${MIRA_RELEASE_STUB:-}"', start)
+  assert.ok(start > 0 && end > start)
+  const { MIRA_SHIP_DRY: _dry, MIRA_SKIP_TIER: _skip, ...clean } = process.env
+  const args = (mode, dry) => spawnSync('/bin/sh', ['-eu', '-c', `${release.slice(start, end)}\necho "GOES ON promote=$PROMOTE beta=$BETA"`, 'release.sh', '7', 'a note', ...mode],
+    { encoding: 'utf8', env: { ...clean, ...(dry === undefined ? {} : { MIRA_SHIP_DRY: dry }) } })
+  const promote = ['--promote', 'frozen-a', '--approved', 'v1', '--approval', 'ship it']
+  for (const dry of ['1', 'yes']) {
+    const refused = args(promote, dry)
+    assert.equal(refused.status, 2, refused.stdout)
+    assert.match(refused.stderr, /there is no dry promotion, and this would ship to production/)
+    assert.match(refused.stderr, /release-tiers\.mjs production .*--require-receipt/, 'it names the read-only check')
+    assert.doesNotMatch(refused.stdout, /GOES ON/)
+  }
+  // Unset is a promotion as always, and 0 is what ship.sh hands down. A beta may still ask for one.
+  for (const dry of [undefined, '', '0']) assert.match(args(promote, dry).stdout, /GOES ON promote=1/)
+  assert.match(args(['--beta'], '1').stdout, /GOES ON promote= beta=1/)
 })
 
 test('a promotion that is refused moves nothing, and MIRA_SKIP_TIER cannot skip its receipt', () => {
