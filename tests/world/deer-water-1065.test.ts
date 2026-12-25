@@ -11,12 +11,7 @@ import { SIERRA_WORLDS, sierraWorld } from './sierraWorlds'
 
 // A family can appear to drink from dry grass, stand in the lake or jump between disconnected paths.
 it.each(SIERRA_WORLDS)('drinks over water on planted hooves, Sierra seed %i, revision %i', (seed, revision) => {
-  const { ground, frame, pad, trees, inRock, water } = sierraWorld(seed, revision)
-  const world = {
-    seed, ground, water,
-    clear: (x: number, z: number, r: number) => Math.hypot(x - pad.x, z - pad.z) > pad.radius + r
-      && !trees.overlaps(x, z, r) && !inRock(x, z, r + .45),
-  }
+  const { world, ground, frame, water } = sierraWorld(seed, revision)
   // A copied group must keep its reach when placed in the world.
   const plan = planCreatures(world, [homeIn(frame, { ...SIERRA_DEER_FAMILY })])
   const herd = plan.groups[0]

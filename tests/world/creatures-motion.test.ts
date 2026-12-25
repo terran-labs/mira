@@ -8,15 +8,10 @@ import { SIERRA_WORLDS, sierraWorld } from './sierraWorlds'
 // hangs off a leg that cannot reach it, a body that jumps, an animal in the lake, or two
 // players looking at the same deer in different places.
 it.each(SIERRA_WORLDS)('walks the deer family over Sierra seed %i, revision %i, on planted hooves', (seed, revision) => {
-  const { ground, frame, pad, trees, rocks, inRock, water } = sierraWorld(seed, revision)
+  const { world, ground, frame, pad, trees, rocks, inRock, water } = sierraWorld(seed, revision)
   // Every collider the terrain reports near the deer: trunks, solid erratics and shore boulders.
   expect(rocks.length, 'solid rocks to route round').toBeGreaterThan(0)
   const family = homeIn(frame, SIERRA_DEER_FAMILY)
-  // Deer keep a hand's breadth further off rocks than the game's own disc test asks.
-  const world = {
-    seed, ground, water,
-    clear: (x: number, z: number, r: number) => Math.hypot(x - pad.x, z - pad.z) > pad.radius + r && !trees.overlaps(x, z, r) && !inRock(x, z, r + .45),
-  }
   const plan = planCreatures(world, [family])
   const late = planCreatures(world, [family])
   const herd = plan.groups[0]
