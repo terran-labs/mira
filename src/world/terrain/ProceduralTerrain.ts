@@ -108,6 +108,8 @@ import { glacialFootprint } from './glacialFlora/plantFootprints'
 import { fireFootprint } from './fireFlora/plantFootprints'
 import { FIRE_BANK_MARGIN, fireSites } from './fireFlora/layout'
 import { MarsPebbles } from './MarsPebbles'
+import { GoatTrails } from './goatTrails/GoatTrails'
+import { openGround } from './openGround'
 import { Trees, forEachTreeSolidNear, type TreeSolid } from './trees'
 import type { createFireFlora } from './fireFlora/FireFlora'
 import { buildSolidObstacleGrid, type SolidObstacleGrid } from './solidObstacleGrid'
@@ -295,6 +297,7 @@ export class ProceduralTerrain implements Terrain {
     this.followCamera()
     this.volcanics.afterCamera()
     this.fauna?.update(this.game.time)
+    this.goatTrails.update(this.fauna?.goats?.bands(), this.game.camera)
   }
   private fauna?: CastHandle
   /** False where a trunk or a rock fills the disc: what the animals plan round, kept for a visit that starts beside one. */
@@ -337,6 +340,7 @@ export class ProceduralTerrain implements Terrain {
       sampler: this.sampler,
       liquidHeightAt: (x, z) => this.liquidHeightAt(x, z),
       clear: this.faunaClear,
+      open: openGround(this.data, [this.marsRocks, this.outcroppings, this.lakeFloor]),
       lakeHabitat: this.lakeFloor?.habitat(),
       grove: { waterAt: this.plantWaterAt, grottos: this.grottos.layout() },
       plants: this.data.settings.look === 0 ? this.firePlants() : this.glacialFlora.plan.map(glacialFootprint),
@@ -348,7 +352,11 @@ export class ProceduralTerrain implements Terrain {
     })
     // The animals' own share of opening a world (#1113), in `miraStartup.phases` and as `mira:world animals`.
     recordStartupPhase('world animals', started, `look ${Math.round(this.data.settings.look)}`)
+    // Before the cover replants, so the grass leaves the new trails bare in one pass.
+    this.goatTrails?.update(this.fauna?.goats?.bands(), this.game.camera)
   }
+  /** Worn paths where the mountain goats walk (#820): a look, and bare ground for the cover. */
+  private readonly goatTrails: GoatTrails
   /** The sea, lava lake, rivers and vents drawn from the generated data. */
   private readonly volcanics: Volcanics
   private readonly trees: Trees
@@ -677,12 +685,15 @@ export class ProceduralTerrain implements Terrain {
     // After the trees and the rocks: the animals plan their routes round both.
     this.refreshFauna()
     this.marsPebbles = game.add(new MarsPebbles(game.scene, this.sampler, game.camera, this.look, () => this.clip?.field ?? null), 'Mars pebbles')
+    this.goatTrails = new GoatTrails(game.scene, this.sampler, { at: (x, z) => this.snowAt(x, z), sun: this.sunDirScratch })
+    this.goatTrails.update(this.fauna?.goats?.bands(), game.camera)
     this.cover = game.add(new GroundCover(
       game.scene, this.sampler, game.camera,
       () => game.renderer.toneMappingExposure / Math.max(1e-3, dayExposure()),
       this.look,
       () => this.grottos.footprints,
       coverMergeSupported(game.renderer),
+      () => this.goatTrails.map,
     ), 'Ground cover')
     // The cover thins under drawn snow (#807), read with the noise backend surfaceAt uses.
     this.cover.snowF16 = () => {
@@ -716,6 +727,7 @@ export class ProceduralTerrain implements Terrain {
         this.ensureWaterLevelMap()
         this.tropicFlora.rebuild()
       }
+      if (id.startsWith('zones.')) this.goatTrails.snowMoved()
       if (!TERRAIN_PARAM_IDS.has(id)) return
       if (id === worldSeed.def.id) this.seed = worldSeed.value
       this.queueRebuild()
@@ -1088,6 +1100,13 @@ export class ProceduralTerrain implements Terrain {
       q.snowCover = evalTerrainSnowCover(sq)
     }
     return classifySurface(q)
+  }
+
+  /** The share of snow drawn at (x, z), 0 to 1, by the rules surfaceAt reads. */
+  private snowAt(x: number, z: number): number {
+    this.surfaceQuery.snowCover = 0
+    this.surfaceAt(x, z)
+    return this.surfaceQuery.snowCover ?? 0
   }
 
   /**
@@ -2552,6 +2571,7 @@ export class ProceduralTerrain implements Terrain {
     this.fireFlora?.dispose()
     this.fauna?.dispose()
     this.fauna = undefined
+    this.goatTrails.dispose()
     this.unsubscribe()
     this.unsubscribeSeaLevel()
     releaseFireHistory(this)

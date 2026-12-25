@@ -26,6 +26,7 @@ import type { TerrainStaticObstacle } from '../Terrain'
 import type { TerrainData } from './generate'
 import type { HeightSampler } from './sampler'
 import { composeBands } from './alpineCliffs/bands'
+import { CliffRock } from './alpineCliffs/cliffRock'
 import { ShoreBoulders, type GraniteInstance } from './ShoreBoulders'
 import { graniteSurface, graniteCollider } from './graniteBoulders/collision'
 import { outsideCliffs, plantTalus } from './graniteBoulders/talus'
@@ -152,6 +153,8 @@ export class TerrainOutcroppings implements System {
   readonly group = new THREE.Group()
   private readonly recipeAssets = new Map<string, RecipeAssets>()
   private activeRecipe: OutcropRecipe | null = null
+  /** What stands, as laid out. Put another list here and rockOver() answers for that one. */
+  private items: readonly TerrainOutcropping[] = []
   private batches: ArchetypeBatch[] = []
   private readonly candidates: MobilePick[] = []
   private talus?: ShoreBoulders
@@ -162,6 +165,8 @@ export class TerrainOutcroppings implements System {
   /** The talus as drawn, collided and listed for bots: one array feeds all three (#821). */
   talusStones: readonly GraniteInstance[] = []
   private cliffView: CliffView | null = null
+  /** The rock of the walls, and of the meadow knobs in their own shell, as rockOver() last worked it out. */
+  private cliffRock: { of: readonly TerrainOutcropping[]; shells: readonly CliffRock[] } | null = null
   private solidSpecs: SolidOutcropSpec[] = []
   private solidObstaclesList: TerrainStaticObstacle[] = []
   private size = 0
@@ -229,6 +234,18 @@ export class TerrainOutcroppings implements System {
     return this.solidObstaclesList
   }
 
+  /** Whether a cliff's rock stands above the ground within `r` of a spot: all of it, where obstacles() has a circle in the middle (#820). */
+  rockOver(x: number, z: number, r: number): boolean {
+    if (!this.cliffView) return false // Only Alpine has these cliffs.
+    const { items } = this
+    // Made when first asked about a list, so whatever lays the cliffs out anew need not remember it.
+    if (this.cliffRock?.of !== items) {
+      const shell = (batch: number, those: TerrainOutcropping[]) => those.length ? [new CliffRock(those, this.batches[batch].mesh.geometry, this.sampler)] : []
+      this.cliffRock = { of: items, shells: [...shell(0, items.filter(it => !it.variant)), ...shell(4, items.filter(it => it.variant))] }
+    }
+    return this.cliffRock.shells.some(rock => rock.over(x, z, r))
+  }
+
   setDrawDistance(distance: number): void {
     const next = Math.max(260, effectiveFarObjectCap(DEFAULT_DRAW_DISTANCE, distance))
     if (next !== this.drawDistance) {
@@ -267,6 +284,7 @@ export class TerrainOutcroppings implements System {
     const anchors = recipe.plant(data, this.sampler)
     const procedural = usesButtresses(recipe)
     const items = procedural ? composeBands(this.sampler, anchors) : anchors
+    this.items = items
     this.lastActive = items.length > 0
     if (!items.length) return
 
@@ -785,7 +803,8 @@ export class TerrainOutcroppings implements System {
     this.talusStones = []
     this.knobScree?.clear()
     this.knobStones = []
-    this.cliffView = null
+    this.cliffView = this.cliffRock = null
+    this.items = []
     for (let i = 0; i < this.solidSpecs.length; i++) {
       const c = this.solidSpecs[i].collider
       if (c && c.isValid()) this.world.removeCollider(c, true)
