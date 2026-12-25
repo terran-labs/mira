@@ -39,11 +39,11 @@ Keep one root `AGENTS.md` (no `CLAUDE.md` or `GEMINI.md` shims).
 
 ## 2. Testing: test what must stay true, report what is tuned
 
-A test earns its place only if its failure means a player hits a bug.
+A test earns its place only if its failure means a player hits a bug (`docs/TEST-STANDARD.md`).
 
 - **Invariants block releases; tuning does not.** Stability, finite math, input movement, network round trips, saves, and mode rules stay green (fix or delete failures same day; zero known failures). Never pin feel-tuned values; derive thresholds from `shared/params.ts` and report handling via `npx tsx tools/handling-report.ts`.
 - **Scale validation to risk:** UI/copy/styling: typecheck + affected tests + desktop/phone look; physics/bots/worldgen: add full suite + live browser drive against `main`; networking/server: add real Workers boot + two-player smoke; shared code: full suite; releases: `ops/RELEASE.md` stage tiers (light beta, full production once on frozen beta). Add blocking browser look checks only for recurring faults.
-- **Keep checks lean.** Run directly on Nexus (no bespoke wrappers or receipt harnesses). Review diff and result once. After two failed runs on an understood failure, fix product or test. Delete high-churn tests freely; justify blocking tests over 10 s.
+- **Keep checks lean.** Heavy checks (suites, typechecks, builds, browsers) run directly on Nexus through its queue; the rare job that must run on the release Mac goes through `/Users/vtn/dev/Syn3h/tools/heavy.sh`. No bespoke wrappers or receipt harnesses around a test that finishes in seconds. The release's own receipt is not such a harness: it records what ran the production checks, as the owner approved on 24 December 2026 (`#1103`). Review diff and result once. After two failed runs on an understood failure, fix product or test. Delete high-churn tests freely; justify blocking tests over 10 s.
 
 ## 3. Game principle: nothing but physics moves a player for where they drove
 
