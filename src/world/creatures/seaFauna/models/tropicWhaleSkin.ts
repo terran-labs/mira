@@ -126,15 +126,6 @@ function socket(p: THREE.Vector3, dx: number, dy: number) {
   p.z = Math.sign(p.z) * (lerp(cheek, globe + edge, follow) + lid * end)
 }
 
-// Five valleys run along fixed meridians. Cut them into the throat so the ridges between
-// them follow the original silhouette, even where the chin is narrow.
-function pleat(x: number, top: number) {
-  if (top > -.59 || x < -2.7 || x > 13.76) return 0
-  const fade = smooth(x, -2.7, 1.8) * (1 - smooth(x, 12.6, 13.76)) * smooth(-top, .59, .75)
-  const valley = .5 + .5 * cos(16 * acos(-top))
-  return fade * valley * valley
-}
-
 export const CROWN = 9.83
 
 // One soft rise in the hide, higher in front of the paired slits.
@@ -145,16 +136,13 @@ export function guard(x: number, z: number) {
 }
 
 export function contour(p: THREE.Vector3, top: number, side: number, level: number) {
-  const ridge = (p.x + 6.24) / 1.04
-  if (top > 0) p.y += .51 * top ** 17 * exp(-ridge * ridge)
+  const ridge = (p.x + 6.24) / 1.43
+  if (top > 0) p.y += .205 * top ** 11 * exp(-ridge * ridge)
   if (top > .6 && p.x > 6) p.y += guard(p.x, p.z) * smooth(top, .6, .92)
   // Ease the two changes of slope where the narrow neck joins the
   // forehead and the chest. Keep the mouth and the nape where they are.
   const keel = .055 * bell((p.x - 10.53) / .83) - .091 * bell((p.x - 7.84) / 1.17)
   p.y += keel * smooth(-top, .31, .9)
-  const fold = (level === 2 ? .008 : .041) * pleat(p.x, top)
-  p.y -= top * fold
-  p.z -= side * fold
   // Carry the muscle of the shoulder out onto the leading edge of the hand.
   const shoulder = bell((p.x - 5.67) / 1.98) * bell((p.y + 1.03) / 1.12)
   p.z += side * .282 * shoulder
@@ -186,7 +174,7 @@ export function skin(seed: number): Paint {
     const bend = sin(.86 * x + phase + .57 * sin(2.7 * y + z))
     const patch = sin(4.8 * y + bend + .83 * x + .67 * z) + .53 * cos(2.1 * x - 3 * z + .85 * bend)
     const blotch = .064 * patch + .041 * eddy + .019 * cloud
-    coat.multiplyScalar(1 + blotch * smooth(top, -.63, -.14) - .34 * pleat(x, top))
+    coat.multiplyScalar(1 + blotch * smooth(top, -.63, -.14))
 
     // Pale healed tracks across the shoulder and behind the cheek.
     const scar = x - (3.6 + 1.7 * seed) - top * 1.4 + .14 * cos(top * 5)

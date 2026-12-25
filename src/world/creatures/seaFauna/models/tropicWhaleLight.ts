@@ -136,29 +136,36 @@ export function whaleLight(coat: THREE.MeshStandardNodeMaterial, gloss: THREE.Me
     .add(smoothstep(.002, .016, healed.abs()).oneMinus()
       .mul(smoothstep(.06, .53, run.sub(.68).abs()).oneMinus()).mul(.6))
   const down = p.y.negate().max(.01)
-  // Five folds around the keel, carried with the undeformed hide. Derive
-  // their normal from the posed surface so the low light moves over the
-  // sides of a fold even on the distant mesh, between its coarse vertices.
+  // Fifteen meridians, seven either side of the keel. The same rest
+  // coordinates drive all levels. At pi radians per pixel there are
+  // only two samples across a whole pleat, so retire its shadow and slope.
   const angle = atan(z.mul(.86), down)
-  const valley = cosine(angle.mul(16)).mul(.5).add(.5)
-  const chin = smoothstep(.58, 1.21, down).mul(smoothstep(.83, 1.07, angle).oneMinus())
-    .mul(smoothstep(-2.7, 1.8, p.x)).mul(smoothstep(12.6, 13.76, p.x).oneMinus())
-  const grooves = chin.mul(valley.mul(valley))
-  const depth = grooves.mul(age === 'calf' ? .014 : .056).add(slit.mul(aperture).mul(.3))
+  const phase = angle.mul(42)
+  const resolved = smoothstep(1.45, Math.PI, phase.fwidth()).oneMinus()
+  const valley = cosine(phase).mul(.5).add(.5)
+  const chin = smoothstep(.48, 1.04, down).mul(smoothstep(1.03, 1.17, angle).oneMinus())
+    .mul(smoothstep(-3.4, 1.3, p.x)).mul(smoothstep(12.6, 13.76, p.x).oneMinus())
+    .mul(smoothstep(2.81, 3.1, z).oneMinus())
+  const grooves = chin.mul(valley.pow(3))
+  const shadow = grooves.mul(resolved)
+  // Differentiate the unfiltered depth first. A derivative of the
+  // pixel footprint itself would be undefined on both graphics paths.
+  const depth = grooves.mul(age === 'calf' ? .0055 : .022).add(slit.mul(aperture).mul(.3))
   const dx = positionView.dFdx(), dy = positionView.dFdy()
   const across = dy.cross(normalView), along = normalView.cross(dx)
   const det = dx.dot(across)
   const slope = across.mul(depth.dFdx()).add(along.mul(depth.dFdy())).mul(det.sign())
-  const folded = normalView.mul(det.abs().max(.000001)).add(slope).normalize()
+  const relief = mix(float(1), resolved, smoothstep(.26, .46, down))
+  const folded = normalView.mul(det.abs().max(.000001)).add(slope.mul(relief)).normalize()
   coat.normalNode = skipInNormalsPrePass(folded, normalView)
-  const detail = grain.mul(.085).mul(close).sub(grooves.mul(.27)).add(1)
+  const detail = grain.mul(.085).mul(close).sub(shadow.mul(.28)).add(1)
   // The level of the live swell sweeps the narrow reflections across the
   // curved cheek. The last hand's breadth above it carries a wet film.
   const turn = normalView.x.add(warp.mul(.056)).add(sin(air.mul(1.62).add(p.y.mul(3))).mul(.023))
-  const fold = smoothstep(0, .23, turn.add(.54).abs()).oneMinus()
+  const fold = smoothstep(0, .32, turn.add(.54).abs()).oneMinus()
   const rim = normalView.dot(positionViewDirection).abs().oneMinus().clamp().pow(5)
   const brow = smoothstep(.12, .62, p.y)
-  const sheen = rim.mul(.5).add(fold.mul(brow).mul(.27)).mul(skyward.add(direct).add(.14))
+  const sheen = rim.mul(.5).add(fold.mul(brow).mul(.21)).mul(skyward.add(direct).add(.14))
   const wet = vec3(.009, .017, .024).mul(sheen.add(contact.mul(.55).mul(close.oneMinus())))
   // Follow the two sculpted rolls of the lip with a soft 8 cm shadow.
   // It spans several phone pixels, even when the deepest fold is edge-on.
@@ -185,7 +192,7 @@ export function whaleLight(coat: THREE.MeshStandardNodeMaterial, gloss: THREE.Me
     const crest = smoothstep(0, 1.5, runVent.abs()).oneMinus()
     const stripe = z.sub(1.02).add(p.x.mul(.041)).add(warp.mul(.075)).add(crest.mul(.23))
     const silver = smoothstep(.045, .25, stripe.abs()).oneMinus()
-    const glint = smoothstep(.64, .93, normalView.y.add(warp.mul(.033)))
+    const glint = smoothstep(.28, .97, normalView.y.add(warp.mul(.016))).mul(.81)
     const back = vec3(.115, .185, .222).mul(silver.mul(.56).add(glint).add(rim.mul(.31))).mul(sunlit)
     const pale = scar.mul(close).mul(night.oneMinus()).mul(smoothstep(0, .13, air))
     fill = fill.add(reflection).add(back).add(vec3(.028, .032, .033).mul(pale))
@@ -200,10 +207,13 @@ export function whaleLight(coat: THREE.MeshStandardNodeMaterial, gloss: THREE.Me
     const shade = film.mul(throat.mul(.66).oneMinus()).mul(detail)
       .mul(mix(float(.35), float(1), night))
     albedo = materialColor.rgb.mul(mix(float(1), float(.72), damp)).mul(mix(float(1), shade, above.sqrt()))
-    const rough = mix(float(SEA_SKIN_ROUGHNESS), float(.17), damp)
-    coat.roughnessNode = skipInNormalsPrePass(mix(rough, float(.58), above.mul(mouth).max(slit)), float(1))
+    // Only the film in air reflects a distinct sun. Underwater the
+    // flippers and crown take the broad sky light across their surface.
+    const wetRoughness = mix(float(SEA_SKIN_ROUGHNESS), float(.29), damp)
+    const exposed = mix(wetRoughness, float(SEA_SKIN_ROUGHNESS), above.mul(mouth).max(slit))
+    coat.roughnessNode = skipInNormalsPrePass(mix(float(.88), exposed, smoothstep(-.12, .08, air)), float(1))
   }
-  coat.colorNode = skipInNormalsPrePass(albedo.mul(hide), materialColor.rgb)
+  coat.colorNode = skipInNormalsPrePass(albedo.mul(hide).mul(shadow.mul(.21).oneMinus()), materialColor.rgb)
   // The eye joins the coat at middle distance. Its two reflection masks
   // follow the iris through that switch and fold under the lid in a blink.
   const reflected = vec3(.39, .53, .68).mul(uv().x).mul(night).mul(direct.mul(.45).add(.63))
@@ -212,7 +222,13 @@ export function whaleLight(coat: THREE.MeshStandardNodeMaterial, gloss: THREE.Me
   // the last few quantised mask values before they can outline the glow.
   const point = ink.mul(ink.mul(ink).mul(.77).add(.23)).mul(smoothstep(.012, .12, ink))
   const radiance = mix(point, ink, smoothstep(10, 36, distance))
-  const stars = vec3(1, .75, .37).mul(light).mul(radiance).mul(smoothstep(.33, .43, z))
+  // A small point can occupy less than one pixel in the submerged
+  // broadside view. Recover the filtered centres without brightening
+  // the skin between them, or changing the markings above water.
+  const submerged = smoothstep(.24, 1.4, air.negate()).mul(smoothstep(6, 17, distance))
+  const centre = ink.mul(5.2).min(1.45).mul(smoothstep(.008, .052, ink))
+  const points = mix(radiance, centre, submerged)
+  const stars = vec3(1, .75, .37).mul(light).mul(points).mul(smoothstep(.33, .43, z))
   gloss.emissiveNode = skipInNormalsPrePass(reflected, vec3(0))
   coat.emissiveNode = skipInNormalsPrePass(stars.add(reflected).add(fill.mul(hide)), vec3(0))
   const offset = randomStream(Math.imul(seed, 0x779b43))()

@@ -173,11 +173,14 @@ export class GreatWhales {
           }
         }
         a.previousHeight = above
-        const breath = watch.breath * smooth(vent.y - surface, 0, .22)
+        const clearance = smooth(vent.y - surface, 0, .22)
+        const breath = watch.breath * clearance
         if (breath > 0) model.pose(t, aim, bend, 1 - sky.dark, breath, sky.target)
         Object.assign(voice, model.landmarks())
         voice.seconds = t
-        this.mist.add(voice.vent, eye, watch.turn, this.sky.sun, watch.breathSeconds, breath, scale)
+        // The watch clock reaches zero at full breath. The first droplets
+        // leave a second earlier and drift on after the slits close.
+        this.mist.add(voice.vent, eye, watch.turn, this.sky.sun, watch.breathSeconds + 1, clearance, 10 * scale)
       }
       batch.sync()
     }

@@ -39,8 +39,8 @@ function sections(brow: number): Parameters<typeof swimBody>[2] {
     [-7.4, .058, 1.264, .963], [-6.2, .094, 1.561, 1.27], [-5.2, .103, 1.785, 1.53],
     [-4.1, .077, 2.01, 1.82], [-2.7, .025, 2.265, 2.15], [-1, -.041, 2.483, 2.49],
     [.9, -.076, 2.609, 2.79], [2.55, -.078, 2.674, 2.985], [3.9, -.069, 2.719, 3.105],
-    [4.8, -.063, 2.733, 3.15], [5.7, -.058, 2.654, 3.178], [6.58, -.052, 2.468, 3.146],
-    [7.34, -.035, 2.369, 3.045], [8.12, .009, 2.298, 2.89], [8.94, .063, 2.327, 2.67],
+    [4.8, -.068, 2.728, 3.15], [5.7, -.026, 2.686, 3.178], [6.58, .065, 2.585, 3.146],
+    [7.34, .110, 2.514, 3.045], [8.12, .157, 2.446, 2.89], [8.94, .154, 2.418, 2.67],
     [CROWN, .133, 2.397, 2.46], [10.45, .126, 2.366, 2.355], [11.04, .039, 2.164, 2.277],
     [11.57, -.151, 1.88, 2.18], [11.94, -.335, 1.654, 2.074], [12.18, -.461, 1.476, 1.968],
     [12.38, -.534, 1.344, 1.856], [12.62, -.581, 1.21, 1.736], [13.02, -.604, 1.087, 1.513],
@@ -60,9 +60,10 @@ function sections(brow: number): Parameters<typeof swimBody>[2] {
   }
   insert(cheek + 1, [9.889, 9.98, 10.16])
   insert(cheek, [9.13, 9.257, 9.335, 9.406, 9.465, 9.525, 9.583, 9.64, 9.698, 9.755, 9.798])
-  // Vary the arch of the forehead without lifting the jaw with it.
+  // Carry the crown over the whole nape, keeping the jaw in place.
+  // A short transition here leaves a hollow between the vents and chest.
   for (const row of rows) {
-    const lift = brow * smooth(row[0], 7.34, 10.2) * (1 - smooth(row[0], 10.58, 13.38))
+    const lift = brow * smooth(row[0], 3.9, 10.2) * (1 - smooth(row[0], 10.58, 13.38))
     row[1] += lift / 2
     row[2] += lift / 2
   }
@@ -226,7 +227,13 @@ export function buildTropicWhale(ctx: Coat, seed = 1089, age: WhaleAge = 'adult'
       light(seconds, daylight, target, valve.scale.y)
       const breadth = 1 + .036 * breath
       body.spine[body.shoulder].scale.z = breadth
-      body.spine[2].scale.z = body.spine[8].scale.z = 1 / breadth
+      // Ease the sides back in across three links on either side of the
+      // chest. A single step pinched the flank below the vent stripe.
+      const taper = Math.cbrt(1 / breadth)
+      for (let i = 1; i <= 3; i++) {
+        body.spine[4 - i].scale.z = taper
+        body.spine[6 + i].scale.z = taper
+      }
       look(seconds, visitor, up, smooth(rise, 0, .39))
       for (const { s, arm, tip } of hands) {
         arm.rotation.x = s * .16 * Math.sin(cycle + s * .56)

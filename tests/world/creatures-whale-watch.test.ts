@@ -6,6 +6,7 @@ import { WhaleVisitor } from '../../src/world/creatures/seaFauna/whaleVisitor'
 import { validateShaderMesh } from '../lib/shaderScope'
 import { findWhaleSite, WHALE_DEPTH, WHALE_RADIUS } from '../../src/world/creatures/seaFauna/whaleSite'
 import { WHALE_NOTICE, WhaleWatch } from '../../src/world/creatures/seaFauna/whaleWatch'
+import { breathLife } from '../../src/world/creatures/seaFauna/whaleBreath'
 import { GreatWhales } from '../../src/world/creatures/seaFauna/whales'
 import { eye } from '../../src/world/creatures/seaFauna/models/tropicWhaleSkin'
 import type { TerrainData } from '../../src/world/terrain/generate'
@@ -250,18 +251,22 @@ it('shows the exhale at the open vents and clears it when the animal goes under'
     sunTimeOfDay.value = (36 + hour - hourWhere(site.x, data.size, 0)) % 24
     const start = 1080 - site.bearing * 13
     expect(validateShaderMesh(plume)).toEqual([])
-    let seen = false, gone = false
+    let seen = false, drifting = false, gone = false, lastOpen = -Infinity
     for (let i = 0; i < 540; i++) {
       family.update(sea, start + i / 10, .1, eye, 1, [])
       let open = false
       family.voices(cue => { if (cue.breath > 0) open = true })
+      // The cloud starts at an open vent, then drifts after it closes.
+      // A fresh blow from a submerged animal must never start a cloud.
+      if (open) lastOpen = i / 10
       if (plume.visible) {
-        expect(open).toBe(true)
+        expect(i / 10 - lastOpen).toBeLessThan(breathLife(10))
         expect(plume.geometry.drawRange.count).toBeGreaterThan(0)
-        seen = true
-      } else if (seen && !open) gone = true
+        if (open) seen = true
+        else if (seen) drifting = true
+      } else if (drifting && !open) gone = true
     }
-    expect(seen && gone).toBe(true)
+    expect(seen && drifting && gone).toBe(true)
     family.hide()
     expect(plume.visible).toBe(false)
   } finally {
