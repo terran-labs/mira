@@ -229,8 +229,8 @@ describe('voice earshot', () => {
     await f.speak(a); await f.speak(b)
     f.send(b, { type: 'voice-range', m: RANGE })
     f.place(a, 0)
-    // Every retry asks again until the room gives up on the speaker.
-    const retry = async () => { f.place(b, INSIDE); await f.settle([a, b]); await vi.advanceTimersByTimeAsync(VOICE_RETRY_MS) }
+    // Every retry asks again until the room gives up on the speaker, who keeps moving: the room drops a silent player.
+    const retry = async () => { f.place(a, 0); f.place(b, INSIDE); await f.settle([a, b]); await vi.advanceTimersByTimeAsync(VOICE_RETRY_MS) }
     for (let i = 0; i < VOICE_TRIES * VOICE_SLOW_TURNS; i++) await retry()
     const asked = () => f.sfu.subscribed.filter(s => s.session === 'session2').length
     const gaveUp = asked()
