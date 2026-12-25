@@ -37,7 +37,7 @@ export class MapBases {
   private star = 0
   private source?: readonly TerrainLandmark[]
 
-  /** Built when the world or the map's size changes, never in the moving marker pass. */
+  /** Called with every draw. Makes paths only when somebody has built, the world is new or the map changed size. */
   prepare(terrain: Terrain, pixels: number, star: number): void {
     if (!pixels || typeof Path2D === 'undefined') return
     const source = terrain.landmarks?.()

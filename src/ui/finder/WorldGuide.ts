@@ -6,7 +6,7 @@ import { CREATURE_SOURCES, surveyDeepSea, trackCreature } from '../../world/guid
 import { guideColor, guideHue } from '../../world/guide/params'
 import { Waypoint, followFind, type CreatureTracker } from '../../world/guide/waypoint'
 import { botFinds, botKey, creatureFinds, nearestFirst, nearestSea, placeFinds, searchFinds, wayOut, type BotSource, type FindGroup, type WorldFind } from '../../world/guide/worldIndex'
-import type { Terrain } from '../../world/Terrain'
+import type { Terrain, TerrainLandmark } from '../../world/Terrain'
 import { GuideChip } from './GuideChip'
 import { WorldFinder } from './WorldFinder'
 
@@ -61,6 +61,7 @@ export class WorldGuide {
     this.places = null; this.surveyed = false
   }
   private stale = false
+  private marks?: readonly TerrainLandmark[]
 
   pick(find: WorldFind): void {
     this.actions.picked(this.waypoint.toggle(find, this.size))
@@ -82,6 +83,9 @@ export class WorldGuide {
   update(dt: number, self: Place | undefined, heading: number, playing: boolean, quiet: boolean, open: boolean): void {
     this.here = playing && !!self && Number.isFinite(self.x + self.z) && !!this.terrain
     this.heading = heading
+    // Something was built or taken down since the places were listed (#542).
+    const marks = this.terrain?.landmarks?.()
+    if (marks !== this.marks) { this.marks = marks; if (this.places) { this.places = null; this.stale = true } }
     if (this.stale) { this.stale = false; this.keepIfStillThere(); this.finder.refresh() }
     if (this.here) {
       this.at.x = self!.x; this.at.y = self!.y ?? 0; this.at.z = self!.z

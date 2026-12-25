@@ -37,6 +37,8 @@ export const LANDMARK_DEFAULT_COLORS: Readonly<Record<LandmarkKind, string>> = {
   ramp: '#ffb870',
   minor: '#e6c58a',
 }
+/** A base players built wears the base star in this colour (#542). */
+export const BUILT_BASE_COLOR = '#ff9ed8'
 
 /** Classify any landmark subtype (or legacy untyped landmark) into its display tier (1, 2, or 3). */
 export function landmarkTier(kind: LandmarkKind | undefined): LandmarkTier {
