@@ -116,7 +116,7 @@ async function main(): Promise<void> {
   // room's clock is known. Its picture is held until the player takes the controls (core/linkCamera.ts).
   const linkStart = readLinkStart(query, undefined, reloaded)
   let linkHold: LinkCameraHold | undefined, linkFollows: string | undefined
-  const arrivalStart = (others: readonly { x: number; y: number; z: number }[], again = false) => {
+  const arrivalStart = (others: readonly { x: number; y: number; z: number }[], again: boolean | 'lifting' = false) => {
     // Nobody is moved once they can see the world.
     if (again && game.worldInView) return undefined
     const room = hostControls()
@@ -128,6 +128,7 @@ async function main(): Promise<void> {
       aspect: game.camera.aspect,
       planet: currentPlanet().id,
       others,
+      lifting: again === 'lifting',
     })
     if (!start) return undefined
     linkHold = linkCameraHold(camera, () => terrain.wrapSize ?? 0, {
@@ -949,6 +950,8 @@ async function main(): Promise<void> {
   shell.onPrepareWorldArrival = () => {
     const first = !preparedArrival
     sessionNetwork?.finishArrivalPlacement()
+    // A link's start may have been chosen before the plants were set out. They stand now, so it is asked for once more.
+    if (first && linkHold) sessionNetwork?.placeAsCoverLifts()
     preparedArrival = true
     if (first && linkStart.orSaved(() => sessionResume?.restoreOnEntry(true) === true)) {
       shell.entryTint(saved?.colors)

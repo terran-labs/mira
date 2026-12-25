@@ -192,6 +192,8 @@ export const MEET_ASPECT = 1.6
 const MEET_PHONE = 390 / 844
 /** The vehicle as a disc round its middle, metres, and the room a lens keeps from it. */
 const HULL = 2.6, HULL_ROOM = 1
+/** The least from the middle of a car that starts to anything solid, metres: its own radius and half a metre. */
+export const MEET_BERTH = HULL + .5
 /** The near plane of a link's lens, metres. */
 const NEAR = .1
 
@@ -307,7 +309,7 @@ const BENCH = Math.cos(12 * Math.PI / 180), EASY = Math.cos(20 * Math.PI / 180)
  */
 export function meetCamp(camp: MeetCamp, ground: MeetGround, aspect: number = MEET_ASPECT, crowd?: MeetCrowd, beside?: { x: number; z: number }, most = 0): MeetSpot | undefined {
   const { hearth, approach } = camp, parking = beside ?? camp.parking, size = ground.size, near = (d: number) => size ? wrapCoord(d, size) : d
-  const x = near(parking.x), z = near(parking.z), y = footing(ground, x, z, EASY, HULL)
+  const x = near(parking.x), z = near(parking.z), y = footing(ground, x, z, EASY, MEET_BERTH)
   if (!Number.isFinite(y) || crowd && crowdCost(crowd, { x, y, z }, hearth, size) > most) return undefined
   // Forward along a heading is (-sin, -cos): with the fire ahead, the way back from it is the approach.
   const line = Math.atan2(approach.x, approach.z), heading = beside ? Math.atan2(near(x - hearth.x), near(z - hearth.z)) : line, spot = { x, y, z }
@@ -328,8 +330,8 @@ export function meetCamp(camp: MeetCamp, ground: MeetGround, aspect: number = ME
   return undefined
 }
 
-/** Half a gardener's width, metres; how far up the picture the middle of such a view stands; and the half width its way in was tried for. */
-const VIEW_GIRTH = .9, VIEW_UP = .53, VIEW_ROOM = 1.6
+/** Half a gardener's width, metres, and how far up the picture the middle of such a view stands. */
+const VIEW_GIRTH = .9, VIEW_UP = .53
 /**
  * The start for a family that has a place of its own to be looked at from: the vehicle where the way in begins, its nose to them, and a
  * lens where that way ends. The lens stands as far back along it as holds all of `bodies` in the picture, which on a narrow screen
@@ -337,7 +339,7 @@ const VIEW_GIRTH = .9, VIEW_UP = .53, VIEW_ROOM = 1.6
  */
 export function meetView(view: NonNullable<MeetAbout['view']>, bodies: readonly { x: number; z: number }[], ground: MeetGround, aspect: number = MEET_ASPECT): MeetSpot | undefined {
   const { entry, eye, aim } = view, size = ground.size, near = (d: number) => size ? wrapCoord(d, size) : d
-  const x = near(entry.x), z = near(entry.z), y = footing(ground, x, z, EASY, VIEW_ROOM)
+  const x = near(entry.x), z = near(entry.z), y = footing(ground, x, z, EASY, MEET_BERTH)
   if (!Number.isFinite(y)) return undefined
   const dx = near(x - eye.x), dz = near(z - eye.z), room = Math.hypot(dx, dz) - HULL - HULL_ROOM / 2, high = eye.y - ground.heightAt(near(eye.x), near(eye.z))
   const turned = aspect < 1 ? 0 : Math.atan((.5 - LENS_AT) * 2 * MEET_LENS * aspect), spot = { x, y, z }
@@ -570,7 +572,7 @@ function besideStart(spot: MeetSpot, from: Place, room: number, ground: MeetGrou
     const x = near(spot.x + (ax * back + az * across) * APART), z = near(spot.z + (az * back - ax * across) * APART)
     const off = (p: { x: number; z: number }) => Math.hypot(near(p.x - x), near(p.z - z))
     if (off(from) < room || about?.camp && off(about.camp.hearth) < CAMP_GROUND + HULL || about?.way.some(one => off(one) < WAY_ROOM)) continue
-    if (Number.isFinite(footing(ground, x, z, EASY, HULL))) out.push({ x, z })
+    if (Number.isFinite(footing(ground, x, z, EASY, MEET_BERTH))) out.push({ x, z })
   }
   return out
 }

@@ -10,7 +10,7 @@ import {
   mushroomCapBounds, mushroomRestPoint, smallMushroom, type CapBounds, type MushroomContact,
 } from './mushroomContact'
 import { SceneryOccupancy } from './sceneryOccupancy'
-import { bendChainColliders, chainColliders, plantChainSoftDrag, plantChainYield, type PlantChain } from './plantChain'
+import { bendChainColliders, chainColliders, plantChainReach, plantChainSoftDrag, plantChainYield, type PlantChain } from './plantChain'
 import { newLean, recover, type Lean } from './sceneryContact'
 import type { FloraPick } from '../Terrain'
 
@@ -144,6 +144,21 @@ function setTiltQuat(lean: Lean, out: THREE.Quaternion): number {
   return angle
 }
 
+/** Every sprung stand in the world, whichever planter made it. */
+const standing = new Set<SpringFlora>()
+/** What of a plant is solid below this height, metres from its root, is in a car's way. Its crown overhead is not. */
+const CAR_HIGH = 2.2
+
+/**
+ * Whether the solid part of any sprung plant stands within `r` metres of the place, level. Every planter's springs are asked, so a new
+ * plant is known here by having them. Soft ones, which push nobody, are left out. A plant has a body only near a vehicle, and is
+ * known here wherever it is.
+ */
+export function sprungPlantWithin(x: number, z: number, r: number): boolean {
+  for (const stand of standing) if (stand.solidWithin(x, z, r)) return true
+  return false
+}
+
 /** Root-pivoted compound shapes. Only the nearest tile image has a physics body. */
 export class SpringFlora {
   private index: SceneryOccupancy<FloraPlant & { clearance: number; category: string }>
@@ -156,7 +171,18 @@ export class SpringFlora {
   constructor(private world: RAPIER.World, private size: number) {
     this.halfSize = size * 0.5
     this.index = new SceneryOccupancy(size)
+    standing.add(this)
   }
+
+  /** `sprungPlantWithin`, of this stand's own plants. The index holds a plant in every cell within 65 m of it (`register`). */
+  solidWithin(x: number, z: number, r: number): boolean {
+    for (const { x: px, z: pz, chain, mushroom } of this.index.candidates(x, z)) {
+      const wide = chain ? chain.soft ? 0 : plantChainReach(chain, CAR_HIGH) : mushroom && !smallMushroom(mushroom) ? mushroom.stem : 0
+      if (wide > 0 && Math.hypot(wrapDelta(x, px, this.size), wrapDelta(z, pz, this.size)) < r + wide) return true
+    }
+    return false
+  }
+
   register(plant: FloraPlant) {
     this.hasPlants = true
     this.index.register(Object.assign(plant, { clearance: 65, category: 'flora' }))
@@ -872,6 +898,7 @@ export class SpringFlora {
     }
   }
   dispose() {
+    standing.delete(this)
     this.castHit = undefined
     for (let k = this.activeList.length - 1; k >= 0; k--) this.removeAt(k)
   }

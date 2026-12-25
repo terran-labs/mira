@@ -124,6 +124,23 @@ describe('materialize hold in networking', () => {
     expect(arrivalStart.mock.calls).toEqual([[[], false], [[{ x: 1, y: 2, z: 3, human: true }], true]])
   })
 
+  it("chooses a link's start once more as the cover lifts, and never moves a visitor who has none (#1065)", () => {
+    const { net } = fixture(), at = (x: number) => ({ position: { x, y: 0, z: 3 }, heading: 0, beside: [{ x: x + 8, z: 3 }] })
+    const place = vi.fn(), arrivalStart = vi.fn((_others: readonly unknown[], again?: boolean | string) => again === 'lifting' ? at(20) : undefined)
+    Object.assign(net, { ctx: { ...net.ctx, terrain: {}, arrivalStart }, placePlayerAtMaterialization: place })
+    net.placeAsCoverLifts()
+    expect(arrivalStart).not.toHaveBeenCalled()
+    net.besideStart = []
+    net.placeAsCoverLifts()
+    expect(arrivalStart.mock.calls).toEqual([[[], 'lifting']])
+    expect(place.mock.calls[0][0].position.x).toBe(20)
+    expect(net.besideStart).toEqual([{ x: 28, z: 3 }])
+    // No better answer: they stay where they are.
+    arrivalStart.mockImplementation(() => undefined)
+    net.placeAsCoverLifts()
+    expect(place).toHaveBeenCalledTimes(1)
+  })
+
   it('stops waiting for someone who never says where they are', () => {
     const { net } = fixture()
     let clock = 1000

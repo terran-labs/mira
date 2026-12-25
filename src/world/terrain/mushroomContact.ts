@@ -15,7 +15,7 @@ export interface MushroomContact {
 }
 
 const YOUNG_SCALE = .9, MATURE_SCALE = 1.2
-export const smallMushroom = (m: MushroomContact) => m.scale <= YOUNG_SCALE
+export const smallMushroom = (m: { readonly scale: number }) => m.scale <= YOUNG_SCALE
 export function mushroomResistance(m: MushroomContact, matureResistance: number) {
   const growth = THREE.MathUtils.clamp((m.scale - YOUNG_SCALE) / (MATURE_SCALE - YOUNG_SCALE), 0, 1)
   // For the same strike a taller, thicker mature stem rotates less. Continue the

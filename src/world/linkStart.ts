@@ -53,6 +53,8 @@ export interface LinkWorld {
   planet?: string
   /** The people who stand somewhere already, as far as they have been heard from: the start and its lens keep clear of them. */
   others?: readonly { x: number; y: number; z: number }[]
+  /** The cover is about to lift: the last time a start is asked for, with every plant of the world in its place. */
+  lifting?: boolean
 }
 
 export interface LinkStart {
@@ -73,8 +75,10 @@ export interface LinkStart {
   /** The link's start, at the first arrival. Undefined then when the pad is to be used, and always afterwards. */
   take(world: LinkWorld): MeetStart | undefined
   /**
-   * The same start once more, before the player has seen it: somebody was heard from only after it was taken, and stands there. The hour
-   * is left alone. Undefined unless the link's start was the one used, and when it is to stay as it is.
+   * The same start once more, before the player has seen it: somebody was heard from only after it was taken, and stands there, or the
+   * cover is about to lift, and plants that were set out only after it was taken stand there. The hour is left alone. Undefined
+   * unless the link's start was the one used, and when it is to stay as it is. As the cover lifts it is asked for once, and with
+   * nowhere better the first answer stays.
    */
   again(world: LinkWorld): MeetStart | undefined
 }
@@ -124,10 +128,13 @@ export function readLinkStart(query: URLSearchParams, log: (line: string) => voi
       used = true
       return start as MeetStart
     },
-    again({ terrain, aspect, others }) {
+    again({ terrain, aspect, others, lifting }) {
       const start = used && animal !== undefined ? terrain.meetStart?.(animal, aspect, others) : undefined
-      if (!start?.position) return undefined
-      log(`[meet] somebody is there already; starting at ${start.position.x.toFixed(0)}, ${start.position.z.toFixed(0)}: ${start.note}`)
+      if (!start?.position) {
+        if (start && lifting) log('[meet] the cover lifts, and nowhere beside it is clear of everything; staying at the start chosen before')
+        return undefined
+      }
+      log(`[meet] ${lifting ? 'the cover lifts' : 'somebody is there already'}; starting at ${start.position.x.toFixed(0)}, ${start.position.z.toFixed(0)}: ${start.note}`)
       return start as MeetStart
     },
   }
