@@ -59,7 +59,7 @@ it('a dragged sea replans the sharks once, and none is left in the air meanwhile
     const cord = () => sharks.anchorAt(sharkKey(0, adult), [0, 0, 0], new THREE.Vector3(), new THREE.Vector3())
     /** One moment of play: how many sharks are drawn and solid. None may stand above the sea in view. */
     const look = () => {
-      m.fixedUpdate!(1 / 50, 0)
+      m.fixedUpdate!(1 / 50)
       world.step()
       m.renderUpdate!(1 / 60, 0)
       const level = seaLevel()
