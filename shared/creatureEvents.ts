@@ -31,7 +31,12 @@ export const CREATURE_VISIT = 1
 export const CREATURE_ASIDE = 2
 
 /** Plan keys. A world's fauna names its plan here so other worlds can share the record. */
-export const CREATURE_PLANS = { sierraDeer: 1, alpineGoats: 2, glacialYeti: 3, glacialBears: 4, alpineBigfoot: 5 } as const
+export const CREATURE_PLANS = {
+  sierraDeer: 1, alpineGoats: 2, glacialYeti: 3, glacialBears: 4,
+  alpineBigfoot: 5,
+  mireWaft: 6,
+  fireChime: 8,
+} as const
 /** The most goat bands a world can hold, and the goats in each (worldFauna/goatHabitat.ts). */
 export const GOAT_BANDS_MAX = 8, GOATS_PER_BAND = 4
 /** Glacial's residents (#1012): the Yeti who walk in the family's file, and the bears of each group. */
@@ -54,6 +59,10 @@ export const CREATURE_PLAN_SHAPES: Readonly<Record<number, readonly number[]>> =
   // Glacial's polar bears (#1012): a mother with two cubs, and a lone bear.
   [CREATURE_PLANS.glacialBears]: BEAR_GROUPS,
   [CREATURE_PLANS.alpineBigfoot]: [1],
+  // One singer at one of Fire's ash words.
+  [CREATURE_PLANS.fireChime]: [1],
+  // Only the first gardener leaves its mushroom to welcome a visitor.
+  [CREATURE_PLANS.mireWaft]: [1],
 }
 
 /** How far ahead of the room clock a sender starts a trip, seconds, so it reaches everyone first. */

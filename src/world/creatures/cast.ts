@@ -17,7 +17,9 @@ import { DRYLANDS_CAST } from './drylandFauna'
 import { GLACIAL_RESIDENTS_RECIPE, type GlacialResidentsHandle } from './glacialFauna'
 import type { Whereabouts } from './meet'
 import { MIRE_CAST } from './mireFauna'
+import { CHIME_CAST } from './obsidianFauna/chimeSite'
 import { VOLCANIC_CAST } from './volcanicFauna'
+import { createGardener } from './waft/garden'
 import { ALPINE_FAUNA_RECIPE, type WorldFaunaContext, type WorldFaunaHandle } from './worldFauna'
 
 export interface CastMember {
@@ -37,7 +39,10 @@ export interface CastFamily {
 
 /** Every family, in mount order. A new family adds its import above and one entry here. */
 export const CAST: readonly CastFamily[] = [
-  ALPINE_FAUNA_RECIPE, GLACIAL_RESIDENTS_RECIPE, VOLCANIC_CAST, DRYLANDS_CAST, MIRE_CAST, BIGFOOT_CAST,
+  ALPINE_FAUNA_RECIPE, GLACIAL_RESIDENTS_RECIPE, VOLCANIC_CAST, DRYLANDS_CAST, MIRE_CAST,
+  CHIME_CAST,
+  { id: 'waft', matches: MIRE_CAST.matches, create: createGardener },
+  BIGFOOT_CAST,
 ]
 
 export interface CastHandle extends CastMember {

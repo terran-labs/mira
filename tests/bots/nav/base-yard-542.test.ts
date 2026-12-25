@@ -66,3 +66,13 @@ it('keeps the graded ground round an older station open', () => {
   expect(disc.r).toBeGreaterThan(30)
   expect(disc.r).toBeLessThan(95 / 2)
 })
+
+it('has the foot of a glass blade and of a sail in the way of a bot', () => {
+  const primitives = [
+    { kind: 'shard', x: 30, y: 0, z: 0, yaw: 0, width: 8, depth: 3, height: 60, leanX: 20, leanZ: 6 },
+    { kind: 'sail', x: -30, y: 0, z: 10, heading: 0, height: 60, mastRadius: 1.2, foot: 12, reach: 20, belly: 4, rake: 6 },
+  ]
+  const base = { x: 100, y: 0, z: 50, yaw: 0, footprintRadius: 60, plinthRadius: 0, plan: { primitives } } as unknown as SpaceBasePlacement
+  // Neither was listed: bots drove into them and trees grew through them.
+  expect(spaceBaseSolids(base).map(d => [d.x, d.z])).toEqual([[130, 50], [70, 60]])
+})
