@@ -1,7 +1,7 @@
 // The one way a disk tool deletes a file here (#1063): only when its content is somewhere else, seen by
 // checksum right before it goes. A name, a size or a date is never proof. A file without proof stays.
 import { spawnSync } from 'node:child_process'
-import { appendFileSync, lstatSync, readdirSync, readFileSync, realpathSync, unlinkSync } from 'node:fs'
+import { appendFileSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, unlinkSync } from 'node:fs'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { placesToSkip, run, SSH } from './lost-work.mjs'
 
@@ -17,38 +17,51 @@ export async function contents(question, { nexus = false } = {}) {
   return new Map(r.out.split('\n').filter(Boolean).map((l) => JSON.parse(l)).map(([path, size, sha256, blob, members, trouble]) => [path, { size, sha256, blob, trouble, members: members?.map(([name, bytes, sum, id]) => ({ name, size: bytes, sha256: sum, blob: id })) }]))
 }
 
-/** The names of every commit and every file content that a branch or tag on GitHub leads to now. */
+/** What GitHub has now: `ids`, every commit and file content that a branch or tag leads to, and `main`, those of main and the tags. */
 export async function onGitHub(main) {
   const git = async (what, args, input) => { const r = await run('git', ['-C', main, ...args], { input, limitMs: 300_000 }); if (r.code) throw new Error(`${what}: ${r.err.split('\n')[0]}`); return r.out.split('\n').filter(Boolean) }
-  const tips = (await git('GitHub could not be asked', ['ls-remote', 'origin', 'refs/heads/*', 'refs/tags/*'])).map((l) => l.split('\t')[0])
-  const here = (await git('git could not look', ['cat-file', '--batch-check=%(objectname) %(objecttype)'], tips.join('\n') + '\n')).filter((l) => / (commit|tag)$/.test(l)).map((l) => l.split(' ')[0])
-  return new Set(here.length ? await git('git could not list', ['rev-list', '--objects', '--no-object-names', '--stdin'], here.join('\n') + '\n') : [])
+  const tips = (await git('GitHub could not be asked', ['ls-remote', 'origin', 'refs/heads/*', 'refs/tags/*'])).map((l) => l.split('\t'))
+  const here = new Set((await git('git could not look', ['cat-file', '--batch-check=%(objectname) %(objecttype)'], tips.map((t) => t[0]).join('\n') + '\n')).filter((l) => / (commit|tag)$/.test(l)).map((l) => l.split(' ')[0]))
+  const [ids, lasting] = await Promise.all([tips, tips.filter(([, ref]) => ref === 'refs/heads/main' || ref.startsWith('refs/tags/'))].map((l) => l.map((t) => t[0]).filter((id) => here.has(id)))
+    .map((l) => (l.length ? git('git could not list', ['rev-list', '--objects', '--no-object-names', '--stdin'], l.join('\n') + '\n') : [])))
+  return { ids: new Set(ids), main: new Set(lasting) }
 }
 
-/** The groups, best proof first. `word` is no copy at all: a lane says that it can make the file again. */
-export const GROUPS = ['empty', 'nexus', 'github', 'word', 'here']
+/**
+ * The files on Nexus that nothing there clears: loose ones, never a folder. The queue tidies the folders in mira-out,
+ * old builds are taken away by hand, and bundles/queue-turn holds the homes of a test (its lead, 24 December 2026).
+ */
+export const lasting = (path) => /^(bundles\/[^/]+|mira-queue\/results\/[^/]+|mira-builds\/[^/]+\.tgz)$/.test(path)
+export const ROOTS = ['bundles', 'mira-queue/results', 'mira-builds'] // where those lie, in our home folder
 
-/** By checksum, where a reading of Nexus or of kept folders here has each content: { at, sha256 } of the file that holds it. */
-export function shelf(read) {
+/** The groups, best proof first. `word` is no copy at all: a lane says that it can make this part again. */
+export const GROUPS = ['empty', 'github', 'nexus', 'word', 'here']
+const rank = (p) => GROUPS.indexOf(p.group)
+export const isArchive = (path) => /\.(tar|tgz|tar\.gz)$/.test(path)
+
+/** By checksum, where a reading has each content: { path, sha256 } of the file that is it or holds it. `only` says which files count. */
+export function shelf(read, only = () => true) {
   const by = new Map()
-  for (const [at, f] of read) for (const c of [f, ...(f.members ?? [])]) if (c.size && c.sha256 && !by.has(c.sha256)) by.set(c.sha256, at)
+  for (const [path, f] of read) if (f.sha256 && only(path)) for (const c of [f, ...(f.members ?? [])]) if (c.size && !by.has(c.sha256)) by.set(c.sha256, { path, sha256: f.sha256 })
   return by
 }
 
 /**
- * Where the content of one file is besides here: { group, at: [places] }, or null. An archive also counts when each
- * file in it is somewhere: its group is then that of its weakest member.
+ * Every way to have the content of one file again, best first: { group, at: [places], members }. An archive also counts
+ * when each file in it is somewhere: its group is then that of its weakest member, and `members` says it for each.
+ * `word` is { said, only: [names] }: what lies under those names the lane can make again. It never covers git data,
+ * which may hold commits, and an archive goes by it only when everything else in it has a copy.
  */
-export function prove(f, { nexus = new Map(), github = new Set(), here = new Map(), word = false }) {
-  if (f.trouble && !f.sha256) return null
-  const one = (c) => (!c.size ? { group: 'empty' } : nexus.has(c.sha256) ? { group: 'nexus', at: nexus.get(c.sha256) } : github.has(c.blob) ? { group: 'github' } : here.has(c.sha256) ? { group: 'here', at: here.get(c.sha256) } : null)
-  const found = [one(f)].map((p) => p && { group: p.group, at: p.at ? [p.at] : [] })
+export function proofs(f, { nexus = new Map(), github = new Set(), here = new Map(), word = null, name = '' }) {
+  if (!f.sha256) return []
+  const made = (n) => Boolean(word) && !/(^|\/)\.git(\/|$)|\.(pack|bundle)$/.test(n) && word.only.some((o) => n.replace(/^\.\//, '').startsWith(o))
+  const ways = (c) => [!c.size && ['empty'], github.has(c.blob) && ['github'], nexus.has(c.sha256) && ['nexus', nexus.get(c.sha256)], here.has(c.sha256) && ['here', here.get(c.sha256)]].filter(Boolean).map(([group, at]) => ({ group, at: at ? [at] : [] }))
+  const all = ways(f)
   if (f.members?.length) {
-    const all = f.members.map(one)
-    if (all.every(Boolean)) found.push({ group: GROUPS[Math.max(...all.map((p) => GROUPS.indexOf(p.group)))], at: [...new Set(all.map((p) => p.at).filter(Boolean))] })
-  }
-  if (word) found.push({ group: 'word', at: [] })
-  return found.filter(Boolean).sort((a, b) => GROUPS.indexOf(a.group) - GROUPS.indexOf(b.group))[0] ?? null
+    const each = f.members.map((m) => ways(m)[0] ?? (made(m.name) ? { group: 'word', at: [] } : null))
+    if (each.every(Boolean)) all.push({ group: GROUPS[Math.max(...each.map(rank))], at: [...new Map(each.flatMap((p) => p.at).map((a) => [a.path, a])).values()], members: f.members.map((m, i) => ({ ...m, proof: each[i].group, at: each[i].at[0]?.path })) })
+  } else if (!isArchive(name) && made(name)) all.push({ group: 'word', at: [] })
+  return all.sort((a, b) => rank(a) - rank(b))
 }
 
 /** Why no tool may touch this path, or null. `root` is .runtime, `closed` places nobody opens, `worktrees` other than the main checkout. */
@@ -72,47 +85,59 @@ export async function guardsOf(main, keep = []) {
   return { root, closed: new Set([...placesToSkip(join(root, 'ledger', 'local-rescue.json')), ...keep]), worktrees: new Set(trees.slice(1).map((t) => t.path)), trees }
 }
 
-/** Every path under .runtime that some program has open now. Without an answer nothing may go. */
-export function openNow(root) {
-  const r = spawnSync('/usr/sbin/lsof', ['-n', '-P', '-w', '-Fn'], { encoding: 'utf8', maxBuffer: 1 << 28, timeout: 120_000 })
-  const names = (r.stdout ?? '').split('\n').filter((l) => l.startsWith('n/')).map((l) => l.slice(1))
-  if (!names.length) throw new Error('it is not known which files are open')
-  return new Set(names.filter((n) => n.startsWith(`${root}/`)))
+/** Every path under .runtime that some program has open or stands in now. Without a whole answer nothing may go. */
+export function openNow(root, lsof = '/usr/sbin/lsof') {
+  const r = spawnSync(lsof, ['-n', '-P', '-w', '-Fpn'], { encoding: 'utf8', maxBuffer: 1 << 28, timeout: 120_000 })
+  const lines = (r.stdout ?? '').split('\n')
+  if (r.error || r.signal || !lines.includes(`p${process.pid}`)) throw new Error(`it is not known which files are open: ${r.error?.message ?? r.signal ?? 'the list is not whole'}`)
+  return new Set(lines.filter((l) => l === `n${root}` || l.startsWith(`n${root}/`)).map((l) => l.slice(1)))
+}
+
+/**
+ * Writes down what is about to go, before it goes: with this line it can be had again. `git cat-file blob <blob>` gives
+ * back what GitHub proves, `nexus` names each file there that is now the last one, with its checksum, and `members` says
+ * the same for each file of an archive. One list for every tool: what it names on Nexus must not be cleared there.
+ */
+export const gone = (root) => join(root, 'disk-clean', 'gone.jsonl')
+export function writeDown(root, row) {
+  mkdirSync(join(root, 'disk-clean'), { recursive: true, mode: 0o700 })
+  appendFileSync(gone(root), `${JSON.stringify({ at: new Date().toISOString(), ...row })}\n`, { mode: 0o600, flush: true })
 }
 
 /**
  * Deletes files of a list, a few at a time: reads them and the places that prove them once more, and lets go only of
- * one that is still the listed file with a proof in `groups`. Each row is { path, size, mtimeMs, ino, sha256, at, word }.
- * What has gone is written to `log` at once, with the place of the other copy. Returns { gone, stays: [{ path, why }] }.
+ * one that is still the listed file with a proof in `groups`. A row is { path, size, mtimeMs, ctimeMs, ino, sha256, group, at }
+ * and maybe { word, name } or { twin }: then Nexus must have the very same file, not only what is in it. `guards` gives
+ * what is closed at that moment. Returns { gone, stays: [{ path, why }] }.
  */
-export async function letGo(rows, { guards, groups, github, log, say = () => {} }) {
-  const gone = [], stays = []
+export async function letGo(rows, { guards, groups, github, say = () => {} }) {
+  const went = [], stays = []
   for (let i = 0; i < rows.length;) {
-    const some = [], open = openNow(guards.root)
+    const some = [], now = await guards(), open = openNow(now.root)
     for (let bytes = 0; i < rows.length && some.length < 400 && (!some.length || bytes + rows[i].size < 500e6); i++) { some.push(rows[i]); bytes += rows[i].size }
-    const allowed = some.filter((f) => { const why = refuse(f.path, guards) ?? (open.has(f.path) ? 'a program has it open' : null); if (why) stays.push({ path: f.path, why }); return !why })
+    const allowed = some.filter((f) => { const why = refuse(f.path, now) ?? (open.has(f.path) ? 'a program has it open' : null); if (why) stays.push({ path: f.path, why }); return !why })
     if (!allowed.length) continue
-    const places = [...new Set(allowed.flatMap((f) => f.at))], there = places.filter((p) => !isAbsolute(p)), beside = places.filter((p) => isAbsolute(p))
+    const places = [...new Set(allowed.flatMap((f) => f.at.map((a) => a.path)))], there = places.filter((p) => !isAbsolute(p)), beside = places.filter((p) => isAbsolute(p))
     const mine = await contents({ whole: allowed.map((f) => f.path), open: true })
-    const here = shelf(beside.length ? await contents({ whole: beside, open: true }) : new Map()), nexus = shelf(there.length ? await contents({ whole: there, open: true }, { nexus: true }) : new Map())
+    const here = shelf(beside.length ? await contents({ whole: beside, open: true }) : new Map()), nexus = shelf(there.length ? await contents({ whole: there, open: true }, { nexus: true }) : new Map(), lasting)
     for (const f of allowed) {
-      const now = mine.get(f.path), s = lstatSync(f.path, { throwIfNoEntry: false })
-      const same = now && s?.isFile() && !refuse(f.path, guards) && now.sha256 === f.sha256 && s.size === f.size && s.mtimeMs === f.mtimeMs && s.ino === f.ino
-      const proof = same && prove(now, { nexus, github, here, word: f.word })
-      if (!proof || !groups.includes(proof.group)) { stays.push({ path: f.path, why: !same ? 'it is not the file that was listed' : !proof ? 'its other copy is not there now' : `its proof is now only ${proof.group}` }); continue }
+      const is = mine.get(f.path), s = lstatSync(f.path, { throwIfNoEntry: false })
+      const same = is && s?.isFile() && !refuse(f.path, now) && is.sha256 === f.sha256 && ['size', 'mtimeMs', 'ctimeMs', 'ino'].every((k) => s[k] === f[k])
+      const proof = same && proofs(f.twin ? { ...is, members: null } : is, { nexus, github, here, word: f.word, name: f.name }).find((p) => groups.includes(p.group))
+      if (!proof) { stays.push({ path: f.path, why: same ? 'its other copy is not there now' : 'it is not the file that was listed' }); continue }
+      writeDown(now.root, { path: f.path, size: f.size, mode: (s.mode & 0o7777).toString(8), changed: s.mtime.toISOString(), sha256: is.sha256, blob: is.blob, proof: proof.group, nexus: proof.at.filter((a) => !isAbsolute(a.path)), here: proof.at.filter((a) => isAbsolute(a.path)), said: proof.group === 'word' ? f.word.said : undefined, members: proof.members })
       unlinkSync(f.path)
-      appendFileSync(log, `${JSON.stringify({ at: new Date().toISOString(), path: f.path, size: f.size, sha256: f.sha256, proof: proof.group, copy: proof.at.slice(0, 3), copies: proof.at.length })}\n`, { mode: 0o600 })
-      gone.push(f)
+      went.push(f)
     }
-    say(`${gone.length} files, ${(gone.reduce((n, f) => n + f.size, 0) / 1e9).toFixed(2)} GB gone, ${rows.length - i} still to look at`)
+    say(`${went.length} files, ${(went.reduce((n, f) => n + f.size, 0) / 1e9).toFixed(2)} GB gone, ${rows.length - i} still to look at`)
   }
-  return { gone, stays }
+  return { gone: went, stays }
 }
 
 /** Every plain file under a path, and what else lies there. Follows no link. */
 export function walk(path) {
   const s = lstatSync(path)
-  if (s.isFile()) return { files: [{ path, size: s.size, mtimeMs: s.mtimeMs, ino: s.ino }], others: [] }
+  if (s.isFile()) return { files: [{ path, size: s.size, mtimeMs: s.mtimeMs, ctimeMs: s.ctimeMs, ino: s.ino }], others: [] }
   if (!s.isDirectory()) return { files: [], others: [path] }
   const all = readdirSync(path).map((name) => walk(join(path, name)))
   return { files: all.flatMap((a) => a.files), others: all.flatMap((a) => a.others) }

@@ -14,16 +14,15 @@
 //   3. Nothing else: other files are counted, unpacked folders are named with their size and never let go.
 // "The same file" is one with the same SHA-256, whatever its name. Size alone only finds what to compare.
 // Files under 100 KB are only counted. Right before a file goes, it and the one on Nexus are read once more.
-// After that Nexus holds the only one: .runtime/nexus/gone.jsonl says where, for each file.
+// After that Nexus holds the only one: .runtime/disk-clean/gone.jsonl says where, for each file.
 import { closeSync, lstatSync, openSync, readdirSync, readSync, realpathSync } from 'node:fs'
 import { getPriority, setPriority } from 'node:os'
 import { join, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { mainCheckout, option, run } from './lib/lost-work.mjs'
-import { contents, guardsOf, letGo, shelf } from './lib/proof.mjs'
+import { contents, gone as goneList, guardsOf, isArchive, lasting, letGo, ROOTS, shelf } from './lib/proof.mjs'
 
 const HOUR = 3_600_000, SMALL = 100 * 1024
-const THERE = ['bundles', 'mira-queue/results'] // in our home folder on Nexus
 const gb = (bytes) => `${(bytes / 1e9).toFixed(2)} GB`
 
 /** What the rule says of one file: 'twice' may go. `same` is where Nexus has it, `onGitHub` whether its commits are public. */
@@ -47,7 +46,7 @@ export function look(folder) {
     try { entries = readdirSync(at, { withFileTypes: true }) } catch (e) { if (at === folder) throw e; continue }
     for (const e of entries) {
       const path = join(at, e.name), name = relative(folder, path)
-      if (e.isFile()) { const s = lstatSync(path); files.push({ path, name, size: s.size, mtimeMs: s.mtimeMs, ino: s.ino, since: Math.max(s.mtimeMs, s.ctimeMs), bundle: name.endsWith('.bundle'), archive: /\.(tar|tgz|tar\.gz)$/.test(name) }) }
+      if (e.isFile()) { const s = lstatSync(path); files.push({ path, name, size: s.size, mtimeMs: s.mtimeMs, ctimeMs: s.ctimeMs, ino: s.ino, since: Math.max(s.mtimeMs, s.ctimeMs), bundle: name.endsWith('.bundle'), archive: isArchive(name) }) }
       if (!e.isDirectory() || name === 'results') continue
       const all = inside(path)
       unpacked.push({ name, files: all.length, size: all.reduce((n, s) => n + s.size, 0), changed: Math.max(lstatSync(path).mtimeMs, ...all.map((s) => s.mtimeMs)) })
@@ -68,7 +67,7 @@ function isBundle(path) {
 /** Where Nexus has the same file, by our path. Gives each file its checksum. */
 async function onNexus(files) {
   if (!files.length) return new Map()
-  const theirs = shelf(await contents({ roots: THERE, sizes: [...new Set(files.map((f) => f.size))] }, { nexus: true })), ours = await contents({ whole: files.map((f) => f.path) })
+  const theirs = shelf(await contents({ roots: ROOTS, sizes: [...new Set(files.map((f) => f.size))] }, { nexus: true }), lasting), ours = await contents({ whole: files.map((f) => f.path) })
   for (const f of files) f.sha256 = ours.get(f.path)?.sha256
   return new Map(files.filter((f) => theirs.has(f.sha256)).map((f) => [f.path, theirs.get(f.sha256)]))
 }
@@ -105,13 +104,13 @@ async function main() {
   say('other', 'neither a bundle nor an archive, so they stay')
   say('small', 'under 100 KB, only counted')
   console.log(`${String(unpacked.length).padStart(6)} folders ${gb(size(unpacked)).padStart(7)}  unpacked: only their lane knows what is in them`)
-  for (const f of (groups.get('twice') ?? []).sort((a, b) => b.size - a.size)) console.log(`twice     ${gb(f.size)}  ${f.name}  =  ${same.get(f.path)}`)
+  for (const f of (groups.get('twice') ?? []).sort((a, b) => b.size - a.size)) console.log(`twice     ${gb(f.size)}  ${f.name}  =  ${same.get(f.path).path}`)
   for (const f of unpacked.sort((a, b) => b.size - a.size)) console.log(`unpacked  ${gb(f.size)}  ${f.files} files, last changed ${new Date(f.changed).toISOString().slice(0, 16)}Z  ${f.name}`)
   if (!remove) return console.log('Nothing was deleted.')
-  const rows = (groups.get('twice') ?? []).map((f) => ({ ...f, group: 'nexus', at: [same.get(f.path)] })), log = join(folder, 'gone.jsonl')
-  const { gone, stays } = rows.length ? await letGo(rows, { guards: await guardsOf(root), groups: ['nexus'], log, say: console.log }) : { gone: [], stays: [] }
+  const rows = (groups.get('twice') ?? []).map((f) => ({ ...f, group: 'nexus', at: [same.get(f.path)], twin: true }))
+  const { gone, stays } = rows.length ? await letGo(rows, { guards: () => guardsOf(root), groups: ['nexus'], say: console.log }) : { gone: [], stays: [] }
   for (const f of stays) console.log(`STAYS  ${f.path}: ${f.why}`)
-  console.log(`${gone.length} files of ${gb(size(gone))} are gone. Nexus holds each of them, and ${log} says where.`)
+  console.log(`${gone.length} files of ${gb(size(gone))} are gone. Nexus holds each of them, and ${goneList(root + '/.runtime')} says where.`)
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) await main().catch((e) => { console.error(`PROBLEM  ${e.message}`); process.exitCode = 1 })

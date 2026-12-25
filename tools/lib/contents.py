@@ -1,7 +1,7 @@
 # Reads files and says what is in them (#1063): one line of JSON for each, with its size, its SHA-256 and the
 # name git has for the same content. It runs here and on Nexus and changes nothing. It is told on stdin:
 #   whole    files, or folders to read whole
-#   roots    folders in which only the files with one of `sizes` are read
+#   roots    folders in which only the loose files with one of `sizes` are read, nothing further in
 #   open     also say what is inside each .tar, .tgz and .tar.gz of `whole`
 # A line is [path, size, sha256, blob, members, trouble]. An archive has members only when all of it was read.
 import gzip, hashlib, json, os, stat, sys, tarfile
@@ -43,7 +43,11 @@ def inside(path):
                 if rest.strip(b'\0'): raise ValueError('something follows its end')
     return found
 
+said = set()
+
 def say(path, open_it):
+    if path in said: return  # with its members, when it was read as one of `whole`
+    said.add(path)
     try:
         with open(path, 'rb') as f: line = [path, *sums(f.read, os.fstat(f.fileno()).st_size), None, None]
     except (OSError, ValueError) as e: line = [path, 0, '', '', None, str(e)]
@@ -53,6 +57,7 @@ def say(path, open_it):
     print(json.dumps(line))
 
 def files(place):
+    if os.path.islink(place): return
     if stat.S_ISREG(os.lstat(place).st_mode): yield place
     for folder, _, names in os.walk(place):
         for name in names:
@@ -66,7 +71,7 @@ for place in ask.get('whole', []):
     for path in files(place): say(path, ask.get('open'))
 for place in ask.get('roots', []):
     if not os.path.lexists(place): raise SystemExit(place + ' is not there')
-    for path in files(place):
-        try: size = os.lstat(path).st_size
+    for name in sorted(os.listdir(place)):
+        try: s = os.lstat(os.path.join(place, name))
         except OSError: continue
-        if size in sizes: say(path, False)
+        if stat.S_ISREG(s.st_mode) and s.st_size in sizes: say(os.path.join(place, name), False)
