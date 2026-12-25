@@ -17,7 +17,8 @@ import type { HeightSampler } from '../../src/world/terrain/sampler'
 import { springCavePoolSurfaceAt } from '../../src/world/terrain/springCaveLayout'
 import { clipRiverAboveLevel, waterRiverLines } from '../../src/world/water/falls'
 
-export function firePlants(sampler: HeightSampler, sea: number): WorldPlant[] {
+/** Every plant's site, for a test that builds their solid stems. */
+export function firePlantSites(sampler: HeightSampler, sea: number) {
   const { data } = sampler, { lava, settings, size } = data, hot = settings.dry ? -Infinity : sea
   const lines = waterRiverLines(data, sampler, sea), seated = Boolean(settings.riverSeating) && !settings.waterwaysV2
   const strips = lava.rivers.flatMap((r, i) => {
@@ -32,5 +33,8 @@ export function firePlants(sampler: HeightSampler, sea: number): WorldPlant[] {
     return cavernMagmaPoolSurfaceAt(data.caverns ?? [], x, z,
       springCavePoolSurfaceAt(data.caves, x, z, lavaSurfaceAt(lava, x, z, sea, lines, seated ? sampler.heightAt(x, z) : undefined)))
   }
-  return fireSites(sampler, liquid, banks, FIRE_BANK_MARGIN).map(fireFootprint)
+  return fireSites(sampler, liquid, banks, FIRE_BANK_MARGIN)
 }
+
+/** What the animals plan their homes clear of. */
+export const firePlants = (sampler: HeightSampler, sea: number): WorldPlant[] => firePlantSites(sampler, sea).map(fireFootprint)

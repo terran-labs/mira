@@ -557,13 +557,13 @@ export function planIce(world: IceWorld, crossings: readonly LeadCrossing[] = []
     const f = planFile(world, i, taken)
     if (f) files.push(f)
   }
-  const near = files[0]?.home
+  const first = files[0]?.home
   const foxes: FoxRound[] = []
   for (let i = 0; i < FOXES; i++) {
     const r = planFoxes(world, files, i)
     if (r) foxes.push(r)
   }
-  const seals = planSeals(world, near)
+  const seals = planSeals(world, first)
   const shore = byBreathingHole(world, files, crossings, seals)
   if (shore) {
     // Keep the other animals, their sizes and their clocks where they were.
