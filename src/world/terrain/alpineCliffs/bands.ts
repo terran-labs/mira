@@ -24,6 +24,8 @@ export const MAX_PIECES = 115
 // the regional dip after nonuniform scale, before local weathering.
 export const DIP_X = 0.081
 export const DIP_Z = -0.04
+/** The least cliff worth standing on the glaciated range, metres from its foot to its top. */
+const LEAST_FACE = 16
 const MIN_SLOPE = Math.tan(6 * Math.PI / 180)
 const MAX_SLOPE = Math.tan(16 * Math.PI / 180)
 
@@ -34,10 +36,12 @@ export function composeBands(sampler: HeightSampler, anchors: TerrainOutcropping
   const distance = (x: number, z: number, p: { x: number; z: number }) =>
     Math.hypot(wrapDelta(x, p.x, size), wrapDelta(z, p.z, size))
   const out: TerrainOutcropping[] = []
+  // The glaciated range (#1009) has narrow summits, where the older ranges have broad ones.
+  const narrow = data.settings.alpineGeomorph === 2
 
   // The minimum over every grid vertex in the padded footprint also bounds every
   // barycentric height inside it. Include the seam cell on both sides of a wrap.
-  function seat(it: TerrainOutcropping, foothill = false): void {
+  function seat(it: TerrainOutcropping, foothill = false): boolean {
     const pad = Math.ceil(it.radius / cell) + 1
     const cx = Math.round((it.x + size / 2) / cell)
     const cz = Math.round((it.z + size / 2) / cell)
@@ -51,16 +55,29 @@ export function composeBands(sampler: HeightSampler, anchors: TerrainOutcropping
     // Follow the uphill shoulder rather than extruding above the highest
     // sample anywhere on the footprint. A narrow horn cannot lift both wings.
     const nx = Math.sin(it.yaw), nz = Math.cos(it.yaw)
-    let ridge = height(it.x, it.z)
-    for (const d of [0.35, 0.7, 1, 1.4, 1.8]) {
+    let ridge = narrow ? -Infinity : height(it.x, it.z)
+    for (const d of narrow ? [1, 1.4] : [0.35, 0.7, 1, 1.4, 1.8]) {
       const x = it.x - nx * it.sz * d, z = it.z - nz * it.sz * d
-      const dx = it.sx * nz * 0.4, dz = it.sx * nx * 0.4
-      const shoulder = (height(x + dx, z - dz) + height(x - dx, z + dz)) * 0.5
-      ridge = Math.max(ridge, height(x, z) * 0.65 + shoulder * 0.35)
+      const side = it.sx * (narrow ? 0.6 : 0.4)
+      const dx = side * nz, dz = side * nx
+      const left = height(x + dx, z - dz), right = height(x - dx, z + dz)
+      const middle = height(x, z)
+      // A piece is 60 m wide right up to its crown. Set to the height of a summit a few metres
+      // wide it stood clear of the mountain on every side: pillars on a dome, from the pad of seed
+      // 349433 (#1009). So there it rises only as far as the ground at its back, which must be as
+      // broad as the piece: a crest thinner than the piece is deep does not hold it up either.
+      ridge = Math.max(ridge, narrow ? Math.min(left, middle, right) : middle * 0.65 + (left + right) * 0.5 * 0.35)
+    }
+    // Nor on a shoulder: with open air past both its ends it is a stack again, seen from the front.
+    // The lower side carries it, and it may stand one storey over that.
+    if (narrow) {
+      const dx = it.sx * 1.15 * nz, dz = it.sx * 1.15 * nx
+      const x = it.x - nx * it.sz * 0.6, z = it.z - nz * it.sz * 0.6
+      ridge = Math.min(ridge, Math.min(height(x + dx, z - dz), height(x - dx, z + dz)) + LEAST_FACE)
     }
     // Legacy lake anchors face the shore. Their backing slope can lie
     // across the strike, so probe a wider arc for the supporting ridge.
-    if (foothill) {
+    if (foothill && !narrow) {
       for (let i = -4; i <= 4; i++) {
         const a = it.yaw + i * Math.PI / 8
         const dx = Math.sin(a) * it.sx, dz = Math.cos(a) * it.sx
@@ -70,13 +87,15 @@ export function composeBands(sampler: HeightSampler, anchors: TerrainOutcropping
     }
     // On a low lakeside spur leave room for an exposed crown proportional
     // to the supporting rock width. Surveyed ridge faces stay under the crest.
-    const crown = foothill ? Math.min(it.sx * 0.86, (ridge - bottom) * 0.51) : Math.min(4, it.sy * 0.07)
+    const crown = foothill && !narrow ? Math.min(it.sx * 0.86, (ridge - bottom) * 0.51) : Math.min(4, it.sy * 0.07)
     const top = Math.min(it.y + it.sy, ridge + crown)
+    if (narrow && top < it.footMinY + LEAST_FACE) return false
     const gradient = Math.hypot(DIP_X / it.sx, DIP_Z / it.sz)
     const sy = Math.max(top - it.y, (top - bottom + 5) / 1.75, MIN_SLOPE / gradient)
     const dipCorrection = Math.min(0, MAX_SLOPE / gradient - sy)
     const y = top - sy
     out.push({ ...it, y, sy, dipCorrection, pitch: 0, roll: 0, solid: true, topY: top, skirtBottomY: y - 0.75 * sy })
+    return true
   }
 
   // Keep the original basin anchors up to the budget. For landlocked Alpine retain the large
@@ -150,10 +169,9 @@ export function composeBands(sampler: HeightSampler, anchors: TerrainOutcropping
     if (lakes.some(l => distance(x, z, l) < l.radius + radius && footMinY < l.elevation + 2)) return false
     const y = footMinY + (footMaxY - footMinY) * 0.18
     const sy = footMaxY - y + 12 + ((bits >>> 4) & 15) - step * 5
-    seat({ x, y, z, sx, sy, sz, yaw: Math.atan2(nx, nz), pitch: 0, roll: 0,
+    return seat({ x, y, z, sx, sy, sz, yaw: Math.atan2(nx, nz), pitch: 0, roll: 0,
       archetype: step === 0 ? 0 : step === 1 ? 1 : 3, radius, solid: true,
       footMinY, footMaxY, skirtBottomY: y - 0.75 * sy, topY: y + sy })
-    return true
   }
 
   for (const site of sites) {

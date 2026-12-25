@@ -48,6 +48,8 @@ const POSES = {
   padW: { eye: [-460.5, 0, 31.4], dir: [-1, 0], pitch: 0.1, fov: 70 },
   // Pitched as the two were drawn before the look target was brought near (about 35 degrees down).
   jet: { eye: [-170, 313, -465], dir: [0.81, 0.59], pitch: -0.69, fov: 70 },
+  // The central peak whole, from the south: its two summits were tables here until 24 December 2026.
+  centre: { eye: [-150, 200, 40], dir: [0.36, -0.93], pitch: -0.15, fov: 62 },
   air: { eye: [-950, 430, 950], dir: [0.63, -0.77], pitch: -0.69, fov: 70 },
 }
 setTimeout(() => { console.log('alpine-landform-shots: deadline reached'); process.exit(2) }, 40 * 60 * 1000).unref()

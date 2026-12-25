@@ -1258,7 +1258,7 @@ function evalShapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: num
   const granite = s.kind === KIND_ALPINE && s.alpineGranite === 1
   if (L.massif) {
     if (r < v.radius * 1.3) {
-      h += massifRelief(L, x, localZ, s.roughness, granite, h)
+      h += massifRelief(L, x, localZ, s.roughness, granite, h, glaciatedRange(s))
       volcanic = smoothstep(1, 0.45, t)
     }
   } else if (t < 1) {

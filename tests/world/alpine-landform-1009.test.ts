@@ -9,12 +9,17 @@
  *    tuning the look never trips it.)
  *  - Every cirque it reports lies inside the world with a finite floor. (A lane dressing or routing
  *    to a landform that is not there.)
+ *  - No cliff piece stands clear of its mountain. (Pillars of rock on a dome, seen from the pad: a
+ *    piece 60 m wide was set to the height of a summit a few metres wide.)
  */
 import { afterAll, describe, expect, it } from 'vitest'
 import { applyPlanet } from '../../src/world/planets'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { generateTerrain, shapePass, SPAWN_FLAT_RADIUS, terrainChecksum } from '../../src/world/terrain/generate'
 import { alpineGlaciatedPass } from '../../src/world/terrain/alpineGeo/landformPass'
+import { composeBands } from '../../src/world/terrain/alpineCliffs/bands'
+import { plantAlpineOutcroppings } from '../../src/world/terrain/outcropRecipes'
+import { HeightSampler } from '../../src/world/terrain/sampler'
 
 afterAll(() => applyPlanet('volcanic', 1, { nameSeed: 0 }))
 
@@ -80,6 +85,20 @@ describe('Glaciated Alpine range (#1009)', () => {
       expect(Math.abs(c.z)).toBeLessThanOrEqual(half)
       expect(c.radius).toBeGreaterThan(0)
       expect(Number.isFinite(c.floorY)).toBe(true)
+    }
+  })
+
+  it('seed 349433: every cliff piece has the mountain behind it', () => {
+    const data = generateTerrain(349433, glaciated(349433))
+    const sampler = new HeightSampler(data)
+    const pieces = composeBands(sampler, plantAlpineOutcroppings(data, sampler))
+    expect(pieces.length).toBeGreaterThan(0)
+    for (const p of pieces) {
+      const nx = Math.sin(p.yaw), nz = Math.cos(p.yaw), back = p.sz * 1.1
+      // The middle of three spots along its back, so one gully behind it is not a fault. The older
+      // rule stood 44 of 115 pieces here over 15 m clear, the worst 88 m.
+      const behind = [-0.6, 0, 0.6].map(k => sampler.heightAt(p.x - nx * back + nz * p.sx * k, p.z - nz * back - nx * p.sx * k)).sort((a, b) => a - b)[1]
+      expect(p.topY - behind, `piece at ${p.x.toFixed(0)}, ${p.z.toFixed(0)}`).toBeLessThan(20)
     }
   })
 })

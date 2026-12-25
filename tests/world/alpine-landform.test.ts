@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS } from '../../src/world/planets'
 import { alpineLandformPass, alpineRoadClearance } from '../../src/world/terrain/alpineLandform'
+import { alpineFinCapPass } from '../../src/world/terrain/alpineGeo/finCap'
 import { limitAlpineCutDifferences } from '../../src/world/terrain/alpineErosion'
 import { defaultPasses, generateTerrain, ROAD_DIST_CAP, type TerrainData } from '../../src/world/terrain/generate'
 import { smoothstep } from '../../src/world/terrain/noise'
@@ -15,7 +16,9 @@ describe('Alpine launch landforms', () => {
   it.each([[1, 1], [373048, 1], [1, 2], [373048, 2]])(
     'shapes seed %i with relief %i while preserving road shoulders, occupied arrivals and water beds', (seed, alpineRelief) => {
     const snapshot: { heights?: Float32Array; roadDist?: Float32Array } = {}
-    const passes = defaultPasses().map(pass => pass === alpineLandformPass ? {
+    // This holds what the landform pass itself moves. The fin cap runs after it, lowers blades beside
+    // roads on purpose, and is held by alpine-fin-cap.test.ts.
+    const passes = defaultPasses().filter(pass => pass !== alpineFinCapPass).map(pass => pass === alpineLandformPass ? {
       name: pass.name,
       run(data: TerrainData) {
         snapshot.heights = data.heights.slice()
