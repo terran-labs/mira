@@ -2200,7 +2200,8 @@ export class QualityController implements QualitySource {
       // sky.paintedDeck (issue 954) picks shader code in the sky dome and the post chain's sun mask when
       // their graphs are built, so its change is prepared behind the veil, never compiled in view: from any
       // source, since the dome rebuilds on every change of it, a snapshot's as much as the player's.
-      if (id === 'sky.paintedDeck' && !this.writing) this.preparePostChange('Updating clouds', () => {})
+      // sky.shadeTable is part of the deck's sky (shadeTable.ts): it picks code in the dome only while the deck is on.
+      if ((id === 'sky.paintedDeck' || (id === 'sky.shadeTable' && Number(params.get('sky.paintedDeck')?.value) > 0)) && !this.writing) this.preparePostChange('Updating clouds', () => {})
       if (this.writing) return
       if (legacyTerrainPreset(id)) {
         this.write(id, params.get(id)!.def.default)

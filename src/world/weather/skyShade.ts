@@ -165,8 +165,12 @@ export interface SkyShade {
   /** Times worked out so far, and what it has cost on the main thread. */
   readonly sweeps: number
   readonly work: Readonly<ShadeWork>
-  /** Once a frame while the sky reads it. Cheap when nothing has moved. */
-  refresh(sun: Dir, camX: number, camZ: number, immediate?: boolean): void
+  /**
+   * Once a frame while the sky reads it. Cheap when nothing has moved. `spread` works a cut of the camera out over
+   * the frames a move takes, the shade gliding to it, in place of all of it in the frame of the cut (sky.shadeTable:
+   * the levels under High have less of a frame to spare).
+   */
+  refresh(sun: Dir, camX: number, camZ: number, immediate?: boolean, spread?: boolean): void
   dispose(): void
 }
 
@@ -212,14 +216,14 @@ export function createSkyShade(terrain: { readonly size: number }, land: Pick<Te
     get highest() { return Math.max(before, latest) },
     get sweeps() { return sweeps },
     work,
-    refresh(sun, camX, camZ, immediate = false) {
+    refresh(sun, camX, camZ, immediate = false, spread = false) {
       if (!(terrain.size > 0) || !Number.isFinite(camX + camZ) || !(Math.hypot(sun.x, sun.y, sun.z) > 1e-6)) return
       dir.set(sun.x, sun.y, sun.z).normalize()
       const now = performance.now(), ground = land.heights(), curveNow = curveFactor()
       // The short way round the wrapping world.
       const dx = camX - sweptX, dz = camZ - sweptZ, wrap = terrain.size
       const moved = Math.hypot(dx - wrap * Math.round(dx / wrap), dz - wrap * Math.round(dz / wrap))
-      if (immediate || ground.version !== version || curveNow !== curve || moved > SKY_SHADE_CUT) {
+      if (immediate || ground.version !== version || curveNow !== curve || (moved > SKY_SHADE_CUT && !spread)) {
         version = ground.version; curve = curveNow
         begin(now, camX, camZ, ground.data, ground.cells)
         while (!sweep.step());

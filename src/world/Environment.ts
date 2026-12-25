@@ -55,6 +55,7 @@ import { writeIonoUniforms } from './sky/ionoNodes'
 import { aerialLive, updateAerialLive } from './sky/aerialPerspective'
 import { ATMO_MIN_ALTITUDE, ATMO_POWER, airAt, airglowTint, atmoLive, atmoSunPathCloudTint, daylightStarShare, nightGlowColour, orbitGlowScale, planetshineColour, planetshineWeight, upperDaylightLift, zenithSkyShare, atmoDiscE, atmoRadius, atmoSunlight, createAtmoState, limbSine, orbitFar, planetarySkyRadiance, skyFloorHeight, skyGroundRadius, sunPathPin, updateAtmoState, duskTint } from './sky/planetaryAtmo'
 import { atmoShade, setAtmoShadeMaps, shaftSkyFloorAt, spaceSunCrisp, writeAtmoLut, writeAtmoSunLut } from './sky/atmoNodes'
+import { shadeTableBuilt, shadeTableStrength, skyShadeWanted } from './sky/shadeTable'
 import { iceHaloWeight, twilightOpticsWeight } from './sky/atmoOptics'
 import { SUN_LOOK_PHYSICAL, freezingAir, sunOptics, sunOpticsLive, type SunAirInput } from './sky/sunOptics'
 import { marchSetting, newStepHold, steppedCloudShadows, steppedLimbShafts } from '../fx/post/cloudHandover'
@@ -761,7 +762,7 @@ export function createEnvironment(
   const banks = createFogBanks(_terrain, deferFogMap ? { deferInitialBuild: true } : undefined)
   // Swept only when something asks (the volumetric fog, the land shadow), so it costs nothing where both are off.
   const terrainShade = createTerrainShade(_terrain)
-  // The same land's shade as the sky needs it, on the drawn sphere (#881). Worked out only while the sky's shafts are on.
+  // The same land's shade as the sky needs it, on the drawn sphere (#881). Worked out only while the sky's shafts or its shade table are on (skyShadeWanted).
   const skyShade = createSkyShade(_terrain, terrainShade)
   // The far air takes its own place's share of the sky's light (sky.orbitalTerminator): 1 with it off.
   // Downward/level ground views (view.y <= 0.03, ~85% of fragments) have blend == 0 and skip Hermite + sky.haze.mid mix.
@@ -966,7 +967,7 @@ export function createEnvironment(
   const ensureWeatherResolution = (): boolean => {
     if (!weatherMap.ensureResolution()) return false
     syncCloudShadowTexture(weatherMap.texture)
-    if (atmoShade.strength > 0) setAtmoShadeMaps(skyShade.texture, weatherMap.texture)
+    if (atmoShade.strength > 0 || atmoShade.table > 0) setAtmoShadeMaps(skyShade.texture, weatherMap.texture)
     else setAtmoShadeMaps(null, null)
     return true
   }
@@ -981,7 +982,9 @@ export function createEnvironment(
     // still drawn (the level no longer asks for it: it is fading out), its shadow fades with it instead.
     // Only where there is a fade: with post.cloudHandover 0 the setting is read live, as before.
     f.setting = steppedCloudShadows(stepHold, weatherCloudShadows.value, volumetricClouds, postClouds.value > 0, postCloudHandover.value) * lowDeckShare
-    if (atmoShade.strength > 0) atmoShade.cloud = Math.max(0, Math.min(1, P.cloudCoverage.value * 2.5)) * lowDeckShare
+    // With the shade table (sky.shadeTable) the painted deck is the march's own, in the same place, so its shade in the
+    // air stays whole while the two hand over.
+    if (atmoShade.strength > 0 || atmoShade.table > 0) atmoShade.cloud = Math.max(0, Math.min(1, P.cloudCoverage.value * 2.5)) * (shadeTableBuilt() ? 1 : lowDeckShare)
     f.lightY = lightDirection.y
     f.handover = skyStarlightNight.value > 0 && moonAmount(sunDirection.y) > 0 ? 0 : lightHandover(sunDirection.y)
     f.light.x = lightDirection.x; f.light.y = lightDirection.y; f.light.z = lightDirection.z
@@ -1266,14 +1269,20 @@ export function createEnvironment(
     // Auto drop the sky keeps its shaft code (AlienSkyMesh latchedLimbShafts), so this is one strength and
     // builds nothing.
     // Only where there is a fade: with post.cloudHandover 0 the strength is the level's own on every frame.
-    const limb = steppedLimbShafts(stepHold, Math.max(0, Math.min(1, skyLimbShafts.value)), volumetricClouds, postClouds.value > 0, cloudVolumeShare, postCloudHandover.value)
-    const shafts = planetary && atmo.air > 0 && sun[1] > 0.004 ? limb * Math.min(1, sun[1] / 0.03) : 0
+    const limbLive = Math.max(0, Math.min(1, skyLimbShafts.value))
+    const limbHeld = steppedLimbShafts(stepHold, limbLive, volumetricClouds, postClouds.value > 0, cloudVolumeShare, postCloudHandover.value)
+    // With the shade table (sky.shadeTable, #954) both sides of the step have the shade, so there is nothing to carry
+    // across: the sky's own steps hand it to the table, or take it back, whole and on this frame.
+    const tabled = shadeTableBuilt()
+    const sunUp = planetary && atmo.air > 0 && sun[1] > 0.004 ? Math.min(1, sun[1] / 0.03) : 0
+    const shafts = (tabled ? limbLive : limbHeld) * sunUp
     atmoShade.strength = shafts
+    atmoShade.table = shadeTableStrength(sky.marchesShade() && limbLive > 0, sunUp)
     atmoShade.skyFloor = shaftSkyFloorAt(sun[1], skyShaftSkyFloor.value, skyShaftSkyFloorLow.value)
     atmoShade.cloudMost = Math.max(0, Math.min(1, skyShaftCloudShade.value))
-    if (shafts > 0) {
+    if (skyShadeWanted(shafts, atmoShade.table, skyShade.sweeps, planetary && atmo.air > 0)) {
       ensureWeatherResolution()
-      skyShade.refresh(sunDirection, camera.x, camera.z, snapLandShadow)
+      skyShade.refresh(sunDirection, camera.x, camera.z, snapLandShadow, tabled)
       atmoShade.blend = skyShade.blend
       setAtmoShadeMaps(skyShade.texture, weatherMap.texture)
       atmoShade.invSize = 1 / Math.max(1, _terrain.size)
@@ -2172,6 +2181,7 @@ export function createEnvironment(
       disposeAirVolume(haze)
       setAtmoShadeMaps(null, null)
       atmoShade.strength = 0
+      atmoShade.table = 0
       atmoShade.crisp = 0
       resetCloudShadow()
       banks.dispose()
