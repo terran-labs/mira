@@ -1,26 +1,14 @@
 /** Vehicle arrival and safe placement around the materialization pad. */
 import { wrapDelta, wrapDistance } from '../../../shared/wrap'
 import { alpineAscentActive, sampleAlpineAscentRoute } from './alpineValley'
-import { SPAWN_FLAT_RADIUS } from './generate'
+import { inTheWay, standingParts, VIEW_SPREAD, type Standing } from '../architecture/siteFootprint'
+import { arrivalSlots } from './arrivalSlots'
+import { arrivalView, arrivalWelcome, welcomeHeading } from './arrivalView'
 import { seededBasin, sierraBasinFrame } from './glacialBasinFrame'
 import { hasGlacialLandform, usesGlacialBasinPasses } from './worldTraits'
 import type { HeightSampler } from './sampler'
 
 const SPACING = 7
-// Offset alternate rows by half a vehicle spacing. Use the centre first, then
-// fill outward so a small room stays together and every slot clears the bank.
-const arrivalSlots: { x: number; z: number }[] = []
-const usableRadius = SPAWN_FLAT_RADIUS - 6
-const usableRadiusSq = usableRadius * usableRadius
-const rowHeight = SPACING * Math.sqrt(3) / 2
-for (let row = -Math.floor(usableRadius / rowHeight); row <= Math.floor(usableRadius / rowHeight); row++) {
-  for (let col = -Math.ceil(usableRadius / SPACING); col <= Math.ceil(usableRadius / SPACING); col++) {
-    const x = (col + Math.abs(row % 2) / 2) * SPACING
-    const z = row * rowHeight
-    if (x * x + z * z <= usableRadiusSq) arrivalSlots.push({ x, z })
-  }
-}
-arrivalSlots.sort((a, b) => (a.x * a.x + a.z * a.z) - (b.x * b.x + b.z * b.z))
 /** Spawn this far above the ground so wheels settle instead of starting interpenetrated. */
 export const SPAWN_CLEARANCE = 2
 /** Vertical offset per stacked vehicle when spawning onto the designated materialization pad. */
@@ -97,6 +85,8 @@ export interface MaterializationSpotOptions {
   vehicleClearRadius?: number
   /** Arrival slot hint used to alternate ring sides across multiple arrivals. Defaults to 0. */
   slot?: number
+  /** Places known to be clear, nearest first, in a world entered at its base. The rings would reach into it (#1119). */
+  places?: readonly { readonly x: number; readonly z: number }[]
 }
 
 /** Horizontal distance on XZ, respecting wrapping worlds when `wrapSize > 0`. */
@@ -207,7 +197,8 @@ export function resolveMaterializationSpot(options: MaterializationSpotOptions):
   const { pad, probe } = options
   const allowStackAboveBots = options.allowStackAboveBots ?? true
   const wrapSize = options.wrapSize && options.wrapSize > 0 ? options.wrapSize : 0
-  const humanRadius = options.humanClearRadius ?? HUMAN_CLEAR_RADIUS
+  // Known places stand 7 m apart. Someone who settled a little nearer still leaves the next one free.
+  const humanRadius = options.humanClearRadius ?? (options.places ? HUMAN_CLEAR_RADIUS - 0.5 : HUMAN_CLEAR_RADIUS)
   const vehicleRadius = options.vehicleClearRadius ?? SPACING
   const slot = options.slot ?? 0
 
@@ -239,24 +230,23 @@ export function resolveMaterializationSpot(options: MaterializationSpotOptions):
     }
   }
 
-  // Search concentric rings around the pad apron for an unobstructed spot clear of humans and bots.
-  const botStackCandidates: { x: number; z: number; baseY: number; surfaceY: number; count: number; highestY: number }[] = []
-  for (const radius of PAD_CLEAR_RADII) {
-    const steps = Math.max(8, Math.round((2 * Math.PI * radius) / 6))
-    for (const offset of ringOffsets(steps, slot)) {
+  // Search the known places, or else concentric rings around the pad apron, for a spot clear of humans and bots.
+  const around = options.places ?? PAD_CLEAR_RADII.flatMap(radius =>
+    ringOffsets(Math.max(8, Math.round((2 * Math.PI * radius) / 6)), slot).map(offset => {
       const angle = pad.heading + offset
-      const cx = pad.x - Math.sin(angle) * radius
-      const cz = pad.z - Math.cos(angle) * radius
-      const surf = probe(cx, cz)
-      if (!surf) continue
-      if (hasHumanInColumn(humans, cx, cz, humanRadius, wrapSize)) continue
-      const col = columnBots(bots, cx, cz, surf.surfaceY, surf.baseY, vehicleRadius, wrapSize)
-      if (col.count === 0) {
-        return { x: cx, y: surf.baseY, z: cz, heading: pad.heading, stacked: false }
-      }
-      if (allowStackAboveBots) {
-        botStackCandidates.push({ x: cx, z: cz, baseY: surf.baseY, surfaceY: surf.surfaceY, count: col.count, highestY: col.highestY })
-      }
+      return { x: pad.x - Math.sin(angle) * radius, z: pad.z - Math.cos(angle) * radius }
+    }))
+  const botStackCandidates: { x: number; z: number; baseY: number; surfaceY: number; count: number; highestY: number }[] = []
+  for (const { x: cx, z: cz } of around) {
+    const surf = probe(cx, cz)
+    if (!surf) continue
+    if (hasHumanInColumn(humans, cx, cz, humanRadius, wrapSize)) continue
+    const col = columnBots(bots, cx, cz, surf.surfaceY, surf.baseY, vehicleRadius, wrapSize)
+    if (col.count === 0) {
+      return { x: cx, y: surf.baseY, z: cz, heading: pad.heading, stacked: false }
+    }
+    if (allowStackAboveBots) {
+      botStackCandidates.push({ x: cx, z: cz, baseY: surf.baseY, surfaceY: surf.surfaceY, count: col.count, highestY: col.highestY })
     }
   }
 
@@ -286,27 +276,103 @@ export function sierraEntryHeading(data: HeightSampler['data'], x: number, z: nu
   return Math.atan2(-dx, -dz)
 }
 
-/** The arrival pad and the arriving vehicle must agree on both centre and orientation. */
-export function materializationPointOf(sampler: HeightSampler): SpawnSpot {
+/** Where a world is entered beside its base, when it has one that can be driven away from. */
+const baseApproach = ({ data }: HeightSampler) => {
+  const approach = alpineAscentActive(data) ? undefined : data.spaceBases?.[0]?.featured
+  return approach?.joined ? approach : undefined
+}
+
+/** The ground a player first sees round them: the base's landing where they arrive there, else the old pad. */
+export const arrivalGroundOf = (sampler: HeightSampler): { readonly x: number; readonly z: number } =>
+  baseApproach(sampler) ?? sampler.data.layout.spawns[0] ?? { x: 0, z: 0 }
+
+const standing = new WeakMap<HeightSampler['data'], readonly Standing[]>()
+
+/** Everything solid of the base a world is entered beside, in the world. */
+export function baseParts({ data }: HeightSampler): readonly Standing[] {
+  let parts = standing.get(data)
+  if (!parts) {
+    const { x, y, z, yaw, plan } = data.spaceBases![0], c = Math.cos(yaw), s = Math.sin(yaw)
+    standing.set(data, parts = plan ? standingParts(plan, (u, v) => [x + u * c + v * s, z - u * s + v * c], y) : [])
+  }
+  return parts
+}
+
+/**
+ * Which way an arrival beside a base faces. The owner, 24 December 2026, asked whether it may face the base (#1119):
+ * "Face open country". So the base stands to one side or behind, and the view is chosen as on any other pad (#1104).
+ * Where no such view exists, or the welcome step is off, it faces the ramp, whose lane the landing keeps clear.
+ */
+function baseHeading(sampler: HeightSampler, { x, z, heading }: { x: number; z: number; heading: number }): number {
+  if (!arrivalWelcome.value) return heading
+  const view = arrivalView(sampler, x, z, designedHeading(sampler.data, x, z).heading, baseParts(sampler))
+  return view.hemmed ? heading : view.heading
+}
+
+type Places = readonly { readonly x: number; readonly z: number }[]
+const ordered = new WeakMap<HeightSampler['data'], { heading: number; places: Places }>()
+
+/**
+ * The clear places round the arrival in a world entered beside its base, the arrival itself first. The first who join
+ * get those with as open a view as the arrival, out of the arrival's own: on public Ice the second faced a column
+ * (#1119). A pad has open ground all round.
+ */
+export function arrivalPlacesOf(sampler: HeightSampler): Places | undefined {
+  const approach = baseApproach(sampler)
+  if (!approach) return undefined
+  const heading = baseHeading(sampler, approach), known = ordered.get(sampler.data)
+  if (known?.heading === heading) return known.places
+  const dx = Math.sin(heading), dz = Math.cos(heading), y = sampler.heightAt(approach.x, approach.z), parts = baseParts(sampler)
+  const [first, ...rest] = approach.spots
+  const inView = (from: { x: number; z: number }, { x, z }: { x: number; z: number }, spare = 0) => {
+    const u = x - from.x, v = z - from.z, ahead = -(u * dx + v * dz)
+    return ahead > 0 && Math.abs(u * dz - v * dx) < ahead * VIEW_SPREAD + spare
+  }
+  // A metre to spare close by: a deck is built up to 0.4 m outside the points that stand for its rim here.
+  const cost = rest.map(({ x, z }) => (inTheWay(parts, { x, y, z }, dx, dz, 1) ? 4 : 0)
+    + (parts.some(p => inView({ x, z }, p)) ? 2 : 0) + (inView(first, { x, z }, 2) ? 1 : 0))
+  const places = [first, ...rest.map((_, i) => i).sort((i, j) => cost[i] - cost[j] || i - j).map(i => rest[i])]
+  ordered.set(sampler.data, { heading, places })
+  return places
+}
+
+/** Which of the world's own rules gave a pad its designed bearing. A 'route' pad sits on a built lane. */
+export type ArrivalRule = 'route' | 'base' | 'basin' | 'lake' | 'mountain'
+
+/** The designed bearing at (x, z) on a world without a lane: its basin's lake, its primary lake, else its central mountain. */
+function designedHeading(data: HeightSampler['data'], x: number, z: number): { heading: number; rule: ArrivalRule } {
+  if (usesGlacialBasinPasses(data)) return { heading: sierraEntryHeading(data, x, z), rule: 'basin' }
+  const lake = primaryLakeHeading(data, x, z)
+  if (lake !== null) return { heading: lake, rule: 'lake' }
+  const v = data.layout.volcano
+  // Heading 0 faces -Z; rotating by h about +Y faces (-sin h, -cos h).
+  return { heading: Math.atan2(-wrapDelta(x, v.x, data.size), -wrapDelta(z, v.z, data.size)), rule: 'mountain' }
+}
+
+/**
+ * Where the world's designated arrival is and the bearing the world designed for it, before the
+ * welcome step (#1104, arrivalView.ts) looks at what stands in the way.
+ */
+export function designedArrival(sampler: HeightSampler): { x: number; z: number; heading: number; rule: ArrivalRule } {
   if (sampler.data.alpineAscent && alpineAscentActive(sampler.data)) {
     const start = sampleAlpineAscentRoute(sampler.data, 0)
-    if (start) {
-      const { x, z, heading } = start
-      return { x, y: sampler.heightAt(x, z) + SPAWN_CLEARANCE, z, heading }
-    }
+    if (start) return { x: start.x, z: start.z, heading: start.heading, rule: 'route' }
   }
-  const approach = sampler.data.spaceBases?.[0]?.featured
-  if (approach) {
-    const { x, z, heading } = approach
-    return { x, y: sampler.heightAt(x, z) + SPAWN_CLEARANCE, z, heading }
-  }
-  const L = sampler.data.layout
-  const pad = L.spawns[0]
-  const v = L.volcano
-  const size = sampler.data.size
-  const heading = usesGlacialBasinPasses(sampler.data) ? sierraEntryHeading(sampler.data, pad.x, pad.z)
-    : primaryLakeHeading(sampler.data, pad.x, pad.z) ?? Math.atan2(-wrapDelta(pad.x, v.x, size), -wrapDelta(pad.z, v.z, size))
-  return { x: pad.x, y: sampler.heightAt(pad.x, pad.z) + SPAWN_CLEARANCE, z: pad.z, heading }
+  const approach = baseApproach(sampler)
+  if (approach) return { x: approach.x, z: approach.z, heading: approach.heading, rule: 'base' }
+  const pad = sampler.data.layout.spawns[0]
+  return { x: pad.x, z: pad.z, ...designedHeading(sampler.data, pad.x, pad.z) }
+}
+
+/**
+ * The arrival pad and the arriving vehicle must agree on both centre and orientation. An ascent
+ * keeps its route's bearing; every other arrival faces the open view (#1104, #1119).
+ */
+export function materializationPointOf(sampler: HeightSampler): SpawnSpot {
+  const { x, z, heading: designed, rule } = designedArrival(sampler)
+  const heading = rule === 'route' ? designed : rule === 'base' ? baseHeading(sampler, { x, z, heading: designed })
+    : welcomeHeading(sampler, x, z, designed)
+  return { x, y: sampler.heightAt(x, z) + SPAWN_CLEARANCE, z, heading }
 }
 
 /**
@@ -320,17 +386,25 @@ function primaryLakeHeading(data: HeightSampler['data'], x: number, z: number): 
   return Math.atan2(-wrapDelta(x, lake.x, size), -wrapDelta(z, lake.z, size))
 }
 
+/**
+ * Where vehicle `index` stands when the arrival itself is taken: a crowded arrival, a stuck bot's way back, the hill
+ * of a world without a volcano. A world entered at its base has these places there too. They used to stay at the old
+ * pad, a kilometre from everyone else (#1119).
+ */
 export function spawnPointAt(sampler: HeightSampler, index: number): SpawnSpot {
   const i = Number.isFinite(index) ? Math.max(0, Math.floor(index)) : 0
-  const L = sampler.data.layout
-  const pad = L.spawns[0]
+  const places = arrivalPlacesOf(sampler)
+  if (places) {
+    const { x, z } = places[i % places.length]
+    return { x, y: sampler.heightAt(x, z) + SPAWN_CLEARANCE, z, heading: materializationPointOf(sampler).heading }
+  }
+  const pad = sampler.data.layout.spawns[0]
   const slot = arrivalSlots[i % arrivalSlots.length]
   const x = pad.x + slot.x
   const z = pad.z + slot.z
-  const v = L.volcano
-  const size = sampler.data.size
-  // Heading 0 faces -Z; rotating by h about +Y faces (-sin h, -cos h).
-  const heading = usesGlacialBasinPasses(sampler.data) ? sierraEntryHeading(sampler.data, x, z)
-    : primaryLakeHeading(sampler.data, x, z) ?? Math.atan2(-wrapDelta(x, v.x, size), -wrapDelta(z, v.z, size))
+  // Every slot follows its pad: where the pad keeps its designed bearing each slot keeps its own, as before.
+  const centre = designedHeading(sampler.data, pad.x, pad.z).heading
+  const welcome = welcomeHeading(sampler, pad.x, pad.z, centre)
+  const heading = welcome === centre ? designedHeading(sampler.data, x, z).heading : welcome
   return { x, y: sampler.heightAt(x, z) + SPAWN_CLEARANCE, z, heading }
 }

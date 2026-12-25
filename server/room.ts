@@ -96,7 +96,7 @@ import { bigRedAllowed, bigRedCooldown, bigRedSpeed, bigRedWaterSpeed } from '..
 import { thunderFlareHeight, thunderFuseArm, thunderLife as thunderLifeParam } from '../src/gear/thunderParams'
 import { burstPointPlausible, detonationEffect, fuseArmed, mayReport, thunderLife } from '../src/gear/thunderRules'
 import { pesterAllowed, pesterCooldown, pesterLife, pesterMax, pesterRange } from '../src/gear/pester/params'
-import { portalAllowed } from '../src/gear/portal/params'
+import { portalAllowed, portalRange, portalReach } from '../src/gear/portal/params'
 import { yoinkAllowed, yoinkCooldown, yoinkFling, yoinkHoldDistance, yoinkHoldTime, yoinkPunt, yoinkPuntRange, yoinkRange } from '../src/gear/yoink/params'
 import {
   KNOCK_WINDOW, WIN_PAUSE, raceAuto, gameMode, kothKnockBonus, kothRespawnDelay, kothTargetScore, tagCooldown, tagRamReach,
@@ -252,6 +252,8 @@ interface Player {
   cordOn: boolean
   /** The vehicle that cord is tied to, or null for a ground anchor, so it can be let go when that vehicle goes. */
   cordTo: number | null
+  /** Room clock ms since when the owner of a cord on someone else has been paused or quiet; see CORD_AWAY_MS. */
+  cordAwaySince?: number
   /** Server ms of this player's last accepted rename (profile `name`); see RENAME_INTERVAL_MS. */
   renamedAt?: number
   /** The vehicle this player is carrying with Yoink, and since when (server ms). */
@@ -357,6 +359,13 @@ const BOT_EXPIRY_MS = 5000
  */
 const HOST_AWAY_MS = 3000
 /**
+ * A cord tied to someone else's vehicle is let go once its owner has been paused or quiet for
+ * this long. Everything that ends a cord otherwise (its time limit, its stretch snap, the button)
+ * runs on the owner's own screen, which a pause or a hidden page stops (#986). Long enough that
+ * a stall or a tap of pause does not cost them their catch.
+ */
+const CORD_AWAY_MS = 3000
+/**
  * The same for a host stopped by its own pause (FLAG_USER_PAUSE): long enough to take a
  * screenshot or answer the door without losing the room's lock, settings and mode. Its bots
  * stand still meanwhile. Infinity would keep host through any user pause.
@@ -399,6 +408,10 @@ function leewaySpeed(v: readonly number[]): number {
 
 /** The most of a sender's own reported speed that counts toward its fling limit, m/s. */
 const YOINK_OWN_SPEED = 60
+/** Metres from a vehicle's centre to its muzzle, plus how far a portal stands off the spot aimed at, with room to spare. */
+const PORTAL_PLACE_SLACK_M = 15
+/** Seconds of the owner's own travel allowed on top of their last state's age: over twice the slowest send interval. */
+const PORTAL_PLACE_SLACK_S = 0.5
 /** At most one relayed push per rammer and rammed player in this time. */
 const SHOVE_REPEAT_MS = 500
 /** How long a player's top speed is remembered for bounding its push. */
@@ -551,7 +564,7 @@ export class Room {
     this.onBanishes = opts.onBanishes
     this.analytics = opts.analytics
     this.trackTask = opts.track
-    this.voice = new RoomVoice(opts.voice ?? null, () => this.paramBool(voiceOn.def), this.now, this.tag, opts.track)
+    this.voice = new RoomVoice(opts.voice ?? null, () => this.paramBool(voiceOn.def), this.now, this.tag, opts.track, msg => this.broadcast(msg))
     this.reportSender = opts.reportPlayer ?? null
     this.reportRoomBucket = new ChatBucket(REPORT_ROOM_BURST, REPORT_ROOM_REFILL_S, this.now())
     this.maxPlayers = opts.maxPlayers ?? MAX_ROOM_PLAYERS
@@ -574,6 +587,7 @@ export class Room {
     // rather than leave them to each client's copy of the setting.
     if (!this.paramBool(bungeeAllowed.def)) for (const p of [...this.players.values(), ...this.bots.values()]) this.dropCord(p)
     if (!this.paramBool(portalAllowed.def)) this.clearAllPortals(true)
+    this.tickCords(this.now())
     this.tickYoink(this.now())
     this.tickHeld(this.now())
     this.tickHorns(this.now())
@@ -749,6 +763,26 @@ export class Room {
       this.voice.leave(player)
       return
     }
+    // Nor asking to join voice, which is always answered and has a limit of its own (server/voice.ts join).
+    if (msg.type === 'voice-join') {
+      this.voice.join(peer, player, msg.listen)
+      return
+    }
+    // Nor the two descriptions that finish what a join began: one lost to a busy moment would leave
+    // the player unheard until voice gives up. Voice refuses any it did not ask for.
+    if (msg.type === 'voice-publish') {
+      this.voice.publish(player, msg.gen, msg.sdp, msg.mid)
+      return
+    }
+    if (msg.type === 'voice-answer') {
+      this.voice.answer(player, msg.gen, msg.sdp)
+      return
+    }
+    // Nor saying that a microphone closed (server/voice.ts setMic gathers what it sends on).
+    if (msg.type === 'voice-mic') {
+      this.voice.setMic(player, msg.open)
+      return
+    }
     if (!this.budget(player, 'json')) return
     switch (msg.type) {
       case 'ping':
@@ -877,15 +911,6 @@ export class Room {
         break
       case 'tune':
         this.onTune(player, msg.e)
-        break
-      case 'voice-join':
-        this.voice.join(peer, player, msg.listen)
-        break
-      case 'voice-publish':
-        this.voice.publish(player, msg.gen, msg.sdp, msg.mid)
-        break
-      case 'voice-answer':
-        this.voice.answer(player, msg.gen, msg.sdp)
         break
       case 'voice-ice':
         this.voice.refreshIce(player, msg.gen)
@@ -1524,6 +1549,8 @@ export class Room {
       player.automated = (msg as { auto?: unknown }).auto === 1
       this.pending.delete(peer)
       this.voice.leave(player)
+      // A new page load numbers its shots from 1 again; the same page's reconnect counts on.
+      if (!page || player.page !== page) this.forgetShots(player)
       this.rekey(key, peer, player)
       // The replaced connection, if it was still open, is closed. Its close arrives with a
       // peer that no longer has a place, so it does nothing: no hold, no leave, no new host.
@@ -1716,6 +1743,7 @@ export class Room {
       if (sendRace) this.sendTo(peer, { type: 'race', race: race ?? null })
       for (const e of savedPortals) this.sendTo(peer, { type: 'portal', from: e.from, portal: { slot: e.slot, p: e.p, n: e.n, up: e.up } })
     }
+    this.voice.welcome(peer)
     // Show the newcomer where everyone already is, even players and bots standing still.
     for (const other of this.players.values()) {
       if (other !== player && other.lastState) peer.send(encodeStored(other))
@@ -2238,6 +2266,20 @@ export class Room {
   }
 
   /**
+   * A reloaded page is the same player with a new shot counter (src/gear/Lasers.ts). Ids kept
+   * from the page before would have its first shots refused as repeats, unseen by anyone else
+   * (#983). The bots a host simulates draw from the same counter, so theirs go too.
+   */
+  private forgetShots(player: Player): void {
+    for (const p of player.info.id === this.host ? [player, ...this.bots.values()] : [player]) {
+      p.shots.clear()
+      p.reds.clear()
+      p.pesters.clear()
+      p.pesterTargets.clear()
+    }
+  }
+
+  /**
    * A player's Bungee cord (Gear lane). Checked and relayed; the room keeps no cord state,
    * since owners resend every two seconds while attached. A hook must leave from near the
    * sender, an anchor must be within the cord's reach, and a cord can tie only to a vehicle
@@ -2378,6 +2420,19 @@ export class Room {
     for (const p of this.players.values()) this.clearPortals(p, announce)
   }
 
+  /**
+   * Could the owner's own tool have placed a portal at `p`? Its reach is the room's setting, measured
+   * round the wrap from their last state, plus what they can have travelled since it. A player the
+   * room has not seen anywhere yet reaches nothing.
+   */
+  private portalInReach(owner: Player, p: readonly number[], now: number): boolean {
+    const st = owner.lastState
+    if (!st) return false
+    const since = Math.min(RESPONDING_MS, Math.max(0, now - owner.lastStateAt)) / 1000
+    const travelled = leewaySpeed(st.v) * (since + PORTAL_PLACE_SLACK_S)
+    return this.dist(p, st.p) <= portalReach(this.paramNumber(portalRange.def)) + PORTAL_PLACE_SLACK_M + travelled
+  }
+
   /** Validate and relay a player's Portal Gun update (#37); strictly 1 A/B pair per connected player. */
   private onPortal(peer: Peer, player: Player, raw: PortalWire): void {
     if (!raw || typeof raw !== 'object' || player.heldUntil) return
@@ -2387,8 +2442,6 @@ export class Room {
     }
     if (!this.paramBool(portalAllowed.def)) return
     if (raw.slot !== 0 && raw.slot !== 1) return
-    const now = this.now()
-    if (now - player.lastPortalAt < 150) return
     const isVec = (v: unknown): v is [number, number, number] =>
       Array.isArray(v) && v.length === 3 && Number.isFinite(v[0]) && Number.isFinite(v[1]) && Number.isFinite(v[2])
     if (!isVec(raw.p) || !isVec(raw.n) || !isVec(raw.up)) return
@@ -2401,6 +2454,13 @@ export class Room {
     // Reject degenerate collinear frames where cross(up, n) collapses to zero on receivers.
     if (Math.abs(n[0] * up[0] + n[1] * up[1] + n[2] * up[2]) > 0.99) return
     const p: [number, number, number] = [raw.p[0], raw.p[1], raw.p[2]]
+    const now = this.now()
+    if (now - player.lastPortalAt < 150 || !this.portalInReach(player, p, now)) {
+      // The owner's client opened it as it was placed. Tell it, or it stays open for them alone.
+      const held = player.portals[raw.slot]
+      this.sendTo(peer, { type: 'portal-refused', slot: raw.slot, p, held: held && { p: held.p, n: held.n, up: held.up } })
+      return
+    }
     const entry: PortalEntryWire = { from: player.info.id, slot: raw.slot, p, n, up }
     player.portals[raw.slot] = entry
     player.lastPortalAt = now
@@ -2412,6 +2472,20 @@ export class Room {
     if (!carry) return
     holder.carry = null
     this.broadcast({ type: 'yoink', from: holder.info.id, y: { s: 'drop', to: carry.to } }, except)
+  }
+
+  /**
+   * Let go of vehicles held by the cord of someone who is not there (CORD_AWAY_MS). A cord to the
+   * ground holds only its owner and stays, as does a host's on its own bot, which stops with it.
+   * Bots' own cords are ended in tick().
+   */
+  private tickCords(now: number): void {
+    for (const owner of this.players.values()) {
+      const st = owner.lastState
+      const holds = owner.cordOn && owner.cordTo !== null && !(isBotId(owner.cordTo) && owner.info.id === this.host)
+      if (!holds || (st && !st.paused && now - owner.lastStateAt <= RESPONDING_MS)) owner.cordAwaySince = undefined
+      else if (now - (owner.cordAwaySince ??= now) >= CORD_AWAY_MS) this.dropCord(owner)
+    }
   }
 
   /** Carries that have run their time, lost their holder or stretched out of reach are ended. */

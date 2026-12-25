@@ -155,15 +155,17 @@ export function riverOtter(ctx: Coat, root: THREE.Group, scale = 1): (t: number,
 
   return (t, look) => {
     const swim = 1 - look.rest
-    const freq = 3.2 + 1.8 * look.pace
-    const wave = Math.sin(t * freq) * swim
-    const wave2 = Math.sin(t * freq - 1.15) * swim
+    // Each beat is steady, and only how far it swings changes. A clock times a changing speed leaps whole strokes in a
+    // frame: the tail flew from side to side whenever the otter turned over to float.
+    const beat = t * 5
+    const wave = Math.sin(beat) * swim
+    const wave2 = Math.sin(beat - 1.15) * swim
 
     // Sinuous dorsoventral + lateral body undulation (classic river otter propulsion).
     hips.rotation.z = 0.24 * wave * (0.4 + 0.6 * look.pace)
-    hips.rotation.y = 0.14 * Math.cos(t * freq * 0.5) * swim
+    hips.rotation.y = 0.14 * Math.cos(beat * 0.5) * swim
     tailPivot.rotation.z = 0.36 * wave2 * (0.4 + 0.6 * look.pace)
-    tailPivot.rotation.y = 0.20 * Math.sin(t * freq * 0.5 - 0.8) * swim
+    tailPivot.rotation.y = 0.20 * Math.sin(beat * 0.5 - 0.8) * swim
 
     // Playful head tilt during back-floating or curious underwater visits.
     headPivot.rotation.z = 0.26 * look.rest - 0.10 * wave + 0.12 * look.curiosity
@@ -177,7 +179,8 @@ export function riverOtter(ctx: Coat, root: THREE.Group, scale = 1): (t: number,
       p.rotation.x = s * (-0.18 * swim + 0.92 * look.rest)
     }
     for (const { p, s } of hindPaws) {
-      const kick = Math.sin(t * freq + (s > 0 ? 0 : Math.PI * 0.65)) * (0.42 * swim + 0.22 * look.rest)
+      const side = s > 0 ? 0 : Math.PI * 0.65
+      const kick = Math.sin(beat + side) * 0.42 * swim + Math.sin(t * 3.4 + side) * 0.22 * look.rest
       p.rotation.z = -0.55 * swim + kick
       p.rotation.x = s * 0.16
     }
