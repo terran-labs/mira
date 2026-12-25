@@ -12,7 +12,7 @@ function walker(one: Resident) {
   const { species, scale } = one.member.spec
   return {
     one, radius: species.radius * scale,
-    legs: one.member.legs, pace: walkSpeed(one),
+    time: NaN, legs: one.member.legs, pace: walkSpeed(one),
     x: 0, z: 0, oldX: 0, oldZ: 0, hx: 1, hz: 0, rawX: 0, rawZ: 0, vx: 0, vz: 0,
     steerX: 0, steerZ: 0,
     prints: one.pose.feet.map(() => ({ x: 0, z: 0, swing: false })),
@@ -24,8 +24,8 @@ type Disc = Pick<Walker, 'x' | 'z' | 'oldX' | 'oldZ' | 'radius'>
 /** Predict the nearest pass on the two intended tracks. The family uses a
  * single unwrapped map. Choose opposite sides of the relative track, splitting
  * the extra distance in proportion to speed so a sitter keeps both feet down. */
-function steer(a: Walker, b: Walker) {
-  const x = a.rawX - b.rawX, z = a.rawZ - b.rawZ
+function steer(a: Walker, b: Walker, dt: number) {
+  const x = a.rawX - b.rawX - b.vx * dt, z = a.rawZ - b.rawZ - b.vz * dt
   const vx = a.vx - b.vx, vz = a.vz - b.vz
   const speed = Math.hypot(vx, vz)
   if (speed < .01) return
@@ -41,8 +41,6 @@ function steer(a: Walker, b: Walker) {
   const share = pace / (pace + Math.hypot(b.vx, b.vz))
   a.steerX -= vz * shift * share
   a.steerZ += vx * shift * share
-  b.steerX += vz * shift * (1 - share)
-  b.steerZ -= vx * shift * (1 - share)
 }
 
 /** Keep a planted print fixed. Blend the detour into each airborne foot
@@ -75,89 +73,79 @@ function plant(w: Walker, dt: number) {
   settlePose(member, ground, pose)
 }
 
-/** Solve all ten intentions before animation, singing or shields see any of
- * them. During a step, keep the discs on their original sides of the common
- * tangent. Even between frames they cannot exchange places through each other. */
+/** Keep both centres on their own sides of the previous separating plane.
+ * A walker sees positions already committed this tick and the previous
+ * positions of anyone still to move. Standing still therefore remains safe. */
+function move(w: Walker, others: Disc[], dt: number) {
+  const continuous = dt >= 0
+  const step = dt * Math.min(w.pace, Math.hypot(w.vx, w.vz) + .46)
+  let x = w.rawX + w.steerX, z = w.rawZ + w.steerZ
+  for (let pass = 0; pass < 8; pass++) {
+    if (continuous) {
+      const dx = x - w.x, dz = z - w.z, d = Math.hypot(dx, dz)
+      if (d > step) { x = w.x + dx * step / d; z = w.z + dz * step / d }
+    }
+    let clear = true
+    for (const b of others) {
+      const reach = w.radius + b.radius
+      const dx = x - b.x, dz = z - b.z
+      if (dx * dx + dz * dz > (reach + .6) ** 2) continue
+      const nx = continuous ? w.oldX - b.oldX : dx
+      const nz = continuous ? w.oldZ - b.oldZ : dz
+      const d = Math.hypot(nx, nz)
+      const ux = d ? nx / d : 1, uz = d ? nz / d : 0
+      const depth = reach - (ux * dx + uz * dz)
+      if (depth <= 0) continue
+      clear = false
+      x += ux * (depth + .00001); z += uz * (depth + .00001)
+    }
+    if (clear) { w.x = x; w.z = z; return }
+  }
+  if (continuous) return
+  // Joining between two sitters has no previous safe position. Search out
+  // from the intended centre until the whole body fits.
+  for (let k = 1; ; k++) {
+    const r = .1 * Math.sqrt(k)
+    w.x = w.rawX + r * Math.cos(k * 2.4)
+    w.z = w.rawZ + r * Math.sin(k * 2.4)
+    if (others.every(b => Math.hypot(w.x - b.x, w.z - b.z) > w.radius + b.radius)) return
+  }
+}
+
 export function yetiCrowd(family: readonly Resident[]) {
   const walkers = family.map(walker)
   const carrier = walkers.find(w => YETI_FAMILY[w.one.index].carries)
   const baby = { x: 0, z: 0, oldX: 0, oldZ: 0, radius: YETI_RIDER.scale * YETI_RIDER.species.radius }
-  const order = walkers.slice()
-  const discs: Disc[] = []
-  let last = NaN
-  return (shown: number) => {
-    const dt = shown - last, continuous = dt >= 0 && dt < .6
-    last = shown
-    for (const w of walkers) {
-      const p = w.one.pose
-      if (w.legs !== w.one.member.legs) { w.legs = w.one.member.legs; w.pace = walkSpeed(w.one) }
-      w.oldX = w.x; w.oldZ = w.z
-      w.vx = continuous && dt ? (p.x - w.rawX) / dt : 0
-      w.vz = continuous && dt ? (p.z - w.rawZ) / dt : 0
-      w.rawX = p.x; w.rawZ = p.z
-      w.steerX = w.steerZ = 0
+  const others: Disc[] = []
+  let frame = NaN, previous = NaN
+  return (one: Resident, shown: number) => {
+    if (shown !== frame) {
+      previous = shown > frame && shown - frame < .6 ? frame : NaN
+      frame = shown
+      for (const w of walkers) { w.oldX = w.x; w.oldZ = w.z }
     }
-    for (let i = 1; i < walkers.length; i++) for (let j = 0; j < i; j++) steer(walkers[i], walkers[j])
-
-    // A child on the snow stands at the carrier's right hand (ride).
-    // Reserve its landing spot throughout the transfer.
-    discs.length = 0
-    if (carrier && !carrier.one.free) {
-      const p = carrier.one.pose, scale = carrier.one.member.spec.scale
-      baby.x = p.x + (.57 * p.hx - .95 * p.hz) * scale
-      baby.z = p.z + (.57 * p.hz + .95 * p.hx) * scale
+    const w = walkers[one.index], p = one.pose
+    const dt = w.time === previous || w.time === shown ? shown - w.time : -1
+    if (w.legs !== one.member.legs) { w.legs = one.member.legs; w.pace = walkSpeed(one) }
+    w.vx = dt > 0 ? (p.x - w.rawX) / dt : 0
+    w.vz = dt > 0 ? (p.z - w.rawZ) / dt : 0
+    w.time = shown; w.rawX = p.x; w.rawZ = p.z
+    w.steerX = w.steerZ = 0
+    others.length = 0
+    for (const b of walkers) {
+      if (b === w || (b.time !== shown && b.time !== previous)) continue
+      if (dt > 0) steer(w, b, shown - b.time)
+      others.push(b)
+    }
+    // The baby is independent once the carrier sets it on the snow.
+    if (carrier && !carrier.one.free && carrier !== w) {
+      const scale = carrier.one.member.spec.scale
+      baby.x = carrier.x + (.57 * carrier.hx - .95 * carrier.hz) * scale
+      baby.z = carrier.z + (.57 * carrier.hz + .95 * carrier.hx) * scale
       baby.oldX = baby.x; baby.oldZ = baby.z
-      discs.push(baby)
+      others.push(baby)
     }
-    order.sort((a, b) => Number(a.one.pose.moving) - Number(b.one.pose.moving) ||
-      Number(!!a.one.trip) - Number(!!b.one.trip) || a.one.index - b.one.index)
-    const first = discs.length
-    discs.push(...order)
-    for (let i = 0; i < order.length; i++) {
-      const w = order[i]
-      const speed = Math.hypot(w.vx, w.vz)
-      const step = dt * Math.min(w.pace, speed + .46)
-      let x = w.rawX + w.steerX, z = w.rawZ + w.steerZ
-      // Earlier walkers have committed. Later ones still own their previous
-      // position, so every walker can always yield by staying put.
-      const count = continuous ? discs.length : first + i
-      for (let pass = 0; ; pass++) {
-        if (continuous) {
-          const dx = x - w.x, dz = z - w.z, d = Math.hypot(dx, dz)
-          if (d > step) { x = w.x + dx * step / d; z = w.z + dz * step / d }
-        }
-        let clear = true
-        for (let j = 0; j < count; j++) {
-          const b = discs[j]
-          if (b === w) continue
-          const reach = w.radius + b.radius
-          const dx = x - b.x, dz = z - b.z
-          if (dx * dx + dz * dz > (reach + .6) ** 2) continue
-          const nx = continuous ? w.oldX - b.oldX : dx
-          const nz = continuous ? w.oldZ - b.oldZ : dz
-          const d = Math.hypot(nx, nz)
-          const ux = d ? nx / d : 1, uz = d ? nz / d : 0
-          const depth = reach - (ux * dx + uz * dz)
-          if (depth <= 0) continue
-          clear = false
-          x += ux * (depth + .00001); z += uz * (depth + .00001)
-        }
-        if (clear) break
-        if (pass === 7) {
-          if (continuous) { x = w.x; z = w.z; break }
-          // At a clock seek there is no previous position. Find the first
-          // clear spot near the desired centre if wedged between two sitters.
-          for (let k = 1; ; k++) {
-            const r = .1 * Math.sqrt(k)
-            x = w.rawX + r * Math.cos(k * 2.4)
-            z = w.rawZ + r * Math.sin(k * 2.4)
-            if (discs.slice(0, count).every(b => Math.hypot(x - b.x, z - b.z) > w.radius + b.radius)) break
-          }
-          break
-        }
-      }
-      w.x = x; w.z = z
-      plant(w, continuous ? dt : -1)
-    }
+    move(w, others, dt)
+    plant(w, dt)
   }
 }

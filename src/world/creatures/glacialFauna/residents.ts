@@ -166,8 +166,6 @@ export class Residents {
   private readonly calm = new Map<number, Calm>()
   private readonly passage?: ReturnType<typeof campPassage>
   private readonly separate: ReturnType<typeof yetiCrowd>
-  private frame = NaN
-  private sampled = 0
   private readonly standing = { x: 0, z: 0, hx: 1, hz: 0 }
 
   constructor(readonly plans: ResidentPlans, sampler: HeightSampler, private readonly wrapSize = 0) {
@@ -222,15 +220,7 @@ export class Residents {
    */
   advance(one: Resident, shown: number, now: number, people: readonly WorldPerson[], vehicles: readonly WorldPerson[], frozen = false): void {
     this.sample(one, shown, now, people, vehicles, frozen)
-    if (one.kind !== 'yeti') return
-    // The renderer samples the entire family before driving any rig. A tool
-    // inspecting just one resident must not book trips for the other nine.
-    if (this.frame !== shown) { this.frame = shown; this.sampled = 0 }
-    this.sampled |= 1 << one.index
-    if (this.sampled === (1 << this.yeti.length) - 1) {
-      this.separate(shown)
-      this.sampled = 0
-    }
+    if (one.kind === 'yeti') this.separate(one, shown)
   }
 
   private sample(one: Resident, shown: number, now: number, people: readonly WorldPerson[], vehicles: readonly WorldPerson[], frozen: boolean) {
