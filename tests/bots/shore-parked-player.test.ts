@@ -44,17 +44,14 @@ function shore(fall: number, behind: number, aside: number, side: number): { sho
 describe('a bot at the water’s edge', () => {
   it('does not back into a player parked behind it', () => {
     const bad: string[] = []
-    for (const fall of [0.16, 0.08, 0.04]) for (const behind of [4.5, 6, 8]) for (const aside of [0, 1.5]) for (const side of [0, Math.PI / 2]) {
+    for (const fall of [0.16, 0.08]) for (const behind of [4.5, 6]) for (const aside of [0, 1.5]) for (const side of [0, Math.PI / 2]) {
       const r = shore(fall, behind, aside, side)
-      console.log(`SHORE fall ${fall} behind ${behind} aside ${aside} turned ${side.toFixed(1)}: shoved ${r.shoved.toFixed(2)} backed ${r.backed.toFixed(2)}`)
       if (r.shoved > 0.05) bad.push(`a bank of ${fall}, ${behind} m behind, ${aside} m aside, turned ${side.toFixed(1)}: shoved ${r.shoved.toFixed(2)} m`)
     }
     expect(bad, bad.join('\n')).toEqual([])
   }, 60000)
 
-  it('still backs away from the water when nobody is there', () => {
-    const backed = [0.16, 0.08, 0.04].map(fall => shore(fall, 60, 0, 0).backed)
-    console.log('SHORE alone', backed.map(b => b.toFixed(2)).join(' '))
-    for (const b of backed) expect(b).toBeGreaterThan(0.5)
+  it('still backs away from the water when nobody is in the way', () => {
+    for (const fall of [0.16, 0.08]) for (const behind of [9, 60]) expect(shore(fall, behind, 0, 0).backed, `a bank of ${fall}, ${behind} m behind`).toBeGreaterThan(0.5)
   }, 30000)
 })

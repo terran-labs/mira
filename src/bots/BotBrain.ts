@@ -800,7 +800,8 @@ export class BotBrain implements System {
       this.wildlifeObs.collect(here.x, here.y ?? this.vehicle.state.translation().y, here.z, 12, this.wildlifePad, this.terrain.wrapSize)
       wildlifeBehind = this.wildlifeObs.count > 0 && this.wildlifeObs.firstHit(-ux, -uz, 9) < Infinity
     }
-    if (backClear && !wildlifeBehind && !this.vehicleAlong(here, -ux, -uz, 9)) {
+    // The ground 3 m back is dry, so it never backs much farther than that before the mind drives on.
+    if (backClear && !wildlifeBehind && !this.vehicleAlong(here, -ux, -uz, 4)) {
       input.brakes = false
       input.y = -direction * p.topThrottle.value * 0.55
       // Reversing swings the nose away from the steered side, so invert awaySide when direction > 0.
