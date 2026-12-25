@@ -53,11 +53,8 @@ export async function mountScene(panel: HTMLElement, query: URLSearchParams, sig
     const built = await studio.build(source)
     if (signal.aborted) { built.dispose(); return }
     set = built
-    const { camera, scene, animate } = built
-    await renderer.compileAsync(scene, camera)
-    if (signal.aborted) return
+    const { camera, animate } = built
     landscape.prepend(canvas)
-    status.hidden = true
     const orbit = new OrbitControls(camera, canvas)
     orbit.target.set(...source.look)
     const away = camera.position.distanceTo(orbit.target)
@@ -87,7 +84,7 @@ export async function mountScene(panel: HTMLElement, query: URLSearchParams, sig
       orbit.update()
       if (source.ground) camera.position.y = Math.max(camera.position.y, source.ground(camera.position.x, camera.position.z) + .25)
       built.draw()
-      if (!shown) { shown = true; canvas.dataset.drawn = 'true'; manifestSpecimen(landscape) }
+      if (!shown) { shown = status.hidden = true; canvas.dataset.drawn = 'true'; manifestSpecimen(landscape) }
     })
   } catch (error) {
     if (signal.aborted) return

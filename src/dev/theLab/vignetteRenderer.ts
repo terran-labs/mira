@@ -58,8 +58,12 @@ export async function drawVignettes(frames: readonly VignetteFrame[], signal: Ab
       try {
         set = await studio.build(await loadVignette(id))
         if (signal.aborted) return
-        await renderer.compileAsync(set.scene, set.camera)
-        if (signal.aborted) return
+        // On WebGPU the shaders are built between the page's own frames. On WebGL three (r187) can wait for ever
+        // for a program that a model has already let go, so there the first drawing builds them.
+        if (!(renderer.backend as { isWebGLBackend?: boolean }).isWebGLBackend) {
+          await renderer.compileAsync(set.scene, set.camera)
+          if (signal.aborted) return
+        }
         // The first frame uploads the textures and shadows that the second one reads.
         set.draw()
         await nextFrame()
