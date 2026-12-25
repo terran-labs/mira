@@ -178,11 +178,19 @@ export class ResumeSession implements System {
   private snapshotInitialWorld(): void {
     const o = this.options
     // Keep non-default world choices applied before listeners saw the room or link.
-    if (!o.network || o.network.isHost) for (const { def, value } of params.all()) {
+    if (!o.network || o.network.isHost) this.recordWorld()
+  }
+  private recordWorld(): void {
+    for (const { def, value } of params.all()) {
       if (def.scope === 'world' && (value !== def.default || def.id in this.world)) {
         this.world[def.id] = value
       }
     }
+  }
+  /** The host seat is ours, or was when a closing page left the room: it leaves before the last save. */
+  private get hostSeat(): boolean {
+    const n = this.options.network
+    return !n || (n.lastKnownHost ?? n.isHost)
   }
   /**
    * Whoever holds the host seat saves the room's whole world, as it stands at each save.
@@ -191,9 +199,11 @@ export class ResumeSession implements System {
    * Saving that empty record with a host's authority made the next reload offer a default
    * world to the vacant room, which took it and replaced the room's world for everyone (#963).
    * A guest's edit in an unlocked room reaches the host as a remote change too; this keeps it.
+   * It asks for the seat as `wasHost` does, so no save claims a host's authority without the
+   * world: a hidden tab saves nothing while it waits, and its last save may be its first as host.
    */
   private takeHostWorld(): void {
-    if (!this.pendingWorldSnapshot) this.snapshotInitialWorld()
+    if (!this.pendingWorldSnapshot && this.hostSeat) this.recordWorld()
   }
   /** The covered entry and game loop share the same once-only restore. */
   restoreOnEntry(offline = false): boolean {
@@ -277,7 +287,7 @@ export class ResumeSession implements System {
     const saved: ResumeSnapshot = {
       version: 1, savedAt: Date.now(), room: this.currentRoom(), seed: worldSeed.value,
       entrySeed,
-      wasHost: !o.network || (o.network.lastKnownHost ?? o.network.isHost), world: this.world,
+      wasHost: this.hostSeat, world: this.world,
       kind: o.player.kind, colors: o.player.colors, p: state.p, q: state.q, v: state.v, w: state.w,
       wingsOpen: o.player.wingsOpen, special: o.game.input.state.special, zorbed: Boolean(o.player.zorbed),
       cameraMode: normalizeCameraMode(Number((this.cameraModeParam ?? params.get('camera.mode'))?.value ?? 0)), timeOfDay: currentHour(),

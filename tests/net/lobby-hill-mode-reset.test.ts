@@ -227,7 +227,7 @@ describe('Lobby HillMarker hiding and in-SPA room-switch mode reset', () => {
 // #1071: the departure cleared who was host before the saved spot was written, so a host's own settings
 // were refused on every reload. Both halves are the real ones, in the order the page runs them.
 describe('a page that closes or reloads', () => {
-  const closeAs = (host: number) => {
+  const closeAs = (host: number, inherits = false) => {
     const { net, sockets } = makeNetHarness('my-own-world')
     const writes: string[] = [], gravity = params.get('world.gravity')!
     const pose = { p: [1, 11, 2], q: [0, 0, 0, 1], v: [0, 0, 0], w: [0, 0, 0] }
@@ -253,7 +253,16 @@ describe('a page that closes or reloads', () => {
         }),
       })
       session.update(0.1)
-      params.set(gravity.def.id, 3, 'local')
+      params.set(gravity.def.id, 3, inherits ? 'remote' : 'local')
+      if (inherits) sockets[0].onmessage?.({
+        data: JSON.stringify({
+          type: 'game', event: 'host', actor: 1, target: 2,
+          game: {
+            it: 0, scores: {}, host: 1, locked: false, mode: MODE_EXPLORE,
+            koth: { zone: null, holder: 0, contested: false, winner: 0, resetAt: 0, out: {} },
+          },
+        }),
+      })
       window.dispatchEvent(new Event('pagehide'))
       const raw = writes.at(-1)!
       params.set(gravity.def.id, gravity.def.default, 'remote')
@@ -270,6 +279,15 @@ describe('a page that closes or reloads', () => {
     const { saved, back, gravity } = closeAs(1)
     expect(saved?.wasHost).toBe(true)
     expect(back).not.toBeNull()
+    expect(gravity).toBe(3)
+  })
+
+  // Bug caught (#963 with #1071): the seat passes to a tab in the background, which saves nothing until it
+  // closes. By then it has left the room, and it saved an empty world with a host's authority.
+  it('brings back the room\'s world to a guest who was made host just before closing', () => {
+    const { saved, gravity } = closeAs(2, true)
+    expect(saved?.wasHost).toBe(true)
+    expect(saved?.world['world.gravity']).toBe(3)
     expect(gravity).toBe(3)
   })
 
