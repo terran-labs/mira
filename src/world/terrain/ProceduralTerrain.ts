@@ -32,6 +32,8 @@ import { geographyOf, type GeographyPlace } from '../guide/geography'
 import type { FloraPick, SpawnPoint, Terrain, TerrainLandmark, TerrainRenderQuality, TerrainRoadPath, TerrainStaticObstacle, TerrainSummit, TerrainVent } from '../Terrain'
 import { LANDMARK_DEFAULT_COLORS } from '../../../shared/mapParams'
 import { DESERT_SANCTUARY_IDS } from '../architecture/grammar'
+import { LampCaves, type LampCave } from './caves/lampCave'
+import { LampIces, type LampIce } from './lampIce'
 import { createTerrainColliders, recenterTerrainColliders, terrainColliderSteps } from './collider'
 import { adoptRealHoleState, applyRealHoleOpenings, realHoleState, realHoleTrial, supportBelowAt } from './caves/realHoles'
 import { createSeaIceCollider, raiseSeaIceCollider, seaFrozen, seaLeadRevision, setSeaLeads, updateSeaLeadSlots } from './seaIce'
@@ -1798,6 +1800,18 @@ export class ProceduralTerrain implements Terrain {
   supportBelow(x: number, y: number, z: number): number {
     return supportBelowAt(this.data, x, y, z, this.heightAt(x, z)).y
   }
+
+  /** See Terrain.lampCave. */
+  lampCave(x: number, y: number, z: number, dirX: number, dirZ: number, reach: number): LampCave | null {
+    return this.lampCaves.find(x, y, z, dirX, dirZ, reach)
+  }
+  private readonly lampCaves = new LampCaves(this)
+
+  /** See Terrain.lampIce. */
+  lampIce(x: number, y: number, z: number, reach: number): LampIce | null {
+    return this.lampIces.find(x, y, z, reach)
+  }
+  private readonly lampIces = new LampIces(this)
 
   /** See Terrain.viewHeightAt: over a cavern, a lens above the hill's surface stays above it. */
   viewHeightAt(x: number, z: number, y: number): number {
