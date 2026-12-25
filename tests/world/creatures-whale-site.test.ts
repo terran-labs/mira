@@ -9,7 +9,7 @@ const data = {
   seed: 1089, cell: 4, size: 2048, resolution: 513, heights: new Float32Array(513 * 513),
   roads: [], lava: { lake: null, pools: [], rivers: [] },
   settings: { look: 3 }, layout: { spawns: [{ x: 990, z: 30 }], volcano: { x: 0, z: 0 } },
-} as TerrainData
+} as unknown as TerrainData
 const sea = { sea: 0, oceanDepthAt: () => 62 }
 const base = {
   x: 0, y: 0, z: 0, yaw: 0, seed: 1089, look: 3, archetype: 'pavilion-hangar',
