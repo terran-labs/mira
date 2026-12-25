@@ -632,10 +632,11 @@ describe('whole runs on a small fake record', { concurrency: true }, () => {
     // after the queue has forgotten the job, also when its file passes without the test that failed.
     const cure = git('commit-tree', `${job.tip}^{tree}`, '-p', job.tip, '-m', 'the cure'), other = git('commit-tree', `${job.tip}^{tree}`, '-p', job.tip, '-m', 'the cure on another branch'), says = async (text) => (await ledger('--answer', job.job, text)).status
     collected(job, pass(cut)); assert.equal(await says('real: the light is wrong'), 0); assert.equal(await hidden(), 1)
-    // Bug: a commit from before the failure is in every branch that has it, so naming one let them all through.
+    // Bug: a commit from before the failure is in every branch that has it, so naming one let them all through. Called real,
+    // because a failure nobody called that is cleared by the pass above, whatever the answer names.
     const before = git('rev-parse', `${job.tip}^`), answers = join(out, 'answers.json'), saved = readFileSync(answers)
-    writeFileSync(answers, JSON.stringify({ [job.job]: `passed at ${before}: it was right here` })); assert.deepEqual([asked(null), asked(cut)], [['open'], ['open']])
-    writeFileSync(answers, JSON.stringify({ [job.job]: `passed at ${job.tip}: the same commit, run again` })); assert.deepEqual([asked(null), asked(cut)], [['settled'], ['settled']])
+    writeFileSync(answers, JSON.stringify({ [job.job]: `passed at ${before}: it was right here\nreal: the light is wrong` })); assert.deepEqual([asked(null), asked(cut)], [['open'], ['open']])
+    writeFileSync(answers, JSON.stringify({ [job.job]: `passed at ${job.tip}: the same commit, run again\nreal: the light is wrong` })); assert.deepEqual([asked(null), asked(cut)], [['settled'], ['settled']])
     writeFileSync(answers, saved)
     const early = await ledger('--answer', `1224-093409-run-${job.tip.slice(0, 9)}`, `passed at ${before}: it was right here`)
     assert.equal(early.status, 2); assert.match(early.stderr, /comes before the failure/)
