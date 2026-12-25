@@ -15,6 +15,7 @@
  *
  * If the file does not arrive the player enters all the same and there is no ring. Its clearing stays, for
  * every player in a room must have the same trees and rocks to drive into, and its mark on the map with it.
+ * Each entry asks again, but a browser may remember a file that failed until the page is loaded again.
  */
 import type * as THREE from 'three/webgpu'
 import { params } from '../../../shared/params'
@@ -49,7 +50,7 @@ export class ArchSlot implements System {
     if (!worldArch.value || this.file || this.coming) return
     this.coming = this.load().then(
       file => { this.file = file },
-      error => { console.warn('World arch: its file did not arrive. There is no ring until the next entry brings it.', error) },
+      error => { console.warn('World arch: its file did not arrive. There is no ring until an entry brings it or the page is loaded again.', error) },
     ).finally(() => { this.coming = null })
   }
 
@@ -58,7 +59,10 @@ export class ArchSlot implements System {
     if (!file || !make || !worldArch.value) return
     // Once, whatever comes of it: from here on the arch follows the setting by itself.
     this.make = null
-    this.arch = make(file)
+    try { this.arch = make(file) } catch (error) {
+      // An entry waits on this: a ring that cannot be made is a world without one, never a player kept out.
+      console.warn('World arch: it could not be made. There is no ring until the page is loaded again.', error)
+    }
   }
 
   /** An entry begins: a file that did not arrive is asked for again, beside the room and the ground. */

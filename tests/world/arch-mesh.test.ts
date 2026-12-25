@@ -17,8 +17,8 @@ const HW = ARCH_OPENING_WIDTH / 2, HH = ARCH_OPENING_HEIGHT / 2
 const SITES: readonly { name: string; world: ArchWorld }[] = [
   { name: 'level ground', world: { look: 2, designation: 'VELMORA-0417' } },
   { name: 'a slope', world: { look: 9, designation: 'MARS-0098', groundDrop: 1.2, ground: (x, z) => -1.2 - z * 0.08 + x * 0.03 } },
-  // A bed four metres under the sill that rises to a shore fifty metres out in front.
-  { name: 'a wet site', world: { look: 3, designation: 'OSTRATHE IV-2210', wet: true, ground: (_x, z) => Math.min(0.5, -4 + Math.max(0, z - 20) * 0.12) } },
+  // A bed four metres under the sill that rises to a shore fifty metres out on both sides.
+  { name: 'a wet site', world: { look: 3, designation: 'OSTRATHE IV-2210', wet: true, ground: (_x, z) => Math.min(0.5, -4 + Math.max(0, Math.abs(z) - 20) * 0.12) } },
 ]
 
 /** Does the box contain the point, or overlap a ball centred there? */

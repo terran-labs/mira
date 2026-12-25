@@ -25,8 +25,9 @@
  *    (`TURNS`). It is never turned right round: the door pairs front with back, so what one
  *    world's arrivals would gain, drivers leaving it would lose on every other world;
  *  - dry ground on the landing's own land. Where a small island has none, the arch stands in
- *    the shallows with its sill above the surface and `wet` set, so the monolith builds its
- *    causeway, and that has to come ashore. It is never under the surface of water or lava.
+ *    the shallows with its sill above the surface and `wet` set, so the monolith builds a
+ *    causeway off each end, and both have to come ashore: a driver leaves by the front and
+ *    arrives by the back. It is never under the surface of water or lava.
  *
  * Determinism across browsers and the room server: candidates lie on a whole-metre lattice
  * round the landing and are compared by height samples, sums and square roots, which are exact
@@ -159,8 +160,12 @@ const planetFall = (size: number): number => 1 / (2 * PLANET_SHARE * size)
 const WADE = 0.6
 /** The deepest shallows a wet site may stand in, metres. */
 const WET_MAX_DEPTH = 5
-/** What it costs a last-resort site, in points, that its causeway reaches no land: more than anything but standing on what is built. */
+/** What it costs a last-resort site, in points, for each causeway that reaches no clear land: more than anything but standing on a road or on what is built. */
 const NO_SHORE_COST = 100
+/** How far on from a causeway's shore there must be neither a wall nor a drop, metres: room to drive off it and turn. */
+const SHORE_WALK = 24
+/** How far anything built stands from the middle of a causeway, metres: half its width and a metre. */
+const CAUSEWAY_CLEAR = 8
 const LATTICE = 8
 /**
  * A site counts as ahead of the landing when the cosine of the angle between the landing's
@@ -609,10 +614,19 @@ function consider(
   if (known >= beat) return out_('beaten')
   penalty = 0
 
-  // A causeway that ends over open water takes nobody to the arch, or off it.
-  if (wet) {
-    const over = (ahead: number): number => g.heightAt(x + nx * ahead, z + nz * ahead) - sill
-    if (!(over(archShore(over)) > -1)) { if (!last) return out_('noShore'); penalty += NO_SHORE_COST }
+  // A causeway that ends over open water or against a cliff, or runs into something built past where
+  // the walk below looks, takes nobody to the arch by the front, or off it by the back.
+  if (wet) for (const sign of [1, -1]) {
+    const over = (out: number): number => g.heightAt(x + nx * out * sign, z + nz * out * sign) - sill
+    const shore = archShore(sign > 0 ? ARCH_DECK_FRONT : ARCH_DECK_BACK, over)
+    let ashore = over(shore) > -1
+    for (let d = STEP; ashore && d <= SHORE_WALK; d += STEP) {
+      ashore = Math.abs(over(shore + d)) <= ARCH_WALL_STEP + ARCH_WALL_GRADE * d
+    }
+    for (let d = ARCH_APPROACH + STEP; ashore && d <= shore; d += STEP) {
+      ashore = g.structureClearance(x + nx * d * sign, z + nz * d * sign) >= CAUSEWAY_CLEAR
+    }
+    if (!ashore) { if (!last) return out_('noShore'); penalty += NO_SHORE_COST }
   }
 
   // The approach in front and the run-out behind: no wall, no drop-off, nothing built in the way.
@@ -794,9 +808,9 @@ export function archSiteSearch(ground: ArchGround, recipe: string, seed: number,
     best.sill = best.wet ? l + ARCH_WET_FREEBOARD : base
     best.groundY = base
   }
-  /** The ground so far straight out in front of the place chosen, over its deck. */
-  const inFront = (out: number): number => {
-    const h = ground.heightAt(best.x + best.nx * out, best.z + best.nz * out)
+  /** The ground so far straight out from the place chosen, in front of it (1) or behind it (-1), over its deck. */
+  const outward = (sign: 1 | -1) => (out: number): number => {
+    const h = ground.heightAt(best.x + best.nx * out * sign, best.z + best.nz * out * sign)
     return Number.isFinite(h) ? h - best.sill : -Infinity
   }
   const site: ArchSite = {
@@ -808,7 +822,7 @@ export function archSiteSearch(ground: ArchGround, recipe: string, seed: number,
     groundY: best.groundY,
     wet: best.wet,
     // Measured once the place is chosen, so it has no say in which that is.
-    ...(best.wet ? { causeway: archCausewayFoot(inFront) } : {}),
+    ...(best.wet ? { causeways: { front: archCausewayFoot(ARCH_DECK_FRONT, outward(1)), back: archCausewayFoot(ARCH_DECK_BACK, outward(-1)) } } : {}),
   }
   return { site, pass: found?.pass ?? 3, shows: best.shows, footprintRadius: archFootprintRadiusFor(best.sill - best.groundY, best.wet), standingOnLine: best.onLine, crest: best.crest, outlook: best.outlook, outlookBack: outlookFrom(ground, best.x, best.z, best.nx, best.nz, best.sill), distance: best.dist, dirX: -best.lx, dirZ: -best.lz }
 }

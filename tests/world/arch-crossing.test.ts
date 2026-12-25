@@ -22,7 +22,7 @@ import { archWorldSettings } from '../../src/world/arch/archGround'
 import { buildArchShape } from '../../src/world/arch/archShapes'
 import { seatOnStone } from '../../src/world/arch/archStanding'
 import { ARCH_COOLDOWN_MS, ARCH_HOLD_LIMIT_MS, ARCH_ROOM_WAIT_MS, ArchTransit, type ArchTransitHooks, type TransitVehicle } from '../../src/world/arch/archTransit'
-import { ARCH_DECK_FRONT, archFacePose, type ArchLook, ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, ARCH_RING_CENTRE, ARCH_RING_RADIUS, ARCH_SILL_HALF_WIDTH, type ArchDestination, archRingGap, type PortalPose } from '../../src/world/arch/contract'
+import { ARCH_DECK_BACK, ARCH_DECK_FRONT, archFacePose, type ArchLook, ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, ARCH_RING_CENTRE, ARCH_RING_RADIUS, ARCH_SILL_HALF_WIDTH, type ArchDestination, archRingGap, type PortalPose } from '../../src/world/arch/contract'
 import { DrawnOver } from '../../src/world/arch/drawnOver'
 import { ARCH_SHEET_ORDER, ARCH_SHEET_WIPE_ORDER } from '../../src/world/arch/FarView'
 import { HeldScene } from '../../src/world/arch/heldScene'
@@ -1016,8 +1016,8 @@ describe('a vehicle on the arch when its ground is rebuilt', () => {
   })
   async function stone(look: ArchLook, wet: boolean) {
     await initPhysics()
-    // Dry: the ground 3.5 m under the deck. Wet: a bed 4 m under it that rises to a shore in front.
-    const ground = wet ? (_right: number, out: number) => Math.min(0.5, -4 + Math.max(0, out - 20) * 0.12) : () => -3.5
+    // Dry: the ground 3.5 m under the deck. Wet: a bed 4 m under it that rises to a shore on both sides.
+    const ground = wet ? (_right: number, out: number) => Math.min(0.5, -4 + Math.max(0, Math.abs(out) - 20) * 0.12) : () => -3.5
     const shape = buildArchShape(look, { look: 2, designation: 'VELMORA-0417', wet, groundDrop: wet ? 4 : 3.5, ground })
     const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
     const origin = { x: foot.x, y: foot.y + ARCH_OPENING_HEIGHT / 2, z: foot.z, scale: 1 }
@@ -1058,7 +1058,7 @@ describe('a vehicle on the arch when its ground is rebuilt', () => {
       const c = shape.aperture.centre
       // Where the rebuild leaves it: on the ground, or on the sea 1.2 m under the deck.
       const low = foot.y + (wet ? -1.2 : -3.5) + REST
-      const spots = { deck: place(3, 9, low), 'front ramp or causeway': place(1, ARCH_DECK_FRONT + 4, low), 'the ring': place(ARCH_SILL_HALF_WIDTH + 3, c[2], low) }
+      const spots = { deck: place(3, 9, low), 'front ramp or causeway': place(1, ARCH_DECK_FRONT + 4, low), 'back ramp or causeway': place(1, -ARCH_DECK_BACK - 4, low), 'the ring': place(ARCH_SILL_HALF_WIDTH + 3, c[2], low) }
       for (const [name, at] of Object.entries(spots)) {
         const label = `look ${look}, ${wet ? 'wet' : 'dry'}, ${name}`
         const seat = seatOnStone(colliders, at, REST, foot.y, through, wet)

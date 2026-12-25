@@ -1,7 +1,7 @@
 /**
  * World arch (#993): the arch's own file, which loads only where a world has an arch. What must stay true:
- * a player whose file never comes gets into the world all the same, and has the ring the next time they enter
- * one, and turning the arch on and off while the file is on its way ends in one ring or in none.
+ * a player whose file never comes, or whose ring cannot be made, gets into the world all the same, one whose file
+ * comes later has the ring the next time they enter one, and turning the arch on and off while the file is on its way ends in one ring or in none.
  */
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { params } from '../../shared/params'
@@ -79,4 +79,16 @@ it('lets the player in without the ring when its file does not come, and tries a
   await entry
   expect(silent.slot.arch).toBeNull()
   silent.slot.dispose()
+})
+
+it('lets the player in without the ring when it cannot be made, and says so once', async () => {
+  const said = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  turn(true)
+  const { slot, make } = place(() => Promise.resolve(FILE), () => true)
+  make.mockImplementation(() => { throw new Error('no') })
+  await slot.beforeEntry()
+  for (let i = 0; i < 3; i++) slot.update(0.016)
+  expect(slot.arch).toBeNull()
+  expect(said).toHaveBeenCalledTimes(1)
+  slot.dispose()
 })
