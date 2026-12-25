@@ -1,191 +1,237 @@
 /**
- * Frames of the glowing wake (#958) for review: a hovercraft already under way along an
- * Archipelago shore, at dusk and at night, in each look, at desktop and phone size.
+ * Frames of the glowing sea (#958) for review: a hovercraft already under way along an Archipelago
+ * shore, at dusk and at night, in each look, at desktop and phone size.
  *
- *   tools/heavy.sh node tools/sea-glow-shots.mjs <out> <checkout> [--sizes 1440x900,390x844] [--looks 0,1,2] [--times dusk,night] [--off]
+ *   on Nexus: add capture <commit> <name> -- 'node tools/sea-glow-shots.mjs "$NEXUS_OUT"'  (its server is $NEXUS_URL)
+ *   options:  [--sizes=desktop,phone] [--times=dusk,night] [--looks=0,1,2] [--gfx=4]
  *
- * The checkout holds a `dist` (npm run build). For each size the page loads once; for each time
- * and look the craft is put back at the same start with the same speed, runs the same track past
- * a fixed camera, and the frame is taken when it reaches the same mark, so the frames match
- * except for what is being compared. `--off` adds a frame with the setting at 0 at each time.
+ * Every look is the same moment. The clock is stepped by the game's own filming handle (?capture=1):
+ * the craft runs its track once for each hour, and where it reaches the mark time stops. There the sea
+ * is drawn dark and then in each look, so the waves, the wake and the spray are the very same ones, and
+ * whatever differs is the glow. Three views of that moment:
  *
- * Nothing starts on frame one (AGENTS.md, filming principle): the craft has been running for
- * tens of metres at the shot. The report carries its speed, vertical speed and throttle over the
- * last second before each frame, and the run fails when it was still settling or speeding up.
+ *   play    the game's own camera behind the craft, which is what a player sees
+ *   shore   low over the water ahead of the craft, looking back along its wake at the breaking shore
+ *   hill    from 26 m up on the land side: the glowing shoreline as an invitation
  *
- * It also counts shader work (node graphs built and pipelines requested, as
- * tools/gl-error-probe.mjs counts them) from the first settled frame to the end: across the
- * setting going on and off, every look and both times. The glow must build nothing in view.
- * 390x844 is a touch phone (hasTouch, isMobile, DPR 2), which draws the phone sea.
+ * Measured, not judged: how much light each look adds to the picture over the dark sea, 0 to 255, over
+ * the pixels it lights at all, and how many those are.
+ *
+ * Nothing starts on frame one (AGENTS.md, filming principle): the report has the craft's speed, vertical
+ * speed and distance off its line over the last second, and the run fails when it was still settling.
+ * It fails too when anything was built after the first dark run: the glow must build nothing in view.
+ *
+ * A phone frame is a phone page: a phone's user agent and touch, and the run fails unless the game says
+ * it runs its mobile profile.
  */
 import { chromium } from 'playwright-core'
-import { execFileSync } from 'node:child_process'
 import { mkdir, writeFile } from 'node:fs/promises'
-import { serveStable } from './serve-stable.mjs'
 
-const argv = process.argv.slice(2)
-const flag = (n) => argv.includes(n)
-const opt = (n, d) => { const i = argv.indexOf(n); return i >= 0 ? argv[i + 1] : d }
-const [out, dir] = argv
-if (!out || !dir || out.startsWith('--') || dir.startsWith('--')) { console.error('usage: sea-glow-shots.mjs <out> <checkout> [--sizes WxH,...] [--looks 0,1,2] [--times dusk,night] [--off]'); process.exit(2) }
-const sizes = opt('--sizes', '1440x900,390x844').split(',').map((s) => { const [w, h] = s.split('x').map(Number); return { width: w, height: h } })
-const looks = opt('--looks', '0,1,2').split(',').map(Number)
-const times = opt('--times', 'dusk,night').split(',')
-const LOOK_NAMES = ['smooth', 'points', 'pale-core']
-/** Metres along the track at which the frame is taken, and the craft's launch speed, m/s. */
+const [out = '/tmp/mira-958', ...flags] = process.argv.slice(2)
+const flag = (name, fallback) => flags.find((f) => f.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback
+const base = process.env.NEXUS_URL
+if (!base) { console.log('sea-glow-shots: needs a development server in NEXUS_URL'); process.exit(2) }
+const PHONE_AGENT = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36'
+const LOOKS = { 0: 'smooth', 1: 'points', 2: 'palecore' }
+const looks = flag('looks', '0,1,2').split(',').map(Number), times = flag('times', 'dusk,night').split(',')
+/** Metres along the track at which time stops, and the craft's speed at its start, m/s. */
 const MARK = 46, LAUNCH = 9
 await mkdir(out, { recursive: true })
+setTimeout(() => { console.log('sea-glow-shots: deadline reached, giving up'); process.exit(2) }, 25 * 60 * 1000).unref()
 
-const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist', '--disable-background-timer-throttling', '--disable-renderer-backgrounding'] })
-const app = await serveStable({ dir, port: 0 })
-const port = app.server.address().port
-if (Number(execFileSync('lsof', ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-t']).toString().trim().split('\n')[0]) !== process.pid) throw new Error(`port ${port} is not ours`)
-const report = { frames: [], builtInPlay: {}, errors: [], track: {}, hours: {} }
+/** In the page: finds the shore and the hours, and leaves window.__sea to be called for each take. */
+async function prepare({ MARK, LAUNCH }) {
+  const s = window.mira, g = s.game, t = s.terrain, V = g.camera.position.constructor
+  const pause = (ms) => new Promise((ok) => setTimeout(ok, ms))
+  const built = async () => { for (let i = 0; i < 1500 && ((g.performance.pipelinesFresh ?? 0) > 0 || (t.preparing?.size ?? 0) > 0 || t.ready === false); i++) await pause(15) }
+  const step = async (n, ms = 1000 / 60, grab = false) => { for (let i = 0; i < n; i++) { if (!g.stepFrame(ms, { grab: grab && i === n - 1 })) throw new Error('a frame was not drawn'); if (i % 6 === 0 && !grab) await built() } }
+  const sky = g.scene.children.find((o) => 'sunDirection' in o)
+  if (!sky) throw new Error('no sky with a sun direction in the scene')
 
-async function open(viewport) {
-  const phone = viewport.width < viewport.height
-  const ctx = await browser.newContext(phone ? { viewport, hasTouch: true, isMobile: true, deviceScaleFactor: 2 } : { viewport })
-  const page = await ctx.newPage()
-  page.on('pageerror', (e) => report.errors.push(`${viewport.width}: ${e.message}`))
-  await page.goto(`http://127.0.0.1:${port}/?autoplay=1&vehicle=hovercraft&planet=archipelago&seed=4&room=sgl${Date.now().toString(36)}&daydream=0`)
-  await page.waitForFunction(() => window.mira?.game.tick > 30 && window.mira.shell.playing && !window.mira.shell.transitioning, null, { timeout: 240000 })
-  const track = await page.evaluate(() => {
-    const s = window.mira
-    s.game.quality.setAuto?.(false)
-    s.params.set('bots.count', 0); s.params.set('daydream.seconds', 0)
-    const canvas = s.game.canvas ?? document.querySelector('canvas')
-    for (const el of document.body.querySelectorAll('*')) if (el !== canvas && !el.contains(canvas)) el.style.visibility = 'hidden'
-    // A stretch of shore to run along: 1.2 to 2.2 m of water, the same depth band for 90 m along
-    // the contour, dry land within 30 m on one side and deeper water on the other. Flat water
-    // while searching, so the depth read is the bed's and the same spot is found on every load.
-    const height = s.params.get('water.waveHeight').value
-    s.params.set('water.waveHeight', 0)
-    const t = s.terrain, size = t.wrapSize ?? t.size
-    const depth = (x, z) => (t.liquidKindAt?.(x, z) === 'lava' ? NaN : t.liquidHeightAt(x, z) - t.heightAt(x, z))
-    let found = null
-    for (let gx = -size / 2; gx < size / 2 && !found; gx += 8) for (let gz = -size / 2; gz < size / 2 && !found; gz += 8) {
-      const d = depth(gx, gz)
-      if (!(d > 1.2 && d < 2.2)) continue
-      const ddx = depth(gx + 4, gz) - depth(gx - 4, gz), ddz = depth(gx, gz + 4) - depth(gx, gz - 4)
-      const g = Math.hypot(ddx, ddz)
-      if (!(g > 0.05)) continue
-      // sea: unit vector toward deeper water. along: the contour.
-      const sea = { x: ddx / g, z: ddz / g }, along = { x: -sea.z, z: sea.x }
-      let ok = true
-      for (let k = -10; k <= 90 && ok; k += 5) { const dd = depth(gx + along.x * k, gz + along.z * k); if (!(dd > 0.8 && dd < 5)) ok = false }
-      let land = false
-      for (let k = 6; k <= 30; k += 3) if (depth(gx + along.x * 45 - sea.x * k, gz + along.z * 45 - sea.z * k) < 0) land = true
-      const open = depth(gx + along.x * 60 + sea.x * 10, gz + along.z * 60 + sea.z * 10) > 1.5
-      if (ok && land && open) found = { x: gx, z: gz, depth: d, along, sea }
-    }
-    s.params.set('water.waveHeight', height)
-    window.sglTrack = found
-    return found
-  })
-  if (!track) throw new Error('no stretch of shore found to run along')
-  report.track[`${viewport.width}x${viewport.height}`] = track
-  return page
-}
-
-/** The hours of this place's dusk and night: the sun's height depends on where on the world the craft is. */
-async function findHours(page) {
-  return page.evaluate(async () => {
-    const s = window.mira, sky = s.game.scene.children.find((o) => 'sunDirection' in o)
-    const frames = async (n) => { for (let i = 0; i < n; i++) await new Promise((r) => requestAnimationFrame(r)) }
-    let night = { hour: 0, sunHeight: Infinity }, dusk = { hour: 0, sunHeight: Infinity, miss: Infinity }
-    for (let h = 12; h < 36; h += 0.25) {
-      s.params.set('sun.timeOfDay', h % 24); s.params.set('sun.dayLength', 0); await frames(6)
-      const y = sky.sunDirection.value.y
-      if (y < night.sunHeight) night = { hour: h % 24, sunHeight: +y.toFixed(3) }
-      // Dusk: the sun just under the horizon on its way down, the sky still lit.
-      const miss = Math.abs(y + 0.045)
-      if (h < 24 && miss < dusk.miss) dusk = { hour: h % 24, sunHeight: +y.toFixed(3), miss }
-    }
-    return { night, dusk }
-  })
-}
-
-/** Count node graphs and pipelines built from now on (tools/gl-error-probe.mjs). */
-async function countBuilds(page) {
-  await page.evaluate(() => {
-    const b = window.mira.game.renderer.backend, builder = b.createNodeBuilder, pipeline = b.createRenderPipeline
-    const id = (o, m) => `${o?.name || o?.type}/${m?.name || m?.type}`
-    window.__sglBuilt = []; window.__sglPhase = 'settle'
-    const record = (what) => window.__sglBuilt.push({ phase: window.__sglPhase, what })
-    b.createNodeBuilder = function (...args) { const node = builder.apply(this, args), build = node.build; node.build = function (...a) { record('graph ' + id(this.object, this.material)); return build.apply(this, a) }; return node }
-    b.createRenderPipeline = function (ro, ...args) { record('pipeline ' + id(ro.object, ro.material)); return pipeline.call(this, ro, ...args) }
-  })
-}
-
-/** Run the track once and take the frame at the mark. */
-async function run(page, viewport, time, hour, look, frequency) {
-  const label = frequency > 0 ? LOOK_NAMES[look] : 'off'
-  await page.evaluate(({ hour, look, frequency, phase, LAUNCH, MARK }) => {
-    const s = window.mira, t = s.terrain, k = window.sglTrack, V = s.game.camera.position.constructor
-    window.__sglPhase = phase
-    // The hour first, then the stopped day: the other order leaves the hour the room had.
-    s.params.set('sun.timeOfDay', hour); s.params.set('sun.dayLength', 0)
-    s.params.set('weather.seaGlowFrequency', frequency); s.params.set('water.seaGlowLook', look)
-    const sea = t.liquidHeightAt(k.x, k.z)
-    // Forward is -z at heading 0.
-    const heading = Math.atan2(-k.along.x, -k.along.z)
-    s.player.teleport({ x: k.x, y: sea + 0.8, z: k.z }, heading)
-    s.player.body.setLinvel({ x: k.along.x * LAUNCH, y: 0, z: k.along.z * LAUNCH }, true)
-    // Full ahead through the same input a gamepad uses (tools/drive-capture.mjs does the same).
-    s.game.input.external.x = 0; s.game.input.external.y = 1
-    // A fixed camera ahead of the craft on the seaward side, low, looking back down the track:
-    // the craft comes toward it with its wake behind and the shore break beyond.
-    const at = (a, off, y) => new V(k.x + k.along.x * a + k.sea.x * off, sea + y, k.z + k.along.z * a + k.sea.z * off)
-    s.camera.setCinematicPose(at(MARK + 15, 6, 2.6), at(MARK - 4, -3, 0.3), 55)
-    window.sglTrace = []
-    clearInterval(window.sglTimer)
-    window.sglTimer = setInterval(() => {
-      const p = s.player.body.translation(), v = s.player.body.linvel()
-      window.sglTrace.push({ t: +s.game.time.toFixed(3), along: +((p.x - k.x) * k.along.x + (p.z - k.z) * k.along.z).toFixed(2), speed: +Math.hypot(v.x, v.z).toFixed(2), vy: +v.y.toFixed(3), throttle: s.game.input.external.y })
-    }, 50)
-  }, { hour, look, frequency, phase: `${time} ${label}`, LAUNCH, MARK })
-  await page.waitForFunction((MARK) => { const tr = window.sglTrace; return tr.length > 0 && tr[tr.length - 1].along >= MARK }, MARK, { timeout: 180000, polling: 50 })
-  const file = `${out}/${viewport.width}x${viewport.height}-${time}-${label}.png`
-  await page.screenshot({ path: file })
-  const state = await page.evaluate(() => {
-    clearInterval(window.sglTimer)
-    const s = window.mira, sky = s.game.scene.children.find((o) => 'sunDirection' in o)
-    s.game.input.external.y = 0
-    const tr = window.sglTrace, end = tr[tr.length - 1].t
-    return { sunHeight: +(sky?.sunDirection?.value.y ?? NaN).toFixed(3), level: s.game.quality.level ?? null, lastSecond: tr.filter((x) => x.t >= end - 1) }
-  })
-  const last = state.lastSecond, speeds = last.map((x) => x.speed), vys = last.map((x) => Math.abs(x.vy))
-  const steady = { samples: last.length, speedFrom: speeds[0], speedTo: speeds[speeds.length - 1], speedLeast: Math.min(...speeds), mostVertical: Math.max(...vys), throttle: last[0]?.throttle }
-  // Under way, not arriving: moving the whole second, within a fifth of its final speed at its start.
-  const underWay = steady.samples >= 3 && steady.speedLeast > 2 && Math.abs(steady.speedTo - steady.speedFrom) < 0.2 * steady.speedTo + 0.5 && steady.mostVertical < 1.5
-  report.frames.push({ file, size: `${viewport.width}x${viewport.height}`, time, hour, look: label, frequency, sunHeight: state.sunHeight, level: state.level, underWay, steady })
-  if (!underWay) report.errors.push(`${file}: the craft was not under way over the last second: ${JSON.stringify(steady)}`)
-}
-
-for (const viewport of sizes) {
-  const key = `${viewport.width}x${viewport.height}`
-  const page = await open(viewport)
-  const hours = await findHours(page)
-  report.hours[key] = hours
-  if (!(hours.night.sunHeight < -0.2)) throw new Error(`no night found: ${JSON.stringify(hours)}`)
-  // One run with the setting off first: the sea, the craft and every pipeline settle before the count starts.
-  await run(page, viewport, 'warm', hours.night.hour, 0, 0)
-  report.frames.pop()
-  await countBuilds(page)
-  for (const time of times) {
-    const hour = hours[time].hour
-    if (flag('--off')) await run(page, viewport, time, hour, 0, 0)
-    for (const look of looks) await run(page, viewport, time, hour, look, 1)
+  // A stretch of shore to run along: 1.2 to 2.2 m of water, the same depth band for 90 m along the
+  // contour, dry land within 30 m on one side and deeper water on the other. The water is flat while
+  // searching, so the depth read is the bed's and the same place is found on every page.
+  const height = s.params.get('water.waveHeight').value
+  s.params.set('water.waveHeight', 0)
+  const size = t.wrapSize ?? t.size
+  const depth = (x, z) => (t.liquidKindAt?.(x, z) === 'lava' ? NaN : t.liquidHeightAt(x, z) - t.heightAt(x, z))
+  let k = null
+  for (let gx = -size / 2; gx < size / 2 && !k; gx += 8) for (let gz = -size / 2; gz < size / 2 && !k; gz += 8) {
+    const d = depth(gx, gz)
+    if (!(d > 1.2 && d < 2.2)) continue
+    const ddx = depth(gx + 4, gz) - depth(gx - 4, gz), ddz = depth(gx, gz + 4) - depth(gx, gz - 4), slope = Math.hypot(ddx, ddz)
+    if (!(slope > 0.05)) continue
+    // sea: unit vector toward deeper water. along: the contour.
+    const sea = { x: ddx / slope, z: ddz / slope }, along = { x: -sea.z, z: sea.x }
+    let clear = true, land = false
+    for (let m = -10; m <= 90 && clear; m += 5) { const dd = depth(gx + along.x * m, gz + along.z * m); if (!(dd > 0.8 && dd < 5)) clear = false }
+    for (let m = 6; m <= 30; m += 3) if (depth(gx + along.x * 45 - sea.x * m, gz + along.z * 45 - sea.z * m) < 0) land = true
+    if (clear && land && depth(gx + along.x * 60 + sea.x * 10, gz + along.z * 60 + sea.z * 10) > 1.5) k = { x: gx, z: gz, depth: +d.toFixed(2), along, sea }
   }
-  report.builtInPlay[key] = await page.evaluate(() => window.__sglBuilt.slice())
-  await page.context().close()
+  s.params.set('water.waveHeight', height)
+  if (!k) throw new Error('no stretch of shore found to run along')
+
+  await g.beginCapture({ seed: 'mira-958' })
+  // Dusk is the sun just under the horizon on its way down, the sky still lit. Night is its lowest.
+  const night = { hour: 0, sun: Infinity }, dusk = { hour: 0, sun: 0, miss: Infinity }
+  s.params.set('sun.dayLength', 0)
+  for (let h = 12; h < 36; h += 0.25) {
+    s.params.set('sun.timeOfDay', h % 24)
+    await step(4)
+    const y = +sky.sunDirection.value.y.toFixed(3), miss = Math.abs(y + 0.045)
+    if (y < night.sun) Object.assign(night, { hour: h % 24, sun: y })
+    if (h < 24 && miss < dusk.miss) Object.assign(dusk, { hour: h % 24, sun: y, miss })
+  }
+
+  const png = async (f) => {
+    const canvas = new OffscreenCanvas(f.width, f.height)
+    for (let i = 3; i < f.pixels.length; i += 4) f.pixels[i] = 255
+    canvas.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(f.pixels), f.width, f.height), 0, 0)
+    const bytes = new Uint8Array(await (await canvas.convertToBlob({ type: 'image/png' })).arrayBuffer())
+    let text = ''
+    for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode(...bytes.subarray(i, i + 32768))
+    return btoa(text)
+  }
+  /** What a look adds to the dark picture of the same moment. */
+  const added = (dark, lit) => {
+    const gains = []
+    let most = 0
+    for (let o = 0; o < lit.pixels.length; o += 4) {
+      const of = (p) => p[o] * 0.2126 + p[o + 1] * 0.7152 + p[o + 2] * 0.0722
+      const d = of(lit.pixels) - of(dark.pixels)
+      if (d > 2) gains.push(d)
+      if (of(lit.pixels) > most) most = of(lit.pixels)
+    }
+    gains.sort((a, b) => a - b)
+    const at = (q) => +(gains[Math.floor(gains.length * q)] ?? 0).toFixed(1)
+    return { litShare: +(gains.length / (lit.width * lit.height)).toFixed(4), median: at(0.5), p95: at(0.95), most: +(gains.at(-1) ?? 0).toFixed(1), brightestInPicture: +most.toFixed(0) }
+  }
+
+  const place = (a, off, y) => new V(k.x + k.along.x * a + k.sea.x * off, y, k.z + k.along.z * a + k.sea.z * off)
+  window.__sea = {
+    track: k, hours: { night, dusk },
+    /** Run the track to the mark at an hour, stop time, and draw that moment dark and in each look, from each view. */
+    async take(hour, looks) {
+      s.params.set('sun.timeOfDay', hour)
+      s.params.set('weather.seaGlowFrequency', 0)
+      const level = t.liquidHeightAt(k.x, k.z), input = g.input.external
+      s.camera.clearCinematicPose()
+      // Forward is -z at heading 0.
+      s.player.teleport({ x: k.x, y: level + 0.8, z: k.z }, Math.atan2(-k.along.x, -k.along.z))
+      s.player.body.setLinvel({ x: k.along.x * LAUNCH, y: 0, z: k.along.z * LAUNCH }, true)
+      const trace = []
+      input.brakes = false
+      for (let i = 0; i < 1500; i++) {
+        const p = s.player.body.translation(), v = s.player.body.linvel(), dx = p.x - k.x, dz = p.z - k.z
+        const along = dx * k.along.x + dz * k.along.z, off = dx * k.sea.x + dz * k.sea.z
+        trace.push({ along: +along.toFixed(2), off: +off.toFixed(2), speed: +Math.hypot(v.x, v.z).toFixed(2), vy: +v.y.toFixed(3) })
+        if (along >= MARK) break
+        // Toward a point 14 m on down the line, as a driver holds one. Steering is as in tools/drive-capture.mjs.
+        const q = s.player.body.rotation(), fx = -2 * (q.x * q.z + q.w * q.y), fz = -(1 - 2 * (q.x * q.x + q.y * q.y))
+        const wx = k.along.x * 14 - k.sea.x * off, wz = k.along.z * 14 - k.sea.z * off
+        const error = Math.atan2(fx * wz - fz * wx, fx * wx + fz * wz)
+        input.x = Math.max(-1, Math.min(1, error / 0.35)); input.y = 1
+        await step(1)
+      }
+      input.x = 0; input.y = 0
+      const last = trace.slice(-60)
+      const run = { reached: trace.at(-1).along, speedFrom: last[0].speed, speedTo: last.at(-1).speed, slowest: Math.min(...last.map((x) => x.speed)), mostVertical: Math.max(...last.map((x) => Math.abs(x.vy))), offLine: Math.max(...last.map((x) => Math.abs(x.off))) }
+      const views = {
+        play: null,
+        shore: [place(MARK + 15, 6, level + 2.6), place(MARK - 4, -3, level + 0.3), 55],
+        hill: [place(MARK - 34, -30, level + 26), place(MARK + 6, 2, level), 55],
+      }
+      const files = [], rows = {}
+      for (const [view, pose] of Object.entries(views)) {
+        if (pose) {
+          s.camera.setCinematicPose(...pose)
+          // A cut, not a glide: time stands still here, and the film camera eases by the clock.
+          const c = s.camera.cinematic
+          g.camera.position.copy(c.position); c.look.copy(c.target); g.camera.fov = c.fov; g.camera.updateProjectionMatrix()
+        }
+        let dark = null
+        for (const look of [null, ...looks]) {
+          s.params.set('weather.seaGlowFrequency', look === null ? 0 : 1)
+          if (look !== null) s.params.set('water.seaGlowLook', look)
+          // Frames a millionth of a second long: whatever gathers over frames settles, and nothing moves.
+          await step(10, 0.001)
+          await built()
+          await step(1, 0.001, true)
+          const f = await g.captureFrame('rgba')
+          if (look === null) dark = f
+          else rows[`${view}-${look}`] = added(dark, f)
+          files.push({ view, look, data: await png(f) })
+        }
+      }
+      s.params.set('weather.seaGlowFrequency', 0)
+      const e = g.camera.position
+      return { run, sun: +sky.sunDirection.value.y.toFixed(3), exposure: +g.renderer.toneMappingExposure.toFixed(3), lastCamera: [e.x, e.y, e.z].map((n) => +n.toFixed(1)), added: rows, files }
+    },
+  }
+  // Everything the takes use is drawn once before the count starts.
+  await window.__sea.take(night.hour, [])
+  const b = g.renderer.backend, builder = b.createNodeBuilder, pipeline = b.createRenderPipeline
+  const id = (o, m) => `${o?.name || o?.type}/${m?.name || m?.type}`
+  window.__built = []
+  b.createNodeBuilder = function (...args) { const node = builder.apply(this, args), build = node.build; node.build = function (...a) { window.__built.push('graph ' + id(this.object, this.material)); return build.apply(this, a) }; return node }
+  b.createRenderPipeline = function (ro, ...args) { window.__built.push('pipeline ' + id(ro.object, ro.material)); return pipeline.call(this, ro, ...args) }
+  return { track: k, hours: { night, dusk } }
 }
 
-await browser.close()
-await app.close?.()
-app.server.close()
-await writeFile(`${out}/report.json`, JSON.stringify(report, null, 2))
-for (const [k, built] of Object.entries(report.builtInPlay)) console.log(`${k}: built in play ${built.length}${built.length ? ' ' + JSON.stringify(built) : ''}`)
-for (const f of report.frames) console.log(`${f.file} hour ${f.hour}, sun height ${f.sunHeight}, level ${f.level}, under way ${f.underWay} (${f.steady.speedFrom} to ${f.steady.speedTo} m/s, vertical ${f.steady.mostVertical} m/s)`)
-if (report.errors.length) console.log('errors:', report.errors)
-process.exit(report.errors.length ? 1 : 0)
+const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
+const report = []
+let clean = true
+try {
+  for (const size of flag('sizes', 'desktop,phone').split(',')) {
+    const phone = size === 'phone', gfx = flag('gfx', phone ? '2' : '4')
+    const page = await browser.newPage(phone
+      ? { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, userAgent: PHONE_AGENT }
+      : { viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 })
+    const row = { size, gfx, takes: {}, errors: [] }
+    page.on('pageerror', (e) => row.errors.push(`pageerror: ${e.message}`))
+    page.on('console', (m) => { if (m.type() === 'error' && !/status of 405/.test(m.text())) row.errors.push(`console: ${m.text()}`.slice(0, 300)) })
+    await page.routeWebSocket(/\/ws/, (socket) => socket.close())
+    try {
+      await page.goto(`${base}?capture=1&autoplay=1&vehicle=hovercraft&world=archipelago.4&gfx=${gfx}&daydream=0`)
+      await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning && window.mira.game.tick > 30, null, { timeout: 240000 })
+      row.profile = await page.evaluate(async () => (await import('/src/core/quality.ts')).resolvedQualityProfile())
+      if (phone !== (row.profile === 'mobile')) throw new Error(`the game runs its ${row.profile} profile on a ${size} page`)
+      await page.evaluate(() => {
+        const s = window.mira
+        s.game.quality.setAuto(false)
+        for (const [id, v] of [['bots.count', 0], ['daydream.seconds', 0], ['sun.dayLength', 0], ['sun.spatialScale', 0], ['weather.storminess', 0]]) s.params.set(id, v)
+      })
+      await page.waitForFunction(() => window.mira.player.object.userData.materializing !== true && window.mira.terrain.ready !== false, null, { timeout: 120000 })
+      await page.evaluate((ratio) => window.mira.game.renderer.setPixelRatio(ratio), phone ? 2 : 1)
+      Object.assign(row, await page.evaluate(prepare, { MARK, LAUNCH }))
+      if (!(row.hours.night.sun < -0.2)) row.errors.push(`no night found: ${JSON.stringify(row.hours)}`)
+      for (const time of times) {
+        const { files, ...take } = await page.evaluate(({ hour, looks }) => window.__sea.take(hour, looks), { hour: row.hours[time].hour, looks })
+        row.takes[time] = take
+        for (const f of files) await writeFile(`${out}/${size}-${time}-${f.view}-${f.look === null ? 'dark' : LOOKS[f.look]}.png`, Buffer.from(f.data, 'base64'))
+        const r = take.run
+        if (r.reached < MARK) row.errors.push(`${time}: the craft got ${r.reached} m down its track of ${MARK}`)
+        if (r.slowest < 2 || Math.abs(r.speedTo - r.speedFrom) > 0.2 * r.speedTo + 0.5 || r.mostVertical > 1.5) row.errors.push(`${time}: the craft was not under way over the last second: ${JSON.stringify(r)}`)
+        if (r.offLine > 6) row.errors.push(`${time}: the craft was ${r.offLine} m off its line`)
+      }
+      row.built = await page.evaluate(() => window.__built)
+      if (row.built.length) row.errors.push(`built in play ${row.built.length}: ${row.built.slice(0, 6).join(', ')}`)
+    } catch (e) { row.errors.push(`capture: ${e.message}`.slice(0, 500)) }
+    report.push(row)
+    await page.close()
+  }
+} finally {
+  await writeFile(`${out}/report.json`, JSON.stringify(report, null, 1))
+  await browser.close()
+}
+for (const r of report) {
+  console.log(`${r.size} gfx ${r.gfx} profile ${r.profile} hours ${JSON.stringify(r.hours)} built in play ${r.built?.length ?? 'not counted'} errors ${r.errors.length}`)
+  for (const [time, t] of Object.entries(r.takes)) {
+    console.log(`  ${time}: sun ${t.sun} exposure ${t.exposure} run ${JSON.stringify(t.run)}`)
+    for (const [name, a] of Object.entries(t.added)) console.log(`    ${name} adds ${JSON.stringify(a)}`)
+  }
+  for (const e of r.errors.slice(0, 8)) { clean = false; console.log(`  ${e}`) }
+  if (Object.keys(r.takes).length !== times.length) clean = false
+}
+console.log(clean ? 'SEA GLOW SHOTS: clean' : 'SEA GLOW SHOTS: errors, see above')
+process.exit(clean ? 0 : 1)

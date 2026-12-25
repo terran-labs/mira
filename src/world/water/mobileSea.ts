@@ -607,6 +607,9 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
     const upNormal = (calm ? facing : mix(facing, viewDir, stream.mul(steep.min(0.6)))).toConst()
 
     const out = vec4(0, 0, 0, 0).toVar()
+    // The shore's own foam, before the open sea's whitecaps: what the glowing wake lights (#958).
+    // It stays 0 from below, where no foam is drawn and only the ripples light the ceiling.
+    const glowFoam = float(0).toVar()
     // Anchor per-pixel medium once at top-level before branching on the face so both arms
     // share one lookup and submerged cameras skip/hide distant front-facing wave tops (#702).
     const inWaterSurface = mediumHere(cameraInWaterNode, 1).toConst()
@@ -636,9 +639,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         })
         foam.mulAssign(detailShare)
       })
-      // The shore's own foam, before the open sea's whitecaps: what the glowing wake lights (#958).
-      const shoreOnly = float(0).toVar()
-      shoreOnly.assign(foam)
+      glowFoam.assign(foam)
       If(mayCap, () => {
         const roughCap = uniformTerms.y
         const capBreakup = hermite(breakup, capParams.z, capParams.w)
@@ -784,15 +785,13 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         // Deep inside roofed sea-grottos and caves the water cannot see the open sky (#715, #724).
         // Slot 0 tracks the cavern nearest the camera and skips on a single uniform branch outside caves.
         const skyOpen = caveSkyAccess(p, 1).toConst()
-        // Glowing wake (#958, seaGlow.ts): the sea's own light, so outside the cave's sky shade.
-        const seaGlow = seaGlowLight({ xz: p.xz, slope: ripple.zw, foam: shoreOnly, sea: waterModeU.x, dist })
         const shine = envSpec.mul(fresnel).add(glint).mul(skyOpen).toConst()
         const body = diffuse.add(aerationLight(foam, current, liquidDaylightNode)).mul(skyOpen).toConst()
         const foamOp = foam.mul(0.9).toConst()
         const opticalGrazing = clearLook ? clearLook.grazing(grazingHere, upNormal, viewDir) : grazingHere
         const waterOp = callWaterOpacity(float(0), foamOp, path, extinction, opticalGrazing)
         const alpha = max(waterOp.mul(shoreClear), foamOp).mul(riverFade.x).mul(inAirSurface).toConst()
-        out.assign(vec4(body.add(shine).add(seaGlow), alpha))
+        out.assign(vec4(body.add(shine), alpha))
         // Clear shallow water has little body to blend, and its shine is not body: fading both
         // together left a stream over its stones with no surface at all. Keep the shine whole.
         If(uIsRiver.and(settle.lessThan(0.99)), () => {
@@ -817,10 +816,11 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         critCos: underTirCos, minEdge: underMinEdge, pixelCos: footprint.mul(invDist).add(rip.z),
         sunDir, sunCol: sunLightCol, shallow: shallowColour, deep: deepColour, dayLight: liquidDaylightNode,
       }) as N).toConst()
-      // From below only the ripples light the ceiling: no foam is drawn on the underside.
-      const seaGlowUnder = seaGlowLight({ xz: p.xz, slope: ripple.zw, foam: null, sea: waterModeU.x, dist })
-      out.assign(vec4(under.rgb.add(seaGlowUnder), mix(float(1), underWindowOpacity, under.w).mul(inWaterSurface)))
+      out.assign(vec4(under.rgb, mix(float(1), underWindowOpacity, under.w).mul(inWaterSurface)))
     })
+    // Glowing wake (#958, seaGlow.ts): the sea's own light, so outside the cave's sky shade. Written
+    // once for both faces: a second copy takes this shader past its size limit.
+    out.rgb.addAssign(seaGlowLight({ xz: p.xz, slope: ripple.zw, foam: glowFoam, sea: waterModeU.x, dist }))
     return out
   })().toVar('mobileSeaResult')
 
