@@ -393,7 +393,7 @@ export interface SunSource {
 }
 
 /** three's tone mapping constants for post.toneMap 0, 1, 2. */
-const TONE_MAPS = [THREE.ACESFilmicToneMapping, THREE.AgXToneMapping, THREE.NeutralToneMapping]
+const TONE_MAPS: readonly THREE.ToneMapping[] = [THREE.ACESFilmicToneMapping, THREE.AgXToneMapping, THREE.NeutralToneMapping]
 
 function postDisplayMappingNode(hdr: N, toneMap: THREE.ToneMapping, outputColorSpace: string, builder: N): N {
   const useF16Aces = toneMap === THREE.ACESFilmicToneMapping && outputColorSpace === THREE.SRGBColorSpace
