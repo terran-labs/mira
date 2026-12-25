@@ -18,7 +18,7 @@ import {
 } from '../shield'
 import { CreatureShieldVisual } from '../shieldVisual'
 import type { WorldFaunaContext } from '../worldFauna'
-import { FaunaBatch } from '../worldFauna/batch'
+import { FaunaBatch, shieldBetween } from '../worldFauna/batch'
 import { materials, randomStream } from '../worldFauna/sculpt'
 import { frogSkin } from './skin'
 import { planMire, type MirePlan } from './bank'
@@ -71,15 +71,21 @@ function create(ctx: WorldFaunaContext): MireFamily {
   const residents = animals.map((animal,i) => {
     const {root} = animal
     const small = i >= family.length+birds.length
-    const poses = (small ? [2,3.3] : i<family.length ? [0,27,65] : [22,51]).map(t => () => {
+    const at = (t: number) => () => {
       frame.t = t
       animal.pose(frame)
-    })
-    const bounds = (small ? frogBatch : batch).fitEllipsoid(root,poses,small ? .01 : .075)!
+    }
+    const poses = (small ? [2,3.3] : i<family.length ? [0,27,65] : [22,51]).map(at)
+    const folded = (small ? frogBatch : batch).fitEllipsoid(root,poses,small ? .01 : .075)!
+    // A standing bird keeps a narrow shield. It widens as the wings open, and not before.
+    const wings = birds[i-family.length]?.wings
+    const spread = wings && batch.fitEllipsoid(root,wings.beats.map(at),.075)!
+    const bounds = {...folded}
     root.userData.shieldBounds = bounds
     const actor = { x:0,y:0,z:0,radius:bounds.radius,naturalEscape:false }
     return {
       root, small, bounds, actor, field:createCreatureShieldState(),
+      open:wings && spread && (() => { shieldBetween(folded,spread,wings.open(),bounds); actor.radius = bounds.radius }),
       label:small ? 'Tree frogs' : i<family.length ? 'Capybaras' : 'Great blue herons',
       kind:small ? 'mire-frog' : i<family.length ? 'mire-capybara' : 'mire-heron',
       visual:undefined as CreatureShieldVisual | undefined, pulse:0, distance:0,
@@ -159,7 +165,8 @@ function create(ctx: WorldFaunaContext): MireFamily {
       top.position.set(0,0,0)
       for (let i=0;i<animals.length;i++) {
         animals[i].pose(frame)
-        const {root,actor,bounds} = residents[i]
+        const {root,actor,bounds,open} = residents[i]
+        open?.()
         actor.x = root.position.x + bounds.offsetX*Math.cos(root.rotation.y)
         actor.y = root.position.y + bounds.offsetY
         actor.z = root.position.z - bounds.offsetX*Math.sin(root.rotation.y)

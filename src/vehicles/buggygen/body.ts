@@ -2,6 +2,7 @@ import { data } from './cage/cage250'
 import { data as far } from './cage/cage60'
 import { candidate, type CageData } from './cage/generator'
 import { NACELLE } from './nacelle'
+import { foil, study } from './study'
 
 /**
  * Replace the chrome duct, liner and lamp disc in the fitted half cage before mirroring.
@@ -14,6 +15,8 @@ function fairedBody(): CageData {
   for (let i = 0; i < data.t.length; i++) {
     const a = data.f[3 * i], b = data.f[3 * i + 1], d = data.f[3 * i + 2]
     if (duct.has(a) || duct.has(b) || duct.has(d)) continue
+    // The six faces around the flank centre are rebuilt as a continuous recessed panel below.
+    if (study && (a === 26 || b === 26 || d === 26)) continue
     f.push(a, b, d)
     t.push(data.t[i])
   }
@@ -33,6 +36,48 @@ function fairedBody(): CageData {
   shoulder.forEach((id, i) => v.splice(3 * id, 3, ...points[i]))
   const paint = data.roles.indexOf('paint')
   const tri = (a: number, b: number, d: number) => { f.push(a, b, d); t.push(paint) }
+  if (study) {
+    // The fitted half cage is in mm. Move the crown, not the socket or the wheel opening.
+    for (const id of [5, 6, 7, 32, 39, 68, 71, 141, 343, 344]) {
+      v[3 * id + 1] += 1000 * study.shoulder
+    }
+    for (const id of [10, 11, 20, 21, 22]) v[3 * id + 1] += 650 * study.shoulder
+    for (const id of [105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 197, 198, 199,
+      327, 328, 329, 330, 331, 332, 333, 334, 335, 336, 337, 338, 339, 340, 341, 342, 345, 346]) {
+      const i = id * 3
+      const [x, y, z] = foil(v[i] / 1000, v[i + 1] / 1000, v[i + 2] / 1000)
+      // The upper fork follows the foil. Blend its knee back to the fixed haunch.
+      const weight = id === 345 ? .72 : 1
+      v[i] += weight * (x * 1000 - v[i])
+      v[i + 1] += weight * (y * 1000 - v[i + 1])
+      v[i + 2] += weight * (z * 1000 - v[i + 2])
+    }
+    // Carry the stripe round the nose and back across the deck, without moving the cockpit rim.
+    for (const id of [46, 48, 49, 120, 123, 125, 126, 128, 129, 131]) {
+      v[id * 3] *= study.stripe / .18
+    }
+    // Two nested loops share actual edges with the haunch. The lip catches the sky,
+    // the return falls into shade. No floating decals or coplanar covers.
+    const border = [29, 102, 104, 28, 27, 55]
+    const { mouth, tilt, flare, lip } = study
+    const loop = (scale: number, depth: number) => border.map(id => {
+      const i = id * 3
+      const dy = v[i + 1] - 269
+      const j = v.length / 3
+      v.push(v[i] + 1000 * (flare - depth), 269 + dy * scale,
+        317 + (v[i + 2] - 317 + tilt * dy) * scale)
+      return j
+    })
+    const edge = loop(mouth, 0), inner = loop(mouth - .14, .042)
+    const bevel = data.roles.indexOf(lip), frame = data.roles.indexOf('frame')
+    v[26 * 3] = 805 + 1000 * flare
+    for (let i = 0; i < border.length; i++) {
+      const j = (i + 1) % border.length
+      f.push(border[i], edge[i], border[j], edge[i], edge[j], border[j],
+        edge[i], inner[i], edge[j], inner[i], inner[j], edge[j], inner[i], 26, inner[j])
+      t.push(paint, paint, bevel, bevel, frame)
+    }
+  }
   const { x, y, z, face, rx, ry } = NACELLE
   // Clockwise as seen from in front. Roll over the lip and return under the bezel.
   const ring = (radius: number, height: number) => Array.from({ length: 12 }, (_, i) => {

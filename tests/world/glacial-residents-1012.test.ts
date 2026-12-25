@@ -176,6 +176,41 @@ describe('Glacial residents (#1012)', () => {
     }
   })
 
+  it('locates the elder for a daylight link before the first frame after a stopped night', () => {
+    const { yeti, gathering } = plans
+    if (!yeti || !gathering) throw Error('The Glacial family has no route to camp')
+    const day = sunDayLength.value, hour = sunTimeOfDay.value
+    const camera = new THREE.PerspectiveCamera()
+    const game = { camera, scene: new THREE.Scene(), isPaused: false, add() {}, remove() {} }
+    let family: ReturnType<typeof createGlacialResidents> | undefined
+    setDayClock(() => BASE)
+    try {
+      sunDayLength.value = 0
+      const shift = hourWhere(yeti.x, data.size, BASE) - hour
+      sunTimeOfDay.value = (19 - shift + 24) % 24
+      family = createGlacialResidents({ game: game as unknown as Parameters<typeof createGlacialResidents>[0]['game'],
+        data, sampler, liquidHeightAt: () => 0 })
+      const seat = gathering.seats[0]
+      const night = family.whereabouts!('yeti', BASE)!
+      expect(apart(night.x, night.z, seat.x, seat.z)).toBeLessThan(.01)
+
+      // The link changes the sun and asks again before the family has drawn a single daylight frame.
+      sunTimeOfDay.value = (10 - shift + 24) % 24
+      const start = family.whereabouts!('yeti', BASE)!
+      camera.position.set(gathering.parking.x, gathering.hearth.y + 2, gathering.parking.z)
+      family.update(1)
+      const elder = family.residents.yeti[0].pose
+      expect(family.shownSeconds).toBe(BASE)
+      expect(apart(elder.x, elder.z, seat.x, seat.z)).toBeGreaterThan(.01)
+      expect(apart(start.x, start.z, elder.x, elder.z)).toBeLessThan(.01)
+    } finally {
+      family?.dispose()
+      sunDayLength.value = day
+      sunTimeOfDay.value = hour
+      setDayClock(roomSeconds)
+    }
+  })
+
   it('keeps the speaker and the visible mouth together at the parked vehicle, even on a paused redraw', () => {
     const { gathering, campRest, yeti } = plans
     if (!gathering || !campRest || !yeti) throw Error('The Glacial family has no route to camp')
@@ -294,7 +329,7 @@ describe('Glacial residents (#1012)', () => {
         const car: WorldPerson = { id: 7, x: alone.x + Math.cos(bearing) * RUN_UP, y: 0, z: alone.z + Math.sin(bearing) * RUN_UP }
         const vehicles = [car]
         let hx = -Math.cos(bearing), hz = -Math.sin(bearing), through = false
-        let px = NaN, pz = NaN, py = NaN
+        let px = NaN, pz = NaN, py = NaN, lastSit = NaN
         charges++
         for (let t = 0; t < 24; t += STEP) {
           const shown = from + t
@@ -302,6 +337,13 @@ describe('Glacial residents (#1012)', () => {
           for (const each of group) residents.advance(each, shown, shown, [], vehicles)
           const { pose } = one
           expect(Number.isFinite(pose.x + pose.y + pose.z + pose.hx + pose.hz), 'a finite pose').toBe(true)
+          // An elder sits to graze or rest. Dropping either weight in one
+          // frame used to throw the whole body up when a vehicle passed.
+          if (one.kind === 'yeti') {
+            const sit = Math.max(pose.graze, pose.rest)
+            if (Math.abs(sit - lastSit) > .5) throw Error(`Yeti ${one.index} snapped out of or into a sit at ${shown}`)
+            lastSit = sit
+          }
           if (one.trip) asides++
           const y = one.ground(pose.x, pose.z)
           if (Number.isFinite(px)) {

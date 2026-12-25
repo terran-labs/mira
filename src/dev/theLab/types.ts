@@ -1,4 +1,5 @@
 import type * as THREE from 'three/webgpu'
+import type { RecipeId } from '../../../shared/recipes'
 
 export type Category = 'Structures' | 'Vegetation' | 'Vehicles' | 'NPCs' | 'FX'
 /** Where to look from: round and up, radians, and how wide the lens is, degrees. */
@@ -15,7 +16,7 @@ export interface Model {
   update?(dt: number): void
   dispose?(): void
   radius?: number
-  /** What the picture has to hold, for a model a ball would frame too loosely and whose shader hides its size. */
+  /** What the picture has to hold, for a model a ball would frame too loosely and whose shader hides its size. Another box moves the camera. */
   readonly frame?: THREE.Box3
   /** Looked at from here from the moment it says so, until the visitor turns it. */
   readonly view?: View
@@ -27,6 +28,10 @@ export interface Model {
   readonly dry?: boolean
   /** Every lamp is out, and it is seen by the light it gives itself. */
   readonly unlit?: boolean
+  /** Whether this is a part of the animal itself, where somebody else stands with it. Unset, all of it is but the ground. */
+  own?(node: THREE.Object3D): boolean
+  /** Take the animal through everything it does, stopping for a look every so often, and leave it as it was. */
+  through?(look: () => void): void
   /** What a visitor may choose about it, as it stands now. */
   choices?(): Choice[]
 }
@@ -44,6 +49,8 @@ export interface Exhibit {
   category: Category
   build(look: number, ctx: {renderer: THREE.WebGPURenderer; camera: THREE.PerspectiveCamera}): Model | Promise<Model>
   parameters?: string[]
+  /** Used until the visitor picks a biome or follows a link that names one. */
+  defaultBiome?: RecipeId
   /** The same in every biome, so there is no lineup of it. */
   single?: boolean
 }

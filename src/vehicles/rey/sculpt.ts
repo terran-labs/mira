@@ -5,6 +5,7 @@ import type { EyePose } from './eyes'
 import { GECKO_COLOURS } from '../drivers/GeckoDriver'
 import { craftMaterial } from '../omega/craftKit'
 import { mergedMaterial } from '../skins/mergeStatic'
+import { tailor } from './tailoring'
 import { reyBootSize, reyClothValue, reyFaceDepth, reyFingerLength } from './params'
 import { capeColor } from './drape'
 import { suit, faceWeights, limbWeights, spineWeights } from './skin'
@@ -18,7 +19,7 @@ export interface ReySculpt {
   /** Mount at identity under the same rig root as pelvis. The near head mounts under joints.head. */
   readonly object: T.Group
   /** Copies joint matrices after animation. Call for the active LOD and when switching to a new one. */
-  update(boardBlend?: number, eyes?: EyePose): void
+  update(boardBlend?: number, eyes?: EyePose, breath?: number): void
   /** Sets visibility of both the body and any separately mounted head. */
   setVisible(visible: boolean): void
   setColors(body: string, accent: string, trim?: string): void
@@ -303,6 +304,8 @@ export function buildSculpt(joints: ReySkeleton, level: SculptLevel): ReySculpt 
   const bodyIndices = bodyParts.reduce((total, part) => total + part.index!.count, 0)
   const eyes = headForms(at(head, 'face', new T.Matrix4()), level, () => headVertices)
   const shadow: number[] | undefined = attachedHead ? [] : undefined
+  const folds = attachedHead ? tailor(bodyParts, core.cuts, bodySurfaces.indexOf('suit'),
+    bodySurfaces.indexOf('gold'), material, joints) : undefined
   const bodyGeometry = pack(bodyParts, shadow)
   const fullIndices = bodyGeometry.index!.count
   const body = new T.SkinnedMesh(bodyGeometry, material)
@@ -343,7 +346,8 @@ export function buildSculpt(joints: ReySkeleton, level: SculptLevel): ReySculpt 
   }
   const scale = new T.Vector3()
   let faceDepth = 1, fingerLength = 1, bootSize = 1
-  const update = (boardBlend = 0, pose?: EyePose) => {
+  const update = (boardBlend = 0, pose?: EyePose, breath = 0) => {
+    folds?.(body, breath)
     if (faceDepth !== reyFaceDepth.value) {
       faceDepth = reyFaceDepth.value
       applyProportion(headMesh?.geometry ?? bodyGeometry, tunable.face, scale.set(1, 1, faceDepth), false, true)

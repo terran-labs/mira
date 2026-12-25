@@ -44,7 +44,7 @@ export function yetiMotion(rig: CreatureRig, b: YetiSkeleton, build: BipedBuild)
       toes.rotation.z = .41 * swing
       if (!swing) continue
       let height = .14 * scale * swing
-      if (ground && b.root.userData.level !== 2) {
+      if (ground) {
         const x = foot.x + .34 * scale * foot.hx, z = foot.z + .34 * scale * foot.hz
         const dx = .13 * scale * foot.hz, dz = .13 * scale * foot.hx
         const snow = Math.max(ground(x - dx, z + dz), ground(x + dx, z - dz))
@@ -62,8 +62,7 @@ export function yetiMotion(rig: CreatureRig, b: YetiSkeleton, build: BipedBuild)
     const sit = clamp(v.sit, 0, 1), pace = clamp(v.pace, 0, 1)*(1-sit), carry = clamp(v.carry, 0, 1)
     const huddle = v.huddle*(1-carry), play = v.play*(1-sit)*(1-pace)*(1-carry), wave = v.wave*(1-pace)*(1-carry)
     const step = 2*PI*v.stride, sway = sin(step+.43)*pace, twist = cos(step-.29)*pace
-    const near = b.root.userData.level !== 1 && b.root.userData.level !== 2
-    const breath = near ? sin(1.26*t+.26*sin(.54*t)) : 0
+    const breath = sin(1.26*t+.26*sin(.54*t))
     const bounce = play * (.5+.5*sin(3.3*t)) ** 2
     const lowerChild = v.lower ?? 0, glance = v.glance ?? 0
     const fold = 4 * sit * (1 - sit)
@@ -98,11 +97,12 @@ export function yetiMotion(rig: CreatureRig, b: YetiSkeleton, build: BipedBuild)
     const snow = v.watchSnow ?? 0
     const watching = smooth(Math.max(snow, Math.abs(meet)), 0, .28)
     b.gaze.position.y = -.028 - .009 * snow
-    const blink = near ? (1-watching)*smooth(cos(t*1.07+.31*sin(.63*t)), .988, .9998) : 0
-    b.lids.position.x = .25 - .057 * (1 - blink)
-    b.lids.rotation.z = -1.61 * blink - .16 * huddle * (1 - blink)
+    const blink = (1-watching)*smooth(cos(t*1.07+.31*sin(.63*t)), .988, .9998)
+    b.lids.position.y = b.gaze.position.y
+    b.lids.position.z = b.gaze.position.z
+    b.lids.rotation.z = b.lidArc * (1 - blink) * (1 - .13 * huddle)
     const opening = clamp(cue?.voiceOpen ?? 0, 0, 1)
-    b.jaw.rotation.z = (near ? .075*v.alert-.055*play*(.5+.5*sin(t*2.9))-.009*(1+breath) : 0) - .22 * opening
+    b.jaw.rotation.z = .075*v.alert-.055*play*(.5+.5*sin(t*2.9))-.009*(1+breath) - .22 * opening
     for (const [i, limb] of b.arms.entries()) {
       const { s, clavicle, upper, lower, foot, thumb, fingers } = limb
       const hello = s > 0 ? wave : 0

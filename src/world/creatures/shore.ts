@@ -74,7 +74,7 @@ export function* drinkingPlaces(world: CreatureWorld, spec: GroupSpec, g: Creatu
   const banks: Bank[] = []
   for (let k = 0; k < g.shore.length; k++) {
     if (g.shore[k] !== g.cell) continue
-    const x = g.x0 + (k % g.n + .5) * g.cell, z = g.z0 + (Math.floor(k / g.n) + .5) * g.cell
+    const x = g.corner[0] + (k % g.n + .5) * g.cell, z = g.corner[1] + (Math.floor(k / g.n) + .5) * g.cell
     if ((x - ox) ** 2 + (z - oz) ** 2 > spec.reach ** 2) continue
     const bank = bankAt(world, x, z, g.cell)
     if (bank) banks.push(bank)

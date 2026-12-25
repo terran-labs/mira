@@ -72,8 +72,8 @@ function drawnContacts(root: THREE.Object3D): THREE.Mesh[] {
 }
 
 /** Lowest drawn tyre or track vertex over the plane, per wheel/pod: each vertex goes to the nearest hub. */
-function clearances(v: Vehicle): number[] {
-  v.object.updateMatrixWorld(true)
+function clearances(v: Vehicle, force = true): number[] {
+  v.object.updateMatrixWorld(force)
   const hubs = v.getWaterWheels().map(w => new THREE.Vector3(w.x, w.y, w.z).applyMatrix4(v.object.matrixWorld))
   const low = hubs.map(() => Infinity)
   const point = new THREE.Vector3(), instance = new THREE.Matrix4(), toWorld = new THREE.Matrix4()
@@ -180,19 +180,8 @@ describe('drawn tyres and track pods stand on the drawn ground (issues 592, 639)
           v.object.updateMatrixWorld()
           v.update(1 / 60, 1)
           v.prepareWorldDraw?.()
-          v.object.updateMatrixWorld()
-          const hubs = v.getWaterWheels().map(w => new THREE.Vector3(w.x, w.y, w.z).applyMatrix4(v.object.matrixWorld))
-          const second = hubs.map(() => Infinity)
-          const pt = new THREE.Vector3()
-          for (const mesh of drawnContacts(v.object)) {
-            const pos = mesh.geometry.attributes.position
-            for (let i = 0; i < pos.count; i++) {
-              pt.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld)
-              let best = 0
-              for (let h = 1; h < hubs.length; h++) if (pt.distanceToSquared(hubs[h]) < pt.distanceToSquared(hubs[best])) best = h
-              second[best] = Math.min(second[best], pt.dot(UP))
-            }
-          }
+          // Read each drawn instance on the stationary frame too. Leave cached transforms intact.
+          const second = clearances(v, false)
           for (let i = 0; i < second.length; i++) {
             expect(Math.abs(second[i]), `${entry.build.name} pod ${i} second-frame draw: ${(second[i] * 1000).toFixed(2)} mm`).toBeLessThan(.001)
           }

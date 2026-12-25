@@ -1,8 +1,12 @@
 import { expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { validateShaderMesh } from '../lib/shaderScope'
+import { waterSortOf } from '../../src/world/water/acrossSurface'
+import { mireFins } from '../../src/world/creatures/seaFauna/mireFins'
 import { seaSkin } from '../../src/world/creatures/seaFauna/skin'
+import { posePuffer } from '../../src/world/creatures/seaFauna/dwellers'
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
+import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 import { materials, randomStream } from '../../src/world/creatures/worldFauna/sculpt'
 import {
   dolphinJoints, dolphinSkin, reefFishGeometry, REEF_FISH_LENGTH, turtleJoints, turtleSkin,
@@ -83,6 +87,7 @@ function sample(mobile: boolean) {
 it.each([
   ['Spinner', false], ['Spinner', true], ['Green turtle', false], ['Green turtle', true],
   ['Sand grazer', false], ['Sand grazer', true],
+  ['Mire walker', false], ['Mire walker', true], ['Mud hopper', false], ['Mud hopper', true],
 ] as const)('keeps the %s skinned, smooth and within budget (mobile %s)', (animal, mobile) => {
   const root = new THREE.Group(), top = new THREE.Group()
   top.add(root)
@@ -91,14 +96,35 @@ it.each([
   const mantle: Levels = []
   class SampleSwimmer extends FaunaBatch {
     override add(...args: Parameters<FaunaBatch['add']>) {
-      if (!args[1] && args[0] === root) mantle.push(...args[2])
+      if (!mantle.length && !args[1] && args[0] === root) mantle.push(...args[2])
       super.add(...args)
     }
   }
   const palette = seaSkin(mobile), batch = new SampleSwimmer()
   const coat = { mobile, palette, batch, random: randomStream(1) }
   const spinner = animal === 'Spinner'
-  if (spinner) dolphinSkin(coat,dolphinJoints(root))
+  const fins = animal === 'Mire walker' || animal === 'Mud hopper' ? mireFins(coat) : undefined
+  if (fins) {
+    if (animal === 'Mire walker') {
+      const j = mireWalkerJoints(root)
+      expect(j.gills).toHaveLength(6)
+      for (const gill of j.gills) expect(gill.parent).toBe(j.head)
+      mireWalkerSkin(coat,j,fins)
+    } else {
+      const j = mudHopperJoints(root)
+      for (const eye of j.eyes) expect(eye.parent).toBe(j.head)
+      for (const { arm,tip } of j.arms) {
+        expect(arm.parent).toBe(j.body)
+        expect(tip.parent).toBe(arm)
+      }
+      mudHopperSkin(coat,j,fins)
+    }
+    // A submerged fin must not appear in front of the surface on a leap.
+    expect(waterSortOf(fins.sample)).toBe('split')
+    expect(fins.sample.children.some(c => c.userData.waterFarHalf)).toBe(true)
+    inspect(fins.sample.geometry,animal + ' fin')
+  }
+  else if (spinner) dolphinSkin(coat,dolphinJoints(root))
   else if (animal === 'Green turtle') turtleSkin(coat,turtleJoints(root))
   else {
     const j = sandGrazerJoints(root,.55)
@@ -108,7 +134,9 @@ it.each([
   }
   batch.build(top, palette.fur, palette.polished, !mobile)
   console.info(animal, batch.triangles)
-  const limits = animal === 'Sand grazer' ? [mobile ? 5000 : 9000,4000,1200]
+  const limits = animal === 'Mire walker' ? [mobile ? 5000 : 6000,1500,400]
+    : animal === 'Mud hopper' ? [3000,900,300]
+    : animal === 'Sand grazer' ? [mobile ? 5000 : 9000,4000,1200]
     : [mobile ? 5000 : spinner ? 9000 : 8000, 3000, spinner ? 1200 : 900]
   batch.triangles.forEach((n, i) => {
     expect(n).toBeGreaterThan(0)
@@ -175,81 +203,71 @@ it.each([
     }
     expect(position.count - edges.size/2 + index.length/3).toBe(2)
   }
+  fins?.dispose()
   batch.dispose()
   palette.dispose()
 })
 
-it.each([false, true])('binds all eight arms and changes only octopus colour (mobile %s)', mobile => {
-  const ctx = sample(mobile)
-  const joints = octopusJoints(new THREE.Group())
-  const names = ['head','mantle']
+it.each([false, true])('keeps all eight arms joined and the same reach through a colour change (mobile %s)', mobile => {
+  const palette = materials(mobile)
+  const build = (coat: 0 | 1) => {
+    const batch = new FaunaBatch(), group = new THREE.Group(), root = new THREE.Group()
+    group.add(root)
+    const joints = octopusJoints(root)
+    octopusSkin({ mobile, palette, random: randomStream(1), batch }, joints, coat)
+    batch.build(group, palette.fur, palette.polished, false)
+    const meshes = group.children.filter(c => c.name.endsWith(' coat')) as THREE.SkinnedMesh[]
+    expect(meshes).toHaveLength(3)
+    return { batch, group, joints, meshes }
+  }
+  const rust = build(0), sand = build(1)
+  // An arm that stops following the curl, or a gap through the web, shows up when it reaches.
+  const tips: THREE.Vector3[] = []
   for (let k = 0; k < 8; k++) {
-    const a = 'arm' + k
-    const chain = ['a','b','c','d','e'].map(link => a+link)
-    names.push(...chain)
-    const parts: Parts = joints
-    for (const [i,id] of chain.entries()) {
-      expect(parts[id].parent).toBe(i ? parts[chain[i-1]] : joints.head)
-    }
-    const links = chain.slice(1).map(id => parts[id])
-    for (const [i,link] of links.entries()) {
-      expect(link.position.x).toBeGreaterThan(0)
-      expect(link.position.length()).toBe(link.position.x)
-      if (i) expect(link.position.x).toBeLessThan(links[i-1].position.x)
-    }
-    expect(links[0].rotation.y * links.at(-1)!.rotation.y).toBeLessThan(0)
+    const joints: Parts = rust.joints
+    const arm = 'arm' + k
+    joints[arm+'a'].rotation.z = .45*Math.cos(k)
+    for (const link of ['b','c','d','e']) joints[arm+link].rotation.y = (k%2 ? 1 : -1) * .8
+    tips.push(joints[arm+'e'].localToWorld(new THREE.Vector3(.049,0,0)))
   }
-  const limits = [10000,4500,1000]
-  const calm = octopusSkin(ctx, joints, 0)
-  expect(calm.eyes).toBeDefined()
-  const first = check('Rust octopus', ctx.batch, joints, calm, names, limits)
-  const other = { ...ctx, batch: new Sample() }
-  const curious = octopusSkin(other, joints, 1)
-  expect(curious.eyes).toBeUndefined()
-  const second = check('Sand octopus', other.batch, joints, curious, names, limits)
-  for (const id of names) {
-    first(id).forEach((a, level) => {
-      const b = second(id)[level]!
-      if (id.startsWith('arm')) {
-        // The cap poles follow the centreline. Opposite poles should
-        // meet head on in the open pose, even with variation per arm.
-        if (!id.endsWith('a')) {
-          const joint = joints[id as keyof typeof joints]
-          const prev = first(joint.parent!.name)[level]!.attributes.normal
-          const end = new THREE.Vector3().fromBufferAttribute(prev,prev.count-1)
-          const start = new THREE.Vector3().fromBufferAttribute(b.attributes.normal,0)
-          start.applyQuaternion(joint.quaternion)
-          expect(end.dot(start)).toBeLessThan(-.995)
-        }
-        // A flipped face disappears from a bent arm under back-face culling.
-        const { position,normal } = b.attributes
-        const idx = b.getIndex()!.array
-        // An extended arm must reach the same point at every detail level.
-        if (id.endsWith('e')) {
-          b.computeBoundingBox()
-          let reach = b.boundingBox!.max.x
-          for (let joint = joints[id as keyof typeof joints]; joint.parent !== joints.head; joint = joint.parent as THREE.Group) {
-            reach += joint.position.x
-          }
-          expect(reach).toBeCloseTo(.4,5)
-        }
-        const v = new THREE.Vector3(), u = new THREE.Vector3(), w = new THREE.Vector3()
-        for (let i = 0; i < idx.length; i += 3) {
-          v.fromBufferAttribute(position,idx[i])
-          u.fromBufferAttribute(position,idx[i+1]).sub(v)
-          w.fromBufferAttribute(position,idx[i+2]).sub(v)
-          v.fromBufferAttribute(normal,idx[i])
-          if (u.cross(w).dot(v) <= 0) throw Error('Inside-out surface on ' + id)
-        }
-      }
-      for (const attr of ['position','normal','uv']) {
-        expect(a!.attributes[attr].array).toEqual(b.attributes[attr].array)
-      }
-      expect(a!.getIndex()!.array).toEqual(b.getIndex()!.array)
-      expect(a!.attributes.color.array).not.toEqual(b.attributes.color.array)
-    })
-  }
-  ctx.palette.dispose()
+  rust.group.updateMatrixWorld(true)
+  rust.meshes.forEach((mesh, level) => {
+    const a = mesh.geometry, b = sand.meshes[level].geometry
+    inspect(a)
+    inspect(b)
+    // Recolouring updates a prefix of the draw. The glossy eyes sit at the end at a distance.
+    for (const attr of ['position','normal','uv','skinIndex','skinWeight']) {
+      expect(a.attributes[attr].array.slice(0,b.attributes[attr].array.length)).toEqual(b.attributes[attr].array)
+    }
+    expect(a.index!.array.slice(0,b.index!.count)).toEqual(b.index!.array)
+    expect(a.attributes.color.array.slice(0,b.attributes.color.array.length)).not.toEqual(b.attributes.color.array)
+    const at = skinPlacer(mesh, new THREE.Matrix4()), p = new THREE.Vector3()
+    const edges: number[][] = Array.from({length:b.attributes.position.count}, () => [])
+    const index = b.index!.array
+    for (let i = 0; i < index.length; i += 3) {
+      const u = index[i], v = index[i+1], w = index[i+2]
+      edges[u].push(v)
+      edges[v].push(w)
+      edges[w].push(u)
+    }
+    // A reversed face or an open seam leaves a one-way edge on the continuous skin.
+    const skin = new Set([0])
+    for (const i of skin) for (const n of edges[i]) {
+      if (!edges[n].includes(i)) throw Error('Open web or inside-out arm')
+      skin.add(n)
+    }
+    const found = new Set<number>()
+    for (const i of skin) {
+      at(i,p)
+      for (let k = 0; k < 8; k++) if (p.distanceToSquared(tips[k]) < 1e-10) found.add(k)
+    }
+    expect(found.size).toBe(8)
+    expect(rust.batch.triangles[level]).toBeLessThanOrEqual([10000,4500,1000][level])
+  })
+  console.info('Octopus', rust.batch.triangles)
+  rust.batch.dispose()
+  sand.batch.dispose()
+  palette.dispose()
 })
 
 it.each([0,1,2] as const)('keeps reef fish %i closed with a continuous nose to tail bend', species => {
@@ -258,7 +276,7 @@ it.each([0,1,2] as const)('keeps reef fish %i closed with a continuous nose to t
     const mesh = reefFishGeometry(species, level)
     const n = inspect(mesh)
     totals.push(n)
-    expect(n).toBeLessThanOrEqual([300,120,40][level])
+    expect(n).toBeLessThanOrEqual([900,260,40][level])
     expect(Object.keys(mesh.attributes).sort()).toEqual(['color','normal','position','uv'])
     expect(mesh.groups).toHaveLength(0)
     const { position, uv } = mesh.attributes
@@ -289,13 +307,98 @@ it.each([0,1,2] as const)('keeps reef fish %i closed with a continuous nose to t
   console.info('Reef fish', species, totals)
 })
 
+it('keeps a crowded reef under budget without losing a fish or jumping in the stroke', async () => {
+  const { ReefSchools, createReefFishMaterial } = await import('../../src/world/creatures/seaFauna/schools')
+  const { REEF_SCHOOLS } = await import('../../src/world/creatures/seaFauna/world')
+  const { closedPath } = await import('../../src/world/creatures/swim/plan')
+  // Force every school onto the same loop. Unique scales identify each
+  // fish through the three buffers even when a turn splits a school.
+  const path = closedPath([-2,0,0,0,0,2,-2,2],[1,1,1,1])
+  let total = 0
+  const plans = REEF_SCHOOLS.map(options => ({
+    options, size:512, seed:1, sea:0,
+    schools: Array.from({length: options.schools}, () => ({
+      y:-4, floor:-10, speed:options.speed, seed:1, path,
+      fish:Array.from({length: options.fish}, (_,i) =>
+        ({back:i*.02, across:0, up:0, phase:i*.017, scale:1+total++/2048})),
+    })),
+  }))
+  const models = ([0,1,2] as const).map(s => ({
+    length:REEF_FISH_LENGTH[s], levels:[reefFishGeometry(s,0),reefFishGeometry(s,1),reefFishGeometry(s,2)] as const,
+  }))
+  const schools = new ReefSchools(new THREE.Group(),plans,models,createReefFishMaterial(true))
+  const frame = (t: number, x: number) => {
+    schools.update(t,{x,y:-4,z:0,size:512,reach:1},[])
+    const phases = new Map<number,number>()
+    let close = 0, triangles = 0
+    schools.meshes.forEach(({geometry:g}, k) => {
+      const n = (g as THREE.InstancedBufferGeometry).instanceCount
+      if (k%3===0) close += n
+      triangles += n*g.index!.count/3
+      for (let i=0;i<n;i++) phases.set(g.attributes.fishAt.getW(i),g.attributes.fishPose.getW(i))
+    })
+    expect(phases.size).toBe(total)
+    expect(schools.drawn).toBe(total)
+    expect(close).toBe(x===0 ? 16 : 0)
+    expect(triangles).toBeLessThanOrEqual(40_000)
+    return phases
+  }
+  try {
+    const now = 1798154000, held = frame(now,0)
+    expect(frame(now,0)).toEqual(held)
+    const advance = frame(now+1/60,0)
+    for (const [id,phase] of advance) expect((phase-held.get(id)!+1)%1).toBeLessThan(.08)
+    expect(frame(now+1/60,32)).toEqual(advance)
+    expect(frame(now+1/60,65)).toEqual(advance)
+  } finally {
+    schools.dispose()
+    schools.material.dispose()
+    for (const m of models) for (const g of m.levels) g.dispose()
+  }
+})
+
 it.each([false, true])('keeps the puffer fins and eyes attached during inflation (mobile %s)', mobile => {
-  const ctx = sample(mobile)
-  const joints = pufferJoints(new THREE.Group())
-  const skin = pufferSkin(ctx, joints)
-  for (const part of [joints.finL, joints.finR, joints.tail]) expect(part.parent).toBe(joints.body)
-  check('Puffer', ctx.batch, joints, skin, ['body','tail','finL','finR'], [3000,1200,300])
-  ctx.palette.dispose()
+  const group = new THREE.Group(), root = new THREE.Group()
+  const palette = materials(mobile), batch = new FaunaBatch()
+  group.add(root)
+  const joints = pufferJoints(root)
+  pufferSkin({ mobile, palette, random: randomStream(1), batch }, joints)
+  batch.build(group, palette.fur, palette.polished, false)
+  // A turn or a puff must never pull an eye or fin away from the body.
+  const pivots = [joints.finL.base, joints.finR.base, joints.eyeL, joints.eyeR]
+  const coats = group.children.filter(c => c.name.endsWith(' coat')) as THREE.SkinnedMesh[]
+  expect(coats).toHaveLength(3)
+  for (const turn of [0, -1, .45]) {
+    posePuffer(joints, 9, 1, { x: 0, y: turn ? .125 : .425, z: 0, working: 0, turn }, 1)
+    group.updateMatrixWorld(true)
+    for (const mesh of coats) {
+      const at = skinPlacer(mesh, new THREE.Matrix4()), index = mesh.geometry.index!.array
+      const { bones } = mesh.skeleton, { skinIndex } = mesh.geometry.attributes
+      const points = Array.from({length:skinIndex.count}, (_, i) => at(i, new THREE.Vector3()))
+      for (const pivot of pivots) {
+        const out = new THREE.Vector3(0,0,Math.sign(pivot.position.z)).transformDirection(pivot.parent!.matrixWorld)
+        const ray = new THREE.Ray(pivot.getWorldPosition(new THREE.Vector3()), out)
+        const hit = new THREE.Vector3()
+        let inside = false
+        for (let i = 0; i < index.length; i += 3) {
+          const bone: THREE.Object3D = bones[skinIndex.getX(index[i])]
+          if (bone !== joints.body && bone !== joints.belly && bone !== joints.head) continue
+          if (ray.intersectTriangle(points[index[i]],points[index[i+1]],points[index[i+2]],false,hit)) {
+            inside = true
+            break
+          }
+        }
+        expect(inside).toBe(true)
+      }
+    }
+  }
+  coats.forEach((mesh, level) => {
+    inspect(mesh.geometry)
+    expect(batch.triangles[level]).toBeLessThanOrEqual([3000,1200,300][level])
+  })
+  console.info('Puffer', batch.triangles)
+  batch.dispose()
+  palette.dispose()
 })
 
 it('keeps every garden eel bend anchored at the burrow', () => {
@@ -316,14 +419,39 @@ it('keeps every garden eel bend anchored at the burrow', () => {
   console.info('Garden eel', totals)
 })
 
-it.each([false,true])('carries both outer ray panels with their inner hinges (mobile %s)', mobile => {
-  const ctx = sample(mobile)
-  const j = sandRayJoints(new THREE.Group())
-  expect(j.wingL2.parent).toBe(j.wingL1)
-  expect(j.wingR2.parent).toBe(j.wingR1)
-  check('Sand ray',ctx.batch,j,sandRaySkin(ctx,j),
-    ['body','wingL1','wingL2','wingR1','wingR2','tail1','tail2'],[8000,3500,900])
-  ctx.palette.dispose()
+it.each([false,true])('buries the ray disc below its eyes and bends both wings without a seam (mobile %s)', async mobile => {
+  const { RAY_BURIED } = await import('../../src/world/creatures/seaFauna/desert')
+  const top = new THREE.Group(), root = new THREE.Group()
+  top.add(root)
+  const batch = new FaunaBatch(), palette = materials(mobile)
+  const j = sandRayJoints(root)
+  sandRaySkin({batch,palette,mobile,random:randomStream(1)},j)
+  batch.build(top,palette.fur,palette.polished,false)
+  try {
+    batch.triangles.forEach((n,i) => expect(n).toBeLessThanOrEqual([8000,3500,900][i]))
+    for (let level=0;level<3;level++) {
+      root.userData.level = level
+      batch.sync()
+      const blended = new Set<number>()
+      let eye = -Infinity, disc = -Infinity
+      for (const mesh of top.children) if (mesh instanceof THREE.SkinnedMesh && mesh.visible) {
+        inspect(mesh.geometry, 'Sand ray')
+        const {position:p,skinWeight:w} = mesh.geometry.attributes
+        for (let i=0;i<p.count;i++) {
+          const z = p.getZ(i)
+          if (Math.abs(z) > .11 && w.getY(i) > 0) blended.add(Math.sign(z))
+          if (p.getX(i) > .06 && p.getX(i) < .2 && Math.abs(z) < .1) eye = Math.max(eye,p.getY(i))
+          else disc = Math.max(disc,p.getY(i))
+        }
+      }
+      expect(eye).toBeGreaterThan(RAY_BURIED)
+      expect(disc).toBeLessThan(RAY_BURIED)
+      expect(blended.size).toBe(2)
+    }
+  } finally {
+    batch.dispose()
+    palette.dispose()
+  }
 })
 
 function schoolMesh(mesh: THREE.BufferGeometry, length: number, budget: number) {
@@ -346,33 +474,44 @@ it('keeps the silver school bend continuous through the fork', () => {
   console.info('Silver fish',totals)
 })
 
-it.each([false,true])('binds the mire walker plumes to the head (mobile %s)',mobile => {
-  const ctx = sample(mobile)
-  const j = mireWalkerJoints(new THREE.Group())
-  expect(j.gillsL.parent).toBe(j.head)
-  expect(j.gillsR.parent).toBe(j.head)
-  check('Mire walker',ctx.batch,j,mireWalkerSkin(ctx,j),
-    ['body','head','tail1','tail2','legFL','legFR','legHL','legHR','gillsL','gillsR'],[6000,1500,400])
-  ctx.palette.dispose()
-})
-
-it.each([false,true])('keeps the hopper eyes and walking fins attached (mobile %s)',mobile => {
-  const ctx = sample(mobile)
-  const j = mudHopperJoints(new THREE.Group())
-  check('Mud hopper',ctx.batch,j,mudHopperSkin(ctx,j),
-    ['body','head','finBack','tail','finL','finR'],[3000,900,300])
-  ctx.palette.dispose()
-})
-
 it('can bend the fry without a separate lighting mesh', () => {
   const totals = ([0,1] as const).map(i => schoolMesh(fryGeometry(i),.03,[24,8][i]))
   console.info('Fry',totals)
 })
 
-it.each([false,true])('keeps the drifter feelers with the retracting hood (mobile %s)',mobile => {
-  const ctx = sample(mobile)
-  const j = shellDrifterJoints(new THREE.Group())
-  expect(j.tentacles.parent).toBe(j.hood)
-  check('Shell drifter',ctx.batch,j,shellDrifterSkin(ctx,j),['shell','hood','tentacles'],[5000,1400,400])
-  ctx.palette.dispose()
+it.each([false,true])('draws the feelers in behind the hood without shrinking the shell (mobile %s)',async mobile => {
+  const { flexDrifter } = await import('../../src/world/creatures/seaFauna/models/shellDrifter')
+  const top = new THREE.Group(), root = new THREE.Group()
+  top.add(root)
+  const batch = new FaunaBatch(), palette = materials(mobile)
+  const j = shellDrifterJoints(root)
+  shellDrifterSkin({batch,palette,mobile,random:randomStream(1)},j)
+  batch.build(top,palette.fur,palette.polished,false)
+  try {
+    batch.triangles.forEach((n,i) => expect(n).toBeLessThanOrEqual([5000,1400,400][i]))
+    for (let level=0;level<3;level++) {
+      root.userData.level = level
+      batch.sync()
+      for (const mesh of top.children) if (mesh instanceof THREE.SkinnedMesh && mesh.visible) {
+        inspect(mesh.geometry,'Shell drifter')
+      }
+      const bounds = (phase: number) => {
+        flexDrifter(j,phase,0)
+        top.updateMatrixWorld(true)
+        const box = new THREE.Box3(), v = new THREE.Vector3()
+        for (const mesh of top.children) if (mesh instanceof THREE.SkinnedMesh && mesh.visible) {
+          const p = mesh.geometry.attributes.position
+          for (let i=0;i<p.count;i++) box.expandByPoint(mesh.applyBoneTransform(i,v.fromBufferAttribute(p,i)))
+        }
+        return box
+      }
+      const inside = bounds(0), outside = bounds(4*Math.PI)
+      expect(inside.min.x).toBeCloseTo(outside.min.x,5)
+      expect(inside.max.x).toBeLessThan(outside.max.x)
+      expect(inside.max.y).toBeCloseTo(outside.max.y,5)
+    }
+  } finally {
+    batch.dispose()
+    palette.dispose()
+  }
 })

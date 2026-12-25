@@ -257,7 +257,16 @@ const unit = (a: number, b: number, seed: number) => hash2(a, b, seed) / 4294967
 /** Walkable ground round a group's home. Opaque outside this file. */
 export type CreatureGrid = Grid
 interface Grid {
-  n: number; cell: number; x0: number; z0: number
+  n: number; cell: number
+  /**
+   * World x and z of its corner. In an array of its own, not two numbers on the map: planning the bears
+   * after the Yeti family left the family's map, now and then, with a bear shore's corner in place of its
+   * own, though nothing here ever writes one again. The family then stood off its own map, found no way to
+   * its camp, and one player had a camp where another had none (#1065, 24 December 2026). It came and went
+   * with how warm the code was: seen only in Node 24.18 with both of its optimising compilers on; not reproduced
+   * outside the game; not seen in a browser. Numbers in an array stay put.
+   */
+  corner: Float64Array
   /** Metres to the nearest blocked cell, 0 when blocked. */
   clearance: Float32Array
   /** Metres to the nearest cell under water. */
@@ -335,13 +344,14 @@ export function buildGrid(world: CreatureWorld, spec: GroupSpec): Grid {
   }
   chamfer(clearance, n, cell)
   chamfer(shore, n, cell)
-  return spec.contour ? { n, cell, x0, z0, clearance, shore, height, contour: spec.contour, even: (path, half) => even(world, spec, path, half) } : { n, cell, x0, z0, clearance, shore }
+  const corner = Float64Array.of(x0, z0)
+  return spec.contour ? { n, cell, corner, clearance, shore, height, contour: spec.contour, even: (path, half) => even(world, spec, path, half) } : { n, cell, corner, clearance, shore }
 }
 
-const cellX = (g: Grid, k: number) => g.x0 + (k % g.n + .5) * g.cell
-const cellZ = (g: Grid, k: number) => g.z0 + (Math.floor(k / g.n) + .5) * g.cell
+const cellX = (g: Grid, k: number) => g.corner[0] + (k % g.n + .5) * g.cell
+const cellZ = (g: Grid, k: number) => g.corner[1] + (Math.floor(k / g.n) + .5) * g.cell
 function cellAt(g: Grid, x: number, z: number): number {
-  const i = Math.floor((x - g.x0) / g.cell), j = Math.floor((z - g.z0) / g.cell)
+  const i = Math.floor((x - g.corner[0]) / g.cell), j = Math.floor((z - g.corner[1]) / g.cell)
   return i < 0 || j < 0 || i >= g.n || j >= g.n ? -1 : j * g.n + i
 }
 function clearanceAt(g: Grid, x: number, z: number): number {

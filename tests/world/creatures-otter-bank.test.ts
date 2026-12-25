@@ -1,5 +1,8 @@
 import { expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
+import type { Game } from '../../src/core/Game'
+import { roomSeconds } from '../../src/core/clock'
+import { createAlpineFauna } from '../../src/world/creatures/worldFauna'
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
 import { riverOtter } from '../../src/world/creatures/worldFauna/freshwater'
 import {
@@ -9,7 +12,9 @@ import { materials, randomStream, type Ground } from '../../src/world/creatures/
 import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 import { identityFaunaFrame } from '../../src/world/creatures/worldFauna/species'
 import { swimHome } from '../../src/world/creatures/worldFauna/speciesSmall'
+import { setDayClock } from '../../src/world/sky/dayCycle'
 import { buildLakeFloorLayout } from '../../src/world/terrain/LakeFloorScenery'
+import { forEachWildlifeNear } from '../../src/world/wildlifeRegistry'
 import { sierraWorld } from './sierraWorlds'
 
 const water = () => 0
@@ -81,9 +86,10 @@ it('supports the belly and each paw without burying any of the skin at every pla
   expect(plan.otterHome?.bank?.y).toBeGreaterThan(0)
   checkFooting(plan, slope, 4242)
   // Revised Alpine can carry turf to the water. The shallow alternative
-  // still rests on the bed. Leaving it must not snap down to diving depth.
+  // still rests on the bed. Leave only an oblique route from the log so
+  // checking across that route would mistake uphill grass for an obstacle.
   const shelf = resolveFreshwaterHabitat(slope, frame, undefined, logs, {
-    ...shore(4242), grassy: (x, z) => slope(x, z) >= -.05,
+    ...shore(4242), bare: x => x > 3, grassy: (x, z) => slope(x, z) >= -.05,
   })
   const home = shelf.otterHome!
   expect(home.bank?.y).toBeLessThan(0)
@@ -107,7 +113,23 @@ it('supports the belly and each paw without burying any of the skin at every pla
     const original = resolveFreshwaterHabitat(ground, frame, lane, habitat)
     expect({ ...lake, otterHome: original.otterHome }).toEqual(original)
     expect(lake.otterHome).toMatchObject(original.otterHome!)
-    if (lake.otterHome?.bank) checkFooting(lake, ground, seed)
+    if (lake.otterHome?.bank) {
+      checkFooting(lake, ground, seed)
+      // Crossing opposite headings while joining the swimming loop used
+      // to reverse the turn in a single frame on both of these lakes.
+      for (const [scale, phase] of pair) {
+        const pose = newAquaticPose()
+        let previous = 0, turn = 0
+        for (let step = 0; step <= 44 * 60; ++step) {
+          evaluateRiverOtterPose(lake.otterHome, lake.sunkenLogs[0], ground, water,
+            44 + step / 60 - phase, phase, scale, undefined, pose)
+          const change = pose.yaw - previous
+          if (step) turn = Math.max(turn, Math.abs(Math.atan2(Math.sin(change), Math.cos(change))))
+          previous = pose.yaw
+        }
+        expect(turn).toBeLessThan(THREE.MathUtils.degToRad(5))
+      }
+    }
   }
 })
 
@@ -156,6 +178,33 @@ it('chooses the same bank and pose from the same world and room clock, even afte
   batch.dispose()
   palette.dispose()
   expect(largest).toBeLessThan(THREE.MathUtils.degToRad(5))
+})
+
+it('shows the otter to a visitor and nearby bots at the far shore of a classic lake', () => {
+  // A log nine metres off the opposite bank, well outside the inlet's draw range.
+  const shoreZ = frame.lake.centre.z - 110
+  const ground = (x: number, z: number) => slope(x, Math.max(z, shoreZ - z))
+  const farLog = { ...log, start: { ...log.start, z: shoreZ + 9 }, end: { ...log.end, z: shoreZ + 9 } }
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
+  const fauna = createAlpineFauna({ scene, camera } as Game, ground, water, true, clear, frame,
+    undefined, { sunkenLogs: [farLog] }, 2048, undefined, clear, grassy)
+  try {
+    const bank = fauna.freshwater!.otterHome!.bank!
+    camera.position.set(bank.x, 1, bank.z + 1)
+    setDayClock(() => 66)
+    fauna.update(1)
+    const otter = scene.getObjectByName('River otter')!
+    expect(otter.parent!.visible && otter.visible).toBe(true)
+    expect(Math.hypot(otter.position.x - bank.x, otter.position.z - bank.z)).toBeLessThan(.1)
+    let found = false
+    forEachWildlifeNear(bank.x, bank.z, 1, (x, _y, z, _radius, _buffer, id) => {
+      if (id === 'alpine-river-otter' && Math.hypot(x - bank.x, z - bank.z) < .1) found = true
+    }, 2048)
+    expect(found).toBe(true)
+  } finally {
+    setDayClock(roomSeconds)
+    fauna.dispose()
+  }
 })
 
 it('keeps the water routine when the bank is obstructed, grassy, absent or unsurveyed', () => {

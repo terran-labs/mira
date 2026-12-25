@@ -4,8 +4,8 @@ import { exhibits } from './catalog'
 import { FORMER_ITEMS } from './routes'
 import { Stage } from './stage'
 import { waitForLabRelease } from './lifetime'
-import type { Category, Model } from './types'
-import { lookOn, looksOn } from './worlds'
+import type { Category, Choice, Model } from './types'
+import { exhibitLook, looksOn } from './worlds'
 
 export function mountCollection(category: Category, signal: AbortSignal) {
   if (signal.aborted) return
@@ -16,18 +16,14 @@ export function mountCollection(category: Category, signal: AbortSignal) {
   const controls = document.querySelector<HTMLElement>('#parameters')!
 
   const choices = document.querySelector<HTMLElement>('#choices')!
+  const moves = document.querySelector<HTMLElement>('#moves')!
 
   const query = new URLSearchParams(location.search)
   const stage = new Stage(document.querySelector('#grid')!, signal)
   for (const [index, name] of BIOME_NAMES.entries()) biome.add(new Option(name, String(index)))
-  biome.value = String(
-    Math.max(
-      0,
-      RECIPE_IDS.findIndex((name) => name === query.get('biome')),
-    ),
-  )
+  // show() writes the current look into the URL even when nobody chose it.
+  let chosenBiome = RECIPE_IDS.find(id => id === query.get('biome'))
   const offered = looksOn(category)
-  biome.value = String(lookOn(category, Number(biome.value)))
   for (const option of [...biome.options]) if (!offered.includes(Number(option.value))) option.remove()
   // An animal is worth seeing up close, so that page opens on one and not on ten small ones.
   lineup.checked = query.has('lineup') ? query.get('lineup') !== '0' : !query.has('item') && category !== 'NPCs'
@@ -74,18 +70,29 @@ export function mountCollection(category: Category, signal: AbortSignal) {
     controls.closest('details')!.hidden = !controls.childElementCount
   }
 
+  /** Everybody on the NPCs page can be seen by their bones. */
+  const bones: Choice = {
+    id: 'show', label: 'Show', options: [{ value: 'coat', label: 'Coat' }, { value: 'skeleton', label: 'Skeleton' }],
+    get value() { return stage.skeleton ? 'skeleton' : 'coat' },
+    set(value) { stage.skeleton = value === 'skeleton' },
+  }
+
   /** The lists a model offers, each kept in the address under its own id and carried to the next animal. */
   function showChoices(model: Model | undefined) {
     choices.replaceChildren()
-    const now = (id: string) => model?.choices?.().find(choice => choice.id === id)
-    for (const { id } of model?.choices?.() ?? []) {
+    const all = () => [...model?.choices?.() ?? [], ...model && category === 'NPCs' ? [bones] : []]
+    const now = (id: string) => all().find(choice => choice.id === id)
+    for (const { id } of all()) {
       const asked = new URLSearchParams(location.search).get(id), choice = now(id)!
       if (asked !== null && asked !== choice.value && choice.options.some(option => option.value === asked)) choice.set(asked)
     }
     const lists = new Map<string, HTMLSelectElement>()
     /** One choice may bring another with it, so every list says how things stand. */
-    const read = () => { for (const [id, list] of lists) list.value = now(id)!.value }
-    for (const { id, label: name, options } of model?.choices?.() ?? []) {
+    const read = () => {
+      for (const [id, list] of lists) list.value = now(id)!.value
+      moves.textContent = model ? stage.says : ''
+    }
+    for (const { id, label: name, options } of all()) {
       const label = document.createElement('label'), select = document.createElement('select')
       for (const { value, label } of options) select.add(new Option(label, value))
       lists.set(id, select)
@@ -114,7 +121,8 @@ export function mountCollection(category: Category, signal: AbortSignal) {
       return
     }
     const exhibit = exhibits.find((e) => e.id === item.value)!
-    const look = Number(biome.value)
+    const look = exhibitLook(exhibit, chosenBiome)
+    biome.value = String(look)
     const version = ++request
     const url = new URL(location.href)
     if (category === 'NPCs') {
@@ -136,7 +144,7 @@ export function mountCollection(category: Category, signal: AbortSignal) {
     try {
       const models = await stage.show(exhibit, looks.filter(({ look }) => offered.includes(look)))
       if (version !== request) return
-      if (exhibit.single) showChoices(models?.[0])
+      showChoices(models?.[0])
       state.textContent = ''
     } catch (error) {
       if (version === request) state.textContent = 'Could not open ' + exhibit.label + '. ' + String(error)
@@ -151,6 +159,7 @@ export function mountCollection(category: Category, signal: AbortSignal) {
   if (exhibits.some((e) => e.id === selected && e.category === category)) item.value = selected
   item.addEventListener('change', () => void show(), { signal })
   biome.addEventListener('change', () => {
+    chosenBiome = RECIPE_IDS[Number(biome.value)]
     lineup.checked = false
     void show()
   }, { signal })

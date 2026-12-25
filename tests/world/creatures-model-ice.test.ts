@@ -219,7 +219,9 @@ it('Seal hitches along on its chest or its hips and never slides backward', () =
     let low = Infinity
     const at = skinPlacer(skin, worldFrame)
     for (let i = 0; i < skin.geometry.attributes.position.count; i++) low = Math.min(low, at(i, v).y)
-    expect(Math.abs(low),'lowest point at ' + t.toFixed(2) + ' s').toBeLessThan(.03)
+    // A pale strip opens under the belly if the skin only skims the ice.
+    expect(low,'floating at ' + t.toFixed(2) + ' s').toBeLessThan(0)
+    expect(low,'sinking at ' + t.toFixed(2) + ' s').toBeGreaterThan(-.03)
   }
   expect(humped).toBe(1)
   expect(before).toBeCloseTo(5,6)

@@ -75,6 +75,7 @@ export function createVolcanicFauna(ctx: WorldFaunaContext): FamilyHandle {
     const root = joint(top, 'Basalt tortoise ' + (i + 1))
     root.scale.setScalar(member.spec.scale)
     const model = basaltTortoise(coat, root, i)
+    model.rig.tread = land
     const frame = newFamilyPose()
     root.userData.stance = frame.body
     const moths = frame.moths.map((pose, j) => {
@@ -114,14 +115,17 @@ export function createVolcanicFauna(ctx: WorldFaunaContext): FamilyHandle {
     if (disposed || !Number.isFinite(seconds)) return
     guards.finishWarm()
     const initialized = Number.isFinite(shown)
-    if (initialized && (game.isPaused || seconds <= last)) return
+    // Paused, nobody moves, but the camera may: which animals show, and how finely, still follows it.
+    const frozen = initialized && (game.isPaused || seconds <= last)
     const eye = camera.position
     if (!Number.isFinite(eye.x + eye.y + eye.z)) return
-    const dt = initialized ? seconds - last : 0
-    last = seconds
-    const roomTime = dayNow()
-    if (!initialized || dt > .6 || Math.abs(roomTime - shown) >= 20) shown = roomTime
-    else shown += dt * (1 + Math.max(-.5, Math.min(.5, (roomTime - shown - dt) * .5)))
+    const dt = initialized && !frozen ? seconds - last : 0
+    if (!frozen) {
+      last = seconds
+      const roomTime = dayNow()
+      if (!initialized || dt > .6 || Math.abs(roomTime - shown) >= 20) shown = roomTime
+      else shown += dt * (1 + Math.max(-.5, Math.min(.5, (roomTime - shown - dt) * .5)))
+    }
     const hour = hourWhere(home.x, data.size, shown), vehicles = worldVehicles(), room = !!creatureRoom()
     const tileX = nearestImage(home.x, eye.x, data.size) - home.x
     const tileZ = nearestImage(home.z, eye.z, data.size) - home.z
@@ -132,12 +136,12 @@ export function createVolcanicFauna(ctx: WorldFaunaContext): FamilyHandle {
     }
     const range = faunaRange.value
     top.visible = range > 0
-    for (let i = 0; i < families.length; i++) {
+    if (!frozen) for (let i = 0; i < families.length; i++) {
       const { member, model, frame, moths, visitor } = families[i]
       notice(frame, visitor, vehicles, data.size, shown, dt, room)
       volcanicPose(plan!, i, shown, hour, land, frame, visitor, glow.value, beat.value)
       applyCreaturePose(model.rig, member, frame.body)
-      model.pose(frame.look)
+      model.pose(frame.look, frame.body)
       for (const wing of moths) {
         const p = wing.pose
         wing.root.position.set(p.x, p.y, p.z)
@@ -163,7 +167,7 @@ export function createVolcanicFauna(ctx: WorldFaunaContext): FamilyHandle {
         extra--
       } else root.userData.level = d < middle * middle ? 1 : 2
     }
-    guards.update(dt, seconds, vehicles, top.position)
+    if (!frozen) guards.update(dt, seconds, vehicles, top.position)
     batch.sync()
   }
 

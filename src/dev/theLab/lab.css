@@ -131,6 +131,8 @@ details { margin-left:auto;position:relative }
 #parameters { position:absolute;right:0;top:100%;padding:16px;width:min(320px,80vw);z-index:3;max-height:55vh;overflow:auto }
 #parameters label { margin:7px 0 }
 #state { margin:10px 0;color:var(--stage-muted) }
+#moves { margin:10px 2px 0;font-size:.95rem }
+#moves:empty { display:none }
 #grid { display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px }
 figure { position:relative;margin:0;overflow:hidden;border-radius:12px;background:#70777e;aspect-ratio:2.05 }
 figure canvas,.landscape canvas { width:100%;height:100%;display:block;touch-action:none;cursor:grab }

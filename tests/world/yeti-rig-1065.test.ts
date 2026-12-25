@@ -105,21 +105,64 @@ describe('Yeti skin', () => {
     }
   })
 
-  it('keeps a dark pupil and a catchlight in both eyes when the coat takes over', () => {
-    const { y, meshes, dispose } = model()
-    const { skeleton, geometry } = meshes.find(m => m.name.endsWith('middle coat'))!
-    const gaze = skeleton.bones.findIndex(bone => bone.id === y.bones.gaze.id)
-    const { skinIndex, skinWeight, position, color } = geometry.attributes
-    const dark = new Set<number>(), light = new Set<number>()
-    for (let i = 0; i < position.count; i++) {
-      if (skinIndex.getX(i) !== gaze || !skinWeight.getX(i)) continue
-      const eye = Math.sign(position.getZ(i))
-      if (color.getX(i) < .02 && color.getZ(i) < .02) dark.add(eye)
-      if (color.getX(i) > .5 && color.getZ(i) > .5) light.add(eye)
+  it('covers both eyes at the bottom of a blink, even with a bowed head', () => {
+    const ray = new THREE.Ray(), hit = new THREE.Vector3()
+    for (const mobile of [false, true]) for (const index of [1, family.length - 1]) {
+      const { y, top, meshes, dispose } = model(mobile, 1, index, 0, true)
+      try {
+        const coat = meshes.find(m => m.name.endsWith('near coat'))!
+        const glass = meshes.find(m => m.name.endsWith('near eyes and nose'))!
+        const eye = glass.skeleton.bones.findIndex(bone => bone.uuid === y.bones.gaze.uuid)
+        const { skinIndex } = glass.geometry.attributes
+        const faces = coat.geometry.index!.array
+        y.rig.root.userData.level = 0
+        y.animate(0, { ...yetiLookAtRest(), huddle: 1, tilt: .7, turn: .65, alert: 1 })
+        for (const closed of [false, true]) {
+          // Sweep the same lid in the posed skull, independent of when this member blinks.
+          y.bones.lids.rotation.z = closed ? 0 : y.bones.lidArc
+          top.updateMatrixWorld(true)
+          const local = y.bones.skull.matrixWorld.clone().invert()
+          const iris = skinPlacer(glass, local), skin = skinPlacer(coat, local)
+          const points = Array.from({ length: coat.geometry.attributes.position.count }, (_, i) => skin(i, new THREE.Vector3()))
+          const visible = new Set<number>()
+          for (let i = 0; i < skinIndex.count; i++) {
+            if (skinIndex.getX(i) !== eye) continue
+            iris(i, ray.origin)
+            const side = Math.sign(ray.origin.z)
+            if (visible.has(side)) continue
+            ray.direction.set(1, .18, .31 * side).normalize()
+            let hidden = false
+            for (let j = 0; j < faces.length; j += 3) {
+              const a = points[faces[j]], b = points[faces[j+1]], c = points[faces[j+2]]
+              if (a.x < ray.origin.x && b.x < ray.origin.x && c.x < ray.origin.x) continue
+              if (ray.intersectTriangle(c, b, a, true, hit)) { hidden = true; break }
+            }
+            if (!hidden) visible.add(side)
+          }
+          expect(visible.size, family[index].age).toBe(closed ? 0 : 2)
+        }
+      } finally { dispose() }
     }
-    expect(dark.size).toBe(2)
-    expect(light.size).toBe(2)
-    dispose()
+  })
+
+  it.each([false, true])('keeps the pupils and catchlights at the coat switch (phone %s)', mobile => {
+    const { y, meshes, dispose } = model(mobile)
+    try {
+      for (const name of ['near eyes and nose', 'middle coat']) {
+        const { skeleton, geometry } = meshes.find(m => m.name.endsWith(name))!
+        const gaze = skeleton.bones.findIndex(bone => bone.uuid === y.bones.gaze.uuid)
+        const { skinIndex, skinWeight, position, color } = geometry.attributes
+        const dark = new Set<number>(), light = new Set<number>()
+        for (let i = 0; i < position.count; i++) {
+          if (skinIndex.getX(i) !== gaze || !skinWeight.getX(i)) continue
+          const eye = Math.sign(position.getZ(i))
+          if (color.getX(i) < .02 && color.getZ(i) < .02) dark.add(eye)
+          if (color.getX(i) > .5 && color.getZ(i) > .5) light.add(eye)
+        }
+        expect(dark.size, name).toBe(2)
+        expect(light.size, name).toBe(2)
+      }
+    } finally { dispose() }
   })
 
   it('looks with its eyes before its head and keeps the same shoulder on a pass behind', () => {

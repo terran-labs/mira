@@ -26,13 +26,13 @@ const BUILDS: Readonly<Record<GoatKind, GoatBuild>> = {
   billy:    { horn: 1,   hornWidth: 1,   beard: 1,   head: 1.06, muzzle: 1.07, hump: .16, shag: .09 },
   nanny:    { horn: .94, hornWidth: .78, beard: .84, head: 1,    muzzle: 1,    hump: .129, shag: .078 },
   yearling: { horn: .54, hornWidth: .73, beard: .34, head: 1.07, muzzle: .92,  hump: .088, shag: .063 },
-  kid:      { horn: .15, hornWidth: .54, beard: 0,   head: 1.34, muzzle: .49,  hump: .006, shag: .032 },
+  kid:      { horn: .15, hornWidth: .54, beard: 0,   head: 1.34, muzzle: .49,  hump: .006, shag: .047 },
 }
 
 // The hair map adds cool highlights. The fibres shade from ivory to dry
 // straw, with the darkest wool inside the legs and under the belly.
 const wool = color(0xf3deb7), ivory = color(0xfaf3e1), oat = color(0xb19c6d), umber = color(0x604d2d)
-const shell = color(0xe1bda1)
+const shell = color(0xb0968e)
 const soot = color(0x292420), ash = color(0x817872), black = color(0x110f0f)
 
 const V = (x: number, y: number, z = 0) => new THREE.Vector3(x, y, z)
@@ -53,7 +53,9 @@ function goatHead(ctx: Coat, root: THREE.Group, bones: GoatSkeleton, build: Goat
     return [x + (muzzle - 1) * Math.max(0, x - .055), y - (muzzle - 1) * .154 * t, z, h, w]
   })
   // The pad spans the bridge, then pinches to a dark centre above the cleft lip.
-  face.loft(snout([[.205, -.146, 0, .012, .032], [.22, -.154, 0, .023, .04], [.236, -.164, 0, .021, .042],
+  const pad = (points: number[][]) => snout(points).map(([x, y, ...rest]) =>
+    [x - (kid ? .003 : 0), y - (kid ? .008 : 0), ...rest])
+  face.loft(pad([[.205, -.146, 0, .012, .032], [.22, -.154, 0, .023, .04], [.236, -.164, 0, .021, .042],
     [.245, -.172, 0, .015, .035], [.248, -.177, 0, .007, .017]]),
   (p, h) => mix(black, ash, .27 * smooth(h, -.15, 1)), { rings: 10, steps: 1 })
   chin.loft(snout([[.007, -.064, 0, .031, .056], [.081, -.117, 0, .039, .052], [.146, -.166, 0, .03, .041],
@@ -61,24 +63,30 @@ function goatHead(ctx: Coat, root: THREE.Group, bones: GoatSkeleton, build: Goat
   (p, h, f, t) => mix(oat, soot, .78 * smooth(t, .78, 1)), { rings: 10, steps: 1 })
   if (beard) {
     const fall = (ctx.mobile ? .179 : .186) * beard
+    // Keep the hidden root in the jaw. Narrow the visible tuft with its
+    // length so that the yearling has a point even before the guard hairs.
+    const breadth = Math.min(1, beard / BUILDS.nanny.beard)
+    const tuft = (x: number, y: number, z: number, h: number, w = h) =>
+      [.111 + (x - .111) * breadth, y, z * breadth, h * breadth, w * breadth]
     chin.over(strand(root, jaw, [
       { bone: bones.beardRoot, at: V(.64 + .111 * build.head, withers + .165 - .18 * build.head),
         way: V(-.18, -1), soft: .061 * build.head * beard },
-    ])).loft(snout([[.123, -.128, 0, .042, .039], [.111, -.172, 0, .061, .048],
-      [.094, -.18 - fall * .41, 0, .046, .037], [.083, -.18 - fall * .77, 0, .021, .018],
-      [.077, -.18 - fall, 0, .002, .003]]),
+    ])).loft(snout([
+      [.123, -.14 + .012 * breadth, 0, .042 * breadth, .039 * breadth],
+      tuft(.111, -.172, 0, .061, .048), tuft(.094, -.18 - fall * .41, 0, .046, .037),
+      tuft(.083, -.18 - fall * .77, 0, .021, .018), tuft(.077, -.18 - fall, 0, .002, .003)]),
     (p, h, f, t) => mix(oat, wool, smooth(t, .05, .83)), { rings: 10, steps: 2 })
     if (ctx.mobile) {
       // A few uneven locks break up the solid wedge even at phone resolution.
       for (const [x, z, reach] of [[.067, -.011, .97], [.079, .004, 1.05], [.094, .012, .91]]) {
-        chin.loft([[.11, -.172, z, .016], [.068 + .3 * x, -.18 - .68 * fall, z, .012],
-          [x, -.18 - .186 * beard * reach, z * 1.25, .002]],
+        chin.loft([tuft(.11, -.172, z, .016), tuft(.068 + .3 * x, -.18 - .68 * fall, z, .012),
+          tuft(x, -.18 - .186 * beard * reach, z * 1.25, .002)],
         (p, h) => mix(oat, wool, .52 + .29 * h), { rings: 6, steps: 1, near: true })
       }
     }
   }
   for (const s of sides) {
-    face.tube(snout([[.219, -.15, s * .032, .001], [.234, -.157, s * .037, .007],
+    face.tube(pad([[.219, -.15, s * .032, .001], [.234, -.157, s * .037, .007],
       [.243, -.171, s * .029, .006], [.244, -.183, s * .015, .002]]), 0x050404, 6, 1)
     face.tube(snout([[.149, -.16, s * .042, .001], [.179, -.186, s * .043, .003],
       [.215, -.198, s * .035, .0028], [.236, -.193, s * .006, .0015]]), soot, 5, 1)
@@ -96,7 +104,7 @@ function goatHead(ctx: Coat, root: THREE.Group, bones: GoatSkeleton, build: Goat
       [-.021, .122, .021, .016], [-.042, .165, .03, .011], [-.071, .2, .04, .006],
       [-.105, .228, .05, .0008]]
     face.tube(horn.map(([x,y,z,r]) => [x * l - .014, .081 + y * l, s * (.047 + z * l), r * w]),
-      (p, h, f, t) => mix(black, ash, (.51 + .22 * Math.cos(50 * t)) * (1 - smooth(t, .13, .69))), 10, 3)
+      (p, h, f, t) => mix(black, ash, kid ? .36 + .41 * t : (.51 + .22 * Math.cos(50 * t)) * (1 - smooth(t, .13, .69))), 10, 3)
 
     const pivot = ears[s < 0 ? 0 : 1]
     const ear = new Sculpt(ctx, pivot, 'Pinna', false, strand(root, head, [
@@ -110,9 +118,10 @@ function goatHead(ctx: Coat, root: THREE.Group, bones: GoatSkeleton, build: Goat
       [-.029, .055, s * .065, .019, .036], [-.038, .096, s * .113, .012, .021],
       [-.043, .135, s * .14, .001, .003]],
     (p, h, f, t) => {
-      const cup = smooth(h * s, .42, .98) * (1 - smooth(t, .61, .94))
+      // The cup faces forward on both ears. Keep a cream fringe round the edge and tip.
+      const cup = smooth(h * s, .2, .86) * (1 - smooth(t, .61, .94))
       const root = mix(oat, shell, smooth(t, .05, .43))
-      return mix(ivory, root, cup * (.8 + .13 * Math.cos(32 * f)))
+      return mix(wool, root, cup)
     }, { rings: 10, steps: 2, axis: [0, 1, 0], grain: 2.2 })
     ear.finish()
   }
@@ -127,7 +136,7 @@ function goatHead(ctx: Coat, root: THREE.Group, bones: GoatSkeleton, build: Goat
  * carry the flank above the opening, fading towards spine and belly. */
 function goatSkin(root: THREE.Group, b: GoatSkeleton, legs: readonly LegSpec[], back: Hold, fade: number) {
   const down = V(0, -1)
-  const limbs = legs.map(({ hipX, hipY, hipZ, footX, ankle }, i) => {
+  const limbs = legs.map(({ hipX, hipY, hipZ, footX, ankle, fore }, i) => {
     const { upper, lower, cannon, foot, blade } = b.limbs[i]
     const elbow = V(0, 0), wrist = V(0, 0)
     placeOf(lower, root, elbow)
@@ -138,10 +147,10 @@ function goatSkin(root: THREE.Group, b: GoatSkeleton, legs: readonly LegSpec[], 
     const hold = strand(root, support, [
       { bone: upper, at: V(hipX, hipY - .066), way: down, soft: .177 },
       { bone: lower, at: elbow, way: down, soft: .134 },
-      { bone: cannon, at: wrist, way: down, soft: .075 },
+      { bone: cannon, at: wrist, way: down, soft: fore ? .075 : .099 },
       { bone: foot, at: V(footX, ankle), way: down, soft: .05 },
     ])
-    return { hipX, side: Math.sign(hipZ), hold }
+    return { hipX, side: Math.sign(hipZ), hold, forearm: fore ? lower : undefined }
   })
   const bones = [...new Set(limbs.flatMap(l => l.hold.bones))]
   const patch = (own?: typeof limbs[number]): Hold => ({
@@ -157,6 +166,16 @@ function goatSkin(root: THREE.Group, b: GoatSkeleton, legs: readonly LegSpec[], 
       const share = own ? 1 - smooth(p.y, .362, .54) * (1 - flank) : flank
       back.weigh(p, amount * (1 - share), shares)
       limb.hold.weigh(p, amount * share, shares)
+      // At full reach the forearm swings clear of the chest. Keep its
+      // pull off the ribs and give it back gradually down the inside of the leg.
+      if (limb.forearm) {
+        const arm = shares.get(limb.forearm) ?? 0
+        const ribs = (1 - smooth(p.x, .14, .275)) * (own ? smooth(p.y, .27, .47) : 1)
+        if (arm && ribs) {
+          shares.set(limb.forearm, arm * (1 - ribs))
+          shares.set(b.chest, (shares.get(b.chest) ?? 0) + arm * ribs)
+        }
+      }
     },
   })
   return { body: patch(), legs: limbs.map(patch) }
@@ -174,14 +193,18 @@ function goatLeg(ctx: Coat, root: THREE.Group, spec: LegSpec, limb: GoatSkeleton
   // square to the bent leg doubles back on its neighbour above the elbow.
   const dx = fore ? -.055 : .061, h = fore ? .126 : .132
   // Leave a strip of belly between the two inner arms, even in a long stride.
+  // Carry the heel back around the cannon. The outer arc needs room as
+  // the gaskin swings almost horizontal at full extension.
+  const heel = fore ? 0 : .012
   const shank = [
     [hipX + .62 * dx, .503, .806 * z, h, .097],
     [hipX + .81 * dx, .467, .87 * z, h * .94, .088],
     [hipX + .92 * dx, .434, .922 * z, h * .86, .082],
     [hipX + .87 * dx, .397, .944 * z, .094, .072],
     [hipX + .61 * dx, .352, .96 * z, .081, .064],
-    [x + .21 * dx, .299, z, .07, .055],
-    [x, wrist.y, z, .056, .049], [x, .225, z, .044, .039],
+    [x + .21 * dx, fore ? .299 : wrist.y + .036, z, .07, .055],
+    [x - heel, wrist.y, z, .056 + .6 * heel, .049],
+    [x - .5 * heel, fore ? .225 : wrist.y - .039, z, .044 + .32 * heel, .039],
     [x, .18, z, .035, .032], [x, .12, z, .032, .029],
     [x - .005, ankle, z, .04, .036], [x, ankle - .022, z, .028, .027],
   ]

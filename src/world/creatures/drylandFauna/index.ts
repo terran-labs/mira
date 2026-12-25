@@ -16,7 +16,7 @@ import {
 } from '../shield'
 import { CreatureShieldVisual } from '../shieldVisual'
 import type { WorldFaunaContext } from '../worldFauna'
-import { FaunaBatch } from '../worldFauna/batch'
+import { FaunaBatch, shieldBetween } from '../worldFauna/batch'
 import { joint, materials, randomStream, type Coat } from '../worldFauna/sculpt'
 import { burrowingOwl } from './models/burrowingOwl'
 import { fennecFox } from './models/fennecFox'
@@ -25,7 +25,7 @@ import { prairieDog } from './models/prairieDog'
 import type { DrylandModel } from './models/types'
 import { buildMounds, moundGround } from './mounds'
 import { matchesDrylands, planDrylands, type DrylandPlan } from './plan'
-import { drylandPose, newFrame, SAND, TOWN, type Frame, type Moment, type Role } from './pose'
+import { CYCLE, drylandPose, newFrame, SAND, TOWN, type Frame, type Moment, type Role } from './pose'
 import { poseWhereabouts, type Whereabouts } from '../meet'
 
 const watch = defineParam({
@@ -97,15 +97,23 @@ function create(ctx: WorldFaunaContext): DrylandsHandle {
   // independent of the animal, including for a visitor passing out of view.
   const animals = rigs.map(rig => {
     const { root, role, frame, model } = rig
-    const extended = role === 'owl' ? { flight: 1 } : role === 'fox' ? { curl: 1 }
-      : role === 'jerboa' ? { hop: 1, phase: Math.PI } : { yip: 1 }
-    const bounds = batch.fitEllipsoid(root,[
-      () => model.pose(frame.look),
-      () => model.pose({ ...frame.look, ...extended }),
-    ],.025)!
+    type Look = Frame['look']
+    const extended: Partial<Look>[] = role === 'owl' ? [{ bob: 1 }, { stretchLeft: 1 }, { stretchRight: 1 }]
+      // Its brush lies furthest out half curled, as it wakes or settles in the middle of whatever its round has it do.
+      : role === 'fox' ? [{ curl: 1 }, ...[.3, .45, .6].flatMap(asleep => [1.5, 5, 10, 12.2, 16, 23.5].map(t => {
+        const dawn = newFrame()
+        drylandPose(site,role,{ ...moment, seconds: t-CYCLE*site.phase, hour: 16.7+1.6*asleep },dawn)
+        return dawn.look
+      }))]
+        : role === 'jerboa' ? [{ hop: 1, phase: Math.PI }] : [{ yip: 1 }]
+    const fit = (looks: Partial<Look>[]) => batch.fitEllipsoid(root,looks.map(look => () => model.pose({ ...frame.look, ...look })),.025)!
+    const folded = fit([{}, ...extended]), bounds = { ...folded }
+    // A perched owl keeps a narrow shield. It widens as the wings open, and not before.
+    const spread = role === 'owl' ? fit([-1, 0, 1].map(flap => ({ flight: 1, flap }))) : undefined
     root.userData.shieldBounds = bounds
     const actor = { x: 0, y: 0, z: 0, radius: bounds.radius, naturalEscape: false }
-    return { ...rig, bounds, actor, shield: createCreatureShieldState(), visual: new CreatureShieldVisual(scene) }
+    const open = spread && (() => { shieldBetween(folded,spread,frame.look.flight,bounds); actor.radius = bounds.radius })
+    return { ...rig, bounds, actor, open, shield: createCreatureShieldState(), visual: new CreatureShieldVisual(scene) }
   })
   let disposed = false, warming = false
   function* warmMeshes() {
@@ -139,12 +147,13 @@ function create(ctx: WorldFaunaContext): DrylandsHandle {
     const vehicles = worldVehicles()
     moment.visitors = vehicles.length ? vehicles : worldPeople()
     active = site.floor > worldLavaAltitude.value + .5
-    for (const { frame, role, root, model, head, bounds, actor } of animals) {
+    for (const { frame, role, root, model, head, bounds, actor, open } of animals) {
       drylandPose(site,role,moment,frame)
       root.position.set(frame.x,frame.y,frame.z)
       root.rotation.y = frame.yaw
       model.pose(frame.look)
       if (head) head.rotateX(frame.tilt)
+      open?.()
       actor.x = frame.x + bounds.offsetX*Math.cos(frame.yaw)
       actor.z = frame.z - bounds.offsetX*Math.sin(frame.yaw)
       actor.y = frame.y + bounds.offsetY

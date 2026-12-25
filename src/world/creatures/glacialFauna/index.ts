@@ -28,6 +28,7 @@ import { dayNow } from '../../sky/dayCycle'
 import { hourWhere } from '../../sky/hourWhere'
 import { createYetiSpeechCue, yetiSpeechAt, type YetiSpeechCue } from '../../yetiCamp/language/timing'
 import { freezeMatrix } from '../../staticMatrix'
+import { skyAccessLight } from '../../terrain/caves/skyAccessNodes'
 import { isGlacialWorld } from '../../terrain/glacialFlora/glacialPlacement'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
@@ -78,9 +79,8 @@ interface Body {
   shieldVisual?: CreatureShieldVisual
   lastPulse?: number
   shield: { offsetX: number; offsetY: number; rx: number; ry: number; rz: number; radius: number }
-  /** Attention, as the deer keep it: when it last earned a look. */
-  quietSince?: number
-  visit?: number
+  /** Share of the greeting carried from the previous frame. */
+  warmth: number
   yeti?: Yeti & { look: YetiLook; age: YetiAge | 'baby'; carries: boolean }
   bear?: ReturnType<typeof polarBear> & { look: BearLook; kind: string; slideAt: (time: number) => number }
 }
@@ -171,7 +171,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     root.add(patch)
     registerAcrossWater(patch, 'above')
     const made: Body = {
-      name, root, member, home, shade: patch, phase: poses() * 36, pose: newCreaturePose(member.spec.species.legs.length),
+      name, root, member, home, warmth: 0, shade: patch, phase: poses() * 36, pose: newCreaturePose(member.spec.species.legs.length),
       rig: undefined as unknown as CreatureRig, shieldState: createCreatureShieldState(),
       shield: { offsetX: 0, offsetY: 1.2 * member.spec.scale, rx: 1, ry: 1.4, rz: 1, radius: 1 },
     }
@@ -298,6 +298,16 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     return best < reach ? smooth(reach - best, 0, reach * .6) : 0
   }
   const guest = { x: 0, z: 0, id: 0 }
+
+  // Eligibility changes in a single frame when a driver brakes or a resident
+  // starts walking. Let the body take one stride to lift or lower its head.
+  // Only the weight lingers. The shared guest coordinates belong to this frame.
+  const greet = (b: Body, target: number, dt: number) => {
+    const walk = b.member.spec.species.walk
+    const step = dt * walk.speed / walk.stride
+    b.warmth += THREE.MathUtils.clamp(target - b.warmth, -step, step)
+    return b.warmth
+  }
   const turnTo = (b: Body, x: number, z: number) => {
     if (wrapSize) {
       x = nearestImage(x, b.pose.x, wrapSize)
@@ -315,7 +325,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     look.turn = look.gaze.head
   }
 
-  function driveYeti(b: Body, t: number, people: readonly WorldPerson[], now: number, huddle: number, frozen: boolean) {
+  function driveYeti(b: Body, t: number, people: readonly WorldPerson[], now: number, huddle: number, dt: number) {
     const one = b.one!, y = b.yeti!, pose = b.pose, look = y.look, age = y.age
     const seated = !pose.moving && atFire(gathering, one.index, pose.x, pose.z)
     const at = Math.max(pose.graze, pose.look, pose.rest, pose.drink)
@@ -332,23 +342,25 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     const cruise = one.member.spec.species.walk.speed * one.member.spec.scale
     // A car on the camp approach can watch the lesson. Come closer and
     // the teacher and child give the visitor their full attention.
-    const warmth = pose.moving ? 0 : guestOf(b, people, seated ? 8 : 40, guest)
-    let alert = Math.max(.6 * pose.look * (1 - sit), warmth * (1 - .5 * huddle)), turn = warmth > .02 ? turnTo(b, guest.x, guest.z) : 0, tilt = 0, wave = 0
+    const target = pose.moving ? 0 : guestOf(b, people, seated ? 8 : 40, guest)
+    const warmth = greet(b, target, dt)
+    let alert = Math.max(.6 * pose.look * (1 - sit), warmth * (1 - .5 * huddle)), turn = target > .02 ? turnTo(b, guest.x, guest.z) : 0, tilt = 0, wave = 0
     if (one.visiting >= 0 && one.trip) {
       const person = people.find(p => p.id === one.visitor)
       if (person) turn = turnTo(b, person.x, person.z)
       alert = Math.max(alert, one.visiting); tilt = one.play * Math.sin(t * .9); play = Math.max(play * (1 - one.visiting), .5 * one.play)
-    } else if (warmth > .3 && !pose.moving) {
+    } else if (target > .3 && !pose.moving) {
       // A grown one, the nearest to a vehicle that has stopped a while, raises an arm to it.
       // The young tip their heads at it instead.
       const parked = residents.parkedFor(guest.id, now) > WAVE_AFTER && Math.hypot(guest.x - pose.x, guest.z - pose.z) < WAVE_NEAR
       if (age === 'young' || age === 'adolescent') tilt = parked ? .8 * Math.sin(t * .55 + b.phase) : 0
-      else if (parked && !frozen && waver < 0 && now > waveSince + 14) { waver = bodies.indexOf(b); waveSince = now }
+      else if (parked && dt > 0 && waver < 0 && now > waveSince + 14) { waver = bodies.indexOf(b); waveSince = now }
     }
     if (waver === bodies.indexOf(b)) {
       const into = now - waveSince
       wave = smooth(into, 0, 1.2) * (1 - smooth(into, 5, 6.4))
-      if (into > 6.4 || pose.moving) { waver = -1; if (pose.moving) wave = 0 }
+      // The first step starts at rest. Let the pose lower the hand as pace rises.
+      if (into > 6.4) waver = -1
     }
     look.alert = alert; look.tilt = tilt; look.wave = wave
     look.pace = Math.min(1, pose.speed / cruise); look.stride = pose.stride
@@ -385,14 +397,15 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
   }
 
   const glancePose = newCreaturePose(4)
-  function driveBear(b: Body, t: number, people: readonly WorldPerson[]) {
+  function driveBear(b: Body, t: number, people: readonly WorldPerson[], dt = 0) {
     const one = b.one!, bear = b.bear!, pose = b.pose, look = bear.look, cub = bear.kind === 'cub'
     const hole = plans.holes[one.group]
     // At the place furthest out on the ice the grown bear fishes, flat at the hole, and the cubs play.
     const stop = hole && plans.bearPlan.groups[one.group].stops[hole.stop]
     const fishing = stop && !pose.moving && Math.hypot(pose.x - stop.x, pose.z - stop.z) < 9 ? Math.max(pose.graze, pose.look, pose.rest, pose.drink) : 0
     const bit = (one.member.seed >>> 3) & 1
-    const warmth = pose.moving ? 0 : guestOf(b, people, 32, guest)
+    const target = pose.moving ? 0 : guestOf(b, people, 32, guest)
+    const warmth = greet(b, target, dt)
     look.fish = cub ? 0 : fishing
     const copy = cub && one.index === 2 ? smooth(pose.since, 2, 3.6) * smooth(pose.until, 1, 3) * pose.graze : 0
     look.play = cub ? Math.max(pose.graze * (1 - copy), fishing, one.play) : 0
@@ -408,15 +421,16 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     look.feed = free * (cub ? copy : pose.graze * (1 - look.roll) * (1 - look.sit))
     look.slide = pose.moving && !one.trip && waterSeaFrozen.value ? bear.slideAt(shown) : 0
     look.alert = Math.max(one.visiting, warmth * (1 - look.fish) * (1 - look.roll))
-    let turn = warmth > .02 ? turnTo(b, guest.x, guest.z) : 0
+    let turn = target > .02 ? turnTo(b, guest.x, guest.z) : 0
     if (one.visiting >= 0) { const person = people.find(p => p.id === one.visitor); if (person) turn = turnTo(b, person.x, person.z) }
-    if (bear.kind === 'mother' && pause > 0 && !one.trip && warmth <= .02 && !fishing) {
-      const cub = residents.bears.find(other => other.group === one.group && other.index === 2)
+    if (bear.kind === 'mother' && pause > 0 && !one.trip && !fishing) {
+      // Keep her head up when she turns from the straggler to the driver.
+      look.alert = Math.max(look.alert, pause)
+      const cub = target <= .02 && residents.bears.find(other => other.group === one.group && other.index === 2)
       if (cub) {
         // The mother is advanced first. Sample her straggler at this same room time.
         creaturePose(cub.plan, cub.group, cub.index, shown, cub.ground, glancePose)
         turn = turnTo(b, glancePose.x, glancePose.z)
-        look.alert = Math.max(look.alert, pause)
       }
     }
     attend(look, turn, 2.1)
@@ -430,12 +444,13 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
   }
 
   /** The smallest: in the woven pack while the family walks, set down beside it at each place. */
-  function driveRider(t: number, people: readonly WorldPerson[]) {
+  function driveRider(t: number, people: readonly WorldPerson[], dt: number) {
     if (!rider || !carrier?.one) return
     const y = rider.yeti!
     // Let the baby notice a parked visitor even while the adult watches the path.
-    const warmth = guestOf(carrier, people, 40, guest)
-    const turn = warmth > .02 ? turnTo(carrier, guest.x, guest.z) : .56 * Math.sin(t * .4)
+    const target = guestOf(carrier, people, 40, guest)
+    const warmth = greet(rider, target, dt)
+    const turn = target > .02 ? turnTo(carrier, guest.x, guest.z) : .56 * Math.sin(t * .4)
     attend(y.look, turn, .82)
     ride(carrier.yeti!, carrier.pose, y, rider.member, rider.pose, y.look, down, land, t, warmth)
   }
@@ -464,6 +479,12 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
       anyNear ||= o.near
     }
     for (const hole of holes) hole.visible = offset[hole.userData.home as number].near
+    // The clock goes on with nobody near: whoever pauses and flies up sees them where they are now.
+    if (!frozen) {
+      const room = dayNow()
+      if (!initialized || !(Math.abs(room - shown) < 20) || !(dt > 0 && dt < .6)) shown = room
+      else shown += dt * (1 + Math.max(-.5, Math.min(.5, (room - shown - dt) * .5)))
+    }
     if (!anyNear) {
       context.speech = undefined
       if (!frozen) for (const b of bodies) { b.root.visible = false; hideShield(b) }
@@ -471,11 +492,8 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
       batch.sync()
       return
     }
-    if (!frozen) {
-      const room = dayNow()
-      if (!initialized || !(Math.abs(room - shown) < 20) || !(dt > 0 && dt < .6)) shown = room
-      else shown += dt * (1 + Math.max(-.5, Math.min(.5, (room - shown - dt) * .5)))
-    }
+    // The shade's blue is painted, not lit. As bright as by day it would glow on the night's snow.
+    shadeMaterial.color.setScalar(1 - .95 * skyAccessLight.night)
     let people = worldPeople()
     if (!people.length) {
       if (!frozen || !selfReady) { self.x = eye.x; self.y = eye.y; self.z = eye.z; selfReady = true }
@@ -514,8 +532,8 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
       b.root.userData.level = distance > mid2 ? 2 : distance > near2 ? 1 : 0
       if (b.yeti && b.root.userData.level === 0 && !selected?.includes(b)) b.root.userData.level = 1
       if (!b.root.visible) { if (!frozen) hideShield(b); continue }
-      if (b.yeti) driveYeti(b, t + b.phase, people, now, huddle, frozen)
-      else driveBear(b, t + b.phase, people)
+      if (b.yeti) driveYeti(b, t + b.phase, people, now, huddle, dt)
+      else driveBear(b, t + b.phase, people, dt)
       b.root.position.x += o.x; b.root.position.z += o.z
       b.shade.visible = b.root.userData.level < 2
       if (b.shade.visible) layShade(b.shade, pose, one.ground)
@@ -525,7 +543,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
       rider.root.visible = carrier.root.visible
       rider.root.userData.level = carrier.root.userData.level
       if (rider.root.visible) {
-        driveRider(t, people)
+        driveRider(t, people, dt)
         rider.root.position.x += offset[0].x; rider.root.position.z += offset[0].z
         rider.shade.visible = down > .83 && rider.root.userData.level < 2
         if (rider.shade.visible) layShade(rider.shade, rider.pose, land)
@@ -617,48 +635,76 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     group.clear()
   }
 
-  // Fit each one's shield to its whole posed outline: standing, turned, seated and arm raised.
+  // Fit each one's shield to its whole posed outline: standing, turned, seated and arm raised, at every part of its
+  // stride, a bear at every place of its round, and the young with their arms flung up at play.
   for (const b of bodies) {
     const one = b.one
     if (!one) continue
-    const stand = () => { creaturePose(one.plan, one.group, one.index, 0, flat, one.pose); b.pose = one.pose }
-    const samples: (() => void)[] = []
+    const stand = (t = 0, on: CreatureGround = flat) => { creaturePose(one.plan, one.group, one.index, t, on, one.pose); b.pose = one.pose }
+    const samples: (() => void)[] = [], { walk } = one.member.spec.species, { cycle } = one.plan.groups[one.group]
+    /** The first second of its round at which that is so, if there is one. */
+    const first = (is: (t: number) => boolean) => { for (let t = 0; t < cycle; t += .5) if (is(t)) return t; return undefined }
+    const under = (t: number) => { stand(t); return one.pose.moving && one.pose.speed > .97 * walk.speed * one.member.spec.scale }
+    // Eight parts of a stride, from the first moment at which it is well under way.
+    const going = first(t => under(t) && under(t + walk.stride / walk.speed))
+    const strides = going === undefined ? [] : [0, 1, 2, 3, 4, 5, 6, 7].map(k => going + k / 8 * walk.stride / walk.speed)
     if (b.yeti) {
-      const y = b.yeti
-      const poses: Partial<YetiLook>[] = [{}, { alert: 1, turn: .7 }, { alert: 1, turn: -.7 }, { wave: 1 }, { sit: 1 }]
-      if (y.pack) poses.push({ pace: 1, stride: .25 }, { pace: 1, stride: .75 }, { sit: 1, down: .65, lower: 1 })
-      for (const set of poses) {
+      const y = b.yeti, play = y.age === 'young' ? 1 : y.age === 'adolescent' ? .6 : 0
+      // Half way down it leans furthest over its feet, and an arm on its way up to a wave points straight out.
+      const sets: Partial<YetiLook>[] = [{}, { alert: 1, turn: .7 }, { alert: 1, turn: -.7 }, { wave: .6 }, { wave: 1 }, { sit: .5 }, { sit: 1 }]
+      if (y.pack) sets.push({ pace: 1, stride: .25 }, { pace: 1, stride: .75 }, { sit: 1, down: .65, lower: 1 })
+      const looks: [set: Partial<YetiLook>, t: number, round?: number][] = sets.map(set => [set, 0])
+      for (const t of strides) looks.push([{ pace: 1 }, 0, t])
+      // Seconds at which one arm or the other is right up, with the body turned most to either side.
+      if (play) for (const t of [.476, 1.428, 3.332, 4.284, 6.188]) looks.push([{ play, alert: .6 * play }, t])
+      for (const [set, t, round] of looks) {
         samples.push(() => {
-          stand()
-          const v = { ...yetiLookAtRest(), ...set }
+          stand(round)
+          const v = { ...yetiLookAtRest(), ...(round === undefined ? {} : { stride: one.pose.stride }), ...set }
           y.posture(one.pose, one.member, v, flat)
           applyCreaturePose(b.rig, one.member, one.pose)
-          y.animate(0, v)
+          y.animate(t, v)
           applyCreatureLegs(b.rig, one.member, one.pose)
           foldKnees(y.bones, one.member.spec.species.legs, v.sit)
-          restHands(y.bones, v, one.pose, 0, flat)
+          restHands(y.bones, v, one.pose, t, flat)
         })
       }
     } else if (b.bear) {
-      const bear = b.bear
+      const bear = b.bear, hole = plans.holes[one.group]
+      const take = (set: Partial<BearLook>, t = 0) => samples.push(() => {
+        stand(t)
+        const v = { ...bearLookAtRest(), ...set, stride: one.pose.stride }
+        bear.posture(one.pose, one.member, v, 0, flat, hole)
+        applyCreaturePose(b.rig, one.member, one.pose)
+        bear.animate(0, v)
+        applyCreatureLegs(b.rig, one.member, one.pose)
+        bear.paws(one.pose, one.member)
+      })
       for (const set of [{}, { alert: 1, turn: 2.1 }, { alert: 1, turn: -2.1 }, { sit: 1 }, { feed: 1 },
-        { rest: 1 }, { roll: .5 }, { roll: 1 }, { slide: 1 }, { inspect: 1 }] as Partial<BearLook>[]) {
-        samples.push(() => {
-          stand()
-          const v = { ...bearLookAtRest(), ...set }
-          bear.posture(one.pose, one.member, v, 0, flat)
-          applyCreaturePose(b.rig, one.member, one.pose)
-          bear.animate(0, v)
-          applyCreatureLegs(b.rig, one.member, one.pose)
-          bear.paws(one.pose, one.member)
-        })
+        { rest: 1 }, { roll: .5 }, { roll: 1 }, { slide: 1 }, { inspect: 1 }] as Partial<BearLook>[]) take(set)
+      for (const t of strides) take({ pace: 1 }, t)
+      // At every place of its round as it is there in play, on that ground and at the moment it is busiest: lying down its paws
+      // follow a slope, and at the hole the leader's goes right down in the water. Then half way there.
+      const { stops } = one.plan.groups[one.group], busiest = stops.map(() => ({ t: NaN, most: 0 }))
+      for (let t = 0; t < cycle; t += .5) {
+        stand(t)
+        const { x, z, moving, graze, look, rest, drink } = one.pose, busy = Math.max(graze, look, rest, drink)
+        if (moving || !busy) continue
+        const off = (s: number) => Math.hypot(x - stops[s].x, z - stops[s].z)
+        const here = busiest[stops.reduce((near, _, s) => off(s) < off(near) ? s : near, 0)]
+        if (busy > here.most) { here.most = busy; here.t = t }
+      }
+      for (const [s, { t, most }] of busiest.entries()) if (most) for (const later of hole?.stop === s ? [0, 1.6] : [0]) {
+        samples.push(() => { stand(t, one.ground); bear.look.gaze = undefined; driveBear(b, bear.dipsAt + later, []) })
       }
     }
     const fitted = batch.fitEllipsoid(b.root, samples)
     if (fitted) {
       b.yeti?.pack?.protect(fitted, samples)
-      b.shield = fitted
+      b.root.userData.shieldBounds = b.shield = fitted
     }
+    // Nobody has looked at anything yet.
+    if (b.bear) Object.assign(b.bear.look, { gaze: undefined, gazeAt: undefined })
   }
   if (rider) rider.shield = { offsetX: 0, offsetY: .32, rx: .45, ry: .5, rz: .42, radius: .45 }
   update(0)

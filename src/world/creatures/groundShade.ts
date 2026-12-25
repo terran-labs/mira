@@ -14,6 +14,7 @@ import * as THREE from 'three/webgpu'
 import { attribute, float, uniform, vec3, vertexColor } from 'three/tsl'
 import { faunaShade } from '../../../shared/faunaParams'
 import { retire } from '../../core/retire'
+import { skyAccessLight } from '../terrain/caves/skyAccessNodes'
 import { scenery, type Ground } from './worldFauna/sculpt'
 
 type N = any // TSL's arithmetic nodes are dynamically typed.
@@ -133,8 +134,10 @@ export class GroundShade {
       name: 'Animal ground shade', transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2,
     }), mobile)
     const strength: N = uniform(faunaShade.value).onFrameUpdate(() => faunaShade.value)
+    // The shade is painted. Dim its colour with the snow at night, as for the polar bears.
+    const light: N = uniform(1).onFrameUpdate(() => 1 - .95 * skyAccessLight.night)
     const skin: N = vertexColor()
-    material.colorNode = vec3(skin.rgb)
+    material.colorNode = vec3(skin.rgb).mul(light)
     material.opacityNode = float(skin.a).mul(attribute('aShade', 'float') as N).mul(strength).min(1)
     this.mesh = new THREE.InstancedMesh(geometry, material, n)
     this.mesh.name = 'Animal ground shade'
@@ -165,12 +168,16 @@ export class GroundShade {
     }
     laid[k] = x; laid[k + 1] = p.y; laid[k + 2] = z; laid[k + 3] = yaw; laid[k + 4] = s; laid[k + 5] = pitch; laid[k + 6] = roll
     if (stance) { this.underFeet(i, plan, x, p.y, z, yaw, s, stance); return }
-    const cos = Math.cos(yaw), sin = Math.sin(yaw), long = plan.long * s, wide = plan.wide * s
+    // The spread of a reclining animal includes its flippers. Keep the darkest
+    // part under the belly so a raised head casts no detached patch ahead.
+    const belly = root.userData.bellyShade
+    const cos = Math.cos(yaw), sin = Math.sin(yaw)
+    const long = plan.long * s * (belly ? .62 : 1), wide = plan.wide * s * (belly ? .87 : 1)
     const cx = x + (plan.x * cos + plan.z * sin) * s, cz = z + (plan.z * cos - plan.x * sin) * s
     const under = this.ground(cx, cz), gap = p.y + plan.low * s - under, room = Math.max(long, wide)
     // Gone by the time the body is its own length up, and none for a swimmer under a sheet of ice.
     const dark = gap < -.5 * room ? 0 : plan.close * (1 - THREE.MathUtils.smoothstep(gap, .04, room))
-    this.set(i, dark)
+    this.set(i, belly ? 1.95 * dark : dark)
     if (!(dark > 0)) return
     this.shown++
     const ax = cos * long, az = -sin * long, bx = sin * wide, bz = cos * wide

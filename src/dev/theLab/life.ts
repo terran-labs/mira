@@ -6,6 +6,20 @@ import { emptyPlan } from '../../world/water/whaleSharks/plan'
 import { WhaleSharks } from '../../world/water/whaleSharks/WhaleSharks'
 import { whaleSharkGlow } from '../../../shared/whaleSharkParams'
 
+/** Inspect a whole picture at once, then return to the live second. */
+function swim(pose: (time: number) => void) {
+  let t = 0
+  pose(t)
+  return {
+    update(dt: number) { t += dt; pose(t) },
+    through(look: () => void) {
+      try {
+        for (let i = 0; i < 48; i++) { pose(i * .75); look() }
+      } finally { pose(t) }
+    },
+  }
+}
+
 function creature(id: 'manta' | 'jelly', label: string): Exhibit {
   return {
     id,
@@ -16,20 +30,20 @@ function creature(id: 'manta' | 'jelly', label: string): Exhibit {
       const object = new Scene()
       const terrain: FaunaTerrain = { heightAt: () => -32 }
       const fauna = new AbyssalFauna(object, terrain, new Camera())
-      const jelly = id === 'jelly'
-      const specimen = jelly ? fauna.jellies : fauna.mantas
-      const other = jelly ? fauna.mantas : fauna.jellies
-      other.visible = false
-
-      // Stage one specimen in place. The shader still runs the live swim and light cycles.
       const weights = hueWeights(look)
       const hue = faunaHues[weights.indexOf(Math.max(...weights))]
-      const geometry = specimen.geometry
+      fauna.distantMantas.visible = false
+      if (id === 'manta') {
+        fauna.jellies.visible = false
+        return { object, radius: 3.5, ...swim(t => fauna.stageManta(t, hue)), dispose: () => fauna.dispose() }
+      }
+      fauna.mantas.visible = false
+      const geometry = fauna.jellies.geometry
       geometry.instanceCount = 1
-      geometry.getAttribute('faunaAt').setXYZW(0, 0, jelly ? 1.5 : 0, 0, jelly ? 1 : 3)
-      geometry.getAttribute('faunaPose').setXYZW(0, 0, 0, jelly ? 0.31 : 0.64, 0)
+      geometry.getAttribute('faunaAt').setXYZW(0, 0, 1.5, 0, 1)
+      geometry.getAttribute('faunaPose').setXYZW(0, 0, 0, .31, 0)
       geometry.getAttribute('faunaTint').setXYZW(0, ...hue, 1)
-      return { object, radius: jelly ? 2.8 : 3.5, dispose: () => fauna.dispose() }
+      return { object, radius: 2.8, dispose: () => fauna.dispose() }
     },
   }
 }
@@ -45,6 +59,7 @@ function sharkBesideManta(id: string, label: string, daylight: number): Exhibit 
     id,
     label,
     category: 'NPCs',
+    defaultBiome: 'archipelago',
     parameters: [waterAbyssalGlow.def.id, whaleSharkGlow.def.id],
     build(look) {
       const object = new Scene()
@@ -53,25 +68,19 @@ function sharkBesideManta(id: string, label: string, daylight: number): Exhibit 
       fauna.jellies.visible = false
       const weights = hueWeights(look)
       const hue = faunaHues[weights.indexOf(Math.max(...weights))]
-      const mg = fauna.mantas.geometry
-      mg.instanceCount = 1
-      // In front of the shark's head toward the camera, large enough to read beside it: an
-      // abyssal manta's wingspan against a 14 m whale shark.
-      mg.getAttribute('faunaAt').setXYZW(0, 3.5, 1.8, 4.5, 4.5)
-      mg.getAttribute('faunaPose').setXYZW(0, 0.5, 0, 0.64, 0)
-      mg.getAttribute('faunaTint').setXYZW(0, ...hue, 1)
+
       const sharks = new WhaleSharks(object, {
         plan: () => emptyPlan({ seed: 1, size: 2048, sea: 0 }), roomTime: () => 0,
         eye: out => out.set(0, 0, 0), people: () => [], towed: () => false, game: {},
       }, null)
-      let tail = 0, t = 0
-      const pose = () => sharks.stage([{ x: -2, y: -0.5, z: 1, length: 14, yaw: Math.PI / 2, tail, speed: 0.6,
-        activity: 0.25 + 0.15 * Math.sin(t * 0.4), spotSeed: 717, glowSeed: 4171 }], look)
-      pose()
       return {
         object, radius: 8, daylight,
-        // A slow stroke (about seven seconds) and a gently varying activity, so the light breathes.
-        update(dt) { t += dt; tail += dt * Math.PI * 2 * 0.14; pose() },
+        ...swim(t => {
+          fauna.stageManta(t, hue, 3.5, 1.8, 4.5, 4.5, .5)
+          const tail = t * Math.PI * 2 * .14
+          sharks.stage([{ x: -2, y: -.5, z: 1, length: 14, yaw: Math.PI / 2, tail, speed: .6,
+            activity: .25 + .15 * Math.sin(t * .4), spotSeed: 717, glowSeed: 4171 }], look)
+        }),
         dispose: () => { sharks.dispose(); fauna.dispose() },
       }
     },

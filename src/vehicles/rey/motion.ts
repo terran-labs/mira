@@ -7,11 +7,14 @@ import { ReyFootGait, type ReyGaitFoot, type ReyGroundContact, type ReyTerrainPr
 import { REY_REST_HEIGHT, reyEyeMotion, reyFingerCurl, reyTurnLead, reyWeightShift } from './params'
 import type { ReySkeleton } from './skeleton'
 import { ContactIK } from './contactIK'
+import { PASS_CHEST_LIMIT, PASS_HEAD_LIMIT } from './passing'
 
 export type { ReyGroundContact, ReyTerrainProbe } from './footGait'
 
 export interface ReyMotionInput {
   readonly riderName?: string
+  /** A just passed rider, in the shoulder frame. The quiet interval follows the same room clock. */
+  readonly passing?: { readonly direction: Vector3; readonly age: number }
   /** A point relative to the rider, sampled when attention shifts. */
   readonly lookAside?: (out: Vector3, now: number) => boolean
   /** Explicit world-space focal point for a directed look. */
@@ -92,6 +95,7 @@ export class ReyMotion {
   private chestYaw = 0
   private effort = 0
   private breath = 0
+  get inhalation(): number { return Math.sin(this.breath) }
 
   private look(p: ReyMotionInput, steer: number, dt: number, looking: boolean): void {
     const name = p.riderName ?? ''
@@ -108,21 +112,23 @@ export class ReyMotion {
     const t = local - (1 + jitter(seed) * 2)
     this.eyes.blink = blinkAt(t) + (jitter(seed + 1) < .14 ? blinkAt(t - .24) : 0)
 
-    const glance = local - (.4 + 2 * jitter(seed + 2))
-    const hold = .35 + .55 * jitter(seed + 3)
+    const pass = p.attention ? undefined : p.passing
+    const glance = pass ? pass.age : local - (.4 + 2 * jitter(seed + 2))
+    const hold = pass ? .55 : .35 + .55 * jitter(seed + 3)
     const attention = !looking ? 0 : p.attention ? 1 :
       MathUtils.smoothstep(glance, 0, .12) * (1 - MathUtils.smoothstep(glance, hold, hold + .24))
-    if (attention && !p.attention && (this.lookSlot !== slot || p.reset)) {
+    if (attention && !pass && !p.attention && (this.lookSlot !== slot || p.reset)) {
       this.lookSlot = slot
       if (!p.lookAside?.(this.focus, now)) {
         this.focus.set((jitter(seed + 4) - .5) * 6, jitter(seed + 5) * 2, -6)
       }
       this.focus.applyQuaternion(this.rootRotation).add(this.rootPosition)
     }
-    const target = this.sight.copy(p.attention ?? this.focus).sub(this.rootPosition).applyQuaternion(this.inverseRoot)
+    const target = pass ? pass.direction : this.sight.copy(p.attention ?? this.focus).sub(this.rootPosition).applyQuaternion(this.inverseRoot)
     const influence = Number.isFinite(target.lengthSq()) ? attention * (1 - Math.abs(steer)) : 0
+    const limit = pass ? PASS_HEAD_LIMIT : 1.88
     const yaw = -steer * MathUtils.degToRad(reyTurnLead.value) - (influence ?
-      influence * MathUtils.clamp(Math.atan2(target.x, -target.z), -1.88, 1.88) : 0)
+      influence * MathUtils.clamp(Math.atan2(target.x, -target.z), -limit, limit) : 0)
     const pitch = influence ? influence * MathUtils.clamp(Math.atan2(target.y - .74, Math.hypot(target.x, target.z)), -.99, .68) : 0
     // Solve in sight order. The pupils keep the residual as the skull catches up.
     // Each slower stage follows the previous one, never the raw steering signal.
@@ -261,8 +267,10 @@ export class ReyMotion {
     // ribs, independent of the load carried by each planted boot.
     this.effort = mix(this.effort, activity, 1 - Math.exp(-(activity > this.effort ? 1.8 : .46) * dt))
     this.breath = (this.breath + dt * (1.85 + this.effort * 2.4)) % (2 * Math.PI)
-    const inhale = Math.sin(this.breath) * (.009 + this.effort * .014)
-    const turn = this.chestYaw * .24 + swing * .19 - stanceYaw * (p.towed ? 1 : .31)
+    const inhale = this.inhalation * (.009 + this.effort * .014)
+    const glanceTurn = p.passing && !p.attention
+      ? MathUtils.clamp(this.chestYaw * .24, -PASS_CHEST_LIMIT, PASS_CHEST_LIMIT) : this.chestYaw * .24
+    const turn = glanceTurn + swing * .19 - stanceYaw * (p.towed ? 1 : .31)
       - follow.side * carry * follow.forward * .20
     const bow = -crouch * .115 - run * this.strideWeight * .075 - braking * .10 - carry * follow.forward * .31
     const tilt = -support * .082 - carry * follow.across * .23

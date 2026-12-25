@@ -53,7 +53,18 @@ function itinerary(seed: number, species: SpeciesSpec, scale: number, start: Poi
     leg.start = time
     legs.push(leg)
   }
-  function finish(): CreatureMember {
+  function finish(repeatLap = false): CreatureMember {
+    // The meadow clock can replay the first leg without a trip to the lake.
+    // Step off the circle's tangent onto the heading we came home on.
+    if (repeatLap) {
+      const lap = legs[0], p = lap.path, home = legs[legs.length - 1].path
+      const turn = turnOnSpot(spec, start.x, start.z, p.hx[p.n - 1], p.hz[p.n - 1],
+        home.hx[home.n - 1], home.hz[home.n - 1], lap.to)
+      if (turn) {
+        turn.start = lap.start + lap.pre + lap.move + lap.post
+        legs.splice(1, 0, turn)
+      }
+    }
     for (let i = 0; i < legs.length; i++) {
       const leg = legs[i], p = leg.path, prev = legs[(i + legs.length - 1) % legs.length], a = prev.path
       leg.turn = turnOnSpot(spec, p.x[0], p.z[0], a.hx[a.n - 1], a.hz[a.n - 1], p.hx[0], p.hz[0], prev.to)
@@ -125,7 +136,7 @@ function herd(site: Site & { shore: number[] }, seed: number) {
     })
     route.travel(path, 45 + i * 3.6, 1.12, 1)
     route.travel(path.reverse(), 108 - i * 3.6, 1.12, 0)
-    return route.finish()
+    return route.finish(kind === 'calf')
   })
   return { id: 8632, members, cycle: 144, phase: 0,
     stops: [{ ...at(site, 16), activity: 'graze' as const }, { ...at(site, 0), activity: 'drink' as const }] }

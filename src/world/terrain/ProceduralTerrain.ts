@@ -129,7 +129,7 @@ import { coniferDeepCrowns } from './conifers/coniferForest'
 /** How long a rebuild waits for the tree prep worker before planting without it. */
 const CONIFER_PREP_WAIT_MS = 2500
 import { createCast, hasCast, type CastHandle } from '../creatures/cast'
-import { MEET_CAMERA_BACK, MEET_LATER, meetAtVent, meetBand, meetFind, meetFramed, meetRank, meetRefused, meetSmall, startNear, type MeetFound, type MeetGround } from '../creatures/meet'
+import { MEET_CAMERA_BACK, MEET_LATER, MEET_STAY, meetAtVent, meetBand, meetFind, meetFramed, meetRank, meetRefused, meetSmall, startNear, type MeetFound, type MeetGround } from '../creatures/meet'
 import type { MeetRefusal, MeetStart, StartPlace } from '../Terrain'
 import { dayNow } from '../sky/dayCycle'
 import { sunWhere } from '../sky/sunWhere'
@@ -2389,6 +2389,9 @@ export class ProceduralTerrain implements Terrain {
       // The same question for the moment the arrival's cover lifts: an animal on its round has walked on by then.
       const next = asked.later ? undefined : this.fauna?.whereabouts(animal, now + MEET_LATER, nth)
       if (next) asked = { ...asked, later: { x: next.x, y: next.y, z: next.z } }
+      // And where it has walked to a few seconds into the visit: asked only of one whose place is its own and not a show's or a perch's.
+      const then = next ? this.fauna?.whereabouts(animal, now + MEET_LATER + MEET_STAY, nth) : undefined
+      if (then && Number.isFinite(then.x + then.y + then.z)) asked = { ...asked, after: { x: then.x, y: then.y, z: then.z } }
       const one = meetFind(asked, ground, floats, aspect)
       const score = meetRank(one?.spot)
       if (one && (!found || score < rank)) { found = one; rank = score }
@@ -2404,7 +2407,8 @@ export class ProceduralTerrain implements Terrain {
         : 'nothing within 130 m that a braked vehicle holds on, so the least steep footing: it may roll'}${why ? `: ${why}` : ''}`
     const sight = !spot.seen ? 'no place in reach has it in view, so the ground may hide it' : spot.open ? undefined : 'a trunk or a rock may stand before it'
     const shade = spot.shaded ? 'it stands in shade' : undefined, feet = spot.low ? 'its feet show under the drag ring' : undefined
-    const lit = shade && feet ? `${shade}; ${feet}` : shade ?? feet
+    const walk = spot.leaves ? 'it is on the move and may leave the picture' : undefined
+    const lit = [shade, feet, walk].filter(Boolean).join('; ') || undefined
     const hid = sight && lit ? `${sight}; ${lit}` : sight ?? lit
     const searched = far && hid ? `${far}; ${hid}` : far ?? hid
     // What the place is, when the family said (the narwhals' next surfacing), before how it was found.

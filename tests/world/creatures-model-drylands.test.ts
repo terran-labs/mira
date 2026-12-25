@@ -14,13 +14,13 @@ type Bounds = (tier: number) => T.Box3
 
 /** Measure the same weighted vertices the production batch submits. */
 function examine<Model>(name: string, maxBones: number, make: (ctx: Coat, root: T.Group) => Model,
-  check: (model: Model, bounds: Bounds, root: T.Group) => void) {
+  check: (model: Model, bounds: Bounds, root: T.Group) => void, mobile = false) {
   for (const seed of seeds) {
-    const batch = new FaunaBatch(), palette = materials(false)
+    const batch = new FaunaBatch(), palette = materials(mobile)
     const top = new T.Group(), root = new T.Group()
     root.name = name
     top.add(root)
-    const model = make({ batch, palette, random: randomStream(seed), mobile: false }, root)
+    const model = make({ batch, palette, random: randomStream(seed), mobile }, root)
     batch.build(top, palette.fur, palette.polished, true)
     try {
       const meshes = top.children.filter((m): m is T.SkinnedMesh => m instanceof T.SkinnedMesh && m.name.startsWith(name))
@@ -178,9 +178,17 @@ it('keeps the owl planted through a bob and head turn and opens each wing indepe
   })
 })
 
-it('extends the prairie dog nose to greet, stands, and lifts its forepaws in the jump', () => {
+it.each([false,true])('grounds the prairie dog, reaches to greet and lifts the paws in a jump (mobile %s)', mobile => {
   examine('Prairie dog', 19, prairieDog, (model, bounds, root) => {
     const rest: PrairieDogPose = { ...gaze, stride: 0, walk: 0, stand: 0, yip: 0, greet: 0 }
+    for (const slopeX of [-.18,.18]) {
+      const slopeZ = .075
+      model.pose({ ...rest, slopeX, slopeZ })
+      for (const side of ['left','right']) {
+        const sole = point(root.getObjectByName(side+' fore paw')!)
+        expect(sole.y).toBeCloseTo(sole.x*slopeX+sole.z*slopeZ, 4)
+      }
+    }
     for (const tier of [0,1,2]) {
       model.pose(rest)
       const initial = bounds(tier)
@@ -208,5 +216,5 @@ it('extends the prairie dog nose to greet, stands, and lifts its forepaws in the
       model.pose(rest)
       expect(bounds(tier).equals(initial)).toBe(true)
     }
-  })
+  }, mobile)
 })

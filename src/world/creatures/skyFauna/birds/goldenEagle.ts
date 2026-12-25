@@ -1,5 +1,6 @@
 import { color, mix, smooth, type Paint } from '../../worldFauna/sculpt'
 import { bird } from './bird'
+import { covertFade, covertRows } from './plumage'
 
 const umber = color(0x382521), mantle = color(0x654336), sun = color(0xc48d50)
 const shaft = color(0x231e24), ash = color(0xb69d80)
@@ -11,25 +12,32 @@ const back: Paint = (p, top, side) => mix(umber, mantle, .5 + .31 * top + .16 * 
 
 export const goldenEagle = bird({
   name: 'Golden eagle', length: .85, span: 2.1,
-  bill: .104, hook: .032, iris: 0xb4712b, cere: 0xefb635, leg: 0xeab43c, throat: .022,
+  bill: .058, tip: .111, eye: [.035,.014,.048], hook: .013, iris: 0x96622f, cere: 0xd9a739, leg: 0xeab43c,
+  boots: true, hackles: true, gape: 0xba893f, throat: .022,
   breast: back,
   // The gold comes up out of the brown of the back: laid on whole, it was a collar with an edge.
   nape: (p, top, side, t) => mix(back(p, top, side, t), hackles(p, top, side, t), smooth(t, .05, .6)),
   face: (p, top, side, t) => mix(hackles(p, top, side, t), umber, smooth(p.x, -.043, .055)),
   tail: (p, top) => mix(shaft, ash, smooth(p.x, -.36, -.28) * (.28 + .2 * Math.cos(57 * p.x)) + .07 * top),
-  fan: .215, wedge: .048, train: .425, neck: 0,
-  outline: [[.15, -.135], [.132, -.214], [.207, -.145], [.127, -.171]],
+  fan: .215, wedge: .048, neck: 0, wristLead: 1.81,
+  outline: [[.127, -.152], [.134, -.378], [.237, -.105], [.145, -.166]],
   split: .785,
-  tips: [[.215, .913, .089], [.146, .974, .103], [.064, 1, .106],
+  tips: [[.174, .913, .089], [.128, .974, .103], [.064, 1, .106],
     [-.022, .992, .095], [-.109, .964, .076], [-.19, .908, .055]],
   wing: (z, chord, top) => {
-    const shoulder = mix(umber, mantle, .65 + .23 * Math.cos(chord * 18 - z * 4))
-    const coverts = mix(shoulder, sun, .23 * smooth(top, 0, 1) * (1 - z))
-    const upper = mix(coverts, shaft, smooth(chord, .58, .98) + smooth(z, .56, .94))
-    const base = smooth(chord, .23, .48) * (1 - smooth(z, .57, .86))
+    const rows = covertRows(z,chord)
+    const shoulder = mix(umber, mantle, .62 + 1.12*rows)
+    const coverts = mix(shoulder, sun, smooth(top,0,1) * (.17*(1-z) + .28*rows + .01*covertFade(z)))
+    // The inner feather roots disappear into brown scapulars. Keep the
+    // dark border out on the hand where the primaries part.
+    const upper = mix(coverts, shaft, smooth(chord,.62,.98) * smooth(z,.23,.48) + smooth(z,.56,.94))
+    const base = smooth(chord, .23, .48) * smooth(z,.11,.36) * (1 - smooth(z, .57, .86))
     const bars = .6 + .31 * Math.cos(36 * chord + 6 * z)
     return mix(upper, mix(mantle, ash, base * bars), smooth(-top, .02, .48))
   },
-  vane: (z, top, u) => mix(shaft, ash, (.23 + .37 * smooth(-top, .04, .76) + .19 * Math.cos(14 * u)) *
-    (1 - smooth(u, .55, .96)) * (1 - .37 * z)),
+  vane: (z, top, u) => {
+    const outer = mix(shaft, ash, (.23 + .37 * smooth(-top, .04, .76) + .19 * Math.cos(14 * u)) *
+      (1 - smooth(u, .55, .96)) * (1 - .37 * z))
+    return mix(mantle, outer, smooth(z,.23,.45))
+  },
 })

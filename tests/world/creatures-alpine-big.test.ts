@@ -7,9 +7,11 @@ import * as quality from '../../src/core/quality'
 import { ALPINE_BIG_CAST } from '../../src/world/creatures/alpineBig'
 import { planValley } from '../../src/world/creatures/alpineBig/plan'
 import { bearPose, cubGround, elkPose, herdClock, newFrame } from '../../src/world/creatures/alpineBig/pose'
+import * as people from '../../src/world/people'
 import { PLANETS } from '../../src/world/planetRecipes'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import * as day from '../../src/world/sky/dayCycle'
+import * as sky from '../../src/world/sky/hourWhere'
 import { ALPINE_CROWN_RADIUS } from '../../src/world/terrain/alpineCanopy'
 import { TREE_STRIDE } from '../../src/world/terrain/forest'
 import { freshwaterLakesOf } from '../../src/world/terrain/forestLayout'
@@ -18,6 +20,7 @@ import { HeightSampler } from '../../src/world/terrain/sampler'
 import { forEachWildlifeMark, wildlifeMarkSourceCount } from '../../src/world/wildlifeMarks'
 import { wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
 import { sharedTerrain } from './sharedTerrain'
+import { slotsOf } from './skinSlots'
 import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 
 function habitat(seed: number) {
@@ -134,6 +137,119 @@ it('takes the herd to the lake at dusk and keeps the calves on the meadow across
     }
   }
 })
+
+// Enclose all three coats in each bone's own frame. A point inside a box can't
+// move farther than its fastest corner, and skin weights only average those moves.
+function skinCorners(meshes: THREE.SkinnedMesh[]) {
+  const boxes = new Map<THREE.Object3D, THREE.Box3>(), p = new THREE.Vector3()
+  for (const mesh of meshes) {
+    const { bones, boneInverses } = mesh.skeleton, { position } = mesh.geometry.attributes
+    for (let i = 0; i < position.count; i++) for (const slot of slotsOf(mesh, i, true)) {
+      const bone = bones[slot]
+      if (!boxes.has(bone)) boxes.set(bone, new THREE.Box3())
+      boxes.get(bone)!.expandByPoint(p.fromBufferAttribute(position, i).applyMatrix4(boneInverses[slot]))
+    }
+  }
+  expect(boxes.size).toBeGreaterThan(0)
+  return [...boxes].flatMap(([bone, { min, max }]) => Array.from({ length: 8 }, (_, i) => ({
+    bone, last: new THREE.Vector3(),
+    local: new THREE.Vector3(i & 1 ? min.x : max.x, i & 2 ? min.y : max.y, i & 4 ? min.z : max.z),
+  })))
+}
+
+// A calf used to turn through a right angle in one frame when the meadow clock repeated.
+it('keeps every elk facing and moving continuously through a day and repeated meadow laps', () => {
+  const game = gameAt(0), duration = 240, hz = 60, dusk = day.cyclePhaseFromSolarHour(18)
+  let t = 0, frame = 0
+  const hour = () => day.solarHourFromCyclePhase(dusk + t / duration)
+  vi.spyOn(people, 'worldVehicles').mockReturnValue([])
+  vi.spyOn(day, 'dayNow').mockImplementation(() => t)
+  vi.spyOn(day, 'effectiveDayLength').mockReturnValue(duration)
+  vi.spyOn(sky, 'hourWhere').mockImplementation(hour)
+  const cast = ALPINE_BIG_CAST.create({ ...habitat(373048), game: game as unknown as Game, liquidHeightAt: () => -Infinity })
+  // The scene keeps ticking while we replay earlier moments on the herd's clock.
+  function show(k: number) {
+    t = k / hz
+    cast.update(++frame / hz)
+  }
+  try {
+    const { plan, elk } = cast.valley, group = plan.groups[elk]
+    const top = game.scene.getObjectByName('Alpine bears and elk')!, identity = new THREE.Matrix4()
+    const p = new THREE.Vector3(), q = new THREE.Vector3()
+    const { x, z } = group.stops[0]
+    game.camera.position.set(x, cast.frames[elk][0].body.y + 2, z)
+    const herd = cast.frames[elk].map(({ body }) => {
+      const root = top.children.find(o => o.userData.stance === body)!
+      const meshes = top.children.filter((m): m is THREE.SkinnedMesh =>
+        m instanceof THREE.SkinnedMesh && m.name.startsWith(root.name + ','))
+      return { root, body, meshes, corners: skinCorners(meshes), heading: new THREE.Vector2(),
+        turn: { far: 0, k: 0 }, candidates: [] as { bound: number; k: number }[] }
+    })
+    // From dusk to dusk, including two complete replays between trips to water.
+    let wraps = 0, previous = 0
+    for (let k = 0; k <= duration * hz; k++) {
+      show(k)
+      const clock = herdClock(t, hour(), duration)
+      if (clock < previous) wraps++
+      previous = clock
+      for (const { root, body, heading, turn, corners, candidates } of herd) {
+        if (!root.visible) throw Error('Out of view: ' + root.name)
+        root.updateMatrixWorld(true)
+        const far = Math.hypot(body.hx - heading.x, body.hz - heading.y)
+        if (k && far > turn.far) { turn.k = k; turn.far = far }
+        heading.set(body.hx, body.hz)
+        let bound = 0
+        for (const { bone, local, last } of corners) {
+          p.copy(local).applyMatrix4(bone.matrixWorld)
+          bound = Math.max(bound, last.distanceToSquared(p))
+          last.copy(p)
+        }
+        if (!Number.isFinite(bound + far)) throw Error('Invalid pose of ' + root.name)
+        if (k) candidates.push({ bound: Math.sqrt(bound), k })
+      }
+    }
+    expect(wraps, 'lake round and at least two meadow replays').toBeGreaterThanOrEqual(3)
+    for (const { root, meshes, body, heading, turn, candidates } of herd) {
+      // Measure actual vertices. Keep the two poses of each skeleton, not a copy of its coat.
+      function replay(k: number, steps: number) {
+        let skin = 0, face = 0
+        let before: ReturnType<typeof skinPlacer>[] = []
+        for (let j = 0; j <= steps; j++) {
+          show(k - 1 + j / steps)
+          root.updateMatrixWorld(true)
+          const now = meshes.map(mesh => skinPlacer(mesh, identity))
+          if (j) {
+            face = Math.max(face, Math.hypot(body.hx - heading.x, body.hz - heading.y))
+            for (let m = 0; m < meshes.length; m++) {
+              const count = meshes[m].geometry.attributes.position.count
+              for (let i = 0; i < count; i++) {
+                skin = Math.max(skin, before[m](i, p).distanceToSquared(now[m](i, q)))
+              }
+            }
+          }
+          heading.set(body.hx, body.hz)
+          before = now
+        }
+        return { skin: Math.sqrt(skin), face }
+      }
+      // Discard a frame only when no point in it can beat a vertex we already measured.
+      let peak = { far: 0, k: 0 }
+      for (const { k, bound } of candidates.sort((a, b) => b.bound - a.bound)) {
+        if (bound <= peak.far) break
+        const far = replay(k, 1).skin
+        if (far > peak.far) peak = { far, k }
+      }
+      // Even a fast swing travels a fraction as far in a sixteenth of a frame. A cut does not.
+      const step = replay(peak.k, 16).skin, twist = replay(turn.k, 16).face
+      console.info(root.name, 'skin at', peak.k / hz, 's', peak.far, 'm, sixteenth', step, 'm, turn fraction', twist / turn.far)
+      expect.soft(step / peak.far, root.name + ' skin at ' + peak.k / hz).toBeLessThan(.5)
+      expect.soft(twist / turn.far, root.name + ' heading at ' + turn.k / hz).toBeLessThan(.5)
+    }
+  } finally {
+    cast.dispose()
+    vi.restoreAllMocks()
+  }
+}, 30000)
 
 // Check real skinned vertices, independently of the boxes used by the runtime.
 function enclosed(top: THREE.Object3D, root: THREE.Object3D) {

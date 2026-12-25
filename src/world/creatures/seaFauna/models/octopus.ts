@@ -1,176 +1,252 @@
 import * as THREE from 'three/webgpu'
+import { perlin } from '../../../terrain/noise'
+import { LOOK_NAMES, paletteFor } from '../../../terrain/palettes'
+import { reefPaletteFor } from '../../../terrain/reefShapes'
 import { Sculpt, color, joint, mix, sides, smooth, type Coat, type Paint } from '../../worldFauna/sculpt'
+import { fixed, grip, restOf, strand, type Shares } from '../../worldFauna/skin'
 
+const V = THREE.Vector3
 const links = ['a','b','c','d','e'] as const
-// Distances along an extended arm. The short last links put the tightest
-// part of a coil at the tip while keeping each pivot on the local X axis.
 const stations = [0,.118,.214,.290,.351,.400]
 const radii = [.044,.033,.024,.0165,.0095,.0026]
-const turns = [-.35,.15,.40,.55]
-/** Each link's length, base to tip, and an arm's thickness at each link's outer end: what lays an arm on the sand. */
-export const OCTOPUS_ARM = { drop: .03, length: stations.slice(1).map((s, i) => s - stations[i]), radius: radii.slice(1) } as const
+const sector = Math.PI / 4
 type Link = typeof links[number]
 type Arm = `arm${0|1|2|3|4|5|6|7}${Link}`
 const arm = (k: number, part: Link) => `arm${k}${part}` as Arm
+export const OCTOPUS_ARM = {
+  drop: .03,
+  length: stations.slice(1).map((s, i) => s - stations[i]),
+  radius: radii.slice(1),
+  joints: Array.from({ length: 8 }, (_, k) => links.map(link => arm(k,link))),
+} as const
 
 export function octopusJoints(root: THREE.Group, scale = 1) {
   root.scale.setScalar(scale)
   const head = joint(root, 'head')
   const mantle = joint(head, 'mantle', -.03, .03)
   const arms = {} as Record<Arm, THREE.Group>
+  // Bind straight. Each cut across the skin is then perpendicular to its arm.
   for (let k = 0; k < 8; k++) {
-    const theta = (k + .5) * Math.PI / 4
-    const a = joint(head, arm(k,'a'), .05 * Math.cos(theta), -.03, .05 * Math.sin(theta))
-    a.rotation.y = -theta
-    arms[arm(k,'a')] = a
-    let previous = a
-    const sweep = (k%2 ? 1 : -1) * (1+.1*Math.sin(2.4*k+.3))
+    const theta = (k + .5) * sector
+    let part = joint(head, arm(k,'a'), .05 * Math.cos(theta), -OCTOPUS_ARM.drop, .05 * Math.sin(theta))
+    part.rotation.y = -theta
+    arms[arm(k,'a')] = part
     for (const [i,link] of links.slice(1).entries()) {
-      previous = joint(previous, arm(k,link), stations[i+1]-stations[i])
-      previous.rotation.y = sweep*turns[i]
-      arms[arm(k,link)] = previous
+      part = joint(part, arm(k,link), OCTOPUS_ARM.length[i])
+      arms[arm(k,link)] = part
     }
   }
-  return { head, mantle, ...arms }
+  const gaze = joint(head, 'gaze', .009, .054)
+  return { head, mantle, gaze, ...arms }
 }
 
 export type OctopusJoints = ReturnType<typeof octopusJoints>
 export type OctopusSkin = ReturnType<typeof octopusSkin>
 
-const rust = color(0xb64c27), cream = color(0xffdeb3), sand = color(0xe6b77e)
-const red = color(0x7c2924), chocolate = color(0x49232b), iris = color(0xffbb4c), pupil = color(0x180e22)
+const tropic = LOOK_NAMES.indexOf('archipelago')
+const floor = paletteFor(tropic), coral = reefPaletteFor(tropic).table
+const wine = new THREE.Color(...coral[0]), copper = mix(wine, new THREE.Color(...coral[1]), .56)
+const sand = color(floor.shore), rock = color(floor.rockDark), pearl = color(0xffefda)
+const pale = mix(new THREE.Color(...coral[2]), sand, .48)
+const ink = color(0x201325), iris = color(0xf9b342), rim = color(0xbb704f)
 
-type Skin = (x: number, y: number, z: number, top: number) => THREE.Color
+// The long axis runs up the hood. Warp the smaller flecks across it so the
+// same soft spots wrap around both sides, even where the skin folds.
+function dapple(p: THREE.Vector3, coat: number) {
+  const { x, y, z } = p
+  const along = 9*x - 5*y, across = 17*z + 6*y
+  const tide = perlin(along, across, 83)
+  const spots = perlin(25*x + 8*z + .48*tide, 29*z - 19*y, 211)
+  const patch = .72*tide + .46*spots + .33*perlin(15*y + 4*z, 14*x - 9*z, 51)
+  const base = coat ? mix(rock, sand, smooth(patch, -.61, .55))
+    : mix(wine, copper, smooth(patch, -.5, .21))
+  return base.lerp(coat ? pearl : pale, .86*smooth(patch + .19*spots, .24, .81))
+}
 
-// A smooth tapered sleeve, with a hemisphere centred on each pivot. The
-// angular seam uses the same vertices. Analytic radial normals keep a crease
-// from appearing where the sleeve meets a cap or a neighbouring bone.
-function sleeve(n: number, k: number, level: number, mobile: boolean, paint: Skin) {
-  // The three outer links are thin: ten sides close up, which pays for the mantle's rounder outline.
-  const count = [mobile || n >= 2 ? 10 : 12, 8, 4][level]
-  const steps = [4, 2, 1][level]
-  const r = radii[n], end = radii[n+1]
-  const positions: number[] = [], normals: number[] = [], colors: number[] = [], indices: number[] = []
-  const last = n === links.length-1
-  // A cubic through the two pivots, with each tangent bisecting the
-  // adjacent joint turn. The rig still owns all changes in heading.
-  const side = k%2 ? 1 : -1
-  const incoming = side*Math.tan((turns[n-1] ?? 0)/2)
-  const outgoing = -side*Math.tan((turns[n] ?? turns[n-1])/2)
-  const d = stations[n+1]-stations[n]-(last ? end/Math.hypot(1,outgoing) : 0)
-  const angle = (k+.5)*Math.PI/4
-  const cos = Math.cos(angle), sin = Math.sin(angle)
-  function point(x: number, y: number, z: number, nx: number, ny: number, nz: number, cup: number) {
-    const u = Math.min(d,Math.max(0,x)), t = u/d
-    const tangent = incoming*(1-t)-outgoing*t
-    const offset = d*t*(1-t)*tangent
-    const slope = (1-2*t)*tangent-t*(1-t)*(incoming+outgoing)
-    const inv = 1/Math.hypot(1,slope)
-    // Rotate the whole ring, caps and normals into the local cross section.
-    const px = u+((x-u)-z*slope)*inv
-    const pz = offset+((x-u)*slope+z)*inv
-    const along = .05 + stations[n] + px
-    const shade = paint(along*cos-pz*sin, y-.03, along*sin+pz*cos, ny)
-    // The two rows of cups sit in one pale band that survives at distance.
-    shade.lerp(cream,.68*smooth(-ny,.21,.85)).lerp(cream,cup)
-    positions.push(px,y,pz)
-    normals.push((nx-slope*nz)*inv,ny,(slope*nx+nz)*inv)
-    shade.multiplyScalar(1.34).toArray(colors,colors.length)
+function radius(distance: number) {
+  let i = 0
+  while (i < links.length - 1 && distance > stations[i+1]) i++
+  return THREE.MathUtils.lerp(radii[i], radii[i+1], (distance - stations[i]) / OCTOPUS_ARM.length[i])
+}
+
+// The upper and lower halves of eight cross sections make two scalloped
+// rims. Close one over the mantle and the other under the mouth. The saddle
+// between each pair of arms is a single vertex shared by all four surfaces.
+function crown(j: OctopusJoints, coat: number, level: number, mobile: boolean) {
+  const root = j.head.parent!
+  const bones = Object.values(j)
+  const count = [mobile ? 8 : 12, 8, 4][level], half = count / 2
+  const positions: number[] = [], colors: number[] = [], slots: number[] = [], weights: number[] = [], indices: number[] = []
+  const shares: Shares = new Map()
+  function vertex(p: THREE.Vector3, tint: THREE.Color) {
+    const n = positions.length / 3
+    p.toArray(positions, positions.length)
+    tint.multiplyScalar(1.34).toArray(colors, colors.length)
+    grip(shares, bones, slots, weights)
+    shares.clear()
+    return n
   }
-  function ring(x: number, radius: number, slope: number, suction: number) {
-    const first = positions.length/3
-    const inv = 1/Math.hypot(slope,1)
-    for (let i=0;i<count;i++) {
-      const a = 2*Math.PI*i/count
-      const y = Math.cos(a), z = Math.sin(a)
-      const cup = y < -.52 && y > -.97 ? suction : 0
-      point(x,radius*y,radius*z,slope*inv,y*inv,z*inv,cup)
-      const u = first+i, v = first+(i+1)%count
-      if (first === 1) indices.push(0,v,u)
-      else indices.push(u-count,v-count,v,u-count,v,u)
+  function bridge(inner: number[], outer: number[]) {
+    for (let i = 0; i < inner.length; i++) {
+      const n = (i + 1) % inner.length
+      indices.push(inner[i], inner[n], outer[n], inner[i], outer[n], outer[i])
     }
   }
-  point(-r,0,0,-1,0,0,0)
-  if (level < 2) ring(-r*Math.SQRT1_2,r*Math.SQRT1_2,-1,0)
-  for (let i=0;i<=steps;i++) {
-    const t = i/steps
-    ring(d*t,r+(end-r)*t,(r-end)/d,i%2 ? .92 : .07)
+  function cap(ring: number[], pole: number) {
+    for (let i = 0; i < ring.length; i++) indices.push(ring[i], ring[(i+1)%ring.length], pole)
   }
-  if (level < 2) ring(d+end*Math.SQRT1_2,end*Math.SQRT1_2,1,0)
-  const tip = positions.length/3
-  point(d+end,0,0,1,0,0,0)
-  for (let i=0;i<count;i++) indices.push(tip,tip-count+i,tip-count+(i+1)%count)
+  const web = Array.from({length:8}, (_, k) => {
+    const a = sector*k, r = .138 + .009*Math.sin(3*a + .4)
+    const p = new V(r*Math.cos(a), -.029, r*Math.sin(a))
+    shares.set(j.head, .12)
+    shares.set(j[arm((k+7)%8,'a')], .44)
+    shares.set(j[arm(k,'a')], .44)
+    return vertex(p, dapple(p, coat).lerp(pale, .35))
+  })
+  const above: number[] = [], below: number[] = []
+  for (let k = 0; k < 8; k++) {
+    const angle = sector*(k+.5), c = Math.cos(angle), s = Math.sin(angle)
+    const point = (d: number, h: number, w: number) => new V((d+.05)*c - w*s, h-.03, (d+.05)*s + w*c)
+    const limb = strand(root, j.head, links.map((link, i) => ({
+      bone: j[arm(k,link)], at: point(stations[i],0,0), way: new V(c,0,s),
+      soft: [.062,.064,.052,.041,.035][i],
+    })))
+    function onArm(p: THREE.Vector3, shade: THREE.Color) {
+      limb.weigh(p, 1, shares)
+      return vertex(p, shade)
+    }
+    const ring = (d: number) => Array.from({length:count}, (_, i) => {
+      const base = d === .055
+      if (base && (i === 0 || i === half)) return web[(k + (i === half ? 1 : 0)) % 8]
+      const a = Math.PI * (i/half - .5), top = Math.cos(a), side = Math.sin(a)
+      const r = radius(d)
+      const p = point(d, r*top*(top < 0 ? .87 : 1), r*side*(base ? 1.12 : 1))
+      // Centre each saddle on a joint sampled at every detail level.
+      const offset = .006*Math.sin(3*k + 17*d + side)
+      const gap = Math.min(Math.abs(d - stations[1]), Math.abs(d - stations[2]),
+        Math.abs(d - stations[3]), Math.abs(d - stations[4]))
+      const band = (1 - smooth(gap, .003, .026 + offset)) * (.54 + .15*Math.sin(9*k + 61*d + side))
+      const shade = dapple(p, coat).lerp(pale, band).lerp(pearl, .86*smooth(-top,.06,.83))
+      return onArm(p, shade)
+    })
+    let prev = ring(.055)
+    above.push(...prev.slice(0, half))
+    below.push(prev[0], ...prev.slice(half+1).reverse())
+    // Retain the cuts as well as the lengths at all three distances.
+    const steps = [mobile ? 3 : 4, 2, 1][level]
+    for (let i = 0; i < links.length; i++) {
+      const start = i ? stations[i] : .055
+      const end = i === links.length-1 ? .397 : stations[i+1]
+      for (let n = 1; n <= steps; n++) {
+        const next = ring(THREE.MathUtils.lerp(start, end, n/steps))
+        bridge(prev, next)
+        prev = next
+      }
+    }
+    const end = point(.4,0,0)
+    cap(prev, onArm(end, dapple(end,coat)))
+
+    // Two staggered rows follow the same cuts as the pale underside.
+    // At middle distance a single raised lip stands in for each hollow cup.
+    if (level === 2) continue
+    const cups = level ? 4 : mobile ? 8 : 9, facets = level ? 4 : mobile ? 5 : 6
+    for (const side of sides) for (let i = 0; i < cups; i++) {
+      const f = (i + (side > 0 ? .43 : 0))/cups
+      const d = .092 + .26*f*(1.4-.4*f), r = radius(d), size = .33*r
+      const disk = (reach: number, width: number, shade: THREE.Color) => {
+        const row: number[] = []
+        for (let n = 0; n < facets; n++) {
+          const a = 2*Math.PI*n/facets
+          const u = width*size*Math.sin(a), v = width*size*Math.cos(a)
+          row.push(onArm(point(d+v, -r*reach+side*u*.43, side*.43*r + u*.9), shade.clone()))
+        }
+        return row
+      }
+      const foot = disk(.62, 1.04, rim)
+      const lip = disk(.995, .86, pearl)
+      bridge(foot, lip)
+      cap(lip, onArm(point(d, -.87*r, side*.43*r), rim.clone()))
+    }
+  }
+
+  // Rows lean back over the rear arms. Only the upper bulb expands on a breath.
+  // Centre x, y, radius along the slope, width, tilt, mantle share.
+  const hood = [
+    [.000,.010,.095,.093,0,0],[-.004,.035,.082,.084,.08,0],
+    [-.019,.052,.078,.076,.24,.01],[-.039,.061,.080,.073,.49,.09],
+    [-.061,.067,.086,.079,.73,.28],[-.086,.082,.098,.093,.87,.63],
+    [-.111,.096,.107,.102,.94,.91],[-.14,.106,.104,.1,.96,1],
+    [-.166,.116,.093,.09,.99,1],[-.189,.13,.075,.073,1,1],
+    [-.206,.14,.051,.048,1,1],[-.216,.147,.026,.024,1,1],
+  ]
+  function close(outer: number[], rows: number[][], end: THREE.Vector3, under: boolean) {
+    const n = outer.length
+    for (const [i,[x,y,r,w,tilt,share]] of rows.entries()) {
+      if (level === 2 && i%2) continue
+      const inner = Array.from({length:n}, (_, a) => {
+        const phi = a * 2*Math.PI/n, f = r*Math.cos(phi)
+        const valley = i === 0 ? Math.pow(Math.cos(phi*4), 4) : 0
+        const p = new V(x + f*Math.cos(tilt), y + f*Math.sin(tilt) + (under ? .01 : -.017)*valley, w*Math.sin(phi))
+        shares.set(j.head, 1-share)
+        shares.set(j.mantle, share)
+        return vertex(p, dapple(p,coat).lerp(pearl, under ? .74 : 0))
+      })
+      if (under) bridge(outer, inner)
+      else bridge(inner, outer)
+      outer = inner
+    }
+    shares.set(under ? j.head : j.mantle, 1)
+    cap(under ? outer : outer.reverse(), vertex(end, under ? pearl.clone() : dapple(end,coat)))
+  }
+  close(above, hood, new V(-.22,.15,0), false)
+  close(below, [[0,-.062,.084,.084,0,0],[0,-.066,.047,.047,0,0]], new V(0,-.064,0), true)
   const g = new THREE.BufferGeometry()
-  g.setAttribute('position',new THREE.Float32BufferAttribute(positions,3))
-  g.setAttribute('normal',new THREE.Float32BufferAttribute(normals,3))
-  g.setAttribute('color',new THREE.Float32BufferAttribute(colors,3))
-  // FaunaBatch needs matching attributes on both coats.
-  g.setAttribute('uv',new THREE.BufferAttribute(new Float32Array((tip+1)*2),2))
+  g.setAttribute('position', new THREE.Float32BufferAttribute(positions,3))
+  g.setAttribute('color', new THREE.Float32BufferAttribute(colors,3))
+  g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(positions.length/3*2),2))
+  g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(slots,4))
+  g.setAttribute('skinWeight', new THREE.Float32BufferAttribute(weights,4))
   g.setIndex(indices)
+  g.computeVertexNormals()
   return g
 }
 
+// The funnel sits under one eye, open at its forward end. The dark horizontal
+// slit and rolled upper lid stay distinct even when the coat goes pale.
 export function octopusSkin(ctx: Coat, j: OctopusJoints, coat: 0 | 1) {
-  const head = new Sculpt(ctx, j.head, 'Octopus hood')
-  const mantle = new Sculpt(ctx, j.mantle, 'Mantle')
-  const skin = { grain: .63, rings: 20, steps: 3 }
-  // Sample the same chromatophore field on each coat. No randomness or
-  // coat-dependent geometry, so a pose can interpolate the colours in place.
-  function spots(x: number, y: number, z: number, top: number) {
-    const ripple = Math.sin(39*x+15*z) * Math.cos(41*z-18*y)
-    const pattern = ripple + .36*Math.cos(75*y+53*x+17*z) + .26*Math.sin(93*z-62*x+54*y)
-    const base = coat ? mix(sand, chocolate, .75*smooth(pattern,-.12,1.12))
-      : mix(mix(red,rust,smooth(pattern,-1,.31)),cream,.52*smooth(pattern,.24,1.24))
-    return mix(base,cream,.48*smooth(-top,.23,.99))
-  }
-  const hood: Paint = (p, top) => {
-    const bar = 1 - smooth(Math.abs(p.y - .034 - .14 * p.x), .011, .026)
-    return mix(spots(p.x,p.y,p.z,top), chocolate, coat * bar)
-  }
-  mantle.loft([
-    [-.22,.059,0,.009],[-.207,.059,0,.052,.052],[-.169,.057,0,.092,.093],[-.11,.05,0,.111,.108],
-    [-.055,.033,0,.102,.099],[-.015,.014,0,.079,.08],[.017,0,0,.059,.059],[.042,-.003,0,.012],
-  // The mantle is the largest round thing on the animal: close up, 22 sides showed as a polygon
-  // over its top (frame 07h, e2fe67d50). 32 sides at the near level only.
-  ], (p, top) => spots(p.x-.03,p.y+.03,p.z,top), { ...skin, rings: 22, nearRings: 32 })
-  head.loft([
-    [-.09,.018,0,.019],[-.059,.008,0,.06,.068],[-.01,0,0,.068,.088],
-    [.038,-.002,0,.075,.095],[.079,-.012,0,.055,.073],[.099,-.019,0,.015,.031],
-  ], hood, skin)
-  head.loft([
-    [-.05,-.016,.057,.023],[-.009,-.024,.078,.018],[.024,-.031,.087,.011],[.036,-.033,.09,.014],
-  ], (_, top, _side, t) => mix(sand, chocolate, smooth(t, .93, 1)), { ...skin, rings: 9 })
-  // A thin skirt bridges the moving bases. It belongs to the arm crown
-  // so a lifted arm cannot pull the whole web up off the sand.
-  head.loft([[0,-.06,0,.051],[0,-.039,0,.129],[0,-.009,0,.061]],
-    p => spots(p.x,p.y,p.z,(p.y+.039)/.021), { rings:12,steps:2 })
-  const eyes = coat === 0 ? new Sculpt(ctx, j.head, 'Octopus eyes', true) : undefined
-  for (const s of sides) {
-    head.loft([[-.023,.023,s*.049,.012],[.007,.041,s*.058,.044,.038],
-      [.036,.043,s*.06,.039,.037],[.062,.026,s*.055,.012]], hood, { ...skin, rings: 12 })
-    // A pair of low, rounded papillae on each brow.
-    for (const x of [.005,.03]) {
-      const y = x < .02 ? .083 : .080
-      head.loft([[x,y-.008,s*.059,.010],[x-.003,y+.002,s*.06,.008],
-        [x-.005,y+.009,s*.062,.002]], hood, { rings: 5, steps: 2 })
-    }
-    eyes?.loft([[-.006,.044,s*.088,.003],[.005,.044,s*.089,.016,.011],
-      [.022,.044,s*.09,.022,.016],[.039,.044,s*.089,.016,.011],[.05,.044,s*.088,.003]],
-    (p, top) => mix(iris, pupil, 1 - smooth(Math.abs(p.y-.044), .003, .006) + smooth(Math.abs(top), .84, 1)),
-    { ...skin, rings: 20, steps: 2 })
-  }
+  if (!ctx.batch) throw new Error('The octopus needs a batch for its bending arms')
+  const root = j.head.parent!, bones = Object.values(j)
+  const body = new THREE.Object3D()
+  body.name = 'Web and mantle'
+  j.head.add(body)
+  ctx.batch.add(body, false, [0,1,2].map(level => crown(j,coat,level,ctx.mobile)), {
+    root, bones, frame: restOf(j.head,root), rests: bones.map(b => restOf(b,root)),
+  })
 
-  const arms = {} as Record<Arm, THREE.Object3D>
-  for (let k = 0; k < 8; k++) {
-    for (const [n,link] of links.entries()) {
-      const key = arm(k,link)
-      const near = sleeve(n,k,0,ctx.mobile,spots)
-      const anchor = ctx.batch ? new THREE.Object3D() : new THREE.Mesh(near,ctx.palette.fur)
-      anchor.name = 'Sucker arm ' + key
-      j[key].add(anchor)
-      ctx.batch?.add(anchor,false,[near,sleeve(n,k,1,ctx.mobile,spots),sleeve(n,k,2,ctx.mobile,spots)])
-      arms[key] = anchor
-    }
+  const brow = new Sculpt(ctx, j.head, 'Brows and funnel', false, fixed(root,j.head))
+  const eyes = coat ? undefined : new Sculpt(ctx, j.gaze, 'Octopus eyes', true)
+  const skin: Paint = p => dapple(p, coat)
+  brow.loft([[-.079,.038,.045,.014],[-.057,.021,.075,.020],[-.031,.012,.09,.015],
+    [-.013,.009,.093,.011],[-.005,.009,.094,.013],[-.004,.009,.094,.008]],
+    (p,_h,_z,t) => mix(dapple(p,coat), t > .94 ? ink : pale, smooth(t,.63,1)),
+    { rings: 10, steps: 2, near: true })
+  for (const s of sides) {
+    brow.loft([[-.052,.031,s*.047,.012],[-.031,.047,s*.057,.034,.036],
+      [-.003,.054,s*.061,.043,.04],[.024,.049,s*.061,.038,.036],
+      [.048,.032,s*.052,.026,.025],[.068,.011,s*.043,.009]],
+    skin, { rings: 12, steps: 2 })
+    brow.loft([[-.019,.076,s*.061,.018],[-.009,.092,s*.063,.012],
+      [-.013,.104,s*.067,.006],[-.018,.111,s*.068,.001]],
+    skin, { rings: 7, steps: 2, near: true })
+    brow.loft([[-.015,.055,s*.092,.004],[-.006,.071,s*.093,.007],
+      [.011,.075,s*.094,.008],[.029,.068,s*.091,.007],[.037,.052,s*.086,.003]],
+    (p,top) => mix(skin(p,top,0,0), wine, .48*smooth(-top,0,1)), { rings: 8, steps: 2, near: true })
+    eyes?.loft([[-.025,0,s*.090,.003],[-.018,0,s*.093,.014,.01],
+      [-.001,0,s*.094,.021,.016],[.016,0,s*.092,.015,.013],[.026,0,s*.088,.003]],
+    (_p,top) => mix(iris, wine, smooth(Math.abs(top),.42,.93)), { rings: 14, steps: 2 })
+    eyes?.loft([[-.020,0,s*.099,.001],[-.009,0,s*.104,.0045,.006],
+      [.002,0,s*.106,.005,.006],[.015,0,s*.101,.004,.005],[.021,0,s*.096,.001]],
+    ink, { rings: 8, steps: 1, near: true })
   }
-  return { head: head.finish(), mantle: mantle.finish(), ...arms, ...(eyes && { eyes: eyes.finish() }) }
+  return { body, brow: brow.finish(), ...(eyes && { eyes: eyes.finish() }) }
 }

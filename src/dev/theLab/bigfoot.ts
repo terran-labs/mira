@@ -16,6 +16,8 @@ const { stride, speed } = bigfootSpecies(STUDY).walk, CYCLE = stride / speed
 const LAST = moments[moments.length - 1].to
 /** The end of a loop passes into the moment before its start, over this long, seconds. */
 const JOIN = .4
+/** How often his whole walk is looked at to see what of him moves. */
+const LOOKS = 48
 
 /** The part of his walk shown over and over for a moment: whole steps at full stride, so his feet meet themselves where it starts again. */
 function loopOf(id: string): { from: number; long: number } | undefined {
@@ -87,6 +89,11 @@ export function standBigfoot(camera: THREE.Object3D): Model {
       { id: 'light', label: 'Light', value: night ? 'night' : 'day', options: [{ value: 'day', label: 'Day' }, { value: 'night', label: 'Night' }],
         set(value) { night = value === 'night' } },
     ],
+    through(look) {
+      eyes.set(3, 1.7, 4)
+      for (let n = 0; n <= LOOKS; n++) { walker.update(n * LAST / LOOKS, eyes); look() }
+      show()
+    },
     update(dt) { shown += dt; show() },
     dispose() { patch.mesh.removeFromParent(); walker.dispose(); patch.dispose() },
   }

@@ -573,6 +573,8 @@ function weigh(look: BearLook, out: Stance): void {
 
 type Hole = { x: number; z: number }
 const flat = () => 0
+/** How fast the dips into a fishing hole come round, radians a second. */
+const DIPS = .19
 
 /** The caller poses the root, then animates the back and solves the walk. Only then can
  * paws leave their walking contacts for a rest, a roll or the near lip of a fishing hole. */
@@ -619,7 +621,7 @@ export function polarBear(ctx: Coat, root: THREE.Group, kind: BearKind, variant:
         const rim = .31 / (scale * length)
         reachX = a + (.58 - a) * rim
         reachZ = z + (.21 - z) * rim
-        dip = Math.max(0, Math.sin(finite(t) * .19 + quirk)) ** 14
+        dip = Math.max(0, Math.sin(finite(t) * DIPS + quirk)) ** 14
       } else { w.rest += w.fish; w.fish = 0 }
     }
     inspect = ease(look.inspect ?? 0) * w.stand * (1 - ease(look.pace))
@@ -627,26 +629,28 @@ export function polarBear(ctx: Coat, root: THREE.Group, kind: BearKind, variant:
 
   function animate(t: number, look: BearLook) {
     t = finite(t)
-    const near = !root.userData.level, far = root.userData.level === 2
     const pace = clamp01(look.pace) * (1 - w.slide), cycle = 2 * Math.PI * finite(look.stride)
     const alert = ease(look.alert), play = ease(look.play) * (1 - pace) * w.stand
     const sniff = ease(look.feed) * (1 - alert) * w.stand
     const lying = w.rest + w.fish + w.slide
     const bounce = (cub ? .1 : .031) * play * Math.max(0, Math.sin(t * 3.4 + quirk)) ** 4
-    const breath = near ? Math.sin(t * (cub ? 2.22 : 1.36) + .42 * Math.sin(t * .54) + quirk) : 0
+    const breath = Math.sin(t * (cub ? 2.22 : 1.36) + .42 * Math.sin(t * .54) + quirk)
     wriggle = 2.7 * t + quirk
     const roll = Math.PI * w.roll
     const settle = smooth(w.roll, 0, .36)
-    const step = far ? 0 : pace * Math.sin(cycle - .4)
+    const step = pace * Math.sin(cycle - .4)
     const watch = (time: number) => Math.tanh(2.65 * Math.sin(time * .39 + .57 * Math.sin(time * .64) + quirk))
     const lookTo = Math.max(-2.24, Math.min(2.24, finite(look.turn)))
     const idle = (1 - alert) * (1 - pace) * (1 - sniff) * (w.stand + w.sit)
-    const follow = (part: keyof Gaze, lag: number) => far ? 0 :
+    const follow = (part: keyof Gaze, lag: number) =>
       (alert * (look.gaze?.[part] ?? lookTo) + .31 * idle * watch(t - lag)) * (1 - w.roll) - .32 * inspect
     const yaw = follow('head', .1)
 
     // Lower the body, not its root. The shadow and feet stay in the terrain frame.
-    const seated = hipHeight - belly * lying - (cub ? .374 : .452) * w.sit
+    // Carry the weight lower in stride, especially on a grade. Otherwise the
+    // downhill elbow locks as the paw lands and the uphill knee snaps on lift.
+    const drop = pace * (.025 + Math.min(.065, .18 * Math.abs(trunk.rotation.z)))
+    const seated = hipHeight - drop - belly * lying - (cub ? .374 : .452) * w.sit
     const tuck = 1 - smooth(w.roll, .3, .5)
     const support = ((cub ? .306 : .348) + (.019 + .1 * tuck) * Math.sin(roll)) * b.girth
     trunk.position.y = THREE.MathUtils.lerp(seated, support, settle)
@@ -693,21 +697,20 @@ export function polarBear(ctx: Coat, root: THREE.Group, kind: BearKind, variant:
     // Let the terrain take over early and guide the last part of the dip.
     const noseDown = smooth(sniff, .38, .9)
     mouthToGround(neck, head, nose, desired, 1.18, rig.tread ?? flat, noseDown, .034 + .005 * Math.sin(t * 4))
-    if (!far) flag.trail(t, .11, (time, trail) => {
+    flag.trail(t, .11, (time, trail) => {
       trail.y = .12 * pace * Math.sin(cycle - .82) + .11 * Math.sin(time * 1.19 + quirk) + .45 * w.sit
       trail.z = -.39 * lying - .3 * w.sit + .05 * Math.sin(time * 2.3 + quirk)
     })
-    else flag.spread(0, 0)
     const blink = smooth(Math.cos(t * 1.24 + .18 * Math.sin(t * .7) + quirk), .992, .99992)
-    const shut = near ? Math.max(blink, w.rest) : 0
+    const shut = Math.max(blink, w.rest)
     const close = shut * eyeSize(b)
     lids.position.set(.161 + .018 * close, .038 - .037 * close, 0)
     lids.scale.z = 1 + .21 * close
     gaze.position.z = (1 - shut) * -.004 * Math.tanh(3 * (follow('eyes', 0) - yaw))
-    jaw.rotation.z = near ? -.025 * sniff * Math.max(0, Math.sin(t * 5)) - .07 * play : 0
+    jaw.rotation.z = -.025 * sniff * Math.max(0, Math.sin(t * 5)) - .07 * play
     for (const [i, ear] of ears.entries()) {
       const flick = Math.max(0, Math.cos(t * 1.6 + 2.4 * i + quirk)) ** 42
-      ear.rotation.x = near ? sides[i] * (.055 * Math.sin(t * .8 + i) + .23 * flick - .11 * alert) : 0
+      ear.rotation.x = sides[i] * (.055 * Math.sin(t * .8 + i) + .23 * flick - .11 * alert)
     }
   }
 
@@ -774,5 +777,6 @@ export function polarBear(ctx: Coat, root: THREE.Group, kind: BearKind, variant:
       solveLimb(limb, root, spec, { at, turn, pole, limit: 1.45 })
     }
   }
-  return { rig, posture, animate, paws }
+  /** `dipsAt`: a moment, in its own seconds, at which its paw is right down in the hole. The shield is fitted to it. */
+  return { rig, posture, animate, paws, dipsAt: (Math.PI / 2 - quirk) / DIPS }
 }

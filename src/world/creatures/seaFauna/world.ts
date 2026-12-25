@@ -14,6 +14,9 @@
  * agrees. The sea view is the one the whale sharks plan over (`whaleSharkWorldOf`): liquid
  * salt water only, never lava, ice, a dry world, a barren sea or an inland lake.
  */
+import { wrapCoord } from '../../../../shared/wrap'
+import { BENTHIC_STRIDE, worldReefLayout } from '../../terrain/benthic'
+import { reefKindFamily } from '../../terrain/reefShapes'
 import type { TerrainData } from '../../terrain/generate'
 import { RECIPE_IDS } from '../../../../shared/recipes'
 import { whaleSharkWorldOf, type WhaleSharkSea } from '../../water/whaleSharks/world'
@@ -77,6 +80,25 @@ export const PUFFER_NESTS: DwellerOptions = {
   stream: 22, count: 2, minDepth: 5, maxDepth: 16, range: 4, speed: 0.3, cycle: 600, apart: 70, prefer: [],
 }
 
+// Only keep corals within reach of a den's outing. The swim planner's
+// obstacle cells are too large to tell pale sand from a coral shelf.
+export interface DenCoral { x: number; z: number; radius: number }
+
+function coralsByDen(data: TerrainData, plan: DwellerPlan) {
+  if (!plan.dwellers.length) return []
+  const reef = worldReefLayout(data, plan.sea).instances
+  return plan.dwellers.map(den => {
+    const nearby: DenCoral[] = []
+    for (let i = 0; i < reef.length; i += BENTHIC_STRIDE) {
+      const dx = wrapCoord(reef[i] - den.x, plan.size), dz = wrapCoord(reef[i+2] - den.z, plan.size)
+      const radius = 4 * Math.max(1, reef[i+3] * reef[i+6])
+      if (dx*dx + dz*dz > (radius + 3*plan.options.range) ** 2 || reefKindFamily(reef[i+5]) !== 'polyp') continue
+      nearby.push({ x: den.x + dx, z: den.z + dz, radius })
+    }
+    return nearby
+  })
+}
+
 export interface TropicSeaPlan {
   sea: SwimSea
   /** The same sea measured to the ground itself, for the animals that live on it. */
@@ -85,6 +107,7 @@ export interface TropicSeaPlan {
   turtles: PodPlan[]
   schools: SchoolPlan[]
   octopuses: DwellerPlan
+  corals: DenCoral[][]
   eels: DwellerPlan
   puffers: DwellerPlan
 }
@@ -103,13 +126,15 @@ export function planTropicSea(data: TerrainData, s: WhaleSharkSea): TropicSeaPla
     const plan = planPod(sea, { ...TURTLE_ROUND, stream: TURTLE_ROUND.stream + i }, (x, z) => floor.open(x, z) && floor.bed.oceanDepthAt(x, z) <= REST_BED)
     if (plan.members.length) turtles.push(plan)
   }
+  const octopuses = planDwellers(floor.bed, OCTOPUS_DENS, clearSand(floor, 0.3))
   return {
     sea,
     bed: floor.bed,
     dolphins: planPod(sea, DOLPHIN_POD),
     turtles,
     schools: REEF_SCHOOLS.map(o => planSchools(sea, o)),
-    octopuses: planDwellers(floor.bed, OCTOPUS_DENS, clearSand(floor, 0.3)),
+    octopuses,
+    corals: coralsByDen(data, octopuses),
     eels: planDwellers(floor.bed, EEL_FIELDS, clearSand(floor, 0.25)),
     puffers: planDwellers(floor.bed, PUFFER_NESTS, clearSand(floor, 0.1)),
   }

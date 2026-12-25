@@ -1,16 +1,20 @@
 import * as THREE from 'three/webgpu'
+import { FIRST, cornersOf, holdsFrom, towards } from './aim'
 import { manifestSpecimen } from './manifestation'
 import { freeRetired, retire, type RetireRenderer } from '../../core/retire'
 import { cameraInWater, liquidDaylight } from '../../world/water/daylight'
 import { visibleBounds } from '../vehicleLab/logic'
 import { LAMPS, backdrop, behind, haze, studioFloor, studioNight, studioUnlit } from './studio'
+import { Anatomy } from './anatomy'
 import type { Exhibit, Model, View } from './types'
 
-/** Where a model is first looked at from, and the lens it is looked at through. */
-const FIRST: View = { yaw: -.68, pitch: .52, lens: 34 }
+/** How much of its body is left to see over its bones, and how wide they are drawn, the light line and the dark one round it, in pixels of the page. */
+const CLEAR = .42, LINE = 2.4, ROUND = 5, JOINT = 3.4
 
 interface Tile {
   model: Model
+  /** What an NPC is made of. */
+  anatomy?: Anatomy
   scene: THREE.Scene
   camera: THREE.PerspectiveCamera
   canvas: HTMLCanvasElement
@@ -22,6 +26,8 @@ interface Tile {
   underwater(): boolean
   /** Set the lamps and the backdrop for the time of day the model is showing, and for where it is seen from. */
   light(yaw: number): void
+  /** Have the lamp's shadow reach over a model of this size, metres from its middle. */
+  shade(radius: number): void
 }
 
 export class Stage {
@@ -38,8 +44,8 @@ export class Stage {
   /** The box a model asked to be held in the picture. */
   private framed: THREE.Box3 | undefined
   private readonly direction = new THREE.Vector3()
-  private readonly right = new THREE.Vector3()
-  private readonly up = new THREE.Vector3()
+  /** Show the bones, over a half clear body. */
+  skeleton = false
   private readonly ready: Promise<unknown>
 
   private disposed = false
@@ -162,15 +168,19 @@ export class Stage {
         box.copy(model.frame).getCenter(centre)
         radius = box.getSize(new THREE.Vector3()).length() / 2
       }
-      key.position.multiplyScalar(radius)
+      const shade = (radius: number) => {
+        key.position.set(-4, 7, 3).multiplyScalar(radius)
+        if (!key.castShadow) return
+        Object.assign(key.shadow.camera, { left: -radius, right: radius, top: radius, bottom: -radius, far: radius * 14 }).updateProjectionMatrix()
+        key.shadow.normalBias = radius * .001
+      }
       if (exhibit.category === 'Structures' || exhibit.category === 'Vehicles' || model.dry) {
         key.castShadow = true
-        Object.assign(key.shadow.camera, { left: -radius, right: radius, top: radius, bottom: -radius, far: radius * 14 })
-        key.shadow.normalBias = radius * .001
         // Soft at its edge.
         key.shadow.mapSize.set(1024, 1024)
         key.shadow.radius = 2.5
       }
+      shade(radius)
       const figure = document.createElement('figure')
       const canvas = document.createElement('canvas')
       canvas.setAttribute('aria-label', exhibit.label + ' in ' + label)
@@ -179,7 +189,7 @@ export class Stage {
       figure.append(canvas, caption)
       this.grid.append(figure)
       const surface = canvas.getContext('2d', { alpha: false })!
-      const tile: Tile = { model, scene, camera, canvas, surface, centre, radius, underwater, light, last: 0 }
+      const tile: Tile = { model, anatomy: exhibit.category === 'NPCs' ? new Anatomy(model) : undefined, scene, camera, canvas, surface, centre, radius, underwater, light, shade, last: 0 }
       if (exhibit.category === 'Structures' || exhibit.category === 'Vehicles') {
         const floor = new THREE.Mesh(new THREE.CircleGeometry(radius * 3.4, 96).rotateX(-Math.PI / 2), studioFloor(radius * 3.4))
         floor.receiveShadow = true
@@ -196,43 +206,103 @@ export class Stage {
 
   /** Use one camera target and one metre scale for every biome, including different landmarks. */
   private hold(framing: THREE.Box3) {
-    const target = framing.getCenter(new THREE.Vector3())
-    this.corners = []
-    for (const x of [framing.min.x, framing.max.x])
-      for (const y of [framing.min.y, framing.max.y])
-        for (const z of [framing.min.z, framing.max.z]) this.corners.push(new THREE.Vector3(x, y, z).sub(target))
-    for (const tile of this.tiles) tile.centre.copy(target)
+    this.corners = cornersOf(framing)
+    for (const tile of this.tiles) framing.getCenter(tile.centre)
   }
 
   private draw() {
     if (!this.tiles.length) return
     const tile = this.tiles[this.next++ % this.tiles.length]
-    const { canvas, camera, radius, centre } = tile
+    const { canvas, camera } = tile
     const scale = Math.min(devicePixelRatio || 1, 1.5)
     const w = Math.round(canvas.clientWidth * scale), h = Math.round(canvas.clientHeight * scale)
     if (!(w > 0 && h > 0)) return
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h }
     const backing = this.renderer.domElement
     if (backing.width !== w || backing.height !== h) this.renderer.setSize(w, h, false)
-    const { view, frame } = tile.model
-    if (frame && frame !== this.framed) this.hold(this.framed = frame)
+    this.aim(tile, w / h)
+    const { frame } = tile.model
+    const now = performance.now()
+    const rawDt = tile.last ? (now - tile.last) / 1000 : 0
+    tile.model.update?.(Number.isFinite(rawDt) ? Math.max(0, Math.min(.25, rawDt)) : 0)
+    tile.last = now
+    // On to the next thing it does, which has a picture of its own: not one frame of it in the last one's.
+    if (tile.model.frame !== frame) this.aim(tile, w / h)
+    tile.light(this.yaw)
+    cameraInWater.value = Number(tile.underwater())
+    liquidDaylight.value = tile.underwater() ? (tile.model.daylight ?? .15) : 1
+    if (this.skeleton && tile.anatomy) this.bare(tile, tile.anatomy, scale)
+    else {
+      this.renderer.render(tile.scene, camera)
+      tile.surface.drawImage(backing, 0, 0)
+    }
+    if (!canvas.dataset.drawn) {
+      canvas.dataset.drawn = 'true'
+      if (this.tiles.length === 1) manifestSpecimen(canvas.parentElement!)
+    }
+    freeRetired(this.renderer as unknown as RetireRenderer)
+  }
+
+  /** How the animal on the stand moves, in a sentence. */
+  get says(): string { return this.tiles[0]?.anatomy?.says ?? '' }
+
+  /**
+   * An animal half clear with its bones over it. It is drawn twice, without the animal and then with it, and the second
+   * picture is laid half clear over the first: so nothing about any coat has to know of this, and none looks wrong.
+   */
+  private bare({ scene, camera, surface }: Tile, anatomy: Anatomy, scale: number): void {
+    const backing = this.renderer.domElement, { width, height } = backing, drawn = anatomy.drawn()
+    for (const mesh of drawn) mesh.visible = false
+    this.renderer.render(scene, camera)
+    surface.drawImage(backing, 0, 0)
+    for (const mesh of drawn) mesh.visible = true
+    this.renderer.render(scene, camera)
+    surface.globalAlpha = CLEAR
+    surface.drawImage(backing, 0, 0)
+    surface.globalAlpha = 1
+
+    const lines = new Path2D(), joints = new Path2D(), at = this.direction
+    const onto = (path: Path2D, start: boolean) => {
+      const x = (at.x + 1) * width / 2, y = (1 - at.y) * height / 2
+      if (start) path.moveTo(x, y); else path.lineTo(x, y)
+      joints.moveTo(x + JOINT * scale, y)
+      joints.arc(x, y, JOINT * scale, 0, 2 * Math.PI)
+    }
+    anatomy.bones((from, to) => {
+      if (at.copy(from).project(camera).z > 1) return
+      onto(lines, true)
+      at.copy(to).project(camera)
+      onto(lines, false)
+    })
+    surface.lineCap = surface.lineJoin = 'round'
+    surface.strokeStyle = '#1d1b18'
+    surface.lineWidth = ROUND * scale
+    surface.stroke(lines)
+    surface.lineWidth = (ROUND - LINE) * scale
+    surface.stroke(joints)
+    surface.strokeStyle = surface.fillStyle = '#ffd98a'
+    surface.lineWidth = LINE * scale
+    surface.stroke(lines)
+    surface.fill(joints)
+  }
+
+  /** Put the camera where what the model asks for is in its picture. */
+  private aim(tile: Tile, aspect: number) {
+    const { camera, radius, centre } = tile, { view, frame } = tile.model
+    if (frame && frame !== this.framed) {
+      this.hold(this.framed = frame)
+      tile.shade(frame.getSize(this.direction).length() / 2)
+    }
     if (view !== this.view) {
       this.view = view;
       ({ yaw: this.yaw, pitch: this.pitch } = view ?? FIRST)
       this.zoom = 1
     }
-    camera.aspect = w / h
+    camera.aspect = aspect
     camera.fov = (view ?? FIRST).lens
-    this.direction.setFromSphericalCoords(1, Math.PI / 2 - this.pitch, this.yaw)
-    this.right.crossVectors(camera.up, this.direction).normalize()
-    this.up.crossVectors(this.direction, this.right)
+    towards(this.yaw, this.pitch, this.direction)
     const tan = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))
-    let distance = this.corners.length ? 0 : 3.5 * radius
-    for (const corner of this.corners) {
-      const width = Math.abs(corner.dot(this.right)) / camera.aspect
-      const height = Math.abs(corner.dot(this.up))
-      distance = Math.max(distance, corner.dot(this.direction) + 1.14 * Math.max(width, height) / tan)
-    }
+    let distance = this.corners.length ? holdsFrom(this.corners, this.direction, camera) : 3.5 * radius
     if (view?.at) distance = view.away ?? .57 * (view.across ?? radius) / (tan * Math.min(1, camera.aspect))
     const target = view?.at ?? centre
     // A long lens stands far off: depth is measured from nearer the model, and the haze is what it was.
@@ -242,19 +312,5 @@ export class Stage {
     camera.updateProjectionMatrix()
     camera.position.copy(this.direction).multiplyScalar(distance * this.zoom).add(target)
     camera.lookAt(target)
-    const now = performance.now()
-    const rawDt = tile.last ? (now - tile.last) / 1000 : 0
-    tile.model.update?.(Number.isFinite(rawDt) ? Math.max(0, Math.min(.25, rawDt)) : 0)
-    tile.last = now
-    tile.light(this.yaw)
-    cameraInWater.value = Number(tile.underwater())
-    liquidDaylight.value = tile.underwater() ? (tile.model.daylight ?? .15) : 1
-    this.renderer.render(tile.scene, camera)
-    tile.surface.drawImage(backing, 0, 0)
-    if (!canvas.dataset.drawn) {
-      canvas.dataset.drawn = 'true'
-      if (this.tiles.length === 1) manifestSpecimen(canvas.parentElement!)
-    }
-    freeRetired(this.renderer as unknown as RetireRenderer)
   }
 }

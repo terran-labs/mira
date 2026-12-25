@@ -149,6 +149,8 @@ const off4: PresetRow = [0, 0, 0, 0, D, D]
  */
 const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'gfx.shadowQuality': [0, 0, 1, 1, 2, 3],
+  // Mobile Medium and High share a vehicle tier. Pick cloth detail before binding it.
+  'rey.weave': [false, false, false, D, D, D],
   'gfx.vehicleShading': [0, 0, 1, 2, 3, 3],
   // Blur behind the interface glass while playing (src/ui/hudFrost.ts, issue 810): the owner, "disable it
   // on all layers below high". Read by the stylesheets and by the shader glass; a uniform there, so a

@@ -77,7 +77,6 @@ export function deerMotion(root: THREE.Group, b: DeerSkeleton, lip: THREE.Vector
   const glance = (t: number) => .38 * Math.tanh(2.7 * Math.sin(t * .47 + .63 * Math.sin(t * .71)))
   const surface = new THREE.Vector3(), actual = new THREE.Vector3()
   return function animate(t: number, look: DeerLook) {
-    const near = !root.userData.level, far = root.userData.level === 2
     const { alert, pace, stride } = look
     // Listen on arrival, lower the head for a short doze, then look up
     // again. A posed rest without an arrival time is the doze itself.
@@ -88,14 +87,14 @@ export function deerMotion(root: THREE.Group, b: DeerSkeleton, lip: THREE.Vector
     const gait = look.gait
     const walk = !gait || gait.duty > .5
     const phase = 2 * Math.PI * stride
-    const sway = near ? pace * Math.sin(phase + .49) * (walk ? 1 : .36) : 0
+    const sway = pace * Math.sin(phase + .49) * (walk ? 1 : .36)
     const nod = pace * (.042 * Math.sin(phase * 2 - .6) - (walk ? .068 : .145))
     const bow = fawn ? play * Math.max(0, Math.sin(3.6 * t)) ** 6 : 0
-    const breath = near ? Math.sin(t * (fawn ? 2.42 : 1.65) + .31 * Math.sin(t * .51)) : 0
+    const breath = Math.sin(t * (fawn ? 2.42 : 1.65) + .31 * Math.sin(t * .51))
     // Stop the glance behind the shoulder before a rear bearing wraps through pi.
     const lookAt = (lag: number, target = look.turn) => {
       const turn = THREE.MathUtils.clamp(target,-2.35,2.35) * (1-smooth(Math.abs(target),2.4,Math.PI))
-      return far ? 0 : (1-dip) * ((1-alert)*(1-pace)*glance(t-lag) + smooth(alert,lag,1)*turn)
+      return (1-dip) * ((1-alert)*(1-pace)*glance(t-lag) + smooth(alert,lag,1)*turn)
     }
     const carry = .16 * alert - .26 * rest + .08 * play + nod - .17 * bow + .012 * breath
 
@@ -151,22 +150,22 @@ export function deerMotion(root: THREE.Group, b: DeerSkeleton, lip: THREE.Vector
     }
     // After a mouthful the doe chews on the way up. One ear stays on
     // the sound behind her while the other follows the direction she looks.
-    const listening = near && kind === 'doe' ? (1-pace) *
+    const listening = kind === 'doe' ? (1-pace) *
       (1-smooth(alert,.36,.94)) * (1-smooth(look.until ?? 0,1,3)) : 0
-    const bite = near ? (sipping ? .17 : 1) * Math.max(dip,.41*rest,.82*listening) : 0
-    const swallow = buck && near ? smooth(look.until ?? 0, 1, 2) * (1 - smooth(look.until ?? 0, 2, 3)) : 0
+    const bite = (sipping ? .17 : 1) * Math.max(dip,.41*rest,.82*listening)
+    const swallow = buck ? smooth(look.until ?? 0, 1, 2) * (1 - smooth(look.until ?? 0, 2, 3)) : 0
     jaw.rotation.set(.024 * bite * Math.cos(chew), .021 * bite * Math.sin(chew),
       -.022 * bite * (1 + Math.sin(chew)) + .024 * swallow)
     const cycle = Math.round((t - first) / period)
     const peak = first + period * cycle + .32 * Math.sin(offset + cycle * (2 * Math.PI * 237 / count))
-    const blink = near ? 1 - smooth(Math.abs(t - peak), .012, .1) : 0
+    const blink = 1 - smooth(Math.abs(t - peak), .012, .1)
     const close = blink + (1 - blink) * .48 * rest * (1 - pace) * (1 - dip)
     const arc = (lidArc.top + lidArc.bottom) * close
     for (const [i,pair] of lids.entries()) {
       pair.upper.rotation.x = sides[i] * .75 * arc
       pair.lower.rotation.x = -sides[i] * .25 * arc
     }
-    gaze.rotation.set(0, .032 * lookAt(0,look.gaze?.eyes), near ? -.32 * angles.z : 0)
+    gaze.rotation.set(0, .032 * lookAt(0,look.gaze?.eyes), -.32 * angles.z)
     for (const [i, ear] of ears.entries()) {
       const listen = Math.max(0, Math.sin(.86 * t + 2.9 * i + offset)) ** 8
       const flick = Math.max(0, Math.cos(1.82 * t + 2.7 * i + .45 * Math.sin(t))) ** 34
@@ -175,13 +174,13 @@ export function deerMotion(root: THREE.Group, b: DeerSkeleton, lip: THREE.Vector
       // turn available to listen behind the animal.
       const swivel = .2 * alert - .42 * listen - (.21 * dip + .43 * listening) * i +
         .35 * play * (1 - i) + s * .25 * lookAt(.25)
-      ear.rotation.set(near ? s * (.29 * flick - (buck ? .07 : .19) * alert + .21 * rest) : 0,
-        near ? s * (buck ? Math.min(.24, swivel) : swivel) : 0, 0)
+      ear.rotation.set(s * (.29 * flick - (buck ? .07 : .19) * alert + .21 * rest),
+        s * (buck ? Math.min(.24, swivel) : swivel), 0)
       limitTurn(ear.quaternion, .82)
     }
     const lag = t - .055
-    tail.rotation.x = far ? 0 : .37 * Math.max(0, Math.sin(1.56 * lag + .41 * Math.sin(.59 * lag))) ** 22
+    tail.rotation.x = .37 * Math.max(0, Math.sin(1.56 * lag + .41 * Math.sin(.59 * lag))) ** 22
       + .38 * play * Math.sin(lag * 7) + .11 * sway
-    tail.rotation.z = far ? 0 : -.18 * pace - .24 * play
+    tail.rotation.z = -.18 * pace - .24 * play
   }
 }

@@ -13,7 +13,9 @@ describe('manta participation in underwater focus', () => {
     material.opacityNode = float(.78)
     const manta = new Mesh(geometry, material)
     scene.add(manta)
-    const remove = registerMantaFocusDepth(scene, manta)
+    const far = new Mesh(new InstancedBufferGeometry(), material)
+    far.geometry.instanceCount = 0
+    const remove = registerMantaFocusDepth(scene, manta, far)
     const focus = mantaFocusPass(scene, new PerspectiveCamera())
     try {
       expect(scene.children).toEqual([manta])
@@ -35,11 +37,17 @@ describe('manta participation in underwater focus', () => {
       geometry.instanceCount = 0
       focus.setActive(true)
       expect(focus.enabled.value).toBe(0)
+      far.geometry.instanceCount = 1
+      focus.setActive(true)
+      expect(focus.enabled.value).toBe(1)
+      expect(proxy.visible).toBe(false)
+      expect(focus.pass.scene.children[1].visible).toBe(true)
     } finally {
       remove()
       focus.pass.dispose()
       material.dispose()
       geometry.dispose()
+      far.geometry.dispose()
     }
     expect(focus.pass.scene.children).toHaveLength(0)
   })

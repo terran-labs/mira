@@ -4,6 +4,7 @@
  */
 import { afterAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
+import { FIRST, cornersOf, holdsFrom, towards } from '../../src/dev/theLab/aim'
 import { ANIMALS } from '../../src/dev/theLab/animals'
 import { groundOf, standAnimal } from '../../src/dev/theLab/animalStand'
 import { exhibits } from '../../src/dev/theLab/catalog'
@@ -22,11 +23,18 @@ it('has an entry for every family the game can mount', () => {
 
 const seen = (node: THREE.Object3D) => { for (let up: THREE.Object3D | null = node; up; up = up.parent) if (!up.visible) return false; return true }
 
+/** One of each family, and those that stand on the ground and also fly or swim. `EVERY_STAND=1` takes everybody. */
+const FRAMED = process.env.EVERY_STAND ? ANIMALS : [...new Set([
+  ...new Map(ANIMALS.map(animal => [animal.family, animal])).values(),
+  ...['burrowing-owl', 'golden-eagle', 'penguin-swimming', 'painted-turtle', 'mire-walker'].map(id => ANIMALS.find(animal => animal.id === id)!),
+])]
+
 describe('on the stand', () => {
   const stood: Model[] = []
   afterAll(() => { for (const model of stood) model.dispose?.() })
-  // One of each family: the rest of a family goes through the same code.
-  it.each([...new Map(ANIMALS.map(animal => [animal.family, animal])).values()])('$name is alone, at the detail asked for, through everything it does', animal => {
+  // One of each family: the rest of a family goes through the same code. The Yetis do not: they share out their full
+  // coats among those a camera sees, and for a while every one of them stood here in its middle coat under Near.
+  it.each([...new Map(ANIMALS.map(animal => [animal.family, animal])).values(), ...ANIMALS.filter(({ id }) => id === 'yeti' || id === 'yeti-baby')])('$name is alone, at the detail asked for, through everything it does', animal => {
     const model = standAnimal(animal)
     stood.push(model)
     // Everybody else its family has an entry for is there under the name the entry gives.
@@ -49,10 +57,44 @@ describe('on the stand', () => {
         const own = coats().filter(name => name.startsWith(`${animal.body}, `))
         expect(own.length).toBeGreaterThan(0)
         for (const name of own) expect(name).toMatch(new RegExp(`, ${value} `))
-        for (const name of coats()) expect([animal.body, ...animal.beside ?? []]).toContain(name.split(', ')[0])
+        // Near and middle, the stand must draw it. Far away the coat holds a plain one.
+        const fin = `${animal.body} fin`
+        if (model.object.getObjectByName(fin)) expect(coats().includes(fin), `${fin}, ${value}`).toBe(value !== 'far')
+        // A half clear fin is drawn by itself, once for each side of the water's surface, under its owner's name.
+        for (const name of coats()) expect([animal.body, ...animal.beside ?? []]).toContain(name.split(', ')[0].replace(/ fin(-beyond-water)?$/, ''))
       }
     }
   })
+
+  // An owl stood on its mound just below the picture, which had been framed on its flight, and a penguin lost its head.
+  it.each(FRAMED)('$name is all in the picture as each thing it does begins, on a desktop and on a phone', animal => {
+    const model = standAnimal(animal), at = new THREE.Vector3(), looks = towards(FIRST.yaw, FIRST.pitch, new THREE.Vector3()), cut: string[] = []
+    stood.push(model)
+    for (const [shape, aspect] of [['desktop', 2.1], ['phone', .69]] as const) {
+      model.choices!().find(each => each.id === 'shapes')!.set(shape)
+      for (const { value } of model.choices!()[0].options) {
+        model.choices!()[0].set(value)
+        const camera = new THREE.PerspectiveCamera(FIRST.lens, aspect), frame = model.frame!, middle = frame.getCenter(new THREE.Vector3())
+        camera.position.copy(looks).multiplyScalar(holdsFrom(cornersOf(frame), looks, camera)).add(middle)
+        camera.lookAt(middle)
+        camera.updateMatrixWorld()
+        model.object.updateMatrixWorld(true)
+        let most = 0, points = 0
+        model.object.traverse(node => {
+          const mesh = node as THREE.SkinnedMesh
+          if (!mesh.isSkinnedMesh || !seen(mesh) || !mesh.name.startsWith(`${animal.body}, `)) return
+          const placed = skinPlacer(mesh, new THREE.Matrix4())
+          for (let i = 0; i < mesh.geometry.attributes.position.count; i++, points++) {
+            placed(i, at).project(camera)
+            most = Math.max(most, Math.abs(at.x), Math.abs(at.y))
+          }
+        })
+        if (!points || most > .9) cut.push(`${shape}, ${value || 'each in turn'}: ${points ? most.toFixed(2) : 'nobody'}`)
+      }
+    }
+    // Half a picture is 1, and a tenth of it stays free.
+    expect(cut).toEqual([])
+  }, 60_000)
 
   // The stand moves the animal's world. A buck there once took the ground for eleven metres over its head, held its
   // mouth up to it and threw its face round from one frame to the next.

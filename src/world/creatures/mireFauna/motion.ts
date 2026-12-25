@@ -217,7 +217,9 @@ export function heron(ctx: Coat, plan: MirePlan, i: number, host: ReturnType<typ
     p.headYaw = .28*Math.sin(frame.now*.31+i)+glance(root,frame,i*3)
     model.pose(p,frame.now)
   }
-  return {root,pose}
+  // Only the first one ever flies. On its way over and back the wings beat right down and right up at these times.
+  // Riding, it holds one wing half out as its host wades in or climbs the bank (`dip`, models/heron.ts).
+  return {root,pose,wings:i ? undefined : {beats:[61.83,62.28,71.65,72.1],open:() => Math.max(p.spread,.47*(p.dip ?? 0))}}
 }
 
 // Pairs of plant-local surface vertices shared by the hero and middle meshes, each with the way

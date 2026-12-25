@@ -11,11 +11,13 @@ import type { CreatureMember, LegSpec, SpeciesSpec } from '../../src/world/creat
 import { newCreaturePose, type CreaturePose } from '../../src/world/creatures/pose'
 import { TREAD_LIMIT, applyCreatureLegs, applyCreaturePose, padTurn, solveLimb, standLeg, type CreatureRig, type LegJoints, type LimbSpec } from '../../src/world/creatures/rig'
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
-import { evenSky } from '../../src/world/creatures/worldFauna/coatLight'
+import { evenSky, groundLightAtNight } from '../../src/world/creatures/worldFauna/coatLight'
 import { Sculpt, joint, materials, randomStream, type Coat, type Socket } from '../../src/world/creatures/worldFauna/sculpt'
 import { fixed, skinPlacer, strand, type Link } from '../../src/world/creatures/worldFauna/skin'
 import { HeadlightSpot } from '../../src/vehicles/effects/headlightSpot'
 import { LAMP_DARK_GAIN_MAX, lampsAsPainted } from '../../src/vehicles/effects/lampDarkGround'
+import { NIGHT_SKY_DIR_Y, STARLIGHT_KEY_SHARE } from '../../src/world/sky/starlightNight'
+import { brightnessAt, groundBrightness, shadeBlue } from '../../src/world/terrain/snowShade'
 import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 import { sumOf } from '../lib/shaderSum'
 
@@ -240,7 +242,10 @@ describe('an animal in the light', () => {
   type RGB = [number, number, number]
   const lin = (c: RGB) => new THREE.Color(`rgb(${c.join(',')})`).toArray() as RGB, paint = (hex: number) => new THREE.Color(hex).toArray() as RGB
   const under = (light: RGB, coat: RGB) => light.map((v, i) => v * coat[i]) as RGB
-  const evened = (sky: RGB, coat: RGB, night = 0) => sumOf(evenSky(vec3(...sky), vec3(...coat), float(night)))
+  /** Worlds by the number of their ground (palettes.ts). Alpine is granite country. */
+  const FIRE = 0, DESERT = 1, ALPINE = 2, GLACIAL = 4, OBSIDIAN = 5
+  const evened = (sky: RGB, coat: RGB, night = 0, look = ALPINE) => sumOf(evenSky(vec3(...sky), vec3(...coat), float(shadeBlue(look, look === ALPINE)), float(night)))
+  const light = (c: number[]) => .2126 * c[0] + .7152 * c[1] + .0722 * c[2]
   /** Green against the middle of red and blue, or against the red where that is the larger. */
   const greenness = ([r, g, b]: number[]) => g / Math.sqrt(r * Math.max(r, b))
   const WOOL = paint(0xf3deb7)
@@ -248,10 +253,50 @@ describe('an animal in the light', () => {
   it('leaves no turquoise back and no sage flank on a white animal in shade: it is as green as the snow beside it, and no bluer', () => {
     const snow = ([[104, 110, 117], [84, 90, 98]] as RGB[]).map(lin), green = snow.map(greenness), blue = Math.max(...snow.map(c => c[2] / c[0]))
     for (const seen of [[113, 129, 138], [110, 128, 139], [110, 131, 144], [123, 137, 127], [110, 121, 105], [105, 119, 111]] as RGB[]) {
-      const sky = lin(seen), coat = evened(sky, WOOL), light = (c: number[]) => .2126 * c[0] + .7152 * c[1] + .0722 * c[2]
+      const sky = lin(seen), coat = evened(sky, WOOL)
       for (const one of green) expect(Math.abs(greenness(coat) / one - 1), `${seen}, off the snow's green`).toBeLessThan(.03)
       expect(coat[2] / coat[0], `${seen}, blue`).toBeLessThan(blue)
       expect(light(coat) / light(sky), `${seen}, brightness`).toBeCloseTo(1, 3)
+    }
+  })
+
+  // The sky alone is twice as blue as red on a flank, five times and more on a back with the sun high.
+  it.each([2.1, 5, 9.5])('keeps a white animal as blue as the snow of its own world under a sky %s times as blue as red', blue => {
+    const sky: RGB = [1, .98 * Math.sqrt(blue), blue]
+    for (const [what, coat] of [['white', paint(0xf6f4ee)], ['wool', WOOL]] as const) {
+      const lit = under(sky, coat), [grey, open] = [evened(lit, coat), evened(lit, coat, 0, GLACIAL)]
+      for (const seen of [grey, open]) { expect(light(seen) / light(lit), `${what}, brightness`).toBeCloseTo(1, 3); expect(greenness(seen), `${what}, green`).toBeLessThan(1) }
+      // Alpine's shaded snow is nearly grey, every other world's takes the sky's own blue.
+      expect(grey[2] / grey[0], `${what} on Alpine`).toBeLessThan(1.42)
+      expect(open[2] / open[0] / (lit[2] / lit[0]), `${what} on Glacial`).toBeCloseTo(1, 3)
+    }
+  })
+
+  // The sky's light on the Desert, in linear light, on a level back and on a side that leans away from the sun: measured on 24 December 2026.
+  it.each([['26', [.3651, .891, 2.0151], [.6324, .8916, 1.5628]], ['40', [.447, 1.2696, 3.2854], [.889, 1.3346, 2.6168]]] as [string, RGB, RGB][])(
+    'leaves no blue stripe along the back of a cream animal in the shade of the Desert, the sun at %s degrees', (_, back, side) => {
+      for (const [what, coat] of [['wool', WOOL], ['a fennec\'s milk', paint(0xffebce)], ['a fennec\'s dune', paint(0xe6b57e)], ['white', paint(0xf6f4ee)]] as const) {
+        const [top, flank] = [back, side].map(sky => {
+          const lit = under(sky, coat), seen = evened(lit, coat, 0, DESERT)
+          expect(light(seen) / light(lit), `${what}, brightness`).toBeCloseTo(1, 3)
+          return seen[2] / seen[0]
+        })
+        expect(top, `${what}, blue against red on the back`).toBeLessThan(1)
+        // Tan hair keeps its own warmth on the side, as the sand does.
+        if (what !== 'a fennec\'s dune') expect(top / flank, `${what}, how much bluer the back is`).toBeLessThan(1.05)
+      }
+    })
+
+  it('holds a coat to the ground beside it only where that is as pale as the coat', () => {
+    for (let look = 0; look < 10; look++) if (look !== DESERT) expect(shadeBlue(look, false), `ground ${look}`).toBeGreaterThan(100)
+  })
+
+  it('makes no white pixel on an outline, where paint and light are read just outside the triangle and fall below zero', () => {
+    const near = [-.02, -.012, -.004, -.0005, 0, .0005, .004, .012, .02], light = [.8, 1.1, 1.6]
+    for (const r of near) for (const g of near) for (const b of near) {
+      const coat: RGB = [r, g, b], sky = under(light as RGB, coat), out = evened(sky, coat)
+      expect(Math.min(...out), `paint ${coat}`).toBeGreaterThanOrEqual(0)
+      expect(Math.max(...out), `paint ${coat}`).toBeLessThan(.05)
     }
   })
 
@@ -259,6 +304,29 @@ describe('an animal in the light', () => {
     const same = (sky: RGB, coat: RGB, night: number, what: string) => evened(sky, coat, night).forEach((v, i) => expect(v / sky[i], `${what}, ${'rgb'[i]}`).toBeCloseTo(1, 3))
     for (const aurora of [[.3, 1, .5], [.2, 1, .7], [.35, .9, 1]] as RGB[]) same(under(aurora, WOOL), WOOL, 1, `aurora ${aurora}`)
     for (const [what, hex] of [['green feather', 0x3f8f4a], ['blue feather', 0x2f5fa8], ['teal feather', 0x3aa6a0], ['brown hair', 0x7a5636]] as const) same(under([1, 1.5, 2.1], paint(hex)), paint(hex), 0, what)
+  })
+
+  it('leaves no white animal black on pale snow at night, and none brighter than the snow by the light of the ground', () => {
+    // The night's one low light is 1. Level snow has its share of that and the dim fill; so has an animal, by the way each part of it faces.
+    const fill = NIGHT_SKY_DIR_Y * (1 - STARLIGHT_KEY_SHARE) / STARLIGHT_KEY_SHARE, snow = NIGHT_SKY_DIR_Y + fill, moon = V(Math.sqrt(1 - NIGHT_SKY_DIR_Y ** 2), NIGHT_SKY_DIR_Y)
+    const had = (n: THREE.Vector3) => Math.max(0, n.dot(moon)) + fill * (1 + n.y) / 2, given = (n: THREE.Vector3) => sumOf(groundLightAtNight(float(n.dot(moon)), float(n.y)))[0]
+    for (const [part, n] of [['flank turned right away', V(-1, 0)], ['flank tipped down', V(-.8, -.6)], ['back turned away', V(-.6, .8)], ['flank turned half away', V(-.5, 0, .866)]] as const) expect((had(n) + given(n)) / snow, part).toBeGreaterThan(.35)
+    expect(given(V(-1, 0)), 'a body keeps its shape').toBeLessThan(.7 * given(V(-.5, 0, .866)))
+    for (let up = -90; up <= 90; up += 10) for (let round = 0; round <= 180; round += 10) {
+      const [a, b] = [up, round].map(v => v * Math.PI / 180), n = V(Math.cos(a) * Math.cos(b), Math.sin(a), Math.cos(a) * Math.sin(b)), all = had(n) + given(n)
+      expect(all, `${up} up, ${round} round`).toBeLessThan(1.03 * Math.max(snow, had(n)))
+      if (n.x > .1) expect(given(n), `${up} up, ${round} round, the moonlit side is as it was`).toBeLessThan(.001)
+    }
+    expect(given(V(0, -1)) / snow, 'and its belly line stays dark').toBeLessThan(.05)
+  })
+
+  it('gives back far less light at night over basalt and black glass than over snow, and all of it over a snow line', () => {
+    expect(groundBrightness(GLACIAL)).toBe(1)
+    for (const look of [FIRE, OBSIDIAN]) expect(groundBrightness(look), `ground ${look}`).toBeLessThan(.25)
+    // Alpine's goats keep 36 m or more under the drawn snow, or 14 m or more over it (measured, 24 December 2026).
+    const at = (over: number) => sumOf(brightnessAt(float(300 + over), float(.2), float(300)))[0]
+    expect(at(-36)).toBeCloseTo(.2, 5)
+    expect(at(14)).toBeCloseTo(1, 5)
   })
 })
 
@@ -366,6 +434,14 @@ describe('limbs that grow out of the body', () => {
     one.herd.dispose()
   })
 
+  it('keeps no point that no face uses', () => {
+    for (const mobile of [false, true]) {
+      const one = bare(mobile, true)
+      for (const { name, geometry } of one.meshes) expect(new Set(geometry.index!.array).size, name).toBe(geometry.attributes.position.count)
+      one.herd.dispose()
+    }
+  })
+
   it('closes a socket no limb was given', () => {
     const one = bare(false, false)
     for (const mesh of one.meshes) expect(open(mesh), mesh.name).toBe(0)
@@ -373,8 +449,14 @@ describe('limbs that grow out of the body', () => {
   })
 
   it('stands every section upright when asked, however the line turns', () => {
-    const one = bare(false, false, [0, 1, 0]), { position } = one.meshes[0].geometry.attributes
-    for (let ring = 0; ring < 20; ring++) for (let k = 1; k <= 22; k++) expect(position.getX(ring * 23 + k)).toBeCloseTo(position.getX(ring * 23), 5)
+    const one = bare(false, false, [0, 1, 0]), { position, uv } = one.meshes[0].geometry.attributes, rings = new Map<number, number>()
+    // Every point of a section has the same way along the coat.
+    for (let i = 0; i < position.count; i++) {
+      const way = uv.getX(i)
+      if (rings.has(way)) expect(position.getX(i)).toBeCloseTo(rings.get(way)!, 5)
+      else rings.set(way, position.getX(i))
+    }
+    expect(rings.size).toBe(21)
     one.herd.dispose()
   })
 })

@@ -27,37 +27,44 @@ export function comb(ctx: Coat, patch: Patch, length: number, kid = false) {
   const lie = new THREE.Vector3()
   const straw = new THREE.Vector3().fromArray(new THREE.Color(0xe0cea2).toArray())
   return groom(ctx, {
-    hairs: hairs[patch], length, root: 1, tip: 1.28,
+    hairs: hairs[patch], length, root: kid ? 1.08 : 1, tip: kid ? 1.18 : 1.28,
     // Disturb the rows of the undercoat at two scales so the fibres follow little locks.
     under(p, uv, n, shade, level) {
       const { x, y, z } = p
       const curl = Math.sin(19 * y + 12 * z + Math.sin(21 * x))
       const wave = Math.sin(53 * (x - .36 * y) + 31 * Math.abs(z) + 1.9 * curl)
       const tuft = Math.sin(122 * x - 46 * y + 57 * Math.abs(z) + 2.4 * wave)
-      const relief = .64 * wave + .36 * tuft
-      const bridge = trunk && !kid ? smooth(x, .604, .715) : 0
+      const face = trunk ? smooth(x, .49, .655) : 0
+      // A short, plain undercoat in the hollow where the elbow slides.
+      const shoulder = ctx.mobile && level === 0 ? .87 : .6
+      const hollow = trunk ? smooth(x, -.02, .1) * (1 - smooth(x, .22, .34))
+        * smooth(y, .29, .41) * (1 - smooth(y, shoulder - .06, shoulder + .06)) : 0
+      const relief = (.64 * wave + .36 * tuft) * (1 - hollow)
       if (trunk) {
-        const across = x - y * (.47 - .28 * smooth(x, .3, .56)) + .016 * curl + .004 * tuft
-        const along = 1.03 * (-y - .38 * x + Math.abs(z)) - .47 * Math.max(0, y - .52) * smooth(x, .24, .5) + .019 * wave
-        const row = 3.21 * across + 1.55 * Math.max(0, x - .245) * smooth(y, .46, .73)
-        // Short crimped wool on the kid. Break the long grooves in the undercoat too.
-        // Across the bridge the map's rows run down the nose, with fewer
-        // dark roots in the short hair than in the locks around the neck.
-        uv.set(kid ? 2.1 * along : along, kid ? row + .049 * tuft : row + bridge * (1.94 + 3.2 * z - row))
+        const across = Math.sqrt(z * z + .0009)
+        // Below the shoulder, shorten a whole row together. Changing
+        // length halfway along a row can fold the texture back on itself.
+        const front = smooth(x + .46 * Math.max(0, shoulder - y), .02, .32)
+        const flank = x - .46 * y
+        // Across the nose keep each row at a fixed distance from the midline.
+        const row = flank + smooth(x, .36, .7) * (.31 + 1.35 * z - flank)
+        const along = -1.32 * y - .42 * x + .76 * across + front * (4.1 * x - 8.6 * (y - .58))
+        uv.set(along * (kid ? 1.5 : 1) + face * 3.6 * (x - y + .38) + .009 * wave, 3.45 * (row + .003 * curl))
       } else {
         uv.set(uv.x * .4, uv.y + .04 * curl + .013 * tuft)
       }
       // Leave the distant contour alone. Light ridges and warmer roots read through the mipmaps.
       const crest = trunk ? smooth(y, .89, 1.07) : 0
-      const ripple = length * relief * (1 - .76 * crest) * (level === 0 ? .092 : level === 1 ? .052 : 0) * (trunk ? 1 - smooth(x, .49, .6) : 1)
+      const ripple = length * relief * (kid ? .46 : .8) * (1 - .76 * crest) * (level === 0 ? .092 : level === 1 ? .052 : 0) * (trunk ? 1 - smooth(x, .49, .6) : 1)
       p.addScaledVector(n, ripple)
-      const tint = 1 + (level === 0 ? .19 : .098) * relief * (kid ? .71 : 1 - .78 * bridge)
+      const tint = 1 + (level === 0 ? .19 : .098) * relief * (kid ? .4 : 1) * (1 - .92 * face)
       shade.multiplyScalar(tint)
     },
     thick(a, n, level) {
       if (chin && (a.y >= -.168 || a.x >= .16)) return 0
       if (!trunk) return 1
       if (a.x >= .585 || a.y <= .24) return 0
+      if (kid) return .43 + 1.8 * Math.abs(n.y) + 1.24 * Math.abs(n.x)
       const phone = ctx.mobile && level === 0
       const edge = Math.abs(n.y)
       let density = .34 + edge + .48 * smooth(a.x, .29, .52)
@@ -85,8 +92,9 @@ export function comb(ctx: Coat, patch: Patch, length: number, kid = false) {
         along.lerp(lie.set(-.46, -1, .15 * Math.sign(p.z)).normalize(), fold).normalize()
         hair.shade.lerp(straw, .47 * fold)
       }
-      hair.flare = .39 * crown + (kid ? .24 : 0)
-      hair.lift = 1 - .52 * flyaway + (phone ? .34 * crown : 0)
+      hair.flare = kid ? .56 + .19 * crown : .39 * crown
+      hair.lift = kid ? 1 : 1 - .52 * flyaway + (phone ? .34 * crown : 0)
+      if (kid) return length * (.62 + .45 * random())
       if (phone && chin) hair.tip = 1.12
       return length * (1 + .21 * mane + .28 * fold) * (1 - .45 * flyaway) * (phone && chin ? .59 : 1) * (.48 + .69 * random()) * (1 - .42 * crown)
     },

@@ -2,7 +2,7 @@
 
 Enter the lobby Sun or open `/?forge=1` to see In This Build. On the dev server, open `/lab.html` to compare a vehicle, structure, plant or effect across all nine biomes. Select a biome for a single close view. Drag a specimen to rotate the whole lineup, or scroll over a single specimen to zoom. Parameters opens the game controls for the selected item. The address bar preserves the item, biome and lineup choice.
 
-**NPCs** holds Rey and every animal of the game, alive on a stand, with the pose, detail, shapes and light to choose. It calls the same bodies and poses the game does. Links that say `creatures`, its former name, open it too.
+**NPCs** holds Rey and every animal of the game, alive on a stand, with the pose, detail, shapes and light to choose. It calls the same bodies and poses the game does. A whale still being shaped stands there beside a whale shark and the buggy, all to one scale, with views from the side, above and ahead to measure it by. Links that say `creatures`, its former name, open it too.
 
 **Vehicle showroom** opens the dedicated vehicle studio, including design studies, cockpit views and handling controls.
 

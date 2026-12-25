@@ -1,7 +1,7 @@
 /** Cyber configuration geometry, showroom materials, moving gear and shared resource ownership. */
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
-import { CYBER_WHEELS, LEVIATHAN_WHEELS } from '../../src/vehicles/cyber/Cyber'
+import { cyberBuildFor, CYBER_WHEELS, LEVIATHAN_WHEELS } from '../../src/vehicles/cyber/Cyber'
 import { CyberSkin } from '../../src/vehicles/cyber/CyberSkin'
 import { loadCyberShape } from '../../src/vehicles/cyber/stockBase'
 import { loadTrackPod } from '../../src/vehicles/trackPod'
@@ -150,6 +150,11 @@ describe('Cyber procedural base and configuration meshes', () => {
     // Facing as mounted: headlamps reach the nose at -Z, tail lamps reach the tail at +Z (Leviathan stretched past +3.5).
     for (const lodName of ['cyber-lod0', 'cyber-lod1', 'cyber-lod2']) {
       const lod = skin.object.getObjectByName(lodName)!
+      if (lodName !== 'cyber-lod0') {
+        // The tracks used to hover above the ground when their distant model appeared.
+        const bottom = new THREE.Box3().setFromObject(lod, true).min.y
+        expect(bottom, lodName + ' ground contact').toBeCloseTo(-cyberBuildFor(cfg).baseRest, 4)
+      }
       const head = mountedZRange(lod, skin.mapGlbMaterial('CyberHeadLamp'))
       const tail = mountedZRange(lod, skin.mapGlbMaterial('CyberTailLamp'))
       expect(head.min, `${lodName} front lamp`).toBeLessThan(-2)
@@ -180,6 +185,17 @@ describe('Cyber procedural base and configuration meshes', () => {
       expect(rock.rotation.x).toBeCloseTo(0.22, 5)
       const belt = wheelsGroup.children[0].getObjectByName('Track_Belt')!
       expect(belt.userData.trackScroll).not.toBe(0)
+      // A turned truck must not apply its pose twice to the drawn belt.
+      wheelsGroup.position.set(9, 2, -4)
+      wheelsGroup.rotation.y = .7
+      wheelsGroup.updateMatrixWorld(true)
+      skin.setPodRock(0, .16)
+      const tracks = wheelsGroup.getObjectByName('cyber-track-pod:Track_Belt') as THREE.InstancedMesh
+      const transform = new THREE.Matrix4()
+      tracks.getMatrixAt(0, transform)
+      transform.premultiply(wheelsGroup.matrixWorld)
+      for (let i = 0; i < 16; i++) expect(transform.elements[i]).toBeCloseTo(belt.matrixWorld.elements[i], 5)
+      expect(tracks.geometry.getAttribute('trackScroll').getX(0)).not.toBe(0)
     }
 
     let drew = false
