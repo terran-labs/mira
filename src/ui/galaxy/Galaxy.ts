@@ -3766,8 +3766,10 @@ export class Galaxy {
     this.clearTwinLayout()
     this.markStart = null; this.markRig.pose = null; this.leaving = null
     clearTimeout(this.chromeTimer); this.chromeTimer = undefined
-    // An opening cut short here must not leave the lobby's controls held back.
-    if (this.opening) { clearOpeningCue(); this.opening = null; this.chrome(null) }
+    // Nothing here may leave the lobby's controls held back: not an opening cut short, nor one that
+    // has just ended, whose clearing (chromeTimer) was dropped above (#1205).
+    if (this.opening) { clearOpeningCue(); this.opening = null }
+    this.chrome(null)
     // A finished or abandoned drop does not outlive the context: the next showing starts clean.
     this.home(); this.diveNightNow = 0
     this.logo?.dispose(); this.logo = null; this.options.onLogo?.(false)
@@ -5438,6 +5440,11 @@ export class Galaxy {
   private focusIndex = -1
   /** The view controls are active only on the unobstructed galaxy. */
   private get controllable(): boolean { return this.active && this.backdrop === 1 && !this.flight && this.chosen < 0 }
+  /** The lobby stands complete, in view and still: its opening is over and it waits for the visitor to choose. */
+  get awaitsChoice(): boolean {
+    // A press ends the opening on its way down: until it lifts, the visitor is choosing.
+    return this.controllable && this.opening === null && !this.returnTo && !this.drag && !this.pointers.size && !veiled()
+  }
   private orbit(x: number, y: number, zoom: number): void { this.overviewInput = this.handled = performance.now(); this.cancelFollowSearch(); this.selectionManual = true
     // Keys and sticks move the aim; the view eases after it as it does after a finger.
     this.wake = 2; this.adopt()

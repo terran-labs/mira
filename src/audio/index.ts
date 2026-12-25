@@ -119,6 +119,12 @@ import { readSavedVariations, setSavedVariationIndex } from './score/soundscapes
 import { applySubmerge } from './score/ScoreSynth'
 import { WeatherWind } from './weatherWind'
 import { LandmarkVoice } from './landmarkVoice'
+import { SongVoice } from './song/SongVoice'
+import { songMusicDip, songVolume } from './song/params'
+import { songStage } from './song/stage'
+// Seats the camp's family round its song as soon as this loads, whether or not sound is on.
+import './song/yetiCircle'
+import { dayNow } from '../world/sky/dayCycle'
 import { BaseHumVoice } from './BaseHum'
 import { newBaseHumSample, type BaseHumSample } from '../world/architecture/baseHum'
 import { CREATURE_SOUND_HOOVES, CREATURE_SOUND_LOON, onCreatureSound } from '../world/creatureSounds'
@@ -133,7 +139,7 @@ import { MODES } from './score/Composer'
 import { worldThemeFor } from './score/WorldThemes'
 import { audioContext, declareAudioSession, hadGesture, markSoundStarted, onGesture } from './unlock'
 import { cuesVolume, worldVolume, remoteVolume, crossfade, effectsVolume, footstepVolume, masterVolume, musicMuted, musicVolume, muted, panningModel, playOnSilent } from './params'
-import { voiceVolume, voiceRange } from '../../shared/params'
+import { voiceVolume, voiceRange, voiceDuck, voiceDuckAttack, voiceDuckRelease } from '../../shared/params'
 import { VehicleLiquidFx, type LiquidFxSink } from '../world/water/vehicleWaterFx'
 import type { VoiceChannel } from '../../shared/voice'
 import { cameraMediumFor, waterUnderwater } from '../world/water/underwater'
@@ -151,6 +157,14 @@ export interface Position { x: number; y: number; z: number }
 const SPEECH_NEAR_DISTANCE = 40
 const SPEECH_MAX_GAIN = 2
 const SPEECH_GAIN_TIME = 0.025
+// The dip under heard speech (#854, audio.voiceDuck): depth at the slider's top. How fast the game
+// steps back and returns is on the registry (audio.voiceDuckAttack, audio.voiceDuckRelease): a
+// quick attack keeps the first word clear; the slow release stops the mix pumping between sentences.
+const DUCK_MAX_DB = 12
+/** How slowly the score moves between its lobby and its world level, as a setTargetAtTime constant in seconds. */
+const MUSIC_ENTRY_TIME = 0.8
+/** A registry time in milliseconds as a setTargetAtTime constant in seconds, never zero or non-finite. */
+const duckSeconds = (ms: number, fallback: number) => Math.max(0.005, (Number.isFinite(ms) ? ms : fallback) / 1000)
 /** Below this applied gain a voice counts as unheard for who-is-talking marks (about 36 dB under full). */
 const SPEECH_AUDIBLE_GAIN = 0.03
 
@@ -236,6 +250,11 @@ export class GameAudio implements System {
   private labMusic?: GainNode
   private effects?: GainNode
   private engineBus?: GainNode
+  /**
+   * Weather wind, landmark voices, the hum of a base and the Yetis' song reach the world output through here. Each
+   * sets its own level, so this bus sits at unity and carries only the dip under speech (#854).
+   */
+  private ambientBus?: GainNode
   private engine?: Engine
   private cavernAcoustics?: CavernAcoustics
   private cueBus?: GainNode
@@ -254,6 +273,8 @@ export class GameAudio implements System {
   /** The space bases' machine hum (BaseHum.ts) and where it was last sampled. */
   private baseHum?: BaseHumVoice
   private baseHumSample?: BaseHumSample
+  /** The Yetis' song at their fire (song/SongVoice.ts, #1087), built the first time a family gathers to sing. */
+  private song?: SongVoice
   private score?: Score
   /** Lowpass on the whole mix, closed while the camera is under a liquid surface. */
   private submerge?: BiquadFilterNode
@@ -598,7 +619,9 @@ export class GameAudio implements System {
     this.score.setMatch(this.match)
     this.unlockCost.score = lap()
     await breathe(); if (this.disposed || this.pending !== context) return
-    this.engineBus = context.createGain(); this.engineBus.connect(this.worldOut)
+    // The player's own motor has no volume slider: its bus sits at unity and carries only the dip
+    // under speech (#854), applied here once, ahead of both the output and the cavern send.
+    this.engineBus = context.createGain(); this.engineBus.gain.value = this.duck(); this.engineBus.connect(this.worldOut)
     this.engine = new Engine(context, this.engineBus)
     this.cavernAcoustics = new CavernAcoustics(context, this.worldOut, this.engine.noise)
     this.engineBus.connect(this.cavernAcoustics.input)
@@ -606,9 +629,10 @@ export class GameAudio implements System {
     this.remoteBus.connect(this.cavernAcoustics.input)
     this.world = new WorldAudio(context, this.worldBus, this.engine.noise)
     this.biomeAmbience = new BiomeAmbience(context, this.worldBus, this.engine.noise)
-    this.weatherWind = new WeatherWind(context, this.worldOut)
-    this.landmark = new LandmarkVoice(context, this.worldOut)
-    this.baseHum = new BaseHumVoice(context, this.worldOut, this.engine.noise)
+    this.ambientBus = context.createGain(); this.ambientBus.gain.value = this.duck(); this.ambientBus.connect(this.worldOut)
+    this.weatherWind = new WeatherWind(context, this.ambientBus)
+    this.landmark = new LandmarkVoice(context, this.ambientBus)
+    this.baseHum = new BaseHumVoice(context, this.ambientBus, this.engine.noise)
     this.stopCreatureSounds?.()
     this.stopCreatureSounds = onCreatureSound((kind, x, y, z) => this.creatureSound(kind, x, y, z))
     this.stopYetis?.()
@@ -617,6 +641,7 @@ export class GameAudio implements System {
   }
   /** Release every node of the mix. The context itself is closed by the caller. */
   private dropGraph(): void {
+    this.resetFireMix()
     this.stopCreatureSounds?.(); this.stopCreatureSounds = undefined
     this.stopYetis?.(); this.stopYetis = undefined; this.yetis?.stopAll()
     if (this.loadingGain) {
@@ -630,13 +655,13 @@ export class GameAudio implements System {
     for(const stop of [...this.cueStops])stop()
     this.scrapes.clear();this.contacts.reset()
     for(const voice of this.remote.values()){voice.engine.dispose(true);voice.panner.disconnect()}
-    this.remote.clear();this.events.clear();this.world?.dispose();this.biomeAmbience?.dispose();this.biomeAmbience=undefined;this.weatherWind?.dispose();this.weatherWind=undefined;this.landmark?.dispose();this.landmark=undefined;this.baseHum?.dispose();this.baseHum=undefined;this.score?.dispose();this.score=undefined;this.submerge?.disconnect();this.submerge=undefined;this.meter?.disconnect();this.meter=undefined
+    this.remote.clear();this.events.clear();this.world?.dispose();this.biomeAmbience?.dispose();this.biomeAmbience=undefined;this.weatherWind?.dispose();this.weatherWind=undefined;this.landmark?.dispose();this.landmark=undefined;this.song?.dispose();this.song=undefined;this.baseHum?.dispose();this.baseHum=undefined;this.score?.dispose();this.score=undefined;this.submerge?.disconnect();this.submerge=undefined;this.meter?.disconnect();this.meter=undefined
     this.engine?.dispose(true); this.engine=undefined; this.world=undefined
     this.cavernAcoustics?.dispose(); this.cavernAcoustics=undefined
     this.vehicleImpactCeiling?.dispose(); this.vehicleImpactCeiling=undefined
     this.speechBus?.disconnect(); this.speechBus = undefined; this.speechCount = 0
-    for(const bus of [this.master,this.worldOut,this.music,this.labMusic,this.effects,this.engineBus,this.cueBus,this.uiCueBus,this.worldBus,this.remoteBus])bus?.disconnect()
-    this.master=this.worldOut=this.music=this.labMusic=this.effects=this.engineBus=this.cueBus=this.uiCueBus=this.worldBus=this.remoteBus=undefined
+    for(const bus of [this.master,this.worldOut,this.music,this.labMusic,this.effects,this.engineBus,this.ambientBus,this.cueBus,this.uiCueBus,this.worldBus,this.remoteBus])bus?.disconnect()
+    this.master=this.worldOut=this.music=this.labMusic=this.effects=this.engineBus=this.ambientBus=this.cueBus=this.uiCueBus=this.worldBus=this.remoteBus=undefined
     if (this.acoustics) {
       this.acoustics.cavernEnclosure = 0; this.acoustics.cavernScale = 0; this.acoustics.windAtten = 1
       this.acoustics.reverbWet = 0; this.acoustics.ventProx = 0; this.acoustics.seaCaveEnclosure = 0
@@ -684,6 +709,7 @@ export class GameAudio implements System {
       this.biomeAmbience?.update('lobby', 0, 0, 0, false, 0, now)
       this.weatherWind?.update(this.position, this.rotation, now, false, undefined, 0)
       this.landmark?.update(landmarkResonance, this.position, this.rotation, false, now, 0, 1)
+      this.song?.update(songStage.circles, this.position, false, now, dayNow())
       if (this.baseHumSample) this.baseHum?.update(this.baseHumSample, this.position, this.rotation, false, now, 0, 1)
       this.cavernAcoustics?.update(0, 0, 0, false, 0, now)
     }
@@ -843,6 +869,7 @@ export class GameAudio implements System {
   pause(seconds = AUDIO_BG_FADE_OUT): void {
     if (this.paused || this.disposed) return
     this.paused = true
+    this.fireMixAt = undefined
     this.endHorns()
     this.offResumeState?.(); this.offResumeState = undefined
     this.rollingSample = undefined
@@ -948,6 +975,77 @@ export class GameAudio implements System {
     }
     node.gain.linearRampToValueAtTime(ducked ? 0 : 1, now + (ducked ? 0.32 : 0.45))
   }
+  /** How present the loudest heard voice is, 0 none to 1 close or on Everyone (#854). */
+  private speechPresence = 0
+  /**
+   * Room voice reports how present the speech the player hears is: 0 when nobody audible is
+   * speaking, 1 for a voice at full level. Vehicles, the world and music step back by up to
+   * audio.voiceDuck of 12 dB in proportion, and return when the speech ends.
+   */
+  setSpeechPresence(presence: number): void {
+    const next = Number.isFinite(presence) ? Math.min(1, Math.max(0, presence)) : 0
+    if (next === this.speechPresence) return
+    const rising = next > this.speechPresence
+    this.speechPresence = next
+    const context = this.context
+    if (!context || this.disposed) return
+    const now = context.currentTime, time = rising ? duckSeconds(voiceDuckAttack.value, voiceDuckAttack.def.default) : duckSeconds(voiceDuckRelease.value, voiceDuckRelease.def.default), duck = this.duck()
+    // No holdGain here: where it has to read gain.value it can jump to a stale level, at every phrase.
+    // Entering a world while a friend talks: the louder lobby score still fades out as slowly as in syncMusicLevel.
+    this.music!.gain.setTargetAtTime(this.musicLevel(), now, now < this.entryFadeUntil ? Math.max(time, MUSIC_ENTRY_TIME) : time)
+    this.effects!.gain.setTargetAtTime(effectsVolume.value * duck, now, time)
+    this.engineBus?.gain.setTargetAtTime(duck, now, time)
+    // Gameplay cues dip; interface cues have their own bus and stay at full level.
+    this.cueBus?.gain.setTargetAtTime(cuesVolume.value * duck, now, time)
+    this.ambientBus?.gain.setTargetAtTime(duck, now, time)
+    this.worldBus!.gain.setTargetAtTime(worldVolume.value * duck, now, time)
+    this.remoteBus!.gain.setTargetAtTime(remoteVolume.value * duck, now, time)
+  }
+  /** The gain the dipped buses are multiplied by right now. */
+  private duck(): number {
+    const depth = Number.isFinite(voiceDuck.value) ? Math.min(1, Math.max(0, voiceDuck.value)) : 0
+    return 10 ** (-(depth * DUCK_MAX_DB * this.speechPresence) / 20)
+  }
+  private fireMixAt?: number
+  private entryFadeUntil = 0
+  private fireMix = 0
+  private listeningAtFire = false
+
+  private resetFireMix(): void {
+    this.fireMix = 0
+    this.listeningAtFire = false
+    this.fireMixAt = undefined
+  }
+
+  /** The score's level with every dip on it: the campfire song's and the one under heard speech (#854). */
+  private musicLevel(): number {
+    if (this.musicSilenced) return 0
+    return musicVolume.value * this.duck() * (this.enabled ? 10 ** (-this.fireMix * songMusicDip.value / 20) : LOBBY_LIFT)
+  }
+
+  private syncMusicLevel(now: number): void {
+    if (!this.enabled || this.musicSilenced) this.resetFireMix()
+    // The link can start beside a singer. Let the louder lobby score settle first.
+    if (this.enabled && !this.mixedFor) this.entryFadeUntil = now + 3
+    holdGain(this.music!.gain, now)
+    this.music!.gain.setTargetAtTime(this.musicLevel(), now, this.mixedFor === this.enabled ? 0.03 : MUSIC_ENTRY_TIME)
+    this.mixedFor = this.enabled
+  }
+
+  /** Fade over two seconds of play. A pause may leave the audio clock running for chat. */
+  private followFireSong(now: number, nearby: boolean): void {
+    if (!this.enabled || this.musicSilenced || !this.music) return this.resetFireMix()
+    if (now < this.entryFadeUntil) return
+    // Separate arrival and departure speeds keep a crawling buggy from rocking the mix.
+    this.listeningAtFire = nearby && this.motion.speed < (this.listeningAtFire ? 3 : 1)
+    const dt = Math.max(0, now - (this.fireMixAt ?? now))
+    this.fireMixAt = now
+    const next = this.listeningAtFire ? Math.min(1, this.fireMix + dt / 2) : Math.max(0, this.fireMix - dt / 2)
+    if (next === this.fireMix) return
+    this.fireMix = next
+    if (songMusicDip.value > 0) this.music.gain.setTargetAtTime(this.musicLevel(), now, .03)
+  }
+
   private syncMix(): void {
     if (!this.context) return
     if (this.silenced || cuesVolume.value <= 0) this.stopRoomArrival?.()
@@ -958,15 +1056,17 @@ export class GameAudio implements System {
       this.master!.gain.setTargetAtTime(muted.value ? 0 : masterVolume.value, now, 0.03)
     }
     this.levelSpeech(0.03)
-    holdGain(this.music!.gain, now)
-    this.music!.gain.setTargetAtTime(musicMuted.value ? 0 : musicVolume.value * (this.enabled ? 1 : LOBBY_LIFT), now, this.mixedFor === this.enabled ? 0.03 : 0.8)
-    this.mixedFor = this.enabled
+    this.syncMusicLevel(now)
+    // Speech the player hears keeps its dip through a settings change (setSpeechPresence).
+    const duck = this.duck()
     this.syncHush(); this.syncScore()
-    this.effects!.gain.setTargetAtTime(effectsVolume.value, now, 0.03)
-    this.cueBus!.gain.setTargetAtTime(cuesVolume.value,now,.03)
+    this.effects!.gain.setTargetAtTime(effectsVolume.value * duck, now, 0.03)
+    this.engineBus?.gain.setTargetAtTime(duck, now, 0.03)
+    this.ambientBus?.gain.setTargetAtTime(duck, now, 0.03)
+    this.cueBus!.gain.setTargetAtTime(cuesVolume.value * duck,now,.03)
     this.uiCueBus!.gain.setTargetAtTime(cuesVolume.value,now,.03)
-    this.worldBus!.gain.setTargetAtTime(worldVolume.value,now,.03)
-    this.remoteBus!.gain.setTargetAtTime(remoteVolume.value,now,.03)
+    this.worldBus!.gain.setTargetAtTime(worldVolume.value * duck,now,.03)
+    this.remoteBus!.gain.setTargetAtTime(remoteVolume.value * duck,now,.03)
   }
   get voiceContext(): AudioContext | undefined { return this.context }
   /** Procedural UI sounds share the player's cue and master volume controls. */
@@ -1003,6 +1103,8 @@ export class GameAudio implements System {
     source.connect(gain)
     let routedChannel: VoiceChannel = 'spatial'
     let targetGain: number | undefined
+    /** The distance factor last applied: 1 close or on Everyone, 0 silenced. */
+    let presence = 0
     gain.connect(panner)
     // Who-is-talking marks (#852) read the received speech here, before distance and volume.
     // The analyser feeds nothing onward: it is a meter, not a route.
@@ -1035,6 +1137,7 @@ export class GameAudio implements System {
             gain.gain.setValueAtTime(0, now)
             targetGain = undefined
           }
+          presence = 0
           return
         }
 
@@ -1045,6 +1148,7 @@ export class GameAudio implements System {
         }
 
         let level = voiceVolume.value * SPEECH_MAX_GAIN
+        const full = level
         if (channel === 'spatial' && point) {
           if (!finitePos(point)) return
           const size = getWorldSize()
@@ -1059,11 +1163,14 @@ export class GameAudio implements System {
           // Smoothstep gives both the near plateau and the outer edge a gentle slope.
           level *= tail * tail * (3 - 2 * tail)
         }
+        presence = full > 0 ? level / full : 0
         if (level !== targetGain) {
           gain.gain.setTargetAtTime(level, now, SPEECH_GAIN_TIME)
           targetGain = level
         }
       },
+      /** How present this voice is for the listener, 0 silenced to 1 at full level: scales the dip under speech (#854). */
+      presence(): number { return targetGain === undefined ? 0 : presence },
       dispose: () => {
         playback.pause()
         playback.srcObject = null
@@ -1377,7 +1484,9 @@ export class GameAudio implements System {
     // Gear cues have several independently-shaped envelopes. Trim the completed one-shot,
     // rather than changing the splash's size or only one of a thunderclap's peaks.
     const trim = external ? this.context!.createGain() : undefined
-    if (trim && external) { trim.gain.value = volume; trim.connect(external.filter) }
+    // A cue on the atmospheric filter takes the speech dip in its own trim, as it starts: the
+    // filter also carries buses that are already dipped, so it is never dipped as a whole.
+    if (trim && external) { trim.gain.value = volume * this.duck(); trim.connect(external.filter) }
     const bus = trim ?? (!position && UI_CUES.has(cue) ? (this.uiCueBus ?? this.cueBus!) : this.cueBus!)
     const out = position ? this.output(position, bus) : { node: bus, dispose() {} }
     return { node: out.node, dispose() { out.dispose(); trim?.disconnect() } }
@@ -1598,7 +1707,8 @@ export class GameAudio implements System {
       (size > 0 ? nearestImage(phrase.z, here.z, size) : phrase.z) - here.z)
     if (!(away < YETI_REACH) || !this.yetis.makeRoom(phrase.speaker, away, deviceClassSync() === 'desktop' ? YETIS_AT_ONCE : YETIS_AT_ONCE_PHONE)) return
     const trim = context.createGain()
-    trim.gain.value = volume; trim.connect(this.airMix!.filter); if (this.cavernAcoustics) trim.connect(this.cavernAcoustics.input)
+    // Like a cue on that filter, a phrase takes the speech dip as it starts (#854).
+    trim.gain.value = volume * this.duck(); trim.connect(this.airMix!.filter); if (this.cavernAcoustics) trim.connect(this.cavernAcoustics.input)
     const out = this.output(phrase, trim)
     let over: () => void = () => {}
     const stop = this.yetiSynth(context, out.node, whiteBuffer(context), phrase, context.currentTime + Math.max(0, -phrase.elapsed), () => { over(); out.dispose(); trim.disconnect() })
@@ -1606,7 +1716,7 @@ export class GameAudio implements System {
   }
   /** The music line of Copy diagnostics. */
   get musicReportLine(): string { return scoreReportLine(this.score) }
-  get diagnostics(){return {state:this.state,score:this.score?{playing:this.score.playing,mode:this.score.mode,tempo:Math.round(this.score.tempo),stalls:this.score.stalls,mood:{...this.score.mood},nodes:this.score.synth.nodeCount}:null,remoteVoices:this.remote.size,engineNodes:(this.engine?.nodeCount??0)+(this.cavernAcoustics?.nodeCount??0)+(this.biomeAmbience?.nodeCount??0)+(this.weatherWind?.nodeCount??0)+(this.landmark?.nodeCount??0)+(this.baseHum?.nodeCount??0)+[...this.remote.values()].reduce((n,v)=>n+v.engine.nodeCount,0),oneShots:this.voices.size+this.cueStops.size,trackedVehicles:this.events.size,acoustics:this.acoustics?{...this.acoustics}:{cavernEnclosure:0,cavernScale:0,windAtten:1,reverbWet:0,ventProx:0,seaCaveEnclosure:0}}}
+  get diagnostics(){return {state:this.state,score:this.score?{playing:this.score.playing,mode:this.score.mode,tempo:Math.round(this.score.tempo),stalls:this.score.stalls,mood:{...this.score.mood},nodes:this.score.synth.nodeCount}:null,remoteVoices:this.remote.size,engineNodes:(this.engine?.nodeCount??0)+(this.cavernAcoustics?.nodeCount??0)+(this.biomeAmbience?.nodeCount??0)+(this.weatherWind?.nodeCount??0)+(this.landmark?.nodeCount??0)+(this.song?.nodeCount??0)+(this.baseHum?.nodeCount??0)+[...this.remote.values()].reduce((n,v)=>n+v.engine.nodeCount,0),oneShots:this.voices.size+this.cueStops.size,trackedVehicles:this.events.size,acoustics:this.acoustics?{...this.acoustics}:{cavernEnclosure:0,cavernScale:0,windAtten:1,reverbWet:0,ventProx:0,seaCaveEnclosure:0}}}
   private localVel?: { x: number; y: number; z: number }
   private remoteVel?: { x: number; y: number; z: number }
   private cavernSample?: CavernSample
@@ -1831,7 +1941,7 @@ export class GameAudio implements System {
         const hull = v === this.local ? this.worldOut : remote
         if (air && hull && this.engine) {
           jump.lastJumpAt = now
-          const stop = synthHoverJump(this.context, air, hull, this.engine.noise, () => this.cueStops.delete(stop), effectsVolume.value)
+          const stop = synthHoverJump(this.context, air, hull, this.engine.noise, () => this.cueStops.delete(stop), effectsVolume.value * (v === this.local ? this.duck() : 1))
           this.cueStops.add(stop)
         }
       }
@@ -2052,6 +2162,17 @@ export class GameAudio implements System {
     worldExtras.ascent = ascent?.active ? ascent : undefined
     this.world!.update(this.lavaNear,this.enabled,worldExtras,now)
     this.landmark?.update(landmarkResonance,this.position,this.rotation,this.enabled,now,worldVolume.value,transmission,this.worldSize())
+    // The first singer can arrive well after the fire lights. Wait for a seat
+    // before building the voices, even if the listener arrived at dusk.
+    const hearSong = this.enabled && submerged <= 0 && songVolume.value > 0 && worldVolume.value > 0
+    if (!this.song && hearSong && this.context && this.ambientBus &&
+        songStage.circles.some(c => c.burning && c.singers.some(s => s.seated))) {
+      this.song = new SongVoice(this.context, this.ambientBus, this.engine?.noise)
+    }
+    if (this.song) {
+      this.song.update(songStage.circles, this.position, hearSong, now, dayNow(), worldVolume.value, transmission, this.worldSize())
+      this.followFireSong(now, this.song.nearby)
+    }
     if(this.baseHumSample)this.baseHum?.update(this.baseHumSample,this.position,this.rotation,this.enabled,now,worldVolume.value,transmission)
     const m=this.motion
     const cav = this.cavernSample ?? (this.cavernSample = { enclosure: 0, scale: 0, hasCrystals: 0 })
@@ -2062,9 +2183,10 @@ export class GameAudio implements System {
       cav.enclosure *= caveAir; cav.hasCrystals *= caveAir
     } else { cav.enclosure = 0; cav.scale = 0; cav.hasCrystals = 0 }
     const windAtten = cavernWindAttenuation(cav.enclosure)
-    const reverbWet = this.cavernAcoustics?.update(cav.enclosure, cav.scale, cav.hasCrystals, this.enabled && submerged <= 0, worldVolume.value, now, cav) ?? 0
+    const reverbWet = this.cavernAcoustics?.update(cav.enclosure, cav.scale, cav.hasCrystals, this.enabled && submerged <= 0, worldVolume.value * this.duck(), now, cav) ?? 0
     // The reef is on the listener's side of the surface low-pass. Keep its crackle audible.
-    const volume = underwaterAmbience.value * worldVolume.value
+    // The bed goes straight to the master, round every dipped bus: it takes the speech dip here (#854).
+    const volume = underwaterAmbience.value * worldVolume.value * this.duck()
     let ventProx = 0
     let seaCaveEnc = 0
     if (submerged > 0 || volume > 0 || this.ambience) {

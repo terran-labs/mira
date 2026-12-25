@@ -22,7 +22,7 @@ import { GEAR_LABELS, type GearId } from '../gear/Gear'
 this.gearSelector = new GearSelector(this.element, () => {
   const rack = (window as unknown as { miraNet?: { gear?: GearSource } }).miraNet?.gear
   return rack
-}, { touch: this.touch.available, onSelect: () => this.audio.cue('click') })
+}, { touch: this.touch.layout, thumbs: () => this.touch.inUse, onSelect: () => this.audio.cue('click') })
 
 // Every frame, beside updateGear(); focused = the cursor is captured:
 this.gearSelector.update(this.isFocus)

@@ -105,7 +105,8 @@ describe('Astra biome flora colliders and jointed springs (#710, #802)', () => {
       for (let i = 0; i < 50; i++) {
         flora.stepSprings(fernBody, 1 / 60)
         world.step()
-        const blasted = flora.floraSprings?.blast({ x: fern!.x, y: fern!.y + 1, z: fern!.z }, 6, 4) ?? 0
+        // Around the middle of a tall fern. The reach is measured to there, not to its foot.
+        const blasted = flora.floraSprings?.blast({ x: fern!.x, y: fern!.y + 5, z: fern!.z }, 6, 4) ?? 0
         if (blasted > 0) bent = true
       }
       expect(rooted(), 'the fern wakes on approach').toBeGreaterThan(0)

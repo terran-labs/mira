@@ -8,6 +8,7 @@
  * read through `atmosphereValue`: 0 turns off wind, its sound and fog together.
  */
 import { defineParam, params } from '../../../shared/params'
+import { weatherShared } from '../../../shared/previewParams'
 
 const w = 'world' as const
 const group = 'Weather'
@@ -59,6 +60,18 @@ export const weatherOrographic = defineParam({
   id: 'weather.orographic', label: 'Orographic clouds and rain shadows', group, scope: w,
   default: 1, min: 0, max: 1.5, step: 0.05,
 })
+
+/** The one weather's settings (#954), declared where the room loads them, so that it holds them to their ranges. */
+export { weatherDrying, weatherShared, weatherSystemSpeed, weatherWetting, weatherWindTerrain } from '../../../shared/previewParams'
+let sharedInPlay = weatherShared.value > 0
+/**
+ * weather.shared as the world in play has it. Shaders are built for the one or the other (weatherStateNodes.ts
+ * sharedTurn), and the setting itself moves the moment anyone in the room switches it. This follows only where a
+ * build is out of sight: as a world is made, and behind the settings veil (Environment.ts). Whatever answers to
+ * the setting reads this, so that shaders, drift and map all change together, and no build key reads the setting.
+ */
+export const sharedWeather = (): boolean => sharedInPlay
+export function adoptSharedWeather(): void { sharedInPlay = weatherShared.value > 0 }
 
 /** Duration in seconds of each deterministic atmospheric aurora window. */
 export const AURORA_CYCLE_SECONDS = 240

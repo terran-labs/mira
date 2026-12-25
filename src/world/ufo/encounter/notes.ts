@@ -106,7 +106,7 @@ export function notesFor(topic: NoteTopic): NoteBlock[] {
         kind: 'proposal',
         bullets: [
           'Rare. One visit slot every 15 minutes of world time with a 30% chance, so about one visit an hour; huge craft about one in eight visits, staying six times as long.',
-          'Worlds: all, with the class mix leaning on each: lights and orbs over the Mire at night, monoliths in Alpine and Ice haze, pyramids over Desert and Badlands, capsules low over Archipelago water. Never inside a cavern or under water.',
+          'Worlds: all, with the class mix leaning on each: lights and orbs over the Mire at night, monoliths in Alpine and Ice haze, pyramids over Desert and Mars, capsules low over Archipelago water. Never inside a cavern or under water.',
           'Not during a race or King of the Hill round: the visit slot is skipped.',
           'Visits never touch the player in the first release (the owner\'s brief). The tractor beam waits on the owner\'s choice above.',
         ],

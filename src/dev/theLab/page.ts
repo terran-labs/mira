@@ -1,5 +1,5 @@
 import { params } from '../../../shared/params'
-import { BIOME_NAMES, RECIPE_IDS } from '../../../shared/recipes'
+import { BIOME_CHOICE_NAMES, RECIPE_IDS } from '../../../shared/recipes'
 import { exhibits } from './catalog'
 import { FORMER_ITEMS } from './routes'
 import { Stage } from './stage'
@@ -20,7 +20,7 @@ export function mountCollection(category: Category, signal: AbortSignal) {
 
   const query = new URLSearchParams(location.search)
   const stage = new Stage(document.querySelector('#grid')!, signal)
-  for (const [index, name] of BIOME_NAMES.entries()) biome.add(new Option(name, String(index)))
+  for (const [index, name] of BIOME_CHOICE_NAMES.entries()) biome.add(new Option(name, String(index)))
   biome.value = String(
     Math.max(
       0,
@@ -143,8 +143,8 @@ export function mountCollection(category: Category, signal: AbortSignal) {
     for (const input of [biome, lineup]) input.closest('label')!.hidden = Boolean(exhibit.single)
     state.textContent = 'Loading ' + exhibit.label.toLowerCase() + '…'
     const looks = exhibit.single ? [{ look, label: exhibit.label }] : lineup.checked
-      ? BIOME_NAMES.map((label, index) => ({ look: index, label }))
-      : [{ look, label: BIOME_NAMES[look] }]
+      ? BIOME_CHOICE_NAMES.map((label, index) => ({ look: index, label }))
+      : [{ look, label: BIOME_CHOICE_NAMES[look] }]
     try {
       const models = await stage.show(exhibit, looks.filter(({ look }) => offered.includes(look)))
       if (version !== request) return

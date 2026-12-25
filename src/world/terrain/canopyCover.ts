@@ -7,8 +7,9 @@
  * no new texture and no new sample. A treeless world gets null and the channel's fraction stays 0.
  * Worker-safe: plain arrays, no three.js.
  */
+import { drain, type SliceStep } from '../../core/sliced'
 import type { TerrainData } from './generate'
-import { SPECIES, TREE_STRIDE } from './forest'
+import { SPECIES, TREE_STRIDE, groveShade } from './forest'
 
 /** Crown radius in metres at unit scale, by species, for the shade a tree casts on the floor. */
 const CROWN_RADIUS: Partial<Record<number, number>> = {
@@ -18,7 +19,23 @@ const CROWN_RADIUS: Partial<Record<number, number>> = {
   [SPECIES.broadleaf]: 3.8,
   [SPECIES.alpineKrum]: 2.2,
   [SPECIES.bush]: 1.2,
+  // Kinds of forest (#1044). A redwood's crown is measured: 8.7 to 9.5 m at unit height, a young one 6.5 m.
+  [SPECIES.redwood]: 9,
+  [SPECIES.redwoodYoung]: 6.5,
+  [SPECIES.alpinePine]: 3.6,
+  [SPECIES.aspen]: 2.6,
+  [SPECIES.cottonwood]: 4,
+  [SPECIES.willow]: 3.5,
 }
+
+/**
+ * The canopy a redwood grove's floor carries between its trunks (#1044), by the grove's shade
+ * (forest.ts, groveShade). The ground shaders lay their full duff from 0.72 and stop breaking it
+ * with dappled green from 0.92 to 0.94 (graniteRock.ts sierraForestFloor, pbrTerrainPacks.ts,
+ * material.ts): at this value the floor between the giants is needle litter with mossy green in
+ * patches, and under each crown, where the crown's own shade carries it to 1, unbroken needles.
+ */
+export const GROVE_FLOOR_CANOPY = 0.72
 
 type CanopyWorld = Pick<TerrainData, 'settings' | 'trees' | 'resolution' | 'cell' | 'size'>
 
@@ -31,21 +48,27 @@ const baked = new WeakMap<Float32Array, { key: string; field: Float32Array | nul
 
 /** Per-cell canopy, n × n for the atlas's n = resolution − 1 cells, or null on a treeless world. */
 export function bakeCanopyCover(data: CanopyWorld): Float32Array | null {
+  return drain(canopyCoverSteps(data))
+}
+
+/** `bakeCanopyCover`, a piece at a time (#866). */
+export function* canopyCoverSteps(data: CanopyWorld): Generator<SliceStep, Float32Array | null> {
   if (!data.settings || !data.trees?.length) return null
   const key = `${data.resolution}:${data.cell}:${data.size}`
   const hit = baked.get(data.trees)
   if (hit && hit.key === key) return hit.field
-  const field = bakeCanopyField(data)
+  const field = yield* canopyFieldSteps(data)
   baked.set(data.trees, { key, field })
   return field
 }
 
-function bakeCanopyField(data: CanopyWorld): Float32Array {
+function* canopyFieldSteps(data: CanopyWorld): Generator<SliceStep, Float32Array> {
   const n = data.resolution - 1, cell = data.cell, half = data.size * 0.5
   const wrap = (i: number) => ((i % n) + n) % n
   const raw = new Float32Array(n * n)
   const t = data.trees
   for (let i = 0; i < t.length; i += TREE_STRIDE) {
+    if (i % (1024 * TREE_STRIDE) === 0) yield
     const base = CROWN_RADIUS[t[i + 4]]
     if (!base) continue
     const r = base * Math.max(0.3, t[i + 3])
@@ -66,10 +89,33 @@ function bakeCanopyField(data: CanopyWorld): Float32Array {
   // One 3 × 3 box blur (one cell each way): soft edges, so per-vertex interpolation reads smoothly.
   const out = new Float32Array(n * n)
   for (let z = 0; z < n; z++) {
+    if ((z & 127) === 0) yield
     for (let x = 0; x < n; x++) {
       let sum = 0
       for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) sum += raw[wrap(z + dz) * n + wrap(x + dx)]
       out[z * n + x] = Math.min(1, sum / 9 * 1.6)
+    }
+  }
+  // A grove's floor is litter from trunk to trunk, not a disc under each crown. Only the squares of
+  // the grove's shade that hold any are visited.
+  yield
+  const grove = groveShade(data)
+  if (grove) {
+    const g = grove.cells, f = grove.field
+    const any = (gx: number, gz: number) => f[(((gz % g) + g) % g) * g + (((gx % g) + g) % g)] > 0
+    for (let gz = 0; gz < g; gz++) {
+      if ((gz & 31) === 0) yield
+      for (let gx = 0; gx < g; gx++) {
+        if (!(any(gx, gz) || any(gx - 1, gz) || any(gx + 1, gz) || any(gx, gz - 1) || any(gx, gz + 1)
+          || any(gx - 1, gz - 1) || any(gx + 1, gz - 1) || any(gx - 1, gz + 1) || any(gx + 1, gz + 1))) continue
+        const x1 = Math.min(n, Math.ceil((gx + 1) * grove.cell / cell)), z1 = Math.min(n, Math.ceil((gz + 1) * grove.cell / cell))
+        for (let iz = Math.ceil(gz * grove.cell / cell); iz < z1; iz++) {
+          for (let ix = Math.ceil(gx * grove.cell / cell); ix < x1; ix++) {
+            const floor = GROVE_FLOOR_CANOPY * grove.at(ix * cell - half, iz * cell - half)
+            if (floor > out[iz * n + ix]) out[iz * n + ix] = floor
+          }
+        }
+      }
     }
   }
   return out

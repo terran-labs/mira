@@ -18,6 +18,10 @@ export const faunaRange = defineParam<number>({
 export const faunaDetail = defineParam<number>({
   ...C, id: 'fauna.detail', label: 'Animal close detail', default: 1, min: 0, max: 1, step: 1,
 })
+/** Soft shade on the ground under each animal that stands on it (creatures/groundShade.ts). 0 off. */
+export const faunaShade = defineParam<number>({
+  ...C, id: 'fauna.shade', label: 'Shade under animals (strength)', default: 1, min: 0, max: 2, step: 0.05,
+})
 /**
  * Automatic planetary Zorb force field protecting animals without a natural defensive escape
  * (deer, cottontails, chipmunk, bank beaver, and any swimmer caught on the surface before it can

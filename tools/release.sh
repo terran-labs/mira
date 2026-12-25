@@ -59,6 +59,12 @@ set -eu
 cd "$(dirname "$0")/.."
 . tools/cloudflare-token.sh
 . tools/smoke-run.sh
+# A promotion has no dry form. The setting used to be ignored, so a promotion somebody meant as a
+# rehearsal would have shipped to production (#1103). tools/ship.sh passes 0, which is no request.
+# Asked first, so a refusal neither holds the machine nor waits for a slot.
+if [ "${3:-}" = "--promote" ]; then
+  case "${MIRA_SHIP_DRY:-0}" in 0) ;; *) echo "release.sh: MIRA_SHIP_DRY=$MIRA_SHIP_DRY is refused on a promotion: there is no dry promotion, and this would ship to production. To check a promotion without making one, run the read-only check: node tools/release-tiers.mjs production --frozen <copy> --fingerprint <fingerprint> --receipt <receipt> --require-receipt (ops/RELEASE.md)." >&2; exit 2 ;; esac
+fi
 # A release builds, runs wrangler and two Chromes: hold one machine-wide heavy slot throughout.
 # It also holds the machine until it exits: the hold names this PID, which exec keeps through
 # heavy.sh, so the hold lifts by itself when the release ends or dies. It starts as 'gate', the
@@ -93,9 +99,6 @@ fi
 PROMOTE=""; PROMOTE_ID=""; APPROVED=""; APPROVAL=""
 if [ "$MODE" = "--promote" ]; then
   PROMOTE=1; PROMOTE_ID="${4:-}"
-  # A promotion has no dry form. The setting used to be ignored here, so a promotion somebody meant
-  # as a rehearsal would have shipped to production (#1103). tools/ship.sh passes 0, which is no request.
-  case "${MIRA_SHIP_DRY:-0}" in 0) ;; *) echo "release.sh: MIRA_SHIP_DRY=$MIRA_SHIP_DRY is refused on a promotion: there is no dry promotion, and this would ship to production. To check a promotion without making one, run the read-only check: node tools/release-tiers.mjs production --frozen <copy> --fingerprint <fingerprint> --receipt <receipt> --require-receipt (ops/RELEASE.md)." >&2; exit 2 ;; esac
   [ -z "${MIRA_SKIP_TIER:-}" ] || { echo "release.sh: MIRA_SKIP_TIER=1 is refused on a promotion: it would ship with no production check at all. The only way past the M5's receipt is MIRA_PRODUCTION_TIER_ON_MAC=<reason>, on the coordinator's word." >&2; exit 2; }
   shift 4 2>/dev/null || { echo "release.sh: --promote needs <frozen-id> --approved <version> --approval \"<words>\"" >&2; exit 2; }
   while [ $# -gt 0 ]; do
@@ -421,6 +424,9 @@ settle() { : >>"$3"; node tools/settle-gate.mjs "$@"; }
 # while it is set, for any reason, rolls back.
 DEPLOYED=""
 STAGING_DEPLOYED=""
+# Set at each place this script really ends well. On an unset variable the shell on macOS stops the
+# script but hands the exit trap 0, so a release that died halfway read as rc=0 (#1103).
+FINISHED=""
 
 roll_back_staging() {
   echo "Rolling staging back to Worker version $STAGING_PREV_VERSION (build $STAGING_LIVE_ID)." >&2
@@ -471,6 +477,10 @@ roll_back() {
 on_exit() {
   status=$?
   trap - EXIT
+  if [ "$status" -eq 0 ] && [ -z "${FINISHED:-}" ]; then
+    status=1
+    printf '\nRELEASE DID NOT FINISH: the script stopped before its end; the reason is above. Check what is live before running it again.\n' >&2
+  fi
   if [ -n "$STAGING_DEPLOYED" ]; then
     trap '' INT TERM
     roll_back_staging || true
@@ -657,7 +667,7 @@ else
     fi
     echo "Promote only on the owner's approval of $CALVER in their own words:"
     echo "  tools/release.sh <n> \"$NOTE\" --promote $ID --approved $CALVER --approval \"<their words>\""
-    exit 0
+    FINISHED=1; exit 0
   fi
   fi
   if [ -n "$STAGE_ONLY" ]; then
@@ -665,7 +675,7 @@ else
     echo
     echo "STAGING OK: $MILESTONE ($COMMIT) frozen as $ID passed on the staging Worker. Production was not touched; nothing was recorded or tagged."
     echo "Note: this repointed ../Syn3h-stable/current at $ID."
-    exit 0
+    FINISHED=1; exit 0
   fi
   if [ -n "$PROMOTE" ] || [ -n "${MIRA_DIRECT_RELEASE:-}" ]; then
     machine running
@@ -754,7 +764,7 @@ if [ -n "$DRY" ]; then
   echo
   echo "DRY RUN OK: $MILESTONE ($COMMIT) frozen as $ID is deployable. Nothing was deployed or tagged."
   echo "Note: this repointed ../Syn3h-stable/current at $ID."
-  exit 0
+  FINISHED=1; exit 0
 fi
 
 # --- Primary public acceptance ---------------------------------------------------------------
@@ -858,3 +868,4 @@ fi
 
 # Last, so every other step has run: a release whose archive failed ends in failure.
 [ -z "${ARCHIVE_FAILED:-}" ] || { echo "release-$N is live but $CALVER is NOT stored in R2: run the archive command above before the next release." >&2; exit 1; }
+FINISHED=1

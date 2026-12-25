@@ -17,6 +17,7 @@ import type { SurfaceKind } from './terrain/surface'
 import type { SurfBreak } from '../../shared/water/surfBreaks'
 import type { LandmarkKind, LandmarkTier } from '../../shared/mapParams'
 import type { LiquidBody } from './water/liquidWaves'
+import type { LeadPlan } from './terrain/seaLeads'
 import type { GeographyPlace } from './guide/geography'
 
 export type { LandmarkKind, LandmarkTier, LiquidBody }
@@ -126,6 +127,8 @@ export interface TerrainStaticObstacle {
   radius: number
   topY: number
   airOnly?: boolean
+  /** Only wheels keep clear of it: aircraft have a wider mark for the whole. */
+  groundOnly?: boolean
 }
 
 /** Render detail request from the graphics level system. Never changes heights or physics. */
@@ -180,9 +183,10 @@ export interface Terrain {
   spawnPoint(index: number): SpawnPoint
   /**
    * A start beside one of the world's animals, facing it (`?meet=`, creatures/meet.ts). Undefined when none lives here, and
-   * without a position when one does and nowhere near it will do. `aspect` is the screen's width over its height.
+   * without a position when one does and nowhere near it will do. `aspect` is the screen's width over its height;
+   * `others` are the people who stand somewhere already.
    */
-  meetStart?(animal: string, aspect?: number): MeetStart | (MeetAnswer & { position?: undefined }) | undefined
+  meetStart?(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[]): MeetStart | (MeetAnswer & { position?: undefined }) | undefined
   /** Where that animal is now, by the plan that draws it: for a lens that goes with it. Moves nothing. */
   meetWhere?(animal: string): { x: number; y: number; z: number } | undefined
   /** False where a trunk, a rock or a pier stands within `r` metres of the place: for the same lens. */
@@ -222,6 +226,10 @@ export interface Terrain {
    * ground stands above the liquid.
    */
   liquidKindAt?(x: number, z: number): 'lava' | 'water' | null
+  /** Open leads in a frozen sea (#892): the current plan (seaLeads.ts LeadPlan), empty where there are none. */
+  seaLeads?(): LeadPlan
+  /** Bumped whenever the leads are planned anew; anything drawn from seaLeads() rebuilds when it changes. */
+  seaLeadRevision?(): number
   /**
    * The liquid body at (x, z), distinguishing open-ocean water ('sea') from inland lakes,
    * summit tarns, oases, rivers, and spring cavern pools ('inland'), or null on dry ground.
@@ -302,6 +310,13 @@ export interface Terrain {
     queryRadius: number,
     visit: (ox: number, oz: number, radius: number) => void,
   ): void
+  /**
+   * Every solid a tree within `reach` of (x, z) puts in the physics world (trunks, a giant's foot,
+   * fallen logs, stumps), read from the planted trees at the sizes their colliders have
+   * (terrain/trees.ts `treeSolidsOf`). `visit` gets one shared object. A pass over every tree: for a
+   * saved spot at entry (terrain/treeClearance.ts), not for each frame.
+   */
+  forEachTreeSolidNear?(x: number, z: number, reach: number, visit: (solid: Readonly<import('./terrain/trees').TreeSolid>) => void): void
   /** Reduce or restore render detail (level of detail distances). Visual only. */
   setRenderQuality?(quality: TerrainRenderQuality): void
   /**

@@ -47,9 +47,7 @@ export function snowPool(ground: Ground, seed: number, light: THREE.Node<'vec3'>
   const patch = { spacing: 0, relief: 0, morph: 0 }
   function followSnow(x: number, z: number) {
     if (!surface) return
-    const { spacing, relief } = patch
-    surface.patchAt(x, z, count * pitch / 2 + pitch, patch)
-    if (spacing > 0 && spacing === patch.spacing && relief === patch.relief) return
+    if (!surface.patchAt(x, z, count * pitch / 2 + pitch, patch)) return
     // Keep the light below toes up close. Only the moving strip needs
     // extra clearance because its diagonals slide off the fixed lattice.
     const lift = .003 + .033 * patch.morph

@@ -10,6 +10,7 @@ import { exhibits as creatures } from './life'
 import { exhibits as effects } from './effects'
 
 import { exhibits as specimens } from './specimens'
+import { exhibits as chime } from '../../world/chime/labExhibit'
 
 /** Who to meet first on the NPCs page, which opens on the first of them: the deer, the Yetis, the polar bears, Rey. */
 const FIRST = [/^deer-/, /^yeti/, /^polar-bear/, /^rey$/]
@@ -21,5 +22,5 @@ function rank({ id, category }: Exhibit): number {
   return first >= 0 ? first : FIRST.length + (home ? RECIPE_IDS.indexOf(worldIdOf(home as RecipeId)) : RECIPE_IDS.length)
 }
 
-export const exhibits: Exhibit[] = [...structures, ...flora, ...vehicles, ...rey, ...animals, ...creatures, ...effects, ...specimens]
+export const exhibits: Exhibit[] = [...structures, ...flora, ...vehicles, ...rey, ...animals, ...creatures, ...effects, ...specimens, ...chime]
   .sort((a, b) => rank(a) - rank(b))

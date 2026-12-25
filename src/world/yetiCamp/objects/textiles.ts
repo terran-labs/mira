@@ -1,10 +1,12 @@
+import { CatmullRomCurve3 } from 'three/webgpu'
+import { rackX, rackEnds, railX, railZ } from '../layout'
 import { ash, bark, type Camp, cord, cos, fleece, path, PI, sin, V } from './surface'
 
 export type VisitorGlyph = (meaning: 'visitor', seed: number) => readonly (readonly (readonly [number, number])[])[]
 
 export function visitorSign(c: Camp, lines: ReturnType<VisitorGlyph>) {
   // Turn toward the path, with room for a driver to pass on the left.
-  const rail = (x: number) => c.foot(5.32 + .92 * x, 4.25 + .392 * x, 2.28)
+  const rail = (x: number) => c.foot(railX(x), railZ(x), 2.28)
   const left = rail(-.84), right = rail(.84)
   const at = (x: number) => left.clone().lerp(right, .5 + x / 1.68)
   for (const p of [left, right]) {
@@ -21,7 +23,11 @@ export function visitorSign(c: Camp, lines: ReturnType<VisitorGlyph>) {
   c.rod(path(c.steps(3, 6, 8, 12), t => sign(t, 0)), .024, ash)
   for (const [i, line] of lines.entries()) {
     if (line.length < 2) continue
-    c.rod(line.map(([x, y]) => sign(x, .064 + .88 * y, .018)), i < 2 ? .043 : .026, bark)
+    const stitches = line.map(([x, y]) => sign(x, .064 + .88 * y, .018))
+    // Pass through the shared sun points. Leave the horizon and track straight.
+    const arc = i === 0 && c.detail && stitches.length > 2
+    c.rod(arc ? new CatmullRomCurve3(stitches).getPoints((stitches.length - 1) * 3) : stitches,
+      i < 2 ? .043 : .026, bark)
   }
   if (c.detail === 2) for (let i = 0; i <= 12; i++) {
     const p = sign(i / 12, 0)
@@ -30,10 +36,10 @@ export function visitorSign(c: Camp, lines: ReturnType<VisitorGlyph>) {
 }
 
 export function dryingRack(c: Camp) {
-  const base = c.ground(-6.88, 0)
-  const rail = (z: number) => new V(-6.88, base + 1.95 - .064 * z, z)
+  const base = c.ground(rackX, 0)
+  const rail = (z: number) => new V(rackX, base + 1.95 - .064 * z, z)
   c.rod([rail(-2), rail(2)], .066)
-  for (const z of [-1.8, 1.8]) {
+  for (const z of rackEnds) {
     const p = rail(z)
     for (const side of [-1, 1]) {
       const foot = c.foot(p.x + side * .54, z)

@@ -63,14 +63,18 @@ set -C
 : > working.log
 finished=0
 clean_up() {
+    local status=$?
     rm -f working.cnf working-key.pem
     if [ "$finished" -ne 1 ]; then
         [ ! -s working.log ] || cat working.log >&2
         rm -f mira-release.p12 certificate.pem ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD \
             ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD
         echo 'make-signing-key: stopped before the end. No key was kept' >&2
+        # On an unset variable the bash on macOS stops the script but gives this trap 0 (#1187).
+        [ "$status" -ne 0 ] || status=1
     fi
     rm -f working.log
+    exit "$status"
 }
 trap clean_up EXIT
 trap 'exit 1' HUP INT TERM

@@ -78,3 +78,8 @@ export function usesGlacialBasinPasses(data: WorldSettings): boolean {
 export function hasAlpineFaunaHabitat(data: WorldSettings): boolean {
   return isSierra(data)
 }
+
+/** Alpine's airless grey moon: the one world with Alpine standing still in its sky (parentSky.ts). */
+export function orbitsAlpine(data: WorldSettings): boolean {
+  return Math.round(data.settings.look) === 7
+}

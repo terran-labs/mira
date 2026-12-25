@@ -102,6 +102,14 @@ export interface LayerSpec {
   grow(c: Ground, h: number, out: Plant): void
   /** This layer's plants darken the ground beneath them (see SHADE_N in groundcover.ts). */
   shade?: boolean
+  /** Lies on rock as well as soil (loose stones, fallen litter). Every other layer keeps to drawn soil and turf (rockCover.ts, #1035). */
+  growsOnRock?: boolean
+  /**
+   * Places itself by the dark rock round lava and on the massifs (Ground.rock), so that rock never keeps it
+   * off and only a drawn cliff does (#1035). The plants lava feeds stand thickest on it, and Desert's
+   * rosettes shelter at its margin.
+   */
+  ownRockRule?: boolean
   /** Alpine floor forms with their own placement under a canopy or along a bank. */
   forestFloor?: 'low' | 'stone' | 'sprig' | 'under' | 'litter' | 'sward' | 'bankSward' | 'edge'
   /**
@@ -200,15 +208,71 @@ export class Builder {
 }
 
 const C = (hex: number) => new THREE.Color(hex)
+
+/** Area times how much of its own colour a shape shows (aShape.w), and that colour's mean. */
+export function shapeMass(g: THREE.BufferGeometry): { mass: number; r: number; g: number; b: number } {
+  const pos = g.getAttribute('position'), col = g.getAttribute('color'), shape = g.getAttribute('aShape')
+  let mass = 0, r = 0, gr = 0, b = 0
+  for (let i = 0; i + 2 < pos.count; i += 3) {
+    const ux = pos.getX(i + 1) - pos.getX(i), uy = pos.getY(i + 1) - pos.getY(i), uz = pos.getZ(i + 1) - pos.getZ(i)
+    const vx = pos.getX(i + 2) - pos.getX(i), vy = pos.getY(i + 2) - pos.getY(i), vz = pos.getZ(i + 2) - pos.getZ(i)
+    const area = 0.5 * Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx)
+    for (let k = 0; k < 3; k++) {
+      const w = area * shape.getW(i + k) * (1 / 3)
+      mass += w; r += w * col.getX(i + k); gr += w * col.getY(i + k); b += w * col.getZ(i + k)
+    }
+  }
+  const inv = mass > 0 ? 1 / mass : 0
+  return { mass, r: r * inv, g: gr * inv, b: b * inv }
+}
+
+const matchedFar = new WeakSet<THREE.BufferGeometry>()
+/**
+ * Make a far shape read as its full shape does from a distance (#1035). A far frond is one solid
+ * leaf where the full one is many leaflets with ground showing between them, so unmatched it covers
+ * more ground with a darker colour, and a plant darkens and gains mass at the distance it changes
+ * shape: the owner's "darker grass popping in and out" (24 December 2026). The far shape is given
+ * the full shape's mean colour, and where it covers more it lets that much more ground colour through.
+ *
+ * Shapes whose far form is the first blades of the full one are left alone: their extra blades
+ * shrink away before the change, so the two are already the same picture there.
+ */
+export function matchFarShape(near: THREE.BufferGeometry, far: THREE.BufferGeometry): void {
+  if (far === near || matchedFar.has(far)) return
+  matchedFar.add(far)
+  const np = near.getAttribute('position'), fp = far.getAttribute('position')
+  if (fp.count <= np.count) {
+    let prefix = true
+    for (let i = 0; i < fp.count && prefix; i++) {
+      prefix = Math.abs(fp.getX(i) - np.getX(i)) + Math.abs(fp.getY(i) - np.getY(i)) + Math.abs(fp.getZ(i) - np.getZ(i)) < 1e-6
+    }
+    if (prefix) return
+  }
+  const a = shapeMass(near), b = shapeMass(far)
+  if (!(a.mass > 0) || !(b.mass > 0)) return
+  const cover = Math.min(1, a.mass / b.mass)
+  const gain = (to: number, from: number) => (from > 1e-4 ? Math.min(3, Math.max(1 / 3, to / from)) : 1)
+  const gr = gain(a.r, b.r), gg = gain(a.g, b.g), gb = gain(a.b, b.b)
+  const col = far.getAttribute('color') as THREE.BufferAttribute, shape = far.getAttribute('aShape') as THREE.BufferAttribute
+  for (let i = 0; i < col.count; i++) {
+    col.setXYZ(i, col.getX(i) * gr, col.getY(i) * gg, col.getZ(i) * gb)
+    shape.setW(i, shape.getW(i) * cover)
+  }
+  col.needsUpdate = true; shape.needsUpdate = true
+}
 /** A repeatable 0..1 sequence for shaping, so geometry is the same on every client. */
 const r01 = (i: number, k: number) => (((i * k) % 97) / 97)
+
+interface TuftOptions { glow?: number; curl?: number; width?: number; foot?: number }
 
 /**
  * A tuft of tapered blades leaning outward, each bent once partway up so it arcs instead
  * of standing as a flat spike. Three triangles per blade. The tuft takes the plant's tint.
+ * `foot` is how wide a blade is where it leaves the ground, as a share of `width`: under about 0.6 it is
+ * widest at its bend, as a blade is, and does not end on bare sand in a broad flat cut (#1067).
  */
-export function tuft(blades: number, height: number, root: number, tip: number, opts: { glow?: number; curl?: number; width?: number } = {}): THREE.BufferGeometry {
-  const { glow = 0, curl = 0, width = 0.028 } = opts
+export function tuft(blades: number, height: number, root: number, tip: number, opts: TuftOptions = {}): THREE.BufferGeometry {
+  const { glow = 0, curl = 0, width = 0.028, foot = 1 } = opts
   const b = new Builder(height * 0.45)
   const cr = C(root), ct = C(tip), cm = cr.clone().lerp(ct, 0.55)
   for (let i = 0; i < blades; i++) {
@@ -225,7 +289,7 @@ export function tuft(blades: number, height: number, root: number, tip: number, 
     const m = [cx + ox * mo, mh, cz + oz * mo]
     const t = [cx + ox * h * lean * 1.4, h, cz + oz * h * lean * 1.4]
     const w1 = 0.62
-    const a0 = [cx - wx, 0, cz - wz], a1 = [cx + wx, 0, cz + wz]
+    const a0 = [cx - wx * foot, 0, cz - wz * foot], a1 = [cx + wx * foot, 0, cz + wz * foot]
     const m0 = [m[0] - wx * w1, m[1], m[2] - wz * w1], m1 = [m[0] + wx * w1, m[1], m[2] + wz * w1]
     b.tri(a0, a1, m1, [cr, cr, cm], [0, 0, 0.45], 1)
     b.tri(a0, m1, m0, [cr, cm, cm], [0, 0.45, 0.45], 1)
@@ -239,7 +303,7 @@ export function tuft(blades: number, height: number, root: number, tip: number, 
  * as wide, so a far meadow keeps its height, colour and cover at a seventh of the
  * triangles. At 24 m a blade is a few pixels wide and its bend cannot be seen.
  */
-export function farTuft(blades: number, height: number, root: number, tip: number, opts: { glow?: number; curl?: number; width?: number } = {}): THREE.BufferGeometry {
+export function farTuft(blades: number, height: number, root: number, tip: number, opts: TuftOptions = {}): THREE.BufferGeometry {
   const { glow = 0, curl = 0, width = 0.028 } = opts
   const b = new Builder(height * 0.45)
   const cr = C(root), ct = C(tip)
@@ -393,7 +457,7 @@ function nightLife(
 }
 
 /** The main grass of a world: the full tuft, and its cheaper shape for the distance. */
-function grass(blades: number, height: number, root: number, tip: number, opts: { glow?: number; curl?: number; width?: number } = {}) {
+function grass(blades: number, height: number, root: number, tip: number, opts: TuftOptions = {}) {
   return { geometry: tuft(blades, height, root, tip, opts), far: farTuft(blades, height, root, tip, opts) }
 }
 
@@ -1571,14 +1635,14 @@ function alpineLayers(treeLine: number, shore = false): LayerSpec[] {
       clumps: false, patch: false, region: false, flow: false, maxRoll22: 0.8,
       grow() {},
     }, {
-      n: 64, spacing: 1.6, geometry: sierraLitter(), forestFloor: 'litter' as const, undergrowth: true,
+      n: 64, spacing: 1.6, geometry: sierraLitter(), forestFloor: 'litter' as const, growsOnRock: true, undergrowth: true,
       clumps: false, patch: false, region: false, flow: false, maxRoll22: 0.8,
       grow() {},
     }] : []),
     {
       // Stones, scattered and in small fields, more of them toward the heights.
       n: 48, spacing: 3.2, geometry: shore ? sierraShingle() : stone(),
-      forestFloor: 'stone', clumps: false, region: false, flow: false, maxRoll22: 0.64,
+      forestFloor: 'stone', growsOnRock: true, clumps: false, region: false, flow: false, maxRoll22: 0.64,
       grow(c, h, out) {
         const roll = unit(h, 22)
         if (roll > 0.64) return
@@ -1630,7 +1694,7 @@ function desertLayers(sparseOpen = false): LayerSpec[] {
     sparseOpen ? {
       // Succulent rosettes where a succulent finds shelter: in little colonies on stony ground and along
       // the runoff by water, and only a rare one out on the open sand (#763).
-      n: 80, spacing: 1.6, geometry: rosette(), clumps: false, flow: true,
+      n: 80, spacing: 1.6, geometry: rosette(), ownRockRule: true, clumps: false, flow: true,
       grow(c, h, out) {
         const roll = unit(h, 22)
         // Shelter where stone meets sand: the rock mask's margin, not its uniform core, since on Desert
@@ -1648,7 +1712,7 @@ function desertLayers(sparseOpen = false): LayerSpec[] {
       },
     } : {
       // Succulent rosettes, alone or in little colonies on firmer, rockier ground.
-      n: 80, spacing: 1.6, geometry: rosette(), clumps: false, flow: false,
+      n: 80, spacing: 1.6, geometry: rosette(), ownRockRule: true, clumps: false, flow: false,
       grow(c, h, out) {
         const roll = unit(h, 22)
         const base = 0.03 + 0.15 * c.rock
@@ -1671,7 +1735,7 @@ function desertLayers(sparseOpen = false): LayerSpec[] {
     },
     {
       // Pebbles on the stony ground.
-      n: 48, spacing: 3.2, geometry: stone(), clumps: false, region: false, flow: false,
+      n: 48, spacing: 3.2, geometry: stone(), growsOnRock: true, clumps: false, region: false, flow: false,
       grow(c, h, out) {
         const roll = unit(h, 22)
         const base = 0.03 + 0.4 * c.rock
@@ -1698,7 +1762,7 @@ function volcanicLayers(palette: number[]): LayerSpec[] {
   return [
     {
       // Dark blades with ember tips, in clumps, curling over. Thickest near the lava.
-      n: 176, spacing: 0.8, shade: true, region: false, ...grass(6, 0.5, 0x1a0e10, 0xd0402a, { glow: 0.45, curl: 0.25, width: 0.036 }),
+      n: 176, spacing: 0.8, shade: true, ownRockRule: true, region: false, ...grass(6, 0.5, 0x1a0e10, 0xd0402a, { glow: 0.45, curl: 0.25, width: 0.036 }),
       grow(c, h, out) {
         if (c.rock > 0.85 && c.flow < 0.3) return
         const roll = unit(h, 2)
@@ -1715,7 +1779,7 @@ function volcanicLayers(palette: number[]): LayerSpec[] {
     },
     {
       // Anemones, in groves that share a colour, densest along the lava.
-      n: 48, spacing: 3.2, geometry: anemone(), clumps: false,
+      n: 48, spacing: 3.2, geometry: anemone(), ownRockRule: true, clumps: false,
       grow(c, h, out) {
         // Bare rock grows nothing, unless lava runs close by and feeds it.
         if (c.rock > 0.9 && c.flow < 0.3) return
@@ -1729,7 +1793,7 @@ function volcanicLayers(palette: number[]): LayerSpec[] {
     },
     {
       // Tube clumps, where the anemones are not, and in rings round the pools.
-      n: 64, spacing: 3.2, geometry: tubes(), clumps: false,
+      n: 64, spacing: 3.2, geometry: tubes(), ownRockRule: true, clumps: false,
       grow(c, h, out) {
         // Bare rock grows nothing, unless lava runs close by and feeds it.
         if (c.rock > 0.9 && c.flow < 0.3) return
@@ -1754,7 +1818,7 @@ function archipelagoLayers(): LayerSpec[] {
   return [
     {
       // Short lush turf in clumps, greenest inland, sparse and salt-bleached at the shore.
-      n: 176, spacing: 0.8, shade: true, patch: false, ...grass(7, 0.4, 0x2e6a1c, 0xb8e070, { width: 0.034 }),
+      n: 176, spacing: 0.8, shade: true, patch: false, ...grass(7, 0.4, 0x2e6a1c, 0xb8e070, { width: 0.034, foot: 0.5 }),
       grow(c, h, out) {
         const k = clumped(c, h, out, 2.4)
         if (!k) return

@@ -1,6 +1,7 @@
 import type { YetiCue, YetiHandGoal, YetiContext } from '../../creatures/glacialFauna/yetiLife'
 import { hash2 } from '../../terrain/noise'
 import { VISITOR_SIGN } from '../../visitorSign'
+import { LOOK_UP, WATCH_BEFORE_REPLY, WATCH_DURATION } from '../language/timing'
 
 const { sin } = Math
 const clamp = (t: number) => Math.min(1, Math.max(0, t))
@@ -26,14 +27,14 @@ function warm(hand: YetiHandGoal, side: number, time: number, reach: number): vo
 const [sun, horizon, track] = VISITOR_SIGN
 // Sweep back along the horizon so the hand starts beside the sun's right edge.
 const signSteps = [
-  { begin: .14, end: .43, line: sun, draw: true },
-  { begin: .43, end: .49, line: [sun[sun.length - 1], horizon[1]], draw: false },
-  { begin: .49, end: .65, line: [horizon[1], horizon[0]], draw: true },
+  { begin: .14, end: .40, line: sun, draw: true },
+  { begin: .40, end: .50, line: [sun[sun.length - 1], horizon[1]], draw: false },
+  { begin: .50, end: .65, line: [horizon[1], horizon[0]], draw: true },
   { begin: .65, end: .75, line: [horizon[0], track[0]], draw: false },
   { begin: .75, end: .85, line: track, draw: true },
 ] as const
 
-/** Turn the palm edge on and draw it back between strokes. */
+/** A shallow dip separates strokes. A full turn here made the palm flash edge on and back. */
 function sign(hand: YetiHandGoal, t: number, child: boolean): number {
   const amount = hold(t, 1, .14)
   if (!amount) return 0
@@ -49,12 +50,12 @@ function sign(hand: YetiHandGoal, t: number, child: boolean): number {
   const size = child ? .6 : .72
   const y = .18 + size * (mix(from[1], to[1], progress) - .5)
   const z = .49 - size * (mix(from[0], to[0], progress) - .5)
-  hand.x = mix(hand.x, .68 - .14 * edge, amount)
+  hand.x = mix(hand.x, .68 - .06 * edge, amount)
   hand.y = mix(hand.y, y, amount)
   hand.z = mix(hand.z, z, amount)
-  hand.palm.x = mix(hand.palm.x, 1 - .9 * edge, amount)
+  hand.palm.x = mix(hand.palm.x, 1, amount)
   hand.palm.y = mix(hand.palm.y, line === track ? -.25 * u : 0, amount)
-  hand.palm.z = mix(hand.palm.z, edge, amount)
+  hand.palm.z = mix(hand.palm.z, .6 * edge, amount)
   hand.weight = mix(hand.weight, 1, amount)
   return amount
 }
@@ -95,13 +96,13 @@ export function gestures(index: number, seconds: number, out: YetiCue, context: 
   const start = 4 + 6 * hash2(cycle, 3, gathering.seed) / 4294967296
   const elapsed = speech ? -speech.untilCall : beat - start
   const delay = speech ? speech.replyDelay : 2.3
-  const lesson = !speech || speech.meaning === 'visitor'
+  const lesson = !speech || (!speech.skipped && speech.meaning === 'visitor')
   const teacher = index === 0, child = index === 3
   const teaching = lesson && teacher ? sign(out.right, (elapsed + .22) / (delay + .32), false) : 0
   const reply = lesson && child ? sign(out.right, (elapsed - delay + .12) / 2, true) : 0
-  const watch = !lesson ? 0 : child ? -hold(elapsed + .35, delay + .35, .32)
-    : teacher ? hold(elapsed - delay + .33, 2.6, .45) : 0
-  const hello = speech ? (speech.meaning === 'welcome' && teacher ? hold(elapsed + .16, 2.1, .48) : 0)
+  const watch = !lesson ? 0 : child ? -hold(elapsed + LOOK_UP, delay + LOOK_UP, .32)
+    : teacher ? hold(elapsed - delay + WATCH_BEFORE_REPLY, WATCH_DURATION, .45) : 0
+  const hello = speech ? (!speech.skipped && speech.meaning === 'welcome' && teacher ? hold(elapsed + .16, 2.1, .48) : 0)
     : teacher ? hold(beat - 18, 2.6, .6) : 0
   if (hello) welcome(out.left, hello)
   const praise = lesson && teacher ? hold(elapsed - delay - 1.4, .82, .4) : 0

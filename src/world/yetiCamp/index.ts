@@ -5,6 +5,7 @@ import { defineParam, sunSpatialScale } from '../../../shared/params'
 import { nearestImage } from '../../../shared/wrap'
 import { resolvedQualityProfile } from '../../core/quality'
 import { retire } from '../../core/retire'
+import { drain, type SliceStep } from '../../core/sliced'
 import type { GlacialResidentsHandle } from '../creatures/glacialFauna'
 import type { WorldFaunaContext, WorldFaunaHandle } from '../creatures/worldFauna'
 import { atFire, gatheringWeight } from '../creatures/glacialFauna/yetiLife'
@@ -13,7 +14,8 @@ import { dayNow } from '../sky/dayCycle'
 import { hourWhere } from '../sky/hourWhere'
 import { nightAmount, solarCoordinates, sunDirection, type Vec3 } from '../sky/skyMath'
 import { sunAzimuth, sunTilt } from '../sky/skyParams'
-import { createCampFire } from './fire'
+import { createCampFire, hearthSteps } from './fire'
+import { hideGathering, showGathering } from './gathering'
 import { createYetiSpeechCue, createYetiSpeechEmitter, yetiGlyph } from './language'
 import { createCampObjects } from './objects'
 import { glacialDeclinationAt } from './sky'
@@ -22,10 +24,15 @@ const fireLook = defineParam({
   id: 'fauna.yetiFireLook', label: 'Hearth (1 coals, 2 gold, 3 spiral)', group: 'World: Animals',
   scope: 'client', default: 2, min: 1, max: 3, step: 1,
 })
-type Camp = Pick<WorldFaunaHandle, 'update' | 'dispose'>
+export type Camp = Pick<WorldFaunaHandle, 'update' | 'dispose'>
 const empty: Camp = { update() {}, dispose() {} }
 
-export function createYetiCamp({ data, sampler, game, drawnGround }: WorldFaunaContext, family?: GlacialResidentsHandle): Camp {
+export function createYetiCamp(ctx: WorldFaunaContext, family?: GlacialResidentsHandle): Camp {
+  return drain(yetiCampSteps(ctx, family))
+}
+
+/** `createYetiCamp` in pieces. Until its last one there is nothing to take down (#866). */
+export function* yetiCampSteps({ data, sampler, game, drawnGround }: WorldFaunaContext, family?: GlacialResidentsHandle): Generator<SliceStep, Camp> {
   const home = family?.plans.yeti
   const plan = family?.plans.gathering
   if (!family || !home || !plan) return empty
@@ -39,11 +46,12 @@ export function createYetiCamp({ data, sampler, game, drawnGround }: WorldFaunaC
     hearth.x + x * approach.z + z * approach.x,
     hearth.z - x * approach.x + z * approach.z,
   ) - hearth.y
+  const stones = yield* hearthSteps({ seed, mobile, ground })
   const camp = new THREE.Group()
   camp.name = 'Yeti camp'
   camp.rotation.y = Math.atan2(approach.x, approach.z)
   const objects = createCampObjects({ seed, mobile, ground, glyph: yetiGlyph })
-  const fire = createCampFire({ seed, mobile, ground, worldSize: size,
+  const fire = createCampFire({ seed, mobile, ground, worldSize: size, stones,
     surface: drawnGround && { ...drawnGround, hearth, approach, cell: data.cell } })
   camp.add(objects.root, fire.root)
   // The back wall sits nearly nine metres away, beyond the ring of seats.
@@ -60,6 +68,7 @@ export function createYetiCamp({ data, sampler, game, drawnGround }: WorldFaunaC
   game.add?.(warm, 'Yeti camp warm-up')
 
   const quiet = createYetiSpeechCue()
+  const frame = { plan, walkers: family.residents.yeti, active: false, level: 0 }
   const emit = createYetiSpeechEmitter()
   const mouth = new THREE.Vector3()
   const sun: Vec3 = [0, 0, 0]
@@ -67,9 +76,13 @@ export function createYetiCamp({ data, sampler, game, drawnGround }: WorldFaunaC
   let previous = -Infinity, room = NaN, placed = false, disposed = false
 
   const update = (seconds: number) => {
-    if (disposed || !Number.isFinite(seconds)) return
+    if (disposed) return
     const eye = game.camera.position
-    if (!Number.isFinite(eye.x + eye.y + eye.z)) return
+    if (!Number.isFinite(seconds) || !Number.isFinite(eye.x + eye.y + eye.z)) {
+      hideGathering(frame)
+      emit(quiet, null, 0)
+      return
+    }
     const x = nearestImage(hearth.x, eye.x, size), z = nearestImage(hearth.z, eye.z, size)
     // The light reads the hearth's world matrix before the renderer does.
     // A fixed camp only needs this traversal on entry and across a map seam.
@@ -80,8 +93,11 @@ export function createYetiCamp({ data, sampler, game, drawnGround }: WorldFaunaC
     }
     const distance = Math.hypot(x - eye.x, hearth.y - eye.y, z - eye.z)
     const reach = faunaRange.value
-    const visible = residentsOn.value > 0 && reach > 0 && distance < (mobile ? 450 : 800) * reach
+    const campMargin = (mobile ? 450 : 800) * reach - distance
+    // Keep obstacles visible to approaching drivers without extending the song's range.
+    const visible = residentsOn.value > 0 && (distance < 120 || campMargin > 0)
     if (!visible) {
+      hideGathering(frame)
       if (camp.visible) {
         camp.visible = false
         fire.update(0, 0, 0, 1) // Also extinguish spill on materials outside this subtree.
@@ -108,17 +124,27 @@ export function createYetiCamp({ data, sampler, game, drawnGround }: WorldFaunaC
     fire.update(room, night, detail, look)
 
     const shown = family.shownSeconds
-    // The rig has already sampled this exchange for the hands and jaw.
-    const cue = family.speech
-    if (!cue || game.isPaused || !Number.isFinite(shown) || !family.group.visible) {
+    const state = family.gatheringState
+    if (game.isPaused || !Number.isFinite(shown) || !family.group.visible || state === 'hidden') {
+      hideGathering(frame)
       emit(quiet, null, 0)
       return
     }
+    // A quiet or hidden speaker does not make the other seats empty.
     const weight = gatheringWeight(hourWhere(home.x, size, shown))
-    if (weight <= 0) { emit(cue, null, 0); return }
+    frame.active = weight > 0 && state === 'present'
+    // The family can disappear before the fire, or the reverse when flying overhead.
+    frame.level = THREE.MathUtils.smoothstep(Math.min(family.gatheringMargin, campMargin), 0, 40)
+    showGathering(frame)
+    // The rig has already sampled this exchange for the hands and jaw.
+    const cue = family.speech
+    if (!cue || !frame.active) {
+      emit(quiet, null, 0)
+      return
+    }
     const one = family.residents.yeti[cue.speaker]
     const talking = one && !one.trip && !one.pose.moving &&
-      atFire(plan, cue.speaker, one.pose.x, one.pose.z) && family.mouth(cue.speaker, mouth)
+      atFire(plan, cue.speaker, one.pose.x, one.pose.z, one.spareSeat) && family.mouth(cue.speaker, mouth)
     emit(cue, talking ? mouth : null, weight)
   }
 
@@ -128,6 +154,7 @@ export function createYetiCamp({ data, sampler, game, drawnGround }: WorldFaunaC
     dispose() {
       if (disposed) return
       disposed = true
+      hideGathering(frame)
       emit(quiet, null, 0)
       game.remove?.(warm, false)
       camp.removeFromParent()
