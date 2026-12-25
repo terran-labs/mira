@@ -17,13 +17,13 @@ import {
   createShieldBounce, stepCreatureShield,
 } from '../shield'
 import { CreatureShieldVisual } from '../shieldVisual'
-import type { MeetAbout, Whereabouts } from '../meet'
+import { memberOf, type MeetAbout, type Whereabouts } from '../meet'
 import type { WorldFaunaContext } from '../worldFauna'
 import { FaunaBatch, shieldBetween } from '../worldFauna/batch'
 import { materials, randomStream } from '../worldFauna/sculpt'
 import { frogSkin } from './skin'
 import { CAPYBARA_SIZE, planMire, type MirePlan } from './bank'
-import { capybara, capybaraPlace, chorus, frog, heron, interest, ROUND, type Moment } from './motion'
+import { capybara, CAPYBARA_SCALE, capybaraPlace, chorus, frog, heron, interest, ROUND, type Moment } from './motion'
 
 /** How tall the grown capybara without a passenger stands, metres: measured on the drawn animal, 25 December 2026. */
 const CAPYBARA_TALL = .76
@@ -239,15 +239,16 @@ function create(ctx: WorldFaunaContext): MireFamily {
   const places = family.map((_,i) => capybaraPlace(plan,i)), {model} = family[0]
   /** For `?meet=capybara`: the grown one without a passenger, who grazes on the lawn in the first view where there is one. */
   function whereabouts(animal: string, t: number): Whereabouts | undefined {
-    if (disposed || animal!=='capybara' || worldSeaKind.value!==1) return undefined
-    const second = (at: number) => mod(at+plan!.offset,ROUND), herd = [1,2].map(i => {
+    const which = memberOf(animal,'capybara')
+    if (disposed || which===undefined || !places[which] || worldSeaKind.value!==1) return undefined
+    const second = (at: number) => mod(at+plan!.offset,ROUND), herd = [0,1,2].filter(i => i!==which).map(i => {
       const p = {x:0,z:0}
       places[i](second(t),p)
       return p
     })
-    const at = {x:0,z:0}, yaw = places[0](second(t),at)
+    const at = {x:0,z:0}, yaw = places[which](second(t),at), scale = CAPYBARA_SCALE[which]
     // In the pool she floats, with her feet off the bed.
-    const y = Math.max(sampler.heightAt(at.x,at.z),plan!.water-model.waterline-model.stand)
+    const y = Math.max(sampler.heightAt(at.x,at.z),plan!.water-(model.waterline+model.stand)*scale)
     const about = (): MeetAbout => {
       const way: {x: number; z: number}[] = []
       for (const place of places) for (let s=0; s<=60; s+=2) {
@@ -258,7 +259,7 @@ function create(ctx: WorldFaunaContext): MireFamily {
       }
       return {home:at.x,way}
     }
-    return {...at,y,hx:Math.cos(yaw),hz:-Math.sin(yaw),tall:CAPYBARA_TALL,herd,about}
+    return {...at,y,hx:Math.cos(yaw),hz:-Math.sin(yaw),tall:CAPYBARA_TALL*scale,herd,about}
   }
   const handle = {plan,roots,triangles,update,dispose,whereabouts}
   top.userData.fauna = handle
