@@ -163,6 +163,7 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
   // the long locks. Distant moss belongs on the back, never the hands.
   const streak = (p: THREE.Vector3, curl: number) => .5 + .5 * Math.sin(36*p.z + 17*p.x + 4*p.y + .55*curl)
   const mossy = (p: THREE.Vector3) => !brow && p.x < -.174 && p.y > wrist + .54
+  const nape = new THREE.Vector3()
   const comb = groom(ctx, {
     hairs,
     middle,
@@ -264,14 +265,20 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
         hair.shade.multiplyScalar(.88 + .14 * edge)
         const tuft = crest(p, n)
         if (tuft) {
-          // As the head bows, a tangent lock disappears behind the skull.
-          // Stand the short ends off the scalp while the long ones flow back.
-          along.addScaledVector(n, tuft * (1.18 + .46 * curl)).normalize()
-          // Looking from behind a bowed head, both points of an upright
-          // lock would be back faces. Turn one point towards the nape.
-          hair.reverseFork = !downy && tuft > .33
           hair.root *= 1 - .21 * tuft
-          len *= 1 - .62 * tuft
+          if (downy) {
+            along.addScaledVector(n, tuft * (1.18 + .46 * curl)).normalize()
+            len *= 1 - .62 * tuft
+          } else {
+            // Sweep back in the tangent plane. With the comb's tip lift
+            // the ends rise about 25 degrees from the scalp.
+            nape.set(-1, 0, .25 * side + .12 * curl)
+            nape.addScaledVector(n, -nape.dot(n)).normalize().addScaledVector(n, .205)
+            along.lerp(nape, tuft).normalize()
+            len = THREE.MathUtils.lerp(len, length * (.8 * variation + .09 * curl), tuft)
+            // Keep one point visible from behind the bowed head.
+            hair.reverseFork = tuft > .33
+          }
         }
       }
       hair.spread = width * (hair.level ? 1.83 : nearWidth)
@@ -347,6 +354,9 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
       }
       // The short down of the heel and underside presses against the snow.
       // Lay the last locks out across the seat, with a broken edge.
+      // A long middle lock just above the ankle can sweep below the
+      // sole as the shin folds. Continue the taper up towards the knee.
+      if (hair.level && !downy && p.y < .8) return Math.min(reach, .008 + .4 * Math.max(0, p.y - .205))
       if (p.y < .4) return Math.min(reach, .008 + .55 * Math.max(0, p.y - .205))
       if (p.x < 0 && p.y > .54 && p.y < fit.seat + .33 && Math.abs(p.z) < .58 * girth) {
         const gap = p.y - fit.seat + .12 * p.x
