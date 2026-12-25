@@ -4,6 +4,9 @@ import * as THREE from 'three/webgpu'
 import { CrashWatcher } from '../../src/audio/Impacts'
 import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, groups, initPhysics, RAPIER } from '../../src/core/physics'
 import { createVehicle, VEHICLE_KINDS, type VehicleKind } from '../../src/vehicles'
+import { createTerrainCollider } from '../../src/world/terrain/collider'
+import type { TerrainData } from '../../src/world/terrain/generate'
+import { sampleGrid } from '../../src/world/terrain/surface'
 import { harness } from './harness'
 
 beforeAll(initPhysics)
@@ -24,6 +27,27 @@ function fly(kind: VehicleKind, wall: boolean) {
   return null
 }
 
+/** Drop `kind` on its roof at 12 m/s onto rolling ground, the heightfield the game drives on, and report the first blow. */
+function fallOnRoof(kind: VehicleKind) {
+  const h = harness(9.81, false), resolution = 65, cell = 4, size = (resolution - 1) * cell
+  const heights = new Float32Array(resolution * resolution)
+  for (let iz = 0; iz < resolution; iz++) for (let ix = 0; ix < resolution; ix++) heights[iz * resolution + ix] = Math.sin(ix * Math.PI / 8) * Math.cos(iz * Math.PI / 8)
+  const data = { resolution, cell, size, heights } as unknown as TerrainData
+  createTerrainCollider(h.world, data)
+  h.terrain.heightAt = (x, z) => sampleGrid(data, heights, x, z)
+  h.world.step()
+  const v = createVehicle(h.game, h.terrain, kind, new THREE.Vector3(3, 6, 5)), crashes = new CrashWatcher()
+  v.isLocal = true
+  v.body.setRotation({ x: 0, y: 0, z: 1, w: 0 }, true)
+  v.body.setLinvel({ x: 0, y: -12, z: 0 }, true)
+  for (let step = 0; step < 100; step++) {
+    if (v.landedThisStep) crashes.suppress()
+    if (crashes.step(v.body.translation(), v.body.linvel(), FIXED_DT)) return { wheels: v.wheelsGrounded, crash: crashes.slowed && v.touchingSolid() }
+    h.step(v)
+  }
+  return null
+}
+
 const kinds = VEHICLE_KINDS.map(v => v.kind)
 // Not Rey: the shield turns the board back from a wall before anything touches.
 it.each(kinds.filter(kind => kind !== 'rey'))('%s hits a wall in the air and it is a crash', kind => {
@@ -31,4 +55,7 @@ it.each(kinds.filter(kind => kind !== 'rey'))('%s hits a wall in the air and it 
 })
 it.each(kinds)('%s is jerked by a tow in the open and it is not a crash', kind => {
   expect(fly(kind, false)).toEqual({ step: 20, crash: false })
+})
+it.each(kinds)('%s comes down on its roof on open ground and it is a crash', kind => {
+  expect(fallOnRoof(kind)).toEqual({ wheels: 0, crash: true })
 })
