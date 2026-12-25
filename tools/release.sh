@@ -93,6 +93,9 @@ fi
 PROMOTE=""; PROMOTE_ID=""; APPROVED=""; APPROVAL=""
 if [ "$MODE" = "--promote" ]; then
   PROMOTE=1; PROMOTE_ID="${4:-}"
+  # A promotion has no dry form. The setting used to be ignored here, so a promotion somebody meant
+  # as a rehearsal would have shipped to production (#1103). tools/ship.sh passes 0, which is no request.
+  case "${MIRA_SHIP_DRY:-0}" in 0) ;; *) echo "release.sh: MIRA_SHIP_DRY=$MIRA_SHIP_DRY is refused on a promotion: there is no dry promotion, and this would ship to production. To check a promotion without making one, run the read-only check: node tools/release-tiers.mjs production --frozen <copy> --fingerprint <fingerprint> --receipt <receipt> --require-receipt (ops/RELEASE.md)." >&2; exit 2 ;; esac
   [ -z "${MIRA_SKIP_TIER:-}" ] || { echo "release.sh: MIRA_SKIP_TIER=1 is refused on a promotion: it would ship with no production check at all. The only way past the M5's receipt is MIRA_PRODUCTION_TIER_ON_MAC=<reason>, on the coordinator's word." >&2; exit 2; }
   shift 4 2>/dev/null || { echo "release.sh: --promote needs <frozen-id> --approved <version> --approval \"<words>\"" >&2; exit 2; }
   while [ $# -gt 0 ]; do

@@ -163,6 +163,14 @@ coordinator, 24 December 2026): it would ship with no receipt. It stays for a be
 ran on Nexus on the exact commit, on the coordinator's word. The only way past the receipt is
 `MIRA_PRODUCTION_TIER_ON_MAC=<reason>`.
 
+**There is no dry promotion.** `tools/release.sh` and `tools/ship.sh` refuse `--promote` when
+`MIRA_SHIP_DRY` asks for a dry run; until 24 December 2026 they ignored it and would have shipped.
+To check a promotion without making one, on the release machine, in the checkout it would run from:
+`node tools/frozen-fingerprint.mjs hash <frozen copy>`, which must print the fingerprint in
+`release-notes/betas.tsv`, then `node tools/release-tiers.mjs production --frozen <frozen copy>
+--fingerprint <fingerprint> --receipt ../Syn3h-stable/tiers/<id>.json --require-receipt`, which only
+reads the receipt and must end 0. Neither deploys anything or moves `../Syn3h-stable/current`.
+
 **A receipt describes bytes, not a claim.** The fingerprint is given to the tier on the command
 line. The M5 cannot recompute it: the fingerprint bundles the Worker with the release
 checkout's `node_modules`, which a frozen copy only links to, so on another machine it fails or
