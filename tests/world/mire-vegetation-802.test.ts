@@ -14,7 +14,7 @@ import { createGrove, mireSites, poolFits } from '../../src/world/terrain/mireFl
 import { species } from '../../src/world/terrain/mireFlora/flora'
 import { validateShaderMesh } from '../lib/shaderScope'
 import { sharedTerrain } from './sharedTerrain'
-import { spaceBaseBlocker } from '../../src/world/architecture/baseFootprint'
+import { spaceBaseBlocker } from './spaceBaseBlocker'
 
 function world(id: 'swamp' | 'volcanic' = 'swamp') {
   applyPlanet(id, 1)

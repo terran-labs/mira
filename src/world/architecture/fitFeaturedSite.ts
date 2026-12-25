@@ -36,8 +36,8 @@ const SIGHT_RANGES = [150, 300, 450]
 const SIGHT_HEIGHT = 11
 /** Added to a shelf's score for each closed bearing of twelve. A score, never a refusal. */
 const SIGHT_PENALTY = 6
-/** How many of the most level shelves are scored for sight. */
-export const SIGHT_SHELVES = 320
+/** How many of the most level shelves are scored for sight. The rest follow them, unscored. */
+const SIGHT_SHELVES = 320
 const YAWS = [0, Math.PI / 2, -Math.PI / 2, Math.PI, Math.PI / 4, -Math.PI / 4, 3 * Math.PI / 4, -3 * Math.PI / 4]
 
 /** True when ground along a bearing stands above the sightline from a base at (x, z), height y. */
@@ -139,7 +139,7 @@ function worldShelves(sampler: HeightSampler, clear: (x: number, z: number) => b
   if (!line) return sites
   const level = sites.slice(0, SIGHT_SHELVES)
   for (const site of level) site.score += (12 - openBearings(sampler, site.x, site.z)) * SIGHT_PENALTY
-  return level.sort((a, b) => a.score - b.score)
+  return [...level.sort((a, b) => a.score - b.score), ...sites.slice(SIGHT_SHELVES)]
 }
 
 /** Shelves tried for the whole base before its core alone will do. */

@@ -211,7 +211,6 @@ export function fitHarbourSite(
         refuse(`grading: ${why ?? 'shoulder, landing or road meets the ground'}`)
         continue
       }
-      if (!joins(placed)) { refuse('its own banks close the only way to it'); continue }
       const graded = sampleSiteGrade(sampler, placed.grade)
       const traps = harbourTraps(core, (u, v) => graded(...world(u, v)), sea, undefined, !!audit)
       if (audit && minWet) {
@@ -222,6 +221,8 @@ export function fitHarbourSite(
         refuse(traps.some(t => t.why === 'too deep') ? 'way back: too deep beside the road' : 'way back: a slope too steep to climb')
         continue
       }
+      // Asked last: it copies the whole ground and floods it, where every check above looks only near the crescent.
+      if (!joins(placed)) { refuse('its own banks close the only way to it'); continue }
       refuse('fits')
       chosen ??= { core, placed, yaw }
       if (!audit) return chosen
