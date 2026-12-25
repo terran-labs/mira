@@ -23,6 +23,28 @@ const member = { scale:1, right:0, back:0, down:0, group:0, breathLag:0, sway:.1
 const look = { carry:0, glance:0 }
 const late = 1_800_000_000
 
+it('the visiting spinner tracks a guest on either side without changing the stroke', () => {
+  const root = new THREE.Group(), j = dolphinJoints(root)
+  const pose = newSwimPose()
+  pose.yaw = 1
+  const lookAt = (visitor?: THREE.Vector3) =>
+    poseDolphin(root, j, pose, member, late, 80, -100, { carry: 0, glance: .3, visitor })
+  lookAt()
+  const tail = j.spine.at(-1)!.getWorldPosition(new THREE.Vector3())
+  for (const { frame, iris } of j.eyes) {
+    const guest = frame.localToWorld(new THREE.Vector3(-.5, .2, 3))
+    lookAt(guest)
+    const direction = iris.getWorldDirection(new THREE.Vector3())
+    const target = guest.clone().sub(iris.getWorldPosition(new THREE.Vector3())).normalize()
+    expect(direction.dot(target)).toBeGreaterThan(.99)
+    expect(j.spine.at(-1)!.getWorldPosition(new THREE.Vector3())).toEqual(tail)
+    const held = iris.quaternion.toArray()
+    lookAt()
+    lookAt(guest)
+    expect(iris.quaternion.toArray()).toEqual(held)
+  }
+})
+
 it('a small speed change never flips a stroke late in the room clock', () => {
   const root = new THREE.Group(), j = dolphinJoints(root)
   const pose = newSwimPose()

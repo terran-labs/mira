@@ -163,6 +163,20 @@ it.each([
     if (!g) throw Error('Missing swimming skin')
     const { position } = g.attributes
     const index = g.index!.array, edges = new Set<number>()
+    if (spinner) {
+      // A welded brow can still fold inside out where the eyelids draw
+      // the rows together. Look outwards from inside the head.
+      const face = new THREE.Triangle(), n = new THREE.Vector3()
+      for (let i = 0; i < index.length; i += 3) {
+        const { a, b, c } = face
+        a.fromBufferAttribute(position, index[i])
+        if (a.x < .33 || a.x > .59) continue
+        b.fromBufferAttribute(position, index[i+1])
+        c.fromBufferAttribute(position, index[i+2])
+        face.getNormal(n)
+        if (n.y * (a.y - .01) + n.z * a.z <= 0) throw Error('Folded spinner face')
+      }
+    }
     for (let i = 0; i < index.length; i++) {
       const a = index[i], b = index[i%3 === 2 ? i-2 : i+1]
       const edge = a * position.count + b

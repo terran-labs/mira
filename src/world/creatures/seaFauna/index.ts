@@ -26,6 +26,7 @@
  */
 import * as THREE from 'three/webgpu'
 import { worldLavaAltitude } from '../../../../shared/params'
+import { wrapCoord } from '../../../../shared/wrap'
 import { faunaRange, faunaShield, faunaShieldBounce } from '../../../../shared/faunaParams'
 import { resolvedQualityProfile } from '../../../core/quality'
 import type { Game } from '../../../core/Game'
@@ -249,6 +250,7 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
 
   const ride = new BowRide(data.seed ^ 0x1863)
   const visit = new Visit(data.seed ^ 0x2863, DOLPHIN_LENGTH * 0.5)
+  const guest = new THREE.Vector3(), visitor = new THREE.Vector3()
   const centre = { x: 0, z: 0 }
   const bodies: SwimBody[] = []
   const passing: SwimBody[] = []
@@ -317,7 +319,12 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
       podCentreAt(pod, shown, centre)
       ride.update(dt, sea, centre.x, centre.z, vehicles)
       const first = podPose(pod, sea, 0, shown, dolphins[0].pose)
-      visit.update(dt, sea, first.x, first.z, worldPeople(), first.air > 0 || first.upright > 0 || ride.weight > 0)
+      const people = worldPeople()
+      visit.update(dt, sea, first.x, first.z, people, first.air > 0 || first.upright > 0 || ride.weight > 0)
+      // Keep the last target through a paused frame and the end of a visit.
+      if (!frozen && visit.guest >= 0) {
+        for (const p of people) if (p.id === visit.guest) guest.set(p.x, p.y, p.z)
+      }
       const pass = podPassAt(pod, shown)
       for (let m = 0; m < dolphins.length; m++) {
         const d = dolphins[m], member = pod.members[m]
@@ -357,6 +364,7 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
         const carry = pass ? (pass.from === m ? 1 - smoothStep((pass.u - 0.4) / 0.2) : pass.to === m ? smoothStep((pass.u - 0.4) / 0.2) : 0) : 0
         // A glance at whoever is being visited, by the one doing the visiting.
         const glance = m === 0 ? 0.3 * visit.weight : 0
+        if (glance) visitor.set(d.x + wrapCoord(guest.x - d.x, size), guest.y, d.z + wrapCoord(guest.z - d.z, size))
         // Standing up to look, it turns side on and a little past to the nearest hull (or the eye,
         // with none about), so its eye, beak and grey cape are what is seen and not a white belly.
         let face = 0
@@ -368,7 +376,7 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
           face = d.facing.toward(bearing, SPYHOP_ROLL, dt) + SPYHOP_TURN - pose.yaw
           face -= Math.round(face / (2 * Math.PI)) * 2 * Math.PI
         } else d.facing.reset()
-        poseDolphin(d.root, d.joints, pose, member, shown, d.x, d.z, { carry, glance, face })
+        poseDolphin(d.root, d.joints, pose, member, shown, d.x, d.z, { carry, glance, face, visitor: glance ? visitor : undefined })
       }
       // At most `NEAR_DOLPHINS` of the pod are drawn at the near level at once, the nearest ones;
       // the rest of a close pod are at the middle level, which is one draw and a third of the

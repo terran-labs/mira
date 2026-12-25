@@ -29,6 +29,8 @@ export interface DolphinLook {
   carry: number
   /** Head turn toward something of interest, radians, left positive. */
   glance: number
+  /** The guest in the same world image as the dolphin, during a visit. */
+  visitor?: THREE.Vector3
   /**
    * Standing up to look, a turn about its own length, radians: which way its belly faces, measured
    * from its heading in the sense of `rotation.y`. 0, or absent, leaves the belly facing ahead.
@@ -50,6 +52,7 @@ export function poseDolphin(root: THREE.Object3D, j: DolphinJoints, pose: SwimPo
   const effort = (drive + (.64 - drive)*pose.upright) * (1 - .94*pose.air)
   const w = strokePhase(t, member.beat, member.sway)
   swimWave(j, w, effort, pose.roll, look.glance, .12*pose.breath + .08*pose.air, .35*pose.air)
+  j.look(t, member.sway, look.glance, look.visitor)
   // Fold round the strand on the left. The outer blades follow the chest late.
   const tuck = .46*pose.air - .09*drive, steer = pose.roll*.62
   const sweep = .33*pose.air + .26*drive, trail = .17*effort*Math.sin(w - 1.1)
