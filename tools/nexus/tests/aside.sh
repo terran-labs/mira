@@ -13,22 +13,22 @@ printf '#!/bin/bash\necho "[alone 00:00:00] nothing else of ours is running, loa
 N=$(date +%s)
 J() { echo "{\"id\":\"$1\",\"kind\":\"v2\",\"type\":\"$2\",\"branch\":\"b\",\"issues\":[],\"name\":\"$1\",\"args\":[\"x\",\"y\"],\"added\":$((N - $3 * 60))}" > "$H/mira-queue/waiting/$1.json"; }
 Q() { python3 -I "$NEW" "$@" 2>&1 | grep -v -i 'safe-chain\|npm install'; }
-# cost-1 is first in line on a box at load 99. The load falls to 5 while run-b runs. cost-never is added
-# once the load is back at 99 and gives up after its limit.
+until_there() { local n=0; until [ -e "$1" ] || [ $n -gt 60 ]; do sleep 0.5; n=$((n + 1)); done; }
+# cost-1 is first in line on a box at load 99. The load falls to 5 while run-b runs. cost-never is added once cost-1 has
+# ended and the load is back at 99, and gives up after its limit.
 # The gate's load limit is set out of the way here (tests/gate.sh holds the gate): this test is about the cost run
 # alone, which stands aside between the core count and the gate's limit of twice that.
 echo 99 > "$H/load"; export NEXUS_LOAD_FOR_TEST="$H/load" NEXUS_LOAD_LIMIT=1000
 J cost-1 cost 40; J run-a run 30; J run-b run 20
 ( sleep 3; Q list | grep cost-1 > "$H/list.txt" ) &
 ( sleep 7; echo 5 > "$H/load" ) &
-( sleep 20; echo 99 > "$H/load"; J cost-never cost 0 ) &
-NEXUS_ASIDE_RETRY_S=3 NEXUS_ASIDE_LIMIT_S=8 Q work --hours 0.012 --memory 40 | tee "$H/work.log" | cut -c1-150
+( until_there "$H/mira-queue/done/cost-1.json"; echo 99 > "$H/load"; J cost-never cost 0 ) &
+NEXUS_ASIDE_RETRY_S=3 NEXUS_ASIDE_LIMIT_S=8 Q work --hours 0.017 --memory 40 | tee "$H/work.log" | cut -c1-150
 wait
 # The load goes past the gate's limit while cost-held runs, and a release's suite arrives: the suite could not start, so
 # the measurement runs to its end. With the gate open the same suite does cut off cost-cut.
 echo 5 > "$H/load"; N=$(date +%s); J cost-held cost 1
 R() { J "$1" suite 0; sed -i.bak 's/"branch":"b"/"branch":"release\/beta-1"/' "$H/mira-queue/waiting/$1.json"; rm "$H/mira-queue/waiting/$1.json.bak"; }
-until_there() { local n=0; until [ -e "$1" ] || [ $n -gt 60 ]; do sleep 0.5; n=$((n + 1)); done; }
 ( until_there "$H/mira-queue/running/cost-held.json"; echo 9999 > "$H/load"; R rel-held
   until_there "$H/mira-queue/done/cost-held.json"; echo 5 > "$H/load"; until_there "$H/mira-queue/done/rel-held.json"
   J cost-cut cost 0; until_there "$H/mira-queue/running/cost-cut.json"; R rel-open ) &

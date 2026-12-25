@@ -57,9 +57,10 @@ archive matches nothing there (#1063):
     mkdir -p .runtime/nexus/<what it shows> && scp nexus:mira-queue/results/<id>.tgz .runtime/nexus/<what it shows>/
 
 **Pushed a new tip?** Add the job again under the same name and do not `drop` the old one: on the same branch the new one
-replaces it and keeps its place. Under another name use `--replaces <id>`: same thread, same issue, same kind. A place goes
-on once. The new job counts from when the one it replaced was itself added, never from what that one had taken over, and a
-mark does not go along. Held by `tests/place.sh`.
+replaces it and takes its place. Under another name use `--replaces <id>`: same thread, same issue, same kind. One rule for
+both, and for a job that was skipped as stale: a place goes on once. The new job counts from when the one it replaced was
+itself added, never from what that one had taken over. A mark does not go along; the coordinator gives it anew. Each
+replacement stands with both ids in `~/mira-queue/ended.jsonl`. Held by `tests/place.sh`.
 
 Queue your own job and let `wait <id>` tell you when it ends. Nobody names a slot for you.
 

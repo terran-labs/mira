@@ -17,6 +17,12 @@ for try in "t2 $three capture 900-look-d" "t1 $three capture 901-look-d" "t1 $th
   set -- $try; python3 -I "$NEW" add --by "$1" --replaces "$2" "$3" "$C" "$4" -- 'node d' > "$H/no.txt" 2>&1; echo "$? $(grep -c 'nothing was\|not the id' "$H/no.txt")"; done > "$H/refused.txt"
 python3 -I "$NEW" add --replaces "$three" capture "$C" 900-look-d -- 'node d' > /dev/null 2>&1; echo "$?" >> "$H/refused.txt"
 ls "$W" > "$H/still.txt"
+# Again under the same name on the same branch: the same rule, and the mark is lost there too.
+git -C "$H/mira" update-ref refs/remotes/origin/feat/903 "$C"
+same=$(A --by t1 capture "$C" 903-same -- 'node 1'); back "$same" 40; python3 -I "$NEW" next "$same" > /dev/null 2>&1
+again=$(A --by t1 capture "$C" 903-same -- 'node 2'); cp "$H/said.txt" "$H/again.txt"; age "$again" > "$H/again.age"; back "$again" 10
+last=$(A --by t1 capture "$C" 903-same -- 'node 3'); age "$last" > "$H/last.age"; python3 -I "$NEW" drop "$last" > /dev/null 2>&1
+git -C "$H/mira" update-ref -d refs/remotes/origin/feat/903
 # With the issue's eight places full, a ninth is refused and one that replaces is not.
 for i in 1 2 3 4 5 6 7; do A --by t1 capture "$C" "900-more$i" -- "node $i" > /dev/null; done
 A --by t1 capture "$C" 900-ninth -- 'node 9' > "$H/ninth.txt"; A --by t1 --replaces "$three" capture "$C" 900-instead -- 'node 10' > "$H/instead.txt"
@@ -30,6 +36,8 @@ ok 'what a job took over it does not pass on, only its own time' '[ "$(cat "$H/t
 ok 'the old ones are withdrawn, and their results name the new one' '[ "$(cat "$H/waits.txt")" = "$three.json" ] && grep -q "NEXUS REPLACED $one by $two" "$H/mira-queue/results/$one.txt" && grep -q "\"rc\": \"replaced\"" "$D/$two.json"'
 ok 'another thread, issue or kind, a job that is gone, an odd id and no --by are refused' '[ "$(tr "\n" " " < "$H/refused.txt")" = "1 1 1 1 1 1 1 1 1 1 1 " ]'
 ok 'and then nothing has changed' 'cmp -s "$H/waits.txt" "$H/still.txt"'
+ok 'the same name on the same branch: the place goes on once, and the mark is lost and said to be' '[ "$(cat "$H/again.age" "$H/last.age" | tr "\n" " ")" = "40 False 10 False " ] && grep -q "Its mark .next. does not go along" "$H/again.txt"'
+ok 'the record of ends names both, for every kind of replacement' '[ "$(grep -c "NEXUS REPLACED $one by $two\|NEXUS REPLACED $same by the newer $again" "$H/mira-queue/ended.jsonl")" = 2 ]'
 ok 'a full issue takes a job that replaces one of its own, and no other' '[ ! -s "$H/ninth.txt" ] && [ -s "$H/instead.txt" ] && [ "$(ls "$W" "$H/mira-queue/running" | grep -c capture)" = 8 ]'
 ok 'a machine on the list `closed` gets nothing, and `list` says so' '! grep -q "{" "$H/lent.txt" && grep -q "M5: CLOSED, it gets no new job" "$H/list.txt" && [ "$(cat "$H/closed.txt")" = "closed: m5" ]'
 ok 'once it is off the list it gets jobs again' 'grep -q "\"host\": \"m5\"" "$H/open.txt"'

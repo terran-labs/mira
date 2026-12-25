@@ -74,7 +74,7 @@ sets up its own worktree, and the lane takes two jobs at a time. A run that star
 a lone & in its command or in a shell script it calls, does not enter: it holds too much memory.
 One file per job moves through ~/mira-queue/waiting, running and done. The result of job X is
 ~/mira-queue/results/X.txt (the last lines) and X.tgz (everything it kept, for one transfer to the host)."""
-import fcntl, functools, json, os, re, shutil, signal, subprocess, sys, tarfile, time, zoneinfo
+import fcntl, functools, json, os, re, shutil, signal, subprocess, sys, tarfile, threading, time, zoneinfo
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -378,6 +378,14 @@ def kind_of(kind, args):
     return 'film' if kind == 'capture' and re.search(r'cinema|clip|recordVideo', args[-1], re.I) else kind
 
 
+def take_place(job, old):
+    """Give a new job the time that the one it replaces has waited since that one was itself added (`own`). What a job took
+    over it cannot pass on, so a tip that is pushed ten times is never older in the line than its last push but one. A mark
+    never goes along: it was given for one job."""
+    job.setdefault('own', job['added'])
+    job['added'] = min(job['added'], old.get('own', old['added']))
+
+
 def add(kind, args, by=None, base=False, here=False, away=False, night=False, replaces=None):
     commits = 2 if kind == 'cost' else 1
     if kind not in SCRIPT or len(args) < commits:
@@ -416,9 +424,7 @@ def add(kind, args, by=None, base=False, here=False, away=False, night=False, re
         old = waiting_job(replaces)
         if not by or old.get('by') != by or old['type'] != kind or lane(old) != lane(job):
             sys.exit(f"{replaces} is a {old['type']} of {lane(old)}, added {'by ' + old['by'] if old.get('by') else 'without --by'}. A job replaces only one of its own thread, issue and kind, so nothing was added")
-        # `own` is when a job that took over a place was itself added, and that is all it can pass on. So a tip that is
-        # pushed ten times is never older in the line than its last push but one.
-        job.update(added=old.get('own', old['added']), own=job['added'])
+        take_place(job, old)
     for old in jobs(WAITING):
         if old['id'] == replaces and old['args'] != args:
             continue  # withdrawn below, once nothing can refuse the new one any more
@@ -431,19 +437,20 @@ def add(kind, args, by=None, base=False, here=False, away=False, night=False, re
             print(f"the same job {'is waiting' if waits else 'has started'} already: {old['id']}{', from now on with --' + next(iter(more)) if more and waits else ''}", file=sys.stderr)
             return print(old['id'])
         if kind in ('capture', 'film', 'run', 'suite') and job['branch'] and old.get('branch') == job['branch']:
-            job.update({k: old[k] for k in ('added', 'first', 'next') if k in old})  # it keeps the older one's place
             try:
                 os.rename(WAITING / f"{old['id']}.json", RUNNING / f"{old['id']}.json")
             except FileNotFoundError:
                 continue  # it has just started
+            take_place(job, old)
             finish(old, None, 'replaced', f"NEXUS REPLACED {old['id']} by the newer {jid}", by)
-            print(f"replaces the older waiting {old['id']}", file=sys.stderr)
+            mark = next((m for m in ('first', 'next') if old.get(m)), None)
+            print(f"replaces the older waiting {old['id']} and counts as waiting since {time.strftime('%H:%M', time.localtime(job['added']))}{f'. Its mark `{mark}` does not go along: ask the coordinator' if mark else ''}", file=sys.stderr)
     # A job skipped as stale gives its place to the same job on a newer commit, once. Otherwise a builder who pushes
     # more often than the line is long would start at the back every time and never see a picture.
     for old in ended(KEEPS_PLACE_S):
         if old.get('rc') == 'stale' and not old.get('kept') and old['type'] == kind and lane(old) == lane(job) \
                 and VERSION.sub('', old.get('name') or '') == VERSION.sub('', job['name']):
-            job['added'] = min(job['added'], old['added'])
+            take_place(job, old)
             put(DONE / f"{old['id']}.json", {**old, 'kept': jid})
             print(f"keeps the place of {old['id']}, which was skipped as stale", file=sys.stderr)
             break
@@ -910,11 +917,13 @@ def finish(job, log, rc, note='', ended_by=None):
     os.replace(RESULTS / f"{job['id']}.part", RESULTS / f"{job['id']}.tgz")
     (RESULTS / f"{job['id']}.txt").write_text('\n'.join(text.strip().splitlines()[-40:] + [f"rc={rc}"]) + '\n')
     put(DONE / f"{job['id']}.json", job)
-    (RUNNING / f"{job['id']}.json").unlink(missing_ok=True)
+    # Noted before it leaves `running`: a worker that dies in between leaves a job that the next one settles again, so an
+    # end may be told twice, which the reader knows by its id, and is never lost.
     try:
         note_end(job, text, next((k for k in kept[-1:] if Path(k).is_dir()), None), ended_by)
     except (OSError, ValueError) as e:  # a notice is no reason to stop the worker
         print(f"[queue] {job['id']}: its end was not noted: {e}", file=sys.stderr)
+    (RUNNING / f"{job['id']}.json").unlink(missing_ok=True)
     print(f"[queue {time.strftime('%H:%M:%S')}] {job['id']} ended rc={rc}", flush=True, file=sys.stderr if rc in ('replaced', 'dropped') else sys.stdout)
 
 
@@ -1066,17 +1075,18 @@ def room(kind, live, fresh, box, memory):
     return 'yes' if CORES[kind] + sum(CORES[k] for k in fresh) + (KEEP_FREE_RUN if kind == 'run' else KEEP_FREE) <= box.idle else 'full'
 
 
-def watched():
-    """What the file event service of macOS holds, and the memory pressure (1 normal, 2 warning, 4 critical): one look at
-    each start, so the log shows whether our jobs feed it. On 24 December 2026 it held 114 GiB, 92 of them compressed,
+def watched(jid):
+    """Print what the file event service of macOS holds, and the memory pressure (1 normal, 2 warning, 4 critical). One look
+    at each start, beside the worker's own loop because `top` takes seconds on a full machine, so the log shows whether our jobs feed it. On 24 December 2026 it held 114 GiB, 92 of them compressed,
     and that kept the machine at `warning`, where its memory guard lets no big claim start (#1066)."""
     try:
         top = subprocess.run(['top', '-l', '1', '-stats', 'command,mem,cmprs'], capture_output=True, text=True, timeout=10).stdout
         level = subprocess.run(['sysctl', '-n', 'kern.memorystatus_vm_pressure_level'], capture_output=True, text=True, timeout=5).stdout.strip()
         held = next((l.split() for l in top.splitlines() if l.startswith('fseventsd')), None)
-        return f"fseventsd {held[1].rstrip('+-')}, {held[2].rstrip('+-')} compressed, pressure {level}" if held else f'pressure {level}'
+        said = f"fseventsd {held[1].rstrip('+-')}, {held[2].rstrip('+-')} compressed, pressure {level}" if held else f'pressure {level}'
     except (OSError, subprocess.TimeoutExpired, IndexError):
-        return 'fseventsd not read'
+        said = 'fseventsd not read'
+    print(f"[queue {time.strftime('%H:%M:%S')}] beside the start of {jid}: {said}", flush=True)
 
 
 def orphans(seen):
@@ -1158,7 +1168,8 @@ def work(hours, memory):
         live[jid] = (job, child, log, time.time())
         kinds.append(slot_kind(job))
         fresh.append(slot_kind(job))
-        print(f"[queue {time.strftime('%H:%M:%S')}] {jid} {job.get('name', '')} started{' in the fast lane' if fast else ' past the gate' if past else ''}, pid {child.pid}, beside {len(kinds) - 1}, {box.idle:.0f} cores idle, other people use {box.gpu:.0f}% of the GPU, load {load_now():.0f}, waited {(job['started'] - job['added']) / 60:.0f} min, {watched()}", flush=True)
+        print(f"[queue {time.strftime('%H:%M:%S')}] {jid} {job.get('name', '')} started{' in the fast lane' if fast else ' past the gate' if past else ''}, pid {child.pid}, beside {len(kinds) - 1}, {box.idle:.0f} cores idle, other people use {box.gpu:.0f}% of the GPU, load {load_now():.0f}, waited {(job['started'] - job['added']) / 60:.0f} min", flush=True)
+        threading.Thread(target=watched, args=(jid,), daemon=True).start()
         return True
 
     print(f'[queue {time.strftime("%H:%M:%S")}] worker {os.getpid()} until {time.strftime("%H:%M", time.localtime(until))}, {memory} GiB', flush=True)

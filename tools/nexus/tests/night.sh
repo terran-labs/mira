@@ -57,7 +57,7 @@ checks = {
     'add says that it is held, and how to run by day when only the limit is too long': 'held until midnight' in add[0] and 'or less runs by day' not in add[0] and 'held until midnight' in add[1] and '1200 or less runs by day' in add[1],
     'and says nothing of it for a long capture that measures nothing': 'midnight' not in add[2] and 'capture' in add[2],
     'a suite is refused with --night': 'nothing was added' in add[3],
-    'each start tells what the file event service holds and how short the memory is': all(re.search(r'pressure \d|not read', l) for l in t('day.log').splitlines() if 'started' in l) and 'started' in t('day.log'),
+    'each start tells what the file event service holds and how short the memory is': sorted(re.findall(r'beside the start of (\S+): (?:.*pressure \d|fseventsd not read)', t('day.log'))) == sorted(started('day.log')) != [],
 }
 bad = [k for k, v in checks.items() if not v]
 for k, v in checks.items():
