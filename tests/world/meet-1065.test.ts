@@ -372,14 +372,17 @@ describe('the room an animal is given', () => {
     // Nobody is forgotten: an animal of the land that joins the table is measured first, with a car at its meeting place and without.
     const rows = MEET as Record<string, { tall?: unknown; watches?: boolean }>
     expect(MEET_ANIMALS.filter(name => rows[name].tall !== undefined && rows[name].watches === undefined), 'measure how far its head turns to a parked car, and say `watches`').toEqual([])
-    // A bear, a deer and a goat by their skeletons, and one of every height the table gives.
-    const tall = [1.25, 1.07, .9, ...watchers.map(meetTall).filter((height): height is number => height !== undefined)]
+    // A Yeti, a bear, a deer and a goat by their skeletons, and one of every height the table gives.
+    const tall = [2.6, 1.25, 1.07, .9, ...watchers.map(meetTall).filter((height): height is number => height !== undefined)]
     const apartOf = (spot: MeetSpot, lens: { x: number; z: number }) => Math.abs(Math.atan2(spot.x * lens.z - spot.z * lens.x, spot.x * lens.x + spot.z * lens.z))
     for (const height of tall) for (const aspect of [MEET_ASPECT, .46]) for (const walk of [undefined, { x: 4, y: 0, z: 3 }]) {
       const animal = { x: 0, y: 0, z: 0, hx: 1, hz: 0, tall: height, watches: true, ...(height > 1.1 ? { keep: MEET_BIG } : {}), ...(walk && height > 1.1 ? { after: walk } : {}) }
       const spot = meetFind(animal, open, false, aspect)!.spot!, pose = spot.pose!, label = `${height} m on ${aspect}`
       expect(pose, `a lens for ${label}`).toBeDefined()
       expect(apartOf(spot, pose), label).toBeLessThan(MEET_WATCH_WITHIN)
+      // And the vehicle's own camera is on that side too: when the lens lets go, the view does not swing round the animal.
+      expect(apartOf(spot, { x: spot.x + Math.sin(spot.look) * spot.arm, z: spot.z + Math.cos(spot.look) * spot.arm }), label).toBeLessThan(MEET_WATCH_WITHIN)
+      expect(spot.share, label).toBeCloseTo(head.up - foot.up, 1)
       const foot = meetThrough(pose, 0, 0, 0, aspect), head = meetThrough(pose, 0, height, 0, aspect)
       expect(head.up - foot.up, label).toBeGreaterThan(.11)
       expect(head.up - foot.up, label).toBeLessThan(.22)
@@ -401,8 +404,7 @@ describe('the room an animal is given', () => {
     expect(Math.hypot(other.x - first.x, other.z - first.z)).toBeGreaterThanOrEqual(MEET_CROWN)
     // Trees wherever it could stand: no lens of its own.
     expect(meetWatch({ ...open, clear: () => false }, spot, bear)).toBeUndefined()
-    // One as tall as a Yeti, and one that does not watch: today's picture.
-    expect(meetFind({ ...bear, tall: 2.5 }, open)!.spot!.pose).toBeUndefined()
+    // One that does not watch: the ordinary picture.
     expect(meetFind({ ...bear, watches: undefined }, open)!.spot!.pose).toBeUndefined()
   })
 

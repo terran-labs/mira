@@ -739,8 +739,9 @@ export function meetPortrait(ground: MeetGround, spot: { x: number; y: number; z
  * as the portrait does (core/linkCamera.ts).
  *
  * The side nearer the vehicle's own camera is tried first, since the view eases back there; where that is blocked, the other.
- * Undefined where neither will do, and for an animal so tall that the lens would have to stand behind the vehicle: those keep the
- * ordinary picture.
+ * Undefined where neither will do, or where the vehicle stands too near for the lens to be in front of it: how far off it has to be
+ * is `watchOff`, by the animal's height, and a start is looked for there first. The lane lead, 24 December 2026, on the Yeti, who waves
+ * at the visitor and was filmed from behind her ear: too tall is a reason to stand further back, not to stay on the wrong side.
  */
 export const MEET_WATCH_WITHIN = 60 * Math.PI / 180
 const WATCH_SWINGS = [30, 40, 22, 48].map(degrees => degrees * Math.PI / 180), WATCH_SHARES = [.135, .15, .12] as const
@@ -752,6 +753,10 @@ const WATCH_HULL = 2.6, WATCH_ROOM = 1
 const WATCH_UP = 1.1
 /** Under reduced motion the lens stands still, so many times as far off: still on this side of the vehicle, and in the room it was given. */
 const WATCH_STILL = 1.25
+/** How near a watcher of this height the vehicle may stand for the lens to have its place before it, metres. */
+const watchOff = (tall: number) => (tall < MEET_PORTRAIT_UNDER ? meetPortraitBack(tall) : tall / (2 * MEET_LENS * WATCH_SHARES[0])) * Math.cos(WATCH_SWINGS[0]) + WATCH_ROOM + .01
+/** How far left of the vehicle's own camera's line a watcher stands, as a share of its distance: clear of the vehicle when the view is back there. */
+const WATCH_SIDE = .22
 
 export function meetWatch(ground: MeetGround, spot: { x: number; y: number; z: number; look: number; arm: number },
   animal: Pick<Whereabouts, 'x' | 'y' | 'z' | 'tall' | 'herd' | 'after'>, aspect: number = MEET_ASPECT): { pose: MeetPose; share: number } | undefined {
@@ -795,7 +800,7 @@ export function meetWatch(ground: MeetGround, spot: { x: number; y: number; z: n
         const toward = Math.atan2(ox, oz), yaw = toward - wide, foot = Math.max(WATCH_FOOT, meetFloor(aspect) + PORTRAIT_FOOT)
         const pitch = Math.atan2(animal.y - y, back * Math.cos(wide)) - Math.atan((foot - .5) * 2 * MEET_LENS)
         const reach = up / Math.tan(Math.min(Math.PI * .49, Math.max(.05, Math.atan(MEET_LENS) - pitch)))
-        const pose: MeetPose = { x, y, z, yaw, pitch, near: Math.min(MEET_PORTRAIT_NEAR, Math.max(PORTRAIT_NEAR_LEAST, reach * PORTRAIT_NEAR_SHARE)), ...(small ? {} : { still: WATCH_STILL }) }
+        const pose: MeetPose = { x, y, z, yaw, pitch, near: Math.min(MEET_PORTRAIT_NEAR, Math.max(PORTRAIT_NEAR_LEAST, reach * PORTRAIT_NEAR_SHARE)), ...(small ? {} : { still: Math.max(1, Math.min(WATCH_STILL, off / (back * Math.cos(swing)))) }) }
         let seen = false
         for (let i = 0; i < 8 && !seen; i++) {
           const shows = meetThrough(pose, spot.x + WATCH_HULL * Math.cos(i * Math.PI / 4), spot.y + 1, spot.z + WATCH_HULL * Math.sin(i * Math.PI / 4), aspect, size)
@@ -1172,6 +1177,18 @@ export function meetFind(animal: Whereabouts, ground: MeetGround, floats = false
   const all = [...framed, ...near, ...wide, ...far]
   const look = (rings: readonly Ring[], by: MeetSearch, afloat: boolean, tally: MeetTally | undefined, inView = true, whole = false, lens?: Lens) =>
     rings.length ? search(at, from0, nearest, ground, rings, by, afloat, tally, side, aspect, by === 'near' || by === 'easy' ? want : undefined, inView, whole, lens) : undefined
+  // One that watches the vehicle: the vehicle's own camera behind it, the vehicle, the lens and then the animal, all on one side of it.
+  // So its face is to the lens, and when the controls are touched the view goes back over the vehicle and never round the animal.
+  const watching = (): MeetSpot | undefined => {
+    if (!at.watches || want === undefined || onWater) return undefined
+    const least = Math.max(from, watchOff(at.tall!) / flat), rings: Ring[] = [], b = MEET_CAMERA_BACK, lean = 1 + WATCH_SIDE * WATCH_SIDE
+    for (let more = 0; more <= 3; more++) {
+      const apart = least + more, ahead = (b + Math.sqrt(Math.max(0, b * b - lean * (b * b - apart * apart)))) / lean
+      rings.push({ ahead, apart, arm: b, side: WATCH_SIDE })
+    }
+    const lens: Lens = (x, y, z, line, arm) => meetWatch(ground, { x, y, z, look: line, arm }, at, aspect)?.pose
+    return look(rings, 'near', false, wanted, false, false, lens) ?? look(rings, 'easy', false, wanted, false, false, lens)
+  }
   // One too small to show from behind the vehicle: a lens of its own beside it, the vehicle behind it on the same line (`meetPortrait`).
   const portrait = (): MeetSpot | undefined => {
     if (want === undefined || onWater || !(at.tall! < MEET_PORTRAIT_UNDER)) return undefined
@@ -1220,6 +1237,7 @@ export function meetFind(animal: Whereabouts, ground: MeetGround, floats = false
     return least
   }
   const spot = (onWater ? look(near, 'near', true, wanted) ?? look(wide, 'wide', true, wanted) : undefined)
+    ?? watching()
     ?? portrait()
     // A tenth of the height first, on a bench and then on a bank a vehicle holds on, before any smaller picture.
     ?? clean(upright, () => look(framed, 'near', false, onWater ? undefined : wanted), () => look(framed, 'easy', false, onWater ? undefined : wanted))
@@ -1235,8 +1253,8 @@ export function meetFind(animal: Whereabouts, ground: MeetGround, floats = false
   // The line is tipped last, for the place that was chosen: it moves nothing but the lens on its arm.
   if (spot && !spot.pose) spot.tip = meetTip(ground, spot, at, aspect)
   if (spot && !spot.pose && aspect < 1 && meetFramed(at) && spot.seen) spot.low = meetLow(ground, spot, at, aspect, spot.tip)
-  // One that watches the vehicle: a lens on the vehicle's side of it, from the same start.
-  const watch = spot && !spot.pose && at.watches && !at.afloat ? meetWatch(ground, spot, at, aspect) : undefined
+  // The same lens for a start the ordinary search found; and how large it shows the animal, and where, for every start that has it.
+  const watch = spot && at.watches && !at.afloat ? meetWatch(ground, spot, at, aspect) : undefined
   if (spot && watch) { spot.pose = watch.pose; spot.share = watch.share; spot.at = aspect < 1 ? .5 : WATCH_AT; spot.low = undefined }
   // Where it stands is its own affair: a start only says whether that is in the sun, for choosing between two of its kind.
   const sun = spot && !at.afloat ? ground.sunAt?.(at.x, at.z) : undefined
