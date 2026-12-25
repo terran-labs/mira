@@ -59,6 +59,10 @@ const RISE_LOOSE = 48, RISE_DRAWN = 18, RISE_STEP = 3
 
 /** Cycles per second of the eight slow phases: the flock's path (4), flutter (2), ripple, breath. */
 export const SLOW_HZ: readonly number[] = [1 / 19, 1 / 27, 1 / 11, 1 / 7.3, 0.37, 0.53, 0.21, 0.13]
+/** Seconds the last bird of the loose ribbon trails the first. */
+export const RIBBON = 5
+/** Metres the loose flock wanders either way along x and z, each a slow swing and a quicker one. */
+export const WANDER = { x: [46, 16], z: [38, 14] } as const
 /** Wingbeats per second: two rates, so the flock does not beat in step. */
 export const FLAP_HZ: readonly number[] = [4.3, 5.1]
 

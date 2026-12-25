@@ -39,7 +39,7 @@ import { rng } from '../terrain/noise'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { MURMUR_CAPACITY, murmurBirdSize, murmurBirds, murmurDrawingLength } from './params'
 import {
-  SLOW_HZ, T_ARROW, T_GATHER, T_RELEASE, murmurFrame, newMurmurFrame,
+  RIBBON, SLOW_HZ, T_ARROW, T_GATHER, T_RELEASE, WANDER, murmurFrame, newMurmurFrame,
   type MurmurFrame, type MurmurHome, type MurmurOptions, type MurmurPerson,
 } from './score'
 import { SHAPE_POINTS, arrowShape, type MurmurShape } from './shape'
@@ -48,8 +48,6 @@ import { SHAPE_POINTS, arrowShape, type MurmurShape } from './shape'
 type N = any
 
 const TAU = Math.PI * 2
-/** Seconds the last bird of the ribbon trails the first. */
-const RIBBON = 5
 /** Seconds between the two points a bird's heading is taken from. */
 const HEADING_STEP = 0.12
 /** Birds shrink to nothing between these distances from the camera, metres. */
@@ -180,9 +178,9 @@ export class Murmur {
       const p0 = slowA.x.sub(back.mul(SLOW_HZ[0])), p1 = slowA.y.sub(back.mul(SLOW_HZ[1]))
       const p2 = slowA.z.sub(back.mul(SLOW_HZ[2])), p3 = slowA.w.sub(back.mul(SLOW_HZ[3]))
       const path = vec3(
-        wave(p0).mul(46).add(wave(p2.add(0.16)).mul(16)),
+        wave(p0).mul(WANDER.x[0]).add(wave(p2.add(0.16)).mul(WANDER.x[1])),
         wave(p1).mul(9).add(wave(p3.add(0.32)).mul(5)).add(LIFT),
-        wave(p1.add(0.21)).mul(38).add(wave(p3).mul(14)),
+        wave(p1.add(0.21)).mul(WANDER.z[0]).add(wave(p3).mul(WANDER.z[1])),
       )
       // The ribbon swells and narrows along its length, and the swelling travels.
       const swell = wave(p2.add(lag.mul(1.5))).mul(0.3).add(0.7)
