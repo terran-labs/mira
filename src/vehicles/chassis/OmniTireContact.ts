@@ -56,6 +56,19 @@ const MAX_ALPHA = 0.28
 const BASE_BETA = 0.74
 /** Low-gear crawler hub-motor pull multiple for omni-angle tread traction (strictly capped by Coulomb grip mu * fNormal). */
 const OMNI_MOTOR_PULL = DEFAULT_MOTOR.pull * 2.8
+/**
+ * Minimum `dot(normal, chassisUp)` where ordinary downward suspension struts own a wheel contact
+ * while omni-angle tire collision is enabled (~61 deg tilt). Beyond this angle the tire sidewall
+ * (not the vertical strut) contacts the ground; handing oblique contacts cleanly to
+ * `solveOmniTireContacts` prevents full-bump-stop vertical strut slams at `toi = 0` during rollover
+ * and self-righting while leaving all upright driving (including steep 55 deg ramps) untouched.
+ */
+export const OMNI_SUSPENSION_HANDOFF = 0.48
+
+/** Effective `groundMin` shared by downward suspension and omni-angle tire contacts. */
+export function omniSuspensionGroundMin(legacyGroundMin: number): number {
+  return vehicleOmniTireCollision.value >= 0.5 ? Math.max(legacyGroundMin, OMNI_SUSPENSION_HANDOFF) : legacyGroundMin
+}
 
 /** Live geometry of one wheel in chassis local frame (+X right, +Y up, -Z forward). */
 export interface OmniTireWheel {

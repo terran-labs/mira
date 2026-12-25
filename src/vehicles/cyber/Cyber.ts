@@ -20,7 +20,7 @@ import { registerVehicleConfigs, resolveVehicleConfig } from '../configs'
 import { RayCaster, ShapeCaster } from '../rayCast'
 import { WheelRenderSupport } from '../skins/wheelRenderSupport'
 import { ContactNormalSmoother, DEFAULT_GROUND_MIN, castWheelVolume, createWheelVolumeHit, type WheelVolumeQuery } from '../chassis/WheelContact'
-import { createOmniTireResult, createOmniTireWheels, solveOmniTireContacts, type OmniTireContext, type OmniTireWheel } from '../chassis/OmniTireContact'
+import { createOmniTireResult, createOmniTireWheels, omniSuspensionGroundMin, solveOmniTireContacts, type OmniTireContext, type OmniTireWheel } from '../chassis/OmniTireContact'
 import { gripAt } from '../surfaceGrip'
 import { DriftTrialState, driftForceProbe, type DriftBuild } from '../chassis/DriftTrial'
 import { TRACK_POD_LIFT, TRACK_POD_MAX_STEER_DEG, TRACK_POD_TARGET_LENGTH } from '../trackPod'
@@ -905,6 +905,7 @@ export class Cyber extends Vehicle {
     const podReach = build.isTracks ? (build.chassis.dualRayReach ?? 0.52) * this.tyre : 0
     const cyberWidthScale = 1 + (this.tyre / build.tyreMul - 1) * 0.5
     const cyberHalfWidth = build.tyreHalfWidth * cyberWidthScale
+    const suspGroundMin = build.isTracks ? DEFAULT_GROUND_MIN : omniSuspensionGroundMin(DEFAULT_GROUND_MIN)
     let grounded = 0
     let fx = 0, fy = 0, fz = 0, tx = 0, ty = 0, tz = 0
 
@@ -968,7 +969,7 @@ export class Cyber extends Vehicle {
         CYBER_VOL_Q.probe = this.botDriven ? this.botProbe : this.probe
         CYBER_VOL_Q.widthScale = cyberWidthScale
         CYBER_VOL_Q.filterGroups = RAY_GROUPS
-        CYBER_VOL_Q.groundMin = DEFAULT_GROUND_MIN
+        CYBER_VOL_Q.groundMin = suspGroundMin
         CYBER_VOL_Q.botDriven = this.botDriven
         CYBER_VOL_Q.smoother = this.contactNormals
         CYBER_VOL_Q.wheelIndex = i
@@ -1176,7 +1177,6 @@ export class Cyber extends Vehicle {
     this.shoulderEase = tilted && asking && !inLiquidNow ? Math.min(1, this.shoulderEase + dt / SHOULDER_EASE) : 0
     this.omniTireContacts = 0
     this.omniTireDepth = 0
-    this.omniContactHold = 0
     let shoulderBit = false
     if (!build.isTracks) {
       for (let i = 0; i < n; i++) {
@@ -1210,7 +1210,7 @@ export class Cyber extends Vehicle {
       CYBER_OMNI_CTX.brakes = brakes
       CYBER_OMNI_CTX.botDriven = this.botDriven
       CYBER_OMNI_CTX.inLiquid = inLiquidNow
-      CYBER_OMNI_CTX.groundMin = DEFAULT_GROUND_MIN
+      CYBER_OMNI_CTX.groundMin = suspGroundMin
       CYBER_OMNI_CTX.chassisSafeX = 0.55
       CYBER_OMNI_CTX.chassisSafeY = 0.10
       CYBER_OMNI_CTX.raySlot = CLIMB_SLOT
@@ -1225,6 +1225,8 @@ export class Cyber extends Vehicle {
         tx += omni.tx; ty += omni.ty; tz += omni.tz
         shoulderBit = !inLiquidNow && tilted && asking && omni.drivenBite > 0
       }
+    } else {
+      this.omniContactHold = 0
     }
     const downSide = r10 > 0 ? 1 : -1
     const intoRoll = this.steerInput * downSide

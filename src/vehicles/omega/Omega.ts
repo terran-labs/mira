@@ -44,7 +44,7 @@ import { GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups } from '../../c
 import { RayCaster, ShapeCaster } from '../rayCast'
 import { WheelRenderSupport } from '../skins/wheelRenderSupport'
 import { ContactNormalSmoother, castWheelVolume, createWheelVolumeHit, type WheelVolumeQuery } from '../chassis/WheelContact'
-import { createOmniTireResult, createOmniTireWheels, solveOmniTireContacts, type OmniTireContext, type OmniTireWheel } from '../chassis/OmniTireContact'
+import { createOmniTireResult, createOmniTireWheels, omniSuspensionGroundMin, solveOmniTireContacts, type OmniTireContext, type OmniTireWheel } from '../chassis/OmniTireContact'
 import type { Terrain } from '../../world/Terrain'
 import {
   omegaCrabAngle, omegaCreepSpeed, omegaCreepSteerScale, omegaDriftStability, omegaFrontBrakeBias, omegaGrip, omegaHandbrakeEase, omegaHandbrakeGrip,
@@ -856,6 +856,7 @@ export class Omega extends Vehicle {
     let appliedDrive = 0
     DOWN.set(-r01, -r11, -r21)
 
+    const suspGroundMin = pods ? GROUND_MIN : omniSuspensionGroundMin(GROUND_MIN)
     let grounded = 0, frontGrounded = 0, rearGrounded = 0, fx = 0, fy = 0, fz = 0, tx = 0, ty = 0, tz = 0, pushed = 0, bump = 0
     for (let i = 0; i < n; i++) {
       const wheel = this.wheels[i], eff = this.wheelEffects[i]
@@ -911,7 +912,7 @@ export class Omega extends Vehicle {
         OMEGA_VOL_Q.probe = this.botDriven ? this.botProbe : probe
         OMEGA_VOL_Q.widthScale = build.width
         OMEGA_VOL_Q.filterGroups = RAY_GROUPS
-        OMEGA_VOL_Q.groundMin = GROUND_MIN
+        OMEGA_VOL_Q.groundMin = suspGroundMin
         OMEGA_VOL_Q.botDriven = this.botDriven
         OMEGA_VOL_Q.smoother = this.contactNormals
         OMEGA_VOL_Q.wheelIndex = i
@@ -1111,7 +1112,6 @@ export class Omega extends Vehicle {
     this.shoulderEase = tilted && asking && !inLiquid ? Math.min(1, this.shoulderEase + dt / SHOULDER_EASE) : 0
     this.omniTireContacts = 0
     this.omniTireDepth = 0
-    this.omniContactHold = 0
     if (!pods) {
       const hw = OMEGA.wheelWidth * build.width * (1 + (omegaTireScale.value - 1) * 0.5) * 0.5
       for (let i = 0; i < n; i++) {
@@ -1145,7 +1145,7 @@ export class Omega extends Vehicle {
       OMEGA_OMNI_CTX.brakes = brakes
       OMEGA_OMNI_CTX.botDriven = this.botDriven
       OMEGA_OMNI_CTX.inLiquid = inLiquid
-      OMEGA_OMNI_CTX.groundMin = GROUND_MIN
+      OMEGA_OMNI_CTX.groundMin = suspGroundMin
       OMEGA_OMNI_CTX.chassisSafeX = 0.55
       OMEGA_OMNI_CTX.chassisSafeY = 0.15
       OMEGA_OMNI_CTX.raySlot = CLIMB_SLOT
@@ -1160,6 +1160,8 @@ export class Omega extends Vehicle {
         tx += omni.tx; ty += omni.ty; tz += omni.tz
         if (!inLiquid && tilted && asking) this.shoulderBite = omni.drivenBite
       }
+    } else {
+      this.omniContactHold = 0
     }
     // The roll assist over it (chassis rollAssist; the owner's choice, 9 December 2026): steering into the side the
     // truck lies on and revving while a shoulder bites builds a charge, and the charge rocks the body toward upright

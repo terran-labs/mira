@@ -47,7 +47,7 @@ import { finStability, type FinOut, type FinState, type FinTune } from './chassi
 import { DEFAULT_WHEEL_STEER_SMOOTH, smoothWheelSteer } from './chassis/SteeringRig'
 import { DriftTrialState, driftForceProbe } from './chassis/DriftTrial'
 import { ContactNormalSmoother, castWheelGround, castWheelVolume, createWheelVolumeHit, type WheelVolumeQuery } from './chassis/WheelContact'
-import { createOmniTireResult, createOmniTireWheels, solveOmniTireContacts, type OmniTireContext, type OmniTireWheel } from './chassis/OmniTireContact'
+import { createOmniTireResult, createOmniTireWheels, omniSuspensionGroundMin, solveOmniTireContacts, type OmniTireContext, type OmniTireWheel } from './chassis/OmniTireContact'
 import { progressiveSuspensionLoad, tyreProbe, type BajaShockOptions } from './chassis/WheelSuspension'
 
 // ---- prefab (terra.buggy.prefab) and VhiclBuggy.cs constants ----------------------------
@@ -1613,7 +1613,7 @@ export class MiraBuggy extends Vehicle {
         BUGGY_VOL_Q.probe = this.botDriven ? BUGGY_BOT_PROBE : BUGGY_PROBE
         BUGGY_VOL_Q.widthScale = widthScale
         BUGGY_VOL_Q.filterGroups = buggyGroups
-        BUGGY_VOL_Q.groundMin = 0.2
+        BUGGY_VOL_Q.groundMin = omniSuspensionGroundMin(0.2)
         BUGGY_VOL_Q.botDriven = this.botDriven
         BUGGY_VOL_Q.smoother = this.contactNormals
         BUGGY_VOL_Q.wheelIndex = i
@@ -1767,7 +1767,7 @@ export class MiraBuggy extends Vehicle {
       BUGGY_OMNI_CTX.brakes = this.brakes
       BUGGY_OMNI_CTX.botDriven = this.botDriven
       BUGGY_OMNI_CTX.inLiquid = onLiquidSurface
-      BUGGY_OMNI_CTX.groundMin = 0.2
+      BUGGY_OMNI_CTX.groundMin = omniSuspensionGroundMin(0.2)
       BUGGY_OMNI_CTX.chassisSafeX = Math.min(0.55, this.chassis.skid.half.x * 0.45)
       BUGGY_OMNI_CTX.chassisSafeY = this.chassis.skid.center.y + 0.15
       BUGGY_OMNI_CTX.raySlot = 7
@@ -1781,6 +1781,8 @@ export class MiraBuggy extends Vehicle {
         ub.addForce(this.v2.set(omni.fx, omni.fy, omni.fz))
         ub.addTorque(this.v3.set(omni.tx, omni.ty, omni.tz))
       }
+    } else {
+      this.omniContactHold = 0
     }
 
     if (nextGen && !this.shouldWingsBeOpen && !this.isInverted) this.aero(dt, mass, myVelocity, grounded, vl.x, yawRate, smoothed.x, pos, crabbing ? 0 : handbrakeEase)
