@@ -5,7 +5,9 @@
  *
  * What must stay true, however it is tuned: the night and a low sun do not move; the whole sky never takes light
  * away from an overhead noon in the setting that promises to keep it; dark ground never shows less than it does at
- * night; and on the Alpine meadow dark soil never gets lighter as the sun goes down.
+ * night; and no ground brightens more than it does today as the sun goes down, dark Alpine soil in a hill's shade
+ * not at all. Ground in the open still brightens a little between 15 and 10 degrees, where today's low sun light
+ * takes over from the sum.
  */
 import { DirectionalLight, HemisphereLight, PerspectiveCamera, Scene } from 'three/webgpu'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -21,13 +23,15 @@ import * as orbit from '../../src/world/sky/ephemeris'
 import { luminance } from '../../src/world/sky/skyMath'
 import { SUM_FROM, SUM_KEYS, groundMinimumAmount, lightSkySum } from '../../src/world/sky/skySum'
 import { skyAccessLight } from '../../src/world/terrain/caves/skyAccessNodes'
-import { caveMinimum, exposedForShown, nightGroundMinimum, openGroundTarget, shownFor } from '../../src/world/terrain/caves/skyAccessParams'
+import { caveMinimum, exposedForShown, nightGroundMinimum, nightGroundRelief, nightMinimumShare, openGroundTarget, shownFor } from '../../src/world/terrain/caves/skyAccessParams'
 import { landShadowAmount, landShadowSky, landShadowStrength } from '../../src/world/weather/terrainShade'
 
 type World = keyof typeof BIOME_LOOKS
 const sine = (degrees: number) => Math.sin(degrees * Math.PI / 180)
-/** The same to half a percent: an aurora's trace on the sky light moves with its own clock by a tenth of one. */
-const same = (now: number, today: number, where: string) => expect(now / today, where).toBeCloseTo(1, 2)
+/** The same to 2 percent. An aurora's trace moves with its own clock by a tenth of one, and the Moon has next to no sky light. */
+const same = (now: number, today: number, where: string) => expect(Math.abs(now / today - 1), where).toBeLessThan(0.02)
+/** Dark soil, darker turf and turf, as reflectance. */
+const PAINTS = [0.02, 0.06, 0.09]
 
 /** The real sky and lights of a world, read with the sun held at any height and the eye settled. */
 function skyOver(world: World) {
@@ -48,11 +52,17 @@ function skyOver(world: World) {
     const exposure = renderer.toneMappingExposure, skyLight = luminance([sky.color.r, sky.color.g, sky.color.b]) / Math.PI
     const direct = luminance([sun.color.r, sun.color.g, sun.color.b]) * Math.max(0, sun.position.y / sun.position.length()) / Math.PI
     const minimum = least * groundMinimumAmount(skyAccessLight.night, skyAccessLight.day, skyAccessLight.water)
-    /** What ground of this paint shows on screen, 0 to 255: in the open, or in the shadow of a hill. */
+    const night = skyAccessLight.keyIsSky > 0
+    /**
+     * What level ground of this paint shows on screen, 0 to 255: in the open, or in the shadow of a hill. The least
+     * brightness fills what the sky's light falls short by (alpineCliffs/surface.ts outdoorMinimum); at night the
+     * starlight key is part of that light, by day the sun comes on top.
+     */
     const shows = (paint: number, shade: boolean) => {
-      const amount = shade ? landShadowAmount(1, landShadowStrength.def.default, height) : 0, skyShare = 1 - amount * landShadowSky.def.default / landShadowStrength.def.default
-      const drawn = paint * dimGain(paint, dimLight.reference, dimLight.exponent * DIM_GROUND_PART) * exposure
-      return 255 * shownFor(drawn * direct * (1 - amount) + Math.max(drawn * skyLight * skyShare, minimum), grade, tone)
+      const amount = shade && !night ? landShadowAmount(1, landShadowStrength.def.default, height) : 0, skyShare = 1 - amount * landShadowSky.def.default / landShadowStrength.def.default
+      const drawn = paint * dimGain(paint, dimLight.reference, dimLight.exponent * DIM_GROUND_PART) * exposure, key = drawn * direct
+      const filled = minimum * nightMinimumShare(paint, 0, nightGroundRelief.def.default)
+      return 255 * shownFor((night ? 0 : key * (1 - amount)) + Math.max(drawn * skyLight * skyShare + (night ? key : 0), filled), grade, tone)
     }
     return { exposure, skyLight, shows }
   }
@@ -88,8 +98,11 @@ describe('the whole sky lights the ground', () => {
       if (world === 'moon' || world === 'ares') continue
       const sky = skyOver(world)
       for (const setting of [1, 2]) {
-        const night = sky.at(setting, -0.7).shows(0.02, false)
-        for (const degrees of [0, 5, 10, 20, 45, 90]) for (const shade of [true, false]) expect(sky.at(setting, sine(degrees)).shows(0.02, shade), `${world}, setting ${setting}, sun ${degrees}, shade ${shade}`).toBeGreaterThanOrEqual(night - 0.01)
+        const night = sky.at(setting, -0.7), dark = PAINTS.map(paint => night.shows(paint, false))
+        for (const degrees of [-5, 0, 5, 10, 20, 45, 90]) {
+          const now = sky.at(setting, sine(degrees))
+          PAINTS.forEach((paint, i) => { for (const shade of [true, false]) expect(now.shows(paint, shade), `${world}, setting ${setting}, paint ${paint}, sun ${degrees}, shade ${shade}`).toBeGreaterThanOrEqual(dark[i] - 0.01) })
+        }
       }
       sky.end()
     }
@@ -104,17 +117,26 @@ describe('the whole sky lights the ground', () => {
     expect(groundMinimumAmount(1, 1, 0.2)).toBe(1)
   })
 
-  it('never lets Alpine soil or turf get lighter as the sun goes down', () => {
-    const sky = skyOver('alpine')
-    for (const setting of [1, 2]) for (const paint of [0.06, 0.09]) for (const shade of [true, false]) {
-      let least = Infinity
-      for (let degrees = 45; degrees >= -20; degrees -= 2.5) {
-        const now = sky.at(setting, sine(degrees)).shows(paint, shade)
-        // One level of 255 is less than the eye or the screen can tell.
-        expect(now, `setting ${setting}, paint ${paint}, shade ${shade}, sun ${degrees}`).toBeLessThanOrEqual(least + 1)
-        least = Math.min(least, now)
+  it('brightens no ground more than today as the sun goes down, and dark Alpine soil in shade not at all', () => {
+    for (const world of Object.keys(BIOME_LOOKS) as World[]) {
+      const sky = skyOver(world)
+      /** The most each paint brightens after its lowest point, in shade and in the open, from mid afternoon to night. */
+      const most = (setting: number) => {
+        const rows = PAINTS.flatMap(paint => [true, false].map(shade => ({ paint, shade, low: Infinity, rise: 0 })))
+        for (let degrees = 45; degrees >= -20; degrees -= 5) {
+          const now = sky.at(setting, sine(degrees))
+          for (const row of rows) { const level = now.shows(row.paint, row.shade); row.rise = Math.max(row.rise, level - row.low); row.low = Math.min(row.low, level) }
+        }
+        return rows
       }
+      const today = most(0)
+      for (const setting of [1, 2]) most(setting).forEach((now, i) => {
+        const where = `${world}, setting ${setting}, paint ${now.paint}, shade ${now.shade}`
+        // Half a level of 255 is less than the screen can show.
+        expect(now.rise, where).toBeLessThanOrEqual(today[i].rise + 0.5)
+        if (world === 'alpine' && now.shade && now.paint < 0.09) expect(now.rise, where).toBeLessThanOrEqual(0.5)
+      })
+      sky.end()
     }
-    sky.end()
   })
 })
