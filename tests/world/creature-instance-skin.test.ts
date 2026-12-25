@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import * as T from 'three/webgpu'
 import { attribute } from 'three/tsl'
-import { InstanceSkin } from '../../src/world/creatures/instanceSkin'
+import { InstanceSkin, instanceSkinOf } from '../../src/world/creatures/instanceSkin'
 import { validateShaderMesh } from '../lib/shaderScope'
 
 function swimmer() {
@@ -27,13 +27,16 @@ it('keeps the swimmer’s own pose when distance sorting swaps two rows', () => 
   try {
     root.position.y = 50
     tip.rotation.z = Math.PI / 2
-    skin.write(0,'left')
+    const frame = new T.Matrix4().makeTranslation(5,0,0)
+    skin.write(0,'left',frame)
+    frame.identity()
     tip.rotation.z = -Math.PI / 2
     skin.write(1,'right')
     skin.upload()
     expect(point(0).distanceTo(new T.Vector3(1.25,.75,0))).toBeLessThan(1e-6)
     expect(point(1).distanceTo(new T.Vector3(1.25,-.75,0))).toBeLessThan(1e-6)
     expect(point(1,true)).toEqual(point(1))
+    expect(point(0).applyMatrix4(skin.frame(0,frame)).x).toBeCloseTo(6.25)
     tip.rotation.z = 0
     chest.position.y = 1
     skin.write(0,'right')
@@ -58,7 +61,10 @@ it('builds the weighted positions and normals on both graphics paths', () => {
     const posed = skin.nodes(attribute('poseRow','float'))
     material.positionNode = posed.position
     material.colorNode = posed.normal.toVarying()
-    expect(validateShaderMesh(new T.Mesh(g,material))).toEqual([])
+    const mesh = new T.Mesh(g,material)
+    skin.attach(mesh)
+    expect(instanceSkinOf(mesh)).toBe(skin)
+    expect(validateShaderMesh(mesh)).toEqual([])
   } finally {
     g.dispose()
     material.dispose()

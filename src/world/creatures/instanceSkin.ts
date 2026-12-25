@@ -10,8 +10,15 @@ import { restOf } from './worldFauna/skin'
 
 type Identity = number | string
 
+// Keep the live joints out of userData. A mesh can be cloned for the
+// focus pass without trying to serialise its scene and bone hierarchy.
+const skins = new WeakMap<T.Object3D,InstanceSkin>()
+export function instanceSkinOf(mesh: T.Object3D): InstanceSkin | undefined {
+  return skins.get(mesh)
+}
+
 export class InstanceSkin {
-  private readonly inverseBind: T.Matrix4[]
+  readonly inverseBind: readonly T.Matrix4[]
   private readonly inverseRoot = new T.Matrix4()
   private readonly matrix = new T.Matrix4()
   private readonly stride: number
@@ -20,11 +27,13 @@ export class InstanceSkin {
   private readonly history: Float32Array
   private readonly previous: T.DataTexture
   private readonly snapshot: Float32Array
+  private readonly frames: T.Matrix4[]
   private last = new Map<Identity,number>()
   private writing = new Map<Identity,number>()
 
-  constructor(private readonly root: T.Object3D, private readonly bones: readonly T.Object3D[], private readonly capacity: number) {
+  constructor(readonly root: T.Object3D, readonly bones: readonly T.Object3D[], private readonly capacity: number) {
     this.inverseBind = bones.map(bone => restOf(bone,root).invert())
+    this.frames = Array.from({ length:capacity },() => new T.Matrix4())
     // Three affine rows per joint. Integer texel fetches avoid filtering
     // across a joint boundary and work on both WebGPU and WebGL 2.
     const width = 3*bones.length
@@ -40,8 +49,20 @@ export class InstanceSkin {
     this.texture.needsUpdate = this.previous.needsUpdate = true
   }
 
-  write(row: number, id: Identity = row): void {
+  /** Let the laboratory show the rig behind this batch. */
+  attach(mesh: T.Mesh): void {
+    skins.set(mesh,this)
+  }
+
+  /** The same placement the batch applies after skinning, for the joint overlay. */
+  frame(row: number, out: T.Matrix4): T.Matrix4 {
+    return out.copy(this.frames[row])
+  }
+
+  write(row: number, id: Identity = row, frame?: T.Matrix4): void {
     if (!Number.isInteger(row) || row<0 || row>=this.capacity) throw new RangeError('Swimmer outside its bone palette')
+    if (frame) this.frames[row].copy(frame)
+    else this.frames[row].identity()
     this.root.updateWorldMatrix(true,true)
     this.inverseRoot.copy(this.root.matrixWorld).invert()
     const start = row*this.stride, dst = this.data

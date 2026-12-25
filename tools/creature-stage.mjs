@@ -96,6 +96,8 @@ async function install(page) {
       camera.up.set(0, 1, 0)
       camera.lookAt(...look)
       camera.fov = v.fov
+      // A close study can put the face inside the chase camera’s near plane.
+      if (v.near !== undefined) camera.near = v.near
       camera.updateProjectionMatrix()
       camera.updateMatrixWorld()
     }
@@ -305,11 +307,11 @@ export async function stageFor(page, out) {
      * to arrive before the animal can be followed. `act` is what the family must say it is doing, before
      * and after the picture; scan with the family first. `clear` says its body must be out of the water.
      */
-    async take({ file, shows, subject, offset = [2, 1, 3], aim = 0, eye, look, also = [], fov = 42, hour = 12, day = hour >= 8 && hour <= 16,
+    async take({ file, shows, subject, offset = [2, 1, 3], aim = 0, eye, look, also = [], fov = 42, near, hour = 12, day = hour >= 8 && hour <= 16,
       clock, lead = 2.5, side, minPixels = 60, park = 45, from, act, clear, shoal, nudge = 0 }) {
       if (!subject && !(eye && look)) throw new Error(`${file}: give a subject, or an eye and a look point`)
       const names = [subject, ...also].filter(Boolean)
-      const view = { subject, follow: !eye, offset, aim, eye, look, fov, side, minPixels, day, act, clear, shoal }
+      const view = { subject, follow: !eye, offset, aim, eye, look, fov, near, side, minPixels, day, act, clear, shoal }
       const missing = await page.evaluate(names => names.filter(n => !window.__stage.find(n)), names)
       let seen = missing.map(name => ({ name, why: ['not in this world'] })), trace = null, light = null
       if (!missing.length) {
