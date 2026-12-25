@@ -57,6 +57,9 @@ export function wordSchedule(word: readonly number[], index: number, phase: numb
   else for (const semitone of word) out.notes.push({ hz: pitchOf(semitone), gain: 1 })
 }
 
+/** The land the plates stand on. Behind a crossing's picture (#993) `unseen` keeps solids asleep until they are seen. */
+type ChimeGround = Pick<Terrain, 'onRegenerate'> & { readonly data?: TerrainData; readonly unseen?: { during(make: () => void): void } | null }
+
 interface Standing { plate: AshPlate; x: number; y: number; z: number; site: number; index: number; near: boolean; distance: number; said: number; colliders: RAPIER.Collider[] }
 
 export class ChimePlates implements System {
@@ -72,7 +75,7 @@ export class ChimePlates implements System {
   private readonly unsubscribeTerrain: (() => void) | undefined
   private readonly unsubscribeParam: () => void
 
-  constructor(private readonly game: Game, private readonly terrain: Pick<Terrain, 'onRegenerate'> & { readonly data?: TerrainData }, private readonly hooks: ChimePlatesHooks = {}) {
+  constructor(private readonly game: Game, private readonly terrain: ChimeGround, private readonly hooks: ChimePlatesHooks = {}) {
     this.root.name = 'chime-plates'
     freezeMatrix(this.root)
     game.scene.add(this.root)
@@ -87,6 +90,13 @@ export class ChimePlates implements System {
   get sites(): readonly { x: number; y: number; z: number; site: number; index: number }[] { return this.standing }
 
   rebuild(): void {
+    const { unseen } = this.terrain
+    // The picture over a crossing does not have the plates: a driver would hit glass that is not there.
+    if (unseen) unseen.during(() => this.build())
+    else this.build()
+  }
+
+  private build(): void {
     this.clear()
     if (!chimePlates.value) return
     const data = this.terrain.data
