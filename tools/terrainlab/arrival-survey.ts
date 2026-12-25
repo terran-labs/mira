@@ -10,12 +10,12 @@
  *
  * LANDMARK, a count only and no rule (the coordinator, 24 December 2026, after Mars seed 4 arrived
  * facing bare dunes): is anything worth looking at in view on the arrival bearing?
- *   A landmark is one of: the central mountain (any sampled ground within 200 m of the layout's
- *   mountain centre that stands in the top third between the pad and its summit), the monument, an architecture, an arch, a space base, each at its top, and
+ *   A landmark is one of: the monument, an architecture, an arch, a space base, each at its top, and
  *   the primary inland lake at nine places on its surface (seen when any one is).
  *   In view means both: it lies within LANDMARK_FIELD degrees of the arrival bearing, and a
- *   straight line from the eye (arrival.eyeHeight over the pad) to that point clears the ground
- *   all the way, with the planet's bend applied to both. Trees, rocks and haze are not read, and
+ *   straight line from the eye to that point clears the ground all the way, in the space the
+ *   game draws: every place is moved by world/curve.ts `curveOffsetAt`, the same round-planet
+ *   mapping the terrain's vertices get, at the world's own `world.curve`. Trees, rocks and haze are not read, and
  *   nothing asks how large it looks: the line prints its distance and how high it stands so a
  *   speck 1.5 km off can be argued with.
  *   It is counted from two eyes, side by side:
@@ -30,12 +30,20 @@
  *   the arrival the owner described) is behind the pad's own lip from either eye. The frames are
  *   the judge of what an arrival looks like; this count only says where to look.
  *
+ *   The central mountain is NOT counted, on purpose. Three definitions were tried on 24 December
+ *   2026 (its highest point; any of its top third; any of its body over a third of the way up) and
+ *   each called a mountain that fills the view "hidden" on some planet. On a round planet about
+ *   770 m in radius, a mountain 600 m off always shows its near flank and hides the rest behind
+ *   it, so "is the mountain in view" is a question for a frame, not for a line of sight.
+ *
  * Each planet's lobby seed is always included, and Alpine 894493 (the coordinator's lead for
  * the arrival the owner described). ONLY=alpine surveys one planet and only the seeds given.
  */
 import { params } from '../../shared/params'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { wrapDelta } from '../../shared/wrap'
+import { Vector3 } from 'three/webgpu'
+import { curveOffsetAt, curveRadius } from '../../src/world/curve'
 import { PLANETS, applyPlanet } from '../../src/world/planets'
 import { arrivalEyeHeight, readArrivalView } from '../../src/world/terrain/arrivalView'
 import { ARCHETYPE_MAX_HEIGHT } from '../../src/world/terrain/monumentLayout'
@@ -55,18 +63,6 @@ const CAMERA_BACK = 9.25, CAMERA_UP = 2
 /** The landmarks of a world: a name and the point the eye would look at. */
 function landmarksOf(sampler: HeightSampler): { name: string; x: number; y: number; z: number }[] {
   const data = sampler.data, out: { name: string; x: number; y: number; z: number }[] = []
-  const v = data.layout.volcano
-  // The mountain is seen when any of its upper ground is: every sampled place within 200 m of its centre that stands
-  // in the top third between the pad and the summit. Its highest point alone is often on the far rim of a crater,
-  // hidden by the near rim while the mountain fills the view.
-  const pad = data.layout.spawns[0], base = sampler.heightAt(pad.x, pad.z)
-  const body: { x: number; z: number; y: number }[] = [{ x: v.x, z: v.z, y: sampler.heightAt(v.x, v.z) }]
-  for (let r = 25; r <= 200; r += 25) for (let k = 0; k < 16; k++) {
-    const x = v.x + r * Math.cos(k * Math.PI / 8), z = v.z + r * Math.sin(k * Math.PI / 8)
-    body.push({ x, z, y: sampler.heightAt(x, z) })
-  }
-  const summit = Math.max(...body.map(p => p.y))
-  for (const p of body) if (p.y >= base + (summit - base) * 2 / 3) out.push({ name: 'mountain', ...p })
   const m = data.monument
   if (m) out.push({ name: 'monument', x: m.x, z: m.z, y: m.y + (ARCHETYPE_MAX_HEIGHT[m.kind] ?? 45) * m.scale })
   for (const a of data.architectures ?? []) out.push({ name: 'architecture', x: a.x, z: a.z, y: a.y + 22 })
@@ -83,21 +79,29 @@ function landmarksOf(sampler: HeightSampler): { name: string; x: number; y: numb
 /** What is in view on a bearing from the pad: the nearest landmark seen, or the nearest one at all and why not. */
 function landmarkInView(sampler: HeightSampler, padX: number, padZ: number, heading: number, up: number, back: number): { seen: boolean; text: string } {
   const size = sampler.data.size, curve = Number(params.get('world.curve')?.value ?? 0)
-  const bend = curve > 0 && size > 0 ? curve * Math.sqrt(Math.PI) / size : 0
   const x = padX + Math.sin(heading) * back, z = padZ + Math.cos(heading) * back
   const eye = sampler.heightAt(padX, padZ) + up
+  // The game's own bend, seen from this eye's ground point: world/curve.ts curveOffsetAt, the CPU twin of what the
+  // terrain's vertices get. A place is where the game draws it, and the test is a straight line in that drawn space.
+  const radius = curveRadius(size, curve), bendState = new Vector3(x, z, Number.isFinite(radius) ? 1 / radius : 0), o = { x: 0, y: 0, z: 0 }
+  /** How high above the eye's level a place is drawn, as an angle in radians, from where the game draws it. */
+  const drawnAngle = (px: number, py: number, pz: number): number => {
+    curveOffsetAt(bendState, px, py, pz, o)
+    return Math.atan2(py + o.y - eye, Math.hypot(px + o.x - x, pz + o.z - z))
+  }
   let seen: { name: string; d: number; up: number } | null = null, missed: { name: string; d: number; why: string } | null = null
   for (const mark of landmarksOf(sampler)) {
     const ox = wrapDelta(x, mark.x, size), oz = wrapDelta(z, mark.z, size), d = Math.hypot(ox, oz)
     if (d < 1) continue
     const off = Math.abs(Math.atan2(Math.sin(Math.atan2(-ox, -oz) - heading), Math.cos(Math.atan2(-ox, -oz) - heading))) * 180 / Math.PI
-    const target = mark.y - d * d * bend
+    // Seen when no ground nearer along the way is drawn higher in the view than it is (a tenth of a degree of grace).
+    const sight = drawnAngle(x + ox, mark.y, z + oz)
     let clear = true
     for (let t = 6; t < d - 4 && clear; t += Math.max(3, t * 0.03)) {
-      const ground = sampler.heightAt(x + ox * t / d, z + oz * t / d) - t * t * bend
-      clear = ground <= eye + (target - eye) * t / d + 0.5
+      const gx = x + ox * t / d, gz = z + oz * t / d
+      clear = drawnAngle(gx, sampler.heightAt(gx, gz), gz) <= sight + 0.1 * Math.PI / 180
     }
-    const up = Math.atan2(target - eye, d) * 180 / Math.PI
+    const up = sight * 180 / Math.PI
     if (off <= LANDMARK_FIELD && clear) { if (!seen || d < seen.d) seen = { name: mark.name, d, up } }
     else if (!missed || d < missed.d) missed = { name: mark.name, d, why: off > LANDMARK_FIELD ? `${off.toFixed(0)} deg aside` : 'behind ground' }
   }
@@ -107,7 +111,7 @@ function landmarkInView(sampler: HeightSampler, padX: number, padZ: number, head
 }
 
 const only = process.env.ONLY
-console.log(`LANDMARK COUNT: the frames are the judge; this only says where to look. Driver's eye ${arrivalEyeHeight.value} m over the pad. Camera's eye ${CAMERA_UP} m up and ${CAMERA_BACK} m behind the pad (from the camera's default settings and a traced ride height, not measured here). In view: within ${LANDMARK_FIELD} degrees of the bearing with a line that clears the ground.`)
+console.log(`LANDMARK COUNT: the frames are the judge; this only says where to look. Landmarks counted: monument, architecture, arch, space base, primary lake. The central mountain is not counted (no line-of-sight test of it held up). Driver's eye ${arrivalEyeHeight.value} m over the pad. Camera's eye ${CAMERA_UP} m up and ${CAMERA_BACK} m behind the pad (from the camera's default settings and a traced ride height, not measured here). In view: within ${LANDMARK_FIELD} degrees of the bearing with a line that clears the ground as the game draws it (world/curve.ts curveOffsetAt). Compared with a frame: not yet, at any range.`)
 for (const planet of PLANETS) {
   if (only && planet.id !== only) continue
   const seeds = [...new Set(only ? asked : [canonicalSeed(planet.id), ...(planet.id === 'alpine' ? [894493] : []), ...asked])].filter(s => Number.isFinite(s) && s > 0)
