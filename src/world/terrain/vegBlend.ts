@@ -944,8 +944,8 @@ const footGlow: N = property('float', 'FootGlow')
  * more it faces up (dimLightNodes.ts). So a foot painted and turned like the ground was a black hem on it. It is
  * filled up to the ground's own minimum, once its lights are in; by day that is nothing. What it has already is
  * counted as the ground counts it, from the night's light and not from the finished pixel: the sky's reflection comes
- * on top of the ground's minimum, so it has to here. A `BarkMaterial` fills all its bark (barkGround.ts), and loses
- * its ribs at the foot, which would hold the fill down.
+ * on top of the ground's minimum, so it has to here. Bark that fills itself (`fillBarkToGround`) counts the finished
+ * pixel and its ribs, and so leaves the foot to this.
  */
 export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: FootOptions): void {
   const from = footGround
@@ -986,6 +986,8 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
   // The light's share: from the climb alone, as three may ask for the normal before the bark's colour is there to read.
   // A new node each time: three works a shared one out once, inside the first branch that asks.
   const turned = (): N => smoothstep(FOOT_FULL, 1, up)
+  // Bark with a night fill of its own leaves the foot to the one below (`fillBarkToGround`).
+  m.footOwn = turned
   m.setupNormal = function rootedNormal(this: N, builder: unknown) {
     const bark = vec3(Object.getPrototypeOf(this).setupNormal.call(this, builder))
     return Fn(() => {
@@ -1011,12 +1013,10 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
       // top of the climb and stops there: a sock.
       const blend = mix(seen.xyz.div(seen.w).mul(shade).sqrt(), diffuseColor.rgb.max(0).sqrt(), own).toVar('footBlend')
       diffuseColor.assign(vec4(blend.mul(blend), diffuseColor.a))
-      // The night's least light on bark keeps its ribs (barkGround.ts). The ground at its foot has none.
-      if (m.footForm) m.footForm.assign(mix(float(1), m.footForm, own))
     })
   }
   // Round the finished light and not in the lighting model, which the shadows compare with three's own (terminatorNodes.ts).
-  if (!m.footUp) m.setupLighting = function rootedLighting(this: N, builder: unknown) {
+  m.setupLighting = function rootedLighting(this: N, builder: unknown) {
     const lit = vec3(Object.getPrototypeOf(this).setupLighting.call(this, builder))
     return Fn(() => {
       const out = lit.toVar('footLit')
