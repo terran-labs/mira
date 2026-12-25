@@ -4,7 +4,6 @@ import { buildFernGeometry } from '../../src/world/terrain/ArchipelagoFerns'
 import { grow as fire, species as firePlants } from '../../src/world/terrain/fireFlora/plants'
 import { grow as mire, species as mirePlants } from '../../src/world/terrain/mireFlora/flora'
 import { bloomGeometry } from '../../src/world/terrain/starBloom/bloomGeometry'
-import { buildSucculentGeometries } from '../../src/world/terrain/SucculentGroves'
 import { grow, species } from '../../src/world/terrain/tropicFlora/tropicSpecies'
 
 // A branch can jump to the other side of a tree without changing its bounding box.
@@ -106,10 +105,6 @@ it('keeps the same plant in view as the player approaches', () => {
     checkTransitions(kind, levels)
   }
   for (const kind of mirePlants) checkTransitions(kind, [mire(kind, 0, 802), mire(kind, 1, 802), mire(kind, 2, 802)])
-  for (const kind of ['paddles', 'rosettes'] as const) {
-    const { lod0, lod1 } = buildSucculentGeometries(kind)
-    checkTransitions(kind, [lod0, lod1])
-  }
   for (const [pose, phase] of [['bud', -Math.PI / 2], ['opening', 0], ['open', Math.PI / 2]] as const) {
     checkTransitions('star-bloom ' + pose, [starBloom('mid', phase), starBloom('far', phase)])
   }

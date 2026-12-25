@@ -6,7 +6,7 @@
  * every run. Needs `npx vite build` in that checkout first.
  *
  *   node tools/lod-drive-clips.mjs --dir <built checkout> --out <folder> --tag before
- *     [--shots grove,palm] [--world tropic|desert|fire|mire|ferns|lava|talus] [--sizes desktop,phone] [--palm-sizes palm,phone] [--levels 3] [--stills] [--line <file>]
+ *     [--shots grove,palm] [--world tropic|desert|fire|mire|bloom|ferns|lava|talus] [--sizes desktop,phone] [--palm-sizes palm,phone] [--levels 3] [--stills] [--line <file>]
  *     [--speed 9] [--seconds 12] [--query webgl=1] [--params '{"lod.fadeSeconds":0}'] [--port 5915] [--minutes 40]
  *
  * Arriquis Tropic, seed 751482, from the owner's report of 24 December 2026.
@@ -56,6 +56,7 @@ const WORLDS = {
   ferns: { planet: 'archipelago', seed: '8526', kind: 'fern', from: 125, to: 25, look: 1.5, room: -99 },
   lava: { planet: 'volcanic', seed: '1', kind: 'stone', from: 60, to: 8, look: 0, room: -99 },
   talus: { planet: 'alpine', seed: '1', kind: 'stone', from: 150, to: 14, look: 0.5, room: -99 },
+  bloom: { planet: 'swamp', seed: '1', kind: 'bloom', from: 110, to: 14, look: 2, room: -3 },
 }
 const WORLD = opt('world', 'tropic'), PLACE = WORLDS[WORLD]
 if (!PLACE) throw new Error(`--world is one of ${Object.keys(WORLDS).join(', ')}`)
@@ -179,16 +180,18 @@ function plantsOf(world) {
   }
   if (world === 'fire') return { sites: t.fireFlora.sites, field: t.fireFlora.field, stats: t.fireFlora.stats, mobile: lean(t.fireFlora.surface.material) }
   if (world === 'mire') { const { sites, field, skin } = t.mireFlora.grove; return { sites, field, stats: {}, mobile: lean(skin.material) } }
+  // A star-bloom stands about four metres tall, so the tall plants of the Mire can hide it.
+  if (world === 'bloom') return { sites: (t.starBlooms?.sites ?? []).map((p) => ({ x: p.x, y: p.y, z: p.z, kind: 'bloom', scale: p.scale })), blocks: (t.mireFlora.grove?.sites ?? []).filter((p) => ['spire', 'crown', 'lantern'].includes(p.kind)), stats: {}, mobile: t.tropicFlora.mobile === true }
   return { sites: t.tropicFlora.getLayout().canopy, field: t.tropicFlora.fields?.[0], stats: t.tropicFlora.getStats(), mobile: t.tropicFlora.mobile === true }
 }
 
 /** In the page: the plant of its kind that stands most alone, seen from the side with the clearest view of it. */
 function lonePalm({ near, from, kind, roomNeeded, world }) {
-  const s = window.mira, t = s.terrain, canopy = window.__plantsOf(world).sites, H = (x, z) => t.heightAt(x, z)
+  const s = window.mira, t = s.terrain, { sites: canopy, blocks = [] } = window.__plantsOf(world), H = (x, z) => t.heightAt(x, z)
   let best = null
   canopy.forEach((site, index) => {
     if (site.kind !== kind || site.scale < 0.9 || (near && Math.hypot(site.x - near.x, site.z - near.z) > 700)) return
-    const others = canopy.filter((o) => o !== site && Math.hypot(o.x - site.x, o.z - site.z) < from * site.scale + 40)
+    const others = [...canopy, ...blocks].filter((o) => o !== site && Math.hypot(o.x - site.x, o.z - site.z) < from * site.scale + 40)
     for (let k = 0; k < 24; k++) {
       const a = k * Math.PI / 12, fx = Math.sin(a), fz = Math.cos(a), far = from * site.scale + 30
       // Room beside the line of sight, wider at the plant, and no ground in the way or water under the camera.
