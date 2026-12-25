@@ -1,4 +1,5 @@
 import type * as THREE from 'three/webgpu'
+import type { RecipeId } from '../../../shared/recipes'
 
 export type Category = 'Structures' | 'Vegetation' | 'Vehicles' | 'NPCs' | 'FX'
 /** Where to look from: round and up, radians, and how wide the lens is, degrees. */
@@ -48,6 +49,8 @@ export interface Exhibit {
   category: Category
   build(look: number, ctx: {renderer: THREE.WebGPURenderer; camera: THREE.PerspectiveCamera}): Model | Promise<Model>
   parameters?: string[]
+  /** Used until the visitor picks a biome or follows a link that names one. */
+  defaultBiome?: RecipeId
   /** The same in every biome, so there is no lineup of it. */
   single?: boolean
 }

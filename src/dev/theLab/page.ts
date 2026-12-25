@@ -5,7 +5,7 @@ import { FORMER_ITEMS } from './routes'
 import { Stage } from './stage'
 import { waitForLabRelease } from './lifetime'
 import type { Category, Choice, Model } from './types'
-import { lookOn, looksOn } from './worlds'
+import { exhibitLook, looksOn } from './worlds'
 
 export function mountCollection(category: Category, signal: AbortSignal) {
   if (signal.aborted) return
@@ -21,14 +21,9 @@ export function mountCollection(category: Category, signal: AbortSignal) {
   const query = new URLSearchParams(location.search)
   const stage = new Stage(document.querySelector('#grid')!, signal)
   for (const [index, name] of BIOME_NAMES.entries()) biome.add(new Option(name, String(index)))
-  biome.value = String(
-    Math.max(
-      0,
-      RECIPE_IDS.findIndex((name) => name === query.get('biome')),
-    ),
-  )
+  // show() writes the current look into the URL even when nobody chose it.
+  let chosenBiome = RECIPE_IDS.find(id => id === query.get('biome'))
   const offered = looksOn(category)
-  biome.value = String(lookOn(category, Number(biome.value)))
   for (const option of [...biome.options]) if (!offered.includes(Number(option.value))) option.remove()
   // An animal is worth seeing up close, so that page opens on one and not on ten small ones.
   lineup.checked = query.has('lineup') ? query.get('lineup') !== '0' : !query.has('item') && category !== 'NPCs'
@@ -126,7 +121,8 @@ export function mountCollection(category: Category, signal: AbortSignal) {
       return
     }
     const exhibit = exhibits.find((e) => e.id === item.value)!
-    const look = Number(biome.value)
+    const look = exhibitLook(exhibit, chosenBiome)
+    biome.value = String(look)
     const version = ++request
     const url = new URL(location.href)
     if (category === 'NPCs') {
@@ -163,6 +159,7 @@ export function mountCollection(category: Category, signal: AbortSignal) {
   if (exhibits.some((e) => e.id === selected && e.category === category)) item.value = selected
   item.addEventListener('change', () => void show(), { signal })
   biome.addEventListener('change', () => {
+    chosenBiome = RECIPE_IDS[Number(biome.value)]
     lineup.checked = false
     void show()
   }, { signal })
