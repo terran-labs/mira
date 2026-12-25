@@ -7,7 +7,7 @@
  * By day, or with `bases.nightLights` at 0, a fragment pays one comparison.
  *
  * The beacon needs to know where each base's tallest point is: one per-object uniform read from
- * the base root's `userData` (`BEACON_KEY`).
+ * the base root's `userData` (`BEACON_KEY`), as the build-in sweep reads its own (baseArrival.ts).
  */
 import * as THREE from 'three/webgpu'
 import { Fn, If, cos, float, normalLocal, positionLocal, sin, smoothstep, uniform, vec2, vec3 } from 'three/tsl'

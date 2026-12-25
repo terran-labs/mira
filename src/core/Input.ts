@@ -35,7 +35,7 @@ export function emptyInput(): InputState {
   return { x: 0, y: 0, z: 0, w: 0, brakes: false, special: false, fire: false, zorb: false }
 }
 
-function isEditableTarget(target: EventTarget | null): boolean {
+export function isEditableTarget(target: EventTarget | null): boolean {
   if (!target) return false
   if (typeof HTMLInputElement !== 'undefined' && target instanceof HTMLInputElement) return true
   if (typeof HTMLTextAreaElement !== 'undefined' && target instanceof HTMLTextAreaElement) return true
@@ -368,8 +368,30 @@ export class Input {
    */
   held(code: string): boolean { return !this.suspended && !this.typing && this.keys.has(code) }
 
+  /**
+   * Brakes locked on, with nothing else reaching the vehicle from keys, pads or thumbs: while the build
+   * camera flies free of it (#542). It holds through typing and menus too, so a vehicle on a slope stays put.
+   */
+  private locked = false
+  get brakesLocked(): boolean { return this.locked }
+  set brakesLocked(on: boolean) {
+    if (on === this.locked) return
+    this.locked = on
+    this.cancelThrottle()
+    if (!on) this.state.brakes = false
+  }
+
   /** Call once per rendered frame, before the fixed steps. */
   poll(): InputState {
+    const s = this.gather()
+    if (this.locked) {
+      s.x = 0; s.y = 0; s.z = 0; s.w = 0; s.fire = false
+      if (!s.brakes) { s.brakes = true; this.cancelThrottle() }
+    }
+    return s
+  }
+
+  private gather(): InputState {
     const s = this.state
     if (this.typing) {
       if (this.keys.size) this.keys.clear()

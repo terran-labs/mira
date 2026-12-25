@@ -24,8 +24,11 @@ import { horizonState, markStaticCurveTree, overHorizon } from '../curve'
 import { freezeMatrix } from '../staticMatrix'
 import type { TerrainStaticObstacle } from '../Terrain'
 import type { TerrainData } from './generate'
+import { sameValue, type GroundTiles } from './groundTiles'
+import { asLaid, someOf } from './madeGround'
 import type { HeightSampler } from './sampler'
-import { composeBands } from './alpineCliffs/bands'
+import { snowKey } from './snowKey'
+import { MAX_PIECES, composeBands } from './alpineCliffs/bands'
 import { ShoreBoulders, type GraniteInstance } from './ShoreBoulders'
 import { graniteSurface, graniteCollider } from './graniteBoulders/collision'
 import { outsideCliffs, plantTalus } from './graniteBoulders/talus'
@@ -68,6 +71,8 @@ export interface OutcropMaterialBundle {
   /** Optional hook called on rebuild to refresh biome uniforms (e.g., snowLine, zoneTop). */
   syncTerrain?(data: TerrainData): void
   bakeContacts?(sampler: HeightSampler, items: TerrainOutcropping[], shell: THREE.BufferGeometry, variantShell?: THREE.BufferGeometry): void
+  /** The same after a brush stroke, a few a step: an item that has its ground already keeps it (#542). */
+  rebakeContacts?(sampler: HeightSampler, items: TerrainOutcropping[], shell: THREE.BufferGeometry, variantShell?: THREE.BufferGeometry): Generator<undefined>
   /** Optional hook for binding a biome KTX2 PBR texture array. */
   setPbrRockArray?(tex: THREE.Texture | null): void
 }
@@ -148,6 +153,17 @@ interface ArchetypeBatch {
 
 const usesButtresses = (recipe: OutcropRecipe) => recipe.id === 'alpine-granite'
 
+/** Which rock this is, from one layout of a world to the next. */
+const at = (it: { x: number; z: number }) => it.x + ',' + it.z
+/** All a rock's body is made from besides where it stands: ground that moved under a cliff which did not leaves the same body. */
+const bodyOf = (it: TerrainOutcropping | GraniteInstance) =>
+  [it.y, it.sx, it.sy, it.sz, it.yaw, it.pitch, it.roll, 'form' in it ? it.form : it.archetype, 'dipCorrection' in it ? it.dipCorrection : 0, 'variant' in it]
+/** Whether changed ground may lie under a cliff, or beside it where its foot is shaded. */
+const touched = (it: TerrainOutcropping, changed: GroundTiles) => changed.touches(it.x, it.z, Math.max(it.radius, it.sx, it.sz) * 1.5 + 8)
+/** Whether loose stones came out as they lie, on ground that did not move. */
+const stonesStand = (lie: readonly GraniteInstance[], next: readonly GraniteInstance[], changed: GroundTiles) =>
+  sameValue(lie, next, true) && !next.some(s => changed.touches(s.x, s.z, s.radius + 8))
+
 export class TerrainOutcroppings implements System {
   readonly group = new THREE.Group()
   private readonly recipeAssets = new Map<string, RecipeAssets>()
@@ -155,6 +171,9 @@ export class TerrainOutcroppings implements System {
   private batches: ArchetypeBatch[] = []
   private readonly candidates: MobilePick[] = []
   private talus?: ShoreBoulders
+  /** What stands, as laid out: compared before a reshape rebuilds any of it. */
+  private items: readonly TerrainOutcropping[] = []
+  private snow = ''
   /** The scree round meadow knobs (#1033): the talus stones in the knobs' weathered tone. */
   private knobScree?: ShoreBoulders
   /** That scree as drawn, collided and listed for bots. */
@@ -256,93 +275,87 @@ export class TerrainOutcroppings implements System {
     return assets
   }
 
-  rebuild(): void {
-    this.clear()
-    const data = this.sampler.data
-    this.size = data.size
-    const recipe = this.recipes.find(r => r.matches(data)) ?? null
-    this.activeRecipe = recipe
-    if (!recipe) return
+  /**
+   * The variant shell, built the first time a world was made with a piece that needs it. A road may since have
+   * taken the last one: its scree still lies there, and the walls are still told apart from it (#542).
+   */
+  private variantShells(recipe: OutcropRecipe, assets: RecipeAssets, items: readonly TerrainOutcropping[]): THREE.BufferGeometry[] | null {
+    if (!recipe.buildVariantGeometry || !asLaid(items).some(it => it.variant)) return null
+    const mobile = resolvedQualityProfile() === 'mobile'
+    return assets.variants ??= [0, 1, 2, 3].map(lod => recipe.buildVariantGeometry!(lod as OutcropArchetype, mobile))
+  }
 
-    const anchors = recipe.plant(data, this.sampler)
-    const procedural = usesButtresses(recipe)
+  rebuild(changed: GroundTiles | null = null): void {
+    for (const _ of this.rebuildSteps(changed)) { /* All of it now. */ }
+  }
+
+  /**
+   * The same, a piece at a time: laying the cliffs out is most of the work, and touches nothing that
+   * stands. `changed` is where a reshape moved the ground (null: another world). Cliffs and talus that
+   * come out as they are, on ground that did not move, keep their meshes and colliders (#542).
+   */
+  *rebuildSteps(changed: GroundTiles | null = null): Generator<undefined> {
+    const data = this.sampler.data
+    const recipe = this.recipes.find(r => r.matches(data)) ?? null
+    const procedural = !!recipe && usesButtresses(recipe)
+    const anchors = recipe ? recipe.plant(data, this.sampler) : []
+    yield
     const items = procedural ? composeBands(this.sampler, anchors) : anchors
+    yield
+    const assets = recipe && items.length ? this.ensureRecipeAssets(recipe) : null
+    const variants = procedural && assets ? this.variantShells(recipe, assets, items) : null
+    const knobs = variants ? someOf(items, it => !!it.variant) : [], walls = variants ? someOf(items, it => !it.variant) : items
+    const clearOfWalls = (stones: GraniteInstance[]) => outsideCliffs(stones, walls, assets!.geometries[0], data.size)
+    const clearOfKnobs = (stones: GraniteInstance[]) => variants ? outsideCliffs(stones, knobs, variants[0], data.size) : stones
+    // Planted, then cleared of stones buried in any cliff (#821); survivors keep their poses.
+    const debris = procedural && assets ? clearOfKnobs(clearOfWalls(plantTalus(data, this.sampler, walls))) : []
+    // A knob's own scree (#1033), kept out of the rock of every wall and knob.
+    const scree = variants ? clearOfKnobs(clearOfWalls(plantKnobAprons(data, this.sampler, knobs, knobScreeShare.value))) : []
+    const snow = snowKey(data)
+    const kept = changed && recipe === this.activeRecipe && data.size === this.size && snow === this.snow ? changed : null
+    if (kept && this.stands(items, debris, scree, kept)) {
+      assets?.matBundle.syncTerrain?.(data)
+      return
+    }
+    yield
+    if (kept && procedural && assets && this.batches[0]?.mesh.geometry === assets.geometries[0] && (!variants || this.batches[4]?.mesh.geometry === variants[0])) {
+      const old = new Map(this.items.map(it => [at(it), it]))
+      const sites = items.map(it => { const was = old.get(at(it)); return was && !touched(it, kept) && sameValue(was, it, true) ? was : it })
+      if (assets.matBundle.rebakeContacts) yield* assets.matBundle.rebakeContacts(this.sampler, sites, assets.geometries[0], variants?.[0])
+      assets.matBundle.syncTerrain?.(data)
+      this.adopt(sites, debris, scree, assets, variants, kept)
+      return
+    }
+    this.clear()
+    this.size = data.size
+    this.activeRecipe = recipe
+    this.items = items
+    this.snow = snow
+    if (!recipe) return
     this.lastActive = items.length > 0
     if (!items.length) return
 
     this.group.name = recipe.groupName
-    const assets = this.ensureRecipeAssets(recipe)
-    const { geometries, matBundle } = assets
-    // The variant shell, built the first time a world has a piece that needs it.
-    const hasVariants = procedural && !!recipe.buildVariantGeometry && items.some(it => it.variant)
-    if (hasVariants) {
-      const mobileShell = resolvedQualityProfile() === 'mobile'
-      assets.variants ??= [0, 1, 2, 3].map(lod => recipe.buildVariantGeometry!(lod as OutcropArchetype, mobileShell))
-    }
-    const variants = hasVariants ? assets.variants! : null
-    const shellOf = (it: TerrainOutcropping) => it.variant && variants ? variants[0] : geometries[0]
+    const { geometries, matBundle } = assets!
     matBundle.syncTerrain?.(data)
     matBundle.bakeContacts?.(this.sampler, items, geometries[0], variants?.[0])
     if (procedural) this.cliffView = new CliffView()
 
-    const buckets: [TerrainOutcropping[], TerrainOutcropping[], TerrainOutcropping[], TerrainOutcropping[]] = [[], [], [], []]
-    for (let i = 0; i < items.length; i++) {
-      const it = items[i]
-      buckets[it.archetype].push(it)
-      if (it.solid) {
-        this.addSolidCollider(it, procedural ? shellOf(it) : geometries[it.archetype])
-        const obsRadius = it.archetype <= 1
-          ? Math.max(2.5, Math.min(it.sx, it.sz) * 0.56)
-          : it.radius * 0.88 + 0.6
-        this.solidObstaclesList.push({ x: it.x, z: it.z, radius: obsRadius, topY: it.topY })
-      }
-    }
-
     if (procedural) {
-      // Planted, then cleared of stones buried in any cliff (#821); survivors keep their poses.
-      const knobs = variants ? items.filter(it => it.variant) : []
-      const walls = variants ? items.filter(it => !it.variant) : items
-      let debris = outsideCliffs(plantTalus(data, this.sampler, walls), walls, geometries[0], data.size)
-      if (variants) {
-        debris = outsideCliffs(debris, knobs, variants[0], data.size)
-        // A knob's own scree (#1033), kept out of the rock of every wall and knob. It has a drawer
-        // of its own because it takes the knobs' weathered tone, which the cliffs' talus does not.
-        const scree = outsideCliffs(outsideCliffs(plantKnobAprons(data, this.sampler, knobs, knobScreeShare.value),
-          walls, geometries[0], data.size), knobs, variants[0], data.size)
-        this.knobStones = scree
-        if (scree.length) {
-          this.knobScree ??= new ShoreBoulders(this.scene, true, { amount: () => meadowRockTone.value, tint: WEATHERED_TINT })
-          this.knobScree.group.name = 'granite-knob-scree'
-          this.knobScree.rebuild(scree, data.size, this.sampler)
-          for (const stone of scree) {
-            if (!stone.solid) continue
-            this.addSolidCollider(stone, this.knobScree.colliderShape(stone.form))
-            this.solidObstaclesList.push({ x: stone.x, z: stone.z, radius: stone.radius, topY: stone.y + stone.sy })
-          }
-        }
-      }
-      this.talusStones = debris
-      if (debris.length) {
-        this.talus ??= new ShoreBoulders(this.scene, true)
-        this.talus.group.name = 'granite-talus'
-        this.talus.rebuild(debris, data.size, this.sampler)
-        for (const stone of debris) {
-          if (!stone.solid) continue
-          this.addSolidCollider(stone, this.talus.colliderShape(stone.form))
-          this.solidObstaclesList.push({ x: stone.x, z: stone.z, radius: stone.radius, topY: stone.y + stone.sy })
-        }
-      }
+      this.setScree(scree)
+      this.setTalus(debris)
     }
+    this.setSolids(items, it => geometries[procedural ? 0 : it.archetype], variants)
 
     const mobile = resolvedQualityProfile() === 'mobile'
-    let totalTris = 0
     for (let arch = 0; arch < OUTCROP_ARCHETYPES; arch++) {
-      const list = buckets[arch]
+      const list = items.filter(it => it.archetype === arch)
       if (!list.length && !procedural) continue
       const geo = geometries[arch]
       // Alpine retains the source buckets for diagnostics, but any visible
-      // site may be compacted into any of the four distance batches.
-      const mesh = new THREE.InstancedMesh(geo, matBundle.material, procedural ? items.length : list.length)
+      // site may be compacted into any of the four distance batches. They hold
+      // as many as a world may have, so a brush stroke needs no new mesh (#542).
+      const mesh = new THREE.InstancedMesh(geo, matBundle.material, procedural ? MAX_PIECES : list.length)
       mesh.name = `${recipe.meshPrefix}-${arch}`
       // Uniform shadow flags across all archetypes: strictly 1 WebGPU pipeline on mobile.
       mesh.receiveShadow = true
@@ -359,18 +372,13 @@ export class TerrainOutcroppings implements System {
       freezeMatrix(mesh)
       this.group.add(mesh)
       const triPerInst = Math.round((geo.index ? geo.index.count : geo.getAttribute('position').count) / 3)
-      totalTris += (procedural ? geometries[0].index!.count / 3 : triPerInst) * list.length
-      const batch: ArchetypeBatch = { archetype: arch as OutcropArchetype, mesh, items: list, triPerInst, picks: [] }
-      this.batches.push(batch)
-      for (let index = 0; index < list.length; index++) {
-        batch.picks.push({ index, batch, distance: 0, selected: false })
-      }
+      this.batches.push({ archetype: arch as OutcropArchetype, mesh, items: [], triPerInst, picks: [] })
     }
     // Four more distance batches for the variant shell, after the walls' four (update() adds 4 to
     // the level). Same material, attributes and triangle count per level; drawn only while a
     // variant piece is in view at that level.
     for (let lod = 0; variants && lod < 4; lod++) {
-      const mesh = new THREE.InstancedMesh(variants[lod], matBundle.material, items.length)
+      const mesh = new THREE.InstancedMesh(variants[lod], matBundle.material, MAX_PIECES)
       mesh.name = `${recipe.meshPrefix}-variant-${lod}`
       mesh.receiveShadow = true
       mesh.castShadow = !mobile
@@ -380,23 +388,90 @@ export class TerrainOutcroppings implements System {
       this.group.add(mesh)
       this.batches.push({ archetype: lod as OutcropArchetype, mesh, items: [], triPerInst: this.batches[lod].triPerInst, picks: [] })
     }
-
-    const byArchetype: [number, number, number, number] = [
-      buckets[0].length, buckets[1].length, buckets[2].length, buckets[3].length,
-    ]
-    this.stats = {
-      total: items.length,
-      visible: items.length,
-      byArchetype,
-      visibleByArchetype: [...byArchetype] as [number, number, number, number],
-      solid: this.solidSpecs.length,
-      drawCalls: this.batches.length,
-      triangles: totalTris,
-      visibleTriangles: totalTris,
-    }
-    this.cullDirty = true
+    this.fillBatches(items, procedural)
     markStaticCurveTree(this.group)
     if (procedural) this.refreshVisibility()
+  }
+
+  private stands(items: readonly TerrainOutcropping[], debris: readonly GraniteInstance[], scree: readonly GraniteInstance[], changed: GroundTiles): boolean {
+    return sameValue(this.items, items, true) && !items.some(it => touched(it, changed))
+      && stonesStand(this.talusStones, debris, changed) && stonesStand(this.knobStones, scree, changed)
+  }
+
+  /**
+   * The cliffs of the same world after a brush stroke, in the meshes that stand: a mesh made while somebody
+   * plays costs the renderer a program for it (#542). `sites` that came out as they were are the old ones.
+   */
+  private adopt(sites: TerrainOutcropping[], debris: GraniteInstance[], scree: GraniteInstance[], assets: RecipeAssets, variants: THREE.BufferGeometry[] | null, changed: GroundTiles): void {
+    this.items = sites
+    this.lastActive = sites.length > 0
+    if (!stonesStand(this.knobStones, scree, changed)) this.setScree(scree)
+    if (!stonesStand(this.talusStones, debris, changed)) this.setTalus(debris)
+    this.setSolids(sites, () => assets.geometries[0], variants)
+    this.fillBatches(sites, true)
+    this.refreshVisibility()
+  }
+
+  /** The knobs' scree has a drawer of its own: it takes their weathered tone, which the cliffs' talus does not. */
+  private setScree(scree: GraniteInstance[]): void {
+    this.knobStones = scree
+    if (!scree.length) { this.knobScree?.clear(); return }
+    this.knobScree ??= new ShoreBoulders(this.scene, true, { amount: () => meadowRockTone.value, tint: WEATHERED_TINT })
+    this.knobScree.group.name = 'granite-knob-scree'
+    this.knobScree.rebuild(scree, this.sampler.data.size, this.sampler)
+  }
+
+  private setTalus(debris: GraniteInstance[]): void {
+    this.talusStones = debris
+    if (!debris.length) { this.talus?.clear(); return }
+    this.talus ??= new ShoreBoulders(this.scene, true)
+    this.talus.group.name = 'granite-talus'
+    this.talus.rebuild(debris, this.sampler.data.size, this.sampler)
+  }
+
+  /** What is solid and what bots drive round. A rock that stood here already keeps its body: something may lean on it. */
+  private setSolids(items: readonly TerrainOutcropping[], shellOf: (it: TerrainOutcropping) => THREE.BufferGeometry, variants: THREE.BufferGeometry[] | null): void {
+    const stood = new Map(this.solidSpecs.map(s => [at(s.item), s]))
+    this.solidSpecs = []
+    this.solidObstaclesList = []
+    const stand = (it: TerrainOutcropping | GraniteInstance, geometry: THREE.BufferGeometry) => {
+      const old = stood.get(at(it))
+      if (!old || !sameValue(bodyOf(old.item), bodyOf(it))) { this.addSolidCollider(it, geometry); return }
+      stood.delete(at(it))
+      old.item = it
+      this.solidSpecs.push(old)
+    }
+    for (const it of items) if (it.solid) {
+      stand(it, it.variant && variants ? variants[0] : shellOf(it))
+      const radius = it.archetype <= 1 ? Math.max(2.5, Math.min(it.sx, it.sz) * 0.56) : it.radius * 0.88 + 0.6
+      this.solidObstaclesList.push({ x: it.x, z: it.z, radius, topY: it.topY })
+    }
+    for (const [stones, drawer] of [[this.knobStones, this.knobScree], [this.talusStones, this.talus]] as const) {
+      for (const stone of stones) if (stone.solid) {
+        stand(stone, drawer!.colliderShape(stone.form))
+        this.solidObstaclesList.push({ x: stone.x, z: stone.z, radius: stone.radius, topY: stone.y + stone.sy })
+      }
+    }
+    for (const { collider } of stood.values()) if (collider?.isValid()) this.world.removeCollider(collider, true)
+    // Streamed bodies are made as somebody comes near: look again from where they are.
+    this.syncX = this.syncZ = NaN
+  }
+
+  private fillBatches(items: readonly TerrainOutcropping[], procedural: boolean): void {
+    const count: [number, number, number, number] = [0, 0, 0, 0]
+    let triangles = 0
+    // The knob shell's batches, after the walls' four, list nothing of their own: update() fills them from these.
+    for (const [index, batch] of this.batches.entries()) {
+      batch.items = index < OUTCROP_ARCHETYPES ? items.filter(it => it.archetype === batch.archetype) : []
+      batch.picks = batch.items.map((_, index) => ({ index, batch, distance: 0, selected: false }))
+      count[batch.archetype] += batch.items.length
+      triangles += (procedural ? this.batches[0].triPerInst : batch.triPerInst) * batch.items.length
+    }
+    this.stats = {
+      total: items.length, visible: items.length, byArchetype: count, visibleByArchetype: [...count],
+      solid: this.solidSpecs.length, drawCalls: this.batches.length, triangles, visibleTriangles: triangles,
+    }
+    this.cullDirty = true
   }
 
   private writeInstanceMatrix(mesh: THREE.InstancedMesh, i: number, it: TerrainOutcropping, wx: number, wz: number, morph = 0): void {
@@ -783,6 +858,7 @@ export class TerrainOutcroppings implements System {
   private clear(): void {
     this.talus?.clear()
     this.talusStones = []
+    this.items = []
     this.knobScree?.clear()
     this.knobStones = []
     this.cliffView = null
@@ -798,7 +874,6 @@ export class TerrainOutcroppings implements System {
     this.lastMoverCount = 0
     for (let i = 0; i < this.batches.length; i++) {
       this.group.remove(this.batches[i].mesh)
-      this.batches[i].mesh.dispose()
       retire(this.batches[i].mesh)
     }
     this.batches = []

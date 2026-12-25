@@ -141,6 +141,16 @@ const zoomableCamera = (): boolean => {
   const mode = normalizeCameraMode(Number(params.get('camera.mode')?.value ?? 0))
   return mode === CAMERA_MODE.orbit || mode === CAMERA_MODE.ride
 }
+/**
+ * One move of the drive stick, `x` right and `y` down in stick units: to the vehicle, or to
+ * `elsewhere` when set (build mode's camera, #542), in which case the vehicle gets nothing.
+ */
+export function routeStick(input: Pick<Input, 'external' | 'sampleTouchDrive'>, elsewhere: ((x: number, y: number) => void) | null, x: number, y: number, timeMs?: number): void {
+  if (elsewhere) { elsewhere(stickResponse(x), stickResponse(-y)); return }
+  input.external.x = stickResponse(x)
+  input.sampleTouchDrive(stickResponse(-y), timeMs)
+}
+
 export class TouchControls {
   readonly element = document.createElement('div')
   private readonly abort = new AbortController()
@@ -152,6 +162,22 @@ export class TouchControls {
   private hint?: HTMLElement
   private kind: VehicleKind = 'buggy'
   /** Camera look in CSS px of finger travel, from the aiming hand. ChaseCamera listens for mira:look. */
+  /**
+   * Where the drive stick goes instead of the vehicle, while set (build mode on a phone, #542: it
+   * moves the build camera). The vehicle then gets no drive input from the stick and stays parked;
+   * clearing it hands the stick back. `x` right, `y` forward, each -1 to 1; 0, 0 on release.
+   */
+  private steerTarget: ((x: number, y: number) => void) | null = null
+  steerElsewhere(target: ((x: number, y: number) => void) | null): void {
+    this.steerTarget?.(0, 0)
+    this.steerTarget = target
+    // Let go of any drive already held, so the vehicle stops taking it either way.
+    this.input.external.x = 0
+    this.input.sampleTouchDrive(0)
+    // A throttle latched by a full stroke would keep the vehicle going under nobody's thumb.
+    if (target) this.input.cancelThrottle()
+    this.syncHandedness()
+  }
   onLook = (dx: number, dy: number): void => { window.dispatchEvent(new CustomEvent('mira:look', { detail: { dx, dy } })) }
   /** Camera zoom in wheel pixels, positive out. ChaseCamera listens for mira:zoom. */
   onZoom = (deltaY: number): void => { window.dispatchEvent(new CustomEvent('mira:zoom', { detail: { deltaY } })) }
@@ -336,6 +362,7 @@ export class TouchControls {
       if (captured !== null && base.hasPointerCapture?.(captured)) try { base.releasePointerCapture(captured) } catch { /* Already gone. */ }
       input.external.x = 0
       input.sampleTouchDrive(0, timeMs)
+      this.steerTarget?.(0, 0)
       base.classList.remove('is-active')
     }
     this.cancelDriveCandidate = () => { pending = null }
@@ -346,8 +373,7 @@ export class TouchControls {
     this.resetters.push(interrupt)
     const drive = (x: number, y: number, timeMs: number) => {
       stickVector(origin, x, y, radius, vector)
-      input.external.x = stickResponse(vector.x)
-      input.sampleTouchDrive(stickResponse(-vector.y), timeMs)
+      routeStick(input, this.steerTarget, vector.x, vector.y, timeMs)
       knob.style.transform = `translate3d(${vector.x * radius}px,${vector.y * radius}px,0)`
     }
     const start = (event: PointerEvent) => {
@@ -558,7 +584,7 @@ export class TouchControls {
     const left = touchLeftHanded.value
     this.element.dataset.hand = left ? 'left' : 'right'
     document.documentElement.dataset.touchHand = left ? 'left' : 'right'
-    if (this.stickLabel) this.stickLabel.textContent = `Drag on the ${left ? 'right' : 'left'} to ${this.kind === 'jet' ? 'fly' : 'drive'}`
+    if (this.stickLabel) this.stickLabel.textContent = `Drag on the ${left ? 'right' : 'left'} to ${this.steerTarget ? 'move the view' : this.kind === 'jet' ? 'fly' : 'drive'}`
   }
 
   /** The first-run hint shows in play until this device has driven once. */
@@ -749,22 +775,27 @@ export class TouchControls {
       this.syncBrakesLabel()
     }
   }
-  private flipReady = false
+  private flipReady: 'flip' | 'lift' | null = null
   private lastHighlight: string | null | undefined = undefined
   /**
    * Offer Flip upright: while the vehicle lies on its side or roof, nearly still
    * (Vehicle.canFlip), FLIP takes BRAKE's place in the thumb grid, where the thumb rests and
    * where braking does nothing for a vehicle that is not moving. The grid keeps its shape.
+   * Lift me out (Vehicle.canLift, #542) is the same button under another name.
    */
-  setFlipReady(ready: boolean): void {
+  setFlipReady(ready: 'flip' | 'lift' | null): void {
     if (ready === this.flipReady || !this.available) return
     this.flipReady = ready
     if (this.flipButton) {
       this.flipButton.hidden = !ready
+      if (ready) {
+        this.flipButton.textContent = ready === 'lift' ? 'LIFT' : 'FLIP'
+        this.flipButton.setAttribute('aria-label', ready === 'lift' ? 'Lift me out' : 'Flip upright')
+      }
       if (!ready) this.buttonReleasers?.get(this.flipButton)?.()
     }
     if (this.brakesButton) {
-      this.brakesButton.hidden = ready
+      this.brakesButton.hidden = ready !== null
       if (ready) this.buttonReleasers?.get(this.brakesButton)?.()
     }
   }

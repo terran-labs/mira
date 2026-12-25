@@ -32,7 +32,9 @@ import { defineParam } from '../../../../shared/params'
 import { nearCavern } from '../caves/cavernLayout'
 import { forestOccupancy } from '../forest'
 import type { TerrainData } from '../generate'
+import { asLaid, laidOnce, madeGround, settled } from '../madeGround'
 import { clamp01, hash2, perlin, rng, smoothstep } from '../noise'
+import { ROAD_FLAT_HALF } from '../roadConstants'
 import type { HeightSampler } from '../sampler'
 import { structuralOccupancy } from '../sceneryOccupancy'
 import type { GraniteInstance } from '../ShoreBoulders'
@@ -316,7 +318,13 @@ function faceReach(sampler: HeightSampler, knob: TerrainOutcropping, across: num
  * slope. The same stones as the cliffs' talus (graniteBoulders/talus.ts). Each lies on the slope
  * and is sunk into the turf; blocks and slabs are solid, chips are not.
  */
-export function plantKnobAprons(data: TerrainData, sampler: HeightSampler, knobs: readonly TerrainOutcropping[], share = 1): GraniteInstance[] {
+export function plantKnobAprons(data: TerrainData, now: HeightSampler, knobs: readonly TerrainOutcropping[], share = 1): GraniteInstance[] {
+  // Laid on the world as it was made, then carried by the ground as it now is (madeGround.ts).
+  const laid = asLaid(knobs)
+  return settled(now, laidOnce(now, `knob scree ${laid.length} ${share}`, () => layAprons(data.made ?? data, madeGround(now), laid, share)), ROAD_FLAT_HALF + 4)
+}
+
+function layAprons(data: TerrainData, sampler: HeightSampler, knobs: readonly TerrainOutcropping[], share: number): GraniteInstance[] {
   const out: GraniteInstance[] = []
   if (!knobs.length) return out
   const structures = structuralOccupancy(data), trees = forestOccupancy(data)

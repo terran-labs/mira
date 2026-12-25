@@ -22,6 +22,11 @@
  * Rapier or the DOM, so it runs in tests, a worker or a server unchanged. See noise.ts for
  * the determinism rules this file must follow.
  */
+import { sealSeam } from './sampler'
+import { hasPonds, pondPass, sculptPass, type SculptStamp } from './sculpt'
+import { keepOffPass, scatterPass, type KeepOut, type ScatterStamp } from './scatter'
+import { standingForestPasses } from './standingForest'
+import { playerRiversPass, playerRoadsPass, type PathTuning, type PlayerPaths } from './playerPaths'
 import { createPfbmRow, createPperlinRow, fillPperlinRow, hash2, perlin, pfbm, pfbmAtX, phash2, pperlin, pperlinAtX, preparePfbmRow, preparePperlinRow, pridged, ridged, rng, smoothstep, subSeed, type PperlinRow } from './noise'
 import { type LavaFeatures, type Vent, summitLakeDepth, LAKE_DEPTH, lavaPass, ventsPass } from './lava'
 import { forestPass } from './forest'
@@ -293,6 +298,8 @@ export interface TerrainLayout {
   spawnRadius: number
   /** Height of the flat summit the rim road runs on. */
   summitHeight: number
+  /** On a world a player has shaped, what the elevation bands were measured against before (elevationZones.ts zoneTop). */
+  zoneTop?: number
   /** Arrival and scenic endpoints used to route the outer road network. */
   routeAnchors: SpawnPad[]
   /** Only the arrival endpoint has a graded pad. */
@@ -332,14 +339,24 @@ export interface TerrainData {
   lava: LavaFeatures
   /** Fire, ember and smoke emitter positions, filled by the vents pass. See lava.ts. */
   vents: Vent[]
+  /** The player's own work is on this world: ground, roads, water, plants or pieces (#542). */
+  shaped?: true
+  /**
+   * The same world with none of that on it. What a shaped world's scenery is laid on, so a stroke
+   * moves only what it touches (madeGround.ts). Absent on a world nobody has shaped, which is its own.
+   */
+  made?: TerrainData
   /** Trees, five numbers each: x, y, z, scale, species. Filled by the forest pass. */
   trees: Float32Array
   /** Each retained tree's accepted slot before grove compaction. Absent when slots are unchanged. */
   treeOriginalSlots?: Uint16Array<ArrayBuffer>
+  /** The flora and clear stamps the player painted, for the ground cover (scatter.ts floraAt). Absent on a world with none. */
+  scatter?: readonly ScatterStamp[]
   /**
    * Every tree the forest planted, before trees standing on cliff faces were taken off (#917).
    * Placement planners read this (forestPass plannedTrees) so rocks, boulders and animals keep
-   * the places they had before the cull. Absent when no tree was taken off.
+   * the places they had before the cull. The same holds for trees a player's pieces or brushes
+   * take away (scatter.ts), and trees they paint are added. Absent when it would equal `trees`.
    */
   treePlan?: Float32Array
   /** One seed-driven landmark placement for this world, if placed. See monument.ts. */
@@ -384,6 +401,17 @@ export interface GenerateOptions {
   resolution?: number
   /** Replace the pass list (tests, future features). Defaults to defaultPasses(). */
   passes?: TerrainPass[]
+  /** Ground the player shaped by hand, applied once the planet has placed everything (sculpt.ts). */
+  sculpt?: readonly SculptStamp[]
+  /** Plants the player painted by hand, applied last (scatter.ts). */
+  scatter?: readonly ScatterStamp[]
+  /** Ground painted trees keep off that the terrain does not hold: the player's built pieces (scatter.ts). */
+  scatterKeepOut?: readonly KeepOut[]
+  /** Roads and rivers the player laid (playerPaths.ts), with the tuning they are laid by. */
+  paths?: PlayerPaths
+  pathTuning?: PathTuning
+  /** On a shaped world, make the unshaped one too (TerrainData.made): for whoever does not already hold it. */
+  made?: boolean
   /** Called as each pass finishes, and during a long one, with its name: the terrain worker reports it is still at work (#840). */
   onPass?: (name: string) => void
 }
@@ -1552,6 +1580,15 @@ function now(): number {
   return performance.now()
 }
 
+/**
+ * The planet as it stood before a player's work went onto it, kept from the last shaped world (#542).
+ * Every edit of one world starts from the same planet, so each one starts from a copy of this and
+ * runs only the player's passes. One world's worth, and only once something is shaped.
+ */
+let lastPlanet: { key: string; data: TerrainData } | null = null
+/** Forget it, so the next world is generated whole (tests compare the two). */
+export function forgetPlanet(): void { lastPlanet = null }
+
 export function generateTerrain(seed: number, settings: TerrainSettings, options: GenerateOptions = {}): TerrainData {
   // The planet size setting picks the tile, 1024 to 4096 m in 256 m steps (shared/protocol.ts
   // tileSize, which the room server uses too), always at 4 m cells.
@@ -1560,6 +1597,42 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
   const timings: Record<string, number> = {}
   let t = now()
   const terrainSettings = { ...terrainGenerationSettings(settings) }
+  // Composed from core world traits (rev 0 & rev 1 identical), then the player's own passes.
+  const base = options.passes ?? passesForWorld({ settings: terrainSettings })
+  const { planet, after } = options.passes ? { planet: base, after: [] } : splitPasses(base, options)
+  const run = (data: TerrainData, passes: readonly TerrainPass[]): void => {
+    for (const pass of passes) {
+      t = now()
+      pass.run(data, options.onPass && (() => options.onPass!(pass.name)))
+      timings[pass.name] = now() - t
+      options.onPass?.(pass.name)
+    }
+  }
+  const complete = (data: TerrainData, passes: readonly TerrainPass[]): TerrainData => {
+    run(data, passes)
+    // The sea renderer, maps and vehicle effects use the world's actual dry setting.
+    data.settings.dry = settings.dry
+    // Water lookups wrap across the tile's edge (lava.ts lavaSurfaceAt).
+    data.lava.size = data.size
+    return data
+  }
+  const finish = (data: TerrainData): TerrainData => {
+    if (!after.length) return complete(data, after)
+    const made = options.made ? complete(structuredClone(data), []) : undefined
+    // Closed at the edge the way the finished world is, before a brush copies one side onto the other:
+    // or one stroke anywhere shifts the ground all along the edge.
+    sealSeam(data)
+    complete(data, after).shaped = true
+    if (made) data.made = made
+    return data
+  }
+  const key = after.length ? JSON.stringify([seed | 0, size, resolution, terrainSettings]) : ''
+  if (key && lastPlanet?.key === key) {
+    const data = structuredClone(lastPlanet.data)
+    data.timings = timings
+    timings.planetKept = now() - t
+    return finish(data)
+  }
   const layout = computeLayout(seed | 0, terrainSettings, size)
   timings.layout = now() - t
   const data: TerrainData = {
@@ -1576,17 +1649,55 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
     spaceBases: [],
     layout, timings,
   }
-  // Composed through `passesForWorld(data)` from core world traits (rev 0 & rev 1 identical).
-  const passes = options.passes ?? passesForWorld(data)
-  for (const pass of passes) {
-    t = now()
-    pass.run(data, options.onPass && (() => options.onPass!(pass.name)))
-    timings[pass.name] = now() - t
-    options.onPass?.(pass.name)
+  run(data, planet)
+  if (!key) return finish(data)
+  // The first edit starts from a copy too: what is worked out once for a world object (its lakes, its
+  // occupied ground) was worked out here before the player's water and pieces existed.
+  lastPlanet = { key, data }
+  const edited = structuredClone(data)
+  edited.timings = timings
+  return finish(edited)
+}
+
+/**
+ * A world's passes with what the player made by hand inserted (#542): sculpting and ponds
+ * (sculpt.ts), roads and rivers (playerPaths.ts), painted plants (scatter.ts). With none of these the
+ * list is returned unchanged.
+ *
+ * The planet comes first and whole: its ground, roads, water, landmarks, caves, bases and forest. Only
+ * then does the player's work go on, and each tree it touched is asked whether it still stands. So an
+ * edit changes the ground it touches: nothing the planet placed can move because of it (heldGround.ts,
+ * standingForest.ts). It also means everything before the first player pass is the same at every edit
+ * of one world, so it is worked out once (lastPlanet).
+ */
+export function playerPasses(base: TerrainPass[], options: PlayerWork): TerrainPass[] {
+  const { planet, after } = splitPasses(base, options)
+  return after.length ? [...planet, ...after] : base
+}
+
+type PlayerWork = Pick<GenerateOptions, 'sculpt' | 'paths' | 'pathTuning' | 'scatter' | 'scatterKeepOut'>
+
+/** The same list in two parts: the planet's own work, and what comes from the player's first pass on (none: empty). */
+function splitPasses(base: TerrainPass[], options: PlayerWork): { planet: TerrainPass[]; after: TerrainPass[] } {
+  const ground: TerrainPass[] = []
+  if (options.sculpt?.length) ground.push(sculptPass(options.sculpt))
+  // Roads before anything is poured: a pond keeps clear of them and a river fords them.
+  if (options.paths?.r.length) ground.push(playerRoadsPass(options.paths))
+  if (options.sculpt?.length && hasPonds(options.sculpt)) ground.push(pondPass(options.sculpt))
+  // Rivers last: one ends in the lakes, ponds and rivers already there.
+  if (options.paths?.s.length) ground.push(playerRiversPass(options.paths, options.pathTuning))
+  // The world's own trees keep off the player's built pieces: once they stand on the ground as it now is.
+  const plants: TerrainPass[] = options.scatterKeepOut?.length ? [keepOffPass(options.scatterKeepOut)] : []
+  // Painted plants after every generated one stands.
+  if (options.scatter?.length) plants.push(scatterPass(options.scatter, options.scatterKeepOut ?? []))
+  if (!ground.length && !plants.length) return { planet: base, after: [] }
+  // The forest is planted on the world as it was made. After a stroke it is only asked to stand (standingForest.ts).
+  if (ground.length && base.includes(forestPass)) {
+    const { remember, settle } = standingForestPasses()
+    ground.unshift(remember)
+    ground.push(settle)
   }
-  // The sea renderer, maps and vehicle effects use the world's actual dry setting.
-  data.settings.dry = settings.dry
-  return data
+  return { planet: base, after: [...ground, ...plants] }
 }
 
 /** Order-sensitive checksum of the heights, handy for comparing worlds across machines. */

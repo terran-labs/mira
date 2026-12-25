@@ -12,6 +12,7 @@
  */
 import { MAX_WORLD_VEHICLES, params } from './params'
 import type { ReportReasonId, ReportStatus } from './report'
+import type { BuildHalf, BuildRefusal, WireLift } from './buildState'
 import { MAX_VOICE_JSON_BYTES, VOICE_SDP_MESSAGES, type VoiceChannel, type VoiceEndReason, type VoiceIceServer } from './voice'
 import { wrapDistance } from './wrap'
 import type { CreatureEventWire } from './creatureEvents'
@@ -463,6 +464,12 @@ export interface GameState {
   scores: Record<number, number>
   /** Player id of the host: the first player in, then the longest connected. */
   host: number
+  /**
+   * Player id of whoever started this world, who builds in it and says whether everyone else may
+   * (#542, shared/buildState.ts buildEveryone), or 0 while they are away. It does not follow `host`, which moves on when the host looks at another tab.
+   * Absent from a room that predates it.
+   */
+  builder?: number
   /** While true only the host may change 'world' parameters. */
   locked: boolean
 }
@@ -590,7 +597,7 @@ export type ClientMessage =
    * grant the creator role. Never relayed, stored or logged; a wrong one is treated as absent.
    * `claim`: the short-lived proof for the first join of a generated public world.
    */
-  | { type: 'hello'; v: number; largeWelcome?: true; sparseWorld?: true; modes?: 2; alpineRelief4?: true; terrainRevision?: number; name: string; params?: Record<string, ParamWireValue>; kind?: string; vcfg?: number; colors?: [string, string]; trim?: string; resume?: string; claim?: string; page?: string; drop?: DropReport; play?: boolean
+  | { type: 'hello'; v: number; buildSync?: 1; largeWelcome?: true; sparseWorld?: true; modes?: 2; alpineRelief4?: true; terrainRevision?: number; name: string; params?: Record<string, ParamWireValue>; kind?: string; vcfg?: number; colors?: [string, string]; trim?: string; resume?: string; claim?: string; page?: string; drop?: DropReport; play?: boolean
       /** A named Alpine world proposal. Only a room with no established world may adopt it. */
       alpineCreation?: Record<string, ParamWireValue>
       /** Show my region and country to others (default true); my device (shared/device.ts), display only. */
@@ -709,6 +716,19 @@ export type ClientMessage =
   /** A participant withdraws themselves, never another vehicle. */
   | { type: 'race-leave'; id: string }
   /**
+   * One part of a whole half of this world's build (#542, shared/buildState.ts): `h` 'p' pieces or
+   * 's' stamps, for world `w`, send `q`, part `i` of `n`. Sent only to a room whose welcome says `buildSync`,
+   * and only by whoever started the world: it starts a build or replaces much of one. `as`: for each
+   * item 0, or which name in `who` (from 1, on the last part) made it on an earlier visit. Answered by `build-ok` or `build-no`.
+   */
+  | { type: 'build'; h: BuildHalf; w: string; q: number; i: number; n: number; d: unknown[]; as?: number[]; who?: string[] }
+  /**
+   * One change to one half: items to add, numbers to take away. `lift`: pieces set higher or lower
+   * where they stand (WireLift), from whoever started the world only, when the ground under them has
+   * moved. `q` rises with each. Answered by the room's `build-edit`, or by `build-no`.
+   */
+  | { type: 'build-edit'; h: BuildHalf; w: string; q: number; add: unknown[]; drop: number[]; lift?: WireLift[] }
+  /**
    * A line of chat (shared/chat.ts). `bot`: the host speaks for bot `bot` it simulates.
    * Optional for older peers: an older room ignores the type, an older client never sends it.
    */
@@ -780,6 +800,10 @@ export type ServerMessage =
       voice?: true
       /** Player reporting is available in this room (optional email binding configured on the server). */
       canReport?: true
+      /** This room carries player-built bases and shaped ground (`build`, #542). Absent from older rooms. */
+      buildSync?: true
+      /** The world the room holds a build for; its parts follow the welcome. Absent when it holds none. */
+      buildWorld?: string
       /**
        * Animal trips still playing (shared/creatureEvents.ts), so a newcomer sees what everyone
        * else sees. Present, even empty, only from a room that accepts `creature` records.
@@ -822,6 +846,20 @@ export type ServerMessage =
   /** Player `from` let go of a horn sent with `hold`, `end` ms after it began (#1039). The room sends it for them if they cannot. */
   | { type: 'horn'; from: number; end: number }
   | { type: 'race'; race: RaceState | null }
+  /** One part of a half of the room's build for world `w` (#542), at revision `rev`, with each item's number and author. Only to clients whose hello said `buildSync`. */
+  | { type: 'build'; h: BuildHalf; w: string; rev: number; i: number; n: number; d: unknown[]; ns: number[]; as: number[] }
+  /**
+   * Who made what stands in the room, before its halves. `you`: this player's place in the list, -1 for
+   * none yet. `past`: a friend whose work whoever started the world brought back. `lost`: the numbers a
+   * restart of the room may have lost, from the first up to the second.
+   */
+  | { type: 'build-authors'; w: string; you: number; lost: [number, number]; list: { a: number; name: string; past?: true }[] }
+  /** An edit the room took, to everyone: the items by author `a` numbered from `n`, and the numbers gone. `q` is its sender's (`from`). */
+  | { type: 'build-edit'; h: BuildHalf; w: string; n: number; a: number; from: number; q: number; add: unknown[]; drop: number[]; lift?: WireLift[]; name?: string }
+  /** A whole half taken: its items are numbered from `n`, and `who` gives each name sent its place among the authors. */
+  | { type: 'build-ok'; h: BuildHalf; w: string; q: number; n: number; who: number[] }
+  /** A send refused, all of it, to its sender alone. */
+  | { type: 'build-no'; h: BuildHalf; q: number; why: BuildRefusal }
   | { type: 'game'; game: GameState; event?: TagEvent; actor?: number; target?: number
       /** event 'host': the previous host and why it changed. event 'mute': the new state. */
       from?: number; reason?: 'left' | 'away' | 'ejected'; muted?: boolean }

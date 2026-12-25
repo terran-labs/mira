@@ -606,7 +606,8 @@ export class Minimap {
       if (id === mapRing.def.id) this.element.dataset.ring = mapRing.value ? 'on' : 'off'
       this.lastDraw = -Infinity
     })
-    this.unsubscribe = terrain.onRegenerate?.(() => { this.terrainDirty = true; this.lastDraw = -Infinity })
+    // A picture of the ground: after a brush stroke it waits its turn (#542).
+    this.unsubscribe = terrain.onRegenerate?.(() => { this.terrainDirty = true; this.lastDraw = -Infinity }, true)
   }
   private lastRx = NaN
   private lastRz = NaN

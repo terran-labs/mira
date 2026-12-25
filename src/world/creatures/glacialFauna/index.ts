@@ -64,6 +64,8 @@ import { YETI_FAMILY, YETI_RIDER, type YetiAge } from './yetiSpecies'
 const DRAWN = 230, DRAWN_MOBILE = 150
 /** A parked vehicle this near earns a wave, after this many seconds. */
 const WAVE_NEAR = 34, WAVE_AFTER = 4
+/** A bear looks round at a vehicle this near, metres. */
+const BEAR_LOOKS = 32
 const YETI_BUFFER = 6.5, BEAR_BUFFER = 7
 /** The hour a link to the Yetis opens at: the whole family sits at its fire from 17:00 by the sun at its home (yetiRound.ts), and it is still day. */
 const YETI_HOUR = 17.1
@@ -426,7 +428,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     const stop = hole && plans.bearPlan.groups[one.group].stops[hole.stop]
     const fishing = stop && !pose.moving && Math.hypot(pose.x - stop.x, pose.z - stop.z) < 9 ? Math.max(pose.graze, pose.look, pose.rest, pose.drink) : 0
     const bit = (one.member.seed >>> 3) & 1
-    const target = pose.moving ? 0 : guestOf(b, people, 32, guest)
+    const target = pose.moving ? 0 : guestOf(b, people, BEAR_LOOKS, guest)
     // A step aside can interrupt any part of a stop, including a roll or a fishing dip.
     // Only blend consecutive poses. The shield fit, a clock seek and a bear coming
     // back into view all need the current pose immediately. A paused redraw holds it.
@@ -649,7 +651,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
         const wx = wrap ? nearestImage(p.x, refX, wrap) : p.x, wz = wrap ? nearestImage(p.z, refZ, wrap) : p.z
         if ((wx - refX) ** 2 + (wz - refZ) ** 2 > (queryRadius + buffer) ** 2) continue
       }
-      visit(p.x, p.y, p.z, b.shield.radius, buffer, b.yeti ? 'glacial-yeti' : 'glacial-polar-bear', b.yeti ? 'a Yeti family' : 'polar bears', !one.trip)
+      visit(p.x, p.y, p.z, b.shield.radius, buffer, b.yeti ? 'glacial-yeti' : 'glacial-polar-bear', b.yeti ? 'a Yeti family' : 'polar bears', !one.trip, b.yeti ? WAVE_NEAR : BEAR_LOOKS)
     }
   })
 

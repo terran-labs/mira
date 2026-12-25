@@ -12,6 +12,7 @@ import { wrapCoord } from '../../../shared/wrap'
 import { nearCavern } from './caves/cavernLayout'
 import type { TerrainData } from './generate'
 import { LOOK_MARS } from './marsRegolith'
+import { laidOnce, madeGround, settled } from './madeGround'
 import { fbm, hash2, subSeed } from './noise'
 import { PAD_SURFACE_RADIUS, ROAD_FLAT_HALF } from './roadConstants'
 import type { HeightSampler } from './sampler'
@@ -69,11 +70,16 @@ function gridIndex(data: TerrainData, x: number, z: number): number {
   return iz * n + ix
 }
 
+/** A Mars world's loose rocks, on its ground as it now is (madeGround.ts). */
+export function plantMarsRocks(data: TerrainData, now: HeightSampler): MarsRock[] {
+  return settled(now, laidOnce(now, 'mars rocks', () => layMarsRocks(data.made ?? data, madeGround(now))), MARS_ROCK_ROAD_CLEAR)
+}
+
 /**
  * Plant all fractured dark basaltic float rocks and crater boulders for a Mars world.
  * Returns an empty array for any non-Mars planet (`look !== 9`).
  */
-export function plantMarsRocks(data: TerrainData, sampler: HeightSampler): MarsRock[] {
+function layMarsRocks(data: TerrainData, sampler: HeightSampler): MarsRock[] {
   if (Math.round(data.settings.look) !== LOOK_MARS) return []
 
   const worldSize = data.size

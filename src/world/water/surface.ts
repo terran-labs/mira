@@ -44,7 +44,7 @@ import { clipmapNodes } from './clipmap'
 import { bentGrazing, curveFactor, curveInverseRadius } from '../curve'
 import { NO_BED, type WaterBed } from './bed'
 import { ICE_WAVE_BLEND } from '../terrain/alpineIce'
-import { cameraInWaterNode, liquidDaylightNode } from './daylight'
+import { cameraInPocketNode, cameraInWaterNode, liquidDaylightNode } from './daylight'
 import { airFogOf, waterFogComposerOf, waterSurfaceMaterials } from './underwater'
 import { mediumHere, seaUnderAtLensVar, useLensSeaVertex, waterlineProbe } from './drawnSurface'
 import { REFRACT_DEPTH, refractThrough, refractionOn, sceneCopyNodes, waterSceneCopy } from './refraction'
@@ -1961,7 +1961,9 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
   // depthWrite = false, mask both faces symmetrically against the per-pixel medium so submerged
   // cameras never see distant outside wave tops through the underside while split-waterline
   // frames keep each face visible on its own side (#702).
-  const inWaterSurface = mediumHere(cameraInWaterNode, 1)
+  // In a seabed dome (#542) the camera is under the sea and above the moonpool at once: each pixel
+  // of a surface is then seen from the side the camera is on, by height (step: 1 when above it).
+  const inWaterSurface = mix(mediumHere(cameraInWaterNode, 1), float(1).sub(step(positionWorld.y, cameraPosition.y)), cameraInPocketNode)
   const inAirSurface = float(1).sub(inWaterSurface)
   material.opacityNode = Fn(() => {
     const out = float(0).toVar()

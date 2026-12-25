@@ -19,6 +19,7 @@ import { RouteGuards } from './routeJoins'
 import { guardChains, type GuardChain } from './guardChains'
 import { ribbonEdges, ribbonNormals } from './roadRibbon'
 import { deckSideCount, resolveRoads, roomRoofFlank, type ResolvedRoad } from './roadLanding'
+import { fuseDecks, type FusedDeck } from './deckFuse'
 import { avenueNormalSampler, terrainAvenueSurface } from './avenueSurface'
 import { SupportClearance } from './supportClearance'
 import { emitShard } from './shardMesh'
@@ -66,6 +67,13 @@ interface TriangleMeshData {
 
 export interface ColliderMeshData extends TriangleMeshData {
   readonly guards?: TriangleMeshData
+  /**
+   * Glass of a dome a vehicle can enter (#542): a thin shell pressed from inside or outside. It is its own
+   * two-sided collider because the main one fixes internal edges, which makes it one-sided: a body
+   * touching a face from behind is pushed out through its front, so a vehicle inside a dome that
+   * drove into the outward-facing glass was thrown out through it.
+   */
+  readonly shell?: TriangleMeshData
 }
 
 export interface BiosphereDomeAnchor {
@@ -130,6 +138,10 @@ class MeshCollector {
   private readonly colIdx: number[] = []
   private readonly guardPos: number[] = []
   private readonly guardIdx: number[] = []
+  private readonly shellPos: number[] = []
+  private readonly shellIdx: number[] = []
+  /** While set, colliding triangles go to the two-sided shell collider (dome glass, #542). */
+  twoSided = false
   private readonly guardVertex = new Map<string, number>()
   readonly guards = new RouteGuards()
   /** The openings the piece being built marks in its own rails (`railGaps`). */
@@ -399,9 +411,10 @@ class MeshCollector {
       else ranges.push({ start: base, end: base + 3 })
     }
     if (collide && this.buildCollider) {
-      const cb = this.colPos.length / 3
-      this.colPos.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2])
-      this.colIdx.push(cb, cb + 1, cb + 2)
+      const pos = this.twoSided ? this.shellPos : this.colPos, idx = this.twoSided ? this.shellIdx : this.colIdx
+      const cb = pos.length / 3
+      pos.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2])
+      idx.push(cb, cb + 1, cb + 2)
     }
   }
 
@@ -491,6 +504,62 @@ class MeshCollector {
     }
   }
 
+  /**
+   * Tell the guards a level floor is here without drawing it: the same test addTri applies to a
+   * drivable deck face. A fused deck draws a cut top but still opens rails over its whole disc.
+   */
+  addRouteFloor(a: V3, b: V3, c: V3): void {
+    if (this.clearanceOnly) return
+    if ((b[2] - a[2]) * (c[0] - a[0]) > (b[0] - a[0]) * (c[2] - a[2])) this.guards.addSurface(this.clearance.owner, a, b, c)
+  }
+
+  /**
+   * A drivable floor triangle that collides but is not drawn: what addTri does for a colliding
+   * deck face, less the picture. Used when a fused floor is the collider and each deck is drawn whole.
+   */
+  addFloorCollider(a: V3, b: V3, c: V3): void {
+    if (a === b || b === c || a === c) return
+    if (this.collectFaces) {
+      const upward = (b[2] - a[2]) * (c[0] - a[0]) > (b[0] - a[0]) * (c[2] - a[2])
+      this.clearance.addFace(a, b, c, upward ? this.roadDepth : 0, upward)
+    }
+    if (this.clearanceOnly || !this.buildCollider) return
+    const cb = this.colPos.length / 3
+    this.colPos.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2])
+    this.colIdx.push(cb, cb + 1, cb + 2)
+  }
+
+  /** Part of a torus ring, from angle `from` to `to`, with its joints where the whole ring has them. */
+  addTorusArc(
+    role: ArchMaterialRole,
+    cx: number, cy: number, cz: number,
+    majorR: number, minorR: number,
+    segU: number, segV: number, from: number, to: number,
+  ): void {
+    const step = (Math.PI * 2) / segU
+    const stops = [from]
+    for (let k = Math.floor(from / step) + 1; k * step < to - 1e-6; k++) if (k * step > from + 1e-6) stops.push(k * step)
+    stops.push(to)
+    for (let i = 0; i + 1 < stops.length; i++) {
+      const cu0 = Math.cos(stops[i]), su0 = Math.sin(stops[i])
+      const cu1 = Math.cos(stops[i + 1]), su1 = Math.sin(stops[i + 1])
+      for (let j = 0; j < segV; j++) {
+        const v0 = (j / segV) * Math.PI * 2
+        const v1 = ((j + 1) / segV) * Math.PI * 2
+        const r0 = majorR + Math.cos(v0) * minorR, y0 = cy + Math.sin(v0) * minorR
+        const r1 = majorR + Math.cos(v1) * minorR, y1 = cy + Math.sin(v1) * minorR
+        this.addQuad(
+          role,
+          [cx + cu0 * r0, y0, cz + su0 * r0],
+          [cx + cu1 * r0, y0, cz + su1 * r0],
+          [cx + cu1 * r1, y1, cz + su1 * r1],
+          [cx + cu0 * r1, y1, cz + su0 * r1],
+          false,
+        )
+      }
+    }
+  }
+
   addTorusRing(
     role: ArchMaterialRole,
     cx: number, cy: number, cz: number,
@@ -559,6 +628,7 @@ class MeshCollector {
         vertices: new Float32Array(this.colPos),
         indices: new Uint32Array(this.colIdx),
         guards: this.guardIdx.length ? { vertices: new Float32Array(this.guardPos), indices: new Uint32Array(this.guardIdx) } : undefined,
+        shell: this.shellIdx.length ? { vertices: new Float32Array(this.shellPos), indices: new Uint32Array(this.shellIdx) } : undefined,
       },
       biosphereDomes: this.biosphereDomes,
       triangleCount: triCount,
@@ -598,11 +668,16 @@ function emitPlinth(
   }
 }
 
+/** How far outside a deck's edge its glowing rim runs, m. */
+const DECK_RIM_OFFSET = 0.08
+
 function emitDeck(
   m: MeshCollector,
   d: DeckSpec,
   lod: SpaceBaseLod,
   localGroundY?: (lx: number, lz: number) => number,
+  fused?: FusedDeck,
+  fuseDrawn = true,
 ): void {
   const { x, y, z, radius, innerRadius = 0, thickness, yaw = 0, guardRails, railHeight = 1.15 } = d
   // Keep LOD0 and LOD1 polygon counts identical on drivable decks so LOD0 rims & railings match the LOD1 Rapier collider.
@@ -629,7 +704,12 @@ function emitDeck(
       m.addQuad('shell', oB0, oB1, iB1, iB0, false)
       m.addQuad('shell', iT0, iB0, iB1, iT1, true)
     } else {
-      m.addTri('deck', [x, yTop, z], oT1, oT0, true)
+      // A deck fused with a level neighbour gets its cut top below; the rails still see the whole
+      // disc. With the player's setting off the whole top is drawn here, and does not collide.
+      if (fused) {
+        m.addRouteFloor([x, yTop, z], oT1, oT0)
+        if (!fuseDrawn) m.addTri('deck', [x, yTop, z], oT1, oT0, false)
+      } else m.addTri('deck', [x, yTop, z], oT1, oT0, true)
       m.addTri('shell', [x, yBot, z], oB0, oB1, false)
       // Gentle drivable perimeter bevel apron on ground plazas so low-clearance vehicles roll onto the plaza smoothly.
       if (isGroundPlaza) {
@@ -654,7 +734,30 @@ function emitDeck(
       }
     }
   }
-  if (d.glowRim && lod <= 2) {
+  if (fused) {
+    // One floor over the overlap (deckFuse.ts). Rails were told about the whole disc above, so
+    // these faces are not offered to the guards a second time. They always collide, in the same
+    // order, whatever is drawn: the collider must not depend on a player's own setting.
+    const route = m.routeSurface
+    m.routeSurface = false
+    const floor = (a: V3, b: V3, c: V3) => { if (fuseDrawn) m.addTri('deck', a, b, c, true); else m.addFloorCollider(a, b, c) }
+    for (const poly of fused.top) {
+      const at = (p: readonly [number, number]): V3 => [p[0], yTop, p[1]]
+      if (poly.length === 3) { floor(at(poly[0]), at(poly[1]), at(poly[2])); continue }
+      // Corners shared with a neighbour can lie along one side, so fan from the middle: no
+      // triangle is flat and every shared corner stays a corner.
+      let mx = 0, mz = 0
+      for (const p of poly) { mx += p[0]; mz += p[1] }
+      const middle: V3 = [mx / poly.length, yTop, mz / poly.length]
+      for (let i = 0; i < poly.length; i++) floor(middle, at(poly[i]), at(poly[(i + 1) % poly.length]))
+    }
+    m.routeSurface = route
+  }
+  if (d.glowRim && lod <= 2 && fused && fuseDrawn) {
+    // The rim runs only round the outside of the fused floor.
+    const segV = lod === 0 ? 7 : 5
+    for (const [from, to] of fused.rim) m.addTorusArc('glow', x, yTop - thickness * 0.25, z, radius + DECK_RIM_OFFSET, 0.16, sides, segV, from, to)
+  } else if (d.glowRim && lod <= 2) {
     const segV = lod === 0 ? 7 : 5
     m.addTorusRing('glow', x, yTop - thickness * 0.25, z, radius + 0.08, 0.16, sides, segV)
     if (innerRadius > 0.2) {
@@ -1353,8 +1456,11 @@ function emitDome(m: MeshCollector, d: DomeSpec, lod: SpaceBaseLod): void {
     const cz = (p0[2] + p1[2] + p2[2]) / 3 - z
     if (inPortal(cx, cy, cz)) continue
 
-    // Faceted Buckminster glass triangle (collidable solid dome surface!)
+    // Faceted Buckminster glass triangle. In a dome a vehicle can enter it collides from both
+    // sides (ColliderMeshData.shell); in a sealed one it stays in the main one-sided collider.
+    m.twoSided = d.enterable === true
     m.addTri('glass', p0, p1, p2, true)
+    m.twoSided = false
 
     // Deduplicated tubular Buckminster geodesic struts along every triangle edge (LOD0..LOD2).
     if (lod <= 2) {
@@ -2062,6 +2168,10 @@ function emitBasePrimitives(
     const { x, y, z, radius } = plan.arrivalDisc
     m.clearance.reserve(x, z, radius, y, y + LEVIATHAN_MIN_CEILING)
   }
+  // Only a base a player built asks for this; every other plan takes the plain path below.
+  const fused = plan.fuseDecks
+    ? fuseDecks(plan.primitives.filter((p): p is DeckSpec => p.kind === 'deck'), d => deckSideCount(d, lod), d => d.radius + DECK_RIM_OFFSET)
+    : null
   for (const [index, prim] of plan.primitives.entries()) {
     m.clearance.owner = index
     m.railGaps = 'railGaps' in prim ? prim.railGaps : undefined
@@ -2073,7 +2183,7 @@ function emitBasePrimitives(
     if (collectFaces && prim.kind === 'ramp' && !prim.openTip) addGroundApproach(m.clearance, prim, localGroundY)
     switch (prim.kind) {
       case 'plinth': emitPlinth(m, prim, lod, localGroundY); break
-      case 'deck': emitDeck(m, prim, lod, localGroundY); break
+      case 'deck': emitDeck(m, prim, lod, localGroundY, fused?.get(prim), plan.fuseDrawn !== false); break
       case 'avenue': emitAvenue(m, prim, localGroundY, plan.avenueTerrainGrid); break
       case 'ramp': emitRamp(m, prim, lod, roads.get(index)!, localGroundY); break
       case 'overpass': emitOverpass(m, prim, lod, roads.get(index)!, localGroundY); break
@@ -2238,6 +2348,7 @@ export function buildSpaceBaseThreeGroup(built: BuiltSpaceBase): THREE.Group {
 // Guard surfaces collide with chassis but do not supply ground to suspension rays.
 const GROUP_BASE_GUARD = 0x0010
 const attachedGuards = new WeakMap<RAPIER.Collider, RAPIER.Collider>()
+const attachedShells = new WeakMap<RAPIER.Collider, RAPIER.Collider>()
 
 /** Attach the road/structure collider and its optional separate guard contact surface. */
 export function attachSpaceBaseCollider(
@@ -2265,6 +2376,16 @@ export function attachSpaceBaseCollider(
       .setRestitutionCombineRule(RAPIER.CoefficientCombineRule.Min))
     attachedGuards.set(surface, rail)
   }
+  const shell = built.collider.shell
+  if (shell) {
+    // No internal-edge fixing: a plain trimesh pushes a body back to the side it came from.
+    const glass = world.createCollider(RAPIER.ColliderDesc.trimesh(shell.vertices, shell.indices)
+      .setTranslation(origin.x, origin.y, origin.z)
+      .setRotation({ x: 0, y: Math.sin(halfYaw), z: 0, w: Math.cos(halfYaw) })
+      .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
+      .setFriction(0.3))
+    attachedShells.set(surface, glass)
+  }
   return surface
 }
 
@@ -2276,6 +2397,8 @@ export function translateSpaceBaseCollider(
   surface.setTranslation(position)
   const rail = attachedGuards.get(surface)
   if (rail?.isValid()) rail.setTranslation(position)
+  const glass = attachedShells.get(surface)
+  if (glass?.isValid()) glass.setTranslation(position)
 }
 
 /** Remove both fixed colliders while keeping the primary handle as the base identity. */
@@ -2283,6 +2406,9 @@ export function removeSpaceBaseCollider(world: RAPIER.World, surface: RAPIER.Col
   const rail = attachedGuards.get(surface)
   if (rail?.isValid()) world.removeCollider(rail, true)
   attachedGuards.delete(surface)
+  const glass = attachedShells.get(surface)
+  if (glass?.isValid()) world.removeCollider(glass, true)
+  attachedShells.delete(surface)
   if (surface.isValid()) world.removeCollider(surface, true)
 }
 

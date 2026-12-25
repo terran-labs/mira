@@ -50,6 +50,11 @@ export interface SpaceBasePlacement {
   }
   /** Farthest ground the site grading touched (m): later passes keep their things clear of it. */
   readonly gradeRadius?: number
+  /**
+   * Some of its glass sits wholly under the sea (a seabed dome, #542): its glass is sorted against
+   * the water from whichever side the camera is on, not drawn as if always above it.
+   */
+  readonly underSea?: boolean
 }
 
 const unit = (bits: number): number => (bits >>> 0) / 4294967296

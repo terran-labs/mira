@@ -19,6 +19,7 @@ import type { System } from '../../../core/Game'
 import { retire } from '../../../core/retire'
 import { horizonState, markStaticCurveTree, overHorizon } from '../../curve'
 import { snapRing } from '../clipmapGrid'
+import { sameValue } from '../groundTiles'
 import type { HeightSampler } from '../sampler'
 import { insetHoleCells } from '../terrainInsets'
 import type { TerrainWorkerLike } from '../terrainWorkerClient'
@@ -111,11 +112,13 @@ export class RtinTerrain implements System {
     scene.add(this.group)
   }
 
+  private drop(e: ChunkEntry): void {
+    for (const img of e.images) for (const m of img.meshes) if (m) { this.group.remove(m); retire(m) }
+    for (const g of e.geometries) g.dispose()
+  }
+
   private clear(): void {
-    for (const e of this.entries) {
-      for (const img of e.images) for (const m of img.meshes) if (m) { this.group.remove(m); retire(m) }
-      for (const g of e.geometries) g.dispose()
-    }
+    for (const e of this.entries) this.drop(e)
     this.entries = []
     this.built = false
     rtinDrawn.ready = false
@@ -136,6 +139,8 @@ export class RtinTerrain implements System {
    * here. Runs under the entry cover, and on a quality change that moves the finest level.
    */
   rebuild(): void {
+    // A stroke of a brush moves the ground in one or two chunks: the others are kept as they are (#542).
+    const old = this.built && this.materialOf() && rtinOn.value > 0.5 && this.offered?.data === this.sampler.data ? this.entries.splice(0) : []
     this.clear()
     if (!this.materialOf() || rtinOn.value <= 0.5) return
     // Only the levels the quality level can choose: a phone at Medium holds 8 m and 4 m.
@@ -146,10 +151,11 @@ export class RtinTerrain implements System {
     const offered = this.offered
     this.offered = null
     if (offered && offered.data === data && offered.finest === finest) {
+      this.adopt(offered.build, finest, true, 0, old)
       this.requested = finest
-      this.adopt(offered.build, finest, true)
       return
     }
+    for (const e of old) this.drop(e)
     // The cells caves and other insets draw themselves, left out of the chunks (as the clipmap sinks them).
     const holes = insetHoleCells(data)
     const generation = this.generation
@@ -165,11 +171,18 @@ export class RtinTerrain implements System {
   }
 
   /** Make the meshes for a finished build. */
-  private adopt(build: RtinBuild, finest: number, worker: boolean, waitMs = 0): void {
+  private adopt(build: RtinBuild, finest: number, worker: boolean, waitMs = 0, old: ChunkEntry[] = []): void {
     const material = this.materialOf()
     if (!material) { this.requested = 0; return }
     const t0 = performance.now()
+    const standing = new Map(old.map(e => [`${e.chunk.x0},${e.chunk.z0}`, e]))
     for (const chunk of build.chunks) {
+      const at = `${chunk.x0},${chunk.z0}`, stands = standing.get(at)
+      if (stands && sameValue(stands.chunk, chunk)) {
+        standing.delete(at)
+        this.entries.push(stands)
+        continue
+      }
       const geometries = chunk.levels.map(level => {
         const g = new THREE.BufferGeometry()
         g.name = `terrain-rtin-${level.bound}m`
@@ -186,6 +199,7 @@ export class RtinTerrain implements System {
       for (let k = 0; k < geometries.length; k++) this.mesh(entry.images[0], geometries, k, material)
       this.entries.push(entry)
     }
+    for (const e of standing.values()) this.drop(e)
     this.stats.chunks = build.chunks.length
     this.stats.buildMs = build.ms
     this.stats.bytes = build.bytes

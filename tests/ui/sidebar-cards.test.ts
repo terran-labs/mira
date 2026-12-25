@@ -21,7 +21,7 @@ async function registerAll(): Promise<void> {
 describe('the in-play sidebar cards', () => {
   it('are Game, Players, World, Settings and Chat, in that order', () => {
     // Bug: a card missing, renamed back or out of order.
-    expect(CARD_ORDER).toEqual(['game', 'players', 'world', 'performance', 'chat'])
+    expect(CARD_ORDER).toEqual(['game', 'players', 'world', 'build', 'performance', 'chat'])
     expect(SECTIONS.map(s => [s.id, s.title])).toEqual([['game', 'Game'], ['world', 'World'], ['performance', SETTINGS_TITLE]])
     expect(SETTINGS_TITLE).toBe('Settings')
     // Registry cards follow the same order as the full list.

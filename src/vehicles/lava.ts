@@ -288,7 +288,7 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
   if(buggy){state.hullWet=0;state.hull.mean=0;state.hull.axle=0}
   return
  }
- const surface=terrain.liquidHeightAt?.(p.x,p.z)??-Infinity
+ const surface=terrain.liquidHeightAt?.(p.x,p.z,p.y)??-Infinity
  const lava=type==='lava'
  state.lavaDepth=lava&&Number.isFinite(surface)?Math.max(0,surface-p.y):0
  // Contact begins when the lower chassis enters, not while a hover vehicle rides above it.

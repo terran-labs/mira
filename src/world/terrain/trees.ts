@@ -24,7 +24,7 @@ import { retire } from '../../core/retire'
 import { deferTextureDispose } from '../../core/textureLifecycle'
 import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import type { System } from '../../core/Game'
-import { SPECIES, SPECIES_COUNT, TREE_STRIDE, forestKindsPlanted } from './forest'
+import { SPECIES, SPECIES_COUNT, TREE_STRIDE, forestKindsPlanted, plannedTrees } from './forest'
 import { LOG_HEADINGS, REDWOOD_LOG, REDWOOD_STUMP, logHeading } from './forestKinds'
 import { redwoodStumpSize } from './redwoods/redwoodStump'
 import { GroveFerns, groveFernMaterial } from './groveFerns'
@@ -579,6 +579,15 @@ const GEOMETRY: Record<number, () => THREE.BufferGeometry> = {
   [SPECIES.crystal]: crystal,
 }
 
+/** Whether a world was made with redwoods, or with what a grove leaves behind, as it was planted (#1044). */
+function madeWithRedwoods(data: Pick<TerrainData, 'trees' | 'treePlan'>): boolean {
+  const plan = plannedTrees(data)
+  for (let i = 4; i < plan.length; i += TREE_STRIDE) {
+    if (plan[i] === SPECIES.redwood || plan[i] === SPECIES.redwoodYoung || plan[i] === SPECIES.redwoodLog || plan[i] === SPECIES.redwoodStump) return true
+  }
+  return false
+}
+
 /** Metres each species' foot sinks below the ground, so plants on slopes do not hover. */
 const FOOT_SINK: Record<number, number> = {
   [SPECIES.alpineFir]: 0.4, [SPECIES.alpineHemlock]: 0.4, [SPECIES.alpineKrum]: 0.4,
@@ -1022,7 +1031,7 @@ export class Trees implements System {
       prepare(material)
       this.coniferMaterial = material
     }
-    this.conifers = new ConiferForest(planted, data.size, this.coniferMaterial, !!coniferDeepCrowns.value)
+    this.conifers = new ConiferForest(planted, data.size, this.coniferMaterial, !!coniferDeepCrowns.value, madeWithRedwoods(data))
     // Field evidence for the trees' startup: main-thread planting, and what the worker took off it.
     const prep = conifersPrepTiming
     console.info(`[conifers] planted ${planted.length} in ${Math.round(performance.now() - started)} ms on the main thread; `
@@ -1031,6 +1040,8 @@ export class Trees implements System {
     this.conifers.group.matrixAutoUpdate = false
     this.group.add(this.conifers.group)
     this.conifers.group.updateMatrixWorld(true)
+    // Planted again in view, by a player's brush, there is no cover to bake behind: the pictures baked at entry serve.
+    this.conifers.takeUpPictures()
     this.plantGroveFerns()
   }
 
@@ -1113,10 +1124,11 @@ export class Trees implements System {
   /** Bake the far conifers once the renderer exists, behind the cover. */
   private bakeConifers(): void {
     const renderer = this.renderer?.()
-    if (!this.conifers || this.conifers.baked || !renderer) return
+    if (!this.conifers || !renderer) return
     // Twelve variants pack 4 by 3 blocks: 80 px frames keep the desktop atlas near 2560 by 1920.
     // A world with redwoods packs sixteen 4 by 4 (coniferVariants.ts has the cost).
     const frame = resolvedQualityProfile() === 'mobile' ? 64 : 80
+    if (!this.conifers.needsBake(frame, coniferImpostorViews.value <= 2 ? 2 : 3)) return
     this.conifers.bake(renderer, frame, material => {
       if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'fx'
       usePlantIrradiance(material)
@@ -1500,7 +1512,7 @@ export class Trees implements System {
     this.chainPatches.length = 0
     for (const p of this.patches) {
       this.group.remove(p)
-      p.dispose()
+      // Freed only once its replacement has drawn: disposed here, the shared program would go with it and be built again in play.
       retire(p)
     }
     for (const entry of this.capsules.values()) {
@@ -1518,14 +1530,12 @@ export class Trees implements System {
     this.canopyView = undefined
     if (this.shrubWarmMesh) {
       this.shrubWarmMesh.removeFromParent()
-      this.shrubWarmMesh.dispose()
       retire(this.shrubWarmMesh)
       this.shrubWarmMesh = undefined
     }
     if (this.canopyWarmMeshes) {
       for (const mesh of this.canopyWarmMeshes) {
         mesh.removeFromParent()
-        mesh.dispose()
         retire(mesh)
       }
       this.canopyWarmMeshes = undefined

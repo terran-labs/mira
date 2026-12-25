@@ -406,7 +406,7 @@ export class Rey extends Vehicle {
   } {
     const t = this.terrain
     const out = this.groundSample
-    const liquidY = t.liquidHeightAt?.(x, z) ?? -Infinity
+    const liquidY = t.liquidHeightAt?.(x, z, y) ?? -Infinity
     // Cast a ray downward through shared WheelContact filters (catches bridges, arches, ramps, terrain; excludes sensors).
     this.rayOrigin.x = x; this.rayOrigin.y = y + 0.15; this.rayOrigin.z = z
     this.rayDir.x = 0; this.rayDir.y = -1; this.rayDir.z = 0
@@ -1099,7 +1099,7 @@ export class Rey extends Vehicle {
       physicalBank: true,
       // Remote silhouettes do not need collision queries for each boot.
       terrain: near ? this.footProbe : undefined,
-      swimming: near && !showBoard && (this.terrain.liquidHeightAt?.(x, z) ?? -Infinity) > y - 0.55,
+      swimming: near && !showBoard && (this.terrain.liquidHeightAt?.(x, z, y) ?? -Infinity) > y - 0.55,
       reset: this.resetMotion,
     }
     this.rig.update(pose)

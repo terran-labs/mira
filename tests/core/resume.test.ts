@@ -57,12 +57,14 @@ describe('resume validation', () => {
     const network={connected:false,isHost:true,setProfile:vi.fn()}
     const player={kind:'buggy',spawnSlot:0,colors:s.colors,teleport,body:{setRotation:rotation,setLinvel:linear,setAngvel:vi.fn()},postPhysics:vi.fn(),input:{special:false},setColors:vi.fn(),getState:()=>({...s,input:{}})}
     const game={input:{state:{special:false}}},toast=vi.fn()
-    const session=new ResumeSession({game,player,terrain:{size:100,heightAt:()=>10,spawnPoint:()=>({position:{},heading:0})},room:'lobby',saved:s,network,storage:{setItem:(_k:string,v:string)=>writes.push(v)},toast} as any)
+    // What the player built asks where the vehicle is once it is back, not before (#542).
+    const onRestored=vi.fn((_at:unknown)=>expect(teleport).toHaveBeenCalledTimes(1))
+    const session=new ResumeSession({game,player,terrain:{size:100,heightAt:()=>10,spawnPoint:()=>({position:{},heading:0})},room:'lobby',saved:s,network,storage:{setItem:(_k:string,v:string)=>writes.push(v)},toast,onRestored} as any)
     session.update(2); expect(teleport).not.toHaveBeenCalled(); expect(writes).toHaveLength(0)
     network.connected=true; session.update(.1)
     expect(teleport).toHaveBeenCalledTimes(1); expect(linear.mock.calls[0][0].toArray()).toEqual(s.v)
     expect(game.input.state.special).toBe(true); expect(toast).toHaveBeenCalledOnce()
-    session.update(2); expect(teleport).toHaveBeenCalledTimes(1); expect(writes).toHaveLength(1)
+    session.update(2); expect(teleport).toHaveBeenCalledTimes(1); expect(writes).toHaveLength(1); expect(onRestored.mock.calls).toEqual([[{x:s.p[0],y:s.p[1],z:s.p[2]}]])
     session.dispose()
   })
   it('keeps the entry seed when periodic and lifecycle saves run in the clean lobby', () => {
@@ -170,6 +172,26 @@ describe('resume validation', () => {
       expect(teleport).toHaveBeenCalledTimes(1)
       expect(toast).toHaveBeenCalledOnce()
     } finally { session.dispose() }
+  })
+
+  it('saves the player\'s own camera while build mode has borrowed it (#542)', async () => {
+    vi.stubGlobal('window', new EventTarget()); vi.stubGlobal('document', new EventTarget())
+    const { camMode } = await import('../../src/core/ChaseCamera')
+    let borrowed: number | null = 1
+    const setItem = vi.fn(), s = saved()
+    const session = new ResumeSession({
+      game: { input: { state: { special: false } } }, terrain: {}, room: 'lobby', saved: null, storage: { setItem },
+      player: { kind: 'buggy', spawnSlot: 0, colors: s.colors, wingsOpen: false, getState: () => s }, cameraMode: () => borrowed,
+    } as any)
+    try {
+      session.restoreOnEntry(true) // Nothing is saved until the entry has settled.
+      params.set(camMode.def.id, 4)
+      session.save()
+      expect(JSON.parse(setItem.mock.calls.at(-1)![1]).cameraMode).toBe(1)
+      borrowed = null
+      session.save()
+      expect(JSON.parse(setItem.mock.calls.at(-1)![1]).cameraMode).toBe(4)
+    } finally { session.dispose(); params.set(camMode.def.id, 0) }
   })
 
   it('normalizes legacy saved cameraMode 2 into unified Orbit (0) while preserving Ride (1), Stationary (3), and Roam (4) (#777)', async () => {

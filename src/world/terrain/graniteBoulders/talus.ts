@@ -5,14 +5,22 @@ import type { HeightSampler } from '../sampler'
 import { forestOccupancy } from '../forest'
 import { nearCavern } from '../caves/cavernLayout'
 import { SceneryOccupancy, structuralOccupancy } from '../sceneryOccupancy'
+import { asLaid, laidOnce, madeGround, settled } from '../madeGround'
 import { hash2, rng } from '../noise'
+import { ROAD_FLAT_HALF } from '../roadConstants'
 import { waterBodyAt } from '../../water/waterBody'
 import { nearestImage } from '../../../../shared/wrap'
 import { Euler, Quaternion, Vector3, type BufferGeometry } from 'three/webgpu'
 
+/** The stones at the cliffs' feet, on the ground as it now is (madeGround.ts). */
+export function plantTalus(data: TerrainData, now: HeightSampler, sources: TerrainOutcropping[]): GraniteInstance[] {
+  const cliffs = asLaid(sources) as TerrainOutcropping[]
+  return settled(now, laidOnce(now, `talus ${cliffs.length}`, () => layTalus(data.made ?? data, madeGround(now), cliffs)), ROAD_FLAT_HALF + 4)
+}
+
 /** Build from the largest resting blocks inwards. Smaller pieces pack the
  * gaps and trail back towards the cliff. Only accepted fans reserve ground. */
-export function plantTalus(data: TerrainData, sampler: HeightSampler, sources: TerrainOutcropping[]): GraniteInstance[] {
+function layTalus(data: TerrainData, sampler: HeightSampler, sources: TerrainOutcropping[]): GraniteInstance[] {
   const out: GraniteInstance[] = []
   const structures = structuralOccupancy(data), trees = forestOccupancy(data)
   const occupied = new SceneryOccupancy(data.size)

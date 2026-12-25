@@ -15,13 +15,20 @@
  * snow bowl, a hollow lower than the ground round it. The bears live where gentle shore meets the
  * sea ice, so their range is half beach and half ice.
  *
+ * A home is chosen on the world as it was made (#542, `madeGround.ts`) and its round is planned on the
+ * ground as it stands. Chosen on the ground as it stands, a road drawn past an empty cave made that cave
+ * the better home, and the whole camp moved a kilometre to it. Now only a stroke that spoils a home
+ * moves anybody.
+ *
  * Like the plan itself this uses integer hashing and + - * / sqrt only, on the seed and the
  * generated ground. Nothing a player's graphics settings change is read.
  */
 import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
 import { planCreatures, type CreatureGroup, type CreatureWorld, type GroupSpec } from '../plan'
 import { nearCavern } from '../../terrain/caves/cavernLayout'
+import { riverEdgeDistance } from '../../terrain/forest'
 import { SEA_LEVEL, type TerrainData } from '../../terrain/generate'
+import { laidOnce, madeGround } from '../../terrain/madeGround'
 import { glacialFieldPhases, sampleGlacialField } from '../../terrain/glacialFields'
 import { hash2, subSeed } from '../../terrain/noise'
 import { ROAD_FLAT_HALF } from '../../terrain/roadConstants'
@@ -88,13 +95,15 @@ const ROUND = [[1, 0], [.7, .7], [0, 1], [-.7, .7], [-1, 0], [-.7, -.7], [0, -1]
 
 interface Site { x: number; z: number; score: number; order: number; kind: ResidentHome['kind'] }
 
-/** Everything built or hollow, as discs nobody lives on or walks through. */
+/** Everything built, hollow or poured, as discs nobody lives on or walks through. */
 function builtDiscs(data: TerrainData): { x: number; z: number; r: number }[] {
   return [
     ...(data.caves ?? []).map(c => ({ x: c.x, z: c.z, r: c.clearRadius + 4 })),
     ...(data.arches ?? []).map(a => ({ x: a.x, z: a.z, r: a.halfSpan + 2 * a.pierRadius })),
     ...(data.spaceBases ?? []).map(b => ({ x: b.x, z: b.z, r: Math.max(b.footprintRadius, b.gradeRadius ?? 0) + 8 })),
     ...(data.inlandLakes ?? []).map(l => ({ x: l.x, z: l.z, r: l.radius + 4 })),
+    // A pond somebody poured (#542).
+    ...data.lava.pools.filter(p => p.player).map(p => ({ x: p.x, z: p.z, r: p.radius + 4 })),
     ...(data.monument ? [{ x: data.monument.x, z: data.monument.z, r: data.monument.radius + 6 }] : []),
   ]
 }
@@ -105,28 +114,33 @@ export interface ResidentSurvey {
   worldAt(ice: boolean): CreatureWorld
   /** Whether a disc is clear of roads, the pad and everything built. */
   free(x: number, z: number, r: number): boolean
+  /** Metres to the nearest road the world was made with. */
   road(x: number, z: number): number
   apart(ax: number, az: number, bx: number, bz: number): number
 }
 
 export function surveyResidents(data: TerrainData, sampler: HeightSampler, clear?: Clear): ResidentSurvey {
   const { size } = data, half = size / 2
-  const reach = drivableReach(data, sampler)
+  const made = data.made ?? data
+  const reach = laidOnce(sampler, 'glacial-reach', () => drivableReach(made, madeGround(sampler)))
   const built = builtDiscs(data)
   const pads = data.layout.spawns
-  const road = (x: number, z: number) => {
+  const drawn = data.lava.rivers.filter(r => r.player), rivers = { ...data, lava: { ...data.lava, rivers: drawn } }
+  const roadIn = (world: TerrainData, x: number, z: number) => {
     const i = Math.min(data.resolution - 1, Math.max(0, Math.round((wrapCoord(x, size) + half) / data.cell)))
     const j = Math.min(data.resolution - 1, Math.max(0, Math.round((wrapCoord(z, size) + half) / data.cell)))
-    return data.roadDist[j * data.resolution + i]
+    return world.roadDist[j * data.resolution + i]
   }
+  const road = (x: number, z: number) => roadIn(made, x, z)
   const apart = (ax: number, az: number, bx: number, bz: number) => {
     const dx = wrapDelta(ax, bx, size), dz = wrapDelta(az, bz, size)
     return Math.sqrt(dx * dx + dz * dz)
   }
   const free = (x: number, z: number, r: number) => {
-    if (road(x, z) < ROAD_FLAT_HALF + 2 + r) return false
+    if (roadIn(data, x, z) < ROAD_FLAT_HALF + 2 + r) return false
     for (const p of pads) if (apart(x, z, p.x, p.z) < 40 + r) return false
     for (const b of built) if (apart(x, z, b.x, b.z) < b.r + r) return false
+    if (drawn.length && riverEdgeDistance(rivers, wrapCoord(x, size), wrapCoord(z, size), 2 + r) < 2 + r) return false
     // A cavern's floor is walkable ground with a roof over it: the family lives at its mouth, not in it.
     if (nearCavern(data, x, z, 2 + r)) return false
     return clear?.(x, z, r) ?? true
@@ -164,8 +178,8 @@ function settle(survey: ResidentSurvey, sites: Site[], ice: boolean, specAt: (x:
  * ground; among equals, snow underfoot, room to stand, and a road near enough to be seen from.
  */
 export function yetiHome(data: TerrainData, sampler: HeightSampler, survey: ResidentSurvey, specAt: (x: number, z: number) => GroupSpec): ResidentHome | undefined {
-  const { size } = data, half = size / 2, seed = subSeed(data.seed, 0x1012)
-  const land = (x: number, z: number) => sampler.heightAt(x, z)
+  const { size } = data, half = size / 2, seed = subSeed(data.seed, 0x1012), made = madeGround(sampler)
+  const land = (x: number, z: number) => made.heightAt(x, z)
   const phases = glacialFieldPhases(data.seed)
   const pad = data.layout.spawns[0] ?? { x: 0, z: 0 }
   const luck = (k: number, stream: number) => hash2(k, stream, seed) / 4294967296
@@ -215,8 +229,8 @@ export function yetiHome(data: TerrainData, sampler: HeightSampler, survey: Resi
  */
 export function bearHomes(data: TerrainData, sampler: HeightSampler, survey: ResidentSurvey, yeti: { x: number; z: number } | undefined,
   specs: readonly ((x: number, z: number) => GroupSpec)[]): (ResidentHome | undefined)[] {
-  const { size } = data, half = size / 2, seed = subSeed(data.seed, 0x1013)
-  const land = (x: number, z: number) => sampler.heightAt(x, z)
+  const { size } = data, half = size / 2, seed = subSeed(data.seed, 0x1013), made = madeGround(sampler)
+  const land = (x: number, z: number) => made.heightAt(x, z)
   const pad = data.layout.spawns[0] ?? { x: 0, z: 0 }
   const luck = (k: number, stream: number) => hash2(k, stream, seed) / 4294967296
   const sites: Site[] = []

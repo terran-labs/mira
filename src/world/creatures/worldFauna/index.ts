@@ -22,6 +22,7 @@ import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSu
 import type { TerrainData } from '../../terrain/generate'
 import type { HeightSampler } from '../../terrain/sampler'
 import { sierraBasinFrame } from '../../terrain/glacialBasinFrame'
+import { madeGround } from '../../terrain/madeGround'
 import { alpineRevision } from '../../terrain/settings'
 import { hasAlpineFaunaHabitat, hasGlacialBasin, usesGlacialBasinPasses } from '../../terrain/worldTraits'
 import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
@@ -177,6 +178,9 @@ function shadeGeometry() {
   geometry.setIndex(indices)
   return geometry
 }
+
+/** How near a small animal of this group has to have a quiet visitor to walk over to them, metres: the cottontails, then the rest. */
+const smallFar = (group: number) => group === 0 ? 9.5 : 7.5
 
 /** Current look weight without mutating watcher state (used while paused / capturing, #796). */
 function attentionAt(actor: Watcher, seconds: number): number {
@@ -385,7 +389,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   let loonSlot = Number.NaN
   const lane = swimHome(land, frame, lakeWaterY)
   const ripples: THREE.Mesh[] = []
-  const freshwater = resolveFreshwaterHabitat(land, frame, lane, lakeHabitat)
+  const freshwater = resolveFreshwaterHabitat(land, frame, lane, lakeHabitat, wrapSize)
   const surface: Ground = (x, z) => {
     const y = water?.(x, z)
     return y !== undefined && Number.isFinite(y) && y > lakeWaterY - 2 ? y : lakeWaterY
@@ -448,7 +452,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   // belly-up back-floating on the surface, and curious underwater curves past diving vehicles.
   if (freshwater.otterHome) {
     const otterHome = freshwater.otterHome
-    const otterLog = freshwater.sunkenLogs[0]
+    const otterLog = freshwater.otterLog
     const otterSpecs = [
       ['River otter', 1.0, 0, 0x710a3],
       ['Young river otter', 0.84, 15.5, 0x710b9],
@@ -967,7 +971,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
         const margin = animal.group === 0 ? 2.2 : .5
         const spare = groupBusy ? 0 : creatureStanding(smallPlan, animal.group, animal.index, shown, standing) - margin
         if (spare > minSpare) {
-          const near = animal.group === 0 ? 2.6 : 1.8, far = animal.group === 0 ? 9.5 : 7.5
+          const near = animal.group === 0 ? 2.6 : 1.8, far = smallFar(animal.group)
           let guest: WorldPerson | undefined, best = far
           for (const person of people) {
             if (!Number.isFinite(person.x + person.z)) continue
@@ -982,8 +986,8 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
               smallPlan.groups[animal.group], animal.index, standing, Math.ceil(shown * 2) / 2,
               gx, gz, spare,
               animal.group === 0
-                ? { near: 2.6, far: 9.5, keeps: 2.2, maxWalk: 2.6, rest: 6.5, least: 2.2 }
-                : { near: 1.8, far: 7.5, keeps: 1.4, maxWalk: .9, rest: 2.2, least: .8 },
+                ? { near: 2.6, far, keeps: 2.2, maxWalk: 2.6, rest: 6.5, least: 2.2 }
+                : { near: 1.8, far, keeps: 1.4, maxWalk: .9, rest: 2.2, least: .8 },
             )
             animal.settled = animal.trip ? shown + spare : shown + 3
             animal.visitor = guest.id
@@ -1141,7 +1145,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
         const dx = wx - refX, dz = wz - refZ
         if (dx * dx + dz * dz > maxR * maxR) continue
       }
-      visit(px, py, pz, deer.shieldRadius, DEER_BUFFER, 'sierra-deer', 'mule deer', !deer.trip)
+      visit(px, py, pz, deer.shieldRadius, DEER_BUFFER, 'sierra-deer', 'mule deer', !deer.trip, VISIT_FAR)
     }
     for (let i = 0; i < small.length; i++) {
       const animal = small[i]
@@ -1167,7 +1171,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
         const dx = wx - refX, dz = wz - refZ
         if (dx * dx + dz * dz > maxR * maxR) continue
       }
-      visit(px, py, pz, animal.shieldRadius, buf, `sierra-small:${animal.group}`, SMALL_LABELS[animal.group] ?? 'wildlife', !animal.trip)
+      visit(px, py, pz, animal.shieldRadius, buf, `sierra-small:${animal.group}`, SMALL_LABELS[animal.group] ?? 'wildlife', !animal.trip, smallFar(animal.group))
     }
     for (let i = 0; i < actors.length; i++) {
       const actor = actors[i]
@@ -1192,7 +1196,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
         const dx = wx - refX, dz = wz - refZ
         if (dx * dx + dz * dz > maxR * maxR) continue
       }
-      visit(px, py, pz, actor.shieldRadius, buf, actor.wildlifeId, actor.wildlifeLabel, true)
+      visit(px, py, pz, actor.shieldRadius, buf, actor.wildlifeId, actor.wildlifeLabel, true, actor.radius)
     }
   })
   function dispose() {
@@ -1298,6 +1302,14 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   return { update, dispose, creatures: plan, smallCreatures: smallPlan, freshwater }
 }
 
+/**
+ * Where a world's herds and small residents are at home. On the world as it was made (#542): the shore is
+ * found by walking the ground, and a hollow dug on the way moved every one of them.
+ */
+export function faunaFrameOf(data: TerrainData, sampler: HeightSampler): FaunaFrame {
+  return usesGlacialBasinPasses(data) ? sierraBasinFrame(data) : multiLakeFaunaFrame(data.made ?? data, madeGround(sampler))
+}
+
 /** Alpine valley deer herd & lakeside residents recipe for `createWorldFauna`. */
 export const ALPINE_FAUNA_RECIPE: WorldFaunaRecipe = {
   id: 'alpine-valley-fauna',
@@ -1310,7 +1322,7 @@ export const ALPINE_FAUNA_RECIPE: WorldFaunaRecipe = {
       ctx.liquidHeightAt,
       hasGlacialBasin(ctx.data),
       ctx.clear,
-      basin ? sierraBasinFrame(ctx.data) : multiLakeFaunaFrame(ctx.data, ctx.sampler),
+      faunaFrameOf(ctx.data, ctx.sampler),
       basin ? worldFaunaCover(ctx.sampler) : undefined,
       ctx.lakeHabitat,
       ctx.data.size,

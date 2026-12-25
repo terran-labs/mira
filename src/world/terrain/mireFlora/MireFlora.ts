@@ -3,7 +3,8 @@ import type { System } from '../../../core/Game'
 import type { RAPIER } from '../../../core/physics'
 import type { HeightSampler } from '../sampler'
 import { LOOK_MIRE } from '../SucculentGroves'
-import type { createGrove, Site, Water } from './grove'
+import type { WaterIn } from '../madeGround'
+import type { createGrove, GroveSkin, Site, Water } from './grove'
 
 /** Only the lifecycle hook loads at boot. A world change invalidates a pending import
  * before the new ground and its grottos become available in separate rebuild steps. */
@@ -13,11 +14,12 @@ export class MireFlora implements System {
   private retryAt = 0
   private grove?: ReturnType<typeof createGrove>
   private loading?: Promise<void>
+  private readonly kept: { skin?: GroveSkin } = {}
 
   constructor(
     private scene: Scene, private sampler: HeightSampler, private camera: Camera,
     private entered: () => boolean, private grottos: () => readonly Site[],
-    private level: Water, private waves: Water, private sun: () => number,
+    private level: WaterIn, private waves: Water, private sun: () => number,
     private world?: RAPIER.World,
   ) {}
 
@@ -65,7 +67,7 @@ export class MireFlora implements System {
       if (revision !== this.revision) return
       if (!this.entered()) { this.ready = true; return }
       this.retryAt = 0
-      this.grove = createGrove(this.scene, this.sampler, this.level, this.grottos(), this.waves, this.world)
+      this.grove = createGrove(this.scene, this.sampler, this.level, this.grottos(), this.waves, this.world, this.kept)
     }).catch(err => {
       if (revision === this.revision) {
         this.ready = true
@@ -103,5 +105,9 @@ export class MireFlora implements System {
     this.grove?.update(dt, this.camera.position, this.sun())
   }
 
-  dispose() { this.clear() }
+  dispose() {
+    this.clear()
+    this.kept.skin?.free()
+    this.kept.skin = undefined
+  }
 }

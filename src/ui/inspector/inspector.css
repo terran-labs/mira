@@ -105,6 +105,8 @@ html .mira-shell .world-inspector .is-search-hidden { display: none !important; 
 .mira-shell .world-inspector input[type=number] { width: 100%; min-height: 26px; padding: 2px 6px; border-radius: 6px; border: 1px solid rgb(255 255 255 / .16); background: rgb(0 0 0 / .28); color: var(--s3-ink); font: 400 13px system-ui, sans-serif; }
 .mira-shell .wi-seg { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
 .mira-shell .world-inspector .wi-seg button { padding: 3px 9px; font-size: 12.5px; }
+/* The reset above (all: unset) would show a hidden choice again: a merged world's look is hidden on other worlds (#1093). */
+.mira-shell .world-inspector .wi-seg button[hidden] { display: none; }
 .mira-shell .world-inspector .wi-gravity-presets { grid-column: 1 / -1; justify-content: center; }
 .mira-shell .world-inspector .wi-gravity-presets > button { min-height: 32px; }
 /* Earth, Mars and Moon share one centred line under the World slider, down to a 320 px phone (#757).
@@ -230,10 +232,11 @@ html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row > .wi-gravity
    step aside until Create is tapped again, so nothing sits on top of a slider. .has-inspector
    (Inspector.flag) stands for "panel not hidden"; touch-controls follow the shell in body. */
 /* The chat button steps aside too: on a phone it floated over the open cards' controls. */
-:root .mira-shell.exploration-ui.has-touch.has-inspector ~ .touch-controls, :root .mira-shell.exploration-ui.has-touch.has-inspector .shell-minimap { opacity: 0; pointer-events: none; transition: opacity .3s ease; }
+/* Building is done on the world beside the open Build card, with the drive stick for its camera (build-mode.css). */
+:root:where(:not(.mira-building)) .mira-shell.exploration-ui.has-touch.has-inspector ~ .touch-controls, :root .mira-shell.exploration-ui.has-touch.has-inspector .shell-minimap { opacity: 0; pointer-events: none; transition: opacity .3s ease; }
 /* The drive buttons set pointer-events: auto on themselves, so the faded buttons still took
    taps meant for the rail (BRAKE sat over the Sea choice on a phone held sideways). */
-:root .mira-shell.exploration-ui.has-touch.has-inspector ~ .touch-controls * { pointer-events: none; }
+:root:where(:not(.mira-building)) .mira-shell.exploration-ui.has-touch.has-inspector ~ .touch-controls * { pointer-events: none; }
 @media (max-width: 700px), (max-height: 500px) { .mira-shell .world-inspector { top: 58px; right: max(10px, env(safe-area-inset-right)); width: min(340px, calc(100vw - 20px)); max-height: calc(100dvh - 68px); } }
 /* Day length (dayLength.ts): a log slider, the length in minutes, and a line under them saying
    whether the planet's orbit sets it, with a way back to that default. */

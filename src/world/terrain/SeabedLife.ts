@@ -12,7 +12,7 @@ import { structuralOccupancy } from './sceneryOccupancy'
  * Ultra). Bucketed into 8x8 spatial patches so instances wrap seamlessly across the torus seam.
  */
 import { headlightFadeIn, headlightFadeOut, headlightsEnabled } from '../../vehicles/effects/headlights'
-import { Chimneys, placeThermalVents, ventLift, type ThermalVent } from './thermalVents'
+import { Chimneys, placeThermalVents, ventBed, ventLift, type ThermalVent } from './thermalVents'
 import { VentFauna } from './ventFauna'
 import type { SpringFlora } from './springFlora'
 import { fishLamp, fishSeparation, shoalTraffic } from '../water/fishLamp'
@@ -42,6 +42,7 @@ import { emitFaunaFlash } from '../water/AbyssalFauna'
 import type { TerrainData } from './generate'
 import { fbm, hash2, smoothstep as smoothstepNum, subSeed } from './noise'
 import { HeightSampler } from './sampler'
+import { laidOnce, madeGround } from './madeGround'
 import type { TerrainMaterial } from './material'
 import { BED_NORMAL, BED_ROUGHNESS, bedShareNode, blendU, syncVegBlend } from './vegBlend'
 import { seaFrozen } from './seaIce'
@@ -141,6 +142,8 @@ export interface SeabedCobbleItem {
   scaleXZ: number
   scaleY: number
   shade: number
+  /** The level of the lake it lies in, where that is not the sea. */
+  surface?: number
 }
 
 export interface SeabedGrassItem {
@@ -153,6 +156,8 @@ export interface SeabedGrassItem {
   r: number
   g: number
   b: number
+  /** The level of the lake it grows in, where that is not the sea. */
+  surface?: number
 }
 
 export interface SeabedKelpItem {
@@ -354,6 +359,58 @@ function lanternPalette(look: number, t: number, huePick: number): {
   return { r: 0.78, g: 0.36 + 0.2 * t, b: 0.94, glowR: 0.96, glowG: 0.46, glowB: 1.0 }
 }
 
+/** The tallest kelp that keeps its crown under the swell's troughs in water this deep, m. */
+const kelpRoom = (depth: number): number => Math.min((depth - (1.35 + 0.55 * smoothstepNum(4.0, 6.5, depth))) / KELP_CROWN_TOP, depth - 1.35)
+
+/** The list a bed's things were laid in, and what became of each on ground somebody has shaped: null where it is gone. */
+const laidAs = new WeakMap<readonly unknown[], { laid: readonly { x: number; z: number }[]; now: readonly unknown[] }>()
+
+/**
+ * What grows on the bed as the world was made, as a bed somebody has shaped now carries it (#542).
+ * Nothing moves where the bed did not. Elsewhere a thing follows its own ground, no taller than the
+ * water over it, and goes where the bed came out of its depth, turned too steep, or rose into a shoal.
+ */
+function standingLife(now: HeightSampler, sea: number, laid: SeabedLifeLayout): SeabedLifeLayout {
+  const made = madeGround(now), n = { x: 0, y: 1, z: 0 }
+  const keep = <T extends { x: number; z: number }>(list: T[], as: (item: T) => T | null): T[] => {
+    const each = list.map(as), out = each.filter(item => item !== null)
+    if (out.length < list.length) laidAs.set(out, { laid: list, now: each })
+    return out
+  }
+  /** Things rooted `least` to `most` metres down on a bed of at least `up`, then fitted to the depth. */
+  const rooted = <T extends { x: number; y: number; z: number; surface?: number }>(list: T[], least: number, most: number, up: number, fit: (item: T, depth: number) => T | null = item => item) =>
+    keep(list, item => {
+      const y = now.heightAt(item.x, item.z), depth = (item.surface ?? sea) - y
+      if (y === made.heightAt(item.x, item.z)) return item
+      if (depth < least || depth > most || now.normalAt(item.x, item.z, n).y <= up) return null
+      return fit({ ...item, y }, depth)
+    })
+  const shorter = <T extends { height: number }>(room: (depth: number) => number, least: number) => (item: T, depth: number): T | null => {
+    const height = Math.min(item.height, room(depth))
+    return height < least ? null : { ...item, height }
+  }
+  const swims = (f: SeabedFishItem): boolean => {
+    for (const [x, z] of [[f.cx, f.cz], [f.cx + f.radius, f.cz], [f.cx - f.radius, f.cz], [f.cx, f.cz + f.radius], [f.cx, f.cz - f.radius]] as const) {
+      const bed = now.heightAt(x, z)
+      if (bed !== made.heightAt(x, z) && bed > f.cy - 0.3) return false
+    }
+    return true
+  }
+  return {
+    cobbles: rooted(laid.cobbles, 1.1, 9.5, 0.55),
+    grass: rooted(laid.grass, 0.82, 16, 0.55),
+    seaweed: rooted(laid.seaweed, 1.2, 24, 0.52, shorter(depth => depth - 0.6, 0.65)),
+    kelp: rooted(laid.kelp, 3.2, 34, 0.5, shorter(kelpRoom, 2.1)),
+    lanterns: rooted(laid.lanterns, 1.4, 30, 0.52, shorter(depth => depth - 0.7, 0.85)),
+    fish: laid.fish.filter(swims),
+    vents: keep(laid.vents, vent => {
+      if (now.heightAt(vent.x, vent.z) === made.heightAt(vent.x, vent.z)) return vent
+      const y = ventBed(now, sea, vent.x, vent.z, vent.height, n)
+      return y === null ? null : { ...vent, y }
+    }),
+  }
+}
+
 /** What the whale sharks and the sea's animals plan round. */
 export interface SeabedSites {
   readonly kelp: readonly Readonly<SeabedKelpItem>[]
@@ -368,7 +425,8 @@ const seabedSites = new WeakMap<BenthicLayout, SeabedSites>()
  * Only these two lists are kept: the drawn seabed holds them anyway, and the rest runs to thousands of plants.
  */
 export function worldSeabedSites(data: TerrainData, sea: number): SeabedSites {
-  return seabedSites.get(worldReefLayout(data, sea)) ?? buildSeabedLifeLayout(data, sea, 1, false, true)
+  // On shaped ground the lists are the made world's as the bed now carries them, which is quick to ask again (#542).
+  return (data.made ? undefined : seabedSites.get(worldReefLayout(data, sea))) ?? buildSeabedLifeLayout(data, sea, 1, false, true)
 }
 
 /**
@@ -384,6 +442,11 @@ export function buildSeabedLifeLayout(
   frozen: boolean,
   ventsOn = false,
 ): SeabedLifeLayout {
+  const made = data.made
+  if (made) {
+    const now = new HeightSampler(data)
+    return standingLife(now, sea, laidOnce(now, `seabed ${sea} ${seaKind} ${frozen} ${ventsOn}`, () => buildSeabedLifeLayout(made, sea, seaKind, frozen, ventsOn)))
+  }
   const cobbles: SeabedCobbleItem[] = []
   const grass: SeabedGrassItem[] = []
   const fish: SeabedFishItem[] = []
@@ -544,8 +607,7 @@ export function buildSeabedLifeLayout(
               // Keep open-water kelp crown pods (KELP_CROWN_TOP * height) cleanly below default 2.4 m
               // swell troughs (~1.2 m below mean sea) so upper orbs stay submerged and refracted, while
               // preserving shallow shoaled coastal kelp (height >= 2.1, y + height <= sea - 1.3; #700).
-              const topClearance = 1.35 + 0.55 * smoothstepNum(4.0, 6.5, kDepth)
-              const height = Math.min((kDepth - topClearance) / KELP_CROWN_TOP, kDepth - 1.35, rawH)
+              const height = Math.min(kelpRoom(kDepth), rawH)
               const girth = 0.78 + 0.78 * unit(hash2(cx, cz, seed + 313))
               if (height >= 2.1 && clearOfStructures(kx, kz, girth) && !occupancy.overlaps(kx, kz, girth * SceneryCatalog.kelp.radius, SceneryCatalog.kelp.clearance)) {
                 const pal = kelpPalette(look, unit(hash2(cx, cz, seed + 277)), unit(hash2(cx, cz, seed + 283)))
@@ -670,6 +732,7 @@ export function buildSeabedLifeLayout(
               r: bright * (0.48 + 0.20 * tintShift),
               g: bright * (0.86 + 0.18 * tintShift),
               b: bright * (0.30 + 0.14 * (1 - tintShift)),
+              surface: waterY,
             })
             addedPond++
             totalPond++
@@ -686,6 +749,7 @@ export function buildSeabedLifeLayout(
                 scaleXZ: 0.65 + 0.9 * unit(hash2(px, pz, lkSeed + 127)),
                 scaleY: 0.5 + 0.55 * unit(hash2(px, pz, lkSeed + 139)),
                 shade: 0.42 * (0.74 + 0.36 * unit(hash2(px, pz, lkSeed + 151))),
+                surface: waterY,
               })
               addedCobbles++
               totalCobbles++
@@ -2304,11 +2368,10 @@ function bucketizePatch<T extends { x: number; z: number }>(
   patchIdx: (x: number, z: number) => number,
   seed: number,
 ): T[][] {
-  const buckets: T[][] = Array.from({ length: PATCHES * PATCHES }, () => [])
-  for (let i = 0; i < items.length; i++) {
-    const item = items[i]
-    buckets[patchIdx(item.x, item.z)].push(item)
-  }
+  const buckets: (T | null)[][] = Array.from({ length: PATCHES * PATCHES }, () => [])
+  // Shaped ground: the shuffle is over what was laid, so losing one plant does not change which of the others are drawn.
+  const shaped = laidAs.get(items), laid = shaped?.laid ?? items, now = (shaped?.now ?? items) as readonly (T | null)[]
+  for (let i = 0; i < laid.length; i++) buckets[patchIdx(laid[i].x, laid[i].z)].push(now[i])
   for (let b = 0; b < buckets.length; b++) {
     const list = buckets[b]
     let s = (seed ^ Math.imul(b + 1, 0x9e3779b1)) >>> 0
@@ -2320,7 +2383,7 @@ function bucketizePatch<T extends { x: number; z: number }>(
       list[j] = tmp
     }
   }
-  return buckets
+  return buckets.map(list => list.filter(item => item !== null))
 }
 
 export class SeabedLife implements System {
@@ -3248,7 +3311,6 @@ export class SeabedLife implements System {
       for (const mesh of p.detail ? [p.mesh, p.detail.mesh] : [p.mesh]) {
         this.group.remove(mesh)
         if (!p.isCobble) mesh.geometry.dispose()
-        mesh.dispose()
         retire(mesh)
       }
     }

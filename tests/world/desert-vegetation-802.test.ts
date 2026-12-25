@@ -6,6 +6,7 @@ import { wrapDelta } from '../../shared/wrap'
 import type { Game } from '../../src/core/Game'
 import { initPhysics, RAPIER } from '../../src/core/physics'
 import { qualityLevel, qualityProfile } from '../../src/core/quality'
+import { RETIRE_FRAMES, freeRetired } from '../../src/core/retire'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import type { Terrain } from '../../src/world/Terrain'
@@ -296,6 +297,8 @@ describe('Live Desert procedural vegetation (#802)', () => {
     }
     sampler.data = volcData
     sys.rebuild()
+    // A mesh goes a few drawn frames later, once its replacement holds the shader.
+    for (let i = 0; i < RETIRE_FRAMES; i++) freeRetired({})
     expect(disposed).toHaveBeenCalledTimes(owned.length)
     expect(sys.group.children).toHaveLength(0)
     expect(sys.atlasInfo).toBeNull()
@@ -322,6 +325,41 @@ describe('Live Desert procedural vegetation (#802)', () => {
     }
     mobile.dispose()
     expect(scene.children).toHaveLength(0)
+    world.free()
+  })
+
+  it('keeps its painted skin and its compiled material when a brush stroke plants it again in view (#542)', () => {
+    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 }), scene = new THREE.Scene()
+    params.set(qualityProfile.def.id, 2)
+    params.set(qualityLevel.def.id, 4)
+    applyPlanet('desert', 8021)
+    snapSeaLevel()
+    const desert = sharedTerrain(8021, currentTerrainSettings()), sampler = new HeightSampler(desert)
+    const sys = new BiomeFloraSystem(scene, world, sampler, new THREE.PerspectiveCamera(55, 16 / 9, 0.2, 2000))
+    sys.update(1)
+    const plants = sys.plantCount, material = sys.materialHandle!, disposed = vi.fn()
+    expect(plants).toBeGreaterThan(80)
+    material.addEventListener('dispose', disposed)
+    const gone = vi.fn(), old = sys.group.children as THREE.InstancedMesh[]
+    for (const mesh of old) mesh.addEventListener('dispose', gone)
+    const count = old.length
+    sys.rebuild()
+    sys.update(1)
+    // The compiled shader goes with the last mesh that uses it, so the old ones outlive the first frame of the new.
+    expect(gone, 'an old plant freed before the new ones have drawn').not.toHaveBeenCalled()
+    for (let i = 0; i < RETIRE_FRAMES; i++) freeRetired({})
+    expect(gone, 'old plants freed after that').toHaveBeenCalledTimes(count)
+    expect(sys.plantCount).toBe(plants)
+    expect(sys.materialHandle, 'a new material compiles in view').toBe(material)
+    expect(disposed, 'the skin was thrown away').not.toHaveBeenCalled()
+    // Leaving the planet still frees it.
+    applyPlanet('volcanic', 42)
+    snapSeaLevel()
+    sampler.data = sharedTerrain(42, currentTerrainSettings())
+    sys.rebuild()
+    expect(disposed).toHaveBeenCalledTimes(1)
+    expect(sys.atlasInfo).toBeNull()
+    sys.dispose()
     world.free()
   })
 

@@ -11,6 +11,7 @@
  * so a shark always faces the way it moves and turns as smoothly as its route does.
  */
 import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
+import { drain } from '../../../core/sliced'
 import { hash2 } from '../../terrain/noise'
 import {
   BED_CLEARANCE, CURIOUS_SECONDS, RING_BLEND, cellOf,
@@ -679,13 +680,18 @@ export function bodyPointOf(pose: WhaleSharkPose, x: number, y: number, z: numbe
  * vets the same way.
  */
 export function vetPlan(plan: WhaleSharkPlan, step = 2): WhaleSharkPlan {
+  return drain(vetPlanSteps(plan, step))
+}
+
+/** The same a moment of the cycle at a time, for a plan made while the game is in play (mount.ts). */
+export function* vetPlanSteps(plan: WhaleSharkPlan, step = 2): Generator<undefined, WhaleSharkPlan> {
   const pose = newPose()
   const unsound = new Set<number>()
   for (let fi = 0; fi < plan.families.length; fi++) {
     const fam = plan.families[fi]
     let sound = false
     for (let pass = 0; pass < 4; pass++) {
-      const bad = firstFault(plan, fi, step, pose)
+      const bad = yield* firstFaultSteps(plan, fi, step, pose)
       if (!bad) { sound = true; break }
       if (bad.event) fam.events = fam.events.filter(e => e !== bad.event)
       else if (bad.leg) {
@@ -698,7 +704,7 @@ export function vetPlan(plan: WhaleSharkPlan, step = 2): WhaleSharkPlan {
       } else break
     }
     // A sound one has just been followed through its whole cycle, and nothing has changed since (#1113).
-    if (!sound && firstFault(plan, fi, step, pose)) unsound.add(fi)
+    if (!sound && (yield* firstFaultSteps(plan, fi, step, pose))) unsound.add(fi)
   }
   if (!unsound.size) return plan
   // A family that still leaves its water is not drawn at all: a shark is never shown over land.
@@ -713,11 +719,15 @@ export function vetPlan(plan: WhaleSharkPlan, step = 2): WhaleSharkPlan {
   return plan
 }
 
+interface Fault { t: number; member: number; event: WhaleSharkEvent | null; leg: WhaleSharkLeg | null }
 /** The first place a member is out of its water, with what put it there. Null when the whole cycle is sound. */
-export function firstFault(plan: WhaleSharkPlan, fi: number, step: number, pose = newPose()):
-  { t: number; member: number; event: WhaleSharkEvent | null; leg: WhaleSharkLeg | null } | null {
+export function firstFault(plan: WhaleSharkPlan, fi: number, step: number, pose = newPose()): Fault | null {
+  return drain(firstFaultSteps(plan, fi, step, pose))
+}
+function* firstFaultSteps(plan: WhaleSharkPlan, fi: number, step: number, pose: WhaleSharkPose): Generator<undefined, Fault | null> {
   const fam = plan.families[fi]
   for (let t = 0; t < plan.cycle; t += step) {
+    yield
     // Evaluate at room time t - phase so the cycle time runs 0..cycle.
     const room = t - fam.phase
     for (let mi = 0; mi < fam.members.length; mi++) {

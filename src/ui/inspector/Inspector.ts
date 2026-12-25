@@ -19,8 +19,9 @@ import { CAMERA_MODE_CHOICES, normalizeCameraMode } from '../../core/cameraModes
  * anywhere and it appears. The data side is model.ts, which has no DOM and is tested alone.
  */
 import { params, worldGravity, type ParamValue } from '../../../shared/params'
+import { isMergedWorld, recipeIdForLook } from '../../../shared/recipes'
 import { applyPreset, matchPreset, presetsFor } from '../../../shared/presets'
-import { canEditWorld, resetWorld } from '../worldPermissions'
+import { canEditWorld, resetRefusal, resetWorld } from '../worldPermissions'
 import { buildTree, migrateOpenCards, CARD_ORDER, RETIRED_CARDS, describe, shownDef, shownValue, storedValue, exportDefs, exportSection, exportWorld, fraction, limits, parseWorld, pasteSummary, show, type GroupNode, type PropertyDef, type SectionNode } from './model'
 import './params'
 import { createDayPause, dayToPosition, fillDayLengthRow, showDay } from './dayLength'
@@ -224,6 +225,32 @@ interface RowChoices {
   name: string
   options: readonly { value: number; label: string; glyph?: string }[]
   selected?(value: number): number
+  /** Left out, every option is offered. Given, an option's button shows only while this is true for the row's current value. */
+  offered?(value: number, current: number, left: number | null): boolean
+}
+
+/**
+ * May the Biome row offer `look` on a world whose look is `current`? A merged world's look only to the
+ * world that has it, or that had it until its host picked another one by hand (`left`), so one press
+ * goes back.
+ */
+export function lookOffered(look: number, current: number, left: number | null = null): boolean {
+  const id = recipeIdForLook(look)
+  return id !== null && (!isMergedWorld(id) || look === current || look === left)
+}
+
+/** The merged world's look a host left by hand, with the seeds of the world it belongs to. */
+export interface LeftLook { look: number; seed: unknown; nameSeed: unknown }
+
+/** What to remember when a player at `now` picks another look: the look left, if it is a merged world's. */
+export function leaveLook(now: LeftLook, before: LeftLook | null): LeftLook | null {
+  const id = recipeIdForLook(now.look)
+  return id !== null && isMergedWorld(id) ? now : before
+}
+
+/** The look `left` holds, if the open world is still the one it was left on. */
+export function leftLookOf(left: LeftLook | null, open: Omit<LeftLook, 'look'>): number | null {
+  return left && left.seed === open.seed && left.nameSeed === open.nameSeed ? left.look : null
 }
 
 /** "Mode (0 tag, 1 hill)" or "Glass: 0 Clear, 1 Frosted" gives a name and named choices. */
@@ -237,7 +264,11 @@ export function choicesOf(def: PropertyDef): RowChoices | null {
   const lo = Math.min(def.min, def.max), hi = Math.max(def.min, def.max)
   if (found.length < 2 || found.length !== hi - lo + 1 || found.some((option, i) => option.value !== lo + i)) return null
   const name = def.label.slice(0, def.label.search(/\d/)).replace(/[\s:(]+$/, '')
-  return { name: name || def.group, options: found.map(option => ({ value: option.value, label: option.label[0].toUpperCase() + option.label.slice(1) })) }
+  const options = found.map(option => ({ value: option.value, label: option.label[0].toUpperCase() + option.label.slice(1) }))
+  // The Biome row offers the worlds. The look of a merged world (#1093) shows only on a world that came
+  // with it, so an old world can always go back to its own state and no other world can be turned into one.
+  if (def.id === 'terrain.look') return { name: name || def.group, options, offered: lookOffered }
+  return { name: name || def.group, options }
 }
 
 /**
@@ -277,6 +308,8 @@ export interface ExtraCardOptions {
   fill?(): void
   /** Called when the card body becomes visible inside an open inspector (to flush deferred DOM). */
   onOpen?(): void
+  /** False: a card left open is closed on the next visit (Build, which would start a visit building). */
+  remember?: boolean
 }
 interface ExtraCard extends ExtraCardOptions { id: string; card: HTMLElement; summary(): string }
 
@@ -309,6 +342,7 @@ export class Inspector {
   private tooltip!: HTMLElement
   private tooltipTimer?: ReturnType<typeof setTimeout>
   private readonly abort = new AbortController()
+  private leftLook: LeftLook | null = null
   private readonly rows = new Map<string, { row: HTMLElement; sync(value: ParamValue): void; def: PropertyDef }>()
   /**
    * Every row's reset (resetControl.ts), keyed by its element so a setting shown twice keeps
@@ -431,6 +465,11 @@ export class Inspector {
       }
       if (this.dirty) return
       this.rows.get(id)?.sync(value)
+      // Another world is open: a look left on the last one is not offered here.
+      if (this.leftLook && (id === 'world.seed' || id === 'world.nameSeed')) {
+        const look = params.get('terrain.look')
+        if (look) this.rows.get('terrain.look')?.sync(look.value)
+      }
       if (id === 'gfx.quality') {
         const glass = params.get('hud.glass')
         if (glass) this.rows.get('hud.glass')?.sync(glass.value)
@@ -567,7 +606,8 @@ export class Inspector {
     const key = this.options.rememberOpen
     // A search opens every card with a match; that is not the player's choice.
     if (!key || this.element.classList.contains('is-searching')) return
-    try { localStorage.setItem(key, JSON.stringify([...this.restoring, ...this.openOrder])) } catch { /* Storage is optional. */ }
+    const kept = this.openOrder.filter(id => this.extras.get(id)?.remember !== false)
+    try { localStorage.setItem(key, JSON.stringify([...this.restoring, ...kept])) } catch { /* Storage is optional. */ }
   }
 
   setPlayerName(name: string): void { this.nameInput.value = name }
@@ -933,6 +973,8 @@ export class Inspector {
     this.dirty = false
     this.build()
   }
+  /** Whether a card is open in the stack, on screen or not. */
+  isCardOpen(id: string): boolean { return this.openOrder.includes(id) }
   /** Open one card (leaving the others as they are), easing as a header click does. */
   revealCard(id: string): void {
     this.ensureBuilt()
@@ -1153,6 +1195,18 @@ export class Inspector {
   }
   /** Keep each Handling dropdown showing the preset the current values match. */
   private readonly presetSyncs: (() => void)[] = []
+  private openWorld(): Omit<LeftLook, 'look'> {
+    return { seed: params.get('world.seed')?.value, nameSeed: params.get('world.nameSeed')?.value }
+  }
+
+  /**
+   * Called by the Biome row's own buttons and its reset, before they change the look. Not a listener on
+   * the setting: opening a saved world writes the same setting, seed first, and would be taken for a choice.
+   */
+  private rememberLook(def: PropertyDef): void {
+    if (def.id === 'terrain.look') this.leftLook = leaveLook({ look: Math.round(Number(params.get(def.id)?.value)), ...this.openWorld() }, this.leftLook)
+  }
+
   /**
    * The Handling dropdown at the top of a vehicle's settings group (shared/presets.ts): choosing
    * a preset sets its settings as the sliders would; the current preset is found by comparing
@@ -1277,7 +1331,8 @@ export class Inspector {
         } else {
           button.textContent = option.label
         }
-        button.addEventListener('click', () => params.set(def.id, option.value, 'local')); seg.append(button)
+        button.addEventListener('click', () => { this.rememberLook(def); params.set(def.id, option.value, 'local') }); seg.append(button)
+        if (choices.offered) button.hidden = !choices.offered(option.value, Math.round(Number(param.value)), leftLookOf(this.leftLook, this.openWorld()))
       }
       if (hasGlyph) seg.classList.add('has-icons')
       format = value => {
@@ -1291,6 +1346,7 @@ export class Inspector {
           const on = Number(button.dataset.value) === selected
           button.classList.toggle('is-on', on)
           button.setAttribute('aria-pressed', String(on))
+          if (choices.offered) button.hidden = !choices.offered(Number(button.dataset.value), selected, leftLookOf(this.leftLook, this.openWorld()))
         }
       }
     } else if (typeof def.default === 'boolean') {
@@ -1360,6 +1416,7 @@ export class Inspector {
     const run = () => {
       // Resetting is editing: a shared setting needs the same permission as its slider.
       if (def.scope === 'world' && !canEditWorld()) return
+      this.rememberLook(def)
       if (target.apply) target.apply()
       else { const value = target.value(); if (value !== undefined) params.set(def.id, value, 'local') }
       this.queueResets()
@@ -1955,6 +2012,8 @@ export class Inspector {
     // A growing region (the chat log) keeps its distance from its end through the measuring
     // below, which briefly gives it its default height and lets the browser clamp its scroll.
     const grows = [...stack.querySelectorAll<HTMLElement>('.wi-card.is-open [data-card-grow]')].filter(el => el.getClientRects().length > 0).map(el => ({ el, fromEnd: el.scrollHeight - el.scrollTop - el.clientHeight }))
+    // A list that scrolls inside its card (Build's) loses its place while it is measured at full height.
+    const lists = [...stack.querySelectorAll<HTMLElement>('.wi-card.is-open [data-card-scroll]')].map(el => ({ el, top: el.scrollTop }))
     // Measure every card at its own height: last fit's sizes come off first.
     for (const card of cards) if (card.classList.contains('is-sized')) { card.style.removeProperty('flex'); card.classList.remove('is-sized') }
     const measured = new Map<HTMLElement, FitCard>()
@@ -1988,6 +2047,7 @@ export class Inspector {
       if (height < fit.natural - 0.5 || visibleGrows(card).length > 0) { card.style.flex = `0 0 ${height}px`; card.classList.add('is-sized') }
     }
     for (const { el, fromEnd } of grows) el.scrollTop = el.scrollHeight - el.clientHeight - fromEnd
+    for (const { el, top } of lists) if (el.scrollTop !== top) el.scrollTop = top
     // Only a card the player has just opened is scrolled to; a fold opening inside a card
     // leaves the stack where the player put it.
     if (reveal && keep?.classList.contains('is-open') && keep.isConnected) this.revealAfterMotion(keep)
@@ -2135,7 +2195,7 @@ export class Inspector {
         const label = button.querySelector('span') ?? button
         if (!this.armed) { label.textContent = 'Confirm'; button.classList.add('is-warning'); this.armed = setTimeout(() => { this.armed = undefined; label.textContent = 'Reset'; button.classList.remove('is-warning') }, 4000); break }
         clearTimeout(this.armed); this.armed = undefined; label.textContent = 'Reset'; button.classList.remove('is-warning')
-        this.say(resetWorld() ? 'World reset to its defaults.' : 'The host has locked this world.'); break
+        this.say(resetWorld() ? 'World reset to its defaults.' : resetRefusal()); break
       }
     }
   }

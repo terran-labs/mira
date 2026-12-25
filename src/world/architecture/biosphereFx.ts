@@ -40,12 +40,22 @@ import { resolvedQualityProfile } from '../../core/quality'
 import { useAdaptiveRoughEnvironment } from '../terrain/vegBlend'
 import { SPACE_BASE_FINISH } from './meshBuilder'
 import { spaceBaseFinish } from './spaceBaseFinish'
+import { arrivalSweep } from './baseArrival'
 import { WINDOW_WARMTH, nightGlassWarmth, nightSolidGlow } from './baseNight'
 
 const _sampleFloatUniform = () => uniform(0)
 const _sampleColorUniform = () => uniform(new THREE.Color())
 export type UniformFloat = ReturnType<typeof _sampleFloatUniform>
 export type UniformColor = ReturnType<typeof _sampleColorUniform>
+
+/** What the build-in sweep reads (baseArrival.ts). Absent, a material has no sweep branch at all. */
+export interface ArrivalUniforms {
+  readonly clock: UniformFloat
+  readonly look: UniformFloat
+  readonly seconds: UniformFloat
+  readonly gain: UniformFloat
+  readonly tint: UniformColor
+}
 
 /**
  * Shared opaque PBR + breathing emissive material for space base architecture & biosphere flora.
@@ -56,6 +66,7 @@ export type UniformColor = ReturnType<typeof _sampleColorUniform>
 export function createSpaceBaseSolidMaterial(
   clock: UniformFloat,
   emissiveScale?: UniformFloat,
+  arrival?: ArrivalUniforms,
   night?: UniformFloat,
 ): THREE.MeshStandardNodeMaterial {
   const mat = new THREE.MeshStandardNodeMaterial({
@@ -79,13 +90,19 @@ export function createSpaceBaseSolidMaterial(
   const weathered = mix(baseCol, mineral, mineralWeight).mul(finish.x.add(1))
   const pulse = sin(clock.mul(1.45)).mul(surfAttr.w).add(1.0)
   const gain = emissiveScale ?? float(1.0)
-  mat.colorNode = skipInNormalsPrePass(weathered, vec3(0.5))
+  // A newly placed piece resolves under a rising lit edge: vec4(glow.rgb, shade), (0, 0, 0, 1) at rest.
+  const sweep = arrival ? arrivalSweep(arrival.clock, arrival.look, arrival.seconds, arrival.gain, arrival.tint).toVar() : null
+  mat.colorNode = skipInNormalsPrePass(sweep ? weathered.mul(sweep.w) : weathered, vec3(0.5))
   const roughness = surfAttr.x.sub(concrete.select(0.07, 0.0)).add(finish.y)
   mat.roughnessNode = skipInNormalsPrePass(clamp(roughness, 0.24, 0.96), float(0.5))
   mat.metalnessNode = skipInNormalsPrePass(clamp(surfAttr.y, 0.0, 0.92), float(0.0))
   const own = baseCol.mul(surfAttr.z).mul(pulse).mul(gain)
   // After dusk: landing lights along the glow inlays and the beacon (baseNight.ts). Nothing by day.
-  mat.emissiveNode = skipInNormalsPrePass(night ? own.add(nightSolidGlow(clock, night, baseCol, surfAttr.z)) : own, vec3(0.0))
+  const glow = night ? own.add(nightSolidGlow(clock, night, baseCol, surfAttr.z)) : own
+  // What the edge has not reached yet gives off no light of its own: the shade to the fourth
+  // power is 1 at rest and next to nothing ahead of the edge, so bloom cannot bring it back.
+  const built = sweep ? sweep.w.mul(sweep.w).mul(sweep.w).mul(sweep.w) : null
+  mat.emissiveNode = skipInNormalsPrePass(sweep && built ? glow.mul(built).add(sweep.xyz) : glow, vec3(0.0))
   return mat
 }
 
@@ -98,6 +115,7 @@ export function createSpaceBaseSolidMaterial(
 export function createGeodesicGlassMaterial(
   glassTint: UniformColor,
   clock?: UniformFloat,
+  arrival?: ArrivalUniforms,
   night?: UniformFloat,
 ): THREE.MeshStandardNodeMaterial {
   const mat = new THREE.MeshStandardNodeMaterial({
@@ -127,9 +145,13 @@ export function createGeodesicGlassMaterial(
   mat.roughnessNode = mix(float(0.20), float(0.12), poolMask)
   mat.metalnessNode = float(0.0)
   const coolGlow = glassTint.mul(fresnel.mul(0.16).add(0.035).add(poolShimmer.mul(0.16)))
-  mat.emissiveNode = warmth ? coolGlow.add(WINDOW_WARMTH.mul(warmth.mul(0.55))) : coolGlow
+  const glassGlow = warmth ? coolGlow.add(WINDOW_WARMTH.mul(warmth.mul(0.55))) : coolGlow
   const dayOpacity = clamp(fresnel.mul(0.46).add(0.14).add(poolMask.mul(0.32)), 0.12, 0.78)
-  mat.opacityNode = warmth ? dayOpacity.add(warmth.mul(0.12)) : dayOpacity
+  const opacity = warmth ? dayOpacity.add(warmth.mul(0.12)) : dayOpacity
+  // Glass not yet reached by the build-in edge is a faint pane; the edge itself lights it.
+  const sweep = arrival ? arrivalSweep(arrival.clock, arrival.look, arrival.seconds, arrival.gain, arrival.tint).toVar() : null
+  mat.emissiveNode = sweep ? glassGlow.mul(sweep.w.mul(sweep.w).mul(sweep.w).mul(sweep.w)).add(sweep.xyz.mul(0.6)) : glassGlow
+  mat.opacityNode = sweep ? opacity.mul(sweep.w.max(0.2)) : opacity
   return mat
 }
 

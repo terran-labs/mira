@@ -1,5 +1,6 @@
 import * as T from 'three/webgpu'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
+import { retire } from '../../../core/retire'
 import { nearestImage, wrapCoord } from '../../../../shared/wrap'
 import type { RAPIER } from '../../../core/physics'
 import { qualityLevel, resolvedQualityProfile } from '../../../core/quality'
@@ -13,6 +14,8 @@ import { nearEnclosurePlan } from '../caves/enclosurePlan'
 import { forestOccupancy } from '../forest'
 import { rng } from '../noise'
 import type { HeightSampler, Vec3Like } from '../sampler'
+import { carried, laidOnce, madeGround, type WaterIn } from '../madeGround'
+import { ROAD_FLAT_HALF } from '../roadConstants'
 import { structuralOccupancy } from '../sceneryOccupancy'
 import { materializationPointOf } from '../spawn'
 import { LOOK_MIRE } from '../SucculentGroves'
@@ -39,7 +42,28 @@ export function poolFits(sampler: HeightSampler, level: Water, x: number, z: num
   return true
 }
 
-export function mireSites(sampler: HeightSampler, level: Water, grottos: readonly Site[]) {
+/**
+ * The giants of a Mire world, on its ground as it now is (madeGround.ts).
+ * `grottos`: where they were laid (Grottos.laid), so one a stroke has removed shifts nothing here.
+ */
+export function mireSites(now: HeightSampler, water: WaterIn, grottos: readonly Site[]) {
+  const made = madeGround(now)
+  const laid = laidOnce(now, `mire ${grottos.map(g => `${g.x},${g.z}`).join()}`, () => layGiants(made, (x, z) => water(x, z, made.data), grottos))
+  if (now === made) return laid
+  const level: Water = (x, z) => water(x, z, now.data)
+  return laid.flatMap(p => {
+    // What floats needs its pool, what is rooted its dry bank.
+    if (p.floating) {
+      const y = level(p.x, p.z)
+      return poolFits(now, level, p.x, p.z, y, p.scale) ? [y === p.y ? p : { ...p, y }] : []
+    }
+    const radius = (p.kind === 'lantern' ? 2.5 : 4.3) * p.scale
+    const rise = carried(now, water, p.x, p.z, { radius, up: .964, dry: 1.9, road: ROAD_FLAT_HALF + radius + 2, trees: 0 })
+    return rise === null ? [] : [rise === 0 ? p : { ...p, y: p.y + rise }]
+  })
+}
+
+function layGiants(sampler: HeightSampler, level: Water, grottos: readonly Site[]) {
   const { data } = sampler, { size } = data
   const sites: Plant[] = []
   if (Math.round(data.settings.look) !== LOOK_MIRE) return sites
@@ -103,11 +127,20 @@ function batch(kind: Kind, tier: Tier, capacity: number, material: T.Material) {
   return { mesh, cost: geo.index!.count / 3, dirty: false }
 }
 
-export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water, grottos: readonly Site[],
-  waves: Water = level, world?: RAPIER.World) {
+/** The atlas and material, kept by MireFlora across worlds made again: see BloomSkin (StarBlooms.ts). */
+export interface GroveSkin { atlas: ReturnType<typeof paintVeins>; skin: ReturnType<typeof surface>; free(): void }
+function groveSkin(): GroveSkin {
+  const atlas = paintVeins(802), skin = surface(atlas)
+  return { atlas, skin, free: () => { skin.material.dispose(); deferTextureDispose(atlas) } }
+}
+
+export function createGrove(scene: T.Scene, sampler: HeightSampler, level: WaterIn, grottos: readonly Site[],
+  waves: Water = (x, z) => level(x, z, sampler.data), world?: RAPIER.World, kept?: { skin?: GroveSkin }) {
   const sites = mireSites(sampler, level, grottos)
   if (!sites.length) return null
-  const size = sampler.data.size, atlas = paintVeins(802), skin = surface(atlas)
+  const here: Water = (x, z) => level(x, z, sampler.data)
+  const size = sampler.data.size
+  const own = kept ? kept.skin ??= groveSkin() : groveSkin(), skin = own.skin
   const batches = new Map<Kind, ReturnType<typeof batch>[]>()
   for (const kind of species) {
     const capacity = sites.filter(p => p.kind === kind).length
@@ -224,8 +257,8 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
       for (const item of ordered) {
         const { p, d, x, z, tiers } = item
         if (p.floating) {
-          const water = level(p.x, p.z)
-          if (water !== p.y && !poolFits(sampler, level, p.x, p.z, water, p.scale)) continue
+          const water = here(p.x, p.z)
+          if (water !== p.y && !poolFits(sampler, here, p.x, p.z, water, p.scale)) continue
           if (dt > 0) item.y = waves(p.x, p.z) + .035
         }
         let tier = d < hero * hero && heroes > 0 ? 0 : d < mid * mid ? 1 : 2
@@ -251,16 +284,15 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
       physics.dispose()
       if (warmMesh) {
         warmMesh.removeFromParent()
-        warmMesh.dispose()
+        retire(warmMesh)
         warmMesh = null
       }
       for (const { mesh } of all) {
         mesh.removeFromParent()
-        mesh.dispose()
+        retire(mesh)
         mesh.geometry.dispose()
       }
-      skin.material.dispose()
-      deferTextureDispose(atlas)
+      if (!kept) own.free()
     },
   }
 }

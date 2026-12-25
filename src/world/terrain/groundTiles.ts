@@ -1,0 +1,183 @@
+/**
+ * What a reshape changed, so that everything standing on the rest of the world can stay as it is (#542).
+ *
+ * One brush stroke makes the whole world's ground again, but moves only a few hundred square metres of
+ * it. Remaking every rock, base, animal and far hill for that froze the picture for a third of a second
+ * a stroke. Each system therefore asks two things before it rebuilds: is what I would build the same
+ * (sameValue), and did the ground under it change (GroundTiles)? If neither did, it keeps what stands.
+ */
+import type { TerrainData } from './generate'
+import { HeightSampler } from './sampler'
+
+/** Tiles along each side: 32 m each on a 2 km world. */
+const SIDE = 64
+
+/** A set of places on a wrapping world, coarse on purpose: it may say yes too often, never no wrongly. */
+export class GroundTiles {
+  private readonly on = new Uint8Array(SIDE * SIDE)
+  /** The lowest the changed ground was or is, metres (changedGround). */
+  lowest = Infinity
+  private readonly half: number
+  private readonly perMetre: number
+  constructor(readonly size: number) {
+    this.half = size / 2
+    this.perMetre = SIDE / size
+  }
+
+  mark(x: number, z: number): void {
+    this.on[this.at(z) * SIDE + this.at(x)] = 1
+  }
+
+  /** Every place in `other` too. */
+  add(other: GroundTiles): this {
+    for (let i = 0; i < this.on.length; i++) this.on[i] |= other.on[i]
+    this.lowest = Math.min(this.lowest, other.lowest)
+    return this
+  }
+
+  /** True when any marked place may lie within `reach` metres of (x, z), measured round the world. */
+  touches(x: number, z: number, reach: number): boolean {
+    return this.touchesBox(x - reach, z - reach, x + reach, z + reach)
+  }
+
+  touchesBox(minX: number, minZ: number, maxX: number, maxZ: number): boolean {
+    if (!(maxX >= minX && maxZ >= minZ) || !Number.isFinite(minX + minZ + maxX + maxZ)) return true
+    const x0 = Math.floor((minX + this.half) * this.perMetre), z0 = Math.floor((minZ + this.half) * this.perMetre)
+    const nx = Math.min(SIDE, Math.floor((maxX + this.half) * this.perMetre) - x0 + 1)
+    const nz = Math.min(SIDE, Math.floor((maxZ + this.half) * this.perMetre) - z0 + 1)
+    for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+      if (this.on[wrap(z0 + j) * SIDE + wrap(x0 + i)]) return true
+    }
+    return false
+  }
+
+  /** True when a place marked here is one of `other`'s, or next to one. */
+  meets(other: GroundTiles): boolean {
+    for (let z = 0; z < SIDE; z++) for (let x = 0; x < SIDE; x++) {
+      if (!this.on[z * SIDE + x]) continue
+      for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) if (other.on[wrap(z + j) * SIDE + wrap(x + i)]) return true
+    }
+    return false
+  }
+
+  has(x: number, z: number): boolean { return this.on[this.at(z) * SIDE + this.at(x)] === 1 }
+  get empty(): boolean { return !this.on.includes(1) }
+
+  private at(v: number): number { return Number.isFinite(v) ? wrap(Math.floor((v + this.half) * this.perMetre)) : 0 }
+}
+const wrap = (i: number): number => ((i % SIDE) + SIDE) % SIDE
+
+/**
+ * Where two makings of one world differ: its heights, its rock and its distance from a road. Null when
+ * they are not the same world, or not on the same grid, so nothing of the old one can be kept.
+ */
+export function changedGround(old: TerrainData | null | undefined, next: TerrainData): GroundTiles | null {
+  if (!old || old.seed !== next.seed || old.size !== next.size || old.resolution !== next.resolution
+    || !sameValue(old.settings, next.settings)) return null
+  const out = new GroundTiles(next.size)
+  const n = next.resolution, cell = next.cell, half = next.size / 2
+  for (let k = 0; k < next.heights.length; k++) {
+    if (old.heights[k] !== next.heights[k]) out.lowest = Math.min(out.lowest, old.heights[k], next.heights[k])
+  }
+  for (const [a, b] of [[old.heights, next.heights], [old.volcanic, next.volcanic], [old.roadDist, next.roadDist]]) {
+    if (a.length !== b.length) return null
+    for (let j = 0, k = 0; j < n; j++) for (let i = 0; i < n; i++, k++) {
+      if (a[k] === b[k]) continue
+      // A sample shapes the cells on every side of it, and the slope of the cells beyond those.
+      const x = i * cell - half, z = j * cell - half
+      for (let v = -2; v <= 2; v += 2) for (let u = -2; u <= 2; u += 2) out.mark(x + u * cell, z + v * cell)
+    }
+  }
+  return out
+}
+
+/**
+ * True when two plain values hold the same numbers, text, lists and records, however deep. With
+ * `notes`, a field only `old` has does not count: a note a system left on its own copy.
+ */
+export function sameValue(old: unknown, next: unknown, notes = false): boolean {
+  if (Object.is(old, next)) return true
+  if (typeof old !== 'object' || typeof next !== 'object' || !old || !next) return old === next
+  if (old instanceof Float32Array && next instanceof Float32Array) return sameBits(old, next)
+  if (old instanceof Uint32Array && next instanceof Uint32Array) return sameBits(old, next)
+  if (ArrayBuffer.isView(next) || Array.isArray(next)) {
+    if (!(ArrayBuffer.isView(old) || Array.isArray(old))) return false
+    const a = old as ArrayLike<unknown>, b = next as ArrayLike<unknown>
+    if (a.length !== b.length) return false
+    for (let i = 0; i < b.length; i++) if (a[i] !== b[i] && !sameValue(a[i], b[i], notes)) return false
+    return true
+  }
+  const a = old as Record<string, unknown>, b = next as Record<string, unknown>
+  for (const key in b) if (!sameValue(a[key], b[key], notes)) return false
+  if (!notes) for (const key in a) if (a[key] !== undefined && !(key in b)) return false
+  return true
+}
+
+/** The same for two lists of 32 bit numbers, word by word: a world's ground is millions of them, and asking each through the general case took 70 ms a stroke. */
+function sameBits(old: Float32Array | Uint32Array, next: Float32Array | Uint32Array): boolean {
+  const n = old.length
+  if (n !== next.length) return false
+  const a = new Int32Array(old.buffer, old.byteOffset, n), b = new Int32Array(next.buffer, next.byteOffset, n)
+  for (let i = 0; i < n; i++) if (a[i] !== b[i]) return false
+  return true
+}
+
+/** True when changed ground, or ground beside it, was or is at or under `level`: a shore moved. */
+export function movedShore(changed: GroundTiles, data: TerrainData, level: number): boolean {
+  if (changed.lowest <= level) return true
+  const n = data.resolution, half = data.size / 2, beside = data.size / SIDE
+  for (let j = 0, k = 0; j < n; j++) for (let i = 0; i < n; i++, k++) {
+    if (data.heights[k] <= level && changed.touches(i * data.cell - half, j * data.cell - half, beside)) return true
+  }
+  return false
+}
+
+/** Where two plantings of one world differ: rows of `stride` numbers that start with x, y, z. */
+export function movedThings(old: ArrayLike<number>, next: ArrayLike<number>, stride: number, size: number): GroundTiles {
+  const out = new GroundTiles(size)
+  if (old === next) return out
+  const rows = new Map<number, number[]>()
+  // Rows are found by where they stand: x to the millimetre, then z.
+  const key = (a: ArrayLike<number>, i: number): number => Math.round(a[i] * 1000) * 67108864 + Math.round(a[i + 2] * 1000)
+  for (let i = 0; i < old.length; i += stride) {
+    const k = key(old, i), at = rows.get(k)
+    if (at) at.push(i); else rows.set(k, [i])
+  }
+  for (let i = 0; i < next.length; i += stride) {
+    const at = rows.get(key(next, i))
+    const same = at?.findIndex(o => { for (let c = 0; c < stride; c++) if (old[o + c] !== next[i + c]) return false; return true }) ?? -1
+    if (same >= 0) at!.splice(same, 1)
+    else out.mark(next[i], next[i + 2])
+  }
+  for (const at of rows.values()) for (const i of at) out.mark(old[i], old[i + 2])
+  return out
+}
+
+/** The world's ground, noting every place it is asked about until `settle()`: what a plan was made from. */
+export class NotingSampler extends HeightSampler {
+  readonly asked: GroundTiles
+  private noting = true
+  constructor(data: TerrainData) {
+    super(data)
+    this.asked = new GroundTiles(data.size)
+  }
+  settle(): void { this.noting = false }
+  /** A place asked about in some other way: what grows or flows there. */
+  note(x: number, z: number): void { if (this.noting) this.asked.mark(x, z) }
+  override heightAt(x: number, z: number): number {
+    if (this.noting) this.asked.mark(x, z)
+    return super.heightAt(x, z)
+  }
+  override normalAt<T extends { x: number; y: number; z: number }>(x: number, z: number, out: T): T {
+    if (this.noting) this.asked.mark(x, z)
+    return super.normalAt(x, z, out)
+  }
+  override heightAndNormalAt<T extends { x: number; y: number; z: number }>(x: number, z: number, out: T): number {
+    if (this.noting) this.asked.mark(x, z)
+    return super.heightAndNormalAt(x, z, out)
+  }
+  override sample(ix: number, iz: number): number {
+    if (this.noting) this.asked.mark(ix * this.data.cell - this.data.size / 2, iz * this.data.cell - this.data.size / 2)
+    return super.sample(ix, iz)
+  }
+}

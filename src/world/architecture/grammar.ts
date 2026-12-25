@@ -360,6 +360,12 @@ export interface DomeSpec {
   readonly haloRing?: boolean
   /** When present, turns the dome into a sealed showcase Biosphere Greenhouse with interior flora, mist & butterflies. */
   readonly biosphere?: BiosphereSpec
+  /**
+   * A vehicle can be inside it (the seabed dome, entered from below, #542): its glass collides from
+   * both sides. Otherwise the glass is one-sided outward, which suits a sealed dome: whatever is
+   * outside is held out, and anything that somehow got in is pushed out rather than trapped.
+   */
+  readonly enterable?: boolean
 }
 
 /** Playful sky-reaching glowing beacon spire with tapered ribs and floating luminous rings. */
@@ -573,6 +579,17 @@ export interface SpaceBasePlan {
   readonly footprintRadius: number
   /** Recommended placement for a scale-reference Omega Leviathan silhouette beside the main entrance. */
   readonly scaleVehiclePose: { readonly x: number; readonly y: number; readonly z: number; readonly yaw: number }
+  /**
+   * Join level, overlapping decks into one floor (deckFuse.ts). Set only on bases a player
+   * builds: a plan without it is meshed exactly as it always was. With it, the collider always
+   * has the one fused floor, so every player in a room drives the same surface.
+   */
+  readonly fuseDecks?: boolean
+  /**
+   * Whether the fused floor and its single outer rim are also what is drawn. A player's own
+   * setting (build.fuse): false draws each deck whole, and changes nothing a wheel can feel.
+   */
+  readonly fuseDrawn?: boolean
 }
 
 export interface ClearanceIssue {

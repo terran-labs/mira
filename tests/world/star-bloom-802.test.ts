@@ -2,6 +2,7 @@ import * as T from 'three/webgpu'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { params } from '../../shared/params'
 import { wrapDistance } from '../../shared/wrap'
+import { RETIRE_FRAMES, freeRetired } from '../../src/core/retire'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -10,7 +11,7 @@ import { SPAWN_BLEND_RADIUS } from '../../src/world/terrain/generate'
 import { ROAD_FLAT_HALF } from '../../src/world/terrain/roadConstants'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { bloomGeometry } from '../../src/world/terrain/starBloom/bloomGeometry'
-import { bloomSites, createStarBlooms } from '../../src/world/terrain/starBloom/StarBlooms'
+import { bloomSites, createStarBlooms, freeBloomSkin, type BloomSkin } from '../../src/world/terrain/starBloom/StarBlooms'
 import { validateShaderMesh } from '../lib/shaderScope'
 import { sharedTerrain } from './sharedTerrain'
 
@@ -112,7 +113,25 @@ describe('Mire star-blooms', () => {
       .map(resource => vi.spyOn(resource, 'dispose'))
     blooms.dispose()
     expect(scene.children).toHaveLength(0)
+    // A mesh goes a few drawn frames later, once its replacement holds the shader.
+    for (let i = 0; i < RETIRE_FRAMES; i++) freeRetired({})
     for (const dispose of freed) expect(dispose).toHaveBeenCalledOnce()
+  })
+
+  it('keeps its atlas and material for a world made again, and frees them once with their keeper (#542)', () => {
+    const { sampler, water } = mire()
+    const scene = new T.Scene(), atlas = new T.CanvasTexture({} as HTMLCanvasElement), paint = vi.fn(() => atlas)
+    const kept: { skin?: BloomSkin } = {}
+    const first = createStarBlooms(scene, sampler, water, [], paint, kept)!
+    const dispose = vi.spyOn(first.surface.material, 'dispose')
+    first.dispose()
+    const again = createStarBlooms(scene, sampler, water, [], paint, kept)!
+    expect(again.surface.material).toBe(first.surface.material)
+    expect(paint).toHaveBeenCalledOnce()
+    again.dispose()
+    expect(dispose).not.toHaveBeenCalled()
+    freeBloomSkin(kept.skin)
+    expect(dispose).toHaveBeenCalledOnce()
   })
 
   it('yields all 3 real LOD tier meshes with count=1 hidden warm-up instances and disposes cleanly (#408)', () => {

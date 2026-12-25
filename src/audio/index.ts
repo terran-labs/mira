@@ -158,7 +158,7 @@ const SPEECH_AUDIBLE_GAIN = 0.03
 export function cameraSubmersion(position: Position, terrain?: Pick<AudioTerrain, 'liquidHeightAt' | 'liquidKindAt'>): number {
   if (!terrain || !finitePos(position)) return 0
   if (terrain.liquidKindAt && !terrain.liquidKindAt(position.x, position.z)) return 0
-  const liquid = terrain.liquidHeightAt?.(position.x, position.z) ?? -Infinity
+  const liquid = terrain.liquidHeightAt?.(position.x, position.z, position.y) ?? -Infinity
   return Number.isFinite(liquid) && liquid > position.y ? liquid - position.y : 0
 }
 // Owner's rule, 15 November 2026: no audio files ship. The generated score (src/audio/score)
@@ -1638,7 +1638,7 @@ export class GameAudio implements System {
     const previous = this.rollingSample
     if (refresh) {
       const { x, y, z } = contact
-      const wet = terrain.liquidKindAt?.(x, z) && (terrain.liquidHeightAt?.(x, z) ?? -Infinity) > y
+      const wet = terrain.liquidKindAt?.(x, z) && (terrain.liquidHeightAt?.(x, z, y) ?? -Infinity) > y
       // Heightfield colors do not describe a bridge deck or the surface inside a cave.
       const ground = wet ? undefined : terrain.heightAt?.(x, z)
       const inside = terrain.isInsideEnclosureAt ? terrain.isInsideEnclosureAt(x, y, z) : terrain.isInsideCavernAt?.(x, y, z)
@@ -1713,7 +1713,7 @@ export class GameAudio implements System {
       out.topSpeed=omegaSpeed.value*(om.build?.speed ?? 1)
       let sub=0
       if(this.terrain?.liquidKindAt?.(p.x,p.z)==='water'){
-        const surf=this.terrain.liquidHeightAt?.(p.x,p.z)??-Infinity
+        const surf=this.terrain.liquidHeightAt?.(p.x,p.z,p.y)??-Infinity
         if(Number.isFinite(surf))sub=THREE.MathUtils.clamp((surf-p.y)/1.5,0,1)
       }
       out.submerged=sub
@@ -1756,7 +1756,7 @@ export class GameAudio implements System {
     const p=v.object.position
     // Check liquidKindAt first so dry ground skips liquidHeightAt wave evaluation and avoids a second kind query.
     const rawKind=this.terrain?.liquidKindAt?.(p.x,p.z)??null
-    const liquid=rawKind?(this.terrain?.liquidHeightAt?.(p.x,p.z)??-Infinity):-Infinity
+    const liquid=rawKind?(this.terrain?.liquidHeightAt?.(p.x,p.z,p.y)??-Infinity):-Infinity
     // A thick gloop going into lava, a splash going into a sea, lake or river: when the vehicle's
     // own bottom (where its origin rests above what carries it, Vehicle.restHeight) reaches the
     // surface, whatever its height (issue 498).
@@ -1793,7 +1793,7 @@ export class GameAudio implements System {
     let sea=liquid,inWater=false
     if(r){
       const zKind=this.terrain?.liquidKindAt?.(c.x,c.z)??null
-      if(zKind==='water'){sea=this.terrain?.liquidHeightAt?.(c.x,c.z)??-Infinity;inWater=Number.isFinite(sea)}
+      if(zKind==='water'){sea=this.terrain?.liquidHeightAt?.(c.x,c.z,c.y)??-Infinity;inWater=Number.isFinite(sea)}
     }else if(rawKind==='water'){
       inWater=Number.isFinite(sea)
     }

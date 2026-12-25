@@ -112,7 +112,7 @@ import { terrainOcclusion } from '../ui/nameplates/terrain'
 import { planetDayLength } from '../world/sky/dayCycle'
 import { currentPlanet } from '../world/planets'
 import { applyRoomWorld, netExtrapolate, netInterpDelay, netMaxDelay, netProxyBlend, netProxyRadius, netSendRate } from './params'
-import { createWorldEntry, reseatPosition, seatAfterRebuild } from '../core/worldEntry'
+import { createWorldEntry, reseatPosition, seatAfterRebuild, settleAfterReshape } from '../core/worldEntry'
 import { RemotePlayer } from './RemotePlayer'
 import { pressHoldsFire } from './pointerFire'
 import { LocalSeat } from './LocalSeat'
@@ -131,6 +131,8 @@ import { helloCreatorField } from '../core/creatorKey'
 import { hasCreatorAccess, setCreatorSession } from '../vehicles/available'
 import { effectiveMapLayers, LANDMARK_DEFAULT_COLORS, shouldShowLandmark, type LandmarkKind, type MapLayerVisibility } from '../../shared/mapParams'
 import { grappleGroundHeight } from '../gear/bungee/drape'
+import { roomBuild } from '../build/roomBuild'
+import { BUILDER_PARAMS, buildEveryone } from '../../shared/buildState'
 
 /** The slice of GameAudio (src/audio) networking uses. */
 export interface NetAudio {
@@ -877,7 +879,7 @@ export class NetClient implements System {
       const resumeRoom = generated ? room : exactPublicBase(room) ?? canonicalRoom(room)
       const claim = generated ? publicWorldClaim(room) : undefined
       this.send({
-        type: 'hello', v: PROTOCOL_VERSION, largeWelcome: true, sparseWorld: true, modes: 2, alpineRelief4: true, terrainRevision: TERRAIN_REVISION, name: safe(() => playerName(), 'Explorer'), ...worldOffer,
+        type: 'hello', v: PROTOCOL_VERSION, largeWelcome: true, sparseWorld: true, buildSync: 1, modes: 2, alpineRelief4: true, terrainRevision: TERRAIN_REVISION, name: safe(() => playerName(), 'Explorer'), ...worldOffer,
         kind: this.kind, ...(this.vcfg ? { vcfg: this.vcfg } : {}), colors: this.colors, ...(this.trim !== DEFAULT_TRIM ? { trim: this.trim } : {}), resume: safe(() => rejoinSecret(resumeRoom), undefined), page: PAGE_LOAD,
         ...(claim ? { claim } : {}),
         // Launch analytics (src/net/analytics.ts): anonymous id, version, device, backend,
@@ -1219,10 +1221,11 @@ export class NetClient implements System {
    * "Reset world to defaults" for the menu: every shared (world) parameter back to its default,
    * for everyone in the room, and a fresh round. Allowed when `canEditWorld` is (host, or
    * anyone while sliders are unlocked). Offline it resets this client's own world.
-   * Returns false when not allowed.
+   * Returns false when not allowed. While something is built in the room, only whoever started
+   * the world may (#542): the reset would take the ground from under it.
    */
   resetWorld(): boolean {
-    if (!this.canEditWorld) return false
+    if (!this.canEditWorld || (this.connected && roomBuild.stands && !roomBuild.isBuilder)) return false
     if (this.connected) {
       this.send({ type: 'reset' })
     } else {
@@ -2835,6 +2838,24 @@ export class NetClient implements System {
   private readonly enteredWorld = createWorldEntry()
 
   private onTerrainRegenerated(): void {
+    // A reshape (#542: a brush, a road, plants, pieces) is the same world with edited ground:
+    // gear, cords, rescue state, bots and every remote vehicle stay exactly as they are. Only the
+    // hill is found again, since the summit may have moved; the player's own vehicle is seen to by
+    // main.ts (settleAfterReshape), once.
+    if (this.ctx.terrain.regeneratedByReshape?.()) {
+      if (!this.enteredWorld()) {
+        this.zoneTimer = 0
+        this.localZoneKey = ''
+        return
+      }
+      // A different world after all: seat for it without asking createWorldEntry twice.
+      this.rebuiltFor(true)
+      return
+    }
+    this.rebuiltFor(this.enteredWorld())
+  }
+
+  private rebuiltFor(entered: boolean): void {
     // A new world (another planet, a new seed, the room's world on joining) is built in place,
     // under the same gear systems: a cord anchored in the old ground would hang in the new
     // sky, and a carry or shot would continue in a world it never belonged to.
@@ -2849,7 +2870,6 @@ export class NetClient implements System {
     // The summit moved with the world: recompute the hill now, and the host resends it.
     this.zoneTimer = 0
     this.localZoneKey = ''
-    const entered = this.enteredWorld()
     // Same-world rebuilds (such as graphics quality steps) temporarily respawn local bots onto the
     // new ground; keep requested slots alive on the server so room trait/kind overrides survive.
     this.botRefillUntil = entered ? 0 : performance.now() + 4500
@@ -3101,6 +3121,13 @@ export class NetClient implements System {
       case 'race':
         this.raceBridge.receive(msg.race)
         break
+      case 'build':
+        roomBuild.onPart(msg)
+        break
+      case 'build-authors': roomBuild.onAuthors(msg); break
+      case 'build-edit': roomBuild.onEdit(msg); break
+      case 'build-ok': roomBuild.onOk(msg); break
+      case 'build-no': roomBuild.onNo(msg); break
       case 'welcome': {
         this.micsRevision++
         this.mics.clear() // the room says again, after this, if anyone is in voice
@@ -3169,6 +3196,10 @@ export class NetClient implements System {
         // The room's world replaces ours entirely, gaps included; see applyRoomWorld.
         applyRoomWorld(msg.params)
         this.roomPortals = msg.portalSync === true
+        roomBuild.onWelcome(msg.buildSync === true, msg.buildWorld, {
+          send: m => this.send(m), me: () => this.id,
+          builder: () => this.connected ? this.game.builder ?? this.game.host : 0,
+        })
         this.portals?.clearAll()
         if (Array.isArray(msg.portals)) {
           for (const entry of msg.portals) {
@@ -3242,9 +3273,12 @@ export class NetClient implements System {
         break
       case 'param':
         longFrames.event('network.param')
+        if (msg.id === buildEveryone.def.id && msg.value !== buildEveryone.value && msg.from !== this.id && msg.from !== 0) {
+          this.event(msg.value ? `${this.nameOf(msg.from)} opened building to everyone` : `${this.nameOf(msg.from)} closed building to others`)
+        }
         params.set(msg.id, msg.value, 'remote')
         if (msg.id.startsWith('map.')) this.mapTimer = 0
-        if (msg.from === 0) this.event(`Shared sliders are locked by the host`)
+        if (msg.from === 0) this.event(BUILDER_PARAMS.has(msg.id) ? 'Only the player who started this world can change who builds in it' : `Shared sliders are locked by the host`)
         break
       case 'fire':
         if (this.players.has(msg.from)) {
@@ -3353,6 +3387,7 @@ export class NetClient implements System {
         longFrames.event('network.reset')
         // Defaults for whatever the server does not know, then the room's values.
         applyRoomWorld(msg.params)
+        roomBuild.onReset()
         // The room forgot the old world's animal trips with it.
         resetCreatureEvents()
         this.zoneTimer = 0
@@ -3432,7 +3467,7 @@ export class NetClient implements System {
     const me = this.players.get(this.id), target = this.players.get(targetId)
     if (!this.roomKind || !me || !target) return { ok: false, reason: 'unknown' }
     if (target.bot) return botManagement(this.isHost)
-    const who = (p: PlayerInfo) => ({ id: p.id, host: p.id === this.game.host, ...(p.role === 'creator' ? { role: 'creator' as const } : {}), ...(p.bot ? { bot: true } : {}) })
+    const who = (p: PlayerInfo) => ({ id: p.id, host: p.id === this.game.host, ...(p.role === 'creator' ? { role: 'creator' as const } : {}), ...(p.bot ? { bot: true } : {}), ...(p.id === this.game.builder ? { builder: true } : {}) })
     return canModerate(who(me), who(target), this.roomKind)
   }
   /** Mute for everyone (moderators); the personal "Mute for me" is chat.mute(id). */
@@ -3655,6 +3690,8 @@ export class NetClient implements System {
   private hostThroughDrop = false
 
   private onDisconnect(retrying = true): void {
+    // A dropped connection that is retrying keeps the room's build on show; the next welcome renews it.
+    if (!retrying) roomBuild.onClose()
     this.leaveVoiceRoom()
     if (retrying) this.chat?.connectionLost(); else this.chat?.clearPendingEcho()
     this.pendingPadStack = null
@@ -3959,7 +3996,7 @@ function reloadForNewProtocol(): void {
 /** Fill fields an older room server does not send, so a mismatch degrades instead of throwing. */
 function normalizeGame(g: Partial<GameState>): GameState {
   return {
-    it: g.it ?? 0, scores: g.scores ?? {}, host: g.host ?? 0, locked: Boolean(g.locked), mode: g.mode ?? MODE_EXPLORE,
+    it: g.it ?? 0, scores: g.scores ?? {}, host: g.host ?? 0, ...(typeof g.builder === 'number' ? { builder: g.builder } : {}), locked: Boolean(g.locked), mode: g.mode ?? MODE_EXPLORE,
     koth: { zone: null, holder: 0, contested: false, winner: 0, resetAt: 0, out: {}, ...g.koth },
   }
 }

@@ -911,7 +911,6 @@ export class BenthicReef implements System {
     for (const mesh of this.warmMeshes) {
       this.group.remove(mesh)
       mesh.geometry.dispose()
-      mesh.dispose()
       retire(mesh)
     }
     this.warmMeshes = []
@@ -1037,7 +1036,6 @@ export class BenthicReef implements System {
     for (const p of this.patches) {
       if (p.family === 'crystal') unregisterAcrossWater(p.mesh)
       this.group.remove(p.mesh)
-      p.mesh.dispose()
       retire(p.mesh)
     }
     this.patches = []
@@ -1180,7 +1178,7 @@ export class BenthicReef implements System {
         const z = inst[i * BENTHIC_STRIDE + 2]
         const s = inst[i * BENTHIC_STRIDE + 3]
         const yaw = inst[i * BENTHIC_STRIDE + 4]
-        const h = hash2(i, kindIdx, data.seed)
+        const h = hash2(layout.from?.[i] ?? i, kindIdx, data.seed)
         q.setFromAxisAngle(up, yaw)
         const girth = inst[i * BENTHIC_STRIDE + 6]
         m.compose(p.set(x, y, z), q, sc.set(girth, s, girth))
