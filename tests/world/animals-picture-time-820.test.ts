@@ -19,7 +19,7 @@ afterEach(() => { setDayClock(() => Date.now() / 1000); setWorldPeople(() => [])
 function playing(update: (seconds: number) => void, late = 0) {
   const game = { time: 100, camera: new THREE.PerspectiveCamera() }
   const terrain = Object.assign(Object.create(ProceduralTerrain.prototype), {
-    game, share: 0, animalsAt: -Infinity, followCamera: vi.fn(), volcanics: { afterCamera: vi.fn() }, fauna: { update },
+    game, share: 0, animalsAt: -Infinity, followCamera: vi.fn(), volcanics: { afterCamera: vi.fn() }, fauna: { update }, goatTrails: { update: vi.fn() },
   }) as ProceduralTerrain
   let left = late
   return {
