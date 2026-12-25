@@ -233,7 +233,7 @@ describe('In This Build', () => {
   })
 
   // These are about the sky overhead. One hour all round the planet would put them under its equator's.
-  const ownSky = ['The Moon’s one marker', 'The whales’ sky floor', 'Fly Alpine at night']
+  const ownSky = ['The Moon’s one marker', 'The sky floor', 'Fly Alpine at night']
   const keepsSky = ([title, a]: readonly [string, PlaytestAction]) => ownSky.includes(title) || ownSky.includes(a.label ?? '')
   it.each(playtests.filter(keepsSky))('opens %s under the sky the planet has there', (_title, target) => {
     applyStartWorld(playtestURL(target, new URL('https://example.test/lab.html')).searchParams, null)
