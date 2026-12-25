@@ -43,6 +43,20 @@ function setup(settings: Record<string, number | boolean> = {}) {
 }
 
 describe('world travel score', () => {
+  // Bug caught: horns that keep time with the music (#1023) missing a sixteenth, or a bar line.
+  it('calls out every sixteenth it schedules, in order, with its place in the bar', () => {
+    const { score, tick, notes } = setup(), steps: { time: number; seconds: number; position: number }[] = []
+    score.onStep = (time, seconds, position) => { steps.push({ time, seconds, position }) }
+    tick(driving, 12)
+    expect(steps.length).toBeGreaterThan(32); expect(steps).toHaveLength(notes().length)
+    for (let i = 1; i < steps.length; i++) {
+      expect(steps[i].time).toBeCloseTo(steps[i - 1].time + steps[i - 1].seconds, 6)
+      expect(steps[i].position).toBe((steps[i - 1].position + 1) % 16)
+    }
+    expect(score.degreeHz(7)! / score.degreeHz(0)!).toBeCloseTo(2, 6)
+    expect(score.degreeHz(0)!).toBeGreaterThan(261); expect(score.degreeHz(0)!).toBeLessThan(494)
+  })
+
   it('waits for sustained progress, keeps a short rolling coast, and settles at rest', () => {
     const travel = new Travel()
     // Sustained throttle in place and a short start should both leave the quiet arrangement.

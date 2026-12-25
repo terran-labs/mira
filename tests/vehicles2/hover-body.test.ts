@@ -177,7 +177,8 @@ describe('the generated hovercraft body', () => {
   })
 
   it('keeps its whole hull clear of the ground through the island route', () => {
-    const h = harness(9.81, false), data = generateTerrain(1, defaultTerrainSettings()), sampler = new HeightSampler(data)
+    // No base: this world holds only its ground, and the route from a base's landing runs through the base.
+    const h = harness(9.81, false), data = generateTerrain(1, { ...defaultTerrainSettings(), spaceBases: 0 }), sampler = new HeightSampler(data)
     h.terrain.heightAt = (x, z) => sampler.heightAt(x, z); h.terrain.normalAt = (x, z, out) => sampler.normalAt(x, z, out)
     h.terrain.liquidHeightAt = (x, z) => lavaSurfaceAt(data.lava, x, z, 0)
     createTerrainCollider(h.world, data); h.world.step()
