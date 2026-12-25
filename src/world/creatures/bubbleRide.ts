@@ -460,6 +460,14 @@ function walkHooves(ride: BubbleRide, at: CreaturePose, vx: number, vz: number, 
     }
     return
   }
+  // In a frame this long, after the clock was moved or the tab was away, both pairs have stepped: all four are under the body, however far it went.
+  if (dt > 2 * time) {
+    for (const [i, hoof] of hooves.entries()) {
+      const [x, z] = goal(i, 0)
+      hoof.x = hoof.fromX = x; hoof.z = hoof.fromZ = z; hoof.step = 1
+    }
+    return
+  }
   // A hoof lands ahead of the body by half of what the body will do while it is down.
   let stepping = false
   for (const [i, hoof] of hooves.entries()) {

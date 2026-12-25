@@ -413,10 +413,11 @@ function caveAccessHere(builder: NodeBuilder, world: N): N {
 }
 
 /**
- * The mark of a material whose lighting model is its own but whose direct light is three's: a face turned from the sun
- * takes none of it, so no shadow is looked up there. An own property, which three reads into the program's key.
+ * The mark of a material whose lighting model is its own but whose direct light is three's by day: a face turned from
+ * the sun takes none of it, so no shadow is looked up there. At night the model may light that side too, by the one
+ * light that casts no shadow. An own property, which three reads into the program's key.
  */
-export interface PlainDirect { plainDirect?: boolean }
+export interface PlainDirect { plainDirect?: 'by day' }
 
 /**
  * The sun or the moon as one directional light whose colour and direction are each place's
@@ -521,6 +522,8 @@ class TerminatorSunLightNode extends DirectionalLightNode {
           // on every front-facing pixel across all lit shaders.
           const out = (hasLandShade ? vec3(landShadeHere.mul(0)) : vec3(0)).toVar()
           const nl = dot(normalView, dirVar).toVar()
+          // The colour is worked out before the branch where both sides of it need it.
+          const here: N = mat?.plainDirect ? colour.toVar() : colour
           // Back-facing pixels (NdotL <= 0) multiply direct sun light by 0 in PhysicalLightingModel;
           // skip CSM cascade projections + 5-tap Vogel PCF shadow lookups (and terminator LUT) there.
           const needsLight = sss
@@ -529,8 +532,9 @@ class TerminatorSunLightNode extends DirectionalLightNode {
               : nl.greaterThan(0).or(sss.active.greaterThan(0.5)))
             : nl.greaterThan(0)
           If(needsLight, () => {
-            out.assign(ctxShadow ? ctxShadow({ light: (this as unknown as { light: unknown }).light, shadowColorNode: colour.mul(self.shadowNode) }, builder) : colour.mul(self.shadowNode))
+            out.assign(ctxShadow ? ctxShadow({ light: (this as unknown as { light: unknown }).light, shadowColorNode: here.mul(self.shadowNode) }, builder) : here.mul(self.shadowNode))
           })
+          if (mat?.plainDirect) If(needsLight.not(), () => { out.assign(here.mul(keyIsSkyU)) })
           return out
         })()
       : (shadowed ? (ctxShadow ? ctxShadow({ light: (this as unknown as { light: unknown }).light, shadowColorNode: colour.mul(self.shadowNode) }, builder) : colour.mul(self.shadowNode)) : colour)

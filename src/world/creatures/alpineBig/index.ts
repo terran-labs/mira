@@ -96,6 +96,15 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
     }
   }
 
+  /** Its joints as its frame has them. */
+  function stand(a: typeof residents[number]) {
+    // A cub climbs on its mother, and its feet are on her back.
+    a.model.rig.tread = a.bear && a.i ? climb : ground
+    applyCreaturePose(a.model.rig, a.member, a.frame.body)
+    if ('jaw' in a.model) a.model.pose(a.frame.elk)
+    else a.model.pose(a.frame.bear)
+  }
+
   function update(seconds: number) {
     if (disposed || !Number.isFinite(seconds)) return
     guards.finishWarm()
@@ -108,8 +117,16 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
     // distance changes here. Keep every joint and the last footprint.
     if (!first && (game.isPaused || seconds <= last)) {
       for (const a of residents) {
+        const hidden = !a.root.visible
         a.distance = eye.distanceToSquared(a.root.position)
         a.root.visible = a.distance < ((mobile ? 84 : 148) * range) ** 2
+        // Out of sight only its frame was kept up, so it takes that pose once as it comes into view.
+        if (hidden && a.root.visible) {
+          const { x, y, z } = a.root.position
+          stand(a)
+          a.root.position.set(x, y, z)
+          a.fit()
+        }
       }
       chooseDetail(range)
       batch.sync()
@@ -120,7 +137,7 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
     const t = dayNow(), clock = herdClock(t, hourWhere(valley.sites.elk?.x ?? 0, data.size, t), effectiveDayLength())
     const vehicles = worldVehicles()
     for (const a of residents) {
-      const { root, member, frame, gaze, i, mark } = a
+      const { root, frame, gaze, i, mark } = a
       const p = frame.body
       watch(p, gaze, vehicles, data.size, dt)
       if (a.bear) bearPose(valley, i, t, i ? climb : ground, frame, gaze)
@@ -131,12 +148,7 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
       const x = nearestImage(p.x, eye.x, data.size), z = nearestImage(p.z, eye.z, data.size)
       a.distance = (eye.x - x) ** 2 + (eye.y - p.y) ** 2 + (eye.z - z) ** 2
       root.visible = a.distance < ((mobile ? 84 : 148) * range) ** 2
-      if (root.visible || first) {
-        a.model.rig.tread = a.bear && i ? climb : ground
-        applyCreaturePose(a.model.rig, member, p)
-        if ('jaw' in a.model) a.model.pose(frame.elk)
-        else a.model.pose(frame.bear)
-      }
+      if (root.visible || first) stand(a)
       root.position.set(x, p.y, z)
       if (root.visible || first) a.fit()
     }
