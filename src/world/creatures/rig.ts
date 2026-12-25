@@ -90,11 +90,14 @@ function underfoot(leg: LegJoints, ground: CreatureGround, x: number, z: number,
   return at
 }
 
-/** Aim a segment's -Y from `a` to `b`, keeping its +X as near forward as the bone allows. */
+/**
+ * Aim a segment's -Y from `a` to `b`, with its +X forward and square to the animal's side. Forward alone would not do:
+ * a crouching animal's bones pass through level, and there they would turn right round in one frame.
+ */
 function aim(node: THREE.Object3D, a: THREE.Vector3, b: THREE.Vector3): void {
   by.subVectors(a, b).normalize()
-  bx.set(1, 0, 0).addScaledVector(by, -by.x)
-  if (bx.lengthSq() < 1e-6) bx.set(0, 0, 1).addScaledVector(by, -by.z)
+  bx.set(by.y, -by.x, 0)
+  if (bx.lengthSq() < 1e-6) bx.set(1, 0, 0).addScaledVector(by, -by.x)
   bx.normalize()
   bz.crossVectors(bx, by)
   node.position.copy(a)
@@ -129,6 +132,9 @@ function raise(length: number, reach: number, stand: THREE.Vector3, fold: number
   for (let k = 0; k < 16; k++) { const t = (near + far) / 2; if (leanTo(t, length, stand, fold) <= reach) far = t; else near = t }
   leanTo(far, length, stand, fold)
 }
+
+/** The share of its two long bones' length at which a limb starts to lean its third: a knee or an elbow that is allowed to lock snaps as it opens again. */
+const SHY = .995
 
 /** Some direction square to `way`. */
 function square(way: THREE.Vector3, out: THREE.Vector3): THREE.Vector3 {
@@ -210,7 +216,7 @@ export function solveLimb(limb: Omit<LegJoints, 'cannon'> & { cannon?: THREE.Obj
       // It stands as it does in a stride for as long as the pad lies on something a foot can stand on, so a leg
       // goes from walking to this without a jump. On anything steeper, a wall or a flank, it stands off the pad.
       const over = THREE.MathUtils.smoothstep(Math.acos(Math.min(1, Math.max(-1, heel.y))), TREAD_LIMIT, 2.2 * TREAD_LIMIT)
-      raise(long, spec.upper + spec.lower - 1e-4, shin.copy(UP).lerp(heel, over).normalize(), 0)
+      raise(long, SHY * (spec.upper + spec.lower), shin.copy(UP).lerp(heel, over).normalize(), 0)
     }
     pole.copy(goal.pole)
     const d = bendTo(spec, pole)
@@ -252,19 +258,22 @@ function lay(node: THREE.Object3D, a: THREE.Vector3, b: THREE.Vector3): void {
 
 /**
  * Put one leg between its hip and its sole, both in the animal's frame. `fold` is how far the cannon folds,
- * forward positive, and `up` is the way the foot's own bone stands on the sole. A body that bends has a `smooth`
- * leg. The others keep the steps they have always leaned in, so that not one of them moves.
+ * forward positive, and `up` is the way the foot's own bone stands on the sole. A leg that is `alive` leans as far as it
+ * has to and no further, so it never jumps. The pose skins are sculpted over keeps the steps they were sculpted with.
  */
-function placeLeg(leg: LegJoints, spec: LegSpec, fold: number, up: THREE.Vector3, smooth: boolean): void {
+function placeLeg(leg: LegJoints, spec: LegSpec, fold: number, up: THREE.Vector3, alive: boolean): void {
   ankle.copy(sole).addScaledVector(up, spec.ankle)
   line.subVectors(hip, ankle)
   const span = line.length()
   if (span > 1e-6) line.multiplyScalar(1 / span)
   else line.copy(UP)
   const reach = spec.upper + spec.lower - 1e-4
-  if (smooth) raise(spec.cannon, reach, UP, fold)
+  if (alive) raise(spec.cannon, SHY * reach, UP, fold)
   else for (let lean = .3; ; lean += .175) if (leanTo(Math.min(1, lean), spec.cannon, UP, fold) <= reach || lean >= 1) break
-  bendTo(spec, pole.set(spec.fore ? -1 : 1, 0, 0))
+  // A knee bends square to its leg, in the plane of the animal's flank. Straight ahead would do for a leg that hangs, but
+  // one held out level would find its knee on the other side as it passes: a cub's hind leg as it comes down off its mother.
+  const side = spec.fore ? -1 : 1
+  bendTo(spec, alive ? pole.set(side * (hip.y - joint.y), side * (joint.x - hip.x), 0) : pole.set(side, 0, 0))
   aim(leg.upper, hip, knee)
   aim(leg.lower, knee, joint)
   aim(leg.cannon, joint, ankle)
@@ -347,7 +356,7 @@ function solveLegs(rig: CreatureRig, member: CreatureMember, pose: CreaturePose,
       if (lies < 1) tilt.slerp(IDENTITY, 1 - lies)
       heel.copy(UP).applyQuaternion(tilt)
     }
-    placeLeg(leg, spec, (spec.fore ? rig.fold[0] : -rig.fold[1]) * lifted, heel, chain)
+    placeLeg(leg, spec, (spec.fore ? rig.fold[0] : -rig.fold[1]) * lifted, heel, true)
     const fx = foot.hx * pose.hx + foot.hz * pose.hz, fz = foot.hz * pose.hx - foot.hx * pose.hz
     // Toe down while the foot is carried, level as it lands.
     leg.foot.rotation.set(0, Math.atan2(-fz, fx), -(spec.fore ? .9 : .55) * lifted, 'YZX')
