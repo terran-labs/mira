@@ -181,7 +181,7 @@ import { REPORT_ICON } from './report/sheetHtml'
 import { Lessons, type TipInput, type TipLine } from './help/lessons'
 import { keyFor } from './help/bindings'
 import { keycap } from './keycap'
-import { wrapDelta } from '../../shared/wrap'
+import { nearestImage, wrapDelta } from '../../shared/wrap'
 import { controlTips, disableContextTips } from './help/params'
 import './help/help.css'
 import { startHudReveal } from './hudReveal'
@@ -365,6 +365,8 @@ const heading = (text: string) => `<h2 tabindex="-1">${text}</h2>`
 export interface CinematicCamera {
   setCinematicPose(position: Vector3, target: Vector3): void
   clearCinematicPose(): void
+  /** The lens a link's first picture is held at (`?meet=`), null on every other visit. */
+  readonly linkLens?: { x: number; y: number; z: number; yaw: number; pitch: number } | null
   orbitWhilePaused?(dx: number, dy: number): boolean
   zoomWhilePaused?(deltaY: number, deltaMode?: number, source?: 'wheel' | 'pinch'): boolean
   readonly livePhotoActive?: boolean
@@ -2454,9 +2456,12 @@ export class Shell implements System {
     const live = this.arrivalVehicle?.(), ground = this.ground, camera = this.cinematic
     const self = live ?? this.self
     if (!self || !camera) { this.descentTop = undefined; return () => {} }
+    // A link's first picture is where the fall ends, in the copy of a repeating world that the vehicle stands in.
+    const lens = camera.linkLens, size = ground?.wrapSize ?? 0
     // The path itself is src/core/arrival.ts, built from where the vehicle is now.
     const path = arrivalPath({ x: self.x, z: self.z, heading: self.heading, floor: ground?.heightAt(self.x, self.z) ?? 0, altitude: live?.altitude ?? this.telemetry.altitude,
-      arm: camOffset.value + camDistance.value, heightRatio: camHeight.value, fov: camFov.value })
+      arm: camOffset.value + camDistance.value, heightRatio: camHeight.value, fov: camFov.value,
+      ...(lens ? { lens: { ...lens, x: nearestImage(lens.x, self.x, size), z: nearestImage(lens.z, self.z, size) } } : {}) })
     this.descentTop = path.top
     const position = new Vector3(), look = new Vector3()
     return t => {

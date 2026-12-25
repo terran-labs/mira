@@ -979,6 +979,8 @@ export class ChaseCamera implements System {
    */
   private linkPose: { x: number; y: number; z: number; yaw: number; pitch: number; near: number; own: { position: THREE.Vector3; turn: THREE.Quaternion; fov: number } | null } | null = null
   private readonly linkPoseTurn = new THREE.Euler(0, 0, 0, 'YXZ')
+  private readonly linkPoseAt = new THREE.Vector3()
+  private readonly linkPoseQuat = new THREE.Quaternion()
   private speed = 0
   private elapsed = 0
   private lastManual = -Infinity
@@ -1208,16 +1210,21 @@ export class ChaseCamera implements System {
     if (!pose) return
     this.linkPose = null
     const own = pose.own, camera = this.game.camera
-    if (!own) return
+    // Under a shot (the fall into a world) it was not on screen: the shot goes on, and hands over to the chase camera.
+    if (!own || this.cinematic) return
     const calm = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
-    if (eased && !calm && !this.cinematic) {
+    if (eased && !calm) {
       // From where the lens stands, as low as it stands: the floor of the ease rises with it (`update`).
       const low = Math.max(0, camera.position.y - surfaceHeight(this.terrain, camera.position.x, camera.position.z))
       this.blend = { from: camera.position.clone(), turn: camera.quaternion.clone(), fov: camera.fov, time: 0, length: LINK_POSE_EASE, own, low }
     } else {
+      this.blend = null
       camera.position.copy(own.position); camera.quaternion.copy(own.turn); camera.fov = own.fov
     }
   }
+
+  /** The lens a link's picture is held at, for the fall into a world to end there (Shell `descentPose`); null on every other visit. */
+  get linkLens(): { x: number; y: number; z: number; yaw: number; pitch: number } | null { return this.linkPose }
 
   /** Let a link's picture go: the view follows the vehicle again, and the camera eases back to the player's distance. */
   releaseArm(): void {
@@ -1798,7 +1805,8 @@ export class ChaseCamera implements System {
       if (view === CAMERA_MODE.ride) this.snapBehind()
     }
     if (before?.own) { camera.position.copy(before.own.position); camera.quaternion.copy(before.own.turn); camera.fov = before.own.fov }
-    else if (stood) { camera.position.copy(stood.position); camera.quaternion.copy(stood.turn); camera.fov = stood.fov }
+    // A shot begins from what is on screen, so the climb out of a world leaves from the lens and not from behind the vehicle.
+    else if (stood && !this.cinematic) { camera.position.copy(stood.position); camera.quaternion.copy(stood.turn); camera.fov = stood.fov }
     this.follow(safeDt)
     const input = this.game?.input
     const drivingView = this.target != null && this.target === this.vehicle?.object && !this.cinematic && !this.blend &&
@@ -1813,12 +1821,13 @@ export class ChaseCamera implements System {
     // Read the blend again: following can end one (a new shot) or begin one (the director
     // handing back), and a blend begun this frame must shape this frame too, or the view
     // would show the bare chase pose for one frame before easing toward it.
-    // A link's lens of its own (`holdPose`) stands where it was put, over whatever the chase camera made of the frame. A shot,
-    // a blend out of one, or a seat inside the vehicle takes the camera from it for good.
+    // A link's lens of its own (`holdPose`) stands where it was put, over whatever the chase camera made of the frame. It waits
+    // under a shot, such as the fall into a world, and the blend out of that shot ends at it: the picture never goes to the
+    // vehicle first and then jumps to the animal.
     const pose = this.linkPose
     if (pose) {
-      if (this.cinematic || this.blend || normalizeCameraMode(camMode.value) !== CAMERA_MODE.orbit) this.linkPose = null
-      else {
+      if (this.cinematic) pose.own = null
+      else if (!this.blend) {
         if (pose.own) { pose.own.position.copy(camera.position); pose.own.turn.copy(camera.quaternion); pose.own.fov = camera.fov }
         else pose.own = { position: camera.position.clone(), turn: camera.quaternion.clone(), fov: camera.fov }
         camera.position.set(pose.x, pose.y, pose.z)
@@ -1841,14 +1850,23 @@ export class ChaseCamera implements System {
     }
     blend.time += safeDt
     const t = clamp(blend.time / blend.length, 0, 1), w = t * t * (3 - 2 * t)
-    camera.position.lerpVectors(blend.from, blend.own.position, w)
+    const low = blend.low === undefined ? camClearance.value : Math.min(blend.low, camClearance.value)
+    let end = blend.own.position, turned = blend.own.turn, rest = camClearance.value
+    if (pose) {
+      if (pose.own) { pose.own.position.copy(end); pose.own.turn.copy(turned); pose.own.fov = blend.own.fov }
+      else pose.own = { position: end.clone(), turn: turned.clone(), fov: blend.own.fov }
+      end = this.linkPoseAt.set(pose.x, pose.y, pose.z)
+      turned = this.linkPoseQuat.setFromEuler(this.linkPoseTurn.set(pose.pitch, pose.yaw, 0, 'YXZ'))
+      rest = Math.min(rest, Math.max(0, pose.y - surfaceHeight(this.terrain, pose.x, pose.z)))
+    }
+    camera.position.lerpVectors(blend.from, end, w)
     // A straight line between two clear points can still cut a hill: keep the floor.
-    // Out of a link's low lens the floor rises with the ease, so the first frame of it is where the lens stood and nothing jumps.
-    const floor = blend.low === undefined ? camClearance.value : THREE.MathUtils.lerp(Math.min(blend.low, camClearance.value), camClearance.value, w)
+    // Out of a link's low lens the floor rises with the ease, and into one it falls, so its first and last frames are where the lens stands and nothing jumps.
+    const floor = low === rest ? rest : THREE.MathUtils.lerp(low, rest, w)
     camera.position.y = Math.max(camera.position.y, surfaceHeight(this.terrain, camera.position.x, camera.position.z) + floor)
-    camera.quaternion.slerpQuaternions(blend.turn, blend.own.turn, w)
+    camera.quaternion.slerpQuaternions(blend.turn, turned, w)
     // And the near plane stays as near as the lens had it until the ease is done, or it would cut the ground beside the animal.
-    if (blend.low !== undefined) { camera.near = Math.min(camera.near, LINK_POSE_NEAR); this.lastProjNear = Number.NaN }
+    if (blend.low !== undefined || pose) { camera.near = Math.min(camera.near, pose?.near ?? LINK_POSE_NEAR); this.lastProjNear = Number.NaN }
     camera.fov = THREE.MathUtils.lerp(blend.fov, blend.own.fov, w); camera.updateProjectionMatrix()
     if (t >= 1) this.blend = null
   }
