@@ -10,6 +10,8 @@ const { sin, cos, PI, pow } = Math,
   golden = 2.399963
 const up = new V(0, 1, 0),
   east = new V(1, 0, 0)
+/** The tree fern's red, as a share of the leaf's own apricot. */
+const EMBER_RED = [0.8, 0.3, 0.26]
 const radial = (a: number) => new V(cos(a), 0, sin(a))
 function offset(p: V, a: number, r: number, h: number) {
   return p.clone().addScaledVector(radial(a), r).addScaledVector(up, h)
@@ -33,6 +35,7 @@ class Plant {
     leaf = 0,
     heat: (t: number, u: number) => number = () => 0,
     pointed = false,
+    red: (t: number) => number = () => 0,
   ) {
     const base = this.leaf.length
     for (let i = 0; i <= rows; i++)
@@ -42,7 +45,7 @@ class Plant {
           p = point(t, u),
           c = shade(t, u)
         this.pos.push(p.x, p.y, p.z)
-        this.color.push(c, c, c)
+        for (const ink of EMBER_RED) this.color.push(c * (1 + (ink - 1) * red(t)))
         this.leaf.push(leaf)
         this.warmth.push(heat(t, u))
         this.uv.push(((k % 4) + 0.012 + 0.976 * u) / 4, (Math.floor(k / 4) + 0.012 + 0.976 * (1 - t)) / 2)
@@ -90,6 +93,7 @@ class Plant {
     m: number,
     value: number,
     heat?: (t: number) => number,
+    red?: (t: number) => number,
   ) {
     this.grid(
       n,
@@ -104,6 +108,8 @@ class Plant {
       (t, u) => value * (0.55 + 0.61 * t + 0.16 * Math.abs(2 * u - 1)),
       1,
       heat,
+      false,
+      red,
     )
   }
   finish() {
@@ -215,8 +221,13 @@ export function grow(kind: Species, lod: Level, seed: number) {
               length * t,
               length * (0.13 * sin(t * PI) - 0.34 * t * t),
             ).addScaledVector(slope, length * t * (0.25 + 0.24 * q))
+          // Ember red at the heart of the crown and along every rib, apricot at the tips. It is what sets the crown
+          // off from Fire's yellow sky. The bends lie on rows that both shapes have, so both wear the same paint.
+          const out = Math.min(1, Math.max(0, (q - 0.2) / 0.3)),
+            apricot = out * out * (3 - 2 * out)
+          const red = (t: number) => 1 - apricot * (1 - Math.max(0.7 - 0.9 * t, 0.5 - 0.5 * t))
           // Leaflets leave the frond to both sides. Their width turns with them, so that each one faces the sky.
-          p.feather(pinna, slope.clone().multiplyScalar(-side), 0.225 * (1 - 0.5 * q), 0.24, tile.fern, hero ? 4 : 2, hero ? 2 : 1, value)
+          p.feather(pinna, slope.clone().multiplyScalar(-side), 0.225 * (1 - 0.5 * q), 0.24, tile.fern, hero ? 4 : 2, hero ? 2 : 1, value, undefined, red)
         }
         if (far) p.feather(frond, radial(a + PI / 2), 0.98, -0.36, tile.plume, 5, 1, 1)
       }
