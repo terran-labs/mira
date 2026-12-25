@@ -121,7 +121,7 @@ const coats = (scene: THREE.Scene) => {
 describe('homes in the Tropic sea', () => {
   it.each(SEEDS)('seed %i: every home is on open bed under salt water, and two players find it in the same place', seed => {
     const { data, sea } = worldFor('archipelago', seed), plan = planTropicSea(data, sea), again = planTropicSea(data, sea)
-    for (const kind of ['octopuses', 'eels'] as const) {
+    for (const kind of ['octopuses', 'eels', 'puffers'] as const) {
       const { dwellers, options } = plan[kind]
       expect(dwellers.length, kind).toBeGreaterThan(0)
       expect(again[kind].dwellers).toEqual(dwellers)
@@ -138,7 +138,7 @@ describe('homes in the Tropic sea', () => {
 
   it.each(['volcanic', 'ice', 'moon', 'ares'])('%s has none', planet => {
     const { data, sea } = worldFor(planet, 373048), plan = planTropicSea(data, sea)
-    expect([plan.octopuses, plan.eels].flatMap(p => p.dwellers)).toEqual([])
+    expect([plan.octopuses, plan.eels, plan.puffers].flatMap(p => p.dwellers)).toEqual([])
     expect(TROPIC_SEA_FAMILY.matches(data)).toBe(false)
   })
 

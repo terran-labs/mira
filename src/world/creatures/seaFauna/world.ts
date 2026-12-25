@@ -33,6 +33,10 @@ export const OCTOPUS_DENS: DwellerOptions = {
 export const EEL_FIELDS: DwellerOptions = {
   stream: 21, count: 3, minDepth: 4, maxDepth: 12, range: 5, speed: 0.3, cycle: 600, apart: 45, prefer: [],
 }
+/** On open sand, a little deeper than the eel colonies. Only the site is used. */
+export const PUFFER_NESTS: DwellerOptions = {
+  stream: 22, count: 2, minDepth: 5, maxDepth: 16, range: 4, speed: 0.3, cycle: 600, apart: 70, prefer: [],
+}
 
 // Only keep corals within reach of a den's outing. The swim planner's
 // obstacle cells are too large to tell pale sand from a coral shelf.
@@ -60,6 +64,7 @@ export interface TropicSeaPlan {
   octopuses: DwellerPlan
   corals: DenCoral[][]
   eels: DwellerPlan
+  puffers: DwellerPlan
 }
 
 /** True for a world whose sea these animals belong in. The sea itself is checked by the plan. */
@@ -78,5 +83,6 @@ export function planTropicSea(data: TerrainData, s: WhaleSharkSea): TropicSeaPla
     octopuses,
     corals: coralsByDen(data, octopuses),
     eels: planDwellers(floor.bed, EEL_FIELDS, clearSand(floor, 0.25)),
+    puffers: planDwellers(floor.bed, PUFFER_NESTS, clearSand(floor, 0.1)),
   }
 }
