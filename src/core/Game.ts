@@ -19,6 +19,7 @@ import { installUniformBufferSkip } from './uniformBufferSkip'
 import { installEmptyDrawSkip } from './emptyDrawSkip'
 import { installWebGPUWriteCoalescer } from './writeBufferCoalesce'
 import type { Vehicle } from '../vehicles/Vehicle'
+import { HiddenAsk } from './hiddenAsk'
 import { HiddenMeshes } from './hiddenMeshes'
 
 /**
@@ -1346,9 +1347,7 @@ export class Game {
       const watchingDraw = startupTiming.firstWorldFrameMs === undefined ||
         (view === 'playing' && startupTiming.playRequestMs !== undefined && startupTiming.firstPlayableFrameMs === undefined)
       const previousDraws = watchingDraw ? this.renderer.info.render.drawCalls : 0
-      const prepList = this.prepareWorldDrawSystems
-      if (longFrames.tracing) this.traceSystems(prepList, 'prepareWorldDraw', 0, 0, null)
-      else for (let i = 0; i < prepList.length; i++) prepList[i].prepareWorldDraw!()
+      this.prepareWorldDraws()
       const probing = view === 'playing' ? this.frameProbe : null
       probing?.beforeDraw()
       if (this.captureLoop) this.captureDraw(frameMs)
@@ -1590,9 +1589,8 @@ export class Game {
   }
 
   /**
-   * Make visible what the systems name as not yet in sight, until `restore`. Every draw that is there to build
-   * things before they are needed comes through here: a covered entry's, a change of graphics level's and a
-   * crossing's (#993). So whatever a system names for an entry is prepared for all of them.
+   * Make visible what the systems name as not yet in sight, until `restore`: for a covered entry's draws and a change
+   * of graphics level's. A crossing asks for what an entry does, over many draws (`askHidden`).
    */
   private showHidden(named: (system: System) => Iterable<THREE.Object3D> | undefined, systems: readonly System[] = this.systems, anywhere = false): HiddenMeshes {
     const shown = new HiddenMeshes(this.scene)
@@ -1602,39 +1600,19 @@ export class Game {
     return shown
   }
 
-  /**
-   * For a world that is come to without an entry's cover, behind a picture that fills the screen: the draw about to
-   * be made in this same task also asks for all that a covered entry would have prepared, and draws none of it.
-   * So nothing shows over the picture, casts a shadow or costs the graphics card a pixel; its shaders are asked for
-   * as any other's are. `asked` holds the systems that have had their turn. `atOnce` takes all the others, else one.
-   * Returns what is shown for that draw alone, or null once every system has been asked.
-   */
-  askForHidden(asked: Set<object>, atOnce: boolean): Pick<HiddenMeshes, 'has'> | null {
-    const start = longFrames.start(), turn: System[] = []
-    for (const system of this.systems) {
-      if (asked.has(system) || !(system.prepareCoveredDraw || system.precompileMeshes)) continue
-      turn.push(system)
-      if (!atOnce) break
-    }
-    if (!turn.length) return null
-    const shown = this.showHidden(system => {
-      asked.add(system)
-      try {
-        // In an entry's own order: what is prepared for a covered draw is then set right for this one.
-        if (system.prepareCoveredDraw) { system.prepareCoveredDraw(); system.prepareWorldDraw?.() }
-        return [...system.precompileMeshes?.() ?? []]
-      } catch (error) {
-        // It is built when it is first seen, as it would have been without this. The crossing goes on.
-        console.warn('World preparation behind the picture failed', error)
-        return undefined
-      }
-    }, turn, true)
-    const backend = this.renderer.backend as unknown as { draw(drawn: { object: object }, ...rest: unknown[]): void }, draw = backend.draw
-    backend.draw = function (drawn, ...rest) { if (!shown.has(drawn.object)) draw.call(this, drawn, ...rest) }
-    // The draw is made in this same task, so this runs right behind it.
-    queueMicrotask(() => { backend.draw = draw; shown.restore() })
-    longFrames.end('game.askForHidden', start)
-    return shown
+  /** The same for a world that is come to without a cover, behind a picture that fills the screen: a little in each draw (#993). */
+  askHidden(): HiddenAsk { return new HiddenAsk(this.systems, this.scene, this.renderer) }
+
+  /** Run once, between the last word of every system on a draw (`prepareWorldDraw`) and that draw, in the same task (#993). */
+  beforeNextDraw: (() => void) | null = null
+
+  private prepareWorldDraws(): void {
+    const list = this.prepareWorldDrawSystems
+    if (longFrames.tracing) this.traceSystems(list, 'prepareWorldDraw', 0, 0, null)
+    else for (let i = 0; i < list.length; i++) list[i].prepareWorldDraw!()
+    const last = this.beforeNextDraw
+    this.beforeNextDraw = null
+    last?.()
   }
 
   private async warmVisibleQuality(signal: AbortSignal, progress: (phase: string) => void, prepareGlass: boolean,

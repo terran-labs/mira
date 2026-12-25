@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createWorld, initPhysics, RAPIER } from '../../src/core/physics'
+import { runSliced, type SliceStep } from '../../src/core/sliced'
 import { UnseenSolids } from '../../src/world/arch/unseenSolids'
 import type { TerrainStaticObstacle } from '../../src/world/Terrain'
 import { ResumeSession, type ResumeSnapshot } from '../../src/core/resume'
@@ -60,7 +61,7 @@ describe('a staged terrain rebuild', () => {
   /** A ProceduralTerrain that rebuilds its ground and nothing else, but for what `over` gives it. */
   function page(over: object) {
     const settings = currentTerrainSettings(), fresh = () => structuredClone(sharedTerrain(7, settings, { sealed: true }))
-    const quiet = new Proxy({}, { get: () => () => {} }), data = fresh(), noStone: TerrainStaticObstacle[] = []
+    const quiet = new Proxy({}, { get: (_, name) => name === 'slowSteps' ? function* () {} : () => {} }), data = fresh(), noStone: TerrainStaticObstacle[] = []
     const names = ['look', 'volcanics', 'monument', 'spaceBases', 'spawnPad', 'benthic', 'seabed', 'sunken', 'caves', 'arches', 'caverns', 'rtin',
       'cascadeFerns', 'tropicFlora', 'grottos', 'mireFlora', 'biomeFlora', 'marsRocks', 'outcroppings', 'lakeFloor', 'glacialFlora', 'marsPebbles', 'cover']
     return Object.assign(Object.create(ProceduralTerrain.prototype), {
@@ -69,7 +70,7 @@ describe('a staged terrain rebuild', () => {
       listeners: new Set(), prepared: new Map(), preparing: new Map(), building: 0, serial: 0, version: 0,
       colliderX: 0, colliderZ: 0, ice: null, iceKey: '', iceTop: -Infinity, restSurface: 0, restGround: 0,
       bodies: { sea: { kind: 'sea', liquid: 'water', frozen: false }, inland: { kind: 'inland', liquid: 'water', frozen: false } },
-      meshes: { updateSteps: () => [] }, trees: { *rebuildSteps() {} },
+      meshes: { updateSteps: () => [] }, trees: { *rebuildSteps() {}, *slowSteps() {} },
       moonMarker: { rebuild() {}, syncColliders() {}, obstacles: () => noStone },
       needsWaterLevelMap: () => false, buildSkyAccess() {}, refreshFauna() {},
       ...over,
@@ -164,6 +165,15 @@ describe('a staged terrain rebuild', () => {
     }
     expect(unseen.wake(null, 0)).toBe(true)
     expect([made, solid()]).toEqual([5, 5])
+  }, 60_000)
+
+  // The far trees wait for their shaders. Not waited for, they were given up, and every tree stayed a full mesh out to the farthest.
+  it('waits for what a system waits for, when it does that system\'s slow work', async () => {
+    await initPhysics()
+    let there = false, found = false
+    const trees = { *rebuildSteps() {}, *slowSteps() { yield new Promise<void>(resolve => setTimeout(() => { there = true; resolve() }, 20)); found = there } }
+    await runSliced(page({ trees, building: 1, spreadsSlowWork: true }).rebuildSteps(0) as Generator<SliceStep>, 1000)
+    expect(found).toBe(true)
   }, 60_000)
 })
 

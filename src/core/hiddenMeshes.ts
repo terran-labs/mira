@@ -2,7 +2,7 @@ import type * as THREE from 'three/webgpu'
 
 /**
  * What nobody has in sight yet, made visible for the length of one draw, so that nothing is left to build when it
- * first comes into view. `Game.showHidden` is the one place that fills it (#993).
+ * first comes into view: by `Game.showHidden` in one draw behind a cover, by `HiddenAsk` over several behind a picture (#993).
  */
 export class HiddenMeshes {
   private readonly hidden = new Set<THREE.Object3D>()

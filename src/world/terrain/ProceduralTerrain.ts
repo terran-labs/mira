@@ -1147,7 +1147,8 @@ export class ProceduralTerrain implements Terrain {
    * caverns' far rock, a spring cave, the inland water and lava, the Desert's plants. In a world that changes
    * without one, each does all of its own in its next frame. While this is true a staged rebuild does it
    * instead, a piece at a time behind that system's step: for a change behind a cover that is no entry.
-   * The ground cover does as they do, and plants nothing before its new ground is there.
+   * The ground cover does as they do, and plants nothing before its new ground is there. The far conifers' pictures
+   * are baked by an entry's covered draws, and here between the frames.
    */
   spreadsSlowWork = false
   /** That cover has gone, and the rebuild under way is the last that spreads its slow work. */
@@ -1172,19 +1173,23 @@ export class ProceduralTerrain implements Terrain {
   private rebuildEnded(): void {
     if (this.spreadsLast) this.spreadsLast = this.spreadsSlowWork = false
   }
-  private *slowSteps(name: string, system: SlowSystem): Generator<void> {
+  /** What a system waits for it yields, and that is waited for here too. */
+  private *slowSteps(name: string, system: SlowSystem): Generator<SliceStep> {
     if (!this.spreadsSlowWork) return
     const steps = system.slowSteps()
-    for (let more = true; more;) {
-      const start = longFrames.start()
-      // Whoever meets it before it is seen meets nothing: solid and drawn go together here too.
-      try { this.unpictured(() => { more = steps.next().done !== true }) } catch (error) {
-        // The rest of the world is still to come. What is left of this is the system's own again.
-        console.warn(`Terrain rebuild: ${name} failed`, error)
-        more = false
-      } finally { longFrames.end(`terrain.slow.${name}`, start) }
-      yield
-    }
+    try {
+      for (let more = true; more;) {
+        const start = longFrames.start()
+        let wait: unknown
+        // Whoever meets it before it is seen meets nothing: solid and drawn go together here too.
+        try { this.unpictured(() => { const step = steps.next(); more = step.done !== true; wait = step.value }) } catch (error) {
+          // The rest of the world is still to come. What is left of this is the system's own again.
+          console.warn(`Terrain rebuild: ${name} failed`, error)
+          more = false
+        } finally { longFrames.end(`terrain.slow.${name}`, start) }
+        yield wait as SliceStep
+      }
+    } finally { steps.return?.() }
   }
   /** The rebuild in progress, if any. A newer one supersedes it. */
   private building = 0
@@ -1478,7 +1483,7 @@ export class ProceduralTerrain implements Terrain {
     stage('volcanics')
     yield
     if (superseded()) return
-    for (const _ of this.slowSteps('volcanics', this.volcanics)) { yield; if (superseded()) return }
+    for (const step of this.slowSteps('volcanics', this.volcanics)) { yield step; if (superseded()) return }
     mark = performance.now()
     // Build the local water field from the bodies just built, inside the covered rebuild.
     this.waterLevelMapVersion = -1
@@ -1546,7 +1551,7 @@ export class ProceduralTerrain implements Terrain {
       stage(name)
       yield
       if (superseded()) return
-      if (slow) for (const _ of this.slowSteps(name, slow)) { yield; if (superseded()) return }
+      if (slow) for (const step of this.slowSteps(name, slow)) { yield step; if (superseded()) return }
       mark = performance.now()
     }
     const coverStart = longFrames.start()
@@ -1556,7 +1561,8 @@ export class ProceduralTerrain implements Terrain {
       longFrames.end('terrain.rebuild.cover', coverStart)
     }
     stage('cover')
-    for (const _ of this.slowSteps('cover', this.cover)) { yield; if (superseded()) return }
+    for (const step of this.slowSteps('cover', this.cover)) { yield step; if (superseded()) return }
+    for (const step of this.slowSteps('trees', this.trees)) { yield step; if (superseded()) return }
   }
 
   wrapPosition(p: { x: number; z: number }): boolean {

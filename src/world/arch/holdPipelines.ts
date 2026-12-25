@@ -16,7 +16,7 @@
  * asked for nothing and waited for nothing. On a round world three culls nothing by the camera
  * (curve.ts), so those draws have asked for what stands behind the driver too.
  *
- * What an entry prepares although nobody can see it yet is asked for in the hold as well (`Game.askForHidden`), but
+ * What an entry prepares although nobody can see it yet is asked for in the hold as well (`HiddenAsk`), but
  * not waited for (`aside`): it is built beside the frames that follow, and is there when it comes into sight.
  *
  * Some things are first drawn just after the arrival: a mushroom that was too far off, a geyser. A
@@ -48,6 +48,8 @@ export class HoldPipelines {
   asked = 0
   /** Set for one draw, after `beforeDraw`: names what that draw asks for and does not draw. Nobody waits for it. */
   aside: ((object: object) => boolean) | null = null
+  /** Those pipelines: how many were asked for beside the frames, how many of them are still being built, and when the last was there (page time). For the tools. */
+  readonly ahead = { asked: 0, waiting: 0, readyAt: 0 }
   private active = true
   private arrived = false
   /** Objects whose pipelines were asked for here. */
@@ -77,15 +79,17 @@ export class HoldPipelines {
       if (promises || !waits) return hold.create.call(this, drawn, promises)
       const requests: Promise<unknown>[] = []
       hold.create.call(this, drawn, requests)
-      if (aside) { for (const request of requests) request.catch(() => { /* It is built when it is first seen. */ }); return }
+      if (aside) {
+        const { ahead } = hold, there = (): void => { ahead.waiting--; ahead.readyAt = performance.now() }
+        // One that fails is built when it is first seen.
+        for (const request of requests) { ahead.asked++; ahead.waiting++; request.then(there, there) }
+        return
+      }
       const done = (): void => { hold.waiting-- }
       for (const request of requests) { hold.waiting++; request.then(done, done) }
     }
     backend.createRenderPipeline = this.wrapped
   }
-
-  /** True where the renderer can build a pipeline beside the frame. */
-  get beside(): boolean { return !!(this.backend.device || this.backend.parallel) }
 
   /** Control returned: from here only what has never been drawn waits for its pipeline. */
   arrive(): void { this.arrived = true }
