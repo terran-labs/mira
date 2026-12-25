@@ -17,7 +17,7 @@ import { reefCatalog } from './sceneryCatalog'
 import { nearCavern } from './caves/cavernLayout'
 import { hasMarsOceans } from './settings'
 import { isFreshwaterWorld } from './worldTraits'
-import { settled } from './madeGround'
+import { keepRocks, settled } from './madeGround'
 
 /** The formations, drawn by reefShapes.ts. Kinds below `tableCoral` are rock. */
 export const BENTHIC_KIND = REEF_KIND
@@ -174,15 +174,19 @@ function pickBiomeCoralKind(weights: readonly (readonly [number, number])[], rol
   return weights[weights.length - 1][0]
 }
 
+/** Each formation of a reef as one rock. */
+function formations(instances: Float32Array): { x: number; y: number; z: number; radius: number; at: number }[] {
+  return Array.from({ length: instances.length / BENTHIC_STRIDE }, (_, i) => {
+    const at = i * BENTHIC_STRIDE
+    return { x: instances[at], y: instances[at + 1], z: instances[at + 2], radius: reefCatalog[instances[at + 5]].radius * instances[at + 6], at }
+  })
+}
+
 /** The reef the world was made with, as a bed somebody has shaped now holds it: gone where it is too shallow or steep (#542). */
 function standingReef(data: TerrainData, sea: number, laid: BenthicLayout): BenthicLayout {
-  const now = new HeightSampler(data), n = { x: 0, y: 1, z: 0 }, was = laid.instances
-  const rocks: { x: number; y: number; z: number; radius: number; at: number }[] = []
-  for (let at = 0; at < was.length; at += BENTHIC_STRIDE) {
-    rocks.push({ x: was[at], y: was[at + 1], z: was[at + 2], radius: reefCatalog[was[at + 5]].radius * was[at + 6], at })
-  }
+  const now = new HeightSampler(data), n = { x: 0, y: 1, z: 0 }, was = laid.instances, rocks = formations(was)
   const out: number[] = [], colliders: BenthicCollider[] = [], from: number[] = []
-  for (const rock of settled(now, rocks, 0)) {
+  for (const rock of settled(now, 'reef', rocks, 0)) {
     const { at, x, y, z } = rock
     const scale = was[at + 3], yaw = was[at + 4], kind = was[at + 5], girth = was[at + 6]
     // The same object comes back where the ground under it did not change.
@@ -325,5 +329,7 @@ export function buildBenthicLayout(
     }
   }
 
-  return { instances: new Float32Array(out), colliders, shapeSeed, look }
+  const instances = new Float32Array(out)
+  keepRocks(data, 'reef', formations(instances))
+  return { instances, colliders, shapeSeed, look }
 }

@@ -841,5 +841,5 @@ export function plantShoreBoulders(
   const recipe = recipes.find(r => r.matches(data))
   if (!recipe) return []
   const rocks = asLaid(existingRocks)
-  return settled(now, laidOnce(now, `shore ${rocks.length}`, () => recipe.plant(data.made ?? data, madeGround(now), rocks)), ROAD_FLAT_HALF + 2)
+  return settled(now, 'shore', laidOnce(now, `shore ${rocks.length}`, () => recipe.plant(data.made ?? data, madeGround(now), rocks)), ROAD_FLAT_HALF + 2)
 }

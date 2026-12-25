@@ -321,7 +321,7 @@ function faceReach(sampler: HeightSampler, knob: TerrainOutcropping, across: num
 export function plantKnobAprons(data: TerrainData, now: HeightSampler, knobs: readonly TerrainOutcropping[], share = 1): GraniteInstance[] {
   // Laid on the world as it was made, then carried by the ground as it now is (madeGround.ts).
   const laid = asLaid(knobs)
-  return settled(now, laidOnce(now, `knob scree ${laid.length} ${share}`, () => layAprons(data.made ?? data, madeGround(now), laid, share)), ROAD_FLAT_HALF + 4)
+  return settled(now, 'knob scree', laidOnce(now, `knob scree ${laid.length} ${share}`, () => layAprons(data.made ?? data, madeGround(now), laid, share)), ROAD_FLAT_HALF + 4)
 }
 
 function layAprons(data: TerrainData, sampler: HeightSampler, knobs: readonly TerrainOutcropping[], share: number): GraniteInstance[] {

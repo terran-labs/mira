@@ -103,7 +103,7 @@ export interface FernSite { x: number; y: number; z: number; scale: number; yaw:
  */
 export function fernSites(now: HeightSampler): FernSite[][] {
   return laidOnce(now, 'ferns', () => layFerns(madeGround(now)))
-    .map(sites => standing(now, (x, z, world) => lavaSurfaceAt(world.lava, x, z, 0), sites, () => ({ radius: 1.5, up: 0, dry: 0.22, road: 18 })))
+    .map((sites, i) => standing(now, `ferns ${i}`, (x, z, world) => lavaSurfaceAt(world.lava, x, z, 0), sites, () => ({ radius: 1.5, up: 0, dry: 0.22, road: 18 })))
     .filter(sites => sites.length > 0)
 }
 

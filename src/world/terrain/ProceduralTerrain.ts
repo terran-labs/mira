@@ -95,7 +95,7 @@ import { attachTerrainPbrRenderer } from './pbrTerrainPacks'
 import { LOD_FAR, LOD_NEAR, type TerrainMeshes, type TriangleStats, createTerrainMeshes } from './mesh'
 import { rimRoadRadius } from './roads'
 import { alpineAscentActive, alpineAscentRoute, alpineLandscapeEnabled, alpineValleyActive, alpineValleyRoute } from './alpineValley'
-import { type WaterIn, madeGround } from './madeGround'
+import { type WaterIn, builtOn, madeGround } from './madeGround'
 import { HeightSampler, sealSeam } from './sampler'
 import { currentSculpt, sculptKey, type SculptStamp } from './sculpt'
 import { currentKeepOut, currentScatter, keepOutKey, scatterKey, type KeepOut, type ScatterStamp } from './scatter'
@@ -340,7 +340,7 @@ export class ProceduralTerrain implements Terrain {
   }
   private fauna?: CastHandle
   /**
-   * False where a trunk or a rock fills the disc: what the animals plan round, kept for a visit that starts beside one.
+   * False where a trunk, a rock or a player's piece fills the disc: what the animals plan round, kept for a visit that starts beside one.
    * Bodies and nests belong in it. Ground kept free for an animal's own walk does not: a link's lens may stand over a path,
    * and a start keeps off the way through `MeetAbout.way`. A path in here closed every place beside the Chime (#1095).
    */
@@ -407,7 +407,7 @@ export class ProceduralTerrain implements Terrain {
       : (flora.plants ?? []).flatMap(p => [p.x, p.reach, p.z, p.trunkRadius])
     const forest = forestOccupancy(data), solid = new SceneryOccupancy(data.size)
     for (let i = 0; i < rocks.length; i += 3) solid.register({ x: rocks[i], z: rocks[i + 2], radius: rocks[i + 1], clearance: 0, category: 'rock' })
-    this.faunaClear = (x: number, z: number, r: number) => !forest.overlaps(x, z, r) && !solid.overlaps(x, z, r)
+    this.faunaClear = (x: number, z: number, r: number) => !forest.overlaps(x, z, r) && !solid.overlaps(x, z, r) && !builtOn(data, x, z, r)
     // Reserve both paths and the glass for herd planning even if the host hides the plates, and as the world was
     // made with them: no brush stroke moves them (#542). The visitor camera sees through empty paths and checks
     // the actual plates through the solid obstacle list.

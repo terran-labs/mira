@@ -43,7 +43,7 @@ import { swimHome } from '../creatures/worldFauna/speciesSmall'
 import type { TerrainData } from './generate'
 import { sameValue, type GroundTiles } from './groundTiles'
 import { sierraBasinFrame } from './glacialBasinFrame'
-import { laidOnce, madeGround, roadCame } from './madeGround'
+import { builtOn, keepPlants, laidOnce, madeGround, roadCame } from './madeGround'
 import { hash2, smoothstep, subSeed } from './noise'
 import { ROAD_FLAT_HALF } from './roadConstants'
 import type { HeightSampler } from './sampler'
@@ -382,10 +382,16 @@ function lodgeOn(land: Land, waterY: number, lx: number, lz: number, outX: numbe
  * dug on one shore turned over the logs of the whole lake, and sent its beavers and otters home.
  */
 export function buildLakeFloorLayout(data: TerrainData, sampler: HeightSampler, basins?: readonly LakeBasinDescriptor[]): LakeFloorLayout {
-  if (basins || !data.made) return layLakeFloor(data, sampler, basins ?? resolveLakeBasins(data))
-  const made = data.made
-  return standingFloor(sampler, laidOnce(sampler, 'lake floor', () => layLakeFloor(made, madeGround(sampler), resolveLakeBasins(made))))
+  if (basins) return layLakeFloor(data, sampler, basins)
+  const made = data.made ?? data
+  const laid = laidOnce(sampler, 'lake floor', () => layLakeFloor(made, madeGround(sampler), resolveLakeBasins(made)))
+  keepPlants(data, 'lake logs', laid.logs.map(middle), log => log.radius)
+  keepPlants(data, 'beaver lodges', laid.lodges.map(l => l.anchor.lodgeCenter), () => LODGE_RADIUS)
+  return data.made ? standingFloor(sampler, laid) : laid
 }
+
+/** The middle of a log, and how far it reaches from there. */
+const middle = ({ start, end, length }: LakeFloorLog) => ({ x: (start.x + end.x) * 0.5, z: (start.z + end.z) * 0.5, radius: length * 0.5 })
 
 /** Whether the bed holds a log: its ground at the start, the middle and the end. */
 function rests(kind: LakeLogKind, waterY: number, start: number, mid: number, end: number): boolean {
@@ -407,8 +413,8 @@ function standingFloor(now: HeightSampler, laid: LakeFloorLayout): LakeFloorLayo
   const logs: LakeFloorLog[] = [], lodges: LakeFloorBeaverLodge[] = [], bubbles: LakeBubbleVent[] = []
   for (const log of laid.logs) {
     const { start, end, waterY, kind } = log
-    const mx = (start.x + end.x) * 0.5, mz = (start.z + end.z) * 0.5
-    if (roadCame(now, mx, mz, ROAD_FLAT_HALF + log.length * 0.5)) continue
+    const { x: mx, z: mz, radius } = middle(log)
+    if (roadCame(now, mx, mz, ROAD_FLAT_HALF + radius) || builtOn(now.data, mx, mz, radius)) continue
     const hStart = land(start.x, start.z), hMid = land(mx, mz), hEnd = land(end.x, end.z)
     const riseStart = hStart - was(start.x, start.z), riseEnd = hEnd - was(end.x, end.z)
     const moved = riseStart !== 0 || riseEnd !== 0
@@ -431,7 +437,7 @@ function standingFloor(now: HeightSampler, laid: LakeFloorLayout): LakeFloorLayo
   }
   for (const lodge of laid.lodges) {
     const { x, z } = lodge.anchor.lodgeCenter, { waterY, outX, outZ } = lodge
-    if (roadCame(now, x, z, ROAD_FLAT_HALF + DAM_HALF) || !lodgeGround(land, waterY, x, z, outX, outZ, SHALLOW_LODGE)) continue
+    if (roadCame(now, x, z, ROAD_FLAT_HALF + DAM_HALF) || builtOn(now.data, x, z, LODGE_RADIUS) || !lodgeGround(land, waterY, x, z, outX, outZ, SHALLOW_LODGE)) continue
     lodges.push(lodgeOn(land, waterY, x, z, outX, outZ, lodge.anchor.lake))
   }
   for (const vent of laid.bubbles) {

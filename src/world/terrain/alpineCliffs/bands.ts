@@ -48,7 +48,7 @@ export function composeBands(now: HeightSampler, anchors: TerrainOutcropping[]):
 export function planBands(now: HeightSampler, anchors: TerrainOutcropping[]): BandPlan {
   const laid = asLaid(anchors) as TerrainOutcropping[]
   const plan = laidOnce(now, `cliffs ${laid.length}`, () => layBands(madeGround(now), laid))
-  const cliffs = settled(now, plan.standing, ROAD_FLAT_HALF + 6, skirtLeft)
+  const cliffs = settled(now, 'cliffs', plan.standing, ROAD_FLAT_HALF + 6, skirtLeft)
   // In place: `asLaid` knows this list.
   for (let i = 0; i < cliffs.length; i++) cliffs[i] = { ...cliffs[i] }
   return { standing: cliffs, planned: plan.planned }

@@ -26,6 +26,8 @@ import { retire } from '../../core/retire'
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import { lavaBankRocks } from '../../../shared/previewParams'
 import { applyCurve, markStaticCurveTree } from '../curve'
+import type { TerrainData } from './generate'
+import { builtOn, keepPlants } from './madeGround'
 import { hash2 } from './noise'
 import { BANK_LOOKS, type BankSources, bankGround, bankStyleNow } from './lavaBanks'
 import { freezeMatrix } from '../staticMatrix'
@@ -50,6 +52,8 @@ export interface BankGround {
   roadDistanceAt(x: number, z: number): number
   /** True where no stone may lie, such as in a cave's mouth or lane (#705). */
   blocked?(x: number, z: number): boolean
+  /** The world the banks are in, where a player's pieces may stand on them. */
+  world?: TerrainData
 }
 
 /** One stone: where it stands, how it is turned and sized, and its rank (it draws while rank < share). */
@@ -85,7 +89,8 @@ const laneAt = (x: number, z: number, side: number): number => hash2(Math.round(
  * plants the same stones. `out` is appended to and returned.
  *
  * A stone's numbers come from its own bank and its step along it, never from how many were laid before
- * it (#542): a hollow dug at one river must not turn over the stones of every other.
+ * it (#542): a hollow dug at one river must not turn over the stones of every other. A stone one of the
+ * player's pieces stands on is left out.
  */
 export function plantBankStones(sources: BankSources, ground: BankGround, seed: number, out: BankStone[] = []): BankStone[] {
   const place = (x: number, z: number, nx: number, nz: number, surface: number, start: number, reach: number, along: number, nth: number, lane: number, edge: number) => {
@@ -168,7 +173,11 @@ export function plantBankStones(sources: BankSources, ground: BankGround, seed: 
       place(disc.x, disc.z, nx, nz, disc.surface, fromD, reachD, i * STEP, i, lane, disc.radius)
     }
   }
-  return out
+  const { world } = ground
+  if (!world) return out
+  const reach = (stone: BankStone) => Math.max(stone.sx, stone.sz)
+  keepPlants(world, 'lava stones', out, reach)
+  return world.built ? out.filter(stone => !builtOn(world, stone.x, stone.z, reach(stone))) : out
 }
 
 /** A smooth welded blob: an icosphere pushed about by a few broad lumps, flat underneath. */

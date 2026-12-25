@@ -14,6 +14,7 @@ import { waterSeaFrozen } from '../water/params'
 import { forestOccupancy } from './forest'
 import type { TerrainData } from './generate'
 import { HeightSampler } from './sampler'
+import { pieceGap, type KeepOut } from './scatter'
 import { worldSeaKind } from './settings'
 
 /** The liquid's surface at rest at (x, z), in the world given: the one standing, or the one it was made as. */
@@ -33,6 +34,9 @@ export function madeWorld(now: HeightSampler): HeightSampler {
   return sampler
 }
 
+/** Everything about the sea that decides where a plant may stand. */
+export const seaNow = (): string => `${seaLevel()}|${worldSeaKind.value}|${waterSeaFrozen.value}`
+
 const plantings = new WeakMap<TerrainData, Map<string, unknown>>()
 /**
  * A planting of the made world, worked out once for as long as a shaped world stands on it: every
@@ -43,9 +47,49 @@ export function laidOnce<T>(now: HeightSampler, name: string, lay: () => T): T {
   if (!made) return lay()
   let kept = plantings.get(made)
   if (!kept) plantings.set(made, kept = new Map())
-  const key = `${name}|${seaLevel()}|${worldSeaKind.value}|${waterSeaFrozen.value}`
+  const key = `${name}|${seaNow()}`
   if (!kept.has(key)) kept.set(key, lay())
   return kept.get(key) as T
+}
+
+type Spot = { x: number; z: number }
+/** How near the middle of a piece this wide a thing has to make room for it, m. */
+type Room<S> = (thing: S, wide: number) => number
+/** A plant makes room for any piece that reaches it. */
+const plantRoom = <S>(radius: (plant: S) => number): Room<S> => (plant, wide) => wide + radius(plant)
+/** A rock makes room for a piece at least as wide as itself. Built against a cliff or on a crag, a piece leaves it be. */
+const rockRoom: Room<{ radius: number }> = (rock, wide) => rock.radius <= wide ? wide + rock.radius : -1
+
+/** Whether one of the player's pieces stands where this does (#542). */
+function builtOver<S extends Spot>(data: TerrainData, thing: S, room: Room<S>): boolean {
+  if (data.built) for (const k of data.built) if (pieceGap(k, thing.x, thing.z, data.size) < room(thing, k.r)) return true
+  return false
+}
+/** Whether a piece reaches into this disc. */
+export const builtOn = (data: TerrainData, x: number, z: number, radius: number): boolean => builtOver(data, { x, z }, plantRoom(() => radius))
+
+const inTheWay = new WeakMap<TerrainData, Map<string, (piece: KeepOut) => boolean>>()
+/** Lets something in a world say which pieces it would make room for (`makesRoom`). `world`: the one it stands in, or a shaping of it. */
+export function keepInView(world: TerrainData, name: string, asks: ((piece: KeepOut) => boolean) | undefined): void {
+  const made = world.made ?? world
+  let named = inTheWay.get(made)
+  if (!named) inTheWay.set(made, named = new Map())
+  if (asks) named.set(name, asks)
+  else named.delete(name)
+}
+const keep = <S extends Spot>(world: TerrainData, name: string, laid: readonly S[], room: Room<S>): void =>
+  keepInView(world, name, laid.length ? k => laid.some(thing => pieceGap(k, thing.x, thing.z, world.size) < room(thing, k.r)) : undefined)
+export const keepPlants = <S extends Spot>(world: TerrainData, name: string, laid: readonly S[], radius: (plant: S) => number): void => keep(world, name, laid, plantRoom(radius))
+export const keepRocks = <S extends Spot & { radius: number }>(world: TerrainData, name: string, laid: readonly S[]): void => keep(world, name, laid, rockRoom)
+
+/**
+ * Whether anything that grows, lies or lives in the world would make room for a piece here, trees aside
+ * (scatter.ts treeInsideKeepOut): build mode has the world made again after a piece is placed only
+ * then. It may say yes for a thing that has already gone, never no for one that stands.
+ */
+export function makesRoom(data: TerrainData, k: KeepOut): boolean {
+  for (const asks of inTheWay.get(data.made ?? data)?.values() ?? []) if (asks(k)) return true
+  return false
 }
 
 /** What one planted thing asks of ground that has changed under it. */
@@ -85,6 +129,7 @@ export function carried(now: HeightSampler, water: WaterIn, x: number, z: number
   const made = madeGround(now)
   if (made === now) return 0
   const data = now.data, before = made.data
+  if (builtOn(data, x, z, footing.radius)) return null
   let changed = false
   /** Whether liquid has come within `margin` of the ground at a place it kept clear of before. */
   const floods = (px: number, pz: number, margin: number): boolean => {
@@ -100,8 +145,9 @@ export function carried(now: HeightSampler, water: WaterIn, x: number, z: number
   return now.heightAt(x, z) - made.heightAt(x, z)
 }
 
-/** A planting laid on the made world, as the ground now carries it: what it no longer takes is gone. */
-export function standing<S extends { x: number; y: number; z: number }>(now: HeightSampler, water: WaterIn, laid: S[], footing: (site: S) => Footing): S[] {
+/** A planting laid on the made world, as the ground now carries it: what it no longer takes is gone. `name`: which planting it is. */
+export function standing<S extends { x: number; y: number; z: number }>(now: HeightSampler, name: string, water: WaterIn, laid: S[], footing: (site: S) => Footing): S[] {
+  keepPlants(now.data, name, laid, site => footing(site).radius)
   if (!now.data.made) return laid
   const out: S[] = []
   for (const site of laid) {
@@ -127,13 +173,16 @@ export function someOf<R>(rocks: readonly R[], which: (rock: R) => boolean): R[]
 /**
  * Rocks laid on the made world, as shaped ground now holds them. One rides up only where all of its
  * ground rose, and sinks once more than `bury` metres of its foot would show, so none ever hangs over
- * a hole. One a new road runs into is gone. `road`: metres it keeps from the middle of a road.
+ * a hole. One a new road runs into, or a piece as wide as itself stands on, is gone. `name`: which
+ * rocks. `road`: metres it keeps from the middle of a road.
  */
-export function settled<R extends Rock>(now: HeightSampler, laid: R[], road: number, bury: (rock: R, foot: number) => number = () => 0): R[] {
+export function settled<R extends Rock>(now: HeightSampler, name: string, laid: R[], road: number, bury: (rock: R, foot: number) => number = () => 0): R[] {
   const made = madeGround(now)
+  keepRocks(now.data, name, laid)
   if (made === now) return laid
   const out: R[] = []
   for (const rock of laid) {
+    if (builtOver(now.data, rock, rockRoom)) continue
     if (roadCame(now, rock.x, rock.z, road + rock.radius)) continue
     let least = now.heightAt(rock.x, rock.z) - made.heightAt(rock.x, rock.z), changed = least !== 0
     let foot = now.heightAt(rock.x, rock.z), high = foot, footWas = made.heightAt(rock.x, rock.z)
