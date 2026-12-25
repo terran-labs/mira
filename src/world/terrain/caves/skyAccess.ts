@@ -305,9 +305,9 @@ export function cavernEnclosure(data: TerrainData, c: CavernPlacement): Enclosur
       const skylight = covered && plan < 1.5 && hasSkylightAt(c, s, t, wx, wz, data.size)
       out.kind = !covered || skylight ? ColumnKind.Open : inPlan ? ColumnKind.Passage : ColumnKind.Rock
       out.roof = top
-      // The carved floor runs a little way under the walls. Half the tunnel's height is well over it, and
-      // well under the hill, which stands at least 0.85 of that height over the floor wherever it covers one.
-      if (out.kind !== ColumnKind.Open && plan < FLOOR_PAST_PLAN) out.crown = floor + c.tunnelHeight * 0.5
+      // The carved floor runs a little way under the walls, and a spring outlet's tight cut climbs them.
+      // Halfway up to the hill is well clear of both: the ground inside stays under it, the hill over it.
+      if (out.kind !== ColumnKind.Open && plan < FLOOR_PAST_PLAN) out.crown = (floor + top) / 2
     },
   }
 }
