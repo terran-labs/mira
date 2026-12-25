@@ -1,6 +1,9 @@
 /** Christmas stills only. Local +Z looks out of camp, +X is right from the visitor's side.
  * All the feet, grips and returned landmarks are solved in world metres. */
 import * as T from 'three/webgpu'
+import { ReyRig } from './vehicles/rey/ReyRig'
+import { REY_SCULPT_SOLE_Y as SOLE_Y, REY_SCULPT_SOLE_Z as SOLE_Z } from './vehicles/rey/sculptForms'
+import { gestures } from './world/yetiCamp/life/gestures'
 import { yetiLockWidth } from '../shared/faunaParams'
 import { markStaticCurveTree } from './world/curve'
 import { type CreatureMember } from './world/creatures/plan'
@@ -10,7 +13,7 @@ import { FaunaBatch } from './world/creatures/worldFauna/batch'
 import { joint, materials, randomStream } from './world/creatures/worldFauna/sculpt'
 import { yeti, yetiLookAtRest, type Yeti } from './world/creatures/glacialFauna/yeti'
 import { YETI_FAMILY, YETI_RIDER } from './world/creatures/glacialFauna/yetiSpecies'
-import { foldKnees, hold, palmPad, restHands } from './world/creatures/glacialFauna/yetiHands'
+import { campHands, foldKnees, hold, palmPad, restHands } from './world/creatures/glacialFauna/yetiHands'
 import { newYetiCue, type YetiPoint } from './world/creatures/glacialFauna/yetiLife'
 import type { createCampFire } from './world/yetiCamp/fire'
 
@@ -93,6 +96,23 @@ function clasp(a: Player, left: Arm, b: Player, right: Arm, at: T.Vector3, norma
   right.fingers.rotation.z = .48
 }
 
+
+// Rey's boots face -Z. Keep the original thigh, shin and sleeve lengths, resolving
+// the hinge into the plane of the raised knee or the relaxed, outboard elbow.
+function foldRey(upper: T.Group, lower: T.Group, target: T.Vector3, pole: T.Vector3, length: number) {
+  const a = lower.position.length(), b = length
+  const axis = target.clone().sub(upper.position)
+  const d = T.MathUtils.clamp(axis.length(), Math.abs(a-b)+.0001, a+b-.0001)
+  axis.normalize()
+  const along = (d*d + a*a - b*b)/(2*d)
+  pole.addScaledVector(axis, -pole.dot(axis)).normalize()
+  const elbow = axis.clone().multiplyScalar(along).addScaledVector(pole, Math.sqrt(Math.max(0,a*a-along*along)))
+  const down = new V(0,-1,0)
+  upper.quaternion.setFromUnitVectors(down, elbow.clone().normalize())
+  const end = axis.multiplyScalar(d).sub(elbow).normalize()
+  lower.quaternion.setFromUnitVectors(down,end.applyQuaternion(upper.quaternion.clone().invert()))
+}
+
 export function christmasStage({ scene, live, ground, camp, fire, seed }: StageOptions) {
   const top = joint(scene, 'Christmas cast')
   const palette = materials(false), batch = new FaunaBatch()
@@ -107,6 +127,9 @@ export function christmasStage({ scene, live, ground, camp, fire, seed }: StageO
   })
   batch.build(top, palette.fur, palette.polished, true, ground)
   const coats = players.map(p => comb(top.getObjectByName(p.root.name + ', near coat') as T.SkinnedMesh))
+  const rey = new ReyRig()
+  rey.setColors('#1768b4','#49e6ff')
+  top.add(rey.object)
   markStaticCurveTree(top)
   fire.warm(top)
   top.visible = false
@@ -203,6 +226,62 @@ export function christmasStage({ scene, live, ground, camp, fire, seed }: StageO
     }
   }
 
+  function guest(x: number, z: number, heading: number, seated: boolean) {
+    const body = rey.object
+    body.visible = true
+    body.rotation.y = yaw()-heading-PI/2
+    body.position.copy(point(x,z))
+    // Seated, the suit ends 149 mm below the centre of the pelvis.
+    body.position.y += seated ? .168 : .889
+    rey.pelvis.rotation.set(0,0,0)
+    rey.torso.rotation.set(seated ? -.125 : -.035, 0, seated ? -.048 : .025)
+    rey.head.rotation.set(seated ? .23+.036*cos(seconds) : .068,
+      seated ? .31+.06*sin(seconds*.8) : .05, seated ? -.14 : .074)
+    for (const side of [-1,1]) {
+      const leg = side < 0 ? rey.leftLeg : rey.rightLeg
+      const arm = side < 0 ? rey.leftArm : rey.rightArm
+      const boot = body.localToWorld(new V(side*(seated ? .223 : .164),0,seated ? -.595+.042*side : .049*side))
+      boot.y = ground(boot.x,boot.z)
+      const d = .08, norm = new V(ground(boot.x-d,boot.z)-ground(boot.x+d,boot.z),2*d,
+        ground(boot.x,boot.z-d)-ground(boot.x,boot.z+d)).normalize()
+      const bootTurn = new Q().setFromUnitVectors(up,norm).multiply(body.quaternion)
+      const ankle = boot.sub(new V(0,SOLE_Y,SOLE_Z).applyQuaternion(bootTurn))
+      foldRey(leg.hip,leg.knee,rey.pelvis.worldToLocal(ankle),new V(.16*side,1,-1),leg.ankle.position.length())
+      leg.ankle.quaternion.copy(leg.knee.getWorldQuaternion(new Q()).invert()).multiply(bootTurn)
+      if (seated) {
+        const palm = leg.knee.getWorldPosition(new V()).addScaledVector(norm,.077)
+        // Palms lie on the knee caps with the three fingertips towards the warmth.
+        foldRey(arm.shoulder,arm.elbow,rey.torso.worldToLocal(palm),new V(.56*side,-1,0),.263)
+      } else {
+        arm.shoulder.rotation.set(.13,.05*side,side*.17)
+        arm.elbow.rotation.x = .27
+      }
+    }
+    rey.syncPose(0, seated ? .74 : 0, seated ? -1.48 : 0)
+    const eyes = rey.head.localToWorld(new V(0,.226,-.154))
+    faces.push({ name:'Rey', x:eyes.x, y:eyes.y, z:eyes.z })
+  }
+
+  function fireside() {
+    size = 4.3
+    const x = -1.92, z = -.97, h = .55
+    guest(x,z,h,true)
+    // The small one leans its temple on the near shoulder, legs alongside Rey's.
+    pose(5, x-.49*sin(h), z+.49*cos(h), h+.04,
+      { sit:true, sway:-.23, tilt:-.87, nod:-.16, turn:.25, smile:.39 })
+    const teacher = pose(0,2.21,-.84,PI-.62,{ sit:true, nod:.12, turn:-.26, tilt:.43, smile:.51 })
+    const cue = newYetiCue()
+    // The same visitor sign used by the live lesson, caught on its first stroke.
+    gestures(0,seconds,cue,{ gathering:{ ...camp, hearth:camp.origin, seed, phase:0, seats:[], stop:0, parking:camp.origin },
+      hour:20, settled:1, speech:{ speaker:0, voiceOpen:.7, meaning:'visitor', untilCall:-.55-.43*sin(seconds),replyDelay:2.3 } },1)
+    campHands(teacher.bones,cue)
+    pose(2,-1.66,-2.74,1.06,{sit:true,turn:-.3,nod:.24})
+    pose(4,.01,-3.27,1.57,{sit:true,turn:.48,nod:.19,tilt:-.25})
+    pose(10,.55,-2.14,1.33,{sit:true,turn:.43,nod:-.24,tilt:-.36})
+    pose(3,1.43,-2.49,.84,{sit:true,nod:-.21,turn:-.27,smile:.67})
+    pose(6,2.66,.83,3.21,{sit:true,nod:.13,turn:.09})
+  }
+
   function at(time: number) {
     if (!Number.isFinite(time)) throw new Error('Stage time must be finite')
     seconds = time
@@ -211,7 +290,12 @@ export function christmasStage({ scene, live, ground, camp, fire, seed }: StageO
     for (const p of players) p.root.visible = false
     top.visible = true
     live.visible = false
-    dance()
+    rey.object.visible = false
+    if (shot === 'ring-dance') dance()
+    else {
+      for (const groom of coats) groom(0)
+      fireside()
+    }
     for (const p of players) if (p.root.visible) {
       const pos = p.bones.gaze.getWorldPosition(new V())
       faces.push({ name: p.root.name, x: pos.x, y: pos.y, z: pos.z })
@@ -222,7 +306,7 @@ export function christmasStage({ scene, live, ground, camp, fire, seed }: StageO
   }
 
   function show(name: string) {
-    if (name !== 'ring-dance') throw new Error('Unknown stage shot ' + name)
+    if (!['ring-dance','rey-at-the-fire'].includes(name)) throw new Error('Unknown stage shot ' + name)
     shot = name
     return at(0)
   }
@@ -230,13 +314,14 @@ export function christmasStage({ scene, live, ground, camp, fire, seed }: StageO
   function update(night: number) {
     if (!shot) return
     live.visible = false
-    fire.update(seconds, night, 2, 3)
+    fire.update(seconds, night, 2, shot === 'ring-dance' ? 3 : 2)
     // A camera can be across the horizon at show() and only arrive later.
     if (faces.length && players.every(p => !p.root.visible)) at(seconds)
   }
 
   return { show, at, update, dispose() {
     top.removeFromParent()
+    rey.dispose()
     batch.dispose()
     palette.dispose()
   } }
