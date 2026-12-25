@@ -150,6 +150,17 @@ async function findMoment(page, site, R) {
   return hours
 }
 
+/** The world's stone on the steepest ground now, and the way down from it. Runs in the page. */
+const steepest = ({ x, z }) => {
+  const s = window.mira, ground = (a, b) => s.terrain.heightAt(a, b)
+  return s.skyFloor.floor.placed.filter(p => p.kind !== 'home' && p.kind !== 'moon').map(p => {
+    const sx = x + p.x, sz = z + p.z
+    const dx = (ground(sx - 2, sz) - ground(sx + 2, sz)) / 4, dz = (ground(sx, sz - 2) - ground(sx, sz + 2)) / 4, slope = Math.hypot(dx, dz)
+    const fx = slope > 0.001 ? dx / slope : 0.87, fz = slope > 0.001 ? dz / slope : 0.5
+    return { id: p.id, slope: +slope.toFixed(3), x: sx, z: sz, y: ground(sx, sz), radius: p.radius, fx, fz, low: ground(sx + fx * 6, sz + fz * 6) }
+  }).sort((a, b) => b.slope - a.slope)[0]
+}
+
 async function shoot(page, size, label, name) {
   if (!wants(label, name, size)) return page.evaluate(read)
   const file = `${out}/${label}-${name}-${size}.png`
@@ -172,7 +183,7 @@ async function stills(size) {
   const { night, day } = await findMoment(page, first.site, R)
   const nearest = first.stones.filter(s => s.kind === 'world').sort((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z))[0]
   const wide = size === 'phone' ? 100 : 78
-  const views = now => {
+  const views = (now, f) => {
     // A diver beside a marker: the stone's own surface has to hold up at arm's length.
     const s = now.stones.filter(s => s.kind === 'world' && s.glow > 0.8)[0] ?? nearest
     const sx = x + s.x, sz = z + s.z
@@ -182,6 +193,8 @@ async function stills(size) {
       { name: 'eye', from: { x, y: y + 7, z: z + 4 }, to: { x, y: y + 0.5, z: z - R * 0.45 }, fov: 72 },
       { name: 'edge', from: { x: x + R * 0.75, y: y + 5, z: z + R * 0.75 }, to: { x, y: y + 0.5, z }, fov: 64 },
       { name: 'stone', from: { x: sx + 4.2, y: y + 2.4, z: sz + 2.4 }, to: { x: sx, y: y + 1, z: sz }, fov: 50 },
+      // From downhill, close on the foot of the stone on the steepest ground: its dark must follow the bed.
+      { name: 'foot', from: { x: f.x + f.fx * 6, y: Math.max(f.low, f.y) + 2.6, z: f.z + f.fz * 6 }, to: { x: f.x + f.fx * f.radius, y: f.y + 0.2, z: f.z + f.fz * f.radius }, fov: 46 },
       { name: 'boat', from: { x, y: sea + 5, z: z + 9 }, to: { x, y: sea - 20, z: z - 6 }, fov: 70 },
       // North at the top, as the floor is drawn from above. Clear of a 2.4 m sea. A phone held
       // upright is too narrow for the whole sky, so it looks at the highest world.
@@ -194,7 +207,9 @@ async function stills(size) {
     if (only && ![...only].some(n => n.startsWith(`${label}-`) && n.endsWith(`-${size}`) && !n.includes('dive'))) continue
     await setParam(page, 'sun.timeOfDay', hour)
     await ticks(page, 260) // The eye settles.
-    for (const view of views(await page.evaluate(read))) {
+    const foot = await page.evaluate(steepest, first.site)
+    if (wants(label, 'foot', size)) console.log(`foot ${JSON.stringify(foot)}`)
+    for (const view of views(await page.evaluate(read), foot)) {
       if ((label === 'day' && view.name === 'sky') || !wants(label, view.name, size)) continue
       await page.evaluate(pose, view)
       await ticks(page, view.name === 'sky' || view.name === 'boat' ? 260 : 90)

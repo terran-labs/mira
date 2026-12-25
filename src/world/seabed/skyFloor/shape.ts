@@ -120,7 +120,7 @@ export function stoneGeometry(which: number): THREE.BufferGeometry {
 }
 
 /** The rings of a contact patch, as shares of its radius: closest together where its edge fades. */
-const CONTACT_RINGS = [0.15, 0.35, 0.5, 0.62, 0.74, 0.87, 1] as const
+const CONTACT_RINGS = [0.05, 0.35, 0.5, 0.62, 0.74, 0.87, 1] as const
 const CONTACT_TURNS = 32
 const CONTACT_POINTS = CONTACT_RINGS.length * CONTACT_TURNS
 /** Triangle corners in one stone's patch. */
