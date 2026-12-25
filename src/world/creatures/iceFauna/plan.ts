@@ -490,6 +490,10 @@ const NEAR_FAR = 90, BIRD = .7
 const NEAR_LONG = 9, NEAR_WIDE = 4
 /** The steepest step from one metre to the next that they waddle over. */
 const NEAR_STEP = .35
+/** Where on it they spend their time: the end of the line, home, where they potter, the brow, the slide's end and the way back. */
+const NEAR_STAGES = [[-7.5, -1], [-.5, -1], [-.5, 1], [6.4, -1], [-3, 1.5], [-7, 0]] as const
+/** A place for that ground: its middle, the way it climbs, and by how many metres. */
+interface Round { x: number; z: number; wx: number; wz: number; up: number }
 
 /**
  * The last file moves to where a visitor can see it (#863): the same birds on a short round beside the vehicle in the first picture. They
@@ -501,12 +505,15 @@ function nearFile(world: IceWorld, arrival: Arrival, plants: readonly WorldPlant
   const others = plan.files.filter(f => f !== old), growing = plantClearance(size, plants, 'reach'), d = Math.sqrt(.5)
   const ways = [[1, 0], [d, d], [0, 1], [-d, d], [-1, 0], [-d, -d], [0, -1], [d, -d]]
   const apart = (x: number, z: number, u: number, v: number, gap: number) => wrapDelta(x, u, size) ** 2 + wrapDelta(z, v, size) ** 2 > gap * gap
+  // The others mostly live hundreds of metres off: only the parts of their ways that come near are looked at for every place.
+  const trodden: [number, number][] = []
+  for (const { pts } of [...others.flatMap(f => [f.up, f.slide, f.back]), ...plan.foxes.map(f => f.route)]) {
+    for (let i = 0; i < pts.length; i += 3) if (!apart(arrival.x, arrival.z, pts[i], pts[i + 2], NEAR_FAR + 14)) trodden.push([pts[i], pts[i + 2]])
+  }
   const free = (x: number, z: number) => {
     for (const { a, b } of plan.seals) if (!apart(x, z, ...a, 16) || !apart(x, z, ...b, 16)) return false
     for (const c of crossings) if (!apart(x, z, c.mx, c.mz, c.r + 40)) return false
-    for (const { pts } of [...others.flatMap(f => [f.up, f.slide, f.back]), ...plan.foxes.map(f => f.route)]) {
-      for (let i = 0; i < pts.length; i += 3) if (!apart(x, z, pts[i], pts[i + 2], 14)) return false
-    }
+    for (const [u, v] of trodden) if (!apart(x, z, u, v, 14)) return false
     return !leads?.count || !nearestLead(leads, x, z, NEAR_LONG + 4 + RAGGED_AMP * leads.ragged, point)
   }
   const level = (x: number, z: number, wx: number, wz: number) => {
@@ -519,23 +526,30 @@ function nearFile(world: IceWorld, arrival: Arrival, plants: readonly WorldPlant
     }
     return true
   }
-  const round = arrival.beside(NEAR_PENGUINS, { far: NEAR_FAR, room: NEAR_LONG, pace: 3 }, (x, z) => {
-    if (!free(x, z)) return
+  /** So far along the ground of a place and so far to the side they potter on, which is the +z side of home (`millSpot`). */
+  const spot = ({ x, z, wx, wz }: Round, along: number, side: number): [number, number] => {
+    const turn = wx < 0 ? -1 : 1
+    return [x + wx * along - wz * side * turn, z + wz * along + wx * side * turn]
+  }
+  // Every part of the round is in the picture, or all but one where no place shows them all: whenever a visitor comes, somebody is there.
+  const second: { place?: Round } = {}, ask = { far: NEAR_FAR, room: NEAR_LONG, pace: 3 }
+  const round = arrival.beside(NEAR_PENGUINS, ask, (x, z) => {
+    // First what is quickly known of a place, whichever way they would go there.
+    if (!arrival.open(x, z, NEAR_WIDE) || !growing.circle(x, z, NEAR_WIDE) || !free(x, z) || arrival.points(x, z, BIRD, .5) === 0) return
     // The way that climbs most comes first, so that the slide goes down.
-    const climbs = ways.map(([wx, wz], i) => ({ wx, wz, i, up: world.ground(x + 7 * wx, z + 7 * wz) - world.ground(x - 3 * wx, z - 3 * wz) }))
-    for (const { wx, wz, up } of climbs.sort((a, b) => b.up - a.up || a.i - b.i)) {
-      if (!level(x, z, wx, wz)) continue
-      let seen = 0
-      for (let k = -2; k <= 2; k++) if (arrival.points(x + 3 * k * wx, z + 3 * k * wz, BIRD, .5) > 0) seen++
-      if (seen >= 3) return { x, z, wx, wz, up }
+    const climbs = ways.map(([wx, wz], i) => ({ x, z, wx, wz, i, up: world.ground(x + 7 * wx, z + 7 * wz) - world.ground(x - 3 * wx, z - 3 * wz) }))
+    for (const place of climbs.sort((a, b) => b.up - a.up || a.i - b.i)) {
+      if (!level(x, z, place.wx, place.wz)) continue
+      const most = second.place ? 0 : 1
+      let hidden = 0
+      for (const [along, side] of NEAR_STAGES) if (arrival.points(...spot(place, along, side), BIRD, .5) === 0 && ++hidden > most) break
+      if (!hidden) return place
+      if (hidden <= most) second.place = place
     }
-  })
+  }) ?? arrival.beside(NEAR_PENGUINS, ask, (x, z) => x === second.place?.x && z === second.place.z ? second.place : undefined)
   if (!round) return
-  const { x, z, wx, wz, up: rise } = round, { members } = old, lastGap = members[members.length - 1].gap
-  // They potter to the +z side of home (`millSpot`), so home lies on the other side of the ground.
-  const turn = wx < 0 ? -1 : 1
-  /** So far along the ground and so far to the side they potter on. */
-  const at = (along: number, side: number): [number, number] => [x + wx * along - wz * side * turn, z + wz * along + wx * side * turn]
+  const { wx, wz, up: rise } = round, { members } = old, lastGap = members[members.length - 1].gap
+  const at = (along: number, side: number) => spot(round, along, side)
   const home = at(-.5, -1), foot = at(5, -1), brow = at(7, 1.5), runout = at(-3, 1.5)
   const up = straightRoute(world, [home, foot, at(7, -1)])
   const slide = straightRoute(world, [brow, at(5, 1.5), runout])
