@@ -95,8 +95,9 @@ export const PALETTES: readonly Palette[] = [
     roadDark: 0x9a8660, roadLight: 0xb39c74, roadLine: 0xfff6d8, ...PLAIN, seaDeep: 0x0b5f92, seaShallow: 0x58ecd8,
     sparkle: 0.5, accent: 0, accentShore: 0,
     track: 0.8,
-    // "A low green mesa": meadow to the top, with dark weathered basalt breaking through it (#1086).
-    mountain: { bare: 0.35, roughness: 0.8, rockA: 0x443e37, rockB: 0x6b6256 },
+    // "A low green mesa": meadow to the top, with the island's own coral rock breaking through it, a
+    // shade darker than the cliff faces it joins so an outcrop is kin to the sea cliffs (#1086).
+    mountain: { bare: 0.35, roughness: 0.8, rockA: 0x6f6753, rockB: 0x9c9178 },
   },
   // 4 Ice moon: white and pale cyan ice, glinting; blue only in shadowed cliffs and cracks
   // (the owner, 16 November 2026: it read as a blue world).
@@ -144,8 +145,9 @@ export const PALETTES: readonly Palette[] = [
     roadDark: 0x3e3a22, roadLight: 0x524c2c, roadLine: 0xc8c890, ...PLAIN, seaDeep: 0x1c2412, seaShallow: 0x5a5a2c,
     sparkle: 0, accent: 0xb05a2a, accentShore: 1,
     track: 0.9,
-    // "A low reed plateau": mud and sedge to the top, with wet peat-dark rock showing in places (#1086).
-    mountain: { bare: 0.3, roughness: 0.8, rockA: 0x2c2a20, rockB: 0x4a4634 },
+    // "A low reed plateau": mud and sedge to the top, with the mire's own ochre rock showing wet and
+    // dark in places (#1086).
+    mountain: { bare: 0.3, roughness: 0.8, rockA: 0x3d3520, rockB: 0x66582e },
   },
   // 9 Ares IV (issue 449): oxidised iron dust, rust and ochre, over dark basalt sand and outcrops,
   // with hematite-dark slopes, pale frost on the heights and slate-blue basin water.
