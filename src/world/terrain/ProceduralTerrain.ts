@@ -108,6 +108,7 @@ import { MireFlora } from './mireFlora/MireFlora'
 import { BiomeFloraSystem } from './biomeFlora/BiomeFloraSystem'
 import { MarsRocks } from './MarsRocks'
 import { MoonMarker } from './MoonMarker'
+import type { RockShell } from './graniteBoulders/rockShell'
 import { TerrainOutcroppings } from './TerrainOutcroppings'
 import { DEFAULT_OUTCROP_RECIPES } from './outcropRecipes'
 import { GlacialFlora } from './glacialFlora/GlacialFlora'
@@ -2465,6 +2466,10 @@ export class ProceduralTerrain implements Terrain {
 
   forEachTreeSolidNear(x: number, z: number, reach: number, visit: (solid: Readonly<TreeSolid>) => void): void {
     forEachTreeSolidNear(this.data, Boolean(scenerySpringPhysics.value), x, z, reach, visit)
+  }
+
+  rocksNear(x: number, z: number, reach: number): readonly RockShell[] {
+    return this.outcroppings?.rocksNear(x, z, reach) ?? []
   }
 
   forEachSolidObstacleNear(
