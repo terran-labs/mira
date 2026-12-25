@@ -4,6 +4,7 @@ import { afterAll, describe, expect, it } from 'vitest'
 import { wrapDelta } from '../../shared/wrap'
 import { presetCell } from '../../src/core/quality'
 import { curveParam, updateCurve } from '../../src/world/curve'
+import { spaceBaseDiscs } from '../../src/world/architecture/baseFootprint'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { BadlandsFlora } from '../../src/world/terrain/badlandsFlora/BadlandsFlora'
@@ -52,7 +53,9 @@ describe('Badlands native plants (#864)', () => {
         const cell = (v: number) => Math.min(data.resolution - 1, Math.max(0, Math.round((v + half) / data.cell)))
         return data.roadDist[cell(p.z) * data.resolution + cell(p.x)] < ROAD_FLAT_HALF + p.radius
       }), `${seed} road`).toEqual([])
-      expect(broken(sites, p => (data.spaceBases ?? []).some(b => gap(p, b) < Math.max(b.footprintRadius, b.plinthRadius))), `${seed} base`).toEqual([])
+      // What a base stands on: its decks, domes and roads. The ground between them is open (#1200).
+      const parts = (data.spaceBases ?? []).flatMap(b => spaceBaseDiscs(b))
+      expect(broken(sites, p => parts.some(d => gap(p, d) < d.r)), `${seed} base`).toEqual([])
       expect(broken(sites, p => data.lava.rivers.some(r => gap(p, r.pool) < r.pool.radius || distanceToPolyline(r.points, false, p.x, p.z) - p.radius < r.width / 2)
         || data.lava.pools.some(l => gap(p, l) < l.radius) || (!!data.lava.lake && gap(p, data.lava.lake) < data.lava.lake.radius)), `${seed} liquid`).toEqual([])
     }
@@ -111,11 +114,11 @@ describe('Badlands native plants (#864)', () => {
         return r < 110 && (dx * a.fx + dz * a.fz) / r > Math.SQRT1_2
       })
       expect(ahead.length, `${seed}`).toBeGreaterThan(0)
-      // Both sides of the lane have a tree with sage and a flower near it, not one side only.
+      // Both sides of the lane have a tree with sage and a flower near it, not one side only. A base's landing may push the tree on (#1119).
       for (const side of [-1, 1]) {
         const near = new Set(sites.filter(p => {
           const dx = wrapDelta(a.x, p.x, size), dz = wrapDelta(a.z, p.z, size), along = dx * a.fx + dz * a.fz, off = (dz * a.fx - dx * a.fz) * side - LANE.half
-          return Math.hypot(dx, dz) < 62 && along > 12 && off > 0
+          return Math.hypot(dx, dz) < (SHAPE[p.kind].tall ? 104 : 62) && along > 12 && off > 0
         }).map(p => p.kind))
         expect([near.has('cottonwood') || near.has('juniper'), near.has('sage'), near.has('soapweed') || near.has('pear')], `${seed} side ${side}: tree, sage, accent`).toEqual([true, true, true])
       }

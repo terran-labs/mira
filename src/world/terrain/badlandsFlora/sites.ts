@@ -236,11 +236,13 @@ export function badlandsPlantSites(data: TerrainData, sampler: HeightSampler, ke
   }
   for (const side of [-1, 1]) {
     // The juniper: bands outward from the lane's edge, and along each band every distance from 42 to 58 m.
-    for (let k = 0; k < 240; k++) {
-      const next = stream(k * 2 + (side > 0 ? 1 : 0), 6000, seed), r = 42 + 16 * ((k * 5) % 16 + next()) / 16
-      const v = LANE.half + 4 + 3 * (Math.floor(k / 16) + next()), u = Math.sqrt(Math.max(0, r * r - v * v))
+    // Worlds open at a base's landing (#1119). Where the base takes all of that, the same again from 58 to 100 m.
+    for (let k = 0; k < 480; k++) {
+      const [from, deep] = k < 240 ? [42, 16] : [58, 42]
+      const next = stream(k * 2 + (side > 0 ? 1 : 0), 6000, seed), r = from + deep * ((k * 5) % 16 + next()) / 16
+      const v = LANE.half + 4 + 3 * (Math.floor(k % 240 / 16) + next()), u = Math.sqrt(Math.max(0, r * r - v * v))
       if (u < 14) continue
-      if (plant('juniper', arrival.x + arrival.fx * u - arrival.fz * v * side, arrival.z + arrival.fz * u + arrival.fx * v * side, k < 120 ? .75 + .25 * next() : .3 + .3 * next(), next)) break
+      if (plant('juniper', arrival.x + arrival.fx * u - arrival.fz * v * side, arrival.z + arrival.fz * u + arrival.fx * v * side, k % 240 < 120 ? .75 + .25 * next() : .3 + .3 * next(), next)) break
     }
     // One side opens with soapweed and the other with pears, and each has a little of both.
     const [first, second] = side > 0 ? ['soapweed', 'pear'] as const : ['pear', 'soapweed'] as const
