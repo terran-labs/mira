@@ -104,6 +104,8 @@ export class BoundsGuard implements System {
     if (nonFinitePos || p.y < -300 || outside) {
       const s = this.terrain.spawnPoint(this.slot)
       this.player.teleport(s.position, s.heading)
+      // On every other screen too it is there at once, and pushes nobody on the way (#1201).
+      this.player.teleportSeq++
       // A broken state, never a consequence of driving: logged as a bug (src/core/rescueLog.ts).
       reportRescue(nonFinitePos ? 'nonfinite' : outside ? 'outside' : 'fell')
       this.onReset()
