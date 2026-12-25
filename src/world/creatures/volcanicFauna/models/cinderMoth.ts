@@ -153,13 +153,19 @@ export function cinderMoth(ctx: Coat, root: T.Group, variant = 0) {
   body.loft([[-.062,-.004,0,.001],[-.054,-.003,0,.007],[-.043,-.002,0,.011],
     [-.031,-.001,0,.013],[-.018,0,0,.012],[-.01,0,0,.014],
     [.001,.001,0,.018,.017],[.012,.002-ruff/2,0,.019-ruff/2,.018],[.021,.003-ruff/2,0,.015-ruff/2,.015],
-    [.029,.003,0,.013,.015],[.036,.001,0,.009,.011],[.04,0,0,.002,.004]],
+    [.029,.003,0,.013,.015],[.036,.0018,0,.01,.011],[.039,.0012,0,.00625,.0072],[.0405,.001,0,.0018,.0024]],
   (p,h) => {
     const band = smooth(Math.cos((p.x+.031)*553),-.1,.77)
     if (p.x<-.014) return mix(wine,fawn,.23+.65*band)
     const bib = smooth(p.x,.009,.019)*(1-smooth(p.x,.023,.029))*(ctx.mobile ? 1-.52*smooth(h,.35,1) : 1)
-    return mix(mix(copper,wine,.28+.25*h),silk,Math.max(.16-.37*h,bib,.5*smooth(p.x,.026,.038)))
-  },{ rings:11,nearRings:14,steps:2,coat:.0049,grain:7 })
+    const collar = mix(mix(copper,wine,.28+.25*h),silk,Math.max(.16-.37*h,bib))
+    // Carry the collar down over the face, darker where it meets each eye.
+    // On phones this shading replaces the few isolated hairs under the chin.
+    const socket = Math.hypot(p.x-.03,p.y-.004,Math.abs(p.z)-.012)
+    const nap = mix(fawn,silk,.66+.09*h+.07*Math.cos(1420*p.z+310*p.x))
+    const cheek = mix(ash,nap,smooth(socket,.0068,.013))
+    return mix(collar,cheek,smooth(p.x,.019,.029))
+  },{ rings:10,nearRings:ctx.mobile ? 16 : 13,steps:2,coat:ctx.mobile ? 0 : .00155,grain:7 })
 
   // Three pairs settle on the same plane, 32 mm below the thorax.
   const feet = [-1,0,1].map(i => {
@@ -178,8 +184,17 @@ export function cinderMoth(ctx: Coat, root: T.Group, variant = 0) {
   body.finish()
   const face = new Sculpt(coat,eyes,'Dew eyes',true,fixed(root,head))
   for (const s of sides) {
-    face.oval([0,0,s*.012],[.008,.0083,.0074],0x180f20,0,12,true)
-    face.oval([.0046,.0038,s*.0169],[.00145,.00155,.00132],0xfff4de,0,5,'only')
+    // Sections in millimetres, facing halfway between front and side so
+    // the round rim and its small reflection read from either direction.
+    const lens = (depth: number, radius: number, up = 0) => {
+      const d = .001*depth*Math.SQRT1_2
+      return [d,.001*up,s*(.012+d),.001*radius]
+    }
+    face.loft([lens(-6.2,4.6),lens(-3.7,7.05),lens(-.6,8.03),lens(2.4,7.65),
+      lens(4.95,6.12),lens(6.97,3.61),lens(7.76,.86)],0x180f20,
+    { rings:10,nearRings:ctx.mobile ? 20 : 15,steps:1,fixedUp:[0,1,0],near:true })
+    face.loft([lens(6.14,1.24,3.22),lens(7.65,1.28,3.22)],0xfff4de,
+      { rings:11,nearRings:ctx.mobile ? 16 : 11,steps:1,fixedUp:[0,1,0],near:'only' })
   }
   face.finish()
 
