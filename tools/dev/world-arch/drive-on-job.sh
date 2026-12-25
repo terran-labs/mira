@@ -37,7 +37,8 @@ drive() {
 }
 drive still 900 0
 drive clip 900 0 --clip
-drive two-players 1500 1
+# The view turned aside before the plane, which only a camera truly carried brings through.
+drive two-players 1500 1 --look
 
 echo "== drive-on job exit $status, frames and drive.json per drive in $out"
 exit $status
