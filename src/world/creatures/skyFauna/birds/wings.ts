@@ -45,25 +45,27 @@ export function wing(body: Group, side: number, plum: Plumage) {
     // Once the wrist comes home the narrow hand follows the slope of
     // the tail, with the two outermost primaries crossing at the rump.
     const settle = pack * (1 - p.level)
-    const back = 1.46 * pack + .49 * bend + .12 * brake
-    const forward = 1.89 * pack - .45 * bend - .21 * brake
-    const sweep = 1.88 * pack + .76 * bend - .09 * brake
+    const close = .31 * pack
+    const back = 1.46 * pack + close + .49 * bend + .12 * brake
+    const forward = 1.85 * pack - .45 * bend - .21 * brake
+    const sweep = 1.75 * pack + .76 * bend - .09 * brake
     const length = 1 + pack * (.562 / reach - 1)
     arm.position.set(.03 * pack, height - .014 * pack, side * (shoulder + .039 * pack))
     arm.rotation.set(-side * lift, -side * back, 0, 'XYZ')
-    elbow.position.z = span * elbowAt * length
-    elbow.rotation.set(side * (.14 * stroke - .125 * settle), side * (back - forward), 0, 'YXZ')
+    elbow.position.set(0, -.016 * pack, span * elbowAt * length)
+    elbow.rotation.set(side * (.14 * stroke - .2 * settle), side * (back - forward), 0, 'YXZ')
     wrist.position.z = span * (wristAt - elbowAt) * length
-    wrist.rotation.set(side * (.29 * stroke - .08 * open * ripple + .2 * brake - .249 * settle), side * (forward - sweep), 0, 'YXZ')
+    wrist.rotation.set(side * (.29 * stroke - .08 * open * ripple + .2 * brake - .21 * settle), side * (forward - sweep), 0, 'YXZ')
     // Turn the leading edge down. A positive twist exposes the underside
     // when the wing is shut and points the trailing feathers at the breast.
-    const twist = -1.31 * pack
-    // The small shoulder turns through only part of the wrist's arc.
-    coverts.rotation.z = -.74 * pack
+    const twist = -1.38 * pack
+    // The elbow comes in against the flank. Leave the shoulder on
+    // its original arc so it cannot pull the socket through the breast.
+    coverts.rotation.set(0, side * close, -.74 * pack)
     inner.rotation.z = twist + .08 * stroke
     hand.rotation.z = twist + .18 * stroke + .19 * brake
     coverts.scale.set(1 - .77 * pack, .9 + .1 * open - .31 * pack, length)
-    inner.scale.set(1 - .585 * pack, 1 - .37 * pack, length)
+    inner.scale.set(1 - .55 * pack, 1 - .37 * pack, length)
     hand.scale.set(1 - .896 * pack - .2 * bend, 1 - .85 * pack, length)
   }
 
