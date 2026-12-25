@@ -272,8 +272,11 @@ export function sierraEntryHeading(data: HeightSampler['data'], x: number, z: nu
   return Math.atan2(-dx, -dz)
 }
 
-/** Where a world is entered in front of its base, when it has one there. */
-const baseApproach = ({ data }: HeightSampler) => alpineAscentActive(data) ? undefined : data.spaceBases?.[0]?.featured
+/** Where a world is entered in front of its base, when it has one that can be driven away from. */
+const baseApproach = ({ data }: HeightSampler) => {
+  const approach = alpineAscentActive(data) ? undefined : data.spaceBases?.[0]?.featured
+  return approach?.joined ? approach : undefined
+}
 
 /** The arrival pad and the arriving vehicle must agree on both centre and orientation. */
 export function materializationPointOf(sampler: HeightSampler): SpawnSpot {

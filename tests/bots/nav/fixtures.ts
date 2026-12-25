@@ -11,6 +11,7 @@ import { HeightSampler } from '../../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../../src/world/terrain/settings'
 import { spawnPointAt } from '../../../src/world/terrain/spawn'
 import { rimRoadRadius } from '../../../src/world/terrain/roads'
+import { isRoadFord } from '../../../src/bots/nav/fords'
 import type { NavProfile } from '../../../src/bots/pilot/types'
 
 export const GROUND: NavProfile = { maxGrade: 0.45, liquid: 'blocked', flies: false, roadCost: 0.35, cruiseAltitude: 0 }
@@ -125,7 +126,7 @@ export interface RouteCheck {
   /** Steepest climb and descent (negative) met, rise over run, sampled every 4 m or less. */
   climb: number
   descent: number
-  /** Samples where ground stands less than 0.5 m above liquid. */
+  /** Samples off a marked ford where ground stands less than 0.5 m above liquid. */
   wet: number
   /** Samples over liquid at all (ground below the liquid surface). */
   overLiquid: number
@@ -151,7 +152,7 @@ export function checkRoute(t: Terrain, points: readonly { x: number; z: number }
       out.climb = Math.max(out.climb, g)
       out.descent = Math.min(out.descent, g)
       const h = t.heightAt(x, z), l = liquid(x, z)
-      if (h < l + 0.5) out.wet++
+      if (h < l + 0.5 && !isRoadFord(t, x, z)) out.wet++
       if (h < l) out.overLiquid++
       prev = y
     }

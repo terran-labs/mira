@@ -315,6 +315,28 @@ export function sampleSiteGrade(s: HeightSampler, g: SiteGrade): (x: number, z: 
 
 /** Writes a planned grading into the heightfield: pad, terraces and lanes, then the ramp cuts. */
 export function applySiteGrade(data: TerrainData, g: SiteGrade): void {
+  const n = data.resolution, period = n - 1, heights = data.heights
+  visitGrade(data, g, (i, _x, _z, height) => { heights[i] = height })
+  for (let i = 0; i < n; i++) {
+    heights[i * n + period] = heights[i * n]
+    heights[period * n + i] = heights[i]
+  }
+}
+
+/**
+ * Whether the grade moves no ground that this refuses, out to the end of its tapers. The level ground round a base
+ * reached past everything that was checked, and tilted a road that ran beside it.
+ */
+export function gradeSpares(data: TerrainData, g: SiteGrade, free: (x: number, z: number) => boolean): boolean {
+  let spared = true
+  visitGrade(data, g, (i, x, z, height) => {
+    if (spared && Math.abs(height - data.heights[i]) > 0.05 && !free(x, z)) spared = false
+  })
+  return spared
+}
+
+/** Every height sample a grade reaches, with the height it gives. */
+function visitGrade(data: TerrainData, g: SiteGrade, visit: (i: number, x: number, z: number, height: number) => void): void {
   const n = data.resolution, size = data.size, half = size * 0.5, cell = data.cell
   const heights = data.heights, period = n - 1
   const steps = Math.ceil(g.radius / cell) + 1
@@ -332,11 +354,7 @@ export function applySiteGrade(data: TerrainData, g: SiteGrade): void {
       if (d > g.radius) continue
       const px = g.cx + ddx, pz = g.cz + ddz
       const i = iz * n + ix
-      heights[i] = gradeHeight(g, px, pz, d, heights[i], cell)
+      visit(i, px, pz, gradeHeight(g, px, pz, d, heights[i], cell))
     }
-  }
-  for (let i = 0; i < n; i++) {
-    heights[i * n + period] = heights[i * n]
-    heights[period * n + i] = heights[i]
   }
 }
