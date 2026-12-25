@@ -112,7 +112,7 @@ import { coniferDeepCrowns } from './conifers/coniferForest'
 
 /** How long a rebuild waits for the tree prep worker before planting without it. */
 const CONIFER_PREP_WAIT_MS = 2500
-import { createWorldFauna, hasWorldFaunaRecipe, type WorldFaunaHandle } from '../creatures/worldFauna'
+import { createCast, hasCast, type CastHandle } from '../creatures/cast'
 import { hasGlacialBasin } from './worldTraits'
 import { forestOccupancy } from './forest'
 import { SceneryOccupancy } from './sceneryOccupancy'
@@ -290,13 +290,20 @@ export class ProceduralTerrain implements Terrain {
     this.volcanics.afterCamera()
     this.fauna?.update(this.game.time)
   }
-  private fauna?: WorldFaunaHandle
+  private fauna?: CastHandle
   /** False where a trunk or a rock fills the disc: what the animals plan round, kept for a visit that starts beside one. */
   private faunaClear?: (x: number, z: number, radius: number) => boolean
 
+  /** The still water level the marsh plants are planted by: each lake's own, NaN in lava and ice.
+   * Whatever sits on those plants plans with this too, or it plans for plants that never grew. */
+  private readonly plantWaterAt = (x: number, z: number): number => {
+    const body = this.liquidBodyAt(x, z)
+    return body?.liquid === 'lava' || body?.frozen ? NaN : this.restSurface
+  }
+
   private refreshFauna(): void {
     this.fauna?.dispose()
-    if (!hasWorldFaunaRecipe(this.data)) {
+    if (!hasCast(this.data)) {
       this.fauna = undefined
       return
     }
@@ -313,13 +320,14 @@ export class ProceduralTerrain implements Terrain {
       rocks.register({ x: o.x, z: o.z, radius: o.radius, clearance: 0, category: 'rock' })
     }
     this.faunaClear = (x, z, r) => !forest.overlaps(x, z, r) && !rocks.overlaps(x, z, r)
-    this.fauna = createWorldFauna({
+    this.fauna = createCast({
       data: this.data,
       game: this.game,
       sampler: this.sampler,
       liquidHeightAt: (x, z) => this.liquidHeightAt(x, z),
       clear: this.faunaClear,
       lakeHabitat: this.lakeFloor?.habitat(),
+      grove: { waterAt: this.plantWaterAt, grottos: this.grottos.layout() },
       drawnGround: {
         heightAt: (x, z) => this.renderHeightAt(x, z),
         patchAt: (x, z, radius, out) => {
@@ -455,10 +463,7 @@ export class ProceduralTerrain implements Terrain {
     const isFloraActive = () => !game.isPreEntry?.() && (!isCoveredIdle() || isEntryWarming())
     const ensureStarBlooms = () => {
       if (this.starBlooms !== undefined || !isFloraActive()) return
-      this.starBlooms = createStarBlooms(game.scene, this.sampler, (x, z) => {
-        const body = this.liquidBodyAt(x, z)
-        return body?.liquid === 'lava' || body?.frozen ? NaN : this.restSurface
-      }, this.grottos.layout())
+      this.starBlooms = createStarBlooms(game.scene, this.sampler, this.plantWaterAt, this.grottos.layout())
     }
     const prefetchFireFlora = (): Promise<typeof import('./fireFlora/FireFlora') | undefined> | undefined => {
       if (this.data.settings.look !== 0 || !isFloraActive()) return undefined
@@ -666,10 +671,7 @@ export class ProceduralTerrain implements Terrain {
     this.grottos = game.add(new Grottos(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null, true), 'Grottos')
     this.mireFlora = game.add(new MireFlora(game.scene, this.sampler, game.camera,
       isFloraActive, () => this.grottos.layout(),
-      (x, z) => {
-        const body = this.liquidBodyAt(x, z)
-        return body?.liquid === 'lava' || body?.frozen ? NaN : this.restSurface
-      }, (x, z) => this.liquidHeightAt(x, z), () => this.sunDirScratch.y, game.world), 'Mire flora')
+      this.plantWaterAt, (x, z) => this.liquidHeightAt(x, z), () => this.sunDirScratch.y, game.world), 'Mire flora')
     this.biomeFlora = game.add(new BiomeFloraSystem(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null), 'Biome flora')
     this.biomeFlora.setRenderer(() => game.renderer)
     this.marsRocks = game.add(new MarsRocks(game.scene, game.world, this.sampler, game.camera, true), 'Mars basalt rocks')
