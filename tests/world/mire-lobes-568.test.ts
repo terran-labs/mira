@@ -61,6 +61,23 @@ it('leaves existing crowns, clearings and roads free even across the world seam'
   expect(scene.children).toHaveLength(0)
 })
 
+it('closes every opening where an arm grows out of the trunk', () => {
+  for (const variant of [0, 1, 2]) for (const tier of [0, 1, 2] as const) {
+    const { trunk, blade } = rainCatcher(tier, variant)
+    const index = trunk.index!.array, n = trunk.attributes.position.count
+    // Each directed edge needs exactly one neighbour facing the other way.
+    const edges = new Set<number>()
+    for (let i = 0; i < index.length; i++) {
+      const a = index[i], b = index[i % 3 === 2 ? i - 2 : i + 1]
+      edges.add(a * n + b)
+    }
+    expect(edges.size).toBe(index.length)
+    expect([...edges].every(key => edges.has((key % n) * n + Math.floor(key / n)))).toBe(true)
+    trunk.dispose()
+    blade.dispose()
+  }
+})
+
 for (const kind of ['ripple', 'catcher'] as const) {
   const pad = kind === 'ripple', grow = pad ? ripplePad : rainCatcher
   const cap = pad ? [6400, 1440, 320] : [9600, 2400, 500]

@@ -19,7 +19,18 @@ class Shell {
 
   // Cut one square in the trunk grid per arm. Walk each boundary from
   // bottom centre to the right, then up, so it joins an outward ring.
-  socket(sides: number, row: number, angle: number, half: number): Socket {
+  socket(tier: Tier, y: number, angle: number): Socket {
+    if (tier === 2) {
+      // The first two rows have ten points around the roots. The fourth
+      // and fifth rows have five each, with one cell per branch.
+      const col = Math.floor(angle * 5 / tau + 5) % 5
+      const a = 26 + col, b = 26 + (col + 1) % 5
+      this.openings.add(a)
+      return { edge: [a, b, b + 5, a + 5], angle: (col + .5) * tau / 5 }
+    }
+    const sides = tier === 0 ? 30 : 12, half = tier === 0 ? 2 : 1
+    const t = .4 + (y - 3.85) / 12.85
+    const row = Math.round(t ** (1 / 1.32) * (tier === 0 ? 29 : 15))
     const centre = Math.round(angle * sides / tau)
     const at = (x: number, y: number) => 1 + sides * (row + y) + (centre + sides + x) % sides
     const edge: number[] = []
@@ -30,6 +41,19 @@ class Shell {
     for (let i = half; i > -half; i--) edge.push(at(-half, i))
     for (let i = -half; i < 0; i++) edge.push(at(i, -half))
     return { edge, angle: centre * tau / sides }
+  }
+
+  // Ease out along the trunk skin before turning along the branch.
+  // At the lower rim of the hole the first tangent points up the bole.
+  roundJoint(socket: Socket, angle: number, p: T.Vector3, axis: T.Vector3, t: number) {
+    const j = Math.round(angle * socket.edge.length / tau) % socket.edge.length
+    const start = new T.Vector3().fromArray(this.positions, 3 * socket.edge[j])
+    const side = sin(angle), turn = socket.angle
+    const tangent = new T.Vector3(side * sin(turn), cos(angle), -side * cos(turn))
+    const r = 1 - t, span = Math.min(.46, start.distanceTo(p) * .39)
+    p.lerp(start, r * r * (1 + 2 * t))
+      .addScaledVector(tangent, 3 * span * t * r * r)
+      .addScaledVector(axis, -3 * span * t * t * r)
   }
 
   vertex(x: number, y: number, z: number, tint: T.Color, u: number, v: number, part: number, light = 0) {
@@ -49,7 +73,10 @@ class Shell {
         sample(i / (rings + 1), tau * j / count)
         const a = row + j, b = row + (j + 1) % count
         if (i === 1 && socket) {
-          const k = socket.edge[j], next = socket.edge[(j + 1) % count]
+          const { edge } = socket
+          // A triangular section shares a fourth corner with the trunk.
+          if (edge.length > count && j === 2) this.faces.push(edge[2], a, edge[3])
+          const k = j === count - 1 ? edge[edge.length - 1] : edge[j], next = edge[(j + 1) % count]
           this.faces.push(k, a, b, k, b, next)
         } else if (i === 1) this.faces.push(first, a, b)
         else {
@@ -218,29 +245,33 @@ function limb(g: Shell, tier: Tier, f: Fork, trunk: boolean, socket?: Socket) {
   const tilt = new T.Quaternion(), tint = new T.Color()
   g.sweep(rings, sides, (u, a) => {
     const along = T.MathUtils.clamp((u * (rings + 1) - 1) / (rings - 1), 0, 1)
-    const t = trunk ? along ** 1.32 : socket ? .34 + .66 * along : along
+    const blend = [3, 1, 0][tier]
+    const row = along * (rings - 1)
+    const t = trunk ? along ** 1.32 : .35 + .65 * Math.max(0, row - blend) / (rings - 1 - blend)
     if (a === 0) {
       path.getPoint(t, centre)
       path.getTangent(t, axis)
       if (t === 0 || t === 1) axis.copy(up)
       tilt.setFromUnitVectors(up, axis)
     }
-    if (socket) a += socket.angle
+    const around = a
+    if (socket) a += socket.angle - (tier === 2 ? tau / 6 : 0)
     const flute = cos((trunk ? 5 : 4) * a - 7 * t + .44 * sin(3 * a + t))
     const foot = trunk ? (1 - t) ** 8 : 0
-    const radius = trunk ? 1.23 - .99 * t + 1.9 * foot
-      : (.72 - .53 * t) * (.54 + .46 * T.MathUtils.smoothstep(t, 0, .18))
+    const radius = trunk ? 1.23 - .99 * t + 1.9 * foot : .72 - .53 * t
     const relief = tier < 2 ? .13 + .16 * foot : trunk ? .29 * foot : 0
     const breadth = tier < 2 ? 1 : trunk ? 1.08 : 1.24
     const r = (u === 0 || u === 1) ? 0 : radius * breadth * (1 + flute * relief + .28 * t ** 9)
     offset.set(r * cos(a), 0, r * sin(a)).applyQuaternion(tilt).add(centre)
     if (u === 1) offset.y += .13
+    if (socket && row < blend) g.roundJoint(socket, around, offset, axis, (row + 1) / (blend + 1))
     // Grain follows each axis. Let the broad flutes carry it through the
     // shared vertices at a fork, so fine stripes never cross a limb.
-    const strength = trunk ? T.MathUtils.smoothstep(Math.abs(t - .46), .03, .19)
-      : T.MathUtils.smoothstep(t, .34, .47)
+    const strength = trunk ? T.MathUtils.smoothstep(Math.abs(t - .46), .015, .17)
+      : T.MathUtils.smoothstep(t, .32, .45)
+    const grain = socket ? socket.angle + .55 * sin(around) : a
     tint.set(0x807739).multiplyScalar(.76 + .42 * flute + .14 * t)
-    g.vertex(offset.x, offset.y, offset.z, tint, .5 + (trunk ? .36 : .19) * sin(a - .34 * t), t, 0, 1 - strength)
+    g.vertex(offset.x, offset.y, offset.z, tint, .5 + .36 * sin(grain - .34 * t), t, 0, .54 * (1 - strength))
   }, trunk && tier === 2, socket)
 }
 
@@ -252,18 +283,14 @@ export function rainCatcher(tier: Tier, variant = 0) {
     return { ...f, x: f.x * reach, z: f.z * reach, y: f.y + (i ? .91 : .41) * cos(turn) }
   })
   const sockets = branches.map((f, i) => {
-    if (!i || tier === 2) return
-    // Centre each outlet on the rising limb. Both levels put the same
-    // number of points on the boundary as on the limb's first ring.
+    if (!i) return
     const y = 3.19 + .4 * (f.y - 3.19) - .22
-    const t = .4 + (y - 3.85) / 12.85
-    const row = Math.round(t ** (1 / 1.32) * (tier === 0 ? 29 : 15))
     const angle = Math.atan2(f.z - .12, f.x - .46)
-    return g.socket(tier === 0 ? 30 : 12, row, angle, tier === 0 ? 2 : 1)
+    return g.socket(tier, y, angle)
   })
   branches.forEach((f, i) => {
     limb(g, tier, f, i === 0, sockets[i])
-    seed(g, { ...f, y: f.y - .1 }, [7, 4, 1][tier], [10, 6, 4][tier])
+    seed(g, { ...f, y: f.y - .1 }, [7, 4, 1][tier], [10, 6, 3][tier])
   })
   return { trunk: g.finish(), blade: lobe('catcher', tier), forks: treeLeaves(branches) }
 }
