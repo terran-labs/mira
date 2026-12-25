@@ -14,8 +14,9 @@ import { Room } from '../../server/room'
 import { buildEveryone } from '../../shared/buildState'
 import { params } from '../../shared/params'
 import { BuildMode, type BuildHost } from '../../src/build/BuildMode'
-import { PIECE_KINDS, pieceTops } from '../../src/build/playerBase'
+import { MAX_PIECES, PIECE_KINDS, pieceTops } from '../../src/build/playerBase'
 import { RoomBuild } from '../../src/build/roomBuild'
+import { decodeBase, encodeBase } from '../../src/build/shareBase'
 import { joinRoom } from './joinRoom'
 
 /** As much of a page as the Build card needs: it is made and labelled, never drawn. */
@@ -133,6 +134,36 @@ beforeEach(() => {
   vi.stubGlobal('setTimeout', (run: () => void, ms: number) => { const mine = page; return wait(() => { const was = page; page = mine; try { run() } finally { page = was } }, ms) })
 })
 afterEach(() => { params.set(buildEveryone.def.id, false, 'remote'); vi.useRealTimers(); vi.unstubAllGlobals() })
+
+describe('a base that came in a link (#877)', () => {
+  const LINK = encodeBase({ v: 1, n: 1, pieces: [0, 40, 80].map((x, i) => ({ id: i + 1, k: 'pad', x, y: 30, z: 0, r: 0, s: 1, g: 1 as const })) })
+  const hold = (who: Player) => who.on(() => { Object.assign(who.mode, { linked: decodeBase(LINK) }); (who.dock as unknown as { chooseLinked(): void }).chooseLinked() })
+  const set = (who: Player, x: number) => who.on(() => { who.dock.pick = () => ({ x, y: 30, z: 0 }); who.mode.act() })
+
+  it('goes down as one step that one undo takes back, and everybody sees it', () => {
+    const host = player('Host', HOST), sam = player('Sam', SAM)
+    host.build(500); play(800, host, sam)
+    hold(host); set(host, 0); play(1500, host, sam)
+    for (const who of [host, sam]) expect(new Set(who.xs())).toEqual(new Set([500, -40, 0, 40]))
+    host.undo(); play(1500, host, sam)
+    for (const who of [host, sam]) expect(who.xs()).toEqual([500])
+  })
+
+  it('is not set down on a vehicle, nor all or part of it where there is no room left', () => {
+    const host = player('Host', HOST)
+    host.build(500); play(400, host)
+    hold(host); host.me.vehicle = { x: 40, y: 31, z: 0 }
+    set(host, 0); play(400, host)
+    expect(host.xs()).toEqual([500])
+    host.me.vehicle = { x: 900, y: 31, z: 900 }
+    for (let i = 0; i < MAX_PIECES - 3; i++) host.build(-1500 + (i % 60) * 30, 300 + Math.floor(i / 60) * 30)
+    play(6000, host)
+    const before = host.xs().length
+    expect(before).toBe(MAX_PIECES - 2)
+    hold(host); set(host, 0); play(1500, host)
+    expect(host.xs().length).toBe(before)
+  })
+})
 
 describe('undo while others build', () => {
   it('takes back this player\'s own work and nobody else\'s, both ways', () => {

@@ -45,6 +45,7 @@ html .mira-shell.exploration-ui .world-inspector .wi-cards .build-body button:di
 .build-body .mb-finish { --mb-fill: var(--swatch); --mb-round: 50%; --mb-edge: rgb(255 255 255 / .22); --mb-ring: 2px; position: relative; flex: none; width: 22px; height: 22px; }
 .build-body .mb-finish::after { content: ""; position: absolute; inset: -11px -5px; }
 .build-body .mb-clear { padding: 4px 0 10px; }
+.build-body .mb-share { width: 100%; margin: 8px 0; }
 .mira-shell .build-body label.mb-everyone.s3-switch-field:not([hidden]) { display: flex; width: 100%; padding: 0 2px; }
 
 /* What is in hand: its name, what a press does with it (two lines, always there), and its tools. */

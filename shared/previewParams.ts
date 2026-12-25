@@ -1513,6 +1513,15 @@ export const buildModeEnabled = defineParam<boolean>({
 })
 
 /**
+ * Issue 877 (the owner chose it from the Factory ideas card, 23 December 2026): a built base
+ * as a link. The Build card copies one, and a base that arrives in a link is in the card to be set
+ * down (src/build/shareBase.ts).
+ */
+export const buildShareLinks = defineParam<boolean>({
+  id: 'build.shareLinks', label: 'Build mode: share a base as a link', group: 'World', scope: 'client', default: true,
+})
+
+/**
  * Issue 559 (Balanced A, owner-selected 10 December 2026). Smooth distant horizon blending and
  * strictly distance-monotonic aerial depth across biomes (src/world/weather/horizonBlend.ts):
  * keeps near water vivid while melting curved oceans into the directional sky horizon color,

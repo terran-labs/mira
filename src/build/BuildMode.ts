@@ -46,6 +46,7 @@ import { NO_PATHS, pathsKey, type PlayerPaths } from '../world/terrain/playerPat
 import { CourseRun, courseTime, gatesOf, type Gate } from './course'
 import { pathsFor, savePaths } from './pathStore'
 import { itemText, pathItems, wireOf, type BuildItem, type Refused, type RoomBuild } from './roomBuild'
+import { buildShareLinks } from '../../shared/previewParams'
 import { BUILD_HALVES, BUILD_SPAN_PER_PIECE, buildClearance, buildEveryone, buildGuestBrush, buildTypes, buildWeight, guestRefusal, pieceWeight, type BuildHalf, type BuildRefusal, type BuildType } from '../../shared/buildState'
 import { nearestImage, wrapCoord, wrapDelta } from '../../shared/wrap'
 import { groundUnder, levelUnder, type Spot } from './cursorRay'
@@ -53,7 +54,8 @@ import { copyCurveState } from '../world/curve'
 import { createSwitch, type Switch } from '../ui/inspector/switch'
 import { blockedByVehicle, clearArrival, movedFrom, piecesToHold } from './vehicleGuard'
 import { MADE_WITH_NOTHING, reshapeAsk, type MadeWith } from './reshapeAsk'
-import { bedHeight, brushwork, carriedBy, keepSeats, readSeats, reseated, reseatedToo, seatHeight, takeSeats, type Seats } from './seating'
+import { bedHeight, brushwork, carriedBy, clearances, keepSeats, readSeats, reseated, reseatedToo, seatHeight, settled, takeSeats, type Seats } from './seating'
+import { arrivedBase, placeBlueprint, shareLink } from './shareBase'
 import './build-mode.css'
 import { setDryPockets } from '../world/water/dryPocket'
 import { waterWaveHeight } from '../world/water/params'
@@ -186,10 +188,14 @@ const BRUSHES: readonly Brush[] = [
 const JOIN = 2.5
 /** How far a floor may sink and still have the ground under its paving, m. */
 const SUNK = 0.2
-const LAND = 'Land', PLANTS = 'Plants'
+/** A thin lit ring, built from the same parts as a deck. */
+const ringOf = (r: number) => ({ kind: 'deck' as const, x: 0, y: 0, z: 0, radius: r, innerRadius: Math.max(r - 1.2, r * 0.9), sides: 32, thickness: 0.25, glowRim: true })
+const LAND = 'Land', PLANTS = 'Plants', LINKED = 'From a link'
 /** The keys the tools answer to while something is in hand (onKey), beside Escape. */
 const BUILD_KEYS: ReadonlySet<string> = new Set(['KeyR', 'BracketRight', 'BracketLeft', 'Period', 'Comma', 'KeyX', 'KeyG', 'Enter'])
-type Shelf = PieceGroup | typeof LAND | typeof PLANTS
+type Shelf = PieceGroup | typeof LAND | typeof PLANTS | typeof LINKED
+/** What a button in the card shows of the thing it takes in hand. */
+interface Offer { readonly name: string; readonly icon: string; readonly blurb: string }
 
 /** A world's build in its four parts (shared/buildState.ts). Never changed in place, so the parts tell what changed by being other lists. */
 interface Build { readonly p: readonly BuildPiece[]; readonly s: readonly SculptStamp[]; readonly c: readonly ScatterStamp[]; readonly r: PlayerPaths }
@@ -282,7 +288,9 @@ export class BuildMode {
   /** The card is open on screen, and this player may build here. */
   private opened = false
   /** What is in hand. Nothing, until the player picks something from the card. */
-  private tool: 'none' | 'place' | 'erase' | 'land' = 'none'
+  private tool: 'none' | 'place' | 'erase' | 'land' | 'linked' = 'none'
+  /** The base that came in this page's link, to be set down (#877). */
+  private readonly linked = buildShareLinks.value ? arrivedBase() : null
   /** The build camera is on. */
   private flying = false
   private kind: PieceKind = PIECE_KINDS[0]
@@ -353,7 +361,8 @@ export class BuildMode {
   /** The card's contents: the build camera, what there is to build with, and the tools for what is in hand. */
   private readonly body = el('div', 'build-body')
   private readonly shelves = new Map<Shelf, Fold>()
-  private readonly picks = new Map<PieceKind | Brush | ScatterBrush, HTMLButtonElement>()
+  private readonly picks = new Map<Offer | PieceKind | Brush | ScatterBrush, HTMLButtonElement>()
+  private linkedPick: HTMLButtonElement | null = null
   /** What the cursor or the keyboard rests on in the card, described at its foot. */
   private described: { readonly name: string; readonly blurb: string } | null = null
   private readonly inHand = el('strong', 'mb-in-hand')
@@ -916,7 +925,7 @@ export class BuildMode {
   }
 
   /** Take something in hand from the card. */
-  private pickUp(tool: 'place' | 'erase' | 'land'): void {
+  private pickUp(tool: 'place' | 'erase' | 'land' | 'linked'): void {
     this.tool = tool
     this.stroke = null
     this.spanStart = null
@@ -1006,11 +1015,12 @@ export class BuildMode {
   /** The side of the wrapping world, or 0 where it does not wrap (shared/wrap.ts treats 0 as no wrap). */
   private get size(): number { return this.host.worldSize?.() ?? 0 }
 
-  /** Height that seats a footprint on the ground (seating.ts), and over water clear of its waves. */
-  private seat(x: number, z: number, radius: number, whole: boolean): number {
-    const crestAt = this.host.liquidCrestAt
-    return seatHeight(x, z, radius, whole, (px, pz) => Math.max(this.surface(px, pz), crestAt ? crestAt(px, pz) + 0.3 : -Infinity))
-  }
+  /** What a floor is set down on: as `underneath`, and over water clear of its waves. */
+  private readonly dry = (x: number, z: number, bed?: boolean): number =>
+    bed ? this.underneath(x, z, bed) : Math.max(this.surface(x, z), (this.host.liquidCrestAt?.(x, z) ?? -Infinity) + 0.3)
+
+  /** Height that seats a footprint on the ground (seating.ts). */
+  private seat(x: number, z: number, radius: number, whole: boolean): number { return seatHeight(x, z, radius, whole, this.dry) }
 
   /**
    * Where a seabed dome stands at (x, z): on the highest sea floor under its footprint, so no leg
@@ -1276,7 +1286,7 @@ export class BuildMode {
       this.renderHint(null)
       return
     }
-    const hit = this.pick(this.tool === 'land')
+    const hit = this.pick(this.tool === 'land' || this.tool === 'linked')
     this.rule = null
     if (this.tool === 'land') {
       this.target = null
@@ -1284,6 +1294,10 @@ export class BuildMode {
       if (hit && this.guest) this.rule = this.brushRule(hit.x, hit.z)
       this.showBrush(hit)
       if (this.stroke && hit) this.paint(hit)
+    } else if (this.tool === 'linked') {
+      this.target = null
+      this.candidate = null
+      this.showRing(hit, this.linked!.radius, `linked|${this.linked!.radius}`)
     } else if (this.tool === 'erase') {
       this.target = this.mayRemove(this.pieceUnder(hit))
       this.candidate = null
@@ -1372,6 +1386,7 @@ export class BuildMode {
       if (ground) { this.beginStroke(ground); this.stroke = null; this.dropEmptyStep() }
       return
     }
+    if (this.tool === 'linked') { this.placeLinked(this.pick(true)); return }
     const hit = this.pick()
     if (this.tool === 'erase') {
       const target = this.mayRemove(this.pieceUnder(hit))
@@ -1395,14 +1410,59 @@ export class BuildMode {
     this.seed = (this.seed * 1664525 + 1013904223) >>> 0
   }
 
+  /** Set down the whole base that came in the link, as one step, on the ground it finds. */
+  private placeLinked(hit: Hit | null): void {
+    if (!hit) return
+    const { x, z } = { x: this.snap(hit.x), z: this.snap(hit.z) }
+    const all = settled(placeBlueprint(this.linked!, { x, y: hit.y, z }, this.yaw, this.nextId), this.linked!.clear, this.dry).map(p => {
+      // Both ends of a ramp go round the world together.
+      const dx = wrapCoord(p.x, this.size) - p.x, dz = wrapCoord(p.z, this.size) - p.z
+      return { ...p, x: p.x + dx, z: p.z + dz, ...(p.x2 === undefined ? {} : { x2: p.x2 + dx, z2: p.z2! + dz }) }
+    })
+    // A seabed dome is left out where there is no sea deep enough for it.
+    const pieces = all.filter(p => !pieceKind(p.k)?.seabed || this.seabedSeat(p.x, p.z) !== null)
+    if (!pieces.length) { this.refuse('This base stands under the sea. Set it down in deep water.'); return }
+    const count = piecesCount(pieces), { used, most } = this.guest ? this.host.room!.allowance('piece') : { used: piecesCount(this.now.p), most: MAX_PIECES }
+    if (used + count > most) { this.refuse(`This base counts as ${count} pieces, and there is room for ${Math.max(0, most - used)} more here.`); return }
+    if (this.host.arriving?.()) { this.refuse('Someone is just arriving. One moment.'); return }
+    if (pieces.some(p => this.blockedByVehicle(p))) { this.refuse('A vehicle is in the way. Set it down somewhere else, or wait until it is clear.'); return }
+    for (const p of pieces) { const why = this.guestRule('p', p); if (why) { this.refuse(why); return } }
+    this.nextId += all.length
+    this.commit([...this.now.p, ...pieces], { x, y: Math.min(...pieces.map(p => Math.min(p.y, p.y2 ?? p.y))), z, radius: this.linked!.radius })
+    this.putDown()
+  }
+
+  /** Put a link to everything built here on the clipboard. */
+  private async copyLink(): Promise<void> {
+    const link = shareLink({ v: 1, n: 1, pieces: this.now.p }, clearances(this.now.p, this.dry), location.origin, location.pathname)
+    try {
+      await navigator.clipboard.writeText(link)
+      this.refuse('Link copied. Whoever opens it finds this base in their Build card, ready to set down.')
+    } catch { this.refuse('This browser did not let the link be copied.') }
+  }
+
+  /** A thin lit ring on the ground. */
+  private showRing(hit: Hit | null, r: number, shape: string): void {
+    if (!hit) {
+      if (this.shownShape) { this.host.setPreview(null); this.shownShape = '' }
+      return
+    }
+    if (shape !== this.shownShape) {
+      this.shownShape = shape
+      const plan = previewPlan({ id: 0, k: 'pad', x: 0, y: 0, z: 0, r: 0, s: 1, g: 0 }, this.world())
+      if (!plan?.plan) return
+      this.host.setPreview({ ...plan, footprintRadius: r, plan: { ...plan.plan, footprintRadius: r, primitives: [ringOf(r)] } })
+    }
+    this.host.movePreview(hit.x, hit.y + 0.3, hit.z, 0)
+  }
+
   private showBrush(cursor: Hit | null): void {
     const hit = this.pondAim(cursor).at
     if (!hit) {
       if (this.shownShape) { this.host.setPreview(null); this.shownShape = '' }
       return
     }
-    // The brush is drawn as a thin lit ring, built from the same parts as a deck. A river brush
-    // also shows the course the water would take from here (pathBrushes.ts coursePreview).
+    // A river brush also shows the course the water would take from here (pathBrushes.ts coursePreview).
     const r = this.brush.path ? 6 : this.brushWidth
     const course = this.brush.path === 'river' && !worldPoursNothing()
     const shape = course ? courseKey(hit.x, hit.z) : `brush|${r}`
@@ -1410,10 +1470,9 @@ export class BuildMode {
       this.shownShape = shape
       const plan = previewPlan({ id: 0, k: 'pad', x: 0, y: 0, z: 0, r: 0, s: 1, g: 0 }, this.world())
       if (!plan?.plan) return
-      const ring = { kind: 'deck' as const, x: 0, y: 0, z: 0, radius: r, innerRadius: Math.max(r - 1.2, r * 0.9), sides: 32, thickness: 0.25, glowRim: true }
       this.host.setPreview({
         ...plan, footprintRadius: r,
-        plan: { ...plan.plan, footprintRadius: r, primitives: [ring, ...(course ? coursePreview(hit.x, hit.z, (x, z) => this.host.heightAt(x, z), (x, z) => this.host.liquidHeightAt(x, z), (x, z) => this.host.groundHeld?.(x, z) ?? false) : [])] },
+        plan: { ...plan.plan, footprintRadius: r, primitives: [ringOf(r), ...(course ? coursePreview(hit.x, hit.z, (x, z) => this.host.heightAt(x, z), (x, z) => this.host.liquidHeightAt(x, z), (x, z) => this.host.groundHeld?.(x, z) ?? false) : [])] },
       })
       this.courseAt = { x: hit.x, y: hit.y, z: hit.z }
     }
@@ -1523,6 +1582,11 @@ export class BuildMode {
     if (this.tool === 'place' && this.kind === kind) { this.putDown(); return }
     this.kind = kind
     this.pickUp('place')
+  }
+
+  private chooseLinked(): void {
+    if (this.tool === 'linked') this.putDown()
+    else this.pickUp('linked')
   }
 
   private toggleErase(): void {
@@ -1652,7 +1716,7 @@ export class BuildMode {
   }
 
   /** Something to build with. Pressing it takes it in hand, and pressing it again puts it down. */
-  private pickOf(item: PieceKind | Brush | ScatterBrush, run: () => void): HTMLButtonElement {
+  private pickOf(item: Offer | PieceKind | Brush | ScatterBrush, run: () => void): HTMLButtonElement {
     const b = el('button', 'mb-pick')
     b.type = 'button'
     b.innerHTML = icon(item.icon)
@@ -1711,6 +1775,12 @@ export class BuildMode {
       this.finishRow.append(b)
     }
 
+    if (this.linked) {
+      const count = piecesCount(this.linked.pieces)
+      this.linkedPick = this.pickOf({ name: 'Shared base', icon: 'M9.5 14.5l5-5M8 11l-2.5 2.5a3.9 3.9 0 0 0 5.5 5.5L13.5 16.5M16 13l2.5-2.5a3.9 3.9 0 0 0-5.5-5.5L10.5 7.5',
+        blurb: `Somebody's whole base, to set down where you like. Counts as ${count} ${count === 1 ? 'piece' : 'pieces'}.` }, () => this.chooseLinked())
+      this.shelf(LINKED, [this.linkedPick], true)
+    }
     for (const group of PIECE_GROUPS) this.shelf(group, PIECE_KINDS.filter(k => k.group === group).map(k => this.pickOf(k, () => this.choose(k))), group === PIECE_GROUPS[0])
     if (this.host.reshape) {
       this.shelf(LAND, BRUSHES.map(b => this.pickOf(b, () => this.chooseBrush(b))))
@@ -1727,7 +1797,11 @@ export class BuildMode {
 
     const scroll = el('div', 'mb-scroll')
     scroll.dataset.cardScroll = ''
-    scroll.append(this.finishRow, ...[...this.shelves.values()].map(fold => fold.element), this.clearing.element, this.everyone.element)
+    t.share = el('button', 'panel-action mb-share', 'Copy a link to this base')
+    t.share.type = 'button'
+    t.share.dataset.search = 'share base link copy build'
+    t.share.addEventListener('click', e => { void this.copyLink(); if (e.detail) t.share.blur() })
+    scroll.append(this.finishRow, ...[...this.shelves.values()].map(fold => fold.element), t.share, this.clearing.element, this.everyone.element)
 
     t.undo = this.button('Undo', 'Undo (Ctrl Z)', () => this.undo(), 'M8 6L3 10l5 4M3 10h11a6 6 0 0 1 0 12h-2')
     t.redo = this.button('Redo', 'Redo (Ctrl Shift Z)', () => this.redo(), 'M16 6l5 4-5 4M21 10H10a6 6 0 0 0 0 12h2')
@@ -1772,7 +1846,6 @@ export class BuildMode {
     this.renderState()
   }
 
-  /** The planting brushes this world has plants for. */
   /** The seabed dome is there to pick while its setting is on, where the sea's depth is known. */
   private renderSeabed(): void {
     const offered = seabedDome.value && !!this.host.liquidLevelAt
@@ -1784,6 +1857,7 @@ export class BuildMode {
     }
   }
 
+  /** The planting brushes this world has plants for. */
   private renderPlants(): void {
     const fold = this.shelves.get(PLANTS)
     if (!fold) return
@@ -1866,12 +1940,15 @@ export class BuildMode {
     t.lift.textContent = shaping ? `${this.brushStrength} m` : `${this.lift > 0 ? '+' : ''}${this.lift} m`
     for (const b of [t.smaller, t.size, t.bigger]) b.disabled = !sized
     for (const b of [t.lower, t.lift, t.raise]) b.disabled = !lifted
-    for (const b of [t.left, t.right]) b.disabled = !placing || this.kind.form === 'span'
+    for (const b of [t.left, t.right]) b.disabled = this.tool !== 'linked' && (!placing || this.kind.form === 'span')
+    t.share.hidden = !buildShareLinks.value
+    t.share.disabled = !this.now.p.length
     t.shuffle.disabled = !placing || this.kind.form !== 'base'
     t.undo.disabled = !this.history.length || !this.canEdit
     t.redo.disabled = !this.undone.length || !this.canEdit
     for (const b of this.finishRow.children) if ((b as HTMLElement).dataset.finish !== undefined) on(b as HTMLElement, ((b as HTMLElement).dataset.finish || undefined) === this.finish)
     for (const [item, b] of this.picks) on(b, item === (placing ? this.kind : shaping ? this.brush : null))
+    if (this.linkedPick) on(this.linkedPick, this.tool === 'linked')
     this.renderClearing()
     // A guest's count is their own: how much of the world is still theirs to fill.
     const { used, most } = this.guest && this.canEdit ? this.host.room!.allowance('piece') : { used: piecesCount(this.now.p), most: MAX_PIECES }
@@ -1885,7 +1962,7 @@ export class BuildMode {
     let text: string
     let action = 'Place'
     let can = false
-    let name = this.tool === 'none' ? 'Nothing in hand' : this.tool === 'erase' ? 'Remove' : this.tool === 'land' ? this.brush.name : this.kind.name
+    let name = this.tool === 'none' ? 'Nothing in hand' : this.tool === 'erase' ? 'Remove' : this.tool === 'linked' ? 'Shared base' : this.tool === 'land' ? this.brush.name : this.kind.name
     if (!this.canEdit) {
       text = this.host.room!.heldWorld !== this.key ? 'Nothing can be built here until the player who started this world is back.' : 'Fetching what is built in this world.'
     } else if (this.tool === 'none') {
@@ -1908,6 +1985,9 @@ export class BuildMode {
         : this.sculptKind === SCULPT.pond ? `${touch ? 'Tap open ground, then press Shape.' : 'Click open ground.'} The pond digs its own basin.`
         : hit && this.host.groundHeld?.(hit.x, hit.z) ? 'Something stands here, so this ground keeps its shape. Move the brush clear of it.'
         : touch ? 'Tap the ground, then press Shape.' : 'Click or drag on the ground. The wheel changes the brush width.'
+    } else if (this.tool === 'linked') {
+      can = !!hit
+      text = touch ? 'Tap where its middle goes, then press Place.' : 'Click where its middle goes. The wheel turns it.'
     } else if (this.tool === 'erase') {
       action = 'Remove'
       can = !!this.target

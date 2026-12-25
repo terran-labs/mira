@@ -172,6 +172,37 @@ export function reseatedToo(gone: readonly BuildPiece[], standing: readonly Buil
   return too
 }
 
+/** How far over its ground each piece was lifted when it was set down, m: 0 for one that sits on it, or on other pieces. */
+export const clearances = (pieces: readonly BuildPiece[], surface: Surface): number[] =>
+  pieces.map(p => p.g && !isSpan(p) ? Math.max(0, round(p.y - seatsOf(p, surface)[0]!)) : 0)
+
+const DEEP = 1000
+/**
+ * A base brought from other ground (shareBase.ts), set on the ground it finds here. Each part of it
+ * that stands together goes up or down as one until every floor clears the ground, by as much as the
+ * lowest of them did where it was built (`clear`). Ramps reach down to the ground. What stands on
+ * nothing goes with what is nearest to it.
+ */
+export function settled(pieces: readonly BuildPiece[], clear: readonly number[], surface: Surface): BuildPiece[] {
+  // From far below, so that every part has to move: small steps are left alone by `reseated`. Known
+  // here by their numbers, so that two over one spot are two.
+  const below = pieces.map((p, i) => ({ ...raised(p, -DEEP), seed: i })), at = new Map<string, Clearance>()
+  for (const group of groupsOf(below)) {
+    const over = Math.min(...group.filter(p => p.g && !isSpan(p)).map(p => clear[p.seed!] ?? 0))
+    for (const p of group) if (p.g || p.g2) at.set(placeOf(p), [p.g ? isSpan(p) ? 0 : over : null, p.g2 ? 0 : null])
+  }
+  const up = reseated(below, { ground: '', at }, surface)
+  const stood = below.filter(p => up.has(p))
+  return below.map((p, i) => {
+    let is = up.get(p)
+    if (!is && stood.length) {
+      const away = (o: BuildPiece) => Math.hypot(o.x - p.x, o.z - p.z), near = stood.reduce((a, b) => away(b) < away(a) ? b : a)
+      is = raised(p, up.get(near)!.y - near.y)
+    }
+    return is ? { ...pieces[i], y: is.y, ...(is.y2 === undefined ? {} : { y2: is.y2 }) } : pieces[i]
+  })
+}
+
 /**
  * How far up or down what a vehicle was on or in has gone: the highest piece that was under it. `moved` is
  * each piece as it was with what it is now, `now` all that stands: one that stayed put carries nobody,
