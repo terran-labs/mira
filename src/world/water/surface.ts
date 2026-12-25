@@ -50,6 +50,7 @@ import { mediumHere, seaUnderAtLensVar, useLensSeaVertex, waterlineProbe } from 
 import { REFRACT_DEPTH, refractThrough, refractionOn, sceneCopyNodes, waterSceneCopy } from './refraction'
 import { traceReflection, waterSsr } from './ssr'
 import { capillarySlope, waterCapillary } from './capillary'
+import { sunCoverLight } from './sunCover'
 import { bedLight, riverCaustics, riverCausticScale, waterCaustics } from './caustics'
 import { directWaterDistance } from './directOptics'
 import { midPassCopyAllowed } from '../../core/midPassCopy'
@@ -2075,7 +2076,7 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
       })
       // The middle of the channel cools a little with depth, as river water does.
       receiver.mulAssign(mix(vec3(1), vec3(0.7, 0.84, 0.84), smoothstep(0.05, 1.3, submerged).mul(stream)))
-      const gain = causticGain.mul(sun).mul(mix(float(1), streamGain.mul(fade), stream))
+      const gain = causticGain.mul(sun).mul(sunCoverLight(point)).mul(mix(float(1), streamGain.mul(fade), stream))
       return bedLight(point, mix(bedDepth, submerged, stream), seaNoiseTime, sunDir.y, liquidDaylightNode,
         ripple, gain, stream, mix(float(1), streamFrequency, stream))
     },

@@ -44,6 +44,7 @@ import { activeCockpitTopY, isInsideActiveCockpit, outsideCockpit, syncCutout } 
 import { callLavaMedium } from './lavaMedium'
 import { underwaterShafts } from './shafts'
 import { waterSceneCopy } from './refraction'
+import { sunCoverLight, syncSunCover } from './sunCover'
 import { caveAccessAt } from '../sky/terminatorNodes'
 import { waterClarity, waterNightLight, waterCausticDepth } from './params'
 import { fogLayersOf, fogSource, materialAir, scaleSourceFog, type FogLayerValues } from '../weather/fog'
@@ -614,6 +615,8 @@ export class Underwater {
           // Skip sqrt, cross, normalize, and exp on every dry-land pixel above sea level, inside a dry cockpit (#424), and past 160 m.
           // Below CAUSTIC_FADE_TO there is no caustic light at all: deep floors skip the pattern.
           If(below.greaterThan(0.05).and(below.lessThan(CAUSTIC_FADE_TO)).and(distSq.lessThan(25600)).and(outsideCockpit(p, float(0)).greaterThan(0.5)), () => {
+            // The shade of anything solid between here and the sun (sunCover.ts): nothing registered, no work.
+            reach.mulAssign(sunCoverLight(p))
             if (useShaderF16(builder)) {
               enableF16(builder)
               lit.mulAssign(applyCausticF16({
@@ -1162,6 +1165,7 @@ export class Underwater {
     }
     // Zero causticGain when no water surface exists so Volcanic/Desert/Ice Moon skip dFdx/dFdy on all opaque pixels.
     this.causticGain.value = this.causticLevel.value > -1e8 ? waterCaustics.value * lighting.direct : 0
+    syncSunCover(this.game.renderer, dt, p.x, p.z, this.causticGain.value > 0.002 ? this.causticLevel.value : -1e9, sd, wrap)
     sky?.underwaterShaftState?.value.set(this.causticLevel.value, this.lava.value ? 0 : this.causticGain.value)
     const [r, g, b] = this.settings.shallow
     const clarity = waterClarity.value

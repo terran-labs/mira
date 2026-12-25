@@ -8,6 +8,8 @@
  *           at the mouth with ceiling and floor both in frame, and from outside looking in.
  *   bed     open sea bed on --bed-world (default archipelago.8526): a level bed from above at early
  *           afternoon, and two slopes that lean opposite ways at a low sun, seen across.
+ *   deck    the bed under a base's raised road over the sea, on the first --deck-world that has one: from
+ *           under water beside it, from under water beneath it looking out, and from above the surface.
  *   floes   a frozen sea with floes (needs the #1019 line; --floe-world, default glacial.406384): the
  *           owner's pose near 861, 775, about 13 m down, looking up and across at the ice, and the bed
  *           straight under the nearest floe, looking down.
@@ -25,7 +27,7 @@ const [base = 'http://127.0.0.1:5617/', out = '/tmp/mira-1085/shots', scenesArg 
 const flag = (name, fallback) => flags.find(f => f.startsWith(`--${name}=`))?.split('=')[1] ?? fallback
 const sizes = flags.includes('--phone') ? ['phone'] : flags.includes('--desktop') ? ['desktop'] : ['desktop', 'phone']
 const tag = flag('tag', 'now'), level = Number(flag('level', 3))
-const WORLDS = { cave: flag('cave-world', 'archipelago.406384'), bed: flag('bed-world', 'archipelago.8526'), floes: flag('floe-world', 'ice.406384') }
+const WORLDS = { cave: flag('cave-world', 'archipelago.406384'), bed: flag('bed-world', 'archipelago.8526'), deck: flag('deck-world', 'archipelago.406384,archipelago.8526,archipelago.4,archipelago.7'), floes: flag('floe-world', 'ice.406384') }
 const AFTERNOON = 13.5, LOW_SUN = 17.2
 await mkdir(out, { recursive: true })
 setTimeout(() => { console.log('caustics-reach-shots: deadline reached'); process.exit(2) }, 40 * 60 * 1000).unref()
@@ -167,6 +169,32 @@ try {
             { name: 'bed-level-from-above', eye: { x: level.x, y: level.y + 3, z: level.z + 4.5 }, target: { x: level.x, y: level.y, z: level.z }, fov: 62 },
             across(east, 'bed-slope-falling-east-low-sun'), across(west, 'bed-slope-falling-west-low-sun'),
           ].filter(Boolean),
+        }
+      }
+      if (scene === 'deck') {
+        // The deepest bed, 2.5 to 9 m down, under the middle of any raised road of any base.
+        let best = null
+        for (const b of data.spaceBases ?? []) for (const q of b.plan?.primitives ?? []) {
+          if (q.kind !== 'ramp') continue
+          for (let i = 1; i < q.points.length; i++) {
+            const m = q.points[i - 1].map((v, k) => (v + q.points[i][k]) / 2), c = Math.cos(b.yaw), n = Math.sin(b.yaw)
+            const at = (x, z) => ({ x: b.x + x * c + z * n, z: b.z - x * n + z * c })
+            const p = at(m[0], m[2]), bed = t.heightAt(p.x, p.z), d = sea(p) - bed, dx = q.points[i][0] - q.points[i - 1][0], dz = q.points[i][2] - q.points[i - 1][2], l = Math.hypot(dx, dz)
+            if (d < 2.5 || d > 9 || b.y + m[1] - q.thickness < sea(p) + 1 || (best && best.d >= d)) continue
+            const side = at(m[0] - dz / l, m[2] + dx / l), along = at(m[0] + dx / l, m[2] + dz / l)
+            best = { ...p, bed, d, w: q.halfWidth, sx: side.x - p.x, sz: side.z - p.z, ax: along.x - p.x, az: along.z - p.z, deck: b.y + m[1] }
+          }
+        }
+        if (!best) return { error: `no raised road over water 2.5 to 9 m deep (${(data.spaceBases ?? []).length} bases)` }
+        const o = best, at = (side, along, y) => ({ x: o.x + o.sx * side + o.ax * along, y, z: o.z + o.sz * side + o.az * along }), top = sea(o)
+        return {
+          note: { depth: +o.d.toFixed(1), deckOverSea: +(o.deck - top).toFixed(1), halfWidth: o.w, sun: null },
+          vehicle: at(40, 0, top + 0.5), loose: true,
+          shots: [
+            { name: 'deck-bed-from-beside', eye: at(o.w + 13, -6, top - 0.9), target: at(0, 0, o.bed), fov: 70 },
+            { name: 'deck-bed-across', eye: at(-o.w - 13, 6, top - 0.9), target: at(0, 0, o.bed), fov: 70 },
+            { name: 'deck-bed-from-above', eye: at(o.w + 12, -14, top + 11), target: at(-2, 0, o.bed), fov: 62 },
+          ],
         }
       }
       // floes: the owner's pose, then the bed under the floe nearest it.
