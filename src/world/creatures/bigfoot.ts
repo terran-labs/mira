@@ -7,12 +7,19 @@ import { legOn, type CreatureMember, type SpeciesSpec } from './plan'
 import { newCreaturePose, settlePose, standPose, walkPose } from './pose'
 import { applyCreatureLegs, applyCreaturePose } from './rig'
 import { FaunaBatch } from './worldFauna/batch'
+import { WalnutCoatLighting } from './worldFauna/coatLight'
 import { color, joint, materials, randomStream, smooth, type Coat } from './worldFauna/sculpt'
 
-const peat: BipedPalette = {
-  fur: color(0x543629), pale: color(0xab794c), under: color(0x36221e), mantle: color(0x54392a),
-  skin: color(0x49332b), skinLight: color(0x946e51), face: color(0x36241e), faceLight: color(0x936348),
+const walnut: BipedPalette = {
+  fur: color(0x503a30), pale: color(0xa57c5c), under: color(0x352621), mantle: color(0x513c31),
+  skin: color(0x49332b), skinLight: color(0x946e51), face: color(0x62493c), faceLight: color(0xb59473),
   mantled: .66, ruff: .91, round: 1,
+}
+
+export function bigfootMaterials(mobile: boolean) {
+  const palette = materials(mobile, true)
+  palette.fur.setupLightingModel = () => new WalnutCoatLighting()
+  return palette
 }
 
 function study(hip: number, stride: number, speed: number, build: BipedBuild) {
@@ -44,7 +51,7 @@ export function bigfootSpecies(study: BigfootStudy = BIGFOOT_BUILD) { return for
 
 export function bigfoot(ctx: Coat & { detail?: number }, root: THREE.Group, study: BigfootStudy = BIGFOOT_BUILD) {
   const { build, species, hip } = forms[study]
-  return buildBiped(ctx, root, build, peat, species.legs, hip)
+  return buildBiped(ctx, root, build, walnut, species.legs, hip)
 }
 
 export const moments = [
@@ -78,7 +85,7 @@ export function createBigfoot({ study = BIGFOOT_BUILD, mobile = false, level = 0
   const object = new THREE.Group(), root = joint(object, 'Bigfoot')
   const species = bigfootSpecies(study)
   const start = { x: 0, z: 0, hx: 0, hz: 1 }
-  const batch = new FaunaBatch(), palette = materials(mobile)
+  const batch = new FaunaBatch(), palette = bigfootMaterials(mobile)
   const adult = bigfoot({ batch, mobile, palette, detail, random: randomStream(seed) }, root, study)
   const leg = bigfootWalk(species, start, { x: 0, z: 14 }, 0)
   const member: CreatureMember = { ...start, seed, spec: { species, scale: 1, lag: 0, side: 0 }, legs: [leg] }

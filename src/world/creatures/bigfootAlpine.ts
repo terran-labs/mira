@@ -10,7 +10,7 @@ import { worldPeople, worldVehicles } from '../people'
 import { dayNow } from '../sky/dayCycle'
 import { freezeMatrix } from '../staticMatrix'
 import { hasAlpineFaunaHabitat } from '../terrain/worldTraits'
-import { bigfoot, bigfootSpecies } from './bigfoot'
+import { bigfoot, bigfootMaterials, bigfootSpecies } from './bigfoot'
 import { guardWalker } from './bigfootShield'
 import { bigfootPlacement, bigfootSeed, bigfootSliceMs, type BigfootTrail } from './bigfootTrail'
 import { bigfootWalker } from './bigfootWalker'
@@ -19,7 +19,7 @@ import { creaturePose } from './pose'
 import { applyCreatureLegs, applyCreaturePose } from './rig'
 import type { WorldFaunaContext } from './worldFauna'
 import { FaunaBatch } from './worldFauna/batch'
-import { joint, materials, randomStream } from './worldFauna/sculpt'
+import { joint, randomStream } from './worldFauna/sculpt'
 
 export function createForestWalker(ctx: WorldFaunaContext) {
   // Prepare the meshes under cover. Search only after the world opens,
@@ -32,7 +32,7 @@ export function createForestWalker(ctx: WorldFaunaContext) {
   const top = joint(scene, 'Alpine tree line')
   freezeMatrix(top)
   const root = joint(top, 'Bigfoot')
-  const batch = new FaunaBatch(), palette = materials(mobile)
+  const batch = new FaunaBatch(), palette = bigfootMaterials(mobile)
   const adult = bigfoot({ batch, palette, mobile, detail: 1, random: randomStream(bigfootSeed(data.seed)) }, root)
   batch.build(top, palette.fur, palette.polished, !mobile, (x, z) => ctx.sampler.heightAt(x, z))
   root.visible = false
@@ -78,12 +78,12 @@ export function createForestWalker(ctx: WorldFaunaContext) {
     }
     if (!trail) return
     // A fresh room can change the hour between the link's first and
-    // second questions. The walk starts at the meadow's own dusk.
+    // second questions. Open in the last daylight before the usual crossing.
     trail.sync()
-    const { plan, world, line, dusk } = trail
+    const { plan, world, line } = trail
     const at = planWhereabouts(plan, 0, 0, t, world.ground)
     if (!at) return
-    return { ...at, keep: 25, about: () => ({ home: line.x, hour: dusk, way: planWay(plan, 0, t, world.ground) }) }
+    return { ...at, keep: 25, about: () => ({ home: line.x, hour: 17.1, way: planWay(plan, 0, t, world.ground) }) }
   }
 
   function update(seconds: number) {

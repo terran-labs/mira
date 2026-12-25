@@ -268,7 +268,7 @@ describe('Alpine tree line', () => {
       expect(actor.whereabouts('yeti', t)).toBeUndefined()
       expect(actor.trail).toBeUndefined()
       const at = actor.whereabouts(meetAnimal('bigfoot')!, t)!
-      expect(at.about?.().hour).toBeCloseTo(trail.dusk)
+      expect(at.about?.().hour).toBeLessThan(trail.dusk)
       camera.position.set(trail.parking.x, trail.world.ground(trail.parking.x, trail.parking.z) + 1.63, trail.parking.z)
       camera.lookAt(at.x, at.y + 1.5, at.z)
       camera.updateMatrixWorld()
