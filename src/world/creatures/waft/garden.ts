@@ -13,6 +13,7 @@ import { dayNow } from '../../sky/dayCycle'
 import type { GrottoSite } from '../../terrain/Grottos'
 import { materializationPointOf } from '../../terrain/spawn'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
+import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
 import { Arrival } from '../arrival'
 import { memberOf, type Whereabouts } from '../meet'
@@ -196,7 +197,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
       nearestImage(route.site.z, eye.z, data.size) - eye.z) < 130 * range
     const visitors = near && pending && route ? worldVehicles() : undefined
     if (visitors && route) visit = route.welcome(held, visitors, data.size)
-    const poses = visitors && route ? route.pairAt(held, visitors, data.size, visit) : undefined
+    const poses = visitors && route ? route.follow(held, visitors, data.size, visit) : undefined
     if (poses) { pending = false; located = true }
     for (const [i, resident] of residents.entries()) {
       const { body, point, pool, follow, patch } = resident
@@ -241,7 +242,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   // A bot can reach the garden while the camera is across the world.
   // Sample the round once for nearby queries without posing either skin
   // or letting a query propose a visit on a driver's behalf.
-  const unregister = registerWildlifeSource((emit, x, z, range, wrap) => {
+  function locate(x?: number, z?: number, range?: number, wrap?: number) {
     // A distant garden can be visited. With animals switched off the
     // visitor would find nobody there.
     if (!(faunaRange.value > 0)) return
@@ -255,12 +256,27 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
       for (let i = 0; i < residents.length; i++) residents[i].point.copy(poses[i].position)
       located = true
     }
+    return route
+  }
+  const unregister = registerWildlifeSource((emit, x, z, range, wrap) => {
+    const route = locate(x, z, range, wrap)
+    if (!route) return
     for (const { point } of residents) emit(point.x, point.y, point.z, route.radius, undefined, 'waft', 'Waft gardeners', true, VISIT_FAR)
+  })
+  // Follow the same gardener through every exchange of caps.
+  const mark: WildlifeMark = { kind: 'waft', x: 0, z: 0 }
+  const unmark = registerWildlifeMarkSource(emit => {
+    if (!locate()) return
+    const { point } = residents[0]
+    mark.x = point.x
+    mark.z = point.z
+    emit(mark)
   })
   function dispose() {
     if (disposed) return
     disposed = true
     unregister()
+    unmark()
     garden!.tend([])
     game.remove(warming)
     for (const [i, { body, pool }] of residents.entries()) {
