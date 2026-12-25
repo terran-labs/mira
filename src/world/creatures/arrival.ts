@@ -1,0 +1,203 @@
+/**
+ * One gentle animal in sight of every start (#863).
+ *
+ * On 78 of 84 starts a player's first look at a world held no animal one could make out (24 December 2026): they lived
+ * behind the vehicle, over the edge of the pad's level ground, or half the world away. So a world gives one of its
+ * families a home the first view takes in. No animal is added. A family that lives here anyway is put where it can be
+ * seen, on ground it can really use, and goes on with its own life there. It is there before the cover lifts, for every
+ * player and every late joiner alike.
+ *
+ * `Arrival` knows the first view and nothing about animals: where the eye is, what it can see over the ground, and what
+ * must stay free (the pad, roads, anything built, and the strip a vehicle drives off along). Each family knows its own
+ * needs and nothing about the view. `createCast` asks the largest animal first, and the first family that finds a home
+ * takes the place. A world whose families all decline keeps its start as it is.
+ *
+ * A pure function of the generated world. Planning uses integer hashing and + - * / sqrt only, and no graphics setting is
+ * read, so every client finds the same place.
+ */
+import { wrapDelta } from '../../../shared/wrap'
+import { curveParam, planetRadius } from '../curve'
+import type { TerrainData } from '../terrain/generate'
+import { SPAWN_FLAT_RADIUS } from '../terrain/generate'
+import { hash2, subSeed } from '../terrain/noise'
+import { structuralOccupancy } from '../terrain/sceneryOccupancy'
+import type { HeightSampler } from '../terrain/sampler'
+import { materializationPointOf } from '../terrain/spawn'
+import type { CreatureGroup } from './plan'
+
+export interface ArrivalAsk {
+  /** The longer of the height and the length of the family's largest animal, metres. */
+  size: number
+  /** How far from the middle of the home anybody strays, metres. */
+  room: number
+  /** How far off a phone still draws it, metres from the camera. */
+  drawn: number
+  /** How far from the pad's middle the home's nearest edge stays, metres, when that is more than the pad's own ground. */
+  clear?: number
+  /** How many places are tried in earnest before the family gives up. Each may cost a whole plan. */
+  tries: number
+}
+
+export interface ArrivalPlace {
+  x: number
+  z: number
+  /** From the start to here: metres, and a unit vector. */
+  away: number
+  dx: number
+  dz: number
+}
+
+/** The driver's eye over the ground, metres: a buggy at rest (MiraBuggy's ride height and seat). */
+const EYE = 1.6
+/** The chase camera stands this far behind it, metres. */
+const BEHIND = 10
+/** An animal a metre large at a metre is this many times the 25 lines, of 1080, under which it is only a speck. */
+const MADE_OUT = 30
+/** The furthest a home is ever put, and how much further than its nearest a small animal's may be, metres. */
+const FURTHEST = 80, SMALL_SPAN = 14
+/** Half the width of the strip ahead of the vehicle that stays empty, and how far ahead it runs, metres. */
+const PATH = 4, PATH_LONG = 110
+/** Metres between two looks at the ground along a line of sight. */
+const LOOK = 2
+/** The bearings tried, as the tangent of half the angle off straight ahead: up to 44 degrees to either side. */
+const BEARINGS = 10, BEARING_STEP = .04
+
+type Clear = (x: number, z: number, radius: number) => boolean
+
+export class Arrival {
+  /** Who took it and where, once somebody has. */
+  taken?: ArrivalPlace & { family: string }
+  readonly x: number
+  readonly z: number
+  /** Unit vector the vehicle faces along. */
+  readonly hx: number
+  readonly hz: number
+  private readonly eye: number
+  private readonly fall: number
+  private readonly built: ReturnType<typeof structuralOccupancy>
+
+  constructor(private readonly data: TerrainData, private readonly sampler: HeightSampler, private readonly clear: Clear = () => true) {
+    const start = materializationPointOf(sampler)
+    this.x = start.x
+    this.z = start.z
+    // The heading is an angle, and engines differ in its last bit. A plan may not, so it is rounded.
+    const hx = Math.round(-Math.sin(start.heading) * 1024), hz = Math.round(-Math.cos(start.heading) * 1024)
+    const long = Math.sqrt(hx * hx + hz * hz)
+    this.hx = hx / long
+    this.hz = hz / long
+    this.eye = sampler.heightAt(start.x, start.z) + EYE
+    // The planet is drawn round (curve.ts), so ground 50 m off lies about 1.6 m lower to the eye.
+    this.fall = curveParam.def.default / (2 * planetRadius(data.size))
+    this.built = structuralOccupancy(data, [], SPAWN_FLAT_RADIUS)
+    for (const cave of data.caves ?? []) this.built.register({ x: cave.x, z: cave.z, radius: cave.clearRadius, clearance: 4, category: 'cave' })
+  }
+
+  /** How far ahead of the start a point lies, and how far to its right. */
+  private from(x: number, z: number): { ahead: number; side: number } {
+    const dx = wrapDelta(this.x, x, this.data.size), dz = wrapDelta(this.z, z, this.data.size)
+    return { ahead: dx * this.hx + dz * this.hz, side: dz * this.hx - dx * this.hz }
+  }
+
+  /** Whether a disc keeps off the pad, every road, everything built and the way a vehicle first drives. */
+  open(x: number, z: number, radius: number): boolean {
+    const { ahead, side } = this.from(x, z)
+    const off = side < 0 ? -side : side
+    if (ahead > -radius && ahead < PATH_LONG && off < PATH + radius) return false
+    if (ahead * ahead + side * side < (SPAWN_FLAT_RADIUS + radius) ** 2) return false
+    return !this.built.overlaps(x, z, radius)
+  }
+
+  /** Whether something `up` metres over the ground at a point shows over the ground between. */
+  sees(x: number, z: number, up: number): boolean {
+    const { data, sampler, eye, fall } = this
+    const dx = wrapDelta(this.x, x, data.size), dz = wrapDelta(this.z, z, data.size), far2 = dx * dx + dz * dz, far = Math.sqrt(far2)
+    const top = sampler.heightAt(x, z) + up - far2 * fall - eye
+    for (let s = LOOK; s < far - 1; s += LOOK) {
+      const u = s / far
+      if (sampler.heightAt(this.x + dx * u, this.z + dz * u) - s * s * fall - eye > top * u) return false
+    }
+    return true
+  }
+
+  /** How many metres of trunks, rocks and cliffs stand in the line from the start to a point. */
+  private hidden(x: number, z: number, room: number): number {
+    const dx = wrapDelta(this.x, x, this.data.size), dz = wrapDelta(this.z, z, this.data.size), far = Math.sqrt(dx * dx + dz * dz)
+    let solid = 0
+    for (let s = PATH; s < far - room; s += LOOK) if (!this.clear(this.x + dx * s / far, this.z + dz * s / far, .6)) solid += LOOK
+    return solid
+  }
+
+  /** The place at a point, when a home there would be in the first view and out of the way; `strict` wants nothing at all in front. */
+  private place(x: number, z: number, ask: ArrivalAsk, strict: boolean): ArrivalPlace | undefined {
+    const { ahead, side } = this.from(x, z), away = Math.sqrt(ahead * ahead + side * side)
+    const { near, far } = this.span(ask)
+    if (away < near || away > far || !(ahead > 0)) return
+    // In front of the vehicle, and no nearer its first path than the home is wide.
+    if ((side < 0 ? -side : side) < PATH + ask.room || !this.open(x, z, 1)) return
+    const up = ask.size * .5
+    if (!this.sees(x, z, up)) return
+    let shown = 0
+    for (const [a, b] of AROUND) if (this.sees(x + a * ask.room * .8, z + b * ask.room * .8, up)) shown++
+    if (shown < (strict ? AROUND.length : AROUND.length - 2) || this.hidden(x, z, ask.room) > (strict ? 0 : 2 * LOOK)) return
+    return { x, z, away, dx: (this.hx * ahead - this.hz * side) / away, dz: (this.hz * ahead + this.hx * side) / away }
+  }
+
+  /** The nearest and the furthest a home may be: clear of the pad, and near enough for the animal to be made out and drawn. */
+  private span({ size, room, drawn, clear = SPAWN_FLAT_RADIUS }: ArrivalAsk): { near: number; far: number } {
+    const near = (clear > SPAWN_FLAT_RADIUS ? clear : SPAWN_FLAT_RADIUS) + room + .5
+    return { near, far: Math.max(near + SMALL_SPAN, Math.min(FURTHEST, MADE_OUT * size, drawn - BEHIND)) }
+  }
+
+  /** Every place worth trying for a home that may be anywhere, nearest and straightest ahead first. */
+  private spots(ask: ArrivalAsk): { x: number; z: number; cost: number }[] {
+    const { near, far } = this.span(ask), seed = subSeed(this.data.seed, 0x0863), out: { x: number; z: number; cost: number }[] = []
+    for (let i = 0, away = near; away <= far; away = near + 3 * ++i) for (let k = -BEARINGS; k <= BEARINGS; k++) {
+      const t = k * BEARING_STEP, c = (1 - t * t) / (1 + t * t), s = 2 * t / (1 + t * t)
+      if (away * (s < 0 ? -s : s) < PATH + ask.room) continue
+      // Which side is the seed's to say: a few metres' worth of luck, the same for everybody.
+      out.push({
+        x: this.x + away * (c * this.hx - s * this.hz), z: this.z + away * (c * this.hz + s * this.hx),
+        cost: away + 30 * (s < 0 ? -s : s) + 6 * hash2(i, k, seed) / 4294967296,
+      })
+    }
+    return out.sort((a, b) => a.cost - b.cost || a.x - b.x || a.z - b.z)
+  }
+
+  /**
+   * Give the place to `family` if it can live there: `plan` returns what it plans at a place, or nothing where the ground does not
+   * suit it. `spots` are the places it could live, best first, for a family that needs a tree or a bank; without
+   * them anywhere will do. Returns the plan, or nothing when the place is gone or nowhere suits.
+   */
+  settle<T>(family: string, ask: ArrivalAsk, plan: (place: ArrivalPlace) => T | undefined, spots: readonly { x: number; z: number }[] = this.spots(ask)): T | undefined {
+    if (this.taken) return
+    let tries = ask.tries
+    for (const strict of [true, false]) {
+      const failed: { x: number; z: number }[] = []
+      for (const spot of spots) {
+        // Ground that would not do does not do a few steps along either.
+        const apart = ask.tries > 12 ? 0 : (ask.room * .6) ** 2
+        if (failed.some(f => (f.x - spot.x) ** 2 + (f.z - spot.z) ** 2 < apart)) continue
+        const place = this.place(spot.x, spot.z, ask, strict)
+        if (!place) continue
+        if (tries-- <= 0) return
+        const made = plan(place)
+        if (made !== undefined) { this.taken = { ...place, family }; return made }
+        failed.push(spot)
+      }
+    }
+  }
+
+  /** Whether a group's whole round is in sight: every stop of its leader, and nearly all of the way between them. */
+  watches(group: CreatureGroup, up: number): boolean {
+    for (const stop of group.stops) if (!this.sees(stop.x, stop.z, up)) return false
+    let seen = 0, asked = 0
+    for (const { path } of group.members[0].legs) for (let i = 0; i < path.n; i += Math.max(1, Math.round(3 / path.ds))) {
+      asked++
+      if (this.sees(path.x[i], path.z[i], up)) seen++
+    }
+    return seen >= asked * .85
+  }
+}
+
+/** Six ways round a point. */
+const AROUND = [[1, 0], [.5, .866], [-.5, .866], [-1, 0], [-.5, -.866], [.5, -.866]] as const

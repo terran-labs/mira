@@ -36,6 +36,7 @@ import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../../distu
 import { muleDeer, type DeerLook } from './deer'
 import { SIERRA_DEER_FAMILY, homeIn, identityFaunaFrame, multiLakeFaunaFrame, padKeepOut, type FaunaFrame } from './species'
 import { worldFaunaCover } from './cover'
+import type { Arrival } from '../arrival'
 import type { Whereabouts } from '../meet'
 import { GLACIAL_RESIDENTS_RECIPE } from '../glacialFauna'
 export { worldFaunaCover } from './cover'
@@ -237,6 +238,10 @@ export interface WorldFaunaContext {
   clear?: (x: number, z: number, radius: number) => boolean
   /** Optional beaver lodge, dam, and sunken-log anchors placed by lake-floor scenery. */
   lakeHabitat?: FreshwaterHabitatAnchors
+  /** The first view of the world, for a family that could live in it (#863). `createCast` sets it. */
+  arrival?: Arrival
+  /** What the marsh grove is planted by, for animals that live on its plants (mireFauna). */
+  grove?: { waterAt: Ground; grottos: readonly { x: number; z: number }[] }
   /** Small ground effects can follow the visible triangles instead of the collider. */
   drawnGround?: {
     heightAt: Ground
