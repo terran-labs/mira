@@ -265,13 +265,18 @@ export function resolveFreshwaterHabitat(
     }
   }
 
+  // The scenery lays logs in every lake of a world with several, and the lakes may stand tens of metres
+  // apart in height. This family lives in one: a turtle given another lake's log slid up a mountainside to it.
+  const homeLogs = logs.filter(l =>
+    Math.hypot((l.start.x + l.end.x) * 0.5 - frame.lake.centre.x, (l.start.z + l.end.z) * 0.5 - frame.lake.centre.z) < frame.lake.radius + 30)
+
   const used: Vec2XZ[] = []
   if (swimCenter) used.push(swimCenter)
 
   // River otter play zone: wide open deep water around a sunken log or deep lake pocket
   // (6.8 m clearance radius keeps corkscrew figure-8 loops cleanly off steep underwater banks).
   let otterHome: { x: number; z: number; radius: number } | undefined
-  const deepLog = logs.find(l => (l.start.y + l.end.y) * 0.5 < waterY - 0.9)
+  const deepLog = homeLogs.find(l => (l.start.y + l.end.y) * 0.5 < waterY - 0.9)
   if (deepLog) {
     const mx = (deepLog.start.x + deepLog.end.x) * 0.5
     const mz = (deepLog.start.z + deepLog.end.z) * 0.5
@@ -308,7 +313,7 @@ export function resolveFreshwaterHabitat(
   // always bask on a real sunlit log/bank and glide in bright shallow water, never abyssal depths).
   let turtleBask: ResolvedFreshwaterHabitat['turtleBask']
   let turtleGlide: { x: number; z: number; radius: number } | undefined
-  const baskLog = logs.find(l => finiteVec3(l.baskSpot))
+  const baskLog = homeLogs.find(l => finiteVec3(l.baskSpot))
   if (baskLog && baskLog.baskSpot) {
     const bs = baskLog.baskSpot
     const yaw = Number.isFinite(baskLog.baskYaw)

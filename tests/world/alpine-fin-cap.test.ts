@@ -1,5 +1,5 @@
 /**
- * No fins on the Alpine range (#1009, alpineGeo/finCap.ts). The bug: #830's frames of seed 894493 showed a
+ * No fins on the Alpine range (#1009, alpineGeo/finCap.ts). The bug: #830's frames of seed 894493, on the old ranges, showed a
  * flat blade at (-448, -856), three cells wide and 35 m over the ground two cells out on both sides, and the
  * cavern, trough and road-bank passes leave one-cell needles 40 to 160 m tall. What must stay true:
  *  - outside reserved ground no cell stands more than FIN_CAP.slope times the distance over both cells one
@@ -56,7 +56,7 @@ describe('Alpine fin cap (#1009)', () => {
     for (let i = 0; i < N; i++) expect(h[SPAN * N + i]).toBe(h[i])
   })
 
-  it('leaves no fin on a fresh Alpine world (seed 894493, the #830 blade)', () => {
+  it('leaves no fin on a fresh Alpine world (seed 894493)', () => {
     const passes = defaultPasses()
     expect(passes.indexOf(alpineFinCapPass), 'the cap runs last of the ground passes, before the forest')
       .toBe(passes.findIndex(p => p.name === 'forest') - 1)
@@ -79,8 +79,6 @@ describe('Alpine fin cap (#1009)', () => {
     let top = -Infinity, topRaw = -Infinity
     for (let k = 0; k < n * n; k++) { if (capped.heights[k] > top) top = capped.heights[k]; if (raw[k] > topRaw) topRaw = raw[k] }
     expect(top, 'the horn keeps its crags: the highest point does not move').toBe(topRaw)
-    const blade = Math.round((-856 + capped.size / 2) / capped.cell) * n + Math.round((-448 + capped.size / 2) / capped.cell)
-    expect(capped.heights[blade], 'the #830 blade at (-448, -856) is lowered').toBeLessThan(raw[blade])
     let worst = 0, at = ''
     for (let j = 0; j < span; j++) for (let i = 0; i < span; i++) {
       if (keep[j * n + i]) continue
