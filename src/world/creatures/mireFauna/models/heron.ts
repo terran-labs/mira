@@ -65,7 +65,7 @@ export function greatBlueHeron(ctx: Coat,root: Group): HeronModel {
   },{rings:12,nearRings:16,steps:3,grain:.32,sockets:[...legs,...wings].map(l=>l.socket)})
 
   const down = point(0,-1)
-  for (const {upper,lower,foot,hock,pad,socket} of legs) {
+  for (const {upper,lower,foot,hock,pad,socket,s} of legs) {
     const z = pad.z
     coat.over(strand(root,upper,[
       {bone:lower,at:hock,way:down,soft:.029},
@@ -79,7 +79,9 @@ export function greatBlueHeron(ctx: Coat,root: Group): HeronModel {
     {rings:7,steps:2,grain:.21,fixedUp:[1,0,0]})
     coat.over(fixed(root,foot))
     for (const toe of [-1,0,1,2]) {
-      const x = toe===2?-.053:.115-.027*Math.abs(toe), spread = toe===2?0:.049*toe
+      const x = toe===2 ? -.053 : .115-.027*Math.abs(toe)
+      // The inside digits leave a gap even in the narrow riding stance.
+      const spread = toe===2 ? 0 : toe*(toe===-s ? .036 : .049)
       coat.tube([[pad.x,-.56,z,.006],[pad.x+.46*x,-.564,z+.43*spread,.004],
         [pad.x+x,-.566,z+spread,.002]],reed,5,2)
     }
