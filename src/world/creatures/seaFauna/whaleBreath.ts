@@ -18,8 +18,8 @@ export class WhaleBreath {
   constructor(group: THREE.Group, mobile: boolean, seed: number) {
     const random = randomStream(seed), n = mobile ? 32 : 48
     this.parcels = Array.from({ length: n }, (_, i) => ({
-      side: i % 2 ? 1 : -1, born: (i + random()) * 1.62 / n,
-      speed: 8.9 + random() * 1.2, angle: random() * 2 * Math.PI, spread: .25 + .55 * random(),
+      side: i % 2 ? 1 : -1, born: (i + random()) * 1.14 / n,
+      speed: 7.5 + random() * 2.2, angle: random() * 2 * Math.PI, spread: .32 + 1.38 * random(),
     }))
     const g = new THREE.BufferGeometry()
     const corners = [], faces = []
@@ -36,10 +36,12 @@ export class WhaleBreath {
     g.setIndex(faces)
     const material = scenery(new THREE.MeshBasicNodeMaterial({
       transparent: true, depthWrite: false, vertexColors: true, side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
     }), mobile)
     material.forceSinglePass = true
     const q = uv().mul(2).sub(1)
-    material.opacityNode = smoothstep(.01, 1, q.dot(q)).oneMinus()
+    const edge = smoothstep(0, 1, q.dot(q)).oneMinus()
+    material.opacityNode = edge.mul(edge)
     const mesh = this.mesh = new THREE.Mesh(g, material)
     mesh.name = 'Great whale breath'
     mesh.visible = mesh.frustumCulled = false
@@ -59,27 +61,28 @@ export class WhaleBreath {
     const right = this.right.set(eye.z - vent.z, 0, vent.x - eye.x).normalize()
     const side = this.across.set(0, 0, 1).applyQuaternion(turn).setY(0).normalize()
     const day = smooth(sun[1], -.12, .32)
-    const towards = sun[0] * right.x + sun[2] * right.z
+    // Looking into the sun, more light travels on through the drops.
+    // Add scattered light to the sky so even the dense root stays pale.
+    const towardSun = ((vent.x - eye.x) * sun[0] + (vent.y - eye.y) * sun[1] + (vent.z - eye.z) * sun[2])
+      / Math.max(.01, vent.distanceTo(eye))
+    const scattered = .015 + day * (1.08 + .82 * Math.max(0, towardSun) ** 3)
+    const density = smooth(open, 0, .55) * 48 / this.parcels.length
     for (const p of this.parcels) {
-      const t = seconds + .97 - p.born
-      if (t <= 0 || t >= 1.42) continue
-      // The jet loses speed to drag, widens, then hangs briefly in the air.
-      const h = p.speed * t - 4.1 * t * t
-      const lift = scale * h, spread = (.05 + t * t) * p.spread
-      const offset = p.side * (.212 + .085 * h)
-      const x = vent.x + scale * (side.x * offset + Math.cos(p.angle) * spread + .45 * t * t)
+      const t = seconds + .9 - p.born
+      if (t <= 0 || t >= 1.6) continue
+      // The paired fans spread immediately, then drift as the drops slow.
+      const h = p.speed * t - 4.7 * t * t
+      const lift = scale * h, spread = (.035 + 1.36 * t) * p.spread
+      const offset = p.side * (.212 + .235 * h)
+      const x = vent.x + scale * (side.x * offset + Math.cos(p.angle) * spread + .85 * t * t)
       const z = vent.z + scale * (side.z * offset + Math.sin(p.angle) * spread)
-      const r = scale * (.22 + .55 * t + .29 * spread)
-      const opacity = smooth(open, 0, .55) * smooth(t, 0, .06) * (1 - smooth(t, .68, 1.42)) * (.58 - .23 * t)
+      const r = scale * (.34 + 1.38 * t + .13 * spread)
+      const opacity = density * smooth(t, 0, .038) * (1 - smooth(t, .69, 1.6)) * .19 / (1 + 2.7 * t)
       for (let j = 0; j < 4; j++) {
         const sx = j === 1 || j === 2 ? 1 : -1, sy = j < 2 ? -1 : 1
         const v = this.count * 4 + j
-        this.positions.setXYZ(v, x + sx * r * right.x, vent.y + Math.max(.01, lift + sy * r * 1.4), z + sx * r * right.z)
-        // A slate shadow at the foot reads against a pale horizon. Light
-        // comes through the thinning, sunward side of each parcel.
-        const lit = smooth(.1 * h + .16 * sy + .28 * towards * sx + .09 * Math.sin(p.angle), .13, .73)
-        const value = .025 + day * (.13 + lit * .94)
-        this.colors.setXYZW(v, value * .83, value * .97, value * 1.1, opacity)
+        this.positions.setXYZ(v, x + sx * r * right.x, vent.y + Math.max(.01, lift + sy * r), z + sx * r * right.z)
+        this.colors.setXYZW(v, scattered, scattered * 1.02, scattered * 1.05, opacity)
       }
       this.count++
     }

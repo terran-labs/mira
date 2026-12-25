@@ -156,22 +156,26 @@ export class GreatWhales {
             2.35 * scale, 82000 * scale ** 3)
           a.lastWash = t
         }
-        a.previousHeight = above
         // The entry rings have already dispersed by the long hold. Let
         // the moving water leave small separate patches around the neck.
         // Distribute them in time, skipping missed beats after a cut.
         if (this.game && dt > 0 && elapsed > 0 && elapsed < .5 && detail < 18 && watch.lift > .75) {
-          const now = Math.floor(t * 32)
-          const from = Math.max(now - 3, Math.floor(voice.seconds * 32))
+          const now = Math.floor(t * 18)
+          const from = Math.max(now - 3, Math.floor(voice.seconds * 18))
+          const speed = Math.abs(above - a.previousHeight) / elapsed
           for (let i = from + 1; i <= now; i++) {
             const angle = (i % 233) * (89 * 2 * Math.PI / 233)
             if (!model.waterline(this.at, angle, sea)) continue
             const wave = sea + liquidWaveOffset(SEA_BODY, this.at.x, this.at.z, site.depth)
             if (!model.waterline(this.at, angle, wave)) continue
             this.at.y = wave
-            bodyFoam(this.game, this.at, scale * smooth(watch.lift, .75, .84) * (.93 + .21 * Math.cos(7 * angle)))
+            // A flat patch moves with the skin. Only a wave washing
+            // across it or a rising animal leaves a broad fleck of foam.
+            const wash = smooth(Math.abs(wave - surface) + .15 * speed, .016, .18)
+            bodyFoam(this.game, this.at, scale * smooth(watch.lift, .75, .84) * (.07 + .79 * wash))
           }
         }
+        a.previousHeight = above
         const breath = watch.breath * smooth(vent.y - surface, 0, .22)
         if (breath > 0) model.pose(t, aim, bend, 1 - sky.dark, breath, sky.target)
         Object.assign(voice, model.landmarks())
