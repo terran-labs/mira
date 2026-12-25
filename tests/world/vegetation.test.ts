@@ -11,6 +11,7 @@ import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings, defaultTerrainSettings } from '../../src/world/terrain/settings'
 import { applyPlanet } from '../../src/world/planets'
 import { wrapDelta } from '../../shared/wrap'
+import { meadow } from './meadow'
 
 /** Looks that grow something: all but ice (4) and the moon (7). */
 const KINDS = [0, 1, 2, 3, 5, 6, 8]
@@ -252,9 +253,7 @@ describe('vegetation', () => {
     settings.look = 1
     const data = generateTerrain(7, settings)
     const sampler = new HeightSampler(data)
-    const pad = data.layout.spawns[0]
-    /** A meadow a short drive from a pad, where every layer grows something. */
-    const start = { x: pad.x - pad.dirZ * 45, z: pad.z + pad.dirX * 45 }
+    const start = meadow(sampler)
 
     function coverAt(x: number, z: number, level = 2) {
       const camera = new THREE.PerspectiveCamera()
