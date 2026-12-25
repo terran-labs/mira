@@ -34,7 +34,7 @@ function quickestStep(one: Resident) {
   return Math.sqrt(fastest)
 }
 
-it('keeps every joint within a walking step as a driver brakes, waits and the bear moves on', () => {
+it('divides even the fastest movement into smaller steps as a driver brakes, waits and the bear moves on', () => {
   const seed = 894493, saved = worldSeed.value
   const data = generateTerrain(seed, settingsForRecipe(planetById('ice')!))
   const sampler = new HeightSampler(data)
@@ -49,6 +49,7 @@ it('keeps every joint within a walking step as a driver brakes, waits and the be
     setWorldPeople(() => people)
     setWorldVehicles(() => people)
     family = createGlacialResidents({ game, data, sampler, liquidHeightAt: () => 0 })
+    const { update } = family
     for (const [group, name] of ['Polar bear mother', 'Polar bear'].entries()) {
       const one = family.residents.bears.find(b => b.group === group && b.index === 0)!
       const limit = quickestStep(one)
@@ -63,8 +64,7 @@ it('keeps every joint within a walking step as a driver brakes, waits and the be
       const cycle = one.plan.groups[group].cycle
       for (let i = 0; i < 36; i++) times.push(1800012900 + i * cycle / 36)
       const start = newCreaturePose(4)
-      let worst = 0, when = ''
-      for (const [trial, time] of times.entries()) {
+      const approach = (time: number) => {
         clock = time - 6
         creaturePose(one.plan, group, 0, clock, one.ground, start)
         car.y = start.y
@@ -75,15 +75,22 @@ it('keeps every joint within a walking step as a driver brakes, waits and the be
         for (let i = 0; i <= 16; i++) {
           car.x = start.x + 33.5 - 1.5 * i
           camera.position.set(car.x + 3, car.y + 2, car.z)
-          family.update(seconds)
+          update(seconds)
           if (i < 16) { clock += .25; seconds += .25 }
         }
+      }
+      const advance = (frame: number, duration = dt) => {
+        car.x -= Math.max(0, 6 - 4 * frame * dt) * duration
+        camera.position.x = car.x + 3
+        clock += duration
+        update(seconds += duration)
+        if (!root.visible) throw Error(name + ' disappeared on approach')
+      }
+      for (const [trial, time] of times.entries()) {
+        approach(time)
+        let worst = 0, peak = 0, joint = 0
         for (let frame = 0; frame < (trial < 4 ? 8 : 3) / dt; frame++) {
-          car.x -= Math.max(0, 6 - 4 * frame * dt) * dt
-          camera.position.x = car.x + 3
-          clock += dt
-          family.update(seconds += dt)
-          if (!root.visible) throw Error(name + ' disappeared on approach')
+          advance(frame)
           root.updateMatrixWorld(true)
           for (let i = 0; i < joints.length; i++) {
             here.setFromMatrixPosition(joints[i].matrixWorld)
@@ -91,13 +98,34 @@ it('keeps every joint within a walking step as a driver brakes, waits and the be
             if (!Number.isFinite(distance)) throw Error(name + ' has a nonfinite joint position')
             if (frame && distance > worst) {
               worst = distance
-              when = name + ' ' + joints[i].name + ' at ' + clock.toFixed(3)
+              peak = frame
+              joint = i
             }
             last[i].copy(here)
           }
         }
+        // Replay up to the same instant. Split only this frame, keeping the
+        // driver's speed fixed throughout it. A switch would still move the
+        // joint the whole distance in one of the sixteen smaller steps.
+        const point = joints[joint]
+        const when = name + ' ' + point.name + ' at ' + (time - 2 + (peak + 1) * dt).toFixed(3)
+        if (!worst) continue
+        approach(time)
+        for (let frame = 0; frame < peak; frame++) advance(frame)
+        const from = point.getWorldPosition(new THREE.Vector3())
+        last[joint].copy(from)
+        let longest = 0
+        for (let part = 0; part < 16; part++) {
+          advance(peak, dt / 16)
+          point.getWorldPosition(here)
+          longest = Math.max(longest, here.distanceTo(last[joint]))
+          last[joint].copy(here)
+        }
+        expect(longest, when).toBeLessThan(worst / 2)
+        // A replay that missed the motion altogether proves nothing.
+        expect(here.distanceTo(from), when).toBeGreaterThan(worst / 2)
+        expect(worst, when).toBeLessThanOrEqual(limit)
       }
-      expect(worst, when).toBeLessThanOrEqual(limit)
     }
   } finally {
     family?.dispose()
