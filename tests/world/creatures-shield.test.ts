@@ -86,6 +86,20 @@ it('catches a long nose before it enters the animal and lets a clear flank pass'
   expect(hit({ ...truck, beam: 0, long: 0, radius: 4 })).toBe(true)
 })
 
+it('covers the second step of a slow picture without projecting across a pause', () => {
+  const actor = { x: 0, y: 0, z: 0, radius: .6, naturalEscape: false }
+  const truck = { id: 1, x: 0, y: 0, z: 4.95, beam: 1.3, long: 4, heading: 0, vx: 0, vz: -25 }
+  function approach(dt: number, z: number, sweepSeconds?: number) {
+    const state = createCreatureShieldState(), bounce = createShieldBounce()
+    stepCreatureShield(state, actor, [], 1, 1, bounce)
+    return stepCreatureShield(state, { ...actor, sweepSeconds }, [{ ...truck, z }], 1 + dt, 1, bounce)
+  }
+  expect(approach(1 / 60, truck.z)).toBe(false)
+  expect(approach(1 / 30, truck.z)).toBe(true)
+  expect(approach(1 / 30, truck.z, 1 / 30)).toBe(true)
+  expect(approach(.5, 6)).toBe(false)
+})
+
 it('leaves parked and polite-distance visitors completely untouched', () => {
   const state = createCreatureShieldState()
   const out = createShieldBounce()
