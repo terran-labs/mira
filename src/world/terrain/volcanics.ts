@@ -35,7 +35,7 @@ import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurfa
 import { setWaterSplitBed } from '../water/sideOfSurface'
 import type { TerrainData } from './generate'
 import { sampleMagmaGeyser, type MagmaGeyserState } from './geysers'
-import { LEAD_SHELF_MESH, createLeadEdgeMaterial, createSeaIceMaterial, currentSeaLeads, seaFrozen, seaLeadEdgeAt, seaLeadOpen, seaLeadRevision, seaLeadShelf, seaLeadWalls, seaLeadsPresent, SEA_ICE_FRICTION } from './seaIce'
+import { LEAD_SHELF_MESH, createLeadEdgeMaterial, createSeaIceMaterial, currentSeaLeads, seaFrozen, seaLeadEdgeAt, seaLeadEdgeHere, seaLeadIceDepth, seaLeadRevision, seaLeadShelf, seaLeadWalls, seaLeadsPresent, SEA_ICE_FRICTION } from './seaIce'
 import { openWaterInSight, WALL_LIP_MAX, WALL_RANGE, wallTileImage, type ShelfTile, type WallTile } from './seaLeads'
 import { bakeIceShore } from './iceShore'
 import { AlpineIceGround, alpineIceLine, liquidFallSheetAtIceLine, splitWaterAtIceLine, tuckStreamIce } from './alpineIce'
@@ -72,13 +72,14 @@ export const WATER_RENDER_ORDER = -2
 
 /**
  * The open leads' water (#892): the sea's own surface on a separate material, masked to the leads
- * (seaIce.ts seaLeadOpen), still (no swell or surf in its graph, so it binds five fewer uniform
+ * (seaIce.ts seaLeadEdgeHere), still (no swell or surf in its graph, so it binds five fewer uniform
  * buffers than the sea). Its own instance, so the ocean's material is never changed.
  */
 export function createLeadWater(): ReturnType<typeof createWaterSurface> {
-  const water = createWaterSurface('sea', false, false, true)
+  const edge = seaLeadEdgeHere()
+  const water = createWaterSurface('sea', false, false, true, (eye, grazing) => seaLeadIceDepth(edge, eye, grazing))
   water.material.name = 'sea-lead-water'
-  water.material.maskNode = seaLeadOpen(positionWorld.xz)
+  water.material.maskNode = edge.lessThan(0)
   water.setWaveSource(() => liquidWaves(LEAD_BODY))
   return water
 }

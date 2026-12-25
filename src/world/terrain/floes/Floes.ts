@@ -46,6 +46,8 @@ import { floeMaterial } from './material'
 import { fromIce, iceMotion, newIceFrame, toIce, type IceFrame, type IcePlace, type IcePose, type IceSeat, type IceSeen, type Quat, type Vec3 } from './place'
 import { MAX_FLOES, emptyFloePlan, floePoseAt, floeSwellAt, type FloePlan, type FloePose } from './plan'
 import { FLOE_SHAPES } from './shape'
+import { seaLeadSlabs } from '../seaIce'
+import { SLABS, clearSlab, setSlab } from '../sunkIce'
 import {
   FLOE_RIM, FLOE_STATE, addFloeLoad, clearFloeLoad, floeAtRest, floeLoadMass, floeMiddleY, floeRide, floeRotation, levelFloe, floeSprings, floeTopAt, insideFloe, newFloeLoad, overFloe, stepFloe,
   type FloeLoad, type FloeSprings, type FloeTuning,
@@ -74,6 +76,8 @@ const CATCH_UP = 3, CATCH_ACCEL = 5
 const RIM_SLACK = 1
 /** Numbers kept per floe for a glide: x, z, heading and the swell's two slopes still to go, when it began and how long it takes. */
 const GLIDE = 7
+/** Past this many metres the ice under a slab's waterline is less than a pixel tall on a phone. */
+const SUNK_RANGE = 160
 
 /** One vehicle as the floes see it. `simulated`: this client runs its physics (the player's own, a hosted bot). */
 export interface FloeRider { vehicle: Vehicle; simulated: boolean }
@@ -151,6 +155,9 @@ export class Floes {
   readonly meshes: THREE.InstancedMesh[] = []
   private readonly caps: FloeMeshData['ranges'][] = []
   private readonly widest = new Float32Array(FLOE_LODS * FLOE_SHAPES)
+  /** The slabs a phone's water looks into this frame, nearest first, and how far off each rim is. */
+  private readonly sunkSlab = new Int32Array(SLABS)
+  private readonly sunkAway = new Float64Array(SLABS)
   /** Six numbers per floe (tilt.ts): heave, two slopes and their rates, under load alone. */
   state = new Float64Array(0)
   /** The same six with the swell added, worked out for a floe when it is asked about (rideAt). */
@@ -799,6 +806,8 @@ export class Floes {
     const near = seaFloeNear.value, mid = Math.max(near, seaFloeMid.value)
     this.widest.fill(0)
     for (const mesh of this.meshes) mesh.count = 0
+    const sunk = seaLeadSlabs()
+    let held = 0
     for (let i = 0; i < plan.count; i++) {
       this.poseAt(i, t, _pose)
       const r = plan.radius[i]
@@ -811,9 +820,22 @@ export class Floes {
       const lod = d < near ? 0 : d < mid ? 1 : 2
       const group = lod * FLOE_SHAPES + plan.shape[i], mesh = this.meshes[group]
       this.widest[group] = Math.max(this.widest[group], r)
+      // The nearest few, nearest first, for the phone's water to see through to (sunkIce.ts).
+      if (sunk) {
+        let s = held
+        for (; s > 0 && this.sunkAway[s - 1] > d; s--) if (s < SLABS) { this.sunkAway[s] = this.sunkAway[s - 1]; this.sunkSlab[s] = this.sunkSlab[s - 1] }
+        if (s < SLABS) { this.sunkAway[s] = d; this.sunkSlab[s] = i; held = Math.min(SLABS, held + 1) }
+      }
       floeRotation(ride, i, _pose.yaw, _q)
       _m.compose(_p.set(x, y, z), _quat.set(_q.x, _q.y, _q.z, _q.w), _s.set(r, 1, r))
       mesh.setMatrixAt(mesh.count++, _m)
+    }
+    if (sunk) for (let s = 0; s < SLABS; s++) {
+      if (s >= held || this.sunkAway[s] > SUNK_RANGE) { clearSlab(sunk.data, sunk.base, s); continue }
+      const i = this.sunkSlab[s], ride = this.rideAt(i, t), k = i * FLOE_STATE
+      this.poseAt(i, t, _pose)
+      setSlab(sunk.data, sunk.base, s, plan.shape[i], cam.x + wrapDelta(_pose.x - cam.x, plan.size), cam.z + wrapDelta(_pose.z - cam.z, plan.size),
+        plan.radius[i], _pose.yaw, floeMiddleY(plan, ride, i) - plan.sea, ride[k + 1], ride[k + 2])
     }
     // The largest slab visible in a draw sets the spacing for all of it.
     // Sag scales with radius squared and inversely with the radius of the planet.
@@ -835,6 +857,8 @@ export class Floes {
 
   dispose(): void {
     this.forgetStanding()
+    const sunk = seaLeadSlabs()
+    if (sunk) for (let s = 0; s < SLABS; s++) clearSlab(sunk.data, sunk.base, s)
     for (const s of this.slots) { this.release(s); this.world?.removeRigidBody(s.body) }
     this.slots.length = 0
     for (const mesh of this.meshes) { this.scene.remove(mesh); mesh.geometry.dispose(); mesh.dispose() }

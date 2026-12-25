@@ -180,6 +180,8 @@ it('keeps the phone shader for the water in a lead under the same 50 KB, with no
     expect(f16.fragment.length).toBeLessThanOrEqual(50_000)
     // The ragged edge's noise is written once and called, on both sides of the ice.
     expect(f16.fragment.match(/fn raggedOctave/g)).toHaveLength(1)
+    // The way to the lead's edge is a loop over every lead near: worked out once, for the mask and for the ice seen under the water.
+    for (const built of [f16, f32, glsl]) expect(built.fragment.match(/\bleadShape < /g)).toHaveLength(1)
   } finally {
     geo.dispose()
     lead.material.dispose()

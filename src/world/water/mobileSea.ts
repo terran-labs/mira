@@ -98,7 +98,10 @@ export interface MobileSeaHelpers {
   filteredRoughness: (base: THREE.Node<'float'>, lost: THREE.Node<'float'>) => THREE.Node<'float'>
 }
 
-export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelpers, alpineAscentLake = false, calmLake = false, still = false): WaterSurface {
+/** Metres down to ice in the water over its bed, given the unit vector to the camera and the sine the line of sight goes down at. */
+export type SunkIce = (eye: THREE.Node<'vec3'>, grazing: THREE.Node<'float'>) => THREE.Node<'float'>
+
+export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelpers, alpineAscentLake = false, calmLake = false, still = false, sunk?: SunkIce): WaterSurface {
   const {
     hermite, invHermite, sightPath, callWaterOpacity, waterNoise3DFn,
     callChopSlot, swellSlotF16, waterBodyLiftedF16,
@@ -436,6 +439,8 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
     const depth = vWaterSurfY.sub(bedAt(p.xz)).toConst()
     const shoalHere = shoalNode(depth).toConst()
     const grazingHere = bentGrazing(p, cameraPosition).toConst()
+    // What the water hides or shows is judged by the ice in it, where there is any. Its waves keep to the bed.
+    const seenDepth = sunk ? min(depth, sunk(viewDir, grazingHere)).toConst() : depth
 
     const sx = float(0).toVar()
     const sz = float(0).toVar()
@@ -622,7 +627,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         const breakup = sharedNoise.mul(0.5).add(0.5).toConst()
       const lap = sin(seaFoamPhase.x.add(breakup.mul(8))).toConst()
       // The shore fade on metres of water along the sight line, as on desktop (surface.ts, #731).
-      const shoreDepth = depth.add(lap.mul(0.03).mul(hermite(depth, 0, 1 / 0.12)))
+      const shoreDepth = seenDepth.add(lap.mul(0.03).mul(hermite(seenDepth, 0, 1 / 0.12)))
       const rawShoreClear = hermite(sightPath(shoreDepth, grazingHere), 0, invShoreFade)
       const shoreClear = lead ? rawShoreClear : mix(rawShoreClear, float(1), stream)
 
@@ -647,7 +652,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         foam.assign(max(foam, capCrest.mul(max(roughCap, hermite(slopeSq.sqrt(), 0.11, 1 / 0.11).mul(windCap))).mul(capBreakup).mul(visual.min(1.2))))
       })
 
-      const path = sightPath(depth, grazingHere).toConst()
+      const path = sightPath(seenDepth, grazingHere).toConst()
       // How much of a stream is there: its body and foam, then its shine.
       const riverFade = vec2(1).toVar()
       if (!lead) If(uIsRiver, () => {
