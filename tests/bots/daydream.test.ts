@@ -321,7 +321,7 @@ describe('Daydream', () => {
     const daydream = new Daydream(game, terrain, player), limit = params.get('daydream.seconds')!.value as number
     const wait = (seconds: number) => { for (let i = 0; i < seconds / DT; i++) daydream.update(DT) }
     let x = -390
-    registerWildlifeSource(visit => { visit(x, 0, 0, 1, 6, 'friend', 'a friend', true, 34); visit(388, 0, 0, 1, 6, 'crab', 'a crab') })
+    registerWildlifeSource(visit => { visit(x, 0, 0, 1, 6, 'friend', 'a friend', true, 34); visit(388, 0, 0, 1, 6, 'crab', 'a crab', undefined, 0) })
     wait(120)
     expect(daydream.active).toBe(false)
     expect([input.state.x, input.state.y, input.state.z, input.state.w]).toEqual([0, 0, 0, 0])

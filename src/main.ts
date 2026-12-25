@@ -126,6 +126,7 @@ async function main(): Promise<void> {
       opens: (!room || room.connected === false || room.isHost) && canEditWorld(),
       setHour: hour => params.set('sun.timeOfDay', hour),
       aspect: game.camera.aspect,
+      planet: currentPlanet().id,
     })
     if (!start) return undefined
     linkHold = linkCameraHold(camera, () => terrain.wrapSize ?? 0, {
@@ -256,6 +257,9 @@ async function main(): Promise<void> {
   const lobby = createLobby(game, physics, query.get('name'), () => firstWorld.hurry())
   const { shell, audio } = lobby
   shell.hasWorldToResume = Boolean(saved)
+  shell.linkGuest = recipe => linkStart.says(recipe)
+  // A visit that goes straight into a world has no lobby to open the card in.
+  if (!saved && !localView && !showUpdates && !query.has('autoplay') && !query.has('forge')) shell.linkCard = linkStart.card
   const pause = new PauseState()
   let forgeCovered = false
   shell.onForgeCover = covered => {
