@@ -85,6 +85,8 @@ export interface MeetAbout {
   /** Where the family walks in the next while (`planWay`): no start is put on it. */
   way: readonly { x: number; z: number }[]
   camp?: MeetCamp
+  /** A place chosen for looking at it: where the vehicle is put, where the lens stands and what it looks at. */
+  view?: { entry: { x: number; z: number }; eye: Place; aim: Place }
 }
 
 /** Where a member of a walking plan is at room time `t`, how tall it is and where the rest of its group are. */

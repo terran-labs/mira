@@ -46,7 +46,7 @@ import { worldGrottos } from '../../../shared/previewParams'
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, abs, atan, attribute, float, instanceIndex, max, mix, normalWorld, positionGeometry, positionLocal, renderGroup, sin, smoothstep,
-  time, uniform, vec2, vec3, vec4, wgslFn,
+  time, uniform, vec2, vec3, vec4, wgslFn, positionWorld,
 } from 'three/tsl'
 import { enableF16, fastNoise3, useShaderF16 } from '../../core/shaderF16'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
@@ -344,6 +344,31 @@ fn grottoGillTermF16(outIn: f32, wavyIn: f32) -> f32 {
 export class Grottos implements System {
   private readonly group = new THREE.Group()
   private readonly material = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.66, metalness: 0.02 })
+  private readonly lanterns = [uniform(new THREE.Vector4(0, 0, 0, 0)), uniform(new THREE.Vector4(0, 0, 0, 0))]
+  private tended: readonly GrottoPlant[] = []
+
+  /** Keep the two working caps even when a screen thins the young. */
+  tend(plants: readonly GrottoPlant[]): void {
+    this.tended = plants
+    this.lastUpdX = NaN
+    this.prepareGarden()
+  }
+
+  // Build just the occupied stand with its residents, up to this device's
+  // detail ceiling. The other grottos still wait for a driver to approach.
+  private prepareGarden(): void {
+    const cap = this.tended[0]
+    if (!cap) return
+    const stand = this.stands.find(s => s.site.plants.includes(cap))
+    if (!stand) return
+    const graphics = Math.max(0, Math.min(5, Math.round(qualityLevel.value)))
+    this.ensureStandVisual(stand, LOD_CAP[graphics])
+    this.ensureStandPhysics(stand)
+  }
+
+  lantern(x: number, y: number, z: number, strength: number, index = 0): void {
+    this.lanterns[index].value.set(x, y, z, strength)
+  }
   private readonly geometries = new Map<number, THREE.BufferGeometry>()
   private readonly profiles = new Map<number, GrottoContactProfile>()
   private stands: Stand[] = []
@@ -562,6 +587,20 @@ export class Grottos implements System {
       })
       return res
     })().toVarying('vGrottoEmber')
+    // Borrowed light, evaluated on the actual bent vertices.
+    // No light list or new material per mushroom.
+    const lanterns = this.lanterns
+    const borrowed = Fn(() => {
+      const glow = float(0).toVar()
+      If(lanterns[0].w.greaterThan(0), () => {
+        for (const source of lanterns) {
+          const delta = positionWorld.sub(source.xyz)
+          glow.addAssign(smoothstep(.035, .9, delta.dot(delta)).oneMinus().mul(source.w))
+        }
+        glow.mulAssign(smoothstep(-.15, .85, normalWorld.y).mul(nightVisNode))
+      })
+      return glow
+    })().toVarying('vWaftLight')
     this.material.emissiveNode = skipInNormalsPrePass(Fn((_: unknown[], builder: THREE.NodeBuilder) => {
       const useF16 = useShaderF16(builder)
       if (useF16) enableF16(builder)
@@ -622,7 +661,7 @@ export class Grottos implements System {
         })
         res.assign(vGrottoEmber.xyz.mul(gillLight.add(rimLight).add(domeLight).add(stalkLight)))
       })
-      return res
+      return res.add(vec3(.72, .335, .101).mul(borrowed))
     })(), vec3(0))
 
     this.material.positionNode = mushroomBendNode(bio, pattern.w)
@@ -675,6 +714,7 @@ export class Grottos implements System {
     for (const s of this.stands) for (const mesh of s.allMeshes) { this.group.remove(mesh); mesh.dispose(); retire(mesh) }
     this.stands = []
     this.sites = []
+    this.tended = []
     this.footprints = undefined
     this.count = 0
     this.inView = 0
@@ -917,7 +957,10 @@ export class Grottos implements System {
     const first = this.stands.find(s => s.allMeshes.length > 0)?.allMeshes[0]
     if (first) yield first
   }
-  precompileQualityMeshes(): Iterable<THREE.Mesh> { return this.precompileMeshes() }
+  precompileQualityMeshes(): Iterable<THREE.Mesh> {
+    this.prepareGarden()
+    return this.precompileMeshes()
+  }
 
   private readonly colPos = { x: 0, y: 0, z: 0 }
 
@@ -1272,7 +1315,7 @@ export class Grottos implements System {
         for (let i = 0; i < plants.length; i++) {
           const pl = plants[i]
           let want = -1
-          if (pl.scale >= SOLID_SCALE || young++ < youngShown) {
+          if (pl.scale >= SOLID_SCALE || young++ < youngShown || this.tended.includes(pl)) {
             // Distance for its size: a mushroom twice as tall holds each level twice as far.
             const now = s.level[i] < 0 ? -1 : s.level[i]
             if (c) {
