@@ -164,6 +164,30 @@ const whale = {...look,strokePhase:0,stroke:0,bend:0,arch:0,flipperL:0,flipperR:
 animal('Beluga',buildBeluga,whale,15,[9000,3000,1200])
 animal('Narwhal',buildNarwhal,whale,14,[9000,3000,1200])
 
+it('turns the beluga towards the visitor without swinging the chest or carrying a gesture into the next loop', async () => {
+  const { belugaMoment } = await import('../../src/world/creatures/iceFauna/models/beluga')
+  const palette = materials(false), batch = new FaunaBatch()
+  try {
+    const { root, model } = buildBeluga({ palette, batch, mobile:false, random:randomStream(3) })
+    const p = { ...whale }
+    const at = (kind: Parameters<typeof belugaMoment>[0], t: number) => {
+      belugaMoment(kind,t,p)
+      model.pose(p,t)
+      root.updateMatrixWorld(true)
+      return model.nose.getWorldPosition(new THREE.Vector3())
+    }
+    const rest = at('swim',0)
+    expect(at('curious',4).z).toBeGreaterThan(rest.z)
+    expect(root.getObjectByName('chest')!.rotation.y).toBe(0)
+    at('push',4)
+    expect(at('swim',1_800_000_000).distanceTo(rest)).toBeLessThan(1e-6)
+    expect(p).toMatchObject({ melon:0, purse:0, headYaw:0 })
+  } finally {
+    batch.dispose()
+    palette.dispose()
+  }
+})
+
 // The hitch used to pulse the lounging arch, which lifts chest and tail together: the seal rocked
 // on one point of its belly like a boat while it slid along at a steady ease. A seal that floats,
 // sinks into the ice or slides backward is what this would catch.

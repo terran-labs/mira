@@ -70,7 +70,7 @@ describe('the narwhal pod lives in water that fits it', () => {
         }
         // Above the shelving ice and the bed under it, and never far out of the water.
         const depth = leadDepthAt(leads, world, b.x, b.z, data.cell)
-        expect(b.y).toBeGreaterThan(sea - depth + 0.3)
+        expect(b.y - (sea - depth)).toBeGreaterThanOrEqual(1.5 - 1e-6)
         expect(b.y).toBeLessThan(sea)
         // What a 1.5 m/s animal can do: no faster than 3 m/s (the outer lane round a turn, a slow
         // drift to the circle) and no quicker turn than 1.2 rad/s.
@@ -84,11 +84,45 @@ describe('the narwhal pod lives in water that fits it', () => {
     for (const act of ['travel', 'breathe', 'rest', 'tusk']) expect(acts.has(act)).toBe(true)
   })
 
+  it('breathes abreast with the calf a beat behind and the blowholes clear of the sea', () => {
+    const { data, sea, leads, world } = glacial(373048, 2.5)
+    const pod = planNarwhals(world, leads, data.cell)!
+    const mother = pod.members[0]
+    const b = [newBody(),newBody(),newBody()], p = [newWhalePose(),newWhalePose(),newWhalePose()]
+    // Pick an actual breath outside the stop, even if the first one falls in the greeting.
+    let together = false
+    const start = clockAt(pod,0)
+    for (let t = start - (start + mother.breathPhase) % mother.breathEvery; t < start + 3 * pod.period; t += mother.breathEvery) {
+      const sample = (dt: number) => {
+        for (const [i,m] of [0,1,3].entries()) narwhalAt(pod,m,leads,world,data.cell,t+dt,b[i],p[i])
+      }
+      sample(3.4)
+      if (b[0].act !== 'breathe') continue
+      expect(Math.hypot(b[0].x-b[1].x,b[0].z-b[1].z)).toBeLessThan(3)
+      expect(Math.cos(b[0].yaw-b[1].yaw)).toBeGreaterThan(.98)
+      for (const i of [0,1]) {
+        expect(p[i].blowhole).toBeGreaterThan(.5)
+        expect(p[i].flipperL).toBeGreaterThan(.5)
+        expect(p[i].flipperR).toBeGreaterThan(.5)
+        const y = b[i].y + pod.members[i].scale * (1.12*Math.sin(b[i].pitch)+.36*Math.cos(b[i].pitch))
+        expect(y).toBeGreaterThan(sea)
+      }
+      expect(p[2].blowhole).toBe(0)
+      sample(4)
+      if (b[0].act !== 'breathe') continue
+      expect(p[2].blowhole).toBeGreaterThan(.5)
+      expect(Math.hypot(b[0].x-b[2].x,b[0].z-b[2].z)).toBeLessThan(3)
+      together = true
+      break
+    }
+    expect(together).toBe(true)
+  })
+
   it('greets: at the middle of the tusking the two tusks pass within 0.15 m, and no body comes within a body width of another', () => {
     const { data, leads, world } = glacial(373048, 2.5)
     const pod = planNarwhals(world, leads, data.cell)
     if (!pod) return
-    // The middle of the greeting: 23 s into the rest (it eases in from 10 s and out by 36 s).
+    // The middle of the greeting: 23 s into the rest (at rest between the two approaches).
     const t = clockAt(pod, pod.out + 23)
     const bodies = pod.members.map((_, m) => { const b = newBody(), p = newWhalePose(); narwhalAt(pod, m, leads, world, data.cell, t, b, p); return b })
     expect(bodies[0].act).toBe('tusk')
@@ -104,6 +138,15 @@ describe('the narwhal pod lives in water that fits it', () => {
       closest = Math.min(closest, Math.hypot(a[0] - c[0], a[1] - c[1], a[2] - c[2]))
     }
     expect(closest).toBeLessThan(0.15)
+    // Both eyes soften and the shafts rest against one another instead of jabbing through.
+    expect(closest).toBeGreaterThan(.025)
+    for (const i of [0,1]) {
+      const held = newBody(), pose = newWhalePose()
+      narwhalAt(pod,i,leads,world,data.cell,t+.5,held,pose)
+      expect(pose.blink).toBeGreaterThan(.25)
+      expect(pose.blink).toBeLessThan(.75)
+      expect(Math.hypot(held.x-bodies[i].x,held.y-bodies[i].y,held.z-bodies[i].z)).toBeLessThan(.01)
+    }
     for (let i = 0; i < bodies.length; i++) for (let j = i + 1; j < bodies.length; j++) {
       expect(Math.hypot(bodies[i].x - bodies[j].x, bodies[i].z - bodies[j].z)).toBeGreaterThan(2.1)
     }
