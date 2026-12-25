@@ -12,7 +12,7 @@
  */
 import { wrapCoord, wrapDelta, wrapDistance } from '../../../shared/wrap'
 import type { Terrain, TerrainLandmark } from '../Terrain'
-import { LEAD_KIND } from '../terrain/seaLeads'
+import { LEAD_KIND, leadEdgeAt } from '../terrain/seaLeads'
 import type { WildlifeSource } from '../wildlifeRegistry'
 import type { GeographyKind } from './geography'
 
@@ -150,9 +150,9 @@ const GEOGRAPHY: Record<GeographyKind, readonly [string, FindGroup, string]> = {
 }
 
 /** Everyday words players type when looking for Glacial's floating ice sheets and floe basins (#1277). */
-const ICE_SHEET_WORDS = 'sheet ice sheet floe ice floe glacier ice slab slab sea ice floating pack drift iceberg frozen lead crack basin'
+const ICE_SHEET_WORDS = 'sheet ice sheet floe ice floe glacier ice slab slab sea ice floating floating ice pack pack ice drift iceberg frozen lead crack basin'
 
-export type FindTerrain = Pick<Terrain, 'size' | 'heightAt'> & Partial<Pick<Terrain, 'wrapSize' | 'landmarks' | 'geography' | 'liquidLevelAt' | 'liquidKindAt' | 'liquidBodyAt' | 'isInsideEnclosureAt' | 'materializationPoint' | 'seaLeads'>>
+export type FindTerrain = Pick<Terrain, 'size' | 'heightAt'> & Partial<Pick<Terrain, 'wrapSize' | 'landmarks' | 'geography' | 'liquidLevelAt' | 'liquidKindAt' | 'liquidBodyAt' | 'isInsideEnclosureAt' | 'materializationPoint' | 'seaLeads' | 'isSeaIceAt'>>
 
 /** The fixed places of a world. Call again when the terrain regenerates. */
 export function placeFinds(terrain: FindTerrain): WorldFind[] {
@@ -172,12 +172,20 @@ export function placeFinds(terrain: FindTerrain): WorldFind[] {
     } else [name, group, words, radius] = LANDMARKS[l.kind ?? 'monument']
     out.push({ id: `mark:${l.kind}:${Math.round(l.x)}:${Math.round(l.z)}`, name, kind: name, group, words, x: l.x, y, z: l.z, radius })
   }
-  // Glacial's floating ice sheets and floe basins (#1277, #1019): read straight from the frozen sea's lead plan.
+  // Glacial's floating ice sheets and floe basins (#1277, #1019): anchor each target on verifiable solid
+  // floating sea ice (`isSeaIceAt === true`) right beside the open-water rim so driving there lands the
+  // player directly on a drivable ice sheet.
   const leads = terrain.seaLeads?.()
+  const size = terrain.wrapSize ?? terrain.size
+  let addedSheets = 0
   if (leads && leads.count > 0 && Number.isFinite(leads.sea)) {
-    const size = terrain.wrapSize ?? terrain.size
+    const sea = leads.sea
+    const solidSheet = (x: number, z: number): boolean => {
+      if (leadEdgeAt(leads, x, z) < 4) return false
+      if (terrain.liquidKindAt?.(x, z) === 'water') return false
+      return terrain.isSeaIceAt ? terrain.isSeaIceAt(x, z, sea) : true
+    }
     const shapeCount = Math.max(0, leads.shapes.length - 1)
-    let addedSheets = 0
     const addLeadShape = (s: number, name: string, kind: string, tag: string) => {
       const a = leads.shapes[s], b = leads.shapes[s + 1]
       if (!(b > a)) return
@@ -200,16 +208,37 @@ export function placeFinds(terrain: FindTerrain): WorldFind[] {
         )
       }
       if (!Number.isFinite(cx + cz + r)) return
+      // Step outward from the basin/lead centre to the nearest solid floating sea-ice sheet edge
+      // with at least 8 m of solid sheet behind it so the player arrives cleanly on drivable ice.
+      let bestX = NaN, bestZ = NaN, bestDist = Infinity
+      if (solidSheet(cx, cz)) {
+        bestX = cx; bestZ = cz; bestDist = 0
+      } else {
+        const maxD = Math.min(size * 0.45, r + 96)
+        for (let ai = 0; ai < 16; ai++) {
+          const ang = (ai * Math.PI) / 8, ux = Math.cos(ang), uz = Math.sin(ang)
+          for (let d = 8; d <= maxD; d += 8) {
+            if (d >= bestDist) break
+            const px = wrapCoord(cx + ux * d, size), pz = wrapCoord(cz + uz * d, size)
+            if (!solidSheet(px, pz)) continue
+            const qx = wrapCoord(cx + ux * (d + 8), size), qz = wrapCoord(cz + uz * (d + 8), size)
+            if (!solidSheet(qx, qz)) continue
+            bestX = px; bestZ = pz; bestDist = d
+            break
+          }
+        }
+      }
+      if (!Number.isFinite(bestX + bestZ)) return
       out.push({
-        id: `ice-sheet:${tag}:${Math.round(cx)}:${Math.round(cz)}`,
+        id: `ice-sheet:${tag}:${Math.round(bestX)}:${Math.round(bestZ)}`,
         name,
         kind,
         group: 'water',
         words: ICE_SHEET_WORDS,
-        x: cx,
-        y: leads.sea,
-        z: cz,
-        radius: Math.max(25, Math.min(80, r * 0.45)),
+        x: bestX,
+        y: sea,
+        z: bestZ,
+        radius: 25,
         over: true,
       })
       addedSheets++
@@ -219,6 +248,33 @@ export function placeFinds(terrain: FindTerrain): WorldFind[] {
       else if (leads.kinds[s] === LEAD_KIND.great) addLeadShape(s, 'Glacier ice lead', 'Sea ice crack', 'lead')
     }
     if (addedSheets === 0 && shapeCount > 0) addLeadShape(0, 'Floating ice sheet', 'Ice floe basin', 'sea')
+  }
+  // Fallback for a frozen sea with leads turned off: sample solid sea ice directly via isSeaIceAt.
+  if (addedSheets === 0 && terrain.isSeaIceAt) {
+    const pad = terrain.materializationPoint?.().position
+    const ox = pad?.x ?? 0, oz = pad?.z ?? 0
+    const maxR = Math.min(size * 0.48, 960)
+    outer: for (let d = 48; d <= maxR; d += 48) {
+      for (let ai = 0; ai < 16; ai++) {
+        const ang = (ai * Math.PI) / 8
+        const px = wrapCoord(ox + Math.cos(ang) * d, size), pz = wrapCoord(oz + Math.sin(ang) * d, size)
+        const py = terrain.heightAt(px, pz)
+        if (!Number.isFinite(py) || !terrain.isSeaIceAt(px, pz, py) || terrain.liquidKindAt?.(px, pz) === 'water') continue
+        out.push({
+          id: `ice-sheet:sea:${Math.round(px)}:${Math.round(pz)}`,
+          name: 'Floating ice sheet',
+          kind: 'Sea ice sheet',
+          group: 'water',
+          words: ICE_SHEET_WORDS,
+          x: px,
+          y: py,
+          z: pz,
+          radius: 25,
+          over: true,
+        })
+        break outer
+      }
+    }
   }
   // Where everyone arrives in this world, and the nearest thing it has to a home.
   const pad = terrain.materializationPoint?.().position
