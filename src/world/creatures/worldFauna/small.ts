@@ -411,7 +411,9 @@ export function cottontail(ctx: Coat, root: THREE.Group, kit: boolean, legs: rea
       along.set(-.74,(tail ? .78 : -.46)+.14*random(),n.z*.25).normalize()
       hair.shade.multiplyScalar(.67+.62*random())
       hair.spread = 1.25
-      return (tail ? .012 : kit ? .011 : .008)*(.69+.54*random())
+      // At the rounded tip the hairs point straight out of the white tuft.
+      const trim = tail && !kit ? .008*smooth(tailX-p.x,.012,.036) : 0
+      return (tail ? .012-trim : kit ? .011 : .008)*(.69+.54*random())
     },
   }))
   return {
