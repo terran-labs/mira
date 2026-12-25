@@ -2106,11 +2106,13 @@ export class ProceduralTerrain implements Terrain {
     const why = meetRefused(found.refused)
     if (!spot) return { animal: at, refused: why || 'no place was tried' }
     const [from, to] = meetBand(at)
-    const far = spot.by === 'near' ? meetSmall(spot) ? `no place beside it shows it a tenth of the height${why ? `: ${why}` : ''}` : undefined
+    const far = spot.by === 'near' ? meetSmall(spot)
+      ? spot.low === false ? 'met a little further off, so its feet stand over the drag ring' : `no place beside it shows it a tenth of the height${why ? `: ${why}` : ''}` : undefined
       : `${spot.by === 'easy' ? 'no bench under 12 degrees beside it, so ground under 20' : spot.by === 'wide' ? `nothing fit ${from} to ${to} m off` : spot.by === 'flattest' ? 'no bench within 60 m, so the flattest ground in reach'
         : 'nothing within 130 m that a braked vehicle holds on, so the least steep footing: it may roll'}${why ? `: ${why}` : ''}`
     const sight = !spot.seen ? 'no place in reach has it in view, so the ground may hide it' : spot.open ? undefined : 'a trunk or a rock may stand before it'
-    const lit = spot.shaded ? 'it stands in shade' : undefined
+    const shade = spot.shaded ? 'it stands in shade' : undefined, feet = spot.low ? 'its feet show under the drag ring' : undefined
+    const lit = shade && feet ? `${shade}; ${feet}` : shade ?? feet
     const hid = sight && lit ? `${sight}; ${lit}` : sight ?? lit
     const searched = far && hid ? `${far}; ${hid}` : far ?? hid
     // What the place is, when the family said (the narwhals' next surfacing), before how it was found.

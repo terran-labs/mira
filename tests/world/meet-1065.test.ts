@@ -17,7 +17,7 @@ import { CAST } from '../../src/world/creatures/cast'
 import { planResidents, Residents } from '../../src/world/creatures/glacialFauna/residents'
 import {
   MEET, MEET_ANIMALS, MEET_ARM_MOST, MEET_ASPECT, MEET_AT, MEET_FOOT_TALL, MEET_FOOT_WIDE, MEET_LOOK_UP, MEET_RIDE, MEET_ARM_CLEAR, meetArmClear, meetCameraUp, meetFlat, meetFloor, MEET_BIG, MEET_CAMERA_BACK, MEET_CAMERA_RISE, MEET_CLOSEST, MEET_LENS, MEET_SHARE, MEET_DRAUGHT, MEET_EASY, MEET_FURTHEST, MEET_HERD, MEET_LEVEL, MEET_NEAREST, MEET_SHOW, MEET_SHOW_BY, MEET_SHOW_FROM, MEET_SHOW_REACH, MEET_SMALL, MEET_STAND, MEET_SWIMMER, meetAfloat, meetAnimal, meetAtVent, meetBand,
-  meetCameraRoom, meetFind, meetOpen, meetPicture, meetRank, meetShaded, meetSide, meetSmall, headingOf, meetLink, meetRefused, meetSees, meetSeesHerd, meetStartAt, meetSurface, meetWithin, planWhereabouts, startAsked, startLink, startNear, swimWhereabouts,
+  meetCameraRoom, meetFind, meetLow, meetOpen, meetPicture, meetRank, meetShaded, meetSide, meetSmall, headingOf, meetLink, meetRefused, meetSees, meetSeesHerd, meetStartAt, meetSurface, meetWithin, planWhereabouts, startAsked, startLink, startNear, swimWhereabouts,
   type MeetAnimal, type MeetGround, type MeetSpot, type Whereabouts,
 } from '../../src/world/creatures/meet'
 import { planTropicSea } from '../../src/world/creatures/seaFauna/world'
@@ -349,6 +349,54 @@ describe('the first picture', () => {
     expect(meetFloor(.46)).toBe(MEET_FOOT_TALL)
     expect(meetFloor(1.6)).toBe(MEET_FOOT_WIDE)
     expect(meetSide(.46)).toBeLessThan(meetSide(1.6))
+  })
+
+  it('on a phone held upright takes a whole animal a little further off before one a tenth of the height with its feet under the drag ring', () => {
+    // The bug this would catch: the phone links of 24 December 2026. A goat a tenth of the height stood with its feet 28% up the
+    // picture, in the drag ring, which has the lower left to 33%; the line was tipped as far as it could be and no nearer place was tried.
+    const doe = { x: 0, y: 0, z: 0, hx: 1, hz: 0, tall: 1.07 }, floor = meetFloor(.46)
+    const spot = meetFind(doe, open, false, .46)!.spot!, picture = meetPicture(open, spot, doe, .46)
+    const say = `${(picture.share * 100).toFixed(1)}% tall, feet ${(picture.foot * 100).toFixed(1)}%, ${(picture.at * 100).toFixed(1)}% across, arm ${spot.arm.toFixed(1)} m, tip ${(spot.tip * 180 / Math.PI).toFixed(0)} deg, ${spot.distance.toFixed(1)} m off`
+    // Whole: her feet over the ring, and the start says so.
+    expect(spot.low, say).toBe(false)
+    expect(picture.foot, say).toBeGreaterThanOrEqual(floor - fine(open))
+    expect(meetLow(open, spot, doe, .46, spot.tip), say).toBe(false)
+    // On level ground that is smaller than a tenth, since the lens of a long arm rides high; never smaller than a sixteenth.
+    expect(spot.share!, say).toBeLessThan(MEET_SHARE)
+    expect(spot.share!, say).toBeGreaterThanOrEqual(MEET_SHARE / 1.6 - 1e-6)
+    expect(Math.abs(spot.share! - meetPicture(open, { ...spot, tip: 0 }, doe, .46).share), say).toBeLessThan(fine(open))
+    // Still in front of the vehicle, where it was put across the picture, and the vehicle as far off as her family asks.
+    expect(spot.by, say).toBe('near')
+    expect(picture.ahead, say).toBeLessThan(spot.arm)
+    expect(picture.at, say).toBeGreaterThan(.25)
+    expect(picture.at, say).toBeLessThan(.4)
+    expect(spot.distance, say).toBeGreaterThanOrEqual(MEET_CLOSEST - 1e-6)
+    // The tenth itself, from the same place's line, has her feet under the ring: what was shown before.
+    expect(meetRank(spot)).toBeLessThan(meetRank({ ...spot, low: true, share: MEET_SHARE }))
+    // Whole and small is behind a whole tenth and before any with its feet low.
+    expect(meetRank(spot)).toBeGreaterThan(meetRank({ ...spot, share: MEET_SHARE }))
+    // Where she stands a metre over the vehicle's ground she is whole at a tenth, and no further off than that.
+    const rise: MeetGround = { ...open, heightAt: (x, z) => Math.hypot(x, z) < .8 ? 1 : 0 }, up = { ...doe, y: 1 }
+    const high = meetFind(up, rise, false, .46)!.spot!, shown = meetPicture(rise, high, up, .46)
+    const told = `on a rise: ${(shown.share * 100).toFixed(1)}% tall, feet ${(shown.foot * 100).toFixed(1)}%, arm ${high.arm.toFixed(1)} m, tip ${(high.tip * 180 / Math.PI).toFixed(0)} deg`
+    expect(high.low, told).toBe(false)
+    expect(meetSmall(high), told).toBe(false)
+    expect(shown.foot, told).toBeGreaterThanOrEqual(floor - fine(rise))
+    // One too big for a vehicle to stand before it inside the longest arm is whole beyond the vehicle, and left of its hull there:
+    // 13 degrees off the camera's line, where the foreground has 9. Round 19's phone Yeti stood behind the left rear wheel.
+    const big = { ...doe, tall: 2.6, keep: MEET_BIG }
+    const yeti = meetFind(big, open, false, .46)!.spot!, far = meetPicture(open, yeti, big, .46)
+    const heard = `a Yeti: ${(far.share * 100).toFixed(1)}% tall, feet ${(far.foot * 100).toFixed(1)}%, ${(far.at * 100).toFixed(1)}% across, ${far.ahead.toFixed(1)} m ahead on an arm of ${yeti.arm.toFixed(1)} m`
+    expect(yeti.low, heard).toBe(false)
+    expect(far.ahead, heard).toBeGreaterThan(yeti.arm)
+    expect(Math.abs(far.at - (.5 - meetSide(.46) / (2 * MEET_LENS * .46))), heard).toBeLessThan(fine(open, ROUND_FINE / 10))
+    expect(far.at, heard).toBeLessThan(picture.at - .05)
+    expect(yeti.distance, heard).toBeGreaterThanOrEqual(MEET_BIG - 1e-6)
+    expect(yeti.share!, heard).toBeGreaterThanOrEqual(MEET_SHARE / 1.6 - 1e-6)
+    // A desktop is as it was: a tenth, level, and nothing said of a ring it does not have.
+    const desk = meetFind(doe, open)!.spot!
+    expect(desk.low).toBeUndefined()
+    expect(meetSmall(desk)).toBe(false)
   })
 
   it('looks at an animal from its sunny side and never at its tail, and knows one that stands in shade', () => {
@@ -1049,7 +1097,7 @@ describe('in the worlds the table names', () => {
     }
     /** Clear, on a desktop: ahead of the lens, left of the vehicle, in the picture, and not in the map's corner (the lowest 24%, out to 16% across). */
     const clear = (s: Shown) => s.ahead && s.at >= .16 && s.at <= .47 && s.foot >= .08 && s.head <= .85
-    /** Whole, on a phone held upright: all of it in the picture and left of the vehicle. Its place over the drag ring is told below and judged from frames. */
+    /** In the picture, on a phone held upright: all of it, and left of the vehicle. Its place over the drag ring is the plan's (`MeetSpot.low`), held below against the first frame. */
     const whole = (s: Shown) => s.ahead && s.at >= .03 && s.at <= .5 && s.foot >= 0 && s.head <= 1
     const pct = (v: number) => `${(v * 100).toFixed(0)}%`
     const tell = (s: Shown) => `${pct(s.at)} across, feet ${pct(s.foot)}, head ${pct(s.head)}${s.ahead ? '' : ', behind the lens'}`
@@ -1081,7 +1129,7 @@ describe('in the worlds the table names', () => {
       const lift = meetCameraUp(spot.arm) - MEET_RIDE, over = lift * Math.cos(spot.tip) + spot.arm * Math.sin(spot.tip)
       const back = (spot.arm * Math.cos(spot.tip) - lift * Math.sin(spot.tip)) * meetFlat(ground, spot.y + MEET_RIDE + over)
       const lifted = first.high - over, drawn = Math.hypot(back, over) - first.back
-      const say = `${name} at ${t} on a screen ${aspect.toFixed(2)} wide, by ${spot.by}, ${((spot.share ?? 0) * 100).toFixed(1)}% of the height${Object.keys(got.refused).length ? `, refused before it ${JSON.stringify(got.refused)}` : ''}, arm ${spot.arm.toFixed(1)} m, tip ${(spot.tip * 180 / Math.PI).toFixed(0)} deg: planned ${pct(plan.at)} across, feet ${pct(plan.foot)}; first frame ${tell(first)}; six seconds on ${tell(last)}, planned there ${pct(landed.at)} across, feet ${pct(landed.foot)}; the camera turned ${turned.toFixed(2)} deg and its arm changed ${came.toFixed(2)} m; in the first frame the lens stood ${lifted.toFixed(2)} m higher and ${drawn.toFixed(2)} m nearer than planned`
+      const say = `${name} at ${t} on a screen ${aspect.toFixed(2)} wide, by ${spot.by}, ${((spot.share ?? 0) * 100).toFixed(1)}% of the height${spot.low === undefined ? '' : spot.low ? ', its feet under the ring' : ', whole over the ring'}${Object.keys(got.refused).length ? `, refused before it ${JSON.stringify(got.refused)}` : ''}, arm ${spot.arm.toFixed(1)} m, tip ${(spot.tip * 180 / Math.PI).toFixed(0)} deg: planned ${pct(plan.at)} across, feet ${pct(plan.foot)}; first frame ${tell(first)}; six seconds on ${tell(last)}, planned there ${pct(landed.at)} across, feet ${pct(landed.foot)}; the camera turned ${turned.toFixed(2)} deg and its arm changed ${came.toFixed(2)} m; in the first frame the lens stood ${lifted.toFixed(2)} m higher and ${drawn.toFixed(2)} m nearer than planned`
       console.info(`[meet test] camera: ${say}`)
       const fail = (what: string) => wrong.push(`${what}: ${say}`)
       // What a link's hold is for: while nobody touches anything the camera neither turns nor comes in. What moves is the vehicle.
@@ -1091,6 +1139,9 @@ describe('in the worlds the table names', () => {
       if (aspect < 1) {
         const bad = shown.findIndex(s => !whole(s))
         if (bad >= 0) fail(`not whole in the picture at frame ${bad}, ${tell(shown[bad])}`)
+        // A start that says the animal is whole over the drag ring has planned it so, and the camera shows what was planned.
+        if (spot.low === false && plan.foot < meetFloor(aspect) - fine(ground)) fail('called whole with its feet under the ring')
+        if (Math.abs(first.at - plan.at) >= .05 || Math.abs(first.foot - plan.foot) >= .06) fail('the first frame is not the planned one')
         continue
       }
       // Every frame, the first included: nothing has to settle before the picture is the one that was planned.
