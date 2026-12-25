@@ -12,9 +12,10 @@ import { kalraithObsidianZone } from '../../terrain/regionalGeology'
 import { structuralOccupancy } from '../../terrain/sceneryOccupancy'
 import { classifySurface, sampleGrid } from '../../terrain/surface'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
+import { registerWildlifeSource } from '../../wildlifeRegistry'
 import { creatureRoom } from '../events'
 import type { WorldFaunaContext } from '../worldFauna'
-import { createChime } from './chime'
+import { CHIME_STEP, createChime } from './chime'
 import { chimeEncounter, type ChimeCue, type ChimeVisitor } from './chimeEncounter'
 
 interface WordSite {
@@ -50,7 +51,7 @@ export function singerPlace({data, sampler, clear}: PlaceContext, sites: readonl
       const y = sampler.heightAt(x,z)
       let safe = true
       for (let i = -1; i <= 7 && safe; i++) for (const side of [-.6, 0, .6]) {
-        const d = .55*i
+        const d = CHIME_STEP*i
         if (!dry(x+d*c+side*s,z-d*s+side*c,y) || !dry(x+side*c+d*s,z-side*s+d*c,y)) {
           safe = false
           break
@@ -74,71 +75,87 @@ export function chimeCast(sites: Sites, hooks: SingerHooks = {}) {
     id: 'chime',
     matches: (data: Pick<TerrainData,'settings'>) => data.settings.look === 0,
     create(ctx: WorldFaunaContext) {
-      const {game, data, sampler} = ctx
-      const place = singerPlace(ctx,sites(data))
+      const place = singerPlace(ctx,sites(ctx.data))
       if (!place) return { update() {}, dispose() {} }
-      const {x,y,z,yaw,site} = place
-      const c = Math.cos(yaw), s = Math.sin(yaw)
-      const ground = (u: number,v: number) => sampler.heightAt(x+c*u+s*v,z-s*u+c*v)-y
-      const mobile = resolvedQualityProfile() === 'mobile'
-      const singer = createChime(mobile)
-      const { object, bones } = singer
-      object.name = 'Chime by the ash word'
-      object.rotation.y = yaw
-      object.position.set(x,y,z)
-      object.visible = false
-      game.scene.add(object)
-      markStaticCurveTree(object)
-      registerAcrossWater(object,'above')
-      const warm = () => singer.warmMeshes(game.camera)
-      const precompile = { precompileMeshes: warm, precompileQualityMeshes: warm, dispose() {} }
-      game.add(precompile, 'Chime warm-up')
-      const respond = chimeEncounter(bones.f.beat,{x,z,yaw,size:data.size})
-      const visitors: ChimeVisitor[] = []
-      let last = NaN, room = NaN, disposed = false
-      function update(seconds: number) {
-        if (disposed || !Number.isFinite(seconds)) return
-        if (!Number.isFinite(last) || (!game.isPaused && seconds !== last)) {
-          last = seconds
-          room = hooks.now?.() ?? (creatureRoom() ? dayNow() : seconds)
-          visitors.length = 0
-          const vehicles = worldVehicles()
-          for (const v of vehicles.length ? vehicles : worldPeople()) {
-            const dx = wrapDelta(x,v.x,data.size), dz = wrapDelta(z,v.z,data.size)
-            if (Math.abs(y+1.5-v.y) > 5 || dx*dx+dz*dz > 55*55) continue
-            const vx = v.vx ?? 0, vz = v.vz ?? 0
-            visitors.push({id:v.id, x:c*dx-s*dz, z:s*dx+c*dz, vx:c*vx-s*vz, vz:s*vx+c*vz,
-              radius: v.hull ?? v.radius ?? 1.5})
-          }
-        }
-        const motion = respond(room,visitors)
-        const eye = game.camera.position
-        object.position.set(nearestImage(x,eye.x,data.size), y, nearestImage(z,eye.z,data.size))
-        const distance = object.position.distanceToSquared(eye)
-        const range = faunaRange.value
-        const wasVisible = object.visible
-        object.visible = range > 0 && distance < ((mobile ? 70 : 120)*range)**2
-        if (!object.visible) {
-          if (wasVisible) hooks.voice?.(site,undefined)
-          return
-        }
-        const level = distance < ((mobile ? 4 : 6)*range)**2 ? 0
-          : faunaDetail.value >= 1 && distance < ((mobile ? 12 : 20)*range)**2 ? 1 : 2
-        bones.root.visible = true
-        singer.pose('listen',level,room,ground,motion)
-        if (bones.root.visible) hooks.voice?.(site,motion.cue)
-        else if (wasVisible) hooks.voice?.(site,undefined)
-      }
-      function dispose() {
-        if (disposed) return
-        disposed = true
-        hooks.voice?.(site,undefined)
-        game.remove(precompile)
-        unregisterAcrossWater(object)
-        object.removeFromParent()
-        singer.dispose()
-      }
-      return { update, dispose, place, singer }
+      return mountChime(ctx.game,ctx.sampler,ctx.data.size,place,hooks)
     },
   }
+}
+
+/** Place and remove one singer, independently of how the plates were found. */
+export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldFaunaContext['sampler'],'heightAt'>,
+  size: number, place: NonNullable<ReturnType<typeof singerPlace>>, hooks: SingerHooks = {}) {
+  const {x,y,z,yaw,site} = place
+  const c = Math.cos(yaw), s = Math.sin(yaw)
+  const ground = (u: number,v: number) => sampler.heightAt(x+c*u+s*v,z-s*u+c*v)-y
+  const mobile = resolvedQualityProfile() === 'mobile'
+  const singer = createChime(mobile)
+  const { object, bones } = singer
+  object.name = 'Chime by the ash word'
+  object.rotation.y = yaw
+  object.position.set(x,y,z)
+  object.visible = false
+  game.scene.add(object)
+  markStaticCurveTree(object)
+  registerAcrossWater(object,'above')
+  const warm = () => singer.warmMeshes(game.camera)
+  const precompile = { precompileMeshes: warm, precompileQualityMeshes: warm, dispose() {} }
+  game.add(precompile, 'Chime warm-up')
+  const respond = chimeEncounter(bones.f.beat,{x,z,yaw,size})
+  const visitors: ChimeVisitor[] = []
+  // The bones move only when drawn. Bots and a stationary visitor still
+  // need the live position when the camera is looking from elsewhere.
+  let liveX = x, liveZ = z, floor = y
+  const unregister = registerWildlifeSource(visit => {
+    if (faunaRange.value > 0) visit(liveX,floor+1.5,liveZ,1.15,5.4,'fire-chime','Chime',true)
+  })
+  let last = NaN, room = NaN, disposed = false
+  function update(seconds: number) {
+    if (disposed || !Number.isFinite(seconds)) return
+    if (!Number.isFinite(last) || (!game.isPaused && seconds !== last)) {
+      last = seconds
+      room = hooks.now?.() ?? (creatureRoom() ? dayNow() : seconds)
+      visitors.length = 0
+      const vehicles = worldVehicles()
+      for (const v of vehicles.length ? vehicles : worldPeople()) {
+        const dx = wrapDelta(x,v.x,size), dz = wrapDelta(z,v.z,size)
+        if (Math.abs(y+1.5-v.y) > 5 || dx*dx+dz*dz > 55*55) continue
+        const vx = v.vx ?? 0, vz = v.vz ?? 0
+        visitors.push({id:v.id, x:c*dx-s*dz, z:s*dx+c*dz, vx:c*vx-s*vz, vz:s*vx+c*vz,
+          radius: v.hull ?? v.radius ?? 1.5})
+      }
+    }
+    const motion = respond(room,visitors)
+    const eye = game.camera.position
+    object.position.set(nearestImage(x,eye.x,size), y, nearestImage(z,eye.z,size))
+    const travel = 2*CHIME_STEP*motion.strides
+    liveX = x + (motion.sideways ? s : c)*travel
+    liveZ = z + (motion.sideways ? c : -s)*travel
+    floor = travel ? sampler.heightAt(liveX,liveZ) : y
+    const distance = wrapDelta(liveX,eye.x,size)**2 + wrapDelta(liveZ,eye.z,size)**2 + (floor-eye.y)**2
+    const range = faunaRange.value
+    const wasVisible = object.visible
+    object.visible = range > 0 && distance < ((mobile ? 70 : 120)*range)**2
+    if (!object.visible) {
+      if (wasVisible) hooks.voice?.(site,undefined)
+      return
+    }
+    const level = distance < ((mobile ? 4 : 6)*range)**2 ? 0
+      : faunaDetail.value >= 1 && distance < ((mobile ? 12 : 20)*range)**2 ? 1 : 2
+    bones.root.visible = true
+    singer.pose('listen',level,room,ground,motion)
+    if (bones.root.visible) hooks.voice?.(site,motion.cue)
+    else if (wasVisible) hooks.voice?.(site,undefined)
+  }
+  function dispose() {
+    if (disposed) return
+    disposed = true
+    hooks.voice?.(site,undefined)
+    unregister()
+    game.remove(precompile)
+    unregisterAcrossWater(object)
+    object.removeFromParent()
+    singer.dispose()
+  }
+  return { update, dispose, place, singer }
 }

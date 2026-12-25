@@ -10,6 +10,7 @@ import { chimeBody } from './chimeBody'
 import { chimeSurface } from './chimeSurface'
 
 const V = THREE.Vector3
+export const CHIME_STEP = .55
 export type ChimePose = 'listen' | 'sing' | 'blow' | 'walk'
 
 // One skeleton through growth. The throat lengthens before the full
@@ -126,7 +127,7 @@ function footprint(x: number, z: number, ground: Ground, turn: THREE.Quaternion,
 
 function plant(b: ChimeBones, cycle: number, ground: Ground, sideways = false, offset = .02) {
   const { root, hip, heel, thigh, shin, f } = b
-  const step = .55, travel = cycle * 2 * step
+  const step = CHIME_STEP, travel = cycle * 2 * step
   const forward = sideways ? 0 : travel, acrossRow = sideways ? travel : 0
   // Keep the solve in body units, sampling the same ground as the other ages.
   const sampleGround: Ground = f.scale === 1 ? ground : (x,z) => ground(x*f.scale,z*f.scale)/f.scale

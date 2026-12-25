@@ -1,8 +1,12 @@
-import { Matrix4, Quaternion, SkinnedMesh, Vector3 } from 'three/webgpu'
+import { Matrix4, PerspectiveCamera, Quaternion, Scene, SkinnedMesh, Vector3 } from 'three/webgpu'
 import { describe, expect, it } from 'vitest'
 import { CREATURE_PLANS, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
 import { resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
 import { chimeEncounter, type ChimeVisitor } from '../../src/world/creatures/obsidianFauna/chimeEncounter'
+import type { Game } from '../../src/core/Game'
+import { mountChime } from '../../src/world/creatures/obsidianFauna/chimeSite'
+import { setWorldVehicles } from '../../src/world/people'
+import { forEachWildlife, wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
 import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 import { createChime, type ChimeBones } from '../../src/world/creatures/obsidianFauna/chime'
 
@@ -268,4 +272,35 @@ describe('Chime visitor', () => {
       expect(c.bones.root.position.distanceTo(home)).toBeLessThan(.001)
     } finally { c.dispose() }
   })
+})
+
+it('keeps the singer on the wildlife list as it steps aside and removes it on leaving Fire', () => {
+  const before = wildlifeSourceCount()
+  const scene = new Scene(), camera = new PerspectiveCamera()
+  const game = { scene, camera, add() {}, remove() {} } as unknown as Game
+  const site = { x: 3, y: 0, z: 2, yaw: 0, site: 0 }
+  const actor = mountChime(game, {heightAt: () => 0}, 2048, site)
+  const positions: number[] = []
+  setWorldVehicles(() => [{id: 8, x: site.x, y: 1, z: site.z+10, vx: 0, vz: -2}])
+  try {
+    expect(wildlifeSourceCount()).toBe(before+1)
+    for (const t of [0,3]) {
+      actor.update(t)
+      forEachWildlife((x,_y,z,r,_buffer,id) => {
+        if (id !== 'fire-chime') return
+        expect(r).toBeGreaterThan(0)
+        expect(z).toBeCloseTo(site.z)
+        positions.push(x)
+      })
+      // Move the camera out of range after the first sighting.
+      camera.position.set(400,0,400)
+    }
+    expect(positions).toHaveLength(2)
+    expect(positions[0]).toBeCloseTo(site.x)
+    expect(positions[1]).toBeGreaterThan(positions[0])
+  } finally {
+    setWorldVehicles(() => [])
+    actor.dispose()
+  }
+  expect(wildlifeSourceCount()).toBe(before)
 })
