@@ -10,6 +10,7 @@
  * and cobbles thin first when the quality preset's shore-boulder share lowers.
  */
 import { wrapCoord, wrapDelta } from '../../../shared/wrap'
+import { shapedGround } from '../architecture/baseFootprint'
 import { nearCavern } from './caves/cavernLayout'
 import { forestOccupancy } from './forest'
 import type { TerrainData } from './generate'
@@ -154,7 +155,7 @@ export function plantAlpineShoreBoulders(data: TerrainData, sampler: HeightSampl
       if (Math.hypot(wrapDelta(x, cave.x, size), wrapDelta(z, cave.z, size)) < cave.clearRadius + radius + 2) return false
     }
     for (const base of data.spaceBases ?? []) {
-      if (Math.hypot(wrapDelta(x, base.x, size), wrapDelta(z, base.z, size)) < Math.max(base.footprintRadius, base.gradeRadius ?? 0) + radius + 4) return false
+      if (shapedGround(base).some(d => Math.hypot(wrapDelta(x, d.x, size), wrapDelta(z, d.z, size)) < d.r + radius + 4)) return false
     }
     return !nearCavern(data, x, z, radius + 12)
   }
@@ -592,7 +593,7 @@ export function plantMultiLakeShoreBoulders(
         if (Math.hypot(wrapDelta(x, cave.x, size), wrapDelta(z, cave.z, size)) < cave.clearRadius + radius + 2) return false
       }
       for (const base of data.spaceBases ?? []) {
-        if (Math.hypot(wrapDelta(x, base.x, size), wrapDelta(z, base.z, size)) < Math.max(base.footprintRadius, base.gradeRadius ?? 0) + radius + 4) return false
+        if (shapedGround(base).some(d => Math.hypot(wrapDelta(x, d.x, size), wrapDelta(z, d.z, size)) < d.r + radius + 4)) return false
       }
       return !nearCavern(data, x, z, radius + 12)
     }

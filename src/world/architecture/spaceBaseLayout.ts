@@ -45,6 +45,8 @@ export interface SpaceBasePlacement {
     readonly heading: number
     /** Level places clear of the base for everyone who arrives, the approach itself first. */
     readonly spots: readonly { readonly x: number; readonly z: number }[]
+    /** The ground levelled for a landing that stands apart from the base, with its bank (#1251). It faces its heading for the sea there. */
+    readonly terrace?: { readonly x: number; readonly z: number; readonly r: number }
     /** Whether wheels can drive from it to the old pad and the mountain. Where not, everyone arrives at the pad. */
     readonly joined: boolean
   }
@@ -245,7 +247,7 @@ export function createSpaceBasesPass(expand?: ExpandSpaceBase): TerrainPass {
         Math.hypot(wrapDelta(x, p.x, size), wrapDelta(z, p.z, size)) > SPAWN_BLEND_RADIUS)
       const site = fitFeaturedSite(data, design, dry ? -Infinity : 0, seed, available, working)
       if (!site) return
-      const { x, y, z, yaw, plan, grade, spots, joined } = site
+      const { x, y, z, yaw, plan, grade, spots, joined, terrace } = site
       const landing = grade.landing
       if (!landing || !spots) return
       const dx = landing.x - x, dz = landing.z - z
@@ -258,7 +260,7 @@ export function createSpaceBasesPass(expand?: ExpandSpaceBase): TerrainPass {
         footprintRadius: plan.footprintRadius, plinthRadius: grade.plinthRadius, gradeRadius: grade.radius,
         featured: {
           biome, design, x: landing.x, z: landing.z,
-          heading: Math.atan2(landing.dx, landing.dz), spots, joined,
+          heading: Math.atan2(landing.dx, landing.dz), spots, joined, ...terrace && { terrace },
         },
       })
       return
