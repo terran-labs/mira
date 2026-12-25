@@ -21,7 +21,7 @@ import { archHour, archSun } from '../../src/world/arch/archClock'
 import { archWorldSettings } from '../../src/world/arch/archGround'
 import { buildArchShape } from '../../src/world/arch/archShapes'
 import { seatOnStone } from '../../src/world/arch/archStanding'
-import { ARCH_COOLDOWN_MS, ARCH_HOLD_LIMIT_MS, ARCH_ROOM_WAIT_MS, ArchTransit, type ArchTransitHooks, type TransitVehicle } from '../../src/world/arch/archTransit'
+import { ARCH_COOLDOWN_MS, ARCH_HOLD_LIMIT_MS, ARCH_ROOM_WAIT_MS, ArchTransit, type ArchTransitHooks, type TransitVehicle, withoutVeil } from '../../src/world/arch/archTransit'
 import { ARCH_DECK_FRONT, archFacePose, type ArchLook, ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, ARCH_RING_CENTRE, ARCH_RING_RADIUS, ARCH_SILL_HALF_WIDTH, type ArchDestination, archRingGap, type PortalPose } from '../../src/world/arch/contract'
 import { DrawnOver } from '../../src/world/arch/drawnOver'
 import { ARCH_SHEET_ORDER, ARCH_SHEET_WIPE_ORDER } from '../../src/world/arch/FarView'
@@ -501,6 +501,30 @@ describe('the sequence', () => {
     step()
     expect(transit.arriving).toBe(false)
     expect(transit.lastHold?.how).toBe('arch')
+  })
+
+  it('takes a setting of the far room that needs other shaders inside the hold, with no veil over the picture, and waits for them', () => {
+    const veiled: string[] = [], taken: string[] = []
+    const quality = { preparePostChange: (label: string, _apply: () => void): void => { veiled.push(label) } }
+    const set = (label: string) => quality.preparePostChange(label, () => { taken.push(label) })
+    const hold = new HoldPipelines({ device: {}, createRenderPipeline() {} }, {}, () => false)
+    const { state, transit, step } = rig({ begin: () => { set('the near room\'s, back at rest'); return true }, drawn: () => hold.built })
+    withoutVeil(quality, () => transit.changingWorlds, () => hold.again())
+    const frame = () => { hold.beforeDraw(state.groundReady); step() }
+    set('in play')
+    step()
+    state.swapped = true; transit.onGround(); state.groundReady = true
+    for (let i = 0; i < 5; i++) frame()
+    expect([hold.built, transit.arriving]).toEqual([true, true])
+    // The room answers as the last of its world is drawn. What it changes has not been drawn yet.
+    set('the far room\'s'); state.roomReady = true
+    step()
+    expect(transit.arriving).toBe(true)
+    for (let i = 0; i < 5; i++) frame()
+    expect(transit.arriving).toBe(false)
+    expect(taken).toEqual(['the near room\'s, back at rest', 'the far room\'s'])
+    set('in play again')
+    expect(veiled).toEqual(['in play', 'in play again'])
   })
 
   it('seats at the pad, released, when the far world has no arch', () => {

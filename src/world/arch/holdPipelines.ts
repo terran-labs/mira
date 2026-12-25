@@ -102,6 +102,12 @@ export class HoldPipelines {
     this.quiet = ground && quiet ? this.quiet + 1 : 0
   }
 
+  /** Something was changed that only the draws to come will ask for: those made so far prove nothing. */
+  again(): void {
+    this.drewGround = false
+    this.quiet = 0
+  }
+
   /** True once the finished far ground can be drawn with nothing left to build. */
   get built(): boolean { return this.waiting === 0 && this.quiet >= QUIET_DRAWS }
 }

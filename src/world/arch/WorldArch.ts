@@ -358,6 +358,9 @@ export class WorldArch implements System {
   /** False while the held vehicle's new world still has graphics pipelines to build. */
   get farDrawn(): boolean { return this.hold?.built ?? true }
 
+  /** A setting was changed behind the picture. The world is drawn only once what that needs is built too. */
+  drawAgain(): void { this.hold?.again() }
+
   prepareWorldDraw(): void {
     // The rebuild starts after the crossing's own frame, whose draw is the dearest. The terrain is not ready
     // from the moment it is asked for one, but only `awaitingGround` says that the ground is still the near world's.
