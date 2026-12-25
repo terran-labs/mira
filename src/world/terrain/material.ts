@@ -22,7 +22,7 @@ import { shadeAt } from './seamShift'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { applyCurve } from '../curve'
 import { MIRE_MUD_DROWNED, mireGroundZones } from './mireZones'
-import { MIRE_LITTER, MIRE_SCUM, MIRE_SURFACE, mireSurfaceNode } from './mireSurface'
+import { MIRE_LITTER, MIRE_SURFACE, mireSurfaceNode } from './mireSurface'
 import { LOOK_MIRE, MIRE_WETLAND, paletteFor } from './palettes'
 import { LOOK_GLACIAL, type GlacialFieldPhases } from './glacialFields'
 import { glacialSurface } from './glacialMaterial'
@@ -1082,7 +1082,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const mirePal: Record<'crust' | 'mud' | 'turf', GroundNode> = { crust: U(MIRE_WETLAND.crust), mud: U(MIRE_WETLAND.mud), turf: U(MIRE_WETLAND.turf) }
   /** terrain.mireSurface: how much of the mud's close detail is drawn. */
   const uMireSurface = uniform(terrainMireSurface.value)
-  const mireLitter = U(MIRE_LITTER), mireScum = U(MIRE_SCUM)
+  const mireLitter = U(MIRE_LITTER)
   const snowLine = uniform(1e6)
   // Elevation zones (#762, elevationZones.ts): the live snow and ice settings, shares of the summit height.
   // The highest ground: zones are shares of it (setZoneTop; until set, the summit).
@@ -2195,7 +2195,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const close = float(grain.x).toVar()
     return mireSurfaceNode({
       on: mireOn, amount: uMireSurface, at: pN, zones: mireZones, above: aboveSea, slope: terrainSlope,
-      cliff: terrainCliff, foot: worldFoot, dist: camDist, fine, mid: terrainMid, close,
+      cliff: terrainCliff, foot: worldFoot, dist: camDist, fine, mid: terrainMid, close, day: sunDaylight,
     })
   })().toVar()
   // A stretched grain in the ground plane. Use the same transform for its
@@ -2990,16 +2990,15 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         })
       }
       if (withWetShore) {
-        // The Mire's mud (#919): paler plate rims, dark cracks and pits, dead stems and the
-        // water's scum line, laid before the wet darkening so wet mud darkens them with it.
+        // The Mire's mud (#919): paler plate rims, dark cracks and pits, and dead stems, laid
+        // before the wet darkening so wet mud darkens them with it.
         If(mireOn.greaterThan(0.5), () => {
           const natural = float(1).sub(max(paved, max(padMask, padShoulder))).clamp(0, 1).toVar()
           const surf = vec4(curMireSurf).toVar()
           // The mud's grain is the ground's own close grain (to 23 a metre), which the pixel has already. None shows through a film.
           const grain: GroundNode = float(curCloseGrain.y).mul(MIRE_SURFACE.grain).mul(mireZones.x.add(mireZones.y)).mul(float(1).sub(surf.z))
-          const laid = out.mul(surf.y.add(grain).mul(natural).add(1).max(0.08)).toVar()
-          laid.assign(mix(laid, mireLitter, surf.w.max(0).mul(natural)))
-          laid.assign(mix(laid, mireScum, surf.w.negate().max(0).mul(natural).mul(0.8)))
+          const laid = out.mul(surf.y.add(grain).mul(natural).add(1).max(sunDaylight.mul(0.12).add(0.08))).toVar()
+          laid.assign(mix(laid, mireLitter, surf.w.mul(natural)))
           out.assign(laid.mul(float(1).sub(surf.z.mul(natural).mul(0.05))))
         })
         // Sierra's natural bank already darkens toward the water. Keep the
@@ -3155,7 +3154,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const out = vec3(0).toVar()
     // Read before the branch: the lighting reads the same value.
     const open = float(caveAccessAt(positionWorld)).toVar()
-    const film = float(vec4(curMireSurf).z).mul(float(1).sub(curRoadPad.paved)).toVar()
+    // None under the water: its own surface shows the sky there.
+    const film = float(vec4(curMireSurf).z).mul(float(1).sub(curRoadPad.paved)).mul(smoothstep(-0.01, 0.03, aboveSea)).toVar()
     If(mireOn.greaterThan(0.5).and(film.greaterThan(0.002)), () => {
       const level: GroundNode = vec3(surfaceNormal).dot(cameraPosition.sub(p).normalize())
       const cosine: GroundNode = max(vec3(shadedNormal).dot(positionViewDirection), level).clamp(0, 1)
@@ -3290,7 +3290,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       If(mireOn.greaterThan(0.5), () => {
         const surf = vec4(curMireSurf).toVar()
         const natural = float(1).sub(paved)
-        out.assign(mix(mix(out, float(0.9), surf.w.max(0).mul(natural)), float(MIRE_SURFACE.filmRoughness), surf.z.mul(natural)))
+        out.assign(mix(mix(out, float(0.9), surf.w.mul(natural)), float(MIRE_SURFACE.filmRoughness), surf.z.mul(natural)))
       })
       return out
     })()

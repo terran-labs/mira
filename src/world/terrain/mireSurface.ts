@@ -3,14 +3,13 @@
  * mireZones.ts. Generated per pixel, no texture read.
  *
  * From the water up the bank:
- *  - a broken line of pale scum where the water stands;
  *  - soft wet mud, pitted, rippled on its high spots, with a film of water lying in its hollows
  *    that catches the sky (never on a slope);
  *  - a drift line of dead reed stems left at high water, and stray stems above it;
  *  - dry crust, cracked into plates whose edges curl up: a net of wandering main cracks round
  *    groups of plates, hairlines and small cracks inside them, each dying away to a point.
  *
- * Two ranges. The film, the lines and the drift line's tone are broad and are drawn at any
+ * Two ranges. The film and the drift line's tone are broad and are drawn at any
  * distance. Plates, pits, ripples and single stems are drawn near the camera only, each faded out
  * before it is finer than a pixel, so nothing shimmers. Nothing here repeats: every pattern is
  * placed by noise the ground already has.
@@ -56,7 +55,7 @@ export const MIRE_SURFACE = {
   /** Ripples to the metre on wet mud. */
   ripple: 9,
   /** Relief, in the ground's height units (material.ts multiplies by terrain.relief). */
-  crackDepth: 0.06, curl: 0.034, pitDepth: 0.028, rippleHeight: 0.008, stemHeight: 0.02,
+  crackDepth: 0.085, curl: 0.034, pitDepth: 0.035, rippleHeight: 0.008, stemHeight: 0.02,
   /** How much relief the mud's own lie has: the ground's 0.7 a metre noise carries a tenth of its value as height, and the lie half its value, so a fifth. A film of water lies at the same level. */
   lie: 0.2,
   /** How much of the lie comes from the ground's close relief: its true share. More gives a pool so many bays that a shore of them reads as a map. */
@@ -73,8 +72,8 @@ export const MIRE_SURFACE = {
   filmSky: 0.8,
 } as const
 
-/** Dead reed stems and leaf litter, and the scum the water leaves. Linear albedo, low in colour so neither glows in a headlight. */
-export const MIRE_LITTER = 0xaaa07c, MIRE_SCUM = 0x8c8c6e
+/** Dead reed stems and leaf litter: low in colour, so they do not glow in a headlight. */
+export const MIRE_LITTER = 0xaaa07c
 
 /**
  * How the two searches below are written into the shader: as loops whose length is a uniform, or
@@ -234,12 +233,14 @@ export type MireSurfaceInputs = {
   mid: GroundNode
   /** The ground's close relief at this pixel, in its own height units (material.ts, the close grain: noise to 23 a metre the pixel has already). */
   close: GroundNode
+  /** 1 while the sun is up, 0 once it has set. */
+  day: GroundNode
 }
 
 /**
  * vec4(height, tone, film, litter): relief to add to the ground's height before its normal is
  * taken; a share to lighten (+) or darken (-) the ground's colour by; how much of a water film
- * lies here, 0 to 1; and how much of the ground is covered by dead stems (above 0) or scum (below 0).
+ * lies here, 0 to 1; and how much of the ground is covered by dead stems, 0 to 1.
  */
 export function mireSurfaceNode(o: MireSurfaceInputs): GroundNode {
   const S = MIRE_SURFACE
@@ -271,27 +272,22 @@ export function mireSurfaceNode(o: MireSurfaceInputs): GroundNode {
         // same share of an even sheen.
         const level: GroundNode = mix(0.06, -0.46, smoothstep(0, 1.2, h).sqrt()).toVar()
         const depth: GroundNode = level.sub(micro).toVar()
-        const pool = smoothstep(-0.02, 0.06, depth)
+        // It thins out to damp mud at its margin: an edge cut clean read as a shape
+        // laid on the ground.
+        const pool = smoothstep(-0.06, 0.16, depth)
         const even = smoothstep(-0.34, 0.34, level).mul(0.8)
         const pools = float(1).sub(smoothstep(0.3, 0.9, foot.mul(1.1)))
         const film = mix(even, pool, pools).mul(flat).mul(bare).toVar()
-
-        // The scum the water leaves: close up a thin, broken line along the water's own edge and
-        // nowhere else (drawn round every pool, it read as the coastlines on a map). It is a hand
-        // wide on the ground however gently the bank lies, so its width in height comes from the
-        // slope. Far off, where it is finer than a pixel, it is a faint band.
-        const lineWide: GroundNode = max(float(o.slope), 0).mul(2).sqrt().mul(0.09).clamp(0.005, 0.035).toVar()
-        const lineSeen = float(1).sub(smoothstep(0.02, 0.07, foot))
-        const hw: GroundNode = h.add(micro.mul(0.05)).toVar()
-        const line = smoothstep(lineWide.negate(), 0, hw).mul(float(1).sub(smoothstep(0, lineWide, hw)))
-        const band = smoothstep(-0.04, 0.004, h).mul(float(1).sub(smoothstep(0.028, 0.075, h))).mul(0.25)
-        const scum = mix(band, line, lineSeen).mul(smoothstep(-0.1, 0.4, mid.mul(0.6).add(fine.mul(0.4)).add(lobes))).toVar()
 
         // The drift line: stems lie thick in a band at high water and thin out above it.
         const hd = h.add(mid.mul(0.16)).add(fine.mul(0.05)).toVar()
         const driftBand = smoothstep(S.drift[0] - 0.09, S.drift[0], hd).mul(float(1).sub(smoothstep(S.drift[1], S.drift[1] + 0.16, hd))).toVar()
         const strewn = max(driftBand,smoothstep(S.drift[1], S.drift[1] + 0.5, hd).mul(0.22).mul(float(1).sub(smoothstep(2.2, 3.2, hd)))).toVar()
 
+        // In headlights the light comes from behind the eye: a groove's near wall is black and its
+        // far wall bright, which the eye takes for a cord lit from above. So after dark the cracks and
+        // pits keep a fifth of their relief and are told by their darkness.
+        const carved: GroundNode = float(o.day).mul(0.8).add(0.2).toVar()
         const height = float(0).toVar()
         // Damp crust is darker than dry, and mud darkens slowly toward a pool: its edge is told by
         // what the water mirrors, not by an outline.
@@ -345,12 +341,10 @@ export function mireSurfaceNode(o: MireSurfaceInputs): GroundNode {
           // A crack finer than a pixel is drawn a pixel wide and that much fainter.
           // A groove carries relief only where it is a few pixels wide: a finer one is a dark line.
           const grooved = smoothstep(0.6, 2.2, wide.div(max(cellPixel, 1e-5))).toVar()
-          const crack = float(1).sub(smoothstep(wide.mul(0.6), wide.add(cellPixel.mul(1.4)), seam))
+          const crack = float(1).sub(smoothstep(wide.mul(0.35), wide.add(cellPixel.mul(1.4)), seam))
             .mul(cracked).mul(smoothstep(0, 0.2, open).mul(0.55).add(0.45)).mul(wide.div(wide.add(cellPixel))).mul(smallSeen).toVar()
-          // A crack is dark inside whichever way the light comes: its own lip shades it. So only the
-          // top of its wall is light enough to catch a low lamp, as a thin bright edge. (Lit down to
-          // the bottom, the far half of every crack shone in headlights and read as a cord.)
-          const core = float(1).sub(smoothstep(wide.mul(0.55), wide.mul(0.95), seam)).mul(open).mul(cracked).mul(grooved).toVar()
+          // The bottom of a wide crack is in the dark.
+          const core = float(1).sub(smoothstep(0, wide.mul(0.6), seam)).mul(open).mul(cracked).mul(grooved).toVar()
           // A plate dishes: it lifts from its middle to its edge at an open crack, with a low rim at the lip.
           const curl = float(1).sub(smoothstep(0.03, 0.42, seam)).mul(cracked).mul(float(1).sub(crack)).mul(open.mul(0.75).add(0.25)).mul(curls).toVar()
           const rim = smoothstep(wide, wide.add(0.025), seam).mul(float(1).sub(smoothstep(wide.add(0.025), wide.add(0.14), seam))).mul(open).mul(open).mul(cracked).mul(curls).toVar()
@@ -364,8 +358,8 @@ export function mireSurfaceNode(o: MireSurfaceInputs): GroundNode {
           const pitAt: GroundNode = nearest.add(drawn.mul(drawn)).toVar()
           const pit = float(1).sub(smoothstep(reach2.mul(0.45), reach2, pitAt)).mul(holed).toVar()
           const lip = smoothstep(reach2, reach2.mul(1.3), pitAt).mul(float(1).sub(smoothstep(reach2.mul(1.3), reach2.mul(2.6), pitAt))).mul(holed)
-          height.addAssign(curl.mul(grooved.mul(0.6).add(0.4)).add(rim.mul(grooved).mul(0.3)).mul(S.curl).sub(crack.mul(open.mul(open).mul(1.3).add(0.3)).mul(reliefSeen).mul(grooved).mul(S.crackDepth)).sub(pit.mul(S.pitDepth)).add(lip.mul(S.pitDepth * 0.15)).mul(plates))
-          marks.addAssign(curl.mul(0.2).add(rim.mul(0.1)).sub(crack.mul(0.62)).sub(core.mul(0.36)).sub(pit.mul(0.3)).add(own.sub(0.5).mul(0.22).mul(cracked)).mul(plates))
+          height.addAssign(curl.mul(grooved.mul(0.6).add(0.4)).add(rim.mul(grooved).mul(0.3)).mul(S.curl).sub(crack.mul(open.mul(open).mul(1.3).add(0.3)).mul(reliefSeen).mul(grooved).mul(S.crackDepth)).sub(pit.mul(S.pitDepth)).add(lip.mul(S.pitDepth * 0.15)).mul(plates).mul(carved))
+          marks.addAssign(curl.mul(0.2).add(rim.mul(0.1)).sub(crack.mul(float(0.86).sub(float(o.day).mul(0.24)))).sub(core.mul(0.3)).sub(pit.mul(0.3)).add(own.sub(0.5).mul(0.22).mul(cracked)).mul(plates))
 
           // Ripples on the high spots of the wet mud, clear of the pools: two trains of them a few
           // degrees apart, so they fork and die out, and both meander.
@@ -393,7 +387,7 @@ export function mireSurfaceNode(o: MireSurfaceInputs): GroundNode {
           raised,
           tone.add(marks.mul(lying)).mul(bare),
           film,
-          litter.mul(lying).mul(float(1).sub(scum)).sub(scum).mul(bare),
+          litter.mul(lying).mul(bare),
         ))
       })
     })
