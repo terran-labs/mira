@@ -252,7 +252,6 @@ it('fully encompasses every shielded land and freshwater species including buck 
       let totalVerts = 0
       const pt = new THREE.Vector3()
       const invEllipsoid = new THREE.Matrix4()
-      const boneToEllipsoid = new THREE.Matrix4()
       const ellipsoidMat = new THREE.Matrix4()
       const qYaw = new THREE.Quaternion()
       const posCenter = new THREE.Vector3()
@@ -278,22 +277,32 @@ it('fully encompasses every shielded land and freshwater species including buck 
         ellipsoidMat.compose(posCenter, qYaw, scaleUnit)
         invEllipsoid.copy(ellipsoidMat).invert()
 
-        const invRx = 1 / bounds!.rx, invRy = 1 / bounds!.ry, invRz = 1 / bounds!.rz
-        for (const mesh of nearMeshes) {
-          if (!mesh.visible) continue
-          const posAttr = mesh.geometry.attributes.position as THREE.BufferAttribute
-          const skinAttr = mesh.geometry.attributes.skinIndex as THREE.BufferAttribute
-          const bones = mesh.skeleton.bones
-          for (let i = 0; i < posAttr.count; i++) {
-            const b = bones[skinAttr.getX(i)]
-            if (!b || b.scale.x === 0) continue
-            boneToEllipsoid.multiplyMatrices(invEllipsoid, b.matrixWorld)
-            pt.set(posAttr.getX(i), posAttr.getY(i), posAttr.getZ(i)).applyMatrix4(boneToEllipsoid)
-            const nx = pt.x * invRx, ny = pt.y * invRy, nz = pt.z * invRz
-            const dSq = nx * nx + ny * ny + nz * nz
-            if (dSq > maxNormSq) maxNormSq = dSq
-            totalVerts++
+        const visible = nearMeshes.filter(mesh => mesh.visible)
+        const furthest = (ry: number) => {
+          let count = 0
+          let peak = 0
+          for (const mesh of visible) {
+            const { position, skinIndex, skinWeight } = mesh.geometry.attributes
+            for (let i = 0; i < position.count; i++) {
+              // A hidden rigid part is shrunk to zero. A bending one uses the bind
+              // inverses and all four weights, just as it does on screen.
+              if (skinWeight.getX(i) === 1 && mesh.skeleton.bones[skinIndex.getX(i)].scale.x === 0) continue
+              mesh.getVertexPosition(i, pt).applyMatrix4(mesh.matrixWorld).applyMatrix4(invEllipsoid)
+              const q = (pt.x / bounds!.rx) ** 2 + (pt.y / ry) ** 2 + (pt.z / bounds!.rz) ** 2
+              peak = Math.max(peak, q)
+              count++
+            }
           }
+          return { peak, count }
+        }
+        const measured = furthest(bounds!.ry)
+        maxNormSq = Math.max(maxNormSq, measured.peak)
+        totalVerts += measured.count
+        if (name === 'River otter' && visible.length) {
+          // A shield 10% shorter than the otter itself must fail the same probe.
+          const box = new THREE.Box3()
+          for (const mesh of visible) box.expandByObject(mesh, true)
+          expect(furthest(.9 * (box.max.y - box.min.y) / 2).peak).toBeGreaterThan(1)
         }
       }
       expect(totalVerts, `${name} must evaluate visible near vertices`).toBeGreaterThan(80)
