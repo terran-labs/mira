@@ -469,7 +469,7 @@ export class Shell implements System {
   setLobbyAddress(address: LobbyAddress): void {
     this.lobbyAddress = address
     if (!this.menuVisible) address.showPlay(this.room)
-    else if (!this.creationOpen || !address.playURL().searchParams.has('forge')) address.showLobby()
+    else if (!this.creationOpen || !address.playURL().searchParams.has('forge')) address.arriveInLobby()
     this.updateInvite()
   }
   private readonly previousSuspended: boolean
