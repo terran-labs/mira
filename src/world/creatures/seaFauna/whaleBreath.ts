@@ -1,13 +1,14 @@
 /** Warm breath over cold brine (#1089, #1019): one cloud for a great whale and a narwhal, sized by its height.
  * It leaves the blowhole as a narrow jet, opens to a small cloud, leans on the wind and is gone in two to three
- * seconds. Its light is the sky's own: the body takes the mean of the sky above and the darker sea below it, and
- * the side toward the sun takes the sun. So it stands grey with a bright edge on a white sky, and pale on dark
- * water, with nothing switched.
+ * seconds. It is white droplets, so its light is that of snow: the body sends on the light of the sky all round it,
+ * most of the blue lost among them, warmed by the glow round a low sun, and the side toward the sun takes the sun.
+ * So it stands white before the water and pearl grey with a bright edge before a white sky, with nothing switched.
+ * It must never look like smoke.
  * Each parcel has a birth time in the exhale, so a pause, a camera cut
  * or two clients with different frame rates see the same cloud. */
 import * as THREE from 'three/webgpu'
 import { smoothstep, uv } from 'three/tsl'
-import { horizonColors, sunlightColor, type HorizonColors, type Vec3 } from '../../sky/skyMath'
+import { horizonColors, luminance, sunlightColor, type HorizonColors, type Vec3 } from '../../sky/skyMath'
 import { currentSkyParams, sunIntensity } from '../../sky/skyParams'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import { windDrift } from '../../weather/wind'
@@ -17,8 +18,9 @@ import { randomStream, scenery, smooth } from '../worldFauna/sculpt'
 export const breathLife = (height: number) => 2 + .08 * height
 /** The share of that life in which the blowhole blows. */
 export const BREATH_BURST = .28
-/** Of the light round the droplets, how much they send on; and how bright the sea below is beside the sky. */
-const ALBEDO = .92, SEA_LIGHT = .12
+/** Of the sun's light, how much the droplets send on; of the horizon beside the sun, and of the narrow glow round the
+ * sun; how much of the sky's blue is lost among them; and what the shaded middle of the cloud keeps of it all. */
+const ALBEDO = .92, AROUND = 1.2, GLOW = .15, WHITE = .7, CORE = .9
 
 export class WhaleBreath {
   readonly mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicNodeMaterial>
@@ -29,13 +31,14 @@ export class WhaleBreath {
   private readonly across = new THREE.Vector3()
   private readonly wind = new THREE.Vector3()
   private readonly sky: HorizonColors = { toward: [0, 0, 0], away: [0, 0, 0], side: [0, 0, 0], mean: [0, 0, 0], zenith: [0, 0, 0] }
+  private readonly body: Vec3 = [0, 0, 0]
   private readonly direct: Vec3 = [0, 0, 0]
   private count = 0
 
   constructor(group: THREE.Group, mobile: boolean, seed: number) {
     const random = randomStream(seed), n = mobile ? 32 : 48
     this.parcels = Array.from({ length: n }, (_, i) => ({
-      side: i % 2 ? 1 : -1, born: (i + random()) / n, reach: .08 + .92 * ((i * .618034 + .3 * random()) % 1) ** .75,
+      side: i % 2 ? 1 : -1, born: (i + random()) / n, reach: .04 + .96 * ((i * .618034 + .3 * random()) % 1),
       angle: random() * 2 * Math.PI, spread: Math.sqrt(random()), size: .8 + .4 * random(),
     }))
     const g = new THREE.BufferGeometry()
@@ -84,27 +87,29 @@ export class WhaleBreath {
     const side = this.across.set(0, 0, 1).applyQuaternion(turn).setY(0).normalize()
     // Near the water the wind is a share of the wind aloft.
     const wind = windDrift(vent.x, vent.y, vent.z, this.wind).multiplyScalar(height / (height + 6))
-    const air = currentSkyParams(), { mean, zenith } = horizonColors(sun, air, this.sky)
+    const air = currentSkyParams(), { side: beside, mean } = horizonColors(sun, air, this.sky), grey = WHITE * luminance(beside)
+    const body = this.body
+    for (let i = 0; i < 3; i++) body[i] = AROUND * (grey + (1 - WHITE) * beside[i]) + GLOW * mean[i]
     const direct = sunlightColor(sun, air, this.direct)
     const range = Math.max(.01, vent.distanceTo(eye))
     const toward = ((vent.x - eye.x) * sun[0] + (vent.y - eye.y) * sun[1] + (vent.z - eye.z) * sun[2]) / range
     // Droplets send most of the light on ahead: the edge burns when the sun is behind the cloud.
-    const behind = Math.max(0, toward), glow = sunIntensity.value / Math.PI * ALBEDO * (.62 + .9 * behind ** 4)
+    const behind = Math.max(0, toward), glow = sunIntensity.value / Math.PI * ALBEDO * (1 + .5 * behind ** 4)
     const density = strength * (.06 + .94 * smooth(sun[1], -.16, .05)) * .26 * 48 / this.parcels.length
     for (const p of this.parcels) {
       const t = seconds - p.born * burst
       if (t <= 0 || t >= stay) continue
       const age = t / stay, up = p.reach * (1 - Math.exp(-t / (.13 * life)))
       // Narrow at the hole, a small cloud above; the lowest of it goes first.
-      const open = height * (.012 + .13 * up ** 1.4 + .06 * age), spread = open * p.spread
-      const r = height * (.03 + .16 * up + .1 * age) * p.size, tall = r * (1 + 1.3 * Math.exp(-t / (.1 * life)))
+      const open = height * (.03 + .115 * up ** 1.4 + .06 * age), spread = open * p.spread
+      const r = height * (.045 + .145 * up + .1 * age) * p.size, tall = r * (1 + 1.3 * Math.exp(-t / (.1 * life)))
       const lift = height * (.82 * up - .05 * age * age)
       const offset = vents === 1 ? 0 : p.side * height * (.022 + .22 * up)
       const blown = t - .3 * life * (1 - Math.exp(-t / (.3 * life))), late = (p.born - .5) * burst
       const px = Math.cos(p.angle) * spread, pz = Math.sin(p.angle) * spread
       const x = vent.x + side.x * offset + px + wind.x * blown + (glide ? glide.x * late : 0)
       const z = vent.z + side.z * offset + pz + wind.z * blown + (glide ? glide.z * late : 0)
-      const opacity = Math.min(1, density * smooth(t, 0, .04 * life) * (1 - smooth(age, .1 + .3 * p.reach, .55 + .45 * p.reach)))
+      const opacity = Math.min(1, density * smooth(t, 0, .04 * life) * (1 - smooth(age, .15 + .25 * p.reach, .62 + .38 * p.reach)))
       const wide = open + r
       for (let j = 0; j < 4; j++) {
         const sx = j === 1 || j === 2 ? 1 : -1, sy = j < 2 ? -1 : 1
@@ -114,18 +119,12 @@ export class WhaleBreath {
         const out = ((px + sx * r * right.x) * sun[0] + (pz + sx * r * right.z) * sun[2]) / wide
           + ((lift + sy * tall) / height * 1.6 - .8) * sun[1]
         const rim = Math.abs(px * right.x + pz * right.z + sx * r) / wide
-        const lit = smooth(out, 0, 1.1) * (1 - behind) + smooth(rim, .6, 1.1) * behind, dim = .55 + .45 * lit
+        const lit = smooth(out, 0, 1.1) * (1 - behind) + smooth(rim, .6, 1.1) * behind, dim = CORE + (1 - CORE) * lit
         this.positions.setXYZ(v, x + sx * r * right.x, vent.y + Math.max(.01, lift + sy * tall), z + sx * r * right.z)
-        this.colors.setXYZW(v, dim * this.shade(0, mean, zenith) + lit * glow * direct[0], dim * this.shade(1, mean, zenith) + lit * glow * direct[1],
-          dim * this.shade(2, mean, zenith) + lit * glow * direct[2], opacity)
+        this.colors.setXYZW(v, dim * body[0] + lit * glow * direct[0], dim * body[1] + lit * glow * direct[1], dim * body[2] + lit * glow * direct[2], opacity)
       }
       this.count++
     }
-  }
-
-  /** The light from all round, in the middle of the cloud: half of it sky, half of it sea. */
-  private shade(i: 0 | 1 | 2, mean: Vec3, zenith: Vec3) {
-    return ALBEDO * .25 * (mean[i] + zenith[i]) * (1 + SEA_LIGHT)
   }
 
   draw() {

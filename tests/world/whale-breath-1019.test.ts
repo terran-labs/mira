@@ -3,8 +3,8 @@ import * as THREE from 'three/webgpu'
 import { roomSeconds } from '../../src/core/clock'
 import { breathLife, WhaleBreath } from '../../src/world/creatures/seaFauna/whaleBreath'
 import { applyPlanet } from '../../src/world/planets'
-import { horizonColors, luminance, type Vec3 } from '../../src/world/sky/skyMath'
-import { currentSkyParams } from '../../src/world/sky/skyParams'
+import { autoExposure, horizonColors, luminance, type Vec3 } from '../../src/world/sky/skyMath'
+import { currentSkyParams, skyAutoExposure, skyExposure } from '../../src/world/sky/skyParams'
 import { trackedAcrossWater } from '../../src/world/water/acrossSurface'
 import { setWeatherClock } from '../../src/world/weather/wind'
 
@@ -37,21 +37,34 @@ function cloud(light: Vec3, seconds: number, height: number) {
   return { cover, shine, top: Math.max(0, ...list.filter(o => o.a > .02).map(o => o.top - vent.y)) }
 }
 
+/** The game's tone curve (AgX, as three.js draws it) for a grey: exposed light to brightness on the screen, 0 to 1. */
+function screen(light: number) {
+  const x = Math.min(1, Math.max(0, (Math.log2(Math.max(light, 1e-10)) + 12.47393) / 16.5)), a = x * x, b = a * a
+  const v = Math.max(0, 15.5 * b * a - 40.14 * b * x + 31.96 * b - 6.868 * a * x + .4298 * a + .1191 * x - .00232) ** 2.2
+  return v <= .0031308 ? 12.92 * v : 1.055 * Math.min(1, v) ** (1 / 2.4) - .055
+}
+
 describe('the breath of whales and narwhals', () => {
   beforeAll(() => { applyPlanet('ice', 526290, { source: 'preset' }); puff = new WhaleBreath(group, true, 7); setWeatherClock(() => now) })
   afterAll(() => { puff.dispose(); setWeatherClock(roomSeconds) })
 
-  // In the pictures of 25 December 2026 nobody could see it: two white hairlines on a white sky.
-  it('stands out from what is behind it: darker than a bright sky, brighter than dark water and a dusk sky', () => {
+  // The pictures of 25 December 2026 showed two white hairlines nobody could see, then a cloud darker than the water
+  // that read as smoke. The horizon and the open water are as bright here as in those pictures: .91 and .69 of the
+  // screen at noon, .83 and .59 at dusk.
+  it('is white droplets: plainly lighter than the water, and no more than pearl grey before a bright horizon', () => {
     // The wind carries the cloud, so it is looked at in many winds: never in the one the test happens to run in.
     for (now = 0; now < 600; now += 50) for (const height of [1.8, 10]) for (const degrees of [30, 90, 150]) {
-      const noon = sun(.45, degrees), day = horizonColors(noon, currentSkyParams()), seen = cloud(noon, 1, height), sky = luminance(day.mean)
-      // The share of the sky's light it takes away at its thickest. The two white hairlines took .24 at most, this cloud .7 and more.
-      expect(seen.cover * (1 - seen.shine / sky), `${height} m against the noon sky, sun ${degrees} degrees round`).toBeGreaterThan(.4)
-      expect(seen.shine / (.12 * sky), `${height} m before dark water`).toBeGreaterThan(1.2)
+      for (const [name, light, horizon, water] of [['noon', sun(.45, degrees), 2.93, .52], ['dusk', sun(.03, degrees), 1.32, .3]] as const) {
+        const { zenith, side } = horizonColors(light, currentSkyParams()), seen = cloud(light, 1, height)
+        const exposure = skyExposure.value * autoExposure(.5 * luminance(zenith) + .5 * luminance(side), skyAutoExposure.value)
+        const before = (behind: number) => screen(seen.cover * seen.shine * exposure + (1 - seen.cover) * behind) - screen(behind)
+        const where = `${height} m at ${name}, sun ${degrees} degrees round`
+        expect(before(water), `${where}, before the water`).toBeGreaterThan(.12)
+        // Flat water mirrors the sky, .83 of the screen in the phone's picture: there it must only never be the darker one.
+        expect(before(.42 * horizon), `${where}, before flat water`).toBeGreaterThanOrEqual(0)
+        expect(before(horizon), `${where}, before the horizon`).toBeGreaterThan(-.15)
+      }
     }
-    const low = sun(.03, 160), dusk = horizonColors(low, currentSkyParams())
-    expect(cloud(low, 1, 1.8).shine / luminance(dusk.away)).toBeGreaterThan(1.2)
   })
 
   it('stands as high as it is asked to, small and great, and is gone in two to three seconds', () => {
