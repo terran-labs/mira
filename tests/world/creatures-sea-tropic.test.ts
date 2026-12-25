@@ -137,12 +137,20 @@ describe('the family in a game', () => {
     const bones = () => { scene.updateMatrixWorld(true); return coats(scene)[0].skeleton.bones.flatMap(b => b.matrixWorld.toArray()) }
     const held = bones()
     game.isPaused = true
-    room += 30
+    // Not a whole number of strokes later, or a moving tail would look held.
+    room += 31.7
     family.update(40)
     expect(bones()).toEqual(held)
     game.isPaused = false
     family.update(40.1)
     expect(bones()).not.toEqual(held)
+    // And from one frame to the next, as the game runs.
+    for (let frame = 1; frame <= 30; frame++) {
+      const before = bones()
+      room += 1 / 60
+      family.update(40.1 + frame / 60)
+      expect(bones(), `frame ${frame}`).not.toEqual(before)
+    }
 
     expect(systems.size).toBe(1)
     family.dispose()
