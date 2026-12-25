@@ -197,6 +197,10 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'water.whaleSharkMid': [90, 90, 120, 160, 160, 160],
   'water.whaleSharkFar': [220, 220, 260, 320, 320, 320],
   'water.whaleSharkBubbles': [0, 0, 0.34, 1, 1, 1],
+  // The whales' sky floor (issue 1089, src/world/seabed/skyFloor/): none at Minimal; the horizon
+  // ring alone at Low, the whole coral chart from Medium. Three opaque instanced draws at most.
+  'water.skyFloor': [0, 1, 1, 1, 1, 1],
+  'water.skyFloorDetail': [0, 0, 1, 1, 1, 1],
   // The Mire's night glow under water (issue 402): fog-node work only while the lens is in the
   // Mire's water after dark. The two levels with the least to spare keep the dark water.
   'water.mireNightGlow': [0, 0, D, D, D, D],
@@ -399,6 +403,8 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'water.whaleSharkMid': [90, 90, 90, 120, 160, 160],
   'water.whaleSharkFar': [220, 220, 220, 260, 320, 320],
   'water.whaleSharkBubbles': [0, 0, 0, 0.34, 1, 1],
+  'water.skyFloor': [0, 0, 1, 1, 1, 1],
+  'water.skyFloorDetail': [0, 0, 0, 1, 1, 1],
   // Phone Cinematic takes phone High's grid spacing (#1047, owner 24 December 2026): the finer grid cost
   // a Pixel 11 Pro about 3.2 ms a frame, and a drive on High's terrain values showed no pop.
   'terrain.clipmapSpacing': [4, 4, 2, 2, 2, 0.5],
@@ -852,13 +858,9 @@ export const GOVERNOR = {
   maxBackoff: 32,
   /** No climb waits longer than this, however often it failed. */
   maxClimbWaitMs: 600000,
-  /** A covered climb abandoned with the Applying veil up (it did not finish in time) multiplies the wait for that level by this. */
-  climbAbandonBackoff: 4,
-  /** After this many such abandons at a level, the governor does not climb to it again this session. */
-  climbAbandonLimit: 2,
   /** Until the first shed of a session, climb waits are multiplied by this. */
   calibrationFactor: 0.25,
-  /** A level climb waits this long for a covered moment before it is taken during play. */
+  /** A level climb waits this long before it is taken in play, and there only to a level whose pipelines are alive (canClimbVisible). */
   climbGraceMs: 20000,
 }
 
@@ -965,7 +967,7 @@ export function buildLadder(level: QualityLevel, devicePixelRatio = 1, postActiv
 export interface FrameWindow { frames: number; durationMs: number; p10: number; p90: number; p95: number
   /** The frame time at GOVERNOR.cleanPercentile: what headroom is judged by. */
   clean: number }
-export type GovernorReason = 'shed' | 'climb' | 'level-drop' | 'level-climb' | 'climb-abandoned' | 'manual' | 'auto-off' | 'auto-on' | 'display' | 'thermal'
+export type GovernorReason = 'shed' | 'climb' | 'level-drop' | 'level-climb' | 'manual' | 'auto-off' | 'auto-on' | 'display' | 'thermal'
 export interface GovernorChange { level: QualityLevel; rung: number; reason: GovernorReason; settings: RungSettings }
 export interface GovernorOptions {
   level: QualityLevel
@@ -1014,8 +1016,8 @@ export interface GovernorOptions {
  * play instead of several.
  *
  * Level climbs build shaders, so they are not taken mid-drive: the governor holds one as
- * pending until the controller reports a covered moment (a menu, the lobby, a respawn), or
- * until the grace period passes with headroom still unbroken.
+ * pending until the player enters another world, whose cover hides the work, or until the
+ * grace period passes with headroom still unbroken and the level's shaders are alive.
  */
 export class QualityGovernor {
   level: QualityLevel
@@ -1038,8 +1040,9 @@ export class QualityGovernor {
   changes = 0
   displayMs: number | null = null
   last: FrameWindow | null = null
-  /** A level climb that has earned its headroom and waits for a covered moment. */
+  /** Whether a climb to `level` may be taken in play, where nothing hides a shader build. */
   canClimbVisible?: (level: QualityLevel) => boolean
+  /** A level climb that has earned its headroom and waits for the player to enter another world (Game.takeEntryClimb). */
   pendingLevel: QualityLevel | null = null
   /** True until the first shed: climbs wait a quarter as long. */
   calibrating = true
@@ -1500,7 +1503,6 @@ export class QualityGovernor {
     }
     if (this.levelPinned || this.level >= this.ceiling || this.thermallyWarm) return null
     const level = (this.level + 1) as QualityLevel
-    if ((this.abandons.get(level) ?? 0) >= GOVERNOR.climbAbandonLimit) return null
     // The next level is entered at the resolution and post budget drawn now: the axis is the same for every level.
     return { level, rung: this.mapRung(cur, this.ladderFor(level)), timing: RUNG_TIMING.level, postHeldOff: false, heldTerrainRadius: null }
   }
@@ -1567,25 +1569,10 @@ export class QualityGovernor {
     const wait = this.climbWaitMs()
     if (!clean || !up || wait === null || this.cleanMs < wait) return null
     if (up.level === this.level) return this.climb()
-    // A level climb waits for a covered moment, or for the grace period with headroom unbroken.
+    // A level climb waits for the next world, or for the grace period with headroom unbroken.
     if (this.pendingLevel === null) { this.pendingLevel = (this.level + 1) as QualityLevel; this.pendingAt = this.clock; return null }
     return this.clock - this.pendingAt >= GOVERNOR.climbGraceMs && (this.canClimbVisible?.(this.pendingLevel) ?? true) ? this.climb() : null
   }
-  /** Covered climbs to each level abandoned with the veil up, this session (noteAbandon). */
-  private readonly abandons = new Map<QualityLevel, number>()
-  /**
-   * A covered climb to `level` did not finish while the Applying veil stood: wait longer before
-   * the next try (climbAbandonBackoff, within maxClimbWaitMs), and after climbAbandonLimit such
-   * abandons stop climbing to it this session. A device too slow to prepare a level must not pay
-   * the preparation behind every menu, about once a minute, and never get there.
-   */
-  noteAbandon(level: QualityLevel): void {
-    this.abandons.set(level, (this.abandons.get(level) ?? 0) + 1)
-    const key = `${level}:level`, most = GOVERNOR.maxClimbWaitMs / RUNG_TIMING.level.climbMs
-    this.backoff.set(key, Math.min(most, (this.backoff.get(key) ?? 1) * GOVERNOR.climbAbandonBackoff))
-  }
-  /** Abandons counted for a level this session (tests, diagnostics). */
-  abandonsAt(level: QualityLevel): number { return this.abandons.get(level) ?? 0 }
   /** Whether applyPendingClimb would take a climb now, without taking it. */
   pendingClimbReady(): boolean {
     const up = this.climbTarget()
@@ -2112,30 +2099,12 @@ export class QualityController implements QualitySource {
       this.coverShadingChange(previous, override, override === undefined || ids.length > 1)
     }
   }
-  /** A covered moment outside the lobby and menus, such as a respawn: a pending level climb may build its shaders now. */
-  noteCovered() { const change = this.governor.applyPendingClimb(); if (change) { this.lastReason = change.reason; this.apply('governor', true) } }
-  /**
-   * Set by Game, which takes a covered climb itself as a job in slices (Game.takeCoveredClimb):
-   * frame() then leaves a pending climb pending instead of applying it on one covered frame.
-   */
-  holdPendingClimb = false
   pendingClimbReady(): boolean { return this.governor.pendingClimbReady() }
-  /** Take the pending climb now, as frame() takes it at a covered moment. */
+  /** Take the pending climb now, behind a cover: Game.takeEntryClimb, which has the new level prepared next. */
   takePendingClimb(): GovernorChange | null {
     const change = this.governor.applyPendingClimb()
     if (change) { this.lastReason = change.reason; this.apply('governor', true) }
     return change
-  }
-  /**
-   * A covered climb that did not finish: back to the level it left, whose pipelines are alive.
-   * `counted` when it ran out of time behind the veil (the device is too slow for `to`); not when
-   * the world went away under it.
-   */
-  abandonClimb(level: QualityLevel, to: QualityLevel, counted: boolean): void {
-    if (counted) this.governor.noteAbandon(to)
-    const change = this.governor.reset(level, 'climb-abandoned')
-    this.lastReason = change.reason
-    this.apply('governor', true)
   }
   private hasManualPostEffects(): boolean {
     for (const id of MANUAL_POST_IDS) {
@@ -2520,8 +2489,7 @@ export class QualityController implements QualitySource {
   /**
    * Once per rendered frame. `judge` is false while a lobby or menu is on screen: those
    * frames are spent on the lobby's own drawing, so they must not step the game's quality
-   * down before the player has started. Evidence gathered so far is dropped too. Such a
-   * frame is also a covered moment, so a pending level climb is taken then.
+   * down before the player has started. Evidence gathered so far is dropped too.
    */
   private readonly readBots = () => this.botsNow()
   private readonly sampleQuality: EffectiveQuality = { kind: 'base', pixelRatio: 1, vehicleShading: 1, particles: 1, shadows: 1, post: 1, level: 0, rung: 0, rungs: 1, auto: true, targetFps: 60 }
@@ -2546,10 +2514,8 @@ export class QualityController implements QualitySource {
     // ?freeze=1 (core/flashSwitches.ts): no governor step at all, and the render scale stays put.
     if (!this.loading && !flashSwitches.freeze) {
       const moved = this.governor.setDevicePixelRatio(window.devicePixelRatio || 1) ?? this.governor.setViewport(window.innerWidth, window.innerHeight)
-      let change = this.governor.sample(metrics.frameMs, judge && !hidden, metrics.physicsMs) ?? moved
-      const covered = !change && !judge
-      if (covered && !this.holdPendingClimb) change = this.governor.applyPendingClimb()
-      if (change) { this.lastReason = change.reason; this.apply('governor', covered) }
+      const change = this.governor.sample(metrics.frameMs, judge && !hidden, metrics.physicsMs) ?? moved
+      if (change) { this.lastReason = change.reason; this.apply('governor') }
     }
     const g=this.governor
     const eligible=!wasLoading&&!this.loading&&judge&&!hidden
