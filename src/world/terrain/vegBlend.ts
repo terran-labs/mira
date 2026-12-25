@@ -33,6 +33,7 @@ import {
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { deferTextureDispose } from '../../core/textureLifecycle'
 import { vegBacklight, vegBlend, vegContactShade, vegFootHeight, vegRootBlend, vegSeat } from '../../../shared/previewParams'
+import { DIM_GAIN_MAX, DIM_GAIN_MIN } from '../sky/dimLight'
 import { dimMinimumLight, dimReflectance } from '../sky/dimLightNodes'
 import { outdoorMinimum } from './alpineCliffs/surface'
 import { nightFaceLight, skyAccessLight } from './caves/skyAccessNodes'
@@ -941,11 +942,11 @@ const footGlow: N = property('float', 'FootGlow')
  * The plant's own light is gone over the whole foot and whole again at twice its height.
  *
  * The ground never goes black at night (`outdoorMinimum`), and what stands on it is given less, and less still the
- * more it faces up (dimLightNodes.ts). So a foot painted and turned like the ground was a black hem on it. It is
- * filled up to the ground's own minimum, once its lights are in; by day that is nothing. What it has already is
- * counted as the ground counts it, from the night's light and not from the finished pixel: the sky's reflection comes
- * on top of the ground's minimum, so it has to here. Bark that fills itself (`fillBarkToGround`) counts the finished
- * pixel and its ribs, and so leaves the foot to this.
+ * more it faces up (dimLightNodes.ts). So a foot painted and turned like the ground was a black hem on it. Once its
+ * lights are in, its share of the sky's light is made the ground's, and it is filled up to the ground's own minimum;
+ * by day both are nothing. What it has already is counted as the ground counts it, from the night's light and not from
+ * the finished pixel: the sky's reflection comes on top of the ground's minimum, so it has to here. Bark that fills
+ * itself (`fillBarkToGround`) counts the finished pixel and its ribs, and so leaves the foot to this.
  */
 export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: FootOptions): void {
   const from = footGround
@@ -1021,12 +1022,14 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
     return Fn(() => {
       const out = lit.toVar('footLit')
       If(seen.w.greaterThan(1e-4).and(up.lessThan(1)), () => {
-        const rgb = diffuseColor.rgb, paint = dimReflectance(rgb).toVar()
-        // Ground takes half of the dim-light rule and a plant all of it (dimLight.ts): the same gain, squared.
-        const shown = paint.mul(paint).div(rgb.dot(vec3(0.2126, 0.7152, 0.0722)).max(1e-4))
-          .mul(nightFaceLight(normalView).add(dimMinimumLight(this, null).mul(1 / Math.PI)))
-        const { floor } = outdoorMinimum(normalView, rgb, shown)
-        out.addAssign(floor.mul(turned().oneMinus()))
+        // Ground takes half of the dim-light rule and a plant all of it (dimLight.ts): the same gain, squared. So the
+        // foot gives back what it has of the sky's light as a plant, and takes what the ground makes of the same light.
+        // Only that light: a headlight is outside the rule, on both.
+        const rgb = diffuseColor.rgb, ground = dimReflectance(rgb).div(rgb.dot(vec3(0.2126, 0.7152, 0.0722)).max(1e-4)).toVar()
+        const plant = ground.mul(ground).clamp(DIM_GAIN_MIN, DIM_GAIN_MAX), light = nightFaceLight(normalView).toVar()
+        const more = rgb.mul(ground.mul(light).sub(plant.mul(light.add(dimMinimumLight(this, null).mul(1 / Math.PI)))))
+        const { floor } = outdoorMinimum(normalView, rgb)
+        out.assign(out.add(more.add(floor).mul(turned().oneMinus())).max(0))
       })
       return out
     })()

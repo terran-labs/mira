@@ -48,6 +48,11 @@ interface Sample extends Lights {
   lean?: [number, number, number, number]
 }
 
+/** How low an ice tree's root flare runs along its own slope. The ground lies at 0.35 on it (glacialPlacement.ts). */
+const FLARE_END = 0.2
+/** How deep its trunk ends under that: out of sight on ground that falls away by up to 39 degrees. */
+const ROOT_END = -1
+
 // Distances in metres. Each specimen becomes a single indexed instancing source.
 function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
   const pick = (hero: number, mid: number, far: number) => [hero, mid, far][tier]
@@ -143,6 +148,7 @@ function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
     steps: number,
     upright = false,
     lights?: (t: number) => Lights,
+    /** Where the rings stand, evenly when not given. A first one at -1 lies under the ground and takes the root flare down to it. */
     rows?: number[],
     /** Grows the limb out of another: ring `j` on the line `u` of its skin. */
     join?: (u: number, j: number) => Joint,
@@ -150,15 +156,24 @@ function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
     hush?: (p: T.Vector3) => number,
   ) {
     const skin = barkSkin(path, radius, upright)
+    // The ring a root flare leans on, for a trunk with one more ring under its end.
+    const flare = rows && rows[0] < 0 ? rows[2] : undefined
     tubes.push([pos.length / 3, sides, steps])
     patch(sides, steps, (u, v) => {
       const grown = join?.(u, Math.round(v * steps)),
-        t = grown?.t ?? v,
+        t = grown?.t ?? Math.max(0, v),
         other = grown?.of
       const { p, out } = skin(u, t)
-      // An upright limb leans where it starts, so its open end stood half a metre up on one side and showed its
-      // cut end (#1067). The end goes straight down into the ground instead.
-      if (upright && t === 0) p.y = Math.min(p.y, -radius)
+      // An upright limb leans where it starts, so its open end stood half a metre up on one side: the root flare
+      // hung over the ground and showed its cut end (#1067). A trunk's flare runs on along its own slope until it is
+      // under the ground, and only then goes straight down, for ground that falls away. Sent down from where it
+      // hung, the flare ended in an upright step all along that side, and the tree stood on a plinth.
+      if (flare !== undefined && t === 0 && p.y > FLARE_END) {
+        const along = p.clone().sub(skin(u, flare).p)
+        p.addScaledVector(along, (FLARE_END - p.y) / along.y)
+      }
+      if (v < 0) p.y = Math.min(p.y, ROOT_END)
+      else if (upright && v === 0 && flare === undefined) p.y = Math.min(p.y, -radius)
       const tint = barkTint(ribAt(u), out.y)
       if (other) tint.lerp(other.tint, other.share)
       return {
@@ -288,10 +303,11 @@ function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
       }
       return Math.min(1, Math.max(0, (0.2 - near) / 0.15))
     }
-    limb(spine, TRUNK, pick(35, 15, 6), pick(60, 15, 6), true, (t) => ({
+    // The far level has no triangles to spare for a ring under its flare, and is never seen that close.
+    limb(spine, TRUNK, pick(35, 15, 6), pick(61, 16, 6), true, (t) => ({
       thread: 0.3 + 0.7 * t,
       core: t > 0.02 && t < 0.98 ? 1 : 0,
-    }), tier === 2 ? undefined : ringsBy(pick(60, 15, 6), (t) => 1.5 + Math.max(left(t), right(t))), undefined, hush)
+    }), tier === 2 ? undefined : [-1, ...ringsBy(pick(60, 15, 6), (t) => 1.5 + Math.max(left(t), right(t)))], undefined, hush)
     if (tier !== 2)
       for (let i = 0; i < 7; i++) {
         limb(

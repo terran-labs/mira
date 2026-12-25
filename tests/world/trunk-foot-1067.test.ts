@@ -8,7 +8,7 @@ import { attribute, diffuseColor, float, normalView, positionViewDirection, vec3
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { fireSurface } from '../../src/world/terrain/fireFlora/surface'
 import { outdoorMinimum } from '../../src/world/terrain/alpineCliffs/surface'
-import { BarkMaterial, barkForm, fillBarkToGround, groundTones } from '../../src/world/terrain/barkGround'
+import { BarkMaterial, barkForm, fillBarkToGround, groundTones, lightBarkAtNight } from '../../src/world/terrain/barkGround'
 import { desertSurface } from '../../src/world/terrain/biomeFlora/biomeFloraMaterial'
 import { ClipmapField, GroundReader } from '../../src/world/terrain/clipmapField'
 import { coniferMaterial, trunkFoot } from '../../src/world/terrain/conifers/coniferMaterial'
@@ -100,6 +100,15 @@ describe('trunks rooted in the ground (#1067)', () => {
       const at = geometry.getAttribute('position')
       for (let i = 0; i < ring; i++) expect(at.getY(i)).toBeLessThan(0)
     }
+    // Bug: that side was sent straight down from where it hung, and the root flare ended in an upright step like a
+    // plinth. Up close the flare itself reaches the ground, and its end stays hidden where the ground falls away.
+    for (const [geometry, ring] of [[tree.hero, 36], [tree.mid, 16]] as const) {
+      const at = geometry.getAttribute('position')
+      for (let i = 0; i < ring; i++) {
+        expect(at.getY(ring + i)).toBeLessThan(0.35)
+        expect((0.35 - at.getY(i)) / Math.hypot(at.getX(i), at.getZ(i))).toBeGreaterThan(Math.tan(Math.PI / 6))
+      }
+    }
   })
 
   // Bug: one width for every tree, a fir's, took the giant redwoods, the stump and the fallen logs for boughs, and
@@ -127,7 +136,7 @@ describe('trunks rooted in the ground (#1067)', () => {
   // Bug: the light broke where an ice trunk's bark closes on itself, a hard line up the foot at night.
   it('lights an ice trunk without a line where its bark closes', () => {
     const tree = buildGlacialVariants().find((v) => v.kind === 'bristlecone')!
-    for (const [geometry, ring, rows] of [[tree.hero, 36, 61], [tree.mid, 16, 16], [tree.far, 7, 7]] as const) {
+    for (const [geometry, ring, rows] of [[tree.hero, 36, 62], [tree.mid, 16, 17], [tree.far, 7, 7]] as const) {
       const at = geometry.getAttribute('position'), normal = geometry.getAttribute('normal')
       const [a, b] = [new THREE.Vector3(), new THREE.Vector3()]
       for (let j = 0; j < rows; j++) {
@@ -227,25 +236,29 @@ describe('trunks rooted in the ground (#1067)', () => {
     let bark = 0
     const lit = vi.spyOn(base, 'setupLighting').mockImplementation(() => {
       if (!(material instanceof BarkMaterial)) return standing()
-      const directDiffuse = standing().toVar(), indirectDiffuse = vec3(0).toVar()
-      fillBarkToGround({ material, context: { reflectedLight: { directDiffuse, indirectDiffuse } } } as unknown as THREE.NodeBuilder, float(1), barkForm)
+      // Bark's own two: the night's one light carried round to its far side, and its fill.
+      const directDiffuse = standing().toVar(), indirectDiffuse = vec3(0).toVar(), reflectedLight = { directDiffuse, indirectDiffuse }
+      const builder = { material, context: { reflectedLight } } as unknown as THREE.NodeBuilder
+      const lightColor = vec3(key * Math.PI).mul(dimGainHere(N)), lightDirection = vec3(skyAccessLight.keyDir)
+      lightBarkAtNight({ lightNode: { light: { isDirectionalLight: true } }, lightDirection, lightColor, reflectedLight }, float(1), builder)
+      fillBarkToGround(builder, float(1), barkForm)
       return directDiffuse.add(indirectDiffuse)
     })
     const painted = vi.spyOn(base, 'setupDiffuseColor').mockImplementation(() => { diffuseColor.assign(vec4(bark, bark, bark, 1)) })
     try {
-      const pixel = (): Known => new Map<unknown, number[]>([['DiffuseColor', [...soil.toArray(), 1]], ['vFootGround', [...soil.toArray(), 1]], ['vFootUp', [0]], ['vBarkPlace', [0, 1, 0]],
+      const pixel = (height = 0): Known => new Map<unknown, number[]>([['DiffuseColor', [...soil.toArray(), 1]], ['vFootGround', [...soil.toArray(), 1]], ['vFootUp', [height]], ['vBarkPlace', [0, 1, height]],
         [normalView, [0, 1, 0]], [positionViewDirection, [0, 0.25, Math.sqrt(1 - 0.25 ** 2)]]])
       const bright = (rgb: number[]) => 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
       const ground = bright(runShader(() => outdoorMinimum(normalView).floor.add(
         vec3(diffuseColor.rgb).mul(dimReflectance(diffuseColor.rgb).div(diffuseColor.rgb.dot(weights))).mul(nightFaceLight(up).add(reflection))), pixel()))
       for (bark of [0.01, 0.4]) {
-        const foot = bright(runShader(() => {
-          m.setupDiffuseColor(N)
-          return m.setupLighting(N)
-        }, pixel()))
+        const at = (height: number) => bright(runShader(() => { m.setupDiffuseColor(N); return m.setupLighting(N) }, pixel(height)))
+        const foot = at(0)
         console.info(`night, ${name}, bark ${bark}: foot is ${(foot / ground).toFixed(3)} of its ground`)
         expect(foot / ground, `bark ${bark}`).toBeGreaterThan(0.85)
         expect(foot / ground, `bark ${bark}`).toBeLessThan(1.15)
+        // A dark ring half way up, where the foot's light hands over to the bark's.
+        expect(at(0.6), `bark ${bark}, half way`).toBeGreaterThan(0.85 * Math.min(foot, at(1)))
       }
     } finally {
       lit.mockRestore(); painted.mockRestore(); material.dispose()
