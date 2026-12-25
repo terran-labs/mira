@@ -93,7 +93,15 @@ function shell(ctx: Coat, root: T.Group, back: T.Group[]) {
 
 // Cutting a socket removes faces. Leave the old interior points out of
 // the draw and shield fit too, while keeping every pair on the welded rim.
-function packTorso(surface: T.BufferGeometry) {
+function packTorso(surface: T.BufferGeometry, level: number) {
+  // At a distance the shell has straight sides from crown to skirt.
+  // Draw the flanks and both copies of each socket rim inside that chord.
+  if (level === 2) {
+    const p = surface.attributes.position
+    for (let i = 0; i < p.count; i++) {
+      p.setZ(i, p.getZ(i) * (1 - .25 * smooth(p.getY(i), -.099, -.035)))
+    }
+  }
   const index = surface.index!, map = new Int32Array(surface.attributes.position.count)
   for (let i = 0; i < index.count; i++) map[index.getX(i)] = 1
   let count = 0
