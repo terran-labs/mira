@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu'
 import type { LegSpec } from '../../plan'
+import type { CreaturePose } from '../../pose'
 import { standLeg, type CreatureRig } from '../../rig'
 import { fixed, strand } from '../../worldFauna/skin'
 import { color, joint, mix, sides, smooth, Sculpt, type Coat, type Socket } from '../../worldFauna/sculpt'
@@ -32,6 +33,7 @@ export function basaltTortoise(ctx: Coat, root: THREE.Group, variant = 0) {
   const throat = joint(neck,'Throat',.144,-.038)
   const nape = joint(throat,'Nape',.154,.011)
   const head = joint(nape,'Brow',.15,.085)
+  const lids = joint(head,'Heavy lids')
   const eyes = joint(head,'Eyes',.06,.02)
   const nose = joint(head,'Nose',.193,-.032)
 
@@ -68,7 +70,7 @@ export function basaltTortoise(ctx: Coat, root: THREE.Group, variant = 0) {
     const light = .42+.15*folds+.18*h+.075*Math.cos(28*f+19*p.y)
     const tint = mix(mix(umber,clay,light),sand,head*(.25+.45*chin)+.11*(1+folds))
     return mix(tint,umber,.37*smooth(p.x,1.106,1.179)*(1-chin))
-  },{rings:9,nearRings:14,steps:2,grain:1.4,fixedUp:[0,1,0],sockets:legs.map(l=>l.socket)})
+  },{rings:10,nearRings:14,steps:2,grain:1.4,fixedUp:[0,1,0],sockets:legs.map(l=>l.socket)})
 
   const down = point(0,-1)
   for (const {upper,lower,cannon,foot,spec,socket} of legs) {
@@ -83,7 +85,7 @@ export function basaltTortoise(ctx: Coat, root: THREE.Group, variant = 0) {
       [hipX,.343,hipZ,.125,.117],[knee,.303,z*.96,.133,.122],
       [knee,.268,z,.118,.114],[.51*knee+.49*x,.24,z,.123,.118],
       [x,.199,z,.112,.106],[x,.143,z,.099,.099],[x,.122,z,.104,.102],
-      [x,.092,z,.097,.098],[x+.014,.057,z,.121,.112],[x+.013,.008,z,.124,.11],
+      [x,.092,z,.097,.098],[x+.014,.057,z,.121,.112],[x+.013,.001,z,.124,.11],
     ],(p,h,f,t)=>{
       const facet = Math.cos(19*f+6*t)*Math.sin(31*t+2*h)
       const fold = smooth(t,.13,.21)*(1-smooth(t,.33,.43))
@@ -103,9 +105,11 @@ export function basaltTortoise(ctx: Coat, root: THREE.Group, variant = 0) {
   const face = new Sculpt(ctx,head,'Beak and lids',false,skull)
   const gloss = new Sculpt(ctx,eyes,'Amber eyes',true,fixed(root,eyes))
   for (const s of sides) {
+    face.over(skull)
     face.oval([.172,.01,s*.033],[.011,.008,.007],shadow,.13,5,true)
     face.tube([[.073,-.053,s*.108,.002],[.126,-.055,s*.088,.004],
       [.167,-.049,s*.065,.004],[.192,-.05,s*.031,.003],[.195,-.057,0,.004]],shadow,5,1)
+    face.over(fixed(root,lids))
     face.loft([[.01,.024,s*.094,.011,.01],[.04,.026,s*.109,.044,.023],
       [.076,.024,s*.108,.04,.024],[.113,.022,s*.09,.01,.013]],
     (_p,h)=>mix(umber,sand,.44+.24*h),{rings:7,steps:2,near:true,fixedUp:[0,1,0]})
@@ -116,10 +120,41 @@ export function basaltTortoise(ctx: Coat, root: THREE.Group, variant = 0) {
   }
   face.finish()
   gloss.finish()
-  shell.userData.volcanicLight = .84
+  shell.userData.volcanicLight = .21
   return {rig,nose,eyes,shellLength:1.68,
-    pose(p: TortoiseLook) {
-      shell.userData.volcanicLight = .21 + 1.67*p.bask
+    pose(p: TortoiseLook, body?: CreaturePose) {
+      // The body rolls towards the three carrying legs. Keep the broad
+      // pads nearly level in flight or the long front claws plough the bank.
+      const pace = body?.gait ? Math.min(1,body.speed/body.gait.speed) : 0
+      const shift = body ? pace*Math.sin(2*Math.PI*body.stride) : 0
+      if (body) for (let i=0;i<legs.length;i++) {
+        const {foot,spec} = legs[i]
+        const swing = Math.sin(Math.PI*body.feet[i].swing)
+        const lift = Math.min(swing,body.feet[i].lift/(.06*root.scale.x))
+        if (swing) foot.rotateZ((spec.fore ? .9 : .55)*swing-.16*lift)
+      }
+      torso.position.z = .029*shift
+      torso.rotation.x = .032*shift
+
+      // The neck unfolds from the chest first. The nape follows the turn
+      // before the chin dips to crop a leaf. At night the folds gather
+      // under the lip, leaving the beak just visible between the knees.
+      const tuck = smooth(p.tuck,0,.36), out = 1-tuck
+      const turn = -p.yaw*out, pitch = p.pitch*out, reach = p.reach*out
+      const dip = reach*smooth(pitch,.02,.43)
+      neck.position.set(.536-.213*tuck,.423-.034*tuck,0)
+      neck.rotation.y = .19*turn
+      throat.position.set(.144+.079*reach-.053*tuck,-.038-.045*pitch-.024*dip+.017*tuck,0)
+      throat.rotation.y = .33*turn
+      nape.position.set(.154+.089*reach-.068*tuck,.011-.138*pitch-.082*dip-.024*tuck,0)
+      nape.rotation.y = .31*turn
+      head.position.set(.15+.073*reach-.055*tuck,.085-.055*pitch-.071*dip-.096*tuck,0)
+      head.rotation.set(0,.17*turn,-pitch-.09*tuck,'YZX')
+      const closed = Math.max(tuck,Math.sqrt(p.blink))
+      lids.position.y = -.016*closed
+      eyes.position.y = .02-.012*closed
+      eyes.scale.y = 1-.985*closed
+      shell.userData.volcanicLight = .21+1.67*p.bask
     },
   }
 }

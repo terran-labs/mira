@@ -2,7 +2,7 @@ import { BufferGeometry, Float32BufferAttribute, Vector3, type Group, type Color
 import { color, joint, mix, type Coat } from '../../worldFauna/sculpt'
 
 const basalt = color(0x302c38), ash = color(0x767182), shale = color(0x4e4859)
-const ember = color(0xff5215), gold = color(0xffa033)
+const ember = color(0xec4414), gold = color(0xff9c2b)
 const { sin, cos } = Math
 type Corner = [course:number, angle:number]
 
@@ -16,7 +16,10 @@ function carve(variant: number, level: number) {
     xyz.push(p.x,p.y,p.z)
     normals.push(n.x,n.y,n.z)
     tint.push(c.r,c.g,c.b)
-    uv.push(1.3*p.x+.7*p.y,1.5*p.z-.63*p.y)
+    // Pack the coat grain into fine ash on the crown. Below the
+    // shoulders it averages away in the smaller texture levels.
+    const grain = 4+9*Math.max(0,.87-p.y)
+    uv.push(grain*(p.x+.31*p.y),grain*(p.z-.37*p.y))
     return xyz.length/3-1
   }
   const strip = (a: number[], b: number[]) => {
@@ -41,13 +44,21 @@ function carve(variant: number, level: number) {
   }
   const edge = (c: Corner) => {
     const {p,n} = surface(c)
-    return vertex(p,n,mix(ember,gold,.41+.29*cos(c[1]*4+c[0]*.56+variant)))
+    // The hottest spots are the junctions where a rib meets the spine.
+    // Evaluate in shell coordinates so a shared bank never changes colour
+    // when its neighbour uses fewer samples.
+    const [t,y] = c
+    const crown = Math.max(0,n.y)
+    const junction = Math.exp(-32*(Math.abs(y)-a)**2)*Math.max(0,cos(t*Math.PI/3),cos(t*Math.PI*.4))**4
+    const vein = .5+.29*cos(1.47*t+4*y+variant)+.21*sin(9*y-.67*t)
+    const heat = Math.min(1,.065+crown*(.28+.56*vein+.65*junction))
+    return vertex(p,n,mix(basalt,mix(ember,gold,heat**6),heat**2))
   }
   const rows = Array.from({length:31},(_,i)=>i)
   // The union of the rows to either side includes every T junction.
   const high = rows.filter(i=>near || i%6===0 || i%5===0 || (!far && i%3===0))
   const low = rows.filter(i=>near || i%3===0 || i%5===0)
-  const outer = rows.filter(i=>near || i%3===0)
+  const outer = rows.filter(i=>i%3===0 || (near && i%3===1))
   const a = .408, b = 1.164, c = 1.61
   const end: Corner[][] = [[],[]]
   function band(left: number, right: number, width: number, across: number, lower: number[], upper: number[]) {
@@ -66,50 +77,57 @@ function carve(variant: number, level: number) {
       const center: Corner = [start+width/2,(left+right)/2]
       const stone = mix(shale,ash,.29+.15*sin(31*left+start*2.1+variant))
       const middle = surface(center)
+      const seat = start===12 && width===6
+      const rise = (.037+.009*sin(19*left+start+variant))*(width===3 ? .58 : 1)*(.42+.58*cos((center[0]-15)*.102))
       let loop = corners.map(edge)
       // Roll each face towards its narrow hot rim. Radial normals at
       // the shoulders keep even the smaller pillows smooth on a phone.
-      for (const shoulder of near ? [false,true] : [false]) {
-        const f = shoulder ? .37 : width===3 ? .095 : .055
+      if (seat) {
+        middle.p.set(0,1.06,0)
+        middle.n.set(0,1,0)
+      }
+      for (const shoulder of near || seat ? [false,true] : [false]) {
+        const f = shoulder ? .42 : width===3 ? .086 : .046
         const inside = corners.map(([t,y])=>{
+          // A worn oval under both moths. The same plane at every level
+          // keeps their six feet at the height used by volcanicPose.
+          if (seat && shoulder) {
+            const x = (t-15)/3, z = y/a, r = Math.hypot(x,z)
+            return vertex(new Vector3(.193*x/r,1.06,.152*z/r),middle.n,stone)
+          }
           const {p,n} = surface([t+(center[0]-t)*f,y+(center[1]-y)*f])
           const out = p.clone().sub(middle.p)
           out.addScaledVector(n,-out.dot(n)).normalize()
-          p.addScaledVector(n,shoulder ? .014 : .003)
-          n.addScaledVector(out,shoulder ? .11 : .29).normalize()
-          return vertex(p,n,mix(basalt,stone,shoulder ? .88 : .28))
+          p.addScaledVector(n,rise*(shoulder ? .77 : .105))
+          n.addScaledVector(out,shoulder ? .22 : .51).normalize()
+          return vertex(p,n,mix(basalt,stone,shoulder ? .94 : .29))
         })
         strip(loop,inside)
         loop = inside
       }
-      fan(loop,vertex(middle.p.addScaledVector(middle.n,.019),middle.n,stone))
+      fan(loop,vertex(middle.p.addScaledVector(middle.n,seat ? 0 : rise),middle.n,stone))
     }
   }
-  const marginal = far ? 1 : 2, costal = near ? 4 : far ? 2 : 3
+  const marginal = near ? 2 : 1, costal = near ? 4 : far ? 2 : 3
   band(-c,-b,3,marginal,outer,low)
   band(-b,-a,5,costal,low,high)
   band(-a,a,6,near ? 6 : far ? 2 : 4,high,high)
   band(a,b,5,costal,high,low)
   band(b,c,3,marginal,low,outer)
-  // Follow the entire scalloped outline back under the lip. The edge of
-  // the last course meets the same orange vein as the top of the skirt.
+  // One continuous bevel underneath the cold skirt, closed by a fan.
   const rim = [...end[0]]
   for (const t of outer) if (t<30) rim.push([t,c])
   rim.push(...end[1])
   for (let i=outer.length-1;i>0;i--) rim.push([outer[i],-c])
-  let loop = rim.map(edge)
-  for (const under of [false,true]) {
-    const inner = rim.map(corner=>{
-      const {p,n} = surface(corner)
-      const extent = under ? .89 : 1
-      p.set(p.x*extent,p.y-(under ? .079 : .012),p.z*extent)
-      n.y = under ? -1.9 : -.23
-      return vertex(p,n.normalize(),under ? basalt : shale)
-    })
-    strip(inner,loop)
-    loop = inner
-  }
-  fan(loop.reverse(),vertex(new Vector3(0,.246,0),new Vector3(0,-1,0),basalt))
+  const lip = rim.map(edge)
+  const under = rim.map(corner=>{
+    const {p,n} = surface(corner)
+    p.set(.9*p.x,p.y-.073,.9*p.z)
+    n.y = -1.9
+    return vertex(p,n.normalize(),basalt)
+  })
+  strip(under,lip)
+  fan(under.reverse(),vertex(new Vector3(0,.246,0),new Vector3(0,-1,0),basalt))
   const g = new BufferGeometry()
   g.setAttribute('position',new Float32BufferAttribute(xyz,3))
   g.setAttribute('color',new Float32BufferAttribute(tint,3))
