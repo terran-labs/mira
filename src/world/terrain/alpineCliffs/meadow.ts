@@ -289,8 +289,29 @@ export function seatKnob(sampler: HeightSampler, it: TerrainOutcropping): Terrai
   }
 }
 
+let knobPoints: ShellSample[] | undefined
 /**
- * Broken rock round each knob: blocks the face has shed lying against its foot, largest nearest,
+ * How far downhill of a knob's centre its drawn rock still stands out of the ground, in metres,
+ * anywhere within `half` metres of a place `across` the slope. Undefined where no rock shows.
+ */
+function faceReach(sampler: HeightSampler, knob: TerrainOutcropping, across: number, half: number): number | undefined {
+  if (!knobPoints) {
+    knobPoints = []
+    // Row 8 is the seat ring; the rows below it are the buried skirt.
+    for (let j = 8; j <= ROWS; j++) for (let i = 0; i < COLUMNS; i++) knobPoints.push(sculptKnob(i, j))
+  }
+  const dx = Math.sin(knob.yaw), dz = Math.cos(knob.yaw)
+  let reach = -Infinity
+  for (const point of knobPoints) {
+    const x = point.x * knob.sx, z = point.z * knob.sz
+    if (z <= reach || Math.abs(x - across) > half) continue
+    if (knob.y + point.y * knob.sy > sampler.heightAt(knob.x + dx * z + dz * x, knob.z + dz * z - dx * x)) reach = z
+  }
+  return Number.isFinite(reach) ? reach : undefined
+}
+
+/**
+ * Broken rock round each knob: blocks the face has shed lying at its foot,
  * chips trailing downhill from them, and a few slabs half buried where the back runs into the
  * slope. The same stones as the cliffs' talus (graniteBoulders/talus.ts). Each lies on the slope
  * and is sunk into the turf; blocks and slabs are solid, chips are not.
@@ -332,13 +353,18 @@ export function plantKnobAprons(data: TerrainData, sampler: HeightSampler, knobs
       rolls.push(random())
       return true
     }
-    // Shed blocks against the foot of the face, the largest first and nearest.
-    const foot = knob.sz * 0.95
+    // Shed blocks at the foot of the face, the largest first. Each lies where the drawn rock meets
+    // the ground at its own place across the slope, give or take its own tumble. Measured from the
+    // footprint's edge instead, they made a straight row standing clear of a rock that curves away.
     const blocks = 3 + Math.floor(random() * 3)
     for (let i = 0; i < 24 && apron.length < blocks; i++) {
       const r = Math.max(0.68, 1.35 - apron.length * 0.17 - random() * 0.2)
-      const off = foot + r * 0.35 + apron.length * 0.5 + random() * 0.9
+      const tumble = random() * 2.5
       const across = (random() - 0.5) * knob.sx * 1.2
+      // Over the block's whole width, so it clears the rock beside it where the edge curves.
+      const reach = faceReach(sampler, knob, across, r + 0.2)
+      if (reach === undefined) continue
+      const off = reach + r * 0.9 + tumble
       seat(knob.x + dx * off + dz * across, knob.z + dz * off - dx * across, r, random() < 0.5 ? 6 : 7, 0.5 + random() * 0.3, 0.33)
     }
     // Chips trail away downhill from each block, smaller and wider apart the farther they lie.
