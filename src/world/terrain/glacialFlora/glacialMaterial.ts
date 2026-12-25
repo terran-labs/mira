@@ -81,7 +81,7 @@ const BARK_SHADE_FAR = 35
 const CROWN_SHADE = 0.12
 /** How much rougher a needle is at full night. Smooth ice mirrored the low moon in hard white flashes that bloomed; now it catches it softly. */
 const NEEDLE_NIGHT = 0.45
-/** A flower's or a bell's share of its ground's colour at the foot, gone this many metres up. */
+/** A flower's or a bell's share of its ground's colour at the foot, gone this many metres up. The shared foot (vegBlend.ts, `rootInGround`) ends 3 cm up a leaf, a hard step for a petal that lies on the ground. */
 const LEAF_FOOT = 0.7
 const LEAF_FADE = 1
 
