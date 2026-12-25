@@ -204,10 +204,19 @@ describe('Glacial residents (#1012)', () => {
       const frozen = mouth.clone(), time = family.shownSeconds
       game.isPaused = true
       clock += 10
-      family.update(1)
+      family.update(.01)
       expect(family.shownSeconds).toBe(time)
       expect(family.mouth(speaker!.speaker, mouth)).toBe(true)
       expect(mouth.distanceTo(frozen)).toBeLessThan(1e-5)
+      // After a room correction, walking can catch up gently. The reply must
+      // already match the mixer's clock, even if the step barely advanced.
+      game.isPaused = false
+      clock = time + turn.replyDelay
+      family.update(.02)
+      const reply = yetiSpeechAt(seed, clock + phase, turn)
+      expect(reply.kind).toBe('reply')
+      expect(reply.voiceOpen).toBeGreaterThan(0)
+      expect(family.speech).toEqual(reply)
     } finally {
       family?.dispose()
       setDayClock(roomSeconds)

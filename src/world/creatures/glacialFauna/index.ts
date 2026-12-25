@@ -27,6 +27,7 @@ import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '..
 import { dayNow } from '../../sky/dayCycle'
 import { hourWhere } from '../../sky/hourWhere'
 import { createYetiSpeechCue, yetiSpeechAt, type YetiSpeechCue } from '../../yetiCamp/language/timing'
+import { createSingingPose } from '../../yetiCamp/life/singing'
 import { createSunsetWatch } from '../../yetiCamp/sky/sunset'
 import { freezeMatrix } from '../../staticMatrix'
 import { isGlacialWorld } from '../../terrain/glacialFlora/glacialPlacement'
@@ -53,7 +54,7 @@ import { yeti, yetiLookAtRest, type Yeti, type YetiLook } from './yeti'
 import { carryPose, ride } from './yetiCarry'
 import { coatSlots, yetiCoats } from './yetiCoats'
 import { campHands, foldKnees, restHands } from './yetiHands'
-import { atFire, cueFor, newYetiCue, type YetiContext } from './yetiLife'
+import { atFire, cueFor, gatheringWeight, newYetiCue, type YetiContext } from './yetiLife'
 import { YETI_FAMILY, YETI_RIDER, type YetiAge } from './yetiSpecies'
 
 /** How far off a resident is drawn, metres, before the quality level's scale. They are large and pale on a pale world. */
@@ -149,6 +150,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
   const gathering = plans.gathering
   const watch = gathering && createSunsetWatch(gathering, { size: data.size, heightAt: land })
   const exchange = gathering ? createYetiSpeechCue() : undefined
+  const singing = gathering && createSingingPose(gathering)
   const context: YetiContext = { gathering, hour: 0, settled: 0 }
   const group = joint(scene, 'Glacial residents')
   freezeMatrix(group)
@@ -279,6 +281,9 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
   const previous = camera.position.clone()
   const offset = homes.map(() => ({ x: 0, z: 0, near: false }))
   let shown = Number.NaN, last = 0, selfReady = false, waver = -1, waveSince = 0
+  // Walking eases through clock corrections. The mixer and mouths must take
+  // the correction together, but a paused redraw keeps the last vowel.
+  let voiceTime = Number.NaN
   /** How far down from the woven seat the smallest is, 0 riding to 1 on the snow. */
   let down = 0
 
@@ -365,6 +370,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
         * (1 - look.wave) * (1 - warmth) * (1 - look.huddle) : 0
       const cue = cueFor(one.index, shown, look.cue, context)
       if (cue.sit > 0) {
+        singing?.apply(one.index, cue)
         look.sit = Math.max(look.sit, cue.sit)
         turn = turn * warmth - cue.turn
         look.alert = Math.max(look.alert, cue.sit)
@@ -460,6 +466,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     }
     if (!frozen) {
       const room = dayNow()
+      voiceTime = room
       if (!initialized || !(Math.abs(room - shown) < 20) || !(dt > 0 && dt < .6)) shown = room
       else shown += dt * (1 + Math.max(-.5, Math.min(.5, (room - shown - dt) * .5)))
     }
@@ -484,7 +491,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
       context.hour = hourWhere(plans.yeti.x, data.size, shown)
       const sunset = watch?.(shown)
       context.sunset = sunset && sunset.weight > 0 ? sunset : undefined
-      context.speech = context.sunset ? undefined : yetiSpeechAt(gathering.seed, shown + gathering.phase, exchange)
+      context.speech = context.sunset ? undefined : yetiSpeechAt(gathering.seed, voiceTime + gathering.phase, exchange)
     } else {
       context.sunset = context.speech = undefined
     }
@@ -493,6 +500,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
       b.pose = b.one.pose
       residents.advance(b.one, shown, now, people, vehicles, frozen)
     }
+    if (offset[0].near) singing?.sample(voiceTime, residents.yeti, !context.sunset && gatheringWeight(context.hour) > 0)
     const selected = offset[0].near ? fullCoats(camera, offset[0], near2, coatSlots(profile, qualityBudget(profile))) : undefined
     for (const b of bodies) {
       const o = offset[b.home], one = b.one
