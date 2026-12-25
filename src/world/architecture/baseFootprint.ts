@@ -85,7 +85,7 @@ function top(p: ArchPrimitive): number {
 }
 
 /** The tallest of the older overlook stations, which carry no plan (m). */
-const STATION_TOP = 62
+const STATION_TOP = 64
 const tops = new WeakMap<SpaceBasePlan, number>()
 
 /** The height (m) a flying vehicle has to clear a base by. */
