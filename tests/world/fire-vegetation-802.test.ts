@@ -192,7 +192,7 @@ describe('Fire vegetation (#802)', () => {
     const keep = lodDitherKeep(attribute<'float'>('lodFade', 'float'))
     expect(validateShaderMesh(new Mesh(far, impostorMaterial(baked as unknown as ImpostorAtlas, uniforms, phone ? 2 : 3, keep, flatLight)))).toEqual([])
   })
-  // The plants are baked again for each world and each change of quality profile. A scratch or a depth buffer kept
+  // The plants are baked again for each world and each rebuild of its land. A scratch or a depth buffer kept
   // from one bake is memory a phone never gets back; a part of the atlas left out is a plant that vanishes far away.
   it('fills the far pictures at every bake, and keeps only the pictures', () => {
     const map = new DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1)
@@ -218,7 +218,7 @@ describe('Fire vegetation (#802)', () => {
     }
     for (let world = 0; world < 2; world++) {
       const plants = [1, 2, 3].map((h) => new BoxGeometry(1, h, 1))
-      const baked = bakeImpostors(renderer as unknown as WebGPURenderer, plants, map, 48, undefined, undefined, [1, 1, 1])
+      const baked = bakeImpostors(renderer as unknown as WebGPURenderer, plants, map, 48, undefined, undefined, true)
       expect([...live].map((t) => t.texture)).toEqual([baked.color, baked.normal])
       for (const t of live) {
         expect(t.depthBuffer).toBe(false)
@@ -231,9 +231,9 @@ describe('Fire vegetation (#802)', () => {
     }
     // A bake that fails gives the screen back: the game would go on drawing into a scratch nobody sees.
     const plants = [1, 2, 3].map((h) => new BoxGeometry(1, h, 1))
-    for (const fill of [[1, 1, 1], undefined]) for (failAfter of [1, 2]) {
-      if (!fill && failAfter === 2) continue
-      expect(() => bakeImpostors(renderer as unknown as WebGPURenderer, plants, map, 48, undefined, undefined, fill)).toThrow('the device is gone')
+    for (const soft of [true, false]) for (failAfter of [1, 2]) {
+      if (!soft && failAfter === 2) continue
+      expect(() => bakeImpostors(renderer as unknown as WebGPURenderer, plants, map, 48, undefined, undefined, soft)).toThrow('the device is gone')
       expect([target, renderer.autoClear, live.size]).toEqual([null, true, 0])
     }
   })

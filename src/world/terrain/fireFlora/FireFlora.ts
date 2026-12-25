@@ -39,13 +39,6 @@ export const FIRE_LOD = registerLodKind({
   reaches: () => [(view.small ? 14 : 45) * view.detail, (view.small ? 40 : 105) * view.detail],
 })
 
-/**
- * The gain on each picture's coverage, in the order of `species`, that holds its area at the middle shape's
- * where the two change over. Worked out from both shapes at 48 and at 80 texels (issue 1015): with no gain the
- * araucaria is 17 per cent too full and the cycad 8.
- */
-const FAR_FILL = [0.77, 0.98, 0.84] as const
-
 export interface FireFloraRecord {
   p: ReturnType<typeof fireSites>[number]
   tilt: T.Quaternion
@@ -163,7 +156,7 @@ export function createFireFlora(
     fireFarDots.value,
     undefined,
     bakedLights(map),
-    FAR_FILL,
+    true,
   )
   const farGeometry = impostorGeometry(sites.length)
   const trees = farGeometry.getAttribute('tree') as T.InstancedBufferAttribute

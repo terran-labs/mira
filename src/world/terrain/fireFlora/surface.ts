@@ -195,13 +195,20 @@ const FIRE_LIGHT = vec3(1, 0.28, 0.026)
 const EMBER = 4.2
 /** How much of its heat a hot part gives, by its paint. */
 const hotPaint = (red: T.Node<'float'>) => red.mul(0.8).add(0.2)
+/** The heat, and the strength of a branch end's embers, that a night's exposure shows about half as bright as it can. */
+const HALF_BRIGHT = { heat: 0.14, embers: 1 }
 /**
  * What the bake of the flat pictures writes for a plant's own light: the conifer's embers, or the heat of the
  * tree fern's spire and curls and of the cycad's cone, by its paint. No plant has both, so one channel holds them.
+ *
+ * It is written as bright as the screen shows it at night, light / (light + half), and `flatLight` turns it back.
+ * The eye's exposure is so high then that a tenth of a lamp's light still shows as a third of the lamp. With the light
+ * itself in the picture every blur of it, over the edge of a texel or into the next view, came out as a larger
+ * lamp: a cycad's cone gave three times the light of its shape's (issue 1015). A share of this is a share of what is seen.
  */
 export const bakedLights = (map: T.Texture) => {
-  const warmth = attribute('warmth', 'float')
-  return warmth.negate().max(0).add(warmth.max(0).mul(hotPaint(texture(map, uv()).r))).clamp(0, 1)
+  const warmth = attribute('warmth', 'float'), shown = (light: T.Node<'float'>, half: number) => light.div(light.add(half))
+  return shown(warmth.negate().clamp(0, 1), HALF_BRIGHT.embers).add(shown(warmth.max(0).mul(hotPaint(texture(map, uv()).r)), HALF_BRIGHT.heat))
 }
 
 export function fireSurface(map: T.Texture, mobile: boolean, sun: T.Vector3) {
@@ -259,16 +266,19 @@ export function fireSurface(map: T.Texture, mobile: boolean, sun: T.Vector3) {
   // normal round on the back of a leaf, and that side then takes the orange light off the ground: on
   // phones, which have no bump, a green tree turned brown as it changed from the picture to its shape.
   material.normalNode = mobile ? normalViewGeometry : bumpMap(tex.g, float(0.42), normalViewGeometry)
-  // The flat picture's embers: the same branch ends, baked (bakedLights). As much light in all as the
-  // points above give where the shape gives way to the picture: at 32 m on a phone and three times as far on
-  // desktop, where the points have already faded. A picture holds a little under half of the branch ends' area.
-  const embers = dusk.mul(mobile ? 0.5 : 0.32)
+  // The flat picture's embers: the same branch ends, baked (bakedLights). As bright on the screen in all as the
+  // points above are where the shape gives way to the picture: at 32 m on a phone and three times as far on
+  // desktop, where the points have already faded.
+  const embers = dusk.mul(mobile ? 0.3 : 0.2)
   /**
    * The flat picture's own light: its embers or its heat, and daylight coming through its leaves as through the
    * shapes'. `kind` is the plant's place in `species`. The conifer, the first, has embers; the others burn as
    * their shapes do, so a cycad's cone does not go out where the tree changes to its picture (issue 1015).
    */
-  const flatLight = (lights: T.Node<'float'>, colour: T.Node<'vec3'>, leafy: T.Node<'float'>, kind: T.Node<'float'>) =>
-    scatter(colour, leafy).add(FIRE_LIGHT.mul(lights.mul(kind.greaterThan(0.5).select(burn, embers))))
+  const flatLight = (lights: T.Node<'float'>, colour: T.Node<'vec3'>, leafy: T.Node<'float'>, kind: T.Node<'float'>) => {
+    // No lamp is written brighter than 0.83. The bound keeps an outline's last sliver, divided by next to nothing, finite.
+    const hot = kind.greaterThan(0.5), shown = lights.clamp(0, 0.95), light = shown.div(shown.oneMinus())
+    return scatter(colour, leafy).add(FIRE_LIGHT.mul(light.mul(hot.select(burn.mul(HALF_BRIGHT.heat), embers.mul(HALF_BRIGHT.embers)))))
+  }
   return { material, clock, dusk, leaf, flatLight }
 }
