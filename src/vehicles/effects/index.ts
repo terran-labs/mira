@@ -55,7 +55,8 @@ import {groundColour,markRatio,terrainDustColour,type RGB} from './groundTone'
 import {deckBelow,dustSourceAt,type DustTerrain} from './dustSource'
 import {terrainMarsRealism} from '../../../shared/previewParams'
 import {marsRealismActive} from '../../world/terrain/marsRegolith'
-import {MARK_END_FADE,seabedSilt,tyreMarkFadeIn,tyreMarkLife,tyreMarkPressedSnow,tyreMarkShoulder,tyreMarkSoftness,tyreMarkStrength,tyreMarkWallShade} from './markParams'
+import {MARK_END_FADE,bootprintStrength,seabedSilt,tyreMarkFadeIn,tyreMarkLife,tyreMarkPressedSnow,tyreMarkShoulder,tyreMarkSoftness,tyreMarkStrength,tyreMarkWallShade} from './markParams'
+import {baseGround} from '../../world/terrain/surface'
 import type {SurfaceKind} from '../../world/terrain/surface'
 import {windDrift} from '../../world/weather'
 import {warmGear} from '../../gear/warm'
@@ -147,6 +148,26 @@ const dustColor=new T.Color(.48,.27,.12),markColor=new T.Color(),blendedMarkColo
 const dustRgb:RGB=[0,0,0]
 /** The tank's two tracks: half the distance between them, metres, and their mark's width. */
 const TANK_TRACK_X=1.05,TANK_MARK_WIDTH=.8
+/**
+ * A bootprint (#887), metres: from the landing point back to the heel and on to the toe, the
+ * sole's width, and the run distance written at heel and toe so each end fades out softly
+ * (the mark shader eases a mark in over MARK_END_FADE metres of run).
+ */
+const BOOT_HEEL=.16,BOOT_TOE=.2,BOOT_WIDTH=.2,BOOT_END_RUN=.55
+/**
+ * A boot presses its whole weight into one small patch: a print is laid at a style's sliding
+ * strength, its strongest. The first frames (23 December 2026) showed nothing at all at 0.35 of
+ * the way there with the ends faded to a twentieth: a 13 cm smudge under the ball of the foot.
+ */
+const BOOT_PRESS=1
+/**
+ * Ground soft enough to take a print (#887). A boot leaves one on these, and on any ground wet
+ * from a shore; grass springs back and rock, road, ice and glass take nothing. A surface rule,
+ * not an opacity: a print either reads or is not laid.
+ */
+const BOOT_SOFT:ReadonlySet<string>=new Set(['sand','snow','mud','dust','regolith','track'])
+const bootHeel=new T.Vector3(),bootToe=new T.Vector3(),bootAlong=new T.Vector3()
+const bootJoin={widthA:0}
 /** Quads kept per wheel for fading a mark's live leading/trailing end: enough to exceed MARK_END_FADE cleanly. */
 const RECENT=Math.ceil(MARK_END_FADE/.75)+2
 /** Characteristic distance (m) over which width, alpha, colour, tread, and snow-rut tint ease across surface transitions (~90% by MARK_END_FADE). */
@@ -672,6 +693,8 @@ class VehicleEffects {
   private pendingLanding=0
   private inLiquid=false
   private wasGrounded=false
+  /** Boots this vehicle had put down when last looked at; -1 until the first look (#887). */
+  private steps=-1
   private lastVertical=0
   private lastTeleportSeq=0
   private throttle=0
@@ -988,6 +1011,66 @@ class VehicleEffects {
   /** Sample the drawn terrain height at `(x, z)` once bound per vehicle, for zero-allocation curved-world mark anchoring. */
   private readonly terrainSurfaceY=(x:number,z:number)=>this.terrain.renderHeightAt?this.terrain.renderHeightAt(x,z):this.terrain.heightAt(x,z)
   /** Wheel `i`'s mark ends here: its last metre fades out instead of stopping square. */
+  /**
+   * Press one bootprint where the vehicle's newest footfall landed (#887): two quads in the tyre
+   * mark batch, heel to ball and ball to toe, strongest under the ball and fading to both ends.
+   * It takes the ground's own mark style and colour, so it is pale and deep in snow, dark on
+   * wet sand and faint on rock, and it fades on the tyre marks' clock.
+   */
+  private bootprint(){
+    const press=bootprintStrength.value
+    const step=this.vehicle.lastFootfall
+    if(!step||!(press>0)||!(tyreMarkStrength.value>0))return
+    const w=this.world,terrain=this.terrain
+    wp.copy(step.point)
+    if(!Number.isFinite(wp.x+wp.y+wp.z))return
+    const y=terrain.supportBelow?terrain.supportBelow(wp.x,wp.y+.5,wp.z):terrain.heightAt(wp.x,wp.z)
+    // The gait's landing point is on the surface it probed; a floor far from it is another floor.
+    if(!Number.isFinite(y)||Math.abs(wp.y-y)>.6)return
+    wp.y=y
+    const liquid=terrain.liquidHeightAt?.(wp.x,wp.z)??-Infinity
+    if(Number.isFinite(liquid)&&liquid>=y-.01){
+      const liquidTerrain=terrain as Terrain & {liquidKindAt?(x:number,z:number):string|null}
+      if(liquidTerrain.liquidKindAt?.(wp.x,wp.z)!=='water')return
+    }
+    terrain.normalAt(wp.x,wp.z,normal)
+    // The boot's heading, laid flat on the ground it stands on.
+    bootAlong.copy(step.facing).addScaledVector(normal,-step.facing.dot(normal))
+    if(!(bootAlong.lengthSq()>1e-6))return
+    bootAlong.normalize()
+    side.copy(bootAlong).cross(normal).normalize()
+    // Anchor it as a wheel's mark is anchored, so it stays under the boot on a curved world (#528, #812).
+    const markInvR=rigidCurve.value?curveFactor():0
+    markWp.copy(wp)
+    if(markInvR>0){
+      const bodyPos=this.vehicle.body.translation?.()
+      if(bodyPos&&Number.isFinite(bodyPos.x+bodyPos.y+bodyPos.z))anchorPivot.set(bodyPos.x,bodyPos.y,bodyPos.z)
+      else anchorPivot.copy(this.vehicle.object.position)
+      const origGround=Math.abs(wp.y*markInvR)>.005?this.terrainSurfaceY(wp.x,wp.z):undefined
+      markAnchor(anchorPivot,markWp,normal,markInvR,this.terrainSurfaceY,origGround)
+    }
+    markWp.addScaledVector(normal,.04)
+    const look=terrain.lookIndex?.()??0
+    const kind=(terrain.groundAt?.(wp.x,wp.y,wp.z)??terrain.surfaceAt?.(wp.x,wp.z)??'dust') as SurfaceKind
+    const style=terrain.surfaceAt?treadStyleFor(look,kind,marsRealismActive(look,terrainMarsRealism.value),tyreMarkPressedSnow.value>0):DEFAULT_TREAD
+    const laid=wheelMark(style,kind,liquid-y,BOOT_PRESS,wheelLaid)
+    if(!BOOT_SOFT.has(kind)&&!laid.wet)return
+    // A worn track is the world's own ground worn bare, with turf left along its middle on a grass world.
+    // The road grid is too coarse to tell rut from turf, so a track takes a print only where the ground
+    // around it would: across sand or dust, not across grass.
+    if(kind==='track'&&!laid.wet&&!BOOT_SOFT.has(baseGround(look)))return
+    const c=markRatio(look,kind,style,markVariant(style))
+    markColor.setRGB(markChannel(c[0],laid),markChannel(c[1],laid),markChannel(c[2],laid))
+    const alpha=laid.alpha*press,life=laid.life*tyreMarkLife.value
+    const width=trailWidthAt(BOOT_WIDTH*(laid.width/style.width),markWp.y,markInvR)
+    bootHeel.copy(markWp).addScaledVector(bootAlong,-BOOT_HEEL)
+    bootToe.copy(markWp).addScaledVector(bootAlong,BOOT_TOE)
+    // The heel is a little narrower than the ball of the foot.
+    bootJoin.widthA=width*.8
+    w.marks.mark(bootHeel,markWp,side,width,life,alpha,alpha,markColor,markColor,laid.tread,BOOT_END_RUN,MARK_END_FADE,w.clock,-1,laid.tint,bootJoin)
+    const toe=w.marks.mark(markWp,bootToe,side,width*.9,life,alpha,alpha,markColor,markColor,laid.tread,OPEN_END,OPEN_END,w.clock,-1,laid.tint)
+    if(toe>=0)w.marks.endAt(toe,MARK_END_FADE,BOOT_END_RUN)
+  }
   private endMark(i:number){
     if(!this.hasMark[i])return
     this.hasMark[i]=false
@@ -1126,9 +1209,10 @@ class VehicleEffects {
     if(far)this.inLava=false;else this.lavaFire(dt,raw,speed,liquid,lavaRateScale,centerKind)
     // A sealed zorb has no running engine plume, headlights, or tyre contact. Keep tail lamps
     // current above; particles already in flight finish their bounded lifetime.
-    if(v.zorbed){this.reset();return}
+    // Steps taken unseen (in the Zorb, or beyond draw distance) are not owed a print later.
+    if(v.zorbed){this.steps=v.footfalls;this.reset();return}
     // Suppress distant emissions. Existing particles continue their bounded shader lifetime.
-    if(far)return
+    if(far){this.steps=v.footfalls;return}
     this.dustTimer+=dt;this.trailTimer+=dt
     const grounded=v.wheelsGrounded>0
     const impact=this.pendingLanding||(!this.buggy&&grounded&&!this.wasGrounded?-this.lastVertical:0)
@@ -1145,6 +1229,10 @@ class VehicleEffects {
       w.puff(at.set(p.x,liquid+.2,p.z),1.5,splashColor.setRGB(kind==='water'?.5:.65,kind==='water'?.7:.6,kind==='water'?.8:.55))}
     this.inLiquid=inside
     this.wasGrounded=grounded;this.lastVertical=raw.y
+    // A walker leaves a print for each boot that came down since the last frame (#887). The first
+    // look only learns the count, so a rider who walks into view does not stamp a print late.
+    const steps=v.footfalls
+    if(steps!==this.steps){const stepped=this.steps>=0&&steps>this.steps;this.steps=steps;if(stepped)this.bootprint()}
     const tank=v.kind==='tank'
     if(this.wheeled||tank){
       const wheels=tank?2:this.wheelSlots

@@ -4,6 +4,7 @@
  * reads an old room's day length (server/room.ts). See dayCycle.ts for how they are used.
  */
 import { defineParam } from '../../../shared/params'
+import './nocturnalParams'
 
 const w = 'world' as const
 /**

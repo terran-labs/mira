@@ -1,23 +1,29 @@
 /**
  * World link versions (#827). A share link (`alpine.894493~terrain.alpineRevision=2`) names only the
- * settings that differ from what a fresh world of its biome would have. So when a new world setting
- * starts life switched on for fresh worlds (a stamp, like Alpine's ALPINE_SIERRA_SETTINGS), every
- * link written before it would silently pick it up, and open on different ground.
+ * settings that differ from what a fresh world of its biome would have. A row here says that a setting
+ * came later, so links written before it open with the value worlds had then.
  *
- * Each such setting is one row here, with the link version it arrived in. Links written now carry a
- * one-character marker, `v=N` (N the newest version, below), and the reader gives a link every row up
- * to its version at the row's fresh value and every later row at the value worlds had before it
- * (`legacy`). A link with no marker is version 0: it opens exactly the ground it opened on
- * v26.12.2307. Settings a link names outright always win.
+ * Better terrain gets no row. The owner, 24 December 2026 (#819): "In cases where we're improving the
+ * terrain with things that are just better in every way, like this, saving a world should take you to
+ * that world with the improved terrain. If you want to play things exactly as they were, that's what
+ * the previous version system is for."
  *
- * Version 0 includes the eroded Alpine ranges (terrain.alpineGeomorph 1, #807). A compact Alpine link
- * written before #807 shipped cannot be told from one written after it, and the owner decided on
- * 23 December 2026 (#827): "Open the new eroded ranges". So an unmarked Alpine link opens them, and
- * alpineGeomorph has no row here. Saved worlds are a different case and keep their own ground.
+ * When a change is better in every way: give it no setting at all, or make the improved value the
+ * setting's registry default. Then every world that says nothing about it gets it: new worlds, old
+ * links and old saves. No row, no legacy value, no code that keeps or rebuilds the old ground.
  *
- * Adding a feature: append one row with the next version number at the time the branch merges
- * (two branches that both took the same number must renumber the second to merge). Never edit or
- * remove a row once it has shipped: links in the wild carry its number.
+ * When a row is still right: the change is a matter of taste, so both worlds are worth having, or it
+ * would wreck something a player made or chose. Append one row in the merge that stages the branch for
+ * a train, with the trunk's highest number plus one. Never edit or remove a row once it has shipped:
+ * links in the wild carry its number.
+ *
+ * How a row works: links written now carry a one-character marker, `v=N` (N the newest version, below),
+ * and the reader gives a link every row up to its version at the row's fresh value and every later row
+ * at `legacy`. A link with no marker is version 0. Settings a link names outright always win.
+ *
+ * Version 0 includes the eroded Alpine ranges (terrain.alpineGeomorph 1, #807): the owner, 23 December
+ * 2026 (#827), "Open the new eroded ranges". A sparse save from before #807 still opens without them,
+ * because the setting's registry default is 0.
  *
  * Marker cost: `,v=1` is 4 bytes in the link and `%2Cv%3D1` 8 bytes in an invite URL. Written only
  * when a row applies to the link's biome, so links are unchanged until a feature uses it.
@@ -41,8 +47,12 @@ export interface LinkVersionRow {
 /** The link marker's key. Not a world setting, so readers before #827 skip it. */
 export const LINK_VERSION_KEY = 'v'
 
+/** The version the new Alpine river banks (#816) ship in. Assigned at acceptance, in shipping order. */
+export const ALPINE_RIVER_BANKS_VERSION = 1
+
 /** Every versioned world setting, oldest first. */
 export const LINK_VERSIONS: readonly LinkVersionRow[] = [
+  { version: ALPINE_RIVER_BANKS_VERSION, id: 'terrain.alpineRiverBanks', value: 1, legacy: 0, recipes: ['alpine'], sierra: true },
 ]
 
 /** The newest link version (0 while no row exists). */

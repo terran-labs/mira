@@ -26,11 +26,6 @@ import { horizonState, markStaticCurveTree, overHorizon } from '../curve'
 import { freezeMatrix } from '../staticMatrix'
 import type { TerrainStaticObstacle } from '../Terrain'
 import type { TerrainData } from './generate'
-import {
-  createHeroCliffMaterial, ensureHeroCliffKitLoaded, getLoadedHeroCliffKit,
-  onHeroCliffKitReady, registerHeroCliffRenderer,
-  type HeroCliffKitId, type HeroCliffMaterialBundle, type LoadedHeroCliffKit,
-} from './heroCliffKit'
 import type { HeightSampler } from './sampler'
 import { composeBands } from './alpineCliffs/bands'
 import { ShoreBoulders, type GraniteInstance } from './ShoreBoulders'
@@ -78,8 +73,6 @@ export interface OutcropRecipe {
   readonly id: string
   readonly groupName: string
   readonly meshPrefix: string
-  /** Optional lazy-loaded biome Hero Cliff Kit ID applied to sheer cliff archetypes (0 & 1). */
-  readonly heroCliffKitId?: HeroCliffKitId
   matches(data: TerrainData): boolean
   plant(data: TerrainData, sampler: HeightSampler): TerrainOutcropping[]
   buildGeometry(archetype: OutcropArchetype, mobile: boolean): THREE.BufferGeometry
@@ -105,7 +98,6 @@ export interface OutcropStats {
   drawCalls: number
   triangles: number
   visibleTriangles: number
-  heroKitActive: boolean
 }
 
 const STREAM_ACTIVATE_R = 190
@@ -163,8 +155,6 @@ const usesButtresses = (recipe: OutcropRecipe) => recipe.id === 'alpine-granite'
 export class TerrainOutcroppings implements System {
   readonly group = new THREE.Group()
   private readonly recipeAssets = new Map<string, RecipeAssets>()
-  private readonly heroMatCache = new Map<string, { tex: THREE.Texture; bundle: HeroCliffMaterialBundle }>()
-  private readonly stopHeroReady: () => void
   private activeRecipe: OutcropRecipe | null = null
   private batches: ArchetypeBatch[] = []
   private readonly candidates: MobilePick[] = []
@@ -212,14 +202,7 @@ export class TerrainOutcroppings implements System {
     private readonly camera: THREE.Camera,
     private readonly recipes: readonly OutcropRecipe[],
     private readonly streamColliders = false,
-    renderer?: THREE.WebGPURenderer,
   ) {
-    if (renderer) registerHeroCliffRenderer(renderer)
-    this.stopHeroReady = onHeroCliffKitReady((kitId, kit) => {
-      if (this.activeRecipe?.heroCliffKitId === kitId && !usesButtresses(this.activeRecipe) && this.batches.length > 0) {
-        this.applyHeroCliffKit(kit)
-      }
-    })
     this.group.name = 'terrain-outcroppings'
     freezeMatrix(this.group)
     this.scene.add(this.group)
@@ -369,81 +352,10 @@ export class TerrainOutcroppings implements System {
       drawCalls: this.batches.length,
       triangles: totalTris,
       visibleTriangles: totalTris,
-      heroKitActive: false,
     }
     this.cullDirty = true
     markStaticCurveTree(this.group)
     if (procedural) this.refreshVisibility()
-
-    // Other recipes can still opt into the legacy kit. A late decode must never
-    // replace a procedural surface after its matching collider has been created.
-    if (!procedural && recipe.heroCliffKitId) {
-      const loaded = getLoadedHeroCliffKit(recipe.heroCliffKitId)
-      if (loaded) this.applyHeroCliffKit(loaded)
-      else void ensureHeroCliffKitLoaded(recipe.heroCliffKitId)
-    }
-  }
-
-  /**
-   * Swap sheer-cliff archetypes (0 = Hero Face, 1 = Hero Wing) to the lazily loaded biome Hero
-   * Cliff Kit while keeping hillside archetypes (2 & 3) on Path A procedural geometry. Replaces
-   * the two InstancedMesh objects cleanly so WebGPU builds fresh attribute layouts with zero
-   * stale bindings.
-   */
-  applyHeroCliffKit(kit: LoadedHeroCliffKit): void {
-    const recipe = this.activeRecipe
-    if (!recipe || recipe.heroCliffKitId !== kit.id || !this.batches.length) return
-    this.cliffView = null
-
-    let cached = this.heroMatCache.get(kit.id)
-    if (!cached || cached.tex !== kit.mapsTexture) {
-      cached?.bundle.dispose()
-      cached = { tex: kit.mapsTexture, bundle: createHeroCliffMaterial(kit.id, kit.mapsTexture) }
-      this.heroMatCache.set(kit.id, cached)
-    }
-    cached.bundle.syncTerrain(this.sampler.data)
-
-    const mobile = resolvedQualityProfile() === 'mobile'
-    let totalTris = 0
-    for (let i = 0; i < this.batches.length; i++) {
-      const batch = this.batches[i]
-      if (batch.archetype === 0 || batch.archetype === 1) {
-        const nextGeo = batch.archetype === 0 ? kit.faceGeo : kit.wingGeo
-        const nextTris = batch.archetype === 0 ? kit.faceTris : kit.wingTris
-        const oldMesh = batch.mesh
-        const nextMesh = new THREE.InstancedMesh(nextGeo, cached.bundle.material, batch.items.length)
-        nextMesh.name = `${recipe.meshPrefix}-hero-${batch.archetype}`
-        nextMesh.userData.cliffMapLayer = batch.archetype === 0 ? 0 : 1
-        nextMesh.receiveShadow = true
-        nextMesh.castShadow = !mobile
-        for (let k = 0; k < batch.items.length; k++) {
-          const it = batch.items[k]
-          this.writeInstanceMatrix(nextMesh, k, it, it.x, it.z)
-        }
-        nextMesh.count = batch.items.length
-        nextMesh.instanceMatrix.needsUpdate = true
-        nextMesh.frustumCulled = false
-        freezeMatrix(nextMesh)
-        this.group.remove(oldMesh)
-        oldMesh.dispose()
-        retire(oldMesh)
-        this.group.add(nextMesh)
-        batch.mesh = nextMesh
-        batch.triPerInst = nextTris
-      }
-      // An explicit kit swap also pins the remaining shells to their own
-      // batch geometry instead of the normal distance-based detail tiers.
-      for (const s of this.solidSpecs) {
-        if (!('archetype' in s.item) || s.item.archetype !== batch.archetype) continue
-        s.geometry = batch.mesh.geometry
-        if (s.collider) s.collider.setShape(graniteCollider(graniteSurface(s.geometry, s.item)).shape)
-      }
-      totalTris += batch.triPerInst * batch.items.length
-    }
-    this.stats.triangles = totalTris
-    this.stats.heroKitActive = true
-    this.cullDirty = true
-    markStaticCurveTree(this.group)
   }
 
   private writeInstanceMatrix(mesh: THREE.InstancedMesh, i: number, it: TerrainOutcropping, wx: number, wz: number, morph = 0): void {
@@ -775,21 +687,41 @@ export class TerrainOutcroppings implements System {
     this.stats.drawCalls = activeDraws
   }
 
-  /** One mesh per distinct material for covered shader precompile, including the shared talus material. */
-  *precompileMeshes(): Iterable<THREE.Mesh> {
-    if (this.talus) for (const mesh of this.talus.precompileMeshes()) {
-      yield mesh
-      break
-    }
-    const seen = new Set<THREE.Material>()
-    for (let i = 0; i < this.batches.length; i++) {
-      const m = this.batches[i].mesh
-      const mat = m.material as THREE.Material
-      if (!seen.has(mat)) {
-        seen.add(mat)
-        yield m
+  /**
+   * Before a covered draw: give every batch with nothing in view one piece to draw (#1045).
+   *
+   * three shares one shader graph between instanced meshes only while the geometry's attributes
+   * and the instance matrix fit in eight vertex buffers (Instance.js, canReferenceInstanceData).
+   * The cliff shell carries eight attributes of its own, so each distance batch builds a graph of
+   * its own for the picture and for every sun shadow cascade the first time it is drawn. A batch
+   * with no instance is not drawn at all. The farthest batch is empty at most entries, and was
+   * first drawn, and built, when the camera next saw a distant wall: the production probe caught
+   * it at a vehicle switch. The next update() compacts the batches to what is really in view.
+   */
+  prepareCoveredDraw(): void {
+    this.talus?.prepareCovered()
+    const first = this.batches.find(batch => batch.items.length > 0)?.items[0]
+    for (const batch of this.batches) {
+      const mesh = batch.mesh
+      if (mesh.count > 0) continue
+      // A cliff batch draws any site, so the world's first serves it; other recipes draw their own list.
+      const it = this.cliffView ? first : batch.items[0]
+      if (!it) continue
+      this.writeInstanceMatrix(mesh, 0, it, it.x, it.z)
+      mesh.count = 1
+      mesh.instanceMatrix.needsUpdate = true
+      for (const name of ['cliffTile', 'cliffMorph', 'cliffGround', 'cliffDip']) {
+        const attribute = mesh.geometry.getAttribute(name)
+        if (attribute) attribute.needsUpdate = true
       }
     }
+    this.cullDirty = true
+  }
+
+  /** Every batch and every talus level for covered shader precompile: each cliff batch has shader graphs of its own. */
+  *precompileMeshes(): Iterable<THREE.Mesh> {
+    if (this.talus) yield* this.talus.precompileMeshes()
+    for (const batch of this.batches) yield batch.mesh
   }
 
   precompileQualityMeshes(): Iterable<THREE.Mesh> {
@@ -824,7 +756,6 @@ export class TerrainOutcroppings implements System {
   }
 
   dispose(): void {
-    this.stopHeroReady()
     this.talus?.dispose()
     this.talus = undefined
     this.clear()
@@ -833,8 +764,6 @@ export class TerrainOutcroppings implements System {
       assets.matBundle.material.dispose()
     }
     this.recipeAssets.clear()
-    for (const cached of this.heroMatCache.values()) cached.bundle.dispose()
-    this.heroMatCache.clear()
     this.group.parent?.remove(this.group)
   }
 }
@@ -849,6 +778,5 @@ function emptyStats(): OutcropStats {
     drawCalls: 0,
     triangles: 0,
     visibleTriangles: 0,
-    heroKitActive: false,
   }
 }

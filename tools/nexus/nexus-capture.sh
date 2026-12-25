@@ -1,0 +1,82 @@
+#!/bin/bash
+# nexus-capture.sh <commit> <name> [--server '<command>'] [--with <file>]... [--limit <seconds>] -- '<capture command>'
+#
+# One browser job: a worktree, a server, the capture, the server stopped, the worktree cleaned for the next job or
+# removed (nexus-lib.sh). It waits for a browser slot (nexus-lanes.sh). Both commands run in the worktree and see:
+#   $NEXUS_PORT, $NEXUS_URL   a free port and http://127.0.0.1:<port>/
+#   $MIRA_ROOM_PORT           a free port for the room server, which the dev server starts itself
+#   $NEXUS_OUT                ~/mira-out/<name>, where the capture writes what you want to keep
+# --server  default: the dev server without file watching, nexus-serve.mjs   ('none' for no server)
+# --with    copy an uncommitted script into the worktree's tools folder
+# --limit   the capture's own limit in seconds, default 900. The command sees it as MIRA_HEAVY_TIMEOUT_S
+set -u
+[ $# -ge 4 ] || { sed -n 2,14p "$0"; exit 2; }
+if [ -z "${NEXUS_INNER:-}" ]; then
+  . "$HOME/mira-runner/nexus-lanes.sh"
+  queue_only capture "$@"
+  # The limit around the whole job: 45 minutes, or what --limit asks for and 15 minutes to set up. Until 24 December
+  # 2026 it was 45 minutes whatever --limit said, and a production tier that had asked for two hours met it.
+  ASKED=0; before=""
+  for a in "$@"; do [ "$a" != -- ] || break; [ "$before" != --limit ] || ASKED="${a%.*}"; before="$a"; done
+  case "$ASKED" in ''|*[!0-9]*) ASKED=0 ;; esac
+  WHOLE=$((ASKED + 900)); [ "$WHOLE" -gt 2700 ] || WHOLE=2700
+  exec env NEXUS_INNER=1 MIRA_HEAVY_ROOT="$HOME/mira-locks/${NEXUS_LANE:-browser}" MIRA_HEAVY_SLOTS="${NEXUS_SLOTS:-$BROWSER_SLOTS}" MIRA_HEAVY_LANE=heavy \
+    MIRA_HEAVY_TIMEOUT_S="${NEXUS_TIMEOUT_S:-$WHOLE}" python3 "$HOME/mira-runner/heavy.py" bash "$0" "$@"
+fi
+. "$HOME/mira-runner/nexus-lib.sh"
+COMMIT="$1"; NAME="$2"; shift 2
+SERVER='exec node "$HOME/mira-runner/nexus-serve.mjs"'; LIMIT=900; WITH=(); READY=@vite/client
+# READY: asking our own server for the page would make it read the source, and it would not see files the command copies in.
+while [ $# -gt 0 ]; do case "$1" in
+  --server) SERVER="$2"; READY=""; shift 2 ;;
+  --with) WITH+=("$2"); shift 2 ;;
+  --limit) LIMIT="$2"; shift 2 ;;
+  --) shift; break ;;
+  *) die "unknown option $1" ;;
+esac; done
+[ $# -eq 1 ] || die "give the capture as one quoted command after --"
+case "$NAME" in ''|[!A-Za-z0-9]*|*[!A-Za-z0-9._~-]*) die "the name is one folder name" ;; esac
+[ ! -L "$HOME/mira-out/$NAME" ] || die "~/mira-out/$NAME is a link"
+SERVER_PID=""
+finish() { [ -z "$SERVER_PID" ] || { killtree "$SERVER_PID"; wait "$SERVER_PID" 2>/dev/null; say "server $SERVER_PID stopped"; }; drop_tree; }
+trap finish EXIT; trap 'exit 143' TERM INT
+START=$SECONDS
+make_tree "$COMMIT"
+for f in ${WITH[@]+"${WITH[@]}"}; do cp "$f" "$WT/tools/" || die "could not copy $f"; done
+# tools/browser-checks.mjs starts a server for each file: ours, for the same reason (it watches no files). Since #1103
+# it and the checks take two settings for that and for where their pictures go, because the release's production tier
+# accepts no result from a checkout with changed files. A commit from before that still gets the two edits.
+export MIRA_BROWSER_CHECKS_SERVER="$RUNNER/nexus-serve.mjs" MIRA_CHECK_OUT="$HOME/mira-out/$NAME"
+SETTINGS=1; grep -q MIRA_BROWSER_CHECKS_SERVER "$WT/tools/browser-checks.mjs" 2>/dev/null || SETTINGS=0
+[ "$SETTINGS" = 1 ] || [ ! -f "$WT/tools/browser-checks.mjs" ] || sed -i '' "s#'node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', env.port, '--strictPort'#process.env.HOME + '/mira-runner/nexus-serve.mjs', env.port#" "$WT/tools/browser-checks.mjs"
+# NEXUS_NESTED: a nexus-build.sh in the command runs here and now. Waiting for a suite slot would hold this one idle.
+# The time it has is told to the command, under the name heavy.py uses: the release's production tier refuses to start
+# under too short a limit (tools/release-tiers.mjs), and could not see this one on 24 December 2026. A tier that reads the
+# time it will be stopped at instead (#1103) gets that from `deadline`, right before the command starts.
+export MIRA_HEAVY_TIMEOUT_S="${LIMIT%.*}" NEXUS_NESTED=1 NEXUS_OUT="$HOME/mira-out/$NAME" MIRA_VITE_CACHE="$WT/.vite-cache"; mkdir -p "$NEXUS_OUT"
+read -r NEXUS_PORT MIRA_ROOM_PORT < <(python3 -c 'import socket
+a, b = socket.socket(), socket.socket()
+for s in (a, b): s.bind(("127.0.0.1", 0))
+print(a.getsockname()[1], b.getsockname()[1])')
+export NEXUS_PORT MIRA_ROOM_PORT NEXUS_URL="http://127.0.0.1:$NEXUS_PORT/"
+# The browser checks keep logs and pictures in /tmp by default, outside our home folder.
+export MIRA_BROWSER_CHECKS_LOGS="$NEXUS_OUT/checks"
+[ "$SETTINGS" = 1 ] || [ ! -d "$WT/tests/ui" ] || grep -l "'/tmp/" "$WT"/tests/ui/*.mjs | while read -r f; do sed -i '' "s#'/tmp/#'$NEXUS_OUT/#g" "$f"; done
+if [ "$SERVER" != none ]; then
+  bash -c "$SERVER" >"$NEXUS_OUT/server.log" 2>&1 & SERVER_PID=$!
+  end=$((SECONDS + 300))
+  until curl -sf --max-time 5 -o /dev/null "$NEXUS_URL$READY"; do
+    kill -0 "$SERVER_PID" 2>/dev/null || { tail -20 "$NEXUS_OUT/server.log"; SERVER_PID=""; die "the server ended before it answered"; }
+    [ "$SECONDS" -lt "$end" ] || { tail -20 "$NEXUS_OUT/server.log"; die "no answer at $NEXUS_URL within 300 s"; }
+    sleep 1
+  done
+  say "server $SERVER_PID answers at $NEXUS_URL"
+fi
+deadline "$LIMIT"
+limit "$LIMIT" bash -c "$1" 2>&1 | tee "$NEXUS_OUT/capture.log"; RC=${PIPESTATUS[0]}
+[ "$RC" -ge 124 ] || ENDED=1  # one that was stopped, at its limit (124) or by a signal (128 and up), may have left anything
+# A run that includes the tool tests leaves the same loop behind as a suite does (nexus-strays.py).
+echo "strays from this job: $(python3 -I "$RUNNER/nexus-strays.py" "$WT" | tail -1 | cut -d" " -f2)"
+ls -la "$NEXUS_OUT"
+echo "NEXUS CAPTURE $([ "$RC" = 0 ] && echo DONE || echo FAILED) $SHA rc=$RC wall=$((SECONDS - START))s checkout=$NEXUS_CHECKOUT out=$NEXUS_OUT"
+exit "$RC"

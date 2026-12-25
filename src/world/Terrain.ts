@@ -17,6 +17,7 @@ import type { SurfaceKind } from './terrain/surface'
 import type { SurfBreak } from '../../shared/water/surfBreaks'
 import type { LandmarkKind, LandmarkTier } from '../../shared/mapParams'
 import type { LiquidBody } from './water/liquidWaves'
+import type { GeographyPlace } from './guide/geography'
 
 export type { LandmarkKind, LandmarkTier, LiquidBody }
 
@@ -144,6 +145,8 @@ export interface Terrain {
   hasLava?(): boolean
   /** The planet's single designated entry/materialization point (Pad 0). */
   materializationPoint?(): SpawnPoint
+  /** The clear places round that point, nearest first, where a base stands beside it. */
+  arrivalPlaces?(): readonly { readonly x: number; readonly z: number }[] | undefined
   /** Brightest active arrival on the deck, zero when the deck is idle. */
   setPadArrivalGlow?(strength: number): void
   /** A safe place to spawn player `index`. Deterministic for a given seed. */
@@ -222,7 +225,10 @@ export interface Terrain {
   staged?: boolean
   /** Milliseconds of a staged rebuild's work a frame, where the usual few are too slow. A function is asked every frame. */
   stagedBudgetMs?: number | (() => number) | undefined
-  /** False while a staged rebuild is still in progress. */
+  /**
+   * False from the moment a new world's rebuild is queued until it has finished. A place judged
+   * or taken before then belongs to the ground about to be replaced (#968).
+   */
   readonly ready?: boolean
   /** Resolves when the current staged rebuild (if any) has finished. */
   whenReady?(): Promise<void>
@@ -245,6 +251,8 @@ export interface Terrain {
    * Each entry carries an optional subtype (`kind`) and `#rrggbb` tint for 3-tier minimap rendering.
    */
   landmarks?(): readonly TerrainLandmark[]
+  /** Named mountains, lakes, islands and falls (#1155), the same on every client. Cached until regeneration. */
+  geography?(): readonly GeographyPlace[]
   /** Exact chamber landmark, queried only for a room-confirmed creator. */
   mapSanctum?(cave: CavernPlacement): { x: number; z: number } | null
   /** Static obstacle cylinders (monuments, caves, arch piers/crowns) for bot pathing. */
@@ -277,6 +285,8 @@ export interface Terrain {
   worldForceAt?(x: number, y: number, z: number, out: { x: number; y: number; z: number }, vx?: number, vz?: number): void
   /** Proximity [0, 1] to the nearest cascading waterfall drop, for ambient audio. */
   waterfallProximity?(p: { x: number; y: number; z: number }): number
+  /** How near a space base is and whether the point is under one of its domes, for its hum (#850). */
+  spaceBaseHum?(p: { x: number; y: number; z: number }, out: { near: number; dome: number; x: number; z: number }): { near: number; dome: number; x: number; z: number }
   /** Proximity [0, 1] to the planet monolith landmark, for resonant ambient audio. */
   monumentProximity?(p: { x: number; y: number; z: number }): number
   /** Normalized [0, 1] Venturi tunnel intensity when driving or flying through a natural arch. */

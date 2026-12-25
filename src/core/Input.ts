@@ -89,6 +89,9 @@ class ThrottleAxis {
 /** How long a wave request waits for a rider to take it, in milliseconds: a few frames, no more (#889). */
 export const WAVE_REQUEST_MS = 400
 
+/** What can hold the horn. */
+export type HornHold = 'key' | 'row' | 'touch'
+
 export class Input {
   readonly state: InputState = emptyInput()
   /** Additive UI controls. Special and zorb remain toggles on state; see `toggleZorb`. */
@@ -120,6 +123,7 @@ export class Input {
     return () => { this.clearListeners.delete(listener) }
   }
   private notifyClear(): void {
+    this.endHorn()
     for (const fn of this.clearListeners) fn()
   }
   /** Set true by UI code (chat, text fields) to stop driving while typing. */
@@ -271,6 +275,7 @@ export class Input {
       // A key pressed with Ctrl or Command held is a shortcut (Search's Ctrl or Command K, the
       // browser's own), never driving (#747). Its release still clears below. On a Mac a letter's
       // release while Command is held may never arrive, so it must not be recorded as held.
+      if (e.metaKey) this.releaseHorn('key') // On a Mac, T's own release may never come now.
       if (e.ctrlKey || e.metaKey) return
       if (isEditableTarget(e.target)) return
       if (this.suspended) {
@@ -290,6 +295,7 @@ export class Input {
       }
       if (e.code === 'KeyZ') this.toggleZorb()
       if (e.code === 'KeyU') this.requestFlip()
+      if (e.code === 'KeyT') this.pressHorn('key')
       if (e.code === 'KeyN' && !e.repeat) this.requestWave()
     })
     listen<GamepadEvent>(target as unknown as EventTarget, 'gamepaddisconnected', event => {
@@ -299,7 +305,12 @@ export class Input {
         this.forgetThrottlePad()
       }
     })
-    listen<KeyboardEvent>(target as unknown as EventTarget, 'keyup', (e) => { this.keys.delete(e.code); this.throttleButtons.delete(e.code) })
+    listen<KeyboardEvent>(target as unknown as EventTarget, 'keyup', (e) => {
+      this.keys.delete(e.code); this.throttleButtons.delete(e.code); if (e.code === 'KeyT') this.releaseHorn('key')
+      // A Mac sends no keyup for a key lifted while Command is down, so any key held before Command
+      // may be up already: let go of them all, here and in the camera, or the vehicle drives on (#952).
+      if (e.code === 'MetaLeft' || e.code === 'MetaRight') this.releaseHeld()
+    })
     // Optional Mouse 4 / 5 side thumb buttons mirror Q / E directional air roll (#778) during active play.
     listen<PointerEvent>(target as unknown as EventTarget, 'pointerdown', (e) => {
       if (e.button !== 3 && e.button !== 4) return
@@ -518,6 +529,25 @@ export class Input {
   }
   private flipRequested = false
 
+  /** The horn starts (`down`) or stops. The shell sets this to the audio's horn. It changes nothing about the drive. */
+  onHorn?: (down: boolean) => void
+  /** What is holding the horn: the T key, its row in the HUD, a finger on your vehicle. */
+  private readonly hornHolds = new Set<HornHold>()
+  /** Hold the horn (#1039): it sounds until everything that holds it lets go. */
+  pressHorn(by: HornHold): void {
+    // Pressed twice with no release between: that release was lost, so this is a new horn.
+    this.releaseHorn(by)
+    this.hornHolds.add(by)
+    if (this.hornHolds.size === 1) this.onHorn?.(true)
+  }
+  releaseHorn(by: HornHold): void {
+    if (this.hornHolds.delete(by) && !this.hornHolds.size) this.onHorn?.(false)
+  }
+  /** Everything lets go at once: a pause, a menu, typing, another window. A key still down honks again only on its next press. */
+  private endHorn(): void {
+    if (!this.hornHolds.size) return
+    this.hornHolds.clear(); this.onHorn?.(false)
+  }
   /** Ask for a wave (the N key, or the accessory row): a rider that can wave takes it next step (#889). */
   requestWave(now = performance.now()): void {
     this.waveRequested = true
