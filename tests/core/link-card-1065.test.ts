@@ -42,11 +42,12 @@ describe('a plain ?meet= link', () => {
 describe('the lobby a plain ?meet= link opens', () => {
   const lobby = (state: object = {}) => {
     const galaxy = { awaitsChoice: true }, activateGalaxyWorld = vi.fn()
-    const shell = Object.assign(Object.create(Shell.prototype), {
+    const shell = {
       linkCard: 'ice', galaxy, galaxyWorlds: [{ id: 'alpine' }, { id: 'ice' }], lobbySettings: { isOpen: false }, lobbySheets: [],
       publicDirectoryVisible: () => true, activateGalaxyWorld, ...state,
-    })
-    return { shell, galaxy, activateGalaxyWorld, frame: () => shell['openLinkCard']() }
+    }
+    const openLinkCard = (Shell.prototype as unknown as { openLinkCard(this: unknown): void }).openLinkCard
+    return { shell, galaxy, activateGalaxyWorld, frame: () => openLinkCard.call(shell) }
   }
 
   it('opens the card once, when the lobby stands complete', () => {
