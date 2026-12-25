@@ -6,8 +6,8 @@
 import { afterAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { roomSeconds } from '../../src/core/clock'
-import { LINK_POSE_CLEAR, LINK_POSE_FAR } from '../../src/core/linkCamera'
-import { MEET, MEET_ANIMALS, MEET_LATER, MEET_LENS, MEET_SMALL, meetFind, meetReply, meetThrough, planWhereabouts, type MeetGround } from '../../src/world/creatures/meet'
+import { LINK_POSE_CLEAR, LINK_POSE_FAR, LINK_POSE_HULL } from '../../src/core/linkCamera'
+import { MEET, MEET_ANIMALS, MEET_LATER, MEET_LENS, MEET_SMALL, MEET_STAY, meetFind, meetReply, meetThrough, planWhereabouts, type MeetGround } from '../../src/world/creatures/meet'
 import { createCast } from '../../src/world/creatures/cast'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { lobbyOrbitPlanets } from '../../src/world/planetRecipes'
@@ -20,6 +20,7 @@ import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
+import { params, worldLavaAltitude } from '../../shared/params'
 import { cleanRecipeId, type RecipeId } from '../../shared/recipes'
 import { forEachWildlife, wildlifeCompanyAt } from '../../src/world/wildlifeRegistry'
 import { wrapDelta } from '../../shared/wrap'
@@ -35,12 +36,14 @@ function worldOf(planet: RecipeId) {
   applyPlanet(planet, seed, { nameSeed: 1, fresh: true })
   snapSeaLevel()
   const data = sharedTerrain(seed, currentTerrainSettings()), sampler = new HeightSampler(data), trees = forestOccupancy(data), up = { x: 0, y: 1, z: 0 }
-  const clear = (x: number, z: number, r: number) => !trees.overlaps(x, z, r), liquidHeightAt = (x: number, z: number) => lavaSurfaceAt(data.lava, x, z, -80)
+  // As the game has it (ProceduralTerrain heightAt, liquidHeightAt): the ice of a frozen sea is ground, and no liquid.
+  const sea = worldLavaAltitude.value, ice = params.get('world.seaFrozen')?.value === true ? sea : -Infinity
+  const clear = (x: number, z: number, r: number) => !trees.overlaps(x, z, r), liquidHeightAt = (x: number, z: number) => lavaSurfaceAt(data.lava, x, z, ice === sea ? -Infinity : sea)
   const game = { camera: new THREE.PerspectiveCamera(), scene: new THREE.Scene(), isPaused: false, add() {}, remove() {} }
   const fauna = createCast({ game, data, sampler, liquidHeightAt, clear } as unknown as WorldFaunaContext)
   const ground: MeetGround = {
-    heightAt: (x, z) => sampler.heightAt(x, z), liquidHeightAt, lavaAt: () => false,
-    upAt: (x, z) => sampler.normalAt(x, z, up).y, clear, size: data.size, sunAt: (x, z) => sunWhere(x, z, data.size),
+    heightAt: (x, z) => Math.max(sampler.heightAt(x, z), ice), liquidHeightAt, lavaAt: () => false,
+    upAt: (x, z) => sampler.heightAt(x, z) < ice ? 1 : sampler.normalAt(x, z, up).y, clear, size: data.size, sunAt: (x, z) => sunWhere(x, z, data.size),
   }
   return { fauna, ground, size: data.size }
 }
@@ -99,6 +102,8 @@ describe('a link to an animal', () => {
         // A Pixel 11 Pro in Chrome, and the narrower page the browser checks use.
         for (const aspect of [1080 / 2090, 390 / 844]) for (let i = 0; i < 4; i++) {
           const now = T + i * 97, ask = (t: number) => fauna?.whereabouts?.(name, t), start = meetReply(name, ask, now, ground, aspect)
+          // The card's button promises a start beside it.
+          expect(start?.position, `${name}, ${i}, ${aspect.toFixed(2)}: no start in the public world of ${MEET[name].planet}`).toBeDefined()
           if (!start?.position || !start.pose) continue
           // The one the lens goes with, as the cover lifts; a family at its fire is pictured by its fire.
           const at = start.follow ? ask(now + MEET_LATER)! : { ...start.animal, tall: 0 }, say = `${name}, ${i}, ${aspect.toFixed(2)}`
@@ -154,6 +159,47 @@ describe('a link to an animal', () => {
 
   const FLAT: MeetGround = { heightAt: () => 0, liquidHeightAt: () => -Infinity, lavaAt: () => false, upAt: () => 1 }
   const hare = { x: 0, y: 0, z: 0, hx: 0, hz: 1, tall: .6, keep: 5 }
+
+  // A phone's visitor met three tortoises from behind, because the sun stood there (25 December 2026).
+  it('shows the face of an animal, wherever the sun is, and its lit side where the face has one', () => {
+    for (const tall of [.6, 1.1]) for (const aspect of [1.6, 390 / 844]) for (let k = 0; k < 24; k++) {
+      const round = k * Math.PI / 12, sun = { x: Math.sin(round), z: Math.cos(round) }
+      const pose = meetFind({ ...hare, tall }, { ...FLAT, sunAt: () => sun }, aspect)!.pose!, away = Math.hypot(pose.x, pose.z)
+      const say = `${tall} m, ${aspect.toFixed(1)}, sun ${k * 15} degrees round from its face`, off = Math.acos(pose.z / away) * 180 / Math.PI
+      expect(off, say).toBeLessThan(75)
+      if (Math.min(k, 24 - k) <= 8) expect((pose.x * sun.x + pose.z * sun.z) / away, `${say}: from the dark side`).toBeGreaterThan(0)
+    }
+  })
+
+  // A quick visitor saw a tortoise from behind until it had turned round, because the start was chosen for ten seconds later (25 December 2026).
+  it('never shows only the back of an animal that turns round while it may be looked at, however soon its visitor is in', () => {
+    // Four seconds for the turn, by either side, with the sun on the side it turns away from.
+    for (const aspect of [1.6, 390 / 844]) for (const by of [1, -1]) for (let turnsAt = 0; turnsAt < MEET_LATER + MEET_STAY - 4; turnsAt++) {
+      const facing = (t: number) => by * Math.PI * Math.min(1, Math.max(0, (t - T - turnsAt) / 4))
+      const ask = (t: number) => ({ ...hare, tall: 1.1, hx: Math.sin(facing(t)), hz: Math.cos(facing(t)) })
+      const start = meetReply('hare', ask, T, { ...FLAT, sunAt: () => ({ x: -by, z: 0 }) }, aspect), pose = start?.position && start.pose, say = `${aspect.toFixed(1)}, turns by ${by} after ${turnsAt} s`
+      expect(pose, say).toBeDefined()
+      for (let second = 0; second <= MEET_LATER + MEET_STAY; second += .5) {
+        const { hx, hz } = ask(T + second), off = Math.acos((pose!.x * hx + pose!.z * hz) / Math.hypot(pose!.x, pose!.z)) * 180 / Math.PI
+        expect(off, `${say}, at ${second} s`).toBeLessThan(120)
+      }
+    }
+  })
+
+  it('keeps the vehicle out of the lens and its picture wherever a walking animal is met', () => {
+    // At a Yeti's walk, each way round: the lens goes with it, from well before the place it was chosen for.
+    for (const aspect of [1.6, 390 / 844]) for (let k = 0; k < 8; k++) {
+      const hx = Math.sin(k * Math.PI / 4), hz = Math.cos(k * Math.PI / 4), ask = (t: number) => ({ ...hare, tall: 1.8, keep: 8, hx, hz, x: hx * .95 * (t - T), z: hz * .95 * (t - T) })
+      const start = meetReply('yeti', ask, T, FLAT, aspect), pose = start?.position && start.pose, plan = ask(T + MEET_LATER), say = `${aspect.toFixed(1)}, ${k * 45} degrees`
+      expect(pose, say).toBeDefined()
+      for (const later of [0, 3, 6, MEET_LATER, MEET_LATER + MEET_STAY]) {
+        const at = ask(T + later), lens = { ...pose!, x: pose!.x + at.x - plan.x, z: pose!.z + at.z - plan.z }, { x, y, z } = start!.position!
+        expect(Math.hypot(lens.x - x, lens.z - z), `${say}, ${later} s: the lens is in the vehicle`).toBeGreaterThan(LINK_POSE_HULL)
+        const middle = meetThrough(lens, x, y + 1, z, aspect)
+        expect(middle.ahead > .1 && middle.at > 0 && middle.at < 1, `${say}, ${later} s: the vehicle is in the picture`).toBe(false)
+      }
+    }
+  })
 
   it('gives no lens to a start so far off that the hold would let it go at once', () => {
     // Too steep to park on all round the animal, out to past where the hold keeps a lens.

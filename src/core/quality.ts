@@ -204,6 +204,9 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // The Mire's night glow under water (issue 402): fog-node work only while the lens is in the
   // Mire's water after dark. The two levels with the least to spare keep the dark water.
   'water.mireNightGlow': [0, 0, D, D, D, D],
+  // A base's landing lights, beacon and warm glass after dusk (issue 542): emissive work in the
+  // base materials it already draws, behind one uniform. The lowest level keeps dark bases.
+  'bases.nightLights': [0, D, D, D, D, D],
   // Wet lens droplets (src/world/water/waterline.ts): off by default across every level for now.
   'water.lensDrops': [0, 0, 0, 0, 0, 0],
   'water.surfacingDetail': [0, 0, 0.55, 0.75, 1, 1],

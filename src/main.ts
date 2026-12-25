@@ -133,6 +133,7 @@ async function main(): Promise<void> {
       still: () => matchMedia('(prefers-reduced-motion: reduce)').matches,
     })
     linkHold.take(start, slot.current.teleportSeq)
+    bots.daydream.waitsForDriver = true
     linkFollows = start.follow
     return start
   }
