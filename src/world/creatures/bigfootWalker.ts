@@ -194,7 +194,10 @@ export function bigfootWalker(trail: BigfootTrail, size: number) {
     look.gaze = followGaze(look.gaze, angle*watch, 1.85, dt > 0 ? dt : Infinity)
     // Watch the upper branches between crossings. The planted turn and
     // any visit take precedence over the idle glance.
-    const quiet = (pose.rest + pose.look) * smooth(best, 13, 25)
+    // The round may already be deep into a rest when a detour finishes.
+    // Ease into its idle scan from the planted return, not the old arrival.
+    const settled = state.tripEnd === undefined ? 1 : smooth(t - state.tripEnd, 0, 1.5)
+    const quiet = (pose.rest + pose.look) * smooth(best, 13, 25) * settled
     look.glance = quiet * (.36 + .32 * Math.sin(.33 * t + .6 * Math.sin(.17 * t)))
     look.alert = 1 - .74 * quiet
     look.turn = look.gaze.head

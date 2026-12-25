@@ -2,8 +2,8 @@ import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { bigfootSpecies, createBigfoot } from '../../src/world/creatures/bigfoot'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
-import { decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
-import { receiveCreatureEvent, resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
+import { BIGFOOT_ASIDE_SECONDS, CREATURE_CHAIN_SECONDS, CREATURE_PLAN_SHAPES, CREATURE_PLANS, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
+import { creatureTrip, planHold, receiveCreatureEvent, resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
 import { roomSeconds } from '../../src/core/clock'
 import type { Game } from '../../src/core/Game'
 import { BIGFOOT_CAST, createForestWalker } from '../../src/world/creatures/bigfootAlpine'
@@ -124,6 +124,7 @@ describe('Alpine tree line', () => {
   it('walks on when a driver follows the glimpse and takes the same path in the room', () => {
     const { trail, data } = edge()
     const { group, member, world, parking, to, cover } = trail
+    expect(CREATURE_PLAN_SHAPES[CREATURE_PLANS.alpineBigfoot]).toEqual(trail.plan.groups.map(g => g.members.length))
     const leg = member.legs[0], trunk = cover[1]
     const start = leg.start + leg.pre + leg.move + leg.post + 3 - group.phase + group.cycle
     const dx = trunk.x - parking.x, dz = trunk.z - parking.z, d = Math.hypot(dx, dz)
@@ -188,6 +189,32 @@ describe('Alpine tree line', () => {
     expect(aside).toBe(true)
     expect(approach(12, 1)).toBeGreaterThan(approach(12, 0))
     expect(approach(12, 2)).toBeGreaterThan(approach(12, 1))
+  })
+
+  it('keeps a second driver and a spectator on the same return within the room clock limit', () => {
+    const { trail: { group, plan, member } } = edge()
+    const [out, back] = member.legs
+    // Give both drivers a long stop to interrupt, independent of the day's length.
+    group.phase = 0
+    group.cycle += 2 * CREATURE_CHAIN_SECONDS
+    back.start += CREATURE_CHAIN_SECONDS
+    if (back.turn) back.turn.start += CREATURE_CHAIN_SECONDS
+    const start = Math.ceil(out.start + out.pre + out.move + out.post) + 3
+    const events: CreatureEvent[] = []
+    const send = (e: CreatureEvent) => events.push(e)
+    const ask = (driver: number, at: number, prior?: ReturnType<typeof planHold>) =>
+      planHold(plan, CREATURE_PLANS.alpineBigfoot, 0, 0, at, at + BIGFOOT_ASIDE_SECONDS, driver, prior, send)
+    const first = ask(1, start)
+    expect(first?.end).toBe(start + BIGFOOT_ASIDE_SECONDS)
+    const second = ask(2, start + 40, first)
+    expect(second?.end).toBe(start + CREATURE_CHAIN_SECONDS)
+    expect(events).toHaveLength(2)
+    const echo = creatureTrip(plan, events[1], creatureTrip(plan, events[0]))
+    expect(echo?.end).toBe(second?.end)
+    // Releasing the previous motion after the change must not restart the allowance.
+    second!.prior = undefined
+    expect(ask(1, start + 80, second)).toBeUndefined()
+    expect(events).toHaveLength(2)
   })
 
   it('prepares the body, eyes and shield at entry and on a quality change, then releases them', async () => {

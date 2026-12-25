@@ -246,9 +246,10 @@ export interface CreatureGroup {
   grid?: CreatureGrid
   /**
    * For a group that walks off a vehicle's line (`makeWay.ts`), its pace in m/s for an animal at unit
-   * scale. A smaller one is slower by the root of its size.
+   * scale. A smaller one is slower by the root of its size. Long walks
+   * can specify their own time limit for getting back to the next stop.
    */
-  aside?: { pace: number }
+  aside?: { pace: number; maxSeconds?: number }
 }
 
 export interface CreaturePlan { groups: CreatureGroup[] }

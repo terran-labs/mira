@@ -10,7 +10,7 @@
  * has got to. Like a visit, a trip is a pure function of a few numbers (when, where from, where to, and
  * when it is over) and of the trip it broke off, so every client given the room's records builds the same one.
  */
-import { CREATURE_ASIDE, CREATURE_TRIP_LIMITS, GOAT_ASIDE_WALK, GOAT_TRIP_MAX } from '../../../shared/creatureEvents'
+import { CREATURE_ASIDE, CREATURE_CHAIN_SECONDS, CREATURE_TRIP_LIMITS, GOAT_ASIDE_WALK, GOAT_TRIP_MAX } from '../../../shared/creatureEvents'
 import { legDistance, legOn, sideTrip, type CreatureGroup, type CreatureLeg, type CreaturePath } from './plan'
 import { pathSeat, roundRests, roundStep, seatOnPath, type CreatureSeat, type CreatureStep } from './pose'
 import { arriveFacing, type CreatureVisit } from './visit'
@@ -140,6 +140,10 @@ export function planAside(group: CreatureGroup, index: number, origin: Origin, s
   const given = 'end' in when ? when.end - start : undefined
   const until = 'until' in when ? when.until - start : 0
   const rests = roundRests(group, index, start, 5)
+  // If another car arrives, plan within what the room can still relay.
+  const chainStart = prior?.chainStart ?? prior?.start ?? start
+  const limit = group.aside.maxSeconds === undefined ? GOAT_TRIP_MAX
+    : Math.min(group.aside.maxSeconds, chainStart + CREATURE_CHAIN_SECONDS - start)
   // Home at an easy walk; only when no seat can be reached in time that way, at a brisker one. A trip rebuilt
   // from its end comes out at the same pace: had an easier one fitted that end, it would have been chosen.
   for (const brisk of BACK) {
@@ -147,7 +151,7 @@ export function planAside(group: CreatureGroup, index: number, origin: Origin, s
     // Brisker by quicker steps, not longer ones, which on a slope would bring its belly down to the rock.
     const gait = brisk > 1 ? { ...walk, stride: walk.stride / Math.sqrt(brisk) } : walk
     for (const rest of rests) {
-      const latest = Math.min(rest.leave - SETTLED, GOAT_TRIP_MAX)
+      const latest = Math.min(rest.leave - SETTLED, limit)
       const beeline = Math.sqrt((far.x - rest.seat.x) ** 2 + (far.z - rest.seat.z) ** 2) / (brisk * pace)
       if (given === undefined ? latest < Math.max(rest.arrive, before + LEAST + beeline) : given < rest.arrive || given > latest) continue
       const there = Math.abs(far.x - rest.seat.x) + Math.abs(far.z - rest.seat.z) < 1e-6
@@ -161,7 +165,8 @@ export function planAside(group: CreatureGroup, index: number, origin: Origin, s
       const length = given ?? Math.min(Math.floor(64 * latest) / 64, Math.ceil(64 * Math.max(rest.arrive, Math.max(until, before + 2) + after)) / 64)
       const hold = length - before - after
       if (length > latest || hold < LEAST) continue
-      const trip = { member: index, start, end: start + length, gaze: false, home, far, returned, rejoin: rest.seat, out, hold, back, face, halt, prior }
+      const trip: CreatureVisit = { member: index, start, end: start + length, gaze: false, home, far, returned, rejoin: rest.seat, out, hold, back, face, halt, prior }
+      if (group.aside.maxSeconds !== undefined) trip.chainStart = chainStart
       if (given !== undefined || before + hold >= until) return trip
       if (!longest || hold > longest.hold) longest = trip
     }

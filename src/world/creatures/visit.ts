@@ -41,6 +41,8 @@ export interface CreatureVisit {
   halt?: CreatureStep
   /** The trip this one broke off, which is what it was doing until `start`. */
   prior?: CreatureVisit
+  /** First departure in this chain, retained after the prior motion is released. */
+  chainStart?: number
 }
 
 // How close a visiting animal comes to the person it is curious about, and the nearest and

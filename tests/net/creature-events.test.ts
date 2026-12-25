@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { type Peer, Room } from '../../server/room'
 import {
   CREATURE_ASIDE, CREATURE_EVENT_LEAD, CREATURE_EVENT_WINDOW, VISIT_FAR, VISIT_STILL_SPEED, toQuarters, CREATURE_LIVE_PER_PERSON, CREATURE_PLAN_SHAPES, CREATURE_PLANS, CREATURE_REVISIT_COOLDOWN, CREATURE_TRIP_LIMITS, CREATURE_TRIP_MAX,
-  CREATURE_VISIT, CREATURE_CHAIN_MOST, CREATURE_CHAIN_SECONDS, GOATS_PER_BAND, GOAT_ASIDE_FAR, GOAT_ASIDE_WALK, GOAT_TRIP_MAX,
+  BIGFOOT_ASIDE_SECONDS, CREATURE_VISIT, CREATURE_CHAIN_MOST, CREATURE_CHAIN_SECONDS, GOATS_PER_BAND, GOAT_ASIDE_FAR, GOAT_ASIDE_WALK, GOAT_TRIP_MAX,
   creatureCooldown, creatureTripReach, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent,
 } from '../../shared/creatureEvents'
 import { BOT_ID_BASE, MAX_JSON_BYTES, PROTOCOL_VERSION, type ServerMessage, encodeState } from '../../shared/protocol'
@@ -361,6 +361,42 @@ describe('creature records in the room', () => {
     propose(a.peer, goatSteps(a.id, { member: 2, end: now() + 0.5 + GOAT_TRIP_MAX + 1 }))
     expect(heard(a.peer)).toHaveLength(0)
     const e = goatSteps(a.id, { member: 2, end: now() + 0.5 + GOAT_TRIP_MAX })
+    propose(a.peer, e)
+    expect(heard(a.peer)).toEqual([e])
+  })
+
+  it.each([
+    [CREATURE_PLANS.alpineGoats, GOAT_TRIP_MAX],
+    [CREATURE_PLANS.alpineBigfoot, BIGFOOT_ASIDE_SECONDS],
+  ])('refuses a longer step aside or a chain that overruns the shared limit for plan %i', (plan, limit) => {
+    const a = join('A'), b = join('B')
+    const first = goatSteps(a.id, { plan, member: 0, end: now() + .5 + limit })
+    propose(a.peer, { ...first, end: first.end + .5 })
+    expect(heard(b.peer)).toEqual([])
+    propose(a.peer, first)
+    expect(heard(b.peer)).toEqual([first])
+
+    // A second driver can interrupt the trip but cannot restart the clock.
+    // On the shorter goat route a third link is needed to reach the cap.
+    clock += 40000
+    let previous = first
+    if (plan === CREATURE_PLANS.alpineGoats) {
+      previous = goatSteps(b.id, { plan, member: 0, after: first.start, end: now() + limit })
+      propose(b.peer, previous)
+      clock += 60000
+    }
+    const last = goatSteps(b.id, { plan, member: 0, after: previous.start, end: first.start + CREATURE_CHAIN_SECONDS })
+    expect(last.end - last.start).toBeLessThan(limit)
+    propose(b.peer, { ...last, end: last.end + .5 })
+    expect(heard(a.peer).at(-1)).toEqual(previous)
+    propose(b.peer, last)
+    expect(heard(a.peer).at(-1)).toEqual(last)
+  })
+
+  it('keeps the ordinary visit limit when Bigfoot walks over to a parked driver', () => {
+    const a = join('A')
+    const e = trip(a.id, { plan: CREATURE_PLANS.alpineBigfoot, member: 0, end: now() + .5 + CREATURE_TRIP_MAX })
+    propose(a.peer, { ...e, end: e.end + 1 })
     propose(a.peer, e)
     expect(heard(a.peer)).toEqual([e])
   })

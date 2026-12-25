@@ -12,7 +12,7 @@ import { freezeMatrix } from '../staticMatrix'
 import { hasAlpineFaunaHabitat } from '../terrain/worldTraits'
 import { bigfoot, bigfootSpecies } from './bigfoot'
 import { guardWalker } from './bigfootShield'
-import { bigfootPlacement, bigfootSeed, type BigfootTrail } from './bigfootTrail'
+import { bigfootPlacement, bigfootSeed, bigfootSliceMs, type BigfootTrail } from './bigfootTrail'
 import { bigfootWalker } from './bigfootWalker'
 import { applyCreatureLegs, applyCreaturePose } from './rig'
 import type { WorldFaunaContext } from './worldFauna'
@@ -65,7 +65,7 @@ export function createForestWalker(ctx: WorldFaunaContext) {
     guards.finishWarm()
     if (!started && game.worldInView && !game.isPaused) {
       started = true
-      void runSliced(search(), 1).catch(error => console.warn('Bigfoot trail search failed', error))
+      void runSliced(search(), bigfootSliceMs).catch(error => console.warn('Bigfoot trail search failed', error))
     }
     if (!trail || !walker) return
     const { world, member } = trail, { pose, look } = walker

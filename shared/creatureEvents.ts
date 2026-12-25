@@ -70,6 +70,8 @@ export const CREATURE_TRIP_MAX = 60
  * time the vehicle has gone, forty metres off and more.
  */
 export const GOAT_TRIP_MAX = 90
+/** Bigfoot can have the whole meadow still to cross after giving way. */
+export const BIGFOOT_ASIDE_SECONDS = 150
 /**
  * A goat stands aside until the vehicle has gone, however long that takes, and may be asked again by
  * another: this many trips may follow one another, for this many seconds in all.
@@ -163,7 +165,7 @@ export function creatureTripFits(e: Pick<CreatureEvent, 'kind' | 'start' | 'end'
   if (!Number.isFinite(e.start) || !Number.isFinite(e.end) || !Number.isFinite(now)) return false
   const limits = CREATURE_TRIP_LIMITS[e.kind]
   const length = e.end - e.start
-  const most = movingPlan(e.plan) ? GOAT_TRIP_MAX : limits.most
+  const most = tripLimit(e.plan, e.kind, limits.most)
   return length >= limits.least && length <= most && e.end - now >= limits.least
 }
 
@@ -192,8 +194,14 @@ export interface CreatureEvent {
 export type CreatureEventWire = [number, number, number, number, number, number, number, number, number, number?, number?, number?]
 
 /** Bigfoot uses the same moving departure and return as the goats. */
-const movingPlan = (plan?: number) => plan === CREATURE_PLANS.alpineGoats || plan === CREATURE_PLANS.alpineBigfoot
-const saysFrom = (plan: number, kind: number) => movingPlan(plan) && kind === CREATURE_ASIDE
+const saysFrom = (plan: number, kind: number) => kind === CREATURE_ASIDE &&
+  (plan === CREATURE_PLANS.alpineGoats || plan === CREATURE_PLANS.alpineBigfoot)
+
+function tripLimit(plan: number | undefined, kind: number, ordinary: number): number {
+  if (plan === CREATURE_PLANS.alpineGoats) return GOAT_TRIP_MAX
+  if (plan === CREATURE_PLANS.alpineBigfoot && kind === CREATURE_ASIDE) return BIGFOOT_ASIDE_SECONDS
+  return ordinary
+}
 
 /** One animal, across plans: what the room holds at most one live record for. */
 export const creatureKey = (e: Pick<CreatureEvent, 'plan' | 'group' | 'member'>) => e.plan * 65536 + e.group * 256 + e.member
@@ -218,7 +226,7 @@ export function decodeCreatureEvent(raw: unknown): CreatureEvent | null {
   const shape = CREATURE_PLAN_SHAPES[plan]
   if (!shape || group >= shape.length || member >= shape[group]) return null
   if (typeof start !== 'number' || typeof end !== 'number' || !Number.isFinite(start) || !Number.isFinite(end)) return null
-  if (!(end > start) || end - start > (movingPlan(plan) ? GOAT_TRIP_MAX : CREATURE_TRIP_MAX)) return null
+  if (!(end > start) || end - start > tripLimit(plan, kind, CREATURE_TRIP_MAX)) return null
   if (!Number.isInteger(x) || !Number.isInteger(z) || Math.abs(x as number) > QUARTER_LIMIT || Math.abs(z as number) > QUARTER_LIMIT) return null
   if (!Number.isInteger(who) || (who as number) <= 0 || (who as number) > 0xffff) return null
   const e: CreatureEvent = { plan, group, member, kind, start, end, x: x as number, z: z as number, who: who as number }
