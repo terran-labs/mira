@@ -1,7 +1,7 @@
 /**
  * World arch (#993): the far view in the game's own arch, in the game's own frame.
  *
- *   node tools/dev/world-arch/farview-ingame.mjs <out-dir> [--only alpine-into-desert,alpine-into-desert-night] [--tiers] [--eye] [--no-game] [--phone] [--shimmer]
+ *   node tools/dev/world-arch/farview-ingame.mjs <out-dir> [--only alpine-into-desert,alpine-into-desert-night] [--tiers] [--eye] [--no-game] [--phone] [--shimmer] [--round]
  *
  * With $NEXUS_URL set it uses that server and starts none; with $NEXUS_OUT set it writes there.
  * Otherwise it starts the dev server, records its process id and stops that process at the end.
@@ -30,6 +30,15 @@
  *    frame just before, and -0.2s, -0.4s and -0.9s are that long after, the light held at that age while
  *    the frame is taken. The far world by day, then in deep night; this world by day both times. Live,
  *    or painted with --phone.
+ *
+ *  - with --round, in place of every other take: past the ring from its front to its back at 25 m, at 5 m/s,
+ *    and back again at 20. A driver's own camera looks along the road there, with the opening out of sight
+ *    most of the way, so this is the eye alone, always turned to the opening, 2.5 m over the ground; the
+ *    car stands far off. round-<near>-into-<far>-<tier>-<slow|fast>-<seconds>s, a frame every half second,
+ *    and every tenth while the land behind the opening is not all there. Painted, and live too unless
+ *    --phone. A ROUND line for each says where the eye is, how much of the opening's width shows from
+ *    there, how much of the land is in the picture (`land`), and what the picture is at (`phase`). The
+ *    last line for each way gives the same over every frame drawn, not only those saved.
  *
  * For each take it prints where this world draws its sill, and where the picture puts the far sill,
  * the far deck's far edge and level far ground's horizon, as rows of the frame down its middle. The
@@ -66,6 +75,9 @@ const PHONE = has('--phone')
 const DRIVE = PHONE ? [60, 40, 25, 12].map(d => [d, TIERS[0]]) : has('--tiers') ? [25, 40, 12, 6].flatMap(d => TIERS.map(t => [d, t])) : [...TIERS.map(t => [25, t]), [40, LIVE], [12, LIVE], [6, LIVE]]
 const EYE = has('--eye') ? TIERS.flatMap(t => [60, 25, 8].map(d => [d, t])) : []
 const EYE_ABOVE_SILL = 1.6
+/** The way past the ring: how far off, how high over the ground, metres, and how fast there and back, metres a second. */
+const ROUND = has('--round') ? { radius: 25, up: 2.5, ways: [['slow', 5, [0, 180]], ['fast', 20, [180, 0]]], tiers: PHONE ? [TIERS[0]] : [TIERS[0], LIVE] } : null
+if (ROUND) { DRIVE.length = 0; EYE.length = 0 }
 /** How far the buggy may roll from where it was put before a take is of the wrong place, metres. */
 const SEAT_STRAY_M = 10
 /** How long after a car has left the light is shown, seconds, and where it went through: metres over the sill and to one side. */
@@ -294,6 +306,71 @@ const holdShimmer = (page, age) => page.evaluate(async ({ age, height, up, side 
   return view.uShimmer.value.toArray()
 }, { age, height: openingHeight, up: SHIMMER.up, side: SHIMMER.side })
 
+/**
+ * Take the eye round the ring from one angle to the other, 0 straight before its front and 180 behind it, and
+ * write down what the picture is at in every frame the game draws. Copies of the canvas are made straight after
+ * a draw, so nothing here holds the page up; they are turned into files once the way is done (`roundPicture`).
+ */
+const goRound = (page, way) => page.evaluate(async ({ radius, up, speed, from, to, height }) => {
+  const s = window.mira, { game, terrain: t, camera } = s, view = s.worldArch.view, V = game.camera.position.constructor, next = () => new Promise(r => requestAnimationFrame(r))
+  const { p, n } = t.worldArchSite().pose, sill = p[1] - height / 2, rad = Math.PI / 180, step = Math.sign(to - from)
+  const spot = angle => { const c = Math.cos(angle * rad), k = Math.sin(angle * rad); return [p[0] + (n[0] * c + n[2] * k) * radius, p[2] + (n[2] * c - n[0] * k) * radius] }
+  // The ground's height along the way, evened out over a few metres, or the eye would jolt at every rock.
+  const ground = Array.from({ length: 181 }, (_, i) => { const [x, z] = spot(i); return Math.max(sill, t.heightAt(x, z)) })
+  const level = angle => { let sum = 0, count = 0, top = -Infinity; for (let i = Math.max(0, Math.round(angle) - 12); i <= Math.min(180, Math.round(angle) + 12); i++) { sum += ground[i]; count++; if (Math.abs(i - angle) < 3) top = Math.max(top, ground[i]) } return Math.max(sum / count, top - up + 1) + up }
+  const stand = angle => {
+    const [x, z] = spot(angle), y = level(angle), dx = p[0] - x, dy = p[1] - y, dz = p[2] - z, long = Math.hypot(dx, dy, dz) / 2
+    camera.setCinematicPose(new V(x, y, z), new V(x + dx / long, y + dy / long, z + dz / long), 62)
+  }
+  // The car far off, before the front.
+  const bx = p[0] + n[0] * 115, bz = p[2] + n[2] * 115
+  s.player.teleport({ x: bx, y: t.heightAt(bx, bz) + 3, z: bz, clone() { return { ...this } } }, 0)
+  stand(from)
+  const by = performance.now() + 40000
+  while (!(s.worldArch.pictureSite?.() && view.tier === s.params.get('arch.farView').value && view.settled)) { if (performance.now() > by) throw new Error(`the picture was not at rest after 40 s: phase ${view.phase}, land ${view.land}, light ${view.fade}`); await next() }
+  await new Promise(r => setTimeout(r, 1500))
+  const draw = game.drawPresentedWorld, own = Object.hasOwn(game, 'drawPresentedWorld'), trace = [], pictures = window.archRound = []
+  let angle = from, last = null, began = 0, due = 0, done = null
+  const over = new Promise(r => { done = r })
+  game.drawPresentedWorld = function (...args) {
+    const drawn = draw.apply(this, args), now = performance.now()
+    if (last === null) began = now
+    const seconds = (now - began) / 1000
+    const row = {
+      seconds, angle, wait: last === null ? 0 : now - last, side: view.shownFront ? 'front' : 'back', drawn: view.apertureMesh.visible, width: Math.abs(Math.cos(angle * rad)),
+      land: view.tier === 0 ? view.uLand.value : 1, phase: view.phase, dim: view.dim, piece: view.painting?.next ?? null, pieces: view.stats.pieces, light: view.fade,
+    }
+    // The very frame the land goes, whatever the time.
+    const went = row.land < 1 && trace.at(-1)?.land >= 1
+    trace.push(row)
+    if (now >= due || went) {
+      due = now + (row.land < 1 ? 100 : 500)
+      const picture = { row }
+      picture.ready = createImageBitmap(game.renderer.domElement).then(b => { picture.bitmap = b }, e => { picture.error = String(e) })
+      pictures.push(picture)
+    } else if (row.land < 1) due = Math.min(due, now + 100)
+    // On by the time that passed, but no farther than a slow frame's worth: a stall is not a leap.
+    if (last !== null) angle += step * speed * Math.min(0.1, (now - last) / 1000) / radius / rad
+    last = now
+    if ((to - angle) * step <= 0) done(); else stand(angle)
+    return drawn
+  }
+  const limit = setTimeout(done, 120000)
+  try { await over } finally { clearTimeout(limit); if (own) game.drawPresentedWorld = draw; else delete game.drawPresentedWorld }
+  await Promise.all(pictures.map(q => q.ready))
+  return { trace, pictures: pictures.map(q => ({ ...q.row, error: q.error ?? null })), arrived: (to - angle) * step <= 0 }
+}, way)
+/** One of those frames as a file's bytes. */
+const roundPicture = async (page, index) => Buffer.from(await page.evaluate(async index => {
+  const { bitmap } = window.archRound[index], sheet = new OffscreenCanvas(bitmap.width, bitmap.height)
+  sheet.getContext('2d').drawImage(bitmap, 0, 0)
+  bitmap.close()
+  const bytes = new Uint8Array(await (await sheet.convertToBlob({ type: 'image/png' })).arrayBuffer())
+  let text = ''
+  for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  return btoa(text)
+}, index), 'base64')
+
 let base = '', browser
 try {
   base = nexusUrl ? nexusUrl.replace(/\/$/, '') : `http://127.0.0.1:${port}`
@@ -350,8 +427,8 @@ try {
       await page.waitForFunction(() => window.mira.worldArch.pictureSite?.() !== null, null, { timeout: PICTURE_LIMIT_MS, polling: 250 })
       console.log(`PICTURE ${name}: its ground is there after ${((Date.now() - asked) / 1000).toFixed(1)} s`)
       // The far world loads behind the takes: its own frame is the last take and need not wait for it.
-      if (!has('--no-game') && farWorld?.key !== `${pair.far}:${shown.seed}`) farWorld = { key: `${pair.far}:${shown.seed}`, entry: enter(ctx, pair.far, row, shown.seed, true) }
-      const farEntry = has('--no-game') ? null : farWorld.entry
+      if (!has('--no-game') && !ROUND && farWorld?.key !== `${pair.far}:${shown.seed}`) farWorld = { key: `${pair.far}:${shown.seed}`, entry: enter(ctx, pair.far, row, shown.seed, true) }
+      const farEntry = has('--no-game') || ROUND ? null : farWorld.entry
       farEntry?.catch(() => {})
       // This world by day either way: what is judged is the picture.
       const hours = row.hours = { near: await setHour(page, false, DAY), far: await setHour(page, true, pair.night ? NIGHT : DAY) }
@@ -374,7 +451,7 @@ try {
         const got = await drive(`drive-${name}-${label}-${distance}m`, distance, tier, 1)
         if (label === BESIDE.label && BESIDE.at.includes(distance) && got.ok) beside.push([distance, got])
       }
-      if (pair.back) await drive(`back-${name}-live-25m`, 25, 2, -1)
+      if (pair.back && !ROUND) await drive(`back-${name}-live-25m`, 25, 2, -1)
       for (const [distance, [tier, label]] of EYE) await take(`ingame-${name}-${label}-${distance}m`, async () => {
         await setTier(page, tier)
         const placed = await page.evaluate(({ distance, above, height }) => {
@@ -396,6 +473,29 @@ try {
         await page.screenshot({ path: path.join(out, `ingame-${name}-${label}-${distance}m.png`) })
         say(`ingame-${name}-${label}-${distance}m`, seen)
         return { placed, ...seen }
+      })
+
+      for (const [tier, label] of ROUND?.tiers ?? []) for (const [pace, speed, [from, to]] of ROUND.ways) await take(`round-${name}-${label}-${pace}`, async () => {
+        const stem = `round-${name}-${label}-${pace}`
+        await setTier(page, tier)
+        const { trace, pictures, arrived } = await goRound(page, { radius: ROUND.radius, up: ROUND.up, speed, from, to, height: openingHeight })
+        const files = [], where = r => `${r.angle.toFixed(0)} deg round, ${r.drawn ? `${(r.width * 100).toFixed(0)}% of the opening's width` : 'the opening behind its stone'}`
+        for (const [i, r] of pictures.entries()) {
+          if (r.error) { console.log(`NOTE ${stem}: no picture at ${r.seconds.toFixed(1)} s: ${r.error}`); continue }
+          const file = path.join(out, `${stem}-${r.seconds.toFixed(2).padStart(5, '0')}s.png`)
+          await writeFile(file, await roundPicture(page, i))
+          files.push(file)
+          console.log(`ROUND ${path.basename(file, '.png')}: ${where(r)}, picture of the ${r.side}, land ${r.land.toFixed(2)}, phase ${r.phase}, dim ${r.dim.toFixed(2)}${r.piece === null ? '' : `, piece ${r.piece} next`}`)
+        }
+        // What a driver could have seen of it: only frames with the opening drawn count.
+        const seen = trace.filter(r => r.drawn), bare = seen.filter(r => r.land < 1), none = seen.filter(r => r.land === 0), waits = trace.slice(1).map(r => r.wait).sort((a, b) => a - b)
+        const most = trace.reduce((m, r, i) => Math.max(m, i ? r.pieces - trace[i - 1].pieces : 0), 0), turn = trace.findIndex((r, i) => i && r.side !== trace[i - 1].side)
+        console.log(`ROUND ${stem} in all: ${trace.length} frames, ${waits.length ? waits[waits.length >> 1].toFixed(0) : '?'} ms apart, at most ${waits.length ? waits.at(-1).toFixed(0) : '?'}; the picture changed sides ${turn < 0 ? 'NEVER' : `at ${where(trace[turn])}`}; ${bare.length ? `land missing or clearing in ${bare.length} drawn frames, ${bare[0].seconds.toFixed(2)} to ${bare.at(-1).seconds.toFixed(2)} s, none of it in ${none.length}, at most ${(Math.max(...bare.map(r => r.width)) * 100).toFixed(0)}% of the opening's width showing meanwhile` : 'all of the land in every drawn frame'}; at most ${most} pieces painted in a frame; dim never under ${Math.min(...seen.map(r => r.dim)).toFixed(2)} (${clock()})`)
+        if (!arrived) throw new Error('the way round was not done after two minutes')
+        if (most > 1) throw new Error(`a frame painted ${most} pieces`)
+        if (turn < 0) throw new Error('the picture never changed to the other side')
+        if (tier === 0 && !(trace.at(-1).land >= 1)) throw new Error(`the land was not all there at the end: ${trace.at(-1).land}`)
+        return { files, trace }
       })
 
       // The far world itself, from the same eye.
