@@ -19,10 +19,15 @@ interface Sample {
   bulb?: number
 }
 
-/** How low an ice tree's root flare runs along its own slope. The ground lies at 0.35 on it (glacialPlacement.ts). */
-const FLARE_END = 0.2
-/** How deep its trunk ends under that: out of sight on ground that falls away by up to 39 degrees. */
-const ROOT_END = -1
+/**
+ * How low an ice tree's root flare runs outward. The ground lies at 0.35 on it (glacialPlacement.ts), so on level ground
+ * the rest is buried. Where the ground falls away by up to 25 degrees the flare still runs into it, with no upright step.
+ */
+const FLARE_END = -0.6
+/** The flattest a flare runs on, as metres down for each metre out (55 degrees). Flatter, one root lay on the ground like a paddle. */
+const FLARE_FALL = 1.43
+/** How deep the trunk ends under that: out of sight on the steepest ground an ice tree stands on, 44 degrees. */
+const ROOT_END = -1.6
 
 // Distances in metres. Each specimen becomes a single indexed instancing source.
 function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
@@ -92,12 +97,13 @@ function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
         t = Math.max(0, ring) / steps
       const { p, offset, rib } = skin(u, t)
       // An upright limb leans where it starts, so its open end stood half a metre up on one side: the root flare
-      // hung over the ground and showed its cut end (#1067). A trunk's flare runs on along its own slope until it is
-      // under the ground, and only then goes straight down, for ground that falls away. Sent down from where it
+      // hung over the ground and showed its cut end (#1067). A trunk's flare runs on outward until it is
+      // deep in the ground, and only then goes straight down, for ground that falls away steeply. Sent down from where it
       // hung, the flare ended in an upright step all along that side, and the tree stood on a plinth.
       if (rooted && ring <= 0 && p.y > FLARE_END) {
         const along = p.clone().sub(skin(u, 1 / steps).p)
-        p.addScaledVector(along, (FLARE_END - p.y) / along.y)
+        const fall = Math.max(-along.y, Math.hypot(along.x, along.z) * FLARE_FALL)
+        p.addScaledVector(along.setY(-fall), (p.y - FLARE_END) / fall)
       }
       if (rooted ? ring < 0 : upright && ring === 0) p.y = Math.min(p.y, rooted ? ROOT_END : -radius)
       return {
