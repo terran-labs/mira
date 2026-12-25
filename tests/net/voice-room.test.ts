@@ -385,6 +385,38 @@ describe('room voice through the SFU', () => {
     expect(guest.last('voice-end')).toEqual({ type: 'voice-end', reason: 'off' })
   })
 
+  // The bug (#977): a join the room drops in silence leaves the player reading "On" with the microphone
+  // open and nobody hearing it.
+  it('answers every request to join, also too many at once and with the message budget spent', async () => {
+    const f = fixture()
+    const a = f.join()
+    const answers = () => a.all('voice-session').length + a.all('voice-end').length
+    for (let i = 1; i <= 8; i++) {
+      await f.voiceJoin(a)
+      expect(answers()).toBe(i)
+      f.send(a, { type: 'voice-leave' })
+    }
+    expect(a.all('voice-end').length).toBeGreaterThan(0) // the limit on joins still holds
+    f.advance(60_000)
+    for (let i = 0; i < 200; i++) f.send(a, { type: 'ping', t: 0 })
+    await f.voiceJoin(a)
+    expect(answers()).toBe(9)
+    expect(a.messages.at(-1)?.type).toBe('voice-session')
+  })
+
+  it('starts over when a player in voice asks to join again', async () => {
+    const f = fixture()
+    const a = f.join(), b = f.join()
+    await f.speak(a); await f.speak(b)
+    await f.answerAll(b)
+    const old = a.gen, offers = b.all('voice-offer').length
+    await f.speak(a)
+    await f.answerAll(b)
+    expect(a.gen).not.toBe(old)
+    expect(f.room['voice'].size).toBe(2)
+    expect(b.all('voice-offer').length).toBeGreaterThan(offers) // B is given A's new speech
+  })
+
   it('times out a speaker slot that joins without publishing', async () => {
     vi.useFakeTimers()
     const f = fixture()

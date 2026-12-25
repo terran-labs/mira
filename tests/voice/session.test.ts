@@ -9,6 +9,7 @@ import { declareAudioSession } from '../../src/audio/audioSession'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { VoiceSession, type VoiceSessionOptions } from '../../src/voice/VoiceSession'
 import type { ClientMessage } from '../../shared/protocol'
+import { VOICE_JOIN_ANSWER_MS } from '../../shared/voice'
 
 class Track extends EventTarget {
   kind = 'audio'
@@ -257,6 +258,29 @@ describe('VoiceSession through the SFU', () => {
     expect(voice.state.status).toBe('error')
     expect(Peer.instances[0].close).toHaveBeenCalledOnce()
     expect(sent.some(m => m.type === 'voice-leave')).toBe(true)
+  })
+
+  // A join the room never answers (#977). The bug: voice reads as on, with the microphone open and
+  // nobody hearing it, until the player turns it off and on again.
+  it('waits for the room\'s answer, and lets the microphone go when none comes', async () => {
+    vi.useFakeTimers()
+    const { voice, sent } = setup()
+    await voice.enable()
+    expect(voice.state).toMatchObject({ status: 'live', waiting: true })
+    await vi.advanceTimersByTimeAsync(VOICE_JOIN_ANSWER_MS + 50)
+    expect(voice.state).toMatchObject({ status: 'error', ended: 'timeout', waiting: false })
+    expect(track.stop).toHaveBeenCalled()
+    expect(sent.at(-1)).toEqual({ type: 'voice-leave' })
+  })
+
+  it('stops waiting once the room answers, and is not given up later', async () => {
+    vi.useFakeTimers()
+    const { voice } = setup()
+    await voice.enable()
+    await voice.receive(session(7))
+    expect(voice.state).toMatchObject({ status: 'live', waiting: false })
+    await vi.advanceTimersByTimeAsync(VOICE_JOIN_ANSWER_MS * 2)
+    expect(voice.state.status).toBe('live')
   })
 
   // Switching microphones (#855). Bugs caught: the old microphone left open, a second connection or
