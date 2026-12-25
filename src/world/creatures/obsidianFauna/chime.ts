@@ -305,11 +305,11 @@ export function createChime(mobile = false, age: ChimeAge = 'adult') {
   const glass = gather(bones.mouth)
   batch.build(object, palette.fur, palette.polished, !mobile)
   root.scale.setScalar(bones.f.scale)
-  function pose(name: ChimePose, level = 0, seconds = 0, ground: Ground = levelGlass, motion?: ChimeMotion) {
+  function pose(name: ChimePose, level = 0, seconds = 0, ground: Ground = levelGlass, motion?: ChimeMotion, distanceSq = 0) {
     root.userData.level = level
     const miss = moveChime(bones, name, seconds, ground, motion)
     glass.inflate(bones.work.bubble, name === 'blow' ? smooth(seconds,3.85,7.2) : 0)
-    surface.breath(bones.air, level)
+    surface.breath(bones.air, distanceSq)
     object.updateMatrixWorld(true)
     batch.sync()
     return miss

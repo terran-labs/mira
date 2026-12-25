@@ -162,8 +162,10 @@ export function chimeSurface(mobile: boolean) {
   return {
     palette,
     response: response.value,
-    breath({ x: breast, y: throat, z: bell, w: breath }: THREE.Vector4, level: number) {
-      far.value = level === 2 ? 1 : 0
+    breath({ x: breast, y: throat, z: bell, w: breath }: THREE.Vector4, distanceSq: number) {
+      // The phone changes mesh sooner. Let the pink of the two lines
+      // spread across the lip at the same distance on both screens.
+      far.value = smooth(distanceSq, 12**2, 30**2)
       // The sleeping light follows the same breath as the keel. Each
       // channel rises from its ember to the original peak of the note.
       const ember = skyAccessLight.night * (.1 + .025*breath)

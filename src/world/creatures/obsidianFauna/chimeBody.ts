@@ -65,10 +65,11 @@ function skull(ctx: Coat, { head, root, crest, f }: ChimeBones) {
     new V(-.41 + (f.bellX+.885)*.49,f.arch,0), new V(f.bellX,f.bellY,0))
   const lip = f.rim
   const pearl = mix(color(0xbf99b9), color(0xffe2c7), .81*f.silver)
-  // Save two of the shaft rings for the outward roll. The far loft
-  // keeps the even stations, including the widest part and the return.
-  const rows = sweep.getPoints(20).map((p,i) => {
-    const t = i/20
+  // Spend six of the shaft's intervals on twice as many sides around
+  // the bright rim. The far loft keeps the widest part and the return.
+  const shaft = 14
+  const rows = sweep.getPoints(shaft).map((p,i) => {
+    const t = i/shaft
     const r = .047 + .049*smooth(t,0,.24) - .032*smooth(t,.26,.66)
       + (lip-.064)*smooth(t,.71,1) + .022*smooth(t,.88,1)**2
     return [p.x,p.y,p.z,r]
@@ -81,11 +82,29 @@ function skull(ctx: Coat, { head, root, crest, f }: ChimeBones) {
     const p = end.clone().addScaledVector(axis, d)
     rows.push([p.x,p.y,p.z,r])
   }
-  bell.tube(rows, (_, top, _side, t) => t > .94 ? soot :
-    mix(plum, pearl, smooth(t,.21,.84) * (.66 - .28*top + .2*f.silver)), 14, 1)
+  bell.loft(rows, (_, top, _side, t) =>
+    t > .94 ? soot : mix(plum, pearl, smooth(t,.21,.84) * (.66 - .28*top + .2*f.silver)),
+    { rings:26, nearRings:28, farRings:10, steps:1 })
   bell.finish(true, (g, level) => {
     const { position } = g.attributes
-    const count = position.count / (level === 2 ? (rows.length + 1) / 2 : rows.length)
+    const rings = level === 2 ? (rows.length + 1) / 2 : rows.length
+    const count = position.count / rings, sides = count - 1
+    const flare = level === 2 ? shaft / 2 : shaft
+    // Each pair of sides starts as one on the stem. Three triangles
+    // join it to the finer ring, without a gap or a hanging vertex.
+    const faces: number[] = []
+    for (let i = 0; i < rings-1; i++) {
+      const step = i <= flare ? 2 : 1
+      for (let j = 0; j < sides; j += step) {
+        const a = i*count + j, b = a + count
+        if (i === flare) faces.push(a,a+2,b+1, a,b+1,b, a+2,b+2,b+1)
+        else faces.push(a,a+step,b+step, a,b+step,b)
+      }
+    }
+    const last = position.count - count
+    for (let i = 2; i < sides-2; i += 2) faces.push(0,i+2,i)
+    for (let i = 1; i < sides-1; i++) faces.push(last,last+i,last+i+1)
+    g.setIndex(faces)
     const p = new V()
     for (let i = position.count - count * (level === 2 ? 1 : 2); i < position.count; i++) {
       const d = p.fromBufferAttribute(position, i).sub(end).dot(axis)
