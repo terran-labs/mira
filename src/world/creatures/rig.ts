@@ -158,6 +158,18 @@ function bendTo(spec: LimbSpec, pole: THREE.Vector3): number {
   return d
 }
 
+/**
+ * Turn the way a knee points with its leg, from `hip` to `joint`. The knee of a leg that hangs points straight ahead. One that is
+ * held out level, or stands higher than its hip, would find it on the other side as it passes, as a cub's legs do on the way over
+ * its mother: there it keeps square to the leg in the plane of the flank. `walk` is how much of this is a walk, 0 to 1.
+ */
+function follow(pole: THREE.Vector3, walk: number): void {
+  const long = joint.distanceTo(hip) || 1, down = (hip.y - joint.y) / long, ahead = (joint.x - hip.x) / long
+  const level = walk * THREE.MathUtils.smoothstep(Math.hypot(ahead, Math.min(0, down)), .5, .8), { x, y } = pole
+  pole.x += (x * down - y * ahead - x) * level
+  pole.y += (x * ahead + y * down - y) * level
+}
+
 /** The bones of an arm or a leg, from the joint it hangs from: the lengths of its two long bones and what is below them. */
 export interface LimbSpec {
   upper: number; lower: number
@@ -178,6 +190,8 @@ export interface LimbGoal {
   pad?: THREE.Vector3
   /** The way the elbow or the knee points. Keep it well off the line from the hip to the goal, or the knee swings round. */
   pole: THREE.Vector3
+  /** How much of this is still a walk, 0 to 1: the knee then turns with the leg as a walking leg's does, on from `pole`. None when left out. */
+  walk?: number
   /** How far the last bone may turn from the one above it, radians. */
   limit?: number
 }
@@ -222,6 +236,7 @@ export function solveLimb(limb: Omit<LegJoints, 'cannon'> & { cannon?: THREE.Obj
       raise(long, shy(spec), shin.copy(UP).lerp(heel, over).normalize(), 0)
     }
     pole.copy(goal.pole)
+    if (goal.walk) follow(pole, goal.walk)
     const d = bendTo(spec, pole)
     // What the two bones cannot close is taken off the hand's end, along the same line.
     short.copy(hip).addScaledVector(line, d).sub(joint)
@@ -273,11 +288,9 @@ function placeLeg(leg: LegJoints, spec: LegSpec, fold: number, up: THREE.Vector3
   const reach = spec.upper + spec.lower - 1e-4
   if (alive) raise(spec.cannon, shy(spec), UP, fold)
   else for (let lean = .3; ; lean += .175) if (leanTo(Math.min(1, lean), spec.cannon, UP, fold) <= reach || lean >= 1) break
-  // The knee of a leg that hangs points straight ahead. One held out level would find it on the other side as it passes, as a
-  // cub's hind leg does while it comes down off its mother, so there the knee keeps square to the leg in the plane of the flank.
-  const side = spec.fore ? -1 : 1, long = joint.distanceTo(hip) || 1, down = (hip.y - joint.y) / long, ahead = (joint.x - hip.x) / long
-  const level = alive ? THREE.MathUtils.smoothstep(Math.abs(ahead), .5, .8) : 0
-  bendTo(spec, pole.set(side * (1 - level + level * down), side * level * ahead, 0))
+  pole.set(spec.fore ? -1 : 1, 0, 0)
+  if (alive) follow(pole, 1)
+  bendTo(spec, pole)
   aim(leg.upper, hip, knee)
   aim(leg.lower, knee, joint)
   aim(leg.cannon, joint, ankle)
