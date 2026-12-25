@@ -5,6 +5,11 @@ import { hash2, pperlin, smoothstep } from '../noise'
 const BUGGY_GRADE = 0.24932800284318068
 
 interface WallTuning {
+  hornBeds: number
+  summit: number
+  bandHeight: number
+  strataWarp: number
+  strataCells: number
   troughGrade: number
   troughSpur: number
   troughPitch: number
@@ -32,6 +37,16 @@ function grade2(field: Float64Array | Float32Array, k: number, span: number) {
   const n = span * span
   const dz = field[k + span < n ? k + span : k + span - n] - field[k >= span ? k - span : k - span + n]
   return dx * dx + dz * dz
+}
+
+// A changed sample also affects the grade of its four neighbours.
+function leastGrade2(field: Float64Array, k: number, span: number, g: number) {
+  const x = k % span, n = span * span
+  return Math.min(g,
+    grade2(field, x === span - 1 ? k + 1 - span : k + 1, span),
+    grade2(field, x ? k - 1 : k - 1 + span, span),
+    grade2(field, k + span < n ? k + span : k + span - n, span),
+    grade2(field, k >= span ? k - span : k - span + n, span))
 }
 
 /** Find the mouths of the strongest chutes on the eroded wall. Several
@@ -122,11 +137,14 @@ function panelOffset(t: number, count: number, seed: number) {
 
 /** The 8 m stations tell us which face we are on. Move that face sideways
  * and expose its beds on the final 4 m surface, after talus has settled. */
-export function troughLedges(n: number, cell: number, seed: number, T: WallTuning) {
-  const walls = new Float32Array(n * n)
-  const shiftX = new Float32Array(n * n), shiftZ = new Float32Array(n * n)
-  const channels = new Float32Array(n * n)
-  const rim = new Float32Array(n * n)
+export function troughLedges(n: number, cell: number, seed: number, T: WallTuning, bedSeed: number) {
+  const trough = T.troughGrade > 0 && (T.troughLedge > 0 || T.troughSpur > 0)
+  const count = trough ? n * n : 0
+  const walls = new Float32Array(count)
+  const shiftX = new Float32Array(count), shiftZ = new Float32Array(count)
+  const channels = new Float32Array(count)
+  const rim = new Float32Array(count)
+  const horns = T.hornBeds > 0 ? new Float32Array(n * n) : null
   const mouths: number[] = []
   let fans: Float32Array | undefined
   const span = n * 2
@@ -142,7 +160,53 @@ export function troughLedges(n: number, cell: number, seed: number, T: WallTunin
   const stepStrength = Math.min(1, T.troughLedge / (2 * cell))
   const audit = T.troughReport ? coverage(T, cell, span) : null
 
+  // The front and the massif can trade places as the higher face. Use the
+  // height that won the blend, with the stamp's own radius to spare its crest.
+  function markHorn(k: number, horn: number, inward: number, face: number) {
+    if (!horns) return
+    horns[k] = Math.min(1, T.hornBeds) * smoothstep(0.2, 0.95, horn)
+      * smoothstep(16, 42, face) * (1 - smoothstep(0.78, 0.96, inward))
+      * (1 - smoothstep(0.81, 0.96, face / T.summit))
+  }
+
+  // Use local height alone. Sampling the far end of a horizontal offset
+  // on a tall face can pull the valley floor up through a whole buttress.
+  function hornCut(i: number, j: number, y: number, relief: Float64Array, strength: number) {
+    const row = j * span
+    const left = row + (i + span - 1) % span, right = row + (i + 1) % span
+    const up = ((j + span - 1) % span) * span + i, down = ((j + 1) % span) * span + i
+    const dx = relief[right] - relief[left], dz = relief[down] - relief[up]
+    const g = dx * dx + dz * dz
+    // Leave the entire central difference stencil of a climbable cell alone.
+    const least = leastGrade2(relief, row + i, span, g)
+    const exposure = strength * smoothstep(0.36, 0.8, Math.sqrt(least) / (2 * cell))
+    if (!(exposure > 0)) return 0
+
+    // Facets run up the slope. Bend their joints along the strike and let
+    // the steeper axis decide which panel family catches the light.
+    const x = i * inv, z = j * inv
+    const bend = pperlin(x * periods, z * periods, seed + 31, periods, periods)
+    const fold = (panelOffset(x * panels + 0.45 * bend, panels, seed + 32) * dz * dz
+      + panelOffset(z * panels - 0.45 * bend, panels, seed + 33) * dx * dx) / g
+
+    // One main bed and a weaker parting follow the range's existing dip.
+    // Each ends independently. Fade the step to zero before changing bed
+    // index so adjacent patches never meet at a height discontinuity.
+    const sc = T.strataCells
+    const dip = T.strataWarp * pperlin(x * sc, z * sc, bedSeed, sc, sc)
+    const phase = 2 * (y / T.bandHeight + dip)
+    const layer = Math.round(phase), t = phase - layer
+    const lens = pperlin(x * periods, z * periods, seed + 41 + layer, periods, periods)
+    const width = 0.14 + 0.05 * bend
+    const tread = Math.max(-width, Math.min(width, t + 0.1 * fold))
+    const hard = smoothstep(-0.32, 0.14, lens) * (layer & 1 ? 0.6 : 1)
+    const step = tread * (1 - smoothstep(width, 0.5, Math.abs(t))) * hard
+    const delta = 0.5 * cell * fold - 0.42 * T.bandHeight * step
+    return exposure * Math.max(-cell, Math.min(cell, delta))
+  }
+
   function mark(k: number, i: number, j: number, high: number, dist: Float64Array) {
+    if (!trough) return
     walls[k] = high
     if (!(T.troughSpur > 0)) return
     // Follow the valley normal across three lattice intervals either way.
@@ -185,8 +249,16 @@ export function troughLedges(n: number, cell: number, seed: number, T: WallTunin
     const a = z * n, b = (j & 1) ? ((z + 1) % n) * n : a
     const r = (i & 1) ? (x + 1) % n : x
     const p = a + x, q = a + r, u = b + x, v = b + r
-    const high = (walls[p] + walls[q] + walls[u] + walls[v]) * 0.25
+    const high = trough ? (walls[p] + walls[q] + walls[u] + walls[v]) * 0.25 : 0
     const k = j * span + i
+    if (horns && y > floor + 16) {
+      const strength = (horns[p] + horns[q] + horns[u] + horns[v]) * 0.25
+      if (strength > 0) {
+        const delta = hornCut(i, j, y, relief, strength * smoothstep(16, 36, y - floor))
+        audit?.record(i, j, y, y, y + delta, original, weight, strength, false, false, false)
+        return y + delta
+      }
+    }
     if (!fans && mouths.length) fans = screeFans(mouths, channels, walls, relief, span, cell, seed)
     let deposit = fans ? fans[k] : 0
     if (high < 20 && !deposit) {
@@ -198,12 +270,7 @@ export function troughLedges(n: number, cell: number, seed: number, T: WallTunin
     // moves, because the grade spans both neighbours. Keep the wall out
     // of that stencil. Only the thin toe can spread onto gentle crossings.
     const g = grade2(relief, k, span)
-    const row = j * span
-    const gentle = Math.min(g,
-      grade2(relief, row + (i + 1) % span, span),
-      grade2(relief, row + (i + span - 1) % span, span),
-      grade2(relief, ((j + 1) % span) * span + i, span),
-      grade2(relief, ((j + span - 1) % span) * span + i, span))
+    const gentle = leastGrade2(relief, k, span, g)
     if (deposit > 0 && floor + deposit > y) {
       // A deep cone can fill the carved chute. Above the original ground
       // taper its extra fill to the toe, or the last steep cell forms a dam.
@@ -227,7 +294,10 @@ export function troughLedges(n: number, cell: number, seed: number, T: WallTunin
     if (envelope > 0 && T.troughSpur > 0) {
       const sx = (shiftX[p] + shiftX[q] + shiftX[u] + shiftX[v]) * 0.25
       const sz = (shiftZ[p] + shiftZ[q] + shiftZ[u] + shiftZ[v]) * 0.25
-      const delta = sample(relief, span, i + sx, j + sz) - relief[k]
+      // At a tall chute the old offset reached the valley floor, dropping
+      // every sample but a protected ramp cell. Stay within one grid cell.
+      const scale = 1 / Math.max(1, Math.sqrt(sx * sx + sz * sz))
+      const delta = sample(relief, span, i + sx * scale, j + sz * scale) - relief[k]
       moved += envelope * Math.max(floor - y, Math.min(Math.max(0, floor + high - y), delta))
       const crown = (rim[p] + rim[q] + rim[u] + rim[v]) * 0.25
       const depth = floor + high - y
@@ -260,9 +330,9 @@ export function troughLedges(n: number, cell: number, seed: number, T: WallTunin
         const h = Math.abs(moved - level)
         const mainEdge = Math.min(level - floor, floor + high - level)
         const nextEdge = Math.min(next - floor, floor + high - next)
-        const run = T.troughLedge * Math.max(1, slope) * 0.5
+        const run = T.troughLedge * slope * 0.5
         const band = pperlin(i * inv * 10, j * inv * 10, seed + 7 + layer, 10, 10)
-        let major = run * 1.35 * smoothstep(-0.58, -0.23, band) * smoothstep(3, 7, mainEdge)
+        let major = run * smoothstep(-0.58, -0.23, band) * smoothstep(3, 7, mainEdge)
         let minor = 0
         if (nextEdge > 3) {
           // A low wall may fall entirely between two main beds. In that
@@ -270,7 +340,7 @@ export function troughLedges(n: number, cell: number, seed: number, T: WallTunin
           const lone = 1 - smoothstep(3, 7, high - nextEdge - pitch)
           const lens = pperlin(i * inv * 10, j * inv * 10, seed + 7 + layer + sign, 10, 10)
           const thin = smoothstep(-0.23, 0.15, lens) * smoothstep(32, 65, high)
-          minor = run * smoothstep(3, 7, nextEdge) * (1.35 * lone + 0.65 * (1 - lone) * thin)
+          minor = run * smoothstep(3, 7, nextEdge) * (lone + 0.65 * (1 - lone) * thin)
         }
         const budget = pitch * Math.min(0.68, Math.max(0.34, 1 - slope / 3.4))
         if (major + minor > budget) {
@@ -285,10 +355,14 @@ export function troughLedges(n: number, cell: number, seed: number, T: WallTunin
     }
     const fan = deposit > 0 && floor + deposit > shaped
     if (fan) shaped = floor + deposit
+    // The spur, rim and tread share one displacement allowance. Two
+    // opposed changes on a unit slope can flatten at most two cells.
+    const limit = cell * Math.min(1, slope)
+    shaped = y + Math.max(-limit, Math.min(limit, shaped - y))
     audit?.record(i, j, y, moved, shaped, original, weight, high, onTread && !fan, chute > 0.38, fan, lip)
     return shaped
   }
-  return { mark, shape, audit }
+  return { mark, markHorn, shape, audit }
 }
 
 /** Lab only. Check the actual blended heights at the end of composition.
