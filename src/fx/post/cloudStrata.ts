@@ -952,12 +952,12 @@ export function cloudVolumeStrata(
           const shape = shapeNode.sample(samplePlace).level(float(0)).toVar()
           if (useF16) {
             let dense: N
-            if (look3 && !coarse) {
+            if (look3) {
               const shOut = (cloudAtlasShapeLook3F16({
-                shape, needIn: need, wIn: w, blur15: blur.mul(1.5),
+                shape, needIn: need, wIn: w, blur15: coarse ? float(0) : blur.mul(1.5),
               }) as N).toVar()
               dense = shOut.x
-              crevasse.assign(shOut.y)
+              if (!coarse) crevasse.assign(shOut.y)
             } else {
               dense = (cloudAtlasShapeF16({
                 shape, needIn: need, wIn: w, blur15: coarse ? float(0) : blur.mul(1.5),
