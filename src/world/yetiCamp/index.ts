@@ -80,7 +80,8 @@ export function createYetiCamp({ data, sampler, game, drawnGround }: WorldFaunaC
     }
     const distance = Math.hypot(x - eye.x, hearth.y - eye.y, z - eye.z)
     const reach = faunaRange.value
-    const visible = residentsOn.value > 0 && reach > 0 && distance < (mobile ? 450 : 800) * reach
+    // Even with animals hidden, a driver must see the obstacles ahead.
+    const visible = residentsOn.value > 0 && distance < Math.max(120, (mobile ? 450 : 800) * reach)
     if (!visible) {
       if (camp.visible) {
         camp.visible = false

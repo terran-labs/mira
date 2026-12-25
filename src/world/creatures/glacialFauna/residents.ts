@@ -60,7 +60,7 @@ export function planResidents(data: TerrainData, sampler: HeightSampler, linger 
   if (bare) world.clear = (x, z, r) => survey.free(x, z, r) && bare(x, z, r)
   let gathering: YetiGathering | undefined, round: ReturnType<typeof campRound>
   if (yeti) {
-    const clearSite = campClearing(data.size, plants)
+    const clearSite = campClearing(data.size, plants, survey.trunks)
     const accessible = (s: YetiGathering) => reachable(survey.reach, data.size, s.parking.x, s.parking.z)
     let local: YetiGathering | undefined, original = true
     // If a plant displaces the old camp, every alternative must pass

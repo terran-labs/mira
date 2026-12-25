@@ -1,0 +1,99 @@
+import { beforeAll, describe, expect, it } from 'vitest'
+import { Vector3 } from 'three/webgpu'
+import { Input } from '../../src/core/Input'
+import { initPhysics, RAPIER } from '../../src/core/physics'
+import { createVehicle } from '../../src/vehicles'
+import { LEVIATHAN_ENVELOPE } from '../../src/world/architecture/grammar'
+import type { YetiGathering } from '../../src/world/creatures/glacialFauna/yetiLife'
+import { campSolids } from '../../src/world/yetiCamp/solids'
+import { harness } from '../vehicles2/harness'
+
+beforeAll(initPhysics)
+const flat = () => 0
+const site: YetiGathering = {
+  seed: 1, phase: 0, stop: 0, hearth: { x: 0, y: 0, z: 0 }, seats: [],
+  approach: { x: 0, z: 1 }, parking: { x: 0, z: 12 },
+}
+const upright = { x: 0, y: 0, z: 0, w: 1 }
+
+describe('A solid Yeti camp', () => {
+  it('lets the buggy cross the hearth and enter the arch, but stops it at the back', () => {
+    const h = harness()
+    const input = new Input(new EventTarget() as unknown as Window)
+    Object.assign(h.game, { input, time: 0 })
+    const camp = campSolids(h.world, site, 1000, flat)
+    const car = createVehicle(h.game, h.terrain, 'buggy', new Vector3(0, 1.6, 12), 0, 0, false)
+    car.isLocal = true
+    try {
+      let furthest = Infinity
+      for (let i = 0; i < 450; i++) {
+        camp.syncColliders(car.body, [])
+        input.state.y = i >= 50 && car.body.linvel().z > -5 ? 1 : 0
+        h.step(car)
+        furthest = Math.min(furthest, car.body.translation().z)
+      }
+      expect(furthest).toBeLessThan(-5)
+      expect(furthest).toBeGreaterThan(-8.58)
+      input.state.y = -1
+      for (let i = 0; i < 250 && car.body.translation().z < 3; i++) {
+        camp.syncColliders(car.body, [])
+        h.step(car)
+      }
+      expect(car.body.translation().z).toBeGreaterThan(2)
+    } finally { car.dispose(); camp.dispose(); h.world.free() }
+  })
+
+  it('keeps the visitor stops and the road around the camp clear for the largest chassis', () => {
+    const { world } = harness(0, false)
+    const camp = campSolids(world, site, 1000, flat)
+    try {
+      const { length, width, height } = LEVIATHAN_ENVELOPE
+      const hull = new RAPIER.Cuboid(width / 2, height / 2, length / 2)
+      const check = (x: number, z: number, yaw: number) => {
+        const at = { x, y: height / 2, z }, q = { ...upright, y: Math.sin(yaw / 2), w: Math.cos(yaw / 2) }
+        world.forEachCollider(c => {
+          if (c.intersectsShape(hull, at, q)) throw Error('Blocked at ' + x + ', ' + z)
+        })
+      }
+      for (const z of [8, 10, site.parking.z]) check(0, z, 0)
+      for (let i = 0; i < 96; i++) {
+        const a = i * Math.PI / 48
+        check(12 * Math.cos(a), -12 * Math.sin(a), a)
+      }
+    } finally { camp.dispose(); world.free() }
+  })
+
+  it('defers only occupied pieces on reload, then keeps them solid across the seam for both drivers', () => {
+    const { world } = harness(0, false)
+    const camp = campSolids(world, { ...site, hearth: { x: 499, y: 0, z: 0 } }, 1000, flat)
+    try {
+      const car = (x: number, z: number) => {
+        const b = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(x, 1, z))
+        world.createCollider(RAPIER.ColliderDesc.cuboid(.55, .55, .9), b)
+        return b
+      }
+      const player = car(499, 12), parked = car(499, -8.58)
+      const active = (x: number, z: number) => {
+        let touched = false
+        world.forEachCollider(c => {
+          if (!c.parent() && c.isEnabled() && c.intersectsShape(new RAPIER.Ball(.04), { x, y: 1, z }, upright)) touched = true
+        })
+        return touched
+      }
+      camp.syncColliders(player, [parked])
+      world.step()
+      expect(active(499, -8.58)).toBe(false)
+      expect(active(501.42, -7.32)).toBe(true)
+      expect(parked.linvel()).toMatchObject({ x: 0, y: 0, z: 0 })
+      parked.setTranslation({ x: 499, y: 1, z: -5 }, true)
+      camp.syncColliders(player, [parked])
+      expect(active(499, -8.58)).toBe(true)
+      for (const b of [player, parked]) b.setTranslation({ ...b.translation(), x: -501 }, true)
+      camp.syncColliders(player, [parked])
+      expect(active(-501, -8.58)).toBe(true)
+      expect(active(499, -8.58)).toBe(false)
+      camp.dispose()
+      expect(world.colliders.len()).toBe(2)
+    } finally { world.free() }
+  })
+})

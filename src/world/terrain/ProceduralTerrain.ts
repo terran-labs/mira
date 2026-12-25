@@ -826,6 +826,7 @@ export class ProceduralTerrain implements Terrain {
     this.trees.syncColliders(px, pz)
     this.monument.syncColliders(px, pz, otherBodies)
     this.spaceBases.syncColliders(px, pz, otherBodies)
+    this.fauna?.syncColliders?.(f.player.body, otherBodies)
     this.benthic.syncColliders(px, pz)
     this.sunken.syncColliders(px, pz)
     this.caves.syncColliders(px, pz, otherBodies)

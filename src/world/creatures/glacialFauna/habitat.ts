@@ -31,7 +31,7 @@ import type { HeightSampler } from '../../terrain/sampler'
 /** Metres between the flood's nodes: wide enough to be quick, narrow enough to find a pass. */
 const FLOOD_STEP = 8
 /** The steepest a vehicle is asked to climb to reach a home, rise over run. */
-const DRIVE_SLOPE = .5
+export const DRIVE_SLOPE = .5
 /** Homes keep this far from the arrival pad, metres: nobody materialises into a family. */
 export const RESIDENT_PAD_CLEAR = 150
 /** The bears keep this far from the Yeti, and from each other, metres. */

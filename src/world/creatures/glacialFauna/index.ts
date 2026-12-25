@@ -25,6 +25,7 @@ import { markStaticCurveTree } from '../../curve'
 import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../../disturbance'
 import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
 import { createYetiCamp } from '../../yetiCamp'
+import { campSolids } from '../../yetiCamp/solids'
 import { dayNow } from '../../sky/dayCycle'
 import { hourWhere } from '../../sky/hourWhere'
 import { createYetiSpeechCue, yetiSpeechAt, type YetiSpeechCue } from '../../yetiCamp/language/timing'
@@ -836,11 +837,15 @@ export const GLACIAL_RESIDENTS_RECIPE: WorldFaunaRecipe = {
     const family = createGlacialResidents(ctx)
     if (!family.plans.gathering) return family
     const camp = createYetiCamp(ctx, family)
+    // A drawing stand has no physics world. In play, build once under cover.
+    const solids = ctx.game.world && campSolids(ctx.game.world, family.plans.gathering, ctx.data.size,
+      (x, z) => ctx.sampler.heightAt(x, z))
+    if (solids) family.syncColliders = solids.syncColliders
     // Keep the original handle and its live getters. The family poses before
     // the camp reads its mouths, and gets its materials back before disposal.
     const { update, dispose } = family
     family.update = seconds => { update(seconds); camp.update(seconds) }
-    family.dispose = () => { camp.dispose(); dispose() }
+    family.dispose = () => { solids?.dispose(); camp.dispose(); dispose() }
     return family
   },
 }

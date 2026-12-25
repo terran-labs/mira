@@ -147,6 +147,10 @@ describe('Glacial camp and residents', () => {
     try {
       faunaRange.value = 0
       handle.update(3)
+      expect(camp.visible).toBe(true)
+      game.camera.position.z += 300
+      handle.update(3)
+      game.camera.position.z -= 300
     } finally { faunaRange.value = range }
     expect(frames.at(-1)?.visible).toBe(false)
     expect(walker.material).toBe(warmed)

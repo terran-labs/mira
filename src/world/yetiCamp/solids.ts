@@ -1,0 +1,128 @@
+import { Euler, Quaternion, Vector3 } from 'three/webgpu'
+import { residentsOn } from '../../../shared/faunaParams'
+import { nearestImage } from '../../../shared/wrap'
+import { GROUP_ALL, GROUP_TERRAIN, groups, RAPIER } from '../../core/physics'
+import type { YetiGathering } from '../creatures/glacialFauna/yetiLife'
+import { rackEnds, rackX, railX, railZ, shelterBack, shelterFront, sleds, stakes, stoneX, stoneZ } from './layout'
+
+/** Local +Z points out of the arch toward the visitor. The planner reserves
+ * the centre 1.6 m for the fire and the outer 5.6 to 9.5 m for furniture. */
+export function campSolids(world: RAPIER.World, site: YetiGathering, size: number, ground: (x: number, z: number) => number) {
+  const { hearth, approach } = site
+  const yaw = Math.atan2(approach.x, approach.z)
+  const pieces: { dx: number; dz: number; at: Vector3; collider: RAPIER.Collider; enabled: boolean }[] = []
+  function add(shape: RAPIER.ColliderDesc, x: number, y: number, z: number, angle = 0, pitch = 0, roll = 0) {
+    const dx = x * approach.z + z * approach.x, dz = z * approach.z - x * approach.x
+    const at = new Vector3(hearth.x + dx, 0, hearth.z + dz)
+    at.y = ground(at.x, at.z) + y
+    const turn = new Quaternion().setFromEuler(new Euler(pitch, yaw + angle, roll, 'YXZ'))
+    const collider = world.createCollider(shape.setTranslation(at.x, at.y, at.z).setRotation(turn)
+      .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)).setFriction(.55).setEnabled(false))
+    pieces.push({ dx, dz, at, collider, enabled: false })
+  }
+  const box = RAPIER.ColliderDesc.cuboid
+  const mid = (shelterFront + shelterBack) / 2, half = (shelterFront - shelterBack) / 2
+  // Back, two uprights, two sloped shoulders and the crown. Leave the mouth open.
+  add(box(2.28, 1.36, .10), 0, 1.16, shelterBack)
+  for (const side of [-1, 1]) {
+    add(box(.19, 1.03, half), side * 2.42, .80, mid, side * .16)
+    add(box(.94, .14, half), side * 1.74, 2.18, mid, 0, -.18, -side * .83)
+  }
+  add(box(1.23, .14, half), 0, 2.89, mid, 0, -.29)
+  for (const { size: s, across, along, angle } of sleds) {
+    const top = s === 1 ? .62 : .28
+    add(box(.66 * s, (top + .18) / 2, 1.51 * s), across, (top - .18) / 2, along, angle)
+  }
+  const post = (x: number, z: number, h: number, r: number) =>
+    add(RAPIER.ColliderDesc.cylinder(h / 2 + .08, r), x, h / 2 - .08, z)
+  for (const [x, z, h] of stakes) post(x, z, h, .085)
+  for (const z of rackEnds) for (const side of [-1, 1]) {
+    add(RAPIER.ColliderDesc.cylinder(1.14, .065), rackX + side * .27, .97, z, 0, 0, side * .27)
+  }
+  for (const side of [-1, 1]) {
+    post(railX(side * .84), railZ(side * .84), 2.43, .07)
+    post(stoneX(side), stoneZ(side), 1.40 - side * .16, .40)
+  }
+  // Bury the vertical part of the rim. A wheel meets only the rounded shoulder.
+  add(RAPIER.ColliderDesc.roundCylinder(.08, .94, .25), 0, -.14, 0)
+
+  let x = hearth.x, z = hearth.z, pending = true
+  const position = new Vector3(), rotation = new Quaternion(), at = new Vector3(), turn = new Quaternion()
+  let nearby: RAPIER.RigidBody[] = [], arriving: RAPIER.RigidBody[] = []
+  // A saved vehicle can be placed before Rapier propagates its new pose to
+  // the colliders. Compose each hull part from the body's current transform.
+  function overlaps(piece: RAPIER.Collider, onlyNew: boolean) {
+    for (const body of arriving) {
+      if (onlyNew && nearby.includes(body)) continue
+      body.translation(position)
+      body.rotation(rotation)
+      for (let i = 0; i < body.numColliders(); i++) {
+        const hull = body.collider(i)
+        if (hull.isSensor() || !hull.isEnabled()) continue
+        hull.translationWrtParent(at)
+        hull.rotationWrtParent(turn)
+        at.applyQuaternion(rotation).add(position)
+        turn.premultiply(rotation)
+        if (piece.intersectsShape(hull.shape, at, turn)) return true
+      }
+    }
+    return false
+  }
+  function syncColliders(player: RAPIER.RigidBody, movers: readonly RAPIER.RigidBody[]) {
+    if (residentsOn.value <= 0) {
+      if (nearby.length || !pending) {
+        for (const p of pieces) if (p.enabled) { p.collider.setEnabled(false); p.enabled = false }
+        nearby.length = 0
+        pending = true
+      }
+      return
+    }
+    let nextX = x, nextZ = z, inspect = pending
+    arriving.length = 0
+    // keepSeam has already brought the other drivers into the player's tile.
+    // Follow a distant mover too, even when the player is half a world away.
+    for (let i = -1; i < movers.length; i++) {
+      const body = i < 0 ? player : movers[i]
+      body.translation(position)
+      const tx = nearestImage(hearth.x, position.x, size), tz = nearestImage(hearth.z, position.z, size)
+      if (i === -1) { nextX = tx; nextZ = tz }
+      if (Math.abs(tx - position.x) > 40 || Math.abs(tz - position.z) > 40) continue
+      if (!arriving.length) { nextX = tx; nextZ = tz }
+      arriving.push(body)
+      if (!nearby.includes(body)) inspect = true
+    }
+    if (nextX !== x || nextZ !== z) {
+      x = nextX
+      z = nextZ
+      for (const p of pieces) {
+        p.at.x = x + p.dx
+        p.at.z = z + p.dz
+        p.collider.setTranslation(p.at)
+      }
+    }
+    if (!inspect && nearby.length === arriving.length) return
+    // Only a new arrival may suppress an active piece. A driving collision
+    // must stay solid, even on the step when another driver joins.
+    pending = false
+    for (const piece of pieces) {
+      if (piece.enabled && !arriving.length) continue
+      const enable = !overlaps(piece.collider, piece.enabled)
+      if (!enable) pending = true
+      if (enable !== piece.enabled) {
+        piece.collider.setEnabled(enable)
+        piece.enabled = enable
+      }
+    }
+    const previous = nearby
+    nearby = arriving
+    arriving = previous
+  }
+  return {
+    syncColliders,
+    dispose() {
+      for (const { collider } of pieces) if (collider.isValid()) world.removeCollider(collider, true)
+      nearby.length = 0
+      arriving.length = 0
+    },
+  }
+}

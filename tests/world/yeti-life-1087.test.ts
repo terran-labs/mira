@@ -31,6 +31,12 @@ const home: ResidentHome = {
 }
 
 describe('Glacial camp (#1087)', () => {
+  it('does not close the only way between two cliffs with a shelter', () => {
+    const pass = { ...flat, ground: (x: number) => 10 + Math.max(0, Math.abs(x) - 10) }
+    expect(nearbySites(seed, home, pass, dry).next().done).toBe(true)
+    expect(gatheringAt(seed, home, pass, dry)).toBeUndefined()
+  })
+
   it('leaves the family apart and active when the only clearing crosses its old walk', () => {
     const family = { ...home, group: { ...home.group, members: home.group.members.map((m, i) => ({ ...m, seed: seed + i * 13 })) } }
     const clearing = { ...flat, clear: (x: number, z: number, r: number) => r < 10 || Math.hypot(x, z) < 1 }
