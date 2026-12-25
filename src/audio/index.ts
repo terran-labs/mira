@@ -968,7 +968,7 @@ export class GameAudio implements System {
     const context = this.context
     if (!context || this.disposed) return
     const now = context.currentTime, time = rising ? duckSeconds(voiceDuckAttack.value, voiceDuckAttack.def.default) : duckSeconds(voiceDuckRelease.value, voiceDuckRelease.def.default), duck = this.duck()
-    holdGain(this.music!.gain, now)
+    // No holdGain here: where it has to read gain.value it can jump to a stale level, at every phrase.
     this.music!.gain.setTargetAtTime(this.musicLevel() * duck, now, time)
     this.effects!.gain.setTargetAtTime(effectsVolume.value * duck, now, time)
     this.engineBus?.gain.setTargetAtTime(duck, now, time)
