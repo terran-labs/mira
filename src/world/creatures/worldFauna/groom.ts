@@ -18,6 +18,8 @@ export interface GuardHair {
 export interface Groom {
   /** One triangle per hair. Near desktop, near phone, middle and far. */
   hairs: readonly [number, number, number, number]
+  /** Extra locks can use a separate stream so the next body part keeps its seed. */
+  randomAt?(level: number, hair: number): () => number
   /** Default length if the brush only writes a direction. */
   length: number
   /** Colour multipliers relative to the skin, before variation between hairs. */
@@ -33,7 +35,6 @@ export interface Groom {
 
 /** Pass the result to Sculpt.finish. Sampling order also determines the seed for the next part. */
 export function groom(ctx: Coat, style: Groom) {
-  const random = ctx.random
   return (surface: THREE.BufferGeometry, level: number) => {
     const { position, normal, uv, color, skinIndex, skinWeight } = surface.attributes
     const index = surface.index!
@@ -99,6 +100,7 @@ export function groom(ctx: Coat, style: Groom) {
     const at = pos.array, way = norms.array, dye = tint.array, map = coords.array
     let face = 0
     for (let i = 0; i < count; i++) {
+      const random = style.randomAt?.(level, i) ?? ctx.random
       const sample = (i + random()) * area / count
       while (face + 1 < areas.length && sample >= areas[face]) face++
       const j = face * 3, ia = faces[j], ib = faces[j + 1], ic = faces[j + 2]
