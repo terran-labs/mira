@@ -99,7 +99,7 @@ import { TerrainOutcroppings } from './TerrainOutcroppings'
 import { DEFAULT_OUTCROP_RECIPES } from './outcropRecipes'
 import { GlacialFlora } from './glacialFlora/GlacialFlora'
 import { MarsPebbles } from './MarsPebbles'
-import { Trees } from './trees'
+import { Trees, forEachTreeSolidNear, type TreeSolid } from './trees'
 import type { createFireFlora } from './fireFlora/FireFlora'
 import { buildSolidObstacleGrid, type SolidObstacleGrid } from './solidObstacleGrid'
 import { prefetchConiferPrep } from './conifers/coniferPrep'
@@ -2213,6 +2213,10 @@ export class ProceduralTerrain implements Terrain {
     this.staticObstacleMarsRocks = marsRocksOn
     this.staticObstacleOutcroppings = outcroppingsOn
     return obs
+  }
+
+  forEachTreeSolidNear(x: number, z: number, reach: number, visit: (solid: Readonly<TreeSolid>) => void): void {
+    forEachTreeSolidNear(this.data, Boolean(scenerySpringPhysics.value), x, z, reach, visit)
   }
 
   forEachSolidObstacleNear(
