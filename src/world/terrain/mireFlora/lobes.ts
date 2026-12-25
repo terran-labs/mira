@@ -8,7 +8,7 @@ export interface Fork { x: number; y: number; z: number; yaw: number; size: numb
 
 // One indexed surface from pole to pole. A single vertex at each end lets
 // the normal turn continuously over the lip, even on the coarsest shell.
-type Point = (u: number, angle: number) => void
+type Point = (u: number, angle: number, upper?: boolean) => void
 type Socket = { edge: number[]; angle: number }
 class Shell {
   private positions: number[] = []
@@ -96,18 +96,22 @@ class Shell {
 
   // Three points on the rolled outline for every support under the blade.
   // Both fans share that outline, so the leaf has just one tip and one heel.
-  lip(n: number, sample: Point) {
+  lip(n: number, sample: Point, split: boolean) {
     const first = this.positions.length / 3
-    const rim = first + n + 1, end = rim + 3 * n
+    const rim = first + n + 1, top = split ? rim + 3 * n : rim, end = top + 3 * n
     sample(0, 0)
     for (let i = 0; i < n; i++) sample(.27, tau * i / n)
     for (let i = 0; i < 3 * n; i++) sample(.5, tau * i / (3 * n))
+    // The cup is green inside and violet underneath. Share the position,
+    // but let the top fan have the colour and normal of the inner face.
+    if (split) for (let i = 0; i < 3 * n; i++) sample(.5, tau * i / (3 * n), true)
     sample(1, 0)
     for (let i = 0; i < n; i++) {
       const a = first + 1 + i, b = first + 1 + (i + 1) % n
       const c = rim + 3 * i, d = rim + 3 * ((i + 1) % n)
       this.faces.push(first, a, b, a, c, c + 1, a, c + 1, b, b, c + 1, c + 2, b, c + 2, d)
-      this.faces.push(c, end, c + 1, c + 1, end, c + 2, c + 2, end, d)
+      const t = top + 3 * i, next = top + 3 * ((i + 1) % n)
+      this.faces.push(t, end, t + 1, t + 1, end, t + 2, t + 2, end, next)
     }
   }
 
@@ -130,9 +134,10 @@ export function lobe(kind: LobeKind, tier: Tier) {
   const rim = new T.Color(pad ? 0xb87c77 : 0xb7cd73)
   const shade = new T.Color(pad ? 0x667740 : 0x44b7a9), tint = new T.Color()
   const violet = new T.Color(0xc480cb)
-  const sample: Point = (u, a) => {
+  const sample: Point = (u, a, upper) => {
     const farRim = tier === 2 && u === .5
-    const d = sin(Math.PI * u), up = farRim ? .12 : -cos(Math.PI * u)
+    // A single edge stands for the highest part of the turned lip.
+    const d = sin(Math.PI * u), up = farRim ? (pad ? .12 : .29) : -cos(Math.PI * u)
     const angle = tier === 2 ? a - (pad ? .32 : .12) * sin(a) : a
     const t = .5 + .5 * d * cos(angle), side = d * sin(angle)
     const lip = t ** 3, roll = side * side
@@ -143,11 +148,11 @@ export function lobe(kind: LobeKind, tier: Tier) {
       ? .16 + .24 * sin(t * Math.PI) + .88 * lip + roll * .69 + .14 * side * t + up * (.26 + .2 * t)
       : .14 + (1.29 * t ** 2.3 + roll * (.99 + .15 * t)) * (1 - .2 * flare)
         + .11 * side * (t + .3) + up * (.17 + .11 * t)
-    const top = farRim ? .5 : T.MathUtils.smoothstep(up, -.65, .44)
+    const top = farRim ? (upper ? 1 : pad ? .5 : .14) : T.MathUtils.smoothstep(up, -.65, .44)
     const edge = T.MathUtils.smoothstep(d, .65, 1) * T.MathUtils.smoothstep(t, .38, .91)
     tint.copy(shade)
     if (!pad) tint.lerp(violet, T.MathUtils.smoothstep(t + .13 * roll, .45, 1))
-    tint.lerp(green, top).lerp(rim, edge * (pad ? 1 : top))
+    tint.lerp(green, top).lerp(rim, edge * (upper ? .48 : pad ? 1 : top))
       .multiplyScalar(.68 + .42 * t + .16 * roll)
     // Fold the cup kind into the face weight so the material needs no
     // additional interpolator for its translucent underside.
@@ -158,7 +163,7 @@ export function lobe(kind: LobeKind, tier: Tier) {
     return g.finish()
   }
   const n = pad ? 4 : 3
-  g.lip(n, sample)
+  g.lip(n, sample, !pad)
   const blade = g.finish()
   // The fan on top is much broader than the triangles below, pulling the
   // averaged normal up into the sky. The rolled edge itself faces out.
@@ -249,7 +254,7 @@ function limb(g: Shell, tier: Tier, f: Fork, trunk: boolean, socket?: Socket) {
     const row = along * (rings - 1)
     // At distance the four forks share a row. Centre that row at the
     // height where they leave the trunk, clear of its narrow waist.
-    const stem = tier === 2 ? [0, .078, .22, .39, .537, .65, .82, 1][Math.round(row)] : along ** 1.32
+    const stem = tier === 2 ? [0, .078, .22, .39, .51, .65, .82, 1][Math.round(row)] : along ** 1.32
     const t = trunk ? stem : .35 + .65 * Math.max(0, row - blend) / (rings - 1 - blend)
     if (a === 0) {
       path.getPoint(t, centre)
