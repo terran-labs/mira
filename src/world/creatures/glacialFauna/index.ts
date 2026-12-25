@@ -56,6 +56,8 @@ import { iceOrLand } from './habitat'
 import { bearLookAtRest, polarBear, type BearLook } from './polarBear'
 import { planResidents, Residents, type Resident, type ResidentPlans } from './residents'
 import { yeti, yetiLookAtRest, type Yeti, type YetiLook } from './yeti'
+import { keystoneCelebrationFor } from '../celebrations'
+import { createYetiCelebrationWardrobe, type YetiWardrobeTarget } from './yetiCelebration'
 import { carryPose, ride, transferTime } from './yetiCarry'
 import { CAMP_COOLDOWN, campContact, cushionCampBounce } from './yetiPassage'
 import { coatSlots, yetiCoats } from './yetiCoats'
@@ -249,6 +251,29 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
   }
   batch.build(group, palette.fur, palette.polished, !mobile)
 
+  // Keystone species global holiday wardrobe (#1264): built while skeletons stand in rest pose.
+  const wardrobeTargets: YetiWardrobeTarget[] = []
+  let yetiOrd = 0
+  for (const b of bodies) {
+    if (!b.yeti) continue
+    wardrobeTargets.push({
+      index: b.one ? b.one.index : yetiOrd,
+      name: b.name,
+      root: b.root,
+      bones: b.yeti.bones,
+      age: b.yeti.age,
+      carries: b.yeti.carries,
+      seed: b.member.seed,
+    })
+    yetiOrd++
+  }
+  const celebrationWardrobe = createYetiCelebrationWardrobe(
+    group,
+    wardrobeTargets,
+    keystoneCelebrationFor('glacial-yeti'),
+    mobile,
+  )
+
   // Shields, as every protected animal has (creatures/shield.ts): one pooled visual, warmed under cover.
   const shieldPool: CreatureShieldVisual[] = [new CreatureShieldVisual(scene)]
   shieldPool[0].resetForPool()
@@ -272,6 +297,8 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     if (disposed) return
     yield* batch.warmMeshes(camera)
     if (carrier?.yeti?.pack) yield* carrier.yeti.pack.meshes
+    const festiveWarm = celebrationWardrobe.warmMesh()
+    if (festiveWarm) yield festiveWarm
     if (bodies.length) yield bodies[0].shade
     yield* holes
     const warm = shieldPool[0]
@@ -557,6 +584,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
       if (!frozen) for (const b of bodies) { b.root.visible = false; hideShield(b) }
       else for (const b of bodies) b.root.visible = false
       batch.sync()
+      celebrationWardrobe.sync(keystoneCelebrationFor('glacial-yeti'))
       return
     }
     // The shade's blue is painted, not lit. As bright as by day it would glow on the night's snow.
@@ -623,6 +651,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
       } else hideShield(rider)
     }
     batch.sync()
+    celebrationWardrobe.sync(keystoneCelebrationFor('glacial-yeti'))
   }
 
   const touching: WorldPerson[] = []
@@ -704,6 +733,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     group.removeFromParent()
     if (warming) (game as Game).remove(warmUp)
     carrier?.yeti?.pack?.dispose()
+    celebrationWardrobe.dispose()
     batch.dispose()
     for (const b of bodies) { unregisterAcrossWater(b.shade); b.shieldVisual?.dispose(); b.shieldVisual = undefined }
     for (const hole of holes) unregisterAcrossWater(hole)

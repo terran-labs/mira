@@ -88,6 +88,7 @@ import * as planets from './world/planets'
 import { WaterEffects } from './world/water/WaterEffects'
 import { ThermalPlumes } from './world/weather/ThermalPlumes'
 import { WeatherSystem, applyWeatherQuery, setWeatherClock } from './world/weather'
+import { applyCelebrationQuery } from './world/creatures/celebrations'
 import { DustDevils } from './world/weather/dustDevils'
 import { SpaceCrabs, type CrabVehicleThreat } from './world/terrain/SpaceCrabs'
 import { ChimePlates } from './world/chime/ChimePlates'
@@ -197,6 +198,7 @@ async function main(): Promise<void> {
   }
   const { saved, freshAlpineSelection } = applyStartWorld(query, reloaded && !localView && !query.has('forge') ? sessionStore() : null,
     navigator.webdriver ? () => 1 : randomSeed, publicWorld, Boolean(publicWorldClaim(room)))
+  applyCelebrationQuery(location.search)
   // Keep the original entry/resume URL until all startup consumers have read it.
   // Record an invite/room-link arrival before LobbyAddress cleans ?room=lobby from the bar (#252).
   if (!reloaded) recordRoomEntry(location.search)
