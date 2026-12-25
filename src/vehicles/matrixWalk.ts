@@ -6,7 +6,7 @@
  * vehicle is hundreds of parts, nearly all of them fixed to their parent: about 850 of the 1000
  * recompositions a walk with nine bots. Here a part's matrix is recomposed only when its
  * position, rotation or scale differs from the last time it was composed, so any write anywhere
- * (an animation, a covered climb moving a hidden detail model, a reset) is seen without anyone
+ * (an animation, a covered draw moving a hidden detail model, a reset) is seen without anyone
  * having to report it. Everything else follows three exactly: a part whose matrix is managed by
  * hand (matrixAutoUpdate false) is never composed and its cache is dropped, a part with a pivot
  * is always composed, world matrices are multiplied when flagged or forced and force passes

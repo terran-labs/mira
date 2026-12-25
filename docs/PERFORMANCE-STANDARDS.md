@@ -125,7 +125,10 @@ Settings each level owns, chosen for what they cost ("default" is the parameter'
 | `water.seabedLife` | 0 | 0 | 0.45 | 0.75 | default | default |
 | `fauna.range` | 0.5 | 0.6 | 0.8 | 1 | 1 | 1.2 |
 | `fauna.detail` | 0 | 0 | 0 | 1 | 1 | 1 |
+| `fauna.residentNear` | 0 | 0 | 8 | 16 | 20 | 26 |
+| `fauna.residentMid` | 14 | 20 | 32 | 55 | 70 | 90 |
 | `water.mireNightGlow` | 0 | 0 | default | default | default | default |
+| `bases.nightLights` | 0 | default | default | default | default | default |
 | `water.rippleSize` | 64 | 64 | 96 | 128 | 128 | 256 |
 | `water.riverStones` | 1 | 2 | default | default | default | default |
 | `sky.limbShafts` | 0 | 0 | 0 | default | default | default |
@@ -161,7 +164,7 @@ The sky material opts out of screen-space ambient occlusion. Otherwise Three r18
 
 Atmospheric optics (issue #441, 8 December 2026; graduated to default 9 December 2026) use the existing dome draw and reflection capture. The client switch `sky.atmoOptics` defaults to 1. Twilight absorption, the anti-solar arch, lunar light and the ice halo use analytic functions of the viewing and lighting directions. They add no texture reads, samplers, render targets or passes. Frame cost on desktop and phone is unmeasured.
 
-The ionosphere aurora (`sky.ionoLayers`, setting `sky.ionosphereAurora`) is drawn in the sky's own shader and costs nothing by day or on a night without an aurora. A sky pixel takes one step for each layer of the shell its ray crosses. From above the shell the layer count rises with the camera's height, to two and a half times the level's own, because a ray there skims the shell (`ionoLayers` in `src/world/sky/ionosphere.ts`). Minimal and Low keep the dome's auroras (issue #345, 5 December 2026).
+The ionosphere aurora (`sky.ionoLayers`, setting `sky.ionosphereAurora`) is drawn in the sky's own shader and costs nothing by day or on a night without an aurora. A sky pixel takes one step for each layer of the shell its ray crosses. From above the shell the layer count rises with the camera's height, to two and a half times the level's own, because a ray there skims the shell (`ionoLayers` in `src/world/sky/ionosphere.ts`). Minimal and Low draw no aurora of either kind, in the shell or on the dome (`AURORA_MIN_LEVEL` in `src/world/sky/aurora.ts`, issue #408).
 
 The surfacing effect draws its beads from Medium upward, using the waterline sheet for the
 duration of a breach. It samples the scene colour only where the renderer permits a mid-pass
@@ -301,6 +304,8 @@ What each phone and tablet level draws where it starts (issue #1041, 24 December
 
 Minimal and Low draw no post effects, and the upscaler used to be tied to the effects, so both ignored their scale and drew the whole canvas. Measured on a Pixel 11 Pro in Chrome, river view, frame cap off, 24 December 2026, before the change: the scene pass took 16.0 ms at a chosen Low against 13.5 and 13.6 ms at Medium, and when Auto stepped from Low to Minimal it went from 11.1 and 11.2 ms up to 13.1 ms. After it, on the same phone the same day, two readings each: 11.1 and 11.0 ms at a chosen Low, 10.4 and 9.1 ms at a chosen Minimal, against 13.6 and 13.5 ms at Medium; Auto's own step from Low to Minimal went from 10.8 ms down to 9.4 and 9.2 ms. `post.upscaleAlone` turns the upscaler on for a level without effects: on at phone Minimal and Low, off on desktops. Phone Minimal therefore has the base post chain, where desktop Minimal has none. A drop for heat arrives at no more than the lower level's own starting pixel ratio.
 
+Phone Cinematic draws the ground around the camera at phone High's grid spacing (issue #1047, 24 December 2026; `terrain.clipmapSpacing` in `MOBILE_PRESET_OVERRIDES`; the settings table above gives the desktop row). Its detail radius and coarsest cell are its own, as before, and phone Ultra and every desktop level are unchanged. Measured on the built change (issue #1047) on a Pixel 11 Pro in Chrome 158, 24 December 2026, one fixed Alpine view, frame cap off, GPU at its full 1286 MHz: GPU time a frame was 38.67 and 38.54 ms on beta v26.12.2406 at the 1 m spacing (one load, thermal status 1) against 35.13 ms at 2 m (three loads, thermal status 2), and triangles went from 336,434 to 322,610. The Pixel is not the reference phone: the Galaxy Z Fold8 has not been measured. The spacing is a uniform and a mesh scale, so the change builds no material. The owner, 24 December 2026: "Yes: 2 m grid only".
+
 On the phone and tablet profile (issue #445, 8 December 2026; `src/core/quality.ts`):
 
 - The governor never sheds resolution below a pixel ratio of 0.8 (`MOBILE_RESOLUTION_FLOOR`), and Mobile Minimal starts there. Pixel ratios are in CSS pixels: the shared axis's floor of 0.6 is about a fifth of a phone panel each way. Below the floor a phone drops a level.
@@ -316,6 +321,8 @@ A graph that draws no effects (tier `base`: Low, and a shed) leaves out the four
 Fog and cloud coupled (`post.cloudFogBridge`, a world setting, issue #438 stage 3, 8 December 2026; graduated to default 9 December 2026; `src/world/weather/fogBridge.ts`) adds no draw, pass, material, texture or sampler. The scene fog reads the fourth channel of the fog map it already samples, and skips that term when the setting is off. The two maps are re-coupled on the CPU only when one is rebuilt or the setting changes, never in steady play, and switching it builds no shader. With it on, the cloud march covers only the heights the world's weather map reaches (`columnExtremes` in `src/fx/post/cloudColumns.ts`), worked out once per map; the step count is unchanged. Its frame cost has not been measured.
 
 The Mire's night glow (`water.mireNightGlow`, issue #402, 6 December 2026; graduated to default 9 December 2026) adds no mesh, pass, render target or texture. Its light is worked out in the underwater fog node that every material already evaluates (`src/world/water/underwater.ts`) and in the existing mote batch (`src/world/water/motes.ts`), behind one uniform (`mireGlowUniforms.strength` in `src/world/water/mireGlow.ts`): the code is in those shaders at every level, so the setting, a quality change, nightfall or a dive builds nothing. With the strength at 0 (any other world, daylight, out of water, Minimal and Low) a fragment pays two uniform branches. With it on, a submerged fragment adds two screen-space derivatives and about a dozen sines for the biofilm, and a fragment seen through the water adds six exponentials for the algal bands, the mist and underside terms, and a loop over the four nearest vents. Its frame cost has not been measured on a quiet machine or on the reference phone.
+
+A base's night lighting (`bases.nightLights`, issue #542, 23 December 2026, `src/world/architecture/baseNight.ts`) adds no light source, mesh, draw, pass, render target, texture or material. Landing lights, the beacon and warm glass are emissive terms in the two shared base materials, behind one uniform, so the setting, a quality change or nightfall builds nothing. By day, with the setting at 0, and at Minimal a base fragment pays one uniform comparison. After dusk a solid fragment adds three smoothsteps, two sines, one cosine, one power and two square roots; a glass fragment adds one sine. Its frame cost has not been measured.
 
 The frame-rate cap, the render-scale axis and the thermal guard:
 
@@ -381,6 +388,23 @@ creature has at most 12,000 triangles near on desktop and 5,000 near on a phone,
 version and 1,300 far. Some animals in the game are over this today and come inside it when each is
 rebuilt. A creature the owner names as a hero may have up to 35,000 near, inside a scene budget
 (`#1012`).
+
+**Alpine redwoods (#1044, 24 December 2026).** Measured from the generated meshes at
+unit scale. Each cell gives triangles / vertices. Near includes the middle mesh and
+its extra detail. The game bakes the middle mesh for the distant picture. Only mature
+trees have a separate light mesh before that picture takes over.
+
+| Model and seed | Near | Middle | Light mesh |
+|---|---:|---:|---:|
+| Giant 18 | 6,139 / 7,941 | 5,010 / 6,225 | 484 / 778 |
+| Giant 19 | 5,641 / 7,098 | 4,608 / 5,574 | 424 / 673 |
+| Old 20 | 6,619 / 8,772 | 5,394 / 6,864 | 520 / 865 |
+| Young 21 | 5,811 / 8,146 | 4,330 / 5,726 | None |
+
+The ring stump (seed 29) draws 1,524 triangles and 1,309 vertices throughout
+its mesh range. Its separate far model (468 triangles and 451 vertices) is
+available in the lab. Fuller crowns keep the previous triangle counts but cover
+more pixels. Their frame cost has not been measured.
 
 **Terrain rings.** In the clipmap (`terrain.clipmap`, on by default), High-res distance controls the half-width of the
 central grid around the camera. Its displayed reach is the ring radius times the selected
@@ -498,7 +522,14 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   after entry, through play, a quality change down and back up, four bots arriving and a
   vehicle switch, and fails on any. The production tier then runs it once more at Ultra on WebGPU,
   dropping the post effects and bringing them back as automatic quality does on a slow machine, and
-  reports what was built without failing the release (`#915`, 23 December 2026). With `gfx.lobbyVehiclePreload` enabled
+  once more at High on a trip of its own: a hovercraft in Glacial, the lobby, down into Tropic and
+  30 seconds of driving there. Both report what was built without failing the release (`#915`,
+  23 December 2026; the second world `#1090`, 24 December 2026). The trip has a page of its
+  own because a second world at the end of the longer run found nothing on v26.12.2405, where
+  this one found 12 builds in one run and 15 in another (Nexus, headless Chrome, 24 December
+  2026). A last run enters as a phone with Auto on, forces each step Auto can take in play across
+  a level edge and back, and reports the same way (`#961`, 23 December 2026). With
+  `gfx.lobbyVehiclePreload` enabled
   on a driver with parallel pipeline compilation, the idle galaxy prepares the available
   player vehicles, bot reserve looks, Zorb shields and gear one cold mesh per available
   frame, then confirms the complete look.
@@ -538,9 +569,19 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   The game checks the deadline when the driver returns. WebGL finishes the RTT, TAAU
   resolve, GTAO, SSS and SSGI links before a target change can delete their programs
   (`src/core/Game.ts`, `src/core/coveredPipelines.ts`).
+- **Auto raises the graphics level only behind an entry into another world (the coordinator, 25 December
+  2026, `#932`; `Game.takeEntryClimb`).** A level needs the whole world prepared, which that entry does
+  already. It still costs the player about 5 s more from Medium to High (14.6 s against 9.2 s) and 4 s more
+  from High to Cinematic (14.5 s against 10.7 s), once for each level: Nexus, headless Chrome, WebGPU,
+  shaders new to the machine, two runs each at load 31 to 43 on 32 cores, 25 December 2026. Nothing climbs
+  in the lobby, on a flight or on a return to the world just left, which is given back at the level it was
+  left at. WebGL 2 does not climb there: Low to Medium took 35.3 and 36.4 s against 27.4 s (same machine and
+  day, load 28 to 36). Phones and tablets do not until one has been measured. In
+  play Auto only goes back up to a level it has just dropped from (`canClimbVisible`). Held by
+  `tests/core/galaxy-draw-hold.test.ts`.
 - **An entry in the dark prepares shadows too (24 December 2026, `#1046`).** The game draws no sun
   shadow maps while the sun is down (`#808`). Every draw made only to prepare shaders (the covered
-  entry, a quality change behind its veil, a climb) draws them anyway at zero strength, so no
+  entry, a quality change behind its veil) draws them anyway at zero strength, so no
   caster's shadow shader is left to build in play when the light returns (`Game.preparingDraws`,
   `src/world/Environment.ts`, held by `tests/sky/night-lighting-pacing-808.test.ts`).
 - **Planet selection (owner, 6 December 2026, issue #406).** The galaxy camera has the
@@ -560,11 +601,18 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   body and the body of every truck already in the room, waiting up to 8 seconds
   (`src/vehicles/unseenBody.ts`). A Behemoth or Leviathan first met later is fetched in play, and its
   body mounts only while the truck cannot be seen (`Vehicle.whenUnseen`,
-  `tests/vehicles2/unseen-body-mount-1025.test.ts`): the player keeps the truck they have until the new
-  one is whole, and another player's truck is out of the scene until its body is ready.
+  `tests/vehicles2/unseen-body-mount-1025.test.ts`): a player who changes truck keeps the one they have
+  until the new one is whole. Your own switch waits as long as the file takes. In your view of the room,
+  another player's old truck gives way after at most 8 seconds, to the new truck's generated build (#1092,
+  `tests/net/keep-truck-until-body-1092.test.ts`). Someone who has just arrived is not drawn until their
+  truck's body is ready, for at most the same 8 seconds. One setting holds that limit for all three waits
+  (`vehicles.bodyWait`).
   Measured on a Pixel 11 Pro in Chrome, Alpine, Medium with Auto, 24 December 2026: around the player's
   own first switch the longest frame was 50 to 63 ms, against 39 to 49 ms when the body mounted in view,
   and no shader or pipeline was built (`b35fa2175` against `f68fc3fda`, results on #1025).
+  On the same phone, entering a room that already held a Behemoth, its body was mounted 7.6 to 8.6
+  seconds before the cover lifted, on two entries with each build (`b35fa2175` and `ad3543780`), so no
+  box build was in view.
 
   | File, before its content hash | Size | Source |
   |---|---:|---|
@@ -680,7 +728,7 @@ The method that produced section 1 and 2, and the one a new measurement is compa
 - **The rig.** `tools/device-bench.mjs` holds fixed everything that can be held fixed: a named
   scene (planet, seed, stopped sun clock), a cast with bots absent or parked with their brains
   removed, the governor off and each level set directly, the player teleported to a fixed pad
-  and driven by a scripted input plan keyed on the physics step. Targets: desktop Chrome,
+  (or to the place a scene names) and driven by a scripted input plan keyed on the physics step. Targets: desktop Chrome,
   Android Chrome over the DevTools socket, and the Mira app.
 - **Matched thermal state.** Numbers are taken at the sustained clocks after a minute of play.
   Comparisons across loads run as arms in ABBA order; within a load a feature is toggled base,
@@ -719,8 +767,10 @@ Enforced today, so a change need not re-prove it:
 - `tools/gl-error-probe.mjs`, in the production tier: no GL errors and no builds in view
   through loading, play, a quality change down and up, four bots arriving and a vehicle switch
   (section 6).
-- `tools/quality-frame-cost.mjs`, in the production tier: the frame-cost table for all six
-  levels on both backends finishes with zero GL errors. Its timings are reported, not gated
+- `tools/quality-frame-cost.mjs`, in the production tier: all six levels on both backends. A
+  page error or a WebGL error at any level fails the tier; the frame-cost table from the same
+  run is a report (the owner, 24 December 2026, `#1103`). Timings taken while the one-minute
+  load is above the machine's core count read `LOOK` as unmeasured and stop nothing
   (`ops/RELEASE-PERFORMANCE.md`: frame cost is reported for reference, and releases proceed
   regardless).
 - `tools/living-docs.mjs check`, in `tools/release.sh`: the tables in section 3 match the code.

@@ -25,6 +25,7 @@
  */
 import { mkdir, writeFile } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
+import { checkProfile, PHONE } from './lib/phone-page.mjs'
 
 const [out = '/tmp/mira327-frames', list = 'all', ...flags] = process.argv.slice(2)
 const flag = (name) => flags.find(f => f.startsWith(`--${name}=`))?.slice(name.length + 3)
@@ -35,7 +36,7 @@ const level = Number(flag('level') ?? 3)
 const tag = flag('tag') ?? ''
 const extraParams = JSON.parse(flag('params') ?? '{}')
 const toggle = JSON.parse(flag('toggle') ?? 'null')
-const VIEW = { desktop: { width: 1440, height: 900 }, phone: { width: 390, height: 844 } }
+const VIEW = { desktop: { viewport: { width: 1440, height: 900 } }, phone: PHONE }
 // The whole job is bounded: a hung page must not hold a heavy slot.
 setTimeout(() => { console.log('cloud-shots: deadline reached, giving up'); process.exit(2) }, 40 * 60 * 1000).unref()
 
@@ -144,7 +145,7 @@ try {
   for (const backend of backends) for (const size of sizes) {
     const byPlanet = Map.groupBy(names, n => SHOTS[n].planet)
     for (const [planet, shots] of byPlanet) {
-      const page = await browser.newPage({ viewport: VIEW[size], deviceScaleFactor: size === 'phone' ? 2 : 1, isMobile: size === 'phone', hasTouch: size === 'phone' })
+      const page = await browser.newPage(VIEW[size])
       const errors = []
       page.on('pageerror', e => errors.push(e.message))
       // The dev room server accepts localhost origins only, so this page plays alone and its
@@ -154,6 +155,7 @@ try {
       await page.goto(`${base}?planet=${planet}&seed=4&autoplay=1&vehicle=jet&daydream=0&room=cloud-${backend}-${size}-${planet}-${Date.now().toString(36)}${backend === 'webgl' ? '&webgl=1' : ''}`)
       await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning, null, { timeout: 180000 })
       const actual = await page.evaluate(() => window.mira.game.backend)
+      await checkProfile(page, size === 'phone', 'cloud-shots')
       await page.evaluate(helpers)
       await page.evaluate(level => {
         const { game } = window.mira
