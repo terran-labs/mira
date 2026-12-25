@@ -44,8 +44,8 @@
  *   node tools/terrain-pack-build.mjs /tmp/my-pack-sources --encoder /tmp/mira-pack-encoder
  *
  * Image reading uses this repository's own sharp (or one installed beside the encoder). The run
- * prints each file's bytes and each albedo layer's mean linear colour, which goes in the pack's
- * `mean` in src/world/terrain/pbrTerrainPackRegistry.ts.
+ * prints each file's bytes, each albedo layer's mean linear colour and each layer's average roughness, which
+ * go in the pack's `mean` and (the wall's) `wallRoughness` in src/world/terrain/pbrTerrainPackRegistry.ts.
  */
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -202,7 +202,7 @@ async function main() {
   for (const tier of tiers) {
     const albedo = []
     const relief = []
-    const means = []
+    const means = [], roughness = []
     for (const [i, layer] of recipe.layers.entries()) {
       const diff = findMap(sourceDir, layer.source, 'diff')
       const nor = findMap(sourceDir, layer.source, 'nor_gl')
@@ -214,7 +214,6 @@ async function main() {
       const read = await rgba(diff, tier.size)
       const d = amount ? evenOut(read, tier.size, cells, amount) : read
       means.push(meanLinear(d))
-      if (args.means) continue
       const n = await rgba(nor, tier.size)
       const r = rough ? await rgba(rough, tier.size) : null
       const texels = tier.size * tier.size
@@ -243,10 +242,13 @@ async function main() {
         out[o + 2] = Math.round((lo + (hi - lo) * t) * 255)
         out[o + 3] = 255
       }
+      let sum = 0
+      for (let k = 0; k < texels; k++) sum += out[k * 4 + 2]
+      roughness.push(sum / texels / 255)
       albedo.push(d)
       relief.push(out)
     }
-    const printed = `mean [${means.map(m => `[${m.map(v => v.toFixed(3)).join(', ')}]`).join(', ')}]`
+    const printed = `mean [${means.map(m => `[${m.map(v => v.toFixed(3)).join(', ')}]`).join(', ')}], average roughness [${roughness.map(v => v.toFixed(3)).join(', ')}]`
     if (args.means) { console.log(`TERRAIN PACK ${recipe.id} ${tier.name}: ${printed}`); continue }
     const t0 = performance.now()
     const file = encodeArray(basis, [...albedo, ...relief], tier)

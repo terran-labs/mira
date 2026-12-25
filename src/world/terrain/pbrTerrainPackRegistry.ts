@@ -47,6 +47,8 @@ type PerRole<T> = readonly [T, T, T, T]
 export interface LayeredGroundLook {
   /** Mean of each albedo layer, printed by the pack build. A layer is read as contrast round it. */
   readonly mean: PerRole<Rgb>
+  /** Average roughness of the wall's layer, printed by the pack build: what its photograph fades to at the edge of a rock bed. */
+  readonly wallRoughness: number
   /** The colour each layer averages to on the ground. */
   readonly colour: PerRole<Rgb>
   /** How much of that average is `colour`; the rest is the generated ground's own colour, patches and all. */
@@ -118,6 +120,7 @@ export const TERRAIN_PBR_PACKS: Readonly<Record<TerrainPbrPackId, TerrainPbrPack
         // Printed by tools/terrain-pack-build.mjs for the desktop file, 24 December 2026.
         mean: [[0.406, 0.344, 0.276], [0.175, 0.131, 0.079], [0.230, 0.175, 0.109], [0.327, 0.240, 0.105]],
         // Pale coral rock, a rubble bank, warm white sand and leafy turf, beside the look's palette (palettes.ts).
+        wallRoughness: 0.814,
         colour: [[0.44, 0.4, 0.32], [0.27, 0.235, 0.165], [0.52, 0.45, 0.33], [0.12, 0.155, 0.045]],
         // The cliff keeps the generated rock's colour and beds, the turf the generated green.
         share: [0, 0.8, 0.6, 0],
@@ -145,6 +148,7 @@ export const TERRAIN_PBR_PACKS: Readonly<Record<TerrainPbrPackId, TerrainPbrPack
         // Weathered rock, a drying crust, dark glossy mud at the water and mossy turf. The Mire's shaded
         // light is about twice as green as it is red, so both muds are browner here than they look.
         mean: [[0.406, 0.344, 0.276], [0.245, 0.204, 0.149], [0.092, 0.071, 0.045], [0.299, 0.254, 0.121]],
+        wallRoughness: 0.825,
         colour: [[0.17, 0.15, 0.07], [0.24, 0.115, 0.065], [0.142, 0.092, 0.058], [0.1, 0.095, 0.03]],
         share: [0, 0.7, 0.7, 0],
         hue: [0.05, 1, 1, 1],
@@ -173,6 +177,7 @@ export const TERRAIN_PBR_PACKS: Readonly<Record<TerrainPbrPackId, TerrainPbrPack
       look: {
         // Rust rock and scree, a dried shore and pebbled dust.
         mean: [[0.406, 0.344, 0.276], [0.201, 0.176, 0.138], [0.642, 0.411, 0.229], [0.133, 0.046, 0.024]],
+        wallRoughness: 0.852,
         colour: [[0.2, 0.085, 0.04], [0.16, 0.07, 0.035], [0.2, 0.09, 0.045], [0.36, 0.13, 0.045]],
         // The generated strata, craters and wind ripples stay: the photographs are the grain on them.
         share: [0, 0.2, 0.2, 0],
@@ -199,6 +204,7 @@ export const TERRAIN_PBR_PACKS: Readonly<Record<TerrainPbrPackId, TerrainPbrPack
       look: {
         // Basalt, scree, a scorched shore and rust ash.
         mean: [[0.406, 0.344, 0.276], [0.201, 0.176, 0.138], [0.282, 0.212, 0.134], [0.389, 0.312, 0.164]],
+        wallRoughness: 0.757,
         colour: [[0.07, 0.035, 0.024], [0.075, 0.035, 0.022], [0.045, 0.03, 0.025], [0.26, 0.06, 0.02]],
         // The generated ash, paving stones and beds stay: the photographs are the grain on them.
         share: [0, 0.2, 0.2, 0],
@@ -225,6 +231,7 @@ export const TERRAIN_PBR_PACKS: Readonly<Record<TerrainPbrPackId, TerrainPbrPack
       look: {
         // Weathered sandstone, cracked slabs, a pebbled shore and sand.
         mean: [[0.282, 0.212, 0.135], [0.65, 0.367, 0.181], [0.482, 0.269, 0.129], [0.297, 0.163, 0.074]],
+        wallRoughness: 0.834,
         colour: [[0.42, 0.18, 0.07], [0.5, 0.26, 0.1], [0.66, 0.5, 0.3], [0.62, 0.36, 0.11]],
         // The generated beds, paving stones and ripples stay: the photographs are the grain on them.
         share: [0, 0.2, 0.3, 0],

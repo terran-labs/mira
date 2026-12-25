@@ -59,8 +59,10 @@ export interface LayeredGroundInputs {
   big: GroundNode
   mid: GroundNode
   fine: GroundNode
-  /** Number of the rock bed here, a whole number that changes at the generated cliff's bed lines (cliffGeology.ts). */
-  bed?: GroundNode
+  /** Where this point lies in the generated cliff's rock beds, counted in beds: the whole part is the bed's number (cliffGeology.ts). */
+  bed: GroundNode
+  /** How far from a bed's edge the wall's photograph is whole again, in beds. */
+  bedFade: GroundNode
   /** 1 where the pack may show, 0 on roads and pads and until the pack is resident. */
   natural: GroundNode
   /** Wet shore amount 0..1. */
@@ -112,7 +114,7 @@ const TURNED: Plane = {
 }
 
 export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroundLook, input: LayeredGroundInputs): LayeredGroundResult {
-  const { p, pN, dpx, dpy, normal, aboveWater, big, mid, fine, bed, natural, wet, generated, rich, zones } = input
+  const { p, pN, dpx, dpy, normal, aboveWater, big, mid, fine, bed, bedFade, natural, wet, generated, rich, zones } = input
   /** A mapped shore left to the generated ground: photographs lie on ground cover and wall rock only. */
   const ownShore = !!(zones && look.generatedShore)
   /** The roles in the order they are laid, each over the ones before it. */
@@ -165,9 +167,10 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
       // A tall wall shows a small tile many times over, and those fields give it only two or three shifts, so
       // the copies line up into stripes. There every rock bed starts elsewhere, and the pair changes sooner
       // along it. The seam between two beds falls on the generated bed line. No tap is added.
-      const bedShift = !!(look.bedShift && bed)
+      const bedShift = !!look.bedShift
+      const inBeds = float(bed).toVar()
       const turns = fields.x.mul(4).add(fields.y.mul(vec2(3, bedShift ? 9 : 3))).toVar()
-      const copies = (bedShift ? turns.floor().add(vec2(0, float(bed).mul(5))) : turns.floor()).toVar()
+      const copies = (bedShift ? turns.floor().add(vec2(0, inBeds.floor().mul(5))) : turns.floor()).toVar()
       const betweens = turns.fract().toVar()
       // A wall is read from the sides it faces. Two sides averaged wash each other out, so the blend is
       // narrow (the normal's eighth power, less a twentieth), and a side with almost no weight is not read.
@@ -219,7 +222,13 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
                 })
               })
             }).toVar()
-            tilted = mix(firstTilt, secondTilt, smoothstep(0.25, 0.75, betweens.y)).toConst()
+            // The grain dies out at a bed's edge: the photograph of one bed never meets the next one's in a hard
+            // line, and the generated bed line stands on plain rock.
+            const through = inBeds.fract().toConst()
+            const inside = smoothstep(0.2, 1, min(through, float(1).sub(through)).div(bedFade)).toVar()
+            detail.assign(mix(vec3(1), detail, inside))
+            const wallTilt = mix(firstTilt, secondTilt, smoothstep(0.25, 0.75, betweens.y)).toConst()
+            tilted = vec4(wallTilt.xyz.mul(inside), mix(look.wallRoughness, wallTilt.w, inside))
           } else {
             const broad = 1 / look.tile[role][0], close = 1 / look.tile[role][1]
             // Low ground takes its relief from the close tile alone, where it is seen.

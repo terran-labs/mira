@@ -3764,11 +3764,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         const ground = TERRAIN_PBR_PACKS[biomeLayeredPack].ground
         if (ground.kind === 'layered') {
           // The bed this point lies in, counted exactly as makeGeologyNodes counts it.
-          const bedHeight = ground.look.bedShift
-            ? p.y.add(terrainMidSlow.z).add(big.mul(BED_WAVE.big)).add(mid.mul(BED_WAVE.mid)).div(geologyRock.x).toVar() : null
+          const bedHeight = p.y.add(terrainMidSlow.z).add(big.mul(BED_WAVE.big)).add(mid.mul(BED_WAVE.mid)).div(geologyRock.x).toVar()
           const laid = pbrLayeredGroundSurface(terrainPbrPackNode(biomeLayeredPack), ground.look, {
             p, pN, dpx: pDx, dpy: pDy, normal: surfaceNormal, aboveWater: aboveSea, big, mid, fine,
-            bed: bedHeight?.add(sin(bedHeight.mul(BED_UNEVEN.k).add(BED_UNEVEN.p)).mul(BED_UNEVEN.a)).floor(),
+            bed: bedHeight.add(sin(bedHeight.mul(BED_UNEVEN.k).add(BED_UNEVEN.p)).mul(BED_UNEVEN.a)),
+            // A few centimetres either side of a bed's edge, two pixels at least, a quarter of the bed at most.
+            bedFade: min(max(float(0.06), smoothFootprint().mul(2.6)).div(geologyRock.x), 0.25),
             // Frost and snow lie over the pack as the generated ground painted them.
             natural: natural.mul(terrainPbrPackReady(biomeLayeredPack)).mul(biomeSnow ? float(1).sub(base.snow) : float(1)),
             // Nothing is wet beside lava or a frozen sea.
