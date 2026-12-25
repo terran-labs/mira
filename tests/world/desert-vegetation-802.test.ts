@@ -33,7 +33,7 @@ import {
   WEBGPU_MAX_VERTEX_BUFFERS,
 } from '../lib/shaderScope'
 import { sharedTerrain } from './sharedTerrain'
-import { spaceBaseBlocker } from '../../src/world/architecture/baseFootprint'
+import { spaceBaseBlocker } from './spaceBaseBlocker'
 
 beforeAll(async () => {
   await initPhysics()

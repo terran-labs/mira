@@ -1,4 +1,4 @@
-import { mapLandmarks as roomLandmarks } from '../../shared/mapParams'
+import { LANDMARK_DEFAULT_COLORS, mapBases } from '../../shared/mapParams'
 import { wrapDelta } from '../../shared/wrap'
 import { hasCreatorAccess } from '../vehicles/available'
 import type { BaseMap } from '../world/architecture/baseMap'
@@ -28,7 +28,7 @@ export function planEntries(map: BaseMap, pixelsPerMetre: number, star: number):
   return marks
 }
 
-interface Item { x: number; z: number; kind: 'base' | 'sanctuary'; roads: Path2D; arrows: Path2D }
+interface Item { x: number; z: number; kind: 'base' | 'sanctuary'; color: string; roads: Path2D; arrows: Path2D }
 
 /** Each base's roads at the map's own scale, with an arrow at every way in (#542). */
 export class MapBases {
@@ -58,12 +58,13 @@ export class MapBases {
         arrows.lineTo(x - dx * ARROW / 2 + dz * SPREAD, z - dz * ARROW / 2 - dx * SPREAD)
         arrows.closePath()
       }
-      this.items.push({ x: mark.x, z: mark.z, kind: mark.kind, roads, arrows })
+      this.items.push({ x: mark.x, z: mark.z, kind: mark.kind, color: mark.color ?? LANDMARK_DEFAULT_COLORS[mark.kind], roads, arrows })
     }
   }
 
+  /** Shown and hidden with the base's own star: by the host for everyone, and by each player for themselves. */
   draw(ctx: CanvasRenderingContext2D, cx: number, cz: number, size: number, turn: number, units: number, rim: number): void {
-    if (!this.items.length || (!roomLandmarks.value && !hasCreatorAccess())) return
+    if (!this.items.length || (!mapBases.value && !hasCreatorAccess())) return
     const pixels = this.pixels, scale = pixels / size
     ctx.save()
     ctx.rotate(turn)
@@ -77,7 +78,7 @@ export class MapBases {
       ctx.strokeStyle = 'rgba(12, 16, 28, .55)'; ctx.lineWidth = 2.6; ctx.stroke(item.roads)
       ctx.strokeStyle = 'rgba(226, 250, 255, .8)'; ctx.lineWidth = 1.2; ctx.stroke(item.roads)
       ctx.strokeStyle = 'rgba(12, 16, 28, .85)'; ctx.lineWidth = 1.6; ctx.stroke(item.arrows)
-      ctx.fillStyle = '#ffffff'; ctx.fill(item.arrows)
+      ctx.fillStyle = item.color; ctx.fill(item.arrows)
       ctx.restore()
     }
     ctx.restore()

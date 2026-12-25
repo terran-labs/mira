@@ -42,10 +42,10 @@ export function emitShard(
   const nx = Math.cos(s.yaw), nz = Math.sin(s.yaw)
   const tx = -nz, tz = nx
   const centre = (f: number): V3 => [s.x + s.leanX * f, s.y + s.height * f, s.z + s.leanZ * f]
-  const at = (f: number, across: number, through: number, y?: number, grow = 1, shift = 0): V3 => {
+  const at = (f: number, across: number, through: number, grow = 1, shift = 0): V3 => {
     const c = centre(f), k = scaleAt(f) * grow
     const t = through * k + shift
-    return [c[0] + tx * across * k + nx * t, y ?? c[1], c[2] + tz * across * k + nz * t]
+    return [c[0] + tx * across * k + nx * t, c[1], c[2] + tz * across * k + nz * t]
   }
   // The same blade breaks the same way every time: its variation comes from where it stands.
   const hash = (i: number) => {
@@ -90,7 +90,8 @@ export function emitShard(
     const knapped = lod === 0 && r % 2 === 1
     const grow = knapped ? 1 + (hash(r + 3) - 0.5) * 0.07 : 1
     const shift = knapped ? (hash(r + 7) - 0.5) * 0.1 * s.depth : 0
-    return section.map(([a, t]) => at(f, a, t, r === 0 ? bottom : undefined, grow, shift))
+    // The buried ring stays on the blade's own line, so every tier stands where the plan says.
+    return section.map(([a, t]) => at(r === 0 ? (bottom - s.y) / s.height : f, a, t, grow, shift))
   })
   const n = section.length
   for (let r = 0; r + 1 < rings.length; r++) {
