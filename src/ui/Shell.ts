@@ -6412,7 +6412,7 @@ export function attachGameShell(game: Game, player: Vehicle, terrain: Terrain, s
   const audioMotion = { speed: 0, throttle: 0, airborne: false }
   const hintInput = {
     kind: activePlayer.kind, touch: false, altitude: 0, speed: 0, steer: 0, pitch: 0, throttle: 0,
-    hoverMode: true, canLiftOut: false, zorbed: false, zorbAvailable: true, x: 0, z: 0, drives: false,
+    hoverMode: true, canLiftOut: false, canLift: false, zorbed: false, zorbAvailable: true, x: 0, z: 0, drives: false,
   }
   const tipInput: Omit<TipInput, 'touch' | 'tagAllowed'> = {
     kind: activePlayer.kind, x: 0, y: 0, z: 0, brakes: false, special: false, fire: false, zorbed: false,
@@ -6445,7 +6445,7 @@ export function attachGameShell(game: Game, player: Vehicle, terrain: Terrain, s
     if (shell.playing && !shell.transitioning) {
       hintInput.kind = activePlayer.kind; hintInput.touch = shell.touch.available; hintInput.altitude = clearance
       hintInput.speed = speed; hintInput.steer = input.x; hintInput.pitch = input.y; hintInput.throttle = input.z
-      hintInput.hoverMode = !input.special; hintInput.canLiftOut = activePlayer.canLiftOut
+      hintInput.hoverMode = !input.special; hintInput.canLiftOut = activePlayer.canLiftOut; hintInput.canLift = activePlayer.canLift
       hintInput.zorbed = activePlayer.zorbed; hintInput.zorbAvailable = zorbSpeed.value > 0
       hintInput.x = p.x; hintInput.z = p.z
       hintInput.drives = !input.brakes && !shell.towing && !activePlayer.object.userData.autopilot && !activePlayer.body.isKinematic()
