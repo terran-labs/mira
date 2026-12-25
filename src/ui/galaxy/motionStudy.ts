@@ -84,6 +84,26 @@ export const carriedArc = (before: number | undefined, from: number, to: number)
   return before === undefined ? arc : before + motionArc(before, arc)
 }
 
+/** A landing hour learned with less of the dive's ease left than this is let go: the turn would whip round. */
+export const LANDING_LATEST = 0.5
+/**
+ * The turn of a dive's world to the hour the player lands in (#1004). That hour can become known
+ * after the dive has begun (a saved world's map, which places its pad, is still being painted), so
+ * the turn takes over from the angle on screen and spends what is left of the dive's own ease.
+ */
+export class LandingTurn {
+  private readonly shift: number
+  private arc: number | undefined
+  /** `shown` is the angle on screen, `free` the lobby's own turning angle, `from` the ease still left (1 to 0). */
+  constructor(private readonly goal: number, shown: number, free: number, private readonly from: number) {
+    this.shift = motionArc(free, shown)
+  }
+  angle(free: number, weight: number): number {
+    this.arc = carriedArc(this.arc, this.goal, free + this.shift)
+    return this.goal + this.arc * Math.min(1, weight / this.from)
+  }
+}
+
 interface AngleState {
   phase: number
   goal: number
