@@ -46,6 +46,7 @@
  *   ?shadowUpdate=once  sun shadow maps drawn once and then reused (and again on a level change)
  *   ?shadowUpdate=2     sun shadow maps drawn every second frame
  *   ?pbrRocks=0         procedural terrain and boulder rock shaders instead of KTX2 PBR packs (#762)
+ *   ?arch=1             the world arch standing, in a room this visit opens (world/arch/archLink.ts)
  *   ?capture=1          capture mode for filming (tools/cinema.mjs): nothing on the page but the
  *                       canvas, no interface glass in the picture, and the game's frame clock
  *                       driven from outside (Game.beginCapture, core/clock.ts)
@@ -93,6 +94,8 @@ export interface FlashSwitches {
   airVolume0: boolean
   /** Procedural terrain and boulder rock shaders instead of KTX2 PBR packs (#762). */
   pbrRocks0: boolean
+  /** ?arch=1 (#993): the world arch stands from the start, in a room of this visit's own (world/arch/archLink.ts). */
+  arch: boolean
   /** ?capture=1: filming (tools/cinema.mjs). Hides every element but the canvas; read once at start. */
   capture: boolean
   /** Not flash switches, but named in the same report line so every switch that is on is named. */
@@ -155,6 +158,7 @@ export function readFlashSwitches(search: string): FlashSwitches {
     shadowEvery2: on(q, 'shadowUpdate', '2'),
     airVolume0: on(q, 'airVolume', '0'),
     pbrRocks0: on(q, 'pbrRocks', '0'),
+    arch: on(q, 'arch'),
     capture: on(q, 'capture'),
     gfx: graphicsOverride(search),
     meet: q.get('meet') || undefined,
@@ -205,6 +209,7 @@ export function flashSwitchNames(s: FlashSwitches): string[] {
   if (s.shadowEvery2) out.push('shadowUpdate=2')
   if (s.airVolume0) out.push('airVolume=0')
   if (s.pbrRocks0) out.push('pbrRocks=0')
+  if (s.arch) out.push('arch=1')
   if (s.capture) out.push('capture=1')
   if (s.gfx !== undefined) out.push('gfx=' + s.gfx)
   if (s.meet !== undefined) out.push('meet=' + s.meet)

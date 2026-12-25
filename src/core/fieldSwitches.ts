@@ -33,7 +33,7 @@
 import { flashPins, flashSwitches, pinnedParams, pins, regateSunShadows, type FlashSwitches } from './flashSwitches'
 import type { ParamValue } from '../../shared/params'
 
-export type SwitchKey = 'blank' | 'shadows0' | 'shadows1' | 'shading0' | 'postBase' | 'postOff' | 'samples1' | 'samples4' | 'lowRest' | 'freeze' | 'uiFlat' | 'webgl' | 'gpuTrace' | 'gfx' | 'diag'
+export type SwitchKey = 'blank' | 'shadows0' | 'shadows1' | 'shading0' | 'postBase' | 'postOff' | 'samples1' | 'samples4' | 'lowRest' | 'freeze' | 'uiFlat' | 'webgl' | 'gpuTrace' | 'gfx' | 'diag' | 'arch'
   | 'hitchTrace' | 'frameCanary' | 'frameProbe' | 'canvasOpaque' | 'presentHold' | 'canvasBackdrop' | 'shadowCascades' | 'shadowMap512' | 'shadowMap1024' | 'shadowMap2048' | 'shadowColor0' | 'shadowHard' | 'shadowFade0'
   | 'presentLate' | 'frameCap30' | 'shadowOnce' | 'shadowEvery2' | 'textures16' | 'airVolume0' | 'pbrRocks0' | 'capture' | 'meet' | 'start'
 
@@ -100,6 +100,8 @@ export const FIELD_SWITCHES: readonly FieldSwitch[] = [
   { key: 'textures16', name: 'textures', value: '16', values: '`16`', label: 'Device held to 16 textures', note: 'Ask the graphics device for no more than the 16 textures per shader every device allows, as a device that grants no more would, so the ground draws with its fallback: three sun shadow cascades at Ultra instead of four. The device is made with the renderer.', live: false, group: 'Renderer', row: true },
   { key: 'gpuTrace', name: 'gpuTrace', value: '1', values: 'present, any value', label: 'Count live GPU memory exactly', note: 'Count live WebGPU texture and buffer bytes exactly, by wrapping every allocation, and add a "Live WebGPU memory (gpuTrace)" line to the report. The wrapping starts with the renderer.', live: false, group: 'Renderer', row: true },
   { key: 'freeze', name: 'freeze', value: '1', values: '`1`', label: 'Quality governor frozen', note: 'Freeze the quality governor: no level, rung or bot count changes, and the render scale stays fixed.', live: true, group: 'Governor', row: true },
+  // Not a row: it shapes the world this visit opens, and in play the World arch setting does the same.
+  { key: 'arch', name: 'arch', value: '1', values: '`1`', label: 'World arch standing', note: 'Open this visit\'s world with the world arch standing on it, its picture of the next world already in the ring. For a visit that opens a room of its own, by a seed or a room name in the link: `?planet=alpine&seed=7&arch=1`. Everyone who then joins that room finds the arch too. In a planet\'s shared world, and in a room that is already open, it changes nothing and the console says so.', live: false, group: 'Interface', row: false },
   // Not a row: it hides the whole interface, this card included, so a box would strand the player.
   // Only a link turns it on, and taking it out of the address brings everything back.
   { key: 'capture', name: 'capture', value: '1', values: '`1`', label: 'Capture mode', note: 'For filming (tools/cinema.mjs): nothing on the page but the game\'s picture, no interface glass drawn into it, and a frame clock a tool can step one frame at a time. Remove it from the address to get the interface back.', live: false, group: 'Interface', row: false },

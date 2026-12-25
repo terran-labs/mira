@@ -57,6 +57,7 @@ export const mapLandmarks = {
   shipwreck: layer(places, 'Wrecks', 'Shipwrecks'),
   monument: layer(places, 'Monuments', 'Monuments'),
   arch: layer(places, 'Arches', 'Arches'),
+  worldArch: layer(places, 'WorldArch', 'World arch'),
   grove: layer(places, 'Groves', 'Groves'),
   spring: layer(places, 'Springs', 'Hot springs'),
   ramp: layer(places, 'Ramps', 'Launch ramps'),

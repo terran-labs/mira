@@ -320,6 +320,8 @@ export interface Terrain {
    * instead of in one frame. Only for while the world is covered; see `whenReady`.
    */
   staged?: boolean
+  /** Milliseconds of a staged rebuild's work a frame, where the usual few are too slow. A function is asked every frame. */
+  stagedBudgetMs?: number | (() => number) | undefined
   /**
    * False from the moment a new world's rebuild is queued until it has finished. A place judged
    * or taken before then belongs to the ground about to be replaced (#968).

@@ -35,10 +35,18 @@ const nextFrame = (): Promise<void> => new Promise(resolve => {
   rafId = requestAnimationFrame(finish)
 })
 
-/** Run `job` a few milliseconds per frame. Resolves when it is done. */
-export async function runSliced(job: Iterator<SliceStep, unknown>, budgetMs = 6): Promise<void> {
-  const budget = Number.isFinite(budgetMs) && budgetMs > 0 ? budgetMs : 6
-  await nextFrame()
+/**
+ * Run `job` a few milliseconds per frame. Resolves when it is done. A budget given as a function is
+ * asked again for every frame, for a job that may take more of some frames than of others. `atOnce`
+ * begins with what is left of the frame that asked, behind everything that frame has queued itself.
+ */
+export async function runSliced(job: Iterator<SliceStep, unknown>, budgetMs: number | (() => number) = 6, atOnce = false): Promise<void> {
+  const allowed = (): number => {
+    const ms = typeof budgetMs === 'function' ? budgetMs() : budgetMs
+    return Number.isFinite(ms) && ms > 0 ? ms : 6
+  }
+  let budget = allowed()
+  await (atOnce ? undefined : nextFrame())
   let start = performance.now()
   for (;;) {
     const step = job.next()
@@ -46,9 +54,10 @@ export async function runSliced(job: Iterator<SliceStep, unknown>, budgetMs = 6)
     if (step.value && typeof (step.value as PromiseLike<unknown>).then === 'function') {
       // Waiting costs no frame time: start a fresh budget when it is over.
       try { await step.value } catch { /* The job reads the outcome itself. */ }
+      budget = allowed()
       start = performance.now()
     }
-    if (performance.now() - start >= budget) { await nextFrame(); start = performance.now() }
+    if (performance.now() - start >= budget) { await nextFrame(); budget = allowed(); start = performance.now() }
   }
 }
 

@@ -32,6 +32,9 @@ export const DELAY_FLOOR = 0.1
  * for the next twenty; sustained jitter still raises the estimate to its true size. */
 export const JITTER_SAMPLE_CAP = 0.1
 
+/** The most a vehicle that came into the world moving is shown on its way before its first state, seconds. */
+const LEAD_IN = 0.25
+
 /** How long a paused player may go between heartbeats before counting as gone. Chrome
  * throttles timers in long hidden tabs to once a minute, so this is generous. */
 export const PAUSE_TOLERANCE = 75
@@ -190,7 +193,14 @@ export class SnapshotBuffer {
       let i = 1
       while (i < s.length && s[i].t > at) i++
       if (i >= s.length) {
-        copy(out, s[s.length - 1])
+        const first = s[s.length - 1]
+        copy(out, first)
+        // One that came through a door was moving before its first state (#993). Playback runs a little in
+        // the past, so it is still that much farther back on its way, not standing at the door until then.
+        if (first.teleported) {
+          const back = Math.max(at - first.t, -LEAD_IN)
+          out.p[0] += first.v[0] * back; out.p[1] += first.v[1] * back; out.p[2] += first.v[2] * back
+        }
         out.epoch = this.epochs[s.length - 1]
       } else {
         const lhs = s[i]

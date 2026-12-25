@@ -37,6 +37,8 @@ import { BIN_FLOE_STATE, FLOE_BYTES, FLOE_CLAIM_MS, FLOE_STATES_PER_PLAYER, FLOE
 import '../src/vehicles/cyber/params'
 import '../src/vehicles/effects/materializeHoldParam'
 import '../src/vehicles/rey/params'
+// World arch (#993): the room validates `world.arch` from this declaration.
+import '../src/world/arch/params'
 import type { Channel } from '../shared/channel'
 import { defaultForChannel, type ParamDef, params as registry, sanitize, worldGravity } from '../shared/params'
 import {

@@ -1,0 +1,250 @@
+/**
+ * World arch (#993): one world has one arch, however a player's page came to build it.
+ *
+ * A page that opens straight into a world generates its ground in the constructor; one that comes
+ * from another world rebuilds it, on the main thread or from the worker's heights. The first load
+ * once looked for the arch before the cave openings were cut and a rebuild looked after, so two
+ * players in one world could have driven at arches in two places. All three ways go through the
+ * terrain's own code here, on every public world as it is played.
+ */
+import * as THREE from 'three/webgpu'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { params, worldLavaAltitude } from '../../shared/params'
+import { canonicalSeed } from '../../shared/publicWorldIdentity'
+import { createWorld, initPhysics, RAPIER } from '../../src/core/physics'
+import { archWorldSea, archWorldSettings, asPlayed } from '../../src/world/arch/archGround'
+import { archGroundOf, archSite } from '../../src/world/arch/archLayout'
+import type { ArchSite } from '../../src/world/arch/contract'
+import { worldArch } from '../../src/world/arch/params'
+import { LOBBY_ORBIT_HIDDEN, PLANETS } from '../../src/world/planetRecipes'
+import { applyPlanet } from '../../src/world/planets'
+import { snapSeaLevel } from '../../src/world/seaLevel'
+import { applyRealHoleOpenings, serializeRealHoleState } from '../../src/world/terrain/caves/realHoles'
+import type { TerrainData } from '../../src/world/terrain/generate'
+import { LeadKeeper } from '../../src/world/terrain/leadKeeper'
+import { NO_HAND_WORK, ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { SCULPT, setSculptSource } from '../../src/world/terrain/sculpt'
+import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { Trees } from '../../src/world/terrain/trees'
+import '../../src/world/water/params'
+import { sharedTerrain } from './sharedTerrain'
+
+type Ground = Pick<ProceduralTerrain, 'worldArchSite' | 'prepare'> & {
+  data: TerrainData; prepared: Map<string, unknown>; seed: number; sampler: HeightSampler; trees: Pick<Trees, 'rebuildSteps' | 'syncColliders'>; game: { world: RAPIER.World }
+  settleGround(): void; rebuildSteps(token: number): Generator<unknown>
+  reseatWorldArch(): void; regenerate(): void; offerWorldArch: ProceduralTerrain['offerWorldArch']; readonly worldArchAsOffered: boolean
+}
+
+const previous = params.snapshot('world')
+beforeAll(async () => { await initPhysics() })
+afterAll(() => { params.applySnapshot(previous, 'preset'); snapSeaLevel() })
+
+const offered = PLANETS.filter(p => !LOBBY_ORBIT_HIDDEN.has(p.id)).map(p => p.id)
+
+/** A ProceduralTerrain with only its ground: no renderer, meshes or vegetation. `fresh` stands in for the generator. */
+function ground(seed: number, fresh: () => TerrainData): Ground {
+  const quiet = new Proxy({}, { get: () => () => {} })
+  const data = fresh()
+  return Object.assign(Object.create(ProceduralTerrain.prototype), {
+    seed, data, generate: fresh, lastGenerateMs: 0, sampler: new HeightSampler(data), look: quiet, game: { world: createWorld(9.81) },
+    listeners: new Set(), pictures: new Set(), leads: new LeadKeeper(), prepared: new Map(), preparing: new Map(), building: 0, serial: 0, version: 0,
+    trees: { *rebuildSteps() {} }, spaceBases: { rebuild() {} }, colliderX: 0, colliderZ: 0, ice: null, iceKey: '', iceTop: -Infinity, restSurface: 0, restGround: 0,
+    bodies: { sea: { kind: 'sea', liquid: 'water', frozen: false }, inland: { kind: 'inland', liquid: 'water', frozen: false } },
+  }) as Ground
+}
+
+describe('world arch ground (#993)', () => {
+  it.each(offered)('%s: the arch stands in one place on first load, on a rebuild and from the worker', recipe => {
+    const seed = canonicalSeed(recipe)
+    applyPlanet(recipe, seed, { source: 'preset', fresh: true })
+    params.set('world.spaceBases', 2, 'preset')
+    params.set(worldArch.def.id, true, 'preset')
+    snapSeaLevel()
+    const settings = currentTerrainSettings()
+    const fresh = () => structuredClone(sharedTerrain(seed, settings, { sealed: true }))
+
+    // As the constructor does it.
+    const page = ground(seed, fresh)
+    page.settleGround()
+    const first = page.worldArchSite() as ArchSite
+    expect(first).not.toBeNull()
+
+    // The same page rebuilds the same world on the main thread.
+    page.rebuildSteps(0).next()
+    expect(page.worldArchSite()).toEqual(first)
+
+    // And takes the worker's heights, with the openings already cut (terrainWorker.ts).
+    const made = fresh(), holes = applyRealHoleOpenings(made)
+    const { key } = ProceduralTerrain as unknown as { key(seed: number, s: typeof settings): string }
+    page.prepared.set(key(seed, settings), { data: made, seam: 0, ms: 1, ...(holes ? { realHoles: serializeRealHoleState(holes) } : {}) })
+    page.rebuildSteps(0).next()
+    expect(page.prepared.size).toBe(0)
+    expect(page.worldArchSite()).toEqual(first)
+
+    // And takes the place the far view's worker found, which is that same one: the far view's own
+    // steps to it, by the settings and the sea that world's recipe names.
+    const there = { recipe, seed }
+    const found = archSite(archGroundOf(asPlayed(fresh()), archWorldSea(there)), recipe, seed)
+    expect(found).toEqual(first)
+    page.offerWorldArch(recipe, seed, archWorldSettings(there), archWorldSea(there), found)
+    page.rebuildSteps(0).next()
+    expect(page.worldArchSite()).toBe(found)
+  }, 60_000)
+
+  /**
+   * The place found for a world as its recipe has it is not the place in a room whose host has moved
+   * the sea or the ground. Taken there, two players in one room would drive at two arches. Nor is that
+   * room's ground the one in the picture: a driver let go on it would drive over what they do not see,
+   * and one let go before it is built would have the ground change under them.
+   */
+  it('ice: a place found for the recipe is not taken in a room with another sea or another ground', () => {
+    const seed = canonicalSeed('ice'), there = { recipe: 'ice', seed }
+    applyPlanet('ice', seed, { source: 'preset', fresh: true })
+    params.set('world.spaceBases', 2, 'preset')
+    params.set(worldArch.def.id, true, 'preset')
+    snapSeaLevel()
+    let made = seed
+    const fresh = () => structuredClone(sharedTerrain(made, currentTerrainSettings(), { sealed: true }))
+    const page = ground(seed, fresh), wrong = { pose: { p: [1, 2, 3], n: [0, 0, 1], up: [0, 1, 0] }, groundY: 0, wet: false } as ArchSite
+    const taken = () => {
+      const steps = page.rebuildSteps(0)
+      steps.next()
+      // Nobody is let go on ground whose bases do not stand yet: they are in the picture.
+      expect(page.worldArchAsOffered).toBe(false)
+      steps.next()
+      return page.worldArchSite() === wrong
+    }
+    expect(page.worldArchAsOffered).toBe(false)
+    page.offerWorldArch('ice', seed, archWorldSettings(there), archWorldSea(there), wrong)
+    expect(taken()).toBe(true)
+    expect(page.worldArchAsOffered).toBe(true)
+
+    const level = worldLavaAltitude.value as number, frozen = params.get('world.seaFrozen')!.value
+    for (const [id, value, back] of [[worldLavaAltitude.def.id, level + 6, level], ['world.seaFrozen', !frozen, frozen], ['world.spaceBases', 1, 2]] as const) {
+      params.set(id, value, 'preset'); snapSeaLevel()
+      // Asked for and not built yet, then built.
+      expect(page.worldArchAsOffered, id).toBe(false)
+      expect(taken(), id).toBe(false)
+      expect(page.worldArchAsOffered, id).toBe(false)
+      params.set(id, back, 'preset'); snapSeaLevel()
+      expect(taken(), id).toBe(true)
+      expect(page.worldArchAsOffered, id).toBe(true)
+    }
+    made = page.seed = seed + 1
+    expect(page.worldArchAsOffered, 'another seed').toBe(false)
+    expect(taken(), 'another seed').toBe(false)
+    expect(page.worldArchAsOffered, 'another seed').toBe(false)
+  }, 60_000)
+
+  /**
+   * A driver in a room somebody had shaped had the world ahead prepared with this room's hills in it.
+   * The crossing never found that ground and made its own, so they stood in the arch for all the time
+   * the approach should have saved. And what a room has shaped is not in the picture: nobody is let go on it.
+   */
+  it('ice, driven to from a room somebody has shaped: the ground prepared on the way is taken', async () => {
+    const seed = canonicalSeed('ice'), there = { recipe: 'ice', seed }
+    applyPlanet('ice', seed, { source: 'preset', fresh: true })
+    params.set('world.spaceBases', 2, 'preset')
+    params.set(worldArch.def.id, true, 'preset')
+    snapSeaLevel()
+    const settings = archWorldSettings(there), hill = { t: SCULPT.raise, x: 300, z: 300, r: 40, a: 12 }
+    const place = { pose: { p: [1, 2, 3], n: [0, 0, 1], up: [0, 1, 0] }, groundY: 0, wet: false } as ArchSite
+    const fresh = () => structuredClone(sharedTerrain(seed, settings, { sealed: true }))
+    // A worker that answers at once with that world.
+    const asked: { key: string; sculpt?: unknown }[] = []
+    let answer = (_: Event): void => {}
+    const worker = {
+      addEventListener(type: string, listener: (event: Event) => void) { if (type === 'message') answer = listener },
+      removeEventListener() {},
+      postMessage(message: { key: string; sculpt?: unknown }) { asked.push(message); answer({ data: { key: message.key, data: fresh(), seam: 0, ms: 1 } } as MessageEvent) },
+    }
+    const page = Object.assign(ground(seed, fresh), { terrainWorker: () => worker, generate: () => { throw new Error('the ground was made again') } })
+    try {
+      setSculptSource(() => [hill])
+      await page.prepare(seed, settings, NO_HAND_WORK)
+      expect(asked.map(a => a.sculpt)).toEqual([undefined])
+      page.offerWorldArch('ice', seed, settings, archWorldSea(there), place)
+      // The crossing: the shaped room is left, and the next has not answered.
+      setSculptSource(() => [])
+      const steps = page.rebuildSteps(0)
+      steps.next()
+      steps.next()
+      expect(page.prepared.size).toBe(0)
+      expect(page.worldArchSite()).toBe(place)
+      expect(page.worldArchAsOffered).toBe(true)
+      setSculptSource(() => [hill])
+      expect(page.worldArchAsOffered).toBe(false)
+    } finally { setSculptSource(null) }
+  }, 60_000)
+
+  /**
+   * A rebuild spread over frames swaps the ground first and plants the forest many frames later. The
+   * old world's trunks once stayed solid on the new ground all that time, and the new ones were not:
+   * a vehicle that drives on over new ground would strike what is not there and pass through what is.
+   */
+  it('alpine: the trunks change in the same step as the ground they stand on', () => {
+    const seed = canonicalSeed('alpine')
+    applyPlanet('alpine', seed, { source: 'preset', fresh: true })
+    params.set('world.spaceBases', 2, 'preset')
+    params.set(worldArch.def.id, true, 'preset')
+    snapSeaLevel()
+    let made = seed
+    const fresh = () => structuredClone(sharedTerrain(made, currentTerrainSettings(), { sealed: true }))
+    /** A page on that ground with its trunks sorted and nothing planted: a forest takes seconds to draw. */
+    const wooded = () => {
+      const page = ground(made, fresh)
+      page.settleGround()
+      page.sampler.data = { ...page.data, trees: new Float32Array(0) }
+      const trees = page.trees = new Trees(new THREE.Scene(), page.sampler, new THREE.PerspectiveCamera(), page.game.world)
+      page.sampler.data = page.data
+      trees.rebuildSteps().next()
+      return page
+    }
+    /** Every trunk solid round (x, z), as text. */
+    const trunks = (page: Ground, x: number, z: number) => {
+      const at: string[] = []
+      page.trees.syncColliders(x, z)
+      page.game.world.forEachCollider(c => { if (c.shape.type === RAPIER.ShapeType.Capsule) { const p = c.translation(); at.push([p.x, p.y, p.z].map(v => v.toFixed(2)).join(' ')) } })
+      return at.sort()
+    }
+    const page = wooded(), old = page.data.trees
+    expect(trunks(page, old[0], old[2])).not.toEqual([])
+
+    made = page.seed = seed + 1
+    page.rebuildSteps(0).next()
+    const later = wooded(), there = later.data.trees
+    expect(trunks(later, there[0], there[2])).not.toEqual([])
+    expect(trunks(page, there[0], there[2])).toEqual(trunks(later, there[0], there[2]))
+  }, 60_000)
+
+  /**
+   * A host may raise, freeze or thaw the sea in play, and the arch's place depends on it. The map's
+   * mark once moved without the stone, and a player who joined later found the arch elsewhere.
+   */
+  it.each([[15, false], [15, true], [6, false], [-12, true]])('ice, the sea set to %i m, frozen %s: the arch stands where a later player finds it', async (level, frozen) => {
+    const seed = canonicalSeed('ice')
+    applyPlanet('ice', seed, { source: 'preset', fresh: true })
+    params.set('world.spaceBases', 2, 'preset')
+    params.set(worldArch.def.id, true, 'preset')
+    snapSeaLevel()
+    const fresh = () => structuredClone(sharedTerrain(seed, currentTerrainSettings(), { sealed: true }))
+    const page = ground(seed, fresh)
+    page.settleGround()
+    const before = page.worldArchSite()
+    let rebuilds = 0
+    page.regenerate = () => { rebuilds++; page.rebuildSteps(0).next() }
+
+    params.set(worldLavaAltitude.def.id, level, 'preset')
+    params.set('world.seaFrozen', frozen, 'preset')
+    snapSeaLevel()
+    page.reseatWorldArch()
+    await Promise.resolve()
+
+    const later = ground(seed, fresh)
+    later.settleGround()
+    expect(page.worldArchSite()).toEqual(later.worldArchSite())
+    // The world is built again only for an arch that moves.
+    expect(rebuilds).toBe(JSON.stringify(before) === JSON.stringify(later.worldArchSite()) ? 0 : 1)
+  }, 60_000)
+})
