@@ -30,11 +30,11 @@ function buildHeightfieldDesc(
   shiftX: number,
   shiftZ: number,
   reuseBuffer: boolean,
+  src: Float32Array = data.heights,
 ): RAPIER.ColliderDesc {
   const n = data.resolution
   const period = n - 1 // the last sample is the image of the first
   const m = Math.min(margin, period)
-  const src = data.heights
   const N = period + 2 * m + 1
   const total = N * N
   let cols: Float32Array
@@ -119,6 +119,25 @@ export function createTerrainCollider(
   } finally {
     longFrames.end('terrain.collider.create', spanStart)
   }
+}
+
+/**
+ * A second heightfield on the terrain's own grid and window, over other heights: the frozen sea's
+ * ice top with its open leads (seaLeads.ts, #892). Same layout, margin and triangles as the
+ * terrain's, so a query interpolating `heights` the way `HeightSampler.heightAt` does matches it.
+ */
+export function createGridCollider(
+  world: RAPIER.World, data: TerrainData, heights: Float32Array, centreX: number, centreZ: number, friction: number,
+): RAPIER.Collider {
+  const cx = Number.isFinite(centreX) ? centreX : 0
+  const cz = Number.isFinite(centreZ) ? centreZ : 0
+  const sx = Math.round(cx / data.cell)
+  const sz = Math.round(cz / data.cell)
+  const collider = world.createCollider(
+    buildHeightfieldDesc(data, COLLIDER_MARGIN, sx, sz, false, heights).setTranslation(sx * data.cell, 0, sz * data.cell).setFriction(friction),
+  )
+  collider.clearShapeCache()
+  return collider
 }
 
 /** Cells per side of one canonical collider chunk when real terrain openings are active (caves/realHoles.ts). */

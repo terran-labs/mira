@@ -17,6 +17,7 @@ import type { SurfaceKind } from './terrain/surface'
 import type { SurfBreak } from '../../shared/water/surfBreaks'
 import type { LandmarkKind, LandmarkTier } from '../../shared/mapParams'
 import type { LiquidBody } from './water/liquidWaves'
+import type { LeadPlan } from './terrain/seaLeads'
 import type { GeographyPlace } from './guide/geography'
 
 export type { LandmarkKind, LandmarkTier, LiquidBody }
@@ -162,6 +163,18 @@ export interface Terrain {
    * real holes (the #705 trial, caves/realHoles.ts), where a tunnel's floor under its roof counts.
    */
   supportBelow?(x: number, y: number, z: number): number
+  /**
+   * The cave a lamp at (x, y, z) is in, or whose mouth it is by or faces along (dirX, dirZ) within `reach` metres
+   * (caves/lampCave.ts, #1227): the floor its light falls on, which `heightAt` cannot name under a whole
+   * hill. Null for every other lamp. Reused: good until the next call.
+   */
+  lampCave?(x: number, y: number, z: number, dirX: number, dirZ: number, reach: number): import('./terrain/caves/lampCave').LampCave | null
+  /**
+   * The ice of a frozen sea for a lamp at (x, y, z) that is under it or has an edge of it within `reach` metres
+   * (terrain/lampIce.ts, #1233): what its light falls on and where that ends at open water. Null for every other
+   * lamp. Reused: good until the next call.
+   */
+  lampIce?(x: number, y: number, z: number, reach: number): import('./terrain/lampIce').LampIce | null
   /** True inside a roofed cavern, including where the hillside wraps across a world seam. */
   isInsideCavernAt?(x: number, y: number, z: number): boolean
   /** The water at (x, z) and what it can hold (#563 water/waterProperties.ts), written into `out`; null where none or not yet known. */
@@ -225,6 +238,10 @@ export interface Terrain {
    * ground stands above the liquid.
    */
   liquidKindAt?(x: number, z: number): 'lava' | 'water' | null
+  /** Open leads in a frozen sea (#892): the current plan (seaLeads.ts LeadPlan), empty where there are none. */
+  seaLeads?(): LeadPlan
+  /** Bumped whenever the leads are planned anew; anything drawn from seaLeads() rebuilds when it changes. */
+  seaLeadRevision?(): number
   /**
    * The liquid body at (x, z), distinguishing open-ocean water ('sea') from inland lakes,
    * summit tarns, oases, rivers, and spring cavern pools ('inland'), or null on dry ground.

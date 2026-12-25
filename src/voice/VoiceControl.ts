@@ -12,8 +12,10 @@
  */
 import './voice.css'
 import type { ClientMessage, ServerMessage } from '../../shared/protocol'
-import { params } from '../../shared/params'
+import { params, voiceDuckHold } from '../../shared/params'
 import { DEFAULT_VOICE_CHANNEL, voiceOn, type VoiceChannel, type VoiceEndReason, VOICE_RENEW_COVER_MS, VOICE_RENEW_HARD_BYTES, VOICE_RENEW_MIN_AGE_MS, VOICE_RENEW_SOFT_BYTES, VOICE_ROSTER_GRACE_MS } from '../../shared/voice'
+import { voiceRange } from '../../shared/params'
+import { VOICE_REPEAT_MS, voiceReach } from '../../shared/voice'
 import type { GameAudio, Position } from '../audio'
 import { VoiceSession, type VoiceServerMessage } from './VoiceSession'
 import { describeFailure, failureName } from './captureFailure'
@@ -33,9 +35,11 @@ export interface VoiceHost {
   switches: VoiceSwitches
   name(id: number): string
   otherHumans(): number
-  audio: Pick<GameAudio, 'attachSpeech' | 'voiceContext' | 'unlock'> & Partial<Pick<GameAudio, 'onLoadingAudioChange'>>
+  audio: Pick<GameAudio, 'attachSpeech' | 'voiceContext' | 'unlock'> & Partial<Pick<GameAudio, 'onLoadingAudioChange' | 'setSpeechPresence'>>
   send(message: ClientMessage): void
   position(id: number): Position | undefined
+  /** Metres from the camera, where the player listens, to their own vehicle (#856). */
+  listenerReach?(): number
   /** The shared per-player mute (chat's, src/net/chat.ts). */
   muted(id: number): boolean
   mutedIds(): number[]
@@ -85,6 +89,11 @@ const SPEAKING_POLL_MS = 80
 const SPEAKING_LEVEL = 0.02 * 0.02
 /** A speaker stays marked this long after the last loud read, so pauses between words do not flicker. */
 const SPEAKING_HOLD_MS = 350
+// The dip under speech (#854) holds longer than the mark, on its own timer (audio.voiceDuckHold):
+// at the mark's 350 ms the motor surged back in the gaps between phrases ("Okay ... take the next
+// left"), which a listening pass heard as pumping. The default covers those gaps and still lets
+// the game breathe after a sentence ends.
+const dipHoldMs = () => (Number.isFinite(voiceDuckHold.value) ? Math.max(0, voiceDuckHold.value) : voiceDuckHold.def.default)
 
 // Coming back by itself (#853). Once the player has turned voice on, a dropped socket, a failed
 // connection or a spell outside the world no longer ends that choice: voice starts again through
@@ -125,7 +134,6 @@ export class VoiceControl {
   private readonly channelButtons: HTMLButtonElement[] = []
   private readonly roster = document.createElement('ul')
   private readonly inputRow = document.createElement('div')
-  private readonly inputLabel = document.createElement('span')
   private readonly inputPick = document.createElement('select')
   private readonly meter = document.createElement('progress')
   private inputsKey = ''
@@ -145,6 +153,8 @@ export class VoiceControl {
   /** Players this listener can hear speaking right now. */
   private readonly talking = new Set<number>()
   private readonly lastSpeech = new Map<number, number>()
+  /** Until when each heard speaker keeps the game dipped (audio.voiceDuckHold past their last loud read). */
+  private readonly dipUntil = new Map<number, number>()
   private nextLevels = 0
   /** Roster rows by player, so a speaking mark toggles a class without rebuilding the list. */
   private readonly rows = new Map<number, HTMLElement>()
@@ -169,7 +179,15 @@ export class VoiceControl {
   private message = ''
   private lastKey = -1
   private lastRosterKey: string | null = null
-  private sentMutes = ''
+  /** The mutes the room last heard on this session, null to say them again whatever they are. */
+  private sentMutes: string | null = ''
+  /** This session has told the room of a mute: until then there is none to lift. */
+  private toldMutes = false
+  /** When to repeat the range and the mutes (VOICE_REPEAT_MS). */
+  private repeatAt = 0
+  /** The voice range the room last heard from this listener, and when it may hear the next (#856). */
+  private sentRange = NaN
+  private rangeAt = 0
   private readonly onVoiceChange?: () => void
   private readonly unsubscribe: () => void
   private readonly pageExit = () => this.stop(true, 'page')
@@ -238,14 +256,15 @@ export class VoiceControl {
       this.channels.append(button)
     }
     this.inputRow.className = 'voice-input'
-    this.inputLabel.textContent = 'Microphone'
+    const inputLabel = document.createElement('span')
+    inputLabel.textContent = 'Microphone' // names the level meter too, when there is nothing to pick
     this.inputPick.setAttribute('aria-label', 'Microphone')
     this.inputPick.onchange = () => { void this.chooseInput(this.inputPick.value) }
     this.meter.className = 'voice-meter'
     this.meter.max = 1
     this.meter.value = 0
     this.meter.setAttribute('aria-label', 'Microphone level')
-    this.inputRow.append(this.inputLabel, this.inputPick, this.meter)
+    this.inputRow.append(inputLabel, this.inputPick, this.meter)
     this.roster.className = 'voice-roster'
     this.roster.setAttribute('aria-label', 'In voice')
     const hostRow = document.createElement('div')
@@ -368,6 +387,8 @@ export class VoiceControl {
       this.applyMute()
       this.tellMic()
       this.sentMutes = ''
+      this.toldMutes = false
+      this.repeatAt = performance.now() + VOICE_REPEAT_MS
       this.sendMutes()
       // The room starts everyone on the default channel: ask for the one the player had.
       if (returning && this.keptChannel !== DEFAULT_VOICE_CHANNEL && !this.host.switches.listenOnly) this.host.send({ type: 'voice-channel', channel: this.keptChannel })
@@ -465,6 +486,31 @@ export class VoiceControl {
     this.positionSpeakers()
     this.readLevels(performance.now())
     if (this.lookKey !== this.lastKey) this.render()
+    this.repeat(performance.now())
+    this.sendRange(performance.now())
+  }
+
+  /**
+   * Tell the room how far from their own vehicle this listener hears Nearby speakers, so it stops
+   * sending the ones beyond (#856). Only to a room that said it takes the message, on a change,
+   * at most once a second while the slider or the camera moves.
+   */
+  private sendRange(now: number): void {
+    const session = this.session
+    if (!session || session.state.status !== 'live' || !session.earshot) { this.sentRange = NaN; return }
+    const metres = voiceReach(voiceRange.value, this.host.listenerReach?.() ?? 0)
+    if (metres === this.sentRange || !Number.isFinite(metres) || now < this.rangeAt) return
+    this.sentRange = metres
+    this.rangeAt = now + 1_000
+    this.host.send({ type: 'voice-range', m: metres })
+  }
+
+  /** The room drops what comes too fast. Say the range and the mutes again now and then: a repeat costs it nothing. */
+  private repeat(now: number): void {
+    if (now < this.repeatAt || !this.live) return
+    this.repeatAt = now + VOICE_REPEAT_MS
+    this.sentRange = NaN
+    if (this.toldMutes) { this.sentMutes = null; this.sendMutes() }
   }
 
   /**
@@ -617,19 +663,36 @@ export class VoiceControl {
   get anySpeaking(): boolean { return this.talking.size > 0 }
 
   private readLevels(now: number): void {
-    if (this.speakers.size === 0 && this.talking.size === 0) return
+    // A dip still held must be released even after the last speaker has gone.
+    if (this.speakers.size === 0 && this.talking.size === 0 && this.dipUntil.size === 0) return
     if (now < this.nextLevels) return
     this.nextLevels = now + SPEAKING_POLL_MS
     for (const [id, speaker] of this.speakers) {
       // Someone on their way out of the list (the roster grace) is never marked, whatever still plays.
       if (this.leaving.has(id)) { if (this.talking.has(id)) this.setTalking(id, false); continue }
-      const loud =!this.host.muted(id) && speaker.level() >= SPEAKING_LEVEL
-      if (loud) this.lastSpeech.set(id, now)
+      const loud = !this.host.muted(id) && speaker.level() >= SPEAKING_LEVEL
+      if (loud) { this.lastSpeech.set(id, now); this.dipUntil.set(id, now + dipHoldMs()) }
       const on = loud || (this.talking.has(id) && !this.host.muted(id) && now - (this.lastSpeech.get(id) ?? -Infinity) < SPEAKING_HOLD_MS)
       if (on !== this.talking.has(id)) this.setTalking(id, on)
     }
     for (const id of this.talking) if (!this.speakers.has(id)) this.setTalking(id, false)
+    this.reportPresence(now)
   }
+
+  /** Tell the game audio how present the loudest heard speaker is, in tenths, so it can dip under them (#854). */
+  private reportPresence(now: number): void {
+    let presence = 0
+    for (const [id, until] of this.dipUntil) {
+      const speaker = this.speakers.get(id)
+      if (!speaker || now >= until || this.host.muted(id)) { this.dipUntil.delete(id); continue }
+      presence = Math.max(presence, speaker.presence())
+    }
+    presence = Math.round(presence * 10) / 10
+    if (presence === this.reportedPresence) return
+    this.reportedPresence = presence
+    this.host.audio.setSpeechPresence?.(presence)
+  }
+  private reportedPresence = 0
 
   private setTalking(id: number, on: boolean): void {
     if (on) this.talking.add(id)
@@ -677,6 +740,7 @@ export class VoiceControl {
     const key = ids.join(',')
     if (key === this.sentMutes) return
     this.sentMutes = key
+    this.toldMutes = true
     this.host.send({ type: 'voice-mutes', ids })
   }
 
@@ -713,7 +777,7 @@ export class VoiceControl {
     element.srcObject = stream
     void element.play().catch(() => {})
     // The comparison route bypasses Web Audio, so it has no meter: nobody is marked on it.
-    return { level: () => 0, position, dispose() { offLoading?.(); element.pause(); element.srcObject = null } }
+    return { level: () => 0, presence: () => 0, position, dispose() { offLoading?.(); element.pause(); element.srcObject = null } }
   }
 
   private summary(): string {
@@ -752,7 +816,7 @@ export class VoiceControl {
     this.nameMic(s?.muted === true)
     this.channels.hidden = !live || listen
     this.inputRow.hidden = !live || listen
-    this.inputLabel.hidden = this.inputPick.hidden = this.inputCount < 2
+    this.inputPick.hidden = this.inputCount < 2
     for (let i = 0; i < this.channelButtons.length; i++) {
       const button = this.channelButtons[i]
       const on = button.dataset.channel === this.channel
@@ -857,6 +921,8 @@ export class VoiceControl {
     this.speakers.clear()
     for (const id of [...this.talking]) this.setTalking(id, false)
     this.lastSpeech.clear()
+    this.dipUntil.clear()
+    this.reportPresence(0)
   }
 
   dispose(): void {

@@ -72,7 +72,7 @@ function segmentDistance(x: number, z: number, a: Point, b: Point): number {
 /**
  * Ground the Alpine carves leave alone: pads, lakes and pools, rivers and their banks, structures,
  * caves and caverns, and the Ascent's crest and turnarounds. One list shared by the landform below and
- * the granite shelves (alpineGeo/pass.ts, #820), so neither cuts where the other would not.
+ * the granite shelves (#820), so neither cuts where the other would not.
  */
 export function alpineReservedSites(data: TerrainData): { discs: Disc[]; rivers: { points: readonly Point[]; radius: number }[] } {
   const discs: Disc[] = [], rivers: { points: readonly Point[]; radius: number }[] = []

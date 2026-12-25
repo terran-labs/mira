@@ -251,6 +251,11 @@ export interface System {
   precompileMeshes?(): Iterable<THREE.Mesh>
   /** Dormant local effects needed on both the initial and reduced entry targets. */
   precompileFirstMeshes?(): Iterable<THREE.Mesh>
+  /**
+   * Hidden meshes whose shaders take the longest to build. They start with the very first covered draw, beside the
+   * visible world's: the wait at the end of entry is as long as the last build to finish (#1019).
+   */
+  precompileLongestMeshes?(): Iterable<THREE.Mesh>
   /** World-space fixtures that depend on the vehicle currently being prepared. */
   precompileVehicleMeshes?(vehicleRoot?: THREE.Object3D): Iterable<THREE.Mesh>
   /** Already-planted scenery a live quality change can reveal at this camera. */
@@ -1400,10 +1405,14 @@ export class Game {
     }
     metrics.draws = this.draws
     metrics.paced = pacing
-    // A pipeline request's frame drew nothing of the world (texture generators may have run): the
-    // load finishes, and the first frame is timed, at the first real draw.
-    metrics.drawCalls = requested ? 0 : this.renderer.info.render.drawCalls
-    metrics.triangles = this.renderer.info.render.triangles
+    // The renderer empties its counts at the start of every refresh. One skipped on purpose (the frame
+    // cap, ?presentHold=1) leaves the last drawn frame's in place, as it does the frame rate above (#1090).
+    if (!capped && !held) {
+      // A pipeline request's frame drew nothing of the world (texture generators may have run): the
+      // load finishes, and the first frame is timed, at the first real draw.
+      metrics.drawCalls = requested ? 0 : this.renderer.info.render.drawCalls
+      metrics.triangles = this.renderer.info.render.triangles
+    }
     // Read-only look at the renderer's own pipeline cache, as recordStartupFrame does once.
     const pipelines = this.pipelineCounter.scan((this.renderer as unknown as { _pipelines?: { caches?: Map<unknown, object> } })._pipelines?.caches)
     metrics.pipelinesLive = pipelines?.live ?? null
@@ -1887,6 +1896,11 @@ export class Game {
           expose(vehicleRoot ? system.precompileVehicleMeshes?.(vehicleRoot)
             : view === 'quality' ? system.precompileQualityMeshes?.() : system.precompileMeshes?.())
           if (view === 'entry') expose(system.precompileFirstMeshes?.())
+        }
+        if (view === 'settled' && discover) for (const system of this.systems) {
+          const longest = [...system.precompileLongestMeshes?.() ?? []]
+          expose(longest)
+          for (const mesh of longest) if (mesh.frustumCulled) { mesh.frustumCulled = false; culled.push(mesh) }
         }
         if (omit) for (const unit of omit) {
           layerMasks.push(unit.layers.mask)
