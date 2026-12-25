@@ -264,17 +264,21 @@ for (const lively of [false, true]) describe(`constant Zorb opening${lively ? ',
       walls = [-1, 1].map(side => wall(h, side * 4, -side)); run(500)
       expect(v.zorb.eased).toBe(true); expect(v.zorb.pinned, 'it fits at this size').toBe(false)
       v.input.special = !v.input.special; run(150)
-      expect(v.zorb.hops, 'there Space hops').toBe(1); expect(Math.max(...sizes)).toBeLessThan(4.1)
+      expect(Math.max(...sizes), 'there a press does not open it').toBeLessThan(4.1)
       for (const w of walls) h.world.removeCollider(w, true)
-      // Narrower than the ball that just holds the hull.
-      walls = [-1, 1].map(side => wall(h, side * 2.3, -side)); run(500)
+      run(400); expect(v.zorb.radius).toBe(v.zorb.target); const hops = v.zorb.hops
+      v.input.special = !v.input.special; run(150); expect(v.zorb.hops, 'on the ground Space hops').toBe(hops + 1)
+      // Opened between walls narrower than the ball that just holds the hull.
+      v.input.zorb = false; run(200)
+      const x = v.body.translation().x; walls = [-1, 1].map(side => wall(h, x + side * 2.3, -side))
+      v.input.zorb = true; run(500)
       expect(v.zorb.pinned).toBe(true)
       const least = v.zorb.radius; run(300)
       expect(Math.max(...sizes), 'nothing opens it but a press').toBe(least)
       v.input.special = !v.input.special; run(500)
       expect(sizes.findIndex(r => r === v.zorb.target) * FIXED_DT, 'full size, at the rate of any opening').toBeLessThan(Number(params.get('zorb.morphTime')!.value) + 0.1)
       expect(Math.max(...sizes)).toBe(v.zorb.target)
-      expect(v.zorb.pinned, 'still wedged, it eased again').toBe(true); expect(v.zorb.hops, 'that press was no hop').toBe(1)
+      expect(v.zorb.pinned, 'still wedged, it eased again').toBe(true); expect(v.zorb.hops, 'that press was no hop').toBe(hops + 1)
       run(300); expect(Math.max(...sizes), 'Space left down does not repeat it').toBe(least)
     } finally { v.dispose(); h.world.free() }
   })

@@ -216,6 +216,8 @@ const FIT_WAIT = 0.5
 const FIT_SPEED = 0.6
 /** Room an eased ball must have beyond its size before it grows, metres, so that it never shrinks and grows in turn. */
 const FIT_ROOM = 0.1
+/** Rock faces count as opposite sides of a ball when they push it more than about 105 degrees apart: the cosine. A wall and the ground are 90. */
+const FIT_OPPOSITE = -0.25
 /** How far the shield swells at the peak of a hop's pulse, as a fraction of the radius. */
 const PULSE_SWELL = 0.12
 /** Rate per second the swell eases back. */
@@ -727,7 +729,7 @@ export class ZorbBall {
         return true
       }, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, CARRY_GROUPS, undefined, this.body)
       if (deepest === -FACE_CLEAR) return Infinity
-      for (const side of sides) if (side.dot(out) < 0) return 2 * this.openingProbe.radius + deepest
+      for (const side of sides) if (side.dot(out) < FIT_OPPOSITE) return 2 * this.openingProbe.radius + deepest
       sides.push(out.clone()); at.addScaledVector(out, -deepest)
     }
     return Infinity
