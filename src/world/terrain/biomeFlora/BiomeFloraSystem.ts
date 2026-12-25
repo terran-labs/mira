@@ -1,7 +1,6 @@
 import * as T from 'three/webgpu'
 import type { System } from '../../../core/Game'
 import { effectiveSubsystemCeiling } from '../../../core/captureLimits'
-import { drain } from '../../../core/sliced'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import type { RAPIER } from '../../../core/physics'
 import { qualityLevel, resolvedQualityProfile } from '../../../core/quality'
@@ -307,9 +306,6 @@ export class BiomeFloraSystem implements System {
   async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>): Promise<void> {
     for (const _ of this.slowSteps()) await yieldFrame('Desert flora')
   }
-
-  /** All of it now. */
-  finishSlowWork(): void { drain(this.slowSteps()) }
 
   /** What `rebuild` left to do, a piece before each yield: the atlas, the layout, the plants' shapes, the forest. */
   *slowSteps(): Generator<void> {

@@ -13,7 +13,6 @@ import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { retire } from '../../core/retire'
 import { resolvedQualityProfile } from '../../core/quality'
-import { drain } from '../../core/sliced'
 import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import type { TerrainMaterial } from './material'
 import { smoothstep } from './noise'
@@ -832,9 +831,6 @@ export class SpringCaves implements System {
       this.syncColliders(px, pz)
     }
   }
-
-  /** All of it now. */
-  finishSlowWork(): void { drain(this.slowSteps()) }
 
   /** Build the deferred spawn-nearest welded spring cave while entry shaders compile (#151). */
   async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>): Promise<void> {

@@ -73,7 +73,7 @@ describe('a staged terrain rebuild', () => {
       moonMarker: { rebuild() {}, syncColliders() {}, obstacles: () => noStone },
       needsWaterLevelMap: () => false, buildSkyAccess() {}, refreshFauna() {},
       ...over,
-    }) as Pick<ProceduralTerrain, 'forEachSolidObstacleNear' | 'staticObstacles' | 'unseen' | 'finishSlowWork'> & { rebuildSteps(token: number): Generator<unknown> }
+    }) as Pick<ProceduralTerrain, 'forEachSolidObstacleNear' | 'staticObstacles' | 'unseen' | 'spreadSlowWork'> & { rebuildSteps(token: number): Generator<unknown> }
   }
 
   /**
@@ -137,16 +137,16 @@ describe('a staged terrain rebuild', () => {
   }, 60_000)
 
   /**
-   * Behind a crossing's picture the caves are made a piece a frame. If the picture has to go halfway, the
-   * rest must stand by the time the world is seen, and the driver must not have met any of it before.
+   * Behind a crossing's picture the caves are made a piece a frame. If the picture has to go halfway, the rest
+   * made in one go would freeze the world in the driver's view. Nor may they meet any of it before it is shown.
    */
-  it('makes the rest of a cave at once when its cover goes early, solid only once it is shown', async () => {
+  it('goes on with a cave a piece at a time when its cover goes early, solid only once it is shown', async () => {
     await initPhysics()
     const HIGH = 5000, world = createWorld(9.81)
     let made = 0
     const make = () => { world.createCollider(RAPIER.ColliderDesc.cuboid(1, 1, 1).setTranslation(60 + made++, HIGH, 0)) }
-    const caves = { rebuild() {}, syncColliders() {}, *slowSteps() { while (made < 3) { yield; make() } }, finishSlowWork() { while (made < 3) make() } }
-    const t = page({ game: { world }, caves, spreadsSlowWork: true })
+    const caves = { rebuild() {}, syncColliders() {}, *slowSteps() { while (made < 5) { yield; make() } } }
+    const t = page({ game: { world }, caves, building: 1, spreadsSlowWork: true })
     const solid = () => {
       let n = 0
       world.forEachCollider(c => { if (c.isEnabled() && c.translation().y === HIGH) n++ })
@@ -156,11 +156,14 @@ describe('a staged terrain rebuild', () => {
     for (let i = 0; i < 100 && made === 0; i++) steps.next()
     expect([made, solid()]).toEqual([1, 0])
     unseen.hiding = false
-    t.finishSlowWork()
-    expect([made, solid()]).toEqual([3, 0])
-    for (const _ of steps) expect(solid()).toBe(0)
+    t.spreadSlowWork(false)
+    expect([made, solid()]).toEqual([1, 0])
+    for (let before = made; !steps.next().done; before = made) {
+      expect(made - before).toBeLessThanOrEqual(1)
+      expect(solid()).toBe(0)
+    }
     expect(unseen.wake(null, 0)).toBe(true)
-    expect([made, solid()]).toEqual([3, 3])
+    expect([made, solid()]).toEqual([5, 5])
   }, 60_000)
 })
 

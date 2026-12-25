@@ -122,8 +122,8 @@ import { coniferDeepCrowns } from './conifers/coniferForest'
 
 /** How long a rebuild waits for the tree prep worker before planting without it. */
 const CONIFER_PREP_WAIT_MS = 2500
-/** A system that defers what is too slow for one frame (`ProceduralTerrain.spreadsSlowWork`): in steps, or what is left of it at once. */
-interface SlowSystem { slowSteps(): Iterator<unknown>; finishSlowWork(): void }
+/** A system that defers what is too slow for one frame, and can do it in steps (`ProceduralTerrain.spreadsSlowWork`). */
+interface SlowSystem { slowSteps(): Iterator<unknown> }
 import { createCast, hasCast, type CastHandle } from '../creatures/cast'
 import type { WorldPlant } from '../creatures/plantClearance'
 import { hasGlacialBasin } from './worldTraits'
@@ -699,6 +699,7 @@ export class ProceduralTerrain implements Terrain {
       this.look,
       () => this.grottos.footprints,
       coverMergeSupported(game.renderer),
+      this.leavesSlowWork,
     ), 'Ground cover')
     // The cover thins under drawn snow (#807), read with the noise backend surfaceAt uses.
     this.cover.snowF16 = () => {
@@ -1146,10 +1147,11 @@ export class ProceduralTerrain implements Terrain {
    * caverns' far rock, a spring cave, the inland water and lava, the Desert's plants. In a world that changes
    * without one, each does all of its own in its next frame. While this is true a staged rebuild does it
    * instead, a piece at a time behind that system's step: for a change behind a cover that is no entry.
+   * The ground cover does as they do, and plants nothing before its new ground is there.
    */
   spreadsSlowWork = false
-  /** The system whose slow work the rebuild is at. */
-  private slowSystem: SlowSystem | null = null
+  /** That cover has gone, and the rebuild under way is the last that spreads its slow work. */
+  private spreadsLast = false
   /** Asked by those systems. Once the rebuild has ended, what comes up is theirs again. */
   private readonly leavesSlowWork = (): boolean => this.spreadsSlowWork && !this.ready
   /**
@@ -1159,18 +1161,21 @@ export class ProceduralTerrain implements Terrain {
   get awaitsGround(): boolean { return this.spreadsSlowWork && (this.pending || (this.building !== 0 && this.groundOf !== this.building)) }
   /** The staged rebuild whose ground is in. */
   private groundOf = 0
-  /** The cover is going: what has been begun is finished now, and the rest is done as it is in play. */
-  finishSlowWork(): void {
-    const system = this.slowSystem
-    this.spreadsSlowWork = false
-    this.slowSystem = null
-    if (system) this.unpictured(() => system.finishSlowWork())
+  /**
+   * On with such a cover, off as it goes. A rebuild that is not done by then goes on in view as it began, a
+   * piece at a time: finished in one go it would stop the picture for as long as all that is left takes.
+   */
+  spreadSlowWork(on: boolean): void {
+    this.spreadsLast = !on && !this.ready
+    this.spreadsSlowWork = on || this.spreadsLast
+  }
+  private rebuildEnded(): void {
+    if (this.spreadsLast) this.spreadsLast = this.spreadsSlowWork = false
   }
   private *slowSteps(name: string, system: SlowSystem): Generator<void> {
     if (!this.spreadsSlowWork) return
-    this.slowSystem = system
     const steps = system.slowSteps()
-    for (let more = true; more && this.slowSystem === system;) {
+    for (let more = true; more;) {
       const start = longFrames.start()
       // Whoever meets it before it is seen meets nothing: solid and drawn go together here too.
       try { this.unpictured(() => { more = steps.next().done !== true }) } catch (error) {
@@ -1180,7 +1185,6 @@ export class ProceduralTerrain implements Terrain {
       } finally { longFrames.end(`terrain.slow.${name}`, start) }
       yield
     }
-    if (this.slowSystem === system) this.slowSystem = null
   }
   /** The rebuild in progress, if any. A newer one supersedes it. */
   private building = 0
@@ -1317,6 +1321,7 @@ export class ProceduralTerrain implements Terrain {
       drain(this.rebuildSteps(0))
       this.built = Promise.resolve()
     } finally {
+      this.rebuildEnded()
       longFrames.end('terrain.rebuild', spanStart)
     }
   }
@@ -1339,6 +1344,7 @@ export class ProceduralTerrain implements Terrain {
       .finally(() => {
         if (this.building !== token) return
         this.building = 0
+        this.rebuildEnded()
         // The sea may have moved while the ground was on its way.
         this.reseatWorldArch()
       })
@@ -1360,8 +1366,6 @@ export class ProceduralTerrain implements Terrain {
     // New ground under the sea: no glide across it, the sea simply stands at the setting.
     this.replacing = true
     try { snapSeaLevel() } finally { this.replacing = false }
-    // Slow work left from the ground before this is of a world that is gone.
-    this.slowSystem = null
     this.groundOf = token
     const old = this.data
     const ready = this.prepared.get(key)
@@ -1414,9 +1418,11 @@ export class ProceduralTerrain implements Terrain {
     try {
       this.unseen?.sleepAll()
       if (this.colliders) for (const c of this.colliders) this.game.world.removeCollider(c, true)
-      this.colliderX = 0
-      this.colliderZ = 0
-      this.colliders = createTerrainColliders(this.game.world, this.data)
+      // A vehicle held for this ground comes out at its ring (#993): made round the world's middle, the ground would be made again round the vehicle in the next step.
+      const [x, , z] = (atOnce && this.worldArchSite()?.pose.p) || [0, 0, 0], { cell } = this.data
+      this.colliderX = Math.round(x / cell) * cell
+      this.colliderZ = Math.round(z / cell) * cell
+      this.colliders = createTerrainColliders(this.game.world, this.data, this.colliderX, this.colliderZ)
       this.unseen?.stopMouths(this.data)
       this.iceDirty = true; this.syncIce()
       // The trunks change with the ground they stand on; the forest is planted further down.
@@ -1550,6 +1556,7 @@ export class ProceduralTerrain implements Terrain {
       longFrames.end('terrain.rebuild.cover', coverStart)
     }
     stage('cover')
+    for (const _ of this.slowSteps('cover', this.cover)) { yield; if (superseded()) return }
   }
 
   wrapPosition(p: { x: number; z: number }): boolean {
