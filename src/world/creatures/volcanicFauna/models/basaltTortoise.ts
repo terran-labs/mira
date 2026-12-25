@@ -4,7 +4,7 @@ import type { CreaturePose } from '../../pose'
 import { solveLimb, standLeg, type CreatureRig } from '../../rig'
 import { fixed, strand } from '../../worldFauna/skin'
 import { color, joint, mix, sides, smooth, Sculpt, type Coat, type Socket } from '../../worldFauna/sculpt'
-import { pillowBasalt } from './pillowBasalt'
+import { pillowBasalt, shellRest } from './pillowBasalt'
 
 export interface TortoiseLook {
   reach: number
@@ -149,11 +149,11 @@ export function basaltTortoise(ctx: Coat, root: THREE.Group, variant = 0) {
       const settle = smooth(tuck,0,.91), foldIn = smooth(tuck,.13,.97)
       const pace = body?.gait ? Math.min(1,body.speed/body.gait.speed) : 0
       const shift = body ? pace*Math.sin(2*Math.PI*body.stride) : 0
-      const sink = .016*shift*shift
-      torso.position.set(0,-.44-.218*settle-sink,.032*shift)
+      const sink = shellRest.bodyDrop*settle+.016*shift*shift
+      torso.position.set(0,-.44-sink,.032*shift)
       torso.rotation.x = .069*shift
-      shell.position.y = -.18*settle
-      shell.rotation.z = -.092*settle
+      shell.position.y = -shellRest.shellDrop*settle
+      shell.rotation.z = -shellRest.pitch*settle
 
       // Carry only the swinging foot higher. As the shell beds down the
       // wrists turn in towards one another and the elbows fold outwards.
@@ -165,7 +165,7 @@ export function basaltTortoise(ctx: Coat, root: THREE.Group, variant = 0) {
         const swing = step ? Math.sin(Math.PI*step.swing) : 0
         if (!swing && !tuck) continue
         const lift = step ? Math.min(swing,step.lift/(.06*root.scale.x)) : 0
-        upper.position.y -= .218*settle+sink
+        upper.position.y -= sink
         goal.at.copy(foot.position)
         goal.at.y += .076*lift
         goal.turn.copy(foot.quaternion).multiply(fold.setFromAxisAngle(across,(fore ? .9 : .55)*swing-.15*lift))
@@ -179,6 +179,11 @@ export function basaltTortoise(ctx: Coat, root: THREE.Group, variant = 0) {
             const inward = side*.08*foldIn
             upper.position.z -= inward
             goal.at.z -= inward
+            // Follow the bank along the plane of the planted sole.
+            if (step?.stance) {
+              pad.copy(up).applyQuaternion(foot.quaternion)
+              goal.at.y -= ((goal.at.x-foot.position.x)*pad.x + (goal.at.z-foot.position.z)*pad.z)/pad.y
+            }
           }
           goal.turn.multiply(fold.setFromAxisAngle(up,side*(fore ? 1.26 : -.41)*foldIn))
         }

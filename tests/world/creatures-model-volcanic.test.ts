@@ -118,6 +118,8 @@ it.each([0,1,2,3])('Basalt tortoise %i plants its feet, grazes and tucks under t
     x:0,z:0,hx:1,hz:0,legs:[],seed:seeds[variant],
   }
   const step = newCreaturePose(4)
+  // The game tells it of the ground it treads, and its legs bend by the rule for a body that is alive.
+  model.rig.tread = () => 0
   const carry = { reach:0,yaw:0,pitch:0,tuck:0,blink:0,bask:0 }
   model.pose(carry)
   for (const lifted of [0,1,2,3,-1]) {
