@@ -18,7 +18,30 @@ export type MudHopperSkin = ReturnType<typeof mudHopperSkin>
 
 const bronze = color(0xa17349), peat = color(0x494b39), jade = color(0x398579)
 const sand = color(0xf1d59e), dew = color(0x95dfbd)
+const lip = color(0x492b29)
+const mouthY = (x: number) => -.004 + .0047*(1-smooth(x,.034,.048))
+
+// Take one row along the smile on each cheek. Both end at the same
+// height as the centre of the snout, so the cap joins the two halves.
+function cheek(angle: number, around: number, x: number, y: number, height: number) {
+  if (x < .03 || around < 10) return angle
+  const sign = angle > Math.PI ? -1 : 1
+  const theta = sign > 0 ? angle : 2*Math.PI-angle
+  const row = Math.round(theta*around/(2*Math.PI))
+  const line = Math.round(around/4)
+  const rise = mouthY(x)-y
+  const at = (offset: number) => Math.acos(THREE.MathUtils.clamp((rise+offset)/height,-1,1))
+  if (row === line) return sign*at(0)
+
+  // Plain skin on either side limits the width of the painted line.
+  const lower = row > line
+  const edge = at(lower ? -.0013 : .0013)
+  const rows = lower ? around/2-line : line
+  return sign*THREE.MathUtils.lerp(edge,lower ? Math.PI : 0,(Math.abs(row-line)-1)/(rows-1))
+}
+
 const bars: Paint = (p,top) => {
+  if (p.x >= .037 && Math.abs(p.y-mouthY(p.x)) < 1e-7) return lip
   const flank = mix(bronze,jade,.38+.27*Math.sin(p.x*89+.4))
   const bar = smooth(Math.sin(343*p.x+1.9*top+.64*Math.sin(59*p.x)),.08,.93)
   const back = mix(flank,peat,.62*bar*smooth(top,-.51,.55))
@@ -92,18 +115,17 @@ export function mudHopperSkin(ctx: Coat,j: MudHopperJoints,fins: MireFins) {
     [.051,-.004,.002,.006],
   ],bars,[paddle(j,0),paddle(j,1)],{
     detail: [ctx.mobile ? [14,2,7] : [20,2,9],[10,1,5],[7,1,2]],
+    latitude: cheek,
     contour(p,top) {
       // Keep the fan thin, with a rounded outer edge and raised rays.
       if (p.x < -.051) p.z *= 1 + .22*Math.cos(15*top)
     },
   })
 
-  const hood = new Sculpt(ctx,root,'Hopper brow and mouth',false,fixed(root,head))
+  const hood = new Sculpt(ctx,root,'Hopper brow',false,fixed(root,head))
   const batch = ctx.batch!
   for (let i=0;i<2;i++) {
     const s = sides[i], z = s*.008
-    hood.tube([[.037,-.001,s*.019,.00046],[.046,-.004,s*.015,.0007],
-      [.05,-.004,s*.01,.00063],[.051,-.004,0,.00048]],0x573e36,5,2)
     // The lower cup stays with the cheek. The eye retracts into it whole.
     hood.loft([[.023,.011,z,.002],[.029,.012,z,.0065,.007],
       [.035,.012,z,.0075,.0074],[.04,.011,z,.006,.006],[.043,.01,z,.002]],
