@@ -210,7 +210,7 @@ function snowCar() {
     twig([[-.43,.92,.328*s],[-.492,1.012,.337*s],[-.592,1.058,.35*s]],.014)
     lump(-.275,1.083+s*.044,.29*s,.14,.048,.052)
   }
-  const wheels = []
+  const wheels: { x:number; z:number; r:number; parts:T.Mesh[] }[] = []
   for (const end of [-1,1]) for (const s of [-1,1]) {
     const x = end*.627+.025*s, z = .48*s, r = .257+.016*s-.013*end
     const wheel = lump(x,r,z,r,r,.142,packed,1)
@@ -224,11 +224,23 @@ function snowCar() {
     const a=i*PI*2/11
     return [.064+.08*sin(a),.704+.079*sin(a),.03+.143*cos(a)]
   }),.017)
-  const scale = root.scale.x
-  return { root, settle(ground:CreatureGround) {
+  // Pin the patting hand to the uneven tread itself. Its height changes with the snow.
+  const rear = wheels.find(w => w.x < 0 && w.z > 0)!.parts[0]
+  const { position, normal } = rear.geometry.attributes
+  const desired = new V(-.122,.23,.066), v = new V()
+  let nearest = 0, distance = Infinity
+  for (let i=0; i<position.count; i++) {
+    const d = v.fromBufferAttribute(position,i).distanceToSquared(desired)
+    if (d < distance) { nearest = i; distance = d }
+  }
+  return { root, tread() {
+    const at = rear.localToWorld(new V().fromBufferAttribute(position,nearest))
+    const inward = new V().fromBufferAttribute(normal,nearest).transformDirection(rear.matrixWorld).negate()
+    return { at, inward }
+  }, settle(ground:CreatureGround) {
     for (const {x,z,r,parts} of wheels) {
       const at = root.localToWorld(new V(x,0,z))
-      const y = (ground(at.x,at.z)-root.position.y)/scale+r-.012
+      const y = (ground(at.x,at.z)-root.position.y)/root.scale.y+r-.012
       for (const part of parts) part.position.y = y
     }
   }, dispose() {
@@ -296,6 +308,7 @@ export function christmasStage({ scene, live, ground: snow, camp, fire, seed, le
   top.visible = false
   let buggy: (YetiPoint & { heading:number }) | undefined, tusk: YetiPoint | undefined
   let clipped = false
+  const seated: T.Group[] = []
   let faces: Landmark[] = []
   const point = (x: number, z: number) => {
     const { origin: o, approach: f } = frame
@@ -309,6 +322,10 @@ export function christmasStage({ scene, live, ground: snow, camp, fire, seed, le
   } = {}) {
     const p = players[index], { member, bones: b, root } = p, k = root.scale.x
     const t = seconds + index*4.615, { sit, foot = 0, kick = 0 } = options
+    if (sit) {
+      root.userData.level = 0
+      seated.push(root)
+    }
     const at = point(x,z), theta = heading - yaw()
     const stance = newCreaturePose(2)
     standPose(member, { x: at.x, z: at.z, hx: cos(theta), hz: sin(theta) }, ground, stance)
@@ -361,7 +378,7 @@ export function christmasStage({ scene, live, ground: snow, camp, fire, seed, le
       const small = players[id].root.scale.x < .6
       // The nearest shoulders line up in projection in a perfect circle. Stagger
       // the near and far partners in depth and leave room to see each face.
-      const a = [.35,.79,1.33,1.85,2.31,2.74,3.16,3.61,4.05,4.47,4.98,5.5,5.91][i]
+      const a = [.41,.79,1.33,1.85,2.31,2.74,3.16,3.61,4.05,4.47,4.98,5.5,5.88][i]
       const r = [3.98,4.22,4.02,4.98,3.43,4.48,4.4,4.51,3.61,4.98,4.07,4.21,3.89][i]
       const foot = [1,1,-1,1,-1,-1,1,-1,1,1,-1,-1,1][i]
       const neighbour = [1,-1,-1,-1,1,-1,1,-1,1,1,1,1,-1][i]
@@ -371,7 +388,7 @@ export function christmasStage({ scene, live, ground: snow, camp, fire, seed, le
       })
       for (const arm of p.bones.arms) {
         const s = arm.s, high = s === -foot || small || i === 6
-        const lift = high ? 2.2+.42*kick : 1.04+.42*cos(t+.37)
+        const lift = high ? (p.root.scale.x < .86 ? 2.2+.42*kick : 1.95+.31*kick) : 1.04+.42*cos(t+.37)
         arm.clavicle.rotation.x = -s*.23*kick
         arm.upper.rotation.set(-s*lift, 0, .19+.18*sin(t+s))
         arm.lower.rotation.set(-s*(high ? .28 : .55), .19*s, .53+.21*cos(t))
@@ -428,21 +445,20 @@ export function christmasStage({ scene, live, ground: snow, camp, fire, seed, le
 
   function fireside() {
     size = 4.3
-    const x = -1.92, z = -.97, h = .55
+    const x = -2.26, z = -.76, h = .83
     guest(x,z,h,true)
-    // The small one leans its temple on the near shoulder, legs alongside Rey's.
-    pose(5, x-.49*sin(h), z+.49*cos(h), h+.04,
-      { sit:true, sway:-.23, tilt:-.87, nod:-.16, turn:.25, smile:.39 })
+    // From the far side the child can nuzzle Rey's shoulder without hiding the suit.
+    pose(5, x+.49*sin(h), z-.49*cos(h), h+.12,
+      { sit:true, sway:.23, tilt:.87, nod:-.18, turn:-.26, smile:.39 })
     const teacher = pose(0,2.21,-.84,PI-.62,{ sit:true, nod:.12, turn:-.26, tilt:.43, smile:.51 })
     const cue = newYetiCue()
     // The same visitor sign used by the live lesson, caught on its first stroke.
     gestures(0,seconds,cue,{ gathering:{ ...camp, hearth:camp.origin, seed, phase:0, seats:[], stop:0, parking:camp.origin },
       hour:20, settled:1, speech:{ speaker:0, voiceOpen:.7, meaning:'visitor', untilCall:-.55-.43*sin(seconds),replyDelay:2.3 } },1)
     campHands(teacher.bones,cue)
-    pose(2,-.99,-3.04,1.06,{sit:true,turn:-.3,nod:.24})
+    pose(2,-1.12,-3.36,1.06,{sit:true,turn:-.3,nod:.24})
     pose(4,.72,-3.52,1.57,{sit:true,turn:.48,nod:.19,tilt:-.25})
     pose(10,.93,-2.04,1.33,{sit:true,turn:.43,nod:-.24,tilt:-.36})
-    pose(6,3.02,1.06,3.54,{sit:true,nod:.13,turn:.09})
   }
 
   function mark(root: T.Group) {
@@ -465,9 +481,10 @@ export function christmasStage({ scene, live, ground: snow, camp, fire, seed, le
 
   function surface(x:number, z:number, h:number, portrait:boolean) {
     onIce(whale,x,z,h)
-    whale.root.position.y = frame.origin.y - .12 + .045*sin(seconds)
-    whale.root.rotation.z = portrait ? .43 : .29
-    whale.model.pose({ ...newWhalePose(), arch:.11, headPitch:portrait ? -.16 : -.086,
+    // The tusk comes up with the whole animal. Keep the turn at the neck small.
+    whale.root.position.y = frame.origin.y - (portrait ? .42 : .47) + .045*sin(seconds)
+    whale.root.rotation.z = portrait ? .86 : 1.01
+    whale.model.pose({ ...newWhalePose(), arch:.11, headPitch:portrait ? -.19 : -.25, headYaw:portrait ? -.08 : -.13,
       stroke:.055,strokePhase:seconds*1.5, flipperL:.55,flipperR:.68,bend:.27 },seconds)
     mark(whale.root)
     const end = whale.root.getObjectByName('head')!.localToWorld(new V(2.683,.017,-.09))
@@ -475,20 +492,20 @@ export function christmasStage({ scene, live, ground: snow, camp, fire, seed, le
   }
 
   function visit() {
-    size = 6.9
-    surface(4.78,-.43,PI-.146,false)
-    const child = pose(3,-.53,.08,.14,{ nod:.14, smile:.67, lean:.22, turn:.1, tilt:-.33 })
-    const a = hand(child,1), target = point(.09,.31)
-    target.y += 1.04+.052*sin(seconds*2.2)
-    const outward = new V(1,.24,.1).applyAxisAngle(up,yaw())
+    size = 5.2
+    surface(1.47,-.66,2.65,false)
+    const child = pose(3,-.48,.07,.23,{ nod:.13, smile:.74, lean:.16, turn:-.08, tilt:-.33 })
+    const a = hand(child,1), target = point(.06,.31)
+    target.y += .86+.052*sin(seconds*2.2)
+    const outward = new V(1,-.12,.1).applyAxisAngle(up,yaw())
     reach(child,a,target,outward,new V(.52,1,.05).applyAxisAngle(up,yaw()),new V(-.19,-1,.92))
     a.fingers.rotation.z = .08
-    pose(4,-1.77,-.68,.48,{sit:true,nod:.18,tilt:.45,turn:.22,smile:.42})
-    pose(10,-1.62,.48,-.08,{sit:true,nod:-.08,turn:.2})
-    pose(2,-1.26,-2.25,.72,{turn:.22,nod:.25,tilt:-.38})
+    pose(4,-1.74,-.68,.48,{sit:true,nod:.21,tilt:.45,turn:.09,smile:.42})
+    pose(10,-1.47,.51,.04,{sit:true,nod:-.16,turn:.19})
+    pose(2,-1.12,-2.25,.72,{turn:.15,nod:.28,tilt:-.38})
     pose(9,-3.33,-2.28,.62,{sit:true,nod:.16,turn:.16})
     beachFire.root.visible = true
-    beachFire.root.position.copy(point(-3.25,-.29))
+    beachFire.root.position.copy(point(-3.64,-.12))
     beachFire.root.rotation.y = yaw()
     beachFire.root.updateMatrixWorld(true)
     beachFire.update(seconds,.89,2,2)
@@ -498,7 +515,7 @@ export function christmasStage({ scene, live, ground: snow, camp, fire, seed, le
     // The camera looks along the ice edge. Centre the family between the car and the whale.
     const centre = point(-3.95,0)
     frame = { origin:{ x:centre.x,y:centre.y,z:centre.z }, approach:frame.approach }
-    size = 9.9
+    size = 7.5
     park(-5.34,-1.99,.94)
     guest(-3.27,.31,1.4,false)
     const back = [9,4,7,8,0]
@@ -537,7 +554,7 @@ export function christmasStage({ scene, live, ground: snow, camp, fire, seed, le
       mark(bird.root)
     }
     for (const [i,seal] of seals.entries()) {
-      onIce(seal,-5.96+i*1.21,.83-.32*i,.97+.39*i)
+      onIce(seal,-5.12+i*1.09,1.35-.25*i,1.03+.33*i)
       seal.model.pose({ ...newSealPose(),headPitch:-.17,headYaw:.18-.23*i,
         bend:-.46,arch:.24,foreR:.19 },seconds)
       mark(seal.root)
@@ -548,19 +565,19 @@ export function christmasStage({ scene, live, ground: snow, camp, fire, seed, le
         headRoll:i===0?.145:-.09,tailSway:-.64+.97*i },seconds)
       mark(fox.root)
     }
-    surface(8.31,-1.44,2.36,true)
+    surface(5.36,-1.08,2.21,true)
   }
 
   function swing() {
     size = 2.35
     const turn = sin(seconds*2.2), lift = cos(seconds*3)
-    const big = pose(1,-.74,2.82,.17,{nod:.41,turn:.16,tilt:.43,lean:.074,smile:1})
-    const small = pose(3,.83,2.8,PI-.21,{nod:-.82,turn:-.16,tilt:-.55,smile:.97})
+    const big = pose(1,-.93,4.38,.22,{nod:.32,turn:-.69,tilt:.43,lean:.04,smile:1})
+    const small = pose(3,.98,4.4,PI-.26,{nod:-.86,turn:.76,tilt:-.55,smile:1})
     // Swing the feet out, pivoting about the chest. Both knees tuck behind.
     const b = small.bones, root = small.root
-    root.rotateZ(-.48-.12*lift)
-    root.position.y += .61+.12*lift
-    root.position.addScaledVector(new V(0,0,1).applyAxisAngle(up,yaw()),.32*turn)
+    root.rotateZ(-.39-.085*lift)
+    root.position.y += .69+.098*lift
+    root.position.addScaledVector(new V(0,0,1).applyAxisAngle(up,yaw()),.16*turn)
     for (const [i,limb] of b.limbs.entries()) {
       const s = i ? -1 : 1
       solveLimb(limb,root,small.member.spec.species.legs[i],{
@@ -572,7 +589,7 @@ export function christmasStage({ scene, live, ground: snow, camp, fire, seed, le
       const child = hand(small,-s), adult = hand(big,s)
       const start = shoulder(small,child), end = shoulder(big,adult)
       const across = end.clone().sub(start).setY(0).normalize()
-      const target = start.clone().addScaledVector(across,.292).addScaledVector(up,.23-.087*s)
+      const target = start.clone().addScaledVector(across,.35).addScaledVector(up,.134-.092*s)
       reach(small,child,target,up.clone().negate(),across,new V(-.25,-.82,-s*.72))
       reach(big,adult,pad(small,child),up,across.negate(),new V(-.34,-.93,.48*s))
       child.fingers.rotation.z = .8
@@ -582,14 +599,14 @@ export function christmasStage({ scene, live, ground: snow, camp, fire, seed, le
     coats[big.index](.47)
     // Leave the fire visible between them, with the smaller dancers beyond it.
     pose(2,-2.92,-2.48,.96,{foot:1,kick:.89,turn:-.49,wave:1,smile:.78})
-    pose(5,2.3,-3.22,1.98,{foot:-1,kick:.68,wave:1,smile:.75})
+    pose(5,3.21,-2.67,1.98,{foot:-1,kick:.68,wave:1,smile:.75})
     pose(6,3.96,-.1,2.49,{foot:1,kick:.72,tilt:.39,smile:.69})
     pose(9,-4.2,-.13,.32,{foot:-1,kick:.55,turn:.34,smile:.48})
   }
 
   function buggyPair() {
     // The clear strip leading out from the hearth doubles as their workshop.
-    const centre = point(0,7.3)
+    const centre = point(5.4,8.1)
     frame = {origin:{x:centre.x,y:centre.y,z:centre.z},approach:camp.approach}
     size = 5.6
     park(2.22,-1.19,2.06)
@@ -598,16 +615,15 @@ export function christmasStage({ scene, live, ground: snow, camp, fire, seed, le
     car.position.copy(point(-1.22,.87))
     car.rotation.y = yaw()-.71
     little.settle(ground)
-    const child = pose(3,-2.62,.77,.15,{sit:true,nod:.52,smile:.41,turn:-.12,tilt:.24})
-    const wheel = car.localToWorld(new V(-.602,0,.48))
-    wheel.y = ground(wheel.x,wheel.z)+.554
+    const child = pose(3,-2.54,1.02,-.82,{lean:.31,nod:.62,smile:.41,turn:-.46,tilt:.24})
+    const wheel = little.tread()
     const right = hand(child,1)
-    reach(child,right,wheel,up.clone().negate(),new V(1,.05,0).applyAxisAngle(up,yaw()),new V(-.18,-.4,.89))
+    reach(child,right,wheel.at,wheel.inward,new V(1,0,-.48).applyAxisAngle(up,yaw()),new V(-.18,-.4,.89))
     right.fingers.rotation.z = .17
     pose(5,-.97,-.17,1.42,{nod:.34,tilt:.49,turn:-.33,smile:.71,wave:.99})
     pose(10,-.14,1.63,2.97,{sit:true,nod:.18,turn:.27,tilt:.53})
     pose(2,-2.43,-.94,.92,{nod:.36,turn:-.18,smile:.49,tilt:-.3})
-    pose(7,-.44,-2.14,1.78,{sit:true,nod:.3,turn:-.12,smile:.58})
+    pose(7,-.44,-2.14,1.88,{sit:true,nod:.49,turn:-.13,smile:.58,tilt:.38})
   }
 
   function at(time: number) {
@@ -628,6 +644,7 @@ export function christmasStage({ scene, live, ground: snow, camp, fire, seed, le
     for (const bear of bears) bear.root.visible = false
     buggy = tusk = undefined
     faces = []
+    seated.length = 0
     for (const p of players) p.root.visible = false
     top.visible = true
     live.visible = false
@@ -648,6 +665,10 @@ export function christmasStage({ scene, live, ground: snow, camp, fire, seed, le
     const placed = [...players,...bears].map(p=>p.root).concat(iceActors).filter(p=>p.visible)
     batch.sync()
     wet.sync()
+    for (const root of seated) {
+      const drawn = top.getObjectByName(root.name + ', near coat')?.visible
+      console.info('[miraStage]',shot,root.name,'seated level',root.userData.level,drawn ? 'near' : 'culled')
+    }
     clipped = placed.some(p=>!p.visible)
     sea.updateMatrixWorld(true)
     top.updateMatrixWorld(true)
