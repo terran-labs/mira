@@ -53,6 +53,14 @@ export const archFarPaint = defineParam({
   id: 'arch.farPaint', label: 'World arch: painted far view, 1 four samples, 0 light', group: 'Graphics', scope: 'client',
   default: 1, min: 0, max: 1, step: 1,
 })
+/**
+ * Widest a redrawn picture is made, pixels: the live one, and half of it for the low rate one. It is the
+ * memory it takes; a redraw fills no more of it than the opening covers on screen. Set by the quality level.
+ */
+export const archFarPixels = defineParam({
+  id: 'arch.farPixels', label: 'World arch: widest far picture (px)', group: 'Graphics', scope: 'client',
+  default: 512, min: 128, max: 1280, step: 64,
+})
 /** How much larger each way the one-sample picture is than the one it is smoothed down to. */
 export const FAR_PAINT_GROW = 1.4
 
@@ -60,8 +68,10 @@ export const FAR_PAINT_GROW = 1.4
 export const FAR_PAINT_ROWS = Math.max(...FAR_LAYERS.map(l => l.rows))
 /** Samples a pixel when the layers are painted and in the low rate and live pictures. */
 export const FAR_PICTURE_SAMPLES = 4, FAR_PLANE_SAMPLES = 4
-/** Width of the redrawn picture per tier, pixels; its height follows the opening's shape. */
-export const FAR_PLANE_WIDTH: Readonly<Record<FarViewTier, number>> = { [FAR_VIEW_PAINTED]: 0, [FAR_VIEW_LOW_RATE]: 256, [FAR_VIEW_LIVE]: 512 }
+/** Width of the redrawn picture at a tier, pixels; its height follows the opening's shape. */
+export function farPlaneWidth(tier: FarViewTier, widest: number = archFarPixels.value): number {
+  return tier === FAR_VIEW_PAINTED ? 0 : Math.round(tier === FAR_VIEW_LOW_RATE ? widest / 2 : widest)
+}
 /** Seconds between redraws at the low rate tier. */
 export const FAR_LOW_RATE_INTERVAL = 0.1
 
@@ -76,7 +86,7 @@ export function farViewTier(value: number = archFarView.value): FarViewTier {
  */
 export function farViewTargetBytes(tier: FarViewTier, openingAspect: number): number {
   if (tier === FAR_VIEW_PAINTED) return FAR_LAYERS_WIDTH * FAR_LAYERS_HEIGHT * (FAR_LAYERS_BYTES + FAR_SPARE_BYTES)
-  const w = FAR_PLANE_WIDTH[tier], h = Math.round(w / openingAspect)
+  const w = farPlaneWidth(tier), h = Math.round(w / openingAspect)
   return w * h * (4 + FAR_PLANE_SAMPLES * 8)
 }
 

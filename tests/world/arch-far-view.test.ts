@@ -5,7 +5,7 @@
  * destination's own ground, and a phone never gets a tier that redraws every frame.
  */
 import { describe, expect, it, vi } from 'vitest'
-import { PerspectiveCamera, Scene, Vector3, WebGPUCoordinateSystem, type Material, type Mesh, type WebGPURenderer } from 'three/webgpu'
+import { PerspectiveCamera, Scene, Vector3, WebGPUCoordinateSystem, type Material, type Mesh, type RenderTarget, type WebGPURenderer } from 'three/webgpu'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { curveOffsetAt } from '../../src/world/curve'
 import { params, worldLavaAltitude } from '../../shared/params'
@@ -18,7 +18,7 @@ import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import '../../src/world/water/params'
 import { presetCell } from '../../src/core/quality'
 import { archWorldSettings, asPlayed } from '../../src/world/arch/archGround'
-import { ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH, ARCH_OPENING_HEIGHT, ARCH_RING_CENTRE_Y, ARCH_RING_RADIUS, FAR_VIEW_LIVE, FAR_VIEW_PAINTED, archOpeningOutlineBottom, archOpeningOutlineTop, type PortalPose } from '../../src/world/arch/contract'
+import { ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH, ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, ARCH_RING_CENTRE_Y, ARCH_RING_RADIUS, FAR_VIEW_LIVE, FAR_VIEW_PAINTED, archOpeningOutlineBottom, archOpeningOutlineTop, type PortalPose } from '../../src/world/arch/contract'
 import { MARK_STONE, buildArchShape } from '../../src/world/arch/archShapes'
 import { FarView } from '../../src/world/arch/FarView'
 import { FAR_GRADE_SIDE, gradeCube, graded, packFar, toneMapped, unpackFar, worldGrade } from '../../src/world/arch/farGrade'
@@ -570,6 +570,34 @@ describe('world arch opening and tiers', () => {
       expect((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])).toBeGreaterThanOrEqual(open ? 1e-6 : -1e-6)
     }
     expect(Math.max(...o.indices)).toBeLessThan(count)
+  })
+
+  it('draws the far world with a pixel for each the opening covers, and shows the part it drew', () => {
+    const screen = { x: 1920, y: 1080 }
+    const renderer = Object.assign(stubRenderer(), { getDrawingBufferSize: (to: { set(x: number, y: number): unknown }) => to.set(screen.x, screen.y) })
+    const view = new FarView({ renderer, tier: () => FAR_VIEW_LIVE, worker: false, holdGround: true, curve: false })
+    const camera = new PerspectiveCamera(60, screen.x / screen.y, 0.1, 5000), pose: PortalPose = { p: [0, 6.5, 0], n: [0, 0, 1], up: [0, 1, 0] }
+    const { plane, uPart } = view as unknown as { plane: RenderTarget; uPart: { value: { x: number; y: number } } }
+    const look = (x: number, z: number): void => { camera.position.set(x, 3, z); camera.lookAt(0, 6.5, 0); camera.updateMatrixWorld(); view.update(camera, pose, 1 / 60) }
+    const place = (x: number): number => new Vector3(x, 6.5, 0).project(camera).x * screen.x / 2
+    view.setDestination({ recipe: 'desert', seed: 7 })
+    const sizes: string[] = []
+    for (const [x, z] of [[0, 120], [0, 60], [40, 40], [0, 20], [12, 12], [0, 30], [0, 90]]) {
+      look(x, z)
+      const { drawnWide, drawnHigh } = view.stats, covers = Math.abs(place(ARCH_OPENING_WIDTH / 2) - place(-ARCH_OPENING_WIDTH / 2))
+      sizes.push(`${Math.hypot(x, z).toFixed(0)} m ${drawnWide}x${drawnHigh} for ${covers.toFixed(0)}`)
+      // Fewer, and the far world is a blur in a sharp ring.
+      expect(drawnWide).toBeGreaterThanOrEqual(Math.min(plane.width, Math.floor(covers)))
+      // Read from another part than was drawn, it is shifted, or stretched, or empty at an edge.
+      expect([plane.viewport.x, plane.viewport.y, plane.viewport.z, plane.viewport.w]).toEqual([0, 0, drawnWide, drawnHigh])
+      expect([uPart.value.x * plane.width, uPart.value.y * plane.height].map(Math.round)).toEqual([drawnWide, drawnHigh])
+      // A camera that breathes at rest does not change the picture's grain back and forth.
+      const grains = new Set([`${drawnWide}x${drawnHigh}`])
+      for (let i = 0; i < 8; i++) { look(x, z * (i % 2 ? 1.01 : 0.99)); grains.add(`${view.stats.drawnWide}x${view.stats.drawnHigh}`) }
+      expect(grains.size).toBeLessThanOrEqual(3)
+    }
+    console.info(`world arch far picture: ${sizes.join(', ')}`)
+    view.dispose()
   })
 
   it('paints once on every phone level: a phone never redraws another world each frame', () => {
