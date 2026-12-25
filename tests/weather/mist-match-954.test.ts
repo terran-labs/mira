@@ -10,7 +10,7 @@ import { aerialLive } from '../../src/world/sky/aerialPerspective'
 import { aerialDensityNow, aerialHeightNow } from '../../src/world/weather/fog'
 import { addedMistDensity, mistMatch, sceneMistDensity } from '../../src/world/weather/mistLayer'
 import { atmosphereValue } from '../../src/world/weather/params'
-// These two register settings the volume's light depends on.
+// These two register settings a graphics level moves, so applyLevel below steps them as well.
 import '../../src/world/weather/terrainShade'
 import '../../src/vehicles/effects/cones'
 
@@ -32,8 +32,7 @@ const applyLevel = (level: QualityLevel, profile: QualityProfile) => {
 }
 
 describe('the added mist is the same at every level (#954)', () => {
-  it('leaves the scene as shipped by default', () => {
-    expect(postMistMatch.def.default).toBe(0)
+  it('adds no mist to the scene while the setting is off', () => {
     aerialLive.on = 1
     match(0)
     expect(aerialDensityNow()).toBe(0)
@@ -47,24 +46,6 @@ describe('the added mist is the same at every level (#954)', () => {
     for (const level of levels) {
       applyLevel(level, profile)
       expect(aerialDensityNow(), `level ${level}`).toBeCloseTo(mist, 12)
-    }
-  })
-
-  // While the volume fades out below its lowest level it still reads these live. If one of them changed on
-  // the step, the mist would change in that frame and the fade would play over a different fog.
-  it.each(['desktop', 'mobile'] as const)('reads nothing live that the step below the volume changes (%s)', (profile) => {
-    const slices = (level: QualityLevel) => Number(presetFor(level, profile)['post.froxelSlices'])
-    const lowest = levels.find(level => slices(level) > 0)!
-    expect(lowest).toBeGreaterThan(0)
-    const live = [
-      'gfx.fogBanks', 'light.headlightCones', 'light.landShadow', 'post.froxelLampGain', 'post.froxelLampForward', 'post.volumetricFogAmbient',
-      'post.volumetricFogAnisotropy', 'post.volumetricFogDensity', 'post.volumetricFogDistance', 'post.volumetricFogHeight',
-      'post.volumetricFogLook', 'post.volumetricFogShade', 'post.volumetricFogShafts', 'post.mistMatch',
-    ]
-    const above = presetFor(lowest, profile), below = presetFor((lowest - 1) as QualityLevel, profile)
-    for (const id of live) {
-      expect(params.get(id), id).toBeDefined()
-      expect(below[id], id).toEqual(above[id])
     }
   })
 

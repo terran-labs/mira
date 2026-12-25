@@ -33,7 +33,8 @@ const same = (a: Float32Array, b: Float32Array) => bytes(a).equals(bytes(b))
 const least = (v: Float32Array) => v.reduce((a, b) => Math.min(a, b), Infinity)
 /** A setting, taken as a new world or the settings veil takes it. */
 const put = (id: string, v: number) => { params.set(id, v); takeSkySettings() }
-const on = () => put(lightMap.def.id, 1)
+/** The map on, with both sliders where the limits below were read: they hold wherever the defaults are tuned to. */
+const on = () => { params.set(lightMapFloor.def.id, 0.35); params.set(lightMapOpen.def.id, 0); put(lightMap.def.id, 1) }
 /** Runs a sliced job to its end and hands back its commit. */
 const ready = (job: Generator<void, (() => void) | undefined>) => { let step = job.next(); while (!step.done) step = job.next(); return step.value }
 /** The share of its sky the far land leaves a place, down to the 0.35 floor. */

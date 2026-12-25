@@ -45,10 +45,8 @@ describe('painted deck on the shared weather clock', () => {
     expect(paintedDeckShared()).toBe(false)
   })
 
-  it('gives two pages the same churn at the same room second, and reads the same texel across the turn\'s wrap', () => {
-    // The page's own time plays no part: the churn is the room's turn alone (deckChurn is what the shader's term is built from).
+  it('reads the same texel across the wrap of the room\'s turn', () => {
     for (const speed of [0.002, 0.01, 0.05]) {
-      for (const t of [0, 17.25, 419.9, 5000.5, 86400]) expect(deckChurn(cloudTurnAt(speed, t))).toBe(deckChurn(cloudTurnAt(speed, t)))
       // Walk across at least one wrap of the turn. What the wrap takes off the churn must be a whole number of
       // tiles, or every painted cloud would change shape at once each time the room's turn came round.
       let wraps = 0

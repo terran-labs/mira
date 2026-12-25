@@ -5,6 +5,7 @@ import { params } from '../../shared/params'
 import type { Game } from '../../src/core/Game'
 import { createEnvironment } from '../../src/world/Environment'
 import type { Terrain } from '../../src/world/Terrain'
+import { deckChurn } from '../../src/world/sky/paintedDeck'
 import { shadowQuality } from '../../src/world/sky/skyParams'
 import { shadowFloor } from '../../src/world/lowSunShadow'
 import { cloudAtlas } from '../../src/fx/post/cloudAtlas'
@@ -54,14 +55,14 @@ it('turns the cloud shadows over as it always did, or with weather.shared on the
     const frame = () => { env.update!(1 / 60, 0); return [cloudShadowUniforms.slice.value, cloudShadowUniforms.turnRate.value] as [number, number] }
     const today = frame()
     expect(cloudShadowUniforms.strength.value).toBeGreaterThan(0)
-    expect(today[1]).toBe(env.clouds.speed * (300 * 0.004))
+    expect(today[1]).toBe(env.clouds.speed * deckChurn(300))
     expect(today[1]).toBeGreaterThan(0)
     for (let i = 0; i < 5; i++) expect(frame()).toEqual(today)
     params.set('weather.shared', 1)
     for (let i = 0; i < 5; i++) {
       const [slice, rate] = frame()
       expect(rate).toBe(0)
-      expect(slice).toBeCloseTo(today[0] + activeWeather()!.turn * 0.004, 9)
+      expect(slice).toBeCloseTo(today[0] + deckChurn(activeWeather()!.turn), 9)
     }
     params.set('weather.shared', 0)
     expect(frame()).toEqual(today)

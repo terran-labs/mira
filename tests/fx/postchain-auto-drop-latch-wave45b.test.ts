@@ -163,8 +163,6 @@ describe('Wave 45B: PostChain downward Auto-drop latch (#408)', () => {
   })
 
   it('produces 0 graphKey changes and 0 rebuilds on Desktop 4 -> 3 -> 2 -> 1 while sleeping every disabled RTT pass', () => {
-    // The cloud fade is a preview and off by default: this test holds what a step does with it on (#954).
-    setParam('post.cloudHandover', 0.6)
     const renderer = makeRenderer(1280, 720)
     const scene = new THREE.Scene()
     const camera = new THREE.PerspectiveCamera(60, 1280 / 720, 0.1, 2000)
@@ -235,10 +233,6 @@ describe('Wave 45B: PostChain downward Auto-drop latch (#408)', () => {
       expect(priv.u.aoActive.value).toBe(0)
       expect(priv.u.bloomAnamorphic.value).toBe(0)
       expect(priv.prePassWanted).toBe(false)
-      // The mist volume is still drawn on the step frame, and sleeps once its fade has run (#954).
-      expect(priv.froxelWanted).toBe(true)
-      finishHandovers(chain, () => chain.render(renderer, scene, camera))
-      expect(chain.builds).toBe(1)
       expect(priv.froxelWanted).toBe(false)
       expect(cinBuilt.aoFilterNode!.shouldDraw()).toBe(false)
       expect(cinBuilt.froxelFog!.active.value).toBe(0)
@@ -257,15 +251,6 @@ describe('Wave 45B: PostChain downward Auto-drop latch (#408)', () => {
       expect(chain.builds).toBe(1)
       expect(priv.built).toBe(cinBuilt)
       expect(chain.activeGraphKey).toBe(cinKey)
-      // The clouds do not sleep on the step frame: the march fades out over the dome's clouds (#954), and
-      // until that fade ends its passes are still drawn. Then they sleep, on the same graph.
-      expect(volumetricCloudsActive).toBe(true)
-      expect(cinBuilt.clouds).toBe(true)
-      for (const pass of cinBuilt.cloudPasses) expect(pass.autoUpdate).toBe(true)
-      finishHandovers(chain, () => chain.render(renderer, scene, camera))
-      expect(chain.builds).toBe(1)
-      expect(priv.built).toBe(cinBuilt)
-      expect(chain.cloudHandoverCuts).toBe(0)
       expect(volumetricCloudsActive).toBe(false)
       expect(priv.u.cloudActive.value).toBe(0)
       expect(cinBuilt.clouds).toBe(false)
@@ -310,8 +295,6 @@ describe('Wave 45B: PostChain downward Auto-drop latch (#408)', () => {
   })
 
   it('produces 0 graphKey changes and 0 rebuilds on Mobile 4 -> 3 -> 2 -> 1 and Mobile 3 -> 2 -> 1 with live TAAU scaling and full RTT sleep', () => {
-    // As on desktop: the cloud fade on, which is off by default while it is a preview (#954).
-    setParam('post.cloudHandover', 0.6)
     const renderer = makeRenderer(551, 1144)
     const scene = new THREE.Scene()
     const camera = new THREE.PerspectiveCamera(60, 551 / 1144, 0.1, 2000)
@@ -359,13 +342,6 @@ describe('Wave 45B: PostChain downward Auto-drop latch (#408)', () => {
       chain4.render(renderer, scene, camera)
       expect(chain4.builds).toBe(1)
       expect(chain4.activeGraphKey).toBe(startKey)
-      // As on desktop: still drawn on the step frame, asleep once the handover has run (#954).
-      expect(volumetricCloudsActive).toBe(true)
-      for (const pass of startBuilt.cloudPasses) expect(pass.autoUpdate).toBe(true)
-      finishHandovers(chain4, () => chain4.render(renderer, scene, camera))
-      expect(chain4.builds).toBe(1)
-      expect(chain4.activeGraphKey).toBe(startKey)
-      expect(chain4.cloudHandoverCuts).toBe(0)
       expect(volumetricCloudsActive).toBe(false)
       expect(priv4.u.cloudActive.value).toBe(0)
       for (const pass of startBuilt.cloudPasses) expect(pass.autoUpdate).toBe(false)
@@ -449,6 +425,82 @@ describe('Wave 45B: PostChain downward Auto-drop latch (#408)', () => {
     } finally {
       chain3.dispose()
       renderSpy.mockRestore()
+    }
+  })
+
+  // The two sweeps above run at the setting that ships, where a step swaps in one frame. This is the same way
+  // down with a fade set. Bugs this catches: the clouds or the mist cut on the step frame though a fade was
+  // asked for, their passes left drawing (and costing) once it is over, and a fade that rebuilds the graph.
+  it.each(['desktop', 'mobile'] as const)('keeps the clouds and the mist drawn through each step down with a handover length set, then lets them sleep, on one graph (%s, #954)', (profile) => {
+    setParam('post.cloudHandover', 0.6)
+    const [width, height] = profile === 'mobile' ? [551, 1144] : [1280, 720]
+    const renderer = makeRenderer(width, height)
+    const scene = new THREE.Scene()
+    const camera = new THREE.PerspectiveCamera(60, width / height, 0.1, 2000)
+    const sunDir = new THREE.Vector3(0, 0.35, -0.93).normalize()
+    camera.lookAt(sunDir.clone().multiplyScalar(100))
+    camera.updateMatrixWorld()
+    const sun = new THREE.DirectionalLight()
+    sun.castShadow = true
+    scene.add(sun)
+    let level: QualityLevel = 4
+    let volumetricCloudsActive = false
+    const chain = new PostChain(
+      {
+        quality: {
+          get postTier() { return levelsForProfile(profile)[level].postTier },
+          postBudget: 1,
+          getQualityState: () => ({ level }),
+        },
+      },
+      {
+        sunDirection: sunDir,
+        clouds: makeStubClouds(),
+        setVolumetricCloudsActive: (active) => { volumetricCloudsActive = active },
+      },
+    )
+    vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
+    const priv = chain as unknown as ChainPriv
+    const frame = () => chain.render(renderer, scene, camera)
+    const drawn = () => ({ clouds: volumetricCloudsActive, mist: priv.froxelWanted })
+    /** What the level in force asks for, from the level table. */
+    const asked = () => ({ clouds: Number(params.get('post.clouds')!.value) > 0, mist: Number(params.get('post.froxelSlices')!.value) > 0 })
+    try {
+      applyPreset(4, profile)
+      frame()
+      const built = priv.built!, key = built.key
+      expect(built.cloudPasses.length).toBeGreaterThan(0)
+      expect(built.froxelFog).toBeTruthy()
+      expect(drawn()).toEqual({ clouds: true, mist: true })
+      for (const next of [3, 2, 1] as const) {
+        const before = drawn()
+        level = next
+        applyPreset(next, profile)
+        expect(chain.needsLiveBuild(), `level ${next}`).toBe(false)
+        frame()
+        // On the step frame itself nothing stops.
+        expect(drawn(), `step to level ${next}`).toEqual(before)
+        for (const pass of built.cloudPasses) expect(pass.autoUpdate).toBe(before.clouds)
+        finishHandovers(chain, frame)
+        const now = asked()
+        expect(drawn(), `level ${next} once the fade is over`).toEqual(now)
+        expect(priv.u.cloudActive.value).toBe(now.clouds ? 1 : 0)
+        expect(built.clouds).toBe(now.clouds)
+        for (const pass of built.cloudPasses) {
+          expect(pass.autoUpdate).toBe(now.clouds)
+          if (!now.clouds) expect(pass.textureNeedsUpdate).toBe(false)
+        }
+        if (built.cloudHistory) expect(built.cloudHistory.enabled).toBe(now.clouds)
+        if (!now.mist) expect(built.froxelFog!.active.value).toBe(0)
+        expect(chain.builds).toBe(1)
+        expect(priv.built).toBe(built)
+        expect(chain.activeGraphKey).toBe(key)
+      }
+      // Both were let go on the way down, and neither by a cut.
+      expect(drawn()).toEqual({ clouds: false, mist: false })
+      expect(chain.cloudHandoverCuts).toBe(0)
+    } finally {
+      chain.dispose()
     }
   })
 

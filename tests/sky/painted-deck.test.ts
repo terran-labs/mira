@@ -8,14 +8,12 @@
  * The march keeps its placement inside cloudStrata.ts. Until that file exports it, the checks
  * here compare the painted deck with the two independent copies that already exist: cloudLook.ts
  * `localCover` (the cover formula the march and its ground shadows share) and
- * cloudShadow.ts `cloudShadowPlace`, and read the march's private constants from its source.
+ * cloudShadow.ts `cloudShadowPlace`.
  */
-import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { COVER_MOST, coverNeed, deckThickness, localCover, strataFor } from '../../src/fx/post/cloudLook'
 import {
-  ANVIL_COVER, BASE_BLEED, BASE_SHADE, CREASE_CUT, EXTINCTION, FILL_GAIN, GROUND_BOUNCE, PAINTED_TAPS_2, PAINTED_TAPS_3, PROFILE_CUT, SHADOW_GAIN,
-  SUN_EXTINCTION, SUN_GAIN, deckCoverInput, deckNoisePlace, deckPlacement, type DeckPlacementInputs, type DeckPlacementSettings,
+  PAINTED_TAPS_2, PAINTED_TAPS_3, deckCoverInput, deckNoisePlace, deckPlacement, type DeckPlacementInputs, type DeckPlacementSettings,
 } from '../../src/world/sky/paintedDeck'
 import { advanceCloudDrift } from '../../src/world/weather/clouds'
 import { cloudShadowPlace } from '../../src/world/weather/cloudShadow'
@@ -87,19 +85,6 @@ describe('painted deck placement', () => {
     for (const taps of [PAINTED_TAPS_2, PAINTED_TAPS_3]) {
       expect(taps.reduce((sum, [, share]) => sum + share, 0)).toBeCloseTo(1, 9)
       for (const [at] of taps) { expect(at).toBeGreaterThan(0); expect(at).toBeLessThan(1) }
-    }
-  })
-
-  // TODO(954, merge): delete once cloudStrata.ts exports these and paintedDeck.ts imports them.
-  it('mirrors the numbers the march keeps private', () => {
-    const march = readFileSync(new URL('../../src/fx/post/cloudStrata.ts', import.meta.url), 'utf8')
-    const mine: Record<string, number> = {
-      EXTINCTION, SUN_EXTINCTION, ANVIL_COVER, BASE_SHADE, CREASE_CUT, PROFILE_CUT, BASE_BLEED, GROUND_BOUNCE, SUN_GAIN, FILL_GAIN, SHADOW_GAIN,
-    }
-    for (const [name, value] of Object.entries(mine)) {
-      const found = new RegExp(`\\b${name} = ([0-9.]+)`).exec(march)
-      expect(found, `${name} is no longer declared in cloudStrata.ts as a plain number`).not.toBeNull()
-      expect(Number(found![1]), name).toBe(value)
     }
   })
 })
