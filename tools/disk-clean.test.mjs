@@ -35,7 +35,7 @@ function world() {
     return { r, path, plan: existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : null, sum: /checksum is (\w{64})/.exec(r.stdout)?.[1] }
   }
   const names = (l) => l.map((f) => f.path.slice(lane.length + 1)).sort(), left = () => readdirSync(lane, { recursive: true }).sort()
-  const log = join(rt, 'disk-clean/gone.jsonl'), gone = () => readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l))
+  const log = join(rt, 'disk-clean/gone.jsonl'), gone = () => readFileSync(log, 'utf8').trim().split('\n').flatMap((l) => { try { return [JSON.parse(l)] } catch { return [] } })
   return { root, repo, home, rt, lane, env, git, put, file, nexus, tar, tool, list, names, left, log, gone }
 }
 
@@ -51,13 +51,14 @@ test('lists every file with its proof, and lets go only of the proven ones of th
   w.tar('tree.tgz', { 'a/source.ts': source, 'b.txt': note }); w.tar('mixed.tgz', { 'source.ts': source, 'own.txt': 'only here' })
   w.put(join(w.rt, 'beside/x.png'), pair); w.tar('pair.tar', { 'x.png': pair }, '-cf'); w.file('empty/mark', '')
   symlinkSync(join(w.rt, 'kept/film.mp4'), join(w.lane, 'link.mp4'))
+  const odd = 'h\u00e9ld \\ \u{1f40b}\t\u007f\u0007.txt'; w.file(odd, note)
   w.file('changed.txt', note); w.file('held.txt', note); const lost = randomBytes(150_000); w.file('lost.tgz', lost); w.nexus('bundles/lost.tgz', lost)
   const day = new Date('2026-12-01T00:00:00Z'); utimesSync(join(w.lane, 'changed.txt'), day, day)
   const before = w.left()
   const { r, path, plan, sum } = w.list({ go: [{ path: w.lane, who: 'a lane', ...job, beside: [join(w.rt, 'beside')] }] })
   assert.deepEqual([r.status, r.stderr], [0, ''])
   const of = (g) => w.names(plan.go.filter((f) => f.group === g))
-  assert.deepEqual([of('empty'), of('github'), of('nexus'), of('here')], [['empty/mark'], ['source.ts'], ['changed.txt', 'held.txt', 'job.tgz', 'lost.tgz', 'note.txt', 'results/renamed.mp4', 'tree.tgz'], ['pair.tar']])
+  assert.deepEqual([of('empty'), of('github'), of('nexus'), of('here')], [['empty/mark'], ['source.ts'], ['changed.txt', 'held.txt', odd, 'job.tgz', 'lost.tgz', 'note.txt', 'results/renamed.mp4', 'tree.tgz'].sort(), ['pair.tar']])
   assert.deepEqual(w.names(plan.stays), ['alone.png', 'draft.ts', 'link.mp4', 'mixed.tgz', 'same-size.bin', 'tidied.bin'])
   assert.match(r.stdout, /mixed\.tgz: 1 of the 2 files in it are nowhere else: own\.txt/)
   assert.deepEqual(w.left(), before)
@@ -65,7 +66,7 @@ test('lists every file with its proof, and lets go only of the proven ones of th
   // The world moves on before the word comes.
   writeFileSync(join(w.lane, 'changed.txt'), randomBytes(700)); utimesSync(join(w.lane, 'changed.txt'), day, day)
   w.nexus('bundles/lost.tgz', randomBytes(150_000)); w.file('new.txt', note)
-  const holder = spawn(process.execPath, ['-e', `require('fs').openSync(${JSON.stringify(join(w.lane, 'held.txt'))}); console.log('open'); setInterval(() => {}, 1000)`])
+  const holder = spawn(process.execPath, ['-e', `for (const f of ${JSON.stringify(['held.txt', odd].map((n) => join(w.lane, n)))}) require('fs').openSync(f); console.log('open'); setInterval(() => {}, 1000)`])
   t.after(() => holder.kill())
   await new Promise((done) => holder.stdout.once('data', done))
   const rest = w.left(), wrong = [['--sha256', 'f'.repeat(64), '--groups', 'nexus'], ['--sha256', sum], ['--sha256', sum, '--groups', 'nexus,everything'], ['--groups', 'nexus']]
@@ -75,7 +76,7 @@ test('lists every file with its proof, and lets go only of the proven ones of th
   assert.deepEqual([w.left(), existsSync(w.log)], [rest, false])
   const d = w.tool('--delete', path, '--sha256', sum, '--groups', 'nexus,github')
   assert.deepEqual([d.status, d.stderr], [0, ''])
-  assert.deepEqual(w.left(), ['alone.png', 'changed.txt', 'draft.ts', 'empty', 'empty/mark', 'held.txt', 'link.mp4', 'lost.tgz', 'mixed.tgz', 'new.txt', 'pair.tar', 'same-size.bin', 'tidied.bin'])
+  assert.deepEqual(w.left(), ['alone.png', 'changed.txt', 'draft.ts', 'empty', 'empty/mark', 'held.txt', odd, 'link.mp4', 'lost.tgz', 'mixed.tgz', 'new.txt', 'pair.tar', 'same-size.bin', 'tidied.bin'].sort())
   for (const why of [/changed\.txt: it is not the file that was listed/, /held\.txt: a program has it open/, /lost\.tgz: its other copy is not there now/]) assert.match(d.stdout, why)
 
   // Bug: a file has gone and nobody can say where its content still is, so it is gone for good.
@@ -101,11 +102,22 @@ test("a lane's word covers the names it is for, and nothing else in the same pla
 
   // Built again since the list, with the same size and date. And what was listed for its copy never goes on the word.
   writeFileSync(join(w.lane, 'fix/dist/again.js'), randomBytes(900)); utimesSync(join(w.lane, 'fix/dist/again.js'), day, day); rmSync(join(w.home, 'bundles/copied.bin'))
+  w.put(w.log, '{"at":"2026-12-24T') // a run that was cut off in the middle of its line
   assert.match(w.tool('--delete', path, '--sha256', sum, '--groups', 'nexus').stdout, /copied\.bin: its other copy is not there now/)
   const d = w.tool('--delete', path, '--sha256', sum, '--groups', 'nexus,word').stdout
   assert.match(d, /copied\.bin: its other copy is not there now/); assert.match(d, /again\.js: it is not the file that was listed/)
   assert.deepEqual(w.left(), ['fix', 'fix/.git', 'fix/.git/objects', 'fix/.git/objects/pack', 'fix/.git/objects/pack/p.pack', 'fix/copied.bin', 'fix/dist', 'fix/dist/again.js', 'fix/dist/old.tgz', 'more.tgz'])
   assert.deepEqual(w.gone().find((g) => g.path.endsWith('build.tgz')).members.map((m) => [m.name, m.proof]), [['dist/a.js', 'word'], ['source.ts', 'github']])
+  assert.deepEqual(w.names(w.gone()), ['build.tgz', 'fix/dist/a.js', 'fix/draft.ts'])
+})
+
+// Bug: an order names the git folder itself, or a repository under another name, and its commits go as "a build".
+test('no word covers git data, whatever it is called', () => {
+  const w = world(), word = (...only) => ({ said: 'can be made again', only })
+  w.file('a/.git/objects/ab/cdef'); w.file('a/.git/refs/heads/idea'); w.file('b/copy.git/objects/ab/cdef'); w.file('c/HEAD'); w.file('c/objects/ab/cdef'); w.file('c/refs/heads/idea'); w.file('d/dist/a.js'); w.file('d/dist-notes/idea.md'); w.file('d/moved.idx')
+  w.tar('repo.tgz', { 'x/HEAD': 'ref', 'x/objects/ab/cdef': 'a commit' }); w.tar('top.tgz', { HEAD: 'ref', 'objects/ab/cdef': 'a commit' }); w.tar('build.tgz', { 'x/HEAD.js': 'built', 'x/objects/a.js': 'built' })
+  const { plan } = w.list({ go: [['a/.git', 'objects', 'refs'], ['b', ''], ['c', ''], ['d', 'dist', 'moved.idx'], ['repo.tgz', ''], ['top.tgz', ''], ['build.tgz', '']].map(([p, ...only]) => ({ path: join(w.lane, p), word: word(...only) })) })
+  assert.deepEqual(w.names(plan.go), ['build.tgz', 'd/dist/a.js'])
 })
 
 // Bug: an archive counts as copied although part of it was never read: a second archive behind the end mark,
@@ -126,8 +138,8 @@ test('an order that touches a kept or closed place, a worktree or anything outsi
   const w = world(), tree = join(w.rt, 'tree'); w.git('worktree', 'add', '-q', '--detach', tree); w.file('source.ts', 'export const source = 1\n')
   w.put(join(w.rt, 'closed/a.txt'), 'a'); w.put(join(w.rt, 'mira-rescue-1/a.txt'), 'a'); w.put(join(w.repo, 'mine.txt'), 'a'); symlinkSync(join(w.rt, 'kept'), join(w.lane, 'way'))
   writeFileSync(join(w.rt, 'ledger/local-rescue-skip.txt'), `${join(w.rt, 'closed')}\n`)
-  const all = () => readdirSync(w.rt, { recursive: true }).sort(), before = all(), good = { path: join(w.lane, 'source.ts') }
-  for (const [path, why] of [[w.rt, /not inside/], [join(w.repo, 'mine.txt'), /not inside/], ['.runtime/lane', /not a whole/], [`${w.lane}/../kept`, /not a whole/], [`${w.lane}/*`, /not there/], [join(w.rt, 'kept/film.mp4'), /closed place/], [join(w.rt, 'closed/a.txt'), /closed place/], [join(w.rt, 'mira-rescue-1'), /rescue/], [join(w.lane, 'way/film.mp4'), /a link/], [join(tree, 'source.ts'), /git worktree/], [tree, /git worktree/]]) {
+  w.put(w.log, ''); const all = () => readdirSync(w.rt, { recursive: true }).sort(), before = all(), good = { path: join(w.lane, 'source.ts') }
+  for (const [path, why] of [[w.rt, /not inside/], [join(w.repo, 'mine.txt'), /not inside/], ['.runtime/lane', /not a whole/], [`${w.lane}/../kept`, /not a whole/], [`${w.lane}/*`, /not there/], [join(w.rt, 'kept/film.mp4'), /closed place/], [join(w.rt, 'closed/a.txt'), /closed place/], [join(w.rt, 'mira-rescue-1'), /rescue/], [w.log, /closed place/], [join(w.rt, 'ledger'), /closed place/], [join(w.lane, 'way/film.mp4'), /a link/], [join(tree, 'source.ts'), /git worktree/], [tree, /git worktree/]]) {
     const { r, plan } = w.list({ go: [good, { path, word: { said: 'can go', only: [''] } }] })
     assert.deepEqual([r.status, plan], [1, null], path); assert.match(r.stderr, why)
   }
@@ -150,20 +162,24 @@ test('a leftover worktree goes only when everything in it is accounted for', asy
   const w = world(), audit = 'what somebody found', nm = (at, notes = audit) => { w.put(join(at, 'node_modules/three/three.js'), 'three'); w.put(join(at, 'node_modules/.vitest-cache/abc'), at); w.put(join(at, 'node_modules/.audit/notes.txt'), notes) }
   const tree = (name, notes) => { const path = join(w.rt, 'trees', name); w.git('worktree', 'add', '-q', '--detach', path); nm(path, notes); return path }, say = { said: 'nobody needs it' }
   nm(w.repo); w.put(join(w.repo, 'second.ts'), '2'); w.git('add', '.'); w.git('commit', '-qm', 'two'); w.git('push', '-q', 'origin', 'main')
-  const [clean, work, locked, late, own, moved, past, stood, film] = ['clean', 'work', 'locked', 'late', 'own', 'moved', 'past', 'stood', 'film'].map((n) => tree(n, n === 'own' ? 'other notes' : audit)); rmSync(join(clean, 'source.ts'))
-  w.put(join(work, 'idea.ts'), 'x'); w.git('worktree', 'lock', locked); w.put(join(film, 'node_modules/.cache/take.wav'), 'a take')
+  const [clean, work, locked, late, own, moved, past, stood, film, shut, during, after] = ['clean', 'work', 'locked', 'late', 'own', 'moved', 'past', 'stood', 'film', 'shut', 'during', 'after'].map((n) => tree(n, n === 'own' ? 'other notes' : audit)); for (const p of [clean, during]) rmSync(join(p, 'source.ts'))
+  w.put(join(work, 'idea.ts'), 'x'); w.git('worktree', 'lock', locked); w.put(join(film, 'node_modules/.cache/take.wav'), 'a take'); chmodSync(w.put(join(shut, 'node_modules/.cache/take.wav'), 'a take'), 0); w.put(join(moved, 'node_modules/three/three.js'), 'three, changed by hand')
   const on = (at, ...a) => execFileSync('git', ['-C', at, ...a], { env: w.env, stdio: 'ignore' }); w.put(join(past, 'idea.ts'), 'x'); on(past, 'add', '.'); on(past, 'commit', '-qm', 'an idea'); on(past, 'reset', '-q', '--hard', 'HEAD~1')
   const holder = spawn(process.execPath, ['-e', "console.log('here'); setInterval(() => {}, 1000)"], { cwd: stood }); t.after(() => holder.kill()); await new Promise((done) => holder.stdout.once('data', done))
   writeFileSync(join(w.repo, 'source.ts'), 'export const source = 2\n'); w.git('commit', '-qam', 'not pushed'); const ahead = tree('ahead')
-  const { r, plan, path, sum } = w.list({ go: [clean, work, locked, late, own, moved, past, stood, film, ahead].map((p) => ({ path: p, worktree: true, word: say })) })
-  assert.deepEqual(plan.worktrees.map((x) => x.path), [clean, late, moved])
+  const { r, plan, path, sum } = w.list({ go: [clean, work, locked, late, own, moved, past, stood, film, shut, during, after, ahead].map((p) => ({ path: p, worktree: true, word: say })) })
+  assert.deepEqual(plan.worktrees.map((x) => x.path), [clean, late, moved, during, after])
   const why = Object.fromEntries(plan.stays.map((x) => [x.path.split('/').at(-1), x.why]))
-  for (const [name, text] of [['work', /holds work: 1 .*idea\.ts/], ['locked', /it is locked/], ['own', /node_modules holds \.audit, 1 files of it nowhere else/], ['film', /node_modules holds \.cache, 1 files of it nowhere else/], ['past', /a commit of it is not on GitHub/], ['ahead', /a commit of it is not on GitHub/], ['stood', /stands in it/]]) assert.match(why[name], text)
+  for (const [name, text] of [['work', /holds work: 1 .*idea\.ts/], ['locked', /it is locked/], ['own', /node_modules holds \.audit, 1 files of it nowhere else/], ['film', /node_modules holds \.cache, 1 files of it nowhere else/], ['shut', /node_modules holds \.cache, 1 files of it nowhere else/], ['past', /a commit of it is not on GitHub/], ['ahead', /a commit of it is not on GitHub/], ['stood', /stands in it/]]) assert.match(why[name], text)
   assert.match(r.stdout, /node_modules\/\.audit: the main checkout has the same/); assert.match(r.stdout, /node_modules\/\.vitest-cache: a cache/)
+  assert.deepEqual([...r.stdout.matchAll(/1 packages of the lock file, (\d) files of them not as/g)].map((m) => m[1]), ['0', '0', '1', '0', '0'])
   w.put(join(late, 'idea.ts'), 'x'); on(moved, 'checkout', '-q', 'HEAD~1')
+  // Somebody writes an idea into two of them while the tool is at work: right after git was asked about it, and right before git removes it.
+  const git = execFileSync('which', ['git'], { encoding: 'utf8' }).trim()
+  chmodSync(w.put(join(w.root, 'bin/git'), `#!/bin/sh\ncase "$*" in *"worktree remove"*"${after}") echo x > "${after}/idea.ts";; esac\n"${git}" "$@"; rc=$?\ncase "$*" in *"${during}"*" status "*|*"${during} status "*) echo x > "${during}/idea.ts";; esac\nexit $rc\n`), 0o755)
   const d = w.tool('--delete', path, '--sha256', sum, '--groups', 'word')
-  assert.match(d.stdout, /late: it holds work/); assert.match(d.stdout, /moved: it is at another commit/)
-  assert.deepEqual([clean, work, locked, late, own, moved, past, stood, film, ahead].map((p) => existsSync(p)), [false, true, true, true, true, true, true, true, true, true])
+  assert.match(d.stdout, /late: it holds work/); assert.match(d.stdout, /moved: it is at another commit/); assert.match(d.stdout, /during: it holds work: 1 .*idea\.ts/); assert.match(d.stdout, /after: .*contains modified or untracked files/)
+  assert.deepEqual([clean, work, locked, late, own, moved, past, stood, film, shut, during, after, ahead].map((p) => existsSync(p)), [false, ...Array(12).fill(true)])
   assert.equal(w.git('worktree', 'list').includes(clean), false)
   const [line] = w.gone(); assert.deepEqual([line.worktree, line.parts.find((x) => x.name === '.audit').copies[0].here], [w.git('rev-parse', 'HEAD~1'), join(w.repo, 'node_modules/.audit/notes.txt')])
 })
@@ -171,7 +187,7 @@ test('a leftover worktree goes only when everything in it is accounted for', asy
 // Bug: the list of open files stops halfway, and every file after that counts as closed.
 test('half a list of open files is no list', () => {
   const w = world(), fake = (name, does) => { const path = w.put(join(w.root, name), `#!/bin/sh\n${does}\n`); chmodSync(path, 0o755); return path }, some = `echo p1; echo n${w.lane}/a`
-  assert.deepEqual([...openNow(w.rt, fake('whole', `${some}; echo p${process.pid}`))], [`${w.lane}/a`])
+  const open = openNow(w.rt, fake('whole', `${some}; echo p${process.pid}`)); assert.deepEqual([open.has(`${w.lane}/a`), open.has(`${w.lane}/b`), open.under(w.lane), open.under(`${w.lane}/b`)], [true, false, true, false])
   assert.throws(() => openNow(w.rt, fake('short', some)), /not whole/)
   assert.throws(() => openNow(w.rt, fake('killed', `${some}; echo p${process.pid}; kill -TERM $$`)), /SIGTERM/)
   assert.throws(() => openNow(w.rt, join(w.root, 'none')), /ENOENT/)

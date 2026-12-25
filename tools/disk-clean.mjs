@@ -34,36 +34,46 @@ const gb = (bytes) => `${(bytes / 1e9).toFixed(3)} GB`, total = (l) => l.reduce(
 /** The same guards without the one worktree that may go itself. */
 const but = (guards, path) => ({ ...guards, worktrees: new Set([...guards.worktrees].filter((w) => w !== path)) })
 
-/**
- * Looks at a worktree that nobody needs: { why } when it stays, or { commit, parts }. `parts` says of each name in its
- * node_modules why it may go. Files of a name that neither the lock file nor the caches know must be the main checkout's.
- */
-async function worktree(path, main, guards, github, open) {
+/** What git and the open files say of a worktree that nobody needs: { why } when it stays, or { commit, missing, lock }. */
+async function stands(path, main, guards, github, open) {
   const tree = guards.trees.find((t) => t.path === path), git = (...a) => run('git', ['-C', path, ...a], { env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' }, limitMs: 300_000 })
   if (!tree || tree === guards.trees[0]) return { why: 'git does not know it as a worktree' }
   const no = refuse(path, but(guards, path))
   if (no) return { why: no }
   if (tree.locked) return { why: 'it is locked' }
-  if ([...open].some((f) => f === path || f.startsWith(`${path}/`))) return { why: 'a program has a file in it open, or stands in it' }
+  if (open.under(path)) return { why: 'a program has a file in it open, or stands in it' }
   const [state, past, lock] = await Promise.all([git('status', '--porcelain', '--ignored=matching', '--untracked-files=all'), git('log', '-g', '--format=%H', 'HEAD'), git('show', 'HEAD:package-lock.json')])
   if (state.code || past.code) return { why: 'git cannot say what is in it' }
   if ([tree.head, ...past.out.split('\n').filter(Boolean)].some((id) => !github.has(id))) return { why: 'a commit of it is not on GitHub' }
-  const work = state.out.split('\n').filter((l) => l && !l.startsWith(' D ') && l !== '!! node_modules/')
+  const lines = state.out.split('\n').filter(Boolean), work = lines.filter((l) => !l.startsWith(' D ') && l !== '!! node_modules/')
   if (work.length) return { why: `it holds work: ${work.length} changed or new files, ${work.slice(0, 3).map((l) => l.slice(3)).join(', ')}` }
+  return { commit: tree.head, missing: lines.filter((l) => l.startsWith(' D ')).length, lock: lock.code ? {} : JSON.parse(lock.out) }
+}
 
-  const at = join(path, 'node_modules'), theirs = join(main, 'node_modules'), installed = new Set([...INSTALLED, ...Object.keys(lock.code ? {} : JSON.parse(lock.out).packages).map((k) => k.replace(/^node_modules\//, ''))])
+/**
+ * Looks at such a worktree as a whole: { why }, or { commit, parts }. `parts` says of each name in its node_modules why it
+ * may go. Every file of a name that neither the lock file nor the caches know must be read, and the main checkout must
+ * have it. For a package it is only counted how many files differ from there: somebody may have changed them by hand.
+ */
+async function worktree(path, main, guards, github, open) {
+  const is = await stands(path, main, guards, github, open)
+  if (is.why) return is
+  const at = join(path, 'node_modules'), theirs = join(main, 'node_modules'), installed = new Set([...INSTALLED, ...Object.keys(is.lock.packages ?? {}).map((k) => k.replace(/^node_modules\//, ''))])
   const names = !existsSync(at) ? [] : readdirSync(at).flatMap((n) => (n.startsWith('@') ? readdirSync(join(at, n)).map((m) => `${n}/${m}`) : [n])), parts = []
+  const looks = names.filter((n) => !CACHES.includes(n)), [mine, other] = await Promise.all([at, theirs].map((where) => (looks.length ? contents({ whole: looks.map((n) => join(where, n)) }) : new Map())))
+  const link = (p) => { try { return readlinkSync(p) } catch { return null } }
   for (const name of names) {
     const { files, others } = walk(join(at, name)), part = { name, files: files.length, size: total(files), why: installed.has(name) ? 'the lock file installs it' : CACHES.includes(name) ? 'a cache' : 'the main checkout has the same' }
     parts.push(part)
-    if (part.why !== 'the main checkout has the same') continue
-    const other = files.length ? await contents({ whole: [join(theirs, name)] }) : new Map(), mine = files.length ? await contents({ whole: [join(at, name)] }) : new Map(), has = shelf(other)
-    const link = (p) => { try { return readlinkSync(p) } catch { return null } }
-    const alone = [...[...mine].filter(([, f]) => f.size !== 0 && !has.has(f.sha256)).map(([p]) => p), ...others.filter((p) => link(p) === null || link(p) !== link(join(theirs, relative(at, p))))]
+    if (part.why === 'a cache') continue
+    const has = shelf([...other].filter(([p]) => p === join(theirs, name) || p.startsWith(`${join(theirs, name)}/`))), read = files.map((f) => [f.path, mine.get(f.path)])
+    const alone = read.filter(([, f]) => !f?.sha256 || (f.size && !has.has(f.sha256))).map(([p]) => p)
+    if (part.why === 'the lock file installs it') { part.differ = alone.length; continue }
+    alone.push(...others.filter((p) => link(p) === null || link(p) !== link(join(theirs, relative(at, p)))))
     if (alone.length) return { why: `its node_modules holds ${name}, ${alone.length} files of it nowhere else: ${alone.slice(0, 3).map((p) => relative(at, p)).join(', ')}`, parts }
-    part.copies = [...mine].map(([p, f]) => ({ path: p, size: f.size, sha256: f.sha256, blob: f.blob, here: has.get(f.sha256)?.path }))
+    part.copies = read.map(([p, f]) => ({ path: p, size: f.size, sha256: f.sha256, blob: f.blob, here: has.get(f.sha256)?.path }))
   }
-  return { commit: tree.head, parts: parts.sort((a, b) => b.size - a.size) }
+  return { commit: is.commit, parts: parts.sort((a, b) => b.size - a.size) }
 }
 
 async function makePlan(main, order, file) {
@@ -84,7 +94,7 @@ async function makePlan(main, order, file) {
   plain.forEach((g, i) => {
     for (const path of found[i].others) stays.push({ path, size: 0, why: 'it is a link or no plain file' })
     for (const f of found[i].files) {
-      const now = mine.get(f.path), word = g.word ?? null, name = relative(g.path, f.path) || f.path.split('/').at(-1), has = { nexus, github: github.ids, here }, proof = now?.size === f.size && proofs(now, { ...has, word, name })[0]
+      const now = mine.get(f.path), word = g.word ?? null, name = relative(g.path, f.path) || f.path.split('/').at(-1), has = { nexus, github: github.ids, here }, proof = now?.size === f.size && proofs(now, { ...has, word, name, path: f.path })[0]
       if (proof) {
         go.push({ ...f, sha256: now.sha256, blob: now.blob, group: proof.group, at: proof.at, ...(proof.group === 'word' && { word, name, onlyByWord: proof.members?.filter((m) => m.proof === 'word').map((m) => m.name) ?? [name] }) })
         if (proof.group === 'github' && (proof.members ?? [now]).some((m) => m.size && !github.main.has(m.blob))) branch++
@@ -111,7 +121,7 @@ async function makePlan(main, order, file) {
   for (const w of worktrees) {
     console.log(`WORKTREE  ${w.path} at ${w.commit}`)
     for (const part of w.parts.filter((x) => x.why !== 'the lock file installs it')) console.log(`    ${gb(part.size)} ${String(part.files).padStart(7)} files  node_modules/${part.name}: ${part.why}`)
-    const rest = w.parts.filter((x) => x.why === 'the lock file installs it'); console.log(`    ${gb(total(rest))} ${String(rest.reduce((n, x) => n + x.files, 0)).padStart(7)} files  ${rest.length} packages of the lock file`)
+    const rest = w.parts.filter((x) => x.why === 'the lock file installs it'); console.log(`    ${gb(total(rest))} ${String(rest.reduce((n, x) => n + x.files, 0)).padStart(7)} files  ${rest.length} packages of the lock file, ${rest.reduce((n, x) => n + x.differ, 0)} files of them not as in the main checkout`)
   }
   for (const f of stays.sort((a, b) => b.size - a.size).slice(0, 60)) console.log(`STAYS  ${gb(f.size)}  ${f.path}: ${f.why}`)
   if (stays.length > 60) console.log(`STAYS  ${stays.length - 60} more, all in the plan`)
@@ -132,9 +142,14 @@ async function carryOut(main, file, sum, groups) {
   const plan = JSON.parse(text), free = () => { const s = statfsSync(main); return s.bavail * s.bsize }, before = free(), guards = () => guardsOf(main, plan.keep), { root } = await guards(), github = (await onGitHub(main)).ids
   const { gone, stays } = await letGo(plan.go.filter((f) => groups.includes(f.group)), { guards, groups, github, say: console.log })
   for (const w of plan.worktrees.filter((w) => groups.includes(w.group))) {
-    const look = await worktree(w.path, main, await guards(), github, openNow(root)), why = look.why ?? (look.commit === w.commit ? null : 'it is at another commit than the plan says')
+    let look, last
+    try {
+      look = last = await worktree(w.path, main, await guards(), github, openNow(root))
+      if (!look.why) last = await stands(w.path, main, await guards(), github, openNow(root)) // once more: reading it took a while
+    } catch (e) { last = { why: `it could not be looked at: ${e.message}` } }
+    const why = last.why ?? (look.commit === w.commit && last.commit === w.commit ? null : 'it is at another commit than the plan says')
     if (!why) writeDown(root, { path: w.path, worktree: look.commit, size: w.size, proof: 'word', said: w.word.said, parts: look.parts })
-    const r = why ? { code: 1, err: why } : await run('git', ['-C', main, 'worktree', 'remove', '--force', w.path], { limitMs: 1_800_000 })
+    const r = why ? { code: 1, err: why } : await run('git', ['-C', main, 'worktree', 'remove', ...(last.missing ? ['--force'] : []), w.path] /* git looks for new files itself, but not when forced */, { limitMs: 1_800_000 })
     if (r.code || existsSync(w.path)) stays.push({ path: w.path, why: r.err || 'git left it there' }); else { gone.push(w); console.log(`worktree gone  ${gb(w.size)}  ${w.path}`) }
   }
   for (const f of gone) { const top = plan.folders.find((p) => f.path.startsWith(`${p}/`)); if (top) dropEmpty(f.path, top) }
