@@ -53,6 +53,8 @@ export async function measureSnapshot({ dir = '.', browser: passedBrowser = null
           // Measure settled presets. The manual transition veil starts asynchronous
           // preparation for other variants, which can continue into the next block.
           game.quality.manualChange = (_level, apply) => apply()
+          // A level is timed settled: with the clouds' fade on, its first 0.6 s would draw two skies (#824).
+          if (params.get('post.cloudHandover')) params.set('post.cloudHandover', 0)
           params.set('bots.keepCount', true)
           params.set('bots.fleet', 1)
           params.set('bots.count', 4)

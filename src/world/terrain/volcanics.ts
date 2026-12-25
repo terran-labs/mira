@@ -35,7 +35,7 @@ import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurfa
 import { setWaterSplitBed } from '../water/sideOfSurface'
 import type { TerrainData } from './generate'
 import { sampleMagmaGeyser, type MagmaGeyserState } from './geysers'
-import { LEAD_SHELF_MESH, createLeadEdgeMaterial, createSeaIceMaterial, currentSeaLeads, seaFrozen, seaLeadEdgeAt, seaLeadOpen, seaLeadRevision, seaLeadShelf, seaLeadWalls, seaLeadsPresent, SEA_ICE_FRICTION } from './seaIce'
+import { LEAD_SHELF_MESH, createLeadEdgeMaterial, createSeaIceMaterial, currentSeaLeads, seaFrozen, seaLeadEdgeAt, seaLeadEdgeHere, seaLeadIceDepth, seaLeadRevision, seaLeadShelf, seaLeadWalls, seaLeadsPresent, SEA_ICE_FRICTION } from './seaIce'
 import { openWaterInSight, WALL_LIP_MAX, WALL_RANGE, wallTileImage, type ShelfTile, type WallTile } from './seaLeads'
 import { bakeIceShore } from './iceShore'
 import { AlpineIceGround, alpineIceLine, liquidFallSheetAtIceLine, splitWaterAtIceLine, tuckStreamIce } from './alpineIce'
@@ -73,13 +73,14 @@ export const WATER_RENDER_ORDER = -2
 
 /**
  * The open leads' water (#892): the sea's own surface on a separate material, masked to the leads
- * (seaIce.ts seaLeadOpen), still (no swell or surf in its graph, so it binds five fewer uniform
+ * (seaIce.ts seaLeadEdgeHere), still (no swell or surf in its graph, so it binds five fewer uniform
  * buffers than the sea). Its own instance, so the ocean's material is never changed.
  */
 export function createLeadWater(): ReturnType<typeof createWaterSurface> {
-  const water = createWaterSurface('sea', false, false, true)
+  const edge = seaLeadEdgeHere()
+  const water = createWaterSurface('sea', false, false, true, (eye, grazing, bed) => seaLeadIceDepth(edge, eye, grazing, bed))
   water.material.name = 'sea-lead-water'
-  water.material.maskNode = seaLeadOpen(positionWorld.xz)
+  water.material.maskNode = edge.lessThan(0)
   water.setWaveSource(() => liquidWaves(LEAD_BODY))
   return water
 }
@@ -586,6 +587,13 @@ export class Volcanics implements System {
   private leadEdgeMaterial: THREE.MeshStandardNodeMaterial | null = null
   private readonly wallImage = { ox: 0, oz: 0 }
   private leadRev = -1
+  /**
+   * Runs a first build of shaders where the player cannot see it: the settings veil in play, at once
+   * under the loading cover (QualityController.preparePostChange, set by the terrain). With none set,
+   * as in a test, the build is direct.
+   */
+  veil?: (label: string, apply: () => void) => void
+  private leadBuildQueued = false
   /** Lake, pools and rivers, with their canonical centres, culling bounds, and whether their uvs are world metres. */
   private readonly meshes: { mesh: THREE.Mesh; x: number; z: number; radius: number; top: number; bottom: number; worldUv: boolean; collider?: RAPIER.Collider }[] = []
   private readonly alpineIceGround = new AlpineIceGround()
@@ -1052,7 +1060,8 @@ export class Volcanics implements System {
       this.group.add(this.apron)
     }
     yield
-    if (!this.leadWaterStands()) yield* this.leadWaterSteps()
+    if (this.veilsLeadWater()) this.syncLeadWater()
+    else if (!this.leadWaterStands()) yield* this.leadWaterSteps()
     yield
 
     const lava = data.lava
@@ -1564,15 +1573,38 @@ export class Volcanics implements System {
    * Build, or remove, the open leads' water and shelf for the current plan (#892). Called when the
    * world is built, under the loading cover, so the lead water's pipeline is prepared with the rest
    * of the world; again only if the leads are planned anew (a change to their shape settings).
+   *
+   * The first leads of a visit make the lead water's shader, the largest on a frozen world, and the
+   * shelf's. A host who freezes the sea, or raises the leads from none, while people are driving
+   * would have them built in view, so that one build goes through `veil` (#1019). Leads planned
+   * again later reuse the built shaders and are swapped at once.
    */
   private syncLeadWater(): void {
-    if (!this.leadWaterStands()) drain(this.leadWaterSteps())
+    if (this.leadWaterStands()) return
+    if (!this.veilsLeadWater()) { drain(this.leadWaterSteps()); return }
+    if (this.leadBuildQueued) return
+    this.leadBuildQueued = true
+    // Under the loading cover the veil runs this at once; in play it runs it covered, then prepares what it made.
+    this.veil!('Opening the sea ice', () => {
+      this.leadBuildQueued = false
+      if (this.group.parent) drain(this.leadWaterSteps())
+    })
+  }
+
+  private leadWaterWanted(): boolean {
+    return seaLeadsPresent() && seaFrozen() && this.clip !== null && this.bed !== null
   }
 
   private leadWaterStands(): boolean {
-    return seaLeadRevision() === this.leadRev && (this.leadClip !== null) === (seaLeadsPresent() && seaFrozen() && this.clip !== null && this.bed !== null)
+    return seaLeadRevision() === this.leadRev && (this.leadClip !== null) === this.leadWaterWanted()
   }
 
+  /** The next leads would make the shaders, in a world people are already in. */
+  private veilsLeadWater(): boolean {
+    return this.veil !== undefined && this.leadWaterWanted() && !(this.leadWater && this.leadEdgeMaterial)
+  }
+
+  /** The leads' water, shelf and walls for the plan as it is now, in place of any built before. */
   private *leadWaterSteps(): Generator<SliceStep, void> {
     this.leadRev = seaLeadRevision()
     if (this.leadClip) { this.group.remove(this.leadClip.group); this.leadClip.dispose(); this.leadClip = null }

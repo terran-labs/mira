@@ -40,6 +40,8 @@ describe('Environment disposal and live texture lifecycle', () => {
         'weather.cloudCoverage': 0.5,
       })
       env.update!(1 / 60, 0)
+      // The sky's shafts come in a frame after they are asked for, once it is known whether the clouds fade (#954).
+      env.update!(1 / 60, 1 / 60)
 
       // Activate the fogLayers air volume as any air-volume material does during shader build.
       const volume = airVolumeOf(env.fogLayers)

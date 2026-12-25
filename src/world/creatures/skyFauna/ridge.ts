@@ -46,16 +46,18 @@ export function* alpineAirSteps(world: FlightWorld, home: FlightHome, data: Terr
     return true
   }
 
-  const air = yield* surveyAirSteps(world, home, function* (candidates, directions, spacing) {
+  const chosen: Top[] = []
+  const seated = new Set<FlightSpec['style']>()
+  function* lookouts(candidates: readonly Top[], directions: readonly (readonly [number, number])[], spacing: number) {
     const free: Top[] = []
     for (const [i, p] of candidates.entries()) {
       if (i % 8 === 0) yield
       if (open(p)) free.push(p)
     }
     free.sort((a, b) => Number(b.over >= 3) - Number(a.over >= 3))
-    const chosen: Top[] = []
     // Offer one each before a second. A meadow is a last resort for the ravens only.
     for (const style of ['eagle', 'raven', 'eagle', 'raven'] as const) {
+      if (seated.has(style)) continue
       const group = specs.filter(s => s.style === style && s.follows?.seat)
       for (const p of free) {
         const { x, y, z } = p, ridge = p.over >= 3
@@ -82,8 +84,20 @@ export function* alpineAirSteps(world: FlightWorld, home: FlightHome, data: Terr
         if (best) { chosen.push({ ...p, watch: best }); break }
       }
     }
-    return chosen
-  })
+    // The survey fills the remaining places with unreserved tops.
+    return chosen.slice()
+  }
+
+  const air = yield* surveyAirSteps(world, home, lookouts)
+  // On public Alpine the first clear view of the pair is on the next
+  // ridge, 489 m from the lake. Keep the local thermals and any group
+  // already seated. Only a homeless group gets a second search.
+  for (const p of chosen) if (p.watch) seated.add(p.watch.style)
+  if (!seated.has('eagle') || !seated.has('raven')) {
+    const local = chosen.length
+    const wider = yield* surveyAirSteps(world, { ...home, range: home.range + 110 }, lookouts)
+    if (chosen.length > local) air.perches = wider.perches
+  }
   return { ...air, reserved: {
     eagle: air.perches.filter(p => p.watch?.style === 'eagle'),
     raven: air.perches.filter(p => p.watch?.style === 'raven'),
