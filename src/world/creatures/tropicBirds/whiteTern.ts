@@ -24,7 +24,14 @@ const plum: Plumage = {
     // thin vanes behind it, even on the underside of the opaque wing.
     const vane = smooth(chord,.21,.72)
     const under = mix(shade,white,vane)
-    const lit = mix(pearl,white,.53 + .47*top)
+    // Pale feather edges cast a much softer line on white than on a
+    // brown wing. Keep the line of each shaft down the length of the hand.
+    const lap = .5 + .5*Math.cos(2*Math.PI*(15.5*u + (.3-u*.47)*(1-chord)))
+    const edge = smooth(chord,.32,.56)*(1-smooth(u,.69,.82))
+    const long = smooth(u,.29,.55)*(1-smooth(u,.92,1))
+    const stripe = Math.cos(6*Math.PI*chord)
+    const lit = mix(pearl,white,.56 + .32*top).multiplyScalar(
+      (.91 + edge*(.48*lap*lap-.08))*(1 - .12*long*stripe))
     const thin = smooth(u,.16,.84)*smooth(chord,.34,.82)*(1-smooth(top,-.44,.12))
     return mix(under,lit,smooth(top,-.85,.42)).multiplyScalar(1 + vane*(.24 + .21*u))
       .lerp(color(0xffe8bd).multiplyScalar(2.55),thin)
@@ -48,11 +55,13 @@ function mantle(ctx: Coat, body: Group, spine: Hold) {
   }
   part(ctx,body,'Breast and wings',skin,(s,tier) => {
     s.loft([
-      [-.292,.017,0,.009,.017],[-.244,.014,0,.035,.042],[-.164,.011,0,.06,.068],
+      [-.292,.017,0,.009,.017],[-.244,.014,0,.035,.042],[-.206,.013,0,.048,.056],
+      [-.164,.011,0,.06,.068],[-.123,.008,0,.071,.075],
       [-.087,.004,0,.078,.081],[-.043,-.002,0,.087,.088],[.005,-.005,0,.094,.094],
-      [.071,-.004,0,.097,.095],[.125,.003,0,.089,.086],[.159,.014,0,.079,.075],
+      [.071,-.004,0,.097,.095],[.103,-.001,0,.094,.092],[.125,.003,0,.089,.086],
+      [.143,.008,0,.084,.081],[.159,.014,0,.079,.075],
       [.19,.023,0,.071,.068],[.222,.032,0,.059,.057],[.25,.034,0,.037,.036],
-    ],plum.breast,{ rings: 24, steps: 2, fixedUp: [0,1,0], sockets: wings.map(w => w.socket) })
+    ],plum.breast,{ rings: 22, steps: 1, fixedUp: [0,1,0], sockets: wings.map(w => w.socket) })
     for (const w of wings) w.draw(s,tier)
   },false,1)
 
@@ -82,11 +91,13 @@ function mantle(ctx: Coat, body: Group, spine: Hold) {
       const [,inner,hand] = w.hold.bones
       const turn = sides[i]*closed
       inner.parent!.rotation.y += .22*turn
-      inner.position.y = .017*closed
+      inner.position.y = .021*closed
+      inner.scale.y *= 1 - .58*closed
+      inner.rotation.z += .22*closed
       hand.parent!.rotation.y -= .28*turn
-      hand.parent!.rotation.x += .58*turn
+      hand.parent!.rotation.x += .48*turn
       hand.scale.z *= 1 + .44*closed
-      hand.scale.x += .36*closed
+      hand.scale.x += .31*closed
     }
   }
 }
@@ -101,29 +112,29 @@ function face(ctx: Coat, head: Group, frame: Group) {
     s.loft([[-.095,0,0,.015,.018],[-.071,.004,0,.049,.051],[-.034,.005,0,.069,.069],
       [.004,.006,0,.074,.072],[.035,.004,0,.07,.068],[.059,0,0,.058,.056],
       [.078,-.006,0,.036,.035],[.088,-.01,0,.016,.021]],
-    plum.face,{ rings: 28, steps: 3, fixedUp: [0,1,0] })
+    plum.face,{ rings: 36, steps: 2, fixedUp: [0,1,0] })
   },false,1)
   const blue = color(plum.cere), ink = color(0x131723)
   part(ctx,head,'Bill and eyes',bone,s => {
     s.loft([[base,-.01,0,.021,.031],[.09,-.009,0,.018,.024],
       [.119,-.009,0,.013,.016],[.169,-.005,0,.006,.008],[tip,-.002,0,.001,.001]],
     (_,top,side,t) => mix(blue,ink,smooth(t,.08,.76)).multiplyScalar(.93+.29*top),
-    { rings: 10, steps: 1 })
+    { rings: 20, steps: 1 })
     for (const side of sides) {
       // Turn a round eye slightly forward. One narrow ring of dark
       // feathers surrounds the iris, with no raised brow above it.
       const ring = (d: number, r: number) => [.032+.41*d,.012+.09*d,side*(.066+.908*d),r]
-      s.loft([ring(-.012,.017),ring(-.003,.022),ring(.002,.022),ring(.003,.0195),
-        ring(.008,.0165),ring(.012,.011),ring(.014,.002)],
+      s.loft([ring(-.008,.017),ring(-.002,.022),ring(.001,.022),ring(.002,.0195),
+        ring(.005,.0165),ring(.007,.011),ring(.008,.002)],
       (_,h,f,t) => color(t < .47 ? 0x39353e : t < .6 ? plum.iris : 0x080e15),
       { rings: 18, steps: 1, axis: [-side*.908,0,.41] })
-      s.oval([.042,.019,side*.0755],[.0029,.0029,.0025],0xfff9ef,0,6)
+      s.oval([.04,.019,side*.0705],[.0026,.0026,.002],0xfff9ef,0,6)
       s.oval([.099,-.004,side*.021],[.006,.0016,.0016],ink,-.08,4)
     }
   },true,1)
   part(ctx,jaw,'Lower bill',fixed(frame,jaw),s => {
     s.loft([[0,0,0,.012,.025],[.041,-.003,0,.007,.017],
-      [.086,.003,0,.004,.01],[plum.bill-.004,.013,0,.001,.001]],ink,{ rings: 8, steps: 1 })
+      [.086,.003,0,.004,.01],[plum.bill-.004,.013,0,.001,.001]],ink,{ rings: 14, steps: 1 })
   },true,1)
   part(ctx,lids,'Blink',fixed(frame,lids),s => {
     for (const side of sides) {
@@ -240,7 +251,7 @@ export function whiteTern(ctx: Coat, root: Group): BirdModel & { pose(p: TernPos
       carryHead(neck,head,origin,look,2.12)
       jaw.rotation.z = -.33*p.beak - .065*preen*(1+ripple)
       const blink = 1-smooth(Math.abs(Math.sin(t*.78+offset+.11*ripple)),.007,.065)
-      lids.scale.set(1,.08+.92*blink,.83+.17*blink)
+      lids.scale.set(.35+.65*blink,.08+.92*blink,.61+.39*blink)
     },
   }
 }
