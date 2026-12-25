@@ -1,0 +1,228 @@
+import { Euler, Quaternion, Vector3, type Group } from 'three/webgpu'
+import { carryHead, Chain } from '../chain'
+import { solveLimb } from '../rig'
+import { part, type Plumage } from '../skyFauna/birds/plumage'
+import type { BirdModel, BirdPose } from '../skyFauna/birds/types'
+import { wing } from '../skyFauna/birds/wings'
+import { color, joint, mix, sides, smooth, type Coat, type Paint } from '../worldFauna/sculpt'
+import { fixed, strand, type Hold } from '../worldFauna/skin'
+
+const white = color(0xfffdf6), pearl = color(0xd2e0f0), shade = color(0x96afc9)
+const down: Paint = (_, top) => mix(pearl,white,smooth(top,-1,.63))
+const V = (x: number, y: number, z = 0) => new Vector3(x,y,z)
+const across = V(0,0,1), ahead = V(1,0)
+const branch = .198
+const plum: Plumage = {
+  name: 'White tern', length: .304, span: .768,
+  bill: .136, tip: .202, hook: 0, iris: 0x262130, cere: 0x425b87, leg: 0x4e6081,
+  neck: 0, throat: 0, wristLead: 1.87, wristLag: .36, sweep: .87,
+  breast: down, nape: down, face: down, tail: down, fan: .249, wedge: -.077,
+  outline: [[.122,-.166],[.248,-.07],[.238,-.008],[-.135,-.147]],
+  split: 1, tips: [],
+  wing(u, chord, top) {
+    // A dense, blue-grey leading edge in shade. Leave light in the
+    // thin vanes behind it, even on the underside of the opaque wing.
+    const vane = smooth(chord,.21,.72)
+    const under = mix(shade,white,vane)
+    const lit = mix(pearl,white,.53 + .47*top)
+    return mix(under,lit,smooth(top,-.85,.42)).multiplyScalar(1 + vane*(.24 + .21*u))
+  },
+  vane: (_, top) => mix(pearl,white,.7 + .3*top),
+}
+
+/** On a perch, sweep the bill through the coverts of the right wing. */
+export interface TernPose extends BirdPose {
+  preen?: number
+}
+
+function mantle(ctx: Coat, body: Group, spine: Hold) {
+  const wings = sides.map(side => wing(body,side,plum))
+  const skin: Hold = {
+    root: spine.root, bones: [...spine.bones, ...wings.flatMap(w => w.hold.bones)],
+    weigh(p, amount, shares) {
+      if (Math.abs(p.z) > .104) wings[p.z < 0 ? 0 : 1].hold.weigh(p,amount,shares)
+      else spine.weigh(p,amount,shares)
+    },
+  }
+  part(ctx,body,'Breast and wings',skin,(s,tier) => {
+    s.loft([
+      [-.257,.014,0,.012,.024],[-.22,.009,0,.041,.053],[-.154,.007,0,.069,.073],
+      [-.087,.001,0,.087,.086],[-.043,-.006,0,.097,.092],[.005,-.007,0,.103,.097],
+      [.071,-.002,0,.108,.098],[.125,.003,0,.099,.091],[.159,.015,0,.078,.074],
+      [.19,.024,0,.066,.064],[.222,.032,0,.056,.057],[.25,.034,0,.037,.036],
+    ],plum.breast,{ rings: 20, steps: 1, fixedUp: [0,1,0], sockets: wings.map(w => w.socket) })
+    for (const w of wings) w.draw(s,tier)
+  },false,1)
+
+  // A narrow white shoulder overlaps the innermost secondaries. The
+  // whole patch follows the upper arm as it swings behind the back.
+  for (const [i,side] of sides.entries()) {
+    const arm = wings[i].hold
+    part(ctx,body,'Shoulder feathers',fixed(arm.root,arm.bones[0]),s => {
+      s.loft([[-.171,.034,0,.004,.061],[-.134,.041,0,.012,.101],
+        [-.065,.046,0,.023,.126],[.017,.044,0,.027,.125],
+        [.096,.038,0,.019,.11],[.121,.033,0,.007,.074]],
+      (p,top,f) => {
+        p.z += side*.142
+        p.x += .022*(1+side*f)
+        p.y -= .009*side*f
+        const row = Math.cos(62*p.x + .7*Math.cos(91*p.z))
+        return plum.wing(Math.abs(p.z),(.15-p.x)/.31,top).multiplyScalar(.98 + .06*row)
+      },{ rings: 10, steps: 1, fixedUp: [0,1,0] })
+    },false,1)
+  }
+  return wings
+}
+
+function face(ctx: Coat, head: Group, frame: Group) {
+  const tip = plum.tip!, base = tip - plum.bill
+  const jaw = joint(head,'Mandible',base,-.017)
+  const beakTip = joint(head,'Bill tip',tip,-.002)
+  const lids = joint(head,'Lids',.028,.026)
+  const bone = fixed(frame,head)
+  part(ctx,head,'Crown and cheeks',bone,s => {
+    s.loft([[-.09,0,0,.02,.021],[-.071,.005,0,.053,.051],[-.034,.006,0,.073,.071],
+      [.004,.006,0,.077,.074],[.035,.004,0,.071,.069],[.059,0,0,.058,.056],
+      [.078,-.006,0,.036,.035],[.088,-.01,0,.016,.021]],
+    plum.face,{ rings: 18, steps: 2, fixedUp: [0,1,0] })
+  },false,1)
+  const blue = color(plum.cere), ink = color(0x131723)
+  part(ctx,head,'Bill and eyes',bone,s => {
+    s.loft([[base,-.01,0,.021,.031],[.09,-.009,0,.018,.024],
+      [.119,-.009,0,.013,.016],[.169,-.005,0,.006,.008],[tip,-.002,0,.001,.001]],
+    (_,top,side,t) => mix(blue,ink,smooth(t,.08,.76)).multiplyScalar(.93+.29*top),
+    { rings: 10, steps: 1 })
+    for (const side of sides) {
+      // The eye itself is small. A soft patch runs forward toward the bill.
+      s.loft([[.001,.012,side*.067,.007,.004],[.019,.011,side*.069,.018,.006],
+        [.035,.011,side*.065,.018,.007],[.051,.008,side*.059,.012,.006],
+        [.065,.002,side*.048,.004,.004]],0x292638,{ rings: 8, steps: 1 })
+      s.oval([.028,.011,side*.071],[.0145,.014,.008],plum.iris,0,8)
+      s.oval([.03,.012,side*.075],[.011,.011,.006],0x090e18,0,7)
+      s.oval([.034,.017,side*.08],[.0025,.0025,.0016],0xfff9ef,0,5)
+      s.oval([.099,-.004,side*.021],[.006,.0016,.0016],ink,-.08,4)
+    }
+  },true,1)
+  part(ctx,jaw,'Lower bill',fixed(frame,jaw),s => {
+    s.loft([[0,0,0,.012,.025],[.041,-.003,0,.007,.017],
+      [.086,.003,0,.004,.01],[plum.bill-.004,.013,0,.001,.001]],ink,{ rings: 8, steps: 1 })
+  },true,1)
+  part(ctx,lids,'Blink',fixed(frame,lids),s => {
+    for (const side of sides) {
+      s.loft([[0,0,side*.068,.011,.005],[0,-.011,side*.078,.02,.006],
+        [0,-.021,side*.079,.02,.006],[0,-.032,side*.069,.013,.006]],
+      pearl,{ rings: 8, steps: 1, fixedUp: [1,0,0] })
+    }
+  },false,1)
+  return { beakTip, jaw, lids }
+}
+
+function fork(ctx: Coat, body: Group) {
+  const fan = joint(body,'Tail fan',-.174,.014)
+  const hold = strand(body.parent!,body,[{ bone: fan, at: V(-.205,.014), way: V(-1,0), soft: .05 }])
+  // Twelve vanes. The middle pair end first, the outer pair form
+  // two fine points even when the fan closes under the folded hands.
+  part(ctx,fan,'Forked tail',hold,s => {
+    for (let i = 0; i < 12; i++) {
+      const f = (i-5.5)/5.5, z = f*plum.fan
+      const end = -.317 + plum.wedge*f**4
+      const y = .008 - .012*f*f
+      s.loft([[end,y,z,.001,.005],[end+.025,y,.96*z,.005,.026],
+        [end*.74,y+.006,z*.78,.009,.035],[end*.36,y+.004,z*.47,.013,.026],
+        [.012,0,z*.18,.014,.016]],(v,h,edge,t) =>
+        plum.tail(v,h,edge,t).multiplyScalar(1.12-.22*edge*edge),{ rings: 6, steps: 1 })
+    }
+  },false,1)
+  return (p: BirdPose, brake: number) => {
+    fan.scale.z = .25 + .75*Math.max(brake,p.tail)
+    fan.rotation.set(p.tailTwist,0,p.tailPitch + .23*brake - .17*(1-p.level) + .034*p.flap,'ZXY')
+  }
+}
+
+function leg(ctx: Coat, body: Group, side: number) {
+  const frame = body.parent!, z = .047*side
+  const upper = joint(body,'Shin',-.031,-.062,z)
+  const lower = joint(upper,'Ankle')
+  const foot = joint(lower,'Foot')
+  const bones = { upper, lower, foot }, lengths = { upper: .079, lower: .071, fore: true }
+  const goal = { at: V(0,-branch+.006,z), turn: new Quaternion(), pole: V(-1,0) }
+  solveLimb(bones,frame,lengths,goal)
+  part(ctx,upper,'Flank',fixed(frame,upper),s => {
+    s.loft([[0,0,0,.034,.029],[0,-.036,0,.031,.024],[0,-.066,0,.018,.014],
+      [0,-.08,0,.01,.008]],pearl,{ rings: 8, steps: 1 })
+  },false,1)
+  part(ctx,lower,'Shank',fixed(frame,lower),s => {
+    s.tube([[0,0,0,.008],[0,-.018,0,.007],[0,-.058,0,.0055],[0,-lengths.lower,0,.007]],
+      (_,h,f,t) => mix(color(0x292638),color(plum.leg),t),7,1)
+  },false,1)
+  const toes = joint(foot,'Toes',.017,0)
+  part(ctx,foot,'Web and heel',fixed(frame,foot),s => {
+    s.tube([[.018,0,0,.006],[0,0,0,.006],[-.021,-.008,0,.004],
+      [-.027,-.021,0,.003],[-.023,-.03,0,.001]],plum.leg,5,1)
+    s.loft([[0,-.002,0,.003,.006],[.018,-.002,0,.002,.014],[.025,-.003,0,.001,.016]],
+      0xdecda0,{ rings: 6, steps: 1 })
+  },false,1)
+  part(ctx,toes,'Three front toes',fixed(frame,toes),s => {
+    for (const i of [-1,0,1]) {
+      const x = .047 - .011*Math.abs(i), w = i*.024
+      s.tube([[-.012,0,w*.2,.004],[0,0,w*.55,.004],[x*.62,-.006,w,.0034],
+        [x*.88,-.014,w,.0026],[x*.96,-.023,w,.0007]],plum.leg,5,1)
+    }
+  },false,1)
+  return (p: BirdPose) => {
+    const down = smooth(p.legs,.08,.75), tucked = 1-down
+    const reach = down*(1-p.grip)
+    goal.at.set(-.14*tucked + .061*reach, .006-branch + .153*tucked + .016*reach, z*(1-.36*tucked))
+    goal.turn.setFromAxisAngle(across,-3.05*tucked - .08*reach)
+    goal.pole.set(-down,tucked,0)
+    solveLimb(bones,frame,lengths,goal)
+    toes.rotation.z = -.97*p.grip
+    toes.scale.z = 1 - .36*p.grip
+  }
+}
+
+export function whiteTern(ctx: Coat, root: Group): BirdModel & { pose(p: TernPose, t: number): void } {
+  const frame = joint(root,plum.name)
+  frame.scale.setScalar(plum.length)
+  const body = joint(frame,'Mantle')
+  const chest = joint(body,'Breast',.07,0)
+  const nape = joint(chest,'Nape',.078,.017)
+  const head = joint(nape,'Head',.08,.02)
+  const neck = new Chain([chest,nape],head,[.56,1.14],[.32,.68])
+  const spine = strand(frame,body,[
+    { bone: chest, at: V(.093,0), way: ahead, soft: .056 },
+    { bone: nape, at: V(.17,.019), way: ahead, soft: .042 },
+  ])
+  const wings = mantle(ctx,body,spine)
+  const steer = fork(ctx,body)
+  const legs = sides.map(side => leg(ctx,body,side))
+  const { beakTip, jaw, lids } = face(ctx,head,frame)
+  const offset = ctx.random()*2*Math.PI
+  const angles = new Euler(), look = new Quaternion(), inverse = new Quaternion(), origin = V(0,0)
+  return {
+    beakTip, length: plum.length, span: plum.span, perch: V(0,-branch*plum.length),
+    pose(p: TernPose, t: number) {
+      const rest = 1-p.level, preen = rest*(p.preen ?? 0)
+      const ripple = Math.sin(2.69*t+offset)
+      const breath = rest*.015*Math.sin(2.16*t+offset)
+      const brake = smooth(p.legs,.06,.58)*(1-smooth(p.grip,.03,.96))
+      const rise = -.017*(p.strokeSpeed ?? 0)*p.level*p.spread
+      body.position.y = rise
+      body.rotation.z = .5*rest + .42*brake + breath
+      for (const w of wings) w.move(p,ripple,brake)
+      steer(p,brake)
+      for (const step of legs) step(p)
+      // The neck follows the look. For a preen the base turns first,
+      // leaving the bill free to comb back along one folded wing.
+      const yaw = p.headYaw*(1-preen)
+      neck.spread(-.39*yaw - 1.22*preen,.19*rest + .32*preen - breath - rise/.115)
+      const pitch = -p.headPitch + (.17 + .12*ripple)*preen
+      look.setFromEuler(angles.set(-root.rotation.x + .17*Math.sin(yaw),-yaw - 2.94*preen,pitch,'YZX'))
+      look.premultiply(inverse.copy(body.quaternion).invert())
+      carryHead(neck,head,origin,look,2.12)
+      jaw.rotation.z = -.33*p.beak - .065*preen*(1+ripple)
+      const blink = 1-smooth(Math.abs(Math.sin(t*.78+offset+.11*ripple)),.007,.065)
+      lids.scale.set(1,.08+.92*blink,.83+.17*blink)
+    },
+  }
+}
