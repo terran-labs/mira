@@ -4,6 +4,11 @@
 // costing scheduling and audio work. Nothing here pins a melody.
 import { afterEach, describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
+import { voiceProfile } from '../../src/audio/Engine'
+import { engineIdle } from '../../src/audio/params'
+import { ChimeVoice, harmony, vehicleName } from '../../src/audio/song/ChimeVoice'
+import { pitchOf, wordFor } from '../../src/world/chime/figure'
+import { chimeCue } from '../../src/world/creatures/obsidianFauna/chimeEncounter'
 import { PART_ANSWER, PART_CALL, PART_PULSE, PART_REFRAIN, callerOf, degreeHz, hashU, singerPose, sings, songNotes, sungNote, tribeOf, type SongNote } from '../../src/audio/song/compose'
 import { songMaxVoices, songRange, songVolume } from '../../src/audio/song/params'
 import { YETI, type SongPeople } from '../../src/audio/song/people'
@@ -46,6 +51,11 @@ function fakeContext(sampleRate = 48000) {
   const context = {
     sampleRate, currentTime: 0,
     createGain: () => node('gain', ['gain']),
+    createStereoPanner: () => node('stereo', ['pan']),
+    createBuffer: (_channels: number, length: number, rate: number) => {
+      const data = new Float32Array(length)
+      return { length, numberOfChannels: 1, sampleRate: rate, getChannelData: () => data }
+    },
     createOscillator: () => node('osc', ['frequency', 'detune']),
     createBiquadFilter: () => node('biquad', ['frequency', 'Q', 'gain']),
     createPanner: () => node('panner', ['positionX', 'positionY', 'positionZ']),
@@ -261,6 +271,85 @@ describe('songs by rule: what is sung', () => {
     songStage.setCircles(other)
     hear(undefined)
     expect(songStage.circles).toBe(other)
+  })
+})
+
+describe('Chime voice', () => {
+  it('recognises a vehicle by kind regardless of the listener’s tuning', () => {
+    const classic = vehicleName('buggy-classic')
+    try {
+      params.set(engineIdle.def.id, engineIdle.def.max!)
+      expect(vehicleName('buggy-classic')).toBe(classic)
+    } finally { params.set(engineIdle.def.id, engineIdle.def.default) }
+    for (const kind of ['buggy', 'tank', 'jet', 'cyber', 'hovercraft'] as const) {
+      const idle = voiceProfile({ kind, speed: 0, throttle: 0, airborne: false }).pitch
+      const octaves = Math.log2(vehicleName(kind) / idle)
+      expect(Number.isInteger(octaves)).toBe(true)
+    }
+    expect(vehicleName('buggy')).not.toBe(vehicleName('tank'))
+    expect(vehicleName('rey')).toBe(vehicleName(undefined))
+    expect(vehicleName('omega')).toBe(vehicleName(undefined))
+  })
+
+  it('answers with an actual plate, preferring a fifth, fourth, third and then sixth', () => {
+    const fifth = pitchOf(7), fourth = pitchOf(5), third = pitchOf(4), sixth = pitchOf(9)
+    expect(harmony(220, [third, fourth, fifth])).toBe(fifth)
+    expect(harmony(220, [sixth, third, fourth])).toBe(fourth)
+    expect(harmony(220, [sixth, third, 220])).toBe(third)
+    expect(harmony(220, [220, sixth, 440])).toBe(sixth)
+    for (const seed of SEEDS) {
+      const word = wordFor(seed, 2).map(pitchOf)
+      expect(word).toContain(harmony(vehicleName('tank'), word))
+    }
+  })
+
+  it('keeps the glass pitches during a visit, saving the vehicle name for a rest', () => {
+    const fake = fakeContext(), voice = new ChimeVoice(fake.context, fake.output, 982014, 2)
+    const made = fake.made
+    for (const beat of [0, 1, 2, 3, 4]) {
+      const at = 30 + beat * 4
+      const cue = chimeCue(at - 1.42, at, Math.min(3, beat), 7)
+      const tick = () => voice.update(cue.breathAt, cue, 'buggy', 12, 0, true, 1)
+      ;(fake.context as { currentTime: number }).currentTime = beat * 4
+      fake.writes.length = 0
+      expect(tick()).toBe(true)
+      expect(tick()).toBe(false)
+      const pitches = fake.writes.filter(w => w.param === 'osc.frequency').map(w => w.value)
+      const name = vehicleName('buggy')
+      const wanted = beat === 4 ? [name, harmony(name, voice.word)] : beat === 3 ? voice.word : [voice.word[beat]]
+      for (const hz of wanted) expect(pitches).toContain(hz)
+      if (beat < 4) expect(pitches).not.toContain(name)
+    }
+    expect(fake.made).toBe(made)
+    voice.dispose()
+    expect(fake.connections.size).toBe(0)
+  })
+
+  it('waits for a whole intake on entry and unmute, then unplugs between phrases', () => {
+    const fake = fakeContext(8000), voice = new ChimeVoice(fake.context, fake.output, 4, 0)
+    const tick = (t: number, enabled = true) => {
+      ;(fake.context as { currentTime: number }).currentTime = t
+      const beat = Math.floor(t / 4)
+      const cue = beat < 4 ? chimeCue(beat * 4, t, beat) : undefined
+      return voice.update(t, cue, undefined, 12, 0, enabled, 1)
+    }
+    expect(tick(2)).toBe(false)
+    expect(voice.plugged).toBe(false)
+    expect(tick(4)).toBe(true)
+    expect(tick(6, false)).toBe(false)
+    expect(voice.nearby).toBe(false)
+    expect(tick(6.1)).toBe(false)
+    expect(tick(8)).toBe(true)
+    expect(tick(12)).toBe(true)
+    expect(tick(16)).toBe(false)
+    expect(voice.nearby).toBe(true)
+    expect(voice.plugged).toBe(false)
+    for (const w of fake.writes) {
+      expect(Number.isFinite(w.value)).toBe(true)
+      if (w.param.endsWith('.frequency')) expect(w.value).toBeLessThanOrEqual(fake.context.sampleRate / 2)
+    }
+    voice.dispose()
+    expect(tick(20)).toBe(false)
   })
 })
 
