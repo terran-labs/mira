@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu'
 import type { HeightSampler } from './sampler'
-import { marsStrataStep } from './marsRegolith'
+import { MARS_BEDS, marsStrataStep } from './marsRegolith'
 import { hash2, smoothstep } from './noise'
 import { matchMarsRimNormals } from './marsRunout'
 import type { OutcropArchetype, TerrainOutcropping } from './TerrainOutcroppings'
@@ -310,7 +310,7 @@ export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: 
       ring(1, 0, 0, 0.5)
       for (let k = 1; k <= last; k++) {
         const h = bedHeights[k], low = bedHeights[k - 1]
-        const recess = 0.017 + 0.018 * marsStrataStep((site.y + low * height) * 0.48)
+        const recess = 0.017 + 0.018 * marsStrataStep((site.y + low * height) * MARS_BEDS.perMetre)
         if (lod === 0 && k > 1) {
           ring(k, low + bevel, recess, 0.45)
           ring(k, low + 2 * bevel, 0.007, 0.63)

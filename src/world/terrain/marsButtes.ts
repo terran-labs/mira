@@ -10,7 +10,7 @@ import { outdoorMinimum } from './alpineCliffs/surface'
 import { nearCavern } from './caves/cavernLayout'
 import type { TerrainData } from './generate'
 import { MARS_SITE_LIMIT, MARS_SKIRT, marsBeds } from './marsBeds'
-import { LOOK_MARS, MARS_COLORS, MARS_RIPPLE_SLOPE_HI, MARS_RIPPLE_SLOPE_LO, MARS_WIND } from './marsRegolith'
+import { LOOK_MARS, MARS_BEDS, MARS_COLORS, MARS_RIPPLE_SLOPE_HI, MARS_RIPPLE_SLOPE_LO, MARS_WIND } from './marsRegolith'
 import { marsBasalt, marsTalusSignal, marsWallColour } from './marsStrata'
 import { paletteFor } from './palettes'
 import { hash2, subSeed } from './noise'
@@ -208,8 +208,8 @@ function createMaterial(mobile: boolean) {
     // The terrain's quartic relief has a slope discontinuity at each
     // parting. A smooth periodic trough keeps quad derivatives continuous
     // on the near-vertical walls. The ledge itself is already geometry.
-    const coord = p.y.mul(0.48).add(big.mul(3.6)).add(mid.mul(1.15))
-    const phase = coord.add(sin(coord.mul(1.7).add(0.5)).mul(0.28))
+    const coord = p.y.mul(MARS_BEDS.perMetre).add(big.mul(MARS_BEDS.big)).add(mid.mul(MARS_BEDS.mid))
+    const phase = coord.add(sin(coord.mul(MARS_BEDS.uneven.k).add(MARS_BEDS.uneven.p)).mul(MARS_BEDS.uneven.a))
     const wave = sin(phase.mul(Math.PI))
     const trough = float(1).sub(wave.mul(wave))
     const line = trough.mul(trough).mul(resolved(0.65)).mul(cliff)
@@ -266,6 +266,5 @@ export function refreshMarsGround(outcrops: TerrainOutcroppings, ground: THREE.M
     mesh.material = material
     mesh.userData.clipmapInset = ground ? 1 : 0
     mesh.receiveShadow = true
-    mesh.castShadow = !ground && !material.userData.leanFog
   }
 }
