@@ -55,7 +55,8 @@ describe('speech by the hearth', () => {
     expect(new Set(accents.values()).size).toBeGreaterThan(1)
   })
 
-  it('lets a late arrival see the same mouth, keeps murmurs closed and never talks over a reply', () => {
+  it('keeps a late arrival in time with the mouths and spaces exchanges when there is no song', () => {
+    const previous = setYetiSpeechWindow(undefined)
     const emit = createYetiSpeechEmitter(), cue = createYetiSpeechCue()
     const heard: YetiPhrase[] = []
     const off = onYetiPhrase({ phrase: p => heard.push({ ...p }), cancel() {} })
@@ -90,7 +91,7 @@ describe('speech by the hearth', () => {
       }
       for (const kind of ['call', 'reply', 'murmur']) expect(heard.some(p => p.kind === kind)).toBe(true)
       expect(new Set(heard.map(p => p.meaning))).toEqual(new Set(YETI_MEANINGS))
-    } finally { off() }
+    } finally { off(); setYetiSpeechWindow(previous) }
   })
 
   it('fits the whole lesson between verses and gives late arrivals the same turn', () => {

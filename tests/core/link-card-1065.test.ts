@@ -17,7 +17,7 @@ describe('a plain ?meet= link', () => {
     for (const query of ['planet=ice&meet=yeti', 'meet=yeti', 'planet=ICE&meet=polar-bear&time=9']) {
       const one = link(query)
       expect(one.card, query).toBe('ice')
-      expect(one.says('ice'), query).toMatch(/^(A Yeti family lives|Polar bears live) here\. .*start beside them\.$/)
+      expect(one.says('ice'), query).toMatch(/^(A Yeti family lives|Polar bears live) here\.$/)
       expect(one.says('alpine'), query).toBeUndefined()
     }
     // No link, nobody we know, a planet they do not live on, and links that name a room or a world of their own.

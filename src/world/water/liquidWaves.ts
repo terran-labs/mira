@@ -37,6 +37,8 @@ export interface LiquidBody {
    * body that freezes must supply its own collider at the ice surface.
    */
   frozen: boolean
+  /** Calm water with no waves at all: an open lead in a frozen sea (#892). */
+  still?: boolean
 }
 
 export interface LiquidWaveComponent {
@@ -289,7 +291,7 @@ export function liquidWaves(body: LiquidBody): LiquidWaveField {
   syncPacked(fields.sea, packedFields.sea, k)
   return fields.sea
 }
-const fieldOf = (body: LiquidBody) => (body.frozen || !seaWaves.enabled ? null : body.liquid === 'lava' ? 'lava' : body.kind === 'sea' ? 'sea' : 'inland')
+const fieldOf = (body: LiquidBody) => (body.frozen || body.still || !seaWaves.enabled ? null : body.liquid === 'lava' ? 'lava' : body.kind === 'sea' ? 'sea' : 'inland')
 
 /**
  * The waves on a body at shared time `t`: the same for every client given the same clock and
@@ -382,7 +384,7 @@ const surfSampleScratch: SurfSample = {
 }
 
 function seaSurfEval(body: LiquidBody, x: number, z: number, depth: number): boolean {
-  if (body.kind !== 'sea' || body.liquid !== 'water' || body.frozen || !seaWaves.enabled) return false
+  if (body.kind !== 'sea' || body.liquid !== 'water' || body.frozen || body.still || !seaWaves.enabled) return false
   if (!surfBreaksActive(false, false) || !(depth > SURF_SHOAL_MIN)) return false
   const { breaks, tileSize: surfTile } = getActiveSurfBreaks()
   evalSurfField(breaks, surfTile, x, z, depth, waterTime(), worldGravity.value, waterSurfHeight.value * waveScale(), surfSampleScratch)

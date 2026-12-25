@@ -25,9 +25,11 @@ import { markStaticCurveTree } from '../../curve'
 import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../../disturbance'
 import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
 import { createYetiCamp } from '../../yetiCamp'
+import { campSolids } from '../../yetiCamp/solids'
 import { dayNow } from '../../sky/dayCycle'
 import { hourWhere } from '../../sky/hourWhere'
 import { createYetiSpeechCue, yetiSpeechAt, type YetiSpeechCue } from '../../yetiCamp/language/timing'
+import { createSingingPose } from '../../yetiCamp/life/singing'
 import { freezeMatrix } from '../../staticMatrix'
 import { skyAccessLight } from '../../terrain/caves/skyAccessNodes'
 import { isGlacialWorld } from '../../terrain/glacialFlora/glacialPlacement'
@@ -37,7 +39,7 @@ import { registerWildlifeSource } from '../../wildlifeRegistry'
 import { followGaze, type Gaze } from '../gaze'
 import type { CreatureMember } from '../plan'
 import { creaturePose, newCreaturePose, type CreatureGround, type CreaturePose } from '../pose'
-import { MEET_BIG, MEET_LATER, planWay, planWhereabouts, type MeetAbout, type Whereabouts } from '../meet'
+import { MEET_BIG, MEET_LATER, memberOf, planWay, planWhereabouts, type MeetAbout, type Whereabouts } from '../meet'
 import { applyCreatureLegs, applyCreaturePose, trunkHeight, type CreatureRig } from '../rig'
 import {
   absorbCreatureShieldLaser, absorbCreatureShieldShot, createCreatureShieldState, createShieldBounce, stepCreatureShield,
@@ -55,6 +57,7 @@ import { bearLookAtRest, polarBear, type BearLook } from './polarBear'
 import { planResidents, Residents, type Resident, type ResidentPlans } from './residents'
 import { yeti, yetiLookAtRest, type Yeti, type YetiLook } from './yeti'
 import { carryPose, ride, transferTime } from './yetiCarry'
+import { CAMP_COOLDOWN, campContact, cushionCampBounce } from './yetiPassage'
 import { coatSlots, yetiCoats } from './yetiCoats'
 import { campHands, foldKnees, restHands } from './yetiHands'
 import { atFire, cueFor, gatheringWeight, newYetiCue, type YetiContext } from './yetiLife'
@@ -94,11 +97,16 @@ interface Body {
 }
 
 export interface GlacialResidentsHandle extends WorldFaunaHandle {
+  campObstacles?: () => readonly import('../../Terrain').TerrainStaticObstacle[] | undefined
   /** The plans and every resident's live pose, for tools, the lab and tests. */
   residents: Residents
   plans: ResidentPlans
   readonly group: THREE.Group
   readonly shownSeconds: number
+  /** The fire can still be in range after the walkers stop updating. */
+  readonly gatheringState: 'hidden' | 'present'
+  /** Metres until the family stops updating on this device. */
+  readonly gatheringMargin: number
   /** The same turn and vowel that the visible family is acting out. */
   readonly speech?: Readonly<YetiSpeechCue>
   /** Write the visible mouth in the same world image as the resident. */
@@ -152,10 +160,11 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
   const mobile = profile === 'mobile'
   const seed = worldSeed.value
   const land = (x: number, z: number) => sampler.heightAt(x, z)
-  const plans = planResidents(data, sampler, residentLinger.value, ctx.clear, undefined, ctx.plants)
+  const plans = planResidents(data, sampler, residentLinger.value, ctx.clear, undefined, ctx.plants, ctx.leads)
   const residents = new Residents(plans, sampler, wrapSize)
   const gathering = plans.gathering
   const exchange = gathering ? createYetiSpeechCue() : undefined
+  const singing = gathering && createSingingPose(gathering)
   const context: YetiContext = { gathering, hour: 0, settled: 0 }
   const group = joint(scene, 'Glacial residents')
   freezeMatrix(group)
@@ -294,7 +303,11 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
   const self: WorldPerson = { id: 0, x: 0, y: 0, z: 0 }, alone = [self]
   const previous = camera.position.clone()
   const offset = homes.map(() => ({ x: 0, z: 0, near: false }))
+  let gatheringMargin = 0
   let shown = Number.NaN, last = 0, selfReady = false, waver = -1, waveSince = -Infinity
+  // Walking eases through clock corrections. The mixer and mouths must take
+  // the correction together, but a paused redraw keeps the last vowel.
+  let voiceTime = Number.NaN
   /** How far down from the woven seat the smallest is, 0 riding to 1 on the snow. */
   let down = 0
 
@@ -339,7 +352,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
 
   function driveYeti(b: Body, t: number, people: readonly WorldPerson[], now: number, huddle: number, dt: number) {
     const one = b.one!, y = b.yeti!, pose = b.pose, look = y.look, age = y.age
-    const seated = !pose.moving && atFire(gathering, one.index, pose.x, pose.z)
+    const seated = !pose.moving && atFire(gathering, one.index, pose.x, pose.z, one.spareSeat)
     const at = Math.max(pose.graze, pose.look, pose.rest, pose.drink)
     const bit = (one.member.seed >>> 3) & 1
     // What it does at a place. The old ones sit whenever the family stops. Grown ones sit to rest
@@ -410,6 +423,8 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
       b.campWeight = weight + THREE.MathUtils.clamp(settled - weight, -step, step)
       context.settled = b.campWeight
       const cue = cueFor(one.index, shown, look.cue, context)
+      // Turning to greet a driver lowers the hands, but the singer still has a part.
+      singing?.apply(one.index, cue)
       if (cue.sit > 0) {
         look.sit = Math.max(look.sit, cue.sit)
         turn = turn * warmth - cue.turn
@@ -521,7 +536,9 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
       // The world wraps: draw each home's residents on the copy of it nearest the eye.
       o.x = wrapSize ? nearestImage(home.x, eye.x, wrapSize) - home.x : 0
       o.z = wrapSize ? nearestImage(home.z, eye.z, wrapSize) - home.z : 0
-      o.near = group.visible && Math.hypot(home.x + o.x - eye.x, home.z + o.z - eye.z) < drawn + home.radius + 12
+      const margin = drawn + home.radius + 12 - Math.hypot(home.x + o.x - eye.x, home.z + o.z - eye.z)
+      o.near = group.visible && margin > 0
+      if (h === 0) gatheringMargin = o.near ? margin : 0
       anyNear ||= o.near
     }
     for (const hole of holes) hole.visible = offset[hole.userData.home as number].near
@@ -529,6 +546,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     let previousTime = shown
     if (!frozen) {
       const room = dayNow()
+      voiceTime = room
       if (!initialized || !(Math.abs(room - shown) < 20) || !(dt > 0 && dt < .6)) {
         previousTime = Number.NaN
         shown = room
@@ -562,13 +580,16 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     if (!frozen && offset[0].near) plans.syncCamp?.()
     if (offset[0].near && gathering && exchange && plans.yeti) {
       context.hour = hourWhere(plans.yeti.x, data.size, shown)
-      context.speech = yetiSpeechAt(gathering.seed, shown + gathering.phase, exchange)
-    } else context.speech = undefined
+      context.speech = yetiSpeechAt(gathering.seed, voiceTime + gathering.phase, exchange)
+    } else {
+      context.speech = undefined
+    }
     if (offset[0].near) for (const b of bodies) {
       if (!b.yeti || !b.one) continue
       b.pose = b.one.pose
       residents.advance(b.one, shown, now, people, vehicles, frozen)
     }
+    if (offset[0].near) singing?.sample(voiceTime, residents.yeti, gatheringWeight(context.hour) > 0)
     const selected = offset[0].near ? fullCoats(camera, offset[0], near2, coatSlots(profile, qualityBudget(profile))) : undefined
     for (const b of bodies) {
       const o = offset[b.home], one = b.one
@@ -604,10 +625,23 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     batch.sync()
   }
 
+  const touching: WorldPerson[] = []
   function syncShield(b: Body, o: { x: number; z: number }, dt: number, now: number, vehicles: readonly WorldPerson[], cheap: boolean) {
     if (!(faunaShield.value > 0)) { hideShield(b); return }
     placeShield(b)
-    if (stepCreatureShield(b.shieldState, shieldActor, vehicles, now, faunaShieldBounce.value, bounce, fallbackSpeed, cooldowns, wrapSize)) {
+    if (b.yeti && gathering && (b.pose.x - gathering.hearth.x) ** 2 + (b.pose.z - gathering.hearth.z) ** 2 < 36) {
+      const { species, scale } = b.member.spec
+      touching.length = 0
+      const height = b.shield.offsetY + b.shield.ry
+      for (const car of vehicles) {
+        if (campContact(car, b.pose, species.radius * scale, height, gathering, wrapSize, b.one?.crossingMouth)) touching.push(car)
+      }
+      vehicles = touching
+    }
+    const bounced = stepCreatureShield(b.shieldState, shieldActor, vehicles, now, faunaShieldBounce.value, bounce,
+      fallbackSpeed, cooldowns, wrapSize, vehicles === touching ? CAMP_COOLDOWN : undefined)
+    if (bounced) {
+      if (vehicles === touching) cushionCampBounce(bounce, touching)
       deflectVehicle(bounce.vehicleId, bounce.vx, bounce.vy, bounce.vz, bounce.wx, bounce.wy, bounce.wz)
     }
     const pulsed = b.shieldState.pulseSeq > (b.lastPulse ?? 0)
@@ -767,7 +801,9 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
   const toClock = (plans as { syncCamp?: () => void }).syncCamp
   const meet = (animal: string, t: number): Whereabouts | undefined => {
     toClock?.()
-    const one = animal === 'yeti' ? residents.yeti[0] : animal === 'polar-bear' ? residents.bears[0] : undefined
+    const yeti = memberOf(animal, 'yeti'), which = yeti ?? memberOf(animal, 'polar-bear')
+    const all = which === undefined ? [] : yeti !== undefined ? residents.yeti : residents.bears
+    const one = which ? all.find(other => other.group === all[0].group && other.index === which) : all[0]
     const at = one && planWhereabouts(one.plan, one.group, one.index, t, one.ground)
     if (!one || !at) return undefined
     const { plan, group: g, ground } = one, fire = one.kind === 'yeti' ? plans.gathering : undefined
@@ -787,6 +823,11 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
   return {
     update, dispose, residents, plans, group,
     get shownSeconds() { return shown },
+    get gatheringMargin() { return gatheringMargin },
+    get gatheringState(): GlacialResidentsHandle['gatheringState'] {
+      if (disposed || !gathering || !offset[0].near) return 'hidden'
+      return 'present'
+    },
     get speech() {
       if (disposed || !context.speech || !exchange) return
       if (exchange.speaker < 0) return exchange
@@ -836,11 +877,18 @@ export const GLACIAL_RESIDENTS_RECIPE: WorldFaunaRecipe = {
     const family = createGlacialResidents(ctx)
     if (!family.plans.gathering) return family
     const camp = createYetiCamp(ctx, family)
+    // A drawing stand has no physics world. In play, build once under cover.
+    const solids = ctx.game.world && campSolids(ctx.game.world, family.plans.gathering, ctx.data.size,
+      (x, z) => ctx.sampler.heightAt(x, z))
+    if (solids) {
+      family.syncColliders = solids.syncColliders
+      family.campObstacles = () => solids.obstacles
+    }
     // Keep the original handle and its live getters. The family poses before
     // the camp reads its mouths, and gets its materials back before disposal.
     const { update, dispose } = family
     family.update = seconds => { update(seconds); camp.update(seconds) }
-    family.dispose = () => { camp.dispose(); dispose() }
+    family.dispose = () => { solids?.dispose(); camp.dispose(); dispose() }
     return family
   },
 }

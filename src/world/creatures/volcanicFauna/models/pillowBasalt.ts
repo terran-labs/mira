@@ -1,7 +1,9 @@
 import { BufferGeometry, Float32BufferAttribute, Vector3, type Group, type Color } from 'three/webgpu'
 import { color, joint, mix, type Coat } from '../../worldFauna/sculpt'
 
-const basalt = color(0x302c38), ash = color(0x767182), shale = color(0x4e4859)
+// A plum grey: Fire's orange day shows it as warm grey and its blue night as dark grey. A plain
+// grey here goes olive by day, and more blue than this goes navy at night (#1117).
+const basalt = color(0x312d2f), ash = color(0x7a7177), shale = color(0x4f494d)
 const ember = color(0xec4414), gold = color(0xff9c2b)
 const { sin, cos } = Math
 export const shellRest = { bodyDrop: .218, shellDrop: .18, pitch: .092 } as const

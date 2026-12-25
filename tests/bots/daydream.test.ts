@@ -330,6 +330,23 @@ describe('Daydream', () => {
     expect(daydream.active, 'nobody who notices visitors is near').toBe(true)
     daydream.dispose()
   })
+  // #1065: an animal that walks off, or one that never looks up, must not cost a link's visitor the picture they came for.
+  it("keeps a link visitor's vehicle parked until the controls are first touched", () => {
+    const { game, input } = harness(), terrain = flat(800)
+    const player = new MiraBuggy(game, terrain, new Vector3(0, 1, 0))
+    const daydream = new Daydream(game, terrain, player), limit = params.get('daydream.seconds')!.value as number
+    const wait = (seconds: number) => { for (let i = 0; i < seconds / DT; i++) daydream.update(DT) }
+    // The arrival counts as activity first, then the link's start is taken (net/index.ts placeArrivalAfterWelcome).
+    daydream.noteActivity(); daydream.waitsForDriver = true
+    wait(limit * 4)
+    expect(daydream.active).toBe(false)
+    input.state.y = 1; wait(DT); input.state.y = 0
+    wait(limit + 1)
+    expect(daydream.active, 'touched once, then left alone').toBe(true)
+    daydream.noteActivity(); daydream.waitsForDriver = true
+    expect(daydream.engageNow(), 'from Pause').toBe(true)
+    daydream.dispose()
+  })
   it('starts from Pause beside an animal and drives on past one', () => {
     const { game } = harness(), terrain = flat(800)
     const player = new MiraBuggy(game, terrain, new Vector3(0, 1, 0))

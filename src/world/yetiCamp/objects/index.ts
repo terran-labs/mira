@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu'
+import { stoneX, stoneZ } from '../layout'
 import { wovenWool } from '../../creatures/glacialFauna/yetiWool'
 import { randomStream, scenery, type Ground } from '../../creatures/worldFauna/sculpt'
 import { shelter, windbreak } from './shelter'
@@ -17,7 +18,7 @@ interface CampOptions {
 function sightStones(c: Camp) {
   const slate = new THREE.Color(0x57565b), worn = new THREE.Color(0xb5afa1)
   for (const side of [-1, 1]) {
-    const x = 4.35 + side * .55, z = -6.56 + side * .36
+    const x = stoneX(side), z = stoneZ(side)
     const phase = c.phase + side
     const cleft = (u: number, v: number) => Math.exp(-((v - .58 + .083 * sin(2 * PI * u + phase)) ** 2) * 380)
     c.frame.panel(c.steps(6, 9, 12, 18), c.steps(4, 6, 9, 14), (u, v) => {

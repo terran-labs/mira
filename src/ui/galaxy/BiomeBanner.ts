@@ -24,6 +24,10 @@ export interface BiomeBannerOptions {
   close(): void
   /** One line about who is there, under the name: the visitor's link asked for them (`?meet=`, world/linkStart.ts). */
   guest?(recipe: RecipeId): string | undefined
+  /** The button to them, shown with that line: into the planet's own public world, whichever of its rooms has a seat. */
+  meet?(recipe: RecipeId): void
+  /** The name of that world, by the rooms the card knows to be full. */
+  meetName?(recipe: RecipeId, rows: readonly RankedPublicRoom[]): string
   /** The lobby logo's height on screen in CSS px, so the card's hologram grain matches it (#747). */
   markHeight?(): number | undefined
 }
@@ -37,6 +41,8 @@ interface RoomControl {
 }
 
 const REFRESH_MS = 20_000
+/** A paw print: the button to the animals a visitor's link names. */
+const PAW = 'M8 8c2.2 0 4.2 2 4.2 3.9 0 1.4-1.1 2-2.2 1.8-.7-.1-1.3-.3-2-.3s-1.3.2-2 .3c-1.1.2-2.2-.4-2.2-1.8C3.8 10 5.8 8 8 8ZM2.8 5.6a1.4 1.7 0 1 0 .01 0ZM6 2.2a1.4 1.8 0 1 0 .01 0ZM10 2.2a1.4 1.8 0 1 0 .01 0ZM13.2 5.6a1.4 1.7 0 1 0 .01 0Z'
 const MIN_SCROLL_REFRESH_MS = 1000
 const REVEAL_POSITION = '--biome-hologram-position'
 const REVEAL_FRAME = '--biome-hologram-frame'
@@ -95,6 +101,7 @@ export class BiomeBanner {
   private retireFade?: Animation
   private readonly reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
   private readonly worldsTitle: HTMLElement
+  private readonly meet: HTMLButtonElement
   private readonly newWorld: HTMLButtonElement
   private readonly suggestion: HTMLElement
   private readonly emptyHint: HTMLElement
@@ -152,6 +159,7 @@ export class BiomeBanner {
           <dl class="pc-facts"></dl>
         </section>
         <section class="biome-banner-worlds" aria-label="Worlds">
+          <button type="button" class="pc-enter biome-banner-meet" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path d="${PAW}"/></svg><span><strong>Start Beside Them</strong><small></small></span></button>
           <button type="button" class="pc-enter biome-banner-new"><span aria-hidden="true">+</span><span><strong>New World for Me</strong><small></small></span></button>
           <p class="biome-banner-empty" hidden>Be the first to explore. Other players’ public worlds will appear here.</p>
           <header data-scroll-header-rule hidden><h3>Worlds</h3></header>
@@ -172,6 +180,7 @@ export class BiomeBanner {
     this.story = banner.querySelector('.pc-history')!
     this.guest = banner.querySelector('.biome-banner-guest')!
     this.worldsTitle = banner.querySelector('[data-scroll-header-rule]')!
+    this.meet = banner.querySelector('.biome-banner-meet')!
     this.newWorld = banner.querySelector('.biome-banner-new')!
     this.suggestion = this.newWorld.querySelector('small')!
     this.emptyHint = banner.querySelector('.biome-banner-empty')!
@@ -204,6 +213,7 @@ export class BiomeBanner {
       // Opening with Enter can focus the first action while that same key is still held.
       if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault()
     }, listeners)
+    this.meet.addEventListener('click', () => { if (this.recipe) options.meet?.(this.recipe) }, listeners)
     this.newWorld.addEventListener('click', () => { if (this.recipe) options.newWorld(this.recipe) }, listeners)
     this.more.addEventListener('click', () => {
       if (this.request) return
@@ -282,7 +292,8 @@ export class BiomeBanner {
     this.story.textContent = card?.history ?? ''
     const guest = this.options.guest?.(recipe)
     this.guest.textContent = guest ?? ''
-    this.guest.hidden = !guest
+    this.guest.hidden = this.meet.hidden = !guest
+    this.nameMeet()
     if (card) {
       const [land, sea] = card.swatch
       this.element.style.setProperty('--pc-land', `#${land.toString(16).padStart(6, '0')}`)
@@ -319,7 +330,8 @@ export class BiomeBanner {
       const height = typeof this.element.getBoundingClientRect === 'function' ? this.element.getBoundingClientRect().height : 0
       if (height > 0) prepareBannerHologram(height / unit)
     }
-    this.newWorld.focus({ preventScroll: true })
+    const firstAction = this.meet.hidden ? this.newWorld : this.meet
+    firstAction.focus({ preventScroll: true })
     void this.load(null)
   }
 
@@ -653,7 +665,12 @@ export class BiomeBanner {
     return { item, button, name: button.querySelector('strong')!, occupancy: button.querySelector('small')!, seats: button.querySelector('.biome-banner-seats')! }
   }
 
+  private nameMeet(): void {
+    if (this.recipe && !this.meet.hidden) this.meet.querySelector('small')!.textContent = this.options.meetName?.(this.recipe, this.rows) ?? ''
+  }
+
   private render(): void {
+    this.nameMeet()
     const active = document.activeElement
     const focused = active instanceof HTMLButtonElement && this.list.contains(active) ? active : undefined
     const focusedRoom = focused?.dataset.room
