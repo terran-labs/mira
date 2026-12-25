@@ -3817,6 +3817,11 @@ export class GroundCover implements System {
               if (shore.gravel > (revisedAlpine ? 0.74 : 0.35)) return 0
               // Steep bank faces (normals 0.48 to 0.6) carry ferns only.
               if (UP.y < 0.6 && (bank < 0.25 || shape === 1)) return 0
+              // No small fern inside a redwood grove (#1044, the Alpine lead, 24 December 2026): the
+              // sword ferns are the ferns there, and beside them this one reads as a dark V standing on
+              // its point. It thins out across the grove's edge by the grove's shade, as the meadow's
+              // plants do, so there is no line where it stops. Under fir and pine it stays.
+              if (shape === 0 && floor.grove > 0.02 && unit(hash, 15) < GROVE_FLOOR_BARE * floor.grove) return 0
               plant.shape = shape
               const r = unit(hash, 2)
               const scale = shape === 1
