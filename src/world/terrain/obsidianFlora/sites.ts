@@ -129,7 +129,11 @@ export function obsidianPlantSites(
   const pads = [{ x: start.x, z: start.z, arrival: true }, ...layout.spawns
     .filter(p => wrapDelta(start.x, p.x, size) ** 2 + wrapDelta(start.z, p.z, size) ** 2 > 1)
     .map(p => ({ x: p.x, z: p.z, arrival: false }))]
-  const random = rng(subSeed(data.seed, 86405))
+  // Every try has draws of its own, by the group it belongs to and its number there. A plant refused in one
+  // place then changes no other group, and within its own only how soon the group is full.
+  const stream = subSeed(data.seed, 86405)
+  let random = rng(stream)
+  const draws = (group: number, n: number) => { random = rng(hash2(group, n, stream)) }
   const normal = { x: 0, y: 1, z: 0 }
 
   const ground = (x: number, z: number) => sampler.heightAt(x, z)
@@ -168,8 +172,7 @@ export function obsidianPlantSites(
     if (occupied.overlaps(x, z, radius, 2) || forest.overlaps(x, z, radius)) return null
     if (nearEnclosurePlan(data, x, z, radius + 6, y)) return null
     if (bankAt(banks, x, z, LAVA_CLEAR + radius, bank)) return null
-    // Thinner toward the edge of the glass. The chance comes from the place itself, not from `random`, so
-    // a world that is glass from edge to edge is planted just as it always was.
+    // Thinner toward the edge of the glass, by a chance that comes from the place itself.
     if (hash2(Math.floor(x * 8), Math.floor(z * 8), data.seed) / 4294967296 >= glassRichness(look, x, z, size)) return null
     const site: ObsidianSite = {
       x, y, z, kind, scale, tall, yaw, radius, leanX, leanZ, tint,
@@ -195,16 +198,20 @@ export function obsidianPlantSites(
   type Clump = 'reeds' | 'globes' | 'ferns'
   /** One clump. The tall plants take their places first, and the moss grows in what is left. */
   function clump(cx: number, cz: number, kind: Clump, big: number, flower: boolean) {
+    const seed = hash2(Math.floor(cx), Math.floor(cz), data.seed) | 0
+    draws(seed, 0)
     // Long way across the slope, as growth lies along a shelf.
     sampler.normalAt(wrapCoord(cx, size), wrapCoord(cz, size), normal)
     let ux = -normal.z, uz = normal.x
     let l = Math.sqrt(ux * ux + uz * uz)
     if (l < 0.03) { ux = random() * 2 - 1; uz = random() * 2 - 1; l = Math.sqrt(ux * ux + uz * uz) || 1; if (l === 1) ux = 1 }
     ux /= l; uz /= l
-    const seed = hash2(Math.floor(cx), Math.floor(cz), data.seed) | 0
     const before = sites.length
+    // Drawn before anything is planted, so no plant's fate changes them.
+    const ferns = random(), globes = random(), count = 1 + Math.floor(3 * random())
     const fill = (n: number, kind: ObsidianKind, long: number, wide: number, lo: number, hi: number) => {
       for (let i = 0, got = 0; i < n * 9 && got < n; i++) {
+        draws(seed + 1 + OBSIDIAN_KINDS.indexOf(kind), i)
         const p = scatter(cx, cz, ux, uz, long, wide, seed)
         const roll = random()
         if (place(p.x, p.z, kind, lo + (hi - lo) * roll * (0.4 + 0.6 * roll))) got++
@@ -212,6 +219,7 @@ export function obsidianPlantSites(
     }
     if (flower) {
       for (let i = 0; i < 12; i++) {
+        draws(seed + 1, i)
         const p = scatter(cx, cz, ux, uz, 3, 3, seed)
         if (place(p.x, p.z, 'spire', 0.88 + 0.26 * random())) break
       }
@@ -219,18 +227,19 @@ export function obsidianPlantSites(
     if (kind === 'reeds') {
       // Five stems to a root, so three to eight roots make a stand of 15 to 40.
       fill(3 + Math.floor(5.99 * big), 'reed', 2.6 + 1.6 * big, 1.6 + 0.9 * big, 0.6, 1.2)
-      fill(1 + Math.floor(3 * random()), 'fern', 7.5, 5.5, 0.75, 1.15)
+      fill(count, 'fern', 7.5, 5.5, 0.75, 1.15)
     } else if (kind === 'globes') {
       fill(4 + Math.floor(5.99 * big), 'globe', 6.5 + 2.5 * big, 4 + 2 * big, 0.55, 1.5)
-      if (random() < 0.4) fill(2, 'fern', 8, 5, 0.75, 1.1)
+      if (ferns < 0.4) fill(2, 'fern', 8, 5, 0.75, 1.1)
     } else {
       fill(4 + Math.floor(5.99 * big), 'fern', 5.5 + 2 * big, 3.2 + big, 0.75, 1.45)
-      if (random() < 0.35) fill(1, 'globe', 7, 5, 0.7, 1.2)
+      if (globes < 0.35) fill(1, 'globe', 7, 5, 0.7, 1.2)
     }
     if (sites.length === before) return 0
     // Moss: large cushions first, then small ones into the gaps, each pair of tries keeping the lower ground.
     const cushions = 5 + Math.floor(5.99 * big)
     for (let i = 0; i < cushions * 5; i++) {
+      draws(seed + 5, i)
       const p = scatter(cx, cz, ux, uz, 4.6 + 2 * big, 2.9 + 1.3 * big, seed)
       let mx = p.x, mz = p.z
       const last = sites[sites.length - 1], step = 0.3 + 0.75 * random()
@@ -258,9 +267,10 @@ export function obsidianPlantSites(
     return spot
   }
   const around = (n: number, kind: ObsidianKind, along: number, side: number, long: number, wide: number, lo: number, hi: number) => {
-    const c = beside(along, side), cx = c.x, cz = c.z
+    const c = beside(along, side), cx = c.x, cz = c.z, group = hash2(Math.floor(cx * 4), Math.floor(cz * 4), OBSIDIAN_KINDS.indexOf(kind))
     let got = 0
     for (let i = 0; i < n * 14 && got < n; i++) {
+      draws(group, i)
       const p = scatter(cx, cz, ahead.x, ahead.z, long, wide, data.seed ^ 0x77)
       if (place(p.x, p.z, kind, lo + (hi - lo) * random())) got++
     }
@@ -268,6 +278,7 @@ export function obsidianPlantSites(
   }
   const anchor = (kind: ObsidianKind, from: number, to: number, lo: number, hi: number, hand: number, least: number) => {
     for (let i = 0; i < 90; i++) {
+      draws(Math.floor(from) * hand, i)
       // Reach further along and further out the longer the search goes on.
       const reach = i / 90, along = from + (to - from) * random() * (0.3 + 0.7 * reach), side = 14 + (2.5 + 13 * reach) * random()
       const p = beside(along, side * hand)
@@ -304,6 +315,7 @@ export function obsidianPlantSites(
   }
   // A thinner ring for whoever turns round.
   for (let i = 0, made = 0; i < 24 && made < 4; i++) {
+    draws(0x7269, i)
     const a = random() * 2 - 1, b = random() * 2 - 1, d = Math.sqrt(a * a + b * b)
     if (d < 0.1 || d > 1 || (a * ahead.x + b * ahead.z) / d > 0.5) continue
     const out = 62 + 46 * random()
@@ -313,6 +325,7 @@ export function obsidianPlantSites(
   // The rest of the glass, in its own stretches of growth with bare glass between.
   const CELL = 46, cells = Math.floor(size / CELL), half = size * 0.5
   for (let cz = 0; cz < cells; cz++) for (let cx = 0; cx < cells; cx++) {
+    draws(0x63656c, cz * cells + cx)
     const x = -half + (cx + 0.2 + 0.6 * random()) * CELL, z = -half + (cz + 0.2 + 0.6 * random()) * CELL
     const roll = random(), pick = random(), big = random()
     const patch = fbm(x * 0.0061 + 3.7, z * 0.0061 - 9.2, data.seed ^ 0x86, 3)

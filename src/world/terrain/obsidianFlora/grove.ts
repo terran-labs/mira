@@ -6,13 +6,13 @@ import { shadowQuality } from '../../sky/skyParams'
 import { terminatorLive } from '../../sky/terminator'
 import { seaLevel } from '../../seaLevel'
 import { prevailingWindHeading, prevailingWindStrength } from '../../weather/wind'
-import { fireRadius, fireSites } from '../fireFlora/layout'
-import type { BankSources } from '../lavaBanks'
+import { FIRE_BANK_MARGIN, fireRadius, fireSites } from '../fireFlora/layout'
+import { bankMarginNow, clearOfBanks, type BankSources } from '../lavaBanks'
 import { LOOK_OBSIDIAN } from '../regionalGeology'
 import type { HeightSampler } from '../sampler'
 import { growPlant, type Tier } from './plants'
 import { emberSprouts } from './sprouts'
-import { OBSIDIAN_KINDS, obsidianPlantSites, type ObsidianKind, type ObsidianSite } from './sites'
+import { LAVA_CLEAR, OBSIDIAN_KINDS, obsidianPlantSites, type ObsidianKind, type ObsidianSite } from './sites'
 import { obsidianSurface } from './surface'
 
 /**
@@ -74,11 +74,14 @@ export function createObsidianGrove(
   scene: T.Scene, sampler: HeightSampler, grottos: readonly { x: number; z: number }[], ground?: FireGround,
 ) {
   // Fire's own trees, ferns and cycads were there first. The old glass world has none.
-  const forest = ground ? fireSites(sampler, ground.liquid, ground.banks) : []
+  // They are planned as every client plans them: the bank a player keeps bare on their own screen moves nothing (#1093).
+  const forest = ground ? fireSites(sampler, ground.liquid, ground.banks, FIRE_BANK_MARGIN) : []
   const onFire = Math.round(sampler.data.settings.look) !== LOOK_OBSIDIAN
-  const sites = obsidianPlantSites(sampler.data, sampler, grottos,
+  const planned = obsidianPlantSites(sampler.data, sampler, grottos,
     forest.map(p => ({ x: p.x, z: p.z, radius: fireRadius(p.kind, p.scale) })),
     ground && onFire ? emberSprouts(sampler, ground.banks) : undefined)
+  const bare = bankMarginNow()
+  const sites = ground && bare > LAVA_CLEAR ? clearOfBanks(planned, p => p.radius, bare, ground.banks) : planned
   if (!sites.length) return null
   const size = sampler.data.size, half = size / 2
   const skin = obsidianSurface(size)

@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { floraLivingArrival } from '../../shared/livingArrivalParams'
 import { obsidianFloraBudget, obsidianFloraReach } from '../../shared/obsidianFloraParams'
 import { params } from '../../shared/params'
+import { lavaBankMargin, lavaBankStyle } from '../../shared/previewParams'
 import { wrapDelta, wrapDistance } from '../../shared/wrap'
 import { presetFor } from '../../src/core/quality'
 import { applyPlanet } from '../../src/world/planets'
@@ -11,7 +12,7 @@ import { nearEnclosurePlan } from '../../src/world/terrain/caves/enclosurePlan'
 import { shadowQuality } from '../../src/world/sky/skyParams'
 import { fireRadius, fireSites } from '../../src/world/terrain/fireFlora/layout'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
-import { bankAt } from '../../src/world/terrain/lavaBanks'
+import { bankAt, bankMarginNow } from '../../src/world/terrain/lavaBanks'
 import { WELL_INSIDE } from '../../src/world/terrain/obsidianFlora/country'
 import { createObsidianGrove } from '../../src/world/terrain/obsidianFlora/grove'
 import { ObsidianFlora } from '../../src/world/terrain/obsidianFlora/ObsidianFlora'
@@ -55,7 +56,7 @@ function fireForest(sampler: HeightSampler) {
   return fireSites(sampler, liquid, banks).map(p => ({ x: p.x, z: p.z, radius: fireRadius(p.kind, p.scale) }))
 }
 afterAll(() => {
-  for (const p of [floraLivingArrival, obsidianFloraReach, obsidianFloraBudget, shadowQuality]) params.set(p.def.id, p.def.default)
+  for (const p of [floraLivingArrival, lavaBankMargin, lavaBankStyle, obsidianFloraReach, obsidianFloraBudget, shadowQuality]) params.set(p.def.id, p.def.default)
   applyPlanet('volcanic', 1)
   snapSeaLevel()
 })
@@ -191,6 +192,37 @@ describe.each(WORLDS)('%s, seed %i', (planet, seed) => {
       for (const [kind, least] of [['spire', 1], ['globe', 3], ['reed', 2], ['fern', 3]] as const)
         expect(seen.filter(s => s.kind === kind).length, `${kind} on side ${hand}`).toBeGreaterThanOrEqual(least)
     }
+  })
+})
+
+describe('two friends in one world', () => {
+  it('have the same plants in the same places when one keeps wider lava banks bare: some are hidden, none is moved', () => {
+    const sampler = world(7, 1, 'volcanic'), ground = fireGround(sampler), hit = { distance: 0, dirX: 0, dirZ: 0, surface: 0 }
+    const mine = () => {
+      const grove = createObsidianGrove(new T.Scene(), sampler, [], ground)!, glass = [...grove.sites]
+      grove.dispose()
+      return { fire: fireSites(sampler, ground.liquid, ground.banks).map(p => ({ ...p, radius: fireRadius(p.kind, p.scale) })), glass }
+    }
+    const usual = mine()
+    params.set(lavaBankStyle.def.id, 3); params.set(lavaBankMargin.def.id, 2)
+    const wide = mine(), margin = bankMarginNow()
+    for (const p of [lavaBankMargin, lavaBankStyle]) params.set(p.def.id, p.def.default)
+    for (const forest of ['fire', 'glass'] as const) {
+      const kept = new Set(wide[forest].map(p => JSON.stringify(p))), all = usual[forest].map(p => JSON.stringify(p))
+      expect([...kept].filter(p => !all.includes(p)), `${forest} moved`).toEqual([])
+      expect(usual[forest].filter((p, i) => !kept.has(all[i]) && !bankAt(ground.banks, p.x, p.z, margin + p.radius, hit)), `${forest} hidden away from the lava`).toEqual([])
+    }
+    expect(wide.fire.length).toBeLessThan(usual.fire.length)
+  })
+
+  it('keep the rest of the glass country when something stands in the way of one plant', () => {
+    const sampler = world(7, 1, 'volcanic'), { data } = sampler, forest = fireForest(sampler), start = materializationPointOf(sampler)
+    const before = obsidianPlantSites(data, sampler, [], forest)
+    const p = before.find(s => wrapDistance(s.x, s.z, start.x, start.z, data.size) > 300)!
+    const after = obsidianPlantSites(data, sampler, [], [...forest, { x: p.x, z: p.z, radius: 1 }])
+    const away = (sites: typeof before) => sites.filter(s => wrapDistance(s.x, s.z, p.x, p.z, data.size) > 60)
+    expect(after).not.toContainEqual(p)
+    expect(away(after)).toEqual(away(before))
   })
 })
 
