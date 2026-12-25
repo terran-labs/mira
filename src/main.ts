@@ -90,8 +90,9 @@ import { ThermalPlumes } from './world/weather/ThermalPlumes'
 import { WeatherSystem, applyWeatherQuery, setWeatherClock } from './world/weather'
 import { DustDevils } from './world/weather/dustDevils'
 import { SpaceCrabs, type CrabVehicleThreat } from './world/terrain/SpaceCrabs'
+import { ChimePlates } from './world/chime/ChimePlates'
 import { applyWordmarkQuery } from './ui/brand/wordmarkFlags'
-import { setDayClock } from './world/sky/dayCycle'
+import { dayNow, setDayClock } from './world/sky/dayCycle'
 import { wrapHour } from './world/sky/skyMath'
 import { screenEdgesLine } from './ui/screenEdges'
 import { restoreHeadlightPreferences } from './vehicles/effects/headlights'
@@ -129,6 +130,8 @@ async function main(): Promise<void> {
       planet: currentPlanet().id,
       others,
     })
+    // No room for one more beside it: the first answer's picture goes, and the visit begins as any other does.
+    if (start === null) { camera.releaseArm(); linkHold = linkFollows = undefined; bots.daydream.waitsForDriver = false; return null }
     if (!start) return undefined
     linkHold = linkCameraHold(camera, () => terrain.wrapSize ?? 0, {
       ground: (x, z) => Math.max(terrain.heightAt(x, z), terrain.liquidHeightAt?.(x, z) ?? -Infinity),
@@ -403,6 +406,7 @@ async function main(): Promise<void> {
     // The murk focus keeps the watched vehicle's glass and effects sharp (PostChain.focusSubject).
     post.focusSubject = () => slot.current.object
     shell.hornVehicle = () => slot.current
+    if (linkStart.asks) shell.firstLook.stands = () => linkHold?.held === true
     // The sea is not drawn inside the cockpit of whichever vehicle is being driven (vehicleCutout.ts).
     // Skip per-pixel SDF evaluation across the ocean whenever the vehicle is more than 5 m from any water surface.
     setCutoutSubject(() => slot.current, (x, y, z) => {
@@ -535,6 +539,9 @@ async function main(): Promise<void> {
     lasers: () => sessionNetwork?.lasers,
     roomTime: () => crabRoomClock?.(),
   }), 'Beach space crabs')
+  // The Chime's ash plates in the Fire world's glass country (issue 1095), on the same room clock.
+  // Keep the ash and the singer together even before a room clock arrives.
+  game.add(new ChimePlates(game, terrain, { roomTime: dayNow }), 'Chime ash plates')
   const glassDiagnostics = () => {
     if (glassStyle.value === 0 && !liquidEligible()) return 'Glass: ' + liquidQualityHint
     // Flat is drawn by the shader in play on Android WebGPU (glassMaterial.ts), by CSS everywhere else.
@@ -1075,12 +1082,14 @@ async function main(): Promise<void> {
   const landVehicles: WorldPerson[] = []
   const vehicleRadiusOf = (v: { zorb?: { active?: boolean; radius?: number }; camOffset?: number }) =>
     v.zorb?.active && v.zorb.radius ? v.zorb.radius : Math.max(1.25, Math.min(2.8, (v.camOffset ?? 3) * 0.5))
-  const pushVehicle = (idx: number, id: number, v: { body: { translation(): { x: number; y: number; z: number }; linvel(): { x: number; y: number; z: number } }; zorb?: { active?: boolean; radius?: number }; camOffset?: number }) => {
+  const pushVehicle = (idx: number, id: number, v: Vehicle & { camOffset?: number }) => {
     const p = v.body.translation(), vel = v.body.linvel()
     const radius = vehicleRadiusOf(v)
     const entry = landVehicles[idx]
     if (entry) { entry.id = id; entry.x = p.x; entry.y = p.y; entry.z = p.z; entry.vx = vel.x; entry.vy = vel.y; entry.vz = vel.z; entry.radius = radius }
     else landVehicles[idx] = { id, x: p.x, y: p.y, z: p.z, vx: vel.x, vy: vel.y, vz: vel.z, radius }
+    landVehicles[idx].driving = Math.abs(v.input.x) > .03 || Math.abs(v.input.y) > .03
+    landVehicles[idx].chassis = v.zorb.active ? undefined : v.body
   }
   setWorldVehicles(() => {
     let n = 0
