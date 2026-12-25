@@ -20,6 +20,9 @@ export const BREATH_BURST = .28
 /** Of the sun's light, how much the droplets send on; of the horizon beside the sun, and of the narrow glow round the
  * sun; and how much of the colour is lost among them. */
 const ALBEDO = .92, AROUND = 1.2, GLOW = .1, WHITE = .7
+/** A great whale's breath stands ten metres high, before the sky and not before the water. So it is denser, thickest at
+ * the blowholes where it leaves the animal, and it is still seen when the sun has gone down. */
+const PAIR = .24, ROOT = 1.5, LAST = -.2
 
 export class WhaleBreath {
   readonly mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicNodeMaterial>
@@ -61,7 +64,7 @@ export class WhaleBreath {
     const edge = smoothstep(0, 1, q.dot(q)).oneMinus()
     material.opacityNode = edge.mul(edge)
     const mesh = this.mesh = new THREE.Mesh(g, material)
-    mesh.name = 'Great whale breath'
+    mesh.name = 'Whale breath'
     mesh.visible = mesh.frustumCulled = false
     mesh.renderOrder = 3
     registerAcrossWater(mesh, 'above')
@@ -95,7 +98,8 @@ export class WhaleBreath {
     const toward = ((vent.x - eye.x) * sun[0] + (vent.y - eye.y) * sun[1] + (vent.z - eye.z) * sun[2]) / range
     // Droplets send most of the light on ahead: the edge burns when the sun is behind the cloud.
     const behind = Math.max(0, toward), glow = sunIntensity.value / Math.PI * ALBEDO * (1 + .5 * behind ** 4)
-    const density = strength * (.06 + .94 * smooth(sun[1], -.16, .05)) * (vents === 2 ? .11 : .08) * 48 / this.parcels.length
+    const day = smooth(sun[1], vents === 2 ? LAST : -.16, .05)
+    const density = strength * (.06 + .94 * day) * (vents === 2 ? PAIR : .08) * 48 / this.parcels.length
     for (const p of this.parcels) {
       const t = seconds - p.born * burst
       if (t <= 0 || t >= stay) continue
@@ -109,7 +113,8 @@ export class WhaleBreath {
       const px = Math.cos(p.angle) * spread, pz = Math.sin(p.angle) * spread
       const x = vent.x + side.x * offset + px + wind.x * blown + (glide ? glide.x * late : 0)
       const z = vent.z + side.z * offset + pz + wind.z * blown + (glide ? glide.z * late : 0)
-      const opacity = Math.min(1, density * smooth(t, 0, .04 * life) * (1 - smooth(age, .15 + .25 * p.reach, .62 + .38 * p.reach)))
+      const root = vents === 2 ? 1 + ROOT * (1 - p.reach) ** 2 : 1
+      const opacity = Math.min(1, density * root * smooth(t, 0, .04 * life) * (1 - smooth(age, .15 + .25 * p.reach, .62 + .38 * p.reach)))
       const wide = open + r
       for (let j = 0; j < 4; j++) {
         const sx = j === 1 || j === 2 ? 1 : -1, sy = j < 2 ? -1 : 1
