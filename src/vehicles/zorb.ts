@@ -202,17 +202,14 @@ const MORPH_MIN_SHARE = 0.3
 const CARRY_REST = 0.3
 /** Steepest support (its normal's vertical part) the fast morph's carry divides by. */
 const CARRY_MIN_UP = 0.5
-/** Overlap the probe may be left with and still count as clear, metres: the solver's ordinary contact give. */
-const PINCH_GIVE = 0.02
-/** The probe is this much larger than the ball, metres. Held touching both walls of a gap, friction wedged it there for good. */
-const PINCH_CLEAR = 0.04
-/** The way clear may be this many times the step's growth, and this much longer, metres: a steep notch asks for three. */
-const PINCH_REACH = 4
-const PINCH_SLACK = 0.1
-/** Rounds of correction toward a clear place: two faces of a steep notch take turns, each undoing part of the other's. */
-const PINCH_ROUNDS = 12
-/** A held ball asks for this much more room, metres, before it grows again. */
-const PINCH_STEP = 0.01
+/** An opening ball's centre is put back this far off a rock face it was pushed through, metres. */
+const FACE_MARGIN = 0.02
+/** Faces one step's movement may meet, sliding along each in turn, before the ball stays where it is. */
+const FACE_ROUNDS = 4
+/** Longest movement of one step the face guard sweeps, metres. Anything longer is a teleport or a tile shift. */
+const FACE_MAX_STEP = 10
+/** Overlap, metres, under which a ball that has opened counts as clear of the rock: the solver's ordinary contact give. */
+const FACE_CLEAR = 0.02
 /** How far the shield swells at the peak of a hop's pulse, as a fraction of the radius. */
 const PULSE_SWELL = 0.12
 /** Rate per second the swell eases back. */
@@ -446,9 +443,16 @@ export class ZorbBall {
   /** Velocity lent for just one growing step. Keep the vehicle's own motion when returning it. */
   private readonly openingPush = new THREE.Vector3()
   private openingBaseSpeed = 0
-  private readonly openingShift = new THREE.Vector3()
-  /** The opening ball has nowhere to go at a larger size, and waits at this one (see `unpinched`). */
-  pinched = false
+  /** From the start of an opening until the open ball no longer overlaps rock: `keepOutside` watches every step. */
+  guarding = false
+  /** Steps in which `keepOutside` put the centre back. Zero in ordinary play. */
+  faceGuardHits = 0
+  private readonly guardTo = new THREE.Vector3()
+  private readonly guardAt = new THREE.Vector3()
+  private readonly guardLeft = new THREE.Vector3()
+  private readonly guardNext = new THREE.Vector3()
+  private readonly guardStep = new THREE.Vector3()
+  private readonly guardRay = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 })
   /**
    * The springy Zorb (`zorb.lively`) holds for the morph in hand, latched when it begins so a
    * live settings change never reshapes a ball part way: opening on `openEase` with this power,
@@ -519,8 +523,8 @@ export class ZorbBall {
   private beginMorph(dir: -1 | 1, goal: number): void {
     const resizing = dir === 1 && this.radius > 0 && this.morphS === 1 && this.on
     this.morphDir = dir
+    if (dir === 1) this.guarding = true
     this.morphS = 0
-    this.pinched = false
     this.morphFrom = this.radius
     this.morphGoal = goal
     const full = Math.max(1e-3, this.target - (dir < 0 ? ZORB_RELEASE_RADIUS : 0))
@@ -565,58 +569,6 @@ export class ZorbBall {
     return want > vy ? want : this.carried ? Math.max(want, Math.min(vy, this.carryFloor(this.morphGoal - next))) : vy
   }
 
-  /**
-   * The size a steady opening may take this step: `wanted`, unless the ball would have nowhere to go (#1176).
-   * It opens at its own rate and pushes the vehicle aside (the owner, 8 December 2026, #425), so one
-   * wall, a slope or a notch open to the sky never holds it. Between faces that leave no way clear it
-   * used to reach full size anyway, and the solver then squeezed it out through the rock. There it
-   * keeps the largest size that fits with a little to spare, asks again every step, and grows on once it has rolled into room.
-   */
-  private unpinched(wanted: number): number {
-    const from = this.radius
-    if (this.pinched && !this.hasRoom(Math.min(wanted, from + PINCH_STEP), from)) return from
-    this.pinched = false
-    if (this.hasRoom(wanted, from)) return wanted
-    this.pinched = true
-    let low = from, high = wanted
-    for (let i = 0; i < 6; i++) {
-      const mid = (low + high) * 0.5
-      if (this.hasRoom(mid, from)) low = mid
-      else high = mid
-    }
-    return low
-  }
-
-  /**
-   * Whether a ball of radius `r` has a clear place within reach of where it is. By shape alone, from its present
-   * centre: its speed only lengthens the reach, so rolling or falling at a wall is not read as a pinch.
-   */
-  private hasRoom(r: number, from: number): boolean {
-    const centre = this.centre(this.openingCentre), shift = this.openingShift.set(0, 0, 0), v = this.body.linvel()
-    const reach = PINCH_REACH * (r + PINCH_CLEAR - from) + PINCH_SLACK + Math.hypot(v.x, v.y, v.z) * FIXED_DT
-    const x = centre.x, y = centre.y, z = centre.z
-    this.openingProbe.radius = Math.max(MIN_RADIUS, r) + PINCH_CLEAR
-    for (let round = 0; round < PINCH_ROUNDS; round++) {
-      centre.set(x + shift.x, y + shift.y, z + shift.z)
-      const bx = shift.x, by = shift.y, bz = shift.z
-      let deepest = 0
-      // One contact comes back for each collider, its deepest, so the other face of the same rock shows in a later round.
-      this.world.intersectionsWithShape(centre, ZERO_ROTATION, this.openingProbe, collider => {
-        const contact = collider.contactShape(this.openingProbe, centre, ZERO_ROTATION, 0)
-        if (contact) {
-          const n = contact.normal1, depth = -contact.distance
-          deepest = Math.max(deepest, depth)
-          const needed = depth - ((shift.x - bx) * n.x + (shift.y - by) * n.y + (shift.z - bz) * n.z)
-          if (needed > 0) shift.addScaledVector(n, needed)
-        }
-        return true
-      }, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, CARRY_GROUPS, undefined, this.body)
-      if (deepest <= PINCH_GIVE) return true
-      if (shift.lengthSq() > reach * reach) return false
-    }
-    return false
-  }
-
   /** Rapier sees a resized ball as penetration, not as a moving surface. Advance the
    * body along actual terrain normals to make room in this step. A wedge can push in
    * more than one direction. Limit the total displacement even for incompatible contacts. */
@@ -655,6 +607,81 @@ export class ZorbBall {
       this.lastVelocity.sub(push)
     }
     push.set(0, 0, 0)
+  }
+
+  /**
+   * Run after each physics step, with the ball's centre before it. An opening ball's centre never passes
+   * through a rock face (#1176). The ball outgrows the room around it on purpose: that is the push that
+   * frees a jammed vehicle, and nothing here limits its size, its rate or its force. But a rock mesh pushes
+   * a ball away from whichever side its centre is on, so a centre squeezed past a face is thrown on through
+   * the rock. The centre goes back to its own side and loses only its speed into the face, so the same push
+   * then slides it along the rock and out. Only a face met from the front counts: a ball that opens inside
+   * a hollow cliff can still leave it. Returns whether it moved the body.
+   */
+  keepOutside(from: THREE.Vector3): boolean {
+    if (!this.guarding || !this.collider || this.followsRemotePose || this.body.isKinematic()) return false
+    const to = this.centre(this.guardTo), at = this.guardAt.copy(from), left = this.guardLeft.subVectors(to, from)
+    let met = false
+    if (left.lengthSq() < FACE_MAX_STEP * FACE_MAX_STEP) {
+      const velocity = tmpV.copy(this.body.linvel())
+      for (let round = 0; round < FACE_ROUNDS; round++) {
+        const hit = this.faceAhead(at, left)
+        if (!hit) { at.add(left); break }
+        met = true
+        const n = hit.normal, share = hit.timeOfImpact / left.length()
+        const next = this.guardNext.copy(at).addScaledVector(left, share).addScaledVector(n, FACE_MARGIN)
+        // Another face stands closer than the margin: stay.
+        if (this.faceAhead(at, this.guardStep.subVectors(next, at))) break
+        at.copy(next)
+        left.multiplyScalar(1 - share)
+        left.addScaledVector(n, -left.dot(n))
+        const into = velocity.dot(n)
+        if (into < 0) velocity.addScaledVector(n, -into)
+      }
+      if (met) {
+        const p = this.body.translation(), v = this.body.linvel()
+        // Not a collision: keep it out of the impact flare (`observe`), as a hop's lift is.
+        this.lastVelocity.x += velocity.x - v.x; this.lastVelocity.y += velocity.y - v.y; this.lastVelocity.z += velocity.z - v.z
+        this.body.setTranslation({ x: p.x + at.x - to.x, y: p.y + at.y - to.y, z: p.z + at.z - to.z }, true)
+        this.body.setLinvel(velocity, true)
+        this.faceGuardHits++
+      }
+    }
+    if (!met && this.radius === this.target && this.isClear(to)) this.guarding = false
+    return met
+  }
+
+  /** The first rock face met from the front on the way from `at` along `move`, with its distance; none is null. */
+  private faceAhead(at: THREE.Vector3, move: THREE.Vector3): RAPIER.RayColliderIntersection | null {
+    const length = move.length()
+    if (!(length > 1e-6)) return null
+    const { origin, dir } = this.guardRay
+    dir.x = move.x / length; dir.y = move.y / length; dir.z = move.z / length
+    for (let gone = 0, i = 0; gone < length && i < 16; i++) {
+      origin.x = at.x + dir.x * gone; origin.y = at.y + dir.y * gone; origin.z = at.z + dir.z * gone
+      const hit = this.world.castRayAndGetNormal(this.guardRay, length - gone, false, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, CARRY_GROUPS, undefined, this.body)
+      if (!hit) return null
+      gone += hit.timeOfImpact
+      const type = hit.collider.shapeType()
+      // Rapier turns the normal of a face met from behind toward the ray. Only the face's id tells them apart: 0 in front, 1 behind.
+      // The ground itself is the ground guard's (`Vehicle.guardGround`).
+      const front = type === RAPIER.ShapeType.TriMesh ? hit.featureId === 0 : type !== RAPIER.ShapeType.HeightField && !hit.collider.containsPoint(at)
+      if (front) { hit.timeOfImpact = gone; return hit }
+      gone += 1e-3
+    }
+    return null
+  }
+
+  /** Whether the ball at `centre` overlaps no rock beyond the solver's ordinary give. */
+  private isClear(centre: THREE.Vector3): boolean {
+    let clear = true
+    this.openingProbe.radius = Math.max(MIN_RADIUS, this.radius)
+    this.world.intersectionsWithShape(centre, ZERO_ROTATION, this.openingProbe, collider => {
+      const contact = collider.contactShape(this.openingProbe, centre, ZERO_ROTATION, 0)
+      if (contact && contact.distance < -FACE_CLEAR) clear = false
+      return clear
+    }, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, CARRY_GROUPS, undefined, this.body)
+    return clear
   }
 
   /** A departing ball lends no motion to the driver's next chassis or world. */
@@ -858,6 +885,7 @@ export class ZorbBall {
     if (!this.collider) {
       // Vehicle.js 228-231: a fresh toggle restarts the scale from zero.
       this.radius = 0
+      this.guarding = true
       this.hasVelocity = false
       const com = this.body.localCom()
       this.offset.set(com.x, com.y + ZORB_KEEL, com.z)
@@ -893,14 +921,14 @@ export class ZorbBall {
         if (support) this.supportLiquid = support.liquid
         const growing = this.morphGoal > this.morphFrom
         if (growing) this.releaseDescent()
-        const next = !growing ? wanted : this.linearOpening ? this.unpinched(wanted) : this.openingRoom(wanted, dt, support)
+        const next = growing && !this.linearOpening ? this.openingRoom(wanted, dt, support) : wanted
         if (next !== this.radius) this.carry(next, dt, support)
         else if (this.carried) { this.settling = 1; this.settle(); this.carried = false }
         if (growing && this.linearOpening) this.separateOpening(next, dt)
         this.radius = next
-        // An opening held back maps the radius it has back to time, so it grows on from there.
+        // Only the original clearance-limited morph maps its remaining radius back to time.
         this.morphS = next === wanted ? progress
-          : openEaseInverse((next - this.morphFrom) / (this.target - this.morphFrom), this.lively ? this.easePower : this.linearOpening ? 1 : 2)
+          : openEaseInverse((next - this.morphFrom) / (this.target - this.morphFrom), this.lively ? this.easePower : 2)
         if (this.morphS >= 1) {
           this.morphDir = 0
           if (this.carried) this.settling = growing ? 1 : -1
@@ -1328,6 +1356,7 @@ export class ZorbBall {
       this.collider = null
     }
     this.radius = 0
+    this.guarding = false
     this.on = false
     this.hasVelocity = false
     this.masked = false

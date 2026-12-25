@@ -141,6 +141,11 @@ function open(kind: VehicleKind, site: Site, style: number) {
   } finally { shield.dispose(); v.dispose(); h.world.free() }
 }
 
+/** A thin rock shell standing at `x`, its front toward `facing` x. */
+const wall = (h: ReturnType<typeof harness>, x: number, facing: number) => h.world.createCollider(RAPIER.ColliderDesc.trimesh(
+  new Float32Array([x, -60, -60, x, 60, -60, x, 60, 60, x, -60, 60]), new Uint32Array(facing > 0 ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2]),
+  RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)))
+
 for (const lively of [false, true]) describe(`constant Zorb opening${lively ? ', springy (zorb.lively)' : ''}`, () => {
   beforeEach(() => { params.set('zorb.lively', lively) })
   it.each(['air', 'flat', 'wall', 'gully', 'inverted slope', 'water', 'lava'] as const)(
@@ -177,23 +182,39 @@ for (const lively of [false, true]) describe(`constant Zorb opening${lively ? ',
         }
       }
       expect(2 * v.zorb.target).toBeGreaterThan(roof)
-      // No bigger than the room, so the solver has nothing to push out through a face (#1176).
-      expect(v.zorb.radius).toBeLessThan(roof / 2 + .05); expect(v.zorb.radius).toBeGreaterThan(roof / 2 - .5)
     } finally { v.dispose(); h.world.free() }
   })
-  it('waits at the size of a gap between two walls, and grows on by itself once it is out (#1176)', () => {
+  it('opens fully in a gap too narrow for it, and its centre stays between the walls (#1176)', () => {
     params.set('zorb.morph', 1)
-    const h = harness(), long = 10, room = 4, v = createVehicle(h.game, h.terrain, 'buggy', new Vector3(0, 2, 0))
-    const walls = [-room - .5, room + .5].map(x => h.world.createCollider(
-      RAPIER.ColliderDesc.cuboid(.5, 30, long).setTranslation(x, 0, 0).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))))
+    const h = harness(), room = 4, v = createVehicle(h.game, h.terrain, 'buggy', new Vector3(0, 2, 0))
+    // Thin shells, as the rocks are: past one, the same contact would push the ball on through.
+    for (const side of [-1, 1]) wall(h, side * room, -side)
     try {
-      v.isLocal = false; h.step(v, 100); v.input.zorb = true; h.step(v, 100)
+      v.isLocal = false; h.step(v, 100); v.input.zorb = true
+      for (let i = 0; i < 200; i++) { h.step(v); expect(Math.abs(v.zorb.centre(new Vector3()).x)).toBeLessThan(room) }
       expect(room, 'the full ball does not fit').toBeLessThan(v.zorb.target)
-      expect(v.zorb.radius).toBeLessThan(room + .05); expect(v.zorb.radius).toBeGreaterThan(room - .5)
-      for (const wall of walls) expect(wall.contactCollider(v.zorb.collider!, 0)?.distance ?? 0).toBeGreaterThan(-.05)
-      for (let i = 0; i < 400 && v.body.translation().z < long + 2 * v.zorb.target; i++) { v.body.setLinvel({ x: 0, y: v.body.linvel().y, z: 8 }, true); h.step(v) }
-      expect(Math.abs(v.body.translation().x), 'it left by the end, not through a wall').toBeLessThan(room)
       expect(v.zorb.radius).toBeCloseTo(v.zorb.target, 4)
+    } finally { v.dispose(); h.world.free() }
+  })
+  it.each([['put back when it met the front', 1], ['let through when it met the back', -1]] as const)('a centre thrown through a rock face is %s (#1176)', (_, facing) => {
+    params.set('zorb.morph', 1)
+    const h = harness(0), v = createVehicle(h.game, h.terrain, 'buggy', new Vector3(0, 30, 0))
+    wall(h, -3, facing)
+    try {
+      v.isLocal = false; h.step(v, 5); v.input.zorb = true; h.step(v, 5)
+      const before = v.zorb.centre(new Vector3()), p = v.body.translation()
+      expect(before.x, 'it starts on the open side').toBeGreaterThan(-3)
+      v.body.setTranslation({ x: p.x - 4, y: p.y, z: p.z + 1 }, true); v.body.setLinvel({ x: -20, y: 0, z: 5 }, true)
+      v.postPhysics(FIXED_DT)
+      const after = v.zorb.centre(new Vector3()), speed = v.body.linvel()
+      if (facing > 0) {
+        // Back on its own side, just off the face, with what slides along it kept.
+        expect(after.x).toBeGreaterThan(-3); expect(after.x).toBeLessThan(-2.9); expect(after.z).toBeCloseTo(before.z + 1, 2)
+        expect(speed.x).toBeCloseTo(0, 4); expect(speed.z).toBeCloseTo(5, 4)
+      } else {
+        // The back of a face: the ball opened inside the rock, and may leave it.
+        expect(after.x).toBeCloseTo(before.x - 4, 4); expect(speed.x).toBeCloseTo(-20, 4)
+      }
     } finally { v.dispose(); h.world.free() }
   })
   it('opens on time in a notch 60 degrees steep that is open to the sky (#1176)', () => {

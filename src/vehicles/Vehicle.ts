@@ -1111,7 +1111,9 @@ export abstract class Vehicle implements System {
     // body marks it stale, and the second read below goes back to Rapier.
     const rawT = this.state.translation()
     const kinematic = this.body.isKinematic()
-    const moved = this.guardGround(rawT, kinematic)
+    let moved = this.guardGround(rawT, kinematic)
+    // An opening Zorb is pushed hard by the rock around it; its centre stays on its own side of every face (#1176).
+    if (this.zorb.guarding && this.zorb.keepOutside(this.zorb.centre(this.zorbCentre, this.currPos, this.currQuat))) moved = true
     this.prevPos.copy(this.currPos)
     this.prevQuat.copy(this.currQuat)
     const t = moved ? this.state.translation() : rawT
