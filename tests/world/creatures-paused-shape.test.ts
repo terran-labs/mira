@@ -7,6 +7,7 @@ import { afterAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import type { Game } from '../../src/core/Game'
 import { CAST, createCast } from '../../src/world/creatures/cast'
+import { activeIceFauna } from '../../src/world/creatures/iceFauna'
 import { applyPlanet } from '../../src/world/planets'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { generateTerrain } from '../../src/world/terrain/generate'
@@ -34,11 +35,14 @@ describe('a paused game', () => {
         const frame = (dt: number) => { seconds += dt; clock += dt; cast.update(seconds) }
         for (const name of names) {
           const root = scene.getObjectByName(name)!
-          const joints = () => { THREE.Object3D.prototype.updateMatrixWorld.call(root, true); const all: number[] = []; root.traverse(node => { all.push(...node.matrixWorld.elements) }); return all }
+          // Its joints. The soft shadow under it is a mesh of its own, laid on the ground only for a camera that is near.
+          const joints = () => { THREE.Object3D.prototype.updateMatrixWorld.call(root, true); const all: number[] = []; root.traverse(node => { if (!(node as THREE.Mesh).isMesh) all.push(...node.matrixWorld.elements) }); return all }
+          // The animals of the ice have no place in the scene before they are first drawn, so their family is asked.
+          const find = () => { const one = activeIceFauna()?.animals().find(each => each.name === name); if (one) at.set(one.x, one.y, one.z); else root.getWorldPosition(at) }
           const seen = () => ({ shown: root.visible, shape: root.visible ? root.userData.level : undefined })
           // From where it is drawn plainly, if at all.
-          root.getWorldPosition(at)
-          for (let i = 0; i < 2; i++) { camera.position.set(at.x + 45, at.y + 2, at.z); frame(.02); root.getWorldPosition(at) }
+          find()
+          for (let i = 0; i < 2; i++) { camera.position.set(at.x + 45, at.y + 2, at.z); frame(.02); find() }
           const far = seen(), before = joints()
           game.isPaused = true
           camera.position.set(at.x + 2, at.y + .5, at.z)
