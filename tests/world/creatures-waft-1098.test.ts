@@ -264,7 +264,7 @@ it('keeps daylight between the hems while exchanging caps', () => {
 
 // The arrival bearing looks for the volcano and water even on this flat test ground.
 function flatMire(padX = 0) {
-  return { seed: 42, size: 1024, settings: { look: LOOK_MIRE }, roads: [],
+  return { seed: 42, size: 1024, cell: 4, resolution: 257, heights: new Float32Array(257 * 257).fill(.2), settings: { look: LOOK_MIRE }, roads: [],
     layout: { spawns: [{ x: padX, z: 0 }], volcano: { x: 0, z: 400 } },
     lava: { lake: null, pools: [], rivers: [] } }
 }
