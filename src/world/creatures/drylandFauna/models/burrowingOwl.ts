@@ -43,8 +43,9 @@ export const burrowingOwl: DrylandBuilder<OwlPose> = (ctx,root) => {
     // to meet the rim of the iris, including on the side of the face.
     const radius = Math.hypot(z-2.18,p.y-20.33)
     const disc = 1-smooth(radius,1.89,3.08)
-    const arch = 22.31-.33*Math.max(0,z-3.02)**2-.14*Math.max(0,1.13-z)**2
-    const brow = (1-smooth(Math.abs(p.y-arch),.4,1.03))*smooth(z,.08,.87)
+    const arch = 22.31-.29*Math.max(0,z-2.76)**2-.14*Math.max(0,1.13-z)**2
+    const cheek = smooth(z,3.28,5.16)
+    const brow = (1-smooth(Math.abs(p.y-arch),.4,1.03+.28*cheek))*smooth(z,.08,.87)*(1-cheek)
     const chin = (1-smooth(Math.abs(p.y-18.19),.2,.91))*disc
     p.x += (5.32-p.x)*disc*.92
     return mix(mix(body,tawny,disc*.86),milk,Math.max(chin,brow))
@@ -89,7 +90,7 @@ export const burrowingOwl: DrylandBuilder<OwlPose> = (ctx,root) => {
       const row = (u*16-1)*Math.PI*2/3
       const across = 6*Math.acos(h)+1.04*(1-Math.cos(row*.5))
       const spot = smooth(Math.cos(row),-.21,.92)*smooth(Math.cos(across),-.29,.95)
-      const covert = mix(umber,milk,(.065+.86*spot)*(1-smooth(u,.59,.91)))
+      const covert = mix(umber,milk,(.045+.39*spot)*(1-smooth(u,.59,.91)))
       const bar = .19+.43*smooth(Math.cos(u*27+h*2.7),-.1,.9)
       return mix(mix(covert,dark,bar*smooth(u,.38,.96)),milk,.53*smooth(-s*f,.17,.86))
     },{ rings:10,nearRings:16,steps:2,fixedUp:[1,0,0],grain })
@@ -100,6 +101,17 @@ export const burrowingOwl: DrylandBuilder<OwlPose> = (ctx,root) => {
         [x-.84+spread,15.69,s*(tip-1.38),.91,.21],[x-1.31+spread,15.41,s*tip,.42,.088]],
       (_,__,___,u) => mix(mix(umber,dark,.67*smooth(u,.41,.68)),wheat,smooth(u,.88,1)),
       { rings:5,steps:1,fixedUp:[1,0,0],near:'only',grain })
+    }
+    // The low row of coverts follows the forearm. Their rounded tips
+    // overlap the flight feathers when folded and line the trailing
+    // edge when the wing opens.
+    feathers.over(fixed(frame,coverts))
+    for (let j=0;j<4;j++) {
+      const z = 8.61+1.35*j, end = -7.7-.41*j+.16*(j-1.5)**2
+      feathers.loft([[-1.62,17.58,s*z,.49,.22],[-4.31,17.97,s*(z+.21),.94,.29],
+        [end+.83,17.78,s*(z+.37),.84,.22],[end,17.44,s*(z+.41),.29,.1]],
+      (_,h,__,u) => mix(umber,wheat,.1+.27*smooth(u,.65,.96)+.29*smooth(1-Math.abs(h),.55,.98)),
+      { rings:6,steps:1,fixedUp:[0,0,1],near:'only',grain })
     }
     return { arm,elbow,wrist,mantle,coverts,s }
   })
