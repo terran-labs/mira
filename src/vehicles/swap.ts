@@ -224,8 +224,13 @@ export function createVehicleSwapper(
     return entries
   }
 
-  /** A body the player is waiting for is finished without further pauses, and mounts only once it is whole. */
-  const finishNow = (vehicle: Vehicle) => { if (!vehicle.bodyReady) hurry(vehicle.waitForCoveredBody()) }
+  /**
+   * A truck the player is waiting for is finished without further pauses, and mounts only once it is whole. Only the
+   * trucks take these pauses: hurrying for a buggy would build the parked trucks in one go and hold the buggy up.
+   */
+  const finishNow = (vehicle: Vehicle) => {
+    if ((vehicle.kind === 'cyber' || vehicle.kind === 'omega') && !vehicle.bodyReady) hurry(vehicle.waitForCoveredBody())
+  }
 
   const ensureParkedVehicle = (kind: VehicleKind, config: number): Vehicle | undefined => {
     const key = cacheKey(kind, config)

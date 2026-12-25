@@ -72,7 +72,10 @@ export async function breathe(budgetMs = 8): Promise<void> {
   turnStart = performance.now()
 }
 
-/** Someone waits for `work` now: until it settles, nothing takes further turns (`breathe`). */
+/**
+ * Someone waits for `work` now: until it settles, nothing takes further turns (`breathe`). Should it never settle, as
+ * when a download hangs for good, the pauses stay off and later work is done in one go. That is slower, never wrong.
+ */
 export function hurry(work: Promise<unknown>): void {
   hurried++
   const done = () => { hurried-- }
