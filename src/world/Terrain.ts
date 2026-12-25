@@ -317,6 +317,12 @@ export interface Terrain {
    * saved spot at entry (terrain/treeClearance.ts), not for each frame.
    */
   forEachTreeSolidNear?(x: number, z: number, reach: number, visit: (solid: Readonly<import('./terrain/trees').TreeSolid>) => void): void
+  /**
+   * Every solid granite rock with stone within `reach` of (x, z) (cliffs, meadow rocks and their
+   * loose blocks), able to say what its own surface holds. For a saved spot at entry
+   * (terrain/rockClearance.ts), not for each frame.
+   */
+  rocksNear?(x: number, z: number, reach: number): readonly import('./terrain/graniteBoulders/rockShell').RockShell[]
   /** Reduce or restore render detail (level of detail distances). Visual only. */
   setRenderQuality?(quality: TerrainRenderQuality): void
   /**
