@@ -26,6 +26,7 @@ import { pbrRocksActive, terrainPbrRocks } from '../../src/world/terrain/pbrTerr
 import { buildGlacialErraticGeometry, createGlacialErraticMaterial } from '../../src/world/terrain/MarsRocks'
 import { buildShoreStoneGeometry, createShoreBoulderMaterial, SHORE_DETAIL } from '../../src/world/terrain/ShoreBoulders'
 import { createEnvironment } from '../../src/world/Environment'
+import type { DeviceClass } from '../../shared/device'
 import type { Game } from '../../src/core/Game'
 import type { Terrain } from '../../src/world/Terrain'
 import { validateShaderMesh } from '../lib/shaderScope'
@@ -51,8 +52,8 @@ const LAYERED_WORLDS: Readonly<Record<LayeredWorld, readonly [number, boolean, b
   desert: [1, false, false, 20000],
 }
 
-function buildAlpineGroundWgsl(prof: 1 | 2, level: QualityLevel, pbr: 0 | 1, world: 'alpine' | LayeredWorld = 'alpine', shadeFirst = false, granted = GROUND_SAMPLED_TEXTURES) {
-  noteGrantedSampledTextures({ backend: { isWebGPUBackend: true, device: { limits: { maxSampledTexturesPerShaderStage: granted } } } })
+function buildAlpineGroundWgsl(prof: 1 | 2, level: QualityLevel, pbr: 0 | 1, world: 'alpine' | LayeredWorld = 'alpine', shadeFirst = false, granted = GROUND_SAMPLED_TEXTURES, on: DeviceClass = prof === 1 ? 'phone' : 'desktop') {
+  noteGrantedSampledTextures({ backend: { isWebGPUBackend: true, device: { limits: { maxSampledTexturesPerShaderStage: granted } } } }, false, on)
   params.set(qualityProfile.def.id, prof)
   params.set(qualityLevel.def.id, level)
   for (const [id, v] of Object.entries(presetFor(level))) params.set(id, v)
@@ -176,7 +177,7 @@ describe('biome KTX2 PBR terrain packs (#762)', () => {
     }
   })
 
-  it('leaves a lava world its generated ground on a device with no texture to spare, and says so (#926)', () => {
+  it('leaves a lava world its generated ground on a computer with no texture to spare, and says so (#926)', () => {
     // The bug this catches: Volcanic at Ultra asks for one texture too many and no ground is drawn at all.
     for (const granted of [16, 17]) {
       const generated = buildAlpineGroundWgsl(2, 5, 0, 'volcanic', false, granted), pack = buildAlpineGroundWgsl(2, 5, 1, 'volcanic', false, granted)

@@ -9,7 +9,7 @@ import { onFieldSwitches } from '../../core/fieldSwitches'
 import { flashSwitches } from '../../core/flashSwitches'
 import { resolvedQualityProfile } from '../../core/quality'
 import { setGroundReport } from '../../core/groundReport'
-import { GROUND_SAMPLED_TEXTURES, grantedSampledTextures } from '../../core/textureBudget'
+import { grantedSampledTextures, lavaPackTextures } from '../../core/textureBudget'
 import type { GroundNode } from './material'
 import { shadeAt } from './seamShift'
 import { rockSnowColour, rockSnowCover } from './alpineRockSnow'
@@ -126,6 +126,7 @@ function createPlaceholderPack(): THREE.DataArrayTexture {
     }
   }
   const tex = new THREE.DataArrayTexture(data, size, size, layers)
+  tex.name = 'Ground photographs (not here yet)'
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping
   tex.magFilter = THREE.LinearFilter
   tex.minFilter = THREE.LinearMipmapLinearFilter
@@ -379,7 +380,7 @@ setGroundReport(() => {
   const granted = `${grantedSampledTextures()} textures per shader granted`
   if (!entered) return 'no world built yet'
   const { packId, withheld } = entered
-  if (withheld) return `generated; the ${withheld} photographs need ${GROUND_SAMPLED_TEXTURES} textures per shader and this device granted ${grantedSampledTextures()}, so they were not downloaded`
+  if (withheld) return `generated; the ${withheld} photographs need ${lavaPackTextures()} textures per shader and this device granted ${grantedSampledTextures()}, so they were not downloaded`
   if (!packId) return `generated; this world has no photographs; ${granted}`
   const { stats } = runtimeFor(packId)
   if (flashSwitches.pbrRocks0 || terrainPbrRocks.value <= 0.5) return `generated; the ${packId} photographs are switched off; ${granted}`
@@ -482,6 +483,7 @@ export function ensureTerrainPbrPackLoaded(packId: TerrainPbrPackId = 'alpine'):
       // The player left this world while the pack was on its way: residency has disposed it.
       if (!residency.settle(ticket, tex)) return
       rt.loadedTexture = tex
+      tex.name = `Ground photographs (${packId})`
       rt.node.value = tex
       rt.loadedU.value = 1
       rt.version++
