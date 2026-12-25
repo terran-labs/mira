@@ -944,8 +944,8 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
   m.rootedIn = `${Object.keys(layers).sort().join('+')}:${reach}:${trunk ?? ''}`
   /** The ground's colour, and 1 where a vertex found it (0 elsewhere), the colour weighted by it. */
   const seen: N = varyingProperty('vec4', 'vFootGround')
-  /** How far up the climb a point is: 0 on the ground, 1 where the bark is whole. */
-  const up: N = varyingProperty('float', 'vFootUp')
+  /** How far up the climb a point is: 0 on the ground, 1 where the bark is whole. A `BarkMaterial` has room for it. */
+  const up: N = m.footUp ?? varyingProperty('float', 'vFootUp')
 
   m.setupPosition = function rootedPosition(this: N, builder: unknown) {
     const local = Object.getPrototypeOf(this).setupPosition.call(this, builder)

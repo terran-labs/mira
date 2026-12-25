@@ -22,7 +22,7 @@
  * to look up. The root's mix is laid over this one.
  */
 import * as T from 'three/webgpu'
-import { If, diffuseColor, diffuseContribution, mix, normalView, positionGeometry, positionWorld, property, renderGroup, smoothstep, uniform, varying, vec3, vec4 } from 'three/tsl'
+import { If, diffuseColor, diffuseContribution, float, mix, modelWorldMatrix, normalView, positionGeometry, positionLocal, property, renderGroup, smoothstep, uniform, varyingProperty, vec2, vec3, vec4 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import { outdoorMinimum } from './alpineCliffs/surface'
 import { seaLevel } from '../seaLevel'
@@ -140,6 +140,14 @@ const state = new T.Vector2(barkGroundBlend.value, 0)
 const stateU = uniform(state).setGroup(renderGroup).onRenderUpdate(() => state.set(barkGroundBlend.value, seaLevel()))
 
 /**
+ * What a vertex tells its pixels about its bark: x, how much of its ground is sand; y, how much of the ground's
+ * colour it takes; z, how far up the foot's climb it is, which only `rootInGround` sets. One of the sixteen inputs
+ * a desktop's pixel shader has, not two: with the ground's colour in it and the foot beside it, the Desert's and
+ * the Archipelago's plants had none left (#1067).
+ */
+const barkPlace: N = varyingProperty('vec3', 'vBarkPlace')
+
+/**
  * A plant's material whose bark matches its ground. Call `bark` before the first build.
  *
  * The colour goes in after three has applied the texture, the vertex colours and the instance's: put
@@ -148,8 +156,12 @@ const stateU = uniform(state).setGroup(renderGroup).onRenderUpdate(() => state.s
  * `rootInGround`, which wraps the class's, can still lay the foot over it.
  */
 export class BarkMaterial extends T.MeshStandardNodeMaterial {
-  /** Per vertex: the colour of the ground it stands in, and how much of that its bark takes. */
+  /** The colour of the ground it stands in, and how much of that its bark takes. */
   private barkGround: N = null
+  /** Per vertex: the first two numbers of `barkPlace`. */
+  private barkVertex: N = null
+  /** Where `rootInGround` puts how far up the foot's climb a point is, in place of an input of its own. */
+  readonly footUp: N = barkPlace.z
   /** How much of its far side a point has lit: 0 by day, all of it on bark, and a part on petals and leaves. */
   private barkNight: N = null
 
@@ -162,11 +174,20 @@ export class BarkMaterial extends T.MeshStandardNodeMaterial {
     const { soil, sand } = groundTones(look)
     const up = positionGeometry.y
     // The ground is taken to pass through the plant's own foot.
-    const sandy = (): N => smoothstep(SAND_LOW, SAND_HIGH, positionWorld.y.sub(up).sub(stateU.y)).oneMinus().mul(SAND)
+    const base = modelWorldMatrix.mul(vec4(positionLocal, 1)).y.sub(up)
     // The Mire's shore is its soil, near enough.
-    const ground = tone(soil).distanceTo(tone(sand)) < 0.05 ? vec3(tone(soil)) : mix(vec3(tone(soil)), vec3(tone(sand)), sandy())
-    this.barkGround = varying(vec4(ground, barkGroundShare(up, top, fade).mul(stateU.x).mul(wood)))
+    const plain = tone(soil).distanceTo(tone(sand)) < 0.05
+    const sandy = plain ? float(0) : smoothstep(SAND_LOW, SAND_HIGH, base.sub(stateU.y)).oneMinus().mul(SAND)
+    this.barkVertex = vec2(sandy, barkGroundShare(up, top, fade).mul(stateU.x).mul(wood))
+    this.barkGround = vec4(plain ? vec3(tone(soil)) : mix(vec3(tone(soil)), vec3(tone(sand)), barkPlace.x), barkPlace.y)
     this.barkNight = upright.mul(dusk)
+  }
+
+  // Once three has placed and swayed the vertex. The foot, which wraps this, sets its own number after it.
+  override setupPosition(builder: T.NodeBuilder): ReturnType<T.MeshStandardNodeMaterial['setupPosition']> {
+    const local = super.setupPosition(builder)
+    if (this.barkVertex) barkPlace.assign(vec3(this.barkVertex, 0))
+    return local
   }
 
   override setupDiffuseColor(builder: T.NodeBuilder): void {

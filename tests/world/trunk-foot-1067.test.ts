@@ -136,7 +136,7 @@ describe('trunks rooted in the ground (#1067)', () => {
   }
 
   // Bug: a browser refuses a pixel shader with one input too many and never draws the plant. Desktop Alpine lost every
-  // conifer branch ("17 inputs exceeds the maximum (16)"), and several of these plants have none to spare.
+  // conifer branch ("17 inputs exceeds the maximum (16)"), and the Desert's and the Archipelago's plants once had none to spare.
   const counts: string[] = []
   afterAll(() => console.info(`pixel inputs, foot and all: ${counts.join(', ')}`))
   for (const [name, plant] of Object.entries(plants)) for (const backend of ['webgpu', 'webgl2'] as const) {
