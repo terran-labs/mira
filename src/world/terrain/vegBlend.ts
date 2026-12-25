@@ -873,7 +873,7 @@ export const bedShareNode = (height: N, band: number): N => Fn(() => {
 // ---------------------------------------------------------------------------------------
 
 /** What a foot asks for the ground: where it is and how it leans, and what it is painted there. */
-export interface FootGround { reader: GroundReader; look: Pick<TerrainMaterial, 'footGround'> }
+export interface FootGround { reader: GroundReader; look: Pick<TerrainMaterial, 'footGround' | 'mireRun'> }
 
 let footGround: FootGround | null = null
 
