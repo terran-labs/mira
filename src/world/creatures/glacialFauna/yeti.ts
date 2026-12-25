@@ -9,7 +9,7 @@ import { Sculpt, sides, color, mix, smooth, type Coat, type Paint, type Socket }
 import { strand, fixed, type Hold } from '../worldFauna/skin'
 import { shapeLids } from './yetiLids'
 import { yetiSkeleton, type YetiSkeleton } from './yetiSkeleton'
-import { makePack, type YetiPack } from './yetiPack'
+import { makePack, packPressure, type YetiPack } from './yetiPack'
 import { combYeti } from './yetiFur'
 import { yetiMotion } from './yetiPose'
 import type { YetiAge } from './yetiSpecies'
@@ -206,7 +206,10 @@ function sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: BipedPalette, build: B
       const rear = smooth(-p.x / g, .01, .35)
       const shoulder = smooth(p.y, y(1.70), y(2.29)) * (1 - smooth(p.y, y(2.21), y(2.48)))
       const rump = smooth(p.y, y(.84), y(1.19)) * (1 - smooth(p.y, y(1.35), y(1.93)))
-      p.x += g * rear * (.155 * shoulder - .095 * rump)
+      // Keep the original support under the sling. The baby leans
+      // against this patch during both the stride and the crouch.
+      const support = ctx.carries ? packPressure(p.x, p.y, p.z, g) : 0
+      p.x += g * rear * (.155 * shoulder * (1 - .85 * support) - .095 * rump)
       // The haunch is fullest a palm above the snow. Pull the low rings
       // back under it and let the waist narrow below the rib cage.
       const haunch = smooth(p.y, y(.867), y(1.08)) * (1 - smooth(p.y, y(1.08), y(1.48)))
