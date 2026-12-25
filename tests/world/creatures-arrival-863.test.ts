@@ -143,6 +143,12 @@ it.each([982014, 4242, 1])('Fire %i keeps its herd in the same place when plants
   }
   expect(more.length - plants.length, 'plants added').toBeGreaterThan(1000)
   expect(home(more).plan).toEqual(plan)
+  // Low plants may fill the way to them. Where the herd is seen, there is such a way, and it starts under the camera.
+  const walk = bare.filter(c => c.radius > 5), lines = bare.filter(c => c.radius <= 5), seen = Boolean(arrival.taken && arrival.taken.away <= 38)
+  expect(walk.every(c => c.under === 0)).toBe(true)
+  expect(lines.length > 0).toBe(seen)
+  for (const c of lines) expect(Number.isFinite(c.under) && c.under >= 0, `${c.under} m`).toBe(true)
+  if (seen) expect(Math.max(...lines.map(c => c.under))).toBeGreaterThan(1.5)
 }, 60_000)
 
 // The nearest file lived 380 to 1100 m from the start of the public Glacial, 526290 (25 December 2026).

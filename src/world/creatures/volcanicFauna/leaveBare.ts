@@ -1,20 +1,22 @@
-import { wrapDelta } from '../../../../shared/wrap'
 import type { TerrainData } from '../../terrain/generate'
 import type { HeightSampler } from '../../terrain/sampler'
-import { Arrival, BEHIND } from '../arrival'
+import { Arrival } from '../arrival'
 import type { WorldPlant } from '../plantClearance'
 import { BANK_ROOM, HERD, planVolcanic, TORTOISE_SIZE } from './plan'
 
-/** Ground that no plant may grow on. */
-export interface BareGround { x: number; z: number; radius: number }
+/** Ground where no plant may grow higher than `under` metres: 0 where the herd walks, more under a line along which it is seen. */
+export interface BareGround { x: number; z: number; radius: number; under: number }
 
 /** Metres between two of these circles, and how wide a line of sight stays free of leaves to either side. */
 const APART = 1, SIGHT = 1
+/** How far up a shell the lines aim, metres: low, so that a plant just under them hides no more than the feet. */
+const LOW = .2
 
 /**
  * For a plan that adds plants to Fire after the tortoises have their home (#863, #1093): the ground they walk on, and the lines along
  * which a visitor sees them from the start. A plant whose whole width keeps off every circle neither stands in their way nor hides
- * them, and they live in the same place with it as without it.
+ * them, and they live in the same place with it as without it. Moss and low ferns may fill the ground under a line of sight, so that
+ * the way to them does not look cleared: what stays lower than `under` hides nobody.
  *
  * Only for plants. It says nothing about where one may build, drive, land or fly: the pads, the roads and the way ahead are not in it.
  *
@@ -27,16 +29,18 @@ export function plantsLeaveBareForTortoises(data: TerrainData, sampler: HeightSa
   const plan = planVolcanic(data, (x, z) => sampler.heightAt(x, z), sea, clear, arrival, plants)
   if (!plan) return bare
   const [a, b] = plan.groups[0].stops, dx = b.x - a.x, dz = b.z - a.z, long = Math.sqrt(dx * dx + dz * dz), hx = dx / long, hz = dz / long
-  const line = (fromX: number, fromZ: number, toX: number, toZ: number, radius: number) => {
-    const u = wrapDelta(fromX, toX, data.size), v = wrapDelta(fromZ, toZ, data.size), n = Math.ceil(Math.sqrt(u * u + v * v) / APART)
-    for (let i = 0; i <= n; i++) bare.push({ x: fromX + u * i / n, z: fromZ + v * i / n, radius })
-  }
   // A little more than the room itself, so that nothing grows into it between two circles.
-  line(a.x, a.z, b.x, b.z, BANK_ROOM + .05)
-  const eyeX = arrival.x - arrival.hx * BEHIND, eyeZ = arrival.z - arrival.hz * BEHIND
+  const steps = Math.ceil(long / APART)
+  for (let i = 0; i <= steps; i++) bare.push({ x: a.x + dx * i / steps, z: a.z + dz * i / steps, radius: BANK_ROOM + .05, under: 0 })
   for (const k of [0, .25, .5, .75, 1]) for (const [along, side, scale] of HERD) {
     const x = a.x + hx * (long * k + along) - hz * side, z = a.z + hz * (long * k + along) + hx * side
-    if (arrival.points(x, z, TORTOISE_SIZE * scale, .6 * scale) > 0) line(eyeX, eyeZ, x, z, SIGHT)
+    if (arrival.points(x, z, TORTOISE_SIZE * scale, .6 * scale) > 0) arrival.sightline(x, z, LOW * scale, APART, (px, pz, over) => {
+      // Over the highest ground of the circle, not only over its middle.
+      const middle = sampler.heightAt(px, pz)
+      let rise = 0
+      for (const [u, v] of [[SIGHT, 0], [-SIGHT, 0], [0, SIGHT], [0, -SIGHT]]) rise = Math.max(rise, sampler.heightAt(px + u, pz + v) - middle)
+      bare.push({ x: px, z: pz, radius: SIGHT, under: Math.max(0, over - rise) })
+    })
   }
   return bare
 }

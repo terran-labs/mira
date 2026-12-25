@@ -65,7 +65,7 @@ export interface ArrivalPlace {
 /** The driver's eye over the ground, metres: a buggy at rest (MiraBuggy's ride height and seat). */
 const EYE = 1.6
 /** The chase camera stands this far behind it, metres. */
-export const BEHIND = 10
+const BEHIND = 10
 /** How much further than it stands on arrival a first animal is still drawn, metres: a turn on the pad, or a larger vehicle's camera. */
 const FIRST_SIGHT_MARGIN = 5
 /**
@@ -256,6 +256,21 @@ export class Arrival {
       if (this.walls.overlaps(px, pz, .2) || this.screens.overlaps(px, pz, .2) || !this.clear(px, pz, .2)) return 0
     }
     return POINTS * long / ahead
+  }
+
+  /**
+   * Every `pace` metres along the line on which the chase camera sees something `up` metres over the ground at a point: where that
+   * is, and how many metres over the ground there the line runs. It goes under the ground where the ground hides it.
+   */
+  sightline(x: number, z: number, up: number, pace: number, each: (x: number, z: number, over: number) => void): void {
+    const { data, sampler, fall, hx, hz } = this
+    const ex = this.x - hx * BEHIND, ez = this.z - hz * BEHIND, eye = this.eye - EYE + LENS
+    const dx = wrapDelta(ex, x, data.size), dz = wrapDelta(ez, z, data.size), far2 = dx * dx + dz * dz, n = Math.ceil(Math.sqrt(far2) / pace)
+    const top = sampler.heightAt(x, z) + up - far2 * fall - eye
+    for (let i = 0; i <= n; i++) {
+      const u = i / n, px = ex + dx * u, pz = ez + dz * u
+      each(px, pz, eye + top * u + far2 * u * u * fall - sampler.heightAt(px, pz))
+    }
   }
 
   /**
