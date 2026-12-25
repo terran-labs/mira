@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import {
-  countStats, filterDesigns, groupsOf, parseLabParams, pickAutoLod, resolveDesign, resolveLod, RollingAverage, stageFraming, stressGrid,
+  countStats, filterDesigns, frontGridDistance, groupsOf, parseLabParams, pickAutoLod, resolveDesign, resolveLod, RollingAverage, stageFraming, stageShadow, STUDIO_FLOOR_RADIUS, stressGrid,
 } from '../../src/dev/vehicleLab/logic'
 import type { LabDesignInfo } from '../../src/dev/vehicleLab/types'
 
@@ -117,6 +117,35 @@ describe('vehicle comparisons', () => {
   it('retains an explicit camera distance for matched views', () => {
     const { distance, maxDistance } = stageFraming(90, .25, true, 212)
     expect(Math.min(distance, maxDistance)).toBe(212)
+  })
+
+  it('keeps both rows of decks inside the free phone width and height', () => {
+    const size = new THREE.Vector3(1.4, .22, 4.4)
+    const dir = new THREE.Vector3(0, .9, -.44).normalize()
+    const distance = frontGridDistance(size, dir, .14, .26)
+    const up = new THREE.Vector3(0, -dir.z, dir.y)
+    for (const x of [-1, 1]) for (const y of [-1, 1]) for (const z of [-1, 1]) {
+      const p = new THREE.Vector3(x, y, z).multiply(size).multiplyScalar(.5)
+      const depth = distance - p.dot(dir)
+      expect(Math.abs(p.x)).toBeLessThan(.14 * depth)
+      expect(Math.abs(p.dot(up))).toBeLessThan(.26 * depth)
+    }
+  })
+
+  it('keeps both ends of a raised Opal lineup and their shadows inside the light and floor', () => {
+    const { key, radius, far, floorScale } = stageShadow(100, 145)
+    const camera = new THREE.OrthographicCamera(-radius, radius, radius, -radius, 1, far)
+    camera.position.copy(key)
+    camera.lookAt(0, 0, 0)
+    camera.updateMatrixWorld()
+    for (const x of [-98, 98]) for (const z of [-24, 24]) {
+      const point = new THREE.Vector3(x, 33, z)
+      const shadow = point.clone().addScaledVector(key, -point.y / key.y)
+      expect(shadow.length()).toBeLessThan(STUDIO_FLOOR_RADIUS * floorScale)
+      for (const p of [point, shadow]) {
+        for (const v of p.project(camera).toArray()) expect(Math.abs(v)).toBeLessThan(1)
+      }
+    }
   })
 })
 
