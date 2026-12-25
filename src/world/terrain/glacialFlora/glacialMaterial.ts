@@ -71,9 +71,9 @@ const REST = 0.3
 /** The hearts' and the veins' brightness beside each other, as the owner judged them. */
 const HEART_GAIN = 2.8
 const VEIN_GAIN = 0.9
-/** The soft point in a needle cluster's heart, beside a bud's, and the share that carry one of the clusters all three meshes have. */
-const CROWN_GAIN = 0.6
-const CROWN_SHARE = 0.25
+/** The soft point in a needle cluster's heart, as bright at its middle as a vein, and the share that carry one of the clusters all three meshes have. */
+const CROWN_GAIN = 1
+const CROWN_SHARE = 0.2
 /** Fine lines soften and go between these distances; what a far plant keeps is a few points. */
 const LINE_NEAR = 40
 const LINE_FAR = 120
@@ -81,6 +81,8 @@ const LINE_FAR = 120
 const TWIST = 3 / (2 * Math.PI)
 /** The pale frost a body is drawn to at night: the ice's own ground colour (palettes.ts, ice). */
 const FROST: [number, number, number] = [0.62, 0.74, 0.86]
+/** The same brightness in the needles' own cold blue green, so a crown stands apart from its trunk and its ground by colour and not by light. */
+const NEEDLE_FROST: [number, number, number] = [0.38, 0.8, 0.92]
 /** A trunk's far side is lit at night (barkGround.ts) only beside it: gone between these distances, where a stand reads as one dark shape with small lights in it. */
 const BARK_SHADE_NEAR = 15
 const BARK_SHADE_FAR = 35
@@ -119,7 +121,9 @@ function surface(atlas: T.Texture) {
   const scatter = pearl.mul(rim.mul(0.31).add(back.mul(0.11)).mul(leaf))
   // A Bristlecone's needles and icicles.
   const needle = step(pigment4.w, 1).mul(bark.oneMinus())
-  return { normal, facing, coord, map, grain, leaf, bark, clear, needle, packed: pigment4.w, shade, scatter }
+  // A part's hidden core, or the number of a needle's cluster.
+  const core = pigment4.w.fract().sub(CORE_BASE).mul(1 / CORE_SPAN).saturate()
+  return { normal, facing, coord, map, grain, leaf, bark, clear, needle, core, packed: pigment4.w, shade, scatter }
 }
 type Surface = ReturnType<typeof surface>
 
@@ -223,32 +227,38 @@ function cracks(s: Surface, far: N, own: N): N {
 }
 
 /**
- * Hearts: seen into. Through a bud's wall where it faces the eye, dark toward its outline, through
- * the cracks in a trunk's bark, and where the needles of some clusters meet: a soft point that is
- * brightest at the cluster's heart and spent a hand's breadth out along its needles. By day it is off.
+ * Hearts: seen into. Through a bud's wall where it faces the eye, dark toward its outline, and
+ * through the cracks in a trunk's bark.
  */
-function hearts(s: Surface, far: N, own: N, dusk: N): N {
-  const core = s.packed.fract().sub(CORE_BASE).mul(1 / CORE_SPAN).saturate()
+const hearts = (s: Surface, far: N, own: N): N =>
+  s.core
+    .mul(s.facing.mul(s.facing))
+    .mul(s.needle.oneMinus())
+    .mul(mix(float(1), cracks(s, far, own).mul(0.4), s.bark))
+
+/**
+ * Where the needles of some clusters meet: a small soft point, brightest at the cluster's heart and
+ * spent a hand's breadth out along the middle of its needles. It swells with the veins that climb to it.
+ */
+function crownLights(s: Surface, far: N, own: N): N {
   // Each step of the golden ratio lands far from the last, so a tree's lit clusters stand apart from
   // each other, and `own` moves the whole set from one tree to the next.
-  const lit = step(fract(core.mul(CLUSTERS * 0.618034).add(own.mul(17.3))), CROWN_SHARE)
-  // Along the middle of a needle, spent before its edges.
+  const lit = step(fract(s.core.mul(CLUSTERS * 0.618034).add(own.mul(17.3))), CROWN_SHARE)
   const across = s.coord.x.mul(2).sub(1),
     ridge = across.mul(across).mul(-2).add(1).max(0)
   // From far a light is a pixel or two, so it is brighter for what its mesh has lost.
-  const crown = s.coord.w.negate().max(0).pow(9).mul(ridge).mul(lit).mul(dusk).mul(far.add(1).mul(CROWN_GAIN))
-  return mix(core.mul(s.facing.mul(s.facing)), crown, s.needle).mul(mix(float(1), cracks(s, far, own).mul(0.4), s.bark))
+  return s.coord.w.negate().max(0).pow(9).mul(ridge).mul(2.6).min(1).mul(lit).mul(s.needle).mul(far.add(1).mul(CROWN_GAIN))
 }
 
 /**
  * Veins: on bark the broken lines; on a Sunrose's sepal its drawn midrib and side veins, a glow at
  * the heart from far; on any other leaf the atlas's own vessels, squared to their fine centres,
  * which its mips already average with distance. Only a sepal's vein mask is a whole 1
- * (glacialSpecies.ts).
+ * (glacialSpecies.ts). A needle cluster's point of light is one of them, and by day it is off.
  */
-function veins(s: Surface, far: N, own: N, seconds: N): N {
+function veins(s: Surface, far: N, own: N, seconds: N, dusk: N): N {
   const leaf = mix(s.map.r.mul(s.map.r).mul(2.8), mix(sepalVeins(s), float(0.1), far).mul(1.1), step(0.9, s.leaf))
-  return s.coord.w.max(0).mul(mix(leaf, veinLines(s, far, own, seconds), s.bark))
+  return s.coord.w.max(0).mul(mix(leaf, veinLines(s, far, own, seconds), s.bark)).add(crownLights(s, far, own).mul(dusk))
 }
 
 /**
@@ -263,7 +273,7 @@ function plantLook(s: Surface, far: N, own: N, seconds: N, dusk: N, tune: N) {
   // where that is bright and dark where it is dark. Pale parts stay paler than dark ones and
   // keep a little of their own colour, so the plant still shows its form.
   const form = s.shade.dot(vec3(0.2126, 0.7152, 0.0722)).max(0).sqrt().mul(0.5).add(0.62)
-  const body = mix(s.shade, vec3(...FROST).mul(form).add(s.shade.mul(0.5)), tune.y.mul(dusk))
+  const body = mix(s.shade, mix(vec3(...FROST), vec3(...NEEDLE_FROST), s.needle).mul(form).add(s.shade.mul(0.5)), tune.y.mul(dusk))
   // The ground's own colour where this plant stands, worked out when it was planted and carried
   // as its instance colour (GlacialFlora.ts), day and night. Bark is that colour at the foot and
   // keeps a share of it to the top, shaded by its own ribs so it still has form; a flower's or
@@ -297,9 +307,9 @@ function plantLook(s: Surface, far: N, own: N, seconds: N, dusk: N, tune: N) {
     .add(sin(clock.mul(b.mul(0.04).add(0.04)).add(b.mul(69))).mul(0.4))
   const swell = (x: N): N => smoothstep(0.2, 0.92, x)
   const held = (x: N): N => swell(x).mul(1 - REST).add(REST)
-  const light = hearts(s, far, own, dusk)
+  const light = hearts(s, far, own)
     .mul(held(tide).mul(HEART_GAIN))
-    .add(veins(s, far, own, seconds).mul(held(tide.negate()).mul(VEIN_GAIN)))
+    .add(veins(s, far, own, seconds, dusk).mul(held(tide.negate()).mul(VEIN_GAIN)))
   const emissive = mix(hue, vec3(1, 0.96, 0.9), swell(tide).mul(0.12))
     .mul(light)
     // Faint by day, alive from dusk.
