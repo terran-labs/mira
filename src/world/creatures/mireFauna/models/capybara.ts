@@ -120,7 +120,7 @@ export const buildCapybara: MireBuilder<CapybaraModel> = (ctx, scale = 1) => {
       {rings:6,steps:1,near:true,fixedUp:[0,1,0]})
     }
   }
-  hair.finish(false,groom({...ctx,random:bristles},{
+  const comb = groom({...ctx,random:bristles},{
     hairs:[2810,396,135,0],length:.031,root:1.02,tip:1.21,
     thick(p) { return smooth(p.y,-.37,-.289)*(1-smooth(p.x,.355,.61))*(1+(ctx.mobile ? .75 : 1.65)*smooth(-p.y,.096,.265)) },
     lie(p,n,random,along,hair) {
@@ -143,7 +143,8 @@ export const buildCapybara: MireBuilder<CapybaraModel> = (ctx, scale = 1) => {
       shade.multiplyScalar(.94+.046*wave-.16*crest*(1-smooth(Math.abs(p.z),0,.045)))
       shade.z *= 1+.17*crest
     },
-  }))
+  })
+  hair.finish(false, (surface, level) => { comb(surface, level) })
 
   const skull = fixed(root,head)
   const face = new Sculpt(ctx,head,'Cheeks',false,skull)
