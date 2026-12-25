@@ -446,10 +446,10 @@ class Circuit {
   }
 
   /** Leave a perch: drop off it and flap up and away along (dx, dz). */
-  launch(dx: number, dz: number, speed: number) {
+  launch(dx: number, dz: number, speed: number, climb: FlightMode) {
     const d = Math.sqrt(dx * dx + dz * dz) || 1
     this.to(this.x + dx / d * 14, this.y + 4, this.z + dz / d * 14, speed * .5, MODE_FLAP)
-    this.to(this.x + dx / d * 46, this.y + 27, this.z + dz / d * 46, speed * .8, MODE_FLAP)
+    this.to(this.x + dx / d * 46, this.y + 27, this.z + dz / d * 46, speed * .8, climb)
   }
 
   ground(x: number, z: number) { return surface(this.world, x, z) }
@@ -496,7 +496,8 @@ function layOut(world: FlightWorld, spec: FlightSpec, thermals: Thermal[], perch
     const a = lifts[0]
     // Off the downhill side, as a bird does: the climb toward the lift comes after.
     const off = c.lowSide(from)
-    c.launch(RING[off][0], RING[off][1], v)
+    // A watcher at the perch can still see the first roll on the climb.
+    c.launch(RING[off][0], RING[off][1], v, spec.style === 'raven' ? MODE_ROLL : MODE_FLAP)
     if (spec.style === 'eagle') {
       // Up one thermal, glide to the next, up again, then the sky-dance: a row of long swoops.
       for (let i = 0; i < Math.min(2, lifts.length); i++) {
@@ -538,13 +539,14 @@ function layOut(world: FlightWorld, spec: FlightSpec, thermals: Thermal[], perch
         c.circle(next, spec.circle, int(14, 20), v, spec.climb, turn())
       }
     } else {
-      // Ravens: short hops between seats, low, with a roll thrown in for no reason at all.
+      // The first roll moved to the climb. Glide through its old stretch
+      // and keep the second roll on the way to the next perch.
       for (let i = 0; i < 2; i++) {
         const s = (i + 1) / 3, jx = (random() - .5) * 70, jz = (random() - .5) * 70
         const x = from.x + (to.x - from.x) * s + jx, z = from.z + (to.z - from.z) * s + jz
         c.to(x, c.ground(x, z) + world.canopy + 8 + random() * 10, z, v, MODE_FLAP)
         const k = onward()
-        c.to(c.x + RING[k][0] * 26, c.y + 1, c.z + RING[k][1] * 26, v * 1.15, MODE_ROLL)
+        c.to(c.x + RING[k][0] * 26, c.y + 1, c.z + RING[k][1] * 26, v * 1.15, i ? MODE_ROLL : MODE_GLIDE)
         c.to(c.x + RING[k][0] * 30, c.y + 3, c.z + RING[k][1] * 30, v, MODE_GLIDE)
       }
     }
