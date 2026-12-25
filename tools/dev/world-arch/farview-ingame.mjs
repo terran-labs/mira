@@ -8,7 +8,7 @@
  *
  * Each pair is lit on purpose. Both worlds' clocks are stopped at an hour with the sun well up at its
  * own arch, and the HOURS line says which; a pair named with -night has the far world in deep night
- * instead. The game's own frame of the far world is taken at the picture's hour, and the SUN line says
+ * instead, and one named with -dusk has its sun just over the horizon, both at 25 m only. The game's own frame of the far world is taken at the picture's hour, and the SUN line says
  * how far apart the two suns stand: anything over a degree and the pair is not a fair one.
  *
  * The takes, desktop size, for Alpine into Desert, Alpine into Fire and Desert into the islands by day,
@@ -103,8 +103,8 @@ const only = onlyAt > 0 ? process.argv[onlyAt + 1].split(',') : null
 const port = 5600 + Math.floor(Math.random() * 300)
 await mkdir(out, { recursive: true })
 
-const USUAL = [{ near: 'alpine', far: 'desert', back: true }, { near: 'alpine', far: 'desert', night: true }, { near: 'alpine', far: 'volcanic' }, { near: 'desert', far: 'archipelago' }]
-const nameOf = p => `${p.near}-into-${p.far}${p.night ? '-night' : ''}`
+const USUAL = [{ near: 'alpine', far: 'desert', back: true }, { near: 'alpine', far: 'desert', late: 'night' }, { near: 'alpine', far: 'volcanic' }, { near: 'desert', far: 'archipelago' }]
+const nameOf = p => `${p.near}-into-${p.far}${p.late ? `-${p.late}` : ''}`
 /** The real ground's own light: the world, the eye and the ground it looks at, metres on from the ring and over the ground, and a patch's side; and what is off in each frame. */
 const SHADE = has('--shade') ? {
   world: process.env.SHADE_WORLD ?? 'volcanic:982014:8', level: 3, eye: 28, up: 3.2, look: 46, from: 38, to: 44, patch: 3,
@@ -129,10 +129,12 @@ const SOLID = has('--solid') || MOTION ? {
 /** The public worlds' own seeds (shared/publicWorldIdentity.ts). */
 function seedOf(world) { return { alpine: '373048', swamp: '562949', archipelago: '8526' }[world] }
 /** `--only` takes any two worlds, as near-into-far by recipe name, not only the usual three. */
-const PAIRS = SHADE || SOLID ? [] : only?.map(name => USUAL.find(p => name === nameOf(p)) ?? { near: name.split('-into-')[0], far: name.split('-into-')[1].replace(/-night$/, ''), night: name.endsWith('-night') }) ?? USUAL
-/** How high the sun may stand at an arch, degrees: well up and not overhead by day, well under by night. And the hours tried, best first. */
+const PAIRS = SHADE || SOLID ? [] : only?.map(name => USUAL.find(p => name === nameOf(p)) ?? { near: name.split('-into-')[0], far: name.split('-into-')[1].replace(/-(night|dusk)$/, ''), late: /-(night|dusk)$/.exec(name)?.[1] }) ?? USUAL
+/** How high the sun may stand at an arch, degrees: well up and not overhead by day, well under by night, just up at dusk. And the hours tried, best first. */
 const DAY = { up: [20, 62], hours: [15, 9.5, 14, 10.5, 12, 16, 8, 17, 7, 18, 6, 19, 5, 20, 4, 21, 3, 22, 2, 23, 1, 0] }
 const NIGHT = { up: [-90, -25], hours: [0, 23, 1, 22, 2, 21, 3, 20, 4, 19, 5, 18, 6, 17, 7, 16, 8, 15, 9, 14, 10, 13, 11, 12] }
+const DUSK = { up: [1, 7], hours: Array.from({ length: 48 }, (_, i) => (18 + (i % 2 ? -1 : 1) * Math.ceil(i / 2) / 2 + 24) % 24) }
+const LATE = { night: NIGHT, dusk: DUSK }
 const TIERS = [[0, 'painted'], [1, 'lowrate'], [2, 'live']]
 const LIVE = TIERS[2]
 const PHONE = has('--phone')
@@ -986,7 +988,7 @@ try {
       const farEntry = has('--no-game') || ALONE ? null : farWorld.entry
       farEntry?.catch(() => {})
       // This world by day either way: what is judged is the picture.
-      const hours = row.hours = { near: await setHour(page, false, DAY), far: await setHour(page, true, pair.night ? NIGHT : DAY) }
+      const hours = row.hours = { near: await setHour(page, false, DAY), far: await setHour(page, true, LATE[pair.late] ?? DAY) }
       console.log(`HOURS ${name}: ${sayHour(pair.near, hours.near)}; ${sayHour(pair.far, hours.far)} (${clock()})`)
       const drive = (label, distance, tier, face) => take(label, async () => {
         await setTier(page, tier)
@@ -1002,7 +1004,7 @@ try {
         return { placed, ...seen }
       })
       const beside = []
-      for (const [distance, [tier, label]] of pair.night ? DRIVE.filter(([d]) => d === 25) : DRIVE) {
+      for (const [distance, [tier, label]] of pair.late ? DRIVE.filter(([d]) => d === 25) : DRIVE) {
         const got = await drive(`drive-${name}-${label}-${distance}m`, distance, tier, 1)
         if (label === BESIDE.label && BESIDE.at.includes(distance) && got.ok) beside.push([distance, got])
       }
@@ -1139,7 +1141,7 @@ try {
 
       // The far world itself, from the same eye.
       for (const [i, [distance, seenThere]] of farEntry ? beside.entries() : []) {
-        const gameName = `game-${pair.far}-from-${pair.near}${pair.night ? '-night' : ''}-${distance}m`
+        const gameName = `game-${pair.far}-from-${pair.near}${pair.late ? `-${pair.late}` : ''}-${distance}m`
         await take(gameName, async () => {
           const far = await farEntry
           try {
