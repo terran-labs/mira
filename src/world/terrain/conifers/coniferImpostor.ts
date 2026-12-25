@@ -264,9 +264,7 @@ export function bakeImpostors(renderer: THREE.WebGPURenderer, geometries: THREE.
     if (fill) {
       // Black with no alpha adds nothing, so the mean of a scratch block is the plant's colour times its share.
       renderer.setClearColor(0x000000, 0)
-      softBake(renderer, colorTarget, true, scene, camera, parts, variants, frame, fill)
-      for (const mesh of meshes) mesh.material = normals
-      softBake(renderer, normalTarget, false, scene, camera, parts, variants, frame, fill)
+      softBake(renderer, [colorTarget, normalTarget], [colour, normals], scene, camera, parts, variants, frame, fill)
     } else {
       // Clear colour is the mean foliage tone so filtered edges never pull in black.
       renderer.setClearColor(0x2c4630, 0)
@@ -303,28 +301,52 @@ export function bakeImpostors(renderer: THREE.WebGPURenderer, geometries: THREE.
 }
 
 /**
- * Draw one target of a soft bake: a few rows of frames at a time into a scratch SOFT_READS times as large,
- * then the mean of each block of it into the atlas. The scratch and the depth it needs live only for the bake.
+ * Draw both targets of a soft bake: a few rows of frames at a time into two scratches SOFT_READS times as large,
+ * then the mean of each block of them into the atlases. The scratches and their depth live only for the bake.
+ *
+ * A mean normal is as long as its leaves agree, and the material can only read its direction. Lit by that alone, a
+ * frond folded along its rib is as bright as a flat one, and the hollow of a crown as bright as its top. So the
+ * colour takes the length: what a dot sends back to a light its leaves all face is then what they sent.
  */
-function softBake(renderer: THREE.WebGPURenderer, target: THREE.RenderTarget, srgb: boolean, scene: THREE.Scene, camera: THREE.OrthographicCamera,
-  parts: readonly { mesh: THREE.InstancedMesh; variant: number; from: number }[], variants: readonly ImpostorVariant[], frame: number, fill: readonly number[]): void {
+function softBake(renderer: THREE.WebGPURenderer, targets: readonly [THREE.RenderTarget, THREE.RenderTarget], materials: readonly [THREE.Material, THREE.Material],
+  scene: THREE.Scene, camera: THREE.OrthographicCamera, parts: readonly { mesh: THREE.InstancedMesh; variant: number; from: number }[],
+  variants: readonly ImpostorVariant[], frame: number, fill: readonly number[]): void {
   const n = IMPOSTOR_GRID, wide = n * frame, high = SOFT_ROWS * frame
-  const scratch = new THREE.RenderTarget(wide * SOFT_READS, high * SOFT_READS, { depthBuffer: true, generateMipmaps: false })
-  scratch.texture.name = 'Impostor soft bake'
-  // The same encoding as the target. It is undone when read, so the mean is taken of light.
-  if (srgb) scratch.texture.colorSpace = THREE.SRGBColorSpace
   const gain = uniform(1)
-  const mean = new THREE.NodeMaterial()
-  mean.name = 'Impostor soft bake mean'
-  mean.depthTest = false
-  mean.depthWrite = false
-  // Four filtered reads, each on the corner between four scratch texels, are the mean of all sixteen.
+  const scratches = targets.map((target) => {
+    const scratch = new THREE.RenderTarget(wide * SOFT_READS, high * SOFT_READS, { depthBuffer: true, generateMipmaps: false })
+    scratch.texture.name = 'Impostor soft bake'
+    // The same encoding as the target. It is undone when read, so the mean is taken of light.
+    scratch.texture.colorSpace = target.texture.colorSpace
+    return scratch
+  })
   // Render target rows run top down when sampled.
-  const at = vec2(uv().x, uv().y.oneMinus()), dx = 1 / scratch.width, dy = 1 / scratch.height
+  const at = vec2(uv().x, uv().y.oneMinus())
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const read = (x: number, y: number): any => texture(scratch.texture, at.add(vec2(x * dx, y * dy)))
-  mean.fragmentNode = read(-1, -1).add(read(1, -1)).add(read(-1, 1)).add(read(1, 1)).mul(0.25).mul(gain)
-  const quad = new THREE.Mesh(new THREE.PlaneGeometry(wide, high), mean)
+  const agree = (Fn as any)(() => {
+    const corner = ivec2(floor(at.mul(vec2(wide, high)))).mul(SOFT_READS), sum = vec4(0, 0, 0, 0).toVar()
+    for (let y = 0; y < SOFT_READS; y++) for (let x = 0; x < SOFT_READS; x++) {
+      const texel = corner.add(ivec2(x, y))
+      // The colour's alpha says whether a plant is there at all; the normal's may hold its lights.
+      const normal = octDecode(textureLoad(scratches[1].texture, texel).xy.mul(2).sub(1))
+      sum.addAssign(vec4(normal, 1).mul(textureLoad(scratches[0].texture, texel).a))
+    }
+    return length(sum.xyz).div(max(sum.a, 1))
+  })
+  const means = scratches.map((scratch, i) => {
+    // Four filtered reads, each on the corner between four scratch texels, are the mean of all sixteen.
+    const dx = 1 / scratch.width, dy = 1 / scratch.height
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const read = (x: number, y: number): any => texture(scratch.texture, at.add(vec2(x * dx, y * dy)))
+    const all = read(-1, -1).add(read(1, -1)).add(read(-1, 1)).add(read(1, 1)).mul(0.25).mul(gain)
+    const mean = new THREE.NodeMaterial()
+    mean.name = 'Impostor soft bake mean'
+    mean.depthTest = false
+    mean.depthWrite = false
+    mean.fragmentNode = i ? all : vec4(all.rgb.mul(agree()), all.a)
+    return mean
+  })
+  const quad = new THREE.Mesh(new THREE.PlaneGeometry(wide, high), means[0])
   quad.frustumCulled = false
   const flat = new THREE.Scene()
   flat.add(quad)
@@ -336,22 +358,28 @@ function softBake(renderer: THREE.WebGPURenderer, target: THREE.RenderTarget, sr
       close.left = left; close.right = left + wide; close.bottom = bottom; close.top = bottom + high
       close.updateProjectionMatrix()
       renderer.autoClear = true
-      renderer.setRenderTarget(scratch)
-      renderer.render(scene, close)
+      scratches.forEach((scratch, i) => {
+        mesh.material = materials[i]
+        renderer.setRenderTarget(scratch)
+        renderer.render(scene, close)
+      })
       gain.value = fill[variant]
       quad.position.set(left + wide / 2, bottom + high / 2, 0)
       // The blocks share one target: only the first may clear it.
       renderer.autoClear = k === 0
-      // And only the last makes its mips, or a phone makes them for every block.
-      target.texture.mipmapsAutoUpdate = k === parts.length - 1
-      renderer.setRenderTarget(target)
-      renderer.render(flat, camera)
+      targets.forEach((target, i) => {
+        quad.material = means[i]
+        // And only the last makes its mips, or a phone makes them for every block.
+        target.texture.mipmapsAutoUpdate = k === parts.length - 1
+        renderer.setRenderTarget(target)
+        renderer.render(flat, camera)
+      })
     })
   } finally {
     for (const part of parts) part.mesh.visible = true
-    mean.dispose()
+    for (const mean of means) mean.dispose()
     quad.geometry.dispose()
-    deferTextureDispose(scratch)
+    for (const scratch of scratches) deferTextureDispose(scratch)
   }
 }
 
