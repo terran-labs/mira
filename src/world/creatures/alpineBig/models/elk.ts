@@ -175,7 +175,7 @@ function features(ctx: Coat, b: ValleyBones, end: number, fur: THREE.Color, skin
     const side = sides[i]
     // The bull's stem passes behind the burr before opening above the eye.
     if (bull) ear.position.set(-.126,.045,side*.108)
-    const rootRing = bull ? [.086,-.079,-side*.088,.011,.014] : [.013,-.076,-side*.03,.014,.018]
+    const rootRing = bull ? [.046,-.08,-side*.09,.011,.014] : [.013,-.076,-side*.03,.014,.018]
     const endRing = bull ? [-.1,.133,side*.285,.004,.006] : [-.077,.19,side*.246,.004,.006]
     // The ear turns the cup. Only its child takes a skin slot, so the outer
     // half can flex about the widest ring without another shader bone.
@@ -184,7 +184,7 @@ function features(ctx: Coat, b: ValleyBones, end: number, fur: THREE.Color, skin
     // Hold the bull's stem against the skull until the cup clears the burr.
     // At a distance the skin runs straight from the root to the widest ring.
     const blade = new Sculpt(ctx,ear,'Pale ear lining',false,strand(root,bull ? head : skin,[
-      {bone:tip,at:start.addScaledVector(way,bull ? 1.1 : .7),way,soft:(bull ? .55 : .7)*way.length()},
+      {bone:tip,at:start.addScaledVector(way,bull ? 1.16 : .7),way,soft:(bull ? .55 : .7)*way.length()},
     ]))
     blade.loft([rootRing,[...tip.position.toArray(),.034,bull ? .062 : .067],endRing],
       (p,h,f,t) => {
@@ -194,14 +194,10 @@ function features(ctx: Coat, b: ValleyBones, end: number, fur: THREE.Color, skin
         p.z += f*(bull ? .016 : .024)*stem
         p.x -= .011*h*stem
         if (bull) p.x -= .034*smooth(t,0,.15)*(1-smooth(t,.17,.45))
-        // Stagger the front and back edges along the curve so neighbouring
-        // points on each ring round the outline between rings.
+        // Round the outer third before tapering to the point.
         const round = smooth(t,.53,.71)*(1-smooth(t,.73,1))
-        const along = 2*h*smooth(Math.abs(f),.64,.86)*smooth(t,.28,.5)*(1-smooth(t,.71,.97))
-        const width = .008*round+.008*Math.abs(along)+.009*along*(1-2*smooth(t,.42,.74))
-        p.x -= .005*along
-        p.y += .006*along+side*f*width
-        p.z += side*.014*along-f*.5*width
+        p.y += side*f*.008*round
+        p.z -= f*.004*round
         // Fold the middle in and turn the pale leading edge towards the light.
         const cup = smooth(t,.25,.5)*(1-smooth(t,.58,.98))
         const rim = smooth(h,-.14,.43)*(1-smooth(h,.51,.96))
