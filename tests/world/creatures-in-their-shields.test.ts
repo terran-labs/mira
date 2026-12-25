@@ -37,13 +37,13 @@ describe('an animal in its shield', () => {
       for (const [kind, root] of kinds) {
         const meshes = near.filter(mesh => { let node: THREE.Object3D | null = mesh.skeleton.bones[0]; while (node && node !== root) node = node.parent; return node })
         let worst = 0 // metres
-        // The camera counts as a vehicle here, and one that comes out of nowhere has a goat step aside. It gets a second and a half for that.
+        // The camera counts as a vehicle here, and one that comes out of nowhere has a goat step aside: that is measured too, from the first frame on.
         const goat = kind.includes('goat'), steps = goat ? [53.7, ...Array<number>(75).fill(.03)] : [6.7, .03]
         for (let j = 0; j < (goat ? 20 : 90); j++) for (const [s, dt] of steps.entries()) {
           clock += dt; seconds += dt
           root.getWorldPosition(at); camera.position.set(at.x + 1.5, at.y + .5, at.z)
           cast.update(seconds)
-          if (!root.visible || dt > 1 || (goat && (s < 45 || s % 5))) continue
+          if (!root.visible || dt > 1 || (goat && (s + j) % 5)) continue
           THREE.Object3D.prototype.updateMatrixWorld.call(root, true)
           into.copy(root.matrixWorld).invert()
           const shield = root.userData.shieldBounds as ShieldEllipsoid, scale = root.scale.x
