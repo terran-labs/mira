@@ -4,7 +4,10 @@
 # throwaway home folder with stand-in scripts; the load is what the file `load` says, 9999 or 5.
 NEW="$1"; H="$(mktemp -d)"; REAL_HOME="$HOME"
 export NEXUS_FAST_SLOTS=0 NEXUS_BUSY_LIMIT=1000 NEXUS_NIGHT=0-24 HOME="$H" PATH="$H/bin:$PATH"
-mkdir -p "$H/bin" "$H/mira-runner" "$H/mira-queue/waiting"; ln -s "$REAL_HOME/mira" "$H/mira"
+mkdir -p "$H/bin" "$H/mira-runner" "$H/mira-queue/waiting"
+# Every job is of branch b, whose tip is the second of two commits.
+G() { git -C "$H/mira" -c user.name=t -c user.email=t@t "$@"; }
+git init -q "$H/mira"; G commit -q --allow-empty -m a; OLD=$(G rev-parse HEAD); G commit -q --allow-empty -m b; G update-ref refs/remotes/b HEAD
 printf '#!/bin/bash\nprintf "a\\nb\\n6 3 92 1 1 1\\n10 5 85 1 1 1\\n"\n' > "$H/bin/iostat"; chmod +x "$H/bin/iostat"
 # How long a stand-in takes, its name says: h-long 14 seconds, any other h- 5, the rest 1.
 for s in suite capture run; do printf '#!/bin/bash\ncase "$2" in h-long) sleep 14;; h-*) sleep 5;; *) sleep 1;; esac; echo "NEXUS CAPTURE DONE x rc=0 wall=1s"\n' > "$H/mira-runner/nexus-$s.sh"; done
@@ -28,8 +31,8 @@ chmod +x "$H/bin/git"; }
 export NEXUS_LOAD_LIMIT=100000 NEXUS_ASIDE_RETRY_S=1 NEXUS_LOAD_FOR_TEST="$H/load"; echo 9999 > "$H/load"; rm -f "$H/mira-queue/held"
 R="$H/mira-queue/running"; begun() { local n=0; until [ -e "$R/$1.json" ] || [ -e "$D/$1.json" ] || [ $n -gt 80 ]; do sleep 0.2; n=$((n + 1)); done; }
 J h-one capture 9 600 'node a.mjs'; J h-two capture 8 600 'node b.mjs'
-( begun h-two; J q-cost cost 1 900 x; J q-line capture 300 600 'node c.mjs' '"next":true'; J q-fast run 7 60 'true'; J q-op capture 1 600 'node d.mjs' '"by":"operator-thread"'
-  sleep 3; Q list > "$H/hold.txt"; gone h-one; gone h-two; gone q-op; echo 5 > "$H/load"; gone q-cost; gone q-line; gone q-fast; Q drain ) > /dev/null &
+( begun h-two; J q-cost cost 1 900 x; J q-line capture 300 600 'node c.mjs' '"next":true'; J q-fast run 7 60 'true'; J q-op capture 1 600 'node d.mjs' '"by":"operator-thread"'; J q-suite suite 1 600 x '"branch":"release/beta-1"'
+  sleep 3; Q list > "$H/hold.txt"; gone h-one; gone h-two; gone q-op; gone q-suite; echo 5 > "$H/load"; gone q-cost; gone q-line; gone q-fast; Q drain ) > /dev/null &
 NEXUS_FAST_SLOTS=1 Q work --hours 0.03 --memory 40 > "$H/hold.log"; wait; tail -2 "$H/mira-queue/results/q-cost.txt" > "$H/q-said.txt"; rm -f "$D"/[hq]-*.json
 # The load stays although our box is empty: it belongs to others. The line goes on, and no second hold comes within the
 # hour, for the next cost run neither, nor from a new worker. With an hour of six seconds a second one comes.
@@ -40,19 +43,25 @@ J r-more capture 6 600 'node d.mjs'; ( gone r-more; sleep 1; Q drain ) > /dev/nu
 Q work --hours 0.03 --memory 40 > "$H/again.log"; wait
 ( sleep 12; echo 5 > "$H/load"; gone r-cost; gone r-next; Q drain ) > /dev/null 2>&1 &
 NEXUS_HOLD_EMPTY_S=1 NEXUS_HOLD_EVERY_S=6 Q work --hours 0.03 --memory 40 > "$H/hourly.log"; wait; rm -f "$D"/r-*.json
-# One of ours takes longer than a hold may last, and one that is dropped holds nothing any more.
-echo 9999 > "$H/load"; rm -f "$H/mira-queue/held"; J h-long capture 9 600 'node a.mjs'
-( begun h-long; J t-cost cost 8 900 x; J t-line capture 7 600 'node c.mjs'; gone t-line; cp "$R/h-long.json" "$H/t-long.txt"; Q drop t-cost; gone h-long; Q drain ) > /dev/null 2>&1 &
-NEXUS_HOLD_S=2 Q work --hours 0.03 --memory 40 > "$H/long.log"; wait; rm -f "$D"/[ht]-*.json
+# One of ours takes longer than a hold may last: the line goes on, also when the load has come down and is no reason any more.
+for l in 9999 5; do
+  echo $l > "$H/load"; rm -f "$H/mira-queue/held"; J h-long capture 9 600 'node a.mjs'
+  ( begun h-long; J t-cost cost 8 900 x; J t-line capture 7 600 'node c.mjs'; gone t-line; cp "$R/h-long.json" "$H/t-long-$l.txt"; Q drop t-cost; gone h-long; Q drain ) > /dev/null 2>&1 &
+  NEXUS_HOLD_S=2 Q work --hours 0.03 --memory 40 > "$H/long-$l.log"; wait; rm -f "$D"/[ht]-*.json
+done
+# One that is dropped holds nothing any more, and one on a commit that is no longer a tip never begins to.
+echo 9999 > "$H/load"
 rm -f "$H/mira-queue/held"; J u-cost cost 8 900 x; J u-line capture 7 600 'node c.mjs'; ( sleep 3; ls "$W" > "$H/u-held.txt"; Q drop u-cost; gone u-line; Q drain ) > /dev/null 2>&1 &
 Q work --hours 0.03 --memory 40 > "$H/dropped.log"; wait; rm -f "$D"/u-*.json
+J y-stale capture 9 600 'node a.mjs' "\"alone\":true,\"args\":[\"$OLD\",\"y-stale\",\"--limit\",\"600\",\"--\",\"node a.mjs\"]"; J y-line capture 7 600 'node c.mjs'; ( gone y-line; Q drain ) > /dev/null 2>&1 &
+Q work --hours 0.03 --memory 40 > "$H/stale.log"; wait; cp "$D/y-stale.json" "$H/y-stale.txt"; rm -f "$D"/y-*.json
 # A release cuts one off that was added with --alone, and its line says so. One that gets --alone while it is being started
 # beside another waits for the box.
 echo 5 > "$H/load"; J h-cut capture 9 600 'node a.mjs' '"alone":true'; ( begun h-cut; sleep 1; J v-release capture 1 600 'node b.mjs' '"first":true'; gone h-cut; Q drain ) > /dev/null &
 Q work --hours 0.03 --memory 40 > "$H/cut.log"; wait; tail -2 "$H/mira-queue/results/h-cut.txt" > "$H/cut.txt"; rm -f "$D"/[hv]-*.json
 J h-beside capture 9 600 'node a.mjs'; J w-late capture 8 600 'node b.mjs'; meanwhile w-late alone; ( gone w-late; Q drain ) > /dev/null &
 Q work --hours 0.03 --memory 40 > "$H/beside.log"; wait; rm -f "$D"/[hw]-*.json "$H/bin/git"
-for f in hold others again hourly long dropped cut beside; do echo "== $f"; cut -c1-170 "$H/$f.log"; done
+for f in hold others again hourly long-9999 long-5 dropped stale cut beside; do echo "== $f"; cut -c1-170 "$H/$f.log"; done
 python3 -I - "$H" <<'PY'
 import re, sys
 from pathlib import Path
@@ -61,14 +70,15 @@ t = lambda f: (h / f).read_text() if (h / f).exists() else ''
 started = lambda f: re.findall(r'\] (\S+) \S* ?started', t(f))
 told = lambda f, word: len(re.findall(word, t(f)))
 checks = {
-    'at night a cost run holds the line while the load is ours: nothing but the operator\'s starts before it, in the fast lane neither': started('hold.log') == ['h-one', 'h-two', 'q-op', 'q-cost', 'q-line', 'q-fast'] or started('hold.log') == ['h-one', 'h-two', 'q-op', 'q-cost', 'q-fast', 'q-line'],
+    'at night a cost run holds the line while the load is ours: nothing but a release and the operator\'s starts before it, in the fast lane neither': started('hold.log')[:2] == ['h-one', 'h-two'] and sorted(started('hold.log')[2:4]) == ['q-op', 'q-suite'] and started('hold.log')[4:5] == ['q-cost'] and sorted(started('hold.log')[5:]) == ['q-fast', 'q-line'],
     'and it is a measurement, for which nobody stood aside': bool(re.search(r'COST LOAD before=5\.0 after=5\.0 cores=\d+ aside=0min: measured', t('q-said.txt'))),
     'the list says who the line is held for': bool(re.search(r'held since \S+ for q-cost, which runs alone: nothing else starts, and \d running finish', t('hold.txt'))),
     'a load that stays when our box is empty is not ours: the line goes on, and the log says so': bool(re.search(r'r-cost held the line for 0 minutes: load 9999, 0 of ours still running', t('others.log'))) and started('others.log') == ['r-line'],
     'one hold an hour for all of them together, also with a new worker': told('others.log', 'holds the line') == 1 and told('again.log', 'holds the line') == 0 and started('again.log') == ['r-more'] and bool(re.search('r-next stands aside', t('others.log'))),
     'and the next one after it': told('hourly.log', 'holds the line') >= 2 and sorted(started('hourly.log')) == ['r-cost', 'r-next'],
-    'a hold ends by itself when one of ours takes longer': bool(re.search(r't-cost held the line for 0 minutes: load 9999, 1 of ours still running', t('long.log'))) and 'h-long' in t('t-long.txt') and started('long.log')[:2] == ['h-long', 't-line'],
+    **{f'a hold ends by itself when one of ours takes longer, at a load of {l}': bool(re.search(rf't-cost held the line for 0 minutes: load {l}, 1 of ours still running', t(f'long-{l}.log'))) and 'h-long' in t(f't-long-{l}.txt') and started(f'long-{l}.log')[:2] == ['h-long', 't-line'] for l in (9999, 5)},
     'and at once when its job is dropped': 'u-line' in t('u-held.txt') and started('dropped.log') == ['u-line'],
+    'one on a commit that is no longer the tip is skipped and never holds the line': 'stale' in t('y-stale.txt') and told('stale.log', 'holds the line') == 0 and started('stale.log') == ['y-line'],
     'a release cuts off one that runs alone, whose line says so': started('cut.log') == ['h-cut', 'v-release', 'h-cut'] and bool(re.search(r'ALONE LOAD before=5\.0 after=5\.0 cores=\d+ aside=0min cut=1: measured', t('cut.txt'))),
     'one that gets --alone while it is being started waits until the box is empty': re.findall(r'\] (\S+) (?:\S+ )?(started|ended)', t('beside.log')) == [('h-beside', 'started'), ('h-beside', 'ended'), ('w-late', 'started'), ('w-late', 'ended')],
 }

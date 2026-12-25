@@ -88,7 +88,7 @@ checks = {
     'the list says of one that stood aside tonight that it will not wait for the next night': bool(re.search(r'a-tired .*ends UNMEASURED with the night', t('late.txt'))),
     'one --alone job a night, unless it takes the place of the first, is the operator\'s, or is allowed': 'nothing was added' in add[5].splitlines()[0] and '-run-' in add[5].splitlines()[-1] and 'nothing was added' not in add[6] and add[6].count('-run-') == 2,
     'a cost run stands aside past the hour while the night lasts, and its line says how long and at what load it ran': 'aside_since' in t('n-aside.txt') and json.loads(t('n-calm.txt'))['aside_s'] >= 4 and bool(re.search(r'before=5\.0 after=5\.0 cores=\d+ aside=\d+min: measured', t('n-said.txt'))),
-    'the operator\'s has its hour, by day and at night': bool(re.search(r'stood aside for 0 minutes and the load .*UNMEASURED', t('n-said.txt'))),
+    'the operator\'s has its hour, by day and at night': bool(re.search(r'stood aside for 0 minutes and no moment .*UNMEASURED', t('n-said.txt'))),
     'one that no quiet stretch came for is UNMEASURED when the night ends': bool(re.search(r'until the night ended, .*UNMEASURED', t('n-said.txt'))) and 'n-dawn' not in started('dawn.log'),
     'one that stood aside by day waits for the next night': 'aside_since' not in t('noon.txt') and 'n-noon' in t('noon.txt'),
     'a capture added with --alone waits for the night as well': bool(re.search(r's-alone .*waits for midnight, alone', t('alone.txt'))) and len(re.findall('waits for midnight', t('alone.txt'))) == 1,

@@ -61,7 +61,8 @@ longer than that. Any job that has waited 90 minutes counts as one of those, and
 that order like any other job. When its turn comes the worker starts nothing else, lets what is running finish,
 runs it alone and then goes on with the queue. It is cut off and put back when release work arrives. Its result
 ends with the load before and after, and says UNMEASURED when either was above the number of cores. It takes its
-turn only while the one-minute load is at or below the number of cores. Otherwise it stands aside, the line moves
+turn only while the one-minute load is at or below the number of cores. At night it keeps the others waiting for 15
+minutes at most and once an hour (HOLD_S). Otherwise it stands aside, the line moves
 on, and it is tried again each time a later job ends. When the night ends and no quiet stretch came, it ends with the
 UNMEASURED line, so that whoever waits for it is woken and can decide. The release operator's has one hour, by day too.
 How many run at once is worked out before each start from what other people are using: see room().
@@ -146,10 +147,11 @@ RUNS_PAST_HELD = 2  # so many at once may pass a bigger job that waits for room,
 KEEP_FREE_RUN = 1  # beside a `run`: typechecks and named tests are small and somebody waits for each
 ASIDE_RETRY_S = float(os.environ.get('NEXUS_ASIDE_RETRY_S', 60))  # a cost run that stood aside is tried again this often, as well as whenever a job ends
 ASIDE_LIMIT_S = float(os.environ.get('NEXUS_ASIDE_LIMIT_S', 3600))  # after standing aside this long it ends as UNMEASURED, so its owner is woken. One held for the night has until the night ends
-# At night a cost run whose turn has come holds the line although the load is above the cores. Much of that load is our own,
-# and standing aside for it lets the next of our jobs start and make it again (the reviewer, 24 December 2026). Nothing else
-# starts then for HOLD_S at most, or until HOLD_EMPTY_S after our last job ended: a load that is still above the cores by
-# then belongs to other people, and the run stands aside. Once in HOLD_EVERY_S. On that day, 3,029 jobs, what ran at a
+# At night a cost run whose turn has come holds the line: nothing else starts, so that the box empties for it. It does so
+# although the load is above the cores, because much of that load is our own, and standing aside for it lets the next of
+# our jobs start and make it again (the reviewer, 24 December 2026). For HOLD_S at most, whatever the load, or until
+# HOLD_EMPTY_S after our last job ended: a load that is still above the cores by then belongs to other people. Then the
+# run stands aside, and the next hold comes after HOLD_EVERY_S. On that day, 3,029 jobs, what ran at a
 # random moment had ended within 15 minutes nine times in ten, and after 5 in the middle.
 HOLD_S, HOLD_EMPTY_S, HOLD_EVERY_S = (float(os.environ.get(f'NEXUS_{name}_S') or s) for name, s in (('HOLD', 900), ('HOLD_EMPTY', 180), ('HOLD_EVERY', 3600)))
 ALONE_MOST = int(os.environ.get('NEXUS_ALONE_MOST') or 1)  # captures and runs a night with --alone (the coordinator, 24 December 2026)
@@ -477,7 +479,7 @@ def add(kind, args, by=None, base=False, here=False, away=False, night=False, lo
         others = [j for d in (WAITING, RUNNING) for j in jobs(d) if not (j['id'] == replaces or d == WAITING and (j.get('type'), j.get('name')) == (kind, job['name']) and (j['args'] == args or job['branch'] and j.get('branch') == job['branch']))]
         others = [j for j in others + [j for j in ended(DAY_S / 2) if j.get('started', 0) >= tonight] if j.get('alone') and j['type'] != 'cost' and not operators(j)]
         if len(others) >= ALONE_MOST:
-            sys.exit(f"{others[0]['id']} has the place of this night, and there is one job a night with --alone, so nothing was added. It can go in with --night, beside other jobs, or the coordinator allows one more: then add it with NEXUS_ALONE_MOST={len(others) + 1} in front")
+            sys.exit(f"{others[0]['id']} has the place of this night, and there is one job a night with --alone, so nothing was added. It can go in with --night, beside other jobs, or with --alone once this night has ended, or the coordinator allows one more: then add it with NEXUS_ALONE_MOST={len(others) + 1} in front")
     older = []  # withdrawn below, as the one it `replaces`: once nothing can refuse the new job any more
     for old in jobs(WAITING):
         if old['id'] == replaces and old['args'] != args:
@@ -913,7 +915,7 @@ def never_calm(job):
     except FileNotFoundError:
         return  # dropped a moment ago
     job['unmeasured'] = True
-    finish(job, None, 'unmeasured', f"{load_word(job)} it stood aside for {(job.get('aside_s', 0) + time.time() - job['aside_since']) / 60:.0f} minutes{', until the night ended,' if for_night(job) else ''} and the load stayed above the {os.cpu_count()} cores (now {load_now():.0f}){gave_way(job)}: UNMEASURED")
+    finish(job, None, 'unmeasured', f"{load_word(job)} it stood aside for {(job.get('aside_s', 0) + time.time() - job['aside_since']) / 60:.0f} minutes{', until the night ended,' if for_night(job) else ''} and no moment came with nothing else of ours running and the load within the {os.cpu_count()} cores (now {load_now():.0f}){gave_way(job)}: UNMEASURED")
 
 
 ANSI = re.compile(r'\x1b\[[0-9;]*[A-Za-z]')
@@ -1379,8 +1381,13 @@ def work(hours, memory):
                     # one: twelve minutes of a thirty deep line for a line that says UNMEASURED. It is asked here, at
                     # its turn, before the queue is held for it, and again at the moment it would start.
                     load = load_now()
-                    if load > os.cpu_count():
+                    if load > os.cpu_count() or kinds and for_night(job):
                         if not hold and for_night(job) and time.time() - held_at > HOLD_EVERY_S:
+                            overtaken = outdated(job)
+                            if overtaken:  # it would hold the line only to be skipped
+                                if taken(job):
+                                    skip(job, overtaken)
+                                continue
                             hold, held_at = {'id': jid, 'empty': None}, time.time()
                             HELD.touch()
                             aside.pop(jid, None)
@@ -1395,12 +1402,12 @@ def work(hours, memory):
                         if not change(jid, aside_since=since):
                             continue  # dropped a moment ago
                         if jid not in aside:
-                            print(f"[queue {time.strftime('%H:%M:%S')}] {jid} stands aside: load {load:.0f} on {os.cpu_count()} cores, so it would not be a measurement", flush=True)
+                            print(f"[queue {time.strftime('%H:%M:%S')}] {jid} stands aside: load {load:.0f} on {os.cpu_count()} cores, {len(kinds)} of ours running, so it would not be a measurement", flush=True)
                         # Tried again when a job this worker started ends, and every ASIDE_RETRY_S besides, which covers
                         # an empty line and jobs that another worker is finishing.
                         aside[jid] = (over, time.time() + ASIDE_RETRY_S)
                         continue
-                    if kinds:
+                    if kinds:  # by day, so one of the release operator's
                         cost_next = job
                         continue
                     aside.pop(jid, None)

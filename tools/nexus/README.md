@@ -330,14 +330,16 @@ reason: on 24 December 2026 a cost run held 29 waiting jobs for twelve minutes a
 on 32 cores, for a number that could only be reported as unmeasured.
 
 Much of the load is our own, though, and a run that only stands aside lets our next job start and make it again. So at
-night a cost run, or a job with `--alone`, whose turn has come **holds the line** at any load, for 15 minutes at most and
-once an hour for all of them together, a restarted worker included. While it holds:
+night a cost run, or a job with `--alone`, whose turn has come **holds the line**, whatever the load, for 15 minutes at most
+and once an hour for all of them together, a restarted worker included. While it holds:
 
 - nothing else starts, the fast lane neither. What is running finishes. A release job and anything of the release
   operator's starts as always, and the hold goes on beside it, so that the release has the box to itself too;
 - it starts when our box is empty and the load is within the cores;
-- three minutes after our last job ended, or 15 after it began, the hold is over. If the load is still above the cores it
-  belongs to other people: the run stands aside and the line goes on. A hold ends at once when its job is dropped.
+- 15 minutes after it began the hold is over, also when the load has come down and one long job of ours still runs. It
+  ends three minutes after our last job as well: a load that is still above the cores by then belongs to other people.
+  Then the run stands aside and the line goes on. A hold ends at once when its job is dropped, and one for a job that has
+  become stale never begins.
 
 `list` says who the line is held for. The worker's log says `holds the line` and `held the line for 15 minutes: load 41,
 1 of ours still running`, so the holds that came to nothing can be counted. Over the 24 hours before this was built, 3,029
