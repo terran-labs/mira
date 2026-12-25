@@ -34,7 +34,7 @@ function fixture<T>(name: string, variant: number, build: (ctx: Coat, root: THRE
       expect(mesh.geometry.index!.count).toBeGreaterThan(position.count)
       const n = new THREE.Vector3()
       for (let i = 0; i < position.count; i++) {
-        for (const k of slotsOf(mesh, i)) if (!level) bound.add(k)
+        for (const k of slotsOf(mesh, i, true)) if (!level) bound.add(k)
         if (!(Math.abs(n.fromBufferAttribute(normal,i).length()-1) < .001)) throw Error('Invalid normal')
         const r = color.getX(i), g = color.getY(i), b = color.getZ(i)
         if (!Number.isFinite(r+g+b)) throw Error('Invalid colour')
@@ -78,7 +78,7 @@ function fixture<T>(name: string, variant: number, build: (ctx: Coat, root: THRE
 
 it.each([0,1,2,3])('Cinder moth %i folds all four wings and returns to the same glide', variant => {
   const { model, bounds, matrices, heat, dispose } = fixture('Cinder moth',variant,
-    (ctx,root) => cinderMoth(ctx,root,variant))
+    (ctx,root) => cinderMoth(ctx,root,variant), [7500,1600,400])
   const glide = { spread:1, beat:0, feelers:0, glow:0 }
   model.pose(glide)
   const size = bounds().getSize(new THREE.Vector3())

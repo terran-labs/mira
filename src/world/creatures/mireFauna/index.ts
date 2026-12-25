@@ -152,6 +152,7 @@ function create(ctx: WorldFaunaContext): MireFamily {
       frame.now = dayNow()
       frame.t = ((frame.now+plan!.offset)%ROUND+ROUND)%ROUND
       frame.night = chorus(frame.now,plan!.bank.x,data.size)
+      frame.surface = ctx.liquidHeightAt
       frame.visitors = worldPeople()
       // Leave the plan and registry in canonical coordinates. Only the
       // batch parent moves to the camera's nearest image of the bank.

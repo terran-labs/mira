@@ -1,4 +1,4 @@
-import { Group, Matrix4, Vector3 } from 'three/webgpu'
+import { Euler, Group, Matrix4, Quaternion, Vector3 } from 'three/webgpu'
 import { defineParam } from '../../../../shared/params'
 import { wrapDelta } from '../../../../shared/wrap'
 import type { WorldPerson } from '../../people'
@@ -12,6 +12,11 @@ import {
   type CapybaraPose, type HeronPose, type TreeFrogPose,
 } from './models'
 import type { Coat, Ground } from '../worldFauna/sculpt'
+import { padTurn } from '../rig'
+import { capyPads, loafShift } from './models/capybara'
+import { heronPads } from './models/heron'
+import { bankNormal, print, step } from './models/limb'
+import { wetCoat } from './skin'
 
 const interest = defineParam({
   id:'fauna.mireAttention', label:'Mire head turn distance (m)', group:'World: Animals',
@@ -25,6 +30,9 @@ const rise = (t: number, start: number, end: number) => ease((t-start)/(end-star
 const bout = (t: number, start: number, end: number, ramp: number) =>
   rise(t,start,start+ramp)*(1-rise(t,end-ramp,end))
 const blink = (t: number) => bout(mod(t,7.5),0,.31,.15)
+// The visit straddles the end of the round. Ride from the loaf back to
+// the pool and leave before the first wading step of the next round.
+const visitAt = (t: number) => bout(mod(t-60,ROUND),0,65,4)
 const sun: [number, number, number] = [0,0,0]
 
 /** How far into its night the bank at `x` is, 0 to 1: the frogs sing in their own dark. */
@@ -38,6 +46,8 @@ export interface Moment {
   now: number
   night: number
   ground: Ground
+  /** Moving water is only sampled in a live pose, never to choose a bank. */
+  surface?: Ground
   visitors: readonly WorldPerson[]
   size: number
 }
@@ -60,33 +70,79 @@ function glance(root: Group, frame: Moment, phase: number) {
   return side/Math.max(1,weight) * (.15+.53*bout(mod(frame.now+phase,8),0,5,1.4))
 }
 
+// A route leg is either a walk or a turn. Solve the two prints on the
+// bank, then express each in the moving animal's frame before interpolation.
+type Crossing = [start:number,end:number,du:number,dv:number,turn:number]
+function footing(root: Group, pads: Vector3[], scale: number, length: number) {
+  const prints = pads.map(print)
+  const normal = new Vector3(), ahead = new Vector3(), flat = new Quaternion()
+  let cos = 1, sin = 0, terrain: Ground
+  function ground(x: number, z: number) {
+    const y = terrain(root.position.x+scale*(cos*x+sin*z),root.position.z+scale*(cos*z-sin*x))
+    return (y-root.position.y)/scale
+  }
+  function plant(frame: Moment, angle: number, progress: number, cycles: number,
+    du: number, dv: number, turn: number, loaf = 0) {
+    const c = Math.cos(angle), s = Math.sin(angle)
+    const x = (c*du+s*dv)/scale, z = (c*dv-s*du)/scale
+    terrain = frame.ground
+    cos = Math.cos(root.rotation.y)
+    sin = Math.sin(root.rotation.y)
+    for (let j=0;j<pads.length;j++) {
+      const pad = pads[j], foot = prints[j]
+      step(progress,cycles,[0,.5,.75,.25][j],foot,(u,at)=>{
+        const a = (progress-u)*turn
+        at.x = x*(u-progress) + pad.x*Math.cos(a) + pad.z*Math.sin(a) + loafShift(j<2,loaf)
+        at.z = z*(u-progress) + pad.z*Math.cos(a) - pad.x*Math.sin(a)
+        at.y = ground(at.x,at.z)
+        return a
+      },length)
+      // Keep the heading of the planted print. Release the toes in mid stride.
+      bankNormal(ground,foot.at.x,foot.at.z,.08,normal)
+      ahead.set(1,0,0).applyQuaternion(flat.copy(foot.turn))
+      padTurn(normal,ahead,foot.turn).slerp(flat,foot.lift)
+    }
+  }
+  return {prints,plant,ground}
+}
+
+/** When they walk on the lawn, seconds: from, to, across it (1) or back (-1), and half turns on the spot. */
+const strolls = [[28,42,1,0],[84,91,0,1],[92,106,-1,0],[112,119,0,1]] as const
+
 /**
  * The mother's or the calf's round on their lawn in the first view (#863), the same two minutes as at the bank: graze, stroll four
- * metres across the view, graze, lie down, get up and stroll back. The calf does as she does two seconds later.
+ * metres across the view, graze, lie down, get up and stroll back. The calf does as she does two seconds later. Each paw keeps its
+ * print on the turf, as at the bank.
  */
-function grazing(root: Group, model: ReturnType<typeof buildCapybara>['model'], scale: number, lawn: Lawn, i: number) {
-  const calf = i === 2, base = Math.atan2(-lawn.dx,-lawn.dz)
-  const p: CapybaraPose = { stride:0,gait:0,loaf:0,float:0,side:0,blink:0,headYaw:0,headPitch:0 }
-  // Yaw first, then the lie of the ground: a level body on a slope has two paws in the air.
-  root.rotation.order = 'YZX'
-  const fore = .36*scale, wide = .15*scale
+function grazing(root: Group, stand: number, feet: ReturnType<typeof footing>, p: CapybaraPose, scale: number, lawn: Lawn, i: number) {
+  const calf = i===2, base = Math.atan2(-lawn.dx,-lawn.dz), across = 2*LAWN_WALK
   return (frame: Moment) => {
     const t = mod(frame.t-(calf ? 1.9 : 0),ROUND)
-    const out = rise(t,28,42), home = rise(t,92,106), turn = rise(t,84,91)+rise(t,112,119)
-    lawnPoint(lawn,2*LAWN_WALK*(out-home)-LAWN_WALK-(calf ? CALF_BEHIND : 0),calf ? -CALF_ASIDE : 0,root.position)
-    const {x,z} = root.position, yaw = base+Math.PI*turn, fx = Math.cos(yaw), fz = -Math.sin(yaw)
-    const ahead = frame.ground(x+fx*fore,z+fz*fore), behind = frame.ground(x-fx*fore,z-fz*fore)
-    const right = frame.ground(x-fz*wide,z+fx*wide), left = frame.ground(x+fz*wide,z-fx*wide)
-    root.rotation.set(Math.atan((left-right)/(2*wide)),yaw,Math.atan((ahead-behind)/(2*fore)))
-    root.position.y = (ahead+behind+left+right)/4+model.stand*scale
-    const graze = bout(t,2,27,3)+bout(t,44,58,2.5)
+    let along = -LAWN_WALK-(calf ? CALF_BEHIND : 0), yaw = base, stride = 0
+    let progress = 0, cycles = 1, walk = 0, turn = 0
+    p.gait = 0
+    for (const [start,end,way,half] of strolls) {
+      if (t<start) break
+      const f = rise(t,start,end)
+      const count = Math.ceil(Math.max(.36*Math.PI*half,across*Math.abs(way)/scale)/.34)
+      along += across*way*f; yaw += Math.PI*half*f; stride += f*count
+      if (t<end) {
+        progress=f; cycles=count; walk=across*way; turn=Math.PI*half
+        p.gait = bout(t,start,end,.85)
+      }
+    }
+    lawnPoint(lawn,along,calf ? -CALF_ASIDE : 0,root.position)
+    root.rotation.y = yaw
+    root.position.y = frame.ground(root.position.x,root.position.z)+stand*scale
+    p.stride = stride*tau
     p.loaf = bout(t,60,82,2.5)
-    p.gait = bout(t,28,42,1.5)+bout(t,92,106,1.5)+.45*(bout(t,84,91,1.5)+bout(t,112,119,1.5))
-    p.stride = (out+home)*2*LAWN_WALK*8/scale+turn*9+i
+    p.doze = bout(t,62.5,69,2.2)+bout(t,74,79.5,2)
+    feet.plant(frame,-yaw,progress,cycles,-lawn.dz*walk,lawn.dx*walk,-turn,p.loaf)
+    const graze = bout(t,2,27,3)+bout(t,44,58,2.5)
     p.headPitch = (.27+.105*Math.sin(1.7*t))*graze-.06*p.loaf
     p.headYaw = .11*Math.sin(frame.now*.46+2*i)+.065*graze*Math.sin(t*5)+glance(root,frame,1.7*i)
+    p.headYaw *= 1-.86*p.doze
     p.blink = blink(frame.now+i*2)
-    model.pose(p,frame.now)
   }
 }
 
@@ -94,40 +150,68 @@ export function capybara(ctx: Coat, plan: MirePlan, i: number) {
   const scale = [1,1.06,.72][i]
   const {root,model} = buildCapybara(ctx,scale)
   const {bank,water} = plan
+  if (!i) wetCoat(ctx,water)
+  const feet = footing(root,capyPads,scale,.059)
+  const {prints,plant,ground:bed} = feet
   const base = Math.atan2(bank.dz,bank.dx)
   const p: CapybaraPose = { stride:0,gait:0,loaf:0,float:0,side:0,blink:0,headYaw:0,headPitch:0 }
+  p.prints = prints
+  p.ground = bed
+  const distance = 3.42+(i===0 ? .32 : i===2 ? -.23 : 0)-bank.pools[i]
+  const quarter = tau/4
+  const route: Crossing[] = [
+    [14,31,distance,0,0],[31,36,0,0,quarter],[36,52,0,1.65,0],[52,57,0,0,quarter],
+    [77,81,0,0,quarter],[81,89,0,-1.65,0],[89,93,0,0,-quarter],[93,112,-distance,0,0],[112,119,0,0,-2*quarter],
+  ]
   root.name = ['Capybara', 'Capybara with a passenger', 'Capybara calf'][i]
   function pose(frame: Moment) {
     const t = mod(frame.t-i*.72,ROUND)
-    const out = rise(t,14,32), home = rise(t,93,112)
-    const across = rise(t,36,52)-rise(t,80,89)
-    const stop = 3.42+(i===0 ? .32 : i===2 ? -.23 : 0)
     const graze = bout(t,32,55,3)
-    const u = bank.pools[i]+(stop-bank.pools[i])*(out-home)
-    bankPoint(bank,u,lane(i)+1.65*across,root.position)
+    let u = bank.pools[i], v = lane(i), angle = 0, stride = 0
+    let progress = 0, cycles = 1, du = 0, dv = 0, turn = 0
+    p.gait = 0
+    for (const [start,end,x,z,a] of route) {
+      if (t<start) break
+      const f = rise(t,start,end)
+      const count = Math.ceil(Math.max(.36*Math.abs(a),Math.hypot(x,z)/scale)/.34)
+      u += f*x; v += f*z; angle += f*a; stride += f*count
+      if (t<end) {
+        progress=f; cycles=count; du=x; dv=z; turn=a
+        p.gait = bout(t,start,end,.85)
+      }
+    }
+    bankPoint(bank,u,v,root.position)
     const ground = frame.ground(root.position.x,root.position.z)
     // Turn in place at either end. In the middle all three face the water.
-    const turn = rise(t,31,36)+rise(t,52,57)+rise(t,77,81)-rise(t,88,93)-2*rise(t,112,119)
-    root.rotation.y = -base-turn*tau/4
+    root.rotation.y = -base-angle
     p.loaf = bout(t,56,78,2)
+    p.doze = bout(t,58,65,2.2) + bout(t,70,76,2)
     p.float = rise((water-ground)/scale,.16,.46)
-    const walk = bout(t,14,32,2)+bout(t,36,52,2)+bout(t,80,89,2)+bout(t,93,112,2)
-    p.gait = walk*(1-.62*p.float)
-    p.stride = (out+home)*(stop-bank.pools[i])*8/scale + (rise(t,36,52)+rise(t,80,89))*14 + i
+    p.stride = stride*tau
+    p.passenger = i===1 ? rise(visitAt(frame.t),.985,1) : 0
     const onFoot = ground + model.stand*scale
     const afloat = Math.max(ground+.26*scale,water-model.waterline*scale)
-    root.position.y = onFoot+(afloat-onFoot)*p.float
+    // Keep the entry beat on the still contour. Add the wave after fitting the
+    // shallow pool, or the bed would swallow every trough and small crest.
+    const level = p.float && frame.surface ? frame.surface(root.position.x,root.position.z) : water
+    const wave = Number.isFinite(level) ? level-water : 0
+    const riding = Math.max(ground+.22*scale,afloat+wave)
+    root.position.y = onFoot+(riding-onFoot)*p.float
+    plant(frame,angle,progress,cycles,du,dv,turn,p.loaf*(1-p.float))
     p.headPitch = (.27+.105*Math.sin(1.7*t))*graze-.06*p.loaf
     p.headYaw = .11*Math.sin(frame.now*.46+2*i)+.065*graze*Math.sin(t*5)+glance(root,frame,1.7*i)
+    p.headYaw *= 1-.86*p.doze
     p.blink = blink(frame.now+i*2)
     model.pose(p,frame.now)
   }
+  const graze = plan.lawn && i!==1 ? grazing(root,model.stand,feet,p,scale,plan.lawn,i) : undefined
   // The heron's host, the second of them, never leaves the bank.
-  return {root,pose:plan.lawn && i!==1 ? grazing(root,model,scale,plan.lawn,i) : pose,model}
+  return {root,model,stance:p,pose:graze ? (frame: Moment) => { graze(frame); model.pose(p,frame.now) } : pose}
 }
 
 export function heron(ctx: Coat, plan: MirePlan, i: number, host: ReturnType<typeof capybara>) {
   const root = new Group()
+  root.rotation.order = 'YXZ'
   root.name = i ? 'Wading heron' : 'Visiting heron'
   const model = greatBlueHeron(ctx,root)
   // The wading heron may keep ground of its own in the first view of the start (#863).
@@ -135,40 +219,70 @@ export function heron(ctx: Coat, plan: MirePlan, i: number, host: ReturnType<typ
   const base = Math.atan2(bank.dz,bank.dx)
   const p: HeronPose = { spread:0, flex:0, tuck:0, flap:0, dihedral:.1, tail:0, tailTwist:0, tailPitch:0,
     headYaw:0,headPitch:0,legs:1,grip:0,level:0,stride:0,beak:0,stretch:0 }
-  const perch = new Vector3()
+  const perch = new Vector3(), shift = new Vector3(), ride = new Quaternion()
+  const {prints,plant} = footing(root,heronPads,1,.085)
+  // Sink each pad into both the fine coat and the flatter phone rings.
+  const seated = heronPads.map(pad=>({
+    at:pad.clone().setY(pad.y-.0075),
+    turn:new Quaternion().setFromEuler(new Euler(.165*Math.sign(pad.z),0,-.077)),
+    lift:0,
+  }))
+  const route: Crossing[] = [[6,19,0,1.4,0],[25,31,0,0,-Math.PI],
+    [33,46,0,-1.4,0],[48,54,0,0,Math.PI]]
   function pose(frame: Moment) {
     const t = mod(frame.t+35*i,ROUND)
     const forward = rise(t,6,19), back = rise(t,33,46)
     const v = edge(i)+1.4*(forward-back)-.7
     bankPoint(bank,bank.wades[i],v,root.position)
     root.position.y = frame.ground(root.position.x,root.position.z)
-    const approach = i ? 0 : rise(t,60,64)
-    const leave = i ? 0 : rise(t,70,74)
-    const visit = approach-leave
+    const visit = i ? 0 : visitAt(t)
     const flight = 4*visit*(1-visit)
+    const angle = Math.PI*(.5-rise(t,25,31)+rise(t,48,54))
+    root.rotation.set(0,-base-angle,0)
+    p.prints = visit===1 ? seated : prints
+    if (visit<1) {
+      // Take the mud prints at the wading spot, before lifting the bird.
+      // Change the grip while the legs are folded, on the same arc both ways.
+      root.position.sub(shift.copy(model.perch).applyQuaternion(root.quaternion))
+      const crossing = route.find(([a,b])=>t>=a && t<=b)
+      if (crossing) {
+        const [a,b,x,z,turn] = crossing
+        plant(frame,angle,rise(t,a,b),turn?2:4,x,z,turn)
+      } else plant(frame,angle,0,1,0,0,0)
+      if (visit>0) {
+        root.position.add(shift)
+        const grip = rise(visit,.16,.84)
+        for (let j=0;j<prints.length;j++) {
+          prints[j].at.lerp(seated[j].at,grip)
+          prints[j].turn.slerp(seated[j].turn,grip)
+        }
+      }
+    }
     // The host is posed first. Landing and takeoff use the very same
     // point on its back, even when the family straddles the map seam.
     if (visit>0) {
       host.model.perch.getWorldPosition(perch)
       root.position.lerp(perch,visit)
       root.position.y += 1.94*flight
+      // Match the roll too, so the toes never rake across the coat.
+      root.quaternion.slerp(host.model.perch.getWorldQuaternion(ride),visit)
+      root.position.sub(shift.copy(model.perch).applyQuaternion(root.quaternion))
     }
-    const face = .25-.5*(rise(t,25,31)-rise(t,48,54))
-    root.rotation.y = -base-tau*(face+.25*rise(t,63,66)*(1-rise(t,73,76))+.25*(rise(t,68,70)-rise(t,74,77)))*(i ? -1 : 1)
-    root.position.x -= model.perch.x*Math.cos(root.rotation.y)
-    root.position.z += model.perch.x*Math.sin(root.rotation.y)
-    root.position.y -= model.perch.y
+    const {stride,gait,float} = host.stance
+    const riding = rise(visit,.985,1)
+    p.balance = riding*gait*(1-float)*Math.sin(stride-.32)
+    p.dip = riding*rise(float,.08,.57)*(1-rise(float,.6,.99))
     p.level = p.spread = rise(flight,0,.72)
     p.legs = 1-p.level
     p.flap = Math.sin(t*tau*1.12)
     p.tail = flight
     p.step = bout(t,6,19,1.3)+bout(t,33,46,1.3)
-    p.stride = (forward+back)*tau*3
-    p.restLeg = (i ? -1 : 1)*(bout(t,20,25,1)+bout(t,80,118,2))
+    p.stride = (forward+back)*tau*4
+    p.restLeg = (i ? -1 : 1)*(bout(t,20,25,1)+bout(t,80,118,2))*(1-visit)
     p.ruffle = bout(t,90,93,1)
     p.shake = bout(t,91,92,.46)
     p.stretch = .2+.7*bout(t,49,57,3)+.52*bout(t,65,69,1.5)
-    p.headPitch = .08*Math.cos(frame.now*.52+i)
+    p.headPitch = .08*Math.cos(frame.now*.52+i)+.47*bout(t,49,57,3)
     p.headYaw = .28*Math.sin(frame.now*.31+i)+glance(root,frame,i*3)
     model.pose(p,frame.now)
   }
@@ -221,9 +335,9 @@ export function frog(ctx: Coat, plant: FrogPlant, i: number) {
     ahead.copy(across).addScaledVector(up,-across.dot(up)).normalize().applyAxisAngle(up,-climb*Math.PI*about)
     root.quaternion.setFromRotationMatrix(basis.makeBasis(ahead,up,right.crossVectors(ahead,up)))
     root.position.lerpVectors(start,end,u).addScaledVector(up,model.stand+.22*4*u*(1-u))
-    p.leap = u
+    p.leap = back>0 ? back : out
     p.crouch = bout(t,2.5,4,.42)+bout(t,12.5,14,.42)
-    p.cling = 0
+    p.cling = steep ? 1 : 0
     // One caller and two answers, a third of a period apart. At dusk
     // the throat inflates quickly, then takes longer to soften again.
     const beat = mod(frame.t-.8*i,2.4)

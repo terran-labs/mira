@@ -6,6 +6,7 @@ import { qualityLevel, qualityProfile } from '../../src/core/quality'
 import { Arrival } from '../../src/world/creatures/arrival'
 import { MIRE_CAST, type MireFamily } from '../../src/world/creatures/mireFauna'
 import { planMire } from '../../src/world/creatures/mireFauna/bank'
+import { loafShift } from '../../src/world/creatures/mireFauna/models/capybara'
 import { ROUND } from '../../src/world/creatures/mireFauna/motion'
 import { disturbanceListeners } from '../../src/world/disturbance'
 import { settingsForRecipe } from '../../src/world/planetMap'
@@ -29,14 +30,14 @@ afterEach(() => {
   for (const [id,value] of saved) params.set(id,value)
 })
 
-function build(sampler: HeightSampler, mobile: boolean) {
+function build(sampler: HeightSampler, mobile: boolean, liquidHeightAt: (x:number,z:number)=>number = () => 0) {
   params.set(qualityLevel.def.id,mobile ? 2 : 4)
   params.set(qualityProfile.def.id,mobile ? 1 : 2)
   const scene = new T.Scene(), camera = new T.PerspectiveCamera()
   camera.position.set(mobile ? 32 : -76,5,mobile ? -36 : 93)
   const warm = new Set<System>()
   const game = {scene,camera,isPaused:false,add:(s: System) => warm.add(s),remove:(s: System) => warm.delete(s)}
-  const family = MIRE_CAST.create({sampler,data:sampler.data,game:game as unknown as Game,liquidHeightAt:() => 0})
+  const family = MIRE_CAST.create({sampler,data:sampler.data,game:game as unknown as Game,liquidHeightAt})
   return {family,scene,camera,game,warm}
 }
 
@@ -62,7 +63,8 @@ it.each([373048,1,4242,90210])('keeps the Mire family in step on safe ground thr
   const before = registrations()
   let now = 1800000000
   setDayClock(() => now)
-  const phone = build(sampler,true)
+  let water = 0, samples = 0
+  const phone = build(sampler,true,() => { samples++; return water })
   const desktop = build(sampler,false)
   const {family,scene,camera,game} = phone
   try {
@@ -118,12 +120,24 @@ it.each([373048,1,4242,90210])('keeps the Mire family in step on safe ground thr
     expect(maxDraws).toBeLessThanOrEqual(12)
     console.info('Mire',seed,'triangles',family.triangles,'peak phone draws',maxDraws)
     const held = bones(family)
+    const calls = samples, afloat = roots[0].position.y
+    water += .035
     now += 17
     family.update(ROUND+1)
     expect(bones(family)).toEqual(held)
     game.isPaused = true
     family.update(ROUND+18)
     expect(bones(family)).toEqual(held)
+    expect(samples).toBe(calls)
+    // Keep the room clock on the same frame to isolate the water alone.
+    game.isPaused = false
+    now -= 17
+    family.update(ROUND+19)
+    expect(roots[0].position.y).toBeGreaterThan(afloat)
+    const resumed = bones(family)
+    water -= .06
+    family.update(ROUND+19)
+    expect(bones(family)).toEqual(resumed)
   } finally {
     for (const run of [phone,desktop]) {
       run.family.dispose()
@@ -163,19 +177,33 @@ it.each([373048,7])('grazes the mother and calf on even ground near the start, t
     const {bank,lawn} = family.plan!, [mother,host,calf] = family.roots
     expect(lawn,'a lawn in the first view').toBeDefined()
     expect(arrival.taken?.family).toBe('capybaras')
-    const pair = [mother,calf], last = pair.map(() => new T.Vector3()), turn = pair.map(() => new T.Quaternion()), paw = new T.Vector3()
+    const pair = [mother,calf], last = pair.map(() => new T.Vector3()), turn = pair.map(() => new T.Quaternion())
+    const legs = pair.map(root => ['fore L','fore R','hind L','hind R'].map(name => root.getObjectByName(name+' foot')!))
+    const prints = pair.map(() => legs[0].map(() => new T.Vector3())), paw = new T.Vector3(), quiet = [0,0]
+    // As she lies down and gets up all four paws tuck along the turf, 4.5 cm eased over two and a half seconds. The fastest eighth of a
+    // second of that, and a tenth more for a slope, is the most a paw that carries her may move. A walking step moves it many times as far.
+    const tuck = 1.1*loafShift(true,1)*1.5/2.5/8
     for (let j=0;j<=ROUND*8;j++) {
       now = 1800000000+j/8
       camera.position.copy(mother.position)
       family.update(j/8+1)
       scene.updateMatrixWorld(true)
       pair.forEach((root,i) => {
-        const scale = i ? .72 : 1
-        for (const fore of [-.35,.35]) for (const side of [-.13,.13]) {
-          // The model stands .396 m over its soles.
-          paw.set(fore*scale,-.396*scale,side*scale).applyQuaternion(root.quaternion).add(root.position)
-          expect(Math.abs(paw.y-sampler.heightAt(paw.x,paw.z)),root.name+' paw at '+j/8).toBeLessThan(.03)
-        }
+        let down = 0, still = 0
+        legs[i].forEach((foot,k) => {
+          // A foot's joint lies at its sole (solveLimb in creatures/rig.ts).
+          foot.getWorldPosition(paw)
+          const gap = paw.y-sampler.heightAt(paw.x,paw.z)
+          expect(gap,root.name+' paw under the turf at '+j/8).toBeGreaterThan(-.01)
+          expect(gap,root.name+' paw in the air at '+j/8).toBeLessThan(.1)
+          if (gap < .01) down++
+          if (j && prints[i][k].distanceTo(paw) < tuck) still++
+          prints[i][k].copy(paw)
+        })
+        // A walk lifts two paws at most, and whatever carries the body stays on its print: no paw slides over the turf.
+        expect(down,root.name+' paws on the ground at '+j/8).toBeGreaterThanOrEqual(2)
+        if (j) expect(still,root.name+' planted paws at '+j/8).toBeGreaterThanOrEqual(1)
+        if (down === 4) quiet[i]++
         if (j && (last[i].distanceTo(root.position) > .1 || turn[i].angleTo(root.quaternion) > .2)) throw Error(root.name+' jumped at '+j/8)
         last[i].copy(root.position)
         turn[i].copy(root.quaternion)
@@ -184,6 +212,8 @@ it.each([373048,7])('grazes the mother and calf on even ground near the start, t
       expect(Math.hypot(mother.position.x-calf.position.x,mother.position.z-calf.position.z)).toBeGreaterThan(1.25)
       expect(Math.hypot(host.position.x-bank.x,host.position.z-bank.z)).toBeLessThan(8)
     }
+    // They graze and lie on all fours for most of the round.
+    for (const n of quiet) expect(n).toBeGreaterThan(ROUND*8*.6)
   } finally { family.dispose() }
 })
 
@@ -201,21 +231,21 @@ it.each([90210,41])('stands the wading heron on the rise near the start, everybo
     expect(lawn).toBeUndefined()
     expect(rise,'a rise in the first view').toBeDefined()
     expect(arrival.taken?.family).toBe('great blue heron')
-    const last = new T.Vector3(), feet = new T.Vector3()
+    const last = new T.Vector3(), sole = new T.Vector3(), feet = ['left','right'].map(side => wader.getObjectByName(side+' leg foot')!)
     for (let j=0;j<=ROUND*8;j++) {
       now = 1800000000+j/8
       camera.position.copy(wader.position)
       family.update(j/8+1)
       scene.updateMatrixWorld(true)
-      wader.localToWorld(feet.set(-.044,-.568,0))
-      const ground = sampler.heightAt(feet.x,feet.z)
-      expect(ground).toBeGreaterThan(water+1)
-      expect(Math.abs(feet.y-ground),'feet at '+j/8).toBeLessThan(.01)
-      // Each foot is .048 m to its side of the middle.
-      for (const side of [-.048,.048]) {
-        wader.localToWorld(feet.set(-.044,-.568,side))
-        expect(Math.abs(feet.y-sampler.heightAt(feet.x,feet.z)),'one foot at '+j/8).toBeLessThan(.03)
-      }
+      // It steps, and rests on one leg: one foot always carries it, and neither goes into the ground.
+      const gaps = feet.map(foot => {
+        foot.getWorldPosition(sole)
+        const ground = sampler.heightAt(sole.x,sole.z)
+        expect(ground).toBeGreaterThan(water+1)
+        return sole.y-ground
+      })
+      expect(Math.min(...gaps),'the lower foot at '+j/8).toBeGreaterThan(-.01)
+      expect(Math.min(...gaps),'the lower foot at '+j/8).toBeLessThan(.01)
       if (j && last.distanceTo(wader.position) > .15) throw Error('jumped at '+j/8)
       last.copy(wader.position)
       for (const root of family.roots.slice(0,3)) expect(Math.hypot(root.position.x-bank.x,root.position.z-bank.z)).toBeLessThan(9)
