@@ -117,7 +117,18 @@ export function wing(body: Group, side: number, plum: Plumage) {
   // The web and the inner flight feathers ride on the upper arm. They
   // bridge the narrow socket from the front of the breast to the rump.
   function tertials(ctx: Coat) {
-    part(ctx,body,'Inner flight feathers',lead ? hold : fixed(body.parent!,coverts),(s,tier) => {
+    // Only the front of the web follows the forearm. Keep the thin rear
+    // fan on one bone so the returning wrist cannot twist its corners.
+    const web: Hold = {
+      root: body.parent!, bones: [coverts,inner],
+      weigh(p,amount,shares) {
+        const u = (side*p.z-shoulder)/reach
+        const front = smooth(p.x,-.12,-.015) * smooth(u,.105,.33)
+        shares.set(coverts,amount*(1-front))
+        shares.set(inner,amount*front)
+      },
+    }
+    part(ctx,body,'Inner flight feathers',lead ? web : fixed(body.parent!,coverts),(s,tier) => {
       const [front,back] = plum.outline[0]
       const rows = [
         [back,.033,0,.006,.092],[back*.84,.035,0,.015,.143],
@@ -142,7 +153,7 @@ export function wing(body: Group, side: number, plum: Plumage) {
         const across = (side*v.z-inner)/(outer-inner)
         v.x += across*(lead*(1-chord) + trail*chord)
         v.y += .012*(1-side*f)
-        if (plum.wristLead) v.y -= .012*smooth(across,.35,1)
+        if (plum.wristLead) v.y -= .012*across
         const u = Math.max(0,(side*v.z-shoulder)/reach)
         return shade(u,chord,top,scallop(u,chord) * smooth(u,0,.075))
       },{ rings: detailed ? 8 : [10,6,3][tier], steps: 1, fixedUp: [0,1,0] })
