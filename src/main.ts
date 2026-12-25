@@ -53,7 +53,7 @@ import { applyCaptureLimits, CAPTURE_4K_PRESET, captureLimitsState, restoreCaptu
 import { setCutoutSubject } from './world/water/vehicleCutout'
 import { depthEffectsState } from './core/midPassCopy'
 import { Game } from './core/Game'
-import { showStartFailure, startupTiming } from './core/diagnostics'
+import { BUTTON_STYLE, showStartFailure, startupTiming } from './core/diagnostics'
 import { canCreateWebGL2, startFailure } from './core/graphicsSupport'
 import { botColors, closePreconnectedSocket, net, preconnectRoom, ROOM_FULL_STATUS, startNetworking } from './net'
 import { mountWhaleSharks } from './world/water/whaleSharks/mount'
@@ -145,6 +145,7 @@ async function main(): Promise<void> {
         const link = document.createElement('a')
         link.href = returnLobbyURL().href
         link.textContent = 'Return to the lobby'
+        link.style.cssText = `${BUTTON_STYLE};text-decoration:none`
         document.getElementById('fatal')?.append(link)
       }
       return
@@ -963,6 +964,7 @@ async function main(): Promise<void> {
   game.add({ dispose: offShareLocation }, 'Share location preference')
   // The in-play vehicle selector calls this; the shell takes it if it has the hook.
   ;(shell as unknown as { setVehicleSwap?: (swap: (kind: VehicleKind, config?: number) => Vehicle | null) => void }).setVehicleSwap?.(swapVehicle)
+  ;(shell as unknown as { setVehiclePrepare?: (prepare: (kind: VehicleKind, config?: number) => Promise<void> | null) => void }).setVehiclePrepare?.((kind, config) => swapper.prepare(kind, config))
   // The world can be entered now: an entry asked for while it was being built is made here, at
   // the point where ?autoplay=1 has always started (its timing unchanged).
   lobby.ready()

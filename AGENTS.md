@@ -24,26 +24,26 @@ Read the matching domain guide or skill before editing files in that area:
 - **Coordination, machine load, safety:** `ops/PROTOCOL.md`
 - **Decision log and experiment history:** `ops/DECISIONS.md` (archived early snapshots live in `ops/archive/`)
 
-Keep a single root `AGENTS.md` (do not add `CLAUDE.md` or `GEMINI.md` shims that risk double injection).
+Keep one root `AGENTS.md` (no `CLAUDE.md` or `GEMINI.md` shims).
 
 ## 1. Procedural-first assets and build gates
 
 **Generate it, do not ship it.** Prefer shaders, vector paths, CSS, synthesised audio, and seeded generators over textures, sprites, image files, or recordings.
 
-- **Default to procedural generation** across all assets; run honest head-to-head comparisons as new asset classes emerge.
-- **Parameterise and measure.** Expose controls in `shared/params.ts` or seeded options; measure quality, bytes, TTFF, and frame cost before claiming a win (WebGPU, WebGL 2, modern CSS, Web Audio).
-- **Zero binary asset loads, with two exceptions.** Sci-fi craft, paints, tires, vegetation, audio, and FX stay procedural (`tests/ops/no-bitmaps.test.ts`, `tools/check-shipped-assets.mjs`). Retained originals never authorise runtime fetches; Welcome WebP stills load only on About entry. **Model files (`#1025`, `src/vehicles/AGENTS.md`):** only vehicles the owner approves by name (Omega), at most 250 KiB a file and 1.2 MiB together, mounted under cover, never at first load or in the lobby. **Biome KTX2 terrain packs (`src/world/AGENTS.md`):** biomes may lazy-load one 8-layer KTX2 array (`<= 600 KiB` mobile / `<= 1.5 MiB` desktop, `<= 2.5 MiB` total) plus the Basis transcoder, with zero lobby/other-biome requests and `?pbrRocks=0` fallback.
+- **Default to procedural generation, and test each new entity type.** The modeler may compare a mesh we prepared and recommend either; the owner approves each loaded type by name (`#1065`, `mira-art-style`).
+- **Parameterise and measure.** Expose controls in `shared/params.ts` or seeded options; measure quality, bytes, TTFF, and frame cost before claiming a win.
+- **Zero binary asset loads, with two exceptions.** All else stays procedural (`tests/ops/no-bitmaps.test.ts`, `tools/check-shipped-assets.mjs`). Retained originals never authorise runtime fetches; Welcome WebP stills load only on About entry. **Model files (`#1025`, `src/vehicles/AGENTS.md`):** only types the owner approves by name (today Omega), at most 250 KiB a file and 1.2 MiB together, mounted under cover, never at first load or in the lobby. **Biome KTX2 terrain packs (`src/world/AGENTS.md`):** biomes may lazy-load one 8-layer KTX2 array (`<= 600 KiB` mobile / `<= 1.5 MiB` desktop, `<= 2.5 MiB` total) plus the Basis transcoder, with zero lobby/other-biome requests and `?pbrRocks=0` fallback.
 - **Build size and zero media (`tools/build-size-check.mjs`).** Never ship videos (`.mp4`, `.mov`, `.webm`, `.avi`, `.gif`), stray/textured GLBs, stray KTX2, or dead images in `dist/`. Limits: `<= 23.5 MiB` raw / `<= 10 MiB` gzip (excl. `.map`, `v/`), `0` videos, `<= 250 KiB`/image.
 - **No third-party reference meshes in git.** Keep them in `/tmp/`; never commit or cite them.
 - **Vehicle contracts (`src/vehicles/AGENTS.md`, `src/vehicles/PATTERN.md`):** sync all anchors on geometry/cabin changes (Rule 9), derive liquid FX generically from `Vehicle.getWaterWheels` and collider/mass bounds (`tests/water/vehicle-water-fx.test.ts`), and follow Option A Hybrid tires (Rule 10, `tests/vehicles2/fleet-tire-standard.test.ts`).
 
 ## 2. Testing: test what must stay true, report what is tuned
 
-A test earns its place only if its failure means a player hits a bug.
+A test earns its place only if its failure means a player hits a bug (`docs/TEST-STANDARD.md`).
 
 - **Invariants block releases; tuning does not.** Stability, finite math, input movement, network round trips, saves, and mode rules stay green (fix or delete failures same day; zero known failures). Never pin feel-tuned values; derive thresholds from `shared/params.ts` and report handling via `npx tsx tools/handling-report.ts`.
 - **Scale validation to risk:** UI/copy/styling: typecheck + affected tests + desktop/phone look; physics/bots/worldgen: add full suite + live browser drive against `main`; networking/server: add real Workers boot + two-player smoke; shared code: full suite; releases: `ops/RELEASE.md` stage tiers (light beta, full production once on frozen beta). Add blocking browser look checks only for recurring faults.
-- **Keep checks lean.** Run directly via `/Users/vtn/dev/Syn3h/tools/heavy.sh` (no bespoke wrappers or receipt harnesses). Review diff and result once. After two failed runs on an understood failure, fix product or test. Delete high-churn tests freely; justify blocking tests over 10 s.
+- **Keep checks lean.** Run via `/Users/vtn/dev/Syn3h/tools/heavy.sh` (no wrappers or receipts). Review diff and result once. After two failed runs on an understood failure, fix product or test. Delete high-churn tests freely; justify blocking tests over 10 s.
 
 ## 3. Game principle: nothing but physics moves a player for where they drove
 
@@ -52,17 +52,18 @@ Non-violent exploration game: never move, reset, or respawn a player's vehicle b
 - Lava and water act by physics only; every vehicle can leave a pool under its own power. King of the Hill counts lava as off-hill without teleporting.
 - `Vehicle.uprightRescue` never fires in or over liquid. Only explicit controls (Flip `U` / touch `FLIP`, Zorb) and in-fiction physics help (grapple, bot tow cords) may move a player; bot hops never apply to human-driven vehicles.
 - Reload resumes saved pose (including in liquid); rebuilding the same world reseats at ground or liquid surface (whichever is higher); only changing worlds spawns at a pad.
+- **Better terrain reaches every world**, saves and old links too: no setting, link row or upkeep for old ground (`shared/worldLinkVersion.ts`).
 - Broken-state nets (below world, non-finite, underground tunnel) are bugs when triggered and log via `src/core/rescueLog.ts` (`tests/vehicles2/no-reset.test.ts`).
 
 ## 4. Field diagnostics: link switches ship and stay
 
-Diagnostic URL switches ship in every production release and stay permanently; never strip one when its bug closes. Read once at start, no-op when absent, report in copied Diagnostics, and add a switch for every new device-specific gate. Canonical lists: `FIELD_SWITCHES` (`src/core/fieldSwitches.ts`) and lobby switches (`src/ui/brand/wordmarkFlags.ts`).
+Diagnostic URL switches ship in every production release; never strip one when its bug closes. Read once at start, no-op when absent, report in copied Diagnostics, and add a switch for every new device-specific gate. Canonical lists: `FIELD_SWITCHES` (`src/core/fieldSwitches.ts`) and lobby switches (`src/ui/brand/wordmarkFlags.ts`).
 
 ## 5. Rendering, UX, performance, and living documents
 
 ### Distance fog and occlusion
 
-Every world surface and effect at the same point on a sight line evaluates shared air via `src/world/weather/atmosphere.ts` once per segment (refraction undoes sampled air), keeps base air parity across lite/full/fallback/LOD paths, composites by actual blend state, and hides occluded geometry via depth/culling/geometry rather than thicker fog. Full checklist and review/test rules live in `src/world/AGENTS.md`.
+Every world surface and effect at the same point on a sight line evaluates shared air via `src/world/weather/atmosphere.ts` once per segment (refraction undoes sampled air), keeps base air parity across lite/full/fallback/LOD paths, composites by actual blend state, and hides occluded geometry via depth/culling/geometry rather than thicker fog. Checklist: `src/world/AGENTS.md`.
 
 - **Water transparency draw order (`src/world/AGENTS.md`):** register every new transparent world mesh via `registerAcrossWater`, `attachWaterHalf`, or `userData.waterSortExempt = '<reason>'` (and unregister in `dispose`); never substitute `renderOrder >= WATER_RENDER_ORDER`. Held by `tests/water/transparent-water-sort-736.test.ts` and dev console warnings.
 - **Art style, creatures, and filming (`src/world/AGENTS.md`, `mira-art-style`):** crisp bevels for sci-fi structures; smooth normals for natural rock and creatures (manta bar); 3 visual previews (`publish_preview` with `variantSet`) for major lava, fire/smoke FX, cockpit, and morph reworks; preroll captures before frame 1 and verify from the first-second trace.
@@ -71,9 +72,9 @@ Every world surface and effect at the same point on a sight line evaluates share
 
 ## 6. Workflow, releases, safety, and reporting
 
-Full operational playbooks live in `ops/PROTOCOL.md` and `ops/RELEASE.md`. Non-negotiables:
+Playbooks: `ops/PROTOCOL.md`, `ops/RELEASE.md`. Non-negotiables:
 
-- **Backlog, branches, and close on beta (`ops/RELEASE.md`):** GitHub issues are the only backlog (`ready-to-merge`, `built-unshipped`, `needs-owner`, `later`; add `--label factory:ready` for Factory-ready filings). Put the issue number in branch names (`fix/586-...`), push daily, and repeat `Closes #<n>` on `main` merges. Close fully implemented issues immediately once verified live on `https://beta.mira.cc/` with a concise `(AI Generated)` comment citing the beta version and commit, stripping stale workflow labels (`ready-to-merge`, `built-unshipped`, `factory:ready`, `factory:running`). Never close partial, `needs-owner`, or `built-unshipped` issues.
+- **Backlog, branches, and close on beta (`ops/RELEASE.md`):** GitHub issues are the only backlog (`ready-to-merge`, `built-unshipped`, `needs-owner`, `later`; add `--label factory:ready` for Factory-ready filings). Put the issue number in branch names (`fix/586-...`), push daily, and repeat `Closes #<n>` on `main` merges. Close finished issues once live on `https://beta.mira.cc/` with a concise `(AI Generated)` comment citing the beta version and commit, stripping stale workflow labels (`ready-to-merge`, `built-unshipped`, `factory:ready`, `factory:running`). Never close partial, `needs-owner`, or `built-unshipped` issues.
 - **GitHub storytelling and unshipped tracking (`ops/PROTOCOL.md`, `mira-github-story`):** record owner feedback first verbatim with original media; one named editor per change posts evidence via `gh issue comment --attach` (never local paths or committed evidence images); standalone PRs; verify rendered output before acceptance; sweep unmerged branches via `node tools/unshipped-report.mjs`.
 - **Releases and channel parity (`ops/RELEASE.md`):** beta first; production promotes the exact frozen beta only on explicit owner approval of that version (no standing approval). Beta and production share identical defaults (`tests/core/channel-parity-680.test.ts`; never use `betaDefault`).
 - **Player release notes (`release-notes/README.md`, `mira-release-notes`):** digests (`< 70` char summary + 2 to 5 bullets; `node tools/release-notes.mjs check <version>`) and release-day summaries (`release-notes/days/YYYY-MM-DD.md`, 1 to 3 plain paragraphs, Terran Labs/Freed voice, player impact, delta only, no banned words in `tools/lib/public-words.mjs`).
