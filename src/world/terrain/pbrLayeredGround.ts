@@ -228,10 +228,11 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
                 })
               })
             }).toVar()
-            // The grain dies out at a bed's edge: the photograph of one bed never meets the next one's in a hard
-            // line, and the generated bed line stands on plain rock.
+            // The grain drops to a third at a bed's edge, so the photograph of one bed never meets the next one's in
+            // a hard line and the generated bed line stands clear. None at all showed close up on a phone as a
+            // stripe of plain rock, wherever the cliff draws no line at that edge.
             const through = inBeds.fract().toConst()
-            const inside = smoothstep(0.2, 1, min(through, float(1).sub(through)).div(bedFade)).toVar()
+            const inside = smoothstep(0.2, 1, min(through, float(1).sub(through)).div(bedFade)).mul(0.65).add(0.35).toVar()
             detail.assign(mix(vec3(1), detail, inside))
             const wallTilt: GroundNode = mix(firstTilt, secondTilt, smoothstep(0.25, 0.75, betweens.y)).toConst()
             // Rock keeps its generated roughness, as it keeps its colour: every bed has its own, and in low sun
