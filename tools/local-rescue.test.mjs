@@ -1,5 +1,6 @@
 // The local rescue tool (#1063). Each test names the fault it is for. The repositories, the remote
 // and "Nexus" are throwaway folders: `ssh` on the PATH is a stand-in that runs the command there.
+import { createHash } from 'node:crypto'
 import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -161,7 +162,7 @@ after(() => rmSync(root, { recursive: true, force: true }))
 function setUp(name) {
   const at = join(root, name), repo = join(at, 'repo'), nexus = join(at, 'nexus'), bin = join(at, 'bin')
   for (const d of [repo, nexus, bin]) mkdirSync(d, { recursive: true })
-  const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.com', PATH: `${bin}${delimiter}${process.env.PATH}`, MIRA_HEAVY_ROOT: join(at, 'heavy') }
+  const env = { ...process.env, HOME: at, GIT_CONFIG_GLOBAL: '/dev/null', GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.com', PATH: `${bin}${delimiter}${process.env.PATH}`, MIRA_HEAVY_ROOT: join(at, 'heavy') }
   writeFileSync(join(bin, 'ssh'), `#!/bin/sh\nwhile [ "$1" = -o ]; do shift 2; done\nshift\ncd "${nexus}" && exec sh -c "$*"\n`)
   chmodSync(join(bin, 'ssh'), 0o755)
   writeFileSync(join(bin, 'gh'), `#!/bin/sh\ncat "${join(at, 'deleted')}" 2>/dev/null || true\n`) // what GitHub says was deleted
@@ -719,13 +720,15 @@ test('what is gone from Nexus is not called saved, also when it cannot be sent a
   const tars = () => readdirSync(there, { recursive: true }).filter((f) => f.endsWith('.tgz')), first = tars()
   write('later.ts', 'y\n'); saved('--backup')
   assert.equal(tars().length, first.length + 1)
-  for (const f of tars()) assert.match(f, /\/\d{6}-\d{3}\.tgz$/, 'a second one within the same second would never arrive, and count as saved')
+  const named = readdirSync(there, { recursive: true }).filter((f) => /\.(tgz|bundle)$/.test(f))
+  for (const f of named) assert.match(f, /\/\d{6}-\d{3}(\.tgz|-\w{9}\.bundle)$/, 'a second one within the same second would never arrive')
   for (const f of first) rmSync(join(there, f))
   rmSync(join(repo, 'new.ts'))
   assert.deepEqual(saved('--backup'), [true, true], 'all that is still here is held, so it is saved')
   assert.equal(said.status, 1)
-  assert.match(said.stderr, /^GONE {2}1 files of .*\n$/)
-  assert.deepEqual([saved(), said.status, said.stderr], [[true, true], 0, ''])
+  assert.match(said.stderr, /^GONE {2}the archive \S+\.tgz, .*\nGONE {2}1 files of .*\n$/)
+  assert.deepEqual([saved(), said.status], [[true, true], 0])
+  assert.match(said.stderr, /^KNOWN {2}.* found 1 archives gone or changed: \S+\.tgz\n$/)
 
   // Bug: "mv -n" does nothing and says nothing when the name is taken, and the file counted as saved.
   writeFileSync(join(bin, 'mv'), '#!/bin/sh\n', { mode: 0o700 }); write('last.ts', 'z\n')
@@ -739,29 +742,62 @@ test('what is gone from Nexus is not called saved, also when it cannot be sent a
 // Bug: bundles of deleted branches were put there by hand, the only copy, and nothing would have noticed their loss
 // (the coordinator, 24 December 2026). Nor did anything notice a saved tar that was damaged later.
 test('an archive on Nexus that is lost or changed is told of, whoever put it there', () => {
-  const { nexus, git, commit, write, tool } = setUp('watched'), there = join(nexus, 'mira-rescue'), hand = join(there, 'by-hand', 'deleted.bundle')
-  mkdirSync(dirname(hand), { recursive: true }); writeFileSync(hand, 'the only copy'); write('new.ts', 'x\n')
-  const backup = () => { const r = tool('--backup'); return [r.record.ok, !!r.record.rows.find((x) => x.branch === 'main').copiedAt, r.stderr, r.stdout] }
-  const fine = () => { const [ok, saved, said, out] = backup(); assert.deepEqual([ok, saved, said], [true, true, '']); return out }
-  assert.match(fine(), /^on Nexus: 1 archives, .*, 1 of them put there by hand: by-hand\/deleted\.bundle$/m)
-  assert.match(fine(), /^on Nexus: 2 archives, /m)
+  const { at, repo, nexus, git, commit, write, tool } = setUp('watched'), there = join(nexus, 'mira-rescue'), copy = join(at, 'mira-rescue', 'by-hand', 'deleted.bundle'), name = 'by-hand/deleted.bundle', hand = join(there, name)
+  const ours = (end) => readdirSync(there, { recursive: true }).filter((f) => f.endsWith(end) && f !== name)
+  const backup = () => { const r = tool('--backup'); return { ok: r.record.ok, saved: !!r.record.rows.find((x) => x.branch === 'main').copiedAt, said: r.stderr, out: r.stdout, trouble: r.record.nexus.trouble } }
+  const fine = () => { const { out, ...r } = backup(); assert.deepEqual(r, { ok: true, saved: true, said: '', trouble: [] }); return out }
+  const put = (text) => { writeFileSync(hand, text); writeFileSync(`${hand}.json`, `{"sha256": "${createHash('sha256').update('the only copy').digest('hex')}"}\n`) }
+  mkdirSync(dirname(hand), { recursive: true }); write('new.ts', 'x\n')
+  put('the only') // still on its way
+  const early = backup()
+  assert.deepEqual([early.ok, early.saved, early.trouble], [false, true, [name]])
+  assert.match(early.said, /^PROBLEM {2}by-hand\/deleted\.bundle on Nexus does not match the checksum beside it, or has none\./)
+  put('the only copy')
+  assert.match(backup().said, /^PROBLEM {2}the copy of by-hand\/deleted\.bundle in ~\/mira-rescue on this Mac is not there\..*\n$/)
+  mkdirSync(dirname(copy), { recursive: true }); writeFileSync(copy, 'cut')
+  const bad = backup()
+  assert.deepEqual([bad.ok, bad.trouble], [false, [name]])
+  assert.match(bad.said, /^PROBLEM {2}the copy of by-hand\/deleted\.bundle in ~\/mira-rescue on this Mac is not the same as when it was saved\..*\n$/)
+  writeFileSync(copy, 'the only copy')
+  assert.match(fine(), /^on Nexus: 2 archives, .*, 1 of them put there by hand: by-hand\/deleted\.bundle$/m)
+
   // Damaged right after they were sent, before another run could see them whole.
-  const ours = (end) => readdirSync(there, { recursive: true }).filter((f) => f.endsWith(end) && f !== 'by-hand/deleted.bundle')
   git('checkout', '-q', '-b', 'fix/81-damaged'); commit('src/b.ts', 'two\n'); git('checkout', '-q', 'main'); write('later.ts', 'y\n')
   const known = ours('.tgz'); fine()
   const damaged = [ours('.tgz').find((f) => !known.includes(f)), ours('.bundle')[0]]
   for (const f of damaged) writeFileSync(join(there, f), 'cut')
   const again = backup()
-  assert.deepEqual([again[0], again[1], ours('.tgz').length, ours('.bundle').length], [false, true, 3, 2], 'both are sent again')
-  for (const f of damaged) { assert.ok(again[2].includes(`${f} on Nexus is not what it was`), f); rmSync(join(there, f)) }
+  assert.deepEqual([again.ok, again.saved, again.trouble.sort(), ours('.tgz').length, ours('.bundle').length], [false, true, damaged.sort(), 3, 2], 'both are sent again')
+  for (const f of damaged) { assert.ok(again.said.includes(`${f} on Nexus has changed since it was saved. If that is meant: --forget ${f}\n`), f); tool('--forget', f) }
   fine()
 
-  for (const [does, says] of [[() => writeFileSync(hand, 'cut'), /^PROBLEM {2}by-hand\/deleted\.bundle on Nexus is not what it was/m], [() => rmSync(hand), /^PROBLEM {2}by-hand\/deleted\.bundle is gone from Nexus/m]]) {
+  for (const [does, says] of [[() => writeFileSync(hand, 'cut'), 'has changed since it was saved'], [() => rmSync(hand), 'is gone. It was put there by hand and may have been the only copy']]) {
     does()
-    for (const time of ['first', 'second']) { const [ok, saved, said] = backup(); assert.deepEqual([ok, saved], [false, true], time); assert.match(said, says, time) }
+    for (const time of ['first', 'second']) {
+      const r = backup()
+      assert.deepEqual([r.ok, r.saved, r.trouble], [false, true, [name]], time)
+      assert.ok(r.said.includes(`PROBLEM  ${name} on Nexus ${says}.`), time)
+    }
   }
-  writeFileSync(hand, 'the only copy')
+  const listed = tool()
+  assert.deepEqual([listed.status, listed.record.ok, listed.record.nexus.trouble], [0, true, [name]], 'a listing never asks Nexus, and still knows')
+  assert.match(listed.stderr, /^KNOWN {2}the backup of \S+ found 1 archives gone or changed: by-hand\/deleted\.bundle\n$/)
+  assert.equal(tool('--forget', 'by-hand/another.bundle').status, 2)
+  tool('--forget', name)
+  assert.equal(tool().stderr, '')
   fine()
+
+  // A file that is gone from this Mac since, and only an older tar has it.
+  const before = ours('.tgz'); write('gone.ts', 'z\n'); fine()
+  const older = ours('.tgz').find((f) => !before.includes(f))
+  rmSync(join(repo, 'gone.ts')); write('last.ts', 'w\n'); fine()
+  rmSync(join(there, older))
+  const lost = backup()
+  assert.deepEqual([lost.ok, lost.saved, lost.said], [true, true, `GONE  the archive ${older}, is not there any more. What it held is sent again only if this Mac still has it\n`])
+
+  chmodSync(join(there, ours('.tgz')[0]), 0o000); write('not-sent.ts', 'v\n')
+  const unread = backup()
+  assert.deepEqual([unread.ok, unread.saved, unread.said], [false, false, `PROBLEM  nothing was copied, because ${ours('.tgz')[0]} on Nexus could not be read\n`])
 })
 
 // Bug: when origin did not answer, or had a newer main than this Mac, every file that is on the release line counted
