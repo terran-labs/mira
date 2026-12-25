@@ -230,7 +230,7 @@ describe('Rey in the cabin and on foot', () => {
     } finally { params.set(reyBootSize.def.id, original); dispose() }
   })
 
-  it.each([0, 1, 2])('lets the suspension settle and finishes the climb before driving build %i', async config => {
+  it.each([0, 1, 2, 3])('lets the suspension settle and finishes the climb before driving build %i', async config => {
     const { omega, rey, game, frame, enter, materialize, dispose } = await fixture(config)
     try {
       enter()
@@ -254,7 +254,10 @@ describe('Rey in the cabin and on foot', () => {
           crossedSill = true
         }
       }
-      expect(crossedSill).toBe(true)
+      expect(crossedSill, JSON.stringify({
+        start, p: omega.body.translation(), v: omega.body.linvel(), w: omega.body.angvel(),
+        up: omega.body.rotation(), grounded: omega.wheelsGrounded, held: materialize.isHeld(omega),
+      })).toBe(true)
       expect(omega.boarding).toBe(false)
       expect(omega.craft.driver.object.visible).toBe(true)
       omega.fixedUpdate(FIXED_DT)
