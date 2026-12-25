@@ -79,9 +79,12 @@ export function lightBarkAtNight(input: N, night: N): void {
  */
 export function fillBarkToGround(builder: T.NodeBuilder, wood: N, form: N): void {
   const { directDiffuse, indirectDiffuse } = (builder as N).context.reflectedLight
-  If(wood.greaterThan(0), () => {
+  // A rooted plant's foot is filled by `rootInGround`, as the ground fills itself. This fades in where that fades out.
+  const above = (builder as N).material?.footOwn
+  const bark = above ? wood.mul(above()).toVar() : wood
+  If(bark.greaterThan(0), () => {
     const shown = directDiffuse.add(indirectDiffuse).dot(vec3(0.2126, 0.7152, 0.0722))
-    indirectDiffuse.addAssign(outdoorMinimum(normalView, diffuseColor.rgb, shown.div(form)).floor.mul(form).mul(wood))
+    indirectDiffuse.addAssign(outdoorMinimum(normalView, diffuseColor.rgb, shown.div(form)).floor.mul(form).mul(bark))
   })
 }
 
@@ -162,8 +165,6 @@ export class BarkMaterial extends T.MeshStandardNodeMaterial {
   private barkVertex: N = null
   /** Where `rootInGround` puts how far up the foot's climb a point is, in place of an input of its own. */
   readonly footUp: N = barkPlace.z
-  /** Its ribs and rings as the night's least light reads them. The foot smooths them away. */
-  readonly footForm: N = barkForm
   /** How much of its far side a point has lit: 0 by day, all of it on bark, and a part on petals and leaves. */
   private barkNight: N = null
 

@@ -48,7 +48,14 @@ export function sumOf(node: N, known: Known = new Map()): number[] {
   if (node.type === 'ConvertNode') return sum(node.node)
   if (node.isSplitNode || node.type === 'SplitNode') { const from = sum(node.node); return [...node.components as string].map(c => from['xyzwrgba'.indexOf(c) % 4]) }
   if (node.type === 'JoinNode') return (node.nodes as N[]).flatMap(sum)
-  if (node.isAssignNode) { const value = sum(node.sourceNode); known.set(keyOf(node.targetNode), value); return value }
+  if (node.isAssignNode) {
+    const value = sum(node.sourceNode), to = node.targetNode
+    if (!(to.isSplitNode || to.type === 'SplitNode')) { known.set(keyOf(to), value); return value }
+    const whole = [...sum(to.node)]
+    ;[...to.components as string].forEach((c, i) => { whole['xyzwrgba'.indexOf(c) % 4] = value[value.length === 1 ? 0 : i] })
+    known.set(keyOf(to.node), whole)
+    return value
+  }
   if (node.isShaderCallNodeInternal) {
     const { jsFunc } = node.shaderNode, inputs = node.rawInputs
     return runShader(() => inputs?.length || jsFunc.length > 1 ? jsFunc(inputs ?? [], {}) : jsFunc({}), known)
