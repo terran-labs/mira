@@ -193,7 +193,8 @@ export function createSkyShade(terrain: { readonly size: number }, land: Pick<Te
   /** Show what is worked out: the glide starts from the one before. `whole` shows it at once. */
   const show = (now: number, whole: boolean) => {
     for (let i = 0; i < count; i++) {
-      const h = half(sweep.top[i])
+      // A shadow's top runs past what a half float holds on a flat world at night. Three clamps it too, with a warning a cell.
+      const h = half(Math.max(-65504, Math.min(65504, sweep.top[i])))
       data[i * 2] = whole ? h : data[i * 2 + 1]
       data[i * 2 + 1] = h
     }
