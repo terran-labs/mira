@@ -6,13 +6,15 @@
  * at the edge, a malformed range changing what a listener receives, a distant speaker still
  * being relayed (the cost this change exists to remove), and a client making the room
  * renegotiate a listener's browser every second by reporting positions or ranges either side of
- * the edge. Distances and times come from the shared constants, not numbers.
+ * the edge, and a speaker who is slow to connect being given up on sooner because someone is
+ * driving. Distances and times come from the shared constants, not numbers.
  */
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Room, type Peer } from '../../server/room'
 import { PROTOCOL_VERSION, encodeState, type ServerMessage } from '../../shared/protocol'
 import { VOICE_EARSHOT_ADD_M, VOICE_EARSHOT_DROP_M, VOICE_EARSHOT_LINGER_MS, VOICE_EARSHOT_SWEEP_MS } from '../../shared/voice'
 import { voiceRange } from '../../shared/params'
+import { VOICE_RETRY_MS } from '../../server/voice'
 import { type VoiceProvider, VoiceProviderError } from '../../server/voiceProvider'
 import { emptyInputLike } from './helpers'
 
@@ -116,6 +118,8 @@ const BETWEEN = RANGE + (VOICE_EARSHOT_ADD_M + VOICE_EARSHOT_DROP_M) / 2
 const BEYOND = RANGE + VOICE_EARSHOT_DROP_M + 50
 
 describe('voice earshot', () => {
+  afterEach(() => { vi.useRealTimers() })
+
   it('tells the browser it takes a voice range', async () => {
     const f = fixture()
     const a = f.join()
@@ -172,18 +176,52 @@ describe('voice earshot', () => {
     expect(b.all('voice-drop')).toHaveLength(0)
   })
 
+  it('driving costs a speaker who is still connecting none of their tries', async () => {
+    vi.useFakeTimers()
+    const f = fixture()
+    const [a, b] = [f.join(), f.join()]
+    f.sfu.empty = true
+    await f.speak(a); await f.speak(b)
+    const asked = () => f.sfu.subscribed.filter(s => s.session === 'session2').length
+    const before = asked()
+    // Many sweeps before the first retry is due: more than there are tries.
+    for (let i = 0; i < 12; i++) { f.place(b, INSIDE); await f.settle([a, b]) }
+    expect(asked()).toBe(before)
+    f.sfu.empty = false // they have connected
+    await vi.advanceTimersByTimeAsync(VOICE_RETRY_MS)
+    await f.settle([a, b])
+    expect(b.hears).toEqual([a.id])
+  })
+
+  it('hears a newcomer at once while another speaker is still connecting', async () => {
+    vi.useFakeTimers()
+    const f = fixture()
+    const [a, b, c] = [f.join(), f.join(), f.join()]
+    f.sfu.empty = true
+    await f.speak(a); await f.speak(b)
+    f.sfu.empty = false
+    await f.speak(c)
+    await f.settle([a, b, c])
+    expect(b.hears).toContain(c.id)
+    await vi.advanceTimersByTimeAsync(VOICE_RETRY_MS)
+    await f.settle([a, b, c])
+    expect(b.hears).toEqual([a.id, c.id].sort((x, y) => x - y))
+  })
+
   it('tries a speaker afresh when they come back, after the relay had none of their speech to give', async () => {
+    vi.useFakeTimers()
     const f = fixture()
     const [a, b] = [f.join(), f.join()]
     f.sfu.empty = true
     await f.speak(a); await f.speak(b)
     f.send(b, { type: 'voice-range', m: RANGE })
     f.place(a, 0)
-    // Every sweep asks again until the room gives up on the speaker.
-    for (let i = 0; i < 12; i++) { f.place(b, INSIDE); await f.settle([a, b]) }
+    // Every retry asks again until the room gives up on the speaker.
+    const retry = async () => { f.place(b, INSIDE); await f.settle([a, b]); await vi.advanceTimersByTimeAsync(VOICE_RETRY_MS) }
+    for (let i = 0; i < 12; i++) await retry()
     const asked = () => f.sfu.subscribed.filter(s => s.session === 'session2').length
     const gaveUp = asked()
-    f.place(b, INSIDE); await f.settle([a, b])
+    await retry()
     expect(asked()).toBe(gaveUp)
     f.sfu.empty = false
     f.place(b, BEYOND); await f.settle([a, b])

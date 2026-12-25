@@ -11,10 +11,11 @@
  * is ignored.
  *
  * Subscriptions are the room's choice: every other member's published track, less the ones
- * this listener has muted. One negotiation at a time per member (busy), so a browser never
- * has two offers in flight; a pump runs again whenever membership, publication or mutes
- * change. Leaving, a dropped socket, a host turning room voice off, or any provider failure
- * ends that member's voice: its subscribers drop its track and its own tracks are closed.
+ * this listener has muted and the Nearby speakers out of their earshot (#856). One negotiation
+ * at a time per member (busy), so a browser never has two offers in flight; a pump runs again
+ * whenever membership, publication, mutes, channel or range change, and as players move.
+ * Leaving, a dropped socket, a host turning room voice off, or any provider failure ends that
+ * member's voice: its subscribers drop its track and its own tracks are closed.
  *
  * Logs carry the room tag, small player ids, stable reasons and provider status codes only:
  * never an SDP, a credential, a session id or an address.
@@ -428,7 +429,14 @@ export class RoomVoice {
       }))
       return
     }
-    const want = [...speakers.values()].filter(s => !m.subs.has(s.player.info.id) && this.missCount(m, s) < VOICE_RETRIES)
+    // Someone the relay had nothing from yet is still connecting, and only the retry timer asks for
+    // them again. A pump for any other reason must not: the earshot sweep alone pumps every second,
+    // and would spend their few tries before they could connect, leaving them silent here (#856).
+    const want = [...speakers.values()].filter(s => {
+      if (m.subs.has(s.player.info.id)) return false
+      const misses = this.missCount(m, s)
+      return misses === 0 || (!m.retry && misses < VOICE_RETRIES)
+    })
     if (want.length) this.track(this.subscribe(m, want))
   }
 
