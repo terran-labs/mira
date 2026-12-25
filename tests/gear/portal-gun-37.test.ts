@@ -297,6 +297,8 @@ describe('Portal Gun live physics, cooldown, tileshift, shader, and GearRack (#3
     expect(portalAllowed.def.default).toBe(true)
     expect('betaDefault' in portalAllowed.def).toBe(false)
     expect('betaDefault' in portalRange.def).toBe(false)
+    // No settings list offers the room's two either, while the tool is not open to every player (#1038).
+    expect([portalAllowed.def.hidden, portalRange.def.hidden]).toEqual([true, true])
     expect(GEAR_LABELS.portal).toBe('Portal Gun')
 
     const geo = buildPortalGeometry()

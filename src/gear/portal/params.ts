@@ -1,7 +1,8 @@
 /**
  * Portal settings (#37). `portal.allowed` and `portal.range` are the room's; `gear.gatewayGun` is
  * each player's own (#1038). Registered with identical defaults on beta and production
- * (#680) and clean non-violence labels (tests/ui/wording.test.ts).
+ * (#680) and clean non-violence labels (tests/ui/wording.test.ts). All are hidden, so no settings
+ * list shows them: the portal gun is not open to every player yet (#1075). Values already set stay.
  */
 import { defineParam } from '../../../shared/params'
 
@@ -15,6 +16,7 @@ export const portalAllowed = defineParam<boolean>({
   group,
   scope,
   default: true,
+  hidden: true,
 })
 
 /** Maximum placement reach in metres when aiming at terrain or rock surfaces. */
@@ -27,6 +29,7 @@ export const portalRange = defineParam<number>({
   min: 20,
   max: 400,
   step: 10,
+  hidden: true,
 })
 
 /**
@@ -43,8 +46,7 @@ export function portalReach(range: number): number {
  * 24 December 2026. Personal on purpose: the room's `portal.allowed` closes every pair and refuses
  * every placement when it is off, while this one only takes the tool out of this player's hands
  * and closes the pair they had open. Pairs other players open are still drawn here and still
- * carry this player. Hidden, so no settings list shows it: the tool is not open to every player
- * yet (#1075).
+ * carry this player.
  */
 export const gatewayGunOffered = defineParam<boolean>({
   id: 'gear.gatewayGun',
