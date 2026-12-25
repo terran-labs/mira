@@ -188,6 +188,55 @@ function companionSample(path: FlightPath, t: number, out: FlightSample): Flight
   return out
 }
 
+/** Maximum bank change in radians per second, before the raven’s planned spin. */
+export const BANK_RATE = 1.2
+
+// The two flight cubics share velocity but can disagree sharply on sideways
+// acceleration. Lean into the turn from both sides. Smoothstep's steepest
+// slope is 1.5, so even a short approach has time to reach its allowed bank.
+const MAX_BANK = 1.15
+const BANK_REACH = MAX_BANK * 1.5 / BANK_RATE
+
+function heading(a: Knot, b: Knot, e: number, p: FlightSample, w: number) {
+  const ya = Math.atan2(-a.fz, a.fx)
+  const planned = ya + shortest(Math.atan2(-b.fz, b.fx) - ya) * e
+  // At a perch or hover, speed can build in a frame. Keep the resting
+  // heading there, then turn towards the tangent over the launch or landing.
+  const moving = a.still ? (b.still ? 0 : e) : b.still ? 1 - e : 1
+  return w > 0 ? planned + shortest(Math.atan2(-p.vz, p.vx) - planned) * w * moving : planned
+}
+
+function bankAt(knots: readonly Knot[], i: number, t: number, reach: number) {
+  const p = sampleSegment(knots, i, t, leadSample)
+  const speed = Math.hypot(p.vx, p.vz)
+  const w = Math.min(1, Math.max(0, (speed - .4) / 2.6))
+  const yaw = heading(knots[i], knots[i + 1], eased(knots, i, t), p, w)
+  const pull = p.ax * Math.sin(yaw) + p.az * Math.cos(yaw)
+  const tilt = Math.atan2(pull, G) * w
+  const limit = Math.min(MAX_BANK, BANK_RATE * reach / 1.5)
+  return Math.max(-limit, Math.min(limit, tilt))
+}
+
+function turnBank(path: FlightPath, i: number, t: number) {
+  // A companion keeps the lead's turn at its own circuit time. The changing
+  // spacing between the two birds must never roll a companion onto its side.
+  const knots = (path.follow?.lead ?? path).knots
+  const a = knots[i], b = knots[i + 1]
+  const start = t - a.t < b.t - t
+  const gap = start ? t - a.t : b.t - t
+  if (gap >= BANK_REACH) return bankAt(knots, i, t, BANK_REACH)
+  const k = start ? i : i + 1
+  const left = k ? k - 1 : knots.length - 2
+  const right = k === knots.length - 1 ? 0 : k
+  const before = Math.min(BANK_REACH, (knots[left + 1].t - knots[left].t) / 2)
+  const after = Math.min(BANK_REACH, (knots[right + 1].t - knots[right].t) / 2)
+  const stopped = knots[k].still
+  const from = stopped && start ? 0 : bankAt(knots, left, knots[left + 1].t - before, before)
+  const to = stopped && !start ? 0 : bankAt(knots, right, knots[right].t + after, after)
+  const s = stopped ? (start ? gap / after : 1 - gap / before) : (before + (t - knots[k].t)) / (before + after)
+  return from + (to - from) * s * s * (3 - 2 * s)
+}
+
 /** Where a bird is and how it holds itself at room time `seconds`. */
 export function flightPose(path: FlightPath, seconds: number, out: FlightPose): FlightPose {
   const knots = path.knots
@@ -200,39 +249,12 @@ export function flightPose(path: FlightPath, seconds: number, out: FlightPose): 
   out.knot = i
   const hv = Math.hypot(p.vx, p.vz)
   out.speed = Math.hypot(hv, p.vy)
-  // With speed, face the way it is going; without, the way the plan says it sits or hangs.
   const w = Math.min(1, Math.max(0, (hv - .4) / 2.6))
-  // Blend headings as angles, the short way round: blending the vectors would pass through
-  // nothing and flip when a bird leaves a perch the way it came.
-  const ya = Math.atan2(-a.fz, a.fx)
-  const planned = ya + shortest(Math.atan2(-b.fz, b.fx) - ya) * e
-  const yaw = hv > 1e-6 ? planned + shortest(Math.atan2(-p.vz, p.vx) - planned) * w : planned
+  const yaw = heading(a, b, e, p, w)
   const dx = Math.cos(yaw), dz = -Math.sin(yaw)
   out.yaw = Math.atan2(-dz, dx)
   out.pitch = Math.atan2(p.vy, Math.max(hv, 1.5)) * w
-  // Sideways pull to the bird's right is acceleration along (-dz, dx) rotated: right = (sin yaw.., ) = (-(-dz)... ) kept explicit below.
-  const rx = -dz, rz = dx
-  let side = p.ax * rx + p.az * rz
-  // The cubics share velocity at a knot but their sideways pull can jump.
-  // Match the adjoining bank inside the roll, leaving the full spin below intact.
-  if (!path.follow && b.mode === MODE_ROLL) {
-    const entering = t - a.t < b.t - t
-    const gap = entering ? t - a.t : b.t - t
-    const reach = Math.min(.25, (b.t - a.t) / 2)
-    if (gap < reach) {
-      const count = knots.length - 1
-      const j = (i + (entering ? count - 1 : 1)) % count
-      if (knots[j + 1].mode !== MODE_ROLL) {
-        const adjacent = sampleSegment(knots, j, entering ? knots[j + 1].t : knots[j].t, leadSample)
-        const pull = adjacent.ax * rx + adjacent.az * rz
-        const s = gap / reach
-        side = pull + (side - pull) * s * s * (3 - 2 * s)
-      }
-    }
-  }
-  let roll = Math.atan2(side, G) * w
-  if (roll > 1.15) roll = 1.15
-  else if (roll < -1.15) roll = -1.15
+  let roll = turnBank(path, i, t)
   // Wings close for a stoop only as the bird falls into it, and open again as it pulls out. The
   // stretch before a stoop can be a long level glide: blended by time alone, an eagle crossed it
   // for eight seconds with its wings shut (#863).

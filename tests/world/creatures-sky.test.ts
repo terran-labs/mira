@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest'
 import { SIERRA_WORLDS, WATER, sierraWorld } from './sierraWorlds'
 import { ALPINE_CANOPY, ALPINE_SKY_CAST, birdPoseFrom, planAlpineSky } from '../../src/world/creatures/skyFauna/alpineSky'
 import { MODE_PERCH, MODE_ROLL, SEAT, requiredClearance, type FlightWorld } from '../../src/world/creatures/flight/plan'
-import { flightPose, newFlightPose } from '../../src/world/creatures/flight/pose'
+import { BANK_RATE, flightPose, newFlightPose } from '../../src/world/creatures/flight/pose'
 import { CAST, hasCast } from '../../src/world/creatures/cast'
 
 function skyWorld(seed: number, revision: number) {
@@ -49,15 +49,31 @@ describe('creatures-sky', () => {
       const name = ALPINE_SKY_CAST[index].name
       expect(path.period, name).toBeGreaterThan(60)
       expect(path.perches.length, name).toBeGreaterThan(0)
-      // A full turn crosses zero. Compare orientations on either side of the seam.
-      if (!path.follow) for (let i = 1; i < path.knots.length; i++) {
-        if (path.knots[i].mode !== MODE_ROLL) continue
-        for (const edge of [path.knots[i - 1], path.knots[i]]) {
-          const t = edge.t - path.phase
-          flightPose(path, t - 1e-6, before)
-          flightPose(path, t + 1e-6, pose)
-          const d = pose.roll - before.roll
-          expect(Math.abs(Math.atan2(Math.sin(d), Math.cos(d))), `${name} roll at ${t}`).toBeLessThan(1e-4)
+      // Sample the frame around each knot, including the loop seam. A short
+      // step must obey the same bank rate as a full frame, even during a spin.
+      const dt = 1 / (30 * 16)
+      for (const edge of path.knots.slice(0, -1)) {
+        const knotTime = edge.t - path.phase
+        flightPose(path, knotTime - 1e-6, before)
+        flightPose(path, knotTime + 1e-6, pose)
+        const d = pose.roll - before.roll
+        if (!(Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) < 1e-4)) {
+          throw Error(`${name} bank discontinuity at ${edge.t} on seed ${seed}, revision ${revision}`)
+        }
+        let last = 0
+        for (let j = -8; j <= 8; j++) {
+          const t = edge.t + j * dt
+          flightPose(path, t - path.phase, pose)
+          const a = path.knots[pose.knot], b = path.knots[pose.knot + 1]
+          let bank = pose.roll
+          if (b.mode === MODE_ROLL) {
+            const s = ((t < 0 ? t + path.period : t) - a.t) / (b.t - a.t)
+            bank -= 2 * Math.PI * s * s * (3 - 2 * s)
+          }
+          if (j > -8 && Math.abs(bank - last) > BANK_RATE * dt + 1e-8) {
+            throw Error(`${name} snapped at ${t} on seed ${seed}, revision ${revision}`)
+          }
+          last = bank
         }
       }
       let flew = false, sat = false
