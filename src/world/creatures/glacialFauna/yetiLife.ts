@@ -1,9 +1,13 @@
 /** Shared camp plan and requests to the Yeti rig (#1087). No renderer or local clock. */
-import type { CreatureWorld } from '../plan'
-import type { ResidentHome } from './habitat'
+import { gestures } from '../../yetiCamp/life/gestures'
+export { gatheringAt } from '../../yetiCamp/life/site'
 
 export interface YetiPoint { x: number; y: number; z: number }
-export interface YetiSeat extends YetiPoint { hx: number; hz: number }
+export interface YetiSeat extends YetiPoint {
+  hx: number; hz: number
+  /** From the smallest walking child (0) to the largest adult (1). */
+  size: number
+}
 export interface YetiGathering {
   seed: number
   /** Add to room seconds once to get the family's shared gesture time. */
@@ -13,6 +17,7 @@ export interface YetiGathering {
   hearth: YetiPoint
   /** Local +Z from fire to visitor. Local +X is (z, -x). */
   approach: { x: number; z: number }
+  parking: { x: number; z: number }
   /** One world position and inward unit heading per walker, in group order. */
   seats: YetiSeat[]
 }
@@ -30,8 +35,16 @@ export interface YetiCue {
   nod: number; turn: number; tilt: number; lean: number; sway: number
   sit: number; voiceOpen: number
 }
+/** Horizontal world direction, with a separate signal for the two worlds above the sun. */
+export interface YetiSunset {
+  x: number
+  z: number
+  weight: number
+  alignment: number
+}
 export interface YetiContext {
   gathering?: YetiGathering
+  sunset?: Readonly<YetiSunset>
   /** Local hour at home. */
   hour: number
   /** Ease 0 to 1 on arrival, back to 0 before walking. */
@@ -40,6 +53,8 @@ export interface YetiContext {
   steppingAside?: boolean
   visiting?: boolean
   voiceOpen?: number
+  /** One exchange shared by all the walkers, sampled at seconds + gathering.phase. */
+  speech?: { speaker: number; voiceOpen: number; meaning: string; untilCall: number; replyDelay: number }
 }
 
 const hand = (): YetiHandGoal => ({ x: 0, y: 0, z: 0, palm: { x: 0, y: 0, z: 0 }, weight: 0 })
@@ -56,11 +71,11 @@ export function cueFor(index: number, seconds: number, out: YetiCue, context: Ye
   clearHand(out.left)
   clearHand(out.right)
   out.nod = out.turn = out.tilt = out.lean = out.sway = out.sit = out.voiceOpen = 0
+  if (!context.gathering?.seats[index] || context.steppingAside || context.carrying || context.visiting) return out
+  // At the last light the family is already seated, even before full dark.
+  const weight = Math.max(gatheringWeight(context.hour), context.sunset?.weight ?? 0) * Math.min(1, context.settled)
+  if (weight > 0 && Number.isFinite(seconds)) gestures(index, seconds, out, context, weight)
   return out
-}
-
-export function gatheringAt(seed: number, home: ResidentHome | undefined, world: CreatureWorld): YetiGathering | undefined {
-  return undefined
 }
 
 export function atFire(gathering: YetiGathering | undefined, index: number, x: number, z: number): boolean {

@@ -67,41 +67,56 @@ export function yetiMotion(rig: CreatureRig, b: YetiSkeleton, build: { stoop: nu
     const lowerChild = v.lower ?? 0, glance = v.glance ?? 0
     const fold = 4 * sit * (1 - sit)
     const press = v.pat ? pressSnow(t, v) : 0
+    const cue = v.cue
     const idle = (1-v.alert)*(1-pace)*(1-huddle)*(1-press)
     const scan = (lag: number) => .39*Math.tanh(2.2*sin((t-lag)*.31+.49*sin(.43*(t-lag))))*idle
-    const look = (part: 'head' | 'chest' | 'neck' | 'eyes', lag: number) => clamp(v.gaze?.[part] ?? v.turn, -.82, .82) * v.alert + scan(lag)
+    const meet = v.meet ?? 0
+    const look = (part: 'head' | 'chest' | 'neck' | 'eyes', lag: number) => {
+      const free = clamp(v.gaze?.[part] ?? v.turn, -.82, .82) * v.alert + scan(lag)
+      // The child's feet still face forward. Turn the shoulders under the
+      // neck and let the pupils finish the last part of the turn.
+      if (!meet) return free
+      const face = meet < 0 ? 1.58 : -1.29
+      return lerp(free, part === 'neck' ? .8*face : part === 'eyes' ? 1.1*face : face, Math.abs(meet))
+    }
     b.pelvis.position.set(0, -.125*bounce-.012*pace, .038*sway)
     b.pelvis.rotation.set(.036*sway, .062*twist, 0)
     b.spine.spread(-.28*lowerChild-.14*twist+.17*look('chest', .33)+.48*play*sin(t*1.25),
-      -.069*pace-.37*fold-.105*sit-.24*huddle-.08*build.stoop+.019*breath-.09*bounce-.19*press-.34*lowerChild, .052*sway+.27*press+.25*lowerChild)
+      -.069*pace-.37*fold-.105*sit-.24*huddle-.08*build.stoop+.019*breath-.09*bounce-.19*press-.34*lowerChild - (cue?.lean ?? 0),
+      .052*sway+.27*press+.25*lowerChild + (cue?.sway ?? 0))
     b.chest.position.y = (.34 + .011 * breath) * build.tall
-    const pitch = -.04-.35*press+.46*glance-.17*fold-.14*huddle-.036*build.stoop+.075*v.alert+.031*pace*sin(2*step)
-    const roll = .28*v.tilt+.11*glance+.11*play*sin(2.1*t)
+    const pitch = -.04-.35*press+.46*glance-.17*fold-.14*huddle-.036*build.stoop+.075*v.alert+.031*pace*sin(2*step)-.57*meet - (cue?.nod ?? 0)
+    const roll = .28*v.tilt+.11*glance+.11*play*sin(2.1*t) + (cue?.tilt ?? 0)
     b.cervical.spread(.47*look('neck', .17), pitch-.12*huddle, -.05*sway+.3*roll)
     placeOf(b.chest, b.root, at, frame)
     wanted.setFromEuler(angles.set(roll, lerp(look('head', .065), -1.17*glance, Math.abs(glance)), pitch-.33*huddle,'YZX')).premultiply(frame.invert())
     carryHead(b.cervical, b.skull, mouth, wanted, .86)
     b.gaze.position.z = -.018 * clamp(look('eyes', 0)-.84*look('head', .065), -1, 1)
-    const blink = near ? smooth(cos(t*1.07+.31*sin(.63*t)), .988, .9998) : 0
+    // Keep the snow in sight on the way down, then meet the parent's eyes.
+    const snow = v.watchSnow ?? 0
+    const watching = smooth(Math.max(snow, Math.abs(meet)), 0, .28)
+    b.gaze.position.y = -.028 - .009 * snow
+    const blink = near ? (1-watching)*smooth(cos(t*1.07+.31*sin(.63*t)), .988, .9998) : 0
     b.lids.position.x = .25 - .057 * (1 - blink)
     b.lids.rotation.z = -1.61 * blink - .16 * huddle * (1 - blink)
-    b.jaw.rotation.z = near ? .075*v.alert-.055*play*(.5+.5*sin(t*2.9))-.009*(1+breath) : 0
+    const opening = clamp(cue?.voiceOpen ?? 0, 0, 1)
+    b.jaw.rotation.z = (near ? .075*v.alert-.055*play*(.5+.5*sin(t*2.9))-.009*(1+breath) : 0) - .22 * opening
     for (const [i, limb] of b.arms.entries()) {
       const { s, clavicle, upper, lower, foot, thumb, fingers } = limb
       const hello = s > 0 ? wave : 0
       const fling = play*(.5+.5*sin(t*3.3+i*PI))
       const swing = .36*pace*sin(step-1.95)*s
-      const lifting = s < 0 ? carry * (1 - pace) : carry
+      const lifting = s > 0 ? carry : 0
       clavicle.rotation.set(-s*(.68*hello+.22*fling), s*.09*pace*sin(step), .075*lifting)
       let fwd = lerp(-.09+swing, .62, sit)
-      fwd = lerp(lerp(fwd, .73, huddle), .26, lifting)
+      fwd = lerp(fwd, .73, huddle)
       const out = lerp(.19+.11*pace, 1.35, hello)+1.6*fling*(1-hello)
       upper.rotation.set(-s*out, 0, fwd)
-      const bend = lerp(lerp(lerp(.35+.16*pace, .94, sit), 1.64, huddle), 2.54, lifting)
-      lower.rotation.set(-s*hello*(.48+.19*sin(t*2.6)), s*(.58*sit+1.04*huddle)*(1-carry), lerp(bend, .67, hello))
-      foot.rotation.set(s*.18*carry, s*(.46*(1-hello)-.61*hello), .13-.84*sit+.24*hello*sin(2.6*t-.52))
-      fingers.rotation.z = .28+.49*carry-.22*hello+.07*sin(t*1.38)
-      thumb.rotation.x = -s*(.19+.32*carry)
+      const bend = lerp(lerp(.35+.16*pace, .94, sit), 1.64, huddle)
+      lower.rotation.set(-s*hello*(.48+.19*sin(t*2.6)), s*(.58*sit+1.04*huddle), lerp(bend, .67, hello))
+      foot.rotation.set(0, s*(.46*(1-hello)-.61*hello), .13-.84*sit+.24*hello*sin(2.6*t-.52))
+      fingers.rotation.z = .28+.49*lifting-.22*hello+.07*sin(t*1.38)
+      thumb.rotation.x = -s*(.19+.32*lifting)
     }
   }
   return { posture, animate }
