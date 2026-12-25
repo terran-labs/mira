@@ -149,7 +149,7 @@ describe('on Glacial', () => {
   const visit = (at: typeof worlds[number], animal: MeetAnimal, aspect: number, time?: number) => {
     const lines: string[] = [], link = readLinkStart(new URLSearchParams(`meet=${animal}${time === undefined ? '' : `&time=${time}`}`), line => lines.push(line))
     const start = link.take({
-      terrain: { size: at.size, wrapSize: at.size, meetStart: (name, shape) => meetReply(name, t => at.family.whereabouts!(name, t), T, at.ground, shape) },
+      terrain: { size: at.size, wrapSize: at.size, meetStart: (name, shape) => meetReply(name, (t, who = name) => at.family.whereabouts!(who, t), T, at.ground, shape) },
       // An hour that is set is anchored at now, as the game's own clock does it (`bindDayClock`).
       opens: true, aspect, setHour: planet => { sunTimeOfDay.value = planet; sunDayEpoch.value = T },
     })

@@ -57,9 +57,10 @@ import { activePlayersLabel, populationLabel, PresenceFeed, type Populations } f
 import { BiomeBanner } from './galaxy/BiomeBanner'
 import { mountLobbyTotals } from './galaxy/LobbyTotals'
 import type { LobbyPopulationSnapshot } from '../../shared/lobbyPopulation'
-import { createdPublicRoom, exactPublicRoom, publicRoomAddress, publicRoomId, type PublicRoomRow } from '../../shared/publicRooms'
+import { createdPublicRoom, exactPublicBase, exactPublicRoom, publicRoomAddress, publicRoomId, type PublicRoomRow } from '../../shared/publicRooms'
 import { BIOME_CHOICE_NAMES, RECIPE_IDS, cleanRecipeId, type RecipeId } from '../../shared/recipes'
 import { lookupPublicWorld, PublicWorldError } from '../net/publicWorlds'
+import { linkedPublicSlot } from './galaxy/publicDirectory'
 import { proposeNewWorld, type ClaimedPublicWorld, type createNewWorldForMe, type NewWorldProposal } from './galaxy/newWorldForMe'
 import { publicPlanetIdentity } from '../../shared/publicPlanetNames'
 import { nextTwinControl, twinWorldCode, type TwinAction } from './galaxy/twinActions'
@@ -468,7 +469,7 @@ export class Shell implements System {
   setLobbyAddress(address: LobbyAddress): void {
     this.lobbyAddress = address
     if (!this.menuVisible) address.showPlay(this.room)
-    else if (!this.creationOpen || !address.playURL().searchParams.has('forge')) address.showLobby()
+    else if (!this.creationOpen || !address.playURL().searchParams.has('forge')) address.arriveInLobby()
     this.updateInvite()
   }
   private readonly previousSuspended: boolean
@@ -3819,7 +3820,8 @@ export class Shell implements System {
     })
   }
 
-  private async enterPublicInstance(row: Pick<PublicRoomRow, 'room' | 'recipeId' | 'slot' | 'joinable'>): Promise<boolean> {
+  /** Into the room of `row`. `anySeat`: into the planet's own public world, whichever of its rooms the server has a seat in, so a full first room is no closed door. */
+  private async enterPublicInstance(row: Pick<PublicRoomRow, 'room' | 'recipeId' | 'slot' | 'joinable'>, anySeat = false): Promise<boolean> {
     const selected = this.selectedBiome
     if (selected?.recipe !== row.recipeId || !this.biomeBanner?.open || !this.publicDirectoryVisible() || this.biomeEntryPending) return false
     const address = publicRoomAddress(row.room)
@@ -3832,9 +3834,12 @@ export class Shell implements System {
     }
     const { recipeId } = row
     if (this.deferEntry?.(() => {
-      if (this.selectedBiome === selected) void this.enterPublicInstance(row)
+      if (this.selectedBiome === selected) void this.enterPublicInstance(row, anySeat)
     })) return true
-    if (this.started && this.sessionNet()?.actualRoomName === row.room) {
+    const net = this.started ? this.sessionNet() : undefined, here = net?.actualRoomName
+    const inOwn = anySeat && currentPlanet().id === recipeId &&
+      (net?.room === row.room || !!here && !createdPublicRoom(here) && exactPublicBase(publicRoomAddress(here) ?? '') === row.room)
+    if (here === row.room || inOwn) {
       this.biomeBanner.close(false); this.closeMenu(); return true
     }
     let preset = { seed: canonicalSeed(recipeId), nameSeed: canonicalNameSeed(recipeId) }
@@ -3857,7 +3862,7 @@ export class Shell implements System {
     if (this.started) {
       this.biomeBanner.close(false)
       void this.enterWithoutFlight(() => {
-        if (!this.onSwitchPublicWorld?.(recipeId, timeOfDay, address, created ? preset : undefined)) {
+        if (!this.onSwitchPublicWorld?.(recipeId, timeOfDay, anySeat ? undefined : address, created ? preset : undefined)) {
           this.say('This session cannot switch public planets.'); return false
         }
         this.galaxy?.setSurfaceWorld(recipeId)
@@ -3866,7 +3871,7 @@ export class Shell implements System {
       return true
     }
     this.biomeBanner.close(false)
-    this.roomInput.value = address
+    this.roomInput.value = anySeat ? row.room : address
     applyPlanet(recipeId, preset.seed, { nameSeed: preset.nameSeed, timeOfDay, source: 'preset' })
     this.play(false, false, timeOfDay, recipeId)
     return true
@@ -4351,6 +4356,11 @@ export class Shell implements System {
       markHeight: () => this.galaxy?.markShown ? this.galaxy.wordmarkScreenBox()?.height : undefined,
       name: row => this.publicPlanetName(row),
       guest: recipe => this.linkGuest?.(recipe),
+      meetName: (recipe, rows) => {
+        const base = publicRoomFor(recipe), slot = linkedPublicSlot(base, rows)
+        return this.publicPlanetName({ room: publicRoomId(base, slot), recipeId: recipe, slot, joinable: true, players: 0, active: 0, held: 0, capacity: 0 })
+      },
+      meet: recipe => { if (!this.openingPublicWorld) void this.enterPublicInstance({ room: publicRoomFor(recipe), recipeId: recipe, slot: 1, joinable: true }, true) },
       enter: row => { if (!this.openingPublicWorld) void this.enterPublicInstance(row) },
       newWorld: recipe => {
         const selected = this.selectedBiome
@@ -5375,6 +5385,8 @@ export class Shell implements System {
   private readonly jetIntro = new FirstUse()
   /** What floats a sunk vehicle out (PlayHints.sunk); set every frame by the bridge. */
   private sunk: 'zorb' | 'wings' | null = null
+  /** Driven and going nowhere (PlayHints.wedged); set every frame by the bridge. */
+  private wedged = false
   /** Until when the lift-off prompt shows (performance.now ms); 0 when not. */
   private liftOffUntil = 0
   /** The vehicle being driven, for the accessory controls; set every frame by the bridge. */
@@ -5671,17 +5683,21 @@ export class Shell implements System {
   }
   /** What floats a sunk vehicle out, or null: PlayHints.sunk, every frame. */
   setSunk(sunk: 'zorb' | 'wings' | null): void { this.sunk = sunk }
+  /** Driven and going nowhere: PlayHints.wedged, every frame. */
+  setWedged(wedged: boolean): void { this.wedged = wedged }
+  /** The Grapple cord is on something, so holding still under power is towing. */
+  get towing(): boolean { return this.helpStateCache.grappleAttached }
   /**
    * Every frame: the contextual help's rows for what is driven and what is happening, placed
    * under the column (desktop, cursor free) or under the gear drum (cursor captured, and touch).
    */
   private readonly helpStateCache: {
     init: boolean; kind: string | null; touch: boolean; locked: boolean; zorbed: boolean; flight: boolean;
-    nearPad: boolean; grappleAttached: boolean; tipsDisabled: boolean; canFlip: boolean; sunk: 'zorb' | 'wings' | null; liftOff: boolean; toFly: boolean; jetIntro: boolean
+    nearPad: boolean; grappleAttached: boolean; tipsDisabled: boolean; canFlip: boolean; sunk: 'zorb' | 'wings' | null; wedged: boolean; liftOff: boolean; toFly: boolean; jetIntro: boolean
     subMode: 'dive' | 'sub' | null
   } = {
     init: false, kind: null, touch: false, locked: false, zorbed: false, flight: false,
-    nearPad: false, grappleAttached: false, tipsDisabled: false, canFlip: false, sunk: null, liftOff: false, toFly: false, jetIntro: false,
+    nearPad: false, grappleAttached: false, tipsDisabled: false, canFlip: false, sunk: null, wedged: false, liftOff: false, toFly: false, jetIntro: false,
     subMode: null,
   }
   private learnedCount = 0
@@ -5715,6 +5731,7 @@ export class Shell implements System {
     } else this.pilotingHints.suspend()
     const performed = this.pilotingHints.performed
     const sunk = subMode === 'sub' ? null : this.sunk
+    const wedged = this.wedged
     const liftOff = this.liftOffUntil > 0
     const toFly = this.telemetry.speed < 8 && this.telemetry.altitude < 12
     const jetIntro = jetTouch && this.jetIntro.pending(dt, !this.inspector.open)
@@ -5722,11 +5739,11 @@ export class Shell implements System {
     if (
       !c.init || this.learnedCount !== performed.size || c.kind !== kind || c.touch !== touch || c.locked !== locked || c.zorbed !== zorbed ||
       c.flight !== flight || c.nearPad !== nearPad || c.grappleAttached !== grappleAttached || c.tipsDisabled !== tipsDisabled || c.canFlip !== canFlip ||
-      c.sunk !== sunk || c.liftOff !== liftOff || c.toFly !== toFly || c.jetIntro !== jetIntro || c.subMode !== subMode
+      c.sunk !== sunk || c.wedged !== wedged || c.liftOff !== liftOff || c.toFly !== toFly || c.jetIntro !== jetIntro || c.subMode !== subMode
     ) {
       c.init = true; c.kind = kind; c.touch = touch; c.locked = locked; c.zorbed = zorbed
       c.flight = flight; c.nearPad = nearPad; c.grappleAttached = grappleAttached; c.tipsDisabled = tipsDisabled; c.canFlip = canFlip
-      c.sunk = sunk; c.liftOff = liftOff; c.toFly = toFly; c.jetIntro = jetIntro
+      c.sunk = sunk; c.wedged = wedged; c.liftOff = liftOff; c.toFly = toFly; c.jetIntro = jetIntro
       c.subMode = subMode
       this.learnedCount = performed.size
       this.cachedHelpEntries = helpEntries({ ...c, performed })
@@ -6403,7 +6420,7 @@ export function attachGameShell(game: Game, player: Vehicle, terrain: Terrain, s
   const audioMotion = { speed: 0, throttle: 0, airborne: false }
   const hintInput = {
     kind: activePlayer.kind, touch: false, altitude: 0, speed: 0, steer: 0, pitch: 0, throttle: 0,
-    hoverMode: true, canLiftOut: false, zorbed: false, zorbAvailable: true,
+    hoverMode: true, canLiftOut: false, zorbed: false, zorbAvailable: true, x: 0, z: 0, drives: false,
   }
   const tipInput: Omit<TipInput, 'touch' | 'tagAllowed'> = {
     kind: activePlayer.kind, x: 0, y: 0, z: 0, brakes: false, special: false, fire: false, zorbed: false,
@@ -6438,10 +6455,13 @@ export function attachGameShell(game: Game, player: Vehicle, terrain: Terrain, s
       hintInput.speed = speed; hintInput.steer = input.x; hintInput.pitch = input.y; hintInput.throttle = input.z
       hintInput.hoverMode = !input.special; hintInput.canLiftOut = activePlayer.canLiftOut
       hintInput.zorbed = activePlayer.zorbed; hintInput.zorbAvailable = zorbSpeed.value > 0
+      hintInput.x = p.x; hintInput.z = p.z
+      hintInput.drives = !input.brakes && !shell.towing && !activePlayer.object.userData.autopilot && !activePlayer.body.isKinematic()
       hint = hints.update(dt, hintInput)
     }
     if (hint) shell.showHint(hint)
     shell.setSunk(hints.sunk)
+    shell.setWedged(hints.wedged)
     shell.cueZorb(hints.zorbCue)
     tipInput.kind = activePlayer.kind; tipInput.x = input.x; tipInput.y = input.y; tipInput.z = input.z
     tipInput.brakes = input.brakes; tipInput.special = input.special; tipInput.fire = input.fire; tipInput.zorbed = activePlayer.zorbed

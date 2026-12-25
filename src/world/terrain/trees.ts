@@ -684,6 +684,7 @@ export class Trees implements System {
     useRoughEnvironment(this.material)
     this.group.name = 'trees'
     this.material.name = 'trees'
+    this.material.userData.foliage = true
     this.glow.name = 'tree-crystals'
     if (resolvedQualityProfile() === 'mobile') {
       this.material.userData.leanFog = 'fx'
@@ -730,6 +731,7 @@ export class Trees implements System {
         alphaMap: sierra ? null : alpineNeedleAtlas(), alphaTest: sierra ? SIERRA_NEEDLE_CUTOFF : 0.42,
       })
       material.name = sierra ? 'Sierra needle shoots' : 'Alpine close needles'
+      material.userData.foliage = true
       const leaf = vertexColor()
       useSubsurfaceLighting(material, leaf.g.sub(leaf.r).mul(CANOPY_GREEN).clamp().mul(CANOPY_SHARE), LEAF_TINT, false)
       useRoughEnvironment(material)
@@ -1500,7 +1502,6 @@ export class Trees implements System {
     this.chainPatches.length = 0
     for (const p of this.patches) {
       this.group.remove(p)
-      p.dispose()
       retire(p)
     }
     for (const entry of this.capsules.values()) {
@@ -1518,14 +1519,12 @@ export class Trees implements System {
     this.canopyView = undefined
     if (this.shrubWarmMesh) {
       this.shrubWarmMesh.removeFromParent()
-      this.shrubWarmMesh.dispose()
       retire(this.shrubWarmMesh)
       this.shrubWarmMesh = undefined
     }
     if (this.canopyWarmMeshes) {
       for (const mesh of this.canopyWarmMeshes) {
         mesh.removeFromParent()
-        mesh.dispose()
         retire(mesh)
       }
       this.canopyWarmMeshes = undefined

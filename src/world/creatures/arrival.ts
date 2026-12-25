@@ -36,9 +36,17 @@ export interface ArrivalAsk {
   drawn: number
   /** How far from the pad's middle the home's nearest edge stays, metres, when that is more than the pad's own ground. */
   clear?: number
-  /** How many places are tried in earnest before the family gives up. Each may cost a whole plan. */
+  /**
+   * Where no place near enough suits it, the family looks on along the same view as far as this, metres from the start.
+   * It is a speck there, or not drawn yet on a phone, but it lives where the player is about to drive and not behind them.
+   */
+  onward?: number
+  /** How many places are tried in earnest before the family gives up, in each stretch of the view. Each may cost a whole plan. */
   tries: number
 }
+
+/** A stretch of the view: metres from the start. */
+interface Stretch { near: number; far: number }
 
 export interface ArrivalPlace {
   x: number
@@ -53,6 +61,8 @@ export interface ArrivalPlace {
 const EYE = 1.6
 /** The chase camera stands this far behind it, metres. */
 const BEHIND = 10
+/** How much further than it stands on arrival a first animal is still drawn, metres: a turn on the pad, or a larger vehicle's camera. */
+const FIRST_SIGHT_MARGIN = 5
 /**
  * Half the width of the picture on a phone held upright, against the distance ahead of the camera: 390 by 844 points at the
  * chase camera's 80 degrees. A desktop shows the same strip between its tool list and its panel.
@@ -77,7 +87,7 @@ type Clear = (x: number, z: number, radius: number) => boolean
 
 export class Arrival {
   /** Who took it and where, once somebody has. */
-  taken?: ArrivalPlace & { family: string }
+  taken?: ArrivalPlace & { family: string; room: number }
   readonly x: number
   readonly z: number
   /** Unit vector the vehicle faces along. */
@@ -113,6 +123,15 @@ export class Arrival {
     if (data.monument) this.walls.register({ x: data.monument.x, z: data.monument.z, radius: data.monument.radius, clearance: 0, category: 'monument' })
     for (const { x, z, radius, scale } of data.architectures ?? []) this.walls.register({ x, z, radius: radius * scale, clearance: 0, category: 'architecture' })
     for (const cave of data.caves ?? []) this.built.register({ x: cave.x, z: cave.z, radius: cave.clearRadius, clearance: 4, category: 'cave' })
+  }
+
+  /**
+   * How far from the camera `family` must be drawn, metres, so that the first view shows it at every graphics level: 0 for a
+   * family that does not live there. A phone's draw distance at Medium is 36 to 51 m, and such a home lies up to 80 m off.
+   */
+  firstSight(family: string): number {
+    const { taken } = this
+    return taken?.family === family ? BEHIND + taken.away + taken.room + FIRST_SIGHT_MARGIN : 0
   }
 
   /** How far ahead of the start a point lies, and how far to its right. */
@@ -162,9 +181,8 @@ export class Arrival {
   }
 
   /** The place at a point, when a home there would be in the first view and out of the way; `strict` wants nothing at all in front. */
-  private place(x: number, z: number, ask: ArrivalAsk, strict: boolean): ArrivalPlace | undefined {
+  private place(x: number, z: number, ask: ArrivalAsk, { near, far }: Stretch, strict: boolean): ArrivalPlace | undefined {
     const { ahead, side } = this.from(x, z), away = Math.sqrt(ahead * ahead + side * side)
-    const { near, far } = this.span(ask)
     if (away < near || away > far || !(ahead > 0)) return
     // In front of the vehicle, no nearer its first path than the home is wide, and its middle inside an upright phone's picture.
     const off = side < 0 ? -side : side
@@ -178,14 +196,14 @@ export class Arrival {
   }
 
   /** The nearest and the furthest a home may be: clear of the pad, and near enough for the animal to be made out and drawn. */
-  private span({ size, room, drawn, clear = SPAWN_FLAT_RADIUS }: ArrivalAsk): { near: number; far: number } {
+  private span({ size, room, drawn, clear = SPAWN_FLAT_RADIUS }: ArrivalAsk): Stretch {
     const near = (clear > SPAWN_FLAT_RADIUS ? clear : SPAWN_FLAT_RADIUS) + room + .5
     return { near, far: Math.max(near + SMALL_SPAN, Math.min(FURTHEST, MADE_OUT * size, drawn - BEHIND)) }
   }
 
   /** Every place worth trying for a home that may be anywhere, nearest and straightest ahead first. */
-  private spots(ask: ArrivalAsk): { x: number; z: number; cost: number }[] {
-    const { near, far } = this.span(ask), seed = subSeed(this.data.seed, 0x0863), out: { x: number; z: number; cost: number }[] = []
+  private spots(ask: ArrivalAsk, { near, far }: Stretch): { x: number; z: number; cost: number }[] {
+    const seed = subSeed(this.data.seed, 0x0863), out: { x: number; z: number; cost: number }[] = []
     for (let i = 0, away = near; away <= far; away = near + 3 * ++i) for (let k = -BEARINGS; k <= BEARINGS; k++) {
       const t = k * BEARING_STEP, c = (1 - t * t) / (1 + t * t), s = 2 * t / (1 + t * t)
       const off = away * (s < 0 ? -s : s)
@@ -204,8 +222,15 @@ export class Arrival {
    * suit it. `spots` are the places it could live, best first, for a family that needs a tree or a bank; without
    * them anywhere will do. Returns the plan, or nothing when the place is gone or nowhere suits.
    */
-  settle<T>(family: string, ask: ArrivalAsk, plan: (place: ArrivalPlace) => T | undefined, spots: readonly { x: number; z: number }[] = this.spots(ask)): T | undefined {
+  settle<T>(family: string, ask: ArrivalAsk, plan: (place: ArrivalPlace) => T | undefined, spots?: readonly { x: number; z: number }[]): T | undefined {
     if (this.taken) return
+    const close = this.span(ask), home = this.search(family, ask, close, plan, spots)
+    if (home !== undefined || !((ask.onward ?? 0) > close.far)) return home
+    return this.search(family, ask, { near: close.far, far: ask.onward! }, plan, spots)
+  }
+
+  private search<T>(family: string, ask: ArrivalAsk, stretch: Stretch, plan: (place: ArrivalPlace) => T | undefined,
+    spots: readonly { x: number; z: number }[] = this.spots(ask, stretch)): T | undefined {
     let tries = ask.tries
     for (const strict of [true, false]) {
       const failed: { x: number; z: number }[] = []
@@ -213,11 +238,11 @@ export class Arrival {
         // Ground that would not do does not do a few steps along either.
         const apart = ask.tries > 12 ? 0 : (ask.room * .6) ** 2
         if (failed.some(f => (f.x - spot.x) ** 2 + (f.z - spot.z) ** 2 < apart)) continue
-        const place = this.place(spot.x, spot.z, ask, strict)
+        const place = this.place(spot.x, spot.z, ask, stretch, strict)
         if (!place) continue
         if (tries-- <= 0) return
         const made = plan(place)
-        if (made !== undefined) { this.taken = { ...place, family }; return made }
+        if (made !== undefined) { this.taken = { ...place, family, room: ask.room }; return made }
         failed.push(spot)
       }
     }

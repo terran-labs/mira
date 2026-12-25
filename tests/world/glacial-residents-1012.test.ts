@@ -6,7 +6,10 @@ import { harness } from '../vehicles2/harness'
 import { createGlacialResidents, GLACIAL_RESIDENTS_RECIPE, type GlacialResidentsHandle } from '../../src/world/creatures/glacialFauna'
 import { createWorldFauna } from '../../src/world/creatures/worldFauna'
 import { coatSlots, yetiCoats } from '../../src/world/creatures/glacialFauna/yetiCoats'
-import { levelsForProfile, presetFor } from '../../src/core/quality'
+import { levelsForProfile, presetCell, presetFor, qualityProfile } from '../../src/core/quality'
+import { faunaRange } from '../../shared/faunaParams'
+import { onYetiGathering } from '../../src/world/yetiCamp/gathering'
+import { songStage } from '../../src/audio/song/stage'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { params } from '../../shared/params'
 import { ASIDE_NEAR, ASIDE_SPEED, ASIDE_WALK, ASIDE_WALK_PER_SCALE, BEAR_GROUPS, CREATURE_ASIDE, type CreatureEvent, CREATURE_PLAN_SHAPES, CREATURE_PLANS, CREATURE_SCALE_MAX, YETI_WALKERS } from '../../shared/creatureEvents'
@@ -470,6 +473,57 @@ describe('Glacial residents (#1012)', () => {
     }
   })
 
+  it('fades the song before the last gathering frame on every graphics preset', () => {
+    const { gathering, yeti } = plans
+    if (!gathering || !yeti) throw Error('The Glacial family has no route to camp')
+    const { hearth } = gathering
+    const camera = new THREE.PerspectiveCamera()
+    const game = { camera, scene: new THREE.Scene(), isPaused: false, add() {}, remove() {} }
+    const profile = qualityProfile.value, range = faunaRange.value, day = sunDayLength.value, hour = sunTimeOfDay.value
+    let gain: number | undefined, time = 0
+    const off = onYetiGathering(frame => { gain = frame?.active ? frame.level ?? 1 : undefined })
+    setDayClock(() => BASE)
+    try {
+      sunDayLength.value = 0
+      sunTimeOfDay.value = (19 - hourWhere(yeti.x, data.size, BASE) + hour + 24) % 24
+      for (const device of ['mobile', 'desktop'] as const) {
+        qualityProfile.value = device === 'mobile' ? 1 : 2
+        const family = createWorldFauna({ game: game as unknown as Parameters<typeof createGlacialResidents>[0]['game'],
+          data, sampler, liquidHeightAt: () => 0 }, [GLACIAL_RESIDENTS_RECIPE])
+        if (!family) throw Error('No Glacial residents')
+        try {
+          const sample = (distance: number, up: boolean) => {
+            camera.position.set(hearth.x + (up ? 0 : distance), hearth.y + (up ? distance : 2), hearth.z)
+            family.update(time += .02)
+            return gain
+          }
+          for (const level of [0, 1, 2, 3, 4, 5] as const) {
+            faunaRange.value = Number(presetCell(faunaRange.def.id, level, device) ?? faunaRange.def.default)
+            // Find the actual withdrawal point, including the separate limit when flying overhead.
+            for (const up of [false, true]) {
+              let inside = 9, outside = up ? data.size : data.size / 2
+              expect(sample(inside, up)).toBe(1)
+              expect(sample(outside, up)).toBeUndefined()
+              while (outside - inside > .01) {
+                const mid = (inside + outside) / 2
+                if (sample(mid, up) === undefined) outside = mid
+                else inside = mid
+              }
+              expect(sample(inside, up)).toBeCloseTo(0)
+            }
+          }
+        } finally { family.dispose() }
+      }
+    } finally {
+      off()
+      qualityProfile.value = profile
+      faunaRange.value = range
+      sunDayLength.value = day
+      sunTimeOfDay.value = hour
+      setDayClock(roomSeconds)
+    }
+  })
+
   it('greets a parked driver with one wave at noon even when the family stays home', () => {
     // A change to the planting can open a full walk in a former stay at home world.
     const settings = settingsForRecipe(planetById('ice')!)
@@ -520,6 +574,70 @@ describe('Glacial residents (#1012)', () => {
     }
   }, 60_000)
 
+  it('keeps the family singing when the rear seats make room for a parked driver', () => {
+    const { gathering, campRest, yeti } = plans
+    if (!gathering || !campRest || !yeti) throw Error('Missing evening gathering')
+    const { hearth: h, approach: a } = gathering
+    const { group } = yeti
+    let clock = group.cycle + (campRest.arrive + campRest.leave) / 2 - group.phase
+    const camera = new THREE.PerspectiveCamera()
+    // In a room without network players the camera is the parked visitor.
+    camera.position.set(h.x - 5.2 * a.x, h.y + 1, h.z - 5.2 * a.z)
+    const game = { camera, scene: new THREE.Scene(), isPaused: false, add() {}, remove() {} }
+    let family: GlacialResidentsHandle | undefined
+    setDayClock(() => clock)
+    try {
+      family = createWorldFauna({ game: game as unknown as Parameters<typeof createGlacialResidents>[0]['game'],
+        data, sampler, liquidHeightAt: () => 0 }, [GLACIAL_RESIDENTS_RECIPE]) as GlacialResidentsHandle
+      const heard = new Set<number>()
+      for (let i = 1; i <= 600 && heard.size < 2; i++) {
+        clock += STEP
+        family.update(i * STEP)
+        const { pose } = family.residents.yeti[0]
+        if (pose.moving || apart(pose.x, pose.z, gathering.seats[0].x, gathering.seats[0].z) < 1) continue
+        for (const { index } of family.residents.yeti) {
+          if (songStage.voiceAt(gathering.seed, index, clock).singing > .35) heard.add(index)
+        }
+      }
+      expect(heard.size).toBeGreaterThanOrEqual(2)
+    } finally {
+      family?.dispose()
+      setDayClock(roomSeconds)
+    }
+  })
+
+  it('keeps the elder singing while greeting a driver parked three metres away', () => {
+    const { gathering, campRest, yeti } = plans
+    if (!gathering || !campRest || !yeti) throw Error('The Glacial family has no route to camp')
+    const { group } = yeti, seat = gathering.seats[0]
+    let clock = group.cycle + (campRest.arrive + campRest.leave) / 2 - group.phase
+    const camera = new THREE.PerspectiveCamera()
+    // Without a network player the camera stands in for the visitor.
+    camera.position.set(seat.x + 3, seat.y + 2, seat.z)
+    const game = { camera, scene: new THREE.Scene(), isPaused: false, add() {}, remove() {} }
+    let family: GlacialResidentsHandle | undefined
+    setDayClock(() => clock)
+    try {
+      family = createWorldFauna({ game: game as unknown as Parameters<typeof createGlacialResidents>[0]['game'],
+        data, sampler, liquidHeightAt: () => 0 }, [GLACIAL_RESIDENTS_RECIPE]) as GlacialResidentsHandle
+      const jaw = family.group.getObjectByName('Yeti elder')!.getObjectByName('Jaw')!
+      let sang = false
+      for (let i = 1; i <= 600; i++) {
+        clock += STEP
+        family.update(i * STEP)
+        const voice = songStage.voiceAt(gathering.seed, 0, clock)
+        if (i < 40 || voice.singing * voice.open < .35) continue
+        expect(jaw.rotation.z).toBeLessThan(0)
+        sang = true
+        break
+      }
+      expect(sang).toBe(true)
+    } finally {
+      family?.dispose()
+      setDayClock(roomSeconds)
+    }
+  })
+
   it('keeps the speaker and the visible mouth together at the parked vehicle, even on a paused redraw', () => {
     const { gathering, campRest, yeti } = plans
     if (!gathering || !campRest || !yeti) throw Error('The Glacial family has no route to camp')
@@ -539,6 +657,7 @@ describe('Glacial residents (#1012)', () => {
       expect(game.scene.getObjectByName('Yeti camp')?.visible).toBe(true)
       const mouth = new THREE.Vector3()
       const speaker = family.speech
+      expect(family.gatheringState).toBe('present')
       expect(speaker).toEqual(yetiSpeechAt(seed, clock + phase, turn))
       expect(speaker!.voiceOpen).toBeGreaterThan(0)
       expect(family.mouth(speaker!.speaker, mouth)).toBe(true)
@@ -547,10 +666,19 @@ describe('Glacial residents (#1012)', () => {
       const frozen = mouth.clone(), time = family.shownSeconds
       game.isPaused = true
       clock += 10
-      family.update(1)
+      family.update(.01)
       expect(family.shownSeconds).toBe(time)
       expect(family.mouth(speaker!.speaker, mouth)).toBe(true)
       expect(mouth.distanceTo(frozen)).toBeLessThan(1e-5)
+      // After a room correction, walking can catch up gently. The reply must
+      // already match the mixer's clock, even if the step barely advanced.
+      game.isPaused = false
+      clock = time + turn.replyDelay
+      family.update(.02)
+      const reply = yetiSpeechAt(seed, clock + phase, turn)
+      expect(reply.kind).toBe('reply')
+      expect(reply.voiceOpen).toBeGreaterThan(0)
+      expect(family.speech).toEqual(reply)
     } finally {
       family?.dispose()
       setDayClock(roomSeconds)

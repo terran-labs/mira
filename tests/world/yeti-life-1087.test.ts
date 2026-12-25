@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import { songStage } from '../../src/audio/song/stage'
+import { yetiSongCircle } from '../../src/audio/song/yetiCircle'
+import { createSingingPose } from '../../src/world/yetiCamp/life/singing'
 import { surveyResidents, yetiHome, type ResidentHome } from '../../src/world/creatures/glacialFauna/habitat'
 import { atFire, cueFor, gatheringAt, gatheringWeight, newYetiCue, type YetiContext } from '../../src/world/creatures/glacialFauna/yetiLife'
 import { yetiGroup, YETI_HOME_RADIUS } from '../../src/world/creatures/glacialFauna/yetiSpecies'
@@ -347,6 +350,57 @@ describe('Signs at the fire', () => {
     expect(gatheringWeight(0)).toBe(gatheringWeight(24))
     expect(gatheringWeight(18)).toBeGreaterThan(gatheringWeight(12))
     expect(gatheringWeight(18)).toBeLessThan(gatheringWeight(21))
+  })
+
+  it('matches the singing seats without sound and keeps a lone hum closed', () => {
+    const { seed, seats } = gathering
+    const walkers = seats.map(({ x, z }) => ({ pose: { x, z, moving: false } }))
+    const faces = createSingingPose(gathering)
+    const previous = songStage.circles
+    const circle = yetiSongCircle(gathering, seed, true, walkers)
+    const face = (index: number) => {
+      const cue = newYetiCue()
+      cue.sit = 1
+      faces.apply(index, cue)
+      return cue
+    }
+    songStage.setCircles([circle])
+    try {
+      let alone = -1, time = 0, chorus = false
+      for (let t = 0; t < 120 && (alone < 0 || !chorus); t += .1) {
+        faces.sample(t, walkers, true)
+        let open = 0, last = -1
+        for (let i = 0; i < walkers.length; i++) {
+          const voice = songStage.voiceAt(seed, i, t)
+          const jaw = face(i).voiceOpen
+          expect(jaw).toBeCloseTo(voice.singing * voice.open)
+          if (jaw > 0) { open++; last = i }
+        }
+        if (open === 1) { alone = last; time = t }
+        if (open === walkers.length) chorus = true
+      }
+      expect(chorus).toBe(true)
+      expect(alone).toBeGreaterThanOrEqual(0)
+      // Rewind to the solo. Walkers who stand up leave the song immediately.
+      walkers.forEach((w, i) => { w.pose.moving = i !== alone })
+      faces.sample(time, walkers, true)
+      expect(face(alone).voiceOpen).toBe(0)
+      expect(face(alone).lean).not.toBe(0)
+      expect(face((alone + 1) % walkers.length).lean).toBe(0)
+      faces.sample(time, walkers, false)
+      expect(face(alone).lean).toBe(0)
+    } finally { songStage.setCircles(previous) }
+  })
+
+  it('keeps both hands warming when a verse leaves too little time to teach or greet', () => {
+    for (const [member, t] of [[0, .6], [3, 2.6]]) {
+      const silent = { ...exchange(t).speech, speaker: -1, voiceOpen: 0 }
+      const warming = cueFor(member, t, newYetiCue(), { ...context, speech: { ...silent, meaning: 'fire' } })
+      for (const meaning of ['visitor', 'welcome']) {
+        const speech = { ...silent, skipped: true, meaning }
+        expect(cueFor(member, t, newYetiCue(), { ...context, speech })).toEqual(warming)
+      }
+    }
   })
 
   it('lets only the speaker open their mouth while the elder and child draw the same one-handed sign', () => {

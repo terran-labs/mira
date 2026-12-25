@@ -87,9 +87,10 @@ export function planDrylands(ctx: Pick<WorldFaunaContext, 'data' | 'sampler' | '
 
   // In the first view when it can be (#863): they are small, so as near as the pad's own ground allows.
   // The Desert's fox and jerboa set every paw on a slope of 17 in 100 within a millimetre or two of where it stands on the flat,
-  // so they may live on one there. A town of mounds keeps to gentle ground.
+  // so they may live on one there. A town of mounds keeps to gentle ground. Where the first dunes are too steep they look on
+  // along the view (#1119 turned every start to open country): of 40 Desert starts 22 have a home near by, and 3 more further on.
   const steep = town ? GENTLE : .17
-  const first = ctx.arrival?.settle('drylands', { size: DRYLAND_SIZE, room: CLEARING, drawn: 60, tries: 60 }, ({ x, z, dx, dz }) => {
+  const first = ctx.arrival?.settle('drylands', { size: DRYLAND_SIZE, room: CLEARING, drawn: 60, onward: 60, tries: 400 }, ({ x, z, dx, dz }) => {
     const ground = lie(x,z,steep,true)
     if (!ground || (ctx.clear && !ctx.clear(x,z,CLEARING))) return
     return { seed, town, x, z, dx, dz, floor: ground.floor, phase: hash2(863,24,seed)/4294967296 }
