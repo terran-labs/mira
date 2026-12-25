@@ -6089,9 +6089,13 @@ export class Galaxy {
     // follows a planet and no planet later runs into it. The orbits' silhouette overstated this.
     const paths = orbitalPaths(this.options.worlds.map(bodyOf), false, 'lobby-display')
     let lowest = sun.y + sun.radius
+    // A seated view turns with the worlds, so its lowest reach is the one its centring holds, not a
+    // lap seen from one heading: the card, the Sun and the name then rest on the same figure (#1030).
+    const held = this.options.landscapeSky?.() !== undefined ? undefined : this.seatedReach(framing[2], compression)
+    if (held) lowest = sun.y + Math.max(sun.radius, held.below) + SCENE_LABEL_ROOM
     // Sampled finely enough that a globe's lowest moment is not missed between samples (#747: a
     // label reached 4 px into a phone card between 24 samples). Run only when the pose or screen changes.
-    for (let k = 0; k < SCENE_BOTTOM_SAMPLES; k++) for (const place of placesAt(paths, this.orbitClock + LOBBY_ORBIT_PERIOD * k / SCENE_BOTTOM_SAMPLES)) {
+    for (let k = 0; !held && k < SCENE_BOTTOM_SAMPLES; k++) for (const place of placesAt(paths, this.orbitClock + LOBBY_ORBIT_PERIOD * k / SCENE_BOTTOM_SAMPLES)) {
       const disc = project(place.position, place.radius)
       if (disc.visible) lowest = Math.max(lowest, sun.y + (disc.y - sun.y) * compression + disc.radius + SCENE_LABEL_ROOM)
     }
