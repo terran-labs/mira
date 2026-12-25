@@ -44,6 +44,12 @@ export const diskKey = (w) => `disk:${w.ref ? w.head : w.path}`
 export const waitsText = (d) => (d.waiting ? `Waiting for a release to end, so this is from ${when(Date.parse(d.at))}. ` : '')
 export const firstLine = (d, now = Date.now()) => (now - (d.waiting ?? 0) < DEFAULTS.waitMs ? waitsText(d) : '') + d.headline
 
+/**
+ * Work branches that are closed only because a scratch worktree stood on them: nobody saves them, pushes them or shows them
+ * red. "I want it to shout the day it does" (the coordinator, 24 December 2026), so it comes before everything else.
+ */
+export const scratchedText = ({ count, names }) => `${count} work branch${count > 1 ? 'es' : ''} with commits on this Mac only that nobody saves${names ? `: ${names.join(', ')}` : ', not named here'}. `
+
 /** What was on one disk only before the rule started, and until when it does not count. */
 export const backlogText = (b) => `Not counted until ${when(b.until)}: ${rowsOf(b)} on one disk only from before the start. With commits, waiting for a push or a decision to drop them: ${b.push}. Files only, waiting for the backup: ${b.backup}.`
 
@@ -331,7 +337,7 @@ export function judge(record, overrides = {}) {
   const buts = [unseen.length && `this page has no recent reading of ${unseen.join(' or ')}`, backlog && `${rowsOf(backlog)} from before the start ${rowsOf(backlog) === '1 row' ? 'does' : 'do'} not count until ${when(backlog.until)}`].filter(Boolean)
   // Said apart, so that they cannot pile up unseen (the coordinator).
   const faults = rows.filter((r) => r.known).length, apart = faults ? `. ${faults} known fault${faults > 1 ? 's' : ''} parked` : ''
-  const headline = (stops.length ? `New work is stopped: ${stops.join(', and ')}` : `New work may start${buts.length ? `, but ${buts.join(', and ')}` : ''}`) + apart
+  const headline = (record.scratched ? scratchedText(record.scratched) : '') + (stops.length ? `New work is stopped: ${stops.join(', and ')}` : `New work may start${buts.length ? `, but ${buts.join(', and ')}` : ''}`) + apart
   return { headline, stopped: stops.length > 0, stoppers: stoppers.map((r) => r.key), backlog, older, rows, counts, attention: (issue) => attention({ issue }, null) }
 }
 

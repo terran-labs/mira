@@ -259,6 +259,8 @@ test('lost work stops new work after two hours, and a run that could not see nev
   assert.equal(verdict({ branches: [branch()], threads: [thread()] }).headline, 'New work is stopped: 1 red row older than two hours')
   assert.equal(verdict({ branches: [branch({ labels: ['built-unshipped', 'later'] })] }).stopped, false)
   assert.equal(verdict({ treesAt: NOW - H, nexusAt: NOW - H }).headline, 'New work may start')
+  // Bug: commits of a work branch were saved by nobody and shown nowhere, because a scratch worktree had closed it.
+  assert.equal(verdict({ scratched: { count: 2, names: ['fix/1-a', 'fix/2-b'] } }).headline, '2 work branches with commits on this Mac only that nobody saves: fix/1-a, fix/2-b. New work may start')
   assert.equal(verdict({ treesAt: NOW - 7 * H, nexusAt: null }).headline, 'New work may start, but this page has no recent reading of the worktrees or the Nexus jobs')
   // The coordinator, 24 December: past a day without a look at the worktrees, nobody can say nothing is lost.
   const day = (over) => { const v = verdict({ nexusAt: NOW, ...over }); return [v.stopped, v.headline] }
