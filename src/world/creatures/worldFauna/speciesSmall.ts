@@ -24,13 +24,13 @@ const pair = (fore: Omit<LegSpec, 'hipZ' | 'footZ'>, hind: Omit<LegSpec, 'hipZ' 
 // The hind `footX` is the heel: a rabbit's long hind paw lies forward of it on the ground.
 export const COTTONTAIL: SpeciesSpec = {
   legs: pair(
-    { hipX: .07, hipY: .12, upper: .07, lower: .076, cannon: .03, ankle: .008, footX: .1, fore: true },
-    { hipX: -.09, hipY: .1, upper: .07, lower: .085, cannon: .035, ankle: .012, footX: -.12, fore: false },
-    [.035, .036], [.05, .056]),
+    { hipX: .083, hipY: .12, upper: .061, lower: .067, cannon: .025, ankle: .008, footX: .043, fore: true },
+    { hipX: -.09, hipY: .1, upper: .07, lower: .085, cannon: .035, ankle: .012, footX: -.1, fore: false },
+    [.035, .029], [.05, .061]),
   radius: .17,
   // A slow hop: fore feet down one after the other, hind feet swing through and the body
   // sails for the last quarter of the stride.
-  walk: { phases: [0, .05, .45, .47], duty: .28, stride: .3, speed: .55, lift: .035, bob: .03, bobRate: 1, rock: .18,
+  walk: { phases: [0, .05, .45, .47], duty: .28, stride: .36, speed: .55, lift: .05, bob: .042, bobRate: 1, rock: .18,
     ramp: .25, bound: { at: .75, span: .25, surge: .5 } },
   fast: { phases: [0, .08, .5, .53], duty: .22, stride: .52, speed: 1.5, lift: .05, bob: .05, bobRate: 1, rock: .24,
     ramp: .3, bound: { at: .75, span: .25, surge: .6 } },
@@ -38,10 +38,22 @@ export const COTTONTAIL: SpeciesSpec = {
   hurryOver: 2.5,
 }
 
+// A kit has a shorter barrel and stands lower even after allowing for size.
+const KIT: SpeciesSpec = {
+  ...COTTONTAIL,
+  // Shorter hops let the kit keep pace without overextending its forelegs.
+  walk: { ...COTTONTAIL.walk, stride: .31 },
+  fast: { ...COTTONTAIL.fast, stride: .44 },
+  legs: pair(
+    { hipX: .067, hipY: .102, upper: .058, lower: .059, cannon: .023, ankle: .008, footX: .032, fore: true },
+    { hipX: -.075, hipY: .088, upper: .064, lower: .073, cannon: .029, ankle: .011, footX: -.09, fore: false },
+    [.033, .028], [.049, .058]),
+}
+
 export const CHIPMUNK: SpeciesSpec = {
   legs: pair(
-    { hipX: .035, hipY: .05, upper: .028, lower: .032, cannon: .012, ankle: .004, footX: .048, fore: true },
-    { hipX: -.04, hipY: .045, upper: .032, lower: .038, cannon: .016, ankle: .005, footX: -.05, fore: false },
+    { hipX: .039, hipY: .04, upper: .024, lower: .029, cannon: .011, ankle: .004, footX: .049, fore: true },
+    { hipX: -.044, hipY: .041, upper: .03, lower: .035, cannon: .015, ankle: .005, footX: -.056, fore: false },
     [.016, .017], [.022, .025]),
   radius: .1,
   // Scurrying is a quick bound with a blink of a start and a blink of a stop.
@@ -81,7 +93,7 @@ export const SIERRA_COTTONTAILS: GroupSpec = {
   // The adult leads; the kit sets off a moment later at its shoulder.
   members: [
     { species: COTTONTAIL, scale: 1, lag: 0, side: 0 },
-    { species: COTTONTAIL, scale: .71, lag: .5, side: .22 },
+    { species: KIT, scale: .71, lag: .5, side: .22 },
   ],
   stops: 6,
   drinks: false,
@@ -224,7 +236,7 @@ export function waddle(pose: CreaturePose, amount: number, pace: number): void {
  * on a pose from `creaturePose` between that and `applyCreaturePose`, never on a moving pose.
  */
 export function sitUp(pose: CreaturePose, member: CreatureMember, angle: number, lift: number,
-  paw: readonly [number, number]): void {
+  paw: readonly [number, number], spread = .7, roll = 0): void {
   if (!Number.isFinite(angle) || !Number.isFinite(lift)) return
   if (!(angle > 1e-4) && !(lift > 1e-4)) return
   const legs = member.spec.species.legs, scale = member.spec.scale
@@ -254,9 +266,9 @@ export function sitUp(pose: CreaturePose, member: CreatureMember, angle: number,
   for (let i = 0; i < legs.length; i++) {
     const leg = legs[i], foot = pose.feet[i]
     if (!leg.fore) continue
-    const z = leg.footZ * .7 * scale
+    const z = leg.footZ * spread * scale
     const tx = pose.x + px * pose.hx - z * pose.hz, tz = pose.z + px * pose.hz + z * pose.hx
-    const ty = pose.y + mid * scale + py - leg.ankle * scale
+    const ty = pose.y + mid * scale + py - leg.ankle * scale + roll * z
     foot.x += (tx - foot.x) * clampedLift; foot.y += (ty - foot.y) * clampedLift; foot.z += (tz - foot.z) * clampedLift
     foot.stance = 0; foot.swing = swing; foot.lift = foot.y - pose.y
   }
