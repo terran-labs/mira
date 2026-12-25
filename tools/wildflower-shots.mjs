@@ -19,6 +19,8 @@
 import { chromium } from 'playwright-core'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { checkProfile, PHONE } from './lib/phone-page.mjs'
+import { placeVehicle } from './lib/place-vehicle.mjs'
+import { worldToday } from './lib/world-link.mjs'
 
 const [base = 'http://beta.localhost:5713/', out = '/tmp/pico/wildflowers', ...flags] = process.argv.slice(2)
 const list = (name, all) => (flags.find((f) => f.startsWith(`--${name}=`))?.slice(name.length + 3) ?? all).split(',')
@@ -32,6 +34,9 @@ const ticks = async (page, n) => {
   const from = await page.evaluate(() => window.mira.game.tick)
   await page.waitForFunction(({ from, n }) => window.mira.game.tick >= from + n, { from, n }, { timeout: 120000 })
 }
+/** Park the buggy `ahead` metres along a view and `side` metres across it, for scale. */
+const parkBuggy = (page, { x, z, ax, az }, ahead, side) =>
+  placeVehicle(page, { x: x + ax * ahead - az * side, z: z + az * ahead + ax * side, heading: Math.atan2(ax, az) + 0.9 })
 
 /** In-page helpers, installed once per page load. */
 const helpers = () => {
@@ -72,12 +77,6 @@ const helpers = () => {
   window.lookFrom = (x, z, up, ax, az, ahead, lookUp) => {
     const t = s.terrain
     s.camera.setCinematicPose(new V(x, t.heightAt(x, z) + up, z), new V(x + ax * ahead, t.heightAt(x + ax * ahead, z + az * ahead) + lookUp, z + az * ahead), 55)
-  }
-  /** Park the buggy `ahead` metres along the view and `side` metres across it, for scale. */
-  window.parkBuggy = (x, z, ax, az, ahead, side) => {
-    const bx = x + ax * ahead - az * side, bz = z + az * ahead + ax * side
-    s.player.teleport(new V(bx, s.terrain.heightAt(bx, bz) + 1, bz), Math.atan2(ax, az) + 0.9)
-    s.game.input.external.brakes = true
   }
   /** The most mushroomed grotto: a place `back` metres from it, on the side from which the ground between is lowest, facing it. */
   window.grottoView = (back) => {
@@ -154,7 +153,7 @@ try {
     page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`))
     page.on('console', (m) => { if (m.type() === 'error') errors.push(`console: ${m.text()}`) })
     await page.routeWebSocket(/\/ws/, (socket) => socket.close())
-    await page.goto(`${base}?autoplay=1&vehicle=buggy&world=${world}.1~terrain.wildflowers=${on ? 1 : 0}&gfx=${phone ? 2 : 4}&daydream=0${backend === 'webgl' ? '&webgl=1' : ''}`)
+    await page.goto(`${base}?autoplay=1&vehicle=buggy&world=${worldToday(`${world}.1`, { 'terrain.wildflowers': on ? 1 : 0 })}&gfx=${phone ? 2 : 4}&daydream=0${backend === 'webgl' ? '&webgl=1' : ''}`)
     await page.waitForFunction(() => window.mira?.game.tick > 10, null, { timeout: 180000 })
     await checkProfile(page, phone, 'wildflower-shots')
     await page.evaluate(helpers)
@@ -197,7 +196,8 @@ try {
       shots.push(path)
       stats[view] = await page.evaluate(() => window.coverStats())
     }
-    await page.evaluate((m) => { window.parkBuggy(m.x, m.z, m.ax, m.az, 12, 4); window.lookFrom(m.x, m.z, 1.8, m.ax, m.az, 14, 0.3) }, meadow)
+    await parkBuggy(page, meadow, 12, 4)
+    await page.evaluate((m) => { window.lookFrom(m.x, m.z, 1.8, m.ax, m.az, 14, 0.3) }, meadow)
     await shoot('meadow')
     // Counted from here: the camera stays in this meadow, so what is built is the cover's.
     await page.evaluate(() => window.countBuilds())
@@ -213,7 +213,8 @@ try {
     await settle()
     const built = await page.evaluate(() => ({ ...window.gpuBuilt }))
     if (grotto) {
-      await page.evaluate((g) => { window.parkBuggy(g.x, g.z, g.ax, g.az, 8, -3.5); window.lookFrom(g.x, g.z, 2.2, g.ax, g.az, 15, 1.2) }, grotto)
+      await parkBuggy(page, grotto, 8, -3.5)
+      await page.evaluate((g) => { window.lookFrom(g.x, g.z, 2.2, g.ax, g.az, 15, 1.2) }, grotto)
       await shoot('grotto')
     }
     const row = { world, size, backend, state, setting, built, errors: errors.slice(0, 8), stats, shots }

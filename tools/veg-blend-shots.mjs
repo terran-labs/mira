@@ -24,6 +24,8 @@
 import { chromium } from 'playwright-core'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { checkProfile, PHONE } from './lib/phone-page.mjs'
+import { placeVehicle } from './lib/place-vehicle.mjs'
+import { worldToday } from './lib/world-link.mjs'
 
 const [base = 'http://beta.localhost:5730/', out = '/tmp/mira330', ...flags] = process.argv.slice(2)
 const list = (name, all) => (flags.find((f) => f.startsWith(`--${name}=`))?.slice(name.length + 3) ?? all).split(',')
@@ -80,10 +82,6 @@ const helpers = () => {
     s.camera.setCinematicPose(new V(x, t.heightAt(x, z) + up, z), new V(x + ax * ahead, t.heightAt(x + ax * ahead, z + az * ahead) + lookUp, z + az * ahead), fov)
   }
   window.lookAt = (px, py, pz, tx, ty, tz, fov = 55) => s.camera.setCinematicPose(new V(px, py, pz), new V(tx, ty, tz), fov)
-  window.parkBuggy = (x, z, yaw) => {
-    s.player.teleport(new V(x, s.terrain.heightAt(x, z) + 1, z), yaw)
-    s.game.input.external.brakes = true
-  }
   /** Where the sun is: a level unit vector toward it and its height in degrees. */
   window.sunAt = () => {
     let sun = null
@@ -239,7 +237,10 @@ const SHOTS = {
     // Side-lit: the sun to the camera's left, so shade and root contact read.
     const ax = sun ? -sun.az : 1, az = sun ? sun.ax : 0
     const shots = [
-      ['wide', (page) => page.evaluate(([v, ax, az]) => { window.parkBuggy(v.x + ax * 7 - az * 3, v.z + az * 7 + ax * 3, 0.9); window.lookFrom(v.x - ax * 6, v.z - az * 6, 1.7, ax, az, 6, 0.2) }, [v, ax, az])],
+      ['wide', async (page) => {
+        await placeVehicle(page, { x: v.x + ax * 7 - az * 3, z: v.z + az * 7 + ax * 3, heading: 0.9 })
+        await page.evaluate(([v, ax, az]) => window.lookFrom(v.x - ax * 6, v.z - az * 6, 1.7, ax, az, 6, 0.2), [v, ax, az])
+      }],
       ['close', (page) => page.evaluate(([v, ax, az]) => window.lookFrom(v.x - ax * 4.5, v.z - az * 4.5, 1.1, ax, az, 4.5, 0.12, 13), [v, ax, az])],
       ['above', (page) => page.evaluate(([v, ax, az]) => window.lookFrom(v.x - ax * 1.6, v.z - az * 1.6, 2.6, ax, az, 1.6, 0), [v, ax, az])],
     ]
@@ -287,7 +288,7 @@ try {
     page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`))
     page.on('console', (m) => { if (m.type() === 'error') errors.push(`console: ${m.text()}`) })
     await page.routeWebSocket(/\/ws/, (socket) => socket.close())
-    await page.goto(`${base}?autoplay=1&vehicle=buggy&world=${world}.1~terrain.vegBlend=${on ? 1 : 0}&gfx=${phone ? 2 : 4}&daydream=0${backend === 'webgl' ? '&webgl=1' : ''}`)
+    await page.goto(`${base}?autoplay=1&vehicle=buggy&world=${worldToday(`${world}.1`, { 'terrain.vegBlend': on ? 1 : 0 })}&gfx=${phone ? 2 : 4}&daydream=0${backend === 'webgl' ? '&webgl=1' : ''}`)
     await page.waitForFunction(() => window.mira?.game.tick > 10, null, { timeout: 180000 })
     await checkProfile(page, phone, 'veg-blend-shots')
     await page.evaluate(helpers)

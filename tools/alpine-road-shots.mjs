@@ -16,6 +16,7 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
 import { checkProfile, PHONE } from './lib/phone-page.mjs'
+import { worldToday } from './lib/world-link.mjs'
 
 const [out = '/tmp/pico/alpine-roads-319/frames', list = 'all', ...flags] = process.argv.slice(2)
 const sizes = flags.includes('--phone') ? ['phone'] : flags.includes('--desktop') ? ['desktop'] : ['desktop', 'phone']
@@ -130,7 +131,7 @@ try {
     const errors = []
     page.on('pageerror', e => { errors.push(e.message); console.error(e.message) })
     page.on('console', m => { if (m.type() === 'error') { errors.push(m.text()); console.error(m.text()) } })
-    await page.goto(`${base}?world=alpine.${seed}~terrain.massifStyle=1,terrain.planetRouteStyles=1&autoplay=1&vehicle=jet&daydream=0&room=roads-${backend}-${size}-${Date.now().toString(36)}${backend === 'webgl' ? '&webgl=1' : ''}`)
+    await page.goto(`${base}?world=${worldToday(`alpine.${seed}`, { 'terrain.massifStyle': 1, 'terrain.planetRouteStyles': 1 })}&autoplay=1&vehicle=jet&daydream=0&room=roads-${backend}-${size}-${Date.now().toString(36)}${backend === 'webgl' ? '&webgl=1' : ''}`)
     await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning, null, { timeout: 180000 })
     await checkProfile(page, size === 'phone', 'alpine-road-shots')
     const actual = await page.evaluate(() => window.mira.game.backend)

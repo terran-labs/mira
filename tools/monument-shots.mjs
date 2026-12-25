@@ -12,6 +12,7 @@
  */
 import { chromium } from 'playwright-core'
 import { mkdir, writeFile } from 'node:fs/promises'
+import { placeVehicle } from './lib/place-vehicle.mjs'
 
 const ALL = 'volcanic:1:16:day,desert:1:16:day,alpine:1:16:day,archipelago:1:16:day,ice:1:16:day,obsidian:1:16:day,badlands:1:16:day,moon:1:16:day,swamp:1:16:day'
 const [base = 'http://127.0.0.1:5397/', out = '/tmp/mira-monument-9worlds', worldsArg = ALL, variantsArg = '-1', shotsArg = 'wide,base'] = process.argv.slice(2)
@@ -27,7 +28,7 @@ const ticks = async (page, n) => {
   await page.waitForFunction(({ from, n }) => window.mira.game.tick >= from + n, { from, n }, { timeout: 90000 })
 }
 
-/** Park the buggy and aim the camera for the design now drawn. Runs in the page. */
+/** Aim the camera for the design now drawn, and say where the buggy goes. Runs in the page. */
 const pose = ({ shot, towardSun }) => {
   const s = window.mira, m = s.terrain.data.monument, V = s.game.camera.position.constructor
   const asked = s.params.get('world.monumentVariant')?.value ?? -1
@@ -52,8 +53,6 @@ const pose = ({ shot, towardSun }) => {
   const mirror = p => { const q = [...p]; q[axis === 0 ? 0 : q.length - 1] *= flip; return q }
   const car = world(...mirror(WIDE.car))
   const ground = (x, z) => Math.max(s.terrain.heightAt(x, z), s.terrain.liquidHeightAt?.(x, z) ?? -Infinity)
-  // teleport's heading is the way the tail points: this parks the buggy nose to the landmark.
-  s.player.teleport(new V(car.x, Math.max(ground(car.x, car.z), m.y + 0.12 * k) + 1.1, car.z), Math.atan2(car.x - m.x, car.z - m.z))
   const spec = shot === 'base' ? BASE : WIDE
   const [cx, cy, cz] = mirror(spec.cam)
   const cam = world(cx, cz)
@@ -69,7 +68,9 @@ const pose = ({ shot, towardSun }) => {
     position.y += 0.75
   }
   s.camera.setCinematicPose(position, new V(m.x, m.y + spec.look * k, m.z), 55)
-  return { design, height: +(H * k).toFixed(1), colliders: s.terrain.monument?.colliders?.length, monument: { x: m.x, y: m.y, z: m.z, scale: k, kind: m.kind, seed: m.seed }, camera: { x: position.x, y: position.y, z: position.z } }
+  // A heading is the way the tail points: this parks the buggy nose to the landmark, on its plinth where that is higher.
+  const parked = { x: car.x, z: car.z, heading: Math.atan2(car.x - m.x, car.z - m.z), clearance: Math.max(0, m.y + 0.12 * k - ground(car.x, car.z)) + 1.1 }
+  return { parked, design, height: +(H * k).toFixed(1), colliders: s.terrain.monument?.colliders?.length, monument: { x: m.x, y: m.y, z: m.z, scale: k, kind: m.kind, seed: m.seed }, camera: { x: position.x, y: position.y, z: position.z } }
 }
 
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
@@ -103,7 +104,7 @@ try {
     console.log(`${planet}:${seed} ${label} start ${JSON.stringify(start)}`)
     // Look at the landmark, then let the start-up's own shader work finish, so what is counted
     // below is what a switch of design builds.
-    await page.evaluate(pose, { shot: shots[0], towardSun: label.startsWith('dusk') })
+    await placeVehicle(page, (await page.evaluate(pose, { shot: shots[0], towardSun: label.startsWith('dusk') })).parked)
     for (let i = 0, last = -1, quiet = 0; i < 40 && quiet < 3; i++) {
       await ticks(page, 120)
       const now = await page.evaluate(() => window.gpuBuilt.modules + window.gpuBuilt.pipelines)
@@ -114,6 +115,7 @@ try {
       const before = await page.evaluate(v => { const b = { ...window.gpuBuilt }; window.mira.params.set('world.monumentVariant', v); return b }, variant)
       for (const shot of shots) {
         const placed = await page.evaluate(pose, { shot, towardSun: label.startsWith('dusk') })
+        await placeVehicle(page, placed.parked)
         await ticks(page, 330)
         const settled = await page.evaluate(({ camera }) => {
           const p = window.mira.game.camera.position
