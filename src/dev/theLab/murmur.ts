@@ -12,6 +12,7 @@
  *   murmurT=<seconds>         hold the room clock at this moment, for matched stills
  *   murmurView=seat           look from the driver's seat toward the drawing
  *   murmurView=side           stand off the vehicle's far side and look across it at the drawing
+ *   murmurView=among          fly inside the flock at the drawing's place, to see birds thin round the camera
  *   murmurHeight=<metres>     fly the vehicle this high (for aircraft)
  */
 import * as THREE from 'three/webgpu'
@@ -110,12 +111,16 @@ export const exhibits: Exhibit[] = [{
         travel.value.y += person.vz * dt
         model.update?.(dt, state)
         murmur.update()
-        if (view === 'seat' || view === 'side') {
+        if (view === 'seat' || view === 'side' || view === 'among') {
           const anchor = murmur.frame.anchor
           model.object.updateWorldMatrix(true, false)
           if (view === 'seat') {
             from.copy(eye).applyMatrix4(model.object.matrixWorld)
             to.fromArray(anchor)
+          } else if (view === 'among') {
+            // In the thick of it, looking the way the subject travels.
+            from.fromArray(anchor)
+            to.set(anchor[0] + person.vx, anchor[1], anchor[2] + person.vz)
           } else {
             // Across the vehicle from the drawing, low, so both sit in one frame against the sky.
             const reach = Math.hypot(anchor[0], anchor[2]) || 1
