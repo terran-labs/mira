@@ -18,7 +18,7 @@ import { materializationPointOf } from '../terrain/spawn'
 import type { WorldFaunaContext } from './worldFauna'
 import { bigfootSpecies } from './bigfoot'
 import { creatureOrigin, planAside } from './makeWay'
-import { buildGridSteps, legOn, turnOnSpot, type CreatureGroup, type CreatureWorld } from './plan'
+import { buildGridSteps, legOn, prepareReturns, turnOnSpot, type CreatureGroup, type CreatureWorld } from './plan'
 
 interface Point { x: number; z: number }
 interface Site extends Point { dx: number; dz: number }
@@ -357,6 +357,7 @@ function* chooseWalk(ctx: Habitat, water: number) {
     home: { x: line.x, z: line.z, radius: length/2 + GOAT_ASIDE_WALK + 2 },
     cell: 1, maxSlope: slope,
   })
+  yield* prepareReturns(group, 0)
   yield
   const plan = { groups: [group] }
   const dusk = 17.65 + .8 * seed / 4294967296
@@ -381,6 +382,13 @@ function* chooseWalk(ctx: Habitat, water: number) {
     group.phase = crossing - epoch % cycle - when
   }
   sync()
+  // Rehearse a moving turn once before the first car arrives. This warms
+  // the pursuit code in a slice without sending a trip or moving the walker.
+  const middle = crossing + half/species.walk.speed - group.phase
+  const aside = at(line, 2, 4)
+  yield
+  planAside(group, 0, creatureOrigin(group, 0, undefined, middle), middle, aside.x, aside.z, { until: middle + 6 })
+  yield
   return { ...edge, length, plan, member, group, sync, crossing, dusk, beyond: yield* continuation(group, edge) }
 }
 

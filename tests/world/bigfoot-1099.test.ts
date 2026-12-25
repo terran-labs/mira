@@ -195,6 +195,42 @@ describe('Alpine tree line', () => {
     expect(approach(12, 2)).toBeGreaterThan(approach(12, 1))
   })
 
+  it('replays the same step aside when the room record arrives before the meadow is ready', () => {
+    const { ctx, data, trail } = edge()
+    const search = bigfootPlacement(ctx)
+    expect(search.next().done).toBe(false)
+    const { line, member, crossing, group, world } = trail
+    const speed = member.spec.species.walk.speed
+    const t = crossing - group.phase + trail.half/speed + 3*group.cycle
+    const p = at(line, 2*speed, 10)
+    const car = { ...p, id: 3, y: world.ground(p.x, p.z), vx: 5*line.dz, vz: -5*line.dx }
+    const first = bigfootWalker(trail, data.size)
+    const sent: CreatureEvent[] = []
+    setCreatureRoom({ active: () => true, speaksFor: () => true, send: e => sent.push(e) })
+    try {
+      first.advance(t, [car], [car])
+      expect(sent).toHaveLength(1)
+      const record = sent[0]
+      first.advance(record.start + 1, [], [])
+      expect(first.state.trip?.out.path.length).toBeGreaterThan(0)
+      receiveCreatureEvent(decodeCreatureEvent(encodeCreatureEvent(record))!)
+      let step = search.next()
+      while (!step.done) step = search.next()
+      const late = bigfootWalker(step.value!, data.size)
+      late.advance(record.start + 1, [], [])
+      expect(late.state.trip?.out.path).toEqual(first.state.trip!.out.path)
+      expect(late.state.trip?.back.path).toEqual(first.state.trip!.back.path)
+      for (let now = record.start + 1.5; now < record.end; now += .5) {
+        first.advance(now, [], [])
+        late.advance(now, [], [])
+        if (first.pose.x !== late.pose.x || first.pose.z !== late.pose.z) throw Error('The two players see different walks')
+      }
+    } finally {
+      setCreatureRoom(undefined)
+      resetCreatureEvents()
+    }
+  })
+
   it('keeps a second driver and a spectator on the same return within the room clock limit', () => {
     const { trail: { group, plan, member } } = edge()
     const [out, back] = member.legs
@@ -239,9 +275,11 @@ describe('Alpine tree line', () => {
       game.worldInView = true
       actor.update(1)
       expect(actor.root.visible).toBe(true)
-      const nearby: string[] = []
-      forEachWildlifeNear(at.x, at.z, 2, (_x, _y, _z, _radius, _buffer, id) => { if (id) nearby.push(id) }, data.size)
-      expect(nearby).toContain('bigfoot')
+      const nearby = new Map<string, boolean | undefined>()
+      forEachWildlifeNear(at.x, at.z, 2, (_x, _y, _z, _radius, _buffer, id, _label, admire) => {
+        if (id) nearby.set(id, admire)
+      }, data.size)
+      expect(nearby.get('bigfoot')).toBe(false)
       expect(creatureFinds(CREATURE_SOURCES, at, data.size).some(f => f.live === 'bigfoot')).toBe(false)
       const marker = vi.fn()
       trackCreature('bigfoot', marker)

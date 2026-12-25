@@ -6,7 +6,7 @@ import {
 import { wrapDelta } from '../../../shared/wrap'
 import type { WorldPerson } from '../people'
 import type { BigfootTrail } from './bigfootTrail'
-import { creatureRoom, creatureTrip, followCreatureTrip, planHold, proposeCreatureTrip, type CreatureTripState } from './events'
+import { creatureRoom, followCreatureTrip, planHold, proposeCreatureTrip, type CreatureTripState } from './events'
 import { followGaze } from './gaze'
 import { yetiLookAtRest } from './glacialFauna/yeti'
 import { creatureOrigin, heedVehicle, planAside, type Parked } from './makeWay'
@@ -45,7 +45,9 @@ export function bigfootWalker(trail: BigfootTrail, size: number) {
       plan: key, group: 0, member: 0, kind: CREATURE_ASIDE, who, start, end: trip.end, x, z,
       from: [toQuarters(seat.x), toQuarters(seat.z)], after: 0,
     }
-    const agreed = creatureTrip(plan, record)
+    // Rebuild for the room's exact end using the same quarter-metre
+    // target. The origin already holds both ways for this departure.
+    const agreed = planAside(group, 0, origin, start, x/4, z/4, { end: record.end })
     if (!agreed || !creatureTripFits(record)) return
     creatureRoom()?.send(record)
     return agreed

@@ -22,9 +22,9 @@ export function guardWalker(game: Game, top: THREE.Group, root: THREE.Group, rad
 
   const unregister = registerWildlifeSource(visit => {
     // The shared pose is still current when the camera is on the other
-    // side of the world. Until the search finishes there is no position.
+    // side of the world. Bots give him room without stopping at his tree.
     if (body && faunaRange.value)
-      visit(body.x, body.y + 1.32, body.z, radius, 5.4, 'bigfoot', 'Bigfoot', true, bigfootNotice)
+      visit(body.x, body.y + 1.32, body.z, radius, 5.4, 'bigfoot', 'Bigfoot', false, bigfootNotice)
   })
   const unhear = onDisturbance((x, y, z, radius, _source, kind) => {
     if (root.visible && faunaShield.value && !game.isPaused && kind === DISTURBANCE_LASER)
