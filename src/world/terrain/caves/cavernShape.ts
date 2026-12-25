@@ -977,6 +977,20 @@ function geologicalWallRelief(
   return strataAmp * strataWave + ribWave
 }
 
+/** Air kept round the clear lane beyond its own size, m: the rock is meshed on a grid as wide as a metre, which rounds a corner off. */
+const LANE_AIR = 0.5
+
+/**
+ * The cavity after its relief. Scallops, ledges and ribs together can swell two metres into a bore, and now and then
+ * they met in the driving lane: a knob of rock at a truck's window height in a burrow's mouth (#542). The lane is air.
+ * `bare`: the cavity before the relief. `across`, `up`: metres from the lane's centre line and above the floor.
+ */
+function besideLane(bare: number, cavity: number, across: number, up: number): number {
+  const side = across - CLEAR_LANE_HALF - LANE_AIR, over = up - CLEAR_LANE_TOP - LANE_AIR
+  const lane = side > over ? side : over
+  return cavity > lane && cavity > bare ? (bare > lane ? bare : lane) : cavity
+}
+
 /** Portal collar band at `(s, dt)` with seeded asymmetric brow skew so portals never read as stamped hoops. */
 function portalCollarBand(c: CavernPlacement, s: number, dt: number, asym: number, lipStep: number): number {
   if (isSpringOutlet(c) || c.realHole) return -4
@@ -1128,11 +1142,11 @@ export function rockField(c: CavernPlacement, s: number, t: number, y: number, g
     const entryProx = 1 - smoothstep(2, 14, Math.abs(s - c.portal))
     const exitProx = c.through && c.exitPortal !== undefined ? 1 - smoothstep(2, 14, Math.abs(s - c.exitPortal)) : 0
     const portalProx = entryProx > exitProx ? entryProx : exitProx
-    cavity += lift * (
+    cavity = besideLane(cavity, cavity + lift * (
       1.15 * fbm3(s * 0.085, y * 0.11, t * 0.085, c.seed, 3)
       + 0.3 * noise3(s * 0.31, y * 0.31, t * 0.31, c.seed + 977)
       + geologicalWallRelief(c, s, t, y, strataCos, strataSin, ribStrength, portalProx)
-    )
+    ), across, y - floor)
   }
 
   // Natural rock pillar(s) left standing inside the chamber, offset cleanly away from the driving centreline.
@@ -1491,11 +1505,11 @@ export function rockFieldColumn(
     if (cavity > 6 && hill > 6) { out[fi] = cavity < hill ? cavity : hill; continue }
     if (y > floorRelief && cavity < 4.5 && cavity > -4.5) {
       const lift = smoothstep(0.2, 2.6, y - floor)
-      cavity += lift * (
+      cavity = besideLane(cavity, cavity + lift * (
         1.15 * fbm3(s085, y * 0.11, t085, c.seed, 3)
         + 0.3 * noise3(s31, y * 0.31, t31, c.seed + 977)
         + geologicalWallRelief(c, s, t, y, strataCos, strataSin, ribStrength, portalProx)
-      )
+      ), across, y - floor)
     }
     if (nearPillar) {
       let pu = (y - floor) * invChamberH
