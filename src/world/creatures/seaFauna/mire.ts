@@ -22,7 +22,7 @@ import { mireFins } from './mireFins'
 import { hourWhere } from '../../sky/hourWhere'
 import type { TerrainData } from '../../terrain/generate'
 import type { Dweller, Hopper } from '../swim/plan'
-import { HOP_SECONDS, dwellerPose, gulpAt, hopperPose, newSwimPose, nightShare, SURFACE_CLEAR, type SwimPose } from '../swim/pose'
+import { HOP_SECONDS, dwellerPose, gulpAt, hopperPose, newSwimPose, nightShare, PERCH_UNDER, type SwimPose } from '../swim/pose'
 import {
   fryGeometry, mireWalkerJoints, mireWalkerSkin, mudHopperJoints, mudHopperSkin,
   type MireWalkerJoints, type MudHopperJoints,
@@ -145,6 +145,24 @@ export function poseHopper(root: THREE.Object3D, j: MudHopperJoints, pose: SwimP
   }
 }
 
+// Use the same height for the animal and the camera that visits it. The
+// general swimmer clearance would leave the mouth 14 cm short of the air.
+function walkerAt(d: Dweller, p: MireSeaPlan, t: number, pose: SwimPose) {
+  dwellerPose(d, p.bed, WALKER_HOVER, t, pose)
+  const gulp = gulpAt(d.seed, t, WALKER_GULP.every, WALKER_GULP.up, WALKER_GULP.down)
+  // With the chin tipped up the lip clears the centre by 3 to 8 mm.
+  pose.y += (p.sea.sea - .002 * d.scale - pose.y) * gulp.share
+  return gulp
+}
+
+function hopperAt(h: Hopper, sea: number, t: number, pose: SwimPose) {
+  hopperPose(h, sea, t, pose)
+  // Scale the depth of the perch with the fish. Even the smallest pair
+  // of eyes should break the surface between blinks.
+  pose.y += PERCH_UNDER * (1 - h.scale) * (1 - pose.air)
+  return pose
+}
+
 function build(stage: SeaStage, plan: MireSeaPlan): SeaCast<MireSeaPlan> {
   const { group, coat, mobile } = stage
   const fins = mireFins(coat)
@@ -180,11 +198,14 @@ function build(stage: SeaStage, plan: MireSeaPlan): SeaCast<MireSeaPlan> {
         // At the water's edge with its eyes out: met from the shore beside it, near to, and not from a boat.
         const hopper = p.hoppers.groups[0]?.hoppers[0]
         if (!hopper || hopper.perches.length < 4) return undefined
-        const pose = hopperPose(hopper, p.sea.sea, t, newSwimPose())
+        const pose = hopperAt(hopper, p.sea.sea, t, newSwimPose())
         return Number.isFinite(pose.x + pose.y + pose.z) ? { x: pose.x, y: pose.y, z: pose.z, hx: pose.hx, hz: pose.hz, keep: MEET_SMALL } : undefined
       }
       const first = p.walkers.dwellers[0]
-      return animal === 'mire-walker' && first ? swimWhereabouts(dwellerPose(first, p.bed, WALKER_HOVER, t, newSwimPose())) : undefined
+      if (animal !== 'mire-walker' || !first) return undefined
+      const pose = newSwimPose()
+      walkerAt(first, p, t, pose)
+      return swimWhereabouts(pose)
     },
     hide(): void {
       for (const w of walkers) w.root.visible = false
@@ -201,11 +222,8 @@ function build(stage: SeaStage, plan: MireSeaPlan): SeaCast<MireSeaPlan> {
       for (let i = 0; i < walkers.length; i++) {
         const w = walkers[i], d = p.walkers.dwellers[i]
         if (!d) { w.root.visible = false; continue }
-        const pose = dwellerPose(d, p.bed, WALKER_HOVER, frame.t, w.pose)
-        const gulp = gulpAt(d.seed, frame.t, WALKER_GULP.every, WALKER_GULP.up, WALKER_GULP.down)
-        const rise = gulp.share, sinking = gulp.sinking
-        // Up for air: straight up from where it stands, nose to the surface, and back down.
-        pose.y += (sea.sea - SURFACE_CLEAR - 0.02 - pose.y) * rise
+        const pose = w.pose
+        const { share: rise, sinking } = walkerAt(d, p, frame.t, pose)
         w.x = nearX(frame, pose.x); w.z = nearZ(frame, pose.z)
         w.root.position.set(w.x, pose.y, w.z); w.root.rotation.y = pose.yaw
         const d2 = fromEye2(frame, w.x, pose.y, w.z)
@@ -223,7 +241,7 @@ function build(stage: SeaStage, plan: MireSeaPlan): SeaCast<MireSeaPlan> {
         const d2 = fromEye2(frame, gx, sea.sea, gz)
         body.root.visible = d2 < (HOPPER_FAR * reach) ** 2
         if (!body.root.visible) { body.root.position.set(gx, sea.sea, gz); continue }
-        const pose = hopperPose(h, sea.sea, frame.t, body.pose)
+        const pose = hopperAt(h, sea.sea, frame.t, body.pose)
         body.x = nearX(frame, pose.x); body.z = nearZ(frame, pose.z)
         body.root.userData.level = levelAt(frame, d2, HOPPER_NEAR, HOPPER_MID)
         body.fin.visible = body.root.userData.level !== 2
