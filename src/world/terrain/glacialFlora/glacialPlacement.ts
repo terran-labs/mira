@@ -11,6 +11,9 @@ import { distanceToPolylineCapped } from '../raster'
 import { PAD_VEGETATION_CLEAR, ROAD_FLAT_HALF } from '../roadConstants'
 import { GroveSpacing, grovePoints, groveQuotas, groundHabitat, planGroves, planLoners, type GrovePoint, type Habitat } from '../groves'
 import type { HeightSampler } from '../sampler'
+import type { GrottoSite } from '../Grottos'
+import { reserveMushrooms } from '../plantOrder'
+import { kindProfile, landKinds, plantStack, PlantSpace, seatSteps, stemSpacing, type Slide } from '../plantSpace'
 import type { GlacialSpeciesKind } from './glacialSpecies'
 import { spaceBaseDiscs } from '../../architecture/baseFootprint'
 
@@ -23,6 +26,13 @@ export interface PlacedGlacialPlant {
   height: number
   tint: number
   kind: GlacialSpeciesKind
+}
+
+interface PlanOptions { grottos?: readonly GrottoSite[]; unfiltered?: boolean }
+
+export function glacialPlantStack(p: PlacedGlacialPlant) {
+  const id = 'glacial:' + p.kind
+  return plantStack(kindProfile(id), id, p)
 }
 
 export const GLACIAL_MAX_PLANTS = 2600
@@ -106,12 +116,12 @@ export function isGlacialWorld(data: Pick<TerrainData, 'settings'>): boolean {
  * Plan all Glacial flora placements deterministically from the world terrain and seed.
  * Returns an empty list immediately on any non-Glacial world.
  */
-export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
-  return drain(glacialFloraPlanSteps(sampler))
+export function planGlacialFlora(sampler: HeightSampler, options: PlanOptions = {}): PlacedGlacialPlant[] {
+  return drain(glacialFloraPlanSteps(sampler, options))
 }
 
 /** `planGlacialFlora`, a few rows at a time (#866). */
-export function* glacialFloraPlanSteps(sampler: HeightSampler): Generator<SliceStep, PlacedGlacialPlant[]> {
+export function* glacialFloraPlanSteps(sampler: HeightSampler, options: PlanOptions = {}): Generator<SliceStep, PlacedGlacialPlant[]> {
   const data = sampler.data
   if (!isGlacialWorld(data)) return []
   // Read once: a room's setting may arrive between two pieces, and half a plan of each is neither.
@@ -478,6 +488,36 @@ export function* glacialFloraPlanSteps(sampler: HeightSampler): Generator<SliceS
   }
   const plants = out.concat(yard.slice(0, GLACIAL_MAX_PLANTS - out.length))
   // Where a root shows its underside no ice tree stands (#1056). Taken out of the finished layout, so nothing else moves.
-  return !groves ? plants
+  const planted = !groves ? plants
     : plants.filter((p) => p.kind !== 'bristlecone' || rootSlope(sampler, p.x, p.z, ROOT_SPREAD * p.girth) < TREE_STEEP)
+  if (options.unfiltered) return planted
+
+  // Keep the original rolls and the slope test above. The ground, groves and animal
+  // planners all use this final list, whether the plan was drained or made in pieces.
+  const space = new PlantSpace(size)
+  reserveMushrooms(space, options.grottos ?? [], data.seed)
+  const radius = (p: PlacedGlacialPlant) => p.kind === 'bristlecone' ? 2.4 * p.girth
+    : p.kind === 'chimes' ? 1.1 * p.height : 1.7 * p.girth
+  let widest = 0
+  for (const p of planted) widest = Math.max(widest, radius(p))
+  const stems = stemSpacing<PlacedGlacialPlant>([], size, radius, widest)
+  for (let i = 0; i < planted.length; i++) {
+    if (i % 64 === 0) yield
+    stems.accepted(planted[i])
+  }
+  const slide: Slide<PlacedGlacialPlant> = {
+    accepted: stems.accepted,
+    moved(p, x, z) {
+      const tree = p.kind === 'bristlecone', bell = p.kind === 'chimes'
+      if ((groves || !bell) && x * x + z * z > reachSq) return null
+      if (within(built, x, z) || within(yards, x, z) !== within(yards, p.x, p.z)) return null
+      if (stems.overlaps(p, x, z)) return null
+      const y = sampler.heightAt(x, z)
+      if (y < seaDatum + GLACIAL_SEA_CLEAR_HEIGHT + (tree ? .6 : 0) || y > (tree ? bristleCeiling : flowerCeiling)) return null
+      if (sampler.normalAt(x, z, n).y < (tree ? .72 : bell ? .82 : .78) || isExcluded(x, z, y)) return null
+      if (groves && tree && rootSlope(sampler, x, z, ROOT_SPREAD * p.girth) >= TREE_STEEP) return null
+      return { ...p, x, z, y: y - (tree ? .35 : bell ? .13 : .1) * p.height }
+    },
+  }
+  return yield* seatSteps(planted, landKinds.glacial, p => p.kind, glacialPlantStack, space, slide)
 }

@@ -362,7 +362,8 @@ export class ProceduralTerrain implements Terrain {
 
   /** Fire's plants as every client plans them: a wider plant-free margin somebody sets for themselves moves no animal. */
   private *firePlants(): Generator<SliceStep, WorldPlant[]> {
-    const sites = yield* fireSiteSteps(this.sampler, (x, z) => this.liquidLevelAt(x, z), this.volcanics.banks.current, FIRE_BANK_MARGIN)
+    const sites = yield* fireSiteSteps(this.sampler, (x, z) => this.liquidLevelAt(x, z), this.volcanics.banks.current,
+      FIRE_BANK_MARGIN, { grottos: this.grottos.layout() })
     return sites.map(fireFootprint)
   }
 
@@ -616,7 +617,7 @@ export class ProceduralTerrain implements Terrain {
       if (this.disposed || this.data.settings.look !== 0 || !isFloraActive()) return
       if (this.fireFlora !== undefined || !this.fireFloraMod) return
       this.fireFlora = this.fireFloraMod.createFireFlora(game.scene, game.renderer, this.sampler,
-        (x, z) => this.liquidLevelAt(x, z), this.volcanics.banks.current, this.sunDirScratch, game.world)
+        (x, z) => this.liquidLevelAt(x, z), this.volcanics.banks.current, this.sunDirScratch, game.world, this.grottos.layout())
     }
     const startFireFloraLoad = (): void => {
       if (this.data.settings.look !== 0 || !isFloraActive()) return
@@ -855,7 +856,8 @@ export class ProceduralTerrain implements Terrain {
     yield* this.lakeFloor.rebuildSteps()
     game.add(this.lakeFloor, 'Lake floor scenery')
     yield
-    this.glacialFlora = game.add(new GlacialFlora(game.scene, this.sampler, game.camera, game.world), 'Glacial flora')
+    this.glacialFlora = game.add(new GlacialFlora(game.scene, this.sampler, game.camera, game.world,
+      () => this.grottos.layout()), 'Glacial flora')
     this.glacialFlora.setRenderer(() => game.renderer)
     // After the trees and the rocks: the animals plan their routes round both.
     yield* this.faunaSteps()

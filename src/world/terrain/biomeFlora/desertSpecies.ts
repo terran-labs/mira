@@ -1,3 +1,4 @@
+import type { HardParts } from '../hardParts'
 import * as T from 'three/webgpu'
 import { rng } from '../noise'
 import { tile } from './biomeFloraAtlas'
@@ -26,7 +27,7 @@ const broken = (s: number, t: number, seed: number) =>
   Math.max(0, Math.sin(t * 8 + seed * 2.4 + 2 * Math.abs(s)) * Math.cos(s * 2.2 + seed * 1.7)) ** .7 * Math.sin(Math.PI * Math.min(1, t * 1.1)) ** .5
 
 /** A species is a single indexed mesh. Each tier samples the same curved growth axes. */
-export function grow(name: Species, lod: Tier, seed: number) {
+export function grow(name: Species, lod: Tier, seed: number, measure?: HardParts) {
   const random = rng(seed)
   const detail = (hero: number, mid: number, far: number) => [hero, mid, far][lod]
   const pos: number[] = [], rgb: number[] = [], sap: number[] = [], uv: number[] = [], faces: number[] = []
@@ -131,12 +132,15 @@ export function grow(name: Species, lod: Tier, seed: number) {
     // What grows out of a limb starts inside it, in its colour there. As thick as the limb and darker, the
     // open end of a bough showed round the trunk as a sawtooth line.
     const bark = (t: number) => C(0x552637).lerp(C(0xffb766), t)
+    measure?.record('trunk', trunk, girth, .127)
     limb(trunk, t => girth(t) * detail(1, 1, 1.12), detail(24, 12, 6), detail(14, 9, 3),
       bark(0), bark(1), 8, 0x582006, BARK)
     for (let i = 0; i < 7; i++) {
       const a = i * golden
-      wood.branch(trunk, t => radial(trunk(.47 * (1 - t)), a + .41 * t, .16 + 2.16 * t ** 2, -.11 * t),
-        t => .32 + .15 * sin(t * PI), bark(.47), bark(0), 'root')
+      const prop = (t: number) => radial(trunk(.47 * (1 - t)), a + .41 * t, .16 + 2.16 * t ** 2, -.11 * t)
+      const width = (t: number) => .32 + .15 * sin(t * PI)
+      measure?.record('root', prop, width, .127)
+      wood.branch(trunk, prop, width, bark(.47), bark(0), 'root')
     }
     for (let i = 0; i < 6; i++) {
       const a = i * golden, length = 3.6 + random() * 1.6, joint = .54 + .077 * i, branch = trunk(joint)
@@ -172,6 +176,7 @@ export function grow(name: Species, lod: Tier, seed: number) {
       const spine = (t: number) => radial(root, a + .35 * t, i ? (.19 + .23 * i) * (1 - cos(PI * t)) : .13 * t,
         height * t, .21 * sin(t * tau))
       const r = (t: number) => (i ? .31 : .57) * (.66 + .53 * sin(PI * t) ** .65 + .27 * cos(3 * PI * t))
+      measure?.record(i ? 'stem' : 'trunk', spine, r, .127)
       limb(spine, r, detail(24, 10, 4), detail(16, 9, 4), 0x123348, 0x56cfa0, 8, 0x26846a, (_, t) => BODY - .5 * foot(height * t))
       if (lod === 0) for (let k = 1; k <= 9; k++) for (let j = 0; j < 5; j++) {
         const t = k / 11, b = tau * j / 5 + t * 1.72

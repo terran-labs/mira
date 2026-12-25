@@ -8,6 +8,9 @@ import { SceneryOccupancy, structuralOccupancy } from '../sceneryOccupancy'
 import type { HeightSampler } from '../sampler'
 import { materializationPointOf } from '../spawn'
 import { fireFootprint } from './plantFootprints'
+import type { GrottoSite } from '../Grottos'
+import { kindProfile, landKinds, plantStack, PlantSpace, seatSteps, stemSpacing, type Slide } from '../plantSpace'
+import { reserveMushrooms } from '../plantOrder'
 import type { Species } from './plants'
 import { spaceBaseDiscs } from '../../architecture/baseFootprint'
 
@@ -23,15 +26,27 @@ export interface FireSite {
 /** The least metres between a plant and the lava. Every bank look keeps less, so only the slider for it can ask for more. */
 export const FIRE_BANK_MARGIN = 4
 
+const tallPlant = (kind: Species) => kind === 'araucaria' || kind === 'fern'
+const radiusOf = (kind: Species, scale: number) => scale * (tallPlant(kind) ? 3 : kind === 'cycad' ? 1.65 : 1)
+
+export function firePlantStack(p: FireSite) {
+  const id = 'fire:' + p.kind
+  return plantStack(kindProfile(id), id, {
+    x: p.x, y: p.y - .08 * p.scale, z: p.z, yaw: p.yaw, girth: p.scale, height: p.scale,
+  })
+}
+
+interface FireOptions { grottos?: readonly GrottoSite[]; unfiltered?: boolean }
+
 /** Reservations are local to this layout. These plants never enter the physics forest. */
 export function fireSites(sampler: HeightSampler, liquid: (x: number, z: number) => number, banks: BankSources,
-  margin = Math.max(FIRE_BANK_MARGIN, bankMarginNow())) {
-  return drain(fireSiteSteps(sampler, liquid, banks, margin))
+  margin = Math.max(FIRE_BANK_MARGIN, bankMarginNow()), options: FireOptions = {}) {
+  return drain(fireSiteSteps(sampler, liquid, banks, margin, options))
 }
 
 /** `fireSites`, a grove at a time (#866). */
 export function* fireSiteSteps(sampler: HeightSampler, liquid: (x: number, z: number) => number, banks: BankSources,
-  margin: number): Generator<SliceStep, FireSite[]> {
+  margin: number, options: FireOptions = {}): Generator<SliceStep, FireSite[]> {
   const { data } = sampler,
     sites: FireSite[] = []
   if (data.settings.look !== 0) return sites
@@ -64,26 +79,31 @@ export function* fireSiteSteps(sampler: HeightSampler, liquid: (x: number, z: nu
   }
   const normal = { x: 0, y: 1, z: 0 },
     hit = { distance: 0, dirX: 0, dirZ: 0, surface: 0 }
-  function plant(rawX: number, rawZ: number, kind: Species) {
-    const x = wrapCoord(rawX, size),
-      z = wrapCoord(rawZ, size)
-    const tall = kind === 'araucaria' || kind === 'fern'
-    const scale = (tall ? 0.85 : 0.68) + random() * 0.52
-    const radius = scale * (tall ? 3 : kind === 'cycad' ? 1.65 : 1)
-    if (planted.overlaps(x, z, radius)) return
+  function rooted(x: number, z: number, tall: boolean, radius: number) {
     const y = sampler.heightAt(x, z)
     if (!Number.isFinite(y) || y - liquid(x, z) < 1.3 || sampler.normalAt(x, z, normal).y < (tall ? 0.85 : 0.93))
-      return
+      return null
     if (occupied.overlaps(x, z, radius, Math.max(3, data.cell * 0.75)) || nearCavern(data, x, z, 8 + radius))
-      return
+      return null
     const reach = margin + radius
-    if (bankAt(banks, x, z, reach, hit) || bankAt(planned, x, z, reach, hit)) return
+    if (bankAt(banks, x, z, reach, hit) || bankAt(planned, x, z, reach, hit)) return null
     // Check the entire root neighbourhood against the actual sea and inland surface.
     for (let i = 0; i < 8; i++) {
       const ax = x + reach * Math.cos((i * Math.PI) / 4),
         az = z + reach * Math.sin((i * Math.PI) / 4)
-      if (sampler.heightAt(ax, az) - liquid(ax, az) < 0.45) return
+      if (sampler.heightAt(ax, az) - liquid(ax, az) < 0.45) return null
     }
+    return y
+  }
+  function plant(rawX: number, rawZ: number, kind: Species) {
+    const x = wrapCoord(rawX, size),
+      z = wrapCoord(rawZ, size)
+    const tall = tallPlant(kind)
+    const scale = (tall ? 0.85 : 0.68) + random() * 0.52
+    const radius = radiusOf(kind, scale)
+    if (planted.overlaps(x, z, radius)) return
+    const y = rooted(x, z, tall, radius)
+    if (y === null) return
     sites.push({ x, y, z, kind, scale, yaw: random() * Math.PI * 2 })
     planted.register({ x, z, radius, category: kind, clearance: 0 })
   }
@@ -142,10 +162,26 @@ export function* fireSiteSteps(sampler: HeightSampler, liquid: (x: number, z: nu
   // Last, and never inside plant(): a plant refused there would move every one after it (#1095).
   const clear = clearOfPlates(data, sites, p => fireFootprint(p).reach)
   const paths = singerClearings(data)
-  if (!paths.length) return clear
-  // The plates and both walking paths are well inside the world seam.
-  return clear.filter(p => {
+  function besidePaths(p: FireSite) {
     const { reach } = fireFootprint(p)
     return paths.every(c => (p.x-c.x)**2 + (p.z-c.z)**2 >= (c.radius+reach)**2)
-  })
+  }
+  const wild = paths.length ? clear.filter(besidePaths) : clear
+  if (options.unfiltered) return wild
+
+  const space = new PlantSpace(size)
+  reserveMushrooms(space, options.grottos ?? [], data.seed)
+  const stems = stemSpacing(wild, size, p => radiusOf(p.kind, p.scale), radiusOf('fern', .85 + .52))
+  const slide: Slide<FireSite> = {
+    accepted: stems.accepted,
+    moved(site, x, z) {
+      if (stems.overlaps(site, x, z)) return null
+      const y = rooted(x, z, tallPlant(site.kind), radiusOf(site.kind, site.scale))
+      if (y === null) return null
+      const next = { ...site, x, y, z }
+      if (!besidePaths(next) || !clearOfPlates(data, [next], p => fireFootprint(p).reach).length) return null
+      return next
+    },
+  }
+  return yield* seatSteps(wild, landKinds.fire, p => p.kind, firePlantStack, space, slide)
 }

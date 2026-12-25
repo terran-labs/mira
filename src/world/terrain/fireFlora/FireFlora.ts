@@ -109,8 +109,9 @@ export function createFireFlora(
   banks: BankSources,
   sun: T.Vector3,
   world?: RAPIER.World,
+  grottos?: readonly import('../Grottos').GrottoSite[],
 ) {
-  const sites = fireSites(sampler, liquid, banks)
+  const sites = fireSites(sampler, liquid, banks, undefined, { grottos })
   if (!sites.length) return null
   const size = sampler.data.size
   const mobile = resolvedQualityProfile() === 'mobile'

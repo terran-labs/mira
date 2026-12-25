@@ -9,6 +9,7 @@ import { PAD_VEGETATION_CLEAR, ROAD_FLAT_HALF } from '../roadConstants'
 import type { HeightSampler } from '../sampler'
 import { structuralOccupancy } from '../sceneryOccupancy'
 import { designedArrival } from '../spawn'
+import { PlantSpace, kindProfile, landKinds, plantStack, seatInOrder, type Slide } from '../plantSpace'
 import type { Species } from './desertSpecies'
 import { spaceBaseDiscs } from '../../architecture/baseFootprint'
 
@@ -38,6 +39,20 @@ export interface DesertGroveCenter {
 export interface DesertFloraLayout {
   readonly sites: readonly DesertFloraSite[]
   readonly groves: readonly DesertGroveCenter[]
+}
+
+export function desertPlantStack(site: DesertFloraSite) {
+  const id = 'desert:' + site.species
+  return plantStack(kindProfile(id), id, site)
+}
+
+function sinkOf(species: Species): number {
+  return species === 'Sunvault' ? .34 : species === 'Ember Harp' ? .18 : .075
+}
+
+function fromCorridor(lx: number, lz: number, cosine: number, sine: number) {
+  const along = lx * cosine + lz * sine
+  return Math.abs(-lx * sine + lz * cosine - Math.sin(along * 0.065) * 4.5)
 }
 
 const EMPTY_LAYOUT: DesertFloraLayout = { sites: [], groves: [] }
@@ -75,6 +90,7 @@ export function buildDesertFloraLayout(
   sampler: HeightSampler,
   liquidTop?: (x: number, z: number) => number,
   wet?: (x: number, z: number) => boolean,
+  options: { unfiltered?: boolean; space?: PlantSpace } = {},
 ): DesertFloraLayout {
   if (data.settings.look !== LOOK_DESERT) return EMPTY_LAYOUT
 
@@ -284,9 +300,7 @@ export function buildDesertFloraLayout(
       const lz = Math.sin(a) * dist
 
       // Project onto the grove's curved drive-through corridor: keep a wide >= 15 m drivable swath!
-      const along = lx * cosC + lz * sinC
-      const curveShift = Math.sin(along * 0.065) * 4.5
-      const across = Math.abs(-lx * sinC + lz * cosC - curveShift)
+      const across = fromCorridor(lx, lz, cosC, sinC)
       if (across < CORRIDOR_HALF_WIDTH) continue
 
       const x = wrapCoord(g.x + lx, size)
@@ -319,7 +333,7 @@ export function buildDesertFloraLayout(
       const yaw = unit(h, 20) * Math.PI * 2
       const girth = scale * (0.9 + 0.2 * unit(hash2(gIdx, attempt + 503, seed)))
       const tint = unit(hash2(gIdx, attempt + 701, seed))
-      const sink = species === 'Sunvault' ? .34 : species === 'Ember Harp' ? .18 : .075
+      const sink = sinkOf(species)
 
       sites.push({
         x,
@@ -336,5 +350,28 @@ export function buildDesertFloraLayout(
     }
   }
 
-  return { sites, groves }
+  if (options.unfiltered) return { sites, groves }
+  const reserve = sites.slice()
+  const slide: Slide<DesertFloraSite> = {
+    accepted: site => { reserve.push(site) },
+    moved(site, x, z) {
+      const g = groves[site.groveId]
+      const lx = wrapDelta(g.x, x, size), lz = wrapDelta(g.z, z, size)
+      if (lx * lx + lz * lz > g.radius * g.radius) return null
+      const r = spacing[site.species] * site.height
+      const across = fromCorridor(lx, lz, Math.cos(g.corridorAngle), Math.sin(g.corridorAngle))
+      if (across < CORRIDOR_HALF_WIDTH + r * .5) return null
+      for (const other of reserve) {
+        if (other === site || other.groveId !== site.groveId) continue
+        const dx = wrapDelta(x, other.x, size), dz = wrapDelta(z, other.z, size)
+        const sep = Math.max(r, spacing[other.species] * other.height)
+        if (dx * dx + dz * dz < sep * sep) return null
+      }
+      const ground = isDryClearSite(x, z)
+      if (!ground.ok) return null
+      return { ...site, x, z, y: ground.y - sinkOf(site.species) * site.height }
+    },
+  }
+  const space = options.space ?? new PlantSpace(size)
+  return { sites: seatInOrder(sites, landKinds.desert, s => s.species, desertPlantStack, space, slide), groves }
 }

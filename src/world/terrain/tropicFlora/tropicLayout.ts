@@ -12,6 +12,7 @@ import { arrivalGroundOf } from '../spawn'
 import { buildSpaceCrabColonies } from '../SpaceCrabs'
 import { sampleGrid } from '../surface'
 import { spaceBaseDiscs } from '../../architecture/baseFootprint'
+import { PlantSpace, kindProfile, landKinds, plantStack, seatInOrder, stemSpacing, type PlantStack, type Slide } from '../plantSpace'
 
 export type TropicCanopyKind = 'sunscroll' | 'cathedral-fig'
 export type TropicLagoonKind = 'tidewheel' | 'moonfire'
@@ -45,6 +46,38 @@ export interface TropicFloraLayout {
   coveCount: number
   /** Fraction of eligible island dry-land cells left open as drivable clearings/corridors. */
   openCorridorShare: number
+  /** Canopy trees the layout planted before any was removed for cutting through another kind (issue 1016). */
+  canopyPlanned?: number
+}
+
+export function tropicCanopyProfile(kind: TropicCanopyKind) {
+  return kindProfile(kind === 'cathedral-fig' ? 'tropic:Cathedral Fig' : 'tropic:Sunscroll Tree Fern')
+}
+
+/** A canopy tree's room (plantSpace.ts): its trunk, roots and crown by height, as it is drawn. */
+export function tropicCanopyStack(site: TropicCanopySite): PlantStack {
+  const fig = site.kind === 'cathedral-fig'
+  return plantStack(
+    tropicCanopyProfile(site.kind),
+    fig ? 'tropic:fig' : 'tropic:sunscroll',
+    { x: site.x, y: site.y, z: site.z, yaw: site.yaw, girth: site.scale, height: site.scale },
+  )
+}
+
+/**
+ * The canopy trees left standing once no two kinds cut through each other (issue 1016), in their
+ * planted order. Figs are seated first and Sunscrolls after them, each against everything already
+ * in `space`. A tree that clashes slides clear if `slide` lets it and is dropped if
+ * it cannot; no other tree moves. `space` is left holding the survivors, for the kinds that yield
+ * to the canopy.
+ */
+export function standingTropicCanopy(
+  canopy: readonly TropicCanopySite[],
+  worldSize: number,
+  space = new PlantSpace(worldSize),
+  slide?: Slide<TropicCanopySite>,
+): TropicCanopySite[] {
+  return seatInOrder(canopy, landKinds.tropic, site => site.kind, tropicCanopyStack, space, slide)
 }
 
 /** Extract a uniform [0, 1) float from the low 16 bits of a hash (safe after right-shifting). */
@@ -68,8 +101,14 @@ export function buildTropicFloraLayout(
   sea = 0,
   seaKind = 1,
   seaFrozen = false,
+  /**
+   * `unfiltered` returns every tree the layout planted, clashes included (the census's "before").
+   * `canopyOnly` skips the lagoon gardens, for a caller that wants the trees alone.
+   * `space` is the plants already standing; the surviving canopy is seated into it.
+   */
+  options: { unfiltered?: boolean; canopyOnly?: boolean; space?: PlantSpace } = {},
 ): TropicFloraLayout {
-  const empty: TropicFloraLayout = { canopy: [], lagoon: [], coveCount: 0, openCorridorShare: 1 }
+  const empty: TropicFloraLayout = { canopy: [], lagoon: [], coveCount: 0, openCorridorShare: 1, canopyPlanned: 0 }
   if (
     Math.round(data.settings.look) !== ARCHIPELAGO_LOOK ||
     data.settings.dry > 0 ||
@@ -152,6 +191,19 @@ export function buildTropicFloraLayout(
   let eligibleLandCells = 0
   let plantedLandCells = 0
 
+  /** Ground a canopy tree may root in: the layout's own tests, in its order, for a planted tree and for one that slides (issue 1016). */
+  const canopyGround = (x: number, z: number, y: number): boolean => {
+    if (sampler.normalAt(x, z, normal).y < 0.8) return false
+    if (nearSpawn(x, z)) return false
+    if (sampleGrid(data, data.roadDist, x, z) < TROPIC_ROAD_CLEAR) return false
+    if (occ.overlaps(x, z, 2.4, 4.0)) return false
+    if (nearCavern(data, x, z, 18) || nearEnclosurePlan(data, x, z, 10, y)) return false
+    if (nearInlandWater(x, z)) return false
+    return true
+  }
+  /** The trunk spacing a tree was planted with: wider in the coastal belt. A site's `y` is sunk 0.12 m. */
+  const spacingOf = (site: TropicCanopySite): number => (site.y + 0.12 < sea + 8.5 ? 4.5 : 4.2)
+
   // Prioritize home island first so the player's arrival vista always gets rich groves, then outer isles
   const home = arrivalGroundOf(sampler)
   const candidates: { cx: number; cz: number; d2: number; h: number }[] = []
@@ -181,12 +233,7 @@ export function buildTropicFloraLayout(
     const z = -half + (c.cz + 0.16 + 0.68 * frac16(h >>> 16)) * cell
     const y = sampler.heightAt(x, z)
 
-    if (sampler.normalAt(x, z, normal).y < 0.8) continue
-    if (nearSpawn(x, z)) continue
-    if (sampleGrid(data, data.roadDist, x, z) < TROPIC_ROAD_CLEAR) continue
-    if (occ.overlaps(x, z, 2.4, 4.0)) continue
-    if (nearCavern(data, x, z, 18) || nearEnclosurePlan(data, x, z, 10, y)) continue
-    if (nearInlandWater(x, z)) continue
+    if (!canopyGround(x, z, y)) continue
 
     eligibleLandCells++
 
@@ -217,6 +264,28 @@ export function buildTropicFloraLayout(
     treeOcc.register({ x, z, radius: spacingR, clearance: 0, category: 'tropicTree' })
     plantedLandCells++
   }
+
+  // Resolve conflicts after planting so the original rolls and the lagoon stay unchanged.
+  const canopyPlanned = canopy.length
+  // A tree that cuts another kind may slide clear, onto ground the layout would have planted and
+  // no closer to any other canopy tree than the layout's own spacing.
+  let standing = canopy
+  if (!options.unfiltered) {
+    const stems = stemSpacing(canopy, worldSize, spacingOf, 4.5)
+    const slide: Slide<TropicCanopySite> = {
+      accepted: stems.accepted,
+      moved(site, x, z) {
+        const y = sampler.heightAt(x, z)
+        const mine = Math.max(spacingOf(site), y < sea + 8.5 ? 4.5 : 4.2)
+        if (stems.overlaps(site, x, z, mine)) return null
+        if (y < sea + 0.95 || y > sea + 44 || !canopyGround(x, z, y)) return null
+        return { ...site, x, y: y - 0.12, z }
+      },
+    }
+    standing = standingTropicCanopy(canopy, worldSize, options.space, slide)
+  }
+  const openShare = eligibleLandCells > 0 ? 1 - plantedLandCells / eligibleLandCells : 1
+  if (options.canopyOnly) return { canopy: standing, lagoon: [], coveCount: 0, openCorridorShare: openShare, canopyPlanned }
 
   // ---------------------------------------------------------------------------
   // 2. FLOATING LAGOON FLORA: Tidewheel and Moonfire
@@ -345,8 +414,7 @@ export function buildTropicFloraLayout(
     }
   }
 
-  const openCorridorShare = eligibleLandCells > 0 ? 1 - plantedLandCells / eligibleLandCells : 1
-  return { canopy, lagoon, coveCount, openCorridorShare }
+  return { canopy: standing, lagoon, coveCount, openCorridorShare: openShare, canopyPlanned }
 }
 
 /** Use the same clearance while the tide is moving as when planting the settled shoreline. */
