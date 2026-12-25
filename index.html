@@ -418,14 +418,15 @@
           location.reload();
           return true;
         };
-        // 0: the server has them all. 1: it says one is not there. 2: no answer, or none in time.
+        // 1: the server says one is not there. That wins, for it proves the server can be reached.
+        // 2: no answer about one, or none in time. 0: it has them all.
         var ask = function(files) {
           return Promise.all(files.map(function(file) {
             return new Promise(function(done) {
               setTimeout(function() { done(2); }, ANSWER_MS);
               fetch(file, { method: "HEAD", cache: "no-store" }).then(function(answer) { done(answer.ok ? 0 : 1); }, function() { done(2); });
             });
-          })).then(function(answers) { return Math.max.apply(null, answers); });
+          })).then(function(answers) { return answers.indexOf(1) >= 0 ? 1 : Math.max.apply(null, answers); });
         };
         var say = function(text, gaveUp) {
           if (document.readyState === "loading") { document.addEventListener("DOMContentLoaded", function() { say(text, gaveUp); }); return; }

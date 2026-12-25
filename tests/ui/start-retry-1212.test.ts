@@ -86,6 +86,11 @@ describe('a start file that does not arrive', () => {
     await page.startFileFails()
     expect(page.reloads).toBe(0); expect(page.button()?.textContent).toBe('Reload')
   })
+  it('counts a file the server says is gone, even when it never answers about another', async () => {
+    const page = open({ store: new Map(), answer: url => url.includes('three-A') ? 404 : 'silence' })
+    await page.startFileFails()
+    expect(page.reloads).toBe(1)
+  })
   it('still helps where an ad blocker refuses the analytics script', async () => {
     const page = open({ store: new Map(), answer: gone('three-A'), blocker: true })
     await page.startFileFails()
