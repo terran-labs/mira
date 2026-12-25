@@ -11,7 +11,7 @@ import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSu
 import { shadeGeometry } from '../groundShade'
 import type { WorldFaunaContext } from '../worldFauna'
 import { createBody } from './body'
-import { planGarden } from './route'
+import { COMPANION, planGarden } from './route'
 
 /** The two gardeners share the same geometry and a path. The botanical
  * layout and the mushrooms' physics belong to Grottos. */
@@ -22,12 +22,12 @@ export function createGardener(ctx: WorldFaunaContext) {
   const mobile = resolvedQualityProfile() === 'mobile'
   const levels = [mobile ? 'phone' : 'near', 'middle', 'far'] as const
   const first = createBody(data.seed, levels)
-  const second = createBody(data.seed ^ 0x71ad, levels, false, first.shapes)
+  const second = createBody(data.seed ^ COMPANION, levels, false, first.shapes)
   second.root.name = 'Waft companion'
   const ground = (x: number, z: number) => sampler.heightAt(x, z)
   const water = ctx.grove?.waterAt ?? ctx.liquidHeightAt
   let sites = garden.layout()
-  const plan = () => planGarden(data.seed, data.settings.look, sites, ground, water)
+  const plan = () => planGarden(data.seed, data.settings.look, sites, ground, water, ctx.bare ?? ctx.clear)
   let route = plan()
   garden.tend(route?.plants ?? [])
 
@@ -48,7 +48,7 @@ export function createGardener(ctx: WorldFaunaContext) {
     registerAcrossWater(pool, 'above')
     markStaticCurveTree(body.root)
     scene.add(body.root, pool)
-    return { body, pool, strength, point: new Vector3(), light: 0 }
+    return { body, pool, strength, point: new Vector3(), patch: new Vector3(), light: 0 }
   })
   let last = NaN
   const warm = () => residents.flatMap(({ body, pool }) => [body.inner, body.mantle, pool])
@@ -71,7 +71,7 @@ export function createGardener(ctx: WorldFaunaContext) {
     const poses = advance && route ? route.pairAt(t, worldVehicles(), data.size) : undefined
     if (advance) last = seconds
     for (const [i, resident] of residents.entries()) {
-      const { body, point, pool, strength } = resident
+      const { body, point, pool, strength, patch } = resident
       const { root, task, inner, mantle } = body
       inner.visible = mantle.visible = pool.visible = !!near
       if (!near) {
@@ -81,6 +81,7 @@ export function createGardener(ctx: WorldFaunaContext) {
       if (poses) {
         const now = poses[i]
         point.copy(now.position)
+        patch.copy(now.patch)
         task.cap.copy(now.cap)
         task.dome = now.dome
         task.yaw = now.yaw
@@ -93,12 +94,14 @@ export function createGardener(ctx: WorldFaunaContext) {
         task.approach = now.approach
         task.turnLag = now.turnLag
         task.greeting = now.greeting
+        task.waiting = now.waiting
         root.rotation.y = now.yaw
         const distance = Math.hypot(nearestImage(point.x, eye.x, data.size) - eye.x, point.y - eye.y,
           nearestImage(point.z, eye.z, data.size) - eye.z)
         const level = distance < (faunaDetail.value ? 22 : 10) * range ? 0 : distance < 55 * range ? 1 : 2
         root.userData.level = level
-        resident.light = body.pose(t, level)
+        const pulse = body.pose(t, level)
+        resident.light = Math.min(.86, now.warmth + .36 * pulse * now.tending)
         const y = ground(point.x, point.z)
         pool.position.y = y + .035
         pool.rotation.z = Math.atan((ground(point.x + 1, point.z) - ground(point.x - 1, point.z)) * .5)
@@ -108,7 +111,8 @@ export function createGardener(ctx: WorldFaunaContext) {
       root.position.set(nearestImage(point.x, eye.x, data.size), point.y, nearestImage(point.z, eye.z, data.size))
       pool.position.x = root.position.x
       pool.position.z = root.position.z
-      garden!.lantern(root.position.x, point.y, root.position.z, resident.light, i)
+      garden!.lantern(nearestImage(patch.x, eye.x, data.size), patch.y, nearestImage(patch.z, eye.z, data.size),
+        resident.light, i)
     }
   }
   function dispose() {

@@ -10,6 +10,10 @@ export const SLEEVE_SCALE = .8
 /** Radius at the two sides of the rolled hem where gardeners greet. */
 export const HEM_RADIUS = .841
 export const REST_HEIGHT = 1.45, WORK_HEIGHT = .73
+export const gardenerPhase = (seed: number) => ((Math.imul(seed, 73856093) >>> 0) / 4294967296) * 2 * PI
+export const breathRate = (phase: number) => .63 + .04 * cos(phase)
+export const STROKE_RATE = 1.64
+export const RELEASE = .12
 
 /** Rest centres in the gardener's frame. The sleeves emerge under the hem.
  * The hand has its own joint inside the cuff. */
@@ -37,6 +41,8 @@ export interface Task {
   approach?: number
   turnLag?: number
   greeting?: number
+  /** Fold the arms clear of a vehicle without changing the round or the glow. */
+  waiting?: number
 }
 
 function listenAt(age: number, delay: number, rise = 1.55) {
@@ -86,15 +92,16 @@ export function createRig(seed: number) {
   })
   root.updateMatrixWorld(true)
   const skeleton = new Skeleton(bones)
-  const phase = ((Math.imul(seed, 73856093) >>> 0) / 4294967296) * 2 * PI
+  const phase = gardenerPhase(seed)
   const reach = new V(), rest = new V()
   const gaze = followGaze(undefined, 0, .55, 0)
 
   // Replay the short turn from its start. A jump in the stand's clock has
   // exactly the same effect as watching that moment arrive in real time.
   function pose(t: number, task: Task) {
-    const { tending, cap, dripAge = -1, dripSide = 1, approach = 0, greeting = 0 } = task
-    const time = t * (.63 + .04 * cos(phase)) + phase
+    const { cap, dripAge = -1, dripSide = 1, approach = 0, greeting = 0 } = task
+    const tending = task.tending * (1 - (task.waiting ?? 0))
+    const time = t * breathRate(phase) + phase
     const breathe = sin(time)
     // The eyes find the drip while the last stroke finishes. The hood
     // catches up, followed by the bell, crown and loose petal edges.
@@ -132,8 +139,8 @@ export function createRig(seed: number) {
     for (const { chain, side, run, fingers, pad, tip } of arms) {
       // The last joint slides out of the sleeve only as the fingers unfold.
       run[7].position.y = (-.165 + .10 * (1 - tending)) * SLEEVE_SCALE
-      const stroke = time * 1.64
-      const lift = side > 0 ? MathUtils.smoothstep(-cos(stroke), .12, .86) : 0
+      const stroke = time * STROKE_RATE
+      const lift = side > 0 ? MathUtils.smoothstep(-cos(stroke), RELEASE, .86) : 0
       const open = MathUtils.smoothstep(tending, .24, .89)
       const spread = -.045 + (.245 - .16 * lift) * open
       // The tips arrive curled and unroll onto the pads. Curl in again
@@ -174,7 +181,7 @@ export function createRig(seed: number) {
       chain.reach(reach)
     }
     const swell = (.5 + .5 * breathe) * (.5 + .5 * sin(.47 * time + phase))
-    return .46 + .28 * swell * swell + .24 * tending
+    return .46 + .28 * swell * swell + .24 * task.tending
   }
   return { root, skeleton, hem, face, pod, crown, eyes, petals, arms, pose }
 }

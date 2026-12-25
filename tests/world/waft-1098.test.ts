@@ -15,6 +15,51 @@ const sites = [{ x: 0, z: 0, style: 0, species: 1, plants: [-3, 3].map((x, i) =>
   x, y: .2, z: 0, scale: .49, tone: .5, variant: i, yaw: .9,
 })) }]
 
+it('leaves an inaccessible grotto empty and admits a Buggy from the open side', () => {
+  const ground = () => .2, water = () => -.2
+  const blocked = (x: number, z: number, r: number) => Math.abs(z) + r < 6
+  expect(planGarden(42, LOOK_MIRE, sites, ground, water, blocked)).toBeUndefined()
+  expect(planGarden(42, LOOK_MIRE, sites, ground, (x, z) => Math.abs(z) > 7 ? .5 : -.2)).toBeUndefined()
+  const crag = (x: number, z: number, r: number) => Math.hypot(x, z) > 1 + r
+  expect(planGarden(42, LOOK_MIRE, sites, ground, water, crag)).toBeUndefined()
+  const oneSide = (_x: number, z: number, r: number) => z + r < 5
+  const plan = planGarden(42, LOOK_MIRE, sites, ground, water, oneSide)!
+  expect(plan.entry.z).toBeLessThan(plan.eye.z)
+  for (let t = 0; t < 1; t += .1) {
+    expect(oneSide(plan.eye.x, plan.eye.z + (plan.entry.z - plan.eye.z) * t, 1.5)).toBe(true)
+  }
+})
+
+it('keeps a fading trace on the same cap across a handover and a late join', () => {
+  const make = () => planGarden(42, LOOK_MIRE, sites, () => .2, () => -.2)!
+  const plan = make(), start = -plan.group.phase
+  const leaving = plan.at(start + 16, [], 1024).warmth
+  const arrival = start + plan.group.cycle / 2
+  const before = plan.at(arrival - .01, [], 1024).patch.clone()
+  const later = plan.pairAt(arrival + 1, [], 1024)[1]
+  expect(later.warmth).toBeGreaterThan(0)
+  expect(later.warmth).toBeLessThan(leaving)
+  expect(later.patch.distanceTo(before)).toBeLessThan(.001)
+  expect(later).toEqual(make().pairAt(arrival + 1, [], 1024)[1])
+})
+
+it('waits above a vehicle parked across the round and rejoins the room clock', () => {
+  const route = planGarden(42, LOOK_MIRE, sites, () => .2, () => -.2)!
+  const start = -route.group.phase, home = route.at(start + 8, [], 1024).position.clone()
+  const parked = { id: 1, x: home.x, y: .74, z: home.z, hull: 1.95 }
+  for (let t = start; t < start + route.group.cycle; t += .13) {
+    const pair = route.pairAt(t, [parked], 1024)
+    expect(pair[0].position.distanceTo(pair[1].position)).toBeGreaterThan(1.6)
+    for (const { position: p } of pair) {
+      if (Math.hypot(p.x - parked.x, p.z - parked.z) < parked.hull + 1) {
+        expect(p.y - 1.35).toBeGreaterThan(parked.y + parked.hull)
+      }
+    }
+  }
+  expect(route.at(start + 8, [parked], 1024).waiting).toBe(1)
+  expect(route.at(start + 8, [], 1024).position).toEqual(home)
+})
+
 it('follows the same two caps for a late joiner and gives room without missing a visit', () => {
   const plan = () => planGarden(42, LOOK_MIRE, sites, () => .2, () => -.2)!
   const route = plan(), guest = plan()
@@ -82,7 +127,7 @@ it('meets at the hems, then exchanges caps without the bells passing through one
       body.dispose()
       return edge.add(pose.position)
     })
-    expect(rims[0].distanceTo(rims[1])).toBeLessThan(.04)
+    expect(rims[0].distanceTo(rims[1])).toBeLessThan(.005)
   }
 })
 
@@ -96,10 +141,14 @@ it('holds the pose and light through a pause, then removes the gardener with the
   const resident = createGardener(ctx)
   const bodies = ['Waft', 'Waft companion'].map(name => scene.getObjectByName(name)!)
   const saved = bodies.map(body => body.position.clone())
+  const patches = lights.map(light => light.clone())
+  for (const patch of patches) {
+    expect(sites[0].plants.some(p => Math.hypot(p.x - patch.x, p.z - patch.z) < .8)).toBe(true)
+  }
   game.isPaused = true
   resident.update(220)
   expect(bodies.map(body => body.position)).toEqual(saved)
-  expect(lights).toEqual(saved)
+  expect(lights).toEqual(patches)
   resident.dispose()
   expect(scene.children).toHaveLength(0)
 })

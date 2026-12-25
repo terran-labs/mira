@@ -582,7 +582,7 @@ export class Grottos implements System {
       If(lanterns[0].w.greaterThan(0), () => {
         for (const source of lanterns) {
           const delta = positionWorld.sub(source.xyz)
-          glow.addAssign(smoothstep(.25, 3.75, delta.dot(delta)).oneMinus().mul(source.w))
+          glow.addAssign(smoothstep(.035, .9, delta.dot(delta)).oneMinus().mul(source.w))
         }
         glow.mulAssign(smoothstep(-.15, .85, normalWorld.y).mul(nightVisNode))
       })

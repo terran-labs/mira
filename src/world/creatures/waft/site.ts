@@ -1,0 +1,85 @@
+import { MathUtils, Vector3 } from 'three/webgpu'
+import type { GrottoSite } from '../../terrain/Grottos'
+import { GROTTO_BUILD, GROTTO_HEIGHT } from '../../terrain/grottoShapes'
+import { grottoSpeciesFor } from '../../terrain/grottoSpecies'
+import { hash2 } from '../../terrain/noise'
+
+type Height = (x: number, z: number) => number
+export type Clear = (x: number, z: number, radius: number) => boolean
+type Point = { x: number; z: number }
+const { hypot, abs } = Math
+
+function distance(p: Point, a: Point, b: Point) {
+  const dx = b.x - a.x, dz = b.z - a.z
+  const t = MathUtils.clamp(((p.x - a.x) * dx + (p.z - a.z) * dz) / (dx * dx + dz * dz), 0, 1)
+  return hypot(p.x - a.x - t * dx, p.z - a.z - t * dz)
+}
+
+/** The study needs a way in from outside the stand and a view across
+ * both caps. Allow the stock Buggy's half beam and half length, with
+ * room beyond its tyres. This is a place to stop, never a spawn point. */
+const halfBeam = 1.6, halfLength = 2.35
+
+export function chooseGarden(seed: number, look: number, sites: readonly GrottoSite[],
+  ground: Height, water: Height, clear: Clear = () => true) {
+  const dry = (x: number, z: number) => {
+    const h = ground(x, z), wet = water(x, z)
+    return Number.isFinite(wet) && h <= wet ? NaN : h
+  }
+  // Draw the order of the grottos once. A rejected site cannot change
+  // another one's plants, species or order of preference.
+  const order = sites.map(site => ({ site, rank: hash2(Math.round(site.x), Math.round(site.z), seed) }))
+  for (const { site } of order.sort((a, b) => a.rank - b.rank)) {
+    const kind = grottoSpeciesFor(site.species, look)
+    const stems = site.plants.map(p => ({
+      p, top: p.y + GROTTO_HEIGHT * p.scale * kind.tall,
+      radius: GROTTO_BUILD[site.style].cap * p.scale * kind.girth * 1.22,
+    }))
+    const pairs = []
+    for (const [i, a] of stems.entries()) for (const b of stems.slice(i + 1)) {
+      const length = hypot(b.p.x - a.p.x, b.p.z - a.p.z)
+      if (length < 3.5 || length > 9 || abs(a.top - b.top) > .85) continue
+      if (Math.max(a.top - a.p.y, b.top - b.p.y) > 3.6) continue
+      const neighbours = stems.filter(s => s !== a && s !== b)
+      if (neighbours.some(s => distance(s.p, a.p, b.p) < s.radius + 1.5)) continue
+      const score = (a.p.scale + b.p.scale) * 3 + abs(a.top - b.top) + abs(length - 5) * .45
+      pairs.push({ a, b, neighbours, length, score })
+    }
+    for (const { a, b, neighbours, length } of pairs.sort((a, b) => a.score - b.score)) {
+      const cx = (a.p.x + b.p.x) / 2, cz = (a.p.z + b.p.z) / 2
+      for (const sign of [1, -1]) {
+        const hx = sign * (a.p.z - b.p.z) / length, hz = sign * (b.p.x - a.p.x) / length
+        const at = (d: number) => ({ x: cx + hx * d, z: cz + hz * d })
+        const stop = at(6 + .3 * length), nose = at(6 + .3 * length - halfLength), entry = at(16)
+        if (hypot(stop.x - site.x, stop.z - site.z) > 12) continue
+        if (stems.some(s => distance(s.p, nose, entry) < s.radius + halfBeam)) continue
+        if (neighbours.some(s => distance(s.p, stop, a.p) < s.radius || distance(s.p, stop, b.p) < s.radius)) continue
+
+        // Check both wheel tracks, the driver's sight lines, then the
+        // whole strip swept by both bells, including their passing side.
+        let open = true, last = ground(nose.x, nose.z)
+        for (let d = 6 + .3 * length - halfLength; d <= 16 && open; d += 1) {
+          const { x, z } = at(d), y = dry(x, z)
+          const left = dry(x + hz * halfBeam, z - hx * halfBeam)
+          const right = dry(x - hz * halfBeam, z + hx * halfBeam)
+          open = abs(y - last) < .38 && abs(y - left) < .56 && abs(y - right) < .56 && clear(x, z, halfBeam + .1)
+          last = y
+        }
+        const eye = new Vector3(stop.x, ground(stop.x, stop.z) + 1.45, stop.z)
+        for (const { p, top } of [a, b]) {
+          for (let i = 1; open && i < 8; i++) {
+            const x = MathUtils.lerp(stop.x, p.x, i / 8), z = MathUtils.lerp(stop.z, p.z, i / 8)
+            open = ground(x, z) < MathUtils.lerp(eye.y, top, i / 8) - .16 && clear(x, z, .35)
+          }
+        }
+        for (let i = 0; open && i <= Math.ceil(length); i++) {
+          const u = i / Math.ceil(length)
+          const x = MathUtils.lerp(a.p.x, b.p.x, u), z = MathUtils.lerp(a.p.z, b.p.z, u)
+          const low = Math.min(a.top, b.top)
+          open = dry(x - hx, z - hz) < low - .8 && clear(x - hx, z - hz, 2.12)
+        }
+        if (open) return { site, plants: sign > 0 ? [a.p, b.p] : [b.p, a.p], eye, entry, neighbours }
+      }
+    }
+  }
+}
