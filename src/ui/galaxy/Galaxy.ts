@@ -12,7 +12,7 @@
 import { readGamepads } from '../../../shared/gamepad'
 import type { LobbyPopulationSnapshot } from '../../../shared/lobbyPopulation'
 import { CLOCK_REAL, sunNightShare } from '../../world/sky/dayParams'
-import { REAL_DAY, currentHour, dayNow, effectiveDayLength, hourAt, planetDayLength, seasonOrbitTime, sunPath, surfaceObserver } from '../../world/sky/dayCycle'
+import { REAL_DAY, currentHour, dayNow, effectiveDayLength, hourAt, planetDayLength, seasonOrbitTime, sunPath, surfaceObserver, wallHour } from '../../world/sky/dayCycle'
 import { solarCoordinates, wrapHour } from '../../world/sky/skyMath'
 import { sunSpatialScale, sunTilt, sunTimeOfDay } from '../../world/sky/skyParams'
 import { lunarLock } from '../../world/sky/dayParams'
@@ -4121,6 +4121,8 @@ export class Galaxy {
     const hours = 12 / Math.PI
     let local: number
     if ('local' in landing) local = landing.local
+    // A saved world on Real time takes the clock of whoever enters it (#1002).
+    else if (landing.planet === undefined && world.overrides?.['sun.clock'] === CLOCK_REAL && world.overrides['sun.dayLength'] !== 0) local = wallHour()
     else {
       // The arrival pad's own longitude, from the painted map (siteMapRotation).
       const site = (this.maps.get(this.mapKey(world, SMALL)) ?? this.maps.get(this.mapKey(world, CLOSE)))?.site

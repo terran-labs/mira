@@ -88,7 +88,7 @@ import { WeatherSystem, applyWeatherQuery, setWeatherClock } from './world/weath
 import { DustDevils } from './world/weather/dustDevils'
 import { SpaceCrabs, type CrabVehicleThreat } from './world/terrain/SpaceCrabs'
 import { applyWordmarkQuery } from './ui/brand/wordmarkFlags'
-import { currentHour, setDayClock, setPadHours } from './world/sky/dayCycle'
+import { currentHour, realTimeOn, setDayClock, setPadHours, wallHour } from './world/sky/dayCycle'
 import { sunArrivalHour } from './world/sky/dayParams'
 import { longitudeHours } from './world/sky/arrival'
 import { wrapHour } from './world/sky/skyMath'
@@ -960,7 +960,10 @@ async function main(): Promise<void> {
   // yet, so an invited player joining others at night is the one arrival nobody can foretell.
   shell.landing = galaxyId => {
     if (shell.enteringSavedWorld) return { planet: undefined }
-    if (linkKeepsHour()) return galaxyId.split('~')[0] === currentPlanet().id ? { planet: currentHour() } : null
+    const here = galaxyId.split('~')[0] === currentPlanet().id
+    // Real time (#1002) is the first player's own clock, from a link too.
+    if (here && realTimeOn()) return { local: wallHour() }
+    if (linkKeepsHour()) return here ? { planet: currentHour() } : null
     return { local: sunArrivalHour.value }
   }
   shell.onSwitchPublicWorld = (recipe, timeOfDay, address, preset): boolean => {

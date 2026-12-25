@@ -429,12 +429,15 @@ function anchor(hour: number, source: ParamSource): void {
   try { params.set(sunTimeOfDay.def.id, hour, source); params.set(sunDayEpoch.def.id, dayNow(), source) } finally { anchoring = false }
 }
 
+/** The hour on this computer's own clock, 0 to 24. */
+export function wallHour(wall: Date = new Date()): number { return wall.getHours() + wall.getMinutes() / 60 + wall.getSeconds() / 3600 }
+
 /**
  * Set the world to this computer's own clock: the pad stands at the hour the player's clock says
  * (#1002). Called where Real time is switched on, and for the first player into a world that has it.
  */
 export function anchorRealTime(source: ParamSource = 'local', wall: Date = new Date()): void {
-  anchor(wrapHour(wall.getHours() + wall.getMinutes() / 60 + wall.getSeconds() / 3600 - padHours()), source)
+  anchor(wrapHour(wallHour(wall) - padHours()), source)
 }
 
 /**

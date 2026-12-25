@@ -1676,14 +1676,15 @@ export class Inspector {
     head.append(name, scope, id); pane.append(head)
     const text = describe(def)
     if (text) { const p = document.createElement('p'); p.textContent = text; pane.append(p) }
-    if (at !== null) {
+    // A choice has names, not a place between two numbers.
+    const defaultChoice = choices?.options.find(option => option.value === activeDefault)
+    if (at !== null && !defaultChoice) {
       const bar = document.createElement('div'); bar.className = 'wi-guard'; bar.innerHTML = '<i></i><u></u><b></b>'
       bar.querySelector<HTMLElement>('i')!.style.width = `${at * 100}%`; bar.querySelector<HTMLElement>('b')!.style.left = `${at * 100}%`
       if (home !== null) bar.querySelector<HTMLElement>('u')!.style.left = `${home * 100}%`
       pane.append(bar)
     }
     const small = document.createElement('small')
-    const defaultChoice = explicitChoices?.options.find(option => option.value === activeDefault)
     const limitsDef = typeof activeDefault === typeof def.default && !def.limitsText ? { ...def, default: activeDefault } : def
     small.textContent = defaultChoice ? `Default: ${defaultChoice.label} · ${def.scope === 'world' ? 'shared with everyone in the room' : 'yours only'}` : limits(limitsDef)
     pane.append(small)

@@ -239,6 +239,8 @@ html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row > .wi-gravity
    a line under it: whose clock it is, or whether the planet sets the length. */
 .mira-shell .world-inspector .wi-row:is(.wi-day, .wi-clock) .wi-day-note { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: -2px 0 2px; font: 400 11.5px/1.3 system-ui, sans-serif; color: rgb(226 226 226 / .72); }
 .mira-shell .world-inspector .wi-row.wi-day.is-choice .wi-day-note { flex: 1 0 100%; }
+/* The Clock's default is two words, written under the reset arrow on touch: two lines, never cut. */
+.mira-shell .world-inspector .wi-row.wi-day.is-choice .reset-default { white-space: normal; text-align: center; }
 /* Day and Night read in minutes, "4.6 min": wider than a bare number, so the slider gives up the difference. */
 html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row.wi-day:has(> input[type="range"]) { --wi-num: 60px; grid-template-columns: minmax(0, 1fr) 90px var(--wi-num); }
 .mira-shell .world-inspector .wi-row.wi-day.is-orbit .wi-day-note span::before { content: '◉ '; color: var(--s3-accent-2); }
