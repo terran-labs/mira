@@ -25,7 +25,7 @@ import { prairieDog } from './models/prairieDog'
 import type { DrylandModel } from './models/types'
 import { buildMounds, moundGround } from './mounds'
 import { matchesDrylands, planDrylands, type DrylandPlan } from './plan'
-import { drylandPose, newFrame, SAND, TOWN, type Frame, type Moment, type Role } from './pose'
+import { CYCLE, drylandPose, newFrame, SAND, TOWN, type Frame, type Moment, type Role } from './pose'
 import { poseWhereabouts, type Whereabouts } from '../meet'
 
 const watch = defineParam({
@@ -99,8 +99,12 @@ function create(ctx: WorldFaunaContext): DrylandsHandle {
     const { root, role, frame, model } = rig
     type Look = Frame['look']
     const extended: Partial<Look>[] = role === 'owl' ? [{ bob: 1 }, { stretchLeft: 1 }, { stretchRight: 1 }]
-      // Half curled, still digging, its brush lies furthest out.
-      : role === 'fox' ? [{ curl: 1 }, { curl: .42, dig: .58 }, { curl: .7, dig: .3 }]
+      // Its brush lies furthest out half curled, as it wakes or settles in the middle of whatever its round has it do.
+      : role === 'fox' ? [{ curl: 1 }, ...[.3, .45, .6].flatMap(asleep => [1.5, 5, 10, 12.2, 16, 23.5].map(t => {
+        const dawn = newFrame()
+        drylandPose(site,role,{ ...moment, seconds: t-CYCLE*site.phase, hour: 16.7+1.6*asleep },dawn)
+        return dawn.look
+      }))]
         : role === 'jerboa' ? [{ hop: 1, phase: Math.PI }] : [{ yip: 1 }]
     const fit = (looks: Partial<Look>[]) => batch.fitEllipsoid(root,looks.map(look => () => model.pose({ ...frame.look, ...look })),.025)!
     const folded = fit([{}, ...extended]), bounds = { ...folded }

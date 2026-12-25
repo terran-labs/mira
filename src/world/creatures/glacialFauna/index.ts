@@ -623,7 +623,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
   for (const b of bodies) {
     const one = b.one
     if (!one) continue
-    const stand = (t = 0) => { creaturePose(one.plan, one.group, one.index, t, flat, one.pose); b.pose = one.pose }
+    const stand = (t = 0, on = flat) => { creaturePose(one.plan, one.group, one.index, t, on, one.pose); b.pose = one.pose }
     const samples: (() => void)[] = [], { walk } = one.member.spec.species, { cycle } = one.plan.groups[one.group]
     /** The first second of its round at which that is so, if there is one. */
     const first = (is: (t: number) => boolean) => { for (let t = 0; t < cycle; t += .5) if (is(t)) return t; return undefined }
@@ -654,10 +654,10 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
       }
     } else if (b.bear) {
       const bear = b.bear, hole = plans.holes[one.group]
-      const take = (set: Partial<BearLook>, t = 0, own = 0) => samples.push(() => {
-        stand(t)
+      const take = (set: Partial<BearLook>, t = 0, own = 0, on = flat) => samples.push(() => {
+        stand(t, on)
         const v = { ...bearLookAtRest(), ...set, stride: one.pose.stride }
-        bear.posture(one.pose, one.member, v, own, flat, hole)
+        bear.posture(one.pose, one.member, v, own, on, hole)
         applyCreaturePose(b.rig, one.member, one.pose)
         bear.animate(own, v)
         applyCreatureLegs(b.rig, one.member, one.pose)
@@ -666,10 +666,13 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
       for (const set of [{}, { alert: 1, turn: 2.1 }, { alert: 1, turn: -2.1 }, { sit: 1 }, { feed: 1 },
         { rest: 1 }, { roll: .5 }, { roll: 1 }, { slide: 1 }, { inspect: 1 }] as Partial<BearLook>[]) take(set)
       for (const t of strides) take({ pace: 1 }, t)
-      // At the hole, from the place it fishes at: its paw right down in the water, and half way there.
+      // At the hole, on the ground there and once it has turned to it: its paw right down in the water, and half way there.
       const stop = hole && plans.bearPlan.groups[one.group].stops[hole.stop]
-      const fishes = stop && bear.kind !== 'cub' ? first(t => { stand(t); return !one.pose.moving && Math.hypot(one.pose.x - stop.x, one.pose.z - stop.z) < 9 }) : undefined
-      if (fishes !== undefined) for (const later of [0, 1.6]) take({ fish: 1 }, fishes, bear.dipsAt + later)
+      const fishes = stop && bear.kind !== 'cub' ? first(t => {
+        stand(t)
+        return !one.pose.moving && Math.max(one.pose.graze, one.pose.look, one.pose.rest, one.pose.drink) > .98 && Math.hypot(one.pose.x - stop.x, one.pose.z - stop.z) < 9
+      }) : undefined
+      if (fishes !== undefined) for (const later of [0, 1.6]) take({ fish: 1 }, fishes, bear.dipsAt + later, one.ground)
     }
     const fitted = batch.fitEllipsoid(b.root, samples)
     if (fitted) {
