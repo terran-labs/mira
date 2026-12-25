@@ -1,5 +1,6 @@
 import { wrapDelta } from '../../../../shared/wrap'
 import type { WorldPerson } from '../../people'
+import { LEVIATHAN_ENVELOPE } from '../../architecture/grammar'
 import { chassisGap } from '../../terrain/sceneryContact'
 import { legOn, type CreatureMember, type CreaturePath } from '../plan'
 import { pathSeat, settlePose, walkPose } from '../pose'
@@ -52,6 +53,38 @@ function bend(p: Step, point: { x: number; z: number; hx: number; hz: number }) 
   point.hz = s * hx + c * point.hz
 }
 
+// The evening file and its reverse at dawn use the same samples. Check the
+// outside track even in an empty camp, before choosing a route or start time.
+export function outsideTrack(site: YetiGathering, member: CreatureMember, index: number) {
+  const p = step(site, member, index)
+  if (!p?.rear) return
+  p.detour = 1
+  const { hearth: h, approach: a } = site
+  const radius = member.spec.species.radius * member.spec.scale
+  const point = { x: 0, z: 0, hx: 0, hz: 0 }
+  return (path: CreaturePath) => {
+    const track = { x: path.x.slice(), z: path.z.slice() }
+    for (let i = 0; i < path.n; i++) {
+      point.x = path.x[i]
+      point.z = path.z[i]
+      bend(p, point)
+      const u = point.x - h.x, v = point.z - h.z
+      // Allow for the widest truck at the lip of the mouth, its tyre
+      // shoulders and the space between samples, even on fallback paths.
+      const across = Math.abs(u*a.z - v*a.x) - LEVIATHAN_ENVELOPE.width/2
+      const forward = u*a.x + v*a.z
+      const along = Math.max(forward + MOUTH, -BACK - forward) - LEVIATHAN_ENVELOPE.length/2
+      if (Math.hypot(Math.max(0, across), Math.max(0, along)) < radius + TYRES + path.ds) return
+      if (point.x === path.x[i] && point.z === path.z[i]) continue
+      const distance = Math.hypot(u, v)
+      if (distance < 1.6 + radius + path.ds || distance > 5.6 - radius - path.ds) return
+      track.x[i] = point.x
+      track.z[i] = point.z
+    }
+    return track
+  }
+}
+
 function bendPose(p: Step, one: Resident) {
   const { pose, ground } = one
   bend(p, pose)
@@ -62,9 +95,10 @@ function bendPose(p: Step, one: Resident) {
   settlePose(one.member, ground, pose)
 }
 
+const MOUTH = 4, BACK = 8.6, TYRES = .4
 // Only the seats at the mouth have a second place to sit around a parked car.
 function inMouth(across: number, along: number, height: number) {
-  return Math.abs(across) < 2.5 && along >= -8.6 && along <= -4 && Math.abs(height) <= 4
+  return Math.abs(across) < 2.5 && along >= -BACK && along <= -MOUTH && Math.abs(height) <= 4
 }
 
 // The vehicle circle reaches sideways as far as the bumper reaches forwards.
@@ -87,7 +121,7 @@ export function campContact(car: WorldPerson, pose: { x: number; y: number; z: n
   // A lifted chassis can clear a child's hips but still hit its head.
   probe.y = Math.max(pose.y, Math.min(pose.y + height, car.y))
   // The outer shoulders of the Behemoth's tyres extend .39 m past its hull.
-  return chassisGap(car.chassis, probe) < radius + .4
+  return chassisGap(car.chassis, probe) < radius + TYRES
 }
 
 const RISE = 1.6
@@ -109,7 +143,7 @@ export function campPassage(site: YetiGathering, family: readonly Resident[], si
       for (const car of vehicles) {
         const x = delta(h.x, car.x), z = delta(h.z, car.z)
         const u = x * a.z - z * a.x, v = x * a.x + z * a.z
-        if (Math.abs(car.y - h.y) > 4 || v < -8.6 || u < -6.6 || u > 4) continue
+        if (Math.abs(car.y - h.y) > 4 || v < -BACK || u < -6.6 || u > 4) continue
         // A long chassis parked nose in already occupies the rear seats.
         // Settle beside it until the driver asks for the rest of the aisle.
         if (inMouth(u, v, car.y - h.y)) occupied = true
