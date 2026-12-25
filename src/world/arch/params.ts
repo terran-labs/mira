@@ -23,8 +23,9 @@ export const worldArch = defineParam<boolean>({
 })
 
 /**
- * Which of the three planned looks the monolith is built in (docs/ART-STYLE.md): 0, 1 or 2.
- * The slab (2) until the owner chooses. The same on beta and production (#680).
+ * Which ring stands: 0 one smooth band, 1 one heavy band that rolls over, 2 two bands wound round
+ * each other. The owner picked 2 for every world on 24 December 2026 (docs/ART-STYLE.md, section 2).
+ * The same on beta and production (#680).
  */
 export const archLook = defineParam({
   id: 'arch.look', label: 'World arch look: 0, 1, 2', group: 'Graphics', scope: 'client',
