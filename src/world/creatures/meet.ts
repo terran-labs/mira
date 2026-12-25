@@ -66,60 +66,73 @@ export interface Whereabouts {
  * This is the one table. A new animal adds its line here and its answer in its family.
  */
 export const MEET = {
-  goat: { family: 'alpine-valley-fauna', planet: 'alpine', seed: 894493 },
-  deer: { family: 'alpine-valley-fauna', planet: 'alpine', seed: canonicalSeed('alpine') },
-  cottontail: { family: 'alpine-valley-fauna', planet: 'alpine', seed: canonicalSeed('alpine') },
-  chipmunk: { family: 'alpine-valley-fauna', planet: 'alpine', seed: canonicalSeed('alpine') },
-  beaver: { family: 'alpine-valley-fauna', planet: 'alpine', seed: canonicalSeed('alpine') },
+  goat: { family: 'alpine-valley-fauna', planet: 'alpine', seed: 894493, tall: 'rig' },
+  deer: { family: 'alpine-valley-fauna', planet: 'alpine', seed: canonicalSeed('alpine'), tall: 'rig' },
+  cottontail: { family: 'alpine-valley-fauna', planet: 'alpine', seed: canonicalSeed('alpine'), tall: .268 },
+  chipmunk: { family: 'alpine-valley-fauna', planet: 'alpine', seed: canonicalSeed('alpine'), tall: .117 },
+  beaver: { family: 'alpine-valley-fauna', planet: 'alpine', seed: canonicalSeed('alpine'), tall: 'rig' },
   otter: { family: 'alpine-valley-fauna', planet: 'alpine', seed: canonicalSeed('alpine'), afloat: true },
   'pond-turtle': { family: 'alpine-valley-fauna', planet: 'alpine', seed: canonicalSeed('alpine'), afloat: true },
   loon: { family: 'alpine-valley-fauna', planet: 'alpine', seed: canonicalSeed('alpine'), afloat: true },
-  yeti: { family: 'glacial-residents', planet: 'ice', seed: canonicalSeed('ice') },
-  'polar-bear': { family: 'glacial-residents', planet: 'ice', seed: canonicalSeed('ice') },
+  yeti: { family: 'glacial-residents', planet: 'ice', seed: canonicalSeed('ice'), tall: 'rig' },
+  'polar-bear': { family: 'glacial-residents', planet: 'ice', seed: canonicalSeed('ice'), tall: 'rig' },
   dolphin: { family: 'tropic-sea', planet: 'archipelago', seed: canonicalSeed('archipelago'), afloat: true },
   turtle: { family: 'tropic-sea', planet: 'archipelago', seed: canonicalSeed('archipelago'), afloat: true },
-  penguin: { family: 'glacial-ice', planet: 'ice', seed: canonicalSeed('ice') },
-  seal: { family: 'glacial-ice', planet: 'ice', seed: canonicalSeed('ice') },
-  'arctic-fox': { family: 'glacial-ice', planet: 'ice', seed: canonicalSeed('ice') },
+  penguin: { family: 'glacial-ice', planet: 'ice', seed: canonicalSeed('ice'), tall: .678 },
+  seal: { family: 'glacial-ice', planet: 'ice', seed: canonicalSeed('ice'), tall: .765 },
+  'arctic-fox': { family: 'glacial-ice', planet: 'ice', seed: canonicalSeed('ice'), tall: .399 },
   narwhal: { family: 'glacial-ice', planet: 'ice', seed: canonicalSeed('ice'), afloat: true },
   'sand-grazer': { family: 'desert-sea', planet: 'desert', seed: canonicalSeed('desert'), afloat: true },
   'sand-ray': { family: 'desert-sea', planet: 'desert', seed: canonicalSeed('desert'), afloat: true },
   'mire-walker': { family: 'mire-sea', planet: 'swamp', seed: canonicalSeed('swamp'), afloat: true },
-  'mud-hopper': { family: 'mire-sea', planet: 'swamp', seed: canonicalSeed('swamp') },
+  'mud-hopper': { family: 'mire-sea', planet: 'swamp', seed: canonicalSeed('swamp'), tall: .0443 },
   'shell-drifter': { family: 'badlands-sea', planet: 'badlands', seed: canonicalSeed('badlands'), afloat: true },
-  'basalt-tortoise': { family: 'volcanic-cast', planet: 'volcanic', seed: canonicalSeed('volcanic') },
-  'cinder-moth': { family: 'volcanic-cast', planet: 'volcanic', seed: canonicalSeed('volcanic') },
-  emberling: { family: 'obsidian-cast', planet: 'obsidian', seed: canonicalSeed('obsidian') },
-  glasswing: { family: 'obsidian-cast', planet: 'obsidian', seed: canonicalSeed('obsidian') },
+  'basalt-tortoise': { family: 'volcanic-cast', planet: 'volcanic', seed: canonicalSeed('volcanic'), tall: 1.088 },
+  'cinder-moth': { family: 'volcanic-cast', planet: 'volcanic', seed: canonicalSeed('volcanic'), aloft: true },
+  emberling: { family: 'obsidian-cast', planet: 'obsidian', seed: canonicalSeed('obsidian'), tall: .61 },
+  glasswing: { family: 'obsidian-cast', planet: 'obsidian', seed: canonicalSeed('obsidian'), aloft: true },
   // The burrow town is dug on the Badlands only (drylandFauna/plan.ts); the desert has the fox and the jerboa.
-  'prairie-dog': { family: 'drylands-cast', planet: 'badlands', seed: canonicalSeed('badlands') },
+  'prairie-dog': { family: 'drylands-cast', planet: 'badlands', seed: canonicalSeed('badlands'), tall: .346 },
   // 0.246 m from its feet to the top of its head, measured on the drawn owl (the lane lead, 24 December 2026).
+  // Every other height here is the desert animals' builder's measure of the drawn animal standing calm, sole to crown without
+  // ears, crests or tails, the median of 15 samples (laboratory base f2dbffd95, 24 December 2026). The seal's is its back and
+  // the tortoise's its shell, the tallest of each. 'rig' is a family that reads the height from its skeleton (`planWhereabouts`).
   'burrowing-owl': { family: 'drylands-cast', planet: 'badlands', seed: canonicalSeed('badlands'), tall: .246 },
-  'fennec-fox': { family: 'drylands-cast', planet: 'desert', seed: canonicalSeed('desert') },
-  jerboa: { family: 'drylands-cast', planet: 'desert', seed: canonicalSeed('desert') },
-  capybara: { family: 'mire-cast', planet: 'swamp', seed: canonicalSeed('swamp') },
-  heron: { family: 'mire-cast', planet: 'swamp', seed: canonicalSeed('swamp') },
-  'tree-frog': { family: 'mire-cast', planet: 'swamp', seed: canonicalSeed('swamp') },
-  'black-bear': { family: 'alpine-big', planet: 'alpine', seed: canonicalSeed('alpine') },
-  elk: { family: 'alpine-big', planet: 'alpine', seed: canonicalSeed('alpine') },
-  'rust-tumbler': { family: 'ares-cast', planet: 'ares', seed: canonicalSeed('ares') },
-  'dust-skimmer': { family: 'ares-cast', planet: 'ares', seed: canonicalSeed('ares') },
-  eagle: { family: 'alpine-sky', planet: 'alpine', seed: canonicalSeed('alpine') },
-  hawk: { family: 'alpine-sky', planet: 'alpine', seed: canonicalSeed('alpine') },
-  peregrine: { family: 'alpine-sky', planet: 'alpine', seed: canonicalSeed('alpine') },
-  raven: { family: 'alpine-sky', planet: 'alpine', seed: canonicalSeed('alpine') },
+  'fennec-fox': { family: 'drylands-cast', planet: 'desert', seed: canonicalSeed('desert'), tall: .248 },
+  jerboa: { family: 'drylands-cast', planet: 'desert', seed: canonicalSeed('desert'), tall: .115 },
+  capybara: { family: 'mire-cast', planet: 'swamp', seed: canonicalSeed('swamp'), tall: .737 },
+  heron: { family: 'mire-cast', planet: 'swamp', seed: canonicalSeed('swamp'), tall: 1.035 },
+  'tree-frog': { family: 'mire-cast', planet: 'swamp', seed: canonicalSeed('swamp'), tall: .0455 },
+  'black-bear': { family: 'alpine-big', planet: 'alpine', seed: canonicalSeed('alpine'), tall: 'rig' },
+  elk: { family: 'alpine-big', planet: 'alpine', seed: canonicalSeed('alpine'), tall: 'rig' },
+  'rust-tumbler': { family: 'ares-cast', planet: 'ares', seed: canonicalSeed('ares'), tall: .383 },
+  'dust-skimmer': { family: 'ares-cast', planet: 'ares', seed: canonicalSeed('ares'), aloft: true },
+  eagle: { family: 'alpine-sky', planet: 'alpine', seed: canonicalSeed('alpine'), aloft: true },
+  hawk: { family: 'alpine-sky', planet: 'alpine', seed: canonicalSeed('alpine'), aloft: true },
+  peregrine: { family: 'alpine-sky', planet: 'alpine', seed: canonicalSeed('alpine'), aloft: true },
+  raven: { family: 'alpine-sky', planet: 'alpine', seed: canonicalSeed('alpine'), aloft: true },
   'vent-shrimp': { at: 'vent', planet: 'archipelago', seed: 8526, afloat: true },
   'tube-worm': { at: 'vent', planet: 'archipelago', seed: 8526, afloat: true },
   'lantern-minnow': { at: 'vent', planet: 'archipelago', seed: 8526, afloat: true },
-} as const satisfies Record<string, { family?: string; at?: 'vent'; planet: string; seed: number; afloat?: boolean; tall?: number }>
+} as const satisfies Record<string, {
+  family?: string; at?: 'vent'; planet: string; seed: number; afloat?: boolean
+  /** How tall it stands, metres, or 'rig' where its family reads that from its skeleton. Every animal of the land says one or the other. */
+  tall?: number | 'rig'
+  /** True for one that is met in the air or at its roost: a height does not frame it. */
+  aloft?: boolean
+}>
 export type MeetAnimal = keyof typeof MEET
 
 /**
- * How tall an animal of the table stands, metres, where the table says: for a family that places its animals without a
- * skeleton to read the height from (`planWhereabouts` reads it from one). Without a height an animal is met at the general
- * distance, and a small one is a dot: the Badlands owl of preview round 21, 0.246 m tall, on the right-hand mound.
+ * How tall an animal of the table stands, metres, where the table gives a measure. Without a height an animal is met at the
+ * general distance, and a small one is a dot: the Badlands owl of preview round 21, 0.246 m tall, on the right-hand mound.
+ * A measure here is taken before what a skeleton gives (`planWhereabouts`): a cottontail measures 0.268 m where its hips
+ * give 0.154, and a chipmunk 0.117 where they give 0.067, since neither stands on straight legs.
  */
-export const meetTall = (animal: string): number | undefined => (MEET as Record<string, { tall?: number }>)[animal]?.tall
+export const meetTall = (animal: string): number | undefined => {
+  const tall = (MEET as Record<string, { tall?: number | 'rig' }>)[animal]?.tall
+  return typeof tall === 'number' ? tall : undefined
+}
 export const MEET_ANIMALS = Object.keys(MEET) as MeetAnimal[]
 /** The vehicle a link is given when it names an animal of the water and no vehicle of its own. */
 export const MEET_BOAT = 'hovercraft'
@@ -610,8 +623,12 @@ const CROWN_AHEAD = 7, CROWN_BESIDE = 2
  * controls are touched, and the view then eases back to the vehicle's own camera (ChaseCamera `holdPose`).
  */
 export const MEET_PORTRAIT_UNDER = .6, MEET_PORTRAIT_SHARE = .15, MEET_PORTRAIT_NEAR = .1
-/** No nearer the animal than this, metres; the lens so many times its height over its feet, and no lower than this over the ground. */
-const PORTRAIT_LEAST = .5, PORTRAIT_UP = 1.5, PORTRAIT_UP_LEAST = .22
+/**
+ * No nearer the animal than this, metres; the lens so many times its height over its feet, and no lower than this over the
+ * ground. A tree frog or a mud hopper, 4.5 cm tall, is then 11% of the height and not 15: nearer, the lens would look so
+ * steeply down that the vehicle behind it left the top of a phone's picture.
+ */
+const PORTRAIT_LEAST = .25, PORTRAIT_UP = 1.5, PORTRAIT_UP_LEAST = .15
 /** Its feet this far over what covers the foot of the picture; the room the lens keeps from a trunk or a rock, metres. */
 const PORTRAIT_FOOT = .05
 export const MEET_PORTRAIT_GIRTH = .45
@@ -659,7 +676,8 @@ export function meetPortrait(ground: MeetGround, spot: { x: number; y: number; z
   const yaw = toward + between / 2, depth = back * Math.cos(between / 2)
   // Tipped so its feet stand that share of the height up the picture.
   const pitch = Math.atan2(animal.y - y, depth) - Math.atan((meetFloor(aspect) + PORTRAIT_FOOT - .5) * 2 * MEET_LENS)
-  return { x, y, z, yaw, pitch, near: MEET_PORTRAIT_NEAR }
+  // The near plane well inside the lens's height, so the ground under it is never cut.
+  return { x, y, z, yaw, pitch, near: Math.min(MEET_PORTRAIT_NEAR, Math.max(.05, up * .4)) }
 }
 
 /**

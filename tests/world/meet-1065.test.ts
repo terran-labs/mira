@@ -335,6 +335,17 @@ describe('the room an animal is given', () => {
       // The lens: over the ground by more than its near plane reaches.
       expect(pose.y).toBeGreaterThan(pose.near * 2)
     }
+    // The smallest of the table, a tree frog 4.5 cm tall: still met by a lens of its own, over the ground, the vehicle's roof in the picture.
+    const frog = { ...owl, tall: meetTall('tree-frog')! }
+    for (const aspect of [MEET_ASPECT, .46]) {
+      const spot = meetFind(frog, open, false, aspect)!.spot!, pose = spot.pose!
+      expect(pose, 'a lens for the frog').toBeDefined()
+      const share = meetThrough(pose, 0, frog.tall, 0, aspect).up - meetThrough(pose, 0, 0, 0, aspect).up
+      expect(share).toBeGreaterThan(.08)
+      expect(share).toBeLessThan(.2)
+      expect(pose.y).toBeGreaterThan(pose.near * 2)
+      expect(meetThrough(pose, spot.x, spot.y + 2, spot.z, aspect).up).toBeLessThan(1)
+    }
     // A rock where that lens stands: it stands elsewhere, and in no rock.
     const first = meetFind(owl, open)!.spot!.pose!
     const rock: MeetGround = { ...open, clear: (x, z, r) => Math.hypot(x - first.x, z - first.z) >= r + .2 }
@@ -1465,5 +1476,24 @@ describe('a lens of its own on the real camera', () => {
     expect(lens.near).toBeGreaterThan(.3)
     chase.dispose()
     world.free()
+  })
+})
+
+describe('the heights', () => {
+  // The bug it catches: the Badlands owl of preview round 21, a dark speck ten pixels tall. Its family gave no height, so it
+  // was met at the general distance. An animal of the land with no height in the table would be met so again.
+  it('are given for every animal of the land in the table, and send the small ones to a lens of their own', () => {
+    const rows = Object.entries(MEET) as [string, { afloat?: boolean; at?: string; aloft?: boolean; tall?: number | 'rig' }][]
+    for (const [name, row] of rows) {
+      if (row.afloat || row.at || row.aloft) continue
+      expect(row.tall, `${name} says how tall it stands`).toBeDefined()
+      if (typeof row.tall !== 'number') continue
+      expect(row.tall, name).toBeGreaterThan(.02)
+      expect(row.tall, name).toBeLessThan(4)
+      expect(meetTall(name)).toBe(row.tall)
+    }
+    // The seven the lead named are all under the height that is met by a lens beside the animal.
+    for (const name of ['prairie-dog', 'burrowing-owl', 'fennec-fox', 'jerboa', 'cottontail', 'chipmunk', 'tree-frog']) expect(meetTall(name), name).toBeLessThan(.6)
+    expect(meetTall('deer')).toBeUndefined()
   })
 })

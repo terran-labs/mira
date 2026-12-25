@@ -2094,8 +2094,8 @@ export class ProceduralTerrain implements Terrain {
       // A family with one to offer answers the same for every `nth`.
       if (!asked || (first && asked.x === first.x && asked.z === first.z)) break
       first ??= { x: asked.x, z: asked.z }
-      // Its height from the table, where its family gave none.
-      const tall = asked.tall === undefined ? meetTall(animal) : undefined
+      // Its height from the table's measure, where there is one: before none, and before what its skeleton gives.
+      const tall = meetTall(animal)
       if (tall !== undefined) asked = { ...asked, tall }
       // The same question for the moment the arrival's cover lifts: an animal on its round has walked on by then.
       const next = asked.later ? undefined : this.fauna?.whereabouts(animal, now + MEET_LATER, nth)
