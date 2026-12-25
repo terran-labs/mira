@@ -208,10 +208,13 @@ export function fireSurface(map: T.Texture, mobile: boolean, sun: T.Vector3) {
   const pulse = sin(clock.mul(1.6).add(positionWorld.x.mul(0.35)))
     .mul(0.14)
     .add(0.94)
+  // Daylight coming through a leaf. It fades out with the sun: at night the leaf keeps its own dark
+  // colour, and only the hot parts below give light.
   const light = through
     .mul(0.43)
-    .add(rim.mul(dusk.mul(0.36).add(0.14)))
-    .add(dusk.mul(0.105).add(0.035))
+    .add(rim.mul(0.14))
+    .add(0.035)
+    .mul(dusk.oneMinus())
   const scatter = tex.rgb
     .mul(vec3(1, 0.57, 0.19))
     .mul(leaf)
