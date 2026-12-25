@@ -56,7 +56,7 @@ export const MIRE_SURFACE = {
   /** Ripples to the metre on wet mud. */
   ripple: 9,
   /** Relief, in the ground's height units (material.ts multiplies by terrain.relief). */
-  crackDepth: 0.085, curl: 0.034, pitDepth: 0.035, rippleHeight: 0.0044,
+  crackDepth: 0.085, curl: 0.034, pitDepth: 0.035, rippleHeight: 0.008, rippleNight: 0.55,
   /** How much relief the mud's own lie has: the ground's 0.7 a metre noise carries a tenth of its value as height, and the lie half its value, so a fifth. A film of water lies at the same level. */
   lie: 0.2,
   /** How much of the lie comes from the ground's close relief: its true share. More gives a pool so many bays that a shore of them reads as a map. */
@@ -384,8 +384,8 @@ export function mireSurfaceNode(o: MireSurfaceInputs): GroundNode {
         const wobble = nearest.mul(3).add(sin(flat2.y.mul(1.3).add(flat2.x.mul(0.7))).mul(2.2)).add(sin(flat2.x.mul(2.1).sub(flat2.y.mul(1.7))).mul(1.3)).toVar()
         const wave = sin(q.x.mul(S.ripple * 5.1).add(q.y.mul(S.ripple * 3.6)).add(fine.mul(6.5)).add(mid.mul(21)).add(wobble))
           .add(sin(q.x.mul(S.ripple * 6.6).add(q.y.mul(S.ripple * 2.3)).sub(fine.mul(4)).add(mid.mul(9)).sub(wobble.mul(0.6)))).mul(0.5).toVar()
-        // Low enough for a headlight: eight millimetres cut black grooves in it. After dark they are all the surface the mud has.
-        height.addAssign(wave.mul(S.rippleHeight).mul(rippled))
+        // Lower after dark: at their full height a headlight, a few degrees off the ground, cut them into black grooves.
+        height.addAssign(wave.mul(S.rippleHeight).mul(mireRelief(o.day, float(S.rippleNight))).mul(rippled))
         marks.addAssign(wave.mul(0.03).mul(rippled))
       })
 
