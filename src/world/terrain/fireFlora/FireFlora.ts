@@ -23,7 +23,7 @@ import type { HeightSampler } from '../sampler'
 import { rootInGround, usePlantIrradiance } from '../vegBlend'
 import { fireSites } from './layout'
 import { grow, species, type Level } from './plants'
-import { atlas, emberLights, fireSurface } from './surface'
+import { atlas, bakedLights, fireSurface } from './surface'
 
 const levels = ['hero', 'mid', 'far'] as const
 /**
@@ -162,7 +162,7 @@ export function createFireFlora(
     map,
     fireFarDots.value,
     undefined,
-    emberLights(),
+    bakedLights(map),
     FAR_FILL,
   )
   const farGeometry = impostorGeometry(sites.length)

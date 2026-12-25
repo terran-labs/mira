@@ -427,12 +427,13 @@ const octDecode = (Fn as any)(([e]: [any]) => {
  * trees.coniferImpostorViews in the quality table).
  * `keep` is true where the impostor may draw a pixel and false where its mesh has it, for a forest
  * that hands over on a clock (`lod/lodFadeNode.ts`) and not over the `near` band.
- * `own` is the light a plant gives and lets through by its own rule, from its baked lights, its colour and its
- * share of leaf. It stands in for the needles' light, so the picture answers the sun as its mesh does. No read
- * beyond the two pictures' own. Such a plant is also held up at night as its near shape is (`holdPlantAtNight`).
+ * `own` is the light a plant gives and lets through by its own rule, from its baked lights, its colour, its
+ * share of leaf and its variant's number. It stands in for the needles' light, so the picture answers the sun as
+ * its mesh does. No read beyond the two pictures' own, and the number shares the tint's pixel input: a browser
+ * allows 16. Such a plant is also held up at night as its near shape is (`holdPlantAtNight`).
  */
 export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniforms, views: 2 | 3 = 3, keep?: THREE.Node<'bool'>,
-  own?: (lights: THREE.Node<'float'>, colour: THREE.Node<'vec3'>, leaf: THREE.Node<'float'>) => THREE.Node<'vec3'>): THREE.MeshStandardNodeMaterial {
+  own?: (lights: THREE.Node<'float'>, colour: THREE.Node<'vec3'>, leaf: THREE.Node<'float'>, variant: THREE.Node<'float'>) => THREE.Node<'vec3'>): THREE.MeshStandardNodeMaterial {
   const n = IMPOSTOR_GRID
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.82, metalness: 0, side: THREE.DoubleSide })
   material.name = 'Conifer impostors'
@@ -468,7 +469,8 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
   const fade = varyingProperty('float', 'vImpostorFade')
   const yawV = varyingProperty('float', 'vImpostorYaw')
   const coverageGain = varyingProperty('float', 'vImpostorCoverage')
-  const tint = varyingProperty('float', 'vImpostorTint')
+  const tinted = varyingProperty('vec2', 'vImpostorTint')
+  const tint = tinted.x
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   material.positionNode = Fn((_: unknown[], builder: any) => {
@@ -540,7 +542,7 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
     const farBand = far.mul(IMPOSTOR_FAR_BAND.share).clamp(IMPOSTOR_FAR_BAND.min, IMPOSTOR_FAR_BAND.max)
     fade.assign(clamp(dist.sub(meshReach).div(riseBand), 0, 1).mul(clamp(far.sub(dist).div(farBand), 0, 1)))
     yawV.assign(yaw)
-    tint.assign(form.w)
+    tinted.assign(vec2(form.w, form.z))
     // Texels per pixel, for keeping the outline as full in small mips as at full size.
     const pixels = radius.mul(height).mul(2).div(dist).mul(400)
     const level = max(float(0), log2(float(atlas.frame).div(max(pixels, 1))))
@@ -583,7 +585,7 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
     return normalize(cameraViewMatrix.mul(vec4(normalize(world), 0)).xyz)
   })()
   if (own) {
-    material.emissiveNode = own(normalTex.a, albedo, normalTex.z)
+    material.emissiveNode = own(normalTex.a, albedo, normalTex.z, tinted.y)
     useLeafLighting(material, normalTex.z)
     holdPlantAtNight(material, normalTex.z)
   } else useSubsurfaceLighting(material, normalTex.z, LEAF_TINT, false, 'needles')

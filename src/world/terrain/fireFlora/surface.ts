@@ -193,8 +193,16 @@ export function atlas(seed: number, mobile: boolean) {
 const FIRE_LIGHT = vec3(1, 0.28, 0.026)
 /** How bright an ember's point is. */
 const EMBER = 4.2
-/** What the bake of the flat pictures writes for the embers. */
-export const emberLights = () => attribute('warmth', 'float').negate().clamp(0, 1)
+/** How much of its heat a hot part gives, by its paint. */
+const hotPaint = (red: T.Node<'float'>) => red.mul(0.8).add(0.2)
+/**
+ * What the bake of the flat pictures writes for a plant's own light: the conifer's embers, or the heat of the
+ * tree fern's spire and curls and of the cycad's cone, by its paint. No plant has both, so one channel holds them.
+ */
+export const bakedLights = (map: T.Texture) => {
+  const warmth = attribute('warmth', 'float')
+  return warmth.negate().max(0).add(warmth.max(0).mul(hotPaint(texture(map, uv()).r))).clamp(0, 1)
+}
 
 export function fireSurface(map: T.Texture, mobile: boolean, sun: T.Vector3) {
   const dusk = uniform(0)
@@ -229,11 +237,8 @@ export function fireSurface(map: T.Texture, mobile: boolean, sun: T.Vector3) {
     .mul(smoothstep(-0.06, 0, toSun.y))
   const scatter = (colour: T.Node<'vec3'>, leafy: T.Node<'float'>) => colour.mul(vec3(1, 0.57, 0.19)).mul(leafy).mul(light)
   // Warmth above zero burns and pulses, day and night.
-  const heat = warmth
-    .max(0)
-    .mul(pulse)
-    .mul(dusk.mul(2.6).add(1.2))
-    .mul(tex.r.mul(0.8).add(0.2))
+  const burn = pulse.mul(dusk.mul(2.6).add(1.2))
+  const heat = warmth.max(0).mul(burn).mul(hotPaint(tex.r))
   // Below zero it is an ember, steady and at night only: a point on each needle's bright tip, not on the
   // rib, brighter towards the end of the branch. The texture's smaller levels average the tips away, so
   // a share of plain light grows with distance and the branch end keeps the light its points gave.
@@ -254,11 +259,16 @@ export function fireSurface(map: T.Texture, mobile: boolean, sun: T.Vector3) {
   // normal round on the back of a leaf, and that side then takes the orange light off the ground: on
   // phones, which have no bump, a green tree turned brown as it changed from the picture to its shape.
   material.normalNode = mobile ? normalViewGeometry : bumpMap(tex.g, float(0.42), normalViewGeometry)
-  // The flat picture's embers: the same branch ends, baked (emberLights). As much light in all as the
+  // The flat picture's embers: the same branch ends, baked (bakedLights). As much light in all as the
   // points above give where the shape gives way to the picture: at 32 m on a phone and three times as far on
   // desktop, where the points have already faded. A picture holds a little under half of the branch ends' area.
-  const flatEmbers = (lights: T.Node<'float'>) => FIRE_LIGHT.mul(lights.mul(dusk).mul(mobile ? 0.5 : 0.32))
-  /** The flat picture's own light: its embers, and daylight coming through its leaves as through the shapes'. */
-  const flatLight = (lights: T.Node<'float'>, colour: T.Node<'vec3'>, leafy: T.Node<'float'>) => scatter(colour, leafy).add(flatEmbers(lights))
+  const embers = dusk.mul(mobile ? 0.5 : 0.32)
+  /**
+   * The flat picture's own light: its embers or its heat, and daylight coming through its leaves as through the
+   * shapes'. `kind` is the plant's place in `species`. The conifer, the first, has embers; the others burn as
+   * their shapes do, so a cycad's cone does not go out where the tree changes to its picture (issue 1015).
+   */
+  const flatLight = (lights: T.Node<'float'>, colour: T.Node<'vec3'>, leafy: T.Node<'float'>, kind: T.Node<'float'>) =>
+    scatter(colour, leafy).add(FIRE_LIGHT.mul(lights.mul(kind.greaterThan(0.5).select(burn, embers))))
   return { material, clock, dusk, leaf, flatLight }
 }

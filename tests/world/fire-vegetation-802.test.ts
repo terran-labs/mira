@@ -167,6 +167,16 @@ describe('Fire vegetation (#802)', () => {
       g.dispose()
     }
   })
+  // A far picture has one channel for a plant's own light and lights it by the plant's kind. A conifer with a hot
+  // part would show it as an ember, and a cycad's cone lit as embers would go out by day a few metres ahead.
+  it('gives each tall plant one kind of light of its own, the first embers and the others heat', () => {
+    for (const kind of species.slice(0, 3)) {
+      const g = grow(kind, 0, 802), warmth = [...(g.getAttribute('warmth').array as Float32Array)]
+      expect(warmth.some((w) => (kind === species[0] ? w < 0 : w > 0)), kind).toBe(true)
+      expect(warmth.some((w) => (kind === species[0] ? w > 0 : w < 0)), kind).toBe(false)
+      g.dispose()
+    }
+  })
   // A plant that binds a ninth vertex buffer, or whose shader does not build, is not drawn at all.
   it.each([false, true])('draws a plant and its impostor part way through a hand-over, phone %s', (phone) => {
     const map = new DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1)
