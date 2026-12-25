@@ -447,7 +447,7 @@ export class FroxelFogNode extends Node {
     const g = this.grid
     // Sixteen linear reads over the patch round a cell (`keptGlow`), as wide in the picture at either size
     // of volume. Only here: the fragment pass serves WebGL 2 and walks every slab again for each slice, so
-    // it judges a line by itself. There an object's shade never counts (cascadeLight.ts), only the land's.
+    // it judges a line by itself. There an object's shade counts only near the land (cascadeLight.ts).
     const side = [-1.5, -0.5, 0.5, 1.5].map(at => at * BEAM_PATCH / 4 / 96)
     const patch = side.flatMap(dy => side.map(dx => vec2(dx, dy * g.width / g.height)))
     const stepRatio = Math.exp(LOG_SPAN / g.slices)
