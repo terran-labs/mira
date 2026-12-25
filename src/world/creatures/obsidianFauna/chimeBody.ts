@@ -10,7 +10,7 @@ const basalt = color(0x312c3d), plum = color(0x623a58), ash = color(0xb3a6b2), s
 const link = (bone: THREE.Group, y: number, soft: number, up = false): Link =>
   ({ bone, at: new V(0, y, 0), way: new V(0, up ? 1 : -1, 0), soft })
 
-function skull(ctx: Coat, { head, root, crest }: ChimeBones) {
+function skull(ctx: Coat, { head, root, crest, f }: ChimeBones) {
   const shape = new Sculpt(ctx, head, 'Muzzle', false, fixed(root, head))
   const eyes = new Sculpt(ctx, head, 'Eyes', true, fixed(root, head))
   for (const s of [-1,1]) {
@@ -19,7 +19,7 @@ function skull(ctx: Coat, { head, root, crest }: ChimeBones) {
     const iris = color(0xbc7139), limbus = color(0x49273a), pupil = color(0x130e1a)
     const rings = [[.119,.066],[.136,.062],[.145,.052],[.151,.047],
       [.155,.037],[.156,.034],[.16,.028],[.162,.013],[.163,.001]]
-    eyes.loft(rings.map(([z,r]) => [.065,.026,s*z,r,r*.91]), (p, _top, _side, t) => {
+    eyes.loft(rings.map(([z,r]) => [.065,.026,s*z,r*f.eye,r*.91*f.eye]), (p, _top, _side, t) => {
       p.z -= s*(p.x-.065)*.135
       if (t >= .75) return pupil
       return mix(limbus, iris, smooth(t,.25,.51) * (.82 - 6*(p.y-.026)))
@@ -28,7 +28,7 @@ function skull(ctx: Coat, { head, root, crest }: ChimeBones) {
     for (const lid of [-1,1]) {
       const rim = Array.from({ length: 11 }, (_, i) => {
         const a = Math.PI*i/10, high = Math.sin(a), upper = lid > 0
-        return [.065-.064*Math.cos(a), .024 + (upper ? .056 : -.051)*high,
+        return [.065-.064*f.eye*Math.cos(a), .024 + (upper ? .056 : -.051)*high*f.eye,
           s*(.131 + .01*Math.cos(a) + .011*high), .006+(upper ? .008 : .002)*high]
       })
       shape.tube(rim, (_, top) => mix(plum, color(0xae7c8d), .39 + .34*top), 7, 1)
@@ -48,8 +48,9 @@ function skull(ctx: Coat, { head, root, crest }: ChimeBones) {
     bone:crest, at:new V(.054,.115,0).applyMatrix4(seat), way:new V(-1,.55,0), soft:.136,
   }]))
   const sweep = new THREE.CubicBezierCurve3(new V(.293,-.004,0), new V(-.072,.088,0),
-    new V(-.41,.437,0), new V(-.885,.339,0))
-  const lip = .078
+    new V(-.41 + (f.bellX+.885)*.49,f.arch,0), new V(f.bellX,f.bellY,0))
+  const lip = f.rim
+  const pearl = mix(color(0xbf99b9), color(0xffe2c7), .81*f.silver)
   const rows = sweep.getPoints(22).map((p,i) => {
     const t = i/22
     const r = .047 + .049*smooth(t,0,.24) - .032*smooth(t,.26,.66) + (lip-.064)*smooth(t,.83,1)
@@ -62,7 +63,7 @@ function skull(ctx: Coat, { head, root, crest }: ChimeBones) {
     rows.push([p.x,p.y,p.z,r])
   }
   bell.tube(rows, (_, top, _side, t) => t > .94 ? soot :
-    mix(plum, color(0xbf99b9), smooth(t,.21,.84) * (.66 - .28*top)), 14, 1)
+    mix(plum, pearl, smooth(t,.21,.84) * (.66 - .28*top + .2*f.silver)), 14, 1)
   bell.finish(true, (g, level) => {
     const { position } = g.attributes
     const count = position.count / (level === 2 ? (rows.length + 1) / 2 : rows.length)
@@ -222,7 +223,11 @@ export function chimeBody(ctx: Coat, b: ChimeBones) {
       const face = smooth(p.x, skullX-.21, skullX+.02) * smooth(p.y, top-.34, top-.11)
       const under = smooth(-rise,.24,.96) * smooth(p.x,-.38,-.062)
       const fade = smooth(top-p.y,.065,.29)
-      return mix(mix(basalt, plum, Math.abs(flank)**2 + face*.6*rise), ash,
+      // The older singer has a pale dusting of scales along the jaw and
+      // the two sides of the throat. Keep the dark surround at the eye.
+      const silver = f.silver * smooth(p.y,y+.04,top-.13) * (1-smooth(p.x,skullX,skullX+.19))
+        * smooth(Math.abs(flank),.42,.94) * (.44 + .09*Math.sin(91*p.y+42*p.x))
+      return mix(mix(basalt, plum, Math.abs(flank)**2 + face*.6*rise), ash, silver +
         under * (1 - .52*face) * (.62 + .38*fade))
     }, { rings:18, steps:3, sockets:[...hips, ...shoulders] })
   const cloth = ashCloth(h, span, x+f.ribs-.07)

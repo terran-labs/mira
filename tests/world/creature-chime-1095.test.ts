@@ -38,9 +38,9 @@ function checkElbow(mesh: SkinnedMesh, arm: ChimeBones['hands'][number], pose: s
   return true
 }
 
-describe('Chime', () => {
+describe.each(['adult','child','elder'] as const)('Chime %s', age => {
   it('shows no holes through either elbow as the forearms fold', () => {
-    const c = createChime()
+    const c = createChime(false,age)
     try {
       for (const name of ['listen','sing','walk','blow'] as const) {
         const times = Array.from({ length:19 }, (_,i) => i*.215)
@@ -58,7 +58,7 @@ describe('Chime', () => {
   })
 
   it.each([false, true])('keeps both grips and planted soles through detail changes (mobile %s)', mobile => {
-    const c = createChime(mobile)
+    const c = createChime(mobile,age)
     const { hands, legs, mouth } = c.bones
     try {
       expect(c.boneCount).toBeLessThanOrEqual(32)
@@ -66,10 +66,10 @@ describe('Chime', () => {
       const p = new Vector3()
       // Compare the actual skin at the tips. A complete skeleton can still
       // leave a foot, a hand or the end of the crest behind in a coarser mesh.
-      const { tailTip, crest, head } = c.bones
+      const { tailTip, crest, head, f } = c.bones
       const tips = [
         tailTip.localToWorld(new Vector3(-.38,-.117,0)),
-        crest.localToWorld(new Vector3(-.939,.224,0)),
+        crest.localToWorld(new Vector3(f.bellX-crest.position.x,f.bellY-crest.position.y,0)),
         head.localToWorld(new Vector3(.439,-.06,0)),
         ...legs.map(l => l.toes.localToWorld(new Vector3(.289,.021,0))),
         ...hands.map(a => a.fingers.localToWorld(new Vector3(0,-.13,-a.s*.043))),
@@ -91,8 +91,8 @@ describe('Chime', () => {
         })
         expect(active.size).toBe(c.boneCount)
         // The bell has a hollow bore. Its wall sits further from the axis.
-        expect(gap[1]).toBeLessThan(.083)
-        expect(Math.max(...gap.filter((_,j) => j !== 1))).toBeLessThan(.04)
+        expect(gap[1]).toBeLessThan((f.rim + .005)*f.scale)
+        expect(Math.max(...gap.filter((_,j) => j !== 1))).toBeLessThan(.04*f.scale)
         for (const pose of ['listen','sing','blow'] as const) {
           expect(c.pose(pose, level), pose).toBeLessThan(.001)
           for (const { toes, foot } of legs) {

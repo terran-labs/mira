@@ -11,9 +11,17 @@ import { chimeSurface } from './chimeSurface'
 const V = THREE.Vector3
 export type ChimePose = 'listen' | 'sing' | 'blow' | 'walk'
 
-const f = { hip: 1.40, ribs: .56, chest: .40, span: .248, throat: .93, reach: .21, arm: .62, tail: .88, beat: 1.62 }
+// One skeleton through growth. The throat lengthens before the full
+// sweep of the bell develops. Body scale also sets stride and reach in metres.
+const growth = {
+  child: { scale: .62, throat: .75, span: .248, beat: 1.37, eye: 1.16, bellX: -.494, bellY: .268, arch: .335, rim: .078, bow: -.038, silver: 0 },
+  adult: { scale: 1, throat: .93, span: .248, beat: 1.62, eye: 1, bellX: -.885, bellY: .339, arch: .437, rim: .078, bow: 0, silver: 0 },
+  elder: { scale: 1.045, throat: .965, span: .269, beat: 1.85, eye: 1, bellX: -1.106, bellY: .223, arch: .437, rim: .087, bow: .094, silver: 1 },
+}
+export type ChimeAge = keyof typeof growth
 
-function skeleton(root: THREE.Group) {
+function skeleton(root: THREE.Group, age: ChimeAge) {
+  const f = { hip: 1.40, ribs: .56, chest: .40, reach: .21, arm: .62, tail: .88, ...growth[age] }
   const hip = joint(root, 'Balance', 0, f.hip)
   const tail = joint(hip, 'Tail', -.13, .04)
   const tailTip = joint(tail, 'Tail tip', -.37, -.167)
@@ -109,9 +117,12 @@ function footprint(x: number, z: number, ground: Ground, turn: THREE.Quaternion,
 }
 
 function plant(b: ChimeBones, walking: boolean, cycle: number, ground: Ground) {
-  const { root, hip, heel, thigh, shin } = b
+  const { root, hip, heel, thigh, shin, f } = b
   const step = .55, travel = walking ? cycle * 2 * step : 0
-  root.position.set(travel,ground(travel,0),0)
+  // Keep the solve in body units, sampling the same ground as the other ages.
+  const sampleGround: Ground = f.scale === 1 ? ground : (x,z) => ground(x*f.scale,z*f.scale)/f.scale
+  const height = sampleGround(travel,0)
+  root.position.set(travel*f.scale,height*f.scale,0)
   // Finish both footprints before solving either leg. If one would
   // straighten completely, lower the pelvis rather than sliding a toe.
   for (const leg of b.legs) {
@@ -121,7 +132,7 @@ function plant(b: ChimeBones, walking: boolean, cycle: number, ground: Ground) {
     const x = walking ? step * (.54 - 2*phase + 2*smooth(t,0,1)) : .206*s
     const z = s*f.span*1.16
     const lift = .146*Math.sin(Math.PI*t)**2
-    const y = footprint(travel+x+.078,z,ground,normal,sample) - root.position.y + lift
+    const y = footprint(travel+x+.078,z,sampleGround,normal,sample) - height + lift
     const pitch = .42 + .18*x + lift
     goal.at.set(x+.078,y,z)
     goal.turn.setFromAxisAngle(across,pitch)
@@ -165,7 +176,7 @@ function moveChime(b: ChimeBones, pose: ChimePose, seconds: number, ground: Grou
   b.work.bubble = blow ? smooth(seconds,2.63,4.23) : 0
   const pulse = bell * Math.sin(4*seconds)
   const bob = walk ? Math.cos(2*turn-.41) : 0
-  hip.position.set(.028*weight + .09*dip, f.hip - .064 - .322*dip + (walk ? -.019 * Math.cos(2 * turn) : -.033*weight),
+  hip.position.set(.028*weight + .09*dip, f.hip - .064 - (.322 + .33*(f.throat-growth.adult.throat))*dip + (walk ? -.019 * Math.cos(2 * turn) : -.033*weight),
     walk ? .062 * Math.sin(turn) : .109*weight)
   hip.rotation.x = walk ? -.036*Math.sin(turn) : -.048*weight
   let miss = plant(b, walk, seconds / f.beat, ground)
@@ -176,7 +187,8 @@ function moveChime(b: ChimeBones, pose: ChimePose, seconds: number, ground: Grou
     blow ? -.07-.54*dip : sing ? .095*fill + .034*voice : .013*breath*(1-held) - .078*weight)
   b.breast.position.x = .31 + .018*breath*(1-held) + .042*held + .052*fill + .032*blowing
   b.throat.position.x = .086 + .007*breath*(1-held) + .053*voice + .022*blowing
-  const arch = blow ? .12-1.03*dip : sing ? .098*voice + .042*pulse : walk ? -.064+.061*bob : -.052
+  const arch = blow ? .12-1.03*dip
+    : (sing ? .098*voice + .042*pulse : walk ? -.064+.061*bob : -.052) - f.bow
   neck.rotation.set(.137*reach, -.066*reach, arch*.31 - .169*reach)
   bend.rotation.set(.087*attend(.15), -.125*attend(.15), arch*.35 - .059*attend(.15))
   nape.rotation.set(.032*pulse, -.093*attend(.37), arch*.34 + .099*weight)
@@ -231,13 +243,14 @@ function moveChime(b: ChimeBones, pose: ChimePose, seconds: number, ground: Grou
 }
 
 /** A glassworker for the lab. No terrain, browser, sound or encounter required. */
-export function createChime(mobile = false) {
+export function createChime(mobile = false, age: ChimeAge = 'adult') {
   const object = new THREE.Group(), root = joint(object, 'Chime')
-  const bones = skeleton(root), batch = new FaunaBatch(), surface = chimeSurface(mobile)
+  const bones = skeleton(root, age), batch = new FaunaBatch(), surface = chimeSurface(mobile)
   const { palette } = surface
   chimeBody({ palette, batch, mobile, random: randomStream(1095) }, bones)
   const glass = gather(bones.mouth)
   batch.build(object, palette.fur, palette.polished, !mobile)
+  root.scale.setScalar(bones.f.scale)
   function pose(name: ChimePose, level = 0, seconds = 0, ground: Ground = levelGlass) {
     root.userData.level = level
     const miss = moveChime(bones, name, seconds, ground)
