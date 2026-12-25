@@ -37,16 +37,15 @@ export function comb(ctx: Coat, patch: Patch, length: number, kid = false) {
       const relief = .64 * wave + .36 * tuft
       const face = trunk ? smooth(x, .49, .655) : 0
       if (trunk) {
-        // One set of rows across body, socket and leg. Blending two unrelated
-        // texture coordinates could reverse the grain within a single ring.
-        // Turn the rows progressively as they climb up the neck to the nose.
-        const turn = Math.max(0, x - .52 + 1.44 * (y - .9) + .56 * z + .12)
-        const bend = turn < .24 ? turn * turn / .48 : turn - .12
-        const row = 3.45 * (x - .46 * y + .007 * curl) + 5.8 * bend
-        const along = -1.32 * y - .42 * x + .76 * Math.abs(z) + .012 * wave
-        // Short fine hair on the cheek. Keep the grain running lengthwise
-        // even over the kid's broad bridge and the raised lip of the orbit.
-        uv.set(along * (kid ? 2.25 : 1) + face * 6 * (x - y + .32), row)
+        // On the coarse neck rings a long fibre can turn a corner at
+        // each triangle. Shorten the run as it climbs the shoulder.
+        // Across the nose, keep a row at the same distance from the midline.
+        const across = Math.sqrt(z * z + .0009)
+        const front = smooth(x, .02, .32)
+        const flank = x - .46 * y
+        const row = flank + smooth(x, .36, .7) * (.31 + 1.35 * z - flank)
+        const along = -1.32 * y - .42 * x + .76 * across + front * (4.1 * x - 8.6 * (y - .58))
+        uv.set(along * (kid ? 1.5 : 1) + face * 3.6 * (x - y + .38) + .009 * wave, 3.45 * (row + .003 * curl))
       } else {
         uv.set(uv.x * .4, uv.y + .04 * curl + .013 * tuft)
       }
