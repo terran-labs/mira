@@ -352,18 +352,20 @@ export function christmasStage({ scene, live, ground: snow, camp, fire, seed, le
   }
 
   function dance() {
-    size = 5.55
+    size = 6.25
     // A loose arc at the front leaves a sightline through the two smallest dancers.
     const order = [5,2,7,8,3,0,11,1,12,4,9,6,10]
     const ring = order.map((id,i) => {
       const t = seconds*4.9 + [1.8,.65,1.45,1.29,-.55,.95,1.8,1.42,2.8,1.17,.87,1.95,2.9][i]
       const kick = .55+.45*sin(t)
       const small = players[id].root.scale.x < .6
-      const a = .45 + (2*PI-.9)*i/12
-      const r = 4.36 + .14*cos(i*2.24) - (small ? .27 : 0)
+      // The nearest shoulders line up in projection in a perfect circle. Stagger
+      // the near and far partners in depth and leave room to see each face.
+      const a = [.35,.79,1.33,1.85,2.31,2.74,3.16,3.61,4.05,4.47,4.98,5.5,5.91][i]
+      const r = [3.98,4.22,4.02,4.98,3.43,4.48,4.4,4.51,3.61,4.98,4.07,4.21,3.89][i]
       const foot = [1,1,-1,1,-1,-1,1,-1,1,1,-1,-1,1][i]
-      const neighbour = [1,-1,1,-1,1,-1,1,-1,1,1,-1,1,-1][i]
-      const p = pose(id, r*sin(a), r*cos(a), -PI/2-a + .18*neighbour, {
+      const neighbour = [1,-1,-1,-1,1,-1,1,-1,1,1,1,1,-1][i]
+      const p = pose(id, r*sin(a), r*cos(a), -PI/2-a + (i === 1 || i === 11 ? .48 : .21)*neighbour, {
         turn: -.61*neighbour, nod: small ? -.31 : .11*sin(t+i), tilt: .53*cos(t),
         foot, kick, hop: small ? .34*Math.max(0,sin(t-.34))**2 : 0, smile: .83+.14*cos(t),
       })
@@ -398,7 +400,7 @@ export function christmasStage({ scene, live, ground: snow, camp, fire, seed, le
     rey.pelvis.rotation.set(0,0,0)
     rey.torso.rotation.set(seated ? -.125 : -.035, 0, seated ? -.048 : .025)
     rey.head.rotation.set(seated ? .23+.036*cos(seconds) : .068,
-      seated ? .31+.06*sin(seconds*.8) : .05, seated ? -.14 : .074)
+      seated ? .08+.06*sin(seconds*.8) : .05, seated ? -.14 : .074)
     for (const side of [-1,1]) {
       const leg = side < 0 ? rey.leftLeg : rey.rightLeg
       const arm = side < 0 ? rey.leftArm : rey.rightArm
@@ -437,11 +439,10 @@ export function christmasStage({ scene, live, ground: snow, camp, fire, seed, le
     gestures(0,seconds,cue,{ gathering:{ ...camp, hearth:camp.origin, seed, phase:0, seats:[], stop:0, parking:camp.origin },
       hour:20, settled:1, speech:{ speaker:0, voiceOpen:.7, meaning:'visitor', untilCall:-.55-.43*sin(seconds),replyDelay:2.3 } },1)
     campHands(teacher.bones,cue)
-    pose(2,-1.66,-2.74,1.06,{sit:true,turn:-.3,nod:.24})
-    pose(4,.01,-3.27,1.57,{sit:true,turn:.48,nod:.19,tilt:-.25})
-    pose(10,.55,-2.14,1.33,{sit:true,turn:.43,nod:-.24,tilt:-.36})
-    pose(3,1.43,-2.49,.84,{sit:true,nod:-.21,turn:-.27,smile:.67})
-    pose(6,2.66,.83,3.21,{sit:true,nod:.13,turn:.09})
+    pose(2,-.99,-3.04,1.06,{sit:true,turn:-.3,nod:.24})
+    pose(4,.72,-3.52,1.57,{sit:true,turn:.48,nod:.19,tilt:-.25})
+    pose(10,.93,-2.04,1.33,{sit:true,turn:.43,nod:-.24,tilt:-.36})
+    pose(6,3.02,1.06,3.54,{sit:true,nod:.13,turn:.09})
   }
 
   function mark(root: T.Group) {
