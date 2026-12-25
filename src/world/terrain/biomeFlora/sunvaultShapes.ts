@@ -50,15 +50,15 @@ export function sunvaultWood(lod: Tier, limb: Limb, ease: (parent: Path, w: numb
     const axis = path(1).sub(path(0)).normalize()
     const side = new Vector3(-axis.z, 0, axis.x).normalize()
     const up = side.clone().cross(axis)
-    function point(t: number, s: number) {
+    function point(t: number, s: number, height = 1) {
       const r = radius(t)
-      const p = path(t).addScaledVector(up, r * (s ? -.94 : 1)).addScaledVector(side, .88 * r * s)
+      const p = path(t).addScaledVector(up, r * height).addScaledVector(side, .75 * r * s)
       const tone = from.clone().lerp(new Color(to), t).multiplyScalar(.82)
       return vertex(tile.rind, .5 + .5 * s, t, [p, tone, new Color(0), bark])
     }
-    const base = point(0, 0), crest = point(.25, 0), end = point(1, 0)
-    const left = point(.1, -1), right = point(.1, 1)
-    const a = point(.75, -1), b = point(.75, 1)
+    const base = point(0, 0), crest = point(.22, 0), end = point(1, 0)
+    const left = point(.2, -1, -.65), right = point(.2, 1, -.65)
+    const a = point(.74, -1, -.8), b = point(.74, 1, -.8)
     faces.push(base, crest, left, left, crest, a, a, crest, end,
       base, right, crest, right, b, crest, b, end, crest)
   }
