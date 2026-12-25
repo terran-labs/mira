@@ -2037,12 +2037,11 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
   const streamGain = uniform(riverCaustics.value).setGroup(renderGroup).onRenderUpdate(() => riverCaustics.value)
   const streamFrequency = uniform(riverCausticScale.value).setGroup(renderGroup).onRenderUpdate(() => riverCausticScale.value)
   // A fall is a thin sheet, however long the sight line down it: its lip is not deep water.
-  const thin = (distance: N): N => calm ? distance : distance.min(mix(float(1e4), float(0.5), current))
+  const sheet = (distance: N): N => calm ? distance : distance.min(mix(float(1e4), float(0.5), current))
   const behind = (distance: N): N => least ? distance.max(sightPath(least, grazingHere)) : distance
-  const sheet = (distance: N): N => thin(behind(distance))
   refractThrough(material, { x: sx.add(undersideRipple.x), z: sz.add(undersideRipple.y) }, depth, {
-    opacity: distance => callWaterOpacity(float(0), foamOpacity, sheet(distance), extinction, opticalGrazing),
-    absorb: distance => absorbExtra(sheet(distance)),
+    opacity: distance => callWaterOpacity(float(0), foamOpacity, sheet(behind(distance)), extinction, opticalGrazing),
+    absorb: distance => absorbExtra(sheet(behind(distance))),
     coverage: max(shoreClear, foamOpacity).mul(riverFade).mul(inAirSurface),
     // Keep the bed's shore coverage over a hull just under the surface.
     // Receiver distance still drives the light transmitted through it.
