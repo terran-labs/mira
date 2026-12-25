@@ -166,7 +166,7 @@ describe('choosing the starting level', () => {
         return 'frame'
       }
       const game = Object.assign(Object.create(Game.prototype), {
-        paused: true, started: true, systems: [], quality: c, prepareClimbedLevel() {}, drawWorldCapture() {}, async finishWorldFrame() {}, copyFrame,
+        paused: true, started: true, systems: [], quality: c, drawWorldCapture() {}, async finishWorldFrame() {}, copyFrame,
         renderer: { backend: {}, getPixelRatio: () => ratio, setPixelRatio: (next: number) => { ratio = next } },
         redrawPaused: vi.fn(),
       })
@@ -494,16 +494,19 @@ describe('levels, fine-tuning and the governor', () => {
     play(c, 60000, 40); expect(c.getQualityState().level).toBe(4)
     c.dispose()
   })
-  it('takes a level climb at a covered moment and records what it built', async () => {
+  it('keeps an earned level climb through the lobby, and records what it built once an entry takes it', async () => {
     // The automatic ceiling held to High's own ratio: earn any TAAU/terrain rung at High first, then pending level climb to 4.
     const { c } = await boot({ adapter: 'available', local: store({ [MAX_RATIO_KEY]: String(LEVELS[3].pixelRatio) }) })
     for (let i = 0; i < 40 && c.governor.pendingLevel === null; i++) play(c, 2500)
     expect(c.getQualityState().level).toBe(3); expect(c.governor.pendingLevel).toBe(4)
-    c.frame(metrics(VSYNC), false)
+    // The lobby: nothing climbs there, where it stalled the galaxy, and nothing is forgotten (#932).
+    for (let i = 0; i < 200; i++) c.frame(metrics(VSYNC), false)
+    expect(c.getQualityState().level).toBe(3); expect(c.governor.pendingLevel).toBe(4)
+    expect(c.takePendingClimb()?.level).toBe(4)
     expect(c.getQualityState().level).toBe(4)
     c.frame(metrics(VSYNC, 7)); c.frame(metrics(VSYNC, 2))
     expect(c.levelChanges.at(-1)).toEqual({ from: 3, to: 4, by: 'governor', covered: true, pipelinesCreated: 9 })
-    // Without a covered moment the climb is taken after the grace period, and says so.
+    // Without an entry the climb is taken after the grace period, and says so.
     play(c, 120000)
     expect(c.getQualityState().level).toBe(5)
     expect(c.levelChanges.at(-1)).toMatchObject({ from: 4, to: 5, covered: false })
@@ -558,6 +561,24 @@ describe('levels, fine-tuning and the governor', () => {
     finishWarm!()
     expect(c.getQualityState()).toMatchObject({ auto: false, rung: start })
     c.dispose()
+  })
+
+  it('prepares a new choice of who draws the mist behind the veil, and only when it needs a build (#954)', async () => {
+    const { c } = await boot({ adapter: 'available' })
+    const labels: string[] = []
+    let cold = true
+    c.needsPostWarm = () => cold
+    c.preparePostChange = (label, apply) => { labels.push(label); apply() }
+    try {
+      params.set('post.mistMatch', 1)
+      expect(labels).toEqual(['Updating post effects'])
+      cold = false
+      params.set('post.mistMatch', 2)
+      expect(labels).toHaveLength(1)
+    } finally {
+      params.set('post.mistMatch', 0)
+      c.dispose()
+    }
   })
 
   it('reports measured displayHz and keeps gfx.cap60 off by default (#105)', async () => {

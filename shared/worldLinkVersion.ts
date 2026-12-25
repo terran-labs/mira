@@ -87,6 +87,29 @@ export function matchingLinkVersion(recipe: string, sierra: boolean, value: (id:
   return null
 }
 
+/**
+ * What is wrong with a row as the room server would meet it (#1036), given the room's own registry
+ * lookup and its validation: nothing when the room declares the setting as a world setting and
+ * stores both the fresh and the legacy value exactly. A row whose setting is declared only in a
+ * module the room never imports, or whose fresh value lies outside the declared range, would be
+ * dropped or changed by the room while every client builds from it.
+ */
+export function linkRowProblems(
+  row: LinkVersionRow,
+  lookup: (id: string) => { scope?: string } | undefined,
+  store: (id: string, value: number) => unknown,
+): string[] {
+  const def = lookup(row.id)
+  if (!def) return [`${row.id}: the room does not declare this setting`]
+  if (def.scope !== 'world') return [`${row.id}: not a world setting, so the room never shares it`]
+  const problems: string[] = []
+  for (const [name, value] of [['value', row.value], ['legacy', row.legacy]] as const) {
+    const stored = store(row.id, value)
+    if (stored !== value) problems.push(`${row.id}: the room stores ${name} ${value} as ${String(stored)}`)
+  }
+  return problems
+}
+
 /** Read a link's version marker value; 0 when absent or malformed. */
 export function parseLinkVersion(raw: string): number {
   const n = Number(raw.trim())

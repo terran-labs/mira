@@ -5,12 +5,12 @@
  * Delays and the retry count are tuning and are not pinned.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { params } from '../../shared/params'
-import { VOICE_RENEW_HARD_BYTES, VOICE_RENEW_MIN_AGE_MS, VOICE_RENEW_SOFT_BYTES, VOICE_ROSTER_GRACE_MS, voiceOn } from '../../shared/voice'
+import { params, voiceRange } from '../../shared/params'
+import { VOICE_RENEW_COVER_MS, VOICE_RENEW_HARD_BYTES, VOICE_RENEW_MIN_AGE_MS, VOICE_RENEW_SOFT_BYTES, VOICE_REPEAT_MS, VOICE_ROSTER_GRACE_MS, voiceOn } from '../../shared/voice'
 
-interface FakeState { status: 'off' | 'requesting' | 'live' | 'error'; muted: boolean; speaking: boolean; failure?: string; ended?: string }
+interface FakeState { status: 'off' | 'requesting' | 'live' | 'error'; muted: boolean; speaking: boolean; waiting?: boolean; failure?: string; ended?: string }
 const made: FakeSession[] = []
-/** What the next sessions' enable() does: 'live', or a failure name to refuse the microphone with. */
+/** What the next sessions' enable() does: 'live', 'waiting' for a join the room has yet to answer, or a failure name to refuse the microphone with. */
 let nextEnable: string = 'live'
 class FakeSession {
   state: FakeState = { status: 'off', muted: false, speaking: false }
@@ -20,7 +20,7 @@ class FakeSession {
   constructor(readonly options: { muted?: boolean; onState(state: FakeState): void }) { made.push(this); if (options.muted) this.state = { ...this.state, muted: true } }
   set(patch: Partial<FakeState>) { this.state = { ...this.state, ...patch }; this.options.onState(this.state) }
   async enable() {
-    if (nextEnable === 'live') { this.set({ status: 'live' }); return true }
+    if (nextEnable === 'live' || nextEnable === 'waiting') { this.set({ status: 'live', waiting: nextEnable === 'waiting' }); return true }
     this.set({ status: 'error', failure: nextEnable })
     return false
   }
@@ -35,14 +35,18 @@ class FakeSession {
   selectedCandidateTypes() { return Promise.resolve([]) }
   connectionSummary() { return '' }
   get hasConnectedPeer() { return false }
+  readonly earshot = true
 }
 vi.mock('../../src/voice/VoiceSession', () => ({ VoiceSession: FakeSession }))
 
 /** Controls made by a test, so none keeps its own timer past it. */
 const open: { dispose(): void }[] = []
 let now = 0
-const sent: { type: string; channel?: string; open?: boolean }[] = []
-beforeEach(() => { made.length = 0; sent.length = 0; nextEnable = 'live'; now = 1_000; vi.spyOn(performance, 'now').mockImplementation(() => now) })
+const sent: { type: string; channel?: string; open?: boolean; m?: number; ids?: number[] }[] = []
+/** Metres from the camera to the player's own vehicle, and whom the player has muted. */
+let cameraAway = 0
+const muted = new Set<number>()
+beforeEach(() => { made.length = 0; sent.length = 0; nextEnable = 'live'; now = 1_000; cameraAway = 0; muted.clear(); vi.spyOn(performance, 'now').mockImplementation(() => now) })
 afterEach(() => { for (const vc of open.splice(0)) vc.dispose(); vi.useRealTimers(); params.set(voiceOn.def.id, true); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 async function control(host: { panelsOpen?(): boolean; paused?(): boolean } = {}) {
@@ -60,8 +64,8 @@ async function control(host: { panelsOpen?(): boolean; paused?(): boolean } = {}
     switches: { elementVoice: false, listenOnly: false, echoCancellation: true, relayOnly: false },
     name: id => `P${id}`, otherHumans: () => 1,
     audio: { voiceContext: {} as AudioContext, unlock: async () => {}, attachSpeech: () => undefined },
-    send: (message: { type: string }) => { sent.push(message) }, position: () => undefined,
-    muted: () => false, mutedIds: () => [], setMuted: () => {}, onMuteChange: () => () => {},
+    send: (message: { type: string }) => { sent.push(message) }, position: () => undefined, listenerReach: () => cameraAway,
+    muted: id => muted.has(id), mutedIds: () => [...muted], setMuted: () => {}, onMuteChange: () => () => {},
     isHost: () => false, ...host,
   })
   open.push(vc)
@@ -247,7 +251,7 @@ describe('voice comes back by itself', () => {
   /** Another player whose voice this listener hears, loud while `heard.level` is 1. */
   const speaker = (vc: unknown) => {
     const heard = { level: 1 }
-    ;(vc as { speakers: Map<number, unknown> }).speakers.set(2, { level: () => heard.level, position() {}, dispose() {} })
+    ;(vc as { speakers: Map<number, unknown> }).speakers.set(2, { level: () => heard.level, presence: () => 1, position() {}, dispose() {} })
     return heard
   }
 
@@ -321,7 +325,7 @@ describe('voice comes back by itself', () => {
   // "Reconnecting", the mute button vanishing, or a mute tapped in that second being lost.
   it('keeps the control reading on across a renewal, and holds a mute tapped during it', async () => {
     const c = await turnedOn()
-    const inner = c.vc as unknown as { summary(): string; join: { textContent: string }; mic: { hidden: boolean; onclick(): void } }
+    const inner = c.vc as unknown as { summary(): string; join: { textContent: string }; mic: { hidden: boolean; onclick(): void }; chip: { textContent: string } }
     await c.frame(true, VOICE_RENEW_MIN_AGE_MS + 1)
     const shown = { summary: inner.summary(), join: inner.join.textContent, mic: inner.mic.hidden }
     expect(shown.mic).toBe(false)
@@ -339,6 +343,9 @@ describe('voice comes back by itself', () => {
       expect(c.live()).toBe(0) // between the two sessions
       expect({ summary: inner.summary(), join: inner.join.textContent, mic: inner.mic.hidden }).toEqual(shown)
       c.mute() // tapped while there is no live session
+      // The bug: a chip that still read "Mic on" earned a second tap, which opened the microphone again.
+      expect(inner.chip.textContent).toContain('muted')
+      expect(inner.summary()).toContain('muted')
       release()
       for (let i = 0; i < 10 && c.live() === 0; i++) await c.frame()
     } finally {
@@ -347,6 +354,29 @@ describe('voice comes back by itself', () => {
     expect(c.live()).toBe(1)
     expect(made.at(-1)!.state.muted).toBe(true)
     expect(inner.summary()).toContain('muted')
+  })
+
+  // The new session has a microphone but no answer from the room yet (#977): still the old picture,
+  // unless the answer takes so long that the picture would be untrue.
+  it('keeps the control reading on until the room answers the renewed session, but not for ever', async () => {
+    const c = await turnedOn()
+    const summary = () => (c.vc as unknown as { summary(): string }).summary()
+    const renewed = async () => {
+      nextEnable = 'waiting'
+      await c.frame(true, VOICE_RENEW_MIN_AGE_MS + 1)
+      const old = made.at(-1)!
+      old.answerBytes = VOICE_RENEW_HARD_BYTES
+      await c.frame()
+      await c.frame()
+      expect(made.at(-1)).not.toBe(old)
+    }
+    await renewed()
+    expect(summary()).toBe('On')
+    made.at(-1)!.set({ waiting: false })
+    expect(summary()).toBe('On')
+    await renewed()
+    await c.frame(true, VOICE_RENEW_COVER_MS + 1)
+    expect(summary()).toBe('Connecting')
   })
 
   // What the others see when someone's connection renews: nothing. The bug: a name blinking out
@@ -492,7 +522,7 @@ describe('voice through a pause, with the game loop stopped', () => {
   it('clears a talking mark when the speaker stops, and shows one who starts', async () => {
     const c = await turnedOn()
     const heard = { level: 1 }
-    ;(c.vc as unknown as { speakers: Map<number, unknown> }).speakers.set(2, { level: () => heard.level, position() {}, dispose() {} })
+    ;(c.vc as unknown as { speakers: Map<number, unknown> }).speakers.set(2, { level: () => heard.level, presence: () => 1, position() {}, dispose() {} })
     await c.frame(true, 200)
     expect(c.vc.isSpeaking(2)).toBe(true)
     heard.level = 0
@@ -606,8 +636,62 @@ describe('the mic chip through a pause', () => {
   })
 })
 
+// Chrome lists the system's own choice as well as the microphone it stands for (#855). The bug:
+// with one microphone, a picker came up with nothing to choose.
+describe('the microphone picker', () => {
+  it.each([
+    ['hides for one microphone', ['builtin'], true],
+    ['hides for one microphone that Chrome lists again', ['default', 'communications', 'builtin'], true],
+    ['shows for two', ['default', 'builtin', 'headset'], false],
+  ])('%s', async (_, ids, hidden) => {
+    const c = await turnedOn()
+    Object.assign(made.at(-1)!, { inputs: () => Promise.resolve(ids.map(id => ({ id, label: id }))) })
+    const inner = c.vc as unknown as { inputPick: { hidden: boolean }; inputRow: { hidden: boolean }; onDevices(): void }
+    inner.onDevices()
+    await c.settle()
+    expect(inner.inputPick.hidden).toBe(hidden)
+    expect(inner.inputRow.hidden).toBe(false) // the level meter stays either way
+  })
+})
+
 // Opening a microphone takes a moment (#855). The bug: one picked in that moment was refused, the
 // first one stayed, and the player was told that the second could not be opened.
+describe('a join the room has not answered yet (#977)', () => {
+  // The bug: "On" and "Mic on" while nobody can hear this player.
+  it('reads as connecting, never as on, until the answer', async () => {
+    nextEnable = 'waiting'
+    const c = await turnedOn()
+    await c.frame()
+    const inner = c.vc as unknown as { summary(): string; chip: { textContent: string; hidden: boolean }; status: { textContent: string } }
+    expect(inner.chip.hidden).toBe(false)
+    expect(inner.chip.textContent).not.toContain('Mic on')
+    expect(inner.summary()).toBe('Connecting')
+    expect(inner.status.textContent).toContain('Connecting')
+    made.at(-1)!.set({ waiting: false })
+    expect(inner.chip.textContent).toContain('Mic on')
+    expect(inner.summary()).toBe('On')
+  })
+})
+
+describe('a room that never lets the player speak (#977)', () => {
+  // The bug: attempts that each took long to fail counted as voice having worked, so the microphone
+  // opened and closed for ever.
+  it('is given up after a few tries, however long each one takes', async () => {
+    nextEnable = 'waiting'
+    const c = await turnedOn()
+    for (let i = 0; i < 40; i++) {
+      await c.frame(true, 26_000)
+      const last = made.at(-1)!
+      if (!last.disposed) last.set({ status: 'error', ended: 'timeout', waiting: false })
+    }
+    const tries = made.length
+    await c.frame(true, 60_000)
+    await c.frame()
+    expect(made.length).toBe(tries)
+    expect(c.live()).toBe(0)
+  })
+})
+
 describe('picking a second microphone while the first is still opening', () => {
   /** A live session on the built-in microphone that, like the real one, opens one at a time. */
   async function picking() {
@@ -664,5 +748,32 @@ describe('picking a second microphone while the first is still opening', () => {
     await settle(false)
     expect(mic).toEqual({ using: 'headset', settle: undefined })
     expect(inner.message).not.toBe('')
+  })
+})
+
+describe('whom the room is asked to relay (#856)', () => {
+  const ranges = () => sent.filter(m => m.type === 'voice-range').map(m => m.m!)
+
+  it('reaches past a camera left far behind, so a friend beside it is still heard', async () => {
+    const { frame } = await turnedOn()
+    await frame()
+    expect(ranges()).toEqual([voiceRange.value])
+    cameraAway = 3_050
+    await frame(true, 2_000)
+    // A friend at the camera's own range is this far from the vehicle the room measures from.
+    expect(ranges().at(-1)!).toBeGreaterThanOrEqual(voiceRange.value + cameraAway)
+  })
+
+  it('says its range and its mutes again, the empty list too, so one the room lost does not last', async () => {
+    const { vc, frame } = await turnedOn()
+    const mutes = () => sent.filter(m => m.type === 'voice-mutes').map(m => m.ids)
+    await frame()
+    muted.add(7); (vc as unknown as { sendMutes(): void }).sendMutes()
+    muted.clear(); (vc as unknown as { sendMutes(): void }).sendMutes()
+    expect(mutes()).toEqual([[7], []])
+    const before = ranges().length
+    await frame(true, VOICE_REPEAT_MS)
+    expect(mutes()).toEqual([[7], [], []])
+    expect(ranges().length).toBe(before + 1)
   })
 })

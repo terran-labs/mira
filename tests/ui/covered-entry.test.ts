@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { Mesh, MeshBasicMaterial, PerspectiveCamera, Scene, error as rendererError } from 'three/webgpu'
+import { Group, Mesh, MeshBasicMaterial, PerspectiveCamera, Scene, error as rendererError } from 'three/webgpu'
 import { coverPose } from '../../src/core/coveredFleet'
 import { guardDevice } from '../../src/core/deviceLoss'
 import { params } from '../../shared/params'
@@ -181,7 +181,7 @@ it('takes gesture-only input immediately and joins from the lobby form once the 
 it('uses the covered entry when returning after Exit World', () => {
   const { shell } = flight()
   const closeMenu = Shell.prototype.closeMenu.bind(shell)
-  Object.assign(shell, { started: true, leftWorld: true, enterWithoutFlight: vi.fn() })
+  Object.assign(shell, { started: true, leftWorld: true, sessionNet: () => undefined, enterWithoutFlight: vi.fn() })
   closeMenu()
   expect(shell.enterWithoutFlight).toHaveBeenCalledOnce()
 })
@@ -213,7 +213,36 @@ it('retires saved pose and marks leftWorld on ejection so returning spawns fresh
   expect(shell.leftWorld).toBe(true)
   expect(onLeaveWorld).toHaveBeenCalledOnce()
   expect(ascent).toHaveBeenCalledOnce()
-  expect(showRoomNotice).toHaveBeenCalledWith('You were ejected from this world by Host. You can go back in any time.', [])
+  expect(showRoomNotice).toHaveBeenCalledWith('You were ejected from this world by Host. You can go back in any time.', [], true)
+})
+
+// #988: a guest ejected while paused came back to the pause screen over the lobby, and a reason that had
+// been shown for 20 seconds while nobody was looking.
+it('ends the pause of an ejected player before the lobby opens', () => {
+  const { shell } = flight()
+  const order: string[] = []
+  Object.assign(shell, {
+    started: true, userPaused: true, pauseControl: { resume: (by: string) => order.push(`resume ${by}`) },
+    onLeaveWorld: vi.fn(), ascent: vi.fn(async () => { order.push('ascent') }), showRoomNotice: vi.fn(), playerPanel: { close: vi.fn() },
+  })
+  Shell.prototype.ejected.call(shell, 'Host', 'none', null)
+  expect(order).toEqual(['resume user', 'ascent'])
+})
+
+it('keeps the ejected notice up until the player is back to read it', () => {
+  vi.useFakeTimers()
+  const win = new EventTarget(), notice = { hidden: true, setAttribute() {}, replaceChildren() {}, append() {}, parentElement: null }
+  vi.stubGlobal('window', win)
+  vi.stubGlobal('document', { createElement: () => ({}) })
+  const shell = Object.assign(Object.create(Shell.prototype), { roomNotice: notice, bottomStack: { append() {} }, element: { classList: { add() {}, remove() {} } } }) as unknown as Shell
+  shell.showRoomNotice('You were ejected.', [], true)
+  vi.advanceTimersByTime(600_000)
+  expect(notice.hidden).toBe(false)
+  win.dispatchEvent(new Event('pointermove'))
+  vi.advanceTimersByTime(1000)
+  expect(notice.hidden).toBe(false)
+  vi.advanceTimersByTime(600_000)
+  expect(notice.hidden).toBe(true)
 })
 
 it('keeps the default Alpine row title after entering a generated room', () => {
@@ -1115,7 +1144,13 @@ it('dispatches WebGPU relief PostChain discovery ahead of small systems and dist
   const scene = new Scene()
   const nearMesh = new Mesh()
   const farMesh = new Mesh()
-  scene.add(nearMesh, farMesh)
+  // A shader that takes the longest to build, out of sight at the start: hidden, inside a hidden group.
+  const slowMesh = new Mesh()
+  const hidden = new Group()
+  slowMesh.visible = hidden.visible = false
+  hidden.add(slowMesh)
+  scene.add(nearMesh, farMesh, hidden)
+  let slowInFirstWorldDraw: boolean | null = null
   const backend = {
     device: { queue: { onSubmittedWorkDone: async () => {} } },
     createRenderPipeline(_obj: unknown, promises: Promise<unknown>[] | null) {
@@ -1127,6 +1162,7 @@ it('dispatches WebGPU relief PostChain discovery ahead of small systems and dist
     render: vi.fn(() => {
       if (preTargetSceneMask === -1) preTargetSceneMask = nearMesh.layers.mask
       events.push('world')
+      if (nearMesh.layers.mask) slowInFirstWorldDraw ??= slowMesh.visible && hidden.visible && !slowMesh.frustumCulled
       backend.createRenderPipeline({ object: nearMesh, scene, pipeline: {}, geometry: nearMesh.geometry }, null)
     }),
     coveredVariantKey: (preset: { level: number; shed?: boolean }) => `${preset.level}:${preset.shed ? 's' : 'f'}`,
@@ -1148,6 +1184,9 @@ it('dispatches WebGPU relief PostChain discovery ahead of small systems and dist
     },
   }
   const smallSystem = {
+    *precompileLongestMeshes() {
+      yield slowMesh
+    },
     *precompileMeshes() {
       events.push('hiddenWorldFx')
     },
@@ -1180,6 +1219,9 @@ it('dispatches WebGPU relief PostChain discovery ahead of small systems and dist
   // Discovery order: shed + lower-relief PostChain pre-dispatch (empty scene) -> primary world -> nearFleet -> hidden world FX -> warmAlternates -> smallSystem -> farFleet.
   expect(preTargetSceneMask).toBe(0)
   expect(nearMesh.layers.mask).toBe(1)
+  // Started last, the longest build would hold up the end of the entry for everyone (#1019).
+  expect(slowInFirstWorldDraw).toBe(true)
+  expect([slowMesh.visible, hidden.visible, slowMesh.frustumCulled]).toEqual([false, false, true])
   const idxPreShed = events.indexOf('post:3:s')
   const idxPreLower = events.indexOf('post:2:f')
   const idxWorld = events.indexOf('world')
@@ -1324,7 +1366,7 @@ it('routes WebGL 2 KHR_parallel_shader_compile through the single-batch LJF path
 
   // Exactly ONE Compiling graphics pipelines barrier (single unified batch instead of 2 or 5 serial barriers).
   expect(labels.filter(l => l === 'Compiling graphics pipelines')).toHaveLength(1)
-  // Single discovery sweep + single confirmation pass (not 6 CLIMB_SHARES slices + 2 confirmation passes).
+  // Single discovery sweep + single confirmation pass (not 6 ENTRY_SHARES slices + 2 confirmation passes).
   expect(labels.filter(l => l === 'Preparing world')).toHaveLength(2)
   // Both shed and lower relief post targets pre-dispatched before nearFleet; farFleet discovered before cpuWarm/ready().
   const idxNear = events.indexOf('nearFleet')

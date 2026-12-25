@@ -1,6 +1,6 @@
 /** Renderer-independent planet presets shared by the room and the lobby. */
 import { worldGravity, type ParamValue } from '../../shared/params'
-import { BIOME_NAMES } from '../../shared/recipes'
+import { BIOME_NAMES, MERGED_WORLDS } from '../../shared/recipes'
 import { SKY_PRESETS } from './sky/presets'
 import { planetWeather } from './weather/planetWeather'
 
@@ -23,7 +23,7 @@ export interface PlanetBody {
 export const ORDINARY_BODY: PlanetBody = { size: 1, heat: 0.5 }
 export interface PlanetRecipe {
   id: string
-  /** The biome's name, shown to players: on a world's label under its own name, in lower case. */
+  /** The world's name, shown to players: on a world's label under its own name, in lower case. A merged recipe carries the name of the world it joined. */
   label: string
   /** One line for the lobby card. */
   blurb: string
@@ -47,7 +47,9 @@ export interface PlanetRecipe {
 export const ISLAND_SIZES = { small: 520, medium: 680, large: 824 } as const
 export type IslandSize = keyof typeof ISLAND_SIZES
 
-// Biome names players see come from one list, BIOME_NAMES in shared/recipes.ts, by look. The
+// World names players see come from one list, BIOME_NAMES in shared/recipes.ts, by look. The
+// recipes of merged worlds ('obsidian', 'badlands') stay here so old saves and links open their
+// ground; their label is the world they joined (shared/recipes.ts MERGED_WORLDS, #1093). The
 // warm wetland (recipe id 'swamp', look 8) is the Mire, the owner's name of 16 November 2026;
 // it was "Methane swamp". Ids and stored values never change with a name.
 
@@ -256,11 +258,13 @@ export function planetById(id: string | null | undefined): PlanetRecipe | undefi
 }
 
 /**
- * Retired lobby destinations. Their recipes still resolve for saves, links and rooms.
- * Karaith merged into Kalraith (#690), and Badlands into Mars (#746). The private
- * playtest omits Mars from selection while the Desert prototype is in progress.
+ * Recipes the lobby does not offer. Their recipes still resolve for saves, links and rooms.
+ * The merged worlds come from the one merge map (shared/recipes.ts MERGED_WORLDS): Obsidian is
+ * the obsidian country of the Fire world (#690) and the Badlands are a region of Mars (#746).
+ * Mars itself is a world; the private playtest omits it from selection while the Desert
+ * prototype is in progress.
  */
-export const LOBBY_ORBIT_HIDDEN: ReadonlySet<string> = new Set(['obsidian', 'badlands', 'ares'])
+export const LOBBY_ORBIT_HIDDEN: ReadonlySet<string> = new Set([...Object.keys(MERGED_WORLDS), 'ares'])
 
 /** The destinations offered in the lobby galaxy and flat selector. */
 export function lobbyOrbitPlanets(): readonly PlanetRecipe[] {

@@ -39,6 +39,8 @@ import {
   failureExcerpt,
   formatSummary,
   parseBrowserChecks,
+  describeAutoProbe,
+  describeSecondWorldProbe,
   describeUltraProbe,
   parseGlErrorProbe,
   parseNetSmoke,
@@ -188,18 +190,62 @@ test('parseGlErrorProbe requires both webgl and webgpu clean lines and marker', 
   assert.equal(parseGlErrorProbe(clean.replace('webgl: GL errors by phase {}', 'webgl: GL errors by phase {\n "play: err": {}\n}'), 0).ok, false)
 })
 
-test('describeUltraProbe names what Ultra built, and never reads an unfinished run as clean', () => {
-  const run = (built) => `webgpu: GL errors by phase {}\nwebgpu: built in play ${built}\nwebgpu: page errors 0 []`
-  assert.equal(describeUltraProbe(run('0 {}'), 0), 'Ultra, report only: 0 built in play')
+test('the extra probe runs name what they built, and never read an unfinished run as clean', () => {
+  const bare = (built) => `webgpu: GL errors by phase {}\nwebgpu: built in play ${built}\nwebgpu: page errors 0 []`
+  assert.equal(describeUltraProbe(bare('0 {}'), 0), 'Ultra, report only: 0 built in play')
   assert.equal(
-    describeUltraProbe(run('3 {"effects dropped":["graph a","pipeline a"],"effects back":["graph b"]}'), 1),
+    describeUltraProbe(bare('3 {"effects dropped":["graph a","pipeline a"],"effects back":["graph b"]}'), 1),
     'Ultra, report only: LOOK AT THIS: 3 built in play (effects dropped 2, effects back 1)',
   )
-  assert.match(describeUltraProbe('webgpu: 26 s dwell, 0 native builds []', 1), /did not finish \(exit 1\)/)
-  assert.match(describeUltraProbe(run('0 {}'), 1), /LOOK AT THIS: 0 built in play, but the probe failed/)
-  assert.match(describeUltraProbe(`webgpu: effects dropped did not happen (post effects are full, expected base)\n${run('0 {}')}`, 1), /LOOK AT THIS: effects dropped did not happen/)
-  assert.equal(describeUltraProbe(run('2 {"second world":["graph canopy","pipeline canopy"]}'), 1), 'Ultra, report only: LOOK AT THIS: 2 built in play (second world 2)')
-  assert.match(describeUltraProbe(`webgpu: second world did not happen (archipelago was not entered in 120 s)\n${run('0 {}')}`, 1), /LOOK AT THIS: second world did not happen/)
+  // On v26.12.2413 the Ultra run died after 0.8 s, and no line told anybody to read that.
+  assert.equal(describeUltraProbe('webgpu: 26 s dwell, 0 native builds []', 1), 'Ultra, report only: LOOK AT THIS: did not finish (exit 1)')
+  assert.match(describeUltraProbe(bare('0 {}'), 1), /LOOK AT THIS: 0 built in play, but the probe failed/)
+  assert.match(describeUltraProbe(`webgpu: effects dropped did not happen (post effects are full, expected base)\n${bare('0 {}')}`, 1), /LOOK AT THIS: effects dropped did not happen/)
+  const entered = 'entered: archipelago (look 3, seed 8526), hovercraft, throttle held 30 s, ended 178 m from the start'
+  const trip = (built) => `webgpu: second world ${entered}\n${bare(built)}`
+  assert.equal(describeSecondWorldProbe(trip('0 {}'), 0), `Second world, report only: 0 built in play; ${entered}`)
+  assert.equal(describeSecondWorldProbe(trip('2 {"second world":["graph canopy","pipeline canopy"]}'), 1), `Second world, report only: LOOK AT THIS: 2 built in play (second world 2); ${entered}`)
+  // Silence about the second world is not success.
+  assert.equal(describeSecondWorldProbe(bare('0 {}'), 0), 'Second world, report only: LOOK AT THIS: no word of the second world')
+  assert.match(describeSecondWorldProbe(`webgpu: second world did not happen (archipelago was not entered in 120 s)\n${bare('0 {}')}`, 1), /LOOK AT THIS: second world did not happen [^;]*$/)
+})
+
+test('describeAutoProbe names what each Auto step built, and never reads an incomplete run as clean', () => {
+  const start = { level: 4, auto: true, pinned: false, mobile: true, webgpu: true }
+  const quiet = { act: 'down', kind: 'resolution', from: 4, to: 4, built: [], cover: false, gapMs: 24, frames: 60 }
+  const edge = { ...quiet, to: 3, built: ['groundcover-merged', 'waterfall-mist'], gapMs: 323 }
+  const back = { ...quiet, act: 'up', from: 3 }
+  const hot = { ...quiet, act: 'hot', kind: 'hot', to: 3, gapMs: 22 }
+  const veryHot = { ...hot, act: 'very hot', kind: 'very hot', from: 3, to: 2, cover: true, gapMs: 62 }
+  const run = (steps, { start: s = {}, ...rest } = {}) =>
+    `auto steps ${JSON.stringify({ start: { ...start, ...s }, steps, refused: [], errors: [], webgpuAtEnd: true, ...rest })}\nAUTO PASS: finished`
+  assert.equal(describeAutoProbe(run([quiet, edge, back, hot, veryHot]), 0), [
+    'Auto in play on a phone, report only: LOOK AT THIS: 2 of 5 steps built a shader in view or raised a cover',
+    '  Cinematic to High | built groundcover-merged, waterfall-mist | cover no',
+    '  very hot: High to Medium | built nothing | cover yes',
+    '  3 other steps | built nothing | cover no',
+    '  Longest frame gaps, which depend on machine load: Cinematic to High 323 ms, very hot: High to Medium 62 ms, resolution down inside Cinematic 24 ms',
+  ].join('\n'))
+  const all = [quiet, { ...edge, built: [] }, back, hot, { ...veryHot, cover: false }]
+  assert.match(describeAutoProbe(run(all), 0), /^Auto in play on a phone, report only: 5 steps, nothing built in view, no cover\n {2}Longest/)
+  // Each way a run can miss what it is for. The heat steps alone cross levels, so they do not stand in for Auto's own.
+  const says = (steps, rest, what) => assert.match(describeAutoProbe(run(steps, rest), 0), new RegExp(`^Auto in play on a phone, report only: LOOK AT THIS: the run is not complete.*${what}`))
+  says([hot, veryHot], {}, 'Cinematic to High was never taken; High to Cinematic was never taken')
+  says([quiet, edge, hot, veryHot], { refused: [4] }, 'High to Cinematic was never taken, the game refused it')
+  says([quiet, edge, back, hot], {}, 'the very hot step changed no level')
+  says(all, { start: { pinned: true } }, 'Auto was off')
+  says(all, { start: { level: 3 } }, 'it started at High, not Cinematic')
+  says(all, { start: { mobile: false } }, 'the page did not run the phone profile')
+  says(all, { start: { webgpu: false } }, 'the run fell back to WebGL 2')
+  says(all, { webgpuAtEnd: false }, 'the run fell back to WebGL 2')
+  says(all, { errors: ['boom'] }, 'errors on the page: boom')
+  says([{ ...quiet, frames: 0 }, ...all.slice(1)], {}, '1 of 5 steps drew no frame')
+  // What an incomplete run did build is still named.
+  assert.match(describeAutoProbe(run([edge]), 0), /Cinematic to High \| built groundcover-merged/)
+  assert.equal(describeAutoProbe('GL ERROR PROBE: clean', 1), 'Auto in play on a phone, report only: LOOK AT THIS: did not finish (exit 1)')
+  // A fault it reports is counted under the summary, on whichever line of the check's report it stands.
+  const summary = formatSummary({ tier: 'production', passed: true, checks: [{ name: 'gl-error-probe', ok: true, counted: '2/2', report: `Ultra, report only: 0 built in play\n        ${describeAutoProbe(run([edge, back, hot, veryHot]), 0).replaceAll('\n', '\n        ')}` }] })
+  assert.match(summary, /READ BEFORE PROMOTING: 1 report line says LOOK \(gl-error-probe \(Auto in play on a phone\)\)\./)
 })
 
 test('parseQualityFrameCost requires 6 WebGPU + 6 WebGL 2 rows with finite metrics and rejects partial tables', () => {
@@ -467,6 +513,10 @@ test('a page or GL error at any level fails the frame cost check; its timings on
     // The fault (F4): a LOOK was only seen after the deploy. It is counted in one line under the summary.
     assert.ok(lines.includes('READ BEFORE PROMOTING: 1 report line says LOOK (frame-cost-timings).'), lines.join('\n'))
     assert.equal(lookLine(passing()), '')
+    const probe = (report) => lookLine({ checks: [{ name: 'gl-error-probe', ok: true, report }] })
+    assert.equal(probe('Ultra, report only: 0 built in play (150.0 s); Second world, report only: 0 built in play; entered: archipelago (90.0 s)'), '')
+    assert.match(probe('Ultra, report only: 0 built in play (150.0 s); Second world, report only: LOOK AT THIS: 12 built in play (90.0 s)'), /1 report line says LOOK \(gl-error-probe \(Second world\)\)/)
+    assert.match(probe(`${describeUltraProbe('', 1)} (0.8 s); ${describeSecondWorldProbe('', 1)} (0.8 s)`), /2 report lines say LOOK \(gl-error-probe \(Ultra\), gl-error-probe \(Second world\)\)/)
     // Inside a promotion the same count reads READ THIS: "before promoting" would be untrue there.
     assert.match(lookLine({ ...read(receipt), promoting: true }), /^READ THIS: 1 report line says LOOK/)
     assert.match(formatSummary({ ...read(receipt), fromReceipt: true }), /READ BEFORE PROMOTING: 1 report line says LOOK/)
@@ -505,6 +555,8 @@ test('a pass is saved for a later run only from an unchanged checkout and the ti
     assert.deepEqual(nonDefaultSettings({ switchLevels: '1' }, { MIRA_PROBE_GFX: '6', MIRA_PROBE_PLANET: '' }), ['--switch-levels', 'MIRA_PROBE_GFX'])
     assert.deepEqual(nonDefaultSettings({}, { MIRA_PROBE_PLANET: 'lava' }), ['MIRA_PROBE_PLANET'])
     assert.deepEqual(nonDefaultSettings({}, { MIRA_PROBE_SECOND: 'archipelago' }), ['MIRA_PROBE_SECOND'])
+    // Left set in the shell, it would run the report-only Auto pass where the blocking probe belongs (#961).
+    assert.deepEqual(nonDefaultSettings({}, { MIRA_PROBE_AUTO: '1' }), ['MIRA_PROBE_AUTO'])
     // The frame cost check draws other parameters or another camera with these two.
     assert.deepEqual(nonDefaultSettings({}, { MIRA_FRAME_COST_PARAMS: '{}', MIRA_FRAME_COST_SKY: '1' }), ['MIRA_FRAME_COST_PARAMS', 'MIRA_FRAME_COST_SKY'])
 
@@ -932,6 +984,36 @@ test('release.sh wires beta tier before Freeze, beta live summary before BETA OK
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('release.sh refuses a promotion that asks for a dry run', () => {
+  // The fault (#1103): MIRA_SHIP_DRY=1 was ignored on --promote, so a rehearsal would have shipped to
+  // production. Only the part of release.sh from the refusal to its arguments runs here, beside a
+  // stand-in for the machine hold: a refusal must come before the hold, or every other job waits for it.
+  const release = readFileSync(new URL('./release.sh', import.meta.url), 'utf8')
+  const start = release.indexOf('if [ "${3:-}" = "--promote" ]; then\n')
+  const end = release.indexOf('\nSTUB="${MIRA_RELEASE_STUB:-}"', start)
+  assert.ok(start > 0 && end > start)
+  const { MIRA_SHIP_DRY: _dry, MIRA_SKIP_TIER: _skip, MIRA_RELEASE_SLOT: _slot, ...clean } = process.env
+  const cwd = mkdtempSync(join(tmpdir(), 'mira-promote-dry-'))
+  mkdirSync(join(cwd, 'tools'))
+  writeFileSync(join(cwd, 'tools/heavy.py'), 'print("HELD")\n')
+  writeFileSync(join(cwd, 'tools/heavy.sh'), '#!/bin/sh\nshift 3\nMIRA_RELEASE_SLOT=1 exec /bin/sh -eu "$PWD/part.sh" "$@"\n', { mode: 0o755 })
+  writeFileSync(join(cwd, 'part.sh'), `${release.slice(start, end)}\necho "GOES ON promote=$PROMOTE beta=$BETA"\n`)
+  const args = (mode, dry) => spawnSync('/bin/sh', ['-eu', 'part.sh', '7', 'a note', ...mode],
+    { cwd, encoding: 'utf8', env: { ...clean, ...(dry === undefined ? {} : { MIRA_SHIP_DRY: dry }) } })
+  const promote = ['--promote', 'frozen-a', '--approved', 'v1', '--approval', 'ship it']
+  for (const dry of ['1', 'yes']) {
+    const refused = args(promote, dry)
+    assert.equal(refused.status, 2, refused.stdout)
+    assert.match(refused.stderr, /there is no dry promotion, and this would ship to production/)
+    assert.match(refused.stderr, /release-tiers\.mjs production .*--require-receipt/, 'it names the read-only check')
+    assert.equal(refused.stdout, '', 'nothing was held and nothing went on')
+  }
+  // Unset is a promotion as always, and 0 is what ship.sh hands down. A beta may still ask for one.
+  for (const dry of [undefined, '', '0']) assert.match(args(promote, dry).stdout, /HELD\nGOES ON promote=1/)
+  assert.match(args(['--beta'], '1').stdout, /HELD\nGOES ON promote= beta=1/)
+  rmSync(cwd, { recursive: true, force: true })
 })
 
 test('a promotion that is refused moves nothing, and MIRA_SKIP_TIER cannot skip its receipt', () => {

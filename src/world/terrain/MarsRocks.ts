@@ -1012,8 +1012,7 @@ export class MarsRocks implements System {
     for (let i = 0; i < this.blocks.length; i++) {
       const b = this.blocks[i]
       this.group.remove(b.group)
-      for (const m of b.fine) { m.dispose(); retire(m) }
-      for (const m of b.coarse) { m.dispose(); retire(m) }
+      retire(...b.fine, ...b.coarse)
     }
     this.blocks = []
     this.shoreBoulders?.clear()

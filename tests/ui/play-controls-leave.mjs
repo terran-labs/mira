@@ -35,7 +35,7 @@ for (const [engine, launch] of [['webkit', () => webkit.launch()], ['chromium', 
       const label = `${engine} ${w}x${h} ${exit}`
       const browser = await launch()
       try {
-        const context = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: 2, isMobile: engine === 'chromium', hasTouch: true })
+        const context = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: 2, isMobile: true, hasTouch: true })
         await context.addInitScript(() => { try { localStorage.setItem('mira.glassMaterial.v2', 'Liquid'); localStorage.setItem('mira.touch.driven', '1') } catch { /* Storage is optional. */ } })
         const page = await context.newPage()
         await page.goto(`${base}?autoplay=1&vehicle=buggy-syn3h&room=leave-${engine}-${w}-${exit}-${Date.now()}`)

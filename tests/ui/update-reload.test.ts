@@ -1,6 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { consumeLocalReloadView, consumeUpdateReload, openUpdatesWhenReady, reloadForUpdate, rememberLocalReloadView } from '../../src/ui/updates/updateReload'
 import { UpdateNotice } from '../../src/ui/updates/UpdateNotice'
+import { NEWER_WORLD_EVENT, forgetNewerWorld, noteNewerWorld } from '../../src/core/newerLink'
+import { LobbySettings } from '../../src/ui/LobbySettings'
 
 class NoticeElement extends EventTarget {
   innerHTML = ''
@@ -14,7 +16,7 @@ class NoticeElement extends EventTarget {
   }
 }
 
-afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs() })
+afterEach(() => { forgetNewerWorld(); vi.unstubAllGlobals(); vi.unstubAllEnvs() })
 
 it('offers one lobby action and the in-play reload chip while release notes are unavailable', async () => {
   vi.stubEnv('DEV', false)
@@ -93,4 +95,127 @@ it.each([false, true])('opens once after reload with a pending world entry of %s
   }
   boot()
   expect(shell.showUpdates).toHaveBeenCalledOnce()
+})
+
+// #1036. The bugs: a refused world's notice offering a Reload that loads this same build and the
+// same refusal (a link from the beta opened on production); and a later, unrelated update notice
+// still carrying the refused world's sentence.
+function refusedWorldNotice(live: string | null) {
+  vi.stubEnv('DEV', false)
+  vi.stubGlobal('document', { createElement: () => new NoticeElement() })
+  vi.stubGlobal('window', new EventTarget())
+  vi.stubGlobal('fetch', live
+    ? vi.fn().mockResolvedValue({ ok: true, json: async () => ({ versions: [live] }) })
+    : vi.fn().mockRejectedValue(new Error('Offline')))
+  vi.stubGlobal('sessionStorage', { getItem: () => null, setItem: vi.fn(), removeItem: vi.fn() })
+  const notice = new UpdateNotice(new AbortController().signal, undefined, vi.fn())
+  window.dispatchEvent(new Event(NEWER_WORLD_EVENT))
+  const reload = notice.banner.querySelector('.update-reload') as unknown as NoticeElement
+  const summary = notice.banner.querySelector('.update-banner-summary') as unknown as NoticeElement
+  return { notice, reload, summary }
+}
+
+it('offers no Reload for a refused world when no newer version is live, and says the version is not out', async () => {
+  const { notice, reload, summary } = refusedWorldNotice(null)
+  await vi.waitFor(() => expect(notice.banner.hidden).toBe(false))
+  expect(summary.textContent).toBe(UpdateNotice.NEWER_NOT_OUT)
+  expect(reload.hidden).toBe(true)
+  expect(notice.chip.hidden).toBe(true)
+  // Another notice takes over: its Reload is back and the refused world's sentence is gone.
+  await notice.show('99.12.3100')
+  expect(reload.hidden).toBe(false)
+  expect(notice.chip.hidden).toBe(false)
+  expect(summary.textContent).toBe('')
+})
+
+it('offers Reload for a refused world when a newer version is live', async () => {
+  const { notice, reload, summary } = refusedWorldNotice('99.12.3100')
+  await vi.waitFor(() => expect(notice.banner.hidden).toBe(false))
+  expect(notice.version).toBe('99.12.3100')
+  expect(summary.textContent).toBe(UpdateNotice.NEWER_WORLD)
+  expect(reload.hidden).toBe(false)
+})
+
+it('reloads a refused world without queuing the Updates panel over it', async () => {
+  vi.stubEnv('DEV', false)
+  vi.stubGlobal('document', { createElement: () => new NoticeElement() })
+  vi.stubGlobal('window', new EventTarget())
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ versions: ['99.12.3100'] }) }))
+  const setItem = vi.fn()
+  vi.stubGlobal('sessionStorage', { getItem: () => null, setItem, removeItem: vi.fn() })
+  const reload = vi.fn()
+  const notice = new UpdateNotice(new AbortController().signal, undefined, reload)
+  window.dispatchEvent(new Event(NEWER_WORLD_EVENT))
+  await vi.waitFor(() => expect(notice.version).toBe('99.12.3100'))
+  notice.banner.querySelector('.update-reload')!.dispatchEvent(new Event('click'))
+  expect(reload).toHaveBeenCalledTimes(1)
+  expect(setItem).not.toHaveBeenCalled()
+})
+
+// #1036. The bug: the version that can open a refused link is often found only after the refusal, and
+// the notice for it had forgotten the link, so Reload left the player in the lobby.
+const LINK = 'https://mira.test/?world=alpine.373048~v%3D99&room=friends'
+function refusedLink(lives: (string | null)[]) {
+  vi.stubEnv('DEV', false)
+  const location = { href: LINK, assign: vi.fn() }
+  vi.stubGlobal('location', location)
+  vi.stubGlobal('document', { createElement: () => new NoticeElement() })
+  vi.stubGlobal('window', new EventTarget())
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    const live = url.endsWith('versions.json') ? lives.shift() : null
+    if (!live) throw new Error('Offline')
+    return { ok: true, json: async () => ({ versions: [live] }) }
+  }))
+  const setItem = vi.fn()
+  vi.stubGlobal('sessionStorage', { getItem: () => null, setItem, removeItem: vi.fn() })
+  noteNewerWorld()
+  // The lobby clears the address bar once the link has been set aside (startWorld.ts, LobbyAddress.ts).
+  location.href = 'https://mira.test/'
+  const reload = vi.fn(), notice = new UpdateNotice(new AbortController().signal, undefined, reload)
+  const press = (control = notice.banner.querySelector('.update-reload')!) => control.dispatchEvent(new Event('click'))
+  return { notice, press, reload, setItem, assign: location.assign }
+}
+
+it.each([
+  ['a later check', (notice: UpdateNotice) => notice.show('99.12.3100')],
+  ['the room server', () => { window.dispatchEvent(new CustomEvent('mira:off-release', { detail: { current: '99.12.3100' } })) }],
+])('returns to a refused link when %s finds the newer version after the notice is up', async (_by, find) => {
+  const { notice, press, reload, setItem, assign } = refusedLink([null])
+  await vi.waitFor(() => expect(notice.version).toBe(''))
+  await find(notice)
+  expect(notice.version).toBe('99.12.3100')
+  press(); press(notice.chip)
+  expect(assign.mock.calls).toEqual([[LINK], [LINK]])
+  expect(reload).not.toHaveBeenCalled()
+  expect(setItem, 'Updates must not open over the world').not.toHaveBeenCalled()
+})
+
+it('keeps Reload when the refusal cannot reach the site but the newer version is known already', async () => {
+  const { notice, press, assign } = refusedLink([null])
+  void notice.show('99.12.3100')
+  await vi.waitFor(() => expect(notice.banner.querySelector('.update-banner-summary')!.textContent).toBe(UpdateNotice.NEWER_WORLD))
+  expect(notice.version).toBe('99.12.3100')
+  expect((notice.banner.querySelector('.update-reload') as unknown as NoticeElement).hidden).toBe(false)
+  press()
+  expect(assign).toHaveBeenCalledWith(LINK)
+})
+
+it('reloads where the player is once they have chosen another world', async () => {
+  const { notice, press, reload, assign } = refusedLink(['99.12.3100'])
+  await vi.waitFor(() => expect(notice.version).toBe('99.12.3100'))
+  forgetNewerWorld()
+  press(notice.chip)
+  expect(assign).not.toHaveBeenCalled()
+  expect(reload).toHaveBeenCalledOnce()
+})
+
+it('marks the version in Settings only while a newer version is out', () => {
+  const attributes = new Map<string, string>(), classes = new Map<string, boolean>()
+  const version = { textContent: 'v26.12.2401', title: '', classList: { toggle: (name: string, on: boolean) => classes.set(name, on) }, setAttribute: (name: string, value: string) => attributes.set(name, value) }
+  const settings = Object.assign(Object.create(LobbySettings.prototype) as LobbySettings, { version })
+  for (const [found, on] of [[null, false], ['', false], ['99.12.3100', true]] as const) {
+    settings.markUpdate(found)
+    expect(classes.get('has-update'), `version ${JSON.stringify(found)}`).toBe(on)
+    expect(/newer version is out/.test(attributes.get('aria-label')! + version.title)).toBe(on)
+  }
 })

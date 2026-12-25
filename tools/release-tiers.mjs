@@ -353,21 +353,67 @@ export function parseGlErrorProbe(output, exitCode) {
 }
 
 /**
- * One line for the same probe at Ultra, where it drops the post effects and brings them back (#915)
- * and then enters a second world without a reload (#1090).
+ * One line for the same probe at Ultra, where it drops the post effects and brings them back (#915).
  * A report beside the check: it never fails a release.
  */
-export function describeUltraProbe(output, exitCode) {
+export const describeUltraProbe = (output, exitCode) => describeExtraProbe('Ultra', output, exitCode)
+
+/** The same for its trip into a second world without a reload (#1090), which says where it went and how far it drove. */
+export const describeSecondWorldProbe = (output, exitCode) => describeExtraProbe('Second world', output, exitCode, true)
+
+function describeExtraProbe(name, output, exitCode, second = false) {
   const clean = stripAnsi(output)
   const built = /^webgpu: built in play (\d+) (\{.*\})\s*$/m.exec(clean)
-  if (!built) return `Ultra, report only: did not finish (exit ${exitCode})`
+  if (!built) return `${name}, report only: LOOK AT THIS: did not finish (exit ${exitCode})`
   const notes = [...clean.matchAll(/^webgpu: ((?:effects|second world) .*did not happen .*)$/gm)].map((m) => m[1])
   if (Number(built[1]) > 0) {
     const phases = Object.entries(JSON.parse(built[2])).map(([phase, what]) => `${phase} ${what.length}`)
     notes.unshift(`${built[1]} built in play (${phases.join(', ')})`)
   }
+  const entered = second && /^webgpu: second world (entered: .*)$/m.exec(clean)?.[1]
+  if (second && !entered && !notes.some((note) => note.startsWith('second world'))) notes.push('no word of the second world')
   if (!notes.length && exitCode !== 0) notes.push(`0 built in play, but the probe failed (exit ${exitCode}); see its output`)
-  return `Ultra, report only: ${notes.length ? `LOOK AT THIS: ${notes.join('; ')}` : '0 built in play'}`
+  return `${name}, report only: ${notes.length ? `LOOK AT THIS: ${notes.join('; ')}` : '0 built in play'}${entered ? `; ${entered}` : ''}`
+}
+
+const LEVEL_NAMES = ['Minimal', 'Low', 'Medium', 'High', 'Cinematic', 'Ultra']
+
+/**
+ * The Auto pass of the same probe as a block the release notes can quote (#961): each step that built
+ * a shader in view or raised a cover, and how many did neither. The frame gaps stand apart, because
+ * they move with the machine's load. A report beside the check: it never fails a release.
+ */
+export function describeAutoProbe(output, exitCode) {
+  const clean = stripAnsi(output), found = /^auto steps (\{.*\})\s*$/m.exec(clean)
+  if (!found || !/^AUTO PASS: finished$/m.test(clean)) return `Auto in play on a phone, report only: LOOK AT THIS: did not finish (exit ${exitCode})`
+  const { start, steps, refused, errors, webgpuAtEnd } = JSON.parse(found[1])
+  // What the run did not do. The heat steps cross levels by themselves, so each forced step is asked for by name.
+  const took = (act, from, to) => steps.some((s) => s.act === act && s.from === from && s.to === to)
+  const undrawn = steps.filter((s) => !(s.frames > 0)).length
+  const missing = [
+    start.webgpu && webgpuAtEnd ? '' : 'the run fell back to WebGL 2',
+    start.mobile ? '' : 'the page did not run the phone profile',
+    start.auto && !start.pinned ? '' : 'Auto was off',
+    start.level === 4 ? '' : `it started at ${LEVEL_NAMES[start.level]}, not Cinematic`,
+    took('down', 4, 3) ? '' : 'Cinematic to High was never taken',
+    took('up', 3, 4) ? '' : `High to Cinematic was never taken${refused.includes(4) ? ', the game refused it' : ''}`,
+    ...['hot', 'very hot'].map((act) => steps.some((s) => s.act === act && s.to < s.from) ? '' : `the ${act} step changed no level`),
+    undrawn ? `${undrawn} of ${steps.length} steps drew no frame` : '',
+    errors.length ? `errors on the page: ${errors.join(' | ')}` : '',
+  ].filter(Boolean)
+  const name = (s) => {
+    const heat = s.act.includes('hot') ? `${s.act}: ` : ''
+    return heat + (s.from === s.to ? `${s.kind} ${s.act} inside ${LEVEL_NAMES[s.to]}` : `${LEVEL_NAMES[s.from]} to ${LEVEL_NAMES[s.to]}`)
+  }
+  const seen = steps.filter((s) => s.built.length || s.cover), quiet = steps.length - seen.length
+  const gaps = [...steps].sort((a, b) => b.gapMs - a.gapMs).slice(0, 3)
+  return [
+    ...(missing.length ? [`Auto in play on a phone, report only: LOOK AT THIS: the run is not complete, so what it did not build proves little: ${missing.join('; ')}`] : []),
+    `Auto in play on a phone, report only: ${seen.length ? `LOOK AT THIS: ${seen.length} of ${steps.length} steps built a shader in view or raised a cover` : `${steps.length} steps, nothing built in view, no cover`}`,
+    ...seen.map((s) => `  ${name(s)} | built ${s.built.join(', ') || 'nothing'} | cover ${s.cover ? 'yes' : 'no'}`),
+    ...(seen.length && quiet ? [`  ${quiet} other ${quiet === 1 ? 'step' : 'steps'} | built nothing | cover no`] : []),
+    ...(gaps.length ? [`  Longest frame gaps, which depend on machine load: ${gaps.map((s) => `${name(s)} ${s.gapMs} ms`).join(', ')}`] : []),
+  ].join('\n')
 }
 
 /**
@@ -839,7 +885,7 @@ export function withinDeadline(timeoutS, env = process.env, nowS = Date.now() / 
 export function nonDefaultSettings(opts, env = process.env) {
   return [
     ...(String(opts.switchLevels || '3') !== '3' ? ['--switch-levels'] : []),
-    ...['MIRA_PROBE_GFX', 'MIRA_PROBE_PLANET', 'MIRA_PROBE_BACKENDS', 'MIRA_PROBE_DROP', 'MIRA_PROBE_SECOND', 'MIRA_FRAME_COST_PARAMS', 'MIRA_FRAME_COST_SKY'].filter((name) => String(env[name] ?? '') !== ''),
+    ...['MIRA_PROBE_GFX', 'MIRA_PROBE_PLANET', 'MIRA_PROBE_BACKENDS', 'MIRA_PROBE_DROP', 'MIRA_PROBE_SECOND', 'MIRA_PROBE_AUTO', 'MIRA_FRAME_COST_PARAMS', 'MIRA_FRAME_COST_SKY'].filter((name) => String(env[name] ?? '') !== ''),
   ]
 }
 
@@ -868,7 +914,7 @@ export function lookLine(report) {
   // release.sh sets MIRA_TIER_PROMOTING when it runs the tier inside one.
   const lead = report.promoting || process.env.MIRA_TIER_PROMOTING === '1' ? 'READ THIS' : 'READ BEFORE PROMOTING'
   const looks = (report.reports ?? []).filter((r) => !r.ok).map((r) => r.name)
-  for (const c of report.checks ?? []) if (/LOOK AT THIS/.test(c.report ?? '')) looks.push(`${c.name} (Ultra)`)
+  for (const c of report.checks ?? []) for (const [, part] of (c.report ?? '').matchAll(/(\w[\w ]*), report only: LOOK AT THIS/g)) looks.push(`${c.name} (${part})`)
   return looks.length ? `${lead}: ${looks.length} report line${looks.length > 1 ? 's say' : ' says'} LOOK (${looks.join(', ')}).` : ''
 }
 
@@ -1613,10 +1659,19 @@ async function runProductionTier(opts) {
       const res = await runCommand(process.execPath, ['tools/gl-error-probe.mjs', frozenDir])
       const entry = record(name, parseGlErrorProbe(res.output, res.exitCode), res.durationS, res.output)
       const ultra = await runCommand(process.execPath, ['tools/gl-error-probe.mjs', frozenDir], {
-        env: { MIRA_PROBE_GFX: '5', MIRA_PROBE_BACKENDS: 'webgpu', MIRA_PROBE_DROP: '1', MIRA_PROBE_SECOND: 'archipelago' },
+        env: { MIRA_PROBE_GFX: '5', MIRA_PROBE_BACKENDS: 'webgpu', MIRA_PROBE_DROP: '1' },
       })
-      entry.report = `${describeUltraProbe(ultra.output, ultra.exitCode)} (${ultra.durationS.toFixed(1)} s)`
-      console.log(`   ${entry.report}`)
+      const second = await runCommand(process.execPath, ['tools/gl-error-probe.mjs', frozenDir], {
+        env: { MIRA_PROBE_GFX: '4', MIRA_PROBE_BACKENDS: 'webgpu', MIRA_PROBE_SECOND: 'archipelago' },
+      })
+      const auto = await runCommand(process.execPath, ['tools/gl-error-probe.mjs', frozenDir], { env: { MIRA_PROBE_AUTO: '1' } })
+      // One report a line, under the check's own line in the summary.
+      entry.report = [
+        `${describeUltraProbe(ultra.output, ultra.exitCode)} (${ultra.durationS.toFixed(1)} s)`,
+        `${describeSecondWorldProbe(second.output, second.exitCode)} (${second.durationS.toFixed(1)} s)`,
+        `${describeAutoProbe(auto.output, auto.exitCode)}\n  Took ${auto.durationS.toFixed(1)} s`,
+      ].join('\n').replaceAll('\n', '\n        ')
+      console.log(`        ${entry.report}`)
       return entry
     }
     if (name === 'quality-frame-cost') {

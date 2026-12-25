@@ -20,7 +20,7 @@ import type { TerrainData } from '../../terrain/generate'
 import { HeightSampler } from '../../terrain/sampler'
 import { hasMarsOceans } from '../../terrain/settings'
 import { hasMarineEcosystem } from '../../terrain/worldTraits'
-import { buildSeabedLifeLayout } from '../../terrain/SeabedLife'
+import { worldSeabedSites } from '../../terrain/SeabedLife'
 import { isSeaCavern } from '../../terrain/caves/seaCaveLayout'
 import { centreline, chamberCentreS, hasChamber, toWorld } from '../../terrain/caves/cavernShape'
 import { lavaSurfaceAt } from '../../terrain/lava'
@@ -96,7 +96,7 @@ export function whaleSharkWorldOf(data: TerrainData, s: WhaleSharkSea): WhaleSha
   const obstacles = new Obstacles(size)
   const sites: WhaleSite[] = []
 
-  const layout = buildSeabedLifeLayout(data, sea, 1, false, true)
+  const layout = worldSeabedSites(data, sea)
   for (const v of layout.vents) {
     obstacles.add(v.x, v.z, 6, v.y + v.height)
     sites.push({ x: v.x, z: v.z, y: v.y + v.height, kind: 'vent' })

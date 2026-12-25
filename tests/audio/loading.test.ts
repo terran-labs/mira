@@ -3,7 +3,8 @@ import { GameAudio } from '../../src/audio'
 import { synthMaterialize } from '../../src/audio/VehicleCues'
 import * as roomArrival from '../../src/audio/RoomArrival'
 import * as engine from '../../src/audio/Engine'
-import { muted } from '../../src/audio/params'
+import { musicMuted, musicVolume, muted } from '../../src/audio/params'
+import { songMusicDip } from '../../src/audio/song/params'
 import { params } from '../../shared/params'
 import { PerspectiveCamera } from 'three/webgpu'
 
@@ -66,6 +67,83 @@ describe('loading audio', () => {
       expect(bang).not.toHaveBeenCalled()
       expect(audio.bangAt).toBeUndefined()
     } finally { audio.dispose() }
+  })
+
+  it('lets the lobby score fade before lowering the music for a link straight to the fire', () => {
+    const { audio } = mix()
+    const gain = { ...param(), setTargetAtTime: vi.fn() }
+    audio['music'] = { ...node(), gain } as unknown as GainNode
+    try {
+      audio.enabled = true
+      audio['syncMusicLevel'](10)
+      expect(gain.setTargetAtTime).toHaveBeenCalledOnce()
+      const entry = gain.setTargetAtTime.mock.calls[0]
+      expect(entry[0]).toBe(musicVolume.value)
+      for (let i = 0; i < 30; i++) audio['followFireSong'](10 + i / 10, true)
+      expect(gain.setTargetAtTime).toHaveBeenCalledOnce()
+      audio['followFireSong'](13, true)
+      audio['followFireSong'](15, true)
+      expect(gain.setTargetAtTime.mock.lastCall?.[0]).toBeLessThan(musicVolume.value)
+      audio.enabled = false
+      audio['syncMusicLevel'](16)
+      expect(audio['fireMix']).toBe(0)
+    } finally { audio.dispose() }
+  })
+
+  // Bug caught: the campfire fade sets the music's gain every frame and lifts it back over a friend who is talking (#854).
+  it('keeps the music down for heard speech while it fades at the fire', () => {
+    const { audio } = mix()
+    const gain = { ...param(), setTargetAtTime: vi.fn() }
+    audio['music'] = { ...node(), gain } as unknown as GainNode
+    audio.enabled = true
+    const atFire = (t: number) => { audio['followFireSong'](t, true); return gain.setTargetAtTime.mock.lastCall![0] as number }
+    try {
+      audio['followFireSong'](0, true)
+      const quiet = atFire(1)
+      audio['resetFireMix']()
+      audio.setSpeechPresence(1)
+      expect(audio['duck']()).toBeLessThan(1)
+      audio['followFireSong'](2, true)
+      expect(atFire(3)).toBeCloseTo(quiet * audio['duck']())
+      audio.setSpeechPresence(0)
+      expect(audio['musicLevel']()).toBeCloseTo(quiet)
+    } finally { audio.dispose() }
+  })
+
+  it('restores the score after driving on or losing the singing circle, without changing the lab or a mute', () => {
+    const { audio, output } = mix()
+    const gain = { ...param(), setTargetAtTime: vi.fn() }
+    audio['music'] = { ...node(), gain } as unknown as GainNode
+    audio['labMusic'] = output as unknown as GainNode
+    audio.enabled = true
+    const tick = (t: number, near: boolean, speed = 0) => {
+      audio.motion.speed = speed
+      audio['followFireSong'](t, near)
+      return gain.setTargetAtTime.mock.lastCall?.[0]
+    }
+    const normal = musicVolume.value, off = musicMuted.value
+    try {
+      const low = normal * 10 ** (-songMusicDip.value / 20)
+      tick(0, true)
+      expect(tick(1, true)).toBeGreaterThan(low)
+      expect(tick(2, true)).toBeCloseTo(low)
+      expect(tick(12, true)).toBeCloseTo(low)
+      expect(tick(14, true, 10)).toBeCloseTo(normal)
+      expect(tick(16, true)).toBeCloseTo(low)
+      expect(tick(18, false)).toBeCloseTo(normal)
+      expect(tick(20, true)).toBeCloseTo(low)
+      musicMuted.value = true
+      gain.setTargetAtTime.mockClear()
+      tick(22, true)
+      expect(gain.setTargetAtTime).not.toHaveBeenCalled()
+      expect(audio['musicLevel']()).toBe(0)
+      musicMuted.value = false
+      expect(audio['musicLevel']()).toBe(normal)
+      expect(output.gain.linearRampToValueAtTime).not.toHaveBeenCalled()
+    } finally {
+      musicMuted.value = off
+      audio.dispose()
+    }
   })
 
   it('fades only the SolarForge music envelope and restores it on exit', () => {

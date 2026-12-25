@@ -23,6 +23,7 @@ import { SceneryCatalog } from '../../src/world/terrain/sceneryCatalog'
 import { structuralOccupancy } from '../../src/world/terrain/sceneryOccupancy'
 import { KIND_ALPINE, KIND_DESERT, currentTerrainSettings } from '../../src/world/terrain/settings'
 import { PAD_SURFACE_RADIUS } from '../../src/world/terrain/roadConstants'
+import { spaceBaseDiscs } from '../../src/world/architecture/baseFootprint'
 
 function referenceHeightfieldCols(data: TerrainData, margin: number, shiftX: number, shiftZ: number): Float32Array {
   const n = data.resolution
@@ -165,8 +166,8 @@ function referenceForestPass(data: TerrainData): Float32Array {
   const lakeEdgeR2 = lake ? (lake.radius + 5) * (lake.radius + 5) : 0
   const caves = (data.caves ?? []).map(c => ({ x: c.x, z: c.z, r2: c.clearRadius * c.clearRadius }))
   for (const sb of data.spaceBases ?? []) {
-    const sr = sb.footprintRadius + 6
-    caves.push({ x: sb.x, z: sb.z, r2: sr * sr })
+    if (sb.featured) caves.push({ x: sb.featured.x, z: sb.featured.z, r2: 36 * 36 })
+    for (const d of spaceBaseDiscs(sb)) caves.push({ x: d.x, z: d.z, r2: (d.r + 6) ** 2 })
   }
   const archPiers: { x: number; z: number; pr2: number }[] = []
   for (const a of data.arches ?? []) {

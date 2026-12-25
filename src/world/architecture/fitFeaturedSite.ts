@@ -1,11 +1,13 @@
 import { buildArrivalCourtPlan } from './arrivalCourt'
+import { fitHarbourSite } from './harbourSite'
 import { generateWorldSpaceBase } from './archetypes'
 import { fitSpaceBaseDistrict, layDistrict } from './districtLayout'
 import type { FeaturedDesign } from './featuredBase'
 import type { SpaceBasePlan } from './grammar'
-import { districtFootprintClear, givesLanding, planDistrictSite } from './siteFootprint'
+import { districtFootprintClear, givesLanding, planDistrictSite, type Opens } from './siteFootprint'
 import { applySiteGrade, planSiteGrade, type SiteGrade } from './siteGrading'
 import { isRoadFord } from '../../bots/nav/fords'
+import { opensOnCountry } from '../terrain/arrivalView'
 import type { TerrainData } from '../terrain/generate'
 import { lavaSurfaceAt } from '../terrain/lava'
 import { HeightSampler } from '../terrain/sampler'
@@ -20,6 +22,44 @@ function gradedCourt(core: SpaceBasePlan): SpaceBasePlan {
       ? { ...p, terrainSeated: false, groundEntry: true }
       : p),
   }
+}
+
+/**
+ * Designs that are one long line, meant to be read from far away (#542). Their sites are also
+ * scored for open surroundings and turned broadside to open ground: the first Ares Railhead was
+ * seated level and hard against a cliff, which hid it from three of its ten review frames
+ * (24 December 2026). Every other design takes exactly the path it took before.
+ */
+const LINE_DESIGNS: ReadonlySet<FeaturedDesign> = new Set<FeaturedDesign>(['ares-railhead'])
+/** Distances (m) at which a bearing is tested, and the eye height (m) above the pad: mid causeway. */
+const SIGHT_RANGES = [150, 300, 450]
+const SIGHT_HEIGHT = 11
+/** Added to a shelf's score for each closed bearing of twelve. A score, never a refusal. */
+const SIGHT_PENALTY = 6
+/** How many of the most level shelves are scored for sight. The rest follow them, unscored. */
+const SIGHT_SHELVES = 320
+const YAWS = [0, Math.PI / 2, -Math.PI / 2, Math.PI, Math.PI / 4, -Math.PI / 4, 3 * Math.PI / 4, -3 * Math.PI / 4]
+
+/** True when ground along a bearing stands above the sightline from a base at (x, z), height y. */
+function bearingClosed(s: HeightSampler, x: number, z: number, y: number, dx: number, dz: number): boolean {
+  return SIGHT_RANGES.some(r => s.heightAt(x + dx * r, z + dz * r) > y + SIGHT_HEIGHT)
+}
+
+/** How many of twelve bearings round a site are open to the horizon, for a line design. */
+export function openBearings(s: HeightSampler, x: number, z: number): number {
+  const y = s.heightAt(x, z)
+  let open = 0
+  for (let i = 0; i < 12; i++) {
+    if (!bearingClosed(s, x, z, y, Math.cos(i * Math.PI / 6), Math.sin(i * Math.PI / 6))) open++
+  }
+  return open
+}
+
+/** The eight yaws, those whose two broadside bearings are open first. The plan's line runs along its +z. */
+function broadsideYaws(s: HeightSampler, x: number, z: number, y: number): number[] {
+  const closed = (yaw: number) => [-1, 1].filter(side =>
+    bearingClosed(s, x, z, y, side * Math.cos(yaw), -side * Math.sin(yaw))).length
+  return YAWS.map(yaw => ({ yaw, closed: closed(yaw) })).sort((a, b) => a.closed - b.closed).map(v => v.yaw)
 }
 
 /**
@@ -75,7 +115,7 @@ function groundFromPad(data: TerrainData, sea: number) {
 
 // Roads converge at the original pad. Search between them, preferring broad
 // shelves where the core needs little earthwork and the district has room.
-function worldShelves(sampler: HeightSampler, clear: (x: number, z: number) => boolean) {
+function worldShelves(sampler: HeightSampler, clear: (x: number, z: number) => boolean, line = false) {
   const { size, cell } = sampler.data
   const limit = size / 2 - 80
   const sites: { x: number; z: number; score: number }[] = []
@@ -95,18 +135,30 @@ function worldShelves(sampler: HeightSampler, clear: (x: number, z: number) => b
       sites.push({ x, z, score })
     }
   }
-  return sites.sort((a, b) => a.score - b.score)
+  sites.sort((a, b) => a.score - b.score)
+  if (!line) return sites
+  const level = sites.slice(0, SIGHT_SHELVES)
+  for (const site of level) site.score += (12 - openBearings(sampler, site.x, site.z)) * SIGHT_PENALTY
+  return [...level.sort((a, b) => a.score - b.score), ...sites.slice(SIGHT_SHELVES)]
 }
+
+/** Shelves tried for the whole base before its core alone will do. */
+const DISTRICT_SHELVES = 16
+/** Shelves tried past the first that takes the base, for a landing with an open side. */
+const OPEN_SHELVES = 24
 
 /** Apply the first successful grade only. The Lab passes a copy, normal generation owns its heightfield. */
 export function fitFeaturedSite(
   data: TerrainData, design: FeaturedDesign, sea: number, seed = data.seed,
   available?: (x: number, z: number) => boolean,
+  /** Told at every shelf: this search is the longest quiet stretch of making a world, and the page gives up on a quiet worker (#840). */
+  working?: () => void,
 ) {
   const sampler = new HeightSampler(data)
   const pad = data.layout.spawns[0]
   const look = data.settings.look
   const arrival = design === 'arrival-court'
+  const line = LINE_DESIGNS.has(design)
   const regularCore = arrival ? null : generateWorldSpaceBase(design, look, seed)
   const dry = (x: number, z: number) => sampler.heightAt(x, z) > sea + 1
   const half = data.size / 2 - 2 * data.cell
@@ -124,9 +176,9 @@ export function fitFeaturedSite(
   const positions = function* (): Generator<{ x: number; z: number; grade: boolean; reachable?: (x: number, z: number) => boolean; joined?: boolean }> {
     if (available) {
       // Land beyond wheels' reach only when no joined shelf takes the base. Nobody arrives at a base there.
-      const shelves = worldShelves(sampler, clear), reach = groundFromPad(data, sea)
+      const shelves = worldShelves(sampler, clear, line), reach = groundFromPad(data, sea)
       for (const p of shelves.filter(p => reach(p.x, p.z)).slice(0, 480)) yield { ...p, grade: arrival, reachable: reach, joined: true }
-      if (compact) return
+      if (best) return
       for (const p of shelves.filter(p => !reach(p.x, p.z)).slice(0, 160)) yield { ...p, grade: arrival, reachable: () => true }
       return
     }
@@ -156,15 +208,33 @@ export function fitFeaturedSite(
     }
     return { data, sampler, core, plan, x, y, z, yaw, grade: placed.grade, spots: placed.spots, joined }
   }
-  let compact: Parameters<typeof seat> | undefined
+  const opens: Opens = (height, at, standing) => opensOnCountry(height, (x, z) => lavaSurfaceAt(data.lava, x, z, sea) > height(x, z), at, standing, data.size)
+  if (design === 'tropic-harbour') {
+    const open = (x: number, z: number) => Math.abs(x) < half && Math.abs(z) < half && (!available || available(x, z))
+    const found = available && fitHarbourSite(sampler, seed, sea, open, groundFromPad(data, sea), joins, opens, working)
+    if (found) return seat(found.core, found.placed, found.yaw, true)
+    const isle = fitHarbourSite(sampler, seed, sea, open, undefined, undefined, undefined, working)
+    return isle && seat(isle.core, isle.placed, isle.yaw, false)
+  }
+  // The best seat so far: the whole base before its core alone, then an open landing, since every way off the others
+  // faces the base or a cliff (#1119). A whole base with an open landing is taken at once.
+  let best: { rank: number; args: Parameters<typeof seat> } | undefined, last = Infinity
+  const offer = (open: boolean | undefined, whole: boolean, ...args: Parameters<typeof seat>) => {
+    const rank = (whole ? 2 : 0) + (open ? 1 : 0)
+    if (best && rank <= best.rank) return
+    // Only a better seat moves the end of the search. A core with an open landing waits for a whole base no longer than any core does.
+    last = Math.max(DISTRICT_SHELVES, open ? shelves : shelves + OPEN_SHELVES)
+    best = { rank, args }
+  }
   const standsAlone = !regularCore || givesLanding(regularCore)
   let shelves = 0
   for (const { x, z, grade, reachable, joined = false } of positions()) {
-    if (compact && shelves >= 16) break
+    if (shelves >= last) break
     shelves++
+    working?.()
     if (Math.max(Math.abs(x), Math.abs(z)) + 65 >= half || !clear(x, z)) continue
     const y = sampler.heightAt(x, z)
-    for (const yaw of [0, Math.PI / 2, -Math.PI / 2, Math.PI, Math.PI / 4, -Math.PI / 4, 3 * Math.PI / 4, -3 * Math.PI / 4]) {
+    for (const yaw of line ? broadsideYaws(sampler, x, z, y) : YAWS) {
       const cos = Math.cos(yaw), sin = Math.sin(yaw)
       const localGroundY = (lx: number, lz: number) =>
         sampler.heightAt(x + lx * cos + lz * sin, z - lx * sin + lz * cos) - y
@@ -176,15 +246,19 @@ export function fitFeaturedSite(
       let free: boolean | undefined
       const coreFree = () => free ??= !available || districtFootprintClear(core, 0, (u, v) =>
         clear(x + u * cos + v * sin, z - u * sin + v * cos))
-      const placed = planDistrictSite(sampler, core, expand, x, z, y, yaw, plinth, clear, reachable)
-      if (placed && (!available || placed.grade.lanes.length) && coreFree() && (!joined || joins(placed))) return seat(core, placed, yaw, joined)
+      const placed = planDistrictSite(sampler, core, expand, x, z, y, yaw, plinth, clear, reachable, opens)
+      // With a whole base in hand only an open landing is better, and `joins` copies the ground to ask.
+      if (placed && (placed.open || !best || best.rank < 2) && (!available || placed.grade.lanes.length) && coreFree() && (!joined || joins(placed))) {
+        if (!available || !joined || placed.open) return seat(core, placed, yaw, joined)
+        offer(false, true, core, placed, yaw, joined)
+      }
       // A narrow island may fit the observatory and all of its entrances
       // without the outer district. Keep those roads on the same grade checks.
-      if (available && standsAlone && !compact) {
-        const site = planDistrictSite(sampler, core, base => base, x, z, y, yaw, plinth, clear, reachable)
-        if (site?.grade.lanes.length && coreFree() && (!joined || joins(site))) compact = [core, site, yaw, joined]
+      if (available && standsAlone && (!best || best.rank < 1)) {
+        const site = planDistrictSite(sampler, core, base => base, x, z, y, yaw, plinth, clear, reachable, opens)
+        if (site?.grade.lanes.length && (!best || site.open) && coreFree() && (!joined || joins(site))) offer(site.open, false, core, site, yaw, joined)
       }
     }
   }
-  return compact ? seat(...compact) : null
+  return best ? seat(...best.args) : null
 }
