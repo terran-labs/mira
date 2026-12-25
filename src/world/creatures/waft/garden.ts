@@ -168,6 +168,9 @@ export function createGardener(ctx: WorldFaunaContext) {
   // Sample the round once for nearby queries without posing either skin
   // or letting a query propose a visit on a driver's behalf.
   const unregister = registerWildlifeSource((emit, x, z, range, wrap) => {
+    // A distant garden can be visited. With animals switched off the
+    // visitor would find nobody there.
+    if (!(faunaRange.value > 0)) return
     const route = currentRoute()
     if (!route) return
     // Allow for the stand, the drift beyond its caps and the wildlife buffer.

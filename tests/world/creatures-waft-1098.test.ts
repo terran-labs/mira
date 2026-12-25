@@ -329,7 +329,6 @@ it('keeps the live pair on the wildlife list across the seam while out of sight 
   }
   try {
     const route = planGarden(data.seed, LOOK_MIRE, sites, () => .2, () => -.2)!
-    params.set(faunaRange.def.id, 0)
     expect(resident.whereabouts?.('capybara', 4)).toBeUndefined()
     const ranges: number[] = []
     forEachWildlife((_x, _y, _z, _radius, _buffer, id, _label, _admirable, notices) => {
@@ -345,6 +344,11 @@ it('keeps the live pair on the wildlife list across the seam while out of sight 
       expect(nearby()).toEqual(positions)
       expect(nearby()).toEqual(positions)
     }
+    params.set(faunaRange.def.id, 0)
+    expect(nearby()).toEqual([])
+    expect(wildlifeCompanyAt(data.size, 0, data.size)).toBe(false)
+    params.set(faunaRange.def.id, range)
+    expect(nearby()).toHaveLength(2)
     layout = []
     expect(nearby()).toEqual([])
     expect(resident.whereabouts?.('waft', 4)).toBeUndefined()
