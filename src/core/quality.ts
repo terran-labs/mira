@@ -541,7 +541,12 @@ export function beginLoad(storage: StorageLike | null, wanted: QualityLevel): Qu
   return level
 }
 export function finishLoad(storage: StorageLike | null) { storageWrite(storage, LOAD_KEY, null) }
-export interface SavedQuality { level: QualityLevel; auto: boolean; pinned: boolean; overrides: Record<string, ParamValue>; /** Auto dropped to this level, and it is below this device's normal start (#1226). */ dropped?: true }
+export interface SavedQuality { level: QualityLevel; auto: boolean; pinned: boolean; overrides: Record<string, ParamValue>
+  /** Auto dropped to this level, and it is below this device's normal start (#1226). Absent in a save from before that. */
+  dropped?: boolean
+  /** The lowest level whose load did not finish on this device. No recovery starts at it or above (#1226). */
+  crashed?: QualityLevel
+}
 /**
  * The level this device settled on, with the player's fine-tuning. Falls back to the settings
  * of the three earlier tiers (0, 1, 2 become Minimal, Medium, Cinematic), and to nothing when
@@ -559,7 +564,8 @@ export function loadSavedQuality(stores: ReadonlyArray<StorageLike | null>): Sav
         const value = (raw.overrides as Record<string, unknown>)[id]
         if (typeof value === 'number' && Number.isFinite(value) || typeof value === 'boolean') overrides[id] = value
       }
-      return { level: levelNumber(raw.level), auto: raw.auto !== false, pinned: raw.pinned === true, overrides, ...(raw.dropped === true ? { dropped: true as const } : {}) }
+      return { level: levelNumber(raw.level), auto: raw.auto !== false, pinned: raw.pinned === true, overrides,
+        ...(typeof raw.dropped === 'boolean' ? { dropped: raw.dropped } : {}), ...(typeof raw.crashed === 'number' && Number.isFinite(raw.crashed) ? { crashed: levelNumber(raw.crashed) } : {}) }
     } catch { /* Corrupt state is treated as absent. */ }
   }
   for (const store of stores) {
@@ -1711,7 +1717,8 @@ export interface QualitySource {
  * - Automatic climbs never exceed what the graphics stack can do or the crash fallback level.
  * - The level, the pin, automation and the overrides are saved, so the next visit starts
  *   where this one settled. A level Auto dropped to is tried one level higher, up to the
- *   device's normal start: on a phone nothing else brings it back (#1226).
+ *   device's normal start: on a phone nothing else brings it back (#1226). The higher level is
+ *   saved once a world has loaded at it, and a level that crashed is not tried again.
  */
 export class QualityController implements QualitySource {
   /** Crash marker: tab scoped, so another tab does not look like a failed load. */
@@ -1728,10 +1735,15 @@ export class QualityController implements QualitySource {
   private capability: Capability = { start: 3, ceiling: 5 }
   private crashCap: QualityLevel = 5
   private firstVisit = true
-  /** Auto lowered the level, and nobody has chosen one since. Saved while the level is below the normal start. */
-  private autoDropped = false
-  /** The dropped level this visit started one above, or null. */
-  private recoveredFrom: QualityLevel | null = null
+  /**
+   * Coming back from an automatic drop (#1226).
+   * dropped: Auto lowered the level, and nobody has chosen one since. Saved while it is below the normal start.
+   * from: the dropped level this visit started one above, until a world has loaded at the higher one.
+   * crashed: the lowest level whose load did not finish on this device.
+   */
+  private recovery: { dropped: boolean; from: QualityLevel | null; crashed: QualityLevel | null } = { dropped: false, from: null, crashed: null }
+  /** A world is loading (beginEntryLoad to finishEntryLoad). */
+  private entering = false
   /** A level from the address is for this page load only and is not saved as the device's level. */
   private transient = false
   private writing = 0
@@ -1775,6 +1787,7 @@ export class QualityController implements QualitySource {
   }
   private readonly onVisibility = () => {
     if (!document.hidden) this.onGameMode()
+    if (this.recovery.from !== null) this.save()
     this.history.resetEvidence()
     this.publishPerformance()
   }
@@ -1850,16 +1863,31 @@ export class QualityController implements QualitySource {
   private publishQuality() {
     this.state = null
     if (this.disposed) return
-    const g = this.governor
-    const dropped = this.autoDropped && g.auto && !g.levelPinned && g.level < defaultStartLevel(this.capability)
-    if (!this.transient) saveQuality(this.store, { level: g.level, auto: g.auto, pinned: g.levelPinned, overrides: this.overrides, ...(dropped ? { dropped } : {}) })
+    this.save()
     const state = this.getQualityState()
     for (const listener of this.qualityListeners) listener(state)
+  }
+  /**
+   * Keep the level for the next visit. One a recovery is trying is not kept until a world has loaded at
+   * it: until then the save holds the level it came from and, while something loads at the higher one,
+   * names that as crashed. So a crash leaves the right save behind even if the tab, and its own crash
+   * marker, are gone. Leaving the page or hiding it is not a crash, unless the graphics device was lost.
+   */
+  private save(leaving = false) {
+    if (this.transient) return
+    const g = this.governor, { dropped, from, crashed } = this.recovery, automatic = g.auto && !g.levelPinned
+    const trying = from !== null && automatic && g.level > from
+    const lost = (this.renderer as { _isDeviceLost?: boolean } | null)?._isDeviceLost === true
+    const atRisk = trying && (this.loading || this.entering) && (lost || !(leaving || document.hidden))
+    const worst = atRisk ? Math.min(g.level, crashed ?? g.level) as QualityLevel : crashed
+    const level = trying ? from : g.level
+    saveQuality(this.store, { level, auto: g.auto, pinned: g.levelPinned, overrides: this.overrides,
+      dropped: dropped && automatic && level < defaultStartLevel(this.capability), ...(worst === null ? {} : { crashed: worst }) })
   }
   /** Isolate a scripted quality sweep from saved settings and the live governor’s recovery evidence. */
   beginDiagnosticSweep() {
     const original = this.governor, store = this.store, transient = this.transient
-    const overrides = this.overrides, reason = this.lastReason, budget = this.budget, autoDropped = this.autoDropped
+    const overrides = this.overrides, reason = this.lastReason, budget = this.budget, recovery = { ...this.recovery }
     const changes = [...this.levelChanges], changeCount = this.levelChangeCount, counting = this.counting
     this.counting = null
     this.store = null
@@ -1879,7 +1907,7 @@ export class QualityController implements QualitySource {
       restore: () => {
         this.governor = original
         this.overrides = overrides
-        this.autoDropped = autoDropped
+        this.recovery = recovery
         this.lastReason = reason
         this.transient = true
         this.budget = budget
@@ -1956,14 +1984,14 @@ export class QualityController implements QualitySource {
   holdLevel(change: () => void): () => boolean {
     // It is itself such a return: if that runs out of time too, it ends there.
     if (change === this.levelReturn) return () => false
-    const { level, levelPinned } = this.governor, overrides = { ...this.overrides }, choices = this.levelChoices, autoDropped = this.autoDropped
+    const { level, levelPinned } = this.governor, overrides = { ...this.overrides }, choices = this.levelChoices, recovery = { ...this.recovery }
     return () => {
       if (this.disposed || this.governor.level === level || this.levelChoices !== choices) return false
       this.manualChange(level, this.levelReturn = () => {
         if (this.disposed || this.levelChoices !== choices) return
         this.governor.reset(level, 'manual')
         this.governor.levelPinned = levelPinned
-        this.autoDropped = autoDropped
+        this.recovery = recovery
         this.overrides = { ...overrides }
         this.lastReason = 'manual'
         this.reapply = true
@@ -1980,7 +2008,9 @@ export class QualityController implements QualitySource {
     this.manualChange(target, () => {
       if (this.disposed) return
       this.transient = false
-      this.autoDropped = false
+      // Asked for by hand, a level that once crashed may be tried again. A lower choice says nothing about it.
+      const { crashed } = this.recovery
+      this.recovery = { dropped: false, from: null, crashed: crashed !== null && target < crashed ? crashed : null }
       this.governor.setManualLevel(target)
       this.governor.bots?.release?.()
       this.lastReason = 'manual'
@@ -2148,9 +2178,15 @@ export class QualityController implements QualitySource {
     // level like setLevel, and nothing is saved until the player changes a setting.
     const normal = defaultStartLevel(this.capability)
     // One hot visit must not lower every later one: a level Auto dropped to is tried one higher (#1226).
-    // Never one the player chose, and never after a load that did not finish: that level may crash again.
-    if (saved?.dropped && saved.auto && !saved.pinned && pending === null && !this.transient) { this.autoDropped = true; this.recoveredFrom = saved.level }
-    const wanted = this.recoveredFrom === null ? saved?.level ?? normal : Math.max(this.recoveredFrom, Math.min(this.recoveredFrom + 1, normal)) as QualityLevel
+    // Never one the player chose, and never a level whose load did not finish: it may crash again.
+    // A save from before #1226 cannot say why its level is low. It is raised too, and from then on it can.
+    const crashed = pending === null || this.transient ? saved?.crashed ?? null : Math.min(levelNumber(Number(pending)), saved?.crashed ?? 5) as QualityLevel
+    this.recovery.crashed = crashed
+    if (saved && saved.dropped !== false && saved.auto && !saved.pinned && pending === null && !this.transient) {
+      this.recovery.dropped = true
+      if (saved.level < Math.min(normal, crashed === null ? normal : crashed - 1)) this.recovery.from = saved.level
+    }
+    const wanted = this.recovery.from === null ? saved?.level ?? normal : this.recovery.from + 1 as QualityLevel
     const level: QualityLevel = override !== undefined ? override : beginLoad(this.session, wanted)
     if (!this.transient) storageWrite(this.session, LOAD_KEY, String(level))
     if (saved) { this.overrides = { ...saved.overrides }; this.write(autoQuality.def.id, saved.auto) }
@@ -2300,7 +2336,7 @@ export class QualityController implements QualitySource {
     // A first visit starts where the probe says; a returning one keeps its level unless the stack can no longer carry it.
     // One that starts a level above an earlier drop (#1226) goes no higher than the start the probe allows.
     const normal = defaultStartLevel(this.capability)
-    const most = this.firstVisit && !this.governor.levelPinned ? normal : this.recoveredFrom === null ? ceiling : Math.min(ceiling, Math.max(this.recoveredFrom, normal))
+    const most = this.firstVisit && !this.governor.levelPinned ? normal : this.recovery.from === null ? ceiling : Math.min(ceiling, Math.max(this.recovery.from, normal))
     const level = Math.min(this.governor.level, most) as QualityLevel
     if (level !== this.governor.level) { this.governor.reset(level, 'level-drop'); this.lastReason = 'level-drop' }
     this.apply('start')
@@ -2400,7 +2436,7 @@ export class QualityController implements QualitySource {
       this.shadingRevision++
       if (by === 'player') this.overrides = {}
       if (this.appliedLevel >= 0 && this.appliedLevel !== level) {
-        if (by === 'governor' && level < this.appliedLevel && this.lastReason !== 'manual') this.autoDropped = true
+        if (by === 'governor' && level < this.appliedLevel && this.lastReason !== 'manual') this.recovery.dropped = true
         this.levelChangeCount++
         const record: LevelChangeRecord = { from: this.appliedLevel as QualityLevel, to: level, by, covered, pipelinesCreated: null }
         this.levelChanges.push(record); if (this.levelChanges.length > 16) this.levelChanges.shift()
@@ -2476,15 +2512,30 @@ export class QualityController implements QualitySource {
   finishLobbyLoad() {
     if (!this.loading) return
     this.loading = false; finishLoad(this.session); reportLoading('ready', 1)
+    if (this.recovery.from !== null) this.save()
     for (const store of [this.store, this.session]) { storageWrite(store, LEVEL_KEY, null); storageWrite(store, MANUAL_KEY, null) }
   }
   /** Guard first-entry shader compilation with the same crash marker used during startup. */
-  beginEntryLoad() { if (!this.transient) storageWrite(this.session, LOAD_KEY, String(this.governor.level)) }
-  finishEntryLoad() { finishLoad(this.session) }
+  beginEntryLoad() {
+    if (!this.transient) storageWrite(this.session, LOAD_KEY, String(this.governor.level))
+    this.entering = true
+    if (this.recovery.from !== null) this.save()
+  }
+  finishEntryLoad() {
+    finishLoad(this.session)
+    this.entering = false
+    // A world loaded at this level: a recovery may keep it, and it is no longer one that crashed.
+    const { from, crashed } = this.recovery, proved = crashed !== null && this.governor.level >= crashed
+    if (from === null && !proved) return
+    this.recovery.from = null
+    if (proved) this.recovery.crashed = null
+    this.save()
+  }
   private readonly onPageLeave = () => {
     // Normal reloads, tab closes, and Android WebView app switches fire pagehide/beforeunload,
     // whereas real GPU/OOM renderer crashes terminate without firing either (#445).
     finishLoad(this.session)
+    if (this.recovery.from !== null) this.save(true)
   }
   /**
    * Once per rendered frame. `judge` is false while a lobby or menu is on screen: those
@@ -2506,6 +2557,7 @@ export class QualityController implements QualitySource {
     }
     if (this.loading && metrics.drawCalls > 0) {
       this.loading = false; finishLoad(this.session); reportLoading('ready', 1)
+      if (this.recovery.from !== null) this.save()
       // The load finished at this level: the three-tier settings have been carried over and can go.
       for (const store of [this.store, this.session]) { storageWrite(store, LEVEL_KEY, null); storageWrite(store, MANUAL_KEY, null) }
     }
