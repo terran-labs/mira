@@ -1,5 +1,6 @@
 import * as T from 'three/webgpu'
 import { rng } from '../noise'
+import { middleCrownPetal } from './crownPetals'
 
 export const species = ['spire', 'crown', 'lantern', 'lotus', 'pad'] as const
 export type Kind = typeof species[number]
@@ -85,7 +86,7 @@ export function grow(kind: Kind, tier: Tier, seed: number) {
       const width = (tall ? 1.23 : 1.02) * (1 - .41 * f ** 3)
       // Spend the distant triangles on following the curl. The underside
       // alone carries both edges and the low point of the folded blade.
-      patch(pick(16, 8, 2), tier === 0 ? 12 : 6, (u, t) => {
+      const petal = (u: number, t: number) => {
         const section = tier === 2 ? -PI * u : tau * u
         const s = -cos(section), flesh = sin(section), hump = sin(PI * t)
         // Both sides share the same vertices at distance. Use their mean tint.
@@ -106,7 +107,9 @@ export function grow(kind: Kind, tier: Tier, seed: number) {
           light: color(plum ? 0xff439e : 0x11f6d4, .24 * keel * hump + .41 * t ** 7 + .1 * edge ** 6),
           vein: .38 + .56 * t, uv: [s * .5 + .5, .76 * t],
         }
-      }, 'tip')
+      }
+      if (!tall && tier === 1) middleCrownPetal(petal, { pos, pigment, glow, tissue, index })
+      else patch(pick(16, 8, 2), tier === 0 ? 12 : 6, petal, 'tip')
     }
     // The nectar well and a ring of golden dewdrops.
     patch(pick(32, 16, 8), pick(8, 5, 3), (u, t) => ({

@@ -33,14 +33,22 @@ function silhouette(g: BufferGeometry, angle: number) {
   return cells
 }
 
+type Leaf = (g: BufferGeometry, a: number, b: number, c: number) => boolean
+const tropicLeaf: Leaf = (g, i) => g.attributes.uv.getY(i) < .5
+const crownPetal: Leaf = ({ attributes: { tissue } }, a, b, c) => {
+  // The vein grows along a petal. The nectar well has a constant vein.
+  const vein = tissue.getZ(a)
+  return vein > 0 && (vein !== tissue.getZ(b) || vein !== tissue.getZ(c))
+}
+
 // Losing the darker lower leaves can brighten a whole grove without changing its
 // shape. Weight the leaf tint by surface area so adding rows does not change it.
-function crownTint(g: BufferGeometry) {
-  const { position, color, uv } = g.attributes, indices = g.index!.array
+function crownTint(g: BufferGeometry, leaf: Leaf) {
+  const { position, pigment, color = pigment } = g.attributes, indices = g.index!.array
   const face = new Triangle(), sum = new Vector3(), tint = new Vector3()
   let area = 0
   for (let i = 0; i < indices.length; i += 3) {
-    if (uv.getY(indices[i]) >= .5) continue // Bark and young curled stems
+    if (!leaf(g, indices[i], indices[i + 1], indices[i + 2])) continue
     face.a.fromBufferAttribute(position, indices[i])
     face.b.fromBufferAttribute(position, indices[i + 1])
     face.c.fromBufferAttribute(position, indices[i + 2])
@@ -51,7 +59,7 @@ function crownTint(g: BufferGeometry) {
   return new Color(sum.x / area, sum.y / area, sum.z / area).convertLinearToSRGB().toArray()
 }
 
-function checkTransitions(kind: string, levels: BufferGeometry[], canopy = false) {
+function checkTransitions(kind: string, levels: BufferGeometry[], leaf?: Leaf, firstCanopyCheck = 1) {
   try {
     for (let i = 1; i < levels.length; i++) {
       let shared = 0, total = 0, previous = 0
@@ -64,12 +72,12 @@ function checkTransitions(kind: string, levels: BufferGeometry[], canopy = false
       }
       // Leave two points below the 92 percent design target for sampling at the edges.
       expect(shared / (total - shared), `${kind} from level ${i - 1} to ${i}`).toBeGreaterThanOrEqual(.9)
-      if (canopy && i === 2) {
+      if (leaf && i >= firstCanopyCheck) {
         const ratio = (total - previous) / previous
         expect(Math.abs(ratio - 1), `${kind} change in covered area`).toBeLessThanOrEqual(.05)
-        const middle = crownTint(levels[1]), far = crownTint(levels[2])
-        for (const [channel, value] of middle.entries())
-          expect(Math.abs(value - far[channel]), `${kind} change in leaf colour`).toBeLessThan(.08)
+        const before = crownTint(levels[i - 1], leaf), after = crownTint(levels[i], leaf)
+        for (const [channel, value] of before.entries())
+          expect(Math.abs(value - after[channel]), `${kind} change in leaf colour`).toBeLessThan(.08)
       }
     }
   } finally {
@@ -96,7 +104,7 @@ function starBloom(level: 'mid' | 'far', phase: number) {
 }
 
 it('keeps the same plant in view as the player approaches', () => {
-  for (const kind of [0, 1]) checkTransitions(species[kind], [grow(kind, 0), grow(kind, 1), grow(kind, 2)], true)
+  for (const kind of [0, 1]) checkTransitions(species[kind], [grow(kind, 0), grow(kind, 1), grow(kind, 2)], tropicLeaf, 2)
   checkTransitions('cascade fern', [buildFernGeometry(true), buildFernGeometry(false)])
   // Both groves use seed 802. Fire bakes the three taller species from their near meshes.
   for (const kind of firePlants) {
@@ -104,7 +112,10 @@ it('keeps the same plant in view as the player approaches', () => {
     if (kind === 'rosette') levels.push(fire(kind, 2, 802))
     checkTransitions(kind, levels)
   }
-  for (const kind of mirePlants) checkTransitions(kind, [mire(kind, 0, 802), mire(kind, 1, 802), mire(kind, 2, 802)])
+  for (const kind of mirePlants) {
+    const levels = [mire(kind, 0, 802), mire(kind, 1, 802), mire(kind, 2, 802)]
+    checkTransitions(kind, levels, kind === 'crown' ? crownPetal : undefined)
+  }
   for (const [pose, phase] of [['bud', -Math.PI / 2], ['opening', 0], ['open', Math.PI / 2]] as const) {
     checkTransitions('star-bloom ' + pose, [starBloom('mid', phase), starBloom('far', phase)])
   }
