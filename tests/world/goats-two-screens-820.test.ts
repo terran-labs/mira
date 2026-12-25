@@ -67,7 +67,7 @@ function together(lasts: number, drive: (car: WorldPerson, billy: { x: number; z
     } }
     room.connect(peer)
     room.receive(peer, JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, modes: 2, name, largeWelcome: true }))
-    const id = inbox.find(message => message.type === 'welcome')!.id!, car: WorldPerson = { id, x, y: 0, z, vx: 0, vy: 0, vz: 0, radius: 1.5, hull: 2 }
+    const id = inbox.find(message => message.type === 'welcome')!.id!, car: WorldPerson = { id, x, y: 0, z, vx: 0, vy: 0, vz: 0, radius: 1.5, beam: 1.345 }
     at.events.setCreatureRoom({ active: () => true, speaksFor: who => who === id, send: e => { offered.push(e); later(() => room.receive(peer, JSON.stringify({ type: 'creature', e: encodeCreatureEvent(e) })), at === ann ? stalled() : 0) } })
     at.events.resetCreatureEvents()
     at.camera.position.set(x, at.ground(x, z) + 4, z + 8)

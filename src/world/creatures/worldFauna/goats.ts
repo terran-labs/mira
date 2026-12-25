@@ -23,7 +23,7 @@ import { freezeMatrix } from '../../staticMatrix'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
-import { applyBubbleRide, FURTHEST, newBubbleRide, stayPut, stepBubbleRide, turnRate, wayAhead, type BubbleRide, type Companion, type Heading, type Place, type Rammer, type Rider } from '../bubbleRide'
+import { applyBubbleRide, FURTHEST, hullOver, newBubbleRide, stayPut, stepBubbleRide, turnRate, wayAhead, type BubbleRide, type Companion, type Heading, type Place, type Rammer, type Rider } from '../bubbleRide'
 import type { CastFamily, CastMember } from '../cast'
 import { creatureKept, creatureRoom, followCreatureTrip, planHold, proposeCreatureTrip, retellCreatureEvents, type CreatureTripState } from '../events'
 import { followGaze, type Gaze } from '../gaze'
@@ -408,7 +408,7 @@ export function createMountainGoats(ctx: WorldFaunaContext): MountainGoatsHandle
     rammers = vehicles.map(v => {
       const going = calm.get(v.id), vx = v.vx ?? going?.vx ?? 0, vz = v.vz ?? going?.vz ?? 0, heading = turnRate(were.get(v.id), vx, vz, dt)
       headings.set(v.id, heading)
-      return { id: v.id, x: v.x, y: v.y, z: v.z, vx, vz, turn: heading.turn, hull: v.hull || (v.radius ?? SHIELD_DEFAULT_VEHICLE_RADIUS) }
+      return { id: v.id, x: v.x, y: v.y, z: v.z, vx, vz, turn: heading.turn, hull: v.hull || Math.max(v.radius ?? SHIELD_DEFAULT_VEHICLE_RADIUS, v.beam ? hullOver(v.beam) : 0) }
     })
     companions = flock.map(({ pose, ride, member: { spec } }) => ({ x: pose.x, z: pose.z, ownX: pose.x - ride.x, ownZ: pose.z - ride.z, radius: spec.species.radius * spec.scale }))
 

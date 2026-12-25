@@ -150,7 +150,7 @@ const NEAR = .25
 const CREEP = 2
 /** Walking faster than this, a goat is on its way somewhere, metres a second. */
 const STROLL = .15
-/** How far inside the room it likes a goat may be left on foot as a vehicle comes past, metres: by any, and by a slow one. */
+/** How far inside the room it likes a goat may be left on foot, metres: beside one that drives, where a parked one leaves it little, and as it goes round a parked one. */
 const SNUG = .4, BRUSH = .6
 /** How far into the circle about a parked one it may brush on foot, metres: the vehicle does not fill that circle. */
 const TOUCH = .2
@@ -181,8 +181,12 @@ const ABREAST = .9
 const LATELY = .5
 /** The tightest circle a goat supposes a vehicle will go on round, one over metres. */
 const BEND = .25
-/** A vehicle's half width, as a share of the radius of its hull. */
-const FLANK = .75
+/** A vehicle's half width, as a share of the radius of its hull; and how much of that is air beside its wheels, metres. */
+const FLANK = .75, HAND = .15
+/** The hull of a vehicle that is `beam` metres from its middle to the outside of its wheels. */
+export const hullOver = (beam: number) => (beam + HAND) / FLANK
+/** Half the length and half the width of a goat's body at unit scale, coat and horns, metres. */
+export const BODY = [.75, .27] as const
 /** Ground this much higher or lower, metres, is a side to avoid; and the steepest, rise over run, a goat steps onto. */
 const STEEP = 1.3, SLOPE = .86
 /** How far from its middle a goat of unit scale feels for an edge, and the most one side may be above the other, metres. */
@@ -410,7 +414,10 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
     going = Math.min(spot.push > .15 + 1.1 * easy * time ? best : easy, Math.max(.4 * easy, 1.3 * spot.push / Math.max(.05, time - (meets ? TURNS : 0))))
     if (nudged || seeks || (by && by.more > .02)) going = easy
     // Carried only when that would leave it in the way of the vehicle itself: never just to make room for another goat.
-    const slow = round || speed < CREEP, short = flank - side * beside - (slow ? BRUSH : SNUG), nowhere = poorFooting(tx, tz)
+    // Of one that drives, its wheels: turned across them it reaches as far as it is long, and along them no further than it is wide.
+    const cos = Math.cos(ride.turn), sin = Math.sin(ride.turn), athwart = Math.min(1, Math.abs((at.hx * cos - at.hz * sin) * pz - (at.hx * sin + at.hz * cos) * px))
+    const reach = goat.scale * (BODY[0] * athwart + BODY[1] * Math.sqrt(1 - athwart * athwart))
+    const slow = round || speed < CREEP, short = (round ? flank - BRUSH : FLANK * v.hull - HAND + reach) - side * beside, nowhere = poorFooting(tx, tz)
     const left = meets ? meets.t : time
     due = stopped ? Infinity : time
     late = goat.field && moving && short > 0 && ((!slow || left < LAST) && short > 1.1 * best * left || nowhere)
