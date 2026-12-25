@@ -17,6 +17,7 @@ import { gatheringAt } from '../../src/world/creatures/glacialFauna/yetiLife'
 import { campRound } from '../../src/world/creatures/glacialFauna/yetiRound'
 import { YETI_FAMILY } from '../../src/world/creatures/glacialFauna/yetiSpecies'
 import { bodiesOverlap } from '../../src/world/creatures/plan'
+import { plantClearance } from '../../src/world/creatures/plantClearance'
 import { creaturePose, newCreaturePose } from '../../src/world/creatures/pose'
 import { planStepAside } from '../../src/world/creatures/visit'
 import type { WorldPerson } from '../../src/world/people'
@@ -407,6 +408,32 @@ describe('Glacial residents (#1012)', () => {
     } finally {
       family?.dispose()
       setDayClock(roomSeconds)
+    }
+  })
+
+  it('keeps the whole body clear when a trunk blocks a Yeti or bear walk', () => {
+    const homes = [plans.yeti!, ...plans.bears.filter(home => !!home)]
+    // Put a tree exactly on a step of each existing round. A different
+    // planting or walk in a future world must still exercise the fault.
+    const trees = homes.map(home => {
+      const path = home.group.members[0].legs.find(l => !l.still)!.path
+      const i = Math.floor(path.n / 2)
+      return { x: path.x[i], z: path.z[i], trunkRadius: .62, reach: 6.86 }
+    })
+    const clear = plantClearance(data.size, trees, 'trunkRadius')
+    const next = planResidents(data, sampler, 1, undefined, undefined, trees)
+    const after = [next.yeti, ...next.bears].filter(home => !!home)
+    expect(after.length).toBeGreaterThanOrEqual(homes.length)
+    for (const home of after) for (const m of home.group.members) {
+      const body = m.spec.scale * m.spec.species.radius
+      expect(m.legs.length).toBeGreaterThan(0)
+      for (const { path } of m.legs) {
+        for (let i = 1; i < path.n; i++) {
+          if (!clear.leg(path.x[i-1], path.z[i-1], path.x[i], path.z[i], body)) {
+            throw Error('A smoothed walk crossed a solid trunk')
+          }
+        }
+      }
     }
   })
 

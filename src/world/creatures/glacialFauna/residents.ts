@@ -53,7 +53,7 @@ const nobody = (spec: GroupSpec): CreatureGroup => ({ id: spec.id, stops: [], me
 export function planResidents(data: TerrainData, sampler: HeightSampler, linger = 1,
   clear?: (x: number, z: number, radius: number) => boolean, bare?: typeof clear,
   plants: readonly WorldPlant[] = planGlacialFlora(sampler).map(glacialFootprint)): ResidentPlans {
-  const survey = surveyResidents(data, sampler, clear)
+  const survey = surveyResidents(data, sampler, clear, plants)
   const yeti = yetiHome(data, sampler, survey, (x, z) => yetiGroup({ x, z }, linger))
   const bears = bearHomes(data, sampler, survey, yeti, BEAR_FAMILIES.map((_, g) => (x: number, z: number) => bearGroup(g, { x, z }, linger)))
   const world = survey.worldAt(false)
