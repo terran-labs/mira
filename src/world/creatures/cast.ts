@@ -14,6 +14,7 @@ import { wrapDelta } from '../../../shared/wrap'
 import { acquireZorbShieldShared, releaseZorbShieldShared } from '../../vehicles/zorb'
 import type { TerrainData } from '../terrain/generate'
 import { NotingSampler, sameValue, type GroundTiles } from '../terrain/groundTiles'
+import { keepInView } from '../terrain/madeGround'
 import { Arrival } from './arrival'
 import { DRYLANDS_CAST } from './drylandFauna'
 import { GLACIAL_RESIDENTS_RECIPE, type GlacialResidentsHandle } from './glacialFauna'
@@ -25,6 +26,7 @@ import { CHIME_CAST } from './obsidianFauna/chimeSite'
 import { TROPIC_SEA_FAMILY } from './seaFauna'
 import { VOLCANIC_CAST } from './volcanicFauna'
 import { createGardener } from './waft/garden'
+import { crossesWay, type Way } from './ways'
 import { ALPINE_FAUNA_RECIPE, type WorldFaunaContext, type WorldFaunaHandle } from './worldFauna'
 
 export interface CastMember {
@@ -40,6 +42,8 @@ export interface CastMember {
   stays?(ctx: WorldFaunaContext, spared: () => boolean, untouched: (asked: GroundTiles) => boolean): boolean | undefined
   /** Plan again on the world as it now is, for a family whose bodies fit any plan. One without this is made again when it cannot stay. */
   reseat?(ctx: WorldFaunaContext): void
+  /** The ground its animals walk and rest on as they live now, for a player who builds on it (ways.ts). A family with a home rule (home.ts) needs none. */
+  ways?(): Iterable<Way>
 }
 
 /** A family that is mounted, and the ground its plan asked about, where that was noted (groundTiles.ts). */
@@ -131,7 +135,10 @@ export function reshapeCast(old: CastHandle, ctx: WorldFaunaContext, spared: (as
     }
   }
   ground?.settle()
-  if (!moved.size) return old
+  if (!moved.size) {
+    keepWays(old.living, ctx.data)
+    return old
+  }
   // Those who are made again share the first view out between them, in the order they were mounted: one goes, all go.
   const again = [...moved].some(({ member }) => !member.reseat), here = new Map<CastFamily, Living>()
   // Every animal's shield is drawn with one material, which goes with the last of them. Hold it while there may be none.
@@ -144,6 +151,11 @@ export function reshapeCast(old: CastHandle, ctx: WorldFaunaContext, spared: (as
   try {
     return mount(again ? ctx : world, suited, keep, here, looked, (one, glacial) => moved.has(one) || !sameValue(homes, residentsHomes(glacial)))
   } finally { releaseZorbShieldShared() }
+}
+
+/** A piece set down where somebody walks has the world made again, and they plan round it. */
+function keepWays(living: readonly Living[], data: TerrainData): void {
+  for (const { family, member } of living) if (member.ways) keepInView(data, `${family.id} ways`, piece => crossesWay(piece, member.ways!(), data.size))
 }
 
 const noted = ({ sampler }: WorldFaunaContext) => sampler instanceof NotingSampler ? sampler : undefined
@@ -183,6 +195,7 @@ function mount(ctx: WorldFaunaContext, suited: readonly CastFamily[], keep: Keep
   ground?.settle()
   const living = suited.flatMap(family => mounted.get(family) ?? []), ids = living.map(one => one.family.id), members = living.map(one => one.member)
   if (!members.length) return undefined
+  keepWays(living, ctx.data)
   return {
     ids, alpine, glacial, arrival, living,
     update(seconds) { for (let i = 0; i < members.length; i++) members[i].update(seconds) },

@@ -27,6 +27,7 @@
  * beside the water when a stretch of the bank is clear of the crossing files and resident homes.
  */
 import { wrapDelta } from '../../../../shared/wrap'
+import type { Way } from '../ways'
 import type { LeadCrossing } from './leadPenguins'
 import { hash2, subSeed } from '../../terrain/noise'
 import { leadEdgeAt, nearestLead, RAGGED_AMP, type LeadPlan } from '../../terrain/seaLeads'
@@ -151,6 +152,8 @@ export const PENGUIN_FILES = 3
 export const PENGUIN_FILE_MOST = 9
 export const SEALS = 4
 export const FOXES = 1
+/** What the pair keeps clear on either side of its way, metres. */
+const FOX_ROOM = .6
 
 const unit = (h: number): number => (h >>> 8) / 16777216
 
@@ -212,23 +215,15 @@ function routeClear({ clear }: IceWorld, { pts }: IceRoute, room: number): boole
   return true
 }
 
-/** Check between the stops too. The birds fan out at the brow, keep
+/** All the ground a file takes up, between the stops too. The birds fan out at the brow, keep
  * separate slide lanes and file back in over the first four metres. */
-function fileClear(world: IceWorld, up: IceRoute, slide: IceRoute, back: IceRoute, members: PenguinMember[]): boolean {
-  const { leads } = world
-  if (!world.clear && !leads?.count) return true
-  // The edge lookup at a single point can miss a lead in the next
-  // bucket. Ask for the whole disc, including the furthest ice scallop.
-  const near = { x: 0, z: 0, hx: 0, hz: 0, edge: 0, open: 0 }
-  const clear = (x: number, z: number, r: number) =>
-    (!leads?.count || !nearestLead(leads, x, z, r + RAGGED_AMP * leads.ragged, near))
-    && world.clear?.(x, z, r) !== false
+function* fileRoom({ up, slide, back, members }: Pick<PenguinFile, 'up' | 'slide' | 'back' | 'members'>): Generator<Way> {
   const gap = members[members.length - 1].gap
   const spread = Math.max(...members.map(m => Math.abs(m.across)))
   // Half a sample on each side closes the gaps between successive checks.
   const room = .3 + ROUTE_STEP / 2
   const lane = .6 * spread, stop = Math.hypot(.6 * gap, lane)
-  if (!clear(up.pts[0], up.pts[2], gap + room)) return false
+  yield { x: up.pts[0], z: up.pts[2], radius: gap + room }
   for (const route of [up, slide, back]) {
     const pts = route.pts
     for (let i = 0; i < pts.length; i += 3) {
@@ -239,9 +234,21 @@ function fileClear(world: IceWorld, up: IceRoute, slide: IceRoute, back: IceRout
       if (route === up && route.length - along <= 3) width = spread + .12
       if (route === slide && along <= PENGUIN_SLIDE + ROUTE_STEP) width = Math.max(lane, 1.5)
       if (route === back && along <= 4 + ROUTE_STEP) width = stop
-      if (!clear(pts[i], pts[i + 2], width + room)) return false
+      yield { x: pts[i], z: pts[i + 2], radius: width + room }
     }
   }
+}
+
+function fileClear(world: IceWorld, file: Pick<PenguinFile, 'up' | 'slide' | 'back' | 'members'>): boolean {
+  const { leads } = world
+  if (!world.clear && !leads?.count) return true
+  // The edge lookup at a single point can miss a lead in the next
+  // bucket. Ask for the whole disc, including the furthest ice scallop.
+  const near = { x: 0, z: 0, hx: 0, hz: 0, edge: 0, open: 0 }
+  const clear = (x: number, z: number, r: number) =>
+    (!leads?.count || !nearestLead(leads, x, z, r + RAGGED_AMP * leads.ragged, near))
+    && world.clear?.(x, z, r) !== false
+  for (const { x, z, radius } of fileRoom(file)) if (!clear(x, z, radius)) return false
   return true
 }
 
@@ -314,7 +321,7 @@ function planFile(world: IceWorld, index: number, taken: [number, number][]): Pe
         back, across, follow, phase: 100 * unit(hash2(m, 10, seed)),
       })
     }
-    if (!fileClear(world, up, slide, back, members)) continue
+    if (!fileClear(world, { up, slide, back, members })) continue
     const lastGap = members[count - 1].gap
     const walkUp = (up.length + lastGap) / PENGUIN_WALK
     const dither = 9 + 14 * unit(hash2(attempt, 11, seed))
@@ -400,7 +407,7 @@ function planFoxes(world: IceWorld, files: readonly PenguinFile[], index: number
     if (!ok) continue
     const route = straightRoute(world, stops)
     // Nor over anybody else's ground on the way from one stop to the next.
-    if (!dryRoute(world, route) || !routeClear(world, route, .6)) continue
+    if (!dryRoute(world, route) || !routeClear(world, route, FOX_ROOM)) continue
     const at: number[] = []
     let s = 0
     for (let i = 0; i < stops.length - 1; i++) {
@@ -476,6 +483,13 @@ function byBreathingHole(world: IceWorld, files: PenguinFile[], crossings: reado
       if (ok) return { a, b, ha: [-nx, -nz] as [number, number], hb: [-nx, -nz] as [number, number], haulOut: true }
     }
   }
+}
+
+/** The ground everybody on the ice walks, slides and lies on, each with the room it was planned with. */
+export function* iceWays({ files, seals, foxes }: IcePlan): Generator<Way> {
+  for (const file of files) yield* fileRoom(file)
+  for (const { a, b } of seals) for (const [x, z] of [a, b]) yield { x, z, radius: 1.5 }
+  for (const { route: { pts } } of foxes) for (let i = 0; i < pts.length; i += 3) yield { x: pts[i], z: pts[i + 2], radius: FOX_ROOM + ROUTE_STEP / 2 }
 }
 
 /** Everything on the ice, planned. Lists are empty where the world offers no place for them. */

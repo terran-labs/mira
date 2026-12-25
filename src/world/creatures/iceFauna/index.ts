@@ -49,14 +49,15 @@ import { FaunaBatch } from '../worldFauna/batch'
 import { Sculpt, color, materials, mix, randomStream, type Coat } from '../worldFauna/sculpt'
 import { approach, forget, glance, newAttention, type Attention } from './attention'
 import { iceSkin } from './skin'
-import { LEAD_FILES, crossingPenguinAt, planLeadCrossings, type LeadCrossing } from './leadPenguins'
+import { LEAD_FILES, crossingPenguinAt, crossingWays, planLeadCrossings, type LeadCrossing } from './leadPenguins'
 import { leadDepthAt, narwhalAt, narwhalShoreward, NARWHAL_SPEED, nextNarwhalMeeting, planNarwhals, type NarwhalPod } from './narwhals'
 import { currentSeaLeads, seaLeadRevision } from '../../terrain/seaIce'
 import { leadEdgeAt, nearestLead, type LeadPlan } from '../../terrain/seaLeads'
 import { seaLevel } from '../../seaLevel'
 import { MEET_BIG, type Whereabouts } from '../meet'
+import type { Way } from '../ways'
 import { buildFox, buildNarwhal, buildPenguin, buildSeal, type FoxPose, type IceModel, type PenguinPose, type SealPose, type WhalePose } from './models'
-import { FOXES, PENGUIN_FILES, PENGUIN_FILE_MOST, SEALS, planIce, type IcePlan, type IceWorld } from './plan'
+import { FOXES, PENGUIN_FILES, PENGUIN_FILE_MOST, SEALS, iceWays, planIce, type IcePlan, type IceWorld } from './plan'
 import { foxAt, newBody, newFoxPose, newPenguinPose, newSealPose, newWhalePose, penguinAt, sealAt, type IceBody } from './pose'
 
 export interface IceFaunaContext {
@@ -72,6 +73,8 @@ export interface IceFaunaHandle {
   /** After somebody shaped the world (cast.ts): their bodies fit any plan, so they plan again where they are, and are never made again. */
   stays(ctx: IceFaunaContext, spared: () => boolean): boolean
   reseat(ctx: IceFaunaContext): void
+  /** The ground they walk and lie on, for a player who builds there (ways.ts). */
+  ways(): Iterable<Way>
   /** The plan as it stands, for tools, the lab and tests. */
   plan(): IcePlan
   /** Where the first penguin, seal or fox is at room time `t`, and where the narwhals next show themselves (`cast.ts`). */
@@ -642,6 +645,10 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
       key = NaN
       current()
       loose = false
+    },
+    *ways() {
+      yield* iceWays(current())
+      for (const crossing of crossings) yield* crossingWays(crossing)
     },
     dispose(): void {
       if (active === handle) active = null

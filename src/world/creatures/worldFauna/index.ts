@@ -9,7 +9,7 @@ import { markStaticCurveTree } from '../../curve'
 import { freezeMatrix } from '../../staticMatrix'
 import { dayNow } from '../../sky/dayCycle'
 import { hourWhere } from '../../sky/hourWhere'
-import { planCreatures, type CreatureMember, type CreaturePlan } from '../plan'
+import { planCreatures, type CreatureMember, type CreaturePlan, type CreatureWorld, type GroupSpec } from '../plan'
 import { creaturePose, creatureStanding, newCreaturePose, type CreaturePose } from '../pose'
 import { VISIT_FAR, VISIT_NEAR, planStepAside, planVisit, visitPlay, visitPose, type CreatureVisit } from '../visit'
 import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
@@ -30,7 +30,7 @@ import type { mireSites } from '../../terrain/mireFlora/grove'
 import type { LeadPlan } from '../../terrain/seaLeads'
 import type { WorldPlant } from '../plantClearance'
 import { sierraBasinFrame } from '../../terrain/glacialBasinFrame'
-import { madeWorld, type WaterIn } from '../../terrain/madeGround'
+import { builtOn, madeWorld, type WaterIn } from '../../terrain/madeGround'
 import { alpineRevision } from '../../terrain/settings'
 import { hasAlpineFaunaHabitat, hasGlacialBasin, usesGlacialBasinPasses } from '../../terrain/worldTraits'
 import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
@@ -47,6 +47,7 @@ import { SIERRA_DEER_FAMILY, homeIn, identityFaunaFrame, multiLakeFaunaFrame, pa
 import { worldFaunaCover } from './cover'
 import type { Arrival } from '../arrival'
 import type { Whereabouts } from '../meet'
+import { waysOf, type Way } from '../ways'
 import { GLACIAL_RESIDENTS_RECIPE } from '../glacialFauna'
 export { worldFaunaCover } from './cover'
 import { bankBeaver, beaver, chipmunk, cottontail, type SmallAnimal, type SmallLook } from './small'
@@ -254,6 +255,8 @@ export interface WorldFaunaHandle {
   /** The shared plans the deer and the small animals follow, for tools and the lab. */
   creatures: CreaturePlan
   smallCreatures: CreaturePlan
+  /** The ground they walk and rest on, for a player who builds there (`ways.ts`). */
+  ways?(): Iterable<Way>
   /** Where one of its animals is at room time `t`, for a visit that starts beside it (`meet.ts`). */
   whereabouts?(animal: string, t: number): Whereabouts | undefined
   /** Resolved freshwater lake habitat anchors (lodge, sunken logs, otter/turtle/loon zones). */
@@ -300,6 +303,26 @@ export interface WorldFaunaRecipe {
   create(ctx: WorldFaunaContext): WorldFaunaHandle
 }
 
+type Room = (x: number, z: number, radius: number) => boolean
+
+/** Where a group looks for another home when a player has built over its own: metres away, eight ways round. */
+const NEXT_DOOR = [8, 16, 28, 44]
+const WAYS_ROUND = [[1, 0], [.7, .7], [0, 1], [-.7, .7], [-1, 0], [-.7, -.7], [0, -1], [.7, -.7]] as const
+
+/** `spec` with a home it can walk about in. That is its own, unless a piece leaves no room there (#542): then the nearest beside it that has. */
+function housed(world: CreatureWorld, spec: GroupSpec, built?: Room): { spec: GroupSpec; plan: CreaturePlan } {
+  const lives = (at: GroupSpec) => ({ spec: at, plan: planCreatures(world, [at]) }), walks = ({ plan }: { plan: CreaturePlan }) => plan.groups[0].members.some(m => m.legs.length)
+  const own = lives(spec), { x, z, radius } = spec.home
+  if (!built?.(x, z, radius) || walks(own)) return own
+  for (const far of NEXT_DOOR) for (const [dx, dz] of WAYS_ROUND) {
+    const home = { x: x + dx * far, z: z + dz * far, radius }
+    if (built(home.x, home.z, Math.min(3, radius))) continue
+    const next = lives({ ...spec, home })
+    if (walks(next)) return next
+  }
+  return own
+}
+
 /**
  * Local scenery only. No bodies, interaction targets, or separate animation loop.
  * `clear` is false where a trunk or a solid rock fills the disc; it is asked once, while the
@@ -311,7 +334,7 @@ export interface WorldFaunaRecipe {
  */
 export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, glacialContacts = false,
   clear?: (x: number, z: number, radius: number) => boolean, frame: FaunaFrame = identityFaunaFrame(),
-  cover?: (x: number, z: number) => number, lakeHabitat?: FreshwaterHabitatAnchors, wrapSize = 0): WorldFaunaHandle {
+  cover?: (x: number, z: number) => number, lakeHabitat?: FreshwaterHabitatAnchors, wrapSize = 0, built?: Room): WorldFaunaHandle {
   const { scene, camera } = game
   const land = ground
   const hasWrap = wrapSize > 0 && Number.isFinite(wrapSize)
@@ -339,10 +362,10 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
     : (frameWaterY !== undefined && Number.isFinite(frameWaterY) ? frameWaterY : 0)
   // The deer family: one plan for the world, the same in every client, sampled on the room clock.
   const pad = padKeepOut(frame)
-  const plan = planCreatures({
+  const { plan } = housed({
     seed, ground: land, water: lakeWaterY,
     clear: (x,z,r) => distW(x,z,pad.x,pad.z) > pad.radius+r && (clear?.(x,z,r) ?? true),
-  }, [homeIn(frame,SIERRA_DEER_FAMILY)])
+  }, homeIn(frame,SIERRA_DEER_FAMILY), built)
   const shade = shadeGeometry()
   const shadeMaterial = keepsake('shade', () => scenery(new THREE.MeshBasicNodeMaterial({
     vertexColors:true, transparent:true, depthWrite:false, polygonOffset:true, polygonOffsetFactor:-2,
@@ -390,11 +413,11 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   const smallNear = mobile ? 1.8 : 2.6, smallMid = mobile ? 5 : 9
   // The small residents: their own plan, on the same clock and the same rules as the deer.
   // Each group keeps within a few metres of home, so a group out of range skips its pose work.
-  const smallSpecs = smallGroupsIn(frame)
-  const smallPlan = planCreatures({
+  const smallHomes = smallGroupsIn(frame).map(spec => housed({
     seed, ground: land, water: lakeWaterY, cover,
     clear: (x,z,r) => distW(x,z,pad.x,pad.z) > pad.radius+r && (clear?.(x,z,r) ?? true),
-  }, smallSpecs)
+  }, spec, built))
+  const smallSpecs = smallHomes.map(home => home.spec), smallPlan: CreaturePlan = { groups: smallHomes.flatMap(home => home.plan.groups) }
   const small: Small[] = []
   for (const [g,planned] of smallPlan.groups.entries()) {
     for (const [m,member] of planned.members.entries()) {
@@ -1377,7 +1400,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   }
   shown = Number.NaN
   update(0)
-  return { update, dispose, creatures: plan, smallCreatures: smallPlan, freshwater }
+  return { update, dispose, creatures: plan, smallCreatures: smallPlan, freshwater, ways: () => waysOf(plan, smallPlan) }
 }
 
 /**
@@ -1404,6 +1427,7 @@ export const ALPINE_FAUNA_RECIPE: WorldFaunaRecipe = {
       basin ? worldFaunaCover(ctx.sampler) : undefined,
       ctx.lakeHabitat,
       ctx.data.size,
+      ctx.data.built?.length ? (x, z, r) => builtOn(ctx.data, x, z, r) : undefined,
     )
   },
 }

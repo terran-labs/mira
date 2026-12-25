@@ -50,6 +50,7 @@ import { keepsake } from '../keepsakes'
 import { FaunaBatch } from '../worldFauna/batch'
 import { joint, materials, randomStream, scenery } from '../worldFauna/sculpt'
 import type { WorldFaunaContext, WorldFaunaHandle, WorldFaunaRecipe } from '../worldFauna'
+import { waysOf, type Way } from '../ways'
 import { SEA_LEVEL, type TerrainData } from '../../terrain/generate'
 import { sameValue } from '../../terrain/groundTiles'
 import type { LeadPlan } from '../../terrain/seaLeads'
@@ -863,8 +864,14 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     leads = now.leads
     return true
   }
+  function* ways(): Generator<Way> {
+    yield* waysOf(plans.yetiPlan, plans.bearPlan)
+    // The camp and the holes in the ice, whoever is at them.
+    if (gathering) yield { x: gathering.hearth.x, z: gathering.hearth.z, radius: CAMP }
+    for (const hole of plans.holes) if (hole) yield { x: hole.x, z: hole.z, radius: 1 }
+  }
   return {
-    update, dispose, stays, residents, plans, group,
+    update, dispose, stays, ways, residents, plans, group,
     get shownSeconds() { return shown },
     get gatheringMargin() { return gatheringMargin },
     get gatheringState(): GlacialResidentsHandle['gatheringState'] {

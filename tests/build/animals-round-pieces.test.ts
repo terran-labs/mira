@@ -1,0 +1,83 @@
+/**
+ * The animals of Alpine and Glacial go round what a player builds (#542).
+ *
+ * The bug this catches: a plaza set down on open snow was in no plant's way, so the world was not made again for it,
+ * and the Yeti family, the penguins and the deer went on walking their old rounds in through one wall and out
+ * through the other.
+ */
+import * as THREE from 'three/webgpu'
+import { afterEach, expect, it } from 'vitest'
+import { worldLavaAltitude } from '../../shared/params'
+import { wrapCoord } from '../../shared/wrap'
+import type { Game } from '../../src/core/Game'
+import { createCast, type CastHandle } from '../../src/world/creatures/cast'
+import { crossesWay, type Way } from '../../src/world/creatures/ways'
+import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
+import { applyPlanet } from '../../src/world/planets'
+import { snapSeaLevel } from '../../src/world/seaLevel'
+import { setDayClock } from '../../src/world/sky/dayCycle'
+import { forestOccupancy } from '../../src/world/terrain/forest'
+import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
+import { lavaSurfaceAt } from '../../src/world/terrain/lava'
+import { LeadKeeper } from '../../src/world/terrain/leadKeeper'
+import { builtOn, makesRoom } from '../../src/world/terrain/madeGround'
+import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
+import type { KeepOut } from '../../src/world/terrain/scatter'
+import { currentTerrainSettings } from '../../src/world/terrain/settings'
+
+const NOON = 1_800_000_000
+afterEach(() => setDayClock(() => Date.now() / 1000))
+
+/** A world with `pieces` built in it, and the animals somebody who arrives now meets there. */
+function world(planet: string, seed: number, made?: TerrainData, pieces: KeepOut[] = []): { data: TerrainData; cast: CastHandle } {
+  setDayClock(() => NOON)
+  applyPlanet(planet, seed, { nameSeed: 1, resetWorld: true, fresh: true })
+  snapSeaLevel()
+  const data = generateTerrain(seed, currentTerrainSettings(), pieces.length ? { scatterKeepOut: pieces } : {})
+  sealSeam(data)
+  if (made) data.made = made
+  const sampler = new HeightSampler(data), forest = forestOccupancy(data), leads = new LeadKeeper(), sea = worldLavaAltitude.value
+  leads.sync(data, 1, planet === 'ice')
+  const context = {
+    data, sampler, leads: leads.plan, game: { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(), isPaused: false, add() {}, remove() {} } as unknown as Game,
+    clear: (x, z, r) => !forest.overlaps(x, z, r) && !builtOn(data, x, z, r),
+    liquidHeightAt: (x, z) => lavaSurfaceAt(data.lava, wrapCoord(x, data.size), wrapCoord(z, data.size), sea),
+  } as WorldFaunaContext
+  return { data, cast: createCast(context)! }
+}
+
+const pieceAt = ({ x, z }: Way, size: number, r: number): KeepOut => ({ x: wrapCoord(x, size), z: wrapCoord(z, size), x2: wrapCoord(x, size), z2: wrapCoord(z, size), r })
+const walkers = (cast: CastHandle) => cast.living.flatMap(({ family, member }) => member.ways ? [{ id: family.id, ways: [...member.ways()] }] : [])
+
+it.each([['alpine', 6], ['ice', 6]] as const)('goes round a plaza on every family\'s way on %s', (planet, seed) => {
+  const { data, cast } = world(planet, seed), { size } = data, families = walkers(cast)
+  expect(families.length, 'families that walk').toBeGreaterThan(planet === 'ice' ? 1 : 0)
+  for (const { id, ways } of families) {
+    expect(ways.length, id).toBeGreaterThan(100)
+    // Early on their round and late on it.
+    for (const share of [.15, .7]) {
+      const at = ways[Math.floor(ways.length * share)], piece = pieceAt(at, size, 7), where = `${id}, a plaza at ${piece.x.toFixed(0)}, ${piece.z.toFixed(0)}`
+      expect(makesRoom(data, piece), where).toBe(true)
+      const next = world(planet, seed, data, [piece]).cast
+      // A path is drawn smoothly between places that were looked at, so its side may come a little nearer than they do.
+      for (const now of walkers(next)) expect(crossesWay({ ...piece, r: piece.r - .5 }, now.ways, size), `${now.id} walks through it: ${where}`).toBe(false)
+      expect(walkers(next).map(now => now.id), where).toEqual(families.map(f => f.id))
+      next.dispose()
+    }
+  }
+  cast.dispose()
+}, 120_000)
+
+it('finds a home next door for an Alpine animal whose whole home is built over', () => {
+  const { data, cast } = world('alpine', 6), { size } = data, small = cast.alpine!.smallCreatures.groups, mine = small.map(g => g.members.some(m => m.legs.length))
+  expect(mine.filter(Boolean).length, 'small animals with a round').toBeGreaterThan(1)
+  for (const [g, { stops: [home] }] of small.entries()) {
+    if (!mine[g]) continue
+    const piece = pieceAt({ ...home, radius: 0 }, size, 14), { cast: next } = world('alpine', 6, data, [piece])
+    const [{ ways }] = walkers(next)
+    expect(crossesWay({ ...piece, r: piece.r - .5 }, ways, size), `somebody stands in the walls over home ${g}`).toBe(false)
+    expect(next.alpine!.smallCreatures.groups[g].members.some(m => m.legs.length), `group ${g} walks`).toBe(true)
+    next.dispose()
+  }
+  cast.dispose()
+}, 120_000)
