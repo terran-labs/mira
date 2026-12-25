@@ -26,7 +26,7 @@ import type { TerrainStaticObstacle } from '../Terrain'
 import type { TerrainData } from './generate'
 import type { HeightSampler } from './sampler'
 import { type CavityField, cachedShade } from './cavity'
-import { wideSkyOn } from '../weather/skyReach'
+import { lightMap, wideSkyOn } from '../weather/skyReach'
 import { composeBands } from './alpineCliffs/bands'
 import { ShoreBoulders, type GraniteInstance } from './ShoreBoulders'
 import { graniteSurface, graniteCollider } from './graniteBoulders/collision'
@@ -314,7 +314,8 @@ export class TerrainOutcroppings implements System {
     const variants = hasVariants ? assets.variants! : null
     const shellOf = (it: TerrainOutcropping) => it.variant && variants ? variants[0] : geometries[0]
     matBundle.syncTerrain?.(data)
-    matBundle.carrySky?.(wideSkyOn())
+    // Or about to be: switched on while this world was being rebuilt, its light job comes after and bakes for the shader in force.
+    matBundle.carrySky?.(wideSkyOn() || lightMap.value > 0.5)
     matBundle.bakeContacts?.(this.sampler, items, geometries[0], variants?.[0])
     if (matBundle.bakeContactShade) this.contacts = { data, items, shell: geometries[0], variantShell: variants?.[0], bundle: matBundle, shade: cachedShade(data) }
     if (procedural) this.cliffView = new CliffView()

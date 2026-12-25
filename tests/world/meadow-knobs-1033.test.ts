@@ -9,7 +9,9 @@
  *    collider and the shared material all index by;
  *  - scree that hangs in the air, or that shifts when the scree share is changed;
  *  - a knob whose foot takes a wall's shade when the land light is switched in play (#954), a dark or light
- *    ring round the rock that a rebuild would not have.
+ *    ring round the rock that a rebuild would not have;
+ *  - cliffs that keep their old shader, and so lose their shade 10 m up, when the land light is switched on while
+ *    the world is being rebuilt (#954).
  *
  * Every Alpine world with lakes throughout gets the knobs, saved and shared ones too (#1054), so
  * there is no older seat to hold in place here.
@@ -128,21 +130,29 @@ describe('Meadow outcrops (#1033)', () => {
     await initPhysics()
     const wall = buildButtress(0), knob = buildKnob(0), size = MAX_PIECES * CONTACT_STRIDE * 4
     const table = new Float32Array(size), built = new Float32Array(size), asWalls = new Float32Array(size)
-    let seated: TerrainOutcropping[] = []
+    let seated: TerrainOutcropping[] = [], carried: boolean | null = null
     // The shipped recipe, with the table its contacts go into where this test can read it.
     const recipe: OutcropRecipe = {
       ...ALPINE_OUTCROP_RECIPE,
-      createMaterial: mobile => ({
-        ...ALPINE_OUTCROP_RECIPE.createMaterial(mobile),
-        bakeContacts: (land, items, shell, variant) => bakeContacts(land, seated = items, shell, table, variant),
-        bakeContactShade: (land, items, shell, variant) => bakeContactShade(land, items, shell, table, variant),
-      }),
+      createMaterial: mobile => {
+        const granite = ALPINE_OUTCROP_RECIPE.createMaterial(mobile)
+        return {
+          ...granite,
+          bakeContacts: (land, items, shell, variant) => bakeContacts(land, seated = items, shell, table, variant),
+          bakeContactShade: (land, items, shell, variant) => bakeContactShade(land, items, shell, table, variant),
+          carrySky: on => { carried = on; return granite.carrySky!(on) },
+        }
+      },
     }
     const world = createWorld(9.81)
     const rocks = new TerrainOutcroppings(new THREE.Scene(), world, sampler, new THREE.PerspectiveCamera(), [recipe], true)
     try {
       expect(seated.some(it => it.variant)).toBe(true)
+      expect(carried).toBe(false)
       params.set(lightMap.def.id, 1)
+      // Switched on in the middle of a rebuild, before the light job has taken the setting: the cliffs keep the shader it bakes for.
+      rocks.rebuild()
+      expect(carried).toBe(true)
       takeSkySettings()
       cachedShade(data, true)
       const job = rocks.relight()
