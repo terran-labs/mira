@@ -6,17 +6,31 @@
  *
  *   node tools/release-tiers.mjs branch [--tests <path>...] [--tools]
  *   node tools/release-tiers.mjs beta [--extra <cmd>]...
- *   node tools/release-tiers.mjs production --frozen <dir> [--fingerprint <sha256>] [--receipt <file>]
+ *   node tools/release-tiers.mjs production --frozen <dir> [--fingerprint <sha256>] [--receipt <file>] [--nexus-cave <file>]
+ *   node tools/release-tiers.mjs browser-core --commit <sha> --result <file> [--force]
+ *   node tools/release-tiers.mjs sweeps --commit <sha> --result <file> [--force]
  *   node tools/release-tiers.mjs summarize-beta-live <staging-smoke.log> <beta-domain.log>
+ *
+ * The production tier (#1103):
+ *  - saves each check as it passes in <receipt>.progress, tied to the frozen id, the fingerprint,
+ *    this checkout's commit and the browser builds, so a stopped run goes on where it stopped;
+ *  - reads the ten core browser checks from the result saved when the beta was cut (the
+ *    browser-core command) and refuses when that is missing, failed or for another commit;
+ *  - writes a receipt that says what ran the checks, and only from an unmodified checkout;
+ *  - keeps the frame cost tool's error verdict as a required check and reports its timings;
+ *  - after the receipt, reports those timings, the long sweeps' saved result for the commit (the
+ *    sweeps command) and the cave drive sweep. A report never decides the tier.
  */
 import './lib/legacy-env.mjs'
 import { spawn, spawnSync } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { createHash, randomBytes } from 'node:crypto'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
-import { dirname, join, resolve } from 'node:path'
+import { availableParallelism, hostname, loadavg } from 'node:os'
+import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { serveStable } from './serve-stable.mjs'
+import { substitutedBrowserNote } from './lib/browser-build.mjs'
 
 export const TIER_TIMEOUT_DEFAULTS = Object.freeze({
   branch: 1800,
@@ -25,6 +39,9 @@ export const TIER_TIMEOUT_DEFAULTS = Object.freeze({
 })
 export const MIN_PRODUCTION_TIMEOUT_S = 5400
 export const REQUIRED_BETA_CHECKS = Object.freeze(['typecheck', 'unit-suite', 'tool-tests'])
+// quality-frame-cost is here for its error verdict only: the tool fails on an uncaught page error
+// or a WebGL error at any of the six levels, and nothing else covers Low or Ultra. Its timings are
+// a report (#1103, and AGENTS.md: frame cost is "reported, never a release gate").
 export const REQUIRED_PRODUCTION_CHECKS = Object.freeze([
   'browser-core',
   'gl-error-probe',
@@ -34,6 +51,20 @@ export const REQUIRED_PRODUCTION_CHECKS = Object.freeze([
   'runtime-assets',
   'reconnect-check',
 ])
+/**
+ * The receipt's format. 2 (24 December 2026, #1103) added what ran the checks. A receipt without
+ * it is not reused: nothing in it says which browser or which checkout produced it.
+ */
+export const RECEIPT_FORMAT = 2
+/** The browsers each check on the frozen copy starts. The core browser checks name theirs per script. */
+const CHECK_BROWSERS = Object.freeze({
+  'gl-error-probe': ['chrome'],
+  'quality-frame-cost': ['chrome'],
+  'vehicle-switch-cost': ['chrome'],
+  'latency-smoke': ['chrome'],
+  'runtime-assets': ['chrome'],
+  'reconnect-check': ['chrome'],
+})
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const ANSI_RE = /\x1b\[[0-9;?]*[ -/]*[@-~]/g
@@ -44,32 +75,144 @@ export function stripAnsi(text = '') {
 }
 
 /**
- * Validate or compute MIRA_HEAVY_TIMEOUT_S for a tier.
- * Production refuses explicit positive limits under MIN_PRODUCTION_TIMEOUT_S unless
+ * The time a tier has: what it asks for (MIRA_HEAVY_TIMEOUT_S, or the tier's default), cut to what
+ * is left before whatever runs this job stops it (MIRA_HEAVY_DEADLINE, an epoch second set by
+ * heavy.py and the Nexus scripts). Production refuses under MIN_PRODUCTION_TIMEOUT_S unless
  * allowShortTimeout is true, because short limits silently truncate browser/frame batches.
+ *
+ * The deadline is why the guard is not blind (#1103): on 24 December 2026 the Nexus scripts
+ * removed MIRA_HEAVY_TIMEOUT_S, so the tier reported its 7,200 s default while 2,700 s applied.
  */
-export function resolveTierTimeout(tier, env = process.env, { allowShortTimeout = false } = {}) {
+export function resolveTierTimeout(tier, env = process.env, { allowShortTimeout = false, nowS = Date.now() / 1000 } = {}) {
   if (!(tier in TIER_TIMEOUT_DEFAULTS)) {
     return { ok: false, reason: `unknown tier: ${tier}` }
   }
   const raw = env.MIRA_HEAVY_TIMEOUT_S ?? env.SYN3H_HEAVY_TIMEOUT_S // rename-keep
-  if (raw === undefined || String(raw).trim() === '') {
-    return { ok: true, timeoutS: TIER_TIMEOUT_DEFAULTS[tier], source: 'default' }
+  let timeoutS = TIER_TIMEOUT_DEFAULTS[tier], source = 'default'
+  if (raw !== undefined && String(raw).trim() !== '') {
+    const trimmed = String(raw).trim()
+    if (!/^\d+$/.test(trimmed)) {
+      return { ok: false, reason: `MIRA_HEAVY_TIMEOUT_S must be a non-negative integer, got ${JSON.stringify(raw)}` }
+    }
+    timeoutS = Number(trimmed); source = 'env'
   }
-  const trimmed = String(raw).trim()
-  if (!/^\d+$/.test(trimmed)) {
-    return { ok: false, reason: `MIRA_HEAVY_TIMEOUT_S must be a non-negative integer, got ${JSON.stringify(raw)}` }
+  const deadline = String(env.MIRA_HEAVY_DEADLINE ?? '').trim()
+  if (/^\d+(?:\.\d+)?$/.test(deadline)) {
+    const leftS = Math.max(0, Math.floor(Number(deadline) - nowS))
+    // 0 asks for no limit; a deadline is a limit all the same.
+    if (timeoutS === 0 || leftS < timeoutS) { timeoutS = leftS; source = 'deadline' }
   }
-  const timeoutS = Number(trimmed)
-  if (tier === 'production' && timeoutS > 0 && timeoutS < MIN_PRODUCTION_TIMEOUT_S && !allowShortTimeout) {
+  const limited = timeoutS > 0 || source === 'deadline'
+  if (tier === 'production' && limited && timeoutS < MIN_PRODUCTION_TIMEOUT_S && !allowShortTimeout) {
+    const what = source === 'deadline'
+      ? `this job is stopped in ${timeoutS} s (MIRA_HEAVY_DEADLINE), which`
+      : `MIRA_HEAVY_TIMEOUT_S=${timeoutS}`
     return {
       ok: false,
       timeoutS,
-      source: 'env',
-      reason: `MIRA_HEAVY_TIMEOUT_S=${timeoutS} is too short for the production tier (minimum ${MIN_PRODUCTION_TIMEOUT_S} s, default ${TIER_TIMEOUT_DEFAULTS.production} s)`,
+      source,
+      reason: `${what} is too short for the production tier (minimum ${MIN_PRODUCTION_TIMEOUT_S} s, default ${TIER_TIMEOUT_DEFAULTS.production} s)`,
     }
   }
-  return { ok: true, timeoutS, source: 'env' }
+  return { ok: true, timeoutS, source }
+}
+
+// --- The beta suite runs on Nexus (#1050) ---------------------------------------------------
+// The owner, 24 December 2026: "Can't you run the beta releases Unit Suite on the Nexus? Why are you
+// allowing these things to overload this box here? This box needs to be responsive at all times."
+// The release Mac is also the Host he talks to, and a six worker suite on it made his answers take 10
+// to 30 seconds to register. So a beta does not run typecheck, the unit suite or the tool tests here.
+// It reads the result Nexus wrote for the exact commit (tools/nexus/nexus-result.py) and fails closed
+// without one.
+
+/** Where a Nexus suite result is looked for when no path is given: beside the frozen copies. */
+export function nexusSuiteResultPath(commit, repoDir = REPO_ROOT) {
+  return resolve(repoDir, '..', 'Syn3h-stable', 'nexus-suites', `suite-${commit}.json`)
+}
+
+/** Where a promotion looks for the cave driving report Nexus made of a commit (tools/nexus/nexus-cave.sh). */
+export function nexusCaveReportPath(commit, repoDir = REPO_ROOT) {
+  return resolve(repoDir, '..', 'Syn3h-stable', 'nexus-suites', `cave-drive-report-${commit}.json`)
+}
+
+/** The commands that produce the cave driving report, for the lines a promotion prints when it has none. */
+export function nexusCaveHowTo(commit, path) {
+  return [
+    `  on Nexus:   python3 ~/mira-runner/nexus-queue.py add --base --by <your thread id> run ${commit} cave-drive-report --limit 1200 -- 'bash "$HOME/mira-runner/nexus-cave.sh"'`,
+    '              python3 ~/mira-runner/nexus-queue.py wait <the id it prints>',
+    `  then pull:  ~/mira-queue/suites/cave-drive-report-${commit}.json from Nexus (node_transfer) to`,
+    `              ${path}`,
+    '  or name the pulled file: --nexus-cave <file> or MIRA_NEXUS_CAVE_REPORT=<file>',
+    '  The promotion does not wait for it. Read its NOTE or LOOK line before you promote.',
+  ].join('\n')
+}
+
+/**
+ * Turn the cave driving report Nexus wrote into what running the report here would have returned,
+ * so the same parser counts it. A report for another commit, or one that is not this report,
+ * throws with the reason in words: the tier then prints LOOK, since it never decides on a report.
+ */
+export function readNexusCaveReport(result, { commit, tree = '' }) {
+  if (result?.kind !== 'nexus-report' || result?.name !== 'cave-drive-report') throw new Error('the file is not a Nexus cave driving report')
+  if (result.commit !== commit) throw new Error(`the Nexus report is for commit ${String(result.commit).slice(0, 12)}, not ${String(commit).slice(0, 12)}`)
+  if (tree && result.tree !== tree) throw new Error(`the Nexus report's tree ${String(result.tree).slice(0, 12)} is not this commit's ${tree.slice(0, 12)}`)
+  if (!Number.isInteger(result.exit)) throw new Error('the Nexus report has no exit code')
+  return {
+    output: String(result.output ?? ''), exitCode: result.exit, durationS: Number(result.wallS) || 0,
+    from: `Nexus job ${result.queueJob || '?'}, ${result.finished ?? '?'}, load ${Number(result.load ?? 0).toFixed(0)} on ${result.cores ?? '?'} cores`,
+  }
+}
+
+/** The commands that produce a result, for the message a release prints when it has none. */
+export function nexusSuiteHowTo(commit, path) {
+  return [
+    `  on Nexus:   python3 ~/mira-runner/nexus-queue.py add suite ${commit}`,
+    '              python3 ~/mira-runner/nexus-queue.py release <the id it prints>   (starts it within 15 minutes, however busy Nexus is)',
+    '              python3 ~/mira-runner/nexus-queue.py wait <the id it prints>',
+    `  then pull:  ~/mira-queue/suites/suite-${commit}.json from Nexus (node_transfer) to`,
+    `              ${path}`,
+    '  or name the pulled file: MIRA_NEXUS_SUITE_RESULT=<file>',
+  ].join('\n')
+}
+
+/**
+ * Check a Nexus suite result against the commit a release is about to freeze. The counts are read
+ * again from the log lines the result carries, with the same parsers a run on this machine used, so a
+ * result that only says PASS is not enough.
+ */
+export function checkNexusSuite(result, { commit, tree }) {
+  const problems = []
+  if (!result || result.kind !== 'nexus-suite') return { passed: false, checks: [], problems: ['not a Nexus suite result'] }
+  if (result.commit !== commit) problems.push(`it is for commit ${String(result.commit).slice(0, 12)}, not ${commit.slice(0, 12)}`)
+  if (result.tree !== tree) problems.push(`its tree ${String(result.tree).slice(0, 12)} is not this commit's ${tree.slice(0, 12)}`)
+  if (result.verdict !== 'PASS') problems.push(`its verdict is ${result.verdict}`)
+  const parsers = { typecheck: parseTypecheck, 'unit-suite': parseVitest, 'tool-tests': parseToolTests }
+  const checks = REQUIRED_BETA_CHECKS.map((name) => {
+    const got = result.checks?.[name]
+    if (!got || !Number.isInteger(got.exit)) return { name, ok: false, counted: 'missing', reason: 'the result has no such check' }
+    return { name, ...parsers[name](String(got.output ?? ''), got.exit) }
+  })
+  for (const c of checks) if (!c.ok) problems.push(`${c.name}: ${c.reason}`)
+  return { passed: problems.length === 0, checks, problems }
+}
+
+/**
+ * The first thing a beta asks (tools/ship.sh): is there a pass from Nexus for exactly this commit? It reads one
+ * file and takes no time, so a missing result is known before the gap, the dry run and the load gate instead of
+ * after them. The beta tier asks again before it freezes. Exit 0 with a pass, else 1 with the lines to get one.
+ */
+export function reportNexusSuite(opts = {}) {
+  const commit = gitHeadCommit()
+  const path = opts.nexusResult || process.env.MIRA_NEXUS_SUITE_RESULT || nexusSuiteResultPath(commit)
+  let result = null
+  try { result = JSON.parse(readFileSync(path, 'utf8')) } catch { /* no file, or not one of ours: reported below */ }
+  const checked = result ? checkNexusSuite(result, { commit, tree: gitHeadTree() }) : { passed: false, checks: [], problems: ['there is no such file'] }
+  if (checked.passed) {
+    console.log(`NEXUS SUITE FOUND for ${commit}: ${checked.checks.map((c) => `${c.name} ${c.counted}`).join('; ')}`)
+    return 0
+  }
+  console.error(`NO PASS FROM NEXUS for ${commit || 'this commit'} at ${path}: ${checked.problems.join('; ')}\n${nexusSuiteHowTo(commit, path)}`)
+  return 1
 }
 
 /** Parse tsc typecheck output and exit status. */
@@ -77,7 +220,9 @@ export function parseTypecheck(output, exitCode) {
   if (exitCode !== 0) {
     return { ok: false, counted: 'failed', reason: `tsc exited ${exitCode}` }
   }
-  return { ok: true, counted: '0 errors' }
+  // The Nexus suite appends how many of our files tsc read, since a clean tsc prints nothing at all.
+  const files = String(output).match(/^typecheck: (\d+) files of ours in the program/m)
+  return { ok: true, counted: files ? `0 errors in ${files[1]} files` : '0 errors' }
 }
 
 function parseVitestCounts(rest) {
@@ -371,14 +516,28 @@ export function parsePublicCheck(output, exitCode = 0, { minChecks = 7 } = {}) {
 
 /**
  * Verify that an existing production-tier receipt matches the exact frozen copy fingerprint,
- * contains every required check in passing state, and matches the current browser-core count.
+ * contains every required check in passing state, says what ran each one, and matches the current
+ * browser-core count. A receipt written before RECEIPT_FORMAT 2 is refused in plain words: it
+ * cannot say which browser or which checkout produced it, so its checks run again.
  */
-export function validateProductionReceipt(receipt, { id, fingerprint = '', expectedBrowserChecks }) {
+export function validateProductionReceipt(receipt, { id, fingerprint = '', expectedBrowserChecks, content }) {
   if (!receipt || typeof receipt !== 'object') return { valid: false, reason: 'missing or malformed receipt' }
   if (receipt.tier !== 'production' || receipt.passed !== true) return { valid: false, reason: 'receipt is not a passing production run' }
+  if (receipt.format !== RECEIPT_FORMAT) {
+    return { valid: false, reason: 'it was written before receipts recorded what ran the checks (24 December 2026, #1103), so it is not reused' }
+  }
   if (id && receipt.id !== id) return { valid: false, reason: `receipt id ${receipt.id} != ${id}` }
   if (fingerprint && receipt.fingerprint !== fingerprint) {
     return { valid: false, reason: `fingerprint changed (${receipt.fingerprint} != ${fingerprint})` }
+  }
+  // The fingerprint above is only what the run was told. This is what it read: the hash of the
+  // copy the checks ran on, which must be the hash of the copy being promoted.
+  if (!receipt.content?.hash) return { valid: false, reason: 'receipt does not record the bytes the checks ran on' }
+  if (content && receipt.content.hash !== content.hash) {
+    return { valid: false, reason: `the frozen copy here is not the copy the checks ran on (${describeContentDifference(receipt.content, content)})` }
+  }
+  if (!receipt.ranBy?.toolsCommit || receipt.ranBy.unmodified !== true) {
+    return { valid: false, reason: 'receipt does not record an unmodified checkout' }
   }
   const checks = receipt.checks
   if (!Array.isArray(checks)) return { valid: false, reason: 'receipt checks missing' }
@@ -388,6 +547,10 @@ export function validateProductionReceipt(receipt, { id, fingerprint = '', expec
     if (!entry || entry.ok !== true || !entry.counted) {
       return { valid: false, reason: `receipt missing passing check: ${name}` }
     }
+    const builds = Object.values(entry.ranBy?.browsers ?? {})
+    if (!builds.length || !builds.every(Boolean) || entry.ranBy.unmodified !== true) {
+      return { valid: false, reason: `receipt does not say what ran ${name}` }
+    }
   }
   if (expectedBrowserChecks !== undefined) {
     const core = byName.get('browser-core')
@@ -396,6 +559,319 @@ export function validateProductionReceipt(receipt, { id, fingerprint = '', expec
     }
   }
   return { valid: true }
+}
+
+// --- What ran the checks, and what a later run may keep (#1103) -----------------------------
+
+/** The browsers a browser check starts, read from what it imports from Playwright. */
+export function browsersOfScript(source) {
+  const names = new Set()
+  for (const m of String(source).matchAll(/import\s*\{([^}]*)\}\s*from\s*'playwright(?:-core)?'/g)) {
+    for (const word of m[1].split(',').map((w) => w.trim())) {
+      if (word === 'chromium') names.add('chrome') // every check asks for channel 'chrome'
+      if (word === 'webkit') names.add('webkit')
+    }
+  }
+  return [...names].sort()
+}
+
+/**
+ * One sha256 over every file of a frozen copy that the checks read: everything outside
+ * node_modules (a link to another checkout, whose path differs from machine to machine) and
+ * outside top-level dot folders (.wrangler is written by the checks themselves). Any other link
+ * is hashed by where it points, and a top-level dot file is hashed like any file. `parts` holds one hash per top-level name, so a difference can say where.
+ * This, not the fingerprint on the command line, ties a receipt to bytes (#1103, review): the
+ * fingerprint needs wrangler and the release checkout's node_modules, so a copy on another
+ * machine cannot recompute it, and without this a cut short or edited copy got a valid receipt.
+ */
+export function hashFrozenCopy(dir) {
+  const all = createHash('sha256')
+  const parts = {}
+  let files = 0
+  const walk = (folder, part) => {
+    for (const entry of readdirSync(folder, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+      if (entry.name === 'node_modules') continue
+      // Finder leaves a .DS_Store in any folder it opens. Outside dist it is not the copy; inside
+      // dist it would be deployed, so there it counts and refuses the receipt until it is deleted.
+      if (entry.name === '.DS_Store' && (part ?? '') !== 'dist') continue
+      if (entry.name.startsWith('.') && folder === dir && entry.isDirectory()) continue
+      const path = join(folder, entry.name)
+      const top = part ?? entry.name
+      if (entry.isDirectory()) { walk(path, top); continue }
+      if (!entry.isFile() && !entry.isSymbolicLink()) continue
+      const bytes = entry.isSymbolicLink() ? `link to ${readlinkSync(path)}` : readFileSync(path)
+      const line = `${relative(dir, path)}\0${createHash('sha256').update(bytes).digest('hex')}\n`
+      all.update(line)
+      parts[top] = (parts[top] ?? createHash('sha256')).update(line)
+      files += 1
+    }
+  }
+  walk(dir, null)
+  return { hash: all.digest('hex'), files, parts: Object.fromEntries(Object.entries(parts).map(([name, h]) => [name, h.digest('hex').slice(0, 16)])) }
+}
+
+/** Where two hashes of a frozen copy part ways, by top-level name. */
+export function describeContentDifference(was, now) {
+  const names = [...new Set([...Object.keys(was?.parts ?? {}), ...Object.keys(now?.parts ?? {})])].sort()
+  const differing = names.filter((name) => was?.parts?.[name] !== now?.parts?.[name])
+  const where = differing.map((name) => (now?.parts?.[name] === undefined ? `${name} is missing here` : was?.parts?.[name] === undefined ? `${name} is only here` : `${name} differs`))
+  return `${where.join(', ') || 'the hashes differ'}; ${was?.files ?? '?'} files then, ${now?.files ?? '?'} here`
+}
+
+/** The tier's own files and the scripts it runs as checks: with the core list and the files it names, what the checks ARE. */
+export const TIER_FILES = Object.freeze([
+  'tools/release-tiers.mjs',
+  'tools/lib/browser-build.mjs',
+  'tools/serve-stable.mjs',
+  'tools/browser-checks.mjs',
+  'tools/gl-error-probe.mjs',
+  'tools/quality-frame-cost.mjs',
+  'tools/vehicle-switch-cost.mjs',
+  'tools/net-smoke.mjs',
+  'tools/runtime-assets-check.mjs',
+  'tools/reconnect-check.mjs',
+])
+
+/**
+ * What to say about the tools that made a receipt, read in the checkout that is about to trust it
+ * (#1103, review; the coordinator's ruling of 24 December 2026).
+ *   Refused: a receipt from a commit this repository has never seen, and one made when what the
+ *   checks ARE was different: ops/browser-core.json, a tests/ui file that list names, or one of
+ *   TIER_FILES. A receipt for a different set of checks is not a receipt for these.
+ *   LOOK: any other change under tools/ or tests/ui, to server/latency-proxy.ts or to
+ *   package-lock.json since then, naming the commit and the files.
+ */
+export function receiptTools(receipt, dir = REPO_ROOT) {
+  const commit = String(receipt?.ranBy?.toolsCommit ?? '')
+  const git = (...args) => spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8' })
+  if (!/^[0-9a-f]{7,40}$/.test(commit) || git('cat-file', '-e', `${commit}^{commit}`).status !== 0) {
+    return { ok: false, reason: `the tools that made it are at ${commit.slice(0, 9) || 'an unrecorded commit'}, which this repository does not have` }
+  }
+  // server/latency-proxy.ts carries the latency check, and package-lock.json decides the modules the Worker is served with.
+  const diff = git('diff', '--name-only', commit, 'HEAD', '--', 'tools', 'tests/ui', 'ops/browser-core.json', 'server/latency-proxy.ts', 'package-lock.json')
+  const changed = diff.status === 0 ? diff.stdout.split('\n').filter(Boolean) : ['(could not be compared)']
+  if (!changed.length) return { ok: true, look: '' }
+  let named = []
+  try { named = readBrowserCore(dir).map((name) => `tests/ui/${name}.mjs`) } catch { named = [] }
+  const are = new Set(['ops/browser-core.json', '(could not be compared)', ...named, ...TIER_FILES])
+  const decisive = changed.filter((file) => are.has(file))
+  if (decisive.length) {
+    return { ok: false, reason: `it was made at ${commit.slice(0, 9)} for other checks than this checkout's: ${decisive.slice(0, 5).join(', ')}${decisive.length > 5 ? ', ...' : ''} changed since` }
+  }
+  return { ok: true, look: `  LOOK  receipt tools          made by the tools at ${commit.slice(0, 9)}; ${changed.length} file${changed.length > 1 ? 's' : ''} that make the checks differ from this checkout: ${changed.slice(0, 5).join(', ')}${changed.length > 5 ? ', ...' : ''}` }
+}
+
+/** Whether a saved check was run by what would run it now: same machine, same commit of the tools, unmodified, same browser builds. */
+function sameRunner(was, now) {
+  if (!was || was.unmodified !== true || now?.unmodified !== true) return false
+  // A progress file carried to another machine must not end in a receipt that names that machine.
+  if (!was.host || was.host !== now.host) return false
+  if (!was.toolsCommit || was.toolsCommit !== now.toolsCommit) return false
+  const used = Object.entries(was.browsers ?? {})
+  return used.length > 0 && used.every(([name, build]) => Boolean(build) && now.browsers?.[name] === build)
+}
+
+/**
+ * The checks a rerun may take from a stopped run's progress file instead of running them again.
+ * A saved pass counts only for the same frozen id and the same fingerprint (never an empty one),
+ * on the same bytes of the copy (hashFrozenCopy), on the same machine, run from the same commit
+ * of an unmodified checkout, by the same browser builds. Anything else
+ * runs again: a pass kept across fingerprints would promote bytes nobody checked.
+ * The core browser checks are never kept here; they are read from their own saved result each time.
+ */
+export function reusableChecks(progress, { id, fingerprint, ranBy, content }) {
+  const kept = new Map()
+  if (!progress || progress.tier !== 'production' || progress.format !== RECEIPT_FORMAT) return kept
+  if (!content?.hash || progress.content?.hash !== content.hash) return kept
+  if (!fingerprint || progress.fingerprint !== fingerprint || !id || progress.id !== id) return kept
+  for (const c of Array.isArray(progress.checks) ? progress.checks : []) {
+    if (!c || c.ok !== true || !c.counted || c.name === 'browser-core') continue
+    if (!REQUIRED_PRODUCTION_CHECKS.includes(c.name) || !sameRunner(c.ranBy, ranBy)) continue
+    kept.set(c.name, c)
+  }
+  return kept
+}
+
+/**
+ * Run the named checks in order, keeping the ones a stopped run already passed, and hand `save`
+ * every pass known so far after each check, so the next run can go on from there.
+ *   kept       passes that are not run again
+ *   alsoSaved  passes that stay in the saved file though this run does run them again (--only)
+ * A check that fails takes its earlier pass out of the saved file: the latest result stands.
+ */
+export async function runChecksWithResume({ names, kept = new Map(), alsoSaved = new Map(), run, save = () => {}, keepGoing = false, log = console.log }) {
+  const passed = new Map([...alsoSaved, ...kept])
+  const checks = []
+  for (const name of names) {
+    const earlier = kept.get(name)
+    if (earlier) {
+      checks.push({ ...earlier, resumed: true })
+      log(`-- ${name}: passed earlier on this fingerprint (${earlier.counted}); not run again`)
+      continue
+    }
+    const entry = await run(name)
+    checks.push(entry)
+    if (entry.ok) passed.set(name, entry)
+    else passed.delete(name)
+    save([...passed.values()])
+    if (!entry.ok && !keepGoing) break
+  }
+  return checks
+}
+
+/** Where the long sweeps' result for a commit is kept: beside the tier receipts. */
+export function sweepsResultPath(tiersDir, commit) {
+  return join(tiersDir, `sweeps-${commit}.json`)
+}
+
+/** Whether a package.json has the long sweeps script (`npm run test:sweeps`). Unreadable text has none. */
+export function hasSweepsScript(packageJsonText) {
+  try { return typeof JSON.parse(packageJsonText)?.scripts?.['test:sweeps'] === 'string' } catch { return false }
+}
+
+/**
+ * The long sweeps (`npm run test:sweeps`, the cases held behind MIRA_LONG_SWEEPS=1) as one report
+ * line for a promotion, read from the result saved for the commit. Always a report: NOTE when they
+ * passed, LOOK when they failed, were never run, or the result is for another commit. A commit
+ * from before the script existed has nothing to run, and says so. `present` is true, false, or
+ * null when git on this machine cannot read the commit: that is not "no script", so without a
+ * saved pass it reads as not passed.
+ */
+export function readSweepsResult(result, { commit, present = true, path = '<file>' }) {
+  const name = 'long-sweeps'
+  if (present === false) return { name, ok: true, counted: 'not present at this commit (no npm run test:sweeps)' }
+  const look = (counted, reason) => ({ name, ok: false, counted, reason })
+  const how = `node tools/release-tiers.mjs sweeps --commit ${commit || '<commit>'} --result ${path}`
+  if (!result || typeof result !== 'object') {
+    return look('no saved result', present === null
+      ? `git on this machine cannot read ${commit || 'the commit'}, so nothing here says whether it has sweeps; to run them: ${how}`
+      : `never run for this commit; to run them: ${how}`)
+  }
+  if (result.tier !== 'sweeps' || result.format !== RECEIPT_FORMAT) return look('unreadable result', 'the file is not a sweeps result')
+  if (!commit || result.commit !== commit) return look('another commit', `saved for ${result.commit}, not ${commit || 'this build'}`)
+  const c = result.check
+  if (result.passed !== true || c?.ok !== true) return look(c?.counted ?? 'failed', `failed when it ran${c?.reason ? `: ${c.reason}` : ''}`)
+  if (c.ranBy?.checkout !== commit) return look(c.counted, `the sweeps ran in a checkout of ${c.ranBy?.checkout || 'an unrecorded commit'}, not ${commit}`)
+  return { name, ok: true, counted: `${c.counted}, saved ${result.ranAt ?? 'at an unrecorded time'}${c.ranBy?.host ? ` on ${c.ranBy.host}` : ''}${toolsNote(c.ranBy)}` }
+}
+
+/**
+ * What a promotion says about the long sweeps of the exact build it is promoting, in one line the
+ * approver cannot miss (the coordinator, 24 December 2026). It shows and does not refuse, unless
+ * MIRA_SWEEPS_REQUIRED=1 says a promotion needs their pass.
+ */
+export function sweepsVerdict(entry, { required = false, promoting = true } = {}) {
+  if (entry?.ok) return { ok: true, refuse: false, line: sweepsAbsent(entry) ? 'LONG SWEEPS: none at this commit, nothing to run.' : `LONG SWEEPS: passed on this build (${entry.counted}).` }
+  const what = entry ? `${entry.counted}${entry.reason ? `; ${entry.reason}` : ''}` : 'the receipt says nothing about them'
+  // The setting refuses a promotion. A run of the tier that promotes nothing (the M5's) only says so.
+  const rule = !required ? 'Shown, not refused: MIRA_SWEEPS_REQUIRED=1 makes this a refusal.'
+    : promoting ? 'This promotion is refused (MIRA_SWEEPS_REQUIRED=1).'
+      : 'A promotion of this build will be refused (MIRA_SWEEPS_REQUIRED=1).'
+  return { ok: false, refuse: required && promoting, line: `LONG SWEEPS: NOT PASSED ON THIS BUILD (${what}). ${rule}` }
+}
+
+const sweepsAbsent = (entry) => /^not present at this commit/.test(entry?.counted ?? '')
+
+/**
+ * The long sweeps of a build as they stand on this machine now. The fault this closes (#1103,
+ * review): the machine that made the receipt wrote "not present at this commit" whenever its git
+ * could not read the commit, and the promotion repeated that as "nothing to run" for a build
+ * whose sweeps exist and never ran. So: the saved result file when there is one; else the
+ * receipt's entry only when it is a real pass; else the question is asked again here.
+ * `fileResult` is the parsed file, or null when there is no file.
+ */
+export function currentSweeps({ receiptEntry, fileResult, commit, present, path = '<file>' }) {
+  if (fileResult) return readSweepsResult(fileResult, { commit, present, path })
+  if (receiptEntry?.ok && !sweepsAbsent(receiptEntry)) return receiptEntry
+  return readSweepsResult(null, { commit, present, path })
+}
+
+/** Where the core browser checks' result for a commit is kept: beside the tier receipts. */
+export function browserCoreResultPath(tiersDir, commit) {
+  return join(tiersDir, `browser-core-${commit}.json`)
+}
+
+/**
+ * The production tier's core browser check: read the result saved when the beta was cut, and
+ * refuse it when it is missing, failed, for another commit, from a modified checkout or silent
+ * about its browsers. The ten checks run from source at the commit, so a pass for another commit
+ * says nothing about this one.
+ */
+export function readBrowserCoreResult(result, { commit }) {
+  const name = 'browser-core'
+  const refuse = (counted, reason) => ({ name, ok: false, counted, reason })
+  if (!result || typeof result !== 'object') return refuse('no saved result', `the core browser checks were not saved for ${commit || 'this commit'}`)
+  if (result.tier !== 'browser-core' || result.format !== RECEIPT_FORMAT) return refuse('unreadable result', 'the file is not a core browser result')
+  if (!commit || result.commit !== commit) return refuse('another commit', `saved for ${result.commit}, not ${commit || 'this build'}`)
+  const c = result.check
+  if (result.passed !== true || c?.ok !== true) return refuse(c?.counted ?? 'failed', `failed when it ran${c?.reason ? `: ${c.reason}` : ''}`)
+  if (!Number.isInteger(c.expected) || c.expected < 1 || c.passed !== c.expected) return refuse(c.counted ?? 'short', 'the saved counts are incomplete')
+  if (c.ranBy?.unmodified !== true) return refuse(c.counted, 'saved from a checkout with changed tracked files')
+  // The file's own claim is not enough: the checkout the checks ran in must have been at this commit.
+  if (c.ranBy.checkout !== commit) return refuse(c.counted, `the checks ran in a checkout of ${c.ranBy.checkout || 'an unrecorded commit'}, not ${commit}`)
+  const builds = Object.values(c.ranBy.browsers ?? {})
+  if (!builds.length || !builds.every(Boolean)) return refuse(c.counted, 'the result does not say which browsers ran the checks')
+  return {
+    name, ok: true, counted: c.counted, passed: c.passed, expected: c.expected, scripts: c.scripts, ranBy: c.ranBy,
+    report: `read from the result saved ${result.ranAt ?? 'at an unrecorded time'}${c.ranBy.host ? ` on ${c.ranBy.host}` : ''} (${Number(c.durationS ?? 0).toFixed(0)} s then)${toolsNote(c.ranBy)}`,
+  }
+}
+
+/** Said beside a saved result whose tools (not the checks themselves) came from a checkout with changed tracked files. */
+function toolsNote(ranBy) {
+  return ranBy?.toolsUnmodified === true ? '' : '; the tools that ran them came from a checkout with changed tracked files'
+}
+
+/**
+ * A step's own limit, cut to what is left before whatever runs this job stops it
+ * (MIRA_HEAVY_DEADLINE), less a minute in which to save the result.
+ */
+export function withinDeadline(timeoutS, env = process.env, nowS = Date.now() / 1000) {
+  const deadline = String(env.MIRA_HEAVY_DEADLINE ?? '').trim()
+  if (!/^\d+(?:\.\d+)?$/.test(deadline)) return timeoutS
+  return Math.min(timeoutS, Math.floor(Number(deadline) - nowS) - 60)
+}
+
+/**
+ * The settings that make a run something other than the tier as written: fewer switch levels, or
+ * a probe pointed at one level, backend or planet, or a frame cost run with other parameters or
+ * another camera. A pass made that way is never saved and never
+ * becomes a receipt: it would stand for checks that did not run.
+ */
+export function nonDefaultSettings(opts, env = process.env) {
+  return [
+    ...(String(opts.switchLevels || '3') !== '3' ? ['--switch-levels'] : []),
+    ...['MIRA_PROBE_GFX', 'MIRA_PROBE_PLANET', 'MIRA_PROBE_BACKENDS', 'MIRA_PROBE_DROP', 'MIRA_PROBE_SECOND', 'MIRA_FRAME_COST_PARAMS', 'MIRA_FRAME_COST_SKY'].filter((name) => String(env[name] ?? '') !== ''),
+  ]
+}
+
+/**
+ * The function that saves a stopped run's passes. Before every save it looks at the checkout
+ * again: once a tracked file has changed, or the commit has moved, nothing more is saved, because
+ * the pass just made cannot be said to come from the checkout the file names.
+ */
+export function progressSaver({ path, head, tools, state = () => checkoutState(REPO_ROOT), log = console.log }) {
+  let saving = true
+  return (passed) => {
+    if (!saving) return
+    const now = state()
+    if (!now.unmodified || now.commit !== tools.commit) {
+      saving = false
+      log('The checkout changed while the checks ran: nothing more is saved for a later run.')
+      return
+    }
+    writeReceipt(path, { ...head, savedAt: new Date().toISOString(), checks: passed.filter((c) => c.name !== 'browser-core') })
+  }
+}
+
+/** One line when something under a summary says LOOK, so it is read before a promotion and not after it. */
+export function lookLine(report) {
+  // Inside a promotion, which goes on in the same second, "before promoting" would be untrue.
+  // release.sh sets MIRA_TIER_PROMOTING when it runs the tier inside one.
+  const lead = report.promoting || process.env.MIRA_TIER_PROMOTING === '1' ? 'READ THIS' : 'READ BEFORE PROMOTING'
+  const looks = (report.reports ?? []).filter((r) => !r.ok).map((r) => r.name)
+  for (const c of report.checks ?? []) if (/LOOK AT THIS/.test(c.report ?? '')) looks.push(`${c.name} (Ultra)`)
+  return looks.length ? `${lead}: ${looks.length} report line${looks.length > 1 ? 's say' : ' says'} LOOK (${looks.join(', ')}).` : ''
 }
 
 /**
@@ -423,16 +899,43 @@ export function formatSummary(report) {
     const status = c.ok ? 'PASS' : 'FAIL'
     const dur = c.durationS !== undefined ? ` (${c.durationS.toFixed(1)} s)` : ''
     const detail = c.reason ? `  [${c.reason}]` : ''
-    return `  ${status.padEnd(5)} ${c.name.padEnd(22)} ${c.counted}${dur}${detail}${c.report ? `\n        ${c.report}` : ''}`
+    return `  ${status.padEnd(5)} ${c.name.padEnd(22)} ${c.counted}${dur}${c.resumed ? ' (passed in an earlier run, kept)' : ''}${detail}${c.report ? `\n        ${c.report}` : ''}`
   })
   // Reports ride along with the tier and never decide it (ops/RELEASE.md).
-  return [head, ...rows, ...(report.reports ?? []).map(formatReportRow)].join('\n')
+  const look = lookLine(report)
+  return [head, ...ranByRows(report), ...rows, ...(report.reports ?? []).map(formatReportRow), ...(look ? [look] : [])].join('\n')
+}
+
+/** Who ran the checks, under a summary's head: the checkout, and each browser build any check names. */
+function ranByRows(report) {
+  if (!report.ranBy) return []
+  const builds = new Set()
+  for (const c of report.checks) for (const build of Object.values(c.ranBy?.browsers ?? {})) builds.add(build)
+  const { toolsCommit = '', unmodified, host, toolsUnmodified } = report.ranBy
+  return [
+    `  ran by checkout ${String(toolsCommit).slice(0, 9) || '?'} (${unmodified ? 'unmodified' : 'CHANGED TRACKED FILES'})${host ? ` on ${host}` : ''}; browsers: ${[...builds].join(', ') || 'none recorded'}`,
+    ...(toolsUnmodified === false ? ['  the tools came from a checkout with changed tracked files; the checks ran in a clean checkout of the commit'] : []),
+    ...browserNotes(report.checks).map((note) => `  SUBSTITUTED BROWSER: ${note}`),
+  ]
+}
+
+/** One sentence for each browser, in any check, that is not what the check asked for. */
+export function browserNotes(checks) {
+  const notes = new Set()
+  for (const c of checks) {
+    for (const [name, build] of Object.entries(c.ranBy?.browsers ?? {})) {
+      const note = substitutedBrowserNote(name, build)
+      if (note) notes.add(note)
+    }
+  }
+  return [...notes]
 }
 
 /** One report's line under a tier summary: NOTE when it is clean, LOOK when somebody should read it. */
 export function formatReportRow(r) {
   const dur = r.durationS !== undefined ? ` (${r.durationS.toFixed(1)} s)` : ''
-  return `  ${(r.ok ? 'NOTE' : 'LOOK').padEnd(5)} ${r.name.padEnd(22)} ${r.counted}${dur}${r.reason ? `  [${r.reason}]` : ''}  (report only)`
+  const kept = r.kept ? `  [measured ${r.measuredAt ?? 'at an unrecorded time'} on ${r.host ?? 'an unrecorded machine'}, in an earlier run that was stopped]` : ''
+  return `  ${(r.ok ? 'NOTE' : 'LOOK').padEnd(5)} ${r.name.padEnd(22)} ${r.counted}${dur}${r.reason ? `  [${r.reason}]` : ''}${kept}${r.from ? `  [${r.from}]` : ''}  (report only)`
 }
 
 // --- Process execution & frozen-copy helpers ------------------------------------------------
@@ -520,6 +1023,11 @@ function readBrowserCore(repoDir) {
   return list
 }
 
+function gitHeadTree(repoDir = REPO_ROOT) {
+  const r = spawnSync('git', ['-C', repoDir, 'rev-parse', 'HEAD^{tree}'], { encoding: 'utf8' })
+  return r.status === 0 ? r.stdout.trim() : ''
+}
+
 function gitHeadCommit(repoDir = REPO_ROOT) {
   const r = spawnSync('git', ['-C', repoDir, 'rev-parse', 'HEAD'], { encoding: 'utf8' })
   return r.status === 0 ? r.stdout.trim() : ''
@@ -547,26 +1055,68 @@ function detectChangedBranchTests(repoDir = REPO_ROOT) {
   return { vitestTests: vitestTests.sort(), toolTests: toolTests.sort() }
 }
 
-async function runBrowserCoreForCommit(commit, frozenId) {
-  const head = gitHeadCommit(REPO_ROOT)
-  if (!commit || head === commit) {
-    const expectedNames = readBrowserCore(REPO_ROOT)
-    const res = await runCommand(process.execPath, ['tools/browser-checks.mjs'])
-    return { expectedNames, parsed: parseBrowserChecks(res.output, res.exitCode, { expectedNames }), durationS: res.durationS, output: res.output }
+/** A checkout's commit and the tracked files that differ from it. Untracked files do not count. */
+export function checkoutState(dir = REPO_ROOT) {
+  const head = spawnSync('git', ['-C', dir, 'rev-parse', 'HEAD'], { encoding: 'utf8', timeout: GIT_STEP_TIMEOUT_MS })
+  const status = spawnSync('git', ['-C', dir, 'status', '--porcelain', '--untracked-files=no'], { encoding: 'utf8', timeout: GIT_STEP_TIMEOUT_MS })
+  if (head.status !== 0 || status.status !== 0) return { commit: '', unmodified: false, changed: ['(git could not read this checkout)'] }
+  const changed = status.stdout.split('\n').filter(Boolean).map((line) => line.slice(3))
+  return { commit: head.stdout.trim(), unmodified: changed.length === 0, changed }
+}
+
+/** Ask each named browser what it is (tools/lib/browser-build.mjs). Throws when one cannot start. */
+function probeBrowsers(names) {
+  if (!names.length) return {}
+  const r = spawnSync(process.execPath, [join(REPO_ROOT, 'tools/lib/browser-build.mjs'), ...names], { cwd: REPO_ROOT, encoding: 'utf8', timeout: 120_000 })
+  if (r.status !== 0) {
+    const why = String(r.stderr || r.error?.message || '').trim().split('\n').at(-1)
+    throw new Error(`could not start ${names.join(' and ')} to read its build, so nothing could say what ran the checks: ${why}`)
   }
-  const wtRoot = mkdtempSync(`/tmp/mira-tier-wt-${frozenId}-`)
+  return JSON.parse(r.stdout)
+}
+
+function readJson(file) {
+  try { return JSON.parse(readFileSync(file, 'utf8')) } catch { return null }
+}
+
+/**
+ * Run `fn(dir)` in a checkout of `commit`: this one when it is at that commit (and, with `clean`,
+ * has no changed tracked files), otherwise a temporary detached worktree that is removed after.
+ * The git calls are synchronous: while one runs, no timer in this process can fire, so each
+ * carries its own limit. A tier stopped part way through leaves its checkout registered with its
+ * folder gone; prune clears such entries (and only those) before a new one is added.
+ */
+async function inCheckoutOf(commit, label, fn, { clean = false } = {}) {
+  if (!commit || (gitHeadCommit(REPO_ROOT) === commit && (!clean || checkoutState(REPO_ROOT).unmodified))) return fn(REPO_ROOT)
+  spawnSync('git', ['-C', REPO_ROOT, 'worktree', 'prune'], { stdio: 'ignore', timeout: GIT_STEP_TIMEOUT_MS })
+  const wtRoot = mkdtempSync(`/tmp/mira-tier-${label}-`)
   const wtDir = join(wtRoot, 'checkout')
   try {
-    const add = spawnSync('git', ['-C', REPO_ROOT, 'worktree', 'add', '--detach', wtDir, commit], { encoding: 'utf8' })
+    const add = spawnSync('git', ['-C', REPO_ROOT, 'worktree', 'add', '--detach', wtDir, commit], { encoding: 'utf8', timeout: GIT_STEP_TIMEOUT_MS })
+    if (add.error) throw new Error(`git worktree add did not finish for ${commit}: ${add.error.message}`)
     if (add.status !== 0) throw new Error(`git worktree add failed for ${commit}: ${add.stderr}`)
     symlinkSync(join(REPO_ROOT, 'node_modules'), join(wtDir, 'node_modules'))
-    const expectedNames = readBrowserCore(wtDir)
-    const res = await runCommand(process.execPath, ['tools/browser-checks.mjs'], { cwd: wtDir })
-    return { expectedNames, parsed: parseBrowserChecks(res.output, res.exitCode, { expectedNames }), durationS: res.durationS, output: res.output }
+    return await fn(wtDir)
   } finally {
-    spawnSync('git', ['-C', REPO_ROOT, 'worktree', 'remove', '--force', wtDir], { stdio: 'ignore' })
+    spawnSync('git', ['-C', REPO_ROOT, 'worktree', 'remove', '--force', wtDir], { stdio: 'ignore', timeout: GIT_STEP_TIMEOUT_MS })
     rmSync(wtRoot, { recursive: true, force: true })
   }
+}
+
+/**
+ * The ten core browser checks, from source at `commit`, in a checkout with no changed tracked
+ * files. Returns the counts, the browsers each script starts, and the state of the checkout once
+ * the checks have run: a runner that edits the check files shows up there.
+ */
+async function runBrowserCoreForCommit(commit, label, timeoutMs = 0) {
+  return inCheckoutOf(commit, `wt-${label}`, async (dir) => {
+    const expectedNames = readBrowserCore(dir)
+    const scripts = Object.fromEntries(expectedNames.map((n) => [n, browsersOfScript(readFileSync(join(dir, 'tests/ui', `${n}.mjs`), 'utf8'))]))
+    const res = await runCommand(process.execPath, ['tools/browser-checks.mjs'], { cwd: dir, timeoutMs })
+    const parsed = parseBrowserChecks(res.output, res.exitCode, { expectedNames })
+    if (res.timedOut) parsed.reason = `stopped at its ${Math.round(timeoutMs / 1000)} s limit; ${parsed.reason ?? ''}`.replace(/; $/, '')
+    return { expectedNames, scripts, parsed, durationS: res.durationS, output: res.output, checkout: checkoutState(dir) }
+  }, { clean: true })
 }
 
 async function runWithStable(frozenDir, fn) {
@@ -607,31 +1157,38 @@ async function runWithLatencyProxy(target, fn, { rtt = 150, jitter = 30 } = {}) 
 }
 
 /**
+ * The cave driving report for a promotion (#1050). The sweep is minutes of physics on every core it can
+ * get, and the owner ruled on 24 December 2026 that nothing heavy runs on the release Mac. So the
+ * promotion reads the report Nexus made of the exact commit (tools/nexus/nexus-cave.sh) and runs
+ * nothing here. With no report it prints the lines that produce one and the tier says LOOK: a report
+ * never stops a promotion, and somebody reads its line before promoting. It runs on this Mac only
+ * when MIRA_CAVE_REPORT_ON_MAC names a reason.
+ */
+async function caveDriveReportFor(commit, frozenId, timeoutMs, given = '') {
+  const onMac = (process.env.MIRA_CAVE_REPORT_ON_MAC || '').trim()
+  if (onMac) {
+    console.log(`   WARNING: the cave driving report runs on this Mac (MIRA_CAVE_REPORT_ON_MAC=${onMac}). The rule is Nexus (#1050).`)
+    return runCaveDriveReportForCommit(commit, frozenId, timeoutMs)
+  }
+  const of = commit || gitHeadCommit(REPO_ROOT)
+  const path = given || process.env.MIRA_NEXUS_CAVE_REPORT || nexusCaveReportPath(of)
+  if (!existsSync(path)) {
+    console.log(`   No Nexus cave driving report for ${of} at ${path}. To get one:\n${nexusCaveHowTo(of, path)}`)
+    throw new Error(`no Nexus report for ${of.slice(0, 9)} at ${path}: queue it with the lines above`)
+  }
+  const tree = spawnSync('git', ['-C', REPO_ROOT, 'rev-parse', `${of}^{tree}`], { encoding: 'utf8', timeout: GIT_STEP_TIMEOUT_MS })
+  return readNexusCaveReport(JSON.parse(readFileSync(path, 'utf8')), { commit: of, tree: tree.status === 0 ? tree.stdout.trim() : '' })
+}
+
+/**
  * Run the cave drive sweep (tools/cave-drive-report.ts) from the frozen release's own commit.
  * It drives the source, not the built copy, so it needs that commit checked out.
  */
 async function runCaveDriveReportForCommit(commit, frozenId, timeoutMs) {
-  const args = ['tsx', 'tools/cave-drive-report.ts']
-  if (!commit || gitHeadCommit(REPO_ROOT) === commit) return runCommand('npx', args, { timeoutMs })
-  // These git calls are synchronous: while one runs, no timer in this process can fire, so each
-  // carries its own limit. A tier stopped part way through leaves its checkout registered with its
-  // folder gone; prune clears such entries (and only those) before a new one is added.
-  spawnSync('git', ['-C', REPO_ROOT, 'worktree', 'prune'], { stdio: 'ignore', timeout: GIT_STEP_TIMEOUT_MS })
-  const wtRoot = mkdtempSync(`/tmp/mira-tier-cave-${frozenId}-`)
-  const wtDir = join(wtRoot, 'checkout')
-  try {
-    const add = spawnSync('git', ['-C', REPO_ROOT, 'worktree', 'add', '--detach', wtDir, commit], { encoding: 'utf8', timeout: GIT_STEP_TIMEOUT_MS })
-    if (add.error) throw new Error(`git worktree add did not finish for ${commit}: ${add.error.message}`)
-    if (add.status !== 0) throw new Error(`git worktree add failed for ${commit}: ${add.stderr}`)
-    symlinkSync(join(REPO_ROOT, 'node_modules'), join(wtDir, 'node_modules'))
-    return await runCommand('npx', args, { cwd: wtDir, timeoutMs })
-  } finally {
-    spawnSync('git', ['-C', REPO_ROOT, 'worktree', 'remove', '--force', wtDir], { stdio: 'ignore', timeout: GIT_STEP_TIMEOUT_MS })
-    rmSync(wtRoot, { recursive: true, force: true })
-  }
+  return inCheckoutOf(commit, `cave-${frozenId}`, (dir) => runCommand('npx', ['tsx', 'tools/cave-drive-report.ts'], { cwd: dir, timeoutMs }))
 }
 
-/** Limit on each synchronous git step of the report's checkout (ms). */
+/** Limit on each synchronous git step of a temporary checkout (ms). */
 const GIT_STEP_TIMEOUT_MS = 60_000
 
 /**
@@ -641,12 +1198,22 @@ const GIT_STEP_TIMEOUT_MS = 60_000
 export const CAVE_REPORT_TIMEOUT_S = 900
 
 /**
- * Run the cave drive report and turn whatever happens into one report entry. It never throws and
- * never waits past `timeoutS`: a report that throws is "did not run", one that is stopped at its
- * limit or never returns is "did not finish", and both read as LOOK.
+ * Seconds the ten core browser checks may take in all. Their median inside the tier was 561 s over
+ * the same eleven promotions; each file has its own 600 s limit in tools/browser-checks.mjs.
  */
-export async function runCaveDriveReport(run, timeoutS = CAVE_REPORT_TIMEOUT_S, graceMs = 10_000) {
-  const name = 'cave-drive-report', t0 = Date.now()
+export const BROWSER_CORE_TIMEOUT_S = 2400
+
+/** Seconds the long sweeps may take in all. Their seven files summed to about 180 s on 24 December 2026. */
+export const SWEEPS_TIMEOUT_S = 1800
+
+/**
+ * Run one report and turn whatever happens into one report entry. It never throws and never waits
+ * past `timeoutS`: a report that throws is "did not run", one that is stopped at its limit or never
+ * returns is "did not finish", and both read as LOOK. `parse` turns the finished command into the
+ * entry's verdict and count.
+ */
+async function runReportEntry(name, run, parse, timeoutS, graceMs = 10_000) {
+  const t0 = Date.now()
   let timer
   // The command has its own limit and stops its process. This second limit, `graceMs` later,
   // covers a run whose promise never settles. It cannot cover a synchronous step that hangs,
@@ -657,12 +1224,54 @@ export async function runCaveDriveReport(run, timeoutS = CAVE_REPORT_TIMEOUT_S, 
     if (res?.timedOut) {
       return { name, ok: false, counted: 'did not finish', reason: `stopped at its ${timeoutS} s limit`, durationS: (Date.now() - t0) / 1000 }
     }
-    return { name, ...parseCaveDriveReport(res.output, res.exitCode), durationS: res.durationS, output: res.output }
+    return { name, ...parse(res), durationS: res.durationS, output: res.output, ...(res.from ? { from: res.from } : {}) }
   } catch (error) {
     return { name, ok: false, counted: 'did not run', reason: String(error?.message ?? error) }
   } finally {
     clearTimeout(timer)
   }
+}
+
+/** The cave drive sweep as a report entry (see runReportEntry). */
+export async function runCaveDriveReport(run, timeoutS = CAVE_REPORT_TIMEOUT_S, graceMs = 10_000) {
+  return runReportEntry('cave-drive-report', run, (res) => parseCaveDriveReport(res.output, res.exitCode), timeoutS, graceMs)
+}
+
+/**
+ * One run of tools/quality-frame-cost.mjs, split into its two halves (#1103).
+ *
+ *   check    The error verdict, a required check. The tool exits non-zero on an uncaught page
+ *            error or a WebGL error at any level, so it passed when the tool ended well, drew
+ *            all six levels on both backends and reported no GL error on the change to one. Nothing else in the tier covers Low or Ultra.
+ *   timings  The table, a report that never fails anything. A table with a metric that is not a
+ *            number, or taken while the one-minute load was above the machine's core count, is
+ *            not a measurement (AGENTS.md, Size the work to the machine): it reads LOOK and
+ *            carries no table, while the error verdict of the same run stands.
+ *   markdown The table for the release notes, when it is a measurement.
+ */
+export function splitFrameCost(stdout, exitCode, { loadBefore, loadAfter, cores, output = '', measuredAt = new Date().toISOString(), host = hostname() }) {
+  const p = parseQualityFrameCost(stdout, exitCode)
+  const drawn = p.totalRows === 12 && p.webgpuRows === 6 && p.webglRows === 6
+  // The tool reads a WebGL error left by the change to a level, prints this line and still ends
+  // with 0. That change is where a level's materials are built, so the line fails the check.
+  const onChange = String(output).split('\n').filter((line) => /GL error present before sampling/.test(line))
+  const clean = exitCode === 0 && drawn && !onChange.length
+  const check = {
+    ok: clean,
+    counted: `${p.totalRows}/12 levels drawn, ${clean ? 'no' : 'with a'} page or GL error${clean ? '' : ' or an unfinished run'}`,
+    ...(clean ? {} : { reason: [
+      exitCode !== 0 ? `exit ${exitCode}` : '',
+      drawn ? '' : `expected 6 WebGPU and 6 WebGL 2 rows, saw ${p.webgpuRows} and ${p.webglRows}`,
+      onChange.length ? `${onChange.length} GL error${onChange.length > 1 ? 's' : ''} on the change to a level (${onChange[0].trim()})` : '',
+    ].filter(Boolean).join('; ') }),
+  }
+  const timings = { name: 'frame-cost-timings', ok: false, counted: p.counted, measuredAt, host, load: { before: Number(loadBefore.toFixed(1)), after: Number(loadAfter.toFixed(1)), cores } }
+  if (!clean) return { check, timings: { ...timings, counted: 'no table', reason: 'the tool did not finish cleanly' }, markdown: '' }
+  if (!p.ok) return { check, timings: { ...timings, reason: p.reason }, markdown: '' }
+  if (Math.max(loadBefore, loadAfter) > cores) {
+    return { check, timings: { ...timings, reason: `unmeasured: the one-minute load was ${loadBefore.toFixed(1)} before and ${loadAfter.toFixed(1)} after, above this machine's ${cores} cores` }, markdown: '' }
+  }
+  return { check, timings: { ...timings, ok: true }, markdown: p.markdown }
 }
 
 function writeReceipt(receiptPath, report) {
@@ -673,30 +1282,46 @@ function writeReceipt(receiptPath, report) {
 }
 
 /**
- * The end of the production tier: write the receipt, and only then run the report.
+ * The end of the production tier: write the receipt, and only then the reports.
  *
  * The order is the point. The receipt is what lets a promotion reuse a passed tier; a report that
  * is slow, stopped or broken must not cost it, or every required check reruns from zero. So the
- * receipt is on disk before the report starts, and is rewritten with `reports` when the report
- * returns. Nothing the report does changes the exit code.
+ * receipt is on disk before a report is added, and is rewritten with `reports` as each one
+ * arrives. Nothing a report does changes the exit code. `savedReports` were made earlier and are
+ * only read here (the frame cost timings, the long sweeps); `runReport` runs the cave drive sweep.
+ * `frameCostTable` is the measured table, saved beside the receipt as <receipt>.frame-cost.md
+ * for the release notes; an empty one takes an older table away. With the receipt written, the
+ * stopped-run progress file has done its work and is removed.
  */
-export async function finishProductionTier({ report, receiptPath = null, frameCostMarkdown = '', runReport = null, reportTimeoutS = CAVE_REPORT_TIMEOUT_S, log = console.log }) {
+export async function finishProductionTier({ report, receiptPath = null, progressPath = null, savedReports = [], frameCostTable = null, runReport = null, reportTimeoutS = CAVE_REPORT_TIMEOUT_S, log = console.log }) {
   log('\n' + formatSummary(report))
   if (receiptPath) {
     writeReceipt(receiptPath, report)
-    if (frameCostMarkdown) writeFileSync(`${receiptPath}.frame-cost.md`, frameCostMarkdown + '\n')
+    if (progressPath) rmSync(progressPath, { force: true })
     log(`Receipt written: ${receiptPath}`)
+    if (frameCostTable !== null) {
+      const file = `${receiptPath}.frame-cost.md`
+      try {
+        if (frameCostTable) writeFileSync(file, frameCostTable + '\n')
+        else rmSync(file, { force: true })
+      } catch (error) { log(`The frame cost table could not be saved: ${error?.message ?? error}`) }
+    }
   }
-  if (runReport) {
-    log(`-- cave-drive-report (report only, limit ${reportTimeoutS} s)`)
-    const { output, ...entry } = await runCaveDriveReport(runReport, reportTimeoutS)
-    report.reports = [entry]
+  const add = ({ output, ...entry }) => {
+    report.reports = [...(report.reports ?? []), entry]
     log(formatReportRow(entry))
     if (!entry.ok && output) printFailureTail(entry.name, output)
     if (receiptPath) {
       try { writeReceipt(receiptPath, report) } catch (error) { log(`The report could not be added to the receipt, which stands as written: ${error?.message ?? error}`) }
     }
   }
+  for (const entry of savedReports) add(entry)
+  if (runReport) {
+    log(`-- cave-drive-report (report only, limit ${reportTimeoutS} s)`)
+    add(await runCaveDriveReport(runReport, reportTimeoutS))
+  }
+  const look = lookLine(report)
+  if (look) log(look)
   return report.passed ? 0 : 1
 }
 
@@ -793,9 +1418,45 @@ async function runBetaTier(opts) {
       ...(releaseWorkers ? { VITEST_MAX_WORKERS: releaseWorkers, VITEST_MAX_THREADS: releaseWorkers, VITEST_MAX_FORKS: releaseWorkers } : {}),
     },
   }
-  let ok = await runStep('typecheck', 'npm', ['run', 'typecheck'], parseTypecheck, cleanTierEnv)
-  if (ok || keepGoing) ok = (await runStep('unit-suite', 'npx', ['vitest', 'run'], parseVitest, cleanTierEnv)) && ok
-  if (ok || keepGoing) ok = (await runStep('tool-tests', 'npm', ['run', 'test:tools'], parseToolTests, cleanTierEnv)) && ok
+  let ok
+  let nexus = ''
+  const onMac = (process.env.MIRA_BETA_SUITE_ON_MAC || '').trim()
+  if (onMac) {
+    // The one way left to run the suite here: Nexus is down and the owner or the coordinator said to go on.
+    console.log(`WARNING: MIRA_BETA_SUITE_ON_MAC="${onMac}": running the beta suite on this machine, which the owner asked us not to do (#1050).`)
+    ok = await runStep('typecheck', 'npm', ['run', 'typecheck'], parseTypecheck, cleanTierEnv)
+    if (ok || keepGoing) ok = (await runStep('unit-suite', 'npx', ['vitest', 'run'], parseVitest, cleanTierEnv)) && ok
+    if (ok || keepGoing) ok = (await runStep('tool-tests', 'npm', ['run', 'test:tools'], parseToolTests, cleanTierEnv)) && ok
+  } else {
+    const commit = gitHeadCommit()
+    const tree = gitHeadTree()
+    const path = opts.nexusResult || process.env.MIRA_NEXUS_SUITE_RESULT || nexusSuiteResultPath(commit)
+    let result = null
+    try { result = JSON.parse(readFileSync(path, 'utf8')) } catch { /* reported below */ }
+    if (!commit || !tree || !result) {
+      console.error(`NO NEXUS SUITE RESULT for ${commit || 'this commit'} at ${path}.\nA beta does not run its unit suite on this machine (#1050). Get a pass for this exact commit:\n${nexusSuiteHowTo(commit, path)}`)
+      return 1
+    }
+    const checked = checkNexusSuite(result, { commit, tree })
+    for (const c of checked.checks) {
+      checks.push(c)
+      console.log(`   ${c.ok ? 'PASS' : 'FAIL'} ${c.name}: ${c.counted}${c.reason ? ` (${c.reason})` : ''}  [Nexus]`)
+    }
+    if (!checked.passed) {
+      console.error(`THE NEXUS SUITE RESULT at ${path} is not a pass for ${commit}:\n  ${checked.problems.join('\n  ')}\nFix it and run the suite again:\n${nexusSuiteHowTo(commit, path)}`)
+      if (!checks.length) return 1
+    }
+    ok = checked.passed
+    // The result's own commit, which is not this one when the result is refused.
+    nexus = `Nexus suite of ${String(result.commit ?? '?').slice(0, 9)}, finished ${result.finished ?? '?'}, ${result.wallS ?? '?'} s, load ${Number(result.load ?? 0).toFixed(0)} on ${result.cores ?? '?'} cores, job ${result.queueJob || '?'}`
+    console.log(`-- ${nexus}`)
+    // One line for the release record: which Nexus job proved this commit, and its counts.
+    console.log(`NEXUS SUITE ${ok ? 'PASS' : 'FAIL'} ${commit} job ${result.queueJob || '?'}: ${checked.checks.map((c) => `${c.name} ${c.counted}`).join('; ')}`)
+    if (!ok && !keepGoing) {
+      console.log('\n' + formatSummary({ tier: 'beta', timeoutS: timeout.timeoutS, passed: false, checks }))
+      return 1
+    }
+  }
 
   for (let i = 0; i < opts.extra.length && (ok || keepGoing); i++) {
     const extraCmd = opts.extra[i]
@@ -810,17 +1471,19 @@ async function runBetaTier(opts) {
     })) && ok
   }
 
-  const report = { tier: 'beta', timeoutS: timeout.timeoutS, passed: checks.every((c) => c.ok), checks }
+  const report = { tier: 'beta', timeoutS: timeout.timeoutS, passed: Boolean(ok) && checks.every((c) => c.ok), checks }
   console.log('\n' + formatSummary(report))
   return report.passed ? 0 : 1
 }
 
 async function runProductionTier(opts) {
-  const timeout = resolveTierTimeout('production', process.env, { allowShortTimeout: opts.allowShortTimeout })
+  // Reading a receipt takes seconds, so the 5,400 s minimum is for a run of the checks only.
+  const timeout = resolveTierTimeout('production', process.env, { allowShortTimeout: opts.allowShortTimeout || opts.requireReceipt })
   if (!timeout.ok) { console.error(timeout.reason); return 2 }
   process.env.MIRA_HEAVY_TIMEOUT_S = String(timeout.timeoutS)
 
   if (!opts.frozen) { console.error('production tier requires --frozen <dir>'); return 2 }
+  if (opts.requireReceipt && opts.force) { console.error('--force discards the receipt and --require-receipt only reads it: nothing to do. Make a new receipt on the M5 (ops/RELEASE.md).'); return 2 }
   const frozenDir = resolve(opts.frozen)
   const buildJsonPath = join(frozenDir, 'dist/build.json')
   if (!existsSync(buildJsonPath)) { console.error(`missing ${buildJsonPath}`); return 2 }
@@ -830,133 +1493,391 @@ async function runProductionTier(opts) {
   const commit = buildInfo.commit ?? ''
   const fingerprint = opts.fingerprint || ''
   const expectedBrowserChecks = readBrowserCore(REPO_ROOT).length
+  const receiptPath = opts.receipt ? resolve(opts.receipt) : ''
+  const progressPath = receiptPath ? `${receiptPath}.progress` : ''
+  const full = !opts.only.length
+  // What this run tests, read from the copy itself before the first check.
+  const content = hashFrozenCopy(frozenDir)
+  // The long sweeps of this exact build, as they stand now, in the one line a promotion prints.
+  // Asked the same way whether the tier reads a receipt or runs the checks (#1103, review).
+  const promoting = Boolean(opts.requireReceipt) || process.env.MIRA_TIER_PROMOTING === '1'
+  const sweepsRequired = process.env.MIRA_SWEEPS_REQUIRED === '1'
+  const sweepsFile = opts.sweepsResult ? resolve(opts.sweepsResult) : receiptPath ? sweepsResultPath(dirname(receiptPath), commit) : ''
+  // A file that is there and cannot be read is an unreadable result, not a missing one.
+  const sweepsSaved = () => (sweepsFile && existsSync(sweepsFile) ? (readJson(sweepsFile) ?? {}) : null)
+  const sweepsNow = (receiptEntry) => sweepsVerdict(currentSweeps({
+    receiptEntry,
+    fileResult: sweepsSaved(),
+    commit, present: sweepsPresentAt(commit), path: sweepsFile || '<file>',
+  }), { required: sweepsRequired, promoting })
 
-  if (opts.receipt && !opts.force && !opts.only.length && existsSync(opts.receipt)) {
-    try {
-      const saved = JSON.parse(readFileSync(opts.receipt, 'utf8'))
-      const check = validateProductionReceipt(saved, { id, fingerprint, expectedBrowserChecks })
-      if (check.valid) {
-        console.log(formatSummary({ ...saved, fromReceipt: true }))
-        return 0
-      }
-      console.log(`Receipt ${opts.receipt} ignored (${check.reason}); running production tier...`)
-    } catch {
-      console.log(`Receipt ${opts.receipt} unreadable; running production tier...`)
+  if (receiptPath && !opts.force && full && existsSync(receiptPath)) {
+    const saved = readJson(receiptPath)
+    let check = validateProductionReceipt(saved, { id, fingerprint, expectedBrowserChecks, content })
+    const madeBy = check.valid ? receiptTools(saved) : null
+    if (madeBy && !madeBy.ok) check = { valid: false, reason: madeBy.reason }
+    if (check.valid) {
+      console.log(formatSummary({ ...saved, fromReceipt: true, promoting: opts.requireReceipt }))
+      if (madeBy.look) console.log(`${madeBy.look}\n${opts.requireReceipt ? 'READ THIS' : 'READ BEFORE PROMOTING'}: the line above.`)
+      // The result beside the receipt when there is one (the sweeps may have finished after the
+      // receipt was made), else the receipt's own entry when that is a real pass.
+      const verdict = sweepsNow((saved.reports ?? []).find((r) => r.name === 'long-sweeps'))
+      console.log(verdict.line)
+      return verdict.refuse ? 1 : 0
     }
+    console.log(`Receipt ${receiptPath} is not reused: ${saved ? check.reason : 'it cannot be read'}.${opts.requireReceipt ? '' : ' Running the production tier...'}`)
+  }
+  if (opts.requireReceipt) {
+    // The owner, 24 December 2026: "Production checks always run on your M5." The release machine
+    // reads their receipt and runs none of them.
+    console.error(`NO PRODUCTION RECEIPT for ${id} at ${receiptPath || '(no --receipt given)'}.\n` +
+      'Production checks run on the M5, never on the release machine. There, with a copy of this frozen build:\n' +
+      `  node tools/release-tiers.mjs browser-core --commit ${commit || '<commit>'} --result <tiers>/browser-core-${commit || '<commit>'}.json\n` +
+      `  node tools/release-tiers.mjs production --frozen <frozen copy> --fingerprint ${fingerprint || '<fingerprint>'} --receipt <tiers>/${id || '<id>'}.json\n` +
+      `Read every LOOK line it prints, then carry ${id || '<id>'}.json (and ${id || '<id>'}.json.frame-cost.md) to ${receiptPath ? dirname(receiptPath) : 'the tiers folder'} here.\n` +
+      'MIRA_PRODUCTION_TIER_ON_MAC=<reason> runs them on this machine instead.')
+    return 1
   }
 
-  const selected = opts.only.length ? opts.only : [...REQUIRED_PRODUCTION_CHECKS]
+  // A promotion that needs the sweeps' pass is refused here, before the first check, not after
+  // forty minutes of them.
+  if (full && promoting && sweepsRequired) {
+    const verdict = sweepsNow()
+    if (verdict.refuse) { console.log(`${verdict.line}\nNo check was started.`); return 1 }
+  }
+
+  const selected = full ? [...REQUIRED_PRODUCTION_CHECKS] : opts.only
   for (const name of selected) {
     if (!REQUIRED_PRODUCTION_CHECKS.includes(name)) {
       console.error(`unknown production check: ${name}`)
       return 2
     }
   }
+  const overrides = nonDefaultSettings(opts)
+  if (full && receiptPath && overrides.length) {
+    console.error(`This run changes what the checks do (${overrides.join(', ')}). A receipt is written only for the tier as written (#1103): unset them, or run single checks with --only.`)
+    return 2
+  }
+
+  // What runs the checks: this checkout and the browsers it starts. A receipt is written only
+  // from a checkout with no changed tracked files, so that is settled before a check starts.
+  const tools = checkoutState(REPO_ROOT)
+  if (full && receiptPath && !tools.unmodified) {
+    console.error(`This checkout has changed tracked files (${tools.changed.slice(0, 8).join(', ')}${tools.changed.length > 8 ? ', ...' : ''}).\n` +
+      'A receipt is written only from an unmodified checkout (#1103): commit or restore them, then run the tier again.\n' +
+      'A single check still runs with --only; nothing it finds is saved.')
+    return 2
+  }
+  let builds = {}
+  if (selected.some((name) => CHECK_BROWSERS[name])) {
+    try { builds = probeBrowsers(['chrome']) } catch (error) { console.error(error.message); return 2 }
+  }
+  const runner = { toolsCommit: tools.commit, unmodified: tools.unmodified, host: hostname() }
+  const ranBy = (name) => ({ ...runner, browsers: Object.fromEntries(CHECK_BROWSERS[name].map((b) => [b, builds[b] ?? ''])) })
+
+  // A stopped run goes on where it stopped: each pass is saved as it happens, and kept by a later
+  // run only for this id and fingerprint, this commit of the tools and these browser builds.
+  const canSave = Boolean(progressPath && fingerprint && tools.unmodified && !overrides.length)
+  if (progressPath && !canSave) {
+    console.log(`Passed checks are not saved for a later run: ${!fingerprint ? 'no --fingerprint was given' : overrides.length ? `${overrides.join(', ')} changes what the checks do` : 'this checkout has changed tracked files'}.`)
+  }
+  if (opts.force && progressPath) rmSync(progressPath, { force: true })
+  const earlier = canSave ? reusableChecks(readJson(progressPath), { id, fingerprint, content, ranBy: { ...runner, browsers: builds } }) : new Map()
+  const save = canSave
+    ? progressSaver({ path: progressPath, head: { tier: 'production', format: RECEIPT_FORMAT, partial: true, id, fingerprint, commit, content }, tools })
+    : () => {}
 
   const switchLevels = (opts.switchLevels || '3').split(',').map((s) => s.trim()).filter(Boolean)
   const expectedSwitches = 2 * switchLevels.length * 12 // 2 backends * levels * (2 rounds * 6 ordered pairs)
-  const checks = []
-  let frameCostMarkdown = ''
   const tmpRunDir = mkdtempSync('/tmp/mira-prod-tier-')
 
   const record = (name, parsed, durationS, output = '') => {
-    const entry = { name, ...parsed, durationS }
-    checks.push(entry)
+    const entry = { name, ...parsed, ...(durationS !== undefined ? { durationS } : {}), ...(CHECK_BROWSERS[name] ? { ranBy: ranBy(name) } : {}) }
     console.log(`   ${entry.ok ? 'PASS' : 'FAIL'} ${name}: ${entry.counted}${entry.reason ? ` (${entry.reason})` : ''}`)
     if (!entry.ok && output) printFailureTail(name, output)
-    return entry.ok
+    return entry
   }
 
-  try {
-    for (const name of selected) {
-      console.log(`-- ${name} (frozen ${id})`)
-      let ok = false
-      if (name === 'browser-core') {
-        const { parsed, durationS, output } = await runBrowserCoreForCommit(commit, id || 'frozen')
-        ok = record(name, parsed, durationS, output)
-      } else if (name === 'gl-error-probe') {
-        const res = await runCommand(process.execPath, ['tools/gl-error-probe.mjs', frozenDir])
-        ok = record(name, parseGlErrorProbe(res.output, res.exitCode), res.durationS, res.output)
-        const ultra = await runCommand(process.execPath, ['tools/gl-error-probe.mjs', frozenDir], {
-          env: { MIRA_PROBE_GFX: '5', MIRA_PROBE_BACKENDS: 'webgpu', MIRA_PROBE_DROP: '1', MIRA_PROBE_SECOND: 'archipelago' },
-        })
-        const report = `${describeUltraProbe(ultra.output, ultra.exitCode)} (${ultra.durationS.toFixed(1)} s)`
-        checks[checks.length - 1].report = report
-        console.log(`   ${report}`)
-      } else if (name === 'quality-frame-cost') {
-        const res = await runCommand(process.execPath, ['tools/quality-frame-cost.mjs', frozenDir])
-        const parsed = parseQualityFrameCost(res.stdout, res.exitCode)
-        frameCostMarkdown = parsed.markdown || ''
-        ok = record(name, { ok: parsed.ok, counted: parsed.counted, totalRows: parsed.totalRows, ...(parsed.reason ? { reason: parsed.reason } : {}) }, res.durationS, res.output)
-      } else if (name === 'vehicle-switch-cost') {
-        ok = await runWithStable(frozenDir, async ({ url }) => {
-          const res = await runCommand(process.execPath, [
-            'tools/vehicle-switch-cost.mjs',
-            `--levels=${switchLevels.join(',')}`,
-            '--backends=webgpu,webgl',
-          ], { env: { MIRA_URL: url } })
-          return record(name, parseVehicleSwitchCost(res.output, res.exitCode, { expectedSwitches }), res.durationS, res.output)
-        })
-      } else if (name === 'latency-smoke') {
-        const shotParent = mkdtempSync(join(tmpRunDir, 'shot-'))
-        ok = await runWithStable(frozenDir, ({ target }) => runWithLatencyProxy(target, async ({ proxyUrl }) => {
-          const res = await runCommand(process.execPath, ['tools/net-smoke.mjs', proxyUrl], {
-            env: { MIRA_SHOT_EVIDENCE_DIR: join(shotParent, 'evidence') },
-          })
-          return record(name, parseNetSmoke(res.output, res.exitCode), res.durationS, res.output)
-        }))
-      } else if (name === 'runtime-assets') {
-        const assetReport = join(tmpRunDir, 'runtime-assets.json')
-        const res = await runCommand(process.execPath, [
-          'tools/runtime-assets-check.mjs',
-          '--root', frozenDir,
-          '--no-build',
-          '--out', assetReport,
-        ])
-        ok = record(name, parseRuntimeAssets(res.output, res.exitCode), res.durationS, res.output)
-      } else if (name === 'reconnect-check') {
-        ok = await runWithStable(frozenDir, async ({ target }) => {
-          const proxyPort = await freePort()
-          const res = await runCommand(process.execPath, ['tools/reconnect-check.mjs'], {
-            env: {
-              MIRA_RECONNECT_PROXY_PORT: String(proxyPort),
-              MIRA_RECONNECT_TARGET: target,
-              MIRA_URL: `http://127.0.0.1:${proxyPort}/`,
-            },
-          })
-          return record(name, parseReconnectCheck(res.output, res.exitCode), res.durationS, res.output)
-        })
+  const runOne = async (name) => {
+    console.log(`-- ${name} (frozen ${id})`)
+    if (name === 'browser-core') {
+      // Run when the beta was cut, from source at the commit; read here, never run (#1103).
+      const resultPath = opts.browserCoreResult ? resolve(opts.browserCoreResult) : receiptPath ? browserCoreResultPath(dirname(receiptPath), commit) : ''
+      const entry = record(name, (({ name: _name, ...rest }) => rest)(readBrowserCoreResult(resultPath ? readJson(resultPath) : null, { commit })))
+      if (entry.ok) console.log(`   ${entry.report}`)
+      else {
+        console.error(`   The promotion needs a pass of the core browser checks for exactly this commit${resultPath ? `, at ${resultPath}` : ''}. To get one:\n` +
+          `     node tools/release-tiers.mjs browser-core --commit ${commit || '<commit>'} --result ${resultPath || '<file>'}`)
       }
-      if (!ok && !opts.keepGoing) break
+      return entry
     }
+    if (name === 'gl-error-probe') {
+      const res = await runCommand(process.execPath, ['tools/gl-error-probe.mjs', frozenDir])
+      const entry = record(name, parseGlErrorProbe(res.output, res.exitCode), res.durationS, res.output)
+      const ultra = await runCommand(process.execPath, ['tools/gl-error-probe.mjs', frozenDir], {
+        env: { MIRA_PROBE_GFX: '5', MIRA_PROBE_BACKENDS: 'webgpu', MIRA_PROBE_DROP: '1', MIRA_PROBE_SECOND: 'archipelago' },
+      })
+      entry.report = `${describeUltraProbe(ultra.output, ultra.exitCode)} (${ultra.durationS.toFixed(1)} s)`
+      console.log(`   ${entry.report}`)
+      return entry
+    }
+    if (name === 'quality-frame-cost') {
+      // One run, two halves: the error verdict is the check, the timings ride along as a report.
+      const loadBefore = loadavg()[0]
+      const res = await runCommand(process.execPath, ['tools/quality-frame-cost.mjs', frozenDir])
+      const split = splitFrameCost(res.stdout, res.exitCode, { loadBefore, loadAfter: loadavg()[0], cores: availableParallelism(), output: res.output })
+      const entry = record(name, split.check, res.durationS, res.output)
+      entry.timings = { ...split.timings, ...(split.markdown ? { markdown: split.markdown } : {}) }
+      if (!full) console.log(formatReportRow(split.timings))
+      return entry
+    }
+    if (name === 'vehicle-switch-cost') {
+      return runWithStable(frozenDir, async ({ url }) => {
+        const res = await runCommand(process.execPath, [
+          'tools/vehicle-switch-cost.mjs',
+          `--levels=${switchLevels.join(',')}`,
+          '--backends=webgpu,webgl',
+        ], { env: { MIRA_URL: url } })
+        return record(name, parseVehicleSwitchCost(res.output, res.exitCode, { expectedSwitches }), res.durationS, res.output)
+      })
+    }
+    if (name === 'latency-smoke') {
+      const shotParent = mkdtempSync(join(tmpRunDir, 'shot-'))
+      return runWithStable(frozenDir, ({ target }) => runWithLatencyProxy(target, async ({ proxyUrl }) => {
+        const res = await runCommand(process.execPath, ['tools/net-smoke.mjs', proxyUrl], {
+          env: { MIRA_SHOT_EVIDENCE_DIR: join(shotParent, 'evidence') },
+        })
+        return record(name, parseNetSmoke(res.output, res.exitCode), res.durationS, res.output)
+      }))
+    }
+    if (name === 'runtime-assets') {
+      const assetReport = join(tmpRunDir, 'runtime-assets.json')
+      const res = await runCommand(process.execPath, [
+        'tools/runtime-assets-check.mjs',
+        '--root', frozenDir,
+        '--no-build',
+        '--out', assetReport,
+      ])
+      return record(name, parseRuntimeAssets(res.output, res.exitCode), res.durationS, res.output)
+    }
+    // reconnect-check
+    return runWithStable(frozenDir, async ({ target }) => {
+      const proxyPort = await freePort()
+      const res = await runCommand(process.execPath, ['tools/reconnect-check.mjs'], {
+        env: {
+          MIRA_RECONNECT_PROXY_PORT: String(proxyPort),
+          MIRA_RECONNECT_TARGET: target,
+          MIRA_URL: `http://127.0.0.1:${proxyPort}/`,
+        },
+      })
+      return record(name, parseReconnectCheck(res.output, res.exitCode), res.durationS, res.output)
+    })
+  }
+
+  let checks
+  try {
+    // --only runs what it names again, whatever passed before, and keeps the other saved passes.
+    checks = await runChecksWithResume({ names: selected, kept: full ? earlier : new Map(), alsoSaved: earlier, run: runOne, save, keepGoing: opts.keepGoing })
   } finally {
     rmSync(tmpRunDir, { recursive: true, force: true })
   }
 
-  const allRequired = !opts.only.length && checks.length === REQUIRED_PRODUCTION_CHECKS.length && checks.every((c) => c.ok)
+  const passed = checks.length === selected.length && checks.every((c) => c.ok)
+  const notes = browserNotes(checks)
   const report = {
     tier: 'production',
+    format: RECEIPT_FORMAT,
     id,
     version,
     commit,
     fingerprint,
+    content,
     timeoutS: timeout.timeoutS,
-    passed: checks.length === selected.length && checks.every((c) => c.ok),
+    passed,
     passedAt: new Date().toISOString(),
+    // What ran the checks. Each check also names its own browsers and their builds.
+    ranBy: { ...runner, host: hostname(), ...(notes.length ? { notes } : {}) },
     checks,
     reports: [],
   }
-  // The cave drive sweep (#720, #933): every vehicle into every cave mouth on 14 worlds. It runs
-  // only after a full passing tier (never with --only), after the receipt is written, and it is
-  // reported and never part of the verdict.
-  const reportTimeoutS = Number(process.env.MIRA_CAVE_REPORT_TIMEOUT_S) > 0 ? Number(process.env.MIRA_CAVE_REPORT_TIMEOUT_S) : CAVE_REPORT_TIMEOUT_S
-  return finishProductionTier({
+  // The receipt: only for a full passing tier (never --only alone), and only when the checkout is
+  // still what it was when the checks began.
+  let writeTo = full && passed && receiptPath ? receiptPath : null
+  let refused = false
+  if (writeTo && hashFrozenCopy(frozenDir).hash !== content.hash) {
+    refused = true
+    writeTo = null
+    console.error(`The frozen copy changed while the checks ran (${describeContentDifference(content, hashFrozenCopy(frozenDir))}): no receipt is written, and the tier does not pass.`)
+  }
+  if (writeTo) {
+    const now = checkoutState(REPO_ROOT)
+    if (!now.unmodified || now.commit !== tools.commit) {
+      refused = true
+      writeTo = null
+      console.error(`The checkout changed while the checks ran (${now.commit !== tools.commit ? `now at ${now.commit.slice(0, 9)}` : now.changed.slice(0, 8).join(', ')}): no receipt is written, and the tier does not pass.`)
+    }
+  }
+  // Reports follow a full passing tier, after the receipt is written, and none is part of the
+  // verdict: the frame cost timings (from the check's own run, #1103), the long sweeps' saved
+  // result, and the cave drive sweep (#720, #933: every vehicle into every cave mouth on 14
+  // worlds), which Nexus runs and this reads (#1050). None is reported with --only.
+  const withReports = full && passed && !refused
+  const envSeconds = (name, fallback) => (Number(process.env[name]) > 0 ? Number(process.env[name]) : fallback)
+  const savedReports = []
+  let frameCostTable = null
+  const frameCost = checks.find((c) => c.name === 'quality-frame-cost')
+  if (frameCost?.timings) {
+    // The table goes beside the receipt and the verdict on it into the reports; the check keeps neither.
+    const { markdown = '', ...timings } = frameCost.timings
+    checks[checks.indexOf(frameCost)] = (({ timings: _timings, ...rest }) => rest)(frameCost)
+    // Timings kept from a stopped run say so, in the report line and under the table for the notes.
+    const kept = Boolean(frameCost.resumed)
+    const keptLine = `\n\nMeasured ${timings.measuredAt} on ${timings.host}, in an earlier run of these checks that was stopped.`
+    if (withReports) { savedReports.push({ ...timings, ...(kept ? { kept } : {}) }); frameCostTable = markdown && kept ? markdown + keptLine : markdown }
+  }
+  // The long sweeps ran, or did not, when the beta was cut. Their state is one report line here.
+  if (withReports) savedReports.push(readSweepsResult(sweepsSaved(), { commit, present: sweepsPresentAt(commit), path: sweepsFile || '<file>' }))
+  const code = await finishProductionTier({
     report,
-    receiptPath: allRequired && opts.receipt ? resolve(opts.receipt) : null,
-    frameCostMarkdown,
-    runReport: !opts.only.length && report.passed ? (timeoutMs) => runCaveDriveReportForCommit(commit, id || 'frozen', timeoutMs) : null,
-    reportTimeoutS,
+    receiptPath: writeTo,
+    progressPath: writeTo ? progressPath : null,
+    savedReports,
+    frameCostTable,
+    runReport: withReports ? (timeoutMs) => caveDriveReportFor(commit, id || 'frozen', timeoutMs, opts.nexusCave) : null,
+    reportTimeoutS: envSeconds('MIRA_CAVE_REPORT_TIMEOUT_S', CAVE_REPORT_TIMEOUT_S),
   })
+  if (!full) return code
+  // The same line a promotion from a receipt prints, on the path that ran the checks.
+  const verdict = sweepsNow()
+  console.log(verdict.line)
+  return refused || verdict.refuse ? 1 : code
+}
+
+/**
+ * The ten core browser checks for one commit, saved for the promotion to read (#1103). This is the
+ * step that runs when a beta is cut. It runs from source on a dev server, wherever it is started;
+ * it does not test the frozen copy. A result is saved only from a checkout with no changed tracked
+ * files, and it records the browsers that ran it. A saved pass for the commit is not run again
+ * without --force.
+ */
+async function runBrowserCoreCommand(opts) {
+  const usage = 'usage: node tools/release-tiers.mjs browser-core --commit <sha> --result <file> [--force]'
+  if (!opts.commit || !opts.result) { console.error(usage); return 2 }
+  const found = spawnSync('git', ['-C', REPO_ROOT, 'rev-parse', '-q', '--verify', `${opts.commit}^{commit}`], { encoding: 'utf8', timeout: GIT_STEP_TIMEOUT_MS })
+  if (found.status !== 0) { console.error(`${opts.commit} is not a commit in this repository`); return 2 }
+  const commit = found.stdout.trim()
+  const resultPath = resolve(opts.result)
+  if (!opts.force) {
+    const saved = readBrowserCoreResult(readJson(resultPath), { commit })
+    if (saved.ok) {
+      console.log(formatSummary({ tier: 'browser-core', passed: true, checks: [saved] }))
+      console.log(`Already passed for ${commit}: ${resultPath} (--force runs them again)`)
+      return 0
+    }
+  }
+  const askedS = Number(process.env.MIRA_BROWSER_CORE_TIMEOUT_S) > 0 ? Number(process.env.MIRA_BROWSER_CORE_TIMEOUT_S) : BROWSER_CORE_TIMEOUT_S
+  const timeoutS = withinDeadline(askedS)
+  if (timeoutS < Math.min(askedS, 600)) {
+    console.error(`This job is stopped too soon for the core browser checks (${Math.max(0, timeoutS)} s left, MIRA_HEAVY_DEADLINE; one file alone may take 600 s): not started.`)
+    return 2
+  }
+  const tools = checkoutState(REPO_ROOT)
+  console.log(`-- browser-core for ${commit} (from source, limit ${timeoutS} s)`)
+  const run = await runBrowserCoreForCommit(commit, 'core', timeoutS * 1000)
+  let builds = {}, probeFault = ''
+  try { builds = probeBrowsers([...new Set(Object.values(run.scripts).flat())].sort()) } catch (error) { probeFault = error.message }
+  const check = {
+    name: 'browser-core',
+    ...run.parsed,
+    ...(probeFault ? { ok: false, reason: [run.parsed.reason, probeFault].filter(Boolean).join('; ') } : {}),
+    durationS: run.durationS,
+    scripts: run.scripts,
+    ranBy: {
+      toolsCommit: tools.commit,
+      toolsUnmodified: tools.unmodified,
+      checkout: run.checkout.commit,
+      unmodified: run.checkout.unmodified,
+      browsers: builds,
+      host: hostname(),
+    },
+  }
+  const notes = browserNotes([check])
+  if (notes.length) check.ranBy.notes = notes
+  if (!check.ok) printFailureTail('browser-core', run.output)
+  console.log('\n' + formatSummary({ tier: 'browser-core', passed: check.ok, ranBy: { ...check.ranBy, toolsCommit: check.ranBy.checkout }, checks: [check] }))
+  if (!run.checkout.unmodified) {
+    console.error(`The checkout the checks ran in has changed tracked files (${run.checkout.changed.slice(0, 8).join(', ')}${run.checkout.changed.length > 8 ? ', ...' : ''}).\n` +
+      'No result is saved from it (#1103): whatever started this must not edit tracked files (MIRA_BROWSER_CHECKS_SERVER and MIRA_CHECK_OUT do what those edits did).')
+    return 1
+  }
+  writeReceipt(resultPath, { tier: 'browser-core', format: RECEIPT_FORMAT, commit, passed: check.ok, ranAt: new Date().toISOString(), expectedNames: run.expectedNames, check })
+  console.log(`Result written: ${resultPath}`)
+  return check.ok ? 0 : 1
+}
+
+/**
+ * Whether `npm run test:sweeps` exists at a commit: true, false, or null when git here cannot
+ * read the commit. "Cannot read" is not "no": a machine that never fetched the commit must not
+ * report that there was nothing to run.
+ */
+function sweepsPresentAt(commit) {
+  if (!commit) return null
+  const found = spawnSync('git', ['-C', REPO_ROOT, 'cat-file', '-e', `${commit}^{commit}`], { encoding: 'utf8', timeout: GIT_STEP_TIMEOUT_MS })
+  if (found.status !== 0) return null
+  const shown = spawnSync('git', ['-C', REPO_ROOT, 'show', `${commit}:package.json`], { encoding: 'utf8', timeout: GIT_STEP_TIMEOUT_MS })
+  // A read that fails after the commit was found (a timeout, say) is also "cannot tell".
+  return shown.status === 0 ? hasSweepsScript(shown.stdout) : null
+}
+
+/**
+ * The long sweeps for one commit, saved for the promotion to report (#1103). Nothing else runs
+ * them: the cases sit behind MIRA_LONG_SWEEPS=1 so the blocking suite stays short. Never a gate.
+ * It exits 0 when they pass or when the commit has no such script, 1 when they fail.
+ */
+async function runSweepsCommand(opts) {
+  if (!opts.commit || !opts.result) { console.error('usage: node tools/release-tiers.mjs sweeps --commit <sha> --result <file> [--force]'); return 2 }
+  const found = spawnSync('git', ['-C', REPO_ROOT, 'rev-parse', '-q', '--verify', `${opts.commit}^{commit}`], { encoding: 'utf8', timeout: GIT_STEP_TIMEOUT_MS })
+  if (found.status !== 0) { console.error(`${opts.commit} is not a commit in this repository`); return 2 }
+  const commit = found.stdout.trim()
+  const resultPath = resolve(opts.result)
+  if (sweepsPresentAt(commit) === false) {
+    console.log(`The long sweeps (npm run test:sweeps) are not present at ${commit}: nothing to run.`)
+    return 0
+  }
+  if (!opts.force && readSweepsResult(readJson(resultPath), { commit }).ok) {
+    console.log(`Already passed for ${commit}: ${resultPath} (--force runs them again)`)
+    return 0
+  }
+  const askedS = Number(process.env.MIRA_SWEEPS_TIMEOUT_S) > 0 ? Number(process.env.MIRA_SWEEPS_TIMEOUT_S) : SWEEPS_TIMEOUT_S
+  const timeoutS = withinDeadline(askedS)
+  if (timeoutS < Math.min(askedS, 300)) {
+    console.error(`This job is stopped too soon for the long sweeps (${Math.max(0, timeoutS)} s left, MIRA_HEAVY_DEADLINE): not started.`)
+    return 2
+  }
+  const tools = checkoutState(REPO_ROOT)
+  console.log(`-- long-sweeps for ${commit} (limit ${timeoutS} s)`)
+  const run = await inCheckoutOf(commit, 'sweeps', async (dir) => {
+    const res = await runCommand('npm', ['run', 'test:sweeps'], {
+      cwd: dir, timeoutMs: timeoutS * 1000,
+      env: { MIRA_LONG_SWEEPS: '1', MIRA_RELEASE_VERSION: undefined, SYN3H_RELEASE_VERSION: undefined }, // rename-keep
+    })
+    return { res, checkout: checkoutState(dir) }
+  }, { clean: true })
+  const parsed = parseVitest(run.res.output, run.res.exitCode)
+  if (run.res.timedOut) parsed.reason = `stopped at its ${timeoutS} s limit; ${parsed.reason ?? ''}`.replace(/; $/, '')
+  const check = {
+    name: 'long-sweeps', ...parsed, durationS: run.res.durationS,
+    ranBy: { toolsCommit: tools.commit, toolsUnmodified: tools.unmodified, checkout: run.checkout.commit, unmodified: run.checkout.unmodified, host: hostname() },
+  }
+  if (!check.ok) printFailureTail('long-sweeps', run.res.output)
+  console.log('\n' + formatSummary({ tier: 'sweeps', passed: check.ok, checks: [check] }))
+  if (!run.checkout.unmodified) {
+    console.error(`The checkout the sweeps ran in has changed tracked files (${run.checkout.changed.slice(0, 8).join(', ')}). No result is saved from it (#1103).`)
+    return 1
+  }
+  writeReceipt(resultPath, { tier: 'sweeps', format: RECEIPT_FORMAT, commit, passed: check.ok, ranAt: new Date().toISOString(), check })
+  console.log(`Result written: ${resultPath}`)
+  return check.ok ? 0 : 1
 }
 
 function summarizeBetaLive(stagingSmokeLog, betaDomainLog) {
@@ -978,11 +1899,18 @@ function parseArgs(argv) {
     only: [],
     tools: false,
     force: false,
+    requireReceipt: false,
     keepGoing: false,
     allowShortTimeout: false,
     frozen: '',
     fingerprint: '',
     receipt: '',
+    nexusResult: '',
+    nexusCave: '',
+    commit: '',
+    result: '',
+    browserCoreResult: '',
+    sweepsResult: '',
     switchLevels: '3',
     positional: [],
   }
@@ -990,11 +1918,18 @@ function parseArgs(argv) {
     const a = argv[i]
     if (a === '--tools') opts.tools = true
     else if (a === '--force') opts.force = true
+    else if (a === '--require-receipt') opts.requireReceipt = true
     else if (a === '--keep-going') opts.keepGoing = true
     else if (a === '--allow-short-timeout') opts.allowShortTimeout = true
     else if (a === '--frozen') opts.frozen = argv[++i] ?? ''
     else if (a === '--fingerprint') opts.fingerprint = argv[++i] ?? ''
     else if (a === '--receipt') opts.receipt = argv[++i] ?? ''
+    else if (a === '--nexus-result') opts.nexusResult = argv[++i] ?? ''
+    else if (a === '--nexus-cave') opts.nexusCave = argv[++i] ?? ''
+    else if (a === '--commit') opts.commit = argv[++i] ?? ''
+    else if (a === '--result') opts.result = argv[++i] ?? ''
+    else if (a === '--browser-core-result') opts.browserCoreResult = argv[++i] ?? ''
+    else if (a === '--sweeps-result') opts.sweepsResult = argv[++i] ?? ''
     else if (a === '--switch-levels') opts.switchLevels = argv[++i] ?? '3'
     else if (a === '--extra') opts.extra.push(argv[++i] ?? '')
     else if (a === '--only') opts.only.push(...(argv[++i] ?? '').split(',').map((s) => s.trim()).filter(Boolean))
@@ -1014,6 +1949,9 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
   if (cmd === 'branch') process.exitCode = await runBranchTier(opts)
   else if (cmd === 'beta') process.exitCode = await runBetaTier(opts)
   else if (cmd === 'production') process.exitCode = await runProductionTier(opts)
+  else if (cmd === 'suite-result') process.exitCode = reportNexusSuite(opts)
+  else if (cmd === 'browser-core') process.exitCode = await runBrowserCoreCommand(opts)
+  else if (cmd === 'sweeps') process.exitCode = await runSweepsCommand(opts)
   else if (cmd === 'summarize-beta-live') {
     const [smokeLog, betaLog] = opts.positional
     if (!smokeLog || !betaLog) {
@@ -1023,7 +1961,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
       process.exitCode = summarizeBetaLive(smokeLog, betaLog)
     }
   } else {
-    console.error('usage: node tools/release-tiers.mjs <branch|beta|production|summarize-beta-live> [options]')
+    console.error('usage: node tools/release-tiers.mjs <branch|beta|production|browser-core|sweeps|suite-result|summarize-beta-live> [options]')
     process.exitCode = 2
   }
 }
