@@ -9,8 +9,9 @@ import type { Whereabouts } from '../meet'
 import { smooth, type Coat } from '../worldFauna/sculpt'
 import { blueFootedBooby } from './blueFootedBooby'
 import { answerDelay, displayLength } from './boobyFeet'
-import { flight, weave, type Look } from './flight'
+import { flight, glide, weave, type Look } from './flight'
 import type { SandSeat, Shore } from './shore'
+import { goldenEagle } from './trial/goldenEagle'
 import { whiteTern, type TernPose } from './whiteTern'
 
 export const notices = 16
@@ -157,6 +158,35 @@ export function tern(coat: Coat, flying = false) {
     pose(shore: Shore, t: number, size: number, people: readonly WorldPerson[], look?: Look) {
       if (!flying) perched(shore, t, size, people)
       else winging(t, size, people, look)
+      model.pose(p, t)
+    },
+  }
+}
+
+/** TRIAL: the golden eagle's shape on a large dark sea bird's flight, to see whether a player finds it in the sky. */
+export function glider(coat: Coat, bird: number) {
+  const root = new Group()
+  root.name = 'Dark glider'
+  const model = Object.assign(goldenEagle(coat, root), { near: coat.mobile ? 8 : 22, mid: coat.mobile ? 20 : 45 }), f = flight()
+  const p = {
+    spread: 1, flex: .12, tuck: 0, flap: 0, dihedral: .08, tail: .5, tailTwist: 0, tailPitch: 0,
+    headYaw: 0, headPitch: .1, legs: 0, grip: 0, level: 1, stride: 0, beak: 0,
+  }
+  return {
+    root, model, kind: 'dark-glider', label: root.name,
+    fit: [-.3, 0, .3].map(flap => () => model.pose({ ...p, flap }, 0)),
+    place(shore: Shore, t: number, size: number) {
+      glide(bird, t, f)
+      root.position.set(wrapCoord(shore.sky.x + f.x, size), shore.sky.y + f.y, wrapCoord(shore.sky.z + f.z, size))
+      const pull = f.az * Math.cos(f.heading) - f.ax * Math.sin(f.heading)
+      root.rotation.set(Math.atan(pull / 9.81), -f.heading, 0, 'YZX')
+      return true
+    },
+    pose(_shore: Shore, t: number) {
+      // Two slow strokes now and then, and still wings between.
+      const s = mod(t + 7 * bird, 19), share = smooth(s, 0, .5) * (1 - smooth(s, 2.1, 2.6))
+      p.flap = .3 * share * Math.sin(turn * s / 1.3)
+      p.headYaw = .3 * Math.sin(.5 * t + bird)
       model.pose(p, t)
     },
   }

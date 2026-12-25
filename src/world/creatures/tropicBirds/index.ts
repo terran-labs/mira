@@ -19,9 +19,9 @@ import { isTropicSea } from '../seaFauna/world'
 import type { WorldFaunaContext } from '../worldFauna'
 import { FaunaBatch, type ShieldEllipsoid } from '../worldFauna/batch'
 import { materials, randomStream } from '../worldFauna/sculpt'
-import type { Look } from './flight'
+import { gliders, type Look } from './flight'
 import { createLooks } from './look'
-import { beside, dancer, night, notices, tern, type Resident } from './motion'
+import { beside, dancer, glider, night, notices, tern, type Resident } from './motion'
 import { couples, findShore, type Shore } from './shore'
 
 function create(ctx: WorldFaunaContext) {
@@ -89,13 +89,14 @@ function create(ctx: WorldFaunaContext) {
   group.name = 'Tropic shore birds'
   const coat = { mobile, batch, palette, random: randomStream(data.seed ^ 1171) }
   // One of each shape is sculpted. The others have joints of their own and wear its feathers.
-  const male = {}, female = {}, whiteTern = {}
+  const male = {}, female = {}, whiteTern = {}, dark = {}
   const birds = [
     ...Array.from({ length: couples }, (_, i) => [
       batch.alike(male, () => dancer(coat, false, i)), batch.alike(female, () => dancer(coat, true, i)),
     ]).flat(),
     batch.alike(whiteTern, () => tern(coat)),
     batch.alike(whiteTern, () => tern(coat, true)),
+    ...Array.from({ length: gliders }, (_, i) => batch.alike(dark, () => glider(coat, i))),
   ]
   const roots = birds.map(b => b.root)
   group.add(...roots)
@@ -106,7 +107,7 @@ function create(ctx: WorldFaunaContext) {
   const fields = new SeaFields(scene, size, mobile)
   const fits = new Map<string, ShieldEllipsoid>()
   const residents = birds.map((b, i) => {
-    const shape = i < 2 * couples ? `booby ${i % 2}` : `tern ${i === 2 * couples}`
+    const shape = i < 2 * couples ? `booby ${i % 2}` : i < 2 * couples + 2 ? `tern ${i === 2 * couples}` : 'glider'
     const bounds = fits.get(shape) ?? batch.fitEllipsoid(b.root, b.fit, .025)!
     fits.set(shape, bounds)
     b.root.userData.shieldBounds = bounds
@@ -119,6 +120,8 @@ function create(ctx: WorldFaunaContext) {
       posed: NaN,
       /** The one on the wing. */
       visitor: i === 2 * couples + 1,
+      /** A large bird high in the sky must not blink out there: it is drawn until it is this wide, metres a point. */
+      sails: i > 2 * couples + 1 ? b.model.span / 8 : 0,
     }
   })
   function* warm(): Iterable<Mesh> {
@@ -163,15 +166,20 @@ function create(ctx: WorldFaunaContext) {
 
   const eye = new Vector3(), clip = new Matrix4(), frustum = new Frustum(), body = new Sphere()
   const reach = mobile ? 80 : 120
+  /** How far off a bird is drawn, metres. */
+  function drawnTo(sails: number) {
+    const high = game.renderer?.domElement?.clientHeight || (mobile ? 844 : 1080)
+    return sails ? sails * high / 2 * camera.projectionMatrix.elements[5] : reach * faunaRange.value
+  }
   // On a new waterline, wait until the whole family can enter unseen.
   function inPicture() {
     clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
     frustum.setFromProjectionMatrix(clip, camera.coordinateSystem)
-    for (const { centre, bounds, here } of residents) {
+    for (const { centre, bounds, here, sails } of residents) {
       if (!here) continue
       body.center.set(nearestImage(centre.x, eye.x, size), centre.y, nearestImage(centre.z, eye.z, size))
       body.radius = bounds.radius + 1
-      if (body.center.distanceTo(eye) < reach * view.reach + body.radius && frustum.intersectsSphere(body)) return true
+      if (body.center.distanceTo(eye) < drawnTo(sails) + body.radius && frustum.intersectsSphere(body)) return true
     }
     return false
   }
@@ -227,7 +235,7 @@ function create(ctx: WorldFaunaContext) {
       at.x = nearestImage(at.x, eye.x, size)
       at.z = nearestImage(at.z, eye.z, size)
       const d = at.distanceTo(eye)
-      root.visible = d < reach * view.reach
+      root.visible = d < drawnTo(b.sails)
       if (root.visible && b.posed !== frame.t) {
         b.pose(p!, frame.t, size, frame.people, look)
         b.posed = frame.t

@@ -24,7 +24,7 @@ export const flight = (): Flight => ({ x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, ax
 /** Nobody that flies here leaves this circle, metres. */
 export const skySweep = 12
 /** The lowest and the highest any of them flies over `Shore.sky`, metres. */
-export const skyHeights = [6.5, 7.7] as const
+export const skyHeights = [6.5, 12.5] as const
 
 /** Radius in metres and seconds a round. */
 const rounds = [[3.5, 5.5], [1.2, 3.7]] as const
@@ -44,6 +44,24 @@ export function weave(t: number, out: Flight): Flight {
   out.y = 7.1 + .6 * Math.sin(b)
   out.vy = .6 * w * Math.cos(b)
   out.ay = -.6 * w * w * Math.sin(b)
+  out.heading = Math.atan2(out.vz, out.vx)
+  out.attention = 0
+  return out
+}
+
+/** How many large dark birds circle over the tern's air. */
+export const gliders = 3
+/** Radius in metres and seconds a round for each of them. */
+const circles = [[8, 10.5], [9, 12], [8.5, 11.2]] as const
+
+/** A slow circle on still wings, each at its own height, all the same way round. */
+export function glide(i: number, t: number, out: Flight): Flight {
+  const [r, period] = circles[i], w = turn / period, a = turn * (mod(t, period) / period + i / gliders)
+  const c = Math.cos(a), s = Math.sin(a), long = 23 + 4 * i, v = turn / long, b = turn * mod(t, long) / long
+  out.x = r * c; out.z = r * s
+  out.vx = -r * w * s; out.vz = r * w * c
+  out.ax = -r * w * w * c; out.az = -r * w * w * s
+  out.y = 9 + 1.5 * i + .4 * Math.sin(b); out.vy = .4 * v * Math.cos(b); out.ay = -.4 * v * v * Math.sin(b)
   out.heading = Math.atan2(out.vz, out.vx)
   out.attention = 0
   return out

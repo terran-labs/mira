@@ -187,7 +187,7 @@ export function* findShore(
   function* airspace(lagoon: Shore['lagoon']) {
     const view = materializationPointOf(sampler).heading, from = height(start.x, start.z)
     let best: Shore['sky'] | undefined, least = Infinity
-    for (const d of [36, 44, 30, 54, 66]) for (let i = 0; i < 36; i++) {
+    for (const d of [30, 26, 36, 44, 54, 66]) for (let i = 0; i < 36; i++) {
       if (i % 12 === 0) yield
       const off = (i + 1 >> 1) * (i % 2 ? 1 : -1), h = view + off * Math.PI / 18
       const x = start.x - d * Math.sin(h), z = start.z - d * Math.cos(h)
@@ -198,7 +198,7 @@ export function* findShore(
         land += +(y >= sea)
       }
       // Straight ahead before aside, and sea before sand.
-      let cost = Math.abs(off) + Math.abs(d - 36) / 9 + 2 * land / 9
+      let cost = Math.abs(off) + Math.abs(d - 30) / 9 + 2 * land / 9
       if (cost >= least || tall.overlaps(x, z, skySweep + 1) || !clear(x, z, skySweep + 1)) continue
       // The lowest of them passes a metre and a half over the leaves. Not so high that a phone held upright loses
       // the highest over its upper edge: about 31 degrees up from a camera 9 m behind the car.

@@ -3,7 +3,7 @@ import { isBotId } from '../../../../shared/protocol'
 import { wrapCoord, wrapDelta, wrapDistance } from '../../../../shared/wrap'
 import type { WorldPerson } from '../../people'
 import { creatureRoom, takeCreatureEvent } from '../events'
-import { beside, comes, flight, hoverHeight, lingers, lookFrom, type Look } from './flight'
+import { beside, comes, flight, glide, gliders, hoverHeight, lingers, lookFrom, type Look } from './flight'
 import { crownsAround, openAround, type Shore } from './shore'
 
 const plan = CREATURE_PLANS.tropicTerns
@@ -21,7 +21,7 @@ export function createLooks(size: number, heightAt: (x: number, z: number) => nu
   let parked: { id: number; x: number; z: number; since: number; tried: number } | undefined
   // When this client last knew the terns to look at somebody, and when it last asked.
   let last = -Infinity, asked = -Infinity
-  const probe = flight()
+  const probe = flight(), other = flight()
 
   /** The highest ground within a wingspan or two of the place, or the sea. */
   function ground(shore: Shore, x: number, z: number) {
@@ -41,6 +41,10 @@ export function createLooks(size: number, heightAt: (x: number, z: number) => nu
       const speed = Math.hypot(p.vx, p.vz), under = Math.max(shore.sea, heightAt(x, z))
       if (speed > 14 || Math.abs(p.vy) > steep || (speed < .8 && t < trip.start + (trip.end - trip.start - lingers) / 2 - .2)) return false
       if (y < under + 1.6 || (open && !open(x, z, 1, y))) return false
+      for (let i = 0; i < gliders; i++) {
+        glide(i, t, other)
+        if (Math.hypot(other.x - p.x, other.y - p.y, other.z - p.z) < 2) return false
+      }
       if (Math.hypot(wrapDelta(x, guest.x, size), y - guest.y, wrapDelta(z, guest.z, size)) < 2.8) return false
     }
     return true
