@@ -29,7 +29,9 @@ import './water/params'
 import '../fx/params'
 
 const WORLD_LINK_RE = /^([a-z]+)\.(\d+)(?:~(.*))?$/
-const RECIPE_KEYS: readonly string[] = [...recipeKeys]
+// Space bases reset with the recipe: a saved world that has them off must not pass that on to the
+// next world picked in the same visit (#542).
+const RECIPE_KEYS: readonly string[] = [...recipeKeys, 'world.spaceBases']
 const ALPINE_SIERRA_REVISION = ALPINE_SIERRA_SETTINGS['terrain.alpineRevision']
 /** Use the previous biome when selecting a recipe, including after relief slider edits. */
 export function hasAlpineWorldSettings(): boolean {

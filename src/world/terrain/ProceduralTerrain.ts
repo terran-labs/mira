@@ -12,17 +12,22 @@ import * as THREE from 'three/webgpu'
 import { params, worldSeed } from '../../../shared/params'
 import { onSeaSettled, seaLevel, seaLevelSpeed, seaSettled, snapSeaLevel } from '../seaLevel'
 import { nearestImage, wrapCoord, wrapDelta } from '../../../shared/wrap'
+import { meetReply, type MeetGround, type MeetReply } from '../creatures/meet'
+import { dayNow } from '../sky/dayCycle'
+import { sunWhere } from '../sky/sunWhere'
 import { captureFarObjects, effectiveFarObjectCap } from '../../core/captureLimits'
 import { longFrames } from '../../core/longFrames'
 import { buildWaterLevelMapSteps, clearWaterLevelMap, type InlandBounds } from '../weather/waterLevelMap'
-import { recordInitialTerrainGeneration } from '../../core/diagnostics'
+import { recordInitialTerrainGeneration, recordStartupPhase } from '../../core/diagnostics'
 import type { Game, System } from '../../core/Game'
 import type { RAPIER } from '../../core/physics'
 import { scenerySpringPhysics, terrainClipmap } from '../../../shared/previewParams'
 import { createClipmap } from './clipmap'
 import { ClipmapField } from './clipmapField'
+import { updateGroundPatch } from './groundPatch'
 import { curveParam, syncCurveObject, updateCurve } from '../curve'
 import { AlienSkyMesh } from '../sky/AlienSkyMesh'
+import { geographyOf, type GeographyPlace } from '../guide/geography'
 import type { FloraPick, SpawnPoint, Terrain, TerrainLandmark, TerrainRenderQuality, TerrainRoadPath, TerrainStaticObstacle, TerrainSummit, TerrainVent } from '../Terrain'
 import { LANDMARK_DEFAULT_COLORS } from '../../../shared/mapParams'
 import { DESERT_SANCTUARY_IDS } from '../architecture/grammar'
@@ -86,7 +91,7 @@ import { paletteFor } from './palettes'
 import { bakeMapColours, MAP_GRID, type MapSurface } from './mapColours'
 import { type SurfaceInput, type SurfaceKind, classifySurface } from './surface'
 import { LOOK_KALRAITH, kalraithObsidianZone } from './regionalGeology'
-import { materializationPointOf, spawnPointAt } from './spawn'
+import { arrivalPlacesOf, materializationPointOf, spawnPointAt } from './spawn'
 import { GroundCover, coverMergeSupported } from './groundcover'
 import { carrySeamShift, resetSeamShift, seamShift } from './seamShift'
 import { Grottos } from './Grottos'
@@ -97,6 +102,7 @@ import { MarsRocks } from './MarsRocks'
 import { TerrainOutcroppings } from './TerrainOutcroppings'
 import { DEFAULT_OUTCROP_RECIPES } from './outcropRecipes'
 import { GlacialFlora } from './glacialFlora/GlacialFlora'
+import { glacialFootprint } from './glacialFlora/plantFootprints'
 import { MarsPebbles } from './MarsPebbles'
 import { Trees } from './trees'
 import type { createFireFlora } from './fireFlora/FireFlora'
@@ -282,9 +288,15 @@ export class ProceduralTerrain implements Terrain {
     this.cameraLed = true
     this.followCamera()
     this.volcanics.afterCamera()
+    // The layout switch moves plants on the same ground: the animals plan round the new ones.
+    if (this.fauna && this.faunaPlants !== this.glacialFlora.plan) this.refreshFauna()
     this.fauna?.update(this.game.time)
   }
   private fauna?: WorldFaunaHandle
+  /** The plants the animals were planned round. */
+  private faunaPlants?: GlacialFlora['plan']
+  /** False where a trunk or a rock fills the disc: what the animals plan round, kept for a visit that starts beside one. */
+  private faunaClear?: (x: number, z: number, radius: number) => boolean
 
   private refreshFauna(): void {
     this.fauna?.dispose()
@@ -292,6 +304,7 @@ export class ProceduralTerrain implements Terrain {
       this.fauna = undefined
       return
     }
+    const started = performance.now()
     const forest = forestOccupancy(this.data)
     const rocks = new SceneryOccupancy(this.data.size)
     for (const o of this.marsRocks.obstacles()) {
@@ -303,14 +316,23 @@ export class ProceduralTerrain implements Terrain {
     for (const o of this.lakeFloor?.obstacles() ?? []) {
       rocks.register({ x: o.x, z: o.z, radius: o.radius, clearance: 0, category: 'rock' })
     }
+    this.faunaClear = (x, z, r) => !forest.overlaps(x, z, r) && !rocks.overlaps(x, z, r)
+    this.faunaPlants = this.glacialFlora.plan
     this.fauna = createWorldFauna({
       data: this.data,
       game: this.game,
       sampler: this.sampler,
       liquidHeightAt: (x, z) => this.liquidHeightAt(x, z),
-      clear: (x, z, r) => !forest.overlaps(x, z, r) && !rocks.overlaps(x, z, r),
+      clear: this.faunaClear,
       lakeHabitat: this.lakeFloor?.habitat(),
+      plants: this.faunaPlants.map(glacialFootprint),
+      drawnGround: {
+        heightAt: (x, z) => this.renderHeightAt(x, z),
+        patchAt: (x, z, radius, out) => updateGroundPatch(this.clip?.field, this.data.cell, x, z, radius, out),
+      },
     })
+    // The animals' own share of opening a world (#1113), in `miraStartup.phases` and as `mira:world animals`.
+    recordStartupPhase('world animals', started, `look ${Math.round(this.data.settings.look)}`)
   }
   /** The sea, lava lake, rivers and vents drawn from the generated data. */
   private readonly volcanics: Volcanics
@@ -1984,9 +2006,44 @@ export class ProceduralTerrain implements Terrain {
     return { position: new THREE.Vector3(s.x, s.y, s.z), heading: s.heading }
   }
 
+  arrivalPlaces() { return arrivalPlacesOf(this.sampler) }
+
   spawnPoint(index: number): SpawnPoint {
     const s = spawnPointAt(this.sampler, index)
     return { position: new THREE.Vector3(s.x, s.y, s.z), heading: s.heading }
+  }
+
+  /** A start beside a Yeti or a polar bear, for `?meet=` (creatures/meet.ts). They are met where they are; nothing is moved. */
+  meetStart(animal: string, aspect?: number): MeetReply | undefined {
+    return meetReply(animal, t => this.fauna?.whereabouts?.(animal, t), dayNow(), this.meetGround(), aspect)
+  }
+
+  /** Where one of them is now, by the plan that draws it: for a link's lens that goes with it. */
+  meetWhere(animal: string): { x: number; y: number; z: number } | undefined { return this.fauna?.whereabouts?.(animal, dayNow()) }
+
+  /**
+   * False where anything solid this terrain keeps a list of stands within `r` of the place: what the animals plan round, every
+   * colliding stem at the girth of its collider, and the piers of arches, caves and buildings. A start clear by the animals'
+   * list alone stood inside the flared foot of a Glacial ice tree, and the buggy was thrown out of it (24 December 2026).
+   */
+  meetClear(x: number, z: number, r: number): boolean {
+    if (this.faunaClear?.(x, z, r) === false) return false
+    const size = this.wrapSize
+    const within = (ox: number, oz: number, radius: number) =>
+      Math.hypot(size ? wrapDelta(x, ox, size) : ox - x, size ? wrapDelta(z, oz, size) : oz - z) < r + radius
+    let open = true
+    this.forEachSolidObstacleNear(x, z, r, (ox, oz, radius) => { if (open && within(ox, oz, radius)) open = false })
+    return open && !this.staticObstacles().some(o => !o.airOnly && within(o.x, o.z, o.radius))
+  }
+
+  /** What a link's start asks of this world: its own answers, nothing kept. */
+  private meetGround(): MeetGround {
+    const up = new THREE.Vector3()
+    return {
+      heightAt: (x, z) => this.heightAt(x, z), liquidHeightAt: (x, z) => this.liquidHeightAt(x, z),
+      lavaAt: (x, z) => this.liquidKindAt(x, z) === 'lava', upAt: (x, z) => this.normalAt(x, z, up).y,
+      clear: (x, z, r) => this.meetClear(x, z, r), size: this.wrapSize, sunAt: (x, z) => sunWhere(x, z, this.wrapSize),
+    }
   }
 
   thermalVentSites() { return this.seabed.sites }
@@ -2032,6 +2089,20 @@ export class ProceduralTerrain implements Terrain {
 
   mapSanctum(cave: CavernPlacement): { x: number; z: number } | null {
     return grottoEasterEggPlacement(cave)
+  }
+
+  private geographyCache: readonly GeographyPlace[] = []
+  private geographyKey = ''
+  geography(): readonly GeographyPlace[] {
+    // The sea decides which peaks are islands and which are drowned; whole metres are enough.
+    const wet = this.data.settings.dry <= 0
+    const key = `${this.version}:${wet ? Math.round(seaLevel()) : 'dry'}:${worldSeaKind.value}`
+    if (key !== this.geographyKey) {
+      this.geographyKey = key
+      const liquid = this.data.settings.kind === KIND_VOLCANIC || (wet && (worldSeaKind.value as number) === 0) ? 'lava' : wet || this.data.inlandLakes?.length ? 'water' : null
+      this.geographyCache = geographyOf({ data: this.data, heightAt: (x, z) => this.sampler.heightAt(x, z), sea: wet ? seaLevel() : -Infinity, liquid })
+    }
+    return this.geographyCache
   }
 
   landmarks(): readonly TerrainLandmark[] {

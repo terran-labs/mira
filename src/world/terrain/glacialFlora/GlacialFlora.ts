@@ -22,6 +22,7 @@ import { usePlantIrradiance } from '../vegBlend'
 import { createGlacialFloraAtlas, type GlacialAtlasResult } from './glacialAtlas'
 import { applyGlacialLight, createGlacialFloraMaterial } from './glacialMaterial'
 import { isGlacialWorld, planGlacialFlora, type PlacedGlacialPlant } from './glacialPlacement'
+import { BRISTLECONE_TRUNK } from './plantFootprints'
 import { species, buildGlacialVariants, type BuiltGlacialVariant } from './glacialSpecies'
 
 const CELL = 32
@@ -135,8 +136,9 @@ export class GlacialFlora implements System {
   private readonly lastPose = new THREE.Matrix4()
   private readonly lastProjection = new THREE.Matrix4()
   private dusk = 0
-  private placed: PlacedGlacialPlant[] = []
-  /** `flora.glacialGroves` as the standing plants were planned (#1056). A change plans them again. */
+  private placed: readonly PlacedGlacialPlant[] = []
+  private planned?: readonly PlacedGlacialPlant[]
+  /** `flora.glacialGroves` as `planned` was laid out (#1056). A change plans the plants again. */
   private plannedGroves = glacialGroves.value
   private tilts: THREE.Quaternion[] = []
   private data = new Float32Array(0)
@@ -247,6 +249,16 @@ export class GlacialFlora implements System {
     return this.placed
   }
 
+  /** Residents need the whole planting even when the lobby defers drawing it.
+   * The same list until the ground or the layout switch changes, so a holder can tell by identity. */
+  get plan(): readonly PlacedGlacialPlant[] {
+    if (this.plannedGroves !== glacialGroves.value) {
+      this.plannedGroves = glacialGroves.value
+      if (isGlacialWorld(this.sampler.data)) this.planned = undefined
+    }
+    return this.planned ??= planGlacialFlora(this.sampler)
+  }
+
   get sharedMaterial(): THREE.MeshStandardNodeMaterial | null {
     return this.skin?.material ?? null
   }
@@ -333,11 +345,10 @@ export class GlacialFlora implements System {
     }
   }
 
-  private plant(prebuiltPlaced?: PlacedGlacialPlant[], prebuiltVariants?: BuiltGlacialVariant[]): void {
+  private plant(prebuiltVariants?: BuiltGlacialVariant[]): void {
     this.pending = false
     const data = this.sampler.data
-    this.plannedGroves = glacialGroves.value
-    this.placed = prebuiltPlaced ?? planGlacialFlora(this.sampler)
+    this.placed = this.plan
     if (!this.placed.length) {
       this.clearInstances(true)
       return
@@ -387,7 +398,7 @@ export class GlacialFlora implements System {
           x: p.x,
           y: p.y,
           z: p.z,
-          radius: 0.62 * p.girth,
+          radius: BRISTLECONE_TRUNK * p.girth,
           height: 7.5 * p.height,
         })
       } else if (p.kind === 'sunrose') {
@@ -457,7 +468,14 @@ export class GlacialFlora implements System {
     ;[this.stats.bristlecones, this.stats.sunroses, this.stats.chimes] = counts
   }
 
+  /** The ground changed: plan again. */
   rebuild() {
+    this.planned = undefined
+    this.restart()
+  }
+
+  /** Clear what stands and plant again when it may be drawn. On the same ground the plan holds. */
+  private restart() {
     this.revision++
     const data = this.sampler.data
     const glacial = isGlacialWorld(data)
@@ -470,7 +488,7 @@ export class GlacialFlora implements System {
   prepareCoveredDraw(): void {
     if (!this.pending && !this.stats.active && !this.skin) return
     if (!this.canActivate()) {
-      if (this.stats.active || this.skin) this.rebuild()
+      if (this.stats.active || this.skin) this.restart()
       return
     }
     if (this.pending && !this.stats.active) this.ensureSurface()
@@ -484,11 +502,11 @@ export class GlacialFlora implements System {
       await yieldFrame('Glacial flora')
       if (rev !== this.revision || this.disposed || this.stats.active) return
     }
-    const placed = planGlacialFlora(this.sampler)
+    const count = this.plan.length
     await yieldFrame('Glacial flora')
     if (rev !== this.revision || this.disposed || this.stats.active) return
-    if (!placed.length) {
-      this.plant(placed)
+    if (!count) {
+      this.plant()
       return
     }
     const variants = this.variants ?? buildGlacialVariants()
@@ -497,7 +515,8 @@ export class GlacialFlora implements System {
       if (!this.variants) for (const v of variants) { v.hero.dispose(); v.mid.dispose(); v.far.dispose() }
       return
     }
-    this.plant(placed, variants)
+    // Reads the plan again: the layout switch may have changed while this waited.
+    this.plant(variants)
   }
 
   *precompileMeshes(): Iterable<THREE.Mesh> {
@@ -533,11 +552,11 @@ export class GlacialFlora implements System {
   update(dt = 0) {
     if (!this.pending && !this.stats.active && !this.skin) return
     if (!this.canActivate()) {
-      if (this.stats.active || this.skin) this.rebuild()
+      if (this.stats.active || this.skin) this.restart()
       return
     }
     // The room, or the owner's switch, changed how the plants are laid out: plan them again.
-    if (this.stats.active && this.plannedGroves !== glacialGroves.value) this.rebuild()
+    if (this.stats.active && this.placed !== this.plan) this.restart()
     if (this.pending) this.plant()
     if (!this.skin || !this.variants) return
     if (dt > 0) this.skin.seconds.value += dt
@@ -666,6 +685,7 @@ export class GlacialFlora implements System {
   }
   dispose() {
     this.disposed = true
+    this.planned = undefined
     this.revision++
     this.pending = false
     this.warmedForEntry = false

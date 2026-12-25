@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu'
 import type { Game } from '../../../core/Game'
+import type { GroundPatch } from '../../terrain/groundPatch'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
 import { worldSeed } from '../../../../shared/params'
@@ -21,6 +22,7 @@ import { CreatureShieldVisual } from '../shieldVisual'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import type { TerrainData } from '../../terrain/generate'
 import type { HeightSampler } from '../../terrain/sampler'
+import type { WorldPlant } from '../plantClearance'
 import { sierraBasinFrame } from '../../terrain/glacialBasinFrame'
 import { alpineRevision } from '../../terrain/settings'
 import { hasAlpineFaunaHabitat, hasGlacialBasin, usesGlacialBasinPasses } from '../../terrain/worldTraits'
@@ -36,6 +38,8 @@ import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../../distu
 import { muleDeer, type DeerLook } from './deer'
 import { SIERRA_DEER_FAMILY, homeIn, identityFaunaFrame, multiLakeFaunaFrame, padKeepOut, type FaunaFrame } from './species'
 import { worldFaunaCover } from './cover'
+import type { Whereabouts } from '../meet'
+import { GLACIAL_RESIDENTS_RECIPE } from '../glacialFauna'
 export { worldFaunaCover } from './cover'
 import { bankBeaver, beaver, chipmunk, cottontail, type SmallAnimal, type SmallLook } from './small'
 import { lookout, smallGroupsIn, swimHome, swimmingBeaverGroup } from './speciesSmall'
@@ -221,6 +225,8 @@ export interface WorldFaunaHandle {
   /** The shared plans the deer and the small animals follow, for tools and the lab. */
   creatures: CreaturePlan
   smallCreatures: CreaturePlan
+  /** Where one of its animals is at room time `t`, for a visit that starts beside it (`meet.ts`). */
+  whereabouts?(animal: string, t: number): Whereabouts | undefined
   /** Resolved freshwater lake habitat anchors (lodge, sunken logs, otter/turtle/loon zones). */
   freshwater?: ResolvedFreshwaterHabitat
 }
@@ -233,6 +239,13 @@ export interface WorldFaunaContext {
   clear?: (x: number, z: number, radius: number) => boolean
   /** Optional beaver lodge, dam, and sunken-log anchors placed by lake-floor scenery. */
   lakeHabitat?: FreshwaterHabitatAnchors
+  /** All planned plants before any client chooses what to draw. */
+  plants?: readonly WorldPlant[]
+  /** Small ground effects can follow the visible triangles instead of the collider. */
+  drawnGround?: {
+    heightAt: Ground
+    patchAt(x: number, z: number, radius: number, out: GroundPatch): boolean
+  }
 }
 
 export interface WorldFaunaRecipe {
@@ -1310,7 +1323,7 @@ export const ALPINE_FAUNA_RECIPE: WorldFaunaRecipe = {
 }
 
 /** Registered biome fauna recipes; future planets register their own species sets here. */
-export const DEFAULT_FAUNA_RECIPES: readonly WorldFaunaRecipe[] = [ALPINE_FAUNA_RECIPE]
+export const DEFAULT_FAUNA_RECIPES: readonly WorldFaunaRecipe[] = [ALPINE_FAUNA_RECIPE, GLACIAL_RESIDENTS_RECIPE]
 
 /** True when any registered biome fauna recipe matches this world's terrain settings. */
 export function hasWorldFaunaRecipe(

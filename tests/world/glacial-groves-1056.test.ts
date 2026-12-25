@@ -1,5 +1,5 @@
 import * as T from 'three/webgpu'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { params } from '../../shared/params'
 import { glacialGroves } from '../../shared/previewParams'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
@@ -20,7 +20,7 @@ import {
   type PlacedGlacialPlant,
 } from '../../src/world/terrain/glacialFlora/glacialPlacement'
 import { createGlacialFloraAtlas } from '../../src/world/terrain/glacialFlora/glacialAtlas'
-import { glacialFloraViewFor, glacialViewTiers } from '../../src/world/terrain/glacialFlora/GlacialFlora'
+import { GlacialFlora, glacialFloraViewFor, glacialViewTiers } from '../../src/world/terrain/glacialFlora/GlacialFlora'
 import { createGlacialFloraMaterial } from '../../src/world/terrain/glacialFlora/glacialMaterial'
 import { buildGlacialVariants, CORE_BASE, CORE_SPAN, species } from '../../src/world/terrain/glacialFlora/glacialSpecies'
 import { GroveSpacing, grovePoints, groundHabitat, groveQuotas, planGroves, planLoners } from '../../src/world/terrain/groves'
@@ -47,7 +47,46 @@ function plan(sampler: HeightSampler, groves: boolean): { placed: PlacedGlacialP
 
 describe('Groves: plants gather with open ground between (#1056)', () => {
   afterEach(() => {
+    vi.unstubAllGlobals()
     params.set(glacialGroves.def.id, glacialGroves.def.default)
+  })
+
+  it('hands the animals the plants that will stand, when the layout changes in the lobby or behind the entry cover', async () => {
+    const { sampler } = glacialWorld(OWNER_SEED)
+    const classes = new Set(['is-galaxy'])
+    let covered = false
+    const shell = { classList: { contains: (name: string) => classes.has(name) }, querySelector: () => null }
+    vi.stubGlobal('document', {
+      querySelector: (selector: string) =>
+        selector === '.mira-shell' ? shell : selector === '.entry-warm-progress' && covered ? {} : null,
+    })
+    const flora = new GlacialFlora(new T.Scene(), sampler, new T.PerspectiveCamera())
+    try {
+      const groves = flora.plan
+      expect(flora.plan).toBe(groves)
+      params.set(glacialGroves.def.id, 0)
+      const scatter = flora.plan
+      expect(scatter).not.toBe(groves)
+      expect(scatter).not.toEqual(groves)
+
+      // The room's setting arrives while the plants are being built behind the cover.
+      covered = true
+      let waits = 0
+      await flora.warmCpuDuringBatch(async () => { if (++waits === 2) params.set(glacialGroves.def.id, 1) })
+      expect(waits).toBeGreaterThanOrEqual(2)
+      expect(flora.active).toBe(true)
+      expect(flora.placements).toBe(flora.plan)
+      expect(flora.placements).toEqual(groves)
+
+      // Leaving for the lobby puts the plants away. The ground is the same, so the plan stands.
+      const standing = flora.plan
+      covered = false
+      flora.update()
+      expect(flora.active).toBe(false)
+      expect(flora.plan).toBe(standing)
+    } finally {
+      flora.dispose()
+    }
   })
 
   it('plans the same groves twice, inside the world, crowded at the heart and thin at the rim', () => {
