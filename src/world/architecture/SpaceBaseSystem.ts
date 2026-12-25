@@ -16,6 +16,7 @@ import type { System } from '../../core/Game'
 import { drain, type SliceStep } from '../../core/sliced'
 import type { RAPIER } from '../../core/physics'
 import { retire } from '../../core/retire'
+import { wrapDelta } from '../../../shared/wrap'
 import { horizonState, markStaticCurveTree } from '../curve'
 import { freezeMatrix } from '../staticMatrix'
 import type { HeightSampler } from '../terrain/sampler'
@@ -38,7 +39,7 @@ import {
   removeSpaceBaseCollider,
   translateSpaceBaseCollider,
   buildGlassBuffer,
-  buildMergedSolidBuffer,
+  mergedSolidBufferSteps,
   buildSpaceBaseGeometry,
   spaceBaseGeometrySteps,
   type BaseDetail,
@@ -284,15 +285,21 @@ export class SpaceBaseSystem implements System {
 
   /** Lazily build LOD0, LOD1, or LOD2 solid + glass meshes on demand when camera distance needs them (#151). */
   private ensureLod(entry: BaseEntry, lod: 0 | 1 | 2): void {
+    drain(this.ensureLodSteps(entry, lod))
+  }
+
+  private *ensureLodSteps(entry: BaseEntry, lod: 0 | 1 | 2): Generator<SliceStep, void> {
     if (entry.solidMeshes[lod] || !entry.buildCtx) return
     const ctx = entry.buildCtx
     // When building LOD1 for a streamed base, capture its collider buffers in the same pass so
     // collider activation never repeats buildSpaceBaseGeometry(plan, 1).
     const needCollider = lod === 1 && this.streamColliders && !entry.isArrival && !entry.colliderData
-    const built = buildSpaceBaseGeometry(ctx.plan, lod, needCollider, ctx.localGroundY, ctx.detail)
+    const built = yield* spaceBaseGeometrySteps(ctx.plan, lod, needCollider, ctx.localGroundY, ctx.detail)
+    yield
+    const solidGeom = yield* mergedSolidBufferSteps(built)
+    // Cleared, or built by a frame that could not wait, since this began.
+    if (entry.solidMeshes[lod] || !entry.buildCtx) { solidGeom.dispose(); return }
     if (needCollider) entry.colliderData = built.collider
-
-    const solidGeom = buildMergedSolidBuffer(built)
     const solidMesh = new THREE.Mesh(solidGeom, this.solidMaterial)
     solidMesh.name = `${entry.root.name}-solid-lod${lod}`
     solidMesh.castShadow = false
@@ -413,7 +420,7 @@ export class SpaceBaseSystem implements System {
         initLod = 3
         lodTris[3] = built3.triangleCount
 
-        const solidGeom = buildMergedSolidBuffer(built3)
+        const solidGeom = yield* mergedSolidBufferSteps(built3)
         const solidMesh = new THREE.Mesh(solidGeom, this.solidMaterial)
         solidMesh.name = `${root.name}-solid-lod3`
         solidMesh.castShadow = true
@@ -452,9 +459,14 @@ export class SpaceBaseSystem implements System {
         lodTris[2] = built2.triangleCount
         lodTris[3] = built3.triangleCount
 
+        const solids: THREE.BufferGeometry[] = []
+        for (let lod = 1; lod < 4; lod++) {
+          solids[lod] = yield* mergedSolidBufferSteps(builtByLod[lod]!)
+          yield
+        }
         for (let lod = 1; lod < 4; lod++) {
           const b = builtByLod[lod]!
-          const solidGeom = buildMergedSolidBuffer(b)
+          const solidGeom = solids[lod]
           const solidMesh = new THREE.Mesh(solidGeom, this.solidMaterial)
           solidMesh.name = `${root.name}-solid-lod${lod}`
           solidMesh.castShadow = lod === initLod
@@ -543,7 +555,21 @@ export class SpaceBaseSystem implements System {
     }
 
     markStaticCurveTree(this.group)
+    // What `place` is about to ask for, in pieces.
+    for (const entry of [...this.entries]) {
+      const lod = this.wantedLod(entry)
+      if (lod !== 3 && !entry.solidMeshes[lod]) yield* this.ensureLodSteps(entry, lod)
+    }
     this.place()
+  }
+
+  /** The level of detail `place` gives a base from where the camera is now. */
+  private wantedLod({ placement: p, currentLod }: BaseEntry): SpaceBaseLod {
+    const cam = this.camera?.position
+    if (!cam) return currentLod
+    const size = this.sampler.data.size
+    const distance = Math.hypot(wrapDelta(p.x, cam.x, size), wrapDelta(p.z, cam.z, size))
+    return selectSpaceBaseLod(Math.max(0, distance - (p.plan?.footprintRadius ?? p.footprintRadius) * 0.5), currentLod, this.minLod, this.lodScale)
   }
 
   private arrivalPlacement(): SpaceBasePlacement | null {

@@ -451,6 +451,8 @@ export class ProceduralTerrain implements Terrain {
     // planted at the covered entry, when its result can have arrived (trees.ts plantDeferredConifers).
     if (alpineLandscapeEnabled({ settings: currentTerrainSettings() })) void prefetchConiferPrep(!!coniferDeepCrowns.value)
     resetSeamShift()
+    // As in rebuildSteps: the sea stands at this world's level. A glide would drape every river again at each level it passes (#866).
+    snapSeaLevel()
     // Keep the boot worker for later worlds. After a boot timeout there is none yet (undefined) and
     // one is made on the next request; it is null only after an error event (bootTerrain.ts).
     if (boot) this.worker = boot.worker
@@ -753,7 +755,9 @@ export class ProceduralTerrain implements Terrain {
     yield* this.outcroppings.rebuildSteps()
     game.add(this.outcroppings, 'Terrain outcroppings')
     yield
-    this.lakeFloor = game.add(new LakeFloorScenery(game.scene, game.world, this.sampler, game.camera), 'Lake floor scenery')
+    this.lakeFloor = new LakeFloorScenery(game.scene, game.world, this.sampler, game.camera, true)
+    yield* this.lakeFloor.rebuildSteps()
+    game.add(this.lakeFloor, 'Lake floor scenery')
     yield
     this.glacialFlora = game.add(new GlacialFlora(game.scene, this.sampler, game.camera, game.world), 'Glacial flora')
     this.glacialFlora.setRenderer(() => game.renderer)
