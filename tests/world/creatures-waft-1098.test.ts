@@ -36,7 +36,7 @@ it('leaves an inaccessible grotto empty and admits a Buggy from the open side', 
 })
 
 it('finds the nearer garden across the world seam and skips it if the way in is blocked', () => {
-  const world = { size: 1024, layout: { spawns: [{ x: 490, z: 0 }] }, roads: [] }
+  const world = { size: 1024, arrival: { x: 490, z: 0 }, roads: [] }
   const next = { ...sites[0], x: -470, plants: sites[0].plants.map(p => ({ ...p, x: p.x - 470 })) }
   for (const candidates of [[sites[0], next], [next, sites[0]]]) {
     const find = (clear = (_x: number) => true) =>
@@ -243,11 +243,27 @@ it('meets at the hems, then exchanges caps without the bells passing through one
   }
 })
 
+it('chooses the garden at the base entrance when the old pad is on the other side of the world', () => {
+  const distant = { ...sites[0], x: 450, plants: sites[0].plants.map(p => ({ ...p, x: p.x + 450 })) }
+  const data = { seed: 42, size: 1024, settings: { look: LOOK_MIRE }, roads: [],
+    layout: { spawns: [{ x: 450, z: 0 }] },
+    spaceBases: [{ featured: { x: 0, z: 45, heading: 0, joined: true } }] }
+  const grottos = [distant, sites[0]]
+  const ctx = { data, sampler: { data, heightAt: () => .2 }, liquidHeightAt: () => -.2,
+    game: { scene: new Scene(), camera: new PerspectiveCamera(), isPaused: false, add() {}, remove() {} },
+    garden: { layout: () => grottos, tend() {}, lantern() {} },
+  } as unknown as WorldFaunaContext
+  const resident = createGardener(ctx)
+  try { expect('route' in resident && resident.route?.site).toBe(sites[0]) } finally { resident.dispose() }
+})
+
 it('holds the pose and light through a pause, then removes the gardener with the world', () => {
   const scene = new Scene(), game = { scene, camera: new PerspectiveCamera(), isPaused: false, add() {}, remove() {} }
   const lights = [new Vector3(), new Vector3()]
-  const ctx = { data: { seed: 42, size: 1024, settings: { look: LOOK_MIRE } },
-    game, sampler: { heightAt: () => .2 }, liquidHeightAt: () => -.2,
+  const data = { seed: 42, size: 1024, settings: { look: LOOK_MIRE }, roads: [],
+    layout: { spawns: [{ x: 0, z: 0 }], volcano: { x: 0, z: 400 } } }
+  const ctx = { data,
+    game, sampler: { data, heightAt: () => .2 }, liquidHeightAt: () => -.2,
     garden: { layout: () => sites, tend() {}, lantern(x: number, y: number, z: number, _strength: number, index: number) { lights[index].set(x, y, z) } },
   } as unknown as WorldFaunaContext
   const resident = createGardener(ctx)

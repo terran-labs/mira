@@ -7,6 +7,7 @@ import { retire } from '../../../core/retire'
 import { applyCurve, markStaticCurveTree } from '../../curve'
 import { worldVehicles } from '../../people'
 import { dayNow } from '../../sky/dayCycle'
+import { materializationPointOf } from '../../terrain/spawn'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import { shadeGeometry } from '../groundShade'
 import type { WorldFaunaContext } from '../worldFauna'
@@ -27,7 +28,9 @@ export function createGardener(ctx: WorldFaunaContext) {
   const ground = (x: number, z: number) => sampler.heightAt(x, z)
   const water = ctx.grove?.waterAt ?? ctx.liquidHeightAt
   let sites = garden.layout()
-  const plan = () => planGarden(data.seed, data.settings.look, sites, ground, water, ctx.bare ?? ctx.clear, data)
+  const plan = () => planGarden(data.seed, data.settings.look, sites, ground, water, ctx.bare ?? ctx.clear, {
+    size: data.size, arrival: materializationPointOf(sampler), roads: data.roads,
+  })
   let route = plan()
   garden.tend(route?.plants ?? [])
 

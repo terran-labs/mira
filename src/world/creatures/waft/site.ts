@@ -10,19 +10,18 @@ export type Clear = (x: number, z: number, radius: number) => boolean
 type Point = { x: number; z: number }
 export interface Approach {
   size: number
-  layout: { spawns: readonly Point[] }
+  arrival: Point
   roads: readonly { points: readonly Point[] }[]
 }
 const { hypot, abs } = Math
 
 // A driver can cover more ground on a road than between trunks. Count
 // the last stretch across the marsh at full distance and the drive from
-// the pad at a fifth. A nearby grove can also be reached directly.
+// the arrival at a fifth. A nearby grove can also be reached directly.
 function driveCost(site: Point, world?: Approach) {
-  const pad = world?.layout?.spawns[0]
-  if (!world || !pad) return 0
+  if (!world) return 0
   const distanceTo = (p: Point) => wrapDistance(site.x, site.z, p.x, p.z, world.size)
-  const direct = distanceTo(pad)
+  const direct = distanceTo(world.arrival)
   let offRoad = direct
   for (const road of world.roads) for (const p of road.points) offRoad = Math.min(offRoad, distanceTo(p))
   return Math.min(direct, offRoad + direct * .2)
@@ -67,8 +66,8 @@ export function chooseGarden(seed: number, look: number, sites: readonly GrottoS
     }
     return true
   }
-  // Every visitor starts from the same pad, regardless of their camera
-  // or quality setting. Keep the seed as the tie breaker.
+  // Start at the world's arrival, independent of each visitor's
+  // current position or quality setting. Break ties with the seed.
   const order = sites.map(site => ({ site, cost: driveCost(site, world), rank: hash2(Math.round(site.x), Math.round(site.z), seed) }))
   order.sort((a, b) => a.cost - b.cost || a.rank - b.rank)
   // Prefer the broad clearings. In a dense ring look for a glade
