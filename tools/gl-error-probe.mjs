@@ -13,7 +13,7 @@
 // MIRA_PROBE_SECOND=archipelago is a run of its own: a hovercraft in Glacial, back to the lobby, down into that
 // planet without a reload, and a drive there. What one world prepared is not always there for the next (#1090).
 // It leaves out every other step above, and MIRA_PROBE_DROP: at the end of the long run, which starts in Alpine and has
-// shown the hovercraft before, the trip found none of the 12 builds that this one finds on v26.12.2405.
+// shown the hovercraft before, the trip found nothing on v26.12.2405, where this one finds 12 to 15 builds.
 import { chromium } from 'playwright-core'
 import { serveStable } from './serve-stable.mjs'
 const dir = process.argv[2] ?? '.'
