@@ -15,7 +15,7 @@
  * "nothing but physics moves a player").
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, attribute, float, max, mix, mx_noise_float, normalViewGeometry, normalWorldGeometry, positionGeometry, positionViewDirection, renderGroup, sin, smoothstep, time, uniform, vec3 } from 'three/tsl'
+import { Fn, If, attribute, float, max, mix, mx_noise_float, normalViewGeometry, normalWorldGeometry, positionGeometry, positionView, positionViewDirection, renderGroup, sin, smoothstep, time, uniform, vec3 } from 'three/tsl'
 import { wrapCoord } from '../../../../shared/wrap'
 import { skyFloorDetail, skyFloorDrawn, skyFloorGlow, skyFloorStoneScale } from '../../../../shared/skyFloorParams'
 import { skipInNormalsPrePass } from '../../../core/prePassSkip'
@@ -42,14 +42,16 @@ const SUNK = 0.14
 /** How deep a marker stone sits, as a share of its height as it lies. */
 const STONE_SUNK = 0.2
 /** The dark on the sand round a stone's foot: its reach in stone radii, and how dark it is at the stone. */
-const CONTACT = { reach: 1.75, dark: 0.72 } as const
+const CONTACT = { reach: 1.75, dark: 0.88 } as const
 /**
  * The polyps that light a marker stone: small points of two sizes, `cells` and `fine` to a unit of
- * the pattern, with nothing lit between them. `core` is a point's own brightness and `mean` what a
- * field of them comes to once they are smaller than a pixel. The eye is about seven times less
+ * the pattern, with nothing lit between them. `least` and `spread` are a point's radius in cells,
+ * `core` its brightness, and `mean` what a full field of them comes to once they are smaller than
+ * a pixel: core, times 0.8 for how far open they stand, times the volume of the soft point
+ * averaged over its sizes. Any more and the stone goes flat white from a few metres off. The eye is about seven times less
  * sensitive by day than by night (the sky's auto exposure), so `dayLift` keeps them readable by day.
  */
-const POLYPS = { cells: 12, fine: 23, core: 4, fineShare: 0.6, mean: 0.14, dayLift: 1.5 } as const
+const POLYPS = { cells: 12, fine: 23, least: 0.13, spread: 0.17, core: 2.8, fineShare: 0.8, mean: 0.039, dayLift: 1.5 } as const
 /**
  * Which outline (shape.ts) a body's stone has, the same for everyone, chosen so worlds that lie
  * near each other differ. The centre stone lies low, so it takes the long loaf.
@@ -168,17 +170,22 @@ export class SkyFloor {
         const up = normalWorldGeometry.y
         const grown = max(ridge.mul(0.7), pit.mul(0.95)).add(0.07).mul(smoothstep(-0.7, 0.4, up).mul(0.75).add(0.25))
         // The centre stone and the Sun are lit over their whole tops, so they are found first.
-        const crown = smoothstep(CROWN_FROM - 0.05, CROWN_FROM + 0.05, tint.w).mul(smoothstep(0.1, 0.85, up)).mul(0.85)
+        const first = smoothstep(CROWN_FROM - 0.05, CROWN_FROM + 0.05, tint.w).toVar()
+        const crown = first.mul(smoothstep(0.1, 0.85, up)).mul(0.85)
+        // Water takes most of their light on the way to a diver far above, so they burn brighter to the far eye.
+        level.mulAssign(first.mul(smoothstep(14, 42, positionView.length())).mul(1.6).add(1))
         const thick = max(grown, crown).toVar()
         /** One size of polyp: a point to a cell, off centre, its size its own, only where they grow thickly enough for it. */
         const colony = (density: number): N => {
-          const cells = at.mul(density).toVar(), cell = cells.floor()
+          // The cells are bent, or a flat face cuts them in rows.
+          const straight = at.mul(density).toVar()
+          const cells = straight.add(sin(straight.yzx.mul(0.83)).mul(0.45)).add(sin(straight.zxy.mul(0.37).add(1.7)).mul(0.9)).toVar(), cell = cells.floor()
           const h = sin(cell.dot(vec3(127.1, 311.7, 74.7))).mul(43758.5453).fract().toVar()
           const h2 = h.mul(61.7).fract().toVar()
-          const off = cells.fract().sub(0.5).sub(vec3(h, h2, h.mul(113.3).fract()).sub(0.5).mul(0.24)).length()
+          const off = cells.fract().sub(0.5).sub(vec3(h, h2, h.mul(113.3).fract()).sub(0.5).mul(0.4)).length()
           // It shrinks away as the colony thins, so a colony has no edge.
           const here = h.mul(29.3).fract().toVar()
-          const size = h2.mul(0.22).add(0.12).mul(smoothstep(here.sub(0.12), here.add(0.12), thick)).add(0.0001)
+          const size = h2.mul(POLYPS.spread).add(POLYPS.least).mul(smoothstep(here.sub(0.12), here.add(0.12), thick)).add(0.0001)
           const point = float(1).sub(smoothstep(size.mul(0.35), size, off))
           // Each opens and closes in its own slow time, so a stone never pulses as one.
           const open = sin(time.mul(h2.mul(0.3).add(0.2)).add(h.mul(6.2832))).mul(0.2).add(0.8)
@@ -198,7 +205,7 @@ export class SkyFloor {
   private buildContactMaterial(): THREE.MeshBasicNodeMaterial {
     const material = new THREE.MeshBasicNodeMaterial({ name: 'Sky floor contact', color: 0x000000, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
     const out: N = (positionGeometry as N).xz.length()
-    const fall: N = float(1).sub(smoothstep(0.75 / CONTACT.reach, 1, out))
+    const fall: N = float(1).sub(smoothstep(1 / CONTACT.reach, 1, out))
     material.opacityNode = fall.mul(fall).mul(CONTACT.dark)
     applyCurve(material)
     return material
