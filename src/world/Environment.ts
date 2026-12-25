@@ -353,9 +353,17 @@ class QualitySunShadow extends CSMShadowNode {
     }
   }
 
+  /** three's cascade lookup, one per shadow instead of one per shader (see setup). */
+  private sampledCascades: N | null = null
+
   override setup(builder: THREE.NodeBuilder) {
     const initializing = this.camera === null
-    const sampled = super.setup(builder) as N
+    // three makes the lookup's own uniforms (the shadow's reach, the cascade ranges) afresh for every
+    // shader, and lays out the uniforms shaders share by when each was made. The first shader built
+    // then got another layout than all later ones: Badlands and the Moon had two texts for the same
+    // ground, depending on which material came first, and compiled it again (#904).
+    if (initializing) this.sampledCascades = null
+    const sampled = this.sampledCascades ??= super.setup(builder) as N
     if (initializing) {
       const depthContext = context({})
       type Cascade = { renderShadow(frame: { renderer: THREE.WebGPURenderer; scene: THREE.Scene }): void }
