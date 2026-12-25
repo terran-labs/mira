@@ -239,8 +239,17 @@ export function turtleSkin(ctx: Coat, j: TurtleJoints) {
   nostrils.finish()
   for (const { iris } of j.eyes) {
     const globe = new Sculpt(ctx, iris, 'Turtle eye', true, fixed(j.root,iris))
-    globe.oval([0,0,0],[.024,.023,.023],0x94602c,0,11)
-    globe.oval([0,0,.014],[.0135,.0135,.0104],0x09161b,0,9)
+    // Turn the pupil with the amber globe on one curve. A second oval
+    // poked through the rim when a visitor moved past the shoulder.
+    const irisColour = color(0x94602c), pupil = color(0x09161b)
+    globe.loft([
+      [0,0,-.023,0], [0,0,-.013,.019,.0198], [0,0,0,.023,.024],
+      [0,0,.009,.0212,.0221], [0,0,.016,.0165,.0172],
+      [0,0,.0195,.0122,.0127], [0,0,.0208,.0098,.0102],
+      [0,0,.0225,.0048,.005], [0,0,.023,0],
+    ], p => p.z > .02 ? pupil : irisColour, {
+      axis:[1,0,0], steps:1, rings:14, nearRings:ctx.mobile ? 12 : 16, grain:0,
+    })
     globe.oval([-.005,.005,.022],[.0027,.0027,.0015],0xdcefee,0,6,true)
     globe.finish()
   }
