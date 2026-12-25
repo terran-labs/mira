@@ -40,7 +40,9 @@ const plum: Plumage = {
     const under = mix(ivory,umber,smooth(c,.39,.64))
     const back = mix(cocoa,umber,.14+.7*c)
     const bars = (.5+.5*Math.cos(27*c+Math.cos(95*u)))**3
-    return mix(under,mix(back,biscuit,.29*bars*(1-smooth(u,.09,.53))),smooth(h,-.58,.09))
+    // The brown shoulder wraps around the leading edge at the socket.
+    const lining = smooth(u,.035,.16)*(1-smooth(h,-.58,.09))
+    return mix(mix(back,biscuit,.29*bars*(1-smooth(u,.09,.53))),under,lining)
   },
   vane: (_,h) => mix(umber,cocoa,.65+.33*h),
 }
@@ -136,7 +138,7 @@ export function blueFootedBooby(ctx: Coat, root: Group, sex: Sex = 'male') {
   const body = joint(frame,'Mantle',0,height)
   const { neck, head, jaw, lids, beakTip, coat } = neckAndFace(ctx,body,sex)
   const wings = mantle(ctx,body,coat,plum,{
-    extraReach: 0, rootWeight: .52, foldedShoulder: [.01,-.012,.006],
+    extraReach: 0, brownShoulder: true, rootWeight: .52, foldedShoulder: [.01,-.012,.006],
     breast(s,tier,sockets) {
       // Each ring runs from back to belly, then nape to throat. Its two
       // ends follow different curves as the breast rolls up into the neck.

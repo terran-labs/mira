@@ -8,6 +8,7 @@ import { sections } from './sections'
 
 interface Coverts {
   extraReach: number
+  brownShoulder?: boolean
   rootWeight: number
   foldedShoulder: [number, number, number]
   breast: (s: Sculpt, tier: Tier, sockets: Socket[]) => void
@@ -17,6 +18,7 @@ interface Coverts {
 export function mantle(ctx: Coat, body: Group, spine: Hold, plum: Plumage, cover: Coverts) {
   const wings = sides.map(side => wing(body,side,plum))
   const stack = joint(body,'Long coverts',.097,0)
+  const bib = cover.brownShoulder ? 1 : 0
   // The first section of the arm sits just beyond the flank. Let the
   // breast keep some of that section as the scapulars turn edge-on.
   // The blend ends before the wing broadens into the secondaries.
@@ -49,8 +51,10 @@ export function mantle(ctx: Coat, body: Group, spine: Hold, plum: Plumage, cover
         p.x += .022*(1+side*f)
         p.y -= .009*side*f
         const row = Math.cos(62*p.x + .7*Math.cos(91*p.z))
-        return plum.wing(Math.abs(p.z),(.15-p.x)/.31,top).multiplyScalar(.98 + .06*row)
-      },{ rings: [10,5,3][tier], steps: 1, fixedUp: [0,1,0] })
+        // These are the brown scapulars even where the patch curls
+        // under. The pale lining belongs to the wing beneath them.
+        return plum.wing(Math.abs(p.z),(.15-p.x)/.31,bib ? 1 : top).multiplyScalar(.98 + .06*row)
+      },{ rings: (bib ? [10,6,6] : [10,5,3])[tier], steps: 1, fixedUp: [0,1,0] })
     })
   }
   // Four overlapping rows of long coverts slide out of the flanks over
@@ -60,7 +64,6 @@ export function mantle(ctx: Coat, body: Group, spine: Hold, plum: Plumage, cover
       const row = (i-1.5)/1.5
       // On the brown wing bring the roots together in one arc over the
       // leading edge, before the four tips divide above the tail.
-      const bib = 1-cover.extraReach
       const section = (x: number, y: number, z: number, width: number, depth: number) =>
         [x-.097-.022*bib*row*row*smooth(x,-.03,.09),y+row*width,
           side*(z-.42*depth*row*row+.026*bib*smooth(x,-.104,.043)),.46*width,depth]
@@ -71,7 +74,7 @@ export function mantle(ctx: Coat, body: Group, spine: Hold, plum: Plumage, cover
         section(-.229,.002,.094,.042,.021),section(-.143,.008,.104,.05,.022),
         section(-.056,.009,.106,.052,.021),section(.011,.014,.098,.047,.018),
         section(.059,.023,.078,.036,.013),section(.092,.031,.051,.011,.004)],
-        bib ? [2,4,5,6,7] : [2,4,6],bib ? [4,6,7] : [4]),
+        bib ? [2,4,5,6,7] : [2,4,6],bib ? [4,5,6,7] : [4]),
       (v,h,f,t) => cover.feather(h,row,t),
       { rings: [7,4,bib ? 4 : 3][tier], steps: 1, fixedUp: [0,1,0] })
     }
