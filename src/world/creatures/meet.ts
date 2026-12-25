@@ -277,7 +277,7 @@ function showsHull(pose: MeetPose, at: Place, aspect: number, size?: number): bo
  * behind it, 0 neither. By the angle its disc covers, since it is asked of every lens that is tried. `by` is how far the lens has gone
  * with an animal that walks: there it keeps out of the vehicle, and what else it passes on the way counts as 1.
  */
-function bars(pose: MeetPose, car: { x: number; z: number }, aspect: number, back: number, size?: number, by?: { x: number; z: number }): 0 | 1 | 2 {
+function bars(pose: { x: number; z: number; yaw: number }, car: { x: number; z: number }, aspect: number, back: number, size?: number, by?: { x: number; z: number }): 0 | 1 | 2 {
   let dx = car.x - pose.x - (by?.x ?? 0), dz = car.z - pose.z - (by?.z ?? 0)
   if (size) { dx = wrapCoord(dx, size); dz = wrapCoord(dz, size) }
   const off = Math.hypot(dx, dz)
@@ -475,7 +475,7 @@ function watch(ground: MeetGround, spot: Place & { look: number }, animal: Where
         const ox = Math.sin(way) * back, oz = Math.cos(way) * back, x = near(animal.x + ox), z = near(animal.z + oz)
         let price = 0
         if (crowd) {
-          const flat = { x, y: 0, z, yaw: way - turned, pitch: 0 }
+          const flat = { x, z, yaw: way - turned }
           let worst = Math.hypot(ox - cx, oz - cz) < CROWD_LENS ? OWN_NEAR / IN_MINE : 0
           for (const car of crowd.cars) for (const by of worst < 2 ? passes : []) worst = Math.max(worst, bars(flat, car, aspect, back, size, by))
           price = worst > 1 ? Infinity : worst * IN_MINE
