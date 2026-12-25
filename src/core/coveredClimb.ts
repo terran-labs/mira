@@ -31,7 +31,8 @@ export function slicedClimbTo(level: number | null): boolean { return level !== 
  * Whether a covered frame leaves a pending climb pending: Game takes the sliced ones itself, and
  * the single draw for Cinematic or Ultra does not run once the player has left the world. It held
  * the flight out to the lobby for many seconds, and would hold the lobby the same way (#1217). The
- * climb stays due and is taken at the next covered moment of a world the player is in.
+ * climb stays due until the next entry (Game.takeHeldClimb). Nothing else takes it: Pause stops the
+ * loop, and in open play only a level just dropped from is climbed back to (canClimbVisible).
  */
 export function holdsPendingClimb(level: number | null, leftWorld: boolean): boolean { return slicedClimbTo(level) || (level !== null && leftWorld) }
 

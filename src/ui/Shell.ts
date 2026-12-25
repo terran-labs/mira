@@ -2213,6 +2213,7 @@ export class Shell implements System {
       if (ground) ground.staged = true
       entering = changeWorld?.() !== false
       if (!entering) return
+      this.game.takeHeldClimb?.()
       await this.waitForEntryWorld(switchingRoom)
       await this.warmEntryGraphics()
       prepared = true
@@ -2311,6 +2312,8 @@ export class Shell implements System {
       if (ground) ground.staged = true
       entering = underLight?.() !== false
       if (!entering) return
+      // In the same turn: the world asked for above is built after this one.
+      this.game.takeHeldClimb?.()
       lift()
       preconnected = false
       const prepareStart = performance.now()

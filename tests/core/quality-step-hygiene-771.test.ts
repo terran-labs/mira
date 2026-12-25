@@ -118,6 +118,31 @@ describe('quality-step hygiene (#771, #719)', () => {
     }
   })
 
+  // #1217. Bug caught: a rise taken as an entry begins built the old world's water again, just before the new world's.
+  it('makes the water once when new ground is on its way, at the level of that moment', () => {
+    applyPlanet('archipelago')
+    const volcanics = new Volcanics(new THREE.Scene(), new HeightSampler(generateTerrain(42, currentTerrainSettings())))
+    const internals = volcanics as unknown as { bodyLevel: number; clip: object | null }
+    try {
+      const old = internals.clip
+      let pending = true
+      volcanics.groundPending = () => pending
+      params.set(qualityLevel.def.id, 4)
+      volcanics.update()
+      expect(internals.clip).toBe(old)
+      volcanics.rebuild()
+      const made = internals.clip
+      expect(internals.bodyLevel).toBe(4)
+      pending = false
+      volcanics.update()
+      expect(internals.clip).toBe(made)
+      // Without new ground, a change of level alone still makes it.
+      params.set(qualityLevel.def.id, 5)
+      volcanics.update()
+      expect(internals.bodyLevel).toBe(5)
+    } finally { volcanics.dispose() }
+  })
+
   it('routes flatMode GlassPost plain draws through renderPlain instead of cold plain.render()', () => {
     const glass = Object.create(GlassPost.prototype) as GlassPost
     const bounds = new THREE.Vector4(10, 20, 300, 400)

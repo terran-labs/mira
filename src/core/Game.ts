@@ -1432,7 +1432,7 @@ export class Game {
       // by frame() and prepared in one draw just after, as in v26.11.2204 (see SLICED_CLIMB_TOP for
       // why). The climb back in play to a level just dropped from (canClimbVisible) still happens
       // inside frame(): its pipelines are alive. Once the player has left the world, a climb to
-      // Cinematic or Ultra waits (holdsPendingClimb, #1217).
+      // Cinematic or Ultra waits for the next entry (holdsPendingClimb, takeHeldClimb, #1217).
       const sliced = slicedClimbTo(this.quality.governor.pendingLevel)
       const before = this.quality.governor.level
       this.quality.holdPendingClimb = holdsPendingClimb(this.quality.governor.pendingLevel, this.hasLeftWorld?.() ?? false)
@@ -1527,6 +1527,18 @@ export class Game {
       for (const child of unshared) child.visible = true
       longFrames.end('Climbed level preparation', start)
     }
+  }
+
+  /**
+   * An entry begins, its world asked for but not yet built: take a climb to Cinematic or Ultra that
+   * is still due (holdsPendingClimb). The world is then made at that level, and the entry prepares
+   * its shaders behind the cover as for a player who was at that level already (#1217). Heat comes
+   * first: when it has just lowered the level, the climb is no longer due.
+   */
+  takeHeldClimb(): void {
+    const { quality } = this, level = quality?.governor.pendingLevel ?? null
+    if (level === null || slicedClimbTo(level) || quality.prepareForEntry()) return
+    quality.takePendingClimb()
   }
 
   /** The covered climb in progress, if any (takeCoveredClimb). */

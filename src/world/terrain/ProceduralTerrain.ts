@@ -704,6 +704,7 @@ export class ProceduralTerrain implements Terrain {
       true,
       true,
     )
+    this.volcanics.groundPending = () => !this.ready
     yield* this.volcanics.rebuildSteps()
     game.add(this.volcanics, 'Lava and sea')
     if (this.volcanics.banksWanted) { this.look.setLavaBanks(); this.clip?.look.setLavaBanks() }

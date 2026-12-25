@@ -523,6 +523,8 @@ export class Volcanics implements System {
   private builtGravity = worldGravity.value
   /** Quality level the clipmap and the lake, pool and river meshes were built for. */
   private bodyLevel = -1
+  /** True while new ground is on its way: its rebuild makes these surfaces at the level of that moment, so a change of level alone waits for it. */
+  groundPending?: () => boolean
   private builtRiverSpeed = waterRiverMaxSpeed.value
   /** The sea level the bed texture and river mouths were built for. */
   private builtSea = 0
@@ -1569,7 +1571,7 @@ export class Volcanics implements System {
     // clipmap's layout follows the quality level.
     if (worldGravity.value !== this.builtGravity || waterRiverMaxSpeed.value !== this.builtRiverSpeed ||
       (!Object.is(level, this.builtSea) && seaSettled())) this.rebuild()
-    else if (Math.round(qualityLevel.value) !== this.bodyLevel) this.rebuildSurfaces(true)
+    else if (Math.round(qualityLevel.value) !== this.bodyLevel && !this.groundPending?.()) this.rebuildSurfaces(true)
     if (this.pendingInland && !this.skipVisual?.()) this.flushPendingInland()
   }
 
