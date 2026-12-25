@@ -1,8 +1,8 @@
 /** The Chime of Fire (#1095). Metres, +X forward, with soles and hand contacts solved in the same frame. */
 import * as THREE from 'three/webgpu'
-import { solveLimb } from '../rig'
+import { padTurn, solveLimb } from '../rig'
 import { FaunaBatch } from '../worldFauna/batch'
-import { joint, randomStream, sides, smooth } from '../worldFauna/sculpt'
+import { joint, randomStream, sides, smooth, type Ground } from '../worldFauna/sculpt'
 import { restOf } from '../worldFauna/skin'
 import { chimeBody } from './chimeBody'
 import { chimeSurface } from './chimeSurface'
@@ -44,7 +44,8 @@ function skeleton(root: THREE.Group) {
     const lower = joint(upper, 'Knee', 0, -thigh)
     const foot = joint(lower, 'Raised heel', 0, -shin - heel)
     const toes = joint(foot, 'Pads')
-    return { s, upper, lower, foot, toes }
+    const goal = { at:new V(), turn:new THREE.Quaternion(), pole:new V(1,0,.095*s) }
+    return { s, upper, lower, foot, toes, goal, normal:new THREE.Quaternion(), sample:new V() }
   })
   return { root, f, hip, tail, tailTip, ribs, breast, neck, bend, nape, throat, head, jaw, crest, mouth, hands, legs, heel, thigh, shin, sole }
 }
@@ -75,11 +76,61 @@ function gather(mouth: THREE.Group) {
   }
 }
 
-function moveChime(b: ChimeBones, pose: ChimePose, seconds: number) {
-  const { root, hip, tail, tailTip, ribs, neck, bend, nape, head, f, mouth, heel, thigh, shin } = b
+const ahead = new V(1,0,0), across = new V(0,0,1)
+const pads = [[0,0], [-.11,0], [.266,0], [.194,.144], [.194,-.144]]
+const levelGlass: Ground = () => 0
+
+/** Sample an entire footprint. The longest toe and the back toe set the
+ * pitch. Lift the plane just enough for the highest of the five pads. */
+function footprint(x: number, z: number, ground: Ground, turn: THREE.Quaternion, p: THREE.Vector3) {
+  const rise = (ground(x+.266,z) - ground(x-.11,z))/.376
+  const cross = (ground(x+.194,z+.144) - ground(x+.194,z-.144))/.288
+  padTurn(p.set(-rise,1,-cross), ahead, turn)
+  let y = -Infinity
+  for (const [u,v] of pads) {
+    p.set(u,0,v).applyQuaternion(turn)
+    y = Math.max(y, ground(x+p.x,z+p.z) - p.y)
+  }
+  return y
+}
+
+function plant(b: ChimeBones, walking: boolean, cycle: number, ground: Ground) {
+  const { root, hip, heel, thigh, shin } = b
+  const step = .55, travel = walking ? cycle * 2 * step : 0
+  root.position.set(travel,ground(travel,0),0)
+  // Finish both footprints before solving either leg. If one would
+  // straighten completely, lower the pelvis rather than sliding a toe.
+  for (const leg of b.legs) {
+    const { s, goal, normal, sample } = leg
+    const phase = THREE.MathUtils.euclideanModulo(cycle + (s > 0 ? 0 : .5),1)
+    const t = walking ? THREE.MathUtils.clamp((phase-.54)/.46,0,1) : 0
+    const x = walking ? step * (.54 - 2*phase + 2*smooth(t,0,1)) : (.15 + .26*f.span)*s
+    const z = s*f.span*.88
+    const lift = .146*Math.sin(Math.PI*t)**2
+    const y = footprint(travel+x+.078,z,ground,normal,sample) - root.position.y + lift
+    const pitch = .42 + .18*x + lift
+    goal.at.set(x+.078,y,z)
+    goal.turn.setFromAxisAngle(across,pitch)
+    leg.toes.quaternion.copy(goal.turn).invert().multiply(normal)
+    leg.toes.rotateZ(-.125*Math.sin(2*Math.PI*t)*Math.sin(Math.PI*t))
+    const ankle = sample.set(0,heel,0).applyQuaternion(goal.turn).add(goal.at)
+    const joint = leg.upper.position
+    const dx = ankle.x - hip.position.x - joint.x
+    const dz = ankle.z - hip.position.z - joint.z*Math.cos(hip.rotation.x)
+    const reach = Math.sqrt(Math.max(0,(thigh+shin-.014)**2 - dx*dx - dz*dz))
+    hip.position.y = Math.min(hip.position.y, ankle.y + reach + joint.z*Math.sin(hip.rotation.x))
+  }
+  let miss = 0
+  for (const leg of b.legs) {
+    miss = Math.max(miss, solveLimb(leg, root, { upper:thigh, lower:shin, ankle:heel, fore:false }, leg.goal))
+  }
+  return miss
+}
+
+function moveChime(b: ChimeBones, pose: ChimePose, seconds: number, ground: Ground) {
+  const { root, hip, tail, tailTip, ribs, neck, bend, nape, head, f, mouth } = b
   const blow = pose === 'blow', sing = pose === 'sing', walk = pose === 'walk'
   const turn = seconds * Math.PI * 2 / f.beat
-  const stride = .55
   // The neck turns before the skull tips. The counterweight lags the turn.
   const listen = pose === 'listen'
   const attend = (delay: number) => listen
@@ -88,23 +139,10 @@ function moveChime(b: ChimeBones, pose: ChimePose, seconds: number) {
   const breath = .5 + .5*Math.sin(seconds*1.73)
   const held = listen ? smooth(seconds,.12,1.24)*(1-smooth(seconds,2.96,4.18)) : 0
   const pulse = sing ? Math.sin(4 * seconds) : 0
-  hip.position.set(.028*weight, f.hip - .064 + (walk ? .022 * Math.cos(2 * turn) : -.033*weight),
-    walk ? .032 * Math.sin(turn) : .109*weight)
-  hip.rotation.x = -.048*weight
-  root.position.x = walk ? seconds * 2 * stride / f.beat : 0
-  let miss = 0
-  for (const leg of b.legs) {
-    const s = leg.s, phase = ((turn / (2 * Math.PI) + (s > 0 ? 0 : .5)) % 1 + 1) % 1
-    const t = Math.max(0, 2 * phase - 1)
-    const x = walk ? stride * (phase < .5 ? .5 - 2 * phase : t * t * (3 - 2 * t) - .5) : (.15 + .26*f.span) * s
-    const y = walk ? .135 * Math.sin(Math.PI * t) : 0
-    const z = s * f.span * .88
-    const pitch = .42 + .18 * x + y
-    leg.toes.rotation.z = -pitch
-    miss = Math.max(miss, solveLimb(leg, root, { upper: thigh, lower: shin, ankle: heel, fore: false },
-      { at: new V(x + .078, y, z), turn: new THREE.Quaternion().setFromAxisAngle(new V(0,0,1), pitch),
-        pole: new V(1, 0, .095 * s) }))
-  }
+  hip.position.set(.028*weight, f.hip - .064 + (walk ? -.019 * Math.cos(2 * turn) : -.033*weight),
+    walk ? .062 * Math.sin(turn) : .109*weight)
+  hip.rotation.x = walk ? -.036*Math.sin(turn) : -.048*weight
+  let miss = plant(b, walk, seconds / f.beat, ground)
 
   tail.rotation.set(0, walk ? .13*Math.sin(turn) : .04 - .37*attend(.32), blow ? -.09 : .04-.087*weight)
   tailTip.rotation.set(0, walk ? .12*Math.sin(turn-.83) : -.34*attend(.75), .11*(weight-attend(.84)))
@@ -112,7 +150,7 @@ function moveChime(b: ChimeBones, pose: ChimePose, seconds: number) {
     blow ? -.07 : sing ? .09 : .013*breath*(1-held) - .078*weight)
   b.breast.position.x = .31 + .018*breath*(1-held) + .042*held
   b.throat.position.x = .086 + .007*breath*(1-held)
-  const arch = blow ? .12 : sing ? .064 + .052*pulse : walk ? -.05 : -.052
+  const arch = blow ? .12 : sing ? .064 + .052*pulse : walk ? -.064+.036*Math.cos(2*turn-.36) : -.052
   neck.rotation.set(.137*reach, -.066*reach, arch*.31 - .169*reach)
   bend.rotation.set(.087*attend(.15), -.125*attend(.15), arch*.35 - .059*attend(.15))
   nape.rotation.set(.032*pulse, -.093*attend(.37), arch*.34 + .099*weight)
@@ -157,9 +195,9 @@ export function createChime(mobile = false) {
   chimeBody({ palette, batch, mobile, random: randomStream(1095) }, bones)
   const glass = gather(bones.mouth)
   batch.build(object, palette.fur, palette.polished, !mobile)
-  function pose(name: ChimePose, level = 0, seconds = 0) {
+  function pose(name: ChimePose, level = 0, seconds = 0, ground: Ground = levelGlass) {
     root.userData.level = level
-    const miss = moveChime(bones, name, seconds)
+    const miss = moveChime(bones, name, seconds, ground)
     // Let each note fade along the ribs while the muzzle stays shut.
     surface.breath(name === 'sing' ? (.5 + .5 * Math.sin(seconds * 4)) ** 2 : 0)
     object.updateMatrixWorld(true)

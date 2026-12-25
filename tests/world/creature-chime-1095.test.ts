@@ -61,11 +61,27 @@ describe('Chime', () => {
         expect(c.pose('listen', i%3, i/10)).toBeLessThan(.001)
         legs.forEach((l,j) => expect(l.toes.localToWorld(p.set(.21,0,0)).distanceTo(feet[j])).toBeLessThan(.001))
       }
-      c.pose('walk', 0, .05)
-      const planted = legs[1].toes.localToWorld(p.set(.2, 0, 0))
-      for (let i = 1; i <= 7; i++) {
-        expect(c.pose('walk', i % 3, .05 + i * .09)).toBeLessThan(.001)
-        expect(legs[1].toes.localToWorld(new Vector3(.2, 0, 0)).distanceTo(planted)).toBeLessThan(.001)
+      // Both feet cross a ridge and a cross slope. Follow two separated
+      // points on each support foot so a pivot about a planted toe fails too.
+      const glass = (x: number, z: number) => .08*Math.sin(3*x+.4)+.12*x-.21*z
+      const stance = legs.map(() => [new Vector3(), new Vector3()])
+      for (let i = 0; i <= 96; i++) {
+        const cycle = i / 48
+        expect(c.pose('walk', i%3, cycle*c.bones.f.beat, glass)).toBeLessThan(.001)
+        legs.forEach(({ s, toes },j) => {
+          const phase = (i + (s > 0 ? 0 : 24)) % 48
+          if (phase === 37) {
+            toes.getWorldPosition(p)
+            expect(p.y).toBeGreaterThan(glass(p.x,p.z))
+          }
+          if (phase > 24) return
+          for (let k = 0; k < 2; k++) {
+            toes.localToWorld(p.set(k ? .266 : -.11,0,0))
+            expect(p.y).toBeGreaterThanOrEqual(glass(p.x,p.z)-.001)
+            if (!phase || !i) stance[j][k].copy(p)
+            else expect(p.distanceTo(stance[j][k])).toBeLessThan(.001)
+          }
+        })
       }
     } finally { c.dispose() }
   })
