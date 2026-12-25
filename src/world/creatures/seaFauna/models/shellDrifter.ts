@@ -35,11 +35,19 @@ export function shellDrifterSkin(ctx: Coat, j: ShellDrifterJoints) {
     const lip = i===sections ? 1.09 : 1
     coil.push([-.009+r*Math.sin(a),.011-r*Math.cos(a),0,r*thickness*lip,.78*r*lip])
   }
-  coat.loft(coil,(_p,h,side,t) => {
-    // Each rust bar curves over the outside of the chamber and narrows
-    // to a point towards the preceding whorl.
-    const bar = Math.cos(t*sections*2.09 + 1.73*h + .45*Math.sin(t*29))
-    const bands = smooth(bar,-.41,.36)*(1-smooth(h,.12,.91))
+  coat.loft(coil,(p,h,side,t) => {
+    // Bend the rows themselves along the growth lines. On a log spiral
+    // a turn by a also scales all three radii by exp(growth*a). Leave
+    // the first chamber and the flared lip in place.
+    const bend = smooth(t,0,.12)*(1-smooth(t,.84,1))
+    const a = -(.29*h + .075*Math.sin(t*29))*bend
+    const scale = Math.exp(growth*a), c = Math.cos(a)*scale, s = Math.sin(a)*scale
+    const x = p.x+.009, y = p.y-.011
+    p.set(-.009+c*x-s*y,.011+s*x+c*y,scale*p.z)
+    // Three sections per stripe. A half step puts one crest, one trough
+    // and one transition on whole rows even on the coarser shell.
+    const bar = Math.sin((t*sections+.5)*2*Math.PI/3)
+    const bands = smooth(bar,-.5,.5)*(1-smooth(h,.12,.91))
     const nacre = mix(ivory,copper,bands*(1-smooth(t,.973,1)))
     return mix(wine,nacre,(.62+.38*smooth(t,0,.3))*(1-.29*smooth(h,.64,1)) + .05*Math.abs(side))
   },{rings:14,nearRings:18,steps:2,grain:.08})
@@ -52,7 +60,9 @@ export function shellDrifterSkin(ctx: Coat, j: ShellDrifterJoints) {
 
   const cut = (bone: Group, x: number, soft: number) =>
     ({ bone, at:new Vector3(x,0,0), way:new Vector3(1,0,0), soft })
-  coat.over(strand(shell,shell,[cut(hood,-.001,.016)]))
+  // Let the back of the hood fold in too. A fixed patch under the chin
+  // otherwise peeks through the lip when the head draws back.
+  coat.over(strand(shell,shell,[cut(hood,-.008,.025)]))
   coat.loft([[-.025,-.041,0,.009,.022],[-.012,-.045,0,.022,.038],[.002,-.042,0,.029,.041],
     [.017,-.036,0,.03,.043],[.032,-.034,0,.026,.038],[.046,-.033,0,.019,.031],
     [.054,-.035,0,.009,.021],[.056,-.038,0,.003,.009]],
@@ -82,22 +92,7 @@ export function shellDrifterSkin(ctx: Coat, j: ShellDrifterJoints) {
       {rings:6,steps:2,grain:.09,near:k<0 ? 'only' : true})
     }
   }
-  const body = coat.finish(false, geometry => {
-    // The first loft is the spiral. Its bands mirror across z = 0, so
-    // the diagonals between successive rings must mirror there too.
-    // Keep the smooth loft normals and stop at the first end cap.
-    const index = geometry.index!.array, p = geometry.attributes.position
-    for (let i = 0; i + 5 < index.length; i += 6) {
-      const a = index[i], b = index[i+1], c = index[i+2], d = index[i+5]
-      if (b !== a+1 || c !== d+1 || index[i+3] !== a || index[i+4] !== c) break
-      if (p.getZ(a) + p.getZ(b) < 0) {
-        // ABC, ACD become ABD, BCD with the same outward winding.
-        index[i+2] = d
-        index[i+3] = b
-      }
-    }
-  })
-  return { shell:body, eyes:eyes.finish() }
+  return { shell:coat.finish(), eyes:eyes.finish() }
 }
 
 /** Several breaths to look out from the lip, then a long, easy return. */
