@@ -23,9 +23,11 @@ import { creatureStep, heedVehicle, NEAR, type Passing } from '../../src/world/c
 import { creatureHip, creaturePose, creatureStanding, legReach, newCreaturePose, REACH, type CreatureGround, type CreaturePose } from '../../src/world/creatures/pose'
 import type { CreatureGroup, CreatureMember, CreaturePlan } from '../../src/world/creatures/plan'
 import { applyBubbleRide, newBubbleRide, RAISE, stepBubbleRide, turnRate, wayAhead, type Heading } from '../../src/world/creatures/bubbleRide'
+import { applyCreatureLegs, applyCreaturePose, trunkHeight } from '../../src/world/creatures/rig'
 import { visitPose, type CreatureVisit } from '../../src/world/creatures/visit'
 import { setVehicleDeflector, setWorldVehicles, type WorldPerson } from '../../src/world/people'
 import { createWorldFauna } from '../../src/world/creatures/worldFauna'
+import { goatSkeleton, limits } from '../../src/world/creatures/worldFauna/goatSkeleton'
 import { GOAT_LOWEST, GOAT_SPACING, MOUNTAIN_GOAT, planGoats, type GoatLedge } from '../../src/world/creatures/worldFauna/goatHabitat'
 import { applyPlanet } from '../../src/world/planets'
 import { onZorbPulse } from '../../src/vehicles/zorb'
@@ -938,6 +940,53 @@ it('walk round a parked vehicle side by side, not on one spot', () => {
     expect(nearest, `metres from its middle, ${label}`).toBeGreaterThan(hull)
   }
 })
+
+it('swing every leg through, and never snap one, when a step aside meets their own stride', () => {
+  // A hoof can be in the air for its own stride and for a step aside at once, and either can end or change its mind first.
+  // However quick a leg is then, it goes a fraction as far in a sixteenth of the time. A jump is as long in any frame.
+  const { data, sampler, clear } = worlds.get(894493)!, { plan } = planGoats(data, sampler, TUNING, clear)
+  const hill: CreatureGround = x => .15 * x, seat = newCreaturePose(4), epoch = 1_800_000_000
+  let met = 0
+  for (const [m, member] of plan.groups[0].members.entries()) {
+    const { species, scale } = member.spec, root = new THREE.Group()
+    root.scale.setScalar(scale)
+    const bones = goatSkeleton(root, species.legs, trunkHeight(member), { hump: 1, head: 1 })
+    const rig = { root, trunk: bones.trunk, legs: bones.limbs, fold: limits.fold, tread: hill }
+    // The hoof, and the joint above it where the leg folds. The elbow above that is the rig's to find.
+    const joints = bones.limbs.flatMap(limb => [limb.cannon, limb.foot]), at = new THREE.Vector3()
+    const walks = (t: number) => { creaturePose(plan, 0, m, t, hill, seat); return seat.speed > .3 && seat.speed < 2.2 }
+    let began = epoch
+    while (![0, 1, 2, 3, 4].every(s => walks(began + s))) began += .5
+    /** The furthest any of them goes in one frame, with a vehicle that stops beside the goat, or drives on past it. */
+    const furthest = (frame: number, speed: number, stops: boolean, late: number) => {
+      const ride = newBubbleRide(), pose = newCreaturePose(4), were = joints.map(() => new THREE.Vector3())
+      walks(began + 3)
+      const { x: gx, z: gz, hx, hz } = seat, most = { far: 0, says: '' }, stride = seat.feet.map(() => 0)
+      for (let k = 0; k * frame < 6; k++) {
+        const t = k * frame, brakes = stops ? Math.max(0, t - 2 - late) : 0, v = Math.max(0, speed - 4 * brakes)
+        const gone = v > 0 ? speed * t - 2 * brakes ** 2 : speed * (2 + late) + speed ** 2 / 8, along = gone - speed * (3 + late)
+        creaturePose(plan, 0, m, began + t, hill, pose)
+        for (const [i, foot] of pose.feet.entries()) stride[i] = foot.swing
+        const x = gx - hz * along + .4 * hx, z = gz + hx * along + .4 * hz, here = hill(pose.x, pose.z)
+        if (stepBubbleRide(ride, pose, { radius: species.radius * scale, scale, ahead: goatAhead.def.default, pace: goatPace.def.default, least: goatHeed.def.default, field: false },
+          [{ id: 7, x, y: pose.y, z, vx: -hz * v, vz: hx * v, hull: 2 }], k ? frame : 0, (a, b) => b - a, (dx, dz) => hill(pose.x + dx, pose.z + dz) - here)) applyBubbleRide(ride, member, hill, pose)
+        met += Number(ride.hooves.some((hoof, i) => hoof.step < 1 && stride[i] > 0))
+        applyCreaturePose(rig, member, pose); applyCreatureLegs(rig, member, pose); root.updateMatrixWorld(true)
+        for (const [j, joint] of joints.entries()) {
+          const far = were[j].distanceTo(at.setFromMatrixPosition(joint.matrixWorld))
+          if (k && far > most.far) { most.far = far; most.says = `${joint.name}, ${far.toFixed(3)} m at ${t.toFixed(3)} s, step ${ride.hooves.map(hoof => hoof.step.toFixed(2))}, stride ${stride.map(w => w.toFixed(2))}` }
+          were[j].copy(at)
+        }
+      }
+      return most
+    }
+    for (const [speed, stops, late] of [[2, false, 0], [4, true, .29], [6, true, .13]] as const) {
+      const frame = furthest(1 / 60, speed, stops, late), quick = furthest(1 / 960, speed, stops, late)
+      expect.soft(quick.far / frame.far, `goat ${m}, a vehicle at ${speed} m/s that ${stops ? 'stops' : 'drives on'}, ${late} s late: ${quick.says}`).toBeLessThan(.5)
+    }
+  }
+  expect(met, 'frames with a hoof in the air for both').toBeGreaterThan(500)
+}, 60_000)
 
 it('do not crowd together as they step aside', () => {
   // Three abreast, the vehicle's line through the first: all to one side, and still abreast.
