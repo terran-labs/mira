@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu'
 import { color, joint, mix, sides, smooth, type Coat, Sculpt } from '../../worldFauna/sculpt'
 import { mouthToGround, placeOf } from '../../chain'
-import { fixed, strand } from '../../worldFauna/skin'
+import { fixed, strand, type Hold } from '../../worldFauna/skin'
 import { legs } from './shared'
 import { at, V, valleySkeleton, pelt, sockets, lids, tailFur, finishCoat, type ValleyBones } from './pelt'
 
@@ -29,6 +29,7 @@ elkLegs[1].footX -= .058
 
 const cream = color(0xe6d2a7), ivory = color(0xf6e5c3), velvet = color(0x704d37)
 const black = color(0x251b19), chocolate = color(0x4e3224), muzzle = color(0xb69a7d)
+const earFold = color(0x82462f), earLining = color(0xe2b887)
 const { lerp } = THREE.MathUtils
 const flat = () => 0
 
@@ -154,10 +155,10 @@ function robe(ctx: Coat, b: ValleyBones, kind: ElkKind, end: number, fur: THREE.
       return (.036 + (bull ? .105 : .033)*fringe + .019*mane)*(1+.25*wave+.16*(random()-.5))
     },
   })
-  return blink
+  return { blink, skin: hide.back }
 }
 
-function features(ctx: Coat, b: ValleyBones, end: number, fur: THREE.Color) {
+function features(ctx: Coat, b: ValleyBones, end: number, fur: THREE.Color, skin: Hold, bull: boolean) {
   const { rig:{root}, head, jaw, ears } = b
   const nose = joint(head,'Nose tip',end+.029,-.162)
   const nostrils = new Sculpt(ctx,head,'Nostrils',true,fixed(root,head))
@@ -170,19 +171,48 @@ function features(ctx: Coat, b: ValleyBones, end: number, fur: THREE.Color) {
     [end-.06,-.197,0,.034,.063],[end-.008,-.198,0,.024,.047]],
     (p,h,f,t) => mix(mix(muzzle,chocolate,.31*t),black,smooth(h,.15,.69)),{rings:8,nearRings:12,near:true})
   chin.finish()
-  ears.forEach((ear,i) => {
+  const tips = ears.map((ear,i) => {
     const side = sides[i]
-    const blade = new Sculpt(ctx,ear,'Pale ear lining',false,fixed(root,ear))
-    blade.loft([[0,0,0,.018,.025],[-.047,.116,side*.123,.037,.073],[-.077,.19,side*.246,.005,.008]],
+    // The bull's stem passes behind the burr before opening above the eye.
+    if (bull) ear.position.set(-.126,.045,side*.108)
+    const rootRing = bull ? [.046,-.08,-side*.09,.011,.014] : [.013,-.076,-side*.03,.014,.018]
+    const endRing = bull ? [-.1,.133,side*.285,.004,.006] : [-.077,.19,side*.246,.004,.006]
+    // The ear turns the cup. Only its child takes a skin slot, so the outer
+    // half can flex about the widest ring without another shader bone.
+    const tip = bull ? joint(ear,'Ear tip',-.064,.081,side*.18) : joint(ear,'Ear tip',-.047,.116,side*.123)
+    const start = at(ear,root), way = at(tip,root).sub(start)
+    // Hold the bull's stem against the skull until the cup clears the burr.
+    // At a distance the skin runs straight from the root to the widest ring.
+    const blade = new Sculpt(ctx,ear,'Pale ear lining',false,strand(root,bull ? head : skin,[
+      {bone:tip,at:start.addScaledVector(way,bull ? 1.16 : .7),way,soft:(bull ? .55 : .7)*way.length()},
+    ]))
+    blade.loft([rootRing,[...tip.position.toArray(),.034,bull ? .062 : .067],endRing],
       (p,h,f,t) => {
-        const inside = smooth(h,.14,.91) * (1-smooth(t,.56,.93))
-        p.x -= .022*inside
-        return mix(mix(fur,black,smooth(t,.49,.97)),cream,.93*inside)
+        // Roll the base into a short tube before the broad part of the ear.
+        const stem = smooth(t,0,.33)*(1-smooth(t,.22,.49))
+        p.y -= side*f*(bull ? .029 : .021)*stem
+        p.z += f*(bull ? .016 : .024)*stem
+        p.x -= .011*h*stem
+        if (bull) p.x -= .034*smooth(t,0,.15)*(1-smooth(t,.17,.45))
+        // Round the outer third before tapering to the point.
+        const round = smooth(t,.53,.71)*(1-smooth(t,.73,1))
+        p.y += side*f*.008*round
+        p.z -= f*.004*round
+        // Fold the middle in and turn the pale leading edge towards the light.
+        const cup = smooth(t,.25,.5)*(1-smooth(t,.58,.98))
+        const rim = smooth(h,-.14,.43)*(1-smooth(h,.51,.96))
+        p.x += cup*(.008*rim-.044*smooth(h,.45,1))
+        const outside = mix(mix(chocolate,fur,smooth(t,.22,.49)),black,smooth(t,.61,.96))
+        const lining = mix(earFold,earLining,smooth(t,.33,.82))
+        return mix(mix(outside,lining,cup*smooth(h,-.09,.53)),cream,rim*cup)
       },{rings:9,nearRings:12,steps:3,fixedUp:[1,0,0]})
     blade.finish()
+    return tip
   })
-  return nose
+  return { nose, tips }
 }
+
+const flick = (t: number, i: number) => .056*Math.sin(t*2.2+i)
 
 export function elk(ctx: Coat, root: THREE.Group, kind: ElkKind) {
   const bull = kind === 'bull', calf = kind === 'calf', end = calf ? .299 : .354
@@ -190,8 +220,8 @@ export function elk(ctx: Coat, root: THREE.Group, kind: ElkKind) {
   const b = valleySkeleton(root,elkLegs,false,calf ? 1.135 : 1)
   const { rig, pelvis, loin, chest, head, neck, jaw, eyes, ears } = b
   const fur = color(bull ? 0xa47c55 : calf ? 0xb7774b : 0xa27a56)
-  const blink = robe(ctx,b,kind,end,fur)
-  const nose = features(ctx,b,end,fur)
+  const { blink, skin } = robe(ctx,b,kind,end,fur)
+  const { nose, tips } = features(ctx,b,end,fur,skin,bull)
   if (bull) antlers(ctx,b)
   tailFur(ctx,b,cream,ivory)
   const aim = new THREE.Quaternion(), turn = new THREE.Euler(), target = V(), pole = V()
@@ -267,7 +297,11 @@ export function elk(ctx: Coat, root: THREE.Group, kind: ElkKind) {
       blink(Math.max(p.blink,.48*lift),yaw)
       for (let i = 0; i < ears.length; i++) {
         const side = sides[i], lead = smooth(listen,.01,.43)
-        ears[i].rotation.set(side*(-.19*lead+.09*call),side*.51*lead-.38*yaw,.056*Math.sin(time*2.2+i))
+        const roll = flick(time,i)
+        ears[i].rotation.set(side*(-.19*lead+.09*call),side*.51*lead-.38*yaw,roll)
+        // The cup already carries this frame's roll. Sample the same flick
+        // a little earlier so a paused pose and a late join agree.
+        tips[i].rotation.z = flick(time-.12,i)-roll
       }
       b.flag.trail(time,.086,sway)
       for (let i = 0; i < 4; i++) b.step(i,0,target,turn,pole)
