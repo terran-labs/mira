@@ -19,7 +19,7 @@ export const goldenEagle = bird({
   nape: (p, top, side, t) => mix(back(p, top, side, t), hackles(p, top, side, t), smooth(t, .05, .6)),
   face: (p, top, side, t) => mix(hackles(p, top, side, t), umber, smooth(p.x, -.043, .055)),
   tail: (p, top) => mix(shaft, ash, smooth(p.x, -.36, -.28) * (.28 + .2 * Math.cos(57 * p.x)) + .07 * top),
-  fan: .215, wedge: .048, neck: 0,
+  fan: .215, wedge: .048, neck: 0, wristLead: 1.81,
   outline: [[.127, -.152], [.134, -.378], [.237, -.105], [.145, -.166]],
   split: .785,
   tips: [[.174, .913, .089], [.128, .974, .103], [.064, 1, .106],

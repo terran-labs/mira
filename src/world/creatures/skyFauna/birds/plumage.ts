@@ -32,6 +32,8 @@ export interface Plumage {
   /** How much the outer wing sweeps in and trails the stroke. */
   sweep?: number
   wristLag?: number
+  /** Forward reach of the forearm halfway through a fold, in radians. */
+  wristLead: number
   /** Extra reach of the neck beyond the shoulders in flight. */
   neck: number
   breast: Paint
@@ -56,8 +58,9 @@ export function covertFade(z: number) {
 }
 
 export function covertRows(z: number, chord: number) {
-  const bow = .033 * Math.cos(65*z + 7*chord)
-  return -.5 * Math.cos(6*Math.PI*(chord + bow)) * covertFade(z)
+  const row = chord*1.6
+  const bow = .033 * Math.cos(65*z + 7*row)
+  return -.5 * Math.cos(6*Math.PI*(row + bow)) * covertFade(z) * (1 - smooth(chord,.24,.51))
 }
 
 /** A distant flight feather can be thinner than a nearby toe. Choose the
