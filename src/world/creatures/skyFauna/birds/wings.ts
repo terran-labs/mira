@@ -78,7 +78,9 @@ export function wing(body: Group, side: number, plum: Plumage) {
         [-.204,.033,0,.006,.057],[-.17,.035,0,.015,.102],
         [-.107,.044,0,.022,.125],[-.042,.046,0,.024,.117],[.045,.038,0,.016,.087],
       ]
-      s.loft(tier === 2 ? [rows[0],rows[2],rows[4]] : rows, (v,top,f) => {
+      // Two triangular sections span the notch in the far silhouette.
+      const far = [[-.174,.035,0,.012,.159],[.04,.038,0,.015,.131]]
+      s.loft(tier === 2 ? far : rows, (v,top,f) => {
         v.z += side*.135
         v.y += .012*(1-side*f)
         const chord = (.045-v.x)/.249
@@ -118,7 +120,9 @@ export function wing(body: Group, side: number, plum: Plumage) {
       const relief = smooth(rows[row][4],.01,.075)
       v.y += .018 * Math.sin(Math.PI*chord) * (1 - .7*u) * relief
       const scallop = .5 - .5*Math.cos(2*Math.PI*(u*21 - .3*chord))
-      v.x += .009 * relief * scallop * smooth(chord,.77,1)
+      // The secondary tips share the wing's edge and colour. Separate
+      // points caught the light of the underside through the upper wing.
+      v.x += .005 * relief * scallop * smooth(chord,.77,1)
       return plum.wing(u,chord,top).multiplyScalar(.98 - .18*scallop)
     }, { axis, rings: [16,8,4][tier], steps: 1, grain: 1.4 })
 
@@ -140,21 +144,6 @@ export function wing(body: Group, side: number, plum: Plumage) {
         return plum.vane(start+u*(z-start), top, u).multiplyScalar(1 - .29*Math.abs(edge))
       }, { axis, rings: [8,4,3][tier], steps: 1 })
     }
-    if (tier) return
-    // Lay the rounded tips outboard of their roots. As the hand turns,
-    // each slides toward the tail over the vane behind it.
-    // The inner edge is under the long shoulder feathers. Only the
-    // exposed outer vanes need separate rounded ends.
-    for (let i = 0; i < 6; i++) {
-      const t = .36 + .047*i, z = side*shoulder + span*t
-      const a = t < wristAt ? 1 : 2
-      const u = (t - stations[a]) / (stations[a+1] - stations[a])
-      const x = outline[a][1]*(1-u) + outline[a+1][1]*u - (a === 1 ? .042 : .023)*4*u*(1-u)
-      const w = .032*reach
-      s.loft([[x-.003,height+.002,z+side*.019,.002,w*.28], [x+.01,height+.005,z+side*.005,.006,w],
-        [x+.044,height+.006,z,.019,w], [x+.114,height+.008,z-side*.01,.022,w*.72]],
-      (_,top,edge,f) => mix(plum.vane(t,top,1-f), quill, .37*Math.abs(edge)), { rings: 4, steps: 1 })
-    }
   }
   return { hold, socket, draw, move, tertials }
 }
@@ -173,7 +162,11 @@ export function tail(ctx: Coat, body: Group, plum: Plumage) {
       [edge,.005,0,.008,width], [edge*.8,.006,0,.012,width*.91],
       [edge*.43,.006,0,.022,width*.67], [0,0,0,.043,.074], [.066,-.008,0,.028,.045],
     ]
-    s.loft(tier === 2 ? [rows[0],rows[2],rows[5]] : rows, plum.tail, { rings: [12,6,4][tier], steps: 1 })
+    // The far cross section has its sides at 120 and 240 degrees.
+    // Preserve the width of the fan seen from above.
+    const far = [rows[0],rows[2],rows[5]]
+    if (tier === 2) for (const row of far) row[4] *= 2/Math.sqrt(3)
+    s.loft(tier === 2 ? far : rows, plum.tail, { rings: [12,6,3][tier], steps: 1 })
     if (tier) return
     for (let i = -5; i <= 5; i++) {
       const f = i/5, end = -length + plum.wedge*Math.abs(f)

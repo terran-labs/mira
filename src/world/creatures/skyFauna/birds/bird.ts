@@ -28,9 +28,9 @@ function face(ctx: Coat, head: Group, root: Group, plum: Plumage) {
       row[3] *= depth
       row[4] *= Math.min(1,depth)
     }
-    s.loft(tier === 2 ? [rows[0],rows[5]] : tier ? [rows[0],rows[2],rows[4],rows[5]] : rows,
+    s.loft(tier ? [rows[0],rows[2],rows[4],rows[5]] : rows,
       (_,top,_side,t) => mix(color(t < .33 ? plum.cere : 0x23232b),color(0xb2bfca),.15*Math.max(top,0)),
-      { rings: [9,6,3][tier], steps: 1 })
+      { rings: tier ? 6 : 9, steps: 1 })
     if (tier) return
     for (const side of sides) {
       if (plum.beard) {
@@ -51,7 +51,7 @@ function face(ctx: Coat, head: Group, root: Group, plum: Plumage) {
           [base+.014,-.01,side*.026*depth,.0014]],plum.gape,5,1)
       }
     }
-  }, true)
+  }, true, 2)
   part(ctx, jaw, 'Lower bill', fixed(root,jaw), (s,tier) => {
     const scale = Math.min(1,depth)
     s.loft([[0,0,0,.015*scale,.03*scale],[plum.bill*.46,-.005,0,.009*scale,.021*scale],
@@ -115,7 +115,11 @@ function skin(ctx: Coat, body: Group, plum: Plumage, back: Hold,
     ]
     const selected = tier === 2 ? [0,3,5,7,10,13] : tier ? [0,1,2,3,4,5,6,7,8,10,11,12,13] : rows.map((_,i) => i)
     const profile = selected.map(i => rows[i])
-    if (tier < 2) {
+    if (tier === 2) {
+      // Keep the full reach of the bill in the last head section. At
+      // distance a separate bill costs as much as an inner wing feather.
+      profile[profile.length-1] = [x+(plum.tip ?? .158),.031-plum.hook,0,.004,.004]
+    } else {
       // The far mantle has one section from rump to shoulder. Keep its
       // lower taper so the rim still turns outward when the wings close.
       profile[0] = [-.251,.03,0,.013,.025]
@@ -123,6 +127,7 @@ function skin(ctx: Coat, body: Group, plum: Plumage, back: Hold,
       profile.splice(4, 0, [-.164,.003,0,.071,.077])
     }
     s.loft(profile, (v,h,f,t) => {
+      if (tier === 2 && t === 1) return color(0x23232b)
       const throat = smooth(v.x,.105,.181), crown = smooth(v.x,x-.073,x-.016)
       const down = (1-smooth(h,-.87,-.12))*throat*(1-crown)
       v.y -= plum.throat*down

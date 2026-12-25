@@ -43,9 +43,7 @@ export function leg(ctx: Coat, body: Group, side: number, plum: Plumage) {
   }
   part(ctx, foot, 'Toes', fixed(root, foot), (s,tier) => {
     if (tier) {
-      // Keep the middle ring on the ankle even at the far level.
-      s.loft([[-.066,-.019,0,.002],[0,0,0,.012,.029],[.088,-.02,0,.002]],plum.leg,
-        { rings: tier === 2 ? 3 : 5, steps: 1 })
+      s.loft([[-.066,-.019,0,.002],[0,0,0,.012,.029],[.088,-.02,0,.002]],plum.leg,{ rings: 5, steps: 1 })
       return
     }
     for (const i of [-1,0,1,2]) {
