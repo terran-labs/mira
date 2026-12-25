@@ -116,6 +116,8 @@ describe('the link', () => {
     expect(asked.mock.calls.map(call => call[2])).toEqual([heard])
     expect(hours.length).toBe(before)
     expect(readLinkStart(new URLSearchParams('meet=yeti'), () => {}).again(world(() => start))).toBeUndefined()
+    // No room for one more beside it: the start everybody has, and not the first one's place.
+    expect(link.again(world(() => ({ animal: start.animal, home: start.home }) as typeof start, hours))).toBeNull()
     const guest: number[] = []
     expect(readLinkStart(new URLSearchParams('meet=yeti'), () => {}).take(world(() => start, guest, false))).toBe(start)
     expect(guest).toEqual([])
