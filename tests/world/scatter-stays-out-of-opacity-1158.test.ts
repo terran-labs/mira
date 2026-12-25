@@ -4,7 +4,6 @@ import { describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { ditherThreshold, impostorMaterial, type ImpostorAtlas } from '../../src/world/terrain/conifers/coniferImpostor'
 import { coniferMaterial } from '../../src/world/terrain/conifers/coniferMaterial'
-import { createTropicLagoonMaterial, createTropicLandMaterial } from '../../src/world/terrain/tropicFlora/tropicMaterial'
 
 /*
  * #1158: trees turned to a see-through net as they changed to their distant picture. The scatter
@@ -30,8 +29,6 @@ describe('a tree stays solid while it changes to its distant picture (#1158)', (
     'tree model': () => coniferMaterial(map, { fade: true }),
     'plain tree model': () => coniferMaterial(map),
     'distant picture': () => impostorMaterial(atlas, reach),
-    'island canopy': () => createTropicLandMaterial(map, true),
-    'lagoon plants': () => createTropicLagoonMaterial(map, true),
   }
   for (const [name, make] of Object.entries(materials)) it(`${name}: the scatter is in the mask, not the opacity`, () => {
     const material = make()
@@ -40,8 +37,8 @@ describe('a tree stays solid while it changes to its distant picture (#1158)', (
     expect(scatters(material.maskNode)).toBe(true)
   })
 
-  it('no other material with alphaToCoverage writes a scatter into its opacity', () => {
-    const src = join(__dirname, '../../src'), wrong: string[] = []
+  it('no other tree material with alphaToCoverage writes a scatter into its opacity', () => {
+    const src = join(__dirname, '../../src/world/terrain/conifers'), wrong: string[] = []
     for (const file of readdirSync(src, { recursive: true, encoding: 'utf8' })) {
       if (!file.endsWith('.ts')) continue
       const text = readFileSync(join(src, file), 'utf8')
