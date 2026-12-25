@@ -730,14 +730,20 @@ fn waterRoughnessF16(
  * `calmLake` (#762): with `alpineAscentLake`, the full calm-lake look (canopy bed, traced shore,
  * gravel, calm optics) on a surface drawn at its own height ('river'), for a landlocked world's
  * inland lakes; the sea's lake variant draws only at sea level. Off: as before.
+ *
+ * `still` (#892): a surface that never carries swell or surf, such as the water in a lead in the
+ * sea ice. The swell and surf blocks are left out of the graph at build time, not just switched
+ * off by their uniforms, so their five uniform arrays are never bound: a lead's water binds five
+ * fewer uniform buffers per stage than the sea (WebGPU allows 12). Chop, ripples and every optic
+ * stay. Off (every other caller): the graph is exactly as before.
  */
-export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, calmLake = false): WaterSurface {
+export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, calmLake = false, still = false): WaterSurface {
   if (resolvedQualityProfile() === 'mobile') {
     return createMobileSeaSurface(mode, {
       hermite, invHermite, waterPath, sightPath, callWaterOpacity, waterNoise3DFn,
       callChopSlot, swellSlotF16, waterBodyLiftedF16,
       chopLostBase, configureWaterBlending, filteredRoughness,
-    }, alpineAscentLake, calmLake)
+    }, alpineAscentLake, calmLake, still)
   }
   // The level, waves and shoaling are one body's, the same for every mesh and pass that draws
   // it, and update() writes them once a frame. In the shared render group they are uploaded once
@@ -980,7 +986,7 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
         const shoal = shoalNode(waterDepth).toVar()
         If(shoal.greaterThan(0.0001), () => {
           const sum = float(0).toVar()
-          If(anySwell.greaterThan(0.0001), () => {
+          if (!still) If(anySwell.greaterThan(0.0001), () => {
             Loop(WAVE_COUNT, ({ i }) => {
               const u = waveArr.element(i).toVar()
               If(u.w.greaterThan(0.0001), () => {
@@ -995,7 +1001,7 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
           const calmLift = select(vertChurn.lessThan(-0.5), float(0.08), float(1))
           const baseLift = sum.add(detailHeight(w, cellStep, undefined, c3, invCell2).mul(detailScale)).add(rippleField.rippleLift(w).mul(rippleScale)).mul(shoal).mul(calmLift).toVar()
           const surfLift = float(0).toVar()
-          If(uIsSea.and(surfActive.greaterThan(0.5)), () => {
+          if (!still) If(uIsSea.and(surfActive.greaterThan(0.5)), () => {
             const sShoal = smoothstep(0, 1, waterDepth.sub(surfWorld.z).mul(surfWorld.w)).toVar()
             If(sShoal.greaterThan(0.0001), () => {
               const invTile = surfWorld.y, tile = surfWorld.x
@@ -1050,7 +1056,7 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
       const out = float(0).toVar()
       If(shoal.greaterThan(0.0001), () => {
         const sum = float(0).toVar()
-        If(anySwell.greaterThan(0.0001), () => {
+        if (!still) If(anySwell.greaterThan(0.0001), () => {
           Loop(WAVE_COUNT, ({ i }) => {
             const u = waveArr.element(i).toVar()
             If(u.w.greaterThan(0.0001), () => {
@@ -1141,7 +1147,7 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
     const swellWarpArr = array(SWELL_WARP.map(([a, b]) => vec2(a, b))).toConst() as N
     const swellSum = Fn(() => {
       const acc = vec4(0, 0, 0, 0).toVar() as N
-      If(anySwell.greaterThan(0.0001), () => {
+      if (!still) If(anySwell.greaterThan(0.0001), () => {
         const shadeDistFade = invHermite(dist, 150, 1 / 750).toVar()
         const aboveWater = select(faceDirection.greaterThan(0), float(1), float(0)).toVar()
         const warpTbl = swellWarpArr
@@ -1248,7 +1254,7 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
 
   const surfFrag = Fn(() => {
     const out = vec4(0, 0, 0, 0).toVar()
-    If(uIsSea.and(surfActive.greaterThan(0.5)), () => {
+    if (!still) If(uIsSea.and(surfActive.greaterThan(0.5)), () => {
       const sShoal = smoothstep(0, 1, depth.sub(surfWorld.z).mul(surfWorld.w)).toVar()
       const surfVisFade = float(1).sub(smoothstep(SURF_VIS_FADE_MIN, SURF_VIS_FADE_MAX, dist)).toVar()
       If(sShoal.greaterThan(0.0001).and(surfVisFade.greaterThan(0.001)), () => {
@@ -1744,7 +1750,7 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
   // The builder cache retains the mode and wave bindings from the first material it builds.
   // The apron and inland meshes can have identical layouts, so include the surface mode in
   // their builder keys. Otherwise the river can render with the apron’s sea mode and waves.
-  material.customProgramCacheKey = () => `water:${mode}:${cloudsInGraph ? 1 : 0}:${landInGraph ? 1 : 0}:${refractInGraph ? 1 : 0}${clearLook ? ':alpine-lake' : ''}${calmLake ? ':calm' : ''}`
+  material.customProgramCacheKey = () => `water:${mode}:${cloudsInGraph ? 1 : 0}:${landInGraph ? 1 : 0}:${refractInGraph ? 1 : 0}${clearLook ? ':alpine-lake' : ''}${calmLake ? ':calm' : ''}${still ? ':still' : ''}`
   const landLit = Fn((_: unknown[], _builder: unknown) => {
     if (!landInGraph) return float(1)
     const out = float(1).toVar()
@@ -1959,7 +1965,8 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
   // Glowing wake (#958, seaGlow.ts): the sea's own light where it is stirred, on a glow night. Added
   // outside the cave's sky shade because no sky sends it, and from below too, where no foam is drawn
   // (the shore foam is 0 on the underside), so only the ripples light the ceiling. One compare when the gate is 0.
-  const seaGlow = Fn(() => seaGlowLight({ xz: p.xz, energy: ripple.z, foam: shoreFoamState.w, sea: waterModeU.x, dist, depth, up: toEye.y, noise: waterNoise3DFn }))().toVar()
+  // A lead in the sea ice (`still`) carries none of it: a frozen sea never glows.
+  const seaGlow: N = still ? vec3(0) : Fn(() => seaGlowLight({ xz: p.xz, energy: ripple.z, foam: shoreFoamState.w, sea: waterModeU.x, dist, depth, up: toEye.y, noise: waterNoise3DFn }))().toVar()
   material.emissiveNode = select(faceDirection.greaterThan(0), aboveLight.mul(caveSkyAccess(positionWorld)), below).add(seaGlow)
   // The captured hull and sky already took the water column's extinction. Only the
   // interface contributes here; beyond the critical angle none of the captured sky transmits.

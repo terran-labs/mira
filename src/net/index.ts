@@ -12,6 +12,7 @@ import { deviceFacts } from './deviceFacts'
 import { longFrames } from '../core/longFrames'
 import * as THREE from 'three/webgpu'
 import { joinedText } from '../ui/toastText'
+import { pausedNote } from '../ui/pausedNote'
 import { ChatChannel } from './chat'
 import type { VoiceControl, VoiceSwitches } from '../voice/VoiceControl'
 import type { GameAudio } from '../audio'
@@ -241,6 +242,13 @@ export interface NetContext {
   onWelcome?(): void
   /** Restore a valid in-play reload pose before publishing the first position. */
   restoreArrivalPose?(offline?: boolean): boolean
+  /**
+   * A start that takes the pad's place for this arrival, when the visit asked for one (`?meet=`).
+   * The same safe start search runs round it, over the places it names `beside` it where somebody is there already.
+   * Undefined, as it nearly always is, means the pad. `others` are the people already there. `again`: more of them have been heard
+   * from since it was first asked, and nobody has seen the world yet; undefined then keeps the first answer.
+   */
+  arrivalStart?(others: readonly { x: number; y: number; z: number }[], again?: boolean): { position: THREE.Vector3; heading: number; beside?: readonly { x: number; z: number }[] } | undefined
   /** Snap camera and invalidate temporal history after a local Portal Gun transit (#37). */
   onPortalTransit?(exitRotation: THREE.Quaternion, exitPosition: THREE.Vector3): void
   /** Reset transient vehicle modes (Zorb, wings, flight, heat) before a fresh spawn arrival. */
@@ -340,6 +348,8 @@ const SHOVE_REACH = 15
 const RAM_REPEAT = 0.5
 /** Heartbeat interval for a hidden tab, ms. Browsers allow about one timer a second there. */
 const HEARTBEAT_MS = 1000
+/** How long a new arrival waits to hear where the others stand, and the most one frame can count towards it (padWaitOver). */
+const PAD_WAIT_MS = 250, PAD_WAIT_STEP_MS = 50
 /** A gap this long since our last frame means our main thread, not the network, was slow. */
 const LOCAL_STALL_MS = 250
 
@@ -433,6 +443,10 @@ export class NetClient implements System {
   /** Chat lines, mutes and display rules (src/net/chat.ts). */
   readonly chat: ChatChannel
   private voice?: VoiceControl
+  /** Whose microphone is open to the room, true, or off, false, as the room last said (#966). */
+  private readonly mics = new Map<number, boolean>()
+  /** Counts the room's words about microphones, so the player list knows to look again. */
+  micsRevision = 0
   private voiceRoom = 0
   private readonly listenerAbort = new AbortController()
   private readonly offHooks: (() => void)[] = []
@@ -464,6 +478,7 @@ export class NetClient implements System {
         unmountVoice: this.ctx.unmountVoice,
         overlay: this.ctx.voiceOverlay,
         panelsOpen: this.ctx.voicePanelsOpen,
+        paused: () => this.pauseReason === 'user',
         isTyping: () => this.ctx.game.input.typing,
       })
     }
@@ -514,7 +529,9 @@ export class NetClient implements System {
     expected: Set<number>
     seen: Set<number>
     occupants: MaterializationOccupant[]
-    deadline: number
+    /** Milliseconds waited so far, and when that was last counted (padWaitOver). */
+    waited: number
+    counted: number
   } | null = null
   /**
    * World settings changed here while the connection was down, newest value each: the socket
@@ -1038,7 +1055,9 @@ export class NetClient implements System {
         this.arrivalSpawnNeeded = false
         if (!this.ctx.restoreArrivalPose?.(true)) {
           this.ctx.onFreshArrival?.()
-          seatAfterRebuild(this.ctx.player, this.ctx.terrain, true, this.slot)
+          const start = this.askedStart([])
+          if (start) this.placePlayerAtMaterialization(start, [])
+          else seatAfterRebuild(this.ctx.player, this.ctx.terrain, true, this.slot)
         }
       }
     }
@@ -1542,7 +1561,7 @@ export class NetClient implements System {
       this.placeArrivalAfterWelcome()
     }
     if (this.pendingPadStack) {
-      if (performance.now() >= this.pendingPadStack.deadline) {
+      if (this.padWaitOver()) {
         this.finishPadStack()
       } else {
         this.ctx.player.body.setLinvel({ x: 0, y: 0, z: 0 }, true)
@@ -1561,7 +1580,7 @@ export class NetClient implements System {
   }
 
   update(dt: number): void {
-    if (this.pendingPadStack && performance.now() >= this.pendingPadStack.deadline) this.finishPadStack()
+    if (this.pendingPadStack && this.padWaitOver()) this.finishPadStack()
     this.arrivals?.update()
     this.raceBridge.update()
     // Exit world opens the lobby over a still running game: let go of everything on the way out.
@@ -1661,11 +1680,26 @@ export class NetClient implements System {
       if (state) note = note ? `${note} · ${state}` : state
       tag.note = note
     }
-    for (const [id, r] of this.remotes) if (this.shown(id)) add(id, r.vehicle, r.paused ? 'PAUSED' : !r.responding ? 'NOT RESPONDING' : '')
+    for (const [id, r] of this.remotes) if (this.shown(id)) add(id, r.vehicle, r.paused ? pausedNote(this.mics.get(id)) : !r.responding ? 'NOT RESPONDING' : '')
     if (this.bots && !this.bots.remote) for (const [id, vehicle] of liveBots(this.bots.vehicles, this.ctx.game.world)) {
       if (!this.remotes.has(id)) add(id, vehicle)
     }
     list.length = n
+  }
+
+  /** Each bot in the world, for Search (#1155). None while the world's settings keep them off the map. */
+  eachBot(visit: (id: number, name: string, x: number, y: number, z: number) => void): void {
+    const layers = effectiveMapLayers(hasCreatorAccess(), this.mapLayersScratch)
+    if (!layers.show || !layers.players) return
+    const size = this.wrapSize
+    const add = (id: number, vehicle: Vehicle): void => {
+      const p = vehicle.object.position
+      visit(id, this.displayName(id), size > 0 ? wrapCoord(p.x, size) : p.x, p.y, size > 0 ? wrapCoord(p.z, size) : p.z)
+    }
+    for (const [id, r] of this.remotes) if (isBotId(id) && this.shown(id)) add(id, r.vehicle)
+    if (this.bots && !this.bots.remote) {
+      for (const [id, bot] of liveBots(this.bots.vehicles, this.ctx.game.world)) if (!this.remotes.has(id)) add(id, bot)
+    }
   }
 
   private mapMarkers(): MapMarker[] {
@@ -1866,6 +1900,8 @@ export class NetClient implements System {
   private readonly botRams = new BotRamReporter(RAM_REPEAT)
   /** Whether a remote person's game is paused (a hidden tab). */
   pausedOf(id: number): boolean { return this.remotes.get(id)?.paused ?? false }
+  /** Whether that player's microphone is open to the room; undefined when nobody can say (#966). */
+  micOpenOf(id: number): boolean | undefined { return this.mics.get(id) }
   /** Host: player `by` broke free of bot `bot`'s cord themselves. The play director counts these. */
   onBotUnhooked: (by: number, bot: number) => void = () => {}
   /** The last hit (accepted by the room) or Yoink grab or fling on each vehicle id: by whom, when in game seconds. */
@@ -2855,7 +2891,8 @@ export class NetClient implements System {
   private sendHeartbeat(): void {
     if (!this.connected || this.arrivalSpawnNeeded) return
     if (this.pendingPadStack) {
-      if (performance.now() < this.pendingPadStack.deadline) return
+      // A hidden page draws no frames, so nothing blocks it: one heartbeat, a second apart, is the whole wait.
+      if (performance.now() - this.pendingPadStack.counted < PAD_WAIT_MS) return
       this.finishPadStack()
       return
     }
@@ -2880,6 +2917,14 @@ export class NetClient implements System {
     return { surfaceY, baseY: surfaceY + this.ctx.player.restHeight() }
   }
 
+  /** The places round a start the visit asked for: the pad's own are across the world from it. */
+  private besideStart?: readonly { x: number; z: number }[]
+  private askedStart(occupants: readonly MaterializationOccupant[], again = false) {
+    const start = this.ctx.arrivalStart?.(occupants.filter(o => o.human), again)
+    if (start || !again) this.besideStart = start && (start.beside ?? [])
+    return start
+  }
+
   private placePlayerAtMaterialization(
     pad: { position: THREE.Vector3; heading: number },
     occupants: readonly MaterializationOccupant[],
@@ -2892,6 +2937,7 @@ export class NetClient implements System {
       allowStackAboveBots: false,
       wrapSize: wrap,
       slot: this.slot,
+      places: this.besideStart ?? this.ctx.terrain.arrivalPlaces?.(),
     })
     if (resolved) {
       const pos = new THREE.Vector3(resolved.x, resolved.y, resolved.z)
@@ -2916,11 +2962,11 @@ export class NetClient implements System {
     this.arrivalSpawnNeeded = false
     if (this.ctx.restoreArrivalPose?.(false)) return
     this.ctx.onFreshArrival?.()
-    const pad = this.ctx.terrain.materializationPoint?.() ?? this.ctx.terrain.spawnPoint(0)
     const occupants: MaterializationOccupant[] = []
     for (const [id, r] of this.remotes) {
-      if (!this.shown(id)) continue
-      const p = r.vehicle.body.translation()
+      // Someone we do not draw yet stands there all the same. Left out, a newcomer landed on top of them (#1197).
+      const heard = this.shown(id) ? undefined : r.buffer.newest?.p
+      const p = heard ? { x: heard[0], y: heard[1], z: heard[2] } : r.vehicle.body.translation()
       if (!Number.isFinite(p.x) || !Number.isFinite(p.y) || !Number.isFinite(p.z)) continue
       occupants.push({ x: p.x, y: p.y, z: p.z, human: !isBotId(id) })
     }
@@ -2930,6 +2976,7 @@ export class NetClient implements System {
         occupants.push({ x: p.x, y: p.y, z: p.z, human: false })
       }
     }
+    const pad = this.askedStart(occupants) ?? this.ctx.terrain.materializationPoint?.() ?? this.ctx.terrain.spawnPoint(0)
     const expected = new Set<number>()
     for (const p of this.players.values()) {
       if (p.id !== this.id && !this.remotes.has(p.id) && !(this.isHost && isBotId(p.id))) expected.add(p.id)
@@ -2942,16 +2989,31 @@ export class NetClient implements System {
         expected,
         seen: new Set(),
         occupants,
-        deadline: performance.now() + 250,
+        waited: 0,
+        counted: performance.now(),
       }
     } else this.ctx.audio?.play('materialize', placed)
+  }
+
+  /**
+   * Whether an arrival has waited long enough to hear where the others stand. A new page is often blocked for longer than the
+   * whole wait while it makes the world, with their news queued behind it. That time counts for little: by the clock alone the
+   * wait was over before the first of it was read, and the newcomer landed on the player already there (#1197).
+   */
+  private padWaitOver(): boolean {
+    const p = this.pendingPadStack!, now = performance.now()
+    p.waited += Math.min(now - p.counted, PAD_WAIT_STEP_MS)
+    p.counted = now
+    return p.waited >= PAD_WAIT_MS
   }
 
   private finishPadStack(): void {
     const pending = this.pendingPadStack
     if (!pending) return
     this.pendingPadStack = null
-    const placed = this.placePlayerAtMaterialization({ position: pending.pad, heading: pending.heading }, pending.occupants)
+    // Whoever opened the same link before is mostly heard from only now, and a link's start keeps clear of them, its lens too.
+    const again = this.besideStart && pending.occupants.some(o => o.human) ? this.askedStart(pending.occupants, true) : undefined
+    const placed = this.placePlayerAtMaterialization(again ?? { position: pending.pad, heading: pending.heading }, pending.occupants)
     this.ctx.audio?.play('materialize', placed)
     if (!this.connected) return
     if (this.heartbeat.paused || this.pauseReason !== null || (typeof document !== 'undefined' && document.hidden)) {
@@ -2995,7 +3057,7 @@ export class NetClient implements System {
           this.pendingPadStack.occupants.push({ x: s.p[0], y: s.p[1], z: s.p[2], human: !s.bot })
         }
       }
-      if (this.pendingPadStack.seen.size >= this.pendingPadStack.expected.size || performance.now() >= this.pendingPadStack.deadline) {
+      if (this.pendingPadStack.seen.size >= this.pendingPadStack.expected.size || this.padWaitOver()) {
         this.finishPadStack()
       }
     }
@@ -3033,10 +3095,18 @@ export class NetClient implements System {
       case 'voice-channel':
         this.voice?.receive(msg)
         break
+      case 'voice-mics':
+        this.micsRevision++
+        this.mics.clear()
+        if (Array.isArray(msg.off)) for (const id of msg.off) this.mics.set(id, false)
+        if (Array.isArray(msg.open)) for (const id of msg.open) this.mics.set(id, true)
+        break
       case 'race':
         this.raceBridge.receive(msg.race)
         break
       case 'welcome': {
+        this.micsRevision++
+        this.mics.clear() // the room says again, after this, if anyone is in voice
         const sierraWelcome = msg.params['terrain.kind'] === KIND_ALPINE && msg.params['terrain.alpineAscent'] === 1
           && msg.params['terrain.alpineRelief'] === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief']
         if (this.offeredSierra && msg.alpineRelief4 !== true && !sierraWelcome) {
@@ -3589,7 +3659,7 @@ export class NetClient implements System {
 
   private onDisconnect(retrying = true): void {
     this.leaveVoiceRoom()
-    this.chat?.clearPendingEcho()
+    if (retrying) this.chat?.connectionLost(); else this.chat?.clearPendingEcho()
     this.pendingPadStack = null
     if (this.welcomed && retrying) this.sessionDrops++
     this.hostThroughDrop = retrying && this.wasHost
