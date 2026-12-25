@@ -1,5 +1,5 @@
 import type * as THREE from 'three/webgpu'
-import type { Coat } from '../../worldFauna/sculpt'
+import type { Coat, Ground } from '../../worldFauna/sculpt'
 import type { Print } from './limb'
 
 /** Everything the flight code sets each frame. All fields are always finite. */
@@ -68,6 +68,8 @@ export interface HeronModel extends BirdModel {
 
 export interface CapybaraPose {
   prints?: readonly Print[]
+  /** Height of the bank or bed, in the same local frame as the feet. */
+  ground?: Ground
   passenger?: number
   doze?: number
   headYaw: number

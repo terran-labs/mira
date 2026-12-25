@@ -1,15 +1,16 @@
 import { Group, MathUtils, Quaternion } from 'three/webgpu'
-import { Chain } from '../../chain'
+import { Chain, placeOf } from '../../chain'
 import { groom } from '../../worldFauna/groom'
 import { fixed, strand, type Hold } from '../../worldFauna/skin'
 import { Sculpt, color, joint, mix, randomStream, sides, smooth, type Socket } from '../../worldFauna/sculpt'
-import { limb, point, settle, unit } from './limb'
+import { bankNormal, limb, point, settle, unit } from './limb'
 import type { CapybaraModel, MireBuilder } from './types'
 
 const straw = color(0xaa7749), flax = color(0xebc186), umber = color(0x674332)
 const coffee = color(0x422c24), dark = color(0x21181a), black = color(0x100f10)
 const stand = .412
 export const capyPads = [true,false].flatMap(fore => sides.map(s => point(fore ? .263 : -.294,-stand,s*.139)))
+export const loafShift = (fore: boolean, loaf: number) => (fore ? .045 : -.042)*loaf
 
 export const buildCapybara: MireBuilder<CapybaraModel> = (ctx, scale = 1) => {
   // Timing and coat colour must be chosen before the levels diverge.
@@ -192,6 +193,19 @@ export const buildCapybara: MireBuilder<CapybaraModel> = (ctx, scale = 1) => {
       const yaw = MathUtils.clamp(p.headYaw,-.68,.68)
       neck.spread(-.44*yaw,.28*swim-.65*pitch-.044*loaf-.589*doze)
       head.rotation.set(.047*yaw,-.56*yaw,-.065*swim-.35*pitch+.01*breath-.016*sway-.347*doze,'YZX')
+      if (loaf && p.ground) {
+        // Roll the belly about its contact with the bank. Keep looking level
+        // until the chin comes down and shares the slope with the forepaws.
+        placeOf(head,root,sweep,gaze)
+        bankNormal(p.ground,0,0,.3,sweep)
+        turn.setFromUnitVectors(up,sweep).slerp(level,1-loaf)
+        pelvis.position.y += stand
+        pelvis.position.applyQuaternion(turn)
+        pelvis.position.y -= stand
+        pelvis.quaternion.premultiply(turn)
+        placeOf(base,root,sweep,turn)
+        head.quaternion.slerp(turn.invert().multiply(gaze),1-doze)
+      }
       eyes.scale.y = 1-.96*Math.max(unit(p.blink),doze)
       for (const [i,ear] of ears.entries()) {
         const flick = Math.max(0,Math.cos(1.91*t+phase+2.73*i))**34
@@ -203,12 +217,11 @@ export const buildCapybara: MireBuilder<CapybaraModel> = (ctx, scale = 1) => {
         const stroke = p.stride+(s<0 ? Math.PI : 0)+(fore ? 1.64 : 0)+.6*Math.sin(2.2*t+phase)*swim
         goal.at.copy(print?.at??pad)
         goal.turn.identity()
-        if (print) goal.turn.copy(print.turn)
+        if (print) goal.turn.copy(print.turn).slerp(level,swim)
         else {
-          goal.at.x += .092*walk*Math.cos(stroke)
+          goal.at.x += .092*walk*Math.cos(stroke)+loafShift(fore,loaf)
           goal.at.y += .063*walk*Math.max(0,Math.sin(stroke))
         }
-        goal.at.x += (fore ? .045 : -.042)*loaf
         goal.at.lerp(sweep.set(pad.x-.148+.104*Math.cos(stroke),-.229+.056*Math.sin(stroke),s*.164),swim)
         goal.turn.multiply(turn.setFromAxisAngle(across,-.58*swim-.25*(print?.lift??0)))
         if (resting) {
@@ -222,4 +235,5 @@ export const buildCapybara: MireBuilder<CapybaraModel> = (ctx, scale = 1) => {
   }}
 }
 
-const sweep = point(), across = point(0,0,1)
+const sweep = point(), across = point(0,0,1), up = point(0,1)
+const level = new Quaternion(), gaze = new Quaternion()

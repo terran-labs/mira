@@ -177,7 +177,7 @@ export function greatBlueHeron(ctx: Coat,root: Group): HeronModel {
         const arc = Math.max(0,s*Math.cos(p.stride))*watch
         goal.at.copy(print?.at??pad)
         goal.turn.identity()
-        if (print) goal.turn.copy(print.turn)
+        if (print) goal.turn.slerp(print.turn,extend*(1-lift))
         else {
           goal.at.x += .094*s*Math.sin(p.stride)*watch
           goal.at.y += .087*arc

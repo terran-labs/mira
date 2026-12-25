@@ -5,7 +5,7 @@ import { materials, randomStream } from '../../src/world/creatures/worldFauna/sc
 import {
   greatBlueHeron, buildCapybara, buildTreeFrog, type HeronPose,
 } from '../../src/world/creatures/mireFauna/models'
-import { frog, type Moment } from '../../src/world/creatures/mireFauna/motion'
+import { capybara, frog, heron, type Moment } from '../../src/world/creatures/mireFauna/motion'
 import { grow } from '../../src/world/terrain/mireFlora/flora'
 import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 import { slotsOf } from './skinSlots'
@@ -92,6 +92,59 @@ function rig(ctx: ReturnType<typeof sample>, root: THREE.Group, budget: number[]
 
 const still: HeronPose = { spread:0,flex:0,tuck:0,flap:0,dihedral:0,tail:0,tailTwist:0,tailPitch:0,
   headYaw:0,headPitch:0,legs:1,grip:0,level:0,stride:0,beak:0 }
+
+function bankPair(water: number) {
+  const ctx = sample(false), top = new THREE.Group()
+  const bank = {x:0,z:0,dx:1,dz:0,pools:[-2,-2,-2],wades:[-1,-1]}
+  const plan = {bank,water,offset:0,frogs:[]}
+  const host = capybara(ctx,plan,1), bird = heron(ctx,plan,0,host)
+  top.add(host.root,bird.root)
+  ctx.batch.build(top,ctx.palette.fur,ctx.palette.polished,false)
+  function pose(t: number, ground: Moment['ground']) {
+    const frame = {t,now:t,ground,visitors:[],size:2048,night:0}
+    host.pose(frame)
+    bird.pose(frame)
+    top.updateMatrixWorld(true)
+  }
+  return {host,bird,pose,dispose() { ctx.batch.dispose(); ctx.palette.dispose() }}
+}
+
+it('lays the long toes on the bank and keeps the awake gaze level as the belly settles', () => {
+  const {host,bird,pose,dispose} = bankPair(-5)
+  try {
+    for (const t of [0,58.72,63]) {
+      const roots = t===63 ? [host.root] : [host.root,bird.root]
+      pose(t,()=>0)
+      const heads = roots.map(root=>root.getObjectByName('head')!)
+      const level = heads.map(head=>head.getWorldQuaternion(new THREE.Quaternion()))
+      const muzzle = host.model.nose.getWorldPosition(new THREE.Vector3())
+      const height = muzzle.y
+      for (const [sx,sz] of [[.17,0],[-.17,0],[0,.17],[0,-.17]]) {
+        const ground = (x: number,z: number) => sx*x+sz*z
+        pose(t,ground)
+        if (host.stance.doze===1) {
+          host.model.nose.getWorldPosition(muzzle)
+          expect((muzzle.y-ground(muzzle.x,muzzle.z))/Math.hypot(1,sx,sz)).toBeCloseTo(height,2)
+        }
+        for (const [k,root] of roots.entries()) {
+          if (!host.stance.doze)
+            expect(heads[k].getWorldQuaternion(new THREE.Quaternion()).angleTo(level[k])).toBeLessThan(Math.PI/180)
+          // The heel alone used to pass while the tip cut 2 cm into the bank.
+          const toes = new Map<THREE.Object3D,number>()
+          const local = new THREE.Vector3()
+          nearSkin(root,(p,mesh,i)=>{
+            const bone = mesh.skeleton.bones[mesh.geometry.attributes.skinIndex.getX(i)]
+            if (!bone.name.endsWith(' foot') || bone.worldToLocal(local.copy(p)).x<.09) return
+            const gap = (p.y-ground(p.x,p.z))/Math.hypot(1,sx,sz)
+            toes.set(bone,Math.min(toes.get(bone)??Infinity,gap))
+          })
+          expect(toes.size).toBe(root===host.root ? 4 : 2)
+          for (const [bone,gap] of toes) expect(Math.abs(gap),bone.name).toBeLessThan(.006)
+        }
+      }
+    }
+  } finally { dispose() }
+})
 
 it.each([false,true])('folds the heron neck and trails its legs in flight (mobile %s)',mobile => {
   const ctx = sample(mobile), root = new THREE.Group()

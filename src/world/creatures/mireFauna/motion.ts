@@ -12,9 +12,10 @@ import {
   type CapybaraPose, type HeronPose, type TreeFrogPose,
 } from './models'
 import type { Coat, Ground } from '../worldFauna/sculpt'
-import { capyPads } from './models/capybara'
+import { padTurn } from '../rig'
+import { capyPads, loafShift } from './models/capybara'
 import { heronPads } from './models/heron'
-import { print, step } from './models/limb'
+import { bankNormal, print, step } from './models/limb'
 import { wetCoat } from './skin'
 
 const interest = defineParam({
@@ -72,25 +73,35 @@ function glance(root: Group, frame: Moment, phase: number) {
 type Crossing = [start:number,end:number,du:number,dv:number,turn:number]
 function footing(root: Group, pads: Vector3[], scale: number, length: number) {
   const prints = pads.map(print)
+  const normal = new Vector3(), ahead = new Vector3(), flat = new Quaternion()
+  let cos = 1, sin = 0, terrain: Ground
+  function ground(x: number, z: number) {
+    const y = terrain(root.position.x+scale*(cos*x+sin*z),root.position.z+scale*(cos*z-sin*x))
+    return (y-root.position.y)/scale
+  }
   function plant(frame: Moment, angle: number, progress: number, cycles: number,
-    du: number, dv: number, turn: number) {
+    du: number, dv: number, turn: number, loaf = 0) {
     const c = Math.cos(angle), s = Math.sin(angle)
     const x = (c*du+s*dv)/scale, z = (c*dv-s*du)/scale
-    const cos = Math.cos(root.rotation.y), sin = Math.sin(root.rotation.y)
+    terrain = frame.ground
+    cos = Math.cos(root.rotation.y)
+    sin = Math.sin(root.rotation.y)
     for (let j=0;j<pads.length;j++) {
-      const pad = pads[j]
-      step(progress,cycles,[0,.5,.75,.25][j],prints[j],(u,at)=>{
+      const pad = pads[j], foot = prints[j]
+      step(progress,cycles,[0,.5,.75,.25][j],foot,(u,at)=>{
         const a = (progress-u)*turn
-        at.x = x*(u-progress) + pad.x*Math.cos(a) + pad.z*Math.sin(a)
+        at.x = x*(u-progress) + pad.x*Math.cos(a) + pad.z*Math.sin(a) + loafShift(j<2,loaf)
         at.z = z*(u-progress) + pad.z*Math.cos(a) - pad.x*Math.sin(a)
-        const ground = frame.ground(root.position.x+scale*(cos*at.x+sin*at.z),
-          root.position.z+scale*(cos*at.z-sin*at.x))
-        at.y = (ground-root.position.y)/scale
+        at.y = ground(at.x,at.z)
         return a
       },length)
+      // Keep the heading of the planted print. Release the toes in mid stride.
+      bankNormal(ground,foot.at.x,foot.at.z,.08,normal)
+      ahead.set(1,0,0).applyQuaternion(flat.copy(foot.turn))
+      padTurn(normal,ahead,foot.turn).slerp(flat,foot.lift)
     }
   }
-  return {prints,plant}
+  return {prints,plant,ground}
 }
 
 export function capybara(ctx: Coat, plan: MirePlan, i: number) {
@@ -98,10 +109,11 @@ export function capybara(ctx: Coat, plan: MirePlan, i: number) {
   const {root,model} = buildCapybara(ctx,scale)
   const {bank,water} = plan
   if (!i) wetCoat(ctx,water)
-  const {prints,plant} = footing(root,capyPads,scale,.059)
+  const {prints,plant,ground:bed} = footing(root,capyPads,scale,.059)
   const base = Math.atan2(bank.dz,bank.dx)
   const p: CapybaraPose = { stride:0,gait:0,loaf:0,float:0,side:0,blink:0,headYaw:0,headPitch:0 }
   p.prints = prints
+  p.ground = bed
   const distance = 3.42+(i===0 ? .32 : i===2 ? -.23 : 0)-bank.pools[i]
   const quarter = tau/4
   const route: Crossing[] = [
@@ -137,7 +149,7 @@ export function capybara(ctx: Coat, plan: MirePlan, i: number) {
     const onFoot = ground + model.stand*scale
     const afloat = Math.max(ground+.26*scale,water-model.waterline*scale)
     root.position.y = onFoot+(afloat-onFoot)*p.float
-    plant(frame,angle,progress,cycles,du,dv,turn)
+    plant(frame,angle,progress,cycles,du,dv,turn,p.loaf*(1-p.float))
     p.headPitch = (.27+.105*Math.sin(1.7*t))*graze-.06*p.loaf
     p.headYaw = .11*Math.sin(frame.now*.46+2*i)+.065*graze*Math.sin(t*5)+glance(root,frame,1.7*i)
     p.headYaw *= 1-.86*p.doze
