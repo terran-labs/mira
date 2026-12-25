@@ -1,6 +1,7 @@
 import * as T from 'three/webgpu'
 import { rng } from '../noise'
 import { tile } from './biomeFloraAtlas'
+import { sunvaultFan, sunvaultWood } from './sunvaultShapes'
 
 export const species = ['Sunvault', 'Ember Harp', 'Dawnwheel', 'Windbells'] as const
 export type Species = typeof species[number]
@@ -26,14 +27,19 @@ export function grow(name: Species, lod: Tier, seed: number) {
   const detail = (hero: number, mid: number, far: number) => [hero, mid, far][lod]
   const pos: number[] = [], rgb: number[] = [], sap: number[] = [], uv: number[] = [], faces: number[] = []
   const root = new V(0, -.17, 0)
+  function vertex(region: number, u: number, t: number, [p, color, glow, part = 0]: ReturnType<Sample>) {
+    const i = pos.length / 3
+    pos.push(p.x, p.y, p.z)
+    rgb.push(color.r, color.g, color.b)
+    sap.push(glow.r, glow.g, glow.b, part)
+    uv.push(((region & 1) + .012 + .976 * u) / 2, ((region >> 1) + .012 + .976 * t) / 2)
+    return i
+  }
   function patch(w: number, h: number, region: number, sample: Sample) {
+    if (region === tile.fan && lod !== 0) return sunvaultFan(lod, sample, vertex, faces)
     for (let y = 0; y <= h; y++) for (let x = 0; x <= w; x++) {
-      const i = pos.length / 3, u = x / w, t = y / h
-      const [p, color, glow, part = 0] = sample(u, t)
-      pos.push(p.x, p.y, p.z)
-      rgb.push(color.r, color.g, color.b)
-      sap.push(glow.r, glow.g, glow.b, part)
-      uv.push(((region & 1) + .012 + .976 * u) / 2, ((region >> 1) + .012 + .976 * t) / 2)
+      const u = x / w, t = y / h
+      const i = vertex(region, u, t, sample(u, t))
       if (x && y) faces.push(i - w - 2, i - w - 1, i, i - w - 2, i, i - 1)
     }
   }
@@ -114,6 +120,7 @@ export function grow(name: Species, lod: Tier, seed: number) {
   }
 
   if (name === 'Sunvault') {
+    const wood = sunvaultWood(lod, limb, ease, vertex, faces, BARK)
     // The foot dives, and the roots with it: on a slope their ends stay under the sand downhill.
     const trunk = (t: number) => radial(root, .2, .76 * sin(t * 4), 6.55 * t - 1.3 * (1 - t) ** 14, .57 * t)
     // Three broken lengths of a seam, clear of the roots and the boughs. Each is one line of the mesh,
@@ -125,32 +132,28 @@ export function grow(name: Species, lod: Tier, seed: number) {
     // What grows out of a limb starts inside it, in its colour there. As thick as the limb and darker, the
     // open end of a bough showed round the trunk as a sawtooth line.
     const bark = (t: number) => C(0x552637).lerp(C(0xffb766), t)
-    limb(trunk, girth, detail(24, 12, 6), detail(14, 8, 4),
+    limb(trunk, girth, detail(24, 12, 6), detail(14, 9, 3),
       bark(0), bark(1), 8, 0x582006, (u, t) => BARK - seam(u, t))
-    if (lod !== 2) for (let i = 0; i < 7; i++) {
+    for (let i = 0; i < 7; i++) {
       const a = i * golden
-      limb(t => radial(trunk(.47 * (1 - t)), a + .41 * t, .16 + 2.16 * t ** 2, -.11 * t),
-        t => .32 + .15 * sin(t * PI), detail(7, 4, 0), detail(7, 3, 0), bark(.47), bark(0), 3, 0, BARK)
-      ease(trunk, detail(7, 4, 0), detail(7, 3, 0))
+      wood.branch(trunk, t => radial(trunk(.47 * (1 - t)), a + .41 * t, .16 + 2.16 * t ** 2, -.11 * t),
+        t => .32 + .15 * sin(t * PI), bark(.47), bark(0), 'root')
     }
     for (let i = 0; i < 6; i++) {
       const a = i * golden, length = 3.6 + random() * 1.6, joint = .54 + .077 * i, branch = trunk(joint)
       const bough = (t: number) => radial(branch, a + .27 * t, length * t ** 1.36,
         (7.1 - branch.y + .32 * i) * t + .42 * sin(t * tau), .47 * sin(t * PI))
-      limb(bough, t => Math.min(.61 - .44 * t, .7 * girth(joint) + .8 * t), detail(10, 6, 3), detail(10, 6, 3), bark(joint), 0xffc984, 4, 0, BARK)
-      ease(trunk, detail(10, 6, 3), detail(10, 6, 3))
+      wood.branch(trunk, bough, t => Math.min(.61 - .44 * t, .7 * girth(joint) + .8 * t), bark(joint), 0xffc984, 'bough')
       for (let j = 0; j < 3; j++) {
         const b = a + .3 + (j - 1) * 1.45
         const fork = (t: number) => radial(bough(.78), b, 1.42 * t, (1.04 + .34 * cos(b)) * t ** 1.6)
-        limb(fork, t => Math.min(.24 - .15 * t, .17 + .3 * t), detail(6, 3, 2), detail(4, 3, 1), bark(joint).lerp(C(0xffc984), .78), 0xf0a149, 0, 0, BARK)
-        ease(bough, detail(6, 3, 2), detail(4, 3, 1))
+        wood.branch(bough, fork, t => Math.min(.24 - .15 * t, .17 + .3 * t), bark(joint).lerp(C(0xffc984), .78), 0xf0a149, 'fork')
         const head = fork(1)
-        const count = detail(11, 7, 3)
-        for (let k = 0; k < count; k++) {
+        for (let k = 0; k < 11; k++) {
           const angle = k * golden + b
-          leaf(head, angle, 1.65 + .53 * cos(k * 4), detail(.75, .99, 1.52),
+          leaf(head, angle, 1.65 + .53 * cos(k * 4), .75,
             .48 * sin(3 * angle) - .32, .68, .18,
-            0x073f47, k % 3 ? 0x48c8ac : 0xcede64, 0x1eac8c, tile.fan, detail(4, 2, 1), detail(5, 3, 2))
+            0x073f47, k % 3 ? 0x48c8ac : 0xcede64, 0x1eac8c, tile.fan, 4, 5)
         }
         if (j !== 1) {
           const cord = (t: number) => radial(head, b, .35 * sin(2 * t), -t * (2.17 + .86 * cos(b * 2)))
@@ -158,6 +161,7 @@ export function grow(name: Species, lod: Tier, seed: number) {
             limb(cord, () => .028, 3, detail(6, 2, 0), 0x993222, 0xe78229)
             drop(cord(1), .19, .74, 0xffae20, 0xff8514)
           } else {
+            wood.cord(cord)
             // A few pixels of light on the skyline: the crown is dark at night, and its fruit is what is
             // seen of it. A fruit's own size and light, in two triangles.
             patch(1, 1, tile.silk, (u, t) => [radial(cord(1), b, 0, .68 * (t - .5), .32 * (u - .5)),
