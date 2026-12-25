@@ -309,7 +309,8 @@ describe('a link to an animal', () => {
           // Nor with so many there that no place in its hearing is free.
           const ring = Array.from({ length: 12 }, (_, k) => ({ x: by.x + 12 * Math.cos(k * Math.PI / 6), y: by.y, z: by.z + 12 * Math.sin(k * Math.PI / 6) }))
           expect(meetReply('chime', ask, now + 60, ground, shape, ring)?.position, `${who}: sent where it keeps silent`).toBeUndefined()
-          expect(wrapDistance(x, z, by.x, by.z, size), `${who}: out of its hearing`).toBeLessThan(VISIT_FAR)
+          expect(by.within, 'it answers only near').toBeLessThan(VISIT_FAR)
+          expect(wrapDistance(x, z, by.x, by.z, size), `${who}: out of its hearing`).toBeLessThanOrEqual(by.within!)
           expect(wrapDistance(x, z, car.x, car.z, size), `${who}: on the first one's place`).toBeGreaterThan(6.5)
         }
       }
@@ -335,6 +336,110 @@ describe('a link to an animal', () => {
         for (const one of theirs) expect(shows(one.pose, { x, y, z }, one.aspect) && Math.hypot(one.pose.x - x, one.pose.z - z) < Math.hypot(one.pose.x - start!.animal.x, one.pose.z - start!.animal.z), `${say}: put before another's animal`).toBe(false)
         cars.push({ x, y, z }); theirs.push({ pose: pose!, aspect })
       }
+    }
+  })
+
+  // The lens beside one goat of four had the others out of a phone's picture (#820, 25 December 2026).
+  it('steps back for the company of one that is met as a family, and never so far that it is a speck', () => {
+    const places = [[0, 0], [2.4, .6], [-1.8, 2.6], [3.4, -2.4]]
+    for (const aspect of [1.6, 390 / 844]) for (const pace of [0, .8]) for (let k = 0; k < 8; k++) {
+      const hx = Math.sin(k * Math.PI / 4), hz = Math.cos(k * Math.PI / 4), say = `${aspect.toFixed(1)}, ${k * 45} degrees, ${pace} m/s`
+      const at = (i: number, t: number) => ({ x: places[i][0] + hx * pace * (t - T), y: 0, z: places[i][1] + hz * pace * (t - T), hx, hz, tall: 1.1 })
+      const start = meetReply('goat', t => ({ ...at(0, t), company: 1, herd: [1, 2, 3].map(i => at(i, t)) }), T, FLAT, aspect), pose = start?.position && start.pose
+      expect(pose, `${say}: no lens`).toBeDefined()
+      for (let later = 0; later <= MEET_LATER + MEET_STAY; later += 3) {
+        const by = pace * (later - MEET_LATER), lens = { ...pose!, x: pose!.x + hx * by, z: pose!.z + hz * by }
+        const whole = places.filter((_, i) => [-.7, .7].every(end => {
+          const one = at(i, T + later), { at: across, up, ahead } = meetThrough(lens, one.x + hx * end, 0, one.z + hz * end, aspect)
+          return ahead > .1 && across > 0 && across < 1 && up > 0
+        }))
+        expect(whole.length, `${say}, ${later} s: alone in the picture`).toBeGreaterThan(1)
+        const one = at(0, T + later), feet = meetThrough(lens, one.x, 0, one.z, aspect)
+        expect(1.1 / (2 * MEET_LENS * feet.ahead), `${say}: a speck`).toBeGreaterThan(MEET_LEAST * .9)
+      }
+    }
+  })
+
+  // One nanny on a narrow shelf had no room for a vehicle beside her, and her visitors saw a speck past their own (#820).
+  it('meets another in place of one that has no room beside it, and the same one as a friend who is there already', () => {
+    const x = [0, 300, 600], ground: MeetGround = { ...FLAT, upAt: (at, z) => Math.hypot(at, z) < 70 ? .5 : 1 }
+    const ask = (instead?: string[]) => (_t: number, name = 'goat') => { const i = ['goat', 'goat:4', 'goat:8'].indexOf(name); return i < 0 ? undefined : { ...hare, tall: 1.1, x: x[i], instead, about: () => ({ home: x[i], way: [] }) } }
+    for (const aspect of [1.6, 390 / 844]) {
+      const met = (others: { x: number; y: number; z: number }[], instead?: string[]) => { const start = meetReply('goat', ask(instead), T, ground, aspect, others); return start?.position ? { follow: start.follow, home: start.home, x: start.animal.x } : undefined }
+      expect(met([], ['goat:4', 'goat:8'])).toEqual({ follow: 'goat:4', home: 300, x: 300 })
+      expect(met([{ x: 612, y: 0, z: 8 }], ['goat:4', 'goat:8']), 'apart from the friend').toEqual({ follow: 'goat:8', home: 600, x: 600 })
+      expect(met([]), 'one that names nobody is met where it is').toEqual({ follow: undefined, home: 0, x: 0 })
+    }
+  })
+
+  // The rules for a friend and for a family met as one were made apart, and change the same search (#820, #1065).
+  it('gives a friend at a family link the family whole, with no car in the picture', () => {
+    const places = [[0, 0], [.5, 2.2], [2.6, .8], [-2.4, -1.2]], names = ['goat', 'goat:1', 'goat:2', 'goat:3'], tall = [1.1, .7, 1.1, 1.05]
+    let whole = 0, friends = 0
+    for (const aspect of [1.6, 390 / 844]) for (const shape of [1.6, 390 / 844]) for (const pace of [0, .5]) for (let k = 0; k < 8; k++) {
+      const hx = Math.sin(k * Math.PI / 4), hz = Math.cos(k * Math.PI / 4), say = `${aspect.toFixed(1)} after ${shape.toFixed(1)}, ${k * 45} degrees, ${pace} m/s`
+      const at = (i: number, t: number) => ({ x: places[i][0] * hz + places[i][1] * hx + hx * pace * (t - T), y: 0, z: places[i][1] * hz - places[i][0] * hx + hz * pace * (t - T), hx, hz, tall: tall[i] })
+      // The kid, `goat:1`, stands before the nanny's face, which is where a neighbour is met in her stead.
+      const ask = (t: number, name = 'goat') => { const i = names.indexOf(name); return i < 0 ? undefined : { ...at(i, t), keep: 8, company: 1, instead: ['goat:2', 'goat:3'], herd: [0, 1, 2, 3].filter(j => j !== i).map(j => at(j, t)) } }
+      const first = meetReply('goat', ask, T, FLAT, shape), car = first!.position!, start = meetReply('goat', ask, T, FLAT, aspect, [car]), pose = start?.position && start.pose
+      expect(pose, `${say}: no picture`).toBeDefined()
+      for (const one of [first, start]) expect(['goat', 'goat:2', 'goat:3'], `${say}: the kid alone`).toContain(one?.position && one.follow)
+      expect(Math.hypot(start!.position!.x - car.x, start!.position!.z - car.z), `${say}: at the first one's vehicle`).toBeGreaterThan(6.5)
+      const met = names.indexOf((start as { follow: string }).follow)
+      for (let later = 0; later <= MEET_LATER + MEET_STAY; later += 2) {
+        const by = pace * (later - MEET_LATER), lens = { ...pose!, x: pose!.x + hx * by, z: pose!.z + hz * by }
+        for (const [hull, whose] of [[car, "the friend's"], [start!.position!, 'their own']] as const) {
+          // None as the visit opens. A family that walks on may pass one behind it later, and never one before it.
+          const shows = meetThrough(lens, hull.x, hull.y + 1, hull.z, aspect), of = at(met, T + later), nearer = Math.hypot(hull.x - lens.x, hull.z - lens.z) < Math.hypot(of.x - lens.x, of.z - lens.z)
+          expect(shows.ahead > .1 && shows.at > 0 && shows.at < 1 && (nearer || later <= MEET_LATER), `${say}, ${later} s: ${whose} vehicle in the picture`).toBe(false)
+        }
+      }
+      friends++
+      const seen = names.filter((_, i) => { const one = at(i, T + MEET_LATER), feet = meetThrough(pose!, one.x, 0, one.z, aspect); return feet.ahead > .1 && feet.at > 0 && feet.at < 1 })
+      if (seen.length > 1) whole++
+    }
+    expect(whole, 'friends with one goat by itself in the picture').toBe(friends)
+  })
+
+  // Joined with the rule for a neighbour before the face, a goat link could have opened on the kid (25 December 2026).
+  it('leaves a kid that stands before the face of its nanny out of the choice, for the first visitor and for a friend', () => {
+    // As close round her as the capybaras whose neighbour is met instead: the first of the three is the kid.
+    const round = [-60, 0, 60].map(degrees => ({ x: 1.6 * Math.sin(degrees * Math.PI / 180), z: 1.6 * Math.cos(degrees * Math.PI / 180) }))
+    const herd = [{ x: 0, z: 0 }, ...round], names = ['goat', 'goat:1', 'goat:2', 'goat:3']
+    const ask = (instead?: string[]) => (_t: number, name = 'goat') => { const i = names.indexOf(name); return i < 0 ? undefined : { ...hare, tall: .76, ...herd[i], instead, herd: herd.filter((_, k) => k !== i) } }
+    for (const aspect of [1.6, 390 / 844]) {
+      const met = (instead: string[] | undefined, others: { x: number; y: number; z: number }[]) => { const start = meetReply('goat', ask(instead), T, FLAT, aspect, others); return start?.position && start.follow }
+      expect(met(undefined, []), 'the rule for a herd that names nobody takes it: else this test asks nothing').toBe('goat:1')
+      const car = meetReply('goat', ask(['goat:2', 'goat:3']), T, FLAT, aspect)!.position!
+      for (const others of [[], [car], [car, { x: 0, y: 0, z: 9 }]]) for (const instead of [['goat:2', 'goat:3'], []]) {
+        expect(met(instead, others), `${aspect.toFixed(1)}, ${others.length} there, ${instead.length} named`).not.toBe('goat:1')
+      }
+    }
+  })
+
+  // On a narrow ledge three in ten friends with one link were sent to another family, up to a mountain away (#820).
+  it('parks a friend in a row with the first where no other place has a view, and sends them elsewhere only where no car fits', () => {
+    const x = [0, 400], tall = 1.1
+    for (const aspect of [1.6, 390 / 844]) for (const off of [0, 3.7, 11.3]) {
+      const fits = new Set<boolean>()
+      // A shelf before the animals, wide enough for one car and cut off behind the first; the ground falls away beside it.
+      for (const deep of [11, 14, 17, 20, 23]) {
+        const ground: MeetGround = { ...FLAT, upAt: (at, z) => Math.hypot(at, z - off) > 100 || Math.abs(at) < 2 && z - off > -6 && z - off < deep ? 1 : .5 }
+        const ask = (_t: number, name = 'goat') => { const i = ['goat', 'goat:4'].indexOf(name); return i < 0 ? undefined : { ...hare, z: off, keep: 8, tall, x: x[i], instead: ['goat:4'], about: () => ({ home: x[i], way: [] }) } }
+        const first = meetReply('goat', ask, T, ground, aspect), say = `${deep} m deep at ${off}, ${aspect.toFixed(1)}`
+        if (!first?.position || first.follow !== 'goat') continue
+        const { x: ax, y, z: az } = first.position, room = first.beside.length > 0
+        const second = meetReply('goat', ask, T, ground, aspect, [{ x: ax, y, z: az }])
+        fits.add(room)
+        expect(second?.position && { follow: second.follow, home: second.home }, say).toEqual(room ? { follow: 'goat', home: 0 } : { follow: 'goat:4', home: 400 })
+        if (!room || !second?.position) continue
+        expect(Math.hypot(second.position.x - ax, second.position.z - az), `${say}: parked on the first`).toBeGreaterThan(6.5)
+        for (const [car, whose] of [[first.position, 'the first car'], [second.position, 'their own car']] as const) {
+          const shows = meetThrough(second.pose!, car.x, car.y + 1, car.z, aspect)
+          expect(shows.ahead > 0 && shows.at > 0 && shows.at < 1, `${say}: ${whose} in the shared picture`).toBe(false)
+        }
+      }
+      expect(fits, 'both a shelf with room for two and one without').toEqual(new Set([true, false]))
     }
   })
 
