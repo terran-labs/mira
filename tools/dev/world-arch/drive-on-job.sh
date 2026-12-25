@@ -1,10 +1,11 @@
 #!/bin/sh
 # World arch (#993): a driver let go behind the picture, on the built game in the real Workers runtime:
-# a still run (its times count), the same crossing as a clip, and once more with two witnesses.
+# a still run (its times count), the same crossing as a clip, once more with two witnesses, and once out of the
+# night with the lamps on. Last a `?arch=1` link, on the same build and server (arch-link.mjs; ARCH_SKIP_LINK=1 leaves it out).
 #
-#   nexus-queue.py add capture <commit> 993-drive-on --server none --limit 3600 -- 'sh tools/dev/world-arch/drive-on-job.sh'
+#   nexus-queue.py add capture <commit> 993-drive-on --server none --limit 5400 -- 'sh tools/dev/world-arch/drive-on-job.sh'
 #
-# Runs from a checkout with its packages installed, in the queue's folder and port when it gives them. One job: it builds, starts the server, makes the three
+# Runs from a checkout with its packages installed, in the queue's folder and port when it gives them. One job: it builds, starts the server, makes the
 # drives one after another and stops the server it started, by its recorded process id. $ARCH_FROM and
 # $ARCH_TO name the two worlds (default Alpine to Fire). Prints each drive's lines with the machine load
 # at that moment, and exits non-zero if one of them failed.
@@ -39,6 +40,16 @@ drive still 900 0
 drive clip 900 0 --clip
 # The view turned aside before the plane, which only a camera truly carried brings through.
 drive two-players 1500 1 --look
+
+# From a dark world into a light one: whether the lamps, which are on, change in one step.
+drive night 900 0 --night
+
+if [ "${ARCH_SKIP_LINK:-0}" != 1 ]; then
+  echo "== link"
+  NEXUS_URL="$ARCH_URL" ARCH_ENTER_LIMIT_S=420 limit 1500 node tools/dev/world-arch/arch-link.mjs "$out/link"
+  run=$?
+  if [ "$run" -eq 0 ]; then echo "PASS link"; else echo "FAIL link (exit $run)"; status=1; fi
+fi
 
 echo "== drive-on job exit $status, frames and drive.json per drive in $out"
 exit $status

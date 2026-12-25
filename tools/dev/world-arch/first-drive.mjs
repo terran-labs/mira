@@ -2,7 +2,7 @@
  * World arch (#993): the first drive. A buggy leaves the landing on Alpine, drives to the arch
  * and through it, and comes out on the world it shows.
  *
- *   node tools/dev/world-arch/first-drive.mjs <out-dir> [--clip] [--drive-on [--look]]
+ *   node tools/dev/world-arch/first-drive.mjs <out-dir> [--clip] [--drive-on [--look]] [--night]
  *
  * With $NEXUS_URL set it uses that server and starts none (the dev server starts the room server).
  * Otherwise it starts the dev server, records its process id and stops that process at the end.
@@ -40,8 +40,9 @@
  * long it took. The hold is not timed like that: it is filmed as long as it lasted, though the
  * filming itself makes it longer than the HOLD line of an ordinary run. Stills are saved beside the clip.
  *
- * It is day on both sides in every run: before the drive this world's clock is stopped with the sun well up at its
+ * It is day on both sides: before the drive this world's clock is stopped with the sun well up at its
  * arch, and the far world is come to at an hour that has it so there. The SUN lines say how high each stands.
+ * With --night it is night on this side and day on the other, so the vehicle's lamps are on as it comes to the plane.
  *
  * With --drive-on the vehicle is let go behind the picture as soon as the far ground is under it
  * (`worldArch.letDriveOn`, off in the game itself), and the script keeps its foot down from the plane on. It
@@ -49,9 +50,12 @@
  * the picture is prepared behind the settings veil before the vehicle is seated. Pictures are copied from the
  * game's canvas straight after a draw, so none of them stops the page: plane-before and plane-after,
  * on-0.0s to on-2.0s after the vehicle was let go (then every two seconds), and dissolve-0.00s to
- * dissolve-1.00s after the world was shown. ON lines say when it was let go and what it waited for, how far
+ * dissolve-1.00s after the world was shown. The light on the vehicle changes in the first half second of them.
+ * Last, deck-0.6s: the test puts the vehicle back where it was let go, with the speed it had, and drives off the
+ * real deck as it drove off the pictured one, for a still to lay beside on-0.6s. ON lines say when it was let go and what it waited for, how far
  * it drove behind the picture, the longest frames and its height over what it stood on; FRAME lines the
- * same for each picture, with how light it is (darkest/mean/lightest, 0 to 255). It is a failure, with a
+ * same for each picture, with how light it is (darkest/mean/lightest, 0 to 255). The ON light lines say what lights the
+ * car as it comes to the screen, and from where on the car, and the most either changed between two draws. It is a failure, with a
  * FAIL line and a non-zero exit, when the vehicle is never let go, falls, loses its speed at the plane, stops dead
  * against nothing, touches anything solid the picture does not show, or is put somewhere, held again or
  * moved by anything but physics (drive-on.mjs). Lava and water that slow it or hold it are named and are no
@@ -72,7 +76,7 @@
  * in. A witness page shares the machine, so do not read a hold time from a witnessed run.
  *
  * With --drive-on as well there are two of them, both at rest 25 m from an arch and a few metres to the side
- * of the way through it. The first stands on the near side: near-before.png is the last it had of the
+ * of the way through it, turned a little away from it: the view stands behind a vehicle, which would hide the opening. The first stands on the near side: near-before.png is the last it had of the
  * vehicle, and near-0.0s, 0.2s, 0.4s and 0.9s.png follow its going. The second is in the far room before
  * the driver, on the side they come out: far-01.png to far-10.png are the first ten frames in which it has
  * the vehicle. It gets there by the very switch a crossing makes, so its room holds the world a driver
@@ -91,7 +95,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { copyFile, mkdir, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { approachFrames, describeApproach, describeArrival, describeFrame, describeLeave, driveOnVerdict, frameLengths, installShots, readPicture, recordCrossing, standSun, watchArrive, watchLeave } from './drive-on.mjs'
+import { approachFrames, describeApproach, describeArrival, describeFrame, describeLeave, driveOffAgain, driveOnVerdict, frameLengths, installShots, readPicture, recordCrossing, standSun, watchArrive, watchLeave } from './drive-on.mjs'
 import { between, describeParts, heightsVerdict, installProbe, watchHeights, watchWork } from './probe.mjs'
 
 const nexusUrl = process.env.NEXUS_URL
@@ -104,6 +108,8 @@ await mkdir(out, { recursive: true })
 const ENTER_LIMIT_MS = (Number(process.env.ARCH_ENTER_LIMIT_S) || 120) * 1000
 /** Well up and not overhead, degrees, and the hours tried for it, best first: the hour at the arch goes by its longitude. */
 const DAY = { up: [20, 62], hours: [15, 9.5, 14, 10.5, 12, 16, 8, 17, 7, 18, 6, 19, 5, 20, 4, 21, 3, 22, 2, 23, 1, 0], limit: 15000 }
+/** The same for a side that is to be dark, down past the last of the dusk. */
+const NIGHT = { ...DAY, up: [-62, -20], hours: [0, 22, 2, 20, 4, 18, 6, 16, 8, 14, 10, 12] }
 const DRIVE_LIMIT_MS = 180000
 const HOLD_LIMIT_MS = 30000
 // The hold's own limit, the dissolve and what is watched after it, with room for a slow machine.
@@ -115,6 +121,8 @@ const clip = process.argv.includes('--clip')
 const driveOn = process.argv.includes('--drive-on')
 // A driver who looks aside and down a second before the plane, and has not let the view swing back by the far side.
 const lookAside = process.argv.includes('--look') ? { at: 16, round: 50, up: -14 } : null
+const night = process.argv.includes('--night')
+if (clip && night) throw new Error('the clip is by day on both sides: take --night without --clip')
 const holdFrames = !clip && !driveOn && process.env.ARCH_HOLD_FRAMES === '1'
 const traced = process.env.ARCH_TRACE !== '0'
 const profiled = !clip && process.env.ARCH_PROFILE === '1'
@@ -435,8 +443,8 @@ try {
   if (!last.connected) result.notes.push('not connected to a room at the start: the arch stays shut without one')
   result.destination = last.destination
   console.log(`FROM ${last.recipe} TO ${last.destination?.recipe ?? 'nothing'} (seed ${last.destination?.seed ?? '-'}), far world in the opening ${last.picture}`)
-  // By day here and there. The game's own clocks would have it night on one side or the other most of the time.
-  result.daylight = { near: await page.evaluate(standSun, { ...DAY, far: false }), far: await page.evaluate(standSun, { ...DAY, far: true }) }
+  // By day here and there, unless a night was asked for. The game's own clocks would have it night on one side or the other most of the time.
+  result.daylight = { near: await page.evaluate(standSun, { ...(night ? NIGHT : DAY), far: false }), far: await page.evaluate(standSun, { ...DAY, far: true }) }
   const day = d => (d ? `${d.high === null ? 'unknown' : d.high.toFixed(0)} degrees up at ${d.hour} h${d.off > 0 ? ' (the best there is)' : ''}` : 'NOT SET')
   console.log(`SUN stood still for the drive: here ${day(result.daylight.near)}, in the opening ${day(result.daylight.far)}`)
 
@@ -454,19 +462,21 @@ try {
     return net?.connected === true && net.room === room && mira.terrain.ready !== false && mira.worldArch.here === recipe && !!mira.worldArch.standing
       && !mira.materialize.isMaterializing(mira.player) && mira.player.object.visible === true
   }, { recipe, room }, { timeout: ENTER_LIMIT_MS })
-  /** Put that player's vehicle at rest near the arch, facing its opening: `front` metres in front of it, or behind it when negative. */
+  /** How far a witness is turned from the opening, away from the way through it: the view stands behind their vehicle, which would hide who comes out. */
+  const ASIDE = 22 * Math.PI / 180
+  /** Put that player's vehicle at rest near the arch, facing its opening but for that: `front` metres in front of it, or behind it when negative. */
   const stand = async (of, front) => {
     for (const [out, side] of [[1, 8], [1, -8], [1.15, 9], [0.9, -8]]) {
-      const placed = await of.evaluate(({ front, side }) => {
+      const placed = await of.evaluate(({ front, side, aside }) => {
         const mira = window.mira, { p, n } = mira.terrain.worldArchSite().pose
         const x = p[0] + n[0] * front + n[2] * side, z = p[2] + n[2] * front - n[0] * side, over = mira.terrain.heightAt(x, z) + 40
         // On whatever carries a vehicle there: a ramp of the arch as well as the ground.
         const hit = mira.game.world.castRay({ origin: { x, y: over, z }, dir: { x: 0, y: -1, z: 0 } }, 80, true, 8, (0xffff << 16) | 1)
         const y = hit ? over - hit.timeOfImpact : over - 40
         if ((mira.terrain.liquidHeightAt?.(x, z) ?? -Infinity) > y + 0.3) return false
-        mira.player.teleport({ x, y: y + 1.5, z, clone() { return { ...this } } }, Math.atan2(x - p[0], z - p[2]))
+        mira.player.teleport({ x, y: y + 1.5, z, clone() { return { ...this } } }, Math.atan2(x - p[0], z - p[2]) - aside * Math.sign(front * side))
         return true
-      }, { front: front * out, side })
+      }, { front: front * out, side, aside: ASIDE })
       const rest = placed ? await settle(of).catch(() => null) : null
       if (!rest || Math.hypot(rest.front - front * out, rest.side - side) > 4) continue
       try { await of.evaluate(() => window.mira.camera?.snapBehind?.(window.mira.player.body.rotation())) } catch { /* the chase camera catches up by itself */ }
@@ -538,7 +548,7 @@ try {
   if (driveOn) {
     await page.evaluate(`void (window.__archTick = ${tick})`)
     await page.evaluate(installShots)
-    await page.evaluate(recordCrossing, { approach: [60, 25, 8], on: [0, 0.3, 0.6, 1, 1.5, 2], dissolve: [0, 0.15, 0.3, 0.45, 0.6, 1], look: lookAside })
+    await page.evaluate(recordCrossing, { approach: [60, 25, 8], on: [0, 0.1, 0.2, 0.3, 0.45, 0.6, 1, 1.5, 2], dissolve: [0, 0.15, 0.3, 0.45, 0.6, 1], look: lookAside })
   }
   if (clip) await film()
   else await drive()
@@ -634,6 +644,12 @@ try {
     for (const error of result.errors) if (error.includes('a safety net moved the vehicle')) failures.push(error)
     for (const line of lines) console.log(line)
     failures.forEach(fail)
+    if (!clip) {
+      // Not part of the crossing, and nothing it does is judged: the record was read above.
+      const wrong = record.leftAt === null ? 'it was never let go' : await page.evaluate(driveOffAgain, { like: 'on-0.6s', name: 'deck-0.6s', limit: 5000 })
+      if (wrong) result.notes.push(`no still of the real deck: ${wrong}`)
+      console.log(wrong ? `ON real deck: NO STILL, ${wrong}` : 'ON real deck: put back by the test where it was let go, and driven off it again for deck-0.6s')
+    }
     await savePictures(page, record.leftAt)
     if (!failures.length) console.log('PASS the vehicle was let go behind the picture, and nothing but physics moved it until the world was on show')
   }
