@@ -89,13 +89,13 @@ function create(ctx: WorldFaunaContext) {
   group.name = 'Tropic shore birds'
   const coat = { mobile, batch, palette, random: randomStream(data.seed ^ 1171) }
   // One of each shape is sculpted. The others have joints of their own and wear its feathers.
-  const male = {}, female = {}, white = {}
+  const male = {}, female = {}, whiteTern = {}
   const birds = [
     ...Array.from({ length: couples }, (_, i) => [
       batch.alike(male, () => dancer(coat, false, i)), batch.alike(female, () => dancer(coat, true, i)),
     ]).flat(),
-    batch.alike(white, () => tern(coat)),
-    ...Array.from({ length: flockSize }, (_, i) => batch.alike(white, () => tern(coat, i))),
+    batch.alike(whiteTern, () => tern(coat)),
+    ...Array.from({ length: flockSize }, (_, i) => batch.alike(whiteTern, () => tern(coat, i))),
   ]
   const roots = birds.map(b => b.root)
   group.add(...roots)
