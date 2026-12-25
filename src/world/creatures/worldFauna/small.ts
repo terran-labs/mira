@@ -179,11 +179,13 @@ function paw(skin: Sculpt, b: Bones, leg: Bones['legs'][number], coat: Paint,
       sections[6] = fold(-.025,1.02,.29,.34,.35)
       sections[7] = row(ankle.clone().lerp(V(footX,heel,footZ),.24), 0, shin*.71, shin*.77)
     } else {
-      sections[0] = fold(.27, -.12, .21, 1.14, .62)
-      sections[1] = fold(.34, .19, .34, 1.11, .65)
-      sections[2] = fold(.41, .46, .42, 1, .61)
-      sections[3] = fold(.43, .67, .44, .89, .56)
-      sections[4] = fold(.36, .87, .41, .64, .49)
+      // The beaver's first station leaves the hip down and out. Its
+      // upper edge continues the barrel before turning towards the knee.
+      sections[0] = fold(.29, .23, .54, 1, .66)
+      sections[1] = fold(.32, .38, .67, 1, .62)
+      sections[2] = fold(.36, .54, .71, .94, .56)
+      sections[3] = fold(.38, .7, .65, .84, .53)
+      sections[4] = fold(.32, .87, .50, .65, .49)
       sections[5] = fold(.23, .98, .37, .44, .42)
       sections[6] = row(ankle.clone().lerp(calf,.25), out*.48, shin*.77, shin*.91)
     }
@@ -191,7 +193,7 @@ function paw(skin: Sculpt, b: Bones, leg: Bones['legs'][number], coat: Paint,
   const order = shape === 'compact' ? [0,2,3,5,7,8,9,11,12] : sections.map((_,i) => i)
   let ring = 0
   const hold: Hold = {
-    root: b.root, bones: shape === 'hop' ? [b.pelvis, upper, lower, cannon, foot] : [upper, lower, cannon, foot],
+    root: b.root, bones: [upper, lower, cannon, foot, b.pelvis],
     weigh(_p, amount, shares) {
       if (shape === 'hop' && ring < 8) {
         // A bounding rabbit folds its shin almost flat against the thigh.
@@ -207,7 +209,11 @@ function paw(skin: Sculpt, b: Bones, leg: Bones['legs'][number], coat: Paint,
         return
       }
       const knee = smooth(ring, 1.45, 4.8), hock = smooth(ring, 5.7, 7.86), heel = smooth(ring, 8, 9.65)
-      if (knee < 1) shares.set(upper, amount * (1 - knee))
+      if (knee < 1) {
+        const hip = shape === 'tucked' ? .76 * (1 - smooth(ring,0,3.5)) : 0
+        if (hip) shares.set(b.pelvis, amount * (1 - knee) * hip)
+        shares.set(upper, amount * (1 - knee) * (1 - hip))
+      }
       if (knee > hock) shares.set(lower, amount * (knee - hock))
       if (hock > heel) shares.set(cannon, amount * (hock - heel))
       if (heel > 0) shares.set(foot, amount * heel)
@@ -501,12 +507,13 @@ function beaverBody(ctx: Coat, root: THREE.Group, legs: readonly LegSpec[], hipH
     const guard = mix(seal,dark,.36*crown+.08*fleck)
     return mix(mix(guard,winter,.63*bib),muzzleFur,.68*smooth(p.x,.314,.429))
   }
-  const skin = new Sculpt(ctx,root,'Beaver',false,hide(b))
+  const skin = new Sculpt(ctx,root,'Beaver',false,hide(b,.34))
   const palms: THREE.Group[] = []
   for (const { socket, spec } of b.legs) {
     if (spec.fore) continue
     socket.at.x += .027
-    socket.at.y = spec.hipY
+    socket.at.y = spec.hipY - .017
+    socket.at.z = spec.hipZ * 1.43
     socket.along = .119
     socket.across = .088
     socket.way.set(.11,-.69,.72*Math.sign(spec.hipZ))
@@ -522,7 +529,10 @@ function beaverBody(ctx: Coat, root: THREE.Group, legs: readonly LegSpec[], hipH
 
   for (const leg of b.legs) {
     const {fore,footX:x,footZ:z} = leg.spec
-    const coat: Paint = (p,h,f,t) => mix(seal,hand,smooth(t,.39,.76))
+    const coat: Paint = (p,h,f,t) => {
+      const base = fore ? seal : mix(fur(p,(p.y-.25)/.20,f,t),seal,smooth(t,0,.43))
+      return mix(base,hand,smooth(t,.39,.76))
+    }
     // The ground rig aims a carried foot toe down. For grooming, turn
     // the palm and its fingers back towards the muzzle at the wrist.
     const pad = fore && !swimming ? joint(leg.foot,'Palm',0,leg.spec.ankle) : leg.foot
@@ -730,10 +740,11 @@ export function chipmunk(ctx: Coat, root: THREE.Group, legs: readonly LegSpec[],
     lie(p,n,random,along,hair) {
       if (p.x < -.083) {
         const tip = smooth(p.y,.08,.155)
-        along.set(-.74+tip,.84,n.z*.36).normalize()
+        along.set(-.74+tip,.84,n.z*.55).normalize()
+        hair.flare = .13
         hair.spread = 1.52
         hair.tip = 1.37
-        return .005*(.69+.39*random())
+        return .006*(.69+.39*random())
       }
       along.set(-.63,-.15,n.z*.4).normalize()
       return .004*(.72+.48*random())
@@ -787,6 +798,11 @@ export function chipmunk(ctx: Coat, root: THREE.Group, legs: readonly LegSpec[],
         out.y = .36*Math.sin(at*4.6)*sit*(1-pause)+.61*flick
         out.x = .23*flick-.22*alert
       })
+      // Bow the brush sideways when raised. The run draws it upright.
+      const bow = 1-.8*pace
+      b.tail[0].rotation.x += .14*bow
+      b.tail[1].rotation.x -= .26*bow
+      b.tail[2].rotation.x -= .14*bow
       // Straighten the resting hook from the root outwards in a run.
       b.tail[0].rotation.z -= .72*pace
       b.tail[1].rotation.z += .36*pace
@@ -835,7 +851,7 @@ export function bankBeaver(ctx: Coat, root: THREE.Group, legs: readonly LegSpec[
       // and leave room for the edge pointing down when the paddle rolls.
       placeOf(base,root,at)
       const bank = .17*(1-rest)*(1-pace)
-      const slope = Math.asin(THREE.MathUtils.clamp((at.y+rise-v-.015*pace-.019*bank)/length,-1,1))-fall
+      const slope = Math.asin(THREE.MathUtils.clamp((at.y+rise-v+.009*rest-.015*pace-.019*bank)/length,-1,1))-fall
       base.rotation.set(0,.13*sway+.038*Math.sin(t*.7),slope-b.rig.trunk.rotation.z)
       heel.rotation.set(bank,0,-slope,'ZXY')
       tip.rotation.y = .06*pace*Math.sin(tau*(stride-.14))
