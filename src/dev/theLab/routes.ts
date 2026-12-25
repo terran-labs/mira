@@ -1,4 +1,4 @@
-export const sections = ['In This Build', 'Planets', 'Alpine', 'Atmosphere', 'Vehicles', 'NPCs', 'Space Bases', 'Audio', 'Vegetation', 'Creatures', 'Structures', 'Effects', 'UFO Studies'] as const
+export const sections = ['In This Build', 'Scenes', 'Planets', 'Alpine', 'Atmosphere', 'Vehicles', 'NPCs', 'Space Bases', 'Audio', 'Vegetation', 'Creatures', 'Structures', 'Effects', 'UFO Studies'] as const
 export type Section = (typeof sections)[number]
 
 export const NPC_STUDIES = [{ id: 'omega-pilot', label: 'Rey, Omega pilot' }] as const

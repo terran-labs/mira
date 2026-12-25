@@ -22,6 +22,7 @@ import type { ParamValue } from '../../../shared/params'
 import { parallelRoomName } from '../../net/parallel'
 import type { VehicleKind } from '../../vehicles'
 import type { Section } from './routes'
+import type { VignetteId } from './vignettes'
 import { copyLabVisitSwitches } from './visitURL'
 
 export type BuildStatus = 'Needs Sign-Off' | 'In Progress' | 'Revision Requested' | 'Deferred'
@@ -51,6 +52,8 @@ export interface BuildFeature {
   category: string
   /** Which relief print heads the card (specimenPrint.ts). */
   print: 'volcano' | 'hull' | 'manta' | 'grove' | 'orb' | 'wake'
+  /** The scene drawn at the head of the card (vignettes). Cards with one lead the page. */
+  vignette?: VignetteId
   working: string
   lookFor: readonly [string, string, ...string[]]
   actions: readonly [BuildAction, ...BuildAction[]]
@@ -63,7 +66,72 @@ const world = (planet: RecipeId, seed: number, vehicle: VehicleKind, settings: R
   ({ kind: 'playtest', planet, seed, vehicle, settings, label, switches })
 const study = (section: InspectAction['section'], query: Record<string, string>, label?: string): InspectAction => ({ kind: 'inspect', section, query, label })
 
+const scene = (item: VignetteId): InspectAction => study('Scenes', { item }, 'Inspect')
+
 export const buildManifest: readonly BuildFeature[] = [
+  // Just landed, each with a picture of itself. Move a card below, or drop it, once it is signed off.
+  {
+    id: 'yeti-camp', title: 'Christmas at the Yeti camp', issues: [1087, 1012], status: 'Needs Sign-Off', category: 'Creatures', print: 'volcano', vignette: 'yeti-camp',
+    working: 'Ten Yetis and a baby keep a camp on Glacial, with a fire, a shelter and a sled. From about five in the afternoon they sit round the fire, talk with their hands and sing.',
+    lookFor: ['Park a few metres off and see whether one of them waves.', 'Stay past sunset for the call and answer of the evening song.'],
+    actions: [scene('yeti-camp'), world('ice', 1087, 'buggy', { 'sun.timeOfDay': 17.6 }, 'Playtest', { meet: 'yeti' })],
+  },
+  {
+    id: 'waft', title: 'The Waft, gardeners of the Mire', issues: [1098], status: 'Needs Sign-Off', category: 'Creatures', print: 'manta', vignette: 'waft',
+    working: 'Two of the Waft tend a curved bed of mushrooms in the Mire, brushing the caps by the light they carry. One drifts over to greet you when you park, then goes back to work.',
+    lookFor: ['Watch the hands follow the curve of the cap.', 'Park close by and wait for one to look up and come over.'],
+    actions: [scene('waft'), world('swamp', 1098, 'buggy', DUSK, 'Playtest', { meet: 'waft' })],
+  },
+  {
+    id: 'glacial-sea', title: 'Glacial’s living sea', issues: [1026, 1019, 863], status: 'Needs Sign-Off', category: 'Creatures', print: 'wake', vignette: 'glacial-sea',
+    working: 'The frozen sea has cracked open, with real water in the gaps. Narwhals come to the edge to breathe, penguins queue to go second, and seals and Arctic foxes keep to the ice.',
+    lookFor: ['Drive along a lead and look for a tusk beside the edge.', 'Fall in, then drive out again under your own power.'],
+    actions: [scene('glacial-sea'), world('ice', 1026, 'hovercraft', DAY, 'Playtest')],
+  },
+  {
+    id: 'tropic-reef', title: 'Tropic reef neighbours', issues: [1065, 863], status: 'Needs Sign-Off', category: 'Creatures', print: 'manta', vignette: 'tropic-reef',
+    working: 'An octopus keeps house among the corals, garden eels stand in the current, and a white-spotted pufferfish draws its circle in the sand.',
+    lookFor: ['Glide over the eels and watch the dip follow you across the colony.', 'Crowd the octopus and it walks home, without hurrying.'],
+    actions: [scene('tropic-reef'), world('archipelago', 1065, 'hovercraft', DAY, 'Playtest')],
+  },
+  {
+    id: 'sky-floor', title: 'The whales’ sky floor', issues: [1089], status: 'Needs Sign-Off', category: 'Water', print: 'orb', vignette: 'sky-floor',
+    working: 'Sixty metres down on Tropic, somebody has laid out the sky in stones on the sea bed. The stones move to keep up with it, and glow softly after dark.',
+    lookFor: ['Dive to the floor and match a stone to the planet overhead.', 'Look at the light: small points on the stone, never the whole stone.'],
+    actions: [scene('sky-floor'), world('archipelago', 1089, 'hovercraft', DAY, 'Playtest')],
+  },
+  {
+    id: 'redwoods', title: 'Alpine redwoods and weathered granite', issues: [1044, 1033], status: 'Needs Sign-Off', category: 'Vegetation', print: 'grove', vignette: 'redwoods',
+    working: 'Alpine has redwood groves with trunks wider than your buggy, fallen giants and ferns to the knee. The rock around them has weathered from cut gems into granite.',
+    lookFor: ['Stop at the foot of a giant and look up.', 'Check that outcrops read as rock with a clear foot where they meet the grass.'],
+    actions: [scene('redwoods'), world('alpine', 1044, 'buggy', DAY, 'Playtest')],
+  },
+  {
+    id: 'moon-marker', title: 'The Moon’s one marker', issues: [1100], status: 'Needs Sign-Off', category: 'Structures', print: 'orb', vignette: 'moon-marker',
+    working: 'The Moon gained a single plain stone with a sign cut into one side. Alpine holds still in the sky above it, and nobody here is going to explain it.',
+    lookFor: ['Find the carved side and see how the low Sun fills the cut.', 'Check that nothing else on the Moon looks made.'],
+    actions: [scene('moon-marker'), world('moon', 1100, 'buggy', DAY, 'Playtest')],
+  },
+  {
+    id: 'merged-worlds', title: 'Obsidian country, inside the Fire world', issues: [1093, 690, 746], status: 'Needs Sign-Off', category: 'Planets', print: 'volcano', vignette: 'merged-worlds',
+    working: 'Obsidian is now a region of the Fire world and the Badlands belong to Mars, in the game and in everything it says about them. Worlds you had already saved keep the look they had.',
+    lookFor: ['Search the lobby and the planet cards for a stray mention of either as a world of its own.', 'Drive from the red ground into the black glass and look for a seam.'],
+    actions: [scene('merged-worlds'), world('volcanic', 1093, 'buggy', DAY, 'Playtest')],
+  },
+  {
+    id: 'dusk-light', title: 'Dusk and twilight light', issues: [1156, 1035], status: 'Needs Sign-Off', category: 'Lighting', print: 'grove', vignette: 'dusk',
+    working: 'At dusk the broadleaf trees no longer glow while the pines go black and the ground stays bright. Every surface now dims with the same sinking sun.',
+    lookFor: ['Park between pines and broadleaf trees at sunset and compare the two.', 'Wait ten minutes and check that ground, rock and trees darken together.'],
+    actions: [scene('dusk'), world('alpine', 1156, 'buggy', DUSK, 'Playtest')],
+  },
+  {
+    id: 'voice', title: 'Voice that answers', issues: [977, 980, 981], status: 'Needs Sign-Off', category: 'Sound', print: 'wake', vignette: 'voices',
+    working: 'If a room never answers when you turn voice on, the game now notices, tries again and says so. You hear other drivers from where they are, and the rings in the picture are only there to show it.',
+    lookFor: ['Turn voice on with a friend, then drive a circle round them and listen.', 'Drop your connection and check that the Voice tab stops saying On.'],
+    actions: [scene('voices'), world('archipelago', 977, 'buggy', DAY, 'Playtest')],
+  },
+
+  // Still in review.
   {
     id: 'atmosphere', title: 'Clouds, light and night skies', issues: [709, 438, 737, 742, 384, 385, 386, 358, 357, 360, 410], status: 'In Progress', category: 'Sky', print: 'orb',
     previousCards: [

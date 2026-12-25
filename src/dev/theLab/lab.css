@@ -60,6 +60,18 @@ main { flex:1;min-height:0;overflow:auto;padding:0 clamp(15px,4.5vw,76px) max(22
     linear-gradient(125deg,var(--plate),var(--paper) 150%);
 }
 .specimen-print svg { width:100%;height:100%;display:block }
+/* A landed card's picture. The relief print holds its place until the picture is drawn. */
+.specimen-print.vignette { position:relative;height:auto;aspect-ratio:16/9;overflow:hidden }
+.vignette svg,.vignette img { position:absolute;inset:0;width:100%;height:100% }
+.vignette svg { opacity:.72 }
+.vignette img { display:block;object-fit:cover;animation:picture-in 260ms ease-out }
+@keyframes picture-in { from { opacity:0 } }
+@media(prefers-reduced-motion:reduce) { .vignette img { animation:none } }
+.cards-title { grid-column:1/-1;margin:0;color:#3c3025;font:400 clamp(1.45rem,2vw,2rem)/1.1 Georgia,serif;letter-spacing:-.03em }
+.feature-card ~ .cards-title { margin-top:clamp(18px,3vh,36px) }
+.review { width:100%;margin:12px 0 0 }
+.review summary { min-height:34px;padding:6px 0;border:0;background:none;color:#e2cda9;font-size:.78rem;cursor:pointer }
+.review .feedback { padding-top:12px }
 [data-print=hull] .specimen-print { --plate:#85aaa9; --paper:#def0e7; --ink:#375e5a }
 [data-print=manta] .specimen-print { --plate:#7097b1; --paper:#d0e0ee; --ink:#365772 }
 [data-print=grove] .specimen-print { --plate:#a0ad82; --paper:#e4e6c6; --ink:#566740 }
@@ -353,7 +365,7 @@ figcaption { position:absolute;left:12px;bottom:9px;padding:4px 10px;font-size:.
   main { padding-inline:14px;scrollbar-gutter:auto }
   .build-cards { grid-template-columns:repeat(2,minmax(0,1fr));gap:10px }
   .showcase-head { padding-block:17px 21px }
-  .specimen-print { height:89px }
+  .specimen-print:not(.vignette) { height:89px }
   .feature-info { padding:12px }
   .feature-info h3 { font-size:1.2rem }.feature-info p { font-size:.77rem }
   .feature-action { font-size:.75rem }

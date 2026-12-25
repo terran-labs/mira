@@ -1,0 +1,66 @@
+/** The lagoon floor (#1065, #1089): an octopus out from its den, garden eels up, a pufferfish at its circle. */
+import * as THREE from 'three/webgpu'
+import { createOpaqueStoneMaterial, solidGeometry } from '../../../world/terrain/BenthicReef'
+import { REEF_KIND, buildReefShape } from '../../../world/terrain/reefShapes'
+import { ReefDwellers } from '../../../world/creatures/seaFauna/dwellers'
+import type { SeaFrame, SeaStage } from '../../../world/creatures/seaFauna/family'
+import { sandCircles } from '../../../world/creatures/seaFauna/puffers'
+import { seaSkin } from '../../../world/creatures/seaFauna/skin'
+import type { TropicSeaPlan } from '../../../world/creatures/seaFauna/world'
+import { closedPath, type Dweller, type DwellerPlan, type SwimSea } from '../../../world/creatures/swim/plan'
+import { FaunaBatch } from '../../../world/creatures/worldFauna/batch'
+import { randomStream } from '../../../world/creatures/worldFauna/sculpt'
+import type { VignetteSet } from './set'
+
+const SEA = 9, SIZE = 2048
+const ground = (x: number, z: number) => .05 * Math.sin(x * .8 + 1) * Math.cos(z * .7) + .012 * Math.sin(x * 7 + 2 * Math.sin(z * 1.1))
+  + 5 * THREE.MathUtils.smoothstep(-z, 7, 34) * (.5 + .5 * Math.sin(x * .19 + 2)) - 7 * THREE.MathUtils.smoothstep(-z, 40, 160)
+
+/** At home all day: its outing is over before the picture starts. */
+const settled = (seed: number, x: number, z: number): Dweller =>
+  ({ seed, x, z, y: ground(x, z), path: closedPath([x, z, x + 1, z, x, z + 1], [1, 1, 1]), leaves: -1000, cycle: 1e7, scale: 1 })
+const plan = (...dwellers: Dweller[]) => ({ seed: 1065, size: SIZE, sea: SEA, dwellers }) as unknown as DwellerPlan
+
+const coral: readonly (readonly [number, number, number, number, number])[] = [
+  [REEF_KIND.tableCoral, 1, .46, -2.6, -2.7], [REEF_KIND.staghornCoral, 2, .34, 2.4, -2.2], [REEF_KIND.brainCoral, 3, .4, 1.75, -1.15],
+  [REEF_KIND.fanCoral, 4, .42, -1.75, -1.7], [REEF_KIND.tubeCoral, 5, .32, 3.3, -3.3], [REEF_KIND.anemoneCrown, 6, .26, -1.5, .35],
+  [REEF_KIND.brainCoral, 7, .8, -4.6, -4.4], [REEF_KIND.tableCoral, 8, 1, 4.9, -6.2], [REEF_KIND.coralArch, 9, .7, -.7, -9.5], [REEF_KIND.staghornCoral, 10, .9, -7.6, -8.2],
+]
+
+export default {
+  planet: 'archipelago',
+  sun: { bearing: 140, height: 58 },
+  eye: [.12, .92, 2.75], look: [.02, .27, -.35], fov: 40,
+  ground, fine: 5, sea: SEA, shadow: 5, at: 6.4,
+  underwater: { daylight: .85, haze: .052, tint: 0x4fc6cf, deep: 0x0c5a78 },
+  furnish({ camera, mobile, add }) {
+    const group = new THREE.Group(), palette = seaSkin(mobile), batch = new FaunaBatch()
+    const coat = { mobile, batch, palette, random: randomStream(1065) }
+    const reef = new ReefDwellers(group, coat, mobile)
+    const circles = sandCircles({ group, coat, mobile } as SeaStage)
+    batch.build(group, palette.fur, palette.polished, !mobile)
+    reef.built()
+    const stone = createOpaqueStoneMaterial({ isPolyp: 1, roughBias: .25, name: 'benthic-polyp' })
+    for (const [kind, seed, scale, x, z] of coral) {
+      const mesh = new THREE.Mesh(solidGeometry(buildReefShape(kind, seed, 3), true), stone)
+      mesh.position.set(x, ground(x, z) - .04, z)
+      mesh.scale.setScalar(scale)
+      mesh.rotation.y = seed
+      mesh.castShadow = mesh.receiveShadow = true
+      add(mesh, () => mesh.geometry.dispose())
+    }
+    add(group, () => { batch.dispose(); palette.dispose(); stone.dispose() })
+    const bed = { seed: 1065, size: SIZE, sea: SEA, oceanDepthAt: (x: number, z: number) => SEA - ground(x, z) } as unknown as SwimSea
+    const sea: TropicSeaPlan = {
+      sea: bed, bed, corals: [[{ x: 1.75, z: -1.15, radius: .6 }], []],
+      octopuses: plan(settled(11, -.62, .55)), eels: plan(settled(23, .5, -4.3)), puffers: plan(settled(7, 1.12, .32)),
+    }
+    return (seconds, dt) => {
+      const { x, y, z } = camera.position
+      const view = { x, y, z, size: SIZE, reach: 1 }
+      reef.update(seconds, dt, sea, view, [], [])
+      circles.update({ t: seconds, dt, now: seconds, view, vehicles: [], people: [], bodies: [] } as SeaFrame, sea, [])
+      batch.sync()
+    }
+  },
+} satisfies VignetteSet

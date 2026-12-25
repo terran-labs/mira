@@ -7,6 +7,7 @@ import { roomFromQuery } from '../../src/core/roomAddress'
 import { FIELD_SWITCHES } from '../../src/core/fieldSwitches'
 import { type PlaytestAction, buildManifest, issueURL, playtestURL } from '../../src/dev/theLab/buildManifest'
 import { exhibits } from '../../src/dev/theLab/catalog'
+import { vignetteIds } from '../../src/dev/theLab/vignettes'
 import { sectionFromQuery, sectionLink, sections } from '../../src/dev/theLab/routes'
 import { forgeRoute } from '../../src/dev/theLab/forgeRoute'
 import { SPACE_BASE_DESIGN_IDS } from '../../src/dev/theLab/spaceBasesState'
@@ -62,6 +63,8 @@ describe('In This Build', () => {
       } else if (a.section === 'UFO Studies') {
         const query = new URLSearchParams(sectionLink(a.section, new URLSearchParams(), a.query))
         expect(sectionFromQuery(query)).toBe('UFO Studies')
+      } else if (a.section === 'Scenes') {
+        expect(vignetteIds).toContain(a.query.item)
       } else if (a.section === 'Atmosphere') {
         expect(normalizeAtmospherePlanet(a.query.planet)).toBe(a.query.planet)
         expect(ATMOSPHERE_CAMERA_IDS).toContain(a.query.camera)
@@ -73,6 +76,16 @@ describe('In This Build', () => {
         const exhibit = exhibits.find(exhibit => exhibit.id === a.query.item)
         expect(exhibit?.category).toBe(a.section === 'Effects' ? 'FX' : a.section)
       }
+    }
+  })
+
+  it('gives every landed card its own picture, a way in and a drive, ahead of the older reviews', () => {
+    const landed = buildManifest.filter(f => f.vignette)
+    expect(buildManifest.slice(0, landed.length)).toEqual(landed)
+    expect(landed.map(f => f.vignette).sort()).toEqual([...vignetteIds].sort())
+    for (const f of landed) {
+      expect(f.actions[0], f.id).toMatchObject({ kind: 'inspect', section: 'Scenes', query: { item: f.vignette } })
+      expect(f.actions[1], f.id).toMatchObject({ kind: 'playtest' })
     }
   })
 
