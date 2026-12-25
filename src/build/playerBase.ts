@@ -659,6 +659,9 @@ function openRails(primitives: ArchPrimitive[]): ArchPrimitive[] {
   })
 }
 
+/** Shelves whose pieces make a place worth finding again. A ramp, a race gate or a fountain by itself does not. */
+const WORTH_FINDING: ReadonlySet<string> = new Set(['Foundations', 'Structures', 'Landmarks', 'Whole bases'])
+
 /** Which pieces stand together: an island, and every other its bridges reach. For each piece, the index of the first of them. */
 export const standingTogether = (pieces: readonly BuildPiece[]): number[] => islands(pieces, true)
 
@@ -740,7 +743,7 @@ export class PlacementCache {
           const plan = first.c ? { ...generated, palette: ARCH_PALETTES[first.c] } : generated
           return {
             x: first.x, y: first.y, z: first.z, yaw: first.r, archetype: kind.archetype!, look: world.look, seed,
-            footprintRadius: plan.footprintRadius, plinthRadius: 0, plan,
+            footprintRadius: plan.footprintRadius, plinthRadius: 0, plan, landmark: true,
           }
         },
       }
@@ -797,6 +800,7 @@ export class PlacementCache {
           x: ox, y: oy, z: oz, yaw: oyaw, archetype: 'geodesic-overpass', look: world.look, seed: seedOf(origin),
           footprintRadius: reach, plinthRadius: 0, plan,
           ...(members.some(p => pieceKind(p.k)!.seabed) ? { underSea: true } : {}),
+          ...(members.some(p => WORTH_FINDING.has(pieceKind(p.k)!.group)) ? { landmark: true } : {}),
         }
       },
     }

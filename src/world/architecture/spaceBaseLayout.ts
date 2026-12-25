@@ -55,6 +55,8 @@ export interface SpaceBasePlacement {
    * the water from whichever side the camera is on, not drawn as if always above it.
    */
   readonly underSea?: boolean
+  /** Built by a player and worth finding again: the map and the world search know it (#542). */
+  readonly landmark?: boolean
 }
 
 const unit = (bits: number): number => (bits >>> 0) / 4294967296

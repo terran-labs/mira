@@ -578,7 +578,7 @@ export class Minimap {
       const label = north.getBoundingClientRect(), k = UNITS / width
       north.style.translate = translated
       this.width = width
-      if (!this.terrainDirty) { this.cutaways.prepare(this.terrain, width); this.prepareBases() }
+      if (!this.terrainDirty) this.cutaways.prepare(this.terrain, width)
       this.labelY = label.top + label.height / 2 - box.top - box.height / 2
       this.labelX = label.left + label.width / 2 - box.left - width / 2
       this.labelRadius = Math.hypot(this.labelX, this.labelY)
@@ -626,16 +626,12 @@ export class Minimap {
     if (!this.terrainDirty) return
     this.bakeTerrain()
   }
-  private prepareBases(): void {
-    this.bases.prepare(this.terrain, this.width, BASE_STAR * this.markScale * this.width / UNITS)
-  }
   private bakeTerrain(): void {
     this.terrainDirty = false
     this.bakedKey = this.colourKey(); this.baked = performance.now()
     // The lobby globe projects this same generated summit centre onto its north pole.
     this.pole = this.terrain.summit?.() ?? null
     this.cutaways.prepare(this.terrain, this.width)
-    this.prepareBases()
     this.lastRx = NaN; this.lastRz = NaN
     const ctx = this.base.getContext('2d')!, data = ctx.createImageData(this.pixels, this.pixels)
     data.data.set(heightPixels(this.terrain, this.pixels, surfaceSelection()))
@@ -863,6 +859,8 @@ export class Minimap {
     ctx.setTransform(k, 0, 0, k, UNITS * 0.5 * k, UNITS * 0.5 * k)
     if (!this.marksStyled) { ctx.lineJoin = 'miter'; ctx.lineCap = 'butt'; this.marksStyled = true }
     this.cutaways.draw(ctx, cx, cz, size, this.turn, UNITS, RIM)
+    // Compares three numbers and a list, and makes paths only when somebody has built or the map changed size.
+    this.bases.prepare(this.terrain, this.width, BASE_STAR * this.markScale * this.width / UNITS)
     this.bases.draw(ctx, cx, cz, size, this.turn, UNITS, RIM)
     const unitsPerMetre = UNITS / size, rimDistance = RIM_UNITS * (size * (1 / UNITS)), farthest = size * Math.SQRT1_2
     const halfSize = size * 0.5

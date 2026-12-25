@@ -41,6 +41,8 @@ export interface TerrainLandmark {
   passage?: CavernPlacement | SpringCavePlacement
   /** A space base's roads and ways in, so the map can show how to drive into it. */
   base?: BaseMap
+  /** Players built it. */
+  built?: boolean
   /** Optional world heading (radians about +Y, 0 facing -Z) for directional features such as launch ramps. */
   heading?: number
 }

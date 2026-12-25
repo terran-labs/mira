@@ -355,8 +355,12 @@ export class SpaceBaseSystem implements System {
     return out
   }
 
+  /** What players have built here. The same list until one of them changes, so a reader can compare it by itself. */
+  get built(): readonly SpaceBasePlacement[] { return this.playerBases }
+
   setPlayerBases(placements: readonly SpaceBasePlacement[], arrive?: BaseArrivalCue): void {
-    this.playerBases = placements
+    const was = this.playerBases
+    if (placements.length !== was.length || placements.some((p, i) => p !== was[i])) this.playerBases = placements
     const keep = new Set(placements)
     const shown = new Set<SpaceBasePlacement>()
     for (let i = this.entries.length - 1; i >= 0; i--) {
