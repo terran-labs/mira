@@ -46,7 +46,7 @@ export function nightLevel(daylight: number): number {
 
 /**
  * Light to add to the solid material's emissive. `tone` is the vertex colour and `emissive`
- * the role's own glow strength (`aSurface.z`): the landing lights are the glow inlays that
+ * the role's own glow strength (its surface's third number): the landing lights are the glow inlays that
  * face up, so no vertex data is added for them.
  */
 export function nightSolidGlow(clock: N, night: N, tone: N, emissive: N): N {

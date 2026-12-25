@@ -1,5 +1,7 @@
+import { Color } from 'three/webgpu'
 import { describe, expect, it } from 'vitest'
 import { buildArrivalCourtPlan } from '../../src/world/architecture/arrivalCourt'
+import { paintOf } from '../world/basePaint'
 import {
   buildMergedSolidBuffer,
   buildSpaceBaseGeometry,
@@ -14,10 +16,8 @@ describe('Solar Lab merged architecture material', () => {
       const built = buildSpaceBaseGeometry(plan, lod, false)
       const merged = buildMergedSolidBuffer(built)
       try {
-        const finish = merged.getAttribute('aFinish')
-        const surface = merged.getAttribute('aSurface')
-        expect(finish.count).toBe(merged.getAttribute('position').count)
-        expect(surface.count).toBe(finish.count)
+        const paint = paintOf(merged)
+        expect(merged.getAttribute('aPaint').count).toBe(merged.getAttribute('position').count)
         expect(built.meshes.deck.positions.length).toBeGreaterThan(0)
 
         let cursor = 0
@@ -26,10 +26,12 @@ describe('Solar Lab merged architecture material', () => {
           const expected = role === 'deck' ? SPACE_BASE_FINISH.concrete
             : role === 'shell' ? SPACE_BASE_FINISH.shell
               : role === 'trim' ? SPACE_BASE_FINISH.trim : SPACE_BASE_FINISH.plain
-          const assignedToRole = Array.from({ length: count }, (_, i) => finish.getX(cursor + i))
-          expect(assignedToRole.every(value => value === expected)).toBe(true)
+          const wears = Array.from({ length: count }, (_, i) => paint(cursor + i)), color = new Color(plan.palette[role])
+          expect(wears.every(v => v.finish === expected)).toBe(true)
+          // The colour a palette names, as near as anybody could see.
+          expect(wears.every(v => (['r', 'g', 'b'] as const).every(c => Math.abs(v[c] - color[c]) < 0.004))).toBe(true)
           if (role === 'deck') {
-            expect(Array.from({ length: count }, (_, i) => surface.getY(cursor + i)).every(value => value === 0)).toBe(true)
+            expect(wears.every(v => v.surface[1] === 0)).toBe(true)
           }
           cursor += count
         }
