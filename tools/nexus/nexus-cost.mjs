@@ -91,12 +91,13 @@ const armPage = ({ own, cube }) => {
   game.frame = function (...args) {
     const sky = game.scene.userData.skyEnvironment
     if (!sky || game.holdDraws || game.applyingQuality) return frame.apply(this, args)
-    const before = sky.captures
+    const before = sky.captures, drawn = game.draws
     sky.captures = 0
     try { return frame.apply(this, args) } finally {
-      state.frames++
-      if (sky.captures > 0) state.captured++
-      else sky.captures = before
+      const held = sky.captures > 0
+      if (!held) sky.captures = before
+      // Until the rig lifts the game's 60 Hz cap, a frame it skips draws nothing: no refresh was due and none is missing.
+      if (game.draws !== drawn) { state.frames++; if (held) state.captured++ }
     }
   }
 }

@@ -35,8 +35,8 @@ globalThis.setTimeout = (run, _ms, ...args) => wait(run, 0, ...args)
 
 // The browser and the game. A frame costs 9 ms, plus the march its level's preset sets, plus the look, and
 // more when it holds a cube refresh. Builds: plain; newer (1 ms dearer); old (does not know the look);
-// bare (no reflection cube); stuck (never refreshes); flaky (refreshes every other frame); drift (every visit
-// half as dear again).
+// bare (no reflection cube); stuck (never refreshes); flaky (refreshes every other frame); capped (skips every
+// other frame until the rig lifts the cap); drift (every visit half as dear again).
 put('tools/node_modules/playwright-core/index.js', `
 const MARCH = [0, 0, 1, 3, 4, 5]
 let visits = 0
@@ -49,9 +49,11 @@ const world = (build) => {
   let asked = 0
   const sky = { captures: 7 }, drift = build === 'drift' ? 1.5 ** visits : 1
   const game = {
-    level: 0, ms: 0, cubeMs: 0, scene: { userData: build === 'bare' ? {} : { skyEnvironment: sky } },
+    level: 0, ms: 0, cubeMs: 0, draws: 0, cap: build === 'capped', scene: { userData: build === 'bare' ? {} : { skyEnvironment: sky } },
     quality: { setLevel(level) { game.level = level; params.set('march', MARCH[level]) } },
     frame() {
+      if (game.cap && ++asked % 2) return
+      game.draws++
       const look = params.get('look')?.value ?? 0
       game.cubeMs = 0
       if (sky.captures === 0 && build !== 'stuck' && !(build === 'flaky' && ++asked % 2)) { sky.captures = 1; game.cubeMs = 5 + look }
@@ -77,6 +79,7 @@ export async function measureSnapshot({ dir, browser, levels, params = {}, onLev
   const page = await browser.newPage({}), rows = new Map()
   await page.goto('http://rig/' + dir.split('/').pop())
   await page.evaluate((own) => { for (const [id, value] of Object.entries(own)) window.mira.params.set(id, value) }, params)
+  await page.evaluate(() => { const { game } = window.mira; if (game.cap) { for (let i = 0; i < 3; i++) game.frame(); game.cap = false } })
   for (const level of [...levels, ...levels.toReversed()]) {
     await page.evaluate((l) => window.mira.game.quality.setLevel(l), level)
     const block = await page.evaluate(() => {
@@ -277,6 +280,14 @@ test('a cube refresh that did not happen gives no number and is never passed off
   assert.notEqual(bare.status, 0)
   assert.match(bare.stderr, /no reflection cube capture to force/)
   assert.doesNotMatch(bare.stdout, /\| gpu \|/)
+})
+
+// Bug: a frame the game's own cap skipped counted as a missed refresh, and one of those refused an hour's run.
+test('a frame the game did not draw is not a missed refresh', () => {
+  const run = cost('capped', 'capped', ['--rounds', '5', '--levels', '5', '--cube'])
+  assert.equal(run.status, 0, run.stdout + run.stderr)
+  // 15 arms, two visits of 12 frames each, and one of the three frames before the cap was lifted.
+  assert.match(run.stdout, /\nReflection cube refreshed in 375 of 375 frames\.\n/)
 })
 
 test('a saved run judged again prints the same report', () => {
