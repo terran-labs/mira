@@ -1,5 +1,5 @@
 import { Bone, BufferGeometry, CatmullRomCurve3, Color, Float32BufferAttribute, MathUtils, Uint16BufferAttribute, Vector3 } from 'three/webgpu'
-import { SIDES, SLEEVE_SCALE, sleeve, type WaftRig } from './rig'
+import { HEM_RADIUS, SIDES, SLEEVE_SCALE, sleeve, type WaftRig } from './rig'
 
 export type Detail = 'near' | 'phone' | 'middle' | 'far'
 const resolution = {
@@ -189,13 +189,13 @@ export function waftShape(rig: WaftRig, detail: Detail) {
   ].map(([r, y]) => new V(r, y, 0)), false, 'catmullrom', .42)
   // Keep a row on the widest part of the roll even in the far mesh.
   // It is the part that meets the other gardener.
-  const hemRow = Math.round(d.rows * 3 / 11)
+  const rim = .25, hemRow = Math.round(d.rows * rim)
   for (let j = 1; j <= d.rows; j++) {
-    const t = j <= hemRow ? 3 / 11 * j / hemRow : (3 + 8 * (j - hemRow) / (d.rows - hemRow)) / 11
+    const t = j <= hemRow ? rim * j / hemRow : MathUtils.lerp(rim, 1, (j - hemRow) / (d.rows - hemRow))
     const section = profile.getPoint(t)
     const lip = 1 - smooth(t, .22, .44), top = smooth(t, .78, 1)
     const tangent = profile.getTangent(t)
-    const roll = smooth(t, .045, .17) * (1 - smooth(t, .286, .51))
+    const roll = smooth(t, .045, .17) * (1 - smooth(t, .27, .374))
     const quarter = d.shell / 4
     const row = ring(d.shell, (angle, column) => {
       const i = column % quarter
@@ -220,6 +220,11 @@ export function waftShape(rig: WaftRig, detail: Detail) {
       const cheek = smooth(cos(a), -.09, .76) * smooth(y, .085, .28) * (1 - smooth(y, .435, .95))
       const p = new V(sin(a) * MathUtils.lerp(r, .493, cheek) - .058 * t * t,
         y, cos(a) * MathUtils.lerp(r * .913, .369, cheek))
+      // The rest of the bell can lean, but the two touching arcs need
+      // the same radius and height at every mesh resolution.
+      const side = smooth(Math.abs(sin(a)), .9, 1) * (1 - smooth(Math.abs(t - rim), .037, .095))
+      const arc = HEM_RADIUS - 9 * (t - rim) ** 2
+      p.x = MathUtils.lerp(p.x, sin(a) * arc, side)
       const warmth = 1 - smooth(y, .36, 1.07)
       const heart = front * exp(-(((y - .33) / .295) ** 2))
       const tissue = sage.clone().lerp(reed, .35 + .6 * fold).lerp(wax, .59 * lip + .22 * heart)

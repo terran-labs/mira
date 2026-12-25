@@ -7,6 +7,8 @@ const { sin, cos, PI } = Math
 const V = Vector3
 export const SIDES = [-1, 1] as const
 export const SLEEVE_SCALE = .8
+/** Radius at the two sides of the rolled hem where gardeners greet. */
+export const HEM_RADIUS = .841
 export const REST_HEIGHT = 1.45, WORK_HEIGHT = .73
 
 /** Rest centres in the gardener's frame. The sleeves emerge under the hem.

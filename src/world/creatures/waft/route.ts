@@ -9,7 +9,7 @@ import { legDistance, legOn, type CreatureGroup, type GaitSpec } from '../plan'
 import { seatOnPath } from '../pose'
 import { asideTarget } from '../visit'
 import { workingCap } from './cap'
-import { REST_HEIGHT, WORK_HEIGHT } from './rig'
+import { HEM_RADIUS, REST_HEIGHT, WORK_HEIGHT } from './rig'
 
 const { sin, cos, hypot, atan2 } = Math
 const { smoothstep, euclideanModulo, lerp } = MathUtils
@@ -140,7 +140,7 @@ export function planGarden(seed: number, look: number, sites: readonly GrottoSit
     back += .14 * withdraw
     // While passing, let the pair give way together. The separation
     // follows the rolled edge at the widest point of the petal.
-    const lane = sign * .841 * cross
+    const lane = sign * HEM_RADIUS * cross
     const px = seat.x - back * sin(heading + shift) - lane * hx
     const pz = seat.z - back * cos(heading + shift) - lane * hz
     const wet = water(px, pz)
