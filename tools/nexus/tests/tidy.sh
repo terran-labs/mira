@@ -50,10 +50,10 @@ all() { made any; python3 -I -c 'import json, sys; print(json.dumps({"id": "9", 
   ok "one job keeps all of them: $1" '[ -e "$O/any" ] && grep -q "^removed 0 folders" "$H/any.txt" && grep -q "^9-any may read any folder" "$H/any.txt"'; rm "$Q/waiting/9-any.json"; }
 all 'for n in a b; do ls ~/mira-out/"$n"/a.png; done'; all 'cd ~/mira-out && cat an*/capture.log'; all 'D=$HOME/mira-out; cat $D/any/x'; all 'ls "$(dirname "$NEXUS_OUT")"'; all "node -e 'path.join(home, \"mira-out\", n)'"; all 'cat ~/heap/*.txt'; all 'cat "${NEXUS_OUT%/*}"/any/a.png'
 # On 24 December 2026 the 201st build ended all cleaning: `~/mira-builds/$1/dist/build.json` could be any of them, and that was too many.
-for n in $(seq 201); do mkdir -p "$H/mira-builds/b$n/dist"; echo {} > "$H/mira-builds/b$n/dist/build.json"; done; echo '["in-builds"]' > "$H/mira-builds/list-1.json"; made in-builds
-made any; echo '{"id": "9", "args": ["abc", "p9", "--", "[ -f ~/mira-builds/$1/dist/build.json ] && node a.mjs ~/mira-builds/list-$1.json; cd ~/mira-builds && cat $1/dist/build.json"]}' > "$Q/waiting/9-any.json"; tidy > "$H/builds.txt"
+for n in $(seq 201); do mkdir -p "$H/mira-builds/b$n/dist"; echo {} > "$H/mira-builds/b$n/dist/build.json"; done; echo '["in-builds"]' > "$H/mira-builds/list-1.json"; made in-builds; echo '["by-way-up"]' > "$H/mira-builds/up.json"; made by-way-up
+made any; echo '{"id": "9", "args": ["abc", "p9", "--", "[ -f ~/mira-builds/$1/dist/build.json ] && node a.mjs ~/mira-builds/list-$1.json ~/mira-builds/$1/../up.json; cd ~/mira-builds && cat $1/dist/build.json"]}' > "$Q/waiting/9-any.json"; tidy > "$H/builds.txt"
 ok 'a job that picks a build by a variable keeps no folder, however many builds there are' '[ ! -e "$O/any" ] && ! grep -q "may read any folder" "$H/builds.txt"'
-ok 'and a list beside the builds is still read' '[ -e "$O/in-builds" ]'; rm "$Q/waiting/9-any.json"; rm -r "$H/mira-builds"
+ok 'and a list beside the builds is still read, also by way of a build' '[ -e "$O/in-builds" ] && [ -e "$O/by-way-up" ]'; rm "$Q/waiting/9-any.json"; rm -r "$H/mira-builds"
 echo '{"id": "9"' > "$Q/waiting/9-half.json"; made any; tidy > "$H/any.txt"; ok 'and one whose record cannot be read' '[ -e "$O/any" ] && grep -q "^9-half may read any" "$H/any.txt"'; rm "$Q/waiting/9-half.json"
 for c in '"[" + ",".join(str(n * 7919 % 100003) for n in range(700000)) + "]"' '"a7" * 2000000' '"~/shots/a7.png," * 270000'; do
   python3 -I -c "print('one line:' + $c)" 2>/dev/null | grep '^one line' > "$H/lists/long.txt"

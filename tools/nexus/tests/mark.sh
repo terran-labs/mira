@@ -7,9 +7,9 @@ Q() { python3 -I "$NEW" "$@" 2>&1 | grep -v -i 'safe-chain\|npm install'; }
 N=$(date +%s)
 # J <id> <branch> <minutes ago>
 J() { echo "{\"id\":\"$1\",\"kind\":\"v2\",\"type\":\"suite\",\"branch\":\"$2\",\"issues\":[],\"name\":\"\",\"args\":[\"$1\"],\"added\":$((N - $3 * 60))}" > "$W/$1.json"; }
-J four-hours b1 240; J asked-late b2 5; J asked-early b3 60; J release-now release/beta-1 1; J two-hours b4 120
+J four-hours b1 240; J asked-late b2 5; J asked-early b3 60; J release-now release/beta-1 1; J two-hours b4 120; J asked-last b5 90
 Q next asked-late > "$H/nobody.txt"; Q next --by thread-late asked-late >> "$H/nobody.txt"; cp "$W/asked-late.json" "$H/untouched.json"
-Q next --by thread-early asked-early the coordinator, 6:19 PM > "$H/early.txt"; Q next --by thread-late asked-late the coordinator > /dev/null
+Q next --by thread-early asked-early the coordinator, 6:19 PM > "$H/early.txt"; Q next --by thread-late asked-late the coordinator > /dev/null; Q next --by thread-last asked-last the coordinator > /dev/null
 Q list > "$H/list.txt"; sed -n 's/^waiting  \([^ ]*\)  .*/\1/p' "$H/list.txt" | tr '\n' ' ' > "$H/order.txt"; cp "$W/asked-early.json" "$H/early.json"; rm "$W"/*.json
 # The repository as Nexus has it: `work` came in a bundle, `feat/7` is a copy of GitHub's, `release/beta-9` came in a bundle.
 G() { git -C "$H/mira" -c user.name=t -c user.email=t@t "$@"; }
@@ -24,7 +24,7 @@ c5=$(C 5); G update-ref refs/heads/fix/13-work "$c5"; loud=$(A --by t1 suite "$c
 # The "before" of a comparison on a branch whose copy from GitHub is newer: it is not skipped for that.
 c6=$(C 6); G update-ref refs/heads/feat/8 "$c6"; c7=$(C 7); G update-ref refs/remotes/origin/feat/8 "$c7"; before=$(A --by t1 suite "$c6"); Q stale | grep "$before" > "$H/stale.txt"
 K=0; F=0; ok() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; F=$((F + 1)); fi; K=$((K + 1)); }
-ok 'behind the release the marked ones, the oldest of them first, then what waited three hours, then the rest' '[ "$(cat "$H/order.txt")" = "release-now asked-early asked-late four-hours two-hours " ]'
+ok 'behind the release the marked ones, in the order they were marked, then what waited three hours, then the rest' '[ "$(cat "$H/order.txt")" = "release-now asked-early asked-late asked-last four-hours two-hours " ]'
 ok 'a mark without a name or without a word is refused, says how, and changes nothing' '[ "$(grep -c "nothing was changed: .* next --by <your thread id> asked-late" "$H/nobody.txt")" = 2 ] && ! grep -q next "$H/untouched.json"'
 ok 'its record says who, when and on whose word' 'grep -q "\"by\": \"thread-early\"" "$H/early.json" && grep -q "\"word\": \"the coordinator, 6:19 PM\"" "$H/early.json" && grep -q "\"at\": [0-9]" "$H/early.json"'
 ok 'and the list says who and when' 'grep -q "asked-early  2. next, marked [0-9][0-9]:[0-9][0-9] by thread-e  b3" "$H/list.txt"'

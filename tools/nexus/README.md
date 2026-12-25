@@ -72,8 +72,21 @@ archive matches nothing there (#1063):
 byte. It stays when somebody has put a file of their own in it, and while a waiting or running job names it: in its command, or in a
 file of our home folder that the command names. A script inside the commit is not read. A command that only says
 `~/mira-out/$n` keeps every folder until it has run, so write the names out. The archive
-stays. `~/mira-queue/tidied.tsv` says which archive has a folder that is gone, and `nexus-tidy.py` how to unpack it: do that
+stays, a large one without its pictures after two days. `~/mira-queue/tidied.tsv` says which archive has a folder that is gone, and `nexus-tidy.py` how to unpack it: do that
 in the command of a job that compares with an old picture. Held by `tests/tidy.sh`.
+
+**An archive over 10 MB keeps its pictures 48 hours.** That is the owner's answer of 24 December 2026: some 600 such archives held 41 of the
+43 GiB of results, and the disk had a day left. After that `<id>.tgz` keeps its name, its logs, its tables and its `.json` (up to 5 MB of them), byte for byte,
+and loses pictures, clips and packed builds for good. `out/PICTURES-REMOVED.txt` in it lists them and says how the job was asked for;
+`~/mira-queue/pictures-removed.tsv` has the old sha256. Smaller archives keep everything. So pull or post what you want to show within
+two days. A waiting job that names an archive, or the folder it was made of, holds it. If an archive is the only copy of something, or you need it
+longer, keep it:
+
+    python3 ~/mira-runner/nexus-queue.py keep --by <thread id> <job id>[=<sha256>] ... -- <why>
+    python3 ~/mira-runner/nexus-queue.py keep --by <thread id> --release <job id> ... -- <why>
+
+It takes all of them or none and ends 1 when it took none: delete your own copy only after it ended 0. A file stays kept until the thread that
+kept it releases it. Release what you no longer need. Without a readable list, or in doubt, nothing is removed. Held by `tests/thin.sh`.
 
 **A build stays twelve hours.** After that `~/mira-builds/<commit>` goes, because `nexus-build.sh <commit>` makes it again in a
 few minutes. It stays when the commit was released, when a waiting or running job names it (seven letters are enough), and when
@@ -129,8 +142,8 @@ The report never decides a promotion; somebody reads its line first. Held by `te
 `list` prints one word for where a job stands. None of them is a hold: every job runs when its turn comes.
 
 - `release`: marked `first` or `urgent`, or a suite or rest on a `release/` branch. It goes first.
-- `next`: marked, on the coordinator's word, with `next --by <your thread id> <id> <whose word>`. After release work, the
-  oldest first. The list says who set the mark and when.
+- `next`: marked, on the coordinator's word, with `next --by <your thread id> <id> <whose word>`. After release work, in
+  the order they were marked. The list says who set the mark and when.
 - `next by age`: any job that has waited three hours. It goes right behind the marked ones, the oldest first. What cannot
   wait for a mark's turn is the coordinator's decision: a branch on the list `urgent`, or a thread on the list
   `operator`, whose jobs may be marked `first`. Held by `tests/mark.sh`.

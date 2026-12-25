@@ -47,6 +47,8 @@
                         It waits at the gate like the rest, but 15 minutes at most, then it starts anyway
   urgent [add|remove <branch>...]  branches whose jobs go with the release, for a fault that is live
   operator [add|remove <thread id>...]  the threads whose jobs may be marked first; the coordinator keeps the list
+  keep [--by <thread id> [--release] <job id>[=<sha256>]... -- <why>]   an archive over 10 MB loses its pictures and clips 48 hours after
+                        its job ended. One that you keep stays whole until you release it (nexus_keep.py). Alone it lists them
   accept [add|remove <issue or job id>...]   the issues, or single jobs, that go before other work
   away [add|remove <issue>...]      the issues whose captures another Mac takes first
   closed [add|remove <machine>...]  the other Macs that get no new job now; what they have still comes back
@@ -57,7 +59,7 @@
   drain                 the worker starts nothing more and ends with its last job. A new one may start at once
 
 Order: a release's suite and checks, then at night the long measurements that waited for it, those that run alone
-first, then jobs marked next, then the rest, oldest first. A job for an issue named
+first, then jobs marked next in the order they were marked, then the rest, oldest first. A job for an issue named
 with accept counts as 30 minutes older than it is, so it goes ahead without ever holding an older job back for
 longer than that. Any job that has waited 90 minutes counts as one of those, and after three hours it goes right behind the marked ones. A job's issue is the number in its name, or in its branch. A cost run keeps its place in
 that order like any other job. When its turn comes the worker starts nothing else, lets what is running finish,
@@ -84,6 +86,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 sys.path.append(os.path.dirname(os.path.realpath(__file__)))  # python3 -I leaves this folder out
+import nexus_keep
 import nexus_short
 
 HOME = Path.home()
@@ -262,8 +265,9 @@ def rank(job, accept):
     waited = time.time() - job['added']
     # A mark goes ahead of age. When both were one class with the oldest first, every suite older than a marked one grew
     # past three hours before its turn: one marked at 3:20 PM on 24 December 2026 fell from place 5 to 13 in two hours.
+    # Among themselves they go in the order they were marked: "in this order" is how the coordinator gives them.
     if job.get('next'):
-        return (1, 2, job['added']), 'next'
+        return (1, 2, (job.get('marked') or {}).get('at', job['added'])), 'next'
     if waited > AGED_NEXT_S:
         return (1, 3, job['added']), 'next by age'
     is_listed = {job['id'], *job.get('issues', ())} & accept
@@ -1547,6 +1551,8 @@ elif what == 'release' and rest:
         waiting_job(rest[0])  # it has started or ended, and this says so and ends
         sys.exit(f'somebody else was changing {rest[0]} at that moment, so nothing was changed. Try again')
     print(f'{rest[0]} is a release\'s: it starts at {time.strftime("%H:%M", time.localtime(job["added"] + RELEASE_WAITS_S))} at the latest, or when no other suite runs after that')
+elif what == 'keep':
+    nexus_keep.main(rest)
 elif what in ('accept', 'urgent', 'away', 'operator', 'closed'):
     if rest:  # by name, so that nobody clears the coordinator's list while adding to it
         if rest[0] not in ('add', 'remove') or len(rest) < 2:

@@ -2,17 +2,18 @@
 
 A capture is kept twice: its folder ~/mira-out/<name>, and the archive ~/mira-queue/results/<id>.tgz that the queue makes of that
 folder when the job ends. On 24 December 2026 the second copies were 17 of the 218 GiB in use, and the disk had hours left (#1066).
-This removes a folder once it is six hours old and its archive holds all of it. The worker starts it every half hour. An archive is
-never removed. A folder stays when any of these holds:
+This removes a folder once it is six hours old and its archive holds all of it. The worker starts it every half hour. A folder stays when
+any of these holds:
 
   - something in it, or the folder itself, is younger than six hours,
   - a waiting or running job may read it: its command says so, or a file of our home folder that the command names. What is not
-    understood counts as a yes. `~/mira-out/$n` or `cd ~/mira-out` protects every folder, and the last line says which job that is,
+    understood counts as a yes. `~/mira-out/$n` or `cd ~/mira-out` protects every folder, and the last line says which job that is.
+    One pattern is passed over: `~/mira-builds/$1/x`, a file inside a build, which holds only what its commit holds,
   - a program of ours has something in it open,
   - no job that wrote it left an archive, or one file, link or byte of it is not in the archive.
 
 The archive is read to its end first: one that is cut off or damaged fails its own checksum, and then the folder stays. Which archive
-has a removed folder is written in ~/mira-queue/tidied.tsv. To get one back:
+has a removed folder is written in ~/mira-queue/tidied.tsv. To get one back, as long as its archive has its pictures:
 
     grep '<name>' ~/mira-queue/tidied.tsv      # when, name, files, bytes, archive
     mkdir -p ~/mira-out/<name> && tar -xzf ~/mira-queue/results/<id>.tgz -C ~/mira-out/<name> --strip-components 1 out
@@ -23,9 +24,16 @@ it, and when something of ours uses it or links to it. What was packed there by 
 node_modules is not noticed, and goes with it. A job that puts the folder together from a variable, as in
 `~/mira-builds/$1` or join(home, 'mira-builds', sha), keeps only the builds whose commit stands somewhere in what it says.
 
+An archive over 10 MB loses its pictures, clips and packed builds 48 hours after its job ended (the owner, 24 December 2026). It keeps its
+name and, byte for byte, what is written in it: logs, tables, .json, the first 5 MB of them. `out/PICTURES-REMOVED.txt` in it lists what went, and how the job was
+asked for. ~/mira-queue/pictures-removed.tsv has a line for each. One stays whole when a thread keeps it (`nexus-queue.py keep`), when a
+waiting or running job may unpack it, told as for the folders, and when it cannot be read to its end. None goes when the keep list is
+missing or cannot be read.
+
 --look says what would go and removes nothing."""
 import fcntl
 import glob
+import io
 import itertools
 import json
 import os
@@ -38,12 +46,17 @@ import time
 import zlib
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import nexus_keep
+
 HOME = Path.home()
 OUT, ROOT = HOME / 'mira-out', HOME / 'mira-queue'
 RESULTS = ROOT / 'results'
 BUILDS = HOME / 'mira-builds'
 OLD_S = float(os.environ.get('NEXUS_TIDY_S') or 6 * 3600)
 BUILD_OLD_S = float(os.environ.get('NEXUS_TIDY_BUILD_S') or 12 * 3600)
+THIN_S = float(os.environ.get('NEXUS_TIDY_THIN_S') or 48 * 3600)
+WRITTEN = {'.csv', '.html', '.json', '.jsonl', '.log', '.md', '.tsv', '.txt'}
 OWN_S = float(os.environ.get('NEXUS_TIDY_OWN_S') or 60)  # a file that came this long after build.json is not the build's
 RUNNER, REPO = HOME / 'mira-runner', HOME / 'mira'  # their scripts write a job's own folder only
 AT_HOME = r'(?:~|\$HOME|\$\{HOME\}|' + re.escape(str(HOME)) + ')'
@@ -93,6 +106,7 @@ def texts_of(command):
             # `~/lists/$n.json` and `~/lists/*.json` can be any of the files that fit, and all of those are read. Too many are a no.
             whole = re.sub('^' + AT_HOME + '/+', lambda _: f'{HOME}/', name)
             whole = re.sub(r'\$\{?\w*\}?|\{[^{}]*,[^{}]*\}|\[[^\[\]]*\]|[*?]+', '*', whole)
+            whole = re.sub(r'/(?!\.\./)[^/]+/\.\.(?=/)', '', whole)  # ~/mira-builds/$1/../list.json is ~/mira-builds/list.json
             fits = [whole] if whole.startswith('/') else [f'{folder}/{whole}' for folder in beside]
             if '*' in whole:  # in mira-out the text itself says which folders, see beginnings(); and a build holds what its commit holds
                 fits = [w for w in fits if w.startswith(f'{HOME}/') and not w.startswith((f'{OUT}/', f'{BUILDS}/*/', f'{RUNNER}/', f'{REPO}/'))]
@@ -126,9 +140,17 @@ def beginnings(text):
     return {name.rstrip('.') for name in found}
 
 
+def packed(text):
+    """How the names begin of the archives that a text may unpack; '' is all of them."""
+    if text is None:
+        return {''}
+    said = re.findall(r'mira-queue(?:/+([\w.~-]*)(?:/+([\w.~-]*))?)?', text)
+    return {name.rstrip('.') if folder == 'results' else '' for folder, name in said if 'results'.startswith(folder)}
+
+
 def jobs():
-    """(id, its own folder, how the names begin that it may read, all it says, whether some of that cannot be read) of every waiting and
-    running job."""
+    """(id, its own folder, how the names begin that it may read, the same for archives, all it says, whether some of that cannot be read)
+    of every waiting and running job."""
     said = []
     for folder in ('waiting', 'running'):
         for f in (ROOT / folder).glob('*.json'):
@@ -137,18 +159,18 @@ def jobs():
                 if key not in read:
                     args = [str(a) for a in json.loads(f.read_text()).get('args', [])]
                     texts = texts_of('\n'.join(args))
-                    read[key] = f.stem, (args + ['', ''])[1], set().union(*map(beginnings, texts)), '\n'.join(filter(None, texts)), None in texts
+                    read[key] = f.stem, (args + ['', ''])[1], set().union(*map(beginnings, texts)), set().union(*map(packed, texts)), '\n'.join(filter(None, texts)), None in texts
                 said.append(read[key])
             except FileNotFoundError:
                 continue  # it went on to the next folder: a job that has just started is read there, one that ended has no more to say
             except ValueError:
-                said.append((f.stem, '', {''}, '', True))
+                said.append((f.stem, '', {''}, {''}, '', True))
     return said
 
 
 def who_needs(name):
     """The job that may read this folder, or None. The name alone is enough: a script of the commit may put the path before it."""
-    return next((jid for jid, own, begin, text, _ in jobs() if name == own or name in text or name.startswith(tuple(begin))), None)
+    return next((jid for jid, own, begin, _, text, _ in jobs() if name == own or name in text or name.startswith(tuple(begin))), None)
 
 
 asked = {}
@@ -292,7 +314,7 @@ def tidy_builds(going, look):
         busy = in_use(BUILDS)
         # A job says the whole commit, its first nine letters or fewer, or all of the folder. An unreadable one may say any.
         named = any(unsure or p.name in text or re.search(r'mira-builds(?:/*[*;&|\s)]|/*$)', text)
-                    or any(p.name.startswith(c) for c in re.findall(r'\b[0-9a-f]{7,8}\b', text)) for _, _, _, text, unsure in jobs())
+                    or any(p.name.startswith(c) for c in re.findall(r'\b[0-9a-f]{7,8}\b', text)) for *_, text, unsure in jobs())
         why = ('released' if p.name in out else 'which ones were released cannot be told' if not out else 'named by a job' if named
                else 'lsof did not answer' if busy is None else 'in use' if p.name in busy or p.name in linked
                else 'its commit is on no branch here' if not git('for-each-ref', '--count=1', '--contains', p.name).strip() else '')
@@ -334,6 +356,89 @@ def tidy_builds(going, look):
     print(f"{'would remove' if look else 'removed'} {gone} builds, {freed / 2**30:.2f} GiB; {len(old)} were old enough, and stay: {kept or 'none'}")
 
 
+def made_of(archive):
+    """The folder in ~/mira-out that an archive was made of, or ''."""
+    try:
+        return (re.findall(r' out=\S*/mira-out/([^/\s]+)$', archive.with_suffix('.txt').read_text(errors='replace'), re.M) or [''])[-1]
+    except OSError:
+        return ''
+
+
+def who_unpacks(archive, folder):
+    """The job that may read this archive, or None: it names it, or the folder it was made of, or something that cannot be told."""
+    return next((jid for jid, own, _, begin, text, unsure in jobs() if unsure or archive.stem in text or archive.name.startswith(tuple(begin))
+                 or folder and (folder == own or folder in text)), None)
+
+
+def thinned(archive, new):
+    """Write into `new` what is written in the archive, and a list of the rest. How many files that is. What is kept is half of BIG at most, so
+    the new one is never looked at again."""
+    gone, size = [], 0
+    try:
+        asked = json.loads((ROOT / 'done' / f'{archive.stem}.json').read_text()).get('args', [])
+    except (OSError, ValueError):
+        asked = []
+    with tarfile.open(archive) as old, tarfile.open(new, 'w:gz') as out:
+        for m in old:
+            if m.isfile() and os.path.splitext(m.name)[1].lower() in WRITTEN and size + m.size <= nexus_keep.BIG // 2:
+                size += m.size
+                out.addfile(m, old.extractfile(m))
+            elif not m.isdir():
+                gone.append(f'{m.size}\t{m.name}')
+        while old.fileobj.read(1 << 20):  # the checksum of the whole comes last
+            pass
+        say = '\n'.join([f"Removed on {time.strftime('%Y-%m-%d')}, 48 hours after this job ended, to keep the disk of Nexus free (#1066): the files below. The logs and tables are still here.",
+                         f'To make the rest again, add the job once more. It was asked for as: {json.dumps(asked)}', '', 'bytes\tfile', *gone, '']).encode()
+        note = tarfile.TarInfo(nexus_keep.NOTE)
+        note.size, note.mtime = len(say), int(time.time())
+        out.addfile(note, io.BytesIO(say))
+    return len(gone)
+
+
+def tidy_archives(look):
+    def is_old(f):
+        s = os.lstat(f)
+        return not f.is_symlink() and s.st_size > nexus_keep.BIG and time.time() - max(s.st_mtime, s.st_ctime) > THIN_S
+    old = [f for f in sorted(RESULTS.glob('*.tgz')) if is_old(f)]
+    if not old:
+        return print('no large archive is old enough')
+    try:
+        nexus_keep.kept()
+    except (OSError, ValueError, KeyError) as e:
+        return print(f'the keep list cannot be read, so all {len(old)} old large archives stay whole: {type(e).__name__} {e}')
+    def as_it_is(f):  # not the whole of lstat: that has the time of the last reading in it
+        s = os.lstat(f)
+        return s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns
+    gone, freed, stay = 0, 0, {}
+    for f in old:
+        new, folder = RESULTS / f'.{f.name}.thin', made_of(f)  # a dot first: no `*.tgz` finds it
+        def stays():
+            return 'kept by a thread' if f.name in nexus_keep.kept() else 'named by a job' if who_unpacks(f, folder) else ''
+        try:
+            was, why = as_it_is(f), stays()
+            after = 0
+            if not why and not look:
+                left_out, sha = thinned(f, new), nexus_keep.sha256(f)
+                with nexus_keep.locked():  # asked again, and last: all that is left is to put the new one in its place
+                    why = stays() or ('changed meanwhile' if as_it_is(f) != was else '')
+                    if not why:
+                        after = os.lstat(new).st_size
+                        os.replace(new, f)
+                        with open(ROOT / 'pictures-removed.tsv', 'a') as log:
+                            log.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}\t{f.name}\t{was[1]}\t{after}\t{left_out}\t{sha}\n")
+            if not why:
+                gone, freed = gone + 1, freed + was[1] - after
+        except (OSError, EOFError, zlib.error, tarfile.TarError, ValueError, KeyError) as e:
+            print(f'{f.name} stays whole: {type(e).__name__} {e}')
+            why = 'an error'
+        if why:
+            stay[why] = stay.get(why, 0) + 1
+        new.unlink(missing_ok=True)
+    for jid in [j for j, _, _, begin, _, unsure in jobs() if unsure or '' in begin][:3]:
+        print(f'{jid} may unpack any archive, so none loses its pictures before it has ended')
+    print(f"{'would thin' if look else 'thinned'} {gone} archives, {freed / 2**30:.2f} GiB; {len(old)} were old enough, and stay whole: {stay or 'none'}")
+
+
 def main():
     look = '--look' in sys.argv[1:]
     if OUT.is_symlink() or not OUT.is_dir():
@@ -368,7 +473,7 @@ def main():
             kept[why] = kept.get(why, 0) + 1
         else:
             gone, freed = gone + 1, freed + size
-    for jid in [j for j, _, begin, _, _ in jobs() if '' in begin][:3] if old else []:
+    for jid in [j for j, _, begin, *_ in jobs() if '' in begin][:3] if old else []:
         print(f'{jid} may read any folder, so none goes before it has ended')
     if not look:
         note.write_text(json.dumps(now))
@@ -376,6 +481,10 @@ def main():
         tidy_builds(going, look)
     except (OSError, subprocess.SubprocessError) as e:
         print(f'builds: {e}')
+    try:
+        tidy_archives(look)
+    except OSError as e:
+        print(f'archives: {e}')
     print(f"{'would remove' if look else 'removed'} {gone} folders, {freed / 2**30:.2f} GiB; {len(old)} were old enough, and stay: {kept or 'none'}")
 
 
