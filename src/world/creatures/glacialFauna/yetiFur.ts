@@ -154,6 +154,8 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
   const saddle = (p: THREE.Vector3) => brow ? 0 : smooth(-p.x / girth, .08, .32)
     * (1 - smooth(Math.abs(p.z) / girth, .39, .57))
     * (1 - smooth(p.y, shoulder - .28, shoulder + .075)) * smooth(p.y, fit.seat - .06, fit.seat + .05)
+  const chest = (p: THREE.Vector3) => smooth(p.x, .1, .32) * (1 - smooth(p.y, shoulder - .32, shoulder + .02))
+    * smooth(p.y, fit.seat, fit.seat + .3) * (1 - smooth(Math.abs(p.z) / girth, .3, .52))
   // The shoulder rolls out of the mantle into a short run of darker
   // locks on the outside of the arm, ending just above the elbow.
   const upperArm = (p: THREE.Vector3) => brow ? 0 : smooth(Math.abs(p.z) / girth, .54, .74)
@@ -182,9 +184,10 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
           .55 * leg(p) + 5.4 * seat + .53 * ridge + .68 * neck + 2.95 * saddle(p) + 2.2 * crest(p, n) + 1.7 * upperArm(p)
         if (density <= .08) return 0
         if (downy) return density * clumps
-        const chest = smooth(p.x, .1, .32) * (1 - smooth(p.y, shoulder - .32, shoulder + .02))
-          * smooth(p.y, fit.seat, fit.seat + .3) * (1 - smooth(Math.abs(p.z) / girth, .3, .52))
-        return density * (clumps + 3.2 * saddle(p) + 2.4 * crest(p, n)) * (1 - .72 * chest)
+        // Bigfoot shows the front of the coat as the shoulders turn.
+        // Redistribute the phone's paired locks down to the waist.
+        const front = fit.forest && ctx.mobile ? 1 + 1.6 * chest(p) : 1 - .72 * chest(p)
+        return density * (clumps + 3.2 * saddle(p) + 2.4 * crest(p, n)) * front
       }
       if (fit.forest) {
         if (density <= .08) return 0
@@ -311,6 +314,14 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
         if (hair.level) {
           hair.spread *= ctx.mobile ? 1.52 : 1.25
           hair.lift *= .72
+          if (ctx.mobile && !brow) {
+            // Let the ends hang past the curve of the chest in soft rows.
+            const bib = chest(p)
+            along.x = THREE.MathUtils.lerp(along.x, .06 + .08 * curl, bib)
+            along.normalize()
+            hair.spread *= 1 - .24 * bib
+            len = THREE.MathUtils.lerp(len, length * (1.42 + .47 * variation + .16 * curl), bib)
+          }
         }
         hair.lift = THREE.MathUtils.lerp(hair.lift, .75, sleeve)
         hair.spread *= 1 + (ctx.mobile || hair.level ? .35 : .95) * sleeve
