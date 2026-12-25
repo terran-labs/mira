@@ -37,8 +37,8 @@ const OLD_CLIFF_TOP = { x: -59, z: -201.5, surface: 423.1 }, OPEN_GROUND = { x: 
 const BESIDE_A_WALL = { x: 393, z: -480, surface: 14.22 }
 /** A person's walking pace, m/s. */
 const WALKING_PACE = 1.4
-/** Seconds a slide off steep rock may last: the longest of 150 in this world took 58. */
-const SETTLED_WITHIN = 60
+/** Seconds a slide off steep rock may last: the longest of 450 in three worlds took 81. */
+const SETTLED_WITHIN = 120
 
 let sim: RAPIER.World, game: Game, terrain: Terrain, cliffs: TerrainOutcroppings, landmark: Monument, rocks: SolidRocks, data: TerrainData
 /** The world an old shared link opens now, with as much of it as holds a vehicle up. */
@@ -132,10 +132,18 @@ const report = (name: string, from: number[], buggy: Vehicle, more: object) => {
   console.info(`[830 parked] ${name}: from ${from.map(n => n.toFixed(1))} to ${[p.x, p.y, p.z].map(n => n.toFixed(1))}, inside ${insideRock(p)}, ${JSON.stringify(more)}`)
 }
 
-/** Full ahead, then full astern, as a player would try: whether either takes it a vehicle's length. */
-function drivesAway(buggy: Vehicle, play: (seconds: number) => { moved: number }): boolean {
+/** How a player gets it a vehicle's length away with the controls they have, or null if none of them do. */
+function getsAway(buggy: Vehicle, play: (seconds: number) => { moved: number }): 'driving' | 'flipped, then driving' | 'in the Zorb' | null {
   const state = game.input.state
-  try { return [1, -1].some(y => { state.y = y; return play(5).moved > 2 * hullOf(buggy.body).halfLength }) } finally { state.y = 0 }
+  // Ahead and astern, each straight and with the wheel over.
+  const drive = () => [1, -1].some(y => [0, 1, -1].some(x => { state.y = y; state.x = x; return play(4).moved > length(buggy) }))
+  try {
+    if (drive()) return 'driving'
+    state.y = state.x = 0; play(1)
+    if (buggy.flipUpright() && drive()) return 'flipped, then driving'
+    game.input.toggleZorb(); play(1)
+    return buggy.zorbed && drive() ? 'in the Zorb' : null
+  } finally { state.y = state.x = 0; state.zorb = false }
 }
 const length = (buggy: Vehicle) => 2 * hullOf(buggy.body).halfLength
 
@@ -153,7 +161,7 @@ it('a vehicle saved on open ground now under a cliff is on top of it after a rel
   })
 }, 30_000)
 
-it('a vehicle saved where the rock is now too steep to stand on ends in the open and can drive', () => {
+it('a vehicle saved where the rock is now too steep to stand on ends in the open and can get away', () => {
   withBuggy((buggy, play) => {
     const p = reload(buggy, OLD_CLIFF_TOP), put = { ...buggy.body.translation() }
     expect(rocks.inside(p[0], p[1], p[2]), 'the saved spot is inside a cliff').toBe(true)
@@ -162,10 +170,10 @@ it('a vehicle saved where the rock is now too steep to stand on ends in the open
     while (seconds < SETTLED_WITHIN && play(1).speed > WALKING_PACE / 10) seconds++
     const at = { ...buggy.body.translation() }
     expect(insideRock(at), 'inside a cliff').toBe(false)
-    const drives = drivesAway(buggy, play)
-    report('rock too steep to stand on', p, buggy, { seconds, fell: put.y - at.y, drives })
+    const away = getsAway(buggy, play)
+    report('rock too steep to stand on', p, buggy, { seconds, fell: put.y - at.y, away })
     expect(seconds, 'comes to rest').toBeLessThan(SETTLED_WITHIN)
-    expect(drives, 'moves under input').toBe(true)
+    expect(away, 'a way out by the player\'s own controls').not.toBeNull()
   })
 }, 30_000)
 

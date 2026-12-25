@@ -6,10 +6,9 @@
  *
  * `onTopOfCliffs` counts the rock as ground, as `reseatPosition` counts a hill that has risen: the
  * same place on the map, on top. Where the rock there is too steep to stand on, the most even place
- * within the vehicle's own length, and what follows is physics: of 150 such spots in Alpine 373048 a
- * buggy held at 112 this way, and at 40 straight up. Never further: that would be the game choosing a
- * place for the player. It reads the rock the world was built with, not the colliders, so it can
- * answer before they load.
+ * within the vehicle's own length, and what follows is physics. Never further: that would be the game
+ * choosing a place for the player. It reads the rock the world was built with, not the colliders, so
+ * it can answer before they load.
  */
 import { Quaternion, Vector3 } from 'three/webgpu'
 import type { RAPIER } from '../../core/physics'
