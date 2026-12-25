@@ -5,6 +5,7 @@
  */
 import { afterEach, beforeAll, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
+import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { RAPIER, createWorld, initPhysics } from '../../src/core/physics'
 import { applyPlanet, PLANETS } from '../../src/world/planets'
 import { planetDayLength } from '../../src/world/sky/dayCycle'
@@ -20,8 +21,8 @@ import { sharedTerrain } from './sharedTerrain'
 beforeAll(initPhysics)
 afterEach(() => { applyPlanet('volcanic', 1) })
 
-/** The public Moon, an ordinary one, and one whose stone once stood behind a hill. */
-const SEEDS = [553386, 219, 333409]
+/** The public Moon, by the rule that gives it its seed, an ordinary one, and one whose stone once stood behind a hill. */
+const SEEDS = [canonicalSeed('moon'), 219, 333409]
 const moon = (seed: number) => {
   applyPlanet('moon', seed)
   return sharedTerrain(seed, currentTerrainSettings())
