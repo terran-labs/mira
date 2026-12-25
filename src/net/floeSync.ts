@@ -22,6 +22,7 @@
  * Without a room, or with one that does not relay floes, `mine` is always true and nothing is sent.
  */
 import { FLOE_BYTES, decodeFloe, encodeFloe, type WireFloe } from '../../shared/protocol'
+import type { FloeAuthority } from '../world/terrain/floes/Floes'
 
 /** Seconds between records for one floe. */
 const SEND_EVERY = 0.1
@@ -155,3 +156,13 @@ export class FloeSync {
     this.hooks.send(encodeFloe(r, this.out))
   }
 }
+
+/**
+ * What the floes ask of whoever works them out (Floes.authority), answered by the room's client once there
+ * is one: alone, every floe is ours. Every argument goes on as it came.
+ */
+export const floeAuthority = (sync: () => FloeSync | undefined): FloeAuthority => ({
+  mine: i => sync()?.mine(i) ?? true,
+  follow: (...asked) => sync()?.follow(...asked) ?? false,
+  stepped: (...said) => { sync()?.stepped(...said) },
+})

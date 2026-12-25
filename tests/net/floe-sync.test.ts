@@ -6,7 +6,7 @@
  * finite, reaching another player; a flood of records; a newcomer seeing a tipped slab level; a slab
  * that jumps when the player simulating it leaves mid-tilt; a slab frozen for half a minute because
  * its simulator's connection dropped; a client in a room that does not relay floes waiting for
- * records that never come.
+ * records that never come; a player back from a pause on a slab that lies for them as they left it.
  */
 import { beforeEach, describe, expect, it } from 'vitest'
 import { type Peer, Room } from '../../server/room'
@@ -14,7 +14,7 @@ import {
   BIN_FLOE_STATE, FLOE_BYTES, FLOE_CLAIM_MS, FLOE_MAX_HEAVE, FLOE_MAX_SLOPE, FLOE_STATES_PER_SECOND, MAX_WIRE_FLOES, PROTOCOL_VERSION, STATE_BYTES,
   type ServerMessage, type WireFloe, decodeFloe, decodeState, encodeFloe,
 } from '../../shared/protocol'
-import { FLOE_FOLLOW_FOR, FloeSync } from '../../src/net/floeSync'
+import { FLOE_FOLLOW_FOR, FloeSync, floeAuthority } from '../../src/net/floeSync'
 import { MAX_FLOES, type FloePlan } from '../../src/world/terrain/floes/plan'
 import { FLOE_STATE, MAX_HEAVE, MAX_SLOPE, addFloeLoad, floeAtRest, floeSprings, floeTopAt, newFloeLoad, clearFloeLoad, stepFloe } from '../../src/world/terrain/floes/tilt'
 
@@ -264,6 +264,17 @@ describe('the clients', () => {
     run([b], FLOE_FOLLOW_FOR + 0.1)
     expect(b.sync.following(0)).toBe(false)
     expect(b.state.every(Number.isFinite)).toBe(true)
+  })
+
+  it('a player back from a pause has a slab somebody tipped meanwhile as the others have it, at once', () => {
+    const a = client('A'), b = client('B')
+    a.at = { x: 20, z: 0 }
+    run([a, b], 6)
+    expect(slope(a)).toBeGreaterThan(0.05)
+    // What the slabs of B's game ask, through what main.ts gives them, with the slab still level as B left it.
+    const back = { state: new Float64Array(FLOE_STATE) }
+    expect(floeAuthority(() => b.sync).follow!(0, back.state, 0, true)).toBe(true)
+    expect(Math.abs(slope(back) - slope(a))).toBeLessThan(0.002)
   })
 
   it('in a room that relays no floes, a client simulates them alone and sends nothing', () => {

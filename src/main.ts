@@ -56,6 +56,7 @@ import { Game } from './core/Game'
 import { showStartFailure, startupTiming } from './core/diagnostics'
 import { canCreateWebGL2, startFailure } from './core/graphicsSupport'
 import { botColors, closePreconnectedSocket, net, preconnectRoom, ROOM_FULL_STATUS, startNetworking } from './net'
+import { floeAuthority } from './net/floeSync'
 import { mountWhaleSharks } from './world/water/whaleSharks/mount'
 import { mountFloes } from './world/terrain/floes/mount'
 import type { FloeRider } from './world/terrain/floes/Floes'
@@ -1024,11 +1025,7 @@ async function main(): Promise<void> {
     carried: (vehicle, dx, dz) => { if (vehicle === slot.current) camera.shift(dx, dz) },
   })
   // In a room one client simulates each loaded floe and the rest follow it (src/net/floeSync.ts); alone, this one does.
-  iceFloes.floes.authority = {
-    mine: i => net ? net.floeSync.mine(i) : true,
-    follow: (i, state, at) => net ? net.floeSync.follow(i, state, at) : false,
-    stepped: (i, own, rest, state, at) => { net?.floeSync.stepped(i, own, rest, state, at) },
-  }
+  iceFloes.floes.authority = floeAuthority(() => net?.floeSync)
   game.add(iceFloes, 'Ice floes')
   // The people in the room, for anything on land that must treat every player alike (#762).
   const landPeople: WorldPerson[] = []
