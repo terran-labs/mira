@@ -132,7 +132,7 @@ export function grow(name: Species, lod: Tier, seed: number) {
     // What grows out of a limb starts inside it, in its colour there. As thick as the limb and darker, the
     // open end of a bough showed round the trunk as a sawtooth line.
     const bark = (t: number) => C(0x552637).lerp(C(0xffb766), t)
-    limb(trunk, girth, detail(24, 12, 6), detail(14, 9, 3),
+    limb(trunk, t => girth(t) * detail(1, 1, 1.12), detail(24, 12, 6), detail(14, 9, 3),
       bark(0), bark(1), 8, 0x582006, (u, t) => BARK - seam(u, t))
     for (let i = 0; i < 7; i++) {
       const a = i * golden
@@ -151,8 +151,8 @@ export function grow(name: Species, lod: Tier, seed: number) {
         const head = fork(1)
         for (let k = 0; k < 11; k++) {
           const angle = k * golden + b
-          leaf(head, angle, 1.65 + .53 * cos(k * 4), .75,
-            .48 * sin(3 * angle) - .32, .68, .18,
+          leaf(head, angle, (1.65 + .53 * cos(k * 4)) * detail(1, 1, 1.06), detail(.75, .75, .975),
+            .48 * sin(3 * angle) - .32, detail(.68, .68, .54), .18,
             0x073f47, k % 3 ? 0x48c8ac : 0xcede64, 0x1eac8c, tile.fan, 4, 5)
         }
         if (j !== 1) {
@@ -160,13 +160,7 @@ export function grow(name: Species, lod: Tier, seed: number) {
           if (lod !== 2) {
             limb(cord, () => .028, 3, detail(6, 2, 0), 0x993222, 0xe78229)
             drop(cord(1), .19, .74, 0xffae20, 0xff8514)
-          } else {
-            wood.cord(cord)
-            // A few pixels of light on the skyline: the crown is dark at night, and its fruit is what is
-            // seen of it. A fruit's own size and light, in two triangles.
-            patch(1, 1, tile.silk, (u, t) => [radial(cord(1), b, 0, .68 * (t - .5), .32 * (u - .5)),
-              C(0xffae20).multiplyScalar(.6), C(0xff8514).multiplyScalar(1.3), 1])
-          }
+          } else wood.pendant(cord, b)
         }
       }
     }

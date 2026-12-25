@@ -12,7 +12,7 @@ type Vertex = (region: number, u: number, t: number, point: Point) => number
 export function sunvaultFan(lod: 1 | 2, sample: (u: number, t: number) => Point, vertex: Vertex, faces: number[]) {
   const put = (u: number, t: number) => vertex(tile.fan, u, t, sample(u, t))
   if (lod === 2) {
-    const base = put(.5, 0), left = put(0, .5), right = put(1, .5), tip = put(.5, 1)
+    const base = put(.5, 0), left = put(0, .62), right = put(1, .62), tip = put(.5, 1)
     faces.push(base, right, left, left, right, tip)
     return
   }
@@ -35,7 +35,10 @@ const limbs = {
 }
 // The root turns sharply just before entering the sand. The bough rises,
 // levels out and rises again. Keep the bends even in the last few triangles.
-const stations = { root: [0, .77, 1], bough: [0, .28, .73, 1], fork: [0, 1], cord: [0, 1] }
+const stations = { root: [0, .64, 1], bough: [0, .25, .8, 1], fork: [0, 1], cord: [0, 1] }
+// A strip loses width when it turns away. The fork also tapers to a point.
+const breadth = { root: 1, bough: 1.3, fork: 2, cord: 1 }
+const slope = { root: .77, bough: .8, fork: .85, cord: .15 }
 
 // Sample the same axes as the near mesh. From a distance each root and bough
 // presents a strip along its curve. The small forks taper to a single point.
@@ -46,11 +49,11 @@ export function sunvaultWood(lod: Tier, limb: Limb, ease: (parent: Path, w: numb
     const axis = path(1).sub(path(0)).normalize()
     const side = new Vector3(-axis.z, 0, axis.x).normalize()
     // Follow the vertical profile of the bend, with some breadth from above.
-    side.lerp(axis.clone().cross(side), kind === 'cord' ? .25 : .77).normalize()
+    side.lerp(axis.clone().cross(side), slope[kind]).normalize()
     let prev = 0
     const rows = stations[kind]
     for (const t of rows) {
-      const center = path(t), r = radius(t)
+      const center = path(t), r = radius(t) * breadth[kind]
       const tone = from.clone().lerp(new Color(to), t).multiplyScalar(.82)
       const point = (u: number) => vertex(tile.rind, u, t,
         [center.clone().addScaledVector(side, r * (2 * u - 1)), tone, new Color(0), part])
@@ -72,8 +75,20 @@ export function sunvaultWood(lod: Tier, limb: Limb, ease: (parent: Path, w: numb
     limb(path, radius, w, h, from, to, ribs, 0, bark)
     ease(parent, w, h)
   }
-  function cord(path: Path) {
+  function pendant(path: Path, angle: number) {
     strip(path, () => .055, 'cord', new Color(0x993222), 0xe78229, 0)
+    // The two halves of the fruit meet on a ridge so it still catches
+    // some light when seen edge on. Its top touches the cord.
+    const fruit = path(1)
+    const corner = (s: number, y: number) => {
+      const r = .1 * s * s, w = .215 * s, t = .5 + .5 * y
+      const p = new Vector3(r * Math.cos(angle) - w * Math.sin(angle), .37 * y,
+        r * Math.sin(angle) + w * Math.cos(angle)).add(fruit)
+      return vertex(tile.silk, .5 + .5 * s, t, [p, new Color(0x872337).lerp(new Color(0xffae20), t),
+        new Color(0xff8514).multiplyScalar(.67 + .75 * t), 1])
+    }
+    const base = corner(0, -1), right = corner(1, 0), left = corner(-1, 0), top = corner(0, 1)
+    faces.push(base, right, top, base, top, left)
   }
-  return { branch, cord }
+  return { branch, pendant }
 }
