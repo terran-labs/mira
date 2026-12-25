@@ -2018,9 +2018,14 @@ out vec4 color;
 float hash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
 float noise(vec3 x) {
   vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
-  // Share scaled integer lattice coords and vectorize the 8 corner hashes across two vec4 lanes.
-  vec3 iScaled = i * 0.3183099 + 0.1;
-  vec3 q0 = fract(iScaled) * 17.0, q1 = fract(iScaled + 0.3183099) * 17.0;
+  // Vectorize the 8 corner hashes across two vec4 lanes. Each corner is scaled from its own whole
+  // number, by the same expression in every cell: a corner two cells share must come out the same
+  // to the last bit on both sides, because the hash multiplies any difference by about 1e5 before
+  // taking the fraction. Reaching the far corners by adding 0.3183099 to the near ones' scaled
+  // value (7 December 2026) rounded differently from the neighbour's own near corners on a GPU
+  // that fuses the multiply and add, and the noise stepped along cell borders: a hard edge in the
+  // sun's shafts straight up, down, left and right of the sun, where the shafts' reads cross one (#1142).
+  vec3 q0 = fract(i * 0.3183099 + 0.1) * 17.0, q1 = fract((i + 1.0) * 0.3183099 + 0.1) * 17.0;
   vec4 qx = vec4(q0.x, q1.x, q0.x, q1.x), qy = vec4(q0.y, q0.y, q1.y, q1.y);
   vec4 pXY = qx * qy, sXY = qx + qy;
   vec4 h0 = fract(pXY * q0.z * (sXY + q0.z));
