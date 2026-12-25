@@ -525,8 +525,9 @@ describe('Glacial residents (#1012)', () => {
   })
 
   it('greets a parked driver with one wave at noon even when the family stays home', () => {
-    // A change to the planting can open a full walk in a former stay at home world.
-    const settings = settingsForRecipe(planetById('ice')!)
+    // Saved Glacial worlds can have a family with no walking route. Fresh
+    // worlds reserve a clearing and may have a walk on every sampled seed.
+    const settings = { ...settingsForRecipe(planetById('ice')!), yetiCavern: 0 }
     function findCamp() {
       for (let seed = 1; seed <= 24; seed++) {
         const land = generateTerrain(seed, settings)

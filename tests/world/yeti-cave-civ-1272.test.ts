@@ -93,7 +93,9 @@ describe('Glacial cave-dwelling Yeti civilization (#1272)', () => {
 
     const plans = planResidents(data, sampler, 1)
     expect(plans.gathering).toBeDefined()
-    expect(Math.hypot(plans.gathering!.hearth.x - yc!.x, plans.gathering!.hearth.z - yc!.z)).toBeLessThanOrEqual(61)
+    const fromMouth = Math.hypot(plans.gathering!.hearth.x - yc!.x, plans.gathering!.hearth.z - yc!.z)
+    expect(fromMouth).toBeGreaterThanOrEqual(40 - 1e-8)
+    expect(fromMouth).toBeLessThanOrEqual(60 + 1e-8)
   }, 60_000)
 
   it('meshes the natural rock chimney cleanly through HoleSkin, admits sky light, and keeps the interior floor drivable on public Glacial (526290)', () => {

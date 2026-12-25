@@ -272,7 +272,7 @@ function surveyHillsides(data: TerrainData, existing: readonly CavernPlacement[]
     }
   }
   // Refine a sparse search only if every yard is blocked or cut off from the pad.
-  if (step === 8 && bestScore > -9900) return surveyHillsides(data, existing, 4)
+  if (step === 8 && bestScore > -9900) return surveyHillsides(data, existing, 2)
   if (!best) return null
 
   // Where the hill first covers the crown: the portal.

@@ -72,8 +72,8 @@ describe('Glacial Yeti colony open-meadow vista (#1276)', () => {
       expect(behind30, `seed ${seed}: sheer cliff 30 m behind camp`).toBeLessThan(18)
       expect(behind45, `seed ${seed}: sheer cliff 45 m behind camp`).toBeLessThan(26)
 
-      // 3. Smooth drivable approach apron out to 40 m (supports #1275 drive-up suspense).
-      for (const d of [12, 24, 36]) {
+      // 3. Smooth drivable approach apron through the full approach (supports #1275 drive-up suspense).
+      for (const d of [12, 24, 36, 44, 48, 52]) {
         const px = hearth.x + d * approach.x, pz = hearth.z + d * approach.z
         const gy = land(px, pz)
         expect(gy, `seed ${seed}: approach ${d} m above sea level`).toBeGreaterThan(SEA_LEVEL + 0.5)
@@ -147,6 +147,6 @@ describe('Glacial Yeti colony open-meadow vista (#1276)', () => {
     const bdx = wrapDelta(hearth.x, b.x, data.size) / dist
     const bdz = wrapDelta(hearth.z, b.z, data.size) / dist
     const offDeg = Math.acos(Math.max(-1, Math.min(1, vx * bdx + vz * bdz))) * (180 / Math.PI)
-    expect(offDeg, 'space base lies within the forward vista from the camp approach').toBeLessThan(85)
+    expect(offDeg, 'space base lies within the forward vista from the camp approach').toBeLessThan(35)
   }, 120_000)
 })

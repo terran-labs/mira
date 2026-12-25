@@ -30,7 +30,7 @@ export const YETI_HOME_MIN_TUNNEL_HEIGHT = 11.4
 export const YETI_HALL_MIN_RADIUS = 16.5
 export const YETI_HALL_MIN_HEIGHT = 12.0
 /** Natural rock convection chimney throat radius (m) above the interior hearth. */
-export const YETI_CHIMNEY_RADIUS = 5.1
+export const YETI_CHIMNEY_RADIUS = 6.5
 /** Distance kept between the Yeti home cavern mouth and the arrival pad (m). */
 const MIN_PAD_DIST = 155
 
@@ -405,7 +405,7 @@ export function upgradeGlacialYetiHomeCave(
     c.chambers = [hallChamber, ...chambers]
 
     const chimney: CavernSkylight = {
-      funnel: 5.5,
+      funnel: 6.5,
       s: bestHall.hearthS,
       t: bestHall.hearthT,
       worldX: bestHall.hearthX,

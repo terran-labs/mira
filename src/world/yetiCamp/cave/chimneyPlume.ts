@@ -70,7 +70,7 @@ export function createChimneyPlume(
   const ridgeCount = mobile ? 9 : 14
   for (let i = 0; i < ridgeCount; i++) {
     const a = i * 2.399 + rand() * 0.5
-    const r = rand() * Math.min(1.5, chimneyRadius * 0.42)
+    const r = chimneyRadius * (.4 + rand() * .34)
     addQuad(Math.cos(a) * r, shaftHeight - 1.2, Math.sin(a) * r, KIND_RIDGE_PLUME, i / ridgeCount + rand() * 0.06, 0.85 + rand() * 0.55, 0.11 + rand() * 0.04)
   }
 
@@ -83,10 +83,10 @@ export function createChimneyPlume(
   }
 
   // 4. Warm convective amber hearth glow hovering softly inside the exterior rocky vent throat.
-  const glowCount = mobile ? 2 : 3
+  const glowCount = mobile ? 3 : 5
   for (let i = 0; i < glowCount; i++) {
     const a = (i * Math.PI * 2) / glowCount
-    addQuad(Math.cos(a) * 0.55, shaftHeight - 1.4 + i * 0.7, Math.sin(a) * 0.55, KIND_THROAT_GLOW, i / glowCount, 0.9 + rand() * 0.25, 0.65 + rand() * 0.2)
+    addQuad(Math.cos(a) * chimneyRadius * .92, shaftHeight - 1.4 + i * .3, Math.sin(a) * chimneyRadius * .92, KIND_THROAT_GLOW, i / glowCount, 0.9 + rand() * 0.25, 0.65 + rand() * 0.2)
   }
 
   // Layer soft discs in the same batch to catch pale daylight between wisps.
@@ -138,7 +138,7 @@ export function createChimneyPlume(
       const driftX = age.mul(age).mul(9.5).add(sin(swirl.mul(0.7)).mul(age).mul(1.8))
       const driftZ = age.mul(age).mul(4.2).add(cos(swirl.mul(0.6)).mul(age).mul(1.6))
       at.addAssign(vec3(driftX, lift, driftZ))
-      radius.assign(size.mul(age.mul(4.3).add(1.65)))
+      radius.assign(size.mul(age.mul(4.3).add(1.3)))
     }).ElseIf(kind.lessThan(2.5), () => {
       // Spiraling warm glowing embers rising through the rock chimney draft to the open sky!
       const lift = age.mul(shaftH.add(5.0))
@@ -149,7 +149,7 @@ export function createChimneyPlume(
       // Soft convective firelight mist inside the rocky exterior chimney mouth.
       const bob = sin(swirl).mul(0.35)
       at.addAssign(vec3(0, bob, 0))
-      radius.assign(kind.greaterThan(3.5).select(size, ventR.mul(size).mul(1.05)))
+      radius.assign(kind.greaterThan(3.5).select(size, ventR.mul(size).mul(.48)))
     })
     const bill = view.mul(vec4(u, v.mul(2).sub(1), 0, 0)).xyz.mul(radius)
     at.addAssign(bill)
@@ -168,7 +168,7 @@ export function createChimneyPlume(
     }).ElseIf(kind.greaterThan(2.5), () => {
       // Warm amber glow breathing gently out of the rocky chimney mouth (stronger at dusk/night).
       const pulse = sin(swirl.mul(1.7)).mul(0.14).add(0.86)
-      const boost = mix(float(0.18), float(0.36), nightU)
+      const boost = mix(float(.05), float(.12), nightU)
       const glow = radial.mul(pulse).mul(boost)
       rgba.assign(vec4(vec3(1.55, 0.62, 0.14).mul(glow), glow.mul(0.18)))
     }).ElseIf(kind.greaterThan(1.5), () => {

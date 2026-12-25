@@ -1274,8 +1274,8 @@ const COL_MAX_SK = 8
 function ventRadius(radius: number, frac: number, flare: number, ds: number, dt: number) {
   if (!flare) return radius * (1 + .24 * frac * frac)
   const rim = Math.atan2(dt, ds)
-  const ribs = .44 * Math.sin(7 * rim + frac * 2) + .26 * Math.cos(11 * rim - frac)
-  return radius + ribs + flare * (1 - smoothstep(.19, .83, frac)) + .6 * smoothstep(.84, 1, frac)
+  const ribs = .75 * Math.sin(5 * rim + frac * 4) + .56 * Math.cos(9 * rim - frac * 7) + .39 * Math.sin(14 * rim + frac * 11)
+  return radius + ribs + flare * (1 - smoothstep(.08, .55, frac)) + .6 * smoothstep(.84, 1, frac)
 }
 const colSkIndex = new Uint8Array(COL_MAX_SK)
 const colSkR = new Float64Array(COL_MAX_SK)
