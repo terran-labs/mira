@@ -38,7 +38,7 @@ const EVENS = .3
 /** A vehicle now, given what it was a moment before. */
 export function comerOf(v: WorldPerson, was: Comer | undefined, dt: number): Comer {
   const vx = v.vx ?? 0, vy = v.vy ?? 0, vz = v.vz ?? 0, speed = Math.hypot(vx, vz), goes = speed > .3
-  let turn = 0, falls = 0
+  let turn = was?.turn ?? 0, falls = was?.falls ?? 0
   if (was && dt > 0) {
     const k = Math.min(1, dt / EVENS), before = Math.hypot(was.vx, was.vz)
     const now = goes && before > .3 ? Math.atan2(was.vx * vz - was.vz * vx, was.vx * vx + was.vz * vz) / dt : 0
@@ -56,8 +56,8 @@ export const BODY = { ahead: .84, behind: .65, side: .28, high: 1.2 } as const
 const ROOM = .25, DOUBT = .03, DOUBTS = .5
 /** How far over the roof its hooves are held, metres. */
 export const OVER = .35
-/** Further than this over the ground a vehicle is in the air, metres. */
-const FLIES = .5
+/** Further than this over the ground a vehicle is in the air, metres. Nearer, it may only be on its way over a dip or an edge. */
+const FLIES = .9
 /** How closely it looks ahead, seconds. */
 const GLANCE = .1
 /** Seconds it is held once nothing is under it, and that it looks after a vehicle once that is gone. */
@@ -87,16 +87,18 @@ function comes(v: Comer, at: CreaturePose, scale: number, ahead: number, mine: b
   const low = v.y - v.under, gap = low - land(v.x, v.z), flies = gap > FLIES, ground = land(at.x, at.z), step = Math.min(GLANCE, v.long / Math.max(1, both))
   let soon = Infinity, roof = 0
   for (let t = 0; t <= ahead; t += step) {
-    // On the ground it follows that. In the air it goes on as it does, falling if it is: one that hovers stays up there.
-    const foot = flies ? Math.max(0, low + v.vy * t + v.falls * t * t / 2 - ground) : Math.max(0, gap)
+    // In the air it goes on as it does, falling if it is: one that hovers stays up there.
+    let foot = flies ? Math.max(0, low + v.vy * t + v.falls * t * t / 2 - ground) : Math.max(0, gap)
     if (foot > BODY.high * scale + ROOM) continue
     // Its way turns as it does now.
     const a = v.turn * t, c = Math.cos(a / 2), s = Math.sin(a / 2), hx = v.hx * Math.cos(a) - v.hz * Math.sin(a), hz = v.hx * Math.sin(a) + v.hz * Math.cos(a)
-    const gx = x + at.hx * at.speed * t - (v.vx * c - v.vz * s) * t, gz = z + at.hz * at.speed * t - (v.vx * s + v.vz * c) * t
+    const cx = (v.vx * c - v.vz * s) * t, cz = (v.vx * s + v.vz * c) * t, gx = x + at.hx * at.speed * t - cx, gz = z + at.hz * at.speed * t - cz
     const room = BODY.side * scale + ROOM + (mine ? ROOM : 0) + Math.min(DOUBTS, DOUBT * speed * t), wide = v.beam + room, long = v.long + room
     for (const end of [BODY.ahead * scale, 0, -BODY.behind * scale]) {
       const ex = gx + at.hx * end, ez = gz + at.hz * end
       if (Math.abs(ex * hx + ez * hz) > long || Math.abs(ez * hx - ex * hz) > wide) continue
+      // On the ground it follows that, and as its middle goes over the goat it may stand higher there than the goat does, in a dip.
+      if (!flies && Math.hypot(gx, gz) < Math.max(.4 * v.long, both * step / 2)) foot += Math.max(0, land(v.x + cx, v.z + cz) - ground)
       soon = Math.min(soon, t); roof = Math.max(roof, foot + v.under + v.top)
       break
     }
@@ -150,7 +152,8 @@ export function stepFieldLift(ride: FieldLift, at: CreaturePose, scale: number, 
     // Over the roof already, it has all the time it wants for the rest.
     while (left > OVER && by < HARD && takes() > soon - EARLY / 2) by *= 1.25
     ride.rises += Math.max(-Math.max(by, ride.rises ** 2 / left) * dt, Math.min(by * dt, Math.min(FAST, brakes(left, by, dt)) - ride.rises))
-  } else ride.rises += Math.max(-SOFT * dt * (ride.rises > 0 ? 4 : 1), Math.min(HARD * dt, -Math.min(SINKS, brakes(-left, SOFT, dt)) - ride.rises))
+  // Too high already, for a roof that comes out lower than it looked: it stops within a hand or two.
+  } else ride.rises += Math.max(-dt * (ride.rises > 0 ? Math.max(4 * SOFT, ride.rises ** 2) : SOFT), Math.min(HARD * dt, -Math.min(SINKS, brakes(-left, SOFT, dt)) - ride.rises))
   ride.lift = Math.max(0, ride.lift + ride.rises * dt)
   if (ride.to === 0 && ride.lift < NIL) ride.lift = ride.rises = 0
   if (ride.lift === 0 && ride.rest > WATCHES) ride.id = undefined

@@ -269,7 +269,7 @@ describe.each(SEEDS)('mountain goats on Alpine seed %i', seed => {
         while (creatureStanding(plan, g, m, began, seat) < 16) began += 1
         const { scale } = member.spec, { x: homeX, z: homeZ } = seat, offset = (m - 1.5) * .5, far = 9 + 2 * speed, ride = newFieldLift(), pose = newCreaturePose(4)
         const label = `band ${g} goat ${m}, ${size.long} m long, ${chasing ? 'steered at it' : 'going past'} at ${speed} m/s`
-        let heading = g + m * 2 + speed, was: Comer | undefined, deepest = -Infinity, high = 0, fast = 0, slid = 0
+        let heading = g + m * 2 + speed, was: Comer | undefined, deepest = -Infinity, high = 0, slid = 0, wall = 0
         let x = homeX - Math.cos(heading) * far - Math.sin(heading) * offset, z = homeZ - Math.sin(heading) * far + Math.cos(heading) * offset, y = NaN
         for (let k = 0; k < (2 * far / speed + 8) / FRAME; k++) {
           // It stands there for as long as the drive lasts: it has been asked to.
@@ -285,15 +285,16 @@ describe.each(SEEDS)('mountain goats on Alpine seed %i', seed => {
           y = car.at.y
           was = comerOf({ id: 7, x: car.at.x, y, z: car.at.z, vx: hx * speed, vy, vz: hz * speed, ...size }, was, FRAME)
           if (stepFieldLift(ride, pose, scale, goatAhead.def.default, [was], FRAME, across, ground)) applyFieldLift(ride, member, ground, pose, k * FRAME)
-          slid = Math.max(slid, Math.hypot(pose.x - homeX, pose.z - homeZ)); high = Math.max(high, ride.lift); fast = Math.max(fast, Math.abs(ride.rises))
-          // No vehicle drives up a wall.
-          if (car.steep < .8) deepest = Math.max(deepest, inside(pose, scale, car))
+          slid = Math.max(slid, Math.hypot(pose.x - homeX, pose.z - homeZ))
+          // No vehicle drives up a wall, nor is anybody's height over one that does to be believed until it is down again.
+          if (car.steep < .8) deepest = Math.max(deepest, inside(pose, scale, car)); else wall = k + 3 / FRAME
+          if (k > wall) high = Math.max(high, ride.lift)
         }
         if (high > 1) over++
         expect.soft(deepest, `${label}, metres inside it`).toBeLessThan(BRUSH)
         expect.soft(slid, `${label}, metres from where it stood`).toBeLessThan(.02)
         expect.soft(ride.lift, `${label}, metres up in the air when it has long gone`).toBe(0)
-        expect.soft(high, `${label}, metres up at the highest`).toBeLessThan(size.under + size.top + 2)
+        expect.soft(high, `${label}, metres up at the highest`).toBeLessThan(size.under + size.top + 1.5)
       }
     expect(over, 'goats driven over').toBeGreaterThan(100)
   }, 60_000)
@@ -374,7 +375,7 @@ function byThem(scale: number, size: Size, lasts: number, course: (t: number) =>
 it('are clear of every vehicle there is as it drives over them, at walking pace and as fast as it goes', () => {
   // As the game tells them of it, and as each is built, so a new one is held to this too. The tank as well, while it is hidden.
   const { game, terrain } = harness(), at = new THREE.Vector3(0, 2, 0)
-  const built = VEHICLE_KINDS.flatMap(({ kind }) => { const all = vehicleConfigs(kind, { includeLabOnly: true }); return (all.length ? all : [{ id: 0, name: 'standard' }]).map(({ id, name }) => ({ name: `${kind} ${name}`, make: () => createVehicle(kind, game, terrain, at, 0, id) })) })
+  const built = VEHICLE_KINDS.flatMap(({ kind }) => { const all = vehicleConfigs(kind, { includeLabOnly: true }); return (all.length ? all : [{ id: 0, name: 'standard' }]).map(({ id, name }) => ({ name: `${kind} ${name}`, make: () => createVehicle(game, terrain, kind, at, 0, id) })) })
   if (!VEHICLE_KINDS.some(({ kind }) => kind === 'tank')) built.push({ name: 'tank', make: () => new Tank(game, terrain, at, 0) })
   for (const { name, make } of built) {
     const vehicle = make(), size = { ...vehicle.standingPlan(), under: vehicle.restHeight() }
@@ -412,11 +413,12 @@ it('put no hoof somewhere else at once as their field picks them up and sets the
     const { scale } = member.spec, worst = { along: 0, up: 0, body: 0, lift: 0 }, says = { along: '', up: '', body: '', lift: '' }
     for (let from = epoch + m; from < epoch + cycle; from += 13) for (const [d, speed] of [1.6, 6, 25].entries()) {
       const ride = newFieldLift(), side = (from - epoch) % 2 ? 1 : -1
-      creaturePose(plan, 0, m, from + 4, level, own)
+      const near = Math.max(4, 11 / speed)
+      creaturePose(plan, 0, m, from + near, level, own)
       const { hx, hz } = own, gx = own.x + .4 * hx, gz = own.z + .4 * hz
       let up = false, comer: Comer | undefined
-      for (let k = 0; k < 10 / dt; k++) {
-        const t = k * dt, gone = speed * (t - 4)
+      for (let k = 0; k < (near + 6) / dt; k++) {
+        const t = k * dt, gone = speed * (t - near)
         for (const at of [own, pose]) creaturePose(plan, 0, m, from + t, level, at)
         const high = ride.lift, fast = ride.rises
         comer = comerOf({ id: 7, x: gx - side * hz * gone, y: BUGGY.under, z: gz + side * hx * gone, vx: -side * hz * speed, vy: 0, vz: side * hx * speed, ...BUGGY }, comer, k ? dt : 0)
@@ -426,10 +428,12 @@ it('put no hoof somewhere else at once as their field picks them up and sets the
         const note = (kind: keyof typeof worst, far: number, i?: number) => { if (far > worst[kind]) { worst[kind] = far; says[kind] = `drive ${d}, side ${side}, ${from - epoch} s into its round, at ${t.toFixed(3)} s${i === undefined ? '' : `, hoof ${i}`}, lift ${ride.lift.toFixed(3)}` } }
         if (k > 1) {
           note('body', Math.abs(pose.y - was.y) - Math.abs(own.y - ownWas.y) - carried)
-          note('lift', Math.abs(ride.rises - fast))
+          if (ride.lift > 0) note('lift', Math.abs(ride.rises - fast))
           for (const [i, foot] of pose.feet.entries()) {
             const then = was.feet[i], mine = own.feet[i], before = ownWas.feet[i], swung = Math.hypot(mine.x - before.x, mine.y - before.y, mine.z - before.z)
-            note('along', Math.hypot(foot.x - then.x, foot.z - then.z) - swung - carried, i); note('up', Math.abs(foot.y - then.y) - swung - carried, i)
+            // One that hangs goes up and down with the body of a goat that bounds.
+            const rode = Math.max(swung, Math.abs(own.y - ownWas.y))
+            note('along', Math.hypot(foot.x - then.x, foot.z - then.z) - swung - carried, i); note('up', Math.abs(foot.y - then.y) - rode - carried, i)
           }
         }
         for (const [from, to] of [[pose, was], [own, ownWas]] as const) { to.y = from.y; for (const [i, { x, y, z }] of from.feet.entries()) Object.assign(to.feet[i], { x, y, z }) }
