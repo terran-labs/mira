@@ -5,12 +5,14 @@ import { nearestImage, wrapDelta } from '../../../../shared/wrap'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { markStaticCurveTree } from '../../curve'
 import { worldPeople, worldVehicles } from '../../people'
+import { dayNow } from '../../sky/dayCycle'
 import type { TerrainData } from '../../terrain/generate'
 import { lavaSurfaceAt } from '../../terrain/lava'
 import { kalraithObsidianZone } from '../../terrain/regionalGeology'
 import { structuralOccupancy } from '../../terrain/sceneryOccupancy'
 import { classifySurface, sampleGrid } from '../../terrain/surface'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
+import { creatureRoom } from '../events'
 import type { WorldFaunaContext } from '../worldFauna'
 import { createChime } from './chime'
 import { chimeEncounter, type ChimeCue, type ChimeVisitor } from './chimeEncounter'
@@ -91,14 +93,14 @@ export function chimeCast(sites: Sites, hooks: SingerHooks = {}) {
       const warm = () => singer.warmMeshes(game.camera)
       const precompile = { precompileMeshes: warm, precompileQualityMeshes: warm, dispose() {} }
       game.add(precompile, 'Chime warm-up')
-      const respond = chimeEncounter(bones.f.beat)
+      const respond = chimeEncounter(bones.f.beat,{x,z,yaw,size:data.size})
       const visitors: ChimeVisitor[] = []
       let last = NaN, room = NaN, disposed = false
       function update(seconds: number) {
         if (disposed || !Number.isFinite(seconds)) return
         if (!Number.isFinite(last) || (!game.isPaused && seconds !== last)) {
           last = seconds
-          room = hooks.now?.() ?? seconds
+          room = hooks.now?.() ?? (creatureRoom() ? dayNow() : seconds)
           visitors.length = 0
           const vehicles = worldVehicles()
           for (const v of vehicles.length ? vehicles : worldPeople()) {

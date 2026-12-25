@@ -1,5 +1,13 @@
 /** Fire's singer. All times are room seconds, distances are metres in the
  * plate row's frame (+X past the last plate, +Z toward the road). */
+import {
+  CREATURE_EVENT_LEAD, CREATURE_PLANS, CREATURE_REVISIT_COOLDOWN, CREATURE_VISIT,
+  toQuarters, VISIT_NEAR, VISIT_FAR, type CreatureEvent,
+} from '../../../../shared/creatureEvents'
+import { isBotId } from '../../../../shared/protocol'
+import { wrapCoord, wrapDistance } from '../../../../shared/wrap'
+import { creatureRoom, takeCreatureEvent } from '../events'
+
 export interface ChimeCue {
   breathAt: number
   noteAt: number
@@ -40,7 +48,7 @@ const ease = (t: number) => {
 // The ash plates speak at 0, 4, 8 and 12 seconds on a thirty second loop.
 // Begin the intake before each plate moves. Finish the release before the
 // following intake, including at the seam of the room clock.
-export const intake = 1.42
+const intake = 1.42
 export function chimeCue(breathAt: number, now: number, plate: number, visitorId?: number): ChimeCue {
   const noteAt = breathAt + intake, endAt = noteAt + 2.1
   const gain = ease((now-noteAt)/.55) * ease((endAt-now)/1.04)
@@ -53,11 +61,63 @@ function word(now: number) {
   return plate < 4 ? chimeCue(start + 4*plate - intake, now, plate) : undefined
 }
 
+interface Home { x: number; z: number; yaw: number; size: number }
+
+// Begin with a whole breath. If the plates are writing, answer on their
+// next beat. In a long rest the visitor gets a phrase of their own.
+function answer(start: number, who: number) {
+  const current = word(start)
+  const next = word(start+4)
+  const at = current ? current.breathAt+4 : next?.breathAt ?? start
+  return chimeCue(at, start, next?.plate ?? 3, who)
+}
+
+const plan = CREATURE_PLANS.fireChime
+function replies(home: Home) {
+  const c = Math.cos(home.yaw), s = Math.sin(home.yaw)
+  let stop: {id: number; since: number; x: number; z: number; asked: boolean} | undefined
+  let previous: CreatureEvent | undefined
+  let reply: ChimeCue | undefined
+  return (now: number, guest: ChimeVisitor | undefined, distance: number) => {
+    const room = creatureRoom()
+    const agreed = room && takeCreatureEvent(plan,0,0,now)
+    if (agreed?.kind === CREATURE_VISIT && !isBotId(agreed.who)) {
+      const cue = answer(agreed.start, agreed.who)
+      const d = wrapDistance(home.x,home.z,agreed.x/4,agreed.z/4,home.size)
+      if (Math.abs(agreed.end - (cue.breathAt+4)) < .001 && d >= VISIT_NEAR-.2 && d <= VISIT_FAR+.2) {
+        reply = cue
+        previous = agreed
+      }
+    }
+    if (reply && now >= reply.breathAt+4) reply = undefined
+    if (!guest || isBotId(guest.id) || (room && !room.speaksFor(guest.id)) ||
+        distance < Math.max(VISIT_NEAR,guest.radius+2) || distance > VISIT_FAR || Math.hypot(guest.vx,guest.vz) > .45) {
+      stop = undefined
+    } else if (!stop || stop.id !== guest.id || Math.hypot(stop.x-guest.x,stop.z-guest.z) > .55) {
+      stop = { id:guest.id, since:now, x:guest.x, z:guest.z, asked:false }
+    } else if (!reply && !stop.asked && now-stop.since >= 1.35 &&
+        (previous?.who !== guest.id || now >= previous.end + CREATURE_REVISIT_COOLDOWN)) {
+      const start = now + (room ? CREATURE_EVENT_LEAD : 0)
+      const cue = answer(start, guest.id)
+      previous = {
+        plan, group:0, member:0, kind:CREATURE_VISIT, who:guest.id, start, end:cue.breathAt+4,
+        x:toQuarters(wrapCoord(home.x + c*guest.x + s*guest.z,home.size)),
+        z:toQuarters(wrapCoord(home.z - s*guest.x + c*guest.z,home.size)),
+      }
+      stop.asked = true
+      // A proposal can be refused. Even the driver waits for the echo.
+      if (room) room.send(previous)
+      else reply = cue
+    }
+    return reply && now >= reply.breathAt ? chimeCue(reply.breathAt,now,reply.plate,reply.visitorId) : undefined
+  }
+}
+
 /** One visit, independent of camera and detail. Only a vehicle can change
  * the course of a phrase or a walk. A step finishes before it is reversed. */
-export function chimeEncounter(beat: number) {
-  let last = NaN, seen: number | undefined, since = 0, answered = false
-  let reply: ChimeCue | undefined, leave = -Infinity, back = Infinity
+export function chimeEncounter(beat: number, home: Home = {x:0,z:0,yaw:0,size:2048}) {
+  let respond = replies(home)
+  let last = NaN, leave = -Infinity, back = Infinity
   let sideways = false, look = 0, listening = 0
   let motion: ChimeMotion = { look, listening, strides: 0, pace: 0, sideways }
   const duration = 3.5 * beat
@@ -71,7 +131,7 @@ export function chimeEncounter(beat: number) {
     if (now < last) {
       leave = -Infinity
       back = Infinity
-      seen = reply = undefined
+      respond = replies(home)
       look = listening = 0
     }
     const dt = Number.isFinite(last) ? Math.max(0,now-last) : 0
@@ -97,28 +157,12 @@ export function chimeEncounter(beat: number) {
       yieldSide = Math.abs(v.vx) > Math.abs(v.vz)
     }
 
-    if (guest?.id !== seen) {
-      seen = guest?.id
-      since = now
-      answered = false
-    }
     const attention = guest ? ease((16-nearest)/5) : 0
     const turn = guest ? guest.z/Math.max(1,nearest) : 0
     look += (turn*attention-look)*(1-Math.exp(-dt*2.7))
     listening += (attention-listening)*(1-Math.exp(-dt*1.95))
 
-    let cue = word(now)
-    if (reply && now >= reply.breathAt + 4) reply = undefined
-    if (guest && !reply && !answered && now-since > 1.35 && nearest < 12 && Math.hypot(guest.vx,guest.vz) < 2.8) {
-      // Answer on the next written note, or use the silence after the word.
-      if (cue && cue.breathAt >= since+1.35) {
-        reply = chimeCue(cue.breathAt, now, cue.plate, guest.id)
-      } else if (!cue && !word(now+4)) {
-        reply = chimeCue(now, now, 3, guest.id)
-      }
-      if (reply) answered = true
-    }
-    if (reply) cue = chimeCue(reply.breathAt,now,reply.plate,reply.visitorId)
+    const cue = respond(now,guest,nearest) ?? word(now)
 
     if (danger < Infinity && (leave === -Infinity || now >= back+duration)) {
       leave = now

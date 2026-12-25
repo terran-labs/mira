@@ -1,5 +1,7 @@
 import { Matrix4, Quaternion, SkinnedMesh, Vector3 } from 'three/webgpu'
 import { describe, expect, it } from 'vitest'
+import { CREATURE_PLANS, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
+import { resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
 import { chimeEncounter, type ChimeVisitor } from '../../src/world/creatures/obsidianFauna/chimeEncounter'
 import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 import { createChime, type ChimeBones } from '../../src/world/creatures/obsidianFauna/chime'
@@ -210,6 +212,34 @@ describe('Chime visitor', () => {
     expect(hear((breath.noteAt+breath.endAt)*.5,[])).toBe(phrase)
     expect(hear(breath.endAt,[car]).cue!.gain).toBe(0)
     expect(hear(27,[car]).cue).toBeUndefined()
+  })
+
+  it('waits for the room and replays the same answer for a late listener', () => {
+    const home = { x: 1018, z: -50, yaw: Math.PI/2, size: 2048 }
+    const sent: CreatureEvent[] = []
+    const singer = chimeEncounter(1.62, home)
+    setCreatureRoom({ active: () => true, speaksFor: id => id === car.id, send: e => sent.push(e) })
+    try {
+      singer(17,[car])
+      expect(singer(19,[car]).cue).toBeUndefined()
+      expect(sent).toHaveLength(1)
+      const record = decodeCreatureEvent(encodeCreatureEvent(sent[0]))!
+      expect(record.plan).toBe(CREATURE_PLANS.fireChime)
+      expect(singer(record.start,[car]).cue).toBeUndefined()
+      resetCreatureEvents([record])
+      const t = record.start + 2
+      const cue = singer(t,[car]).cue!
+      expect(cue.visitorId).toBe(car.id)
+      expect(cue.gain).toBeGreaterThan(0)
+      const other = chimeEncounter(1.62, home)
+      resetCreatureEvents([record])
+      expect(other(t,[]).cue).toEqual(cue)
+      expect(other(record.end,[]).cue).toBeUndefined()
+      expect(sent).toHaveLength(1)
+    } finally {
+      resetCreatureEvents()
+      setCreatureRoom(undefined)
+    }
   })
 
   it.each([false,true])('steps across the path and returns without skating (along row %s)', along => {
