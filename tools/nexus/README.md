@@ -23,6 +23,7 @@ AGENTS.md and ops/PROTOCOL.md section 4.
 | `add --base ...` | An older commit on purpose, the "before" of a comparison: never skipped as stale |
 | `add --here capture ...` | Keeps a capture on Nexus; otherwise the M5 may make it |
 | `add --away capture ...` | Only the M5 may make it, and it waits for that however long it takes. For WebKit, which crashes on Nexus, and for a page Nexus cannot reach |
+| `add --alone ...` | A capture or run that measures frame cost in a scene of its own: held like a cost run, and nothing of ours runs beside it. Its own script has to say when the load went above the cores |
 | `add --night ...` | A long measurement: held until midnight. A cost run, a long film and a long sweep wait so without being told (see "The night") |
 | `add --replaces <id> --by <thread id> ...` | A new tip under another name: withdraws that waiting job and takes over the time it has waited (see "Pushed a new tip?") |
 | `list` | Every job in the order it will start, its state and its last line |
@@ -33,7 +34,7 @@ AGENTS.md and ops/PROTOCOL.md section 4.
 | `first <id>` | Puts it with the release's. Only for a job added with `--by` a thread on the list `operator` |
 | `release <id>` | The release operator names the suite a release needs: it waits at the gate 15 minutes at most |
 | `urgent`, `accept`, `operator` | The coordinator's lists: branches that go with the release, issues that go before other work, and threads whose jobs may be marked `first` |
-| `closed` | The coordinator's list of other Macs that get no new job now, as in `closed add m5`. What they have still comes back |
+| `closed` | The coordinator's list of other Macs that get no new job now, as in `closed add m5`. A name that never asked for work is refused. What they have still comes back |
 | `work [--hours H] [--memory GiB]` | Runs jobs for H hours, then finishes what is running |
 | `drain` | The worker starts nothing more and ends with its last job |
 
@@ -186,7 +187,7 @@ What is running when the load rises finishes: the lane stops nothing but a run t
 
 A run that starts several programs side by side, with a lone `&`, `xargs -P` or `parallel` in its command or in a
 shell script it calls, waits in the ordinary line. On 24 December 2026 such runs held up to 6.8 GiB, the others
-at most 3. `add` says so when it happens.
+at most 3. `add` says so when it happens. A build with `nexus-build.sh` is not such a run and may take the lane.
 
 **Join your checks with `&&` in one job**, as long as the whole stays under 300 s. Each job sets up its own
 worktree, and the lane takes two jobs at a time, so eight checks sent as eight jobs wait in line eight times:
@@ -274,11 +275,12 @@ Nexus`, with the time and the memory it took. Held by `tests/short.sh`.
 ## The night: when long measurements run
 
 The owner, 24 December 2026: "Long measurements wait for the night". The queue holds them, so nobody has to remember.
-They start between midnight and 7:00 AM (America/Los_Angeles), and only when their limit ends before 7:00.
+They start between midnight and 7:00 AM (America/Los_Angeles), and only when their limit ends before 7:00. A cost run
+counts there with the 9 minutes it usually takes and not with its limit, so one that starts late can run past 7:00.
 
 | Waits for midnight | Runs by day |
 |---|---|
-| Any `add cost` | A release operator's job, whatever it is |
+| Any `add cost`, and anything added with `--alone` | A release operator's job, whatever it is |
 | A film with a `--limit` above 1200 | A film of 20 minutes or less |
 | A capture or a run with a `--limit` above 1200 whose name or command says sweep, cost, benchmark, perf, fps or frame time | The same with a `--limit` of 1200 or less, which is then stopped there |
 | Anything added with `--night` | Everything else, however long: 201 of the 366 captures that asked for more than 20 minutes that day took less |
@@ -317,8 +319,10 @@ machine to itself. An unmeasured cost run is not evidence of anything: run it ag
 
 A cost run takes its turn only while the one-minute load is at or below the number of cores.
 Above it, the run stands aside and the line moves on; `list` shows `aside since HH:MM`. It is
-tried again each time a later job ends. After an hour of standing aside it ends with the
-UNMEASURED line and `rc=unmeasured`, so whoever waits for it is woken and can decide. The
+tried again each time a later job ends and once a minute, all night if it must: only at 7:00 AM does it end with the
+UNMEASURED line and `rc=unmeasured`, so whoever waits for it is woken and can decide (the coordinator, 24 December 2026).
+The release operator's cost runs are not held for the night and stand aside for an hour at most. The result line of one
+that ran says how long it stood aside and the load at its start and end: `before=12.0 after=14.1 cores=32 aside=47min`. The
 reason: on 24 December 2026 a cost run held 29 waiting jobs for twelve minutes at a load of 59
 on 32 cores, for a number that could only be reported as unmeasured.
 

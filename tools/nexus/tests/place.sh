@@ -26,9 +26,14 @@ git -C "$H/mira" update-ref -d refs/remotes/origin/feat/903
 # With the issue's eight places full, a ninth is refused and one that replaces is not.
 for i in 1 2 3 4 5 6 7; do A --by t1 capture "$C" "900-more$i" -- "node $i" > /dev/null; done
 A --by t1 capture "$C" 900-ninth -- 'node 9' > "$H/ninth.txt"; A --by t1 --replaces "$three" capture "$C" 900-instead -- 'node 10' > "$H/instead.txt"
+# A job that the full line refuses withdraws nothing: the older one of its name, which was let in before, still waits.
+git -C "$H/mira" update-ref refs/remotes/origin/feat/900 "$C"
+python3 -I -c 'import json, sys; from pathlib import Path; w = Path(sys.argv[1]); j = json.load(open(next(w.glob("*.json")))); [(w / f"x{i}.json").write_text(json.dumps({**j, "id": f"x{i}", "name": f"900-x{i}", "branch": "feat/900"})) for i in range(4)]' "$W"
+A --by t1 capture "$C" 900-x1 -- 'node newer' > "$H/tenth.txt"; [ -e "$W/x1.json" ] && echo "$(grep -c 'nothing was added' "$H/said.txt")" > "$H/kept.txt"; rm "$W"/x[0-3].json
+git -C "$H/mira" update-ref -d refs/remotes/origin/feat/900
 # Lending.
 Q() { python3 -I "$NEW" "$@" 2>&1 | grep -v -i 'safe-chain\|npm install'; }
-Q closed add m5 > "$H/closed.txt"; Q lend m5 capture > "$H/lent.txt"; Q list | grep '^M5' > "$H/list.txt"; Q closed remove m5 > /dev/null; Q lend m5 capture > "$H/open.txt"
+Q closed add m5 > "$H/unknown.txt"; Q beat m5 ready; Q closed add M5 > "$H/closed.txt"; Q lend m5 capture > "$H/lent.txt"; Q list | grep '^M5' > "$H/list.txt"; Q closed remove m5 > /dev/null; Q lend m5 capture > "$H/open.txt"
 N=0; F=0; ok() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; F=$((F + 1)); fi; N=$((N + 1)); }
 ok 'the new job counts as waiting since the old one came, and says so' '[ "$(cat "$H/two.age")" = "50 False" ] && grep -q "replaces $one and counts as waiting since" "$H/two.txt"'
 ok 'a mark does not go along' 'grep -q False "$H/two.age"'
@@ -39,6 +44,8 @@ ok 'and then nothing has changed' 'cmp -s "$H/waits.txt" "$H/still.txt"'
 ok 'the same name on the same branch: the place goes on once, and the mark is lost and said to be' '[ "$(cat "$H/again.age" "$H/last.age" | tr "\n" " ")" = "40 False 10 False " ] && grep -q "Its mark .next. does not go along" "$H/again.txt"'
 ok 'the record of ends names both, for every kind of replacement' '[ "$(grep -c "NEXUS REPLACED $one by $two\|NEXUS REPLACED $same by the newer $again" "$H/mira-queue/ended.jsonl")" = 2 ]'
 ok 'a full issue takes a job that replaces one of its own, and no other' '[ ! -s "$H/ninth.txt" ] && [ -s "$H/instead.txt" ] && [ "$(ls "$W" "$H/mira-queue/running" | grep -c capture)" = 8 ]'
+ok 'a refused job withdraws nothing, not even an older one of its own name' '[ ! -s "$H/tenth.txt" ] && [ "$(cat "$H/kept.txt")" = 1 ]'
+ok 'the list takes no machine that nobody knows, and the letters may be large' 'grep -q "no machine here is called m5, so nothing was changed" "$H/unknown.txt"'
 ok 'a machine on the list `closed` gets nothing, and `list` says so' '! grep -q "{" "$H/lent.txt" && grep -q "M5: CLOSED, it gets no new job" "$H/list.txt" && [ "$(cat "$H/closed.txt")" = "closed: m5" ]'
 ok 'once it is off the list it gets jobs again' 'grep -q "\"host\": \"m5\"" "$H/open.txt"'
 [ "$F" -eq 0 ] && echo "PLACE TEST PASS $N/$N" || echo "PLACE TEST FAIL $((N - F))/$N"

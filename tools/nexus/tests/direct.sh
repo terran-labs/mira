@@ -44,10 +44,11 @@ for l in 900000 0 -5 90m nan 10801 10800; do Q0=$(python3 -I "$NEW" add run "$A"
 # Who may take the fast lane: nobody who starts several programs side by side, also not through a script that calls another.
 mkdir -p "$H/mira/tools"; printf '#!/bin/bash\n# one & another\nbash tools/inner.sh "$@" && echo ok 2>&1\n' > "$H/mira/tools/outer.sh"; printf 'npx a & npx b &\nwait\n' > "$H/mira/tools/inner.sh"
 printf '#!/bin/bash\n# one & another\nbash tools/missing.sh; npx tsc > x.log 2>&1 && npx vitest run a || exit 1\n' > "$H/mira/tools/plain.sh"; printf 'seq 4 | xargs -n 1 -P 4 npx vitest run\n' > "$H/given.sh"
+printf '# caf\351\nnpx tsc\n' > "$H/mira/tools/latin.sh"; cp "$H/given.sh" "$H/shut.sh"; chmod 000 "$H/shut.sh"  # one in another encoding, one nobody may read
 git -C "$H/mira" add tools; git -C "$H/mira" -c user.name=t -c user.email=t@t commit -q -m tools; T=$(git -C "$H/mira" rev-parse HEAD)
 S() { local n="$1"; shift; Q0=$(python3 -I "$NEW" add run "$T" "side-$n" "$@" 2>&1); echo "$n $(grep -o '[^ ]* starts several' <<<"$Q0" | cut -d' ' -f1)"; }
 { S and -- 'npx tsc && npx vitest run a 2>&1 | tail -3'; S lone -- 'npx tsc & npx vitest run a; wait'; S outer -- 'bash tools/outer.sh x'; S plain -- 'bash ./tools/plain.sh'; S given --with "$H/given.sh" -- 'bash tools/given.sh'
-  S home -- 'bash ~/given.sh'; python3 -I "$NEW" list | grep -o 'running, [0-9]* waiting'; } > "$H/side.txt" 2>&1; rm -f "$H"/mira-queue/waiting/*
+  S home -- 'bash ~/given.sh'; S build -- '~/mira-runner/nexus-build.sh x'; S both -- '~/mira-runner/nexus-build.sh x & npx tsc; wait'; S latin -- 'bash tools/latin.sh'; S shut -- 'bash ~/shut.sh'; python3 -I "$NEW" list | grep -o 'running, [0-9]* waiting'; } > "$H/side.txt" 2>&1; rm -f "$H"/mira-queue/waiting/*
 N=$(date +%s)
 J() { echo "{\"id\":\"$1\",\"kind\":\"v2\",\"type\":\"$2\",\"branch\":\"b\",\"issues\":[],\"name\":\"$1\",\"args\":[\"x\",\"y\"],\"added\":$((N - $3 * 60))}" > "$H/mira-queue/waiting/$1.json"; }
 Q() { python3 -I "$NEW" "$@" 2>&1 | grep -v -i 'safe-chain\|npm install'; }
@@ -81,7 +82,7 @@ checks = {
     '--limit is refused above three hours, and when it is no number of seconds': (h / 'limits.txt').read_text().split('\n')[:-1] == ['900000 1 1', '0 1 1', '-5 1 1', '90m 1 1', 'nan 1 1', '10801 1 1', '10800 0 0'],
     'more than an hour goes to another Mac only when it was added for one': [q.may_be_lent({'type': 'capture', 'args': ['c', 'n', '--limit', l, '--', 'node tools/x.mjs'], **more}) for l, more in (('3600', {}), ('3601', {}), ('5400', {'away': True}))] == [True, False, True],
     'what starts several programs side by side stays out of the fast lane, also behind two scripts, and is told why': (h / 'side.txt').read_text().split('\n')[:-1]
-        == ['and ', 'lone command', 'outer tools/inner.sh', 'plain ', 'given tools/given.sh', 'home ~/given.sh', 'running, 2 waiting'],
+        == ['and ', 'lone command', 'outer tools/inner.sh', 'plain ', 'given tools/given.sh', 'home ~/given.sh', 'build ', 'both command', 'latin ', 'shut read', 'running, 4 waiting'],
     'and the queue ends it later than that, never before': ends == [7200, 7200, 8400, 12000] and q.most({'type': 'suite', 'args': ['c']}) == 7200,
     'and is told when it will be stopped, by its own limit or by an earlier one around it': [abs(int(got) - want) <= 2 for got, want in zip((h / 'deadline.txt').read_text().split(), (900, 900, 60))] == [True] * 3,
     'a job may take as long as its --limit asks and 15 minutes more, and never less than 45 minutes': (h / 'whole.txt').read_text().split() == ['whole=2700', 'whole=2700', 'whole=8100', 'whole=4500', 'whole=60'],
